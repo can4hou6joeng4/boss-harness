@@ -371,7 +371,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redactor.sensitive('Authorization: Digest username="u", response=abc123'),
         f"Authorization: {SECRET_MARK}", "Digest 头")
-    checked += _expect_value(redactor.counts["secrets"], 1, "Digest 头计数")
+    checked += _expect_value(redactor.counts["secrets"], 2, "Digest 头计数")
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(

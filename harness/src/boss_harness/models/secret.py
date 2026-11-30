@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-#: 常见凭据形态：Bearer / Basic 认证头、Cookie / Set-Cookie 头、厂商密钥与 JWT / PEM
+#: 常见凭据形态：Bearer / Basic / Digest 认证头、Cookie / Set-Cookie 头、厂商密钥与 JWT / PEM
 #: 私钥、URL userinfo、以及 key/token/secret/password 的赋值形式。词边界固定为 ASCII：
 #: ``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0 新增 Garay 等数字），新增
 #: 字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。厂商前缀按各自公开格式
@@ -32,7 +32,10 @@ import re
 #: key/token/secret/password 的赋值形式同样区分引号：引号串整段替换并保留引号，允许其中
 #: 出现空格与转义引号；裸值仍只接受 6 个以上的 token 字符，避免把普通正文当成凭据。
 _PATTERNS = (
-    re.compile(r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=]{6,}"),
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=]{6,}"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest)\s+[^\n]+"
+    ),
     re.compile(
         r"(?i)(?:"
         r"(?<![A-Za-z0-9_])(?:"
@@ -97,6 +100,13 @@ class Secret:
     __str__ = __repr__
 
 
+def _redact_auth_header(match: re.Match[str]) -> str:
+    """Bearer / Basic 保留 scheme，Digest 头保留头名与 scheme，值统一替换。"""
+    if match.group(1):
+        return f"{match.group(1)} {_REDACTED}"
+    return f"{match.group(2)}{match.group(3)}{match.group(4)} {_REDACTED}"
+
+
 def _redact_assignment(match: re.Match[str]) -> str:
     """按匹配分支替换赋值：引号串保留引号，裸值只替换 token 本体。"""
     quote = match.group(3) or match.group(5) or ""
@@ -120,7 +130,7 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     for candidate in extra:
         if candidate and len(candidate) >= 6:
             out = out.replace(candidate, _REDACTED)
-    out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)
+    out = _PATTERNS[0].sub(_redact_auth_header, out)
     out = _PATTERNS[1].sub(_REDACTED, out)
     out = _PATTERNS[2].sub(_redact_assignment, out)
     out = _PATTERNS[3].sub(_redact_cookie_header, out)

@@ -1,3 +1,9 @@
+## 0.2.0-rc.829 - 2026-11-30
+
+- 错误文本脱敏覆盖 Digest 认证头：`redact_secrets` 的第一个认证头模式原先只识别 `Bearer` / `Basic`，`Authorization: Digest username="u", response="…"` 与 `Proxy-Authorization: Digest …` 会原样进入会话记录；现在同一模式增加 Digest 分支（不区分大小写），保留头名与 scheme、整行替换参数，普通正文中的 `digest` 单词与无参数的 `Authorization: Digest` 不受影响。[Issue #3784](https://github.com/can4hou6joeng4/boss-harness/issues/3784)
+- `check_secret.py` 增加 Digest 大小写、正文与无参数用例（总项数 189 → 198）；`check_export_privacy.py` 的 Digest 计数更新为内核与导出两步替换（总项数 223 不变）；技术参考同步口径与计数。rc.828 固定源码探针：`redact_secrets` 对两种 Digest 头均返回原文；修复版保留头名与 scheme 并替换参数。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.829` 和 Python `0.2.0rc829`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.828 - 2026-11-30
 
 - 赋值脱敏覆盖复合凭据键名：`redact_secrets` 原先只识别 `api_key` / `auth_token` / `access_token` / `token` / `secret` / `password`，带下划线、连字符或驼峰连接的 `client_secret`、`AWS_SECRET_ACCESS_KEY`、`private_key`、`passwd`、`credentials`、`access_key`、`refresh_token` 均原样进入错误文本与会话记录；现在赋值键允许从复合键的中间段开始匹配（起始边界只排除 ASCII 字母数字），结尾仍要求完整键名，`secretary=` 等普通词不受影响。[Issue #3782](https://github.com/can4hou6joeng4/boss-harness/issues/3782)
