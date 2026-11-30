@@ -1,3 +1,9 @@
+## 0.2.0-rc.878 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.877` 已发布状态：英文摘要与「发布状态」更新为 `v0.2.0-rc.877`，记录聚合 `rc.872`–`rc.877` 六个源码候选（其中 5 个影响使用者）、wheel / sdist / `build-info.json` 的字节数与 SHA-256、下载复核、wheel 与 sdist 各 59 项内核源码与 Python 3.12 隔离安装结果；下一次实际预发布入口仍指向 #2351。[Issue #3885](https://github.com/can4hou6joeng4/boss-harness/issues/3885)
+- 状态页仍不写当前候选号、本机路径或临时进展；文档与发布记录检查同步。工程项，不计入发布阈值。
+- 源码候选更新为 npm `0.2.0-rc.878` 和 Python `0.2.0rc878`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.877 - 2026-11-30
 
 - 关于页展示内核版本：此前设置 → 关于与「复制诊断信息」只有应用版本、协议版本与运行环境，桌面外壳与本机 Python 内核分别升级时无法判断两端版本是否匹配。[Issue #3882](https://github.com/can4hou6joeng4/boss-harness/issues/3882) 现在 app-client 的连接状态透出 initialize 握手回执的 `serverVersion`，关于页新增「内核版本」条目；未连接、读取失败或旧内核缺字段时显示「未知」，不沿用上一次连接的版本。渲染层按进程边界数据校验：只接受 trim 后非空且不超过 200 字符的字符串。不新增 RPC，协议与内核仍为 `0.2.0`。

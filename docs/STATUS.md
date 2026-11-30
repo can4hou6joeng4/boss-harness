@@ -2,15 +2,15 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.871`; its tag, release notes and downloadable asset hashes were re-checked on 2026-11-30. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.877`; its tag, release notes and downloadable asset hashes were re-checked on 2026-11-30. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.871`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.871)。桌面从源码构建，尚无独立安装包或签名发行。
-- 该预发布聚合了 `v0.2.0-rc.863` 之后合入 `main` 的 8 个源码候选（`0.2.0-rc.864` 至 `0.2.0-rc.871`，其中 5 个影响使用者：rc.865、rc.866、rc.868、rc.869、rc.871）。发布资产：wheel 414991 字节 / `189711dc4f0776b8785b842be0ec2d278aa3ab9bd0bca053bb4e7f99874dbf49`，sdist 375722 字节 / `3d70439538d7d496fe5f6feb512446b54d54b492d9f7e58b43b1151ed9373f39`，`build-info.json` 606 字节 / `b45a58925a1d0068ee5a73c0d461e0621cc6fa5a76377efcc7057334bee705e3`。
-- 该预发布的发布记录已于 2026-11-30 核对：远程 annotated tag 指向提交 `79fe1812706b6186877dc69b218d4b8274ef7d6a`；Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致。发布资产由该提交的 `git archive` 构建，wheel 中 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。这次核对由项目维护流程执行，只覆盖发布记录与可下载资产，不是第三方审计，也没有重做桌面验收。
-- `v0.2.0-rc.871` 之后合入 `main` 的源码候选尚未聚合为新的预发布。下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
+- 最新实际预发布为 [`v0.2.0-rc.877`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.877)。桌面从源码构建，尚无独立安装包或签名发行。
+- 该预发布聚合了 `v0.2.0-rc.871` 之后合入 `main` 的 6 个源码候选（`0.2.0-rc.872` 至 `0.2.0-rc.877`，其中 5 个影响使用者：rc.873、rc.874、rc.875、rc.876、rc.877；rc.872 状态同步不计）。发布资产：wheel 414991 字节 / `f76d5f9c672c15d78d7eafc831fe8192fec83eab45b7f58a0b12770425d48e8c`，sdist 375731 字节 / `01bdfcee7d959e89a9133e7fd7f77050dc086c77ee0bc381622b2234735a39bf`，`build-info.json` 606 字节 / `b1940c575ec03f98d627a8f32e25f611b02e999efa8ec52c80bd57da3ad550b3`。
+- 该预发布的发布记录已于 2026-11-30 核对：远程 annotated tag 指向提交 `8f454d0eca4bdf6b61dde8939696718228ae507a`；Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致。发布资产由该提交的 `git archive` 构建，wheel 与 sdist 各 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。这次核对由项目维护流程执行，只覆盖发布记录与可下载资产，不是第三方审计，也没有重做桌面验收。
+- `v0.2.0-rc.877` 之后合入 `main` 的源码候选尚未聚合为新的预发布。下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
 - 源码采用 MIT 许可证；仓库可见性与许可证不因发布候选而改变。
