@@ -2,7 +2,7 @@
 """核对凭据包装与错误文本脱敏的结构性边界。
 
 secret.py 是凭据进入日志、错误文本与导出的最后一道网：`Secret` 的 repr / str 固定
-输出占位符且对象不可 JSON 序列化，`redact_secrets` 先按已知原值替换，再按三种
+输出占位符且对象不可 JSON 序列化，`redact_secrets` 先按已知原值替换，再按四种
 凭据形态抹除并保留可读的键名与分隔符。这里同时直接调用两个入口核对替换结果，
 任一放宽都会让明文进入会话记录或诊断。
 """
@@ -39,6 +39,8 @@ PATTERN_FRAGMENTS = (
     r")",
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"',
     r'''(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),''',
+    r're.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"',
+    r'''([\"']?\s*[:=]\s*[\"']?)[^\n\"']+"),''',
     '_REDACTED = "<redacted>"',
 )
 SECRET_FRAGMENTS = (
@@ -63,11 +65,12 @@ REDACT_FRAGMENTS = (
     'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
     "out = _PATTERNS[1].sub(_REDACTED, out)",
     'out = _PATTERNS[2].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)',
+    'out = _PATTERNS[3].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)',
     "return out",
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块，以及 key/token/secret/password 赋值形式"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式与 Cookie / Set-Cookie 头"),
 )
 
 
@@ -148,6 +151,17 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets(f"Basic {'abc' + '12'}"), f"Basic {'abc' + '12'}",
         "Basic 长度下限")
+
+    checked += _expect_value(
+        redact_secrets("Cookie: session=abc123; theme=dark"),
+        f"Cookie: {mark}", "Cookie 头")
+    checked += _expect_value(
+        redact_secrets("set-cookie: sid=abc123; Path=/; HttpOnly"),
+        f"set-cookie: {mark}", "Set-Cookie 小写")
+    checked += _expect_value(
+        redact_secrets('"Cookie": "sid=abc123"'), f'"Cookie": "{mark}"', "Cookie 引号")
+    checked += _expect_value(
+        redact_secrets("xCookie: a=1"), "xCookie: a=1", "Cookie ASCII 词前缀")
     checked += _expect_value(
         redact_secrets(f"key sk-{value}"), f"key {mark}", "sk 前缀")
     checked += _expect_value(
@@ -217,6 +231,8 @@ def _behavior_checks() -> int:
                                  f"{prefix}Bearer {mark}", f"前缀 Bearer {prefix!r}")
         checked += _expect_value(redact_secrets(f"{prefix}basic {value}"),
                                  f"{prefix}basic {mark}", f"前缀 Basic {prefix!r}")
+        checked += _expect_value(redact_secrets(f"{prefix}Cookie: sid={value}"),
+                                 f"{prefix}Cookie: {mark}", f"前缀 Cookie {prefix!r}")
         checked += _expect_value(redact_secrets(f"{prefix}sk-{value}"),
                                  f"{prefix}{mark}", f"前缀 sk {prefix!r}")
         for label, key in vendor_keys:
@@ -258,6 +274,7 @@ def check_secret() -> int:
             'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
             "out = _PATTERNS[1].sub(_REDACTED, out)",
             "out = _PATTERNS[2].sub(lambda match:",
+            "out = _PATTERNS[3].sub(lambda match:",
             "return out",
         ),
         module,
@@ -266,8 +283,8 @@ def check_secret() -> int:
     # 结构性保证：非 dataclass、仅一个槽位、repr 与 str 共用占位符。
     if "@dataclass" in module:
         raise ValueError(f"{MODULE} 的 Secret 不得使用 dataclass")
-    if module.count("re.compile(") != 3:
-        raise ValueError(f"{MODULE} 的凭据形态必须恰为三种")
+    if module.count("re.compile(") != 4:
+        raise ValueError(f"{MODULE} 的凭据形态必须恰为四种")
     if 'return self._value' in module.split("def __repr__", 1)[1]:
         raise ValueError(f"{MODULE} 的 repr 不得返回明文")
     if "len(candidate) >= 6" not in module:
