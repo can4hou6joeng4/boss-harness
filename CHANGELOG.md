@@ -1,3 +1,9 @@
+## 0.2.0-rc.818 - 2026-11-30
+
+- 错误文本与会话导出补齐云厂商密钥脱敏：`redact_secrets` 原先只识别 `sk-` 前缀，AWS access key ID（`AKIA…`）、Google API key（`AIza…`）、GitHub token（`ghp_…` / `github_pat_…`）、HuggingFace（`hf_…`）、Slack（`xox…`）与 Stripe `sk_live_` / `pk_test_` 等短密钥会原样进入错误文本与导出；现在统一按厂商公开前缀与长度抹除，词边界仍固定 ASCII。[Issue #3761](https://github.com/can4hou6joeng4/boss-harness/issues/3761)
+- `check_secret.py` 新增七类厂商密钥的识别、独立出现、长度下限、ASCII 词前缀与中文 / Unicode 16.0 前缀用例（总项数 69 → 120）；`check_export_privacy.py` 增加 AWS / Google / HuggingFace 经导出管线的回归用例（总项数 199 → 205）；技术参考同步脱敏口径与计数。rc.817 固定源码探针：`redact_secrets` 对 AWS、Google、GitHub、HuggingFace、Slack、Stripe 均返回原文，导出 `Redactor.sensitive` 漏 AWS、Google、HuggingFace；修复版全部替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.818` 和 Python `0.2.0rc818`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.817 - 2026-11-30
 
 - 根目录新增并更新 `AGENTS.md` 作为编码 Agent 与贡献者的仓库入口：说明公开 MIT、源码候选与实际发布分层、上游与参考项目、目录、验证、提交与招聘操作边界；README「项目导航」、`docs/README.md` 与 `check_docs_links.py` 覆盖清单同步纳入。[Issue #3759](https://github.com/can4hou6joeng4/boss-harness/issues/3759)

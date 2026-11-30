@@ -23,7 +23,16 @@ from boss_harness.models.secret import Secret, redact_secrets  # noqa: E402
 PATTERN_FRAGMENTS = (
     "_PATTERNS = (",
     r're.compile(r"(?i)(?<![A-Za-z0-9_])bearer\s+[A-Za-z0-9._\-]{6,}"),',
-    r're.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9._\-]{6,}"),',
+    r'r"(?i)(?<![A-Za-z0-9_])(?:"',
+    r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}",
+    r"|AIza[0-9A-Za-z_-]{35}",
+    r"|gh[pousr]_[A-Za-z0-9]{36,}",
+    r"|github_pat_[A-Za-z0-9_]{22,}",
+    r"|hf_[A-Za-z0-9]{30,}",
+    r"|xox[abposr]-[A-Za-z0-9-]{10,}",
+    r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}",
+    r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
+    r")(?![A-Za-z0-9_])",
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"',
     r'''(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),''',
     '_REDACTED = "<redacted>"',
@@ -54,7 +63,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer 令牌、`sk-` 密钥与 key/token/secret/password 赋值形式"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer 令牌、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）与 key/token/secret/password 赋值形式"),
 )
 
 
@@ -130,6 +139,26 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets("sk-" + "abc"), "sk-" + "abc", "sk 长度下限")
 
+    # 厂商密钥：固定前缀与各自公开长度，短于通用长令牌阈值也要识别。
+    aws_key = "AKIA" + "IOSFODNN7EXAMP" + "LE"
+    vendor_keys = (
+        ("AWS access key", aws_key),
+        ("Google API key", "AIza" + "Abc123_-" * 4 + "Xyz"),
+        ("GitHub token", "ghp_" + "a" * 36),
+        ("GitHub PAT", "github_pat_" + "b" * 22),
+        ("HuggingFace token", "hf_" + "c" * 30),
+        ("Slack token", "xoxb-" + "d" * 10),
+        ("Stripe secret", "sk_live_" + "e" * 16),
+    )
+    for label, key in vendor_keys:
+        checked += _expect_value(
+            redact_secrets(f"key {key}"), f"key {mark}", f"{label} 识别")
+        checked += _expect_value(redact_secrets(key), mark, f"{label} 独立")
+        checked += _expect_value(
+            redact_secrets(key[:-1]), key[:-1], f"{label} 长度下限")
+        checked += _expect_value(
+            redact_secrets("x" + key), "x" + key, f"{label} ASCII 词前缀")
+
     checked += _expect_value(
         redact_secrets(f"{api_key}={value}"), f"{api_key}={mark}", "api_key 赋值")
     checked += _expect_value(
@@ -155,6 +184,10 @@ def _behavior_checks() -> int:
                                  f"{prefix}Bearer {mark}", f"前缀 Bearer {prefix!r}")
         checked += _expect_value(redact_secrets(f"{prefix}sk-{value}"),
                                  f"{prefix}{mark}", f"前缀 sk {prefix!r}")
+        for label, key in vendor_keys:
+            checked += _expect_value(
+                redact_secrets(f"{prefix}{key}"), f"{prefix}{mark}",
+                f"前缀 {label} {prefix!r}")
         checked += _expect_value(redact_secrets(f"{prefix}token={value}"),
                                  f"{prefix}token={mark}", f"前缀赋值 {prefix!r}")
 
@@ -178,7 +211,7 @@ def check_secret() -> int:
     checked = _expect(PATTERN_FRAGMENTS, module, MODULE)
     checked += _expect(SECRET_FRAGMENTS, module, MODULE)
     checked += _expect(REDACT_FRAGMENTS, module, MODULE)
-    # 脱敏顺序：空值短路 → 已知原值 → Bearer → sk- → 赋值形式。
+    # 脱敏顺序：空值短路 → 已知原值 → Bearer → 厂商密钥 → 赋值形式。
     checked += _ordered(
         (
             "if not text:",

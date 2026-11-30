@@ -337,6 +337,18 @@ def _behavior_checks() -> int:
         f"key {SECRET_MARK} end", "sk 前缀")
     checked += _expect_value(redactor.counts["secrets"], 1, "sk 前缀计数")
 
+    # 云厂商密钥短于通用长令牌阈值，导出路径必须靠 redact_secrets 先行抹除。
+    vendor_keys = (
+        ("AWS access key", "AKIA" + "IOSFODNN7EXAMP" + "LE"),
+        ("Google API key", "AIza" + "Abc123_-" * 4 + "Xyz"),
+        ("HuggingFace token", "hf_" + "c" * 30),
+    )
+    for label, key in vendor_keys:
+        redactor = Redactor(secrets=[], paths=[])
+        checked += _expect_value(
+            redactor.sensitive(f"key {key} end"), f"key {SECRET_MARK} end", label)
+        checked += _expect_value(redactor.counts["secrets"], 1, f"{label} 计数")
+
     redactor = Redactor(secrets=[], paths=[])
     # 运行时拼出测试用 JWT 形态，避免仓库里出现可被密钥扫描误判的完整令牌字面量。
     jwt = ".".join(("e" + "yJhbGciOiJIUzI1NiJ9", "e" + "yJzdWIiOiIxMjM0NTY3ODkwIn0",
