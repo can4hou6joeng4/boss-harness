@@ -1,3 +1,10 @@
+## 0.2.0-rc.910 - 2026-12-01
+
+- 会话用量刷新后保持键盘焦点：点击用量弹窗工具栏「刷新」后按钮禁用并显示「正在读取…」，读取期间焦点从按钮退回页面根部，读取进入终态、按钮恢复后焦点也不会回来，连续刷新时每次都要重新 Tab 进入工具栏。[Issue #3952](https://github.com/can4hou6joeng4/boss-harness/issues/3952) 新增 `usageRefreshFocus.ts` 纯函数，读取完成（含失败）且按钮仍在时，只在焦点仍位于页面根部或该按钮时接管。`UsageDialog.tsx` 在点击时记录回执，等读取真正进入加载态、再回到终态后结算；关闭弹窗后旧回执作废，用户已把焦点移到别处时不抢占。
+- 新增 `check_usage_refresh_focus.py` 固定纯函数、接线、等待顺序与反向断言，并用 Node 加载真实模块核对 6 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `UsageDialog` 核对：刷新完成后焦点回到「刷新」、读取失败时按钮仍在也回到该按钮且错误可见、读取期间用户移到「复制 CSV」后不抢占；未修复源码上刷新完成后焦点停在页面根部。
+- 源码候选更新为 npm `0.2.0-rc.910` 和 Python `0.2.0rc910`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.909 - 2026-12-01
 
 - 工作区说明编辑器关闭与保存后保持键盘焦点：关闭内联编辑器会卸载「编辑」与「保存」按钮，焦点退回页面根部；保存期间「保存」按钮禁用并显示「正在保存…」，完成（含失败）后焦点也不会回来，连续修改说明时每一轮都要重新 Tab 进入编辑器。[Issue #3950](https://github.com/can4hou6joeng4/boss-harness/issues/3950) 新增 `instructionsFocus.ts` 纯函数，入口重新出现且可用时只在焦点仍位于页面根部或目标按钮时接管。`WorkspaceInstructionsSection.tsx` 在关闭时记录回执，等编辑入口可用后交回焦点；`WorkspaceInstructionsEditor.tsx` 在保存开始时记录回执，等保存结束、按钮恢复后交回，保存失败同样恢复；用户已把焦点移到别处时不抢占。
