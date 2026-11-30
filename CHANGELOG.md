@@ -1,3 +1,10 @@
+## 0.2.0-rc.901 - 2026-12-01
+
+- 审批提交结束后保持键盘焦点：提交期间点击过的审批按钮会被禁用，已批准后仍保留「已提交」状态，待内核事件到达才随结论移除，拒绝或结果未确认时按钮重新启用，两种结果都会让焦点退回页面根部，连续处理审批时每一轮都要重新 Tab 进入下一张卡。[Issue #3933](https://github.com/can4hou6joeng4/boss-harness/issues/3933) 新增 `approvalFocusTarget.ts` 纯函数，同一消息仍有可点击审批按钮时优先返回它，否则沿消息顺序优先下一个、其次前一个仍有可点击审批按钮的消息，都没有时返回 undefined。`ConversationArea.tsx` 在提交返回后记录消息 id 与是否已批准，已批准时排除本卡按钮，避免随后进入「已提交」禁用又把焦点丢回根部；结算时只在焦点位于审批卡内或页面根部时接管，没有其它可处理审批时回到输入框，用户已把焦点移到别处时不抢占。
+- 新增 `check_approval_focus.py` 固定纯函数结构、审批提交接线与反向断言，并用 Node 加载真实模块核对 6 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `ConversationArea` 核对批准后移到下一个待审批卡、拒绝后回到本卡批准按钮、唯一审批批准后回到输入框、提交后立即把焦点移开时不抢占、撤销本卡后再批准时回退前一张卡；未修复源码上批准、拒绝与唯一审批三条路径的焦点均落到页面根部。
+- 源码候选更新为 npm `0.2.0-rc.901` 和 Python `0.2.0rc901`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.900 - 2026-12-01
 
 - 删除技能成功后把焦点移到相邻技能条目：删除确认框关闭时 ModalSurface 会把焦点还给详情区的「删除技能」按钮，随后目录刷新移除该技能，选中项与详情区一起卸载，焦点退回页面根部，连续整理技能时每一轮都要重新 Tab 进入列表。[Issue #3931](https://github.com/can4hou6joeng4/boss-harness/issues/3931) 新增 `skillFocusAfterDelete.ts` 纯函数，沿删除前顺序优先返回下一个仍有技能行的条目，其次前一个，没有其它技能时返回 undefined；相邻回退与 `queueFocusAfterRemoval.ts` 保持一致，行为用例同时核对两者不漂移。删除成功由 `WorkspaceSkillDialogs.tsx` 上报技能 id，`AppShell.tsx` 生成单调 token 并经 `WorkspacePages.tsx` 传到技能页；`WorkspaceSkills.tsx` 收到回执时先记录删除前顺序（技能已不在列表时不接管，避免返回页面时把焦点抢到首行），等目录刷新真正移除该技能后结算：详情区按钮或页面根部才接管，用户已把焦点移到别处时不抢占，没有技能行时回到工具栏第一个可用按钮，列表整体卸载时不强行设置。

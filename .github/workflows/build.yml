@@ -631,6 +631,8 @@ jobs:
         run: python scripts/check_markdown_blocks.py
       - name: Verify approval failure
         run: python scripts/check_approval_failure.py
+      - name: Verify approval focus
+        run: python scripts/check_approval_focus.py
       - name: Verify context plan
         run: python scripts/check_context_plan.py
       - name: Verify result reads

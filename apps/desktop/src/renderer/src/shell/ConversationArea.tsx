@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { IconCopy, IconThumbsUp, IconThumbsDown, IconRewind, IconSparkles, IconCheck, IconQuote, IconEdit, IconChevronDown, IconTerminal, IconHelp, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
 import { DiffCard } from "./DiffCard";
 import { Composer } from "./Composer";
@@ -17,6 +17,7 @@ import type { SkillCatalogState, ApprovalDelivery, ApprovalOutcome } from "../da
 import { approvalBlockReason } from "../data/approvalFailure";
 import { useApprovalSubmission } from "../data/approvalSubmission";
 import { approvalDecisionText } from "../data/approvalCopy";
+import { approvalFocusTarget } from "../data/approvalFocusTarget";
 import { recallablePrompts } from "../data/composerHistory";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import type { QueueRefreshResult } from "../data/queueRefresh";
@@ -176,6 +177,9 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const feedbackNoteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // 审批提交锁、失败原因与「记住选择」由会话级缓存持有，通知切换不会随对话区卸载。
   const approvalSubmission = useApprovalSubmission(threadId);
+  // 审批提交结束后点击过的按钮会被禁用或移除；记录消息 id 与是否已批准，由 effect 结算。
+  // 已批准时本卡按钮会进入「已提交」并等待结论移除，必须先排除，避免随后失效又把焦点丢回根部。
+  const [focusAfterApproval, setFocusAfterApproval] = useState<{ id: string; keepSelf: boolean } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   // 查找栏关闭后关键词与位置按会话保留：切回后再次按 ⌘F 能接着上次的结果，不用重输。
   const rememberedFind = threadId && findMemory ? findMemory.current.get(threadId) : undefined;
@@ -523,12 +527,37 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (approval.approvalId) {
       // 发起后由会话级缓存持有在途锁并结算迟到回执；通知切走也不影响结果归属。
       if (!onApprovalDecision || !threadId) return;
-      await onApprovalDecision(approval.approvalId, decision === "approve", approval.toolName, remember, msgId, threadId);
+      const outcome = await onApprovalDecision(approval.approvalId, decision === "approve", approval.toolName, remember, msgId, threadId);
+      const accepted = outcome === "accepted"
+        || (typeof outcome === "object" && outcome !== null && outcome.delivery === "accepted");
+      // 受理后本卡进入「已提交」、拒绝后按钮重新启用；两种结果都要把焦点从页面根部接回来。
+      setFocusAfterApproval({ id: msgId, keepSelf: !accepted });
       return;
     }
     setMessages(previous => previous.map(message => message.id === msgId && message.approval
       ? { ...message, approval: { ...message.approval, decision, remember } } : message));
+    setFocusAfterApproval({ id: msgId, keepSelf: false });
   };
+  useLayoutEffect(() => {
+    const decided = focusAfterApproval;
+    if (!decided) return;
+    setFocusAfterApproval(null);
+    const active = document.activeElement;
+    const inCard = active instanceof HTMLElement && active.closest(".approval-card") !== null;
+    // 提交按钮被禁用、结论移除按钮或焦点已在页面根部时继续结算；用户已移到别处时不抢占。
+    if (active !== null && active !== document.body && active.isConnected && !inCard) return;
+    const buttons = [...(scrollerRef.current?.querySelectorAll<HTMLButtonElement>("[data-approval-approve]") ?? [])]
+      .filter(button => !button.disabled && button.getClientRects().length > 0)
+      .filter(button => decided.keepSelf || button.dataset.approvalApprove !== decided.id);
+    const available = [...new Set(buttons.map(button => button.dataset.approvalApprove ?? "").filter(Boolean))];
+    const target = approvalFocusTarget(messages.map(message => message.id), decided.id, available);
+    if (target) {
+      buttons.find(button => button.dataset.approvalApprove === target)?.focus();
+      return;
+    }
+    // 没有其它可处理审批：回到输入框，继续当前会话。
+    textareaRef.current?.focus();
+  }, [messages, focusAfterApproval]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -937,6 +966,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                             <>
                               <button
                                 className="approval-btn approve"
+                                data-approval-approve={item.id}
                                 onClick={() => {
                                   setApprovalEditing({
                                     ...approvalEditing,
@@ -965,6 +995,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                             <>
                               <button
                                 className="approval-btn approve"
+                                data-approval-approve={item.id}
                                 disabled={approvalReason !== null}
                                 title={approvalTitle}
                                 onClick={() => void handleApproval(item.id, "approve")}
