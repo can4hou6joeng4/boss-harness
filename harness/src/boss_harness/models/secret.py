@@ -26,6 +26,9 @@ import re
 #: 引号）。边界按值的起始字符区分：以引号开头且闭合引号后只剩 JSON 结构符或行尾时，按
 #: 引号串替换并保留引号；否则整行都是头部值，一直替换到行尾，避免在头部中间的引号处
 #: 提前结束、把其后的凭据原样留下。
+#:
+#: key/token/secret/password 的赋值形式同样区分引号：引号串整段替换并保留引号，允许其中
+#: 出现空格与转义引号；裸值仍只接受 6 个以上的 token 字符，避免把普通正文当成凭据。
 _PATTERNS = (
     re.compile(r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=]{6,}"),
     re.compile(
@@ -44,8 +47,11 @@ _PATTERNS = (
         r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)"
         r")"
     ),
-    re.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"
-               r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"
+        r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*)"
+        r"(?:(\")((?:[^\"\\\n]|\\.){6,})\"|(')((?:[^'\\\n]|\\.){6,})'|([A-Za-z0-9._\-]{6,}))"
+    ),
     re.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"
                r"([\"']?\s*[:=]\s*)"
                r"(?:(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
@@ -83,6 +89,12 @@ class Secret:
     __str__ = __repr__
 
 
+def _redact_assignment(match: re.Match[str]) -> str:
+    """按匹配分支替换赋值：引号串保留引号，裸值只替换 token 本体。"""
+    quote = match.group(3) or match.group(5) or ""
+    return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"
+
+
 def _redact_cookie_header(match: re.Match[str]) -> str:
     """按匹配分支替换 Cookie / Set-Cookie 值：引号串保留引号，其余整行替换。"""
     quote = match.group(3) or match.group(5) or ""
@@ -102,7 +114,7 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
             out = out.replace(candidate, _REDACTED)
     out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)
     out = _PATTERNS[1].sub(_REDACTED, out)
-    out = _PATTERNS[2].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)
+    out = _PATTERNS[2].sub(_redact_assignment, out)
     out = _PATTERNS[3].sub(_redact_cookie_header, out)
     out = _PATTERNS[4].sub(lambda match: f"{match.group(1)}{_REDACTED}@", out)
     return out

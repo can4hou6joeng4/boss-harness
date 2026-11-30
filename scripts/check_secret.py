@@ -37,8 +37,9 @@ PATTERN_FRAGMENTS = (
     r")(?![A-Za-z0-9_])",
     r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)",
     r")",
-    r're.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"',
-    r'''(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),''',
+    r'''r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"''',
+    r'''r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*)"''',
+    r'''r"(?:(\")((?:[^\"\\\n]|\\.){6,})\"|(')((?:[^'\\\n]|\\.){6,})'|([A-Za-z0-9._\-]{6,}))"''',
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"',
     r'''r"([\"']?\s*[:=]\s*)"''',
     r'''r"(?:(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
@@ -69,7 +70,8 @@ REDACT_FRAGMENTS = (
     "out = out.replace(candidate, _REDACTED)",
     'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
     "out = _PATTERNS[1].sub(_REDACTED, out)",
-    'out = _PATTERNS[2].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)',
+    "def _redact_assignment(match: re.Match[str]) -> str:",
+    "out = _PATTERNS[2].sub(_redact_assignment, out)",
     "def _redact_cookie_header(match: re.Match[str]) -> str:",
     '    quote = match.group(3) or match.group(5) or ""',
     '    return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"',
@@ -79,7 +81,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -259,6 +261,18 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets(f"{token_key}={'abc'}"), f"{token_key}={'abc'}", "赋值长度下限")
     checked += _expect_value(
+        redact_secrets(f'{password_key}="correct horse battery"'),
+        f'{password_key}="<redacted>"', "赋值双引号空格")
+    checked += _expect_value(
+        redact_secrets(f'"{password_key}": "correct horse battery"'),
+        f'"{password_key}": "<redacted>"', "赋值 JSON 引号空格")
+    checked += _expect_value(
+        redact_secrets(f"{secret_key}='two words'"), f"{secret_key}='<redacted>'",
+        "赋值单引号空格")
+    checked += _expect_value(
+        redact_secrets(f'{password_key}="a\\"bcdefg"'), f'{password_key}="<redacted>"',
+        "赋值转义引号")
+    checked += _expect_value(
         redact_secrets(f"Bearer {value} sk-{value} {token_key}={value}"),
         f"Bearer {mark} {mark} {token_key}={mark}", "组合文本")
     # 词边界固定 ASCII：Unicode 16.0 新增数字（如 U+10D44）在 3.14 属于 \w，
@@ -313,7 +327,7 @@ def check_secret() -> int:
             "for candidate in extra:",
             'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
             "out = _PATTERNS[1].sub(_REDACTED, out)",
-            "out = _PATTERNS[2].sub(lambda match:",
+            "out = _PATTERNS[2].sub(_redact_assignment, out)",
             "out = _PATTERNS[3].sub(_redact_cookie_header, out)",
             "out = _PATTERNS[4].sub(lambda match:",
             "return out",
