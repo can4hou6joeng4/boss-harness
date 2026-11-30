@@ -764,9 +764,11 @@ class _Exporter:
         }, personal=False)
 
     def _job_identifier(self, value: Any) -> str | None:
-        """摘要任务标识：沿用长度校验后与正文同样默认脱敏。"""
+        """摘要任务标识：沿用长度校验后与正文同样默认脱敏并打码个人信息。"""
         identifier = _identifier(value)
-        return self.redactor.sensitive(identifier) if identifier is not None else None
+        if identifier is None:
+            return None
+        return self.redactor.personal(self.redactor.sensitive(identifier))
 
     def _identifier(self, value: Any, limit: int) -> str | None:
         """条目 / 工具 / 来源标识：沿用长度校验后与正文同样默认脱敏并打码个人信息。"""
@@ -800,11 +802,12 @@ class _Exporter:
                 out[key] = [self.redactor.text(value, limit=limit)
                             for value in values if isinstance(value, str)]
         # 任务与回合标识同样来自持久记录，可能被改写成本机路径或敏感值；
-        # 导出在头部声明本机绝对路径一律不导出，标识不能绕过同一脱敏与统计。
+        # 导出在头部声明本机绝对路径一律不导出，标识不能绕过同一脱敏与统计，
+        # 个人信息值也须与 entryId 等其他标识字段一样打码。
         for key in ("jobId", "turnId", "throughTurnId"):
             value = out.get(key)
             if isinstance(value, str):
-                out[key] = self.redactor.sensitive(value[:128])
+                out[key] = self.redactor.personal(self.redactor.sensitive(value[:128]))
         return out
 
     def _compaction_policy(self, value: Any) -> dict | None:
