@@ -38,6 +38,10 @@ _PATTERNS = (
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"
         r"(?!(?i:bearer|basic|digest|token)(?![A-Za-z0-9_-]))"
         r"([A-Za-z][A-Za-z0-9_-]*)\s+[^\n]{6,}"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
+        r"(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
+        r"(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"
     ),
     re.compile(
         r"(?i)(?:"
@@ -105,12 +109,21 @@ class Secret:
 
 
 def _redact_auth_header(match: re.Match[str]) -> str:
-    """Bearer / Basic 保留 scheme；头部认证保留头名与 scheme（含自定义 scheme），值整段替换。"""
+    """Bearer / Basic 保留 scheme；头部认证保留头名与 scheme（含自定义 scheme），值整段替换。
+
+    引号包裹的头部值整段替换并保留引号，JSON 键名后的引号也归入分隔符。
+    """
     if match.group(1):
         return f"{match.group(1)} {_REDACTED}"
     if match.group(2):
         return f"{match.group(2)}{match.group(3)}{match.group(4)} {_REDACTED}"
-    return f"{match.group(5)}{match.group(6)}{match.group(7)} {_REDACTED}"
+    if match.group(5):
+        return f"{match.group(5)}{match.group(6)}{match.group(7)} {_REDACTED}"
+    if match.group(8):
+        quote = match.group(10)
+        return f"{match.group(8)}{match.group(9)}{quote}{_REDACTED}{quote}"
+    quote = match.group(14)
+    return f"{match.group(12)}{match.group(13)}{quote}{_REDACTED}{quote}"
 
 
 def _redact_assignment(match: re.Match[str]) -> str:
