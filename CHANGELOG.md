@@ -1,3 +1,9 @@
+## 0.2.0-rc.825 - 2026-11-30
+
+- 头部脱敏不再在引号处截断：`redact_secrets` 的 Cookie / Set-Cookie 规则原先把值限定为「不含引号」，`Cookie: a="1"; session=…` 会在第一个引号处停止，其后的剩余头部内容原样进入错误文本与会话记录；现在头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾，覆盖分号分隔的剩余 Cookie、转义引号与单引号片段。[Issue #3776](https://github.com/can4hou6joeng4/boss-harness/issues/3776)
+- `session_export._TOKEN_PATTERNS[1]` 对 `Cookie` / `Set-Cookie` / `Authorization` / `Proxy-Authorization` 采用同一边界，`Authorization: Digest username="u", response=…` 不再只遮到第一个引号；`check_secret.py` 增加引号片段后续、转义引号与单引号用例（总项数 160 → 170），`check_export_privacy.py` 增加 Cookie 引号片段、Digest 头与 Authorization JSON 引号用例（总项数 211 → 217）；技术参考同步口径与计数。rc.824 固定源码探针：`redact_secrets` 返回 `Cookie: <redacted>"1"; session=…`，导出 Digest 头保留 `u", response=…`；修复版均整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.825` 和 Python `0.2.0rc825`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.824 - 2026-11-30
 
 - 根级 `llms.txt` 补充 `AGENTS.md` 入口：编码 Agent 按 llmstxt.org 读取仓库时能直接看到治理、验证与提交边界；`check_llms_txt.py` 将 `AGENTS.md` 纳入必需入口与结构片段，技术参考同步结构计数（10 → 11 项）。[Issue #3774](https://github.com/can4hou6joeng4/boss-harness/issues/3774)
