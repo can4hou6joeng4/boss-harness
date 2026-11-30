@@ -1,3 +1,10 @@
+## 0.2.0-rc.905 - 2026-12-01
+
+- 保存技能成功后把键盘焦点交回编辑入口：保存关闭编辑弹窗并触发正文重读，读取期间详情区卸载「编辑技能…」按钮，ModalSurface 交还的焦点退回页面根部，正文回来、按钮重新出现后也不会自动回来，连续调整技能时每一轮都要重新 Tab 进入详情区。[Issue #3941](https://github.com/can4hou6joeng4/boss-harness/issues/3941) 新增 `skillFocusAfterSave.ts` 纯函数，正文按本次保存重读完成且入口存在时，只在焦点仍位于页面根部或该入口时接管。保存成功由 `WorkspaceSkillDialogs.tsx` 上报 id，`AppShell.tsx` 生成单调 token 并经 `WorkspacePages.tsx` 传到技能页；`WorkspaceSkills.tsx` 等请求代数与本次保存一致、正文加载完成、编辑入口重新出现后结算，选中项已切换、读取失败或用户已把焦点移到别处时不抢占；挂载时已有的回执视为已消费，返回技能页不补做聚焦。
+- 新增 `check_skill_save_focus.py` 固定纯函数、各层接线、等待顺序与反向断言，并用 Node 加载真实模块核对 6 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `WorkspaceSkills` 与 `WorkspaceSkillDialogs` 核对保存后焦点回到「编辑技能…」、正文重读期间用户移开后不抢占、读取失败时不接管、挂载时已有回执不补做聚焦；未修复源码上保存后焦点停在页面根部，正文回来、按钮重新出现后也不回来。
+- 源码候选更新为 npm `0.2.0-rc.905` 和 Python `0.2.0rc905`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.904 - 2026-12-01
 
 - 新建技能成功后选中并聚焦新技能条目：创建成功关闭弹窗并刷新目录，但列表仍停在原选中项或无选中，焦点回到「新建技能…」，新技能还可能被当前筛选隐藏。[Issue #3939](https://github.com/can4hou6joeng4/boss-harness/issues/3939) 新增 `skillFocusAfterCreate.ts` 纯函数，技能尚未出现时等待，出现后只有焦点仍在「新建技能…」或页面根部时才接管。新建成功由 `WorkspaceSkillDialogs.tsx` 上报 id，`AppShell.tsx` 生成单调 token 并经 `WorkspacePages.tsx` 传到技能页；`WorkspaceSkills.tsx` 等目录刷新出现该技能后清除筛选、选中新技能并把焦点移到新条目；挂载时已有的回执视为已消费，返回技能页不补做聚焦。
