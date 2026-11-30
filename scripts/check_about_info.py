@@ -42,26 +42,38 @@ FRAGMENTS = (
     '{ label: "内核协议", value: aboutValue(environment.kernelProtocol) },',
     'value: environment.kernelConnected ? "已连接" : "未连接"',
     "export function aboutDiagnostics(environment: AboutEnvironment): string {",
-    'return ["BOSS Harness 诊断信息", ...aboutFields(environment).map(field => `${field.label}：${field.value}`)].join("\\n");',
+    "export function aboutProtocolNote(environment: AboutEnvironment): string {",
+    "const desktop = aboutValue(environment.protocolVersion);",
+    "const kernel = aboutValue(environment.kernelProtocol);",
+    'if (desktop === ABOUT_UNKNOWN || kernel === ABOUT_UNKNOWN || desktop === kernel) return "";',
+    "return `内核协议 ${kernel} 与桌面协议 ${desktop} 不一致；连接按兼容规则工作，反馈时请附上诊断信息。`;",
+    "const note = aboutProtocolNote(environment);",
+    'return ["BOSS Harness 诊断信息", ...aboutFields(environment).map(field => `${field.label}：${field.value}`),',
+    '...(note ? [`协议核对：${note}`] : [])].join("\\n");',
     " * 不包含路径、凭据、会话内容或任何本机状态目录。",
 )
 
 DIALOG_FRAGMENTS = (
+    'import { aboutDiagnostics, aboutFields, aboutProtocolNote } from "../data/aboutInfo";',
     "const [kernelInfo, setKernelInfo] = useState<{ version: string | null; protocol: string | null }>({ version: null, protocol: null });",
     'if (!isOpen || section !== "about") { setKernelInfo({ version: null, protocol: null }); return; }',
     "const unsubscribe = window.boss?.onNotification(notification => {",
     'if (notification.method === "harness/connectionStatus") read();',
     "return () => { cancelled = true; unsubscribe?.(); };",
     "{ version: status.serverVersion ?? null, protocol: status.protocolVersion ?? null }",
+    "const aboutProtocolNotice = aboutProtocolNote(aboutEnvironment);",
+    '{aboutProtocolNotice && <p className="settings-about-protocol" role="status">{aboutProtocolNotice}</p>}',
 )
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { aboutValue, aboutPlatformLabel, aboutFields, aboutDiagnostics } = await import(pathToFileURL(process.argv[1]).href);
+const { aboutValue, aboutPlatformLabel, aboutFields, aboutProtocolNote, aboutDiagnostics } = await import(pathToFileURL(process.argv[1]).href);
 const env = {
   appVersion: "0.2.0-rc.700", protocolVersion: "0.2.0", kernelVersion: "0.2.0rc700", kernelProtocol: "0.1.0",
   electron: "40.0.0", chrome: "140.0.0", node: "24.0.0", platform: "darwin", kernelConnected: true,
 };
+const equalEnv = { ...env, kernelProtocol: "0.2.0" };
+const missingEnv = { ...env, kernelProtocol: undefined };
 const pair = field => [field.label, field.value];
 const result = {
   values: [
@@ -86,7 +98,15 @@ const result = {
     aboutFields(env).map(pair),
     aboutFields({ kernelConnected: false }).map(pair),
   ],
-  diagnostics: [aboutDiagnostics(env)],
+  notes: [
+    aboutProtocolNote(env),
+    aboutProtocolNote(equalEnv),
+    aboutProtocolNote(missingEnv),
+    aboutProtocolNote({ ...env, protocolVersion: "" }),
+    aboutProtocolNote({ ...env, kernelProtocol: 2 }),
+    aboutProtocolNote({ ...env, kernelProtocol: " 0.2.0 " }),
+  ],
+  diagnostics: [aboutDiagnostics(env), aboutDiagnostics(equalEnv), aboutDiagnostics(missingEnv)],
 };
 process.stdout.write(JSON.stringify(result));
 """
@@ -117,19 +137,27 @@ EMPTY_FIELDS = [
     ["内核", "未连接"],
 ]
 EXPECTED_FIELDS = (FULL_FIELDS, EMPTY_FIELDS)
-EXPECTED_DIAGNOSTICS = (
+MISMATCH_NOTE = "内核协议 0.1.0 与桌面协议 0.2.0 不一致；连接按兼容规则工作，反馈时请附上诊断信息。"
+EXPECTED_NOTES = (MISMATCH_NOTE, "", "", "", "", "")
+_DIAGNOSTIC_HEAD = (
     "BOSS Harness 诊断信息\n"
     "应用版本：0.2.0-rc.700\n"
     "协议版本：0.2.0\n"
     "内核版本：0.2.0rc700\n"
-    "内核协议：0.1.0\n"
-    "Electron：40.0.0\n"
+)
+_DIAGNOSTIC_TAIL = (
+    "\nElectron：40.0.0\n"
     "Chromium：140.0.0\n"
     "Node：24.0.0\n"
     "平台：macOS\n"
-    "内核：已连接",
+    "内核：已连接"
 )
-LABELS = {"values": "取值", "platforms": "平台", "fields": "条目", "diagnostics": "诊断文本"}
+EXPECTED_DIAGNOSTICS = (
+    _DIAGNOSTIC_HEAD + "内核协议：0.1.0" + _DIAGNOSTIC_TAIL + "\n协议核对：" + MISMATCH_NOTE,
+    _DIAGNOSTIC_HEAD + "内核协议：0.2.0" + _DIAGNOSTIC_TAIL,
+    _DIAGNOSTIC_HEAD + "内核协议：未知" + _DIAGNOSTIC_TAIL,
+)
+LABELS = {"values": "取值", "platforms": "平台", "fields": "条目", "notes": "协议说明", "diagnostics": "诊断文本"}
 
 
 def _read(relative: str) -> str:
@@ -182,6 +210,7 @@ def _compare_all(payload: dict) -> int:
     return (_compare(payload["values"], EXPECTED_VALUES, LABELS["values"])
             + _compare(payload["platforms"], EXPECTED_PLATFORMS, LABELS["platforms"])
             + _compare(payload["fields"], EXPECTED_FIELDS, LABELS["fields"])
+            + _compare(payload["notes"], EXPECTED_NOTES, LABELS["notes"])
             + _compare(payload["diagnostics"], EXPECTED_DIAGNOSTICS, LABELS["diagnostics"]))
 
 
@@ -193,8 +222,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_about_info.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_about_info.py")
-    if "共 31 项结构、17 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 31 项结构、17 项行为")
+    if "共 41 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 41 项结构、25 项行为")
     return 2
 
 

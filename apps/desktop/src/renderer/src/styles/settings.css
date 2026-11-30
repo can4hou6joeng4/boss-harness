@@ -623,6 +623,13 @@
   overflow-wrap: anywhere;
 }
 
+.settings-about-protocol {
+  margin: 12px 0 0;
+  color: var(--accent-warning, var(--text-main));
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.8;
+}
+
 .settings-about-actions {
   display: flex;
   align-items: center;

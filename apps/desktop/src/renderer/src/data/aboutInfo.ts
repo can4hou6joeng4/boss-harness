@@ -60,6 +60,23 @@ export function aboutFields(environment: AboutEnvironment): AboutField[] {
  * 复制用的诊断文本：只包含版本、平台与连接状态。
  * 不包含路径、凭据、会话内容或任何本机状态目录。
  */
+/**
+ * 内核握手协议与桌面协议常量不一致时的说明；任一端缺失、未知或相等时返回空串。
+ * 握手仍按兼容规则工作，这里只提示核对来源，不把不一致当成连接失败。
+ */
+export function aboutProtocolNote(environment: AboutEnvironment): string {
+  const desktop = aboutValue(environment.protocolVersion);
+  const kernel = aboutValue(environment.kernelProtocol);
+  if (desktop === ABOUT_UNKNOWN || kernel === ABOUT_UNKNOWN || desktop === kernel) return "";
+  return `内核协议 ${kernel} 与桌面协议 ${desktop} 不一致；连接按兼容规则工作，反馈时请附上诊断信息。`;
+}
+
+/**
+ * 复制用的诊断文本：只包含版本、平台与连接状态。
+ * 两端协议不一致时追加一行核对结论，避免反馈时还要手工比对两个版本。
+ */
 export function aboutDiagnostics(environment: AboutEnvironment): string {
-  return ["BOSS Harness 诊断信息", ...aboutFields(environment).map(field => `${field.label}：${field.value}`)].join("\n");
+  const note = aboutProtocolNote(environment);
+  return ["BOSS Harness 诊断信息", ...aboutFields(environment).map(field => `${field.label}：${field.value}`),
+    ...(note ? [`协议核对：${note}`] : [])].join("\n");
 }
