@@ -407,6 +407,12 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive('"Authorization": "SSWS abcdefgh"'),
+        f'"Authorization": "{SECRET_MARK}"', "引号认证头")
+    checked += _expect_value(redactor.counts["secrets"], 2, "引号认证头计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive('"Authorization": "Basic ' + "dXNlcjpwYXNz" + 'd29yZA=="'),
         f'"Authorization": "{SECRET_MARK}"', "Authorization JSON 引号")
     checked += _expect_value(redactor.counts["secrets"], 2, "Authorization JSON 引号计数")

@@ -1,3 +1,9 @@
+## 0.2.0-rc.836 - 2026-11-30
+
+- 脱敏覆盖引号包裹的认证头：`redact_secrets` 的认证头分支要求头名后直接是 `:`、值后直接是 scheme，结构化日志中的 `"Authorization": "SSWS …"`、`Authorization: "SSWS …"`、`"Proxy-Authorization": "Hawk …"` 均原样保留；现在新增双引号 / 单引号分支，保留头名与分隔符（含 JSON 键名后的引号），值整段替换并保留引号，未加引号的既有 Bearer / Basic / Digest / Token / 自定义 scheme 输出不变。[Issue #3799](https://github.com/can4hou6joeng4/boss-harness/issues/3799)
+- `check_secret.py` 增加 JSON 双引号键名 / 值、单引号、Proxy Hawk 与引号 Bearer 整值用例（总项数 226 → 240）；`check_export_privacy.py` 增加引号认证头导出回归（总项数 233 → 235）；技术参考同步口径与计数。rc.835 固定源码探针：四种引号形式旧版均返回原文；修复版保留引号并整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.836` 和 Python `0.2.0rc836`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.835 - 2026-11-30
 
 - 赋值脱敏覆盖口令短语与更多密钥键名：`redact_secrets` 的键名清单原先缺少 `passphrase`、`api_secret`、`app_secret`、`consumer_secret`，`passphrase=…`、`db_passphrase="…"`、`apiSecret=…`、`appSecret=…`、`consumerSecret=…` 均原样进入错误文本与会话记录；现在这些键名（含下划线 / 连字符 / 驼峰拼写）按同一规则替换，引号值保留引号，`notpassphrase=` 等普通词不误替换。[Issue #3797](https://github.com/can4hou6joeng4/boss-harness/issues/3797)
