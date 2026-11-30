@@ -60,7 +60,16 @@ DIALOG_FRAGMENTS = (
     "number(status.result.exportedTurnCount)",
     "data-export-owner={threadId}",
     "data-export-reveal",
-    "window.boss?.revealExported?.()",
+    'const [revealStatus, setRevealStatus] = useState<"idle" | "shown" | "missing">("idle");',
+    'useEffect(() => { setRevealStatus("idle"); }, [status.kind]);',
+    "const reveal = async () => {",
+    "const shown = await window.boss?.revealExported?.();",
+    'setRevealStatus(shown ? "shown" : "missing");',
+    "onClick={() => { void reveal(); }}",
+    'data-export-reveal-status="shown"',
+    'data-export-reveal-status="missing"',
+    "已在文件管理器中显示。",
+    "未能定位文件，请按保存的文件名手动打开。",
     "const [initialDefaults] = useState(readExportDefaults);",
     "const [view, setView] = useState<ExportView>(initialDefaults.view);",
     "const [format, setFormat] = useState<ExportFormat>(initialDefaults.format);",
@@ -172,6 +181,16 @@ def check_export_dialog() -> int:
         dialog,
         DIALOG,
     )
+    # 揭示：先按主进程布尔结果落状态，按钮经 reveal 调用，不直接丢弃结果。
+    checked += _ordered(
+        (
+            "const reveal = async () => {",
+            "const shown = await window.boss?.revealExported?.();",
+            'setRevealStatus(shown ? "shown" : "missing");',
+        ),
+        dialog,
+        DIALOG,
+    )
     # 反向断言：确认不能被短路，关闭不能绕过保存锁定，弹窗必须使用 requestClose。
     for forbidden in ("acknowledgePlaintext: true", "closeDisabled={false}", "onClose={onClose}",
                       "const requestClose = () => { onClose(); };"):
@@ -179,6 +198,12 @@ def check_export_dialog() -> int:
             raise ValueError(f"{DIALOG} 的导出弹窗不得包含 {forbidden}")
     if re.search(r"acknowledgePlaintext:\s*includeToolResults\s*[,}]", dialog):
         raise ValueError(f"{DIALOG} 的 acknowledgePlaintext 必须同时要求 includeToolResults 与 acknowledged")
+    # 反向断言：揭示调用不得携带路径参数，结果不得再被 void 丢弃。
+    for call in re.finditer(r"revealExported\?\.\(([^)]*)\)", dialog):
+        if call.group(1).strip():
+            raise ValueError(f"{DIALOG} 的 revealExported() 不得携带参数，路径只留在主进程")
+    if re.search(r"void\s+window\.boss\?\.revealExported", dialog):
+        raise ValueError(f"{DIALOG} 必须按 revealExported() 的布尔结果给出回执，不能直接丢弃")
     # 反向断言：偏好只存两个枚举；不得记录会话、标题、路径或正文，初始选择也不得写死。
     for forbidden in ("threadId", "title", "filePath", "suggestedFileName", "content"):
         if forbidden in defaults:
