@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPORT_MODULE = "harness/src/boss_harness/session_export.py"
 APPLICATION_MODULE = "harness/src/boss_harness/application.py"
 SECURITY_MODULE = "apps/desktop/src/main/security.ts"
+TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
+IDENTIFIER_PERSONAL_METHODS = ("_job_identifier", "_scrub_usage")
 
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.session import Entry, SessionStore  # noqa: E402
@@ -227,6 +229,16 @@ def _check_tool_projection(tree: ast.Module, source: str) -> int:
     if included < 0 or structured < 0 or included > structured:
         raise ValueError("_tool() 的默认分支必须只导出结构与状态")
     return len(TOOL_PROJECTION) + 3
+
+
+def _check_identifier_personal(tree: ast.Module, source: str) -> int:
+    """标识打码必须在方法体内同时保留，避免片段被挪到别处后检查仍通过。"""
+    for method in IDENTIFIER_PERSONAL_METHODS:
+        body = _method_source(tree, source, method)
+        for fragment in ("self.redactor.sensitive(", "self.redactor.personal("):
+            if fragment not in body:
+                raise ValueError(f"会话导出的 {method}() 必须同时脱敏并打码个人信息")
+    return len(IDENTIFIER_PERSONAL_METHODS)
 
 
 def _method_source(tree: ast.Module, source: str, method_name: str) -> str:
@@ -1072,12 +1084,17 @@ def check_export_privacy() -> int:
         raise ValueError("session_export.py 不得触碰目标文件：" + "、".join(writes))
     pipeline = _check_sensitive_pipeline(tree, export_text)
     tool = _check_tool_projection(tree, export_text)
+    identifiers = _check_identifier_personal(tree, export_text)
     behavior = _behavior_checks()
     thread = _export_thread_checks()
-    return (
+    total = (
         7 + len(PATH_SEGMENT_FRAGMENTS) + len(WIRE_BYTES_FRAGMENTS)
-        + len(EXPORT_THREAD_FRAGMENTS) + pipeline + tool + behavior + thread
+        + len(EXPORT_THREAD_FRAGMENTS) + pipeline + tool + identifiers + behavior + thread
     )
+    reference = _read(TECHNICAL_REFERENCE)
+    if f"总项数 {total}" not in reference:
+        raise ValueError(f"{TECHNICAL_REFERENCE} 的导出检查计数应为「总项数 {total}」")
+    return total
 
 
 def main() -> int:
