@@ -1,3 +1,8 @@
+## 0.2.0-rc.816 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.815` 已发布状态：2026-11-30 从 GitHub Release 下载 wheel、sdist 与清单，SHA-256 与 `SHA256SUMS.txt` 一致；annotated tag 与 `build-info.json`（schemaVersion 2）指向提交 `0225da95`；wheel 中 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境离线安装通过。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口，保留既有稳定表述。[Issue #3757](https://github.com/can4hou6joeng4/boss-harness/issues/3757)
+- 源码候选更新为 npm `0.2.0-rc.816` 和 Python `0.2.0rc816`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.815 - 2026-11-28
 
 - 新建与分叉会话在索引提交前同步会话目录：`_write_new()` 已对临时文件 `fsync`，但 `os.link` 新增的目录项和临时名删除没有同步；索引库位于另一个目录，若索引行先落盘而源 rollout 的目录项未落盘，重启时 `_refresh_threads()` 会把索引行当作源已删除并清掉，刚成功的会话静默消失。现在按删除意图与检查点发布的既有屏障，在 `_index_thread()` 前调用 `_fsync_directory(self.root)`。[Issue #3755](https://github.com/can4hou6joeng4/boss-harness/issues/3755)
