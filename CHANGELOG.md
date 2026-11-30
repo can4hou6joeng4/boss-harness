@@ -1,3 +1,8 @@
+## 0.2.0-rc.824 - 2026-11-30
+
+- 根级 `llms.txt` 补充 `AGENTS.md` 入口：编码 Agent 按 llmstxt.org 读取仓库时能直接看到治理、验证与提交边界；`check_llms_txt.py` 将 `AGENTS.md` 纳入必需入口与结构片段，技术参考同步结构计数（10 → 11 项）。[Issue #3774](https://github.com/can4hou6joeng4/boss-harness/issues/3774)
+- 源码候选更新为 npm `0.2.0-rc.824` 和 Python `0.2.0rc824`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.823 - 2026-11-30
 
 - 错误文本脱敏覆盖 URL userinfo：`redact_secrets` 新增第五种形态，保留 scheme、抹掉 `user:pass@`；不含密码的 `scheme://user@` 保持不变，词边界仍为 ASCII。此前代理地址或带凭据端点的错误文本会泄露用户名与密码。[Issue #3772](https://github.com/can4hou6joeng4/boss-harness/issues/3772)
