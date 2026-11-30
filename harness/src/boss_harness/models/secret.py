@@ -170,21 +170,24 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     """抹掉文本里的凭据。
 
     `extra` 用于传入调用方已知的凭据原值：比起靠形态猜，直接按值替换最可靠。
+    原值及其 JSON 字符串转义、URL percent-encoded 变体统一收集后按长度降序替换，
+    避免较短原值先命中较长原值的前缀、把尾部留在输出里。
     """
     if not text:
         return text
     out = text
+    replacements: set[str] = set()
     for candidate in extra:
         if candidate and len(candidate) >= 6:
-            variants = {candidate}
+            replacements.add(candidate)
             escaped = json.dumps(candidate)[1:-1]
             if escaped != candidate:
-                variants.add(escaped)
+                replacements.add(escaped)
             encoded = quote(candidate, safe="")
             if encoded != candidate:
-                variants.add(encoded)
-            for variant in variants:
-                out = out.replace(variant, _REDACTED)
+                replacements.add(encoded)
+    for variant in sorted(replacements, key=len, reverse=True):
+        out = out.replace(variant, _REDACTED)
     out = _PATTERNS[0].sub(_redact_auth_header, out)
     out = _PATTERNS[1].sub(_REDACTED, out)
     out = _PATTERNS[2].sub(_redact_assignment, out)

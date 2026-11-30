@@ -1,3 +1,9 @@
+## 0.2.0-rc.849 - 2026-11-30
+
+- 重叠已知凭据按长度降序替换：`redact_secrets(text, extra=...)` 原先按 `extra` 顺序逐项替换，若同时提供前缀相同的两个已知凭据（如 `abcdefgh` 与 `abcdefghijkl`），先替换短值会把长值截成 `<redacted>ijkl`、尾部明文残留；现在原值及其 JSON 转义 / URL 编码变体统一收集为集合，按长度降序替换。[Issue #3826](https://github.com/can4hou6joeng4/boss-harness/issues/3826)
+- `check_secret.py` 增加重叠原值行为用例并同步结构片段（总项数 366 → 368）；技术参考同步口径与计数。rc.848 固定源码探针：旧版返回 `<redacted>ijkl`，修复版整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.849` 和 Python `0.2.0rc849`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.848 - 2026-11-30
 
 - 已知凭据替换覆盖 JSON 转义与 URL 编码变体：`redact_secrets(text, extra=...)` 原先只按原值做字面替换，错误文本或配置回显中的 JSON 字符串转义形式（含引号 / 反斜杠）与 URL percent-encoded 形式会漏掉；现在对每个长度至少 6 的已知原值同时替换原值、`json.dumps` 内容与 `quote(safe="")` 编码，变体仅在 `extra` 提供时生效。[Issue #3824](https://github.com/can4hou6joeng4/boss-harness/issues/3824)
