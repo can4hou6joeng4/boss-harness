@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { WorkspaceInstructionsText } from "@boss-harness/protocol";
 import { harnessErrorText, readWorkspaceInstructions, writeWorkspaceInstructions } from "../data/harnessBridge";
 import { workspaceInstructionBytesOf, workspaceInstructionStatusOf, workspaceInstructionWriteOf } from "../data/workspaceInstructions";
+import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 
 export interface WorkspaceInstructionsEditorProps {
   open: boolean;
@@ -47,6 +48,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
   openRef.current = props.open;
   const mountedRef = useRef(true);
   const saveAttempt = useRef(0);
+  /** 保存回执：按钮在保存期间禁用，结束（含失败）后恢复时把焦点交回该按钮。 */
+  const saveFocus = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; saveAttempt.current += 1; };
@@ -94,6 +98,16 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     return () => { active = false; };
   }, [props.open, props.connected]);
   useEffect(() => { reportDirty?.(props.open && dirty); }, [props.open, dirty, reportDirty]);
+  useLayoutEffect(() => {
+    if (!saveFocus.current || saving) return;
+    saveFocus.current = false;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.instructionsSave !== undefined;
+    const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-instructions-save]") ?? null;
+    // 保存结束（含失败）按钮恢复后接管；用户已移到别处时不抢占。
+    if (!shouldFocusInstructionsEntry(button !== null, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [saving, info, loading]);
   if (!props.open) return null;
   const bytes = byteLength(content);
   const limit = info?.limitBytes ?? 8 * 1024;
@@ -114,6 +128,7 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     if (saving || overLimit || !info || !props.connected) return;
     const attempt = ++saveAttempt.current;
     const payload = content;
+    saveFocus.current = true;
     setSaving(true); setError(""); setNotice("");
     try {
       const response = await writeWorkspaceInstructions(payload);
@@ -143,7 +158,7 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       if (saveAttempt.current === attempt) setSaving(false);
     }
   };
-  return <div className="context-panel-instructions-editor">
+  return <div className="context-panel-instructions-editor" ref={rootRef}>
     <div className="context-panel-instructions-editor-head">
       <strong>工作区常驻说明</strong>
       <span>{loading ? "正在读取…" : info ? `${info.path} · ${STATUS_TEXT[info.status]}` : "尚未读取"}{dirty ? " · 未保存" : ""}</span>
@@ -154,7 +169,7 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     <div className="context-panel-instructions-editor-actions">
       <span className={overLimit ? "context-panel-warning" : "context-panel-note"} role={overLimit ? "alert" : undefined}>{bytes.toLocaleString("zh-CN")} / {limit.toLocaleString("zh-CN")} 字节{overLimit ? "，超出上限，无法保存" : ""}</span>
       <button type="button" className="secondary-button" onClick={close} disabled={saving}>{confirmDiscard ? "确认丢弃修改" : "关闭"}</button>
-      <button type="button" className="solid-button" onClick={() => { void save(); }} disabled={!info || loading || saving || overLimit || !props.connected}>{saving ? "正在保存…" : "保存"}</button>
+      <button type="button" className="solid-button" data-instructions-save onClick={() => { void save(); }} disabled={!info || loading || saving || overLimit || !props.connected}>{saving ? "正在保存…" : "保存"}</button>
     </div>
     {saving && <p className="context-panel-note" role="status">正在保存，完成前不能关闭。</p>}
     {notice && <p className="context-panel-note" role="status">{notice}</p>}

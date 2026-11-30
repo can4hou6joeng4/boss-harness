@@ -1,3 +1,10 @@
+## 0.2.0-rc.909 - 2026-12-01
+
+- 工作区说明编辑器关闭与保存后保持键盘焦点：关闭内联编辑器会卸载「编辑」与「保存」按钮，焦点退回页面根部；保存期间「保存」按钮禁用并显示「正在保存…」，完成（含失败）后焦点也不会回来，连续修改说明时每一轮都要重新 Tab 进入编辑器。[Issue #3950](https://github.com/can4hou6joeng4/boss-harness/issues/3950) 新增 `instructionsFocus.ts` 纯函数，入口重新出现且可用时只在焦点仍位于页面根部或目标按钮时接管。`WorkspaceInstructionsSection.tsx` 在关闭时记录回执，等编辑入口可用后交回焦点；`WorkspaceInstructionsEditor.tsx` 在保存开始时记录回执，等保存结束、按钮恢复后交回，保存失败同样恢复；用户已把焦点移到别处时不抢占。
+- 新增 `check_instructions_focus.py` 固定纯函数、两处接线与反向断言，并用 Node 加载真实模块核对 6 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `WorkspaceInstructionsSection` 与 `WorkspaceInstructionsEditor` 核对关闭后回到编辑入口、保存完成后回到「保存」、保存失败回到按钮且错误可见、保存期间用户移开后不抢占、有未保存修改时二次确认关闭后回到编辑入口；未修复源码上关闭与保存后焦点均停在页面根部。
+- 源码候选更新为 npm `0.2.0-rc.909` 和 Python `0.2.0rc909`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.908 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.907` 已发布状态：English summary 与「发布状态」更新为 rc.907，记录聚合 rc.902–rc.907 六个源码候选（5 个影响使用者）、tag 提交 `f498ac970801493f89b23ca88c44ed32c73bc6a5`、资产字节数与 SHA-256（wheel 414989 / `a3e2553a…`、sdist 375722 / `fc37124d…`、`build-info.json` 606 / `4fe0dcef…`、`SHA256SUMS.txt` 286 / `58b4974a…`）、下载复核、wheel 与 sdist 各 59 项内核源码与两种分发包的 Python 3.12 隔离安装结果与主干 Build（46533378362）；「已具备」补充审批通知聚焦审批卡与技能新建 / 保存 / 重新读取 / 刷新目录后的焦点接管。[Issue #3948](https://github.com/can4hou6joeng4/boss-harness/issues/3948)
