@@ -71,11 +71,22 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   const empty = searchEmptyCopy(query, shownMessageState, searchMessages);
   const status = searchStatusText(query, rows.length, messageOptions.length, shownMessageState, hitsTruncated);
   const inputRef = useRef<HTMLInputElement>(null), resultsRef = useRef<HTMLDivElement>(null);
+  const recentRef = useRef<HTMLDivElement>(null);
+  // 移除后要接住焦点：先记下目标序号，等列表更新后落到下一项，删空时回到搜索框。
+  const pendingRecentFocus = useRef<number | null>(null);
   const listId = useId(), statusId = useId();
   const selected = Math.max(0, options.findIndex(option => option.key === selectedKey));
   useLayoutEffect(() => {
     resultsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [selected, options[selected]?.key]);
+  useLayoutEffect(() => {
+    const index = pendingRecentFocus.current;
+    if (index === null) return;
+    pendingRecentFocus.current = null;
+    const buttons = recentRef.current?.querySelectorAll<HTMLButtonElement>(".search-recent-remove");
+    const target = buttons?.length ? buttons[Math.min(index, buttons.length - 1)] : null;
+    if (target) target.focus(); else inputRef.current?.focus();
+  }, [recent]);
   useEffect(() => {
     const needle = query.trim();
     if (!searchMessages || codePointLength(needle) < MESSAGE_SEARCH_MIN_LENGTH) {
@@ -140,13 +151,13 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     }} />{query && <button type="button" className="search-clear" aria-label="清除搜索" onClick={() => { setQuery(""); setSelectedKey(null); inputRef.current?.focus(); }}><IconClose size={15} /></button>}</div>
     <div className="search-results" ref={resultsRef}>
       <p id={statusId} role="status">{status}</p>
-      {!query.trim() && recent.length > 0 && <div className="search-recent" role="group" aria-label="最近搜索">
+      {!query.trim() && recent.length > 0 && <div className="search-recent" role="group" aria-label="最近搜索" ref={recentRef}>
         <span className="search-recent-label">最近搜索</span>
-        {recent.map(term => <span className="search-recent-item" key={term}>
+        {recent.map((term, index) => <span className="search-recent-item" key={term}>
           <button type="button" className="search-recent-chip" title={term} onClick={() => { setQuery(term); setSelectedKey(null); inputRef.current?.focus(); }}>{term}</button>
-          <button type="button" className="search-recent-remove" aria-label={`从最近搜索中移除「${term}」`} title="从最近搜索中移除" onClick={() => setRecent(removeRecentSearch(term))}><IconClose size={11} /></button>
+          <button type="button" className="search-recent-remove" aria-label={`从最近搜索中移除「${term}」`} title="从最近搜索中移除" onClick={() => { pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}><IconClose size={11} /></button>
         </span>)}
-        <button type="button" className="search-recent-clear" onClick={() => { clearRecentSearches(); setRecent([]); }}>清除</button>
+        <button type="button" className="search-recent-clear" onClick={() => { pendingRecentFocus.current = 0; clearRecentSearches(); setRecent([]); }}>清除</button>
       </div>}
       <div id={listId} role="listbox" aria-label="聊天与消息搜索结果">
         {codePointLength(query.trim()) >= MESSAGE_SEARCH_MIN_LENGTH && searchMessages && <>
