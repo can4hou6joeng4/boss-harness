@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PendingApproval, RuntimeResourceOwner, RuntimeResourcesReadResponse } from "@boss-harness/protocol";
 import { ModalSurface } from "./ModalSurface";
 import { configuredModels, harnessErrorText, listPendingApprovals, listQueue, listTools, readConfig, readRuntimeResources, readTaskStatus } from "../data/harnessBridge";
@@ -7,6 +7,7 @@ import { approvalRemainingText, approvalUrgency } from "../data/pendingApprovals
 import { compactionSourceLabel } from "../data/compactionSettings";
 import { cockpitTabId, cockpitTabIndexForKey, cockpitTabPanelId, type CockpitTab } from "../data/cockpitTabs";
 import { formatLocalClock } from "../data/timeFormat";
+import { shouldFocusCockpitRefresh } from "../data/cockpitRefreshFocus";
 import {
   approvalPolicyLabel,
   capabilitySourceLabel,
@@ -142,6 +143,9 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
   const epoch = useRef(0);
   const checkEpoch = useRef(0);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  /** 手动刷新回执：读取期间按钮被禁用，结束后（含失败）恢复时把焦点交回该按钮。 */
+  const refreshFocus = useRef<"wait" | "loading" | null>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
 
   /** WAI-ARIA Tabs：方向键先移动焦点，再切换分区；其余按键保留默认行为。 */
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -255,6 +259,23 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
     };
   }, [isOpen, harnessUp, load]);
 
+  useLayoutEffect(() => {
+    const pending = refreshFocus.current;
+    if (!pending) return;
+    // 关闭面板后不再接管焦点；重新打开不会沿用旧回执。
+    if (!isOpen) { refreshFocus.current = null; return; }
+    // 先见到读取态，再等它结束：按钮在读取期间禁用，不能在禁用时结算。
+    if (loading) { refreshFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    refreshFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.cockpitRefresh !== undefined;
+    const button = toolbarRef.current?.querySelector<HTMLButtonElement>("[data-cockpit-refresh]") ?? null;
+    // 读取结束后焦点退回页面根部或仍在该按钮时接管；用户已移到别处时不抢占。
+    if (!shouldFocusCockpitRefresh(button !== null && !button.disabled, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [isOpen, loading, harnessUp]);
+
   if (!isOpen) return null;
 
   const { config, resources, approvals, approvalsTruncated: approvalsTruncatedRaw, approvalsTotal, tools, models, queue } = snapshot;
@@ -274,7 +295,7 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
 
   return (
     <ModalSurface title="运行状态" onClose={onClose} className="cockpit-dialog">
-      <div className="cockpit-toolbar">
+      <div className="cockpit-toolbar" ref={toolbarRef}>
         <div className="cockpit-tabs-row" role="tablist" aria-label="运行状态分区" onKeyDown={onTabKeyDown}>
           {TABS.map((tab, index) => (
             <button key={tab.key} className={`cockpit-tab-btn ${activeTab === tab.key ? "active" : ""}`}
@@ -286,8 +307,8 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
             </button>
           ))}
         </div>
-        <button className="cockpit-refresh" type="button" disabled={!harnessUp || loading}
-          onClick={() => { void load(false); }}>{loading && loadedOnce ? "刷新中…" : "刷新"}</button>
+        <button className="cockpit-refresh" type="button" data-cockpit-refresh disabled={!harnessUp || loading}
+          onClick={() => { refreshFocus.current = "wait"; void load(false); }}>{loading && loadedOnce ? "刷新中…" : "刷新"}</button>
       </div>
       <div className="cockpit-body">
         <p className="dialog-note cockpit-notice">
