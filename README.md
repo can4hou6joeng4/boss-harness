@@ -195,6 +195,10 @@ flowchart LR
 
 平台接入由 `boss-agent-cli` 提供，本项目不内置平台协议。平台支持范围、登录方式与风控行为以上游 CLI 为准；平台登录使用隔离浏览器分区，模型与普通 renderer 不接收平台 Cookie。
 
+**导出的会话会包含什么？脱敏到什么程度？**
+
+导出默认省略工具结果，只保留结构与执行状态；凭据、环境变量、本机路径与候选人信息分别以固定标记打码，已知凭据连同 JSON 转义与 URL 编码形式一并替换。导出是只读操作：不修改会话，也不调用模型或工具。
+
 ## 模型与运行时配置
 
 桌面默认使用 OpenAI Responses，通过 `BOSS_HARNESS_PROVIDER` 可选择 `openai`、`anthropic` 或 `none`，设为 `auto` 与不设置等价；空值或只有空白时按默认 `openai` 处理。
@@ -273,6 +277,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 - **What happens after a write times out or disconnects?** The kernel pauses and asks for verification instead of retrying from a guess. Continuing an interrupted turn does not re-run completed tools, and new writes still require per-call approval.
 - **What can I do without a model key?** With `none` you can run local self-checks, inspect the tool catalog and execute read-only commands. `none` disables the model only; recruiting CLI commands can still run.
 - **Which recruiting platforms are supported?** Platform access comes from `boss-agent-cli`; this repository does not embed platform protocols. Login runs in an isolated browser partition, and neither the model nor the ordinary renderer receives platform cookies.
+- **What does a session export include, and how is it redacted?** Tool results are omitted by default; the export keeps structure and execution status. Credentials, environment values, local paths and candidate details are replaced with fixed markers, and known credentials are replaced in JSON-escaped and URL-encoded forms too. Export is read-only: it does not modify the session or call the model and tools.
 
 See [Quick start](#快速开始) for setup. To run the same source checks and offline behavior checks as CI, use `npm run check` with the prerequisites in the [development guide](CONTRIBUTING.md).
 

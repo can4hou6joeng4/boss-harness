@@ -1,3 +1,9 @@
+## 0.2.0-rc.854 - 2026-11-30
+
+- README 常见问题增加会话导出说明：中文 FAQ 与英文 Common questions 同步新增一条，说明导出默认省略工具结果、保留结构与执行状态，凭据 / 环境变量 / 本机路径 / 候选人信息按固定标记打码（已知凭据含 JSON 转义与 URL 编码变体），导出只读、不调用模型或工具。[Issue #3836](https://github.com/can4hou6joeng4/boss-harness/issues/3836)
+- `check_readme_stability.py` 增加对应英文稳定表述，结构计数 28 → 29；技术参考同步描述与计数。首页不写版本号或批次变化。
+- 源码候选更新为 npm `0.2.0-rc.854` 和 Python `0.2.0rc854`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.853 - 2026-11-30
 
 - 导出时间字段同样默认脱敏：回合头 `startedAt` / `completedAt`、分支摘要与压缩摘要的 `createdAt`、会话元数据 `createdAt` 此前按持久记录原值导出，外部改写会话文件可让凭据随导出离开工作台。[Issue #3834](https://github.com/can4hou6joeng4/boss-harness/issues/3834) 现在统一经长度校验（64）与 `Redactor.sensitive()`；合法 ISO 时间不变，非法值按缺失显示。
