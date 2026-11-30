@@ -1,3 +1,8 @@
+## 0.2.0-rc.845 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.844` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `979b2f5b`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3818](https://github.com/can4hou6joeng4/boss-harness/issues/3818)
+- 源码候选更新为 npm `0.2.0-rc.845` 和 Python `0.2.0rc845`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.844 - 2026-11-30
 
 - 脱敏覆盖 GitLab 其余令牌类型与 Terraform Cloud 令牌：GitLab 分支从 `glpat-` 扩展为 `glpat-` / `glrt-` / `glptt-` / `gldt-` / `glsoat-` / `glft-`，新增 Terraform Cloud `atlasv1.` 前缀，均按公开格式设置 20 字符长度下限与 ASCII 结尾边界；这些令牌此前会原样进入错误文本与会话导出。[Issue #3816](https://github.com/can4hou6joeng4/boss-harness/issues/3816)
