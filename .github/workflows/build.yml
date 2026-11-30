@@ -673,6 +673,8 @@ jobs:
         run: python scripts/check_queue_batch_focus.py
       - name: Verify queue edit focus
         run: python scripts/check_queue_edit_focus.py
+      - name: Verify skill delete focus
+        run: python scripts/check_skill_delete_focus.py
       - name: Verify skill editor close
         run: python scripts/check_skill_editor_close.py
       - name: Verify skill chips

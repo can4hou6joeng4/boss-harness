@@ -1,3 +1,10 @@
+## 0.2.0-rc.900 - 2026-12-01
+
+- 删除技能成功后把焦点移到相邻技能条目：删除确认框关闭时 ModalSurface 会把焦点还给详情区的「删除技能」按钮，随后目录刷新移除该技能，选中项与详情区一起卸载，焦点退回页面根部，连续整理技能时每一轮都要重新 Tab 进入列表。[Issue #3931](https://github.com/can4hou6joeng4/boss-harness/issues/3931) 新增 `skillFocusAfterDelete.ts` 纯函数，沿删除前顺序优先返回下一个仍有技能行的条目，其次前一个，没有其它技能时返回 undefined；相邻回退与 `queueFocusAfterRemoval.ts` 保持一致，行为用例同时核对两者不漂移。删除成功由 `WorkspaceSkillDialogs.tsx` 上报技能 id，`AppShell.tsx` 生成单调 token 并经 `WorkspacePages.tsx` 传到技能页；`WorkspaceSkills.tsx` 收到回执时先记录删除前顺序（技能已不在列表时不接管，避免返回页面时把焦点抢到首行），等目录刷新真正移除该技能后结算：详情区按钮或页面根部才接管，用户已把焦点移到别处时不抢占，没有技能行时回到工具栏第一个可用按钮，列表整体卸载时不强行设置。
+- 新增 `check_skill_delete_focus.py` 固定纯函数结构、各层接线、顺序与反向断言，并用 Node 加载真实模块核对 5 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `WorkspaceSkills` 与 `WorkspaceSkillDialogs` 核对删除中间条目后移到下一个、删除末位后移到前一个、删除首项后移到下一个、删除后立即把焦点移开时不抢占、删空后回到「新建技能…」；未修复源码上删除中间技能后焦点落到页面根部。
+- 源码候选更新为 npm `0.2.0-rc.900` 和 Python `0.2.0rc900`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.899 - 2026-12-01
 
 - 队列编辑框关闭后把焦点交回编辑入口：截断正文需要先异步读取全文，读取期间被禁用的「编辑」按钮会让 ModalSurface 记录的触发元素退化为页面根部；保存期间按钮同样被禁用，条目也可能在编辑期间被投递或撤回而自动关闭编辑框，关闭后焦点停在页面根部。[Issue #3929](https://github.com/can4hou6joeng4/boss-harness/issues/3929) 新增 `queueFocusAfterEdit.ts` 纯函数，优先回到仍在列表中的原条目，其次沿打开编辑前的顺序回退相邻可编辑条目，没有可编辑条目时返回 undefined；相邻回退与 `queueFocusAfterRemoval.ts` 保持一致，行为用例同时核对两者不漂移。面板在打开编辑前记录编辑按钮顺序，监听 `editing` 从非空到空的过渡覆盖取消、保存与条目离开后的自动关闭，ModalSurface 卸载后结算：焦点已被交还到仍连接的编辑入口时不重复设置，落点为页面根部时交给原条目或相邻编辑入口，没有再回退列表内仍可用的按钮，队列已空并卸载时不强行设置。
