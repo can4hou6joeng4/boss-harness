@@ -182,7 +182,9 @@ TOOL_PROJECTION = (
     "for key, value in list(arguments.items())[:40]:",
     "name = str(key)[:64]",
     "elif key in _SAFE_ARGUMENTS and (isinstance(value, (int, float, bool)) or value is None",
-    'out[name] = f"{OMITTED}（{_describe_value(value)}）"',
+    'out[name] = f"{OMITTED}（{_describe_value(value, self.redactor)}）"',
+    'return redactor.personal(redactor.sensitive(str(key)))[:40]',
+    'shape["fields"] = {name(key): _describe_value(value, redactor) for key, value in list(data.items())[:24]}',
     "return self._scrub_json(out, personal=not self.include)",
     'redactor.collect_personal(result.get("data"))',
     'redactor.collect_personal(result.get("error"))',
@@ -191,7 +193,7 @@ TOOL_PROJECTION = (
     'text = json.dumps(self._scrub_json(body, personal=False), ensure_ascii=False, indent=2,',
     'unit["result"] = {"included": True, "text": _clip(text, MAX_RESULT_CHARS)}',
     '"data": _structure(result.get("data"), self.redactor),',
-    '"pagination": _pagination(result.get("pagination")),',
+    '"pagination": _pagination(result.get("pagination"), self.redactor),',
     '"hintCount": len(result["hints"]) if isinstance(result.get("hints"), list) else 0,',
     "return _wire_bytes(render(meta, units[:count], counts, len(units), max_bytes, queue))",
     "if size(keep) > max_bytes:",
@@ -956,6 +958,18 @@ def _export_thread_checks() -> int:
             checked += _expect_value(
                 (name in pii["content"], pii["redactions"]["personalInfo"]),
                 (False, 3), "标识字段个人信息打码（3 处）")
+            store.append(ident_id, Entry(
+                type="item", id="item-struct",
+                payload={"kind": "toolCall", "turnId": "turn-2", "toolName": "boss_geek",
+                         "status": "completed", "toolArguments": {"query": "x"},
+                         "result": {"data": {"name": name, name: 1},
+                                    "pagination": {"total_kind": f"kind-{name}"}}}))
+            structure = export_thread(
+                store, ident_id, branch=False, fmt="json", include_tool_results=False,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            checked += _expect_value(
+                (name in structure["content"], structure["redactions"]["personalInfo"]),
+                (False, 6), "结构投影个人信息打码（6 处）")
     return checked
 
 

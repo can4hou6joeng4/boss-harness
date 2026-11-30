@@ -1,3 +1,9 @@
+## 0.2.0-rc.859 - 2026-11-30
+
+- 导出结构投影与分页按个人信息打码：`_describe_value()` 在「对象（字段：…）」描述中直接拼接嵌套键名，`_structure()` 的 `fields` 键只经 `sensitive()`，`_pagination()` 字符串值只做长度校验；默认省略工具结果时仍可能带出候选人姓名等值。[Issue #3846](https://github.com/can4hou6joeng4/boss-harness/issues/3846) 现在 `_describe_value()` 接受可选 redactor，`_structure()` 与 `_arguments()` 传入 redactor，`_pagination()` 打码字符串值。
+- `check_export_privacy.py` 增加结构投影端到端用例（正文无姓名、计数 6 处）并同步源码片段，总项数 276 → 279。rc.858 固定源码探针：旧版正文保留姓名、`personalInfo` 计数 0，修复版正文无姓名、计数 3。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.859` 和 Python `0.2.0rc859`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.858 - 2026-11-30
 
 - 桌面指南「导出会话」补充脱敏范围：条目 / 工具 / 来源 / 队列标识、附件媒体类型、回合状态与失败码、回合起止时间与摘要时间、技能 id 同样按凭据与个人信息打码，导出单元在渲染前还会统一再脱敏一次；表述为稳定事实，不含版本号。[Issue #3844](https://github.com/can4hou6joeng4/boss-harness/issues/3844)
