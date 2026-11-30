@@ -1,3 +1,9 @@
+## 0.2.0-rc.871 - 2026-11-30
+
+- 脱敏覆盖 SaaS 凭据前缀：`redact_secrets` 新增 Notion `secret_`、Shopify `shpat_` / `shpca_` / `shppa_` / `shpss_`、Google OAuth client secret `GOCSPX-`、Figma `figd_`、Linear `lin_api_`、Mailgun `key-`、Postman `PMAK-`、PlanetScale `pscale_pw_` / `pscale_tkn_`、Doppler `dp.pt.` 等、Twilio API Key `SK` + 32 位十六进制、RubyGems `rubygems_` 分支，长度下限按各自公开格式，长令牌以开区间整段替换。[Issue #3870](https://github.com/can4hou6joeng4/boss-harness/issues/3870) rc.870 固定源码（`c9569282`）探针：11 类令牌旧版均返回原文，修复版整值替换。
+- `check_secret.py` 厂商清单、长度下限与词前缀核对同步，检查项 410 → 487；技术参考更新厂商列表，自动计数核对通过。
+- 源码候选更新为 npm `0.2.0-rc.871` 和 Python `0.2.0rc871`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.870 - 2026-11-30
 
 - 凭据检查自动核对技术参考计数：`check_secret.py` 汇总实际项数后核对 `docs/TECHNICAL_REFERENCE.md` 的「总项数 N」，不一致时以固定文案失败；此前数字只打印、靠手改，漏改仍能通过。[Issue #3868](https://github.com/can4hou6joeng4/boss-harness/issues/3868)

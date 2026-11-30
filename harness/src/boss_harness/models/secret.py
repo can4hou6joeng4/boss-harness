@@ -22,7 +22,8 @@ from urllib.parse import quote
 #: ``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0 新增 Garay 等数字），新增
 #: 字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。厂商前缀按各自公开格式
 #: 固定长度（AWS / Google / GitHub / GitLab / npm / PyPI / Slack / Docker / SendGrid，以及
-#: Groq / xAI / Perplexity / Replicate / Fireworks / Anyscale 等模型服务）；
+#: Groq / xAI / Perplexity / Replicate / Fireworks / Anyscale 等模型服务，和 Notion / Shopify /
+#: Figma / Linear / Mailgun / Postman / PlanetScale / Doppler / Twilio / RubyGems 等 SaaS）；
 #: AWS / Google / HuggingFace 等短密钥低于通用长令牌阈值，不能只靠高熵字符串启发式识别。
 #: PEM 块由固定 armor 定界，整块替换，不要求 BEGIN 前有词边界。赋值键允许
 #: 以 `_` / `-` 连接的复合形式（CLIENT_SECRET、AWS_SECRET_ACCESS_KEY），起始边界只看
@@ -65,6 +66,17 @@ _PATTERNS = (
         r"|r8_[A-Za-z0-9]{30,}"
         r"|fw_[A-Za-z0-9]{30,}"
         r"|esecret_[A-Za-z0-9]{20,}"
+        r"|secret_[A-Za-z0-9]{43,}"
+        r"|shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}"
+        r"|GOCSPX-[A-Za-z0-9_-]{20,}"
+        r"|figd_[A-Za-z0-9_-]{20,}"
+        r"|lin_api_[A-Za-z0-9]{40,}"
+        r"|key-[A-Za-z0-9]{32,}"
+        r"|PMAK-[A-Za-z0-9_-]{20,}"
+        r"|pscale_(?:pw|tkn)_[A-Za-z0-9_-]{20,}"
+        r"|dp\.(?:pt|st|sa|scim|audit)\.[A-Za-z0-9_-]{40,}"
+        r"|SK[0-9a-fA-F]{32}"
+        r"|rubygems_[A-Za-z0-9]{48}"
         r"|xox[abposr]-[A-Za-z0-9-]{10,}"
         r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}"
         r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"
