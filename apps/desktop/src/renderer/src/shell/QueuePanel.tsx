@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { codePointLength, safeSlice } from "@boss-harness/shared";
 import type { QueueItem, SkillDescriptor } from "@boss-harness/protocol";
 import { IconClose } from "../components/Icons";
@@ -12,6 +12,7 @@ import { useQueueActions } from "../data/queueActionState";
 import { queueItemRetryable } from "../data/queueRetry";
 import { queueSkillLabels } from "../data/queueSkillLabels";
 import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
+import { queueFocusAfterRemoval } from "../data/queueFocusAfterRemoval";
 import { selectVisibleQueueItems } from "../data/queueSelection";
 import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
@@ -68,6 +69,10 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const [batchNotice, setBatchNotice] = useState("");
   // 批量撤回的确认快照；批量进行中禁用关闭，避免重复确认。
   const [removeTargets, setRemoveTargets] = useState<QueueItem[] | null>(null);
+  // 单项撤回成功后的焦点落点：记录撤回前顺序，并在确认框卸载后交给相邻条目。
+  const removeListRef = useRef<HTMLUListElement>(null);
+  const removeOrder = useRef<string[]>([]);
+  const focusAfterRemove = useRef<string | null>(null);
   const batchCancel = useRef(false);
   // 用户请求在当前条目完成后停止批量；与切换会话导致的停止区分，按普通提示结算。
   const batchHalt = useRef(false);
@@ -85,6 +90,28 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     setViewing(current => syncQueueDialogItem(current, items));
     setEditing(current => syncQueueEditDialog(current, items));
   }, [items, setEditing]);
+  useLayoutEffect(() => {
+    const removed = focusAfterRemove.current;
+    if (!removed || removeTarget) return;
+    const active = document.activeElement;
+    // 关闭确认框后焦点应停在页面根部或原触发按钮；用户已移动到别处时不抢占。
+    const onTrigger = active instanceof HTMLElement && active.dataset.queueRemove === removed;
+    if (active !== null && active !== document.body && !onTrigger) { focusAfterRemove.current = null; return; }
+    const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];
+    const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);
+    const target = queueFocusAfterRemoval(removeOrder.current, ids, removed);
+    if (target) {
+      focusAfterRemove.current = null;
+      buttons.find(button => button.dataset.queueRemove === target)?.focus();
+      return;
+    }
+    // 没有其他可撤回条目：原条目若仍在列表，等待刷新后再结算。
+    if (ids.includes(removed) || items.some(item => item.id === removed)) return;
+    focusAfterRemove.current = null;
+    (removeListRef.current?.querySelector<HTMLButtonElement>("li button")
+      ?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))
+      ?.focus();
+  }, [items, removeTarget]);
   if (!items.length && !editing && !removeTarget && !removeTargets) return null;
   const editChanged = editing !== null && editing.draft !== editing.originalInput;
   // 撤回确认框绑定实时条目：条目被投递或撤回后禁止继续提交，但保留正文供核对。
@@ -272,7 +299,11 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const startRemove = (item: QueueItem) => {
     const current = actions.getState();
     if (batch || current.pendingRetryId !== null || current.pendingRemoveId !== null || current.pendingSteerId !== null) return;
-    actions.setError(""); actions.setRemoveMessage(""); setRemoveTarget(item);
+    actions.setError(""); actions.setRemoveMessage("");
+    removeOrder.current = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])]
+      .map(button => button.dataset.queueRemove ?? "")
+      .filter(Boolean);
+    setRemoveTarget(item);
   };
   /** 打开批量撤回确认框；只持有暂停项快照，不发出任何队列写请求。 */
   const startRemoveAll = () => {
@@ -294,7 +325,10 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     const current = actions.getState();
     if (!removeTarget || current.pendingRetryId !== null || current.pendingRemoveId !== null || current.pendingSteerId !== null || !removeAvailable) return;
     const failure = await removeOne(removeTarget);
-    if (!failure) setRemoveTarget(null);
+    if (!failure) {
+      focusAfterRemove.current = removeTarget.id;
+      setRemoveTarget(null);
+    }
   };
   /**
    * 批量撤回：按列表顺序逐条串行撤回暂停项，每条确认后再开始下一条。
@@ -382,7 +416,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     {!connected && <p className="turn-queue-stale" role="status">本机内核已断开，队列状态可能已过期；恢复连接后会重新读取。</p>}
     {batchNotice && !error && <p className="turn-queue-note" role="status">{batchNotice}</p>}
     {(error || (removeTarget ? "" : removeMessage)) && <p className="turn-queue-error" role="status">{error || removeMessage}</p>}
-    <ul>
+    <ul ref={removeListRef}>
       {visibleItems.map(item => <li key={item.id}>
         <div className="turn-queue-item-copy">
           <span className={`turn-queue-kind is-${item.kind}`}>{item.kind === "steering" ? "当前回合" : "后续回合"}</span>
@@ -411,7 +445,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         {canRetry(item) && <button type="button" className="turn-queue-retry" disabled={queueBusy || batch !== null || !connected}
           title={connected ? "用同一输入与技能重新创建队列消息，并撤回旧项" : "本机内核未连接，恢复连接后再重新排队"}
           onClick={() => { setBatchNotice(""); void retry(item); }}>重新排队</button>}
-        {(item.status === "queued" || item.status === "paused") && <button type="button" aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}
+        {(item.status === "queued" || item.status === "paused") && <button type="button" data-queue-remove={item.id} aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}
           aria-haspopup="dialog"
           title={!connected ? "本机内核未连接，恢复连接后再撤回" : item.status === "paused" ? "取消暂停的队列消息（需要确认）" : "撤回排队消息（需要确认）"}
           disabled={queueBusy || batch !== null || !connected} onClick={() => startRemove(item)}
