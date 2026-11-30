@@ -62,6 +62,8 @@ REDACTION_FRAGMENTS = (
     'PATH_MARK = "[已脱敏:本机路径]"',
     'PII_MARK = "[已打码:候选人信息]"',
     "redact_secrets(",
+    # 结构性不变量：单元、元数据与队列在渲染前统一再脱敏一次。
+    "return [(turn_id, self._scrub_json(unit, personal=False)) for turn_id, unit in units]",
 )
 PATH_SEGMENT_FRAGMENTS = (
     # 末段提取同时剥离两种分隔符，否则 Windows 路径的尾分隔符会把末段判为空。
@@ -908,7 +910,10 @@ def _export_thread_checks() -> int:
                                       "provider": f"lane-{secret}",
                                       "startedAt": f"start-{secret}",
                                       "completedAt": f"done-{secret}",
-                                      "skillIds": [f"skill-{secret}"]}))
+                                      "skillIds": [f"skill-{secret}"],
+                                      "compactionPolicy": {"enabled": True,
+                                                           "model": f"m-{secret}",
+                                                           "triggerPercent": 80}}))
             store.append(ident_id, Entry(
                 type="item", id=f"item-{secret}",
                 payload={"kind": "userMessage", "turnId": "turn-1",
@@ -934,7 +939,23 @@ def _export_thread_checks() -> int:
                 max_bytes=MIN_EXPORT_BYTES, server_version=version, secrets=(secret,))
             checked += _expect_value(
                 (secret in identifiers["content"], identifiers["redactions"]["secrets"]),
-                (False, 15), "标识、时间与技能字段脱敏（15 处）")
+                (False, 16), "标识、时间、技能与策略字段脱敏（16 处）")
+            name = "王小明"
+            store.append(ident_id, Entry(
+                type="turn", payload={"turnId": "turn-2", "status": "completed",
+                                      "provider": f"lane-{name}",
+                                      "skillIds": [f"skill-{name}"]}))
+            store.append(ident_id, Entry(
+                type="item", id=f"item-{name}",
+                payload={"kind": "toolCall", "turnId": "turn-2", "toolName": "boss_geek",
+                         "status": "completed", "toolArguments": {"query": "x"},
+                         "result": {"data": {"name": name}}}))
+            pii = export_thread(
+                store, ident_id, branch=False, fmt="json", include_tool_results=False,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            checked += _expect_value(
+                (name in pii["content"], pii["redactions"]["personalInfo"]),
+                (False, 3), "标识字段个人信息打码（3 处）")
     return checked
 
 

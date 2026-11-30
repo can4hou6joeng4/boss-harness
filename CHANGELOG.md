@@ -1,3 +1,10 @@
+## 0.2.0-rc.856 - 2026-11-30
+
+- 导出标识字段同样按个人信息打码：模块承诺「个人信息按工具数据中识别到的字段值在全文打码」，但 `personal()` 此前只作用于自由文本，条目 / 工具 / 来源标识、附件媒体类型、回合 provider 与 failureCode、摘要 entryId、时间字段、技能 id 与队列字段只经过 `sensitive()`。[Issue #3840](https://github.com/can4hou6joeng4/boss-harness/issues/3840) 现在 `_identifier` / `_status` / `_skill_ids` 追加 `personal()`，`turnId` 与元数据 `threadId` 同样处理。
+- 增加凭证兜底：`units()` / `meta()` / `queue()` 在渲染前统一经过一次 `_scrub_json(personal=False)`，新增导出字段即使漏接 `sensitive()` 也不会把凭据带进导出。
+- `check_export_privacy.py` 增加个人信息端到端用例（工具数据记录姓名后，标识字段中的同名值被打码，计数 3 处），并静态校验统一脱敏调用；总项数 275 → 276。rc.855 固定源码探针：旧版正文保留姓名、`personalInfo` 计数 0，修复版正文无姓名、计数 3。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.856` 和 Python `0.2.0rc856`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.855 - 2026-11-30
 
 - 导出技能 id 同样默认脱敏：回合头与队列项的 `skillIds` 经 `bounded_skill_ids()` 还原后直接导出，外部改写的持久记录可把凭据写进技能 id。[Issue #3838](https://github.com/can4hou6joeng4/boss-harness/issues/3838) 现在新增 `_skill_ids()` 在长度、去重校验之后统一经 `Redactor.sensitive()`，正常技能 id 行为不变。
