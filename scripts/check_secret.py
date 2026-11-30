@@ -572,7 +572,11 @@ def check_secret() -> int:
         raise ValueError(f"{MODULE} 必须保留固定占位符")
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
-    return checked + 1 + _behavior_checks()
+    total = checked + 1 + _behavior_checks()
+    reference = _read(TECHNICAL_REFERENCE)
+    if f"总项数 {total}。" not in reference:
+        raise ValueError(f"{TECHNICAL_REFERENCE} 的凭据检查计数应为「总项数 {total}」")
+    return total
 
 
 def main() -> int:

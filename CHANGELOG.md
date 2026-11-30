@@ -1,3 +1,9 @@
+## 0.2.0-rc.870 - 2026-11-30
+
+- 凭据检查自动核对技术参考计数：`check_secret.py` 汇总实际项数后核对 `docs/TECHNICAL_REFERENCE.md` 的「总项数 N」，不一致时以固定文案失败；此前数字只打印、靠手改，漏改仍能通过。[Issue #3868](https://github.com/can4hou6joeng4/boss-harness/issues/3868)
+- 验证：把技术参考改为 409 时报「凭据检查计数应为「总项数 410」」；恢复后输出「410 项」。技术参考同步说明。工程检查项，不计入发布阈值。
+- 源码候选更新为 npm `0.2.0-rc.870` 和 Python `0.2.0rc870`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.869 - 2026-11-30
 
 - 脱敏覆盖模型服务凭据前缀：`redact_secrets` 新增 Groq `gsk_`、xAI `xai-`、Perplexity `pplx-`、Replicate `r8_`、Fireworks `fw_`、Anyscale `esecret_` 六个固定前缀分支，长度下限按各自公开格式（40 / 40 / 30 / 30 / 30 / 20）。[Issue #3866](https://github.com/can4hou6joeng4/boss-harness/issues/3866) rc.868 固定源码（`1b838692`）探针：六类令牌旧版均返回原文，修复版整值替换。
