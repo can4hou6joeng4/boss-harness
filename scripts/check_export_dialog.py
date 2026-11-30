@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""核对导出弹窗的目标固定、回执失效与明文确认。
+"""核对导出弹窗的目标固定、回执失效、明文确认与默认值记忆。
 
 导出会写出包含会话内容的文件，弹窗必须固定打开时的目标会话；切换目标要让旧回执
 失效，保存期间锁定选项与关闭入口；包含工具结果明文必须二次确认，请求只能携带固定
 字段。这里固定这些顺序与反向条件，避免重构把旧回执写到新目标或绕过确认。
+默认值只能保存视图与格式两个枚举，任一值非法整体回退，且不得夹带会话或路径。
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DIALOG = "apps/desktop/src/renderer/src/components/ExportDialog.tsx"
+DEFAULTS = "apps/desktop/src/renderer/src/data/exportDefaults.ts"
 
 DIALOG_FRAGMENTS = (
     "export interface ExportTarget { threadId: string; title: string }",
@@ -59,6 +61,29 @@ DIALOG_FRAGMENTS = (
     "data-export-owner={threadId}",
     "data-export-reveal",
     "window.boss?.revealExported?.()",
+    "const [initialDefaults] = useState(readExportDefaults);",
+    "const [view, setView] = useState<ExportView>(initialDefaults.view);",
+    "const [format, setFormat] = useState<ExportFormat>(initialDefaults.format);",
+    "if (result.saved) rememberExportDefaults(effectiveView, format);",
+)
+
+DEFAULTS_FRAGMENTS = (
+    'import { UI_STORAGE_PREFIX } from "./uiStorage";',
+    "export interface ExportDefaults {",
+    'view: "branch" | "log";',
+    'format: "markdown" | "json" | "html";',
+    "export const EXPORT_DEFAULTS_KEY = `${UI_STORAGE_PREFIX}exportDefaults`;",
+    'export const DEFAULT_EXPORT_DEFAULTS: ExportDefaults = { view: "branch", format: "markdown" };',
+    "export function parseExportDefaults(raw: string | null | undefined): ExportDefaults {",
+    'if (typeof raw !== "string") return DEFAULT_EXPORT_DEFAULTS;',
+    "value = JSON.parse(raw);",
+    "if (!valid || !formatValid) return DEFAULT_EXPORT_DEFAULTS;",
+    "export function serializeExportDefaults(view: ExportDefaults[\"view\"], format: ExportDefaults[\"format\"]): string {",
+    "return JSON.stringify({ view, format });",
+    "export function readExportDefaults(): ExportDefaults {",
+    "return parseExportDefaults(localStorage.getItem(EXPORT_DEFAULTS_KEY));",
+    "export function rememberExportDefaults(view: ExportDefaults[\"view\"], format: ExportDefaults[\"format\"]): void {",
+    "localStorage.setItem(EXPORT_DEFAULTS_KEY, serializeExportDefaults(view, format));",
 )
 
 
@@ -85,8 +110,10 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def check_export_dialog() -> int:
     dialog = _read(DIALOG)
+    defaults = _read(DEFAULTS)
     checked = 0
     checked += _expect(DIALOG_FRAGMENTS, dialog, DIALOG)
+    checked += _expect(DEFAULTS_FRAGMENTS, defaults, DEFAULTS)
     # 目标切换：先记录目标，再递增版本使旧回执失效。
     checked += _ordered(
         (
@@ -133,6 +160,18 @@ def check_export_dialog() -> int:
         dialog,
         DIALOG,
     )
+    # 默认值：先读取初始视图与格式，保存成功后才记住本次实际选择，不得提前写回。
+    checked += _ordered(
+        (
+            "const [initialDefaults] = useState(readExportDefaults);",
+            "const [view, setView] = useState<ExportView>(initialDefaults.view);",
+            "const [format, setFormat] = useState<ExportFormat>(initialDefaults.format);",
+            "if (result.saved) rememberExportDefaults(effectiveView, format);",
+            'setStatus(result.saved ? { kind: "saved", result } : { kind: "canceled" });',
+        ),
+        dialog,
+        DIALOG,
+    )
     # 反向断言：确认不能被短路，关闭不能绕过保存锁定，弹窗必须使用 requestClose。
     for forbidden in ("acknowledgePlaintext: true", "closeDisabled={false}", "onClose={onClose}",
                       "const requestClose = () => { onClose(); };"):
@@ -140,7 +179,15 @@ def check_export_dialog() -> int:
             raise ValueError(f"{DIALOG} 的导出弹窗不得包含 {forbidden}")
     if re.search(r"acknowledgePlaintext:\s*includeToolResults\s*[,}]", dialog):
         raise ValueError(f"{DIALOG} 的 acknowledgePlaintext 必须同时要求 includeToolResults 与 acknowledged")
-    return checked + 2
+    # 反向断言：偏好只存两个枚举；不得记录会话、标题、路径或正文，初始选择也不得写死。
+    for forbidden in ("threadId", "title", "filePath", "suggestedFileName", "content"):
+        if forbidden in defaults:
+            raise ValueError(f"{DEFAULTS} 不得保存 {forbidden}，只允许视图与格式两个枚举")
+    if 'useState<ExportView>("branch")' in dialog or 'useState<ExportFormat>("markdown")' in dialog:
+        raise ValueError(f"{DIALOG} 的初始视图与格式必须来自 readExportDefaults()")
+    if defaults.count("localStorage.setItem(") != 1:
+        raise ValueError(f"{DEFAULTS} 只允许一处写入，且必须写入规范序列化结果")
+    return checked + 3
 
 
 def main() -> int:
