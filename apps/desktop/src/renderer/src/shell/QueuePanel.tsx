@@ -13,6 +13,7 @@ import { queueItemRetryable } from "../data/queueRetry";
 import { queueSkillLabels } from "../data/queueSkillLabels";
 import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
 import { queueFocusAfterRemoval } from "../data/queueFocusAfterRemoval";
+import { queueFocusAfterRetry } from "../data/queueFocusAfterRetry";
 import { selectVisibleQueueItems } from "../data/queueSelection";
 import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
@@ -73,6 +74,9 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const removeListRef = useRef<HTMLUListElement>(null);
   const removeOrder = useRef<string[]>([]);
   const focusAfterRemove = useRef<string | null>(null);
+  // 单项重新排队成功后接管新条目：旧项的「重新排队」按钮随条目移除，需等列表更新后定位新项。
+  const retryOrder = useRef<string[]>([]);
+  const [focusAfterRetry, setFocusAfterRetry] = useState<string | null>(null);
   const batchCancel = useRef(false);
   // 用户请求在当前条目完成后停止批量；与切换会话导致的停止区分，按普通提示结算。
   const batchHalt = useRef(false);
@@ -112,6 +116,28 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
       ?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))
       ?.focus();
   }, [items, removeTarget]);
+  useLayoutEffect(() => {
+    const retired = focusAfterRetry;
+    if (!retired) return;
+    const active = document.activeElement;
+    // 重新排队没有确认框：焦点应停在页面根部或原「重新排队」按钮；用户已移动到别处时不抢占。
+    const onTrigger = active instanceof HTMLElement && active.dataset.queueRetry === retired;
+    if (active !== null && active !== document.body && !onTrigger) { setFocusAfterRetry(null); return; }
+    const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];
+    const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);
+    const target = queueFocusAfterRetry(retryOrder.current, ids, retired);
+    if (target) {
+      setFocusAfterRetry(null);
+      buttons.find(button => button.dataset.queueRemove === target)?.focus();
+      return;
+    }
+    // 列表还没刷新：旧项仍在且没有新项，继续等待下一次 items 更新。
+    if (ids.includes(retired) || items.some(item => item.id === retired)) return;
+    setFocusAfterRetry(null);
+    // 新项已不可撤回或无法识别：焦点交给原位置的相邻条目，不强行设置。
+    const fallback = queueFocusAfterRemoval(retryOrder.current, ids, retired);
+    if (fallback) buttons.find(button => button.dataset.queueRemove === fallback)?.focus();
+  }, [items, focusAfterRetry]);
   if (!items.length && !editing && !removeTarget && !removeTargets) return null;
   const editChanged = editing !== null && editing.draft !== editing.originalInput;
   // 撤回确认框绑定实时条目：条目被投递或撤回后禁止继续提交，但保留正文供核对。
@@ -222,10 +248,16 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     await saveEditing(submitted => updateInput(submitted.item, submitted.draft));
   };
   /** 分开返回新项受理事实与停止原因：旧项撤回未确认时仍须计入已受理数量。 */
-  const retry = async (item: QueueItem): Promise<{ accepted: boolean; notice: string | null }> => {
+  const retry = async (item: QueueItem, handoff = false): Promise<{ accepted: boolean; notice: string | null }> => {
     // 读取会话级最新状态：切回后的新组件不能沿用渲染时的旧锁。
     const current = actions.getState();
     if (current.pendingRetryId !== null || current.pendingRemoveId !== null || current.pendingSteerId !== null) return { accepted: false, notice: "另一条队列操作仍在进行，本次没有发出。" };
+    // 单项重新排队在发出前记录列表顺序，供成功后定位新条目；批量处理不逐条抢占焦点。
+    if (handoff) {
+      retryOrder.current = [...(removeListRef.current?.querySelectorAll<HTMLElement>("[data-queue-item-id]") ?? [])]
+        .map(element => element.dataset.queueItemId ?? "")
+        .filter(Boolean);
+    }
     actions.beginRetry(item.id);
     let accepted = false;
     let notice: string | null = null;
@@ -233,6 +265,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
       const outcome = await onRetry!(item);
       accepted = outcome.status === "done" || outcome.status === "partial";
       notice = queueActionNotice("重新排队", outcome);
+      // 只有新项受理与旧项撤回都确认后才接管焦点；部分完成需先由用户核对旧项。
+      if (handoff && outcome.status === "done") setFocusAfterRetry(item.id);
     } catch (cause) {
       // 入队或回执异常：请求可能已经发出，无法证明没有生效，按未确认处理。
       notice = `重新排队结果尚未确认：${harnessErrorText(cause)}。请核对队列状态。`;
@@ -417,7 +451,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     {batchNotice && !error && <p className="turn-queue-note" role="status">{batchNotice}</p>}
     {(error || (removeTarget ? "" : removeMessage)) && <p className="turn-queue-error" role="status">{error || removeMessage}</p>}
     <ul ref={removeListRef}>
-      {visibleItems.map(item => <li key={item.id}>
+      {visibleItems.map(item => <li key={item.id} data-queue-item-id={item.id}>
         <div className="turn-queue-item-copy">
           <span className={`turn-queue-kind is-${item.kind}`}>{item.kind === "steering" ? "当前回合" : "后续回合"}</span>
           <span className="turn-queue-status">{queueStatusLabel(item)}</span>
@@ -442,9 +476,9 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         {canSteer(item) && <button type="button" className="turn-queue-steer" disabled={steerBlockedReason(item) !== null}
           title={steerBlockedReason(item) ?? "把这条排队消息转为当前回合的 steering；会在下一次模型请求前注入"}
           onClick={() => { void steer(item); }}>{pendingSteerId === item.id ? "转换中…" : "转为当前回合"}</button>}
-        {canRetry(item) && <button type="button" className="turn-queue-retry" disabled={queueBusy || batch !== null || !connected}
+        {canRetry(item) && <button type="button" className="turn-queue-retry" data-queue-retry={item.id} disabled={queueBusy || batch !== null || !connected}
           title={connected ? "用同一输入与技能重新创建队列消息，并撤回旧项" : "本机内核未连接，恢复连接后再重新排队"}
-          onClick={() => { setBatchNotice(""); void retry(item); }}>重新排队</button>}
+          onClick={() => { setBatchNotice(""); void retry(item, true); }}>重新排队</button>}
         {(item.status === "queued" || item.status === "paused") && <button type="button" data-queue-remove={item.id} aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}
           aria-haspopup="dialog"
           title={!connected ? "本机内核未连接，恢复连接后再撤回" : item.status === "paused" ? "取消暂停的队列消息（需要确认）" : "撤回排队消息（需要确认）"}
