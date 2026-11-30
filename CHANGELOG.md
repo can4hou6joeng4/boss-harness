@@ -1,3 +1,8 @@
+## 0.2.0-rc.817 - 2026-11-30
+
+- 根目录新增并更新 `AGENTS.md` 作为编码 Agent 与贡献者的仓库入口：说明公开 MIT、源码候选与实际发布分层、上游与参考项目、目录、验证、提交与招聘操作边界；README「项目导航」、`docs/README.md` 与 `check_docs_links.py` 覆盖清单同步纳入。[Issue #3759](https://github.com/can4hou6joeng4/boss-harness/issues/3759)
+- 源码候选更新为 npm `0.2.0-rc.817` 和 Python `0.2.0rc817`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.816 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.815` 已发布状态：2026-11-30 从 GitHub Release 下载 wheel、sdist 与清单，SHA-256 与 `SHA256SUMS.txt` 一致；annotated tag 与 `build-info.json`（schemaVersion 2）指向提交 `0225da95`；wheel 中 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境离线安装通过。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口，保留既有稳定表述。[Issue #3757](https://github.com/can4hou6joeng4/boss-harness/issues/3757)
