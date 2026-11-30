@@ -729,7 +729,7 @@ class _Exporter:
                       "failureCode": self._identifier(next((turn[key] for key in ("failureCode", "recoveryReason", "taskRecoveryReason")
                                            if isinstance(turn.get(key), str) and len(turn[key]) <= 120), None), 120),
                       "compactionPolicy": self._compaction_policy(turn.get("compactionPolicy")),
-                      "skillIds": bounded_skill_ids(turn.get("skillIds")),
+                      "skillIds": self._skill_ids(turn.get("skillIds")),
                       "usage": self._scrub_usage(self.usage_turns.get(turn_id)),
                       "usageLabel": _usage_line(self.usage_turns.get(turn_id))}
             units.append((turn_id, header))
@@ -769,6 +769,10 @@ class _Exporter:
     def _status(self, value: Any, *, default: str) -> str:
         """状态字段：正常枚举不变，外部改写塞入的异常值同样默认脱敏。"""
         return self.redactor.sensitive(_status_text(value, default=default))
+
+    def _skill_ids(self, value: Any) -> list[str]:
+        """技能 id：沿用持久记录的长度与去重规则，再与正文同样默认脱敏。"""
+        return [self.redactor.sensitive(skill) for skill in bounded_skill_ids(value)]
 
     def _scrub_usage(self, bucket: dict | None) -> dict | None:
         """Copy a usage bucket with its provenance strings scrubbed like other exported text.
@@ -832,7 +836,7 @@ class _Exporter:
             if queue_id not in keep_ids:
                 continue
             kind = payload.get("kind")
-            skill_ids = bounded_skill_ids(payload.get("skillIds"))
+            skill_ids = self._skill_ids(payload.get("skillIds"))
             failure = payload.get("failureCode")
             items.append({
                 "queueId": self.redactor.sensitive(queue_id),
