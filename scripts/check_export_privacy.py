@@ -900,6 +900,37 @@ def _export_thread_checks() -> int:
                     max_bytes=max_bytes, server_version=version),
                 f"maxBytes 必须是 {MIN_EXPORT_BYTES} 到 {MAX_EXPORT_BYTES} 的整数",
                 f"上限校验 {max_bytes!r}")
+        with tempfile.TemporaryDirectory() as directory:
+            store = SessionStore(Path(directory) / "sessions")
+            ident_id = store.create("标识脱敏")["id"]
+            store.append(ident_id, Entry(
+                type="turn", payload={"turnId": "turn-1", "status": "completed",
+                                      "provider": f"lane-{secret}"}))
+            store.append(ident_id, Entry(
+                type="item", id=f"item-{secret}",
+                payload={"kind": "userMessage", "turnId": "turn-1",
+                         "text": "附件",
+                         "attachments": [{"mediaType": f"text/{secret}", "bytes": 3}]}))
+            store.append(ident_id, Entry(
+                type="item", id="item-tool",
+                payload={"kind": "toolCall", "turnId": "turn-1",
+                         "toolName": f"boss_{secret}", "status": f"weird-{secret}",
+                         "errorCode": f"ERR_{secret}",
+                         "source": {"ref": f"ref-{secret}", "queriedAt": "2026-01-01T00:00:00Z"},
+                         "toolArguments": {"query": "x"}, "result": {"error": "boom"}}))
+            store.append(ident_id, Entry(
+                type="branch_summary", id=f"entry-{secret}",
+                payload={"summary": "摘要", "abandonedTurnIds": [], "targetTurnId": "turn-1"}))
+            store.append(ident_id, Entry(
+                type="queue",
+                payload={"id": f"queue-{secret}", "status": "paused", "kind": "steering",
+                         "input": "排队", "failureCode": f"QF-{secret}"}))
+            identifiers = export_thread(
+                store, ident_id, branch=False, fmt="json", include_tool_results=True,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version, secrets=(secret,))
+            checked += _expect_value(
+                (secret in identifiers["content"], identifiers["redactions"]["secrets"]),
+                (False, 11), "标识字段脱敏（11 处）")
     return checked
 
 

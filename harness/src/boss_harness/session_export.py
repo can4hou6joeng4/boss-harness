@@ -549,11 +549,10 @@ class _Exporter:
                 continue
             reason = branch_summary_issue(payload, self.positions)
             if reason is not None:
-                entry_id = entry.get("id")
-                issues.append({"entryId": entry_id if isinstance(entry_id, str) else "", "reason": reason})
+                issues.append({"entryId": self._identifier(entry.get("id"), 200) or "", "reason": reason})
                 continue
             abandoned = payload.get("abandonedTurnIds")
-            out.append({"entryId": entry.get("id"), "targetTurnId": payload.get("targetTurnId"),
+            out.append({"entryId": self._identifier(entry.get("id"), 200), "targetTurnId": payload.get("targetTurnId"),
                         "summary": payload["summary"].strip(), "abandonedTurnCount": len(abandoned),
                         "summaryProvider": payload.get("summaryProvider"),
                         "summaryModel": payload.get("summaryModel"), "createdAt": entry.get("timestamp"),
@@ -594,15 +593,17 @@ class _Exporter:
 
     def _tool(self, item: dict) -> dict:
         status = tool_execution_status(item)
+        # state 来自持久记录的原值（非枚举时保留原文），导出前同样默认脱敏。
+        status["state"] = self.redactor.sensitive(status["state"]) if isinstance(status["state"], str) else None
         result = item.get("result") if isinstance(item.get("result"), dict) else None
         approval = item.get("approval") if isinstance(item.get("approval"), dict) else None
         unit: dict[str, Any] = {
             "kind": "toolCall", "origin": "platform",
-            "itemId": _short_text(item.get("id"), 200),
-            "toolName": _short_text(item.get("toolName"), 200),
-            "status": _status_text(item.get("status"), default="unknown"),
+            "itemId": self._identifier(item.get("id"), 200),
+            "toolName": self._identifier(item.get("toolName"), 200),
+            "status": self._status(item.get("status"), default="unknown"),
             "execution": status,
-            "errorCode": _short_text(item.get("errorCode"), 128),
+            "errorCode": self._identifier(item.get("errorCode"), 128),
             "recoveryAction": self.redactor.text(item.get("recoveryAction"), limit=600) or None,
             "arguments": self._arguments(item.get("toolArguments")),
         }
@@ -630,8 +631,8 @@ class _Exporter:
             unit["approval"] = record
         source = item.get("source")
         if isinstance(source, dict):
-            unit["source"] = {key: source.get(key) for key in ("ref", "queriedAt")
-                              if isinstance(source.get(key), str) and len(source[key]) <= 120}
+            unit["source"] = {key: self._identifier(source.get(key), 120)
+                              for key in ("ref", "queriedAt")}
         if result is None:
             unit["result"] = None
         elif self.include:
@@ -658,16 +659,16 @@ class _Exporter:
             text = item.get("originalInput") if isinstance(item.get("originalInput"), str) else item.get("text")
             attachments = item.get("attachments") if isinstance(item.get("attachments"), list) else []
             return {"kind": "userInput", "origin": "user",
-                    "itemId": _short_text(item.get("id"), 200),
+                    "itemId": self._identifier(item.get("id"), 200),
                     "queued": bool(item.get("queueId")), "text": self.redactor.text(text),
-                    "attachments": [{"mediaType": _short_text(a.get("mediaType"), 80) or "",
+                    "attachments": [{"mediaType": self._identifier(a.get("mediaType"), 80) or "",
                                      "bytes": a.get("bytes") if type(a.get("bytes")) is int else None}
                                     for a in attachments[:32] if isinstance(a, dict)]}
         if kind == "agentMessage":
             thinking = item.get("thinking")
             return {"kind": "modelOutput", "origin": "model",
-                    "itemId": _short_text(item.get("id"), 200),
-                    "status": _status_text(item.get("status"), default="completed"),
+                    "itemId": self._identifier(item.get("id"), 200),
+                    "status": self._status(item.get("status"), default="completed"),
                     "text": self.redactor.text(item.get("text")),
                     "thinkingCharacters": len(thinking) if isinstance(thinking, str) else 0}
         if kind == "toolCall":
@@ -705,7 +706,7 @@ class _Exporter:
             source = payload.get("origin")
             origin = source if isinstance(source, str) and source in {"model", "user"} else "unknown"
             after.setdefault(anchor, []).append({
-                "kind": "compactionSummary", "origin": origin, "entryId": entry.get("id"),
+                "kind": "compactionSummary", "origin": origin, "entryId": self._identifier(entry.get("id"), 200),
                 "label": {"model": "模型生成的上下文压缩摘要（原始记录仍保留）",
                           "user": "用户提供的上下文压缩摘要（原始记录仍保留）"}.get(
                               origin, "来源未知的上下文压缩摘要（原始记录仍保留）"),
@@ -718,14 +719,14 @@ class _Exporter:
             turn_id = turn["turnId"]
             duration = _timestamp_duration(turn.get("startedAt"), turn.get("completedAt"))
             header = {"kind": "turn", "index": index + 1, "turnId": self.redactor.sensitive(turn_id),
-                      "status": turn.get("status"), "startedAt": turn.get("startedAt"),
+                      "status": self._status(turn.get("status"), default="unknown"), "startedAt": turn.get("startedAt"),
                       "completedAt": turn.get("completedAt"),
                       **({"durationMs": duration} if duration is not None else {}),
-                      "provider": turn.get("provider") if isinstance(turn.get("provider"), str) else None,
+                      "provider": self._identifier(turn.get("provider"), 120),
                       "model": self.redactor.text(turn.get("model"), limit=120) or None,
                       "onCurrentBranch": turn_id in self.active_turn_ids,
-                      "failureCode": next((turn[key] for key in ("failureCode", "recoveryReason", "taskRecoveryReason")
-                                           if isinstance(turn.get(key), str) and len(turn[key]) <= 120), None),
+                      "failureCode": self._identifier(next((turn[key] for key in ("failureCode", "recoveryReason", "taskRecoveryReason")
+                                           if isinstance(turn.get(key), str) and len(turn[key]) <= 120), None), 120),
                       "compactionPolicy": self._compaction_policy(turn.get("compactionPolicy")),
                       "skillIds": bounded_skill_ids(turn.get("skillIds")),
                       "usage": self._scrub_usage(self.usage_turns.get(turn_id)),
@@ -758,6 +759,15 @@ class _Exporter:
         """摘要任务标识：沿用长度校验后与正文同样默认脱敏。"""
         identifier = _identifier(value)
         return self.redactor.sensitive(identifier) if identifier is not None else None
+
+    def _identifier(self, value: Any, limit: int) -> str | None:
+        """条目 / 工具 / 来源标识：沿用长度校验后与正文同样默认脱敏。"""
+        identifier = _short_text(value, limit)
+        return self.redactor.sensitive(identifier) if identifier is not None else None
+
+    def _status(self, value: Any, *, default: str) -> str:
+        """状态字段：正常枚举不变，外部改写塞入的异常值同样默认脱敏。"""
+        return self.redactor.sensitive(_status_text(value, default=default))
 
     def _scrub_usage(self, bucket: dict | None) -> dict | None:
         """Copy a usage bucket with its provenance strings scrubbed like other exported text.
@@ -824,13 +834,14 @@ class _Exporter:
             skill_ids = bounded_skill_ids(payload.get("skillIds"))
             failure = payload.get("failureCode")
             items.append({
-                "queueId": queue_id,
+                "queueId": self.redactor.sensitive(queue_id),
                 "kind": kind if isinstance(kind, str) and kind in {"steering", "followUp"} else "unknown",
                 "status": payload["status"],
                 "input": self.redactor.text(payload.get("input"), limit=MAX_QUEUE_INPUT_CHARS) or "",
                 "skillCount": len(skill_ids),
                 "skillIds": skill_ids,
-                "failureCode": failure if isinstance(failure, str) and len(failure) <= 120 else None,
+                "failureCode": self.redactor.sensitive(failure)
+                if isinstance(failure, str) and len(failure) <= 120 else None,
                 # 暂停来源只导出内核拥有的有限枚举，避免损坏记录把任意文本带进导出。
                 "pausedReason": payload["pausedReason"]
                 if payload["status"] == "paused"
