@@ -177,7 +177,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const [indexHealth, setIndexHealth] = useState<SessionIndexHealth | null>(null);
   const [indexHealthLoaded, setIndexHealthLoaded] = useState(false);
   const [indexHealthError, setIndexHealthError] = useState("");
-  const [kernelVersion, setKernelVersion] = useState<string | null>(null);
+  // 内核握手信息（版本与协议）随连接状态刷新；未连接时两项一起回退「未知」。
+  const [kernelInfo, setKernelInfo] = useState<{ version: string | null; protocol: string | null }>({ version: null, protocol: null });
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -191,7 +192,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const aboutEnvironment = {
     appVersion: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : null,
     protocolVersion: PROTOCOL_VERSION,
-    kernelVersion,
+    kernelVersion: kernelInfo.version,
+    kernelProtocol: kernelInfo.protocol,
     electron: window.boss?.versions?.electron,
     chrome: window.boss?.versions?.chrome,
     node: window.boss?.versions?.node,
@@ -234,14 +236,16 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  // 关于页的内核版本随连接状态刷新：打开期间订阅握手通知，重连或断开后重新读取；
+  // 关于页的内核握手信息随连接状态刷新：打开期间订阅握手通知，重连或断开后重新读取；
   // 未连接、读取失败或旧内核缺字段时显示「未知」，不沿用上一次连接的值。
   useEffect(() => {
-    if (!isOpen || section !== "about") { setKernelVersion(null); return; }
+    if (!isOpen || section !== "about") { setKernelInfo({ version: null, protocol: null }); return; }
     let cancelled = false;
     const read = (): void => {
       void harnessStatus().then(status => {
-        if (!cancelled) setKernelVersion(status?.running ? status.serverVersion ?? null : null);
+        if (!cancelled) setKernelInfo(status?.running
+          ? { version: status.serverVersion ?? null, protocol: status.protocolVersion ?? null }
+          : { version: null, protocol: null });
       });
     };
     read();

@@ -24,6 +24,8 @@ FRAGMENTS = (
     "export interface AboutEnvironment {",
     "  /** 内核 initialize 握手回执的服务端版本；未连接或旧内核缺失时为 null/undefined。 */",
     "  kernelVersion?: string | null;",
+    "  /** 内核握手回执的协议版本；与桌面的 PROTOCOL_VERSION 分开展示。 */",
+    "  kernelProtocol?: string | null;",
     "export interface AboutField {",
     'export const ABOUT_UNKNOWN = "未知";',
     "export function aboutValue(value: string | null | undefined): string {",
@@ -37,6 +39,7 @@ FRAGMENTS = (
     'if (value === "linux") return "Linux";',
     "export function aboutFields(environment: AboutEnvironment): AboutField[] {",
     '{ label: "内核版本", value: aboutValue(environment.kernelVersion) },',
+    '{ label: "内核协议", value: aboutValue(environment.kernelProtocol) },',
     'value: environment.kernelConnected ? "已连接" : "未连接"',
     "export function aboutDiagnostics(environment: AboutEnvironment): string {",
     'return ["BOSS Harness 诊断信息", ...aboutFields(environment).map(field => `${field.label}：${field.value}`)].join("\\n");',
@@ -44,17 +47,19 @@ FRAGMENTS = (
 )
 
 DIALOG_FRAGMENTS = (
-    'if (!isOpen || section !== "about") { setKernelVersion(null); return; }',
+    "const [kernelInfo, setKernelInfo] = useState<{ version: string | null; protocol: string | null }>({ version: null, protocol: null });",
+    'if (!isOpen || section !== "about") { setKernelInfo({ version: null, protocol: null }); return; }',
     "const unsubscribe = window.boss?.onNotification(notification => {",
     'if (notification.method === "harness/connectionStatus") read();',
     "return () => { cancelled = true; unsubscribe?.(); };",
+    "{ version: status.serverVersion ?? null, protocol: status.protocolVersion ?? null }",
 )
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { aboutValue, aboutPlatformLabel, aboutFields, aboutDiagnostics } = await import(pathToFileURL(process.argv[1]).href);
 const env = {
-  appVersion: "0.2.0-rc.700", protocolVersion: "0.2.0", kernelVersion: "0.2.0rc700",
+  appVersion: "0.2.0-rc.700", protocolVersion: "0.2.0", kernelVersion: "0.2.0rc700", kernelProtocol: "0.1.0",
   electron: "40.0.0", chrome: "140.0.0", node: "24.0.0", platform: "darwin", kernelConnected: true,
 };
 const pair = field => [field.label, field.value];
@@ -93,6 +98,7 @@ FULL_FIELDS = [
     ["应用版本", "0.2.0-rc.700"],
     ["协议版本", "0.2.0"],
     ["内核版本", "0.2.0rc700"],
+    ["内核协议", "0.1.0"],
     ["Electron", "40.0.0"],
     ["Chromium", "140.0.0"],
     ["Node", "24.0.0"],
@@ -103,6 +109,7 @@ EMPTY_FIELDS = [
     ["应用版本", UNKNOWN],
     ["协议版本", UNKNOWN],
     ["内核版本", UNKNOWN],
+    ["内核协议", UNKNOWN],
     ["Electron", UNKNOWN],
     ["Chromium", UNKNOWN],
     ["Node", UNKNOWN],
@@ -115,6 +122,7 @@ EXPECTED_DIAGNOSTICS = (
     "应用版本：0.2.0-rc.700\n"
     "协议版本：0.2.0\n"
     "内核版本：0.2.0rc700\n"
+    "内核协议：0.1.0\n"
     "Electron：40.0.0\n"
     "Chromium：140.0.0\n"
     "Node：24.0.0\n"
@@ -185,8 +193,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_about_info.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_about_info.py")
-    if "共 26 项结构、17 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 26 项结构、17 项行为")
+    if "共 31 项结构、17 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 31 项结构、17 项行为")
     return 2
 
 

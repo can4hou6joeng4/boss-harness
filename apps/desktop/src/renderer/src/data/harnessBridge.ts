@@ -105,6 +105,8 @@ export interface HarnessStatus {
   modelBridge?: { provider: string; model: string; driven: boolean; modelCallsDisabled?: boolean };
   /** 最近一次握手回执的内核版本；缺失或畸形时按未知处理。 */
   serverVersion?: string;
+  /** 最近一次握手回执的协议版本；与桌面协议常量分开展示。 */
+  protocolVersion?: string;
   capabilities?: InitializeResponse["capabilities"];
   error?: string;
   state?: string;
@@ -141,8 +143,8 @@ function modelBridgeOf(value: unknown): HarnessStatus["modelBridge"] | undefined
     ...(typeof modelCallsDisabled === "boolean" ? { modelCallsDisabled } : {}) };
 }
 
-/** 内核版本会进入关于页与诊断文本：只接受有限长度的非空字符串，畸形值按缺失处理。 */
-function serverVersionOf(value: unknown): string | undefined {
+/** 握手回执的版本字段会进入关于页与诊断文本：只接受有限长度的非空字符串，畸形值按缺失处理。 */
+function versionTextOf(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed && trimmed.length <= MODEL_BRIDGE_TEXT_LIMIT ? trimmed : undefined;
@@ -153,8 +155,9 @@ function statusOf(value: unknown): HarnessStatus | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   if (typeof record.running !== "boolean") return null;
-  const serverVersion = serverVersionOf(record.serverVersion);
-  return { ...(value as HarnessStatus), modelBridge: modelBridgeOf(record.modelBridge), serverVersion };
+  const serverVersion = versionTextOf(record.serverVersion);
+  const protocolVersion = versionTextOf(record.protocolVersion);
+  return { ...(value as HarnessStatus), modelBridge: modelBridgeOf(record.modelBridge), serverVersion, protocolVersion };
 }
 
 /** 内核状态。读取失败保留真实原因，调用方要据此提示，而不是把查询失败静默当成「未运行」。 */
