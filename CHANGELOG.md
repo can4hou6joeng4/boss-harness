@@ -1,3 +1,9 @@
+## 0.2.0-rc.850 - 2026-11-30
+
+- 导出已知凭据覆盖 JSON 转义与 URL 编码变体：`session_export.Redactor.sensitive` 原先只按原值字面替换，再调用 `redact_secrets(text)`；导出文本中的 JSON 字符串转义形式与 URL percent-encoded 形式会漏掉。现在把 `self.secrets` 作为 `extra` 传入，沿用原值计数与占位符转换，变体替换计入凭据计数。[Issue #3828](https://github.com/can4hou6joeng4/boss-harness/issues/3828)
+- `check_export_privacy.py` 增加已知凭据 JSON 转义与 URL 编码用例并断言计数（总项数 272 → 274）；技术参考同步口径与计数。rc.849 固定源码探针：导出脱敏器旧版保留转义与编码形式、计数 0，修复版两处均替换为凭据标记、计数 2。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.850` 和 Python `0.2.0rc850`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.849 - 2026-11-30
 
 - 重叠已知凭据按长度降序替换：`redact_secrets(text, extra=...)` 原先按 `extra` 顺序逐项替换，若同时提供前缀相同的两个已知凭据（如 `abcdefgh` 与 `abcdefghijkl`），先替换短值会把长值截成 `<redacted>ijkl`、尾部明文残留；现在原值及其 JSON 转义 / URL 编码变体统一收集为集合，按长度降序替换。[Issue #3826](https://github.com/can4hou6joeng4/boss-harness/issues/3826)

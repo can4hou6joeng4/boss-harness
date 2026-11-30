@@ -268,7 +268,7 @@ class Redactor:
             if value in text:
                 self.counts["secrets"] += text.count(value)
                 text = text.replace(value, SECRET_MARK)
-        scrubbed = redact_secrets(text)
+        scrubbed = redact_secrets(text, extra=tuple(self.secrets))
         if scrubbed != text:
             self.counts["secrets"] += scrubbed.count("<redacted>")
             text = scrubbed.replace("<redacted>", SECRET_MARK)

@@ -110,7 +110,7 @@ SENSITIVE_PIPELINE = (
     "if value in text:",
     'self.counts["secrets"] += text.count(value)',
     "text = text.replace(value, SECRET_MARK)",
-    "scrubbed = redact_secrets(text)",
+    "scrubbed = redact_secrets(text, extra=tuple(self.secrets))",
     'scrubbed.count("<redacted>")',
     'scrubbed.replace("<redacted>", SECRET_MARK)',
     "text = self._sub(_TOKEN_PATTERNS[0], SECRET_MARK, text, \"secrets\")",
@@ -243,7 +243,7 @@ def _ordered_steps(body: str, steps: tuple[str, ...], name: str) -> None:
 def _check_sensitive_pipeline(tree: ast.Module, source: str) -> int:
     _ordered_steps(_method_source(tree, source, "sensitive"), (
         "if value in text:",
-        "scrubbed = redact_secrets(text)",
+        "scrubbed = redact_secrets(text, extra=tuple(self.secrets))",
         "text = self._sub(_TOKEN_PATTERNS[0],",
         "text = self._sub(_ENV_ASSIGNMENT,",
         "for pattern in self.path_patterns:",
@@ -315,6 +315,13 @@ def _behavior_checks() -> int:
         redactor.sensitive("a secret-token b secret-token"),
         f"a {SECRET_MARK} b {SECRET_MARK}", "已知凭据替换")
     checked += _expect_value(redactor.counts["secrets"], 2, "已知凭据计数")
+
+    variant_secret = 'abc"def+ghi/jkl=='
+    redactor = Redactor(secrets=[variant_secret], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('escaped abc\\"def+ghi/jkl== encoded abc%22def%2Bghi%2Fjkl%3D%3D'),
+        f"escaped {SECRET_MARK} encoded {SECRET_MARK}", "已知凭据转义与编码")
+    checked += _expect_value(redactor.counts["secrets"], 2, "已知凭据变体计数")
 
     redactor = Redactor(secrets=["abc"], paths=[])
     checked += _expect_value(redactor.sensitive("abc"), "abc", "短凭据忽略")
