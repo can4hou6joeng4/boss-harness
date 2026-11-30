@@ -95,12 +95,13 @@ REDACT_FRAGMENTS = (
     "return text",
     "for candidate in extra:",
     "if candidate and len(candidate) >= 6:",
-    "variants = {candidate}",
+    "replacements: set[str] = set()",
+    "replacements.add(candidate)",
     "escaped = json.dumps(candidate)[1:-1]",
-    "variants.add(escaped)",
+    "replacements.add(escaped)",
     "encoded = quote(candidate, safe=\"\")",
-    "variants.add(encoded)",
-    "for variant in variants:",
+    "replacements.add(encoded)",
+    "for variant in sorted(replacements, key=len, reverse=True):",
     "out = out.replace(variant, _REDACTED)",
     "def _redact_auth_header(match: re.Match[str]) -> str:",
     '    if match.group(1):',
@@ -204,6 +205,11 @@ def _behavior_checks() -> int:
         redact_secrets(f"raw {encoded_value} encoded abcdef%2Bghi%2Fjkl%3D%3D",
                        extra=(encoded_value,)),
         f"raw {mark} encoded {mark}", "已知原值 URL 编码")
+    overlap_short = "abc" + "defgh"
+    overlap_long = overlap_short + "ijkl"
+    checked += _expect_value(
+        redact_secrets(overlap_long, extra=(overlap_short, overlap_long)), mark,
+        "重叠原值长度优先")
 
     checked += _expect_value(
         redact_secrets(f"Authorization: Bearer {value}"),
