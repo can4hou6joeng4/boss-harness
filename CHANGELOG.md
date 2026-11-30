@@ -1,3 +1,9 @@
+## 0.2.0-rc.828 - 2026-11-30
+
+- 赋值脱敏覆盖复合凭据键名：`redact_secrets` 原先只识别 `api_key` / `auth_token` / `access_token` / `token` / `secret` / `password`，带下划线、连字符或驼峰连接的 `client_secret`、`AWS_SECRET_ACCESS_KEY`、`private_key`、`passwd`、`credentials`、`access_key`、`refresh_token` 均原样进入错误文本与会话记录；现在赋值键允许从复合键的中间段开始匹配（起始边界只排除 ASCII 字母数字），结尾仍要求完整键名，`secretary=` 等普通词不受影响。[Issue #3782](https://github.com/can4hou6joeng4/boss-harness/issues/3782)
+- `check_secret.py` 增加复合键名、驼峰、JSON 引号空格与后缀边界用例（总项数 176 → 189）；`check_export_privacy.py` 增加复合键名与 JSON 引号空格回归，`__zp_token` 计数更新为内核与导出两步替换（总项数 219 → 223）；技术参考同步口径与计数。rc.827 固定源码探针：`redact_secrets` 对 `client_secret` / `AWS_SECRET_ACCESS_KEY` / `private_key` / `passwd` 均返回原文；修复版整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.828` 和 Python `0.2.0rc828`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.827 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.826` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `615c51b0`，Release 正文与 `build-info.json`（schemaVersion 2）指向同一提交；从 GitHub 下载 wheel、sdist 与清单，SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3780](https://github.com/can4hou6joeng4/boss-harness/issues/3780)

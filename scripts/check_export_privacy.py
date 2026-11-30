@@ -351,6 +351,18 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive("client_secret=abcdefgh"),
+        f"client_secret={SECRET_MARK}", "复合键名")
+    checked += _expect_value(redactor.counts["secrets"], 1, "复合键名计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('"client_secret": "correct horse"'),
+        f'"client_secret": "{SECRET_MARK}"', "复合键 JSON 引号空格")
+    checked += _expect_value(redactor.counts["secrets"], 1, "复合键 JSON 引号计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive('Cookie: a="1"; session=abc123'),
         f"Cookie: {SECRET_MARK}", "Cookie 引号片段后续")
     checked += _expect_value(redactor.counts["secrets"], 2, "Cookie 引号片段计数")
@@ -404,7 +416,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redactor.sensitive("__zp_token=abc123def; x=1"),
         f"__zp_token={SECRET_MARK}; x=1", "招聘 Cookie")
-    checked += _expect_value(redactor.counts["secrets"], 1, "招聘 Cookie 计数")
+    checked += _expect_value(redactor.counts["secrets"], 2, "招聘 Cookie 计数")
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(

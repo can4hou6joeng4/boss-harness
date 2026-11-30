@@ -20,7 +20,9 @@ import re
 #: ``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0 新增 Garay 等数字），新增
 #: 字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。厂商前缀按各自公开格式
 #: 固定长度；AWS / Google / HuggingFace 等短密钥低于通用长令牌阈值，不能只靠高熵字符串
-#: 启发式识别。PEM 块由固定 armor 定界，整块替换，不要求 BEGIN 前有词边界。
+#: 启发式识别。PEM 块由固定 armor 定界，整块替换，不要求 BEGIN 前有词边界。赋值键允许
+#: 以 `_` / `-` 连接的复合形式（CLIENT_SECRET、AWS_SECRET_ACCESS_KEY），起始边界只看
+#: ASCII 字母数字，避免把下划线当成词边界而漏掉凭据。
 #:
 #: Cookie / Set-Cookie 的头部值可以包含引号（``a="1"; sid=...``，或 JSON 日志里带转义的
 #: 引号）。边界按值的起始字符区分：以引号开头且闭合引号后只剩 JSON 结构符或行尾时，按
@@ -48,7 +50,13 @@ _PATTERNS = (
         r")"
     ),
     re.compile(
-        r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"
+        # 复合键名（CLIENT_SECRET / AWS_SECRET_ACCESS_KEY / PRIVATE_KEY_ID）以 `_` / `-`
+        # 连接，因此赋值键的起始边界只排除 ASCII 字母数字，允许从复合键的中间段开始匹配；
+        # 结尾仍要求完整的键名结束，避免把 `secretary=` 当成 `secret=`。
+        r"(?i)(?<![A-Za-z0-9])"
+        r"(api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"
+        r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"
+        r"|token|secret|password|passwd|credentials?)"
         r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*)"
         r"(?:(\")((?:[^\"\\\n]|\\.){6,})\"|(')((?:[^'\\\n]|\\.){6,})'|([A-Za-z0-9._\-]{6,}))"
     ),
