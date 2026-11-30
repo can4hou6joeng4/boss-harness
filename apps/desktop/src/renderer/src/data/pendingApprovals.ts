@@ -181,6 +181,13 @@ export function approvalBadgeLabel(count: number, truncated = false): string | n
   return truncated ? `至少 ${visible} 项待审批` : `${visible} 项待审批`;
 }
 
+/** 铃铛标题：读取失败时保留数量，但明确数字可能过期；没有数量时也说明刷新失败。 */
+export function approvalBellLabel(count: number, truncated = false, stale = false): string {
+  const badge = approvalBadgeLabel(count, truncated);
+  if (stale) return badge ? `通知 · ${badge}（刷新失败，数量可能已过期）` : "通知 · 刷新失败，数量可能已过期";
+  return badge ? `通知 · ${badge}` : "通知";
+}
+
 /** 只有审批请求与裁决会改变待审批数量；其它通知不触发重新读取。 */
 export function isApprovalCountEvent(method: unknown): boolean {
   return method === "approval/requested" || method === "approval/decided";

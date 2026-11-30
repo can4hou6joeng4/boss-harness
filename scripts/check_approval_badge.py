@@ -18,6 +18,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = "apps/desktop/src/renderer/src/data/pendingApprovals.ts"
+SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
+SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 PENDING_FRAGMENTS = (
@@ -59,16 +61,34 @@ PENDING_FRAGMENTS = (
     "if (remaining < HOUR) return `${Math.ceil(remaining / MINUTE)} 分钟后过期`;",
     'return count > 9 ? "9+" : String(Math.floor(count));',
     "return truncated ? `至少 ${visible} 项待审批` : `${visible} 项待审批`;",
+    "export function approvalBellLabel(count: number, truncated = false, stale = false): string {",
+    'if (stale) return badge ? `通知 · ${badge}（刷新失败，数量可能已过期）` : "通知 · 刷新失败，数量可能已过期";',
+    'return badge ? `通知 · ${badge}` : "通知";',
     'return method === "approval/requested" || method === "approval/decided";',
     "return (current + delta + count) % count;",
     "export function groupPendingApprovals(approvals: PendingApproval[]): PendingApprovalGroup[] {",
+)
+
+SIDEBAR_FRAGMENTS = (
+    'import { approvalBadgeLabel, approvalBadgeText, approvalBellLabel } from "../data/pendingApprovals";',
+    "/** 最近一次待审批读取失败；铃铛标题据此说明数量可能过期。 */ approvalReadFailed?: boolean;",
+    "const approvalTitle = approvalBellLabel(props.pendingApprovals ?? 0, props.pendingApprovalsTruncated === true, props.approvalReadFailed === true);",
+    "aria-label={approvalTitle} title={approvalTitle}",
+)
+
+SHELL_FRAGMENTS = (
+    "const [approvalReadFailed, setApprovalReadFailed] = useState(false);",
+    "setApprovalCounts({}); setApprovalReadFailed(false);",
+    "setApprovalCounts(badge.counts);\n        setApprovalReadFailed(false);",
+    "if (!disposed) setApprovalReadFailed(true);",
+    "approvalReadFailed={approvalReadFailed}",
 )
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const {
   mapPendingApprovals, approvalBadgeState, approvalDeadlineMs, approvalUrgency,
-  approvalRemainingText, approvalBadgeText, approvalBadgeLabel, isApprovalCountEvent,
+  approvalRemainingText, approvalBadgeText, approvalBadgeLabel, approvalBellLabel, isApprovalCountEvent,
   nextApprovalIndex, readApprovalFocus, countPendingApprovalsByThread, groupPendingApprovals,
   APPROVAL_SOON_MS,
 } = await import(pathToFileURL(process.argv[1]).href);
@@ -182,6 +202,15 @@ const results = {
     [0, 1.9, 9, 10, Number.POSITIVE_INFINITY, "3"].map(approvalBadgeText),
     [approvalBadgeLabel(1, false), approvalBadgeLabel(1, true), approvalBadgeLabel(2.7, false), approvalBadgeLabel(0, false), approvalBadgeLabel(-1, true)],
     ["approval/requested", "approval/decided", "approval/list", "turn/started", null].map(isApprovalCountEvent),
+    [
+      approvalBellLabel(0, false, false),
+      approvalBellLabel(3, false, false),
+      approvalBellLabel(3, true, false),
+      approvalBellLabel(0, false, true),
+      approvalBellLabel(3, true, true),
+      approvalBellLabel(2.7, false, true),
+      approvalBellLabel(-1, true, true),
+    ],
   ],
   index: [
     nextApprovalIndex(0, 0, 1),
@@ -255,6 +284,15 @@ EXPECTED_TEXT = (
     [None, "1", "9", "9+", None, None],
     ["1 项待审批", "至少 1 项待审批", "2 项待审批", None, None],
     [True, True, False, False, False],
+    [
+        "通知",
+        "通知 · 3 项待审批",
+        "通知 · 至少 3 项待审批",
+        "通知 · 刷新失败，数量可能已过期",
+        "通知 · 至少 3 项待审批（刷新失败，数量可能已过期）",
+        "通知 · 2 项待审批（刷新失败，数量可能已过期）",
+        "通知 · 刷新失败，数量可能已过期",
+    ],
 )
 EXPECTED_INDEX = (-1, 0, 4, 0, 4, 3, 4, 0, 2, 2)
 EXPECTED_FOCUS = (
@@ -338,13 +376,21 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_approval_badge.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_approval_badge.py")
-    if "共 41 项结构、63 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_approval_badge.py 检查 41 项结构、63 项行为")
+    if "共 54 项结构、64 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_approval_badge.py 检查 54 项结构、64 项行为")
     return 2
 
 
 def check_pending_approvals() -> tuple[int, int]:
     structure = _expect(PENDING_FRAGMENTS, _read(PENDING), PENDING)
+    sidebar = _read(SIDEBAR)
+    structure += _expect(SIDEBAR_FRAGMENTS, sidebar, SIDEBAR)
+    shell = _read(SHELL)
+    structure += _expect(SHELL_FRAGMENTS, shell, SHELL)
+    # 反向断言：铃铛标题必须统一由 approvalBellLabel 生成，不能回到不说明过期的旧文案。
+    if "通知（${approvalLabel}）" in sidebar:
+        raise ValueError(f"{SIDEBAR} 的铃铛标题必须说明读取失败时数量可能过期")
+    structure += 1
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
