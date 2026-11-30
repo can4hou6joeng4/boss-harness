@@ -20,6 +20,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/notificationRefresh.ts"
 FOCUS = "apps/desktop/src/renderer/src/data/notificationListFocus.ts"
+ANNOUNCE = "apps/desktop/src/renderer/src/data/notificationAnnouncement.ts"
 DIALOG = "apps/desktop/src/renderer/src/components/NotificationsDialog.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -29,6 +30,13 @@ TARGET_FRAGMENTS = (
     'const detail = reason.trim().replace(/[。.!！?？]+$/, "");',
     "? `刷新失败：${detail}。列表可能已过期，请重试。`",
     ': "刷新失败。列表可能已过期，请重试。";',
+)
+
+ANNOUNCE_FRAGMENTS = (
+    "export function pendingAnnouncement(count: number, total?: number, truncated = false): string {",
+    "const pending = Math.max(count, total ?? 0);",
+    'if (pending <= 0) return "目前没有新通知";',
+    'return `${pending} 项等待你确认${truncated ? "（仍有其他项未显示）" : ""}`;',
 )
 
 FOCUS_FRAGMENTS = (
@@ -73,6 +81,9 @@ DIALOG_FRAGMENTS = (
     "else dialog?.focus();",
     "<div ref={listRef} onKeyDown={onListKeyDown}>",
     "data-approval-id={approval.approvalId}",
+    'import { pendingAnnouncement } from "../data/notificationAnnouncement";',
+    '{!preview && <span className="visually-hidden" role="status">',
+    '{state.status === "ready" ? pendingAnnouncement(state.approvals.length, state.total, state.truncated) : ""}',
     "const restoreAfterReload = useRef(false);",
     "restoreAfterReload.current = true;",
     "if (!restoreAfterReload.current) return;",
@@ -116,6 +127,7 @@ NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { staleRefreshNotice } = await import(pathToFileURL(process.argv[1]).href);
 const { notificationFocusAfterRefresh } = await import(pathToFileURL(process.argv[2]).href);
+const { pendingAnnouncement } = await import(pathToFileURL(process.argv[3]).href);
 process.stdout.write(JSON.stringify({
   refresh: [
     staleRefreshNotice("无法读取本地内核响应"),
@@ -137,6 +149,16 @@ process.stdout.write(JSON.stringify({
     notificationFocusAfterRefresh([], ["a", "b"], undefined),
     notificationFocusAfterRefresh([], [], undefined),
     notificationFocusAfterRefresh(["a", "b"], ["a", "b", "c"], "b"),
+  ],
+  announce: [
+    pendingAnnouncement(0),
+    pendingAnnouncement(0, 3, true),
+    pendingAnnouncement(3),
+    pendingAnnouncement(2, 5, true),
+    pendingAnnouncement(100, 120, true),
+    pendingAnnouncement(1, 1, false),
+    pendingAnnouncement(0, 0, false),
+    pendingAnnouncement(-1),
   ],
 }));
 """
@@ -165,6 +187,17 @@ EXPECTED_FOCUS = (
     "b",   # 列表增加条目：原位置保持。
 )
 
+EXPECTED_ANNOUNCE = (
+    "目前没有新通知",                          # 空列表。
+    "3 项等待你确认（仍有其他项未显示）",        # 列表为空但内核仍有持久待审批。
+    "3 项等待你确认",                          # 没有持久总数时使用可见条数。
+    "5 项等待你确认（仍有其他项未显示）",        # 持久总数优先于可见条数。
+    "120 项等待你确认（仍有其他项未显示）",      # 超过列表上限。
+    "1 项等待你确认",                          # 单条待审批。
+    "目前没有新通知",                          # 总数为 0。
+    "目前没有新通知",                          # 非正数按空列表处理。
+)
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -190,7 +223,7 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 def _behaviors() -> int:
     try:
         completed = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET), str(ROOT / FOCUS)],
+            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET), str(ROOT / FOCUS), str(ROOT / ANNOUNCE)],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
         )
     except FileNotFoundError:
@@ -207,11 +240,12 @@ def _behaviors() -> int:
         actual = json.loads(completed.stdout)
     except ValueError:
         raise ValueError("Node 未返回有效的通知刷新提示与焦点结果") from None
-    if not isinstance(actual, dict) or set(actual) != {"refresh", "focus"}:
-        raise ValueError("Node 通知刷新提示与焦点结果结构不符")
+    if not isinstance(actual, dict) or set(actual) != {"refresh", "focus", "announce"}:
+        raise ValueError("Node 通知刷新提示、焦点与播报结果结构不符")
     for key, expected, label in (
         ("refresh", EXPECTED_REFRESH, "通知刷新提示"),
         ("focus", EXPECTED_FOCUS, "通知焦点恢复"),
+        ("announce", EXPECTED_ANNOUNCE, "通知数量播报"),
     ):
         results = actual[key]
         if not isinstance(results, list):
@@ -221,23 +255,25 @@ def _behaviors() -> int:
         for index, (got, want) in enumerate(zip(results, expected)):
             if got != want:
                 raise ValueError(f"{label}第 {index + 1} 个用例不符：期望 {want!r}，实际 {got!r}")
-    return len(EXPECTED_REFRESH) + len(EXPECTED_FOCUS)
+    return len(EXPECTED_REFRESH) + len(EXPECTED_FOCUS) + len(EXPECTED_ANNOUNCE)
 
 
 def _check_documentation() -> None:
     docs = _read(DOCS)
     if "`check_notifications_dialog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notifications_dialog.py")
-    if "共 69 项结构、17 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 69 项结构、17 项行为")
+    if "共 78 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 78 项结构、25 项行为")
 
 
 def check_notifications_dialog() -> tuple[int, int]:
     target = _read(TARGET)
     focus = _read(FOCUS)
+    announce = _read(ANNOUNCE)
     dialog = _read(DIALOG)
     style = _read(STYLE)
     structure = _expect(TARGET_FRAGMENTS, target, TARGET)
+    structure += _expect(ANNOUNCE_FRAGMENTS, announce, ANNOUNCE)
     structure += _expect(FOCUS_FRAGMENTS, focus, FOCUS)
     structure += _expect(DIALOG_FRAGMENTS, dialog, DIALOG)
     structure += _expect(STYLE_FRAGMENTS, style, STYLE)
@@ -279,7 +315,12 @@ def check_notifications_dialog() -> tuple[int, int]:
     reload_at = dialog.find("setReload(previous => previous + 1);")
     if retry_at < 0 or flag_at < 0 or reload_at < 0 or not retry_at < flag_at < reload_at:
         raise ValueError(f"{DIALOG} 必须先标记重载意图再触发重载")
-    structure += 13
+    # 数量播报只随数量与截断状态变化，刷新时刻不得进入隐藏状态区。
+    if dialog.count("pendingAnnouncement(") != 1:
+        raise ValueError(f"{DIALOG} 的数量播报只能写入隐藏状态区一次")
+    if any(token in announce for token in ("updatedAt", "Date.now", "formatLocalClock")):
+        raise ValueError(f"{ANNOUNCE} 的数量播报不得包含刷新时刻或倒计时")
+    structure += 15
     _check_documentation()
     return structure, _behaviors()
 

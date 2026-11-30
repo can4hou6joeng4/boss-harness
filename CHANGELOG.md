@@ -1,3 +1,10 @@
+## 0.2.0-rc.893 - 2026-12-01
+
+- 通知面板播报待审批数量变化：面板打开期间静默刷新会新增或移除审批项，但列表与计数不在 live region 内，读屏用户无法得知变化。[Issue #3917](https://github.com/can4hou6joeng4/boss-harness/issues/3917) 新增 `notificationAnnouncement.ts` 的 `pendingAnnouncement`，在隐藏的 `role="status"` 区域播报「N 项等待你确认」，优先使用内核持久总数，截断时追加「（仍有其他项未显示）」，空列表播报「目前没有新通知」；刷新时刻与到期倒计时不进入文本，避免每 15 秒重复播报。后台刷新失败保留数量，由既有过期提示播报。
+- `check_notifications_dialog.py` 固定隐藏状态区、文案来源与不得引用刷新时间的反向断言，新增 8 个播报行为用例（69 → 78 项结构、17 → 25 项行为）；技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `NotificationsDialog` 核对初始数量、静默移除、列表清空、计时推进与后台失败时的播报文本。
+- 源码候选更新为 npm `0.2.0-rc.893` 和 Python `0.2.0rc893`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.892 - 2026-12-01
 
 - 通知面板手动刷新后把焦点交回可用位置：工具栏「刷新」、过期提示「重试」、空态「刷新」与错误页「重试」会进入加载态并卸载列表或按钮，焦点退回页面根部，读取完成后也不再恢复。[Issue #3915](https://github.com/can4hou6joeng4/boss-harness/issues/3915) 现在用户主动重载会先置位 `restoreAfterReload`：成功读取后焦点交给首个可点击审批条目，空列表交给空态「刷新」，失败进入错误页交给「重试」；首次打开为空列表时同样聚焦空态「刷新」。后台静默刷新不消费该标记，rc.891 的位置保持与移除后恢复规则不变。
