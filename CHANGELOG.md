@@ -1,3 +1,8 @@
+## 0.2.0-rc.833 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.832` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `ac6d21f1`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3793](https://github.com/can4hou6joeng4/boss-harness/issues/3793)
+- 源码候选更新为 npm `0.2.0-rc.833` 和 Python `0.2.0rc833`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.832 - 2026-11-30
 
 - 认证头脱敏覆盖自定义 token68 scheme：`redact_secrets` 的认证头模式原先只识别 Bearer / Basic / Digest / Token，`Authorization: SSWS …`、`Proxy-Authorization: OAuth …`、`SharedKey` 等头部会原样进入错误文本与会话记录；现在同一模式接受任意 `scheme token68` 形式（不区分头名大小写），保留头名与 scheme、整值替换，无值头与不足 6 个 token 字符的短值不受影响，既有 Bearer / Basic / Digest / Token 输出不变。[Issue #3790](https://github.com/can4hou6joeng4/boss-harness/issues/3790)
