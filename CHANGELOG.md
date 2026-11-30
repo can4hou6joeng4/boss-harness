@@ -1,3 +1,9 @@
+## 0.2.0-rc.890 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.889` 已发布状态：English summary 与「发布状态」更新为 rc.889，记录聚合 rc.884–rc.889 六个源码候选（5 个影响使用者）、tag 提交 `3c6ebfd7812578bdcd5b561609e72634bc12f9a0`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果；「已具备」补充通知刷新失败提示、最近刷新时间与审批徽标过期说明。状态页仍不写当前候选号。[Issue #3911](https://github.com/can4hou6joeng4/boss-harness/issues/3911)
+- 工程项，不计入发布阈值。
+- 源码候选更新为 npm `0.2.0-rc.890` 和 Python `0.2.0rc890`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.889 - 2026-12-01
 
 - 审批徽标刷新失败时提示数量可能过期：侧栏铃铛读取待审批失败时按设计保留上一次数量，但标题仍只显示数量，用户无法判断数字是否仍准确。[Issue #3908](https://github.com/can4hou6joeng4/boss-harness/issues/3908) 现在新增 `approvalBellLabel` 统一生成铃铛标题与 `aria-label`：有数量时追加「刷新失败，数量可能已过期」，无数量时也说明读取失败；成功读取（含通知面板回报）与断开 / 示例模式重置后清除该说明。徽标数字与「9+」规则不变。
