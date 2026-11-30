@@ -1,3 +1,9 @@
+## 0.2.0-rc.908 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.907` 已发布状态：English summary 与「发布状态」更新为 rc.907，记录聚合 rc.902–rc.907 六个源码候选（5 个影响使用者）、tag 提交 `f498ac970801493f89b23ca88c44ed32c73bc6a5`、资产字节数与 SHA-256（wheel 414989 / `a3e2553a…`、sdist 375722 / `fc37124d…`、`build-info.json` 606 / `4fe0dcef…`、`SHA256SUMS.txt` 286 / `58b4974a…`）、下载复核、wheel 与 sdist 各 59 项内核源码与两种分发包的 Python 3.12 隔离安装结果与主干 Build（46533378362）；「已具备」补充审批通知聚焦审批卡与技能新建 / 保存 / 重新读取 / 刷新目录后的焦点接管。[Issue #3948](https://github.com/can4hou6joeng4/boss-harness/issues/3948)
+- 工程项，不计入发布阈值。
+- 源码候选更新为 npm `0.2.0-rc.908` 和 Python `0.2.0rc908`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.907 - 2026-12-01
 
 - 刷新技能目录后保持键盘焦点：点击「刷新技能目录」后按钮禁用并显示「正在读取…」，刷新期间焦点从按钮退回页面根部，目录读取进入终态、按钮恢复后焦点也不会回来。[Issue #3945](https://github.com/can4hou6joeng4/boss-harness/issues/3945) 新增 `skillFocusAfterRefresh.ts` 纯函数，目录回到终态且按钮仍在时，只在焦点仍位于页面根部或该按钮时接管。`WorkspaceSkills.tsx` 在点击时记录回执，等目录真正进入加载态、再回到终态（成功、空或失败）后结算；用户已把焦点移到别处时不抢占。
