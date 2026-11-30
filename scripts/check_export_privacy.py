@@ -327,6 +327,12 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive("Authorization: Basic " + "dXNlcjpwYXNz" + "d29yZA=="),
+        f"Authorization: {SECRET_MARK}", "Basic 头")
+    checked += _expect_value(redactor.counts["secrets"], 2, "Basic 头计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive("Cookie: session=abc123; theme=dark"),
         f"Cookie: {SECRET_MARK}", "Cookie 头")
     checked += _expect_value(redactor.counts["secrets"], 1, "Cookie 头计数")

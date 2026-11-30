@@ -1,3 +1,9 @@
+## 0.2.0-rc.820 - 2026-11-30
+
+- 错误文本脱敏覆盖 Basic 认证头：`redact_secrets` 的第一个认证头模式原先只匹配 `Bearer`，`Authorization: Basic <base64>` 会原样进入错误文本并落盘；现在识别 `Bearer` / `Basic`（不区分大小写），保留原 scheme 与原大小写，只替换值，长度下限保持 6。[Issue #3765](https://github.com/can4hou6joeng4/boss-harness/issues/3765)
+- `check_secret.py` 增加 Basic 头、大小写、长度下限、ASCII 词前缀与中文 / Unicode 16.0 前缀用例，小写 `bearer` 的期望改为保留原大小写（总项数 133 → 139）；`check_export_privacy.py` 增加 Basic 经导出管线的回归用例（总项数 207 → 209）；技术参考同步口径与计数。rc.819 固定源码探针：`redact_secrets` 对 Basic 头返回原文；修复版保留 scheme 并替换值，导出整头替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.820` 和 Python `0.2.0rc820`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.819 - 2026-11-30
 
 - 错误文本脱敏补齐独立 JWT 与 PEM 私钥：`redact_secrets` 的厂商密钥分支新增 `eyJ` 三段 JWT（长度下限与导出模块一致）和 `-----BEGIN … PRIVATE KEY…-----` 至对应 END 的整块匹配，PEM 不要求前置词边界，`PUBLIC KEY` 不受影响。此前裸 JWT 与 PEM 私钥会原样进入错误文本并落盘；导出也只遮住 PEM 正文、保留 BEGIN / END 行。[Issue #3763](https://github.com/can4hou6joeng4/boss-harness/issues/3763)
