@@ -1,3 +1,9 @@
+## 0.2.0-rc.874 - 2026-11-30
+
+- 导出偏好记录用户选择而非强制视图：此前保存成功后记录 `effectiveView`，在只有完整日志、没有分支视图的会话里导出会把偏好写成 `log`，覆盖用户上次的真实选择。[Issue #3876](https://github.com/can4hou6joeng4/boss-harness/issues/3876) 现在记录 `view`（用户选项状态），请求仍按 `effectiveView` 发送、导出范围不变；`check_export_dialog.py` 固定 `rememberExportDefaults(view, format)` 并反向断言不得用 `effectiveView` 记忆偏好（109 项）。
+- 技术参考与桌面指南统一为「记住上次选择的视图与格式」。
+- 源码候选更新为 npm `0.2.0-rc.874` 和 Python `0.2.0rc874`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.873 - 2026-11-30
 
 - 导出成功后复制文件名：保存成功回执新增「复制文件名」按钮，经共享 `useClipboardCopy` 写入剪贴板；成功显示「已复制文件名。」，失败显示「复制失败：<原因>」，2 秒后回执过期。只复制主进程回执中的文件名，不拼接路径、不复制正文，渲染层仍不接触路径。[Issue #3874](https://github.com/can4hou6joeng4/boss-harness/issues/3874)

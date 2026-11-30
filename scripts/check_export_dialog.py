@@ -81,7 +81,7 @@ DIALOG_FRAGMENTS = (
     "const [initialDefaults] = useState(readExportDefaults);",
     "const [view, setView] = useState<ExportView>(initialDefaults.view);",
     "const [format, setFormat] = useState<ExportFormat>(initialDefaults.format);",
-    "if (result.saved) rememberExportDefaults(effectiveView, format);",
+    "if (result.saved) rememberExportDefaults(view, format);",
 )
 
 DEFAULTS_FRAGMENTS = (
@@ -183,7 +183,7 @@ def check_export_dialog() -> int:
             "const [initialDefaults] = useState(readExportDefaults);",
             "const [view, setView] = useState<ExportView>(initialDefaults.view);",
             "const [format, setFormat] = useState<ExportFormat>(initialDefaults.format);",
-            "if (result.saved) rememberExportDefaults(effectiveView, format);",
+            "if (result.saved) rememberExportDefaults(view, format);",
             'setStatus(result.saved ? { kind: "saved", result } : { kind: "canceled" });',
         ),
         dialog,
@@ -216,6 +216,9 @@ def check_export_dialog() -> int:
     for argument in re.findall(r"clipboard\.copy\(([^,]+),", dialog):
         if argument.strip() != "status.result.fileName":
             raise ValueError(f"{DIALOG} 的复制内容必须只是 status.result.fileName，不得包含路径或正文")
+    # 反向断言：偏好只记录用户选择，不得记录界面强制的 effectiveView。
+    if "rememberExportDefaults(effectiveView" in dialog:
+        raise ValueError(f"{DIALOG} 的偏好必须记录 view，不得用 effectiveView 覆盖无分支会话的默认值")
     # 反向断言：偏好只存两个枚举；不得记录会话、标题、路径或正文，初始选择也不得写死。
     for forbidden in ("threadId", "title", "filePath", "suggestedFileName", "content"):
         if forbidden in defaults:
