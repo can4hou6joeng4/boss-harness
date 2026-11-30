@@ -387,6 +387,14 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive(
+            "Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261130, "
+            "SignedHeaders=host, Signature=abcdef1234567890"),
+        f"Authorization: {SECRET_MARK}", "自定义 scheme 参数尾部")
+    checked += _expect_value(redactor.counts["secrets"], 2, "自定义 scheme 参数尾部计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive('"Authorization": "Basic ' + "dXNlcjpwYXNz" + 'd29yZA=="'),
         f'"Authorization": "{SECRET_MARK}"', "Authorization JSON 引号")
     checked += _expect_value(redactor.counts["secrets"], 2, "Authorization JSON 引号计数")

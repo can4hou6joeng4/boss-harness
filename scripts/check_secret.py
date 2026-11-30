@@ -25,7 +25,8 @@ PATTERN_FRAGMENTS = (
     r'''r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"''',
     r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"''',
     r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"''',
-    r'''r"([A-Za-z][A-Za-z0-9_-]*)\s+[A-Za-z0-9._~+/=\-]{6,}"''',
+    r'''r"(?!(?i:bearer|basic|digest|token)(?![A-Za-z0-9_-]))"''',
+    r'''r"([A-Za-z][A-Za-z0-9_-]*)\s+[^\n]{6,}"''',
     r'r"(?i)(?:"',
     r'r"(?<![A-Za-z0-9_])(?:"',
     r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}",
@@ -212,6 +213,24 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets("Authorization: SSWS abc"), "Authorization: SSWS abc",
         "自定义 scheme 长度下限")
+    aws_key = "AKIA" + "IOSFODNN7EXAMP" + "LE"
+    aws_sig = "abcdef" + "1234567890"
+    checked += _expect_value(
+        redact_secrets(
+            f"Authorization: AWS4-HMAC-SHA256 Credential={aws_key}/20261130/cn-north-1/s3/aws4_request, "
+            f"SignedHeaders=host;x-amz-date, Signature={aws_sig}"),
+        f"Authorization: AWS4-HMAC-SHA256 {mark}", "自定义 scheme 参数尾部")
+    checked += _expect_value(
+        redact_secrets(
+            'Authorization: Hawk id="dh37fgj492je", ts="1353832234", '
+            'mac="6R4rV5iE+NPoym+WwjeHzjAGXUtLNIxmo1vpMofpLAE="'),
+        f"Authorization: Hawk {mark}", "自定义 scheme Hawk")
+    checked += _expect_value(
+        redact_secrets("Authorization: Foo short"), "Authorization: Foo short",
+        "自定义 scheme 参数长度下限")
+    checked += _expect_value(
+        redact_secrets("Authorization: Bearer abcdefgh recovery=稍后重试"),
+        f"Authorization: Bearer {mark} recovery=稍后重试", "保留头后诊断字段")
 
     checked += _expect_value(
         redact_secrets("Cookie: session=abc123; theme=dark"),

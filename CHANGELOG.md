@@ -1,3 +1,9 @@
+## 0.2.0-rc.834 - 2026-11-30
+
+- 认证头自定义 scheme 脱敏覆盖参数尾部：rc.832 的分支只替换 scheme 后的第一个 token68 值，`Authorization: AWS4-HMAC-SHA256 Credential=…, SignedHeaders=…, Signature=…` 会留下签名参数，`Authorization: Hawk id="…", ts="…", mac="…"` 因引号不在 token68 字符集而完全不匹配；现在自定义 scheme 的非空值整段替换到行尾，保留头名与 scheme，无值头与不足 6 个字符的值仍不替换。Bearer / Basic / Digest / Token 继续走各自分支，`Authorization: Bearer … recovery=…` 这类带诊断后缀的行不会被当成自定义 scheme 整行吞掉，既有输出不变。[Issue #3795](https://github.com/can4hou6joeng4/boss-harness/issues/3795)
+- `check_secret.py` 增加 AWS SigV4、Hawk、参数长度下限与诊断后缀保留用例（总项数 213 → 218）；`check_export_privacy.py` 增加参数尾部导出回归（总项数 227 → 229）；技术参考同步口径与计数。rc.833 固定源码探针：旧版保留 `SignedHeaders` / `Signature`，Hawk 整条原样；修复版均保留头名与 scheme 后整值替换，`Bearer … recovery=` 保持后缀。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.834` 和 Python `0.2.0rc834`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.833 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.832` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `ac6d21f1`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3793](https://github.com/can4hou6joeng4/boss-harness/issues/3793)
