@@ -50,6 +50,8 @@ jobs:
         run: python scripts/check_login_flow.py
       - name: Verify desktop notifications
         run: python scripts/check_notifications.py
+      - name: Verify notification dialog refresh
+        run: python scripts/check_notifications_dialog.py
       - name: Verify window state boundaries
         run: python scripts/check_window_state.py
       - name: Verify renderer recovery
