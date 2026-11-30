@@ -1,3 +1,9 @@
+## 0.2.0-rc.873 - 2026-11-30
+
+- 导出成功后复制文件名：保存成功回执新增「复制文件名」按钮，经共享 `useClipboardCopy` 写入剪贴板；成功显示「已复制文件名。」，失败显示「复制失败：<原因>」，2 秒后回执过期。只复制主进程回执中的文件名，不拼接路径、不复制正文，渲染层仍不接触路径。[Issue #3874](https://github.com/can4hou6joeng4/boss-harness/issues/3874)
+- `check_export_dialog.py` 固定新片段并断言复制参数仅为 `status.result.fileName`（101 → 109 项，含此前揭示回执的修复）；技术参考与桌面指南同步。界面渲染未在真实窗口中验证。
+- 源码候选更新为 npm `0.2.0-rc.873` 和 Python `0.2.0rc873`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.872 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.871` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `79fe1812706b6186877dc69b218d4b8274ef7d6a`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3872](https://github.com/can4hou6joeng4/boss-harness/issues/3872)
