@@ -54,8 +54,8 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   // 最近一次请求完成（成功或失败）时的输入；不等同于当前输入，用于避免把旧状态当成当前结论。
   const [settled, setSettled] = useState<MessageSearchSettlement | null>(null);
   const [recent, setRecent] = useState<string[]>(readRecentSearches);
-  // 一键清除前保留快照：误触后可在本次弹窗内按原顺序恢复；关闭弹窗即丢弃。
-  const [clearedRecent, setClearedRecent] = useState<string[] | null>(null);
+  // 最近一次逐条移除或一键清除的快照：撤销按原顺序恢复，并回到原位置的移除按钮；关闭弹窗即丢弃。
+  const [recentUndo, setRecentUndo] = useState<{ terms: string[]; message: string; focusIndex: number } | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const rows = sessionRows(folders, query, { includeArchived });
   const allRows = sessionRows(folders, "", { includeArchived });
@@ -135,11 +135,11 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     const next = options.length ? options[(selected + delta + options.length) % options.length] : undefined;
     setSelectedKey(next?.key ?? null);
   };
-  const undoRecentClear = (): void => {
-    if (!clearedRecent) return;
-    pendingRecentFocus.current = 0;
-    setRecent(restoreRecentSearches(clearedRecent));
-    setClearedRecent(null);
+  const undoRecentChange = (): void => {
+    if (!recentUndo) return;
+    pendingRecentFocus.current = recentUndo.focusIndex;
+    setRecent(restoreRecentSearches(recentUndo.terms));
+    setRecentUndo(null);
   };
   const optionProps = (option: SearchOption) => {
     const current = options.findIndex(entry => entry.key === option.key);
@@ -163,13 +163,13 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
         <span className="search-recent-label">最近搜索</span>
         {recent.map((term, index) => <span className="search-recent-item" key={term}>
           <button type="button" className="search-recent-chip" title={term} onClick={() => { setQuery(term); setSelectedKey(null); inputRef.current?.focus(); }}>{term}</button>
-          <button type="button" className="search-recent-remove" aria-label={`从最近搜索中移除「${term}」`} title="从最近搜索中移除" onClick={() => { pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}><IconClose size={11} /></button>
+          <button type="button" className="search-recent-remove" aria-label={`从最近搜索中移除「${term}」`} title="从最近搜索中移除" onClick={() => { setRecentUndo({ terms: recent, message: `已移除「${term}」`, focusIndex: index }); pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}><IconClose size={11} /></button>
         </span>)}
-        <button type="button" className="search-recent-clear" aria-label="清除最近搜索" onClick={() => { pendingRecentFocus.current = 0; setClearedRecent(recent); clearRecentSearches(); setRecent([]); }}>清除</button>
+        <button type="button" className="search-recent-clear" aria-label="清除最近搜索" onClick={() => { setRecentUndo({ terms: recent, message: "已清除最近搜索", focusIndex: 0 }); pendingRecentFocus.current = 0; clearRecentSearches(); setRecent([]); }}>清除</button>
       </div>}
-      {!query.trim() && clearedRecent && <div className="search-recent-undo">
-        <span role="status">已清除最近搜索</span>
-        <button type="button" className="search-recent-undo-action" onClick={undoRecentClear}>撤销</button>
+      {!query.trim() && recentUndo && <div className="search-recent-undo">
+        <span role="status">{recentUndo.message}</span>
+        <button type="button" className="search-recent-undo-action" onClick={undoRecentChange}>撤销</button>
       </div>}
       <div id={listId} role="listbox" aria-label="聊天与消息搜索结果">
         {codePointLength(query.trim()) >= MESSAGE_SEARCH_MIN_LENGTH && searchMessages && <>

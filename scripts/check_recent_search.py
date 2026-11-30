@@ -55,20 +55,21 @@ REMOVE_FRAGMENTS = (
 DIALOG_FRAGMENTS = (
     "rememberRecentSearch, removeRecentSearch, restoreRecentSearches, RECENT_SEARCH_MIN_LENGTH",
     "const pendingRecentFocus = useRef<number | null>(null);",
-    "const [clearedRecent, setClearedRecent] = useState<string[] | null>(null);",
-    "const undoRecentClear = (): void => {",
-    "if (!clearedRecent) return;",
-    "setRecent(restoreRecentSearches(clearedRecent));",
-    "setClearedRecent(null);",
+    "const [recentUndo, setRecentUndo] = useState<{ terms: string[]; message: string; focusIndex: number } | null>(null);",
+    "const undoRecentChange = (): void => {",
+    "if (!recentUndo) return;",
+    "pendingRecentFocus.current = recentUndo.focusIndex;",
+    "setRecent(restoreRecentSearches(recentUndo.terms));",
+    "setRecentUndo(null);",
     '<div className="search-recent" role="group" aria-label="最近搜索" ref={recentRef}>',
     '{recent.map((term, index) => <span className="search-recent-item" key={term}>',
     'className="search-recent-chip" title={term}',
     'aria-label={`从最近搜索中移除「${term}」`}',
-    "onClick={() => { pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}",
+    "onClick={() => { setRecentUndo({ terms: recent, message: `已移除「${term}」`, focusIndex: index }); pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}",
     'aria-label="清除最近搜索"',
-    "onClick={() => { pendingRecentFocus.current = 0; setClearedRecent(recent); clearRecentSearches(); setRecent([]); }}",
-    '<span role="status">已清除最近搜索</span>',
-    '<button type="button" className="search-recent-undo-action" onClick={undoRecentClear}>撤销</button>',
+    'onClick={() => { setRecentUndo({ terms: recent, message: "已清除最近搜索", focusIndex: 0 }); pendingRecentFocus.current = 0; clearRecentSearches(); setRecent([]); }}',
+    '<span role="status">{recentUndo.message}</span>',
+    '<button type="button" className="search-recent-undo-action" onClick={undoRecentChange}>撤销</button>',
     'const target = buttons?.length ? buttons[Math.min(index, buttons.length - 1)] : null;',
     "if (target) target.focus(); else inputRef.current?.focus();",
 )
@@ -162,13 +163,15 @@ def check_recent_search() -> int:
     # 移除与清除都必须先记录焦点目标，不能让触发按钮卸载后焦点落回页面根部。
     if re.search(r"onClick=\{\(\) => setRecent\(removeRecentSearch\(term\)\)\}", dialog):
         raise ValueError(f"{DIALOG} 的逐条移除必须在更新列表前记录焦点目标")
-    # 一键清除必须先保存快照再清空，否则撤销无从恢复。
-    if re.search(r"pendingRecentFocus\.current = 0; clearRecentSearches\(\)", dialog):
+    # 逐条移除与一键清除都必须先保存快照，否则撤销无从恢复。
+    if "onClick={() => { pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}" in dialog:
+        raise ValueError(f"{DIALOG} 的逐条移除必须在更新列表前保留撤销快照")
+    if "onClick={() => { pendingRecentFocus.current = 0; clearRecentSearches(); setRecent([]); }}" in dialog:
         raise ValueError(f"{DIALOG} 的一键清除必须在清空前保留撤销快照")
     # 撤销必须写回同一过滤规则处理后的列表，不得把快照原样写进存储。
     if re.search(r"JSON\.stringify\(terms\)", recent):
         raise ValueError(f"{RECENT} 的撤销必须写回过滤后的列表")
-    return checked + 7
+    return checked + 8
 
 
 def main() -> int:
@@ -177,7 +180,7 @@ def main() -> int:
     except ValueError as error:
         print(f"最近搜索核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"最近搜索一致：{checked} 项阈值来源、去重、逐条移除、清除撤销、焦点回退与存储回退")
+    print(f"最近搜索一致：{checked} 项阈值来源、去重、逐条撤销、清除撤销、焦点回退与存储回退")
     return 0
 
 
