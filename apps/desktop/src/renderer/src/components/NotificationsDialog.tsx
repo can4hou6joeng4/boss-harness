@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PendingApproval } from "@boss-harness/protocol";
 import type { PendingApprovalList } from "../data/pendingApprovals";
 import { ModalSurface } from "./ModalSurface";
 import { IconNotification, IconCheck, IconClock } from "./Icons";
 import { approvalRemainingText, groupPendingApprovals, nextApprovalIndex } from "../data/pendingApprovals";
 import { notificationGroupLabel } from "../data/notificationLabels";
+import { notificationFocusAfterRefresh } from "../data/notificationListFocus";
 import { staleRefreshNotice } from "../data/notificationRefresh";
 import { harnessErrorText, listPendingApprovals } from "../data/harnessBridge";
 import { formatLocalClock } from "../data/timeFormat";
@@ -39,6 +40,14 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
   const readyNow = useRef(false);
   const silentReload = useRef<() => void>(() => {});
   const previousRefreshToken = useRef(refreshToken);
+  /** 列表容器；焦点恢复只在列表内部定位。 */
+  const listRef = useRef<HTMLDivElement>(null);
+  /** 上一次渲染的可点击条目顺序，供静默刷新移除当前条目时沿原顺序恢复。 */
+  const rowIds = useRef<string[]>([]);
+  /** 本次读取前仍聚焦的审批项；只有它的节点被移除时才需要恢复焦点。 */
+  const focusedBeforeRefresh = useRef<string | undefined>(undefined);
+  /** 首次成功读取已把键盘交给列表；后续刷新不再主动接管。 */
+  const initialFocusDone = useRef(false);
 
   useEffect(() => {
     if (preview) return;
@@ -53,6 +62,14 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
         const now = Date.now();
         readyNow.current = true;
         setRefreshNotice("");
+        // 刷新会重建列表：先记录当前键盘位置与可点击条目顺序，焦点丢失时按原位置恢复。
+        const active = document.activeElement;
+        focusedBeforeRefresh.current = active instanceof HTMLElement
+          ? active.closest<HTMLElement>(".notification-row")?.dataset.approvalId
+          : undefined;
+        rowIds.current = [...(listRef.current?.querySelectorAll<HTMLButtonElement>(".notification-row:not(:disabled)") ?? [])]
+          .map(row => row.dataset.approvalId ?? "")
+          .filter(Boolean);
         // `now` 还负责到期倒计时，会随每次刷新推进；`updatedAt` 只在成功读取时更新。
         setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now, updatedAt: now });
         loaded.current?.(result);
@@ -89,6 +106,36 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
     if (preview || !refreshToken) return;
     silentReload.current();
   }, [refreshToken, preview]);
+
+  useLayoutEffect(() => {
+    if (preview || state.status !== "ready") return;
+    const rows = [...(listRef.current?.querySelectorAll<HTMLButtonElement>(".notification-row:not(:disabled)") ?? [])];
+    const ids = rows.map(row => row.dataset.approvalId ?? "");
+    const active = document.activeElement;
+    // 列表清空时列表容器会卸载，回退到当前弹窗根；焦点恢复不能停在页面根部。
+    const dialog = listRef.current?.closest<HTMLElement>("[role='dialog']")
+      ?? document.querySelector<HTMLElement>(".surface-dialog[role='dialog']");
+    if (!initialFocusDone.current) {
+      initialFocusDone.current = true;
+      rowIds.current = ids;
+      // 加载态唯一的控件是标题栏关闭按钮；焦点仍在弹窗默认位置时把键盘交给列表，
+      // 用户若已 Tab 到其他控件则不打断。空列表没有可接管的条目。
+      const activeHeading = active instanceof HTMLElement && active.closest(".surface-heading") !== null;
+      if (active === document.body || active === dialog || activeHeading) rows[0]?.focus();
+      return;
+    }
+    const focused = focusedBeforeRefresh.current;
+    focusedBeforeRefresh.current = undefined;
+    if (focused === undefined) { rowIds.current = ids; return; }
+    const activeRow = active instanceof HTMLElement ? active.closest<HTMLElement>(".notification-row") : null;
+    // 原条目仍在且仍持有焦点：保持用户当前位置。
+    if (activeRow?.dataset.approvalId === focused) { rowIds.current = ids; return; }
+    // 原条目被移除或列表节点被重建导致焦点退回页面根部：按原顺序恢复。
+    const target = notificationFocusAfterRefresh(rowIds.current, ids, focused);
+    rowIds.current = ids;
+    if (target) rows.find(row => row.dataset.approvalId === target)?.focus();
+    else dialog?.focus();
+  }, [state, preview]);
 
   const retry = useCallback(() => setReload(previous => previous + 1), []);
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -129,7 +176,7 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
         <span><IconCheck size={13} />当前工作区 · {formatLocalClock(new Date(state.updatedAt))} 更新</span>
         <button className="secondary-button" onClick={retry}>刷新</button>
       </div>}
-      {!preview && state.status === "ready" && state.approvals.length > 0 && <div onKeyDown={onListKeyDown}>
+      {!preview && state.status === "ready" && state.approvals.length > 0 && <div ref={listRef} onKeyDown={onListKeyDown}>
         <div className="notification-toolbar">
           <span title={state.truncated ? "内核还有待审批项未放入本次列表；处理当前项后刷新查看。" : undefined}>
             {state.total ?? state.approvals.length} 项等待你确认{state.truncated ? "（仍有其他项未显示）" : ""} · ↑ ↓ 选择 · {formatLocalClock(new Date(state.updatedAt))} 更新
@@ -148,7 +195,7 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
               </div>
               <ul className="notification-group-list">
                 {group.approvals.map(approval => <li key={approval.approvalId}>
-                  <button className="notification-row" disabled={!session} title={session ? `打开「${label}」并定位到审批卡` : "该会话不在当前列表中"} onClick={() => { if (!session) return; if (onOpenMessage) onOpenMessage(session, approval.itemId); else onSelect(session); onClose(); }}>
+                  <button className="notification-row" data-approval-id={approval.approvalId} disabled={!session} title={session ? `打开「${label}」并定位到审批卡` : "该会话不在当前列表中"} onClick={() => { if (!session) return; if (onOpenMessage) onOpenMessage(session, approval.itemId); else onSelect(session); onClose(); }}>
                     <span className="notification-row-heading"><strong>{approval.toolName}</strong><span className="notification-remaining"><IconClock size={12} />{approvalRemainingText(approval.deadline, state.now)}</span></span>
                     {approval.summary && <span className="notification-row-summary">{approval.summary}</span>}
                   </button>

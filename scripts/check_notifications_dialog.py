@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""核对通知弹窗后台刷新失败的提示链路。
+"""核对通知弹窗的后台刷新提示与键盘焦点。
 
 通知弹窗首次读取成功后，定时器、窗口聚焦与审批事件会静默重读列表。读取失败时不能
 用错误页替换已有列表，但也不能完全静默：这里固定保留列表、提示可能过期、刷新成功
 清除提示的状态与顺序，并用 Node 直接加载真实 `notificationRefresh.ts` 核对文案归一化。
+
+列表重建时被聚焦的审批项可能消失：固定首次就绪的默认聚焦、刷新前的位置记录与
+移除后的恢复顺序，并用 Node 加载 `notificationListFocus.ts` 覆盖保留、移除与回退用例。
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/notificationRefresh.ts"
+FOCUS = "apps/desktop/src/renderer/src/data/notificationListFocus.ts"
 DIALOG = "apps/desktop/src/renderer/src/components/NotificationsDialog.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -25,6 +29,17 @@ TARGET_FRAGMENTS = (
     'const detail = reason.trim().replace(/[。.!！?？]+$/, "");',
     "? `刷新失败：${detail}。列表可能已过期，请重试。`",
     ': "刷新失败。列表可能已过期，请重试。";',
+)
+
+FOCUS_FRAGMENTS = (
+    "export function notificationFocusAfterRefresh(",
+    "previous: readonly string[],",
+    "current: readonly string[],",
+    "focused: string | undefined,",
+    "if (focused && current.includes(focused)) return focused;",
+    "for (let i = index + 1; i < previous.length; i += 1) {",
+    "for (let i = index - 1; i >= 0; i -= 1) {",
+    "return current[0];",
 )
 
 DIALOG_FRAGMENTS = (
@@ -44,6 +59,20 @@ DIALOG_FRAGMENTS = (
     '{!preview && state.status === "ready" && refreshNotice && <div className="notification-refresh-stale">',
     '<span role="status">{refreshNotice}</span>',
     '<button className="secondary-button" onClick={retry}>重试</button>',
+    'import { notificationFocusAfterRefresh } from "../data/notificationListFocus";',
+    "const listRef = useRef<HTMLDivElement>(null);",
+    "const rowIds = useRef<string[]>([]);",
+    "const focusedBeforeRefresh = useRef<string | undefined>(undefined);",
+    "const initialFocusDone = useRef(false);",
+    "focusedBeforeRefresh.current = active instanceof HTMLElement",
+    'rowIds.current = [...(listRef.current?.querySelectorAll<HTMLButtonElement>(".notification-row:not(:disabled)") ?? [])]',
+    "if (active === document.body || active === dialog || activeHeading) rows[0]?.focus();",
+    "if (focused === undefined) { rowIds.current = ids; return; }",
+    "const target = notificationFocusAfterRefresh(rowIds.current, ids, focused);",
+    "if (target) rows.find(row => row.dataset.approvalId === target)?.focus();",
+    "else dialog?.focus();",
+    "<div ref={listRef} onKeyDown={onListKeyDown}>",
+    "data-approval-id={approval.approvalId}",
 )
 
 STYLE_FRAGMENTS = (
@@ -54,30 +83,57 @@ STYLE_FRAGMENTS = (
 DIALOG_ORDER = (
     # 进入加载态前先清掉旧提示并标记当前没有可保留的列表。
     'readyNow.current = false;\n    setRefreshNotice("");\n    setState({ status: "loading" });',
-    # 成功读取先记录同一时刻的倒计时与最近刷新时间，再恢复列表标记、清除提示并写入新列表。
-    'const now = Date.now();\n        readyNow.current = true;\n        setRefreshNotice("");\n        // `now` 还负责到期倒计时，会随每次刷新推进；`updatedAt` 只在成功读取时更新。\n        setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now, updatedAt: now });',
+    # 成功读取先记录键盘位置与可点击条目顺序，再恢复列表标记、清除提示并写入新列表。
+    'const now = Date.now();\n        readyNow.current = true;\n        setRefreshNotice("");\n        // 刷新会重建列表：先记录当前键盘位置与可点击条目顺序，焦点丢失时按原位置恢复。\n        const active = document.activeElement;\n        focusedBeforeRefresh.current = active instanceof HTMLElement\n'
+    '          ? active.closest<HTMLElement>(".notification-row")?.dataset.approvalId\n'
+    "          : undefined;\n"
+    '        rowIds.current = [...(listRef.current?.querySelectorAll<HTMLButtonElement>(".notification-row:not(:disabled)") ?? [])]\n'
+    '          .map(row => row.dataset.approvalId ?? "")\n'
+    "          .filter(Boolean);\n"
+    "        // `now` 还负责到期倒计时，会随每次刷新推进；`updatedAt` 只在成功读取时更新。\n"
+    '        setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now, updatedAt: now });',
     # 失败时已有列表走提示，只有首次读取失败才进入完整错误态。
     "const message = harnessErrorText(cause);\n"
     "        // 后台刷新失败保留已有列表并提示可能过期；首次读取失败才展示完整错误与重试。\n"
     "        if (readyNow.current) setRefreshNotice(staleRefreshNotice(message));\n"
     '        else setState({ status: "error", message });',
+    # 原条目被移除时先试算目标，再按结果聚焦对应条目；列表为空回到弹窗根。
+    "const target = notificationFocusAfterRefresh(rowIds.current, ids, focused);\n"
+    "    rowIds.current = ids;\n"
+    "    if (target) rows.find(row => row.dataset.approvalId === target)?.focus();\n"
+    "    else dialog?.focus();",
 )
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { staleRefreshNotice } = await import(pathToFileURL(process.argv[1]).href);
-process.stdout.write(JSON.stringify([
-  staleRefreshNotice("无法读取本地内核响应"),
-  staleRefreshNotice("  连接中断  "),
-  staleRefreshNotice("连接中断。"),
-  staleRefreshNotice("读取失败！  "),
-  staleRefreshNotice("超时？?"),
-  staleRefreshNotice(""),
-  staleRefreshNotice("   "),
-]));
+const { notificationFocusAfterRefresh } = await import(pathToFileURL(process.argv[2]).href);
+process.stdout.write(JSON.stringify({
+  refresh: [
+    staleRefreshNotice("无法读取本地内核响应"),
+    staleRefreshNotice("  连接中断  "),
+    staleRefreshNotice("连接中断。"),
+    staleRefreshNotice("读取失败！  "),
+    staleRefreshNotice("超时？?"),
+    staleRefreshNotice(""),
+    staleRefreshNotice("   "),
+  ],
+  focus: [
+    notificationFocusAfterRefresh(["a", "b", "c"], ["a", "b", "c"], "b"),
+    notificationFocusAfterRefresh(["a", "b", "c"], ["a", "c"], "b"),
+    notificationFocusAfterRefresh(["a", "b", "c"], ["a", "b"], "c"),
+    notificationFocusAfterRefresh(["a", "b", "c"], ["b", "c"], "a"),
+    notificationFocusAfterRefresh(["a", "b", "c"], ["x", "y"], "b"),
+    notificationFocusAfterRefresh(["a", "b", "c"], ["c"], "a"),
+    notificationFocusAfterRefresh(["a", "b"], [], "a"),
+    notificationFocusAfterRefresh([], ["a", "b"], undefined),
+    notificationFocusAfterRefresh([], [], undefined),
+    notificationFocusAfterRefresh(["a", "b"], ["a", "b", "c"], "b"),
+  ],
+}));
 """
 
-EXPECTED = (
+EXPECTED_REFRESH = (
     "刷新失败：无法读取本地内核响应。列表可能已过期，请重试。",
     "刷新失败：连接中断。列表可能已过期，请重试。",
     "刷新失败：连接中断。列表可能已过期，请重试。",
@@ -85,6 +141,20 @@ EXPECTED = (
     "刷新失败：超时。列表可能已过期，请重试。",
     "刷新失败。列表可能已过期，请重试。",
     "刷新失败。列表可能已过期，请重试。",
+)
+
+# `undefined` 经 JSON 序列化为 null；恢复目标为空表示列表已清空。
+EXPECTED_FOCUS = (
+    "b",   # 原条目仍在：保持位置。
+    "c",   # 移除中间项：取原顺序的下一个。
+    "b",   # 移除末位：回退前一个。
+    "b",   # 移除首位：取原顺序的下一个。
+    "x",   # 原位置周围都已消失：回退首个条目。
+    "c",   # 整组消失：沿原顺序取仅存的下一组条目。
+    None,  # 列表清空：不设焦点目标。
+    "a",   # 首次就绪：默认聚焦首个条目。
+    None,  # 空列表：不设焦点目标。
+    "b",   # 列表增加条目：原位置保持。
 )
 
 
@@ -112,44 +182,55 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 def _behaviors() -> int:
     try:
         completed = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET)],
+            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET), str(ROOT / FOCUS)],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
         )
     except FileNotFoundError:
         raise ValueError("无法运行 node，请安装 Node.js 24+") from None
     except subprocess.TimeoutExpired:
-        raise ValueError("Node 通知刷新提示试算超时") from None
+        raise ValueError("Node 通知刷新提示与焦点试算超时") from None
     except (OSError, subprocess.CalledProcessError) as error:
         detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
         raise ValueError(
-            "Node 通知刷新提示试算失败，请核对 Node.js 24+ 与 notificationRefresh.ts"
+            "Node 通知刷新提示与焦点试算失败，请核对 Node.js 24+、notificationRefresh.ts 与 notificationListFocus.ts"
             + (f"：{detail[:200]}" if detail else "")
         ) from None
     try:
         actual = json.loads(completed.stdout)
     except ValueError:
-        raise ValueError("Node 未返回有效的通知刷新提示结果") from None
-    if len(actual) != len(EXPECTED):
-        raise ValueError(f"通知刷新提示用例数量变化：期望 {len(EXPECTED)}，实际 {len(actual)}")
-    for index, (got, want) in enumerate(zip(actual, EXPECTED)):
-        if got != want:
-            raise ValueError(f"通知刷新提示第 {index + 1} 个用例不符：期望 {want!r}，实际 {got!r}")
-    return len(EXPECTED)
+        raise ValueError("Node 未返回有效的通知刷新提示与焦点结果") from None
+    if not isinstance(actual, dict) or set(actual) != {"refresh", "focus"}:
+        raise ValueError("Node 通知刷新提示与焦点结果结构不符")
+    for key, expected, label in (
+        ("refresh", EXPECTED_REFRESH, "通知刷新提示"),
+        ("focus", EXPECTED_FOCUS, "通知焦点恢复"),
+    ):
+        results = actual[key]
+        if not isinstance(results, list):
+            raise ValueError(f"Node 未返回有效的{label}结果")
+        if len(results) != len(expected):
+            raise ValueError(f"{label}用例数量变化：期望 {len(expected)}，实际 {len(results)}")
+        for index, (got, want) in enumerate(zip(results, expected)):
+            if got != want:
+                raise ValueError(f"{label}第 {index + 1} 个用例不符：期望 {want!r}，实际 {got!r}")
+    return len(EXPECTED_REFRESH) + len(EXPECTED_FOCUS)
 
 
 def _check_documentation() -> None:
     docs = _read(DOCS)
     if "`check_notifications_dialog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notifications_dialog.py")
-    if "共 28 项结构、7 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 28 项结构、7 项行为")
+    if "共 56 项结构、17 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 56 项结构、17 项行为")
 
 
 def check_notifications_dialog() -> tuple[int, int]:
     target = _read(TARGET)
+    focus = _read(FOCUS)
     dialog = _read(DIALOG)
     style = _read(STYLE)
     structure = _expect(TARGET_FRAGMENTS, target, TARGET)
+    structure += _expect(FOCUS_FRAGMENTS, focus, FOCUS)
     structure += _expect(DIALOG_FRAGMENTS, dialog, DIALOG)
     structure += _expect(STYLE_FRAGMENTS, style, STYLE)
     structure += _ordered(DIALOG_ORDER, dialog, DIALOG)
@@ -163,7 +244,20 @@ def check_notifications_dialog() -> tuple[int, int]:
         raise ValueError(f"{DIALOG} 的到期计时推进不得改写最近成功刷新时间")
     if dialog.count("updatedAt: now") != 1:
         raise ValueError(f"{DIALOG} 的最近成功刷新时间只能在成功读取时写入一次")
-    structure += 3
+    # 首次聚焦只能发生一次，刷新恢复入口也只能有一处；焦点不得在写入列表前移动。
+    if dialog.count("initialFocusDone.current = true") != 1:
+        raise ValueError(f"{DIALOG} 的首次聚焦标记必须且只能设置一次")
+    if dialog.count("notificationFocusAfterRefresh(") != 1:
+        raise ValueError(f"{DIALOG} 的焦点恢复只能经由 notificationFocusAfterRefresh 试算一次")
+    if dialog.count("rows[0]?.focus()") != 1:
+        raise ValueError(f"{DIALOG} 的首次聚焦只能落在首个条目一次")
+    capture = dialog.find("focusedBeforeRefresh.current = active instanceof HTMLElement")
+    ready = dialog.find('setState({ status: "ready", approvals: result.approvals')
+    if capture < 0 or ready < 0 or capture > ready:
+        raise ValueError(f"{DIALOG} 必须先记录键盘位置再写入新列表")
+    if ".focus(" in dialog[capture:ready]:
+        raise ValueError(f"{DIALOG} 写入新列表前不得直接移动焦点")
+    structure += 8
     _check_documentation()
     return structure, _behaviors()
 
