@@ -3,6 +3,7 @@ import type { SessionExportSaveRequest, SessionExportSaveResult } from "@boss-ha
 import { safeSlice } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
 import { harnessErrorText } from "../data/harnessBridge";
+import { useClipboardCopy } from "../data/clipboardCopy";
 import { readExportDefaults, rememberExportDefaults } from "../data/exportDefaults";
 import { savedExportResult } from "../data/exportReceipt";
 import "../styles/context-panel.css";
@@ -43,6 +44,8 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
   const [acknowledged, setAcknowledged] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [revealStatus, setRevealStatus] = useState<"idle" | "shown" | "missing">("idle");
+  // 文件名复制回执：只复制主进程回执里的文件名，2 秒后自动过期。
+  const clipboard = useClipboardCopy();
   const version = useRef(0);
   const targetId = target?.threadId ?? null;
   // 打开新目标时递增版本，使旧目标尚未返回的回执失效。
@@ -129,6 +132,13 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
       </p>}
       {status.kind === "saved" && status.result.permissionsUnchanged && <p className="context-panel-warning" role="status" data-export-status="permissions">
         文件已写入，但未能把权限收紧为仅本人可读（覆盖已有文件时原权限保持不变）。请检查该文件权限，或换一个位置重新导出。
+      </p>}
+      {status.kind === "saved" && <p className="context-panel-note" data-export-status="copy-name">
+        <button type="button" className="subtle-button" data-export-copy-name
+          onClick={() => { void clipboard.copy(status.result.fileName, "export-file"); }}>复制文件名</button>
+        {clipboard.feedback?.key === "export-file" && (clipboard.feedback.ok
+          ? <span role="status" data-export-copy-feedback="ok">已复制文件名。</span>
+          : <span role="alert" data-export-copy-feedback="error">复制失败：{clipboard.feedback.reason}</span>)}
       </p>}
       {status.kind === "saved" && <p className="context-panel-note" data-export-status="reveal">
         <button type="button" className="subtle-button" data-export-reveal

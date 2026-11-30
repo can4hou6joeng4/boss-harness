@@ -70,6 +70,14 @@ DIALOG_FRAGMENTS = (
     'data-export-reveal-status="missing"',
     "已在文件管理器中显示。",
     "未能定位文件，请按保存的文件名手动打开。",
+    'import { useClipboardCopy } from "../data/clipboardCopy";',
+    "const clipboard = useClipboardCopy();",
+    "data-export-copy-name",
+    'void clipboard.copy(status.result.fileName, "export-file")',
+    'data-export-copy-feedback="ok"',
+    'data-export-copy-feedback="error"',
+    "已复制文件名。",
+    "复制失败：{clipboard.feedback.reason}",
     "const [initialDefaults] = useState(readExportDefaults);",
     "const [view, setView] = useState<ExportView>(initialDefaults.view);",
     "const [format, setFormat] = useState<ExportFormat>(initialDefaults.format);",
@@ -204,6 +212,10 @@ def check_export_dialog() -> int:
             raise ValueError(f"{DIALOG} 的 revealExported() 不得携带参数，路径只留在主进程")
     if re.search(r"void\s+window\.boss\?\.revealExported", dialog):
         raise ValueError(f"{DIALOG} 必须按 revealExported() 的布尔结果给出回执，不能直接丢弃")
+    # 反向断言：剪贴板只复制回执中的文件名，不得复制路径或正文。
+    for argument in re.findall(r"clipboard\.copy\(([^,]+),", dialog):
+        if argument.strip() != "status.result.fileName":
+            raise ValueError(f"{DIALOG} 的复制内容必须只是 status.result.fileName，不得包含路径或正文")
     # 反向断言：偏好只存两个枚举；不得记录会话、标题、路径或正文，初始选择也不得写死。
     for forbidden in ("threadId", "title", "filePath", "suggestedFileName", "content"):
         if forbidden in defaults:
