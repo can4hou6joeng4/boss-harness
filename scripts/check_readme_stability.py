@@ -46,6 +46,7 @@ ENGLISH_PHRASES = (
     "data leaves the machine along only two paths",
     "no telemetry, crash reporting, or update checks",
     "The model proposes structured calls; the harness validates parameters, limits tool scope, approves each write, and persists every step.",
+    "Tool results are omitted by default; the export keeps structure and execution status.",
 )
 
 
