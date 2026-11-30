@@ -215,6 +215,7 @@ git diff --check
 | [文档索引](docs/README.md) | 使用、桌面与内核文档的职责和入口。 |
 | [让编码 Agent 协助安装](SETUP.md) | 从源码安装、自检与首次启动的分步指引；不包含凭据、模型调用与平台登录。 |
 | [编码 Agent 仓库约定](AGENTS.md) | 项目定位、上游与参考项目、目录、验证、提交与招聘操作边界；供编码 Agent 与贡献者。 |
+| [llms.txt](llms.txt) | 面向编码 Agent 的稳定入口：项目摘要、快速入口与契约文档的相对链接。 |
 | [使用指南](docs/USER_GUIDE.md) | 模型配置、运行参数、自检、职位搜索、沟通列表、技能、队列和上游 CLI 设置。 |
 | [桌面交互指南](docs/DESKTOP_GUIDE.md) | 搜索、审批、通知、会话查找、队列、长会话、界面偏好与导出行为。 |
 | [内核与业务契约参考](docs/TECHNICAL_REFERENCE.md) | 请求边界、失败恢复、上下文预算、资源上限、模块接口与构建前检查。 |
@@ -240,7 +241,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 
 See [Quick start](#快速开始) for setup. To run the same source checks and offline behavior checks as CI, use `npm run check` with the prerequisites in the [development guide](CONTRIBUTING.md).
 
-Further documentation is available in Chinese in the [user guide](docs/USER_GUIDE.md), [desktop guide](docs/DESKTOP_GUIDE.md), and [technical reference](docs/TECHNICAL_REFERENCE.md).
+Further documentation is available in Chinese in the [user guide](docs/USER_GUIDE.md), [desktop guide](docs/DESKTOP_GUIDE.md), and [technical reference](docs/TECHNICAL_REFERENCE.md). Coding agents can start from [llms.txt](llms.txt) and [AGENTS.md](AGENTS.md).
 
 ## License
 

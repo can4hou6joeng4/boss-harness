@@ -1,3 +1,8 @@
+## 0.2.0-rc.831 - 2026-11-30
+
+- README 首页补充 `llms.txt` 编码 Agent 入口：项目导航新增面向 Agent 的稳定索引行，英文概览的文档段同时指向 `llms.txt` 与 `AGENTS.md`；首页仍不含候选版本号、版本更新说明或本机路径。[Issue #3788](https://github.com/can4hou6joeng4/boss-harness/issues/3788)
+- 源码候选更新为 npm `0.2.0-rc.831` 和 Python `0.2.0rc831`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.830 - 2026-11-30
 
 - 认证头脱敏补齐 token68 与 Token scheme：Bearer / Basic 的值字符集缺少 RFC 7235 允许的 `~`，`Bearer abcdef~ghij` 只替换到 `~` 前，`Bearer abc~defgh` 完全不匹配；`Authorization: token …` / `Proxy-Authorization: Token …` 也未被识别。现在值字符集包含 `~`，认证头分支同时接受 `digest` / `token` scheme（不区分大小写），保留头名与 scheme、整值替换，普通正文中的 `token refresh` 与无值头不受影响。[Issue #3786](https://github.com/can4hou6joeng4/boss-harness/issues/3786)
