@@ -1,3 +1,10 @@
+## 0.2.0-rc.877 - 2026-11-30
+
+- 关于页展示内核版本：此前设置 → 关于与「复制诊断信息」只有应用版本、协议版本与运行环境，桌面外壳与本机 Python 内核分别升级时无法判断两端版本是否匹配。[Issue #3882](https://github.com/can4hou6joeng4/boss-harness/issues/3882) 现在 app-client 的连接状态透出 initialize 握手回执的 `serverVersion`，关于页新增「内核版本」条目；未连接、读取失败或旧内核缺字段时显示「未知」，不沿用上一次连接的版本。渲染层按进程边界数据校验：只接受 trim 后非空且不超过 200 字符的字符串。不新增 RPC，协议与内核仍为 `0.2.0`。
+- `check_about_info.py` 固定内核版本条目与诊断行（21 项结构、17 项行为）；`check_host_connection.py` 固定 app-client 的状态透出（84 项）；技术参考与桌面指南同步。
+- 用 esbuild 打包真实 `harnessBridge.ts` 并以可控桥接核对 9 个行为场景：有效版本、首尾空白、数字、空白串、缺失、超长、断开后保留、畸形线路不影响版本、读取抛错时不携带版本。
+- 源码候选更新为 npm `0.2.0-rc.877` 和 Python `0.2.0rc877`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.876 - 2026-11-30
 
 - 最近搜索支持逐条移除：搜索弹窗的每条历史旁新增移除按钮，只删除该条，不再只能一键清空全部记录。[Issue #3880](https://github.com/can4hou6joeng4/boss-harness/issues/3880) 移除按与去重相同的 NFKC 小写归一化键匹配，大小写或全角写法的同一条也能删除，其余条目保留原始写法；删到最后一条时清理存储键，存储不可用时当前弹窗仍移除该条。不新增 RPC，协议、消息搜索与标题过滤行为不变。

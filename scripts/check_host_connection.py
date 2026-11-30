@@ -22,6 +22,8 @@ STATE_FRAGMENTS = (
     "retry !== undefined && this.#reconnectAttempt < retry.maxAttempts,",
     "running: this.#state === \"ready\", reconnectAttempt: this.#reconnectAttempt,",
     "startupFailed: this.#startupFailed, wasReady: this.#wasReady,",
+    'serverVersion?: InitializeResponse["serverVersion"];',
+    '...(this.#initialized?.serverVersion ? { serverVersion: this.#initialized.serverVersion } : {}),',
 )
 READY_FRAGMENTS = (
     'if (this.#state === "stopped") return Promise.reject(new Error("harness host has stopped"));',
