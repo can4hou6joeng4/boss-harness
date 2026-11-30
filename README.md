@@ -265,6 +265,15 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 - **Design notes**: the kernel follows Pi's agent-harness / durable design ideas but implements this project's recruiting safety contract independently. A read-only review log of external reference repositories is kept in [UPSTREAM.md](UPSTREAM.md); those projects are not upstreams and their links do not imply endorsement.
 - **Status**: `main` is the development branch and source candidates are not releases; use [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) for published versions. The desktop is built from source and has no standalone installer yet. [Project status](docs/STATUS.md) lists implemented, pending and non-goal boundaries.
 
+**Common questions**
+
+- **How is this different from connecting a model directly to a recruiting site?** The model proposes structured calls; the harness validates parameters, limits tool scope, approves each write, and persists every step. Capability discovery cannot widen permissions or bypass approval.
+- **Why only 14 tools?** The default allowlist stays minimal: 13 read-only tools plus one greeting action that requires approval on every call. Extending it needs an explicit schema, handler and approval attribute; new upstream commands do not grant permissions automatically.
+- **Where are sessions and attachments stored?** In local state directories and browser storage. Data leaves the machine only along the model route and the local `boss-agent-cli`; the repository code contains no telemetry, crash reporting, or update checks.
+- **What happens after a write times out or disconnects?** The kernel pauses and asks for verification instead of retrying from a guess. Continuing an interrupted turn does not re-run completed tools, and new writes still require per-call approval.
+- **What can I do without a model key?** With `none` you can run local self-checks, inspect the tool catalog and execute read-only commands. `none` disables the model only; recruiting CLI commands can still run.
+- **Which recruiting platforms are supported?** Platform access comes from `boss-agent-cli`; this repository does not embed platform protocols. Login runs in an isolated browser partition, and neither the model nor the ordinary renderer receives platform cookies.
+
 See [Quick start](#快速开始) for setup. To run the same source checks and offline behavior checks as CI, use `npm run check` with the prerequisites in the [development guide](CONTRIBUTING.md).
 
 Further documentation is available in Chinese in the [user guide](docs/USER_GUIDE.md), [desktop guide](docs/DESKTOP_GUIDE.md), and [technical reference](docs/TECHNICAL_REFERENCE.md). Coding agents can start from [llms.txt](llms.txt) and [AGENTS.md](AGENTS.md).
