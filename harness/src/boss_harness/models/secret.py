@@ -21,6 +21,11 @@ import re
 #: 字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。厂商前缀按各自公开格式
 #: 固定长度；AWS / Google / HuggingFace 等短密钥低于通用长令牌阈值，不能只靠高熵字符串
 #: 启发式识别。PEM 块由固定 armor 定界，整块替换，不要求 BEGIN 前有词边界。
+#:
+#: Cookie / Set-Cookie 的头部值可以包含引号（``a="1"; sid=...``，或 JSON 日志里带转义的
+#: 引号）。边界按值的起始字符区分：以引号开头且闭合引号后只剩 JSON 结构符或行尾时，按
+#: 引号串替换并保留引号；否则整行都是头部值，一直替换到行尾，避免在头部中间的引号处
+#: 提前结束、把其后的凭据原样留下。
 _PATTERNS = (
     re.compile(r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=]{6,}"),
     re.compile(
@@ -42,7 +47,10 @@ _PATTERNS = (
     re.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"
                r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),
     re.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"
-               r"([\"']?\s*[:=]\s*[\"']?)[^\n\"']+"),
+               r"([\"']?\s*[:=]\s*)"
+               r"(?:(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
+               r"|(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"
+               r"|([^\n]+))"),
     re.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)"
                r"[^\[\]/\s:@]+:[^\[\]/\s@]+@"),
 )
@@ -75,6 +83,12 @@ class Secret:
     __str__ = __repr__
 
 
+def _redact_cookie_header(match: re.Match[str]) -> str:
+    """按匹配分支替换 Cookie / Set-Cookie 值：引号串保留引号，其余整行替换。"""
+    quote = match.group(3) or match.group(5) or ""
+    return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"
+
+
 def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     """抹掉文本里的凭据。
 
@@ -89,6 +103,6 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)
     out = _PATTERNS[1].sub(_REDACTED, out)
     out = _PATTERNS[2].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)
-    out = _PATTERNS[3].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)
+    out = _PATTERNS[3].sub(_redact_cookie_header, out)
     out = _PATTERNS[4].sub(lambda match: f"{match.group(1)}{_REDACTED}@", out)
     return out

@@ -79,10 +79,26 @@ _PII_PATTERNS = (
 _TOKEN_PATTERNS = (
     re.compile(r"(?<![A-Za-z0-9_])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}"),
     # Header values may be JSON-quoted (`"Authorization": "Basic …"`) or plain `Cookie: …`.
-    re.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie|authorization|proxy-authorization)(?![A-Za-z0-9_])[\"']?(\s*[:=]\s*)[\"']?[^\n\"']+"),
+    # 边界与 redact_secrets 一致：引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换，
+    # 否则整行都是头部值，替换到行尾，避免在头部中间的引号处提前结束。
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie|authorization|proxy-authorization)(?![A-Za-z0-9_])"
+        r"([\"']?\s*[:=]\s*)"
+        r"(?:(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
+        r"|(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"
+        r"|([^\n]+))"
+    ),
     re.compile(r"(?i)(?<![A-Za-z0-9_])(__zp_[a-z_]*|wt2|zp_token|bst|wbg)=[^;\s]+"),
     re.compile(r"(?<![A-Za-z0-9_])(?=[A-Za-z0-9_+=/-]*[0-9])(?=[A-Za-z0-9_+=/-]*[A-Za-z])[A-Za-z0-9_+=/-]{40,}"),
 )
+
+
+def _redact_header_value(match: re.Match[str], mark: str) -> str:
+    """按匹配分支替换头部值：引号串保留引号，其余整行替换。"""
+    quote = match.group(3) or match.group(5) or ""
+    return f"{match.group(1)}{match.group(2)}{quote}{mark}{quote}"
+
+
 # Vendor key prefixes (case-insensitive) and RFC 3986 userinfo, neither of which the
 # generic long-token rule covers for short keys.
 _KEY_PATTERN = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}")
@@ -257,7 +273,8 @@ class Redactor:
             self.counts["secrets"] += scrubbed.count("<redacted>")
             text = scrubbed.replace("<redacted>", SECRET_MARK)
         text = self._sub(_TOKEN_PATTERNS[0], SECRET_MARK, text, "secrets")
-        text = self._sub(_TOKEN_PATTERNS[1], lambda m: m.group(1) + m.group(2) + SECRET_MARK, text, "secrets")
+        text = self._sub(_TOKEN_PATTERNS[1],
+                         lambda m: _redact_header_value(m, SECRET_MARK), text, "secrets")
         text = self._sub(_TOKEN_PATTERNS[2], lambda m: m.group(1) + "=" + SECRET_MARK, text, "secrets")
         text = self._sub(_KEY_PATTERN, SECRET_MARK, text, "secrets")
         text = self._sub(_URL_USERINFO, lambda m: m.group(1) + SECRET_MARK + "@", text, "secrets")

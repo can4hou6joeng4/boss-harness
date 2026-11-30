@@ -345,6 +345,24 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive('Cookie: a="1"; session=abc123'),
+        f"Cookie: {SECRET_MARK}", "Cookie 引号片段后续")
+    checked += _expect_value(redactor.counts["secrets"], 2, "Cookie 引号片段计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('Authorization: Digest username="u", response=abc123'),
+        f"Authorization: {SECRET_MARK}", "Digest 头")
+    checked += _expect_value(redactor.counts["secrets"], 1, "Digest 头计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('"Authorization": "Basic ' + "dXNlcjpwYXNz" + 'd29yZA=="'),
+        f'"Authorization": "{SECRET_MARK}"', "Authorization JSON 引号")
+    checked += _expect_value(redactor.counts["secrets"], 2, "Authorization JSON 引号计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive("key sk-abcdefgh1234 end"),
         f"key {SECRET_MARK} end", "sk 前缀")
     checked += _expect_value(redactor.counts["secrets"], 1, "sk 前缀计数")

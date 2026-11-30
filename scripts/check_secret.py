@@ -40,7 +40,10 @@ PATTERN_FRAGMENTS = (
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"',
     r'''(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),''',
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"',
-    r'''([\"']?\s*[:=]\s*[\"']?)[^\n\"']+"),''',
+    r'''r"([\"']?\s*[:=]\s*)"''',
+    r'''r"(?:(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
+    r'''r"|(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
+    r'''r"|([^\n]+))"),''',
     r're.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)"',
     r'r"[^\[\]/\s:@]+:[^\[\]/\s@]+@"',
     '_REDACTED = "<redacted>"',
@@ -67,13 +70,16 @@ REDACT_FRAGMENTS = (
     'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
     "out = _PATTERNS[1].sub(_REDACTED, out)",
     'out = _PATTERNS[2].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)',
-    'out = _PATTERNS[3].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)',
+    "def _redact_cookie_header(match: re.Match[str]) -> str:",
+    '    quote = match.group(3) or match.group(5) or ""',
+    '    return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"',
+    "out = _PATTERNS[3].sub(_redact_cookie_header, out)",
     'out = _PATTERNS[4].sub(lambda match: f"{match.group(1)}{_REDACTED}@", out)',
     "return out",
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式、Cookie / Set-Cookie 头与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -163,6 +169,18 @@ def _behavior_checks() -> int:
         f"set-cookie: {mark}", "Set-Cookie 小写")
     checked += _expect_value(
         redact_secrets('"Cookie": "sid=abc123"'), f'"Cookie": "{mark}"', "Cookie 引号")
+    checked += _expect_value(
+        redact_secrets('Cookie: a="1"; session=abc123'), f"Cookie: {mark}",
+        "Cookie 引号片段后续")
+    checked += _expect_value(
+        redact_secrets('Set-Cookie: x="v"; sid=abc123; Path=/'), f"Set-Cookie: {mark}",
+        "Set-Cookie 引号片段后续")
+    checked += _expect_value(
+        redact_secrets('{"Cookie": "a=\\"1\\"; session=abc123"}'),
+        f'{{"Cookie": "{mark}"}}', "Cookie 转义引号")
+    checked += _expect_value(
+        redact_secrets("Cookie: 'a'; session=abc123"), f"Cookie: {mark}",
+        "Cookie 单引号片段后续")
     checked += _expect_value(
         redact_secrets("xCookie: a=1"), "xCookie: a=1", "Cookie ASCII 词前缀")
 
@@ -296,7 +314,7 @@ def check_secret() -> int:
             'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
             "out = _PATTERNS[1].sub(_REDACTED, out)",
             "out = _PATTERNS[2].sub(lambda match:",
-            "out = _PATTERNS[3].sub(lambda match:",
+            "out = _PATTERNS[3].sub(_redact_cookie_header, out)",
             "out = _PATTERNS[4].sub(lambda match:",
             "return out",
         ),
