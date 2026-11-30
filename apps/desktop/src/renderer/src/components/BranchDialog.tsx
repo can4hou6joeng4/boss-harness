@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ModalSurface } from "./ModalSurface";
 import type { MessageItem } from "../data/mockData";
 import { isSettledTurn, type BranchSupport, type SessionBranchState } from "../data/useSessionBranches";
 import { compactTitle } from "../data/sessionTitle";
 import { formatIsoDateTime } from "../data/timeFormat";
+import { shouldFocusBranchRefresh } from "../data/branchRefreshFocus";
 import type { ThreadBranchEndpoint } from "@boss-harness/protocol";
 
 type Target = BranchTarget;
@@ -31,8 +32,27 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
 }) {
   const [target, setTarget] = useState<Target | null>(null);
   const [summarize, setSummarize] = useState(false);
+  /** 手动刷新回执：读取期间按钮被禁用，结束后（含失败）恢复时把焦点交回该按钮。 */
+  const refreshFocus = useRef<"wait" | "loading" | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => { setTarget(isOpen ? initialTarget ?? null : null); setSummarize(false); }, [isOpen, initialTarget]);
   useEffect(() => { setSummarize(false); }, [target?.turnId]);
+  useLayoutEffect(() => {
+    const pending = refreshFocus.current;
+    if (!pending) return;
+    // 关闭弹窗后不再接管焦点；重新打开不会沿用旧回执。
+    if (!isOpen) { refreshFocus.current = null; return; }
+    // 先见到读取态，再等它结束：按钮在读取期间禁用，不能在禁用时结算。
+    if (state.loading) { refreshFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    refreshFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.branchRefresh !== undefined;
+    const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-branch-refresh]") ?? null;
+    // 读取结束后焦点退回页面根部或仍在该按钮时接管；用户已移到别处时不抢占。
+    if (!shouldFocusBranchRefresh(button !== null, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [isOpen, state.loading]);
   if (!isOpen) return null;
   const inputOf = (turnId: string) => messages.find(message => message.role === "user" && message.turnId === turnId)?.content;
   const turns = state.turns.filter(turn => isSettledTurn(turn.status));
@@ -53,7 +73,7 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
     if (ok) onClose();
   };
   return <ModalSurface title="会话分支" onClose={onClose} className="rewind-dialog branch-dialog" closeDisabled={state.switching}>
-    <div className="dialog-form">
+    <div className="dialog-form" ref={rootRef}>
       <div className="context-panel-owner" data-branch-owner={owner.threadId}><strong>{owner.title || "当前会话"}</strong><code>{owner.threadId}</code></div>
       <p className="context-panel-note">分支目标在打开此窗口时确定；即使其他会话的通知切换了背景会话，这里仍从上面这条会话切换位置或重新开始。</p>
       <p>切换只移动当前位置：原有回合全部保留，可随时切回；之后的输入从所选位置继续，模型只会看到所选分支的历史。已发生的招聘平台操作不会撤销。</p>
@@ -72,7 +92,7 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
       {state.summaryPollError && <p className="branch-block" role="status">{state.summaryPollError}</p>}
       <section className="branch-section" aria-label="分支端点">
         <div className="branch-section-heading"><strong>分支端点</strong><span>{state.loading ? "正在读取…" : `${state.endpoints.length} 个${state.endpointsTruncated ? "（仅显示前若干页）" : ""}`}</span>
-          <button type="button" className="secondary-button" onClick={onRefresh} disabled={state.loading}>刷新</button></div>
+          <button type="button" className="secondary-button" data-branch-refresh onClick={() => { refreshFocus.current = "wait"; onRefresh(); }} disabled={state.loading}>刷新</button></div>
         <div className="rewind-points">
           {state.endpoints.map(endpoint => <div className={`branch-row ${endpoint.isLeaf || endpoint.containsLeaf ? "current" : ""} ${target?.turnId === endpoint.turnId ? "selected" : ""}`} key={endpoint.turnId} data-branch-endpoint={endpoint.turnId}>
             <span className="branch-row-copy">
