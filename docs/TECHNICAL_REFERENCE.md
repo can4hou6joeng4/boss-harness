@@ -1211,7 +1211,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_about_info.py`
 
-`scripts/check_about_info.py` 核对关于页的环境信息与诊断文本：`aboutValue` 对非字符串、空白与空串返回「未知」，其余值 trim；`aboutPlatformLabel` 把 darwin / win32 / linux 映射为 macOS / Windows / Linux，其余值原样展示；`aboutFields` 固定九个条目的标签与顺序，其中内核版本与内核协议来自 initialize 握手回执，未连接或旧内核缺失时回退「未知」，内核连接状态映射为已连接 / 未连接；`aboutDiagnostics` 含固定标题与全部条目。设置弹窗在关于分区打开期间订阅 `harness/connectionStatus`，重连或断开后重新读取内核握手信息，离开分区时取消订阅；反向断言刷新不得依赖 `harnessUp`。行为侧用 Node 直接加载真实模块核对 17 个用例。共 31 项结构、17 项行为。
+`scripts/check_about_info.py` 核对关于页的环境信息与诊断文本：`aboutValue` 对非字符串、空白与空串返回「未知」，其余值 trim；`aboutPlatformLabel` 把 darwin / win32 / linux 映射为 macOS / Windows / Linux，其余值原样展示；`aboutFields` 固定九个条目的标签与顺序，其中内核版本与内核协议来自 initialize 握手回执，未连接或旧内核缺失时回退「未知」，内核连接状态映射为已连接 / 未连接。`aboutProtocolNote` 只在两端协议都已知且不同时返回核对说明，任一缺失或相等时为空；`aboutDiagnostics` 含固定标题与全部条目，并在不一致时追加「协议核对：…」行。设置弹窗在关于分区打开期间订阅 `harness/connectionStatus`，重连或断开后重新读取内核握手信息，离开分区时取消订阅，并在条目下方以 `role="status"` 展示协议说明；反向断言刷新不得依赖 `harnessUp`。行为侧用 Node 直接加载真实模块核对 25 个用例。共 41 项结构、25 项行为。
 
 ### `check_export_receipt.py`
 

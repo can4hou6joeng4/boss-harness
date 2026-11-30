@@ -18,7 +18,7 @@ import {
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { primeApprovalChime } from "../data/approvalChime";
 import { notificationTestStatus, readNotificationTestResult } from "../data/notificationTest";
-import { aboutDiagnostics, aboutFields } from "../data/aboutInfo";
+import { aboutDiagnostics, aboutFields, aboutProtocolNote } from "../data/aboutInfo";
 import { useClipboardCopy } from "../data/clipboardCopy";
 import {
   PREFERENCE_FILE_MAX_BYTES,
@@ -201,6 +201,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     kernelConnected: harnessUp,
   };
   const aboutRows = aboutFields(aboutEnvironment);
+  // 两端协议不一致时在条目下方给出核对结论；连接仍按兼容规则工作，不阻断设置页。
+  const aboutProtocolNotice = aboutProtocolNote(aboutEnvironment);
   const aboutCopy = aboutClipboard.feedback?.key === "about-diagnostics" ? aboutClipboard.feedback : null;
 
   useLayoutEffect(() => {
@@ -716,6 +718,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                     </div>
                   ))}
                 </dl>
+                {aboutProtocolNotice && <p className="settings-about-protocol" role="status">{aboutProtocolNotice}</p>}
                 <div className="settings-about-actions">
                   <button type="button" className="settings-button" onClick={() => { void aboutClipboard.copy(aboutDiagnostics(aboutEnvironment), "about-diagnostics"); }}>复制诊断信息</button>
                   {aboutCopy && <span className={`settings-about-copy${aboutCopy.ok ? "" : " is-error"}`} role="status">{aboutCopy.ok ? "诊断信息已复制" : `复制失败：${aboutCopy.reason ?? "剪贴板不可用"}`}</span>}
