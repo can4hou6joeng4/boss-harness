@@ -10,7 +10,7 @@ import { splitKernelQueryHighlight, splitQueryHighlight } from "../data/findHigh
 import { visibleThreadSearchHits, liveMessageSearchState, type MessageSearchSettlement, type ThreadSearchBatch } from "../data/messageSearch";
 import { searchThreadMessages } from "../data/harnessBridge";
 import { threadSearchResultOf } from "../data/threadSearchResult";
-import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRecentSearch, RECENT_SEARCH_MIN_LENGTH } from "../data/recentSearches";
+import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRecentSearch, restoreRecentSearches, RECENT_SEARCH_MIN_LENGTH } from "../data/recentSearches";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { formatRelativeTime, codePointLength } from "@boss-harness/shared";
 
@@ -54,6 +54,8 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   // 最近一次请求完成（成功或失败）时的输入；不等同于当前输入，用于避免把旧状态当成当前结论。
   const [settled, setSettled] = useState<MessageSearchSettlement | null>(null);
   const [recent, setRecent] = useState<string[]>(readRecentSearches);
+  // 一键清除前保留快照：误触后可在本次弹窗内按原顺序恢复；关闭弹窗即丢弃。
+  const [clearedRecent, setClearedRecent] = useState<string[] | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const rows = sessionRows(folders, query, { includeArchived });
   const allRows = sessionRows(folders, "", { includeArchived });
@@ -133,6 +135,12 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     const next = options.length ? options[(selected + delta + options.length) % options.length] : undefined;
     setSelectedKey(next?.key ?? null);
   };
+  const undoRecentClear = (): void => {
+    if (!clearedRecent) return;
+    pendingRecentFocus.current = 0;
+    setRecent(restoreRecentSearches(clearedRecent));
+    setClearedRecent(null);
+  };
   const optionProps = (option: SearchOption) => {
     const current = options.findIndex(entry => entry.key === option.key);
     return {
@@ -157,7 +165,11 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
           <button type="button" className="search-recent-chip" title={term} onClick={() => { setQuery(term); setSelectedKey(null); inputRef.current?.focus(); }}>{term}</button>
           <button type="button" className="search-recent-remove" aria-label={`从最近搜索中移除「${term}」`} title="从最近搜索中移除" onClick={() => { pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}><IconClose size={11} /></button>
         </span>)}
-        <button type="button" className="search-recent-clear" onClick={() => { pendingRecentFocus.current = 0; clearRecentSearches(); setRecent([]); }}>清除</button>
+        <button type="button" className="search-recent-clear" aria-label="清除最近搜索" onClick={() => { pendingRecentFocus.current = 0; setClearedRecent(recent); clearRecentSearches(); setRecent([]); }}>清除</button>
+      </div>}
+      {!query.trim() && clearedRecent && <div className="search-recent-undo">
+        <span role="status">已清除最近搜索</span>
+        <button type="button" className="search-recent-undo-action" onClick={undoRecentClear}>撤销</button>
       </div>}
       <div id={listId} role="listbox" aria-label="聊天与消息搜索结果">
         {codePointLength(query.trim()) >= MESSAGE_SEARCH_MIN_LENGTH && searchMessages && <>
