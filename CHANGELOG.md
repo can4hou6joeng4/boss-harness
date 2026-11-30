@@ -1,3 +1,9 @@
+## 0.2.0-rc.855 - 2026-11-30
+
+- 导出技能 id 同样默认脱敏：回合头与队列项的 `skillIds` 经 `bounded_skill_ids()` 还原后直接导出，外部改写的持久记录可把凭据写进技能 id。[Issue #3838](https://github.com/can4hou6joeng4/boss-harness/issues/3838) 现在新增 `_skill_ids()` 在长度、去重校验之后统一经 `Redactor.sensitive()`，正常技能 id 行为不变。
+- `check_export_privacy.py` 端到端用例把已知凭据写入回合与队列的技能 id，断言导出正文无明文、计数 15 处（与标识、时间字段合并断言）；技术参考同步口径。rc.854 固定源码探针：旧版明文保留、计数 0，修复版正文无明文、计数 2。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.855` 和 Python `0.2.0rc855`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.854 - 2026-11-30
 
 - README 常见问题增加会话导出说明：中文 FAQ 与英文 Common questions 同步新增一条，说明导出默认省略工具结果、保留结构与执行状态，凭据 / 环境变量 / 本机路径 / 候选人信息按固定标记打码（已知凭据含 JSON 转义与 URL 编码变体），导出只读、不调用模型或工具。[Issue #3836](https://github.com/can4hou6joeng4/boss-harness/issues/3836)

@@ -907,7 +907,8 @@ def _export_thread_checks() -> int:
                 type="turn", payload={"turnId": "turn-1", "status": "completed",
                                       "provider": f"lane-{secret}",
                                       "startedAt": f"start-{secret}",
-                                      "completedAt": f"done-{secret}"}))
+                                      "completedAt": f"done-{secret}",
+                                      "skillIds": [f"skill-{secret}"]}))
             store.append(ident_id, Entry(
                 type="item", id=f"item-{secret}",
                 payload={"kind": "userMessage", "turnId": "turn-1",
@@ -926,13 +927,14 @@ def _export_thread_checks() -> int:
             store.append(ident_id, Entry(
                 type="queue",
                 payload={"id": f"queue-{secret}", "status": "paused", "kind": "steering",
-                         "input": "排队", "failureCode": f"QF-{secret}"}))
+                         "input": "排队", "failureCode": f"QF-{secret}",
+                         "skillIds": [f"qskill-{secret}"]}))
             identifiers = export_thread(
                 store, ident_id, branch=False, fmt="json", include_tool_results=True,
                 max_bytes=MIN_EXPORT_BYTES, server_version=version, secrets=(secret,))
             checked += _expect_value(
                 (secret in identifiers["content"], identifiers["redactions"]["secrets"]),
-                (False, 13), "标识与时间字段脱敏（13 处）")
+                (False, 15), "标识、时间与技能字段脱敏（15 处）")
     return checked
 
 
