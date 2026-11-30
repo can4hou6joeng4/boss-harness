@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SkillDescriptor, SkillProblem, SkillReadResponse } from "@boss-harness/protocol";
 import { harnessErrorText, readSkill, type SkillCatalogState } from "../data/harnessBridge";
 import type { WorkspaceSkillDialog } from "./WorkspaceSkillDialogs";
@@ -7,6 +7,7 @@ import { filterSkillProblems, filterSkills } from "../data/skillFilter";
 import { resolveSkillFocus } from "../data/skillFocus";
 import { skillReadOf } from "../data/skillCatalog";
 import { skillSelectionSurvives, visibleSkillDetail } from "../data/skillDetail";
+import { skillFocusAfterDelete } from "../data/skillFocusAfterDelete";
 
 export interface WorkspaceSkillsProps {
   skills: SkillDescriptor[];
@@ -43,6 +44,8 @@ export interface WorkspaceSkillsProps {
   focusSkillId?: string | null;
   /** 聚焦已完成或确认无法完成；上层据此清除一次性跳转意图。 */
   onFocusSkill?: () => void;
+  /** 删除成功回执；token 标识一次删除，便于目录刷新移除该技能后恢复焦点。 */
+  deletedSkill?: { id: string; token: number } | null;
 }
 
 const byteText = (value: number) => `${value.toLocaleString("zh-CN")} 字节`;
@@ -62,6 +65,11 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
   /** 区分显式重读与目录摘要同步；按钮或保存触发的 reload 不能被快照复用跳过。 */
   const detailRequestRef = useRef<{ id: string; reload: number; revision: number } | null>(null);
   const [notice, setNotice] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  /** 删除回执先记录删除前顺序，等目录刷新真正移除该技能后再结算焦点。 */
+  const deleteFocus = useRef<{ id: string; order: string[]; token: number } | null>(null);
+  const lastDeleteToken = useRef(0);
   const openDialog = (dialog: WorkspaceSkillDialog) => { setNotice(""); props.onOpenDialog(dialog); };
   const [query, setQuery] = useState("");
   const filtering = query.trim().length > 0;
@@ -79,6 +87,33 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       setSelectedId(null); setDetail(null); setDetailError("");
     }
   }, [props.skills, props.state, selectedId]);
+  useLayoutEffect(() => {
+    const mutation = props.deletedSkill;
+    if (mutation && mutation.token !== lastDeleteToken.current) {
+      lastDeleteToken.current = mutation.token;
+      // 删除回执到达时目录通常还没刷新；先记录删除前顺序。技能已经不在列表时
+      // （例如返回技能页后重新挂载）不再接管，避免把焦点从页面入口抢到首行。
+      if (props.skills.some(skill => skill.id === mutation.id)) {
+        deleteFocus.current = { id: mutation.id, order: props.skills.map(skill => skill.id), token: mutation.token };
+      }
+    }
+    const pending = deleteFocus.current;
+    if (!pending || props.skills.some(skill => skill.id === pending.id)) return;
+    deleteFocus.current = null;
+    const active = document.activeElement;
+    const inDetail = active instanceof HTMLElement && active.closest(".workspace-skill-detail") !== null;
+    // 详情区按钮被移除或焦点已在页面根部时继续结算；用户已把焦点移到别处时不抢占。
+    if (active !== null && active !== document.body && active.isConnected && !inDetail) return;
+    const buttons = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("[data-skill-id]") ?? [])];
+    const ids = buttons.map(button => button.dataset.skillId ?? "").filter(Boolean);
+    const target = skillFocusAfterDelete(pending.order, ids, pending.id);
+    if (target) {
+      buttons.find(button => button.dataset.skillId === target)?.focus();
+      return;
+    }
+    // 没有其它技能：回到工具栏第一个仍可用的按钮，列表整体卸载时不强行设置。
+    sectionRef.current?.querySelector<HTMLButtonElement>(".workspace-skill-tools button:not(:disabled)")?.focus();
+  }, [props.deletedSkill, props.skills]);
   const appliedFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!props.focusSkillId) { appliedFocus.current = null; return; }
@@ -120,7 +155,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       .finally(() => { if (active) setDetailLoading(false); });
     return () => { active = false; };
   }, [selectedId, props.readable, reload, selectedDigest, props.mutationRevision]);
-  return <section aria-labelledby="workspace-skills-heading">
+  return <section aria-labelledby="workspace-skills-heading" ref={sectionRef}>
     <div className="page-section-head">
       <h2 className="page-section-title" id="workspace-skills-heading">工作区技能 <span>{props.skills.length || (props.state === "ready" || props.state === "empty" ? 0 : "—")}{props.skillsTruncated ? "+" : ""}</span></h2>
       <span className="workspace-skill-tools">
@@ -147,8 +182,8 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     </div>}
     {filtering && filteredSkills.length === 0 && (props.state === "ready" || props.state === "empty") && <div className="page-tool-empty">没有匹配的可加载技能{filteredProblems.length > 0 ? "；匹配的未加载项见上方。" : "。"}</div>}
     {filteredSkills.length > 0 && <div className="workspace-skill-layout">
-      <div className="workspace-skill-list">
-        {filteredSkills.map(skill => <button type="button" key={skill.id} aria-pressed={skill.id === selectedId} className={"workspace-skill-row" + (skill.id === selectedId ? " is-selected" : "")} onClick={() => { setSelectedId(skill.id); setReload(0); }}>
+      <div className="workspace-skill-list" ref={listRef}>
+        {filteredSkills.map(skill => <button type="button" key={skill.id} data-skill-id={skill.id} aria-pressed={skill.id === selectedId} className={"workspace-skill-row" + (skill.id === selectedId ? " is-selected" : "")} onClick={() => { setSelectedId(skill.id); setReload(0); }}>
           <span className="skill-icon"><IconSparkles size={18} /></span>
           <span><strong>{skill.name}</strong><small>{skill.id} · {byteText(skill.bytes)}</small><p>{skill.description || "无描述"}{skill.descriptionTruncated ? "…" : ""}</p></span>
           <IconChevronRight size={14} />
