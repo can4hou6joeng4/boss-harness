@@ -45,6 +45,7 @@ ENGLISH_PHRASES = (
     "14 allowlisted tools (13 read-only plus one greeting action that requires approval on every call)",
     "data leaves the machine along only two paths",
     "no telemetry, crash reporting, or update checks",
+    "The model proposes structured calls; the harness validates parameters, limits tool scope, approves each write, and persists every step.",
 )
 
 

@@ -1,3 +1,8 @@
+## 0.2.0-rc.847 - 2026-11-30
+
+- README 英文概览补充 `Common questions`：覆盖与中文 FAQ 相同的六个主题（与直接接模型的区别、14 项工具范围、会话与附件位置、写操作未知态、无模型 Key、平台支持），只写稳定事实、不含版本号；`check_readme_stability.py` 增加一条英文稳定表述约束（模型提出结构化调用，Harness 校验参数、限制工具范围、逐次审批并持久化每一步），结构计数 27 → 28。[Issue #3822](https://github.com/can4hou6joeng4/boss-harness/issues/3822)
+- 技术参考同步检查描述与计数；源码候选更新为 npm `0.2.0-rc.847` 和 Python `0.2.0rc847`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.846 - 2026-11-30
 
 - 脱敏覆盖更多厂商令牌：新增 Stripe webhook signing secret（`whsec_…`）、Google OAuth access token（`ya29.…`）、DigitalOcean personal access token（`dop_v1_…`）与 Supabase access token（`sbp_…`）的固定前缀分支，按公开格式设置长度下限与 ASCII 结尾边界；这些令牌此前会原样进入错误文本与会话导出。[Issue #3820](https://github.com/can4hou6joeng4/boss-harness/issues/3820)
