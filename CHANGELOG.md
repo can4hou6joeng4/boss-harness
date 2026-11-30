@@ -1,3 +1,9 @@
+## 0.2.0-rc.835 - 2026-11-30
+
+- 赋值脱敏覆盖口令短语与更多密钥键名：`redact_secrets` 的键名清单原先缺少 `passphrase`、`api_secret`、`app_secret`、`consumer_secret`，`passphrase=…`、`db_passphrase="…"`、`apiSecret=…`、`appSecret=…`、`consumerSecret=…` 均原样进入错误文本与会话记录；现在这些键名（含下划线 / 连字符 / 驼峰拼写）按同一规则替换，引号值保留引号，`notpassphrase=` 等普通词不误替换。[Issue #3797](https://github.com/can4hou6joeng4/boss-harness/issues/3797)
+- `check_secret.py` 增加上述键名与后缀边界用例（总项数 218 → 226）；`check_export_privacy.py` 增加 passphrase 引号与 apiSecret 导出回归（总项数 229 → 233）；技术参考同步口径与计数。rc.834 固定源码探针：旧版五类键名均返回原文；修复版整值替换，`clientSecret` 结论不变。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.835` 和 Python `0.2.0rc835`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.834 - 2026-11-30
 
 - 认证头自定义 scheme 脱敏覆盖参数尾部：rc.832 的分支只替换 scheme 后的第一个 token68 值，`Authorization: AWS4-HMAC-SHA256 Credential=…, SignedHeaders=…, Signature=…` 会留下签名参数，`Authorization: Hawk id="…", ts="…", mac="…"` 因引号不在 token68 字符集而完全不匹配；现在自定义 scheme 的非空值整段替换到行尾，保留头名与 scheme，无值头与不足 6 个字符的值仍不替换。Bearer / Basic / Digest / Token 继续走各自分支，`Authorization: Bearer … recovery=…` 这类带诊断后缀的行不会被当成自定义 scheme 整行吞掉，既有输出不变。[Issue #3795](https://github.com/can4hou6joeng4/boss-harness/issues/3795)

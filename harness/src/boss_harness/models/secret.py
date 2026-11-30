@@ -61,8 +61,9 @@ _PATTERNS = (
         # 结尾仍要求完整的键名结束，避免把 `secretary=` 当成 `secret=`。
         r"(?i)(?<![A-Za-z0-9])"
         r"(api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"
+        r"|api[_-]?secret|app[_-]?secret|consumer[_-]?secret"
         r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"
-        r"|token|secret|password|passwd|credentials?)"
+        r"|token|secret|password|passwd|passphrase|credentials?)"
         r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*)"
         r"(?:(\")((?:[^\"\\\n]|\\.){6,})\"|(')((?:[^'\\\n]|\\.){6,})'|([A-Za-z0-9._\-]{6,}))"
     ),
