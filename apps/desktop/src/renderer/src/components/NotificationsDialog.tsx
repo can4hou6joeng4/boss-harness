@@ -109,7 +109,10 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
   return (
     <ModalSurface title="通知" onClose={onClose}>
       {preview && <div className="notification-empty"><IconNotification size={32} /><h3>示例模式</h3><p>连接本机内核后，可在这里查看跨会话待审批。</p></div>}
-      {!preview && state.status === "ready" && refreshNotice && <p className="notification-refresh-stale" role="status">{refreshNotice}</p>}
+      {!preview && state.status === "ready" && refreshNotice && <div className="notification-refresh-stale">
+        <span role="status">{refreshNotice}</span>
+        <button className="secondary-button" onClick={retry}>重试</button>
+      </div>}
       {!preview && state.status === "loading" && <div className="notification-empty" role="status">
         <IconNotification size={32} /><h3>正在读取待审批操作…</h3><p>等待本机内核返回当前会话的审批队列。</p>
       </div>}

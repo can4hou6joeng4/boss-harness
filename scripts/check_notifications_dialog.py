@@ -36,7 +36,9 @@ DIALOG_FRAGMENTS = (
     "const message = harnessErrorText(cause);",
     "if (readyNow.current) setRefreshNotice(staleRefreshNotice(message));",
     'else setState({ status: "error", message });',
-    '{!preview && state.status === "ready" && refreshNotice && <p className="notification-refresh-stale" role="status">{refreshNotice}</p>}',
+    '{!preview && state.status === "ready" && refreshNotice && <div className="notification-refresh-stale">',
+    '<span role="status">{refreshNotice}</span>',
+    '<button className="secondary-button" onClick={retry}>重试</button>',
 )
 
 STYLE_FRAGMENTS = (
@@ -134,8 +136,8 @@ def _check_documentation() -> None:
     docs = _read(DOCS)
     if "`check_notifications_dialog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notifications_dialog.py")
-    if "共 20 项结构、7 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 20 项结构、7 项行为")
+    if "共 22 项结构、7 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 22 项结构、7 项行为")
 
 
 def check_notifications_dialog() -> tuple[int, int]:
