@@ -1,3 +1,9 @@
+## 0.2.0-rc.915 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.913` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.913`，记录该预发布聚合 rc.909–rc.913 五个源码候选、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46538657025）；「已具备」补充会话用量 / 分支列表 / 运行状态刷新与工作区说明关闭 / 保存、工具结果分段翻页与整体复制后的焦点接管。[Issue #3963](https://github.com/can4hou6joeng4/boss-harness/issues/3963)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.915` 和 Python `0.2.0rc915`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.914 - 2026-12-01
 
 - 工具结果整体复制后保持键盘焦点：点击「复制完整结果」后按钮在逐段读取与写入剪贴板期间禁用并显示「正在读取…」，焦点从按钮退回页面根部，复制结束、按钮恢复后焦点也不会回来。[Issue #3960](https://github.com/can4hou6joeng4/boss-harness/issues/3960) 新增 `toolCopyFocus.ts` 纯函数，复制完成（成功或失败）且按钮恢复可用时，只在焦点仍位于页面根部或该按钮时接管。`ToolResultDetails.tsx` 在点击时记录回执，等复制真正进入执行态、再回到终态后结算；点击「取消」视为明确改变意图，结束后不把焦点拉回复制按钮。
