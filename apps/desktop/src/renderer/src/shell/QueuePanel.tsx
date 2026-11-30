@@ -15,6 +15,7 @@ import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
 import { queueFocusAfterRemoval } from "../data/queueFocusAfterRemoval";
 import { queueFocusAfterRetry } from "../data/queueFocusAfterRetry";
 import { queueFocusAfterSteer } from "../data/queueFocusAfterSteer";
+import { queueBatchFocusTarget } from "../data/queueBatchFocus";
 import { selectVisibleQueueItems } from "../data/queueSelection";
 import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
@@ -82,6 +83,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const steerOrder = useRef<string[]>([]);
   const [focusAfterSteer, setFocusAfterSteer] = useState<string | null>(null);
   const batchCancel = useRef(false);
+  // 批量操作结束后批量区可能卸载；记录操作类型，由 effect 在下一帧寻找可用落点。
+  const batchFocusPending = useRef<"retry" | "remove" | null>(null);
   // 用户请求在当前条目完成后停止批量；与切换会话导致的停止区分，按普通提示结算。
   const batchHalt = useRef(false);
   const [batchStopping, setBatchStopping] = useState(false);
@@ -163,6 +166,27 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     const fallback = queueFocusAfterRemoval(steerOrder.current, ids, steered);
     if (fallback) buttons.find(button => button.dataset.queueRemove === fallback)?.focus();
   }, [items, focusAfterSteer]);
+  useLayoutEffect(() => {
+    const mode = batchFocusPending.current;
+    if (!mode || batch) return;
+    batchFocusPending.current = null;
+    const active = document.activeElement;
+    const inBatch = active instanceof HTMLElement && active.closest(".turn-queue-batch") !== null;
+    // 批量进行期间用户已把焦点移到仍连接的批量区之外时不抢占；焦点随确认框或入口移除时继续结算。
+    if (active !== null && active !== document.body && active.isConnected && !inBatch) return;
+    const panel = removeListRef.current?.closest<HTMLElement>(".turn-queue") ?? null;
+    const batchPrefix = mode === "retry" ? "重新排队全部暂停项" : "撤回全部暂停项";
+    const batchButton = [...(panel?.querySelectorAll<HTMLButtonElement>(".turn-queue-batch button") ?? [])]
+      .find(button => button.textContent?.trim().startsWith(batchPrefix)) ?? null;
+    const refreshButton = panel?.querySelector<HTMLButtonElement>(".turn-queue-refresh") ?? null;
+    const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];
+    const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);
+    const target = queueBatchFocusTarget(batchButton !== null, ids, refreshButton !== null);
+    if (!target) return;
+    if (target.kind === "batch") batchButton?.focus();
+    else if (target.kind === "item") buttons.find(button => button.dataset.queueRemove === target.id)?.focus();
+    else refreshButton?.focus();
+  }, [batch, items]);
   if (!items.length && !editing && !removeTarget && !removeTargets) return null;
   const editChanged = editing !== null && editing.draft !== editing.originalInput;
   // 撤回确认框绑定实时条目：条目被投递或撤回后禁止继续提交，但保留正文供核对。
@@ -336,6 +360,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         ? `已重新排队 ${done} 条；${stopped}其余暂停消息保持原样。`
         : `已重新排队 ${done} 条暂停消息。`;
     if (!alive.current) { actions.setError(summary); return; }
+    batchFocusPending.current = "retry";
     setBatch(null);
     setBatchStopping(false);
     if (stopped) actions.setError(summary); else setBatchNotice(summary);
@@ -427,6 +452,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         : `已撤回 ${done} 条暂停消息。`;
     if (alive.current) setRemoveTargets(null);
     if (!alive.current) { actions.setError(summary); return; }
+    batchFocusPending.current = "remove";
     setBatch(null);
     setBatchStopping(false);
     if (stopped) actions.setError(summary); else setBatchNotice(summary);
