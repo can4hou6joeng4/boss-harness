@@ -1,3 +1,10 @@
+## 0.2.0-rc.906 - 2026-12-01
+
+- 技能正文重新读取后保持键盘焦点：点击详情区「重新读取」后按钮进入禁用并显示「正在读取…」，读取期间焦点从按钮退回页面根部，读取结束、按钮恢复后也不会回来，连续核对同一技能时要重新 Tab 穿过侧栏与列表。[Issue #3943](https://github.com/can4hou6joeng4/boss-harness/issues/3943) 新增 `skillFocusAfterReload.ts` 纯函数，读取完成（含失败）且按钮仍在时，只在焦点仍位于页面根部或该按钮时接管。`WorkspaceSkills.tsx` 在点击时记录选中技能与下一次读取代数，等请求代数对上、加载态结束后结算；读取失败时按钮仍在也交回，用户已把焦点移到别处或切换选中项时不抢占。
+- 新增 `check_skill_reload_focus.py` 固定纯函数、接线、等待顺序与反向断言，并用 Node 加载真实模块核对 6 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `WorkspaceSkills` 并给正文读取加入真实 IPC 量级的延迟核对：读取完成后焦点回到「重新读取」、读取失败时回到按钮且错误可见、读取期间用户移开后不抢占、切换选中项后不拉回；未修复源码上读取完成后焦点停在页面根部。
+- 源码候选更新为 npm `0.2.0-rc.906` 和 Python `0.2.0rc906`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.905 - 2026-12-01
 
 - 保存技能成功后把键盘焦点交回编辑入口：保存关闭编辑弹窗并触发正文重读，读取期间详情区卸载「编辑技能…」按钮，ModalSurface 交还的焦点退回页面根部，正文回来、按钮重新出现后也不会自动回来，连续调整技能时每一轮都要重新 Tab 进入详情区。[Issue #3941](https://github.com/can4hou6joeng4/boss-harness/issues/3941) 新增 `skillFocusAfterSave.ts` 纯函数，正文按本次保存重读完成且入口存在时，只在焦点仍位于页面根部或该入口时接管。保存成功由 `WorkspaceSkillDialogs.tsx` 上报 id，`AppShell.tsx` 生成单调 token 并经 `WorkspacePages.tsx` 传到技能页；`WorkspaceSkills.tsx` 等请求代数与本次保存一致、正文加载完成、编辑入口重新出现后结算，选中项已切换、读取失败或用户已把焦点移到别处时不抢占；挂载时已有的回执视为已消费，返回技能页不补做聚焦。

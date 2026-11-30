@@ -10,6 +10,7 @@ import { skillSelectionSurvives, visibleSkillDetail } from "../data/skillDetail"
 import { skillFocusAfterDelete } from "../data/skillFocusAfterDelete";
 import { shouldFocusCreatedSkill } from "../data/skillFocusAfterCreate";
 import { shouldFocusSavedSkill } from "../data/skillFocusAfterSave";
+import { shouldFocusReloadedSkill } from "../data/skillFocusAfterReload";
 
 export interface WorkspaceSkillsProps {
   skills: SkillDescriptor[];
@@ -84,6 +85,8 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
   const saveFocus = useRef<{ id: string } | null>(null);
   // 挂载时已有的回执视为已消费：离开技能页再回来不补做一次用户未请求的聚焦。
   const lastSaveToken = useRef(props.savedSkill?.token ?? 0);
+  /** 手动重新读取回执：按钮读取期间被禁用，读取完成、按钮恢复后把焦点交回该按钮。 */
+  const reloadFocus = useRef<{ id: string; reload: number } | null>(null);
   const openDialog = (dialog: WorkspaceSkillDialog) => { setNotice(""); props.onOpenDialog(dialog); };
   const [query, setQuery] = useState("");
   const filtering = query.trim().length > 0;
@@ -172,6 +175,22 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     if (!shouldFocusSavedSkill(button !== null, active === null || active === document.body, onEditTrigger)) return;
     button?.focus();
   }, [props.savedSkill, props.mutationRevision, selectedId, shownDetail, detailLoading, detailError]);
+  useLayoutEffect(() => {
+    const pending = reloadFocus.current;
+    if (!pending) return;
+    // 用户已切换选中项：新的正文读取与本次重新读取无关，不再拉回旧按钮。
+    if (selectedId !== pending.id) { reloadFocus.current = null; return; }
+    // 本次重新读取尚未完成：等加载态结束、请求代数对上后再结算。
+    const request = detailRequestRef.current;
+    if (detailLoading || !request || request.id !== pending.id || request.reload !== pending.reload) return;
+    reloadFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.skillReload !== undefined;
+    const button = sectionRef.current?.querySelector<HTMLButtonElement>("[data-skill-reload]") ?? null;
+    // 读取完成或失败后按钮仍在：焦点退回页面根部或仍在该按钮时接管；用户已移到别处时不抢占。
+    if (!shouldFocusReloadedSkill(button !== null, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [reload, selectedId, detailLoading, detailError, shownDetail]);
   const appliedFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!props.focusSkillId) { appliedFocus.current = null; return; }
@@ -251,7 +270,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
         {!selected && <p className="page-empty-note">选择技能可查看它会向模型注入的正文。</p>}
         {selected && !props.readable && <><strong>{selected.name}</strong><p className="workspace-skill-description">{selected.description || "无描述"}{selected.descriptionTruncated ? "…" : ""}</p><p className="page-empty-note">当前内核未声明技能正文读取能力，无法在应用内查看内容；仍可在输入区选择该技能。</p></>}
         {selected && props.readable && <>
-          <div className="page-section-head"><strong>{shownDetail?.name ?? selected.name}</strong><span className="workspace-skill-tools"><button type="button" className="subtle-button" onClick={() => setReload(previous => previous + 1)} disabled={detailLoading}>{detailLoading ? "正在读取…" : "重新读取"}</button>{props.writable && shownDetail && !detailLoading && <button type="button" className="subtle-button" data-skill-edit onClick={() => openDialog({ kind: "edit", root: props.root, skill: shownDetail })}>编辑技能…</button>}{props.deletable && shownDetail && !detailLoading && <button type="button" className="subtle-button danger-button" onClick={() => openDialog({ kind: "delete", root: props.root, skill: shownDetail })}>删除技能…</button>}</span></div>
+          <div className="page-section-head"><strong>{shownDetail?.name ?? selected.name}</strong><span className="workspace-skill-tools"><button type="button" className="subtle-button" data-skill-reload onClick={() => { const next = reload + 1; reloadFocus.current = { id: selectedId ?? "", reload: next }; setReload(next); }} disabled={detailLoading}>{detailLoading ? "正在读取…" : "重新读取"}</button>{props.writable && shownDetail && !detailLoading && <button type="button" className="subtle-button" data-skill-edit onClick={() => openDialog({ kind: "edit", root: props.root, skill: shownDetail })}>编辑技能…</button>}{props.deletable && shownDetail && !detailLoading && <button type="button" className="subtle-button danger-button" onClick={() => openDialog({ kind: "delete", root: props.root, skill: shownDetail })}>删除技能…</button>}</span></div>
           <small className="workspace-skill-meta">{selected.id} · {byteText(shownDetail?.bytes ?? selected.bytes)} · 摘要 {(shownDetail?.digest ?? selected.digest).slice(0, 12)}…</small>
           <div className="workspace-skill-actions"><button type="button" className="solid-button" onClick={() => props.onUseSkill(selected.id)}>在新聊天中使用该技能</button><span className="workspace-skill-hint">只预选到新会话草稿，不会自动发送。</span></div>
           {detailLoading && <p className="page-empty-note">正在读取技能正文…</p>}
