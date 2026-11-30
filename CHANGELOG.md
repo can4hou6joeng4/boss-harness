@@ -1,3 +1,8 @@
+## 0.2.0-rc.827 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.826` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `615c51b0`，Release 正文与 `build-info.json`（schemaVersion 2）指向同一提交；从 GitHub 下载 wheel、sdist 与清单，SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3780](https://github.com/can4hou6joeng4/boss-harness/issues/3780)
+- 源码候选更新为 npm `0.2.0-rc.827` 和 Python `0.2.0rc827`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.826 - 2026-11-30
 
 - 赋值脱敏保留带空格的引号值：`redact_secrets` 的 key/token/secret/password 规则原先只接受裸 token，`password="correct horse battery"` 会在第一个空格截断，单引号口令短语（如 `secret='two words'`）因首个词不足 6 个字符完全不匹配；现在双引号 / 单引号值整段替换并保留引号，支持转义引号与 JSON 形式，裸值仍要求 6 个以上 token 字符。[Issue #3778](https://github.com/can4hou6joeng4/boss-harness/issues/3778)
