@@ -95,7 +95,13 @@ REDACT_FRAGMENTS = (
     "return text",
     "for candidate in extra:",
     "if candidate and len(candidate) >= 6:",
-    "out = out.replace(candidate, _REDACTED)",
+    "variants = {candidate}",
+    "escaped = json.dumps(candidate)[1:-1]",
+    "variants.add(escaped)",
+    "encoded = quote(candidate, safe=\"\")",
+    "variants.add(encoded)",
+    "for variant in variants:",
+    "out = out.replace(variant, _REDACTED)",
     "def _redact_auth_header(match: re.Match[str]) -> str:",
     '    if match.group(1):',
     '        return f"{match.group(1)} {_REDACTED}"',
@@ -189,6 +195,15 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets(f"{value} {value}", extra=(value,)), f"{mark} {mark}",
         "多次原值替换")
+    json_escaped = "abc" + '\\"defgh'
+    checked += _expect_value(
+        redact_secrets(f'raw abc"defgh escaped {json_escaped}', extra=(f'abc"defgh',)),
+        f"raw {mark} escaped {mark}", "已知原值 JSON 转义")
+    encoded_value = "abc" + "def+ghi/jkl=="
+    checked += _expect_value(
+        redact_secrets(f"raw {encoded_value} encoded abcdef%2Bghi%2Fjkl%3D%3D",
+                       extra=(encoded_value,)),
+        f"raw {mark} encoded {mark}", "已知原值 URL 编码")
 
     checked += _expect_value(
         redact_secrets(f"Authorization: Bearer {value}"),

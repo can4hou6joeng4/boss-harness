@@ -13,7 +13,9 @@ Authorization 或 api_key 带回来，这里会把它抹掉。
 """
 from __future__ import annotations
 
+import json
 import re
+from urllib.parse import quote
 
 #: 常见凭据形态：Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头、Cookie / Set-Cookie 头、厂商密钥与 JWT / PEM
 #: 私钥、URL userinfo、以及 key/token/secret/password 的赋值形式。词边界固定为 ASCII：
@@ -174,7 +176,15 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     out = text
     for candidate in extra:
         if candidate and len(candidate) >= 6:
-            out = out.replace(candidate, _REDACTED)
+            variants = {candidate}
+            escaped = json.dumps(candidate)[1:-1]
+            if escaped != candidate:
+                variants.add(escaped)
+            encoded = quote(candidate, safe="")
+            if encoded != candidate:
+                variants.add(encoded)
+            for variant in variants:
+                out = out.replace(variant, _REDACTED)
     out = _PATTERNS[0].sub(_redact_auth_header, out)
     out = _PATTERNS[1].sub(_REDACTED, out)
     out = _PATTERNS[2].sub(_redact_assignment, out)
