@@ -22,7 +22,8 @@ from boss_harness.models.secret import Secret, redact_secrets  # noqa: E402
 
 PATTERN_FRAGMENTS = (
     "_PATTERNS = (",
-    r're.compile(r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=]{6,}"),',
+    r'''r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=]{6,}"''',
+    r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest)\s+[^\n]+"''',
     r'r"(?i)(?:"',
     r'r"(?<![A-Za-z0-9_])(?:"',
     r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}",
@@ -71,7 +72,11 @@ REDACT_FRAGMENTS = (
     "for candidate in extra:",
     "if candidate and len(candidate) >= 6:",
     "out = out.replace(candidate, _REDACTED)",
-    'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
+    "def _redact_auth_header(match: re.Match[str]) -> str:",
+    '    if match.group(1):',
+    '        return f"{match.group(1)} {_REDACTED}"',
+    '    return f"{match.group(2)}{match.group(3)}{match.group(4)} {_REDACTED}"',
+    "out = _PATTERNS[0].sub(_redact_auth_header, out)",
     "out = _PATTERNS[1].sub(_REDACTED, out)",
     "def _redact_assignment(match: re.Match[str]) -> str:",
     "out = _PATTERNS[2].sub(_redact_assignment, out)",
@@ -84,7 +89,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest 认证头（Digest 保留头名与 scheme）、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -165,6 +170,16 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets(f"Basic {'abc' + '12'}"), f"Basic {'abc' + '12'}",
         "Basic 长度下限")
+    checked += _expect_value(
+        redact_secrets('Authorization: Digest username="u", response="abc123"'),
+        f"Authorization: Digest {mark}", "Digest 头")
+    checked += _expect_value(
+        redact_secrets("proxy-authorization: digest username=abc123def"),
+        f"proxy-authorization: digest {mark}", "Digest 小写")
+    checked += _expect_value(
+        redact_secrets("digest of the report"), "digest of the report", "Digest 正文")
+    checked += _expect_value(
+        redact_secrets("Authorization: Digest"), "Authorization: Digest", "Digest 无参数")
 
     checked += _expect_value(
         redact_secrets("Cookie: session=abc123; theme=dark"),
@@ -339,7 +354,7 @@ def check_secret() -> int:
         (
             "if not text:",
             "for candidate in extra:",
-            'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
+            "out = _PATTERNS[0].sub(_redact_auth_header, out)",
             "out = _PATTERNS[1].sub(_REDACTED, out)",
             "out = _PATTERNS[2].sub(_redact_assignment, out)",
             "out = _PATTERNS[3].sub(_redact_cookie_header, out)",
