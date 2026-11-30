@@ -64,7 +64,9 @@ _PATTERNS = (
         # 连接，因此赋值键的起始边界只排除 ASCII 字母数字，允许从复合键的中间段开始匹配；
         # 结尾仍要求完整的键名结束，避免把 `secretary=` 当成 `secret=`。
         r"(?i)(?<![A-Za-z0-9])"
-        r"(api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"
+        r"(jsessionid|phpsessid|account[_-]?key|shared[_-]?access[_-]?key"
+        r"|subscription[_-]?key|functions[_-]?key|session[_-]?id"
+        r"|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"
         r"|api[_-]?secret|app[_-]?secret|consumer[_-]?secret"
         r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"
         r"|token|secret|password|passwd|passphrase|credentials?)"
