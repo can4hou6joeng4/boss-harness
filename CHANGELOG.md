@@ -1,3 +1,9 @@
+## 0.2.0-rc.848 - 2026-11-30
+
+- 已知凭据替换覆盖 JSON 转义与 URL 编码变体：`redact_secrets(text, extra=...)` 原先只按原值做字面替换，错误文本或配置回显中的 JSON 字符串转义形式（含引号 / 反斜杠）与 URL percent-encoded 形式会漏掉；现在对每个长度至少 6 的已知原值同时替换原值、`json.dumps` 内容与 `quote(safe="")` 编码，变体仅在 `extra` 提供时生效。[Issue #3824](https://github.com/can4hou6joeng4/boss-harness/issues/3824)
+- `check_secret.py` 增加「已知原值 JSON 转义」与「已知原值 URL 编码」行为用例并同步结构片段（总项数 358 → 366）；技术参考同步口径与计数。rc.847 固定源码探针：转义与编码形式旧版均返回原文，修复版整值替换，原值形式行为不变。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.848` 和 Python `0.2.0rc848`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.847 - 2026-11-30
 
 - README 英文概览补充 `Common questions`：覆盖与中文 FAQ 相同的六个主题（与直接接模型的区别、14 项工具范围、会话与附件位置、写操作未知态、无模型 Key、平台支持），只写稳定事实、不含版本号；`check_readme_stability.py` 增加一条英文稳定表述约束（模型提出结构化调用，Harness 校验参数、限制工具范围、逐次审批并持久化每一步），结构计数 27 → 28。[Issue #3822](https://github.com/can4hou6joeng4/boss-harness/issues/3822)
