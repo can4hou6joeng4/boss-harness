@@ -30,6 +30,8 @@ PATTERN_FRAGMENTS = (
     r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"''',
     r'''r"(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
     r'''r"(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
+    r'''r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(\")([A-Za-z0-9._\-+/=~]{6,})\""''',
+    r'''r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(')([A-Za-z0-9._\-+/=~]{6,})'"''',
     r'r"(?i)(?:"',
     r'r"(?<![A-Za-z0-9_])(?:"',
     r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}",
@@ -91,8 +93,14 @@ REDACT_FRAGMENTS = (
     '    if match.group(8):',
     '        quote = match.group(10)',
     '        return f"{match.group(8)}{match.group(9)}{quote}{_REDACTED}{quote}"',
-    '    quote = match.group(14)',
-    '    return f"{match.group(12)}{match.group(13)}{quote}{_REDACTED}{quote}"',
+    '    if match.group(12):',
+    '        quote = match.group(14)',
+    '        return f"{match.group(12)}{match.group(13)}{quote}{_REDACTED}{quote}"',
+    '    if match.group(16):',
+    '        quote = match.group(17)',
+    '        return f"{match.group(16)} {quote}{_REDACTED}{quote}"',
+    '    quote = match.group(20)',
+    '    return f"{match.group(19)} {quote}{_REDACTED}{quote}"',
     "out = _PATTERNS[0].sub(_redact_auth_header, out)",
     "out = _PATTERNS[1].sub(_REDACTED, out)",
     "def _redact_assignment(match: re.Match[str]) -> str:",
@@ -258,6 +266,16 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets('"Authorization": "Bearer abcdefgh"'),
         '"Authorization": "<redacted>"', "引号 Bearer 整值")
+    checked += _expect_value(
+        redact_secrets('Authorization: Bearer "abcdefgh123456"'),
+        'Authorization: Bearer "<redacted>"', "引号 Bearer")
+    checked += _expect_value(
+        redact_secrets("Authorization: bearer 'abcdefgh123456'"),
+        "Authorization: bearer '<redacted>'", "引号 Bearer 单引号")
+    checked += _expect_value(
+        redact_secrets('Basic "dXNlcjpwYXNz"'), 'Basic "<redacted>"', "引号 Basic")
+    checked += _expect_value(
+        redact_secrets('Bearer "abc"'), 'Bearer "abc"', "引号 Bearer 长度下限")
 
     checked += _expect_value(
         redact_secrets("Cookie: session=abc123; theme=dark"),

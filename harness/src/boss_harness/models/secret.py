@@ -42,6 +42,8 @@ _PATTERNS = (
         r"(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
         r"(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"
+        r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(\")([A-Za-z0-9._\-+/=~]{6,})\""
+        r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(')([A-Za-z0-9._\-+/=~]{6,})'"
     ),
     re.compile(
         r"(?i)(?:"
@@ -124,8 +126,14 @@ def _redact_auth_header(match: re.Match[str]) -> str:
     if match.group(8):
         quote = match.group(10)
         return f"{match.group(8)}{match.group(9)}{quote}{_REDACTED}{quote}"
-    quote = match.group(14)
-    return f"{match.group(12)}{match.group(13)}{quote}{_REDACTED}{quote}"
+    if match.group(12):
+        quote = match.group(14)
+        return f"{match.group(12)}{match.group(13)}{quote}{_REDACTED}{quote}"
+    if match.group(16):
+        quote = match.group(17)
+        return f"{match.group(16)} {quote}{_REDACTED}{quote}"
+    quote = match.group(20)
+    return f"{match.group(19)} {quote}{_REDACTED}{quote}"
 
 
 def _redact_assignment(match: re.Match[str]) -> str:
