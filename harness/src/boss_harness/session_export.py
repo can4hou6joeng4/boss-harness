@@ -86,7 +86,7 @@ _TOKEN_PATTERNS = (
 # Vendor key prefixes (case-insensitive) and RFC 3986 userinfo, neither of which the
 # generic long-token rule covers for short keys.
 _KEY_PATTERN = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}")
-_URL_USERINFO = re.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@")
+_URL_USERINFO = re.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)[^\[\]/\s:@]+:[^\[\]/\s@]+@")
 # Any UPPER_CASE assignment, with or without an underscore, quoted or bare.
 _ENV_ASSIGNMENT = re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,})\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)")
 _SENSITIVE_ENV = re.compile(r"(?i)(key|token|secret|password|passwd|cookie|auth|credential|session)")
