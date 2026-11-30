@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/aboutInfo.ts"
+DIALOG = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
@@ -39,6 +41,13 @@ FRAGMENTS = (
     "export function aboutDiagnostics(environment: AboutEnvironment): string {",
     'return ["BOSS Harness 诊断信息", ...aboutFields(environment).map(field => `${field.label}：${field.value}`)].join("\\n");',
     " * 不包含路径、凭据、会话内容或任何本机状态目录。",
+)
+
+DIALOG_FRAGMENTS = (
+    'if (!isOpen || section !== "about") { setKernelVersion(null); return; }',
+    "const unsubscribe = window.boss?.onNotification(notification => {",
+    'if (notification.method === "harness/connectionStatus") read();',
+    "return () => { cancelled = true; unsubscribe?.(); };",
 )
 
 NODE_SCRIPT = r"""
@@ -176,16 +185,21 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_about_info.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_about_info.py")
-    if "共 21 项结构、17 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 21 项结构、17 项行为")
+    if "共 26 项结构、17 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 26 项结构、17 项行为")
     return 2
 
 
 def check_about_info() -> tuple[int, int]:
     structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    dialog = _read(DIALOG)
+    structure += _expect(DIALOG_FRAGMENTS, dialog, DIALOG)
+    # 反向断言：版本必须随连接通知刷新，不能在关于分区一次性读取后不再更新。
+    if re.search(r'if \(!isOpen \|\| section !== "about" \|\| !harnessUp\)', dialog):
+        raise ValueError(f"{DIALOG} 的内核版本刷新不得依赖 harnessUp，否则重连与断开不会重新读取")
     behavior = _check_behaviors()
     _check_documentation()
-    return structure, behavior
+    return structure + 1, behavior
 
 
 def main() -> int:
