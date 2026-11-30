@@ -36,7 +36,7 @@ function rpcError(value: unknown): Error | null {
 export function ExportDialog({ target, onClose, branchViews, connected }: {
   target: ExportTarget | null; onClose: () => void; branchViews: boolean; connected: boolean;
 }) {
-  // 打开时读取上次实际使用的视图与格式；存储只含两个枚举，不可用时按默认值。
+  // 打开时读取上次选择的视图与格式；存储只含两个枚举，不可用时按默认值。
   const [initialDefaults] = useState(readExportDefaults);
   const [view, setView] = useState<ExportView>(initialDefaults.view);
   const [format, setFormat] = useState<ExportFormat>(initialDefaults.format);
@@ -83,7 +83,8 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
       if (failure) throw failure;
       const result = savedExportResult(response);
       if (!result) throw new Error("导出结果格式无法识别");
-      if (result.saved) rememberExportDefaults(effectiveView, format);
+      // 记录用户选择的视图，而不是本次界面强制的 effectiveView：无分支会话不应改写偏好。
+      if (result.saved) rememberExportDefaults(view, format);
       setStatus(result.saved ? { kind: "saved", result } : { kind: "canceled" });
     } catch (error) {
       if (version.current !== mine) return;
