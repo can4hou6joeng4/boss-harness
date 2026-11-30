@@ -1,3 +1,10 @@
+## 0.2.0-rc.904 - 2026-12-01
+
+- 新建技能成功后选中并聚焦新技能条目：创建成功关闭弹窗并刷新目录，但列表仍停在原选中项或无选中，焦点回到「新建技能…」，新技能还可能被当前筛选隐藏。[Issue #3939](https://github.com/can4hou6joeng4/boss-harness/issues/3939) 新增 `skillFocusAfterCreate.ts` 纯函数，技能尚未出现时等待，出现后只有焦点仍在「新建技能…」或页面根部时才接管。新建成功由 `WorkspaceSkillDialogs.tsx` 上报 id，`AppShell.tsx` 生成单调 token 并经 `WorkspacePages.tsx` 传到技能页；`WorkspaceSkills.tsx` 等目录刷新出现该技能后清除筛选、选中新技能并把焦点移到新条目；挂载时已有的回执视为已消费，返回技能页不补做聚焦。
+- 新增 `check_skill_create_focus.py` 固定纯函数、各层接线与反向断言，并用 Node 加载真实模块核对 6 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `WorkspaceSkills` 与 `WorkspaceSkillDialogs` 核对带筛选新建后清除筛选并聚焦、用户移开后不抢占、新技能已在列表时直接聚焦、技能始终未出现时保持触发按钮焦点；未修复源码上新建后焦点停在页面根部、选中项为空且筛选保留。
+- 源码候选更新为 npm `0.2.0-rc.904` 和 Python `0.2.0rc904`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.903 - 2026-12-01
 
 - 从审批通知打开会话后把焦点放到审批卡：通知面板与系统通知会打开会话并滚动定位到待审批消息，但焦点仍停在铃铛触发按钮或页面根部，键盘用户要继续处理得重新 Tab 穿过侧栏与消息区。[Issue #3937](https://github.com/can4hou6joeng4/boss-harness/issues/3937) 新增 `approvalNotificationFocus.ts` 纯函数，审批卡存在且用户未进入输入框时接管，卡片不存在或焦点已在输入框 / 可编辑区域时返回 false。`AppShell.tsx` 为通知面板行跳转与系统通知审批定位记录 `focusApproval`，搜索命中保持原行为；`ConversationArea.tsx` 滚动到目标消息后把焦点交给 `.approval-card`（`tabIndex={-1}`），消息稍后载入时等出现再接管，并补 `:focus-visible` 描边。
