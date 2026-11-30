@@ -467,6 +467,12 @@ def _behavior_checks() -> int:
         ("AWS access key", "AKIA" + "IOSFODNN7EXAMP" + "LE"),
         ("Google API key", "AIza" + "Abc123_-" * 4 + "Xyz"),
         ("HuggingFace token", "hf_" + "c" * 30),
+        ("GitLab token", "glpat-" + "f" * 20),
+        ("npm token", "npm_" + "g" * 30),
+        ("PyPI token", "pypi-" + "h" * 20),
+        ("Slack app token", "xapp-" + "i" * 10),
+        ("Docker token", "dckr_pat_" + "j" * 20),
+        ("SendGrid key", "SG." + "k" * 20 + "." + "m" * 20),
     )
     for label, key in vendor_keys:
         redactor = Redactor(secrets=[], paths=[])

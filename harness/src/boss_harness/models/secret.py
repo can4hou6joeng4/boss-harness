@@ -19,8 +19,9 @@ import re
 #: 私钥、URL userinfo、以及 key/token/secret/password 的赋值形式。词边界固定为 ASCII：
 #: ``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0 新增 Garay 等数字），新增
 #: 字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。厂商前缀按各自公开格式
-#: 固定长度；AWS / Google / HuggingFace 等短密钥低于通用长令牌阈值，不能只靠高熵字符串
-#: 启发式识别。PEM 块由固定 armor 定界，整块替换，不要求 BEGIN 前有词边界。赋值键允许
+#: 固定长度（AWS / Google / GitHub / GitLab / npm / PyPI / Slack / Docker / SendGrid 等）；
+#: AWS / Google / HuggingFace 等短密钥低于通用长令牌阈值，不能只靠高熵字符串启发式识别。
+#: PEM 块由固定 armor 定界，整块替换，不要求 BEGIN 前有词边界。赋值键允许
 #: 以 `_` / `-` 连接的复合形式（CLIENT_SECRET、AWS_SECRET_ACCESS_KEY），起始边界只看
 #: ASCII 字母数字，避免把下划线当成词边界而漏掉凭据。
 #:
@@ -58,6 +59,12 @@ _PATTERNS = (
         r"|xox[abposr]-[A-Za-z0-9-]{10,}"
         r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}"
         r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"
+        r"|glpat-[A-Za-z0-9_-]{20,}"
+        r"|npm_[A-Za-z0-9]{30,}"
+        r"|pypi-[A-Za-z0-9_-]{20,}"
+        r"|xapp-[A-Za-z0-9-]{10,}"
+        r"|dckr_pat_[A-Za-z0-9_-]{20,}"
+        r"|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}"
         r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}"
         r")(?![A-Za-z0-9_])"
         r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)"

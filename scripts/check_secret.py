@@ -42,6 +42,12 @@ PATTERN_FRAGMENTS = (
     r"|xox[abposr]-[A-Za-z0-9-]{10,}",
     r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}",
     r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
+    r"|glpat-[A-Za-z0-9_-]{20,}",
+    r"|npm_[A-Za-z0-9]{30,}",
+    r"|pypi-[A-Za-z0-9_-]{20,}",
+    r"|xapp-[A-Za-z0-9-]{10,}",
+    r"|dckr_pat_[A-Za-z0-9_-]{20,}",
+    r"|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}",
     r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",
     r")(?![A-Za-z0-9_])",
     r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)",
@@ -116,7 +122,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme，引号包裹的值整段替换并保留引号）、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password/passphrase 赋值形式（引号值整段替换并保留引号，裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与 `~`）并保留 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名整值替换；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme，引号包裹的值整段替换并保留引号）、厂商密钥（AWS / Google / GitHub / GitLab / npm / PyPI / HuggingFace / Slack（含 app token）/ Docker / SendGrid / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password/passphrase 赋值形式（引号值整段替换并保留引号，裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与 `~`）并保留 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名整值替换；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -332,6 +338,12 @@ def _behavior_checks() -> int:
         ("HuggingFace token", "hf_" + "c" * 30),
         ("Slack token", "xoxb-" + "d" * 10),
         ("Stripe secret", "sk_live_" + "e" * 16),
+        ("GitLab token", "glpat-" + "f" * 20),
+        ("npm token", "npm_" + "g" * 30),
+        ("PyPI token", "pypi-" + "h" * 20),
+        ("Slack app token", "xapp-" + "i" * 10),
+        ("Docker token", "dckr_pat_" + "j" * 20),
+        ("SendGrid key", "SG." + "k" * 20 + "." + "m" * 20),
     )
     for label, key in vendor_keys:
         checked += _expect_value(
