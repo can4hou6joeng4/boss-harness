@@ -1,3 +1,9 @@
+## 0.2.0-rc.840 - 2026-11-30
+
+- 脱敏覆盖签名参数与 Express session Cookie：新增 `signature` / `Signature-256`、`sig`、`connect.sid` 键名，`X-Amz-Signature=…`、`sig=…`、`SharedAccessSignature=sv=…&sig=…`、`connect.sid=s%3A…` 均整值替换；裸值允许 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名（如 `X-Hub-Signature-256: sha256=…`）整值替换，`signal=` / `signature_v2=` 等普通词不误替换。[Issue #3808](https://github.com/can4hou6joeng4/boss-harness/issues/3808)
+- `check_secret.py` 增加 Amz 签名、Webhook 签名、sig、connect.sid 与后缀边界用例（总项数 265 → 273）；`check_export_privacy.py` 增加 Amz 签名与 connect.sid 回归（总项数 242 → 246）；技术参考同步口径与计数。rc.839 固定源码探针：五类形式旧版均返回原文；修复版整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.840` 和 Python `0.2.0rc840`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.839 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.838` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `6db1546d`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3806](https://github.com/can4hou6joeng4/boss-harness/issues/3806)
