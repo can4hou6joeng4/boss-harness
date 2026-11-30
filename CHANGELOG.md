@@ -1,3 +1,9 @@
+## 0.2.0-rc.843 - 2026-11-30
+
+- 脱敏覆盖更多厂商令牌：新增 GitLab personal access token（`glpat-…`）、npm token（`npm_…`）、PyPI token（`pypi-…`）、Slack app-level token（`xapp-…`）、Docker personal access token（`dckr_pat_…`）与 SendGrid API key（`SG.… .…`）的固定前缀分支，按各自公开格式设置长度下限与 ASCII 结尾边界；这些令牌低于通用高熵阈值，此前会原样进入错误文本与会话导出。[Issue #3814](https://github.com/can4hou6joeng4/boss-harness/issues/3814)
+- `check_secret.py` 的厂商密钥矩阵增加识别、独立出现、长度下限、ASCII 词前缀与 Unicode 前缀组合（总项数 275 → 317）；`check_export_privacy.py` 增加六类令牌的导出回归（总项数 248 → 260）；技术参考同步口径与计数。rc.842 固定源码探针：六类令牌旧版均返回原文，修复版整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.843` 和 Python `0.2.0rc843`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.842 - 2026-11-30
 
 - 脱敏覆盖含 base64 字符的裸赋值凭据：赋值形态的裸值原先只接受 `[A-Za-z0-9._\-%]`，`token=abc+def/ghi==` 完全不替换，`api_key=YWJjZGVm+Z2hp/w==` 只替换 `+` 前的前缀、其余片段明文保留；现在裸值接受 token68 / base64 字符（`+` / `/` / `=` / `~`）并保留 `%` 编码，在 `&` 等分隔符前停止，不吞并后续字段。[Issue #3812](https://github.com/can4hou6joeng4/boss-harness/issues/3812)
