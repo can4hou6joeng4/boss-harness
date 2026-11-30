@@ -66,13 +66,21 @@ DIALOG_FRAGMENTS = (
     "const initialFocusDone = useRef(false);",
     "focusedBeforeRefresh.current = active instanceof HTMLElement",
     'rowIds.current = [...(listRef.current?.querySelectorAll<HTMLButtonElement>(".notification-row:not(:disabled)") ?? [])]',
-    "if (active === document.body || active === dialog || activeHeading) rows[0]?.focus();",
+    "if (active === document.body || active === dialog || activeHeading) {",
     "if (focused === undefined) { rowIds.current = ids; return; }",
     "const target = notificationFocusAfterRefresh(rowIds.current, ids, focused);",
     "if (target) rows.find(row => row.dataset.approvalId === target)?.focus();",
     "else dialog?.focus();",
     "<div ref={listRef} onKeyDown={onListKeyDown}>",
     "data-approval-id={approval.approvalId}",
+    "const restoreAfterReload = useRef(false);",
+    "restoreAfterReload.current = true;",
+    "if (!restoreAfterReload.current) return;",
+    "const focusAfterReload = () => {",
+    "if (restoreAfterReload.current) { rowIds.current = ids; focusAfterReload(); return; }",
+    'querySelector<HTMLButtonElement>(".notification-empty button")?.focus();',
+    "if (rows.length) rows[0]?.focus();",
+    "restoreAfterReload.current = false;",
 )
 
 STYLE_FRAGMENTS = (
@@ -220,8 +228,8 @@ def _check_documentation() -> None:
     docs = _read(DOCS)
     if "`check_notifications_dialog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notifications_dialog.py")
-    if "共 56 项结构、17 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 56 项结构、17 项行为")
+    if "共 69 项结构、17 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 69 项结构、17 项行为")
 
 
 def check_notifications_dialog() -> tuple[int, int]:
@@ -249,15 +257,29 @@ def check_notifications_dialog() -> tuple[int, int]:
         raise ValueError(f"{DIALOG} 的首次聚焦标记必须且只能设置一次")
     if dialog.count("notificationFocusAfterRefresh(") != 1:
         raise ValueError(f"{DIALOG} 的焦点恢复只能经由 notificationFocusAfterRefresh 试算一次")
-    if dialog.count("rows[0]?.focus()") != 1:
-        raise ValueError(f"{DIALOG} 的首次聚焦只能落在首个条目一次")
+    if dialog.count("rows[0]?.focus()") != 2:
+        raise ValueError(f"{DIALOG} 的首次聚焦与重载落点各只能出现一次")
     capture = dialog.find("focusedBeforeRefresh.current = active instanceof HTMLElement")
     ready = dialog.find('setState({ status: "ready", approvals: result.approvals')
     if capture < 0 or ready < 0 or capture > ready:
         raise ValueError(f"{DIALOG} 必须先记录键盘位置再写入新列表")
     if ".focus(" in dialog[capture:ready]:
         raise ValueError(f"{DIALOG} 写入新列表前不得直接移动焦点")
-    structure += 8
+    # 主动重载：触发时置位，按错误页 / 列表 / 空态三类落点消费，不能留下未消费的标记。
+    if dialog.count("restoreAfterReload.current = true") != 1:
+        raise ValueError(f"{DIALOG} 的重载标记只能在触发刷新时设置一次")
+    if dialog.count("const focusAfterReload = () => {") != 1:
+        raise ValueError(f"{DIALOG} 的重载落点只能有一处")
+    if "if (active === document.body || active === dialog || activeHeading) rows[0]?.focus();" in dialog:
+        raise ValueError(f"{DIALOG} 首次就绪在空列表时也必须把焦点交给空态刷新")
+    if dialog.count("restoreAfterReload.current = false") != 3:
+        raise ValueError(f"{DIALOG} 的重载标记必须在错误页、首次就绪与列表 / 空态落点三处消费")
+    retry_at = dialog.find("const retry = useCallback(() => {")
+    flag_at = dialog.find("restoreAfterReload.current = true;")
+    reload_at = dialog.find("setReload(previous => previous + 1);")
+    if retry_at < 0 or flag_at < 0 or reload_at < 0 or not retry_at < flag_at < reload_at:
+        raise ValueError(f"{DIALOG} 必须先标记重载意图再触发重载")
+    structure += 13
     _check_documentation()
     return structure, _behaviors()
 
