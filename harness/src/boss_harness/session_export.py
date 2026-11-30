@@ -718,7 +718,8 @@ class _Exporter:
         for index, turn in enumerate(self.turns):
             turn_id = turn["turnId"]
             duration = _timestamp_duration(turn.get("startedAt"), turn.get("completedAt"))
-            header = {"kind": "turn", "index": index + 1, "turnId": self.redactor.sensitive(turn_id),
+            header = {"kind": "turn", "index": index + 1,
+                      "turnId": self.redactor.personal(self.redactor.sensitive(turn_id)),
                       "status": self._status(turn.get("status"), default="unknown"),
                       "startedAt": self._identifier(turn.get("startedAt"), 64),
                       "completedAt": self._identifier(turn.get("completedAt"), 64),
@@ -735,13 +736,17 @@ class _Exporter:
             units.append((turn_id, header))
             units.extend((turn_id, unit) for unit in by_turn.get(turn_id, []))
             units.extend((turn_id, unit) for unit in after.get(turn_id, []))
-        return units
+        # 结构性不变量：每个导出单元的所有字符串在渲染前都至少经过一次默认脱敏。
+        # 逐字段脱敏继续保留（用于计数、PII 与占位符）；新增字段即使漏接
+        # Redactor.sensitive() 也不会把明文带进导出。
+        return [(turn_id, self._scrub_json(unit, personal=False)) for turn_id, unit in units]
 
     def meta(self, server_version: str) -> dict:
-        return {
+        return self._scrub_json({
             "schema": EXPORT_SCHEMA, "exportedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "serverVersion": server_version, "protocolVersion": PROTOCOL_VERSION,
-            "threadId": self.thread_id, "title": " ".join(self.redactor.text(self.thread.get("title"), limit=200).split()),
+            "threadId": self.redactor.personal(self.redactor.sensitive(self.thread_id)),
+            "title": " ".join(self.redactor.text(self.thread.get("title"), limit=200).split()),
             "createdAt": self._identifier(self.thread.get("createdAt"), 64), "view": "branch" if self.branch else "log",
             "branched": self.leaf["branched"], "turnCount": len(self.turns),
             "orphanEntries": self.orphan_entries,
@@ -754,7 +759,7 @@ class _Exporter:
                       "summaryJobCount": self.usage_job_count,
                       "summaryJobsTruncated": self.usage_jobs_truncated,
                       "summaryJobs": [self._scrub_usage(job) for job in self.usage_jobs]},
-        }
+        }, personal=False)
 
     def _job_identifier(self, value: Any) -> str | None:
         """摘要任务标识：沿用长度校验后与正文同样默认脱敏。"""
@@ -762,17 +767,20 @@ class _Exporter:
         return self.redactor.sensitive(identifier) if identifier is not None else None
 
     def _identifier(self, value: Any, limit: int) -> str | None:
-        """条目 / 工具 / 来源标识：沿用长度校验后与正文同样默认脱敏。"""
+        """条目 / 工具 / 来源标识：沿用长度校验后与正文同样默认脱敏并打码个人信息。"""
         identifier = _short_text(value, limit)
-        return self.redactor.sensitive(identifier) if identifier is not None else None
+        if identifier is None:
+            return None
+        return self.redactor.personal(self.redactor.sensitive(identifier))
 
     def _status(self, value: Any, *, default: str) -> str:
-        """状态字段：正常枚举不变，外部改写塞入的异常值同样默认脱敏。"""
-        return self.redactor.sensitive(_status_text(value, default=default))
+        """状态字段：正常枚举不变，外部改写塞入的异常值同样脱敏并打码个人信息。"""
+        return self.redactor.personal(self.redactor.sensitive(_status_text(value, default=default)))
 
     def _skill_ids(self, value: Any) -> list[str]:
-        """技能 id：沿用持久记录的长度与去重规则，再与正文同样默认脱敏。"""
-        return [self.redactor.sensitive(skill) for skill in bounded_skill_ids(value)]
+        """技能 id：沿用持久记录的长度与去重规则，再与正文同样默认脱敏并打码个人信息。"""
+        return [self.redactor.personal(self.redactor.sensitive(skill))
+                for skill in bounded_skill_ids(value)]
 
     def _scrub_usage(self, bucket: dict | None) -> dict | None:
         """Copy a usage bucket with its provenance strings scrubbed like other exported text.
@@ -858,7 +866,8 @@ class _Exporter:
                 "autoCompaction": verified_policy(payload.get("autoCompaction"),
                                                   _QUEUE_OVERRIDE_FIELDS),
             })
-        return {"items": items, "totalItems": len(pending), "maxItems": MAX_QUEUE_ITEMS}
+        return self._scrub_json(
+            {"items": items, "totalItems": len(pending), "maxItems": MAX_QUEUE_ITEMS}, personal=False)
 
 
 # ---------- rendering ----------
