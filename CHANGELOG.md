@@ -1,3 +1,10 @@
+## 0.2.0-rc.863 - 2026-11-30
+
+- 修正脱敏统计在 JSON 导出中的位置说明：rc.862 的 FAQ 写「文件末尾的脱敏统计」，实际只有 Markdown 与 HTML 把它放在文末，JSON 放在顶层 `redaction.counts`（`redaction.marks` 给出四个标记拼写）。[Issue #3854](https://github.com/can4hou6joeng4/boss-harness/issues/3854) 现在 README 中英文条目分别说明两种位置；`check_readme_stability.py` 的对应英文稳定表述同步。
+- `docs/DESKTOP_GUIDE.md`「导出会话」补充：写入成功后在对话框显示四类脱敏计数，Markdown / HTML 的统计在文末、JSON 在顶层 `redaction.counts`。
+- 验证：临时 `SessionStore` 探针核对三种格式——Markdown / HTML 的「脱敏统计」位于正文 85% 之后，JSON 无该文本但含顶层 `redaction.marks` / `counts`；`check_readme_stability.py` 输出「30 项结构、11 项行为」。
+- 源码候选更新为 npm `0.2.0-rc.863` 和 Python `0.2.0rc863`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.862 - 2026-11-30
 
 - README 常见问题说明导出脱敏标记：中文 FAQ 与英文 Common questions 新增一条，列出 `[已脱敏:凭据]`、`[已脱敏:环境变量]`、`[已脱敏:本机路径]`、`[已打码:候选人信息]` 四个标记的含义（含本机路径只保留末段），说明文件末尾「脱敏统计」按四类给出替换次数、可作为分享前核对清单，标记本身不含原文。[Issue #3852](https://github.com/can4hou6joeng4/boss-harness/issues/3852)

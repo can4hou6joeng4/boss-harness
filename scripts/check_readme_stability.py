@@ -47,7 +47,7 @@ ENGLISH_PHRASES = (
     "no telemetry, crash reporting, or update checks",
     "The model proposes structured calls; the harness validates parameters, limits tool scope, approves each write, and persists every step.",
     "Tool results are omitted by default; the export keeps structure and execution status.",
-    "The export uses four fixed markers for credentials, environment values, local paths and candidate details; the closing counts list replacements per category so a file can be checked before sharing, and the markers never contain the original text.",
+    "The export uses four fixed markers for credentials, environment values, local paths and candidate details; replacement counts per category appear in the closing summary for Markdown and HTML and in the top-level `redaction.counts` for JSON, so a file can be checked before sharing, and the markers never contain the original text.",
 )
 
 

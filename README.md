@@ -201,7 +201,7 @@ flowchart LR
 
 **导出文件里的脱敏标记分别代表什么？**
 
-导出正文用四个固定标记替代被替换的内容：`[已脱敏:凭据]`（API key、令牌、Cookie 等）、`[已脱敏:环境变量]`（`NAME=value` 形式的赋值）、`[已脱敏:本机路径]`（绝对路径通常只保留末段）、`[已打码:候选人信息]`（工具数据中识别到的姓名、邮箱、手机号等）。文件末尾的「脱敏统计」按这四类给出替换次数，可作为分享前的核对清单；标记本身不含原文。
+导出正文用四个固定标记替代被替换的内容：`[已脱敏:凭据]`（API key、令牌、Cookie 等）、`[已脱敏:环境变量]`（`NAME=value` 形式的赋值）、`[已脱敏:本机路径]`（绝对路径通常只保留末段）、`[已打码:候选人信息]`（工具数据中识别到的姓名、邮箱、手机号等）。四类替换次数由导出文件自身给出：Markdown 与 HTML 在文末的「脱敏统计」，JSON 在顶层 `redaction.counts`，可作为分享前的核对清单；标记本身不含原文。
 
 ## 模型与运行时配置
 
@@ -282,7 +282,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 - **What can I do without a model key?** With `none` you can run local self-checks, inspect the tool catalog and execute read-only commands. `none` disables the model only; recruiting CLI commands can still run.
 - **Which recruiting platforms are supported?** Platform access comes from `boss-agent-cli`; this repository does not embed platform protocols. Login runs in an isolated browser partition, and neither the model nor the ordinary renderer receives platform cookies.
 - **What does a session export include, and how is it redacted?** Tool results are omitted by default; the export keeps structure and execution status. Credentials, environment values, local paths and candidate details are replaced with fixed markers, and known credentials are replaced in JSON-escaped and URL-encoded forms too. Export is read-only: it does not modify the session or call the model and tools.
-- **What do the redaction markers in an exported file mean?** The export uses four fixed markers for credentials, environment values, local paths and candidate details; the closing counts list replacements per category so a file can be checked before sharing, and the markers never contain the original text.
+- **What do the redaction markers in an exported file mean?** The export uses four fixed markers for credentials, environment values, local paths and candidate details; replacement counts per category appear in the closing summary for Markdown and HTML and in the top-level `redaction.counts` for JSON, so a file can be checked before sharing, and the markers never contain the original text.
 
 See [Quick start](#快速开始) for setup. To run the same source checks and offline behavior checks as CI, use `npm run check` with the prerequisites in the [development guide](CONTRIBUTING.md).
 
