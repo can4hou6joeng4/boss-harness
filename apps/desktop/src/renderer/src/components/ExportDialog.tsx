@@ -114,6 +114,10 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
       {status.kind === "saved" && status.result.permissionsUnchanged && <p className="context-panel-warning" role="status" data-export-status="permissions">
         文件已写入，但未能把权限收紧为仅本人可读（覆盖已有文件时原权限保持不变）。请检查该文件权限，或换一个位置重新导出。
       </p>}
+      {status.kind === "saved" && <p className="context-panel-note" data-export-status="reveal">
+        <button type="button" className="subtle-button" data-export-reveal
+          onClick={() => { void window.boss?.revealExported?.(); }}>在文件夹中显示</button>
+      </p>}
       {status.kind === "canceled" && <p className="context-panel-note" role="status" data-export-status="canceled">已取消保存，未写入文件。</p>}
       {status.kind === "error" && <p className="context-panel-warning" role="alert" data-export-status="error">导出失败：{status.message}</p>}
       <div className="dialog-actions">

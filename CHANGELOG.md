@@ -1,3 +1,9 @@
+## 0.2.0-rc.865 - 2026-11-30
+
+- 导出成功后可在文件夹中显示：主进程在 `session-export:save` 成功写入后记录最近一次导出的完整路径，新增无参 IPC `session-export:reveal`，只在有记录时调用 `shell.showItemInFolder` 并返回布尔结果；渲染层经 preload 新增的 `revealExported()` 请求，只接触布尔结果，不接收也不传递路径。[Issue #3858](https://github.com/can4hou6joeng4/boss-harness/issues/3858) 导出成功状态新增「在文件夹中显示」按钮。
+- `check_export_dialog.py` 固定新按钮与调用片段（63 项）；技术参考与桌面指南同步。界面渲染未在真实窗口中验证。
+- 源码候选更新为 npm `0.2.0-rc.865` 和 Python `0.2.0rc865`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.864 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.863` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `c1b91d85`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3856](https://github.com/can4hou6joeng4/boss-harness/issues/3856)

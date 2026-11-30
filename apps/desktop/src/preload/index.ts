@@ -41,6 +41,10 @@ const api: BossBridge = {
   exportSession(request: SessionExportSaveRequest): Promise<SessionExportSaveResult> {
     return ipcRenderer.invoke("session-export:save", request) as Promise<SessionExportSaveResult>;
   },
+  /** 揭示最近一次导出的文件：只传布尔结果，路径留在主进程。 */
+  revealExported(): Promise<boolean> {
+    return ipcRenderer.invoke("session-export:reveal") as Promise<boolean>;
+  },
   platformLogin(action: PlatformLoginAction, context?: PlatformLoginContext): Promise<PlatformLoginStatus> {
     return ipcRenderer.invoke("platform-login:action", action, context) as Promise<PlatformLoginStatus>;
   },

@@ -57,6 +57,8 @@ DIALOG_FRAGMENTS = (
     "已取消保存，未写入文件。",
     "number(status.result.exportedTurnCount)",
     "data-export-owner={threadId}",
+    "data-export-reveal",
+    "window.boss?.revealExported?.()",
 )
 
 
