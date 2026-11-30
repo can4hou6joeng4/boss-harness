@@ -5,6 +5,7 @@ import { ModalSurface } from "./ModalSurface";
 import { IconNotification, IconCheck, IconClock } from "./Icons";
 import { approvalRemainingText, groupPendingApprovals, nextApprovalIndex } from "../data/pendingApprovals";
 import { notificationGroupLabel } from "../data/notificationLabels";
+import { pendingAnnouncement } from "../data/notificationAnnouncement";
 import { notificationFocusAfterRefresh } from "../data/notificationListFocus";
 import { staleRefreshNotice } from "../data/notificationRefresh";
 import { harnessErrorText, listPendingApprovals } from "../data/harnessBridge";
@@ -185,6 +186,9 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
 
   return (
     <ModalSurface title="通知" onClose={onClose}>
+      {!preview && <span className="visually-hidden" role="status">
+        {state.status === "ready" ? pendingAnnouncement(state.approvals.length, state.total, state.truncated) : ""}
+      </span>}
       {preview && <div className="notification-empty"><IconNotification size={32} /><h3>示例模式</h3><p>连接本机内核后，可在这里查看跨会话待审批。</p></div>}
       {!preview && state.status === "ready" && refreshNotice && <div className="notification-refresh-stale">
         <span role="status">{refreshNotice}</span>
