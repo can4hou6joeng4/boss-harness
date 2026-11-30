@@ -15,6 +15,7 @@ import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
 import { queueFocusAfterRemoval } from "../data/queueFocusAfterRemoval";
 import { queueFocusAfterRetry } from "../data/queueFocusAfterRetry";
 import { queueFocusAfterSteer } from "../data/queueFocusAfterSteer";
+import { queueFocusAfterEdit } from "../data/queueFocusAfterEdit";
 import { queueBatchFocusTarget } from "../data/queueBatchFocus";
 import { selectVisibleQueueItems } from "../data/queueSelection";
 import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
@@ -82,6 +83,10 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   // 单项转为 steering 成功后接管原位：条目通常保留但按钮消失，需等列表更新后落到撤回按钮。
   const steerOrder = useRef<string[]>([]);
   const [focusAfterSteer, setFocusAfterSteer] = useState<string | null>(null);
+  // 编辑框由 ModalSurface 负责还焦点；截断正文、保存锁与条目离开都会让触发按钮不可聚焦，需自行结算。
+  const editOrder = useRef<string[]>([]);
+  const lastEditingId = useRef<string | null>(null);
+  const [focusAfterEdit, setFocusAfterEdit] = useState<string | null>(null);
   const batchCancel = useRef(false);
   // 批量操作结束后批量区可能卸载；记录操作类型，由 effect 在下一帧寻找可用落点。
   const batchFocusPending = useRef<"retry" | "remove" | null>(null);
@@ -187,6 +192,32 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     else if (target.kind === "item") buttons.find(button => button.dataset.queueRemove === target.id)?.focus();
     else refreshButton?.focus();
   }, [batch, items]);
+  // 编辑框关闭路径不止一条：取消、保存与条目离开后的自动关闭都会把 editing 置空。
+  // 在过渡时记录条目 id，交给下面的 effect 在列表更新后结算焦点。
+  useLayoutEffect(() => {
+    if (editing !== null) { lastEditingId.current = editing.item.id; return; }
+    const edited = lastEditingId.current;
+    if (!edited) return;
+    lastEditingId.current = null;
+    setFocusAfterEdit(edited);
+  }, [editing]);
+  useLayoutEffect(() => {
+    const edited = focusAfterEdit;
+    if (!edited || editing !== null) return;
+    setFocusAfterEdit(null);
+    const active = document.activeElement;
+    // ModalSurface 已把焦点还给仍连接的编辑入口时保持原位；用户焦点已在别处时不抢占。
+    if (active instanceof HTMLElement && active !== document.body && active.isConnected) return;
+    const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-edit]") ?? [])];
+    const ids = buttons.map(button => button.dataset.queueEdit ?? "").filter(Boolean);
+    const target = queueFocusAfterEdit(editOrder.current, ids, edited);
+    if (target) {
+      buttons.find(button => button.dataset.queueEdit === target)?.focus();
+      return;
+    }
+    // 没有可编辑条目：交给列表内仍可用的按钮，列表已空并卸载时不强行设置。
+    removeListRef.current?.querySelector<HTMLButtonElement>("li button:not(:disabled)")?.focus();
+  }, [editing, items, focusAfterEdit]);
   if (!items.length && !editing && !removeTarget && !removeTargets) return null;
   const editChanged = editing !== null && editing.draft !== editing.originalInput;
   // 撤回确认框绑定实时条目：条目被投递或撤回后禁止继续提交，但保留正文供核对。
@@ -260,6 +291,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const startEditing = async (item: QueueItem) => {
     if (!onUpdateInput || reading || saving || queueBusy || batch || item.status !== "queued") return;
     actions.setError(""); setEditError(""); setConfirmEditClose(false);
+    editOrder.current = [...(removeListRef.current?.querySelectorAll<HTMLElement>("[data-queue-edit]") ?? [])]
+      .map(element => element.dataset.queueEdit ?? "").filter(Boolean);
     if (!item.inputTruncated) { setEditing({ item, draft: item.input, originalInput: item.input }); return; }
     if (!onReadFull) { actions.setError("列表只显示截断预览，当前无法读取完整正文进行编辑。"); return; }
     // 截断项必须先用 queue/get 取回全文，绝不能把 600 字符预览当成正文保存。
@@ -528,7 +561,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
             return detail ? <p className="turn-queue-error">{detail}</p> : null;
           })()}
         </div>
-        {onUpdateInput && item.status === "queued" && <button type="button" className="turn-queue-edit" title="编辑排队中的正文；不会提前投递" disabled={reading !== null || saving || queueBusy || batch !== null} onClick={() => { void startEditing(item); }}>编辑</button>}
+        {onUpdateInput && item.status === "queued" && <button type="button" className="turn-queue-edit" data-queue-edit={item.id} title="编辑排队中的正文；不会提前投递" disabled={reading !== null || saving || queueBusy || batch !== null} onClick={() => { void startEditing(item); }}>编辑</button>}
         {canSteer(item) && <button type="button" className="turn-queue-steer" data-queue-steer={item.id} disabled={steerBlockedReason(item) !== null}
           title={steerBlockedReason(item) ?? "把这条排队消息转为当前回合的 steering；会在下一次模型请求前注入"}
           onClick={() => { void steer(item); }}>{pendingSteerId === item.id ? "转换中…" : "转为当前回合"}</button>}
