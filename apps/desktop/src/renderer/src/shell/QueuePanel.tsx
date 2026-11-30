@@ -14,6 +14,7 @@ import { queueSkillLabels } from "../data/queueSkillLabels";
 import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
 import { queueFocusAfterRemoval } from "../data/queueFocusAfterRemoval";
 import { queueFocusAfterRetry } from "../data/queueFocusAfterRetry";
+import { queueFocusAfterSteer } from "../data/queueFocusAfterSteer";
 import { selectVisibleQueueItems } from "../data/queueSelection";
 import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
@@ -77,6 +78,9 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   // 单项重新排队成功后接管新条目：旧项的「重新排队」按钮随条目移除，需等列表更新后定位新项。
   const retryOrder = useRef<string[]>([]);
   const [focusAfterRetry, setFocusAfterRetry] = useState<string | null>(null);
+  // 单项转为 steering 成功后接管原位：条目通常保留但按钮消失，需等列表更新后落到撤回按钮。
+  const steerOrder = useRef<string[]>([]);
+  const [focusAfterSteer, setFocusAfterSteer] = useState<string | null>(null);
   const batchCancel = useRef(false);
   // 用户请求在当前条目完成后停止批量；与切换会话导致的停止区分，按普通提示结算。
   const batchHalt = useRef(false);
@@ -138,6 +142,27 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     const fallback = queueFocusAfterRemoval(retryOrder.current, ids, retired);
     if (fallback) buttons.find(button => button.dataset.queueRemove === fallback)?.focus();
   }, [items, focusAfterRetry]);
+  useLayoutEffect(() => {
+    const steered = focusAfterSteer;
+    if (!steered) return;
+    const active = document.activeElement;
+    // 转换没有确认框：焦点应停在页面根部或原「转为当前回合」按钮；用户已移动到别处时不抢占。
+    const onTrigger = active instanceof HTMLElement && active.dataset.queueSteer === steered;
+    if (active !== null && active !== document.body && !onTrigger) { setFocusAfterSteer(null); return; }
+    // 列表尚未刷新时原按钮仍在；等它消失后再结算，避免把焦点交给即将变化的行。
+    if (removeListRef.current?.querySelector(`[data-queue-steer="${steered}"]`)) return;
+    const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];
+    const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);
+    setFocusAfterSteer(null);
+    const own = queueFocusAfterSteer(ids, steered);
+    if (own) {
+      buttons.find(button => button.dataset.queueRemove === own)?.focus();
+      return;
+    }
+    // 条目已离开或不再可撤回：交给转换前顺序中的相邻条目，列表清空时不强行设置。
+    const fallback = queueFocusAfterRemoval(steerOrder.current, ids, steered);
+    if (fallback) buttons.find(button => button.dataset.queueRemove === fallback)?.focus();
+  }, [items, focusAfterSteer]);
   if (!items.length && !editing && !removeTarget && !removeTargets) return null;
   const editChanged = editing !== null && editing.draft !== editing.originalInput;
   // 撤回确认框绑定实时条目：条目被投递或撤回后禁止继续提交，但保留正文供核对。
@@ -174,12 +199,17 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
       actions.setError("另一条队列操作仍在进行，本次没有发出。");
       return;
     }
+    steerOrder.current = [...(removeListRef.current?.querySelectorAll<HTMLElement>("[data-queue-item-id]") ?? [])]
+      .map(element => element.dataset.queueItemId ?? "")
+      .filter(Boolean);
     actions.beginSteer(item.id);
     setBatchNotice("");
     let notice: string | null = null;
     try {
       const outcome = await onSteer(item);
       notice = queueActionNotice("转为当前回合", outcome);
+      // 只有内核确认转换后才接管焦点；拒绝与未确认保留原按钮供用户核对。
+      if (outcome.status === "done") setFocusAfterSteer(item.id);
     } catch (cause) {
       notice = `转为当前回合结果尚未确认：${harnessErrorText(cause)}。请先核对队列状态。`;
     }
@@ -473,7 +503,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
           })()}
         </div>
         {onUpdateInput && item.status === "queued" && <button type="button" className="turn-queue-edit" title="编辑排队中的正文；不会提前投递" disabled={reading !== null || saving || queueBusy || batch !== null} onClick={() => { void startEditing(item); }}>编辑</button>}
-        {canSteer(item) && <button type="button" className="turn-queue-steer" disabled={steerBlockedReason(item) !== null}
+        {canSteer(item) && <button type="button" className="turn-queue-steer" data-queue-steer={item.id} disabled={steerBlockedReason(item) !== null}
           title={steerBlockedReason(item) ?? "把这条排队消息转为当前回合的 steering；会在下一次模型请求前注入"}
           onClick={() => { void steer(item); }}>{pendingSteerId === item.id ? "转换中…" : "转为当前回合"}</button>}
         {canRetry(item) && <button type="button" className="turn-queue-retry" data-queue-retry={item.id} disabled={queueBusy || batch !== null || !connected}
