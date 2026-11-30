@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""核对最近搜索的阈值来源、去重与本地存储回退。
+"""核对最近搜索的阈值来源、去重、逐条移除与本地存储回退。
 
 搜索弹窗的最近搜索存在渲染层本地存储：存储可能损坏、被禁用或写入失败，
-阈值与消息搜索共用同一组常量。这里固定解析、去重、限长与回退行为，
+阈值与消息搜索共用同一组常量。这里固定解析、去重、限长、逐条移除与回退行为，
 避免把损坏数据带进渲染，或让两个阈值各自漂移。
 """
 
@@ -14,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 RECENT = "apps/desktop/src/renderer/src/data/recentSearches.ts"
+DIALOG = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 
 FRAGMENTS = (
     'import { MESSAGE_SEARCH_MAX_LENGTH, MESSAGE_SEARCH_MIN_LENGTH } from "./searchStatus";',
@@ -37,6 +38,23 @@ FRAGMENTS = (
     "localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));",
     "return next;",
     "localStorage.removeItem(RECENT_SEARCH_KEY);",
+)
+
+REMOVE_FRAGMENTS = (
+    "export function removeRecentSearch(query: string): string[] {",
+    "const key = normalize(query.trim());",
+    "const next = readRecentSearches().filter(term => normalize(term) !== key);",
+    "if (next.length) localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));",
+    "else localStorage.removeItem(RECENT_SEARCH_KEY);",
+    "return next;",
+)
+
+DIALOG_FRAGMENTS = (
+    "rememberRecentSearch, removeRecentSearch, RECENT_SEARCH_MIN_LENGTH",
+    '<span className="search-recent-item" key={term}>',
+    'className="search-recent-chip" title={term}',
+    'aria-label={`从最近搜索中移除「${term}」`}',
+    "onClick={() => setRecent(removeRecentSearch(term))}",
 )
 
 ORDERED = (
@@ -98,8 +116,11 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def check_recent_search() -> int:
     recent = _read(RECENT)
+    dialog = _read(DIALOG)
     checked = 0
     checked += _expect(FRAGMENTS, recent, RECENT)
+    checked += _expect(REMOVE_FRAGMENTS, recent, RECENT)
+    checked += _expect(DIALOG_FRAGMENTS, dialog, DIALOG)
     for group in ORDERED:
         checked += _ordered(group, recent, RECENT)
     # 反向断言：阈值只能引用消息搜索常量，不得重新写死数字。
@@ -108,7 +129,12 @@ def check_recent_search() -> int:
     # 去重键必须先归一化，不得直接用原始大小写判断。
     if re.search(r"seen\.has\(query\)", recent):
         raise ValueError(f"{RECENT} 的去重必须使用 NFKC 小写归一化后的键")
-    return checked + 2
+    # 逐条移除必须用同一归一化键比对两侧，且不得把未过滤的原值写回。
+    if re.search(r"filter\(term => term !== query\)", recent):
+        raise ValueError(f"{RECENT} 的逐条移除必须用 NFKC 小写归一化键匹配")
+    if re.search(r"JSON\.stringify\(readRecentSearches\(\)\)", recent):
+        raise ValueError(f"{RECENT} 的逐条移除必须写回过滤后的列表")
+    return checked + 4
 
 
 def main() -> int:
@@ -117,7 +143,7 @@ def main() -> int:
     except ValueError as error:
         print(f"最近搜索核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"最近搜索一致：{checked} 项阈值来源、去重与存储回退")
+    print(f"最近搜索一致：{checked} 项阈值来源、去重、逐条移除与存储回退")
     return 0
 
 
