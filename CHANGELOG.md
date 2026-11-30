@@ -1,3 +1,9 @@
+## 0.2.0-rc.822 - 2026-11-30
+
+- 错误文本脱敏覆盖 Cookie / Set-Cookie 头：`redact_secrets` 新增第四种凭据形态，保留头名与分隔符、抹掉整行值，引号包裹的头值同样覆盖，词边界仍为 ASCII。此前错误文本中的 Boss 会话 Cookie 会原样进入会话记录与外壳。[Issue #3770](https://github.com/can4hou6joeng4/boss-harness/issues/3770)
+- `check_secret.py` 增加 Cookie / Set-Cookie、大小写、引号与 ASCII 词前缀用例（总项数 139 → 149）；`check_export_privacy.py` 的 Cookie 计数更新为两步替换并增加 Set-Cookie 回归（总项数 209 → 211）；技术参考同步脱敏口径与计数。rc.821 固定源码探针：`redact_secrets` 对 Cookie / Set-Cookie 返回原文；修复版保留头名并替换值，导出整头替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.822` 和 Python `0.2.0rc822`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.821 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.820` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `4f0e76cc`，Release 正文与 `build-info.json`（schemaVersion 2）指向同一提交；从 GitHub 下载 wheel、sdist 与清单，SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3768](https://github.com/can4hou6joeng4/boss-harness/issues/3768)
