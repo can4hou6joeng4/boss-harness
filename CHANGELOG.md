@@ -1,3 +1,9 @@
+## 0.2.0-rc.867 - 2026-11-30
+
+- 导出默认值检查增加行为级核对：新增 `scripts/check_export_defaults.py`，把真实 `exportDefaults.ts` 与 `uiStorage.ts` 复制到临时目录并改写导入，由 Node 注入可控 `localStorage` 核对 26 个场景（损坏 JSON、非对象字面量、枚举大小写与半合法组合整体回退、合法组合保留、未知键忽略、读取 / 写入异常回退、规范写回且不触碰其他键），另有 32 项结构断言与「三处 catch、唯一 setItem、不夹带会话与路径」反向断言。[Issue #3862](https://github.com/can4hou6joeng4/boss-harness/issues/3862)
+- 验证：结构片段保持完整、仅在解析中加入 `pdf` 早退时，行为用例报「FAIL 非法格式整体回退」；恢复后输出「32 项结构、26 项行为」。CI 工作流新增对应 Verify 步骤（检查脚本覆盖 298 → 299），技术参考同步条目与计数。工程检查项，不计入发布阈值。
+- 源码候选更新为 npm `0.2.0-rc.867` 和 Python `0.2.0rc867`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.866 - 2026-11-30
 
 - 导出对话框记住上次的视图与格式：新增 `data/exportDefaults.ts`，在 `boss-harness.ui.exportDefaults` 下只保存 `view`（`branch` / `log`）与 `format`（`markdown` / `json` / `html`）两个枚举；打开对话框时读取，保存成功后才写回实际使用的选择。[Issue #3860](https://github.com/can4hou6joeng4/boss-harness/issues/3860) 读取时未知键忽略，JSON 损坏、非对象或任一值非法都整体回退默认（当前分支、Markdown）；存储被禁用或写入失败时按默认值运行，不阻断保存结果。不保存会话标识、标题、保存路径或导出正文，不改变界面偏好备份白名单。
