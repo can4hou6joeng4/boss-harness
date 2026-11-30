@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { app, dialog, ipcMain, Notification, BrowserWindow, type IpcMainInvokeEvent, type MessageBoxReturnValue } from "electron";
+import { app, dialog, ipcMain, Notification, BrowserWindow, shell, type IpcMainInvokeEvent, type MessageBoxReturnValue } from "electron";
 import { HarnessHostManager, HarnessRpcError, type HarnessConnectionStatus, type HarnessHostConnection } from "@boss-harness/app-client";
 import type { ApprovalFocusTarget, BadgeCountResult, JsonRpcNotification, NotificationTestResult,
   SessionExportSaveResult, StartupDiagnosis, ThreadFocusTarget } from "@boss-harness/protocol";
@@ -328,6 +328,8 @@ function registerIPC(): void {
   // Session export: the kernel renders redacted text, the main process asks where to save and writes it.
   // The renderer only receives the chosen file's base name and counts, never the exported content or path.
   let exportInFlight = false;
+  // 最近一次成功写入的完整路径只留给主进程；渲染层只能请求「揭示」，不能传入路径。
+  let lastExportPath: string | null = null;
   ipcMain.handle("session-export:save", async (event, payload: unknown): Promise<SessionExportSaveResult | { __harnessRpcError: unknown }> => {
     trustedSender(event);
     const request = validateSessionExportRequest(payload);
@@ -367,6 +369,7 @@ function registerIPC(): void {
         // 内容已经写入；权限收紧失败只记录 errno，不影响保存结果。
         console.error("session export permission update failed", sessionExportWriteError(written.permissionError));
       }
+      lastExportPath = choice.filePath;
       return { saved: true, fileName: basename(choice.filePath), bytes: Buffer.byteLength(exported.content, "utf8"),
         truncated: exported.truncated, turnCount: exported.turnCount, exportedTurnCount: exported.exportedTurnCount,
         toolResults: exported.toolResults, redactions: { ...exported.redactions },
@@ -374,6 +377,13 @@ function registerIPC(): void {
     } finally {
       exportInFlight = false;
     }
+  });
+  // 揭示最近一次导出：不接收参数，只操作主进程自己记录的保存结果。
+  ipcMain.handle("session-export:reveal", (event): boolean => {
+    trustedSender(event);
+    if (!lastExportPath) return false;
+    shell.showItemInFolder(lastExportPath);
+    return true;
   });
   ipcMain.handle("harness:status", (event) => {
     trustedSender(event);

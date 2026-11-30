@@ -31,6 +31,8 @@ export interface BossBridge {
   /** 随时运行本地配置自检；与启动失败自检共用主进程里的命令、解释器、工作目录与环境。 */
   runStartupCheck(): Promise<StartupDiagnosis>;
   exportSession(request: SessionExportSaveRequest): Promise<SessionExportSaveResult>;
+  /** 在文件管理器中显示最近一次成功导出的文件；路径由主进程记录，渲染层不传也不接收路径。 */
+  revealExported(): Promise<boolean>;
   platformLogin(action: PlatformLoginAction, context?: PlatformLoginContext): Promise<PlatformLoginStatus>;
   onPlatformLogin(listener: (status: PlatformLoginStatus) => void): () => void;
   onNotification(listener: (notification: JsonRpcNotification) => void): () => void;
