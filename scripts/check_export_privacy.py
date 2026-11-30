@@ -363,6 +363,18 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive('db_passphrase="correct horse"'),
+        f'db_passphrase="{SECRET_MARK}"', "复合键 passphrase 引号空格")
+    checked += _expect_value(redactor.counts["secrets"], 1, "复合键 passphrase 计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive("apiSecret=abcdefgh"),
+        f"apiSecret={SECRET_MARK}", "驼峰 apiSecret")
+    checked += _expect_value(redactor.counts["secrets"], 1, "驼峰 apiSecret 计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive('Cookie: a="1"; session=abc123'),
         f"Cookie: {SECRET_MARK}", "Cookie 引号片段后续")
     checked += _expect_value(redactor.counts["secrets"], 2, "Cookie 引号片段计数")
