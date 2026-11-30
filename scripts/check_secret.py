@@ -37,7 +37,10 @@ PATTERN_FRAGMENTS = (
     r")(?![A-Za-z0-9_])",
     r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)",
     r")",
-    r'''r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"''',
+    r'''r"(?i)(?<![A-Za-z0-9])"''',
+    r'''r"(api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"''',
+    r'''r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"''',
+    r'''r"|token|secret|password|passwd|credentials?)"''',
     r'''r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*)"''',
     r'''r"(?:(\")((?:[^\"\\\n]|\\.){6,})\"|(')((?:[^'\\\n]|\\.){6,})'|([A-Za-z0-9._\-]{6,}))"''',
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"',
@@ -81,7 +84,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -272,6 +275,17 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets(f'{password_key}="a\\"bcdefg"'), f'{password_key}="<redacted>"',
         "赋值转义引号")
+    for compound_key in ("client_secret", "clientSecret", "aws_secret_access_key",
+                         "AWS_SECRET_ACCESS_KEY", "private_key", "passwd", "credentials",
+                         "refresh_token"):
+        checked += _expect_value(
+            redact_secrets(f"{compound_key}={value}"), f"{compound_key}={mark}",
+            f"复合键名 {compound_key}")
+    checked += _expect_value(
+        redact_secrets('"client_secret": "correct horse"'),
+        '"client_secret": "<redacted>"', "复合键 JSON 引号空格")
+    checked += _expect_value(
+        redact_secrets(f"secretary={value}"), f"secretary={value}", "复合键后缀边界")
     checked += _expect_value(
         redact_secrets(f"Bearer {value} sk-{value} {token_key}={value}"),
         f"Bearer {mark} {mark} {token_key}={mark}", "组合文本")
