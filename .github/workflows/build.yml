@@ -633,6 +633,8 @@ jobs:
         run: python scripts/check_approval_failure.py
       - name: Verify approval focus
         run: python scripts/check_approval_focus.py
+      - name: Verify approval notification focus
+        run: python scripts/check_approval_notification_focus.py
       - name: Verify context plan
         run: python scripts/check_context_plan.py
       - name: Verify result reads

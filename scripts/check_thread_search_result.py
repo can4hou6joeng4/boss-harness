@@ -248,11 +248,11 @@ DIALOG_MARK = (
 # 会话区：历史未读尽时继续等待；列表就绪仍找不到时说明原因并可关闭，不静默放弃。
 CONVERSATION_MARK = (
     "focusOffBranch?: boolean;",
-    "focusMessageId, focusRevealTool = false, focusOffBranch = false, onFocusMessage,",
+    "focusMessageId, focusRevealTool = false, focusOffBranch = false, focusApproval = false, onFocusMessage,",
     "const [focusMiss, setFocusMiss] = useState(false);",
     "if (messages.length && !loadingHistory) setFocusMiss(true);",
     "setFocusMiss(false);",
-    "[focusMessageId, focusRevealTool, focusOffBranch, messages, loadingHistory, onFocusMessage]",
+    "[focusMessageId, focusRevealTool, focusOffBranch, focusApproval, messages, loadingHistory, onFocusMessage]",
     "data-focus-miss",
     "要定位的消息位于被放弃的分支上",
     "没有找到要定位的消息：它可能位于被放弃的分支上，或历史尚未载入。",
@@ -319,8 +319,8 @@ def _check_structure(source: str, session: str, dialog: str,
         raise ValueError(f"{SESSION} 的分支标记必须容忍投影失败")
     checked += 2
     checked += _expect(DIALOG_MARK, dialog, DIALOG)
-    for fragment in ("revealToolBlock?: boolean; offBranch?: boolean }", "offBranch = false) => {",
-                     "setMessageFocus({ threadId: session.id, itemId, revealToolBlock, offBranch });",
+    for fragment in ("revealToolBlock?: boolean; offBranch?: boolean; focusApproval?: boolean }", "offBranch = false, focusApproval = false) => {",
+                     "setMessageFocus({ threadId: session.id, itemId, revealToolBlock, offBranch, focusApproval });",
                      "focusOffBranch={messageFocus !== null && messageFocus.threadId === props.activeSession?.id && messageFocus.offBranch === true}"):
         if shell.count(fragment) != 1:
             raise ValueError(f"{SHELL} 缺少跨分支定位的传递：{fragment}")
