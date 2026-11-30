@@ -8,6 +8,7 @@ import { resolveSkillFocus } from "../data/skillFocus";
 import { skillReadOf } from "../data/skillCatalog";
 import { skillSelectionSurvives, visibleSkillDetail } from "../data/skillDetail";
 import { skillFocusAfterDelete } from "../data/skillFocusAfterDelete";
+import { shouldFocusCreatedSkill } from "../data/skillFocusAfterCreate";
 
 export interface WorkspaceSkillsProps {
   skills: SkillDescriptor[];
@@ -46,6 +47,8 @@ export interface WorkspaceSkillsProps {
   onFocusSkill?: () => void;
   /** 删除成功回执；token 标识一次删除，便于目录刷新移除该技能后恢复焦点。 */
   deletedSkill?: { id: string; token: number } | null;
+  /** 新建成功回执；token 标识一次新建，便于目录刷新出现该技能后选中并聚焦。 */
+  createdSkill?: { id: string; token: number } | null;
 }
 
 const byteText = (value: number) => `${value.toLocaleString("zh-CN")} 字节`;
@@ -70,6 +73,10 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
   /** 删除回执先记录删除前顺序，等目录刷新真正移除该技能后再结算焦点。 */
   const deleteFocus = useRef<{ id: string; order: string[]; token: number } | null>(null);
   const lastDeleteToken = useRef(0);
+  /** 新建回执等目录刷新出现该技能后选中，并在下一次渲染聚焦新条目。 */
+  const [createdFocus, setCreatedFocus] = useState<string | null>(null);
+  // 挂载时已有的回执视为已消费：离开技能页再回来不补做一次用户未请求的聚焦。
+  const lastCreateToken = useRef(props.createdSkill?.token ?? 0);
   const openDialog = (dialog: WorkspaceSkillDialog) => { setNotice(""); props.onOpenDialog(dialog); };
   const [query, setQuery] = useState("");
   const filtering = query.trim().length > 0;
@@ -114,6 +121,28 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     // 没有其它技能：回到工具栏第一个仍可用的按钮，列表整体卸载时不强行设置。
     sectionRef.current?.querySelector<HTMLButtonElement>(".workspace-skill-tools button:not(:disabled)")?.focus();
   }, [props.deletedSkill, props.skills]);
+  useLayoutEffect(() => {
+    const mutation = props.createdSkill;
+    if (!mutation || mutation.token === lastCreateToken.current) return;
+    // 目录刷新尚未包含新技能：保留回执，等列表更新后再结算。
+    if (!props.skills.some(skill => skill.id === mutation.id)) return;
+    lastCreateToken.current = mutation.token;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.skillCreate !== undefined;
+    // 弹窗关闭后焦点回到「新建技能…」或页面根部时接管；用户已移到筛选框、其它条目或导航时不抢占。
+    if (!shouldFocusCreatedSkill(true, onTrigger, active === null || active === document.body)) return;
+    setSelectedId(mutation.id);
+    setReload(0);
+    setQuery("");
+    setNotice("");
+    setCreatedFocus(mutation.id);
+  }, [props.createdSkill, props.skills]);
+  useLayoutEffect(() => {
+    const created = createdFocus;
+    if (!created) return;
+    setCreatedFocus(null);
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-skill-id="${created}"]`)?.focus();
+  }, [createdFocus, props.skills, query]);
   const appliedFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!props.focusSkillId) { appliedFocus.current = null; return; }
@@ -159,7 +188,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     <div className="page-section-head">
       <h2 className="page-section-title" id="workspace-skills-heading">工作区技能 <span>{props.skills.length || (props.state === "ready" || props.state === "empty" ? 0 : "—")}{props.skillsTruncated ? "+" : ""}</span></h2>
       <span className="workspace-skill-tools">
-        {props.creatable && <button type="button" className="subtle-button" onClick={() => openDialog({ kind: "create", root: props.root })} disabled={props.state === "unavailable"}>新建技能…</button>}
+        {props.creatable && <button type="button" className="subtle-button" data-skill-create onClick={() => openDialog({ kind: "create", root: props.root })} disabled={props.state === "unavailable"}>新建技能…</button>}
         <button type="button" className="subtle-button" onClick={props.onRefresh} disabled={props.state === "loading" || props.state === "unavailable"}>{props.state === "loading" ? "正在读取…" : "刷新技能目录"}</button>
       </span>
     </div>

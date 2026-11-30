@@ -15,13 +15,15 @@ interface Props {
   onChanged: (notice: string) => void;
   /** 删除成功时报告技能 id，供技能页在目录刷新后恢复键盘焦点。 */
   onSkillDeleted?: (id: string) => void;
+  /** 新建成功时报告技能 id，供技能页在目录刷新后选中并聚焦新条目。 */
+  onSkillCreated?: (id: string) => void;
 }
 
 /** 与工作区导航独立挂载，通知切换背景会话时保留输入、确认、错误和提交锁。 */
-export function WorkspaceSkillDialogs({ dialog, onClose, onChanged, onSkillDeleted }: Props) {
+export function WorkspaceSkillDialogs({ dialog, onClose, onChanged, onSkillDeleted, onSkillCreated }: Props) {
   if (!dialog) return null;
   if (dialog.kind === "create") return <CreateSkillDialog root={dialog.root} onClose={onClose}
-    onCreated={skill => onChanged(`已创建技能 ${skill.id}；目录刷新后可在列表中查看。`)} />;
+    onCreated={skill => { onSkillCreated?.(skill.id); onChanged(`已创建技能 ${skill.id}；目录刷新后可在列表中查看。`); }} />;
   if (dialog.kind === "edit") return <EditSkillDialog skill={dialog.skill} root={dialog.root} onClose={onClose}
     onSaved={skill => onChanged(`已保存技能 ${skill.id}；技能目录与正文已刷新，下一回合生效。`)} />;
   return <DeleteSkillDialog skill={dialog.skill} root={dialog.root} onClose={onClose}
