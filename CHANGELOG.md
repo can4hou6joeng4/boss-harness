@@ -1,3 +1,8 @@
+## 0.2.0-rc.858 - 2026-11-30
+
+- 桌面指南「导出会话」补充脱敏范围：条目 / 工具 / 来源 / 队列标识、附件媒体类型、回合状态与失败码、回合起止时间与摘要时间、技能 id 同样按凭据与个人信息打码，导出单元在渲染前还会统一再脱敏一次；表述为稳定事实，不含版本号。[Issue #3844](https://github.com/can4hou6joeng4/boss-harness/issues/3844)
+- 源码候选更新为 npm `0.2.0-rc.858` 和 Python `0.2.0rc858`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.857 - 2026-11-30
 
 - 状态页同步 `v0.2.0-rc.856` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `4daa425a`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3842](https://github.com/can4hou6joeng4/boss-harness/issues/3842)
