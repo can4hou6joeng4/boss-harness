@@ -1,3 +1,9 @@
+## 0.2.0-rc.866 - 2026-11-30
+
+- 导出对话框记住上次的视图与格式：新增 `data/exportDefaults.ts`，在 `boss-harness.ui.exportDefaults` 下只保存 `view`（`branch` / `log`）与 `format`（`markdown` / `json` / `html`）两个枚举；打开对话框时读取，保存成功后才写回实际使用的选择。[Issue #3860](https://github.com/can4hou6joeng4/boss-harness/issues/3860) 读取时未知键忽略，JSON 损坏、非对象或任一值非法都整体回退默认（当前分支、Markdown）；存储被禁用或写入失败时按默认值运行，不阻断保存结果。不保存会话标识、标题、保存路径或导出正文，不改变界面偏好备份白名单。
+- `check_export_dialog.py` 核对偏好模块的键名、整体回退、唯一写入点与读取/保存顺序，并断言初始视图与格式不得写死、偏好中不得出现会话与路径字段（63 → 89 项）；技术参考与桌面指南同步。界面渲染未在真实窗口中验证。
+- 源码候选更新为 npm `0.2.0-rc.866` 和 Python `0.2.0rc866`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.865 - 2026-11-30
 
 - 导出成功后可在文件夹中显示：主进程在 `session-export:save` 成功写入后记录最近一次导出的完整路径，新增无参 IPC `session-export:reveal`，只在有记录时调用 `shell.showItemInFolder` 并返回布尔结果；渲染层经 preload 新增的 `revealExported()` 请求，只接触布尔结果，不接收也不传递路径。[Issue #3858](https://github.com/can4hou6joeng4/boss-harness/issues/3858) 导出成功状态新增「在文件夹中显示」按钮。
