@@ -1,3 +1,9 @@
+## 0.2.0-rc.838 - 2026-11-30
+
+- 脱敏覆盖引号包裹的 Bearer / Basic 令牌：`redact_secrets` 的 Bearer / Basic 分支原先要求 scheme 后直接是 token68 字符，`Authorization: Bearer "…"`、`Authorization: Bearer '…'`、`Basic "…"` 会原样进入错误文本与会话记录；现在令牌允许双引号或单引号包裹，保留 scheme 与引号、整值替换，裸令牌与不足 6 个字符的引号令牌保持既有行为。[Issue #3803](https://github.com/can4hou6joeng4/boss-harness/issues/3803)
+- `check_secret.py` 增加引号 Bearer / Basic、单引号与长度下限用例（总项数 253 → 265）；`check_export_privacy.py` 增加引号 Bearer 令牌导出回归（总项数 240 → 242）；技术参考同步口径与计数。rc.837 固定源码探针：三种引号形式旧版均返回原文；修复版保留引号并整值替换，自定义 scheme 与 Digest 输出不变。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.838` 和 Python `0.2.0rc838`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.837 - 2026-11-30
 
 - 赋值脱敏覆盖云服务与 session 键名：新增 `AccountKey`、`SharedAccessKey`、`Ocp-Apim-Subscription-Key` / `X-Subscription-Key` / `X-Functions-Key`、`sessionid` / `session_id`、`JSESSIONID`、`PHPSESSID`、`ASP.NET_SessionId` 等键名，覆盖下划线 / 连字符 / 驼峰与头名形式；`notaccountkey=` 等普通词不误替换。[Issue #3801](https://github.com/can4hou6joeng4/boss-harness/issues/3801)
