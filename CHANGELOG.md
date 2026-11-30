@@ -1,3 +1,9 @@
+## 0.2.0-rc.860 - 2026-11-30
+
+- 导出摘要任务标识同样按个人信息打码：分支摘要与压缩摘要的 `summaryJobId` 只经 `_job_identifier()` 的 `sensitive()`，用量明细的 `summaryJobs[].jobId` / `turns[].turnId` / `throughTurnId` 只经 `_scrub_usage()` 的 `sensitive()`，未跟进标识字段打码个人信息的不变量。[Issue #3848](https://github.com/can4hou6joeng4/boss-harness/issues/3848) 现在两处都追加 `personal()`，与 `entryId` 等其他标识字段一致。
+- `check_export_privacy.py` 增加摘要任务标识端到端用例（分支摘要、压缩摘要与 `context_summary_usage` 中的同名值被打码，计数 3 处）并同步源码片段，总项数 279 → 280。rc.859 固定源码探针：旧版三种格式正文均含姓名、`personalInfo` 计数 0，修复版无姓名、计数 3。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.860` 和 Python `0.2.0rc860`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.859 - 2026-11-30
 
 - 导出结构投影与分页按个人信息打码：`_describe_value()` 在「对象（字段：…）」描述中直接拼接嵌套键名，`_structure()` 的 `fields` 键只经 `sensitive()`，`_pagination()` 字符串值只做长度校验；默认省略工具结果时仍可能带出候选人姓名等值。[Issue #3846](https://github.com/can4hou6joeng4/boss-harness/issues/3846) 现在 `_describe_value()` 接受可选 redactor，`_structure()` 与 `_arguments()` 传入 redactor，`_pagination()` 打码字符串值。

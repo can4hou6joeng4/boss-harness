@@ -64,6 +64,9 @@ REDACTION_FRAGMENTS = (
     "redact_secrets(",
     # 结构性不变量：单元、元数据与队列在渲染前统一再脱敏一次。
     "return [(turn_id, self._scrub_json(unit, personal=False)) for turn_id, unit in units]",
+    # 摘要任务标识与用量明细中的任务/回合标识同样打码个人信息，与 entryId 等一致。
+    "return self.redactor.personal(self.redactor.sensitive(identifier))",
+    "out[key] = self.redactor.personal(self.redactor.sensitive(value[:128]))",
 )
 PATH_SEGMENT_FRAGMENTS = (
     # 末段提取同时剥离两种分隔符，否则 Windows 路径的尾分隔符会把末段判为空。
@@ -970,6 +973,25 @@ def _export_thread_checks() -> int:
             checked += _expect_value(
                 (name in structure["content"], structure["redactions"]["personalInfo"]),
                 (False, 6), "结构投影个人信息打码（6 处）")
+            store.append(ident_id, Entry(
+                type="branch_summary",
+                payload={"summary": "摘要", "abandonedTurnIds": ["turn-x"],
+                         "targetTurnId": "turn-2", "summaryJobId": f"job-{name}"}))
+            store.append(ident_id, Entry(
+                type="context_checkpoint",
+                payload={"summary": "压缩摘要", "throughTurnId": "turn-2",
+                         "origin": "model", "summaryJobId": f"job-{name}"}))
+            store.append(ident_id, Entry(
+                type="context_summary_usage",
+                payload={"provider": "anthropic", "model": "m", "jobId": f"job-{name}",
+                         "usage": {"input": 1, "output": 1, "cache_read": 0,
+                                   "cache_write": 0}}))
+            jobs = export_thread(
+                store, ident_id, branch=False, fmt="json", include_tool_results=False,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            checked += _expect_value(
+                (name in jobs["content"], jobs["redactions"]["personalInfo"]),
+                (False, 9), "摘要任务标识个人信息打码（3 处）")
     return checked
 
 
