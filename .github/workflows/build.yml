@@ -683,6 +683,8 @@ jobs:
         run: python scripts/check_skill_create_focus.py
       - name: Verify skill save focus
         run: python scripts/check_skill_save_focus.py
+      - name: Verify skill reload focus
+        run: python scripts/check_skill_reload_focus.py
       - name: Verify skill editor close
         run: python scripts/check_skill_editor_close.py
       - name: Verify skill chips
