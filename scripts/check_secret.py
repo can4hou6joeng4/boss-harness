@@ -23,7 +23,8 @@ from boss_harness.models.secret import Secret, redact_secrets  # noqa: E402
 PATTERN_FRAGMENTS = (
     "_PATTERNS = (",
     r're.compile(r"(?i)(?<![A-Za-z0-9_])bearer\s+[A-Za-z0-9._\-]{6,}"),',
-    r'r"(?i)(?<![A-Za-z0-9_])(?:"',
+    r'r"(?i)(?:"',
+    r'r"(?<![A-Za-z0-9_])(?:"',
     r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}",
     r"|AIza[0-9A-Za-z_-]{35}",
     r"|gh[pousr]_[A-Za-z0-9]{36,}",
@@ -32,7 +33,10 @@ PATTERN_FRAGMENTS = (
     r"|xox[abposr]-[A-Za-z0-9-]{10,}",
     r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}",
     r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",
     r")(?![A-Za-z0-9_])",
+    r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)",
+    r")",
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"',
     r'''(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),''',
     '_REDACTED = "<redacted>"',
@@ -63,7 +67,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer 令牌、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）与 key/token/secret/password 赋值形式"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer 令牌、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块，以及 key/token/secret/password 赋值形式"),
 )
 
 
@@ -159,6 +163,25 @@ def _behavior_checks() -> int:
         checked += _expect_value(
             redact_secrets("x" + key), "x" + key, f"{label} ASCII 词前缀")
 
+    # 独立 JWT 与 PEM 私钥：不依赖 Bearer 前缀、赋值键名或前置词边界。
+    jwt = ".".join(("e" + "yJhbGciOiJIUzI1NiJ9", "e" + "yJzdWIiOiIxMjM0NTY3ODkwIn0",
+                    "c2lnbmF0dXJl"))
+    short_jwt = ".".join(("e" + "yJhbGci", "e" + "yJzdWIi", "c2ln"))
+    checked += _expect_value(
+        redact_secrets(f"jwt {jwt} end"), f"jwt {mark} end", "JWT 独立")
+    checked += _expect_value(redact_secrets(short_jwt), short_jwt, "JWT 长度下限")
+    checked += _expect_value(redact_secrets("x" + jwt), "x" + jwt, "JWT ASCII 词前缀")
+
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ"
+    pem = f"-----BEGIN {'RSA PRIVATE KEY'}-----\n{body}\n-----END {'RSA PRIVATE KEY'}-----"
+    openssh = f"-----BEGIN {'OPENSSH PRIVATE KEY'}-----\n{body}\n-----END {'OPENSSH PRIVATE KEY'}-----"
+    public = f"-----BEGIN {'PUBLIC KEY'}-----\n{body}\n-----END {'PUBLIC KEY'}-----"
+    checked += _expect_value(
+        redact_secrets(f"key {pem} end"), f"key {mark} end", "PEM 私钥整体")
+    checked += _expect_value(redact_secrets(f"key{pem}"), f"key{mark}", "PEM 无词前缀")
+    checked += _expect_value(redact_secrets(openssh), mark, "OpenSSH 私钥")
+    checked += _expect_value(redact_secrets(public), public, "公钥不替换")
+
     checked += _expect_value(
         redact_secrets(f"{api_key}={value}"), f"{api_key}={mark}", "api_key 赋值")
     checked += _expect_value(
@@ -188,6 +211,8 @@ def _behavior_checks() -> int:
             checked += _expect_value(
                 redact_secrets(f"{prefix}{key}"), f"{prefix}{mark}",
                 f"前缀 {label} {prefix!r}")
+        checked += _expect_value(redact_secrets(f"{prefix}{jwt}"), f"{prefix}{mark}",
+                                 f"前缀 JWT {prefix!r}")
         checked += _expect_value(redact_secrets(f"{prefix}token={value}"),
                                  f"{prefix}token={mark}", f"前缀赋值 {prefix!r}")
 

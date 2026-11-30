@@ -15,15 +15,17 @@ from __future__ import annotations
 
 import re
 
-#: 常见凭据形态：Bearer 令牌、厂商密钥前缀、以及 key/token/secret/password 的赋值形式。
-#: 词边界固定为 ASCII：``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0 新增
-#: Garay 等数字），新增字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。
-#: 厂商前缀按各自公开格式固定长度；AWS / Google / HuggingFace 等短密钥低于通用长令牌
-#: 阈值，不能只靠高熵字符串启发式识别。
+#: 常见凭据形态：Bearer 令牌、厂商密钥与 JWT / PEM 私钥、以及 key/token/secret/password
+#: 的赋值形式。词边界固定为 ASCII：``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode
+#: 16.0 新增 Garay 等数字），新增字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果
+#: 不同。厂商前缀按各自公开格式固定长度；AWS / Google / HuggingFace 等短密钥低于通用长
+#: 令牌阈值，不能只靠高熵字符串启发式识别。PEM 块由固定 armor 定界，整块替换，不要求
+#: BEGIN 前有词边界。
 _PATTERNS = (
     re.compile(r"(?i)(?<![A-Za-z0-9_])bearer\s+[A-Za-z0-9._\-]{6,}"),
     re.compile(
-        r"(?i)(?<![A-Za-z0-9_])(?:"
+        r"(?i)(?:"
+        r"(?<![A-Za-z0-9_])(?:"
         r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}"
         r"|AIza[0-9A-Za-z_-]{35}"
         r"|gh[pousr]_[A-Za-z0-9]{36,}"
@@ -32,7 +34,10 @@ _PATTERNS = (
         r"|xox[abposr]-[A-Za-z0-9-]{10,}"
         r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}"
         r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"
+        r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}"
         r")(?![A-Za-z0-9_])"
+        r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)"
+        r")"
     ),
     re.compile(r"(?i)(?<![A-Za-z0-9_])(api[_-]?key|auth[_-]?token|access[_-]?token|token|secret|password)"
                r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*[\"']?)([A-Za-z0-9._\-]{6,})"),
