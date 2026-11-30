@@ -24,6 +24,8 @@ PATTERN_FRAGMENTS = (
     "_PATTERNS = (",
     r'''r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"''',
     r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"''',
+    r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"''',
+    r'''r"([A-Za-z][A-Za-z0-9_-]*)\s+[A-Za-z0-9._~+/=\-]{6,}"''',
     r'r"(?i)(?:"',
     r'r"(?<![A-Za-z0-9_])(?:"',
     r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}",
@@ -75,7 +77,9 @@ REDACT_FRAGMENTS = (
     "def _redact_auth_header(match: re.Match[str]) -> str:",
     '    if match.group(1):',
     '        return f"{match.group(1)} {_REDACTED}"',
-    '    return f"{match.group(2)}{match.group(3)}{match.group(4)} {_REDACTED}"',
+    '    if match.group(2):',
+    '        return f"{match.group(2)}{match.group(3)}{match.group(4)} {_REDACTED}"',
+    '    return f"{match.group(5)}{match.group(6)}{match.group(7)} {_REDACTED}"',
     "out = _PATTERNS[0].sub(_redact_auth_header, out)",
     "out = _PATTERNS[1].sub(_REDACTED, out)",
     "def _redact_assignment(match: re.Match[str]) -> str:",
@@ -89,7 +93,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 认证头（Digest / Token 保留头名与 scheme）、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme）、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -194,6 +198,20 @@ def _behavior_checks() -> int:
         redact_secrets("token refresh"), "token refresh", "Token 正文")
     checked += _expect_value(
         redact_secrets("Authorization: Token"), "Authorization: Token", "Token 无值")
+    checked += _expect_value(
+        redact_secrets("Authorization: SSWS abcdefgh"), f"Authorization: SSWS {mark}",
+        "自定义 scheme")
+    checked += _expect_value(
+        redact_secrets("Proxy-Authorization: OAuth abc123def"),
+        f"Proxy-Authorization: OAuth {mark}", "自定义 scheme Proxy")
+    checked += _expect_value(
+        redact_secrets("authorization: SharedKey abcdefgh"),
+        f"authorization: SharedKey {mark}", "自定义 scheme 小写头名")
+    checked += _expect_value(
+        redact_secrets("Authorization: SSWS"), "Authorization: SSWS", "自定义 scheme 无值")
+    checked += _expect_value(
+        redact_secrets("Authorization: SSWS abc"), "Authorization: SSWS abc",
+        "自定义 scheme 长度下限")
 
     checked += _expect_value(
         redact_secrets("Cookie: session=abc123; theme=dark"),

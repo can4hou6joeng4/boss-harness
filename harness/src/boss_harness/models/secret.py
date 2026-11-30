@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-#: 常见凭据形态：Bearer / Basic / Digest / Token 认证头、Cookie / Set-Cookie 头、厂商密钥与 JWT / PEM
+#: 常见凭据形态：Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头、Cookie / Set-Cookie 头、厂商密钥与 JWT / PEM
 #: 私钥、URL userinfo、以及 key/token/secret/password 的赋值形式。词边界固定为 ASCII：
 #: ``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0 新增 Garay 等数字），新增
 #: 字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。厂商前缀按各自公开格式
@@ -35,6 +35,8 @@ _PATTERNS = (
     re.compile(
         r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"
+        r"([A-Za-z][A-Za-z0-9_-]*)\s+[A-Za-z0-9._~+/=\-]{6,}"
     ),
     re.compile(
         r"(?i)(?:"
@@ -101,10 +103,12 @@ class Secret:
 
 
 def _redact_auth_header(match: re.Match[str]) -> str:
-    """Bearer / Basic 保留 scheme，Digest / Token 头保留头名与 scheme，值统一替换。"""
+    """Bearer / Basic 保留 scheme；头部认证保留头名与 scheme（含自定义 scheme），值统一替换。"""
     if match.group(1):
         return f"{match.group(1)} {_REDACTED}"
-    return f"{match.group(2)}{match.group(3)}{match.group(4)} {_REDACTED}"
+    if match.group(2):
+        return f"{match.group(2)}{match.group(3)}{match.group(4)} {_REDACTED}"
+    return f"{match.group(5)}{match.group(6)}{match.group(7)} {_REDACTED}"
 
 
 def _redact_assignment(match: re.Match[str]) -> str:

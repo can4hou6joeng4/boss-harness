@@ -1,3 +1,9 @@
+## 0.2.0-rc.832 - 2026-11-30
+
+- 认证头脱敏覆盖自定义 token68 scheme：`redact_secrets` 的认证头模式原先只识别 Bearer / Basic / Digest / Token，`Authorization: SSWS …`、`Proxy-Authorization: OAuth …`、`SharedKey` 等头部会原样进入错误文本与会话记录；现在同一模式接受任意 `scheme token68` 形式（不区分头名大小写），保留头名与 scheme、整值替换，无值头与不足 6 个 token 字符的短值不受影响，既有 Bearer / Basic / Digest / Token 输出不变。[Issue #3790](https://github.com/can4hou6joeng4/boss-harness/issues/3790)
+- `check_secret.py` 增加 SSWS / OAuth / SharedKey、小写头名、无值与长度下限用例（总项数 204 → 213）；`check_export_privacy.py` 增加自定义 scheme 导出回归（总项数 225 → 227）；技术参考同步口径与计数。rc.831 固定源码探针：`redact_secrets` 对 SSWS / OAuth / SharedKey 三种头均返回原文；修复版保留头名与 scheme 并替换值。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.832` 和 Python `0.2.0rc832`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.831 - 2026-11-30
 
 - README 首页补充 `llms.txt` 编码 Agent 入口：项目导航新增面向 Agent 的稳定索引行，英文概览的文档段同时指向 `llms.txt` 与 `AGENTS.md`；首页仍不含候选版本号、版本更新说明或本机路径。[Issue #3788](https://github.com/can4hou6joeng4/boss-harness/issues/3788)
