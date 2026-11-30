@@ -1,3 +1,9 @@
+## 0.2.0-rc.830 - 2026-11-30
+
+- 认证头脱敏补齐 token68 与 Token scheme：Bearer / Basic 的值字符集缺少 RFC 7235 允许的 `~`，`Bearer abcdef~ghij` 只替换到 `~` 前，`Bearer abc~defgh` 完全不匹配；`Authorization: token …` / `Proxy-Authorization: Token …` 也未被识别。现在值字符集包含 `~`，认证头分支同时接受 `digest` / `token` scheme（不区分大小写），保留头名与 scheme、整值替换，普通正文中的 `token refresh` 与无值头不受影响。[Issue #3786](https://github.com/can4hou6joeng4/boss-harness/issues/3786)
+- `check_secret.py` 增加 token68 `~`、Token scheme 大小写、正文与无值用例（总项数 198 → 204）；`check_export_privacy.py` 增加 Token scheme 导出回归（总项数 223 → 225）；技术参考同步口径与计数。rc.829 固定源码探针：带 `~` 的 Bearer 保留 `~ghij`，Token scheme 返回原文；修复版均整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.830` 和 Python `0.2.0rc830`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.829 - 2026-11-30
 
 - 错误文本脱敏覆盖 Digest 认证头：`redact_secrets` 的第一个认证头模式原先只识别 `Bearer` / `Basic`，`Authorization: Digest username="u", response="…"` 与 `Proxy-Authorization: Digest …` 会原样进入会话记录；现在同一模式增加 Digest 分支（不区分大小写），保留头名与 scheme、整行替换参数，普通正文中的 `digest` 单词与无参数的 `Authorization: Digest` 不受影响。[Issue #3784](https://github.com/can4hou6joeng4/boss-harness/issues/3784)
