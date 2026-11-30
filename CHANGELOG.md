@@ -1,3 +1,10 @@
+## 0.2.0-rc.891 - 2026-12-01
+
+- 通知面板刷新后保持键盘焦点位置：首次读取成功后焦点直接落到首个可点击审批条目，`↑` / `↓` / `Home` / `End` / `Enter` 无需先手动 Tab；面板打开期间每 15 秒静默重读，若移除了当前聚焦条目，焦点沿原顺序恢复到下一个仍可点击的条目，其次前一个，列表清空时回到弹窗根，不再退回页面根部。[Issue #3913](https://github.com/can4hou6joeng4/boss-harness/issues/3913) 新增 `notificationListFocus.ts` 的 `notificationFocusAfterRefresh` 纯函数；焦点只在原条目节点被移除或重建时恢复，不抢占用户已聚焦的刷新或关闭按钮。
+- `check_notifications_dialog.py` 固定位置记录、首次聚焦与恢复接线，新增焦点保留、中间 / 末位 / 首位移除、整组消失、列表清空、首次就绪与条目增加 10 个行为用例（28 → 56 项结构、7 → 17 项行为）；技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `NotificationsDialog` 核对首次聚焦、方向键 / `Home` / `End`、移除后恢复下一项 / 前一项 / 整组后条目、列表清空回到弹窗根，以及关闭按钮聚焦时刷新不抢焦点。
+- 源码候选更新为 npm `0.2.0-rc.891` 和 Python `0.2.0rc891`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.890 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.889` 已发布状态：English summary 与「发布状态」更新为 rc.889，记录聚合 rc.884–rc.889 六个源码候选（5 个影响使用者）、tag 提交 `3c6ebfd7812578bdcd5b561609e72634bc12f9a0`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果；「已具备」补充通知刷新失败提示、最近刷新时间与审批徽标过期说明。状态页仍不写当前候选号。[Issue #3911](https://github.com/can4hou6joeng4/boss-harness/issues/3911)
