@@ -5,6 +5,7 @@ import { ModalSurface } from "./ModalSurface";
 import { IconNotification, IconCheck, IconClock } from "./Icons";
 import { approvalRemainingText, groupPendingApprovals, nextApprovalIndex } from "../data/pendingApprovals";
 import { notificationGroupLabel } from "../data/notificationLabels";
+import { staleRefreshNotice } from "../data/notificationRefresh";
 import { harnessErrorText, listPendingApprovals } from "../data/harnessBridge";
 import { sessionRows } from "../data/sessionRows";
 import { createSingleFlightReload } from "../data/singleFlightReload";
@@ -29,22 +30,36 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
   onClose: () => void;
 }) {
   const [state, setState] = useState<PendingState>({ status: "loading" });
+  /** 已有列表后的后台刷新失败提示；刷新成功或重新加载时清空。 */
+  const [refreshNotice, setRefreshNotice] = useState("");
   const [reload, setReload] = useState(0);
   const loaded = useRef(onLoaded); loaded.current = onLoaded;
+  /** 当前展示的是否为成功读取的列表；失败时据此区分为「保留旧列表」还是首次错误页。 */
+  const readyNow = useRef(false);
   const silentReload = useRef<() => void>(() => {});
   const previousRefreshToken = useRef(refreshToken);
 
   useEffect(() => {
     if (preview) return;
     let cancelled = false;
+    readyNow.current = false;
+    setRefreshNotice("");
     setState({ status: "loading" });
     // 与侧栏共用单飞和尾随合并：慢读取期间的审批变化不能丢弃，结束后补读最新状态。
     const refresh = createSingleFlightReload(() => listPendingApprovals(100).then(
-      result => { if (cancelled) return; setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now: Date.now() }); loaded.current?.(result); },
+      result => {
+        if (cancelled) return;
+        readyNow.current = true;
+        setRefreshNotice("");
+        setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now: Date.now() });
+        loaded.current?.(result);
+      },
       cause => {
         if (cancelled) return;
-        // 后台刷新失败保留已有列表；首次读取失败才展示错误与重试。
-        setState(previous => previous.status === "ready" ? previous : { status: "error", message: harnessErrorText(cause) });
+        const message = harnessErrorText(cause);
+        // 后台刷新失败保留已有列表并提示可能过期；首次读取失败才展示完整错误与重试。
+        if (readyNow.current) setRefreshNotice(staleRefreshNotice(message));
+        else setState({ status: "error", message });
       },
     ));
     const refreshView = () => {
@@ -94,6 +109,7 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
   return (
     <ModalSurface title="通知" onClose={onClose}>
       {preview && <div className="notification-empty"><IconNotification size={32} /><h3>示例模式</h3><p>连接本机内核后，可在这里查看跨会话待审批。</p></div>}
+      {!preview && state.status === "ready" && refreshNotice && <p className="notification-refresh-stale" role="status">{refreshNotice}</p>}
       {!preview && state.status === "loading" && <div className="notification-empty" role="status">
         <IconNotification size={32} /><h3>正在读取待审批操作…</h3><p>等待本机内核返回当前会话的审批队列。</p>
       </div>}
