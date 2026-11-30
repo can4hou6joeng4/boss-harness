@@ -555,7 +555,7 @@ class _Exporter:
             out.append({"entryId": self._identifier(entry.get("id"), 200), "targetTurnId": payload.get("targetTurnId"),
                         "summary": payload["summary"].strip(), "abandonedTurnCount": len(abandoned),
                         "summaryProvider": payload.get("summaryProvider"),
-                        "summaryModel": payload.get("summaryModel"), "createdAt": entry.get("timestamp"),
+                        "summaryModel": payload.get("summaryModel"), "createdAt": self._identifier(entry.get("timestamp"), 64),
                         "summaryJobId": self._job_identifier(payload.get("summaryJobId"))})
         return out, issues
 
@@ -710,7 +710,7 @@ class _Exporter:
                 "label": {"model": "模型生成的上下文压缩摘要（原始记录仍保留）",
                           "user": "用户提供的上下文压缩摘要（原始记录仍保留）"}.get(
                               origin, "来源未知的上下文压缩摘要（原始记录仍保留）"),
-                "createdAt": entry.get("timestamp"), "text": self.redactor.text(payload.get("summary")),
+                "createdAt": self._identifier(entry.get("timestamp"), 64), "text": self.redactor.text(payload.get("summary")),
                 "summaryJobId": self._job_identifier(payload.get("summaryJobId")),
                 "reason": payload.get("reason") if isinstance(payload.get("reason"), str)
                 and payload["reason"] in _JOB_REASON else None})
@@ -719,8 +719,9 @@ class _Exporter:
             turn_id = turn["turnId"]
             duration = _timestamp_duration(turn.get("startedAt"), turn.get("completedAt"))
             header = {"kind": "turn", "index": index + 1, "turnId": self.redactor.sensitive(turn_id),
-                      "status": self._status(turn.get("status"), default="unknown"), "startedAt": turn.get("startedAt"),
-                      "completedAt": turn.get("completedAt"),
+                      "status": self._status(turn.get("status"), default="unknown"),
+                      "startedAt": self._identifier(turn.get("startedAt"), 64),
+                      "completedAt": self._identifier(turn.get("completedAt"), 64),
                       **({"durationMs": duration} if duration is not None else {}),
                       "provider": self._identifier(turn.get("provider"), 120),
                       "model": self.redactor.text(turn.get("model"), limit=120) or None,
@@ -741,7 +742,7 @@ class _Exporter:
             "schema": EXPORT_SCHEMA, "exportedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "serverVersion": server_version, "protocolVersion": PROTOCOL_VERSION,
             "threadId": self.thread_id, "title": " ".join(self.redactor.text(self.thread.get("title"), limit=200).split()),
-            "createdAt": self.thread.get("createdAt"), "view": "branch" if self.branch else "log",
+            "createdAt": self._identifier(self.thread.get("createdAt"), 64), "view": "branch" if self.branch else "log",
             "branched": self.leaf["branched"], "turnCount": len(self.turns),
             "orphanEntries": self.orphan_entries,
             **({"branchSummaryIssues": self.summary_issues[:20],
