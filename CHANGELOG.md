@@ -1,3 +1,10 @@
+## 0.2.0-rc.903 - 2026-12-01
+
+- 从审批通知打开会话后把焦点放到审批卡：通知面板与系统通知会打开会话并滚动定位到待审批消息，但焦点仍停在铃铛触发按钮或页面根部，键盘用户要继续处理得重新 Tab 穿过侧栏与消息区。[Issue #3937](https://github.com/can4hou6joeng4/boss-harness/issues/3937) 新增 `approvalNotificationFocus.ts` 纯函数，审批卡存在且用户未进入输入框时接管，卡片不存在或焦点已在输入框 / 可编辑区域时返回 false。`AppShell.tsx` 为通知面板行跳转与系统通知审批定位记录 `focusApproval`，搜索命中保持原行为；`ConversationArea.tsx` 滚动到目标消息后把焦点交给 `.approval-card`（`tabIndex={-1}`），消息稍后载入时等出现再接管，并补 `:focus-visible` 描边。
+- 新增 `check_approval_notification_focus.py` 固定纯函数、面板与外壳接线、样式与反向断言，并用 Node 加载真实模块核对 7 个行为用例；CI 增加 Verify 步骤，技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `ConversationArea` 与 `ModalSurface` 核对从弹窗打开后焦点落到审批卡、直接定位落到审批卡、搜索式定位不抢占、输入框已聚焦时不抢占、非审批消息不聚焦与迟到消息出现后接管；未修复源码上弹窗关闭后焦点回到铃铛、直接定位停在页面根部。
+- 源码候选更新为 npm `0.2.0-rc.903` 和 Python `0.2.0rc903`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.902 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.901` 已发布状态：English summary 与「发布状态」更新为 rc.901，记录聚合 rc.896–rc.901 六个源码候选（5 个影响使用者）、tag 提交 `fe13f1336aa08a947d6222123463a29399c5f30b`、资产字节数与 SHA-256、下载复核、wheel 与 sdist 各 59 项内核源码与两种分发包的 Python 3.12 隔离安装结果与主干 Build（46526994755）；「已具备」补充队列批量操作 / 编辑框关闭、技能删除与审批提交结束后的焦点接管。[Issue #3935](https://github.com/can4hou6joeng4/boss-harness/issues/3935)

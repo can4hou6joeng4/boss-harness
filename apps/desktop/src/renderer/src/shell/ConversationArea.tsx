@@ -18,6 +18,7 @@ import { approvalBlockReason } from "../data/approvalFailure";
 import { useApprovalSubmission } from "../data/approvalSubmission";
 import { approvalDecisionText } from "../data/approvalCopy";
 import { approvalFocusTarget } from "../data/approvalFocusTarget";
+import { shouldFocusApprovalCard } from "../data/approvalNotificationFocus";
 import { recallablePrompts } from "../data/composerHistory";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import type { QueueRefreshResult } from "../data/queueRefresh";
@@ -68,6 +69,8 @@ export interface ConversationAreaProps {
   focusRevealTool?: boolean;
   /** 目标消息已确认在被放弃的分支上（搜索命中带 onBranch: false）：定位失败时据此说明原因。 */
   focusOffBranch?: boolean;
+  /** 审批通知定位：滚动到目标消息后把键盘焦点放到其中的审批卡，便于直接继续处理。 */
+  focusApproval?: boolean;
   onFocusMessage?: () => void;
   /** 跨会话搜索落地时目标消息内的关键词高亮；查询为空或缺失时不显示。 */
   searchHighlight?: { itemId: string; query: string } | null;
@@ -114,7 +117,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   skills = [], skillCatalogState = "unavailable", skillCatalogError, onRefreshSkills, skillProblems = [],
   skillSkillsTruncated = false,
   turnSkillIds = {}, onInspectSkill,
-  focusMessageId, focusRevealTool = false, focusOffBranch = false, onFocusMessage,
+  focusMessageId, focusRevealTool = false, focusOffBranch = false, focusApproval = false, onFocusMessage,
   searchHighlight, onDismissSearchHighlight,
   threadId, continuationCheck, onContinueInterruptedTurn, modelRetry, onDismissModelRetry, sessionBranches,
   scrollMemory, loadingHistory = false, expansionMemory, unseenMemory, findMemory,
@@ -322,8 +325,15 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     }
     target.scrollIntoView({ block: "center", behavior: currentScrollBehavior() });
     setFocusFlash(focusMessageId);
+    // 通知面板与系统通知打开的是待审批；把焦点放到审批卡，键盘用户不必重新穿过侧栏与消息区。
+    // 已经进入输入框说明用户在定位完成前开始处理别处，不抢占。
+    if (focusApproval) {
+      const card = target.querySelector<HTMLElement>(".approval-card");
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (shouldFocusApprovalCard(card !== null, active) && card) card.focus({ preventScroll: true });
+    }
     onFocusMessage?.();
-  }, [focusMessageId, focusRevealTool, focusOffBranch, messages, loadingHistory, onFocusMessage]);
+  }, [focusMessageId, focusRevealTool, focusOffBranch, focusApproval, messages, loadingHistory, onFocusMessage]);
   useEffect(() => {
     if (!focusFlash) return;
     const timer = window.setTimeout(() => setFocusFlash(null), 1800);
@@ -886,7 +896,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具审批卡 ApprovalCard */}
                 {item.approval && (
-                  <div className="approval-card">
+                  <div className="approval-card" tabIndex={-1}>
                     <div className="approval-head">
                       <IconShield size={14} />
                       <span>

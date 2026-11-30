@@ -1087,6 +1087,11 @@ html, body, #root {
   flex-direction: column;
   gap: 10px;
 }
+/* 从审批通知定位后卡片由脚本聚焦；只给键盘焦点可见描边，不与鼠标点击冲突。 */
+.approval-card:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
 .approval-head {
   display: flex;
   align-items: center;
