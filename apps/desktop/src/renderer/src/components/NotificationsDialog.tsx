@@ -48,6 +48,8 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
   const focusedBeforeRefresh = useRef<string | undefined>(undefined);
   /** 首次成功读取已把键盘交给列表；后续刷新不再主动接管。 */
   const initialFocusDone = useRef(false);
+  /** 本次重载由弹窗内的刷新 / 重试按钮触发；完成后把焦点交回可用位置。 */
+  const restoreAfterReload = useRef(false);
 
   useEffect(() => {
     if (preview) return;
@@ -108,24 +110,45 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
   }, [refreshToken, preview]);
 
   useLayoutEffect(() => {
-    if (preview || state.status !== "ready") return;
+    if (preview) return;
+    // 用户主动重载失败：焦点已随重试按钮卸载退回页面根部，交给错误页的重试按钮。
+    if (state.status === "error") {
+      if (!restoreAfterReload.current) return;
+      restoreAfterReload.current = false;
+      document.querySelector<HTMLElement>(".surface-dialog[role='dialog']")
+        ?.querySelector<HTMLButtonElement>(".notification-empty button")?.focus();
+      return;
+    }
+    if (state.status !== "ready") return;
     const rows = [...(listRef.current?.querySelectorAll<HTMLButtonElement>(".notification-row:not(:disabled)") ?? [])];
     const ids = rows.map(row => row.dataset.approvalId ?? "");
     const active = document.activeElement;
     // 列表清空时列表容器会卸载，回退到当前弹窗根；焦点恢复不能停在页面根部。
     const dialog = listRef.current?.closest<HTMLElement>("[role='dialog']")
       ?? document.querySelector<HTMLElement>(".surface-dialog[role='dialog']");
+    /** 重载完成后的落点：有可点击条目时交给首项，空列表交给空态刷新。 */
+    const focusAfterReload = () => {
+      restoreAfterReload.current = false;
+      if (rows.length) rows[0]?.focus();
+      else dialog?.querySelector<HTMLButtonElement>(".notification-empty button")?.focus();
+    };
     if (!initialFocusDone.current) {
       initialFocusDone.current = true;
       rowIds.current = ids;
       // 加载态唯一的控件是标题栏关闭按钮；焦点仍在弹窗默认位置时把键盘交给列表，
-      // 用户若已 Tab 到其他控件则不打断。空列表没有可接管的条目。
+      // 用户若已 Tab 到其他控件则不打断。空列表交给空态刷新。
       const activeHeading = active instanceof HTMLElement && active.closest(".surface-heading") !== null;
-      if (active === document.body || active === dialog || activeHeading) rows[0]?.focus();
+      if (active === document.body || active === dialog || activeHeading) {
+        if (rows.length) rows[0]?.focus();
+        else dialog?.querySelector<HTMLButtonElement>(".notification-empty button")?.focus();
+      }
+      restoreAfterReload.current = false;
       return;
     }
     const focused = focusedBeforeRefresh.current;
     focusedBeforeRefresh.current = undefined;
+    // 用户主动重载优先按落点规则接管：读取很快时旧列表可能尚未卸载，不能沿用旧位置。
+    if (restoreAfterReload.current) { rowIds.current = ids; focusAfterReload(); return; }
     if (focused === undefined) { rowIds.current = ids; return; }
     const activeRow = active instanceof HTMLElement ? active.closest<HTMLElement>(".notification-row") : null;
     // 原条目仍在且仍持有焦点：保持用户当前位置。
@@ -137,7 +160,11 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
     else dialog?.focus();
   }, [state, preview]);
 
-  const retry = useCallback(() => setReload(previous => previous + 1), []);
+  const retry = useCallback(() => {
+    // 重载会卸载列表或按钮并让焦点退回页面根部；读取完成后按落点规则重新接管。
+    restoreAfterReload.current = true;
+    setReload(previous => previous + 1);
+  }, []);
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const key = event.key;

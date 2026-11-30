@@ -1,3 +1,10 @@
+## 0.2.0-rc.892 - 2026-12-01
+
+- 通知面板手动刷新后把焦点交回可用位置：工具栏「刷新」、过期提示「重试」、空态「刷新」与错误页「重试」会进入加载态并卸载列表或按钮，焦点退回页面根部，读取完成后也不再恢复。[Issue #3915](https://github.com/can4hou6joeng4/boss-harness/issues/3915) 现在用户主动重载会先置位 `restoreAfterReload`：成功读取后焦点交给首个可点击审批条目，空列表交给空态「刷新」，失败进入错误页交给「重试」；首次打开为空列表时同样聚焦空态「刷新」。后台静默刷新不消费该标记，rc.891 的位置保持与移除后恢复规则不变。
+- `check_notifications_dialog.py` 固定重载标记的置位、三类落点与消费次数，新增旧的无条件首行聚焦不得回归的反向断言（56 → 69 项结构、17 项行为）；技术参考与桌面指南同步。
+- 用 ego lite 加载真实 `NotificationsDialog` 核对工具栏刷新到列表 / 空列表、空态刷新到列表 / 空列表、错误重试失败 / 成功与静默刷新不抢焦点。
+- 源码候选更新为 npm `0.2.0-rc.892` 和 Python `0.2.0rc892`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.891 - 2026-12-01
 
 - 通知面板刷新后保持键盘焦点位置：首次读取成功后焦点直接落到首个可点击审批条目，`↑` / `↓` / `Home` / `End` / `Enter` 无需先手动 Tab；面板打开期间每 15 秒静默重读，若移除了当前聚焦条目，焦点沿原顺序恢复到下一个仍可点击的条目，其次前一个，列表清空时回到弹窗根，不再退回页面根部。[Issue #3913](https://github.com/can4hou6joeng4/boss-harness/issues/3913) 新增 `notificationListFocus.ts` 的 `notificationFocusAfterRefresh` 纯函数；焦点只在原条目节点被移除或重建时恢复，不抢占用户已聚焦的刷新或关闭按钮。
