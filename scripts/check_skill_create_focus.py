@@ -71,7 +71,7 @@ SHELL_FRAGMENTS = (
 PAGES_FRAGMENTS = (
     "/** 新建成功回执；目录刷新出现该技能后由技能页选中并聚焦。 */ createdSkill?: { id: string; token: number } | null;",
     "createdSkill = null,",
-    "onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} />",
+    "onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} savedSkill={savedSkill} />",
 )
 
 NODE_SCRIPT = r"""
