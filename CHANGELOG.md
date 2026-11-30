@@ -1,3 +1,9 @@
+## 0.2.0-rc.826 - 2026-11-30
+
+- 赋值脱敏保留带空格的引号值：`redact_secrets` 的 key/token/secret/password 规则原先只接受裸 token，`password="correct horse battery"` 会在第一个空格截断，单引号口令短语（如 `secret='two words'`）因首个词不足 6 个字符完全不匹配；现在双引号 / 单引号值整段替换并保留引号，支持转义引号与 JSON 形式，裸值仍要求 6 个以上 token 字符。[Issue #3778](https://github.com/can4hou6joeng4/boss-harness/issues/3778)
+- `check_secret.py` 增加双引号空格、JSON 引号空格、单引号空格与转义引号用例（总项数 170 → 176）；`check_export_privacy.py` 增加带空格赋值引号值的导出管线回归（总项数 217 → 219）；技术参考同步口径与计数。rc.825 固定源码探针：`redact_secrets` 返回 `password="<redacted> horse battery"` 且 `secret='two words'` 原文保留；修复版整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.826` 和 Python `0.2.0rc826`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.825 - 2026-11-30
 
 - 头部脱敏不再在引号处截断：`redact_secrets` 的 Cookie / Set-Cookie 规则原先把值限定为「不含引号」，`Cookie: a="1"; session=…` 会在第一个引号处停止，其后的剩余头部内容原样进入错误文本与会话记录；现在头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾，覆盖分号分隔的剩余 Cookie、转义引号与单引号片段。[Issue #3776](https://github.com/can4hou6joeng4/boss-harness/issues/3776)

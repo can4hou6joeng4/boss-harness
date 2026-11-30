@@ -345,6 +345,12 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive('password="correct horse battery"'),
+        f'password="{SECRET_MARK}"', "赋值引号空格")
+    checked += _expect_value(redactor.counts["secrets"], 1, "赋值引号空格计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive('Cookie: a="1"; session=abc123'),
         f"Cookie: {SECRET_MARK}", "Cookie 引号片段后续")
     checked += _expect_value(redactor.counts["secrets"], 2, "Cookie 引号片段计数")
