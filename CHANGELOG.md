@@ -1,3 +1,8 @@
+## 0.2.0-rc.821 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.820` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `4f0e76cc`，Release 正文与 `build-info.json`（schemaVersion 2）指向同一提交；从 GitHub 下载 wheel、sdist 与清单，SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3768](https://github.com/can4hou6joeng4/boss-harness/issues/3768)
+- 源码候选更新为 npm `0.2.0-rc.821` 和 Python `0.2.0rc821`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.820 - 2026-11-30
 
 - 错误文本脱敏覆盖 Basic 认证头：`redact_secrets` 的第一个认证头模式原先只匹配 `Bearer`，`Authorization: Basic <base64>` 会原样进入错误文本并落盘；现在识别 `Bearer` / `Basic`（不区分大小写），保留原 scheme 与原大小写，只替换值，长度下限保持 6。[Issue #3765](https://github.com/can4hou6joeng4/boss-harness/issues/3765)
