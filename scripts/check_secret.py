@@ -22,7 +22,7 @@ from boss_harness.models.secret import Secret, redact_secrets  # noqa: E402
 
 PATTERN_FRAGMENTS = (
     "_PATTERNS = (",
-    r're.compile(r"(?i)(?<![A-Za-z0-9_])bearer\s+[A-Za-z0-9._\-]{6,}"),',
+    r're.compile(r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=]{6,}"),',
     r'r"(?i)(?:"',
     r'r"(?<![A-Za-z0-9_])(?:"',
     r"(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ABIA|ACCA)[0-9A-Z]{16}",
@@ -60,14 +60,14 @@ REDACT_FRAGMENTS = (
     "for candidate in extra:",
     "if candidate and len(candidate) >= 6:",
     "out = out.replace(candidate, _REDACTED)",
-    'out = _PATTERNS[0].sub(f"Bearer {_REDACTED}", out)',
+    'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
     "out = _PATTERNS[1].sub(_REDACTED, out)",
     'out = _PATTERNS[2].sub(lambda match: f"{match.group(1)}{match.group(2)}{_REDACTED}", out)',
     "return out",
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer 令牌、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块，以及 key/token/secret/password 赋值形式"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic 认证头、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块，以及 key/token/secret/password 赋值形式"),
 )
 
 
@@ -134,10 +134,20 @@ def _behavior_checks() -> int:
         redact_secrets(f"Authorization: Bearer {value}"),
         f"Authorization: Bearer {mark}", "Bearer 头")
     checked += _expect_value(
-        redact_secrets(f"bearer {value}"), f"Bearer {mark}", "Bearer 大小写")
+        redact_secrets(f"bearer {value}"), f"bearer {mark}", "Bearer 保留大小写")
     checked += _expect_value(
         redact_secrets(f"Bearer {'abc' + '12'}"), f"Bearer {'abc' + '12'}",
         "Bearer 长度下限")
+    basic = "dXNlcjpwYXNz" + "d29yZA=="
+    checked += _expect_value(
+        redact_secrets(f"Authorization: Basic {basic}"),
+        f"Authorization: Basic {mark}", "Basic 头")
+    checked += _expect_value(
+        redact_secrets(f"Proxy-Authorization: basic {basic}"),
+        f"Proxy-Authorization: basic {mark}", "Basic 小写")
+    checked += _expect_value(
+        redact_secrets(f"Basic {'abc' + '12'}"), f"Basic {'abc' + '12'}",
+        "Basic 长度下限")
     checked += _expect_value(
         redact_secrets(f"key sk-{value}"), f"key {mark}", "sk 前缀")
     checked += _expect_value(
@@ -205,6 +215,8 @@ def _behavior_checks() -> int:
     for prefix in ("\U00010D44", "中文"):
         checked += _expect_value(redact_secrets(f"{prefix}Bearer {value}"),
                                  f"{prefix}Bearer {mark}", f"前缀 Bearer {prefix!r}")
+        checked += _expect_value(redact_secrets(f"{prefix}basic {value}"),
+                                 f"{prefix}basic {mark}", f"前缀 Basic {prefix!r}")
         checked += _expect_value(redact_secrets(f"{prefix}sk-{value}"),
                                  f"{prefix}{mark}", f"前缀 sk {prefix!r}")
         for label, key in vendor_keys:
@@ -215,6 +227,8 @@ def _behavior_checks() -> int:
                                  f"前缀 JWT {prefix!r}")
         checked += _expect_value(redact_secrets(f"{prefix}token={value}"),
                                  f"{prefix}token={mark}", f"前缀赋值 {prefix!r}")
+    checked += _expect_value(redact_secrets(f"xBasic {value}"),
+                             f"xBasic {value}", "Basic ASCII 词前缀")
 
     secret = Secret("value-123")
     checked += _expect_value(secret.get(), "value-123", "取值")
@@ -241,7 +255,7 @@ def check_secret() -> int:
         (
             "if not text:",
             "for candidate in extra:",
-            'out = _PATTERNS[0].sub(f"Bearer {_REDACTED}", out)',
+            'out = _PATTERNS[0].sub(lambda match: f"{match.group(1)} {_REDACTED}", out)',
             "out = _PATTERNS[1].sub(_REDACTED, out)",
             "out = _PATTERNS[2].sub(lambda match:",
             "return out",
