@@ -330,11 +330,12 @@ def _known_paths(extra: Iterable[Path | str]) -> list[str]:
     return values
 
 
-def _describe_value(value: Any) -> str:
+def _describe_value(value: Any, redactor: "Redactor | None" = None) -> str:
     if isinstance(value, list):
         return f"列表 {len(value)} 项"
     if isinstance(value, dict):
-        keys = [str(key)[:40] for key in list(value)[:12]]
+        keys = [(redactor.personal(redactor.sensitive(str(key))) if redactor is not None else str(key))[:40]
+                for key in list(value)[:12]]
         more = "…" if len(value) > 12 else ""
         return "对象（字段：" + "、".join(keys) + more + "）"
     if value is None:
@@ -351,17 +352,17 @@ def _describe_value(value: Any) -> str:
 def _structure(data: Any, redactor: "Redactor") -> dict:
     """Shape of tool data without values: top-level type, list sizes and (redacted) field names."""
     def name(key: Any) -> str:
-        return redactor.sensitive(str(key))[:40]
+        return redactor.personal(redactor.sensitive(str(key)))[:40]
 
-    shape: dict[str, Any] = {"type": _describe_value(data)}
+    shape: dict[str, Any] = {"type": _describe_value(data, redactor)}
     if isinstance(data, dict):
-        shape["fields"] = {name(key): _describe_value(value) for key, value in list(data.items())[:24]}
+        shape["fields"] = {name(key): _describe_value(value, redactor) for key, value in list(data.items())[:24]}
     elif isinstance(data, list) and data and isinstance(data[0], dict):
         shape["itemFields"] = [name(key) for key in list(data[0])[:24]]
     return shape
 
 
-def _pagination(value: Any) -> dict | None:
+def _pagination(value: Any, redactor: "Redactor") -> dict | None:
     if not isinstance(value, dict):
         return None
     out = {}
@@ -369,7 +370,8 @@ def _pagination(value: Any) -> dict | None:
         item = value.get(key)
         if item is None or isinstance(item, (bool, int, float)) or (isinstance(item, str) and len(item) <= 40):
             if key in value:
-                out[key] = item
+                out[key] = (redactor.personal(redactor.sensitive(item))
+                            if isinstance(item, str) else item)
     return out
 
 
@@ -575,7 +577,7 @@ class _Exporter:
                                                  and all(isinstance(v, str) and len(v) <= 40 for v in value))):
                 out[name] = value
             else:
-                out[name] = f"{OMITTED}（{_describe_value(value)}）"
+                out[name] = f"{OMITTED}（{_describe_value(value, self.redactor)}）"
         return self._scrub_json(out, personal=not self.include)
 
     def _scrub_json(self, value: Any, *, personal: bool, _depth: int = 0) -> Any:
@@ -645,7 +647,7 @@ class _Exporter:
             unit["result"] = {
                 "included": False, "ok": result.get("ok") if isinstance(result.get("ok"), bool) else None,
                 "data": _structure(result.get("data"), self.redactor),
-                "pagination": _pagination(result.get("pagination")),
+                "pagination": _pagination(result.get("pagination"), self.redactor),
                 "error": ({"code": error.get("code") if isinstance(error.get("code"), str) else None,
                            "message": self.redactor.text(error.get("message"), limit=600) or None}
                           if error else None),
