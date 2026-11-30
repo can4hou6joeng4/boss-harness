@@ -468,6 +468,8 @@ def _behavior_checks() -> int:
         ("Google API key", "AIza" + "Abc123_-" * 4 + "Xyz"),
         ("HuggingFace token", "hf_" + "c" * 30),
         ("GitLab token", "glpat-" + "f" * 20),
+        ("GitLab runner token", "glrt-" + "n" * 20),
+        ("Terraform Cloud token", "atlasv1." + "o" * 20),
         ("npm token", "npm_" + "g" * 30),
         ("PyPI token", "pypi-" + "h" * 20),
         ("Slack app token", "xapp-" + "i" * 10),

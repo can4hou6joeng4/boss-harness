@@ -1,3 +1,9 @@
+## 0.2.0-rc.844 - 2026-11-30
+
+- 脱敏覆盖 GitLab 其余令牌类型与 Terraform Cloud 令牌：GitLab 分支从 `glpat-` 扩展为 `glpat-` / `glrt-` / `glptt-` / `gldt-` / `glsoat-` / `glft-`，新增 Terraform Cloud `atlasv1.` 前缀，均按公开格式设置 20 字符长度下限与 ASCII 结尾边界；这些令牌此前会原样进入错误文本与会话导出。[Issue #3816](https://github.com/can4hou6joeng4/boss-harness/issues/3816)
+- `check_secret.py` 增加 GitLab runner token 与 Terraform Cloud token（总项数 317 → 330）；`check_export_privacy.py` 增加两类令牌导出回归（总项数 260 → 264）；技术参考同步口径与计数。rc.843 固定源码探针：`glrt-` / `glptt-` / `atlasv1.` 旧版均返回原文，修复版整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.844` 和 Python `0.2.0rc844`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.843 - 2026-11-30
 
 - 脱敏覆盖更多厂商令牌：新增 GitLab personal access token（`glpat-…`）、npm token（`npm_…`）、PyPI token（`pypi-…`）、Slack app-level token（`xapp-…`）、Docker personal access token（`dckr_pat_…`）与 SendGrid API key（`SG.… .…`）的固定前缀分支，按各自公开格式设置长度下限与 ASCII 结尾边界；这些令牌低于通用高熵阈值，此前会原样进入错误文本与会话导出。[Issue #3814](https://github.com/can4hou6joeng4/boss-harness/issues/3814)
