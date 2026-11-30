@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ContextEditReadResponse } from "@boss-harness/protocol";
 import { codePointLength } from "@boss-harness/shared";
 import { harnessErrorText, isHarnessRpcRejection, readContextEdit, writeContextEdit } from "../data/harnessBridge";
 import { contextEditOf } from "../data/contextEdit";
+import { shouldFocusContextEditAction } from "../data/contextEditFocus";
 import { CONTEXT_EDIT_MAX_TEXT_LENGTH, CONTEXT_EDIT_STALE_NOTICE, contextEditSubmitBlocked, contextEditTextTooLong } from "../data/contextEditState";
 import { clearContextEditDraft, readContextEditDraft, writeContextEditDraft } from "../data/contextEditDrafts";
 import { ModalSurface } from "./ModalSurface";
@@ -18,6 +19,8 @@ interface Props {
   onChanged: (state: ContextEditReadResponse) => void;
 }
 
+type ContextEditTrigger = "restore" | "exclude" | "replace" | "reload";
+
 export function ContextEditDialog({ threadId, itemId, title, threadTitle, onClose, onChanged }: Props) {
   const [record, setRecord] = useState<ContextEditReadResponse>();
   const [draft, setDraft] = useState("");
@@ -32,6 +35,9 @@ export function ContextEditDialog({ threadId, itemId, title, threadTitle, onClos
   const [stale, setStale] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const mounted = useRef(true);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  /** 提交 / 重新读取回执：按钮在写入或读取期间禁用，结束后（含失败）恢复时把焦点交回动作区。 */
+  const actionFocus = useRef<{ trigger: ContextEditTrigger; phase: "wait" | "loading" } | null>(null);
 
   // 进入组件时取一次：意外卸载后重开时仍可从这里恢复未提交草稿。
   const restoredDraftRef = useRef<string | null>(readContextEditDraft(threadId, itemId));
@@ -81,6 +87,33 @@ export function ContextEditDialog({ threadId, itemId, title, threadTitle, onClos
     return () => { mounted.current = false; };
   }, [refresh]);
 
+  // 结算提交 / 重新读取回执：等按钮真正进入禁用态，再在恢复后把焦点交回动作区。
+  // 触发按钮因状态变化不可用时交给动作区第一个可用按钮；用户已把焦点移到
+  // 别处时不抢占。
+  useLayoutEffect(() => {
+    const pending = actionFocus.current;
+    if (!pending) return;
+    if (saving || loading) {
+      actionFocus.current = { trigger: pending.trigger, phase: "loading" };
+      return;
+    }
+    if (pending.phase !== "loading") return;
+    actionFocus.current = null;
+    const root = bodyRef.current;
+    if (!root) return;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement
+      && (active.dataset.contextEditAction !== undefined || active.dataset.contextEditReload !== undefined);
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>("[data-context-edit-action], [data-context-edit-reload]")];
+    const trigger = buttons.find(button => pending.trigger === "reload"
+      ? button.dataset.contextEditReload !== undefined
+      : button.dataset.contextEditAction === pending.trigger) ?? null;
+    const fallback = buttons.find(button => !button.disabled) ?? null;
+    const target = trigger !== null && !trigger.disabled ? trigger : fallback;
+    if (!shouldFocusContextEditAction(target !== null, active === null || active === document.body, onTrigger)) return;
+    target?.focus();
+  }, [loading, saving]);
+
   // 未保存的正文按「会话 + 消息」保留，意外卸载后重开仍能恢复。
   // 读取完成前没有权威基线，不判定脏；提交成功或确认丢弃后由这里清除。
   useEffect(() => {
@@ -89,13 +122,14 @@ export function ContextEditDialog({ threadId, itemId, title, threadTitle, onClos
     else clearContextEditDraft(threadId, itemId);
   }, [baseline, draft, itemId, loading, record, threadId]);
 
-  const apply = async (replacementText: string | null) => {
+  const apply = async (replacementText: string | null, trigger: ContextEditTrigger) => {
     if (!record || saving || stale || !record.canEdit) return;
     // 主进程会拒绝超限的替换文本；在这里先给出可理解的原因，避免落入「结果未确认」。
     if (contextEditTextTooLong(replacementText)) {
       setError(`替换文本超过 ${CONTEXT_EDIT_MAX_TEXT_LENGTH} 字符上限，未提交。`);
       return;
     }
+    actionFocus.current = { trigger, phase: "wait" };
     setSaving(true);
     setError("");
     setUncertain(false);
@@ -174,7 +208,7 @@ export function ContextEditDialog({ threadId, itemId, title, threadTitle, onClos
   const updateDraft = (value: string) => { setDraft(value); setNotice(""); setConfirmClose(false); };
 
   return <ModalSurface title={title} onClose={close} closeDisabled={saving} className="context-edit-dialog">
-    <div className="context-edit-body">
+    <div className="context-edit-body" ref={bodyRef}>
       <p className="context-edit-note context-edit-owner">目标会话：<strong>{threadTitle || threadId}</strong> · <code>{threadId}</code>；消息 <code>{itemId}</code></p>
       <p className="context-edit-note">这里只调整未来模型请求中的上下文。原始会话记录和已发生的操作保持不变。</p>
       {loading && <p className="context-edit-status" role="status">正在读取消息与当前上下文…</p>}
@@ -203,14 +237,14 @@ export function ContextEditDialog({ threadId, itemId, title, threadTitle, onClos
       </>}
       {error && <p className="context-edit-warning" role="alert">{error}</p>}
       {uncertain && !loading && <p className="context-edit-status" role="status">当前状态尚未确认；刷新只读取，不会再次提交编辑。</p>}
-      {error && !loading && <button className="secondary-button" type="button" onClick={() => void refresh()} disabled={saving}>重新读取状态</button>}
+      {error && !loading && <button className="secondary-button" type="button" data-context-edit-reload onClick={() => { actionFocus.current = { trigger: "reload", phase: "wait" }; void refresh(); }} disabled={saving}>重新读取状态</button>}
       {confirmClose && dirty && <p className="context-edit-warning" role="alert">有未保存的替换文本；再次关闭将丢弃。</p>}
       <div className="context-edit-actions">
         <button className="secondary-button" type="button" onClick={close} disabled={saving}>关闭</button>
         {record?.canEdit && <>
-          <button className="secondary-button" type="button" onClick={() => void apply(record.originalText)} disabled={blocked || (!excluded && !changed && draft === record.originalText)}>恢复原文</button>
-          <button className="secondary-button" type="button" onClick={() => void apply(null)} disabled={blocked || excluded}>排除消息</button>
-          <button className="solid-button" type="button" onClick={() => void apply(draft)} disabled={blocked || !draft.trim() || draftTooLong || draft === record.currentText}>{saving ? "正在核对…" : "使用替换文本"}</button>
+          <button className="secondary-button" type="button" data-context-edit-action="restore" onClick={() => void apply(record.originalText, "restore")} disabled={blocked || (!excluded && !changed && draft === record.originalText)}>恢复原文</button>
+          <button className="secondary-button" type="button" data-context-edit-action="exclude" onClick={() => void apply(null, "exclude")} disabled={blocked || excluded}>排除消息</button>
+          <button className="solid-button" type="button" data-context-edit-action="replace" onClick={() => void apply(draft, "replace")} disabled={blocked || !draft.trim() || draftTooLong || draft === record.currentText}>{saving ? "正在核对…" : "使用替换文本"}</button>
         </>}
       </div>
     </div>
