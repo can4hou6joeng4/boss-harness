@@ -1,3 +1,9 @@
+## 0.2.0-rc.862 - 2026-11-30
+
+- README 常见问题说明导出脱敏标记：中文 FAQ 与英文 Common questions 新增一条，列出 `[已脱敏:凭据]`、`[已脱敏:环境变量]`、`[已脱敏:本机路径]`、`[已打码:候选人信息]` 四个标记的含义（含本机路径只保留末段），说明文件末尾「脱敏统计」按四类给出替换次数、可作为分享前核对清单，标记本身不含原文。[Issue #3852](https://github.com/can4hou6joeng4/boss-harness/issues/3852)
+- `check_readme_stability.py` 增加对应英文稳定表述，结构计数 29 → 30；技术参考同步「九条英文稳定表述」与计数。首页不写版本号或批次变化。
+- 源码候选更新为 npm `0.2.0-rc.862` 和 Python `0.2.0rc862`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.861 - 2026-11-30
 
 - 导出检查自动核对技术参考计数与标识打码：`check_export_privacy.py` 的「总项数」此前只打印不核对，`_job_identifier()` / `_scrub_usage()` 的 `personal()` 只在全文件字符串层面检查，挪到其他方法后检查仍通过。[Issue #3850](https://github.com/can4hou6joeng4/boss-harness/issues/3850) 现在新增方法级断言（两个方法体内必须同时调用 `sensitive()` 与 `personal()`），并把总项数与 `docs/TECHNICAL_REFERENCE.md` 的「总项数 N」互核，不一致时给出固定文案。
