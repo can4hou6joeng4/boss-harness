@@ -49,12 +49,14 @@ PATTERN_FRAGMENTS = (
     r'''r"(?i)(?<![A-Za-z0-9])"''',
     r'''r"(jsessionid|phpsessid|account[_-]?key|shared[_-]?access[_-]?key"''',
     r'''r"|subscription[_-]?key|functions[_-]?key|session[_-]?id"''',
+    r'''r"|signature(?:[_-]?256)?|sig|connect\.sid"''',
     r'''r"|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"''',
     r'''r"|api[_-]?secret|app[_-]?secret|consumer[_-]?secret"''',
     r'''r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"''',
     r'''r"|token|secret|password|passwd|passphrase|credentials?)"''',
     r'''r"(?![A-Za-z0-9_])([\"']?\s*[:=]\s*)"''',
-    r'''r"(?:(\")((?:[^\"\\\n]|\\.){6,})\"|(')((?:[^'\\\n]|\\.){6,})'|([A-Za-z0-9._\-]{6,}))"''',
+    r'''r"(?:(\")((?:[^\"\\\n]|\\.){6,})\"|(')((?:[^'\\\n]|\\.){6,})'"''',
+    r'''r"|((?i:sha1|sha256|sha512)=[0-9A-Fa-f]{6,})|([A-Za-z0-9._\-%]{6,}))"''',
     r're.compile(r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"',
     r'''r"([\"']?\s*[:=]\s*)"''',
     r'''r"(?:(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
@@ -114,7 +116,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme，引号包裹的值整段替换并保留引号）、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password/passphrase 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme，引号包裹的值整段替换并保留引号）、厂商密钥（AWS / Google / GitHub / HuggingFace / Slack / Stripe 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password/passphrase 赋值形式（引号值整段替换并保留引号，裸值只接受 6 个以上的 token 字符并允许 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名整值替换；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -404,6 +406,22 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets(f"notaccountkey={value}"), f"notaccountkey={value}",
         "云键后缀边界")
+    checked += _expect_value(
+        redact_secrets("X-Amz-Signature=abcdef123456"), f"X-Amz-Signature={mark}",
+        "Amz 签名")
+    checked += _expect_value(
+        redact_secrets("X-Hub-Signature-256: sha256=abcdef123456"),
+        f"X-Hub-Signature-256: {mark}", "Webhook 签名")
+    checked += _expect_value(
+        redact_secrets("sig=abcdef123456"), f"sig={mark}", "sig 参数")
+    checked += _expect_value(
+        redact_secrets("connect.sid=s%3Aabcdef123456"), f"connect.sid={mark}",
+        "connect.sid")
+    checked += _expect_value(
+        redact_secrets("signal=abcdefgh"), "signal=abcdefgh", "sig 后缀边界")
+    checked += _expect_value(
+        redact_secrets("signature_v2=abcdefgh"), "signature_v2=abcdefgh",
+        "signature 后缀边界")
     checked += _expect_value(
         redact_secrets('"client_secret": "correct horse"'),
         '"client_secret": "<redacted>"', "复合键 JSON 引号空格")

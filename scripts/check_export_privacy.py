@@ -388,6 +388,18 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive("X-Amz-Signature=abcdef123456"),
+        f"X-Amz-Signature={SECRET_MARK}", "Amz 签名")
+    checked += _expect_value(redactor.counts["secrets"], 1, "Amz 签名计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive("connect.sid=s%3Aabcdef123456"),
+        f"connect.sid={SECRET_MARK}", "connect.sid")
+    checked += _expect_value(redactor.counts["secrets"], 1, "connect.sid 计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive('Cookie: a="1"; session=abc123'),
         f"Cookie: {SECRET_MARK}", "Cookie 引号片段后续")
     checked += _expect_value(redactor.counts["secrets"], 2, "Cookie 引号片段计数")
