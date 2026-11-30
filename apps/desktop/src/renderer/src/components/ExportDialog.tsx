@@ -4,6 +4,7 @@ import { safeSlice } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
 import { harnessErrorText } from "../data/harnessBridge";
 import { useClipboardCopy } from "../data/clipboardCopy";
+import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";
 import { readExportDefaults, rememberExportDefaults } from "../data/exportDefaults";
 import { savedExportResult } from "../data/exportReceipt";
 import "../styles/context-panel.css";
@@ -46,6 +47,7 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
   const [revealStatus, setRevealStatus] = useState<"idle" | "shown" | "missing">("idle");
   // 文件名复制回执：只复制主进程回执里的文件名，2 秒后自动过期。
   const clipboard = useClipboardCopy();
+  const revealAttempt = useRef(createAttemptToken());
   const version = useRef(0);
   const targetId = target?.threadId ?? null;
   // 打开新目标时递增版本，使旧目标尚未返回的回执失效。
@@ -63,8 +65,13 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
   useEffect(() => {
     setStatus(current => current.kind === "saving" || current.kind === "idle" ? current : { kind: "idle" });
   }, [view, format, includeToolResults, acknowledged]);
-  // 揭示回执只描述一次保存结果：改选项或重新保存后清空。
-  useEffect(() => { setRevealStatus("idle"); }, [status.kind]);
+  // 辅助操作回执属于当前保存结果；切换目标、重新保存或卸载后，旧请求不能恢复提示。
+  useEffect(() => {
+    invalidateAttempts(revealAttempt.current);
+    setRevealStatus("idle");
+    clipboard.reset();
+    return () => { invalidateAttempts(revealAttempt.current); };
+  }, [status, targetId, clipboard.reset]);
   if (!target) return null;
   const { threadId } = target;
   const effectiveView: ExportView = branchViews ? view : "log";
@@ -94,10 +101,14 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
   };
   // 揭示最近一次导出：只按主进程返回的布尔结果给出回执，路径不进入渲染层。
   const reveal = async () => {
+    const mine = startAttempt(revealAttempt.current);
+    setRevealStatus("idle");
     try {
       const shown = await window.boss?.revealExported?.();
+      if (!attemptCurrent(revealAttempt.current, mine)) return;
       setRevealStatus(shown ? "shown" : "missing");
     } catch {
+      if (!attemptCurrent(revealAttempt.current, mine)) return;
       setRevealStatus("missing");
     }
   };
