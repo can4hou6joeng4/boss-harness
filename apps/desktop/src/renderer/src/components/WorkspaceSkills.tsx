@@ -11,6 +11,7 @@ import { skillFocusAfterDelete } from "../data/skillFocusAfterDelete";
 import { shouldFocusCreatedSkill } from "../data/skillFocusAfterCreate";
 import { shouldFocusSavedSkill } from "../data/skillFocusAfterSave";
 import { shouldFocusReloadedSkill } from "../data/skillFocusAfterReload";
+import { shouldFocusRefreshedSkill } from "../data/skillFocusAfterRefresh";
 
 export interface WorkspaceSkillsProps {
   skills: SkillDescriptor[];
@@ -87,6 +88,8 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
   const lastSaveToken = useRef(props.savedSkill?.token ?? 0);
   /** 手动重新读取回执：按钮读取期间被禁用，读取完成、按钮恢复后把焦点交回该按钮。 */
   const reloadFocus = useRef<{ id: string; reload: number } | null>(null);
+  /** 手动刷新目录回执：刷新期间按钮被禁用，目录回到终态后把焦点交回该按钮。 */
+  const refreshFocus = useRef<{ phase: "wait" | "loading" } | null>(null);
   const openDialog = (dialog: WorkspaceSkillDialog) => { setNotice(""); props.onOpenDialog(dialog); };
   const [query, setQuery] = useState("");
   const filtering = query.trim().length > 0;
@@ -191,6 +194,21 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     if (!shouldFocusReloadedSkill(button !== null, active === null || active === document.body, onTrigger)) return;
     button?.focus();
   }, [reload, selectedId, detailLoading, detailError, shownDetail]);
+  useLayoutEffect(() => {
+    const pending = refreshFocus.current;
+    if (!pending) return;
+    // 目录已经进入读取：记下阶段，等它回到终态再结算。
+    if (props.state === "loading") { refreshFocus.current = { phase: "loading" }; return; }
+    // 刷新还没有开始（目录仍显示点击前的结果）：不能在此之前交还焦点。
+    if (pending.phase !== "loading") return;
+    refreshFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.skillRefresh !== undefined;
+    const button = sectionRef.current?.querySelector<HTMLButtonElement>("[data-skill-refresh]") ?? null;
+    // 目录回到终态后按钮仍在：焦点退回页面根部或仍在该按钮时接管；用户已移到别处时不抢占。
+    if (!shouldFocusRefreshedSkill(button !== null, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [props.state]);
   const appliedFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!props.focusSkillId) { appliedFocus.current = null; return; }
@@ -237,7 +255,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       <h2 className="page-section-title" id="workspace-skills-heading">工作区技能 <span>{props.skills.length || (props.state === "ready" || props.state === "empty" ? 0 : "—")}{props.skillsTruncated ? "+" : ""}</span></h2>
       <span className="workspace-skill-tools">
         {props.creatable && <button type="button" className="subtle-button" data-skill-create onClick={() => openDialog({ kind: "create", root: props.root })} disabled={props.state === "unavailable"}>新建技能…</button>}
-        <button type="button" className="subtle-button" onClick={props.onRefresh} disabled={props.state === "loading" || props.state === "unavailable"}>{props.state === "loading" ? "正在读取…" : "刷新技能目录"}</button>
+        <button type="button" className="subtle-button" data-skill-refresh onClick={() => { refreshFocus.current = { phase: "wait" }; props.onRefresh(); }} disabled={props.state === "loading" || props.state === "unavailable"}>{props.state === "loading" ? "正在读取…" : "刷新技能目录"}</button>
       </span>
     </div>
     {(notice || props.mutationNotice) && <p className="workspace-skill-source" role="status">{notice || props.mutationNotice}</p>}
