@@ -234,15 +234,22 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  // 关于页的内核版本只在打开该分区且已连接时读取；断开、读取失败或旧内核缺字段时显示「未知」，不沿用旧值。
+  // 关于页的内核版本随连接状态刷新：打开期间订阅握手通知，重连或断开后重新读取；
+  // 未连接、读取失败或旧内核缺字段时显示「未知」，不沿用上一次连接的值。
   useEffect(() => {
-    if (!isOpen || section !== "about" || !harnessUp) { setKernelVersion(null); return; }
+    if (!isOpen || section !== "about") { setKernelVersion(null); return; }
     let cancelled = false;
-    void harnessStatus().then(status => {
-      if (!cancelled) setKernelVersion(status?.running ? status.serverVersion ?? null : null);
+    const read = (): void => {
+      void harnessStatus().then(status => {
+        if (!cancelled) setKernelVersion(status?.running ? status.serverVersion ?? null : null);
+      });
+    };
+    read();
+    const unsubscribe = window.boss?.onNotification(notification => {
+      if (notification.method === "harness/connectionStatus") read();
     });
-    return () => { cancelled = true; };
-  }, [isOpen, section, harnessUp]);
+    return () => { cancelled = true; unsubscribe?.(); };
+  }, [isOpen, section]);
 
   // 进入分区和重连时刷新权威值；仅没有未保存修改时才同步替换表单。
   useEffect(() => {
