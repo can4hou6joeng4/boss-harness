@@ -92,3 +92,18 @@ export function clearRecentSearches(): void {
     // 存储不可用时没有需要清理的数据。
   }
 }
+
+/**
+ * 撤销一键清除：按清除前的顺序恢复并写回存储；非法或重复条目按同一规则过滤，
+ * 空列表删除存储键。写入失败只影响下次会话，当前弹窗仍恢复刚清除的条目。
+ */
+export function restoreRecentSearches(terms: string[]): string[] {
+  const next = sanitize(terms, RECENT_SEARCH_LIMIT);
+  try {
+    if (next.length) localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
+    else localStorage.removeItem(RECENT_SEARCH_KEY);
+  } catch {
+    // 写入失败只影响下次会话，当前弹窗仍恢复刚清除的条目。
+  }
+  return next;
+}
