@@ -10,7 +10,7 @@ import { splitKernelQueryHighlight, splitQueryHighlight } from "../data/findHigh
 import { visibleThreadSearchHits, liveMessageSearchState, type MessageSearchSettlement, type ThreadSearchBatch } from "../data/messageSearch";
 import { searchThreadMessages } from "../data/harnessBridge";
 import { threadSearchResultOf } from "../data/threadSearchResult";
-import { clearRecentSearches, readRecentSearches, rememberRecentSearch, RECENT_SEARCH_MIN_LENGTH } from "../data/recentSearches";
+import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRecentSearch, RECENT_SEARCH_MIN_LENGTH } from "../data/recentSearches";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { formatRelativeTime, codePointLength } from "@boss-harness/shared";
 
@@ -142,7 +142,10 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
       <p id={statusId} role="status">{status}</p>
       {!query.trim() && recent.length > 0 && <div className="search-recent" role="group" aria-label="最近搜索">
         <span className="search-recent-label">最近搜索</span>
-        {recent.map(term => <button type="button" key={term} className="search-recent-chip" onClick={() => { setQuery(term); setSelectedKey(null); inputRef.current?.focus(); }}>{term}</button>)}
+        {recent.map(term => <span className="search-recent-item" key={term}>
+          <button type="button" className="search-recent-chip" title={term} onClick={() => { setQuery(term); setSelectedKey(null); inputRef.current?.focus(); }}>{term}</button>
+          <button type="button" className="search-recent-remove" aria-label={`从最近搜索中移除「${term}」`} title="从最近搜索中移除" onClick={() => setRecent(removeRecentSearch(term))}><IconClose size={11} /></button>
+        </span>)}
         <button type="button" className="search-recent-clear" onClick={() => { clearRecentSearches(); setRecent([]); }}>清除</button>
       </div>}
       <div id={listId} role="listbox" aria-label="聊天与消息搜索结果">

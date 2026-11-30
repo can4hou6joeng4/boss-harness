@@ -68,6 +68,23 @@ export function rememberRecentSearch(query: string): string[] {
   return next;
 }
 
+/**
+ * 逐条移除：按与去重相同的归一化键匹配，大小写与全角写法不同的同一条也能删除，
+ * 其余条目保留原始写法。删除最后一条时清理存储键，避免留下空数组；
+ * 存储不可用时仍返回过滤后的当前列表，本次弹窗与一键清除的行为一致。
+ */
+export function removeRecentSearch(query: string): string[] {
+  const key = normalize(query.trim());
+  const next = readRecentSearches().filter(term => normalize(term) !== key);
+  try {
+    if (next.length) localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
+    else localStorage.removeItem(RECENT_SEARCH_KEY);
+  } catch {
+    // 写入失败只影响下次会话，当前弹窗仍移除该条。
+  }
+  return next;
+}
+
 export function clearRecentSearches(): void {
   try {
     localStorage.removeItem(RECENT_SEARCH_KEY);
