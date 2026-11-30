@@ -4,6 +4,7 @@ import { MAX_WHOLE_RESULT_CHARS, readToolResultChunk, readWholeToolResult } from
 import { useClipboardCopy } from "../data/clipboardCopy";
 import { harnessErrorText } from "../data/harnessBridge";
 import { shouldFocusToolPage } from "../data/toolPageFocus";
+import { shouldFocusToolCopy } from "../data/toolCopyFocus";
 
 /** 分段读取的触发按钮；回执按它定位并交回焦点。 */
 type PageTrigger = "first" | "prev" | "next";
@@ -31,6 +32,8 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
   const copyAbort = useRef<AbortController | null>(null);
   /** 分段读取回执：读取期间按钮被禁用，结束后（含失败）恢复时把焦点交回触发按钮。 */
   const pageFocus = useRef<{ trigger: PageTrigger; phase: "wait" | "loading" } | null>(null);
+  /** 整体复制回执：复制期间按钮被禁用，结束后（含失败）恢复时把焦点交回该按钮。 */
+  const copyFocus = useRef<"wait" | "loading" | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   useEffect(() => () => {
     requestId.current += 1;
@@ -52,6 +55,20 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
     if (!shouldFocusToolPage(button !== null && !button.disabled, active === null || active === document.body, onTrigger)) return;
     button?.focus();
   }, [loading]);
+  useLayoutEffect(() => {
+    const pending = copyFocus.current;
+    if (!pending) return;
+    // 先见到复制态，再等它结束：按钮在复制期间禁用，不能在禁用时结算。
+    if (copying) { copyFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    copyFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.toolCopy !== undefined;
+    const button = controlsRef.current?.querySelector<HTMLButtonElement>("[data-tool-copy]") ?? null;
+    // 复制结束后焦点退回页面根部或仍在该按钮时接管；用户已移到别处时不抢占。
+    if (!shouldFocusToolCopy(button !== null && !button.disabled, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [copying]);
 
   async function read(index: number, cursor: string | undefined, expectedOffset?: number) {
     const id = ++requestId.current;
@@ -117,6 +134,8 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
   function cancelCopy() {
     const controller = copyAbort.current;
     if (!controller || controller.signal.aborted) return;
+    // 用户明确取消：不再把焦点交回「复制完整结果」。
+    copyFocus.current = null;
     controller.abort();
     // 让被取消的循环不再写状态；立即恢复界面，剩余分段不会再被请求。
     copyRequestId.current += 1;
@@ -133,7 +152,7 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
       <button type="button" data-tool-page="first" disabled={loading || copying} onClick={() => { pageFocus.current = { trigger: "first", phase: "wait" }; void read(0, undefined, 0); }}>读取第一段</button>
       <button type="button" data-tool-page="prev" disabled={loading || copying || !chunk || position === 0} onClick={() => { pageFocus.current = { trigger: "prev", phase: "wait" }; void read(position - 1, cursors[position - 1]); }}>上一段</button>
       <button type="button" data-tool-page="next" disabled={loading || copying || !chunk?.nextCursor} onClick={() => { pageFocus.current = { trigger: "next", phase: "wait" }; chunk?.nextCursor && void read(position + 1, chunk.nextCursor, end); }}>下一段</button>
-      <button type="button" disabled={loading || copying || copyTooLarge} title={copyTitle} onClick={() => void copyWhole()}>{copying ? "正在读取…" : "复制完整结果"}</button>
+      <button type="button" data-tool-copy disabled={loading || copying || copyTooLarge} title={copyTitle} onClick={() => { copyFocus.current = "wait"; void copyWhole(); }}>{copying ? "正在读取…" : "复制完整结果"}</button>
       {copying && copyProgress && <button type="button" onClick={cancelCopy}>取消</button>}
     </div>
     <div role="status">{loading ? "正在读取…" : chunk ? `字符 ${chunk.offset + 1}–${end} / ${reference.characterLength}${chunk.nextCursor ? "" : " · 已到末尾"}` : "点击读取第一段查看内容"}</div>
