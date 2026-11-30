@@ -168,22 +168,31 @@ export function AppShell(props: AppShellProps) {
   const [pendingApprovalsTruncated, setPendingApprovalsTruncated] = useState(false);
   /** 每个会话的待审批数量；读取失败时保留上一次结果，不把失败显示成 0。 */
   const [approvalCounts, setApprovalCounts] = useState<Record<string, number>>({});
+  /** 最近一次待审批读取失败；铃铛标题据此说明数量可能过期，成功读取后清除。 */
+  const [approvalReadFailed, setApprovalReadFailed] = useState(false);
   const [approvalPulse, setApprovalPulse] = useState(0);
   const pendingReload = useRef<() => void>(() => {});
   useEffect(() => {
     // 示例模式与断开的内核不读取审批；读取失败保留上一次数量，不把失败显示成 0。
-    if (props.simulateLocal || props.harnessUp === false) { setPendingApprovals(0); setPendingApprovalsTruncated(false); setApprovalCounts({}); return; }
+    if (props.simulateLocal || props.harnessUp === false) { setPendingApprovals(0); setPendingApprovalsTruncated(false); setApprovalCounts({}); setApprovalReadFailed(false); return; }
     let disposed = false;
     // 轮询、聚焦、重新可见与通知防抖共用一次读取；在途期间的刷新合并为一次尾随读取，
     // 否则审批通知恰好撞上慢轮询时，徽标要等到下一次轮询才会更新。
     const reload = createSingleFlightReload(async () => {
-      const result = await listPendingApprovals(100);
-      if (disposed) return;
-      // 后台轮询与通知面板共用同一口径：持久计数可用时不受列表上限影响。
-      const badge = approvalBadgeState(result);
-      setPendingApprovals(badge.count);
-      setPendingApprovalsTruncated(badge.truncated);
-      setApprovalCounts(badge.counts);
+      try {
+        const result = await listPendingApprovals(100);
+        if (disposed) return;
+        // 后台轮询与通知面板共用同一口径：持久计数可用时不受列表上限影响。
+        const badge = approvalBadgeState(result);
+        setPendingApprovals(badge.count);
+        setPendingApprovalsTruncated(badge.truncated);
+        setApprovalCounts(badge.counts);
+        setApprovalReadFailed(false);
+      } catch (error) {
+        // 保留上一次数量，但让铃铛标题说明数字可能过期；单飞读取统一吞掉失败。
+        if (!disposed) setApprovalReadFailed(true);
+        throw error;
+      }
     }, () => document.visibilityState !== "hidden");
     pendingReload.current = reload.run;
     reload.run();
@@ -748,7 +757,7 @@ export function AppShell(props: AppShellProps) {
         <div className="workspace-surface">
           <ProjectSidebar isOpen={props.isSidebarOpen} folders={allFolders} activeSessionId={props.activeSession?.id ?? null} isHomeView={props.isHomeView || page !== "home"} pinned={pinned}
             hiddenSessionIds={hidden} onUnhideSession={id => setHidden(prev => prev.filter(item => item !== id))}
-            preferences={sidebarPreferences} onPreferencesChange={setSidebarPreferences} localGroupIds={groups.map(group => group.id)} onSelectSession={select} onNewTask={newTask} onNewTaskInProject={newTaskInProject} onSearch={() => setSearch(true)} onOpenSettings={() => openSettings()} onRecents={() => openRoute({ page: "recents" })} onNewProject={() => setNewProject(true)} pendingApprovals={pendingApprovals} pendingApprovalsTruncated={pendingApprovalsTruncated} approvalCounts={approvalCounts} completedUnread={props.completedUnread} onNotifications={() => setNotifications(true)}
+            preferences={sidebarPreferences} onPreferencesChange={setSidebarPreferences} localGroupIds={groups.map(group => group.id)} onSelectSession={select} onNewTask={newTask} onNewTaskInProject={newTaskInProject} onSearch={() => setSearch(true)} onOpenSettings={() => openSettings()} onRecents={() => openRoute({ page: "recents" })} onNewProject={() => setNewProject(true)} pendingApprovals={pendingApprovals} pendingApprovalsTruncated={pendingApprovalsTruncated} approvalReadFailed={approvalReadFailed} approvalCounts={approvalCounts} completedUnread={props.completedUnread} onNotifications={() => setNotifications(true)}
             onRename={session => { setRename(session); setName(session.title); }} onPin={id => setPinned(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id])} onHide={id => setHidden(prev => [...prev.filter(item => item !== id), id])} onDelete={setDeleteSession}
             onArchive={session => { void props.onArchiveSession?.(session, true); }} onUnarchive={session => { void props.onArchiveSession?.(session, false); }}
             onMoveSession={(id, folderId) => setThreadGroups(prev => ({ ...prev, [id]: folderId }))} onRenameProject={folder => { setRenameProject(folder); setFolderName(folder.name); }} onRemoveProject={setRemoveProject} />
@@ -790,6 +799,7 @@ export function AppShell(props: AppShellProps) {
               setPendingApprovals(badge.count);
               setPendingApprovalsTruncated(badge.truncated);
               setApprovalCounts(badge.counts);
+              setApprovalReadFailed(false);
             }} onClose={() => setNotifications(false)} />}
     {newProject && <ModalSurface title="新建项目" onClose={() => setNewProject(false)} className="compact-dialog"><form className="dialog-form" onSubmit={event => { event.preventDefault(); if (!projectName.trim() || projectNameTooLongInput) return; const id = "group-" + crypto.randomUUID(); setGroups(prev => [...prev, { id, name: projectName.trim(), sessions: [] }]); setDraftProjectId(id); openRoute({ page: "home" }); setProjectName(""); setNewProject(false); }}><label>项目名称<input autoFocus maxLength={PROJECT_NAME_MAX_LENGTH * 2} value={projectName} onChange={event => setProjectName(event.target.value)} placeholder="例如：核心产研团队招聘" /></label><p>创建一个保存在此设备上的项目分组。</p>{projectNameTooLongInput && <p className="context-panel-warning" role="alert">项目名称最多 {PROJECT_NAME_MAX_LENGTH} 字符</p>}<button className="solid-button" disabled={!projectName.trim() || projectNameTooLongInput}>创建项目</button></form></ModalSurface>}
     {rename && <ModalSurface title="更改显示名称" onClose={() => { if (!renameBusy) setRename(null); }} closeDisabled={renameBusy} className="compact-dialog"><form className="dialog-form" onSubmit={event => { event.preventDefault(); void confirmRenameSession(); }}><label>聊天名称<input autoFocus value={name} maxLength={MAX_ALIAS_LENGTH * 2} disabled={renameBusy} onChange={event => setName(event.target.value)} /></label><p>{props.onRenameSession ? "名称会写入本地内核并随会话保存。" : "只更新此工作区的显示名称。"}</p>{renameNameTooLong && <p className="context-panel-warning" role="alert">名称最多 {MAX_ALIAS_LENGTH} 字符</p>}<button className="solid-button" disabled={!name.trim() || renameBusy || renameNameTooLong}>{renameBusy ? "正在保存…" : "保存"}</button></form></ModalSurface>}
