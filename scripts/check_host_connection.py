@@ -24,6 +24,8 @@ STATE_FRAGMENTS = (
     "startupFailed: this.#startupFailed, wasReady: this.#wasReady,",
     'serverVersion?: InitializeResponse["serverVersion"];',
     '...(this.#initialized?.serverVersion ? { serverVersion: this.#initialized.serverVersion } : {}),',
+    'protocolVersion?: InitializeResponse["protocolVersion"];',
+    '...(this.#initialized?.protocolVersion ? { protocolVersion: this.#initialized.protocolVersion } : {}),',
 )
 READY_FRAGMENTS = (
     'if (this.#state === "stopped") return Promise.reject(new Error("harness host has stopped"));',

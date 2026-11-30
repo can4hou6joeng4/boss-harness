@@ -27,6 +27,8 @@ export interface HarnessConnectionStatus {
   capabilities?: InitializeResponse["capabilities"];
   /** 最近一次握手回执的内核版本；断开后保留，供关于页与诊断展示。 */
   serverVersion?: InitializeResponse["serverVersion"];
+  /** 最近一次握手回执的协议版本；与桌面协议常量分开展示，便于发现两端不一致。 */
+  protocolVersion?: InitializeResponse["protocolVersion"];
 }
 
 export interface HarnessHostOptions {
@@ -95,6 +97,7 @@ export class HarnessHostConnection {
       ...(this.#initialized ? { modelBridge: this.#initialized.modelBridge } : {}),
       ...(this.#initialized?.capabilities ? { capabilities: this.#initialized.capabilities } : {}),
       ...(this.#initialized?.serverVersion ? { serverVersion: this.#initialized.serverVersion } : {}),
+      ...(this.#initialized?.protocolVersion ? { protocolVersion: this.#initialized.protocolVersion } : {}),
     };
   }
 
