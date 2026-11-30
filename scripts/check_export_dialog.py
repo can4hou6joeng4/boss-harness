@@ -61,7 +61,7 @@ DIALOG_FRAGMENTS = (
     "data-export-owner={threadId}",
     "data-export-reveal",
     'const [revealStatus, setRevealStatus] = useState<"idle" | "shown" | "missing">("idle");',
-    'useEffect(() => { setRevealStatus("idle"); }, [status.kind]);',
+    '}, [status, targetId, clipboard.reset]);',
     "const reveal = async () => {",
     "const shown = await window.boss?.revealExported?.();",
     'setRevealStatus(shown ? "shown" : "missing");',

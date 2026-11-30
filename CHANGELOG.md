@@ -1,3 +1,9 @@
+## 0.2.0-rc.875 - 2026-11-30
+
+- 导出辅助操作回执随保存结果失效：此前第一份导出的复制 / 定位请求在第二份导出保存后完成，会把旧反馈显示在新文件下；连续定位乱序返回时也会覆盖最近一次点击。[Issue #3878](https://github.com/can4hou6joeng4/boss-harness/issues/3878) 现在按保存状态与目标变化调用共享剪贴板 `reset()`，定位复用 `attemptToken` 校验成功与失败结果，并在关闭、重开或卸载后作废旧请求。
+- 使用 ego lite 在隔离页面加载固定旧提交 `b4909582` 与修复版的真实 React 组件，以延迟桥接 / 剪贴板替身运行同组步骤：重新保存、定位乱序完成、旧失败晚到、关闭重开均在旧版复现，修复版丢弃旧反馈；当前有效请求的成功与失败提示正常。验证材料仅留本地，不代表 Electron 文件管理器或系统剪贴板完整验收。桌面指南、技术参考与现有构建一致性检查同步。
+- 源码候选更新为 npm `0.2.0-rc.875` 和 Python `0.2.0rc875`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.874 - 2026-11-30
 
 - 导出偏好记录用户选择而非强制视图：此前保存成功后记录 `effectiveView`，在只有完整日志、没有分支视图的会话里导出会把偏好写成 `log`，覆盖用户上次的真实选择。[Issue #3876](https://github.com/can4hou6joeng4/boss-harness/issues/3876) 现在记录 `view`（用户选项状态），请求仍按 `effectiveView` 发送、导出范围不变；`check_export_dialog.py` 固定 `rememberExportDefaults(view, format)` 并反向断言不得用 `effectiveView` 记忆偏好（109 项）。
