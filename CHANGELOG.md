@@ -1,3 +1,9 @@
+## 0.2.0-rc.823 - 2026-11-30
+
+- 错误文本脱敏覆盖 URL userinfo：`redact_secrets` 新增第五种形态，保留 scheme、抹掉 `user:pass@`；不含密码的 `scheme://user@` 保持不变，词边界仍为 ASCII。此前代理地址或带凭据端点的错误文本会泄露用户名与密码。[Issue #3772](https://github.com/can4hou6joeng4/boss-harness/issues/3772)
+- `session_export._URL_USERINFO` 同步排除方括号，避免导出占位符 `[已脱敏:凭据]` 被二次匹配而重复计数；`check_secret.py` 增加 URL userinfo、无密码不替换、ASCII 词前缀、重复脱敏幂等与中文 / Unicode 16.0 前缀用例（总项数 149 → 160）；`check_export_privacy.py` 的既有 URL 用例维持单次计数；技术参考同步口径与计数。rc.822 固定源码探针：`redact_secrets` 对 userinfo 返回原文，导出单次替换；修复版保留 scheme 并替换 userinfo，重复脱敏幂等。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.823` 和 Python `0.2.0rc823`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.822 - 2026-11-30
 
 - 错误文本脱敏覆盖 Cookie / Set-Cookie 头：`redact_secrets` 新增第四种凭据形态，保留头名与分隔符、抹掉整行值，引号包裹的头值同样覆盖，词边界仍为 ASCII。此前错误文本中的 Boss 会话 Cookie 会原样进入会话记录与外壳。[Issue #3770](https://github.com/can4hou6joeng4/boss-harness/issues/3770)
