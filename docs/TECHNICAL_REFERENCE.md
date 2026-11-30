@@ -153,7 +153,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_notifications_dialog.py`
 
-`scripts/check_notifications_dialog.py` 核对通知弹窗后台刷新失败的提示链路：`notificationRefresh.ts` 的 `staleRefreshNotice` 先 trim 原因，去掉结尾的中英文句号、感叹号与问号后拼接「刷新失败：原因。列表可能已过期，请重试。」，空白原因回退为「刷新失败。列表可能已过期，请重试。」。`NotificationsDialog.tsx` 重新加载前先清除提示并把 `readyNow` 置为 `false`，成功读取后置为 `true`、清除提示再写入列表；失败时仅在已有列表时展示提示并保留列表与计数，首次读取失败仍进入完整错误态。提示文本以 `role="status"` 渲染，右侧提供「重试」按钮并复用同一重载路径，空列表也能立即重试；样式使用警告色。反向断言旧的静默保留旧列表写法不得回归，失败分支必须先判断是否已有列表。行为侧用 Node 24 的类型剥离直接加载真实 `notificationRefresh.ts`，覆盖普通原因、首尾空白、结尾标点与空白回退 7 个用例。共 22 项结构、7 项行为。
+`scripts/check_notifications_dialog.py` 核对通知弹窗后台刷新失败的提示链路：`notificationRefresh.ts` 的 `staleRefreshNotice` 先 trim 原因，去掉结尾的中英文句号、感叹号与问号后拼接「刷新失败：原因。列表可能已过期，请重试。」，空白原因回退为「刷新失败。列表可能已过期，请重试。」。`NotificationsDialog.tsx` 重新加载前先清除提示并把 `readyNow` 置为 `false`，成功读取后记录同一时刻的 `now` 与 `updatedAt`、清除提示再写入列表；到期计时推进只改 `now`，最近成功刷新时间只在成功读取时写入。失败时仅在已有列表时展示提示并保留列表与计数，首次读取失败仍进入完整错误态。列表工具栏与空态显示 `HH:mm:ss 更新`，空态另提供「刷新」按钮。提示文本以 `role="status"` 渲染，右侧提供「重试」按钮并复用同一重载路径，空列表也能立即重试；样式使用警告色。反向断言旧的静默保留旧列表写法不得回归，失败分支必须先判断是否已有列表，计时推进不得改写最近成功刷新时间。行为侧用 Node 24 的类型剥离直接加载真实 `notificationRefresh.ts`，覆盖普通原因、首尾空白、结尾标点与空白回退 7 个用例。共 28 项结构、7 项行为。
 
 ### `check_window_state.py`
 

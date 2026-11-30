@@ -29,8 +29,13 @@ TARGET_FRAGMENTS = (
 
 DIALOG_FRAGMENTS = (
     'import { staleRefreshNotice } from "../data/notificationRefresh";',
+    'import { formatLocalClock } from "../data/timeFormat";',
     'const [refreshNotice, setRefreshNotice] = useState("");',
     "const readyNow = useRef(false);",
+    "updatedAt: number }",
+    "const now = Date.now();",
+    "{formatLocalClock(new Date(state.updatedAt))} 更新",
+    '<button className="secondary-button" onClick={retry}>刷新</button>',
     'readyNow.current = false;\n    setRefreshNotice("");\n    setState({ status: "loading" });',
     'readyNow.current = true;\n        setRefreshNotice("");',
     "const message = harnessErrorText(cause);",
@@ -49,8 +54,8 @@ STYLE_FRAGMENTS = (
 DIALOG_ORDER = (
     # 进入加载态前先清掉旧提示并标记当前没有可保留的列表。
     'readyNow.current = false;\n    setRefreshNotice("");\n    setState({ status: "loading" });',
-    # 成功读取先恢复列表标记并清除提示，再写入新列表。
-    'readyNow.current = true;\n        setRefreshNotice("");\n        setState({ status: "ready", approvals: result.approvals',
+    # 成功读取先记录同一时刻的倒计时与最近刷新时间，再恢复列表标记、清除提示并写入新列表。
+    'const now = Date.now();\n        readyNow.current = true;\n        setRefreshNotice("");\n        // `now` 还负责到期倒计时，会随每次刷新推进；`updatedAt` 只在成功读取时更新。\n        setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now, updatedAt: now });',
     # 失败时已有列表走提示，只有首次读取失败才进入完整错误态。
     "const message = harnessErrorText(cause);\n"
     "        // 后台刷新失败保留已有列表并提示可能过期；首次读取失败才展示完整错误与重试。\n"
@@ -136,8 +141,8 @@ def _check_documentation() -> None:
     docs = _read(DOCS)
     if "`check_notifications_dialog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notifications_dialog.py")
-    if "共 22 项结构、7 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 22 项结构、7 项行为")
+    if "共 28 项结构、7 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 28 项结构、7 项行为")
 
 
 def check_notifications_dialog() -> tuple[int, int]:
@@ -153,7 +158,12 @@ def check_notifications_dialog() -> tuple[int, int]:
         raise ValueError(f"{DIALOG} 的后台刷新失败必须显式提示列表可能过期，不能静默保留")
     if re.search(r"cause => \{\s*if \(cancelled\) return;\s*setState\(\{ status: \"error\"", dialog):
         raise ValueError(f"{DIALOG} 的刷新失败必须先判断是否已有列表")
-    structure += 2
+    # 计时推进只改 now，最近成功时间必须保持不变。
+    if "{ ...previous, now: Date.now(), updatedAt" in dialog:
+        raise ValueError(f"{DIALOG} 的到期计时推进不得改写最近成功刷新时间")
+    if dialog.count("updatedAt: now") != 1:
+        raise ValueError(f"{DIALOG} 的最近成功刷新时间只能在成功读取时写入一次")
+    structure += 3
     _check_documentation()
     return structure, _behaviors()
 
