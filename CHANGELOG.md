@@ -1,3 +1,8 @@
+## 0.2.0-rc.851 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.850` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `7c963ccb`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3830](https://github.com/can4hou6joeng4/boss-harness/issues/3830)
+- 源码候选更新为 npm `0.2.0-rc.851` 和 Python `0.2.0rc851`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.850 - 2026-11-30
 
 - 导出已知凭据覆盖 JSON 转义与 URL 编码变体：`session_export.Redactor.sensitive` 原先只按原值字面替换，再调用 `redact_secrets(text)`；导出文本中的 JSON 字符串转义形式与 URL percent-encoded 形式会漏掉。现在把 `self.secrets` 作为 `extra` 传入，沿用原值计数与占位符转换，变体替换计入凭据计数。[Issue #3828](https://github.com/can4hou6joeng4/boss-harness/issues/3828)
