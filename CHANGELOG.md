@@ -1,3 +1,8 @@
+## 0.2.0-rc.841 - 2026-11-30
+
+- README 增加常见问题：回答与直接接模型、14 项工具范围、会话与附件数据路径、写操作未知态、无模型模式与平台支持五个问题；顶部导航增加 FAQ 入口，首页仍不含版本号与批次清单。[Issue #3810](https://github.com/can4hou6joeng4/boss-harness/issues/3810)
+- 源码候选更新为 npm `0.2.0-rc.841` 和 Python `0.2.0rc841`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.840 - 2026-11-30
 
 - 脱敏覆盖签名参数与 Express session Cookie：新增 `signature` / `Signature-256`、`sig`、`connect.sid` 键名，`X-Amz-Signature=…`、`sig=…`、`SharedAccessSignature=sv=…&sig=…`、`connect.sid=s%3A…` 均整值替换；裸值允许 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名（如 `X-Hub-Signature-256: sha256=…`）整值替换，`signal=` / `signature_v2=` 等普通词不误替换。[Issue #3808](https://github.com/can4hou6joeng4/boss-harness/issues/3808)
