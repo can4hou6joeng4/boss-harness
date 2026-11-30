@@ -39,6 +39,12 @@ PATTERN_FRAGMENTS = (
     r"|gh[pousr]_[A-Za-z0-9]{36,}",
     r"|github_pat_[A-Za-z0-9_]{22,}",
     r"|hf_[A-Za-z0-9]{30,}",
+    r"|gsk_[A-Za-z0-9]{40,}",
+    r"|xai-[A-Za-z0-9]{40,}",
+    r"|pplx-[A-Za-z0-9]{30,}",
+    r"|r8_[A-Za-z0-9]{30,}",
+    r"|fw_[A-Za-z0-9]{30,}",
+    r"|esecret_[A-Za-z0-9]{20,}",
     r"|xox[abposr]-[A-Za-z0-9-]{10,}",
     r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}",
     r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
@@ -134,7 +140,7 @@ REDACT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme，引号包裹的值整段替换并保留引号）、厂商密钥（AWS / Google / GitHub / GitLab（PAT / runner / trigger / deploy / SCIM / feed）/ npm / PyPI / HuggingFace / Slack（含 app token）/ Docker / SendGrid / Terraform Cloud / Stripe（含 webhook signing secret）/ Google OAuth / DigitalOcean / Supabase 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password/passphrase 赋值形式（引号值整段替换并保留引号，裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与 `~`）并保留 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名整值替换；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme，引号包裹的值整段替换并保留引号）、厂商密钥（AWS / Google / GitHub / GitLab（PAT / runner / trigger / deploy / SCIM / feed）/ npm / PyPI / HuggingFace / Groq / xAI / Perplexity / Replicate / Fireworks / Anyscale / Slack（含 app token）/ Docker / SendGrid / Terraform Cloud / Stripe（含 webhook signing secret）/ Google OAuth / DigitalOcean / Supabase 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password/passphrase 赋值形式（引号值整段替换并保留引号，裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与 `~`）并保留 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名整值替换；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
 )
 
 
@@ -362,6 +368,12 @@ def _behavior_checks() -> int:
         ("GitHub token", "ghp_" + "a" * 36),
         ("GitHub PAT", "github_pat_" + "b" * 22),
         ("HuggingFace token", "hf_" + "c" * 30),
+        ("Groq key", "gsk_" + "p" * 40),
+        ("xAI key", "xai-" + "u" * 40),
+        ("Perplexity key", "pplx-" + "v" * 30),
+        ("Replicate token", "r8_" + "w" * 30),
+        ("Fireworks key", "fw_" + "x" * 30),
+        ("Anyscale key", "esecret_" + "y" * 20),
         ("Slack token", "xoxb-" + "d" * 10),
         ("Stripe secret", "sk_live_" + "e" * 16),
         ("GitLab token", "glpat-" + "f" * 20),

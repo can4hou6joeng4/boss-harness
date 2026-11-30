@@ -1,3 +1,9 @@
+## 0.2.0-rc.869 - 2026-11-30
+
+- 脱敏覆盖模型服务凭据前缀：`redact_secrets` 新增 Groq `gsk_`、xAI `xai-`、Perplexity `pplx-`、Replicate `r8_`、Fireworks `fw_`、Anyscale `esecret_` 六个固定前缀分支，长度下限按各自公开格式（40 / 40 / 30 / 30 / 30 / 20）。[Issue #3866](https://github.com/can4hou6joeng4/boss-harness/issues/3866) rc.868 固定源码（`1b838692`）探针：六类令牌旧版均返回原文，修复版整值替换。
+- `check_secret.py` 的厂商清单、长度下限与 ASCII 词前缀核对同步，检查项 368 → 410；技术参考更新厂商列表与总项数。
+- 源码候选更新为 npm `0.2.0-rc.869` 和 Python `0.2.0rc869`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.868 - 2026-11-30
 
 - 在文件夹中显示提供结果反馈：导出成功后点击按钮，按主进程 `revealExported()` 返回的布尔结果显示「已在文件管理器中显示。」；没有记录或调用抛错时提示「未能定位文件，请按保存的文件名手动打开。」。改选项或重新保存后回执清空；调用仍不传参数，路径只留在主进程。[Issue #3864](https://github.com/can4hou6joeng4/boss-harness/issues/3864)
