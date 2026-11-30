@@ -1,3 +1,8 @@
+## 0.2.0-rc.839 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.838` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `6db1546d`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3806](https://github.com/can4hou6joeng4/boss-harness/issues/3806)
+- 源码候选更新为 npm `0.2.0-rc.839` 和 Python `0.2.0rc839`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.838 - 2026-11-30
 
 - 脱敏覆盖引号包裹的 Bearer / Basic 令牌：`redact_secrets` 的 Bearer / Basic 分支原先要求 scheme 后直接是 token68 字符，`Authorization: Bearer "…"`、`Authorization: Bearer '…'`、`Basic "…"` 会原样进入错误文本与会话记录；现在令牌允许双引号或单引号包裹，保留 scheme 与引号、整值替换，裸令牌与不足 6 个字符的引号令牌保持既有行为。[Issue #3803](https://github.com/can4hou6joeng4/boss-harness/issues/3803)
