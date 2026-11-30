@@ -1,3 +1,9 @@
+## 0.2.0-rc.861 - 2026-11-30
+
+- 导出检查自动核对技术参考计数与标识打码：`check_export_privacy.py` 的「总项数」此前只打印不核对，`_job_identifier()` / `_scrub_usage()` 的 `personal()` 只在全文件字符串层面检查，挪到其他方法后检查仍通过。[Issue #3850](https://github.com/can4hou6joeng4/boss-harness/issues/3850) 现在新增方法级断言（两个方法体内必须同时调用 `sensitive()` 与 `personal()`），并把总项数与 `docs/TECHNICAL_REFERENCE.md` 的「总项数 N」互核，不一致时给出固定文案。
+- 验证：模拟把 `personal()` 移出 `_job_identifier()` 报出「必须同时脱敏并打码个人信息」；技术参考改为 281 报出「应为总项数 282」；恢复后通过，总项数 280 → 282。技术参考同步描述与计数。
+- 源码候选更新为 npm `0.2.0-rc.861` 和 Python `0.2.0rc861`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.860 - 2026-11-30
 
 - 导出摘要任务标识同样按个人信息打码：分支摘要与压缩摘要的 `summaryJobId` 只经 `_job_identifier()` 的 `sensitive()`，用量明细的 `summaryJobs[].jobId` / `turns[].turnId` / `throughTurnId` 只经 `_scrub_usage()` 的 `sensitive()`，未跟进标识字段打码个人信息的不变量。[Issue #3848](https://github.com/can4hou6joeng4/boss-harness/issues/3848) 现在两处都追加 `personal()`，与 `entryId` 等其他标识字段一致。
