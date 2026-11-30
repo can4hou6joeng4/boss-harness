@@ -51,10 +51,15 @@ REMOVE_FRAGMENTS = (
 
 DIALOG_FRAGMENTS = (
     "rememberRecentSearch, removeRecentSearch, RECENT_SEARCH_MIN_LENGTH",
-    '<span className="search-recent-item" key={term}>',
+    "const pendingRecentFocus = useRef<number | null>(null);",
+    '<div className="search-recent" role="group" aria-label="最近搜索" ref={recentRef}>',
+    '{recent.map((term, index) => <span className="search-recent-item" key={term}>',
     'className="search-recent-chip" title={term}',
     'aria-label={`从最近搜索中移除「${term}」`}',
-    "onClick={() => setRecent(removeRecentSearch(term))}",
+    "onClick={() => { pendingRecentFocus.current = index; setRecent(removeRecentSearch(term)); }}",
+    "onClick={() => { pendingRecentFocus.current = 0; clearRecentSearches(); setRecent([]); }}",
+    'const target = buttons?.length ? buttons[Math.min(index, buttons.length - 1)] : null;',
+    "if (target) target.focus(); else inputRef.current?.focus();",
 )
 
 ORDERED = (
@@ -134,7 +139,10 @@ def check_recent_search() -> int:
         raise ValueError(f"{RECENT} 的逐条移除必须用 NFKC 小写归一化键匹配")
     if re.search(r"JSON\.stringify\(readRecentSearches\(\)\)", recent):
         raise ValueError(f"{RECENT} 的逐条移除必须写回过滤后的列表")
-    return checked + 4
+    # 移除与清除都必须先记录焦点目标，不能让触发按钮卸载后焦点落回页面根部。
+    if re.search(r"onClick=\{\(\) => setRecent\(removeRecentSearch\(term\)\)\}", dialog):
+        raise ValueError(f"{DIALOG} 的逐条移除必须在更新列表前记录焦点目标")
+    return checked + 5
 
 
 def main() -> int:
@@ -143,7 +151,7 @@ def main() -> int:
     except ValueError as error:
         print(f"最近搜索核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"最近搜索一致：{checked} 项阈值来源、去重、逐条移除与存储回退")
+    print(f"最近搜索一致：{checked} 项阈值来源、去重、逐条移除、焦点回退与存储回退")
     return 0
 
 
