@@ -399,6 +399,14 @@ def _behavior_checks() -> int:
     checked += _expect_value(redactor.counts["secrets"], 1, "connect.sid 计数")
 
     redactor = Redactor(secrets=[], paths=[])
+    base64_key = "api" + "_key"
+    base64_value = "YWJj" + "ZGVm+Z2hp/w=="
+    checked += _expect_value(
+        redactor.sensitive(f"{base64_key}={base64_value}"),
+        f"{base64_key}={SECRET_MARK}", "base64 裸赋值")
+    checked += _expect_value(redactor.counts["secrets"], 1, "base64 裸赋值计数")
+
+    redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
         redactor.sensitive('Cookie: a="1"; session=abc123'),
         f"Cookie: {SECRET_MARK}", "Cookie 引号片段后续")

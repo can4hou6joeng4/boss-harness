@@ -1,3 +1,9 @@
+## 0.2.0-rc.842 - 2026-11-30
+
+- 脱敏覆盖含 base64 字符的裸赋值凭据：赋值形态的裸值原先只接受 `[A-Za-z0-9._\-%]`，`token=abc+def/ghi==` 完全不替换，`api_key=YWJjZGVm+Z2hp/w==` 只替换 `+` 前的前缀、其余片段明文保留；现在裸值接受 token68 / base64 字符（`+` / `/` / `=` / `~`）并保留 `%` 编码，在 `&` 等分隔符前停止，不吞并后续字段。[Issue #3812](https://github.com/can4hou6joeng4/boss-harness/issues/3812)
+- `check_secret.py` 增加 base64 裸赋值与分隔符用例（总项数 273 → 275）；`check_export_privacy.py` 增加 base64 裸赋值导出回归（总项数 246 → 248）；技术参考同步口径与计数。rc.841 固定源码探针：含 `+` 的值旧版整值漏替换或只替换前缀；修复版整值替换且保留 `&next=1`。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.842` 和 Python `0.2.0rc842`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.841 - 2026-11-30
 
 - README 增加常见问题：回答与直接接模型、14 项工具范围、会话与附件数据路径、写操作未知态、无模型模式与平台支持五个问题；顶部导航增加 FAQ 入口，首页仍不含版本号与批次清单。[Issue #3810](https://github.com/can4hou6joeng4/boss-harness/issues/3810)
