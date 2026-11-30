@@ -1,3 +1,8 @@
+## 0.2.0-rc.872 - 2026-11-30
+
+- 状态页同步 `v0.2.0-rc.871` 已发布状态：2026-11-30 核对远程 annotated tag 指向 `79fe1812706b6186877dc69b218d4b8274ef7d6a`，Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致；wheel 中 59 项内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境安装通过（`--version`、`--help` 与 `--check --provider none`）。`docs/STATUS.md` 更新英文摘要、发布状态与下一次发布入口。[Issue #3872](https://github.com/can4hou6joeng4/boss-harness/issues/3872)
+- 源码候选更新为 npm `0.2.0-rc.872` 和 Python `0.2.0rc872`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.871 - 2026-11-30
 
 - 脱敏覆盖 SaaS 凭据前缀：`redact_secrets` 新增 Notion `secret_`、Shopify `shpat_` / `shpca_` / `shppa_` / `shpss_`、Google OAuth client secret `GOCSPX-`、Figma `figd_`、Linear `lin_api_`、Mailgun `key-`、Postman `PMAK-`、PlanetScale `pscale_pw_` / `pscale_tkn_`、Doppler `dp.pt.` 等、Twilio API Key `SK` + 32 位十六进制、RubyGems `rubygems_` 分支，长度下限按各自公开格式，长令牌以开区间整段替换。[Issue #3870](https://github.com/can4hou6joeng4/boss-harness/issues/3870) rc.870 固定源码（`c9569282`）探针：11 类令牌旧版均返回原文，修复版整值替换。
