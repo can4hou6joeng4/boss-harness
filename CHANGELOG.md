@@ -1,3 +1,9 @@
+## 0.2.0-rc.853 - 2026-11-30
+
+- 导出时间字段同样默认脱敏：回合头 `startedAt` / `completedAt`、分支摘要与压缩摘要的 `createdAt`、会话元数据 `createdAt` 此前按持久记录原值导出，外部改写会话文件可让凭据随导出离开工作台。[Issue #3834](https://github.com/can4hou6joeng4/boss-harness/issues/3834) 现在统一经长度校验（64）与 `Redactor.sensitive()`；合法 ISO 时间不变，非法值按缺失显示。
+- `check_export_privacy.py` 端到端用例把已知凭据写入回合起止时间，断言正文无明文、计数 13 处（与上一轮标识字段合并断言）；技术参考同步口径。rc.852 固定源码探针：旧版明文保留、计数 0，修复版正文无明文、计数 2。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.853` 和 Python `0.2.0rc853`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.852 - 2026-11-30
 
 - 导出标识与状态字段同样默认脱敏：`session_export` 的工具条目 `itemId` / `toolName` / `errorCode`、消息 `itemId` 与附件 `mediaType`、分支摘要与压缩摘要的 `entryId` 及问题记录、回合头 `provider` / `failureCode`、工具来源 `ref` / `queriedAt`、执行状态 `execution.state`，以及队列项的 `queueId` / `failureCode`，此前只做类型与长度校验，外部改写的持久记录可把凭据带进导出。[Issue #3832](https://github.com/can4hou6joeng4/boss-harness/issues/3832) 现在统一经 `Redactor.sensitive()`，正常枚举值行为不变。

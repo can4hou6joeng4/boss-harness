@@ -87,7 +87,7 @@ EXPORT_THREAD_FRAGMENTS = (
     '"truncated": keep < len(units), "turnCount": len(exporter.turns), "exportedTurnCount": exported_turns,',
     '"content": content, "bytes": len(content.encode("utf-8")), "maxBytes": max_bytes,',
     '"suggestedFileName": _suggested_file_name(thread_id, meta["view"], extension),',
-    '"createdAt": self.thread.get("createdAt"), "view": "branch" if self.branch else "log",',
+    '"createdAt": self._identifier(self.thread.get("createdAt"), 64), "view": "branch" if self.branch else "log",',
 )
 FORBIDDEN_WRITES = (
     "write_text(",
@@ -905,7 +905,9 @@ def _export_thread_checks() -> int:
             ident_id = store.create("标识脱敏")["id"]
             store.append(ident_id, Entry(
                 type="turn", payload={"turnId": "turn-1", "status": "completed",
-                                      "provider": f"lane-{secret}"}))
+                                      "provider": f"lane-{secret}",
+                                      "startedAt": f"start-{secret}",
+                                      "completedAt": f"done-{secret}"}))
             store.append(ident_id, Entry(
                 type="item", id=f"item-{secret}",
                 payload={"kind": "userMessage", "turnId": "turn-1",
@@ -919,7 +921,7 @@ def _export_thread_checks() -> int:
                          "source": {"ref": f"ref-{secret}", "queriedAt": "2026-01-01T00:00:00Z"},
                          "toolArguments": {"query": "x"}, "result": {"error": "boom"}}))
             store.append(ident_id, Entry(
-                type="branch_summary", id=f"entry-{secret}",
+                type="branch_summary", id=f"entry-{secret}", timestamp=f"ts-{secret}",
                 payload={"summary": "摘要", "abandonedTurnIds": [], "targetTurnId": "turn-1"}))
             store.append(ident_id, Entry(
                 type="queue",
@@ -930,7 +932,7 @@ def _export_thread_checks() -> int:
                 max_bytes=MIN_EXPORT_BYTES, server_version=version, secrets=(secret,))
             checked += _expect_value(
                 (secret in identifiers["content"], identifiers["redactions"]["secrets"]),
-                (False, 11), "标识字段脱敏（11 处）")
+                (False, 13), "标识与时间字段脱敏（13 处）")
     return checked
 
 
