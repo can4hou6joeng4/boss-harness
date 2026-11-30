@@ -1,3 +1,9 @@
+## 0.2.0-rc.819 - 2026-11-30
+
+- 错误文本脱敏补齐独立 JWT 与 PEM 私钥：`redact_secrets` 的厂商密钥分支新增 `eyJ` 三段 JWT（长度下限与导出模块一致）和 `-----BEGIN … PRIVATE KEY…-----` 至对应 END 的整块匹配，PEM 不要求前置词边界，`PUBLIC KEY` 不受影响。此前裸 JWT 与 PEM 私钥会原样进入错误文本并落盘；导出也只遮住 PEM 正文、保留 BEGIN / END 行。[Issue #3763](https://github.com/can4hou6joeng4/boss-harness/issues/3763)
+- `check_secret.py` 增加 JWT 识别、长度下限、ASCII 词前缀与 PEM 多行整体替换、无词前缀、OpenSSH 变体、公钥不替换用例（总项数 120 → 133）；`check_export_privacy.py` 增加 PEM 经导出管线的回归用例（总项数 205 → 207）；技术参考同步口径与计数。rc.818 固定源码探针：`redact_secrets` 对裸 JWT 与 PEM 私钥返回原文，导出保留 armoring；修复版均整体替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.819` 和 Python `0.2.0rc819`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.818 - 2026-11-30
 
 - 错误文本与会话导出补齐云厂商密钥脱敏：`redact_secrets` 原先只识别 `sk-` 前缀，AWS access key ID（`AKIA…`）、Google API key（`AIza…`）、GitHub token（`ghp_…` / `github_pat_…`）、HuggingFace（`hf_…`）、Slack（`xox…`）与 Stripe `sk_live_` / `pk_test_` 等短密钥会原样进入错误文本与导出；现在统一按厂商公开前缀与长度抹除，词边界仍固定 ASCII。[Issue #3761](https://github.com/can4hou6joeng4/boss-harness/issues/3761)

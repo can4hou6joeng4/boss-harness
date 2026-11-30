@@ -350,6 +350,13 @@ def _behavior_checks() -> int:
         checked += _expect_value(redactor.counts["secrets"], 1, f"{label} 计数")
 
     redactor = Redactor(secrets=[], paths=[])
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ"
+    pem = f"-----BEGIN {'RSA PRIVATE KEY'}-----\n{body}\n-----END {'RSA PRIVATE KEY'}-----"
+    checked += _expect_value(
+        redactor.sensitive(f"key {pem} end"), f"key {SECRET_MARK} end", "PEM 私钥整体")
+    checked += _expect_value(redactor.counts["secrets"], 1, "PEM 私钥计数")
+
+    redactor = Redactor(secrets=[], paths=[])
     # 运行时拼出测试用 JWT 形态，避免仓库里出现可被密钥扫描误判的完整令牌字面量。
     jwt = ".".join(("e" + "yJhbGciOiJIUzI1NiJ9", "e" + "yJzdWIiOiIxMjM0NTY3ODkwIn0",
                     "c2lnbmF0dXJl"))
