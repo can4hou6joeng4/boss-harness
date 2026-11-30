@@ -7,13 +7,14 @@ import { approvalRemainingText, groupPendingApprovals, nextApprovalIndex } from 
 import { notificationGroupLabel } from "../data/notificationLabels";
 import { staleRefreshNotice } from "../data/notificationRefresh";
 import { harnessErrorText, listPendingApprovals } from "../data/harnessBridge";
+import { formatLocalClock } from "../data/timeFormat";
 import { sessionRows } from "../data/sessionRows";
 import { createSingleFlightReload } from "../data/singleFlightReload";
 import type { ProjectFolder, SessionItem } from "../data/mockData";
 
 type PendingState =
   | { status: "loading" }
-  | { status: "ready"; approvals: PendingApproval[]; truncated: boolean; total?: number; now: number }
+  | { status: "ready"; approvals: PendingApproval[]; truncated: boolean; total?: number; now: number; /** 最近一次成功读取的时间；后台失败不更新。 */ updatedAt: number }
   | { status: "error"; message: string };
 
 export function NotificationsDialog({ folders, preview = false, refreshToken, onSelect, onOpenMessage, onLoaded, onClose }: {
@@ -49,9 +50,11 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
     const refresh = createSingleFlightReload(() => listPendingApprovals(100).then(
       result => {
         if (cancelled) return;
+        const now = Date.now();
         readyNow.current = true;
         setRefreshNotice("");
-        setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now: Date.now() });
+        // `now` 还负责到期倒计时，会随每次刷新推进；`updatedAt` 只在成功读取时更新。
+        setState({ status: "ready", approvals: result.approvals, truncated: result.truncated, total: result.total, now, updatedAt: now });
         loaded.current?.(result);
       },
       cause => {
@@ -122,12 +125,14 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
         <button className="secondary-button" onClick={retry}>重试</button>
       </div>}
       {!preview && state.status === "ready" && state.approvals.length === 0 && <div className="notification-empty">
-        <IconNotification size={32} /><h3>目前没有新通知</h3><p>需要你确认的操作会在聊天中显示。</p><span><IconCheck size={13} />当前工作区</span>
+        <IconNotification size={32} /><h3>目前没有新通知</h3><p>需要你确认的操作会在聊天中显示。</p>
+        <span><IconCheck size={13} />当前工作区 · {formatLocalClock(new Date(state.updatedAt))} 更新</span>
+        <button className="secondary-button" onClick={retry}>刷新</button>
       </div>}
       {!preview && state.status === "ready" && state.approvals.length > 0 && <div onKeyDown={onListKeyDown}>
         <div className="notification-toolbar">
           <span title={state.truncated ? "内核还有待审批项未放入本次列表；处理当前项后刷新查看。" : undefined}>
-            {state.total ?? state.approvals.length} 项等待你确认{state.truncated ? "（仍有其他项未显示）" : ""} · ↑ ↓ 选择
+            {state.total ?? state.approvals.length} 项等待你确认{state.truncated ? "（仍有其他项未显示）" : ""} · ↑ ↓ 选择 · {formatLocalClock(new Date(state.updatedAt))} 更新
           </span>
           <button className="secondary-button" onClick={retry}>刷新</button>
         </div>
