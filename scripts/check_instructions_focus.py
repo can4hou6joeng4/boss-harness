@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""核对工作区说明编辑器关闭与保存后的键盘焦点。
+
+工作区常驻说明使用内联编辑器：关闭会卸载「编辑」与「保存」按钮，焦点退回页面
+根部；保存期间「保存」按钮被禁用并显示「正在保存…」，完成（含失败）后焦点也
+不会回来。`WorkspaceInstructionsSection.tsx` 在关闭时记录回执，等编辑入口重新
+出现且可用后结算；`WorkspaceInstructionsEditor.tsx` 在保存开始时记录回执，等
+保存结束、按钮恢复后结算。两处都只在焦点仍位于页面根部或目标按钮时接管，用户
+已移到别处时不抢占。`instructionsFocus.ts` 只表达判定本身；这里静态核对模块与
+两处接线，并用 Node 加载真实纯函数试算边界。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = "apps/desktop/src/renderer/src/data/instructionsFocus.ts"
+SECTION = "apps/desktop/src/renderer/src/components/WorkspaceInstructionsSection.tsx"
+EDITOR = "apps/desktop/src/renderer/src/components/WorkspaceInstructionsEditor.tsx"
+DOCS = "docs/TECHNICAL_REFERENCE.md"
+
+DATA_FRAGMENTS = (
+    " * 工作区说明的编辑入口或保存按钮重新出现后是否把键盘焦点交回。",
+    "export function shouldFocusInstructionsEntry(",
+    "  present: boolean,",
+    "  idle: boolean,",
+    "  onTrigger: boolean,",
+    "  return present && (idle || onTrigger);",
+)
+
+SECTION_FRAGMENTS = (
+    'import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";',
+    "/** 关闭内联编辑器回执：编辑入口重新出现且可用后把焦点交回该按钮。 */",
+    "const closeFocus = useRef(false);",
+    "data-instructions-edit",
+    "onClose={() => { closeFocus.current = true; setEditing(false); }}",
+    "if (editing || !closeFocus.current) return;",
+    "if (!props.editable || !props.connected || reading) return;",
+    "const onTrigger = active instanceof HTMLElement && active.dataset.instructionsEdit !== undefined;",
+    'const button = sectionRef.current?.querySelector<HTMLButtonElement>("[data-instructions-edit]") ?? null;',
+    "if (!shouldFocusInstructionsEntry(button !== null, active === null || active === document.body, onTrigger)) return;",
+    "button?.focus();",
+    "}, [editing, reading, props.editable, props.connected]);",
+)
+
+EDITOR_FRAGMENTS = (
+    'import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";',
+    "/** 保存回执：按钮在保存期间禁用，结束（含失败）后恢复时把焦点交回该按钮。 */",
+    "const saveFocus = useRef(false);",
+    "const rootRef = useRef<HTMLDivElement>(null);",
+    "saveFocus.current = true;",
+    "if (!saveFocus.current || saving) return;",
+    "const onTrigger = active instanceof HTMLElement && active.dataset.instructionsSave !== undefined;",
+    'const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-instructions-save]") ?? null;',
+    "if (!shouldFocusInstructionsEntry(button !== null, active === null || active === document.body, onTrigger)) return;",
+    "button?.focus();",
+    "}, [saving, info, loading]);",
+    "data-instructions-save",
+    '<div className="context-panel-instructions-editor" ref={rootRef}>',
+)
+
+NODE_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { shouldFocusInstructionsEntry } = await import(pathToFileURL(process.argv[1]).href);
+const cases = [
+  [true, true, false],
+  [true, false, true],
+  [true, false, false],
+  [false, true, true],
+  [true, true, true],
+  [false, false, false],
+];
+process.stdout.write(JSON.stringify(cases.map(([present, idle, onTrigger]) => shouldFocusInstructionsEntry(present, idle, onTrigger))));
+"""
+
+EXPECTED = (True, True, False, False, True, False)
+
+
+def _read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
+    missing = [fragment for fragment in fragments if fragment not in text]
+    if missing:
+        raise ValueError(f"{label} 缺少：" + "、".join(missing))
+    return len(fragments)
+
+
+def _expect_order(text: str, first: str, second: str, label: str) -> int:
+    start = text.find(first)
+    if start < 0:
+        raise ValueError(f"{label} 缺少：{first}")
+    end = text.find(second, start)
+    if end < 0:
+        raise ValueError(f"{label} 缺少后续：{second}")
+    return 1
+
+
+def _reject(condition: bool, message: str) -> None:
+    if condition:
+        raise ValueError(message)
+
+
+def _check_structure() -> int:
+    section = _read(SECTION)
+    editor = _read(EDITOR)
+    count = _expect(DATA_FRAGMENTS, _read(TARGET), TARGET)
+    count += _expect(SECTION_FRAGMENTS, section, SECTION)
+    count += _expect(EDITOR_FRAGMENTS, editor, EDITOR)
+
+    count += _expect_order(
+        section,
+        "closeFocus.current = true;",
+        "setEditing(false);",
+        "关闭回执必须在收起编辑器之前记录",
+    )
+    count += _expect_order(
+        editor,
+        "saveFocus.current = true;",
+        "setSaving(true);",
+        "保存回执必须在进入保存态之前记录",
+    )
+    count += _expect_order(
+        editor,
+        'const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-instructions-save]") ?? null;',
+        "button?.focus();",
+        "先定位保存按钮，再按纯函数结论决定是否聚焦",
+    )
+    return count
+
+
+def _check_reverse() -> None:
+    data = _read(TARGET)
+    section = _read(SECTION)
+    editor = _read(EDITOR)
+    for banned in ("document.", "window.", "Date.now", ".focus("):
+        _reject(banned in data, f"{TARGET} 不应依赖 DOM 或时间：出现 {banned}")
+    _reject(
+        section.count("data-instructions-edit") != 2,
+        "编辑入口标记应只出现在按钮与其定位选择器上",
+    )
+    _reject(
+        editor.count("data-instructions-save") != 2,
+        "保存按钮标记应只出现在按钮与其定位选择器上",
+    )
+    _reject(
+        section.count("shouldFocusInstructionsEntry(") != 1,
+        "关闭路径的是否接管判定只能经由纯函数试算一次",
+    )
+    _reject(
+        editor.count("shouldFocusInstructionsEntry(") != 1,
+        "保存路径的是否接管判定只能经由纯函数试算一次",
+    )
+    _reject(
+        section.count("closeFocus.current = true") != 1,
+        "关闭回执只能记录一次",
+    )
+    _reject(
+        editor.count("saveFocus.current = true") != 1,
+        "保存回执只能记录一次",
+    )
+    _reject(
+        "if (editing || !closeFocus.current) return;" not in section,
+        "编辑器仍打开时不能结算关闭回执",
+    )
+    _reject(
+        "if (!saveFocus.current || saving) return;" not in editor,
+        "保存仍在进行时不能结算保存回执",
+    )
+
+
+def _run_node(target: Path) -> list:
+    try:
+        result = subprocess.run(
+            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 工作区说明焦点试算超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 工作区说明焦点试算失败，请核对 Node.js 24+ 与 instructionsFocus.ts"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的工作区说明焦点结果") from None
+    if not isinstance(payload, list):
+        raise ValueError("Node 未返回工作区说明焦点列表")
+    return payload
+
+
+def _check_behaviors() -> int:
+    actual = _run_node(ROOT / TARGET)
+    if len(actual) != len(EXPECTED):
+        raise ValueError(f"工作区说明焦点用例数量变化：期望 {len(EXPECTED)}，实际 {len(actual)}")
+    for index, (got, want) in enumerate(zip(actual, EXPECTED)):
+        if got != want:
+            raise ValueError(f"工作区说明焦点第 {index + 1} 个用例不符：期望 {want!r}，实际 {got!r}")
+    return len(EXPECTED)
+
+
+def _check_documentation() -> None:
+    docs = _read(DOCS)
+    if "`check_instructions_focus.py`" not in docs:
+        raise ValueError(f"{DOCS} 缺少 check_instructions_focus.py")
+    if "(#check_instructions_focuspy)" not in docs:
+        raise ValueError(f"{DOCS} 索引缺少 check_instructions_focus.py 链接")
+    if "共 34 项结构、6 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_instructions_focus.py 检查 34 项结构、6 项行为")
+
+
+def check_instructions_focus() -> tuple[int, int]:
+    structure = _check_structure()
+    _check_reverse()
+    behavior = _check_behaviors()
+    _check_documentation()
+    return structure, behavior
+
+
+def main() -> int:
+    try:
+        structure, behavior = check_instructions_focus()
+    except (OSError, ValueError) as error:
+        print(f"工作区说明焦点核对失败，{error}", file=sys.stderr)
+        return 2
+    print(f"工作区说明焦点一致：{structure} 项结构、{behavior} 项行为")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
