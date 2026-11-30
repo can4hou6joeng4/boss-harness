@@ -14,6 +14,7 @@ BOSS Harness 是开发中的开源项目；`main` 是开发分支，源码候选
 ## 开发与契约
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): 仓库治理、环境、门禁、提交格式与 PR 约定
+- [AGENTS.md](AGENTS.md): 编码 Agent 与贡献者的仓库入口、验证与提交边界
 - [SETUP.md](SETUP.md): 本机安装、依赖与排障
 - [内核包说明](harness/README.md): Python 内核的依赖、安装、目录结构与发布元数据正文
 - [文档索引](docs/README.md): 设计、建设与运维文档的入口
