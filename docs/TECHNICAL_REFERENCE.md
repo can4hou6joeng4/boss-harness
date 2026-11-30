@@ -181,7 +181,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_host_connection.py`
 
-`scripts/check_host_connection.py` 核对 Node 宿主的连接代际、重连预算与审批路由：`host.ts` 的连接状态集合与 `willRetry` 公式；`ensureReady` 共享同一次初始化、递增代际、断开必须先确认传输层已失败、初始化回执必须带服务器名与协议版本、成功后发送 `initialized` 并进入 `ready`；`approval/respond` 的裁决必须是布尔值、审批路由必须属于当前代际、持久审批成功后释放客户端待答槽位、v0.1 内核保留兼容分支；`reconnect` 重置恢复预算并清理审批，`dispose` 后不再重连；断开事件固定携带 `outcome: unknown` 与 `automaticReplay: false`。自动重连受 `supportsReconnect`、次数上限与退避封顶约束，计时器 `unref()`。审批请求只接受 `item/tool/requestApproval`，字段缺失或重复 id 返回 `-32602`，期限默认 300 秒，损坏期限回退初始化回执、过去时间以 `-32001` 过期，计时上限 2,147,483,647 毫秒；回合终态、条目完成、工具调用完成与已裁决通知四条路径撤销审批路由。反向断言禁止 `String(params.status)` 宽松归一化、自动重放与跳过审批清理。
+`scripts/check_host_connection.py` 核对 Node 宿主的连接代际、重连预算与审批路由：`host.ts` 的连接状态集合、握手版本透出与 `willRetry` 公式；`ensureReady` 共享同一次初始化、递增代际、断开必须先确认传输层已失败、初始化回执必须带服务器名与协议版本、成功后发送 `initialized` 并进入 `ready`；`approval/respond` 的裁决必须是布尔值、审批路由必须属于当前代际、持久审批成功后释放客户端待答槽位、v0.1 内核保留兼容分支；`reconnect` 重置恢复预算并清理审批，`dispose` 后不再重连；断开事件固定携带 `outcome: unknown` 与 `automaticReplay: false`。自动重连受 `supportsReconnect`、次数上限与退避封顶约束，计时器 `unref()`。审批请求只接受 `item/tool/requestApproval`，字段缺失或重复 id 返回 `-32602`，期限默认 300 秒，损坏期限回退初始化回执、过去时间以 `-32001` 过期，计时上限 2,147,483,647 毫秒；回合终态、条目完成、工具调用完成与已裁决通知四条路径撤销审批路由。反向断言禁止 `String(params.status)` 宽松归一化、自动重放与跳过审批清理。
 
 ### `check_harness_tools.py`
 
@@ -1211,7 +1211,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_about_info.py`
 
-`scripts/check_about_info.py` 核对关于页的环境信息与诊断文本：`aboutValue` 对非字符串、空白与空串返回「未知」，其余值 trim；`aboutPlatformLabel` 把 darwin / win32 / linux 映射为 macOS / Windows / Linux，其余值原样展示；`aboutFields` 固定七个条目的标签与顺序，内核连接状态映射为已连接 / 未连接；`aboutDiagnostics` 含固定标题与全部条目。行为侧用 Node 直接加载真实模块核对 17 个用例。共 18 项结构、17 项行为。
+`scripts/check_about_info.py` 核对关于页的环境信息与诊断文本：`aboutValue` 对非字符串、空白与空串返回「未知」，其余值 trim；`aboutPlatformLabel` 把 darwin / win32 / linux 映射为 macOS / Windows / Linux，其余值原样展示；`aboutFields` 固定八个条目的标签与顺序，其中内核版本来自 initialize 握手回执，未连接或旧内核缺失时回退「未知」，内核连接状态映射为已连接 / 未连接；`aboutDiagnostics` 含固定标题与全部条目。行为侧用 Node 直接加载真实模块核对 17 个用例。共 21 项结构、17 项行为。
 
 ### `check_export_receipt.py`
 

@@ -7,6 +7,8 @@
 export interface AboutEnvironment {
   appVersion?: string | null;
   protocolVersion?: string | null;
+  /** 内核 initialize 握手回执的服务端版本；未连接或旧内核缺失时为 null/undefined。 */
+  kernelVersion?: string | null;
   electron?: string | null;
   chrome?: string | null;
   node?: string | null;
@@ -42,6 +44,7 @@ export function aboutFields(environment: AboutEnvironment): AboutField[] {
   return [
     { label: "应用版本", value: aboutValue(environment.appVersion) },
     { label: "协议版本", value: aboutValue(environment.protocolVersion) },
+    { label: "内核版本", value: aboutValue(environment.kernelVersion) },
     { label: "Electron", value: aboutValue(environment.electron) },
     { label: "Chromium", value: aboutValue(environment.chrome) },
     { label: "Node", value: aboutValue(environment.node) },

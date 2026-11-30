@@ -20,6 +20,8 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 FRAGMENTS = (
     " * 关于页的环境信息与诊断文本。",
     "export interface AboutEnvironment {",
+    "  /** 内核 initialize 握手回执的服务端版本；未连接或旧内核缺失时为 null/undefined。 */",
+    "  kernelVersion?: string | null;",
     "export interface AboutField {",
     'export const ABOUT_UNKNOWN = "未知";',
     "export function aboutValue(value: string | null | undefined): string {",
@@ -32,6 +34,7 @@ FRAGMENTS = (
     'if (value === "win32") return "Windows";',
     'if (value === "linux") return "Linux";',
     "export function aboutFields(environment: AboutEnvironment): AboutField[] {",
+    '{ label: "内核版本", value: aboutValue(environment.kernelVersion) },',
     'value: environment.kernelConnected ? "已连接" : "未连接"',
     "export function aboutDiagnostics(environment: AboutEnvironment): string {",
     'return ["BOSS Harness 诊断信息", ...aboutFields(environment).map(field => `${field.label}：${field.value}`)].join("\\n");',
@@ -42,8 +45,8 @@ NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { aboutValue, aboutPlatformLabel, aboutFields, aboutDiagnostics } = await import(pathToFileURL(process.argv[1]).href);
 const env = {
-  appVersion: "0.2.0-rc.700", protocolVersion: "0.2.0", electron: "40.0.0",
-  chrome: "140.0.0", node: "24.0.0", platform: "darwin", kernelConnected: true,
+  appVersion: "0.2.0-rc.700", protocolVersion: "0.2.0", kernelVersion: "0.2.0rc700",
+  electron: "40.0.0", chrome: "140.0.0", node: "24.0.0", platform: "darwin", kernelConnected: true,
 };
 const pair = field => [field.label, field.value];
 const result = {
@@ -80,6 +83,7 @@ EXPECTED_PLATFORMS = ("macOS", "Windows", "Linux", "freebsd", "macOS", UNKNOWN, 
 FULL_FIELDS = [
     ["应用版本", "0.2.0-rc.700"],
     ["协议版本", "0.2.0"],
+    ["内核版本", "0.2.0rc700"],
     ["Electron", "40.0.0"],
     ["Chromium", "140.0.0"],
     ["Node", "24.0.0"],
@@ -89,6 +93,7 @@ FULL_FIELDS = [
 EMPTY_FIELDS = [
     ["应用版本", UNKNOWN],
     ["协议版本", UNKNOWN],
+    ["内核版本", UNKNOWN],
     ["Electron", UNKNOWN],
     ["Chromium", UNKNOWN],
     ["Node", UNKNOWN],
@@ -100,6 +105,7 @@ EXPECTED_DIAGNOSTICS = (
     "BOSS Harness 诊断信息\n"
     "应用版本：0.2.0-rc.700\n"
     "协议版本：0.2.0\n"
+    "内核版本：0.2.0rc700\n"
     "Electron：40.0.0\n"
     "Chromium：140.0.0\n"
     "Node：24.0.0\n"
@@ -170,8 +176,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_about_info.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_about_info.py")
-    if "共 18 项结构、17 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 18 项结构、17 项行为")
+    if "共 21 项结构、17 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 21 项结构、17 项行为")
     return 2
 
 

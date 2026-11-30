@@ -34,7 +34,7 @@ import { readSessionIndexHealth, sessionIndexHealthLabel, type SessionIndexHealt
 import { currentCommandPlatform } from "../data/shortcuts";
 import { shortcutKeyLabel } from "../data/shortcutLabels";
 import type { ThemePreference } from "../data/themePreference";
-import { harnessErrorText, readConfig, setAutoCompactionSettings } from "../data/harnessBridge";
+import { harnessErrorText, harnessStatus, readConfig, setAutoCompactionSettings } from "../data/harnessBridge";
 import "../styles/settings.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
@@ -177,6 +177,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const [indexHealth, setIndexHealth] = useState<SessionIndexHealth | null>(null);
   const [indexHealthLoaded, setIndexHealthLoaded] = useState(false);
   const [indexHealthError, setIndexHealthError] = useState("");
+  const [kernelVersion, setKernelVersion] = useState<string | null>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -190,6 +191,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const aboutEnvironment = {
     appVersion: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : null,
     protocolVersion: PROTOCOL_VERSION,
+    kernelVersion,
     electron: window.boss?.versions?.electron,
     chrome: window.boss?.versions?.chrome,
     node: window.boss?.versions?.node,
@@ -231,6 +233,16 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  // 关于页的内核版本只在打开该分区且已连接时读取；断开、读取失败或旧内核缺字段时显示「未知」，不沿用旧值。
+  useEffect(() => {
+    if (!isOpen || section !== "about" || !harnessUp) { setKernelVersion(null); return; }
+    let cancelled = false;
+    void harnessStatus().then(status => {
+      if (!cancelled) setKernelVersion(status?.running ? status.serverVersion ?? null : null);
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, section, harnessUp]);
 
   // 进入分区和重连时刷新权威值；仅没有未保存修改时才同步替换表单。
   useEffect(() => {
