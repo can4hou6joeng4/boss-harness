@@ -1,3 +1,9 @@
+## 0.2.0-rc.837 - 2026-11-30
+
+- 赋值脱敏覆盖云服务与 session 键名：新增 `AccountKey`、`SharedAccessKey`、`Ocp-Apim-Subscription-Key` / `X-Subscription-Key` / `X-Functions-Key`、`sessionid` / `session_id`、`JSESSIONID`、`PHPSESSID`、`ASP.NET_SessionId` 等键名，覆盖下划线 / 连字符 / 驼峰与头名形式；`notaccountkey=` 等普通词不误替换。[Issue #3801](https://github.com/can4hou6joeng4/boss-harness/issues/3801)
+- `check_secret.py` 增加上述键名与后缀边界用例（总项数 240 → 253）；`check_export_privacy.py` 增加 AccountKey 与 JSESSIONID 回归（总项数 235 → 240），JSESSIONID 在导出管线中先按凭据、再按大写环境变量赋值标记；技术参考同步口径与计数。rc.836 固定源码探针：八类键名旧版均返回原文；修复版整值替换。探针只留 `/tmp`，不提交测试文件。
+- 源码候选更新为 npm `0.2.0-rc.837` 和 Python `0.2.0rc837`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.836 - 2026-11-30
 
 - 脱敏覆盖引号包裹的认证头：`redact_secrets` 的认证头分支要求头名后直接是 `:`、值后直接是 scheme，结构化日志中的 `"Authorization": "SSWS …"`、`Authorization: "SSWS …"`、`"Proxy-Authorization": "Hawk …"` 均原样保留；现在新增双引号 / 单引号分支，保留头名与分隔符（含 JSON 键名后的引号），值整段替换并保留引号，未加引号的既有 Bearer / Basic / Digest / Token / 自定义 scheme 输出不变。[Issue #3799](https://github.com/can4hou6joeng4/boss-harness/issues/3799)

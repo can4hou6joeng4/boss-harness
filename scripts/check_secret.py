@@ -45,7 +45,9 @@ PATTERN_FRAGMENTS = (
     r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)",
     r")",
     r'''r"(?i)(?<![A-Za-z0-9])"''',
-    r'''r"(api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"''',
+    r'''r"(jsessionid|phpsessid|account[_-]?key|shared[_-]?access[_-]?key"''',
+    r'''r"|subscription[_-]?key|functions[_-]?key|session[_-]?id"''',
+    r'''r"|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"''',
     r'''r"|api[_-]?secret|app[_-]?secret|consumer[_-]?secret"''',
     r'''r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"''',
     r'''r"|token|secret|password|passwd|passphrase|credentials?)"''',
@@ -369,10 +371,21 @@ def _behavior_checks() -> int:
     for compound_key in ("client_secret", "clientSecret", "aws_secret_access_key",
                          "AWS_SECRET_ACCESS_KEY", "private_key", "passwd", "credentials",
                          "refresh_token", "passphrase", "api_secret", "apiSecret",
-                         "appSecret", "consumerSecret"):
+                         "appSecret", "consumerSecret", "AccountKey", "account_key",
+                         "SharedAccessKey", "sessionid", "session_id", "JSESSIONID",
+                         "PHPSESSID", "ASP.NET_SessionId"):
         checked += _expect_value(
             redact_secrets(f"{compound_key}={value}"), f"{compound_key}={mark}",
             f"复合键名 {compound_key}")
+    checked += _expect_value(
+        redact_secrets("Ocp-Apim-Subscription-Key: abcdefgh"),
+        f"Ocp-Apim-Subscription-Key: {mark}", "订阅键头")
+    checked += _expect_value(
+        redact_secrets("X-Functions-Key: abcdefgh"),
+        f"X-Functions-Key: {mark}", "Functions 键头")
+    checked += _expect_value(
+        redact_secrets(f"notaccountkey={value}"), f"notaccountkey={value}",
+        "云键后缀边界")
     checked += _expect_value(
         redact_secrets('"client_secret": "correct horse"'),
         '"client_secret": "<redacted>"', "复合键 JSON 引号空格")

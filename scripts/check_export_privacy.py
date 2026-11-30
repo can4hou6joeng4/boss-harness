@@ -375,6 +375,19 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        redactor.sensitive("AccountKey=abcdef1234567890"),
+        f"AccountKey={SECRET_MARK}", "AccountKey")
+    checked += _expect_value(redactor.counts["secrets"], 1, "AccountKey 计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive("JSESSIONID=abcdef123456"),
+        f"JSESSIONID={ENV_MARK}", "JSESSIONID")
+    checked += _expect_value(redactor.counts["secrets"], 1, "JSESSIONID 凭据计数")
+    checked += _expect_value(redactor.counts["environment"], 1, "JSESSIONID 环境计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
         redactor.sensitive('Cookie: a="1"; session=abc123'),
         f"Cookie: {SECRET_MARK}", "Cookie 引号片段后续")
     checked += _expect_value(redactor.counts["secrets"], 2, "Cookie 引号片段计数")
