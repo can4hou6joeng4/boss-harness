@@ -42,6 +42,7 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
   const [includeToolResults, setIncludeToolResults] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const [revealStatus, setRevealStatus] = useState<"idle" | "shown" | "missing">("idle");
   const version = useRef(0);
   const targetId = target?.threadId ?? null;
   // 打开新目标时递增版本，使旧目标尚未返回的回执失效。
@@ -59,6 +60,8 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
   useEffect(() => {
     setStatus(current => current.kind === "saving" || current.kind === "idle" ? current : { kind: "idle" });
   }, [view, format, includeToolResults, acknowledged]);
+  // 揭示回执只描述一次保存结果：改选项或重新保存后清空。
+  useEffect(() => { setRevealStatus("idle"); }, [status.kind]);
   if (!target) return null;
   const { threadId } = target;
   const effectiveView: ExportView = branchViews ? view : "log";
@@ -83,6 +86,15 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
       if (version.current !== mine) return;
       const message = error instanceof Error && error.message ? harnessErrorText(error) : "导出失败";
       setStatus({ kind: "error", message });
+    }
+  };
+  // 揭示最近一次导出：只按主进程返回的布尔结果给出回执，路径不进入渲染层。
+  const reveal = async () => {
+    try {
+      const shown = await window.boss?.revealExported?.();
+      setRevealStatus(shown ? "shown" : "missing");
+    } catch {
+      setRevealStatus("missing");
     }
   };
   return <ModalSurface title="导出会话" onClose={requestClose} className="context-panel export-dialog" closeDisabled={saving}>
@@ -120,7 +132,9 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
       </p>}
       {status.kind === "saved" && <p className="context-panel-note" data-export-status="reveal">
         <button type="button" className="subtle-button" data-export-reveal
-          onClick={() => { void window.boss?.revealExported?.(); }}>在文件夹中显示</button>
+          onClick={() => { void reveal(); }}>在文件夹中显示</button>
+        {revealStatus === "shown" && <span role="status" data-export-reveal-status="shown">已在文件管理器中显示。</span>}
+        {revealStatus === "missing" && <span role="status" data-export-reveal-status="missing">未能定位文件，请按保存的文件名手动打开。</span>}
       </p>}
       {status.kind === "canceled" && <p className="context-panel-note" role="status" data-export-status="canceled">已取消保存，未写入文件。</p>}
       {status.kind === "error" && <p className="context-panel-warning" role="alert" data-export-status="error">导出失败：{status.message}</p>}

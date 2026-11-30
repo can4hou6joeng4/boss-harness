@@ -1,3 +1,9 @@
+## 0.2.0-rc.868 - 2026-11-30
+
+- 在文件夹中显示提供结果反馈：导出成功后点击按钮，按主进程 `revealExported()` 返回的布尔结果显示「已在文件管理器中显示。」；没有记录或调用抛错时提示「未能定位文件，请按保存的文件名手动打开。」。改选项或重新保存后回执清空；调用仍不传参数，路径只留在主进程。[Issue #3864](https://github.com/can4hou6joeng4/boss-harness/issues/3864)
+- `check_export_dialog.py` 固定新状态、文案与调用片段，并断言揭示调用不得携带参数、不得丢弃布尔结果（89 → 101 项）；技术参考与桌面指南同步。界面渲染未在真实窗口中验证。
+- 源码候选更新为 npm `0.2.0-rc.868` 和 Python `0.2.0rc868`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.867 - 2026-11-30
 
 - 导出默认值检查增加行为级核对：新增 `scripts/check_export_defaults.py`，把真实 `exportDefaults.ts` 与 `uiStorage.ts` 复制到临时目录并改写导入，由 Node 注入可控 `localStorage` 核对 26 个场景（损坏 JSON、非对象字面量、枚举大小写与半合法组合整体回退、合法组合保留、未知键忽略、读取 / 写入异常回退、规范写回且不触碰其他键），另有 32 项结构断言与「三处 catch、唯一 setItem、不夹带会话与路径」反向断言。[Issue #3862](https://github.com/can4hou6joeng4/boss-harness/issues/3862)
