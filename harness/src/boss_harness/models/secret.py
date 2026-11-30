@@ -36,7 +36,8 @@ _PATTERNS = (
         r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"
-        r"([A-Za-z][A-Za-z0-9_-]*)\s+[A-Za-z0-9._~+/=\-]{6,}"
+        r"(?!(?i:bearer|basic|digest|token)(?![A-Za-z0-9_-]))"
+        r"([A-Za-z][A-Za-z0-9_-]*)\s+[^\n]{6,}"
     ),
     re.compile(
         r"(?i)(?:"
@@ -103,7 +104,7 @@ class Secret:
 
 
 def _redact_auth_header(match: re.Match[str]) -> str:
-    """Bearer / Basic 保留 scheme；头部认证保留头名与 scheme（含自定义 scheme），值统一替换。"""
+    """Bearer / Basic 保留 scheme；头部认证保留头名与 scheme（含自定义 scheme），值整段替换。"""
     if match.group(1):
         return f"{match.group(1)} {_REDACTED}"
     if match.group(2):
