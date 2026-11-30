@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { ModalSurface } from "./ModalSurface";
 import type { ThreadUsageBucket, ThreadUsageTurn } from "@boss-harness/protocol";
 import type { MessageItem } from "../data/mockData";
@@ -8,6 +8,7 @@ import { buildUsageCsv, usageAmount, usageClip, usageJobSource, usageReasonEntri
 import { USAGE_VIEWS, usageViewStep } from "../data/usageViewKeys";
 import { compactionLabel, compactionTitle } from "../shell/queueCompaction";
 import { turnTimingLabel } from "../data/turnTiming";
+import { shouldFocusUsageRefresh } from "../data/usageRefreshFocus";
 import "../styles/context-panel.css";
 
 const DASH = "—";
@@ -50,6 +51,25 @@ export function UsageDialog({ isOpen, onClose, state, messages, target, branchVi
   // 弹窗关闭时也要保持 hook 调用顺序一致，因此放在提前返回之前。
   const clipboard = useClipboardCopy();
   const viewGroup = useRef<HTMLDivElement>(null);
+  /** 手动刷新回执：读取期间按钮被禁用，结束后（含失败）恢复时把焦点交回该按钮。 */
+  const refreshFocus = useRef<"wait" | "loading" | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pending = refreshFocus.current;
+    if (!pending) return;
+    // 关闭弹窗后不再接管焦点；重新打开不会沿用旧回执。
+    if (!isOpen) { refreshFocus.current = null; return; }
+    // 先见到读取态，再等它结束：按钮在读取期间禁用，不能在禁用时结算。
+    if (state.loading) { refreshFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    refreshFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.usageRefresh !== undefined;
+    const button = bodyRef.current?.querySelector<HTMLButtonElement>("[data-usage-refresh]") ?? null;
+    // 读取结束后焦点退回页面根部或仍在该按钮时接管；用户已移到别处时不抢占。
+    if (!shouldFocusUsageRefresh(button !== null, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [isOpen, state.loading]);
   if (!isOpen) return null;
   const data = state.data?.view === state.view ? state.data : undefined;
   const order = [...new Set(messages.flatMap(message => message.turnId ? [message.turnId] : []))];
@@ -68,7 +88,7 @@ export function UsageDialog({ isOpen, onClose, state, messages, target, branchVi
     viewGroup.current?.querySelector<HTMLButtonElement>(`[data-usage-view="${next}"]`)?.focus();
   };
   return <ModalSurface title="会话用量" onClose={onClose} className="context-panel usage-dialog">
-    <div className="context-panel-body">
+    <div className="context-panel-body" ref={bodyRef}>
       <div className="context-panel-owner" data-usage-owner={target.threadId}><strong>{target.title || "当前会话"}</strong><code>{target.threadId}</code></div>
       <p className="context-panel-note">用量目标在打开此窗口时确定；即使其他会话的通知切换了背景会话，这里仍显示上面这条会话的用量。</p>
       <p className="context-panel-source" data-usage-source>来源为 provider 上报的用量（按回合汇总已保存的记录，不做估算）；未上报的字段显示为“—”。费用未计价。</p>
@@ -85,7 +105,7 @@ export function UsageDialog({ isOpen, onClose, state, messages, target, branchVi
           <button type="button" className="secondary-button" data-usage-copy disabled={!data}
             title={data ? "把当前视图已加载的用量复制为 CSV" : "当前视图的用量尚未加载"}
             onClick={() => { if (data) void clipboard.copy(buildUsageCsv(data, { turnLabel: turnLabelById, inputOf }), "usage-csv"); }}>复制 CSV</button>
-          <button type="button" className="secondary-button" disabled={!connected || state.loading} onClick={onRefresh}>{state.loading ? "正在读取…" : "刷新"}</button>
+          <button type="button" className="secondary-button" data-usage-refresh onClick={() => { refreshFocus.current = "wait"; onRefresh(); }} disabled={!connected || state.loading}>{state.loading ? "正在读取…" : "刷新"}</button>
         </div>
       </div>
       {!connected && <p className="context-panel-warning" role="status">本地内核未连接，暂不能读取用量。</p>}
