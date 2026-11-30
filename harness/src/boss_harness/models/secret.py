@@ -21,7 +21,8 @@ from urllib.parse import quote
 #: 私钥、URL userinfo、以及 key/token/secret/password 的赋值形式。词边界固定为 ASCII：
 #: ``\b`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0 新增 Garay 等数字），新增
 #: 字符会吞掉凭据前的边界，让同一文本在不同解释器上脱敏结果不同。厂商前缀按各自公开格式
-#: 固定长度（AWS / Google / GitHub / GitLab / npm / PyPI / Slack / Docker / SendGrid 等）；
+#: 固定长度（AWS / Google / GitHub / GitLab / npm / PyPI / Slack / Docker / SendGrid，以及
+#: Groq / xAI / Perplexity / Replicate / Fireworks / Anyscale 等模型服务）；
 #: AWS / Google / HuggingFace 等短密钥低于通用长令牌阈值，不能只靠高熵字符串启发式识别。
 #: PEM 块由固定 armor 定界，整块替换，不要求 BEGIN 前有词边界。赋值键允许
 #: 以 `_` / `-` 连接的复合形式（CLIENT_SECRET、AWS_SECRET_ACCESS_KEY），起始边界只看
@@ -58,6 +59,12 @@ _PATTERNS = (
         r"|gh[pousr]_[A-Za-z0-9]{36,}"
         r"|github_pat_[A-Za-z0-9_]{22,}"
         r"|hf_[A-Za-z0-9]{30,}"
+        r"|gsk_[A-Za-z0-9]{40,}"
+        r"|xai-[A-Za-z0-9]{40,}"
+        r"|pplx-[A-Za-z0-9]{30,}"
+        r"|r8_[A-Za-z0-9]{30,}"
+        r"|fw_[A-Za-z0-9]{30,}"
+        r"|esecret_[A-Za-z0-9]{20,}"
         r"|xox[abposr]-[A-Za-z0-9-]{10,}"
         r"|(?:sk|pk|rk)-(?:live_|test_)?[A-Za-z0-9._\-]{6,}"
         r"|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"
