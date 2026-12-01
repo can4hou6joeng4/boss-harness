@@ -1,3 +1,9 @@
+## 0.2.0-rc.999 - 2026-12-01
+
+- 关闭设置弹窗后不再丢失键盘焦点：`SettingsDialog` 的关闭清理此前只在 `previousFocus?.isConnected` 为真时回焦，没有下一帧修复也没有回退目标。[Issue #4136](https://github.com/can4hou6joeng4/boss-harness/issues/4136) 现在捕获侧复用 rc.997 的 `modalTriggerSource`，把由导航栏菜单打开时的浮层焦点沿锚点解析为持久按钮——`openSettings` 是 `setMenu(null)` 后再开设置，菜单项随菜单卸载，这条路径原本必然断开；关闭侧复用 `modalTriggerUsable`、`modalReturnTarget` 与 `shouldRepairModalFocus`：点击遮罩关闭（清理在 mousedown 处理器里同步执行、浏览器默认行为随即抢走焦点）后下一帧确认焦点确实丢失才重试，用户已移到别处时不抢占。
+- 新增 `scripts/check_settings_focus.py` 并接入 CI 工作流：结构侧把关闭清理整段固定为唯一连续片段，另加两条反向断言禁止退回只查 `isConnected` 与渲染期直取 `document.activeElement` 的旧写法；行为侧用 Node 加载真实模块核对 6 个可用性与补焦组合，并在桩环境执行 `modalTriggerSource` 的 4 个解析场景。两份指南各新增一条设置弹窗焦点说明。结构 9 项、行为 10 项。四个变异探针均 exit 2，其中「不再判定焦点落在页面根部」由行为用例单独抓住。
+- 源码候选更新为 npm `0.2.0-rc.999` 和 Python `0.2.0rc999`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.998 - 2026-12-01
 
 - 点击弹窗外的暗色遮罩关闭后不再丢失键盘焦点：遮罩关闭走 `onMouseDown`，`ModalSurface` 的清理函数在 mousedown 处理器里同步执行并聚焦触发元素，随后浏览器的 mousedown 默认行为又把焦点移走。rc.992 加入的下一帧修复正是为此，但它唯一的补救渠道是调用方的 `returnFocus`——27 个 `<ModalSurface>` 挂载点里只有 5 处传入，其余 22 处（搜索、通知、键盘快捷键、导出、上下文编辑、技能弹窗、Cockpit、分支、用量、回退确认、统一 diff 等）的下一帧补焦是空操作，Esc 与右上角关闭按钮不受影响，所以此前焦点工作没有暴露这条路径。[Issue #4134](https://github.com/can4hou6joeng4/boss-harness/issues/4134) 现在下一帧重新判定触发元素可用性，复用与清理时同一条 `modalReturnTarget` 规则：仍连接且不在 inert 内的触发元素优先，其次才是 `returnFocus`；用户已把焦点移到别处时仍不抢占。
