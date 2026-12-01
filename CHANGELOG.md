@@ -1,3 +1,8 @@
+## 0.2.0-rc.972 - 2026-12-01
+
+- 侧栏隐藏计数排除当前不会显示的归档聊天：未开启「显示已归档的聊天」时，开启「显示已隐藏的聊天」不会让隐藏的归档聊天出现在任何分组，但菜单计数把它们算进去了。[Issue #4077](https://github.com/can4hou6joeng4/boss-harness/issues/4077) `sidebarVisibility.ts` 的 `hiddenSessionCount` 增加可选参数 `includeArchived`，为 false 时只统计非归档隐藏会话；`ProjectSidebar.tsx` 传入 `preferences.showArchived`，菜单计数与当前显示选项一致，默认行为保持兼容。`scripts/check_sidebar_visibility.py` 覆盖开关两种口径并固定组件接线，结构 31 → 35、行为 34 → 36，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.972` 和 Python `0.2.0rc972`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.971 - 2026-12-01
 
 - 侧栏归档分组区分没有归档与归档均已隐藏：开启「显示已归档的聊天」后，如果归档聊天全部被本地隐藏且「显示已隐藏的聊天」关闭，分组会显示「没有已归档的聊天」，与内核状态不符。[Issue #4075](https://github.com/can4hou6joeng4/boss-harness/issues/4075) `sidebarVisibility.ts` 新增 `archivedEmptyNote(total, visible)`：无归档时返回「没有已归档的聊天」，有归档但可见为零时返回「已归档聊天都已隐藏；可在侧栏显示选项中开启『显示已隐藏的聊天』」，有可见条目时返回空串；`ProjectSidebar.tsx` 用不受隐藏开关影响的归档总数与当前可见数生成空提示，菜单与分组计数保持原有语义。`scripts/check_sidebar_visibility.py` 用 Node 加载真实模块覆盖三种边界并固定组件接线，结构 25 → 31、行为 30 → 34，`docs/TECHNICAL_REFERENCE.md` 同步。

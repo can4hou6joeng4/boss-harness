@@ -4,7 +4,8 @@
 `sidebarVisibility.ts` 决定隐藏开关、归档分组、隐藏计数与需要用户处理的会话；这里
 静态核对模块契约，并用 Node 直接加载真实模块覆盖隐藏过滤、归档互斥、计数去重、
 失败判定、审批计数与归档空提示等边界。组件侧核对 `ProjectSidebar.tsx` 把总归档数
-与可见归档数交给空提示，避免把「归档都已隐藏」写成「没有已归档的聊天」。
+与可见归档数交给空提示，避免把「归档都已隐藏」写成「没有已归档的聊天」；隐藏计数
+按当前显示选项排除不会出现的归档会话。
 """
 
 from __future__ import annotations
@@ -34,8 +35,11 @@ FRAGMENTS = (
     "export function archivedEmptyNote(total: number, visible: number): string {",
     'return total > 0 ? "已归档聊天都已隐藏；可在侧栏显示选项中开启「显示已隐藏的聊天」" : "没有已归档的聊天";',
     " * 持久化 id 可能指向已删除或尚未加载的会话，直接按集合大小计数会虚高。",
-    "export function hiddenSessionCount(sessions: SessionItem[], hidden: ReadonlySet<string>): number {",
-    "return new Set(sessions.filter(session => hidden.has(session.id)).map(session => session.id)).size;",
+    " * `includeArchived` 为 false 时排除归档会话：归档分组关闭时，开启隐藏开关也不会显示它们。",
+    "export function hiddenSessionCount(sessions: SessionItem[], hidden: ReadonlySet<string>, includeArchived = true): number {",
+    "return new Set(sessions",
+    ".filter(session => hidden.has(session.id) && (includeArchived || session.archived !== true))",
+    ".map(session => session.id)).size;",
     "export function sessionFailed(session: SessionItem): boolean {",
     'return session.status !== "running" && session.status !== "interrupted"',
     '&& (session.lastTurnStatus === "error" || session.lastTurnStatus === "blocked");',
@@ -53,6 +57,7 @@ SIDEBAR_FRAGMENTS = (
     'import { archivedEmptyNote, archivedSessions, attentionSessions, hideActionLabel, hiddenSessionCount, nonArchivedSessions, sessionFailed } from "../data/sidebarVisibility";',
     "const archivedTotal = dedupe(archivedSessions(allSessions, new Set(), true));",
     "{archivedEmptyNote(archivedTotal.length, archived.length)}",
+    "const hiddenCount = hiddenSessionCount(allSessions, hidden, preferences.showArchived);",
 )
 
 NODE_SCRIPT = r"""
@@ -102,6 +107,8 @@ const result = {
     hiddenSessionCount(all, hidden),
     hiddenSessionCount([all[2], all[2]], hidden),
     hiddenSessionCount(all, new Set()),
+    hiddenSessionCount(all, hidden, false),
+    hiddenSessionCount(all, hidden, true),
   ],
   failed: [
     sessionFailed({ id: "s", status: "idle", lastTurnStatus: "error" }),
@@ -135,7 +142,7 @@ EXPECTED = {
     "labels": ("取消隐藏", "在侧栏隐藏"),
     "archive": ("a", "a,c", "b", "b,d", "x,y"),
     "emptyNotes": ("没有已归档的聊天", "已归档聊天都已隐藏；可在侧栏显示选项中开启「显示已隐藏的聊天」", "", ""),
-    "counts": (2, 1, 0),
+    "counts": (2, 1, 0, 1, 2),
     "failed": (True, True, False, False, False, False),
     "attention": (True, True, True, False, True, False, False, False),
     "groups": ("a,b,f", "a,b,c,f", "a,f"),
@@ -210,8 +217,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_sidebar_visibility.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_sidebar_visibility.py")
-    if "共 31 项结构、34 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_sidebar_visibility.py 检查 31 项结构、34 项行为")
+    if "共 35 项结构、36 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_sidebar_visibility.py 检查 35 项结构、36 项行为")
     return 2
 
 
