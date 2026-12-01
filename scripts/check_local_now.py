@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""运行时核对本机时间 hook：只在激活期间按 15 秒重绘，卸载即停。
+"""运行时核对本机时间 hook：只在激活期间按 15 秒重绘，页面重新可见时立即重绘，卸载即停。
 
-`useLocalNow.ts` 用 `useReducer` 制造重绘并把 `Date.now()` 直接返回给调用方。
-这里把真实模块复制到临时目录，把 `react` 替换为记录 effect 与 dispatch 的桩，
-并模拟 `window.setInterval` / `clearInterval`，由 Node 直接加载真实模块，核对
-默认定时器周期、首次渲染不刷新、回调触发 dispatch、清理停止定时器、
-`active=false` 不注册定时器，以及每次渲染重新取当前时刻。
+`useLocalNow.ts` 用 `useReducer` 制造重绘并把 `Date.now()` 直接返回给调用方，
+并复用 `shouldRefreshOnVisibility` 判定页面可见。这里把真实模块复制到临时目录，
+把 `react` 替换为记录 effect 与 dispatch 的桩，模拟 `window.setInterval` /
+`clearInterval` 与 `document` 的可见性监听，由 Node 直接加载真实模块，核对
+默认定时器周期、首次渲染不刷新、回调触发 dispatch、页面可见/隐藏时的刷新、
+注册与移除监听、清理停止定时器、`active=false` 不注册定时器与监听，以及
+每次渲染重新取当前时刻。
 """
 
 from __future__ import annotations
@@ -18,8 +20,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SOURCE = "apps/desktop/src/renderer/src/data/useLocalNow.ts"
+VISIBILITY = "apps/desktop/src/renderer/src/data/visibilityRefresh.ts"
 
-EXPECTED = 11
+EXPECTED = 16
 
 REACT_STUB = """\
 export interface TimerRecord {
@@ -30,6 +33,19 @@ export interface TimerRecord {
 
 export const timers: TimerRecord[] = [];
 export const hookLog = { effects: [] as Array<{ cleanup?: () => void }>, dispatches: 0 };
+export const visibilityListeners: Array<() => void> = [];
+
+export const fakeDocument = {
+  visibilityState: "visible" as string,
+  addEventListener(type: string, listener: () => void): void {
+    if (type === "visibilitychange") visibilityListeners.push(listener);
+  },
+  removeEventListener(type: string, listener: () => void): void {
+    if (type !== "visibilitychange") return;
+    const index = visibilityListeners.indexOf(listener);
+    if (index >= 0) visibilityListeners.splice(index, 1);
+  },
+};
 
 (globalThis as { window?: unknown }).window = {
   setInterval(callback: () => void, delay: number): number {
@@ -40,6 +56,8 @@ export const hookLog = { effects: [] as Array<{ cleanup?: () => void }>, dispatc
     timers[handle - 1].cleared = true;
   },
 };
+
+(globalThis as { document?: unknown }).document = fakeDocument;
 
 export function useEffect(run: () => void | (() => void)): void {
   const cleanup = run();
@@ -55,8 +73,8 @@ export function useReducer(
 """
 
 NODE_SCRIPT = """\
+import { fakeDocument, hookLog, timers, visibilityListeners } from "./reactStub.ts";
 import { useLocalNow } from "./useLocalNow.ts";
-import { hookLog, timers } from "./reactStub.ts";
 
 let passed = 0;
 function expect(label: string, condition: boolean): void {
@@ -76,16 +94,25 @@ expect("默认读取当前时间", first === 111);
 expect("默认注册一个定时器", timers.length === 1);
 expect("定时器周期为 15 秒", timers[0].delay === 15_000);
 expect("首次渲染不触发刷新", hookLog.dispatches === 0);
+expect("注册可见性监听", visibilityListeners.length === 1);
 timers[0].callback();
 expect("定时器回调触发刷新", hookLog.dispatches === 1);
+fakeDocument.visibilityState = "visible";
+visibilityListeners[0]();
+expect("页面可见时立即刷新", hookLog.dispatches === 2);
+fakeDocument.visibilityState = "hidden";
+visibilityListeners[0]();
+expect("页面隐藏时不刷新", hookLog.dispatches === 2);
 const cleanup = hookLog.effects[0].cleanup;
 expect("effect 返回清理函数", typeof cleanup === "function");
 cleanup!();
 expect("清理停止定时器", timers[0].cleared === true);
+expect("清理移除可见性监听", visibilityListeners.length === 0);
 
 const before = timers.length;
 const second = useLocalNow(false);
 expect("inactive 不注册定时器", timers.length === before);
+expect("inactive 不注册可见性监听", visibilityListeners.length === 0);
 expect("inactive 仍读取当前时间", second === 222);
 expect("inactive 的 effect 无清理", hookLog.effects[1].cleanup === undefined);
 
@@ -98,12 +125,18 @@ console.log(`PASS ${passed}`);
 
 FRAGMENTS = (
     'import { useEffect, useReducer } from "react";',
+    'import { shouldRefreshOnVisibility } from "./visibilityRefresh";',
     "export function useLocalNow(active = true): number {",
     "const [, refresh] = useReducer((tick: number) => tick + 1, 0);",
     "useEffect(() => {",
     "if (!active) return;",
     "const timer = window.setInterval(() => refresh(), 15_000);",
-    "return () => window.clearInterval(timer);",
+    "const onVisible = () => { if (shouldRefreshOnVisibility(document.visibilityState)) refresh(); };",
+    'document.addEventListener("visibilitychange", onVisible);',
+    "return () => {",
+    "window.clearInterval(timer);",
+    'document.removeEventListener("visibilitychange", onVisible);',
+    "};",
     "}, [active]);",
     "return Date.now();",
 )
@@ -122,7 +155,8 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def _rewrite(source: str) -> str:
     rewritten = source.replace('from "react"', 'from "./reactStub.ts"')
-    if 'from "./reactStub.ts"' not in rewritten:
+    rewritten = rewritten.replace('from "./visibilityRefresh"', 'from "./visibilityRefresh.ts"')
+    if 'from "./reactStub.ts"' not in rewritten or 'from "./visibilityRefresh.ts"' not in rewritten:
         raise ValueError(f"{SOURCE} 的导入结构已变化，需要更新桩")
     return rewritten
 
@@ -131,9 +165,13 @@ def _check_source(source: str) -> int:
     checked = _expect(FRAGMENTS, source, SOURCE)
     if source.index("if (!active) return;") > source.index("window.setInterval"):
         raise ValueError(f"{SOURCE} 必须在未激活时不注册定时器")
+    if source.index('document.addEventListener("visibilitychange", onVisible);') > source.index(
+        'document.removeEventListener("visibilitychange", onVisible);'
+    ):
+        raise ValueError(f"{SOURCE} 必须先注册再移除可见性监听")
     if "Date.now()" not in source.split("return ", 1)[-1]:
         raise ValueError(f"{SOURCE} 必须直接返回当前时刻")
-    return checked + 2
+    return checked + 3
 
 
 def _check_behaviors() -> int:
@@ -141,6 +179,7 @@ def _check_behaviors() -> int:
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "useLocalNow.ts").write_text(_rewrite(source), encoding="utf-8")
+        (folder / "visibilityRefresh.ts").write_text(_read(VISIBILITY), encoding="utf-8")
         (folder / "reactStub.ts").write_text(REACT_STUB, encoding="utf-8")
         harness = folder / "harness.ts"
         harness.write_text(NODE_SCRIPT, encoding="utf-8")
@@ -159,8 +198,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_local_now.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_local_now.py")
-    if "共 11 项结构、11 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 11 项结构、11 项行为")
+    if "共 18 项结构、16 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 18 项结构、16 项行为")
     return 2
 
 
