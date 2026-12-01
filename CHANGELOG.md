@@ -1,3 +1,10 @@
+## 0.2.0-rc.1005 - 2026-12-01
+
+- 非 macOS 的窗口兜底底色跟随系统明暗主题（[Issue #4158](https://github.com/can4hou6joeng4/boss-harness/issues/4158)）：rc.1003 引入的 `OPAQUE_WINDOW_BACKGROUND` 固定为暗色主题的 `--bg-app`，亮色主题用户在缩放与重绘时会看到一闪而过的深色边。现在改为 `OPAQUE_WINDOW_BACKGROUNDS = { dark, light }`，`windowChrome(platform, dark)` 按 `nativeTheme.shouldUseDarkColors` 取值；macOS 仍用透明底与 `hiddenInset`，不受影响。
+- `scripts/check_window_chrome.py` 新增防漂移断言：主进程的两个兜底底色必须与 `styles/tokens.css` 的 `--bg-app` 逐字一致（分别取 `:root` 与 `html:not(.dark)` 两处）。主题改了而主进程没跟上时直接失败，不必等有人肉眼发现闪色。结构 21 → 21、行为 17 → 20。
+- 五个变异探针均 exit 2，其中一条只改 `tokens.css` 的亮色 `--bg-app`，由防漂移断言单独抓住（报出实际期望值 `#f2eee8`）。
+- 源码候选更新为 npm `0.2.0-rc.1005` 和 Python `0.2.0rc1005`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1004 - 2026-12-01
 
 - 标题栏的装饰圆点判断统一到既有的平台归一入口（[Issue #4156](https://github.com/can4hou6joeng4/boss-harness/issues/4156)）：rc.1003 新增的 `showsTrafficLightDots` 直接收 `window.boss?.versions?.platform ?? ""`，只覆盖 preload 可用的情形；浏览器预览下 `window.boss` 不存在，判断退化成「非 macOS」——结果碰巧正确，但走的是未定义路径而不是既有的回退。现在改收 `CommandPlatform`，判据为 `platform === "mac"`，`TitleBar` 改用 `data/shortcuts.ts` 的 `currentCommandPlatform()`（它已经处理 preload 优先、`navigator.platform` 回退与读取失败兜底）。两处读平台会让以后的归一规则改动漏掉一处，现在只剩一个入口。
