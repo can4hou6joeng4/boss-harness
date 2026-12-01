@@ -11,7 +11,7 @@ import { visibleThreadSearchHits, liveMessageSearchState, type MessageSearchSett
 import { searchThreadMessages } from "../data/harnessBridge";
 import { threadSearchResultOf } from "../data/threadSearchResult";
 import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRecentSearch, restoreRecentSearches, RECENT_SEARCH_MIN_LENGTH } from "../data/recentSearches";
-import { effectiveIncludeArchived, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";
+import { effectiveIncludeArchived, hiddenArchivedHint, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { formatRelativeTime, codePointLength } from "@boss-harness/shared";
 
@@ -66,6 +66,11 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   };
   // 开关只在能力存在时显示；隐藏时本地记录不参与搜索范围，能力恢复后仍按原勾选恢复。
   const includeArchivedScope = effectiveIncludeArchived(searchArchived, includeArchived);
+  // 开关关闭时空态可能被误读为「没有这个聊天」；统计被排除的归档命中，供空态说明。
+  const hiddenArchivedCount = searchArchived && !includeArchived && query.trim()
+    ? sessionRows(folders, query, { includeArchived: true }).filter(row => row.session.archived === true).length
+    : 0;
+  const archivedHint = hiddenArchivedHint(hiddenArchivedCount);
   const rows = sessionRows(folders, query, { includeArchived: includeArchivedScope });
   const allRows = sessionRows(folders, "", { includeArchived: includeArchivedScope });
   const rowsById = new Map(allRows.map(row => [row.session.id, row]));
@@ -199,7 +204,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
           return <button type="button" key={option.key} {...optionProps(option)}><IconChat size={17} /><span><strong><Highlighted text={row.session.title} query={query} /></strong><small>{row.session.archived === true ? "已归档 · " : ""}<Highlighted text={row.project} query={query} /> · {row.session.updatedAt ? formatRelativeTime(row.session.updatedAt, now) : row.session.timeAgo}</small></span><IconChevronRight size={13} /></button>;
         })}
       </div>
-      {!sessionOptions.length && !messageOptions.length && shownMessageState !== "loading" && <div className="search-empty"><IconSearch size={28} /><strong>{hitsTruncated && shownMessageState === "ready" ? "消息搜索不完整" : empty.title}</strong><span>{hitsTruncated && shownMessageState === "ready" ? "部分会话未能读取或未扫描，可能仍有消息命中；可按标题查找或稍后重试。" : empty.hint}</span></div>}
+      {!sessionOptions.length && !messageOptions.length && shownMessageState !== "loading" && <div className="search-empty"><IconSearch size={28} /><strong>{hitsTruncated && shownMessageState === "ready" ? "消息搜索不完整" : empty.title}</strong><span>{hitsTruncated && shownMessageState === "ready" ? "部分会话未能读取或未扫描，可能仍有消息命中；可按标题查找或稍后重试。" : empty.hint}</span>{archivedHint && <span className="search-archived-hint">{archivedHint}</span>}</div>}
     </div><div className="search-footer">{searchArchived && <label className="search-archived-toggle" title="同时搜索已归档会话；归档不会删除消息"><input type="checkbox" checked={includeArchived} onChange={event => updateIncludeArchived(event.target.checked)} />含已归档</label>}<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>↵</kbd> 打开</span><span><kbd>esc</kbd> 关闭</span></div>
   </ModalSurface>;
 }

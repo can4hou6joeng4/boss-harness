@@ -479,7 +479,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_search_preferences.py`
 
-`scripts/check_search_preferences.py` 核对搜索面板「含已归档」的本地偏好：键名沿用 `UI_STORAGE_PREFIX` 命名空间（`searchIncludeArchived`），解析只接受精确的 `"1"`，其他取值（含 `"true"`、首尾空白与损坏记录）一律回退未勾选；读取与写入分别捕获存储异常。`SearchDialog.tsx` 以 `readIncludeArchived()` 初始化勾选，切换时统一经 `updateIncludeArchived` 先更新界面、再写回记录并清空选中项；内核未声明 `threadSearchArchived` 时开关仍不显示。所有搜索范围（会话行、消息命中过滤、消息搜索请求与检索状态）都改用 `effectiveIncludeArchived(searchArchived, remembered)` 的有效值：能力缺失时本地记录不生效、也不被清空，能力恢复后仍按原勾选恢复；反向断言结果路径不得直接使用裸 `includeArchived`。行为侧把真实模块复制到临时目录、注入可控 `localStorage`，核对 16 个解析、读写与异常回退用例和 4 种能力 / 勾选组合。共 31 项结构、20 项行为。
+`scripts/check_search_preferences.py` 核对搜索面板「含已归档」的本地偏好：键名沿用 `UI_STORAGE_PREFIX` 命名空间（`searchIncludeArchived`），解析只接受精确的 `"1"`，其他取值（含 `"true"`、首尾空白与损坏记录）一律回退未勾选；读取与写入分别捕获存储异常。`SearchDialog.tsx` 以 `readIncludeArchived()` 初始化勾选，切换时统一经 `updateIncludeArchived` 先更新界面、再写回记录并清空选中项；内核未声明 `threadSearchArchived` 时开关仍不显示。所有搜索范围（会话行、消息命中过滤、消息搜索请求与检索状态）都改用 `effectiveIncludeArchived(searchArchived, remembered)` 的有效值：能力缺失时本地记录不生效、也不被清空，能力恢复后仍按原勾选恢复；反向断言结果路径不得直接使用裸 `includeArchived`。开关关闭且结果为空时，组件统计命中查询的已归档聊天并经 `hiddenArchivedHint(count)` 在空态追加「另有 N 个已归档聊天未包含；可在底部勾选「含已归档」」，只接受正整数；开关已勾选、能力缺失或查询为空时不计算。行为侧把真实模块复制到临时目录、注入可控 `localStorage`，核对 16 个解析、读写与异常回退用例、4 种能力 / 勾选组合和 5 个提示计数边界。共 39 项结构、25 项行为。
 
 ### `check_session_title.py`
 

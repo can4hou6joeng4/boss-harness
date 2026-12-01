@@ -7,7 +7,7 @@
 异常回退，并要求勾选切换统一经同一个函数写回记录、结果路径只使用
 `effectiveIncludeArchived` 的有效值。行为侧把真实 `searchPreferences.ts` 与
 `uiStorage.ts` 复制到临时目录、改写导入，由 Node 注入可控 `localStorage`
-驱动解析边界、读写、异常回退与能力门组合。
+驱动解析边界、读写、异常回退、能力门组合与空态归档提示。
 """
 
 from __future__ import annotations
@@ -23,12 +23,13 @@ MODULE = "apps/desktop/src/renderer/src/data/searchPreferences.ts"
 STORAGE = "apps/desktop/src/renderer/src/data/uiStorage.ts"
 COMPONENT = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 
-EXPECTED = 20
+EXPECTED = 25
 
 NODE_SCRIPT = """\
 import {
   SEARCH_ARCHIVED_KEY,
   effectiveIncludeArchived,
+  hiddenArchivedHint,
   parseIncludeArchived,
   readIncludeArchived,
   rememberIncludeArchived,
@@ -96,6 +97,14 @@ expect("能力存在且记录勾选时纳入归档", effectiveIncludeArchived(tr
 expect("能力存在但未勾选时不纳入", effectiveIncludeArchived(true, false) === false);
 expect("能力缺失时忽略本地勾选", effectiveIncludeArchived(false, true) === false);
 expect("能力缺失且未勾选时不纳入", effectiveIncludeArchived(false, false) === false);
+expect(
+  "归档命中为正整数时给出提示",
+  hiddenArchivedHint(3) === "另有 3 个已归档聊天未包含；可在底部勾选「含已归档」。",
+);
+expect("零命中不提示", hiddenArchivedHint(0) === null);
+expect("负数不提示", hiddenArchivedHint(-1) === null);
+expect("小数不提示", hiddenArchivedHint(1.5) === null);
+expect("NaN 不提示", hiddenArchivedHint(Number.NaN) === null);
 
 console.log(`PASS ${passed}`);
 """
@@ -111,6 +120,9 @@ MODULE_FRAGMENTS = (
     'localStorage.setItem(SEARCH_ARCHIVED_KEY, include ? "1" : "0");',
     "export function effectiveIncludeArchived(searchArchived: boolean, remembered: boolean): boolean {",
     "return searchArchived && remembered;",
+    "export function hiddenArchivedHint(count: number): string | null {",
+    "if (!Number.isInteger(count) || count <= 0) return null;",
+    "return `另有 ${count} 个已归档聊天未包含；可在底部勾选「含已归档」。`;",
 )
 
 STORAGE_FRAGMENTS = (
@@ -118,14 +130,18 @@ STORAGE_FRAGMENTS = (
 )
 
 COMPONENT_FRAGMENTS = (
-    'import { effectiveIncludeArchived, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";',
+    'import { effectiveIncludeArchived, hiddenArchivedHint, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";',
     "const [includeArchived, setIncludeArchived] = useState(readIncludeArchived);",
     "const updateIncludeArchived = (include: boolean) => {",
     "setIncludeArchived(include);",
     "rememberIncludeArchived(include);",
     "setSelectedKey(null);",
     "const includeArchivedScope = effectiveIncludeArchived(searchArchived, includeArchived);",
+    "const hiddenArchivedCount = searchArchived && !includeArchived && query.trim()",
+    "? sessionRows(folders, query, { includeArchived: true }).filter(row => row.session.archived === true).length",
+    "const archivedHint = hiddenArchivedHint(hiddenArchivedCount);",
     "onChange={event => updateIncludeArchived(event.target.checked)}",
+    "{archivedHint && <span className=\"search-archived-hint\">{archivedHint}</span>}",
 )
 
 ORDERED = (
@@ -184,6 +200,8 @@ def _check_structure() -> int:
         raise ValueError(f"{COMPONENT} 的勾选切换必须统一经 updateIncludeArchived 记录")
     if component.count("rememberIncludeArchived(") != 1:
         raise ValueError(f"{COMPONENT} 只能在切换函数里记录勾选")
+    if component.count("hiddenArchivedHint(") != 1:
+        raise ValueError(f"{COMPONENT} 空态归档提示必须只经 hiddenArchivedHint 计算一次")
     # 结果路径只认「能力存在且勾选」的有效值，不得直接用裸 includeArchived。
     for banned, reason in (
         ("{ includeArchived }", "会话行不得直接使用裸勾选值"),
@@ -194,7 +212,7 @@ def _check_structure() -> int:
     ):
         if banned in component:
             raise ValueError(f"{COMPONENT} {reason}：出现 {banned}")
-    return checked + 9
+    return checked + 10
 
 
 def _check_behaviors() -> int:
@@ -222,8 +240,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_search_preferences.py")
     if "(#check_search_preferencespy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_search_preferences.py 链接")
-    if "共 31 项结构、20 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 31 项结构、20 项行为")
+    if "共 39 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 39 项结构、25 项行为")
 
 
 def check_search_preferences() -> tuple[int, int]:
