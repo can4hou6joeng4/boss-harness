@@ -1,17 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { IconClock, IconCheck, IconClose } from "./Icons";
 import { retryRemainingSeconds, type ModelRetryStatus } from "../data/modelRetry";
+import { useLocalNow } from "../data/useLocalNow";
 
 /** 会话区的模型自动重试状态条；只读观测，不提供重发入口。 */
 export const ModelRetryNotice: React.FC<{ status: ModelRetryStatus; onDismiss?: () => void }> = ({ status, onDismiss }) => {
-  const [now, setNow] = useState(() => Date.now());
+  const now = useLocalNow(status.phase === "waiting", 250);
   const remaining = retryRemainingSeconds(status, now);
-  useEffect(() => {
-    setNow(Date.now());
-    if (status.phase !== "waiting") return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, [status]);
   const total = status.maxAttempts ? `${status.attempt}/${status.maxAttempts}` : `${status.attempt}`;
   let title: string;
   let detail: string | undefined;

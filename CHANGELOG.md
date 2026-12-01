@@ -1,3 +1,8 @@
+## 0.2.0-rc.953 - 2026-12-01
+
+- 工具耗时卡与模型重试状态条统一经本机时间 hook 刷新：`ToolTiming.tsx` 此前在组件内维护 `useState` 与每秒 `setInterval`，`ModelRetryNotice.tsx` 在状态变化时重建 250 毫秒定时器并维护本地 `setNow`，两处都不像其余时间显示那样在页面重新可见时立即补一拍，定时器生命周期也各写一套。[Issue #4039](https://github.com/can4hou6joeng4/boss-harness/issues/4039) `ToolTiming.tsx` 改为 `useLocalNow(running, 1_000)`，运行中仍按秒刷新、完成后仍定格为内核测量的耗时；`ModelRetryNotice.tsx` 改为 `useLocalNow(status.phase === "waiting", 250)`，只在等待阶段注册定时器。`scripts/check_local_now.py` 的消费方核对扩展到六处并同步反向断言，结构计数 36 → 44、行为 22 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 源码候选更新为 npm `0.2.0-rc.953` 和 Python `0.2.0rc953`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.952 - 2026-12-01
 
 - 本机时间 hook 的消费方核对覆盖全部四处：`scripts/check_local_now.py` 此前只核对 `ApprovalDeadline.tsx` 与 `CockpitModal.tsx`，而 `SearchDialog.tsx`（搜索结果与最近搜索时间）与 `WorkspacePages.tsx`（最近聊天页）同样消费 `useLocalNow`，在这两处新增自建定时器或本地 `setNow` 状态不会被 CI 拦截。[Issue #4037](https://github.com/can4hou6joeng4/boss-harness/issues/4037) 检查脚本增加搜索面板（`const now = useLocalNow();`）与最近聊天页（`const now = useLocalNow(page === "recents");`）的片段断言，禁止本地时钟状态的反向断言覆盖四个消费方，结构计数 28 → 36、行为 22 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
