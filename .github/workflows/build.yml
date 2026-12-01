@@ -160,6 +160,8 @@ jobs:
         run: python scripts/check_compaction_override.py
       - name: Verify branch switch notices
         run: python scripts/check_branch_switch.py
+      - name: Verify branch switch block
+        run: python scripts/check_branch_switch_block.py
       - name: Verify branch pagination drift
         run: python scripts/check_branch_pagination.py
       - name: Verify session fork copy boundaries
