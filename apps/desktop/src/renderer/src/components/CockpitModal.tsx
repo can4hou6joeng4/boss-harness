@@ -6,6 +6,7 @@ import { parseTaskRead, taskCheckErrorText, taskCheckLines, taskLocatorForOwner,
 import { approvalRemainingText, approvalUrgency } from "../data/pendingApprovals";
 import { compactionSourceLabel } from "../data/compactionSettings";
 import { cockpitTabId, cockpitTabIndexForKey, cockpitTabPanelId, type CockpitTab } from "../data/cockpitTabs";
+import { readCockpitTab, rememberCockpitTab } from "../data/cockpitTabPreference";
 import { formatLocalClock } from "../data/timeFormat";
 import { useLocalNow } from "../data/useLocalNow";
 import { shouldFocusCockpitRefresh } from "../data/cockpitRefreshFocus";
@@ -150,7 +151,7 @@ function ApprovalRow({ approval, now }: { approval: PendingApproval; now: number
 }
 
 export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, harnessUp, threadId, threadTitle }) => {
-  const [activeTab, setActiveTab] = useState<CockpitTab>("overview");
+  const [activeTab, setActiveTab] = useState<CockpitTab>(() => readCockpitTab());
   const [snapshot, setSnapshot] = useState<CockpitSnapshot>({});
   const [errors, setErrors] = useState<CockpitErrors>({});
   const [loading, setLoading] = useState(false);
@@ -167,6 +168,12 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
   const refreshFocus = useRef<"wait" | "loading" | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
 
+  /** 切换分区并写入本地记录，键盘与点击共用；下次打开恢复该分区。 */
+  const selectTab = (tab: CockpitTab) => {
+    setActiveTab(tab);
+    rememberCockpitTab(tab);
+  };
+
   /** WAI-ARIA Tabs：方向键先移动焦点，再切换分区；其余按键保留默认行为。 */
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -175,7 +182,7 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
     const target = targetIndex === null ? undefined : TABS[targetIndex];
     if (targetIndex === null || !target) return;
     event.preventDefault();
-    setActiveTab(target.key);
+    selectTab(target.key);
     tabRefs.current[targetIndex]?.focus();
   };
 
@@ -312,7 +319,7 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
             <button key={tab.key} className={`cockpit-tab-btn ${activeTab === tab.key ? "active" : ""}`}
               ref={node => { tabRefs.current[index] = node; }}
               id={cockpitTabId(tab.key)} aria-controls={cockpitTabPanelId(tab.key)}
-              onClick={() => setActiveTab(tab.key)} type="button"
+              onClick={() => selectTab(tab.key)} type="button"
               role="tab" aria-selected={activeTab === tab.key} tabIndex={activeTab === tab.key ? 0 : -1}>
               {tab.label}
             </button>
