@@ -18,6 +18,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = "apps/desktop/src/renderer/src/data/modelCatalog.ts"
+COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 CATALOG_FRAGMENTS = (
@@ -41,6 +42,8 @@ CATALOG_FRAGMENTS = (
     "if (capabilities === undefined) return null;",
     "export function uniqueModelKeys(items: { provider: string; id: string }[]): boolean {",
     "return new Set(items.map(item => `${item.provider}:${item.id}`)).size === items.length;",
+    "export function selectableModelOf<T extends { provider: string; id: string }>(",
+    "return items.filter(item => item.provider !== provider || item.id !== id);",
     'export const MODEL_CALLS_DISABLED_NOTE = "进程以 none 线路启动，不调用模型；需要模型时改用具体 provider 重新启动";',
     'const NO_MODEL_MATCH = "未找到匹配模型";',
     'const NO_MODEL_ROUTE = "没有可用的本机模型线路";',
@@ -50,9 +53,16 @@ CATALOG_FRAGMENTS = (
     'return { empty: disabled ? MODEL_CALLS_DISABLED_NOTE : NO_MODEL_ROUTE, note: "" };',
 )
 
+COMPOSER_FRAGMENTS = (
+    'import { modelMenuHints, selectableModelOf } from "../data/modelCatalog";',
+    "const selectableModels = selectableModelOf(filteredModels, activeModelProvider, activeModelId, preview);",
+    'if (event.key === "Enter" && onSelectModel && selectableModels[0] && !modelPending)',
+    "if (!preview && provider === activeModelProvider && id === activeModelId) return;",
+)
+
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { modelDescriptorOf, uniqueModelKeys, modelMenuHints, MODEL_CALLS_DISABLED_NOTE } =
+const { modelDescriptorOf, uniqueModelKeys, modelMenuHints, selectableModelOf, MODEL_CALLS_DISABLED_NOTE } =
   await import(pathToFileURL(process.argv[1]).href);
 const base = { id: "m", provider: "p", configured: true, available: true };
 const goodCaps = { contextWindow: 1000, maxOutputTokens: 100, capabilitySource: "static", capacityIsEstimate: false };
@@ -122,6 +132,16 @@ const results = {
       uniqueModelKeys([{ provider: "p", id: "m:n" }, { provider: "p:m", id: "n" }]),
     ],
   ],
+  selectable: (() => {
+    const items = [{ provider: "p", id: "m" }, { provider: "q", id: "m" }, { provider: "p", id: "n" }];
+    const ids = rows => rows.map(row => `${row.provider}:${row.id}`);
+    return [
+      ids(selectableModelOf(items, "p", "m", false)),
+      ids(selectableModelOf(items, "p", "x", false)),
+      ids(selectableModelOf(items, "p", "m", true)),
+      ids(selectableModelOf(items, undefined, undefined, false)),
+    ];
+  })(),
   hints: (() => {
     const hints = (input) => modelMenuHints({ preview: false, modelCount: 0, matchCount: 0, modelCallsDisabled: false, ...input });
     return [
@@ -158,6 +178,12 @@ EXPECTED_DESCRIPTOR = (
     ],
 )
 EXPECTED_KEYS = ([True, True, False, False],)
+EXPECTED_SELECTABLE = (
+    ["q:m", "p:n"],
+    ["p:m", "q:m", "p:n"],
+    ["p:m", "q:m", "p:n"],
+    ["p:m", "q:m", "p:n"],
+)
 EXPECTED_HINTS = (
     {"empty": "", "note": ""},
     {"empty": "", "note": NOTE},
@@ -201,7 +227,7 @@ def _node_matrix() -> dict:
         raise ValueError("Node 未返回有效的模型目录结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回模型目录矩阵")
-    for key in ("descriptor", "keys", "hints"):
+    for key in ("descriptor", "keys", "selectable", "hints"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     if payload.get("note") != NOTE:
@@ -223,6 +249,7 @@ def _check_behaviors() -> int:
     checked = 0
     checked += _compare(payload["descriptor"], EXPECTED_DESCRIPTOR, "条目")
     checked += _compare(payload["keys"], EXPECTED_KEYS, "去重")
+    checked += _compare(payload["selectable"], EXPECTED_SELECTABLE, "可选")
     checked += _compare(payload["hints"], EXPECTED_HINTS, "空态")
     return checked
 
@@ -231,13 +258,14 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_model_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_model_catalog.py")
-    if "共 27 项结构、17 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_model_catalog.py 检查 27 项结构、17 项行为")
+    if "共 33 项结构、21 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_model_catalog.py 检查 33 项结构、21 项行为")
     return 2
 
 
 def check_model_catalog() -> tuple[int, int]:
     structure = _expect(CATALOG_FRAGMENTS, _read(CATALOG), CATALOG)
+    structure += _expect(COMPOSER_FRAGMENTS, _read(COMPOSER), COMPOSER)
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

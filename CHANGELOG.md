@@ -1,3 +1,11 @@
+## 0.2.0-rc.1014 - 2026-12-02
+
+- 模型搜索回车不再重选当前模型并重置推理强度（[Issue #4176](https://github.com/can4hou6joeng4/boss-harness/issues/4176)）：模型菜单里当前模型行是禁用的，但搜索框的 Enter 直接取 `filteredModels[0]`；输入当前模型 id / 名称后回车会调用 `handleSelectModel`，把会话 `reasoningEffort` 写成 `null`，下一次请求静默回到「继承配置」，有排队消息时还会报「会话仍有排队消息…」。
+- `modelCatalog.ts` 新增 `selectableModelOf`：非预览时排除当前模型，预览时保留全部；`Composer.tsx` 的 Enter 只从该结果取首个可选项，`selectModel` 在非预览下重选当前模型直接返回，作为所有调用路径的兜底。
+- `check_model_catalog.py` 新增 2 项目录结构、4 项输入区接线与 4 个 Node 行为用例（排除当前、当前不在列表、预览保留、无当前模型），结构 27 → 33、行为 17 → 21；技术参考同步。
+- 六个变异探针均 exit 2：Enter 改回 `filteredModels[0]`、删除 `selectModel` 同模型守卫、纯函数恒返回全部、条件写反、保留片段但提前返回全部、文档计数漂移；还原后 33 项结构、21 项行为通过。
+- 源码候选更新为 npm `0.2.0-rc.1014` 和 Python `0.2.0rc1014`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1013 - 2026-12-02
 
 - 导出不再把生成标识中的连续数字误当手机号打码（[Issue #4174](https://github.com/can4hou6joeng4/boss-harness/issues/4174)）：手机号正则边界只排除相邻数字，`uuid.uuid4().hex[:12]` 生成的 threadId 若含 11 位连续数字且以 `1[3-9]` 开头（CI 上实测 `a13733949122`），会被截成 `a[已打码:候选人信息]`；导出 JSON 的 threadId 与真实会话不再一致，任何经 `personal()` 的生成标识都可能偶发。边界改为不允许相邻 ASCII 字母或数字，与身份证号一致；`tel:13800138000`、`+86 138-0013-8000`、`电话 138 0013 8000` 等正常写法仍整段打码。

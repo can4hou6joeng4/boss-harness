@@ -1057,7 +1057,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_model_catalog.py`
 
-`scripts/check_model_catalog.py` 核对模型目录条目与菜单文案：`modelCatalog.ts` 要求 `id` 不超过 200 字符、`provider` 不超过 100 字符，`configured` / `available` 必须是布尔；`capabilities` 出现时上下文窗口与输出上限须为非负安全整数，来源不超过 100 字符，估算标记必须是布尔，`reasoningEfforts` 最多 16 项且逐项非空且不超过 200 字符，并复制数组避免外部后续修改；重复 `provider:id` 由 `uniqueModelKeys` 拒绝，包含键分隔符冲突。菜单空态按预览、目录数量、匹配数量与 none 线路禁用分流：有匹配时说明只作为附注，无匹配且目录非空显示「未找到匹配模型」，目录为空时禁用说明顶替「没有可用的本机模型线路」而不是重复显示，预览模式与进程线路无关不显示说明。行为侧用 Node 直接加载真实模块核对 17 个用例：条目校验 8 个（非对象、长度边界、布尔标记、能力省略、能力非法值、`reasoningEfforts` 上限与复制、多余字段丢弃）、key 去重 1 个、空态文案 8 个。共 27 项结构、17 项行为。
+`scripts/check_model_catalog.py` 核对模型目录条目与菜单文案：`modelCatalog.ts` 要求 `id` 不超过 200 字符、`provider` 不超过 100 字符，`configured` / `available` 必须是布尔；`capabilities` 出现时上下文窗口与输出上限须为非负安全整数，来源不超过 100 字符，估算标记必须是布尔，`reasoningEfforts` 最多 16 项且逐项非空且不超过 200 字符，并复制数组避免外部后续修改；重复 `provider:id` 由 `uniqueModelKeys` 拒绝，包含键分隔符冲突；`selectableModelOf` 在非预览时排除当前模型，预览时保留全部。输入区搜索框的 Enter 必须从该函数取首个可选项，`selectModel` 在非预览下重选当前模型必须直接返回，避免把会话推理强度重置为继承配置。菜单空态按预览、目录数量、匹配数量与 none 线路禁用分流：有匹配时说明只作为附注，无匹配且目录非空显示「未找到匹配模型」，目录为空时禁用说明顶替「没有可用的本机模型线路」而不是重复显示，预览模式与进程线路无关不显示说明。行为侧用 Node 直接加载真实模块核对 17 个用例：条目校验 8 个（非对象、长度边界、布尔标记、能力省略、能力非法值、`reasoningEfforts` 上限与复制、多余字段丢弃）、key 去重 1 个、可选模型 4 个（排除当前、当前不在列表、预览保留、无当前模型）、空态文案 8 个。共 33 项结构、21 项行为。
 
 ### `check_approval_copy.py`
 
