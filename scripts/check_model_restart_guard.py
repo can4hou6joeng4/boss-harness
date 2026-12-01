@@ -46,7 +46,7 @@ CONFIRM_FLOW = """    // 有进行中的回合时第一次点击只进入确认�
     }
     setModelRestartArmed(false);
     modelFocus.current = { trigger: "restart", phase: "wait" };
-    setModelRestarting(true); setModelNotice("");
+    setModelRestarting(true); setModelNotice(""); setModelNoticeWarn(false);
     void reconnectHarness()"""
 
 # 保存成功与回合归零后的确认态清除：确认回执不能跨保存或跨新回合复用。

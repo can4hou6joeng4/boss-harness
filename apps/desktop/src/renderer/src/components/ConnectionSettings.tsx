@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type ConnectionTarget, type ModelEffortChoice, type ModelProviderChoice, type ModelSettingsInput, type ModelSettingsView, type PlatformLoginStatus, type StartupDiagnosis } from "@boss-harness/protocol";
-import { harnessErrorText, connectionReport, harnessStatus, reconnectHarness } from "../data/harnessBridge";
+import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type ConnectionTarget, type ModelDescriptor, type ModelEffortChoice, type ModelProviderChoice, type ModelSettingsInput, type ModelSettingsView, type PlatformLoginStatus, type StartupDiagnosis } from "@boss-harness/protocol";
+import { harnessErrorText, connectionReport, configuredModels, harnessStatus, reconnectHarness } from "../data/harnessBridge";
 import { shouldFocusConnectionAction, type ConnectionAction } from "../data/connectionActionFocus";
 import { shouldFocusModelAction } from "../data/modelActionFocus";
 import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from "../data/modelRestartGuard";
+import { modelRouteCheck } from "../data/modelRouteCheck";
 import { connectionNoticeParts, connectionViewOf, mergeConnectionView, startupCheckRows, startupConclusion,
   startupDiagnostics, startupDiagnosisOf, startupProtocolMismatch, startupReportMeta, startupUnavailableText,
   type ConnectionView } from "../data/connectionNotice";
@@ -80,6 +81,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
   // 有进行中的回合时，第一次点击「重启内核」只进入确认态；确认态的按钮再次点击才重启。
   const [modelRestartArmed, setModelRestartArmed] = useState(false);
   const [modelNotice, setModelNotice] = useState("");
+  // 重启后的线路核对结论不是普通成功提示：不可用、未报告与读取失败需要警示样式。
+  const [modelNoticeWarn, setModelNoticeWarn] = useState(false);
   const [modelError, setModelError] = useState("");
   const modelSaveButton = useRef<HTMLButtonElement>(null);
   const modelRestartButton = useRef<HTMLButtonElement>(null);
@@ -212,7 +215,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
       anthropic: { baseUrl: modelDraft.anthropic.baseUrl, model: modelDraft.anthropic.model, apiKey: apiKeyOf("anthropic") },
     };
     modelFocus.current = { trigger: "save", phase: "wait" };
-    setModelSaving(true); setModelNotice("");
+    setModelSaving(true); setModelNotice(""); setModelNoticeWarn(false);
     void window.boss.saveModelSettings(input)
       .then(result => {
         if (!mounted.current) return;
@@ -244,19 +247,30 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
     }
     setModelRestartArmed(false);
     modelFocus.current = { trigger: "restart", phase: "wait" };
-    setModelRestarting(true); setModelNotice("");
+    setModelRestarting(true); setModelNotice(""); setModelNoticeWarn(false);
     void reconnectHarness()
       .then(status => {
         if (!mounted.current) return;
         setModelRestarting(false);
         setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
-        setModelNotice(status.running ? "内核已重启，模型配置已生效。" : `内核重启失败：${status.error || "本地内核仍未运行"}。`);
+        if (!status.running) { setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`); return; }
+        void verifyKernelRoute();
       })
       .catch(cause => {
         if (!mounted.current) return;
         setModelRestarting(false);
         setModelNotice(`内核重启失败：${harnessErrorText(cause)}。`);
       });
+  };
+  // 重启只保证内核重新启动：读取模型目录，按保存的线路核对是否真正生效。
+  const verifyKernelRoute = async (): Promise<void> => {
+    let models: ModelDescriptor[] | null = null;
+    try { models = await configuredModels(); }
+    catch { models = null; }
+    if (!mounted.current) return;
+    const check = modelRouteCheck({ provider: modelView?.provider ?? "inherit", models });
+    setModelNotice(check.text);
+    setModelNoticeWarn(check.kind === "unavailable" || check.kind === "missing" || check.kind === "unreadable");
   };
   const cancelModelRestart = (): void => {
     setModelRestartArmed(false);
@@ -417,7 +431,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
           {modelView.keyState === "unreadable" && " 已保存的凭据无法解密，请重新输入。"}
         </p>}
         {modelError && <p className="connection-check-error" role="alert">{modelError}</p>}
-        {modelNotice && <p className="settings-policy-status" role="status">{modelNotice}</p>}
+        {modelNotice && <p className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`} role="status">{modelNotice}</p>}
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <p className="settings-row-description connection-startup-warning" role="status" data-model-restart-guard>有 {modelRestartRunningCount(runningThreadCount)} 个回合正在进行；确认重启会立即中断这些回合。</p>}
       </div>
       <div className="connection-check-controls">
