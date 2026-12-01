@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconPanel, IconPanelRight, IconMore, IconFolder, IconPlus, IconChevronRight, IconCopy, IconHistory, IconSettings, IconEdit, IconPin, IconBranch, IconSliders, IconTrash } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { currentShortcutLabel } from "../data/shortcutLabels";
+import { shouldFocusTitleCopyTarget } from "../data/titleCopyFocus";
 interface Props {
   title: string; hasConversation: boolean; summaryAvailable: boolean; isSidebarOpen: boolean; isSummaryOpen: boolean; canGoBack: boolean; canGoForward: boolean;
   onBack: () => void; onForward: () => void; onToggleSidebar: () => void; onToggleSummary: () => void;
@@ -23,8 +24,26 @@ export function TitleBar(props: Props) {
   const [copyState, setCopyState] = useState<"idle" | "pending" | "copied" | "failed">("idle");
   const copyVersion = useRef(0);
   useEffect(() => { copyVersion.current += 1; setCopyState("idle"); setMenu(false); }, [props.title]);
+  /** 复制回执：复制期间菜单项禁用，结束后把焦点交回该项。 */
+  const copyFocus = useRef<"wait" | "loading" | null>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const pending = copyFocus.current;
+    if (!pending) return;
+    if (!menu) { copyFocus.current = null; return; }
+    if (copyState === "pending") { copyFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    copyFocus.current = null;
+    if (copyState !== "copied" && copyState !== "failed") return;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body;
+    const onTrigger = active === copyButton.current || (active instanceof HTMLElement && active.dataset.titleCopy !== undefined);
+    if (!shouldFocusTitleCopyTarget(copyButton.current !== null, idle, onTrigger)) return;
+    copyButton.current?.focus();
+  }, [copyState, menu]);
   const copyTitle = async () => {
     const version = ++copyVersion.current;
+    copyFocus.current = "wait";
     setCopyState("pending");
     try {
       await navigator.clipboard.writeText(props.title);
@@ -55,7 +74,7 @@ export function TitleBar(props: Props) {
           {props.onOpenExport
             ? <button disabled={!props.hasConversation} onClick={() => { props.onOpenExport?.(); setMenu(false); }}><IconCopy />导出会话…</button>
             : <button disabled={!props.hasConversation} onClick={() => { props.onExport(); setMenu(false); }}><IconCopy />导出为 Markdown</button>}
-          <button data-menu-keep-open disabled={!props.hasConversation || copyState === "pending"} onClick={() => { void copyTitle(); }}><IconCopy />{copyState === "pending" ? "正在复制…" : copyState === "copied" ? "已复制标题" : copyState === "failed" ? "复制失败，点击重试" : "复制聊天标题"}</button>
+          <button ref={copyButton} data-title-copy data-menu-keep-open disabled={!props.hasConversation || copyState === "pending"} onClick={() => { void copyTitle(); }}><IconCopy />{copyState === "pending" ? "正在复制…" : copyState === "copied" ? "已复制标题" : copyState === "failed" ? "复制失败，点击重试" : "复制聊天标题"}</button>
           {copyState === "copied" && <div className="menu-note" role="status">聊天标题已复制</div>}
           {copyState === "failed" && <div className="menu-note" role="status">无法访问剪贴板，请检查权限后重试。</div>}
           <button disabled={!props.hasConversation} onClick={() => { props.onOpenRewind(); setMenu(false); }}><IconHistory />查看会话回溯</button>
