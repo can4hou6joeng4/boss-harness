@@ -73,6 +73,11 @@ MODEL_RESULT_FRAGMENTS = (
     'if disposition is None and execution_state in {"not_executed", "not_approved", "outcome_unknown"}:',
     'content["errorCode"] = wire_text(code[:128])',
     "keep = min(len(preview), max(1, limit // 2))",
+    'projected["resultPreview"] = _clip_preview_tail(preview, keep)',
+    "PREVIEW_TAIL_CHARS = 512",
+    "def _clip_preview_tail(preview: str, keep: int) -> str:",
+    "tail = min(PREVIEW_TAIL_CHARS, keep // 2)",
+    'return preview[:keep - tail] + preview[-tail:]',
 )
 ERROR_FRAGMENTS = (
     "if wire_size(error) <= 4096:",
@@ -100,6 +105,7 @@ from boss_harness.tool_results import (  # noqa: E402
     MAX_INLINE_TOOL_RESULT_BYTES,
     MAX_PAGE_BYTES,
     TOOL_EXECUTION_STATES,
+    _clip_preview_tail,
     _command_text,
     _fit_projection,
     _fits,
@@ -445,12 +451,15 @@ def _projection_checks() -> int:
         (["command", "commandTruncated", "ok", "resultOmitted"], "y" * 10, True),
         "来源字段让位")
     # 预览最多占一半预算，输出仍受硬预算约束。
+    # 预览最多占一半预算，输出仍受硬预算约束；两侧都得在，尾部不得被二次裁掉。
+    preview_text = "头" + "p" * 9990 + "尾"
     parsed = json.loads(model_result_content(
         big, "item-1", source=None, max_bytes=MIN_MODEL_TOOL_RESULT_BYTES,
-        preview="p" * 10000))
+        preview=preview_text))
+    clipped_preview = parsed.get("resultPreview", "")
     checked += _expect_value(
-        len(parsed.get("resultPreview", "")), MIN_MODEL_TOOL_RESULT_BYTES // 2,
-        "预览减半截断")
+        (len(clipped_preview), clipped_preview.startswith("头"), clipped_preview.endswith("尾")),
+        (MIN_MODEL_TOOL_RESULT_BYTES // 2, True, True), "预览减半截断")
     # 结算合并只补差异字段：无变化原样返回，变化后按默认拼写重排。
     checked += _expect_value(
         _merge_outcome('{"a":1}', None, None, 100), '{"a":1}', "合并无结算")
@@ -491,6 +500,12 @@ def _projection_checks() -> int:
     checked += _expect_value(
         (len(parsed.get("resultPreview", "")), parsed.get("ok")),
         (MIN_MODEL_TOOL_RESULT_BYTES // 2, None), "缺失摘要减半截断")
+    # 二次裁剪同样保留尾部：尾部通常是 recovery 与 total。
+    source = "头" + "x" * 3000 + "尾"
+    checked += _expect_value(
+        [_clip_preview_tail(source, keep) for keep in (5000, 2000, 200, 20)],
+        [source, source[:2000 - 512] + source[-512:], source[:100] + source[-100:],
+         source[:10] + source[-10:]], "预览尾部保留")
     # 旧投影补结算：预算内合并；写失败不得被猜成可重试。
     checked += _expect_value(
         model_result_for_item(
@@ -651,6 +666,9 @@ def check_tool_results() -> tuple[int, int, int]:
         raise ValueError("工具结果 RPC 默认分段与 DEFAULT_RESULT_CHARS 不一致")
     if tool_results.count('if type(limit) is not int or not 1 <= limit <= MAX_RESULT_CHARS:') < 2:
         raise ValueError("两条工具结果读取路径都必须校验 limit")
+    # 反向断言：预览不得退回只保留头部的写法。
+    if 'projected["resultPreview"] = preview[:keep]' in tool_results:
+        raise ValueError("tool_results.py 的预览不得只截头部")
     if model_tools.count('"limit": {"type": "integer", "minimum": 1, "maximum": MODEL_RESULT_READ_CHARS},') != 2:
         raise ValueError("模型读取 schema 与工具描述必须一致使用 MODEL_RESULT_READ_CHARS")
 

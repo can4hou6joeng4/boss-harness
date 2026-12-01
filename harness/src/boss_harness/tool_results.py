@@ -182,7 +182,9 @@ def model_result_content(result: dict, item_id: str | None, *, source: dict | No
     keep = min(len(preview), max_bytes // 2)
     while True:
         if keep:
-            projected["resultPreview"] = preview[:keep]
+            # 摘要本身已经按头尾保留裁过（见 agent.summarize_result）；这里再次裁剪时也得保留尾部，
+            # 否则两层预算只要不巧重叠，尾部的 recovery 与 total 会静默消失。
+            projected["resultPreview"] = _clip_preview_tail(preview, keep)
         candidate = json.dumps(projected, ensure_ascii=False, allow_nan=False)
         try:
             if len(candidate.encode("utf-8")) <= max_bytes:
@@ -197,6 +199,25 @@ def model_result_content(result: dict, item_id: str | None, *, source: dict | No
             return json.dumps({"ok": projected["ok"], "resultOmitted": True,
                                "resultUnavailable": True}, ensure_ascii=True, allow_nan=False)
         keep //= 2
+
+
+PREVIEW_TAIL_CHARS = 512
+"""二次裁剪时留给预览尾部的字符预算。
+
+摘要里最有价值的是尾部的 ``recovery=``、最后几条记录与 ``total``，只保留头部会把它们切掉。
+"""
+
+
+def _clip_preview_tail(preview: str, keep: int) -> str:
+    """预览裁剪同样保留头尾。
+
+    ``keep`` 过小时宁可只保尾部：头部通常只有 ``ok=true command=...``，信息量低于
+    结尾的错误原因与总数。
+    """
+    if len(preview) <= keep:
+        return preview
+    tail = min(PREVIEW_TAIL_CHARS, keep // 2)
+    return preview[:keep - tail] + preview[-tail:]
 
 
 def _merge_outcome(existing: str, execution_state: str | None,
