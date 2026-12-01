@@ -41,6 +41,8 @@ VERIFY_FLOW = """    const check = modelRouteCheck({ provider: modelView?.provid
     setModelNoticeWarn(check.kind === "unavailable" || check.kind === "missing" || check.kind === "unreadable");"""
 
 RESTART_FLOW = """        if (!status.running) { setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`); return; }
+        // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
+        setModelPendingRestart(false);
         void verifyKernelRoute();"""
 
 FORM_FRAGMENTS = (
