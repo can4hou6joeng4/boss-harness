@@ -9,6 +9,7 @@ import type { ContextEditReadResponse, TurnContinuationReadResponse } from "@bos
 import { ContextEditDialog } from "../components/ContextEditDialog";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { shouldFocusRenameTarget } from "../data/renameSessionFocus";
+import { shouldFocusDeleteChatTarget } from "../data/deleteChatFocus";
 import { RightPanel } from "./RightPanel";
 import { LoginBrowserPanel } from "./LoginBrowserPanel";
 import { LoginChoice } from "../components/LoginChoice";
@@ -269,6 +270,22 @@ export function AppShell(props: AppShellProps) {
     if (!shouldFocusRenameTarget(target !== null, idle, onTrigger)) return;
     target?.focus();
   }, [renameBusy, rename]);
+  /** 删除回执：删除期间按钮禁用，失败后把焦点交回「删除聊天」。 */
+  const deleteFocus = useRef<"wait" | "loading" | null>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const pending = deleteFocus.current;
+    if (!pending) return;
+    if (!deleteSession) { deleteFocus.current = null; return; }
+    if (deleteBusy) { deleteFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    deleteFocus.current = null;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body;
+    const onTrigger = active === deleteButton.current || (active instanceof HTMLElement && active.dataset.deleteChatAction !== undefined);
+    if (!shouldFocusDeleteChatTarget(deleteButton.current !== null, idle, onTrigger)) return;
+    deleteButton.current?.focus();
+  }, [deleteBusy, deleteSession]);
   const [renameProject, setRenameProject] = useState<ProjectFolder | null>(null), [folderName, setFolderName] = useState("");
   const [removeProject, setRemoveProject] = useState<ProjectFolder | null>(null);
   /** 分别在启动时恢复，不长期保留可能含已删除内容的原始存储快照。 */
@@ -592,6 +609,7 @@ export function AppShell(props: AppShellProps) {
   const confirmDeleteSession = async () => {
     const target = deleteSession;
     if (!target || deleteBusy || !props.onDeleteSession) return;
+    deleteFocus.current = "wait";
     setDeleteBusy(true);
     let removed = false;
     try { removed = await props.onDeleteSession(target); }
@@ -620,6 +638,8 @@ export function AppShell(props: AppShellProps) {
     // 历史栈里的旧路由同样失效：移除并修正光标，前进/后退按钮状态随之更新。
     const pruned = dropSessionHistory(historyRef.current, cursorRef.current, id);
     if (pruned) { historyRef.current = pruned.routes; cursorRef.current = pruned.cursor; setHistory(pruned.routes); setCursor(pruned.cursor); }
+    // 成功会关闭弹窗，不结算焦点回执。
+    deleteFocus.current = null;
     setDeleteSession(null);
   };
   const loginEntry = async (direct = false, confirmedLeave = false) => {
@@ -847,7 +867,7 @@ export function AppShell(props: AppShellProps) {
       <p>仍有运行中的回合或排队消息时，内核会拒绝删除；请先停止当前回合。</p>
       <div className="dialog-actions">
         <button className="secondary-button" disabled={deleteBusy} onClick={() => setDeleteSession(null)}>取消</button>
-        <button className="solid-button danger-button" disabled={deleteBusy} onClick={() => { void confirmDeleteSession(); }}>{deleteBusy ? "正在删除…" : "删除聊天"}</button>
+        <button ref={deleteButton} data-delete-chat-action="delete" className="solid-button danger-button" disabled={deleteBusy} onClick={() => { void confirmDeleteSession(); }}>{deleteBusy ? "正在删除…" : "删除聊天"}</button>
       </div>
     </div></ModalSurface>;
     })()}
