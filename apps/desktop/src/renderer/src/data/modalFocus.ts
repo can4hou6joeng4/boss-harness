@@ -24,3 +24,14 @@ export function modalReturnTarget(triggerUsable: boolean, fallbackUsable: boolea
   if (fallbackUsable) return "fallback";
   return "none";
 }
+
+/**
+ * 弹窗关闭后的下一帧是否补回退焦点。
+ *
+ * 触发元素与弹窗同批卸载时（确认移除本地分组、删除聊天成功），React 先执行弹窗
+ * 清理再删除列表行：清理时触发元素仍连接，交还后随行删除，焦点落到页面根部。
+ * 下一帧焦点落在页面根部或已断开节点时才补回退，用户已移到别处时不抢占。
+ */
+export function shouldRepairModalFocus(activeConnected: boolean, activeIsBody: boolean): boolean {
+  return !activeConnected || activeIsBody;
+}

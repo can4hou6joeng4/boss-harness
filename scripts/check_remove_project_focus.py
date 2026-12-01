@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """核对移除本地分组后的焦点回退。
 
-确认移除本地分组后，项目行与打开菜单的触发按钮一起卸载，`ModalSurface` 只把
-焦点交还触发元素时焦点会落到页面根部。这里固定 `modalFocus.ts` 的回退选择顺序、
-`ModalSurface` 仅在触发元素不可用时才使用回退目标、外层把侧栏主分组标题交给
-「移除本地分组」弹窗，并用 Node 直接加载真实模块核对三种可用性组合。
+确认移除本地分组后，项目行与打开菜单的触发按钮一起卸载，且删除与弹窗关闭发生在
+同一批提交里：`ModalSurface` 清理时触发元素仍连接，交还后随行删除，焦点落到页面
+根部。这里固定 `modalFocus.ts` 的回退选择顺序与下一帧补回退判定、`ModalSurface`
+仅在触发元素不可用时才使用回退目标并在下一帧确认焦点没有丢失、外层把侧栏主分组
+标题交给「移除本地分组」弹窗，并用 Node 直接加载真实模块核对可用性组合与补回退
+判定。
 """
 
 from __future__ import annotations
@@ -23,10 +25,10 @@ DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
-EXPECTED = 4
+EXPECTED = 8
 
 NODE_SCRIPT = """\
-import { modalReturnTarget } from "./modalFocus.ts";
+import { modalReturnTarget, shouldRepairModalFocus } from "./modalFocus.ts";
 
 let passed = 0;
 function expect(label: string, condition: boolean): void {
@@ -41,6 +43,10 @@ expect("触发元素可用时优先交还", modalReturnTarget(true, true) === "t
 expect("只有触发元素可用时交还", modalReturnTarget(true, false) === "trigger");
 expect("触发元素不可用时使用回退", modalReturnTarget(false, true) === "fallback");
 expect("两者都不可用时不移动焦点", modalReturnTarget(false, false) === "none");
+expect("焦点仍在连接节点上时不补回退", shouldRepairModalFocus(true, false) === false);
+expect("焦点落在页面根部时补回退", shouldRepairModalFocus(true, true) === true);
+expect("焦点落在断开节点上时补回退", shouldRepairModalFocus(false, false) === true);
+expect("焦点为空且页面根部时补回退", shouldRepairModalFocus(false, true) === true);
 
 console.log(`PASS ${passed}`);
 """
@@ -54,16 +60,40 @@ MODAL_FOCUS_FRAGMENTS = (
     'if (triggerUsable) return "trigger";',
     'if (fallbackUsable) return "fallback";',
     'return "none";',
+    " * 下一帧焦点落在页面根部或已断开节点时才补回退，用户已移到别处时不抢占。",
+    "export function shouldRepairModalFocus(activeConnected: boolean, activeIsBody: boolean): boolean {",
+    "return !activeConnected || activeIsBody;",
 )
 
 MODAL_SURFACE_FRAGMENTS = (
-    'import { pickFocusTarget, modalReturnTarget } from "../data/modalFocus";',
+    'import { pickFocusTarget, modalReturnTarget, shouldRepairModalFocus } from "../data/modalFocus";',
     "returnFocus?: () => HTMLElement | null",
     "const returnFocusRef = useRef(returnFocus); returnFocusRef.current = returnFocus;",
+    "const fallbackTarget = () => {",
+    'return fallback !== null && fallback.isConnected && !fallback.closest("[inert]") ? fallback : null;',
     'const triggerUsable = trigger !== null && trigger.isConnected && !trigger.closest("[inert]");',
-    "const fallback = triggerUsable ? null : returnFocusRef.current?.() ?? null;",
-    'const target = modalReturnTarget(triggerUsable, fallback !== null && fallback.isConnected && !fallback.closest("[inert]"));',
+    "const fallback = triggerUsable ? null : fallbackTarget();",
+    "const target = modalReturnTarget(triggerUsable, fallback !== null);",
     'if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true });',
+    'if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;',
+    "fallbackTarget()?.focus({ preventScroll: true });",
+)
+
+# 同步回退必须先恢复 inert 再判断可用性，同一批提交的删除才不会被误判成「触发元素可用」。
+CLEANUP_ORDER = (
+    "siblings.forEach(({ el, inert }) => { el.inert = inert; });\n"
+    '      const triggerUsable = trigger !== null && trigger.isConnected && !trigger.closest("[inert]");\n'
+    "      const fallback = triggerUsable ? null : fallbackTarget();\n"
+    "      const target = modalReturnTarget(triggerUsable, fallback !== null);"
+)
+
+# 同一批提交里触发元素随列表行卸载时，下一帧确认焦点确实丢失才补回退目标。
+REPAIR_BLOCK = (
+    "requestAnimationFrame(() => {\n"
+    "        const active = document.activeElement;\n"
+    "        if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;\n"
+    "        fallbackTarget()?.focus({ preventScroll: true });\n"
+    "      });"
 )
 
 APP_SHELL_FRAGMENTS = (
@@ -81,6 +111,7 @@ SIDEBAR_FRAGMENTS = (
 )
 
 FOCUS_NOTE = "确认移除本地分组后，菜单触发按钮随项目行卸载，焦点交给侧栏主分组标题。"
+REPAIR_NOTE = "触发按钮随对话框在同一批提交里卸载时，关闭后下一帧确认焦点没有丢失，再交给侧栏主分组标题。"
 
 
 def _read(relative: str) -> str:
@@ -98,21 +129,29 @@ def _check_structure(modal_focus: str, modal_surface: str, app_shell: str, sideb
     checked = 0
     checked += _expect(MODAL_FOCUS_FRAGMENTS, modal_focus, MODAL_FOCUS)
     checked += _expect(MODAL_SURFACE_FRAGMENTS, modal_surface, MODAL_SURFACE)
+    checked += _expect((CLEANUP_ORDER,), modal_surface, MODAL_SURFACE)
+    checked += _expect((REPAIR_BLOCK,), modal_surface, MODAL_SURFACE)
     checked += _expect(APP_SHELL_FRAGMENTS, app_shell, APP_SHELL)
     checked += _expect(SIDEBAR_FRAGMENTS, sidebar, SIDEBAR)
     if FOCUS_NOTE not in _read(DESKTOP_GUIDE):
         raise ValueError(f"{DESKTOP_GUIDE} 缺少移除本地分组后的焦点说明")
     if FOCUS_NOTE not in _read(USER_GUIDE):
         raise ValueError(f"{USER_GUIDE} 缺少移除本地分组后的焦点说明")
-    checked += 2
+    if REPAIR_NOTE not in _read(DESKTOP_GUIDE):
+        raise ValueError(f"{DESKTOP_GUIDE} 缺少同批卸载后的下一帧回退说明")
+    if REPAIR_NOTE not in _read(USER_GUIDE):
+        raise ValueError(f"{USER_GUIDE} 缺少同批卸载后的下一帧回退说明")
+    checked += 4
     # 反向断言：不能退回只检查触发元素、无条件解析回退或忽略回退可用性的旧写法。
     if 'if (trigger?.isConnected && !trigger.closest("[inert]")) trigger.focus({ preventScroll: true });' in modal_surface:
         raise ValueError(f"{MODAL_SURFACE} 关闭时必须经 modalReturnTarget 选择回退目标")
-    if "const fallback = returnFocusRef.current?.() ?? null;" in modal_surface:
+    if "const fallback = fallbackTarget();" in modal_surface:
         raise ValueError(f"{MODAL_SURFACE} 只在触发元素不可用时才解析回退目标")
+    if "requestAnimationFrame(() => { fallbackTarget()?.focus" in modal_surface:
+        raise ValueError(f"{MODAL_SURFACE} 下一帧补回退前必须确认焦点确实丢失")
     if "const mainHeading = useRef<HTMLHeadingElement>(null);" in sidebar:
         raise ValueError(f"{SIDEBAR} 主分组标题必须接受外层 ref，供弹窗回退焦点")
-    return checked + 3
+    return checked + 4
 
 
 def _check_behaviors() -> int:

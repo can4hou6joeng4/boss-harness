@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconClose } from "./Icons";
-import { pickFocusTarget, modalReturnTarget } from "../data/modalFocus";
+import { pickFocusTarget, modalReturnTarget, shouldRepairModalFocus } from "../data/modalFocus";
 export function ModalSurface({ title, onClose, children, className = "", closeDisabled = false, returnFocus }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean; /** 原触发元素已随菜单或列表项卸载时的回退焦点目标。 */ returnFocus?: () => HTMLElement | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -39,7 +39,27 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
     };
     const focus = (event: FocusEvent) => { if (event.target instanceof Node && !ref.current?.contains(event.target)) focusFirst(); };
     document.addEventListener("keydown", handle, true); document.addEventListener("focusin", focus);
-    return () => { document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus); siblings.forEach(({ el, inert }) => { el.inert = inert; }); const triggerUsable = trigger !== null && trigger.isConnected && !trigger.closest("[inert]"); const fallback = triggerUsable ? null : returnFocusRef.current?.() ?? null; const target = modalReturnTarget(triggerUsable, fallback !== null && fallback.isConnected && !fallback.closest("[inert]")); if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true }); };
+    const fallbackTarget = () => {
+      const fallback = returnFocusRef.current?.() ?? null;
+      return fallback !== null && fallback.isConnected && !fallback.closest("[inert]") ? fallback : null;
+    };
+    return () => {
+      document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus);
+      // 先恢复 inert 再判断可用性：顺序反过来会把仍在 inert 的回退目标误判为不可用。
+      siblings.forEach(({ el, inert }) => { el.inert = inert; });
+      const triggerUsable = trigger !== null && trigger.isConnected && !trigger.closest("[inert]");
+      const fallback = triggerUsable ? null : fallbackTarget();
+      const target = modalReturnTarget(triggerUsable, fallback !== null);
+      if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true });
+      // 触发元素与弹窗同批卸载时（确认移除本地分组、删除聊天成功），此处它仍连接，
+      // 聚焦后随列表行一起删除，焦点落到页面根部。下一帧确认焦点确实丢失才补回退，
+      // 用户已移到别处时不抢占。
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;
+        fallbackTarget()?.focus({ preventScroll: true });
+      });
+    };
   }, []);
   return createPortal(<div className="surface-backdrop" ref={backdropRef} onMouseDown={e => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}>
     <div className={`surface-dialog ${className}`} ref={ref} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>

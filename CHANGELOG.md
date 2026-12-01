@@ -1,3 +1,8 @@
+## 0.2.0-rc.992 - 2026-12-01
+
+- 对话框与触发元素同批卸载时补回退焦点：确认移除本地分组与删除聊天成功时，删除状态与关闭弹窗落在同一批提交里，React 先执行弹窗清理再删除列表行；清理时触发元素仍连接，`ModalSurface` 把焦点交还给它，随后随行删除，焦点落到页面根部，rc.990 / rc.991 的回退目标从不生效。[Issue #4120](https://github.com/can4hou6joeng4/boss-harness/issues/4120) `modalFocus.ts` 新增 `shouldRepairModalFocus(activeConnected, activeIsBody)`：只有焦点落在页面根部或已断开节点时才补回退；`ModalSurface` 关闭后在下一帧检查 `document.activeElement`，确实丢失且 `returnFocus` 仍可用时补聚焦，用户已移到别处时不抢占；同步回退重构为 `fallbackTarget()` 并先恢复 siblings 的 inert 再判断可用性。「删除聊天」成功路径同样由这层修复覆盖，取消、重命名与无回退目标的弹窗行为不变。`scripts/check_remove_project_focus.py` 结构 28 → 40、行为 4 → 8（新增下一帧判定与「恢复 inert 先于可用性判断」的顺序断言），`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.992` 和 Python `0.2.0rc992`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.991 - 2026-12-01
 
 - 从侧栏菜单打开的对话框关闭后保持键盘焦点：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」会先关闭菜单再打开弹窗，`ModalSurface` 捕获的触发元素是随后卸载的菜单项；取消或完成后弹窗只尝试交还该菜单项，焦点落到页面根部。[Issue #4118](https://github.com/can4hou6joeng4/boss-harness/issues/4118) 三个弹窗把 `returnFocus` 指向 rc.990 引入的侧栏主分组标题 ref；从标题栏打开时触发元素仍然连接，`modalReturnTarget` 继续优先交还触发元素，原有路径不变。新增 `scripts/check_sidebar_dialog_focus.py`（9 项结构、4 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
