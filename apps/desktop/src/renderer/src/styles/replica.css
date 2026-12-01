@@ -90,6 +90,7 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .empty-folder-action:hover { color: var(--accent-cyan); }
 .empty-folder-action:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
 .sidebar-archived-section h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
+.sidebar-section-heading h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
 .sidebar-footer-link { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text-faint); font-size: 11px; padding: 13px 10px; cursor: pointer; }
 .sidebar-footer-link kbd { margin-left: auto; }
 .sidebar-footer-link:hover { color: var(--text-main); }
