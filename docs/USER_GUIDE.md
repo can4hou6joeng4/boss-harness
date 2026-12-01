@@ -34,7 +34,7 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1026` / Python `0.2.0rc1026` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1027` / Python `0.2.0rc1027` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
@@ -53,6 +53,8 @@
 协议与内核仍为 `0.2.0`，没有数据迁移或新增工具权限。完整字段与返回码见[内核与业务契约参考](TECHNICAL_REFERENCE.md)。
 
 ## 模型配置来源
+
+桌面可以在「设置 → 模型与连接 → 模型配置」内直接保存线路、端点、模型、凭据与推理强度，不需要先改环境变量：已保存的字段覆盖启动环境中的同名变量，未保存或已清除的字段继续继承环境；保存后点「重启内核」生效，重启会中断进行中的回合。凭据只交给主进程，经系统凭据加密后保存在本机用户数据目录，界面与回执只显示是否已设置；系统凭据加密不可用时拒绝保存凭据并说明原因。
 
 OpenAI Responses 的完整显式配置由以下三项组成，去除首尾空白后均须非空：
 

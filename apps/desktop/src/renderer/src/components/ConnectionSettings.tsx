@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type ConnectionTarget, type PlatformLoginStatus, type StartupDiagnosis } from "@boss-harness/protocol";
+import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type ConnectionTarget, type ModelEffortChoice, type ModelProviderChoice, type ModelSettingsInput, type ModelSettingsView, type PlatformLoginStatus, type StartupDiagnosis } from "@boss-harness/protocol";
 import { harnessErrorText, connectionReport, harnessStatus, reconnectHarness } from "../data/harnessBridge";
 import { shouldFocusConnectionAction, type ConnectionAction } from "../data/connectionActionFocus";
+import { shouldFocusModelAction } from "../data/modelActionFocus";
 import { connectionNoticeParts, connectionViewOf, mergeConnectionView, startupCheckRows, startupConclusion,
   startupDiagnostics, startupDiagnosisOf, startupProtocolMismatch, startupReportMeta, startupUnavailableText,
   type ConnectionView } from "../data/connectionNotice";
@@ -9,6 +10,39 @@ import { modelServiceDescription } from "../data/connectionReport";
 import { useClipboardCopy } from "../data/clipboardCopy";
 import { loginActive, loginSettled, platformLoginStatusOf } from "../data/platformLoginState";
 import { formatIsoClock, formatLocalClock } from "../data/timeFormat";
+
+/** 应用内模型配置的线路选项；inherit 表示沿用启动环境。 */
+const MODEL_PROVIDERS: ReadonlyArray<{ value: ModelProviderChoice; label: string }> = [
+  { value: "inherit", label: "继承启动环境" },
+  { value: "openai", label: "OpenAI（Responses）" },
+  { value: "anthropic", label: "Anthropic" },
+  { value: "none", label: "禁用模型（none）" },
+];
+const MODEL_EFFORTS: ReadonlyArray<{ value: ModelEffortChoice; label: string }> = [
+  { value: "", label: "由模型服务决定" },
+  { value: "minimal", label: "minimal" },
+  { value: "low", label: "low" },
+  { value: "medium", label: "medium" },
+  { value: "high", label: "high" },
+  { value: "xhigh", label: "xhigh" },
+  { value: "max", label: "max" },
+];
+
+type ModelDraft = {
+  provider: ModelProviderChoice;
+  openai: { baseUrl: string; model: string };
+  anthropic: { baseUrl: string; model: string };
+  effort: ModelEffortChoice;
+};
+
+function modelDraftOf(view: ModelSettingsView): ModelDraft {
+  return {
+    provider: view.provider,
+    openai: { baseUrl: view.openai.baseUrl, model: view.openai.model },
+    anthropic: { baseUrl: view.anthropic.baseUrl, model: view.anthropic.model },
+    effort: view.effort,
+  };
+}
 
 // `disabled` 表示这一项未启用（默认模型线路为 none，或工具组合未启用平台能力），不是离线：
 // 未启用模型时招聘 CLI 仍可运行并可能访问平台。
@@ -35,6 +69,18 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
   const [manualDiagnosis, setManualDiagnosis] = useState<StartupDiagnosis | undefined>(undefined);
   const [manualCheckedAt, setManualCheckedAt] = useState<Date | undefined>(undefined);
   const [manualChecking, setManualChecking] = useState(false);
+  // 应用内模型配置：视图脱敏，明文凭据只停留在受控输入里，提交后即清空。
+  const [modelView, setModelView] = useState<ModelSettingsView | null>(null);
+  const [modelDraft, setModelDraft] = useState<ModelDraft | null>(null);
+  const [modelKeys, setModelKeys] = useState({ openai: "", anthropic: "" });
+  const [modelClear, setModelClear] = useState({ openai: false, anthropic: false });
+  const [modelSaving, setModelSaving] = useState(false);
+  const [modelRestarting, setModelRestarting] = useState(false);
+  const [modelNotice, setModelNotice] = useState("");
+  const [modelError, setModelError] = useState("");
+  const modelSaveButton = useRef<HTMLButtonElement>(null);
+  const modelRestartButton = useRef<HTMLButtonElement>(null);
+  const modelFocus = useRef<{ trigger: "save" | "restart"; phase: "wait" | "loading" } | null>(null);
   const clipboard = useClipboardCopy();
   // 动作回执：连接动作按钮在请求期间禁用，进入终态后把焦点交回动作区。
   const actionFocus = useRef<{ trigger: ConnectionAction; phase: "wait" | "loading"; fallbackOnly?: boolean } | null>(null);
@@ -127,6 +173,93 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
     const timer = setTimeout(() => { void fetchReport(); }, 700);
     return () => clearTimeout(timer);
   }, [harnessUp, checking, report, error]);
+
+  // 模型配置直接读主进程，不依赖内核连接：设置页打开即可查看与修改。
+  useEffect(() => {
+    if (!window.boss?.modelSettings) return;
+    let alive = true;
+    void window.boss.modelSettings()
+      .then(view => {
+        if (!alive) return;
+        setModelView(view);
+        setModelDraft(modelDraftOf(view));
+        setModelError("");
+      })
+      .catch(cause => { if (alive) setModelError(`无法读取模型配置：${harnessErrorText(cause)}。`); });
+    return () => { alive = false; };
+  }, []);
+  const updateModelDraft = (patch: Partial<ModelDraft>): void => {
+    setModelDraft(previous => previous === null ? previous : { ...previous, ...patch });
+  };
+  const updateModelRoute = (route: "openai" | "anthropic", patch: Partial<ModelDraft["openai"]>): void => {
+    setModelDraft(previous => previous === null ? previous : { ...previous, [route]: { ...previous[route], ...patch } });
+  };
+  const saveModel = (): void => {
+    if (!modelDraft || modelSaving || !window.boss?.saveModelSettings) return;
+    // 留空表示保留已保存的凭据，勾选清除或输入新值时按对应语义提交。
+    const apiKeyOf = (route: "openai" | "anthropic"): string | undefined => {
+      if (modelClear[route]) return "";
+      const value = modelKeys[route].trim();
+      return value === "" ? undefined : value;
+    };
+    const input: ModelSettingsInput = {
+      provider: modelDraft.provider,
+      effort: modelDraft.effort,
+      openai: { baseUrl: modelDraft.openai.baseUrl, model: modelDraft.openai.model, apiKey: apiKeyOf("openai") },
+      anthropic: { baseUrl: modelDraft.anthropic.baseUrl, model: modelDraft.anthropic.model, apiKey: apiKeyOf("anthropic") },
+    };
+    modelFocus.current = { trigger: "save", phase: "wait" };
+    setModelSaving(true); setModelNotice("");
+    void window.boss.saveModelSettings(input)
+      .then(result => {
+        if (!mounted.current) return;
+        setModelSaving(false);
+        if (!result.ok) { setModelNotice(result.message); return; }
+        setModelView(result.view);
+        setModelDraft(modelDraftOf(result.view));
+        setModelKeys({ openai: "", anthropic: "" });
+        setModelClear({ openai: false, anthropic: false });
+        setModelNotice(result.view.encryptionAvailable
+          ? "模型配置已保存；重启内核后生效。"
+          : "端点与模型已保存；系统凭据加密不可用，凭据未保存。");
+      })
+      .catch(cause => {
+        if (!mounted.current) return;
+        setModelSaving(false);
+        setModelNotice(`保存模型配置失败：${harnessErrorText(cause)}。`);
+      });
+  };
+  const restartModelKernel = (): void => {
+    if (modelRestarting) return;
+    modelFocus.current = { trigger: "restart", phase: "wait" };
+    setModelRestarting(true); setModelNotice("");
+    void reconnectHarness()
+      .then(status => {
+        if (!mounted.current) return;
+        setModelRestarting(false);
+        setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
+        setModelNotice(status.running ? "内核已重启，模型配置已生效。" : `内核重启失败：${status.error || "本地内核仍未运行"}。`);
+      })
+      .catch(cause => {
+        if (!mounted.current) return;
+        setModelRestarting(false);
+        setModelNotice(`内核重启失败：${harnessErrorText(cause)}。`);
+      });
+  };
+  // 保存与重启按钮的忙碌结算：恢复后把焦点交回本次触发的按钮，用户已移到别处时不抢占。
+  useLayoutEffect(() => {
+    const pending = modelFocus.current;
+    if (!pending) return;
+    if (modelSaving || modelRestarting) { modelFocus.current = { ...pending, phase: "loading" }; return; }
+    if (pending.phase !== "loading") return;
+    modelFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.modelAction !== undefined;
+    const trigger = pending.trigger === "save" ? modelSaveButton.current : modelRestartButton.current;
+    const target = trigger !== null && !trigger.disabled ? trigger : null;
+    if (!shouldFocusModelAction(target !== null, active === null || active === document.body, onTrigger)) return;
+    target?.focus();
+  }, [modelSaving, modelRestarting]);
 
   const actionBusy = requesting || reconnecting || manualChecking;
   // 结算连接动作回执：等按钮真正进入禁用态，再在终态恢复后把焦点交回本次触发的
@@ -253,6 +386,63 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
         {row.target === "platform" && <button type="button" className="settings-button is-primary" disabled={!harnessUp || !onLogin || !window.boss?.platformLogin || (!loginBusy && cliBusy)} onClick={onLogin}>{loginBusy ? "返回会话继续登录" : "在会话中扫码登录"}</button>}
       </div>
     </div>)}
+    <div className="settings-row connection-check-row">
+      <div className="settings-row-copy">
+        <div className="settings-row-title">模型配置</div>
+        <p className="settings-row-description">在应用内选择线路并保存端点、模型与凭据。已保存的字段覆盖启动环境中的同名变量；保存后点「重启内核」生效，重启会中断进行中的回合。</p>
+        {modelView && <p className="settings-row-description" role="status">
+          {modelView.stored ? "当前使用应用内已保存配置。" : "当前使用启动环境中的模型配置。"}
+          {!modelView.encryptionAvailable && " 系统凭据加密不可用，无法保存凭据。"}
+          {modelView.keyState === "unreadable" && " 已保存的凭据无法解密，请重新输入。"}
+        </p>}
+        {modelError && <p className="connection-check-error" role="alert">{modelError}</p>}
+        {modelNotice && <p className="settings-policy-status" role="status">{modelNotice}</p>}
+      </div>
+      <div className="connection-check-controls">
+        <button type="button" className="settings-button" data-model-action="restart" ref={modelRestartButton} disabled={modelRestarting || !window.boss?.saveModelSettings} onClick={restartModelKernel}>{modelRestarting ? "正在重启内核" : "重启内核"}</button>
+      </div>
+    </div>
+    {modelDraft && <div className="settings-model-form" role="group" aria-label="模型配置">
+      <label className="settings-model-field"><span>线路</span>
+        <select className="settings-select" value={modelDraft.provider} onChange={event => updateModelDraft({ provider: event.target.value as ModelProviderChoice })}>
+          {MODEL_PROVIDERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </label>
+      {modelDraft.provider === "openai" && <>
+        <label className="settings-model-field"><span>端点（可选）</span>
+          <input className="settings-model-input" value={modelDraft.openai.baseUrl} placeholder="留空使用默认真实端点" onChange={event => updateModelRoute("openai", { baseUrl: event.target.value })} />
+        </label>
+        <label className="settings-model-field"><span>模型</span>
+          <input className="settings-model-input" value={modelDraft.openai.model} placeholder="留空使用默认模型" onChange={event => updateModelRoute("openai", { model: event.target.value })} />
+        </label>
+        <label className="settings-model-field"><span>凭据</span>
+          <input className="settings-model-input" type="password" autoComplete="off" value={modelKeys.openai} placeholder={modelView?.openai.apiKeySet ? "已保存，留空保持不变" : "未设置"} onChange={event => setModelKeys(previous => ({ ...previous, openai: event.target.value }))} />
+        </label>
+        {modelView?.openai.apiKeySet && <label className="settings-model-check"><input type="checkbox" checked={modelClear.openai} onChange={event => setModelClear(previous => ({ ...previous, openai: event.target.checked }))} />清除已保存的 OpenAI 凭据</label>}
+      </>}
+      {modelDraft.provider === "anthropic" && <>
+        <label className="settings-model-field"><span>端点（可选）</span>
+          <input className="settings-model-input" value={modelDraft.anthropic.baseUrl} placeholder="留空使用官方端点" onChange={event => updateModelRoute("anthropic", { baseUrl: event.target.value })} />
+        </label>
+        <label className="settings-model-field"><span>模型</span>
+          <input className="settings-model-input" value={modelDraft.anthropic.model} placeholder="留空使用默认模型" onChange={event => updateModelRoute("anthropic", { model: event.target.value })} />
+        </label>
+        <label className="settings-model-field"><span>凭据</span>
+          <input className="settings-model-input" type="password" autoComplete="off" value={modelKeys.anthropic} placeholder={modelView?.anthropic.apiKeySet ? "已保存，留空保持不变" : "未设置"} onChange={event => setModelKeys(previous => ({ ...previous, anthropic: event.target.value }))} />
+        </label>
+        {modelView?.anthropic.apiKeySet && <label className="settings-model-check"><input type="checkbox" checked={modelClear.anthropic} onChange={event => setModelClear(previous => ({ ...previous, anthropic: event.target.checked }))} />清除已保存的 Anthropic 凭据</label>}
+      </>}
+      {modelDraft.provider !== "none" && <label className="settings-model-field"><span>推理强度（可选）</span>
+        <select className="settings-select" value={modelDraft.effort} onChange={event => updateModelDraft({ effort: event.target.value as ModelEffortChoice })}>
+          {MODEL_EFFORTS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </label>}
+      {modelDraft.provider === "inherit" && <p className="settings-model-note">线路、端点与凭据继承启动环境；这里保存的推理强度仍会覆盖环境中的同名配置。</p>}
+      {modelDraft.provider === "none" && <p className="settings-model-note">禁用后内核不发起模型请求，招聘 CLI 与只读工具仍可使用；旧会话需要具体线路才能继续回合。</p>}
+      <div className="settings-model-actions">
+        <button type="button" className="settings-button" data-model-action="save" ref={modelSaveButton} disabled={modelSaving} onClick={saveModel}>{modelSaving ? "正在保存" : "保存模型配置"}</button>
+      </div>
+    </div>}
     {error && <p className="connection-check-error" role="alert">{error}<button type="button" className="settings-button" data-connection-action="refresh" ref={actionRef("refresh")} disabled={!harnessUp || requesting} onClick={() => { actionFocus.current = { trigger: "refresh", phase: "wait" }; void fetchReport(); }}>刷新结果</button></p>}
     <div className="settings-row connection-check-row">
       <div className="settings-row-copy">

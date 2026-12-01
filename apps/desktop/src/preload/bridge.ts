@@ -1,5 +1,6 @@
 import type { HarnessConnectionStatus } from "@boss-harness/app-client";
 import type { ApprovalFocusTarget, BadgeCountResult, JsonRpcNotification, NotificationTestResult,
+  ModelSettingsInput, ModelSettingsSaveResult, ModelSettingsView,
   PlatformLoginAction, PlatformLoginContext, PlatformLoginStatus, SessionExportSaveRequest,
   SessionExportSaveResult, StartupDiagnosis, ThreadFocusTarget } from "@boss-harness/protocol";
 
@@ -30,6 +31,10 @@ export interface BossBridge {
   reconnect(): Promise<DesktopHarnessStatus>;
   /** 随时运行本地配置自检；与启动失败自检共用主进程里的命令、解释器、工作目录与环境。 */
   runStartupCheck(): Promise<StartupDiagnosis>;
+  /** 读取应用内模型配置的脱敏视图；凭据只报告是否已设置。 */
+  modelSettings(): Promise<ModelSettingsView>;
+  /** 保存模型配置；成功写盘后才在主进程生效，重启内核后内核才读取新环境。 */
+  saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult>;
   exportSession(request: SessionExportSaveRequest): Promise<SessionExportSaveResult>;
   /** 在文件管理器中显示最近一次成功导出的文件；路径由主进程记录，渲染层不传也不接收路径。 */
   revealExported(): Promise<boolean>;

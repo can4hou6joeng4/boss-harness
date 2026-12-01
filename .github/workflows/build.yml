@@ -768,6 +768,8 @@ jobs:
         run: python scripts/check_modal_focus.py
       - name: Verify modal stack
         run: python scripts/check_modal_stack.py
+      - name: Verify model settings
+        run: python scripts/check_model_settings.py
       - name: Verify settings focus
         run: python scripts/check_settings_focus.py
       - name: Verify version bump script

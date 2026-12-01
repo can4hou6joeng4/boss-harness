@@ -1219,6 +1219,36 @@ export interface ConnectionCheck {
   requestRejected?: boolean;
 }
 export interface ConnectionReport { cli: ConnectionCheck; model: ConnectionCheck; platform: ConnectionCheck }
+/** 桌面应用内模型配置的线路选择；inherit 表示沿用启动环境里的配置。 */
+export type ModelProviderChoice = "inherit" | "openai" | "anthropic" | "none";
+/** 推理强度档位；空串表示由模型服务决定。 */
+export type ModelEffortChoice = "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+/** 单条线路的明文输入；apiKey 省略表示保留已存凭据，空串表示清除。 */
+export interface ModelRouteInput { baseUrl: string; model: string; apiKey?: string }
+export interface ModelSettingsInput {
+  provider: ModelProviderChoice;
+  openai: ModelRouteInput;
+  anthropic: ModelRouteInput;
+  effort: ModelEffortChoice;
+}
+/** 脱敏视图：只报告是否已设置凭据，绝不回传明文。 */
+export interface ModelRouteView { baseUrl: string; model: string; apiKeySet: boolean }
+export interface ModelSettingsView {
+  provider: ModelProviderChoice;
+  openai: ModelRouteView;
+  anthropic: ModelRouteView;
+  effort: ModelEffortChoice;
+  /** 是否存在持久化的应用内配置。 */
+  stored: boolean;
+  /** Electron safeStorage 是否可用；不可用时拒绝保存凭据。 */
+  encryptionAvailable: boolean;
+  /** 持久化凭据状态：unreadable 表示存在但当前无法解密（如钥匙串重置）。 */
+  keyState: "none" | "stored" | "unreadable";
+}
+export type ModelSettingsErrorCode = "invalid-input" | "encryption-unavailable" | "write-failed";
+export type ModelSettingsSaveResult =
+  | { ok: true; view: ModelSettingsView }
+  | { ok: false; code: ModelSettingsErrorCode; message: string }
 /** Login control contains no credentials; cookie transport is private to the host. */
 export interface PlatformLoginStatus {
   state: "idle" | "opening" | "waiting" | "saving" | "succeeded" | "failed" | "blocked" | "cancelled" | "disabled";

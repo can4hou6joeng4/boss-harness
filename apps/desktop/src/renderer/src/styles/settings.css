@@ -272,6 +272,64 @@
   opacity: .6;
 }
 
+.settings-model-form {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px 18px;
+  border-top: 1px solid var(--border-color);
+  background: var(--panel-bg);
+}
+
+.settings-model-field {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+}
+
+.settings-model-field .settings-select {
+  justify-self: start;
+  min-width: 220px;
+}
+
+.settings-model-input {
+  min-height: 32px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-window);
+  color: var(--text-main);
+  font: inherit;
+}
+
+.settings-model-input:focus-visible {
+  border-color: var(--border-active, var(--border-color));
+  outline: none;
+}
+
+.settings-model-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 152px;
+  color: var(--text-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+}
+
+.settings-model-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.7;
+}
+
+.settings-model-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .settings-number-suffix {
   margin-left: 6px;
   color: var(--text-muted);

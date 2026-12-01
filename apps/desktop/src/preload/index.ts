@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { ApprovalFocusTarget, BadgeCountResult, JsonRpcNotification, NotificationTestResult,
+  ModelSettingsInput, ModelSettingsSaveResult, ModelSettingsView,
   PlatformLoginStatus, PlatformLoginAction, PlatformLoginContext, SessionExportSaveRequest,
   SessionExportSaveResult, StartupDiagnosis, ThreadFocusTarget } from "@boss-harness/protocol";
 import { createFocusRelay } from "@boss-harness/shared";
@@ -36,6 +37,14 @@ const api: BossBridge = {
   /** 手动运行本地配置自检：解释器与环境由主进程按启动配置选定，渲染层不传任何参数。 */
   runStartupCheck(): Promise<StartupDiagnosis> {
     return ipcRenderer.invoke("harness:startup-check") as Promise<StartupDiagnosis>;
+  },
+  /** 读取模型配置的脱敏视图；明文凭据不经过 IPC 回执。 */
+  modelSettings(): Promise<ModelSettingsView> {
+    return ipcRenderer.invoke("model-settings:read") as Promise<ModelSettingsView>;
+  },
+  /** 保存模型配置：主进程校验并写盘，成功后才更新运行配置。 */
+  saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult> {
+    return ipcRenderer.invoke("model-settings:save", input) as Promise<ModelSettingsSaveResult>;
   },
   /** 导出会话：主进程向内核取脱敏文本并经保存对话框写盘；返回文件名与统计，不返回正文或路径。 */
   exportSession(request: SessionExportSaveRequest): Promise<SessionExportSaveResult> {
