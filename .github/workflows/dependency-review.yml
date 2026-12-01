@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Review dependency changes
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@v5
         with:
           # 预发布依赖与 workspace 包不走 lockfile 差异，只阻断已知高危与禁止许可证。
           fail-on-severity: high
