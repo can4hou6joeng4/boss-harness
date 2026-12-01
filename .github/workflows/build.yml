@@ -679,6 +679,8 @@ jobs:
         run: python scripts/check_queue_edit_focus.py
       - name: Verify skill delete focus
         run: python scripts/check_skill_delete_focus.py
+      - name: Verify delete skill action focus
+        run: python scripts/check_delete_skill_focus.py
       - name: Verify skill create focus
         run: python scripts/check_skill_create_focus.py
       - name: Verify skill save focus

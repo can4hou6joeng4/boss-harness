@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { SkillReadResponse } from "@boss-harness/protocol";
 import { deleteSkill, harnessErrorText } from "../data/harnessBridge";
+import { shouldFocusDeleteSkillAction } from "../data/deleteSkillFocus";
 import { ModalSurface } from "./ModalSurface";
 import "../styles/skill-editor.css";
 
@@ -21,8 +22,25 @@ export function DeleteSkillDialog(props: Props) {
   const [error, setError] = useState("");
   const root = props.root ?? ".boss-harness/skills";
 
+  /** 删除回执：删除期间按钮禁用，失败后把焦点交回「删除技能」。 */
+  const actionFocus = useRef<"wait" | "loading" | null>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const pending = actionFocus.current;
+    if (!pending) return;
+    if (deleting) { actionFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    actionFocus.current = null;
+    const button = deleteButton.current;
+    const active = document.activeElement;
+    const onAction = active === button || (active instanceof HTMLElement && active.dataset.skillDeleteAction !== undefined);
+    if (!shouldFocusDeleteSkillAction(button !== null, active === null || active === document.body, onAction)) return;
+    button?.focus();
+  }, [deleting]);
+
   const submit = async () => {
     if (deleting) return;
+    actionFocus.current = "wait";
     setDeleting(true); setError("");
     try {
       const result = await deleteSkill(props.skill.id, props.skill.digest);
@@ -30,6 +48,8 @@ export function DeleteSkillDialog(props: Props) {
         setError("内核返回的删除结果与当前技能不匹配；请关闭后刷新目录确认。");
         return;
       }
+      // 删除成功会关闭弹窗并沿用既有列表焦点，这里不结算。
+      actionFocus.current = null;
       props.onDeleted(props.skill.id);
     } catch (cause) {
       setError(`删除技能失败：${harnessErrorText(cause)}`);
@@ -46,7 +66,7 @@ export function DeleteSkillDialog(props: Props) {
       {error && <p className="skill-editor-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary-button" onClick={props.onClose} disabled={deleting}>取消</button>
-        <button type="button" className="solid-button danger-button" onClick={() => { void submit(); }} disabled={deleting}>{deleting ? "正在删除…" : "删除技能"}</button>
+        <button type="button" ref={deleteButton} data-skill-delete-action="delete" className="solid-button danger-button" onClick={() => { void submit(); }} disabled={deleting}>{deleting ? "正在删除…" : "删除技能"}</button>
       </div>
     </div>
   </ModalSurface>;
