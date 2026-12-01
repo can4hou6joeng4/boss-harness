@@ -1,3 +1,9 @@
+## 0.2.0-rc.936 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.931` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.931`，记录该预发布聚合 rc.927–rc.931 五个源码候选（rc.926 状态同步不计）、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46556954458）；「已具备」补充平台登录动作、快速提问发送、删除技能、停止任务、重命名会话、复制聊天标题、删除聊天、继续中断回合与工具清单重新读取后的焦点接管。[Issue #4005](https://github.com/can4hou6joeng4/boss-harness/issues/4005)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.936` 和 Python `0.2.0rc936`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.935 - 2026-12-01
 
 - 重新读取工具清单结束后保持键盘焦点：「技能与工具」页的「已连接工具」区域在读取失败或内核未声明工具时提供「重新读取」按钮，点击后状态进入「正在读取工具清单…」，按钮随提示一起移除，焦点从按钮退回页面根部；读取成功加载出工具时按钮不再出现，仍然失败或仍为空时按钮恢复可点击，焦点都不会回来。[Issue #4003](https://github.com/can4hou6joeng4/boss-harness/issues/4003) 新增 `toolCatalogFocus.ts` 纯函数，`WorkspacePages.tsx` 在点击时记录回执，等 `toolCatalogState` 真正进入 `loading`、再回到终态后结算：按钮恢复可用时把焦点交回「重新读取」；成功加载出工具、按钮不再出现时把焦点交给带 `tabIndex={-1}` 的「已连接工具」标题，便于继续浏览刷新后的列表；用户已移到别处时不抢占。`scripts/check_tool_catalog_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
