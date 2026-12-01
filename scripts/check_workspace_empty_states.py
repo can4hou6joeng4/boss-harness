@@ -29,7 +29,7 @@ MARKER = re.compile(r'data-(recents|library)-empty="([a-z-]+)"')
 EMPTY_STATES = (
     ("recents-none", "最近聊天无会话", ("还没有聊天", "开始一个任务", "onClick={onNewTask}")),
     ("recents-archived", "最近聊天全部归档", ("所有聊天都已归档", "archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })", "开始一个任务", "onClick={onNewTask}")),
-    ("recents-no-match", "最近聊天无匹配", ("没有找到匹配的聊天", "清空筛选", 'onClick={() => setQuery("")}')),
+    ("recents-no-match", "最近聊天无匹配", ("没有找到匹配的聊天", "清空筛选", "onClick={clearRecentsFilter}")),
     ("library-no-match", "资料库无匹配", ("没有匹配的文件或来源", "清空筛选", 'onClick={() => setLibraryQuery("")}')),
     ("library-no-file-match", "资料库文件无匹配", ("没有匹配的文件", "清空筛选", 'onClick={() => setLibraryQuery("")}')),
     ("library-no-source-match", "资料库来源无匹配", ("没有匹配的来源", "清空筛选", 'onClick={() => setLibraryQuery("")}')),
@@ -89,8 +89,13 @@ DESKTOP_GUIDE_FRAGMENTS = (
     "归档聊天全部被隐藏时，最近聊天空态会说明已隐藏并提供「显示已隐藏的聊天」入口",
 )
 SEARCH_CLEAR_FRAGMENTS = (
-    '{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={() => setQuery("")}',
+    '{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={clearRecentsFilter}',
     '{libraryQuery && <button type="button" className="search-clear" data-library-search-clear aria-label="清除资料筛选" onClick={() => setLibraryQuery("")}',
+)
+RECENTS_CLEAR_FOCUS_FRAGMENTS = (
+    "const recentsSearch = useRef<HTMLInputElement>(null);",
+    'const clearRecentsFilter = () => { setQuery(""); recentsSearch.current?.focus(); };',
+    "ref={recentsSearch}",
 )
 STYLE_FRAGMENTS = (
     ".page-empty.recent-empty { min-height: 280px; }",
@@ -184,7 +189,7 @@ def _check_behaviors() -> int:
     sample = (
         '<div className="page-empty-note page-empty-action" data-recents-empty="no-match">'
         '<p>没有找到匹配的聊天。</p>'
-        '<button type="button" onClick={() => setQuery("")}>清空筛选</button></div>\n'
+        '<button type="button" onClick={clearRecentsFilter}>清空筛选</button></div>\n'
         '<div className="page-empty recent-empty" data-recents-empty="none"><h2>还没有聊天</h2>'
         '<button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>\n'
         '<div className="page-empty recent-empty" data-recents-empty="archived"><h2>所有聊天都已归档</h2>'
@@ -218,8 +223,11 @@ def _check_behaviors() -> int:
                                       '></button></div>\n<div className="page-empty recent-empty"'))),
         1, "缺少最近聊天清空按钮")
     checked += _expect_value(
-        len(_problems(sample.replace('onClick={() => setQuery("")}', 'onClick={() => setFile(null)}'))),
+        len(_problems(sample.replace('onClick={clearRecentsFilter}', 'onClick={() => setFile(null)}'))),
         1, "最近聊天清空按钮用错设置函数")
+    checked += _expect_value(
+        len(_problems(sample.replace('onClick={clearRecentsFilter}', 'onClick={() => setQuery("")}'))),
+        1, "最近聊天清空按钮绕过焦点恢复处理器")
     checked += _expect_value(
         len(_problems(sample.replace(' onClick={onNewTask}', ''))), 2, "最近聊天空态缺少开始入口")
     checked += _expect_value(
@@ -301,7 +309,7 @@ def _check_behaviors() -> int:
         1, "归档分组入口缺少焦点恢复")
     search_sample = (
         '<div className="page-search">{query && <button type="button" className="search-clear" '
-        'data-recents-search-clear aria-label="清除最近聊天筛选" onClick={() => setQuery("")}>'
+        'data-recents-search-clear aria-label="清除最近聊天筛选" onClick={clearRecentsFilter}>'
         '<IconClose size={14} /></button>}</div>\n'
         '<div className="page-search">{libraryQuery && <button type="button" className="search-clear" '
         'data-library-search-clear aria-label="清除资料筛选" onClick={() => setLibraryQuery("")}>'
@@ -317,6 +325,10 @@ def _check_behaviors() -> int:
         len(_fragment_problems(search_sample.replace('aria-label="清除资料筛选"', 'aria-label="清除筛选"'),
                               SEARCH_CLEAR_FRAGMENTS, "搜索清除")),
         1, "资料搜索清除按钮文案不清")
+    checked += _expect_value(
+        len(_fragment_problems(search_sample.replace('onClick={clearRecentsFilter}', 'onClick={() => setQuery("")}'),
+                              SEARCH_CLEAR_FRAGMENTS, "搜索清除")),
+        1, "最近聊天搜索清除绕过焦点恢复处理器")
     return checked
 
 
@@ -340,10 +352,15 @@ def _check_recents_notice_behaviors() -> int:
 
 def _check_documentation() -> int:
     docs = _read(DOCS)
-    if "`check_workspace_empty_states.py`" not in docs:
+    heading = "### `check_workspace_empty_states.py`"
+    if heading not in docs:
         raise ValueError(f"{DOCS} 缺少 check_workspace_empty_states.py")
-    if "共 79 项结构、31 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 79 项结构、31 项行为")
+    section = docs[docs.index(heading) + len(heading):]
+    following = section.find("\n### ")
+    if following >= 0:
+        section = section[:following]
+    if "共 82 项结构、33 项行为" not in section:
+        raise ValueError(f"{DOCS} 需在 check_workspace_empty_states.py 小节说明检查 82 项结构、33 项行为")
     return 2
 
 
@@ -355,6 +372,7 @@ def check_workspace_empty_states() -> tuple[int, int]:
     problems += _fragment_problems(pages, RECENTS_ARCHIVE_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, ARCHIVED_REVEAL_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, SEARCH_CLEAR_FRAGMENTS, PAGES)
+    problems += _fragment_problems(pages, RECENTS_CLEAR_FOCUS_FRAGMENTS, PAGES)
     problems += _fragment_problems(shell, SHELL_FRAGMENTS, SHELL)
     problems += _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
     problems += _fragment_problems(_read(RECENTS_NOTICE), RECENTS_NOTICE_FRAGMENTS, RECENTS_NOTICE)
@@ -368,11 +386,15 @@ def check_workspace_empty_states() -> tuple[int, int]:
         raise ValueError(f"{SHELL} 的隐藏入口不得各写内联偏好回调")
     if pages.count("hiddenReveal.current = true") != 1:
         raise ValueError(f"{PAGES} 的隐藏入口必须记录点击来源并交回焦点")
+    if pages.count("onClick={clearRecentsFilter}") != 2:
+        raise ValueError(f"{PAGES} 最近聊天筛选的两个清除入口必须共用焦点恢复处理器")
+    if pages.count("ref={recentsSearch}") != 1:
+        raise ValueError(f"{PAGES} 最近聊天搜索框只能挂一个焦点恢复引用")
     if problems:
         raise ValueError("工作区空状态不一致：" + "；".join(problems))
     structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_MARKERS) * 3 + len(SHELL_FRAGMENTS)
     structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
-    structure += len(RECENTS_NOTICE_FRAGMENTS) + 4
+    structure += len(RECENTS_CLEAR_FOCUS_FRAGMENTS) + len(RECENTS_NOTICE_FRAGMENTS) + 4
     behavior = _check_behaviors() + _check_recents_notice_behaviors()
     _check_documentation()
     return structure, behavior
