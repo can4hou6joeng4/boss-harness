@@ -1,3 +1,8 @@
+## 0.2.0-rc.933 - 2026-12-01
+
+- 删除聊天失败后保持键盘焦点：「删除聊天」确认弹窗的「删除聊天」在删除期间禁用并显示「正在删除…」，焦点从按钮退回页面根部；删除成功会关闭弹窗并沿用既有的会话列表行为，但删除失败（仍有运行中的回合、排队消息或内核报错）时弹窗保留、按钮恢复可点击，焦点不会回来。[Issue #3999](https://github.com/can4hou6joeng4/boss-harness/issues/3999) 新增 `deleteChatFocus.ts` 纯函数，`AppShell.tsx` 在点击时记录回执，等 `deleteBusy` 真正进入忙碌态、再回到终态后结算：删除失败且按钮恢复可用时把焦点交回「删除聊天」；删除成功在关闭前清除回执；用户已移到别处时不抢占。`scripts/check_delete_chat_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.933` 和 Python `0.2.0rc933`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.932 - 2026-12-01
 
 - 复制聊天标题结束后保持键盘焦点：聊天选项菜单里的「复制聊天标题」在写入剪贴板期间禁用并显示「正在复制…」，焦点从菜单项退回页面根部；复制成功（显示「已复制标题」）或失败（显示「复制失败，点击重试」）后菜单项恢复，但既有行为把焦点落到菜单第一项「重命名」而不是复制项。[Issue #3997](https://github.com/can4hou6joeng4/boss-harness/issues/3997) 新增 `titleCopyFocus.ts` 纯函数，`TitleBar.tsx` 在点击时记录回执，等 `copyState` 真正进入 `pending`、再回到 `copied` / `failed` 终态后结算：菜单仍展开且菜单项存在时把焦点交回该项；菜单关闭时清除回执，不覆盖标题变化关闭菜单的既有行为；用户已移到别处时不抢占。`scripts/check_title_copy_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
