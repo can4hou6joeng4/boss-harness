@@ -1,3 +1,8 @@
+## 0.2.0-rc.934 - 2026-12-01
+
+- 继续中断回合结束后保持键盘焦点：会话区「此回合已中断」面板里的「继续中断回合」在提交期间禁用并显示「正在提交续接…」，焦点从按钮退回页面根部；续接成功会关闭面板并开始新的回合，内核拒绝会重新核对检查点后恢复按钮，检查点不可续接或续接结果不确定时按钮消失或保持禁用，焦点都不会回来。[Issue #4001](https://github.com/can4hou6joeng4/boss-harness/issues/4001) 新增 `continuationFocus.ts` 纯函数，`ConversationArea.tsx` 在点击时记录回执，等 `submitting` / `loading` 真正进入忙碌态、再回到终态后结算：按钮存在且可用时把焦点交回「继续中断回合」；面板消失、按钮不可用或检查点不可续接时把焦点交回消息输入框；用户已移到别处时不抢占。`scripts/check_continuation_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.934` 和 Python `0.2.0rc934`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.933 - 2026-12-01
 
 - 删除聊天失败后保持键盘焦点：「删除聊天」确认弹窗的「删除聊天」在删除期间禁用并显示「正在删除…」，焦点从按钮退回页面根部；删除成功会关闭弹窗并沿用既有的会话列表行为，但删除失败（仍有运行中的回合、排队消息或内核报错）时弹窗保留、按钮恢复可点击，焦点不会回来。[Issue #3999](https://github.com/can4hou6joeng4/boss-harness/issues/3999) 新增 `deleteChatFocus.ts` 纯函数，`AppShell.tsx` 在点击时记录回执，等 `deleteBusy` 真正进入忙碌态、再回到终态后结算：删除失败且按钮恢复可用时把焦点交回「删除聊天」；删除成功在关闭前清除回执；用户已移到别处时不抢占。`scripts/check_delete_chat_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。

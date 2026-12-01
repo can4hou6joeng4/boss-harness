@@ -689,6 +689,8 @@ jobs:
         run: python scripts/check_title_copy_focus.py
       - name: Verify delete chat focus
         run: python scripts/check_delete_chat_focus.py
+      - name: Verify continuation focus
+        run: python scripts/check_continuation_focus.py
       - name: Verify skill create focus
         run: python scripts/check_skill_create_focus.py
       - name: Verify skill save focus
