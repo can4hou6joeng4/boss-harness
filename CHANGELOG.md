@@ -1,3 +1,10 @@
+## 0.2.0-rc.1003 - 2026-12-01
+
+- 主窗口在 Windows 与 Linux 上不再失去窗口按钮（[Issue #4154](https://github.com/can4hou6joeng4/boss-harness/issues/4154)）：`window.ts` 此前把 `titleBarStyle: "hiddenInset"`、`trafficLightPosition`、`vibrancy`、`visualEffectState` 与透明背景无条件写进 `new BrowserWindow`。这些都是 macOS 语义，`hiddenInset` 在其他平台既不画系统标题栏，也不提供最小化 / 最大化 / 关闭按钮；渲染层 `TitleBar` 里那三个圆点又只是 `aria-hidden` 的装饰元素，点不动。现在新增 `main/windowChrome.ts` 的 `windowChrome(platform)`：macOS 保留 Codex 实测的四项装饰，其他平台改用 `default` 标题栏与不透明底色 `#141a17`（透明色在没有 `transparent: true` 的平台上会渲染成黑底）。渲染层对应新增 `data/titleBarChrome.ts` 的 `showsTrafficLightDots`，两份判断规则一致——主进程与渲染层分属不同构建目标、不能互相 import。
+- 新增 `scripts/check_window_chrome.py` 并接入 CI：19 项结构固定 `WindowChrome` 类型、darwin 与非 darwin 两支、`window.ts` 的 `...windowChrome(process.platform)` 与 `TitleBar` 的平台条件渲染；反向断言禁止把 macOS 装饰写回 `new BrowserWindow`（只看代码行，文档注释提到选项名是正当的），并要求装饰圆点必须经平台判断。17 项行为把两份真实模块复制到临时目录由 Node 直接加载，核对 darwin / win32 / linux 的返回值、两份判断一致、非 macOS 不携带 macOS 专有字段。五个变异探针均 exit 2，其中一个保留全部结构片段、只让 darwin 提前返回默认标题栏，由行为用例单独抓住。
+- 限制：非 macOS 的真实窗口渲染未在本机验收（开发机只有 macOS，CI 也只跑 ubuntu 的源码构建）。本项只证明平台分支与返回值正确，不证明 Windows / Linux 上的实际窗口外观与按钮可用。
+- 源码候选更新为 npm `0.2.0-rc.1003` 和 Python `0.2.0rc1003`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1002 - 2026-12-01
 
 - 修掉工具结果模型投影里第二层「只截头部」的裁剪（[Issue #4152](https://github.com/can4hou6joeng4/boss-harness/issues/4152)）：rc.1001 让 `summarize_result` 保留头尾，但 `model_result_content` 把摘要装进 `resultPreview` 时又用 `preview[:keep]` 裁了一次。当前没出问题，靠的是 `summarize_result` 默认 4000 字符与 `MIN_MODEL_TOOL_RESULT_BYTES // 2 = 4096` 之间仅 96 字符的隐式余量；任一常量调整都会静默恢复尾部丢失，且没有检查会发现。新增 `_clip_preview_tail`：保留头尾，尾部固定 `PREVIEW_TAIL_CHARS = 512`，预算不足时降到一半。

@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""核对窗口装饰按平台分支的规则。
+
+`titleBarStyle: "hiddenInset"`、`trafficLightPosition`、`vibrancy` 与透明背景都是
+macOS 语义。它们此前被无条件写进 `new BrowserWindow`，Windows 与 Linux 上不会
+得到系统红绿灯，也不会得到系统标题栏，窗口因此没有可用的最小化 / 最大化 / 关闭
+按钮；自绘标题栏里那三个圆点又只是 `aria-hidden` 的装饰元素，点不动。
+
+主进程与渲染层分属不同构建目标、不能互相 import，所以两边各自持有一份同规则
+判断。本脚本固定两份判断一致，并直接调用主进程侧的 `windowChrome` 与渲染层侧的
+`showsTrafficLightDots` 核对三平台返回值。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CHROME = "apps/desktop/src/main/windowChrome.ts"
+WINDOW = "apps/desktop/src/main/window.ts"
+RENDERER_CHROME = "apps/desktop/src/renderer/src/data/titleBarChrome.ts"
+TITLE_BAR = "apps/desktop/src/renderer/src/shell/TitleBar.tsx"
+
+CHROME_FRAGMENTS = (
+    "export type WindowChrome = {",
+    'titleBarStyle: "hiddenInset" | "default";',
+    "export const OPAQUE_WINDOW_BACKGROUND = \"#141a17\";",
+    "export function windowChrome(platform: string): WindowChrome {",
+    'if (platform === "darwin") {',
+    'titleBarStyle: "hiddenInset",',
+    'backgroundColor: "#00000000",',
+    "trafficLightPosition: { x: 10, y: 14 },",
+    'vibrancy: "menu",',
+    'visualEffectState: "active",',
+    'return { titleBarStyle: "default", backgroundColor: OPAQUE_WINDOW_BACKGROUND };',
+    "export function showsTrafficLightDots(platform: string): boolean {",
+    'return platform === "darwin";',
+)
+WINDOW_FRAGMENTS = (
+    'import { windowChrome } from "./windowChrome";',
+    "...windowChrome(process.platform),",
+)
+RENDERER_FRAGMENTS = (
+    "export function showsTrafficLightDots(platform: string): boolean {",
+    'return platform === "darwin";',
+)
+TITLE_BAR_FRAGMENTS = (
+    'import { showsTrafficLightDots } from "../data/titleBarChrome";',
+    'showsTrafficLightDots(window.boss?.versions?.platform ?? "") && <div className="titlebar-window-controls"',
+)
+
+# 三平台的期望返回值。macOS 保留 Codex 实测的四项装饰；其余平台只要系统标题栏
+# 与不透明底色，不得携带任何 macOS 专有字段。
+EXPECTED = {
+    "darwin": {
+        "titleBarStyle": "hiddenInset",
+        "backgroundColor": "#00000000",
+        "trafficLightPosition": {"x": 10, "y": 14},
+        "vibrancy": "menu",
+        "visualEffectState": "active",
+        "dots": True,
+    },
+    "win32": {
+        "titleBarStyle": "default",
+        "backgroundColor": "#141a17",
+        "dots": False,
+    },
+    "linux": {
+        "titleBarStyle": "default",
+        "backgroundColor": "#141a17",
+        "dots": False,
+    },
+}
+
+# `node -e` 下 process.argv 的布局与脚本文件模式不同，路径改由环境变量传入。
+NODE_SCRIPT = r"""
+const chromePath = process.env.CHROME_MODULE;
+const rendererPath = process.env.RENDERER_MODULE;
+const chrome = await import(chromePath);
+const renderer = await import(rendererPath);
+const platforms = ["darwin", "win32", "linux"];
+const result = {};
+for (const platform of platforms) {
+  result[platform] = { ...chrome.windowChrome(platform), dots: renderer.showsTrafficLightDots(platform) };
+}
+result.mainDots = Object.fromEntries(platforms.map(p => [p, chrome.showsTrafficLightDots(p)]));
+process.stdout.write(JSON.stringify(result));
+"""
+
+
+def _read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
+    missing = [fragment for fragment in fragments if fragment not in text]
+    if missing:
+        raise ValueError(f"{label} 缺少：" + "、".join(missing))
+    return len(fragments)
+
+
+def _behaviors() -> int:
+    """把两份真实模块复制到临时目录，由 Node 直接加载并核对三平台返回值。"""
+    node = shutil.which("node")
+    if node is None:
+        raise ValueError("找不到 node，无法执行窗口装饰行为核对")
+    with tempfile.TemporaryDirectory() as directory:
+        chrome = Path(directory) / "windowChrome.ts"
+        renderer = Path(directory) / "titleBarChrome.ts"
+        shutil.copy(ROOT / CHROME, chrome)
+        shutil.copy(ROOT / RENDERER_CHROME, renderer)
+        completed = subprocess.run(
+            [node, "--input-type=module", "-e", NODE_SCRIPT],
+            capture_output=True, text=True,
+            env={**os.environ, "CHROME_MODULE": str(chrome), "RENDERER_MODULE": str(renderer)},
+        )
+        if completed.returncode != 0:
+            raise ValueError("窗口装饰行为核对无法执行：" + completed.stderr.strip()[:200])
+        actual = json.loads(completed.stdout)
+
+    checked = 0
+    for platform, expected in EXPECTED.items():
+        observed = actual[platform]
+        for key, value in expected.items():
+            if key == "dots":
+                continue
+            if observed.get(key) != value:
+                raise ValueError(
+                    f"{platform} 的 {key} 期望 {value!r}，实际 {observed.get(key)!r}")
+            checked += 1
+        if observed["dots"] is not expected["dots"]:
+            raise ValueError(f"{platform} 的装饰圆点可见性错误：{observed['dots']}")
+        checked += 1
+        # 两份判断必须一致，否则会出现有圆点没有系统按钮的组合。
+        if actual["mainDots"][platform] is not expected["dots"]:
+            raise ValueError(f"{platform} 的主进程与渲染层圆点判断不一致")
+        checked += 1
+    # 非 macOS 不得携带任何 macOS 专有字段。
+    for platform in ("win32", "linux"):
+        extra = set(actual[platform]) - {"titleBarStyle", "backgroundColor", "dots"}
+        if extra:
+            raise ValueError(f"{platform} 不得携带 macOS 专有窗口选项：{sorted(extra)}")
+        checked += 1
+    return checked
+
+
+def check_window_chrome() -> int:
+    chrome = _read(CHROME)
+    window = _read(WINDOW)
+    renderer = _read(RENDERER_CHROME)
+    title_bar = _read(TITLE_BAR)
+    checked = 0
+    checked += _expect(CHROME_FRAGMENTS, chrome, CHROME)
+    checked += _expect(WINDOW_FRAGMENTS, window, WINDOW)
+    checked += _expect(RENDERER_FRAGMENTS, renderer, RENDERER_CHROME)
+    checked += _expect(TITLE_BAR_FRAGMENTS, title_bar, TITLE_BAR)
+    # 反向断言：不得退回把 macOS 装饰硬编码进 BrowserWindow 的写法，
+    # 也不得无条件渲染装饰圆点。
+    if 'titleBarStyle: "hiddenInset"' in window:
+        raise ValueError(f"{WINDOW} 不得硬编码 macOS 标题栏样式")
+    # 只看代码行：文档注释里提到这些选项名是正当的。
+    code_lines = [line for line in window.splitlines() if not line.lstrip().startswith(("*", "//", "/*"))]
+    for line in code_lines:
+        if "trafficLightPosition" in line or "vibrancy" in line:
+            raise ValueError(f"{WINDOW} 不得硬编码 macOS 专有窗口选项")
+    if 'className="titlebar-window-controls"' in title_bar.split("showsTrafficLightDots", 1)[0]:
+        raise ValueError(f"{TITLE_BAR} 的装饰圆点必须经平台判断")
+    return checked + _behaviors()
+
+
+def main() -> int:
+    try:
+        checked = check_window_chrome()
+    except (OSError, ValueError) as error:
+        print(f"窗口装饰平台分支核对失败，{error}", file=sys.stderr)
+        return 2
+    print(f"窗口装饰平台分支一致：{checked} 项构造、分支与三平台行为校验")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
