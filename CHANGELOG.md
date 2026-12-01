@@ -1,3 +1,8 @@
+## 0.2.0-rc.1022 - 2026-12-02
+
+- 状态页同步 `v0.2.0-rc.1021` 发布记录（工程项，[Issue #4194](https://github.com/can4hou6joeng4/boss-harness/issues/4194)）：`docs/STATUS.md` 更新为 rc.1021，聚合 `v0.2.0-rc.1015` 之后的 6 个源码候选（rc.1016–rc.1021，其中 rc.1017–rc.1021 共 5 个影响使用者），记录资产字节与 SHA-256、annotated tag 对象 `0897a107…` → 提交 `93f96636…`、下载复核与逐字节一致、wheel / sdist 隔离安装、主干 Build（46727417295），阈值重置 0/5。`check_status_stability.py` 通过。
+- 源码候选更新为 npm `0.2.0-rc.1022` 和 Python `0.2.0rc1022`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1021 - 2026-12-02
 
 - 最近聊天筛选清除后把焦点交回搜索框（[Issue #4191](https://github.com/can4hou6joeng4/boss-harness/issues/4191)）：筛选词非空时出现两种清除入口——搜索框内的 X 与无匹配空态里的「清空筛选」；点击后 `query` 置空，按钮随筛选词或空态卸载，焦点退回页面根部，键盘与朗读用户要重新 Tab 回搜索框。`WorkspacePages.tsx` 现在给搜索框挂 `recentsSearch` 引用，两个入口共用 `clearRecentsFilter`：清空筛选后立即把焦点交回仍存在的搜索框；资料库的清除入口行为不变。
