@@ -11,6 +11,7 @@ import { visibleThreadSearchHits, liveMessageSearchState, type MessageSearchSett
 import { searchThreadMessages } from "../data/harnessBridge";
 import { threadSearchResultOf } from "../data/threadSearchResult";
 import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRecentSearch, restoreRecentSearches, RECENT_SEARCH_MIN_LENGTH } from "../data/recentSearches";
+import { readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { formatRelativeTime, codePointLength } from "@boss-harness/shared";
 
@@ -56,7 +57,13 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   const [recent, setRecent] = useState<string[]>(readRecentSearches);
   // 最近一次逐条移除或一键清除的快照：撤销按原顺序恢复，并回到原位置的移除按钮；关闭弹窗即丢弃。
   const [recentUndo, setRecentUndo] = useState<{ terms: string[]; message: string; focusIndex: number } | null>(null);
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(readIncludeArchived);
+  // 切换归档范围时同步写回本地偏好，选中项交给默认首项重新计算。
+  const updateIncludeArchived = (include: boolean) => {
+    setIncludeArchived(include);
+    rememberIncludeArchived(include);
+    setSelectedKey(null);
+  };
   const rows = sessionRows(folders, query, { includeArchived });
   const allRows = sessionRows(folders, "", { includeArchived });
   const rowsById = new Map(allRows.map(row => [row.session.id, row]));
@@ -191,6 +198,6 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
         })}
       </div>
       {!sessionOptions.length && !messageOptions.length && shownMessageState !== "loading" && <div className="search-empty"><IconSearch size={28} /><strong>{hitsTruncated && shownMessageState === "ready" ? "消息搜索不完整" : empty.title}</strong><span>{hitsTruncated && shownMessageState === "ready" ? "部分会话未能读取或未扫描，可能仍有消息命中；可按标题查找或稍后重试。" : empty.hint}</span></div>}
-    </div><div className="search-footer">{searchArchived && <label className="search-archived-toggle" title="同时搜索已归档会话；归档不会删除消息"><input type="checkbox" checked={includeArchived} onChange={event => { setIncludeArchived(event.target.checked); setSelectedKey(null); }} />含已归档</label>}<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>↵</kbd> 打开</span><span><kbd>esc</kbd> 关闭</span></div>
+    </div><div className="search-footer">{searchArchived && <label className="search-archived-toggle" title="同时搜索已归档会话；归档不会删除消息"><input type="checkbox" checked={includeArchived} onChange={event => updateIncludeArchived(event.target.checked)} />含已归档</label>}<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>↵</kbd> 打开</span><span><kbd>esc</kbd> 关闭</span></div>
   </ModalSurface>;
 }
