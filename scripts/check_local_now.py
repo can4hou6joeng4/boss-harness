@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""运行时核对本机时间 hook：只在激活期间按 15 秒重绘，页面重新可见时立即重绘，卸载即停。
+"""运行时核对本机时间 hook：只在激活期间按可配置间隔重绘，页面重新可见时立即重绘，卸载即停。
 
 `useLocalNow.ts` 用 `useReducer` 制造重绘并把 `Date.now()` 直接返回给调用方，
-并复用 `shouldRefreshOnVisibility` 判定页面可见。这里把真实模块复制到临时目录，
-把 `react` 替换为记录 effect 与 dispatch 的桩，模拟 `window.setInterval` /
+并复用 `shouldRefreshOnVisibility` 判定页面可见。默认间隔为 15 秒；驾驶舱的
+运行时长按秒展示，传入 1 秒间隔。这里把真实模块复制到临时目录，把 `react`
+替换为记录 effect 与 dispatch 的桩，模拟 `window.setInterval` /
 `clearInterval` 与 `document` 的可见性监听，由 Node 直接加载真实模块，核对
-默认定时器周期、首次渲染不刷新、回调触发 dispatch、页面可见/隐藏时的刷新、
-注册与移除监听、清理停止定时器、`active=false` 不注册定时器与监听，以及
-每次渲染重新取当前时刻。结构侧另核对审批倒计时与驾驶舱时钟都复用该 hook，
-不再各自维护 15 秒定时器。
+默认定时器周期、自定义间隔、首次渲染不刷新、回调触发 dispatch、页面可见/隐藏
+时的刷新、注册与移除监听、清理停止定时器、`active=false` 不注册定时器与监听，
+以及每次渲染重新取当前时刻。结构侧另核对审批倒计时与驾驶舱时钟都复用该 hook，
+不再各自维护定时器。
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ VISIBILITY = "apps/desktop/src/renderer/src/data/visibilityRefresh.ts"
 DEADLINE = "apps/desktop/src/renderer/src/components/ApprovalDeadline.tsx"
 COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
 
-EXPECTED = 16
+EXPECTED = 22
 
 REACT_STUB = """\
 export interface TimerRecord {
@@ -122,6 +123,21 @@ expect("inactive 的 effect 无清理", hookLog.effects[1].cleanup === undefined
 const third = useLocalNow();
 expect("每次渲染重新取时间", third === 333);
 
+const timerBefore = timers.length;
+const listenerBefore = visibilityListeners.length;
+const custom = useLocalNow(true, 1_000);
+expect("自定义间隔读取当前时间", custom === 999);
+expect(
+  "按自定义间隔注册定时器",
+  timers.length === timerBefore + 1 && timers[timers.length - 1].delay === 1_000,
+);
+expect("自定义间隔注册可见性监听", visibilityListeners.length === listenerBefore + 1);
+const customEffect = hookLog.effects[hookLog.effects.length - 1];
+expect("自定义间隔的 effect 返回清理函数", typeof customEffect.cleanup === "function");
+customEffect.cleanup!();
+expect("自定义间隔清理停止定时器", timers[timers.length - 1].cleared === true);
+expect("自定义间隔清理移除可见性监听", visibilityListeners.length === listenerBefore);
+
 Date.now = realNow;
 console.log(`PASS ${passed}`);
 """
@@ -129,18 +145,18 @@ console.log(`PASS ${passed}`);
 FRAGMENTS = (
     'import { useEffect, useReducer } from "react";',
     'import { shouldRefreshOnVisibility } from "./visibilityRefresh";',
-    "export function useLocalNow(active = true): number {",
+    "export function useLocalNow(active = true, refreshMs = 15_000): number {",
     "const [, refresh] = useReducer((tick: number) => tick + 1, 0);",
     "useEffect(() => {",
     "if (!active) return;",
-    "const timer = window.setInterval(() => refresh(), 15_000);",
+    "const timer = window.setInterval(() => refresh(), refreshMs);",
     "const onVisible = () => { if (shouldRefreshOnVisibility(document.visibilityState)) refresh(); };",
     'document.addEventListener("visibilitychange", onVisible);',
     "return () => {",
     "window.clearInterval(timer);",
     'document.removeEventListener("visibilitychange", onVisible);',
     "};",
-    "}, [active]);",
+    "}, [active, refreshMs]);",
     "return Date.now();",
 )
 
@@ -151,7 +167,7 @@ DEADLINE_FRAGMENTS = (
 
 COCKPIT_FRAGMENTS = (
     'import { useLocalNow } from "../data/useLocalNow";',
-    "const now = useLocalNow(isOpen);",
+    "const now = useLocalNow(isOpen, 1_000);",
     "const elapsedSeconds = updatedAt === null ? 0 : Math.max(0, (now - updatedAt) / 1000);",
 )
 
@@ -185,7 +201,9 @@ def _check_source(source: str) -> int:
         raise ValueError(f"{SOURCE} 必须先注册再移除可见性监听")
     if "Date.now()" not in source.split("return ", 1)[-1]:
         raise ValueError(f"{SOURCE} 必须直接返回当前时刻")
-    return checked + 3
+    if "setInterval(() => refresh(), 15_000)" in source:
+        raise ValueError(f"{SOURCE} 不得写死 15 秒间隔，必须使用 refreshMs 参数")
+    return checked + 4
 
 
 def _check_behaviors() -> int:
@@ -212,8 +230,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_local_now.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_local_now.py")
-    if "共 27 项结构、16 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 27 项结构、16 项行为")
+    if "共 28 项结构、22 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 28 项结构、23 项行为")
     return 2
 
 

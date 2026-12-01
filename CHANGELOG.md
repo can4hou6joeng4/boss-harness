@@ -1,3 +1,8 @@
+## 0.2.0-rc.948 - 2026-12-01
+
+- 驾驶舱运行时长按秒平滑推进：运行状态面板的「已运行」「已等待」经 `durationText` 输出到秒，但 `now` 来自固定每 15 秒重绘的 `useLocalNow`，打开期间秒数会整段跳变，看起来像界面卡住或统计错误。[Issue #4029](https://github.com/can4hou6joeng4/boss-harness/issues/4029) `useLocalNow.ts` 增加可选的刷新间隔参数 `refreshMs`（默认仍为 15 秒），effect 依赖同步带上该参数；`CockpitModal.tsx` 以 `useLocalNow(isOpen, 1_000)` 每秒重绘，仅在面板打开期间注册定时器，页面重新可见时仍由 hook 立即补一拍。审批倒计时、相对时间等其余消费方继续使用默认 15 秒间隔。`scripts/check_local_now.py` 增加自定义间隔的运行时用例（按传入值注册定时器、注册与移除可见性监听、清理停止定时器），并反向断言源码不得写死 15 秒间隔，结构计数 27 → 28、行为 16 → 22，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 源码候选更新为 npm `0.2.0-rc.948` 和 Python `0.2.0rc948`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.947 - 2026-12-01
 
 - 统一审批徽标轮询的页面可见性判定：主壳待审批徽标的 30 秒轮询此前用两种口径判断窗口是否可见——单飞执行门写「非 hidden 即视为可见」，`visibilitychange` 监听才写「等于 visible」；其余刷新点都已统一经 `shouldRefreshOnVisibility` 只接受 `"visible"`，主壳是最后一处旧口径，静态检查也覆盖不到。[Issue #4027](https://github.com/can4hou6joeng4/boss-harness/issues/4027) `AppShell.tsx` 导入 `shouldRefreshOnVisibility`，单飞门与 `visibilitychange` 监听共用该判定，清理时仍移除监听；隐藏页面不轮询的既有行为保持不变。`scripts/check_background_poll_refresh.py` 增加主壳接线断言（导入、单飞门、监听回调、监听添加 / 移除各一次）与反向断言（不得出现「非 hidden 即视为可见」或内联 `=== "visible"`），结构计数 20 → 26，行为 4 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
