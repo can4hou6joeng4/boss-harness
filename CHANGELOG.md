@@ -1,3 +1,8 @@
+## 0.2.0-rc.980 - 2026-12-01
+
+- 侧栏归档空提示提供显示隐藏聊天入口：侧栏「已归档」分组显示但归档聊天全部被本地隐藏时，空提示只让用户自己去显示选项开启；点击后条目出现、提示消失，焦点也没有落点。[Issue #4093](https://github.com/can4hou6joeng4/boss-harness/issues/4093) `ProjectSidebar.tsx` 在归档总数大于零且可见归档为零时，于空提示旁新增「显示已隐藏的聊天」按钮，点击设置 `showHidden` 偏好；条目恢复可见、按钮消失后把焦点交给仍存在的「已归档」分组标题，`replica.css` 为按钮与标题补充可见焦点描边。`scripts/check_sidebar_visibility.py` 固定按钮接线、显示条件、焦点恢复、样式与反向断言，结构 35 → 49，行为数不变，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.980` 和 Python `0.2.0rc980`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.979 - 2026-12-01
 
 - 最近聊天全隐藏空态提供直接入口：rc.977 说明归档聊天被隐藏后，用户仍需自己打开侧栏显示选项并勾选「显示已隐藏的聊天」；侧栏收起时还要先展开。[Issue #4091](https://github.com/can4hou6joeng4/boss-harness/issues/4091) 最近聊天「所有聊天都已归档」空态在「已归档」分组已显示且可见归档为零时新增「显示已隐藏的聊天」按钮；`AppShell.tsx` 新增共用回调 `showHiddenSidebar`，设置 `showHidden` 偏好并在侧栏收起时展开，`WorkspacePages.tsx` 在按钮随条目恢复可见而消失后把焦点交回仍存在的空态标题。`scripts/check_workspace_empty_states.py` 固定共用回调、按钮显示条件、焦点恢复与反向断言，结构 69 → 79、行为 29 → 31，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。

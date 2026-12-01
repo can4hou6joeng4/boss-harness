@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { approvalBadgeLabel, approvalBadgeText, approvalBellLabel } from "../data/pendingApprovals";
 import { IconNewChat, IconSearch, IconFolder, IconChevronDown, IconChevronRight, IconMore, IconNotification, IconPlus, IconSettings, IconHistory, IconCopy, IconEdit, IconPin, IconCheck, IconSliders, IconClose, IconLock, IconTrash, IconArchive } from "../components/Icons";
 import { Popover } from "../components/Popover";
@@ -64,6 +64,14 @@ export function ProjectSidebar(props: Props) {
   const close = () => setContext(null);
   // 只让最近一次点击的回执更新提示；较早请求的迟到结果不覆盖新操作。
   const copyVersion = useRef(0);
+  // 隐藏入口消失后把焦点交给仍存在的「已归档」标题，而不是落回页面根部。
+  const archivedEmptyAction = useRef(false);
+  const archivedHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (!archivedEmptyAction.current || !archived.length) return;
+    archivedEmptyAction.current = false;
+    archivedHeading.current?.focus();
+  }, [archived.length]);
   const copy = async (value: string) => {
     const mine = ++copyVersion.current;
     try {
@@ -193,7 +201,7 @@ export function ProjectSidebar(props: Props) {
         {preferences.grouping === "project" ? [...props.folders].sort((a, b) => preferences.sort === "name" ? a.name.localeCompare(b.name, "zh-CN") : 0).map(projectRow) : sort(all).map(session => sessionRow(session, "all-"))}
         {!all.length && !props.folders.length && <span className="empty-folder-note">创建一个项目，开始招聘任务</span>}
       </section>
-      {preferences.showArchived && <section className="sidebar-section sidebar-archived-section"><h2>已归档{archived.length ? `（${archived.length}）` : ""}</h2>{sort(archived).map(session => sessionRow(session, "archived-"))}{!archived.length && <span className="empty-folder-note">{archivedEmptyNote(archivedTotal.length, archived.length)}</span>}</section>}
+      {preferences.showArchived && <section className="sidebar-section sidebar-archived-section"><h2 ref={archivedHeading} tabIndex={-1}>已归档{archived.length ? `（${archived.length}）` : ""}</h2>{sort(archived).map(session => sessionRow(session, "archived-"))}{!archived.length && <span className="empty-folder-note">{archivedEmptyNote(archivedTotal.length, archived.length)}{archivedTotal.length > 0 && <button type="button" className="empty-folder-action" onClick={() => { archivedEmptyAction.current = true; props.onPreferencesChange({ ...preferences, showHidden: true }); }}>显示已隐藏的聊天</button>}</span>}</section>}
       {preferences.showRecent && <section className="sidebar-section sidebar-recent-section"><button className="sidebar-recents" onClick={props.onRecents}><span>最近</span><IconChevronRight size={13} /></button>{sort(all.filter(session => !props.pinned.includes(session.id))).slice(0, 6).map(session => sessionRow(session, "recent-"))}</section>}
     </div>
     <button className="sidebar-footer-link" onClick={props.onRecents}><IconHistory size={14} /><span>查看所有聊天</span></button>
