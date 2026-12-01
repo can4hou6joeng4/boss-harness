@@ -1,3 +1,10 @@
+## 0.2.0-rc.1009 - 2026-12-01
+
+- 预览二次裁剪在极小预算下不再反而变长（[Issue #4166](https://github.com/can4hou6joeng4/boss-harness/issues/4166)）：`tool_results._clip_preview_tail` 的 `tail = min(PREVIEW_TAIL_CHARS, keep // 2)` 在 `keep = 1` 时为 0，而 Python 的 `preview[-0:]` 是整个字符串，返回值变成「首字符 + 全文」；`keep = 0` 时同样原样返回全文。同一探针对真实源码核对：旧版 3002 字符的预览在 `keep = 0` 下返回 3002 字符、`keep = 1` 下返回 3003 字符，修复后分别为 0 与 1 字符。公开路径 `_fit_projection` 的 `keep = min(len(preview), max(1, limit // 2))` 且 `limit ≥ MIN_MODEL_TOOL_RESULT_BYTES`，当前实际调用至少 4096，缺陷尚未暴露；修的是函数契约本身，避免下限常量或调用方变化时预览突破预算。
+- 现在 `keep <= 0` 返回空串，`keep = 1` 只返回首字符，并对 `tail <= 0` 单独兜底；`check_tool_results.py` 的结构片段新增两条守卫，行为用例补 `keep = 2 / 1 / 0` 与「0–39 全部预算下结果长度不超过 keep」的不变量（结构 52 → 54、行为 121 → 123，模型投影行为 40 → 42）。技术参考同步计数与零预算说明。
+- 四个变异探针均 exit 2：改文档计数；删零预算守卫片段；零预算返回全文（保留全部结构片段，由行为用例抓住）；单字符预算返回全文（同样由行为用例抓住）。还原后实跑 54 项结构、123 项行为通过。
+- 源码候选更新为 npm `0.2.0-rc.1009` 和 Python `0.2.0rc1009`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1008 - 2026-12-01
 
 - 工具结果检查补上技术参考的计数核对，并修正一处陈旧数字与一处失真的注释（[Issue #4164](https://github.com/can4hou6joeng4/boss-harness/issues/4164)）：`scripts/check_tool_results.py` 实跑 52 项结构防护与 121 项行为对照，其中模型结果投影为 40 项，技术参考仍写 39 项；rc.1002 增加 `_clip_preview_tail` 的四个预算用例后没有同步。现在脚本新增 `_check_documentation()`，要求技术参考写出与实跑一致的「共 52 项结构、121 项行为」。

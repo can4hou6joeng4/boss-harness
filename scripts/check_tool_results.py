@@ -77,6 +77,8 @@ MODEL_RESULT_FRAGMENTS = (
     'projected["resultPreview"] = _clip_preview_tail(preview, keep)',
     "PREVIEW_TAIL_CHARS = 512",
     "def _clip_preview_tail(preview: str, keep: int) -> str:",
+    "if keep <= 0:",
+    "if tail <= 0:",
     "tail = min(PREVIEW_TAIL_CHARS, keep // 2)",
     'return preview[:keep - tail] + preview[-tail:]',
 )
@@ -504,9 +506,15 @@ def _projection_checks() -> int:
     # 二次裁剪同样保留尾部：尾部通常是 recovery 与 total。
     source = "头" + "x" * 3000 + "尾"
     checked += _expect_value(
-        [_clip_preview_tail(source, keep) for keep in (5000, 2000, 200, 20)],
+        [_clip_preview_tail(source, keep) for keep in (5000, 2000, 200, 20, 2, 1)],
         [source, source[:2000 - 512] + source[-512:], source[:100] + source[-100:],
-         source[:10] + source[-10:]], "预览尾部保留")
+         source[:10] + source[-10:], source[:1] + source[-1:], source[:1]],
+        "预览尾部保留")
+    # 极小预算不得让裁剪结果反而变长：`preview[-0:]` 是整个字符串。
+    checked += _expect_value(_clip_preview_tail(source, 0), "", "预览零预算")
+    checked += _expect_value(
+        all(len(_clip_preview_tail(source, keep)) <= keep for keep in range(0, 40)),
+        True, "预览裁剪不超预算")
     # 旧投影补结算：预算内合并；写失败不得被猜成可重试。
     checked += _expect_value(
         model_result_for_item(
