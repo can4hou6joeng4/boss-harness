@@ -1,3 +1,8 @@
+## 0.2.0-rc.969 - 2026-12-01
+
+- 说明侧栏归档分组默认关闭及开启入口：归档不会删除聊天，但侧栏「已归档」分组是本地显示偏好且默认关闭；README 常见问题与桌面指南没有写这一点，用户归档后容易以为聊天丢失或归档失败。[Issue #4071](https://github.com/can4hou6joeng4/boss-harness/issues/4071) README 中文常见问题新增「侧栏为什么看不到『已归档』分组？」并说明侧栏显示选项与全部归档空态的「在侧栏显示已归档」入口，英文 Common questions 增加对应条目；`docs/DESKTOP_GUIDE.md` 的「界面偏好与恢复」增加「侧栏显示」条目，`docs/USER_GUIDE.md` 的归档章节同步。`scripts/check_readme_stability.py` 固定中英稳定表述，结构 36 → 38、行为 11 不变；`scripts/check_workspace_empty_states.py` 固定桌面指南的默认关闭与空态入口表述，结构 48 → 50、行为 21 不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.969` 和 Python `0.2.0rc969`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.968 - 2026-12-01
 
 - 归档空态提供显示侧栏归档分组的入口：侧栏「已归档」分组由本地偏好 `showArchived` 控制且默认关闭，但最近聊天空态直接提示「可在侧栏『已归档』查看」，筛选无匹配的归档提示也一样；默认配置下用户照提示找不到分组，也没有开启入口。[Issue #4069](https://github.com/can4hou6joeng4/boss-harness/issues/4069) `WorkspacePages.tsx` 接收 `archivedSidebarVisible` 与 `onShowArchived`：分组已显示时保留原文案；分组关闭时，完全为空态说明分组未显示并提供「在侧栏显示已归档」按钮，点击只改本地偏好，按钮消失后焦点交给仍存在的「所有聊天都已归档」标题；筛选无匹配时提示清空筛选后可开启分组。`AppShell.tsx` 接线 `sidebarPreferences.showArchived` 与开启回调。`scripts/check_workspace_empty_states.py` 固定分组关闭文案、回调、焦点落点与恢复，结构 41 → 48、行为 16 → 21，`docs/TECHNICAL_REFERENCE.md` 同步。
