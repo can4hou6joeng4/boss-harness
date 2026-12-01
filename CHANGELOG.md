@@ -1,3 +1,9 @@
+## 0.2.0-rc.1004 - 2026-12-01
+
+- 标题栏的装饰圆点判断统一到既有的平台归一入口（[Issue #4156](https://github.com/can4hou6joeng4/boss-harness/issues/4156)）：rc.1003 新增的 `showsTrafficLightDots` 直接收 `window.boss?.versions?.platform ?? ""`，只覆盖 preload 可用的情形；浏览器预览下 `window.boss` 不存在，判断退化成「非 macOS」——结果碰巧正确，但走的是未定义路径而不是既有的回退。现在改收 `CommandPlatform`，判据为 `platform === "mac"`，`TitleBar` 改用 `data/shortcuts.ts` 的 `currentCommandPlatform()`（它已经处理 preload 优先、`navigator.platform` 回退与读取失败兜底）。两处读平台会让以后的归一规则改动漏掉一处，现在只剩一个入口。
+- `scripts/check_window_chrome.py` 同步：结构片段换成 `CommandPlatform` 签名与 `platform === "mac"`，新增反向断言禁止在标题栏里直接读 `window.boss?.versions?.platform`；行为用例按 `mac` / `other` 两种归一结果核对。结构 19 → 21、行为 17 → 17。四个变异探针均 exit 2，其中「other 也返回 true」保留全部结构片段，由行为用例单独抓住。
+- 源码候选更新为 npm `0.2.0-rc.1004` 和 Python `0.2.0rc1004`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1003 - 2026-12-01
 
 - 主窗口在 Windows 与 Linux 上不再失去窗口按钮（[Issue #4154](https://github.com/can4hou6joeng4/boss-harness/issues/4154)）：`window.ts` 此前把 `titleBarStyle: "hiddenInset"`、`trafficLightPosition`、`vibrancy`、`visualEffectState` 与透明背景无条件写进 `new BrowserWindow`。这些都是 macOS 语义，`hiddenInset` 在其他平台既不画系统标题栏，也不提供最小化 / 最大化 / 关闭按钮；渲染层 `TitleBar` 里那三个圆点又只是 `aria-hidden` 的装饰元素，点不动。现在新增 `main/windowChrome.ts` 的 `windowChrome(platform)`：macOS 保留 Codex 实测的四项装饰，其他平台改用 `default` 标题栏与不透明底色 `#141a17`（透明色在没有 `transparent: true` 的平台上会渲染成黑底）。渲染层对应新增 `data/titleBarChrome.ts` 的 `showsTrafficLightDots`，两份判断规则一致——主进程与渲染层分属不同构建目标、不能互相 import。
