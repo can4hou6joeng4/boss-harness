@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconHistory, IconFolder, IconSearch, IconPlus, IconSparkles, IconChevronRight, IconTerminal, IconClose } from "../components/Icons";
 import { ModalSurface } from "../components/ModalSurface";
 import { STRATEGY_DOMAINS, type ProjectFolder, type SessionItem, type MessageItem } from "../data/mockData";
@@ -11,6 +11,7 @@ import { WorkspaceSkills } from "../components/WorkspaceSkills";
 import type { WorkspaceSkillDialog } from "../components/WorkspaceSkillDialogs";
 import { WorkspaceInstructionsSection } from "../components/WorkspaceInstructionsSection";
 import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, formatSourceQueriedAt, shortLibraryId } from "../data/libraryFiles";
+import { shouldFocusToolCatalogTarget } from "../data/toolCatalogFocus";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
 import { formatRelativeTime } from "@boss-harness/shared";
 import type { WorkspacePage } from "./NavigationRail";
@@ -27,6 +28,31 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
   const { feedback: copyNote, copy: copyLibraryText, reset: resetCopy } = useClipboardCopy(2600);
   // 页面或文件详情切换后，使旧回执失效，避免返回时重新出现过期提示。
   useEffect(() => { resetCopy(); }, [page, file, resetCopy]);
+  /** 工具目录回执：读取期间按钮随提示移除，结束后把焦点交回按钮或区域标题。 */
+  const toolFocus = useRef<"wait" | "loading" | null>(null);
+  const toolRefresh = useRef<HTMLButtonElement>(null);
+  const toolHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const pending = toolFocus.current;
+    if (!pending) return;
+    if (toolCatalogState === "loading") { toolFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    toolFocus.current = null;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body;
+    const onTrigger = active === toolRefresh.current || (active instanceof HTMLElement && active.dataset.toolCatalogRefresh !== undefined);
+    const button = toolRefresh.current;
+    if (button !== null && !button.disabled) {
+      if (!shouldFocusToolCatalogTarget(true, idle, onTrigger)) return;
+      button.focus();
+      return;
+    }
+    // 成功加载出工具后按钮不再出现：把焦点交给区域标题，便于继续浏览刷新后的列表。
+    if (tools.length === 0) return;
+    const heading = toolHeading.current;
+    if (!shouldFocusToolCatalogTarget(heading !== null, idle, onTrigger)) return;
+    heading?.focus();
+  }, [toolCatalogState, tools.length, preview, page]);
   const copyNoteText = copyNote ? (copyNote.ok ? "已复制。" : `复制失败：${copyNote.reason}`) : "";
   const recentRows = sessionRows(folders, query);
   // 归档会话默认不出现在最近聊天；有归档时在无匹配提示里说明去处，避免误以为会话被删除。
@@ -80,5 +106,5 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
       </div></ModalSurface>}
     </div>;
   }
-  return <div className="workspace-page" data-screen-label="技能与工具"><div className="page-heading"><div><h1>技能与工具</h1><p>组合基础能力，推进你的招聘任务。</p></div></div><WorkspaceSkills skills={skills} state={skillCatalogState} error={skillCatalogError} readable={skillsReadable} root={skillRoot} creatable={skillsCreatable} writable={skillsWritable} deletable={skillsDeletable} problems={skillProblems} skillsTruncated={skillSkillsTruncated} problemsTruncated={skillProblemsTruncated} candidatesTruncated={skillCandidatesTruncated} onUseSkill={onUseSkill} preview={preview} onRefresh={onRefreshSkills} onOpenDialog={onOpenSkillDialog} mutationNotice={skillMutationNotice} mutationRevision={skillMutationRevision} focusSkillId={focusSkillId} onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} savedSkill={savedSkill} /><WorkspaceInstructionsSection editable={workspaceInstructionsEditable} connected={harnessUp} preview={preview} onDirtyChange={onInstructionsDirty} onSavingChange={onInstructionsSaving} /><h2 className="page-section-title">招聘任务模板</h2><div className="skill-grid">{STRATEGY_DOMAINS.map(domain => <button key={domain.id} onClick={() => onDraft(domain.defaultPrompt)}><span className="skill-icon"><IconSparkles size={23} /></span><strong>{domain.name}</strong><p>{domain.desc}</p><span className="skill-action">在新聊天中使用<IconChevronRight size={12} /></span></button>)}</div><h2 className="page-section-title">已连接工具 <span>{toolCatalogState === "ready" || toolCatalogState === "empty" ? tools.length : "—"}</span></h2>{tools.length ? <div className="tool-list">{tools.map(tool => <div key={tool.name}><IconTerminal size={17} /><span><strong>{tool.name}</strong><p>{tool.description}</p></span><small>{tool.readOnly ? "只读" : "需要授权"}{tool.executionMode === "sequential" ? " · 串行" : tool.executionMode === "parallel" ? " · 并行" : ""}</small></div>)}</div> : toolCatalogState === "loading" ? <div className="page-tool-empty">正在读取工具清单…</div> : toolCatalogState === "error" ? <div className="page-tool-empty">工具清单读取失败{toolCatalogError ? `：${toolCatalogError}` : ""}。这只表示读取没有完成，不代表内核没有可用工具；请稍后重试。{onRefreshTools && !preview && <button type="button" className="subtle-button" onClick={onRefreshTools}>重新读取</button>}</div> : toolCatalogState === "empty" ? <div className="page-tool-empty">内核当前没有声明可用工具。{onRefreshTools && !preview && <button type="button" className="subtle-button" onClick={onRefreshTools}>重新读取</button>}</div> : <div className="page-tool-empty">{preview ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。" : "连接尚未就绪，暂时无法读取工具清单。"}</div>}</div>;
+  return <div className="workspace-page" data-screen-label="技能与工具"><div className="page-heading"><div><h1>技能与工具</h1><p>组合基础能力，推进你的招聘任务。</p></div></div><WorkspaceSkills skills={skills} state={skillCatalogState} error={skillCatalogError} readable={skillsReadable} root={skillRoot} creatable={skillsCreatable} writable={skillsWritable} deletable={skillsDeletable} problems={skillProblems} skillsTruncated={skillSkillsTruncated} problemsTruncated={skillProblemsTruncated} candidatesTruncated={skillCandidatesTruncated} onUseSkill={onUseSkill} preview={preview} onRefresh={onRefreshSkills} onOpenDialog={onOpenSkillDialog} mutationNotice={skillMutationNotice} mutationRevision={skillMutationRevision} focusSkillId={focusSkillId} onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} savedSkill={savedSkill} /><WorkspaceInstructionsSection editable={workspaceInstructionsEditable} connected={harnessUp} preview={preview} onDirtyChange={onInstructionsDirty} onSavingChange={onInstructionsSaving} /><h2 className="page-section-title">招聘任务模板</h2><div className="skill-grid">{STRATEGY_DOMAINS.map(domain => <button key={domain.id} onClick={() => onDraft(domain.defaultPrompt)}><span className="skill-icon"><IconSparkles size={23} /></span><strong>{domain.name}</strong><p>{domain.desc}</p><span className="skill-action">在新聊天中使用<IconChevronRight size={12} /></span></button>)}</div><h2 className="page-section-title" ref={toolHeading} tabIndex={-1}>已连接工具 <span>{toolCatalogState === "ready" || toolCatalogState === "empty" ? tools.length : "—"}</span></h2>{tools.length ? <div className="tool-list">{tools.map(tool => <div key={tool.name}><IconTerminal size={17} /><span><strong>{tool.name}</strong><p>{tool.description}</p></span><small>{tool.readOnly ? "只读" : "需要授权"}{tool.executionMode === "sequential" ? " · 串行" : tool.executionMode === "parallel" ? " · 并行" : ""}</small></div>)}</div> : toolCatalogState === "loading" ? <div className="page-tool-empty">正在读取工具清单…</div> : toolCatalogState === "error" ? <div className="page-tool-empty">工具清单读取失败{toolCatalogError ? `：${toolCatalogError}` : ""}。这只表示读取没有完成，不代表内核没有可用工具；请稍后重试。{onRefreshTools && !preview && <button type="button" className="subtle-button" ref={toolRefresh} data-tool-catalog-refresh onClick={() => { toolFocus.current = "wait"; onRefreshTools?.(); }}>重新读取</button>}</div> : toolCatalogState === "empty" ? <div className="page-tool-empty">内核当前没有声明可用工具。{onRefreshTools && !preview && <button type="button" className="subtle-button" ref={toolRefresh} data-tool-catalog-refresh onClick={() => { toolFocus.current = "wait"; onRefreshTools?.(); }}>重新读取</button>}</div> : <div className="page-tool-empty">{preview ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。" : "连接尚未就绪，暂时无法读取工具清单。"}</div>}</div>;
 }
