@@ -23,6 +23,7 @@ TOOL_RESULTS = "harness/src/boss_harness/tool_results.py"
 APPLICATION = "harness/src/boss_harness/application.py"
 MODEL_TOOLS = "harness/src/boss_harness/model_tools.py"
 RPC = "harness/src/boss_harness/rpc.py"
+TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 EXPECTED_CONSTANTS = {
     "MAX_INLINE_TOOL_RESULT_BYTES": 64 * 1024,
     "MAX_PAGE_BYTES": 1024 * 1024,
@@ -679,9 +680,20 @@ def check_tool_results() -> tuple[int, int, int]:
             _behavior_checks() + _pagination_checks() + _projection_checks() + _error_checks())
 
 
+def _check_documentation(guards: int, behaviors: int) -> None:
+    """技术参考必须写出与实跑一致的覆盖计数，避免描述停在旧版本。"""
+    reference = _read(TECHNICAL_REFERENCE)
+    if "scripts/check_tool_results.py" not in reference:
+        raise ValueError(f"{TECHNICAL_REFERENCE} 缺少 check_tool_results.py 的索引")
+    summary = f"共 {guards} 项结构、{behaviors} 项行为"
+    if summary not in reference:
+        raise ValueError(f"{TECHNICAL_REFERENCE} 缺少工具结果检查的计数：{summary}")
+
+
 def main() -> int:
     try:
         constants, guards, behaviors = check_tool_results()
+        _check_documentation(guards, behaviors)
     except ValueError as error:
         print(f"工具结果边界核对失败，{error}", file=sys.stderr)
         return 2
