@@ -38,6 +38,7 @@ import { findFoldedMatches, findMessageMatches } from "../data/messageSearch";
 import { findStatusText } from "../data/findStatus";
 import { clampFindCursor, findCursorPosition, findStepTotal, stepFindCursor, type FindCursor } from "../data/findStep";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
+import { findCloseFocusPlan } from "../data/findCloseFocus";
 import { mergeLocalMessageState } from "../data/messageMerge";
 import { retryBlockReason, retryRequestForMessage } from "../data/messageRetry";
 import { turnSkillIdsFor } from "../data/turnSkills";
@@ -391,6 +392,11 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       if (event.key === "Escape" && findOpen) { event.preventDefault(); closeFind(); return; }
       if (!isCommandChord(event, "f")) return;
       event.preventDefault();
+      // 记录打开前的焦点元素：关闭时查找输入框随查找栏卸载，据此把键盘焦点交还。
+      if (!findOpen) {
+        const active = document.activeElement;
+        findReturnFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      }
       // 和浏览器一致：有可用的选中文本就把它当关键词，省去重敲一遍；不适合沿用时保留原关键词。
       const seed = findSeedFromSelection(window.getSelection()?.toString(), { editable: isEditableTarget(document.activeElement) });
       if (seed !== null) { setFindQuery(seed); resetFindCursor(); }
@@ -456,6 +462,9 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     textareaRef.current?.focus();
   };
   const findInputRef = useRef<HTMLInputElement>(null);
+  /** 关闭查找栏后的焦点回执：查找输入框随查找栏卸载，据此把焦点交还打开前的元素。 */
+  const findReturnFocus = useRef<HTMLElement | null>(null);
+  const findWasOpen = useRef(false);
   // 查找栏打开或再次按 ⌘F 时聚焦输入框并全选关键词：焦点被点到别处后也能直接继续查找。
   // 只跟随打开状态与请求计数，输入过程中的每次按键不会重新全选、打断打字。
   useEffect(() => {
@@ -465,6 +474,26 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     input.focus();
     input.select();
   }, [findOpen, findFocusRequest]);
+  // 关闭查找栏时持有焦点的输入框被卸载，浏览器把焦点移交给页面根部；交还打开前的元素，
+  // 元素已不存在时回退到会话输入框。只在焦点确实丢失时接管，用户已经点到别处时保持不动。
+  useLayoutEffect(() => {
+    if (findOpen) { findWasOpen.current = true; return; }
+    if (!findWasOpen.current) return;
+    findWasOpen.current = false;
+    const captured = findReturnFocus.current;
+    findReturnFocus.current = null;
+    const active = document.activeElement;
+    const plan = findCloseFocusPlan({
+      returnTargetReady: captured !== null && captured.isConnected,
+      activeLost: active === null || active === document.body || !active.isConnected,
+    });
+    if (plan === "keep") return;
+    if (plan === "return" && captured) {
+      captured.focus();
+      if (document.activeElement === captured) return;
+    }
+    textareaRef.current?.focus();
+  }, [findOpen]);
   const scrollerRef = useRef<HTMLDivElement>(null);
   // 会话切换会重建对话区：切回时恢复离开前的阅读位置，只恢复一次。
   const restoreTarget = useRef<number | null>(threadId && scrollMemory ? scrollMemory.current.get(threadId) ?? null : null);
