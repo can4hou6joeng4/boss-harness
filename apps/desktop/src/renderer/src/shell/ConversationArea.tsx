@@ -85,8 +85,12 @@ export interface ConversationAreaProps {
   configuredModelLabel?: string; modelCallsDisabled?: boolean; readOnly?: boolean; /** 内核已归档：只读查看历史，恢复后才能继续对话。 */ archived?: boolean;
   /** 侧栏当前是否显示「已归档」分组；关闭时输入区提示不能把用户指向不存在的分组。 */
   archivedSidebarVisible: boolean;
+  /** 当前归档会话是否在侧栏被隐藏；隐藏时提示不能只指向分组里的条目。 */
+  archivedSessionHidden: boolean;
   /** 从归档会话输入区打开侧栏「已归档」分组；只改本地偏好，不执行恢复操作。 */
   onShowArchived: () => void;
+  /** 从归档会话输入区开启侧栏隐藏条目显示；只改本地偏好，不执行恢复操作。 */
+  onShowHidden: () => void;
   continuationCheck?: { threadId: string; sourceTurnId: string; loading: boolean; submitting?: boolean;
     uncertain?: boolean; response?: TurnContinuationReadResponse; error?: string } | null;
   onContinueInterruptedTurn?: () => void;
@@ -128,7 +132,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   turnSkillIds = {}, onInspectSkill,
   focusMessageId, focusRevealTool = false, focusOffBranch = false, focusApproval = false, onFocusMessage,
   searchHighlight, onDismissSearchHighlight,
-  threadId, archivedSidebarVisible, onShowArchived, continuationCheck, onContinueInterruptedTurn, modelRetry, onDismissModelRetry, sessionBranches,
+  threadId, archivedSidebarVisible, archivedSessionHidden, onShowArchived, onShowHidden, continuationCheck, onContinueInterruptedTurn, modelRetry, onDismissModelRetry, sessionBranches,
   scrollMemory, loadingHistory = false, expansionMemory, unseenMemory, findMemory,
 }) => {
   const [messages, setMessages] = useState<MessageItem[]>(initialMessages);
@@ -408,6 +412,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const focusMissDismissFocus = useRef<string | null>(null);
   /** 归档分组入口回执：按钮随分组开启消失后，把焦点交给仍然存在的归档提示。 */
   const archivedReveal = useRef(false);
+  /** 隐藏条目入口回执：按钮随隐藏开关开启消失后，把焦点交回归档提示。 */
+  const archivedHiddenReveal = useRef(false);
   const archivedNoticeRef = useRef<HTMLDivElement>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
@@ -679,6 +685,14 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (active !== null && active !== document.body && active.isConnected) return;
     archivedNoticeRef.current?.focus();
   }, [archivedSidebarVisible]);
+  useLayoutEffect(() => {
+    if (!archivedHiddenReveal.current || archivedSessionHidden) return;
+    archivedHiddenReveal.current = false;
+    const active = document.activeElement;
+    // 只接回失去落点的焦点：入口按钮随隐藏开关开启消失，用户已移到别处时不抢占。
+    if (active !== null && active !== document.body && active.isConnected) return;
+    archivedNoticeRef.current?.focus();
+  }, [archivedSessionHidden]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -730,7 +744,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   }
   const firstUserMsg = messages.find((m) => m.role === "user")?.content;
   const threadTitle = compactTitle(stripProjectPrefix(firstUserMsg ?? ""), 28, "招聘任务会话");
-  const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible) : null;
+  const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden) : null;
 
   return (
     <div className="thread-workspace">
@@ -1294,7 +1308,10 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
           {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
           {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status">
             {archivedCopy.text}
-            {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => { archivedReveal.current = true; onShowArchived(); }}>{archivedCopy.action}</button>}
+            {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => {
+              if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }
+              else { archivedReveal.current = true; onShowArchived(); }
+            }}>{archivedCopy.action.label}</button>}
           </div>}
           {loginGuide}
           {approvalSubmission.error && <div className="composer-notice" role="alert">{approvalSubmission.error}</div>}

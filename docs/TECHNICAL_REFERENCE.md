@@ -1009,7 +1009,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_archived_notice.py`
 
-`scripts/check_archived_notice.py` 核对归档会话输入区的恢复提示：侧栏「已归档」分组默认关闭，分组关闭时 `archivedNoticeCopy(false)` 必须说明分组当前未显示并提供「在侧栏显示已归档」入口，分组显示时保留「在侧栏『已归档』中恢复后可继续对话」且不再显示入口。`ConversationArea.tsx` 用 `archivedSidebarVisible` 选择文案；`AppShell.tsx` 的 `showArchivedSidebar` 同时设置 `showArchived` 并在侧栏收起时调用 `onToggleSidebar` 展开侧栏，再把这个共用回调传给工作区页面和会话区。入口按钮随分组开启消失后，焦点交给仍然存在的提示区域（`ref={archivedNoticeRef} tabIndex={-1}`）。`replica.css` 保留提示的换行布局、入口按钮与提示区域的可聚焦描边。`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 说明会话内提示同样提供开启入口。行为侧把真实 `archivedNotice.ts` 复制到临时目录，由 Node 直接加载核对关闭 / 显示两种分支、入口文案与互斥性，共 38 项结构、6 项行为。
+`scripts/check_archived_notice.py` 核对归档会话输入区的恢复提示：侧栏「已归档」分组默认关闭，组内条目还可能被单独隐藏。分组关闭时 `archivedNoticeCopy(false)` 必须说明分组当前未显示并提供「在侧栏显示已归档」入口；分组显示但会话被隐藏时 `archivedNoticeCopy(true, true)` 说明隐藏状态并提供「显示已隐藏的聊天」入口；分组与隐藏都未显示时先提供开启分组入口，开启后再走隐藏入口；分组显示且未隐藏时保留「在侧栏『已归档』中恢复后可继续对话」且不再显示入口。`ConversationArea.tsx` 用 `archivedSidebarVisible` 与 `archivedSessionHidden` 选择文案，并按 action 的 `reveal` 调用对应回调；`AppShell.tsx` 的 `showArchivedSidebar` / `showHiddenSidebar` 分别设置 `showArchived` / `showHidden` 并在侧栏收起时调用 `onToggleSidebar` 展开侧栏，再把共用回调传给工作区页面和会话区，`archivedSessionHidden` 取当前会话是否在隐藏列表。入口按钮随开关开启消失后，焦点交给仍然存在的提示区域（`ref={archivedNoticeRef} tabIndex={-1}`）。`replica.css` 保留提示的换行布局、入口按钮与提示区域的可聚焦描边。`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 说明会话内提示同样提供分组与隐藏入口。行为侧把真实 `archivedNotice.ts` 复制到临时目录，由 Node 直接加载核对四种分支、入口目标、文案互斥与默认隐藏开关，共 57 项结构、12 项行为。
 
 ### `check_workspace_empty_states.py`
 
