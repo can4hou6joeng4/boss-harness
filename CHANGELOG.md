@@ -1,3 +1,9 @@
+## 0.2.0-rc.954 - 2026-12-01
+
+- 状态页同步候选进度：`docs/STATUS.md` 的发布状态把「`v0.2.0-rc.949` 之后尚未合入新的源码候选」更新为已合入 rc.951（搜索面板归档能力门控修复）与 rc.953（工具耗时卡与模型重试状态条统一经本机时间 hook）两个源码候选，rc.952 与本工程项不计入阈值，5 个候选阈值当前为 2/5；「已具备」补充缺少归档能力时本地「含已归档」记录不生效，以及工具耗时与模型重试倒计时在页面重新可见时立即刷新。[Issue #4041](https://github.com/can4hou6joeng4/boss-harness/issues/4041)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.954` 和 Python `0.2.0rc954`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.953 - 2026-12-01
 
 - 工具耗时卡与模型重试状态条统一经本机时间 hook 刷新：`ToolTiming.tsx` 此前在组件内维护 `useState` 与每秒 `setInterval`，`ModelRetryNotice.tsx` 在状态变化时重建 250 毫秒定时器并维护本地 `setNow`，两处都不像其余时间显示那样在页面重新可见时立即补一拍，定时器生命周期也各写一套。[Issue #4039](https://github.com/can4hou6joeng4/boss-harness/issues/4039) `ToolTiming.tsx` 改为 `useLocalNow(running, 1_000)`，运行中仍按秒刷新、完成后仍定格为内核测量的耗时；`ModelRetryNotice.tsx` 改为 `useLocalNow(status.phase === "waiting", 250)`，只在等待阶段注册定时器。`scripts/check_local_now.py` 的消费方核对扩展到六处并同步反向断言，结构计数 36 → 44、行为 22 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
