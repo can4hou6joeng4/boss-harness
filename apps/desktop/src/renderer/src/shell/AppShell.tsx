@@ -68,6 +68,8 @@ export interface AppShellProps {
   /** 重命名会话；成功写入内核标题并持久化，返回 false 表示名称未保存（失败原因由外层提示）。 */
   onRenameSession?: (session: SessionItem, name: string, options?: { silent?: boolean }) => Promise<boolean>;
   onQueueMessage?: ComposerQueue; onCheckQueueSubmission?: CheckQueueSubmission; queueItems?: QueueItem[]; queueTotalItems?: number; queueActiveItems?: number; queueTruncated?: boolean; onRemoveQueueItem?: (id: string) => Promise<QueueActionOutcome>; onRetryQueueItem?: (item: QueueItem) => Promise<QueueRetryOutcome>; onReadQueueItem?: (item: QueueItem) => Promise<QueueItem>; onUpdateQueueItem?: (item: QueueItem, input: string) => Promise<QueueItem>; onSteerQueueItem?: (item: QueueItem) => Promise<QueueActionOutcome>; steerAvailable?: boolean; onRefreshQueue?: () => Promise<QueueRefreshResult>;
+  /** 任意会话中正在运行的回合数；设置页重启内核前据此要求确认。 */
+  runningThreadCount?: number;
   simulateLocal?: boolean; harnessUp?: boolean; running?: boolean; stopping?: boolean; taskBlocked?: boolean;
   /** 会话列表是否至少成功加载过一次；通知定位在列表加载完成前需要保留意图。 */
   sessionsLoaded?: boolean;
@@ -868,7 +870,7 @@ export function AppShell(props: AppShellProps) {
       threadId={contextEditTarget.threadId} itemId={contextEditTarget.itemId} threadTitle={contextEditTarget.title}
       title="后续模型上下文" onClose={() => setContextEditTarget(null)} onChanged={props.onContextEditChanged} />}
     <WorkspaceSkillDialogs dialog={skillDialog} onClose={() => setSkillDialog(null)} onChanged={skillChanged} onSkillDeleted={id => setSkillDeleted(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillCreated={id => setSkillCreated(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillSaved={id => setSkillSaved(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} />
-    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
+    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
     {search && <SearchDialog folders={allFolders} onSelect={select} onOpenMessage={openMessage} onClose={() => setSearch(false)} searchMessages={props.threadSearchable === true} searchArchived={props.threadSearchArchived === true} />}
     {notifications && <NotificationsDialog folders={allFolders} preview={props.simulateLocal === true} refreshToken={approvalPulse} onSelect={select} onOpenMessage={(session, itemId) => openMessage(session, itemId, false, "", false, true)} onLoaded={list => {
               const badge = approvalBadgeState(list);

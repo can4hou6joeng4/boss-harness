@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type Con
 import { harnessErrorText, connectionReport, harnessStatus, reconnectHarness } from "../data/harnessBridge";
 import { shouldFocusConnectionAction, type ConnectionAction } from "../data/connectionActionFocus";
 import { shouldFocusModelAction } from "../data/modelActionFocus";
+import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from "../data/modelRestartGuard";
 import { connectionNoticeParts, connectionViewOf, mergeConnectionView, startupCheckRows, startupConclusion,
   startupDiagnostics, startupDiagnosisOf, startupProtocolMismatch, startupReportMeta, startupUnavailableText,
   type ConnectionView } from "../data/connectionNotice";
@@ -57,7 +58,7 @@ const BROWSER_SOURCE_LABELS: Record<NonNullable<ConnectionCheck["browserSourcePo
   "stored-cookie": "stored-cookie（仅使用本地凭据和指定 CDP）",
 };
 
-export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean; onLogin?: () => void }): JSX.Element {
+export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number }): JSX.Element {
   const [report, setReport] = useState<ConnectionReport | null>(null);
   const [error, setError] = useState("");
   const [requesting, setRequesting] = useState(false);
@@ -76,6 +77,8 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
   const [modelClear, setModelClear] = useState({ openai: false, anthropic: false });
   const [modelSaving, setModelSaving] = useState(false);
   const [modelRestarting, setModelRestarting] = useState(false);
+  // 有进行中的回合时，第一次点击「重启内核」只进入确认态；确认态的按钮再次点击才重启。
+  const [modelRestartArmed, setModelRestartArmed] = useState(false);
   const [modelNotice, setModelNotice] = useState("");
   const [modelError, setModelError] = useState("");
   const modelSaveButton = useRef<HTMLButtonElement>(null);
@@ -219,6 +222,8 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
         setModelDraft(modelDraftOf(result.view));
         setModelKeys({ openai: "", anthropic: "" });
         setModelClear({ openai: false, anthropic: false });
+        // 保存成功即离开重启确认态：之后再重启需要重新确认。
+        setModelRestartArmed(false);
         setModelNotice(result.view.encryptionAvailable
           ? "模型配置已保存；重启内核后生效。"
           : "端点与模型已保存；系统凭据加密不可用，凭据未保存。");
@@ -231,6 +236,13 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
   };
   const restartModelKernel = (): void => {
     if (modelRestarting) return;
+    // 有进行中的回合时第一次点击只进入确认态：重启会终止并重建内核子进程，
+    // 正在生成的回合与等待审批的工具调用都会中断。
+    if (modelRestartNeedsConfirm(runningThreadCount) && !modelRestartArmed) {
+      setModelRestartArmed(true); setModelNotice("");
+      return;
+    }
+    setModelRestartArmed(false);
     modelFocus.current = { trigger: "restart", phase: "wait" };
     setModelRestarting(true); setModelNotice("");
     void reconnectHarness()
@@ -246,6 +258,15 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
         setModelNotice(`内核重启失败：${harnessErrorText(cause)}。`);
       });
   };
+  const cancelModelRestart = (): void => {
+    setModelRestartArmed(false);
+    // 取消按钮随确认态卸载；焦点直接回到同一个「重启内核」按钮。
+    modelRestartButton.current?.focus();
+  };
+  // 回合全部结束后确认态彻底清除：之后开始的新回合需要重新确认，不复用旧回执。
+  useLayoutEffect(() => {
+    if (!modelRestartNeedsConfirm(runningThreadCount)) setModelRestartArmed(false);
+  }, [runningThreadCount]);
   // 保存与重启按钮的忙碌结算：恢复后把焦点交回本次触发的按钮，用户已移到别处时不抢占。
   useLayoutEffect(() => {
     const pending = modelFocus.current;
@@ -397,9 +418,11 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
         </p>}
         {modelError && <p className="connection-check-error" role="alert">{modelError}</p>}
         {modelNotice && <p className="settings-policy-status" role="status">{modelNotice}</p>}
+        {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <p className="settings-row-description connection-startup-warning" role="status" data-model-restart-guard>有 {modelRestartRunningCount(runningThreadCount)} 个回合正在进行；确认重启会立即中断这些回合。</p>}
       </div>
       <div className="connection-check-controls">
-        <button type="button" className="settings-button" data-model-action="restart" ref={modelRestartButton} disabled={modelRestarting || !window.boss?.saveModelSettings} onClick={restartModelKernel}>{modelRestarting ? "正在重启内核" : "重启内核"}</button>
+        <button type="button" className={`settings-button${modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? " is-armed" : ""}`} data-model-action="restart" ref={modelRestartButton} disabled={modelRestarting || !window.boss?.saveModelSettings} onClick={restartModelKernel}>{modelRestarting ? "正在重启内核" : modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? modelRestartConfirmLabel(runningThreadCount) : "重启内核"}</button>
+        {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <button type="button" className="settings-button" data-model-restart-cancel onClick={cancelModelRestart}>取消</button>}
       </div>
     </div>
     {modelDraft && <div className="settings-model-form" role="group" aria-label="模型配置">
