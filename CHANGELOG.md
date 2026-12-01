@@ -1,3 +1,8 @@
+## 0.2.0-rc.970 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.969` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.969，聚合 rc.965–rc.969，记录资产字节数与 SHA-256、tag 对象 `0ed4563a…` → `bb281735…`、下载复核、59 项源码与隔离安装、主干 Build（46584798530）；阈值重置 0/5；「已具备」补充最近聊天全部归档空态、侧栏归档分组开启入口与文档说明。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4073](https://github.com/can4hou6joeng4/boss-harness/issues/4073)
+- 源码候选更新为 npm `0.2.0-rc.970` 和 Python `0.2.0rc970`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.969 - 2026-12-01
 
 - 说明侧栏归档分组默认关闭及开启入口：归档不会删除聊天，但侧栏「已归档」分组是本地显示偏好且默认关闭；README 常见问题与桌面指南没有写这一点，用户归档后容易以为聊天丢失或归档失败。[Issue #4071](https://github.com/can4hou6joeng4/boss-harness/issues/4071) README 中文常见问题新增「侧栏为什么看不到『已归档』分组？」并说明侧栏显示选项与全部归档空态的「在侧栏显示已归档」入口，英文 Common questions 增加对应条目；`docs/DESKTOP_GUIDE.md` 的「界面偏好与恢复」增加「侧栏显示」条目，`docs/USER_GUIDE.md` 的归档章节同步。`scripts/check_readme_stability.py` 固定中英稳定表述，结构 36 → 38、行为 11 不变；`scripts/check_workspace_empty_states.py` 固定桌面指南的默认关闭与空态入口表述，结构 48 → 50、行为 21 不变，`docs/TECHNICAL_REFERENCE.md` 同步。
