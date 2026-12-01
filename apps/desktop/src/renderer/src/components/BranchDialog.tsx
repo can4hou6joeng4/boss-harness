@@ -5,6 +5,7 @@ import { isSettledTurn, type BranchSupport, type SessionBranchState } from "../d
 import { compactTitle } from "../data/sessionTitle";
 import { formatIsoDateTime } from "../data/timeFormat";
 import { shouldFocusBranchRefresh } from "../data/branchRefreshFocus";
+import { shouldFocusBranchSwitch } from "../data/branchSwitchFocus";
 import type { ThreadBranchEndpoint } from "@boss-harness/protocol";
 
 type Target = BranchTarget;
@@ -34,6 +35,8 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
   const [summarize, setSummarize] = useState(false);
   /** 手动刷新回执：读取期间按钮被禁用，结束后（含失败）恢复时把焦点交回该按钮。 */
   const refreshFocus = useRef<"wait" | "loading" | null>(null);
+  /** 确认切换回执：切换期间动作按钮禁用，失败后弹窗保留时把焦点交回动作区。 */
+  const switchFocus = useRef<"wait" | "loading" | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => { setTarget(isOpen ? initialTarget ?? null : null); setSummarize(false); }, [isOpen, initialTarget]);
   useEffect(() => { setSummarize(false); }, [target?.turnId]);
@@ -53,6 +56,25 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
     if (!shouldFocusBranchRefresh(button !== null, active === null || active === document.body, onTrigger)) return;
     button?.focus();
   }, [isOpen, state.loading]);
+  // 结算确认切换回执：切换失败、弹窗保留时，等动作按钮恢复后把焦点交回触发按钮；
+  // 该按钮不可用时交给仍可用的「取消」，用户已移到别处时不抢占。成功关闭弹窗时
+  // 回执在关闭前清除，避免与弹窗的焦点交还冲突。
+  useLayoutEffect(() => {
+    const pending = switchFocus.current;
+    if (!pending) return;
+    if (!isOpen) { switchFocus.current = null; return; }
+    if (state.switching) { switchFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    switchFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.branchSwitch !== undefined;
+    const buttons = [...(rootRef.current?.querySelectorAll<HTMLButtonElement>("[data-branch-switch]") ?? [])];
+    const trigger = buttons.find(button => button.dataset.branchSwitch === "confirm") ?? null;
+    const fallback = buttons.find(button => !button.disabled) ?? null;
+    const targetButton = trigger !== null && !trigger.disabled ? trigger : fallback;
+    if (!shouldFocusBranchSwitch(targetButton !== null, active === null || active === document.body, onTrigger)) return;
+    targetButton?.focus();
+  }, [isOpen, state.switching]);
   if (!isOpen) return null;
   const inputOf = (turnId: string) => messages.find(message => message.role === "user" && message.turnId === turnId)?.content;
   const turns = state.turns.filter(turn => isSettledTurn(turn.status));
@@ -70,7 +92,7 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
   const confirm = async () => {
     if (!target || block) return;
     const ok = await onSwitch(target.turnId, summarize && !summaryBlocked);
-    if (ok) onClose();
+    if (ok) { switchFocus.current = null; onClose(); }
   };
   return <ModalSurface title="会话分支" onClose={onClose} className="rewind-dialog branch-dialog" closeDisabled={state.switching}>
     <div className="dialog-form" ref={rootRef}>
@@ -136,8 +158,8 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
         </label>
         <p className="branch-summary-cost">{summaryBlocked ?? "会调用模型并可能产生费用。摘要在后台生成，写入新分支并标注为“被放弃分支摘要”；生成失败或取消不会撤销切换。"}</p>
         <div className="dialog-actions">
-          <button type="button" className="secondary-button" disabled={state.switching} onClick={() => setTarget(null)}>取消</button>
-          <button type="button" className="solid-button" disabled={Boolean(block) || state.switching} onClick={() => { void confirm(); }}>{state.switching ? "正在切换…" : "确认切换"}</button>
+          <button type="button" className="secondary-button" data-branch-switch="cancel" disabled={state.switching} onClick={() => setTarget(null)}>取消</button>
+          <button type="button" className="solid-button" data-branch-switch="confirm" disabled={Boolean(block) || state.switching} onClick={() => { switchFocus.current = "wait"; void confirm(); }}>{state.switching ? "正在切换…" : "确认切换"}</button>
         </div>
       </section>}
     </div>

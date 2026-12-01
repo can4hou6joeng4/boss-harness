@@ -1,3 +1,8 @@
+## 0.2.0-rc.922 - 2026-12-01
+
+- 分支切换失败后保持键盘焦点：「会话分支」弹窗里点击「确认切换」后，切换期间「取消」与「确认切换」禁用并显示「正在切换…」，焦点从按钮退回弹窗根部；切换成功会关闭弹窗，切换失败时弹窗保留、错误提示出现，但焦点不会回到动作区。[Issue #3977](https://github.com/can4hou6joeng4/boss-harness/issues/3977) 新增 `branchSwitchFocus.ts` 纯函数，在点击时记录回执，等切换真正进入忙碌态、再回到终态后结算：触发按钮恢复可用时交回该按钮，不可用时交给可用的「取消」，用户已移到别处时不抢占；成功关闭弹窗时在关闭前清除回执。`BranchDialog.tsx` 为两个动作按钮加 `data-branch-switch` 标记，`scripts/check_branch_switch_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.922` 和 Python `0.2.0rc922`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.921 - 2026-12-01
 
 - 连接动作结束后保持键盘焦点：设置弹窗「连接」分区的「重新连接」「检查本机 / 测试模型 / 验证账号」「刷新结果」与「运行自检」在请求期间禁用并显示进行中的文案，按钮禁用时焦点退回设置弹窗根部，结束后不会回来。[Issue #3975](https://github.com/can4hou6joeng4/boss-harness/issues/3975) 新增 `connectionActionFocus.ts` 纯函数，在动作触发时记录回执，等请求真正进入忙碌态、再回到终态后结算；本次触发的按钮恢复可用时交回该按钮，因状态变化不再保留（如重连成功后按钮消失）时优先交给持续可用的自检按钮，否则交给动作区第一个其它可用按钮，用户已移到别处时不抢占。`ConnectionSettings.tsx` 为六个动作按钮加 `data-connection-action` 标记与引用，`scripts/check_connection_action_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
