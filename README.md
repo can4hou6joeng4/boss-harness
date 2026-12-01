@@ -67,9 +67,12 @@ uv pip install --python .venv/bin/python boss_harness-*.whl
 
 ### 从源码启动桌面
 
-桌面需要 Node.js 24+ 与本仓库依赖。只验证桌面能否连接本地内核，不需要安装招聘 CLI 或登录；使用招聘工具前再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)配置 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli)（其 README 提供安装命令）。先退出正在运行的桌面实例，再在仓库根目录执行：
+桌面需要 Node.js 24+ 与本仓库依赖。只验证桌面能否连接本地内核，不需要安装招聘 CLI 或登录；使用招聘工具前再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)配置 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli)（其 README 提供安装命令）。先退出正在运行的桌面实例，再克隆并进入仓库根目录：
 
 ```sh
+git clone https://github.com/can4hou6joeng4/boss-harness.git
+cd boss-harness
+
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ./harness
 npm ci
