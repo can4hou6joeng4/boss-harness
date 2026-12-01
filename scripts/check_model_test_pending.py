@@ -56,9 +56,15 @@ DIALOG_FRAGMENTS = (
     "modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange}",
 )
 
+SAVE_NOTICE_FLOW = """        // 两种结果都要说明生效方式：端点与模型同样要等内核以新配置重启。
+        setModelNotice(result.view.encryptionAvailable
+          ? "模型配置已保存；重启内核后生效。"
+          : "端点与模型已保存；系统加密不可用，凭据未保存；重启内核后生效。");"""
+
 FORM_FRAGMENTS = (
     'import { MODEL_TEST_PENDING_RESTART_NOTE, modelTestNotice } from "../data/modelTestNotice";',
     "runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange }:",
+    SAVE_NOTICE_FLOW,
     SAVE_FLOW,
     RESTART_CLEAR_FLOW,
     RECONNECT_CLEAR_FLOW,
