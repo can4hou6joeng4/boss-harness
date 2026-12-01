@@ -1,3 +1,8 @@
+## 0.2.0-rc.961 - 2026-12-01
+
+- 搜索归档空态说明写入用户文档：rc.960 让全部聊天都已归档的空查询空态显示「所有聊天都已归档」并指向开关，但 README 常见问题与桌面 / 用户指南仍只写「状态行会说明未包含的数量」。[Issue #4055](https://github.com/can4hou6joeng4/boss-harness/issues/4055) README 中文常见问题与英文 Common questions 补充空态说明，`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 的跨会话搜索说明同步；`scripts/check_readme_stability.py` 增加一条中文与一条英文稳定表述，结构 32 → 34、行为 11 项不变，README 仍不写候选号或版本说明；`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.961` 和 Python `0.2.0rc961`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.960 - 2026-12-01
 
 - 搜索空态说明聊天都已归档：所有聊天都已归档且「含已归档」未勾选时，搜索面板的空查询空态显示「还没有聊天 / 创建聊天后，可以在这里快速找到它」，用户可能以为记录被删除；rc.955 / rc.956 的归档提示又只在查询非空时出现。[Issue #4053](https://github.com/can4hou6joeng4/boss-harness/issues/4053) `searchEmptyCopy` 增加可选 `hiddenArchived` 计数，空查询且计数为正整数时返回「所有聊天都已归档」并说明可在底部勾选「含已归档」查看这 N 个聊天；没有任何聊天、开关已勾选或能力缺失时保持原空态。`SearchDialog.tsx` 的 `hiddenArchivedCount` 不再要求查询非空，状态行提示仍只在查询非空时经 `hiddenArchivedHint` 生成，空查询把同一计数交给空态。`scripts/check_search_status.py` 增加计数分支与回退用例，结构 38 → 42、行为 20 → 23；`scripts/check_search_preferences.py` 结构 46 → 47、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
