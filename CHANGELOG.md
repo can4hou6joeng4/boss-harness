@@ -1,3 +1,8 @@
+## 0.2.0-rc.923 - 2026-12-01
+
+- 发送测试通知结束后保持键盘焦点：设置弹窗「通知」分区的「发送测试通知」在发送期间禁用并显示「正在发送…」，按钮禁用时焦点退回设置弹窗根部，发送结束、按钮恢复后焦点不会回来。[Issue #3979](https://github.com/can4hou6joeng4/boss-harness/issues/3979) 新增 `settingsNotificationTestFocus.ts` 纯函数，在发送时记录回执，等发送真正进入忙碌态、再回到终态（成功或失败）后结算；按钮恢复可用时交回该按钮，用户已移到别处或已切换到其它分区时不抢占。`SettingsDialog.tsx` 为按钮加 `data-settings-notification-test` 标记，`scripts/check_notification_test_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.923` 和 Python `0.2.0rc923`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.922 - 2026-12-01
 
 - 分支切换失败后保持键盘焦点：「会话分支」弹窗里点击「确认切换」后，切换期间「取消」与「确认切换」禁用并显示「正在切换…」，焦点从按钮退回弹窗根部；切换成功会关闭弹窗，切换失败时弹窗保留、错误提示出现，但焦点不会回到动作区。[Issue #3977](https://github.com/can4hou6joeng4/boss-harness/issues/3977) 新增 `branchSwitchFocus.ts` 纯函数，在点击时记录回执，等切换真正进入忙碌态、再回到终态后结算：触发按钮恢复可用时交回该按钮，不可用时交给可用的「取消」，用户已移到别处时不抢占；成功关闭弹窗时在关闭前清除回执。`BranchDialog.tsx` 为两个动作按钮加 `data-branch-switch` 标记，`scripts/check_branch_switch_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。

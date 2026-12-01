@@ -36,6 +36,7 @@ import { shortcutKeyLabel } from "../data/shortcutLabels";
 import type { ThemePreference } from "../data/themePreference";
 import { harnessErrorText, harnessStatus, readConfig, setAutoCompactionSettings } from "../data/harnessBridge";
 import { shouldFocusCompactionSave } from "../data/settingsCompactionSaveFocus";
+import { shouldFocusNotificationTest } from "../data/settingsNotificationTestFocus";
 import "../styles/settings.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
@@ -171,6 +172,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   compactionSnapshot.current = { draft: compaction, baseline: compactionBaseline };
   /** 保存 / 重新读取回执：策略按钮在写入或读取期间禁用，进入终态后把焦点交回动作区。 */
   const compactionFocus = useRef<{ trigger: "save" | "reload"; phase: "wait" | "loading" } | null>(null);
+  /** 通知测试回执：发送期间按钮禁用，结束后把焦点交回该按钮。 */
+  const notificationTestFocus = useRef<"wait" | "loading" | null>(null);
   // 连接或设置分区变化后，旧读取 / 保存回执不能改写新一轮草稿和基线。
   const compactionGeneration = useRef(0);
   // 未保存时关闭或切换分区要先确认：记录被拦下的动作，再次触发才执行。
@@ -408,6 +411,23 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     target?.focus();
   }, [compactionBusy]);
 
+  // 结算通知测试回执：发送期间按钮禁用，结束后把焦点交回该按钮；用户已移开时
+  // 不抢占，切换到其它分区后按钮不存在时也不强行聚焦。
+  useLayoutEffect(() => {
+    const pending = notificationTestFocus.current;
+    if (!pending) return;
+    if (testBusy) { notificationTestFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    notificationTestFocus.current = null;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.settingsNotificationTest !== undefined;
+    const button = dialog.querySelector<HTMLButtonElement>("[data-settings-notification-test]");
+    if (!shouldFocusNotificationTest(button !== null, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [testBusy]);
+
   const updatePreference = <K extends keyof UIPreferences>(key: K, value: UIPreferences[K]): void => {
     setPreferences((previous) => ({ ...previous, [key]: value }));
     try {
@@ -422,6 +442,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     const api = window.boss;
     if (!api?.testNotification) { setStatus("当前环境未连接本机内核，无法测试系统通知。"); return; }
     if (testBusy) return;
+    notificationTestFocus.current = "wait";
     setTestBusy(true);
     try {
       const outcome = readNotificationTestResult(await api.testNotification());
@@ -681,7 +702,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                 <SettingRow title="应用图标徽标" description="待审批数量显示在应用图标上（系统支持时）"><span className="settings-static-value">自动</span></SettingRow>
                 <SettingRow title="审批提示音" description="新的审批请求到达时播放两声短提示音；默认关闭"><Switch label="审批提示音" checked={preferences.approvalSound} onChange={() => { const next = !preferences.approvalSound; if (next) primeApprovalChime(); updatePreference("approvalSound", next); }} /></SettingRow>
                 <SettingRow title="通知权限" description="系统通知由操作系统授权并展示，工作台不单独申请"><span className="settings-static-value">跟随系统</span></SettingRow>
-                <SettingRow title="测试通知" description="发送一条测试系统通知，确认当前系统允许工作台提醒"><button type="button" className="settings-button" onClick={() => void sendTestNotification()} disabled={testBusy}>{testBusy ? "正在发送…" : "发送测试通知"}</button></SettingRow>
+                <SettingRow title="测试通知" description="发送一条测试系统通知，确认当前系统允许工作台提醒"><button type="button" className="settings-button" data-settings-notification-test onClick={() => void sendTestNotification()} disabled={testBusy}>{testBusy ? "正在发送…" : "发送测试通知"}</button></SettingRow>
               </>
             )}
 
