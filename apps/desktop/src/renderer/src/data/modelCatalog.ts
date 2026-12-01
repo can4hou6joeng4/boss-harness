@@ -58,6 +58,20 @@ export function uniqueModelKeys(items: { provider: string; id: string }[]): bool
 }
 
 /**
+ * 菜单里按键盘可以选中的模型。
+ *
+ * 非预览时当前模型行是禁用的；搜索框回车若重选当前模型，会把会话推理强度静默重置为
+ * 继承配置（`handleSelectModel` 每次成功都写入 `reasoningEffort: null`）。预览模式
+ * 没有真实会话，当前行仍可选。
+ */
+export function selectableModelOf<T extends { provider: string; id: string }>(
+  items: readonly T[], provider: string | undefined, id: string | undefined, preview: boolean,
+): T[] {
+  if (preview) return [...items];
+  return items.filter(item => item.provider !== provider || item.id !== id);
+}
+
+/**
  * 进程以显式 none 启动时的说明；处理办法是换启动方式而不是补配置。模型菜单始终用这一句；
  * 连接设置只在内核模型卡片没有自带说明时用它（见 `modelServiceDescription`）。
  */

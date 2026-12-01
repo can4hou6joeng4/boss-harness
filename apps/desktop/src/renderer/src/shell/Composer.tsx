@@ -4,7 +4,7 @@ import { Popover } from "../components/Popover";
 import { SlashCommandList, filterSlashCommands, slashMenuVisible, type SlashCommandItem } from "../components/SlashCommandList";
 import { MODEL_OPTIONS, type ConversationMode } from "../data/mockData";
 import { useModelSwitch } from "../data/modelSwitchState";
-import { modelMenuHints } from "../data/modelCatalog";
+import { modelMenuHints, selectableModelOf } from "../data/modelCatalog";
 import type { ModelDescriptor, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
 import { codePointLength } from "@boss-harness/shared";
 import type { SkillCatalogState } from "../data/harnessBridge";
@@ -215,6 +215,8 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     : (currentDescriptor ? `${currentDescriptor.provider} · ${currentDescriptor.id}` : configuredModelLabel?.trim() || "配置的模型");
   const query = modelQuery.trim().toLowerCase();
   const filteredModels = availableModels.filter(model => ["name" in model ? model.name : "", model.provider, model.id].join(" ").toLowerCase().includes(query));
+  // 搜索结果里可能只剩当前模型：回车不能重选它，否则会重置会话推理强度。
+  const selectableModels = selectableModelOf(filteredModels, activeModelProvider, activeModelId, preview);
   const configuredModelMatches = [modelName, "启动配置 当前模型"].join(" ").toLowerCase().includes(query);
   // 显式 none 下菜单仍有 `none · none` 一项：禁用说明作为附注显示，不能只放在空态里。
   const menuHints = modelMenuHints({ preview, modelCount: models.length, matchCount: filteredModels.length, modelCallsDisabled });
@@ -456,6 +458,8 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   const selectModel = async (provider: string, id: string) => {
     // 读取会话级最新状态：切回后的新组件不能沿用渲染时的旧锁。
     if (!onSelectModel || modelSwitch.getState().pending || isRunning || blocked) return;
+    // 重选当前模型会走一遍设置请求并把会话推理强度重置为继承配置；鼠标行已禁用，这里兜底所有调用路径。
+    if (!preview && provider === activeModelProvider && id === activeModelId) return;
     const token = modelSwitch.begin();
     if (token === null) return;
     try {
@@ -629,7 +633,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
                   ?? event.currentTarget.closest(".composer-action-menu")?.querySelector<HTMLButtonElement>(":scope > button:not(:disabled)");
                 if (option) { event.preventDefault(); event.stopPropagation(); option.focus(); }
               }
-              if (event.key === "Enter" && onSelectModel && filteredModels[0] && !modelPending) { event.preventDefault(); event.stopPropagation(); void selectModel(filteredModels[0].provider, filteredModels[0].id); }
+              if (event.key === "Enter" && onSelectModel && selectableModels[0] && !modelPending) { event.preventDefault(); event.stopPropagation(); void selectModel(selectableModels[0].provider, selectableModels[0].id); }
             }} />{modelQuery && <button type="button" data-menu-keep-open aria-label="清除模型搜索" onClick={() => { setModelQuery(""); modelInputRef.current?.focus(); }}><IconClose size={12} /></button>}</div>
             <div className="composer-model-options">
               {filteredModels.map(model => {
