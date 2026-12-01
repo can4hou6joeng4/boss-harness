@@ -1,3 +1,8 @@
+## 0.2.0-rc.956 - 2026-12-01
+
+- 搜索归档提示覆盖非空结果：rc.955 只在结果为空时说明「另有 N 个已归档聊天未包含」，查询同时命中普通会话与已归档会话时，状态行只报普通数量，用户仍看不出归档范围被排除。[Issue #4045](https://github.com/can4hou6joeng4/boss-harness/issues/4045) `SearchDialog.tsx` 把提示从空态移到状态行下方，任何结果状态下都显示一次、空态不重复；提示仍只在能力存在、开关关闭、查询非空且存在命中时出现。`scripts/check_search_preferences.py` 增加「状态行 → 提示 → 结果列表」的顺序约束与「归档提示只能渲染一次」的反向断言，结构 39 → 43、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.956` 和 Python `0.2.0rc956`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.955 - 2026-12-01
 
 - 搜索空态说明未包含的已归档聊天：搜索面板默认不包含已归档会话，关键词只命中已归档聊天时结果区显示「没有找到匹配的聊天」，用户看不出是归档范围被排除，底部「含已归档」开关也容易被忽略。[Issue #4043](https://github.com/can4hou6joeng4/boss-harness/issues/4043) `searchPreferences.ts` 新增 `hiddenArchivedHint(count)`，只对正整数生成「另有 N 个已归档聊天未包含；可在底部勾选「含已归档」。」；`SearchDialog.tsx` 在内核声明归档搜索能力、开关关闭且查询非空时统计命中查询的已归档聊天，仅在结果为空时把提示追加到空态，开关已勾选、能力缺失或查询为空时不计算。`scripts/check_search_preferences.py` 增加结构断言、提示计数边界的行为用例与「提示只经 `hiddenArchivedHint` 计算一次」的反向断言，结构 31 → 39、行为 20 → 25，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
