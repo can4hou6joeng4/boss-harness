@@ -1,3 +1,9 @@
+## 0.2.0-rc.950 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.949` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.949`，记录该预发布聚合 rc.945–rc.949 五个源码候选（rc.944 状态同步不计）、annotated tag `ce213c66` 与提交 `7756692f`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46570564412）；「已具备」补充通知面板在页面重新可见时立即刷新、审批徽标轮询统一经页面可见性判定、驾驶舱恢复上次查看的分区并按秒推进运行时长、搜索面板记住「含已归档」勾选。[Issue #4033](https://github.com/can4hou6joeng4/boss-harness/issues/4033)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.950` 和 Python `0.2.0rc950`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.949 - 2026-12-01
 
 - 搜索面板记住「含已归档」勾选：会话查找对话框底部的开关此前只存在组件状态里，每次打开都回到未勾选，需要跨归档会话搜索的用户要反复操作。[Issue #4030](https://github.com/can4hou6joeng4/boss-harness/issues/4030) 新增 `searchPreferences.ts`：键名沿用 `UI_STORAGE_PREFIX` 命名空间（`searchIncludeArchived`），只接受精确的 `"1"` 视为勾选，其他取值（含 `"true"`、首尾空白与损坏记录）回退未勾选，读取与写入分别捕获存储异常；`SearchDialog.tsx` 以 `readIncludeArchived()` 初始化勾选，切换统一经 `updateIncludeArchived` 先更新界面、再写回记录并清空选中项，内核未声明 `threadSearchArchived` 时开关仍不显示。新增 `scripts/check_search_preferences.py`：静态核对模块与组件接线，并用 Node 注入可控 `localStorage` 核对 16 个解析、读写与异常回退用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
