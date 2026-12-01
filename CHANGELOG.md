@@ -1,3 +1,8 @@
+## 0.2.0-rc.989 - 2026-12-01
+
+- 侧栏隐藏 / 移动聊天后保持键盘焦点：会话菜单的「在侧栏隐藏」在「显示已隐藏的聊天」关闭时移除会话行，「移至项目」让行换组或随折叠项目消失，菜单触发按钮随行卸载后焦点落到页面根部。[Issue #4112](https://github.com/can4hou6joeng4/boss-harness/issues/4112) 新增 `sidebarSessionFocus.ts`：`sidebarSessionFocusSettled(receipt, hidden, currentFolderId)` 判断列表是否已反映隐藏状态或新项目归属，`sidebarSessionFocusTarget(rowVisible)` 选择移动后的会话行或主分组标题；`ProjectSidebar.tsx` 在菜单动作前记录回执，列表结算且焦点确实丢失时才交接，5 秒未更新或用户已移到别处则放弃。新增 `scripts/check_sidebar_session_focus.py`（33 项结构、9 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.989` 和 Python `0.2.0rc989`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.988 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.987` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.987，聚合 rc.982、rc.984、rc.985、rc.986、rc.987 五个源码候选（rc.983 与本次状态同步为工程项，不计），记录资产字节数与 SHA-256、tag 对象 `e4fa723d…` → `8e80fabe…`、下载复核、59 项内核源码与两种分发包隔离安装、主干 Build（46603158537）；发布后阈值重置 0/5；「已具备」补充侧栏归档 / 恢复后的焦点落点、恢复失败回焦与成功忙碌态、归档提示播报拆分 live region、提示按钮移出播报范围与任务队列播报收窄。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4113](https://github.com/can4hou6joeng4/boss-harness/issues/4113)

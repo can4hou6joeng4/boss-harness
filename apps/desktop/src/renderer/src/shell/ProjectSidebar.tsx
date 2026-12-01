@@ -6,6 +6,7 @@ import type { ProjectFolder, SessionItem } from "../data/mockData";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { archivedEmptyNote, archivedSessions, attentionSessions, hideActionLabel, hiddenSessionCount, nonArchivedSessions, sessionFailed } from "../data/sidebarVisibility";
 import { sidebarArchiveFocusTarget } from "../data/sidebarArchiveFocus";
+import { sidebarSessionFocusSettled, sidebarSessionFocusTarget, type SidebarSessionFocusReceipt } from "../data/sidebarSessionFocus";
 import { sessionUpdatedAt } from "../data/sessionOrder";
 import { booleanRecord } from "../data/preferenceShapes";
 import { currentShortcutLabel } from "../data/shortcutLabels";
@@ -97,6 +98,32 @@ export function ProjectSidebar(props: Props) {
     else if (target === "archived-heading") archivedHeading.current?.focus();
     else mainHeading.current?.focus();
   }, [allSessions, preferences.showArchived]);
+  // 隐藏 / 移动回执：行可能消失或换组，等列表反映新状态后再交接焦点。
+  const sessionFocus = useRef<SidebarSessionFocusReceipt | null>(null);
+  const sessionFocusTimer = useRef<number>();
+  const markSessionFocus = (receipt: SidebarSessionFocusReceipt) => {
+    sessionFocus.current = receipt;
+    window.clearTimeout(sessionFocusTimer.current);
+    // 失败或列表迟迟不更新时清除回执，避免之后误抢焦点。
+    sessionFocusTimer.current = window.setTimeout(() => { sessionFocus.current = null; }, 5000);
+  };
+  useEffect(() => () => window.clearTimeout(sessionFocusTimer.current), []);
+  useLayoutEffect(() => {
+    const pending = sessionFocus.current;
+    if (!pending) return;
+    if (!allSessions.some(item => item.id === pending.id)) return;
+    const currentFolderId = props.folders.find(folder => folder.sessions.some(item => item.id === pending.id))?.id;
+    if (!sidebarSessionFocusSettled(pending, hidden, currentFolderId)) return;
+    sessionFocus.current = null;
+    window.clearTimeout(sessionFocusTimer.current);
+    const active = document.activeElement;
+    // 菜单触发按钮可能随会话行卸载；用户已把焦点移到别处时不抢占。
+    if (active !== null && active !== document.body && active.isConnected) return;
+    const row = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-session-id]") ?? [])]
+      .find(element => element.dataset.sessionId === pending.id);
+    if (sidebarSessionFocusTarget(row !== undefined) === "row") row?.querySelector<HTMLElement>(".session-select")?.focus();
+    else mainHeading.current?.focus();
+  }, [allSessions, hidden, props.folders]);
   useLayoutEffect(() => {
     if (!archivedEmptyAction.current || !archived.length) return;
     archivedEmptyAction.current = false;
@@ -146,8 +173,8 @@ export function ProjectSidebar(props: Props) {
           <button data-menu-keep-open aria-haspopup="menu" onClick={() => setView("copy")}><IconCopy />复制<IconChevronRight className="menu-check" /></button>
           <div className="menu-divider" />
           {isHidden
-            ? <button onClick={() => { props.onUnhideSession?.(session.id); close(); }}><IconCheck />{hideActionLabel(isHidden)}</button>
-            : <button onClick={() => { props.onHide(session.id); close(); }}><IconClose />{hideActionLabel(isHidden)}</button>}
+            ? <button onClick={() => { markSessionFocus({ id: session.id, hidden: false }); props.onUnhideSession?.(session.id); close(); }}><IconCheck />{hideActionLabel(isHidden)}</button>
+            : <button onClick={() => { markSessionFocus({ id: session.id, hidden: true }); props.onHide(session.id); close(); }}><IconClose />{hideActionLabel(isHidden)}</button>}
           {session.archived === true
             ? <button onClick={() => { markArchiveFocus(session.id, false); props.onUnarchive(session); close(); }}><IconArchive />恢复聊天</button>
             : <button onClick={() => { markArchiveFocus(session.id, true); props.onArchive(session); close(); }}><IconArchive />归档聊天</button>}
@@ -156,7 +183,7 @@ export function ProjectSidebar(props: Props) {
         </> : view === "move" ? <>
           <button className="menu-back" data-menu-keep-open onClick={() => setView("main")}><IconChevronRight className="rotate-back" />移至项目</button>
           <div className="menu-divider" />
-          {props.folders.map(folder => <button role="menuitemradio" aria-checked={projectId === folder.id} key={folder.id} onClick={() => { props.onMoveSession(session.id, folder.id); close(); }}><IconFolder /><span>{folder.name}</span>{projectId === folder.id && <IconCheck className="menu-check" />}</button>)}
+          {props.folders.map(folder => <button role="menuitemradio" aria-checked={projectId === folder.id} key={folder.id} onClick={() => { markSessionFocus({ id: session.id, folderId: folder.id }); props.onMoveSession(session.id, folder.id); close(); }}><IconFolder /><span>{folder.name}</span>{projectId === folder.id && <IconCheck className="menu-check" />}</button>)}
           <div className="menu-note">分组保存在此设备上。</div>
         </> : <>
           <button className="menu-back" data-menu-keep-open onClick={() => setView("main")}><IconChevronRight className="rotate-back" />复制</button>
