@@ -1,3 +1,9 @@
+## 0.2.0-rc.1032 - 2026-12-02
+
+- 待重启的模型配置提示跨设置关闭保持（[Issue #4214](https://github.com/can4hou6joeng4/boss-harness/issues/4214)）：rc.1031 的来源说明保存在 `ConnectionSettings` 的组件状态中，设置关闭时组件随 `SettingsDialog` 卸载，重新打开后提示消失；用户在保存配置后先关闭设置、稍后再测试模型这条常见路径上仍会把旧线路的结果当成新配置的结论。现在待重启状态提升到常驻的 `AppShell`，经 `SettingsDialog` 的显式 props 传给 `ConnectionSettings`；关闭设置再打开后，模型行有检查结果时来源说明持续显示，重启内核或重新连接成功后清除。
+- `check_model_test_pending.py` 扩展为核对 AppShell → SettingsDialog → ConnectionSettings 三层传参链，并反向断言 `ConnectionSettings` 不得自行持有该状态、只能在保存成功分支记录待重启；五个变异探针（删除外壳状态、删除保存记录、删除对话框传参、恢复本地状态、放宽纯函数判定）均 exit 2。共 21 项结构、6 项行为；`check_model_restart_guard.py` 与 `check_model_route_check.py` 的签名与重启回执片段随回调调整同步。
+- 源码候选更新为 npm `0.2.0-rc.1032` 和 Python `0.2.0rc1032`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1031 - 2026-12-02
 
 - 保存模型配置后说明「测试模型」结果仍来自旧配置（[Issue #4212](https://github.com/can4hou6joeng4/boss-harness/issues/4212)）：应用内保存的模型配置要重启内核或重新连接才生效，而「测试模型」经运行中的内核执行，测试的是内核启动时解析的旧线路。此前保存成功后测试按钮仍然可用，结果旁没有任何来源说明，容易把旧线路的失败或成功误当成新配置的结论。现在保存成功记录待重启，重启内核或重新连接成功（内核以新配置重新启动）后清除；模型服务行已有检查结果且存在待重启配置时，在结果下以警示样式说明这次测试使用的是运行中的内核配置，重启内核后再测试才能反映保存的配置。

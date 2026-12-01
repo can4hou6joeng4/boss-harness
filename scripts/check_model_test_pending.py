@@ -3,9 +3,10 @@
 
 「测试模型」经运行中的内核执行，测试的是内核启动时解析的线路；应用内保存的配置
 需要重启内核或重新连接才生效。`modelTestNotice.ts` 保持纯函数：只有已保存配置、
-保存后尚未重启、且模型行已有检查结果时才返回说明文案。`ConnectionSettings.tsx`
-在保存成功时记录待重启，在重启或重新连接成功后清除，并把说明显示在模型服务行的
-检查结果下。本脚本静态核对模块与接线，并用 Node 直接加载真实模块覆盖条件组合。
+保存后尚未重启、且模型行已有检查结果时才返回说明文案。待重启状态由常驻的
+`AppShell` 持有并经 `SettingsDialog` 传入，关闭设置再打开不会丢失；`ConnectionSettings.tsx`
+在保存成功时记录，在重启或重新连接成功后清除，并把说明显示在模型服务行的检查
+结果下。本脚本静态核对模块、三层传参链与接线，并用 Node 直接加载真实模块覆盖条件组合。
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 NOTICE = "apps/desktop/src/renderer/src/data/modelTestNotice.ts"
 FORM = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
+DIALOG = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
+SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 GUIDE = "docs/USER_GUIDE.md"
 
@@ -32,18 +35,29 @@ NOTICE_FRAGMENTS = (
 SAVE_FLOW = """        // 保存成功即离开重启确认态：之后再重启需要重新确认。
         setModelRestartArmed(false);
         // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
-        setModelPendingRestart(true);"""
+        onModelPendingRestartChange?.(true);"""
 
 RESTART_CLEAR_FLOW = """        // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
-        setModelPendingRestart(false);
+        onModelPendingRestartChange?.(false);
         void verifyKernelRoute();"""
 
 RECONNECT_CLEAR_FLOW = """      // 重新连接同样重建内核子进程：应用内保存的模型配置随之生效。
-      if (status.running) setModelPendingRestart(false);"""
+      if (status.running) onModelPendingRestartChange?.(false);"""
+
+SHELL_FRAGMENTS = (
+    "  // 保存应用内模型配置后内核尚未重启：设置页关闭再打开也要说明测试结果来自旧配置。\n  const [modelPendingRestart, setModelPendingRestart] = useState(false);",
+    "modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={setModelPendingRestart}",
+)
+
+DIALOG_FRAGMENTS = (
+    "  /** 应用内模型配置已保存但内核尚未重启：测试结果仍来自运行中的旧配置。 */\n  modelPendingRestart?: boolean;\n  onModelPendingRestartChange?: (next: boolean) => void;",
+    "modelPendingRestart = false, onModelPendingRestartChange,",
+    "modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange}",
+)
 
 FORM_FRAGMENTS = (
     'import { MODEL_TEST_PENDING_RESTART_NOTE, modelTestNotice } from "../data/modelTestNotice";',
-    "const [modelPendingRestart, setModelPendingRestart] = useState(false);",
+    "runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange }:",
     SAVE_FLOW,
     RESTART_CLEAR_FLOW,
     RECONNECT_CLEAR_FLOW,
@@ -99,6 +113,8 @@ def _run_node(script: str, args: list[str], timeout: int = 120) -> object:
 
 def _check_structure() -> int:
     structure = _expect(NOTICE_FRAGMENTS, _read(NOTICE), NOTICE)
+    structure += _expect(SHELL_FRAGMENTS, _read(SHELL), SHELL)
+    structure += _expect(DIALOG_FRAGMENTS, _read(DIALOG), DIALOG)
     structure += _expect(FORM_FRAGMENTS, _read(FORM), FORM)
     notice_source = _read(NOTICE)
     for fragment in ("document.", "window.", "react", "electron"):
@@ -106,9 +122,11 @@ def _check_structure() -> int:
             raise ValueError(f"{NOTICE} 不应依赖 {fragment}：判定必须保持纯函数")
     structure += 4
     form = _read(FORM)
-    if form.count("setModelPendingRestart(true)") != 1:
+    if "const [modelPendingRestart" in form:
+        raise ValueError(f"{FORM} 不得自行持有待重启状态：关闭设置后必须仍由常驻外壳保留")
+    if form.count("onModelPendingRestartChange?.(true)") != 1:
         raise ValueError(f"{FORM} 只能在保存成功分支记录待重启")
-    structure += 1
+    structure += 2
     return structure
 
 

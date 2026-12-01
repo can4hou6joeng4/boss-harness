@@ -172,6 +172,8 @@ export function AppShell(props: AppShellProps) {
   /** 跨会话搜索落地后留在目标消息里的关键词；离开会话、再次搜索或点击后清除。 */
   const [searchHighlight, setSearchHighlight] = useState<{ threadId: string; itemId: string; query: string } | null>(null);
   const [settings, setSettings] = useState(false), [search, setSearch] = useState(false), [notifications, setNotifications] = useState(false);
+  // 保存应用内模型配置后内核尚未重启：设置页关闭再打开也要说明测试结果来自旧配置。
+  const [modelPendingRestart, setModelPendingRestart] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [pendingApprovalsTruncated, setPendingApprovalsTruncated] = useState(false);
   /** 每个会话的待审批数量；读取失败时保留上一次结果，不把失败显示成 0。 */
@@ -870,7 +872,7 @@ export function AppShell(props: AppShellProps) {
       threadId={contextEditTarget.threadId} itemId={contextEditTarget.itemId} threadTitle={contextEditTarget.title}
       title="后续模型上下文" onClose={() => setContextEditTarget(null)} onChanged={props.onContextEditChanged} />}
     <WorkspaceSkillDialogs dialog={skillDialog} onClose={() => setSkillDialog(null)} onChanged={skillChanged} onSkillDeleted={id => setSkillDeleted(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillCreated={id => setSkillCreated(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillSaved={id => setSkillSaved(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} />
-    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
+    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={setModelPendingRestart} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
     {search && <SearchDialog folders={allFolders} onSelect={select} onOpenMessage={openMessage} onClose={() => setSearch(false)} searchMessages={props.threadSearchable === true} searchArchived={props.threadSearchArchived === true} />}
     {notifications && <NotificationsDialog folders={allFolders} preview={props.simulateLocal === true} refreshToken={approvalPulse} onSelect={select} onOpenMessage={(session, itemId) => openMessage(session, itemId, false, "", false, true)} onLoaded={list => {
               const badge = approvalBadgeState(list);
