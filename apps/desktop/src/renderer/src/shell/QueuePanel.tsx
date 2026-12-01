@@ -17,6 +17,7 @@ import { queueFocusAfterRetry } from "../data/queueFocusAfterRetry";
 import { queueFocusAfterSteer } from "../data/queueFocusAfterSteer";
 import { queueFocusAfterEdit } from "../data/queueFocusAfterEdit";
 import { queueViewFocusTarget } from "../data/queueViewFocus";
+import { queueReadFailureFocusTarget } from "../data/queueReadFocus";
 import { queueBatchFocusTarget } from "../data/queueBatchFocus";
 import { queueLiveStatus } from "../data/queueLiveStatus";
 import { selectVisibleQueueItems } from "../data/queueSelection";
@@ -61,6 +62,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const removeBusy = pendingRemoveId !== null;
   const [refreshing, setRefreshing] = useState(false);
   const [reading, setReading] = useState<string | null>(null);
+  /** 读取完整输入失败回执：读取期间触发按钮被禁用，失败后把焦点交回它或队列刷新按钮。 */
+  const readFailureFocus = useRef<{ id: string; kind: "view" | "edit" } | null>(null);
   const [viewing, setViewing] = useState<{ item: QueueItem; input: string } | null>(null);
   // 正文、完整基线、提交锁与回执按会话保留；通知切换导致卸载也不能遗忘在途保存。
   const { editing, setEditing, saving, editError, setEditError, saveEditing } = useQueueEditor(threadId);
@@ -221,6 +224,22 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     // 没有可编辑条目：交给列表内仍可用的按钮，列表已空并卸载时不强行设置。
     removeListRef.current?.querySelector<HTMLButtonElement>("li button:not(:disabled)")?.focus();
   }, [editing, items, focusAfterEdit]);
+  useLayoutEffect(() => {
+    const pending = readFailureFocus.current;
+    if (!pending || reading !== null) return;
+    readFailureFocus.current = null;
+    // 成功读取会打开查看或编辑对话框，焦点由 ModalSurface 接管。
+    if (viewing !== null || editing !== null) return;
+    const active = document.activeElement;
+    // 只有焦点随按钮禁用退回页面根部时才接管；读取期间用户已移到别处时不抢占。
+    if (active !== null && active !== document.body) return;
+    const selector = pending.kind === "view" ? `[data-queue-view="${pending.id}"]` : `[data-queue-edit="${pending.id}"]`;
+    const trigger = removeListRef.current?.querySelector<HTMLButtonElement>(selector) ?? null;
+    const refresh = removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh") ?? null;
+    const target = queueReadFailureFocusTarget(trigger !== null && !trigger.disabled, refresh !== null && !refresh.disabled);
+    if (target === "trigger") trigger?.focus();
+    else if (target === "refresh") refresh?.focus();
+  }, [reading, viewing, editing, items]);
   if (!items.length && !editing && !removeTarget && !removeTargets) return null;
   const editChanged = editing !== null && editing.draft !== editing.originalInput;
   // 撤回确认框绑定实时条目：条目被投递或撤回后禁止继续提交，但保留正文供核对。
@@ -281,6 +300,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const showFullInput = async (item: QueueItem) => {
     if (!onReadFull || reading) return;
     clipboard.reset();
+    readFailureFocus.current = { id: item.id, kind: "view" };
     setReading(item.id); actions.setError("");
     try {
       const full = await onReadFull(item);
@@ -299,6 +319,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     if (!item.inputTruncated) { setEditing({ item, draft: item.input, originalInput: item.input }); return; }
     if (!onReadFull) { actions.setError("列表只显示截断预览，当前无法读取完整正文进行编辑。"); return; }
     // 截断项必须先用 queue/get 取回全文，绝不能把 600 字符预览当成正文保存。
+    readFailureFocus.current = { id: item.id, kind: "edit" };
     setReading(item.id);
     try {
       const full = await onReadFull(item);
