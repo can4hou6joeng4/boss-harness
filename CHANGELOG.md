@@ -1,3 +1,8 @@
+## 0.2.0-rc.993 - 2026-12-01
+
+- 队列「查看完整输入」对话框关闭后保持键盘焦点：读取正文期间按钮被禁用，Chromium 把焦点移回页面根部，`ModalSurface` 随后挂载时捕获的触发元素是 `document.body`；关闭时把 body 当成可用触发元素，`body.focus()` 不移动焦点，键盘位置丢失。[Issue #4122](https://github.com/can4hou6joeng4/boss-harness/issues/4122) `modalFocus.ts` 新增 `modalTriggerUsable(triggerPresent, triggerConnected, triggerInInert, triggerIsBody)` 排除 `document.body`，`ModalSurface` 统一经它判定触发元素；新增 `queueViewFocus.ts` 的 `queueViewFocusTarget(viewPresent, refreshPresent)`：条目仍在队列时交还该条目的「查看完整输入」按钮，条目已离开时交给队列「刷新」按钮；`QueueInputDialog` 新增可选 `returnFocus` 透传，`QueuePanel` 用 `data-queue-view` 定位同一队列项的按钮。新增 `scripts/check_queue_view_focus.py`（26 项结构、8 项行为）与对应 CI 步骤，`scripts/check_remove_project_focus.py` 结构 40 → 44、行为 8 → 13，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.993` 和 Python `0.2.0rc993`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.992 - 2026-12-01
 
 - 对话框与触发元素同批卸载时补回退焦点：确认移除本地分组与删除聊天成功时，删除状态与关闭弹窗落在同一批提交里，React 先执行弹窗清理再删除列表行；清理时触发元素仍连接，`ModalSurface` 把焦点交还给它，随后随行删除，焦点落到页面根部，rc.990 / rc.991 的回退目标从不生效。[Issue #4120](https://github.com/can4hou6joeng4/boss-harness/issues/4120) `modalFocus.ts` 新增 `shouldRepairModalFocus(activeConnected, activeIsBody)`：只有焦点落在页面根部或已断开节点时才补回退；`ModalSurface` 关闭后在下一帧检查 `document.activeElement`，确实丢失且 `returnFocus` 仍可用时补聚焦，用户已移到别处时不抢占；同步回退重构为 `fallbackTarget()` 并先恢复 siblings 的 inert 再判断可用性。「删除聊天」成功路径同样由这层修复覆盖，取消、重命名与无回退目标的弹窗行为不变。`scripts/check_remove_project_focus.py` 结构 28 → 40、行为 4 → 8（新增下一帧判定与「恢复 inert 先于可用性判断」的顺序断言），`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
