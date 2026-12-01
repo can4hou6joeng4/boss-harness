@@ -160,7 +160,7 @@ MODAL_FOCUS_FRAGMENTS = (
 )
 
 MODAL_SURFACE_FRAGMENTS = (
-    'import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, shouldRepairModalFocus } from "../data/modalFocus";',
+    'import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, modalTriggerSource, shouldRepairModalFocus } from "../data/modalFocus";',
     "returnFocus?: () => HTMLElement | null",
     "const returnFocusRef = useRef(returnFocus); returnFocusRef.current = returnFocus;",
     "const fallbackTarget = () => {",

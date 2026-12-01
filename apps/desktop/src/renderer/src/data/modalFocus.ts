@@ -37,6 +37,30 @@ export function modalTriggerUsable(triggerPresent: boolean, triggerConnected: bo
 }
 
 /**
+ * 新弹窗该把哪个元素记成「关闭后的回退目标」。
+ *
+ * 直接取 `document.activeElement` 会在两种接力场景里记下即将消失的节点：
+ *
+ * 1. 菜单项打开弹窗：点击的菜单项属于 Popover，Popover 会因新弹窗的首次聚焦
+ *    派发 focusin 而自行关闭（`dismiss("outside")` 按设计不恢复焦点），菜单项
+ *    连同触发按钮一起卸载。
+ * 2. 弹窗里的按钮打开另一个弹窗：旧弹窗与新弹窗同批挂载 / 卸载，旧弹窗清理时
+ *    交还焦点给它自己的 trigger（通常是持久锚点），但渲染期已经取过值。
+ *
+ * 浮层（`[data-popover]`）经 portal 渲染在 `body` 或当前弹窗内，它与锚点之间没有
+ * DOM 祖先关系，无法从菜单项向上找到锚点。`Popover` 打开时会为触发按钮写入
+ * `aria-controls`，这里沿它找回那个持久按钮；找不到时返回 null，让调用方退回
+ * `returnFocus`，而不是记下一个即将卸载的菜单项。
+ */
+export function modalTriggerSource(active: HTMLElement | null): HTMLElement | null {
+  if (active === null || active === document.body) return null;
+  const popover = active.closest<HTMLElement>("[data-popover]");
+  if (popover === null) return active;
+  if (!popover.id) return null;
+  return document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(popover.id)}"]`);
+}
+
+/**
  * 弹窗关闭后的下一帧是否补回退焦点。
  *
  * 触发元素与弹窗同批卸载时（确认移除本地分组、删除聊天成功），React 先执行弹窗
