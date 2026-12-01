@@ -6,7 +6,7 @@
 手动清空搜索框或重启应用；这里固定每处状态的数据标记、文案与按钮语义，
 并要求样式保留紧凑布局、操作列与按钮间距。会话全部归档时，侧栏「已归档」
 分组可能被本地偏好关闭：空态必须说明这一点并提供开启入口，点击后焦点交回
-仍存在的空态标题。
+仍存在的空态标题。桌面指南同样要写清分组默认关闭与空态入口。
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
+DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
 
 MARKER = re.compile(r'data-(recents|library)-empty="([a-z-]+)"')
 EMPTY_STATES = (
@@ -53,6 +54,10 @@ ARCHIVED_REVEAL_FRAGMENTS = (
     'archivedSidebarVisible ? null : <button type="button" className="subtle-button" onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>',
     "ref={archivedHeading} tabIndex={-1}",
     "archivedHeading.current?.focus();",
+)
+DESKTOP_GUIDE_FRAGMENTS = (
+    "「已归档」分组默认关闭",
+    "最近聊天页的空态提供「在侧栏显示已归档」入口",
 )
 SEARCH_CLEAR_FRAGMENTS = (
     '{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={() => setQuery("")}',
@@ -248,8 +253,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_workspace_empty_states.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_workspace_empty_states.py")
-    if "共 48 项结构、21 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 48 项结构、21 项行为")
+    if "共 50 项结构、21 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 50 项结构、21 项行为")
     return 2
 
 
@@ -263,10 +268,11 @@ def check_workspace_empty_states() -> tuple[int, int]:
     problems += _fragment_problems(pages, SEARCH_CLEAR_FRAGMENTS, PAGES)
     problems += _fragment_problems(shell, SHELL_FRAGMENTS, SHELL)
     problems += _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
+    problems += _fragment_problems(_read(DESKTOP_GUIDE), DESKTOP_GUIDE_FRAGMENTS, DESKTOP_GUIDE)
     if problems:
         raise ValueError("工作区空状态不一致：" + "；".join(problems))
     structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_MARKERS) * 3 + len(SHELL_FRAGMENTS)
-    structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
+    structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

@@ -38,6 +38,7 @@ REQUIRED_PHRASES = (
     "搜索面板底部提供「含已归档」开关并记住上次选择",
     "空态会说明「所有聊天都已归档」",
     "当前内核无法纳入归档",
+    "「已归档」分组是本地显示偏好，默认关闭",
 )
 REQUIRED_URL = "https://github.com/can4hou6joeng4/boss-harness/releases"
 ENGLISH_HEADING = "## English overview"
@@ -54,6 +55,7 @@ ENGLISH_PHRASES = (
     "a note below the status line reports how many archived chats match the query but are not included",
     "the empty state says all chats are archived and points to the toggle",
     "archived chats cannot be included until the kernel is upgraded",
+    "the Archived group is a local display preference and is off by default",
 )
 
 
