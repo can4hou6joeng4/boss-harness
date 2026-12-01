@@ -2,9 +2,12 @@
 """核对从侧栏菜单打开的对话框关闭后的焦点回退。
 
 侧栏会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」会先关闭
-菜单再打开 `ModalSurface`，弹窗捕获的触发元素是随后卸载的菜单项。这里固定三个
-弹窗都把侧栏主分组标题交给 `returnFocus`，并复用 `modalReturnTarget` 的行为用例
-确认只有触发元素不可用时才使用回退。
+菜单再打开 `ModalSurface`。`Popover` 在 selection / escape 关闭路径中先把焦点交回
+持久锚点按钮（行内 `.session-select` / `.session-overflow` 或项目按钮），因此取消或
+完成时弹窗捕获的是仍可用的触发元素，`modalReturnTarget` 交还它；确认删除聊天成功
+时该行与弹窗在同一批提交里卸载，触发元素随之失效，rc.992 的下一帧补焦交给
+`returnFocus` 指向的侧栏主分组标题。这里固定三个弹窗的 `returnFocus` 接线、`Popover`
+的持久触发按钮回焦片段与 `modalReturnTarget` 的行为用例。
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MODAL_FOCUS = "apps/desktop/src/renderer/src/data/modalFocus.ts"
+POPOVER = "apps/desktop/src/renderer/src/components/Popover.tsx"
 APP_SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
@@ -50,7 +54,16 @@ APP_SHELL_FRAGMENTS = (
     'title="删除聊天" onClose={() => { if (!deleteBusy) setDeleteSession(null); }} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
 )
 
-FOCUS_NOTE = "从侧栏菜单打开「重命名」「删除聊天…」或「更改项目显示名称」后，关闭对话框时焦点交给侧栏主分组标题。"
+# 菜单项点击后 Popover 先把焦点交回持久锚点按钮，再关闭菜单；弹窗随后捕获到的
+# 就是这个按钮，因此取消或完成路径不需要靠 returnFocus 回退。
+POPOVER_FRAGMENTS = (
+    'const trigger = anchor.querySelector<HTMLElement>(":scope > button, :scope > [aria-haspopup=\'menu\']")',
+    'const triggerFocus = previousFocus && anchor.contains(previousFocus) ? previousFocus : trigger;',
+    'if ((nextReason === "selection" || nextReason === "escape") && menu.contains(document.activeElement)',
+    '&& target?.isConnected && !target.closest("[inert]")) target.focus({ preventScroll: true });',
+)
+
+FOCUS_NOTE = "从侧栏菜单打开「重命名」「删除聊天…」或「更改项目显示名称」后，取消或完成时焦点回到该行的触发按钮；确认删除聊天成功后该行已移除，焦点交给侧栏主分组标题。"
 
 OLD_OPENINGS = (
     'closeDisabled={renameBusy} className="compact-dialog"><form',
@@ -70,8 +83,9 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def _check_structure(app_shell: str) -> int:
-    checked = _expect(APP_SHELL_FRAGMENTS, app_shell, APP_SHELL)
+def _check_structure(popover: str, app_shell: str) -> int:
+    checked = _expect(POPOVER_FRAGMENTS, popover, POPOVER)
+    checked += _expect(APP_SHELL_FRAGMENTS, app_shell, APP_SHELL)
     if FOCUS_NOTE not in _read(DESKTOP_GUIDE):
         raise ValueError(f"{DESKTOP_GUIDE} 缺少侧栏对话框的焦点说明")
     if FOCUS_NOTE not in _read(USER_GUIDE):
@@ -113,7 +127,7 @@ def _check_documentation(structure: int) -> None:
 
 
 def check_sidebar_dialog_focus() -> tuple[int, int]:
-    structure = _check_structure(_read(APP_SHELL))
+    structure = _check_structure(_read(POPOVER), _read(APP_SHELL))
     behavior = _check_behaviors()
     _check_documentation(structure)
     return structure, behavior

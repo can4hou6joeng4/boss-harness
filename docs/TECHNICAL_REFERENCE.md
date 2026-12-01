@@ -1336,7 +1336,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_sidebar_dialog_focus.py`
 
-`scripts/check_sidebar_dialog_focus.py` 核对从侧栏菜单打开的对话框关闭后的焦点回退：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」都会先关闭菜单再打开弹窗，捕获的触发元素是随后卸载的菜单项。三个弹窗都把 `returnFocus` 指向侧栏主分组标题；`modalReturnTarget` 保证触发元素仍可用时交还触发元素，只有不可用且回退目标连接时才移动焦点。行为侧复用真实模块核对 4 个可用性组合。共 9 项结构、4 项行为。
+`scripts/check_sidebar_dialog_focus.py` 核对从侧栏菜单打开的对话框关闭后的焦点回退：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」都会先关闭菜单再打开弹窗。`Popover` 在 selection / escape 关闭路径中先把焦点交回持久锚点按钮（行内 `.session-select` / `.session-overflow` 或项目按钮），因此取消或完成时弹窗捕获的是仍可用的触发元素，`modalReturnTarget` 交还它；确认删除聊天成功时该行与弹窗在同一批提交里卸载，触发元素随之失效，rc.992 的下一帧补焦交给 `returnFocus` 指向的侧栏主分组标题。结构侧固定三个弹窗的 `returnFocus` 接线与 `Popover` 的持久触发按钮回焦四段（锚点内已有焦点优先、仅 selection / escape、目标仍连接且不在 inert 内），避免文档描述再次偏离实现；行为侧复用真实模块核对 4 个可用性组合。共 13 项结构、4 项行为。
 
 ### `check_skill_focus.py`
 

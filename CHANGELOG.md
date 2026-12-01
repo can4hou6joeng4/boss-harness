@@ -1,3 +1,8 @@
+## 0.2.0-rc.995 - 2026-12-01
+
+- 侧栏菜单对话框的焦点说明与实际落点一致：`DESKTOP_GUIDE.md` 与 `USER_GUIDE.md` 仍写着关闭后焦点交给侧栏主分组标题，但 `Popover` 自 `463eda36` 起在 selection / escape 关闭前先把焦点交回持久锚点按钮，`ModalSurface` 随后捕获到的就是这个按钮，`modalReturnTarget` 优先交还它；只有确认删除聊天成功时行与弹窗同批卸载，`returnFocus` 才生效。[Issue #4128](https://github.com/can4hou6joeng4/boss-harness/issues/4128) 两份指南改为描述实际落点：取消或完成时回到该行的触发按钮，删除聊天成功后交给侧栏主分组标题。`scripts/check_sidebar_dialog_focus.py` 把 `Popover` 的持久触发按钮回焦片段（锚点定位、回焦目标选择、selection / escape 判定、连接与 inert 检查）固化为反向前提，结构 9 → 13、行为保持 4；四个变异探针（去掉 inert 检查、selection 不回焦、忽略锚点内已有焦点、弹窗缺 `returnFocus`）均 exit 2。
+- 源码候选更新为 npm `0.2.0-rc.995` 和 Python `0.2.0rc995`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.994 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.993` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.993，聚合 rc.989、rc.990、rc.991、rc.992、rc.993 五个源码候选（rc.988 为状态同步工程项，不计），记录资产字节数与 SHA-256、tag 对象 `21e71942…` → 提交 `504d63d4…`、下载复核、59 项内核源码与两种分发包隔离安装、主干 Build（46617037368）；发布后阈值重置 0/5；「已具备」补充侧栏隐藏 / 移动与移除分组后的焦点落点、侧栏菜单对话框与队列完整输入窗口的回退、同批卸载时的下一帧补回退。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4125](https://github.com/can4hou6joeng4/boss-harness/issues/4125)
