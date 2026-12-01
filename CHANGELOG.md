@@ -1,3 +1,8 @@
+## 0.2.0-rc.949 - 2026-12-01
+
+- 搜索面板记住「含已归档」勾选：会话查找对话框底部的开关此前只存在组件状态里，每次打开都回到未勾选，需要跨归档会话搜索的用户要反复操作。[Issue #4030](https://github.com/can4hou6joeng4/boss-harness/issues/4030) 新增 `searchPreferences.ts`：键名沿用 `UI_STORAGE_PREFIX` 命名空间（`searchIncludeArchived`），只接受精确的 `"1"` 视为勾选，其他取值（含 `"true"`、首尾空白与损坏记录）回退未勾选，读取与写入分别捕获存储异常；`SearchDialog.tsx` 以 `readIncludeArchived()` 初始化勾选，切换统一经 `updateIncludeArchived` 先更新界面、再写回记录并清空选中项，内核未声明 `threadSearchArchived` 时开关仍不显示。新增 `scripts/check_search_preferences.py`：静态核对模块与组件接线，并用 Node 注入可控 `localStorage` 核对 16 个解析、读写与异常回退用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.949` 和 Python `0.2.0rc949`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.948 - 2026-12-01
 
 - 驾驶舱运行时长按秒平滑推进：运行状态面板的「已运行」「已等待」经 `durationText` 输出到秒，但 `now` 来自固定每 15 秒重绘的 `useLocalNow`，打开期间秒数会整段跳变，看起来像界面卡住或统计错误。[Issue #4029](https://github.com/can4hou6joeng4/boss-harness/issues/4029) `useLocalNow.ts` 增加可选的刷新间隔参数 `refreshMs`（默认仍为 15 秒），effect 依赖同步带上该参数；`CockpitModal.tsx` 以 `useLocalNow(isOpen, 1_000)` 每秒重绘，仅在面板打开期间注册定时器，页面重新可见时仍由 hook 立即补一拍。审批倒计时、相对时间等其余消费方继续使用默认 15 秒间隔。`scripts/check_local_now.py` 增加自定义间隔的运行时用例（按传入值注册定时器、注册与移除可见性监听、清理停止定时器），并反向断言源码不得写死 15 秒间隔，结构计数 27 → 28、行为 16 → 22，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
