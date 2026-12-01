@@ -1,3 +1,8 @@
+## 0.2.0-rc.942 - 2026-12-01
+
+- 页面重新可见时立即刷新相对时间显示：「最近会话」页与搜索对话框通过 `useLocalNow` 每 15 秒重绘相对时间（刚刚 / N 分钟前）；窗口隐藏期间浏览器会节流定时器，回到前台后显示可能停留在后台的最后一拍。[Issue #4016](https://github.com/can4hou6joeng4/boss-harness/issues/4016) `useLocalNow.ts` 复用 `visibilityRefresh.ts` 的 `shouldRefreshOnVisibility` 判定，在启用期间监听 `visibilitychange`，页面可见时立即重绘一次，停用或卸载时移除监听并清除定时器；未激活时既不注册定时器也不注册监听。`scripts/check_local_now.py` 的桩补充 `document` 监听与可见性状态，行为用例由 11 项增至 16 项（可见时重绘、隐藏时不重绘、清理移除监听、未激活不注册监听），结构断言增至 18 项，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 源码候选更新为 npm `0.2.0-rc.942` 和 Python `0.2.0rc942`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.941 - 2026-12-01
 
 - 页面重新可见时立即刷新运行中的摘要与压缩任务：分支摘要与上下文压缩任务的轮询由定时器兜底事件推送；窗口最小化或长时间切到其它应用后，浏览器会节流隐藏页面的定时器，回到前台时不会立即补跑，运行中任务的进度或终态最多滞后一个被拉长的间隔。[Issue #4015](https://github.com/can4hou6joeng4/boss-harness/issues/4015) 新增 `visibilityRefresh.ts` 纯函数，`useSessionBranches.ts` 与 `useContextPanel.ts` 把轮询体抽成同一个函数，`setInterval` 与 `visibilitychange` 监听共用，页面重新可见时立即执行一次并在清理时移除监听；既有连接 epoch、任务 id 与连续失败判定保持不变。`scripts/check_background_poll_refresh.py` 静态核对两个 hook 的接线并用 Node 加载真实纯函数核对 4 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。真实窗口后台节流行为未在自动化中验收。
