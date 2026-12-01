@@ -757,6 +757,8 @@ jobs:
         run: python scripts/check_modal_focus.py
       - name: Verify settings focus
         run: python scripts/check_settings_focus.py
+      - name: Verify version bump script
+        run: python scripts/check_bump_version.py
       - name: Verify remove project focus
         run: python scripts/check_remove_project_focus.py
       - name: Verify sidebar dialog focus

@@ -1,4 +1,4 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
   - name: 支持与问题分流
     url: https://github.com/can4hou6joeng4/boss-harness/blob/main/SUPPORT.md

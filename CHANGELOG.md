@@ -1,3 +1,11 @@
+## 0.2.0-rc.1000 - 2026-12-01
+
+- 新访客的第一条命令不再断裂：README「从源码启动桌面」直接执行 `uv venv`，假设读者已在仓库根目录，全文 `git clone` 出现 0 次。[Issue #4138](https://github.com/can4hou6joeng4/boss-harness/issues/4138) 在启动命令前补上 `git clone` 与 `cd`。
+- 新增 `scripts/bump_version.py`，把每次候选要同步的九处版本号与 `CHANGELOG.md` 首条标题收进一个命令：npm 六个包文件、Python 两个文件、`docs/USER_GUIDE.md` 当前候选行与变更记录标题。脚本默认只报告改动，`--write` 落盘；候选号必须递增，任一处找不到旧版本或首条标题与 `package.json` 不一致都直接报错，不会写坏一半。此前这一步完全手工，靠 `check_versions.py` 事后兜底。
+- `docs/STATUS.md` 的「已具备 → 桌面」原本是一条 1,312 字符的单行并列项，无法阅读；现拆为六个分组子项（通知与审批、任务队列、技能与压缩策略、启动自检、驾驶舱与搜索、归档提示），条目内容不变。
+- 补齐仓库治理配置：新增 `.github/dependabot.yml`（npm 按 electron / react 分组、pip、github-actions 三套生态）与 `.github/workflows/dependency-review.yml`（在拉取请求上阻断已知高危依赖）；`ISSUE_TEMPLATE/config.yml` 的 `blank_issues_enabled` 改为 `false`，让按类型分流的模板真正生效。
+- 源码候选更新为 npm `0.2.0-rc.1000` 和 Python `0.2.0rc1000`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.999 - 2026-12-01
 
 - 关闭设置弹窗后不再丢失键盘焦点：`SettingsDialog` 的关闭清理此前只在 `previousFocus?.isConnected` 为真时回焦，没有下一帧修复也没有回退目标。[Issue #4136](https://github.com/can4hou6joeng4/boss-harness/issues/4136) 现在捕获侧复用 rc.997 的 `modalTriggerSource`，把由导航栏菜单打开时的浮层焦点沿锚点解析为持久按钮——`openSettings` 是 `setMenu(null)` 后再开设置，菜单项随菜单卸载，这条路径原本必然断开；关闭侧复用 `modalTriggerUsable`、`modalReturnTarget` 与 `shouldRepairModalFocus`：点击遮罩关闭（清理在 mousedown 处理器里同步执行、浏览器默认行为随即抢走焦点）后下一帧确认焦点确实丢失才重试，用户已移到别处时不抢占。
