@@ -1,3 +1,8 @@
+## 0.2.0-rc.957 - 2026-12-01
+
+- 搜索归档提示写入用户文档：rc.949–rc.956 让搜索面板记住「含已归档」并在状态行说明未包含的归档命中，但 README 常见问题与桌面 / 用户指南仍只写「归档会话默认不参与搜索」。[Issue #4047](https://github.com/can4hou6joeng4/boss-harness/issues/4047) README 中文常见问题新增「搜索为什么找不到已归档的聊天？」并说明开关记忆、状态行提示与「已归档」标注，英文 Common questions 增加对应条目；`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 的跨会话搜索说明补充状态行提示。`scripts/check_readme_stability.py` 增加一条中文与一条英文稳定表述，结构 30 → 32、行为 11 项不变，README 仍不写候选号或版本说明；`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.957` 和 Python `0.2.0rc957`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.956 - 2026-12-01
 
 - 搜索归档提示覆盖非空结果：rc.955 只在结果为空时说明「另有 N 个已归档聊天未包含」，查询同时命中普通会话与已归档会话时，状态行只报普通数量，用户仍看不出归档范围被排除。[Issue #4045](https://github.com/can4hou6joeng4/boss-harness/issues/4045) `SearchDialog.tsx` 把提示从空态移到状态行下方，任何结果状态下都显示一次、空态不重复；提示仍只在能力存在、开关关闭、查询非空且存在命中时出现。`scripts/check_search_preferences.py` 增加「状态行 → 提示 → 结果列表」的顺序约束与「归档提示只能渲染一次」的反向断言，结构 39 → 43、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
