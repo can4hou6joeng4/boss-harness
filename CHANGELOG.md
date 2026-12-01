@@ -1,3 +1,8 @@
+## 0.2.0-rc.924 - 2026-12-01
+
+- 任务核对结束后保持键盘焦点：运行状态面板的每个运行中任务都有「核对持久记录」按钮，核对期间按钮禁用并显示「核对中…」，焦点从按钮退回页面，核对结束、按钮恢复后焦点不会回来。[Issue #3981](https://github.com/can4hou6joeng4/boss-harness/issues/3981) 新增 `cockpitTaskCheckFocus.ts` 纯函数，`CockpitModal.tsx` 的 `OwnerRow` 在点击时记录回执，等 `check.loading` 真正进入忙碌态、再回到终态（成功或失败）后结算：按钮恢复可用时交回该按钮，用户已移到别处或任务结束导致按钮不存在时不抢占。`scripts/check_task_check_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.924` 和 Python `0.2.0rc924`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.923 - 2026-12-01
 
 - 发送测试通知结束后保持键盘焦点：设置弹窗「通知」分区的「发送测试通知」在发送期间禁用并显示「正在发送…」，按钮禁用时焦点退回设置弹窗根部，发送结束、按钮恢复后焦点不会回来。[Issue #3979](https://github.com/can4hou6joeng4/boss-harness/issues/3979) 新增 `settingsNotificationTestFocus.ts` 纯函数，在发送时记录回执，等发送真正进入忙碌态、再回到终态（成功或失败）后结算；按钮恢复可用时交回该按钮，用户已移到别处或已切换到其它分区时不抢占。`SettingsDialog.tsx` 为按钮加 `data-settings-notification-test` 标记，`scripts/check_notification_test_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。

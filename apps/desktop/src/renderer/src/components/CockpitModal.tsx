@@ -8,6 +8,7 @@ import { compactionSourceLabel } from "../data/compactionSettings";
 import { cockpitTabId, cockpitTabIndexForKey, cockpitTabPanelId, type CockpitTab } from "../data/cockpitTabs";
 import { formatLocalClock } from "../data/timeFormat";
 import { shouldFocusCockpitRefresh } from "../data/cockpitRefreshFocus";
+import { shouldFocusTaskCheck } from "../data/cockpitTaskCheckFocus";
 import {
   approvalPolicyLabel,
   capabilitySourceLabel,
@@ -86,6 +87,22 @@ function OwnerRow({ owner, elapsedSeconds, check, onCheck }: {
   check?: TaskCheckState;
   onCheck: () => void;
 }) {
+  /** 逐任务核对回执：核对期间按钮禁用，结束后把焦点交回该按钮。 */
+  const checkFocus = useRef<"wait" | "loading" | null>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const checking = check?.loading === true;
+  useLayoutEffect(() => {
+    const pending = checkFocus.current;
+    if (!pending) return;
+    if (checking) { checkFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    checkFocus.current = null;
+    const active = document.activeElement;
+    const button = checkButton.current;
+    const onTrigger = active === button;
+    if (!shouldFocusTaskCheck(button !== null && !button.disabled, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [checking]);
   const flags = [owner.cancelRequested ? "已请求取消" : "", owner.abortPending ? "中止待完成" : ""].filter(Boolean).join(" · ");
   // 阶段与状态用核对结果同一套中文文案；未知取值原样标注，不吞掉新内核的值。
   const phase = [
@@ -104,8 +121,8 @@ function OwnerRow({ owner, elapsedSeconds, check, onCheck }: {
         </div>
         {flags ? <div className="cockpit-row-sub cockpit-row-alert-text">{flags}</div> : null}
         {checkable ? <div className="cockpit-row-actions">
-          <button type="button" className="cockpit-refresh" disabled={check?.loading === true} onClick={onCheck}>
-            {check?.loading ? "核对中…" : check?.task || check?.error ? "重新核对持久记录" : "核对持久记录"}
+          <button type="button" className="cockpit-refresh" ref={checkButton} data-cockpit-task-check disabled={checking} onClick={() => { checkFocus.current = "wait"; onCheck(); }}>
+            {checking ? "核对中…" : check?.task || check?.error ? "重新核对持久记录" : "核对持久记录"}
           </button>
         </div> : null}
         {lines.map((line, index) => <div className="cockpit-row-sub" key={`${key}:${index}`}>{line}</div>)}
