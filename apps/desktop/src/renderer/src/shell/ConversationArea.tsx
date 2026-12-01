@@ -20,6 +20,7 @@ import { approvalDecisionText } from "../data/approvalCopy";
 import { approvalFocusTarget } from "../data/approvalFocusTarget";
 import { shouldFocusApprovalCard } from "../data/approvalNotificationFocus";
 import { shouldFocusContinuationTarget } from "../data/continuationFocus";
+import { shouldFocusRetryDismissTarget } from "../data/retryDismissFocus";
 import { recallablePrompts } from "../data/composerHistory";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import type { QueueRefreshResult } from "../data/queueRefresh";
@@ -390,6 +391,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   /** 续接回执：提交期间按钮禁用，结束后把焦点交回按钮或输入框。 */
   const continuationFocus = useRef<"wait" | "loading" | null>(null);
   const continuationButton = useRef<HTMLButtonElement>(null);
+  /** 重试提示关闭回执：提示移除后把焦点交回输入框；按会话记录，切换会话不误接管。 */
+  const retryDismissFocus = useRef<string | null>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
   const messageEditBusyNow = () => draftRef.current.pendingReads > 0 || draftRef.current.submitting;
@@ -592,6 +595,18 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (!shouldFocusContinuationTarget(input !== null, idle, onTrigger)) return;
     input?.focus();
   }, [currentContinuationCheck, running, taskBlocked]);
+  useLayoutEffect(() => {
+    const pending = retryDismissFocus.current;
+    if (!pending) return;
+    if (pending !== (threadId ?? "")) { retryDismissFocus.current = null; return; }
+    if (currentModelRetry) return;
+    retryDismissFocus.current = null;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body || (active instanceof HTMLElement && !active.isConnected);
+    const input = textareaRef.current;
+    if (!shouldFocusRetryDismissTarget(input !== null, idle)) return;
+    input?.focus();
+  }, [currentModelRetry, threadId]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -1156,7 +1171,10 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
           })()}{summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}</React.Fragment>)}
           {!simulateLocal && sessionBranches?.job && <BranchSummaryJobNotice job={sessionBranches.job} cancelInFlight={sessionBranches.cancelInFlight}
             onCancel={sessionBranches.onCancelSummary} onDismiss={sessionBranches.onDismissSummary} />}
-          {currentModelRetry && <ModelRetryNotice status={currentModelRetry} onDismiss={onDismissModelRetry} />}
+          {currentModelRetry && <ModelRetryNotice status={currentModelRetry} onDismiss={onDismissModelRetry && (() => {
+            retryDismissFocus.current = threadId ?? "";
+            onDismissModelRetry();
+          })} />}
           {running && <div className="agent-running-indicator" role="status"><span /><span /><span /><p>{currentModelRetry?.phase === "waiting" ? "等待模型重试…" : "正在处理任务…"}</p></div>}
           {focusMiss && <div className="focus-miss-notice" role="status" data-focus-miss>
             {focusOffBranch
