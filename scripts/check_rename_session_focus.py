@@ -52,6 +52,24 @@ COMPONENT_FRAGMENTS = (
     "// 成功会关闭弹窗，不结算焦点回执。\n    renameFocus.current = null;\n    setRename(null);",
 )
 
+AST_SCRIPT = "scripts/queue_focus_ast.mjs"
+AST_REFS = "renameFocus"
+AST_CALLS = "shouldFocusRenameTarget,setRenameBusy"
+AST_BODY = """const pending = renameFocus.current;
+if (!pending) return;
+if (!rename) { renameFocus.current = null; return; }
+if (renameBusy) { renameFocus.current = { ...pending, phase: "loading" }; return; }
+if (pending.phase !== "loading") return;
+renameFocus.current = null;
+const active = document.activeElement;
+const idle = active === null || active === document.body;
+const onTrigger = active instanceof HTMLElement && active.dataset.renameAction !== undefined;
+const preferred = pending.trigger === "input" ? renameInput.current : renameSave.current;
+const fallback = pending.trigger === "input" ? renameSave.current : renameInput.current;
+const target = preferred !== null && !preferred.disabled ? preferred : fallback !== null && !fallback.disabled ? fallback : null;
+if (!shouldFocusRenameTarget(target !== null, idle, onTrigger)) return;
+target?.focus();"""
+
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { shouldFocusRenameTarget } = await import(pathToFileURL(process.argv[1]).href);
@@ -121,6 +139,78 @@ def _check_structure() -> int:
     return count
 
 
+def _run_ast() -> dict:
+    try:
+        result = subprocess.run(
+            ["node", str(ROOT / AST_SCRIPT), str(ROOT / COMPONENT), "AppShell", AST_REFS, AST_CALLS],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 重命名会话焦点 AST 分析超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 重命名会话焦点 AST 分析失败，请核对 Node.js 24+ 与 scripts/queue_focus_ast.mjs"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的重命名会话焦点 AST 报告") from None
+    if not isinstance(report, dict):
+        raise ValueError("Node 返回的重命名会话焦点 AST 报告不是对象")
+    if "error" in report:
+        raise ValueError(f"重命名会话焦点 AST 分析失败：{report['error']}")
+    return report
+
+
+def _check_ast() -> int:
+    report = _run_ast()
+    if report.get("hookImportSource") != "react":
+        raise ValueError("useLayoutEffect 必须从 react 导入")
+    if report.get("hookLocalNames") != ["useLayoutEffect"]:
+        raise ValueError("useLayoutEffect 只能有一个未改名的导入")
+    _reject(bool(report.get("hookShadowDeclarations")), "组件内不得遮蔽 useLayoutEffect")
+    direct = [hook for hook in report.get("directHooks", [])
+              if any(item.get("ref") == "renameFocus" for item in hook.get("firstBindings", []))]
+    if len(direct) != 1:
+        raise ValueError(f"必须恰有一处直接读取 renameFocus 的结算 useLayoutEffect，实际 {len(direct)}")
+    hook = direct[0]
+    _reject(any(item.get("line", 0) < hook.get("line", 0) for item in report.get("topLevelReturns", [])),
+            "结算 useLayoutEffect 之前不得有顶层 return")
+    _reject(any(any(item.get("ref") == "renameFocus" for item in nested.get("firstBindings", []))
+                for nested in report.get("nestedHooks", [])),
+            "结算 useLayoutEffect 不能嵌在函数或条件里")
+    if hook.get("body") != AST_BODY:
+        raise ValueError("重命名结算的语句序列与既有实现不一致")
+    assignments = [item for item in report.get("refAssignments", []) if item.get("ref") == "renameFocus"]
+    if len(assignments) != 5:
+        raise ValueError(f"renameFocus.current 必须恰有五处赋值，实际 {len(assignments)}")
+    wait = [item for item in assignments
+            if item.get("rhs") == '{ trigger: active === renameSave.current ? "save" : "input", phase: "wait" }'
+            and item.get("container") == "confirmRenameSession" and item.get("hookLine") is None]
+    reset_closed = [item for item in assignments if item.get("rhs") == "null" and item.get("ifCondition") == "!rename"]
+    loading = [item for item in assignments if item.get("rhs") == '{ ...pending, phase: "loading" }'
+               and item.get("ifCondition") == "renameBusy"]
+    reset_settle = [item for item in assignments if item.get("rhs") == "null"
+                    and item.get("ifCondition") is None and item.get("hookLine") == hook.get("line")]
+    reset_success = [item for item in assignments if item.get("rhs") == "null"
+                     and item.get("container") == "confirmRenameSession" and item.get("hookLine") is None]
+    if len(wait) != 1 or len(reset_closed) != 1 or len(loading) != 1 or len(reset_settle) != 1 or len(reset_success) != 1:
+        raise ValueError("重命名回执的提交、等待、结算与两处清除必须各有一处")
+    calls = [item for item in report.get("calls", []) if item.get("name") == "shouldFocusRenameTarget"]
+    if len(calls) != 1 or calls[0].get("args") != ["target !== null", "idle", "onTrigger"] \
+            or calls[0].get("hookLine") != hook.get("line"):
+        raise ValueError("接管判定必须在结算 useLayoutEffect 内按目标、空闲与触发标记试算一次")
+    busy = [item for item in report.get("calls", [])
+            if item.get("name") == "setRenameBusy" and item.get("args") == ["true"]]
+    if len(busy) != 1 or wait[0].get("line", 0) >= busy[0].get("line", 0):
+        raise ValueError("提交时必须先记录回执，再进入忙碌态")
+    return 8
+
+
 def _check_reverse() -> None:
     data = _read(TARGET)
     component = _read(COMPONENT)
@@ -183,21 +273,26 @@ def _check_behaviors() -> int:
     return len(EXPECTED)
 
 
-def _check_documentation() -> None:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
-    if "`check_rename_session_focus.py`" not in docs:
+    heading = "### `check_rename_session_focus.py`"
+    start = docs.find(heading)
+    if start < 0:
         raise ValueError(f"{DOCS} 缺少 check_rename_session_focus.py")
+    end = docs.find("\n### ", start + len(heading))
+    section = docs[start:end if end >= 0 else len(docs)]
     if "(#check_rename_session_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_rename_session_focus.py 链接")
-    if "共 26 项结构、6 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_rename_session_focus.py 检查 26 项结构、6 项行为")
+    if f"共 {structure} 项结构、{behavior} 项行为" not in section:
+        raise ValueError(f"{DOCS} 的重命名会话焦点小节需说明检查 {structure} 项结构、{behavior} 项行为")
 
 
 def check_rename_session_focus() -> tuple[int, int]:
     structure = _check_structure()
+    structure += _check_ast()
     _check_reverse()
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 

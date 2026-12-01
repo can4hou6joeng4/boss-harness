@@ -48,6 +48,27 @@ COMPONENT_FRAGMENTS = (
     "data-composer-stop",
 )
 
+AST_SCRIPT = "scripts/queue_focus_ast.mjs"
+AST_REFS = "stopFocus"
+AST_CALLS = "shouldFocusStopTaskTarget,onInterrupt"
+AST_BODY = """const pending = stopFocus.current;
+if (!pending) return;
+if (stopping) { stopFocus.current = "loading"; return; }
+if (pending !== "loading") return;
+stopFocus.current = null;
+const active = document.activeElement;
+const idle = active === null || active === document.body;
+const onTrigger = active === stopButton.current || (active instanceof HTMLElement && active.dataset.composerStop !== undefined);
+if (isRunning) {
+const button = stopButton.current;
+if (!shouldFocusStopTaskTarget(button !== null, idle, onTrigger)) return;
+button?.focus();
+return;
+}
+const input = inputRef.current;
+if (!shouldFocusStopTaskTarget(input !== null, idle, onTrigger)) return;
+input?.focus();"""
+
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { shouldFocusStopTaskTarget } = await import(pathToFileURL(process.argv[1]).href);
@@ -117,6 +138,75 @@ def _check_structure() -> int:
     return count
 
 
+def _run_ast() -> dict:
+    try:
+        result = subprocess.run(
+            ["node", str(ROOT / AST_SCRIPT), str(ROOT / COMPONENT), "Composer", AST_REFS, AST_CALLS],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 停止任务焦点 AST 分析超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 停止任务焦点 AST 分析失败，请核对 Node.js 24+ 与 scripts/queue_focus_ast.mjs"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的停止任务焦点 AST 报告") from None
+    if not isinstance(report, dict):
+        raise ValueError("Node 返回的停止任务焦点 AST 报告不是对象")
+    if "error" in report:
+        raise ValueError(f"停止任务焦点 AST 分析失败：{report['error']}")
+    return report
+
+
+def _check_ast() -> int:
+    report = _run_ast()
+    if report.get("hookImportSource") != "react":
+        raise ValueError("useLayoutEffect 必须从 react 导入")
+    if report.get("hookLocalNames") != ["useLayoutEffect"]:
+        raise ValueError("useLayoutEffect 只能有一个未改名的导入")
+    _reject(bool(report.get("hookShadowDeclarations")), "组件内不得遮蔽 useLayoutEffect")
+    direct = [hook for hook in report.get("directHooks", [])
+              if any(item.get("ref") == "stopFocus" for item in hook.get("firstBindings", []))]
+    if len(direct) != 1:
+        raise ValueError(f"必须恰有一处直接读取 stopFocus 的结算 useLayoutEffect，实际 {len(direct)}")
+    hook = direct[0]
+    _reject(any(item.get("line", 0) < hook.get("line", 0) for item in report.get("topLevelReturns", [])),
+            "结算 useLayoutEffect 之前不得有顶层 return")
+    _reject(any(any(item.get("ref") == "stopFocus" for item in nested.get("firstBindings", []))
+                for nested in report.get("nestedHooks", [])),
+            "结算 useLayoutEffect 不能嵌在函数或条件里")
+    if hook.get("body") != AST_BODY:
+        raise ValueError("停止结算的语句序列与既有实现不一致")
+    assignments = [item for item in report.get("refAssignments", []) if item.get("ref") == "stopFocus"]
+    if len(assignments) != 3:
+        raise ValueError(f"stopFocus.current 必须恰有三处赋值，实际 {len(assignments)}")
+    wait = [item for item in assignments if item.get("rhs") == '"wait"'
+            and item.get("container") is None and item.get("hookLine") is None]
+    loading = [item for item in assignments if item.get("rhs") == '"loading"'
+               and item.get("ifCondition") == "stopping" and item.get("hookLine") == hook.get("line")]
+    reset = [item for item in assignments if item.get("rhs") == "null"
+             and item.get("ifCondition") is None and item.get("hookLine") == hook.get("line")]
+    if len(wait) != 1 or len(loading) != 1 or len(reset) != 1:
+        raise ValueError("停止回执的点击、等待与结算必须各有一处")
+    calls = [item for item in report.get("calls", []) if item.get("name") == "shouldFocusStopTaskTarget"]
+    if len(calls) != 2 or [call.get("args") for call in calls] != [
+            ["button !== null", "idle", "onTrigger"], ["input !== null", "idle", "onTrigger"]] \
+            or any(call.get("hookLine") != hook.get("line") for call in calls):
+        raise ValueError("失败与成功两个终态都必须在结算 useLayoutEffect 内经纯函数试算")
+    interrupts = [item for item in report.get("calls", []) if item.get("name") == "onInterrupt"]
+    # 点击处理是单行内联语句：行号相同，先后顺序由上面的文本顺序断言固定。
+    if len(interrupts) != 1:
+        raise ValueError("停止按钮的点击处理必须恰有一次 onInterrupt 调用")
+    return 9
+
+
 def _check_reverse() -> None:
     data = _read(TARGET)
     component = _read(COMPONENT)
@@ -183,21 +273,26 @@ def _check_behaviors() -> int:
     return len(EXPECTED)
 
 
-def _check_documentation() -> None:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
-    if "`check_stop_task_focus.py`" not in docs:
+    heading = "### `check_stop_task_focus.py`"
+    start = docs.find(heading)
+    if start < 0:
         raise ValueError(f"{DOCS} 缺少 check_stop_task_focus.py")
+    end = docs.find("\n### ", start + len(heading))
+    section = docs[start:end if end >= 0 else len(docs)]
     if "(#check_stop_task_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_stop_task_focus.py 链接")
-    if "共 23 项结构、6 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_stop_task_focus.py 检查 23 项结构、6 项行为")
+    if f"共 {structure} 项结构、{behavior} 项行为" not in section:
+        raise ValueError(f"{DOCS} 的停止任务焦点小节需说明检查 {structure} 项结构、{behavior} 项行为")
 
 
 def check_stop_task_focus() -> tuple[int, int]:
     structure = _check_structure()
+    structure += _check_ast()
     _check_reverse()
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 
