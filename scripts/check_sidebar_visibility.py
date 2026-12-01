@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """核对侧栏会话可见性与「待你处理」分组规则。
 
-`sidebarVisibility.ts` 决定隐藏开关、归档分组、隐藏计数与需要用户处理的会话。这里
+`sidebarVisibility.ts` 决定隐藏开关、归档分组、隐藏计数与需要用户处理的会话；这里
 静态核对模块契约，并用 Node 直接加载真实模块覆盖隐藏过滤、归档互斥、计数去重、
-失败判定与审批计数等边界。
+失败判定、审批计数与归档空提示等边界。组件侧核对 `ProjectSidebar.tsx` 把总归档数
+与可见归档数交给空提示，避免把「归档都已隐藏」写成「没有已归档的聊天」。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/sidebarVisibility.ts"
+SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
@@ -28,6 +30,9 @@ FRAGMENTS = (
     "return visibleSessions(sessions.filter(session => session.archived !== true), hidden, showHidden);",
     "export function archivedSessions(sessions: SessionItem[], hidden: ReadonlySet<string>, showHidden: boolean): SessionItem[] {",
     "return visibleSessions(sessions.filter(session => session.archived === true), hidden, showHidden);",
+    " * 「已归档」分组的空提示：归档条目存在但都被本地隐藏时，不能谎称没有归档聊天。",
+    "export function archivedEmptyNote(total: number, visible: number): string {",
+    'return total > 0 ? "已归档聊天都已隐藏；可在侧栏显示选项中开启「显示已隐藏的聊天」" : "没有已归档的聊天";',
     " * 持久化 id 可能指向已删除或尚未加载的会话，直接按集合大小计数会虚高。",
     "export function hiddenSessionCount(sessions: SessionItem[], hidden: ReadonlySet<string>): number {",
     "return new Set(sessions.filter(session => hidden.has(session.id)).map(session => session.id)).size;",
@@ -44,11 +49,16 @@ FRAGMENTS = (
     "return nonArchivedSessions(sessions, hidden, showHidden)",
     ".filter(session => sessionNeedsAttention(session, approvalCounts[session.id] ?? 0));",
 )
+SIDEBAR_FRAGMENTS = (
+    'import { archivedEmptyNote, archivedSessions, attentionSessions, hideActionLabel, hiddenSessionCount, nonArchivedSessions, sessionFailed } from "../data/sidebarVisibility";',
+    "const archivedTotal = dedupe(archivedSessions(allSessions, new Set(), true));",
+    "{archivedEmptyNote(archivedTotal.length, archived.length)}",
+)
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const {
-  visibleSessions, hideActionLabel, nonArchivedSessions, archivedSessions,
+  visibleSessions, hideActionLabel, nonArchivedSessions, archivedSessions, archivedEmptyNote,
   hiddenSessionCount, sessionFailed, sessionNeedsAttention, attentionSessions,
 } = await import(pathToFileURL(process.argv[1]).href);
 const ids = list => list.map(item => item.id).join(",");
@@ -81,6 +91,12 @@ const result = {
     ids(archivedSessions(all, hidden, false)),
     ids(archivedSessions(all, hidden, true)),
     ids(nonArchivedSessions([{ id: "x", archived: false }, { id: "y" }, { id: "z", archived: true }], new Set(), false)),
+  ],
+  emptyNotes: [
+    archivedEmptyNote(0, 0),
+    archivedEmptyNote(2, 0),
+    archivedEmptyNote(2, 1),
+    archivedEmptyNote(2, 2),
   ],
   counts: [
     hiddenSessionCount(all, hidden),
@@ -118,6 +134,7 @@ EXPECTED = {
     "visible": ("a,b", True, "a,b,c,d"),
     "labels": ("取消隐藏", "在侧栏隐藏"),
     "archive": ("a", "a,c", "b", "b,d", "x,y"),
+    "emptyNotes": ("没有已归档的聊天", "已归档聊天都已隐藏；可在侧栏显示选项中开启「显示已隐藏的聊天」", "", ""),
     "counts": (2, 1, 0),
     "failed": (True, True, False, False, False, False),
     "attention": (True, True, True, False, True, False, False, False),
@@ -127,6 +144,7 @@ LABELS = {
     "visible": "隐藏开关",
     "labels": "菜单文案",
     "archive": "归档分组",
+    "emptyNotes": "归档空提示",
     "counts": "隐藏计数",
     "failed": "失败判定",
     "attention": "待处理判定",
@@ -192,13 +210,14 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_sidebar_visibility.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_sidebar_visibility.py")
-    if "共 25 项结构、30 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_sidebar_visibility.py 检查 25 项结构、30 项行为")
+    if "共 31 项结构、34 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_sidebar_visibility.py 检查 31 项结构、34 项行为")
     return 2
 
 
 def check_sidebar_visibility() -> tuple[int, int]:
     structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    structure += _expect(SIDEBAR_FRAGMENTS, _read(SIDEBAR), SIDEBAR)
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
