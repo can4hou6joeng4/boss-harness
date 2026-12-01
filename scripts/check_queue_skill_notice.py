@@ -2,8 +2,9 @@
 """核对运行中队列模式的技能提示。
 
 `queueSkillNotice.ts` 只在「转向当前回合」确实携带技能时给出固定提示，避免把
-已经支持技能的后续回合队列消息也误报为不支持。这里静态核对模块契约，并用 Node
-直接加载真实模块覆盖队列开关、意图与技能计数边界。
+已经支持技能的后续回合队列消息也误报为不支持。这里静态核对模块契约与
+`Composer.tsx` 的播报接线（提示文字独立 live region，「清除已选技能」按钮在其外），
+并用 Node 直接加载真实模块覆盖队列开关、意图与技能计数边界。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/queueSkillNotice.ts"
+COMPONENT = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
@@ -25,6 +27,10 @@ FRAGMENTS = (
     "export function queueSkillNotice(queueing: boolean, intent: QueueIntent, skillCount: number): string | null {",
     'if (!queueing || intent !== "steering" || skillCount < 1) return null;',
     'return "转向消息不使用技能；切换为「排到后续回合」或清除已选技能后再发送。";',
+)
+
+COMPONENT_FRAGMENTS = (
+    '<div className="composer-notice"><span role="status">{skillQueueNotice}</span><button type="button" className="composer-menu-retry"',
 )
 
 NODE_SCRIPT = r"""
@@ -104,14 +110,22 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_queue_skill_notice.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_queue_skill_notice.py")
-    if "共 7 项结构、9 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_skill_notice.py 检查 7 项结构、9 项行为")
+    if "共 8 项结构、9 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_skill_notice.py 检查 8 项结构、9 项行为")
     return 2
+
+
+def _check_reverse() -> None:
+    component = _read(COMPONENT)
+    if 'className="composer-notice" role="status">{skillQueueNotice}' in component:
+        raise ValueError(f"{COMPONENT} 的技能队列提示容器不得整体带 live region，否则操作按钮也会进入播报范围")
 
 
 def check_queue_skill_notice() -> tuple[int, int]:
     structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    structure += _expect(COMPONENT_FRAGMENTS, _read(COMPONENT), COMPONENT)
     behavior = _check_behaviors()
+    _check_reverse()
     _check_documentation()
     return structure, behavior
 
