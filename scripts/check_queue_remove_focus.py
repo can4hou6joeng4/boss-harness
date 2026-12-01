@@ -5,15 +5,23 @@
 原顺序缺失时回退当前首项；列表已空或只剩被移除项时返回 undefined。
 `QueuePanel.tsx` 在撤回前记录顺序，确认成功后交给相邻条目的撤回按钮；
 列表尚未刷新、条目仍临时存在时也只接管相邻项，用户已移开焦点时不抢占。
-这里静态核对模块与面板接线，并用 Node 加载真实纯函数试算边界用例。
+
+结构侧把结算 effect 的控制流整段固定为唯一连续多行片段：从读取
+`focusAfterRemove.current` 开始，经用户移开判定、相邻条目选择、条目仍在时等待刷新，
+到最终回退首项按钮或刷新按钮，中间不得插入、删除或换序任何语句（包括提前
+`return`）。行为侧除了用 Node 加载真实纯函数试算边界，还直接执行从面板提取出的
+真实结算函数：在桩环境里覆盖相邻项接管、用户移开、条目仍在、列表清空回退与
+弹窗未关闭等场景。
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/queueFocusAfterRemoval.ts"
@@ -41,16 +49,38 @@ PANEL_FRAGMENTS = (
     "const removeListRef = useRef<HTMLUListElement>(null);",
     "const removeOrder = useRef<string[]>([]);",
     "const focusAfterRemove = useRef<string | null>(null);",
-    "const removed = focusAfterRemove.current;",
-    "if (!removed || removeTarget) return;",
-    "const onTrigger = active instanceof HTMLElement && active.dataset.queueRemove === removed;",
-    "if (active !== null && active !== document.body && !onTrigger) { focusAfterRemove.current = null; return; }",
-    "const target = queueFocusAfterRemoval(removeOrder.current, ids, removed);",
-    "if (ids.includes(removed) || items.some(item => item.id === removed)) return;",
     "focusAfterRemove.current = removeTarget.id;",
     'removeOrder.current = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])]',
     "<ul ref={removeListRef}>",
     "data-queue-remove={item.id} aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}",
+)
+
+SETTLEMENT_FLOW_START = "useLayoutEffect(() => {\n    const removed = focusAfterRemove.current;"
+SETTLEMENT_FLOW_END = "\n  }, [items, removeTarget]);"
+
+# 结算 effect 的控制流整段固定。片段彼此独立时，插一行 `if (removed) return;`
+# 就能静默禁用整个结算，检查仍假阳性通过。
+SETTLEMENT_FLOW = (
+    "    const removed = focusAfterRemove.current;\n"
+    "    if (!removed || removeTarget) return;\n"
+    "    const active = document.activeElement;\n"
+    "    // 关闭确认框后焦点应停在页面根部或原触发按钮；用户已移动到别处时不抢占。\n"
+    '    const onTrigger = active instanceof HTMLElement && active.dataset.queueRemove === removed;\n'
+    "    if (active !== null && active !== document.body && !onTrigger) { focusAfterRemove.current = null; return; }\n"
+    '    const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];\n'
+    '    const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);\n'
+    "    const target = queueFocusAfterRemoval(removeOrder.current, ids, removed);\n"
+    "    if (target) {\n"
+    "      focusAfterRemove.current = null;\n"
+    "      buttons.find(button => button.dataset.queueRemove === target)?.focus();\n"
+    "      return;\n"
+    "    }\n"
+    "    // 没有其他可撤回条目：原条目若仍在列表，等待刷新后再结算。\n"
+    "    if (ids.includes(removed) || items.some(item => item.id === removed)) return;\n"
+    "    focusAfterRemove.current = null;\n"
+    '    (removeListRef.current?.querySelector<HTMLButtonElement>("li button")\n'
+    '      ?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))\n'
+    "      ?.focus();"
 )
 
 NODE_SCRIPT = r"""
@@ -74,6 +104,78 @@ process.stdout.write(JSON.stringify(cases.map(([previous, current, removed]) => 
 EXPECTED = (
     "c", "b", "b", "d", "a",
     "b", "b", None, None, "x",
+)
+
+# 桩环境执行提取出的真实结算函数。`__SETTLEMENT_BODY__` 由检查脚本替换为面板原文。
+SETTLEMENT_HARNESS = r"""
+import { pathToFileURL } from "node:url";
+const { queueFocusAfterRemoval } = await import(pathToFileURL(process.argv[2]).href);
+
+const ORDER = ["a", "b", "c"];
+let trace = null;
+
+class StubElement {
+  constructor(id) { this.id = id; this.dataset = {}; }
+  focus() { trace.focused = this.id; }
+}
+
+function settle({ current, pending, activeElement, keepInList = false, removeTargetOpen = false, refreshPresent = true }) {
+  trace = { focused: null };
+  const stubBody = new StubElement("body");
+  const stubButtons = current.map(id => { const el = new StubElement(id); el.dataset.queueRemove = id; return el; });
+  const stubTrigger = new StubElement("trigger");
+  stubTrigger.dataset.queueRemove = pending;
+  const stubRefresh = refreshPresent ? new StubElement("refresh") : null;
+  const stubList = {
+    querySelectorAll(selector) { return selector === "[data-queue-remove]" ? stubButtons : []; },
+    querySelector(selector) { return null; },
+    closest(selector) {
+      if (selector !== ".turn-queue") return null;
+      return { querySelector: sel => sel === ".turn-queue-refresh" ? stubRefresh : null };
+    },
+  };
+  const stubElsewhere = new StubElement("elsewhere");
+  const document = {
+    body: stubBody,
+    activeElement: activeElement === "body" ? stubBody : activeElement === "trigger" ? stubTrigger
+      : activeElement === "elsewhere" ? stubElsewhere : null,
+  };
+  const HTMLElement = StubElement;
+  const HTMLButtonElement = StubElement;
+  const items = keepInList ? [{ id: pending }] : [];
+  const focusAfterRemove = { current: pending };
+  const removeTarget = removeTargetOpen ? { id: pending } : null;
+  const removeOrder = { current: ORDER };
+  const removeListRef = { current: stubList };
+  // 结算函数体里的裸 return 只结束本次结算，不能连桩的返回值一起跳过。
+  const runSettlement = () => {
+__SETTLEMENT_BODY__
+  };
+  runSettlement();
+  return { focused: trace.focused, pending: focusAfterRemove.current };
+}
+
+const scenarios = [
+  ["相邻条目接管", { current: ["a", "c"], pending: "b", activeElement: "body" }],
+  ["触发按钮可用时继续结算", { current: ["a", "c"], pending: "b", activeElement: "trigger" }],
+  ["用户已移开焦点时不抢占", { current: ["a", "c"], pending: "b", activeElement: "elsewhere" }],
+  ["条目仍在列表时等待刷新", { current: ["b"], pending: "b", activeElement: "body", keepInList: true }],
+  ["列表清空后回退刷新按钮", { current: [], pending: "b", activeElement: "body" }],
+  ["列表清空且无刷新按钮时不强行设置", { current: [], pending: "b", activeElement: "body", refreshPresent: false }],
+  ["确认框仍打开时不结算", { current: ["a", "c"], pending: "b", activeElement: "body", removeTargetOpen: true }],
+];
+
+process.stdout.write(JSON.stringify(scenarios.map(([label, input]) => ({ label, ...settle(input) }))));
+"""
+
+SETTLEMENT_EXPECTED = (
+    ("c", None),
+    ("c", None),
+    (None, None),
+    (None, "b"),
+    ("refresh", None),
+    (None, None),
+    (None, "b"),
 )
 
 
@@ -103,11 +205,38 @@ def _reject(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def _strip_type_arguments(source: str) -> str:
+    """去掉提取片段里的 TS 泛型实参，让结算函数能在纯 JS 桩环境里逐字执行。
+
+    只处理 DOM 查询方法上的单层类型参数；函数体其余部分保持面板原文，
+    这样控制流、条件与语句顺序都被真实执行。
+    """
+    for method in ("querySelectorAll", "querySelector", "closest"):
+        pattern = re.compile(rf"\b{method}<[A-Za-z][A-Za-z0-9_]*>\(")
+        source = pattern.sub(f"{method}(", source)
+    return source
+
+
+def _extract_settlement(panel: str) -> str:
+    start = panel.find(SETTLEMENT_FLOW_START)
+    if start < 0:
+        raise ValueError(f"{PANEL} 缺少撤回焦点结算 effect 的起始片段")
+    body_start = start + len("useLayoutEffect(() => {\n")
+    end = panel.find(SETTLEMENT_FLOW_END, body_start)
+    if end < 0:
+        raise ValueError(f"{PANEL} 的撤回焦点结算 effect 缺少结束片段")
+    return panel[body_start:end]
+
+
 def _check_structure() -> int:
     data = _read(TARGET)
     panel = _read(PANEL)
     count = _expect(DATA_FRAGMENTS, data, TARGET)
     count += _expect(PANEL_FRAGMENTS, panel, PANEL)
+    body = _extract_settlement(panel)
+    _reject(body != SETTLEMENT_FLOW,
+            f"{PANEL} 的撤回焦点结算控制流与固定片段不一致：不得在结算中加入、删除或重排语句（含提前 return）")
+    count += 1
 
     start_remove = panel.index("const startRemove = (item: QueueItem) => {")
     start_remove_end = panel.index("const startRemoveAll = () => {", start_remove)
@@ -120,15 +249,14 @@ def _check_structure() -> int:
 
     confirm = panel.index("const confirmRemove = async () => {")
     confirm_end = panel.index("const removeAll = async () => {", confirm)
-    confirm_block = panel[confirm:confirm_end]
     count += _expect_order(
-        confirm_block,
+        panel[confirm:confirm_end],
         "focusAfterRemove.current = removeTarget.id;",
         "setRemoveTarget(null);",
         "confirmRemove 需在关闭确认框前记录待接管焦点",
     )
 
-    effect = panel.index("useLayoutEffect(() => {\n    const removed = focusAfterRemove.current;")
+    effect = panel.index(SETTLEMENT_FLOW_START)
     early_return = panel.index("if (!items.length && !editing && !removeTarget && !removeTargets) return null;")
     _reject(effect > early_return, "焦点结算 effect 必须先于面板卸载早退，否则列表清空时不会执行")
     count += 1
@@ -159,33 +287,33 @@ def _check_reverse() -> int:
     return 6
 
 
-def _run_node(target: Path) -> list:
+def _run_node(script: str, argument: Path, label: str) -> str:
     try:
         result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
+            ["node", "--input-type=module", "--no-warnings", "-e", script, str(argument)],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
         )
     except FileNotFoundError:
         raise ValueError("无法运行 node，请安装 Node.js 24+") from None
     except subprocess.TimeoutExpired:
-        raise ValueError("Node 队列撤回焦点试算超时") from None
+        raise ValueError(f"Node {label}超时") from None
     except (OSError, subprocess.CalledProcessError) as error:
         detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
         raise ValueError(
-            "Node 队列撤回焦点试算失败，请核对 Node.js 24+ 与 queueFocusAfterRemoval.ts"
-            + (f"：{detail[:200]}" if detail else "")
+            f"Node {label}失败，请核对 Node.js 24+ 与相关 TypeScript 源"
+            + (f"：{detail[:400]}" if detail else "")
         ) from None
-    try:
-        payload = json.loads(result.stdout)
-    except ValueError:
-        raise ValueError("Node 未返回有效的队列撤回焦点结果") from None
-    if not isinstance(payload, list):
-        raise ValueError("Node 未返回队列撤回焦点列表")
-    return payload
+    return result.stdout
 
 
 def _check_behaviors() -> int:
-    actual = _run_node(ROOT / TARGET)
+    payload = _run_node(NODE_SCRIPT, ROOT / TARGET, "队列撤回焦点试算")
+    try:
+        actual = json.loads(payload)
+    except ValueError:
+        raise ValueError("Node 未返回有效的队列撤回焦点结果") from None
+    if not isinstance(actual, list):
+        raise ValueError("Node 未返回队列撤回焦点列表")
     if len(actual) != len(EXPECTED):
         raise ValueError(f"队列撤回焦点用例数量变化：期望 {len(EXPECTED)}，实际 {len(actual)}")
     for index, (got, want) in enumerate(zip(actual, EXPECTED)):
@@ -194,22 +322,60 @@ def _check_behaviors() -> int:
     return len(EXPECTED)
 
 
-def _check_documentation() -> int:
+def _check_settlement_behavior() -> int:
+    body = _strip_type_arguments(_extract_settlement(_read(PANEL)))
+    script = SETTLEMENT_HARNESS.replace("__SETTLEMENT_BODY__", body)
+    with tempfile.TemporaryDirectory() as directory:
+        harness = Path(directory) / "settlement.mjs"
+        harness.write_text(script, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness), str(ROOT / TARGET)],
+                cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 队列撤回结算用例超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 队列撤回结算用例失败，请核对 Node.js 24+ 与 QueuePanel.tsx"
+                + (f"：{detail[:400]}" if detail else "")
+            ) from None
+    payload = result.stdout
+    try:
+        actual = json.loads(payload)
+    except ValueError:
+        raise ValueError("Node 未返回有效的结算用例结果") from None
+    if not isinstance(actual, list) or len(actual) != len(SETTLEMENT_EXPECTED):
+        raise ValueError(f"结算用例数量变化：期望 {len(SETTLEMENT_EXPECTED)}，实际 {len(actual) if isinstance(actual, list) else '非列表'}")
+    for index, (entry, (want_focus, want_pending)) in enumerate(zip(actual, SETTLEMENT_EXPECTED)):
+        if entry.get("focused") != want_focus or entry.get("pending") != want_pending:
+            raise ValueError(
+                f"结算用例「{entry.get('label')}」不符：期望焦点 {want_focus!r}、待接管 {want_pending!r}，"
+                f"实际 {entry.get('focused')!r}、{entry.get('pending')!r}"
+            )
+    return len(SETTLEMENT_EXPECTED)
+
+
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_queue_remove_focus.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_queue_remove_focus.py")
     if "(#check_queue_remove_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_queue_remove_focus.py 链接")
-    if "共 30 项结构、10 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_remove_focus.py 检查 30 项结构、10 项行为")
-    return 3
+    summary = f"共 {structure} 项结构、{behavior} 项行为"
+    if summary not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_remove_focus.py 检查 {summary}")
 
 
 def check_queue_remove_focus() -> tuple[int, int]:
     structure = _check_structure()
-    _check_reverse()
+    structure += _check_reverse()
     behavior = _check_behaviors()
-    _check_documentation()
+    behavior += _check_settlement_behavior()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 
