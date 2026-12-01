@@ -21,7 +21,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 STATUS = "apps/desktop/src/renderer/src/data/searchStatus.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED = 20
+EXPECTED = 23
 
 NODE_SCRIPT = """\
 import {
@@ -67,6 +67,31 @@ expect(
     title: "还没有聊天",
     hint: "创建聊天后，可以在这里快速找到它",
   }),
+);
+expect(
+  "空查询有归档空态",
+  same(searchEmptyCopy("", "ready", true, 3), {
+    title: "所有聊天都已归档",
+    hint: "可在底部勾选「含已归档」查看这 3 个聊天。",
+  }),
+);
+expect(
+  "空查询零归档保持空态",
+  same(searchEmptyCopy("", "ready", true, 0), {
+    title: "还没有聊天",
+    hint: "创建聊天后，可以在这里快速找到它",
+  }),
+);
+expect(
+  "空查询归档计数非正整数回退",
+  same(searchEmptyCopy("", "ready", true, -2), {
+    title: "还没有聊天",
+    hint: "创建聊天后，可以在这里快速找到它",
+  })
+    && same(searchEmptyCopy("", "ready", true, 1.5), {
+      title: "还没有聊天",
+      hint: "创建聊天后，可以在这里快速找到它",
+    }),
 );
 expect(
   "未启用空态",
@@ -144,7 +169,11 @@ FRAGMENTS = (
     'if (messageState === "tooLong") return `找到 ${chatCount} 个聊天；搜索词超过 ${MESSAGE_SEARCH_MAX_LENGTH} 字符，未搜索消息`;',
     'if (messageState === "error") return `找到 ${chatCount} 个聊天；消息搜索失败`;',
     "return `找到 ${chatCount} 个聊天`;",
-    'if (!query.trim()) return { title: "还没有聊天", hint: "创建聊天后，可以在这里快速找到它" };',
+    'return { title: "还没有聊天", hint: "创建聊天后，可以在这里快速找到它" };',
+    "hiddenArchived = 0,",
+    "if (Number.isInteger(hiddenArchived) && hiddenArchived > 0) {",
+    'title: "所有聊天都已归档",',
+    "hint: `可在底部勾选「含已归档」查看这 ${hiddenArchived} 个聊天。`,",
     "if (!searchMessages) {",
     'hint: "当前内核只按标题与项目搜索；升级内核后可搜索消息内容",',
     'if (messageState === "error") {',
@@ -171,7 +200,7 @@ ORDERED = (
     ),
     # 空态：空查询 → 未启用 → 失败 → 过长 → 过短 → 未完成 → 完整。
     (
-        'if (!query.trim()) return { title: "还没有聊天"',
+        "if (!query.trim()) {",
         "if (!searchMessages) {",
         'if (messageState === "error") {',
         'if (messageState === "tooLong") {',
@@ -254,8 +283,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_search_status.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_search_status.py")
-    if "共 38 项结构、20 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 38 项结构、20 项行为")
+    if "共 42 项结构、23 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 42 项结构、23 项行为")
     return 2
 
 

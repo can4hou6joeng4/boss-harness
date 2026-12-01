@@ -137,9 +137,10 @@ COMPONENT_FRAGMENTS = (
     "rememberIncludeArchived(include);",
     "setSelectedKey(null);",
     "const includeArchivedScope = effectiveIncludeArchived(searchArchived, includeArchived);",
-    "const hiddenArchivedCount = searchArchived && !includeArchived && query.trim()",
+    "const hiddenArchivedCount = searchArchived && !includeArchived",
     "? sessionRows(folders, query, { includeArchived: true }).filter(row => row.session.archived === true).length",
-    "const archivedHint = hiddenArchivedHint(hiddenArchivedCount);",
+    "const archivedHint = query.trim() ? hiddenArchivedHint(hiddenArchivedCount) : null;",
+    "const empty = searchEmptyCopy(query, shownMessageState, searchMessages, hiddenArchivedCount);",
     "const listId = useId(), statusId = useId(), hintId = useId();",
     "aria-describedby={archivedHint ? `${statusId} ${hintId}` : statusId}",
     "onChange={event => updateIncludeArchived(event.target.checked)}",
@@ -255,8 +256,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_search_preferences.py")
     if "(#check_search_preferencespy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_search_preferences.py 链接")
-    if "共 46 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 46 项结构、25 项行为")
+    if "共 47 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 47 项结构、25 项行为")
 
 
 def check_search_preferences() -> tuple[int, int]:

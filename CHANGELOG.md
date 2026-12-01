@@ -1,3 +1,8 @@
+## 0.2.0-rc.960 - 2026-12-01
+
+- 搜索空态说明聊天都已归档：所有聊天都已归档且「含已归档」未勾选时，搜索面板的空查询空态显示「还没有聊天 / 创建聊天后，可以在这里快速找到它」，用户可能以为记录被删除；rc.955 / rc.956 的归档提示又只在查询非空时出现。[Issue #4053](https://github.com/can4hou6joeng4/boss-harness/issues/4053) `searchEmptyCopy` 增加可选 `hiddenArchived` 计数，空查询且计数为正整数时返回「所有聊天都已归档」并说明可在底部勾选「含已归档」查看这 N 个聊天；没有任何聊天、开关已勾选或能力缺失时保持原空态。`SearchDialog.tsx` 的 `hiddenArchivedCount` 不再要求查询非空，状态行提示仍只在查询非空时经 `hiddenArchivedHint` 生成，空查询把同一计数交给空态。`scripts/check_search_status.py` 增加计数分支与回退用例，结构 38 → 42、行为 20 → 23；`scripts/check_search_preferences.py` 结构 46 → 47、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.960` 和 Python `0.2.0rc960`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.959 - 2026-12-01
 
 - 搜索归档提示对屏幕阅读器可感知：rc.955 / rc.956 只在状态行下方显示普通 `<span>`，既不在输入框的 `aria-describedby` 中，也不是 live region，屏幕阅读器用户停留在搜索框时听不到「另有 N 个已归档聊天未包含」的说明。[Issue #4051](https://github.com/can4hou6joeng4/boss-harness/issues/4051) `SearchDialog.tsx` 为提示分配稳定 id 与 `role="status"`，输入框在提示存在时把 `aria-describedby` 同时指向状态行与提示，聚焦即可读到完整说明；`hiddenArchivedHint` 的注释改为「开关关闭时」。`scripts/check_search_preferences.py` 固定 id / live region / 描述关联并反向断言不得退回普通 span 或只描述状态行，结构 43 → 46、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。

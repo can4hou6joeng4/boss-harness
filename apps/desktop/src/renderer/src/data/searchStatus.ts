@@ -52,14 +52,25 @@ export interface SearchEmptyCopy {
  *
  * 空态只能描述真正完成的搜索范围：消息搜索失败、旧内核不支持消息搜索、查询
  * 短于 2 个字符或超过 200 个字符时，标题为空并不能说明消息内容没有命中，不能用
- * 「没有找到相关聊天或消息」给出完整结论。
+ * 「没有找到相关聊天或消息」给出完整结论。空查询下列表为空也可能只是归档范围被
+ * 排除，必须说明聊天还在，并指出切换开关的位置。
  */
 export function searchEmptyCopy(
   query: string,
   messageState: MessageSearchState,
   searchMessages: boolean,
+  hiddenArchived = 0,
 ): SearchEmptyCopy {
-  if (!query.trim()) return { title: "还没有聊天", hint: "创建聊天后，可以在这里快速找到它" };
+  if (!query.trim()) {
+    // 已归档聊天默认不显示；全部聊天都已归档时不能得出「还没有聊天」的结论。
+    if (Number.isInteger(hiddenArchived) && hiddenArchived > 0) {
+      return {
+        title: "所有聊天都已归档",
+        hint: `可在底部勾选「含已归档」查看这 ${hiddenArchived} 个聊天。`,
+      };
+    }
+    return { title: "还没有聊天", hint: "创建聊天后，可以在这里快速找到它" };
+  }
   if (!searchMessages) {
     return {
       title: "没有找到相关聊天",
