@@ -104,14 +104,14 @@ DIALOG_FRAGMENTS = (
     'if (previousFocus !== null && previousFocus.isConnected && previousFocus.closest("[inert]") === null) previousFocus.focus({ preventScroll: true });',
 )
 
-# 关闭清理整段固定：从移除监听、恢复 inert 与 overflow、选择目标到下一帧重试，
-# 中间新增、删除或换序（包括提前 return）都会失配。
+# 关闭清理整段固定：从移除监听、按共享模态栈重算 inert 与滚动锁定、选择目标到下一帧
+# 重试，中间新增、删除或换序（包括提前 return）都会失配。
 CLEANUP_FLOW = (
     "    return () => {\n"
     '      document.removeEventListener("keydown", handleKeyDown, true);\n'
     '      document.removeEventListener("focusin", handleFocus);\n'
-    "      siblings.forEach(({ element, wasInert }) => { element.inert = wasInert; });\n"
-    "      document.body.style.overflow = previousOverflow;\n"
+    "      // 先按新栈重算 inert 并释放滚动锁定，再判断焦点回退目标是否可用。\n"
+    "      popModal(modalId.current);\n"
     "      // 遮罩关闭走 mousedown，清理里同步聚焦会被浏览器随后的默认行为抢走；下一帧确认\n"
     "      // 焦点确实丢失才重试。触发按钮随菜单卸载时两者都不可用，不强行移动焦点。\n"
     '      const previousUsable = modalTriggerUsable(previousFocus !== null, previousFocus !== null && previousFocus.isConnected, previousFocus !== null && previousFocus.closest("[inert]") !== null, previousFocus === document.body);\n'

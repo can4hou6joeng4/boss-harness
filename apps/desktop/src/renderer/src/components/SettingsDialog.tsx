@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from "react-dom";
 import { PROTOCOL_VERSION, type AutoCompactionSource } from "@boss-harness/protocol";
 import { modalReturnTarget, modalTriggerSource, modalTriggerUsable, shouldRepairModalFocus } from "../data/modalFocus";
+import { isTopModal, popModal, pushModal } from "../data/modalStack";
 import appIcon from "../../../../resources/icon.png";
 import {
   IconCheck,
@@ -188,6 +189,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const [kernelInfo, setKernelInfo] = useState<{ version: string | null; protocol: string | null }>({ version: null, protocol: null });
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const modalId = useRef(Symbol("settings-dialog"));
   const closeRef = useRef(onClose);
   const titleId = useId();
   const aboutClipboard = useClipboardCopy();
@@ -331,12 +333,9 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     // 菜单项打开设置时它会随菜单卸载；浮层内的焦点沿锚点解析到持久按钮，
     // 读到页面根部时记 null，交给下一帧修复判定。
     const previousFocus = modalTriggerSource(document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    const previousOverflow = document.body.style.overflow;
-    const siblings = Array.from(document.body.children)
-      .filter((element): element is HTMLElement => element instanceof HTMLElement && element !== backdrop)
-      .map((element) => ({ element, wasInert: element.inert }));
-    siblings.forEach(({ element }) => { element.inert = true; });
-    document.body.style.overflow = "hidden";
+    // 设置可能与队列浮层等异步挂载的浮层并存；统一登记到共享栈，键盘归属、
+    // 背景 inert 与滚动锁定都由栈裁决，不再各自保存/恢复快照。
+    pushModal(modalId.current, backdrop, true);
 
     const focusables = (): HTMLElement[] => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
       .filter((element) => element.getClientRects().length > 0 && !element.closest("[inert]"));
@@ -344,6 +343,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
       (dialog.querySelector<HTMLElement>(`[data-settings-section='${initialSection ?? section}']`) ?? dialog.querySelector<HTMLElement>("[aria-current='page']") ?? focusables()[0] ?? dialog).focus({ preventScroll: true });
     };
     const handleKeyDown = (event: KeyboardEvent): void => {
+      // 另一个浮层后挂载时由它接管键盘；较低层直接放行，不能吞掉按键或关闭自己。
+      if (!isTopModal(modalId.current)) return;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -369,6 +370,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
       }
     };
     const handleFocus = (event: FocusEvent): void => {
+      if (!isTopModal(modalId.current)) return;
       if (event.target instanceof Node && !dialog.contains(event.target)) focusFirst();
     };
     document.addEventListener("keydown", handleKeyDown, true);
@@ -377,8 +379,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
       document.removeEventListener("focusin", handleFocus);
-      siblings.forEach(({ element, wasInert }) => { element.inert = wasInert; });
-      document.body.style.overflow = previousOverflow;
+      // 先按新栈重算 inert 并释放滚动锁定，再判断焦点回退目标是否可用。
+      popModal(modalId.current);
       // 遮罩关闭走 mousedown，清理里同步聚焦会被浏览器随后的默认行为抢走；下一帧确认
       // 焦点确实丢失才重试。触发按钮随菜单卸载时两者都不可用，不强行移动焦点。
       const previousUsable = modalTriggerUsable(previousFocus !== null, previousFocus !== null && previousFocus.isConnected, previousFocus !== null && previousFocus.closest("[inert]") !== null, previousFocus === document.body);
