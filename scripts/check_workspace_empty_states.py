@@ -28,8 +28,8 @@ EMPTY_STATES = (
     ("library-no-source-match", "资料库来源无匹配", ("没有匹配的来源", "清空筛选", 'onClick={() => setLibraryQuery("")}')),
 )
 TOOL_MARKERS = (
-    ('toolCatalogState === "error" ? <div', "工具清单读取失败态", ("重新读取", "onClick={onRefreshTools}")),
-    ('toolCatalogState === "empty" ? <div className="page-tool-empty">', "工具清单空态", ("重新读取", "onClick={onRefreshTools}")),
+    ('toolCatalogState === "error" ? <div', "工具清单读取失败态", ("重新读取", "onRefreshTools?.();")),
+    ('toolCatalogState === "empty" ? <div className="page-tool-empty">', "工具清单空态", ("重新读取", "onRefreshTools?.();")),
 )
 NEXT_TOOL = ': toolCatalogState ==='
 SHELL_FRAGMENTS = (
@@ -123,11 +123,15 @@ def _check_behaviors() -> int:
         '<p>没有匹配的来源。</p>'
         '<button type="button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>\n'
     )
+    tool_button = (
+        '<button type="button" className="subtle-button" ref={toolRefresh} data-tool-catalog-refresh '
+        'onClick={() => { toolFocus.current = "wait"; onRefreshTools?.(); }}>重新读取</button>'
+    )
     tool_sample = (
         '{toolCatalogState === "error" ? <div>工具清单读取失败。'
-        '<button type="button" onClick={onRefreshTools}>重新读取</button></div>'
+        + tool_button + '</div>'
         ' : toolCatalogState === "empty" ? <div className="page-tool-empty">内核当前没有声明可用工具。'
-        '<button type="button" onClick={onRefreshTools}>重新读取</button></div>'
+        + tool_button + '</div>'
         ' : <div>连接尚未就绪</div>}'
     )
     checked = 0
@@ -159,12 +163,12 @@ def _check_behaviors() -> int:
     checked += _expect_value(len(_tool_problems(tool_sample)), 0, "干净工具样本")
     checked += _expect_value(
         len(_tool_problems(tool_sample.replace(
-            '<button type="button" onClick={onRefreshTools}>重新读取</button></div> : toolCatalogState === "empty"',
+            tool_button + '</div> : toolCatalogState === "empty"',
             '</div> : toolCatalogState === "empty"'))),
         1, "工具清单读取失败缺少重新读取")
     checked += _expect_value(
         len(_tool_problems(tool_sample.replace(
-            '内核当前没有声明可用工具。<button type="button" onClick={onRefreshTools}>重新读取</button>',
+            '内核当前没有声明可用工具。' + tool_button,
             '内核当前没有声明可用工具。'))),
         1, "工具清单空态缺少重新读取")
     archive_sample = (
