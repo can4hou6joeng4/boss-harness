@@ -4,6 +4,7 @@
 - 新增共享 `scripts/queue_focus_ast.mjs`：用 TypeScript AST 提取组件函数体里的直接 `useLayoutEffect`、首条语句绑定、语句序列、顶层 `return`、ref 赋值、setter / 业务调用与 JSX 接线；只输出事实，四个检查各自断言。
 - 四个检查现在都要求：`useLayoutEffect` 从 `react` 导入且未被遮蔽；结算钩子恰有一处且为组件函数体直接调用；结算前无顶层 `return`，且先于面板卸载早退；结算语句序列与既有实现逐字一致。arming 赋值、清空调用、顺序链右侧、按钮 `onClick` 以及结算依赖的纯函数导入 / 遮蔽同由 AST 固定。
 - 结构计数：重新排队 27 → 47、转换 20 → 39、批量 27 → 42、编辑 26 → 47；行为用例数不变（8 / 4 / 5 / 5）。技术参考同步描述与计数。
+- 修复 rc.1011 引入的 CI 缺口：`check_queue_remove_focus.py` 与本次四个检查都依赖 `typescript` 编译器读取 TSX，但 Python 3.10–3.14 矩阵 job 此前没有安装 npm 依赖，导致 `Verify queue remove focus` 在主干与后续 PR 上失败。矩阵 job 现在启用 npm 缓存并执行 `npm ci`，AST 检查与本地一样在全部解释器版本下运行。
 - 二十个变异探针均 exit 2：四处入口后提前 `return`、注释包裹、`if (false)` 包裹、过渡钩子改成 `useEffect`、清空调用删除、顺序链反转或改成常量、按钮 `onClick` 去掉 handoff、组件内同名钩子 / 纯函数遮蔽、批量先退出再记录、文档计数漂移；还原后四个检查全绿。
 - 源码候选更新为 npm `0.2.0-rc.1012` 和 Python `0.2.0rc1012`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
 
