@@ -14,6 +14,7 @@ import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
 import { type MessageItem, type ConversationMode } from "../data/mockData";
 import type { SkillCatalogState, ApprovalDelivery, ApprovalOutcome } from "../data/harnessBridge";
+import { archivedNoticeCopy } from "../data/archivedNotice";
 import { approvalBlockReason } from "../data/approvalFailure";
 import { useApprovalSubmission } from "../data/approvalSubmission";
 import { approvalDecisionText } from "../data/approvalCopy";
@@ -82,6 +83,10 @@ export interface ConversationAreaProps {
   onDismissSearchHighlight?: () => void;
   threadId?: string;
   configuredModelLabel?: string; modelCallsDisabled?: boolean; readOnly?: boolean; /** 内核已归档：只读查看历史，恢复后才能继续对话。 */ archived?: boolean;
+  /** 侧栏当前是否显示「已归档」分组；关闭时输入区提示不能把用户指向不存在的分组。 */
+  archivedSidebarVisible: boolean;
+  /** 从归档会话输入区打开侧栏「已归档」分组；只改本地偏好，不执行恢复操作。 */
+  onShowArchived: () => void;
   continuationCheck?: { threadId: string; sourceTurnId: string; loading: boolean; submitting?: boolean;
     uncertain?: boolean; response?: TurnContinuationReadResponse; error?: string } | null;
   onContinueInterruptedTurn?: () => void;
@@ -123,7 +128,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   turnSkillIds = {}, onInspectSkill,
   focusMessageId, focusRevealTool = false, focusOffBranch = false, focusApproval = false, onFocusMessage,
   searchHighlight, onDismissSearchHighlight,
-  threadId, continuationCheck, onContinueInterruptedTurn, modelRetry, onDismissModelRetry, sessionBranches,
+  threadId, archivedSidebarVisible, onShowArchived, continuationCheck, onContinueInterruptedTurn, modelRetry, onDismissModelRetry, sessionBranches,
   scrollMemory, loadingHistory = false, expansionMemory, unseenMemory, findMemory,
 }) => {
   const [messages, setMessages] = useState<MessageItem[]>(initialMessages);
@@ -401,6 +406,9 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const branchSummaryDismissButton = useRef<HTMLButtonElement>(null);
   /** 定位失败提示关闭回执：提示移除后把焦点交回输入框；按会话记录，切换会话不误接管。 */
   const focusMissDismissFocus = useRef<string | null>(null);
+  /** 归档分组入口回执：按钮随分组开启消失后，把焦点交给仍然存在的归档提示。 */
+  const archivedReveal = useRef(false);
+  const archivedNoticeRef = useRef<HTMLDivElement>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
   const messageEditBusyNow = () => draftRef.current.pendingReads > 0 || draftRef.current.submitting;
@@ -663,6 +671,14 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (!shouldFocusFocusMissDismissTarget(input !== null, idle)) return;
     input?.focus();
   }, [focusMiss, threadId]);
+  useLayoutEffect(() => {
+    if (!archivedReveal.current || !archivedSidebarVisible) return;
+    archivedReveal.current = false;
+    const active = document.activeElement;
+    // 只接回失去落点的焦点：入口按钮随分组开启消失，用户已移到别处时不抢占。
+    if (active !== null && active !== document.body && active.isConnected) return;
+    archivedNoticeRef.current?.focus();
+  }, [archivedSidebarVisible]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -714,6 +730,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   }
   const firstUserMsg = messages.find((m) => m.role === "user")?.content;
   const threadTitle = compactTitle(stripProjectPrefix(firstUserMsg ?? ""), 28, "招聘任务会话");
+  const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible) : null;
 
   return (
     <div className="thread-workspace">
@@ -1275,7 +1292,10 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       <div className="thread-composer-wrapper">
         <div className="thread-composer-inner">
           {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
-          {archived && <div className="composer-notice archived-notice" role="status">此聊天已归档，可查看历史；在侧栏「已归档」中恢复后可继续对话。</div>}
+          {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status">
+            {archivedCopy.text}
+            {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => { archivedReveal.current = true; onShowArchived(); }}>{archivedCopy.action}</button>}
+          </div>}
           {loginGuide}
           {approvalSubmission.error && <div className="composer-notice" role="alert">{approvalSubmission.error}</div>}
           {currentMessageEdit && <div className="message-edit-confirm" role="alert" data-message-edit-confirm>

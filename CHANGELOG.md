@@ -1,3 +1,8 @@
+## 0.2.0-rc.973 - 2026-12-01
+
+- 归档会话输入区提示在分组关闭时提供开启入口：归档会话的输入区固定提示「在侧栏『已归档』中恢复」，但该分组是本地显示偏好且默认关闭，默认配置下提示把用户引向不存在的入口；入口按钮消失后也缺少焦点落点。[Issue #4079](https://github.com/can4hou6joeng4/boss-harness/issues/4079) 新增 `archivedNotice.ts` 的 `archivedNoticeCopy(sidebarVisible)`：分组显示时保留原文案且不带入口，关闭时说明分组当前未显示并提供「在侧栏显示已归档」；`ConversationArea.tsx` 接收 `archivedSidebarVisible` 与 `onShowArchived`，点击只改本地偏好，按钮随分组开启消失后把焦点交给仍然存在的提示区域；`AppShell.tsx` 把同一显示偏好同时传给工作区页面与会话区，`replica.css` 保留提示换行布局与入口按钮焦点样式。新增 `scripts/check_archived_notice.py`，用 Node 加载真实模块核对两条分支并固定接线、焦点恢复、样式与文档说明，共 30 项结构、6 项行为，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.973` 和 Python `0.2.0rc973`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.972 - 2026-12-01
 
 - 侧栏隐藏计数排除当前不会显示的归档聊天：未开启「显示已归档的聊天」时，开启「显示已隐藏的聊天」不会让隐藏的归档聊天出现在任何分组，但菜单计数把它们算进去了。[Issue #4077](https://github.com/can4hou6joeng4/boss-harness/issues/4077) `sidebarVisibility.ts` 的 `hiddenSessionCount` 增加可选参数 `includeArchived`，为 false 时只统计非归档隐藏会话；`ProjectSidebar.tsx` 传入 `preferences.showArchived`，菜单计数与当前显示选项一致，默认行为保持兼容。`scripts/check_sidebar_visibility.py` 覆盖开关两种口径并固定组件接线，结构 31 → 35、行为 34 → 36，`docs/TECHNICAL_REFERENCE.md` 同步。
