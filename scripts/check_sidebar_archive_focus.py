@@ -58,7 +58,8 @@ SIDEBAR_FRAGMENTS = (
     "const archiveFocus = useRef<{ id: string; archived: boolean } | null>(null);",
     "const archiveFocusTimer = useRef<number>();",
     "const sidebarRef = useRef<HTMLElement>(null);",
-    "const mainHeading = useRef<HTMLHeadingElement>(null);",
+    "const internalMainHeading = useRef<HTMLHeadingElement>(null);",
+    "const mainHeading = props.mainHeadingRef ?? internalMainHeading;",
     "const markArchiveFocus = (id: string, archived: boolean) => {",
     "window.setTimeout(() => { archiveFocus.current = null; }, 5000);",
     "useEffect(() => () => window.clearTimeout(archiveFocusTimer.current), []);",
@@ -139,7 +140,7 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_sidebar_archive_focus.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_sidebar_archive_focus.py")
-    if "共 31 项结构、6 项行为" not in docs:
+    if "共 32 项结构、6 项行为" not in docs:
         raise ValueError(f"{DOCS} 需说明 check_sidebar_archive_focus.py 检查 31 项结构、6 项行为")
     return 2
 
