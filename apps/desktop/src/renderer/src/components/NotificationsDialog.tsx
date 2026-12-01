@@ -10,6 +10,7 @@ import { notificationFocusAfterRefresh } from "../data/notificationListFocus";
 import { staleRefreshNotice } from "../data/notificationRefresh";
 import { harnessErrorText, listPendingApprovals } from "../data/harnessBridge";
 import { formatLocalClock } from "../data/timeFormat";
+import { shouldRefreshOnVisibility } from "../data/visibilityRefresh";
 import { sessionRows } from "../data/sessionRows";
 import { createSingleFlightReload } from "../data/singleFlightReload";
 import type { ProjectFolder, SessionItem } from "../data/mockData";
@@ -92,13 +93,16 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
     };
     silentReload.current = refreshView;
     refresh.run();
+    // 隐藏页面不轮询；重新可见时立即补跑一次，不等下一次触发。
+    const refreshIfVisible = () => { if (shouldRefreshOnVisibility(document.visibilityState)) refreshView(); };
     // 打开期间每 15 秒静默重读，让新审批、已处理项与到期提示保持新鲜。
-    const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") refreshView(); }, 15_000);
+    const timer = window.setInterval(refreshIfVisible, 15_000);
     const onFocus = refreshView;
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {
       cancelled = true; refresh.cancel(); silentReload.current = () => {};
-      window.clearInterval(timer); window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", refreshIfVisible);
     };
   }, [reload, preview]);
 
