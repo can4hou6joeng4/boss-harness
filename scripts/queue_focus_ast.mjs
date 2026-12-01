@@ -46,6 +46,15 @@ const fail = message => {
 let component = null;
 for (const statement of sf.statements) {
   if (ts.isFunctionDeclaration(statement) && statement.name?.text === componentName) component = statement;
+  if (component || !ts.isVariableStatement(statement)) continue;
+  for (const declaration of statement.declarationList.declarations) {
+    if (!ts.isIdentifier(declaration.name) || declaration.name.text !== componentName) continue;
+    const initializer = declaration.initializer ? unwrap(declaration.initializer) : null;
+    if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+        && ts.isBlock(initializer.body)) {
+      component = initializer;
+    }
+  }
 }
 if (!component?.body) fail(`找不到 ${componentName} 函数声明`);
 

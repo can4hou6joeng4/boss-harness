@@ -1,3 +1,12 @@
+## 0.2.0-rc.1015 - 2026-12-02
+
+- 关闭会话内查找栏后键盘焦点不再掉到页面根部（[Issue #4178](https://github.com/can4hou6joeng4/boss-harness/issues/4178)）：查找栏打开时输入框持有焦点，按 Esc 或点关闭按钮时输入框随查找栏卸载，浏览器把焦点移交给 `document.body`；此后继续打字不会进入输入框，依赖焦点上下文的快捷键与朗读也失效。`ConversationArea.tsx` 首次按 ⌘F 打开前记录当前焦点元素（页面根部不算），关闭后用 `useLayoutEffect` 结算：打开前元素仍挂载就交回它，已不存在或交回未成功则回退到会话输入框；焦点已被用户移到别处时不抢占。
+- 新增纯函数 `findCloseFocus.ts`：只回答「交回 / 回退输入框 / 保持不动」，不触碰 DOM 与时间；重复按 ⌘F 不覆盖首次记录的回执。
+- 新增 `check_find_close_focus.py`：固定回执记录与结算顺序、反向断言关闭函数不聚焦、去向判定只经纯函数一次；复用共享 `queue_focus_ast.mjs` 提取组件事实，要求结算 `useLayoutEffect` 从 `react` 导入、恰有一处直接调用且语句逐字一致、位于顶层 `return` 之前，回执赋值位于 ⌘F 处理器的 `!findOpen` 分支且早于打开。结构 61 项、行为 4 项，技术参考同步。
+- 共享分析器 `queue_focus_ast.mjs` 支持 `const Component = (...) => {}` 形式的组件声明；QueuePanel 的五个既有检查计数不变。
+- 十个变异探针均 exit 2：重复 ⌘F 覆盖回执、允许页面根部当回执、回执晚于打开、改成 `useEffect`、`if (false)` 包裹、删除打开标记守卫、去向判定取反、始终保持原位、删除输入框兜底、文档计数漂移；还原后 61 项结构、4 项行为通过。
+- 源码候选更新为 npm `0.2.0-rc.1015` 和 Python `0.2.0rc1015`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1014 - 2026-12-02
 
 - 模型搜索回车不再重选当前模型并重置推理强度（[Issue #4176](https://github.com/can4hou6joeng4/boss-harness/issues/4176)）：模型菜单里当前模型行是禁用的，但搜索框的 Enter 直接取 `filteredModels[0]`；输入当前模型 id / 名称后回车会调用 `handleSelectModel`，把会话 `reasoningEffort` 写成 `null`，下一次请求静默回到「继承配置」，有排队消息时还会报「会话仍有排队消息…」。
