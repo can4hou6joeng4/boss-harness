@@ -1229,7 +1229,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_instructions_focus.py`
 
-`scripts/check_instructions_focus.py` 核对工作区说明编辑器关闭与保存后的键盘焦点：关闭内联编辑器会卸载「编辑」与「保存」按钮，焦点退回页面根部；保存期间「保存」按钮禁用并显示「正在保存…」，完成（含失败）后焦点也不会回来。`WorkspaceInstructionsSection.tsx` 在关闭时记录回执，等编辑入口重新出现且可用后结算；`WorkspaceInstructionsEditor.tsx` 在保存开始时记录回执，等保存结束、按钮恢复后结算。两处都只在焦点仍位于页面根部或目标按钮时接管，用户已移到别处时不抢占。`instructionsFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、目标按钮、用户已移开、按钮不存在与组合。共 34 项结构、6 项行为。
+`scripts/check_instructions_focus.py` 核对工作区说明编辑器打开、关闭与保存后的键盘焦点：在上下文面板打开会卸载「编辑」入口，正文读取期间输入框禁用；关闭内联编辑器会卸载「编辑」与「保存」按钮，焦点退回页面根部；保存期间「保存」按钮禁用并显示「正在保存…」，完成（含失败）后焦点也不会回来。`ContextPanel.tsx` 打开时请求编辑器自动聚焦，关闭时记录回执，等编辑入口重新出现且可用后结算，入口不可用时回退到仍可用的「刷新预算」按钮；`WorkspaceInstructionsSection.tsx` 在关闭时记录回执，等编辑入口重新出现且可用后结算；`WorkspaceInstructionsEditor.tsx` 在打开时等正文读取完成、输入框可用后聚焦正文，在保存开始时记录回执，等保存结束、按钮恢复后结算。各处都只在焦点仍位于页面根部或目标按钮时接管，用户已移到别处时不抢占。`instructionsFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 10 个用例，覆盖页面根部、目标按钮、用户已移开、按钮不存在与组合，以及关闭后入口与回退目标的可用性组合。共 75 项结构、10 项行为。
 
 ### `check_usage_refresh_focus.py`
 

@@ -14,6 +14,8 @@ export interface WorkspaceInstructionsEditorProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** 保存在途状态交给外层，关闭面板或离开页面前据此拦截。 */
   onSavingChange?: (saving: boolean) => void;
+  /** 从上下文面板打开时，正文读取完成且输入框可用后把焦点放进正文。 */
+  autoFocus?: boolean;
 }
 
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
@@ -50,6 +52,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
   const saveAttempt = useRef(0);
   /** 保存回执：按钮在保存期间禁用，结束（含失败）后恢复时把焦点交回该按钮。 */
   const saveFocus = useRef(false);
+  /** 打开回执：只在父级显式传入 autoFocus 时生效，等待正文读取完成。 */
+  const focusOnOpen = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     mountedRef.current = true;
@@ -97,6 +102,10 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [props.open, props.connected]);
+  useEffect(() => {
+    if (!props.open) { focusOnOpen.current = false; return; }
+    if (props.autoFocus) focusOnOpen.current = true;
+  }, [props.open, props.autoFocus]);
   useEffect(() => { reportDirty?.(props.open && dirty); }, [props.open, dirty, reportDirty]);
   useLayoutEffect(() => {
     if (!saveFocus.current || saving) return;
@@ -108,6 +117,15 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     if (!shouldFocusInstructionsEntry(button !== null, active === null || active === document.body, onTrigger)) return;
     button?.focus();
   }, [saving, info, loading]);
+  useLayoutEffect(() => {
+    if (!focusOnOpen.current || !props.open) return;
+    // 读取失败不把焦点放进空正文；读取期间用户已点到别处时不抢占。
+    if (loading || saving || !props.connected || info === null) return;
+    focusOnOpen.current = false;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    textareaRef.current?.focus();
+  }, [loading, saving, props.connected, info, props.open]);
   if (!props.open) return null;
   const bytes = byteLength(content);
   const limit = info?.limitBytes ?? 8 * 1024;
@@ -165,7 +183,7 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     </div>
     {!props.connected && <p className="context-panel-warning" role="status">本地内核未连接，无法读取或保存工作区说明。</p>}
     {info && info.path !== info.pathPreferred && <p className="context-panel-note">当前读取的是旧位置；保存会写入 {info.pathPreferred}，此后旧文件不再被读取。</p>}
-    <label className="context-panel-instructions-editor-field" htmlFor="workspace-instructions-text">正文（UTF-8，最多 {limit.toLocaleString("zh-CN")} 字节）<textarea id="workspace-instructions-text" rows={8} value={content} disabled={loading || saving || !props.connected} onChange={event => { setContent(event.target.value); setNotice(""); setConfirmDiscard(false); }} /></label>
+    <label className="context-panel-instructions-editor-field" htmlFor="workspace-instructions-text">正文（UTF-8，最多 {limit.toLocaleString("zh-CN")} 字节）<textarea ref={textareaRef} id="workspace-instructions-text" rows={8} value={content} disabled={loading || saving || !props.connected} onChange={event => { setContent(event.target.value); setNotice(""); setConfirmDiscard(false); }} /></label>
     <div className="context-panel-instructions-editor-actions">
       <span className={overLimit ? "context-panel-warning" : "context-panel-note"} role={overLimit ? "alert" : undefined}>{bytes.toLocaleString("zh-CN")} / {limit.toLocaleString("zh-CN")} 字节{overLimit ? "，超出上限，无法保存" : ""}</span>
       <button type="button" className="secondary-button" onClick={close} disabled={saving}>{confirmDiscard ? "确认丢弃修改" : "关闭"}</button>

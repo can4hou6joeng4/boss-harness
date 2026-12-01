@@ -9,6 +9,7 @@ import { keepTargetReachesLimit } from "../data/compactionSettings";
 import { capabilitySourceLabel } from "../data/cockpitData";
 import { shouldFocusContextPanelAction } from "../data/contextPanelFocus";
 import type { ContextPanelAction } from "../data/contextPanelFocus";
+import { instructionsReopenTarget, shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 import "../styles/context-panel.css";
 
 export interface ContextPanelProps {
@@ -47,7 +48,10 @@ export function ContextPanel(props: ContextPanelProps) {
   const [instructionsSaving, setInstructionsSaving] = useState(false);
   const [savingCloseBlocked, setSavingCloseBlocked] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const closeEditor = useCallback(() => { setEditingInstructions(false); setInstructionsDirty(false); setInstructionsSaving(false); setSavingCloseBlocked(false); setConfirmClose(false); }, []);
+  /** 关闭内联编辑器回执：入口按钮重新出现且可用后把焦点交回该按钮。 */
+  const instructionsCloseFocus = useRef(false);
+  const instructionsEditButton = useRef<HTMLButtonElement | null>(null);
+  const closeEditor = useCallback(() => { instructionsCloseFocus.current = true; setEditingInstructions(false); setInstructionsDirty(false); setInstructionsSaving(false); setSavingCloseBlocked(false); setConfirmClose(false); }, []);
   const reportInstructionsDirty = useCallback((dirty: boolean) => {
     setInstructionsDirty(dirty);
     if (!dirty) setConfirmClose(false);
@@ -84,6 +88,21 @@ export function ContextPanel(props: ContextPanelProps) {
     if (!shouldFocusContextPanelAction(target !== null, active === null || active === document.body, onTrigger)) return;
     target?.focus();
   }, [actionBusy, props.isOpen]);
+  useLayoutEffect(() => {
+    if (editingInstructions || !instructionsCloseFocus.current) return;
+    if (!props.isOpen) { instructionsCloseFocus.current = false; return; }
+    instructionsCloseFocus.current = false;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.instructionsEdit !== undefined;
+    // 编辑入口重新出现且可用时交回；入口不可用（断连或能力声明消失）时回退到仍可用的「刷新预算」。
+    const entry = instructionsEditButton.current;
+    const fallback = actionButtons.current.get("refresh") ?? null;
+    const plan = instructionsReopenTarget(entry !== null && !entry.disabled, fallback !== null && !fallback.disabled);
+    const target = plan === "entry" ? entry : plan === "fallback" ? fallback : null;
+    // 关闭后焦点退回页面根部或仍在该入口时接管；用户已移到别处时不抢占。
+    if (!shouldFocusInstructionsEntry(target !== null, active === null || active === document.body, onTrigger)) return;
+    target?.focus();
+  }, [editingInstructions, props.isOpen]);
   if (!props.isOpen) return null;
   const { state, connected, busy } = props, budget = state.budget, job = state.job, plan = state.plan, auto = props.autoCompaction;
   const activeJob = job?.status === "running" && state.lifecycleActive !== false && !state.lifecycleReleased;
@@ -113,7 +132,7 @@ export function ContextPanel(props: ContextPanelProps) {
         {budget ? <>
           <p className="context-panel-source">{budget.requestSource === "active" ? "运行中已准备请求" : budget.requestSource === "preview" ? "请求预览" : "空闲会话的当前配置"} · {budget.provider} / {budget.model}</p>
           {budget.workspaceInstructions && <p className={"context-panel-note context-panel-instructions" + (budget.workspaceInstructions.status === "loaded" || budget.workspaceInstructions.status === "empty" ? "" : " issue")}>工作区说明：{workspaceInstructionsText(budget.workspaceInstructions)}</p>}
-          {props.workspaceEditor && !editingInstructions && <p className="context-panel-note"><button type="button" className="secondary-button" onClick={() => setEditingInstructions(true)} disabled={!connected}>{budget.workspaceInstructions ? "编辑工作区说明…" : "添加工作区说明…"}</button></p>}
+          {props.workspaceEditor && !editingInstructions && <p className="context-panel-note"><button type="button" className="secondary-button" ref={instructionsEditButton} onClick={() => setEditingInstructions(true)} disabled={!connected}>{budget.workspaceInstructions ? "编辑工作区说明…" : "添加工作区说明…"}</button></p>}
           {budget.systemPromptInfo && <p className="context-panel-note">系统提示：{number(budget.systemPromptInfo.bytes)} 字节{budget.systemPromptInfo.sections?.length ? ` · ${budget.systemPromptInfo.sections.map(section => `${section.title} ${number(section.bytes)}`).join(" · ")}` : ""}</p>}
           <div className="context-panel-budget"><strong>{budget.inputBudget > 0 ? <>{number(budget.estimatedInputTokens)}<small> / {number(budget.inputBudget)} 输入 token</small></> : "无可用输入预算"}</strong><span>{budget.withinBudget ? "预算内" : "预算不足"}</span></div>
           <div className="context-panel-meter" role="meter" aria-label="估算输入占预算比例" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percentage} aria-valuetext={budget.inputBudget > 0 ? `${Math.round(percentage)}%` : "没有可用输入预算"}><i style={{ width: `${percentage}%` }} /></div>
@@ -129,7 +148,7 @@ export function ContextPanel(props: ContextPanelProps) {
         {confirmClose && editingInstructions && instructionsDirty && <p className="context-panel-warning" role="alert">有未保存的工作区说明修改；再次关闭将丢弃。</p>}
         {savingCloseBlocked && editingInstructions && instructionsSaving && <p className="context-panel-warning" role="alert">正在保存工作区说明；完成前不能关闭面板。</p>}
         {/* 断连会暂时清空能力声明；编辑器已打开时保持挂载，草稿才不会随重连丢失。 */}
-        {(props.workspaceEditor || editingInstructions) && <WorkspaceInstructionsEditor open={editingInstructions} connected={connected} onClose={closeEditor} onSaved={props.onRefresh} onDirtyChange={reportInstructionsDirty} onSavingChange={reportInstructionsSaving} />}
+        {(props.workspaceEditor || editingInstructions) && <WorkspaceInstructionsEditor open={editingInstructions} autoFocus connected={connected} onClose={closeEditor} onSaved={props.onRefresh} onDirtyChange={reportInstructionsDirty} onSavingChange={reportInstructionsSaving} />}
       </section>
       <section className="context-panel-section" aria-labelledby="context-auto-heading">
         <h3 id="context-auto-heading">下一回合自动压缩</h3>
