@@ -16,6 +16,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 DIALOG = "apps/desktop/src/renderer/src/components/ExportDialog.tsx"
 DEFAULTS = "apps/desktop/src/renderer/src/data/exportDefaults.ts"
+HARNESS = "apps/desktop/src/main/harness.ts"
+DOCUMENT = "docs/TECHNICAL_REFERENCE.md"
 
 DIALOG_FRAGMENTS = (
     "export interface ExportTarget { threadId: string; title: string }",
@@ -128,6 +130,7 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 def check_export_dialog() -> int:
     dialog = _read(DIALOG)
     defaults = _read(DEFAULTS)
+    harness = _read(HARNESS)
     checked = 0
     checked += _expect(DIALOG_FRAGMENTS, dialog, DIALOG)
     checked += _expect(DEFAULTS_FRAGMENTS, defaults, DEFAULTS)
@@ -199,6 +202,31 @@ def check_export_dialog() -> int:
         dialog,
         DIALOG,
     )
+    # 主进程揭示：只操作自己记录的保存路径；文件已不在时返回 false，让渲染层给出「未能定位」。
+    # 先截出处理器区块：trustedSender 等片段在其它 handler 中也会出现，全文顺序检查会误判。
+    reveal_start = harness.find('ipcMain.handle("session-export:reveal"')
+    reveal_end = harness.find("\n  });", reveal_start)
+    if reveal_start < 0 or reveal_end < 0:
+        raise ValueError(f"{HARNESS} 缺少 session-export:reveal 处理器")
+    reveal = harness[reveal_start:reveal_end]
+    checked += _ordered(
+        (
+            'ipcMain.handle("session-export:reveal", (event): boolean => {',
+            "trustedSender(event);",
+            "if (!lastExportPath) return false;",
+            "if (!existsSync(lastExportPath)) return false;",
+            "shell.showItemInFolder(lastExportPath);",
+            "return true;",
+        ),
+        reveal,
+        HARNESS,
+    )
+    # 反向断言：整份主进程只有一处显示调用，且参数只能是主进程记录的保存路径。
+    if harness.count("shell.showItemInFolder(") != 1:
+        raise ValueError(f"{HARNESS} 只允许一处 shell.showItemInFolder 调用")
+    for argument in re.findall(r"shell\.showItemInFolder\(([^)]*)\)", reveal):
+        if argument.strip() != "lastExportPath":
+            raise ValueError(f"{HARNESS} 的显示调用只能使用 lastExportPath，不得传入渲染层提供的路径")
     # 反向断言：确认不能被短路，关闭不能绕过保存锁定，弹窗必须使用 requestClose。
     for forbidden in ("acknowledgePlaintext: true", "closeDisabled={false}", "onClose={onClose}",
                       "const requestClose = () => { onClose(); };"):
@@ -230,9 +258,24 @@ def check_export_dialog() -> int:
     return checked + 3
 
 
+def _check_documentation() -> None:
+    """技术参考的导出弹窗小节必须写明揭示前的存在性核对与对应反向断言。"""
+    document = _read(DOCUMENT)
+    heading = "### `check_export_dialog.py`"
+    start = document.find(heading)
+    if start < 0:
+        raise ValueError(f"{DOCUMENT} 缺少 {heading} 小节")
+    end = document.find("\n### ", start + len(heading))
+    section = document[start:end if end >= 0 else len(document)]
+    for fragment in ("主进程在显示前先核对最近一次导出的文件仍然存在", "不得在核对文件存在前调用显示"):
+        if fragment not in section:
+            raise ValueError(f"{DOCUMENT} 的导出弹窗小节缺少：{fragment}")
+
+
 def main() -> int:
     try:
         checked = check_export_dialog()
+        _check_documentation()
     except ValueError as error:
         print(f"导出弹窗核对失败，{error}", file=sys.stderr)
         return 2

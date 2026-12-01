@@ -382,6 +382,9 @@ function registerIPC(): void {
   ipcMain.handle("session-export:reveal", (event): boolean => {
     trustedSender(event);
     if (!lastExportPath) return false;
+    // 导出文件可能已被移动或删除；先核对仍存在于保存路径，再交给文件管理器，
+    // 否则 showItemInFolder 无目标可选中，渲染层却会显示「已显示」。
+    if (!existsSync(lastExportPath)) return false;
     shell.showItemInFolder(lastExportPath);
     return true;
   });
