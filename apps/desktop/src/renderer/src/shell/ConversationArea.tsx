@@ -19,6 +19,7 @@ import { useApprovalSubmission } from "../data/approvalSubmission";
 import { approvalDecisionText } from "../data/approvalCopy";
 import { approvalFocusTarget } from "../data/approvalFocusTarget";
 import { shouldFocusApprovalCard } from "../data/approvalNotificationFocus";
+import { shouldFocusContinuationTarget } from "../data/continuationFocus";
 import { recallablePrompts } from "../data/composerHistory";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import type { QueueRefreshResult } from "../data/queueRefresh";
@@ -386,6 +387,9 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** 续接回执：提交期间按钮禁用，结束后把焦点交回按钮或输入框。 */
+  const continuationFocus = useRef<"wait" | "loading" | null>(null);
+  const continuationButton = useRef<HTMLButtonElement>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
   const messageEditBusyNow = () => draftRef.current.pendingReads > 0 || draftRef.current.submitting;
@@ -568,6 +572,26 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     // 没有其它可处理审批：回到输入框，继续当前会话。
     textareaRef.current?.focus();
   }, [messages, focusAfterApproval]);
+  useLayoutEffect(() => {
+    const pending = continuationFocus.current;
+    if (!pending) return;
+    if (currentContinuationCheck?.submitting || currentContinuationCheck?.loading) { continuationFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    continuationFocus.current = null;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body;
+    const onTrigger = active === continuationButton.current || (active instanceof HTMLElement && active.dataset.continuationAction !== undefined);
+    const button = continuationButton.current;
+    if (button !== null && !button.disabled) {
+      if (!shouldFocusContinuationTarget(true, idle, onTrigger)) return;
+      button.focus();
+      return;
+    }
+    // 面板消失、按钮不可用或检查点不可续接：回到输入框继续当前会话。
+    const input = textareaRef.current;
+    if (!shouldFocusContinuationTarget(input !== null, idle, onTrigger)) return;
+    input?.focus();
+  }, [currentContinuationCheck, running, taskBlocked]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -670,8 +694,9 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
           {currentContinuationCheck.response.reasonCode ? `（${currentContinuationCheck.response.reasonCode}）` : ""}
         </p>}
         {currentContinuationCheck.response?.eligible && <button type="button" className="secondary-button turn-continuation-action"
+          ref={continuationButton} data-continuation-action="continue"
           disabled={Boolean(!harnessUp || currentContinuationCheck.submitting || currentContinuationCheck.uncertain || running || taskBlocked)}
-          onClick={onContinueInterruptedTurn}>
+          onClick={() => { continuationFocus.current = "wait"; void onContinueInterruptedTurn?.(); }}>
           {currentContinuationCheck.submitting ? "正在提交续接…" : currentContinuationCheck.uncertain ? "等待核对续接结果" : "继续中断回合"}
         </button>}
       </section>}
