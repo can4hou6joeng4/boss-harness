@@ -21,7 +21,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 STATUS = "apps/desktop/src/renderer/src/data/searchStatus.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED = 23
+EXPECTED = 25
 
 NODE_SCRIPT = """\
 import {
@@ -73,6 +73,20 @@ expect(
   same(searchEmptyCopy("", "ready", true, 3), {
     title: "所有聊天都已归档",
     hint: "可在底部勾选「含已归档」查看这 3 个聊天。",
+  }),
+);
+expect(
+  "空查询有归档旧内核空态",
+  same(searchEmptyCopy("", "ready", true, 3, false), {
+    title: "所有聊天都已归档",
+    hint: "当前内核不支持搜索已归档聊天；升级内核后可在搜索中包含归档。",
+  }),
+);
+expect(
+  "非空查询旧内核归档空态",
+  same(searchEmptyCopy("q", "ready", true, 2, false), {
+    title: "没有匹配的未归档聊天",
+    hint: "另有 2 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。",
   }),
 );
 expect(
@@ -171,9 +185,15 @@ FRAGMENTS = (
     "return `找到 ${chatCount} 个聊天`;",
     'return { title: "还没有聊天", hint: "创建聊天后，可以在这里快速找到它" };',
     "hiddenArchived = 0,",
+    "archivedSearchable = true,",
     "if (Number.isInteger(hiddenArchived) && hiddenArchived > 0) {",
+    "return archivedSearchable",
     'title: "所有聊天都已归档",',
     "hint: `可在底部勾选「含已归档」查看这 ${hiddenArchived} 个聊天。`,",
+    'hint: "当前内核不支持搜索已归档聊天；升级内核后可在搜索中包含归档。",',
+    "if (Number.isInteger(hiddenArchived) && hiddenArchived > 0 && !archivedSearchable) {",
+    'title: "没有匹配的未归档聊天",',
+    "hint: `另有 ${hiddenArchived} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。`,",
     "if (!searchMessages) {",
     'hint: "当前内核只按标题与项目搜索；升级内核后可搜索消息内容",',
     'if (messageState === "error") {',
@@ -201,6 +221,7 @@ ORDERED = (
     # 空态：空查询 → 未启用 → 失败 → 过长 → 过短 → 未完成 → 完整。
     (
         "if (!query.trim()) {",
+        "if (Number.isInteger(hiddenArchived) && hiddenArchived > 0 && !archivedSearchable) {",
         "if (!searchMessages) {",
         'if (messageState === "error") {',
         'if (messageState === "tooLong") {',
@@ -283,8 +304,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_search_status.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_search_status.py")
-    if "共 42 项结构、23 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 42 项结构、23 项行为")
+    if "共 49 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 49 项结构、25 项行为")
     return 2
 
 

@@ -60,16 +60,29 @@ export function searchEmptyCopy(
   messageState: MessageSearchState,
   searchMessages: boolean,
   hiddenArchived = 0,
+  archivedSearchable = true,
 ): SearchEmptyCopy {
   if (!query.trim()) {
     // 已归档聊天默认不显示；全部聊天都已归档时不能得出「还没有聊天」的结论。
     if (Number.isInteger(hiddenArchived) && hiddenArchived > 0) {
-      return {
-        title: "所有聊天都已归档",
-        hint: `可在底部勾选「含已归档」查看这 ${hiddenArchived} 个聊天。`,
-      };
+      return archivedSearchable
+        ? {
+          title: "所有聊天都已归档",
+          hint: `可在底部勾选「含已归档」查看这 ${hiddenArchived} 个聊天。`,
+        }
+        : {
+          title: "所有聊天都已归档",
+          hint: "当前内核不支持搜索已归档聊天；升级内核后可在搜索中包含归档。",
+        };
     }
     return { title: "还没有聊天", hint: "创建聊天后，可以在这里快速找到它" };
+  }
+  // 旧内核无法把归档纳入搜索；存在被排除的命中时说明原因，而不是断言「没有匹配」。
+  if (Number.isInteger(hiddenArchived) && hiddenArchived > 0 && !archivedSearchable) {
+    return {
+      title: "没有匹配的未归档聊天",
+      hint: `另有 ${hiddenArchived} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。`,
+    };
   }
   if (!searchMessages) {
     return {
