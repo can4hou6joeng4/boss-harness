@@ -2,10 +2,12 @@
 """核对搜索面板「含已归档」的本地偏好解析与回退。
 
 上次勾选「含已归档」后，重新打开搜索面板应保持勾选；首次使用、记录损坏或
-存储不可用时回到未勾选。这里固定命名空间键、只接受精确的 "1"、读写异常
-回退，并要求勾选切换统一经同一个函数写回记录。行为侧把真实
-`searchPreferences.ts` 与 `uiStorage.ts` 复制到临时目录、改写导入，由 Node
-注入可控 `localStorage` 驱动解析边界、读写与异常回退。
+存储不可用时回到未勾选。内核对端未声明归档搜索能力（`searchArchived` 为假）
+时，本地记录不得改变搜索范围。这里固定命名空间键、只接受精确的 "1"、读写
+异常回退，并要求勾选切换统一经同一个函数写回记录、结果路径只使用
+`effectiveIncludeArchived` 的有效值。行为侧把真实 `searchPreferences.ts` 与
+`uiStorage.ts` 复制到临时目录、改写导入，由 Node 注入可控 `localStorage`
+驱动解析边界、读写、异常回退与能力门组合。
 """
 
 from __future__ import annotations
@@ -21,11 +23,12 @@ MODULE = "apps/desktop/src/renderer/src/data/searchPreferences.ts"
 STORAGE = "apps/desktop/src/renderer/src/data/uiStorage.ts"
 COMPONENT = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 
-EXPECTED = 16
+EXPECTED = 20
 
 NODE_SCRIPT = """\
 import {
   SEARCH_ARCHIVED_KEY,
+  effectiveIncludeArchived,
   parseIncludeArchived,
   readIncludeArchived,
   rememberIncludeArchived,
@@ -89,6 +92,10 @@ try {
   writeRaised = true;
 }
 expect("写入异常不抛出", !writeRaised);
+expect("能力存在且记录勾选时纳入归档", effectiveIncludeArchived(true, true) === true);
+expect("能力存在但未勾选时不纳入", effectiveIncludeArchived(true, false) === false);
+expect("能力缺失时忽略本地勾选", effectiveIncludeArchived(false, true) === false);
+expect("能力缺失且未勾选时不纳入", effectiveIncludeArchived(false, false) === false);
 
 console.log(`PASS ${passed}`);
 """
@@ -102,6 +109,8 @@ MODULE_FRAGMENTS = (
     "return parseIncludeArchived(localStorage.getItem(SEARCH_ARCHIVED_KEY));",
     "export function rememberIncludeArchived(include: boolean): void {",
     'localStorage.setItem(SEARCH_ARCHIVED_KEY, include ? "1" : "0");',
+    "export function effectiveIncludeArchived(searchArchived: boolean, remembered: boolean): boolean {",
+    "return searchArchived && remembered;",
 )
 
 STORAGE_FRAGMENTS = (
@@ -109,12 +118,13 @@ STORAGE_FRAGMENTS = (
 )
 
 COMPONENT_FRAGMENTS = (
-    'import { readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";',
+    'import { effectiveIncludeArchived, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";',
     "const [includeArchived, setIncludeArchived] = useState(readIncludeArchived);",
     "const updateIncludeArchived = (include: boolean) => {",
     "setIncludeArchived(include);",
     "rememberIncludeArchived(include);",
     "setSelectedKey(null);",
+    "const includeArchivedScope = effectiveIncludeArchived(searchArchived, includeArchived);",
     "onChange={event => updateIncludeArchived(event.target.checked)}",
 )
 
@@ -174,7 +184,17 @@ def _check_structure() -> int:
         raise ValueError(f"{COMPONENT} 的勾选切换必须统一经 updateIncludeArchived 记录")
     if component.count("rememberIncludeArchived(") != 1:
         raise ValueError(f"{COMPONENT} 只能在切换函数里记录勾选")
-    return checked + 4
+    # 结果路径只认「能力存在且勾选」的有效值，不得直接用裸 includeArchived。
+    for banned, reason in (
+        ("{ includeArchived }", "会话行不得直接使用裸勾选值"),
+        ("MESSAGE_SEARCH_LIMIT, includeArchived)", "消息搜索请求必须使用有效值"),
+        ("visibleThreadSearchHits(hitBatch, query, includeArchived,", "消息命中过滤必须使用有效值"),
+        ("liveMessageSearchState(messageState, query, includeArchived,", "检索状态必须使用有效值"),
+        ("[query, searchMessages, includeArchived]", "effect 依赖必须使用有效值"),
+    ):
+        if banned in component:
+            raise ValueError(f"{COMPONENT} {reason}：出现 {banned}")
+    return checked + 9
 
 
 def _check_behaviors() -> int:
@@ -202,8 +222,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_search_preferences.py")
     if "(#check_search_preferencespy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_search_preferences.py 链接")
-    if "共 23 项结构、16 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 23 项结构、16 项行为")
+    if "共 31 项结构、20 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 31 项结构、20 项行为")
 
 
 def check_search_preferences() -> tuple[int, int]:
