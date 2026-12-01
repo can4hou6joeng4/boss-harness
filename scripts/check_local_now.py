@@ -8,8 +8,8 @@
 `clearInterval` 与 `document` 的可见性监听，由 Node 直接加载真实模块，核对
 默认定时器周期、自定义间隔、首次渲染不刷新、回调触发 dispatch、页面可见/隐藏
 时的刷新、注册与移除监听、清理停止定时器、`active=false` 不注册定时器与监听，
-以及每次渲染重新取当前时刻。结构侧另核对审批倒计时与驾驶舱时钟都复用该 hook，
-不再各自维护定时器。
+以及每次渲染重新取当前时刻。结构侧另核对审批倒计时、驾驶舱时钟、搜索面板与
+最近聊天页都复用该 hook，不再各自维护定时器或本地时钟状态。
 """
 
 from __future__ import annotations
@@ -25,6 +25,8 @@ SOURCE = "apps/desktop/src/renderer/src/data/useLocalNow.ts"
 VISIBILITY = "apps/desktop/src/renderer/src/data/visibilityRefresh.ts"
 DEADLINE = "apps/desktop/src/renderer/src/components/ApprovalDeadline.tsx"
 COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
+SEARCH = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
+RECENTS = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 
 EXPECTED = 22
 
@@ -171,6 +173,16 @@ COCKPIT_FRAGMENTS = (
     "const elapsedSeconds = updatedAt === null ? 0 : Math.max(0, (now - updatedAt) / 1000);",
 )
 
+SEARCH_FRAGMENTS = (
+    'import { useLocalNow } from "../data/useLocalNow";',
+    "const now = useLocalNow();",
+)
+
+RECENTS_FRAGMENTS = (
+    'import { useLocalNow } from "../data/useLocalNow";',
+    'const now = useLocalNow(page === "recents");',
+)
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -230,17 +242,22 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_local_now.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_local_now.py")
-    if "共 28 项结构、22 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 28 项结构、23 项行为")
+    if "共 36 项结构、22 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 36 项结构、22 项行为")
     return 2
 
 
 def _check_consumers() -> int:
     deadline = _read(DEADLINE)
     cockpit = _read(COCKPIT)
+    search = _read(SEARCH)
+    recents = _read(RECENTS)
     checked = _expect(DEADLINE_FRAGMENTS, deadline, DEADLINE)
     checked += _expect(COCKPIT_FRAGMENTS, cockpit, COCKPIT)
-    for name, text in ((DEADLINE, deadline), (COCKPIT, cockpit)):
+    checked += _expect(SEARCH_FRAGMENTS, search, SEARCH)
+    checked += _expect(RECENTS_FRAGMENTS, recents, RECENTS)
+    consumers = ((DEADLINE, deadline), (COCKPIT, cockpit), (SEARCH, search), (RECENTS, recents))
+    for name, text in consumers:
         for banned, reason in (("setInterval", "不得自建定时器"), ("setNow", "不得保留本地时钟状态")):
             if banned in text:
                 raise ValueError(f"{name} {reason}，必须复用本机时间 hook")
