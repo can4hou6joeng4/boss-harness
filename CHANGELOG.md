@@ -1,3 +1,8 @@
+## 0.2.0-rc.988 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.987` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.987，聚合 rc.982、rc.984、rc.985、rc.986、rc.987 五个源码候选（rc.983 与本次状态同步为工程项，不计），记录资产字节数与 SHA-256、tag 对象 `e4fa723d…` → `8e80fabe…`、下载复核、59 项内核源码与两种分发包隔离安装、主干 Build（46603158537）；发布后阈值重置 0/5；「已具备」补充侧栏归档 / 恢复后的焦点落点、恢复失败回焦与成功忙碌态、归档提示播报拆分 live region、提示按钮移出播报范围与任务队列播报收窄。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4113](https://github.com/can4hou6joeng4/boss-harness/issues/4113)
+- 源码候选更新为 npm `0.2.0-rc.988` 和 Python `0.2.0rc988`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.987 - 2026-12-01
 
 - 任务队列 live region 收窄到待处理计数：队列面板把整个 section 作为 `aria-live="polite"`，条目与所有操作按钮都在播报范围内，任何按钮文案变化都会触发整段队列重读。[Issue #4109](https://github.com/can4hou6joeng4/boss-harness/issues/4109) 新增 `queueLiveStatus.ts`：未截断时返回「队列：N 项待处理」，内核投影截断或界面只显示部分条目时补充「，界面显示 M 项」；`QueuePanel.tsx` 的 section 只保留 `aria-label="任务队列"`，用视觉隐藏的 `role="status"` 播报摘要，断连、批量结果与错误提示保留各自的 `role="status"`。新增 `scripts/check_queue_live_region.py`（13 项结构、4 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md` 同步。
