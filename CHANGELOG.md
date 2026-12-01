@@ -1,3 +1,9 @@
+## 0.2.0-rc.926 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.925` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.925`，记录该预发布聚合 rc.921–rc.925 五个源码候选、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46549607136）；「已具备」补充连接动作、分支切换失败、通知测试、任务核对与上下文面板动作的焦点接管。[Issue #3985](https://github.com/can4hou6joeng4/boss-harness/issues/3985)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.926` 和 Python `0.2.0rc926`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.925 - 2026-12-01
 
 - 上下文面板动作结束后保持键盘焦点：会话上下文面板的「刷新预算」「核对摘要状态」「生成整理计划」「开始压缩」「取消压缩」在动作期间禁用或整块替换，焦点从按钮退回页面，动作结束、控件恢复或替换后焦点不会回来。[Issue #3983](https://github.com/can4hou6joeng4/boss-harness/issues/3983) 新增 `contextPanelFocus.ts` 纯函数，`ContextPanel.tsx` 在点击时记录回执，等对应的忙碌态（`reading` / `planning` / `starting` / `cancelInFlight`）真正出现、再回到终态（成功或失败）后结算：原按钮恢复可用时交回该按钮；「开始压缩」后计划区被任务区替换、「取消压缩」后任务结束导致按钮消失时，按安全顺序回退到「核对摘要状态」或「刷新预算」；用户已移到别处时不抢占。`scripts/check_context_panel_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
