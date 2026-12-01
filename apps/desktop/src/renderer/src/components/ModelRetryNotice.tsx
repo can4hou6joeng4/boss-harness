@@ -39,6 +39,6 @@ export const ModelRetryNotice: React.FC<{ status: ModelRetryStatus; onDismiss?: 
       {detail && <p className="model-retry-detail">{detail}</p>}
       {status.phase === "waiting" && <p className="model-retry-hint">仅重发本次模型请求，不会重放已执行的工具；可随时停止。</p>}
     </div>
-    {onDismiss && status.phase !== "waiting" && <button type="button" className="model-retry-dismiss" aria-label="关闭重试提示" onClick={onDismiss}><IconClose size={12} /></button>}
+    {onDismiss && status.phase !== "waiting" && <button type="button" className="model-retry-dismiss" data-retry-dismiss aria-label="关闭重试提示" onClick={onDismiss}><IconClose size={12} /></button>}
   </div>;
 };
