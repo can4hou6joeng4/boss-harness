@@ -56,12 +56,17 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
       const target = modalReturnTarget(triggerUsable, fallback !== null);
       if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true });
       // 触发元素与弹窗同批卸载时（确认移除本地分组、删除聊天成功），此处它仍连接，
-      // 聚焦后随列表行一起删除，焦点落到页面根部。下一帧确认焦点确实丢失才补回退，
-      // 用户已移到别处时不抢占。
+      // 聚焦后随列表行一起删除，焦点落到页面根部。点击遮罩关闭时同理：清理在
+      // mousedown 处理器里同步执行，浏览器随后的默认行为又抢走焦点。下一帧确认焦点
+      // 确实丢失才修复，用户已移到别处时不抢占；重新判定触发元素可用性，这样未传
+      // returnFocus 的弹窗也能回到触发按钮，而不是只有少数调用方能兜底。
       requestAnimationFrame(() => {
         const active = document.activeElement;
         if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;
-        fallbackTarget()?.focus({ preventScroll: true });
+        const again = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest("[inert]") !== null, trigger === document.body);
+        const fallback = again ? null : fallbackTarget();
+        const retry = modalReturnTarget(again, fallback !== null);
+        if (retry === "trigger") trigger?.focus({ preventScroll: true }); else if (retry === "fallback") fallback?.focus({ preventScroll: true });
       });
     };
   }, []);
