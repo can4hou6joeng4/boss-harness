@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type ConnectionTarget, type ModelDescriptor, type ModelEffortChoice, type ModelProviderChoice, type ModelSettingsInput, type ModelSettingsView, type PlatformLoginStatus, type StartupDiagnosis } from "@boss-harness/protocol";
 import { harnessErrorText, connectionReport, configuredModels, harnessStatus, reconnectHarness } from "../data/harnessBridge";
+import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";
 import { shouldFocusConnectionAction, type ConnectionAction } from "../data/connectionActionFocus";
 import { shouldFocusModelAction } from "../data/modelActionFocus";
 import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from "../data/modelRestartGuard";
@@ -88,6 +89,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   const modelSaveButton = useRef<HTMLButtonElement>(null);
   const modelRestartButton = useRef<HTMLButtonElement>(null);
   const modelFocus = useRef<{ trigger: "save" | "restart"; phase: "wait" | "loading" } | null>(null);
+  // 线路核对是异步读取：连续重启或保存后，只有最新一次核对可以改写提示。
+  const routeAttempt = useRef(createAttemptToken());
   const clipboard = useClipboardCopy();
   // 动作回执：连接动作按钮在请求期间禁用，进入终态后把焦点交回动作区。
   const actionFocus = useRef<{ trigger: ConnectionAction; phase: "wait" | "loading"; fallbackOnly?: boolean } | null>(null);
@@ -233,6 +236,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
         // 回执中的 generation 用于识别此后的内核重建（含崩溃后的自动恢复）。
         onModelPendingRestartChange?.(true, result.generation);
+        // 保存后配置尚未生效：在途的线路核对来自旧配置，不能覆盖保存回执。
+        invalidateAttempts(routeAttempt.current);
         // 两种结果都要说明生效方式：端点与模型同样要等内核以新配置重启。
         setModelNotice(result.view.encryptionAvailable
           ? "模型配置已保存；重启内核后生效。"
@@ -254,13 +259,20 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
     }
     setModelRestartArmed(false);
     modelFocus.current = { trigger: "restart", phase: "wait" };
+    // 新一次重启：作废上一次重启后仍在途的线路核对。
+    invalidateAttempts(routeAttempt.current);
     setModelRestarting(true); setModelNotice(""); setModelNoticeWarn(false);
     void reconnectHarness()
       .then(status => {
         if (!mounted.current) return;
         setModelRestarting(false);
         setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
-        if (!status.running) { setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`); return; }
+        if (!status.running) {
+          // 重启失败：在途核对（来自上一次重启）不能覆盖失败文案。
+          invalidateAttempts(routeAttempt.current);
+          setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`);
+          return;
+        }
         // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
         onModelPendingRestartChange?.(false);
         void verifyKernelRoute();
@@ -273,10 +285,12 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   };
   // 重启只保证内核重新启动：读取模型目录，按保存的线路核对是否真正生效。
   const verifyKernelRoute = async (): Promise<void> => {
+    // 只接受最新一次核对：旧结论不能覆盖新提示、重启失败文案或保存回执。
+    const mine = startAttempt(routeAttempt.current);
     let models: ModelDescriptor[] | null = null;
     try { models = await configuredModels(); }
     catch { models = null; }
-    if (!mounted.current) return;
+    if (!mounted.current || !attemptCurrent(routeAttempt.current, mine)) return;
     const check = modelRouteCheck({ provider: modelView?.provider ?? "inherit", models });
     setModelNotice(check.text);
     setModelNoticeWarn(check.kind === "unavailable" || check.kind === "missing" || check.kind === "unreadable");

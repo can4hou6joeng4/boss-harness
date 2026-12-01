@@ -1364,7 +1364,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_model_route_check.py`
 
-`scripts/check_model_route_check.py` 核对重启内核后的模型线路核对：重启只保证内核进程重新启动，不保证保存的线路被内核解析或可用。`modelRouteCheck.ts` 保持纯函数，在 `model/list` 目录中按保存的 provider 查找同线路并区分六类结论：`active`（线路可用，报告 `provider · model`，模型名以内核为准）、`unavailable`（线路存在但 `available` 为 false，提示检查凭据与端点）、`missing`（目录中没有该线路）、`unreadable`（目录读取失败，不能当作没有线路）、`inherit`（报告继承启动环境的内核当前线路）与 `disabled`（`none` 不依赖目录，读取失败也确认模型调用已禁用）。`ConnectionSettings.tsx` 在重启成功后读取目录并据此给出提示，读取失败不覆盖重启结果、降级为「请在驾驶舱核对」；不可用、未报告与读取失败使用警示样式。反向断言：不得在未核对目录时声称配置已生效，线路核对必须经由纯函数。行为侧用 Node 直接加载真实模块核对 9 个用例（生效、不可用、缺失、读取失败、inherit、none、空目录、模型名以内核为准、继承线路不可用）。共 27 项结构、9 项行为。
+`scripts/check_model_route_check.py` 核对重启内核后的模型线路核对：重启只保证内核进程重新启动，不保证保存的线路被内核解析或可用。`modelRouteCheck.ts` 保持纯函数，在 `model/list` 目录中按保存的 provider 查找同线路并区分六类结论：`active`（线路可用，报告 `provider · model`，模型名以内核为准）、`unavailable`（线路存在但 `available` 为 false，提示检查凭据与端点）、`missing`（目录中没有该线路）、`unreadable`（目录读取失败，不能当作没有线路）、`inherit`（报告继承启动环境的内核当前线路）与 `disabled`（`none` 不依赖目录，读取失败也确认模型调用已禁用）。`ConnectionSettings.tsx` 在重启成功后读取目录并据此给出提示，读取失败不覆盖重启结果、降级为「请在驾驶舱核对」；不可用、未报告与读取失败使用警示样式。线路核对复用 `attemptToken` 的作废标记：每次核对领取递增标记，只有最新一次可以改写提示；保存成功（写保存回执前）、重启开始与重启失败（写失败文案前）都会作废在途核对，旧结论不能覆盖新提示、失败文案或保存回执。反向断言：不得在未核对目录时声称配置已生效，线路核对必须经由纯函数且检查最新标记，保存成功必须先作废在途核对再写回执。行为侧用 Node 直接加载真实模块核对 9 个用例（生效、不可用、缺失、读取失败、inherit、none、空目录、模型名以内核为准、继承线路不可用）。共 30 项结构、9 项行为。
 
 ### `check_model_test_pending.py`
 

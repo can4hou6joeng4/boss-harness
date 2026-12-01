@@ -35,26 +35,46 @@ ROUTE_FRAGMENTS = (
     "内核已重启，模型配置已生效（",
 )
 
-# 重启回执必须经目录核对：读取模型目录后再决定提示，读取失败降级到驾驶舱核对。
-VERIFY_FLOW = """    const check = modelRouteCheck({ provider: modelView?.provider ?? "inherit", models });
+# 重启回执必须经目录核对：读取模型目录后再决定提示，读取失败降级到驾驶舱核对；
+# 只有最新一次核对可以改写提示（复用 attemptToken 的作废标记）。
+VERIFY_FLOW = """    // 只接受最新一次核对：旧结论不能覆盖新提示、重启失败文案或保存回执。
+    const mine = startAttempt(routeAttempt.current);
+    let models: ModelDescriptor[] | null = null;
+    try { models = await configuredModels(); }
+    catch { models = null; }
+    if (!mounted.current || !attemptCurrent(routeAttempt.current, mine)) return;
+    const check = modelRouteCheck({ provider: modelView?.provider ?? "inherit", models });
     setModelNotice(check.text);
     setModelNoticeWarn(check.kind === "unavailable" || check.kind === "missing" || check.kind === "unreadable");"""
 
-RESTART_FLOW = """        if (!status.running) { setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`); return; }
+RESTART_FLOW = """        if (!status.running) {
+          // 重启失败：在途核对（来自上一次重启）不能覆盖失败文案。
+          invalidateAttempts(routeAttempt.current);
+          setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`);
+          return;
+        }
         // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
         onModelPendingRestartChange?.(false);
         void verifyKernelRoute();"""
 
+RESTART_START_FLOW = """    // 新一次重启：作废上一次重启后仍在途的线路核对。
+    invalidateAttempts(routeAttempt.current);
+    setModelRestarting(true); setModelNotice(""); setModelNoticeWarn(false);"""
+
+SAVE_INVALIDATE_FLOW = """        // 保存后配置尚未生效：在途的线路核对来自旧配置，不能覆盖保存回执。
+        invalidateAttempts(routeAttempt.current);"""
+
 FORM_FRAGMENTS = (
+    'import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";',
     'import { harnessErrorText, connectionReport, configuredModels, harnessStatus, reconnectHarness } from "../data/harnessBridge";',
     'import { modelRouteCheck } from "../data/modelRouteCheck";',
     "const [modelNoticeWarn, setModelNoticeWarn] = useState(false);",
+    "const routeAttempt = useRef(createAttemptToken());",
     "const verifyKernelRoute = async (): Promise<void> => {",
-    "let models: ModelDescriptor[] | null = null;",
-    "try { models = await configuredModels(); }",
-    "catch { models = null; }",
     VERIFY_FLOW,
     RESTART_FLOW,
+    RESTART_START_FLOW,
+    SAVE_INVALIDATE_FLOW,
     'className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`}',
 )
 
@@ -131,6 +151,14 @@ def _check_structure() -> int:
     if "modelRouteCheck(" not in verify_body:
         raise ValueError(f"{FORM} 的线路核对必须经由纯函数判定")
     structure += 3
+    if "attemptCurrent(routeAttempt.current, mine)" not in verify_body:
+        raise ValueError(f"{FORM} 的线路核对必须只接受最新一次结果")
+    save_start = form.index("const saveModel = (): void => {")
+    save_end = form.index("const restartModelKernel = (): void => {")
+    save_body = form[save_start:save_end]
+    if save_body.index("invalidateAttempts(routeAttempt.current)") > save_body.index("setModelNotice(result.view.encryptionAvailable"):
+        raise ValueError(f"{FORM} 的保存成功必须先作废在途线路核对再写回执")
+    structure += 2
     return structure
 
 

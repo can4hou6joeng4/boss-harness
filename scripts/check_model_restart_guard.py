@@ -46,6 +46,8 @@ CONFIRM_FLOW = """    // 有进行中的回合时第一次点击只进入确认�
     }
     setModelRestartArmed(false);
     modelFocus.current = { trigger: "restart", phase: "wait" };
+    // 新一次重启：作废上一次重启后仍在途的线路核对。
+    invalidateAttempts(routeAttempt.current);
     setModelRestarting(true); setModelNotice(""); setModelNoticeWarn(false);
     void reconnectHarness()"""
 
