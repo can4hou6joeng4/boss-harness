@@ -1,3 +1,8 @@
+## 0.2.0-rc.978 - 2026-12-01
+
+- 分支切换归档提示说明分组可能未显示：归档会话打开「会话分支」时固定提示「请先在侧栏『已归档』中恢复会话」，但该分组是本地显示偏好且默认关闭，侧栏也可能收起，用户按提示找不到入口。[Issue #4089](https://github.com/can4hou6joeng4/boss-harness/issues/4089) 把 `branchSwitchBlock` 与参数类型移入纯模块 `branchSwitchBlock.ts`，归档提示改为先说明在侧栏恢复会话，并说明「已归档」分组未显示时可先在侧栏显示选项中开启；`useSessionBranches.ts` 只保留再导出，`App.tsx` 两处调用不变。新增 `scripts/check_branch_switch_block.py`，用 Node 加载真实模块核对阻断优先级与 12 个分支，固定再导出、两处接线与文档说明，共 15 项结构、12 项行为；`docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md` 同步，CI 新增对应步骤。
+- 源码候选更新为 npm `0.2.0-rc.978` 和 Python `0.2.0rc978`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.977 - 2026-12-01
 
 - 最近聊天归档空态说明归档聊天被隐藏：归档聊天全部被本地隐藏且侧栏「已归档」分组已显示时，最近聊天页仍写「可在侧栏「已归档」查看」，但分组实际为空，只提示已隐藏；带筛选的无匹配提示同样指向空分组。[Issue #4087](https://github.com/can4hou6joeng4/boss-harness/issues/4087) 新增 `recentsArchivedNotice.ts` 的 `archivedRecentsNotice({ total, visible, sidebarVisible, filtered })`，按归档总数、侧栏实际可见数与分组显示状态生成两条分支文案，全部隐藏时说明在分组中被隐藏并提示开启「显示已隐藏的聊天」；`AppShell.tsx` 用 `archivedSessions` 按 `showHidden` 与隐藏集合计算可见数并传给 `WorkspacePages.tsx`，筛选无匹配与空态共用该模块。`scripts/check_workspace_empty_states.py` 固定接线、文案与反向断言，并用 Node 加载真实模块覆盖 8 个分支，结构 54 → 69、行为 21 → 29，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
