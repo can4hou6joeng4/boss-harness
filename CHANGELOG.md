@@ -1,3 +1,8 @@
+## 0.2.0-rc.967 - 2026-12-01
+
+- 最近聊天空态说明聊天都已归档：所有聊天都已归档时，「最近聊天」页只显示「还没有聊天 / 创建任务后，聊天会保存在本地并出现在这里」，用户可能以为聊天被删除；有筛选词的空匹配已经会说明归档数量，完全为空这条路没有。[Issue #4067](https://github.com/can4hou6joeng4/boss-harness/issues/4067) `WorkspacePages.tsx` 在无筛选、无未归档会话且 `archivedCount > 0` 时改用 `data-recents-empty="archived"` 空态，显示「所有聊天都已归档」、归档数量与侧栏「已归档」入口，并保留「开始一个任务」；没有归档聊天时保持「还没有聊天」。`scripts/check_workspace_empty_states.py` 固定新空态的标记、文案与入口，结构 37 → 41、行为 16 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.967` 和 Python `0.2.0rc967`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.966 - 2026-12-01
 
 - 归档专属搜索空态加入输入框描述：rc.965 让归档空态按条件带 `role="status"`，但空态在弹窗打开时就已渲染时，部分读屏不会主动播报初始内容；输入框的 `aria-describedby` 仍只指向状态行，聚焦时也听不到归档说明。[Issue #4065](https://github.com/can4hou6joeng4/boss-harness/issues/4065) `SearchDialog.tsx` 抽出 `emptyVisible` 作为空态渲染条件，只有空态实际渲染时才分配稳定 id；归档专属空态出现时，输入框的 `aria-describedby` 同时指向状态行与空态，聚焦即可读到说明；未渲染时不会留下悬空引用，普通空态不进入描述。`scripts/check_search_preferences.py` 固定可见性条件、id 与描述关联并加反向断言，结构 50 → 52、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。

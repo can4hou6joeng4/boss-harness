@@ -22,6 +22,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 MARKER = re.compile(r'data-(recents|library)-empty="([a-z-]+)"')
 EMPTY_STATES = (
     ("recents-none", "最近聊天无会话", ("还没有聊天", "开始一个任务", "onClick={onNewTask}")),
+    ("recents-archived", "最近聊天全部归档", ("所有聊天都已归档", "可在侧栏「已归档」查看", "开始一个任务", "onClick={onNewTask}")),
     ("recents-no-match", "最近聊天无匹配", ("没有找到匹配的聊天", "清空筛选", 'onClick={() => setQuery("")}')),
     ("library-no-match", "资料库无匹配", ("没有匹配的文件或来源", "清空筛选", 'onClick={() => setLibraryQuery("")}')),
     ("library-no-file-match", "资料库文件无匹配", ("没有匹配的文件", "清空筛选", 'onClick={() => setLibraryQuery("")}')),
@@ -113,6 +114,9 @@ def _check_behaviors() -> int:
         '<button type="button" onClick={() => setQuery("")}>清空筛选</button></div>\n'
         '<div className="page-empty recent-empty" data-recents-empty="none"><h2>还没有聊天</h2>'
         '<button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>\n'
+        '<div className="page-empty recent-empty" data-recents-empty="archived"><h2>所有聊天都已归档</h2>'
+        '<p>3 个已归档聊天不在最近聊天中显示，可在侧栏「已归档」查看。</p>'
+        '<button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>\n'
         '<div className="page-empty-note page-empty-action" data-library-empty="no-match">'
         '<p>没有匹配的文件或来源。</p>'
         '<button type="button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>\n'
@@ -144,7 +148,7 @@ def _check_behaviors() -> int:
         len(_problems(sample.replace('onClick={() => setQuery("")}', 'onClick={() => setFile(null)}'))),
         1, "最近聊天清空按钮用错设置函数")
     checked += _expect_value(
-        len(_problems(sample.replace(' onClick={onNewTask}', ''))), 1, "无会话空态缺少开始入口")
+        len(_problems(sample.replace(' onClick={onNewTask}', ''))), 2, "最近聊天空态缺少开始入口")
     checked += _expect_value(
         len(_problems(sample.replace('data-library-empty="no-match"', 'data-library-empty="none"'))),
         1, "缺少资料库空状态标记")
@@ -207,8 +211,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_workspace_empty_states.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_workspace_empty_states.py")
-    if "共 37 项结构、16 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 37 项结构、16 项行为")
+    if "共 41 项结构、16 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 41 项结构、16 项行为")
     return 2
 
 

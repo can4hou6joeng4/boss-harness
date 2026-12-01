@@ -61,7 +61,9 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
     <div className="recent-table">{recentRows.map(({ session, project }) => <button className="recent-row" key={session.id} onClick={() => onSelect(session)}><span className="recent-row-icon"><IconHistory size={18} /></span><span><strong>{session.title}</strong><small>{project}</small></span><time dateTime={session.updatedAt}>{session.updatedAt ? formatRelativeTime(session.updatedAt, now) : session.timeAgo}</time><IconChevronRight size={14} /></button>)}
     {!recentRows.length && (query.trim()
       ? <div className="page-empty-note page-empty-action" data-recents-empty="no-match"><p>{archivedCount > 0 ? `没有找到匹配的聊天。${archivedCount} 个已归档聊天不在最近聊天中显示，可在侧栏「已归档」查看。` : "没有找到匹配的聊天。"}</p><button type="button" className="subtle-button" onClick={() => setQuery("")}>清空筛选</button></div>
-      : <div className="page-empty recent-empty" data-recents-empty="none"><IconHistory size={36} /><h2>还没有聊天</h2><p>创建任务后，聊天会保存在本地并出现在这里，可以从最近的位置继续。</p><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></div>)}</div></div>;
+      : archivedCount > 0
+        ? <div className="page-empty recent-empty" data-recents-empty="archived"><IconHistory size={36} /><h2>所有聊天都已归档</h2><p>{archivedCount} 个已归档聊天不在最近聊天中显示，可在侧栏「已归档」查看。</p><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></div>
+        : <div className="page-empty recent-empty" data-recents-empty="none"><IconHistory size={36} /><h2>还没有聊天</h2><p>创建任务后，聊天会保存在本地并出现在这里，可以从最近的位置继续。</p><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></div>)}</div></div>;
   if (page === "library") {
     const files = collectLibraryFiles(messages);
     const sources = collectLibrarySources(messages);
