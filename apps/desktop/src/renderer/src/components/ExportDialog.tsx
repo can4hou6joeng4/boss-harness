@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionExportSaveRequest, SessionExportSaveResult } from "@boss-harness/protocol";
 import { safeSlice } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
@@ -7,6 +7,7 @@ import { useClipboardCopy } from "../data/clipboardCopy";
 import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";
 import { readExportDefaults, rememberExportDefaults } from "../data/exportDefaults";
 import { savedExportResult } from "../data/exportReceipt";
+import { shouldFocusExportSave } from "../data/exportSaveFocus";
 import "../styles/context-panel.css";
 
 type ExportView = SessionExportSaveRequest["view"];
@@ -49,6 +50,9 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
   const clipboard = useClipboardCopy();
   const revealAttempt = useRef(createAttemptToken());
   const version = useRef(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  /** 导出回执：系统保存对话框与写盘期间按钮被禁用，结束后（含失败 / 取消）恢复时把焦点交回该按钮。 */
+  const saveFocus = useRef<"wait" | "loading" | null>(null);
   const targetId = target?.threadId ?? null;
   // 打开新目标时递增版本，使旧目标尚未返回的回执失效。
   const previousTargetId = useRef(targetId);
@@ -72,15 +76,30 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
     clipboard.reset();
     return () => { invalidateAttempts(revealAttempt.current); };
   }, [status, targetId, clipboard.reset]);
+  const saving = status.kind === "saving";
+  // 结算导出回执：等按钮真正进入禁用态，再在回到终态、按钮恢复后把焦点交回。
+  // 用户已把焦点移到弹窗内其它控件时不抢占。
+  useLayoutEffect(() => {
+    const pending = saveFocus.current;
+    if (!pending) return;
+    if (saving) { saveFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    saveFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.exportSave !== undefined;
+    const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-export-save]") ?? null;
+    if (!shouldFocusExportSave(button !== null && !button.disabled, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [saving]);
   if (!target) return null;
   const { threadId } = target;
   const effectiveView: ExportView = branchViews ? view : "log";
-  const saving = status.kind === "saving";
   // 在途请求已按点击时的选项构造；完成前锁定选项与关闭入口，避免界面与文件内容脱节。
   const requestClose = () => { if (!saving) onClose(); };
   const blocked = !connected || !window.boss?.exportSession || saving || (includeToolResults && !acknowledged);
   const save = async () => {
     const mine = ++version.current;
+    saveFocus.current = "wait";
     setStatus({ kind: "saving" });
     try {
       const response: unknown = await window.boss.exportSession({ threadId, view: effectiveView, format, includeToolResults,
@@ -113,7 +132,7 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
     }
   };
   return <ModalSurface title="导出会话" onClose={requestClose} className="context-panel export-dialog" closeDisabled={saving}>
-    <div className="dialog-form">
+    <div className="dialog-form" ref={rootRef}>
       <div className="context-panel-owner" data-export-owner={threadId}><strong>{target.title || "当前会话"}</strong><code>{threadId}</code></div>
       <p className="context-panel-note">导出目标在打开此窗口时确定；即使其他会话的通知切换了背景会话，这里仍导出上面这条。</p>
       <p className="context-panel-source" data-export-note>导出用于复盘与提交问题报告。内核默认脱敏：凭据、令牌、环境变量、本机绝对路径与附件内容不导出；工具结果只保留调用名、执行状态与结果结构，候选人个人信息按工具数据中识别到的字段值打码（未出现在工具数据中的姓名、联系方式可能无法识别，对外发送前请自行核对）。文件由主进程写入你选择的位置。</p>
