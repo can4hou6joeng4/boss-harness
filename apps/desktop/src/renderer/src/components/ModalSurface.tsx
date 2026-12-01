@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconClose } from "./Icons";
 import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, modalTriggerSource, shouldRepairModalFocus } from "../data/modalFocus";
+import { isTopModal, popModal, pushModal } from "../data/modalStack";
 export function ModalSurface({ title, onClose, children, className = "", closeDisabled = false, returnFocus }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean; /** 原触发元素已随菜单或列表项卸载时的回退焦点目标。 */ returnFocus?: () => HTMLElement | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const modalId = useRef(Symbol("modal-surface"));
   const close = useRef(onClose); close.current = onClose;
   const closable = useRef(!closeDisabled); closable.current = !closeDisabled;
   const returnFocusRef = useRef(returnFocus); returnFocusRef.current = returnFocus;
@@ -15,8 +17,9 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
     // 就是这个仍然有效的目标，而不是即将随旧弹窗卸载的按钮。
     triggerRef.current = modalTriggerSource(document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const trigger = triggerRef.current;
-    const siblings = Array.from(document.body.children).filter((el): el is HTMLElement => el instanceof HTMLElement && el !== backdropRef.current).map(el => ({ el, inert: el.inert }));
-    siblings.forEach(({ el }) => { el.inert = true; });
+    // 浮层可能因异步回调与另一个浮层并存（队列读取返回、通知切换会话）。登记到共享栈，
+    // 背景 inert 与键盘处理由栈统一裁决，关闭顺序不再影响主界面的可交互状态。
+    if (backdropRef.current) pushModal(modalId.current, backdropRef.current);
     const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>("input,button,textarea,select,a[href],[tabindex]") ?? [])].filter(el => el.tabIndex >= 0 && !el.matches(":disabled,[aria-disabled='true']") && !el.closest("[inert]") && el.getClientRects().length > 0);
     // 只有首次聚焦调整光标；焦点从弹窗外部被拉回时不再改写用户已有的选区。
     let initialFocus = true;
@@ -32,6 +35,8 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
     };
     focusFirst();
     const handle = (event: KeyboardEvent) => {
+      // 另一个浮层后挂载时由它接管键盘；较低层直接放行，不能关闭自己或吞掉按键。
+      if (!isTopModal(modalId.current)) return;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); if (closable.current) close.current(); }
       if (event.key === "Tab") {
@@ -41,7 +46,10 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
         else if (!event.shiftKey && (document.activeElement === last || !ref.current?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
       }
     };
-    const focus = (event: FocusEvent) => { if (event.target instanceof Node && !ref.current?.contains(event.target)) focusFirst(); };
+    const focus = (event: FocusEvent) => {
+      if (!isTopModal(modalId.current)) return;
+      if (event.target instanceof Node && !ref.current?.contains(event.target)) focusFirst();
+    };
     document.addEventListener("keydown", handle, true); document.addEventListener("focusin", focus);
     const fallbackTarget = () => {
       const fallback = returnFocusRef.current?.() ?? null;
@@ -49,8 +57,9 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
     };
     return () => {
       document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus);
-      // 先恢复 inert 再判断可用性：顺序反过来会把仍在 inert 的回退目标误判为不可用。
-      siblings.forEach(({ el, inert }) => { el.inert = inert; });
+      // 先按新栈重算 inert 再判断可用性：顺序反过来会把仍在 inert 的回退目标误判为不可用，
+      // 或把已经恢复可用的触发元素误判为不可用。
+      popModal(modalId.current);
       const triggerUsable = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest("[inert]") !== null, trigger === document.body);
       const fallback = triggerUsable ? null : fallbackTarget();
       const target = modalReturnTarget(triggerUsable, fallback !== null);

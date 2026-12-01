@@ -1,3 +1,10 @@
+## 0.2.0-rc.1026 - 2026-12-02
+
+- 两个模态浮层同时打开时不再冻结主界面（[Issue #4203](https://github.com/can4hou6joeng4/boss-harness/issues/4203)）：队列「查看完整输入」的 `queue/get` 读取在途时打开撤回确认框，或读取期间用快捷键打开设置等浮层，读取返回后完整输入框会再挂载，形成两个 `ModalSurface`／`SettingsDialog` 并存。各浮层此前各自保存和恢复背景 inert 快照：先关闭先挂载的浮层时 `#root` 被恢复为未 inert，再关闭最后一个浮层时又把它永久写回 inert，主界面点击与聚焦全部失效，只能刷新窗口；Esc 只会关闭先注册的下层浮层，Tab 焦点循环也因下层子树被 inert 而失效。
+- 新增 `modalStack.ts` 共享模态栈：`ModalSurface` 与 `SettingsDialog` 在 layout effect 内登记、清理时注销；只有栈顶浮层响应 Esc、Tab 与焦点拉回，较低层直接放行；背景 inert 按当前栈重算，栈空时恢复元素原值，关闭顺序不再影响结果；设置页的滚动锁定按栈引用，最后一个浮层关闭才恢复。焦点回退仍在 inert 重算之后判断触发元素可用性，既有语义不变。
+- 新增 `check_modal_stack.py`：静态核对模块与两个组件的接入（含较低层守卫，反向断言不得再保存各自快照），并用 Node 桩 DOM 直接加载真实模块核对 20 个状态：两种关闭顺序、原 inert 保留、滚动锁定计数、重复登记与重复出栈幂等、严格模式重挂载、栈非空期间新背景元素。`check_remove_project_focus.py` 与 `check_settings_focus.py` 的清理片段同步到新机制。共 39 项结构、20 项行为，CI 与技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1026` 和 Python `0.2.0rc1026`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1025 - 2026-12-02
 
 - README 增加「界面预览」小节（文档项，[Issue #4200](https://github.com/can4hou6joeng4/boss-harness/issues/4200)）：四张来自浏览器预览模式的截图（首页、最近聊天、会话中的敏感操作审批与文件变更、技能与工具），2x2 布局，注明使用仓库内置示例数据，不含真实候选人、招聘记录、凭据或本机路径。截图宽度 1440，单张 130–266 KiB。

@@ -96,14 +96,19 @@ function runCleanup(trigger: ElementStub | null, fallback: ElementStub | null): 
   const sibling = element();
   sibling.inert = true;
   const siblings = [{ el: sibling, inert: false }];
+  const modalId = { current: Symbol("modal") };
+  // 栈行为本身由 check_modal_stack.py 覆盖；这里模拟关闭最后一个浮层时恢复背景。
+  const popModal = (): void => { siblings.forEach(item => { item.el.inert = item.inert; }); };
   const build = new Function(
     "handle", "focus", "trigger", "siblings", "fallbackTarget", "modalTriggerUsable",
-    "modalReturnTarget", "shouldRepairModalFocus", "document", "requestAnimationFrame", `return (${cleanupSource});`,
+    "modalReturnTarget", "shouldRepairModalFocus", "document", "requestAnimationFrame",
+    "popModal", "modalId", `return (${cleanupSource});`,
   );
   const cleanup = build(
     () => {}, () => {}, trigger, siblings, () => fallback,
     modalTriggerUsable, modalReturnTarget, shouldRepairModalFocus,
     documentStub, (callback: () => void) => { frames.push(callback); },
+    popModal, modalId,
   ) as () => void;
   cleanup();
   return { frames, siblings };
@@ -195,13 +200,14 @@ MODAL_SURFACE_FRAGMENTS = (
     'if (retry === "trigger") trigger?.focus({ preventScroll: true }); else if (retry === "fallback") fallback?.focus({ preventScroll: true });',
 )
 
-# 清理函数的控制流整段固定：从移除监听开始，恢复 inert、选择并聚焦目标、下一帧确认
-# 焦点确实丢失后再补回退，中间不得插入、删除或换序任何语句（包括提前 return）。
+# 清理函数的控制流整段固定：从移除监听开始，按共享模态栈重算 inert、选择并聚焦目标、
+# 下一帧确认焦点确实丢失后再补回退，中间不得插入、删除或换序任何语句（包括提前 return）。
 CLEANUP_FLOW = (
     "    return () => {\n"
     '      document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus);\n'
-    "      // 先恢复 inert 再判断可用性：顺序反过来会把仍在 inert 的回退目标误判为不可用。\n"
-    "      siblings.forEach(({ el, inert }) => { el.inert = inert; });\n"
+    "      // 先按新栈重算 inert 再判断可用性：顺序反过来会把仍在 inert 的回退目标误判为不可用，\n"
+    "      // 或把已经恢复可用的触发元素误判为不可用。\n"
+    "      popModal(modalId.current);\n"
     '      const triggerUsable = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest("[inert]") !== null, trigger === document.body);\n'
     "      const fallback = triggerUsable ? null : fallbackTarget();\n"
     "      const target = modalReturnTarget(triggerUsable, fallback !== null);\n"
