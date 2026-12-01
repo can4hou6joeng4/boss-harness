@@ -755,6 +755,8 @@ jobs:
         run: python scripts/check_modal_focus.py
       - name: Verify remove project focus
         run: python scripts/check_remove_project_focus.py
+      - name: Verify sidebar dialog focus
+        run: python scripts/check_sidebar_dialog_focus.py
       - name: Verify skill focus
         run: python scripts/check_skill_focus.py
       - name: Verify queue skill notice

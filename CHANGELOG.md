@@ -1,3 +1,8 @@
+## 0.2.0-rc.991 - 2026-12-01
+
+- 从侧栏菜单打开的对话框关闭后保持键盘焦点：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」会先关闭菜单再打开弹窗，`ModalSurface` 捕获的触发元素是随后卸载的菜单项；取消或完成后弹窗只尝试交还该菜单项，焦点落到页面根部。[Issue #4118](https://github.com/can4hou6joeng4/boss-harness/issues/4118) 三个弹窗把 `returnFocus` 指向 rc.990 引入的侧栏主分组标题 ref；从标题栏打开时触发元素仍然连接，`modalReturnTarget` 继续优先交还触发元素，原有路径不变。新增 `scripts/check_sidebar_dialog_focus.py`（9 项结构、4 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.991` 和 Python `0.2.0rc991`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.990 - 2026-12-01
 
 - 移除本地分组后保持键盘焦点：项目菜单的「移除本地分组」打开确认弹窗，`ModalSurface` 记录的触发元素是随后卸载的菜单项；确认后项目行也随分组删除，关闭时无处交还焦点，落到页面根部。[Issue #4115](https://github.com/can4hou6joeng4/boss-harness/issues/4115) `modalFocus.ts` 新增 `modalReturnTarget(triggerUsable, fallbackUsable)`：触发元素可用时优先交还，否则使用调用方提供的回退目标，两者都不可用时不移动焦点；`ModalSurface` 新增可选 `returnFocus`，仅在触发元素不可用时解析并再次检查连接与 inert；`ProjectSidebar` 接受外层 `mainHeadingRef` 暴露主分组标题，`AppShell` 把该 ref 交给「移除本地分组」弹窗。新增 `scripts/check_remove_project_focus.py`（28 项结构、4 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
