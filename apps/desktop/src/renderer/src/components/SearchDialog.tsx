@@ -66,11 +66,11 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   };
   // 开关只在能力存在时显示；隐藏时本地记录不参与搜索范围，能力恢复后仍按原勾选恢复。
   const includeArchivedScope = effectiveIncludeArchived(searchArchived, includeArchived);
-  // 开关关闭时空态可能被误读为「没有这个聊天」；统计被排除的归档命中，供空态说明。
-  const hiddenArchivedCount = searchArchived && !includeArchived && query.trim()
+  // 开关关闭时统计被排除的归档聊天：查询非空用于状态行提示，空查询用于空态说明。
+  const hiddenArchivedCount = searchArchived && !includeArchived
     ? sessionRows(folders, query, { includeArchived: true }).filter(row => row.session.archived === true).length
     : 0;
-  const archivedHint = hiddenArchivedHint(hiddenArchivedCount);
+  const archivedHint = query.trim() ? hiddenArchivedHint(hiddenArchivedCount) : null;
   const rows = sessionRows(folders, query, { includeArchived: includeArchivedScope });
   const allRows = sessionRows(folders, "", { includeArchived: includeArchivedScope });
   const rowsById = new Map(allRows.map(row => [row.session.id, row]));
@@ -84,7 +84,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   const messageOptions = options.filter((option): option is Extract<SearchOption, { kind: "message" }> => option.kind === "message");
   const sessionOptions = options.filter((option): option is Extract<SearchOption, { kind: "session" }> => option.kind === "session");
   // 状态行与空态必须与实际完成的搜索范围一致：消息搜索失败或未启用时不能宣称消息没有命中。
-  const empty = searchEmptyCopy(query, shownMessageState, searchMessages);
+  const empty = searchEmptyCopy(query, shownMessageState, searchMessages, hiddenArchivedCount);
   const status = searchStatusText(query, rows.length, messageOptions.length, shownMessageState, hitsTruncated);
   const inputRef = useRef<HTMLInputElement>(null), resultsRef = useRef<HTMLDivElement>(null);
   const recentRef = useRef<HTMLDivElement>(null);
