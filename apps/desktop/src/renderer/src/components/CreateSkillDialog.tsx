@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { SkillDescriptor } from "@boss-harness/protocol";
 import { createSkill, harnessErrorText } from "../data/harnessBridge";
 import { skillDescriptorOf } from "../data/skillCatalog";
 import { skillDialogCloseIntent } from "../data/skillEditorClose";
+import { shouldFocusSkillSubmit } from "../data/skillSubmitFocus";
 import { ModalSurface } from "./ModalSurface";
 import "../styles/skill-editor.css";
 
@@ -39,6 +40,9 @@ export function CreateSkillDialog(props: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [confirmClose, setConfirmClose] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  /** 提交回执：写入期间按钮被禁用，结束后（含失败）恢复时把焦点交回提交按钮。 */
+  const submitFocus = useRef<"wait" | "loading" | null>(null);
   const content = buildContent(id.trim(), name, description, body);
   const bytes = byteLength(content);
   const idValid = ID_PATTERN.test(id.trim());
@@ -47,6 +51,21 @@ export function CreateSkillDialog(props: Props) {
   const canSave = idValid && bodyValid && !overLimit && !saving;
   const dirty = id.trim() !== "" || name.trim() !== "" || description.trim() !== "" || body.trim() !== "";
   const root = props.root ?? ".boss-harness/skills";
+
+  // 结算提交回执：等按钮真正进入禁用态，失败恢复后再把焦点交回提交按钮；
+  // 用户已把焦点移到弹窗内其它控件时不抢占。
+  useLayoutEffect(() => {
+    const pending = submitFocus.current;
+    if (!pending) return;
+    if (saving) { submitFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    submitFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.skillSubmit !== undefined;
+    const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-skill-submit]") ?? null;
+    if (!shouldFocusSkillSubmit(button !== null && !button.disabled, active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [saving]);
 
   // 关闭、Esc、遮罩与右上角按钮共用同一入口：创建中不关闭，已填写内容先提示一次。
   const requestClose = () => {
@@ -59,6 +78,7 @@ export function CreateSkillDialog(props: Props) {
 
   const submit = async () => {
     if (!canSave) return;
+    submitFocus.current = "wait";
     setSaving(true); setError(""); setConfirmClose(false);
     try {
       const result = await createSkill(id.trim(), content);
@@ -77,7 +97,7 @@ export function CreateSkillDialog(props: Props) {
   };
 
   return <ModalSurface title="新建工作区技能" onClose={requestClose} closeDisabled={saving} className="compact-dialog">
-    <div className="dialog-form skill-editor-form">
+    <div className="dialog-form skill-editor-form" ref={rootRef}>
       <p className="dialog-note">只会新建，不会覆盖已有技能。创建后仍需在输入区选择，才会作为上下文注入。</p>
       <p className="skill-editor-path">写入：<code>{root}/{id.trim() || "<id>"}/SKILL.md</code></p>
       <label>技能 id
@@ -98,7 +118,7 @@ export function CreateSkillDialog(props: Props) {
       {error && <p className="skill-editor-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary-button" onClick={requestClose} disabled={saving}>取消</button>
-        <button type="button" className="solid-button" onClick={() => { void submit(); }} disabled={!canSave}>{saving ? "正在创建…" : "创建技能"}</button>
+        <button type="button" className="solid-button" data-skill-submit onClick={() => { void submit(); }} disabled={!canSave}>{saving ? "正在创建…" : "创建技能"}</button>
       </div>
     </div>
   </ModalSurface>;
