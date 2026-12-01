@@ -22,6 +22,7 @@ import { shouldFocusApprovalCard } from "../data/approvalNotificationFocus";
 import { shouldFocusContinuationTarget } from "../data/continuationFocus";
 import { shouldFocusRetryDismissTarget } from "../data/retryDismissFocus";
 import { shouldFocusBranchSummaryTarget } from "../data/branchSummaryFocus";
+import { shouldFocusFocusMissDismissTarget } from "../data/focusMissDismissFocus";
 import { recallablePrompts } from "../data/composerHistory";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import type { QueueRefreshResult } from "../data/queueRefresh";
@@ -398,6 +399,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const branchSummaryFocus = useRef<{ threadId: string; phase: "cancel" | "cancel-loading" | "dismiss" } | null>(null);
   const branchSummaryCancelButton = useRef<HTMLButtonElement>(null);
   const branchSummaryDismissButton = useRef<HTMLButtonElement>(null);
+  /** 定位失败提示关闭回执：提示移除后把焦点交回输入框；按会话记录，切换会话不误接管。 */
+  const focusMissDismissFocus = useRef<string | null>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
   const messageEditBusyNow = () => draftRef.current.pendingReads > 0 || draftRef.current.submitting;
@@ -648,6 +651,18 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (job) { focusIdle(branchSummaryDismissButton.current); return; }
     focusIdle(textareaRef.current);
   }, [sessionBranches?.job, sessionBranches?.cancelInFlight, threadId]);
+  useLayoutEffect(() => {
+    const pending = focusMissDismissFocus.current;
+    if (!pending) return;
+    if (pending !== (threadId ?? "")) { focusMissDismissFocus.current = null; return; }
+    if (focusMiss) return;
+    focusMissDismissFocus.current = null;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body || (active instanceof HTMLElement && !active.isConnected);
+    const input = textareaRef.current;
+    if (!shouldFocusFocusMissDismissTarget(input !== null, idle)) return;
+    input?.focus();
+  }, [focusMiss, threadId]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -1229,7 +1244,11 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             {focusOffBranch
               ? <p>要定位的消息位于被放弃的分支上：跨会话搜索覆盖完整日志，当前分支的会话视图不显示它。可在「会话分支」切回该分支后再定位。</p>
               : <p>没有找到要定位的消息：它可能位于被放弃的分支上，或历史尚未载入。</p>}
-            <button type="button" onClick={() => { setFocusMiss(false); onFocusMessage?.(); }}>知道了</button>
+            <button type="button" data-focus-miss-dismiss onClick={() => {
+              focusMissDismissFocus.current = threadId ?? "";
+              setFocusMiss(false);
+              onFocusMessage?.();
+            }}>知道了</button>
           </div>}
           {!messages.length && !running && (loadingHistory
             ? <div className="conversation-empty conversation-loading"><IconSparkles size={25} /><p>正在加载会话历史</p><span>读取完成前不会把会话显示为空。</span></div>

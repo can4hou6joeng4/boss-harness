@@ -256,7 +256,8 @@ CONVERSATION_MARK = (
     "data-focus-miss",
     "要定位的消息位于被放弃的分支上",
     "没有找到要定位的消息：它可能位于被放弃的分支上，或历史尚未载入。",
-    "setFocusMiss(false); onFocusMessage?.();",
+    "data-focus-miss-dismiss onClick={() => {",
+    "focusMissDismissFocus.current = threadId ?? \"\";",
 )
 
 
@@ -363,8 +364,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_thread_search_result.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_thread_search_result.py")
-    if "共 81 项结构、35 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_thread_search_result.py 检查 81 项结构、35 项行为")
+    if "共 82 项结构、35 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_thread_search_result.py 检查 82 项结构、35 项行为")
     return 2
 
 

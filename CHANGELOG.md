@@ -1,3 +1,8 @@
+## 0.2.0-rc.940 - 2026-12-01
+
+- 关闭消息定位失败提示后保持键盘焦点：跨会话搜索定位到当前分支不可见的消息、或历史尚未载入时，会话区显示「没有找到要定位的消息」提示与「知道了」按钮；点击后提示关闭、定位目标清除，焦点随按钮退回页面根部。[Issue #4013](https://github.com/can4hou6joeng4/boss-harness/issues/4013) 新增 `focusMissDismissFocus.ts` 纯函数，`ConversationArea.tsx` 在点击时按当前会话记录回执，等提示真正移除后结算：输入框存在且焦点仍在页面根部（或已随按钮脱离文档）时把焦点交回消息输入框；切换会话、用户已移到别处或输入框不存在时不接管。「知道了」按钮新增 `data-focus-miss-dismiss` 标记并继续调用 `onFocusMessage` 清除定位目标。`scripts/check_focus_miss_dismiss_focus.py` 静态核对模块与组件接线并用 Node 加载真实纯函数核对 4 个用例，`check_thread_search_result.py` 同步更新按钮接线并增至 82 项结构，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.940` 和 Python `0.2.0rc940`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.939 - 2026-12-01
 
 - 分支摘要提示取消或关闭后保持键盘焦点：被放弃分支摘要的后台任务提示条在运行期间提供「取消摘要」，取消后按钮禁用并显示「正在取消…」，焦点从按钮退回页面根部；取消成功时任务进入终态、按钮替换为「关闭摘要提示」，取消失败时按钮恢复，任务随内核回执消失时提示条整块移除，焦点都不会回来。点击「关闭摘要提示」后提示条整块移除，焦点同样退回页面根部。[Issue #4011](https://github.com/can4hou6joeng4/boss-harness/issues/4011) 新增 `branchSummaryFocus.ts` 纯函数，`ConversationArea.tsx` 在取消 / 关闭时按当前会话记录回执，等忙碌态出现、再回到终态后结算：任务终态时把焦点交给「关闭摘要提示」；取消失败且按钮恢复可用时交回「取消摘要」；提示条消失时把焦点交回消息输入框；切换会话、用户已移到别处或控件不可用时不接管。`BranchSummaryNotice.tsx` 为两个按钮加引用与 `data-branch-summary-cancel` / `data-branch-summary-dismiss` 标记。`scripts/check_branch_summary_focus.py` 静态核对模块、组件与提示条接线并用 Node 加载真实纯函数核对 4 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
