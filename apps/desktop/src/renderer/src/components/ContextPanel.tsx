@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ModalSurface } from "./ModalSurface";
 import { WorkspaceInstructionsEditor } from "./WorkspaceInstructionsEditor";
 import type { ContextPanelState } from "../data/useContextPanel";
@@ -7,6 +7,8 @@ import type { WorkspaceInstructionsState } from "@boss-harness/protocol";
 import { contextBreakdown } from "../data/contextBreakdown";
 import { keepTargetReachesLimit } from "../data/compactionSettings";
 import { capabilitySourceLabel } from "../data/cockpitData";
+import { shouldFocusContextPanelAction } from "../data/contextPanelFocus";
+import type { ContextPanelAction } from "../data/contextPanelFocus";
 import "../styles/context-panel.css";
 
 export interface ContextPanelProps {
@@ -55,6 +57,33 @@ export function ContextPanel(props: ContextPanelProps) {
     if (!saving) setSavingCloseBlocked(false);
   }, []);
   useEffect(() => { if (!props.isOpen) { setEditingInstructions(false); setInstructionsDirty(false); setInstructionsSaving(false); setSavingCloseBlocked(false); setConfirmClose(false); } }, [props.isOpen]);
+  /** 面板动作回执：动作期间按钮禁用或整块替换，结束后把焦点交回相关按钮。 */
+  const actionFocus = useRef<{ trigger: ContextPanelAction; phase: "wait" | "loading" } | null>(null);
+  const actionButtons = useRef(new Map<ContextPanelAction, HTMLButtonElement>());
+  const actionRef = (action: ContextPanelAction) => (button: HTMLButtonElement | null) => {
+    if (button) actionButtons.current.set(action, button);
+    else actionButtons.current.delete(action);
+  };
+  const actionBusy = props.state.reading || props.state.planning || props.state.starting || props.state.cancelInFlight;
+  useLayoutEffect(() => {
+    const pending = actionFocus.current;
+    if (!pending) return;
+    if (!props.isOpen) { actionFocus.current = null; return; }
+    if (actionBusy) { actionFocus.current = { ...pending, phase: "loading" }; return; }
+    if (pending.phase !== "loading") return;
+    actionFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.contextPanelAction !== undefined;
+    // 开始压缩后计划区被任务区替换、取消压缩后任务结束：原按钮不在了，
+    // 按安全顺序回退到仍可用的读取动作（核对摘要状态 → 刷新预算 → 计划）。
+    const fallbackOrder: ContextPanelAction[] = ["recheck", "refresh", "plan", "start", "cancel"];
+    const trigger = actionButtons.current.get(pending.trigger) ?? null;
+    const fallback = fallbackOrder.map(action => actionButtons.current.get(action))
+      .find(button => button !== undefined && button !== trigger && !button.disabled) ?? null;
+    const target = trigger !== null && !trigger.disabled ? trigger : fallback;
+    if (!shouldFocusContextPanelAction(target !== null, active === null || active === document.body, onTrigger)) return;
+    target?.focus();
+  }, [actionBusy, props.isOpen]);
   if (!props.isOpen) return null;
   const { state, connected, busy } = props, budget = state.budget, job = state.job, plan = state.plan, auto = props.autoCompaction;
   const activeJob = job?.status === "running" && state.lifecycleActive !== false && !state.lifecycleReleased;
@@ -80,7 +109,7 @@ export function ContextPanel(props: ContextPanelProps) {
       <p className="context-panel-note">预算来自打开此面板时的目标会话；不包含尚未发送的草稿。查看和生成计划不会调用模型或执行工具。</p>
       {!connected && <p className="context-panel-warning" role="status">本地内核未连接。以下预算、工作区说明与任务信息均为上次读取结果，可能已过期；重连后重新读取并核对。</p>}
       <section className="context-panel-section" aria-labelledby="context-budget-heading">
-        <div className="context-panel-section-heading"><h3 id="context-budget-heading">当前预算</h3><button type="button" className="secondary-button" onClick={props.onRefresh} disabled={!connected || state.reading}>{state.reading ? "正在读取…" : "刷新预算"}</button></div>
+        <div className="context-panel-section-heading"><h3 id="context-budget-heading">当前预算</h3><button type="button" className="secondary-button" ref={actionRef("refresh")} data-context-panel-action="refresh" onClick={() => { actionFocus.current = { trigger: "refresh", phase: "wait" }; props.onRefresh(); }} disabled={!connected || state.reading}>{state.reading ? "正在读取…" : "刷新预算"}</button></div>
         {budget ? <>
           <p className="context-panel-source">{budget.requestSource === "active" ? "运行中已准备请求" : budget.requestSource === "preview" ? "请求预览" : "空闲会话的当前配置"} · {budget.provider} / {budget.model}</p>
           {budget.workspaceInstructions && <p className={"context-panel-note context-panel-instructions" + (budget.workspaceInstructions.status === "loaded" || budget.workspaceInstructions.status === "empty" ? "" : " issue")}>工作区说明：{workspaceInstructionsText(budget.workspaceInstructions)}</p>}
@@ -124,18 +153,18 @@ export function ContextPanel(props: ContextPanelProps) {
         <h3 id="context-plan-heading">手动压缩</h3>
         {busy && <p className="context-panel-warning" role="status">会话正在运行，只能查看当前预算。请等待回合结束后生成计划。</p>}
         {state.lifecycleActive === true && !job && !state.starting && !state.unknownStart && !state.error && <p className="context-panel-note">该会话有本面板之外发起的摘要任务正在进行（通常是分支摘要）；完成或取消前不能开始手动压缩。可在分支切换面板查看或取消。</p>}
-        <div className="context-panel-plan-input"><label htmlFor="context-keep-recent">近期保留目标（估算 token）<input id="context-keep-recent" inputMode="numeric" type="number" min="1" step="1" value={state.keepRecentTokens} disabled={blocked || state.planning} onChange={event => props.onKeepRecentChange(event.target.value)} /></label><button type="button" className="secondary-button" onClick={props.onPlan} disabled={blocked || state.planning || !keepValid || !budget}>{state.planning ? "正在规划…" : "生成整理计划"}</button></div>
+        <div className="context-panel-plan-input"><label htmlFor="context-keep-recent">近期保留目标（估算 token）<input id="context-keep-recent" inputMode="numeric" type="number" min="1" step="1" value={state.keepRecentTokens} disabled={blocked || state.planning} onChange={event => props.onKeepRecentChange(event.target.value)} /></label><button type="button" className="secondary-button" ref={actionRef("plan")} data-context-panel-action="plan" onClick={() => { actionFocus.current = { trigger: "plan", phase: "wait" }; props.onPlan(); }} disabled={blocked || state.planning || !keepValid || !budget}>{state.planning ? "正在规划…" : "生成整理计划"}</button></div>
         {budget && keepValid && keepTargetReachesLimit(keep, budget.inputBudget) && <p className="context-panel-warning" role="status">该保留目标不低于当前输入预算（估算 {number(budget.inputBudget)} token）：生成计划时可能提示没有可压缩内容。</p>}
         <p className="context-panel-note">只整理已完成回合，近期完整回合会保留。目标不是精确裁剪；摘要可能遗漏细节，不保证语义无损。</p>
         {noSummaryProvider && <p className="context-panel-warning" role="status">当前没有可用的摘要模型。仍可查看整理计划，但无法开始压缩。</p>}
         {plan && <div className="context-panel-plan" aria-label="整理计划"><dl className="context-panel-detail"><dt>整理范围</dt><dd>{number(plan.sourceItemCount)} 条历史条目 · 截止回合 <code>{plan.throughTurnId}</code></dd><dt>条目边界</dt><dd><code>{plan.firstItemId}</code> 至 <code>{plan.lastItemId}</code></dd><dt>保留范围</dt><dd>{number(plan.retainedItemCount)} 条 · {number(plan.retainedTurnIds.length)} 个完整回合 · 估算 {number(plan.estimatedRetainedTokens)} token</dd><dt>首个保留条目</dt><dd><code>{plan.firstKeptItemId ?? "无"}</code></dd><dt>来源校验</dt><dd><code>{plan.sourceDigest}</code></dd></dl><p className="context-panel-note">{plan.retentionUsageApplied
           ? `估算已使用 ${number(plan.retentionUsageAnchorCount ?? 0)} 个匹配的历史用量锚点校准；未覆盖消息仍按字符估算。`
-          : "估算按字符长度与消息开销计算；没有可用的匹配用量区间。"}</p><p className="context-panel-warning">开始后会新增摘要模型用量，可能分多次请求；不会执行招聘工具。将使用本次计划的固定回合边界和来源校验，来源变化时不会自动重试。</p><button type="button" className="solid-button" onClick={props.onStart} disabled={blocked || noSummaryProvider}>开始压缩</button></div>}
+          : "估算按字符长度与消息开销计算；没有可用的匹配用量区间。"}</p><p className="context-panel-warning">开始后会新增摘要模型用量，可能分多次请求；不会执行招聘工具。将使用本次计划的固定回合边界和来源校验，来源变化时不会自动重试。</p><button type="button" className="solid-button" ref={actionRef("start")} data-context-panel-action="start" onClick={() => { actionFocus.current = { trigger: "start", phase: "wait" }; props.onStart(); }} disabled={blocked || noSummaryProvider}>开始压缩</button></div>}
         {state.starting && <p role="status" className="context-panel-note">正在请求开始压缩，等待任务回执…</p>}
         {state.unknownStart && !state.starting && <div className="context-panel-warning" role="status"><strong>开始结果待核对</strong><p>尚未找到与本次来源相符的新任务。不会重复开始；若内核已重启或记录已淘汰，本次结果无法恢复。可继续查看原会话或新建会话。</p><code>{state.unknownStart.sourceDigest}</code></div>}
       </section>
-      {job && <section className="context-panel-section" aria-labelledby="context-job-heading"><div className="context-panel-section-heading"><h3 id="context-job-heading">{job.reason ? "自动摘要" : "手动摘要"}</h3><span role="status">{status}</span></div><dl className="context-panel-detail"><dt>任务</dt><dd><code>{job.jobId}</code></dd><dt>所属会话</dt><dd><code>{job.threadId}</code></dd>{job.summaryProvider && <><dt>摘要模型</dt><dd>{job.summaryProvider} / {job.summaryModel ?? "未知"}</dd><dt>推理档位</dt><dd>{job.summaryEffort ?? "服务默认"}</dd></>}{job.reason && <><dt>触发原因</dt><dd>{{ threshold: "接近上下文容量", budget: "请求超过预算", overflow: "模型上下文溢出" }[job.reason]}{job.turnId ? ` · 回合 ${job.turnId}` : ""}</dd></>}<dt>模型请求</dt><dd>{number(job.modelRequestCount ?? 0)} 次</dd>{job.totalCharacters !== undefined && <><dt>来源处理进度</dt><dd>{number(job.processedCharacters ?? 0)} / {number(job.totalCharacters)} 字符（不代表任务完成）</dd></>}</dl>{job.message && <p className={job.status === "failed" ? "context-panel-warning" : "context-panel-note"}>{job.message}{job.code ? `（${job.code}）` : ""}</p>}{state.lifecycleActive === true && job.status !== "running" && <p className="context-panel-note" role="status">已收到终态，仍在等待任务资源收尾。完成后才能再次生成摘要。</p>}{job.status === "running" && !job.reason && state.lifecycleActive !== false && <button type="button" className="secondary-button" disabled={!connected || state.cancelInFlight || Boolean(state.unavailableJob)} onClick={props.onCancel}>{state.cancelInFlight ? "正在请求取消…" : state.cancelRequested ? "再次请求取消" : "取消压缩"}</button>}{job.status === "running" && job.reason && <p className="context-panel-note">自动摘要仍在处理，当前面板只跟踪进度，不提供取消。</p>}</section>}
-      {(job || state.unknownStart) && <button type="button" className="secondary-button" onClick={props.onRefresh} disabled={!connected || state.reading}>核对摘要状态</button>}
+      {job && <section className="context-panel-section" aria-labelledby="context-job-heading"><div className="context-panel-section-heading"><h3 id="context-job-heading">{job.reason ? "自动摘要" : "手动摘要"}</h3><span role="status">{status}</span></div><dl className="context-panel-detail"><dt>任务</dt><dd><code>{job.jobId}</code></dd><dt>所属会话</dt><dd><code>{job.threadId}</code></dd>{job.summaryProvider && <><dt>摘要模型</dt><dd>{job.summaryProvider} / {job.summaryModel ?? "未知"}</dd><dt>推理档位</dt><dd>{job.summaryEffort ?? "服务默认"}</dd></>}{job.reason && <><dt>触发原因</dt><dd>{{ threshold: "接近上下文容量", budget: "请求超过预算", overflow: "模型上下文溢出" }[job.reason]}{job.turnId ? ` · 回合 ${job.turnId}` : ""}</dd></>}<dt>模型请求</dt><dd>{number(job.modelRequestCount ?? 0)} 次</dd>{job.totalCharacters !== undefined && <><dt>来源处理进度</dt><dd>{number(job.processedCharacters ?? 0)} / {number(job.totalCharacters)} 字符（不代表任务完成）</dd></>}</dl>{job.message && <p className={job.status === "failed" ? "context-panel-warning" : "context-panel-note"}>{job.message}{job.code ? `（${job.code}）` : ""}</p>}{state.lifecycleActive === true && job.status !== "running" && <p className="context-panel-note" role="status">已收到终态，仍在等待任务资源收尾。完成后才能再次生成摘要。</p>}{job.status === "running" && !job.reason && state.lifecycleActive !== false && <button type="button" className="secondary-button" ref={actionRef("cancel")} data-context-panel-action="cancel" disabled={!connected || state.cancelInFlight || Boolean(state.unavailableJob)} onClick={() => { actionFocus.current = { trigger: "cancel", phase: "wait" }; props.onCancel(); }}>{state.cancelInFlight ? "正在请求取消…" : state.cancelRequested ? "再次请求取消" : "取消压缩"}</button>}{job.status === "running" && job.reason && <p className="context-panel-note">自动摘要仍在处理，当前面板只跟踪进度，不提供取消。</p>}</section>}
+      {(job || state.unknownStart) && <button type="button" className="secondary-button" ref={actionRef("recheck")} data-context-panel-action="recheck" onClick={() => { actionFocus.current = { trigger: "recheck", phase: "wait" }; props.onRefresh(); }} disabled={!connected || state.reading}>核对摘要状态</button>}
       {budget && budget.compactionJob === undefined && <p className="context-panel-note">当前内核未提供摘要任务发现信息。已知任务可以核对；未知开始结果无法自动关联。</p>}
       {state.startRejection && <p className="context-panel-warning" role="alert">{state.startRejection}</p>}
       {state.error && <p className="context-panel-warning" role="alert">{state.error}</p>}
