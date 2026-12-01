@@ -1,3 +1,8 @@
+## 0.2.0-rc.979 - 2026-12-01
+
+- 最近聊天全隐藏空态提供直接入口：rc.977 说明归档聊天被隐藏后，用户仍需自己打开侧栏显示选项并勾选「显示已隐藏的聊天」；侧栏收起时还要先展开。[Issue #4091](https://github.com/can4hou6joeng4/boss-harness/issues/4091) 最近聊天「所有聊天都已归档」空态在「已归档」分组已显示且可见归档为零时新增「显示已隐藏的聊天」按钮；`AppShell.tsx` 新增共用回调 `showHiddenSidebar`，设置 `showHidden` 偏好并在侧栏收起时展开，`WorkspacePages.tsx` 在按钮随条目恢复可见而消失后把焦点交回仍存在的空态标题。`scripts/check_workspace_empty_states.py` 固定共用回调、按钮显示条件、焦点恢复与反向断言，结构 69 → 79、行为 29 → 31，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.979` 和 Python `0.2.0rc979`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.978 - 2026-12-01
 
 - 分支切换归档提示说明分组可能未显示：归档会话打开「会话分支」时固定提示「请先在侧栏『已归档』中恢复会话」，但该分组是本地显示偏好且默认关闭，侧栏也可能收起，用户按提示找不到入口。[Issue #4089](https://github.com/can4hou6joeng4/boss-harness/issues/4089) 把 `branchSwitchBlock` 与参数类型移入纯模块 `branchSwitchBlock.ts`，归档提示改为先说明在侧栏恢复会话，并说明「已归档」分组未显示时可先在侧栏显示选项中开启；`useSessionBranches.ts` 只保留再导出，`App.tsx` 两处调用不变。新增 `scripts/check_branch_switch_block.py`，用 Node 加载真实模块核对阻断优先级与 12 个分支，固定再导出、两处接线与文档说明，共 15 项结构、12 项行为；`docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md` 同步，CI 新增对应步骤。
