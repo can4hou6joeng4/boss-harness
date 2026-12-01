@@ -12,3 +12,15 @@ export function shouldFocusInstructionsEntry(
 ): boolean {
   return present && (idle || onTrigger);
 }
+
+/**
+ * 关闭上下文面板内联编辑器后把焦点交给谁：入口按钮优先，
+ * 入口按钮不存在或仍不可用时回退到面板内仍可用的按钮。
+ */
+export function instructionsReopenTarget(
+  entryReady: boolean,
+  fallbackReady: boolean,
+): "entry" | "fallback" | "none" {
+  if (entryReady) return "entry";
+  return fallbackReady ? "fallback" : "none";
+}
