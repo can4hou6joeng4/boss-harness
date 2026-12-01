@@ -1,3 +1,8 @@
+## 0.2.0-rc.968 - 2026-12-01
+
+- 归档空态提供显示侧栏归档分组的入口：侧栏「已归档」分组由本地偏好 `showArchived` 控制且默认关闭，但最近聊天空态直接提示「可在侧栏『已归档』查看」，筛选无匹配的归档提示也一样；默认配置下用户照提示找不到分组，也没有开启入口。[Issue #4069](https://github.com/can4hou6joeng4/boss-harness/issues/4069) `WorkspacePages.tsx` 接收 `archivedSidebarVisible` 与 `onShowArchived`：分组已显示时保留原文案；分组关闭时，完全为空态说明分组未显示并提供「在侧栏显示已归档」按钮，点击只改本地偏好，按钮消失后焦点交给仍存在的「所有聊天都已归档」标题；筛选无匹配时提示清空筛选后可开启分组。`AppShell.tsx` 接线 `sidebarPreferences.showArchived` 与开启回调。`scripts/check_workspace_empty_states.py` 固定分组关闭文案、回调、焦点落点与恢复，结构 41 → 48、行为 16 → 21，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.968` 和 Python `0.2.0rc968`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.967 - 2026-12-01
 
 - 最近聊天空态说明聊天都已归档：所有聊天都已归档时，「最近聊天」页只显示「还没有聊天 / 创建任务后，聊天会保存在本地并出现在这里」，用户可能以为聊天被删除；有筛选词的空匹配已经会说明归档数量，完全为空这条路没有。[Issue #4067](https://github.com/can4hou6joeng4/boss-harness/issues/4067) `WorkspacePages.tsx` 在无筛选、无未归档会话且 `archivedCount > 0` 时改用 `data-recents-empty="archived"` 空态，显示「所有聊天都已归档」、归档数量与侧栏「已归档」入口，并保留「开始一个任务」；没有归档聊天时保持「还没有聊天」。`scripts/check_workspace_empty_states.py` 固定新空态的标记、文案与入口，结构 37 → 41、行为 16 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
