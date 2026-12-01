@@ -1,3 +1,9 @@
+## 0.2.0-rc.958 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.957` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.957`，记录该预发布聚合 rc.951、rc.953、rc.955、rc.956、rc.957 五个源码候选（rc.952、rc.954 与本次状态同步不计）、annotated tag `bed1aefa` 与提交 `27bee305`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46574967425）；下一次发布的候选阈值重置为 0/5；「已具备」补充开关关闭时在状态行说明未包含的已归档聊天。[Issue #4049](https://github.com/can4hou6joeng4/boss-harness/issues/4049)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.958` 和 Python `0.2.0rc958`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.957 - 2026-12-01
 
 - 搜索归档提示写入用户文档：rc.949–rc.956 让搜索面板记住「含已归档」并在状态行说明未包含的归档命中，但 README 常见问题与桌面 / 用户指南仍只写「归档会话默认不参与搜索」。[Issue #4047](https://github.com/can4hou6joeng4/boss-harness/issues/4047) README 中文常见问题新增「搜索为什么找不到已归档的聊天？」并说明开关记忆、状态行提示与「已归档」标注，英文 Common questions 增加对应条目；`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 的跨会话搜索说明补充状态行提示。`scripts/check_readme_stability.py` 增加一条中文与一条英文稳定表述，结构 30 → 32、行为 11 项不变，README 仍不写候选号或版本说明；`docs/TECHNICAL_REFERENCE.md` 同步。
