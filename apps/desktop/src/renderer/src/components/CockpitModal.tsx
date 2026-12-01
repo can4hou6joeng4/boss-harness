@@ -7,6 +7,7 @@ import { approvalRemainingText, approvalUrgency } from "../data/pendingApprovals
 import { compactionSourceLabel } from "../data/compactionSettings";
 import { cockpitTabId, cockpitTabIndexForKey, cockpitTabPanelId, type CockpitTab } from "../data/cockpitTabs";
 import { formatLocalClock } from "../data/timeFormat";
+import { useLocalNow } from "../data/useLocalNow";
 import { shouldFocusCockpitRefresh } from "../data/cockpitRefreshFocus";
 import { shouldFocusTaskCheck } from "../data/cockpitTaskCheckFocus";
 import {
@@ -156,7 +157,9 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [taskChecks, setTaskChecks] = useState<Record<string, TaskCheckState>>({});
-  const [now, setNow] = useState(() => Date.now());
+  // 期限与运行时长按本机时间前进：面板只在内核事件与手动刷新时重读快照，不能因此冻结文案。
+  // 节拍与通知面板、聊天内审批卡一致；页面重新可见时由 hook 立即重绘，不触发任何读取。
+  const now = useLocalNow(isOpen);
   const epoch = useRef(0);
   const checkEpoch = useRef(0);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -250,15 +253,6 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
     if (!isOpen) { epoch.current += 1; return; }
     void load(true);
   }, [isOpen, load]);
-
-  // 期限与运行时长按本机时间前进：面板只在内核事件与手动刷新时重读快照，不能因此冻结文案。
-  // 节拍与通知面板、聊天内审批卡一致；只更新本地时钟，不触发任何读取。
-  useEffect(() => {
-    if (!isOpen) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
-    return () => window.clearInterval(timer);
-  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || !harnessUp) return;
