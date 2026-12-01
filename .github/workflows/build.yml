@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Verify source versions
@@ -479,7 +479,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       # 焦点检查用 TypeScript 编译器读取 QueuePanel.tsx 与 ConversationArea.tsx；矩阵 job 也要装 npm 依赖。
