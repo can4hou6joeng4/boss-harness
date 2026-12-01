@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""核对应用内模型配置。
+
+配置保存在桌面主进程：凭据经 Electron safeStorage 加密后写盘，渲染层只看到是否
+已设置。`modelSettings.ts` 保持纯函数（校验、环境变量映射、脱敏视图、持久化解析），
+`modelSettingsStore.ts` 负责注入加密接口与原子写盘。本脚本静态核对两个模块、主进程
+接线、preload 桥与设置页表单，并用 Node 直接加载真实模块覆盖映射、校验、合并与
+存储行为（含加密不可用、解密失败与写盘失败）。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SETTINGS = "apps/desktop/src/main/modelSettings.ts"
+STORE = "apps/desktop/src/main/modelSettingsStore.ts"
+HARNESS = "apps/desktop/src/main/harness.ts"
+BRIDGE = "apps/desktop/src/preload/bridge.ts"
+PRELOAD = "apps/desktop/src/preload/index.ts"
+FORM = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
+MODEL_FOCUS = "apps/desktop/src/renderer/src/data/modelActionFocus.ts"
+DOCS = "docs/TECHNICAL_REFERENCE.md"
+
+SETTINGS_FRAGMENTS = (
+    " * 配置保存在桌面主进程：凭据经 Electron safeStorage 加密后写盘，渲染层只看到",
+    " * 是否已设置。这里保持纯函数，不访问 Electron 与文件系统，便于在 Node 里直接",
+    "export const MODEL_ENV_KEYS = [",
+    '"BOSS_HARNESS_PROVIDER",',
+    '"BOSS_HARNESS_OPENAI_BASE_URL",',
+    '"BOSS_HARNESS_OPENAI_MODEL",',
+    '"BOSS_HARNESS_OPENAI_API_KEY",',
+    '"ANTHROPIC_BASE_URL",',
+    '"BOSS_HARNESS_ANTHROPIC_MODEL",',
+    '"ANTHROPIC_API_KEY",',
+    '"BOSS_HARNESS_EFFORT",',
+    "export function validateSettingsInput(input: unknown): SettingsValidation {",
+    "export function keyPlan(input: ModelSettingsInput): KeyAction[] {",
+    "export function modelEnv(settings: ModelSettingsPlain | null, fallbackProvider: string): Record<string, string> {",
+    "export function settingsView(",
+    "export function parseStoredSettings(text: string): ModelSettingsStored | null {",
+    "export function serializeStoredSettings(settings: ModelSettingsStored): string {",
+    "export function plainFromStored(",
+    "const BASE_URL = /^https?:\\/\\/\\S+$/i;",
+    "const CONTROL = /[\\u0000-\\u001f\\u007f]/;",
+    'if (/\\s/.test(apiKey)) return { ok: false, message: `${label}的凭据不能包含空白字符` };',
+    "const provider = settings === null || settings.provider === \"inherit\" ? fallbackProvider : settings.provider;",
+    "apiKeySet: keyState !== \"unreadable\" && value.apiKey !== \"\",",
+    "if (settings.version !== 1) return null;",
+)
+
+STORE_FRAGMENTS = (
+    "export interface ModelSettingsCrypto {",
+    "encrypt(value: string): string;",
+    "decrypt(value: string): string;",
+    "export class ModelSettingsStore {",
+    "view(): ModelSettingsView {",
+    "return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState);",
+    "return { ok: false, code: \"encryption-unavailable\", message: \"系统凭据加密不可用，无法保存凭据；可只保存端点与模型。\" };",
+    "return { ok: false, code: \"write-failed\", message: \"模型配置写入失败，当前运行配置未改变。\" };",
+    "this.#write(stored);",
+    "this.#stored = stored;",
+    "this.#plain = {",
+    "this.#keyState = this.#keyStateOf(stored);",
+    "writeFileSync(temporary, serializeStoredSettings(stored), { mode: 0o600 });",
+    "renameSync(temporary, this.#file);",
+    "try { return this.#crypto.decrypt(value); } catch { return null; }",
+    "return values.every(value => this.#decrypt(value) !== null) ? \"stored\" : \"unreadable\";",
+)
+
+HARNESS_FRAGMENTS = (
+    "import { MODEL_ENV_KEYS, modelEnv, validateSettingsInput } from \"./modelSettings\";",
+    "import { ModelSettingsStore } from \"./modelSettingsStore\";",
+    "modelStore ??= new ModelSettingsStore(join(app.getPath(\"userData\"), \"model-settings.json\"), {",
+    "available: () => safeStorage.isEncryptionAvailable(),",
+    "encrypt: (value) => safeStorage.encryptString(value).toString(\"base64\"),",
+    "decrypt: (value) => safeStorage.decryptString(Buffer.from(value, \"base64\")),",
+    "Object.assign(modelEnvTarget, modelEnv(modelSettingsStore().plain(), chooseProviderOverride(process.env.BOSS_HARNESS_PROVIDER)));",
+    "get: () => modelEnvTarget[key] ?? process.env[key]",
+    "...modelEnvTarget, PYTHONIOENCODING: \"utf-8\",",
+    'ipcMain.handle("model-settings:read", (event): ModelSettingsView => {',
+    'ipcMain.handle("model-settings:save", (event, payload: unknown): ModelSettingsSaveResult => {',
+    "const validated = validateSettingsInput(payload);",
+    "const result = modelSettingsStore().save(validated.value);",
+    "refreshModelEnv();",
+    "refreshStartupCheckEnv();",
+)
+
+BRIDGE_FRAGMENTS = (
+    "modelSettings(): Promise<ModelSettingsView>;",
+    "saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult>;",
+)
+
+PRELOAD_FRAGMENTS = (
+    "modelSettings(): Promise<ModelSettingsView> {",
+    "saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult> {",
+    'return ipcRenderer.invoke("model-settings:read") as Promise<ModelSettingsView>;',
+    'return ipcRenderer.invoke("model-settings:save", input) as Promise<ModelSettingsSaveResult>;',
+)
+
+MODEL_FOCUS_FRAGMENTS = (
+    " * 模型配置动作（保存模型配置、重启内核）结束后的焦点接管。",
+    "export function shouldFocusModelAction(",
+    "return present && (idle || onTrigger);",
+)
+
+FORM_FRAGMENTS = (
+    "const [modelView, setModelView] = useState<ModelSettingsView | null>(null);",
+    "const [modelKeys, setModelKeys] = useState({ openai: \"\", anthropic: \"\" });",
+    "void window.boss.modelSettings()",
+    "void window.boss.saveModelSettings(input)",
+    "setModelKeys({ openai: \"\", anthropic: \"\" });",
+    "if (!shouldFocusModelAction(target !== null, active === null || active === document.body, onTrigger)) return;",
+    "const restartModelKernel = (): void => {",
+    "void reconnectHarness()",
+    'data-model-action="restart"',
+    'data-model-action="save"',
+    "type=\"password\" autoComplete=\"off\"",
+)
+
+NODE_SETTINGS_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { modelEnv, validateSettingsInput, keyPlan, settingsView, parseStoredSettings } = await import(pathToFileURL(process.argv[2]).href);
+
+const route = (value = {}) => ({ baseUrl: "", model: "", apiKey: "", ...value });
+const settings = (provider, openai = {}, anthropic = {}, effort = "") => ({
+  provider, openai: route(openai), anthropic: route(anthropic), effort,
+});
+const summarize = value => value.ok ? { ok: true, value: value.value } : { ok: false };
+
+process.stdout.write(JSON.stringify({
+  env: [
+    modelEnv(null, "openai"),
+    modelEnv(settings("inherit"), "openai"),
+    modelEnv(settings("inherit"), "anthropic"),
+    modelEnv(settings("openai", { baseUrl: "https://api.example.com/v1", model: "gpt-5", apiKey: "sk-x" }, {}, "high")),
+    modelEnv(settings("openai")),
+    modelEnv(settings("anthropic", {}, { baseUrl: "https://anthropic.example.com", model: "claude-sonnet-5-5", apiKey: "sk-a" })),
+    modelEnv(settings("none", { baseUrl: "https://ignored", model: "ignored", apiKey: "ignored" }, {}, "low")),
+    modelEnv(settings("openai", { model: "gpt-5" })),
+  ],
+  validate: [
+    summarize(validateSettingsInput({ provider: "openai", openai: { baseUrl: "  https://api.example.com/v1  ", model: " gpt-5 ", apiKey: "  sk-x  " }, anthropic: {}, effort: "high" })),
+    summarize(validateSettingsInput({ provider: "unknown" })),
+    summarize(validateSettingsInput({ provider: "openai", openai: { baseUrl: "ftp://example.com" } })),
+    summarize(validateSettingsInput({ provider: "openai", openai: { baseUrl: "https://example.com/" + "a".repeat(2048) } })),
+    summarize(validateSettingsInput("nope")),
+    summarize(validateSettingsInput({ provider: "openai", openai: { apiKey: "sk x" } })),
+    summarize(validateSettingsInput({ provider: "openai", effort: "extreme" })),
+    summarize(validateSettingsInput({ provider: "openai", openai: { model: "gpt-5" } })),
+  ],
+  keyPlan: keyPlan({ provider: "openai", openai: { baseUrl: "", model: "" }, anthropic: { baseUrl: "", model: "m", apiKey: "" }, effort: "" })
+    .map(action => ({ route: action.route, action: action.action })),
+  view: settingsView(settings("openai", { model: "gpt-5", apiKey: "sk-secret" }, { model: "claude", apiKey: "sk-ant" }, "high"), true, true, "stored"),
+  viewUnreadable: settingsView(settings("openai", { model: "gpt-5", apiKey: "" }), true, true, "unreadable"),
+  parse: [
+    parseStoredSettings(JSON.stringify({ version: 1, provider: "openai", openai: { baseUrl: "", model: "", apiKeyEncrypted: "" }, anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" })) !== null,
+    parseStoredSettings("not json") === null,
+    parseStoredSettings(JSON.stringify({ version: 2 })) === null,
+    parseStoredSettings(JSON.stringify({ version: 1, provider: "openai", openai: {}, anthropic: {} })) === null,
+  ],
+}));
+"""
+
+NODE_STORE_SCRIPT = r"""
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const { ModelSettingsStore } = await import(pathToFileURL(process.argv[2]).href);
+
+const directory = process.argv[3];
+const file = join(directory, "model-settings.json");
+const codec = {
+  available: () => true,
+  encrypt: value => Buffer.from(`enc:${value}`).toString("base64"),
+  decrypt: value => {
+    const text = Buffer.from(value, "base64").toString("utf8");
+    if (!text.startsWith("enc:")) throw new Error("bad ciphertext");
+    return text.slice(4);
+  },
+};
+const unavailable = { ...codec, available: () => false };
+const broken = { ...codec, decrypt: () => { throw new Error("keychain reset"); } };
+
+const input = (overrides = {}) => ({
+  provider: "openai",
+  openai: { baseUrl: "https://api.example.com/v1", model: "gpt-5", apiKey: "sk-secret", ...overrides },
+  anthropic: { baseUrl: "", model: "" },
+  effort: "high",
+});
+
+const store = new ModelSettingsStore(file, codec);
+const result = {};
+result.initialView = store.view();
+
+result.save = store.save(input());
+result.mode = (statSync(file).mode & 0o777).toString(8);
+const text = readFileSync(file, "utf8");
+result.leaksPlainKey = text.includes("sk-secret");
+result.fileShape = JSON.parse(text);
+result.viewAfterSave = store.view();
+result.plainAfterSave = store.plain();
+
+const reloaded = new ModelSettingsStore(file, codec);
+result.reloadedView = reloaded.view();
+result.reloadedPlain = reloaded.plain();
+
+// 留空提交保留旧凭据，密文不变。
+const before = JSON.parse(readFileSync(file, "utf8")).openai.apiKeyEncrypted;
+result.keep = reloaded.save(input({ apiKey: undefined }));
+result.keptCiphertext = JSON.parse(readFileSync(file, "utf8")).openai.apiKeyEncrypted === before;
+result.keepPlainKey = reloaded.plain().openai.apiKey;
+
+// 加密不可用时拒绝保存新凭据，磁盘上的已有凭据保持不变。
+const blocked = new ModelSettingsStore(file, unavailable);
+result.blockedView = blocked.view();
+result.blockedSave = blocked.save(input({ apiKey: "sk-blocked" }));
+result.blockedStillReadable = new ModelSettingsStore(file, codec).plain().openai.apiKey === "sk-secret";
+
+// 解密失败标记 unreadable，且不丢弃密文；保存其它字段仍允许。
+const brokenStore = new ModelSettingsStore(file, broken);
+result.brokenView = brokenStore.view();
+result.brokenSave = brokenStore.save(input({ apiKey: undefined, model: "gpt-5-mini" }));
+result.brokenViewAfterSyntax = brokenStore.view();
+
+// 空串清除凭据。
+result.clear = brokenStore.save(input({ apiKey: "" }));
+result.clearView = brokenStore.view();
+result.clearPlainKey = brokenStore.plain().openai.apiKey;
+
+// 写盘失败不改变内存配置。
+const failed = new ModelSettingsStore(file, codec);
+failed.view();
+const missing = new ModelSettingsStore(join(directory, "missing", "model-settings.json"), codec);
+result.missingView = missing.view();
+result.missingSave = missing.save(input());
+result.missingPlain = missing.plain();
+
+// 清除后重新加载：磁盘无凭据，视图回到 none。
+result.finalReload = new ModelSettingsStore(file, codec);
+result.finalView = result.finalReload.view();
+result.finalPlain = result.finalReload.plain();
+
+process.stdout.write(JSON.stringify(result));
+"""
+
+
+def _read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
+    missing = [fragment for fragment in fragments if fragment not in text]
+    if missing:
+        # 反向占位片段用于触发占位检查；这里仍报告缺失，避免误判为通过。
+        raise ValueError(f"{label} 缺少：" + "、".join(missing))
+    return len(fragments)
+
+
+def _run_node(script: str, args: list[str], timeout: int = 120) -> object:
+    with tempfile.TemporaryDirectory() as directory:
+        harness = Path(directory) / "harness.mjs"
+        harness.write_text(script, encoding="utf-8")
+        try:
+            completed = subprocess.run(
+                ["node", "--no-warnings", str(harness), *args],
+                cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 模型配置用例超时") from None
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()[:400]
+        raise ValueError("Node 模型配置用例失败" + (f"：{detail}" if detail else ""))
+    try:
+        return json.loads(completed.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的模型配置结果") from None
+
+
+def _check_structure() -> int:
+    structure = _expect(SETTINGS_FRAGMENTS, _read(SETTINGS), SETTINGS)
+    structure += _expect(STORE_FRAGMENTS, _read(STORE), STORE)
+    structure += _expect(HARNESS_FRAGMENTS, _read(HARNESS), HARNESS)
+    structure += _expect(BRIDGE_FRAGMENTS, _read(BRIDGE), BRIDGE)
+    structure += _expect(PRELOAD_FRAGMENTS, _read(PRELOAD), PRELOAD)
+    structure += _expect(MODEL_FOCUS_FRAGMENTS, _read(MODEL_FOCUS), MODEL_FOCUS)
+    structure += _expect(FORM_FRAGMENTS, _read(FORM), FORM)
+    # 反向断言：主进程不得把明文凭据写进日志或回执；设置页保存后必须清空输入。
+    harness = _read(HARNESS)
+    model_focus = _read(MODEL_FOCUS)
+    if 'console.error("model settings"' in harness or 'console.log("model settings"' in harness:
+        raise ValueError(f"{HARNESS} 不得把模型配置写入日志")
+    form = _read(FORM)
+    if "apiKey: modelKeys" in form:
+        raise ValueError(f"{FORM} 提交前必须按留空/清除语义构造凭据，不能直接回传输入")
+    if "setModelKeys({ openai: \"\", anthropic: \"\" });" not in form:
+        raise ValueError(f"{FORM} 保存成功后必须清空凭据输入")
+    if form.count("shouldFocusConnectionAction(") != 1:
+        raise ValueError(f"{FORM} 连接动作的判定必须只出现一次；模型动作应使用 shouldFocusModelAction")
+    if model_focus.count("document.") or model_focus.count("window.") or model_focus.count(".focus("):
+        raise ValueError(f"{MODEL_FOCUS} 不应依赖 DOM：判定必须保持纯函数")
+    structure += 5
+    return structure
+
+
+def _check_settings_behaviors() -> int:
+    payload = _run_node(NODE_SETTINGS_SCRIPT, [str(ROOT / SETTINGS)])
+    if not isinstance(payload, dict):
+        raise ValueError("模型配置纯函数结果不是对象")
+    expected_env = [
+        {"BOSS_HARNESS_PROVIDER": "openai"},
+        {"BOSS_HARNESS_PROVIDER": "openai"},
+        {"BOSS_HARNESS_PROVIDER": "anthropic"},
+        {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://api.example.com/v1",
+         "BOSS_HARNESS_OPENAI_MODEL": "gpt-5", "BOSS_HARNESS_OPENAI_API_KEY": "sk-x", "BOSS_HARNESS_EFFORT": "high"},
+        {"BOSS_HARNESS_PROVIDER": "openai"},
+        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://anthropic.example.com",
+         "BOSS_HARNESS_ANTHROPIC_MODEL": "claude-sonnet-5-5", "ANTHROPIC_API_KEY": "sk-a"},
+        {"BOSS_HARNESS_PROVIDER": "none", "BOSS_HARNESS_EFFORT": "low"},
+        {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_MODEL": "gpt-5"},
+    ]
+    if payload.get("env") != expected_env:
+        raise ValueError(f"模型环境变量映射不符：{payload.get('env')!r}")
+    valid = payload.get("validate", [])
+    if len(valid) != 8:
+        raise ValueError(f"模型配置校验用例数量变化：{len(valid)}")
+    expected_valid = {
+        "provider": "openai",
+        "openai": {"baseUrl": "https://api.example.com/v1", "model": "gpt-5", "apiKey": "sk-x"},
+        "anthropic": {"baseUrl": "", "model": ""},
+        "effort": "high",
+    }
+    if valid[0] != {"ok": True, "value": expected_valid}:
+        raise ValueError(f"合法输入的规范化结果不符：{valid[0]!r}")
+    for index in range(1, 7):
+        if valid[index] != {"ok": False}:
+            raise ValueError(f"非法输入第 {index} 个用例未被拒绝：{valid[index]!r}")
+    minimal = {"provider": "openai", "openai": {"baseUrl": "", "model": "gpt-5"},
+               "anthropic": {"baseUrl": "", "model": ""}, "effort": ""}
+    if valid[7] != {"ok": True, "value": minimal}:
+        raise ValueError(f"只填模型的合法输入结果不符：{valid[7]!r}")
+    if payload.get("keyPlan") != [{"route": "openai", "action": "keep"}, {"route": "anthropic", "action": "clear"}]:
+        raise ValueError(f"凭据动作规划不符：{payload.get('keyPlan')!r}")
+    view = payload.get("view") or {}
+    if view.get("openai", {}).get("apiKeySet") is not True or view.get("anthropic", {}).get("apiKeySet") is not True:
+        raise ValueError(f"脱敏视图未标记已设置凭据：{view!r}")
+    if "sk-secret" in json.dumps(view) or "sk-ant" in json.dumps(view):
+        raise ValueError("脱敏视图泄露了明文凭据")
+    unreadable = payload.get("viewUnreadable") or {}
+    if unreadable.get("openai", {}).get("apiKeySet") is not False:
+        raise ValueError(f"凭据不可解密时视图仍标记为已设置：{unreadable!r}")
+    if payload.get("parse") != [True, True, True, True]:
+        raise ValueError(f"持久化解析用例不符：{payload.get('parse')!r}")
+    return 8 + 8 + 1 + 2 + 1 + 4
+
+
+NODE_MODEL_FOCUS_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { shouldFocusModelAction } = await import(pathToFileURL(process.argv[2]).href);
+const cases = [
+  [true, true, false],
+  [true, false, true],
+  [true, false, false],
+  [false, true, true],
+  [false, false, false],
+];
+process.stdout.write(JSON.stringify(cases.map(([present, idle, onTrigger]) => shouldFocusModelAction(present, idle, onTrigger))));
+"""
+
+
+def _check_model_focus_behavior() -> int:
+    payload = _run_node(NODE_MODEL_FOCUS_SCRIPT, [str(ROOT / MODEL_FOCUS)], timeout=60)
+    if payload != [True, True, False, False, False]:
+        raise ValueError(f"模型动作焦点判定不符：{payload!r}")
+    return 5
+
+
+def _check_store_behaviors() -> int:
+    source = _read(SETTINGS)
+    store_source = _read(STORE).replace('from "./modelSettings"', 'from "./modelSettings.ts"')
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "modelSettings.ts").write_text(source, encoding="utf-8")
+        (folder / "modelSettingsStore.ts").write_text(store_source, encoding="utf-8")
+        payload = _run_node(NODE_STORE_SCRIPT, [str(folder / "modelSettingsStore.ts"), directory])
+    if not isinstance(payload, dict):
+        raise ValueError("模型配置存储结果不是对象")
+    label = "初始视图"
+    initial = payload.get("initialView") or {}
+    if initial.get("stored") is not False or initial.get("keyState") != "none":
+        raise ValueError(f"{label}不符：{initial!r}")
+    if initial.get("provider") != "inherit":
+        raise ValueError(f"{label}的默认线路不符：{initial.get('provider')!r}")
+    save = payload.get("save") or {}
+    if save.get("ok") is not True:
+        raise ValueError(f"保存结果不符：{save!r}")
+    if payload.get("mode") != "600":
+        raise ValueError(f"模型配置文件权限应为 600，实际 {payload.get('mode')!r}")
+    if payload.get("leaksPlainKey") is not False:
+        raise ValueError("模型配置文件写入了明文凭据")
+    shape = payload.get("fileShape") or {}
+    if shape.get("version") != 1 or not shape.get("openai", {}).get("apiKeyEncrypted"):
+        raise ValueError(f"持久化形状不符：{shape!r}")
+    after = payload.get("viewAfterSave") or {}
+    if after.get("stored") is not True or after.get("keyState") != "stored" or after.get("openai", {}).get("apiKeySet") is not True:
+        raise ValueError(f"保存后的视图不符：{after!r}")
+    if (payload.get("plainAfterSave") or {}).get("openai", {}).get("apiKey") != "sk-secret":
+        raise ValueError("保存后内存配置未持有凭据")
+    reloaded = payload.get("reloadedView") or {}
+    if reloaded.get("keyState") != "stored" or (payload.get("reloadedPlain") or {}).get("openai", {}).get("apiKey") != "sk-secret":
+        raise ValueError("重新加载后未解密出凭据")
+    if payload.get("keep") is None or payload.get("keptCiphertext") is not True or payload.get("keepPlainKey") != "sk-secret":
+        raise ValueError("留空提交必须保留已保存凭据")
+    if (payload.get("clearView") or {}).get("keyState") != "none" or payload.get("clearPlainKey") != "":
+        raise ValueError(f"清除凭据后状态不符：{payload.get('clearView')!r}")
+    blocked_view = payload.get("blockedView") or {}
+    blocked_save = payload.get("blockedSave") or {}
+    if blocked_view.get("keyState") != "unreadable":
+        raise ValueError(f"加密不可用时视图应标记 unreadable：{blocked_view!r}")
+    if blocked_save.get("ok") is not False or blocked_save.get("code") != "encryption-unavailable":
+        raise ValueError(f"加密不可用时保存新凭据应被拒绝：{blocked_save!r}")
+    if payload.get("blockedStillReadable") is not True:
+        raise ValueError("被拒绝的保存不应改动磁盘上的已有凭据")
+    broken_view = payload.get("brokenView") or {}
+    broken_save = payload.get("brokenSave") or {}
+    if broken_view.get("keyState") != "unreadable":
+        raise ValueError(f"解密失败时视图应标记 unreadable：{broken_view!r}")
+    if broken_save.get("ok") is not True:
+        raise ValueError(f"凭据不可解时仍应允许保存其它字段：{broken_save!r}")
+    if (payload.get("brokenViewAfterSyntax") or {}).get("keyState") != "unreadable":
+        raise ValueError("保留不可解凭据时保存后仍应标记 unreadable")
+    missing_save = payload.get("missingSave") or {}
+    if missing_save.get("ok") is not False or missing_save.get("code") != "write-failed":
+        raise ValueError(f"写盘失败应返回 write-failed：{missing_save!r}")
+    if (payload.get("missingPlain") or {}) != {} and payload.get("missingPlain") is not None:
+        raise ValueError(f"写盘失败时不应留下内存配置：{payload.get('missingPlain')!r}")
+    final_view = payload.get("finalView") or {}
+    if final_view.get("keyState") != "none" or (payload.get("finalPlain") or {}).get("openai", {}).get("apiKey") != "":
+        raise ValueError(f"清除后重新加载不应再有凭据：{final_view!r}")
+    return 17
+
+
+def _check_documentation(structure: int, behavior: int) -> None:
+    docs = _read(DOCS)
+    if "`check_model_settings.py`" not in docs:
+        raise ValueError(f"{DOCS} 缺少 check_model_settings.py")
+    if "[`check_model_settings.py`](#check_model_settingspy)" not in docs:
+        raise ValueError(f"{DOCS} 索引缺少 check_model_settings.py 链接")
+    summary = f"共 {structure} 项结构、{behavior} 项行为"
+    if summary not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_model_settings.py 检查 {summary}")
+    for fragment in ("safeStorage", "覆盖启动环境", "脱敏", "0600"):
+        if fragment not in docs:
+            raise ValueError(f"{DOCS} 的 check_model_settings.py 小节缺少「{fragment}」说明")
+
+
+def check_model_settings() -> tuple[int, int]:
+    structure = _check_structure()
+    behavior = _check_settings_behaviors()
+    behavior += _check_model_focus_behavior()
+    behavior += _check_store_behaviors()
+    _check_documentation(structure, behavior)
+    return structure, behavior
+
+
+def main() -> int:
+    try:
+        structure, behavior = check_model_settings()
+    except (OSError, ValueError) as error:
+        print(f"模型配置规则核对失败，{error}", file=sys.stderr)
+        return 2
+    print(f"模型配置规则一致：{structure} 项结构、{behavior} 项行为")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

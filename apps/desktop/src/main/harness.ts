@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { app, dialog, ipcMain, Notification, BrowserWindow, shell, type IpcMainInvokeEvent, type MessageBoxReturnValue } from "electron";
+import { app, dialog, ipcMain, Notification, BrowserWindow, safeStorage, shell, type IpcMainInvokeEvent, type MessageBoxReturnValue } from "electron";
 import { HarnessHostManager, HarnessRpcError, type HarnessConnectionStatus, type HarnessHostConnection } from "@boss-harness/app-client";
 import type { ApprovalFocusTarget, BadgeCountResult, JsonRpcNotification, NotificationTestResult,
-  SessionExportSaveResult, StartupDiagnosis, ThreadFocusTarget } from "@boss-harness/protocol";
+  ModelSettingsSaveResult, ModelSettingsView, SessionExportSaveResult, StartupDiagnosis, ThreadFocusTarget } from "@boss-harness/protocol";
 import { isTrustedRendererUrl, sessionExportFileName, validateHarnessRequest, validateLoginContext,
   validateSessionExportRequest, validateThreadExportResponse } from "./security";
 import { PlatformLogin } from "./platformLogin";
@@ -18,6 +18,8 @@ import { quitConfirmationContent } from "./quitConfirmation";
 import { normalizeBadgeCount } from "./notificationBadge";
 import { NotificationRegistry } from "./notificationRegistry";
 import { ManualStartupCheck, StartupDiagnostics, runStartupCheck, type StartupCheckTarget } from "./startupCheck";
+import { MODEL_ENV_KEYS, modelEnv, validateSettingsInput } from "./modelSettings";
+import { ModelSettingsStore } from "./modelSettingsStore";
 
 function findRepoRoot(start: string): string {
   let current = resolve(start);
@@ -48,6 +50,39 @@ let diagnostics: StartupDiagnostics | null = null;
 let startupCheckTarget: StartupCheckTarget | null = null;
 let repoRoot = "";
 let ipcRegistered = false;
+// 应用内模型配置：凭据经 safeStorage 加密存盘，明文只存在主进程内存与子进程环境。
+let modelStore: ModelSettingsStore | null = null;
+// 当前生效的模型环境变量。重连会重新展开 clientEnv，模型键用 getter 读取这里，
+// 保存设置后下一次重连即生效；未设置的键回退启动环境中的同名变量。
+const modelEnvTarget: Record<string, string> = {};
+
+function modelSettingsStore(): ModelSettingsStore {
+  modelStore ??= new ModelSettingsStore(join(app.getPath("userData"), "model-settings.json"), {
+    available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (value) => safeStorage.encryptString(value).toString("base64"),
+    decrypt: (value) => safeStorage.decryptString(Buffer.from(value, "base64")),
+  });
+  return modelStore;
+}
+
+/** 重新计算模型环境变量；保存设置或启动时调用，写入失败不会走到这里。 */
+function refreshModelEnv(): void {
+  for (const key of Object.keys(modelEnvTarget)) delete modelEnvTarget[key];
+  Object.assign(modelEnvTarget, modelEnv(modelSettingsStore().plain(), chooseProviderOverride(process.env.BOSS_HARNESS_PROVIDER)));
+}
+
+/** 自检使用与内核相同的解释器与环境；模型配置变化后同步刷新，结论才对应同一份启动配置。 */
+function startupEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    PYTHONPATH: resolve(repoRoot, "harness", "src"), PYTHONUNBUFFERED: "1",
+    ...modelEnvTarget, PYTHONIOENCODING: "utf-8",
+  };
+}
+
+function refreshStartupCheckEnv(): void {
+  if (startupCheckTarget !== null) startupCheckTarget = { ...startupCheckTarget, env: startupEnv() };
+}
 const platformLogin = new PlatformLogin((method, params) => {
   if (!host) return Promise.reject(new Error("harness host is not attached"));
   return host.request(method, params);
@@ -207,10 +242,13 @@ function createHost(): HarnessHostConnection {
   repoRoot = findRepoRoot(app.getAppPath());
   const venvPython = resolve(repoRoot, ".venv", "bin", "python");
   const python = choosePythonInterpreter(process.env.BOSS_HARNESS_PYTHON, venvPython, isExecutableFile(venvPython));
-  const env = {
-    PYTHONPATH: resolve(repoRoot, "harness", "src"), PYTHONUNBUFFERED: "1",
-    BOSS_HARNESS_PROVIDER: chooseProviderOverride(process.env.BOSS_HARNESS_PROVIDER),
-  };
+  refreshModelEnv();
+  // 重连会重新 spawn 并展开这份 env；模型键用 getter 读取当前配置，保存设置后下一次
+  // 重连即生效，不需要重建宿主。未设置的键回退启动环境中的同名变量。
+  const env: NodeJS.ProcessEnv = { PYTHONPATH: resolve(repoRoot, "harness", "src"), PYTHONUNBUFFERED: "1" };
+  for (const key of MODEL_ENV_KEYS) {
+    Object.defineProperty(env, key, { enumerable: true, configurable: true, get: () => modelEnvTarget[key] ?? process.env[key] });
+  }
   const connection = manager.add({
     hostId: "local",
     clientInfo: { name: "boss-harness-desktop", version: app.getVersion() },
@@ -222,7 +260,7 @@ function createHost(): HarnessHostConnection {
   // 自检与内核共用解释器、工作目录和环境，结论才对应同一份启动配置；只额外固定输出编码。
   const checkTarget: StartupCheckTarget = {
     command: python, args: ["-m", "boss_harness", "--check"], cwd: repoRoot,
-    env: { ...process.env, ...env, PYTHONIOENCODING: "utf-8" },
+    env: startupEnv(),
   };
   startupCheckTarget = checkTarget;
   diagnostics = new StartupDiagnostics(
@@ -413,6 +451,23 @@ function registerIPC(): void {
       await diagnostics?.settled();
       return runStartupCheck(target, signal);
     });
+  });
+  // 模型配置：读取只返回脱敏视图；保存先校验，写盘成功后才刷新环境变量，
+  // 下一次显式重连生效。凭据不经过回执，也不写入日志。
+  ipcMain.handle("model-settings:read", (event): ModelSettingsView => {
+    trustedSender(event);
+    return modelSettingsStore().view();
+  });
+  ipcMain.handle("model-settings:save", (event, payload: unknown): ModelSettingsSaveResult => {
+    trustedSender(event);
+    const validated = validateSettingsInput(payload);
+    if (!validated.ok) return { ok: false, code: "invalid-input", message: validated.message };
+    const result = modelSettingsStore().save(validated.value);
+    if (result.ok) {
+      refreshModelEnv();
+      refreshStartupCheckEnv();
+    }
+    return result;
   });
   ipcMain.handle("notification:badge", (event, value: unknown): BadgeCountResult => {
     trustedSender(event);

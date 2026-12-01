@@ -1,3 +1,10 @@
+## 0.2.0-rc.1027 - 2026-12-02
+
+- 设置页可应用内配置模型线路与凭据（[Issue #4202](https://github.com/can4hou6joeng4/boss-harness/issues/4202)）：此前模型配置只能通过启动前的环境变量（`BOSS_HARNESS_PROVIDER`、`BOSS_HARNESS_OPENAI_*`、`ANTHROPIC_*`、`BOSS_HARNESS_EFFORT`）指定，改完还要重启应用，新用户无法在界面内完成模型接入。现在「模型与连接」新增模型配置表单：线路（继承环境 / OpenAI / Anthropic / 禁用）、端点、模型、凭据与推理强度；保存后点「重启内核」生效。
+- 凭据只进主进程：经 Electron safeStorage 加密后以 0600 权限原子写入用户数据目录，读取接口只返回脱敏视图（`apiKeySet`、`keyState`），不回传明文；加密不可用时拒绝保存凭据并说明，解密失败标记 `unreadable` 并保留密文等待重新输入。应用内已保存的字段覆盖启动环境中的同名变量，未保存或已清除的字段继续继承环境；写盘失败不改变当前运行配置。
+- 新增 `check_model_settings.py`：静态核对纯函数模块、存储模块、主进程 IPC、preload 桥与表单接线（含日志与明文回执的反向断言），Node 直接加载真实模块核对 24 个纯函数用例、5 个模型动作焦点判定与 17 个存储用例。保存与重启的焦点接管使用独立的 `modelActionFocus.ts`。共 80 项结构、46 项行为，CI 与技术参考同步；用户指南补充应用内入口。
+- 源码候选更新为 npm `0.2.0-rc.1027` 和 Python `0.2.0rc1027`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1026 - 2026-12-02
 
 - 两个模态浮层同时打开时不再冻结主界面（[Issue #4203](https://github.com/can4hou6joeng4/boss-harness/issues/4203)）：队列「查看完整输入」的 `queue/get` 读取在途时打开撤回确认框，或读取期间用快捷键打开设置等浮层，读取返回后完整输入框会再挂载，形成两个 `ModalSurface`／`SettingsDialog` 并存。各浮层此前各自保存和恢复背景 inert 快照：先关闭先挂载的浮层时 `#root` 被恢复为未 inert，再关闭最后一个浮层时又把它永久写回 inert，主界面点击与聚焦全部失效，只能刷新窗口；Esc 只会关闭先注册的下层浮层，Tab 焦点循环也因下层子树被 inert 而失效。
