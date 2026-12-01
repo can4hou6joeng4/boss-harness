@@ -1,3 +1,9 @@
+## 0.2.0-rc.985 - 2026-12-01
+
+- 归档提示拆分 live region 并在恢复成功后播报：归档会话输入区的提示容器同时带 `role="status"` 与「恢复聊天」「在侧栏显示已归档」按钮，live region 更新时操作按钮一并进入播报范围；恢复成功后被归档提示与按钮直接消失，没有任何播报。[Issue #4104](https://github.com/can4hou6joeng4/boss-harness/issues/4104) `archivedNotice.ts` 新增 `archivedRestoreAnnouncement(restored)`：未恢复返回空串，成功后返回「聊天已恢复，可以继续对话。」；`ConversationArea.tsx` 把提示文字交给独立 `role="status"` 元素、按钮移出 live region，并用视觉隐藏的 `role="status"` 区域播报恢复成功，再次恢复前先清空以便重复播报；提示容器保留 `tabIndex={-1}` 供入口消失后的焦点交接。`scripts/check_archived_notice.py` 固定新结构并新增恢复播报行为断言，结构 89 → 101（含成功分支不得立即解除忙碌的反向断言）、行为 16 → 19，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 恢复成功后归档状态回落后解除忙碌态：成功分支只安排 5 秒兜底计时，归档状态回落时 effect 只清除计时与交回焦点，没有解除 `restoreBusy`；兜底被清除后忙碌态在挂载期内不再解除，同一会话再次归档时「恢复聊天」按钮永久停在禁用的「正在恢复…」。[Issue #4107](https://github.com/can4hou6joeng4/boss-harness/issues/4107) `ConversationArea.tsx` 在归档回落 effect 中清除兜底计时的同时调用 `setRestoreBusy(false)`，5 秒兜底保留；`scripts/check_archived_notice.py` 用唯一多行片段固定回落分支，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.985` 和 Python `0.2.0rc985`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.984 - 2026-12-01
 
 - 侧栏归档或恢复后保持键盘焦点：从会话菜单点击「归档聊天」或「恢复聊天」后，菜单关闭、会话行移动到另一分组或随分组关闭消失，Popover 把焦点交回已卸载的触发按钮，焦点落到页面根部。[Issue #4101](https://github.com/can4hou6joeng4/boss-harness/issues/4101) 新增 `sidebarArchiveFocus.ts` 的 `sidebarArchiveFocusTarget(archived, rowVisible, archivedHeadingVisible)`，优先移动后的会话行，归档且分组可见时交给「已归档」标题，其余情况交给主分组标题；`ProjectSidebar.tsx` 在菜单动作前记录会话 id 与目标状态，列表反映新状态且焦点确实丢失时才结算，5 秒未更新或用户已移开则放弃；`replica.css` 为主分组标题补充焦点描边。新增 `scripts/check_sidebar_archive_focus.py`（31 项结构、6 项行为），CI 步骤 344 → 345，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
