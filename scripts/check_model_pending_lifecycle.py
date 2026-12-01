@@ -69,7 +69,7 @@ COMPARE_FLOW = """  useEffect(() => {
       setModelPendingRestart(false);
     });
     return () => { cancelled = true; };
-  }, [settings, modelPendingRestart]);"""
+  }, [settings, modelPendingRestart, props.harnessUp]);"""
 
 SHELL_FRAGMENTS = (
     'import { harnessStatus } from "../data/harnessBridge";\nimport { modelPendingStillApplies } from "../data/modelPendingLifecycle";',
