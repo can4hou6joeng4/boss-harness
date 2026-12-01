@@ -1,3 +1,9 @@
+## 0.2.0-rc.964 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.963` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.963`，记录该预发布聚合 rc.959 至 rc.963 五个源码候选（rc.958 与本次状态同步不计）、annotated tag `87504961` 与提交 `400faf87`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46579798734）；下一次发布的候选阈值重置为 0/5；「已具备」补充归档提示经 live region 播报、空态说明聊天都已归档或旧内核无法纳入归档。[Issue #4061](https://github.com/can4hou6joeng4/boss-harness/issues/4061)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.964` 和 Python `0.2.0rc964`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.963 - 2026-12-01
 
 - 旧内核归档搜索限制写入用户文档：rc.962 让旧内核在存在归档命中时说明归档聊天无法搜索、升级后可纳入，但 README 常见问题与桌面 / 用户指南仍只说明能力存在时的开关与空态。[Issue #4059](https://github.com/can4hou6joeng4/boss-harness/issues/4059) README 中文常见问题与英文 Common questions 补充旧内核空态说明，`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 的跨会话搜索说明同步；`scripts/check_readme_stability.py` 增加一条中文与一条英文稳定表述，结构 34 → 36、行为 11 项不变，README 仍不写候选号或版本说明；`docs/TECHNICAL_REFERENCE.md` 同步。
