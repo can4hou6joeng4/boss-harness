@@ -1,3 +1,10 @@
+## 0.2.0-rc.1023 - 2026-12-02
+
+- 导出文件被移动或删除后不再误报「已在文件管理器中显示」（[Issue #4196](https://github.com/can4hou6joeng4/boss-harness/issues/4196)）：`session-export:reveal` 只检查主进程是否记录过保存路径，就直接调用 `shell.showItemInFolder` 并返回 `true`；文件之后被移动或删除时，文件管理器没有目标可选中，渲染端却仍显示已显示，已有的「未能定位文件」回执实际不可达。现在在显示前用已导入的 `existsSync` 核对保存路径仍然存在，不存在时返回 `false`，由「未能定位」回执接管；仍不接受渲染层参数，也不向渲染层返回路径。
+- `check_export_dialog.py` 扩展：截取 `session-export:reveal` 处理器区块，按顺序固定判空 → 存在性核对 → 显示 → 返回 `true`；反向断言整份主进程只有一处显示调用，且参数只能是 `lastExportPath`。结构 109 → 115，技术参考同步。
+- 五个变异探针均 exit 2：删掉存在性核对、存在性核对晚于显示、显示调用改用传入路径、增加第二处显示调用、技术参考缺少存在性核对说明；还原后 115 项结构通过。
+- 源码候选更新为 npm `0.2.0-rc.1023` 和 Python `0.2.0rc1023`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1022 - 2026-12-02
 
 - 状态页同步 `v0.2.0-rc.1021` 发布记录（工程项，[Issue #4194](https://github.com/can4hou6joeng4/boss-harness/issues/4194)）：`docs/STATUS.md` 更新为 rc.1021，聚合 `v0.2.0-rc.1015` 之后的 6 个源码候选（rc.1016–rc.1021，其中 rc.1017–rc.1021 共 5 个影响使用者），记录资产字节与 SHA-256、annotated tag 对象 `0897a107…` → 提交 `93f96636…`、下载复核与逐字节一致、wheel / sdist 隔离安装、主干 Build（46727417295），阈值重置 0/5。`check_status_stability.py` 通过。
