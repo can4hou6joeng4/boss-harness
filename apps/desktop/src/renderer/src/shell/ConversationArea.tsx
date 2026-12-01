@@ -419,6 +419,11 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const archivedHiddenReveal = useRef(false);
   /** 恢复回执：恢复成功后归档提示与按钮消失，把焦点交给重新可用的输入框。 */
   const restoreReveal = useRef(false);
+  /** 失败回执：提交期间按钮禁用会让焦点落回页面根部，重新可用后交还按钮。 */
+  const restoreReturnFocus = useRef(false);
+  /** 成功后保持忙碌的兜底计时：归档状态迟到时不永久锁死按钮。 */
+  const restoreSettleTimer = useRef<number>();
+  const restoreButton = useRef<HTMLButtonElement>(null);
   const archivedNoticeRef = useRef<HTMLDivElement>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
@@ -701,11 +706,21 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   useLayoutEffect(() => {
     if (!restoreReveal.current || archived) return;
     restoreReveal.current = false;
+    window.clearTimeout(restoreSettleTimer.current);
     const active = document.activeElement;
     // 只接回失去落点的焦点：恢复按钮随会话退出归档消失，用户已移到别处时不抢占。
     if (active !== null && active !== document.body && active.isConnected) return;
     textareaRef.current?.focus();
   }, [archived]);
+  useLayoutEffect(() => {
+    if (restoreBusy || !restoreReturnFocus.current) return;
+    restoreReturnFocus.current = false;
+    const active = document.activeElement;
+    // 提交期间按钮禁用会让焦点落回页面根部；失败后只接回失去落点的焦点。
+    if (active !== null && active !== document.body && active.isConnected) return;
+    restoreButton.current?.focus();
+  }, [restoreBusy]);
+  useEffect(() => () => window.clearTimeout(restoreSettleTimer.current), []);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -764,9 +779,19 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     restoreReveal.current = true;
     try {
       const restored = await onRestoreArchived();
-      if (!restored) restoreReveal.current = false;
+      if (restored) {
+        // 成功后保持忙碌直到归档状态回落，避免刷新前重复提交；状态迟到时 5 秒兜底解除。
+        restoreSettleTimer.current = window.setTimeout(() => setRestoreBusy(false), 5000);
+        return;
+      }
+      restoreReveal.current = false;
+      restoreReturnFocus.current = true;
+      setRestoreBusy(false);
+    } catch {
+      restoreReveal.current = false;
+      restoreReturnFocus.current = true;
+      setRestoreBusy(false);
     }
-    finally { setRestoreBusy(false); }
   };
 
   return (
@@ -1331,7 +1356,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
           {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
           {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status">
             {archivedCopy.text}
-            {onRestoreArchived !== undefined && <button type="button" className="archived-notice-action" disabled={restoreBusy} onClick={() => { void restoreArchived(); }}>{restoreBusy ? "正在恢复…" : "恢复聊天"}</button>}
+            {onRestoreArchived !== undefined && <button ref={restoreButton} type="button" className="archived-notice-action" disabled={restoreBusy} onClick={() => { void restoreArchived(); }}>{restoreBusy ? "正在恢复…" : "恢复聊天"}</button>}
             {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => {
               if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }
               else { archivedReveal.current = true; onShowArchived(); }

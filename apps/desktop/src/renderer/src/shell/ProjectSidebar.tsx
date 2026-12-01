@@ -5,6 +5,7 @@ import { Popover } from "../components/Popover";
 import type { ProjectFolder, SessionItem } from "../data/mockData";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { archivedEmptyNote, archivedSessions, attentionSessions, hideActionLabel, hiddenSessionCount, nonArchivedSessions, sessionFailed } from "../data/sidebarVisibility";
+import { sidebarArchiveFocusTarget } from "../data/sidebarArchiveFocus";
 import { sessionUpdatedAt } from "../data/sessionOrder";
 import { booleanRecord } from "../data/preferenceShapes";
 import { currentShortcutLabel } from "../data/shortcutLabels";
@@ -67,6 +68,35 @@ export function ProjectSidebar(props: Props) {
   // 隐藏入口消失后把焦点交给仍存在的「已归档」标题，而不是落回页面根部。
   const archivedEmptyAction = useRef(false);
   const archivedHeading = useRef<HTMLHeadingElement>(null);
+  // 归档 / 恢复回执：会话行移动后，等列表反映新状态再把焦点交给新落点。
+  const archiveFocus = useRef<{ id: string; archived: boolean } | null>(null);
+  const archiveFocusTimer = useRef<number>();
+  const sidebarRef = useRef<HTMLElement>(null);
+  const mainHeading = useRef<HTMLHeadingElement>(null);
+  const markArchiveFocus = (id: string, archived: boolean) => {
+    archiveFocus.current = { id, archived };
+    window.clearTimeout(archiveFocusTimer.current);
+    // 失败或列表迟迟不更新时清除回执，避免之后误抢焦点。
+    archiveFocusTimer.current = window.setTimeout(() => { archiveFocus.current = null; }, 5000);
+  };
+  useEffect(() => () => window.clearTimeout(archiveFocusTimer.current), []);
+  useLayoutEffect(() => {
+    const pending = archiveFocus.current;
+    if (!pending) return;
+    const session = allSessions.find(item => item.id === pending.id);
+    if (!session || (session.archived === true) !== pending.archived) return;
+    archiveFocus.current = null;
+    window.clearTimeout(archiveFocusTimer.current);
+    const active = document.activeElement;
+    // 菜单触发按钮已随会话行卸载；用户已把焦点移到别处时不抢占。
+    if (active !== null && active !== document.body && active.isConnected) return;
+    const row = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-session-id]") ?? [])]
+      .find(element => element.dataset.sessionId === pending.id);
+    const target = sidebarArchiveFocusTarget(pending.archived, row !== undefined, preferences.showArchived);
+    if (target === "row") row?.querySelector<HTMLElement>(".session-select")?.focus();
+    else if (target === "archived-heading") archivedHeading.current?.focus();
+    else mainHeading.current?.focus();
+  }, [allSessions, preferences.showArchived]);
   useLayoutEffect(() => {
     if (!archivedEmptyAction.current || !archived.length) return;
     archivedEmptyAction.current = false;
@@ -104,7 +134,7 @@ export function ProjectSidebar(props: Props) {
       ? `待处理 ${queueActive} 条：排队 ${session.queueCounts.queued} · 投递中 ${session.queueCounts.delivering} · 暂停 ${queuePaused}`
       : `有 ${queueActive} 条尚未形成回合的排队、投递中或暂停消息`;
     const projectId = props.folders.find(folder => folder.sessions.some(item => item.id === session.id))?.id;
-    return <div className={"sidebar-session popover-anchor" + (selected ? " selected" : "") + (isHidden ? " is-hidden" : "")} key={session.id} onContextMenu={event => rightClick(key, event)}>
+    return <div className={"sidebar-session popover-anchor" + (selected ? " selected" : "") + (isHidden ? " is-hidden" : "")} key={session.id} data-session-id={session.id} onContextMenu={event => rightClick(key, event)}>
       <button className="session-select" onClick={() => props.onSelectSession(session)} title={session.status === "interrupted" ? `${session.title} · 上回合中断，等待预检` : failed ? `${session.title} · ${failureTitle}` : session.title} aria-current={selected ? "page" : undefined}><span className={"session-state" + (session.status === "running" ? " running" : session.status === "interrupted" ? " interrupted" : failed ? " failed" : "")} /><span className="session-title">{session.title}</span>{isHidden && <span className="session-hidden-badge" title="已在侧栏隐藏；可在聊天选项中取消隐藏">已隐藏</span>}{session.archived === true && <span className="session-archived-badge" title="已归档；恢复后才能继续对话">已归档</span>}{props.completedUnread?.has(session.id) && <span className="session-completed-badge" title="回合在你查看其他会话时完成；切到该会话后清除">新完成</span>}{approvalBadge && <span className="session-approval-badge" title={approvalTitle ?? undefined}>待审批 {approvalBadge}</span>}{queueActive > 0 && <span className={"session-queue-badge" + (queuePaused > 0 ? " has-paused" : "")} title={queueTitle}>{queuePaused > 0 ? `暂停 ${queuePaused}` : `队列 ${queueActive}`}</span>}{failed && <span className="session-failure-badge" title={failureTitle}>上次异常</span>}</button>
       <button className="session-overflow titlebar-btn" aria-label={"会话选项：" + session.title} aria-haspopup="menu" aria-expanded={context?.key === key} onClick={() => toggle(key)}><IconMore size={15} /></button>
       <Popover open={context?.key === key} onClose={close} align="right" anchorPoint={context?.key === key ? context.point : undefined} label="聊天选项" className="sidebar-context-menu">
@@ -119,8 +149,8 @@ export function ProjectSidebar(props: Props) {
             ? <button onClick={() => { props.onUnhideSession?.(session.id); close(); }}><IconCheck />{hideActionLabel(isHidden)}</button>
             : <button onClick={() => { props.onHide(session.id); close(); }}><IconClose />{hideActionLabel(isHidden)}</button>}
           {session.archived === true
-            ? <button onClick={() => { props.onUnarchive(session); close(); }}><IconArchive />恢复聊天</button>
-            : <button onClick={() => { props.onArchive(session); close(); }}><IconArchive />归档聊天</button>}
+            ? <button onClick={() => { markArchiveFocus(session.id, false); props.onUnarchive(session); close(); }}><IconArchive />恢复聊天</button>
+            : <button onClick={() => { markArchiveFocus(session.id, true); props.onArchive(session); close(); }}><IconArchive />归档聊天</button>}
           <div className="menu-divider" />
           <button className="menu-danger" onClick={() => { props.onDelete(session); close(); }}><IconTrash />删除聊天…</button>
         </> : view === "move" ? <>
@@ -160,7 +190,7 @@ export function ProjectSidebar(props: Props) {
     </div>;
   };
   const approvalTitle = approvalBellLabel(props.pendingApprovals ?? 0, props.pendingApprovalsTruncated === true, props.approvalReadFailed === true);
-  return <aside className={"project-sidebar" + (props.isOpen ? "" : " is-collapsed")} aria-label="项目与聊天" aria-hidden={!props.isOpen} onContextMenu={event => rightClick("preferences", event)}>
+  return <aside ref={sidebarRef} className={"project-sidebar" + (props.isOpen ? "" : " is-collapsed")} aria-label="项目与聊天" aria-hidden={!props.isOpen} onContextMenu={event => rightClick("preferences", event)}>
     <div className="project-sidebar-header">
       <div className="popover-anchor">
         <button className="workspace-brand" onClick={() => toggle("brand")} aria-haspopup="menu" aria-expanded={context?.key === "brand"}>BOSS Harness<IconChevronDown size={12} /></button>
@@ -182,7 +212,7 @@ export function ProjectSidebar(props: Props) {
       {attention.length > 0 && <section className="sidebar-section sidebar-attention-section"><h2>待你处理（{attention.length}）</h2>{sort(attention).map(session => sessionRow(session, "attention-"))}</section>}
       {pinnedSessions.length > 0 && <section className="sidebar-section"><h2>已置顶</h2>{sort(pinnedSessions).map(session => sessionRow(session, "pinned-"))}</section>}
       <section className="sidebar-section">
-        <div className="sidebar-section-heading"><h2>{preferences.grouping === "project" ? "项目" : "聊天"}</h2><div className="sidebar-section-actions">
+        <div className="sidebar-section-heading"><h2 ref={mainHeading} tabIndex={-1}>{preferences.grouping === "project" ? "项目" : "聊天"}</h2><div className="sidebar-section-actions">
           <div className="popover-anchor">
             <button className="titlebar-btn sidebar-preferences-trigger" aria-label="侧栏显示选项" aria-haspopup="menu" aria-expanded={context?.key === "preferences"} onClick={() => toggle("preferences")}><IconSliders size={14} /></button>
             <Popover open={context?.key === "preferences"} onClose={close} align="right" anchorPoint={context?.key === "preferences" ? context.point : undefined} label="侧栏显示选项">

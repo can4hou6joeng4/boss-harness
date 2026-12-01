@@ -92,20 +92,29 @@ AREA_FRAGMENTS = (
     "const archivedHiddenReveal = useRef(false);",
     "if (!archivedHiddenReveal.current || archivedSessionHidden) return;",
     "const restoreReveal = useRef(false);",
+    "const restoreReturnFocus = useRef(false);",
+    "const restoreSettleTimer = useRef<number>();",
+    "const restoreButton = useRef<HTMLButtonElement>(null);",
     "if (!restoreReveal.current || archived) return;",
-    "textareaRef.current?.focus();",
+    "window.clearTimeout(restoreSettleTimer.current);",
+    "// 只接回失去落点的焦点：恢复按钮随会话退出归档消失，用户已移到别处时不抢占。\n    if (active !== null && active !== document.body && active.isConnected) return;\n    textareaRef.current?.focus();",
+    "if (restoreBusy || !restoreReturnFocus.current) return;",
+    "restoreReturnFocus.current = true;",
+    "restoreButton.current?.focus();",
+    "useEffect(() => () => window.clearTimeout(restoreSettleTimer.current), []);",
     "const archivedNoticeRef = useRef<HTMLDivElement>(null);",
     "archivedNoticeRef.current?.focus();",
     "const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden, onRestoreArchived !== undefined) : null;",
     'ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status"',
     "{archivedCopy.text}",
-    'onRestoreArchived !== undefined && <button type="button" className="archived-notice-action" disabled={restoreBusy}',
+    'onRestoreArchived !== undefined && <button ref={restoreButton} type="button" className="archived-notice-action" disabled={restoreBusy}',
     'restoreBusy ? "正在恢复…" : "恢复聊天"',
     "void restoreArchived();",
     "setRestoreBusy(true);",
+    "restoreReveal.current = true;",
     "await onRestoreArchived();",
-    "if (!restored) restoreReveal.current = false;",
-    "finally { setRestoreBusy(false); }",
+    "if (restored) {",
+    "restoreSettleTimer.current = window.setTimeout(() => setRestoreBusy(false), 5000);",
     'className="archived-notice-action"',
     'if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }',
     "else { archivedReveal.current = true; onShowArchived(); }",
@@ -142,6 +151,7 @@ DESKTOP_GUIDE_FRAGMENTS = (
     "归档聊天在侧栏被隐藏时，输入区提示也会说明隐藏状态",
     "并提供「显示已隐藏的聊天」入口；分组与隐藏都未显示时先提供开启分组入口",
     "输入区在恢复回调可用时提供「恢复聊天」按钮，恢复成功后焦点回到输入框",
+    "恢复失败后焦点回到「恢复聊天」按钮",
     "侧栏收起时，入口会先展开侧栏再显示归档分组",
 )
 
@@ -151,6 +161,7 @@ USER_GUIDE_FRAGMENTS = (
     "若该归档聊天在侧栏被隐藏，输入区提示会说明隐藏状态",
     "并提供「显示已隐藏的聊天」入口；分组与隐藏都未显示时先开启分组",
     "输入区在恢复回调可用时提供「恢复聊天」按钮，恢复成功后焦点回到输入框",
+    "恢复失败后焦点回到「恢复聊天」按钮",
     "侧栏收起时，入口会先展开侧栏",
 )
 
@@ -216,8 +227,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_archived_notice.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_archived_notice.py")
-    if "共 78 项结构、16 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 78 项结构、16 项行为")
+    if "共 89 项结构、16 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 89 项结构、16 项行为")
     return 2
 
 

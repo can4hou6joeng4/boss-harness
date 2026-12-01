@@ -1,3 +1,10 @@
+## 0.2.0-rc.984 - 2026-12-01
+
+- 侧栏归档或恢复后保持键盘焦点：从会话菜单点击「归档聊天」或「恢复聊天」后，菜单关闭、会话行移动到另一分组或随分组关闭消失，Popover 把焦点交回已卸载的触发按钮，焦点落到页面根部。[Issue #4101](https://github.com/can4hou6joeng4/boss-harness/issues/4101) 新增 `sidebarArchiveFocus.ts` 的 `sidebarArchiveFocusTarget(archived, rowVisible, archivedHeadingVisible)`，优先移动后的会话行，归档且分组可见时交给「已归档」标题，其余情况交给主分组标题；`ProjectSidebar.tsx` 在菜单动作前记录会话 id 与目标状态，列表反映新状态且焦点确实丢失时才结算，5 秒未更新或用户已移开则放弃；`replica.css` 为主分组标题补充焦点描边。新增 `scripts/check_sidebar_archive_focus.py`（31 项结构、6 项行为），CI 步骤 344 → 345，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 归档会话恢复失败后焦点回到按钮：提交期间「恢复聊天」按钮被禁用，Chromium/Electron 会把焦点丢回页面根部；失败后按钮重新启用，但没有任何回执交还焦点。[Issue #4102](https://github.com/can4hou6joeng4/boss-harness/issues/4102) `ConversationArea.tsx` 在失败时记录回执，忙碌结束且焦点确实丢失后重新聚焦「恢复聊天」；成功仍由归档状态回执把焦点交给输入框，用户已移到别处时不抢占。`scripts/check_archived_notice.py` 结构 78 → 85、行为数不变，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 补充失败回焦说明。
+- 恢复成功后保持忙碌直到归档状态回落：恢复请求返回成功后按钮立即解除忙碌，但当前会话的 `archived` 状态要等内核事件与列表刷新才回落；窗口期内按钮重新显示「恢复聊天」，用户可以重复提交并触发第二次 unarchive。[Issue #4103](https://github.com/can4hou6joeng4/boss-harness/issues/4103) `ConversationArea.tsx` 在成功分支保持忙碌，提示随会话退出归档消失；5 秒未回落则兜底解除，失败与异常路径仍交还焦点。`scripts/check_archived_notice.py` 固定成功、失败与兜底分支，结构 85 → 89，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.984` 和 Python `0.2.0rc984`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.983 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.981` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.981，聚合 rc.977–rc.981 五个源码候选（rc.976 与本次状态同步为工程项，不计），记录资产字节数与 SHA-256、tag 对象 `7651c6e2…` → `0e4a6cc8…`、下载复核、59 项源码与两种分发包隔离安装、主干 Build（46596428056）；发布后阈值重置 0/5，合入 rc.982 后就地恢复后为 1/5；「已具备」补充归档空态隐藏说明、侧栏隐藏入口、分支切换分组提示、归档会话隐藏提示与就地恢复。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4099](https://github.com/can4hou6joeng4/boss-harness/issues/4099)
