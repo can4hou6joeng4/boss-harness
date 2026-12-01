@@ -1,3 +1,9 @@
+## 0.2.0-rc.920 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.919` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.919`，记录该预发布聚合 rc.914–rc.919 五个源码候选、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46543554036）；「已具备」补充上下文编辑、导出会话、技能创建与保存失败、自动压缩策略保存与重新读取的焦点接管。[Issue #3973](https://github.com/can4hou6joeng4/boss-harness/issues/3973)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.920` 和 Python `0.2.0rc920`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.919 - 2026-12-01
 
 - 自动压缩策略保存与重新读取后保持键盘焦点：设置「上下文」分区的「保存默认策略」在写入期间禁用并显示「保存中…」，「重新读取默认值」在读取期间禁用，焦点从按钮退回弹窗根部，进入终态后焦点也不会回来。[Issue #3971](https://github.com/can4hou6joeng4/boss-harness/issues/3971) 新增 `settingsCompactionSaveFocus.ts` 纯函数，`SettingsDialog.tsx` 在保存或点击重新读取时记录回执，等写入 / 读取真正进入忙碌态、再回到终态（成功或失败）后结算：本次触发的按钮恢复可用时交回该按钮，因状态变化不可用（如内核返回结果无法识别）时交给另一个可用按钮；用户已移到别处时不抢占。
