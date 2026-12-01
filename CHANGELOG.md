@@ -1,3 +1,8 @@
+## 0.2.0-rc.932 - 2026-12-01
+
+- 复制聊天标题结束后保持键盘焦点：聊天选项菜单里的「复制聊天标题」在写入剪贴板期间禁用并显示「正在复制…」，焦点从菜单项退回页面根部；复制成功（显示「已复制标题」）或失败（显示「复制失败，点击重试」）后菜单项恢复，但既有行为把焦点落到菜单第一项「重命名」而不是复制项。[Issue #3997](https://github.com/can4hou6joeng4/boss-harness/issues/3997) 新增 `titleCopyFocus.ts` 纯函数，`TitleBar.tsx` 在点击时记录回执，等 `copyState` 真正进入 `pending`、再回到 `copied` / `failed` 终态后结算：菜单仍展开且菜单项存在时把焦点交回该项；菜单关闭时清除回执，不覆盖标题变化关闭菜单的既有行为；用户已移到别处时不抢占。`scripts/check_title_copy_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.932` 和 Python `0.2.0rc932`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.931 - 2026-12-01
 
 - 重命名会话失败后保持键盘焦点：「更改显示名称」弹窗保存时，输入框与「保存」按钮在写入期间禁用并显示「正在保存…」，焦点从控件退回页面根部；重命名失败（内核报错或返回未确认）时弹窗保留、控件恢复可点击，但焦点不会回来。[Issue #3995](https://github.com/can4hou6joeng4/boss-harness/issues/3995) 新增 `renameSessionFocus.ts` 纯函数，`AppShell.tsx` 在提交时记录触发来源（输入框回车或「保存」按钮）与回执，等 `renameBusy` 真正进入忙碌态、再回到终态后结算：触发控件恢复可用时把焦点交回它，不可用时回退到另一个可用控件；重命名成功关闭弹窗前清除回执；用户已移到别处时不抢占。`scripts/check_rename_session_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
