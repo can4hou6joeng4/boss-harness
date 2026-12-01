@@ -589,14 +589,14 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         ><IconClose size={14} /></button>}
       </li>)}
     </ul>
-    {((onRetry && retryablePaused.length >= 2) || removablePaused.length >= 2) && <div className="turn-queue-batch">
-      {onRetry && retryablePaused.length >= 2 && <button type="button" disabled={batch !== null || queueBusy || !connected}
+    {(batch !== null || (onRetry && retryablePaused.length >= 2) || removablePaused.length >= 2) && <div className="turn-queue-batch">
+      {onRetry && (batch?.mode === "retry" || retryablePaused.length >= 2) && <button type="button" disabled={batch !== null || queueBusy || !connected}
         title={connected ? "按列表顺序逐条用完整正文与技能重新创建排队消息并撤回旧项；遇到拒绝或结果未确认时停止，不自动重试" : "本机内核未连接，恢复连接后再重新排队"}
         onClick={() => { void retryAll(); }}>{batch?.mode === "retry" ? `正在重新排队…（${batch.done}/${batch.total}）` : `重新排队全部暂停项（${retryablePaused.length}）`}</button>}
       {batch?.mode === "retry" && <button type="button" className="turn-queue-batch-stop" disabled={batchStopping}
         title="完成当前这一条后不再开始下一条；已重新排队的项保持原样"
         onClick={stopBatch}>{batchStopping ? "正在停止…" : "停止剩余"}</button>}
-      {removablePaused.length >= 2 && <button type="button" className="turn-queue-batch-remove" disabled={batch !== null || queueBusy || !connected}
+      {(batch?.mode === "remove" || removablePaused.length >= 2) && <button type="button" className="turn-queue-batch-remove" disabled={batch !== null || queueBusy || !connected}
         title={connected ? "按列表顺序逐条撤回暂停消息；撤回后正文不会自动恢复，遇到拒绝或结果未确认时停止" : "本机内核未连接，恢复连接后再撤回"}
         onClick={startRemoveAll}>{batch?.mode === "remove" ? `正在撤回…（${batch.done}/${batch.total}）` : `撤回全部暂停项（${removablePaused.length}）`}</button>}
     </div>}

@@ -1193,7 +1193,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_queue_batch_focus.py`
 
-`scripts/check_queue_batch_focus.py` 核对批量队列操作结束后的键盘焦点落点：批量重新排队或撤回结束时入口按钮可能随批量区消失。`queueBatchFocus.ts` 按「入口仍在 → 首个仍有撤回按钮的条目 → 刷新按钮」选择目标，没有可用目标时返回 undefined。面板在退出批量状态前记录操作类型，等批量区退出后按同一优先级结算；入口按钮按操作类型匹配，焦点随确认框或入口移除时继续结算，用户已把焦点移到仍连接的批量区之外时不抢占，批量仍在进行时不移动。结构侧由共享 `scripts/queue_focus_ast.mjs` 提取 TypeScript AST 事实：`useLayoutEffect` 必须从 `react` 导入且未被遮蔽，结算钩子必须恰有一处、是组件函数体里的直接调用，结算前不得有顶层 `return`，且先于面板卸载早退；结算语句序列与既有实现逐字一致。AST 同时固定 `batchFocusPending.current` 恰有三处赋值，清空只发生在结算入口，两种操作分别在 `retryAll` / `removeAll` 记录且早于各自的 `setBatch(null)` 退出；`queueBatchFocusTarget` 必须从对应模块导入且不被同名声明遮蔽。行为侧用 Node 加载真实纯函数核对 5 个用例，覆盖入口仍在、条目回退、刷新回退与无可用目标。共 42 项结构、5 项行为。
+`scripts/check_queue_batch_focus.py` 核对批量队列操作结束后的键盘焦点落点：批量重新排队或撤回结束时入口按钮可能随批量区消失。`queueBatchFocus.ts` 按「入口仍在 → 首个仍有撤回按钮的条目 → 刷新按钮」选择目标，没有可用目标时返回 undefined。面板在退出批量状态前记录操作类型，等批量区退出后按同一优先级结算；入口按钮按操作类型匹配，焦点随确认框或入口移除时继续结算，用户已把焦点移到仍连接的批量区之外时不抢占，批量仍在进行时不移动。结构侧由共享 `scripts/queue_focus_ast.mjs` 提取 TypeScript AST 事实：`useLayoutEffect` 必须从 `react` 导入且未被遮蔽，结算钩子必须恰有一处、是组件函数体里的直接调用，结算前不得有顶层 `return`，且先于面板卸载早退；结算语句序列与既有实现逐字一致。AST 同时固定 `batchFocusPending.current` 恰有三处赋值，清空只发生在结算入口，两种操作分别在 `retryAll` / `removeAll` 记录且早于各自的 `setBatch(null)` 退出；`queueBatchFocusTarget` 必须从对应模块导入且不被同名声明遮蔽。批量区的渲染条件固定为「批量进行中，或可重排暂停项 ≥ 2，或可撤回暂停项 ≥ 2」，重新排队与撤回按钮在各自批量进行中也保持渲染并显示 done/total；反向断言不得退回「只按剩余数量」的旧条件，停止入口必须留在批量区容器内，避免剩余项下降时进度与停止入口提前卸载。行为侧用 Node 加载真实纯函数核对 5 个用例，覆盖入口仍在、条目回退、刷新回退与无可用目标。共 53 项结构、5 项行为。
 
 ### `check_queue_edit_focus.py`
 

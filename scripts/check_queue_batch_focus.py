@@ -201,11 +201,53 @@ def _check_ast(report: dict) -> int:
             "结算依赖的纯函数不得被组件内的同名声明遮蔽")
     return 15
 
+BATCH_AREA_FRAGMENTS = (
+    '{(batch !== null || (onRetry && retryablePaused.length >= 2) || removablePaused.length >= 2) && <div className="turn-queue-batch">',
+    '{onRetry && (batch?.mode === "retry" || retryablePaused.length >= 2) && <button type="button" disabled={batch !== null || queueBusy || !connected}',
+    '{(batch?.mode === "remove" || removablePaused.length >= 2) && <button type="button" className="turn-queue-batch-remove"',
+    '{batch?.mode === "retry" && <button type="button" className="turn-queue-batch-stop"',
+    "`正在重新排队…（${batch.done}/${batch.total}）`",
+    "`正在撤回…（${batch.done}/${batch.total}）`",
+)
+
+BATCH_AREA_BANNED = (
+    (
+        '{((onRetry && retryablePaused.length >= 2) || removablePaused.length >= 2) && <div className="turn-queue-batch">',
+        "批量区不得只按剩余数量渲染",
+    ),
+    (
+        "{onRetry && retryablePaused.length >= 2 && <button",
+        "重新排队入口不得只按剩余数量渲染",
+    ),
+    (
+        '{removablePaused.length >= 2 && <button type="button" className="turn-queue-batch-remove"',
+        "批量撤回入口不得只按剩余数量渲染",
+    ),
+)
+
+
+def _check_batch_area(panel: str) -> int:
+    """批量进行中即使剩余项降到 1 条，进度与停止入口也必须留在页面上。"""
+    count = _expect(BATCH_AREA_FRAGMENTS, panel, PANEL)
+    for banned, message in BATCH_AREA_BANNED:
+        _reject(banned in panel, message + "，批量进行中会随剩余数下降提前卸载")
+    _reject(
+        panel.count('<div className="turn-queue-batch">') != 1,
+        "批量区容器应恰有一处",
+    )
+    area = panel.index('<div className="turn-queue-batch">')
+    stop = panel.index('className="turn-queue-batch-stop"')
+    end = panel.index("</section>}", area)
+    _reject(not area < stop < end, "停止入口必须留在批量区容器内")
+    return count + len(BATCH_AREA_BANNED) + 2
+
+
 def _check_structure() -> int:
     data = _read(TARGET)
     panel = _read(PANEL)
     count = _expect(DATA_FRAGMENTS, data, TARGET)
     count += _expect(PANEL_FRAGMENTS, panel, PANEL)
+    count += _check_batch_area(panel)
     count += _check_ast(_run_ast())
 
     retry_all = panel.index("const retryAll = async () => {")
@@ -298,8 +340,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_queue_batch_focus.py")
     if "(#check_queue_batch_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_queue_batch_focus.py 链接")
-    if "共 42 项结构、5 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_batch_focus.py 检查 27 项结构、5 项行为")
+    if "共 53 项结构、5 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_batch_focus.py 检查 53 项结构、5 项行为")
 
 
 def check_queue_batch_focus() -> tuple[int, int]:
