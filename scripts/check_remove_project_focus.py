@@ -3,10 +3,11 @@
 
 确认移除本地分组后，项目行与打开菜单的触发按钮一起卸载，且删除与弹窗关闭发生在
 同一批提交里：`ModalSurface` 清理时触发元素仍连接，交还后随行删除，焦点落到页面
-根部。这里固定 `modalFocus.ts` 的回退选择顺序与下一帧补回退判定、`ModalSurface`
-仅在触发元素不可用时才使用回退目标并在下一帧确认焦点没有丢失、外层把侧栏主分组
-标题交给「移除本地分组」弹窗，并用 Node 直接加载真实模块核对可用性组合与补回退
-判定。
+根部。点击遮罩关闭同理：清理在 mousedown 处理器里同步执行，浏览器默认行为随后
+抢走焦点。这里固定 `modalFocus.ts` 的回退选择顺序与下一帧补回退判定、`ModalSurface`
+仅在触发元素不可用时才使用回退目标并在下一帧确认焦点没有丢失且重新判定触发元素
+可用性、外层把侧栏主分组标题交给「移除本地分组」弹窗，并用 Node 直接加载真实模块
+核对可用性组合与补回退判定。
 """
 
 from __future__ import annotations
@@ -139,6 +140,24 @@ documentStub.activeElement = documentStub.body;
 bare.frames.forEach(run => run());
 expect("没有回退目标时下一帧安全退出", bare.frames.length === 1);
 
+// 点击遮罩关闭：清理里的同步聚焦被 mousedown 默认行为抢走，下一帧焦点在页面根部。
+// 未传 returnFocus 的弹窗只能靠重试触发元素，否则焦点永久丢失。
+const backdropTrigger = element();
+const backdrop = runCleanup(backdropTrigger, null);
+expect("遮罩关闭时清理先聚焦触发元素", backdropTrigger.focusCalls === 1);
+documentStub.activeElement = documentStub.body;
+backdrop.frames.forEach(run => run());
+expect("遮罩关闭且无回退目标时下一帧重试触发元素", backdropTrigger.focusCalls === 2 && documentStub.activeElement === backdropTrigger);
+
+// 同批卸载时触发元素已断开：此时不能盲目重试，仍由回退目标接管。
+const brokenTrigger = element();
+const brokenFallback = element();
+const broken = runCleanup(brokenTrigger, brokenFallback);
+brokenTrigger.isConnected = false;
+documentStub.activeElement = documentStub.body;
+broken.frames.forEach(run => run());
+expect("触发元素断开时仍由回退目标接管", brokenFallback.focusCalls === 1 && brokenTrigger.focusCalls === 1);
+
 console.log(`PASS ${passed}`);
 """
 
@@ -170,7 +189,10 @@ MODAL_SURFACE_FRAGMENTS = (
     "const target = modalReturnTarget(triggerUsable, fallback !== null);",
     'if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true });',
     'if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;',
-    "fallbackTarget()?.focus({ preventScroll: true });",
+    'const again = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest("[inert]") !== null, trigger === document.body);',
+    "const fallback = again ? null : fallbackTarget();",
+    "const retry = modalReturnTarget(again, fallback !== null);",
+    'if (retry === "trigger") trigger?.focus({ preventScroll: true }); else if (retry === "fallback") fallback?.focus({ preventScroll: true });',
 )
 
 # 清理函数的控制流整段固定：从移除监听开始，恢复 inert、选择并聚焦目标、下一帧确认
@@ -185,12 +207,17 @@ CLEANUP_FLOW = (
     "      const target = modalReturnTarget(triggerUsable, fallback !== null);\n"
     '      if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true });\n'
     "      // 触发元素与弹窗同批卸载时（确认移除本地分组、删除聊天成功），此处它仍连接，\n"
-    "      // 聚焦后随列表行一起删除，焦点落到页面根部。下一帧确认焦点确实丢失才补回退，\n"
-    "      // 用户已移到别处时不抢占。\n"
+    "      // 聚焦后随列表行一起删除，焦点落到页面根部。点击遮罩关闭时同理：清理在\n"
+    "      // mousedown 处理器里同步执行，浏览器随后的默认行为又抢走焦点。下一帧确认焦点\n"
+    "      // 确实丢失才修复，用户已移到别处时不抢占；重新判定触发元素可用性，这样未传\n"
+    "      // returnFocus 的弹窗也能回到触发按钮，而不是只有少数调用方能兜底。\n"
     "      requestAnimationFrame(() => {\n"
     "        const active = document.activeElement;\n"
     "        if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;\n"
-    "        fallbackTarget()?.focus({ preventScroll: true });\n"
+    '        const again = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest("[inert]") !== null, trigger === document.body);\n'
+    "        const fallback = again ? null : fallbackTarget();\n"
+    "        const retry = modalReturnTarget(again, fallback !== null);\n"
+    '        if (retry === "trigger") trigger?.focus({ preventScroll: true }); else if (retry === "fallback") fallback?.focus({ preventScroll: true });\n'
     "      });\n"
     "    };"
 )
@@ -211,6 +238,7 @@ SIDEBAR_FRAGMENTS = (
 
 FOCUS_NOTE = "确认移除本地分组后，菜单触发按钮随项目行卸载，焦点交给侧栏主分组标题。"
 REPAIR_NOTE = "触发按钮随对话框在同一批提交里卸载时，关闭后下一帧确认焦点没有丢失，再交给侧栏主分组标题。"
+BACKDROP_NOTE = "点击弹窗外暗色遮罩关闭时，下一帧确认焦点没有丢失再交还弹窗的触发按钮；未设回退目标的弹窗也不会把焦点留在页面根部。"
 
 
 def _read(relative: str) -> str:
@@ -239,7 +267,11 @@ def _check_structure(modal_focus: str, modal_surface: str, app_shell: str, sideb
         raise ValueError(f"{DESKTOP_GUIDE} 缺少同批卸载后的下一帧回退说明")
     if REPAIR_NOTE not in _read(USER_GUIDE):
         raise ValueError(f"{USER_GUIDE} 缺少同批卸载后的下一帧回退说明")
-    checked += 4
+    if BACKDROP_NOTE not in _read(DESKTOP_GUIDE):
+        raise ValueError(f"{DESKTOP_GUIDE} 缺少遮罩关闭后的焦点说明")
+    if BACKDROP_NOTE not in _read(USER_GUIDE):
+        raise ValueError(f"{USER_GUIDE} 缺少遮罩关闭后的焦点说明")
+    checked += 6
     # 反向断言：不能退回只检查触发元素、无条件解析回退或忽略回退可用性的旧写法。
     if 'if (trigger?.isConnected && !trigger.closest("[inert]")) trigger.focus({ preventScroll: true });' in modal_surface:
         raise ValueError(f"{MODAL_SURFACE} 关闭时必须经 modalReturnTarget 选择回退目标")
@@ -247,11 +279,14 @@ def _check_structure(modal_focus: str, modal_surface: str, app_shell: str, sideb
         raise ValueError(f"{MODAL_SURFACE} 只在触发元素不可用时才解析回退目标")
     if "requestAnimationFrame(() => { fallbackTarget()?.focus" in modal_surface:
         raise ValueError(f"{MODAL_SURFACE} 下一帧补回退前必须确认焦点确实丢失")
+    # 反向断言：下一帧不能只走 returnFocus，否则未传它的弹窗在遮罩关闭时永久丢焦点。
+    if "        fallbackTarget()?.focus({ preventScroll: true });\n      });" in modal_surface:
+        raise ValueError(f"{MODAL_SURFACE} 下一帧修复必须先重试仍可用的触发元素，不能只走 returnFocus")
     if 'const triggerUsable = trigger !== null && trigger.isConnected && !trigger.closest("[inert]");' in modal_surface:
         raise ValueError(f"{MODAL_SURFACE} 触发元素必须经 modalTriggerUsable 判定并排除 document.body")
     if "const mainHeading = useRef<HTMLHeadingElement>(null);" in sidebar:
         raise ValueError(f"{SIDEBAR} 主分组标题必须接受外层 ref，供弹窗回退焦点")
-    return checked + 5
+    return checked + 8
 
 
 def _extract_cleanup(surface: str) -> str:
@@ -297,9 +332,9 @@ def _check_cleanup_behavior(modal_surface: str) -> int:
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise ValueError("移除本地分组下一帧补焦用例失败：" + detail[:400])
-    if "PASS 6" not in result.stdout:
+    if "PASS 9" not in result.stdout:
         raise ValueError(f"移除本地分组下一帧补焦用例数量不符：{result.stdout.strip()}")
-    return 6
+    return 9
 
 
 def _check_behaviors() -> int:

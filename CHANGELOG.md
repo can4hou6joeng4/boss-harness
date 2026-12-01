@@ -1,3 +1,9 @@
+## 0.2.0-rc.998 - 2026-12-01
+
+- 点击弹窗外的暗色遮罩关闭后不再丢失键盘焦点：遮罩关闭走 `onMouseDown`，`ModalSurface` 的清理函数在 mousedown 处理器里同步执行并聚焦触发元素，随后浏览器的 mousedown 默认行为又把焦点移走。rc.992 加入的下一帧修复正是为此，但它唯一的补救渠道是调用方的 `returnFocus`——27 个 `<ModalSurface>` 挂载点里只有 5 处传入，其余 22 处（搜索、通知、键盘快捷键、导出、上下文编辑、技能弹窗、Cockpit、分支、用量、回退确认、统一 diff 等）的下一帧补焦是空操作，Esc 与右上角关闭按钮不受影响，所以此前焦点工作没有暴露这条路径。[Issue #4134](https://github.com/can4hou6joeng4/boss-harness/issues/4134) 现在下一帧重新判定触发元素可用性，复用与清理时同一条 `modalReturnTarget` 规则：仍连接且不在 inert 内的触发元素优先，其次才是 `returnFocus`；用户已把焦点移到别处时仍不抢占。
+- `scripts/check_remove_project_focus.py` 把清理函数整段固定更新到新控制流（结构 43 → 51），新增一条反向断言禁止退回「下一帧只走 returnFocus」的写法；桩环境新增 3 个用例——遮罩关闭时清理先聚焦触发元素、遮罩关闭且无回退目标时下一帧重试触发元素、触发元素同批断开时仍由回退目标接管（行为 19 → 22）。两份指南各新增一条遮罩关闭后的焦点说明。五个变异探针均 exit 2，其中「下一帧不重试触发元素」与「触发元素可用性判定永假」在跳过结构检查后仍被桩行为用例单独抓住。
+- 源码候选更新为 npm `0.2.0-rc.998` 和 Python `0.2.0rc998`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.997 - 2026-12-01
 
 - 从弹窗里的按钮再开一个弹窗，关闭后焦点不再落到页面根部：`ModalSurface` 原先在渲染期就把 `document.activeElement` 记成触发元素。`useLayoutEffect` 由子到父执行，旧弹窗的清理函数先于新弹窗的 effect 运行，并会把焦点交给它自己的 trigger；渲染期取到的却是那个即将随旧弹窗卸载的按钮，关闭新弹窗时 `isConnected` 已为假，`returnFocus` 又只有少数调用方提供，焦点于是落到 `body`。[Issue #4132](https://github.com/can4hou6joeng4/boss-harness/issues/4132) 现在把触发元素捕获移进 layout effect，读到的是旧弹窗清理之后的持久目标；同时新增 `modalTriggerSource`：浮层（`[data-popover]`）经 portal 渲染，与锚点之间没有 DOM 祖先关系，无法从菜单项向上找回触发按钮，因此沿 `Popover` 打开时写入触发按钮的 `aria-controls` 取回持久按钮；读到 `document.body`、浮层缺 `id` 或页面上没有对应控件时返回 `null`，交给调用方 `returnFocus`，而不是记下即将卸载的节点。受影响入口：设置 →「查看快捷键」/「查看全部快捷键」、帮助 →「查看键盘快捷键」、菜单项打开弹窗、以及任何从一个弹窗内部按钮打开的二级弹窗。
