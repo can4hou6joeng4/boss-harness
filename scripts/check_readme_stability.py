@@ -37,6 +37,7 @@ REQUIRED_PHRASES = (
     "业务 CLI 的浏览器来源可按进程覆盖，`inherit` 表示不覆盖上游配置",
     "搜索面板底部提供「含已归档」开关并记住上次选择",
     "空态会说明「所有聊天都已归档」",
+    "当前内核无法纳入归档",
 )
 REQUIRED_URL = "https://github.com/can4hou6joeng4/boss-harness/releases"
 ENGLISH_HEADING = "## English overview"
@@ -52,6 +53,7 @@ ENGLISH_PHRASES = (
     "The export uses four fixed markers for credentials, environment values, local paths and candidate details; replacement counts per category appear in the closing summary for Markdown and HTML and in the top-level `redaction.counts` for JSON, so a file can be checked before sharing, and the markers never contain the original text.",
     "a note below the status line reports how many archived chats match the query but are not included",
     "the empty state says all chats are archived and points to the toggle",
+    "archived chats cannot be included until the kernel is upgraded",
 )
 
 
