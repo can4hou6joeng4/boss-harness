@@ -90,7 +90,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   const recentRef = useRef<HTMLDivElement>(null);
   // 移除后要接住焦点：先记下目标序号，等列表更新后落到下一项，删空时回到搜索框。
   const pendingRecentFocus = useRef<number | null>(null);
-  const listId = useId(), statusId = useId();
+  const listId = useId(), statusId = useId(), hintId = useId();
   const selected = Math.max(0, options.findIndex(option => option.key === selectedKey));
   useLayoutEffect(() => {
     resultsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -165,7 +165,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     };
   };
   return <ModalSurface title="搜索聊天" onClose={onClose} className="search-dialog">
-    <div className="search-field"><IconSearch size={19} /><input ref={inputRef} role="combobox" aria-label="搜索聊天和项目" aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-describedby={statusId} aria-activedescendant={options.length ? `${listId}-${selected}` : undefined} autoComplete="off" placeholder="搜索聊天和项目…" value={query} onChange={event => { setQuery(event.target.value); setSelectedKey(null); }} onKeyDown={event => {
+    <div className="search-field"><IconSearch size={19} /><input ref={inputRef} role="combobox" aria-label="搜索聊天和项目" aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-describedby={archivedHint ? `${statusId} ${hintId}` : statusId} aria-activedescendant={options.length ? `${listId}-${selected}` : undefined} autoComplete="off" placeholder="搜索聊天和项目…" value={query} onChange={event => { setQuery(event.target.value); setSelectedKey(null); }} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
       if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
@@ -173,7 +173,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     }} />{query && <button type="button" className="search-clear" aria-label="清除搜索" onClick={() => { setQuery(""); setSelectedKey(null); inputRef.current?.focus(); }}><IconClose size={15} /></button>}</div>
     <div className="search-results" ref={resultsRef}>
       <p id={statusId} role="status">{status}</p>
-      {archivedHint && <span className="search-archived-hint">{archivedHint}</span>}
+      {archivedHint && <span className="search-archived-hint" id={hintId} role="status">{archivedHint}</span>}
       {!query.trim() && recent.length > 0 && <div className="search-recent" role="group" aria-label="最近搜索" ref={recentRef}>
         <span className="search-recent-label">最近搜索</span>
         {recent.map((term, index) => <span className="search-recent-item" key={term}>
