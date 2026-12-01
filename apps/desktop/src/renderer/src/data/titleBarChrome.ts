@@ -1,3 +1,5 @@
+import type { CommandPlatform } from "./shortcuts";
+
 /**
  * 自绘标题栏的平台差异。
  *
@@ -6,9 +8,11 @@
  * `hiddenInset` 把系统红绿灯嵌进自绘标题栏，其余平台用系统默认标题栏。
  *
  * 判据必须与主进程一致，否则会出现「有装饰圆点但没有系统按钮」或反过来的组合。
+ * 平台归一复用 `data/shortcuts.ts` 的 `CommandPlatform`：那里已经处理了 preload
+ * 不可用时回退 `navigator.platform`（浏览器预览）与读取失败的兜底，组件不必各自再读。
  */
 
 /** 三个装饰圆点只在 macOS 显示：其他平台已有系统标题栏按钮。 */
-export function showsTrafficLightDots(platform: string): boolean {
-  return platform === "darwin";
+export function showsTrafficLightDots(platform: CommandPlatform): boolean {
+  return platform === "mac";
 }

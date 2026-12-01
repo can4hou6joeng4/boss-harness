@@ -47,12 +47,14 @@ WINDOW_FRAGMENTS = (
     "...windowChrome(process.platform),",
 )
 RENDERER_FRAGMENTS = (
-    "export function showsTrafficLightDots(platform: string): boolean {",
-    'return platform === "darwin";',
+    'import type { CommandPlatform } from "./shortcuts";',
+    "export function showsTrafficLightDots(platform: CommandPlatform): boolean {",
+    'return platform === "mac";',
 )
 TITLE_BAR_FRAGMENTS = (
     'import { showsTrafficLightDots } from "../data/titleBarChrome";',
-    'showsTrafficLightDots(window.boss?.versions?.platform ?? "") && <div className="titlebar-window-controls"',
+    'import { currentCommandPlatform } from "../data/shortcuts";',
+    "showsTrafficLightDots(currentCommandPlatform()) && <div className=\"titlebar-window-controls\"",
 )
 
 # 三平台的期望返回值。macOS 保留 Codex 实测的四项装饰；其余平台只要系统标题栏
@@ -87,7 +89,7 @@ const renderer = await import(rendererPath);
 const platforms = ["darwin", "win32", "linux"];
 const result = {};
 for (const platform of platforms) {
-  result[platform] = { ...chrome.windowChrome(platform), dots: renderer.showsTrafficLightDots(platform) };
+  result[platform] = { ...chrome.windowChrome(platform), dots: renderer.showsTrafficLightDots(platform === "darwin" ? "mac" : "other") };
 }
 result.mainDots = Object.fromEntries(platforms.map(p => [p, chrome.showsTrafficLightDots(p)]));
 process.stdout.write(JSON.stringify(result));
@@ -171,6 +173,9 @@ def check_window_chrome() -> int:
             raise ValueError(f"{WINDOW} 不得硬编码 macOS 专有窗口选项")
     if 'className="titlebar-window-controls"' in title_bar.split("showsTrafficLightDots", 1)[0]:
         raise ValueError(f"{TITLE_BAR} 的装饰圆点必须经平台判断")
+    # 平台归一必须走既有入口：直接读 preload 字段会漏掉浏览器预览与读取失败的兜底。
+    if "window.boss?.versions?.platform" in title_bar:
+        raise ValueError(f"{TITLE_BAR} 不得直接读 preload 平台字段")
     return checked + _behaviors()
 
 
