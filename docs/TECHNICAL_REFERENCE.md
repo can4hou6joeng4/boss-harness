@@ -1332,7 +1332,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_remove_project_focus.py`
 
-`scripts/check_remove_project_focus.py` 核对移除本地分组后的焦点回退：确认移除后项目行与打开菜单的触发按钮一起卸载，且删除与弹窗关闭在同一批提交里，`ModalSurface` 清理时触发元素仍连接，交还后随行删除，焦点落到页面根部。`modalFocus.ts` 的 `modalReturnTarget(triggerUsable, fallbackUsable)` 决定交还触发元素、使用回退目标还是不移动焦点，`shouldRepairModalFocus(activeConnected, activeIsBody)` 判断下一帧焦点是否确实丢失，`modalTriggerUsable(triggerPresent, triggerConnected, triggerInInert, triggerIsBody)` 排除 `document.body` 这类不能接收焦点的触发元素；`ModalSurface` 先恢复 inert 再判断可用性，仅在触发元素不可用时解析 `returnFocus` 回退并再次检查连接与 inert，关闭后下一帧只在焦点落到页面根部或断开节点时补回退，用户已移到别处时不抢占。「删除聊天」成功路径同样受这层下一帧修复保护。`ProjectSidebar` 接受外层 `mainHeadingRef` 暴露主分组标题，`AppShell` 把该 ref 交给「移除本地分组」弹窗。行为侧用 Node 直接加载真实模块核对 13 个用例。共 44 项结构、13 项行为。
+`scripts/check_remove_project_focus.py` 核对移除本地分组后的焦点回退：确认移除后项目行与打开菜单的触发按钮一起卸载，且删除与弹窗关闭在同一批提交里，`ModalSurface` 清理时触发元素仍连接，交还后随行删除，焦点落到页面根部。`modalFocus.ts` 的 `modalReturnTarget(triggerUsable, fallbackUsable)` 决定交还触发元素、使用回退目标还是不移动焦点，`shouldRepairModalFocus(activeConnected, activeIsBody)` 判断下一帧焦点是否确实丢失，`modalTriggerUsable(triggerPresent, triggerConnected, triggerInInert, triggerIsBody)` 排除 `document.body` 这类不能接收焦点的触发元素；`ModalSurface` 先恢复 inert 再判断可用性，仅在触发元素不可用时解析 `returnFocus` 回退并再次检查连接与 inert，关闭后下一帧只在焦点落到页面根部或断开节点时补回退，用户已移到别处时不抢占。「删除聊天」成功路径同样受这层下一帧修复保护。`ProjectSidebar` 接受外层 `mainHeadingRef` 暴露主分组标题，`AppShell` 把该 ref 交给「移除本地分组」弹窗。结构侧把清理函数从移除监听、恢复 inert、选择并聚焦目标到下一帧补回退整段固定为唯一连续片段，任何插入、删除或换序（包括提前 `return` 跳过补焦）都会失配。行为侧除用 Node 直接加载真实模块核对 13 个用例，还括号配对提取真实的 `useLayoutEffect` 清理函数，在桩环境中执行，驱动同批卸载时下一帧确实排入补焦、焦点仍在触发元素或用户已移到别处时不补、没有回退目标时安全退出，共 6 个用例。共 43 项结构、19 项行为。
 
 ### `check_sidebar_dialog_focus.py`
 

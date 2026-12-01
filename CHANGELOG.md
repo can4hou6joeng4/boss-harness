@@ -1,3 +1,9 @@
+## 0.2.0-rc.994 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.993` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.993，聚合 rc.989、rc.990、rc.991、rc.992、rc.993 五个源码候选（rc.988 为状态同步工程项，不计），记录资产字节数与 SHA-256、tag 对象 `21e71942…` → 提交 `504d63d4…`、下载复核、59 项内核源码与两种分发包隔离安装、主干 Build（46617037368）；发布后阈值重置 0/5；「已具备」补充侧栏隐藏 / 移动与移除分组后的焦点落点、侧栏菜单对话框与队列完整输入窗口的回退、同批卸载时的下一帧补回退。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4125](https://github.com/can4hou6joeng4/boss-harness/issues/4125)
+- 收紧 `scripts/check_remove_project_focus.py` 的检查强度：对抗复核发现清理函数里插入 `if (target !== "none") return;` 跳过下一帧补焦时脚本仍通过——结构片段彼此独立，插在中间的提前 `return` 不会让任何断言失配。[Issue #4125](https://github.com/can4hou6joeng4/boss-harness/issues/4125) 结构侧把清理函数从移除监听、恢复 inert、选择并聚焦目标到下一帧补回退整段固定为唯一连续多行片段（43 项结构），任何插入、删除或换序都会失配；行为侧括号配对提取真实的 `useLayoutEffect` 清理函数，在桩环境中执行，新增 6 个运行时用例：清理时交还仍连接的触发元素并恢复 siblings 的 inert、删除与关闭同批提交后下一帧确实排入补焦、焦点仍在触发元素或用户已移到别处时不补、没有回退目标时安全退出（行为 13 → 19）。六个变异探针（提前 return、删除下一帧块、跳过丢失判定、inert 恢复换序、无条件补焦、插入无关语句）均 exit 2。
+- 源码候选更新为 npm `0.2.0-rc.994` 和 Python `0.2.0rc994`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.993 - 2026-12-01
 
 - 队列「查看完整输入」对话框关闭后保持键盘焦点：读取正文期间按钮被禁用，Chromium 把焦点移回页面根部，`ModalSurface` 随后挂载时捕获的触发元素是 `document.body`；关闭时把 body 当成可用触发元素，`body.focus()` 不移动焦点，键盘位置丢失。[Issue #4122](https://github.com/can4hou6joeng4/boss-harness/issues/4122) `modalFocus.ts` 新增 `modalTriggerUsable(triggerPresent, triggerConnected, triggerInInert, triggerIsBody)` 排除 `document.body`，`ModalSurface` 统一经它判定触发元素；新增 `queueViewFocus.ts` 的 `queueViewFocusTarget(viewPresent, refreshPresent)`：条目仍在队列时交还该条目的「查看完整输入」按钮，条目已离开时交给队列「刷新」按钮；`QueueInputDialog` 新增可选 `returnFocus` 透传，`QueuePanel` 用 `data-queue-view` 定位同一队列项的按钮。新增 `scripts/check_queue_view_focus.py`（26 项结构、8 项行为）与对应 CI 步骤，`scripts/check_remove_project_focus.py` 结构 40 → 44、行为 8 → 13，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。

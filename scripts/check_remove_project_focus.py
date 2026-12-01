@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,91 @@ expect("没有触发元素时不可用", modalTriggerUsable(false, false, false,
 console.log(`PASS ${passed}`);
 """
 
+# 把 useLayoutEffect 返回的清理函数从源码里括号配对地取出来，在桩环境里真实执行。
+# 静态片段只能保证文字存在，这里直接验证控制流：同批卸载时必须真的排入下一帧补焦。
+CLEANUP_HARNESS = """
+
+const cleanupSource: string = __CLEANUP_SOURCE__;
+
+interface ElementStub {
+  isConnected: boolean;
+  inert: boolean;
+  focusCalls: number;
+  focus: (options?: { preventScroll?: boolean }) => void;
+  closest: (selector: string) => ElementStub | null;
+}
+
+const documentStub: { activeElement: ElementStub | { isConnected: boolean; focus?: () => void } | null; body: { isConnected: boolean }; removeEventListener: () => void } = {
+  activeElement: null,
+  body: { isConnected: true },
+  removeEventListener: () => {},
+};
+
+function element(inInertOwner: ElementStub | null = null): ElementStub {
+  const stub: ElementStub = {
+    isConnected: true,
+    inert: false,
+    focusCalls: 0,
+    focus: () => { stub.focusCalls += 1; documentStub.activeElement = stub; },
+    closest: () => inInertOwner,
+  };
+  return stub;
+}
+
+interface CleanupRun { frames: Array<() => void>; siblings: Array<{ el: ElementStub; inert: boolean }>; }
+
+function runCleanup(trigger: ElementStub | null, fallback: ElementStub | null): CleanupRun {
+  const frames: Array<() => void> = [];
+  const sibling = element();
+  sibling.inert = true;
+  const siblings = [{ el: sibling, inert: false }];
+  const build = new Function(
+    "handle", "focus", "trigger", "siblings", "fallbackTarget", "modalTriggerUsable",
+    "modalReturnTarget", "shouldRepairModalFocus", "document", "requestAnimationFrame", `return (${cleanupSource});`,
+  );
+  const cleanup = build(
+    () => {}, () => {}, trigger, siblings, () => fallback,
+    modalTriggerUsable, modalReturnTarget, shouldRepairModalFocus,
+    documentStub, (callback: () => void) => { frames.push(callback); },
+  ) as () => void;
+  cleanup();
+  return { frames, siblings };
+}
+
+const batchedTrigger = element();
+const batchedFallback = element();
+const batched = runCleanup(batchedTrigger, batchedFallback);
+expect("清理时先交还仍连接的触发元素", batchedTrigger.focusCalls === 1);
+expect("清理时恢复 siblings 的 inert", batched.siblings.every(item => item.el.inert === item.inert));
+batchedTrigger.isConnected = false;
+documentStub.activeElement = documentStub.body;
+batched.frames.forEach(run => run());
+expect("同批卸载后下一帧确实排入补焦", batchedFallback.focusCalls === 1);
+
+const keptTrigger = element();
+const keptFallback = element();
+const kept = runCleanup(keptTrigger, keptFallback);
+documentStub.activeElement = keptTrigger;
+kept.frames.forEach(run => run());
+expect("焦点仍在触发元素上时不补回退", keptFallback.focusCalls === 0);
+
+const movedTrigger = element();
+const movedFallback = element();
+const moved = runCleanup(movedTrigger, movedFallback);
+documentStub.activeElement = element();
+moved.frames.forEach(run => run());
+expect("用户已移到别处时不补回退", movedFallback.focusCalls === 0);
+
+const bareTrigger = element();
+const bare = runCleanup(bareTrigger, null);
+bareTrigger.isConnected = false;
+documentStub.activeElement = documentStub.body;
+bare.frames.forEach(run => run());
+expect("没有回退目标时下一帧安全退出", bare.frames.length === 1);
+
+console.log(`PASS ${passed}`);
+"""
+
 MODAL_FOCUS_FRAGMENTS = (
     " * 弹窗关闭时的焦点回退顺序。",
     "原触发元素仍连接且未被 inert 时交还给它；触发元素随菜单或列表项卸载时（例如",
@@ -87,21 +173,26 @@ MODAL_SURFACE_FRAGMENTS = (
     "fallbackTarget()?.focus({ preventScroll: true });",
 )
 
-# 同步回退必须先恢复 inert 再判断可用性，同一批提交的删除才不会被误判成「触发元素可用」。
-CLEANUP_ORDER = (
-    "siblings.forEach(({ el, inert }) => { el.inert = inert; });\n"
-    "      const triggerUsable = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest(\"[inert]\") !== null, trigger === document.body);\n"
+# 清理函数的控制流整段固定：从移除监听开始，恢复 inert、选择并聚焦目标、下一帧确认
+# 焦点确实丢失后再补回退，中间不得插入、删除或换序任何语句（包括提前 return）。
+CLEANUP_FLOW = (
+    "    return () => {\n"
+    '      document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus);\n'
+    "      // 先恢复 inert 再判断可用性：顺序反过来会把仍在 inert 的回退目标误判为不可用。\n"
+    "      siblings.forEach(({ el, inert }) => { el.inert = inert; });\n"
+    '      const triggerUsable = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest("[inert]") !== null, trigger === document.body);\n'
     "      const fallback = triggerUsable ? null : fallbackTarget();\n"
-    "      const target = modalReturnTarget(triggerUsable, fallback !== null);"
-)
-
-# 同一批提交里触发元素随列表行卸载时，下一帧确认焦点确实丢失才补回退目标。
-REPAIR_BLOCK = (
-    "requestAnimationFrame(() => {\n"
+    "      const target = modalReturnTarget(triggerUsable, fallback !== null);\n"
+    '      if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true });\n'
+    "      // 触发元素与弹窗同批卸载时（确认移除本地分组、删除聊天成功），此处它仍连接，\n"
+    "      // 聚焦后随列表行一起删除，焦点落到页面根部。下一帧确认焦点确实丢失才补回退，\n"
+    "      // 用户已移到别处时不抢占。\n"
+    "      requestAnimationFrame(() => {\n"
     "        const active = document.activeElement;\n"
     "        if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;\n"
     "        fallbackTarget()?.focus({ preventScroll: true });\n"
-    "      });"
+    "      });\n"
+    "    };"
 )
 
 APP_SHELL_FRAGMENTS = (
@@ -137,8 +228,7 @@ def _check_structure(modal_focus: str, modal_surface: str, app_shell: str, sideb
     checked = 0
     checked += _expect(MODAL_FOCUS_FRAGMENTS, modal_focus, MODAL_FOCUS)
     checked += _expect(MODAL_SURFACE_FRAGMENTS, modal_surface, MODAL_SURFACE)
-    checked += _expect((CLEANUP_ORDER,), modal_surface, MODAL_SURFACE)
-    checked += _expect((REPAIR_BLOCK,), modal_surface, MODAL_SURFACE)
+    checked += _expect((CLEANUP_FLOW,), modal_surface, MODAL_SURFACE)
     checked += _expect(APP_SHELL_FRAGMENTS, app_shell, APP_SHELL)
     checked += _expect(SIDEBAR_FRAGMENTS, sidebar, SIDEBAR)
     if FOCUS_NOTE not in _read(DESKTOP_GUIDE):
@@ -164,6 +254,54 @@ def _check_structure(modal_focus: str, modal_surface: str, app_shell: str, sideb
     return checked + 5
 
 
+def _extract_cleanup(surface: str) -> str:
+    """括号配对地取出 useLayoutEffect 返回的清理函数源码，供运行时樁环境执行。"""
+    marker = "    return () => {"
+    start = surface.find(marker)
+    if start < 0:
+        raise ValueError(f"{MODAL_SURFACE} 缺少 useLayoutEffect 返回的清理函数")
+    depth = 0
+    for index in range(start + len("    return "), len(surface)):
+        char = surface[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return surface[start + len("    return "):index + 1]
+    raise ValueError(f"{MODAL_SURFACE} 清理函数括号不配对")
+
+
+def _check_cleanup_behavior(modal_surface: str) -> int:
+    cleanup = _extract_cleanup(modal_surface)
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        focus_source = _read(MODAL_FOCUS)
+        (folder / "modalFocus.ts").write_text(focus_source, encoding="utf-8")
+        harness = folder / "cleanup.ts"
+        prefix = (
+            'import { modalReturnTarget, modalTriggerUsable, shouldRepairModalFocus } from "./modalFocus.ts";\n'
+            "let passed = 0;\n"
+            "function expect(label: string, condition: boolean): void {\n"
+            "  if (!condition) {\n"
+            "    console.error(`FAIL ${label}`);\n"
+            "    process.exit(1);\n"
+            "  }\n"
+            "  passed += 1;\n"
+            "}\n"
+        )
+        harness.write_text(prefix + CLEANUP_HARNESS.replace("__CLEANUP_SOURCE__", json.dumps(cleanup)), encoding="utf-8")
+        result = subprocess.run(
+            ["node", str(harness)], capture_output=True, text=True, timeout=120
+        )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError("移除本地分组下一帧补焦用例失败：" + detail[:400])
+    if "PASS 6" not in result.stdout:
+        raise ValueError(f"移除本地分组下一帧补焦用例数量不符：{result.stdout.strip()}")
+    return 6
+
+
 def _check_behaviors() -> int:
     source = _read(MODAL_FOCUS)
     with tempfile.TemporaryDirectory() as directory:
@@ -182,14 +320,14 @@ def _check_behaviors() -> int:
     return EXPECTED
 
 
-def _check_documentation(structure: int) -> None:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_remove_project_focus.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_remove_project_focus.py")
     if "(#check_remove_project_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_remove_project_focus.py 链接")
-    if f"共 {structure} 项结构、{EXPECTED} 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_remove_project_focus.py 检查 {structure} 项结构、{EXPECTED} 项行为")
+    if f"共 {structure} 项结构、{behavior} 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_remove_project_focus.py 检查 {structure} 项结构、{behavior} 项行为")
 
 
 def check_remove_project_focus() -> tuple[int, int]:
@@ -198,8 +336,8 @@ def check_remove_project_focus() -> tuple[int, int]:
     app_shell = _read(APP_SHELL)
     sidebar = _read(SIDEBAR)
     structure = _check_structure(modal_focus, modal_surface, app_shell, sidebar)
-    behavior = _check_behaviors()
-    _check_documentation(structure)
+    behavior = _check_behaviors() + _check_cleanup_behavior(modal_surface)
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 
