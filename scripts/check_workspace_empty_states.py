@@ -51,6 +51,9 @@ SHELL_FRAGMENTS = (
     "setSidebarPreferences(previous => ({ ...previous, showArchived: true }));",
     "if (!props.isSidebarOpen) props.onToggleSidebar();",
     "onShowArchived={showArchivedSidebar}",
+    "const showHiddenSidebar = () => {",
+    "setSidebarPreferences(previous => ({ ...previous, showHidden: true }));",
+    "onShowHidden={showHiddenSidebar}",
 )
 RECENTS_ARCHIVE_FRAGMENTS = (
     'import { archivedRecentsNotice } from "../data/recentsArchivedNotice";',
@@ -70,15 +73,20 @@ RECENTS_NOTICE_FRAGMENTS = (
 )
 ARCHIVED_REVEAL_FRAGMENTS = (
     "const archivedReveal = useRef(false);",
+    "const hiddenReveal = useRef(false);",
     "{archivedSidebarVisible ? null : <button",
     'className="subtle-button" onClick={() => { archivedReveal.current = true; onShowArchived(); }}',
+    "{archivedSidebarVisible && archivedVisibleCount === 0 ? <button",
+    "hiddenReveal.current = true; onShowHidden();",
+    ">显示已隐藏的聊天</button>",
     "ref={archivedHeading} tabIndex={-1}",
     "archivedHeading.current?.focus();",
+    "}, [archivedVisibleCount]);",
 )
 DESKTOP_GUIDE_FRAGMENTS = (
     "「已归档」分组默认关闭",
     "最近聊天页的空态提供「在侧栏显示已归档」入口",
-    "归档聊天全部被隐藏时，最近聊天空态会说明已隐藏并提示开启「显示已隐藏的聊天」",
+    "归档聊天全部被隐藏时，最近聊天空态会说明已隐藏并提供「显示已隐藏的聊天」入口",
 )
 SEARCH_CLEAR_FRAGMENTS = (
     '{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={() => setQuery("")}',
@@ -255,11 +263,15 @@ def _check_behaviors() -> int:
         1, "归档提示绕开显示状态")
     reveal_sample = (
         "const archivedReveal = useRef(false);\n"
+        "const hiddenReveal = useRef(false);\n"
         '<h2 ref={archivedHeading} tabIndex={-1}>所有聊天都已归档</h2>'
         '<p>{archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })}</p>'
         '{archivedSidebarVisible ? null : <button type="button" className="subtle-button" '
-        'onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}\n'
-        "archivedHeading.current?.focus();"
+        'onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}'
+        '{archivedSidebarVisible && archivedVisibleCount === 0 ? <button type="button" className="subtle-button" '
+        'onClick={() => { hiddenReveal.current = true; onShowHidden(); }}>显示已隐藏的聊天</button> : null}\n'
+        "archivedHeading.current?.focus();\n"
+        "}, [archivedVisibleCount]);"
     )
     checked += _expect_value(
         len(_fragment_problems(reveal_sample, ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")), 0, "干净归档分组入口")
@@ -267,6 +279,14 @@ def _check_behaviors() -> int:
         len(_fragment_problems(reveal_sample.replace("{archivedSidebarVisible ? null : <button", "<button"),
                               ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
         1, "归档分组入口缺少显示条件")
+    checked += _expect_value(
+        len(_fragment_problems(reveal_sample.replace("{archivedSidebarVisible && archivedVisibleCount === 0 ? <button", "<button"),
+                              ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
+        1, "隐藏入口缺少显示条件")
+    checked += _expect_value(
+        len(_fragment_problems(reveal_sample.replace("}, [archivedVisibleCount]);", ""),
+                              ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
+        1, "隐藏入口缺少焦点恢复")
     checked += _expect_value(
         len(_fragment_problems(reveal_sample.replace("ref={archivedHeading} tabIndex={-1}", "tabIndex={-1}"),
                               ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
@@ -322,8 +342,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_workspace_empty_states.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_workspace_empty_states.py")
-    if "共 69 项结构、29 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 69 项结构、29 项行为")
+    if "共 79 项结构、31 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 79 项结构、31 项行为")
     return 2
 
 
@@ -344,11 +364,15 @@ def check_workspace_empty_states() -> tuple[int, int]:
         raise ValueError(f"{PAGES} 的归档说明必须同时覆盖筛选与空态两条分支")
     if "个已归档聊天不在最近聊天中显示，可在侧栏「已归档」查看。" in pages:
         raise ValueError(f"{PAGES} 的固定文案必须经 archivedRecentsNotice 选择，不能绕过分组状态")
+    if "onShowHidden={() => setSidebarPreferences" in shell:
+        raise ValueError(f"{SHELL} 的隐藏入口不得各写内联偏好回调")
+    if pages.count("hiddenReveal.current = true") != 1:
+        raise ValueError(f"{PAGES} 的隐藏入口必须记录点击来源并交回焦点")
     if problems:
         raise ValueError("工作区空状态不一致：" + "；".join(problems))
     structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_MARKERS) * 3 + len(SHELL_FRAGMENTS)
     structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
-    structure += len(RECENTS_NOTICE_FRAGMENTS) + 2
+    structure += len(RECENTS_NOTICE_FRAGMENTS) + 4
     behavior = _check_behaviors() + _check_recents_notice_behaviors()
     _check_documentation()
     return structure, behavior
