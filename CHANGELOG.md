@@ -1,3 +1,8 @@
+## 0.2.0-rc.976 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.975` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.975，聚合 rc.971–rc.975（rc.970 与本次状态同步为工程项，不计），记录资产字节数与 SHA-256、tag 对象 `07235c7c…` → `0f15e79a…`、下载复核、59 项源码与两种分发包隔离安装、主干 Build（46591165840）；阈值重置 0/5；「已具备」补充归档分组空提示区分、隐藏计数口径、归档会话输入区入口与侧栏展开、焦点描边。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4085](https://github.com/can4hou6joeng4/boss-harness/issues/4085)
+- 源码候选更新为 npm `0.2.0-rc.976` 和 Python `0.2.0rc976`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.975 - 2026-12-01
 
 - 归档恢复入口的焦点落点有可见描边：最近聊天空态与会话输入区的「在侧栏显示已归档」入口点击后，焦点交给 `tabIndex={-1}` 的空态标题或提示区域，但全局 `:focus-visible` 只覆盖表单控件与链接，`h2` 和提示 `div` 没有可见焦点环；低视力或键盘用户看不出焦点落在哪里。[Issue #4083](https://github.com/can4hou6joeng4/boss-harness/issues/4083) `replica.css` 为 `.page-empty h2:focus-visible` 与 `.archived-notice:focus-visible` 补充 2px 主题色描边与偏移；`scripts/check_workspace_empty_states.py` 与 `scripts/check_archived_notice.py` 固定两条样式规则，结构分别 53 → 54 与 37 → 38，行为数不变，`docs/TECHNICAL_REFERENCE.md` 同步。
