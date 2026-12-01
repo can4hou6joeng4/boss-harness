@@ -1,3 +1,8 @@
+## 0.2.0-rc.929 - 2026-12-01
+
+- 删除技能失败后保持键盘焦点：「删除技能」确认弹窗的「删除技能」在删除期间禁用并显示「正在删除…」，焦点从按钮退回页面根部；删除成功会关闭弹窗并沿用既有的列表焦点，但删除失败（目录里还有其它文件、摘要已变化或内核报错）时弹窗保留、错误提示出现、按钮恢复可点击，焦点不会回来。[Issue #3991](https://github.com/can4hou6joeng4/boss-harness/issues/3991) 新增 `deleteSkillFocus.ts` 纯函数，`DeleteSkillDialog.tsx` 在提交时记录回执，等 `deleting` 真正进入忙碌态、再回到终态后结算：触发按钮存在且焦点仍在页面根部或动作区时把焦点交回「删除技能」；删除成功在关闭前清除回执，不覆盖既有列表焦点；用户已移到别处时不抢占。`scripts/check_delete_skill_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.929` 和 Python `0.2.0rc929`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.928 - 2026-12-01
 
 - 快速提问发送结束后保持键盘焦点：「快速提问」浮窗的发送按钮在提交期间禁用，焦点从按钮退回页面；提问失败、或等待期间继续编辑导致结果改为保留输入时，浮窗保留并展示提示，但焦点不会回到输入框。[Issue #3989](https://github.com/can4hou6joeng4/boss-harness/issues/3989) 新增 `sideChatSendFocus.ts` 纯函数，`SideChatModal.tsx` 在提交时记录回执，等 `submitting` 真正进入忙碌态、再回到终态（失败或保留输入）后结算：输入框存在且焦点仍在页面根部或发送按钮 / 输入框时把焦点交回输入框；浮窗关闭时清除回执，不覆盖既有的关闭焦点恢复；用户已移到浮窗其它控件时不抢占。`scripts/check_side_chat_send_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
