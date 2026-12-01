@@ -1,3 +1,8 @@
+## 0.2.0-rc.996 - 2026-12-01
+
+- 队列撤回焦点的检查真正约束控制流：此前 `scripts/check_queue_remove_focus.py` 用彼此独立的短片段断言面板的 `focusAfterRemove` 结算 effect，片段都在时通过，但片段之间无约束——在开头插一行 `if (removed) return;` 就能静默禁用整个结算，脚本仍 exit 0。[Issue #4130](https://github.com/can4hou6joeng4/boss-harness/issues/4130) 现在把该 effect 的控制流整段固定为唯一连续多行片段（读取待接管 id、用户移开判定、相邻条目选择、条目仍在时等待刷新、最终回退首项或刷新按钮），中间新增、删除、重排语句（含提前 `return`）一律失配；行为侧新增桩环境，剥掉 DOM 查询方法的单层类型实参后逐字执行从面板提取的真实结算函数，覆盖相邻条目接管、触发按钮可用时继续结算、用户已移开焦点时不抢占、条目仍在列表时等待刷新、列表清空后回退刷新按钮、没有刷新按钮时不强行设置、确认框仍打开时不结算共 7 个场景，结构 30 → 31、行为 10 → 17。五个变异探针（提前 `return`、去掉用户移开判定、去掉等待刷新、去掉刷新按钮回退、不聚焦相邻项）均 exit 2。
+- 源码候选更新为 npm `0.2.0-rc.996` 和 Python `0.2.0rc996`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.995 - 2026-12-01
 
 - 侧栏菜单对话框的焦点说明与实际落点一致：`DESKTOP_GUIDE.md` 与 `USER_GUIDE.md` 仍写着关闭后焦点交给侧栏主分组标题，但 `Popover` 自 `463eda36` 起在 selection / escape 关闭前先把焦点交回持久锚点按钮，`ModalSurface` 随后捕获到的就是这个按钮，`modalReturnTarget` 优先交还它；只有确认删除聊天成功时行与弹窗同批卸载，`returnFocus` 才生效。[Issue #4128](https://github.com/can4hou6joeng4/boss-harness/issues/4128) 两份指南改为描述实际落点：取消或完成时回到该行的触发按钮，删除聊天成功后交给侧栏主分组标题。`scripts/check_sidebar_dialog_focus.py` 把 `Popover` 的持久触发按钮回焦片段（锚点定位、回焦目标选择、selection / escape 判定、连接与 inert 检查）固化为反向前提，结构 9 → 13、行为保持 4；四个变异探针（去掉 inert 检查、selection 不回焦、忽略锚点内已有焦点、弹窗缺 `returnFocus`）均 exit 2。
