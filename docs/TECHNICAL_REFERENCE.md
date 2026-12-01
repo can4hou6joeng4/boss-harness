@@ -1181,19 +1181,19 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_queue_retry_focus.py`
 
-`scripts/check_queue_retry_focus.py` 核对队列单项重新排队成功后的键盘焦点落点：重新排队会撤回旧项并在列表末尾创建新项，旧项的「重新排队」按钮随条目移除。`queueFocusAfterRetry.ts` 从当前列表里找出撤回前完整顺序中不存在的新项 id，列表尚未刷新或没有可识别新项时返回 undefined。面板在发出单项重新排队前记录完整列表顺序，确认新项受理且旧项撤回后把焦点交给新项的撤回按钮；列表未刷新时等待，新项已不可撤回或无法识别时回退原位置的相邻条目，用户已把焦点移到面板外时不抢占；批量重新排队与部分完成不接管焦点。行为侧用 Node 加载真实纯函数核对 8 个用例，覆盖新项在中间 / 末尾 / 开头、列表未更新、旧项仍在、多个新项与列表清空。共 27 项结构、8 项行为。
+`scripts/check_queue_retry_focus.py` 核对队列单项重新排队成功后的键盘焦点落点：重新排队会撤回旧项并在列表末尾创建新项，旧项的「重新排队」按钮随条目移除。`queueFocusAfterRetry.ts` 从当前列表里找出撤回前完整顺序中不存在的新项 id，列表尚未刷新或没有可识别新项时返回 undefined。面板在发出单项重新排队前记录完整列表顺序，确认新项受理且旧项撤回后把焦点交给新项的撤回按钮；列表未刷新时等待，新项已不可撤回或无法识别时回退原位置的相邻条目，用户已把焦点移到面板外时不抢占；批量重新排队与部分完成不接管焦点。结构侧由共享 `scripts/queue_focus_ast.mjs` 提取 TypeScript AST 事实：`useLayoutEffect` 必须从 `react` 导入且未被遮蔽，结算钩子必须恰有一处、是组件函数体里的直接调用，结算前不得有顶层 `return`，且先于面板卸载早退；结算语句序列与既有实现逐字一致。AST 同时固定 `retryOrder.current` 只在 `retry` 的 `handoff` 分支记录完整条目顺序、`setFocusAfterRetry` 的 4 次调用与 arming 条件、`retry` 仅由批量入口和单项按钮各调用一次，以及「重新排队」按钮的 `data-queue-retry` 与 `onClick` 接线；结算用到的 `queueFocusAfterRetry` 与 `queueFocusAfterRemoval` 必须从对应模块导入且不被组件内的同名声明遮蔽。行为侧用 Node 加载真实纯函数核对 8 个用例，覆盖新项在中间 / 末尾 / 开头、列表未更新、旧项仍在、多个新项与列表清空。共 47 项结构、8 项行为。
 
 ### `check_queue_steer_focus.py`
 
-`scripts/check_queue_steer_focus.py` 核对队列项转为 steering 成功后的键盘焦点落点：转换通常只改变条目类型，条目与撤回按钮仍在原位，但「转为当前回合」按钮消失。`queueFocusAfterSteer.ts` 在条目仍可撤回时返回原 id，否则返回 undefined。面板在发出转换前记录完整列表顺序，内核确认转换后等待原按钮消失，再把焦点交给该条目的撤回按钮；条目已离开或不再可撤回时回退转换前顺序中的相邻条目，列表清空或用户已把焦点移到面板外时不抢占，拒绝与未确认保留原按钮。行为侧用 Node 加载真实纯函数核对 4 个用例，覆盖条目仍在、已离开、列表为空与首项转换。共 20 项结构、4 项行为。
+`scripts/check_queue_steer_focus.py` 核对队列项转为 steering 成功后的键盘焦点落点：转换通常只改变条目类型，条目与撤回按钮仍在原位，但「转为当前回合」按钮消失。`queueFocusAfterSteer.ts` 在条目仍可撤回时返回原 id，否则返回 undefined。面板在发出转换前记录完整列表顺序，内核确认转换后等待原按钮消失，再把焦点交给该条目的撤回按钮；条目已离开或不再可撤回时回退转换前顺序中的相邻条目，列表清空或用户已把焦点移到面板外时不抢占，拒绝与未确认保留原按钮。结构侧由共享 `scripts/queue_focus_ast.mjs` 提取 TypeScript AST 事实：`useLayoutEffect` 必须从 `react` 导入且未被遮蔽，结算钩子必须恰有一处、是组件函数体里的直接调用，结算前不得有顶层 `return`，且先于面板卸载早退；结算语句序列与既有实现逐字一致。AST 同时固定 `steerOrder.current` 只在 `steer` 发出前记录一次，`setFocusAfterSteer` 恰有 3 次调用且只有确认转换的 arming，`steer` 仅由单项按钮调用，按钮的 `data-queue-steer` 与 `onClick` 必须接线；结算用到的 `queueFocusAfterSteer` 与 `queueFocusAfterRemoval` 必须从对应模块导入且不被组件内的同名声明遮蔽。行为侧用 Node 加载真实纯函数核对 4 个用例，覆盖条目仍在、已离开、列表为空与首项转换。共 39 项结构、4 项行为。
 
 ### `check_queue_batch_focus.py`
 
-`scripts/check_queue_batch_focus.py` 核对批量队列操作结束后的键盘焦点落点：批量重新排队或撤回结束时入口按钮可能随批量区消失。`queueBatchFocus.ts` 按「入口仍在 → 首个仍有撤回按钮的条目 → 刷新按钮」选择目标，没有可用目标时返回 undefined。面板在退出批量状态前记录操作类型，等批量区退出后按同一优先级结算；入口按钮按操作类型匹配，焦点随确认框或入口移除时继续结算，用户已把焦点移到仍连接的批量区之外时不抢占，批量仍在进行时不移动。行为侧用 Node 加载真实纯函数核对 5 个用例，覆盖入口仍在、条目回退、刷新回退与无可用目标。共 27 项结构、5 项行为。
+`scripts/check_queue_batch_focus.py` 核对批量队列操作结束后的键盘焦点落点：批量重新排队或撤回结束时入口按钮可能随批量区消失。`queueBatchFocus.ts` 按「入口仍在 → 首个仍有撤回按钮的条目 → 刷新按钮」选择目标，没有可用目标时返回 undefined。面板在退出批量状态前记录操作类型，等批量区退出后按同一优先级结算；入口按钮按操作类型匹配，焦点随确认框或入口移除时继续结算，用户已把焦点移到仍连接的批量区之外时不抢占，批量仍在进行时不移动。结构侧由共享 `scripts/queue_focus_ast.mjs` 提取 TypeScript AST 事实：`useLayoutEffect` 必须从 `react` 导入且未被遮蔽，结算钩子必须恰有一处、是组件函数体里的直接调用，结算前不得有顶层 `return`，且先于面板卸载早退；结算语句序列与既有实现逐字一致。AST 同时固定 `batchFocusPending.current` 恰有三处赋值，清空只发生在结算入口，两种操作分别在 `retryAll` / `removeAll` 记录且早于各自的 `setBatch(null)` 退出；`queueBatchFocusTarget` 必须从对应模块导入且不被同名声明遮蔽。行为侧用 Node 加载真实纯函数核对 5 个用例，覆盖入口仍在、条目回退、刷新回退与无可用目标。共 42 项结构、5 项行为。
 
 ### `check_queue_edit_focus.py`
 
-`scripts/check_queue_edit_focus.py` 核对队列编辑框关闭后的键盘焦点落点：截断正文需要先异步读取全文，读取期间「编辑」按钮被禁用会让 ModalSurface 记录的触发元素退化为页面根部；保存期间按钮同样被禁用，条目也可能在编辑期间被投递或撤回而自动关闭编辑框。`queueFocusAfterEdit.ts` 优先返回仍在列表中的原条目，否则沿打开编辑前的顺序回退下一个 / 前一个可编辑条目，没有可编辑条目时返回 undefined；相邻回退与 `queueFocusAfterRemoval.ts` 保持一致，行为用例同时核对两者不漂移。面板在打开编辑前记录编辑按钮顺序，监听 `editing` 从非空到空的过渡覆盖取消、保存与自动关闭，待 ModalSurface 卸载后结算：焦点已被交还给仍连接的编辑入口时不重复设置，落点为页面根部时交给原条目或相邻编辑入口，没有再回退列表内仍可用的按钮。行为侧用 Node 加载真实纯函数核对 5 个用例，覆盖原条目仍在、前一个 / 后一个回退、列表为空与原顺序缺失。共 26 项结构、5 项行为。
+`scripts/check_queue_edit_focus.py` 核对队列编辑框关闭后的键盘焦点落点：截断正文需要先异步读取全文，读取期间「编辑」按钮被禁用会让 ModalSurface 记录的触发元素退化为页面根部；保存期间按钮同样被禁用，条目也可能在编辑期间被投递或撤回而自动关闭编辑框。`queueFocusAfterEdit.ts` 优先返回仍在列表中的原条目，否则沿打开编辑前的顺序回退下一个 / 前一个可编辑条目，没有可编辑条目时返回 undefined；相邻回退与 `queueFocusAfterRemoval.ts` 保持一致，行为用例同时核对两者不漂移。面板在打开编辑前记录编辑按钮顺序，监听 `editing` 从非空到空的过渡覆盖取消、保存与自动关闭，待 ModalSurface 卸载后结算：焦点已被交还给仍连接的编辑入口时不重复设置，落点为页面根部时交给原条目或相邻编辑入口，没有再回退列表内仍可用的按钮。结构侧由共享 `scripts/queue_focus_ast.mjs` 提取 TypeScript AST 事实：`useLayoutEffect` 必须从 `react` 导入且未被遮蔽，关闭过渡与结算两个钩子都必须是组件函数体里的直接调用，结算前不得有顶层 `return`，且均先于面板卸载早退；过渡与结算的语句序列与既有实现逐字一致。AST 同时固定 `editOrder.current` 只在 `startEditing` 记录一次，`lastEditingId.current` 恰有记录与清空两处且都在过渡钩子内，`setFocusAfterEdit` 恰有 arming 与清空两次，按钮的 `data-queue-edit` 与 `onClick` 必须接线；`queueFocusAfterEdit` 必须从对应模块导入且不被同名声明遮蔽。行为侧用 Node 加载真实纯函数核对 5 个用例，覆盖原条目仍在、前一个 / 后一个回退、列表为空与原顺序缺失。共 47 项结构、5 项行为。
 
 ### `check_skill_editor_close.py`
 

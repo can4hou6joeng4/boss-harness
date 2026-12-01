@@ -20,6 +20,28 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/queueFocusAfterSteer.ts"
 PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
+AST_SCRIPT = "scripts/queue_focus_ast.mjs"
+AST_REFS = "focusAfterSteer,steerOrder"
+AST_CALLS = "setFocusAfterSteer,steer"
+AST_WATCH = "queueFocusAfterSteer,queueFocusAfterRemoval"
+AST_STEER_BODY = """\
+const steered = focusAfterSteer;
+if (!steered) return;
+const active = document.activeElement;
+const onTrigger = active instanceof HTMLElement && active.dataset.queueSteer === steered;
+if (active !== null && active !== document.body && !onTrigger) { setFocusAfterSteer(null); return; }
+if (removeListRef.current?.querySelector(`[data-queue-steer="${steered}"]`)) return;
+const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];
+const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);
+setFocusAfterSteer(null);
+const own = queueFocusAfterSteer(ids, steered);
+if (own) {
+buttons.find(button => button.dataset.queueRemove === own)?.focus();
+return;
+}
+const fallback = queueFocusAfterRemoval(steerOrder.current, ids, steered);
+if (fallback) buttons.find(button => button.dataset.queueRemove === fallback)?.focus();"""
+AST_STEER_ORDER = '[...(removeListRef.current?.querySelectorAll<HTMLElement>("[data-queue-item-id]") ?? [])] .map(element => element.dataset.queueItemId ?? "") .filter(Boolean)'
 
 DATA_FRAGMENTS = (
     " * 队列项转为 steering 成功后要接管的键盘位置。",
@@ -45,6 +67,7 @@ PANEL_FRAGMENTS = (
     "data-queue-steer={item.id}",
 )
 
+AST_BODY = AST_STEER_BODY
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { queueFocusAfterSteer } = await import(pathToFileURL(process.argv[1]).href);
@@ -86,11 +109,102 @@ def _reject(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def _run_ast() -> dict:
+    try:
+        result = subprocess.run(
+            ["node", str(ROOT / AST_SCRIPT), str(ROOT / PANEL), "QueuePanel", AST_REFS, AST_CALLS, AST_WATCH],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 队列焦点 AST 分析超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 队列焦点 AST 分析失败，请核对 Node.js 24+ 与 scripts/queue_focus_ast.mjs"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的队列焦点 AST 报告") from None
+    if not isinstance(report, dict):
+        raise ValueError("Node 返回的队列焦点 AST 报告不是对象")
+    if "error" in report:
+        raise ValueError(f"队列焦点 AST 分析失败：{report['error']}")
+    return report
+
+
+def _check_hook(report: dict, binding: str, label: str) -> dict:
+    if report.get("hookImportSource") != "react":
+        raise ValueError("useLayoutEffect 必须从 react 导入")
+    if report.get("hookLocalNames") != ["useLayoutEffect"]:
+        raise ValueError("useLayoutEffect 只能有一个未改名的导入")
+    _reject(bool(report.get("hookShadowDeclarations")), "组件内不得遮蔽 useLayoutEffect")
+    direct = [hook for hook in report.get("directHooks", [])
+              if any(item.get("identifier") == binding for item in hook.get("firstBindings", []))]
+    if len(direct) != 1:
+        raise ValueError(f"必须恰有一处直接读取 {binding} 的{label}结算 useLayoutEffect，实际 {len(direct)}")
+    hook = direct[0]
+    _reject(any(item.get("line", 0) < hook.get("line", 0) for item in report.get("topLevelReturns", [])),
+            f"{label}结算 useLayoutEffect 之前不得有顶层 return")
+    panel_return = report.get("panelReturnLine")
+    if panel_return is None or hook.get("line", 0) >= panel_return:
+        raise ValueError(f"{label}结算 useLayoutEffect 必须先于面板卸载早退")
+    _reject(any(any(item.get("identifier") == binding for item in nested.get("firstBindings", []))
+                for nested in report.get("nestedHooks", [])),
+            f"{label}结算 useLayoutEffect 不能嵌在函数或条件里")
+    return hook
+
+def _check_ast(report: dict) -> int:
+    hook = _check_hook(report, "focusAfterSteer", "队列转换")
+    if hook.get("body") != AST_BODY:
+        raise ValueError("队列转换结算的语句序列与既有实现不一致")
+    orders = [item for item in report.get("refAssignments", []) if item.get("ref") == "steerOrder"]
+    if len(orders) != 1:
+        raise ValueError(f"steerOrder.current 必须恰有一处赋值，实际 {len(orders)}")
+    order = orders[0]
+    if (order.get("container") != "steer" or order.get("ifCondition") is not None
+            or order.get("hookLine") is not None or order.get("rhs") != AST_STEER_ORDER):
+        raise ValueError("steerOrder.current 必须只在 steer 发出前记录完整条目顺序")
+    setters = [item for item in report.get("calls", []) if item.get("name") == "setFocusAfterSteer"]
+    if len(setters) != 3:
+        raise ValueError(f"setFocusAfterSteer 必须恰有 3 次调用，实际 {len(setters)}")
+    arm = [item for item in setters if item.get("args") == ["item.id"]]
+    if (len(arm) != 1 or arm[0].get("container") != "steer"
+            or arm[0].get("ifCondition") != 'outcome.status === "done"'):
+        raise ValueError("只有内核确认转换后才记录待接管焦点")
+    clears = [item for item in setters if item.get("args") == ["null"]]
+    if len(clears) != 2 or any(item.get("hookLine") != hook.get("line") for item in clears):
+        raise ValueError("两处清空必须都在队列转换结算 useLayoutEffect 内")
+    steers = [item for item in report.get("calls", []) if item.get("name") == "steer"]
+    if len(steers) != 1 or steers[0].get("args") != ["item"] or steers[0].get("container") is not None:
+        raise ValueError("steer 只能由单项按钮的 JSX 处理器调用一次")
+    buttons = [element for element in report.get("jsxElements", [])
+               if "data-queue-steer" in element.get("attributes", {})]
+    if len(buttons) != 1:
+        raise ValueError(f"「转为当前回合」按钮必须恰有一处渲染，实际 {len(buttons)}")
+    button = buttons[0]
+    if (button.get("tag") != "button" or button.get("attributes", {}).get("data-queue-steer") != "item.id"
+            or "steer(item)" not in button.get("handlers", {}).get("onClick", "")):
+        raise ValueError("「转为当前回合」按钮必须携带条目 id 并调用 steer")
+    imports = report.get("importSources", {})
+    if imports.get("queueFocusAfterSteer") != "../data/queueFocusAfterSteer":
+        raise ValueError("queueFocusAfterSteer 必须从对应模块导入")
+    if imports.get("queueFocusAfterRemoval") != "../data/queueFocusAfterRemoval":
+        raise ValueError("queueFocusAfterRemoval 必须从对应模块导入")
+    _reject(any(item.get("name") in ("queueFocusAfterSteer", "queueFocusAfterRemoval")
+                for item in report.get("watchShadowDeclarations", [])),
+            "结算依赖的纯函数不得被组件内的同名声明遮蔽")
+    return 19
+
 def _check_structure() -> int:
     data = _read(TARGET)
     panel = _read(PANEL)
     count = _expect(DATA_FRAGMENTS, data, TARGET)
     count += _expect(PANEL_FRAGMENTS, panel, PANEL)
+    count += _check_ast(_run_ast())
 
     steer = panel.index("const steer = async (item: QueueItem) => {")
     steer_end = panel.index("// 批量入口只处理可重试的暂停项", steer)
@@ -175,7 +289,7 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_queue_steer_focus.py")
     if "(#check_queue_steer_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_queue_steer_focus.py 链接")
-    if "共 20 项结构、4 项行为" not in docs:
+    if "共 39 项结构、4 项行为" not in docs:
         raise ValueError(f"{DOCS} 需说明 check_queue_steer_focus.py 检查 20 项结构、4 项行为")
 
 
