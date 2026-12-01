@@ -138,7 +138,8 @@ def _check_reverse() -> None:
     _reject(panel.count("if (focusApproval)") != 1, "审批通知分支只应有一处，避免重复抢占焦点")
     _reject(
         panel.count("tabIndex={-1}") != 2
-        or '<div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status">' not in panel,
+        or '<div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice">' not in panel
+        or '<span role="status">{archivedCopy.text}</span>' not in panel,
         "程序化聚焦只允许审批卡与归档提示，不为其它容器增加 Tab 入口",
     )
     _reject(

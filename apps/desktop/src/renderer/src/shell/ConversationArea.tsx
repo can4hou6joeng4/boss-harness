@@ -14,7 +14,7 @@ import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
 import { type MessageItem, type ConversationMode } from "../data/mockData";
 import type { SkillCatalogState, ApprovalDelivery, ApprovalOutcome } from "../data/harnessBridge";
-import { archivedNoticeCopy } from "../data/archivedNotice";
+import { archivedNoticeCopy, archivedRestoreAnnouncement } from "../data/archivedNotice";
 import { approvalBlockReason } from "../data/approvalFailure";
 import { useApprovalSubmission } from "../data/approvalSubmission";
 import { approvalDecisionText } from "../data/approvalCopy";
@@ -150,6 +150,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const clipboard = useClipboardCopy();
   const [localDraft, setLocalDraft] = useState(createComposerDraft);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  /** 恢复成功的读屏播报；空串表示当前无播报。 */
+  const [restoreAnnouncement, setRestoreAnnouncement] = useState("");
   const composerDraft = draft ?? localDraft;
   const updateDraft = onDraftChange ?? setLocalDraft;
   const inputText = composerDraft.text;
@@ -707,6 +709,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (!restoreReveal.current || archived) return;
     restoreReveal.current = false;
     window.clearTimeout(restoreSettleTimer.current);
+    // 兜底计时已被清除，忙碌态必须在这里解除；否则同会话再次归档时按钮永久停在「正在恢复…」。
+    setRestoreBusy(false);
     const active = document.activeElement;
     // 只接回失去落点的焦点：恢复按钮随会话退出归档消失，用户已移到别处时不抢占。
     if (active !== null && active !== document.body && active.isConnected) return;
@@ -775,12 +779,16 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden, onRestoreArchived !== undefined) : null;
   const restoreArchived = async () => {
     if (onRestoreArchived === undefined || restoreBusy) return;
+    setRestoreAnnouncement(archivedRestoreAnnouncement(false));
+    // 清掉上一次成功遗留的兜底计时，避免它在新的提交中途解除忙碌。
+    window.clearTimeout(restoreSettleTimer.current);
     setRestoreBusy(true);
     restoreReveal.current = true;
     try {
       const restored = await onRestoreArchived();
       if (restored) {
         // 成功后保持忙碌直到归档状态回落，避免刷新前重复提交；状态迟到时 5 秒兜底解除。
+        setRestoreAnnouncement(archivedRestoreAnnouncement(true));
         restoreSettleTimer.current = window.setTimeout(() => setRestoreBusy(false), 5000);
         return;
       }
@@ -1354,14 +1362,15 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       <div className="thread-composer-wrapper">
         <div className="thread-composer-inner">
           {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
-          {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status">
-            {archivedCopy.text}
+          {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice">
+            <span role="status">{archivedCopy.text}</span>
             {onRestoreArchived !== undefined && <button ref={restoreButton} type="button" className="archived-notice-action" disabled={restoreBusy} onClick={() => { void restoreArchived(); }}>{restoreBusy ? "正在恢复…" : "恢复聊天"}</button>}
             {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => {
               if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }
               else { archivedReveal.current = true; onShowArchived(); }
             }}>{archivedCopy.action.label}</button>}
           </div>}
+          <span className="visually-hidden" role="status">{restoreAnnouncement}</span>
           {loginGuide}
           {approvalSubmission.error && <div className="composer-notice" role="alert">{approvalSubmission.error}</div>}
           {currentMessageEdit && <div className="message-edit-confirm" role="alert" data-message-edit-confirm>

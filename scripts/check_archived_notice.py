@@ -8,6 +8,8 @@
 的五条分支、会话区接线、恢复按钮与焦点交回、提示样式与侧栏展开，并要求
 桌面 / 用户指南说明就地恢复与分组关闭 / 条目隐藏时的入口。行为侧把真实
 `archivedNotice.ts` 复制到临时目录，由 Node 直接加载核对文案与入口互斥。
+恢复成功的读屏播报同样来自该模块，未恢复时为空串，再次恢复前先清空以便重复播报；
+提示文字使用独立的 live region，操作按钮不再进入播报范围。
 """
 
 from __future__ import annotations
@@ -26,10 +28,10 @@ AREA = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
 
-EXPECTED = 16
+EXPECTED = 19
 
 NODE_SCRIPT = """\
-import { archivedNoticeCopy } from "./archivedNotice.ts";
+import { archivedNoticeCopy, archivedRestoreAnnouncement } from "./archivedNotice.ts";
 
 let passed = 0;
 function expect(label: string, condition: boolean): void {
@@ -61,6 +63,9 @@ expect("就地恢复文案", restorable.text === "此聊天已归档，可查看
 expect("就地恢复无侧栏入口", restorable.action === null);
 expect("就地恢复不依赖分组与隐藏", restorable.text === archivedNoticeCopy(false, true, true).text);
 expect("就地恢复文案独立", restorable.text !== visible.text);
+expect("未恢复不播报", archivedRestoreAnnouncement(false) === "");
+expect("恢复成功播报", archivedRestoreAnnouncement(true) === "聊天已恢复，可以继续对话。");
+expect("播报不与提示文案重复", ![groupsHidden.text, visible.text, hiddenInVisible.text, bothHidden.text, restorable.text].includes(archivedRestoreAnnouncement(true)));
 
 console.log(`PASS ${passed}`);
 """
@@ -78,16 +83,21 @@ NOTICE_FRAGMENTS = (
     'action: { label: "显示已隐藏的聊天", reveal: "hidden" }',
     'action: { label: "在侧栏显示已归档", reveal: "archived" }',
     "action: null",
+    "export function archivedRestoreAnnouncement(restored: boolean): string {",
+    'return restored ? "聊天已恢复，可以继续对话。" : "";',
 )
 
 AREA_FRAGMENTS = (
-    'import { archivedNoticeCopy } from "../data/archivedNotice";',
+    'import { archivedNoticeCopy, archivedRestoreAnnouncement } from "../data/archivedNotice";',
     "archivedSidebarVisible: boolean;",
     "archivedSessionHidden: boolean;",
     "onShowArchived: () => void;",
     "onShowHidden: () => void;",
     "onRestoreArchived?: () => Promise<boolean>;",
     "const [restoreBusy, setRestoreBusy] = useState(false);",
+    'const [restoreAnnouncement, setRestoreAnnouncement] = useState("");',
+    "setRestoreAnnouncement(archivedRestoreAnnouncement(false));\n    // 清掉上一次成功遗留的兜底计时，避免它在新的提交中途解除忙碌。\n    window.clearTimeout(restoreSettleTimer.current);\n    setRestoreBusy(true);",
+    "setRestoreAnnouncement(archivedRestoreAnnouncement(true));",
     "const archivedReveal = useRef(false);",
     "const archivedHiddenReveal = useRef(false);",
     "if (!archivedHiddenReveal.current || archivedSessionHidden) return;",
@@ -96,7 +106,7 @@ AREA_FRAGMENTS = (
     "const restoreSettleTimer = useRef<number>();",
     "const restoreButton = useRef<HTMLButtonElement>(null);",
     "if (!restoreReveal.current || archived) return;",
-    "window.clearTimeout(restoreSettleTimer.current);",
+    "if (!restoreReveal.current || archived) return;\n    restoreReveal.current = false;\n    window.clearTimeout(restoreSettleTimer.current);\n    // 兜底计时已被清除，忙碌态必须在这里解除；否则同会话再次归档时按钮永久停在「正在恢复…」。\n    setRestoreBusy(false);",
     "// 只接回失去落点的焦点：恢复按钮随会话退出归档消失，用户已移到别处时不抢占。\n    if (active !== null && active !== document.body && active.isConnected) return;\n    textareaRef.current?.focus();",
     "if (restoreBusy || !restoreReturnFocus.current) return;",
     "restoreReturnFocus.current = true;",
@@ -105,7 +115,9 @@ AREA_FRAGMENTS = (
     "const archivedNoticeRef = useRef<HTMLDivElement>(null);",
     "archivedNoticeRef.current?.focus();",
     "const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden, onRestoreArchived !== undefined) : null;",
-    'ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status"',
+    'ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice"',
+    '<span role="status">{archivedCopy.text}</span>',
+    '<span className="visually-hidden" role="status">{restoreAnnouncement}</span>',
     "{archivedCopy.text}",
     'onRestoreArchived !== undefined && <button ref={restoreButton} type="button" className="archived-notice-action" disabled={restoreBusy}',
     'restoreBusy ? "正在恢复…" : "恢复聊天"',
@@ -152,6 +164,7 @@ DESKTOP_GUIDE_FRAGMENTS = (
     "并提供「显示已隐藏的聊天」入口；分组与隐藏都未显示时先提供开启分组入口",
     "输入区在恢复回调可用时提供「恢复聊天」按钮，恢复成功后焦点回到输入框",
     "恢复失败后焦点回到「恢复聊天」按钮",
+    "恢复成功后经读屏播报「聊天已恢复，可以继续对话」",
     "侧栏收起时，入口会先展开侧栏再显示归档分组",
 )
 
@@ -162,6 +175,7 @@ USER_GUIDE_FRAGMENTS = (
     "并提供「显示已隐藏的聊天」入口；分组与隐藏都未显示时先开启分组",
     "输入区在恢复回调可用时提供「恢复聊天」按钮，恢复成功后焦点回到输入框",
     "恢复失败后焦点回到「恢复聊天」按钮",
+    "恢复成功后经读屏播报「聊天已恢复，可以继续对话」",
     "侧栏收起时，入口会先展开侧栏",
 )
 
@@ -202,7 +216,19 @@ def _check_structure(notice: str, area: str, shell: str, styles: str) -> int:
         raise ValueError(f"{SHELL} 的隐藏入口不得各写内联偏好回调")
     if "此聊天已归档，可查看历史；在侧栏「已归档」中恢复后可继续对话。" in area:
         raise ValueError(f"{AREA} 的固定文案必须经 archivedNoticeCopy 选择，不能绕过分组状态")
-    return checked + 7
+    if 'className="composer-notice archived-notice" role="status"' in area:
+        raise ValueError(f"{AREA} 的归档提示容器不得整体带 live region，否则操作按钮也会进入播报范围")
+    # 反向断言：成功分支不得立即解除忙碌，否则刷新窗口内可重复提交 unarchive。
+    handler = area.find("const restored = await onRestoreArchived();")
+    success = area.find("if (restored) {", handler) if handler >= 0 else -1
+    settled = area.find("return;", success) if success >= 0 else -1
+    if handler < 0 or success < 0 or settled < 0:
+        raise ValueError(f"{AREA} 找不到恢复成功的忙碌保持分支")
+    if "setRestoreBusy(false);" in area[success:settled]:
+        raise ValueError(f"{AREA} 的恢复成功分支必须保持忙碌直到归档状态回落")
+    if "finally { setRestoreBusy(false); }" in area:
+        raise ValueError(f"{AREA} 不得用 finally 在成功时立即解除恢复忙碌")
+    return checked + 10
 
 
 def _check_behaviors() -> int:
@@ -227,8 +253,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_archived_notice.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_archived_notice.py")
-    if "共 89 项结构、16 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 89 项结构、16 项行为")
+    if "共 101 项结构、19 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 101 项结构、19 项行为")
     return 2
 
 

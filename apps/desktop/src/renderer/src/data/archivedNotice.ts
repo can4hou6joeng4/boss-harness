@@ -31,3 +31,11 @@ export function archivedNoticeCopy(sidebarVisible: boolean, sessionHidden = fals
     ? { text: "此聊天已归档，可查看历史；在侧栏「已归档」中恢复后可继续对话。", action: null }
     : { text: "此聊天已归档，可查看历史；侧栏「已归档」分组当前未显示，开启后可在其中恢复。", action: { label: "在侧栏显示已归档", reveal: "archived" } };
 }
+
+/**
+ * 恢复成功后的读屏播报：空串表示没有可播报内容。
+ * 再次恢复前先写入空串，确保相同文案能重复播报。
+ */
+export function archivedRestoreAnnouncement(restored: boolean): string {
+  return restored ? "聊天已恢复，可以继续对话。" : "";
+}
