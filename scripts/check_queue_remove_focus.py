@@ -6,12 +6,15 @@
 `QueuePanel.tsx` 在撤回前记录顺序，确认成功后交给相邻条目的撤回按钮；
 列表尚未刷新、原撤回按钮仍存在时等待更新，用户已移开焦点时不抢占。
 
-结构侧把结算 effect 的控制流整段固定为唯一连续多行片段：从读取
-`focusAfterRemove.current` 开始，经用户移开判定、相邻条目选择、条目仍在时等待刷新，
-到最终回退首项按钮或刷新按钮，中间不得插入、删除或换序任何语句（包括提前
-`return`）。行为侧除了用 Node 加载真实纯函数试算边界，还直接执行从面板提取出的
-真实结算函数：在桩环境里覆盖相邻项接管、用户移开、条目仍在、列表清空回退与
-弹窗未关闭等场景。
+结构侧先用 TypeScript AST 定位真实的结算 `useLayoutEffect`：必须恰好一处，且是
+组件函数体里的直接调用，结算前不得有顶层 `return`；再用 AST 固定语句序列（注释与
+decoy 不算数），清点 `focusAfterRemove.current` 的全部赋值（arming 一处、位于
+`confirmRemove` 的 `if (!failure)` 成功分支并早于关闭确认框；结算内三次清空），
+核对 `removeOrder.current` 唯一赋值位于 `startRemove`、右侧是完整的查询 / map /
+filter(Boolean) 链，导入未被同名声明遮蔽，撤回按钮接入 `startRemove(item)`，
+列表行是 `li`，且结算先于面板卸载早退。行为侧除了用 Node 加载真实纯函数试算边界，
+还直接执行由 AST 取出的真实结算函数：在按真实渲染建模的桩环境里覆盖相邻项接管、
+用户移开、条目仍在、只剩终态项、行内按钮回退、确认框未关闭与面板卸载等场景。
 """
 
 from __future__ import annotations
@@ -55,34 +58,262 @@ PANEL_FRAGMENTS = (
     "data-queue-remove={item.id} aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}",
 )
 
-SETTLEMENT_FLOW_START = "useLayoutEffect(() => {\n    const removed = focusAfterRemove.current;"
-SETTLEMENT_FLOW_END = "\n  }, [items, removeTarget]);"
-
-# 结算 effect 的控制流整段固定。片段彼此独立时，插一行 `if (removed) return;`
-# 就能静默禁用整个结算，检查仍假阳性通过。
 SETTLEMENT_FLOW = (
-    "    const removed = focusAfterRemove.current;\n"
-    "    if (!removed || removeTarget) return;\n"
-    "    const active = document.activeElement;\n"
-    "    // 关闭确认框后焦点应停在页面根部或原触发按钮；用户已移动到别处时不抢占。\n"
-    '    const onTrigger = active instanceof HTMLElement && active.dataset.queueRemove === removed;\n'
-    "    if (active !== null && active !== document.body && !onTrigger) { focusAfterRemove.current = null; return; }\n"
-    '    const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];\n'
-    '    const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);\n'
-    "    const target = queueFocusAfterRemoval(removeOrder.current, ids, removed);\n"
-    "    if (target) {\n"
-    "      focusAfterRemove.current = null;\n"
-    "      buttons.find(button => button.dataset.queueRemove === target)?.focus();\n"
-    "      return;\n"
-    "    }\n"
-    "    // 原条目的撤回按钮仍在 DOM 时等待下一次列表更新再结算；不能看 items 是否仍含该 id：\n"
-    "    // 撤回成功后记录以 cancelled 状态留在列表里，那个条件会恒真，焦点永远停在页面根部。\n"
-    "    if (ids.includes(removed)) return;\n"
-    "    focusAfterRemove.current = null;\n"
-    '    (removeListRef.current?.querySelector<HTMLButtonElement>("li button")\n'
-    '      ?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))\n'
-    "      ?.focus();"
+    "const removed = focusAfterRemove.current;\n"
+    "if (!removed || removeTarget) return;\n"
+    "const active = document.activeElement;\n"
+    'const onTrigger = active instanceof HTMLElement && active.dataset.queueRemove === removed;\n'
+    "if (active !== null && active !== document.body && !onTrigger) { focusAfterRemove.current = null; return; }\n"
+    'const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];\n'
+    'const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);\n'
+    "const target = queueFocusAfterRemoval(removeOrder.current, ids, removed);\n"
+    "if (target) {\n"
+    "focusAfterRemove.current = null;\n"
+    "buttons.find(button => button.dataset.queueRemove === target)?.focus();\n"
+    "return;\n"
+    "}\n"
+    "if (ids.includes(removed)) return;\n"
+    "focusAfterRemove.current = null;\n"
+    '(removeListRef.current?.querySelector<HTMLButtonElement>("li button")\n'
+    '?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))\n'
+    "?.focus();"
 )
+
+REMOVE_ORDER_FLOW = (
+    '[...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])]'
+    ' .map(button => button.dataset.queueRemove ?? "") .filter(Boolean)'
+)
+
+# AST 分析脚本：用 TypeScript AST 定位真实结算钩子、清点赋值并核对接线。
+AST_SCRIPT = r"""
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const require = createRequire(process.cwd() + "/");
+const ts = require("typescript");
+const file = process.argv[1];
+const text = readFileSync(file, "utf8");
+const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+const norm = value => value.replace(/\s+/g, " ").trim();
+const lineOf = node => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+const unwrap = node => {
+  let current = node;
+  while (current && ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
+};
+
+const parents = new Map();
+const walk = (node, parent = null) => {
+  parents.set(node, parent);
+  ts.forEachChild(node, child => walk(child, node));
+};
+walk(sf);
+
+let component = null;
+for (const statement of sf.statements) {
+  if (ts.isFunctionDeclaration(statement) && statement.name?.text === "QueuePanel") component = statement;
+}
+const fail = message => {
+  process.stdout.write(JSON.stringify({ error: message }));
+  process.exit(0);
+};
+if (!component?.body) fail("找不到 QueuePanel 函数体");
+
+const functionName = node => {
+  let current = node;
+  while (current) {
+    if (ts.isFunctionDeclaration(current)) return current.name?.text ?? null;
+    if (ts.isArrowFunction(current) || ts.isFunctionExpression(current)) {
+      const parent = parents.get(current);
+      if (parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
+      return null;
+    }
+    if (ts.isMethodDeclaration(current)) return current.name?.getText(sf) ?? null;
+    current = parents.get(current);
+  }
+  return null;
+};
+const enclosingIf = node => {
+  let current = node;
+  while (current) {
+    if (ts.isIfStatement(current)) return norm(current.expression.getText(sf));
+    current = parents.get(current);
+  }
+  return null;
+};
+
+const isHookCall = node => ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+  && node.expression.text === "useLayoutEffect";
+const isSettlementCall = node => {
+  if (!isHookCall(node)) return false;
+  const fn = node.arguments[0];
+  if (!fn || !ts.isArrowFunction(fn) || !ts.isBlock(fn.body)) return false;
+  const first = fn.body.statements[0];
+  if (!first || !ts.isVariableStatement(first)) return false;
+  return first.declarationList.declarations.some(declaration =>
+    ts.isIdentifier(declaration.name) && declaration.name.text === "removed"
+    && declaration.initializer && norm(declaration.initializer.getText(sf)) === "focusAfterRemove.current");
+};
+
+const directHooks = component.body.statements.filter(statement =>
+  ts.isExpressionStatement(statement) && isHookCall(statement.expression));
+const settlementCalls = [];
+(function collect(node) {
+  if (ts.isCallExpression(node) && isSettlementCall(node)) settlementCalls.push(node);
+  ts.forEachChild(node, collect);
+})(sf);
+const settlementDirect = directHooks.filter(statement => isSettlementCall(statement.expression));
+const settlementCall = settlementDirect.length === 1 ? settlementDirect[0].expression : null;
+const settlementStatement = settlementDirect.length === 1 ? settlementDirect[0] : null;
+const settlementBody = settlementCall
+  ? settlementCall.arguments[0].body.statements.map(statement =>
+      statement.getText(sf).split("\n").map(line => line.trim()).filter(Boolean).join("\n")).join("\n")
+  : null;
+
+const containsTopReturn = statement => {
+  if (ts.isReturnStatement(statement)) return true;
+  if (ts.isIfStatement(statement)) {
+    const branchReturn = branch => branch && (ts.isReturnStatement(branch)
+      || (ts.isBlock(branch) && branch.statements.some(containsTopReturn)));
+    return Boolean(branchReturn(statement.thenStatement) || branchReturn(statement.elseStatement));
+  }
+  return false;
+};
+const returnsBefore = [];
+if (settlementStatement) {
+  for (const statement of component.body.statements) {
+    if (statement === settlementStatement) break;
+    if (containsTopReturn(statement)) {
+      returnsBefore.push({ line: lineOf(statement), text: norm(statement.getText(sf)) });
+    }
+  }
+}
+
+const focusAssignments = [];
+const orderAssignments = [];
+(function scanAssignments(node) {
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isPropertyAccessExpression(node.left) && ts.isIdentifier(node.left.expression)
+      && node.left.name.text === "current") {
+    const target = node.left.expression.text;
+    if (target === "focusAfterRemove" || target === "removeOrder") {
+      const entry = {
+        target: `${target}.current`,
+        rhs: norm(unwrap(node.right).getText(sf)),
+        line: lineOf(node),
+        container: functionName(node),
+        ifCondition: enclosingIf(node),
+        inSettlement: Boolean(settlementCall && node.pos >= settlementCall.pos && node.end <= settlementCall.end),
+      };
+      (target === "focusAfterRemove" ? focusAssignments : orderAssignments).push(entry);
+    }
+  }
+  ts.forEachChild(node, scanAssignments);
+})(component);
+
+const callsIn = (name, argumentText) => {
+  const found = [];
+  (function scan(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name
+        && node.arguments.length === 1 && norm(node.arguments[0].getText(sf)) === argumentText) {
+      found.push({ line: lineOf(node), container: functionName(node) });
+    }
+    ts.forEachChild(node, scan);
+  })(component);
+  return found;
+};
+const closeRemoveCalls = callsIn("setRemoveTarget", "null");
+const openRemoveCalls = callsIn("setRemoveTarget", "item");
+
+let importSource = null;
+for (const statement of sf.statements) {
+  if (!ts.isImportDeclaration(statement)) continue;
+  const bindings = statement.importClause?.namedBindings;
+  if (!bindings || !ts.isNamedImports(bindings)) continue;
+  for (const element of bindings.elements) {
+    if (element.name.text === "queueFocusAfterRemoval" || element.propertyName?.text === "queueFocusAfterRemoval") {
+      importSource = statement.moduleSpecifier.text;
+    }
+  }
+}
+let hookImport = false;
+for (const statement of sf.statements) {
+  if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== "react") continue;
+  const bindings = statement.importClause?.namedBindings;
+  if (!bindings || !ts.isNamedImports(bindings)) continue;
+  if (bindings.elements.some(element => (element.propertyName ?? element.name).text === "useLayoutEffect")) hookImport = true;
+}
+const hookShadow = [];
+(function scanHookShadow(node) {
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "useLayoutEffect") hookShadow.push("var");
+  if (ts.isFunctionDeclaration(node) && node.name?.text === "useLayoutEffect") hookShadow.push("function");
+  ts.forEachChild(node, scanHookShadow);
+})(component);
+
+const shadowDeclarations = [];
+(function scanShadows(node) {
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "queueFocusAfterRemoval") shadowDeclarations.push("var");
+  if (ts.isFunctionDeclaration(node) && node.name?.text === "queueFocusAfterRemoval") shadowDeclarations.push("function");
+  if (ts.isParameter(node) && ts.isIdentifier(node.name) && node.name.text === "queueFocusAfterRemoval") shadowDeclarations.push("parameter");
+  ts.forEachChild(node, scanShadows);
+})(component);
+
+let onClick = null;
+let rowTag = null;
+(function scanJsx(node) {
+  if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+    const attributes = node.attributes.properties;
+    const remove = attributes.find(attribute => ts.isJsxAttribute(attribute)
+      && attribute.name.getText(sf) === "data-queue-remove");
+    if (remove) {
+      const handler = attributes.find(attribute => ts.isJsxAttribute(attribute)
+        && attribute.name.getText(sf) === "onClick");
+      const initializer = handler?.initializer;
+      if (initializer && ts.isJsxExpression(initializer) && initializer.expression) {
+        onClick = norm(initializer.expression.getText(sf));
+      }
+    }
+    const itemId = attributes.find(attribute => ts.isJsxAttribute(attribute)
+      && attribute.name.getText(sf) === "data-queue-item-id");
+    if (itemId) rowTag = node.tagName.getText(sf);
+  }
+  ts.forEachChild(node, scanJsx);
+})(component);
+
+let panelReturnLine = null;
+for (const statement of component.body.statements) {
+  if (panelReturnLine !== null) break;
+  if (ts.isReturnStatement(statement) && statement.expression && statement.expression.kind === ts.SyntaxKind.NullKeyword) {
+    panelReturnLine = lineOf(statement);
+  } else if (ts.isIfStatement(statement)) {
+    for (const branch of [statement.thenStatement, statement.elseStatement]) {
+      if (branch && ts.isReturnStatement(branch) && branch.expression && branch.expression.kind === ts.SyntaxKind.NullKeyword) {
+        panelReturnLine = lineOf(branch);
+      }
+    }
+  }
+}
+
+process.stdout.write(JSON.stringify({
+  settlementCalls: settlementCalls.length,
+  settlementDirect: settlementDirect.length,
+  settlementLine: settlementStatement ? lineOf(settlementStatement) : null,
+  settlementBody,
+  returnsBefore,
+  focusAssignments,
+  orderAssignments,
+  closeRemoveCalls,
+  openRemoveCalls,
+  importSource,
+  shadowDeclarations,
+  hookImport,
+  hookShadow,
+  onClick,
+  rowTag,
+  panelReturnLine,
+}));
+"""
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
@@ -120,21 +351,26 @@ class StubElement {
   focus() { trace.focused = this.id; }
 }
 
-function settle({ current, pending, activeElement, keepInList = false, removeTargetOpen = false, refreshPresent = true }) {
+function settle({ current, pending, activeElement, keepInList = false, removeTargetOpen = false, refreshPresent = true, rowButtonPresent = false }) {
   trace = { focused: null };
   const stubBody = new StubElement("body");
   const stubButtons = current.map(id => { const el = new StubElement(id); el.dataset.queueRemove = id; return el; });
   const stubTrigger = new StubElement("trigger");
   stubTrigger.dataset.queueRemove = pending;
-  const stubRefresh = refreshPresent ? new StubElement("refresh") : null;
-  const stubList = {
+  // 被撤项以 cancelled 记录留在列表里；其他条目按仍可撤回的 id 建模。
+  const items = [...current.map(id => ({ id })), ...(keepInList ? [{ id: pending, status: "cancelled" }] : [])];
+  // 真实面板在没有条目也没有对话框时直接 return null：列表、行内按钮与刷新按钮都不存在。
+  const panelMounted = items.length > 0 || removeTargetOpen;
+  const stubRefresh = panelMounted && refreshPresent ? new StubElement("refresh") : null;
+  const stubRow = panelMounted && rowButtonPresent ? new StubElement("row") : null;
+  const stubList = panelMounted ? {
     querySelectorAll(selector) { return selector === "[data-queue-remove]" ? stubButtons : []; },
-    querySelector(selector) { return null; },
+    querySelector(selector) { return selector === "li button" ? stubRow : null; },
     closest(selector) {
       if (selector !== ".turn-queue") return null;
       return { querySelector: sel => sel === ".turn-queue-refresh" ? stubRefresh : null };
     },
-  };
+  } : null;
   const stubElsewhere = new StubElement("elsewhere");
   const document = {
     body: stubBody,
@@ -143,7 +379,6 @@ function settle({ current, pending, activeElement, keepInList = false, removeTar
   };
   const HTMLElement = StubElement;
   const HTMLButtonElement = StubElement;
-  const items = keepInList ? [{ id: pending }] : [];
   const focusAfterRemove = { current: pending };
   const removeTarget = removeTargetOpen ? { id: pending } : null;
   const removeOrder = { current: ORDER };
@@ -162,9 +397,10 @@ const scenarios = [
   ["用户已移开焦点时不抢占", { current: ["a", "c"], pending: "b", activeElement: "elsewhere" }],
   ["条目仍在列表时等待刷新", { current: ["b"], pending: "b", activeElement: "body", keepInList: true }],
   ["最后一个可撤回项撤回后仍在列表", { current: [], pending: "b", activeElement: "body", keepInList: true }],
-  ["列表清空后回退刷新按钮", { current: [], pending: "b", activeElement: "body" }],
-  ["列表清空且无刷新按钮时不强行设置", { current: [], pending: "b", activeElement: "body", refreshPresent: false }],
+  ["只剩终态项且无刷新按钮", { current: [], pending: "b", activeElement: "body", keepInList: true, refreshPresent: false }],
+  ["列表仍有行内按钮时回退首个按钮", { current: [], pending: "b", activeElement: "body", keepInList: true, rowButtonPresent: true }],
   ["确认框仍打开时不结算", { current: ["a", "c"], pending: "b", activeElement: "body", removeTargetOpen: true }],
+  ["列表清空且面板卸载时不设置焦点", { current: [], pending: "b", activeElement: "body" }],
 ];
 
 process.stdout.write(JSON.stringify(scenarios.map(([label, input]) => ({ label, ...settle(input) }))));
@@ -176,9 +412,10 @@ SETTLEMENT_EXPECTED = (
     (None, None),
     (None, "b"),
     ("refresh", None),
-    ("refresh", None),
     (None, None),
+    ("row", None),
     (None, "b"),
+    (None, None),
 )
 
 
@@ -220,49 +457,101 @@ def _strip_type_arguments(source: str) -> str:
     return source
 
 
-def _extract_settlement(panel: str) -> str:
-    start = panel.find(SETTLEMENT_FLOW_START)
-    if start < 0:
-        raise ValueError(f"{PANEL} 缺少撤回焦点结算 effect 的起始片段")
-    body_start = start + len("useLayoutEffect(() => {\n")
-    end = panel.find(SETTLEMENT_FLOW_END, body_start)
-    if end < 0:
-        raise ValueError(f"{PANEL} 的撤回焦点结算 effect 缺少结束片段")
-    return panel[body_start:end]
+def _run_ast() -> dict:
+    payload = _run_node(AST_SCRIPT, ROOT / PANEL, "队列撤回焦点 AST 分析")
+    try:
+        report = json.loads(payload)
+    except ValueError:
+        raise ValueError("Node 未返回有效的队列撤回 AST 结果") from None
+    if not isinstance(report, dict):
+        raise ValueError("Node 未返回队列撤回 AST 对象")
+    if report.get("error"):
+        raise ValueError(f"{PANEL} 的 AST 分析失败：{report['error']}")
+    return report
 
 
-def _check_structure() -> int:
+def _check_ast(report: dict) -> int:
+    """用 AST 固定真实钩子、赋值与接线：注释、decoy 与别名都不算数。"""
+    checked = 0
+    if report.get("settlementCalls") != 1:
+        raise ValueError(f"{PANEL} 必须恰好有一处撤回焦点结算调用")
+    if report.get("settlementDirect") != 1:
+        raise ValueError(
+            f"{PANEL} 的撤回焦点结算必须是组件函数体的直接 useLayoutEffect 调用："
+            "不得置于条件、包装函数或同名别名之后")
+    checked += 2
+    if report.get("returnsBefore"):
+        raise ValueError(f"{PANEL} 的结算 effect 之前不得有顶层 return，否则钩子不会注册")
+    checked += 1
+    if report.get("settlementBody") != SETTLEMENT_FLOW:
+        raise ValueError(
+            f"{PANEL} 的撤回焦点结算控制流与固定片段不一致：不得在结算中加入、删除或重排语句（含提前 return）")
+    checked += 1
+    focus = report.get("focusAssignments") or []
+    inside = [entry for entry in focus if entry.get("inSettlement")]
+    outside = [entry for entry in focus if not entry.get("inSettlement")]
+    if len(inside) != 3 or any(entry.get("rhs") != "null" for entry in inside):
+        raise ValueError(
+            f"{PANEL} 的结算 effect 内必须恰好三次把 focusAfterRemove.current 清空为 null（括号写法也算）")
+    if len(outside) != 1:
+        raise ValueError(
+            f"{PANEL} 在结算 effect 之外只允许 confirmRemove 的一处 arming 赋值")
+    checked += 2
+    arming = outside[0]
+    if (arming.get("container") != "confirmRemove" or arming.get("ifCondition") != "!failure"
+            or arming.get("rhs") != "removeTarget.id"):
+        raise ValueError(
+            f"{PANEL} 的 arming 必须位于 confirmRemove 的 if (!failure) 成功分支，且赋值为 removeTarget.id")
+    checked += 1
+    close_lines = [call["line"] for call in report.get("closeRemoveCalls") or []
+                   if call.get("container") == "confirmRemove"]
+    if len(close_lines) != 1 or not arming.get("line", 0) < close_lines[0]:
+        raise ValueError(f"{PANEL} 的 arming 必须先于 confirmRemove 关闭确认框")
+    checked += 1
+    order = report.get("orderAssignments") or []
+    if len(order) != 1:
+        raise ValueError(f"{PANEL} 的 removeOrder.current 只能有一处赋值")
+    entry = order[0]
+    if entry.get("container") != "startRemove":
+        raise ValueError(f"{PANEL} 的撤回前顺序必须在 startRemove 记录")
+    checked += 1
+    if entry.get("rhs") != REMOVE_ORDER_FLOW:
+        raise ValueError(
+            f"{PANEL} 的撤回前顺序必须是以 [data-queue-remove] 查询开始、经 map 与 filter(Boolean) 的完整链，不得插入 reverse 或改写字段")
+    checked += 1
+    open_lines = [call["line"] for call in report.get("openRemoveCalls") or []
+                  if call.get("container") == "startRemove"]
+    if len(open_lines) != 1 or not entry.get("line", 0) < open_lines[0]:
+        raise ValueError(f"{PANEL} 必须先记录撤回前顺序再打开确认框")
+    checked += 1
+    if report.get("importSource") != "../data/queueFocusAfterRemoval":
+        raise ValueError(f"{PANEL} 必须从数据模块导入 queueFocusAfterRemoval")
+    if report.get("shadowDeclarations"):
+        raise ValueError(f"{PANEL} 不得声明同名 queueFocusAfterRemoval 遮蔽导入")
+    if not report.get("hookImport"):
+        raise ValueError(f"{PANEL} 必须从 react 导入 useLayoutEffect")
+    if report.get("hookShadow"):
+        raise ValueError(f"{PANEL} 不得声明同名 useLayoutEffect 遮蔽导入")
+    checked += 4
+    if report.get("onClick") != "() => startRemove(item)":
+        raise ValueError(f"{PANEL} 的撤回按钮 onClick 必须调用 startRemove(item)")
+    checked += 1
+    if report.get("rowTag") != "li":
+        raise ValueError(f"{PANEL} 的队列行必须是 li")
+    checked += 1
+    if (report.get("panelReturnLine") is None
+            or not report.get("settlementLine", 0) < report["panelReturnLine"]):
+        raise ValueError(f"{PANEL} 的焦点结算 effect 必须先于面板卸载早退")
+    checked += 1
+    return checked
+
+
+def _check_structure(report: dict) -> int:
     data = _read(TARGET)
     panel = _read(PANEL)
     count = _expect(DATA_FRAGMENTS, data, TARGET)
     count += _expect(PANEL_FRAGMENTS, panel, PANEL)
-    body = _extract_settlement(panel)
-    _reject(body != SETTLEMENT_FLOW,
-            f"{PANEL} 的撤回焦点结算控制流与固定片段不一致：不得在结算中加入、删除或重排语句（含提前 return）")
-    count += 1
-
-    start_remove = panel.index("const startRemove = (item: QueueItem) => {")
-    start_remove_end = panel.index("const startRemoveAll = () => {", start_remove)
-    count += _expect_order(
-        panel[start_remove:start_remove_end],
-        "removeOrder.current = [",
-        "setRemoveTarget(item);",
-        "startRemove 需先记录撤回前顺序再打开确认框",
-    )
-
-    confirm = panel.index("const confirmRemove = async () => {")
-    confirm_end = panel.index("const removeAll = async () => {", confirm)
-    count += _expect_order(
-        panel[confirm:confirm_end],
-        "focusAfterRemove.current = removeTarget.id;",
-        "setRemoveTarget(null);",
-        "confirmRemove 需在关闭确认框前记录待接管焦点",
-    )
-
-    effect = panel.index(SETTLEMENT_FLOW_START)
-    early_return = panel.index("if (!items.length && !editing && !removeTarget && !removeTargets) return null;")
-    _reject(effect > early_return, "焦点结算 effect 必须先于面板卸载早退，否则列表清空时不会执行")
-    count += 1
+    count += _check_ast(report)
     return count
 
 
@@ -325,8 +614,8 @@ def _check_behaviors() -> int:
     return len(EXPECTED)
 
 
-def _check_settlement_behavior() -> int:
-    body = _strip_type_arguments(_extract_settlement(_read(PANEL)))
+def _check_settlement_behavior(report: dict) -> int:
+    body = _strip_type_arguments(report["settlementBody"])
     script = SETTLEMENT_HARNESS.replace("__SETTLEMENT_BODY__", body)
     with tempfile.TemporaryDirectory() as directory:
         harness = Path(directory) / "settlement.mjs"
@@ -374,10 +663,11 @@ def _check_documentation(structure: int, behavior: int) -> None:
 
 
 def check_queue_remove_focus() -> tuple[int, int]:
-    structure = _check_structure()
+    report = _run_ast()
+    structure = _check_structure(report)
     structure += _check_reverse()
     behavior = _check_behaviors()
-    behavior += _check_settlement_behavior()
+    behavior += _check_settlement_behavior(report)
     _check_documentation(structure, behavior)
     return structure, behavior
 

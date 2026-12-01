@@ -1,3 +1,12 @@
+## 0.2.0-rc.1011 - 2026-12-02
+
+- 队列撤回焦点检查改用 TypeScript AST 固定真实钩子与赋值（[Issue #4170](https://github.com/can4hou6joeng4/boss-harness/issues/4170)）：此前用文本查找与子串计数，对抗复核确认多种写法能让检查与 `tsc` 全绿而真实结算被静默禁用——把结算 effect 包进注释或放注释 decoy、`if (false)` 包裹、同名包装函数、导入别名后声明空钩子、用 `= (null)` 在结算前抢先清空、注释掉 arming 行、把 `if (!failure)` 等长改成 `if ( failure)`、改顺序链的 `filter(Boolean)` 或插入 `reverse`、把撤回按钮 `onClick` 改成空操作、在组件内声明同名 `queueFocusAfterRemoval`、在结算前插入顶层早退。
+- 现在用 TypeScript AST 定位结算 `useLayoutEffect`：必须恰好一处、是组件函数体的直接调用、`react` 导入未被同名声明遮蔽，结算前不得有顶层 `return`；语句序列按 AST 取出的真实代码固定（注释与 decoy 不参与）。`focusAfterRemove.current` 的全部赋值按 AST 清点：arming 一处且位于 `confirmRemove` 的 `if (!failure)` 成功分支、早于关闭确认框；结算内恰好三次清空为 `null`（括号写法同样计入）。`removeOrder.current` 唯一赋值于 `startRemove`，右侧必须逐字等于完整的查询 / `map` / `filter(Boolean)` 链并早于打开确认框；撤回按钮 `onClick` 必须调用 `startRemove(item)`，队列行必须是 `li`。
+- 桩环境按真实渲染建模：列表为空且无对话框时面板卸载、没有刷新按钮；列表仍有行内按钮时可回退该按钮。场景从 8 个扩到 9 个（新增「只剩终态项且无刷新按钮」与「列表仍有行内按钮时回退首个按钮」，原「列表清空后回退刷新按钮」改为「面板卸载时不设置焦点」）。结构 31 → 45、行为 18 → 19，技术参考同步。
+- 十五个变异探针均 exit 2，逐条复现上述绕过写法与文档计数漂移；还原后 45 项结构、19 项行为通过，`npm run check` 与 `npm run typecheck` 全量通过。
+- 同一轮对抗复核列出的停止任务、删除聊天、队列重排与重命名会话等焦点检查的同类缺口不在本候选范围，留待后续逐个收紧。
+- 源码候选更新为 npm `0.2.0-rc.1011` 和 Python `0.2.0rc1011`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1010 - 2026-12-01
 
 - 撤回队列里最后一个可撤回条目后焦点不再卡住（[Issue #4168](https://github.com/can4hou6joeng4/boss-harness/issues/4168)）：结算 effect 用 `ids.includes(removed) || items.some(item => item.id === removed)` 判断「原条目是否仍在列表」，但撤回成功后记录以 `cancelled` 状态留在 `items` 里（内核投影保留最近 50 条终端记录），撤回按钮又只对 `queued` / `paused` 渲染。于是撤回最后一个可撤回项后等待条件恒真：`focusAfterRemove.current` 永不清空，焦点停在页面根部，首项 / 刷新按钮回退不可达；残留的待接管 id 还会在之后任意列表更新且焦点仍在页面根部时按 `candidates[0]` 延迟抢占焦点。
