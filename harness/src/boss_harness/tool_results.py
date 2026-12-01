@@ -214,9 +214,14 @@ def _clip_preview_tail(preview: str, keep: int) -> str:
     ``keep`` 过小时尾部最多分到一半，不会把头部预算整个让给尾部：头部通常只有
     ``ok=true command=...``，结尾的错误原因与总数更重要，但也要留得下开头。
     """
+    # 零或负预算不能落到切片语法：`preview[-0:]` 是整个字符串，裁剪会反而变长。
+    if keep <= 0:
+        return ""
     if len(preview) <= keep:
         return preview
     tail = min(PREVIEW_TAIL_CHARS, keep // 2)
+    if tail <= 0:
+        return preview[:keep]
     return preview[:keep - tail] + preview[-tail:]
 
 
