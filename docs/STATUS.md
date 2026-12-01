@@ -2,15 +2,15 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1005`; its tag, release notes and downloadable asset hashes were re-checked on 2026-12-01. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1015`; its tag, release notes and downloadable asset hashes were re-checked on 2026-12-02. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1005`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1005)。桌面从源码构建，尚无独立安装包或签名发行。
-- 该预发布聚合了 `v0.2.0-rc.1000` 之后合入 `main` 的 5 个源码候选（rc.1001–rc.1005，全部影响使用者）。发布资产：wheel 416314 字节 / `f5b2ca654e5ed9ac0c8a9ca3cd5b2b282a45ae41928240ad21bd1b257b1ff2bf`，sdist 377062 字节 / `a3c535ea6fe85ff4744504462b227382e7d5cc58d7ff0a38609c9258ce22f98a`，`build-info.json` 618 字节 / `b8ac7d85c6c0ef9372f3670a49803bf69bc1db4bea82120478889788e0380cb5`，`SHA256SUMS.txt` 288 字节 / `42b5baebade632e6227454f3bb0f5828cd6923af2f8dccbe3fca4b8aba61303a`。
-- 该预发布的发布记录已于 2026-12-01 核对：远程 annotated tag（对象 `b908ec580f227a7192cddb84cfd74972e0292657`）指向提交 `d935ae18a23b5ea887e89abdd3165bc57465011d`；Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK。发布资产由该提交的 `git archive` 构建，并在新建 Python 3.12 隔离环境分别安装两种分发包通过（`--version` 均为 `0.2.0rc1005`，wheel 环境另跑 `--check --provider none`）；该提交的主干 Build（46651684709，Python 3.10–3.14、Source build）结论为 success。这次核对由项目维护流程执行，只覆盖发布记录与可下载资产，不是第三方审计，也没有重做桌面验收。
-- `v0.2.0-rc.1005` 发布后阈值重置为 0/5；此后尚无影响使用者的源码候选合入。下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
+- 最新实际预发布为 [`v0.2.0-rc.1015`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1015)。桌面从源码构建，尚无独立安装包或签名发行。
+- 该预发布聚合了 `v0.2.0-rc.1005` 之后合入 `main` 的 10 个源码候选（rc.1006–rc.1015，其中 rc.1009、rc.1010、rc.1013–rc.1015 共 5 个影响使用者，其余为检查 / 文档项）。发布资产：wheel 416432 字节 / `3f3196acb80a5c4334ad3f1d9009e9980ef9707cb7812d0a6095fc687963047e`，sdist 377177 字节 / `585e8cd03d1955c44e923ba9af6e67f351d12ddb860b60815c80926e48e6db40`，`build-info.json` 609 字节 / `110be8d849c19329a6b56226b31294b4cc29fdc9438f50fc1a283c752ef66e82`，`SHA256SUMS.txt` 288 字节 / `d494047a5321de32d4ae0e5ddb5f60e74ac33a32c6c955bbce95a533869b0aa4`。
+- 该预发布的发布记录已于 2026-12-02 核对：远程 annotated tag（对象 `46e6b737e5f2f64ec2d76386a85f8d061d49308a`）指向提交 `3438e76d2e951cdb07a55de842a0a728d77a121c`；Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 构建，wheel 与 sdist 中的内核源码与 tag 归档逐字一致，并在新建 Python 3.12 隔离环境分别安装两种分发包通过（`--version` 均为 `0.2.0rc1015`，`--check --provider none` 通过）；该提交的主干 Build（46707842635，Python 3.10–3.14、Source build）结论为 success。这次核对由项目维护流程执行，只覆盖发布记录与可下载资产，不是第三方审计，也没有重做桌面验收。
+- `v0.2.0-rc.1015` 发布后阈值重置为 0/5；此后尚无影响使用者的源码候选合入。下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
 - 源码采用 MIT 许可证；仓库可见性与许可证不因发布候选而改变。
