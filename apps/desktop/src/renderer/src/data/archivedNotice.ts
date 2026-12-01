@@ -14,11 +14,14 @@ export interface ArchivedNotice {
 }
 
 /**
- * 按「已归档」分组是否显示、当前会话是否被侧栏隐藏选择提示文案。
- * 分组关闭时先说明分组不可见并提供开启入口；分组已显示但会话被隐藏时，
- * 说明隐藏状态并提供「显示已隐藏的聊天」入口，避免把用户指向不可见的条目。
+ * 按「已归档」分组是否显示、当前会话是否被侧栏隐藏、能否就地恢复选择提示文案。
+ * 能直接恢复时不再把用户引向侧栏；否则分组关闭时先说明分组不可见并提供开启入口，
+ * 分组已显示但会话被隐藏时说明隐藏状态并提供「显示已隐藏的聊天」入口。
  */
-export function archivedNoticeCopy(sidebarVisible: boolean, sessionHidden = false): ArchivedNotice {
+export function archivedNoticeCopy(sidebarVisible: boolean, sessionHidden = false, canRestore = false): ArchivedNotice {
+  if (canRestore) {
+    return { text: "此聊天已归档，可查看历史；恢复后可继续对话。", action: null };
+  }
   if (sessionHidden) {
     return sidebarVisible
       ? { text: "此聊天已归档，可查看历史；它已在侧栏中被隐藏，开启「显示已隐藏的聊天」后可在「已归档」中恢复。", action: { label: "显示已隐藏的聊天", reveal: "hidden" } }

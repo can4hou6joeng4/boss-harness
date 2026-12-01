@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""核对归档会话输入区的恢复提示不会指向隐藏的侧栏分组或隐藏条目。
+"""核对归档会话输入区的恢复提示与就地恢复入口。
 
 侧栏「已归档」分组由本地显示偏好控制且默认关闭，组内条目还可能被单独隐藏。
 归档会话的输入区若固定提示「在侧栏『已归档』中恢复」，默认配置下用户找不到
-该分组；分组已显示但会话被隐藏时同样找不到条目。这里固定 `archivedNoticeCopy`
-的四条分支、会话区接线、入口点击后的焦点交回、提示样式与侧栏展开，并要求
-桌面 / 用户指南说明分组关闭与条目隐藏时的入口。行为侧把真实
+该分组；分组已显示但会话被隐藏时同样找不到条目。能就地恢复时直接提供
+「恢复聊天」，否则按分组与隐藏状态给出开启入口。这里固定 `archivedNoticeCopy`
+的五条分支、会话区接线、恢复按钮与焦点交回、提示样式与侧栏展开，并要求
+桌面 / 用户指南说明就地恢复与分组关闭 / 条目隐藏时的入口。行为侧把真实
 `archivedNotice.ts` 复制到临时目录，由 Node 直接加载核对文案与入口互斥。
 """
 
@@ -25,7 +26,7 @@ AREA = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
 
-EXPECTED = 12
+EXPECTED = 16
 
 NODE_SCRIPT = """\
 import { archivedNoticeCopy } from "./archivedNotice.ts";
@@ -55,6 +56,11 @@ expect("先开启分组", bothHidden.action?.reveal === "archived");
 expect("四种提示文案不同", new Set([groupsHidden.text, visible.text, hiddenInVisible.text, bothHidden.text]).size === 4);
 expect("隐藏开关默认关闭", visible.text === archivedNoticeCopy(true, false).text);
 expect("关闭文案不指向现有分组", !groupsHidden.text.includes("中恢复后可继续对话"));
+const restorable = archivedNoticeCopy(true, false, true);
+expect("就地恢复文案", restorable.text === "此聊天已归档，可查看历史；恢复后可继续对话。");
+expect("就地恢复无侧栏入口", restorable.action === null);
+expect("就地恢复不依赖分组与隐藏", restorable.text === archivedNoticeCopy(false, true, true).text);
+expect("就地恢复文案独立", restorable.text !== visible.text);
 
 console.log(`PASS ${passed}`);
 """
@@ -64,7 +70,9 @@ NOTICE_FRAGMENTS = (
     'reveal: "archived" | "hidden";',
     "export interface ArchivedNotice {",
     "action: ArchivedNoticeAction | null;",
-    "export function archivedNoticeCopy(sidebarVisible: boolean, sessionHidden = false): ArchivedNotice {",
+    "export function archivedNoticeCopy(sidebarVisible: boolean, sessionHidden = false, canRestore = false): ArchivedNotice {",
+    "if (canRestore) {",
+    'return { text: "此聊天已归档，可查看历史；恢复后可继续对话。", action: null };',
     "侧栏「已归档」分组当前未显示，开启后可在其中恢复。",
     "侧栏「已归档」分组当前未显示，且此聊天在其中被隐藏，开启分组和「显示已隐藏的聊天」后才能恢复。",
     'action: { label: "显示已隐藏的聊天", reveal: "hidden" }',
@@ -78,14 +86,26 @@ AREA_FRAGMENTS = (
     "archivedSessionHidden: boolean;",
     "onShowArchived: () => void;",
     "onShowHidden: () => void;",
+    "onRestoreArchived?: () => Promise<boolean>;",
+    "const [restoreBusy, setRestoreBusy] = useState(false);",
     "const archivedReveal = useRef(false);",
     "const archivedHiddenReveal = useRef(false);",
     "if (!archivedHiddenReveal.current || archivedSessionHidden) return;",
+    "const restoreReveal = useRef(false);",
+    "if (!restoreReveal.current || archived) return;",
+    "textareaRef.current?.focus();",
     "const archivedNoticeRef = useRef<HTMLDivElement>(null);",
     "archivedNoticeRef.current?.focus();",
-    "const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden) : null;",
+    "const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden, onRestoreArchived !== undefined) : null;",
     'ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status"',
     "{archivedCopy.text}",
+    'onRestoreArchived !== undefined && <button type="button" className="archived-notice-action" disabled={restoreBusy}',
+    'restoreBusy ? "正在恢复…" : "恢复聊天"',
+    "void restoreArchived();",
+    "setRestoreBusy(true);",
+    "await onRestoreArchived();",
+    "if (!restored) restoreReveal.current = false;",
+    "finally { setRestoreBusy(false); }",
     'className="archived-notice-action"',
     'if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }',
     "else { archivedReveal.current = true; onShowArchived(); }",
@@ -100,6 +120,9 @@ SHELL_FRAGMENTS = (
     "setSidebarPreferences(previous => ({ ...previous, showArchived: true }));",
     "setSidebarPreferences(previous => ({ ...previous, showHidden: true }));",
     "if (!props.isSidebarOpen) props.onToggleSidebar();",
+    "const restoreArchivedSession = (() => {",
+    "return session != null && archive !== undefined ? () => archive(session, false) : undefined;",
+    "onRestoreArchived={restoreArchivedSession}",
     "onShowArchived={showArchivedSidebar}",
     "onShowHidden={showHiddenSidebar}",
 )
@@ -108,6 +131,7 @@ STYLE_FRAGMENTS = (
     ".archived-notice { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }",
     ".archived-notice-action { padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }",
     ".archived-notice-action:hover { color: var(--accent-cyan); }",
+    ".archived-notice-action:disabled { color: var(--text-muted); cursor: default; text-decoration: none; }",
     ".archived-notice-action:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
     ".archived-notice:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
 )
@@ -117,6 +141,7 @@ DESKTOP_GUIDE_FRAGMENTS = (
     "分组关闭时同样提供「在侧栏显示已归档」入口",
     "归档聊天在侧栏被隐藏时，输入区提示也会说明隐藏状态",
     "并提供「显示已隐藏的聊天」入口；分组与隐藏都未显示时先提供开启分组入口",
+    "输入区在恢复回调可用时提供「恢复聊天」按钮，恢复成功后焦点回到输入框",
     "侧栏收起时，入口会先展开侧栏再显示归档分组",
 )
 
@@ -125,6 +150,7 @@ USER_GUIDE_FRAGMENTS = (
     "并在分组关闭时提供「在侧栏显示已归档」入口",
     "若该归档聊天在侧栏被隐藏，输入区提示会说明隐藏状态",
     "并提供「显示已隐藏的聊天」入口；分组与隐藏都未显示时先开启分组",
+    "输入区在恢复回调可用时提供「恢复聊天」按钮，恢复成功后焦点回到输入框",
     "侧栏收起时，入口会先展开侧栏",
 )
 
@@ -157,13 +183,15 @@ def _check_structure(notice: str, area: str, shell: str, styles: str) -> int:
         raise ValueError(f"{SHELL} 的归档入口必须共用 showArchivedSidebar，不能只接到一处")
     if shell.count("onShowHidden={showHiddenSidebar}") < 2:
         raise ValueError(f"{SHELL} 的隐藏入口必须共用 showHiddenSidebar，不能只接到一处")
+    if shell.count("onRestoreArchived={restoreArchivedSession}") < 1:
+        raise ValueError(f"{SHELL} 未把就地恢复回调传给会话区")
     if "onShowArchived={() => setSidebarPreferences" in shell:
         raise ValueError(f"{SHELL} 的归档入口不得各写内联偏好回调")
     if "onShowHidden={() => setSidebarPreferences" in shell:
         raise ValueError(f"{SHELL} 的隐藏入口不得各写内联偏好回调")
     if "此聊天已归档，可查看历史；在侧栏「已归档」中恢复后可继续对话。" in area:
         raise ValueError(f"{AREA} 的固定文案必须经 archivedNoticeCopy 选择，不能绕过分组状态")
-    return checked + 6
+    return checked + 7
 
 
 def _check_behaviors() -> int:
@@ -188,8 +216,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_archived_notice.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_archived_notice.py")
-    if "共 57 项结构、12 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 57 项结构、12 项行为")
+    if "共 78 项结构、16 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 78 项结构、16 项行为")
     return 2
 
 

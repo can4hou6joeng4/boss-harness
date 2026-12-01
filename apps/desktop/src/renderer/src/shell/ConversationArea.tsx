@@ -91,6 +91,8 @@ export interface ConversationAreaProps {
   onShowArchived: () => void;
   /** 从归档会话输入区开启侧栏隐藏条目显示；只改本地偏好，不执行恢复操作。 */
   onShowHidden: () => void;
+  /** 就地恢复当前归档会话；成功后会话退出归档，提示随状态消失。 */
+  onRestoreArchived?: () => Promise<boolean>;
   continuationCheck?: { threadId: string; sourceTurnId: string; loading: boolean; submitting?: boolean;
     uncertain?: boolean; response?: TurnContinuationReadResponse; error?: string } | null;
   onContinueInterruptedTurn?: () => void;
@@ -132,7 +134,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   turnSkillIds = {}, onInspectSkill,
   focusMessageId, focusRevealTool = false, focusOffBranch = false, focusApproval = false, onFocusMessage,
   searchHighlight, onDismissSearchHighlight,
-  threadId, archivedSidebarVisible, archivedSessionHidden, onShowArchived, onShowHidden, continuationCheck, onContinueInterruptedTurn, modelRetry, onDismissModelRetry, sessionBranches,
+  threadId, archivedSidebarVisible, archivedSessionHidden, onShowArchived, onShowHidden, onRestoreArchived, continuationCheck, onContinueInterruptedTurn, modelRetry, onDismissModelRetry, sessionBranches,
   scrollMemory, loadingHistory = false, expansionMemory, unseenMemory, findMemory,
 }) => {
   const [messages, setMessages] = useState<MessageItem[]>(initialMessages);
@@ -147,6 +149,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   };
   const clipboard = useClipboardCopy();
   const [localDraft, setLocalDraft] = useState(createComposerDraft);
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const composerDraft = draft ?? localDraft;
   const updateDraft = onDraftChange ?? setLocalDraft;
   const inputText = composerDraft.text;
@@ -414,6 +417,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const archivedReveal = useRef(false);
   /** 隐藏条目入口回执：按钮随隐藏开关开启消失后，把焦点交回归档提示。 */
   const archivedHiddenReveal = useRef(false);
+  /** 恢复回执：恢复成功后归档提示与按钮消失，把焦点交给重新可用的输入框。 */
+  const restoreReveal = useRef(false);
   const archivedNoticeRef = useRef<HTMLDivElement>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
@@ -693,6 +698,14 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (active !== null && active !== document.body && active.isConnected) return;
     archivedNoticeRef.current?.focus();
   }, [archivedSessionHidden]);
+  useLayoutEffect(() => {
+    if (!restoreReveal.current || archived) return;
+    restoreReveal.current = false;
+    const active = document.activeElement;
+    // 只接回失去落点的焦点：恢复按钮随会话退出归档消失，用户已移到别处时不抢占。
+    if (active !== null && active !== document.body && active.isConnected) return;
+    textareaRef.current?.focus();
+  }, [archived]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -744,7 +757,17 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   }
   const firstUserMsg = messages.find((m) => m.role === "user")?.content;
   const threadTitle = compactTitle(stripProjectPrefix(firstUserMsg ?? ""), 28, "招聘任务会话");
-  const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden) : null;
+  const archivedCopy = archived ? archivedNoticeCopy(archivedSidebarVisible, archivedSessionHidden, onRestoreArchived !== undefined) : null;
+  const restoreArchived = async () => {
+    if (onRestoreArchived === undefined || restoreBusy) return;
+    setRestoreBusy(true);
+    restoreReveal.current = true;
+    try {
+      const restored = await onRestoreArchived();
+      if (!restored) restoreReveal.current = false;
+    }
+    finally { setRestoreBusy(false); }
+  };
 
   return (
     <div className="thread-workspace">
@@ -1308,6 +1331,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
           {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
           {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice" role="status">
             {archivedCopy.text}
+            {onRestoreArchived !== undefined && <button type="button" className="archived-notice-action" disabled={restoreBusy} onClick={() => { void restoreArchived(); }}>{restoreBusy ? "正在恢复…" : "恢复聊天"}</button>}
             {archivedCopy.action !== null && <button type="button" className="archived-notice-action" onClick={() => {
               if (archivedCopy.action?.reveal === "hidden") { archivedHiddenReveal.current = true; onShowHidden(); }
               else { archivedReveal.current = true; onShowArchived(); }
