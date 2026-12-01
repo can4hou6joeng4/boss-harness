@@ -7,6 +7,11 @@
  * 关闭按钮，窗口会变成无法用鼠标关闭的无边框窗口。非 macOS 因此改用系统默认
  * 标题栏，并给一个不透明背景——透明 `#00000000` 在没有 `transparent: true` 的
  * 平台上会渲染成黑底。
+ *
+ * 不透明底色跟随系统明暗主题。`show: false` 之后窗口在 `ready-to-show` 才显示，
+ * 但缩放与重绘时底色仍会露出；固定暗色会让亮色主题用户看到一闪而过的深色边。
+ * 两个值与 `styles/tokens.css` 的 `--bg-app` 对应，由 `check_window_chrome.py`
+ * 盯住，避免主题改了而这里没跟上。
  */
 
 export type WindowChrome = {
@@ -17,10 +22,10 @@ export type WindowChrome = {
   visualEffectState?: "active";
 };
 
-/** 非 macOS 的兜底底色：与暗色主题的 `--bg-app` 一致，避免启动瞬间黑屏。 */
-export const OPAQUE_WINDOW_BACKGROUND = "#141a17";
+/** 非 macOS 的兜底底色：与两种主题的 `--bg-app` 一致，避免启动瞬间黑屏或闪色。 */
+export const OPAQUE_WINDOW_BACKGROUNDS = { dark: "#141a17", light: "#ebe7e4" } as const;
 
-export function windowChrome(platform: string): WindowChrome {
+export function windowChrome(platform: string, dark: boolean): WindowChrome {
   if (platform === "darwin") {
     return {
       titleBarStyle: "hiddenInset",
@@ -30,7 +35,10 @@ export function windowChrome(platform: string): WindowChrome {
       visualEffectState: "active",
     };
   }
-  return { titleBarStyle: "default", backgroundColor: OPAQUE_WINDOW_BACKGROUND };
+  return {
+    titleBarStyle: "default",
+    backgroundColor: dark ? OPAQUE_WINDOW_BACKGROUNDS.dark : OPAQUE_WINDOW_BACKGROUNDS.light,
+  };
 }
 
 /** 自绘标题栏里那三个装饰圆点只在 macOS 有意义：别处已有系统标题栏按钮。 */

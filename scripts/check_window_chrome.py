@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,26 +26,27 @@ ROOT = Path(__file__).resolve().parents[1]
 CHROME = "apps/desktop/src/main/windowChrome.ts"
 WINDOW = "apps/desktop/src/main/window.ts"
 RENDERER_CHROME = "apps/desktop/src/renderer/src/data/titleBarChrome.ts"
+TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 TITLE_BAR = "apps/desktop/src/renderer/src/shell/TitleBar.tsx"
 
 CHROME_FRAGMENTS = (
     "export type WindowChrome = {",
     'titleBarStyle: "hiddenInset" | "default";',
-    "export const OPAQUE_WINDOW_BACKGROUND = \"#141a17\";",
-    "export function windowChrome(platform: string): WindowChrome {",
+    "export const OPAQUE_WINDOW_BACKGROUNDS = { dark: \"#141a17\", light: \"#ebe7e4\" } as const;",
+    "export function windowChrome(platform: string, dark: boolean): WindowChrome {",
     'if (platform === "darwin") {',
     'titleBarStyle: "hiddenInset",',
     'backgroundColor: "#00000000",',
     "trafficLightPosition: { x: 10, y: 14 },",
     'vibrancy: "menu",',
     'visualEffectState: "active",',
-    'return { titleBarStyle: "default", backgroundColor: OPAQUE_WINDOW_BACKGROUND };',
+    "backgroundColor: dark ? OPAQUE_WINDOW_BACKGROUNDS.dark : OPAQUE_WINDOW_BACKGROUNDS.light,",
     "export function showsTrafficLightDots(platform: string): boolean {",
     'return platform === "darwin";',
 )
 WINDOW_FRAGMENTS = (
     'import { windowChrome } from "./windowChrome";',
-    "...windowChrome(process.platform),",
+    '...windowChrome(process.platform, nativeTheme.shouldUseDarkColors),',
 )
 RENDERER_FRAGMENTS = (
     'import type { CommandPlatform } from "./shortcuts";',
@@ -66,16 +68,19 @@ EXPECTED = {
         "trafficLightPosition": {"x": 10, "y": 14},
         "vibrancy": "menu",
         "visualEffectState": "active",
+        "light": "#00000000",
         "dots": True,
     },
     "win32": {
         "titleBarStyle": "default",
         "backgroundColor": "#141a17",
+        "light": "#ebe7e4",
         "dots": False,
     },
     "linux": {
         "titleBarStyle": "default",
         "backgroundColor": "#141a17",
+        "light": "#ebe7e4",
         "dots": False,
     },
 }
@@ -89,7 +94,12 @@ const renderer = await import(rendererPath);
 const platforms = ["darwin", "win32", "linux"];
 const result = {};
 for (const platform of platforms) {
-  result[platform] = { ...chrome.windowChrome(platform), dots: renderer.showsTrafficLightDots(platform === "darwin" ? "mac" : "other") };
+  result[platform] = {
+    ...chrome.windowChrome(platform, true),
+    dark: chrome.windowChrome(platform, true).backgroundColor,
+    light: chrome.windowChrome(platform, false).backgroundColor,
+    dots: renderer.showsTrafficLightDots(platform === "darwin" ? "mac" : "other"),
+  };
 }
 result.mainDots = Object.fromEntries(platforms.map(p => [p, chrome.showsTrafficLightDots(p)]));
 process.stdout.write(JSON.stringify(result));
@@ -145,11 +155,28 @@ def _behaviors() -> int:
         checked += 1
     # 非 macOS 不得携带任何 macOS 专有字段。
     for platform in ("win32", "linux"):
-        extra = set(actual[platform]) - {"titleBarStyle", "backgroundColor", "dots"}
+        extra = set(actual[platform]) - {"titleBarStyle", "backgroundColor", "dark", "light", "dots"}
         if extra:
             raise ValueError(f"{platform} 不得携带 macOS 专有窗口选项：{sorted(extra)}")
         checked += 1
     return checked
+
+
+def _theme_backgrounds() -> tuple[str, str]:
+    """从 tokens.css 取暗色与亮色的 `--bg-app`。
+
+    ``:root`` 是暗色默认值，``html:not(.dark)`` 覆盖为亮色值；两处都必须存在，
+    否则主进程的兜底底色就会和界面差一截。
+    """
+    css = _read(TOKENS)
+    light_start = css.find("html:not(.dark)")
+    if light_start < 0:
+        raise ValueError(f"{TOKENS} 缺少亮色主题块")
+    dark_match = re.search(r"--bg-app:\s*(#[0-9a-fA-F]{6});", css[:light_start])
+    light_match = re.search(r"--bg-app:\s*(#[0-9a-fA-F]{6});", css[light_start:])
+    if dark_match is None or light_match is None:
+        raise ValueError(f"{TOKENS} 的暗色或亮色主题缺少 --bg-app")
+    return dark_match.group(1).lower(), light_match.group(1).lower()
 
 
 def check_window_chrome() -> int:
@@ -173,6 +200,14 @@ def check_window_chrome() -> int:
             raise ValueError(f"{WINDOW} 不得硬编码 macOS 专有窗口选项")
     if 'className="titlebar-window-controls"' in title_bar.split("showsTrafficLightDots", 1)[0]:
         raise ValueError(f"{TITLE_BAR} 的装饰圆点必须经平台判断")
+    # 非 macOS 的两种兜底底色必须与主题令牌一致：主题改了而主进程没跟上时，
+    # 窗口会在界面绘出前露出另一种颜色。
+    dark_bg, light_bg = _theme_backgrounds()
+    for name, expected in (("dark", dark_bg), ("light", light_bg)):
+        declaration = f'{name}: "{expected}"'
+        if declaration not in chrome:
+            raise ValueError(f"{CHROME} 的 {name} 兜底底色必须与 tokens.css 的 --bg-app 一致（{expected}）")
+        checked += 1
     # 平台归一必须走既有入口：直接读 preload 字段会漏掉浏览器预览与读取失败的兜底。
     if "window.boss?.versions?.platform" in title_bar:
         raise ValueError(f"{TITLE_BAR} 不得直接读 preload 平台字段")

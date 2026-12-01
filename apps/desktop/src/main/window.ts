@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { BrowserWindow, dialog, session, shell } from "electron";
+import { BrowserWindow, dialog, nativeTheme, session, shell } from "electron";
 import { isAllowedExternalUrl, isTrustedRendererUrl } from "./security";
 import { allowsMainWindowPermission } from "./permissionPolicy";
 import { rendererCrashPage, rendererFailurePage } from "./rendererFailure";
@@ -26,7 +26,7 @@ export function createMainWindow(restored?: WindowRestore): BrowserWindow {
     minWidth: 240,
     minHeight: 160,
     show: false,
-    ...windowChrome(process.platform),
+    ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,
