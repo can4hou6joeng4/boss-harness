@@ -141,6 +141,8 @@ COMPONENT_FRAGMENTS = (
     "? sessionRows(folders, query, { includeArchived: true }).filter(row => row.session.archived === true).length",
     "const archivedHint = searchArchived && query.trim() ? hiddenArchivedHint(hiddenArchivedCount) : null;",
     "const empty = searchEmptyCopy(query, shownMessageState, searchMessages, hiddenArchivedCount, searchArchived);",
+    "const archivedEmpty = hiddenArchivedCount > 0 && (!query.trim() || !searchArchived);",
+    '<div className="search-empty" role={archivedEmpty ? "status" : undefined}>',
     "const listId = useId(), statusId = useId(), hintId = useId();",
     "aria-describedby={archivedHint ? `${statusId} ${hintId}` : statusId}",
     "onChange={event => updateIncludeArchived(event.target.checked)}",
@@ -218,6 +220,9 @@ def _check_structure() -> int:
         raise ValueError(f"{COMPONENT} 归档提示必须是 live region 并带稳定 id")
     if "aria-describedby={statusId}" in component:
         raise ValueError(f"{COMPONENT} 输入框的 aria-describedby 必须在提示存在时包含提示 id")
+    # 空态 live region 只服务归档专属文案；普通空态仍由状态行播报，避免重复打断。
+    if component.count('role={archivedEmpty ? "status" : undefined}') != 1:
+        raise ValueError(f"{COMPONENT} 归档专属空态必须按条件进入 live region")
     # 结果路径只认「能力存在且勾选」的有效值，不得直接用裸 includeArchived。
     for banned, reason in (
         ("{ includeArchived }", "会话行不得直接使用裸勾选值"),
@@ -228,7 +233,7 @@ def _check_structure() -> int:
     ):
         if banned in component:
             raise ValueError(f"{COMPONENT} {reason}：出现 {banned}")
-    return checked + 12
+    return checked + 13
 
 
 def _check_behaviors() -> int:
@@ -256,8 +261,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_search_preferences.py")
     if "(#check_search_preferencespy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_search_preferences.py 链接")
-    if "共 47 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 47 项结构、25 项行为")
+    if "共 50 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 50 项结构、25 项行为")
 
 
 def check_search_preferences() -> tuple[int, int]:

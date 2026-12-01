@@ -1,3 +1,8 @@
+## 0.2.0-rc.965 - 2026-12-01
+
+- 归档专属搜索空态对屏幕阅读器可感知：rc.960 / rc.962 的「所有聊天都已归档」与旧内核「没有匹配的未归档聊天」空态只是普通 `<div>`，输入框的 `aria-describedby` 只指向状态行，空查询时状态行仍是「最近聊天」，读屏用户听不到归档说明。[Issue #4063](https://github.com/can4hou6joeng4/boss-harness/issues/4063) `SearchDialog.tsx` 在存在被排除的归档聊天且查询为空或内核不支持归档搜索时，给空态容器加上条件 `role="status"`，归档专属空态出现时由读屏播报；普通搜索空态不新增 live region，继续依赖状态行。`scripts/check_search_preferences.py` 固定条件、标记与「只能出现一次」反向断言，结构 47 → 50、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.965` 和 Python `0.2.0rc965`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.964 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.963` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.963`，记录该预发布聚合 rc.959 至 rc.963 五个源码候选（rc.958 与本次状态同步不计）、annotated tag `87504961` 与提交 `400faf87`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46579798734）；下一次发布的候选阈值重置为 0/5；「已具备」补充归档提示经 live region 播报、空态说明聊天都已归档或旧内核无法纳入归档。[Issue #4061](https://github.com/can4hou6joeng4/boss-harness/issues/4061)
