@@ -16,6 +16,7 @@ import { queueFocusAfterRemoval } from "../data/queueFocusAfterRemoval";
 import { queueFocusAfterRetry } from "../data/queueFocusAfterRetry";
 import { queueFocusAfterSteer } from "../data/queueFocusAfterSteer";
 import { queueFocusAfterEdit } from "../data/queueFocusAfterEdit";
+import { queueViewFocusTarget } from "../data/queueViewFocus";
 import { queueBatchFocusTarget } from "../data/queueBatchFocus";
 import { queueLiveStatus } from "../data/queueLiveStatus";
 import { selectVisibleQueueItems } from "../data/queueSelection";
@@ -524,6 +525,14 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const viewingSkillIds = viewing?.item.skillIds ?? [];
   const viewingSkillLabels = queueSkillLabels(viewingSkillIds, skills);
   const copyFeedback = viewing && clipboard.feedback?.key === viewing.item.id ? clipboard.feedback : null;
+  // 读取期间触发按钮禁用，弹窗捕获 body；关闭时优先回条目按钮，条目已离开则交给刷新。
+  const viewReturnFocus = () => {
+    const list = removeListRef.current;
+    const viewButton = list?.querySelector<HTMLElement>(`[data-queue-view="${CSS.escape(viewing?.item.id ?? "")}"]`) ?? null;
+    const refreshButton = list?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh") ?? null;
+    const target = queueViewFocusTarget(viewButton !== null, refreshButton !== null);
+    return target === "view" ? viewButton : target === "refresh" ? refreshButton : null;
+  };
   return <>
     {items.length > 0 && <section className="turn-queue" aria-label="任务队列">
     <span className="visually-hidden" role="status">{liveStatus}</span>
@@ -557,7 +566,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
           {item.autoCompaction && <span className="turn-queue-skills" title={compactionTitle(item.autoCompaction)}>{compactionLabel(item.autoCompaction)}</span>}
           {item.inputTruncated && <span className="turn-queue-skills" title="列表只显示前 600 字符；可点击「查看完整输入」核对全文，重新排队会读取并复用完整输入">正文已截断</span>}
           <p title={item.input}>{item.input}</p>
-          {item.inputTruncated && onReadFull && <button type="button" className="turn-queue-expand" disabled={reading !== null}
+          {item.inputTruncated && onReadFull && <button type="button" className="turn-queue-expand" data-queue-view={item.id} disabled={reading !== null}
             title="读取内核持久化的完整输入，仅供核对，不会重新提交"
             onClick={() => { void showFullInput(item); }}>{reading === item.id ? "读取中…" : "查看完整输入"}</button>}
           {(() => {
@@ -592,7 +601,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     </div>}
     </section>}
     {viewing && <QueueInputDialog item={viewing.item} input={viewing.input} skillLabels={viewingSkillLabels}
-      retryAvailable={canRetry(viewing.item)} copyFeedback={copyFeedback}
+      retryAvailable={canRetry(viewing.item)} copyFeedback={copyFeedback} returnFocus={viewReturnFocus}
       onCopy={() => { void clipboard.copy(viewing.input, viewing.item.id); }} onClose={() => setViewing(null)} />}
     {editing && <ModalSurface title="编辑排队消息" onClose={closeEdit} closeDisabled={saving}>
       <div className="dialog-form queue-input-dialog">

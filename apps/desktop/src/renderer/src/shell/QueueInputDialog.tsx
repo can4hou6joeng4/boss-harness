@@ -43,8 +43,10 @@ export function QueueInputDialog(props: {
   copyFeedback: CopyFeedback | null;
   onCopy: () => void;
   onClose: () => void;
+  /** 读取期间触发按钮禁用会让弹窗捕获 body，关闭时交给条目按钮或队列刷新。 */
+  returnFocus?: () => HTMLElement | null;
 }): JSX.Element {
-  return <ModalSurface title="队列消息完整输入" onClose={props.onClose}>
+  return <ModalSurface title="队列消息完整输入" onClose={props.onClose} returnFocus={props.returnFocus}>
     <QueueInputDialogContent item={props.item} input={props.input} skillLabels={props.skillLabels}
       retryAvailable={props.retryAvailable} copyFeedback={props.copyFeedback} onCopy={props.onCopy} />
   </ModalSurface>;

@@ -26,6 +26,17 @@ export function modalReturnTarget(triggerUsable: boolean, fallbackUsable: boolea
 }
 
 /**
+ * 弹窗捕获的触发元素是否还能接收焦点。
+ *
+ * 异步读取期间触发按钮会先被禁用，Chromium 把焦点移回 `document.body`，弹窗随后
+ * 挂载就把 body 记为触发元素；body 始终连接但不接收焦点，交还它等于不移动焦点，
+ * 关闭后键盘位置丢失。触发元素必须排除 body。
+ */
+export function modalTriggerUsable(triggerPresent: boolean, triggerConnected: boolean, triggerInInert: boolean, triggerIsBody: boolean): boolean {
+  return triggerPresent && triggerConnected && !triggerInInert && !triggerIsBody;
+}
+
+/**
  * 弹窗关闭后的下一帧是否补回退焦点。
  *
  * 触发元素与弹窗同批卸载时（确认移除本地分组、删除聊天成功），React 先执行弹窗

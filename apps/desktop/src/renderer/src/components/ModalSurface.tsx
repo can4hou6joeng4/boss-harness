@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconClose } from "./Icons";
-import { pickFocusTarget, modalReturnTarget, shouldRepairModalFocus } from "../data/modalFocus";
+import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, shouldRepairModalFocus } from "../data/modalFocus";
 export function ModalSurface({ title, onClose, children, className = "", closeDisabled = false, returnFocus }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean; /** 原触发元素已随菜单或列表项卸载时的回退焦点目标。 */ returnFocus?: () => HTMLElement | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -47,7 +47,7 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
       document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus);
       // 先恢复 inert 再判断可用性：顺序反过来会把仍在 inert 的回退目标误判为不可用。
       siblings.forEach(({ el, inert }) => { el.inert = inert; });
-      const triggerUsable = trigger !== null && trigger.isConnected && !trigger.closest("[inert]");
+      const triggerUsable = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest("[inert]") !== null, trigger === document.body);
       const fallback = triggerUsable ? null : fallbackTarget();
       const target = modalReturnTarget(triggerUsable, fallback !== null);
       if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true });
