@@ -1,3 +1,8 @@
+## 0.2.0-rc.921 - 2026-12-01
+
+- 连接动作结束后保持键盘焦点：设置弹窗「连接」分区的「重新连接」「检查本机 / 测试模型 / 验证账号」「刷新结果」与「运行自检」在请求期间禁用并显示进行中的文案，按钮禁用时焦点退回设置弹窗根部，结束后不会回来。[Issue #3975](https://github.com/can4hou6joeng4/boss-harness/issues/3975) 新增 `connectionActionFocus.ts` 纯函数，在动作触发时记录回执，等请求真正进入忙碌态、再回到终态后结算；本次触发的按钮恢复可用时交回该按钮，因状态变化不再保留（如重连成功后按钮消失）时优先交给持续可用的自检按钮，否则交给动作区第一个其它可用按钮，用户已移到别处时不抢占。`ConnectionSettings.tsx` 为六个动作按钮加 `data-connection-action` 标记与引用，`scripts/check_connection_action_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.921` 和 Python `0.2.0rc921`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.920 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.919` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.919`，记录该预发布聚合 rc.914–rc.919 五个源码候选、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46543554036）；「已具备」补充上下文编辑、导出会话、技能创建与保存失败、自动压缩策略保存与重新读取的焦点接管。[Issue #3973](https://github.com/can4hou6joeng4/boss-harness/issues/3973)
