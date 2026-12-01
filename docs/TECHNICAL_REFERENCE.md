@@ -1328,7 +1328,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_modal_focus.py`
 
-`scripts/check_modal_focus.py` 核对弹窗初始焦点：`modalFocus.ts` 优先选取 `INPUT`，其次 `TEXTAREA`，最后回退到第一个控件；同优先级取首次命中，空列表返回 `undefined`。行为侧用 Node 直接加载真实模块核对 11 个用例，覆盖优先级、大小写敏感与空列表。共 8 项结构、11 项行为。
+`scripts/check_modal_focus.py` 核对弹窗初始焦点与触发元素捕获：`modalFocus.ts` 优先选取 `INPUT`，其次 `TEXTAREA`，最后回退到第一个控件；同优先级取首次命中，空列表返回 `undefined`。`modalTriggerSource` 处理浮层内焦点：浮层经 portal 渲染、与锚点没有 DOM 祖先关系，因此沿 `Popover` 写入触发按钮的 `aria-controls` 找回持久按钮；读到 `document.body`、浮层缺 `id` 或页面上找不到对应控件时返回 `null`，其余原样返回。`ModalSurface` 必须在 layout effect 内调用它捕获触发元素，不能在渲染期固定 `document.activeElement`（反向断言拦截旧写法）。行为侧用 Node 直接加载真实模块核对 17 个用例：11 个覆盖初始焦点优先级、大小写敏感与空列表，6 个在桩环境执行真实的 `modalTriggerSource`，覆盖空活动元素、body、非浮层焦点、浮层沿 `aria-controls` 找回触发按钮、浮层缺 `id`、页面无对应控件。共 19 项结构、17 项行为。
 
 ### `check_remove_project_focus.py`
 
@@ -1336,7 +1336,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_sidebar_dialog_focus.py`
 
-`scripts/check_sidebar_dialog_focus.py` 核对从侧栏菜单打开的对话框关闭后的焦点回退：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」都会先关闭菜单再打开弹窗。`Popover` 在 selection / escape 关闭路径中先把焦点交回持久锚点按钮（行内 `.session-select` / `.session-overflow` 或项目按钮），因此取消或完成时弹窗捕获的是仍可用的触发元素，`modalReturnTarget` 交还它；确认删除聊天成功时该行与弹窗在同一批提交里卸载，触发元素随之失效，rc.992 的下一帧补焦交给 `returnFocus` 指向的侧栏主分组标题。结构侧固定三个弹窗的 `returnFocus` 接线与 `Popover` 的持久触发按钮回焦四段（锚点内已有焦点优先、仅 selection / escape、目标仍连接且不在 inert 内），避免文档描述再次偏离实现；行为侧复用真实模块核对 4 个可用性组合。共 13 项结构、4 项行为。
+`scripts/check_sidebar_dialog_focus.py` 核对从侧栏菜单打开的对话框关闭后的焦点回退：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」都会先关闭菜单再打开弹窗。`Popover` 在 selection / escape 关闭路径中先把焦点交回持久锚点按钮（行内 `.session-select` / `.session-overflow` 或项目按钮），因此取消或完成时弹窗捕获的是仍可用的触发元素，`modalReturnTarget` 交还它；确认删除聊天成功时该行与弹窗在同一批提交里卸载，触发元素随之失效，rc.992 的下一帧补焦交给 `returnFocus` 指向的侧栏主分组标题。结构侧固定三个弹窗的 `returnFocus` 接线与 `Popover` 的持久触发按钮回焦四段（锚点内已有焦点优先、仅 selection / escape、目标仍连接且不在 inert 内），并固定 Popover 为触发按钮写入 `aria-controls`、cleanup 时移除——菜单保持打开、弹窗抢走焦点时，`modalTriggerSource` 靠这组属性找回同一个按钮；行为侧复用真实模块核对 4 个可用性组合。共 15 项结构、4 项行为。
 
 ### `check_skill_focus.py`
 

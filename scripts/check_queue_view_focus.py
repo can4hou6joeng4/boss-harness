@@ -60,7 +60,7 @@ MODAL_FOCUS_FRAGMENTS = (
 )
 
 MODAL_SURFACE_FRAGMENTS = (
-    'import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, shouldRepairModalFocus } from "../data/modalFocus";',
+    'import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, modalTriggerSource, shouldRepairModalFocus } from "../data/modalFocus";',
     "const triggerUsable = modalTriggerUsable(trigger !== null, trigger !== null && trigger.isConnected, trigger !== null && trigger.closest(\"[inert]\") !== null, trigger === document.body);",
     "const fallback = triggerUsable ? null : fallbackTarget();",
 )

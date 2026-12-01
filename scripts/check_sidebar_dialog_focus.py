@@ -55,9 +55,13 @@ APP_SHELL_FRAGMENTS = (
 )
 
 # 菜单项点击后 Popover 先把焦点交回持久锚点按钮，再关闭菜单；弹窗随后捕获到的
-# 就是这个按钮，因此取消或完成路径不需要靠 returnFocus 回退。
+# 就是这个按钮，因此取消或完成路径不需要靠 returnFocus 回退。菜单保持打开、弹窗
+# 抢走焦点时 activeElement 仍在浮层内，模态必须靠 Popover 写入的 aria-controls
+# 找回同一个按钮；这里一并固定该写入与 cleanup 的移除。
 POPOVER_FRAGMENTS = (
     'const trigger = anchor.querySelector<HTMLElement>(":scope > button, :scope > [aria-haspopup=\'menu\']")',
+    'for (const [name, value] of [["aria-haspopup", "menu"], ["aria-controls", id], ["aria-expanded", "true"]]) {',
+    'addedAttributes.forEach(({ name, value }) => { if (trigger?.getAttribute(name) === value) trigger.removeAttribute(name); });',
     'const triggerFocus = previousFocus && anchor.contains(previousFocus) ? previousFocus : trigger;',
     'if ((nextReason === "selection" || nextReason === "escape") && menu.contains(document.activeElement)',
     '&& target?.isConnected && !target.closest("[inert]")) target.focus({ preventScroll: true });',

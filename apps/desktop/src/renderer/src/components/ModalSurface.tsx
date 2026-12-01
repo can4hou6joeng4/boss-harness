@@ -1,15 +1,19 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconClose } from "./Icons";
-import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, shouldRepairModalFocus } from "../data/modalFocus";
+import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, modalTriggerSource, shouldRepairModalFocus } from "../data/modalFocus";
 export function ModalSurface({ title, onClose, children, className = "", closeDisabled = false, returnFocus }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean; /** 原触发元素已随菜单或列表项卸载时的回退焦点目标。 */ returnFocus?: () => HTMLElement | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  const triggerRef = useRef<HTMLElement | null>(null);
   const close = useRef(onClose); close.current = onClose;
   const closable = useRef(!closeDisabled); closable.current = !closeDisabled;
   const returnFocusRef = useRef(returnFocus); returnFocusRef.current = returnFocus;
   useLayoutEffect(() => {
+    // 在 layout effect 里捕获触发元素，而不是在渲染期：弹窗由另一个弹窗里的按钮打开时，
+    // 旧弹窗的清理先于新弹窗的 effect 执行，会把焦点交还给它自己的回退目标；此时读到的
+    // 就是这个仍然有效的目标，而不是即将随旧弹窗卸载的按钮。
+    triggerRef.current = modalTriggerSource(document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const trigger = triggerRef.current;
     const siblings = Array.from(document.body.children).filter((el): el is HTMLElement => el instanceof HTMLElement && el !== backdropRef.current).map(el => ({ el, inert: el.inert }));
     siblings.forEach(({ el }) => { el.inert = true; });
