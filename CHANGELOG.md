@@ -1,3 +1,8 @@
+## 0.2.0-rc.1016 - 2026-12-02
+
+- 状态页同步 `v0.2.0-rc.1015` 发布记录（工程项，[Issue #4181](https://github.com/can4hou6joeng4/boss-harness/issues/4181)）：`docs/STATUS.md` 更新为 rc.1015，聚合 `v0.2.0-rc.1005` 之后的 10 个源码候选（rc.1006–rc.1015，其中 rc.1009、rc.1010、rc.1013–rc.1015 共 5 个影响使用者），记录资产字节与 SHA-256、annotated tag 对象 `46e6b737…` → 提交 `3438e76d…`、下载复核与逐字节一致、wheel / sdist 隔离安装、主干 Build（46707842635），阈值重置 0/5。`check_status_stability.py` 通过。
+- 源码候选更新为 npm `0.2.0-rc.1016` 和 Python `0.2.0rc1016`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1015 - 2026-12-02
 
 - 关闭会话内查找栏后键盘焦点不再掉到页面根部（[Issue #4178](https://github.com/can4hou6joeng4/boss-harness/issues/4178)）：查找栏打开时输入框持有焦点，按 Esc 或点关闭按钮时输入框随查找栏卸载，浏览器把焦点移交给 `document.body`；此后继续打字不会进入输入框，依赖焦点上下文的快捷键与朗读也失效。`ConversationArea.tsx` 首次按 ⌘F 打开前记录当前焦点元素（页面根部不算），关闭后用 `useLayoutEffect` 结算：打开前元素仍挂载就交回它，已不存在或交回未成功则回退到会话输入框；焦点已被用户移到别处时不抢占。
