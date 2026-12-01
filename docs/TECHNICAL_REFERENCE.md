@@ -479,7 +479,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_search_preferences.py`
 
-`scripts/check_search_preferences.py` 核对搜索面板「含已归档」的本地偏好：键名沿用 `UI_STORAGE_PREFIX` 命名空间（`searchIncludeArchived`），解析只接受精确的 `"1"`，其他取值（含 `"true"`、首尾空白与损坏记录）一律回退未勾选；读取与写入分别捕获存储异常。`SearchDialog.tsx` 以 `readIncludeArchived()` 初始化勾选，切换时统一经 `updateIncludeArchived` 先更新界面、再写回记录并清空选中项；内核未声明 `threadSearchArchived` 时开关仍不显示。所有搜索范围（会话行、消息命中过滤、消息搜索请求与检索状态）都改用 `effectiveIncludeArchived(searchArchived, remembered)` 的有效值：能力缺失时本地记录不生效、也不被清空，能力恢复后仍按原勾选恢复；反向断言结果路径不得直接使用裸 `includeArchived`。开关关闭时，组件统计被排除的归档聊天：查询非空时经 `hiddenArchivedHint(count)` 在状态行下方说明「另有 N 个已归档聊天未包含；可在底部勾选「含已归档」」，任何结果状态下都显示一次、空态不重复，只接受正整数；查询为空时把同一计数交给空态，全部聊天都已归档时显示「所有聊天都已归档」并说明勾选位置；开关已勾选或能力缺失时不计算。提示带稳定 id 与 `role="status"`，出现或更新时由 live region 播报；输入框的 `aria-describedby` 在提示存在时同时指向状态行与提示，聚焦时可读到完整说明，检查反向断言不得退回普通 `<span>` 或只描述状态行。行为侧把真实模块复制到临时目录、注入可控 `localStorage`，核对 16 个解析、读写与异常回退用例、4 种能力 / 勾选组合和 5 个提示计数边界。共 47 项结构、25 项行为。
+`scripts/check_search_preferences.py` 核对搜索面板「含已归档」的本地偏好：键名沿用 `UI_STORAGE_PREFIX` 命名空间（`searchIncludeArchived`），解析只接受精确的 `"1"`，其他取值（含 `"true"`、首尾空白与损坏记录）一律回退未勾选；读取与写入分别捕获存储异常。`SearchDialog.tsx` 以 `readIncludeArchived()` 初始化勾选，切换时统一经 `updateIncludeArchived` 先更新界面、再写回记录并清空选中项；内核未声明 `threadSearchArchived` 时开关仍不显示。所有搜索范围（会话行、消息命中过滤、消息搜索请求与检索状态）都改用 `effectiveIncludeArchived(searchArchived, remembered)` 的有效值：能力缺失时本地记录不生效、也不被清空，能力恢复后仍按原勾选恢复；反向断言结果路径不得直接使用裸 `includeArchived`。开关关闭时，组件统计被排除的归档聊天：查询非空且能力存在时经 `hiddenArchivedHint(count)` 在状态行下方说明「另有 N 个已归档聊天未包含；可在底部勾选「含已归档」」，任何结果状态下都显示一次、空态不重复，只接受正整数；查询为空时把同一计数交给空态，全部聊天都已归档时显示「所有聊天都已归档」并说明勾选位置或旧内核无法纳入；能力缺失时仍统计，用于说明归档聊天无法搜索。开关已勾选时不计算。提示带稳定 id 与 `role="status"`，出现或更新时由 live region 播报；输入框的 `aria-describedby` 在提示存在时同时指向状态行与提示，聚焦时可读到完整说明，检查反向断言不得退回普通 `<span>` 或只描述状态行。行为侧把真实模块复制到临时目录、注入可控 `localStorage`，核对 16 个解析、读写与异常回退用例、4 种能力 / 勾选组合和 5 个提示计数边界。共 47 项结构、25 项行为。
 
 ### `check_session_title.py`
 
@@ -499,7 +499,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_search_status.py`
 
-`scripts/check_search_status.py` 核对搜索弹窗的状态行与空态只描述真正完成的搜索范围：状态行按「空查询 → 完成（含截断）→ 过长 → 失败 → 其他」排列，零命中且截断时使用「消息搜索不完整」；空态在未启用、失败、过长、过短或检索中时给出各自原因，只有完整分支才出现「没有找到相关聊天或消息」。空查询时若存在被归档范围排除的聊天，空态改为「所有聊天都已归档」并说明在底部勾选「含已归档」可查看数量，只有正整数计数才进入该分支；没有任何聊天、开关已勾选或能力缺失时保持「还没有聊天」。空态的最短字符数提示必须引用 `MESSAGE_SEARCH_MIN_LENGTH`，最长字符数引用 `MESSAGE_SEARCH_MAX_LENGTH`。检查还反向断言完整结论只出现一次且在未完成分支之后、不得写死数字阈值。行为侧把真实 `searchStatus.ts` 与共享 `shared/index.ts` 复制到临时目录、改写导入，由 Node 驱动状态行全部分支、空态全部分支与优先级、归档计数分支，以及按码点计数的最短长度边界（双码点 emoji 达到两字符），共 42 项结构、23 项行为。
+`scripts/check_search_status.py` 核对搜索弹窗的状态行与空态只描述真正完成的搜索范围：状态行按「空查询 → 完成（含截断）→ 过长 → 失败 → 其他」排列，零命中且截断时使用「消息搜索不完整」；空态在未启用、失败、过长、过短或检索中时给出各自原因，只有完整分支才出现「没有找到相关聊天或消息」。空查询时若存在被归档范围排除的聊天，空态改为「所有聊天都已归档」并说明在底部勾选「含已归档」可查看数量，只有正整数计数才进入该分支；能力缺失时同一空态改为说明当前内核不支持搜索已归档聊天、升级后可纳入。非空查询且能力缺失、存在归档命中时，空态显示「没有匹配的未归档聊天」并说明另有 N 个已归档聊天未搜索。没有任何聊天、开关已勾选或能力存在时保持原有空态或提示。空态的最短字符数提示必须引用 `MESSAGE_SEARCH_MIN_LENGTH`，最长字符数引用 `MESSAGE_SEARCH_MAX_LENGTH`。检查还反向断言完整结论只出现一次且在未完成分支之后、不得写死数字阈值。行为侧把真实 `searchStatus.ts` 与共享 `shared/index.ts` 复制到临时目录、改写导入，由 Node 驱动状态行全部分支、空态全部分支与优先级、归档计数与能力缺失分支，以及按码点计数的最短长度边界（双码点 emoji 达到两字符），共 49 项结构、25 项行为。
 
 ### `check_search_options.py`
 
