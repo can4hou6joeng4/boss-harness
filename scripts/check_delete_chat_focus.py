@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""核对删除聊天失败后的键盘焦点。
+"""核对删除聊天失败后的键盘焦点与删除期间的关闭入口。
 
 「删除聊天」确认弹窗的按钮在删除期间禁用并显示「正在删除…」，焦点从
 按钮退回页面根部；删除成功会关闭弹窗并沿用既有的会话列表行为，但删除
 失败（仍有运行中的回合、排队消息或内核报错）时弹窗保留、按钮恢复，焦点
 不会回来。`AppShell.tsx` 在点击时记录回执，等 `deleteBusy` 真正进入忙碌
 态、再回到终态后结算：删除失败且按钮恢复可用时把焦点交回「删除聊天」；
-删除成功在关闭前清除回执；用户已移到别处时不抢占。`deleteChatFocus.ts`
-只表达判定本身；这里静态核对模块与接线，并用 Node 加载真实纯函数试算。
+删除成功在关闭前清除回执；用户已移到别处时不抢占。删除进行中还必须把
+忙碌态交给 ModalSurface，让标题栏关闭按钮禁用、背景点击与 Esc 不再调用
+关闭，而不是依赖无操作的回调兜底。`deleteChatFocus.ts` 只表达判定本身；
+这里静态核对模块与接线，并用 Node 加载真实纯函数试算。
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ COMPONENT_FRAGMENTS = (
     'deleteFocus.current = "wait";',
     "data-delete-chat-action",
     "// 成功会关闭弹窗，不结算焦点回执。\n    deleteFocus.current = null;\n    setDeleteSession(null);",
+    'onClose={() => { if (!deleteBusy) setDeleteSession(null); }} closeDisabled={deleteBusy}',
 )
 
 NODE_SCRIPT = r"""
@@ -141,6 +144,10 @@ def _check_reverse() -> None:
         "dataset.deleteChatAction" not in component,
         "判定必须识别删除按钮上的标记",
     )
+    _reject(
+        component.count("closeDisabled={deleteBusy}") != 1,
+        "删除进行中必须恰有一处把忙碌态交给 ModalSurface 禁用关闭入口",
+    )
 
 
 def _run_node(target: Path) -> list:
@@ -180,12 +187,17 @@ def _check_behaviors() -> int:
 
 def _check_documentation() -> None:
     docs = _read(DOCS)
-    if "`check_delete_chat_focus.py`" not in docs:
+    heading = "### `check_delete_chat_focus.py`"
+    if heading not in docs:
         raise ValueError(f"{DOCS} 缺少 check_delete_chat_focus.py")
     if "(#check_delete_chat_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_delete_chat_focus.py 链接")
-    if "共 22 项结构、6 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_delete_chat_focus.py 检查 22 项结构、6 项行为")
+    section = docs[docs.index(heading) + len(heading):]
+    following = section.find("\n### ")
+    if following >= 0:
+        section = section[:following]
+    if "共 23 项结构、6 项行为" not in section:
+        raise ValueError(f"{DOCS} 需在 check_delete_chat_focus.py 小节说明检查 23 项结构、6 项行为")
 
 
 def check_delete_chat_focus() -> tuple[int, int]:

@@ -51,7 +51,7 @@ APP_SHELL_FRAGMENTS = (
     "const sidebarMainHeadingRef = useRef<HTMLHeadingElement>(null);",
     'title="更改显示名称" onClose={() => { if (!renameBusy) setRename(null); }} closeDisabled={renameBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
     'title="更改项目显示名称" onClose={() => setRenameProject(null)} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
-    'title="删除聊天" onClose={() => { if (!deleteBusy) setDeleteSession(null); }} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
+    'title="删除聊天" onClose={() => { if (!deleteBusy) setDeleteSession(null); }} closeDisabled={deleteBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
 )
 
 # 菜单项点击后 Popover 先把焦点交回持久锚点按钮，再关闭菜单；弹窗随后捕获到的

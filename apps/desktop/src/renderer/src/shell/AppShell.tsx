@@ -884,7 +884,7 @@ export function AppShell(props: AppShellProps) {
     {deleteSession && (() => {
       // 说明行按确认框打开期间的实时草稿与反馈计算：附件读取完成等变化都能如实反映。
       const cleanup = deleteCleanupSummary(sessionDrafts[deleteSession.id], readStoredMessageFeedback(), deleteSession.id);
-      return <ModalSurface title="删除聊天" onClose={() => { if (!deleteBusy) setDeleteSession(null); }} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}><div className="dialog-form">
+      return <ModalSurface title="删除聊天" onClose={() => { if (!deleteBusy) setDeleteSession(null); }} closeDisabled={deleteBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}><div className="dialog-form">
       <p>“{aliases[deleteSession.id] || deleteSession.title}”及其全部消息会从本机移除，无法恢复。</p>
       {cleanup.length > 0 && <p data-delete-cleanup>{`删除时还会一并清除该聊天在本机保留的${cleanup.join("、")}。`}</p>}
       <p>仍有运行中的回合或排队消息时，内核会拒绝删除；请先停止当前回合。</p>
