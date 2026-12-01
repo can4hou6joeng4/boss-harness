@@ -197,7 +197,7 @@ flowchart LR
 
 **搜索为什么找不到已归档的聊天？**
 
-归档会话默认不参与全局搜索。搜索面板底部提供「含已归档」开关并记住上次选择；开关关闭时，若仍有已归档聊天命中关键词，状态行下方会说明未包含的数量与开关位置，结果行对归档命中标注「已归档」。
+归档会话默认不参与全局搜索。搜索面板底部提供「含已归档」开关并记住上次选择；开关关闭时，若仍有已归档聊天命中关键词，状态行下方会说明未包含的数量与开关位置，结果行对归档命中标注「已归档」。若未归档聊天为空而其余聊天都已归档，空态会说明「所有聊天都已归档」并指向底部同一开关。
 
 **导出的会话会包含什么？脱敏到什么程度？**
 
@@ -285,7 +285,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 - **What happens after a write times out or disconnects?** The kernel pauses and asks for verification instead of retrying from a guess. Continuing an interrupted turn does not re-run completed tools, and new writes still require per-call approval.
 - **What can I do without a model key?** With `none` you can run local self-checks, inspect the tool catalog and execute read-only commands. `none` disables the model only; recruiting CLI commands can still run.
 - **Which recruiting platforms are supported?** Platform access comes from `boss-agent-cli`; this repository does not embed platform protocols. Login runs in an isolated browser partition, and neither the model nor the ordinary renderer receives platform cookies.
-- **Why can't search find an archived chat?** Archived sessions are excluded from global search by default. The search dialog has an "Include archived" toggle and remembers your last choice; while it is off, a note below the status line reports how many archived chats match the query but are not included, and archived hits are labeled in the results.
+- **Why can't search find an archived chat?** Archived sessions are excluded from global search by default. The search dialog has an "Include archived" toggle and remembers your last choice; while it is off, a note below the status line reports how many archived chats match the query but are not included, and archived hits are labeled in the results. If every chat is archived, the empty state says all chats are archived and points to the toggle.
 - **What does a session export include, and how is it redacted?** Tool results are omitted by default; the export keeps structure and execution status. Credentials, environment values, local paths and candidate details are replaced with fixed markers, and known credentials are replaced in JSON-escaped and URL-encoded forms too. Export is read-only: it does not modify the session or call the model and tools.
 - **What do the redaction markers in an exported file mean?** The export uses four fixed markers for credentials, environment values, local paths and candidate details; replacement counts per category appear in the closing summary for Markdown and HTML and in the top-level `redaction.counts` for JSON, so a file can be checked before sharing, and the markers never contain the original text.
 
