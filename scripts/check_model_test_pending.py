@@ -35,7 +35,8 @@ NOTICE_FRAGMENTS = (
 SAVE_FLOW = """        // 保存成功即离开重启确认态：之后再重启需要重新确认。
         setModelRestartArmed(false);
         // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
-        onModelPendingRestartChange?.(true);"""
+        // 回执中的 generation 用于识别此后的内核重建（含崩溃后的自动恢复）。
+        onModelPendingRestartChange?.(true, result.generation);"""
 
 RESTART_CLEAR_FLOW = """        // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
         onModelPendingRestartChange?.(false);
@@ -46,11 +47,11 @@ RECONNECT_CLEAR_FLOW = """      // 重新连接同样重建内核子进程：应
 
 SHELL_FRAGMENTS = (
     "  // 保存应用内模型配置后内核尚未重启：设置页关闭再打开也要说明测试结果来自旧配置。\n  const [modelPendingRestart, setModelPendingRestart] = useState(false);",
-    "modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={setModelPendingRestart}",
+    "modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={handleModelPendingRestartChange}",
 )
 
 DIALOG_FRAGMENTS = (
-    "  /** 应用内模型配置已保存但内核尚未重启：测试结果仍来自运行中的旧配置。 */\n  modelPendingRestart?: boolean;\n  onModelPendingRestartChange?: (next: boolean) => void;",
+    "  /** 应用内模型配置已保存但内核尚未重启：测试结果仍来自运行中的旧配置。 */\n  modelPendingRestart?: boolean;\n  onModelPendingRestartChange?: (next: boolean, generation?: number) => void;",
     "modelPendingRestart = false, onModelPendingRestartChange,",
     "modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange}",
 )
@@ -124,7 +125,7 @@ def _check_structure() -> int:
     form = _read(FORM)
     if "const [modelPendingRestart" in form:
         raise ValueError(f"{FORM} 不得自行持有待重启状态：关闭设置后必须仍由常驻外壳保留")
-    if form.count("onModelPendingRestartChange?.(true)") != 1:
+    if form.count("onModelPendingRestartChange?.(true, result.generation)") != 1:
         raise ValueError(f"{FORM} 只能在保存成功分支记录待重启")
     structure += 2
     return structure

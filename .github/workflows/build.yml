@@ -776,6 +776,8 @@ jobs:
         run: python scripts/check_model_route_check.py
       - name: Verify model test pending
         run: python scripts/check_model_test_pending.py
+      - name: Verify model pending lifecycle
+        run: python scripts/check_model_pending_lifecycle.py
       - name: Verify settings focus
         run: python scripts/check_settings_focus.py
       - name: Verify version bump script

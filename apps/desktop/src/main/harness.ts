@@ -466,6 +466,10 @@ function registerIPC(): void {
     if (result.ok) {
       refreshModelEnv();
       refreshStartupCheckEnv();
+      // 回执带保存时内核连接的 generation：此后内核重建（手动重启、重新连接或
+      // 自动恢复）会用保存的配置启动，渲染层据此清除待重启提示。
+      const generation = host?.status().generation;
+      return typeof generation === "number" ? { ...result, generation } : result;
     }
     return result;
   });

@@ -61,7 +61,7 @@ RESET_FLOW = """  // 回合全部结束后确认态彻底清除：之后开始�
 
 FORM_FRAGMENTS = (
     "import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from \"../data/modelRestartGuard\";",
-    "{ harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean) => void }",
+    "{ harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean, generation?: number) => void }",
     "const [modelRestartArmed, setModelRestartArmed] = useState(false);",
     CONFIRM_FLOW,
     "const cancelModelRestart = (): void => {",

@@ -53,7 +53,7 @@ export interface SettingsDialogProps {
   runningThreadCount?: number;
   /** 应用内模型配置已保存但内核尚未重启：测试结果仍来自运行中的旧配置。 */
   modelPendingRestart?: boolean;
-  onModelPendingRestartChange?: (next: boolean) => void;
+  onModelPendingRestartChange?: (next: boolean, generation?: number) => void;
   /** 内核声明 autoCompactionConfig 后，才允许在设置页保存默认策略。 */
   autoCompactionConfig?: boolean;
   initialSection?: SettingsSection;

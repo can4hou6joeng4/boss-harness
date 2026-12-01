@@ -1,3 +1,9 @@
+## 0.2.0-rc.1033 - 2026-12-02
+
+- 内核自动重建后清除待重启的模型配置提示（[Issue #4216](https://github.com/can4hou6joeng4/boss-harness/issues/4216)）：保存应用内模型配置后，若内核因崩溃被宿主自动重连，新进程已经通过模型环境 getter 用保存的配置启动，但设置页仍提示「尚未生效」，用户可能再点一次「重启内核」，白白中断进行中的回合。现在保存回执（`modelSettings:save`）携带保存时内核连接的 `generation`（主进程从宿主状态读取，可选字段；明文凭据仍不进入任何回执）；渲染层把 generation 与待重启状态一起保存，打开设置时读取当前内核状态对比，内核被重建（手动重启、重新连接或崩溃后的自动恢复）后提示清除。
+- 新增 `modelPendingLifecycle.ts` 纯函数与 `check_model_pending_lifecycle.py`：新内核已就绪且当前 generation 大于保存值才判定重建；内核断开、重连进行中或重连失败，保存时未拿到值、状态读取失败或值不可信（非数字、非整数、负数）时一律保持提示，宁可多提醒一次。Node 直接加载真实模块核对 11 个用例；六个变异探针（删除协议字段、删除主进程回执、删除对比 effect、放宽比较边界、删除就绪检查、删除可信性检查）均 exit 2。共 24 项结构、11 项行为，CI 与技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1033` 和 Python `0.2.0rc1033`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1032 - 2026-12-02
 
 - 待重启的模型配置提示跨设置关闭保持（[Issue #4214](https://github.com/can4hou6joeng4/boss-harness/issues/4214)）：rc.1031 的来源说明保存在 `ConnectionSettings` 的组件状态中，设置关闭时组件随 `SettingsDialog` 卸载，重新打开后提示消失；用户在保存配置后先关闭设置、稍后再测试模型这条常见路径上仍会把旧线路的结果当成新配置的结论。现在待重启状态提升到常驻的 `AppShell`，经 `SettingsDialog` 的显式 props 传给 `ConnectionSettings`；关闭设置再打开后，模型行有检查结果时来源说明持续显示，重启内核或重新连接成功后清除。
