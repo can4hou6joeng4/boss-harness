@@ -1,3 +1,10 @@
+## 0.2.0-rc.1013 - 2026-12-02
+
+- 导出不再把生成标识中的连续数字误当手机号打码（[Issue #4174](https://github.com/can4hou6joeng4/boss-harness/issues/4174)）：手机号正则边界只排除相邻数字，`uuid.uuid4().hex[:12]` 生成的 threadId 若含 11 位连续数字且以 `1[3-9]` 开头（CI 上实测 `a13733949122`），会被截成 `a[已打码:候选人信息]`；导出 JSON 的 threadId 与真实会话不再一致，任何经 `personal()` 的生成标识都可能偶发。边界改为不允许相邻 ASCII 字母或数字，与身份证号一致；`tel:13800138000`、`+86 138-0013-8000`、`电话 138 0013 8000` 等正常写法仍整段打码。
+- `check_export_privacy.py` 新增 5 项行为对照：`a13733949122`、`c13800138000x`、`deadbeef13733949122` 原样保留，`tel:13800138000` 仍打码且个人信息计数为 1；总项数 282 → 287，技术参考同步。
+- 前后对照真实旧实现：旧版 `a13733949122` → `a[已打码:候选人信息]`、`c13800138000x` → `c[已打码:候选人信息]x`；新版均原样返回，标点边界手机号行为不变。
+- 源码候选更新为 npm `0.2.0-rc.1013` 和 Python `0.2.0rc1013`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1012 - 2026-12-02
 
 - 队列重新排队、转换、批量与编辑四处焦点检查改用 TypeScript AST 固定结算控制流（[Issue #4172](https://github.com/can4hou6joeng4/boss-harness/issues/4172)）：对抗复核（findings 17 / 23）确认四个脚本只做零散片段包含与少量两两顺序断言；在结算入口 guard 后插入一行提前 `return`（如 `if (retired) return;`、`if (steered) return;`、`if (mode) return;` 或编辑结算内 `return;`），即可让新项接管、相邻回退、批量落点与编辑回填全部静默失效，脚本仍 exit 0。

@@ -672,6 +672,15 @@ def _behavior_checks() -> int:
     checked += _expect_value(redactor.personal("+86 138-0013-8000"), PII_MARK, "手机号区号")
     checked += _expect_value(
         redactor.personal("电话 138 0013 8000"), f"电话 {PII_MARK}", "手机号空格")
+    # 生成标识（十六进制 id）里的连续数字不能被当成手机号截断；手机号紧邻 ASCII 字母时
+    # 也不按手机号处理，但标点或空白边界仍应整段打码。
+    identifier_redactor = Redactor(secrets=[], paths=[])
+    for identifier in ("a13733949122", "c13800138000x", "deadbeef13733949122"):
+        checked += _expect_value(
+            identifier_redactor.personal(identifier), identifier, "标识内数字不按手机号打码")
+    checked += _expect_value(
+        identifier_redactor.personal("tel:13800138000"), f"tel:{PII_MARK}", "标点边界手机号")
+    checked += _expect_value(identifier_redactor.counts["personalInfo"], 1, "标识手机号计数")
     checked += _expect_value(
         redactor.personal("身份证 110101199003071234 完"),
         f"身份证 {PII_MARK} 完", "身份证号")
