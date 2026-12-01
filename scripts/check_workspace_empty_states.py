@@ -70,6 +70,7 @@ STYLE_FRAGMENTS = (
     ".page-empty.recent-empty { min-height: 280px; }",
     ".page-empty-action { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }",
     ".page-tool-empty .subtle-button { margin-top: 10px; display: flex; width: fit-content; }",
+    ".page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }",
 )
 SEGMENT_LIMIT = 900
 
@@ -256,8 +257,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_workspace_empty_states.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_workspace_empty_states.py")
-    if "共 53 项结构、21 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 53 项结构、21 项行为")
+    if "共 54 项结构、21 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 54 项结构、21 项行为")
     return 2
 
 

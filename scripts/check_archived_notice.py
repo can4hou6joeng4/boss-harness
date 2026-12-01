@@ -88,6 +88,7 @@ STYLE_FRAGMENTS = (
     ".archived-notice-action { padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }",
     ".archived-notice-action:hover { color: var(--accent-cyan); }",
     ".archived-notice-action:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
+    ".archived-notice:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
 )
 
 DESKTOP_GUIDE_FRAGMENTS = (
@@ -156,8 +157,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_archived_notice.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_archived_notice.py")
-    if "共 37 项结构、6 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 37 项结构、6 项行为")
+    if "共 38 项结构、6 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 38 项结构、6 项行为")
     return 2
 
 
