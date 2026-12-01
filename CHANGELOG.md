@@ -1,3 +1,8 @@
+## 0.2.0-rc.975 - 2026-12-01
+
+- 归档恢复入口的焦点落点有可见描边：最近聊天空态与会话输入区的「在侧栏显示已归档」入口点击后，焦点交给 `tabIndex={-1}` 的空态标题或提示区域，但全局 `:focus-visible` 只覆盖表单控件与链接，`h2` 和提示 `div` 没有可见焦点环；低视力或键盘用户看不出焦点落在哪里。[Issue #4083](https://github.com/can4hou6joeng4/boss-harness/issues/4083) `replica.css` 为 `.page-empty h2:focus-visible` 与 `.archived-notice:focus-visible` 补充 2px 主题色描边与偏移；`scripts/check_workspace_empty_states.py` 与 `scripts/check_archived_notice.py` 固定两条样式规则，结构分别 53 → 54 与 37 → 38，行为数不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.975` 和 Python `0.2.0rc975`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.974 - 2026-12-01
 
 - 归档入口同时展开收起的侧栏：最近聊天空态与会话输入区的「在侧栏显示已归档」入口只设置 `showArchived` 偏好，侧栏本身收起时点击后仍然看不到归档分组，入口承诺没有兑现。[Issue #4081](https://github.com/can4hou6joeng4/boss-harness/issues/4081) `AppShell.tsx` 新增共用回调 `showArchivedSidebar`：设置 `showArchived`，侧栏收起时调用 `onToggleSidebar` 展开，已展开时不重复切换；`WorkspacePages` 与 `ConversationArea` 的 `onShowArchived` 都接到该回调，不再各写内联偏好更新。`scripts/check_workspace_empty_states.py` 与 `scripts/check_archived_notice.py` 固定共用回调、侧栏展开条件与两处接线，并反向断言不得退回内联回调，结构分别 50 → 53 与 30 → 37，行为数不变，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
