@@ -4,7 +4,9 @@
 「最近聊天」无会话、筛选无匹配、「资料库」筛选无匹配与工具清单读取失败
 或为空都属于没有内容可展示的状态。只有一行文字时用户得自己回头找入口、
 手动清空搜索框或重启应用；这里固定每处状态的数据标记、文案与按钮语义，
-并要求样式保留紧凑布局、操作列与按钮间距。
+并要求样式保留紧凑布局、操作列与按钮间距。会话全部归档时，侧栏「已归档」
+分组可能被本地偏好关闭：空态必须说明这一点并提供开启入口，点击后焦点交回
+仍存在的空态标题。
 """
 
 from __future__ import annotations
@@ -37,11 +39,20 @@ SHELL_FRAGMENTS = (
     "const [toolRefresh, setToolRefresh] = useState(0);",
     "[props.harnessUp, toolRefresh]",
     "onRefreshTools={() => setToolRefresh(previous => previous + 1)}",
+    "archivedSidebarVisible={sidebarPreferences.showArchived}",
+    "onShowArchived={() => setSidebarPreferences(previous => ({ ...previous, showArchived: true }))}",
 )
 RECENTS_ARCHIVE_FRAGMENTS = (
     "const archivedCount = folders",
     ".filter(session => session.archived === true).length",
     "个已归档聊天不在最近聊天中显示，可在侧栏「已归档」查看",
+)
+ARCHIVED_REVEAL_FRAGMENTS = (
+    "const archivedReveal = useRef(false);",
+    "；当前侧栏未显示「已归档」分组。",
+    'archivedSidebarVisible ? null : <button type="button" className="subtle-button" onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>',
+    "ref={archivedHeading} tabIndex={-1}",
+    "archivedHeading.current?.focus();",
 )
 SEARCH_CLEAR_FRAGMENTS = (
     '{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={() => setQuery("")}',
@@ -115,7 +126,7 @@ def _check_behaviors() -> int:
         '<div className="page-empty recent-empty" data-recents-empty="none"><h2>还没有聊天</h2>'
         '<button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>\n'
         '<div className="page-empty recent-empty" data-recents-empty="archived"><h2>所有聊天都已归档</h2>'
-        '<p>3 个已归档聊天不在最近聊天中显示，可在侧栏「已归档」查看。</p>'
+        '<p>3 个已归档聊天不在最近聊天中显示{archivedSidebarVisible ? "，可在侧栏「已归档」查看。" : "；当前侧栏未显示「已归档」分组。"}</p>'
         '<button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>\n'
         '<div className="page-empty-note page-empty-action" data-library-empty="no-match">'
         '<p>没有匹配的文件或来源。</p>'
@@ -186,6 +197,32 @@ def _check_behaviors() -> int:
         len(_fragment_problems(archive_sample.replace("个已归档聊天不在最近聊天中显示，可在侧栏「已归档」查看", "个已归档聊天"),
                               RECENTS_ARCHIVE_FRAGMENTS, "归档提示")),
         1, "归档提示缺少查看入口")
+    reveal_sample = (
+        "const archivedReveal = useRef(false);\n"
+        '<h2 ref={archivedHeading} tabIndex={-1}>所有聊天都已归档</h2>'
+        '<p>3 个已归档聊天不在最近聊天中显示；当前侧栏未显示「已归档」分组。</p>'
+        '{archivedSidebarVisible ? null : <button type="button" className="subtle-button" '
+        'onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}\n'
+        "archivedHeading.current?.focus();"
+    )
+    checked += _expect_value(
+        len(_fragment_problems(reveal_sample, ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")), 0, "干净归档分组入口")
+    checked += _expect_value(
+        len(_fragment_problems(reveal_sample.replace("；当前侧栏未显示「已归档」分组。", "。"),
+                              ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
+        1, "归档分组入口缺少分组关闭说明")
+    checked += _expect_value(
+        len(_fragment_problems(reveal_sample.replace("ref={archivedHeading} tabIndex={-1}", "tabIndex={-1}"),
+                              ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
+        1, "归档分组入口缺少焦点落点")
+    checked += _expect_value(
+        len(_fragment_problems(reveal_sample.replace("archivedReveal.current = true; onShowArchived();", "onShowArchived();"),
+                              ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
+        1, "归档分组入口未记录点击来源")
+    checked += _expect_value(
+        len(_fragment_problems(reveal_sample.replace("archivedHeading.current?.focus();", ""),
+                              ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
+        1, "归档分组入口缺少焦点恢复")
     search_sample = (
         '<div className="page-search">{query && <button type="button" className="search-clear" '
         'data-recents-search-clear aria-label="清除最近聊天筛选" onClick={() => setQuery("")}>'
@@ -211,8 +248,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_workspace_empty_states.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_workspace_empty_states.py")
-    if "共 41 项结构、16 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 41 项结构、16 项行为")
+    if "共 48 项结构、21 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 48 项结构、21 项行为")
     return 2
 
 
@@ -222,13 +259,14 @@ def check_workspace_empty_states() -> tuple[int, int]:
     styles = _read(STYLES)
     problems = _problems(pages) + _tool_problems(pages)
     problems += _fragment_problems(pages, RECENTS_ARCHIVE_FRAGMENTS, PAGES)
+    problems += _fragment_problems(pages, ARCHIVED_REVEAL_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, SEARCH_CLEAR_FRAGMENTS, PAGES)
     problems += _fragment_problems(shell, SHELL_FRAGMENTS, SHELL)
     problems += _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
     if problems:
         raise ValueError("工作区空状态不一致：" + "；".join(problems))
     structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_MARKERS) * 3 + len(SHELL_FRAGMENTS)
-    structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
+    structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
