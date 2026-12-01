@@ -123,8 +123,9 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
       buttons.find(button => button.dataset.queueRemove === target)?.focus();
       return;
     }
-    // 没有其他可撤回条目：原条目若仍在列表，等待刷新后再结算。
-    if (ids.includes(removed) || items.some(item => item.id === removed)) return;
+    // 原条目的撤回按钮仍在 DOM 时等待下一次列表更新再结算；不能看 items 是否仍含该 id：
+    // 撤回成功后记录以 cancelled 状态留在列表里，那个条件会恒真，焦点永远停在页面根部。
+    if (ids.includes(removed)) return;
     focusAfterRemove.current = null;
     (removeListRef.current?.querySelector<HTMLButtonElement>("li button")
       ?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))

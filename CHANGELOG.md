@@ -1,3 +1,11 @@
+## 0.2.0-rc.1010 - 2026-12-01
+
+- 撤回队列里最后一个可撤回条目后焦点不再卡住（[Issue #4168](https://github.com/can4hou6joeng4/boss-harness/issues/4168)）：结算 effect 用 `ids.includes(removed) || items.some(item => item.id === removed)` 判断「原条目是否仍在列表」，但撤回成功后记录以 `cancelled` 状态留在 `items` 里（内核投影保留最近 50 条终端记录），撤回按钮又只对 `queued` / `paused` 渲染。于是撤回最后一个可撤回项后等待条件恒真：`focusAfterRemove.current` 永不清空，焦点停在页面根部，首项 / 刷新按钮回退不可达；残留的待接管 id 还会在之后任意列表更新且焦点仍在页面根部时按 `candidates[0]` 延迟抢占焦点。
+- 等待条件改为只看撤回按钮是否仍在 DOM（`ids.includes(removed)`），并在注释里说明为什么不能看 `items`。用同一段真实结算函数做前后对照：旧版在该状态返回焦点 `None`、待接管 `'b'`，新版返回焦点 `'refresh'`、待接管 `None`。
+- `check_queue_remove_focus.py` 的固定控制流同步，并新增「最后一个可撤回项撤回后仍在列表」场景（`current=[]`、`items` 仍含被撤项、焦点在页面根部），期望焦点落到刷新按钮且待接管清空（结构 31、行为 17 → 18）；技术参考同步描述与计数。
+- 三个变异探针均 exit 2：等待条件改回 `items.some` 由固定控制流抓住；改文档计数由文档核对抓住；纯函数恒返回 `undefined` 保留全部结构片段，由 10 项试算用例单独抓住。还原后 31 项结构、18 项行为通过。
+- 源码候选更新为 npm `0.2.0-rc.1010` 和 Python `0.2.0rc1010`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1009 - 2026-12-01
 
 - 预览二次裁剪在极小预算下不再反而变长（[Issue #4166](https://github.com/can4hou6joeng4/boss-harness/issues/4166)）：`tool_results._clip_preview_tail` 的 `tail = min(PREVIEW_TAIL_CHARS, keep // 2)` 在 `keep = 1` 时为 0，而 Python 的 `preview[-0:]` 是整个字符串，返回值变成「首字符 + 全文」；`keep = 0` 时同样原样返回全文。同一探针对真实源码核对：旧版 3002 字符的预览在 `keep = 0` 下返回 3002 字符、`keep = 1` 下返回 3003 字符，修复后分别为 0 与 1 字符。公开路径 `_fit_projection` 的 `keep = min(len(preview), max(1, limit // 2))` 且 `limit ≥ MIN_MODEL_TOOL_RESULT_BYTES`，当前实际调用至少 4096，缺陷尚未暴露；修的是函数契约本身，避免下限常量或调用方变化时预览突破预算。
