@@ -83,16 +83,18 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
   const options = buildSearchOptions(rows, hits, rowsById);
   const messageOptions = options.filter((option): option is Extract<SearchOption, { kind: "message" }> => option.kind === "message");
   const sessionOptions = options.filter((option): option is Extract<SearchOption, { kind: "session" }> => option.kind === "session");
+  // 空态实际渲染时才分配 id 并进入描述，避免未渲染时留下悬空引用。
+  const emptyVisible = !sessionOptions.length && !messageOptions.length && shownMessageState !== "loading";
   // 状态行与空态必须与实际完成的搜索范围一致：消息搜索失败或未启用时不能宣称消息没有命中。
   const empty = searchEmptyCopy(query, shownMessageState, searchMessages, hiddenArchivedCount, searchArchived);
   // 归档专属空态是唯一解释「为什么没有结果」的地方；普通空态继续由状态行播报。
-  const archivedEmpty = hiddenArchivedCount > 0 && (!query.trim() || !searchArchived);
+  const archivedEmpty = emptyVisible && hiddenArchivedCount > 0 && (!query.trim() || !searchArchived);
   const status = searchStatusText(query, rows.length, messageOptions.length, shownMessageState, hitsTruncated);
   const inputRef = useRef<HTMLInputElement>(null), resultsRef = useRef<HTMLDivElement>(null);
   const recentRef = useRef<HTMLDivElement>(null);
   // 移除后要接住焦点：先记下目标序号，等列表更新后落到下一项，删空时回到搜索框。
   const pendingRecentFocus = useRef<number | null>(null);
-  const listId = useId(), statusId = useId(), hintId = useId();
+  const listId = useId(), statusId = useId(), hintId = useId(), emptyId = useId();
   const selected = Math.max(0, options.findIndex(option => option.key === selectedKey));
   useLayoutEffect(() => {
     resultsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -167,7 +169,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     };
   };
   return <ModalSurface title="搜索聊天" onClose={onClose} className="search-dialog">
-    <div className="search-field"><IconSearch size={19} /><input ref={inputRef} role="combobox" aria-label="搜索聊天和项目" aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-describedby={archivedHint ? `${statusId} ${hintId}` : statusId} aria-activedescendant={options.length ? `${listId}-${selected}` : undefined} autoComplete="off" placeholder="搜索聊天和项目…" value={query} onChange={event => { setQuery(event.target.value); setSelectedKey(null); }} onKeyDown={event => {
+    <div className="search-field"><IconSearch size={19} /><input ref={inputRef} role="combobox" aria-label="搜索聊天和项目" aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-describedby={archivedHint ? `${statusId} ${hintId}` : archivedEmpty ? `${statusId} ${emptyId}` : statusId} aria-activedescendant={options.length ? `${listId}-${selected}` : undefined} autoComplete="off" placeholder="搜索聊天和项目…" value={query} onChange={event => { setQuery(event.target.value); setSelectedKey(null); }} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
       if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
@@ -207,7 +209,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
           return <button type="button" key={option.key} {...optionProps(option)}><IconChat size={17} /><span><strong><Highlighted text={row.session.title} query={query} /></strong><small>{row.session.archived === true ? "已归档 · " : ""}<Highlighted text={row.project} query={query} /> · {row.session.updatedAt ? formatRelativeTime(row.session.updatedAt, now) : row.session.timeAgo}</small></span><IconChevronRight size={13} /></button>;
         })}
       </div>
-      {!sessionOptions.length && !messageOptions.length && shownMessageState !== "loading" && <div className="search-empty" role={archivedEmpty ? "status" : undefined}><IconSearch size={28} /><strong>{hitsTruncated && shownMessageState === "ready" ? "消息搜索不完整" : empty.title}</strong><span>{hitsTruncated && shownMessageState === "ready" ? "部分会话未能读取或未扫描，可能仍有消息命中；可按标题查找或稍后重试。" : empty.hint}</span></div>}
+      {emptyVisible && <div className="search-empty" id={emptyId} role={archivedEmpty ? "status" : undefined}><IconSearch size={28} /><strong>{hitsTruncated && shownMessageState === "ready" ? "消息搜索不完整" : empty.title}</strong><span>{hitsTruncated && shownMessageState === "ready" ? "部分会话未能读取或未扫描，可能仍有消息命中；可按标题查找或稍后重试。" : empty.hint}</span></div>}
     </div><div className="search-footer">{searchArchived && <label className="search-archived-toggle" title="同时搜索已归档会话；归档不会删除消息"><input type="checkbox" checked={includeArchived} onChange={event => updateIncludeArchived(event.target.checked)} />含已归档</label>}<span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>↵</kbd> 打开</span><span><kbd>esc</kbd> 关闭</span></div>
   </ModalSurface>;
 }
