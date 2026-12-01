@@ -21,6 +21,9 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
   const now = useLocalNow(page === "recents");
   const [query, setQuery] = useState("");
   const [libraryQuery, setLibraryQuery] = useState("");
+  // 清空最近聊天筛选后把焦点交回搜索框：清除按钮会随筛选词或空态一起卸载。
+  const recentsSearch = useRef<HTMLInputElement>(null);
+  const clearRecentsFilter = () => { setQuery(""); recentsSearch.current?.focus(); };
   // 文件详情只属于当前这次资料库访问；页面切换时在渲染期同步，返回时不重开旧详情，也不先画出旧弹窗。
   const [libraryVisit, setLibraryVisit] = useState<LibraryVisit>(() => ({ page, file: null }));
   if (libraryVisit.page !== page) setLibraryVisit(syncLibraryVisit(libraryVisit, page));
@@ -73,10 +76,10 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
   const recentRows = sessionRows(folders, query);
   // 归档会话默认不出现在最近聊天；有归档时在无匹配提示里说明去处，避免误以为会话被删除。
   const archivedCount = folders.flatMap(folder => folder.sessions).filter(session => session.archived === true).length;
-  if (page === "recents") return <div className="workspace-page" data-screen-label="最近聊天"><div className="page-heading"><div><h1>最近聊天</h1><p>从上次停下的地方继续。</p></div><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />新聊天</button></div><div className="page-search"><IconSearch size={16} /><input aria-label="筛选最近聊天" placeholder="搜索聊天…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={() => setQuery("")}><IconClose size={14} /></button>}</div>
+  if (page === "recents") return <div className="workspace-page" data-screen-label="最近聊天"><div className="page-heading"><div><h1>最近聊天</h1><p>从上次停下的地方继续。</p></div><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />新聊天</button></div><div className="page-search"><IconSearch size={16} /><input ref={recentsSearch} aria-label="筛选最近聊天" placeholder="搜索聊天…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={clearRecentsFilter}><IconClose size={14} /></button>}</div>
     <div className="recent-table">{recentRows.map(({ session, project }) => <button className="recent-row" key={session.id} onClick={() => onSelect(session)}><span className="recent-row-icon"><IconHistory size={18} /></span><span><strong>{session.title}</strong><small>{project}</small></span><time dateTime={session.updatedAt}>{session.updatedAt ? formatRelativeTime(session.updatedAt, now) : session.timeAgo}</time><IconChevronRight size={14} /></button>)}
     {!recentRows.length && (query.trim()
-      ? <div className="page-empty-note page-empty-action" data-recents-empty="no-match"><p>{archivedCount > 0 ? archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: true }) : "没有找到匹配的聊天。"}</p><button type="button" className="subtle-button" onClick={() => setQuery("")}>清空筛选</button></div>
+      ? <div className="page-empty-note page-empty-action" data-recents-empty="no-match"><p>{archivedCount > 0 ? archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: true }) : "没有找到匹配的聊天。"}</p><button type="button" className="subtle-button" onClick={clearRecentsFilter}>清空筛选</button></div>
       : archivedCount > 0
         ? <div className="page-empty recent-empty" data-recents-empty="archived"><IconHistory size={36} /><h2 ref={archivedHeading} tabIndex={-1}>所有聊天都已归档</h2><p>{archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })}</p>{archivedSidebarVisible ? null : <button type="button" className="subtle-button" onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}{archivedSidebarVisible && archivedVisibleCount === 0 ? <button type="button" className="subtle-button" onClick={() => { hiddenReveal.current = true; onShowHidden(); }}>显示已隐藏的聊天</button> : null}<button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></div>
         : <div className="page-empty recent-empty" data-recents-empty="none"><IconHistory size={36} /><h2>还没有聊天</h2><p>创建任务后，聊天会保存在本地并出现在这里，可以从最近的位置继续。</p><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></div>)}</div></div>;
