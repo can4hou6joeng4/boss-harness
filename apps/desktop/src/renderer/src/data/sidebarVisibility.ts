@@ -24,6 +24,15 @@ export function archivedSessions(sessions: SessionItem[], hidden: ReadonlySet<st
 }
 
 /**
+ * 「已归档」分组的空提示：归档条目存在但都被本地隐藏时，不能谎称没有归档聊天。
+ * `total` 是不受隐藏开关影响的归档数，`visible` 是当前分组实际列出的数量。
+ */
+export function archivedEmptyNote(total: number, visible: number): string {
+  if (visible > 0) return "";
+  return total > 0 ? "已归档聊天都已隐藏；可在侧栏显示选项中开启「显示已隐藏的聊天」" : "没有已归档的聊天";
+}
+
+/**
  * 「显示已隐藏的聊天」的计数：只统计当前列表中真实存在的隐藏会话。
  * 持久化 id 可能指向已删除或尚未加载的会话，直接按集合大小计数会虚高。
  */

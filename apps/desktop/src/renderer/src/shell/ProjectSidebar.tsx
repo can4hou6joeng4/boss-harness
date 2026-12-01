@@ -4,7 +4,7 @@ import { IconNewChat, IconSearch, IconFolder, IconChevronDown, IconChevronRight,
 import { Popover } from "../components/Popover";
 import type { ProjectFolder, SessionItem } from "../data/mockData";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
-import { archivedSessions, attentionSessions, hideActionLabel, hiddenSessionCount, nonArchivedSessions, sessionFailed } from "../data/sidebarVisibility";
+import { archivedEmptyNote, archivedSessions, attentionSessions, hideActionLabel, hiddenSessionCount, nonArchivedSessions, sessionFailed } from "../data/sidebarVisibility";
 import { sessionUpdatedAt } from "../data/sessionOrder";
 import { booleanRecord } from "../data/preferenceShapes";
 import { currentShortcutLabel } from "../data/shortcutLabels";
@@ -44,6 +44,8 @@ export function ProjectSidebar(props: Props) {
   const all = dedupe(included(allSessions));
   // 归档会话只在「已归档」分组出现，不混进项目列表与最近聊天。
   const archived = dedupe(archivedSessions(allSessions, hidden, preferences.showHidden));
+  // 不受隐藏开关影响的归档总数：用于区分「没有归档」与「归档都已隐藏」。
+  const archivedTotal = dedupe(archivedSessions(allSessions, new Set(), true));
   // 菜单计数与分组使用同一份结果，避免菜单按全部归档、分组却按可见条目计数。
   const hiddenCount = hiddenSessionCount(allSessions, hidden);
   const pinnedSessions = all.filter(session => props.pinned.includes(session.id));
@@ -190,7 +192,7 @@ export function ProjectSidebar(props: Props) {
         {preferences.grouping === "project" ? [...props.folders].sort((a, b) => preferences.sort === "name" ? a.name.localeCompare(b.name, "zh-CN") : 0).map(projectRow) : sort(all).map(session => sessionRow(session, "all-"))}
         {!all.length && !props.folders.length && <span className="empty-folder-note">创建一个项目，开始招聘任务</span>}
       </section>
-      {preferences.showArchived && <section className="sidebar-section sidebar-archived-section"><h2>已归档{archived.length ? `（${archived.length}）` : ""}</h2>{sort(archived).map(session => sessionRow(session, "archived-"))}{!archived.length && <span className="empty-folder-note">没有已归档的聊天</span>}</section>}
+      {preferences.showArchived && <section className="sidebar-section sidebar-archived-section"><h2>已归档{archived.length ? `（${archived.length}）` : ""}</h2>{sort(archived).map(session => sessionRow(session, "archived-"))}{!archived.length && <span className="empty-folder-note">{archivedEmptyNote(archivedTotal.length, archived.length)}</span>}</section>}
       {preferences.showRecent && <section className="sidebar-section sidebar-recent-section"><button className="sidebar-recents" onClick={props.onRecents}><span>最近</span><IconChevronRight size={13} /></button>{sort(all.filter(session => !props.pinned.includes(session.id))).slice(0, 6).map(session => sessionRow(session, "recent-"))}</section>}
     </div>
     <button className="sidebar-footer-link" onClick={props.onRecents}><IconHistory size={14} /><span>查看所有聊天</span></button>
