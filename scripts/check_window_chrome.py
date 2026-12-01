@@ -28,6 +28,7 @@ WINDOW = "apps/desktop/src/main/window.ts"
 RENDERER_CHROME = "apps/desktop/src/renderer/src/data/titleBarChrome.ts"
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 TITLE_BAR = "apps/desktop/src/renderer/src/shell/TitleBar.tsx"
+TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 
 CHROME_FRAGMENTS = (
     "export type WindowChrome = {",
@@ -117,7 +118,7 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def _behaviors() -> int:
+def _check_behaviors() -> int:
     """把两份真实模块复制到临时目录，由 Node 直接加载并核对三平台返回值。"""
     node = shutil.which("node")
     if node is None:
@@ -179,7 +180,7 @@ def _theme_backgrounds() -> tuple[str, str]:
     return dark_match.group(1).lower(), light_match.group(1).lower()
 
 
-def check_window_chrome() -> int:
+def _check_structures() -> int:
     chrome = _read(CHROME)
     window = _read(WINDOW)
     renderer = _read(RENDERER_CHROME)
@@ -211,16 +212,28 @@ def check_window_chrome() -> int:
     # 平台归一必须走既有入口：直接读 preload 字段会漏掉浏览器预览与读取失败的兜底。
     if "window.boss?.versions?.platform" in title_bar:
         raise ValueError(f"{TITLE_BAR} 不得直接读 preload 平台字段")
-    return checked + _behaviors()
+    return checked
+
+
+def _check_documentation(structures: int, behaviors: int) -> None:
+    """技术参考必须写出与实跑一致的覆盖计数，避免描述停在旧版本。"""
+    reference = _read(TECHNICAL_REFERENCE)
+    if "scripts/check_window_chrome.py" not in reference:
+        raise ValueError(f"{TECHNICAL_REFERENCE} 缺少 check_window_chrome.py 的索引")
+    summary = f"共 {structures} 项结构、{behaviors} 项行为"
+    if summary not in reference:
+        raise ValueError(f"{TECHNICAL_REFERENCE} 缺少窗口装饰检查的计数：{summary}")
 
 
 def main() -> int:
     try:
-        checked = check_window_chrome()
+        structures = _check_structures()
+        behaviors = _check_behaviors()
+        _check_documentation(structures, behaviors)
     except (OSError, ValueError) as error:
         print(f"窗口装饰平台分支核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"窗口装饰平台分支一致：{checked} 项构造、分支与三平台行为校验")
+    print(f"窗口装饰平台分支一致：{structures} 项结构、{behaviors} 项行为")
     return 0
 
 

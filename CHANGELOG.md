@@ -1,3 +1,10 @@
+## 0.2.0-rc.1007 - 2026-12-01
+
+- 窗口装饰检查不再放任技术参考的覆盖计数漂移（[Issue #4162](https://github.com/can4hou6joeng4/boss-harness/issues/4162)）：`scripts/check_window_chrome.py` 实跑 23 项结构断言与 20 项行为对照，`docs/TECHNICAL_REFERENCE.md` 却仍写着 rc.1003 时的「共 19 项结构、17 项行为」——rc.1004 增加平台归一检查、rc.1005 增加 `tokens.css` 底色比对后都没有同步。现在脚本拆出结构计数与行为计数，并像 `check_status_stability.py` 一样要求技术参考写出与实跑一致的「共 23 项结构、20 项行为」，计数或描述落后于实现时直接失败；输出也从合并的「43 项构造、分支与三平台行为校验」改为分列两项。
+- 技术参考小节改写为当前实现：明暗两套 `OPAQUE_WINDOW_BACKGROUNDS`、`windowChrome(platform, dark)` 签名、非 darwin 按系统明暗取底色、两种兜底底色与 `styles/tokens.css` 的 `--bg-app` 逐字比对、`currentCommandPlatform()` 平台归一，以及禁止标题栏直接读 preload 平台字段的反向断言。
+- 五个变异探针均 exit 2：改技术参考计数由文档核对单独抓住；删 `hiddenInset` 片段、亮色令牌改色、非 macOS 亮色返回暗色底（保留全部结构片段，由行为用例抓住）、`window.ts` 写回 `hiddenInset` 各由对应断言抓住。还原后实跑 23 项结构、20 项行为通过。
+- 源码候选更新为 npm `0.2.0-rc.1007` 和 Python `0.2.0rc1007`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1006 - 2026-12-01
 
 - 状态页发布状态同步到 `v0.2.0-rc.1005`（[Issue #4160](https://github.com/can4hou6joeng4/boss-harness/issues/4160)）：`docs/STATUS.md` 自 rc.993 之后没有再随发布更新，中英文都还写着「最新实际预发布为 v0.2.0-rc.993」，而 rc.1000 与 rc.1005 已经发布。现更新聚合范围（rc.1001–rc.1005）、四个资产的字节与 SHA-256、annotated tag 对象 `b908ec58` → 提交 `d935ae18`、下载核对与隔离安装记录、主干 Build 46651684709，阈值重置为 0/5。
