@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Ref } from "react";
 import { IconCheck, IconClock, IconClose } from "./Icons";
 import type { ContextBranchSummary, ContextCompactJob } from "@boss-harness/protocol";
 import { safeSlice } from "@boss-harness/shared";
@@ -60,8 +61,9 @@ const FAILURES: Record<string, string> = {
 };
 
 /** 被放弃分支摘要的后台任务进度 / 失败；切换不随任务失败回滚。 */
-export function BranchSummaryJobNotice({ job, cancelInFlight, onCancel, onDismiss }: {
+export function BranchSummaryJobNotice({ job, cancelInFlight, onCancel, onDismiss, cancelButtonRef, dismissButtonRef }: {
   job: ContextCompactJob; cancelInFlight: boolean; onCancel: () => void; onDismiss: () => void;
+  cancelButtonRef?: Ref<HTMLButtonElement>; dismissButtonRef?: Ref<HTMLButtonElement>;
 }) {
   const running = job.status === "running";
   const failed = job.status === "failed" || job.status === "cancelled";
@@ -80,7 +82,7 @@ export function BranchSummaryJobNotice({ job, cancelInFlight, onCancel, onDismis
       {detail && <p className="model-retry-detail" role="alert">{detail}</p>}
       {running && <p className="model-retry-hint">摘要期间不能发送新消息或再次切换；可取消，取消不撤销切换。</p>}
     </div>
-    {running ? <button type="button" className="secondary-button" disabled={cancelInFlight} onClick={onCancel}>{cancelInFlight ? "正在取消…" : "取消摘要"}</button>
-      : <button type="button" className="model-retry-dismiss" aria-label="关闭摘要提示" onClick={onDismiss}><IconClose size={12} /></button>}
+    {running ? <button type="button" className="secondary-button" data-branch-summary-cancel ref={cancelButtonRef} disabled={cancelInFlight} onClick={onCancel}>{cancelInFlight ? "正在取消…" : "取消摘要"}</button>
+      : <button type="button" className="model-retry-dismiss" data-branch-summary-dismiss ref={dismissButtonRef} aria-label="关闭摘要提示" onClick={onDismiss}><IconClose size={12} /></button>}
   </div>;
 }

@@ -1,3 +1,8 @@
+## 0.2.0-rc.939 - 2026-12-01
+
+- 分支摘要提示取消或关闭后保持键盘焦点：被放弃分支摘要的后台任务提示条在运行期间提供「取消摘要」，取消后按钮禁用并显示「正在取消…」，焦点从按钮退回页面根部；取消成功时任务进入终态、按钮替换为「关闭摘要提示」，取消失败时按钮恢复，任务随内核回执消失时提示条整块移除，焦点都不会回来。点击「关闭摘要提示」后提示条整块移除，焦点同样退回页面根部。[Issue #4011](https://github.com/can4hou6joeng4/boss-harness/issues/4011) 新增 `branchSummaryFocus.ts` 纯函数，`ConversationArea.tsx` 在取消 / 关闭时按当前会话记录回执，等忙碌态出现、再回到终态后结算：任务终态时把焦点交给「关闭摘要提示」；取消失败且按钮恢复可用时交回「取消摘要」；提示条消失时把焦点交回消息输入框；切换会话、用户已移到别处或控件不可用时不接管。`BranchSummaryNotice.tsx` 为两个按钮加引用与 `data-branch-summary-cancel` / `data-branch-summary-dismiss` 标记。`scripts/check_branch_summary_focus.py` 静态核对模块、组件与提示条接线并用 Node 加载真实纯函数核对 4 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.939` 和 Python `0.2.0rc939`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.938 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.937` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.937`，记录该预发布聚合 rc.932–rc.937 五个源码候选（rc.936 状态同步不计）、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46562729310）；「已具备」补充复制聊天标题、删除聊天、继续中断回合、工具清单重新读取与关闭模型重试提示后的焦点接管。[Issue #4009](https://github.com/can4hou6joeng4/boss-harness/issues/4009)

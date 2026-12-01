@@ -21,6 +21,7 @@ import { approvalFocusTarget } from "../data/approvalFocusTarget";
 import { shouldFocusApprovalCard } from "../data/approvalNotificationFocus";
 import { shouldFocusContinuationTarget } from "../data/continuationFocus";
 import { shouldFocusRetryDismissTarget } from "../data/retryDismissFocus";
+import { shouldFocusBranchSummaryTarget } from "../data/branchSummaryFocus";
 import { recallablePrompts } from "../data/composerHistory";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import type { QueueRefreshResult } from "../data/queueRefresh";
@@ -393,6 +394,10 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const continuationButton = useRef<HTMLButtonElement>(null);
   /** 重试提示关闭回执：提示移除后把焦点交回输入框；按会话记录，切换会话不误接管。 */
   const retryDismissFocus = useRef<string | null>(null);
+  /** 分支摘要提示取消 / 关闭回执：提示变化后把焦点交给下一个可用控件；按会话记录。 */
+  const branchSummaryFocus = useRef<{ threadId: string; phase: "cancel" | "cancel-loading" | "dismiss" } | null>(null);
+  const branchSummaryCancelButton = useRef<HTMLButtonElement>(null);
+  const branchSummaryDismissButton = useRef<HTMLButtonElement>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */
   const draftRef = useRef(composerDraft); draftRef.current = composerDraft;
   const messageEditBusyNow = () => draftRef.current.pendingReads > 0 || draftRef.current.submitting;
@@ -607,6 +612,42 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
     if (!shouldFocusRetryDismissTarget(input !== null, idle)) return;
     input?.focus();
   }, [currentModelRetry, threadId]);
+  useLayoutEffect(() => {
+    const pending = branchSummaryFocus.current;
+    if (!pending) return;
+    if (pending.threadId !== (threadId ?? "")) { branchSummaryFocus.current = null; return; }
+    const job = sessionBranches?.job;
+    const cancelInFlight = sessionBranches?.cancelInFlight === true;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body || (active instanceof HTMLElement && !active.isConnected);
+    const focusIdle = (target: HTMLElement | null) => {
+      if (target === null) return;
+      if (shouldFocusBranchSummaryTarget(true, idle)) target.focus();
+    };
+    if (pending.phase === "dismiss") {
+      if (job) return;
+      branchSummaryFocus.current = null;
+      focusIdle(textareaRef.current);
+      return;
+    }
+    if (job && job.status === "running" && cancelInFlight) {
+      // 取消请求在途：先见忙碌态，等回执结算。
+      branchSummaryFocus.current = { threadId: pending.threadId, phase: "cancel-loading" };
+      return;
+    }
+    if (job && job.status === "running") {
+      // 取消没有开始或回执失败：按钮恢复可用时交回；仍不可用或焦点已移到别处时不抢占。
+      branchSummaryFocus.current = null;
+      const button = branchSummaryCancelButton.current;
+      if (button === null || button.disabled) return;
+      focusIdle(button);
+      return;
+    }
+    // 任务进入终态或随回执消失：关闭提示仍在时交给它，否则回到输入框。
+    branchSummaryFocus.current = null;
+    if (job) { focusIdle(branchSummaryDismissButton.current); return; }
+    focusIdle(textareaRef.current);
+  }, [sessionBranches?.job, sessionBranches?.cancelInFlight, threadId]);
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
@@ -1170,7 +1211,15 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             );
           })()}{summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}</React.Fragment>)}
           {!simulateLocal && sessionBranches?.job && <BranchSummaryJobNotice job={sessionBranches.job} cancelInFlight={sessionBranches.cancelInFlight}
-            onCancel={sessionBranches.onCancelSummary} onDismiss={sessionBranches.onDismissSummary} />}
+            cancelButtonRef={branchSummaryCancelButton} dismissButtonRef={branchSummaryDismissButton}
+            onCancel={() => {
+              branchSummaryFocus.current = { threadId: threadId ?? "", phase: "cancel" };
+              sessionBranches.onCancelSummary();
+            }}
+            onDismiss={() => {
+              branchSummaryFocus.current = { threadId: threadId ?? "", phase: "dismiss" };
+              sessionBranches.onDismissSummary();
+            }} />}
           {currentModelRetry && <ModelRetryNotice status={currentModelRetry} onDismiss={onDismissModelRetry && (() => {
             retryDismissFocus.current = threadId ?? "";
             onDismissModelRetry();
