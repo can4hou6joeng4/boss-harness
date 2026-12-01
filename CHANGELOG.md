@@ -1,3 +1,9 @@
+## 0.2.0-rc.1001 - 2026-12-01
+
+- 工具结果摘要不再只留头部（[Issue #4150](https://github.com/can4hou6joeng4/boss-harness/issues/4150)）：`summarize_result` 超限时按头尾保留、中段用 `…[省略 N 字符]…` 标记。此前一律 `[:limit]`，两个最常见的损失恰好都在尾部——失败结果的 `recovery=` 被切掉，模型看不到下一步该做什么；成功结果的 `total` 与分页字段被切掉，模型会把半截 JSON 当成完整数据（探针实测尾部停在 `{"id": 126, "title`）。现在头部拿剩余预算，尾部固定 `SUMMARY_TAIL_CHARS = 1024`；预算不足时尾部分到一半而不是退回纯头部，因为错误原因往往在末尾；负预算返回空串，避免 `text[:-5]` 把尾部当成负索引截取。
+- `scripts/check_turn_stream.py` 同步：结构片段改为固定 `_clip_middle` 的形状，新增两条反向断言（禁止退回 `data={body}"[:limit]` 与 `recovery={recovery}")[:limit]` 的写法，且必须保留 `text[-actual_tail:]`）；行为用例从 10 项扩到 13 项，新增超限头尾保留、未超限不加标记、极小预算退化、负预算四项校验。五个变异探针均 exit 2，其中一个（负预算钳制改成返回原文）在只加结构片段时仍能通过，是行为用例补上后才抓住的。
+- 源码候选更新为 npm `0.2.0-rc.1001` 和 Python `0.2.0rc1001`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1000 - 2026-12-01
 
 - 新访客的第一条命令不再断裂：README「从源码启动桌面」直接执行 `uv venv`，假设读者已在仓库根目录，全文 `git clone` 出现 0 次。[Issue #4138](https://github.com/can4hou6joeng4/boss-harness/issues/4138) 在启动命令前补上 `git clone` 与 `cd`。

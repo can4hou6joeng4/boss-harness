@@ -98,12 +98,17 @@ STREAM_FRAGMENTS = (
     'self.notify(N_ITEM_COMPLETED, {"threadId": thread_id, "itemId": entry.id, **payload})',
 )
 SUMMARY_FRAGMENTS = (
+    "SUMMARY_TAIL_CHARS = 1024",
+    "def _clip_middle(text: str, limit: int, tail: int = SUMMARY_TAIL_CHARS) -> str:",
+    "if limit <= 0:",
+    "actual_tail = min(tail, remaining // 2)",
+    "return text[:head_budget] + _OMITTED_MARKER.format(omitted) + text[-actual_tail:]",
     "def summarize_result(result: ToolResult, limit: int = 4000) -> str:",
     'body = json.dumps(result.data, ensure_ascii=False)',
     'page = "" if result.pagination is None else " pagination=" + json.dumps(result.pagination, ensure_ascii=False)',
-    'return f"ok=true command={result.command}{page} data={body}"[:limit]',
+    'return _clip_middle(f"ok=true command={result.command}{page} data={body}", limit)',
     'code = (result.error or {}).get("code", "UNKNOWN")',
-    'return redact_secrets(f"ok=false command={result.command} code={code} message={message} recovery={recovery}")[:limit]',
+    'return _clip_middle(redact_secrets(',
     "def model_result(result: ToolResult, *, source: dict | None = None, item_id: str | None = None,",
     "max_bytes: int = DEFAULT_MODEL_TOOL_RESULT_BYTES,",
     "return model_result_content(payload, item_id, source=source, max_bytes=max_bytes,",
@@ -152,10 +157,13 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         summarize_result(ToolResult(ok=True, command="c", data=_Unserializable())),
         'ok=true command=c data=weird', "不可序列化数据")
-    # 成功与失败都受 limit 约束。
+    # 超限后保留头尾，中间标记省略数；尾部带着 data 末尾。
+    clipped_success = summarize_result(
+        ToolResult(ok=True, command="search 北京", data={"rows": list(range(60))}), limit=80)
     checked += _expect_value(
-        summarize_result(ToolResult(ok=True, command="search 北京", data={"rows": [1]}), limit=20),
-        'ok=true command=sear', "成功结果截断")
+        (clipped_success.startswith("ok=true"), clipped_success.endswith("59]}"),
+         "省略" in clipped_success, len(clipped_success) <= 80),
+        (True, True, True, True), "成功结果截断")
     # 失败结果：缺省字段与脱敏。
     checked += _expect_value(
         summarize_result(ToolResult(ok=False, command="greet")),
@@ -169,10 +177,31 @@ def _behavior_checks() -> int:
             "code": "X", "message": "Authorization: Bearer abcdef123456"})),
         "ok=false command=greet code=X message=Authorization: Bearer <redacted> recovery=",
         "凭据脱敏")
+    # 错误截断后 recovery 必须保留：它是模型判断下一步的唯一依据。
+    clipped_error = summarize_result(ToolResult(ok=False, command="greet", error={
+        "code": "RISK", "message": "被限制", "recovery_action": "稍后重试"}), limit=48)
     checked += _expect_value(
-        summarize_result(ToolResult(ok=False, command="greet", error={
-            "code": "RISK", "message": "被限制", "recovery_action": "稍后重试"}), limit=10),
-        "ok=false c", "错误结果截断")
+        (clipped_error.startswith("ok=false "), clipped_error.endswith("recovery=稍后重试"),
+         len(clipped_error) <= 48),
+        (True, True, True), "错误结果截断")
+    # 预算比省略标记还短时只能头部截断：确保不超预算且不抛异常。
+    tiny = summarize_result(ToolResult(ok=False, command="greet", error={"code": "X"}), limit=8)
+    checked += _expect_value((len(tiny) <= 8, tiny.startswith("ok=false")), (True, True),
+                            "极小预算退化")
+    # 负预算必须返回空串，不能把负索引当成从尾部取切。
+    checked += _expect_value(
+        (summarize_result(ToolResult(ok=True, command="c", data="x"), limit=0),
+         summarize_result(ToolResult(ok=False, command="c", error={"code": "X"}), limit=-5)),
+        ("", ""), "负预算")
+    # 预算完全够用时不加标记，也不丢尾部。
+    full = summarize_result(ToolResult(ok=True, command="c", data={"total": 3}), limit=4000)
+    checked += _expect_value((full.endswith('"total": 3}'), "省略" not in full),
+                            (True, True), "未超限无标记")
+    # 尾部预算固定 1024：超长数据下 total 仍可读。
+    rows = {"jobs": [{"id": i, "title": "job" + str(i)} for i in range(400)], "total": 400}
+    big = summarize_result(ToolResult(ok=True, command="boss_hr_jobs", data=rows))
+    checked += _expect_value((len(big) <= 4000, big.endswith('"total": 400}'), "省略" in big),
+                            (True, True, True), "大结果尾部保留")
     # 来源字段固定形状，不随条目其他字段变化。
     checked += _expect_value(
         tool_source("thread-1", _Entry(), "boss_search"),
@@ -224,7 +253,12 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的错误文本必须经 safe_error 收敛")
     if "do_not_retry" in module:
         raise ValueError(f"{MODULE} 不得引入未定义的恢复标记")
-    return checked + 1 + _behavior_checks()
+    # 反向断言：摘要不得退回只截头部的写法（会丢掉 recovery 与 total）。
+    if 'data={body}"[:limit]' in module or 'recovery={recovery}")[:limit]' in module:
+        raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
+    if "text[-actual_tail:]" not in module:
+        raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部")
+    return checked + 2 + _behavior_checks()
 
 
 def main() -> int:

@@ -1507,6 +1507,42 @@ class TurnRunner:
         return assistant, error, interrupted, entry.id if entry is not None else None
 
 
+SUMMARY_TAIL_CHARS = 1024
+"""摘要超限时留给尾部的字符预算。
+
+失败结果里最该看的是末尾的 ``recovery=``，成功结果的 ``total`` 与分页信息
+也可能挂在数据尾部；只留头部会把它们一起切掉。头部拿剩余预算，尾部固定 1024。
+"""
+
+
+_OMITTED_MARKER = "\n…[省略 {} 字符]…\n"
+"""中段裁剪标记：两侧换行让它不会和半截 JSON 粘成一行。"""
+
+
+def _clip_middle(text: str, limit: int, tail: int = SUMMARY_TAIL_CHARS) -> str:
+    """超限时保留头尾、中间用省略标记，而不是只截头部。
+
+    预算足够时尾部拿固定 ``tail``；预算不够时按一半分，而不是退回
+    只截头部——错误原因往往在尾部，丢掉它比丢掉开头代价更大。
+    返回长度不超过 ``limit``。
+    """
+    # 负或零预算不能落到切片语法：上游传错时宁可返回空串也不读到负索引。
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    # 标记里的字符数会随预算变化；先按整个文本长度估算最长的十进制位数。
+    reserve = len(_OMITTED_MARKER.format(len(text)))
+    # 预算不够同时放标记与尾部时：尾部降到一半，仍保留最后那段。
+    remaining = limit - reserve
+    if remaining <= 0:
+        return text[:limit]
+    actual_tail = min(tail, remaining // 2)
+    head_budget = remaining - actual_tail
+    omitted = len(text) - head_budget - actual_tail
+    return text[:head_budget] + _OMITTED_MARKER.format(omitted) + text[-actual_tail:]
+
+
 def summarize_result(result: ToolResult, limit: int = 4000) -> str:
     """把工具结果压成一段可回填给模型、也可落库的文本。"""
     if result.ok:
@@ -1517,11 +1553,13 @@ def summarize_result(result: ToolResult, limit: int = 4000) -> str:
         # Put page metadata before the potentially long data preview. A truncated
         # page must not look like the whole result set or hide an unknown total.
         page = "" if result.pagination is None else " pagination=" + json.dumps(result.pagination, ensure_ascii=False)
-        return f"ok=true command={result.command}{page} data={body}"[:limit]
+        return _clip_middle(f"ok=true command={result.command}{page} data={body}", limit)
     code = (result.error or {}).get("code", "UNKNOWN")
     message = (result.error or {}).get("message", "")
     recovery = (result.error or {}).get("recovery_action") or ""
-    return redact_secrets(f"ok=false command={result.command} code={code} message={message} recovery={recovery}")[:limit]
+    # 先脱敏再裁剪：裁剪标记里的字符数必须与最终文本一致，反过来会让计数失真。
+    return _clip_middle(redact_secrets(
+        f"ok=false command={result.command} code={code} message={message} recovery={recovery}"), limit)
 
 
 def tool_source(thread_id: str, entry: Entry, name: str) -> dict:
