@@ -1,3 +1,8 @@
+## 0.2.0-rc.959 - 2026-12-01
+
+- 搜索归档提示对屏幕阅读器可感知：rc.955 / rc.956 只在状态行下方显示普通 `<span>`，既不在输入框的 `aria-describedby` 中，也不是 live region，屏幕阅读器用户停留在搜索框时听不到「另有 N 个已归档聊天未包含」的说明。[Issue #4051](https://github.com/can4hou6joeng4/boss-harness/issues/4051) `SearchDialog.tsx` 为提示分配稳定 id 与 `role="status"`，输入框在提示存在时把 `aria-describedby` 同时指向状态行与提示，聚焦即可读到完整说明；`hiddenArchivedHint` 的注释改为「开关关闭时」。`scripts/check_search_preferences.py` 固定 id / live region / 描述关联并反向断言不得退回普通 span 或只描述状态行，结构 43 → 46、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.959` 和 Python `0.2.0rc959`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.958 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.957` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.957`，记录该预发布聚合 rc.951、rc.953、rc.955、rc.956、rc.957 五个源码候选（rc.952、rc.954 与本次状态同步不计）、annotated tag `bed1aefa` 与提交 `27bee305`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46574967425）；下一次发布的候选阈值重置为 0/5；「已具备」补充开关关闭时在状态行说明未包含的已归档聊天。[Issue #4049](https://github.com/can4hou6joeng4/boss-harness/issues/4049)

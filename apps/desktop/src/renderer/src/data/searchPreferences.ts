@@ -35,7 +35,7 @@ export function effectiveIncludeArchived(searchArchived: boolean, remembered: bo
 }
 
 /**
- * 开关关闭且结果为空时，说明有多少归档命中被排除，避免把「范围没覆盖」误读成「记录不存在」。
+ * 开关关闭时说明有多少归档命中被排除，避免把「范围没覆盖」误读成「记录不存在」。
  * `count` 必须是正整数才提示；其它取值不显示提示。
  */
 export function hiddenArchivedHint(count: number): string | null {
