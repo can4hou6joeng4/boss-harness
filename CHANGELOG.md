@@ -1,3 +1,10 @@
+## 0.2.0-rc.1020 - 2026-12-02
+
+- 删除聊天进行中不再显示可用的弹窗关闭入口（[Issue #4189](https://github.com/can4hou6joeng4/boss-harness/issues/4189)）：确认框在「正在删除…」期间禁用了「取消」与「删除聊天」按钮，却没有把忙碌态交给 ModalSurface——标题栏关闭按钮仍可聚焦、可点击，点击后没有任何反应；背景点击与 Esc 同样被 `onClose` 里的 `if (!deleteBusy)` 拦下，却没有任何提示。现在与「更改显示名称」「删除技能」弹窗一致，传入 `closeDisabled={deleteBusy}`：关闭按钮禁用，背景点击与 Esc 不再调用关闭；删除成功关闭弹窗、失败保留弹窗并交还「删除聊天」焦点的既有结算不变。
+- `check_delete_chat_focus.py` 新增 1 项结构：整条删除弹窗接线必须同时保留 `onClose` 忙碌守卫与 `closeDisabled={deleteBusy}`；反向断言同文件只有这一处把删除忙碌态交给 ModalSurface；文档计数改为按小节核对，避免与其它检查相同的计数串互相掩盖。结构 22 → 23、行为保持 6，技术参考同步；`check_sidebar_dialog_focus.py` 中固定删除弹窗开头的片段同步加上 `closeDisabled={deleteBusy}`。
+- 五个变异探针均 exit 2：删除聊天漏传 closeDisabled、closeDisabled 传给其它弹窗、closeDisabled 取反、去掉 onClose 忙碌守卫、文档计数漂移；还原后 23 项结构、6 项行为通过。
+- 源码候选更新为 npm `0.2.0-rc.1020` 和 Python `0.2.0rc1020`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1019 - 2026-12-02
 
 - 队列项读取完整输入失败后不再丢失键盘位置（[Issue #4187](https://github.com/can4hou6joeng4/boss-harness/issues/4187)）：正文被截断的条目在「查看完整输入」或「编辑」时先异步读取全文，期间两个按钮都被禁用，Chromium 把焦点移回页面根部；读取成功会打开对话框由 ModalSurface 接管，读取失败（或读取后发现条目已不再排队）不会打开对话框，`reading` 复位后按钮重新可用，焦点却留在页面根部。`QueuePanel.tsx` 现在在两条读取路径进入读取态前记录失败回执，等 `reading` 回到 null 且没有打开对话框时结算：原触发按钮重新可用就交回它，条目已离开或按钮仍不可用时交给队列「刷新」按钮，两者都不可用时不移动焦点；读取期间用户已把焦点移到别处时不抢占。
