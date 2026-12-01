@@ -151,6 +151,12 @@ ORDERED = (
         "setIncludeArchived(include);",
         "rememberIncludeArchived(include);",
     ),
+    # 归档提示跟在状态行后面、结果列表之前：任何结果状态下都显示一次，空态不重复。
+    (
+        '<p id={statusId} role="status">{status}</p>',
+        '{archivedHint && <span className="search-archived-hint">{archivedHint}</span>}',
+        '<div id={listId} role="listbox"',
+    ),
 )
 
 
@@ -202,6 +208,8 @@ def _check_structure() -> int:
         raise ValueError(f"{COMPONENT} 只能在切换函数里记录勾选")
     if component.count("hiddenArchivedHint(") != 1:
         raise ValueError(f"{COMPONENT} 空态归档提示必须只经 hiddenArchivedHint 计算一次")
+    if component.count('className="search-archived-hint"') != 1:
+        raise ValueError(f"{COMPONENT} 归档提示只能渲染一次，空态不得重复")
     # 结果路径只认「能力存在且勾选」的有效值，不得直接用裸 includeArchived。
     for banned, reason in (
         ("{ includeArchived }", "会话行不得直接使用裸勾选值"),
@@ -212,7 +220,7 @@ def _check_structure() -> int:
     ):
         if banned in component:
             raise ValueError(f"{COMPONENT} {reason}：出现 {banned}")
-    return checked + 10
+    return checked + 11
 
 
 def _check_behaviors() -> int:
@@ -240,8 +248,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_search_preferences.py")
     if "(#check_search_preferencespy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_search_preferences.py 链接")
-    if "共 39 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 39 项结构、25 项行为")
+    if "共 43 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 43 项结构、25 项行为")
 
 
 def check_search_preferences() -> tuple[int, int]:
