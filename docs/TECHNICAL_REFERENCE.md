@@ -1328,7 +1328,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_remove_project_focus.py`
 
-`scripts/check_remove_project_focus.py` 核对移除本地分组后的焦点回退：确认移除后项目行与打开菜单的触发按钮一起卸载，`ModalSurface` 只交还触发元素时焦点会落到页面根部。`modalFocus.ts` 的 `modalReturnTarget(triggerUsable, fallbackUsable)` 决定交还触发元素、使用回退目标还是不移动焦点；`ModalSurface` 仅在触发元素不可用时解析 `returnFocus` 回退，并再次检查连接与 inert。`ProjectSidebar` 接受外层 `mainHeadingRef` 暴露主分组标题，`AppShell` 把该 ref 交给「移除本地分组」弹窗。行为侧用 Node 直接加载真实模块核对 4 个用例。共 28 项结构、4 项行为。
+`scripts/check_remove_project_focus.py` 核对移除本地分组后的焦点回退：确认移除后项目行与打开菜单的触发按钮一起卸载，且删除与弹窗关闭在同一批提交里，`ModalSurface` 清理时触发元素仍连接，交还后随行删除，焦点落到页面根部。`modalFocus.ts` 的 `modalReturnTarget(triggerUsable, fallbackUsable)` 决定交还触发元素、使用回退目标还是不移动焦点，`shouldRepairModalFocus(activeConnected, activeIsBody)` 判断下一帧焦点是否确实丢失；`ModalSurface` 先恢复 inert 再判断可用性，仅在触发元素不可用时解析 `returnFocus` 回退并再次检查连接与 inert，关闭后下一帧只在焦点落到页面根部或断开节点时补回退，用户已移到别处时不抢占。「删除聊天」成功路径同样受这层下一帧修复保护。`ProjectSidebar` 接受外层 `mainHeadingRef` 暴露主分组标题，`AppShell` 把该 ref 交给「移除本地分组」弹窗。行为侧用 Node 直接加载真实模块核对 8 个用例。共 40 项结构、8 项行为。
 
 ### `check_sidebar_dialog_focus.py`
 
