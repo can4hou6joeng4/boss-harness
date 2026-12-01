@@ -1,3 +1,9 @@
+## 0.2.0-rc.938 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.937` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.937`，记录该预发布聚合 rc.932–rc.937 五个源码候选（rc.936 状态同步不计）、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46562729310）；「已具备」补充复制聊天标题、删除聊天、继续中断回合、工具清单重新读取与关闭模型重试提示后的焦点接管。[Issue #4009](https://github.com/can4hou6joeng4/boss-harness/issues/4009)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.938` 和 Python `0.2.0rc938`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.937 - 2026-12-01
 
 - 关闭模型重试提示后保持键盘焦点：模型自动重试结束（恢复、停止或最终失败）后，提示条的「关闭重试提示」按钮被点击时整块提示随之移除，焦点随按钮退回页面根部。[Issue #4007](https://github.com/can4hou6joeng4/boss-harness/issues/4007) 新增 `retryDismissFocus.ts` 纯函数，`ConversationArea.tsx` 在关闭时按当前会话记录回执，等提示条真正移除后结算：焦点仍在页面根部或已随按钮脱离文档时把焦点交回消息输入框；切换会话、用户已移到别处或输入框不存在时不接管。`ModelRetryNotice.tsx` 的关闭按钮新增 `data-retry-dismiss` 标记，且没有关闭回调时不渲染。`scripts/check_retry_dismiss_focus.py` 静态核对模块、组件与提示条接线并用 Node 加载真实纯函数核对 4 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
