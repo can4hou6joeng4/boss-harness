@@ -210,6 +210,7 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .archived-notice { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
 .archived-notice-action { padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }
 .archived-notice-action:hover { color: var(--accent-cyan); }
+.archived-notice-action:disabled { color: var(--text-muted); cursor: default; text-decoration: none; }
 .archived-notice-action:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
 .archived-notice:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
 .focus-miss-notice { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 8px 16px 0; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: color-mix(in srgb, var(--accent-warning) 6%, transparent); color: var(--text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }

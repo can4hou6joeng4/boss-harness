@@ -1,3 +1,8 @@
+## 0.2.0-rc.982 - 2026-12-01
+
+- 归档会话输入区可就地恢复：归档会话的输入区只提示查看历史并提供侧栏入口，用户必须先在侧栏找到会话才能恢复；分组关闭或会话被隐藏时还要先开启显示偏好。[Issue #4097](https://github.com/can4hou6joeng4/boss-harness/issues/4097) 恢复回调可用时 `archivedNoticeCopy(..., canRestore=true)` 只说明恢复后可继续对话；`ConversationArea.tsx` 新增「恢复聊天」按钮，恢复中禁用并显示「正在恢复…」，成功后提示随归档状态消失、焦点回到输入框；`AppShell.tsx` 的 `restoreArchivedSession` 复用 `onArchiveSession` 恢复当前会话，回调不可用时保留侧栏入口分支。`scripts/check_archived_notice.py` 固定就地恢复分支、按钮状态、焦点交回与共用回调，结构 57 → 78、行为 12 → 16，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.982` 和 Python `0.2.0rc982`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.981 - 2026-12-01
 
 - 归档会话提示区分侧栏隐藏条目：归档会话的输入区提示只看「已归档」分组是否显示；分组显示但当前会话被本地隐藏时仍提示「在侧栏『已归档』中恢复」，用户按提示找不到条目，也没有「显示已隐藏的聊天」入口。[Issue #4095](https://github.com/can4hou6joeng4/boss-harness/issues/4095) `archivedNoticeCopy(sidebarVisible, sessionHidden)` 增加 `ArchivedNoticeAction { label, reveal }`：分组显示且会话隐藏时说明隐藏状态并提供「显示已隐藏的聊天」；分组与隐藏都未显示时先提供「在侧栏显示已归档」，开启后再走隐藏入口；未隐藏分支保持原文案。`AppShell.tsx` 把当前会话是否在隐藏列表传入 `ConversationArea`，并复用 `showHiddenSidebar`；`ConversationArea.tsx` 按 `reveal` 调用对应回调，按钮消失后焦点交回提示区域。`scripts/check_archived_notice.py` 固定四种分支、入口目标、共用回调与反向断言，结构 38 → 57、行为 6 → 12，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
