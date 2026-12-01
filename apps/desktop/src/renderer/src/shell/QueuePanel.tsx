@@ -17,6 +17,7 @@ import { queueFocusAfterRetry } from "../data/queueFocusAfterRetry";
 import { queueFocusAfterSteer } from "../data/queueFocusAfterSteer";
 import { queueFocusAfterEdit } from "../data/queueFocusAfterEdit";
 import { queueBatchFocusTarget } from "../data/queueBatchFocus";
+import { queueLiveStatus } from "../data/queueLiveStatus";
 import { selectVisibleQueueItems } from "../data/queueSelection";
 import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
@@ -510,6 +511,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
       : "",
     visibleItems.length < items.length ? `仅显示 ${visibleItems.length} 项` : "",
   ].filter(Boolean).join("，");
+  // 整段队列包含大量操作按钮，不能作为 live region；只播报计数与可见数量的简短摘要。
+  const liveStatus = queueLiveStatus({ pending: pendingCount, visible: visibleItems.length, truncated: hiddenNote !== "" });
   // 完整输入视图与列表使用同一套技能映射，避免同一个队列项在两处显示不一致。
   // 编辑只对当前列表中仍在排队的条目开放；保留草稿的旧快照不能授予保存权限。
   const editingLiveItem = editing ? items.find(item => item.id === editing.item.id) : undefined;
@@ -522,7 +525,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const viewingSkillLabels = queueSkillLabels(viewingSkillIds, skills);
   const copyFeedback = viewing && clipboard.feedback?.key === viewing.item.id ? clipboard.feedback : null;
   return <>
-    {items.length > 0 && <section className="turn-queue" aria-label="任务队列" aria-live="polite">
+    {items.length > 0 && <section className="turn-queue" aria-label="任务队列">
+    <span className="visually-hidden" role="status">{liveStatus}</span>
     <div className="turn-queue-heading"><strong>任务队列</strong><span data-queue-pending={pendingCount} title={activeItems !== undefined ? "待处理数量由内核按全部持久队列项统计。"
       : kernelHidden ? "待处理数量按内核已载入的队列项统计。" : undefined}>{pendingCount} 项待处理</span>
       {hiddenNote && <span className="turn-queue-more" data-queue-total={total} data-queue-truncated={kernelHidden ? "true" : "false"} data-queue-visible={visibleItems.length}

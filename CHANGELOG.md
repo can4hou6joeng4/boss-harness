@@ -1,3 +1,8 @@
+## 0.2.0-rc.987 - 2026-12-01
+
+- 任务队列 live region 收窄到待处理计数：队列面板把整个 section 作为 `aria-live="polite"`，条目与所有操作按钮都在播报范围内，任何按钮文案变化都会触发整段队列重读。[Issue #4109](https://github.com/can4hou6joeng4/boss-harness/issues/4109) 新增 `queueLiveStatus.ts`：未截断时返回「队列：N 项待处理」，内核投影截断或界面只显示部分条目时补充「，界面显示 M 项」；`QueuePanel.tsx` 的 section 只保留 `aria-label="任务队列"`，用视觉隐藏的 `role="status"` 播报摘要，断连、批量结果与错误提示保留各自的 `role="status"`。新增 `scripts/check_queue_live_region.py`（13 项结构、4 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.987` 和 Python `0.2.0rc987`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.986 - 2026-12-01
 
 - 焦点定位与技能队列提示的操作按钮移出 live region：消息定位失败提示容器整体带 `role="status"`，「知道了」按钮位于其中；`Composer.tsx` 的技能队列提示同样把「清除已选技能」按钮包在 live region 内，提示更新时按钮文案一并进入播报范围。[Issue #4106](https://github.com/can4hou6joeng4/boss-harness/issues/4106) `ConversationArea.tsx` 把定位失败文字放到独立 `role="status"` 段落，`Composer.tsx` 用独立 `role="status"` 承载技能提示文字，操作按钮移出播报范围；布局与既有焦点回执不变。`scripts/check_focus_miss_dismiss_focus.py` 结构 20 → 23，`scripts/check_queue_skill_notice.py` 结构 7 → 8，均新增反向断言禁止容器整体带 live region，`docs/TECHNICAL_REFERENCE.md` 同步。
