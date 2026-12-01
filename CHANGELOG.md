@@ -1,3 +1,9 @@
+## 0.2.0-rc.1034 - 2026-12-02
+
+- 设置打开期间内核恢复就绪后复核待重启提示（[Issue #4218](https://github.com/can4hou6joeng4/boss-harness/issues/4218)）：rc.1033 的 generation 对比只在打开设置时执行一次；若设置页已经打开，保存配置后内核自动重连并恢复就绪，提示仍显示「尚未生效」，直到关闭设置再重新打开。现在对比 effect 增加 `harnessUp` 依赖：断开、重连进行中与状态读取失败时保持提示，内核恢复就绪后重新读取内核状态并对比 generation，判定重建即清除。复用既有连接状态刷新，不新增 RPC、协议字段或订阅。
+- `check_model_pending_lifecycle.py` 的对比 effect 片段同步依赖数组；变异探针（删除 `harnessUp` 依赖）exit 2。共 24 项结构、11 项行为不变，技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1034` 和 Python `0.2.0rc1034`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1033 - 2026-12-02
 
 - 内核自动重建后清除待重启的模型配置提示（[Issue #4216](https://github.com/can4hou6joeng4/boss-harness/issues/4216)）：保存应用内模型配置后，若内核因崩溃被宿主自动重连，新进程已经通过模型环境 getter 用保存的配置启动，但设置页仍提示「尚未生效」，用户可能再点一次「重启内核」，白白中断进行中的回合。现在保存回执（`modelSettings:save`）携带保存时内核连接的 `generation`（主进程从宿主状态读取，可选字段；明文凭据仍不进入任何回执）；渲染层把 generation 与待重启状态一起保存，打开设置时读取当前内核状态对比，内核被重建（手动重启、重新连接或崩溃后的自动恢复）后提示清除。

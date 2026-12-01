@@ -188,7 +188,8 @@ export function AppShell(props: AppShellProps) {
     setModelPendingRestart(true);
   };
   // 内核被重建（手动重启、重新连接或崩溃后的自动恢复）会用应用内保存的配置启动；
-  // 打开设置时对比连接 generation，待重启提示随之清除。状态读取失败保持现状。
+  // 打开设置时、以及设置打开期间内核恢复就绪时对比连接 generation，待重启提示
+  // 随之清除。断开、重连中与读取失败保持现状。
   useEffect(() => {
     if (!settings || !modelPendingRestart) return;
     let cancelled = false;
@@ -199,7 +200,7 @@ export function AppShell(props: AppShellProps) {
       setModelPendingRestart(false);
     });
     return () => { cancelled = true; };
-  }, [settings, modelPendingRestart]);
+  }, [settings, modelPendingRestart, props.harnessUp]);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [pendingApprovalsTruncated, setPendingApprovalsTruncated] = useState(false);
   /** 每个会话的待审批数量；读取失败时保留上一次结果，不把失败显示成 0。 */
