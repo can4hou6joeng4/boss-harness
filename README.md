@@ -37,6 +37,19 @@ BOSS Harness 不是把招聘平台包成一个聊天接口，而是把「模型�
 
 **不适合**：批量投递、批量打招呼、自动绕过验证码 / 风控，或把未发布源码候选当作生产安装包。
 
+## 界面预览
+
+<p align="center">
+  <img src="docs/images/home.png" alt="首页：从招聘任务模板开始" width="48%">
+  <img src="docs/images/recents.png" alt="最近聊天：从上次停下的地方继续" width="48%">
+</p>
+<p align="center">
+  <img src="docs/images/session-approval.png" alt="会话中的敏感操作审批与文件变更摘要" width="48%">
+  <img src="docs/images/skills.png" alt="技能与工具：工作区技能与招聘任务模板" width="48%">
+</p>
+
+截图来自浏览器预览模式，使用仓库内置示例数据；不含真实候选人、招聘记录、凭据或本机路径。桌面从源码启动后的实际界面与连接状态一致，从源码启动见[快速开始](#快速开始)。
+
 ## 先找到你要的入口
 
 | 你的目标 | 从这里开始 |

@@ -77,7 +77,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 | 连接与浏览器来源 | [`check_browser_source.py`](#check_browser_sourcepy)、[`check_connections.py`](#check_connectionspy)、[`check_connection_lifecycle.py`](#check_connection_lifecyclepy)、[`check_connection_report.py`](#check_connection_reportpy)、[`check_login_flow.py`](#check_login_flowpy) |
 | 关闭与中止 | [`check_shutdown.py`](#check_shutdownpy)、[`check_termination.py`](#check_terminationpy)、[`check_client_close.py`](#check_client_closepy)、[`check_approval_stop.py`](#check_approval_stoppy)、[`check_quit_close.py`](#check_quit_closepy)、[`check_runtime_capacity.py`](#check_runtime_capacitypy)、[`check_bridge_lifecycle.py`](#check_bridge_lifecyclepy) |
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
-| 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy) |
+| 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_readme_screenshots.py`](#check_readme_screenshotspy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy) |
 
 ### `check_versions.py`
 
@@ -986,6 +986,10 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 ### `check_offline_checks.py`
 
 `scripts/check_offline_checks.py` 核对构建前检查的离线边界，守住「运行这组脚本无需网络、模型凭据或招聘平台账号」的承诺。它用 AST 扫描全部 `scripts/check_*.py`：禁止导入 `urllib.request`、`urllib.error`、`http`、`http.client`、`requests`、`httpx`、`aiohttp`、`websocket`、`websockets`、`smtplib`、`ftplib`、`imaplib`、`poplib`、`telnetlib`、`xmlrpc`、`grpc`、`boto3`、`paramiko`、`pycurl` 与 `ssl`；允许 `import socket` 与 `socket.gaierror` 等错误类型，但禁止 `socket.socket`、`socket.create_connection`、`socket.getaddrinfo`、`socket.gethostbyname`、`socket.gethostbyaddr` 调用与 `from socket import socket`；禁止 `__import__("…")` 与 `importlib.import_module("…")` 动态加载上述模块，`urllib.parse` 保持允许。行为侧用合成源码逐条核对每条禁令都会检出、允许项不误报。共 28 项结构、11 项行为。
+
+### `check_readme_screenshots.py`
+
+`scripts/check_readme_screenshots.py` 核对 README「界面预览」的四张仓库内截图：小节必须保留截图说明与「浏览器预览模式、示例数据、不含真实候选人 / 招聘记录 / 凭据 / 本机路径」的口径；四张图按固定顺序引用 `home.png`、`recents.png`、`session-approval.png`、`skills.png`，alt 文案固定，不得引用外链图片。文件必须存在、为有效 PNG、宽度固定 1440，单张不超过 300 KiB。检查只读文件头与体积，不执行图片渲染，也不核对截图内容是否与当前界面逐像素一致。
 
 ### `check_readme_stability.py`
 

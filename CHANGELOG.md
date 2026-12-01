@@ -1,3 +1,9 @@
+## 0.2.0-rc.1025 - 2026-12-02
+
+- README 增加「界面预览」小节（文档项，[Issue #4200](https://github.com/can4hou6joeng4/boss-harness/issues/4200)）：四张来自浏览器预览模式的截图（首页、最近聊天、会话中的敏感操作审批与文件变更、技能与工具），2x2 布局，注明使用仓库内置示例数据，不含真实候选人、招聘记录、凭据或本机路径。截图宽度 1440，单张 130–266 KiB。
+- 新增 `check_readme_screenshots.py`：固定小节说明、四张图的顺序与 alt 文案、仓库内引用、PNG 头与 1440 宽度、单张 300 KiB 体积上限；反向断言不得引用外链图片。CI 步骤与技术参考同步，共 20 项校验。
+- 源码候选更新为 npm `0.2.0-rc.1025` 和 Python `0.2.0rc1025`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1024 - 2026-12-02
 
 - 改名 / 停止 / 删除聊天的焦点检查改用共享 TypeScript AST 分析器（工程项，[Issue #4198](https://github.com/can4hou6joeng4/boss-harness/issues/4198)）：三处结算 `useLayoutEffect` 现在逐字固定导入来源与未遮蔽、恰一处直接调用、先于顶层 `return`、不嵌套、完整语句序列，以及回执赋值数量与位置、判定调用参数与「先记录回执再进入忙碌态」的行序；片段存在性检查保留。共享 `queue_focus_ast.mjs` 新增在 `forwardRef` / `memo` 包裹的顶层调用中查找同名具名函数表达式，`Composer` 因此可分析。
