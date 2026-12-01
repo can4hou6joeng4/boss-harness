@@ -1,3 +1,8 @@
+## 0.2.0-rc.946 - 2026-12-01
+
+- 驾驶舱打开时恢复上次查看的分区：运行状态面板此前每次都回到「总览」，常看审批、队列或工具目录的用户需要反复切换。[Issue #4025](https://github.com/can4hou6joeng4/boss-harness/issues/4025) 新增 `cockpitTabPreference.ts`：记录键沿用 `UI_STORAGE_PREFIX` 命名空间，解析只接受 `overview` / `turns` / `approvals` / `catalog` 的精确匹配，首次打开、记录损坏或存储不可用时回到总览；读取与写入分别捕获存储异常；`CockpitModal.tsx` 以 `readCockpitTab()` 初始化活动分区，键盘导航与点击统一经 `selectTab` 更新界面并写入记录。`scripts/check_cockpit_tab_preference.py` 静态核对模块与组件接线，并用 Node 注入可控 `localStorage` 核对 14 个解析、读写与异常回退用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.946` 和 Python `0.2.0rc946`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.945 - 2026-12-01
 
 - 通知面板在页面重新可见时立即刷新列表与倒计时：面板打开期间每 15 秒静默重读，窗口隐藏时跳过；此前只监听 `focus`，窗口重新可见但未获得焦点时，审批列表与到期倒计时最多滞后一个被拉长的间隔。[Issue #4022](https://github.com/can4hou6joeng4/boss-harness/issues/4022) `NotificationsDialog.tsx` 复用 `shouldRefreshOnVisibility`，15 秒轮询与 `visibilitychange` 回调共用 `refreshIfVisible`，页面可见时立即补跑一次，清理时移除监听；隐藏期间仍不轮询。`scripts/check_notifications_dialog.py` 的结构断言增至 83 项，核对复用判定、监听添加 / 移除各一次并禁止退回「非 hidden 即可见」，行为用例 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
