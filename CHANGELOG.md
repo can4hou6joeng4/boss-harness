@@ -1,3 +1,8 @@
+## 0.2.0-rc.983 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.981` 发布记录（工程项）：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 rc.981，聚合 rc.977–rc.981 五个源码候选（rc.976 与本次状态同步为工程项，不计），记录资产字节数与 SHA-256、tag 对象 `7651c6e2…` → `0e4a6cc8…`、下载复核、59 项源码与两种分发包隔离安装、主干 Build（46596428056）；发布后阈值重置 0/5，合入 rc.982 后就地恢复后为 1/5；「已具备」补充归档空态隐藏说明、侧栏隐藏入口、分支切换分组提示、归档会话隐藏提示与就地恢复。状态页不写当前候选号，`check_status_stability.py` 通过。[Issue #4099](https://github.com/can4hou6joeng4/boss-harness/issues/4099)
+- 源码候选更新为 npm `0.2.0-rc.983` 和 Python `0.2.0rc983`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.982 - 2026-12-01
 
 - 归档会话输入区可就地恢复：归档会话的输入区只提示查看历史并提供侧栏入口，用户必须先在侧栏找到会话才能恢复；分组关闭或会话被隐藏时还要先开启显示偏好。[Issue #4097](https://github.com/can4hou6joeng4/boss-harness/issues/4097) 恢复回调可用时 `archivedNoticeCopy(..., canRestore=true)` 只说明恢复后可继续对话；`ConversationArea.tsx` 新增「恢复聊天」按钮，恢复中禁用并显示「正在恢复…」，成功后提示随归档状态消失、焦点回到输入框；`AppShell.tsx` 的 `restoreArchivedSession` 复用 `onArchiveSession` 恢复当前会话，回调不可用时保留侧栏入口分支。`scripts/check_archived_notice.py` 固定就地恢复分支、按钮状态、焦点交回与共用回调，结构 57 → 78、行为 12 → 16，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
