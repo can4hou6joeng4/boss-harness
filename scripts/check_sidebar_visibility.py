@@ -18,6 +18,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/sidebarVisibility.ts"
 SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
+STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
@@ -58,6 +59,21 @@ SIDEBAR_FRAGMENTS = (
     "const archivedTotal = dedupe(archivedSessions(allSessions, new Set(), true));",
     "{archivedEmptyNote(archivedTotal.length, archived.length)}",
     "const hiddenCount = hiddenSessionCount(allSessions, hidden, preferences.showArchived);",
+    "const archivedEmptyAction = useRef(false);",
+    "const archivedHeading = useRef<HTMLHeadingElement>(null);",
+    "ref={archivedHeading} tabIndex={-1}",
+    'className="empty-folder-action"',
+    "archivedEmptyAction.current = true;",
+    "props.onPreferencesChange({ ...preferences, showHidden: true });",
+    ">显示已隐藏的聊天</button>",
+    "archivedEmptyAction.current = false;",
+    "archivedHeading.current?.focus();",
+    "}, [archived.length]);",
+)
+STYLE_FRAGMENTS = (
+    ".empty-folder-action { margin-left: 6px; padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }",
+    ".empty-folder-action:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
+    ".sidebar-archived-section h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
 )
 
 NODE_SCRIPT = r"""
@@ -217,14 +233,20 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_sidebar_visibility.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_sidebar_visibility.py")
-    if "共 35 项结构、36 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_sidebar_visibility.py 检查 35 项结构、36 项行为")
+    if "共 49 项结构、36 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_sidebar_visibility.py 检查 49 项结构、36 项行为")
     return 2
 
 
 def check_sidebar_visibility() -> tuple[int, int]:
     structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
-    structure += _expect(SIDEBAR_FRAGMENTS, _read(SIDEBAR), SIDEBAR)
+    sidebar = _read(SIDEBAR)
+    structure += _expect(SIDEBAR_FRAGMENTS, sidebar, SIDEBAR)
+    structure += _expect(STYLE_FRAGMENTS, _read(STYLES), STYLES)
+    # 反向断言：归档空提示里的隐藏入口只出现一次，不能扩散到其它空态。
+    if sidebar.count(">显示已隐藏的聊天</button>") != 1:
+        raise ValueError(f"{SIDEBAR} 的隐藏入口只应出现在归档空提示中")
+    structure += 1
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

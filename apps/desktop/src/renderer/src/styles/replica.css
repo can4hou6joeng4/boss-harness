@@ -86,6 +86,10 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .sidebar-session:hover .session-overflow, .session-overflow:focus-visible, .session-overflow[aria-expanded="true"] { opacity: 1; }
 .sidebar-recents { margin: 4px 8px; display: flex; gap: 6px; align-items: center; background: transparent; border: 0; color: var(--text-faint); font-size: 12px; cursor: pointer; }
 .empty-folder-note { display: block; color: var(--text-faint); font-size: 11px; margin: 6px 0 12px 26px; }
+.empty-folder-action { margin-left: 6px; padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }
+.empty-folder-action:hover { color: var(--accent-cyan); }
+.empty-folder-action:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
+.sidebar-archived-section h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
 .sidebar-footer-link { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--text-faint); font-size: 11px; padding: 13px 10px; cursor: pointer; }
 .sidebar-footer-link kbd { margin-left: auto; }
 .sidebar-footer-link:hover { color: var(--text-main); }
