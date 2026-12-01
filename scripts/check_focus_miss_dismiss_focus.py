@@ -41,6 +41,9 @@ COMPONENT_FRAGMENTS = (
     "input?.focus();",
     "}, [focusMiss, threadId]);",
     'focusMissDismissFocus.current = threadId ?? "";',
+    '<div className="focus-miss-notice" data-focus-miss>',
+    '<p role="status">要定位的消息位于被放弃的分支上：',
+    '<p role="status">没有找到要定位的消息：',
 )
 
 MARK_FRAGMENTS = (
@@ -136,6 +139,10 @@ def _check_reverse() -> None:
         component.count("data-focus-miss-dismiss") != 1,
         "关闭提示标记应只出现在「知道了」按钮上",
     )
+    _reject(
+        'className="focus-miss-notice" role="status"' in component,
+        "定位失败提示容器不得整体带 live region，否则「知道了」按钮也会进入播报范围",
+    )
 
 
 def _run_node(target: Path) -> list:
@@ -179,8 +186,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_focus_miss_dismiss_focus.py")
     if "(#check_focus_miss_dismiss_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_focus_miss_dismiss_focus.py 链接")
-    if "共 20 项结构、4 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_focus_miss_dismiss_focus.py 检查 20 项结构、4 项行为")
+    if "共 23 项结构、4 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_focus_miss_dismiss_focus.py 检查 23 项结构、4 项行为")
 
 
 def check_focus_miss_dismiss_focus() -> tuple[int, int]:

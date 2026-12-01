@@ -661,7 +661,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         {isRunning && onInterrupt && <button type="button" ref={stopButton} data-composer-stop className="composer-stop" aria-label={stopping ? "正在停止任务" : "停止任务"} title={stopping ? "正在停止任务，请稍候" : "停止当前任务"} disabled={stopping} aria-busy={stopping || undefined} onClick={() => { stopFocus.current = "wait"; onInterrupt(); }}><IconStop size={15} /></button>}
       </div>
     </div>
-    {skillQueueNotice && <div className="composer-notice" role="status">{skillQueueNotice}<button type="button" className="composer-menu-retry" disabled={submitting} onClick={() => updateDraft(previous => ({ ...previous, skillIds: [] }))}>清除已选技能</button></div>}
+    {skillQueueNotice && <div className="composer-notice"><span role="status">{skillQueueNotice}</span><button type="button" className="composer-menu-retry" disabled={submitting} onClick={() => updateDraft(previous => ({ ...previous, skillIds: [] }))}>清除已选技能</button></div>}
     {(notice || readingAttachments || submitting) && <div className="composer-notice" role="status">{notice || (readingAttachments ? "正在读取附件…" : "正在转交消息…")}</div>}
     {uncertainQueue && <div className="composer-notice-actions">
       <button type="button" disabled={queueRestoreBusy} title={queueRestoreBusy ? "正在读取附件、转交消息或核对队列，请稍候" : undefined} onClick={restoreQueueSubmission}>恢复待确认消息</button>

@@ -1300,7 +1300,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_focus_miss_dismiss_focus.py`
 
-`scripts/check_focus_miss_dismiss_focus.py` 核对关闭消息定位失败提示后的键盘焦点：跨会话搜索定位到当前分支不可见的消息、或历史尚未载入时，会话区显示「没有找到要定位的消息」提示与「知道了」按钮；点击后提示关闭、定位目标清除，焦点随按钮退回页面根部。`ConversationArea.tsx` 在点击时按当前会话记录回执，等提示真正移除后结算：只有输入框存在且焦点仍在页面根部（或已随按钮脱离文档）时才把焦点交回消息输入框；切换会话、用户已移到别处或输入框不存在时不接管。「知道了」按钮带 `data-focus-miss-dismiss` 标记并继续调用 `onFocusMessage` 清除定位目标。`focusMissDismissFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 4 个用例，覆盖输入框存在与否和焦点是否仍在页面根部。共 20 项结构、4 项行为。
+`scripts/check_focus_miss_dismiss_focus.py` 核对关闭消息定位失败提示后的键盘焦点：跨会话搜索定位到当前分支不可见的消息、或历史尚未载入时，会话区显示「没有找到要定位的消息」提示与「知道了」按钮；点击后提示关闭、定位目标清除，焦点随按钮退回页面根部。`ConversationArea.tsx` 在点击时按当前会话记录回执，等提示真正移除后结算：只有输入框存在且焦点仍在页面根部（或已随按钮脱离文档）时才把焦点交回消息输入框；切换会话、用户已移到别处或输入框不存在时不接管。「知道了」按钮带 `data-focus-miss-dismiss` 标记并继续调用 `onFocusMessage` 清除定位目标；提示文字放在独立的 `role="status"` 段落中，「知道了」按钮不再位于 live region 内。`focusMissDismissFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 4 个用例，覆盖输入框存在与否和焦点是否仍在页面根部。共 23 项结构、4 项行为。
 
 ### `check_background_poll_refresh.py`
 
@@ -1332,7 +1332,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_queue_skill_notice.py`
 
-`scripts/check_queue_skill_notice.py` 核对运行中队列模式的技能提示：`queueSkillNotice.ts` 只在队列开启、意图为 `steering` 且技能数至少为 1 时返回固定提示，其他组合不打扰用户。行为侧用 Node 直接加载真实模块核对 9 个用例，覆盖两种意图、队列关闭、零与负技能数及多技能。共 7 项结构、9 项行为。
+`scripts/check_queue_skill_notice.py` 核对运行中队列模式的技能提示：`queueSkillNotice.ts` 只在队列开启、意图为 `steering` 且技能数至少为 1 时返回固定提示，其他组合不打扰用户。`Composer.tsx` 用独立 `role="status"` 承载提示文字，「清除已选技能」按钮移出 live region。行为侧用 Node 直接加载真实模块核对 9 个用例，覆盖两种意图、队列关闭、零与负技能数及多技能。共 8 项结构、9 项行为。
 
 ### `check_queue_skill_labels.py`
 

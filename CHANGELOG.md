@@ -1,3 +1,8 @@
+## 0.2.0-rc.986 - 2026-12-01
+
+- 焦点定位与技能队列提示的操作按钮移出 live region：消息定位失败提示容器整体带 `role="status"`，「知道了」按钮位于其中；`Composer.tsx` 的技能队列提示同样把「清除已选技能」按钮包在 live region 内，提示更新时按钮文案一并进入播报范围。[Issue #4106](https://github.com/can4hou6joeng4/boss-harness/issues/4106) `ConversationArea.tsx` 把定位失败文字放到独立 `role="status"` 段落，`Composer.tsx` 用独立 `role="status"` 承载技能提示文字，操作按钮移出播报范围；布局与既有焦点回执不变。`scripts/check_focus_miss_dismiss_focus.py` 结构 20 → 23，`scripts/check_queue_skill_notice.py` 结构 7 → 8，均新增反向断言禁止容器整体带 live region，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.986` 和 Python `0.2.0rc986`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.985 - 2026-12-01
 
 - 归档提示拆分 live region 并在恢复成功后播报：归档会话输入区的提示容器同时带 `role="status"` 与「恢复聊天」「在侧栏显示已归档」按钮，live region 更新时操作按钮一并进入播报范围；恢复成功后被归档提示与按钮直接消失，没有任何播报。[Issue #4104](https://github.com/can4hou6joeng4/boss-harness/issues/4104) `archivedNotice.ts` 新增 `archivedRestoreAnnouncement(restored)`：未恢复返回空串，成功后返回「聊天已恢复，可以继续对话。」；`ConversationArea.tsx` 把提示文字交给独立 `role="status"` 元素、按钮移出 live region，并用视觉隐藏的 `role="status"` 区域播报恢复成功，再次恢复前先清空以便重复播报；提示容器保留 `tabIndex={-1}` 供入口消失后的焦点交接。`scripts/check_archived_notice.py` 固定新结构并新增恢复播报行为断言，结构 89 → 101（含成功分支不得立即解除忙碌的反向断言）、行为 16 → 19，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。

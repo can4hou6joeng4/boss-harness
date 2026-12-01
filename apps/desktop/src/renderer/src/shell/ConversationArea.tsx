@@ -1327,10 +1327,10 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             onDismissModelRetry();
           })} />}
           {running && <div className="agent-running-indicator" role="status"><span /><span /><span /><p>{currentModelRetry?.phase === "waiting" ? "等待模型重试…" : "正在处理任务…"}</p></div>}
-          {focusMiss && <div className="focus-miss-notice" role="status" data-focus-miss>
+          {focusMiss && <div className="focus-miss-notice" data-focus-miss>
             {focusOffBranch
-              ? <p>要定位的消息位于被放弃的分支上：跨会话搜索覆盖完整日志，当前分支的会话视图不显示它。可在「会话分支」切回该分支后再定位。</p>
-              : <p>没有找到要定位的消息：它可能位于被放弃的分支上，或历史尚未载入。</p>}
+              ? <p role="status">要定位的消息位于被放弃的分支上：跨会话搜索覆盖完整日志，当前分支的会话视图不显示它。可在「会话分支」切回该分支后再定位。</p>
+              : <p role="status">没有找到要定位的消息：它可能位于被放弃的分支上，或历史尚未载入。</p>}
             <button type="button" data-focus-miss-dismiss onClick={() => {
               focusMissDismissFocus.current = threadId ?? "";
               setFocusMiss(false);
