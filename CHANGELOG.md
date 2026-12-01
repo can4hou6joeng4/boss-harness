@@ -1,3 +1,8 @@
+## 0.2.0-rc.925 - 2026-12-01
+
+- 上下文面板动作结束后保持键盘焦点：会话上下文面板的「刷新预算」「核对摘要状态」「生成整理计划」「开始压缩」「取消压缩」在动作期间禁用或整块替换，焦点从按钮退回页面，动作结束、控件恢复或替换后焦点不会回来。[Issue #3983](https://github.com/can4hou6joeng4/boss-harness/issues/3983) 新增 `contextPanelFocus.ts` 纯函数，`ContextPanel.tsx` 在点击时记录回执，等对应的忙碌态（`reading` / `planning` / `starting` / `cancelInFlight`）真正出现、再回到终态（成功或失败）后结算：原按钮恢复可用时交回该按钮；「开始压缩」后计划区被任务区替换、「取消压缩」后任务结束导致按钮消失时，按安全顺序回退到「核对摘要状态」或「刷新预算」；用户已移到别处时不抢占。`scripts/check_context_panel_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.925` 和 Python `0.2.0rc925`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.924 - 2026-12-01
 
 - 任务核对结束后保持键盘焦点：运行状态面板的每个运行中任务都有「核对持久记录」按钮，核对期间按钮禁用并显示「核对中…」，焦点从按钮退回页面，核对结束、按钮恢复后焦点不会回来。[Issue #3981](https://github.com/can4hou6joeng4/boss-harness/issues/3981) 新增 `cockpitTaskCheckFocus.ts` 纯函数，`CockpitModal.tsx` 的 `OwnerRow` 在点击时记录回执，等 `check.loading` 真正进入忙碌态、再回到终态（成功或失败）后结算：按钮恢复可用时交回该按钮，用户已移到别处或任务结束导致按钮不存在时不抢占。`scripts/check_task_check_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
