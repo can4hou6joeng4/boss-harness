@@ -1,3 +1,8 @@
+## 0.2.0-rc.930 - 2026-12-01
+
+- 停止任务结束后保持键盘焦点：输入区的「停止任务」按钮在请求在途时禁用并显示「正在停止任务」，焦点从按钮退回页面根部；停止失败（内核回报没有可停止回合或请求出错）时按钮恢复可点击，停止成功后回合结束、按钮消失，焦点都不会回来。[Issue #3993](https://github.com/can4hou6joeng4/boss-harness/issues/3993) 新增 `stopTaskFocus.ts` 纯函数，`Composer.tsx` 在点击时记录回执，等 `stopping` 真正进入忙碌态、再回到终态后结算：停止失败且按钮仍在时把焦点交回「停止任务」；停止成功导致按钮消失时把焦点交回输入框，便于继续输入；用户已移到别处时不抢占。`scripts/check_stop_task_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.930` 和 Python `0.2.0rc930`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.929 - 2026-12-01
 
 - 删除技能失败后保持键盘焦点：「删除技能」确认弹窗的「删除技能」在删除期间禁用并显示「正在删除…」，焦点从按钮退回页面根部；删除成功会关闭弹窗并沿用既有的列表焦点，但删除失败（目录里还有其它文件、摘要已变化或内核报错）时弹窗保留、错误提示出现、按钮恢复可点击，焦点不会回来。[Issue #3991](https://github.com/can4hou6joeng4/boss-harness/issues/3991) 新增 `deleteSkillFocus.ts` 纯函数，`DeleteSkillDialog.tsx` 在提交时记录回执，等 `deleting` 真正进入忙碌态、再回到终态后结算：触发按钮存在且焦点仍在页面根部或动作区时把焦点交回「删除技能」；删除成功在关闭前清除回执，不覆盖既有列表焦点；用户已移到别处时不抢占。`scripts/check_delete_skill_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。

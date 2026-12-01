@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useId, forwardRef } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useId, forwardRef } from "react";
 import { IconPlus, IconSend, IconStop, IconShield, IconChevronDown, IconCheck, IconClose, IconFolder, IconSparkles, IconSettings, IconSearch, IconBranch, IconChat, IconLock } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { SlashCommandList, filterSlashCommands, slashMenuVisible, type SlashCommandItem } from "../components/SlashCommandList";
@@ -16,6 +16,7 @@ import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import { createComposerDraft, clearTransferredDraft, composerSendResult, composedMessageText, draftQueueIntent, withQueueIntent, MAX_MESSAGE_TEXT_LENGTH, MAX_TURN_SKILLS, type ComposerDraft, type UpdateComposerDraft, type ComposerSend, type ComposerSendOutcome, type ComposerQueue, type QueueIntent, type QueueSubmission, type CheckQueueSubmission } from "../data/composerDraft";
 import { queueSkillNotice } from "../data/queueSkillNotice";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
+import { shouldFocusStopTaskTarget } from "../data/stopTaskFocus";
 import "../styles/composer-menus.css";
 
 export interface ComposerProps {
@@ -87,6 +88,29 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   const readingRef = useRef(false);
   const sendingRef = useRef(false);
   const alive = useRef(true);
+  /** 停止回执：请求在途时按钮禁用，结束后把焦点交回按钮或输入框。 */
+  const stopFocus = useRef<"wait" | "loading" | null>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const pending = stopFocus.current;
+    if (!pending) return;
+    if (stopping) { stopFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    stopFocus.current = null;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body;
+    const onTrigger = active === stopButton.current || (active instanceof HTMLElement && active.dataset.composerStop !== undefined);
+    if (isRunning) {
+      const button = stopButton.current;
+      if (!shouldFocusStopTaskTarget(button !== null, idle, onTrigger)) return;
+      button?.focus();
+      return;
+    }
+    // 停止成功：回合结束、停止按钮消失，焦点交回输入框便于继续输入。
+    const input = inputRef.current;
+    if (!shouldFocusStopTaskTarget(input !== null, idle, onTrigger)) return;
+    input?.focus();
+  }, [stopping, isRunning]);
   const [pendingQueueRestore, setPendingQueueRestore] = useState<{ draft: ComposerDraft; intent: QueueIntent } | null>(null);
   const lastValue = useRef(value), valueVersion = useRef(0);
   if (lastValue.current !== value) { lastValue.current = value; valueVersion.current += 1; }
@@ -634,7 +658,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           </Popover>
         </div>
         <button type="button" className="composer-submit" aria-label={queueModeActive ? queueIntent === "steering" ? "转向当前回合" : "排入后续回合" : "发送消息"} title={queueModeActive ? queueIntent === "steering" ? "转向当前回合 · Enter" : "排入后续回合 · Enter" : submitting ? "正在转交消息" : "发送 · Enter"} disabled={archived || (blocked && !isRunning) || readingAttachments || submitting || (!value.trim() && !attachments.length)} onClick={() => { void submit(); }}><IconSend size={18} /></button>
-        {isRunning && onInterrupt && <button type="button" className="composer-stop" aria-label={stopping ? "正在停止任务" : "停止任务"} title={stopping ? "正在停止任务，请稍候" : "停止当前任务"} disabled={stopping} aria-busy={stopping || undefined} onClick={onInterrupt}><IconStop size={15} /></button>}
+        {isRunning && onInterrupt && <button type="button" ref={stopButton} data-composer-stop className="composer-stop" aria-label={stopping ? "正在停止任务" : "停止任务"} title={stopping ? "正在停止任务，请稍候" : "停止当前任务"} disabled={stopping} aria-busy={stopping || undefined} onClick={() => { stopFocus.current = "wait"; onInterrupt(); }}><IconStop size={15} /></button>}
       </div>
     </div>
     {skillQueueNotice && <div className="composer-notice" role="status">{skillQueueNotice}<button type="button" className="composer-menu-retry" disabled={submitting} onClick={() => updateDraft(previous => ({ ...previous, skillIds: [] }))}>清除已选技能</button></div>}
