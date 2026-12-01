@@ -233,9 +233,10 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
         // 回执中的 generation 用于识别此后的内核重建（含崩溃后的自动恢复）。
         onModelPendingRestartChange?.(true, result.generation);
+        // 两种结果都要说明生效方式：端点与模型同样要等内核以新配置重启。
         setModelNotice(result.view.encryptionAvailable
           ? "模型配置已保存；重启内核后生效。"
-          : "端点与模型已保存；系统凭据加密不可用，凭据未保存。");
+          : "端点与模型已保存；系统加密不可用，凭据未保存；重启内核后生效。");
       })
       .catch(cause => {
         if (!mounted.current) return;
