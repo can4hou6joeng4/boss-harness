@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PROTOCOL_VERSION, type AutoCompactionSource } from "@boss-harness/protocol";
+import { modalReturnTarget, modalTriggerSource, modalTriggerUsable, shouldRepairModalFocus } from "../data/modalFocus";
 import appIcon from "../../../../resources/icon.png";
 import {
   IconCheck,
@@ -327,7 +328,9 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     const dialog = dialogRef.current;
     const backdrop = backdropRef.current;
     if (!dialog || !backdrop) return;
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // 菜单项打开设置时它会随菜单卸载；浮层内的焦点沿锚点解析到持久按钮，
+    // 读到页面根部时记 null，交给下一帧修复判定。
+    const previousFocus = modalTriggerSource(document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const previousOverflow = document.body.style.overflow;
     const siblings = Array.from(document.body.children)
       .filter((element): element is HTMLElement => element instanceof HTMLElement && element !== backdrop)
@@ -376,7 +379,15 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
       document.removeEventListener("focusin", handleFocus);
       siblings.forEach(({ element, wasInert }) => { element.inert = wasInert; });
       document.body.style.overflow = previousOverflow;
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+      // 遮罩关闭走 mousedown，清理里同步聚焦会被浏览器随后的默认行为抢走；下一帧确认
+      // 焦点确实丢失才重试。触发按钮随菜单卸载时两者都不可用，不强行移动焦点。
+      const previousUsable = modalTriggerUsable(previousFocus !== null, previousFocus !== null && previousFocus.isConnected, previousFocus !== null && previousFocus.closest("[inert]") !== null, previousFocus === document.body);
+      if (modalReturnTarget(previousUsable, false) === "trigger") previousFocus?.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (!shouldRepairModalFocus(active !== null && active.isConnected, active === document.body)) return;
+        if (previousFocus !== null && previousFocus.isConnected && previousFocus.closest("[inert]") === null) previousFocus.focus({ preventScroll: true });
+      });
     };
   }, [isOpen]);
 
