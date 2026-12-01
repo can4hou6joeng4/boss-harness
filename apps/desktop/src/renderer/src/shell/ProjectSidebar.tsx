@@ -42,12 +42,13 @@ export function ProjectSidebar(props: Props) {
   // 关闭「显示已隐藏」时隐藏会话从所有分组消失；开启后原样列出并带标记，便于取消隐藏。
   const included = (sessions: SessionItem[]) => nonArchivedSessions(sessions, hidden, preferences.showHidden);
   const all = dedupe(included(allSessions));
+  // 菜单计数与分组使用同一份结果，避免菜单按全部归档、分组却按可见条目计数。
   // 归档会话只在「已归档」分组出现，不混进项目列表与最近聊天。
   const archived = dedupe(archivedSessions(allSessions, hidden, preferences.showHidden));
   // 不受隐藏开关影响的归档总数：用于区分「没有归档」与「归档都已隐藏」。
   const archivedTotal = dedupe(archivedSessions(allSessions, new Set(), true));
-  // 菜单计数与分组使用同一份结果，避免菜单按全部归档、分组却按可见条目计数。
-  const hiddenCount = hiddenSessionCount(allSessions, hidden);
+  // 菜单计数只统计当前显示选项下会出现的会话：归档分组关闭时，隐藏归档不会因开启隐藏开关而显示。
+  const hiddenCount = hiddenSessionCount(allSessions, hidden, preferences.showArchived);
   const pinnedSessions = all.filter(session => props.pinned.includes(session.id));
   // 待处理分组只做聚合，不改变各会话在项目/最近列表中的原有位置；待审批也计入。
   const attention = dedupe(attentionSessions(allSessions, hidden, preferences.showHidden, props.approvalCounts));

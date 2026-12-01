@@ -35,9 +35,12 @@ export function archivedEmptyNote(total: number, visible: number): string {
 /**
  * 「显示已隐藏的聊天」的计数：只统计当前列表中真实存在的隐藏会话。
  * 持久化 id 可能指向已删除或尚未加载的会话，直接按集合大小计数会虚高。
+ * `includeArchived` 为 false 时排除归档会话：归档分组关闭时，开启隐藏开关也不会显示它们。
  */
-export function hiddenSessionCount(sessions: SessionItem[], hidden: ReadonlySet<string>): number {
-  return new Set(sessions.filter(session => hidden.has(session.id)).map(session => session.id)).size;
+export function hiddenSessionCount(sessions: SessionItem[], hidden: ReadonlySet<string>, includeArchived = true): number {
+  return new Set(sessions
+    .filter(session => hidden.has(session.id) && (includeArchived || session.archived !== true))
+    .map(session => session.id)).size;
 }
 
 /** 上一回合以 error / blocked 结束；运行中或等待预检的会话不计入，避免重复提示。 */
