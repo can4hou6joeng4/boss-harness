@@ -1,3 +1,8 @@
+## 0.2.0-rc.947 - 2026-12-01
+
+- 统一审批徽标轮询的页面可见性判定：主壳待审批徽标的 30 秒轮询此前用两种口径判断窗口是否可见——单飞执行门写「非 hidden 即视为可见」，`visibilitychange` 监听才写「等于 visible」；其余刷新点都已统一经 `shouldRefreshOnVisibility` 只接受 `"visible"`，主壳是最后一处旧口径，静态检查也覆盖不到。[Issue #4027](https://github.com/can4hou6joeng4/boss-harness/issues/4027) `AppShell.tsx` 导入 `shouldRefreshOnVisibility`，单飞门与 `visibilitychange` 监听共用该判定，清理时仍移除监听；隐藏页面不轮询的既有行为保持不变。`scripts/check_background_poll_refresh.py` 增加主壳接线断言（导入、单飞门、监听回调、监听添加 / 移除各一次）与反向断言（不得出现「非 hidden 即视为可见」或内联 `=== "visible"`），结构计数 20 → 26，行为 4 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 源码候选更新为 npm `0.2.0-rc.947` 和 Python `0.2.0rc947`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.946 - 2026-12-01
 
 - 驾驶舱打开时恢复上次查看的分区：运行状态面板此前每次都回到「总览」，常看审批、队列或工具目录的用户需要反复切换。[Issue #4025](https://github.com/can4hou6joeng4/boss-harness/issues/4025) 新增 `cockpitTabPreference.ts`：记录键沿用 `UI_STORAGE_PREFIX` 命名空间，解析只接受 `overview` / `turns` / `approvals` / `catalog` 的精确匹配，首次打开、记录损坏或存储不可用时回到总览；读取与写入分别捕获存储异常；`CockpitModal.tsx` 以 `readCockpitTab()` 初始化活动分区，键盘导航与点击统一经 `selectTab` 更新界面并写入记录。`scripts/check_cockpit_tab_preference.py` 静态核对模块与组件接线，并用 Node 注入可控 `localStorage` 核对 14 个解析、读写与异常回退用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。

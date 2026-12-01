@@ -1292,7 +1292,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_background_poll_refresh.py`
 
-`scripts/check_background_poll_refresh.py` 核对页面重新可见时立即刷新运行中的摘要与压缩任务：两类任务的轮询由 `setInterval` 兜底事件推送，窗口隐藏期间浏览器会节流定时器；`useSessionBranches.ts` 与 `useContextPanel.ts` 把轮询体抽成同一个函数，`setInterval` 与 `visibilitychange` 监听共用，页面重新可见时立即补跑一次，清理时同步移除监听；不得保留内联定时器回调，也不得把「非 hidden」当作可见。`visibilityRefresh.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 4 个用例（`visible` / `hidden` / 空串 / `prerender`）。共 20 项结构、4 项行为。
+`scripts/check_background_poll_refresh.py` 核对页面重新可见时立即刷新运行中的摘要与压缩任务：两类任务的轮询由 `setInterval` 兜底事件推送，窗口隐藏期间浏览器会节流定时器；`useSessionBranches.ts` 与 `useContextPanel.ts` 把轮询体抽成同一个函数，`setInterval` 与 `visibilitychange` 监听共用，页面重新可见时立即补跑一次，清理时同步移除监听；主壳 `AppShell.tsx` 的待审批徽标轮询由单飞刷新执行，单飞门与可见性监听同样只经 `shouldRefreshOnVisibility` 判定；不得保留内联定时器回调，也不得把「非 hidden」当作可见或内联比较可见性。`visibilityRefresh.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 4 个用例（`visible` / `hidden` / 空串 / `prerender`）。共 26 项结构、4 项行为。
 
 ### `check_export_save_focus.py`
 
