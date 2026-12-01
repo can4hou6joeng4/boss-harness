@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """核对通知弹窗的后台刷新提示与键盘焦点。
 
-通知弹窗首次读取成功后，定时器、窗口聚焦与审批事件会静默重读列表。读取失败时不能
+通知弹窗首次读取成功后，定时器、窗口聚焦、页面重新可见与审批事件会静默重读列表。读取失败时不能
 用错误页替换已有列表，但也不能完全静默：这里固定保留列表、提示可能过期、刷新成功
 清除提示的状态与顺序，并用 Node 直接加载真实 `notificationRefresh.ts` 核对文案归一化。
 
@@ -92,6 +92,11 @@ DIALOG_FRAGMENTS = (
     'querySelector<HTMLButtonElement>(".notification-empty button")?.focus();',
     "if (rows.length) rows[0]?.focus();",
     "restoreAfterReload.current = false;",
+    'import { shouldRefreshOnVisibility } from "../data/visibilityRefresh";',
+    "const refreshIfVisible = () => { if (shouldRefreshOnVisibility(document.visibilityState)) refreshView(); };",
+    "const timer = window.setInterval(refreshIfVisible, 15_000);",
+    'document.addEventListener("visibilitychange", refreshIfVisible);',
+    'document.removeEventListener("visibilitychange", refreshIfVisible);',
 )
 
 STYLE_FRAGMENTS = (
@@ -262,8 +267,8 @@ def _check_documentation() -> None:
     docs = _read(DOCS)
     if "`check_notifications_dialog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notifications_dialog.py")
-    if "共 78 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 78 项结构、25 项行为")
+    if "共 83 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 83 项结构、25 项行为")
 
 
 def check_notifications_dialog() -> tuple[int, int]:
@@ -288,6 +293,11 @@ def check_notifications_dialog() -> tuple[int, int]:
         raise ValueError(f"{DIALOG} 的到期计时推进不得改写最近成功刷新时间")
     if dialog.count("updatedAt: now") != 1:
         raise ValueError(f"{DIALOG} 的最近成功刷新时间只能在成功读取时写入一次")
+    # 可见性补齐：不得退回隐式比较 hidden；监听必须添加与移除各一次。
+    if 'document.visibilityState !== "hidden"' in dialog:
+        raise ValueError(f"{DIALOG} 的轮询不得把非 hidden 当作可见")
+    if dialog.count('document.addEventListener("visibilitychange", refreshIfVisible);') != 1 or dialog.count('document.removeEventListener("visibilitychange", refreshIfVisible);') != 1:
+        raise ValueError(f"{DIALOG} 的可见性监听必须添加与移除各一次")
     # 首次聚焦只能发生一次，刷新恢复入口也只能有一处；焦点不得在写入列表前移动。
     if dialog.count("initialFocusDone.current = true") != 1:
         raise ValueError(f"{DIALOG} 的首次聚焦标记必须且只能设置一次")

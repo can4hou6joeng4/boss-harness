@@ -1,3 +1,8 @@
+## 0.2.0-rc.945 - 2026-12-01
+
+- 通知面板在页面重新可见时立即刷新列表与倒计时：面板打开期间每 15 秒静默重读，窗口隐藏时跳过；此前只监听 `focus`，窗口重新可见但未获得焦点时，审批列表与到期倒计时最多滞后一个被拉长的间隔。[Issue #4022](https://github.com/can4hou6joeng4/boss-harness/issues/4022) `NotificationsDialog.tsx` 复用 `shouldRefreshOnVisibility`，15 秒轮询与 `visibilitychange` 回调共用 `refreshIfVisible`，页面可见时立即补跑一次，清理时移除监听；隐藏期间仍不轮询。`scripts/check_notifications_dialog.py` 的结构断言增至 83 项，核对复用判定、监听添加 / 移除各一次并禁止退回「非 hidden 即可见」，行为用例 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 源码候选更新为 npm `0.2.0-rc.945` 和 Python `0.2.0rc945`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.944 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.943` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.943`，记录该预发布聚合 rc.939–rc.943 五个源码候选（rc.938 状态同步不计）、annotated tag `a777cf58` 与提交 `bcb2c5bf`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46566914674）；「已具备」补充页面重新可见时立即刷新分支摘要与压缩任务、相对时间、审批倒计时与驾驶舱时钟。[Issue #4021](https://github.com/can4hou6joeng4/boss-harness/issues/4021)
