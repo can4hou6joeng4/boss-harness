@@ -50,6 +50,21 @@ COMPONENT_FRAGMENTS = (
     'onClose={() => { if (!deleteBusy) setDeleteSession(null); }} closeDisabled={deleteBusy}',
 )
 
+AST_SCRIPT = "scripts/queue_focus_ast.mjs"
+AST_REFS = "deleteFocus"
+AST_CALLS = "shouldFocusDeleteChatTarget,setDeleteBusy"
+AST_BODY = """const pending = deleteFocus.current;
+if (!pending) return;
+if (!deleteSession) { deleteFocus.current = null; return; }
+if (deleteBusy) { deleteFocus.current = "loading"; return; }
+if (pending !== "loading") return;
+deleteFocus.current = null;
+const active = document.activeElement;
+const idle = active === null || active === document.body;
+const onTrigger = active === deleteButton.current || (active instanceof HTMLElement && active.dataset.deleteChatAction !== undefined);
+if (!shouldFocusDeleteChatTarget(deleteButton.current !== null, idle, onTrigger)) return;
+deleteButton.current?.focus();"""
+
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { shouldFocusDeleteChatTarget } = await import(pathToFileURL(process.argv[1]).href);
@@ -119,6 +134,78 @@ def _check_structure() -> int:
     return count
 
 
+def _run_ast() -> dict:
+    try:
+        result = subprocess.run(
+            ["node", str(ROOT / AST_SCRIPT), str(ROOT / COMPONENT), "AppShell", AST_REFS, AST_CALLS],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 删除聊天焦点 AST 分析超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 删除聊天焦点 AST 分析失败，请核对 Node.js 24+ 与 scripts/queue_focus_ast.mjs"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的删除聊天焦点 AST 报告") from None
+    if not isinstance(report, dict):
+        raise ValueError("Node 返回的删除聊天焦点 AST 报告不是对象")
+    if "error" in report:
+        raise ValueError(f"删除聊天焦点 AST 分析失败：{report['error']}")
+    return report
+
+
+def _check_ast() -> int:
+    report = _run_ast()
+    if report.get("hookImportSource") != "react":
+        raise ValueError("useLayoutEffect 必须从 react 导入")
+    if report.get("hookLocalNames") != ["useLayoutEffect"]:
+        raise ValueError("useLayoutEffect 只能有一个未改名的导入")
+    _reject(bool(report.get("hookShadowDeclarations")), "组件内不得遮蔽 useLayoutEffect")
+    direct = [hook for hook in report.get("directHooks", [])
+              if any(item.get("ref") == "deleteFocus" for item in hook.get("firstBindings", []))]
+    if len(direct) != 1:
+        raise ValueError(f"必须恰有一处直接读取 deleteFocus 的结算 useLayoutEffect，实际 {len(direct)}")
+    hook = direct[0]
+    _reject(any(item.get("line", 0) < hook.get("line", 0) for item in report.get("topLevelReturns", [])),
+            "结算 useLayoutEffect 之前不得有顶层 return")
+    _reject(any(any(item.get("ref") == "deleteFocus" for item in nested.get("firstBindings", []))
+                for nested in report.get("nestedHooks", [])),
+            "结算 useLayoutEffect 不能嵌在函数或条件里")
+    if hook.get("body") != AST_BODY:
+        raise ValueError("删除结算的语句序列与既有实现不一致")
+    assignments = [item for item in report.get("refAssignments", []) if item.get("ref") == "deleteFocus"]
+    if len(assignments) != 5:
+        raise ValueError(f"deleteFocus.current 必须恰有五处赋值，实际 {len(assignments)}")
+    wait = [item for item in assignments if item.get("rhs") == '"wait"'
+            and item.get("container") == "confirmDeleteSession" and item.get("hookLine") is None]
+    reset_closed = [item for item in assignments if item.get("rhs") == "null"
+                    and item.get("ifCondition") == "!deleteSession"]
+    loading = [item for item in assignments if item.get("rhs") == '"loading"'
+               and item.get("ifCondition") == "deleteBusy"]
+    reset_settle = [item for item in assignments if item.get("rhs") == "null"
+                    and item.get("ifCondition") is None and item.get("hookLine") == hook.get("line")]
+    reset_success = [item for item in assignments if item.get("rhs") == "null"
+                     and item.get("container") == "confirmDeleteSession" and item.get("hookLine") is None]
+    if len(wait) != 1 or len(reset_closed) != 1 or len(loading) != 1 or len(reset_settle) != 1 or len(reset_success) != 1:
+        raise ValueError("删除回执的提交、等待、结算与两处清除必须各有一处")
+    calls = [item for item in report.get("calls", []) if item.get("name") == "shouldFocusDeleteChatTarget"]
+    if len(calls) != 1 or calls[0].get("args") != ["deleteButton.current !== null", "idle", "onTrigger"] \
+            or calls[0].get("hookLine") != hook.get("line"):
+        raise ValueError("接管判定必须在结算 useLayoutEffect 内按按钮、空闲与触发标记试算一次")
+    busy = [item for item in report.get("calls", [])
+            if item.get("name") == "setDeleteBusy" and item.get("args") == ["true"]]
+    if len(busy) != 1 or wait[0].get("line", 0) >= busy[0].get("line", 0):
+        raise ValueError("提交时必须先记录回执，再进入忙碌态")
+    return 9
+
+
 def _check_reverse() -> None:
     data = _read(TARGET)
     component = _read(COMPONENT)
@@ -185,7 +272,7 @@ def _check_behaviors() -> int:
     return len(EXPECTED)
 
 
-def _check_documentation() -> None:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     heading = "### `check_delete_chat_focus.py`"
     if heading not in docs:
@@ -196,15 +283,16 @@ def _check_documentation() -> None:
     following = section.find("\n### ")
     if following >= 0:
         section = section[:following]
-    if "共 23 项结构、6 项行为" not in section:
-        raise ValueError(f"{DOCS} 需在 check_delete_chat_focus.py 小节说明检查 23 项结构、6 项行为")
+    if f"共 {structure} 项结构、{behavior} 项行为" not in section:
+        raise ValueError(f"{DOCS} 需在 check_delete_chat_focus.py 小节说明检查 {structure} 项结构、{behavior} 项行为")
 
 
 def check_delete_chat_focus() -> tuple[int, int]:
     structure = _check_structure()
+    structure += _check_ast()
     _check_reverse()
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 

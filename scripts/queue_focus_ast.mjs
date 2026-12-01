@@ -56,6 +56,22 @@ for (const statement of sf.statements) {
     }
   }
 }
+// 组件也可能由 forwardRef / memo 包裹：在顶层变量初始化的调用里查找同名的具名函数表达式。
+if (!component) {
+  const findNamed = node => {
+    if (ts.isFunctionExpression(node) && node.name?.text === componentName && ts.isBlock(node.body)) return node;
+    let found = null;
+    ts.forEachChild(node, child => { if (!found) found = findNamed(child); });
+    return found;
+  };
+  for (const statement of sf.statements) {
+    if (component || !ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (component || !declaration.initializer || !ts.isCallExpression(declaration.initializer)) continue;
+      component = findNamed(declaration.initializer);
+    }
+  }
+}
 if (!component?.body) fail(`找不到 ${componentName} 函数声明`);
 
 const functionName = node => {
