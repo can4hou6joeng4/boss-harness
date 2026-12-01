@@ -7,7 +7,8 @@
 `clearInterval` 与 `document` 的可见性监听，由 Node 直接加载真实模块，核对
 默认定时器周期、首次渲染不刷新、回调触发 dispatch、页面可见/隐藏时的刷新、
 注册与移除监听、清理停止定时器、`active=false` 不注册定时器与监听，以及
-每次渲染重新取当前时刻。
+每次渲染重新取当前时刻。结构侧另核对审批倒计时与驾驶舱时钟都复用该 hook，
+不再各自维护 15 秒定时器。
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SOURCE = "apps/desktop/src/renderer/src/data/useLocalNow.ts"
 VISIBILITY = "apps/desktop/src/renderer/src/data/visibilityRefresh.ts"
+DEADLINE = "apps/desktop/src/renderer/src/components/ApprovalDeadline.tsx"
+COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
 
 EXPECTED = 16
 
@@ -141,6 +144,17 @@ FRAGMENTS = (
     "return Date.now();",
 )
 
+DEADLINE_FRAGMENTS = (
+    'import { useLocalNow } from "../data/useLocalNow";',
+    "const now = useLocalNow();",
+)
+
+COCKPIT_FRAGMENTS = (
+    'import { useLocalNow } from "../data/useLocalNow";',
+    "const now = useLocalNow(isOpen);",
+    "const elapsedSeconds = updatedAt === null ? 0 : Math.max(0, (now - updatedAt) / 1000);",
+)
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -198,14 +212,27 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_local_now.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_local_now.py")
-    if "共 18 项结构、16 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 18 项结构、16 项行为")
+    if "共 27 项结构、16 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 27 项结构、16 项行为")
     return 2
+
+
+def _check_consumers() -> int:
+    deadline = _read(DEADLINE)
+    cockpit = _read(COCKPIT)
+    checked = _expect(DEADLINE_FRAGMENTS, deadline, DEADLINE)
+    checked += _expect(COCKPIT_FRAGMENTS, cockpit, COCKPIT)
+    for name, text in ((DEADLINE, deadline), (COCKPIT, cockpit)):
+        for banned, reason in (("setInterval", "不得自建定时器"), ("setNow", "不得保留本地时钟状态")):
+            if banned in text:
+                raise ValueError(f"{name} {reason}，必须复用本机时间 hook")
+            checked += 1
+    return checked
 
 
 def check_local_now() -> tuple[int, int]:
     source = _read(SOURCE)
-    structure = _check_source(source)
+    structure = _check_source(source) + _check_consumers()
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
