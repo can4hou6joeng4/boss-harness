@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
 import { TitleBar } from "./TitleBar";
 import { NavigationRail, type WorkspacePage } from "./NavigationRail";
 import { ProjectSidebar, type SidebarPreferences } from "./ProjectSidebar";
@@ -8,6 +8,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import type { ContextEditReadResponse, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import { ContextEditDialog } from "../components/ContextEditDialog";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
+import { shouldFocusRenameTarget } from "../data/renameSessionFocus";
 import { RightPanel } from "./RightPanel";
 import { LoginBrowserPanel } from "./LoginBrowserPanel";
 import { LoginChoice } from "../components/LoginChoice";
@@ -247,6 +248,27 @@ export function AppShell(props: AppShellProps) {
   const [newProject, setNewProject] = useState(false), [projectName, setProjectName] = useState("");
   const [rename, setRename] = useState<SessionItem | null>(null), [name, setName] = useState(""), [renameBusy, setRenameBusy] = useState(false);
   const [deleteSession, setDeleteSession] = useState<SessionItem | null>(null), [deleteBusy, setDeleteBusy] = useState(false);
+  /** 重命名回执：保存期间控件禁用，失败后把焦点交回触发控件。 */
+  const renameFocus = useRef<{ trigger: "input" | "save"; phase: "wait" | "loading" } | null>(null);
+  const renameInput = useRef<HTMLInputElement>(null);
+  const renameSave = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const pending = renameFocus.current;
+    if (!pending) return;
+    if (!rename) { renameFocus.current = null; return; }
+    if (renameBusy) { renameFocus.current = { ...pending, phase: "loading" }; return; }
+    if (pending.phase !== "loading") return;
+    renameFocus.current = null;
+    const active = document.activeElement;
+    const idle = active === null || active === document.body;
+    const onTrigger = active instanceof HTMLElement && active.dataset.renameAction !== undefined;
+    const preferred = pending.trigger === "input" ? renameInput.current : renameSave.current;
+    const fallback = pending.trigger === "input" ? renameSave.current : renameInput.current;
+    // 触发控件恢复可用时交回它；否则回退到另一个仍可用的控件。
+    const target = preferred !== null && !preferred.disabled ? preferred : fallback !== null && !fallback.disabled ? fallback : null;
+    if (!shouldFocusRenameTarget(target !== null, idle, onTrigger)) return;
+    target?.focus();
+  }, [renameBusy, rename]);
   const [renameProject, setRenameProject] = useState<ProjectFolder | null>(null), [folderName, setFolderName] = useState("");
   const [removeProject, setRemoveProject] = useState<ProjectFolder | null>(null);
   /** 分别在启动时恢复，不长期保留可能含已删除内容的原始存储快照。 */
@@ -551,6 +573,9 @@ export function AppShell(props: AppShellProps) {
       setRename(null);
       return;
     }
+    // 提交来源：回车停留在输入框，点击时焦点在「保存」按钮。
+    const active = document.activeElement;
+    renameFocus.current = { trigger: active === renameSave.current ? "save" : "input", phase: "wait" };
     setRenameBusy(true);
     let renamed = false;
     try { renamed = await props.onRenameSession(target, nextName); }
@@ -560,6 +585,8 @@ export function AppShell(props: AppShellProps) {
     // 内核已成为标题的唯一真值来源：清掉旧别名，避免本机显示名与持久化标题分叉。
     const id = target.id;
     setAliases(previous => { if (!(id in previous)) return previous; const next = { ...previous }; delete next[id]; return next; });
+    // 成功会关闭弹窗，不结算焦点回执。
+    renameFocus.current = null;
     setRename(null);
   };
   const confirmDeleteSession = async () => {
@@ -808,7 +835,7 @@ export function AppShell(props: AppShellProps) {
               setApprovalReadFailed(false);
             }} onClose={() => setNotifications(false)} />}
     {newProject && <ModalSurface title="新建项目" onClose={() => setNewProject(false)} className="compact-dialog"><form className="dialog-form" onSubmit={event => { event.preventDefault(); if (!projectName.trim() || projectNameTooLongInput) return; const id = "group-" + crypto.randomUUID(); setGroups(prev => [...prev, { id, name: projectName.trim(), sessions: [] }]); setDraftProjectId(id); openRoute({ page: "home" }); setProjectName(""); setNewProject(false); }}><label>项目名称<input autoFocus maxLength={PROJECT_NAME_MAX_LENGTH * 2} value={projectName} onChange={event => setProjectName(event.target.value)} placeholder="例如：核心产研团队招聘" /></label><p>创建一个保存在此设备上的项目分组。</p>{projectNameTooLongInput && <p className="context-panel-warning" role="alert">项目名称最多 {PROJECT_NAME_MAX_LENGTH} 字符</p>}<button className="solid-button" disabled={!projectName.trim() || projectNameTooLongInput}>创建项目</button></form></ModalSurface>}
-    {rename && <ModalSurface title="更改显示名称" onClose={() => { if (!renameBusy) setRename(null); }} closeDisabled={renameBusy} className="compact-dialog"><form className="dialog-form" onSubmit={event => { event.preventDefault(); void confirmRenameSession(); }}><label>聊天名称<input autoFocus value={name} maxLength={MAX_ALIAS_LENGTH * 2} disabled={renameBusy} onChange={event => setName(event.target.value)} /></label><p>{props.onRenameSession ? "名称会写入本地内核并随会话保存。" : "只更新此工作区的显示名称。"}</p>{renameNameTooLong && <p className="context-panel-warning" role="alert">名称最多 {MAX_ALIAS_LENGTH} 字符</p>}<button className="solid-button" disabled={!name.trim() || renameBusy || renameNameTooLong}>{renameBusy ? "正在保存…" : "保存"}</button></form></ModalSurface>}
+    {rename && <ModalSurface title="更改显示名称" onClose={() => { if (!renameBusy) setRename(null); }} closeDisabled={renameBusy} className="compact-dialog"><form className="dialog-form" onSubmit={event => { event.preventDefault(); void confirmRenameSession(); }}><label>聊天名称<input ref={renameInput} data-rename-action="input" autoFocus value={name} maxLength={MAX_ALIAS_LENGTH * 2} disabled={renameBusy} onChange={event => setName(event.target.value)} /></label><p>{props.onRenameSession ? "名称会写入本地内核并随会话保存。" : "只更新此工作区的显示名称。"}</p>{renameNameTooLong && <p className="context-panel-warning" role="alert">名称最多 {MAX_ALIAS_LENGTH} 字符</p>}<button ref={renameSave} data-rename-action="save" className="solid-button" disabled={!name.trim() || renameBusy || renameNameTooLong}>{renameBusy ? "正在保存…" : "保存"}</button></form></ModalSurface>}
     {renameProject && <ModalSurface title="更改项目显示名称" onClose={() => setRenameProject(null)} className="compact-dialog"><form className="dialog-form" onSubmit={event => { event.preventDefault(); if (!folderName.trim() || folderNameTooLongInput) return; setProjectAliases(prev => ({ ...prev, [renameProject.id]: folderName.trim() })); setRenameProject(null); }}><label>项目名称<input autoFocus maxLength={PROJECT_NAME_MAX_LENGTH * 2} value={folderName} onChange={event => setFolderName(event.target.value)} /></label><p>显示名称保存在此设备上。</p>{folderNameTooLongInput && <p className="context-panel-warning" role="alert">项目名称最多 {PROJECT_NAME_MAX_LENGTH} 字符</p>}<button className="solid-button" disabled={!folderName.trim() || folderNameTooLongInput}>保存</button></form></ModalSurface>}
     {removeProject && <ModalSurface title="移除本地分组" onClose={() => setRemoveProject(null)} className="compact-dialog"><div className="dialog-form"><p>移除“{removeProject.name}”后，其中的聊天会回到原项目。</p><div className="dialog-actions"><button className="secondary-button" onClick={() => setRemoveProject(null)}>取消</button><button className="solid-button" onClick={() => { const id = removeProject.id; setGroups(prev => prev.filter(folder => folder.id !== id)); setThreadGroups(prev => Object.fromEntries(Object.entries(prev).filter(([, folderId]) => folderId !== id))); if (draftProjectId === id) setDraftProjectId(""); setRemoveProject(null); }}>移除分组</button></div></div></ModalSurface>}
     {deleteSession && (() => {
