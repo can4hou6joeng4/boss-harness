@@ -23,6 +23,7 @@ import { ModalSurface } from "../components/ModalSurface";
 import { type ProjectFolder, type SessionItem, type MessageItem, type ConversationMode } from "../data/mockData";
 import { approvalBadgeState, isApprovalCountEvent, readApprovalFocus } from "../data/pendingApprovals";
 import { createSingleFlightReload } from "../data/singleFlightReload";
+import { shouldRefreshOnVisibility } from "../data/visibilityRefresh";
 import { readThreadFocus } from "../data/threadFocus";
 import { focusResolution } from "../data/focusIntent";
 import { approvalSoundEnabled, playApprovalChime } from "../data/approvalChime";
@@ -195,12 +196,13 @@ export function AppShell(props: AppShellProps) {
         if (!disposed) setApprovalReadFailed(true);
         throw error;
       }
-    }, () => document.visibilityState !== "hidden");
+    // 后台轮询与可见性补跑共用同一判定：只有页面可见时才执行单飞读取。
+    }, () => shouldRefreshOnVisibility(document.visibilityState));
     pendingReload.current = reload.run;
     reload.run();
     const timer = window.setInterval(reload.run, 30_000);
     window.addEventListener("focus", reload.run);
-    const onVisibility = () => { if (document.visibilityState === "visible") reload.run(); };
+    const onVisibility = () => { if (shouldRefreshOnVisibility(document.visibilityState)) reload.run(); };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;

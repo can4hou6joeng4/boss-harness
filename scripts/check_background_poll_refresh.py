@@ -5,8 +5,10 @@
 浏览器会节流定时器；回到前台时如果仍等下一次触发，运行中任务的进度或终态
 会滞后一个被拉长的间隔。`useSessionBranches.ts` 与 `useContextPanel.ts` 把
 轮询体抽成同一个函数，`setInterval` 与 `visibilitychange` 监听共用，并在
-清理时移除监听。`visibilityRefresh.ts` 只表达「页面可见」判定本身；这里静态
-核对两个 hook 的接线，并用 Node 加载真实纯函数试算。
+清理时移除监听。主壳的待审批徽标轮询另由单飞刷新执行；单飞门与可见性监听
+同样只经 `shouldRefreshOnVisibility` 判定，不再保留「非 hidden 即视为可见」
+的旧口径。`visibilityRefresh.ts` 只表达「页面可见」判定本身；这里静态核对
+两处 hook 与主壳的接线，并用 Node 加载真实纯函数试算。
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/visibilityRefresh.ts"
 BRANCH = "apps/desktop/src/renderer/src/data/useSessionBranches.ts"
 PANEL = "apps/desktop/src/renderer/src/data/useContextPanel.ts"
+SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 DATA_FRAGMENTS = (
@@ -46,6 +49,14 @@ PANEL_FRAGMENTS = (
     'const onVisible = () => { if (shouldRefreshOnVisibility(document.visibilityState)) pollActiveJobs(); };',
     'document.addEventListener("visibilitychange", onVisible);',
     'document.removeEventListener("visibilitychange", onVisible);',
+)
+
+SHELL_FRAGMENTS = (
+    'import { shouldRefreshOnVisibility } from "../data/visibilityRefresh";',
+    "}, () => shouldRefreshOnVisibility(document.visibilityState));",
+    'const onVisibility = () => { if (shouldRefreshOnVisibility(document.visibilityState)) reload.run(); };',
+    'document.addEventListener("visibilitychange", onVisibility);',
+    'document.removeEventListener("visibilitychange", onVisibility);',
 )
 
 NODE_SCRIPT = r"""
@@ -87,9 +98,11 @@ def _reject(condition: bool, message: str) -> None:
 def _check_structure() -> int:
     branch = _read(BRANCH)
     panel = _read(PANEL)
+    shell = _read(SHELL)
     count = _expect(DATA_FRAGMENTS, _read(TARGET), TARGET)
     count += _expect(BRANCH_FRAGMENTS, branch, BRANCH)
     count += _expect(PANEL_FRAGMENTS, panel, PANEL)
+    count += _expect(SHELL_FRAGMENTS, shell, SHELL)
 
     count += _expect_order(
         branch,
@@ -109,6 +122,12 @@ def _check_structure() -> int:
         'document.removeEventListener("visibilitychange", onVisible);',
         "压缩轮询必须在清理时移除可见性监听",
     )
+    count += _expect_order(
+        shell,
+        'import { shouldRefreshOnVisibility } from "../data/visibilityRefresh";',
+        "const reload = createSingleFlightReload(async () => {",
+        "主壳审批轮询必须先导入可见性判定，再交给单飞刷新",
+    )
     return count
 
 
@@ -116,6 +135,7 @@ def _check_reverse() -> None:
     data = _read(TARGET)
     branch = _read(BRANCH)
     panel = _read(PANEL)
+    shell = _read(SHELL)
     for banned in ("document.", "window.", "Date.now", ".focus("):
         _reject(banned in data, f"{TARGET} 不应依赖 DOM 或时间：出现 {banned}")
     for name, text, poll in ((BRANCH, branch, "pollRunningJobs"), (PANEL, panel, "pollActiveJobs")):
@@ -140,6 +160,18 @@ def _check_reverse() -> None:
             or text.count('document.removeEventListener("visibilitychange", onVisible);') != 1,
             f"{name} 的可见性监听必须添加与移除各一次",
         )
+    # 主壳的单飞门与可见性监听共用同一判定；不得退回「非 hidden 即视为可见」或内联比较。
+    for banned in ('document.visibilityState !== "hidden"', 'document.visibilityState === "visible"'):
+        _reject(banned in shell, f"{SHELL} 必须经 shouldRefreshOnVisibility 判定可见性：出现 {banned}")
+    _reject(
+        shell.count("shouldRefreshOnVisibility(") != 2,
+        f"{SHELL} 的单飞门与可见性监听都必须经同一判定",
+    )
+    _reject(
+        shell.count('document.addEventListener("visibilitychange", onVisibility);') != 1
+        or shell.count('document.removeEventListener("visibilitychange", onVisibility);') != 1,
+        f"{SHELL} 的可见性监听必须添加与移除各一次",
+    )
 
 
 def _run_node(target: Path) -> list:
@@ -183,8 +215,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_background_poll_refresh.py")
     if "(#check_background_poll_refreshpy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_background_poll_refresh.py 链接")
-    if "共 20 项结构、4 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_background_poll_refresh.py 检查 20 项结构、4 项行为")
+    if "共 26 项结构、4 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_background_poll_refresh.py 检查 26 项结构、4 项行为")
 
 
 def check_background_poll_refresh() -> tuple[int, int]:
