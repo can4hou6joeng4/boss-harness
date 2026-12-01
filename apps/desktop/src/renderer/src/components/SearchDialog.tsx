@@ -11,7 +11,7 @@ import { visibleThreadSearchHits, liveMessageSearchState, type MessageSearchSett
 import { searchThreadMessages } from "../data/harnessBridge";
 import { threadSearchResultOf } from "../data/threadSearchResult";
 import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRecentSearch, restoreRecentSearches, RECENT_SEARCH_MIN_LENGTH } from "../data/recentSearches";
-import { readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";
+import { effectiveIncludeArchived, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { formatRelativeTime, codePointLength } from "@boss-harness/shared";
 
@@ -64,15 +64,17 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     rememberIncludeArchived(include);
     setSelectedKey(null);
   };
-  const rows = sessionRows(folders, query, { includeArchived });
-  const allRows = sessionRows(folders, "", { includeArchived });
+  // 开关只在能力存在时显示；隐藏时本地记录不参与搜索范围，能力恢复后仍按原勾选恢复。
+  const includeArchivedScope = effectiveIncludeArchived(searchArchived, includeArchived);
+  const rows = sessionRows(folders, query, { includeArchived: includeArchivedScope });
+  const allRows = sessionRows(folders, "", { includeArchived: includeArchivedScope });
   const rowsById = new Map(allRows.map(row => [row.session.id, row]));
   const availableThreadIds = new Set(allRows.map(row => row.session.id));
   const { matches: hits, truncated: hitsTruncated } = searchMessages
-    ? visibleThreadSearchHits(hitBatch, query, includeArchived, availableThreadIds)
+    ? visibleThreadSearchHits(hitBatch, query, includeArchivedScope, availableThreadIds)
     : { matches: [], truncated: false };
   // 输入或归档范围变化后，旧批次立即失效；在新请求完成前按检索中呈现，不给出「没有命中」的结论。
-  const shownMessageState = liveMessageSearchState(messageState, query, includeArchived, settled, searchMessages);
+  const shownMessageState = liveMessageSearchState(messageState, query, includeArchivedScope, settled, searchMessages);
   const options = buildSearchOptions(rows, hits, rowsById);
   const messageOptions = options.filter((option): option is Extract<SearchOption, { kind: "message" }> => option.kind === "message");
   const sessionOptions = options.filter((option): option is Extract<SearchOption, { kind: "session" }> => option.kind === "session");
@@ -110,24 +112,24 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
     let cancelled = false;
     setMessageState("loading");
     const timer = window.setTimeout(() => {
-      void searchThreadMessages(needle, MESSAGE_SEARCH_LIMIT, includeArchived).then(result => {
+      void searchThreadMessages(needle, MESSAGE_SEARCH_LIMIT, includeArchivedScope).then(result => {
         if (cancelled) return;
         // 响应形状不可信：逐项校验命中的标识、角色与片段，畸形条目整体拒绝，不带进渲染期。
         const parsed = threadSearchResultOf(result);
         if (!parsed) {
-          setHitBatch(null); setSettled({ query: needle, includeArchived }); setMessageState("error");
+          setHitBatch(null); setSettled({ query: needle, includeArchived: includeArchivedScope }); setMessageState("error");
           return;
         }
-        setHitBatch({ query: needle, includeArchived, matches: parsed.matches, truncated: parsed.truncated });
-        setSettled({ query: needle, includeArchived });
+        setHitBatch({ query: needle, includeArchived: includeArchivedScope, matches: parsed.matches, truncated: parsed.truncated });
+        setSettled({ query: needle, includeArchived: includeArchivedScope });
         setMessageState("ready");
       }).catch(() => {
         if (cancelled) return;
-        setHitBatch(null); setSettled({ query: needle, includeArchived }); setMessageState("error");
+        setHitBatch(null); setSettled({ query: needle, includeArchived: includeArchivedScope }); setMessageState("error");
       });
     }, 250);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [query, searchMessages, includeArchived]);
+  }, [query, searchMessages, includeArchivedScope]);
   const openOption = (option: SearchOption | undefined) => {
     if (!option) return;
     if (codePointLength(query.trim()) >= RECENT_SEARCH_MIN_LENGTH) setRecent(rememberRecentSearch(query));

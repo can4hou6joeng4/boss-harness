@@ -1,3 +1,8 @@
+## 0.2.0-rc.951 - 2026-12-01
+
+- 修复搜索面板在缺少归档能力的内核上仍沿用本地「含已归档」记录：rc.949 的本地偏好初始化没有与内核能力 `searchArchived` 求交，连接到未声明 `threadSearchArchived` 的内核时开关隐藏，但会话行、消息命中过滤与消息搜索请求仍纳入已归档会话，用户无法从界面判断原因或关闭。[Issue #4034](https://github.com/can4hou6joeng4/boss-harness/issues/4034) `searchPreferences.ts` 新增纯函数 `effectiveIncludeArchived(searchArchived, remembered)`；`SearchDialog.tsx` 的所有搜索范围与 effect 依赖统一使用该有效值，能力缺失时本地记录不生效也不清空，能力恢复后仍按原勾选恢复。`scripts/check_search_preferences.py` 增加四种能力 / 勾选组合与结果路径不得直接使用裸 `includeArchived` 的反向断言，结构计数 23 → 31、行为 16 → 20，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 源码候选更新为 npm `0.2.0-rc.951` 和 Python `0.2.0rc951`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.950 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.949` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.949`，记录该预发布聚合 rc.945–rc.949 五个源码候选（rc.944 状态同步不计）、annotated tag `ce213c66` 与提交 `7756692f`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46570564412）；「已具备」补充通知面板在页面重新可见时立即刷新、审批徽标轮询统一经页面可见性判定、驾驶舱恢复上次查看的分区并按秒推进运行时长、搜索面板记住「含已归档」勾选。[Issue #4033](https://github.com/can4hou6joeng4/boss-harness/issues/4033)

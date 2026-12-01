@@ -25,3 +25,11 @@ export function rememberIncludeArchived(include: boolean): void {
     // 存储不可用不影响本次切换。
   }
 }
+
+/**
+ * 内核未声明归档搜索能力时，本地记录的勾选不生效：开关不显示，也不能让隐藏范围
+ * 改变搜索结果；记录本身保留，能力恢复后仍按原勾选恢复。
+ */
+export function effectiveIncludeArchived(searchArchived: boolean, remembered: boolean): boolean {
+  return searchArchived && remembered;
+}
