@@ -774,6 +774,8 @@ jobs:
         run: python scripts/check_model_restart_guard.py
       - name: Verify model route check
         run: python scripts/check_model_route_check.py
+      - name: Verify model test pending
+        run: python scripts/check_model_test_pending.py
       - name: Verify settings focus
         run: python scripts/check_settings_focus.py
       - name: Verify version bump script

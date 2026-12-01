@@ -5,6 +5,7 @@ import { shouldFocusConnectionAction, type ConnectionAction } from "../data/conn
 import { shouldFocusModelAction } from "../data/modelActionFocus";
 import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from "../data/modelRestartGuard";
 import { modelRouteCheck } from "../data/modelRouteCheck";
+import { MODEL_TEST_PENDING_RESTART_NOTE, modelTestNotice } from "../data/modelTestNotice";
 import { connectionNoticeParts, connectionViewOf, mergeConnectionView, startupCheckRows, startupConclusion,
   startupDiagnostics, startupDiagnosisOf, startupProtocolMismatch, startupReportMeta, startupUnavailableText,
   type ConnectionView } from "../data/connectionNotice";
@@ -83,6 +84,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
   const [modelNotice, setModelNotice] = useState("");
   // 重启后的线路核对结论不是普通成功提示：不可用、未报告与读取失败需要警示样式。
   const [modelNoticeWarn, setModelNoticeWarn] = useState(false);
+  // 保存后尚未重启：模型服务测试仍走运行中的旧配置，结果旁要说明来源。
+  const [modelPendingRestart, setModelPendingRestart] = useState(false);
   const [modelError, setModelError] = useState("");
   const modelSaveButton = useRef<HTMLButtonElement>(null);
   const modelRestartButton = useRef<HTMLButtonElement>(null);
@@ -122,6 +125,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
       if (status.running && actionFocus.current?.trigger === "reconnect") {
         actionFocus.current = { trigger: "reconnect", phase: actionFocus.current.phase, fallbackOnly: true };
       }
+      // 重新连接同样重建内核子进程：应用内保存的模型配置随之生效。
+      if (status.running) setModelPendingRestart(false);
       setReconnecting(false);
       setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
       // 只有请求本身失败（没有连接状态）才单独提示；启动失败的原因由连接状态与自检结论给出。
@@ -227,6 +232,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
         setModelClear({ openai: false, anthropic: false });
         // 保存成功即离开重启确认态：之后再重启需要重新确认。
         setModelRestartArmed(false);
+        // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
+        setModelPendingRestart(true);
         setModelNotice(result.view.encryptionAvailable
           ? "模型配置已保存；重启内核后生效。"
           : "端点与模型已保存；系统凭据加密不可用，凭据未保存。");
@@ -254,6 +261,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
         setModelRestarting(false);
         setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
         if (!status.running) { setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`); return; }
+        // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
+        setModelPendingRestart(false);
         void verifyKernelRoute();
       })
       .catch(cause => {
@@ -407,6 +416,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
       <div className="settings-row-copy"><div className="settings-row-title">{row.title}</div><p className="settings-row-description">{row.description}</p>
         {row.target === "local" && row.check?.browserSourcePolicy && <p className="settings-row-description">招聘 CLI 浏览器来源：{BROWSER_SOURCE_LABELS[row.check.browserSourcePolicy]}</p>}
         <p className="settings-row-description" role="status">{row.check?.summary ?? "尚未检测"}{row.check?.code ? `（${row.check.code}）` : ""}</p>
+        {row.target === "model" && modelTestNotice({ stored: modelView?.stored === true, pendingRestart: modelPendingRestart, hasResult: row.check !== undefined }) && <p className="settings-row-description connection-startup-warning" role="status" data-model-test-pending>{MODEL_TEST_PENDING_RESTART_NOTE}</p>}
         {formatIsoClock(row.check?.checkedAt) && <p className="connection-check-time">检查于 {formatIsoClock(row.check?.checkedAt)}</p>}
         {row.target === "platform" && <>
           <div className="connection-account-notice" role="note"><strong>按你已有的账号身份登录</strong><p>求职者账号可使用职位检索；查看候选人需要招聘者身份。账号验证通过不代表具备招聘权限。</p>
