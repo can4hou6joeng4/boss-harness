@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { PlatformLoginStatus } from "@boss-harness/protocol";
 import { IconCheck, IconClose, IconLock, IconPanelRight } from "./Icons";
+import { shouldFocusLoginAction } from "../data/loginActionFocus";
+import type { LoginAction } from "../data/loginActionFocus";
 
 type Choice = "open" | "later" | "cancel";
 interface LoginOption { id: Choice; label: string; detail: string; recommended?: boolean; }
@@ -96,6 +98,32 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
   const choosing = pending || (optionsOpen && waiting);
   useEffect(() => { setOptionsOpen(false); }, [pending, status?.browserId]);
   useEffect(() => { if (!waiting) setOptionsOpen(false); }, [waiting]);
+  /** 登录动作回执：请求期间按钮禁用，结束后把焦点交回相关动作。 */
+  const actionFocus = useRef<{ trigger: LoginAction; phase: "wait" | "loading" } | null>(null);
+  const actionButtons = useRef(new Map<LoginAction, HTMLButtonElement>());
+  const actionRef = (action: LoginAction) => (button: HTMLButtonElement | null) => {
+    if (button) actionButtons.current.set(action, button);
+    else actionButtons.current.delete(action);
+  };
+  useLayoutEffect(() => {
+    const pendingAction = actionFocus.current;
+    if (!pendingAction) return;
+    if (busy) { actionFocus.current = { ...pendingAction, phase: "loading" }; return; }
+    if (pendingAction.phase !== "loading") return;
+    // 取消成功时登录流程会把焦点交回输入框；这里不覆盖。
+    if (pendingAction.trigger === "cancel" && status?.state === "cancelled") { actionFocus.current = null; return; }
+    actionFocus.current = null;
+    const current = document.activeElement;
+    const onTrigger = current instanceof HTMLElement && current.dataset.loginAction !== undefined;
+    // 取消成功后原按钮消失：回退到仍可用的重新打开 / 打开浏览器。
+    const fallbackOrder: LoginAction[] = ["reopen", "open", "cancel"];
+    const trigger = actionButtons.current.get(pendingAction.trigger) ?? null;
+    const fallback = fallbackOrder.map(action => actionButtons.current.get(action))
+      .find(button => button !== undefined && button !== trigger && !button.disabled) ?? null;
+    const target = trigger !== null && !trigger.disabled ? trigger : fallback;
+    if (!shouldFocusLoginAction(target !== null, current === null || current === document.body, onTrigger)) return;
+    target?.focus();
+  }, [busy, status?.state]);
 
   const closeOptions = () => {
     if (pending) onDismiss();
@@ -106,7 +134,7 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
   };
   if (choosing) return <LoginRequest key={`${pending ? "connect" : "waiting"}:${status?.browserId ?? ""}`} pending={pending} busy={busy} error={error} onClose={closeOptions} onAnswer={answer => {
       setOptionsOpen(false);
-      if (answer === "open") onOpen();
+      if (answer === "open") { if (pending) actionFocus.current = { trigger: "open", phase: "wait" }; onOpen(); }
       else if (answer === "cancel") onCancel();
       else if (pending) onDismiss();
       else onHide();
@@ -128,9 +156,9 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
     {connected && <p className="login-choice-capability">{status?.identity === "jobSeeker" ? "当前页面身份为求职者。" : ""}求职者可检索职位，候选人功能需要招聘者身份。</p>}
     {error && <p className="login-choice-error" role="alert">{error}</p>}
     {(!waiting || !panelOpen) && <div className="login-choice-actions">
-      {active ? <>{!waiting && <button type="button" className="login-choice-secondary" disabled={busy} onClick={onCancel}>取消本次登录</button>}{waiting && !panelOpen && <button type="button" className="login-choice-submit" onClick={onOpen} disabled={busy}>打开浏览器<IconPanelRight size={13} /></button>}</>
+      {active ? <>{!waiting && <button type="button" className="login-choice-secondary" ref={actionRef("cancel")} data-login-action="cancel" disabled={busy} onClick={() => { actionFocus.current = { trigger: "cancel", phase: "wait" }; onCancel(); }}>取消本次登录</button>}{waiting && !panelOpen && <button type="button" className="login-choice-submit" ref={actionRef("open")} data-login-action="open" onClick={() => { actionFocus.current = { trigger: "open", phase: "wait" }; onOpen(); }} disabled={busy}>打开浏览器<IconPanelRight size={13} /></button>}</>
         : connected ? <><button type="button" className="login-choice-secondary" onClick={onSettings}>查看连接状态</button><button type="button" className="login-choice-submit" onClick={onDismiss}>返回会话</button></>
-        : <><button type="button" className="login-choice-secondary" onClick={onDismiss}>稍后处理</button><button type="button" className="login-choice-submit" disabled={busy} onClick={onOpen}>重新打开</button></>}
+        : <><button type="button" className="login-choice-secondary" onClick={onDismiss}>稍后处理</button><button type="button" className="login-choice-submit" ref={actionRef("reopen")} data-login-action="reopen" disabled={busy} onClick={() => { actionFocus.current = { trigger: "reopen", phase: "wait" }; onOpen(); }}>重新打开</button></>}
     </div>}
     {status?.code && <details className="login-choice-details"><summary>查看错误代码</summary><code>{status.code}</code></details>}
   </section>;

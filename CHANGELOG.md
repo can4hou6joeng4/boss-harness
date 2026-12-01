@@ -1,3 +1,8 @@
+## 0.2.0-rc.927 - 2026-12-01
+
+- 平台登录动作结束后保持键盘焦点：平台登录引导的「打开浏览器」「取消本次登录」「重新打开」在请求期间禁用，焦点从按钮退回页面，请求结束、按钮恢复或替换后焦点不会回来。[Issue #3987](https://github.com/can4hou6joeng4/boss-harness/issues/3987) 新增 `loginActionFocus.ts` 纯函数，`LoginChoice.tsx` 在点击时记录回执，等 `busy` 真正进入忙碌态、再回到终态（成功或失败）后结算：原按钮恢复可用时交回该按钮；打开失败后原按钮消失时回退到仍可用的「重新打开」等登录动作；取消成功由登录流程把焦点交回输入框，这里不覆盖；打开成功且面板展开导致动作区消失时不强行聚焦；用户已移到别处时不抢占；从「如何连接 BOSS 直聘？」选择「打开官方登录页」后若启动失败，焦点回退到「重新打开」。`scripts/check_login_action_focus.py` 静态核对模块与接线并用 Node 加载真实纯函数核对 6 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。
+- 源码候选更新为 npm `0.2.0-rc.927` 和 Python `0.2.0rc927`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.926 - 2026-12-01
 
 - 状态页同步 `v0.2.0-rc.925` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.925`，记录该预发布聚合 rc.921–rc.925 五个源码候选、annotated tag 与提交、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46549607136）；「已具备」补充连接动作、分支切换失败、通知测试、任务核对与上下文面板动作的焦点接管。[Issue #3985](https://github.com/can4hou6joeng4/boss-harness/issues/3985)
