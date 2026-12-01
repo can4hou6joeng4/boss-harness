@@ -33,3 +33,12 @@ export function rememberIncludeArchived(include: boolean): void {
 export function effectiveIncludeArchived(searchArchived: boolean, remembered: boolean): boolean {
   return searchArchived && remembered;
 }
+
+/**
+ * 开关关闭且结果为空时，说明有多少归档命中被排除，避免把「范围没覆盖」误读成「记录不存在」。
+ * `count` 必须是正整数才提示；其它取值不显示提示。
+ */
+export function hiddenArchivedHint(count: number): string | null {
+  if (!Number.isInteger(count) || count <= 0) return null;
+  return `另有 ${count} 个已归档聊天未包含；可在底部勾选「含已归档」。`;
+}

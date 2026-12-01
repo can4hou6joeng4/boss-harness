@@ -1,3 +1,8 @@
+## 0.2.0-rc.955 - 2026-12-01
+
+- 搜索空态说明未包含的已归档聊天：搜索面板默认不包含已归档会话，关键词只命中已归档聊天时结果区显示「没有找到匹配的聊天」，用户看不出是归档范围被排除，底部「含已归档」开关也容易被忽略。[Issue #4043](https://github.com/can4hou6joeng4/boss-harness/issues/4043) `searchPreferences.ts` 新增 `hiddenArchivedHint(count)`，只对正整数生成「另有 N 个已归档聊天未包含；可在底部勾选「含已归档」。」；`SearchDialog.tsx` 在内核声明归档搜索能力、开关关闭且查询非空时统计命中查询的已归档聊天，仅在结果为空时把提示追加到空态，开关已勾选、能力缺失或查询为空时不计算。`scripts/check_search_preferences.py` 增加结构断言、提示计数边界的行为用例与「提示只经 `hiddenArchivedHint` 计算一次」的反向断言，结构 31 → 39、行为 20 → 25，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 源码候选更新为 npm `0.2.0-rc.955` 和 Python `0.2.0rc955`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.954 - 2026-12-01
 
 - 状态页同步候选进度：`docs/STATUS.md` 的发布状态把「`v0.2.0-rc.949` 之后尚未合入新的源码候选」更新为已合入 rc.951（搜索面板归档能力门控修复）与 rc.953（工具耗时卡与模型重试状态条统一经本机时间 hook）两个源码候选，rc.952 与本工程项不计入阈值，5 个候选阈值当前为 2/5；「已具备」补充缺少归档能力时本地「含已归档」记录不生效，以及工具耗时与模型重试倒计时在页面重新可见时立即刷新。[Issue #4041](https://github.com/can4hou6joeng4/boss-harness/issues/4041)
