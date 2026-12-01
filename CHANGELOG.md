@@ -1,3 +1,9 @@
+## 0.2.0-rc.944 - 2026-12-01
+
+- 状态页同步 `v0.2.0-rc.943` 已发布状态：`docs/STATUS.md` 的 English summary 与「发布状态」更新为 `v0.2.0-rc.943`，记录该预发布聚合 rc.939–rc.943 五个源码候选（rc.938 状态同步不计）、annotated tag `a777cf58` 与提交 `bcb2c5bf`、资产字节数与 SHA-256、下载复核、59 项内核源码与两种分发包的 Python 3.12 隔离安装结果，以及发布提交的主干 Build（46566914674）；「已具备」补充页面重新可见时立即刷新分支摘要与压缩任务、相对时间、审批倒计时与驾驶舱时钟。[Issue #4021](https://github.com/can4hou6joeng4/boss-harness/issues/4021)
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.944` 和 Python `0.2.0rc944`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.943 - 2026-12-01
 
 - 审批倒计时与驾驶舱时钟在页面重新可见时立即刷新：审批卡倒计时（`ApprovalDeadline`）与驾驶舱面板的审批期限、运行时长此前各自维护 15 秒定时器，窗口隐藏期间被浏览器节流，回到前台后剩余时间可能停留在后台最后一拍。[Issue #4018](https://github.com/can4hou6joeng4/boss-harness/issues/4018) `ApprovalDeadline.tsx` 与 `CockpitModal.tsx` 改为复用 `useLocalNow`（驾驶舱以 `isOpen` 作为激活条件），删除各自的本地时钟状态、定时器与清理；审批期限、运行时长与倒计时的其余读取保持不变，页面重新可见时由 hook 立即重绘。`scripts/check_local_now.py` 的结构断言增至 27 项，核对两个组件都复用该 hook 且不再自建定时器或保留 `setNow`，行为用例 16 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
