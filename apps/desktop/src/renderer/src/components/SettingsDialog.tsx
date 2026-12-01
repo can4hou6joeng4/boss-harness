@@ -35,6 +35,7 @@ import { currentCommandPlatform } from "../data/shortcuts";
 import { shortcutKeyLabel } from "../data/shortcutLabels";
 import type { ThemePreference } from "../data/themePreference";
 import { harnessErrorText, harnessStatus, readConfig, setAutoCompactionSettings } from "../data/harnessBridge";
+import { shouldFocusCompactionSave } from "../data/settingsCompactionSaveFocus";
 import "../styles/settings.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
@@ -168,6 +169,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const compactionDirty = !sameCompactionDraft(compaction, compactionBaseline);
   const compactionSnapshot = useRef({ draft: compaction, baseline: compactionBaseline });
   compactionSnapshot.current = { draft: compaction, baseline: compactionBaseline };
+  /** 保存 / 重新读取回执：策略按钮在写入或读取期间禁用，进入终态后把焦点交回动作区。 */
+  const compactionFocus = useRef<{ trigger: "save" | "reload"; phase: "wait" | "loading" } | null>(null);
   // 连接或设置分区变化后，旧读取 / 保存回执不能改写新一轮草稿和基线。
   const compactionGeneration = useRef(0);
   // 未保存时关闭或切换分区要先确认：记录被拦下的动作，再次触发才执行。
@@ -382,6 +385,29 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     }
   }, [isOpen, section]);
 
+  // 结算策略保存 / 重新读取回执：等按钮真正进入禁用态，再在终态恢复后把焦点
+  // 交回本次触发的按钮；该按钮不可用时交给另一个可用按钮，用户已移到别处时不抢占。
+  useLayoutEffect(() => {
+    const pending = compactionFocus.current;
+    if (!pending) return;
+    if (compactionBusy) { compactionFocus.current = { trigger: pending.trigger, phase: "loading" }; return; }
+    if (pending.phase !== "loading") return;
+    compactionFocus.current = null;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement
+      && (active.dataset.settingsCompactionSave !== undefined || active.dataset.settingsCompactionReload !== undefined);
+    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>("[data-settings-compaction-save], [data-settings-compaction-reload]")];
+    const trigger = buttons.find(button => pending.trigger === "save"
+      ? button.dataset.settingsCompactionSave !== undefined
+      : button.dataset.settingsCompactionReload !== undefined) ?? null;
+    const fallback = buttons.find(button => !button.disabled) ?? null;
+    const target = trigger !== null && !trigger.disabled ? trigger : fallback;
+    if (!shouldFocusCompactionSave(target !== null, active === null || active === document.body, onTrigger)) return;
+    target?.focus();
+  }, [compactionBusy]);
+
   const updatePreference = <K extends keyof UIPreferences>(key: K, value: UIPreferences[K]): void => {
     setPreferences((previous) => ({ ...previous, [key]: value }));
     try {
@@ -423,6 +449,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
       return;
     }
     const generation = compactionGeneration.current;
+    compactionFocus.current = { trigger: "save", phase: "wait" };
     setCompactionSaving(true);
     setCompactionError("");
     setCompactionNotice("");
@@ -622,7 +649,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                     <SettingRow title="策略来源" description="环境变量显式设置时优先生效，界面不会覆盖它"><span className="settings-static-value">{compactionSourceLabel(compactionSource)}</span></SettingRow>
                     {compactionWindow !== null && keepTargetReachesLimit(Number(compaction.keepRecentTokens), compactionWindow)
                       && <p className="settings-policy-status" role="status">近期保留目标不低于当前模型的上下文窗口（{compactionWindow} token）：自动压缩通常没有更早的可压缩内容，压缩后也可能仍超出窗口。请调低保留目标。</p>}
-                    {showCompactionInputs && <div className="settings-policy-actions"><button type="button" className="settings-button" disabled={compactionFieldsDisabled || !compactionCurrent}
+                    {showCompactionInputs && <div className="settings-policy-actions"><button type="button" className="settings-button" data-settings-compaction-save disabled={compactionFieldsDisabled || !compactionCurrent}
                       onClick={() => { void saveCompaction(); }}>{compactionSaving ? "保存中…" : "保存默认策略"}</button></div>}
                     {harnessUp && !compactionEditable && <p className="settings-policy-status">{compactionSource === "environment"
                       ? "该策略由环境变量管理；修改 BOSS_HARNESS_COMPACTION 并重启内核后才能在此编辑。"
@@ -635,8 +662,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                 {compactionReading && compaction && <p className="settings-policy-status" role="status">正在重新读取内核默认值，表单内容已保留。</p>}
                 {compactionError && <p className="settings-policy-status is-error" role="alert">{compactionError}</p>}
                 {compactionNotice && <p className="settings-policy-status" role="status">{compactionNotice}</p>}
-                {harnessUp && !compactionCurrent && <div className="settings-policy-actions"><button type="button" className="settings-button" disabled={compactionBusy}
-                  onClick={() => setCompactionReload(previous => previous + 1)}>重新读取默认值</button></div>}
+                {harnessUp && !compactionCurrent && <div className="settings-policy-actions"><button type="button" className="settings-button" data-settings-compaction-reload disabled={compactionBusy}
+                  onClick={() => { compactionFocus.current = { trigger: "reload", phase: "wait" }; setCompactionReload(previous => previous + 1); }}>重新读取默认值</button></div>}
                 {compactionSaved && compactionCurrent && <p className="settings-policy-status is-saved" role="status">已保存到本机内核配置，立即生效。</p>}
                 {compactionDirty && <p className="settings-policy-status" role="status" data-settings-draft-dirty>有未保存的自动压缩默认值；关闭或切换分区前会先确认。</p>}
                 {draftGuard && compactionDirty && <p className="settings-policy-status is-error" role="alert" data-settings-draft-guard>
