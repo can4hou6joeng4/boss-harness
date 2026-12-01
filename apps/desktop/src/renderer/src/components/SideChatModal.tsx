@@ -1,10 +1,11 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { codePointLength } from "@boss-harness/shared";
 import { harnessErrorText } from "../data/harnessBridge";
 import { MAX_MESSAGE_TEXT_LENGTH } from "../data/composerDraft";
 import { quickAskNotice, type SessionStartOutcome } from "../data/sessionStart";
 import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";
 import { currentShortcutLabel } from "../data/shortcutLabels";
+import { shouldFocusSideChatComposer } from "../data/sideChatSendFocus";
 import { IconClose, IconSend, IconChat } from "./Icons";
 
 export interface SideChatModalProps {
@@ -55,6 +56,21 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
     setSubmitting(false);
     setNotice("");
   }, [isOpen]);
+  /** 发送回执：提交期间按钮禁用，结束后把焦点交回输入框。 */
+  const sendFocus = useRef<"wait" | "loading" | null>(null);
+  useLayoutEffect(() => {
+    const pending = sendFocus.current;
+    if (!pending) return;
+    if (!isOpen) { sendFocus.current = null; return; }
+    if (submitting) { sendFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    sendFocus.current = null;
+    const input = inputRef.current;
+    const active = document.activeElement;
+    const onComposer = active === input || (active instanceof HTMLElement && active.dataset.sideChatSend !== undefined);
+    if (!shouldFocusSideChatComposer(input !== null, active === null || active === document.body, onComposer)) return;
+    input?.focus();
+  }, [isOpen, submitting]);
 
   if (!isOpen) return null;
 
@@ -75,6 +91,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
     }
     const token = startAttempt(attempts.current);
     const submittedInputVersion = inputVersion.current;
+    sendFocus.current = "wait";
     setSubmitting(true);
     setNotice("");
     try {
@@ -166,6 +183,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
           style={{ width: 28, height: 28 }}
           onClick={() => { void handleSend(); }}
           disabled={!canSubmit}
+          data-side-chat-send
           aria-label={live ? (submitting ? "正在创建会话" : "发送提问") : "发送示例提问"}
         >
           <IconSend size={12} />
