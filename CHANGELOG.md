@@ -1,3 +1,9 @@
+## 0.2.0-rc.952 - 2026-12-01
+
+- 本机时间 hook 的消费方核对覆盖全部四处：`scripts/check_local_now.py` 此前只核对 `ApprovalDeadline.tsx` 与 `CockpitModal.tsx`，而 `SearchDialog.tsx`（搜索结果与最近搜索时间）与 `WorkspacePages.tsx`（最近聊天页）同样消费 `useLocalNow`，在这两处新增自建定时器或本地 `setNow` 状态不会被 CI 拦截。[Issue #4037](https://github.com/can4hou6joeng4/boss-harness/issues/4037) 检查脚本增加搜索面板（`const now = useLocalNow();`）与最近聊天页（`const now = useLocalNow(page === "recents");`）的片段断言，禁止本地时钟状态的反向断言覆盖四个消费方，结构计数 28 → 36、行为 22 项不变，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。
+- 工程项，不计入下一次发布的候选阈值。
+- 源码候选更新为 npm `0.2.0-rc.952` 和 Python `0.2.0rc952`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.951 - 2026-12-01
 
 - 修复搜索面板在缺少归档能力的内核上仍沿用本地「含已归档」记录：rc.949 的本地偏好初始化没有与内核能力 `searchArchived` 求交，连接到未声明 `threadSearchArchived` 的内核时开关隐藏，但会话行、消息命中过滤与消息搜索请求仍纳入已归档会话，用户无法从界面判断原因或关闭。[Issue #4034](https://github.com/can4hou6joeng4/boss-harness/issues/4034) `searchPreferences.ts` 新增纯函数 `effectiveIncludeArchived(searchArchived, remembered)`；`SearchDialog.tsx` 的所有搜索范围与 effect 依赖统一使用该有效值，能力缺失时本地记录不生效也不清空，能力恢复后仍按原勾选恢复。`scripts/check_search_preferences.py` 增加四种能力 / 勾选组合与结果路径不得直接使用裸 `includeArchived` 的反向断言，结构计数 23 → 31、行为 16 → 20，`docs/TECHNICAL_REFERENCE.md` 同步小节说明与计数。

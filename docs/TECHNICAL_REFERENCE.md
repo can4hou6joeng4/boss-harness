@@ -1485,7 +1485,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_local_now.py`
 
-`scripts/check_local_now.py` 运行时核对本机时间 hook：真实 `useLocalNow.ts` 与 `visibilityRefresh.ts` 复制到临时目录，`react` 替换为记录 `useEffect` / `useReducer` 的桩，并模拟 `window.setInterval` / `clearInterval` 与 `document` 的可见性监听，由 Node 加载真实模块驱动。用例覆盖默认定时器只有一条且周期 15 秒、自定义间隔按传入值注册并同样清理、首次渲染不刷新、注册一条可见性监听、回调触发 dispatch、页面可见时立即重绘、隐藏时不重绘、清理函数停止定时器并移除监听、`active=false` 不注册且仍返回当前时刻、不同渲染重新取时间；结构侧断言默认参数、可配置间隔、effect 依赖、清理函数、复用 `shouldRefreshOnVisibility` 判定与直接返回 `Date.now()`，并要求未激活判断早于注册定时器、先注册再移除可见性监听、不得写死 15 秒间隔。结构侧另核对 `ApprovalDeadline.tsx` 与 `CockpitModal.tsx` 都复用该 hook：审批卡直接取 `useLocalNow()`，驾驶舱以 `useLocalNow(isOpen, 1_000)` 按秒驱动期限与运行时长，两者都不得再自建 `setInterval` 或保留 `setNow` 本地时钟。共 28 项结构、22 项行为。
+`scripts/check_local_now.py` 运行时核对本机时间 hook：真实 `useLocalNow.ts` 与 `visibilityRefresh.ts` 复制到临时目录，`react` 替换为记录 `useEffect` / `useReducer` 的桩，并模拟 `window.setInterval` / `clearInterval` 与 `document` 的可见性监听，由 Node 加载真实模块驱动。用例覆盖默认定时器只有一条且周期 15 秒、自定义间隔按传入值注册并同样清理、首次渲染不刷新、注册一条可见性监听、回调触发 dispatch、页面可见时立即重绘、隐藏时不重绘、清理函数停止定时器并移除监听、`active=false` 不注册且仍返回当前时刻、不同渲染重新取时间；结构侧断言默认参数、可配置间隔、effect 依赖、清理函数、复用 `shouldRefreshOnVisibility` 判定与直接返回 `Date.now()`，并要求未激活判断早于注册定时器、先注册再移除可见性监听、不得写死 15 秒间隔。结构侧另核对 `ApprovalDeadline.tsx`、`CockpitModal.tsx`、`SearchDialog.tsx` 与 `WorkspacePages.tsx` 都复用该 hook：审批卡直接取 `useLocalNow()`，驾驶舱以 `useLocalNow(isOpen, 1_000)` 按秒驱动期限与运行时长，搜索面板直接取 `useLocalNow()`，最近聊天页以 `useLocalNow(page === "recents")` 只在页面打开期间驱动，四处都不得再自建 `setInterval` 或保留 `setNow` 本地时钟。共 36 项结构、22 项行为。
 
 ### `check_platform_login.py`
 
