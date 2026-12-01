@@ -4,7 +4,7 @@
 `queueFocusAfterRemoval.ts` 沿撤回前顺序优先选下一个仍在列表的条目，其次前一个，
 原顺序缺失时回退当前首项；列表已空或只剩被移除项时返回 undefined。
 `QueuePanel.tsx` 在撤回前记录顺序，确认成功后交给相邻条目的撤回按钮；
-列表尚未刷新、条目仍临时存在时也只接管相邻项，用户已移开焦点时不抢占。
+列表尚未刷新、原撤回按钮仍存在时等待更新，用户已移开焦点时不抢占。
 
 结构侧把结算 effect 的控制流整段固定为唯一连续多行片段：从读取
 `focusAfterRemove.current` 开始，经用户移开判定、相邻条目选择、条目仍在时等待刷新，
@@ -75,8 +75,9 @@ SETTLEMENT_FLOW = (
     "      buttons.find(button => button.dataset.queueRemove === target)?.focus();\n"
     "      return;\n"
     "    }\n"
-    "    // 没有其他可撤回条目：原条目若仍在列表，等待刷新后再结算。\n"
-    "    if (ids.includes(removed) || items.some(item => item.id === removed)) return;\n"
+    "    // 原条目的撤回按钮仍在 DOM 时等待下一次列表更新再结算；不能看 items 是否仍含该 id：\n"
+    "    // 撤回成功后记录以 cancelled 状态留在列表里，那个条件会恒真，焦点永远停在页面根部。\n"
+    "    if (ids.includes(removed)) return;\n"
     "    focusAfterRemove.current = null;\n"
     '    (removeListRef.current?.querySelector<HTMLButtonElement>("li button")\n'
     '      ?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))\n'
@@ -160,6 +161,7 @@ const scenarios = [
   ["触发按钮可用时继续结算", { current: ["a", "c"], pending: "b", activeElement: "trigger" }],
   ["用户已移开焦点时不抢占", { current: ["a", "c"], pending: "b", activeElement: "elsewhere" }],
   ["条目仍在列表时等待刷新", { current: ["b"], pending: "b", activeElement: "body", keepInList: true }],
+  ["最后一个可撤回项撤回后仍在列表", { current: [], pending: "b", activeElement: "body", keepInList: true }],
   ["列表清空后回退刷新按钮", { current: [], pending: "b", activeElement: "body" }],
   ["列表清空且无刷新按钮时不强行设置", { current: [], pending: "b", activeElement: "body", refreshPresent: false }],
   ["确认框仍打开时不结算", { current: ["a", "c"], pending: "b", activeElement: "body", removeTargetOpen: true }],
@@ -173,6 +175,7 @@ SETTLEMENT_EXPECTED = (
     ("c", None),
     (None, None),
     (None, "b"),
+    ("refresh", None),
     ("refresh", None),
     (None, None),
     (None, "b"),
