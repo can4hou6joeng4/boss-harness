@@ -1,3 +1,9 @@
+## 0.2.0-rc.1006 - 2026-12-01
+
+- 状态页发布状态同步到 `v0.2.0-rc.1005`（[Issue #4160](https://github.com/can4hou6joeng4/boss-harness/issues/4160)）：`docs/STATUS.md` 自 rc.993 之后没有再随发布更新，中英文都还写着「最新实际预发布为 v0.2.0-rc.993」，而 rc.1000 与 rc.1005 已经发布。现更新聚合范围（rc.1001–rc.1005）、四个资产的字节与 SHA-256、annotated tag 对象 `b908ec58` → 提交 `d935ae18`、下载核对与隔离安装记录、主干 Build 46651684709，阈值重置为 0/5。
+- 同一页补充 rc.1001–rc.1005 的能力描述：「已具备 → 上下文」写明摘要超长时按中间截断保留头尾，「已具备 → 桌面」写明窗口装饰按平台分支且非 macOS 底色跟随系统明暗，「待完成与待验收」写明 Windows / Linux 的窗口渲染只在检查中按平台返回值核对、尚未在真实系统验收。
+- 这是文档同步候选，不改变运行时行为；按 rc.988 的同类先例不计入发布阈值。
+
 ## 0.2.0-rc.1005 - 2026-12-01
 
 - 非 macOS 的窗口兜底底色跟随系统明暗主题（[Issue #4158](https://github.com/can4hou6joeng4/boss-harness/issues/4158)）：rc.1003 引入的 `OPAQUE_WINDOW_BACKGROUND` 固定为暗色主题的 `--bg-app`，亮色主题用户在缩放与重绘时会看到一闪而过的深色边。现在改为 `OPAQUE_WINDOW_BACKGROUNDS = { dark, light }`，`windowChrome(platform, dark)` 按 `nativeTheme.shouldUseDarkColors` 取值；macOS 仍用透明底与 `hiddenInset`，不受影响。
