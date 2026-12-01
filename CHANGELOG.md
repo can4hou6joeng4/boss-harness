@@ -1,3 +1,11 @@
+## 0.2.0-rc.1008 - 2026-12-01
+
+- 工具结果检查补上技术参考的计数核对，并修正一处陈旧数字与一处失真的注释（[Issue #4164](https://github.com/can4hou6joeng4/boss-harness/issues/4164)）：`scripts/check_tool_results.py` 实跑 52 项结构防护与 121 项行为对照，其中模型结果投影为 40 项，技术参考仍写 39 项；rc.1002 增加 `_clip_preview_tail` 的四个预算用例后没有同步。现在脚本新增 `_check_documentation()`，要求技术参考写出与实跑一致的「共 52 项结构、121 项行为」。
+- 技术参考的投影行为描述补上 rc.1002 的语义：结果预览最多占一半预算，超限时保留头尾，尾部固定 `PREVIEW_TAIL_CHARS = 512`。
+- `_clip_preview_tail` 的文档注释原先写「`keep` 过小时宁可只保尾部」，实际实现是尾部最多分到一半（`keep = 1` 时只剩头部一个字符）；改为与代码一致的描述，避免读者据此推断裁剪顺序。
+- 六个变异探针均 exit 2：改文档计数、删文档计数、删 `PREVIEW_TAIL_CHARS` 片段、预览退回只留头部（保留全部结构片段，由行为用例抓住）、投影改回 `preview[:keep]`、保留调用再追加只截头部（由反向断言单独抓住）。还原后实跑 52 项结构、121 项行为通过。
+- 源码候选更新为 npm `0.2.0-rc.1008` 和 Python `0.2.0rc1008`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1007 - 2026-12-01
 
 - 窗口装饰检查不再放任技术参考的覆盖计数漂移（[Issue #4162](https://github.com/can4hou6joeng4/boss-harness/issues/4162)）：`scripts/check_window_chrome.py` 实跑 23 项结构断言与 20 项行为对照，`docs/TECHNICAL_REFERENCE.md` 却仍写着 rc.1003 时的「共 19 项结构、17 项行为」——rc.1004 增加平台归一检查、rc.1005 增加 `tokens.css` 底色比对后都没有同步。现在脚本拆出结构计数与行为计数，并像 `check_status_stability.py` 一样要求技术参考写出与实跑一致的「共 23 项结构、20 项行为」，计数或描述落后于实现时直接失败；输出也从合并的「43 项构造、分支与三平台行为校验」改为分列两项。

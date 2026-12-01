@@ -211,8 +211,8 @@ PREVIEW_TAIL_CHARS = 512
 def _clip_preview_tail(preview: str, keep: int) -> str:
     """预览裁剪同样保留头尾。
 
-    ``keep`` 过小时宁可只保尾部：头部通常只有 ``ok=true command=...``，信息量低于
-    结尾的错误原因与总数。
+    ``keep`` 过小时尾部最多分到一半，不会把头部预算整个让给尾部：头部通常只有
+    ``ok=true command=...``，结尾的错误原因与总数更重要，但也要留得下开头。
     """
     if len(preview) <= keep:
         return preview
