@@ -60,7 +60,7 @@ const BROWSER_SOURCE_LABELS: Record<NonNullable<ConnectionCheck["browserSourcePo
   "stored-cookie": "stored-cookie（仅使用本地凭据和指定 CDP）",
 };
 
-export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean) => void }): JSX.Element {
+export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean, generation?: number) => void }): JSX.Element {
   const [report, setReport] = useState<ConnectionReport | null>(null);
   const [error, setError] = useState("");
   const [requesting, setRequesting] = useState(false);
@@ -231,7 +231,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         // 保存成功即离开重启确认态：之后再重启需要重新确认。
         setModelRestartArmed(false);
         // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
-        onModelPendingRestartChange?.(true);
+        // 回执中的 generation 用于识别此后的内核重建（含崩溃后的自动恢复）。
+        onModelPendingRestartChange?.(true, result.generation);
         setModelNotice(result.view.encryptionAvailable
           ? "模型配置已保存；重启内核后生效。"
           : "端点与模型已保存；系统凭据加密不可用，凭据未保存。");

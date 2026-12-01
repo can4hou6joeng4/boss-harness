@@ -1247,7 +1247,12 @@ export interface ModelSettingsView {
 }
 export type ModelSettingsErrorCode = "invalid-input" | "encryption-unavailable" | "write-failed";
 export type ModelSettingsSaveResult =
-  | { ok: true; view: ModelSettingsView }
+  | {
+      ok: true;
+      view: ModelSettingsView;
+      /** 保存时内核连接的 generation：此后内核重建（手动重启、重新连接或自动恢复）即用保存的配置启动。 */
+      generation?: number;
+    }
   | { ok: false; code: ModelSettingsErrorCode; message: string }
 /** Login control contains no credentials; cookie transport is private to the host. */
 export interface PlatformLoginStatus {

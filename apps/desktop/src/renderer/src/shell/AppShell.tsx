@@ -17,6 +17,8 @@ import { usePlatformLogin } from "../data/usePlatformLogin";
 import { WorkspacePages } from "./WorkspacePages";
 import { WorkspaceSkillDialogs, type WorkspaceSkillDialog } from "../components/WorkspaceSkillDialogs";
 import { SettingsDialog, type SettingsSection } from "../components/SettingsDialog";
+import { harnessStatus } from "../data/harnessBridge";
+import { modelPendingStillApplies } from "../data/modelPendingLifecycle";
 import { SearchDialog } from "../components/SearchDialog";
 import { NotificationsDialog } from "../components/NotificationsDialog";
 import { ModalSurface } from "../components/ModalSurface";
@@ -174,6 +176,30 @@ export function AppShell(props: AppShellProps) {
   const [settings, setSettings] = useState(false), [search, setSearch] = useState(false), [notifications, setNotifications] = useState(false);
   // 保存应用内模型配置后内核尚未重启：设置页关闭再打开也要说明测试结果来自旧配置。
   const [modelPendingRestart, setModelPendingRestart] = useState(false);
+  /** 保存回执中内核连接的 generation；内核重建（含崩溃后的自动恢复）后提示随之清除。 */
+  const modelPendingGeneration = useRef<number | null>(null);
+  const handleModelPendingRestartChange = (pending: boolean, generation?: number): void => {
+    if (!pending) {
+      modelPendingGeneration.current = null;
+      setModelPendingRestart(false);
+      return;
+    }
+    modelPendingGeneration.current = typeof generation === "number" ? generation : null;
+    setModelPendingRestart(true);
+  };
+  // 内核被重建（手动重启、重新连接或崩溃后的自动恢复）会用应用内保存的配置启动；
+  // 打开设置时对比连接 generation，待重启提示随之清除。状态读取失败保持现状。
+  useEffect(() => {
+    if (!settings || !modelPendingRestart) return;
+    let cancelled = false;
+    void harnessStatus().then(status => {
+      if (cancelled || status === null) return;
+      if (modelPendingStillApplies(modelPendingGeneration.current, status)) return;
+      modelPendingGeneration.current = null;
+      setModelPendingRestart(false);
+    });
+    return () => { cancelled = true; };
+  }, [settings, modelPendingRestart]);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [pendingApprovalsTruncated, setPendingApprovalsTruncated] = useState(false);
   /** 每个会话的待审批数量；读取失败时保留上一次结果，不把失败显示成 0。 */
@@ -872,7 +898,7 @@ export function AppShell(props: AppShellProps) {
       threadId={contextEditTarget.threadId} itemId={contextEditTarget.itemId} threadTitle={contextEditTarget.title}
       title="后续模型上下文" onClose={() => setContextEditTarget(null)} onChanged={props.onContextEditChanged} />}
     <WorkspaceSkillDialogs dialog={skillDialog} onClose={() => setSkillDialog(null)} onChanged={skillChanged} onSkillDeleted={id => setSkillDeleted(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillCreated={id => setSkillCreated(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillSaved={id => setSkillSaved(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} />
-    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={setModelPendingRestart} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
+    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={handleModelPendingRestartChange} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
     {search && <SearchDialog folders={allFolders} onSelect={select} onOpenMessage={openMessage} onClose={() => setSearch(false)} searchMessages={props.threadSearchable === true} searchArchived={props.threadSearchArchived === true} />}
     {notifications && <NotificationsDialog folders={allFolders} preview={props.simulateLocal === true} refreshToken={approvalPulse} onSelect={select} onOpenMessage={(session, itemId) => openMessage(session, itemId, false, "", false, true)} onLoaded={list => {
               const badge = approvalBadgeState(list);
