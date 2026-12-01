@@ -159,8 +159,8 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [taskChecks, setTaskChecks] = useState<Record<string, TaskCheckState>>({});
   // 期限与运行时长按本机时间前进：面板只在内核事件与手动刷新时重读快照，不能因此冻结文案。
-  // 节拍与通知面板、聊天内审批卡一致；页面重新可见时由 hook 立即重绘，不触发任何读取。
-  const now = useLocalNow(isOpen);
+  // 运行时长按秒展示，打开期间每秒重绘；页面重新可见时由 hook 立即重绘，不触发任何读取。
+  const now = useLocalNow(isOpen, 1_000);
   const epoch = useRef(0);
   const checkEpoch = useRef(0);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
