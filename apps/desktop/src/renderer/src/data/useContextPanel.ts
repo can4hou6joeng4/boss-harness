@@ -5,6 +5,7 @@ import { contextPlanOf, type ContextPlan } from "./contextPlan";
 import { contextReadOf } from "./contextRead";
 import { disconnectPatch, lifecycleReleasePatch, missingJobPatch, settleReadFlight, terminalDetailPatch, unresolvedStartPatch } from "./contextPanelState";
 import { withoutThread } from "./deletedThreadState";
+import { shouldRefreshOnVisibility } from "./visibilityRefresh";
 import { abortContextCompaction, harnessErrorText, planContextCompaction, readContext, readContextCompaction, startContextCompaction } from "./harnessBridge";
 
 interface StartAttempt {
@@ -259,14 +260,23 @@ export function useContextPanel(threadId: string | null, connected: boolean, run
         if (current.current.isOpen && current.current.threadId === id) void refresh(id);
       }
     });
-    const timer = setInterval(() => {
+    const pollActiveJobs = () => {
       if (!current.current.connected) return;
       for (const [id, state] of Object.entries(stateRef.current)) {
         if ((state.unknownStart && !state.discoveryStopped) || state.lifecycleActive === true
           || (state.job?.status === "running" && !state.unavailableJob && !state.lifecycleReleased)) void refresh(id);
       }
-    }, 1500);
-    return () => { alive.current = false; unsubscribe?.(); clearInterval(timer); };
+    };
+    const timer = setInterval(pollActiveJobs, 1500);
+    // 隐藏页面的定时器会被浏览器节流；回到前台立即补齐一次，不等下一个间隔。
+    const onVisible = () => { if (shouldRefreshOnVisibility(document.visibilityState)) pollActiveJobs(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      alive.current = false;
+      unsubscribe?.();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [applyJob, forget, refresh, update]);
   useEffect(() => {
     if (connected) {

@@ -1,3 +1,8 @@
+## 0.2.0-rc.941 - 2026-12-01
+
+- 页面重新可见时立即刷新运行中的摘要与压缩任务：分支摘要与上下文压缩任务的轮询由定时器兜底事件推送；窗口最小化或长时间切到其它应用后，浏览器会节流隐藏页面的定时器，回到前台时不会立即补跑，运行中任务的进度或终态最多滞后一个被拉长的间隔。[Issue #4015](https://github.com/can4hou6joeng4/boss-harness/issues/4015) 新增 `visibilityRefresh.ts` 纯函数，`useSessionBranches.ts` 与 `useContextPanel.ts` 把轮询体抽成同一个函数，`setInterval` 与 `visibilitychange` 监听共用，页面重新可见时立即执行一次并在清理时移除监听；既有连接 epoch、任务 id 与连续失败判定保持不变。`scripts/check_background_poll_refresh.py` 静态核对两个 hook 的接线并用 Node 加载真实纯函数核对 4 个用例，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。真实窗口后台节流行为未在自动化中验收。
+- 源码候选更新为 npm `0.2.0-rc.941` 和 Python `0.2.0rc941`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.940 - 2026-12-01
 
 - 关闭消息定位失败提示后保持键盘焦点：跨会话搜索定位到当前分支不可见的消息、或历史尚未载入时，会话区显示「没有找到要定位的消息」提示与「知道了」按钮；点击后提示关闭、定位目标清除，焦点随按钮退回页面根部。[Issue #4013](https://github.com/can4hou6joeng4/boss-harness/issues/4013) 新增 `focusMissDismissFocus.ts` 纯函数，`ConversationArea.tsx` 在点击时按当前会话记录回执，等提示真正移除后结算：输入框存在且焦点仍在页面根部（或已随按钮脱离文档）时把焦点交回消息输入框；切换会话、用户已移到别处或输入框不存在时不接管。「知道了」按钮新增 `data-focus-miss-dismiss` 标记并继续调用 `onFocusMessage` 清除定位目标。`scripts/check_focus_miss_dismiss_focus.py` 静态核对模块与组件接线并用 Node 加载真实纯函数核对 4 个用例，`check_thread_search_result.py` 同步更新按钮接线并增至 82 项结构，`.github/workflows/build.yml` 增加对应步骤，`docs/TECHNICAL_REFERENCE.md` 补充索引与小节。

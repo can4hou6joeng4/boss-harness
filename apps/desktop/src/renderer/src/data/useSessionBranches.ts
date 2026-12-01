@@ -6,6 +6,7 @@ import { branchJobOf, compactionReferenceOf } from "./contextJob";
 import { branchSummariesOf } from "./branchSummaries";
 import { branchEndpointOf, branchPageLeafOf, branchTurnOf, sameLeafAcrossPages, uniqueTurnIds } from "./branchPages";
 import { withoutThread } from "./deletedThreadState";
+import { shouldRefreshOnVisibility } from "./visibilityRefresh";
 
 /**
  * 会话内分支（只在内核同时声明 sessionLeaf / sessionBranchTree / sessionBranchViews 时启用）。
@@ -341,7 +342,7 @@ export function useSessionBranches(threadId: string | null, connected: boolean, 
         void refresh(id);
       }
     });
-    const timer = setInterval(() => {
+    const pollRunningJobs = () => {
       if (!current.current.connected) return;
       for (const [id, state] of Object.entries(stateRef.current)) {
         const job = state.summaryJob;
@@ -382,8 +383,17 @@ export function useSessionBranches(threadId: string | null, connected: boolean, 
           if (stateRef.current[id]?.summaryPollError !== text) update(id, { summaryPollError: text });
         });
       }
-    }, 2000);
-    return () => { alive.current = false; unsubscribe?.(); clearInterval(timer); };
+    };
+    const timer = setInterval(pollRunningJobs, 2000);
+    // 隐藏页面的定时器会被浏览器节流；回到前台立即补齐一次，不等下一个间隔。
+    const onVisible = () => { if (shouldRefreshOnVisibility(document.visibilityState)) pollRunningJobs(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      alive.current = false;
+      unsubscribe?.();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [applyJob, dropMissingJob, forget, refresh, settleUnreadableJob, update]);
   useEffect(() => { if (threadId && connected && support) void refresh(threadId); }, [threadId, connected, support, refresh]);
 

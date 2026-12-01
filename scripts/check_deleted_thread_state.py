@@ -227,8 +227,9 @@ def check_deleted_thread_state() -> int:
         checked += 1
         # 定时器仍只遍历状态表：会话被移除后自然不再轮询，不依赖逐项跳过。
         interval = 2000 if relative == BRANCHES else 1500
-        if "}, " + str(interval) + ");" not in hook:
-            raise ValueError(f"{relative} 的轮询间隔或收尾标记变化")
+        poll = "pollRunningJobs" if relative == BRANCHES else "pollActiveJobs"
+        if f"setInterval({poll}, {interval});" not in hook:
+            raise ValueError(f"{relative} 的轮询间隔或轮询函数变化")
         checked += 1
 
     branch = _slice(app, 'if (event.method === "thread/deleted")', "if (!id) return;", APP)
