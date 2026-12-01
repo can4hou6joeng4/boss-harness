@@ -60,7 +60,7 @@ const BROWSER_SOURCE_LABELS: Record<NonNullable<ConnectionCheck["browserSourcePo
   "stored-cookie": "stored-cookie（仅使用本地凭据和指定 CDP）",
 };
 
-export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number }): JSX.Element {
+export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean) => void }): JSX.Element {
   const [report, setReport] = useState<ConnectionReport | null>(null);
   const [error, setError] = useState("");
   const [requesting, setRequesting] = useState(false);
@@ -84,8 +84,6 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
   const [modelNotice, setModelNotice] = useState("");
   // 重启后的线路核对结论不是普通成功提示：不可用、未报告与读取失败需要警示样式。
   const [modelNoticeWarn, setModelNoticeWarn] = useState(false);
-  // 保存后尚未重启：模型服务测试仍走运行中的旧配置，结果旁要说明来源。
-  const [modelPendingRestart, setModelPendingRestart] = useState(false);
   const [modelError, setModelError] = useState("");
   const modelSaveButton = useRef<HTMLButtonElement>(null);
   const modelRestartButton = useRef<HTMLButtonElement>(null);
@@ -126,7 +124,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
         actionFocus.current = { trigger: "reconnect", phase: actionFocus.current.phase, fallbackOnly: true };
       }
       // 重新连接同样重建内核子进程：应用内保存的模型配置随之生效。
-      if (status.running) setModelPendingRestart(false);
+      if (status.running) onModelPendingRestartChange?.(false);
       setReconnecting(false);
       setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
       // 只有请求本身失败（没有连接状态）才单独提示；启动失败的原因由连接状态与自检结论给出。
@@ -233,7 +231,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
         // 保存成功即离开重启确认态：之后再重启需要重新确认。
         setModelRestartArmed(false);
         // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
-        setModelPendingRestart(true);
+        onModelPendingRestartChange?.(true);
         setModelNotice(result.view.encryptionAvailable
           ? "模型配置已保存；重启内核后生效。"
           : "端点与模型已保存；系统凭据加密不可用，凭据未保存。");
@@ -262,7 +260,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0 
         setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
         if (!status.running) { setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`); return; }
         // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
-        setModelPendingRestart(false);
+        onModelPendingRestartChange?.(false);
         void verifyKernelRoute();
       })
       .catch(cause => {

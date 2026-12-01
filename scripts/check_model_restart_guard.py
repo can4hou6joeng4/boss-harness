@@ -61,7 +61,7 @@ RESET_FLOW = """  // 回合全部结束后确认态彻底清除：之后开始�
 
 FORM_FRAGMENTS = (
     "import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from \"../data/modelRestartGuard\";",
-    "{ harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number }",
+    "{ harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean) => void }",
     "const [modelRestartArmed, setModelRestartArmed] = useState(false);",
     CONFIRM_FLOW,
     "const cancelModelRestart = (): void => {",
@@ -89,7 +89,7 @@ CHAIN_FRAGMENTS = {
         "/** 任意会话中正在运行的回合数；模型配置重启内核前据此要求确认。 */",
         "runningThreadCount?: number;",
         "runningThreadCount = 0",
-        "<ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} onLogin={onLogin} />",
+        "<ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange} onLogin={onLogin} />",
     ),
 }
 
