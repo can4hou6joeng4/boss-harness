@@ -6,11 +6,12 @@ import { rendererCrashPage, rendererFailurePage } from "./rendererFailure";
 import { shouldReportLoadFailure } from "./rendererLoadFailure";
 import { decideRendererRecovery, rendererGoneSummary } from "./rendererRecovery";
 import type { WindowRestore } from "./windowState";
+import { windowChrome } from "./windowChrome";
 
 /**
- * 主窗口配置照搬 Codex 实测值：
- * titleBarStyle=hiddenInset、红绿灯位置 {x:10}、vibrancy=menu、背景透明，
- * 最小尺寸 240/160。
+ * 主窗口配置：最小尺寸 240/160。窗口装饰由 {@link windowChrome} 按平台选择——
+ * macOS 照搬 Codex 实测值（hiddenInset、红绿灯 {x:10}、vibrancy=menu、透明背景），
+ * 其他平台用系统标题栏，否则窗口没有可用的最小化 / 关闭按钮。
  */
 export function createMainWindow(restored?: WindowRestore): BrowserWindow {
   const position = restored ? {
@@ -25,11 +26,7 @@ export function createMainWindow(restored?: WindowRestore): BrowserWindow {
     minWidth: 240,
     minHeight: 160,
     show: false,
-    backgroundColor: "#00000000",
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 10, y: 14 },
-    vibrancy: "menu",
-    visualEffectState: "active",
+    ...windowChrome(process.platform),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,
