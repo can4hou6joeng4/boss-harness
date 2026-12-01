@@ -49,6 +49,8 @@ export interface SettingsDialogProps {
   onThemeChange: (next: ThemePreference) => void;
   onOpenShortcuts: () => void;
   harnessUp: boolean;
+  /** 任意会话中正在运行的回合数；模型配置重启内核前据此要求确认。 */
+  runningThreadCount?: number;
   /** 内核声明 autoCompactionConfig 后，才允许在设置页保存默认策略。 */
   autoCompactionConfig?: boolean;
   initialSection?: SettingsSection;
@@ -149,7 +151,7 @@ function Switch({ checked, onChange, label, disabled = false }: { checked: boole
 }
 
 /** Keep mounted with isOpen=false so saved interface preferences apply at startup. */
-export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenShortcuts, harnessUp, autoCompactionConfig = false, initialSection, onLogin }: SettingsDialogProps): JSX.Element | null {
+export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenShortcuts, harnessUp, runningThreadCount = 0, autoCompactionConfig = false, initialSection, onLogin }: SettingsDialogProps): JSX.Element | null {
   const [section, setSection] = useState<SettingsSection>("general");
   const [preferences, setPreferences] = useState<UIPreferences>(readPreferences);
   const [status, setStatus] = useState("");
@@ -720,7 +722,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
             )}
 
             {section === "connections" && (
-              <ConnectionSettings harnessUp={harnessUp} onLogin={onLogin} />
+              <ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} onLogin={onLogin} />
             )}
 
             {section === "data" && (

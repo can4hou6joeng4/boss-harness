@@ -813,6 +813,7 @@ html[data-motion="reduced"] *::after {
 .connection-account-notice p { margin: 4px 0 0; }
 .connection-check-controls .settings-button.is-primary { background: var(--text-main, #1f2927); color: var(--bg-window, #fff); border-color: transparent; }
 .connection-check-controls .settings-button.is-primary:disabled { opacity: .45; }
+.connection-check-controls .settings-button.is-armed { border-color: var(--accent-warning); color: var(--accent-warning); }
 .connection-startup { margin-top: 10px; }
 .connection-startup-headline { margin: 0; color: var(--text-main); font-size: calc(var(--ui-font-size, 13px) - 1px); line-height: 1.6; }
 .connection-startup-warning { color: var(--accent-warning); }
