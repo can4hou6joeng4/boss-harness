@@ -20,6 +20,29 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/queueBatchFocus.ts"
 PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
+AST_SCRIPT = "scripts/queue_focus_ast.mjs"
+AST_REFS = "batchFocusPending"
+AST_CALLS = "setBatch"
+AST_WATCH = "queueBatchFocusTarget"
+AST_BATCH_BODY = """\
+const mode = batchFocusPending.current;
+if (!mode || batch) return;
+batchFocusPending.current = null;
+const active = document.activeElement;
+const inBatch = active instanceof HTMLElement && active.closest(".turn-queue-batch") !== null;
+if (active !== null && active !== document.body && active.isConnected && !inBatch) return;
+const panel = removeListRef.current?.closest<HTMLElement>(".turn-queue") ?? null;
+const batchPrefix = mode === "retry" ? "重新排队全部暂停项" : "撤回全部暂停项";
+const batchButton = [...(panel?.querySelectorAll<HTMLButtonElement>(".turn-queue-batch button") ?? [])]
+.find(button => button.textContent?.trim().startsWith(batchPrefix)) ?? null;
+const refreshButton = panel?.querySelector<HTMLButtonElement>(".turn-queue-refresh") ?? null;
+const buttons = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])];
+const ids = buttons.map(button => button.dataset.queueRemove ?? "").filter(Boolean);
+const target = queueBatchFocusTarget(batchButton !== null, ids, refreshButton !== null);
+if (!target) return;
+if (target.kind === "batch") batchButton?.focus();
+else if (target.kind === "item") buttons.find(button => button.dataset.queueRemove === target.id)?.focus();
+else refreshButton?.focus();"""
 
 DATA_FRAGMENTS = (
     " * 批量队列操作结束后的键盘焦点落点。",
@@ -51,6 +74,7 @@ PANEL_FRAGMENTS = (
     'batchFocusPending.current = "remove";',
 )
 
+AST_BODY = AST_BATCH_BODY
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { queueBatchFocusTarget } = await import(pathToFileURL(process.argv[1]).href);
@@ -99,11 +123,90 @@ def _reject(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def _run_ast() -> dict:
+    try:
+        result = subprocess.run(
+            ["node", str(ROOT / AST_SCRIPT), str(ROOT / PANEL), "QueuePanel", AST_REFS, AST_CALLS, AST_WATCH],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 队列焦点 AST 分析超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 队列焦点 AST 分析失败，请核对 Node.js 24+ 与 scripts/queue_focus_ast.mjs"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的队列焦点 AST 报告") from None
+    if not isinstance(report, dict):
+        raise ValueError("Node 返回的队列焦点 AST 报告不是对象")
+    if "error" in report:
+        raise ValueError(f"队列焦点 AST 分析失败：{report['error']}")
+    return report
+
+
+def _check_hook(report: dict, ref: str, label: str) -> dict:
+    if report.get("hookImportSource") != "react":
+        raise ValueError("useLayoutEffect 必须从 react 导入")
+    if report.get("hookLocalNames") != ["useLayoutEffect"]:
+        raise ValueError("useLayoutEffect 只能有一个未改名的导入")
+    _reject(bool(report.get("hookShadowDeclarations")), "组件内不得遮蔽 useLayoutEffect")
+    direct = [hook for hook in report.get("directHooks", []) if hook.get("firstRef") == ref]
+    if len(direct) != 1:
+        raise ValueError(f"必须恰有一处直接读取 {ref}.current 的{label}结算 useLayoutEffect，实际 {len(direct)}")
+    hook = direct[0]
+    _reject(any(item.get("line", 0) < hook.get("line", 0) for item in report.get("topLevelReturns", [])),
+            f"{label}结算 useLayoutEffect 之前不得有顶层 return")
+    panel_return = report.get("panelReturnLine")
+    if panel_return is None or hook.get("line", 0) >= panel_return:
+        raise ValueError(f"{label}结算 useLayoutEffect 必须先于面板卸载早退")
+    _reject(any(nested.get("firstRef") == ref for nested in report.get("nestedHooks", [])),
+            f"{label}结算 useLayoutEffect 不能嵌在函数或条件里")
+    return hook
+
+def _check_ast(report: dict) -> int:
+    hook = _check_hook(report, "batchFocusPending", "批量队列")
+    if hook.get("body") != AST_BODY:
+        raise ValueError("批量队列结算的语句序列与既有实现不一致")
+    assignments = [item for item in report.get("refAssignments", [])
+                   if item.get("ref") == "batchFocusPending"]
+    if len(assignments) != 3:
+        raise ValueError(f"batchFocusPending.current 必须恰有三处赋值，实际 {len(assignments)}")
+    clears = [item for item in assignments if item.get("rhs") == "null"]
+    if len(clears) != 1 or clears[0].get("hookLine") != hook.get("line"):
+        raise ValueError("待结算标记必须在结算 useLayoutEffect 入口消费一次")
+    arms = [item for item in assignments if item.get("rhs") in ('"retry"', '"remove"')]
+    if sorted((item.get("container") or "", item.get("rhs") or "") for item in arms) != [
+        ("removeAll", '"remove"'), ("retryAll", '"retry"'),
+    ]:
+        raise ValueError("两种批量操作必须分别在 retryAll 与 removeAll 记录焦点接管")
+    exits = [item for item in report.get("calls", [])
+             if item.get("name") == "setBatch" and item.get("args") == ["null"]]
+    if sorted(item.get("container") or "" for item in exits) != ["removeAll", "retryAll"]:
+        raise ValueError("批量状态只能在 retryAll 与 removeAll 各退出一次")
+    for arm in arms:
+        matching = [item for item in exits if item.get("container") == arm.get("container")]
+        if len(matching) != 1 or arm.get("line", 0) >= matching[0].get("line", 0):
+            raise ValueError("批量焦点接管必须先于退出批量状态")
+    imports = report.get("importSources", {})
+    if imports.get("queueBatchFocusTarget") != "../data/queueBatchFocus":
+        raise ValueError("queueBatchFocusTarget 必须从对应模块导入")
+    _reject(any(item.get("name") == "queueBatchFocusTarget"
+                for item in report.get("watchShadowDeclarations", [])),
+            "结算依赖的纯函数不得被组件内的同名声明遮蔽")
+    return 15
+
 def _check_structure() -> int:
     data = _read(TARGET)
     panel = _read(PANEL)
     count = _expect(DATA_FRAGMENTS, data, TARGET)
     count += _expect(PANEL_FRAGMENTS, panel, PANEL)
+    count += _check_ast(_run_ast())
 
     retry_all = panel.index("const retryAll = async () => {")
     remove_one = panel.index("const removeOne = async (item: QueueItem)", retry_all)
@@ -195,7 +298,7 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_queue_batch_focus.py")
     if "(#check_queue_batch_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_queue_batch_focus.py 链接")
-    if "共 27 项结构、5 项行为" not in docs:
+    if "共 42 项结构、5 项行为" not in docs:
         raise ValueError(f"{DOCS} 需说明 check_queue_batch_focus.py 检查 27 项结构、5 项行为")
 
 

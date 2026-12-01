@@ -1,3 +1,12 @@
+## 0.2.0-rc.1012 - 2026-12-02
+
+- 队列重新排队、转换、批量与编辑四处焦点检查改用 TypeScript AST 固定结算控制流（[Issue #4172](https://github.com/can4hou6joeng4/boss-harness/issues/4172)）：对抗复核（findings 17 / 23）确认四个脚本只做零散片段包含与少量两两顺序断言；在结算入口 guard 后插入一行提前 `return`（如 `if (retired) return;`、`if (steered) return;`、`if (mode) return;` 或编辑结算内 `return;`），即可让新项接管、相邻回退、批量落点与编辑回填全部静默失效，脚本仍 exit 0。
+- 新增共享 `scripts/queue_focus_ast.mjs`：用 TypeScript AST 提取组件函数体里的直接 `useLayoutEffect`、首条语句绑定、语句序列、顶层 `return`、ref 赋值、setter / 业务调用与 JSX 接线；只输出事实，四个检查各自断言。
+- 四个检查现在都要求：`useLayoutEffect` 从 `react` 导入且未被遮蔽；结算钩子恰有一处且为组件函数体直接调用；结算前无顶层 `return`，且先于面板卸载早退；结算语句序列与既有实现逐字一致。arming 赋值、清空调用、顺序链右侧、按钮 `onClick` 以及结算依赖的纯函数导入 / 遮蔽同由 AST 固定。
+- 结构计数：重新排队 27 → 47、转换 20 → 39、批量 27 → 42、编辑 26 → 47；行为用例数不变（8 / 4 / 5 / 5）。技术参考同步描述与计数。
+- 二十个变异探针均 exit 2：四处入口后提前 `return`、注释包裹、`if (false)` 包裹、过渡钩子改成 `useEffect`、清空调用删除、顺序链反转或改成常量、按钮 `onClick` 去掉 handoff、组件内同名钩子 / 纯函数遮蔽、批量先退出再记录、文档计数漂移；还原后四个检查全绿。
+- 源码候选更新为 npm `0.2.0-rc.1012` 和 Python `0.2.0rc1012`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1011 - 2026-12-02
 
 - 队列撤回焦点检查改用 TypeScript AST 固定真实钩子与赋值（[Issue #4170](https://github.com/can4hou6joeng4/boss-harness/issues/4170)）：此前用文本查找与子串计数，对抗复核确认多种写法能让检查与 `tsc` 全绿而真实结算被静默禁用——把结算 effect 包进注释或放注释 decoy、`if (false)` 包裹、同名包装函数、导入别名后声明空钩子、用 `= (null)` 在结算前抢先清空、注释掉 arming 行、把 `if (!failure)` 等长改成 `if ( failure)`、改顺序链的 `filter(Boolean)` 或插入 `reverse`、把撤回按钮 `onClick` 改成空操作、在组件内声明同名 `queueFocusAfterRemoval`、在结算前插入顶层早退。
