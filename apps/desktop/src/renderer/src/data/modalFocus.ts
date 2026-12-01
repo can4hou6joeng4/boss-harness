@@ -10,3 +10,17 @@ export function pickFocusTarget<T extends { tagName: string }>(items: readonly T
     ?? items.find(item => item.tagName === "TEXTAREA")
     ?? items[0];
 }
+
+/**
+ * 弹窗关闭时的焦点回退顺序。
+ *
+ * 原触发元素仍连接且未被 inert 时交还给它；触发元素随菜单或列表项卸载时（例如
+ * 确认移除本地分组），改用调用方提供的回退目标；两者都不可用时不移动焦点。
+ */
+export type ModalReturnTarget = "trigger" | "fallback" | "none";
+
+export function modalReturnTarget(triggerUsable: boolean, fallbackUsable: boolean): ModalReturnTarget {
+  if (triggerUsable) return "trigger";
+  if (fallbackUsable) return "fallback";
+  return "none";
+}

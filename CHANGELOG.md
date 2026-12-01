@@ -1,3 +1,8 @@
+## 0.2.0-rc.990 - 2026-12-01
+
+- 移除本地分组后保持键盘焦点：项目菜单的「移除本地分组」打开确认弹窗，`ModalSurface` 记录的触发元素是随后卸载的菜单项；确认后项目行也随分组删除，关闭时无处交还焦点，落到页面根部。[Issue #4115](https://github.com/can4hou6joeng4/boss-harness/issues/4115) `modalFocus.ts` 新增 `modalReturnTarget(triggerUsable, fallbackUsable)`：触发元素可用时优先交还，否则使用调用方提供的回退目标，两者都不可用时不移动焦点；`ModalSurface` 新增可选 `returnFocus`，仅在触发元素不可用时解析并再次检查连接与 inert；`ProjectSidebar` 接受外层 `mainHeadingRef` 暴露主分组标题，`AppShell` 把该 ref 交给「移除本地分组」弹窗。新增 `scripts/check_remove_project_focus.py`（28 项结构、4 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.990` 和 Python `0.2.0rc990`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.989 - 2026-12-01
 
 - 侧栏隐藏 / 移动聊天后保持键盘焦点：会话菜单的「在侧栏隐藏」在「显示已隐藏的聊天」关闭时移除会话行，「移至项目」让行换组或随折叠项目消失，菜单触发按钮随行卸载后焦点落到页面根部。[Issue #4112](https://github.com/can4hou6joeng4/boss-harness/issues/4112) 新增 `sidebarSessionFocus.ts`：`sidebarSessionFocusSettled(receipt, hidden, currentFolderId)` 判断列表是否已反映隐藏状态或新项目归属，`sidebarSessionFocusTarget(rowVisible)` 选择移动后的会话行或主分组标题；`ProjectSidebar.tsx` 在菜单动作前记录回执，列表结算且焦点确实丢失时才交接，5 秒未更新或用户已移到别处则放弃。新增 `scripts/check_sidebar_session_focus.py`（33 项结构、9 项行为）与对应 CI 步骤，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。

@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconClose } from "./Icons";
-import { pickFocusTarget } from "../data/modalFocus";
-export function ModalSurface({ title, onClose, children, className = "", closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean }) {
+import { pickFocusTarget, modalReturnTarget } from "../data/modalFocus";
+export function ModalSurface({ title, onClose, children, className = "", closeDisabled = false, returnFocus }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean; /** 原触发元素已随菜单或列表项卸载时的回退焦点目标。 */ returnFocus?: () => HTMLElement | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const close = useRef(onClose); close.current = onClose;
   const closable = useRef(!closeDisabled); closable.current = !closeDisabled;
+  const returnFocusRef = useRef(returnFocus); returnFocusRef.current = returnFocus;
   useLayoutEffect(() => {
     const trigger = triggerRef.current;
     const siblings = Array.from(document.body.children).filter((el): el is HTMLElement => el instanceof HTMLElement && el !== backdropRef.current).map(el => ({ el, inert: el.inert }));
@@ -38,7 +39,7 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
     };
     const focus = (event: FocusEvent) => { if (event.target instanceof Node && !ref.current?.contains(event.target)) focusFirst(); };
     document.addEventListener("keydown", handle, true); document.addEventListener("focusin", focus);
-    return () => { document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus); siblings.forEach(({ el, inert }) => { el.inert = inert; }); if (trigger?.isConnected && !trigger.closest("[inert]")) trigger.focus({ preventScroll: true }); };
+    return () => { document.removeEventListener("keydown", handle, true); document.removeEventListener("focusin", focus); siblings.forEach(({ el, inert }) => { el.inert = inert; }); const triggerUsable = trigger !== null && trigger.isConnected && !trigger.closest("[inert]"); const fallback = triggerUsable ? null : returnFocusRef.current?.() ?? null; const target = modalReturnTarget(triggerUsable, fallback !== null && fallback.isConnected && !fallback.closest("[inert]")); if (target === "trigger") trigger?.focus({ preventScroll: true }); else if (target === "fallback") fallback?.focus({ preventScroll: true }); };
   }, []);
   return createPortal(<div className="surface-backdrop" ref={backdropRef} onMouseDown={e => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}>
     <div className={`surface-dialog ${className}`} ref={ref} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>

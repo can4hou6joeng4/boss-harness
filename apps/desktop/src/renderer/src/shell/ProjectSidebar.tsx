@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { approvalBadgeLabel, approvalBadgeText, approvalBellLabel } from "../data/pendingApprovals";
 import { IconNewChat, IconSearch, IconFolder, IconChevronDown, IconChevronRight, IconMore, IconNotification, IconPlus, IconSettings, IconHistory, IconCopy, IconEdit, IconPin, IconCheck, IconSliders, IconClose, IconLock, IconTrash, IconArchive } from "../components/Icons";
 import { Popover } from "../components/Popover";
@@ -29,6 +29,8 @@ interface Props {
   onArchive: (session: SessionItem) => void; onUnarchive: (session: SessionItem) => void;
   onMoveSession: (id: string, projectId: string) => void;
   onRenameProject: (folder: ProjectFolder) => void; onRemoveProject: (folder: ProjectFolder) => void;
+  /** 外层持有的主分组标题 ref；移除本地分组后作为弹窗焦点回退目标。 */
+  mainHeadingRef?: RefObject<HTMLHeadingElement>;
 }
 export function ProjectSidebar(props: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
@@ -73,7 +75,8 @@ export function ProjectSidebar(props: Props) {
   const archiveFocus = useRef<{ id: string; archived: boolean } | null>(null);
   const archiveFocusTimer = useRef<number>();
   const sidebarRef = useRef<HTMLElement>(null);
-  const mainHeading = useRef<HTMLHeadingElement>(null);
+  const internalMainHeading = useRef<HTMLHeadingElement>(null);
+  const mainHeading = props.mainHeadingRef ?? internalMainHeading;
   const markArchiveFocus = (id: string, archived: boolean) => {
     archiveFocus.current = { id, archived };
     window.clearTimeout(archiveFocusTimer.current);
