@@ -141,10 +141,11 @@ COMPONENT_FRAGMENTS = (
     "? sessionRows(folders, query, { includeArchived: true }).filter(row => row.session.archived === true).length",
     "const archivedHint = searchArchived && query.trim() ? hiddenArchivedHint(hiddenArchivedCount) : null;",
     "const empty = searchEmptyCopy(query, shownMessageState, searchMessages, hiddenArchivedCount, searchArchived);",
-    "const archivedEmpty = hiddenArchivedCount > 0 && (!query.trim() || !searchArchived);",
-    '<div className="search-empty" role={archivedEmpty ? "status" : undefined}>',
-    "const listId = useId(), statusId = useId(), hintId = useId();",
-    "aria-describedby={archivedHint ? `${statusId} ${hintId}` : statusId}",
+    "const emptyVisible = !sessionOptions.length && !messageOptions.length && shownMessageState !== \"loading\";",
+    "const archivedEmpty = emptyVisible && hiddenArchivedCount > 0 && (!query.trim() || !searchArchived);",
+    '{emptyVisible && <div className="search-empty" id={emptyId} role={archivedEmpty ? "status" : undefined}>',
+    "const listId = useId(), statusId = useId(), hintId = useId(), emptyId = useId();",
+    "aria-describedby={archivedHint ? `${statusId} ${hintId}` : archivedEmpty ? `${statusId} ${emptyId}` : statusId}",
     "onChange={event => updateIncludeArchived(event.target.checked)}",
     "{archivedHint && <span className=\"search-archived-hint\" id={hintId} role=\"status\">{archivedHint}</span>}",
 )
@@ -223,6 +224,8 @@ def _check_structure() -> int:
     # 空态 live region 只服务归档专属文案；普通空态仍由状态行播报，避免重复打断。
     if component.count('role={archivedEmpty ? "status" : undefined}') != 1:
         raise ValueError(f"{COMPONENT} 归档专属空态必须按条件进入 live region")
+    if component.count("id={emptyId}") != 1:
+        raise ValueError(f"{COMPONENT} 空态 id 只能出现一次")
     # 结果路径只认「能力存在且勾选」的有效值，不得直接用裸 includeArchived。
     for banned, reason in (
         ("{ includeArchived }", "会话行不得直接使用裸勾选值"),
@@ -233,7 +236,7 @@ def _check_structure() -> int:
     ):
         if banned in component:
             raise ValueError(f"{COMPONENT} {reason}：出现 {banned}")
-    return checked + 13
+    return checked + 14
 
 
 def _check_behaviors() -> int:
@@ -261,8 +264,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_search_preferences.py")
     if "(#check_search_preferencespy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_search_preferences.py 链接")
-    if "共 50 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 50 项结构、25 项行为")
+    if "共 52 项结构、25 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 52 项结构、25 项行为")
 
 
 def check_search_preferences() -> tuple[int, int]:

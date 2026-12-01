@@ -1,3 +1,8 @@
+## 0.2.0-rc.966 - 2026-12-01
+
+- 归档专属搜索空态加入输入框描述：rc.965 让归档空态按条件带 `role="status"`，但空态在弹窗打开时就已渲染时，部分读屏不会主动播报初始内容；输入框的 `aria-describedby` 仍只指向状态行，聚焦时也听不到归档说明。[Issue #4065](https://github.com/can4hou6joeng4/boss-harness/issues/4065) `SearchDialog.tsx` 抽出 `emptyVisible` 作为空态渲染条件，只有空态实际渲染时才分配稳定 id；归档专属空态出现时，输入框的 `aria-describedby` 同时指向状态行与空态，聚焦即可读到说明；未渲染时不会留下悬空引用，普通空态不进入描述。`scripts/check_search_preferences.py` 固定可见性条件、id 与描述关联并加反向断言，结构 50 → 52、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.966` 和 Python `0.2.0rc966`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.965 - 2026-12-01
 
 - 归档专属搜索空态对屏幕阅读器可感知：rc.960 / rc.962 的「所有聊天都已归档」与旧内核「没有匹配的未归档聊天」空态只是普通 `<div>`，输入框的 `aria-describedby` 只指向状态行，空查询时状态行仍是「最近聊天」，读屏用户听不到归档说明。[Issue #4063](https://github.com/can4hou6joeng4/boss-harness/issues/4063) `SearchDialog.tsx` 在存在被排除的归档聊天且查询为空或内核不支持归档搜索时，给空态容器加上条件 `role="status"`，归档专属空态出现时由读屏播报；普通搜索空态不新增 live region，继续依赖状态行。`scripts/check_search_preferences.py` 固定条件、标记与「只能出现一次」反向断言，结构 47 → 50、行为 25 项不变，`docs/TECHNICAL_REFERENCE.md` 同步。
