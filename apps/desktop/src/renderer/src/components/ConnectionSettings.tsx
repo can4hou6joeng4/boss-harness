@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type ConnectionTarget, type PlatformLoginStatus, type StartupDiagnosis } from "@boss-harness/protocol";
 import { harnessErrorText, connectionReport, harnessStatus, reconnectHarness } from "../data/harnessBridge";
+import { shouldFocusConnectionAction, type ConnectionAction } from "../data/connectionActionFocus";
 import { connectionNoticeParts, connectionViewOf, mergeConnectionView, startupCheckRows, startupConclusion,
   startupDiagnostics, startupDiagnosisOf, startupProtocolMismatch, startupReportMeta, startupUnavailableText,
   type ConnectionView } from "../data/connectionNotice";
@@ -35,6 +36,13 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
   const [manualCheckedAt, setManualCheckedAt] = useState<Date | undefined>(undefined);
   const [manualChecking, setManualChecking] = useState(false);
   const clipboard = useClipboardCopy();
+  // 动作回执：连接动作按钮在请求期间禁用，进入终态后把焦点交回动作区。
+  const actionFocus = useRef<{ trigger: ConnectionAction; phase: "wait" | "loading"; fallbackOnly?: boolean } | null>(null);
+  const actionButtons = useRef(new Map<ConnectionAction, HTMLButtonElement>());
+  const actionRef = (action: ConnectionAction) => (element: HTMLButtonElement | null): void => {
+    if (element) actionButtons.current.set(action, element);
+    else actionButtons.current.delete(action);
+  };
   const mounted = useRef(true);
   const version = useRef(0);
   const manualRun = useRef(0);
@@ -54,9 +62,14 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
     return () => { mounted.current = false; unsubscribe(); };
   }, []);
   const reconnect = (): void => {
+    actionFocus.current = { trigger: "reconnect", phase: "wait" };
     setReconnecting(true); setReconnectError("");
     void reconnectHarness().then(status => {
       if (!mounted.current) return;
+      // 重连成功后「重新连接」会随连接状态消失：结算时只把焦点交给动作区其它按钮。
+      if (status.running && actionFocus.current?.trigger === "reconnect") {
+        actionFocus.current = { trigger: "reconnect", phase: actionFocus.current.phase, fallbackOnly: true };
+      }
       setReconnecting(false);
       setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
       // 只有请求本身失败（没有连接状态）才单独提示；启动失败的原因由连接状态与自检结论给出。
@@ -115,6 +128,31 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
     return () => clearTimeout(timer);
   }, [harnessUp, checking, report, error]);
 
+  const actionBusy = requesting || reconnecting || manualChecking;
+  // 结算连接动作回执：等按钮真正进入禁用态，再在终态恢复后把焦点交回本次触发的
+  // 按钮；该按钮因状态变化不再保留（如重连成功后按钮消失）时优先交给持续可用的
+  // 自检按钮，否则交给动作区第一个其它可用按钮，用户已移到别处时不抢占。
+  useLayoutEffect(() => {
+    const pending = actionFocus.current;
+    if (!pending) return;
+    if (actionBusy) { actionFocus.current = { ...pending, phase: "loading" }; return; }
+    if (pending.phase !== "loading") return;
+    actionFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.connectionAction !== undefined;
+    const order: ConnectionAction[] = ["local", "model", "platform", "reconnect", "refresh", "manual"];
+    const buttons = order.map(action => actionButtons.current.get(action))
+      .filter((button): button is HTMLButtonElement => button !== undefined);
+    const trigger = actionButtons.current.get(pending.trigger) ?? null;
+    // 重连成功后自动重读连接检查会短暂禁用各检查按钮：优先落到持续可用的自检按钮。
+    const manual = actionButtons.current.get("manual") ?? null;
+    const fallback = (pending.fallbackOnly && manual !== null && !manual.disabled ? manual : null)
+      ?? buttons.find(button => button !== trigger && !button.disabled) ?? null;
+    const target = trigger !== null && !trigger.disabled && !pending.fallbackOnly ? trigger : fallback;
+    if (!shouldFocusConnectionAction(target !== null, active === null || active === document.body, onTrigger)) return;
+    target?.focus();
+  }, [actionBusy]);
+
   const loginBusy = Boolean(login && loginActive(login));
   const cliBusy = report?.cli.state === "checking" || report?.platform.state === "checking" || loginBusy;
   const modelCallsDisabled = connection?.modelBridge?.modelCallsDisabled === true;
@@ -139,6 +177,7 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
   const hasCheckError = startupChecks.some(check => check.status === "error");
   const runManualCheck = (): void => {
     if (!window.boss?.runStartupCheck || manualChecking) return;
+    actionFocus.current = { trigger: "manual", phase: "wait" };
     const run = ++manualRun.current;
     setManualChecking(true);
     // 结果到达时才记录本机时刻；失败与不可用同样算一次运行，旧时间不冒充新结果。
@@ -194,7 +233,7 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
       </div>}
       {reconnectError && <p className="connection-login-status" role="alert">{reconnectError}</p>}
     </div>{notice ? <div className="connection-check-controls">{badge}
-      {canReconnect && <button type="button" className="settings-button" disabled={reconnecting} onClick={reconnect}>{reconnecting ? "正在重新连接" : "重新连接"}</button>}
+      {canReconnect && <button type="button" className="settings-button" data-connection-action="reconnect" ref={actionRef("reconnect")} disabled={reconnecting} onClick={reconnect}>{reconnecting ? "正在重新连接" : "重新连接"}</button>}
     </div> : badge}</div>
     {rows.map(row => <div className="settings-row connection-check-row" key={row.target}>
       <div className="settings-row-copy"><div className="settings-row-title">{row.title}</div><p className="settings-row-description">{row.description}</p>
@@ -210,11 +249,11 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
         </>}
       </div>
       <div className="connection-check-controls"><span className={`settings-badge${row.check?.state === "ready" ? " is-connected" : ""}`}>{row.target === "platform" && row.check?.state === "ready" ? "账号已验证" : row.check ? LABELS[row.check.state] : "尚未检测"}</span>
-        <button type="button" className="settings-button" disabled={!harnessUp || requesting || row.check?.state === "disabled" || (row.target === "model" ? row.check?.state === "checking" : cliBusy)} onClick={() => { void fetchReport(row.target); }}>{row.action}</button>
+        <button type="button" className="settings-button" data-connection-action={row.target} ref={actionRef(row.target)} disabled={!harnessUp || requesting || row.check?.state === "disabled" || (row.target === "model" ? row.check?.state === "checking" : cliBusy)} onClick={() => { actionFocus.current = { trigger: row.target, phase: "wait" }; void fetchReport(row.target); }}>{row.action}</button>
         {row.target === "platform" && <button type="button" className="settings-button is-primary" disabled={!harnessUp || !onLogin || !window.boss?.platformLogin || (!loginBusy && cliBusy)} onClick={onLogin}>{loginBusy ? "返回会话继续登录" : "在会话中扫码登录"}</button>}
       </div>
     </div>)}
-    {error && <p className="connection-check-error" role="alert">{error}<button type="button" className="settings-button" disabled={!harnessUp || requesting} onClick={() => { void fetchReport(); }}>刷新结果</button></p>}
+    {error && <p className="connection-check-error" role="alert">{error}<button type="button" className="settings-button" data-connection-action="refresh" ref={actionRef("refresh")} disabled={!harnessUp || requesting} onClick={() => { actionFocus.current = { trigger: "refresh", phase: "wait" }; void fetchReport(); }}>刷新结果</button></p>}
     <div className="settings-row connection-check-row">
       <div className="settings-row-copy">
         <div className="settings-row-title">本地配置自检</div>
@@ -232,7 +271,7 @@ export function ConnectionSettings({ harnessUp, onLogin }: { harnessUp: boolean;
         {clipboard.feedback?.key === "manual-startup-diagnostics" && <span className={`settings-about-copy${clipboard.feedback.ok ? "" : " is-error"}`} role="status">{clipboard.feedback.ok ? "自检结果已复制" : `复制失败：${clipboard.feedback.reason ?? "剪贴板不可用"}`}</span>}
       </div>
       <div className="connection-check-controls">
-        <button type="button" className="settings-button" disabled={manualChecking || !window.boss?.runStartupCheck} onClick={runManualCheck}>{manualChecking ? "正在运行自检" : "运行自检"}</button>
+        <button type="button" className="settings-button" data-connection-action="manual" ref={actionRef("manual")} disabled={manualChecking || !window.boss?.runStartupCheck} onClick={runManualCheck}>{manualChecking ? "正在运行自检" : "运行自检"}</button>
         {manualDiagnosis && <button type="button" className="settings-button" disabled={manualChecking} onClick={copyManual}>复制结果</button>}
       </div>
     </div>
