@@ -3,9 +3,10 @@
 
 侧栏「已归档」分组由本地显示偏好控制且默认关闭。归档会话的输入区若固定
 提示「在侧栏『已归档』中恢复」，默认配置下用户找不到该分组，也没有开启
-入口。这里固定 `archivedNoticeCopy` 的两条分支、会话区接线、入口点击后的
-焦点交回与提示样式，并要求桌面 / 用户指南说明分组关闭时的入口。行为侧把
-真实 `archivedNotice.ts` 复制到临时目录，由 Node 直接加载核对文案与入口互斥。
+入口。这里固定 `archivedNoticeCopy` 的两条分支、会话区接线、入口点击后的焦点交回、
+提示样式与侧栏展开，并要求桌面 / 用户指南说明分组关闭时的入口与侧栏收起时的
+展开行为。行为侧把真实 `archivedNotice.ts` 复制到临时目录，由 Node 直接加载
+核对文案与入口互斥。
 """
 
 from __future__ import annotations
@@ -76,7 +77,10 @@ AREA_FRAGMENTS = (
 
 SHELL_FRAGMENTS = (
     "archivedSidebarVisible={sidebarPreferences.showArchived}",
-    "onShowArchived={() => setSidebarPreferences(previous => ({ ...previous, showArchived: true }))}",
+    "const showArchivedSidebar = () => {",
+    "setSidebarPreferences(previous => ({ ...previous, showArchived: true }));",
+    "if (!props.isSidebarOpen) props.onToggleSidebar();",
+    "onShowArchived={showArchivedSidebar}",
 )
 
 STYLE_FRAGMENTS = (
@@ -89,11 +93,13 @@ STYLE_FRAGMENTS = (
 DESKTOP_GUIDE_FRAGMENTS = (
     "归档会话的输入区提示也会说明分组是否显示",
     "分组关闭时同样提供「在侧栏显示已归档」入口",
+    "侧栏收起时，入口会先展开侧栏再显示归档分组",
 )
 
 USER_GUIDE_FRAGMENTS = (
     "归档会话的输入区提示也会说明分组状态",
     "并在分组关闭时提供「在侧栏显示已归档」入口",
+    "侧栏收起时，入口会先展开侧栏",
 )
 
 
@@ -116,12 +122,16 @@ def _check_structure(notice: str, area: str, shell: str, styles: str) -> int:
     checked += _expect(STYLE_FRAGMENTS, styles, STYLES)
     checked += _expect(DESKTOP_GUIDE_FRAGMENTS, _read(DESKTOP_GUIDE), DESKTOP_GUIDE)
     checked += _expect(USER_GUIDE_FRAGMENTS, _read(USER_GUIDE), USER_GUIDE)
-    # 反向断言：分组偏好必须同时接到工作区页面与会话区，不能只满足其中一处。
+    # 反向断言：分组偏好必须同时接到工作区页面与会话区，且两处共用展开侧栏的回调。
     if shell.count("archivedSidebarVisible={sidebarPreferences.showArchived}") < 2:
         raise ValueError(f"{SHELL} 未把归档分组偏好同时传给工作区页面和会话区")
+    if shell.count("onShowArchived={showArchivedSidebar}") < 2:
+        raise ValueError(f"{SHELL} 的归档入口必须共用 showArchivedSidebar，不能只接到一处")
+    if "onShowArchived={() => setSidebarPreferences" in shell:
+        raise ValueError(f"{SHELL} 的归档入口不得各写内联偏好回调")
     if "此聊天已归档，可查看历史；在侧栏「已归档」中恢复后可继续对话。" in area:
         raise ValueError(f"{AREA} 的固定文案必须经 archivedNoticeCopy 选择，不能绕过分组状态")
-    return checked + 2
+    return checked + 4
 
 
 def _check_behaviors() -> int:
@@ -146,8 +156,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_archived_notice.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_archived_notice.py")
-    if "共 30 项结构、6 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 30 项结构、6 项行为")
+    if "共 37 项结构、6 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_archived_notice.py 检查 37 项结构、6 项行为")
     return 2
 
 

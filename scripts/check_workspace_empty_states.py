@@ -41,7 +41,10 @@ SHELL_FRAGMENTS = (
     "[props.harnessUp, toolRefresh]",
     "onRefreshTools={() => setToolRefresh(previous => previous + 1)}",
     "archivedSidebarVisible={sidebarPreferences.showArchived}",
-    "onShowArchived={() => setSidebarPreferences(previous => ({ ...previous, showArchived: true }))}",
+    "const showArchivedSidebar = () => {",
+    "setSidebarPreferences(previous => ({ ...previous, showArchived: true }));",
+    "if (!props.isSidebarOpen) props.onToggleSidebar();",
+    "onShowArchived={showArchivedSidebar}",
 )
 RECENTS_ARCHIVE_FRAGMENTS = (
     "const archivedCount = folders",
@@ -253,8 +256,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_workspace_empty_states.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_workspace_empty_states.py")
-    if "共 50 项结构、21 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 50 项结构、21 项行为")
+    if "共 53 项结构、21 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_workspace_empty_states.py 检查 53 项结构、21 项行为")
     return 2
 
 

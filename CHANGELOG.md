@@ -1,3 +1,8 @@
+## 0.2.0-rc.974 - 2026-12-01
+
+- 归档入口同时展开收起的侧栏：最近聊天空态与会话输入区的「在侧栏显示已归档」入口只设置 `showArchived` 偏好，侧栏本身收起时点击后仍然看不到归档分组，入口承诺没有兑现。[Issue #4081](https://github.com/can4hou6joeng4/boss-harness/issues/4081) `AppShell.tsx` 新增共用回调 `showArchivedSidebar`：设置 `showArchived`，侧栏收起时调用 `onToggleSidebar` 展开，已展开时不重复切换；`WorkspacePages` 与 `ConversationArea` 的 `onShowArchived` 都接到该回调，不再各写内联偏好更新。`scripts/check_workspace_empty_states.py` 与 `scripts/check_archived_notice.py` 固定共用回调、侧栏展开条件与两处接线，并反向断言不得退回内联回调，结构分别 50 → 53 与 30 → 37，行为数不变，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
+- 源码候选更新为 npm `0.2.0-rc.974` 和 Python `0.2.0rc974`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.973 - 2026-12-01
 
 - 归档会话输入区提示在分组关闭时提供开启入口：归档会话的输入区固定提示「在侧栏『已归档』中恢复」，但该分组是本地显示偏好且默认关闭，默认配置下提示把用户引向不存在的入口；入口按钮消失后也缺少焦点落点。[Issue #4079](https://github.com/can4hou6joeng4/boss-harness/issues/4079) 新增 `archivedNotice.ts` 的 `archivedNoticeCopy(sidebarVisible)`：分组显示时保留原文案且不带入口，关闭时说明分组当前未显示并提供「在侧栏显示已归档」；`ConversationArea.tsx` 接收 `archivedSidebarVisible` 与 `onShowArchived`，点击只改本地偏好，按钮随分组开启消失后把焦点交给仍然存在的提示区域；`AppShell.tsx` 把同一显示偏好同时传给工作区页面与会话区，`replica.css` 保留提示换行布局与入口按钮焦点样式。新增 `scripts/check_archived_notice.py`，用 Node 加载真实模块核对两条分支并固定接线、焦点恢复、样式与文档说明，共 30 项结构、6 项行为，`docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md` 同步。
