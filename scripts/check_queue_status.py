@@ -145,7 +145,7 @@ expect(
 expect(
   "摘要失败默认说明",
   queuePauseDetail({ status: "paused", kind: "followUp", pausedReason: "COMPACTION_FAILED" }, true)
-    === "摘要未完成，已暂停；可重新排队或撤回。",
+    === "摘要失败，已暂停；可重新排队或撤回。",
 );
 expect(
   "启动失败不再重复原因",

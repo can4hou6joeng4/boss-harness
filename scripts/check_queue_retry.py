@@ -107,9 +107,9 @@ FRAGMENTS = (
     'if (item.inputPersisted === true) return "上一个回合未完成，已暂停；输入已写入会话，请核对后决定是否撤回。";',
     'return "上一个回合未完成，已暂停且不会自动投递；可重新排队或撤回。";',
     'if (item.pausedReason === "COMPACTION_FAILED") {',
-    'if (item.deduplicated === true) return "摘要未完成，已暂停；该输入已关联既有请求，请核对后决定是否撤回。";',
-    'if (item.inputPersisted === true) return "摘要未完成，已暂停；输入已写入会话，请核对后决定是否撤回。";',
-    'return "摘要未完成，已暂停；可重新排队或撤回。";',
+    'if (item.deduplicated === true) return "摘要失败，已暂停；该输入已关联既有请求，请核对后决定是否撤回。";',
+    'if (item.inputPersisted === true) return "摘要失败，已暂停；输入已写入会话，请核对后决定是否撤回。";',
+    'return "摘要失败，已暂停；可重新排队或撤回。";',
     'if (item.failureCode === "TURN_START_FAILED" || item.deduplicated === true) return null;',
     'if (item.inputPersisted === true) return "已暂停且不会自动投递；输入已写入会话，请核对后决定是否撤回。";',
     'return "已暂停且不会自动投递；当前不支持直接重新排队，请核对后决定是否撤回或作为新消息提交。";',
@@ -150,9 +150,9 @@ ORDERED = (
     # 摘要失败：同样的三档顺序。
     (
         'if (item.pausedReason === "COMPACTION_FAILED") {',
-        'if (item.deduplicated === true) return "摘要未完成，已暂停；该输入已关联既有请求，请核对后决定是否撤回。";',
-        'if (item.inputPersisted === true) return "摘要未完成，已暂停；输入已写入会话，请核对后决定是否撤回。";',
-        'return "摘要未完成，已暂停；可重新排队或撤回。";',
+        'if (item.deduplicated === true) return "摘要失败，已暂停；该输入已关联既有请求，请核对后决定是否撤回。";',
+        'if (item.inputPersisted === true) return "摘要失败，已暂停；输入已写入会话，请核对后决定是否撤回。";',
+        'return "摘要失败，已暂停；可重新排队或撤回。";',
     ),
     # 通用出口：启动失败与去重不再重复提示；未知原因不声称可重新排队。
     (
