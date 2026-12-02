@@ -32,11 +32,8 @@ NOTICE_FRAGMENTS = (
     'return input.stored && input.pendingRestart && input.hasResult ? MODEL_TEST_PENDING_RESTART_NOTE : "";',
 )
 
-SAVE_FLOW = """        // 保存成功即离开重启确认态：之后再重启需要重新确认。
-        setModelRestartArmed(false);
-        // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
-        // 回执中的 generation 用于识别此后的内核重建（含崩溃后的自动恢复）。
-        onModelPendingRestartChange?.(true, result.generation);"""
+SAVE_FLOW = """        if (result.ok) onModelPendingRestartChange?.(true, result.generation);
+        if (!mounted.current) return;"""
 
 RESTART_CLEAR_FLOW = """        // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
         onModelPendingRestartChange?.(false);

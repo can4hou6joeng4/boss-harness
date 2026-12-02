@@ -5,7 +5,9 @@
 此后内核被重建（手动重启、重新连接或崩溃后的自动恢复）时，主进程的模型环境
 getter 让新进程以保存的配置启动，提示不再成立。`modelPendingLifecycle.ts` 保持
 纯函数：保存时未拿到 generation、当前状态读取失败或值不可信时一律保持提示。
-`AppShell` 在打开设置时读取内核状态并对比 generation，判定成立才清除。
+`AppShell` 在打开设置时读取内核状态并对比 generation，判定成立才清除。保存回执的
+待重启通知写在挂载检查之前，设置页在回执返回前关闭也不会丢失；模型配置行在待重启
+期间始终显示常驻横幅，不依赖模型服务行是否已有测试结果。
 本脚本静态核对协议字段、主进程回执、纯函数与外壳接线，并用 Node 直接加载
 真实模块覆盖边界。
 """
@@ -81,7 +83,9 @@ SHELL_FRAGMENTS = (
 
 FORM_FRAGMENTS = (
     "onModelPendingRestartChange?: (next: boolean, generation?: number) => void; onModelDraftDirtyChange?: (dirty: boolean) => void }): JSX.Element {",
-    "onModelPendingRestartChange?.(true, result.generation);",
+    # 通知先于挂载检查：设置页在保存回执返回前关闭时也要把待重启状态交给常驻外壳。
+    "        if (result.ok) onModelPendingRestartChange?.(true, result.generation);\n        if (!mounted.current) return;",
+    '{modelPendingRestart && <p className="settings-row-description connection-startup-warning" role="status" data-model-pending-restart>已保存的模型配置尚未生效；重启内核或重新连接后生效。</p>}',
 )
 
 DIALOG_FRAGMENTS = (
@@ -158,7 +162,9 @@ def _check_structure() -> int:
         raise ValueError(f"{FORM} 不得自行判定提示生命周期：判定由常驻外壳负责")
     if form.count("onModelPendingRestartChange?.(true, result.generation)") != 1:
         raise ValueError(f"{FORM} 只能在保存成功分支记录待重启，并带上回执的 generation")
-    structure += 2
+    if form.count("data-model-pending-restart") != 1:
+        raise ValueError(f"{FORM} 的待重启横幅必须唯一且不随模型测试结果隐藏")
+    structure += 3
     return structure
 
 
