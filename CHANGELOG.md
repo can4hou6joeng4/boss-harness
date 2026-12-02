@@ -1,3 +1,9 @@
+## 0.2.0-rc.1051 - 2026-12-02
+
+- 未保存草稿提示补充打开快捷键与登录出口（[Issue #4252](https://github.com/can4hou6joeng4/boss-harness/issues/4252)）：rc.1046 与 rc.1047 让「查看全部快捷键」和「在会话中扫码登录」也经过未保存草稿守卫，但两处常驻提示仍写着「关闭或切换分区前会先确认」，与实际受保护的出口不一致。现在模型草稿与自动压缩草稿的常驻提示统一为「关闭、切换分区、打开快捷键或登录前会先确认」，拦截时按动作给出的警示文案不变。
+- `check_model_draft_guard.py` 增加两条常驻提示文案片段，四个出口的措辞不再漂移；变异探针（任一处退回旧文案）exit 2，还原后 exit 0。共 32 项结构、11 项行为，技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1051` 和 Python `0.2.0rc1051`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1050 - 2026-12-02
 
 - 保存模型配置与重新连接互斥（[Issue #4250](https://github.com/can4hou6joeng4/boss-harness/issues/4250)）：rc.1041 让保存与「重启内核」互斥，但同样重建内核子进程的「重新连接」没有纳入：内核断开时保存配置，保存在途期间仍可点击重新连接，新内核可能在配置落盘前用旧配置启动，随后重连成功分支无条件清除待重启，横幅消失而运行中的内核仍是旧配置；反向地，重连在途时保存也会被重连成功清除提示；重启与重连还能并发产生两次重建。现在 `saveModel`、`restartModelKernel` 与 `reconnect` 三个入口互相检查 `modelSaving` / `modelRestarting` / `reconnecting`，三个按钮的 disabled 同步纳入三者状态。

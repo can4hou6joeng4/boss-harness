@@ -41,6 +41,8 @@ FORM_FRAGMENTS = (
     "  useEffect(() => { onModelDraftDirtyChange?.(modelDirty); }, [modelDirty, onModelDraftDirtyChange]);",
     "  useEffect(() => () => { onModelDraftDirtyChange?.(false); }, [onModelDraftDirtyChange]);",
     "data-model-draft-dirty",
+    # 常驻提示必须列出全部受保护的出口，不能只提关闭与切换分区。
+    "有未保存的模型配置；关闭、切换分区、打开快捷键或登录前会先确认。",
 )
 
 DIALOG_FRAGMENTS = (
@@ -56,6 +58,7 @@ DIALOG_FRAGMENTS = (
     "onLogin={onLogin ? requestLogin : undefined}",
     "onModelDraftDirtyChange={setModelDraftDirty}",
     "data-model-draft-guard",
+    "有未保存的自动压缩默认值；关闭、切换分区、打开快捷键或登录前会先确认。",
 )
 
 NODE_GUARD_SCRIPT = r"""
