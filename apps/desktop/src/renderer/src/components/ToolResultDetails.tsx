@@ -156,7 +156,7 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
       <button type="button" data-tool-copy disabled={loading || copying || copyTooLarge} title={copyTitle} onClick={() => { copyFocus.current = "wait"; void copyWhole(); }}>{copying ? "正在读取…" : "复制完整结果"}</button>
       {copying && copyProgress && <button type="button" onClick={cancelCopy}>取消</button>}
     </div>
-    <div role="status">{loading ? "正在读取…" : chunk ? `字符 ${chunk.offset + 1}–${end} / ${reference.characterLength}${chunk.nextCursor ? "" : " · 已到末尾"}` : "点击读取第一段查看内容"}</div>
+    <div role="status">{loading ? "正在读取…" : chunk ? `字符 ${number(chunk.offset + 1)}–${number(end)} / ${number(reference.characterLength)}${chunk.nextCursor ? "" : " · 已到末尾"}` : "点击读取第一段查看内容"}</div>
     {copying && copyProgress && <div role="status">正在读取 {number(copyProgress.loaded)} / {number(copyProgress.total)} 字符…</div>}
     {copyNote && <div role="status">{copyNote}</div>}
     {copyFeedback && <div role="status" style={{ fontSize: 11, color: copyFeedback.ok ? "var(--accent-green)" : "var(--text-muted)" }}>{copyFeedback.ok ? `已复制 ${number(reference.characterLength)} 字符` : `复制失败：${copyFeedback.reason}`}</div>}
