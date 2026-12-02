@@ -20,21 +20,25 @@ MAX_ARGUMENT_BYTES = 64 * 1024
 
 
 def _argument_digest(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
-    """给工具名与规范化参数取摘要；不可安全序列化时放弃本次观察。"""
+    """给工具名与规范化参数取摘要；不可安全序列化或编码时放弃本次观察。"""
     try:
         canonical = json.dumps(
             arguments, sort_keys=True, ensure_ascii=False,
             separators=(",", ":"), allow_nan=False,
         )
+        if len(canonical.encode("utf-8")) > MAX_ARGUMENT_BYTES:
+            return None
+        payload = json.dumps(
+            {"tool": tool_name, "arguments": canonical}, sort_keys=True,
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
     except (TypeError, ValueError, RecursionError):
+        # 模型给出的工具名或参数可能带孤立代理项（JSON 转义 \ud800），
+        # ensure_ascii=False 的序列化不报错，按 UTF-8 编码取长度或哈希时才抛
+        # UnicodeEncodeError（ValueError 子类）。参数校验已把这类调用拒绝并交还
+        # 模型自纠，这里只放弃观察，不能让回合因此失败。
         return None
-    if len(canonical.encode("utf-8")) > MAX_ARGUMENT_BYTES:
-        return None
-    payload = json.dumps(
-        {"tool": tool_name, "arguments": canonical}, sort_keys=True,
-        ensure_ascii=False, separators=(",", ":"), allow_nan=False,
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class LoopGuard:
