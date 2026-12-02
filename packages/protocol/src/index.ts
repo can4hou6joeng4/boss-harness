@@ -1245,7 +1245,7 @@ export interface ModelSettingsView {
   /** 持久化凭据状态：unreadable 表示存在但当前无法解密（如钥匙串重置）。 */
   keyState: "none" | "stored" | "unreadable";
 }
-export type ModelSettingsErrorCode = "invalid-input" | "encryption-unavailable" | "write-failed";
+export type ModelSettingsErrorCode = "invalid-input" | "read-failed" | "encryption-unavailable" | "write-failed";
 export type ModelSettingsSaveResult =
   | {
       ok: true;
