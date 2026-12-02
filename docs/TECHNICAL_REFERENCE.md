@@ -1356,7 +1356,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_model_settings.py`
 
-`scripts/check_model_settings.py` 核对应用内模型配置：`modelSettings.ts` 保持纯函数（不访问 Electron 与文件系统），负责输入校验、线路到内核环境变量的映射、凭据动作规划、脱敏视图与持久化解析；`modelSettingsStore.ts` 注入 Electron safeStorage 加密接口并经临时文件原子写盘（权限 0600），写盘成功后才更新内存，加密不可用返回 `encryption-unavailable`，解密失败标记 `unreadable` 并保留密文，不静默丢弃凭据。主进程只经 `model-settings:read` 返回脱敏视图、经 `model-settings:save` 校验后写盘，成功才刷新模型环境变量与自检环境；重连时模型键用 getter 读取当前配置（`modelEnvTarget[key] ?? process.env[key]`），未设置的键继承启动环境，应用内已保存的字段覆盖启动环境中的同名变量。设置页表单留空保留已存凭据、勾选或空串清除，保存成功清空输入；保存与重启按钮的焦点接管使用独立的 `modelActionFocus.ts`，连接动作区的「只经由纯函数试算一次」约束不被打破。行为侧用 Node 直接加载真实模块核对 24 个纯函数用例（环境映射 8、输入校验 8、凭据动作规划 1、脱敏视图 3、持久化解析 4）、5 个模型动作焦点判定与 17 个存储用例（初始状态、0600 权限与明文泄漏检查、重载解密、保留与清除凭据、加密不可用拒绝保存、解密失败保留密文、写盘失败不改内存、最终回载）。安全约束：凭据只进主进程，视图只报告 `apiKeySet`，配置文件不出现明文。共 80 项结构、46 项行为。
+`scripts/check_model_settings.py` 核对应用内模型配置：`modelSettings.ts` 保持纯函数（不访问 Electron 与文件系统），负责输入校验、线路到内核环境变量的映射、凭据动作规划、脱敏视图与持久化解析；`modelSettingsStore.ts` 注入 Electron safeStorage 加密接口并经临时文件原子写盘（权限 0600），写盘成功后才更新内存，加密不可用返回 `encryption-unavailable`，解密失败标记 `unreadable` 并保留密文，不静默丢弃凭据。主进程只经 `model-settings:read` 返回脱敏视图、经 `model-settings:save` 校验后写盘，成功才刷新模型环境变量与自检环境；重连时模型键用 getter 读取当前配置（`modelEnvTarget[key] ?? process.env[key]`），未设置的键继承启动环境，应用内已保存的字段覆盖启动环境中的同名变量。设置页表单留空保留已存凭据、勾选或空串清除，保存成功清空输入；保存期间（`modelSaving`）模型表单的 10 个控件全部禁用，回执不能覆盖在途输入；保存与重启按钮的焦点接管使用独立的 `modelActionFocus.ts`，连接动作区的「只经由纯函数试算一次」约束不被打破。行为侧用 Node 直接加载真实模块核对 24 个纯函数用例（环境映射 8、输入校验 8、凭据动作规划 1、脱敏视图 3、持久化解析 4）、5 个模型动作焦点判定与 17 个存储用例（初始状态、0600 权限与明文泄漏检查、重载解密、保留与清除凭据、加密不可用拒绝保存、解密失败保留密文、写盘失败不改内存、最终回载）。安全约束：凭据只进主进程，视图只报告 `apiKeySet`，配置文件不出现明文。共 82 项结构、46 项行为。
 
 ### `check_model_restart_guard.py`
 

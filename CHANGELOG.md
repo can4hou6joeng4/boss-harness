@@ -1,3 +1,9 @@
+## 0.2.0-rc.1049 - 2026-12-02
+
+- 保存模型配置期间表单不可编辑，避免回执覆盖输入（[Issue #4248](https://github.com/can4hou6joeng4/boss-harness/issues/4248)）：「保存模型配置」按钮在保存期间已经禁用并显示「正在保存」，但线路、端点、模型、凭据、清除凭据勾选与推理强度控件仍可编辑；保存成功的回执会用已保存的视图重写草稿并清空凭据输入，请求在途期间输入的内容被静默覆盖。现在 `modelSaving` 期间模型表单的 10 个控件全部禁用，与自动压缩策略面板保存期间禁用字段的既有做法一致。
+- `check_model_settings.py` 新增 `disabled={modelSaving}` 片段与「恰好 10 处」反向断言；变异探针（删除任一控件禁用）exit 2，还原后 exit 0。共 82 项结构、46 项行为，技术参考与用户指南同步。
+- 源码候选更新为 npm `0.2.0-rc.1049` 和 Python `0.2.0rc1049`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1048 - 2026-12-02
 
 - 状态页同步 `v0.2.0-rc.1047` 发布记录（工程项，[Issue #4246](https://github.com/can4hou6joeng4/boss-harness/issues/4246)）：`docs/STATUS.md` 更新为 rc.1047，聚合 `v0.2.0-rc.1041` 之后合入 `main` 的 5 个用户可见候选（rc.1043–rc.1047；rc.1042 为工程项），记录四个资产的字节数与 SHA-256、tag 对象 `98159936…` → 提交 `e317c5e5…`、下载复核、59 项内核源码一致、Python 3.12 隔离安装与发布提交主干 Build（46792683256）；发布后阈值重置 0/5；「已具备」补充四个草稿出口守卫、待重启横幅与警示样式。`check_status_stability.py` 通过。

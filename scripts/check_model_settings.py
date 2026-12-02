@@ -120,6 +120,8 @@ FORM_FRAGMENTS = (
     'data-model-action="restart"',
     'data-model-action="save"',
     "type=\"password\" autoComplete=\"off\"",
+    # 保存期间表单不可编辑：回执会重写草稿并清空凭据输入，在途输入不能被静默覆盖。
+    "disabled={modelSaving}",
 )
 
 NODE_SETTINGS_SCRIPT = r"""
@@ -291,6 +293,9 @@ def _check_structure() -> int:
     structure += _expect(PRELOAD_FRAGMENTS, _read(PRELOAD), PRELOAD)
     structure += _expect(MODEL_FOCUS_FRAGMENTS, _read(MODEL_FOCUS), MODEL_FOCUS)
     structure += _expect(FORM_FRAGMENTS, _read(FORM), FORM)
+    if _read(FORM).count("disabled={modelSaving}") != 10:
+        raise ValueError(f"{FORM} 保存期间必须禁用全部 10 个模型表单控件（当前 {_read(FORM).count('disabled={modelSaving}')} 处）")
+    structure += 1
     # 反向断言：主进程不得把明文凭据写进日志或回执；设置页保存后必须清空输入。
     harness = _read(HARNESS)
     model_focus = _read(MODEL_FOCUS)
