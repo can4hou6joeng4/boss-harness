@@ -85,6 +85,11 @@ SIDEBAR_FRAGMENTS = (
     r'有 ${formatCount(queueActive)} 条尚未形成回合的排队、投递中或暂停消息',
     r'暂停 ${formatCount(queuePaused)}',
     r'队列 ${formatCount(queueActive)}',
+    '<span className="folder-count">{sessions.length ? formatCount(sessions.length) : ""}</span>',
+    '待你处理（{formatCount(attention.length)}）',
+    '显示已隐藏的聊天{hiddenCount ? `（${formatCount(hiddenCount)}）` : ""}',
+    '显示已归档的聊天{archived.length ? `（${formatCount(archived.length)}）` : ""}',
+    '已归档{archived.length ? `（${formatCount(archived.length)}）` : ""}',
 )
 
 ATTACHMENT_FRAGMENTS = (

@@ -1,3 +1,9 @@
+## 0.2.0-rc.1102 - 2026-12-02
+
+- 侧栏聊天数量也使用千分位（[Issue #4359](https://github.com/can4hou6joeng4/boss-harness/issues/4359)）：同一侧栏的队列徽标已经分组，分组标题、项目行和显示选项仍直接拼接聊天个数。「待你处理」、项目行、已隐藏、已归档菜单和「已归档」标题都只做过滤，不截断；会话列表成功时最多 100 页、每页 200 条。现在这五处经 `formatCount`，小于 1000 不加分隔符；数量为 0 时仍不显示。使用指南同步说明。
+- `scripts/check_format_count.py` 扩展为 49 项结构，固定这五处片段。
+- 源码候选更新为 npm `0.2.0-rc.1102` 和 Python `0.2.0rc1102`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1101 - 2026-12-02
 
 - 用量 CSV 的说明列也使用千分位（[Issue #4357](https://github.com/can4hou6joeng4/boss-harness/issues/4357)）：弹窗把缓存未命中、截断范围与未计入原因的次数经 `formatCount` 分组，复制出的 CSV 仍把同一数字直接拼进说明。缓存未命中只累计超过 1024 token 的差额，回合与摘要任务总数不受单页窗口限制，所以会超过 999。现在这三处说明与弹窗共用 `formatCount`，小于 1000 不加分隔符；请求、token 等数值列仍输出原始数字。使用指南同步说明。
