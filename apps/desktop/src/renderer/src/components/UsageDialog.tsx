@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { formatCount } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
 import type { ThreadUsageBucket, ThreadUsageTurn } from "@boss-harness/protocol";
 import type { MessageItem } from "../data/mockData";
@@ -12,7 +13,7 @@ import { shouldFocusUsageRefresh } from "../data/usageRefreshFocus";
 import "../styles/context-panel.css";
 
 const DASH = "—";
-const number = (value: number) => value.toLocaleString("zh-CN");
+const number = formatCount;
 /** 没有可验证请求时整行显示“—”，避免把 0 当成 provider 上报的事实。 */
 const amount = (bucket: ThreadUsageBucket, value: number | null) => {
   const known = usageAmount(bucket, value);

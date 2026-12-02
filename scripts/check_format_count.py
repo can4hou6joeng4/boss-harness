@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""核对计数与字节数的统一展示口径。
+
+渲染层的用量、上下文面板、导出、技能编辑与工作区说明都要把数字显示成固定的中文千分位，
+不能各自调 `toLocaleString`：漏掉区域参数会跟随系统区域，非有限数会把 `NaN`
+或 `Infinity` 直接画到界面上。这里固定 `packages/shared` 的 `formatCount`，要求渲染层
+不再直接调用 `toLocaleString("zh-CN")`，并用 Node 加载真实函数核对千分位与非法值。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SHARED = "packages/shared/src/index.ts"
+RENDERER = "apps/desktop/src/renderer/src"
+
+SHARED_FRAGMENTS = (
+    "export function formatCount(value: number): string {",
+    'if (typeof value !== "number" || !Number.isFinite(value)) return "";',
+    'return value.toLocaleString("zh-CN");',
+)
+
+NODE_SCRIPT = """\
+import { formatCount } from "./index.ts";
+
+let passed = 0;
+function expect(label, actual, expected) {
+  if (actual !== expected) {
+    console.error(`FAIL ${label}: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+
+expect("0", formatCount(0), "0");
+expect("999", formatCount(999), "999");
+expect("1000", formatCount(1000), "1,000");
+expect("1234567", formatCount(1234567), "1,234,567");
+expect("负数", formatCount(-1500), "-1,500");
+expect("小数", formatCount(1.5), "1.5");
+expect("NaN", formatCount(NaN), "");
+expect("Infinity", formatCount(Infinity), "");
+expect("-Infinity", formatCount(-Infinity), "");
+expect("非数字", formatCount("1000"), "");
+expect("null", formatCount(null), "");
+expect("undefined", formatCount(undefined), "");
+
+console.log(`PASS ${passed}`);
+"""
+
+EXPECTED = 12
+
+
+def _read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def _structure() -> int:
+    shared = _read(SHARED)
+    missing = [fragment for fragment in SHARED_FRAGMENTS if fragment not in shared]
+    if missing:
+        raise ValueError(f"{SHARED} 缺少：" + "、".join(missing))
+    direct = []
+    for path in (ROOT / RENDERER).rglob("*.tsx"):
+        for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if 'toLocaleString("zh-CN")' in line or "toLocaleString('zh-CN')" in line:
+                direct.append(f"{path.relative_to(ROOT)}:{line_number}")
+    if direct:
+        raise ValueError("渲染层仍直接调用 toLocaleString：" + "、".join(direct))
+    return len(SHARED_FRAGMENTS) + 1
+
+
+def _behavior() -> int:
+    source = _read(SHARED)
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "index.ts").write_text(source, encoding="utf-8")
+        harness = folder / "harness.ts"
+        harness.write_text(NODE_SCRIPT, encoding="utf-8")
+        result = subprocess.run(["node", str(harness)], capture_output=True, text=True, timeout=120)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError("计数展示行为用例失败：" + detail[:400])
+    if f"PASS {EXPECTED}" not in result.stdout:
+        raise ValueError(f"计数展示行为用例数量不符：{result.stdout.strip()}")
+    return EXPECTED
+
+
+def main() -> int:
+    try:
+        structure = _structure()
+        behavior = _behavior()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"计数展示核对失败，{error}", file=sys.stderr)
+        return 2
+    print(f"计数展示一致：{structure} 项结构、{behavior} 项行为")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import type { WorkspaceInstructionsText } from "@boss-harness/protocol";
 import { harnessErrorText, readWorkspaceInstructions, writeWorkspaceInstructions } from "../data/harnessBridge";
 import { workspaceInstructionBytesOf, workspaceInstructionStatusOf, workspaceInstructionWriteOf } from "../data/workspaceInstructions";
@@ -183,9 +184,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     </div>
     {!props.connected && <p className="context-panel-warning" role="status">本地内核未连接，无法读取或保存工作区说明。</p>}
     {info && info.path !== info.pathPreferred && <p className="context-panel-note">当前读取的是旧位置；保存会写入 {info.pathPreferred}，此后旧文件不再被读取。</p>}
-    <label className="context-panel-instructions-editor-field" htmlFor="workspace-instructions-text">正文（UTF-8，最多 {limit.toLocaleString("zh-CN")} 字节）<textarea ref={textareaRef} id="workspace-instructions-text" rows={8} value={content} disabled={loading || saving || !props.connected} onChange={event => { setContent(event.target.value); setNotice(""); setConfirmDiscard(false); }} /></label>
+    <label className="context-panel-instructions-editor-field" htmlFor="workspace-instructions-text">正文（UTF-8，最多 {formatCount(limit)} 字节）<textarea ref={textareaRef} id="workspace-instructions-text" rows={8} value={content} disabled={loading || saving || !props.connected} onChange={event => { setContent(event.target.value); setNotice(""); setConfirmDiscard(false); }} /></label>
     <div className="context-panel-instructions-editor-actions">
-      <span className={overLimit ? "context-panel-warning" : "context-panel-note"} role={overLimit ? "alert" : undefined}>{bytes.toLocaleString("zh-CN")} / {limit.toLocaleString("zh-CN")} 字节{overLimit ? "，超出上限，无法保存" : ""}</span>
+      <span className={overLimit ? "context-panel-warning" : "context-panel-note"} role={overLimit ? "alert" : undefined}>{formatCount(bytes)} / {formatCount(limit)} 字节{overLimit ? "，超出上限，无法保存" : ""}</span>
       <button type="button" className="secondary-button" onClick={close} disabled={saving}>{confirmDiscard ? "确认丢弃修改" : "关闭"}</button>
       <button type="button" className="solid-button" data-instructions-save onClick={() => { void save(); }} disabled={!info || loading || saving || overLimit || !props.connected}>{saving ? "正在保存…" : "保存"}</button>
     </div>
