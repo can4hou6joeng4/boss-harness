@@ -28,6 +28,7 @@ QUEUE_PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 QUEUE_LIVE = "apps/desktop/src/renderer/src/data/queueLiveStatus.ts"
 RESULT_DETAILS = "apps/desktop/src/renderer/src/components/ToolResultDetails.tsx"
 BRANCH_DIALOG = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
+SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
@@ -76,6 +77,14 @@ BRANCH_FRAGMENTS = (
     '${formatCount(state.endpoints.length)} 个',
     '{formatCount(turns.length)} 个已结束回合',
     '${formatCount(state.turns.length)} 个',
+)
+
+SIDEBAR_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    r'待处理 ${formatCount(queueActive)} 条：排队 ${formatCount(session.queueCounts.queued)} · 投递中 ${formatCount(session.queueCounts.delivering)} · 暂停 ${formatCount(queuePaused)}',
+    r'有 ${formatCount(queueActive)} 条尚未形成回合的排队、投递中或暂停消息',
+    r'暂停 ${formatCount(queuePaused)}',
+    r'队列 ${formatCount(queueActive)}',
 )
 
 ATTACHMENT_FRAGMENTS = (
@@ -180,6 +189,7 @@ def _structure() -> int:
     checked += _require(QUEUE_LIVE, QUEUE_LIVE_FRAGMENTS)
     checked += _require(RESULT_DETAILS, RESULT_FRAGMENTS)
     checked += _require(BRANCH_DIALOG, BRANCH_FRAGMENTS)
+    checked += _require(SIDEBAR, SIDEBAR_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
