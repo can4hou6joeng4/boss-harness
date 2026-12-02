@@ -204,7 +204,7 @@ export function ProjectSidebar(props: Props) {
     return <div className="sidebar-project" key={folder.id}>
       <div className="sidebar-project-row popover-anchor" onContextMenu={event => rightClick(key, event)}>
         <button className="sidebar-folder" onClick={() => setCollapsed(prev => ({ ...prev, [folder.id]: !isCollapsed }))} aria-expanded={!isCollapsed}>
-          <span className="folder-chevron">{isCollapsed ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}</span><IconFolder size={16} /><span>{folder.name}</span><span className="folder-count">{sessions.length || ""}</span>
+          <span className="folder-chevron">{isCollapsed ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}</span><IconFolder size={16} /><span>{folder.name}</span><span className="folder-count">{sessions.length ? formatCount(sessions.length) : ""}</span>
         </button>
         <button className="project-overflow titlebar-btn" aria-label={"项目选项：" + folder.name} aria-haspopup="menu" aria-expanded={context?.key === key} onClick={() => toggle(key)}><IconMore size={15} /></button>
         <Popover open={context?.key === key} onClose={close} align="right" anchorPoint={context?.key === key ? context.point : undefined} label="项目选项" className="sidebar-context-menu">
@@ -240,7 +240,7 @@ export function ProjectSidebar(props: Props) {
     </div>
     <button className="sidebar-new-chat" onClick={props.onNewTask}><IconNewChat size={17} /><span>新聊天</span><kbd>{currentShortcutLabel("⌘N")}</kbd></button>
     <div className="sidebar-scroll">
-      {attention.length > 0 && <section className="sidebar-section sidebar-attention-section"><h2>待你处理（{attention.length}）</h2>{sort(attention).map(session => sessionRow(session, "attention-"))}</section>}
+      {attention.length > 0 && <section className="sidebar-section sidebar-attention-section"><h2>待你处理（{formatCount(attention.length)}）</h2>{sort(attention).map(session => sessionRow(session, "attention-"))}</section>}
       {pinnedSessions.length > 0 && <section className="sidebar-section"><h2>已置顶</h2>{sort(pinnedSessions).map(session => sessionRow(session, "pinned-"))}</section>}
       <section className="sidebar-section">
         <div className="sidebar-section-heading"><h2 ref={mainHeading} tabIndex={-1}>{preferences.grouping === "project" ? "项目" : "聊天"}</h2><div className="sidebar-section-actions">
@@ -253,8 +253,8 @@ export function ProjectSidebar(props: Props) {
               {(["updated", "name"] as const).map(sort => <button role="menuitemradio" aria-checked={preferences.sort === sort} key={sort} onClick={() => props.onPreferencesChange({ ...preferences, sort })}>{sort === "updated" ? <IconHistory /> : <IconEdit />}{sort === "updated" ? "最近更新" : "名称"}{preferences.sort === sort && <IconCheck className="menu-check" />}</button>)}
               <div className="menu-divider" />
               <button role="menuitemcheckbox" aria-checked={preferences.showRecent} onClick={() => props.onPreferencesChange({ ...preferences, showRecent: !preferences.showRecent })}><IconHistory />显示最近聊天{preferences.showRecent && <IconCheck className="menu-check" />}</button>
-              <button role="menuitemcheckbox" aria-checked={preferences.showHidden} onClick={() => props.onPreferencesChange({ ...preferences, showHidden: !preferences.showHidden })}><IconLock />显示已隐藏的聊天{hiddenCount ? `（${hiddenCount}）` : ""}{preferences.showHidden && <IconCheck className="menu-check" />}</button>
-              <button role="menuitemcheckbox" aria-checked={preferences.showArchived} onClick={() => props.onPreferencesChange({ ...preferences, showArchived: !preferences.showArchived })}><IconArchive />显示已归档的聊天{archived.length ? `（${archived.length}）` : ""}{preferences.showArchived && <IconCheck className="menu-check" />}</button>
+              <button role="menuitemcheckbox" aria-checked={preferences.showHidden} onClick={() => props.onPreferencesChange({ ...preferences, showHidden: !preferences.showHidden })}><IconLock />显示已隐藏的聊天{hiddenCount ? `（${formatCount(hiddenCount)}）` : ""}{preferences.showHidden && <IconCheck className="menu-check" />}</button>
+              <button role="menuitemcheckbox" aria-checked={preferences.showArchived} onClick={() => props.onPreferencesChange({ ...preferences, showArchived: !preferences.showArchived })}><IconArchive />显示已归档的聊天{archived.length ? `（${formatCount(archived.length)}）` : ""}{preferences.showArchived && <IconCheck className="menu-check" />}</button>
             </Popover>
           </div>
           <button className="titlebar-btn" onClick={props.onNewProject} aria-label="新建项目" title="新建项目分组"><IconPlus size={14} /></button>
@@ -262,7 +262,7 @@ export function ProjectSidebar(props: Props) {
         {preferences.grouping === "project" ? [...props.folders].sort((a, b) => preferences.sort === "name" ? a.name.localeCompare(b.name, "zh-CN") : 0).map(projectRow) : sort(all).map(session => sessionRow(session, "all-"))}
         {!all.length && !props.folders.length && <span className="empty-folder-note">创建一个项目，开始招聘任务</span>}
       </section>
-      {preferences.showArchived && <section className="sidebar-section sidebar-archived-section"><h2 ref={archivedHeading} tabIndex={-1}>已归档{archived.length ? `（${archived.length}）` : ""}</h2>{sort(archived).map(session => sessionRow(session, "archived-"))}{!archived.length && <span className="empty-folder-note">{archivedEmptyNote(archivedTotal.length, archived.length)}{archivedTotal.length > 0 && <button type="button" className="empty-folder-action" onClick={() => { archivedEmptyAction.current = true; props.onPreferencesChange({ ...preferences, showHidden: true }); }}>显示已隐藏的聊天</button>}</span>}</section>}
+      {preferences.showArchived && <section className="sidebar-section sidebar-archived-section"><h2 ref={archivedHeading} tabIndex={-1}>已归档{archived.length ? `（${formatCount(archived.length)}）` : ""}</h2>{sort(archived).map(session => sessionRow(session, "archived-"))}{!archived.length && <span className="empty-folder-note">{archivedEmptyNote(archivedTotal.length, archived.length)}{archivedTotal.length > 0 && <button type="button" className="empty-folder-action" onClick={() => { archivedEmptyAction.current = true; props.onPreferencesChange({ ...preferences, showHidden: true }); }}>显示已隐藏的聊天</button>}</span>}</section>}
       {preferences.showRecent && <section className="sidebar-section sidebar-recent-section"><button className="sidebar-recents" onClick={props.onRecents}><span>最近</span><IconChevronRight size={13} /></button>{sort(all.filter(session => !props.pinned.includes(session.id))).slice(0, 6).map(session => sessionRow(session, "recent-"))}</section>}
     </div>
     <button className="sidebar-footer-link" onClick={props.onRecents}><IconHistory size={14} /><span>查看所有聊天</span></button>
