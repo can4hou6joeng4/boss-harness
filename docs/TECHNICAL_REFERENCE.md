@@ -93,7 +93,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_format_count.py`
 
-`scripts/check_format_count.py` 核对计数与字节数的统一展示：`packages/shared/src/index.ts` 的 `formatCount` 必须固定 `zh-CN` 千分位，并对非数字与非有限数（`NaN`、`Infinity`）返回空串；渲染层不得再直接调用 `toLocaleString("zh-CN")`。运行状态面板的计数、队列摘要与自动压缩保留目标必须经 `formatCount`，不得再自建 `Intl.NumberFormat`；任务队列的标题、截断说明与读屏播报也经 `formatCount`；输入区附件芯片必须经 `attachmentSizeText`，不足 1000 字节按字节显示，达到后按十进制 KB 就近取整（10 KB 以下保留一位小数），非有限数与负数返回空串，不得再把字节数除以 1000 向上取整。Node 直接加载真实函数核对 12 项计数行为与 18 项附件大小行为：计数覆盖 0、999、1000、1,234,567 的千分位、负数、小数，以及 `NaN`、正负 `Infinity`、字符串、`null` 与 `undefined` 的空串回退；附件大小覆盖 0 / 999 / 1000 字节的分档、1.5 KB 与 2 KB 的取整、10 KB 边界、204,800 字节的 205 KB、199,999 / 200,000 / 200,001 字节同为 200 KB、999,999 字节的 1000 KB，以及负数、`NaN`、`Infinity` 与非数字的空串回退。
+`scripts/check_format_count.py` 核对计数与字节数的统一展示：`packages/shared/src/index.ts` 的 `formatCount` 必须固定 `zh-CN` 千分位，并对非数字与非有限数（`NaN`、`Infinity`）返回空串；渲染层不得再直接调用 `toLocaleString("zh-CN")`。运行状态面板的计数、队列摘要与自动压缩保留目标必须经 `formatCount`，不得再自建 `Intl.NumberFormat`；任务队列的标题、截断说明与读屏播报也经 `formatCount`；工具结果分段范围的起点、终点与总长度同样经 `formatCount`，不再把 `16384` 与上一行的「16,384」并列；输入区附件芯片必须经 `attachmentSizeText`，不足 1000 字节按字节显示，达到后按十进制 KB 就近取整（10 KB 以下保留一位小数），非有限数与负数返回空串，不得再把字节数除以 1000 向上取整。Node 直接加载真实函数核对 12 项计数行为与 18 项附件大小行为：计数覆盖 0、999、1000、1,234,567 的千分位、负数、小数，以及 `NaN`、正负 `Infinity`、字符串、`null` 与 `undefined` 的空串回退；附件大小覆盖 0 / 999 / 1000 字节的分档、1.5 KB 与 2 KB 的取整、10 KB 边界、204,800 字节的 205 KB、199,999 / 200,000 / 200,001 字节同为 200 KB、999,999 字节的 1000 KB，以及负数、`NaN`、`Infinity` 与非数字的空串回退。
 
 ### `check_duration_parity.py`
 

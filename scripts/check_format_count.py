@@ -26,6 +26,7 @@ COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
 COCKPIT_DATA = "apps/desktop/src/renderer/src/data/cockpitData.ts"
 QUEUE_PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 QUEUE_LIVE = "apps/desktop/src/renderer/src/data/queueLiveStatus.ts"
+RESULT_DETAILS = "apps/desktop/src/renderer/src/components/ToolResultDetails.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
@@ -62,6 +63,10 @@ QUEUE_LIVE_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
     'const pendingText = formatCount(pending);',
     'const visibleText = formatCount(visible);',
+)
+
+RESULT_FRAGMENTS = (
+    '字符 ${number(chunk.offset + 1)}–${number(end)} / ${number(reference.characterLength)}',
 )
 
 ATTACHMENT_FRAGMENTS = (
@@ -164,6 +169,7 @@ def _structure() -> int:
     checked += _require(COCKPIT_DATA, COCKPIT_DATA_FRAGMENTS)
     checked += _require(QUEUE_PANEL, QUEUE_FRAGMENTS)
     checked += _require(QUEUE_LIVE, QUEUE_LIVE_FRAGMENTS)
+    checked += _require(RESULT_DETAILS, RESULT_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
