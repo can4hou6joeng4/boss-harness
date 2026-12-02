@@ -538,9 +538,18 @@ export function attachHarness(window: BrowserWindow): void {
   let closeApproved = false;
   window.on("close", (event) => {
     if (quitReady || quitConfirmed || closeApproved) return;
+    // 非 macOS 关闭最后一个主窗口即退出；先合并确认，取消时保留原窗口与设置草稿。
+    if (process.platform !== "darwin" && windows.size === 1) {
+      if (!confirmQuit(event)) return;
+      app.quit();
+      return;
+    }
     if (unsavedDraftWindows.get(window) !== true) return;
     const content = quitConfirmationContent(0, 1);
     if (!content) return;
+    content.title = "关闭 BOSS Harness 窗口";
+    content.detail = "关闭窗口会丢弃未保存的模型配置或自动压缩默认值，包括刚输入的凭据；输入区草稿已保存到本机，不受影响。应用仍会驻留，正在运行的回合继续执行。";
+    content.buttons = ["继续编辑", "放弃并关闭"];
     event.preventDefault();
     if (quitPromptOpen) return;
     quitPromptOpen = true;
