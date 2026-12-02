@@ -299,6 +299,7 @@ function createHost(): HarnessHostConnection {
 
 let quitConfirmed = false;
 let quitPromptOpen = false;
+let quitPendingAfterClose = false;
 let quitClosing = false;
 let quitReady = false;
 
@@ -311,13 +312,18 @@ function unsavedDraftCount(): number {
 /**
  * 存在运行中回合或未保存的设置修改时拦截退出并显示原生确认框。
  * 返回 true 表示可以继续退出；选择「继续」会取消本次退出并恢复主窗口。
+ * 关窗确认打开期间的退出请求先记录，关闭后继续退出，不能被静默吞掉。
  */
 function confirmQuit(event: { preventDefault(): void }): boolean {
   if (quitConfirmed) return true;
   const content = quitConfirmationContent(turnStartedAt.size, unsavedDraftCount());
   if (!content) return true;
   event.preventDefault();
-  if (quitPromptOpen) return false;
+  if (quitPromptOpen) {
+    // 这里的确认框可能是关窗确认；由关窗结算决定继续退出还是随「继续编辑」丢弃。
+    quitPendingAfterClose = true;
+    return false;
+  }
   quitPromptOpen = true;
   const parent = [...windows].find((window) => !window.isDestroyed());
   let prompt: Promise<MessageBoxReturnValue>;
@@ -328,12 +334,14 @@ function confirmQuit(event: { preventDefault(): void }): boolean {
   }
   void prompt.then(({ response }) => {
     quitPromptOpen = false;
+    quitPendingAfterClose = false;
     if (response !== 1) { revealWindow(); return; }
     quitConfirmed = true;
     app.quit();
   }, () => {
     // 确认框无法显示或完成时按用户明确的退出意图继续退出，避免应用无法关闭。
     quitPromptOpen = false;
+    quitPendingAfterClose = false;
     quitConfirmed = true;
     app.quit();
   });
@@ -561,16 +569,23 @@ export function attachHarness(window: BrowserWindow): void {
     }
     void prompt.then(({ response }) => {
       quitPromptOpen = false;
+      // 关窗确认期间的退出请求只在放弃关闭后继续；选择「继续编辑」按用户决定丢弃。
+      const quitAfterClose = quitPendingAfterClose;
+      quitPendingAfterClose = false;
       if (response !== 1) { window.show(); window.focus(); return; }
       closeApproved = true;
       unsavedDraftWindows.set(window, false);
       window.close();
+      if (quitAfterClose) setImmediate(() => app.quit());
     }, () => {
       // 确认框无法显示时按用户明确的关闭意图继续，避免窗口无法关闭。
       quitPromptOpen = false;
+      const quitAfterClose = quitPendingAfterClose;
+      quitPendingAfterClose = false;
       closeApproved = true;
       unsavedDraftWindows.set(window, false);
       window.close();
+      if (quitAfterClose) setImmediate(() => app.quit());
     });
   });
   window.webContents.on("did-finish-load", () => {
