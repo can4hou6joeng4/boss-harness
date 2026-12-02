@@ -1,3 +1,9 @@
+## 0.2.0-rc.1064 - 2026-12-02
+
+- 删除会话的通知路径同步清理本地草稿与偏好（[Issue #4278](https://github.com/can4hou6joeng4/boss-harness/issues/4278)）：删除回执只在 `onDeleteSession` 返回成功时清理本机记录，内核已提交删除但回执丢失时结果被视为 `unknown`，该会话的未发送草稿、消息反馈、置顶 / 隐藏 / 别名 / 分组仍留在 localStorage；AppShell 又没有订阅内核已经广播的 `thread/deleted`，回执丢失时通知虽已到达也不会触发清理，残留直到 20 条草稿上限淘汰（外部 CLI 删除不向本进程发通知，仍属该上限兜底的边界）。现在把草稿、反馈与四项本地偏好抽取为幂等的 `forgetSessionLocalState`，删除回执与 `thread/deleted` 通知共用：订阅只读取 `deletedThreadId`，无关事件不触碰本地状态，重复通知与回执双触发安全；已删除 id 仍会阻断迟到回调重建草稿。`unknown` 分支保留列表并提示核对的语义不变。
+- `check_deleted_thread_state.py` 新增 AppShell 的订阅顺序、共享清理单实现与删除回执复用断言。变异探针（移除通知清理调用、在回执中重复记录已删除 id）均 exit 2，还原后 exit 0。共 146 项遗忘、在途失效与视图退出防护，技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1064` 和 Python `0.2.0rc1064`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1063 - 2026-12-02
 
 - 压缩摘要增加非退化下限，占位文本不再清空上下文（[Issue #4275](https://github.com/can4hou6joeng4/boss-harness/issues/4275)）：`_stream_compaction` 原本只拒绝空 / 纯空白、超长与非 `stop` 结束，模型或弱线路返回「摘要」「## 会话摘要」「N/A」「（无内容）」「待补充」这类非空但退化的一两行文本时，内核仍以 `completed` 发布压缩并把数十万字符的历史前缀换成这几个字，自动压缩后的业务回合在几乎空白的上下文里继续。现在在空与超长之外增加 `summary_is_degenerate`：去掉 Markdown 符号、标点与空白后至少 8 个字母或表意字符，且不能只是占位词；退化响应以新错误码 `COMPACTION_SUMMARY_DEGENERATE` 结束，不写检查点、不发布完成。手动压缩、自动 threshold / budget / overflow 与分支摘要共用同一 `_generate_compaction` 校验；正常短摘要与带标题的真实摘要不受影响。

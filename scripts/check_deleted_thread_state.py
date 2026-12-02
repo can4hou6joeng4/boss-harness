@@ -21,6 +21,7 @@ BRANCHES = "apps/desktop/src/renderer/src/data/useSessionBranches.ts"
 REASONING = "apps/desktop/src/renderer/src/data/useSessionReasoning.ts"
 COMPACTION = "apps/desktop/src/renderer/src/data/useAutoCompaction.ts"
 APP = "apps/desktop/src/renderer/src/App.tsx"
+APPSHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 
 MODULE_FRAGMENTS = (
     "export type ForgettableByThread = { delete(key: string): boolean };",
@@ -137,6 +138,23 @@ APP_FRAGMENTS = (
 
 FORGET_TARGETS = "forgetDeletedThread([cache.current, queueCache.current, sessionErrors.current, versions.current, turnIds.current, rememberedApprovals.current]"
 
+APPSHELL_FRAGMENTS = (
+    "const forgetSessionLocalState = (id: string): void => {",
+    "deletedSessionDraftIds.current.add(id);",
+    "sessionDraftsRef.current = removeDraft(sessionDraftsRef.current);",
+    "setSessionDrafts(removeDraft);",
+    "persistDrafts();",
+    "const remainingFeedback = clearThreadFeedback(feedback, id);",
+    "setPinned(previous => previous.filter(item => item !== id));",
+    "setHidden(previous => previous.filter(item => item !== id));",
+    "setAliases(previous => { if (!(id in previous)) return previous; const next = { ...previous }; delete next[id]; return next; });",
+    "setThreadGroups(previous => { if (!(id in previous)) return previous; const next = { ...previous }; delete next[id]; return next; });",
+    'if (notification.method !== "thread/deleted") return;',
+    'const params = notification.params && typeof notification.params === "object"',
+    'if (typeof params.deletedThreadId !== "string") return;',
+    "forgetSessionLocalState(params.deletedThreadId);",
+)
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -173,6 +191,37 @@ def check_deleted_thread_state() -> int:
     compaction = _read(COMPACTION)
     checked += _expect(COMPACTION_FRAGMENTS, compaction, COMPACTION)
     checked += _expect(APP_FRAGMENTS, app, APP)
+    appshell = _read(APPSHELL)
+    checked += _expect(APPSHELL_FRAGMENTS, appshell, APPSHELL)
+
+    # 删除通知订阅：先判方法、再取 deletedThreadId、最后调用共享清理，无关事件不触碰本地状态。
+    subscription = _slice(appshell, "const unsubscribe = window.boss?.onNotification(notification => {",
+                          "}, []);", APPSHELL)
+    position = -1
+    for fragment in ('if (notification.method !== "thread/deleted") return;',
+                     'if (typeof params.deletedThreadId !== "string") return;',
+                     "forgetSessionLocalState(params.deletedThreadId);"):
+        index = subscription.find(fragment)
+        if index < 0 or index <= position:
+            raise ValueError(f"{APPSHELL} 的删除订阅缺少或首次出现顺序变化：{fragment}")
+        position = index
+        checked += 1
+    if subscription.count("forgetSessionLocalState(") != 1:
+        raise ValueError(f"{APPSHELL} 的删除订阅必须只调用一次共享清理")
+    checked += 1
+    # 单实现：只有共享函数记录已删除 id，删除回执调用共享函数而不是内联同一段清理。
+    if appshell.count("deletedSessionDraftIds.current.add(") != 1:
+        raise ValueError(f"{APPSHELL} 只能在共享清理中记录已删除会话 id")
+    checked += 1
+    confirm = _slice(appshell, "const confirmDeleteSession = async () => {", "const loginEntry", APPSHELL)
+    if "forgetSessionLocalState(id);" not in confirm:
+        raise ValueError(f"{APPSHELL} 的删除回执必须调用共享清理")
+    checked += 1
+    for stale in ("deletedSessionDraftIds.current.add(id);", "persistDrafts();",
+                  "clearThreadFeedback(feedback, id)"):
+        if stale in confirm:
+            raise ValueError(f"{APPSHELL} 的删除回执不得重复内联清理：{stale}")
+    checked += 1
 
     # 自动压缩覆盖按会话保存：删除时复制后删除，不能原地改写已有的覆盖对象。
     override_reset = _slice(compaction, "setOverrides(previous => {", "\n      });", COMPACTION)
