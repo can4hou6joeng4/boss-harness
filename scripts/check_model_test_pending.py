@@ -63,7 +63,7 @@ SAVE_NOTICE_FLOW = """        // 两种结果都要说明生效方式：端点�
 
 FORM_FRAGMENTS = (
     'import { MODEL_TEST_PENDING_RESTART_NOTE, modelTestNotice } from "../data/modelTestNotice";',
-    "runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange }:",
+    "runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange, onModelDraftDirtyChange }:",
     SAVE_NOTICE_FLOW,
     SAVE_FLOW,
     RESTART_CLEAR_FLOW,

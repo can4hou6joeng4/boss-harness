@@ -1,3 +1,9 @@
+## 0.2.0-rc.1044 - 2026-12-02
+
+- 设置页关闭或切换分区时确认未保存的模型配置（[Issue #4238](https://github.com/can4hou6joeng4/boss-harness/issues/4238)）：此前只有自动压缩默认值有未保存守卫；模型配置表单改了线路、端点、模型、推理强度或输入凭据后直接关闭设置或切换分区，草稿会随组件卸载静默丢弃，凭据需要重新输入。现在 `modelDraftGuard.ts` 的 `modelDraftDirty` 按主进程保存语义比较草稿与权威视图（空白差异不算，输入凭据或勾选清除算修改，草稿或视图未就绪时不报告），`ConnectionSettings` 上报未保存状态并在卸载时复位，`SettingsDialog` 的关闭与切换分区守卫同时考虑压缩草稿与模型草稿，连接分区显示未保存提示与再次触发才丢弃的警示。
+- 新增 `check_model_draft_guard.py`（22 项结构、11 项行为，含 11 个 Node 用例）并接入 CI，技术参考与索引同步。
+- 源码候选更新为 npm `0.2.0-rc.1044` 和 Python `0.2.0rc1044`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1043 - 2026-12-02
 
 - 模型配置失败提示使用警示样式（[Issue #4236](https://github.com/can4hou6joeng4/boss-harness/issues/4236)）：线路核对在不可用、缺失与读取失败时已使用警示样式，但同样是错误的「保存被拒绝」「保存请求失败」「内核重启失败」提示仍是普通状态样式，错误与普通回执在视觉上无法区分。现在四条失败路径（保存拒绝、保存异常、重启失败状态、重启异常）都设置 `setModelNoticeWarn(true)`；重启异常分支同时补上写失败文案前的 `invalidateAttempts`，与保存失败路径的作废语义一致。

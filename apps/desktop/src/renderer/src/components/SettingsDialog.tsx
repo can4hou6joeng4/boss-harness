@@ -187,6 +187,9 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const [draftGuard, setDraftGuard] = useState<
     { kind: "close" } | { kind: "shortcuts" } | { kind: "section"; next: SettingsSection } | null
   >(null);
+  // 模型配置表单的未保存状态由 ConnectionSettings 上报；与压缩草稿共用同一守卫。
+  const [modelDraftDirty, setModelDraftDirty] = useState(false);
+  const unsavedDraft = compactionDirty || modelDraftDirty;
   const [indexHealth, setIndexHealth] = useState<SessionIndexHealth | null>(null);
   const [indexHealthLoaded, setIndexHealthLoaded] = useState(false);
   const [indexHealthError, setIndexHealthError] = useState("");
@@ -576,14 +579,14 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   // 保存期间两种动作都不可用，避免在途回执与当前界面脱节。
   const requestClose = (): void => {
     if (compactionSaving) return;
-    if (compactionDirty && draftGuard?.kind !== "close") { setDraftGuard({ kind: "close" }); return; }
+    if (unsavedDraft && draftGuard?.kind !== "close") { setDraftGuard({ kind: "close" }); return; }
     setDraftGuard(null);
     onClose();
   };
   const selectSection = (next: SettingsSection): void => {
     if (next === section) return;
     if (compactionSaving) return;
-    if (compactionDirty && !(draftGuard?.kind === "section" && draftGuard.next === next)) {
+    if (unsavedDraft && !(draftGuard?.kind === "section" && draftGuard.next === next)) {
       setDraftGuard({ kind: "section", next });
       return;
     }
@@ -725,8 +728,13 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
             )}
 
             {section === "connections" && (
-              <ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange} onLogin={onLogin} />
+              <ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange} onLogin={onLogin} onModelDraftDirtyChange={setModelDraftDirty} />
             )}
+            {section === "connections" && draftGuard && modelDraftDirty && <p className="settings-policy-status is-error" role="alert" data-model-draft-guard>
+              {draftGuard.kind === "close" ? "有未保存的模型配置；再次关闭将丢弃。"
+                : draftGuard.kind === "shortcuts" ? "有未保存的模型配置；再次点击将丢弃修改并打开快捷键。"
+                : `有未保存的模型配置；再次点击将丢弃修改并切换到「${SECTIONS.find(item => item.id === draftGuard.next)?.title ?? draftGuard.next}」。`}
+            </p>}
 
             {section === "data" && (
               <>
