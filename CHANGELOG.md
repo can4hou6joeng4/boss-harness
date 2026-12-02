@@ -1,3 +1,9 @@
+## 0.2.0-rc.1069 - 2026-12-02
+
+- 队列核对结算不再因 React 推迟草稿 updater 而丢失（[Issue #4289](https://github.com/can4hou6joeng4/boss-harness/issues/4289)）：父层已有未渲染更新时，旧守卫执行前 `finally` 已清空核对 ref，界面显示「已核对」却仍保留待核对状态。现在实际写入时比较提交代数，保留草稿 id、请求对象与提交状态检查；同编号重试开始后旧结果仍不能结算新尝试。结果返回时的归属检查与核对结束清理保持原语义。
+- 真实 Electron 直接加载生产 Composer 的离线前后对照：旧版繁忙父层下命中、未命中、撤回三种结果均未结算；修复后空闲、繁忙、替换请求、提交中共 12 个场景通过，模型与平台网络尝试为零。另用 React 代数竞态探针核对同编号重试保护；验证材料仅留本地。技术参考与既有异步回执适配记录同步。
+- 源码候选更新为 npm `0.2.0-rc.1069` 和 Python `0.2.0rc1069`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1068 - 2026-12-02
 
 - 工具参数在回放前净化不可传输值（[Issue #4287](https://github.com/can4hou6joeng4/boss-harness/issues/4287)）：模型给出含孤立代理项（JSON 转义 `\ud800`）或 `1e999`（解码为 `inf`）的工具参数时，参数校验失败后只净化了落库副本，assistant 消息仍带原值进入下一轮请求；Anthropic 前缀摘要与两家 SDK 的请求序列化都会抛 `UnicodeEncodeError`，`inf` 还会被 `allow_nan=False` 拒绝，rc.1055 承诺的「交还模型自纠」不会发生。现在在 `done` 后依次经 `_wire_tool_names` 与 `_wire_tool_arguments` 净化工具名与参数：孤立代理项替换为 U+FFFD、非有限浮点降级为 None，落库与回放使用同一份副本；调用 id 由上游生成并原样回填，不改写。

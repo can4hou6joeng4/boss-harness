@@ -414,9 +414,10 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         && latest.queueSubmission === pending && !latest.submitting && !sendingRef.current
         && queueTransferRef.current === check.transfer;
     };
-    // 写入时再次核对草稿与请求快照，避免结果落到已被替换的请求上。
+    // 写入时再次核对提交代数、草稿与请求快照，避免旧结果结算同编号的新重试。
+    // updater 可能在 finally 清空 queueCheckRef 后才执行，因此使用不会随核对结束而清空的提交代数。
     const settle = (change: (draft: ComposerDraft) => ComposerDraft) => updateDraft(previous =>
-      queueCheckRef.current === check && previous.id === check.draftId && previous.queueSubmission === pending
+      queueTransferRef.current === check.transfer && previous.id === check.draftId && previous.queueSubmission === pending
         && !previous.submitting ? change(previous) : previous);
     try {
       const result = await onCheckQueueSubmission(pending.id);
