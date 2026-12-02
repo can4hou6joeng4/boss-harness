@@ -87,6 +87,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   // 重启后的线路核对结论不是普通成功提示：不可用、未报告与读取失败需要警示样式。
   const [modelNoticeWarn, setModelNoticeWarn] = useState(false);
   const [modelError, setModelError] = useState("");
+  // 读取在途：表单建立前给出读取状态，重试入口据此禁用并显示忙碌文案。
+  const [modelLoading, setModelLoading] = useState(false);
   // 未保存的模型修改：设置页关闭或切换分区前据此确认，避免草稿与刚输入的凭据静默丢失。
   const modelDirty = modelDraftDirty({ draft: modelDraft, view: modelView, keys: modelKeys, clear: modelClear });
   useEffect(() => { onModelDraftDirtyChange?.(modelDirty); }, [modelDirty, onModelDraftDirtyChange]);
@@ -94,6 +96,10 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   useEffect(() => () => { onModelDraftDirtyChange?.(false); }, [onModelDraftDirtyChange]);
   const modelSaveButton = useRef<HTMLButtonElement>(null);
   const modelRestartButton = useRef<HTMLButtonElement>(null);
+  const modelProviderSelect = useRef<HTMLSelectElement>(null);
+  const modelReloadButton = useRef<HTMLButtonElement>(null);
+  // 用户触发的重新读取：读取期间按钮禁用，结算后按结果交还焦点。
+  const modelReloadFocus = useRef<{ phase: "wait" | "loading" } | null>(null);
   const modelFocus = useRef<{ trigger: "save" | "restart"; phase: "wait" | "loading" } | null>(null);
   // 线路核对是异步读取：连续重启或保存后，只有最新一次核对可以改写提示。
   const routeAttempt = useRef(createAttemptToken());
@@ -204,6 +210,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   const loadModelSettings = (): void => {
     if (!window.boss?.modelSettings) return;
     const current = ++modelLoadVersion.current;
+    setModelLoading(true);
     void window.boss.modelSettings()
       .then(view => {
         if (!mounted.current || current !== modelLoadVersion.current) return;
@@ -214,12 +221,33 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       .catch(cause => {
         if (!mounted.current || current !== modelLoadVersion.current) return;
         setModelError(`无法读取模型配置：${harnessErrorText(cause)}。`);
+      })
+      .finally(() => {
+        if (mounted.current && current === modelLoadVersion.current) setModelLoading(false);
       });
+  };
+  const reloadModelSettings = (): void => {
+    modelReloadFocus.current = { phase: "wait" };
+    loadModelSettings();
   };
   useEffect(() => {
     loadModelSettings();
     return () => { modelLoadVersion.current += 1; };
   }, []);
+  // 重新读取结算：读取期间按钮禁用，焦点会退回弹窗根部；成功后表单已建立，交给线路选择，
+  // 失败时错误行与按钮仍在，交回按钮。用户已把焦点移到别处时不抢占。
+  useLayoutEffect(() => {
+    const pending = modelReloadFocus.current;
+    if (!pending) return;
+    if (modelLoading) { modelReloadFocus.current = { phase: "loading" }; return; }
+    if (pending.phase !== "loading") return;
+    modelReloadFocus.current = null;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.modelAction !== undefined;
+    const target = modelDraft !== null ? modelProviderSelect.current : modelReloadButton.current;
+    if (!shouldFocusModelAction(target !== null, active === null || active === document.body, onTrigger)) return;
+    target?.focus();
+  }, [modelLoading, modelDraft]);
   const updateModelDraft = (patch: Partial<ModelDraft>): void => {
     setModelDraft(previous => previous === null ? previous : { ...previous, ...patch });
   };
@@ -490,7 +518,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
           {!modelView.encryptionAvailable && " 系统凭据加密不可用，无法保存凭据。"}
           {modelView.keyState === "unreadable" && " 已保存的凭据无法解密，请重新输入。"}
         </p>}
-        {modelError && <p className="connection-check-error" role="alert">{modelError}<button type="button" className="settings-button" data-model-action="reload" onClick={loadModelSettings}>重新读取</button></p>}
+        {modelLoading && !modelDraft && <p className="settings-row-description" role="status" data-model-loading>正在读取模型配置…</p>}
+        {modelError && <p className="connection-check-error" role="alert">{modelError}<button type="button" className="settings-button" data-model-action="reload" ref={modelReloadButton} disabled={modelLoading} onClick={reloadModelSettings}>{modelLoading ? "正在读取" : "重新读取"}</button></p>}
         {modelNotice && <p className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`} role="status">{modelNotice}</p>}
         {modelPendingRestart && <p className="settings-row-description connection-startup-warning" role="status" data-model-pending-restart>已保存的模型配置尚未生效；重启内核或重新连接后生效。</p>}
         {modelDirty && <p className="settings-policy-status" role="status" data-model-draft-dirty>有未保存的模型配置；关闭、切换分区、打开快捷键或登录前会先确认。</p>}
@@ -503,7 +532,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
     </div>
     {modelDraft && <div className="settings-model-form" role="group" aria-label="模型配置">
       <label className="settings-model-field"><span>线路</span>
-        <select className="settings-select" value={modelDraft.provider} disabled={modelSaving} onChange={event => updateModelDraft({ provider: event.target.value as ModelProviderChoice })}>
+        <select className="settings-select" ref={modelProviderSelect} value={modelDraft.provider} disabled={modelSaving} onChange={event => updateModelDraft({ provider: event.target.value as ModelProviderChoice })}>
           {MODEL_PROVIDERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>
