@@ -35,9 +35,9 @@ export function queuePauseReasonText(item: QueueItem): string | null {
     return "上一个回合未完成，已暂停且不会自动投递；可重新排队或撤回。";
   }
   if (item.pausedReason === "COMPACTION_FAILED") {
-    if (item.deduplicated === true) return "摘要失败，已暂停；该输入已关联既有请求，请核对后决定是否撤回。";
-    if (item.inputPersisted === true) return "摘要失败，已暂停；输入已写入会话，请核对后决定是否撤回。";
-    return "摘要失败，已暂停；可重新排队或撤回。";
+    if (item.deduplicated === true) return "摘要未完成，已暂停；该输入已关联既有请求，请核对后决定是否撤回。";
+    if (item.inputPersisted === true) return "摘要未完成，已暂停；输入已写入会话，请核对后决定是否撤回。";
+    return "摘要未完成，已暂停；可重新排队或撤回。";
   }
   // 这两类暂停已有各自的说明段落，交由面板负责，避免同一项显示两条重复文案。
   if (item.failureCode === "TURN_START_FAILED" || item.deduplicated === true) return null;

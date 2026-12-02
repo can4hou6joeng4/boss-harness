@@ -15,7 +15,7 @@ const LABELS: Record<QueueItem["status"], string> = {
  */
 export function queueStatusLabel(item: QueueItem): string {
   if (item.status === "paused" && item.failureCode === "TURN_START_FAILED") return "启动失败，未执行";
-  if (item.status === "paused" && item.pausedReason === "COMPACTION_FAILED") return "摘要失败，已暂停";
+  if (item.status === "paused" && item.pausedReason === "COMPACTION_FAILED") return "摘要未完成，已暂停";
   if (item.status === "paused" && item.pausedReason === "THREAD_ARCHIVED") return "归档时暂停";
   if (item.status === "paused" && item.pausedReason === "TURN_NOT_COMPLETED") return "回合未完成，已暂停";
   if (item.status === "delivered" && item.deduplicated) return "已关联已有回合";
