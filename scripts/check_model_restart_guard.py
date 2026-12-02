@@ -2,7 +2,8 @@
 """核对重启内核前的回合保护。
 
 模型配置保存后需要重启内核生效，而重启会终止并重建内核子进程：正在生成的回合与
-等待审批的工具调用都会中断。`modelRestartGuard.ts` 保持纯函数（确认判定与文案），
+等待审批的工具调用都会中断；重新连接同样重建内核，保存、重启与重新连接三者互斥。
+`modelRestartGuard.ts` 保持纯函数（确认判定与文案），
 `ConnectionSettings.tsx` 在存在进行中的回合时让第一次点击只进入确认态，应用统一
 维护的运行集合经 App → AppShell → SettingsDialog 显式传入。本脚本静态核对纯函数、
 设置页接线与传参链，并用 Node 直接加载真实模块覆盖判定、归一化与文案。
@@ -75,11 +76,13 @@ FORM_FRAGMENTS = (
     "data-model-restart-guard",
     "modelRestartConfirmLabel(runningThreadCount)",
     "modelRestartRunningCount(runningThreadCount)",
-    "disabled={modelRestarting || modelSaving || !window.boss?.saveModelSettings}",
-    # 保存与重启互斥：交错会让新内核在配置落盘前启动，待重启提示与实际生效状态脱节。
-    "if (!modelDraft || modelSaving || modelRestarting || !window.boss?.saveModelSettings) return;",
-    "if (modelRestarting || modelSaving) return;",
-    "ref={modelSaveButton} disabled={modelSaving || modelRestarting} onClick={saveModel}",
+    "disabled={modelRestarting || modelSaving || reconnecting || !window.boss?.saveModelSettings}",
+    # 保存、重启与重新连接互斥：交错会让新内核在配置落盘前启动，命中待重启提示后又被清除。
+    "if (!modelDraft || modelSaving || modelRestarting || reconnecting || !window.boss?.saveModelSettings) return;",
+    "if (modelRestarting || modelSaving || reconnecting) return;",
+    "if (reconnecting || modelSaving || modelRestarting) return;",
+    'ref={actionRef("reconnect")} disabled={reconnecting || modelSaving || modelRestarting} onClick={reconnect}',
+    "ref={modelSaveButton} disabled={modelSaving || modelRestarting || reconnecting} onClick={saveModel}",
 )
 
 CHAIN_FRAGMENTS = {
