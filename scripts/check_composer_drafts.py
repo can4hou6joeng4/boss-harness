@@ -76,6 +76,15 @@ COMPOSER_FRAGMENTS = (
     "return current.length >= MAX_TURN_SKILLS ? previous : { ...previous, skillIds: [...current, id] };",
     "disabled={submitting || (selectedSkillIds.length >= MAX_TURN_SKILLS && !selectedSkillIds.includes(skill.id))}",
     'selectedSkillIds.length >= MAX_TURN_SKILLS && <div className="composer-menu-footer">每回合最多选择 {MAX_TURN_SKILLS} 项技能。</div>}',
+    "import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft,",
+    "settle(previous => clearFoundQueueDraft(previous, pending));",
+)
+
+# 核对命中与发送成功共用同一边界：正文 / 附件按原请求清理，技能只移除已提交的 id。
+QUEUE_CLEAR_FRAGMENTS = (
+    "export function clearFoundQueueDraft(current: ComposerDraft, pending: QueueSubmission): ComposerDraft {",
+    "const matchesPending = composedMessageText(current.text, current.attachments) === pending.text;",
+    "skillIds: (current.skillIds ?? []).filter(id => !sentSkills.has(id)),",
 )
 
 # 仍各自声明数值的两处：输入区技能标签的展示上限与重试请求的技能上限。
@@ -90,7 +99,7 @@ const {
   parseComposerDraftStore, loadComposerDraftStore, saveComposerDrafts,
   restoreComposerDraft, restoreSessionDrafts, COMPOSER_DRAFT_STORAGE_KEY,
 } = await import(pathToFileURL(process.argv[1]).href);
-const { MAX_TURN_SKILLS } = await import(pathToFileURL(process.argv[2]).href);
+const { MAX_TURN_SKILLS, clearFoundQueueDraft } = await import(pathToFileURL(process.argv[2]).href);
 const draft = (over = {}) => ({ id: "d1", text: "", textVersion: 0, attachments: [], skillIds: [], pendingReads: 0, submitting: false, ...over });
 const ids = (total) => Array.from({ length: total }, (_, index) => `k${String(index).padStart(2, "0")}`);
 const box = (initial) => {
@@ -309,6 +318,37 @@ const results = {
       return [home.skillIds.length, home.skillIds[9], sessions.a.skillIds.length];
     })(),
   ],
+  queueClear: [
+    (() => {
+      const pending = { text: "hello", intent: "steering", id: "q1", skillIds: ["a", "b"], uncertain: true };
+      const cleared = clearFoundQueueDraft(draft({ text: "hello", textVersion: 2, skillIds: ["a", "b", "c"],
+        submitting: true, queueSubmission: pending }), pending);
+      return [cleared.text, cleared.attachments, cleared.skillIds, cleared.submitting,
+        cleared.queueSubmission === undefined, cleared.textVersion];
+    })(),
+    (() => {
+      const pending = { text: "hello\n\n附件：f.txt\n\nx", intent: "followUp", id: "q2", skillIds: ["a"], uncertain: true };
+      const file = { id: "f1", name: "f.txt", text: "x", size: 1 };
+      const cleared = clearFoundQueueDraft(draft({ text: "hello", textVersion: 3, attachments: [file], skillIds: ["a", "b"] }), pending);
+      return [cleared.text, cleared.attachments.length, cleared.skillIds, cleared.textVersion];
+    })(),
+    (() => {
+      const pending = { text: "hello", intent: "steering", id: "q3", skillIds: ["a", "b"], uncertain: true };
+      const file = { id: "f1", name: "f.txt", text: "kept", size: 5 };
+      const cleared = clearFoundQueueDraft(draft({ text: "edited", textVersion: 4, attachments: [file], skillIds: ["b", "c"] }), pending);
+      return [cleared.text, cleared.attachments.length, cleared.skillIds, cleared.textVersion];
+    })(),
+    (() => {
+      const pending = { text: "same", intent: "steering", id: "q4", skillIds: [], uncertain: true };
+      const cleared = clearFoundQueueDraft(draft({ text: "same", skillIds: ["x", "y"] }), pending);
+      return [cleared.text, cleared.skillIds, cleared.textVersion];
+    })(),
+    (() => {
+      const pending = { text: "", intent: "steering", id: "q5", skillIds: ["k"], uncertain: true };
+      const cleared = clearFoundQueueDraft(draft({ text: "", textVersion: 7, skillIds: ["k"] }), pending);
+      return [cleared.text, cleared.textVersion, cleared.skillIds, cleared.queueSubmission === undefined];
+    })(),
+  ],
 };
 process.stdout.write(JSON.stringify(results));
 """
@@ -361,6 +401,13 @@ EXPECTED_RESTORE = (
     ["t", True],
     [["a"], "orig", ["k"]],
     [10, "k09", 10],
+)
+EXPECTED_QUEUE_CLEAR = (
+    ["", [], ["c"], False, True, 3],
+    ["", 0, ["b"], 4],
+    ["edited", 1, ["c"], 4],
+    ["", ["x", "y"], 1],
+    ["", 7, [], True],
 )
 
 
@@ -443,6 +490,7 @@ def _declared_limit(draft_source: str) -> int:
 def _check_structure(storage: str, draft_source: str, composer: str, siblings: dict[str, str]) -> int:
     checked = _expect(STORAGE_FRAGMENTS, storage, STORAGE)
     checked += _expect(COMPOSER_FRAGMENTS, composer, COMPOSER)
+    checked += _expect(QUEUE_CLEAR_FRAGMENTS, draft_source, COMPOSER_DRAFT)
     limit = _declared_limit(draft_source)
     checked += 1
     # 反向断言：草稿存储与输入区不得再各写一个数。
@@ -510,6 +558,9 @@ def _check_behaviors() -> int:
     checked += _compare(payload["load"], EXPECTED_LOAD, "加载")
     checked += _compare(payload["save"], EXPECTED_SAVE, "保存")
     checked += _compare(payload["restore"], EXPECTED_RESTORE, "恢复")
+    if not isinstance(payload.get("queueClear"), list):
+        raise ValueError("Node 未返回队列命中清理用例")
+    checked += _compare(payload["queueClear"], EXPECTED_QUEUE_CLEAR, "队列命中清理")
     limit = payload["limit"]
     declared = _declared_limit(_read(COMPOSER_DRAFT))
     if limit != declared:
@@ -523,8 +574,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_composer_drafts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_composer_drafts.py")
-    if "共 45 项结构、42 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 45 项结构、42 项行为")
+    if "共 50 项结构、47 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 50 项结构、47 项行为")
     return 2
 
 
