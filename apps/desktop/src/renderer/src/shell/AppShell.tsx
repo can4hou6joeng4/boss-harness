@@ -665,17 +665,8 @@ export function AppShell(props: AppShellProps) {
     renameFocus.current = null;
     setRename(null);
   };
-  const confirmDeleteSession = async () => {
-    const target = deleteSession;
-    if (!target || deleteBusy || !props.onDeleteSession) return;
-    deleteFocus.current = "wait";
-    setDeleteBusy(true);
-    let removed = false;
-    try { removed = await props.onDeleteSession(target); }
-    catch { removed = false; }
-    finally { setDeleteBusy(false); }
-    if (!removed) return;
-    const id = target.id;
+  // 删除会话时按 id 幂等清理本机状态：删除回执与内核通知（回执丢失时仍会触发）共用。
+  const forgetSessionLocalState = (id: string): void => {
     deletedSessionDraftIds.current.add(id);
     const removeDraft = (previous: Record<string, ComposerDraft>) => {
       if (!(id in previous)) return previous;
@@ -694,6 +685,31 @@ export function AppShell(props: AppShellProps) {
     setHidden(previous => previous.filter(item => item !== id));
     setAliases(previous => { if (!(id in previous)) return previous; const next = { ...previous }; delete next[id]; return next; });
     setThreadGroups(previous => { if (!(id in previous)) return previous; const next = { ...previous }; delete next[id]; return next; });
+  };
+  useEffect(() => {
+    // 删除通知可能与回执先后到达；回执丢失时通知已到，草稿、反馈与本地偏好
+    // 不能留在本机。清理幂等，重复通知与回执双触发安全。
+    const unsubscribe = window.boss?.onNotification(notification => {
+      if (notification.method !== "thread/deleted") return;
+      const params = notification.params && typeof notification.params === "object"
+        ? notification.params as Record<string, unknown> : {};
+      if (typeof params.deletedThreadId !== "string") return;
+      forgetSessionLocalState(params.deletedThreadId);
+    });
+    return () => unsubscribe?.();
+  }, []);
+  const confirmDeleteSession = async () => {
+    const target = deleteSession;
+    if (!target || deleteBusy || !props.onDeleteSession) return;
+    deleteFocus.current = "wait";
+    setDeleteBusy(true);
+    let removed = false;
+    try { removed = await props.onDeleteSession(target); }
+    catch { removed = false; }
+    finally { setDeleteBusy(false); }
+    if (!removed) return;
+    const id = target.id;
+    forgetSessionLocalState(id);
     // 历史栈里的旧路由同样失效：移除并修正光标，前进/后退按钮状态随之更新。
     const pruned = dropSessionHistory(historyRef.current, cursorRef.current, id);
     if (pruned) { historyRef.current = pruned.routes; cursorRef.current = pruned.cursor; setHistory(pruned.routes); setCursor(pruned.cursor); }
