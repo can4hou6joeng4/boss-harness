@@ -5,7 +5,7 @@
 已设置。`modelSettings.ts` 保持纯函数（校验、环境变量映射、脱敏视图、持久化解析），
 `modelSettingsStore.ts` 负责注入加密接口与原子写盘。本脚本静态核对两个模块、主进程
 接线、preload 桥与设置页表单，并用 Node 直接加载真实模块覆盖映射、校验、合并与
-存储行为（含加密不可用、解密失败与写盘失败）。
+存储行为（含加密不可用、解密失败、写盘失败、读取失败与恢复）。
 """
 
 from __future__ import annotations
@@ -61,11 +61,15 @@ STORE_FRAGMENTS = (
     "view(): ModelSettingsView {",
     "return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState);",
     "return { ok: false, code: \"encryption-unavailable\", message: \"系统凭据加密不可用，无法保存凭据；可只保存端点与模型。\" };",
+    "return { ok: false, code: \"read-failed\", message: \"模型配置读取失败，未保存更改；请稍后重试。\" };",
     "return { ok: false, code: \"write-failed\", message: \"模型配置写入失败，当前运行配置未改变。\" };",
     "this.#write(stored);",
     "this.#stored = stored;",
-    "this.#plain = {",
+    "const keys = {",
+    "this.#plain = plainFromStored(stored, keys);",
     "this.#keyState = this.#keyStateOf(stored);",
+    "if ((error as { code?: unknown }).code !== \"ENOENT\") {",
+    "this.#readFailed = true;",
     "writeFileSync(temporary, serializeStoredSettings(stored), { mode: 0o600 });",
     "renameSync(temporary, this.#file);",
     "try { return this.#crypto.decrypt(value); } catch { return null; }",
@@ -180,7 +184,7 @@ process.stdout.write(JSON.stringify({
 """
 
 NODE_STORE_SCRIPT = r"""
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const { ModelSettingsStore } = await import(pathToFileURL(process.argv[2]).href);
@@ -252,6 +256,39 @@ const missing = new ModelSettingsStore(join(directory, "missing", "model-setting
 result.missingView = missing.view();
 result.missingSave = missing.save(input());
 result.missingPlain = missing.plain();
+
+// 文件存在但这次读不到（路径是目录）：视图保持默认，保存返回 read-failed 且不落盘；
+// 故障消除后下一次读取重新加载并允许保存。
+const blockedPath = join(directory, "blocked-settings");
+mkdirSync(blockedPath);
+const blockedRead = new ModelSettingsStore(blockedPath, codec);
+result.readFailView = blockedRead.view();
+result.readFailSave = blockedRead.save(input());
+result.readFailSaveAgain = blockedRead.save(input());
+result.readFailStillDirectory = statSync(blockedPath).isDirectory();
+rmSync(blockedPath, { recursive: true, force: true });
+result.recoveredSave = blockedRead.save(input());
+result.recoveredPlainKey = blockedRead.plain().openai.apiKey;
+result.recoveredFile = JSON.parse(readFileSync(blockedPath, "utf8")).openai.apiKeyEncrypted !== "";
+
+// 加载时加密不可用、保存时恢复：保留的旧凭据必须按当前可用的解密重新进入内存，
+// 视图的 keyState 与 plain() 不能一个说 stored、一个没有凭据。
+const toggleFile = join(directory, "toggle-settings.json");
+new ModelSettingsStore(toggleFile, codec).save(input());
+let cryptoAvailable = true;
+const mutable = {
+  available: () => cryptoAvailable,
+  encrypt: value => codec.encrypt(value),
+  decrypt: value => codec.decrypt(value),
+};
+cryptoAvailable = false;
+const hidden = new ModelSettingsStore(toggleFile, mutable);
+result.toggleHiddenView = hidden.view();
+result.toggleHiddenKey = hidden.plain().openai.apiKey;
+cryptoAvailable = true;
+result.toggleKeep = hidden.save(input({ apiKey: undefined }));
+result.toggleKeyState = hidden.view().keyState;
+result.togglePlainKey = hidden.plain().openai.apiKey;
 
 // 清除后重新加载：磁盘无凭据，视图回到 none。
 result.finalReload = new ModelSettingsStore(file, codec);
@@ -456,10 +493,29 @@ def _check_store_behaviors() -> int:
         raise ValueError(f"写盘失败应返回 write-failed：{missing_save!r}")
     if (payload.get("missingPlain") or {}) != {} and payload.get("missingPlain") is not None:
         raise ValueError(f"写盘失败时不应留下内存配置：{payload.get('missingPlain')!r}")
+    read_view = payload.get("readFailView") or {}
+    if read_view.get("stored") is not False or read_view.get("keyState") != "none":
+        raise ValueError(f"读取失败时视图应保持默认且不声称已保存：{read_view!r}")
+    for key in ("readFailSave", "readFailSaveAgain"):
+        rejected = payload.get(key) or {}
+        if rejected.get("ok") is not False or rejected.get("code") != "read-failed":
+            raise ValueError(f"读取失败时保存应返回 read-failed：{rejected!r}")
+    if payload.get("readFailStillDirectory") is not True:
+        raise ValueError("读取失败时的保存不得在磁盘上留下文件")
+    recovered = payload.get("recoveredSave") or {}
+    if recovered.get("ok") is not True or payload.get("recoveredPlainKey") != "sk-secret" or payload.get("recoveredFile") is not True:
+        raise ValueError(f"读取故障消除后未重新加载并保存：{recovered!r}")
+    if payload.get("toggleHiddenKey") != "":
+        raise ValueError("加密不可用时加载不应在内存中持有明文凭据")
+    toggle_keep = payload.get("toggleKeep") or {}
+    if toggle_keep.get("ok") is not True or payload.get("toggleKeyState") != "stored":
+        raise ValueError(f"加密恢复后保留凭据保存应成功并标记 stored：{toggle_keep!r}")
+    if payload.get("togglePlainKey") != "sk-secret":
+        raise ValueError(f"保存后 plain() 必须按新密文重新解密：{payload.get('togglePlainKey')!r}")
     final_view = payload.get("finalView") or {}
     if final_view.get("keyState") != "none" or (payload.get("finalPlain") or {}).get("openai", {}).get("apiKey") != "":
         raise ValueError(f"清除后重新加载不应再有凭据：{final_view!r}")
-    return 17
+    return 25
 
 
 def _check_documentation(structure: int, behavior: int) -> None:

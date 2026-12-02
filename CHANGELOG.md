@@ -1,3 +1,9 @@
+## 0.2.0-rc.1058 - 2026-12-02
+
+- 模型配置读取失败时保存不再覆盖磁盘上的已有凭据（[Issue #4265](https://github.com/can4hou6joeng4/boss-harness/issues/4265)）：`ModelSettingsStore` 把「文件读取失败」与「文件不存在」一样当作未保存，内存里的空配置会让下一次保存把已有密文改写成空串，用户只改端点或模型也会丢掉两条线路的凭据；同时加密不可用时加载得到的空明文在保存保留动作后不会重新解密，视图按当前加密能力显示 `stored`，`plain()` 却没有凭据，内核拿不到密钥。现在只有 `ENOENT` 视为未保存；权限不足、路径是目录或 I/O 失败时保留未加载标记并在下次访问重试，期间保存返回新错误码 `read-failed`，磁盘不做任何写入；写盘成功后按新密文重新解密，`plain()` 与视图的 `keyState` 同源，加密恢复后保留的旧凭据重新进入内存。
+- `check_model_settings.py` 增加读取失败拒绝保存与重试、故障消除后恢复、加密恢复后重新解密保留凭据的 Node 用例；变异探针（还原旧存储实现）exit 2，还原后 exit 0。共 94 项结构、54 项行为，技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1058` 和 Python `0.2.0rc1058`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1057 - 2026-12-02
 
 - 工具名含孤立代理项时回合不再失败（[Issue #4263](https://github.com/can4hou6joeng4/boss-harness/issues/4263)）：模型返回的工具名带孤立代理项（JSON 转义形式，上游回显损坏 UTF-8 时可见）时，`start_tool_call` 的落库编码抛 `UnicodeEncodeError`，整回合以「回合执行失败」结束；正文与思考有输出预算的「模型输出包含非法 Unicode」明确错误，参数由校验与 `wire_value` 处理，唯独工具名既没有检查也没有净化。现在 `_stream_round` 在 `done` 事件后经 `_wire_tool_names` 把工具名中的孤立代理项替换为 U+FFFD，调用作为未知工具返回 `NOT_SUPPORTED` 结果交还模型自纠，回合继续；工具名不参与签名校验，替换后可安全回放。

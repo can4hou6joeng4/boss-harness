@@ -6,6 +6,8 @@
  * - 写盘成功后才更新内存，保存失败不改变当前运行配置。
  * - 读取时解密失败不当作「未设置」：视图标记 unreadable，保存时保留原密文，
  *   等待用户重新输入，而不是静默丢弃凭据。
+ * - 只有确认文件不存在才按「未保存」处理；其它读取失败下次访问重试，期间保存
+ *   返回 read-failed，避免用空配置覆盖磁盘上尚未读到的已有凭据。
  */
 
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -33,6 +35,8 @@ export class ModelSettingsStore {
   #plain: ModelSettingsPlain | null = null;
   #keyState: KeyState = "none";
   #loaded = false;
+  // 文件存在但这次没读到：不能当成「未保存」，否则保存会用空密文覆盖已有凭据。
+  #readFailed = false;
 
   constructor(file: string, crypto: ModelSettingsCrypto) {
     this.#file = file;
@@ -53,23 +57,22 @@ export class ModelSettingsStore {
 
   save(input: ModelSettingsInput): ModelSettingsSaveResult {
     this.#ensureLoaded();
+    // 读失败时磁盘上的真实状态未知：继续保存会用空密文覆盖已有凭据。
+    if (this.#readFailed) {
+      return { ok: false, code: "read-failed", message: "模型配置读取失败，未保存更改；请稍后重试。" };
+    }
     const encrypted: Record<"openai" | "anthropic", string> = {
       openai: this.#stored?.openai.apiKeyEncrypted ?? "",
       anthropic: this.#stored?.anthropic.apiKeyEncrypted ?? "",
     };
-    const nextKeys: Record<"openai" | "anthropic", string> = {
-      openai: this.#plain?.openai.apiKey ?? "",
-      anthropic: this.#plain?.anthropic.apiKey ?? "",
-    };
     for (const action of keyPlan(input)) {
       if (action.action === "keep") continue;
-      if (action.action === "clear") { encrypted[action.route] = ""; nextKeys[action.route] = ""; continue; }
+      if (action.action === "clear") { encrypted[action.route] = ""; continue; }
       if (!this.#crypto.available()) {
         return { ok: false, code: "encryption-unavailable", message: "系统凭据加密不可用，无法保存凭据；可只保存端点与模型。" };
       }
       try {
         encrypted[action.route] = this.#crypto.encrypt(action.value);
-        nextKeys[action.route] = action.value;
       } catch {
         return { ok: false, code: "encryption-unavailable", message: "凭据加密失败，未保存任何更改。" };
       }
@@ -86,24 +89,35 @@ export class ModelSettingsStore {
     } catch {
       return { ok: false, code: "write-failed", message: "模型配置写入失败，当前运行配置未改变。" };
     }
-    // 磁盘已更新：内存与视图保持一致，并重新判定凭据可解性（保留的旧凭据可能仍不可解）。
-    this.#stored = stored;
-    this.#plain = {
-      provider: stored.provider,
-      openai: { baseUrl: stored.openai.baseUrl, model: stored.openai.model, apiKey: nextKeys.openai },
-      anthropic: { baseUrl: stored.anthropic.baseUrl, model: stored.anthropic.model, apiKey: nextKeys.anthropic },
-      effort: stored.effort,
+    // 磁盘已更新：内存、视图与 keyState 都按新密文重新得出，保持同一来源。
+    // 保留的旧凭据可能在此刻之后才可解，重新解密才能让 plain() 与视图一致。
+    const keys = {
+      openai: this.#decrypt(stored.openai.apiKeyEncrypted),
+      anthropic: this.#decrypt(stored.anthropic.apiKeyEncrypted),
     };
+    this.#stored = stored;
+    this.#plain = plainFromStored(stored, keys);
     this.#keyState = this.#keyStateOf(stored);
     return { ok: true, view: this.view() };
   }
 
   #ensureLoaded(): void {
     if (this.#loaded) return;
-    this.#loaded = true;
     let text: string;
     try { text = readFileSync(this.#file, "utf8"); }
-    catch { return; }
+    catch (error) {
+      // 只有确认文件不存在才按「未保存」处理；权限不足、路径是目录或 I/O 失败
+      // 时磁盘状态未知，保留未加载标记，下次访问重试，期间拒绝保存。
+      if ((error as { code?: unknown }).code !== "ENOENT") {
+        this.#readFailed = true;
+        return;
+      }
+      this.#loaded = true;
+      this.#readFailed = false;
+      return;
+    }
+    this.#loaded = true;
+    this.#readFailed = false;
     const stored = parseStoredSettings(text);
     if (stored === null) return;
     this.#stored = stored;
