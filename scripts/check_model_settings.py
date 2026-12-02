@@ -112,6 +112,10 @@ FORM_FRAGMENTS = (
     "const [modelView, setModelView] = useState<ModelSettingsView | null>(null);",
     "const [modelKeys, setModelKeys] = useState({ openai: \"\", anthropic: \"\" });",
     "void window.boss.modelSettings()",
+    # 读取失败可重试：版本号只接受最新一次读取，迟到回执不能覆盖重试结果。
+    "const loadModelSettings = (): void => {",
+    "current !== modelLoadVersion.current",
+    'data-model-action="reload"',
     "void window.boss.saveModelSettings(input)",
     "setModelKeys({ openai: \"\", anthropic: \"\" });",
     "if (!shouldFocusModelAction(target !== null, active === null || active === document.body, onTrigger)) return;",
