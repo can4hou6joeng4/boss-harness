@@ -20,7 +20,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 HELPER = "apps/desktop/src/renderer/src/data/queueLiveStatus.ts"
 PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 
-EXPECTED = 4
+EXPECTED = 5
 
 NODE_SCRIPT = """\
 import { queueLiveStatus } from "./queueLiveStatus.ts";
@@ -38,6 +38,7 @@ expect("空队列", queueLiveStatus({ pending: 0, visible: 0, truncated: false }
 expect("未截断", queueLiveStatus({ pending: 3, visible: 3, truncated: false }) === "队列：3 项待处理");
 expect("截断补充可见数", queueLiveStatus({ pending: 3, visible: 2, truncated: true }) === "队列：3 项待处理，界面显示 2 项");
 expect("字段不互换", queueLiveStatus({ pending: 12, visible: 20, truncated: true }) === "队列：12 项待处理，界面显示 20 项");
+expect("千分位", queueLiveStatus({ pending: 12000, visible: 200, truncated: true }) === "队列：12,000 项待处理，界面显示 200 项");
 
 console.log(`PASS ${passed}`);
 """
@@ -45,7 +46,9 @@ console.log(`PASS ${passed}`);
 HELPER_FRAGMENTS = (
     "export interface QueueLiveCounts {",
     "export function queueLiveStatus({ pending, visible, truncated }: QueueLiveCounts): string {",
-    'return truncated ? `队列：${pending} 项待处理，界面显示 ${visible} 项` : `队列：${pending} 项待处理`;',
+    'const pendingText = formatCount(pending);',
+    'const visibleText = formatCount(visible);',
+    'return truncated ? `队列：${pendingText} 项待处理，界面显示 ${visibleText} 项` : `队列：${pendingText} 项待处理`;',
 )
 
 PANEL_FRAGMENTS = (
@@ -91,9 +94,20 @@ def _check_structure(helper: str, panel: str) -> int:
 
 
 def _check_behaviors() -> int:
-    source = _read(HELPER)
+    source = _read(HELPER).replace(
+        'import { formatCount } from "@boss-harness/shared";',
+        'import { formatCount } from "./formatCount.ts";',
+    )
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
+        # 临时目录没有工作区包；formatCount 只依赖这一份最小实现，摘要逻辑仍用真实模块。
+        (folder / "formatCount.ts").write_text(
+            'export function formatCount(value: number): string {\n'
+            '  if (typeof value !== "number" || !Number.isFinite(value)) return "";\n'
+            '  return value.toLocaleString("zh-CN");\n'
+            '}\n',
+            encoding="utf-8",
+        )
         (folder / "queueLiveStatus.ts").write_text(source, encoding="utf-8")
         harness = folder / "harness.ts"
         harness.write_text(NODE_SCRIPT, encoding="utf-8")
@@ -114,8 +128,8 @@ def _check_documentation() -> int:
         raise ValueError(f"{DOCS} 缺少 check_queue_live_region.py")
     if "(#check_queue_live_regionpy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_queue_live_region.py 链接")
-    if "共 13 项结构、4 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_live_region.py 检查 13 项结构、4 项行为")
+    if "共 15 项结构、5 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_live_region.py 检查 15 项结构、5 项行为")
     return 2
 
 

@@ -5,7 +5,7 @@ import type {
   RuntimeResourceWaiter,
   RuntimeResourcesReadResponse,
 } from "@boss-harness/protocol";
-import { formatDurationMs, safeSlice } from "@boss-harness/shared";
+import { formatCount, formatDurationMs, safeSlice } from "@boss-harness/shared";
 import type { QueuePage } from "./queueMapping";
 import { labeledValue } from "./taskCheck";
 
@@ -394,7 +394,7 @@ export function compactionSummary(config: CockpitConfig): string {
   if (!policy || policy.enabled === undefined) return "未提供";
   if (!policy.enabled) return "已关闭";
   const trigger = policy.triggerPercent === undefined ? "阈值未提供" : `${policy.triggerPercent}% 触发`;
-  const keep = policy.keepRecentTokens === undefined ? "保留目标未提供" : `保留 ${policy.keepRecentTokens} token`;
+  const keep = policy.keepRecentTokens === undefined ? "保留目标未提供" : `保留 ${formatCount(policy.keepRecentTokens)} token`;
   const route = [policy.provider, policy.model].filter(Boolean).join(" / ");
   return [trigger, keep, route ? `摘要线路 ${route}${policy.effort ? ` · ${policy.effort}` : ""}` : null]
     .filter(Boolean).join(" · ");
@@ -405,9 +405,9 @@ export function queueSummaryText(queue: CockpitQueue | null): string {
   if (!queue) return "未选择会话";
   const visible = queue.queued + queue.delivering + queue.paused;
   const active = queue.active !== undefined
-    ? `待处理 ${queue.active} 项`
-    : `可见待处理 ${visible} 项（旧内核未提供总数）`;
+    ? `待处理 ${formatCount(queue.active)} 项`
+    : `可见待处理 ${formatCount(visible)} 项（旧内核未提供总数）`;
   // 只有分类确实来自可见项时才提示口径；持久分类已是全量事实，不需要降级说明。
   const visibleNote = queue.truncated && queue.countsExact !== true ? "（分类按可见项计数）" : "";
-  return `${active} · 排队 ${queue.queued} / 投递中 ${queue.delivering} / 暂停 ${queue.paused}${visibleNote}`;
+  return `${active} · 排队 ${formatCount(queue.queued)} / 投递中 ${formatCount(queue.delivering)} / 暂停 ${formatCount(queue.paused)}${visibleNote}`;
 }

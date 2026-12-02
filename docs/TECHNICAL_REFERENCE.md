@@ -93,7 +93,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_format_count.py`
 
-`scripts/check_format_count.py` 核对计数与字节数的统一展示：`packages/shared/src/index.ts` 的 `formatCount` 必须固定 `zh-CN` 千分位，并对非数字与非有限数（`NaN`、`Infinity`）返回空串；渲染层不得再直接调用 `toLocaleString("zh-CN")`。运行状态面板的计数必须经 `formatCount`，不得再自建 `Intl.NumberFormat`；输入区附件芯片必须经 `attachmentSizeText`，不足 1000 字节按字节显示，达到后按十进制 KB 就近取整（10 KB 以下保留一位小数），非有限数与负数返回空串，不得再把字节数除以 1000 向上取整。Node 直接加载真实函数核对 12 项计数行为与 18 项附件大小行为：计数覆盖 0、999、1000、1,234,567 的千分位、负数、小数，以及 `NaN`、正负 `Infinity`、字符串、`null` 与 `undefined` 的空串回退；附件大小覆盖 0 / 999 / 1000 字节的分档、1.5 KB 与 2 KB 的取整、10 KB 边界、204,800 字节的 205 KB、199,999 / 200,000 / 200,001 字节同为 200 KB、999,999 字节的 1000 KB，以及负数、`NaN`、`Infinity` 与非数字的空串回退。
+`scripts/check_format_count.py` 核对计数与字节数的统一展示：`packages/shared/src/index.ts` 的 `formatCount` 必须固定 `zh-CN` 千分位，并对非数字与非有限数（`NaN`、`Infinity`）返回空串；渲染层不得再直接调用 `toLocaleString("zh-CN")`。运行状态面板的计数、队列摘要与自动压缩保留目标必须经 `formatCount`，不得再自建 `Intl.NumberFormat`；任务队列的标题、截断说明与读屏播报也经 `formatCount`；输入区附件芯片必须经 `attachmentSizeText`，不足 1000 字节按字节显示，达到后按十进制 KB 就近取整（10 KB 以下保留一位小数），非有限数与负数返回空串，不得再把字节数除以 1000 向上取整。Node 直接加载真实函数核对 12 项计数行为与 18 项附件大小行为：计数覆盖 0、999、1000、1,234,567 的千分位、负数、小数，以及 `NaN`、正负 `Infinity`、字符串、`null` 与 `undefined` 的空串回退；附件大小覆盖 0 / 999 / 1000 字节的分档、1.5 KB 与 2 KB 的取整、10 KB 边界、204,800 字节的 205 KB、199,999 / 200,000 / 200,001 字节同为 200 KB、999,999 字节的 1000 KB，以及负数、`NaN`、`Infinity` 与非数字的空串回退。
 
 ### `check_duration_parity.py`
 
@@ -1398,7 +1398,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_queue_live_region.py`
 
-`scripts/check_queue_live_region.py` 核对任务队列的 live region 收窄：队列面板条目与操作按钮密集，整个 `<section>` 作为 live region 时任何按钮文案变化都会触发整段播报。`QueuePanel.tsx` 的 section 只保留 `aria-label="任务队列"`，用视觉隐藏的 `role="status"` 承载 `queueLiveStatus` 摘要；未截断时为「队列：N 项待处理」，内核投影截断或界面只显示部分条目时补充「，界面显示 M 项」。断连、批量结果与错误提示保留各自的 `role="status"`。行为侧把真实模块复制到临时目录，由 Node 直接加载核对 4 个用例（空队列、未截断、截断补充可见数、字段不互换），共 13 项结构、4 项行为。
+`scripts/check_queue_live_region.py` 核对任务队列的 live region 收窄：队列面板条目与操作按钮密集，整个 `<section>` 作为 live region 时任何按钮文案变化都会触发整段播报。`QueuePanel.tsx` 的 section 只保留 `aria-label="任务队列"`，用视觉隐藏的 `role="status"` 承载 `queueLiveStatus` 摘要；未截断时为「队列：N 项待处理」，内核投影截断或界面只显示部分条目时补充「，界面显示 M 项」；两个数量都经 `formatCount`，12000 显示为「12,000」。断连、批量结果与错误提示保留各自的 `role="status"`。行为侧把真实模块复制到临时目录，由 Node 直接加载核对 5 个用例（空队列、未截断、截断补充可见数、字段不互换、千分位），共 15 项结构、5 项行为。
 
 ### `check_queue_skill_notice.py`
 
