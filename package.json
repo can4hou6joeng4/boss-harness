@@ -18,7 +18,7 @@
     "check": "for check in scripts/check_*.py; do \"${PYTHON:-.venv/bin/python}\" \"$check\" || exit $?; done"
   },
   "devDependencies": {
-    "typescript": "^5.6.0"
+    "typescript": "^7.0.2"
   },
   "repository": {
     "type": "git",
