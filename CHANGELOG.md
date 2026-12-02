@@ -1,3 +1,9 @@
+## 0.2.0-rc.1079 - 2026-12-02
+
+- 独立候选预发布准备（[Issue #4312](https://github.com/can4hou6joeng4/boss-harness/issues/4312)）：聚合实际预发布 `v0.2.0-rc.1071` 后的 5 个用户可见候选（rc.1074–rc.1078），涵盖关窗确认期间保留退出请求、压缩摘要拒绝占位词复读与英文空摘要，以及桌面运行时与构建链升级（Electron 45.5.0、electron-vite 6.0.0、vite 8.4.0、@vitejs/plugin-react 6.3.0、React 19.2.0）；rc.1072 为状态同步工程项，rc.1073 为 CI 升级。README 核对定位、首次启动、安装范围与发布入口，不追加批次清单。
+- 资产须在本 PR 合并后从最终 annotated tag 指向提交重新归档构建，核对 wheel / sdist 内容、隔离安装与远程下载摘要后才标记实际发布；本条为准备记录，不表示 tag、Release 或资产已完成。验证材料仅留本地，npm / PyPI 与第三方社区发送仍需单独授权。
+- 源码候选更新为 npm `0.2.0-rc.1079` 和 Python `0.2.0rc1079`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1078 - 2026-12-02
 
 - 升级 React 19（[Issue #4308](https://github.com/can4hou6joeng4/boss-harness/issues/4308)）：`react` / `react-dom` 18.3.1 → 19.2.0，`@types/react` / `@types/react-dom` → 19，取代 Dependabot #4146。React 19 的 `@types/react` 移除了全局 `JSX` 命名空间并调整 `useRef` / `RefObject` 类型；7 个文件改为从 `react` 显式 `import type { JSX }`，6 处无参 `useRef<number>()` 改为 `useRef<number | undefined>(undefined)`，`ProjectSidebar` 的 `mainHeadingRef` 接收方类型放宽为可空，渲染层逻辑不变；四个固定源码片段的检查脚本（`check_archived_notice.py`、`check_sidebar_archive_focus.py`、`check_sidebar_session_focus.py`、`check_remove_project_focus.py`）同步更新。
