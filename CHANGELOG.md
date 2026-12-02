@@ -1,3 +1,9 @@
+## 0.2.0-rc.1043 - 2026-12-02
+
+- 模型配置失败提示使用警示样式（[Issue #4236](https://github.com/can4hou6joeng4/boss-harness/issues/4236)）：线路核对在不可用、缺失与读取失败时已使用警示样式，但同样是错误的「保存被拒绝」「保存请求失败」「内核重启失败」提示仍是普通状态样式，错误与普通回执在视觉上无法区分。现在四条失败路径（保存拒绝、保存异常、重启失败状态、重启异常）都设置 `setModelNoticeWarn(true)`；重启异常分支同时补上写失败文案前的 `invalidateAttempts`，与保存失败路径的作废语义一致。
+- `check_model_route_check.py` 同步三个失败流片段并新增重启异常片段与两条反向断言（保存与重启的失败路径都必须使用警示样式）；变异探针（删除任一处警示或作废）exit 2。共 37 项结构、9 项行为，技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1043` 和 Python `0.2.0rc1043`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1042 - 2026-12-02
 
 - 状态页同步 `v0.2.0-rc.1041` 发布记录（工程项，[Issue #4234](https://github.com/can4hou6joeng4/boss-harness/issues/4234)）：`docs/STATUS.md` 更新为 rc.1041，聚合 `v0.2.0-rc.1035` 之后合入 `main` 的 5 个源码候选（rc.1037–rc.1041，全部影响使用者），记录四个资产的字节数与 SHA-256、tag 对象 `7d945177…` → 提交 `08e6af09…`、下载复核、59 项内核源码一致、Python 3.12 隔离安装与发布提交主干 Build（46780532767）；发布后阈值重置 0/5；「已具备」补充保存 / 重启互斥与线路核对代数守卫。`check_status_stability.py` 通过。

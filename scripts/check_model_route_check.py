@@ -48,14 +48,21 @@ VERIFY_FLOW = """    // 只接受最新一次核对：旧结论不能覆盖新�
     setModelNoticeWarn(check.kind === "unavailable" || check.kind === "missing" || check.kind === "unreadable");"""
 
 RESTART_FLOW = """        if (!status.running) {
-          // 重启失败：在途核对（来自上一次重启）不能覆盖失败文案。
+          // 重启失败：在途核对（来自上一次重启）不能覆盖失败文案，失败提示使用警示样式。
           invalidateAttempts(routeAttempt.current);
+          setModelNoticeWarn(true);
           setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`);
           return;
         }
         // 内核已用保存的配置重新启动：模型服务测试从此反映新配置。
         onModelPendingRestartChange?.(false);
         void verifyKernelRoute();"""
+
+# 重启请求异常同样作废在途核对并使用警示样式：失败文案不能被旧结论覆盖或淡化。
+RESTART_ERROR_FLOW = """        // 重启请求异常：在途核对不能覆盖失败文案，失败提示使用警示样式。
+        invalidateAttempts(routeAttempt.current);
+        setModelNoticeWarn(true);
+        setModelNotice(`内核重启失败：${harnessErrorText(cause)}。`);"""
 
 RESTART_START_FLOW = """    // 新一次重启：作废上一次重启后仍在途的线路核对。
     invalidateAttempts(routeAttempt.current);
@@ -66,14 +73,16 @@ SAVE_INVALIDATE_FLOW = """        // 保存后配置尚未生效：在途的线�
 
 # 保存被拒绝或请求失败同样作废在途核对：旧线路结论不能覆盖拒绝或失败说明。
 SAVE_REJECT_FLOW = """        if (!result.ok) {
-          // 保存被内核拒绝：在途核对不能覆盖拒绝说明。
+          // 保存被内核拒绝：在途核对不能覆盖拒绝说明，失败提示使用警示样式。
           invalidateAttempts(routeAttempt.current);
+          setModelNoticeWarn(true);
           setModelNotice(result.message);
           return;
         }"""
 
-SAVE_ERROR_FLOW = """        // 保存请求失败：在途核对不能覆盖失败提示。
+SAVE_ERROR_FLOW = """        // 保存请求失败：在途核对不能覆盖失败提示，失败提示使用警示样式。
         invalidateAttempts(routeAttempt.current);
+        setModelNoticeWarn(true);
         setModelNotice(`保存模型配置失败：${harnessErrorText(cause)}。`);"""
 
 # 重新连接同样重建内核：发起前必须作废在途核对，成功分支随后核对新内核的线路。
@@ -92,6 +101,7 @@ FORM_FRAGMENTS = (
     "const verifyKernelRoute = async (): Promise<void> => {",
     VERIFY_FLOW,
     RESTART_FLOW,
+    RESTART_ERROR_FLOW,
     RESTART_START_FLOW,
     SAVE_INVALIDATE_FLOW,
     SAVE_REJECT_FLOW,
@@ -181,7 +191,12 @@ def _check_structure() -> int:
     save_body = form[save_start:save_end]
     if save_body.index("invalidateAttempts(routeAttempt.current)") > save_body.index("setModelNotice(result.view.encryptionAvailable"):
         raise ValueError(f"{FORM} 的保存成功必须先作废在途线路核对再写回执")
-    structure += 2
+    restart_body = form[form.index("const restartModelKernel = (): void => {"):verify_end]
+    if save_body.count("setModelNoticeWarn(true)") != 2:
+        raise ValueError(f"{FORM} 的保存失败路径都必须使用警示样式（当前 {save_body.count('setModelNoticeWarn(true)')} 处）")
+    if restart_body.count("setModelNoticeWarn(true)") != 2:
+        raise ValueError(f"{FORM} 的重启失败路径都必须使用警示样式（当前 {restart_body.count('setModelNoticeWarn(true)')} 处）")
+    structure += 4
     return structure
 
 

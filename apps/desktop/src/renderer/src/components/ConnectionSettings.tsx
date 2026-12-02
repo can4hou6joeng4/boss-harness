@@ -232,8 +232,9 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         if (!mounted.current) return;
         setModelSaving(false);
         if (!result.ok) {
-          // 保存被内核拒绝：在途核对不能覆盖拒绝说明。
+          // 保存被内核拒绝：在途核对不能覆盖拒绝说明，失败提示使用警示样式。
           invalidateAttempts(routeAttempt.current);
+          setModelNoticeWarn(true);
           setModelNotice(result.message);
           return;
         }
@@ -256,8 +257,9 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       .catch(cause => {
         if (!mounted.current) return;
         setModelSaving(false);
-        // 保存请求失败：在途核对不能覆盖失败提示。
+        // 保存请求失败：在途核对不能覆盖失败提示，失败提示使用警示样式。
         invalidateAttempts(routeAttempt.current);
+        setModelNoticeWarn(true);
         setModelNotice(`保存模型配置失败：${harnessErrorText(cause)}。`);
       });
   };
@@ -281,8 +283,9 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         setModelRestarting(false);
         setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
         if (!status.running) {
-          // 重启失败：在途核对（来自上一次重启）不能覆盖失败文案。
+          // 重启失败：在途核对（来自上一次重启）不能覆盖失败文案，失败提示使用警示样式。
           invalidateAttempts(routeAttempt.current);
+          setModelNoticeWarn(true);
           setModelNotice(`内核重启失败：${status.error || "本地内核仍未运行"}。`);
           return;
         }
@@ -293,6 +296,9 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       .catch(cause => {
         if (!mounted.current) return;
         setModelRestarting(false);
+        // 重启请求异常：在途核对不能覆盖失败文案，失败提示使用警示样式。
+        invalidateAttempts(routeAttempt.current);
+        setModelNoticeWarn(true);
         setModelNotice(`内核重启失败：${harnessErrorText(cause)}。`);
       });
   };
