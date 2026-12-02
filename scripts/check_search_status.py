@@ -21,7 +21,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 STATUS = "apps/desktop/src/renderer/src/data/searchStatus.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED = 27
+EXPECTED = 29
 
 NODE_SCRIPT = """\
 import {
@@ -60,6 +60,11 @@ expect(
 expect("失败状态", searchStatusText("q", 3, 0, "error") === "找到 3 个聊天；消息搜索失败");
 expect("加载状态", searchStatusText("q", 3, 0, "loading") === "找到 3 个聊天");
 expect("空闲状态", searchStatusText("q", 3, 0, "idle") === "找到 3 个聊天");
+expect("聊天数量使用千分位", searchStatusText("q", 1234, 5, "ready") === "找到 1,234 个聊天、5 条消息");
+expect(
+  "聊天数量不足千位不加分隔符",
+  searchStatusText("q", 999, 50, "error") === "找到 999 个聊天；消息搜索失败",
+);
 
 expect(
   "空查询空态",
@@ -191,12 +196,13 @@ console.log(`PASS ${passed}`);
 FRAGMENTS = (
     'if (!query.trim()) return "最近聊天";',
     'if (messageState === "ready") {',
-    "? `找到 ${chatCount} 个聊天、${messageCount} 条消息（仅显示部分结果）`",
-    ": `找到 ${chatCount} 个聊天；消息搜索不完整`",
-    "return `找到 ${chatCount} 个聊天、${messageCount} 条消息`;",
-    'if (messageState === "tooLong") return `找到 ${chatCount} 个聊天；搜索词超过 ${MESSAGE_SEARCH_MAX_LENGTH} 字符，未搜索消息`;',
-    'if (messageState === "error") return `找到 ${chatCount} 个聊天；消息搜索失败`;',
-    "return `找到 ${chatCount} 个聊天`;",
+    "const chats = formatCount(chatCount);",
+    "? `找到 ${chats} 个聊天、${messageCount} 条消息（仅显示部分结果）`",
+    ": `找到 ${chats} 个聊天；消息搜索不完整`",
+    "return `找到 ${chats} 个聊天、${messageCount} 条消息`;",
+    'if (messageState === "tooLong") return `找到 ${chats} 个聊天；搜索词超过 ${MESSAGE_SEARCH_MAX_LENGTH} 字符，未搜索消息`;',
+    'if (messageState === "error") return `找到 ${chats} 个聊天；消息搜索失败`;',
+    "return `找到 ${chats} 个聊天`;",
     'return { title: "还没有聊天", hint: "创建聊天后，可以在这里快速找到它" };',
     "hiddenArchived = 0,",
     "archivedSearchable = true,",
@@ -230,7 +236,7 @@ ORDERED = (
         'if (messageState === "ready") {',
         'if (messageState === "tooLong") return',
         'if (messageState === "error") return',
-        "return `找到 ${chatCount} 个聊天`;",
+        "return `找到 ${chats} 个聊天`;",
     ),
     # 空态：空查询 → 未启用 → 失败 → 过长 → 过短 → 未完成 → 完整。
     (
@@ -318,8 +324,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_search_status.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_search_status.py")
-    if "共 49 项结构、27 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 49 项结构、27 项行为")
+    if "共 50 项结构、29 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 50 项结构、29 项行为")
     return 2
 
 

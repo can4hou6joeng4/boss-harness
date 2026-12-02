@@ -29,17 +29,18 @@ export function searchStatusText(
   truncated = false,
 ): string {
   if (!query.trim()) return "最近聊天";
+  const chats = formatCount(chatCount);
   if (messageState === "ready") {
     if (truncated) {
       return messageCount > 0
-        ? `找到 ${chatCount} 个聊天、${messageCount} 条消息（仅显示部分结果）`
-        : `找到 ${chatCount} 个聊天；消息搜索不完整`;
+        ? `找到 ${chats} 个聊天、${messageCount} 条消息（仅显示部分结果）`
+        : `找到 ${chats} 个聊天；消息搜索不完整`;
     }
-    return `找到 ${chatCount} 个聊天、${messageCount} 条消息`;
+    return `找到 ${chats} 个聊天、${messageCount} 条消息`;
   }
-  if (messageState === "tooLong") return `找到 ${chatCount} 个聊天；搜索词超过 ${MESSAGE_SEARCH_MAX_LENGTH} 字符，未搜索消息`;
-  if (messageState === "error") return `找到 ${chatCount} 个聊天；消息搜索失败`;
-  return `找到 ${chatCount} 个聊天`;
+  if (messageState === "tooLong") return `找到 ${chats} 个聊天；搜索词超过 ${MESSAGE_SEARCH_MAX_LENGTH} 字符，未搜索消息`;
+  if (messageState === "error") return `找到 ${chats} 个聊天；消息搜索失败`;
+  return `找到 ${chats} 个聊天`;
 }
 
 export interface SearchEmptyCopy {
