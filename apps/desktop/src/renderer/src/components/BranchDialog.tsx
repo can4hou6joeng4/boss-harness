@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
 import type { MessageItem } from "../data/mockData";
 import { isSettledTurn, type BranchSupport, type SessionBranchState } from "../data/useSessionBranches";
@@ -106,14 +107,14 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
       {state.error && state.loaded && <p className="branch-block" role="status" data-branch-stale>下方仍是上次成功读取的列表：当前位置标记与可切换目标可能已变化，刷新成功后再据此操作。</p>}
       {state.summaryError && <p className="branch-block" role="status">{state.summaryError}</p>}
       {state.summaryIssueCount > 0 && <div className="branch-block branch-summary-issues" role="status" data-branch-summary-issues>
-        <strong>{state.summaryIssueCount} 条被放弃分支摘要未生效</strong>
+        <strong>{formatCount(state.summaryIssueCount)} 条被放弃分支摘要未生效</strong>
         <ul>{shownSummaryIssues.map(issue => <li key={`${issue.entryId}:${issue.reason}`}>
           <code>{issue.entryId || "缺少条目 id"}</code>：{issue.reason}</li>)}</ul>
         <span>{summaryIssuesNote}这些摘要不会进入模型上下文；被放弃分支的原始记录仍保留在本机，但不会注入当前分支。可在分支切换时重新生成摘要。</span>
       </div>}
       {state.summaryPollError && <p className="branch-block" role="status">{state.summaryPollError}</p>}
       <section className="branch-section" aria-label="分支端点">
-        <div className="branch-section-heading"><strong>分支端点</strong><span>{state.loading ? "正在读取…" : `${state.endpoints.length} 个${state.endpointsTruncated ? "（仅显示前若干页）" : ""}`}</span>
+        <div className="branch-section-heading"><strong>分支端点</strong><span>{state.loading ? "正在读取…" : `${formatCount(state.endpoints.length)} 个${state.endpointsTruncated ? "（仅显示前若干页）" : ""}`}</span>
           <button type="button" className="secondary-button" data-branch-refresh onClick={() => { refreshFocus.current = "wait"; onRefresh(); }} disabled={state.loading}>刷新</button></div>
         <div className="rewind-points">
           {state.endpoints.map(endpoint => <div className={`branch-row ${endpoint.isLeaf || endpoint.containsLeaf ? "current" : ""} ${target?.turnId === endpoint.turnId ? "selected" : ""}`} key={endpoint.turnId} data-branch-endpoint={endpoint.turnId}>
@@ -134,7 +135,7 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
         </div>
       </section>
       <section className="branch-section" aria-label="当前分支回合">
-        <div className="branch-section-heading"><strong>从这里重新开始</strong><span title={state.turnsTruncated ? "当前分支回合过多，界面只读取前面的若干页；更晚的回合未载入。" : undefined}>当前分支 {turns.length} 个已结束回合{state.turnsTruncated ? `（列表仅载入前 ${state.turns.length} 个）` : ""}</span></div>
+        <div className="branch-section-heading"><strong>从这里重新开始</strong><span title={state.turnsTruncated ? "当前分支回合过多，界面只读取前面的若干页；更晚的回合未载入。" : undefined}>当前分支 {formatCount(turns.length)} 个已结束回合{state.turnsTruncated ? `（列表仅载入前 ${formatCount(state.turns.length)} 个）` : ""}</span></div>
         {leafHidden && <p className="branch-block" role="status" data-branch-turns-truncated>当前分支的回合过多，界面只载入了最早的前若干页；更晚的回合（含当前位置）未列出。可回到会话开头，或从上方分支端点切换。</p>}
         <div className="rewind-points">
           <div className={`branch-row ${target && target.turnId === null ? "selected" : ""}`} data-branch-turn="root">
