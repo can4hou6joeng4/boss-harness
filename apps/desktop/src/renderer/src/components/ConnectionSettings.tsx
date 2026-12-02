@@ -119,6 +119,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   }, []);
   const reconnect = (): void => {
     actionFocus.current = { trigger: "reconnect", phase: "wait" };
+    // 重新连接会重建内核子进程：作废在途线路核对，旧内核的结论不能落到新连接或失败提示旁。
+    invalidateAttempts(routeAttempt.current);
     setReconnecting(true); setReconnectError("");
     void reconnectHarness().then(status => {
       if (!mounted.current) return;
