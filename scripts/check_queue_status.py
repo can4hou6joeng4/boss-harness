@@ -49,7 +49,7 @@ expect(
 );
 expect(
   "摘要失败标签",
-  queueStatusLabel({ status: "paused", pausedReason: "COMPACTION_FAILED" }) === "摘要失败，已暂停",
+  queueStatusLabel({ status: "paused", pausedReason: "COMPACTION_FAILED" }) === "摘要未完成，已暂停",
 );
 expect(
   "归档标签",
@@ -143,9 +143,9 @@ expect(
     === "上一个回合未完成，已暂停且不会自动投递；可重新排队或撤回。",
 );
 expect(
-  "摘要失败默认说明",
+  "摘要未完成默认说明",
   queuePauseDetail({ status: "paused", kind: "followUp", pausedReason: "COMPACTION_FAILED" }, true)
-    === "摘要失败，已暂停；可重新排队或撤回。",
+    === "摘要未完成，已暂停；可重新排队或撤回。",
 );
 expect(
   "启动失败不再重复原因",
@@ -184,7 +184,7 @@ FRAGMENTS = (
     'cancelled: "已撤回",',
     "export function queueStatusLabel(item: QueueItem): string {",
     'if (item.status === "paused" && item.failureCode === "TURN_START_FAILED") return "启动失败，未执行";',
-    'if (item.status === "paused" && item.pausedReason === "COMPACTION_FAILED") return "摘要失败，已暂停";',
+    'if (item.status === "paused" && item.pausedReason === "COMPACTION_FAILED") return "摘要未完成，已暂停";',
     'if (item.status === "paused" && item.pausedReason === "THREAD_ARCHIVED") return "归档时暂停";',
     'if (item.status === "paused" && item.pausedReason === "TURN_NOT_COMPLETED") return "回合未完成，已暂停";',
     'if (item.status === "delivered" && item.deduplicated) return "已关联已有回合";',
@@ -206,7 +206,7 @@ ORDERED = (
     (
         "export function queueStatusLabel(item: QueueItem): string {",
         'if (item.status === "paused" && item.failureCode === "TURN_START_FAILED") return "启动失败，未执行";',
-        'if (item.status === "paused" && item.pausedReason === "COMPACTION_FAILED") return "摘要失败，已暂停";',
+        'if (item.status === "paused" && item.pausedReason === "COMPACTION_FAILED") return "摘要未完成，已暂停";',
         'if (item.status === "paused" && item.pausedReason === "THREAD_ARCHIVED") return "归档时暂停";',
         'if (item.status === "paused" && item.pausedReason === "TURN_NOT_COMPLETED") return "回合未完成，已暂停";',
         'if (item.status === "delivered" && item.deduplicated) return "已关联已有回合";',
