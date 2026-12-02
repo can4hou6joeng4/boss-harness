@@ -83,6 +83,7 @@ import { modelDescriptorOf, uniqueModelKeys } from "./modelCatalog";
 import { toolDescriptorOf, uniqueToolNames } from "./toolCatalog";
 import { connectionReportOf } from "./connectionReport";
 import { toolDurationMs } from "./toolTiming";
+import { toolOutcomeBadge } from "./toolOutcome";
 import {
   approvalConsequential, approvalDecision, itemContextEdit, itemResultRef, itemSource, itemText, itemToolName,
   plainRecord, toolExecutionState, toolStatus,
@@ -586,7 +587,7 @@ export function toMessage(item: ThreadItem): MessageItem | null {
           durationMs: toolDurationMs(item.durationMs),
           output: item.result ? JSON.stringify(item.result, null, 2) : undefined,
           input: JSON.stringify(plainRecord(item.toolArguments) ?? {}, null, 2),
-          result: resultSummary ?? (status === "running" ? "正在执行" : status ?? ""),
+          result: resultSummary ?? (status === "running" ? toolOutcomeBadge(executionState, status, errorCode)?.label ?? "执行中" : status ?? ""),
         },
         ...(approval ? { approval } : {}),
       };
