@@ -89,7 +89,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_shared_utils.py`
 
-`scripts/check_shared_utils.py` 核对跨包共享工具：`choosePythonInterpreter` 与 `chooseProviderOverride` 对显式变量去空白后非空才采用，否则回退仓库 `.venv` / PATH `python3` 与 `openai`；`parseIsoDateTime` 只接受带秒与时区的完整 ISO 时间，正则外形之后必须按月份天数、闰年与字段范围校验，最后才构造 `Date`；`formatRelativeTime` 从秒逐级取整并在 30 天后回退本机日期；`formatCount` 固定 `zh-CN` 千分位并对非有限数返回空串；`formatDurationMs` 与内核导出同一口径；`safeSlice` 按 UTF-16 截断但不切开代理对，`codePointLength` 与 Python `len()` 一致；`truncate`、`stripIpcErrorWrapper` 与 `createFocusRelay` 的缓存 / 微任务交付 / 交付后清除固定。检查是源码字面量与首次出现顺序扫描，不执行时间格式化或定位转发。
+`scripts/check_shared_utils.py` 核对跨包共享工具：`choosePythonInterpreter` 与 `chooseProviderOverride` 对显式变量去空白后非空才采用，否则回退仓库 `.venv` / PATH `python3` 与 `openai`；`parseIsoDateTime` 只接受带秒与时区的完整 ISO 时间，正则外形之后必须按月份天数、闰年与字段范围校验，最后才构造 `Date`；`formatRelativeTime` 从秒逐级取整并在 30 天后回退本机日期；`formatCount` 固定 `zh-CN` 千分位并对非有限数返回空串；`formatDurationMs` 与内核导出同一口径，并对非数字、非有限数与负数返回空串；`safeSlice` 按 UTF-16 截断但不切开代理对，`codePointLength` 与 Python `len()` 一致；`truncate`、`stripIpcErrorWrapper` 与 `createFocusRelay` 的缓存 / 微任务交付 / 交付后清除固定。检查是源码字面量与首次出现顺序扫描，不执行时间格式化或定位转发。
 
 ### `check_format_count.py`
 
@@ -97,7 +97,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_duration_parity.py`
 
-`scripts/check_duration_parity.py` 核对会话导出与桌面界面的时长文案：内核 `session_export._duration_text` 必须按 `(ms + 500) // 1000` 取整，`packages/shared/src/index.ts` 的 `formatDurationMs` 必须按 `Math.round(ms / 1000)` 取整；两侧的「不足 1 秒」、秒、分（带剩余秒）、小时（带剩余分）阈值与分支顺序必须一致，四个中文标签必须同时存在；内核导出至少四处调用 `_duration_text`，桌面通知经 `formatDurationMs` 共用同一实现。反向断言两侧不得改用其它取整方式；并直接调用 `_duration_text`（61 项），覆盖 0 / 499 / 500 / 999 / 1000 / 1499 / 1500 毫秒的取整边界、59 秒 / 60 秒 / 61 秒 / 90 秒、59 分 58 秒 / 59 分 59 秒 / 60 分 / 1 小时 / 1 小时 1 分 / 2 小时、小时分支只保留整分、负数与极大值。检查不做跨语言运行比对。
+`scripts/check_duration_parity.py` 核对会话导出与桌面界面的时长文案：内核 `session_export._duration_text` 必须按 `(ms + 500) // 1000` 取整，`packages/shared/src/index.ts` 的 `formatDurationMs` 必须按 `Math.round(ms / 1000)` 取整，并对非数字、非有限数与负数返回空串；两侧的「不足 1 秒」、秒、分（带剩余秒）、小时（带剩余分）阈值与分支顺序必须一致，四个中文标签必须同时存在；内核导出至少四处调用 `_duration_text`，桌面通知与运行状态面板的 `durationText` 都经 `formatDurationMs` 共用同一实现，面板对空串回退「未知」。反向断言两侧不得改用其它取整方式；并直接调用 `_duration_text`（61 项），覆盖 0 / 499 / 500 / 999 / 1000 / 1499 / 1500 毫秒的取整边界、59 秒 / 60 秒 / 61 秒 / 90 秒、59 分 58 秒 / 59 分 59 秒 / 60 分 / 1 小时 / 1 小时 1 分 / 2 小时、小时分支只保留整分、负数与极大值。检查不做跨语言运行比对。
 
 ### `check_protocol.py`
 
