@@ -2,15 +2,15 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1035`; its tag, release notes and downloadable asset hashes were re-checked on 2026-12-02. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1041`; its tag, release notes and downloadable asset hashes were re-checked on 2026-12-02. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1035`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1035)。桌面从源码构建，尚无独立安装包或签名发行。
-- 该预发布聚合了 `v0.2.0-rc.1029` 之后合入 `main` 的 6 个源码候选（rc.1030–rc.1035，其中 rc.1031–rc.1035 共 5 个影响使用者；rc.1030 为状态同步项）。发布资产：wheel 416430 字节 / `59a813d8918235328e57e40fca801ec8b516b243e5fd540195956a9dc8f4b0ee`，sdist 377176 字节 / `d1b894151b22c01167849437edf68e69896d5717ecd0c1171aab7a5eea1754b3`，`build-info.json` 609 字节 / `fa69cb32479dfc9939ee450827649d3de14091601cbeaddba038b646a17fa66f`，`SHA256SUMS.txt` 288 字节 / `226edf9ece58dc9e8924bfb87d4a3cc743cb4d0930ab426f47e719265c350064`。
-- 该预发布的发布记录已于 2026-12-02 核对：远程 annotated tag（对象 `3f85b937fbce994e421244800a6606bef5229f01`）指向提交 `a461f0ba2ecd62e1f8e6f156472c788af22ff4da`；Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 构建，wheel 与 sdist 中的 59 项内核源码与 tag 归档逐字一致（sdist 仅多 `PKG-INFO` 与打包用 `.gitignore`），并在新建 Python 3.12 隔离环境分别安装两种分发包通过（`--version` 均为 `0.2.0rc1035`，`--check --provider none` 通过）；该提交的主干 Build（46771999415，Python 3.10–3.14、Source build）结论为 success。这次核对由项目维护流程执行，只覆盖发布记录与可下载资产，不是第三方审计，也没有重做桌面验收。
-- `v0.2.0-rc.1035` 发布后阈值重置为 0/5；此后尚无影响使用者的源码候选合入。下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
+- 最新实际预发布为 [`v0.2.0-rc.1041`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1041)。桌面从源码构建，尚无独立安装包或签名发行。
+- 该预发布聚合了 `v0.2.0-rc.1035` 之后合入 `main` 的 5 个源码候选（rc.1037–rc.1041，全部影响使用者），主题是模型配置保存到生效过程中的线路核对竞态与保存 / 重启互斥。发布资产：wheel 416431 字节 / `cf8a64a68fa7976ec3990881514229a3ca48aea30c962403fb6d11c3dcde626f`，sdist 377162 字节 / `b3d9e9acba0c7b15f6e26ebb8870a02f90bf0a67f9e9482ebd512659b14a2610`，`build-info.json` 609 字节 / `927838a911a1d807dc40d344a4d0c75d4ed8e4dd29c27eb270fd0004b396d16c`，`SHA256SUMS.txt` 288 字节 / `b7f8f41991f8a9d36961d631cfd98fbfdbc70e10518e66dba07d3a71d37112d9`。
+- 该预发布的发布记录已于 2026-12-02 核对：远程 annotated tag（对象 `7d9451770d7a248ee7dd076b6e3db6605bd622be`）指向提交 `08e6af09d7f0950afa1313fe9c4e84f064d968f1`；Release 正文与 `build-info.json`（`schemaVersion: 2`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 构建，wheel 与 sdist 中的 59 项内核源码与 tag 归档逐字一致（sdist 仅多 `PKG-INFO` 与打包用 `.gitignore`），并在新建 Python 3.12 隔离环境分别安装两种分发包通过（`--version` 均为 `0.2.0rc1041`，`--check --provider none` 通过）；该提交的主干 Build（46780532767，Python 3.10–3.14、Source build）结论为 success。这次核对由项目维护流程执行，只覆盖发布记录与可下载资产，不是第三方审计，也没有重做桌面验收。
+- `v0.2.0-rc.1041` 发布后阈值重置为 0/5；此后尚无影响使用者的源码候选合入。下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
 - 源码采用 MIT 许可证；仓库可见性与许可证不因发布候选而改变。
@@ -25,7 +25,7 @@
   - 审批卡、会话查找与通知面板：刷新失败提示、最近刷新时间、页面重新可见时立即刷新，未读徽标轮询统一经页面可见性判定。
   - 任务队列面板：暂停项重试与撤回、批量重新排队（进行中保持进度与停止入口）、完整输入核对与读取失败后的焦点回退、把排队 follow-up 转为当前回合 steering。
   - 技能选择器与工作区技能管理；自动压缩策略设置。
-  - 应用内模型配置：设置页保存线路、端点、模型、凭据与推理强度（凭据经系统凭据加密，界面只显示是否已设置），保存覆盖启动环境同名变量；重启内核前确认进行中的回合，重启后核对内核报告的线路是否生效；保存后到重启前的模型服务测试会说明结果来自旧配置，内核被重建（含崩溃后的自动恢复）后该提示自动清除。
+  - 应用内模型配置：设置页保存线路、端点、模型、凭据与推理强度（凭据经系统凭据加密，界面只显示是否已设置），保存覆盖启动环境同名变量；重启内核前确认进行中的回合，重启与重新连接后核对内核报告的线路是否生效；保存后到重启前的模型服务测试会说明结果来自旧配置，内核被重建（含崩溃后的自动恢复）后该提示自动清除。保存与重启互斥；线路核对只接受最新一次结果，保存、重启与重新连接都会作废在途核对。
   - 窗口装饰按平台分支：macOS 用 `hiddenInset` 把系统红绿灯嵌入自绘标题栏，其余平台用系统默认标题栏与跟随明暗主题的不透明底色；自绘装饰圆点只在 macOS 渲染。
   - 启动失败与手动配置自检：内核、协议、Python 与 Unicode 版本展示，协议不一致提示，错误与警告分列，结果可复制。
   - 驾驶舱恢复上次查看的分区并按秒推进运行时长；搜索面板记住「含已归档」勾选。
