@@ -1,3 +1,8 @@
+## 0.2.0-rc.1084 - 2026-12-02
+
+- 工作区说明的保存回执也使用千分位（[Issue #4324](https://github.com/can4hou6joeng4/boss-harness/issues/4324)）：编辑器的计数行与上限都经 `formatCount`，保存成功的提示却把内核回执的字节数直接拼进「已保存 N 字节」。保存 12000 字节时，计数行显示「12,000」，提示仍写「12000」。现在提示改用 `formatCount(saved.bytes)`，与计数行同一口径；空正文的提示不变。
+- 源码候选更新为 npm `0.2.0-rc.1084` 和 Python `0.2.0rc1084`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1083 - 2026-12-02
 
 - 上下文构成占比取整后相加恰好为 100（[Issue #4320](https://github.com/can4hou6joeng4/boss-harness/issues/4320)）：输入构成条的读屏文案此前在界面里逐项 `Math.round(tokens / total * 100)`，三项各占三分之一时读出来是「33%、33%、33%」，与色条的精确比例也对不上。现在 `contextBreakdown` 在返回每段 token 的同时给出 `share`，按最大余数法把四舍五入的差额补到余数最大的项上，成功结果的占比之和恒为 100；面板改用该值，不再自行取整。
