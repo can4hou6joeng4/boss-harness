@@ -1,3 +1,8 @@
+## 0.2.0-rc.1095 - 2026-12-02
+
+- 桌面指南更正「待你处理」分组的范围与排序（[Issue #4344](https://github.com/can4hou6joeng4/boss-harness/issues/4344)）：指南只列了上一回合异常、等待预检与存在暂停队列，并写按最近更新排序。`sessionNeedsAttention` 在待审批计数大于 0 时也计入，审批挂起时回合仍是运行中，既不算异常也不算等待预检、队列也没有暂停项。排序复用侧栏的排序偏好，切到「名称」后按标题的中文字典序排列。现在指南补上待审批，并说明排序跟随侧栏偏好。分组的判定与排序不变。
+- 源码候选更新为 npm `0.2.0-rc.1095` 和 Python `0.2.0rc1095`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1094 - 2026-12-02
 
 - 自动压缩的触发原因在两处使用同一套词（[Issue #4342](https://github.com/can4hou6joeng4/boss-harness/issues/4342)）：同一个 `reason` 在用量弹窗与导出写「触达阈值 / 预算不足 / 上下文溢出」，会话上下文面板写「接近上下文容量 / 请求超过预算 / 模型上下文溢出」。现在面板改用与 `USAGE_JOB_REASONS` 相同的三个词，未知原因仍原样显示。
