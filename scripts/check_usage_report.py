@@ -15,6 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = "apps/desktop/src/renderer/src/data/usageReport.ts"
+CONTEXT_PANEL = "apps/desktop/src/renderer/src/components/ContextPanel.tsx"
 
 FRAGMENTS = (
     'import { safeSlice } from "@boss-harness/shared";',
@@ -123,10 +124,19 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
+# 会话上下文面板与用量弹窗展示同一个压缩触发原因，必须用同一套词。
+CONTEXT_PANEL_FRAGMENTS = (
+    "const COMPACTION_REASONS: Record<string, string> = {",
+    'threshold: "触达阈值", budget: "预算不足", overflow: "上下文溢出",',
+    "{COMPACTION_REASONS[job.reason] ?? job.reason}",
+)
+
+
 def check_usage_report() -> int:
     report = _read(REPORT)
     checked = 0
     checked += _expect(FRAGMENTS, report, REPORT)
+    checked += _expect(CONTEXT_PANEL_FRAGMENTS, _read(CONTEXT_PANEL), CONTEXT_PANEL)
     for group in ORDERED:
         checked += _ordered(group, report, REPORT)
     # 反向断言：公式前缀只认一份正则；单元格不得直接返回原文；原因键不得绕过自有属性检查；
