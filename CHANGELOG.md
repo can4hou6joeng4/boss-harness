@@ -1,3 +1,8 @@
+## 0.2.0-rc.1085 - 2026-12-02
+
+- 工作区说明的保存回执也使用千分位（[Issue #4324](https://github.com/can4hou6joeng4/boss-harness/issues/4324)）：编辑器的计数行与上限都经 `formatCount`，保存成功的提示却把内核回执的字节数直接拼进「已保存 N 字节」。保存 12000 字节时，计数行显示「12,000」，提示仍写「12000」。现在提示改用 `formatCount(saved.bytes)`，与计数行同一口径；空正文的提示不变。
+- 源码候选更新为 npm `0.2.0-rc.1085` 和 Python `0.2.0rc1085`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1084 - 2026-12-02
 
 - 运行状态的时长与结束通知共用同一文案（[Issue #4322](https://github.com/can4hou6joeng4/boss-harness/issues/4322)）：面板的 `durationText` 先把秒数向下取整再分支，回合耗时与结束通知的 `formatDurationMs` 按毫秒四舍五入，同一个 90.6 秒分别显示「1 分 30 秒」与「1 分 31 秒」。`formatDurationMs` 此前不校验输入，`NaN` 会显示成「NaN 小时」。现在它对非数字、非有限数与负数返回空串，面板改为把秒数换算成毫秒后调用它，空串回退「未知」，半秒及以上与通知一致进位。

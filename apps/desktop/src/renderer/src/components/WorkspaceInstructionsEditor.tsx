@@ -167,7 +167,7 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       setConfirmDiscard(false);
       // 文件确实已写入，但空正文不会注入下一回合：回执按实际生效情况区分，不笼统说「下一回合生效」。
       setNotice(saved.status === "loaded"
-        ? `已保存 ${saved.bytes} 字节到 ${saved.path}，下一回合生效。`
+        ? `已保存 ${formatCount(saved.bytes)} 字节到 ${saved.path}，下一回合生效。`
         : "文件已保存为空；空正文不会注入下一回合。");
       props.onSaved();
     } catch (cause) {
