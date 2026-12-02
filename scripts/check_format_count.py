@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARED = "packages/shared/src/index.ts"
 RENDERER = "apps/desktop/src/renderer/src"
 COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
+COCKPIT_DATA = "apps/desktop/src/renderer/src/data/cockpitData.ts"
+QUEUE_PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
+QUEUE_LIVE = "apps/desktop/src/renderer/src/data/queueLiveStatus.ts"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
@@ -37,6 +40,28 @@ COCKPIT_FRAGMENTS = (
     "const text = formatCount(value);",
     "return text ? `${text}${suffix}` : \"未提供\";",
     "return formatCount(value);",
+)
+
+COCKPIT_DATA_FRAGMENTS = (
+    'import { formatCount, formatDurationMs, safeSlice } from "@boss-harness/shared";',
+    '`保留 ${formatCount(policy.keepRecentTokens)} token`',
+    '`待处理 ${formatCount(queue.active)} 项`',
+    '`可见待处理 ${formatCount(visible)} 项（旧内核未提供总数）`',
+    r'排队 ${formatCount(queue.queued)} / 投递中 ${formatCount(queue.delivering)} / 暂停 ${formatCount(queue.paused)}${visibleNote}`;',
+)
+
+QUEUE_FRAGMENTS = (
+    'import { codePointLength, formatCount, safeSlice } from "@boss-harness/shared";',
+    '共 ${formatCount(total)} 项，已载入 ${formatCount(items.length)} 项',
+    '列表已截断，已载入 ${formatCount(items.length)} 项',
+    '仅显示 ${formatCount(visibleItems.length)} 项',
+    '{formatCount(pendingCount)} 项待处理',
+)
+
+QUEUE_LIVE_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    'const pendingText = formatCount(pending);',
+    'const visibleText = formatCount(visible);',
 )
 
 ATTACHMENT_FRAGMENTS = (
@@ -136,6 +161,9 @@ def _require(relative: str, fragments: tuple[str, ...]) -> int:
 def _structure() -> int:
     checked = _require(SHARED, SHARED_FRAGMENTS)
     checked += _require(COCKPIT, COCKPIT_FRAGMENTS)
+    checked += _require(COCKPIT_DATA, COCKPIT_DATA_FRAGMENTS)
+    checked += _require(QUEUE_PANEL, QUEUE_FRAGMENTS)
+    checked += _require(QUEUE_LIVE, QUEUE_LIVE_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)

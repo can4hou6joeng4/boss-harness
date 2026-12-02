@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { codePointLength, safeSlice } from "@boss-harness/shared";
+import { codePointLength, formatCount, safeSlice } from "@boss-harness/shared";
 import type { QueueItem, SkillDescriptor } from "@boss-harness/protocol";
 import { IconClose } from "../components/Icons";
 import { ModalSurface } from "../components/ModalSurface";
@@ -531,9 +531,9 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   const kernelHidden = truncated === true;
   const hiddenNote = [
     kernelHidden
-      ? total > items.length ? `共 ${total} 项，已载入 ${items.length} 项` : `列表已截断，已载入 ${items.length} 项`
+      ? total > items.length ? `共 ${formatCount(total)} 项，已载入 ${formatCount(items.length)} 项` : `列表已截断，已载入 ${formatCount(items.length)} 项`
       : "",
-    visibleItems.length < items.length ? `仅显示 ${visibleItems.length} 项` : "",
+    visibleItems.length < items.length ? `仅显示 ${formatCount(visibleItems.length)} 项` : "",
   ].filter(Boolean).join("，");
   // 整段队列包含大量操作按钮，不能作为 live region；只播报计数与可见数量的简短摘要。
   const liveStatus = queueLiveStatus({ pending: pendingCount, visible: visibleItems.length, truncated: hiddenNote !== "" });
@@ -560,7 +560,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     {items.length > 0 && <section className="turn-queue" aria-label="任务队列">
     <span className="visually-hidden" role="status">{liveStatus}</span>
     <div className="turn-queue-heading"><strong>任务队列</strong><span data-queue-pending={pendingCount} title={activeItems !== undefined ? "待处理数量由内核按全部持久队列项统计。"
-      : kernelHidden ? "待处理数量按内核已载入的队列项统计。" : undefined}>{pendingCount} 项待处理</span>
+      : kernelHidden ? "待处理数量按内核已载入的队列项统计。" : undefined}>{formatCount(pendingCount)} 项待处理</span>
       {hiddenNote && <span className="turn-queue-more" data-queue-total={total} data-queue-truncated={kernelHidden ? "true" : "false"} data-queue-visible={visibleItems.length}
         title={kernelHidden ? `内核只返回有界投影（暂停项优先，待处理合计最多 200 项，已结束项另受 50 项上限），未载入的项目可能包括排队项、暂停项或已结束项。${activeItems !== undefined
           ? "待处理数量仍按全部持久项统计。" : "待处理数量按已载入项统计。"}` : "任务队列较长，界面只显示最近的项目。"}>{hiddenNote}</span>}
