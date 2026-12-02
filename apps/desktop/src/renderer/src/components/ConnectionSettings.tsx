@@ -235,6 +235,9 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
     setModelSaving(true); setModelNotice(""); setModelNoticeWarn(false);
     void window.boss.saveModelSettings(input)
       .then(result => {
+        // 保存回执属于常驻外壳的待重启状态：设置页在回执返回前关闭时也要记录，
+        // 重开设置后提示才不会丢失。generation 用于识别此后的内核重建（含崩溃后的自动恢复）。
+        if (result.ok) onModelPendingRestartChange?.(true, result.generation);
         if (!mounted.current) return;
         setModelSaving(false);
         if (!result.ok) {
@@ -250,9 +253,6 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         setModelClear({ openai: false, anthropic: false });
         // 保存成功即离开重启确认态：之后再重启需要重新确认。
         setModelRestartArmed(false);
-        // 新配置要等内核重启或重新连接才生效；在此之前模型服务测试仍是旧配置。
-        // 回执中的 generation 用于识别此后的内核重建（含崩溃后的自动恢复）。
-        onModelPendingRestartChange?.(true, result.generation);
         // 保存后配置尚未生效：在途的线路核对来自旧配置，不能覆盖保存回执。
         invalidateAttempts(routeAttempt.current);
         // 两种结果都要说明生效方式：端点与模型同样要等内核以新配置重启。
@@ -481,6 +481,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         </p>}
         {modelError && <p className="connection-check-error" role="alert">{modelError}</p>}
         {modelNotice && <p className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`} role="status">{modelNotice}</p>}
+        {modelPendingRestart && <p className="settings-row-description connection-startup-warning" role="status" data-model-pending-restart>已保存的模型配置尚未生效；重启内核或重新连接后生效。</p>}
         {modelDirty && <p className="settings-policy-status" role="status" data-model-draft-dirty>有未保存的模型配置；关闭或切换分区前会先确认。</p>}
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <p className="settings-row-description connection-startup-warning" role="status" data-model-restart-guard>有 {modelRestartRunningCount(runningThreadCount)} 个回合正在进行；确认重启会立即中断这些回合。</p>}
       </div>
