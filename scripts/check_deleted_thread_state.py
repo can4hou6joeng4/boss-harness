@@ -153,6 +153,7 @@ APPSHELL_FRAGMENTS = (
     'const params = notification.params && typeof notification.params === "object"',
     'if (typeof params.deletedThreadId !== "string") return;',
     "forgetSessionLocalState(params.deletedThreadId);",
+    "setDeleteSession(previous => (previous?.id === params.deletedThreadId ? null : previous));",
 )
 
 
@@ -200,7 +201,8 @@ def check_deleted_thread_state() -> int:
     position = -1
     for fragment in ('if (notification.method !== "thread/deleted") return;',
                      'if (typeof params.deletedThreadId !== "string") return;',
-                     "forgetSessionLocalState(params.deletedThreadId);"):
+                     "forgetSessionLocalState(params.deletedThreadId);",
+                     "setDeleteSession(previous => (previous?.id === params.deletedThreadId ? null : previous));"):
         index = subscription.find(fragment)
         if index < 0 or index <= position:
             raise ValueError(f"{APPSHELL} 的删除订阅缺少或首次出现顺序变化：{fragment}")

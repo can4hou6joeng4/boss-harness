@@ -1,3 +1,10 @@
+## 0.2.0-rc.1067 - 2026-12-02
+
+- 删除回执丢失时不再残留删除确认框（[Issue #4286](https://github.com/can4hou6joeng4/boss-harness/issues/4286)）：内核删除会话可能超过 app-client 的 30 秒默认超时，`confirmDeleteSession` 按 `unknown` 返回且不关闭弹窗；随后 `thread/deleted` 已让 App 退出被删会话视图并移除列表项、AppShell 也已清掉本机草稿与偏好，但「删除聊天」确认框仍覆盖在首页上，按钮可点，再点会走 `THREAD_NOT_FOUND`。现在删除通知命中的正是当前确认框时一并收起，其他会话与 `unknown` 保留列表的语义不变。
+- `inherit` 下的线路解析与内核同一规则（[Issue #4286](https://github.com/can4hou6joeng4/boss-harness/issues/4286)）：`modelEnv` 原本直接比较 `openai` / `anthropic`，启动环境为 `codex` 别名或大小写变体时，保存过的同线路端点、模型与凭据不会注入，与 rc.1061 的提示相反。现在先去首尾空白、转小写并把 `codex` 视为 `openai`，再按线路注入已保存字段。
+- `check_deleted_thread_state.py` 的订阅顺序新增确认框收起断言，共 148 项；`check_model_settings.py` 增加 `codex`、大小写与空白三种环境映射用例，共 97 项结构、56 项行为；`check_lifecycle.py` 与桌面代码无签名变化，技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1067` 和 Python `0.2.0rc1067`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1066 - 2026-12-02
 
 - 补全删除清理与退出确认的指南说明（[Issue #4284](https://github.com/can4hou6joeng4/boss-harness/issues/4284)）：`docs/DESKTOP_GUIDE.md` 的「删除后的当前视图」与「草稿本地保留」补充删除通知与删除回执共用同一份本机清理、回执丢失但通知到达时草稿 / 反馈 / 置顶 / 隐藏 / 别名 / 分组仍会移除；其它进程直接删除的会话不广播通知，草稿只能随最近 20 个会话草稿的本地上限淘汰。新增「退出与关窗确认」条目，说明只有未保存修改与同时存在运行中回合两种确认内容、放弃会丢弃刚输入的凭据、关闭窗口按该窗口状态确认且输入区草稿不受影响。`docs/USER_GUIDE.md` 的删除结果段落补充通知 / 回执共用清理与外部删除边界。

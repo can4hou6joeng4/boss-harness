@@ -695,6 +695,8 @@ export function AppShell(props: AppShellProps) {
         ? notification.params as Record<string, unknown> : {};
       if (typeof params.deletedThreadId !== "string") return;
       forgetSessionLocalState(params.deletedThreadId);
+      // 删除回执丢失（超时等）时确认框会残留：通知命中同一会话时一并收起。
+      setDeleteSession(previous => (previous?.id === params.deletedThreadId ? null : previous));
     });
     return () => unsubscribe?.();
   }, []);

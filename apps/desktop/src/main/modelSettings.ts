@@ -131,7 +131,10 @@ export function keyPlan(input: ModelSettingsInput): KeyAction[] {
 
 /** 把解密后的内存配置映射为内核环境变量；inherit 使用桌面默认线路。 */
 export function modelEnv(settings: ModelSettingsPlain | null, fallbackProvider: string): Record<string, string> {
-  const provider = settings === null || settings.provider === "inherit" ? fallbackProvider : settings.provider;
+  const requested = (settings === null || settings.provider === "inherit" ? fallbackProvider : settings.provider)
+    .trim().toLowerCase();
+  // 与内核 resolve_config 同一规则：`codex` 是 openai 的别名，大小写与空白不改变线路。
+  const provider = requested === "codex" ? "openai" : requested;
   const env: Record<string, string> = { BOSS_HARNESS_PROVIDER: provider };
   if (settings !== null && provider === "openai") {
     if (settings.openai.baseUrl) env.BOSS_HARNESS_OPENAI_BASE_URL = settings.openai.baseUrl;
