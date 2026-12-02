@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PROTOCOL_VERSION, type AutoCompactionSource } from "@boss-harness/protocol";

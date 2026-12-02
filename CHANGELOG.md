@@ -1,3 +1,9 @@
+## 0.2.0-rc.1078 - 2026-12-02
+
+- 升级 React 19（[Issue #4308](https://github.com/can4hou6joeng4/boss-harness/issues/4308)）：`react` / `react-dom` 18.3.1 → 19.2.0，`@types/react` / `@types/react-dom` → 19，取代 Dependabot #4146。React 19 的 `@types/react` 移除了全局 `JSX` 命名空间并调整 `useRef` / `RefObject` 类型；7 个文件改为从 `react` 显式 `import type { JSX }`，6 处无参 `useRef<number>()` 改为 `useRef<number | undefined>(undefined)`，`ProjectSidebar` 的 `mainHeadingRef` 接收方类型放宽为可空，渲染层逻辑不变；四个固定源码片段的检查脚本（`check_archived_notice.py`、`check_sidebar_archive_focus.py`、`check_sidebar_session_focus.py`、`check_remove_project_focus.py`）同步更新。
+- 验证：`npm run typecheck`（TypeScript 5.9.3 + React 19 类型）与 `npm run build` 通过；真实 Electron 45.5.0 加载 React 19 生产构建产物（隔离 userData、拦截非本机请求、内核指向不存在的二进制）：窗口创建、renderer 加载、React 渲染（`#root` 有子节点）、preload `window.boss` 注入与退出正常，渲染层无控制台错误。
+- 源码候选更新为 npm `0.2.0-rc.1078` 和 Python `0.2.0rc1078`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1077 - 2026-12-02
 
 - 升级 vite 8 与 @vitejs/plugin-react 6（[Issue #4305](https://github.com/can4hou6joeng4/boss-harness/issues/4305)）：`vite` 6.4.6 → 8.4.0，`@vitejs/plugin-react` 4.7.0 → 6.3.0，取代 Dependabot #4148 / #4149。electron-vite 6.0.0 的 peer 依赖覆盖 vite 8，但 npm 会把 `electron-vite` 的自动 peer 解析成随 lock 保留的 vite 6.4.6，与渲染层的 vite 8 形成双实例，`Plugin` 类型不兼容使类型检查失败；根 `package.json` 新增 `"overrides": { "vite": "8.4.0" }` 把整棵依赖树统一到 vite 8，`npm ci --dry-run` 通过。

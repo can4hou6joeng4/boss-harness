@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import type { QueueItem } from "@boss-harness/protocol";
 import { ModalSurface } from "../components/ModalSurface";
 import type { CopyFeedback } from "../data/clipboardCopy";

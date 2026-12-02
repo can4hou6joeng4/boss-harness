@@ -30,7 +30,7 @@ interface Props {
   onMoveSession: (id: string, projectId: string) => void;
   onRenameProject: (folder: ProjectFolder) => void; onRemoveProject: (folder: ProjectFolder) => void;
   /** 外层持有的主分组标题 ref；移除本地分组后作为弹窗焦点回退目标。 */
-  mainHeadingRef?: RefObject<HTMLHeadingElement>;
+  mainHeadingRef?: RefObject<HTMLHeadingElement | null>;
 }
 export function ProjectSidebar(props: Props) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
@@ -73,7 +73,7 @@ export function ProjectSidebar(props: Props) {
   const archivedHeading = useRef<HTMLHeadingElement>(null);
   // 归档 / 恢复回执：会话行移动后，等列表反映新状态再把焦点交给新落点。
   const archiveFocus = useRef<{ id: string; archived: boolean } | null>(null);
-  const archiveFocusTimer = useRef<number>();
+  const archiveFocusTimer = useRef<number | undefined>(undefined);
   const sidebarRef = useRef<HTMLElement>(null);
   const internalMainHeading = useRef<HTMLHeadingElement>(null);
   const mainHeading = props.mainHeadingRef ?? internalMainHeading;
@@ -103,7 +103,7 @@ export function ProjectSidebar(props: Props) {
   }, [allSessions, preferences.showArchived]);
   // 隐藏 / 移动回执：行可能消失或换组，等列表反映新状态后再交接焦点。
   const sessionFocus = useRef<SidebarSessionFocusReceipt | null>(null);
-  const sessionFocusTimer = useRef<number>();
+  const sessionFocusTimer = useRef<number | undefined>(undefined);
   const markSessionFocus = (receipt: SidebarSessionFocusReceipt) => {
     sessionFocus.current = receipt;
     window.clearTimeout(sessionFocusTimer.current);

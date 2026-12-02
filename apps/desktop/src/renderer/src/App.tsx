@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { AppShell } from "./shell/AppShell";
 import { CockpitModal } from "./components/CockpitModal";

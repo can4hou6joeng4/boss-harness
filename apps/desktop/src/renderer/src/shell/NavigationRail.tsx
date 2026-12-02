@@ -60,7 +60,7 @@ export function NavigationRail(props: Props) {
   const [exploreFocus, setExploreFocus] = useState<"first" | "last" | false>("first");
   const exploreMode = useRef<"hover" | "click" | "keyboard">("click");
   const menuState = useRef(menu); menuState.current = menu;
-  const openTimer = useRef<number>(), closeTimer = useRef<number>();
+  const openTimer = useRef<number | undefined>(undefined), closeTimer = useRef<number | undefined>(undefined);
   const moreHovered = useRef(false), suppressHover = useRef(false);
   const corridor = useRef<{ origin: Point; target: "trigger" | "surface"; expires: number } | null>(null);
   const clearHoverTimers = useCallback(() => {

@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import type { PlatformLoginStatus } from "@boss-harness/protocol";
