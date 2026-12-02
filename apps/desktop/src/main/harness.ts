@@ -264,7 +264,9 @@ function createHost(): HarnessHostConnection {
   };
   startupCheckTarget = checkTarget;
   diagnostics = new StartupDiagnostics(
-    (signal) => runStartupCheck(checkTarget, signal),
+    // 调用时再读模块变量：保存模型配置会替换 startupCheckTarget 的环境，
+    // 闭包若一直用创建宿主时的 checkTarget，自动自检与手动自检的结论会矛盾。
+    (signal) => runStartupCheck(startupCheckTarget ?? checkTarget, signal),
     // 自检晚于断开通知结束：补发一次连接状态，窗口不需要轮询。
     () => {
       const status: JsonRpcNotification = {

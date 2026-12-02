@@ -51,6 +51,13 @@ MAIN_FLOW = """      refreshModelEnv();
       const generation = host?.status().generation;
       return typeof generation === "number" ? { ...result, generation } : result;"""
 
+# 保存模型配置后自检环境被替换；自动自检必须在调用时读取最新目标，
+# 否则与手动自检使用不同的模型环境，两个入口给出互相矛盾的结论。
+AUTO_CHECK_FRAGMENTS = (
+    "  startupCheckTarget = checkTarget;",
+    "    (signal) => runStartupCheck(startupCheckTarget ?? checkTarget, signal),",
+)
+
 SHELL_FLOW = """  const handleModelPendingRestartChange = (pending: boolean, generation?: number): void => {
     if (!pending) {
       modelPendingGeneration.current = null;
@@ -149,6 +156,7 @@ def _check_structure() -> int:
     structure = _expect(LIFECYCLE_FRAGMENTS, _read(LIFECYCLE), LIFECYCLE)
     structure += _expect(PROTOCOL_FRAGMENTS, _read(PROTOCOL), PROTOCOL)
     structure += _expect((MAIN_FLOW,), _read(MAIN), MAIN)
+    structure += _expect(AUTO_CHECK_FRAGMENTS, _read(MAIN), MAIN)
     structure += _expect(SHELL_FRAGMENTS, _read(SHELL), SHELL)
     structure += _expect(FORM_FRAGMENTS, _read(FORM), FORM)
     structure += _expect(DIALOG_FRAGMENTS, _read(DIALOG), DIALOG)
