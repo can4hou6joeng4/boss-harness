@@ -2,15 +2,15 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1079`; its tag, release notes and downloadable asset hashes were re-checked on 2026-12-02. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1087`; its tag, release notes and downloadable asset hashes were re-checked on 2026-12-02. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1079`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1079)。桌面从源码构建，尚无独立安装包或签名发行。
-- 该预发布聚合了 `v0.2.0-rc.1071` 之后合入 `main` 的 5 个用户可见候选（rc.1074–rc.1078），涵盖关窗确认期间保留退出请求、压缩摘要拒绝占位词复读与英文空摘要，以及桌面运行时与构建链升级（Electron 45.5.0、electron-vite 6.0.0、vite 8.4.0、@vitejs/plugin-react 6.3.0、React 19.2.0）；rc.1072 为状态同步工程项，rc.1073 为 CI 升级。发布资产：wheel 418493 字节 / `c25dfd2c1591049e3432286543b0febe030b3a7f21a0496589442deddb35d170`，sdist 379057 字节 / `7ce8d554dfd6707c9d352cf283227439f33cf9af9b96282a1a82ff570dc72aef`，`build-info.json` 618 字节 / `40b12b80cabe7f769fc784d556a87c0a992e095dc2236dfe43ff539a298eeb42`，`SHA256SUMS.txt` 288 字节 / `4dc59660c43880697134dba117cf8090b692b6c7ff4d6edd56a681d363f01176`。
-- 该预发布的发布记录已于 2026-12-02 核对：远程 annotated tag（对象 `c6290d64011bb6d9744e69c42d3b1a30be1a83c3`）指向提交 `3e40771544d864f6a576f2fdf9f88447fb40df96`；Release 正文与 `build-info.json`（`schemaVersion: 2`，`sourceRef: refs/tags/v0.2.0-rc.1079`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 在 uv Python 3.12 隔离环境构建，wheel 与 sdist 中的 59 项内核源码与 tag 归档逐字一致（sdist 仅多 `PKG-INFO` 与打包用文件），并在新建 Python 3.12 隔离环境分别安装两种分发包通过（`--version` 均为 `boss-harness 0.2.0rc1079`）；同一归档内 `npm ci`、`npm run typecheck` 与 `npm run build` 通过；该提交的主干 Build（46830748806，Python 3.10–3.14、Source build）结论为 success。这次核对由项目维护流程执行，不是第三方审计。本批真实 Electron 离线验收覆盖关窗确认期间的退出请求与 React 19 生产构建的窗口加载，对话框返回与非本机平台分支由探针模拟，不能代替 Windows / Linux 原生验收。没有调用真实模型或招聘平台；验证材料仅留本地，具体范围与限制见 Release 正文。
-- `v0.2.0-rc.1079` 发布后阈值重置为 0/5；此后合入的用户可见候选与下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
+- 最新实际预发布为 [`v0.2.0-rc.1087`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1087)。桌面从源码构建，尚无独立安装包或签名发行。
+- 该预发布聚合了 `v0.2.0-rc.1079` 之后合入 `main` 的 5 个用户可见候选（rc.1081–rc.1085），涵盖计数与字节数的千分位、运行状态与附件大小的统一口径、上下文构成占比相加为 100、运行时长与结束通知共用同一文案，以及工作区说明保存回执的千分位；rc.1080 为状态同步工程项，rc.1086 把使用指南的时长示例改为半秒进位。发布资产：wheel 418493 字节 / `03972757406e1b11ac36d0c2fc805e4d07378a2d6744d168c5358e87bdf90f0a`，sdist 379061 字节 / `0f5bf5f807e01b1621d5410558e03fd1c483ea98f63487d3a4ae8330d9f8a990`，`build-info.json` 609 字节 / `114bc3187577393c29cb4b9cb66ee5135b20c943fd64b4e5999d4f9362a69394`，`SHA256SUMS.txt` 288 字节 / `eb715b8111907c3830d517c0f3b085ffc35f467bf5a8ffb304ccd0b5b9af0f5b`。
+- 该预发布的发布记录已于 2026-12-02 核对：远程 annotated tag（对象 `26eb9e6b5f462ced25a0017cc32e7455348d1aa2`）指向提交 `30fb125cdff5f0585076e3c5bb59c43654b3c57b`；Release 正文与 `build-info.json`（`schemaVersion: 2`，`sourceRef: refs/heads/main`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 在 uv Python 3.12 隔离环境构建，wheel 与 sdist 中的 59 项内核源码与 tag 归档逐字一致（sdist 仅多 `PKG-INFO` 与打包用文件），并在新建 Python 3.12 隔离环境分别安装两种分发包通过（`--version` 均为 `boss-harness 0.2.0rc1087`）；同一归档内 `npm ci`、`npm run typecheck` 与 `npm run build` 通过；该提交的主干 Build（46841693615，Python 3.10–3.14、Source build）结论为 success。这次核对由项目维护流程执行，不是第三方审计。本批没有新增真实 Electron 离线路径，rc.1079 已覆盖的关窗确认与 React 19 生产构建验收仍然有效，不能代替 Windows / Linux 原生验收。没有调用真实模型或招聘平台；验证材料仅留本地，具体范围与限制见 Release 正文。
+- `v0.2.0-rc.1087` 发布后阈值重置为 0/5；此后合入的用户可见候选与下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
 - 源码采用 MIT 许可证；仓库可见性与许可证不因发布候选而改变。
@@ -28,7 +28,8 @@
   - 应用内模型配置：设置页保存线路、端点、模型、凭据与推理强度（凭据经系统凭据加密，界面只显示是否已设置），保存覆盖启动环境同名变量；重启内核前确认进行中的回合，重启与重新连接后核对内核报告的线路是否生效；保存后到重启前的待重启横幅常驻在模型配置行（关闭设置再打开仍在），模型服务测试同时说明结果来自旧配置，内核被重建（含崩溃后的自动恢复）后两者自动清除。保存与重启互斥；线路核对只接受最新一次结果，保存、重启与重新连接都会作废在途核对；关闭设置、切换分区、打开快捷键、登录、退出应用与关闭窗口都会确认未保存的模型草稿与自动压缩默认值，保存失败与重启失败使用警示样式；模型配置读取失败时保存返回 `read-failed` 且不覆盖磁盘上的已有凭据。保存期间模型表单的 10 个控件全部禁用，保存、重启内核与重新连接三者互斥；模型配置读取失败时可就地重新读取，读取在途显示忙碌态，重试结算后把焦点交给表单或交回入口按钮。
   - 窗口装饰按平台分支：macOS 用 `hiddenInset` 把系统红绿灯嵌入自绘标题栏，其余平台用系统默认标题栏与跟随明暗主题的不透明底色；自绘装饰圆点只在 macOS 渲染。
   - 启动失败与手动配置自检：内核、协议、Python 与 Unicode 版本展示，协议不一致提示，错误与警告分列，结果可复制。
-  - 驾驶舱恢复上次查看的分区并按秒推进运行时长；搜索面板记住「含已归档」勾选。
+  - 驾驶舱恢复上次查看的分区并按秒推进运行时长；运行时长与回合结束通知共用同一文案，半秒及以上进位，无法识别时显示「未知」。搜索面板记住「含已归档」勾选。
+  - 计数与字节数使用中文千分位；附件大小不足 1000 字节按字节显示，达到后按十进制 KB 就近取整。上下文构成的读屏占比相加为 100，色条仍按精确比例绘制。
   - 归档能力缺失时本地记录不生效；开关关闭时在状态行说明未包含的已归档聊天，提示经 live region 播报。
 - 协议：stdio JSON-RPC `0.2.0`；握手、请求预算、错误码与通知有静态核对，真实 stdio 进程还核对畸形帧后的存活、通知静默、超长帧有序退出与信号关闭。
 - 工程检查包括源码与配置核对、离线行为验证、依赖审计和 TypeScript 检查。CI 构建 Electron 源码和 Python 分发包，验证 Python 包的隔离安装，并在 Python 3.10–3.14 上运行部分检查和源码编译。各脚本的覆盖范围见[构建前检查](TECHNICAL_REFERENCE.md#构建前检查)。
