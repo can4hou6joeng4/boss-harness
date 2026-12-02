@@ -128,6 +128,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       }
       // 重新连接同样重建内核子进程：应用内保存的模型配置随之生效。
       if (status.running) onModelPendingRestartChange?.(false);
+      // 与「重启内核」同样核对新内核的线路：旧结论（含重启失败文案）不能留在这里。
+      if (status.running) void verifyKernelRoute();
       setReconnecting(false);
       setConnection(previous => mergeConnectionView(previous, connectionViewOf(status)));
       // 只有请求本身失败（没有连接状态）才单独提示；启动失败的原因由连接状态与自检结论给出。

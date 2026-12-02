@@ -64,6 +64,10 @@ RESTART_START_FLOW = """    // 新一次重启：作废上一次重启后仍在�
 SAVE_INVALIDATE_FLOW = """        // 保存后配置尚未生效：在途的线路核对来自旧配置，不能覆盖保存回执。
         invalidateAttempts(routeAttempt.current);"""
 
+# 重新连接同样重建内核：成功分支必须核对新内核的线路，替换旧结论与失败文案。
+RECONNECT_FLOW = """      // 与「重启内核」同样核对新内核的线路：旧结论（含重启失败文案）不能留在这里。
+      if (status.running) void verifyKernelRoute();"""
+
 FORM_FRAGMENTS = (
     'import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";',
     'import { harnessErrorText, connectionReport, configuredModels, harnessStatus, reconnectHarness } from "../data/harnessBridge";',
@@ -75,6 +79,7 @@ FORM_FRAGMENTS = (
     RESTART_FLOW,
     RESTART_START_FLOW,
     SAVE_INVALIDATE_FLOW,
+    RECONNECT_FLOW,
     'className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`}',
 )
 
