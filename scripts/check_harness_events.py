@@ -31,7 +31,7 @@ EVENT_FRAGMENTS = (
     'case "pending_approval": return "等待审批";',
     'case "queued": return "排队中";',
     'case "not_approved": return "未获批准";',
-    'default: return "正在执行";',
+    'default: return "执行中";',
     'if (event.method !== "approval/requested" || !remembered) return null;',
     "if (approvalConsequential(params.consequential)) return null;",
     "return approvalId && toolName && remembered.has(toolName) ? { approvalId, toolName } : null;",
