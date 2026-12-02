@@ -107,3 +107,18 @@ export function clearTransferredDraft(current: ComposerDraft, submitted: Compose
     // 工作区入口可在回执期间追加技能：只移除本次已提交的 id，与附件的清理边界一致。
     skillIds: (current.skillIds ?? []).filter(id => !sentSkills.has(id)), submitting: false, queueSubmission: undefined, recallDraft: undefined };
 }
+/**
+ * 核对确认原消息已在队列中：按「发送成功」的同一边界清理草稿。
+ * 正文与附件仍逐字代表原请求时清空；技能只移除待核对请求携带的 id，
+ * 核对期间追加的技能保留，避免已提交的技能粘到之后的新消息上。
+ */
+export function clearFoundQueueDraft(current: ComposerDraft, pending: QueueSubmission): ComposerDraft {
+  const sentSkills = new Set(pending.skillIds ?? []);
+  const matchesPending = composedMessageText(current.text, current.attachments) === pending.text;
+  return { ...current,
+    text: matchesPending ? "" : current.text,
+    textVersion: current.textVersion + (matchesPending && current.text ? 1 : 0),
+    attachments: matchesPending ? [] : current.attachments,
+    skillIds: (current.skillIds ?? []).filter(id => !sentSkills.has(id)),
+    submitting: false, queueSubmission: undefined };
+}
