@@ -110,11 +110,6 @@ export function formatRelativeTime(iso: string, now: number = Date.now()): strin
 }
 
 /**
- * 时长的中文文案，渲染层回合 / 工具耗时、桌面结束通知与会话导出共用同一口径：
- * 「不足 1 秒」、秒、分（带剩余秒）、小时（带剩余分）。调用方保证时长非负。
- * 内核 `session_export._duration_text` 按同一规则实现，修改时须同步。
- */
-/**
  * 计数与字节数的统一展示：固定 `zh-CN` 千分位，与界面其余中文文案一致，
  * 不跟随系统区域。非有限数（`NaN`、`Infinity`）与非数字返回空串，避免界面出现
  * `NaN` 或 `Infinity`；调用方在需要单位时自行拼接。
@@ -124,7 +119,14 @@ export function formatCount(value: number): string {
   return value.toLocaleString("zh-CN");
 }
 
+/**
+ * 时长的中文文案，渲染层回合 / 工具耗时、桌面结束通知、运行状态与会话导出共用同一口径：
+ * 「不足 1 秒」、秒、分（带剩余秒）、小时（带剩余分）。内核 `session_export._duration_text`
+ * 按同一规则实现，修改时须同步。非数字、非有限数与负数返回空串：坏字段不能显示成
+ * `NaN 小时`，调用方需要「未知」等兜底时自行处理。
+ */
 export function formatDurationMs(ms: number): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
   const seconds = Math.round(ms / 1000);
   if (seconds < 1) return "不足 1 秒";
   if (seconds < 60) return `${seconds} 秒`;

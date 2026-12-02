@@ -47,6 +47,7 @@ SHARED_FRAGMENTS = (
     'export function formatCount(value: number): string {',
     'if (typeof value !== "number" || !Number.isFinite(value)) return "";',
     'return value.toLocaleString("zh-CN");',
+    'if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";',
     "const seconds = Math.round(ms / 1000);",
     'if (seconds < 1) return "不足 1 秒";',
     "if (seconds < 60) return `${seconds} 秒`;",

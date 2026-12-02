@@ -1,3 +1,9 @@
+## 0.2.0-rc.1084 - 2026-12-02
+
+- 运行状态的时长与结束通知共用同一文案（[Issue #4322](https://github.com/can4hou6joeng4/boss-harness/issues/4322)）：面板的 `durationText` 先把秒数向下取整再分支，回合耗时与结束通知的 `formatDurationMs` 按毫秒四舍五入，同一个 90.6 秒分别显示「1 分 30 秒」与「1 分 31 秒」。`formatDurationMs` 此前不校验输入，`NaN` 会显示成「NaN 小时」。现在它对非数字、非有限数与负数返回空串，面板改为把秒数换算成毫秒后调用它，空串回退「未知」，半秒及以上与通知一致进位。
+- `scripts/check_duration_parity.py` 与 `scripts/check_shared_utils.py` 固定新的输入守卫与面板接线。
+- 源码候选更新为 npm `0.2.0-rc.1084` 和 Python `0.2.0rc1084`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1083 - 2026-12-02
 
 - 上下文构成占比取整后相加恰好为 100（[Issue #4320](https://github.com/can4hou6joeng4/boss-harness/issues/4320)）：输入构成条的读屏文案此前在界面里逐项 `Math.round(tokens / total * 100)`，三项各占三分之一时读出来是「33%、33%、33%」，与色条的精确比例也对不上。现在 `contextBreakdown` 在返回每段 token 的同时给出 `share`，按最大余数法把四舍五入的差额补到余数最大的项上，成功结果的占比之和恒为 100；面板改用该值，不再自行取整。
