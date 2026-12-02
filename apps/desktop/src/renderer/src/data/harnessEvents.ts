@@ -40,13 +40,13 @@ export interface HarnessEvent {
   };
 }
 
-/** 启动卡正文与徽标保持一致：等待审批的工具不能显示成正在执行。 */
+/** 启动卡正文与徽标保持一致：等待审批的工具不能显示成执行中。 */
 function runningToolText(state: ThreadItem["executionState"]): string {
   switch (state) {
     case "pending_approval": return "等待审批";
     case "queued": return "排队中";
     case "not_approved": return "未获批准";
-    default: return "正在执行";
+    default: return "执行中";
   }
 }
 
