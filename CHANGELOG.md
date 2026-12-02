@@ -1,3 +1,9 @@
+## 0.2.0-rc.1057 - 2026-12-02
+
+- 工具名含孤立代理项时回合不再失败（[Issue #4263](https://github.com/can4hou6joeng4/boss-harness/issues/4263)）：模型返回的工具名带孤立代理项（JSON 转义形式，上游回显损坏 UTF-8 时可见）时，`start_tool_call` 的落库编码抛 `UnicodeEncodeError`，整回合以「回合执行失败」结束；正文与思考有输出预算的「模型输出包含非法 Unicode」明确错误，参数由校验与 `wire_value` 处理，唯独工具名既没有检查也没有净化。现在 `_stream_round` 在 `done` 事件后经 `_wire_tool_names` 把工具名中的孤立代理项替换为 U+FFFD，调用作为未知工具返回 `NOT_SUPPORTED` 结果交还模型自纠，回合继续；工具名不参与签名校验，替换后可安全回放。
+- `check_turn_stream.py` 固定净化函数与 `done` 分支调用，并用假 provider 与临时会话执行完整回合（4 项行为）：孤立代理项工具名降级后按未知工具交还、回合 `completed`，合法工具名照常执行；变异探针（让净化直接返回原消息）exit 2，还原后 exit 0。共 117 项回合、流式、终态防护与结果摘要校验，技术参考同步。修复前后用同一探针核对：旧源码抛 `UnicodeEncodeError`，新源码 `completed`（2 次 provider 调用、`NOT_SUPPORTED`、持久化的工具名不含代理项）。
+- 源码候选更新为 npm `0.2.0-rc.1057` 和 Python `0.2.0rc1057`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1056 - 2026-12-02
 
 - 保存模型配置后自动启动自检改用刷新后的环境（[Issue #4262](https://github.com/can4hou6joeng4/boss-harness/issues/4262)）：设置页保存模型配置成功时会重建自检环境，但自动自检的诊断闭包仍在创建宿主时捕获了旧的检查目标，只有手动「检查启动配置」读取新目标。内核在握手前失败时，两个入口可能给出互相矛盾的结论（手动自检报新端点 / 凭据错误，自动自检仍是旧配置的结论，或反之），用户不知道该信哪一个。现在自动自检在调用时读取最新的 `startupCheckTarget`（缺失时回退创建时的目标），与手动自检使用同一份模型环境。
