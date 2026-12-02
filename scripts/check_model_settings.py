@@ -116,6 +116,13 @@ FORM_FRAGMENTS = (
     "const loadModelSettings = (): void => {",
     "current !== modelLoadVersion.current",
     'data-model-action="reload"',
+    # 重试入口有忙碌态与焦点结算：读取期间禁用并显示「正在读取」，成功后交给线路选择，
+    # 失败时交回按钮；首次自动读取不移动焦点。
+    "const [modelLoading, setModelLoading] = useState(false);",
+    "disabled={modelLoading}",
+    'data-model-loading',
+    "const reloadModelSettings = (): void => {",
+    "const target = modelDraft !== null ? modelProviderSelect.current : modelReloadButton.current;",
     "void window.boss.saveModelSettings(input)",
     "setModelKeys({ openai: \"\", anthropic: \"\" });",
     "if (!shouldFocusModelAction(target !== null, active === null || active === document.body, onTrigger)) return;",
