@@ -1,4 +1,4 @@
-import { codePointLength } from "@boss-harness/shared";
+import { codePointLength, formatCount } from "@boss-harness/shared";
 
 /** 搜索弹窗的消息搜索状态；与组件内的状态机保持一致。 */
 export type MessageSearchState = "idle" | "loading" | "ready" | "error" | "tooLong";
@@ -68,7 +68,7 @@ export function searchEmptyCopy(
       return archivedSearchable
         ? {
           title: "所有聊天都已归档",
-          hint: `可在底部勾选「含已归档」查看这 ${hiddenArchived} 个聊天。`,
+          hint: `可在底部勾选「含已归档」查看这 ${formatCount(hiddenArchived)} 个聊天。`,
         }
         : {
           title: "所有聊天都已归档",
@@ -81,7 +81,7 @@ export function searchEmptyCopy(
   if (Number.isInteger(hiddenArchived) && hiddenArchived > 0 && !archivedSearchable) {
     return {
       title: "没有匹配的未归档聊天",
-      hint: `另有 ${hiddenArchived} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。`,
+      hint: `另有 ${formatCount(hiddenArchived)} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。`,
     };
   }
   if (!searchMessages) {

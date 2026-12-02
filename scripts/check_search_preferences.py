@@ -21,9 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 MODULE = "apps/desktop/src/renderer/src/data/searchPreferences.ts"
 STORAGE = "apps/desktop/src/renderer/src/data/uiStorage.ts"
+SHARED = "packages/shared/src/index.ts"
 COMPONENT = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 
-EXPECTED = 25
+EXPECTED = 26
 
 NODE_SCRIPT = """\
 import {
@@ -101,6 +102,10 @@ expect(
   "归档命中为正整数时给出提示",
   hiddenArchivedHint(3) === "另有 3 个已归档聊天未包含；可在底部勾选「含已归档」。",
 );
+expect(
+  "一千以上使用千分位",
+  hiddenArchivedHint(1234) === "另有 1,234 个已归档聊天未包含；可在底部勾选「含已归档」。",
+);
 expect("零命中不提示", hiddenArchivedHint(0) === null);
 expect("负数不提示", hiddenArchivedHint(-1) === null);
 expect("小数不提示", hiddenArchivedHint(1.5) === null);
@@ -110,6 +115,7 @@ console.log(`PASS ${passed}`);
 """
 
 MODULE_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
     'import { UI_STORAGE_PREFIX } from "./uiStorage";',
     'export const SEARCH_ARCHIVED_KEY = UI_STORAGE_PREFIX + "searchIncludeArchived";',
     "export function parseIncludeArchived(raw: string | null): boolean {",
@@ -122,7 +128,7 @@ MODULE_FRAGMENTS = (
     "return searchArchived && remembered;",
     "export function hiddenArchivedHint(count: number): string | null {",
     "if (!Number.isInteger(count) || count <= 0) return null;",
-    "return `另有 ${count} 个已归档聊天未包含；可在底部勾选「含已归档」。`;",
+    "return `另有 ${formatCount(count)} 个已归档聊天未包含；可在底部勾选「含已归档」。`;",
 )
 
 STORAGE_FRAGMENTS = (
@@ -189,7 +195,8 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def _rewrite(source: str) -> str:
     rewritten = source.replace('from "./uiStorage";', 'from "./uiStorage.ts";')
-    if 'from "./uiStorage.ts";' not in rewritten:
+    rewritten = rewritten.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+    if 'from "./uiStorage.ts";' not in rewritten or 'from "./shared.ts"' not in rewritten:
         raise ValueError(f"{MODULE} 的导入结构已变化，需要更新改写")
     return rewritten
 
@@ -245,6 +252,7 @@ def _check_behaviors() -> int:
         folder = Path(directory)
         (folder / "searchPreferences.ts").write_text(_rewrite(module), encoding="utf-8")
         (folder / "uiStorage.ts").write_text(_read(STORAGE), encoding="utf-8")
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
         harness = folder / "harness.ts"
         harness.write_text(NODE_SCRIPT, encoding="utf-8")
         result = subprocess.run(
@@ -264,8 +272,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_search_preferences.py")
     if "(#check_search_preferencespy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_search_preferences.py 链接")
-    if "共 52 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 52 项结构、25 项行为")
+    if "共 53 项结构、26 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_preferences.py 检查 53 项结构、26 项行为")
 
 
 def check_search_preferences() -> tuple[int, int]:

@@ -1,3 +1,4 @@
+import { formatCount } from "@boss-harness/shared";
 import { UI_STORAGE_PREFIX } from "./uiStorage";
 
 /** 「含已归档」的本地偏好键；只在渲染层使用，不参与协议。 */
@@ -40,5 +41,5 @@ export function effectiveIncludeArchived(searchArchived: boolean, remembered: bo
  */
 export function hiddenArchivedHint(count: number): string | null {
   if (!Number.isInteger(count) || count <= 0) return null;
-  return `另有 ${count} 个已归档聊天未包含；可在底部勾选「含已归档」。`;
+  return `另有 ${formatCount(count)} 个已归档聊天未包含；可在底部勾选「含已归档」。`;
 }
