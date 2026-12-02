@@ -176,6 +176,11 @@ export function AppShell(props: AppShellProps) {
   const [settings, setSettings] = useState(false), [search, setSearch] = useState(false), [notifications, setNotifications] = useState(false);
   // 保存应用内模型配置后内核尚未重启：设置页关闭再打开也要说明测试结果来自旧配置。
   const [modelPendingRestart, setModelPendingRestart] = useState(false);
+  // 设置页有未保存修改：上报主进程，关窗与应用退出前据此确认，避免凭据随窗口关闭丢失。
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  useEffect(() => {
+    void window.boss?.reportUnsavedDraft?.(settingsDirty);
+  }, [settingsDirty]);
   /** 保存回执中内核连接的 generation；内核重建（含崩溃后的自动恢复）后提示随之清除。 */
   const modelPendingGeneration = useRef<number | null>(null);
   const handleModelPendingRestartChange = (pending: boolean, generation?: number): void => {
@@ -899,7 +904,7 @@ export function AppShell(props: AppShellProps) {
       threadId={contextEditTarget.threadId} itemId={contextEditTarget.itemId} threadTitle={contextEditTarget.title}
       title="后续模型上下文" onClose={() => setContextEditTarget(null)} onChanged={props.onContextEditChanged} />}
     <WorkspaceSkillDialogs dialog={skillDialog} onClose={() => setSkillDialog(null)} onChanged={skillChanged} onSkillDeleted={id => setSkillDeleted(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillCreated={id => setSkillCreated(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillSaved={id => setSkillSaved(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} />
-    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={handleModelPendingRestartChange} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
+    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={handleModelPendingRestartChange} onUnsavedDraftChange={setSettingsDirty} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
     {search && <SearchDialog folders={allFolders} onSelect={select} onOpenMessage={openMessage} onClose={() => setSearch(false)} searchMessages={props.threadSearchable === true} searchArchived={props.threadSearchArchived === true} />}
     {notifications && <NotificationsDialog folders={allFolders} preview={props.simulateLocal === true} refreshToken={approvalPulse} onSelect={select} onOpenMessage={(session, itemId) => openMessage(session, itemId, false, "", false, true)} onLoaded={list => {
               const badge = approvalBadgeState(list);

@@ -44,6 +44,8 @@ function findRepoRoot(start: string): string {
 
 const manager = new HarnessHostManager();
 const windows = new Set<BrowserWindow>();
+// 渲染层上报的设置页未保存状态：关窗与退出前先确认，刚输入的凭据不能随窗口关闭丢失。
+const unsavedDraftWindows = new WeakMap<BrowserWindow, boolean>();
 let host: HarnessHostConnection | null = null;
 let diagnostics: StartupDiagnostics | null = null;
 // 手动自检与启动失败自检共用这份目标：解释器、工作目录与环境在应用启动时确定。
@@ -300,13 +302,19 @@ let quitPromptOpen = false;
 let quitClosing = false;
 let quitReady = false;
 
+function unsavedDraftCount(): number {
+  let count = 0;
+  for (const window of windows) if (unsavedDraftWindows.get(window) === true) count += 1;
+  return count;
+}
+
 /**
- * 存在运行中回合时拦截退出并显示原生确认框。
- * 返回 true 表示可以继续退出；选择「继续运行」会取消本次退出并恢复主窗口。
+ * 存在运行中回合或未保存的设置修改时拦截退出并显示原生确认框。
+ * 返回 true 表示可以继续退出；选择「继续」会取消本次退出并恢复主窗口。
  */
 function confirmQuit(event: { preventDefault(): void }): boolean {
   if (quitConfirmed) return true;
-  const content = quitConfirmationContent(turnStartedAt.size);
+  const content = quitConfirmationContent(turnStartedAt.size, unsavedDraftCount());
   if (!content) return true;
   event.preventDefault();
   if (quitPromptOpen) return false;
@@ -475,6 +483,13 @@ function registerIPC(): void {
     }
     return result;
   });
+  // 设置页有未保存修改：关窗与退出前先确认，避免刚输入的凭据随窗口关闭丢失。
+  ipcMain.handle("app:unsaved-draft", (event, value: unknown): void => {
+    trustedSender(event);
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window) return;
+    unsavedDraftWindows.set(window, value === true);
+  });
   ipcMain.handle("notification:badge", (event, value: unknown): BadgeCountResult => {
     trustedSender(event);
     const count = normalizeBadgeCount(value);
@@ -519,7 +534,39 @@ export function attachHarness(window: BrowserWindow): void {
   window.once("closed", () => { windows.delete(window); if (!windows.size) platformLogin.cancel(); });
   host ??= createHost();
   registerIPC();
+  // 窗口关闭同样要确认未保存的设置修改；应用退出流程与已确认的关闭不重复询问。
+  let closeApproved = false;
+  window.on("close", (event) => {
+    if (quitReady || quitConfirmed || closeApproved) return;
+    if (unsavedDraftWindows.get(window) !== true) return;
+    const content = quitConfirmationContent(0, 1);
+    if (!content) return;
+    event.preventDefault();
+    if (quitPromptOpen) return;
+    quitPromptOpen = true;
+    let prompt: Promise<MessageBoxReturnValue>;
+    try {
+      prompt = dialog.showMessageBox(window, content);
+    } catch {
+      prompt = Promise.reject(new Error("close confirmation could not open"));
+    }
+    void prompt.then(({ response }) => {
+      quitPromptOpen = false;
+      if (response !== 1) { window.show(); window.focus(); return; }
+      closeApproved = true;
+      unsavedDraftWindows.set(window, false);
+      window.close();
+    }, () => {
+      // 确认框无法显示时按用户明确的关闭意图继续，避免窗口无法关闭。
+      quitPromptOpen = false;
+      closeApproved = true;
+      unsavedDraftWindows.set(window, false);
+      window.close();
+    });
+  });
   window.webContents.on("did-finish-load", () => {
+    // 重新加载后的脏状态由渲染层重新上报，旧窗口的残留不能触发确认。
+    unsavedDraftWindows.delete(window);
     if (host) send(window, { jsonrpc: "2.0", method: "harness/connectionStatus", params: connectionStatus(host) });
   });
   void host.ensureReady().catch(() => { /* Host status conveys initialization and reconnect failures. */ });
