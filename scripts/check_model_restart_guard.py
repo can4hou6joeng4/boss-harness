@@ -75,7 +75,11 @@ FORM_FRAGMENTS = (
     "data-model-restart-guard",
     "modelRestartConfirmLabel(runningThreadCount)",
     "modelRestartRunningCount(runningThreadCount)",
-    "disabled={modelRestarting || !window.boss?.saveModelSettings}",
+    "disabled={modelRestarting || modelSaving || !window.boss?.saveModelSettings}",
+    # 保存与重启互斥：交错会让新内核在配置落盘前启动，待重启提示与实际生效状态脱节。
+    "if (!modelDraft || modelSaving || modelRestarting || !window.boss?.saveModelSettings) return;",
+    "if (modelRestarting || modelSaving) return;",
+    "ref={modelSaveButton} disabled={modelSaving || modelRestarting} onClick={saveModel}",
 )
 
 CHAIN_FRAGMENTS = {
