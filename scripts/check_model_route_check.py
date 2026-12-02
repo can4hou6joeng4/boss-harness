@@ -76,7 +76,10 @@ SAVE_ERROR_FLOW = """        // 保存请求失败：在途核对不能覆盖失
         invalidateAttempts(routeAttempt.current);
         setModelNotice(`保存模型配置失败：${harnessErrorText(cause)}。`);"""
 
-# 重新连接同样重建内核：成功分支必须核对新内核的线路，替换旧结论与失败文案。
+# 重新连接同样重建内核：发起前必须作废在途核对，成功分支随后核对新内核的线路。
+RECONNECT_START_FLOW = """    // 重新连接会重建内核子进程：作废在途线路核对，旧内核的结论不能落到新连接或失败提示旁。
+    invalidateAttempts(routeAttempt.current);"""
+
 RECONNECT_FLOW = """      // 与「重启内核」同样核对新内核的线路：旧结论（含重启失败文案）不能留在这里。
       if (status.running) void verifyKernelRoute();"""
 
@@ -93,6 +96,7 @@ FORM_FRAGMENTS = (
     SAVE_INVALIDATE_FLOW,
     SAVE_REJECT_FLOW,
     SAVE_ERROR_FLOW,
+    RECONNECT_START_FLOW,
     RECONNECT_FLOW,
     'className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`}',
 )
