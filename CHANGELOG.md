@@ -1,3 +1,9 @@
+## 0.2.0-rc.1068 - 2026-12-02
+
+- 工具参数在回放前净化不可传输值（[Issue #4287](https://github.com/can4hou6joeng4/boss-harness/issues/4287)）：模型给出含孤立代理项（JSON 转义 `\ud800`）或 `1e999`（解码为 `inf`）的工具参数时，参数校验失败后只净化了落库副本，assistant 消息仍带原值进入下一轮请求；Anthropic 前缀摘要与两家 SDK 的请求序列化都会抛 `UnicodeEncodeError`，`inf` 还会被 `allow_nan=False` 拒绝，rc.1055 承诺的「交还模型自纠」不会发生。现在在 `done` 后依次经 `_wire_tool_names` 与 `_wire_tool_arguments` 净化工具名与参数：孤立代理项替换为 U+FFFD、非有限浮点降级为 None，落库与回放使用同一份副本；调用 id 由上游生成并原样回填，不改写。
+- 本地完整回合探针覆盖参数代理项与 `inf`，核对下一轮请求中的助手消息参数已净化、`inf` 按 `INVALID_PARAM` 交还；验证材料仅保留本地。保留既有工具名净化入口，技术参考与固定 Pi 提交的适配记录同步。
+- 源码候选更新为 npm `0.2.0-rc.1068` 和 Python `0.2.0rc1068`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1067 - 2026-12-02
 
 - 删除回执丢失时不再残留删除确认框（[Issue #4286](https://github.com/can4hou6joeng4/boss-harness/issues/4286)）：内核删除会话可能超过 app-client 的 30 秒默认超时，`confirmDeleteSession` 按 `unknown` 返回且不关闭弹窗；随后 `thread/deleted` 已让 App 退出被删会话视图并移除列表项、AppShell 也已清掉本机草稿与偏好，但「删除聊天」确认框仍覆盖在首页上，按钮可点，再点会走 `THREAD_NOT_FOUND`。现在删除通知命中的正是当前确认框时一并收起，其他会话与 `unknown` 保留列表的语义不变。

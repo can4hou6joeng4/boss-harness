@@ -101,14 +101,27 @@ def _interrupted_tool_result(name: str) -> ToolResult:
 def _wire_tool_names(message: AssistantMessage) -> AssistantMessage:
     """把工具名中的孤立代理项替换为可传输文本（U+FFFD）。
 
-    正文与思考有输出预算的「非法 Unicode」明确错误，参数由校验与 wire_value
-    处理；工具名没有这些检查，却要写入工具条目、协议事件与下一次请求体。
-    孤立代理项会让 SessionStore.append 在落库时抛 UnicodeEncodeError，把可
-    自纠的「未知工具」变成整回合失败。工具名不参与签名校验（续接只记录调用
-    id），替换后可安全回放给模型。
+    工具名要写入工具条目、协议事件与下一次请求体；孤立代理项会让落库或
+    请求编码失败。工具名不参与签名校验（续接只记录调用 id），替换后可
+    作为未知工具交还模型自纠。
     """
     blocks = tuple(
         replace(block, name=wire_text(block.name)) if isinstance(block, ToolCallBlock) else block
+        for block in message.blocks
+    )
+    return message if blocks == message.blocks else replace(message, blocks=blocks)
+
+
+def _wire_tool_arguments(message: AssistantMessage) -> AssistantMessage:
+    """让执行、落库与下一轮回放使用同一份可传输参数。
+
+    仅净化落库副本会让原始参数继续进入下一轮请求，触发 SDK 编码错误。
+    孤立代理项替换为 U+FFFD，非有限浮点降级为 None；正常 JSON 参数不变。
+    调用 id 必须原样回填，不参与净化。
+    """
+    blocks = tuple(
+        replace(block, arguments=wire_value(dict(block.arguments)))
+        if isinstance(block, ToolCallBlock) else block
         for block in message.blocks
     )
     return message if blocks == message.blocks else replace(message, blocks=blocks)
@@ -1435,6 +1448,7 @@ class TurnRunner:
                         error = str(exc)
                         break
                     assistant = _wire_tool_names(candidate)
+                    assistant = _wire_tool_arguments(assistant)
                     output_observed = output_observed or bool(assistant and assistant.blocks)
                     if assistant is not None:
                         chunks = ([assistant.text()]
