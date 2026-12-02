@@ -606,7 +606,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
           onClick={() => { setBatchNotice(""); void retry(item, true); }}>重新排队</button>}
         {(item.status === "queued" || item.status === "paused") && <button type="button" data-queue-remove={item.id} aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}
           aria-haspopup="dialog"
-          title={!connected ? "本机内核未连接，恢复连接后再撤回" : item.status === "paused" ? "取消暂停的队列消息（需要确认）" : "撤回排队消息（需要确认）"}
+          title={!connected ? "本机内核未连接，恢复连接后再撤回" : item.status === "paused" ? "撤回暂停的队列消息（需要确认）" : "撤回排队消息（需要确认）"}
           disabled={queueBusy || batch !== null || !connected} onClick={() => startRemove(item)}
         ><IconClose size={14} /></button>}
       </li>)}
