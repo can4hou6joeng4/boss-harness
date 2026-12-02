@@ -603,7 +603,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   closeRef.current = requestClose;
   const openShortcuts = (): void => {
     if (compactionSaving) return;
-    if (compactionDirty && draftGuard?.kind !== "shortcuts") { setDraftGuard({ kind: "shortcuts" }); return; }
+    // 打开快捷键会关闭设置页：与关闭、切换分区共用未保存草稿守卫，模型草稿同样适用。
+    if (unsavedDraft && draftGuard?.kind !== "shortcuts") { setDraftGuard({ kind: "shortcuts" }); return; }
     setDraftGuard(null);
     onClose();
     onOpenShortcuts();
