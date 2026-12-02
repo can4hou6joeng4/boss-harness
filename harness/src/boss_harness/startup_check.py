@@ -400,7 +400,7 @@ def _runtime_check() -> dict[str, str]:
         return _check(
             "runtimeOptions", "warning", "RETRY_CONFIG_DEFAULTED",
             "模型重试配置显式值无效或超出范围，已回退默认值或收敛到边界。",
-            "核对 BOSS_HARNESS_RETRY_ATTEMPTS（1–10 的整数）与 BOSS_HARNESS_RETRY_BASE_MS（非负整数），或取消设置。",
+            "核对 BOSS_HARNESS_RETRY_ATTEMPTS（1–10 的整数）与 BOSS_HARNESS_RETRY_BASE_MS（0–8000 的整数），或取消设置。",
         )
     return _check(
         "runtimeOptions", "ok", "RUNTIME_OPTIONS_VALID", "内核运行参数的本地校验通过。",

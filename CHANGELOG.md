@@ -1,3 +1,9 @@
+## 0.2.0-rc.1060 - 2026-12-02
+
+- 超大重试基数不再让内核启动与自检崩溃（[Issue #4269](https://github.com/can4hou6joeng4/boss-harness/issues/4269)）：`BOSS_HARNESS_RETRY_BASE_MS` 只做下界收敛，设置为超出浮点范围的十进制整数时，`retry_settings_from_environment` 在换算秒数处抛 `OverflowError`；模型 provider 构造与启动自检都会调用该解析，前者让内核启动失败，后者让 `startup_report` 整体抛错、其它检查项的结论也拿不到。该值本来也没有实际意义：`retry_delay` 已把单次退避封顶 8 秒。现在基数按 0–8000ms 收敛，越界标记 `adjusted` 并按 `RETRY_CONFIG_DEFAULTED` 提示，启动与自检不再崩溃。
+- `check_retry.py` 增加基数上界、超大正负整数的解析用例，并核对上界与 `MAX_RETRY_DELAY_SECONDS` 一致；变异探针（去掉基数上界）exit 2，还原后 exit 0。共 163 项退避、解析与观测校验，用户指南与技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1060` 和 Python `0.2.0rc1060`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1059 - 2026-12-02
 
 - 核对队列命中后不再残留已提交的技能（[Issue #4267](https://github.com/can4hou6joeng4/boss-harness/issues/4267)）：提交结果不确定后点击「核对服务端队列」，命中（原消息已在队列中）的结算会清空与待核对请求一致的正文与附件，但技能选择原样保留。原消息已带着这些技能入队，输入区却仍显示同样的标签；用户接着输入新消息时，旧技能会在不知情的情况下随新消息提交。现在命中结算抽出 `clearFoundQueueDraft`，与发送成功的 `clearTransferredDraft` 共用同一边界：正文与附件仍逐字代表原请求时清空，技能只移除待核对请求携带的 id，核对期间追加的技能保留。
