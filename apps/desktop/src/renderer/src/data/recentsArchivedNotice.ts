@@ -1,3 +1,5 @@
+import { formatCount } from "@boss-harness/shared";
+
 /** 最近聊天页归档空态说明的输入。 */
 export interface RecentsArchivedNoticeOptions {
   /** 归档会话总数，不受隐藏开关影响。 */
@@ -18,7 +20,7 @@ export interface RecentsArchivedNoticeOptions {
 export function archivedRecentsNotice(options: RecentsArchivedNoticeOptions): string {
   if (options.total <= 0) return "";
   const prefix = options.filtered ? "没有找到匹配的聊天。" : "";
-  const count = `${options.total} 个已归档聊天不在最近聊天中显示`;
+  const count = `${formatCount(options.total)} 个已归档聊天不在最近聊天中显示`;
   if (options.visible > 0) {
     return prefix + count + (options.sidebarVisible ? "，可在侧栏「已归档」查看。" : "；当前侧栏未显示「已归档」分组。");
   }
