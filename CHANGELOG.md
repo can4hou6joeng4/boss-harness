@@ -1,3 +1,9 @@
+## 0.2.0-rc.1108 - 2026-12-02
+
+- 搜索里被排除的归档数量也使用千分位（[Issue #4372](https://github.com/can4hou6joeng4/boss-harness/issues/4372)）：搜索弹窗在「含已归档」关闭时，用本地完整会话列表计算被排除的归档聊天，三处提示仍直接拼接原始数字。侧栏里同一批会话数量已经分组。消息搜索最多返回 100 个会话，但这三处不走搜索结果；会话列表成功时最多 100 页、每页 200 条。现在「未包含」「可查看」和「未搜索」都经 `formatCount`，小于 1000 不加分隔符；零、负数与非整数仍不提示。使用指南同步说明。
+- `scripts/check_search_preferences.py` 扩展为 53 项结构、26 项行为；`scripts/check_search_status.py` 扩展为 49 项结构、27 项行为；`scripts/check_format_count.py` 扩展为 62 项结构，固定这三处片段。
+- 源码候选更新为 npm `0.2.0-rc.1108` 和 Python `0.2.0rc1108`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1107 - 2026-12-02
 
 - 会话索引的数量也使用千分位（[Issue #4370](https://github.com/can4hou6joeng4/boss-harness/issues/4370)）：设置页「会话索引」把完整的无法读取数量直接拼成「1234 个无法读取」和「共 1234 个」，侧栏里同一批会话数量已经分组。内核只返回最多 20 个 id，计数本身没有小于 1000 的上限。现在状态行和「共 N 个」都经 `formatCount`，小于 1000 不加分隔符；列出的会话 id 仍最多 5 个。使用指南同步说明。

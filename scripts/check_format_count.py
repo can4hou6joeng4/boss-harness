@@ -33,6 +33,8 @@ COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 BRANCH_SUMMARY = "apps/desktop/src/renderer/src/components/BranchSummaryNotice.tsx"
 SETTINGS = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
 INDEX_HEALTH = "apps/desktop/src/renderer/src/data/sessionIndexHealth.ts"
+SEARCH_PREFERENCES = "apps/desktop/src/renderer/src/data/searchPreferences.ts"
+SEARCH_STATUS = "apps/desktop/src/renderer/src/data/searchStatus.ts"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
 SHARED_FRAGMENTS = (
@@ -111,6 +113,17 @@ SETTINGS_FRAGMENTS = (
 INDEX_HEALTH_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
     'return health.count > 0 ? `${formatCount(health.count)} 个无法读取` : "正常";',
+)
+
+SEARCH_PREFERENCES_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    'return `另有 ${formatCount(count)} 个已归档聊天未包含；可在底部勾选「含已归档」。`;',
+)
+
+SEARCH_STATUS_FRAGMENTS = (
+    'import { codePointLength, formatCount } from "@boss-harness/shared";',
+    '可在底部勾选「含已归档」查看这 ${formatCount(hiddenArchived)} 个聊天。',
+    '另有 ${formatCount(hiddenArchived)} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。',
 )
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
@@ -218,6 +231,8 @@ def _structure() -> int:
     checked += _require(BRANCH_SUMMARY, BRANCH_SUMMARY_FRAGMENTS)
     checked += _require(SETTINGS, SETTINGS_FRAGMENTS)
     checked += _require(INDEX_HEALTH, INDEX_HEALTH_FRAGMENTS)
+    checked += _require(SEARCH_PREFERENCES, SEARCH_PREFERENCES_FRAGMENTS)
+    checked += _require(SEARCH_STATUS, SEARCH_STATUS_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)

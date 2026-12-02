@@ -21,7 +21,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 STATUS = "apps/desktop/src/renderer/src/data/searchStatus.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED = 25
+EXPECTED = 27
 
 NODE_SCRIPT = """\
 import {
@@ -87,6 +87,20 @@ expect(
   same(searchEmptyCopy("q", "ready", true, 2, false), {
     title: "没有匹配的未归档聊天",
     hint: "另有 2 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。",
+  }),
+);
+expect(
+  "空查询归档数量使用千分位",
+  same(searchEmptyCopy("", "ready", true, 1234), {
+    title: "所有聊天都已归档",
+    hint: "可在底部勾选「含已归档」查看这 1,234 个聊天。",
+  }),
+);
+expect(
+  "旧内核归档数量使用千分位",
+  same(searchEmptyCopy("q", "ready", true, 1234, false), {
+    title: "没有匹配的未归档聊天",
+    hint: "另有 1,234 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。",
   }),
 );
 expect(
@@ -189,11 +203,11 @@ FRAGMENTS = (
     "if (Number.isInteger(hiddenArchived) && hiddenArchived > 0) {",
     "return archivedSearchable",
     'title: "所有聊天都已归档",',
-    "hint: `可在底部勾选「含已归档」查看这 ${hiddenArchived} 个聊天。`,",
+    "hint: `可在底部勾选「含已归档」查看这 ${formatCount(hiddenArchived)} 个聊天。`,",
     'hint: "当前内核不支持搜索已归档聊天；升级内核后可在搜索中包含归档。",',
     "if (Number.isInteger(hiddenArchived) && hiddenArchived > 0 && !archivedSearchable) {",
     'title: "没有匹配的未归档聊天",',
-    "hint: `另有 ${hiddenArchived} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。`,",
+    "hint: `另有 ${formatCount(hiddenArchived)} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。`,",
     "if (!searchMessages) {",
     'hint: "当前内核只按标题与项目搜索；升级内核后可搜索消息内容",',
     'if (messageState === "error") {',
@@ -255,8 +269,8 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def _rewrite(source: str) -> str:
     rewritten = source.replace(
-        'import { codePointLength } from "@boss-harness/shared";',
-        'import { codePointLength } from "./shared.ts";',
+        'import { codePointLength, formatCount } from "@boss-harness/shared";',
+        'import { codePointLength, formatCount } from "./shared.ts";',
     )
     if 'from "./shared.ts"' not in rewritten:
         raise ValueError(f"{STATUS} 的共享导入已变化，需要更新改写")
@@ -304,8 +318,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_search_status.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_search_status.py")
-    if "共 49 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 49 项结构、25 项行为")
+    if "共 49 项结构、27 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_search_status.py 检查 49 项结构、27 项行为")
     return 2
 
 
