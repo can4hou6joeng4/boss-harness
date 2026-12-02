@@ -2,7 +2,7 @@
 """核对模型重试的退避上限、环境解析与观测事件边界。
 
 retry.py 只决定「等多久、最多几次」：环境变量去空白后按 ASCII 十进制解析并在 1–10 与
-非负基数内收敛；网关 Retry-After 优先于指数退避，两者都封顶 8 秒，非 ASCII 数字、非有限值
+0–8000 基数内收敛；网关 Retry-After 优先于指数退避，两者都封顶 8 秒，非 ASCII 数字、非有限值
 与负数视为无效并回退指数退避；观测事件只带次数、毫秒与错误说明，retry_end 在首个
 非错误事件补成功、在错误事件补失败。
 任一放宽都会让等待无界或让观测事件与真实尝试次数不符，因此静态固定，并用
@@ -20,6 +20,8 @@ USER_GUIDE = "docs/USER_GUIDE.md"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.models.retry import (  # noqa: E402
+    MAX_RETRY_DELAY_SECONDS,
+    _MAX_RETRY_BASE_MS,
     retry_aborted_before_attempt_event,
     retry_after_seconds,
     retry_delay,
@@ -35,6 +37,7 @@ CONSTANT_FRAGMENTS = (
     "DEFAULT_RETRY_BASE_MS = 500\n",
     "_MIN_RETRY_ATTEMPTS = 1\n",
     "_MAX_RETRY_ATTEMPTS = 10\n",
+    "_MAX_RETRY_BASE_MS = 8000\n",
     "_ASCII_INT = re.compile(",
     "_ASCII_FLOAT = re.compile(",
 )
@@ -53,7 +56,7 @@ ENV_FRAGMENTS = (
     "adjusted = adjusted or bounded != attempts",
     'raw_base_ms = source.get("BOSS_HARNESS_RETRY_BASE_MS")',
     "if _ASCII_INT.fullmatch(raw_base_ms.strip()) is None:",
-    "bounded = max(0, base_ms)",
+    "bounded = max(0, min(base_ms, _MAX_RETRY_BASE_MS))",
     "return attempts, base_ms / 1000.0, adjusted",
     "def retry_settings() -> tuple[int, float]:",
     "attempts, base_delay, _ = retry_settings_from_environment()",
@@ -112,6 +115,7 @@ DOC_FRAGMENTS = (
     (USER_GUIDE, "未设置、为空或只有空白时使用默认值；不是 ASCII 十进制整数时使用默认值；超出范围时收敛到 1 或 10"),
     (USER_GUIDE, "自动重试的退避基数（毫秒），每次重试翻倍"),
     (USER_GUIDE, "负数按 0 处理"),
+    (USER_GUIDE, "超过 8000 按 8000 处理"),
 )
 
 
@@ -191,10 +195,12 @@ def _behavior_checks() -> int:
             retry_settings_from_environment({"BOSS_HARNESS_RETRY_ATTEMPTS": raw}), expected,
             f"次数收敛 {raw}")
     for raw, expected in (("250", (3, 0.25, False)), ("0", (3, 0.0, False)),
-                          ("-100", (3, 0.0, True)), ("abc", (3, 0.5, True))):
+                          ("-100", (3, 0.0, True)), ("abc", (3, 0.5, True)),
+                          ("8000", (3, 8.0, False)), ("8001", (3, 8.0, True)),
+                          ("9" * 400, (3, 8.0, True)), ("-" + "9" * 400, (3, 0.0, True))):
         checked += _expect_value(
             retry_settings_from_environment({"BOSS_HARNESS_RETRY_BASE_MS": raw}), expected,
-            f"基数解析 {raw}")
+            f"基数解析 {raw[:8]}")
     checked += _expect_value(
         retry_settings_from_environment({"BOSS_HARNESS_RETRY_ATTEMPTS": "5",
                                          "BOSS_HARNESS_RETRY_BASE_MS": "-1"}),
@@ -311,7 +317,7 @@ def check_retry() -> int:
             "if raw_attempts is None or not raw_attempts.strip():",
             "attempts = int(raw_attempts)",
             "bounded = max(_MIN_RETRY_ATTEMPTS, min(attempts, _MAX_RETRY_ATTEMPTS))",
-            "bounded = max(0, base_ms)",
+            "bounded = max(0, min(base_ms, _MAX_RETRY_BASE_MS))",
             "return attempts, base_ms / 1000.0, adjusted",
         ),
         module,
@@ -375,6 +381,10 @@ def check_retry() -> int:
         raise ValueError(f"{MODULE} 的观测事件不得携带内容")
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
+    # 基数上界必须与单次退避封顶一致：超出它的基数行为完全相同，
+    # 也不能让超出浮点范围的整数进入除法。
+    checked += _expect_value(int(MAX_RETRY_DELAY_SECONDS * 1000), _MAX_RETRY_BASE_MS,
+                             "基数上界")
     return checked + 1 + _behavior_checks()
 
 

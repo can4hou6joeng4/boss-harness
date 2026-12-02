@@ -18,6 +18,9 @@ DEFAULT_RETRY_ATTEMPTS = 3
 DEFAULT_RETRY_BASE_MS = 500
 _MIN_RETRY_ATTEMPTS = 1
 _MAX_RETRY_ATTEMPTS = 10
+#: 退避基数的上限：``retry_delay`` 已把单次等待封顶 8 秒，更大的基数行为完全相同；
+#: 不设上界时，超出浮点范围的十进制整数会让 ``base_ms / 1000.0`` 抛 OverflowError。
+_MAX_RETRY_BASE_MS = 8000
 
 #: 网关头与环境变量可被外部改写。``int()`` / ``float()`` 的接受集合随 Unicode 版本
 #: 扩大（3.14 的 Unicode 16.0 新增 Garay 等十进制数字，``int("\U00010D44") == 4``），
@@ -66,7 +69,7 @@ def retry_settings_from_environment(
             base_ms = DEFAULT_RETRY_BASE_MS
             adjusted = True
         else:
-            bounded = max(0, base_ms)
+            bounded = max(0, min(base_ms, _MAX_RETRY_BASE_MS))
             adjusted = adjusted or bounded != base_ms
             base_ms = bounded
 
