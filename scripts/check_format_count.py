@@ -5,6 +5,11 @@
 不能各自调 `toLocaleString`：漏掉区域参数会跟随系统区域，非有限数会把 `NaN`
 或 `Infinity` 直接画到界面上。这里固定 `packages/shared` 的 `formatCount`，要求渲染层
 不再直接调用 `toLocaleString("zh-CN")`，并用 Node 加载真实函数核对千分位与非法值。
+
+驾驶舱此前另建 `Intl.NumberFormat("en-US")`，与其余界面的千分位不是同一实现；
+输入区附件芯片把字节数除以 1000 再向上取整，500 字节显示成「1 KB」，刚好 200,000
+字节的文件显示成「201 KB」，看起来超过了「不超过 200 KB」的上限。两者都要接到
+同一口径：驾驶舱计数走 `formatCount`，附件大小按十进制 KB 就近取整。
 """
 
 from __future__ import annotations
@@ -17,11 +22,37 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SHARED = "packages/shared/src/index.ts"
 RENDERER = "apps/desktop/src/renderer/src"
+COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
+COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
+ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
 SHARED_FRAGMENTS = (
     "export function formatCount(value: number): string {",
     'if (typeof value !== "number" || !Number.isFinite(value)) return "";',
     'return value.toLocaleString("zh-CN");',
+)
+
+COCKPIT_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    "const text = formatCount(value);",
+    "return text ? `${text}${suffix}` : \"未提供\";",
+    "return formatCount(value);",
+)
+
+ATTACHMENT_FRAGMENTS = (
+    "const KILOBYTE = 1000;",
+    "export function attachmentSizeText(bytes: number): string {",
+    'if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "";',
+    "if (bytes < KILOBYTE) return `${bytes} B`;",
+    "const kilobytes = bytes / KILOBYTE;",
+    "const rounded = kilobytes < 10 ? Math.round(kilobytes * 10) / 10 : Math.round(kilobytes);",
+    "return `${rounded} KB`;",
+)
+
+COMPOSER_FRAGMENTS = (
+    'import { attachmentSizeText } from "../data/attachmentSize";',
+    "title={`${file.name} · ${attachmentSizeText(file.size)}`}",
+    "<small>{attachmentSizeText(file.size)} · 文本</small>",
 )
 
 NODE_SCRIPT = """\
@@ -52,18 +83,67 @@ expect("undefined", formatCount(undefined), "");
 console.log(`PASS ${passed}`);
 """
 
+SIZE_SCRIPT = """\
+import { attachmentSizeText } from "./attachmentSize.ts";
+
+let passed = 0;
+function expect(label, actual, expected) {
+  if (actual !== expected) {
+    console.error(`FAIL ${label}: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+
+expect("0 字节", attachmentSizeText(0), "0 B");
+expect("1 字节", attachmentSizeText(1), "1 B");
+expect("999 字节", attachmentSizeText(999), "999 B");
+expect("1000 字节", attachmentSizeText(1000), "1 KB");
+expect("1499 字节", attachmentSizeText(1499), "1.5 KB");
+expect("1500 字节", attachmentSizeText(1500), "1.5 KB");
+expect("1999 字节", attachmentSizeText(1999), "2 KB");
+expect("9999 字节", attachmentSizeText(9999), "10 KB");
+expect("10000 字节", attachmentSizeText(10000), "10 KB");
+expect("204800 字节", attachmentSizeText(204800), "205 KB");
+expect("199999 字节", attachmentSizeText(199999), "200 KB");
+expect("200000 字节", attachmentSizeText(200000), "200 KB");
+expect("200001 字节", attachmentSizeText(200001), "200 KB");
+expect("999999 字节", attachmentSizeText(999999), "1000 KB");
+expect("负数", attachmentSizeText(-1), "");
+expect("NaN", attachmentSizeText(NaN), "");
+expect("Infinity", attachmentSizeText(Infinity), "");
+expect("非数字", attachmentSizeText("1000"), "");
+
+console.log(`PASS ${passed}`);
+"""
+
 EXPECTED = 12
+SIZE_EXPECTED = 18
 
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
-def _structure() -> int:
-    shared = _read(SHARED)
-    missing = [fragment for fragment in SHARED_FRAGMENTS if fragment not in shared]
+def _require(relative: str, fragments: tuple[str, ...]) -> int:
+    text = _read(relative)
+    missing = [fragment for fragment in fragments if fragment not in text]
     if missing:
-        raise ValueError(f"{SHARED} 缺少：" + "、".join(missing))
+        raise ValueError(f"{relative} 缺少：" + "、".join(missing))
+    return len(fragments)
+
+
+def _structure() -> int:
+    checked = _require(SHARED, SHARED_FRAGMENTS)
+    checked += _require(COCKPIT, COCKPIT_FRAGMENTS)
+    checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
+    checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
+    cockpit = _read(COCKPIT)
+    if "Intl.NumberFormat" in cockpit or "NUMBER.format" in cockpit:
+        raise ValueError(f"{COCKPIT} 仍使用独立的数字格式化器")
+    composer = _read(COMPOSER)
+    if "file.size / 1000" in composer or "Math.ceil(file.size" in composer:
+        raise ValueError(f"{COMPOSER} 仍按字节除以 1000 向上取整展示附件大小")
     direct = []
     for path in (ROOT / RENDERER).rglob("*.tsx"):
         for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
@@ -71,33 +151,39 @@ def _structure() -> int:
                 direct.append(f"{path.relative_to(ROOT)}:{line_number}")
     if direct:
         raise ValueError("渲染层仍直接调用 toLocaleString：" + "、".join(direct))
-    return len(SHARED_FRAGMENTS) + 1
+    return checked + 3
 
 
-def _behavior() -> int:
-    source = _read(SHARED)
-    with tempfile.TemporaryDirectory() as directory:
-        folder = Path(directory)
-        (folder / "index.ts").write_text(source, encoding="utf-8")
-        harness = folder / "harness.ts"
-        harness.write_text(NODE_SCRIPT, encoding="utf-8")
-        result = subprocess.run(["node", str(harness)], capture_output=True, text=True, timeout=120)
+def _run_node(folder: Path, script: str, name: str, expected: int, label: str) -> int:
+    harness = folder / name
+    harness.write_text(script, encoding="utf-8")
+    result = subprocess.run(["node", str(harness)], capture_output=True, text=True, timeout=120)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
-        raise ValueError("计数展示行为用例失败：" + detail[:400])
-    if f"PASS {EXPECTED}" not in result.stdout:
-        raise ValueError(f"计数展示行为用例数量不符：{result.stdout.strip()}")
-    return EXPECTED
+        raise ValueError(f"{label}行为用例失败：" + detail[:400])
+    if f"PASS {expected}" not in result.stdout:
+        raise ValueError(f"{label}行为用例数量不符：{result.stdout.strip()}")
+    return expected
+
+
+def _behavior() -> tuple[int, int]:
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "index.ts").write_text(_read(SHARED), encoding="utf-8")
+        (folder / "attachmentSize.ts").write_text(_read(ATTACHMENT_SIZE), encoding="utf-8")
+        counts = _run_node(folder, NODE_SCRIPT, "harness.ts", EXPECTED, "计数展示")
+        sizes = _run_node(folder, SIZE_SCRIPT, "sizeHarness.ts", SIZE_EXPECTED, "附件大小")
+    return counts, sizes
 
 
 def main() -> int:
     try:
         structure = _structure()
-        behavior = _behavior()
+        counts, sizes = _behavior()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"计数展示核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"计数展示一致：{structure} 项结构、{behavior} 项行为")
+    print(f"计数展示一致：{structure} 项结构、{counts} 项计数行为、{sizes} 项附件大小行为")
     return 0
 
 
