@@ -334,7 +334,8 @@ class _SummaryProvider:
     def stream(self, request):
         self.streaming.set()
         self.stream_gate.wait(GATE_SECONDS)
-        yield StreamEvent(type="done", message=AssistantMessage(blocks=(TextBlock(text="摘要正文"),)))
+        yield StreamEvent(type="done", message=AssistantMessage(
+            blocks=(TextBlock(text="用户问候，尚未提出招聘需求。"),)))
 
     def request_abort(self) -> None:
         self.aborting.set()

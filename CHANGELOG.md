@@ -1,3 +1,9 @@
+## 0.2.0-rc.1063 - 2026-12-02
+
+- 压缩摘要增加非退化下限，占位文本不再清空上下文（[Issue #4275](https://github.com/can4hou6joeng4/boss-harness/issues/4275)）：`_stream_compaction` 原本只拒绝空 / 纯空白、超长与非 `stop` 结束，模型或弱线路返回「摘要」「## 会话摘要」「N/A」「（无内容）」「待补充」这类非空但退化的一两行文本时，内核仍以 `completed` 发布压缩并把数十万字符的历史前缀换成这几个字，自动压缩后的业务回合在几乎空白的上下文里继续。现在在空与超长之外增加 `summary_is_degenerate`：去掉 Markdown 符号、标点与空白后至少 8 个字母或表意字符，且不能只是占位词；退化响应以新错误码 `COMPACTION_SUMMARY_DEGENERATE` 结束，不写检查点、不发布完成。手动压缩、自动 threshold / budget / overflow 与分支摘要共用同一 `_generate_compaction` 校验；正常短摘要与带标题的真实摘要不受影响。
+- `check_summary.py` 固定下限常量与占位词表，并用 12 个边界用例覆盖空、纯空白、占位、标题占位、表情、7 / 8 码点边界与带标题的真实摘要；`check_application_compaction.py` 固定 `_stream_compaction` 的校验顺序，并用最小假 provider 直接驱动真实方法核对正常摘要、最小边界、空、占位、超长与非正常停止；`check_shutdown.py` 的收尾假摘要同步改为通过下限的真实短摘要。变异探针（删除退化拒绝、把下限改为 9）均失败，还原后通过。共 73 项结构、38 项行为；摘要规划 48 项结构、42 个行为场景，用户指南与技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1063` 和 Python `0.2.0rc1063`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1062 - 2026-12-02
 
 - 应用退出与关窗不再绕过设置页未保存草稿确认（[Issue #4274](https://github.com/can4hou6joeng4/boss-harness/issues/4274)）：设置页内的关闭、切换分区、打开快捷键与登录入口会拦截未保存的模型配置与自动压缩默认值，但 Cmd+Q、应用菜单退出与窗口关闭按钮不经过这些入口；用户刚输入的凭据或其他修改随退出直接丢弃。现在设置页把合并后的未保存状态经 `AppShell` 与新增 `app:unsaved-draft` IPC 上报主进程：退出确认在有未保存修改时显示「有未保存的设置修改 / 继续编辑 / 放弃并退出」，与运行中回合同时存在时在明细中合并说明；窗口关闭只按当前窗口的脏状态确认，页面重新加载后旧状态清除，已确认的关闭与应用退出流程不重复询问。

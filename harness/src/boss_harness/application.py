@@ -53,7 +53,8 @@ from boss_harness.session import (BRANCH_SUMMARY_ENTRY_TYPE, CheckpointCommitted
 from boss_harness.snapshot_store import MAX_SNAPSHOT_BYTES, SnapshotStore, read_projection_entries
 from boss_harness.tool_results import MAX_PAGE_BYTES, project_item, read_result_chunk, wire_size
 from boss_harness.tool_bundle import ToolBundle
-from boss_harness.summary import BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_REQUESTS, SummaryPlanner
+from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_REQUESTS, SummaryPlanner,
+                                  summary_is_degenerate)
 from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed
 from boss_harness.settings import load_auto_compaction, save_auto_compaction
 from boss_harness.context import NoCompactionSource
@@ -2805,6 +2806,11 @@ class ApplicationService:
             raise _CompactionFailure("COMPACTION_EMPTY", "摘要模型返回了空内容", assistant=assistant)
         if len(summary) > character_limit:
             raise _CompactionFailure("COMPACTION_TOO_LARGE", "摘要模型返回内容超过本次请求的字符预算", assistant=assistant)
+        if summary_is_degenerate(summary):
+            # 非空但过短或纯占位：写入检查点会把历史前缀换成几个字，后续回合在几乎空白的上下文里继续。
+            raise _CompactionFailure("COMPACTION_SUMMARY_DEGENERATE",
+                                     "摘要模型返回了过短或占位内容，未写入检查点；请重试或改用其他摘要模型",
+                                     assistant=assistant)
         return assistant
 
     def _record_compaction_usage(self, job: dict, prepared: ModelRequest, budget: dict,
