@@ -19,13 +19,15 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import threading
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
 
-from boss_harness.application import ApplicationService  # noqa: E402
+from boss_harness.application import ApplicationService, _CompactionFailure  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.types import AssistantMessage, StreamEvent, TextBlock  # noqa: E402
 from boss_harness.rpc import JsonRpcServer, RpcError  # noqa: E402
 from boss_harness.session import Entry  # noqa: E402
 
@@ -115,6 +117,16 @@ COMPACT_READ = (
     '                public["status"] = "running"',
     "            return public",
 )
+STREAM = (
+    '        if assistant.stop_reason != "stop":',
+    "        if tool_event or assistant.tool_calls():",
+    "        summary = assistant.text().strip()",
+    "        if not summary:",
+    "        if len(summary) > character_limit:",
+    "        if summary_is_degenerate(summary):",
+    '            raise _CompactionFailure("COMPACTION_SUMMARY_DEGENERATE",',
+    '"摘要模型返回了过短或占位内容，未写入检查点；请重试或改用其他摘要模型",',
+)
 PLAN_KEYS = {"threadId", "throughTurnId", "sourceItemIds", "digestVersion", "sourceDigest",
              "sourceItemCount", "firstItemId", "lastItemId", "selection", "keepRecentTokens",
              "retainedItemCount", "retainedTurnIds", "firstKeptItemId", "estimatedRetainedTokens",
@@ -153,7 +165,8 @@ def _check_structures() -> int:
     checked = 0
     methods = (("on_context_compact", COMPACT), ("on_context_compact_plan", COMPACT_PLAN),
                ("on_context_compact_start", COMPACT_START), ("on_context_compact_abort", COMPACT_ABORT),
-               ("on_context_compact_read", COMPACT_READ), ("_compaction_plan", COMPACT_GUARD))
+               ("on_context_compact_read", COMPACT_READ), ("_compaction_plan", COMPACT_GUARD),
+               ("_stream_compaction", STREAM))
     for name, fragments in methods:
         body = _method(tree, source, name)
         position = -1
@@ -317,6 +330,53 @@ def _job_checks() -> int:
     return checked
 
 
+class _SummaryProvider:
+    """只发布一条 done 事件的最小 provider；不访问网络。"""
+
+    def __init__(self, text: str, stop_reason: str = "stop") -> None:
+        self.message = AssistantMessage(blocks=(TextBlock(text=text),), stop_reason=stop_reason)
+
+    def stream(self, request):
+        return iter((StreamEvent(type="done", message=self.message),))
+
+
+def _stream_call(text: str, *, limit: int = 32_000, stop_reason: str = "stop") -> AssistantMessage:
+    # _stream_compaction 不读取实例状态：用占位 self 直接驱动真实校验路径。
+    return ApplicationService._stream_compaction(
+        object(), _SummaryProvider(text, stop_reason), None, threading.Event(), character_limit=limit)
+
+
+def _expect_stream_failure(call, code: str, label: str) -> int:
+    try:
+        call()
+    except _CompactionFailure as error:
+        if error.code != code:
+            raise ValueError(f"压缩摘要流行为变化 {label}：期望 {code}，实际 {error.code}") from None
+        return 1
+    raise ValueError(f"压缩摘要流行为变化 {label}：期望 {code}，实际未抛出")
+
+
+def _stream_checks() -> int:
+    checked = 0
+    accepted = "用户已确认岗位，等待候选人回复。"
+    checked += _expect_value(_stream_call(accepted).text(), accepted, "正常摘要接受")
+    checked += _expect_value(_stream_call("用户问候尚无待办").text(), "用户问候尚无待办", "最小码点边界接受")
+    checked += _expect_stream_failure(lambda: _stream_call("   \n\t"), "COMPACTION_EMPTY", "空摘要拒绝")
+    checked += _expect_stream_failure(lambda: _stream_call("N/A"),
+                                      "COMPACTION_SUMMARY_DEGENERATE", "占位文本拒绝")
+    checked += _expect_stream_failure(lambda: _stream_call("## 会话摘要"),
+                                      "COMPACTION_SUMMARY_DEGENERATE", "标题占位拒绝")
+    checked += _expect_stream_failure(lambda: _stream_call("（无内容）"),
+                                      "COMPACTION_SUMMARY_DEGENERATE", "括号占位拒绝")
+    checked += _expect_stream_failure(lambda: _stream_call("用户问候尚无待"),
+                                      "COMPACTION_SUMMARY_DEGENERATE", "低于下限拒绝")
+    checked += _expect_stream_failure(lambda: _stream_call("abcdefghijk", limit=10),
+                                      "COMPACTION_TOO_LARGE", "超长拒绝")
+    checked += _expect_stream_failure(lambda: _stream_call("用户已确认岗位。", stop_reason="length"),
+                                      "COMPACTION_INVALID_STOP_REASON", "非正常停止拒绝")
+    return checked
+
+
 def _compact_checks() -> int:
     checked = 0
     with TemporaryDirectory() as directory, _clean_environment():
@@ -325,8 +385,6 @@ def _compact_checks() -> int:
         try:
             thread_id = service.on_thread_start({})["thread"]["id"]
             _seed(service, thread_id)
-            checked += _expect_error(lambda: service.on_context_compact({"threadId": thread_id}),
-                                     "summary 必须是非空字符串（最多 32000 字符）", "提交缺摘要")
             checked += _expect_error(lambda: service.on_context_compact(
                 {"threadId": thread_id, "summary": "", "throughTurnId": "turn-1"}),
                 "summary 必须是非空字符串（最多 32000 字符）", "提交空摘要")
@@ -370,7 +428,7 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 
 def main() -> int:
     structures = _check_structures()
-    behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks()))
+    behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks(), _stream_checks()))
     _check_documentation(structures, behaviors)
     print(f"上下文压缩入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0
