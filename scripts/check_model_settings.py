@@ -48,7 +48,9 @@ SETTINGS_FRAGMENTS = (
     "const BASE_URL = /^https?:\\/\\/\\S+$/i;",
     "const CONTROL = /[\\u0000-\\u001f\\u007f]/;",
     'if (/\\s/.test(apiKey)) return { ok: false, message: `${label}的凭据不能包含空白字符` };',
-    "const provider = settings === null || settings.provider === \"inherit\" ? fallbackProvider : settings.provider;",
+    "const requested = (settings === null || settings.provider === \"inherit\" ? fallbackProvider : settings.provider)",
+    ".trim().toLowerCase();",
+    "const provider = requested === \"codex\" ? \"openai\" : requested;",
     "apiKeySet: keyState !== \"unreadable\" && value.apiKey !== \"\",",
     "if (settings.version !== 1) return null;",
 )
@@ -163,6 +165,9 @@ process.stdout.write(JSON.stringify({
     modelEnv(settings("openai", { model: "gpt-5" })),
     modelEnv(settings("inherit", { baseUrl: "https://saved.example.com/v1", model: "saved", apiKey: "sk-saved" }), "openai"),
     modelEnv(settings("inherit", {}, { baseUrl: "https://saved-anthropic.example.com", model: "saved-claude", apiKey: "sk-saved-a" }), "anthropic"),
+    modelEnv(settings("inherit", { baseUrl: "https://alias.example.com/v1", model: "alias", apiKey: "sk-alias" }), "codex"),
+    modelEnv(settings("inherit", { baseUrl: "https://case.example.com/v1", model: "case", apiKey: "sk-case" }), " OpenAI "),
+    modelEnv(settings("inherit", {}, { baseUrl: "https://alias-anthropic.example.com", model: "alias-claude", apiKey: "sk-alias-a" }), "ANTHROPIC"),
   ],
   validate: [
     summarize(validateSettingsInput({ provider: "openai", openai: { baseUrl: "  https://api.example.com/v1  ", model: " gpt-5 ", apiKey: "  sk-x  " }, anthropic: {}, effort: "high" })),
@@ -385,6 +390,12 @@ def _check_settings_behaviors() -> int:
          "BOSS_HARNESS_OPENAI_MODEL": "saved", "BOSS_HARNESS_OPENAI_API_KEY": "sk-saved"},
         {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://saved-anthropic.example.com",
          "BOSS_HARNESS_ANTHROPIC_MODEL": "saved-claude", "ANTHROPIC_API_KEY": "sk-saved-a"},
+        {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://alias.example.com/v1",
+         "BOSS_HARNESS_OPENAI_MODEL": "alias", "BOSS_HARNESS_OPENAI_API_KEY": "sk-alias"},
+        {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://case.example.com/v1",
+         "BOSS_HARNESS_OPENAI_MODEL": "case", "BOSS_HARNESS_OPENAI_API_KEY": "sk-case"},
+        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://alias-anthropic.example.com",
+         "BOSS_HARNESS_ANTHROPIC_MODEL": "alias-claude", "ANTHROPIC_API_KEY": "sk-alias-a"},
     ]
     if payload.get("env") != expected_env:
         raise ValueError(f"模型环境变量映射不符：{payload.get('env')!r}")
