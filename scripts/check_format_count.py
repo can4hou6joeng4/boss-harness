@@ -125,6 +125,8 @@ SEARCH_STATUS_FRAGMENTS = (
     'import { codePointLength, formatCount } from "@boss-harness/shared";',
     '可在底部勾选「含已归档」查看这 ${formatCount(hiddenArchived)} 个聊天。',
     '另有 ${formatCount(hiddenArchived)} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。',
+    "const chats = formatCount(chatCount);",
+    "return `找到 ${chats} 个聊天、${messageCount} 条消息`;",
 )
 
 RECENTS_NOTICE_FRAGMENTS = (
