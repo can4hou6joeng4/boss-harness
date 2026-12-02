@@ -11,8 +11,12 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
+import threading
+from tempfile import TemporaryDirectory
+import types
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/agent.py"
@@ -115,10 +119,24 @@ SUMMARY_FRAGMENTS = (
     "def tool_source(thread_id: str, entry: Entry, name: str) -> dict:",
     '"queriedAt": entry.timestamp}',
 )
+# 工具名没有输出预算与参数校验；孤立代理项必须在进入执行循环前降级，
+# 否则落库与协议帧编码都会抛 UnicodeEncodeError。
+TOOL_NAME_FRAGMENTS = (
+    "def _wire_tool_names(message: AssistantMessage) -> AssistantMessage:",
+    "replace(block, name=wire_text(block.name)) if isinstance(block, ToolCallBlock) else block",
+    "return message if blocks == message.blocks else replace(message, blocks=blocks)",
+    "assistant = _wire_tool_names(candidate)",
+)
 
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness import agent  # noqa: E402
 from boss_harness.agent import summarize_result, tool_source  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.types import (  # noqa: E402
+    AssistantMessage, StreamEvent, TextBlock, ToolCallBlock, ToolSpec)
+from boss_harness.session import SessionStore  # noqa: E402
+from boss_harness.tool_schema import canonical_schema, validated_arguments  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
 
 
@@ -137,6 +155,76 @@ class _Unserializable:
 class _Entry:
     id = "item-1"
     timestamp = "2026-11-23T00:00:00Z"
+
+
+class _TurnProvider:
+    """第一轮返回指定工具调用，第二轮以普通文本收尾；只用构造数据。"""
+
+    id = "probe"
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.calls = 0
+
+    def stream(self, request):
+        self.calls += 1
+        yield StreamEvent(type="start")
+        if self.calls == 1:
+            call = ToolCallBlock(id="call-1", name=self.name, arguments={"keyword": "x"})
+            yield StreamEvent(type="toolcall_end", content_index=0, tool_call=call)
+            yield StreamEvent(type="done", reason="tool_use",
+                              message=AssistantMessage(blocks=(call,), stop_reason="tool_use"))
+            return
+        yield StreamEvent(type="text_delta", content_index=0, delta="done")
+        yield StreamEvent(type="done", reason="stop",
+                          message=AssistantMessage(blocks=(TextBlock(text="done"),), stop_reason="stop"))
+
+
+def _run_turn(tool_name: str):
+    schema = canonical_schema({"type": "object", "properties": {"keyword": {"type": "string"}},
+                               "required": ["keyword"], "additionalProperties": False})
+    spec = ToolSpec(name="probe_search", description="probe", input_schema=json.loads(schema))
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("probe")["id"]
+        provider = _TurnProvider(tool_name)
+        runner = agent.TurnRunner(
+            sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=None),
+            handlers={"probe_search": lambda bridge, args: ToolResult(
+                ok=True, command="probe_search", data={"echo": args})},
+            provider=provider, config=ModelConfig(provider="openai", model="probe"),
+            notify=lambda method, params=None: None, tools=(spec,),
+            validate_arguments=lambda tool, args: validated_arguments(schema, args),
+            max_model_requests=4)
+        runner.turn_id = "turn-probe"
+        store.record_turn(thread_id, "turn-probe", "running")
+        runner.append_user(thread_id, "probe")
+        status = runner.run(thread_id, threading.Event())
+        items = [entry["payload"] for entry in store.read_entries(thread_id)
+                 if entry.get("type") == "item"]
+        tools = [payload for payload in items if payload.get("kind") == "toolCall"]
+        return status, provider.calls, tools
+
+
+def _tool_name_behavior() -> int:
+    checked = 0
+    # 工具名含孤立代理项：按传输文本降级并作为未知工具交还模型，回合继续。
+    status, calls, tools = _run_turn("probe_" + chr(0xD800))
+    checked += _expect_value((status, calls), ("completed", 2), "孤立代理项回合终态")
+    checked += _expect_value(
+        (bool(tools), tools[-1].get("status") if tools else None,
+         tools[-1].get("errorCode") if tools else None),
+        (True, "failed", "NOT_SUPPORTED"), "孤立代理项按未知工具交还")
+    names = [str(payload.get("toolName", "")) for payload in tools]
+    checked += _expect_value(
+        (any(chr(0xD800) in name for name in names),
+         all(chr(0xFFFD) in name for name in names)),
+        (False, True), "工具名净化后可落库")
+    # 对照：合法工具名不受净化影响，照常执行。
+    status, calls, tools = _run_turn("probe_search")
+    checked += _expect_value((status, calls, tools[-1].get("status") if tools else None),
+                             ("completed", 2, "completed"), "合法工具名照常执行")
+    return checked
 
 
 def _behavior_checks() -> int:
@@ -234,7 +322,8 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 def check_turn_stream() -> int:
     module = _read(MODULE)
     checked = 0
-    for fragments in (CONSTANT_FRAGMENTS, RUN_FRAGMENTS, STREAM_FRAGMENTS, SUMMARY_FRAGMENTS):
+    for fragments in (CONSTANT_FRAGMENTS, RUN_FRAGMENTS, STREAM_FRAGMENTS, SUMMARY_FRAGMENTS,
+                      TOOL_NAME_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
     # 批次上限必须先于长度截断与续接处理。
     checked += _ordered(
@@ -258,7 +347,7 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
     if "text[-actual_tail:]" not in module:
         raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部")
-    return checked + 2 + _behavior_checks()
+    return checked + 2 + _behavior_checks() + _tool_name_behavior()
 
 
 def main() -> int:

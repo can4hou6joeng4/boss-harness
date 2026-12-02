@@ -23,7 +23,7 @@ from typing import Any
 from boss_harness.context import ContextBudgetExceeded, messages_from_items, request_fingerprint
 from boss_harness.compaction import ContextCompactionFailed
 from boss_harness.hooks import LifecycleHooks
-from boss_harness.item_content import wire_value
+from boss_harness.item_content import wire_text, wire_value
 from boss_harness.loop_guard import LoopGuard
 from boss_harness.request_policy import ModelRequestRejected, check_model_request, record_model_rejection
 from boss_harness.models import (
@@ -96,6 +96,22 @@ def _interrupted_tool_result(name: str) -> ToolResult:
         "code": "TOOL_ERROR",
         "message": "工具调用被中断，结果未确认",
     })
+
+
+def _wire_tool_names(message: AssistantMessage) -> AssistantMessage:
+    """把工具名中的孤立代理项替换为可传输文本（U+FFFD）。
+
+    正文与思考有输出预算的「非法 Unicode」明确错误，参数由校验与 wire_value
+    处理；工具名没有这些检查，却要写入工具条目、协议事件与下一次请求体。
+    孤立代理项会让 SessionStore.append 在落库时抛 UnicodeEncodeError，把可
+    自纠的「未知工具」变成整回合失败。工具名不参与签名校验（续接只记录调用
+    id），替换后可安全回放给模型。
+    """
+    blocks = tuple(
+        replace(block, name=wire_text(block.name)) if isinstance(block, ToolCallBlock) else block
+        for block in message.blocks
+    )
+    return message if blocks == message.blocks else replace(message, blocks=blocks)
 
 
 @dataclass
@@ -1418,7 +1434,7 @@ class TurnRunner:
                     except OutputBudgetExceeded as exc:
                         error = str(exc)
                         break
-                    assistant = candidate
+                    assistant = _wire_tool_names(candidate)
                     output_observed = output_observed or bool(assistant and assistant.blocks)
                     if assistant is not None:
                         chunks = ([assistant.text()]
