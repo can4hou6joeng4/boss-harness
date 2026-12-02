@@ -129,6 +129,8 @@ FORM_FRAGMENTS = (
     "const target = modelDraft !== null ? modelProviderSelect.current : modelReloadButton.current;",
     "void window.boss.saveModelSettings(input)",
     "setModelKeys({ openai: \"\", anthropic: \"\" });",
+    # inherit 提示与实际注入一致：默认线路按启动环境解析，保存过的同线路字段仍覆盖环境。
+    '线路按启动环境的默认线路解析；保存过的同线路端点、模型与凭据仍会覆盖环境中的同名配置，推理强度也以这里保存的值为准。如需让环境变量完全生效，请切到对应线路清空已保存字段或勾选清除凭据。',
     "if (!shouldFocusModelAction(target !== null, active === null || active === document.body, onTrigger)) return;",
     "const restartModelKernel = (): void => {",
     "void reconnectHarness()",
@@ -159,6 +161,8 @@ process.stdout.write(JSON.stringify({
     modelEnv(settings("anthropic", {}, { baseUrl: "https://anthropic.example.com", model: "claude-sonnet-5-5", apiKey: "sk-a" })),
     modelEnv(settings("none", { baseUrl: "https://ignored", model: "ignored", apiKey: "ignored" }, {}, "low")),
     modelEnv(settings("openai", { model: "gpt-5" })),
+    modelEnv(settings("inherit", { baseUrl: "https://saved.example.com/v1", model: "saved", apiKey: "sk-saved" }), "openai"),
+    modelEnv(settings("inherit", {}, { baseUrl: "https://saved-anthropic.example.com", model: "saved-claude", apiKey: "sk-saved-a" }), "anthropic"),
   ],
   validate: [
     summarize(validateSettingsInput({ provider: "openai", openai: { baseUrl: "  https://api.example.com/v1  ", model: " gpt-5 ", apiKey: "  sk-x  " }, anthropic: {}, effort: "high" })),
@@ -377,6 +381,10 @@ def _check_settings_behaviors() -> int:
          "BOSS_HARNESS_ANTHROPIC_MODEL": "claude-sonnet-5-5", "ANTHROPIC_API_KEY": "sk-a"},
         {"BOSS_HARNESS_PROVIDER": "none", "BOSS_HARNESS_EFFORT": "low"},
         {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_MODEL": "gpt-5"},
+        {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://saved.example.com/v1",
+         "BOSS_HARNESS_OPENAI_MODEL": "saved", "BOSS_HARNESS_OPENAI_API_KEY": "sk-saved"},
+        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://saved-anthropic.example.com",
+         "BOSS_HARNESS_ANTHROPIC_MODEL": "saved-claude", "ANTHROPIC_API_KEY": "sk-saved-a"},
     ]
     if payload.get("env") != expected_env:
         raise ValueError(f"模型环境变量映射不符：{payload.get('env')!r}")
@@ -410,7 +418,7 @@ def _check_settings_behaviors() -> int:
         raise ValueError(f"凭据不可解密时视图仍标记为已设置：{unreadable!r}")
     if payload.get("parse") != [True, True, True, True]:
         raise ValueError(f"持久化解析用例不符：{payload.get('parse')!r}")
-    return 8 + 8 + 1 + 2 + 1 + 4
+    return 10 + 8 + 1 + 2 + 1 + 4
 
 
 NODE_MODEL_FOCUS_SCRIPT = r"""
