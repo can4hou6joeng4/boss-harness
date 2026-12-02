@@ -8,6 +8,7 @@ import { compactionSourceLabel } from "../data/compactionSettings";
 import { cockpitTabId, cockpitTabIndexForKey, cockpitTabPanelId, type CockpitTab } from "../data/cockpitTabs";
 import { readCockpitTab, rememberCockpitTab } from "../data/cockpitTabPreference";
 import { formatLocalClock } from "../data/timeFormat";
+import { formatCount } from "@boss-harness/shared";
 import { useLocalNow } from "../data/useLocalNow";
 import { shouldFocusCockpitRefresh } from "../data/cockpitRefreshFocus";
 import { shouldFocusTaskCheck } from "../data/cockpitTaskCheckFocus";
@@ -53,8 +54,6 @@ const TABS: { key: CockpitTab; label: string }[] = [
 
 const APPROVAL_LIMIT = 100;
 const REFRESH_DEBOUNCE_MS = 350;
-const NUMBER = new Intl.NumberFormat("en-US");
-
 interface CockpitSnapshot {
   config?: CockpitConfig;
   resources?: RuntimeResourcesReadResponse;
@@ -70,8 +69,16 @@ interface CockpitSnapshot {
 
 type CockpitErrors = Partial<Record<keyof CockpitSnapshot, string>>;
 
+/** 计数与用量、技能字节数共用 `formatCount`；非有限数按未提供处理，不把 `NaN` 或 `Infinity` 画进面板。 */
 function numberText(value: number | undefined, suffix = ""): string {
-  return value === undefined ? "未提供" : `${NUMBER.format(value)}${suffix}`;
+  if (value === undefined) return "未提供";
+  const text = formatCount(value);
+  return text ? `${text}${suffix}` : "未提供";
+}
+
+/** 必有的计数字段；非有限数不回退成「未提供」，只留空，避免把 `NaN` 画进标题。 */
+function countText(value: number): string {
+  return formatCount(value);
 }
 
 function Fact({ label, value }: { label: string; value: string }) {
@@ -351,9 +358,9 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
                   <Fact label="协议" value={config.protocolVersion ?? "未提供"} />
                   <Fact label="工具包" value={config.toolBundleId ?? "未提供"} />
                   <Fact label="上下文窗口" value={config.contextWindow === undefined ? "未提供"
-                    : `${NUMBER.format(config.contextWindow)} token${config.capacityIsEstimate ? "（估算）" : ""}`} />
+                    : `${countText(config.contextWindow)} token${config.capacityIsEstimate ? "（估算）" : ""}`} />
                   <Fact label="最大输出" value={config.modelMaxOutputTokens === undefined ? "未提供"
-                    : `${NUMBER.format(config.modelMaxOutputTokens)} token`} />
+                    : `${countText(config.modelMaxOutputTokens)} token`} />
                   <Fact label="推理档位" value={config.reasoningEfforts?.length ? config.reasoningEfforts.join(" / ") : "未提供"} />
                   <Fact label="能力来源" value={config.capabilitySource === undefined ? "未提供" : capabilitySourceLabel(config.capabilitySource)} />
                 </div>
@@ -364,10 +371,10 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
               <h3>运行资源</h3>
               {errors.resources ? <p className="cockpit-error">资源读取失败：{errors.resources}</p> : resources ? (
                 <div className="cockpit-facts">
-                  <Fact label="并发业务回合" value={`${NUMBER.format(resources.activeTurnCount)} / ${NUMBER.format(resources.turnCapacity)}`} />
-                  <Fact label="保留回合" value={`${NUMBER.format(resources.retainedTurnCount)} / ${NUMBER.format(resources.maxRetainedTurns)}`} />
-                  <Fact label="运行中 owner" value={`${NUMBER.format(resources.ownerCount)}${resources.ownersTruncated ? `（可见 ${resources.owners.length}）` : ""}`} />
-                  <Fact label="容量等待" value={`${NUMBER.format(resources.waiterCount)}${resources.waitersTruncated ? `（可见 ${resources.waiters.length}）` : ""}`} />
+                  <Fact label="并发业务回合" value={`${countText(resources.activeTurnCount)} / ${countText(resources.turnCapacity)}`} />
+                  <Fact label="保留回合" value={`${countText(resources.retainedTurnCount)} / ${countText(resources.maxRetainedTurns)}`} />
+                  <Fact label="运行中 owner" value={`${countText(resources.ownerCount)}${resources.ownersTruncated ? `（可见 ${countText(resources.owners.length)}）` : ""}`} />
+                  <Fact label="容量等待" value={`${countText(resources.waiterCount)}${resources.waitersTruncated ? `（可见 ${countText(resources.waiters.length)}）` : ""}`} />
                 </div>
               ) : <p className="cockpit-empty">尚未读取运行资源。</p>}
             </section>
@@ -378,10 +385,10 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
                 <Fact label="当前会话" value={threadId === null ? "未选择会话"
                   : threadTitle ? `${threadTitle}（${shortId(threadId)}）` : shortId(threadId)} />
                 <Fact label="待审批" value={errors.approvals ? "读取失败" : approvals
-                  ? `${NUMBER.format(approvalsTotal ?? approvals.length)}${approvalsTruncated ? "（仍有其他项未显示）" : ""}`
+                  ? `${countText(approvalsTotal ?? approvals.length)}${approvalsTruncated ? "（仍有其他项未显示）" : ""}`
                   : "未提供"} />
-                <Fact label="工具" value={errors.tools ? "读取失败" : tools ? `${NUMBER.format(tools.length)}（需审批 ${numberText(approvalRequiredCount)}）` : "未提供"} />
-                <Fact label="模型线路" value={errors.models ? "读取失败" : models ? `${NUMBER.format(models.length)}（当前配置 ${numberText(configuredModelCount)}）` : "未提供"} />
+                <Fact label="工具" value={errors.tools ? "读取失败" : tools ? `${countText(tools.length)}（需审批 ${numberText(approvalRequiredCount)}）` : "未提供"} />
+                <Fact label="模型线路" value={errors.models ? "读取失败" : models ? `${countText(models.length)}（当前配置 ${numberText(configuredModelCount)}）` : "未提供"} />
                 <Fact label="当前会话队列" value={errors.queue ? "读取失败" : threadId === null ? "未选择会话"
                   : queueKnown ? queueSummaryText(queue ?? null) : "未提供"} />
               </div>
@@ -409,15 +416,15 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
             <SourceError label="运行资源" error={errors.resources} />
             {resources ? (
               <>
-                <h3 className="cockpit-subheading">运行中或收尾中的 owner（{NUMBER.format(resources.ownerCount)}）</h3>
+                <h3 className="cockpit-subheading">运行中或收尾中的 owner（{countText(resources.ownerCount)}）</h3>
                 <p className="dialog-note">可逐个 owner 经 task/read 核对持久记录；核对为只读，不恢复、不重放、不取消任务。时长按本机时间推进，内核快照只在刷新时更新。</p>
-                {resources.ownersTruncated ? <p className="dialog-note">明细已按内核上限截断，仅显示 {resources.owners.length} 项。</p> : null}
+                {resources.ownersTruncated ? <p className="dialog-note">明细已按内核上限截断，仅显示 {countText(resources.owners.length)} 项。</p> : null}
                 {resources.owners.length === 0
                   ? <p className="cockpit-empty">当前没有运行中或收尾中的回合与摘要任务。</p>
                   : <div className="cockpit-list">{resources.owners.map((owner, index) => <OwnerRow key={`${owner.kind}:${owner.id}:${index}`} owner={owner}
                     elapsedSeconds={elapsedSeconds} check={taskChecks[`${owner.kind}:${owner.id}`]} onCheck={() => { void runTaskCheck(owner); }} />)}</div>}
-                <h3 className="cockpit-subheading">容量等待（{NUMBER.format(resources.waiterCount)}）</h3>
-                {resources.waitersTruncated ? <p className="dialog-note">等待明细已按内核上限截断，仅显示 {resources.waiters.length} 项。</p> : null}
+                <h3 className="cockpit-subheading">容量等待（{countText(resources.waiterCount)}）</h3>
+                {resources.waitersTruncated ? <p className="dialog-note">等待明细已按内核上限截断，仅显示 {countText(resources.waiters.length)} 项。</p> : null}
                 {resources.waiters.length === 0
                   ? <p className="cockpit-empty">当前没有等待业务回合容量的会话。</p>
                   : <div className="cockpit-list">{resources.waiters.map((waiter, index) => (
@@ -482,8 +489,8 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
                     <div className="cockpit-row-title">{model.id}</div>
                     <div className="cockpit-row-sub">
                       {model.provider}
-                      {model.contextWindow === undefined ? "" : ` · ${NUMBER.format(model.contextWindow)} token 上下文`}
-                      {model.maxOutputTokens === undefined ? "" : ` · 最大输出 ${NUMBER.format(model.maxOutputTokens)}`}
+                      {model.contextWindow === undefined ? "" : ` · ${countText(model.contextWindow)} token 上下文`}
+                      {model.maxOutputTokens === undefined ? "" : ` · 最大输出 ${countText(model.maxOutputTokens)}`}
                       {model.reasoningEfforts?.length ? ` · 推理 ${model.reasoningEfforts.join(" / ")}` : ""}
                     </div>
                   </div>

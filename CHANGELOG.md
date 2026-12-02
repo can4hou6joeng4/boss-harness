@@ -1,3 +1,9 @@
+## 0.2.0-rc.1082 - 2026-12-02
+
+- 运行状态面板与输入区附件的数字展示接到统一口径（[Issue #4318](https://github.com/can4hou6joeng4/boss-harness/issues/4318)）：面板此前自建 `Intl.NumberFormat("en-US")`，与用量、技能字节数走的 `formatCount` 不是同一实现，非有限数会显示成 `NaN`；附件芯片把字节数除以 1000 再向上取整，500 字节显示成「1 KB」，刚好 200,000 字节的文件显示成「201 KB」，看起来超过了「每个文件不超过 200 KB」的上限。面板计数改为经 `formatCount`，必有字段非有限数留空、可选字段回退「未提供」；附件大小不足 1000 字节按字节显示，达到后按十进制 KB 就近取整，10 KB 以下保留一位小数，200,000 字节显示为「200 KB」。
+- `scripts/check_format_count.py` 扩展为 20 项结构、12 项计数行为与 18 项附件大小行为，Node 直接加载真实函数核对分档、取整与非法值回退。
+- 源码候选更新为 npm `0.2.0-rc.1082` 和 Python `0.2.0rc1082`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1081 - 2026-12-02
 
 - 统一计数与字节数的千分位展示（[Issue #4316](https://github.com/can4hou6joeng4/boss-harness/issues/4316)）：渲染层 11 处各自调用 `toLocaleString("zh-CN")`，区域参数散落且 `NaN` / `Infinity` 会原样显示。`packages/shared` 新增 `formatCount`，固定 `zh-CN` 千分位，非数字与非有限数返回空串；用量、上下文面板、导出、技能编辑与工作区说明改为共用该函数，渲染层不再直接调用 `toLocaleString("zh-CN")`。
