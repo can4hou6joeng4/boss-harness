@@ -183,9 +183,9 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   const notificationTestFocus = useRef<"wait" | "loading" | null>(null);
   // 连接或设置分区变化后，旧读取 / 保存回执不能改写新一轮草稿和基线。
   const compactionGeneration = useRef(0);
-  // 未保存时关闭或切换分区要先确认：记录被拦下的动作，再次触发才执行。
+  // 未保存时关闭、切换分区、打开快捷键或登录要先确认：记录被拦下的动作，再次触发才执行。
   const [draftGuard, setDraftGuard] = useState<
-    { kind: "close" } | { kind: "shortcuts" } | { kind: "section"; next: SettingsSection } | null
+    { kind: "close" } | { kind: "shortcuts" } | { kind: "login" } | { kind: "section"; next: SettingsSection } | null
   >(null);
   // 模型配置表单的未保存状态由 ConnectionSettings 上报；与压缩草稿共用同一守卫。
   const [modelDraftDirty, setModelDraftDirty] = useState(false);
@@ -609,6 +609,15 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
     onClose();
     onOpenShortcuts();
   };
+  const requestLogin = (): void => {
+    if (compactionSaving) return;
+    if (!onLogin) return;
+    // 「在会话中扫码登录」同样会收起设置并离开当前分区：确认后才放行登录。
+    // 放行后仍由登录入口在真正进入流程时收起设置，入口失败时设置保持打开。
+    if (unsavedDraft && draftGuard?.kind !== "login") { setDraftGuard({ kind: "login" }); return; }
+    setDraftGuard(null);
+    onLogin();
+  };
 
   if (!isOpen) return null;
   const currentSection = SECTIONS.find((item) => item.id === section)!;
@@ -712,6 +721,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                 {draftGuard && compactionDirty && <p className="settings-policy-status is-error" role="alert" data-settings-draft-guard>
                   {draftGuard.kind === "close" ? "有未保存的自动压缩默认值；再次关闭将丢弃。"
                     : draftGuard.kind === "shortcuts" ? "有未保存的自动压缩默认值；再次点击将丢弃修改并打开快捷键。"
+                    : draftGuard.kind === "login" ? "有未保存的自动压缩默认值；再次点击将丢弃修改并进入登录。"
                     : `有未保存的自动压缩默认值；再次点击将丢弃修改并切换到「${SECTIONS.find(item => item.id === draftGuard.next)?.title ?? draftGuard.next}」。`}
                 </p>}
               </>
@@ -729,11 +739,12 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
             )}
 
             {section === "connections" && (
-              <ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange} onLogin={onLogin} onModelDraftDirtyChange={setModelDraftDirty} />
+              <ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange} onLogin={onLogin ? requestLogin : undefined} onModelDraftDirtyChange={setModelDraftDirty} />
             )}
             {section === "connections" && draftGuard && modelDraftDirty && <p className="settings-policy-status is-error" role="alert" data-model-draft-guard>
               {draftGuard.kind === "close" ? "有未保存的模型配置；再次关闭将丢弃。"
                 : draftGuard.kind === "shortcuts" ? "有未保存的模型配置；再次点击将丢弃修改并打开快捷键。"
+                : draftGuard.kind === "login" ? "有未保存的模型配置；再次点击将丢弃修改并进入登录。"
                 : `有未保存的模型配置；再次点击将丢弃修改并切换到「${SECTIONS.find(item => item.id === draftGuard.next)?.title ?? draftGuard.next}」。`}
             </p>}
 
