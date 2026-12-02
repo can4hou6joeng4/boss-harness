@@ -27,6 +27,7 @@ COCKPIT_DATA = "apps/desktop/src/renderer/src/data/cockpitData.ts"
 QUEUE_PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 QUEUE_LIVE = "apps/desktop/src/renderer/src/data/queueLiveStatus.ts"
 RESULT_DETAILS = "apps/desktop/src/renderer/src/components/ToolResultDetails.tsx"
+BRANCH_DIALOG = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
@@ -67,6 +68,14 @@ QUEUE_LIVE_FRAGMENTS = (
 
 RESULT_FRAGMENTS = (
     '字符 ${number(chunk.offset + 1)}–${number(end)} / ${number(reference.characterLength)}',
+)
+
+BRANCH_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    '{formatCount(state.summaryIssueCount)} 条被放弃分支摘要未生效',
+    '${formatCount(state.endpoints.length)} 个',
+    '{formatCount(turns.length)} 个已结束回合',
+    '${formatCount(state.turns.length)} 个',
 )
 
 ATTACHMENT_FRAGMENTS = (
@@ -170,6 +179,7 @@ def _structure() -> int:
     checked += _require(QUEUE_PANEL, QUEUE_FRAGMENTS)
     checked += _require(QUEUE_LIVE, QUEUE_LIVE_FRAGMENTS)
     checked += _require(RESULT_DETAILS, RESULT_FRAGMENTS)
+    checked += _require(BRANCH_DIALOG, BRANCH_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
