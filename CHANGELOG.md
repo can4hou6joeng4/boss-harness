@@ -1,3 +1,10 @@
+## 0.2.0-rc.1075 - 2026-12-02
+
+- 压缩摘要退化门禁拒绝占位词复读与英文空摘要（[Issue #4300](https://github.com/can4hou6joeng4/boss-harness/issues/4300)）：rc.1063 的校验只做精确占位词匹配，去掉标点后长度达到 8 的复读 / 拼接占位（「摘要摘要摘要摘要」「无无无无无无无无」「N/A, N/A, N/A, N/A」「待补充 待补充 待补充」）和英文空摘要（「No summary available」「This conversation is empty.」）仍被判为有效，写入 completed 检查点并把模型可见的历史前缀换成占位文本。现在保留 8 字符下限与精确匹配，新增「整段归一化文本可由占位词表完整拼接」的判定，并登记十个英文空摘要词条；任何出现真实内容的位置都无法被完整切分，含编号短摘要、占位词前缀后接真实内容等正常摘要不受影响。
+- 文档措辞与实现统一：门禁按字母、数字与表意字符（`isalnum`，含全角、带圈等 Unicode 数值字符）计数，用户指南、技术参考与代码注释不再写「字母或表意字符」或「非空白码点」。
+- 离线端到端探针用真实 `ApplicationService` 与假 provider：修复前「摘要摘要摘要摘要」与「No summary」通过门禁并以 completed 写入检查点，「无无无无无无无」因不足 8 字符本就失败；修复后前两者与「This conversation is empty.」均以 `COMPACTION_SUMMARY_DEGENERATE` 失败、不写检查点，模型可见历史保持原样；「TODO: follow up with 张三 tomorrow」「None of the candidates replied yet.」「风控暂停，停止操作。」等对照继续接受。21 个门禁用例与 18 000 字符正常摘要的耗时 1.13 ms 一并核对；`check_summary.py` 结构 54、行为 61，`check_application_compaction.py` 73 项结构、38 项行为通过；验证材料仅留本地。
+- 源码候选更新为 npm `0.2.0-rc.1075` 和 Python `0.2.0rc1075`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1074 - 2026-12-02
 
 - 关窗确认期间的退出请求不再被静默吞掉（[Issue #4299](https://github.com/can4hou6joeng4/boss-harness/issues/4299)）：macOS 设置页有未保存修改时，关闭窗口会弹出「关闭 BOSS Harness 窗口」sheet 并占用共享的 `quitPromptOpen`；此时按 Cmd+Q 或从菜单退出，`confirmQuit` 在 `preventDefault` 后直接返回，请求被丢弃，选择「放弃并关闭」后应用仍驻留，必须再退出一次。现在把这类退出请求记录为待处理：放弃关闭或确认框无法显示而关闭窗口后，延迟重新发起 `app.quit()` 进入正常退出判断（有运行回合或其他未保存修改时再确认一次，否则直接退出）；「继续编辑」按用户决定丢弃该请求，退出确认自身的结算也会清除残留标记。
