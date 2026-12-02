@@ -492,36 +492,36 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
     </div>
     {modelDraft && <div className="settings-model-form" role="group" aria-label="模型配置">
       <label className="settings-model-field"><span>线路</span>
-        <select className="settings-select" value={modelDraft.provider} onChange={event => updateModelDraft({ provider: event.target.value as ModelProviderChoice })}>
+        <select className="settings-select" value={modelDraft.provider} disabled={modelSaving} onChange={event => updateModelDraft({ provider: event.target.value as ModelProviderChoice })}>
           {MODEL_PROVIDERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>
       {modelDraft.provider === "openai" && <>
         <label className="settings-model-field"><span>端点（可选）</span>
-          <input className="settings-model-input" value={modelDraft.openai.baseUrl} placeholder="留空使用默认真实端点" onChange={event => updateModelRoute("openai", { baseUrl: event.target.value })} />
+          <input className="settings-model-input" value={modelDraft.openai.baseUrl} disabled={modelSaving} placeholder="留空使用默认真实端点" onChange={event => updateModelRoute("openai", { baseUrl: event.target.value })} />
         </label>
         <label className="settings-model-field"><span>模型</span>
-          <input className="settings-model-input" value={modelDraft.openai.model} placeholder="留空使用默认模型" onChange={event => updateModelRoute("openai", { model: event.target.value })} />
+          <input className="settings-model-input" value={modelDraft.openai.model} disabled={modelSaving} placeholder="留空使用默认模型" onChange={event => updateModelRoute("openai", { model: event.target.value })} />
         </label>
         <label className="settings-model-field"><span>凭据</span>
-          <input className="settings-model-input" type="password" autoComplete="off" value={modelKeys.openai} placeholder={modelView?.openai.apiKeySet ? "已保存，留空保持不变" : "未设置"} onChange={event => setModelKeys(previous => ({ ...previous, openai: event.target.value }))} />
+          <input className="settings-model-input" type="password" autoComplete="off" value={modelKeys.openai} disabled={modelSaving} placeholder={modelView?.openai.apiKeySet ? "已保存，留空保持不变" : "未设置"} onChange={event => setModelKeys(previous => ({ ...previous, openai: event.target.value }))} />
         </label>
-        {modelView?.openai.apiKeySet && <label className="settings-model-check"><input type="checkbox" checked={modelClear.openai} onChange={event => setModelClear(previous => ({ ...previous, openai: event.target.checked }))} />清除已保存的 OpenAI 凭据</label>}
+        {modelView?.openai.apiKeySet && <label className="settings-model-check"><input type="checkbox" checked={modelClear.openai} disabled={modelSaving} onChange={event => setModelClear(previous => ({ ...previous, openai: event.target.checked }))} />清除已保存的 OpenAI 凭据</label>}
       </>}
       {modelDraft.provider === "anthropic" && <>
         <label className="settings-model-field"><span>端点（可选）</span>
-          <input className="settings-model-input" value={modelDraft.anthropic.baseUrl} placeholder="留空使用官方端点" onChange={event => updateModelRoute("anthropic", { baseUrl: event.target.value })} />
+          <input className="settings-model-input" value={modelDraft.anthropic.baseUrl} disabled={modelSaving} placeholder="留空使用官方端点" onChange={event => updateModelRoute("anthropic", { baseUrl: event.target.value })} />
         </label>
         <label className="settings-model-field"><span>模型</span>
-          <input className="settings-model-input" value={modelDraft.anthropic.model} placeholder="留空使用默认模型" onChange={event => updateModelRoute("anthropic", { model: event.target.value })} />
+          <input className="settings-model-input" value={modelDraft.anthropic.model} disabled={modelSaving} placeholder="留空使用默认模型" onChange={event => updateModelRoute("anthropic", { model: event.target.value })} />
         </label>
         <label className="settings-model-field"><span>凭据</span>
-          <input className="settings-model-input" type="password" autoComplete="off" value={modelKeys.anthropic} placeholder={modelView?.anthropic.apiKeySet ? "已保存，留空保持不变" : "未设置"} onChange={event => setModelKeys(previous => ({ ...previous, anthropic: event.target.value }))} />
+          <input className="settings-model-input" type="password" autoComplete="off" value={modelKeys.anthropic} disabled={modelSaving} placeholder={modelView?.anthropic.apiKeySet ? "已保存，留空保持不变" : "未设置"} onChange={event => setModelKeys(previous => ({ ...previous, anthropic: event.target.value }))} />
         </label>
-        {modelView?.anthropic.apiKeySet && <label className="settings-model-check"><input type="checkbox" checked={modelClear.anthropic} onChange={event => setModelClear(previous => ({ ...previous, anthropic: event.target.checked }))} />清除已保存的 Anthropic 凭据</label>}
+        {modelView?.anthropic.apiKeySet && <label className="settings-model-check"><input type="checkbox" checked={modelClear.anthropic} disabled={modelSaving} onChange={event => setModelClear(previous => ({ ...previous, anthropic: event.target.checked }))} />清除已保存的 Anthropic 凭据</label>}
       </>}
       {modelDraft.provider !== "none" && <label className="settings-model-field"><span>推理强度（可选）</span>
-        <select className="settings-select" value={modelDraft.effort} onChange={event => updateModelDraft({ effort: event.target.value as ModelEffortChoice })}>
+        <select className="settings-select" value={modelDraft.effort} disabled={modelSaving} onChange={event => updateModelDraft({ effort: event.target.value as ModelEffortChoice })}>
           {MODEL_EFFORTS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>}
