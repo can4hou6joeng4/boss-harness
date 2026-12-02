@@ -1360,7 +1360,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_model_restart_guard.py`
 
-`scripts/check_model_restart_guard.py` 核对重启内核前的回合保护：模型配置保存后需要重启内核生效，而重启会终止并重建内核子进程，正在生成的回合与等待审批的工具调用都会中断。`modelRestartGuard.ts` 保持纯函数，`modelRestartNeedsConfirm(runningTurns)` 只接受正的安全整数（0、负数、小数与非有限值按 0 处理），`modelRestartConfirmLabel` 生成包含回合数的确认文案，`modelRestartRunningCount` 供提示行使用同一口径。设置页在存在进行中的回合时让第一次点击「重启内核」只进入确认态并播报将中断的回合数，确认按钮再次点击才调用 `reconnectHarness()`；没有回合时保持一次点击直接重启。确认态提供取消入口并回焦重启按钮；保存成功与回合归零后确认态彻底清除，之后开始的新回合需要重新确认，样式、按钮文案、取消入口与提示在回合归零时一起回到普通态。运行回合数来自应用统一维护的 `runningThreadIds`，经 App → AppShell → SettingsDialog 显式传入（`runningThreadCount`），不新增 RPC、不改协议。行为侧用 Node 直接加载真实模块核对 7 个确认判定、5 个归一化与 4 个确认文案。共 37 项结构、16 项行为。
+`scripts/check_model_restart_guard.py` 核对重启内核前的回合保护：模型配置保存后需要重启内核生效，而重启会终止并重建内核子进程，正在生成的回合与等待审批的工具调用都会中断。`modelRestartGuard.ts` 保持纯函数，`modelRestartNeedsConfirm(runningTurns)` 只接受正的安全整数（0、负数、小数与非有限值按 0 处理），`modelRestartConfirmLabel` 生成包含回合数的确认文案，`modelRestartRunningCount` 供提示行使用同一口径。设置页在存在进行中的回合时让第一次点击「重启内核」只进入确认态并播报将中断的回合数，确认按钮再次点击才调用 `reconnectHarness()`；没有回合时保持一次点击直接重启。确认态提供取消入口并回焦重启按钮；保存成功与回合归零后确认态彻底清除，之后开始的新回合需要重新确认，样式、按钮文案、取消入口与提示在回合归零时一起回到普通态。保存与重启两个操作互斥：保存入口与保存按钮在重启进行中禁用，重启入口与重启按钮在保存进行中禁用，避免新内核在配置落盘前启动导致待重启提示与实际生效状态脱节。运行回合数来自应用统一维护的 `runningThreadIds`，经 App → AppShell → SettingsDialog 显式传入（`runningThreadCount`），不新增 RPC、不改协议。行为侧用 Node 直接加载真实模块核对 7 个确认判定、5 个归一化与 4 个确认文案。共 40 项结构、16 项行为。
 
 ### `check_model_route_check.py`
 

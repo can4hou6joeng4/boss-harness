@@ -211,7 +211,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
     setModelDraft(previous => previous === null ? previous : { ...previous, [route]: { ...previous[route], ...patch } });
   };
   const saveModel = (): void => {
-    if (!modelDraft || modelSaving || !window.boss?.saveModelSettings) return;
+    // 保存与重启互斥：两个操作交错会让新内核在配置落盘前启动，待重启提示与实际生效状态相反。
+    if (!modelDraft || modelSaving || modelRestarting || !window.boss?.saveModelSettings) return;
     // 留空表示保留已保存的凭据，勾选清除或输入新值时按对应语义提交。
     const apiKeyOf = (route: "openai" | "anthropic"): string | undefined => {
       if (modelClear[route]) return "";
@@ -261,7 +262,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       });
   };
   const restartModelKernel = (): void => {
-    if (modelRestarting) return;
+    // 保存在途时不重启：新内核可能在配置落盘前启动，后续回执与实际生效状态脱节。
+    if (modelRestarting || modelSaving) return;
     // 有进行中的回合时第一次点击只进入确认态：重启会终止并重建内核子进程，
     // 正在生成的回合与等待审批的工具调用都会中断。
     if (modelRestartNeedsConfirm(runningThreadCount) && !modelRestartArmed) {
@@ -470,7 +472,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <p className="settings-row-description connection-startup-warning" role="status" data-model-restart-guard>有 {modelRestartRunningCount(runningThreadCount)} 个回合正在进行；确认重启会立即中断这些回合。</p>}
       </div>
       <div className="connection-check-controls">
-        <button type="button" className={`settings-button${modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? " is-armed" : ""}`} data-model-action="restart" ref={modelRestartButton} disabled={modelRestarting || !window.boss?.saveModelSettings} onClick={restartModelKernel}>{modelRestarting ? "正在重启内核" : modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? modelRestartConfirmLabel(runningThreadCount) : "重启内核"}</button>
+        <button type="button" className={`settings-button${modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? " is-armed" : ""}`} data-model-action="restart" ref={modelRestartButton} disabled={modelRestarting || modelSaving || !window.boss?.saveModelSettings} onClick={restartModelKernel}>{modelRestarting ? "正在重启内核" : modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? modelRestartConfirmLabel(runningThreadCount) : "重启内核"}</button>
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <button type="button" className="settings-button" data-model-restart-cancel onClick={cancelModelRestart}>取消</button>}
       </div>
     </div>
@@ -512,7 +514,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       {modelDraft.provider === "inherit" && <p className="settings-model-note">线路、端点与凭据继承启动环境；这里保存的推理强度仍会覆盖环境中的同名配置。</p>}
       {modelDraft.provider === "none" && <p className="settings-model-note">禁用后内核不发起模型请求，招聘 CLI 与只读工具仍可使用；旧会话需要具体线路才能继续回合。</p>}
       <div className="settings-model-actions">
-        <button type="button" className="settings-button" data-model-action="save" ref={modelSaveButton} disabled={modelSaving} onClick={saveModel}>{modelSaving ? "正在保存" : "保存模型配置"}</button>
+        <button type="button" className="settings-button" data-model-action="save" ref={modelSaveButton} disabled={modelSaving || modelRestarting} onClick={saveModel}>{modelSaving ? "正在保存" : "保存模型配置"}</button>
       </div>
     </div>}
     {error && <p className="connection-check-error" role="alert">{error}<button type="button" className="settings-button" data-connection-action="refresh" ref={actionRef("refresh")} disabled={!harnessUp || requesting} onClick={() => { actionFocus.current = { trigger: "refresh", phase: "wait" }; void fetchReport(); }}>刷新结果</button></p>}
