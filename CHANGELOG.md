@@ -1,3 +1,9 @@
+## 0.2.0-rc.1101 - 2026-12-02
+
+- 用量 CSV 的说明列也使用千分位（[Issue #4357](https://github.com/can4hou6joeng4/boss-harness/issues/4357)）：弹窗把缓存未命中、截断范围与未计入原因的次数经 `formatCount` 分组，复制出的 CSV 仍把同一数字直接拼进说明。缓存未命中只累计超过 1024 token 的差额，回合与摘要任务总数不受单页窗口限制，所以会超过 999。现在这三处说明与弹窗共用 `formatCount`，小于 1000 不加分隔符；请求、token 等数值列仍输出原始数字。使用指南同步说明。
+- `scripts/check_usage_report.py` 固定这三处说明片段。
+- 源码候选更新为 npm `0.2.0-rc.1101` 和 Python `0.2.0rc1101`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1100 - 2026-12-02
 
 - 队列提交核对保留具体暂停原因与旧回合关联状态（[Issue #4354](https://github.com/can4hou6joeng4/boss-harness/issues/4354)）：输入区核对结果未知的队列提交时，原先只按四种通用状态拼接提示，丢失队列项已有的启动失败、摘要失败、归档暂停、回合未完成与关联旧回合信息。现在复用队列面板的 `queueStatusLabel`，核对提示与同一条目的列表状态一致；草稿结算和未找到、撤回、截断未知、读取失败路径不变。使用指南同步说明。

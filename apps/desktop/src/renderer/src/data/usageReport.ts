@@ -1,4 +1,4 @@
-import { safeSlice } from "@boss-harness/shared";
+import { formatCount, safeSlice } from "@boss-harness/shared";
 import type { ThreadUsageBucket, ThreadUsageCacheWaste, ThreadUsageSummaryJob, ThreadUsageTurn } from "@boss-harness/protocol";
 import type { UsageView } from "./useThreadUsage";
 import { turnTimingLabel } from "./turnTiming";
@@ -116,7 +116,7 @@ function noteRow(category: string, note: string): Cell[] {
 function bucketRow(bucket: ThreadUsageBucket, options: {
   category: string; note?: string; turn?: string; models?: string[]; providers?: string[];
 }): Cell[] {
-  const reasonText = usageReasonEntries(bucket).map(({ label, count }) => `${label} ${count} 次`).join("、");
+  const reasonText = usageReasonEntries(bucket).map(({ label, count }) => `${label} ${formatCount(count)} 次`).join("、");
   return [
     options.category,
     options.turn ?? "",
@@ -149,7 +149,7 @@ export function buildUsageCsv(data: UsageReportData, context: UsageReportContext
     note: data.view === "branch" ? "当前分支（只统计当前分支上的回合）" : "全部记录（包含已切离分支上的回合）",
   }));
   if (data.cacheWaste) {
-    rows.push(noteRow("缓存未命中", `未命中 ${data.cacheWaste.missedTokens} token（${data.cacheWaste.missCount} 次）`));
+    rows.push(noteRow("缓存未命中", `未命中 ${formatCount(data.cacheWaste.missedTokens)} token（${formatCount(data.cacheWaste.missCount)} 次）`));
   }
   if (data.summaryTasks.requests > 0) {
     rows.push(bucketRow(data.summaryTasks, { category: "摘要任务合计", note: "摘要任务不区分分支" }));
@@ -182,11 +182,11 @@ export function buildUsageCsv(data: UsageReportData, context: UsageReportContext
     }));
   }
   if (data.truncated) {
-    rows.push(noteRow("说明", `每回合用量仅包含前 ${data.turns.length} 个，共 ${data.turnCount} 个有记录的回合`));
+    rows.push(noteRow("说明", `每回合用量仅包含前 ${formatCount(data.turns.length)} 个，共 ${formatCount(data.turnCount)} 个有记录的回合`));
   }
   if (data.summaryJobsTruncated) {
     const total = data.summaryJobCount ?? jobs.length;
-    rows.push(noteRow("说明", `摘要任务明细仅包含最近 ${jobs.length} 个，共 ${total} 个`));
+    rows.push(noteRow("说明", `摘要任务明细仅包含最近 ${formatCount(jobs.length)} 个，共 ${formatCount(total)} 个`));
   }
   const lines = [USAGE_CSV_COLUMNS.join(","), ...rows.map(row => row.map(cell).join(","))];
   return lines.join("\r\n") + "\r\n";

@@ -18,7 +18,7 @@ REPORT = "apps/desktop/src/renderer/src/data/usageReport.ts"
 CONTEXT_PANEL = "apps/desktop/src/renderer/src/components/ContextPanel.tsx"
 
 FRAGMENTS = (
-    'import { safeSlice } from "@boss-harness/shared";',
+    'import { formatCount, safeSlice } from "@boss-harness/shared";',
     "export const USAGE_REASONS: Record<string, string> = {",
     'missing: "未上报用量", invalidType: "字段类型错误", negative: "含负数", outOfRange: "超出合理范围",',
     'inconsistent: "字段互相矛盾", zero: "全部为零", unknownProvider: "未知 provider",',
@@ -46,7 +46,7 @@ FRAGMENTS = (
     "const emptyRow = (): Cell[] => Array.from({ length: USAGE_CSV_COLUMNS.length }, () => null);",
     "cells[0] = category;",
     "cells[2] = note;",
-    "const reasonText = usageReasonEntries(bucket).map(({ label, count }) => `${label} ${count} 次`).join(\"、\");",
+    "const reasonText = usageReasonEntries(bucket).map(({ label, count }) => `${label} ${formatCount(count)} 次`).join(\"、\");",
     "const jobs = data.summaryJobs ?? [];",
     "const timing = turnTimingLabel(turn);",
     'const note = [usageClip(context.inputOf(turn.turnId), turn.turnId), timing ?? ""].filter(Boolean).join(" · ");',
@@ -86,7 +86,7 @@ ORDERED = (
     (
         "rows.push(bucketRow(data.totals, {",
         "if (data.cacheWaste) {",
-        'rows.push(noteRow("缓存未命中",',
+        'rows.push(noteRow("缓存未命中", `未命中 ${formatCount(data.cacheWaste.missedTokens)} token（${formatCount(data.cacheWaste.missCount)} 次）`));',
         "if (data.summaryTasks.requests > 0) {",
         'rows.push(bucketRow(data.summaryTasks, { category: "摘要任务合计"',
         "for (const job of jobs) {",
@@ -94,9 +94,9 @@ ORDERED = (
         "for (const turn of data.turns) {",
         "rows.push(bucketRow(turn, {",
         "if (data.truncated) {",
-        'rows.push(noteRow("说明", `每回合用量仅包含前 ${data.turns.length} 个，共 ${data.turnCount} 个有记录的回合`));',
+        'rows.push(noteRow("说明", `每回合用量仅包含前 ${formatCount(data.turns.length)} 个，共 ${formatCount(data.turnCount)} 个有记录的回合`));',
         "if (data.summaryJobsTruncated) {",
-        'rows.push(noteRow("说明", `摘要任务明细仅包含最近 ${jobs.length} 个，共 ${total} 个`));',
+        'rows.push(noteRow("说明", `摘要任务明细仅包含最近 ${formatCount(jobs.length)} 个，共 ${formatCount(total)} 个`));',
         'const lines = [USAGE_CSV_COLUMNS.join(","), ...rows.map(row => row.map(cell).join(","))];',
         'return lines.join("\\r\\n") + "\\r\\n";',
     ),
