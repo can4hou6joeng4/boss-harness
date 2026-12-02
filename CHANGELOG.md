@@ -1,3 +1,8 @@
+## 0.2.0-rc.1048 - 2026-12-02
+
+- 状态页同步 `v0.2.0-rc.1047` 发布记录（工程项，[Issue #4246](https://github.com/can4hou6joeng4/boss-harness/issues/4246)）：`docs/STATUS.md` 更新为 rc.1047，聚合 `v0.2.0-rc.1041` 之后合入 `main` 的 5 个用户可见候选（rc.1043–rc.1047；rc.1042 为工程项），记录四个资产的字节数与 SHA-256、tag 对象 `98159936…` → 提交 `e317c5e5…`、下载复核、59 项内核源码一致、Python 3.12 隔离安装与发布提交主干 Build（46792683256）；发布后阈值重置 0/5；「已具备」补充四个草稿出口守卫、待重启横幅与警示样式。`check_status_stability.py` 通过。
+- 源码候选更新为 npm `0.2.0-rc.1048` 和 Python `0.2.0rc1048`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1047 - 2026-12-02
 
 - 登录入口关闭设置时确认未保存的模型配置（[Issue #4244](https://github.com/can4hou6joeng4/boss-harness/issues/4244)）：连接分区平台行的「在会话中扫码登录」由外壳的登录入口收起设置并进入扫码流程，不经过设置页的关闭守卫；改了模型配置或输入凭据后点击登录，草稿被静默丢弃。现在 `SettingsDialog` 用 `requestLogin` 包装传给 `ConnectionSettings` 的 `onLogin`：有未保存草稿时第一次点击只进入登录确认态，再次点击才放行；放行后不主动关闭设置，仍由登录入口在真正进入流程时收起，入口失败时设置保持打开。连接分区的警示块在登录确认态下显示对应文案。
