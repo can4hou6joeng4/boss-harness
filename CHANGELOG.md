@@ -1,3 +1,10 @@
+## 0.2.0-rc.1077 - 2026-12-02
+
+- 升级 vite 8 与 @vitejs/plugin-react 6（[Issue #4305](https://github.com/can4hou6joeng4/boss-harness/issues/4305)）：`vite` 6.4.6 → 8.4.0，`@vitejs/plugin-react` 4.7.0 → 6.3.0，取代 Dependabot #4148 / #4149。electron-vite 6.0.0 的 peer 依赖覆盖 vite 8，但 npm 会把 `electron-vite` 的自动 peer 解析成随 lock 保留的 vite 6.4.6，与渲染层的 vite 8 形成双实例，`Plugin` 类型不兼容使类型检查失败；根 `package.json` 新增 `"overrides": { "vite": "8.4.0" }` 把整棵依赖树统一到 vite 8，`npm ci --dry-run` 通过。
+- lockfile 随依赖重建：`@vitejs/plugin-react` 4 的 babel / react-refresh 依赖与 vite 6 的 esbuild / rollup 打包链被移除，新增 vite 8 的 rolldown / lightningcss 链路；其余为 patch 级版本更新与 optional 平台包记录变化。
+- 验证：`npm run typecheck` 与 `npm run build` 通过，vite 8 经 rolldown 产出渲染层 bundle（1 647.56 kB）；真实 Electron 45.5.0 加载 vite 8 生产构建产物（隔离 userData、拦截非本机请求、内核指向不存在的二进制）：窗口创建、renderer 加载、React 渲染（`#root` 有子节点）、preload `window.boss` 注入与退出正常，渲染层无控制台错误。
+- 源码候选更新为 npm `0.2.0-rc.1077` 和 Python `0.2.0rc1077`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1076 - 2026-12-02
 
 - 升级 Electron 45 与 electron-vite 6（[Issue #4303](https://github.com/can4hou6joeng4/boss-harness/issues/4303)）：`electron` 43.8.3 → 45.5.0，`electron-vite` 4.0.1 → 6.0.0，取代 Dependabot #4145。electron-vite 6 的 peer 依赖覆盖 vite 6 / 7 / 8，为后续 vite 8 升级（#4148）解锁路径；主进程与 preload 的 `externalizeDepsPlugin`、workspace 别名与渲染层 `@vitejs/plugin-react` 配置无需改动，构建产物格式（CJS preload、sandbox）保持不变。
