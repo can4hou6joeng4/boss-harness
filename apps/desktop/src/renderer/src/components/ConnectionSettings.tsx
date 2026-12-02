@@ -199,18 +199,26 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   }, [harnessUp, checking, report, error]);
 
   // 模型配置直接读主进程，不依赖内核连接：设置页打开即可查看与修改。
-  useEffect(() => {
+  // 读取失败时表单无法建立，页面提供重新读取入口；递增版本号只接受最新一次结果。
+  const modelLoadVersion = useRef(0);
+  const loadModelSettings = (): void => {
     if (!window.boss?.modelSettings) return;
-    let alive = true;
+    const current = ++modelLoadVersion.current;
     void window.boss.modelSettings()
       .then(view => {
-        if (!alive) return;
+        if (!mounted.current || current !== modelLoadVersion.current) return;
         setModelView(view);
         setModelDraft(modelDraftOf(view));
         setModelError("");
       })
-      .catch(cause => { if (alive) setModelError(`无法读取模型配置：${harnessErrorText(cause)}。`); });
-    return () => { alive = false; };
+      .catch(cause => {
+        if (!mounted.current || current !== modelLoadVersion.current) return;
+        setModelError(`无法读取模型配置：${harnessErrorText(cause)}。`);
+      });
+  };
+  useEffect(() => {
+    loadModelSettings();
+    return () => { modelLoadVersion.current += 1; };
   }, []);
   const updateModelDraft = (patch: Partial<ModelDraft>): void => {
     setModelDraft(previous => previous === null ? previous : { ...previous, ...patch });
@@ -482,7 +490,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
           {!modelView.encryptionAvailable && " 系统凭据加密不可用，无法保存凭据。"}
           {modelView.keyState === "unreadable" && " 已保存的凭据无法解密，请重新输入。"}
         </p>}
-        {modelError && <p className="connection-check-error" role="alert">{modelError}</p>}
+        {modelError && <p className="connection-check-error" role="alert">{modelError}<button type="button" className="settings-button" data-model-action="reload" onClick={loadModelSettings}>重新读取</button></p>}
         {modelNotice && <p className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`} role="status">{modelNotice}</p>}
         {modelPendingRestart && <p className="settings-row-description connection-startup-warning" role="status" data-model-pending-restart>已保存的模型配置尚未生效；重启内核或重新连接后生效。</p>}
         {modelDirty && <p className="settings-policy-status" role="status" data-model-draft-dirty>有未保存的模型配置；关闭、切换分区、打开快捷键或登录前会先确认。</p>}
