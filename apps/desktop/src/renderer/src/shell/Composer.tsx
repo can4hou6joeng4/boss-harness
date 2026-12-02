@@ -16,6 +16,7 @@ import { attachmentSizeText } from "../data/attachmentSize";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft, composerSendResult, composedMessageText, draftQueueIntent, withQueueIntent, MAX_MESSAGE_TEXT_LENGTH, MAX_TURN_SKILLS, type ComposerDraft, type UpdateComposerDraft, type ComposerSend, type ComposerSendOutcome, type ComposerQueue, type QueueIntent, type QueueSubmission, type CheckQueueSubmission } from "../data/composerDraft";
 import { queueSkillNotice } from "../data/queueSkillNotice";
+import { queueStatusLabel } from "../data/queueStatus";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
 import { shouldFocusStopTaskTarget } from "../data/stopTaskFocus";
 import "../styles/composer-menus.css";
@@ -438,7 +439,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         // 与发送成功同一清理边界：正文 / 附件仍代表原请求时清空，
         // 技能只移除原请求携带的 id，已提交的技能不能粘到之后的新消息上。
         settle(previous => clearFoundQueueDraft(previous, pending));
-        setNotice(`已核对：原消息在队列中，状态为${result.item.status === "queued" ? "排队中" : result.item.status === "delivering" ? "正在投递" : result.item.status === "delivered" ? "已投递" : "已暂停"}；不会重复提交。`);
+        setNotice(`已核对：原消息在队列中，状态为${queueStatusLabel(result.item)}；不会重复提交。`);
         return;
       }
       settle(previous => ({ ...previous, submitting: false, queueSubmission: undefined }));
