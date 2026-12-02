@@ -22,6 +22,7 @@ PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
 RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
+SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
 
@@ -67,8 +68,10 @@ RECENTS_NOTICE_FRAGMENTS = (
     "visible: number;",
     "sidebarVisible: boolean;",
     "filtered: boolean;",
+    'import { formatCount } from "@boss-harness/shared";',
     "export function archivedRecentsNotice(options: RecentsArchivedNoticeOptions): string {",
     'if (options.total <= 0) return "";',
+    'const count = `${formatCount(options.total)} 个已归档聊天不在最近聊天中显示`;',
     "且都在侧栏「已归档」中被隐藏；可在侧栏显示选项中开启「显示已隐藏的聊天」。",
 )
 ARCHIVED_REVEAL_FRAGMENTS = (
@@ -104,7 +107,7 @@ STYLE_FRAGMENTS = (
     ".page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }",
 )
 SEGMENT_LIMIT = 900
-EXPECTED_RECENTS_NOTICE = 8
+EXPECTED_RECENTS_NOTICE = 10
 
 RECENTS_NOTICE_SCRIPT = """\
 import { archivedRecentsNotice } from "./recentsArchivedNotice.ts";
@@ -128,6 +131,8 @@ expect("全隐藏时不指向空分组", !allHidden.includes("查看。"));
 expect("筛选无匹配保留前缀", archivedRecentsNotice({ ...base, visible: 0, filtered: true }).startsWith("没有找到匹配的聊天。"));
 expect("分组关闭且筛选时说明清空筛选", archivedRecentsNotice({ ...base, visible: 0, sidebarVisible: false, filtered: true }).includes("清空筛选后可选择在侧栏显示「已归档」。"));
 expect("没有归档时不出文案", archivedRecentsNotice({ total: 0, visible: 0, sidebarVisible: true, filtered: false }) === "");
+expect("一千以上使用千分位", archivedRecentsNotice({ ...base, total: 1234 }).includes("1,234 个已归档聊天"));
+expect("九百九十九不加分隔符", archivedRecentsNotice({ ...base, total: 999 }).includes("999 个已归档聊天") && !archivedRecentsNotice({ ...base, total: 999 }).includes("9,99"));
 
 console.log(`PASS ${passed}`);
 """
@@ -336,7 +341,11 @@ def _check_recents_notice_behaviors() -> int:
     source = _read(RECENTS_NOTICE)
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        (folder / "recentsArchivedNotice.ts").write_text(source, encoding="utf-8")
+        rewritten = source.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+        if 'from "./shared.ts"' not in rewritten:
+            raise ValueError(f"{RECENTS_NOTICE} 的共享导入已变化，需要更新改写")
+        (folder / "recentsArchivedNotice.ts").write_text(rewritten, encoding="utf-8")
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
         harness = folder / "harness.ts"
         harness.write_text(RECENTS_NOTICE_SCRIPT, encoding="utf-8")
         result = subprocess.run(
@@ -359,8 +368,8 @@ def _check_documentation() -> int:
     following = section.find("\n### ")
     if following >= 0:
         section = section[:following]
-    if "共 82 项结构、33 项行为" not in section:
-        raise ValueError(f"{DOCS} 需在 check_workspace_empty_states.py 小节说明检查 82 项结构、33 项行为")
+    if "共 84 项结构、35 项行为" not in section:
+        raise ValueError(f"{DOCS} 需在 check_workspace_empty_states.py 小节说明检查 84 项结构、35 项行为")
     return 2
 
 

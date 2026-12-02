@@ -35,6 +35,7 @@ SETTINGS = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
 INDEX_HEALTH = "apps/desktop/src/renderer/src/data/sessionIndexHealth.ts"
 SEARCH_PREFERENCES = "apps/desktop/src/renderer/src/data/searchPreferences.ts"
 SEARCH_STATUS = "apps/desktop/src/renderer/src/data/searchStatus.ts"
+RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
 SHARED_FRAGMENTS = (
@@ -124,6 +125,11 @@ SEARCH_STATUS_FRAGMENTS = (
     'import { codePointLength, formatCount } from "@boss-harness/shared";',
     '可在底部勾选「含已归档」查看这 ${formatCount(hiddenArchived)} 个聊天。',
     '另有 ${formatCount(hiddenArchived)} 个已归档聊天未搜索；当前内核不支持搜索已归档聊天，升级后可纳入。',
+)
+
+RECENTS_NOTICE_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    'const count = `${formatCount(options.total)} 个已归档聊天不在最近聊天中显示`;',
 )
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
@@ -233,6 +239,7 @@ def _structure() -> int:
     checked += _require(INDEX_HEALTH, INDEX_HEALTH_FRAGMENTS)
     checked += _require(SEARCH_PREFERENCES, SEARCH_PREFERENCES_FRAGMENTS)
     checked += _require(SEARCH_STATUS, SEARCH_STATUS_FRAGMENTS)
+    checked += _require(RECENTS_NOTICE, RECENTS_NOTICE_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
