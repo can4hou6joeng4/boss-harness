@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { PlatformLoginAction, PlatformLoginStatus } from "@boss-harness/protocol";
 import { IconCheck, IconChevronRight, IconClose, IconLock } from "../components/Icons";

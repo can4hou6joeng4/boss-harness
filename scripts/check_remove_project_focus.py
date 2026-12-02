@@ -236,7 +236,7 @@ APP_SHELL_FRAGMENTS = (
 
 SIDEBAR_FRAGMENTS = (
     "type RefObject } from \"react\";",
-    "mainHeadingRef?: RefObject<HTMLHeadingElement>;",
+    "mainHeadingRef?: RefObject<HTMLHeadingElement | null>;",
     "const internalMainHeading = useRef<HTMLHeadingElement>(null);",
     "const mainHeading = props.mainHeadingRef ?? internalMainHeading;",
     "<h2 ref={mainHeading} tabIndex={-1}>",

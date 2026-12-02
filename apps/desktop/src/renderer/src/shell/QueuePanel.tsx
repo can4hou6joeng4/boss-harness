@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { codePointLength, safeSlice } from "@boss-harness/shared";
 import type { QueueItem, SkillDescriptor } from "@boss-harness/protocol";

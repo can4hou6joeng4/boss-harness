@@ -430,7 +430,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   /** 失败回执：提交期间按钮禁用会让焦点落回页面根部，重新可用后交还按钮。 */
   const restoreReturnFocus = useRef(false);
   /** 成功后保持忙碌的兜底计时：归档状态迟到时不永久锁死按钮。 */
-  const restoreSettleTimer = useRef<number>();
+  const restoreSettleTimer = useRef<number | undefined>(undefined);
   const restoreButton = useRef<HTMLButtonElement>(null);
   const archivedNoticeRef = useRef<HTMLDivElement>(null);
   /** 事件处理器读取最新草稿：提交或附件读取可能在上一次渲染后才完成，不能依赖闭包里的旧快照。 */

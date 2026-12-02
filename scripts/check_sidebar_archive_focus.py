@@ -56,7 +56,7 @@ HELPER_FRAGMENTS = (
 SIDEBAR_FRAGMENTS = (
     'import { sidebarArchiveFocusTarget } from "../data/sidebarArchiveFocus";',
     "const archiveFocus = useRef<{ id: string; archived: boolean } | null>(null);",
-    "const archiveFocusTimer = useRef<number>();",
+    "const archiveFocusTimer = useRef<number | undefined>(undefined);",
     "const sidebarRef = useRef<HTMLElement>(null);",
     "const internalMainHeading = useRef<HTMLHeadingElement>(null);",
     "const mainHeading = props.mainHeadingRef ?? internalMainHeading;",

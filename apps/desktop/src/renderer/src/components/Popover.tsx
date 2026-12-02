@@ -58,7 +58,7 @@ export function Popover({ open, onClose, children, align = "left", above = false
   const options = useRef({ align, above, side, anchorPoint, focusOnOpen }); options.current = { align, above, side, anchorPoint, focusOnOpen };
   const dismissRef = useRef<((reason: CloseReason) => void) | null>(null);
   const repositionRef = useRef<(() => void) | null>(null);
-  const restoreFrame = useRef<number>();
+  const restoreFrame = useRef<number | undefined>(undefined);
   const initialFocus = useRef(false);
   const lastFocusMode = useRef(focusOnOpen);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);

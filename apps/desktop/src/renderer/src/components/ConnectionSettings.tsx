@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PROTOCOL_VERSION, type ConnectionCheck, type ConnectionReport, type ConnectionTarget, type ModelDescriptor, type ModelEffortChoice, type ModelProviderChoice, type ModelSettingsInput, type ModelSettingsView, type PlatformLoginStatus, type StartupDiagnosis } from "@boss-harness/protocol";
 import { harnessErrorText, connectionReport, configuredModels, harnessStatus, reconnectHarness } from "../data/harnessBridge";

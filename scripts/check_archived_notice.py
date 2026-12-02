@@ -103,7 +103,7 @@ AREA_FRAGMENTS = (
     "if (!archivedHiddenReveal.current || archivedSessionHidden) return;",
     "const restoreReveal = useRef(false);",
     "const restoreReturnFocus = useRef(false);",
-    "const restoreSettleTimer = useRef<number>();",
+    "const restoreSettleTimer = useRef<number | undefined>(undefined);",
     "const restoreButton = useRef<HTMLButtonElement>(null);",
     "if (!restoreReveal.current || archived) return;",
     "if (!restoreReveal.current || archived) return;\n    restoreReveal.current = false;\n    window.clearTimeout(restoreSettleTimer.current);\n    // 兜底计时已被清除，忙碌态必须在这里解除；否则同会话再次归档时按钮永久停在「正在恢复…」。\n    setRestoreBusy(false);",

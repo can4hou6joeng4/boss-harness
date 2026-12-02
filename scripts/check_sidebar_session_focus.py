@@ -64,7 +64,7 @@ HELPER_FRAGMENTS = (
 SIDEBAR_FRAGMENTS = (
     'import { sidebarSessionFocusSettled, sidebarSessionFocusTarget, type SidebarSessionFocusReceipt } from "../data/sidebarSessionFocus";',
     "const sessionFocus = useRef<SidebarSessionFocusReceipt | null>(null);",
-    "const sessionFocusTimer = useRef<number>();",
+    "const sessionFocusTimer = useRef<number | undefined>(undefined);",
     "const markSessionFocus = (receipt: SidebarSessionFocusReceipt) => {",
     "const markSessionFocus = (receipt: SidebarSessionFocusReceipt) => {\n    sessionFocus.current = receipt;\n    window.clearTimeout(sessionFocusTimer.current);",
     "window.setTimeout(() => { sessionFocus.current = null; }, 5000);",
