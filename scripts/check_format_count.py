@@ -31,6 +31,8 @@ BRANCH_DIALOG = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
 SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 BRANCH_SUMMARY = "apps/desktop/src/renderer/src/components/BranchSummaryNotice.tsx"
+SETTINGS = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
+INDEX_HEALTH = "apps/desktop/src/renderer/src/data/sessionIndexHealth.ts"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
 SHARED_FRAGMENTS = (
@@ -99,6 +101,16 @@ BRANCH_SUMMARY_FRAGMENTS = (
     '概括 {formatCount(summary.abandonedTurnIds.length)} 个被放弃回合 · {formatCount(summary.characters)} 字符。',
     '已处理 ${formatCount(job.processedCharacters ?? 0)}/${formatCount(job.totalCharacters)} 字符',
     '模型请求 ${formatCount(job.modelRequestCount)} 次',
+)
+
+SETTINGS_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    '（共 ${formatCount(indexHealth.count)} 个）',
+)
+
+INDEX_HEALTH_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    'return health.count > 0 ? `${formatCount(health.count)} 个无法读取` : "正常";',
 )
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
@@ -204,6 +216,8 @@ def _structure() -> int:
     checked += _require(BRANCH_DIALOG, BRANCH_FRAGMENTS)
     checked += _require(SIDEBAR, SIDEBAR_FRAGMENTS)
     checked += _require(BRANCH_SUMMARY, BRANCH_SUMMARY_FRAGMENTS)
+    checked += _require(SETTINGS, SETTINGS_FRAGMENTS)
+    checked += _require(INDEX_HEALTH, INDEX_HEALTH_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)

@@ -1,3 +1,5 @@
+import { formatCount } from "@boss-harness/shared";
+
 /**
  * `config/read` 中的会话索引健康度。
  *
@@ -45,5 +47,5 @@ export function readSessionIndexHealth(config: unknown): SessionIndexHealth | nu
 /** 设置页「会话索引」一行的状态文字；未报告不能写成正常。 */
 export function sessionIndexHealthLabel(health: SessionIndexHealth | null): string {
   if (!health) return "未报告";
-  return health.count > 0 ? `${health.count} 个无法读取` : "正常";
+  return health.count > 0 ? `${formatCount(health.count)} 个无法读取` : "正常";
 }

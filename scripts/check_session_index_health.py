@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 HEALTH = "apps/desktop/src/renderer/src/data/sessionIndexHealth.ts"
 KERNEL = "harness/src"
+SHARED = "packages/shared/src/index.ts"
 
 # 无法解析的会话日志：首行不是完整 JSON，内核跳过索引并记入诊断。
 DAMAGED_LOG = b'{"broken": \n'
@@ -34,7 +35,7 @@ DAMAGED_LOG = b'{"broken": \n'
 FOREIGN_NAMES = ("not-a-thread.jsonl", "a" * 13 + ".jsonl", "A" * 12 + ".jsonl")
 
 KERNEL_EXPECTED = 6
-NODE_EXPECTED = 31
+NODE_EXPECTED = 33
 
 NODE_SCRIPT = """\
 import { readFileSync } from "node:fs";
@@ -72,7 +73,9 @@ expect(
   "内核少量损坏原样读出",
   same(readSessionIndexHealth(kernel.few), { count: kernel.fewIds.length, ids: kernel.fewIds }),
 );
-expect("内核少量损坏的文案", labelOf(kernel.few) === `${kernel.fewIds.length} 个无法读取`);
+expect("内核少量损坏的文案", labelOf(kernel.few) === `${kernel.fewIds.length.toLocaleString("zh-CN")} 个无法读取`);
+expect("一千以上使用千分位", labelOf({ unreadableThreadCount: 1234, unreadableThreadIds: [] }) === "1,234 个无法读取");
+expect("九百九十九不加分隔符", labelOf({ unreadableThreadCount: 999, unreadableThreadIds: [] }) === "999 个无法读取");
 expect("内核超过上限时计数完整", (readSessionIndexHealth(kernel.many) as any).count === kernel.total);
 expect("内核截断数量与桌面上限一致", kernel.many.unreadableThreadIds.length === SESSION_INDEX_MAX_IDS);
 expect("内核超过上限时 id 全部保留", same((readSessionIndexHealth(kernel.many) as any).ids, kernel.manyIds));
@@ -133,6 +136,7 @@ console.log(`PASS ${passed}`);
 """
 
 FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
     "export interface SessionIndexHealth {",
     "count: number;",
     "ids: string[];",
@@ -157,7 +161,7 @@ FRAGMENTS = (
     "return { count, ids };",
     "export function sessionIndexHealthLabel(health: SessionIndexHealth | null): string {",
     'if (!health) return "未报告";',
-    'return health.count > 0 ? `${health.count} 个无法读取` : "正常";',
+    'return health.count > 0 ? `${formatCount(health.count)} 个无法读取` : "正常";',
 )
 
 ORDERED = (
@@ -179,7 +183,7 @@ ORDERED = (
     (
         "export function sessionIndexHealthLabel(health: SessionIndexHealth | null): string {",
         'if (!health) return "未报告";',
-        'return health.count > 0 ? `${health.count} 个无法读取` : "正常";',
+        'return health.count > 0 ? `${formatCount(health.count)} 个无法读取` : "正常";',
     ),
 )
 
@@ -303,12 +307,23 @@ def _kernel_checks() -> tuple[int, dict]:
 
 def _check_behaviors() -> int:
     source = _read(HEALTH)
-    if "\nimport " in f"\n{source}":
-        raise ValueError(f"{HEALTH} 新增了导入，需要更新运行时驱动")
+    if '\nimport { formatCount } from "@boss-harness/shared";\n' not in f"\n{source}":
+        raise ValueError(f"{HEALTH} 的计数文案必须经共享 formatCount")
+    stripped = source.replace('import { formatCount } from "@boss-harness/shared";\n', "", 1)
+    if "\nimport " in f"\n{stripped}":
+        raise ValueError(f"{HEALTH} 新增了未改写的导入，需要更新运行时驱动")
     checked, payload = _kernel_checks()
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        (folder / "sessionIndexHealth.ts").write_text(source, encoding="utf-8")
+        (folder / "sessionIndexHealth.ts").write_text(
+            source.replace(
+                'from "@boss-harness/shared"',
+                'from "./shared.ts"',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
         responses = folder / "kernel.json"
         responses.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         harness = folder / "harness.ts"
@@ -328,8 +343,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_session_index_health.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_session_index_health.py")
-    if "共 42 项结构、37 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_session_index_health.py 检查 42 项结构、37 项行为")
+    if "共 43 项结构、39 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_session_index_health.py 检查 43 项结构、39 项行为")
     return 2
 
 

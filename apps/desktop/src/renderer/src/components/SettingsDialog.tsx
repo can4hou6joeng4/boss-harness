@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PROTOCOL_VERSION, type AutoCompactionSource } from "@boss-harness/protocol";
+import { formatCount } from "@boss-harness/shared";
 import { modalReturnTarget, modalTriggerSource, modalTriggerUsable, shouldRepairModalFocus } from "../data/modalFocus";
 import { isTopModal, popModal, pushModal } from "../data/modalStack";
 import appIcon from "../../../../resources/icon.png";
@@ -782,7 +783,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                     <h3>有会话文件无法建立索引</h3>
                     <p>这些会话文件无法解析，已被跳过索引；原始日志没有被修改或删除，其余会话不受影响。</p>
                     {indexHealth.ids.length > 0 && (
-                      <p>会话 id：<code>{indexHealth.ids.slice(0, 5).join("、")}</code>{indexHealth.count > 5 ? `（共 ${indexHealth.count} 个）` : ""}</p>
+                      <p>会话 id：<code>{indexHealth.ids.slice(0, 5).join("、")}</code>{indexHealth.count > 5 ? `（共 ${formatCount(indexHealth.count)} 个）` : ""}</p>
                     )}
                     <p>退出应用后可运行 <code>boss-harness --repair-state</code>，在备份索引后从原始日志重建；修复不会改写日志内容。</p>
                   </div></div>

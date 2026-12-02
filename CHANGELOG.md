@@ -1,3 +1,9 @@
+## 0.2.0-rc.1107 - 2026-12-02
+
+- 会话索引的数量也使用千分位（[Issue #4370](https://github.com/can4hou6joeng4/boss-harness/issues/4370)）：设置页「会话索引」把完整的无法读取数量直接拼成「1234 个无法读取」和「共 1234 个」，侧栏里同一批会话数量已经分组。内核只返回最多 20 个 id，计数本身没有小于 1000 的上限。现在状态行和「共 N 个」都经 `formatCount`，小于 1000 不加分隔符；列出的会话 id 仍最多 5 个。使用指南同步说明。
+- `scripts/check_session_index_health.py` 扩展为 43 项结构、39 项行为，文案改由真实 `formatCount` 核对；`scripts/check_format_count.py` 扩展为 57 项结构，固定这两处片段。
+- 源码候选更新为 npm `0.2.0-rc.1107` 和 Python `0.2.0rc1107`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1106 - 2026-12-02
 
 - 摘要暂停的状态改为「未完成」（[Issue #4368](https://github.com/can4hou6joeng4/boss-harness/issues/4368)）：内核在摘要失败或取消时都把后续消息暂停为 `COMPACTION_FAILED`。rc.1105 让说明与状态都写「摘要失败」，取消摘要也会被说成失败。现在状态和三条说明都以「摘要未完成，已暂停」开头，与导出会话的暂停原因一致；后半句的下一步不变，暂停原因码不变。使用指南写明失败和取消共用这套词。

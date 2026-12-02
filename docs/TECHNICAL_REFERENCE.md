@@ -93,7 +93,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_format_count.py`
 
-`scripts/check_format_count.py` 核对计数与字节数的统一展示：`packages/shared/src/index.ts` 的 `formatCount` 必须固定 `zh-CN` 千分位，并对非数字与非有限数（`NaN`、`Infinity`）返回空串；渲染层不得再直接调用 `toLocaleString("zh-CN")`。运行状态面板的计数、队列摘要与自动压缩保留目标必须经 `formatCount`，不得再自建 `Intl.NumberFormat`；任务队列的标题、截断说明与读屏播报也经 `formatCount`；工具结果分段范围的起点、终点与总长度同样经 `formatCount`，不再把 `16384` 与上一行的「16,384」并列；会话分支弹窗的失效摘要数、端点数、已结束回合数与截断时的已载入回合数也经 `formatCount`，与上下文面板的同一失效摘要数一致；侧栏会话行的队列徽标与悬停说明同样经 `formatCount`，待处理总数、排队、投递中与暂停不再和任务队列标题的同一个总数分成两种写法；「待你处理」标题、项目行聊天数、显示选项中的已隐藏与已归档数量以及「已归档」标题也经 `formatCount`；被放弃分支摘要标注的回合数与字数、摘要进度的已处理字数和模型请求次数也经 `formatCount`，单位与上下文面板一样使用「字符」；输入区附件芯片必须经 `attachmentSizeText`，不足 1000 字节按字节显示，达到后按十进制 KB 就近取整（10 KB 以下保留一位小数），非有限数与负数返回空串，不得再把字节数除以 1000 向上取整。Node 直接加载真实函数核对 12 项计数行为与 18 项附件大小行为：计数覆盖 0、999、1000、1,234,567 的千分位、负数、小数，以及 `NaN`、正负 `Infinity`、字符串、`null` 与 `undefined` 的空串回退；附件大小覆盖 0 / 999 / 1000 字节的分档、1.5 KB 与 2 KB 的取整、10 KB 边界、204,800 字节的 205 KB、199,999 / 200,000 / 200,001 字节同为 200 KB、999,999 字节的 1000 KB，以及负数、`NaN`、`Infinity` 与非数字的空串回退。
+`scripts/check_format_count.py` 核对计数与字节数的统一展示：`packages/shared/src/index.ts` 的 `formatCount` 必须固定 `zh-CN` 千分位，并对非数字与非有限数（`NaN`、`Infinity`）返回空串；渲染层不得再直接调用 `toLocaleString("zh-CN")`。运行状态面板的计数、队列摘要与自动压缩保留目标必须经 `formatCount`，不得再自建 `Intl.NumberFormat`；任务队列的标题、截断说明与读屏播报也经 `formatCount`；工具结果分段范围的起点、终点与总长度同样经 `formatCount`，不再把 `16384` 与上一行的「16,384」并列；会话分支弹窗的失效摘要数、端点数、已结束回合数与截断时的已载入回合数也经 `formatCount`，与上下文面板的同一失效摘要数一致；侧栏会话行的队列徽标与悬停说明同样经 `formatCount`，待处理总数、排队、投递中与暂停不再和任务队列标题的同一个总数分成两种写法；「待你处理」标题、项目行聊天数、显示选项中的已隐藏与已归档数量以及「已归档」标题也经 `formatCount`；被放弃分支摘要标注的回合数与字数、摘要进度的已处理字数和模型请求次数也经 `formatCount`，单位与上下文面板一样使用「字符」；设置页会话索引的「N 个无法读取」与「共 N 个」也经 `formatCount`；输入区附件芯片必须经 `attachmentSizeText`，不足 1000 字节按字节显示，达到后按十进制 KB 就近取整（10 KB 以下保留一位小数），非有限数与负数返回空串，不得再把字节数除以 1000 向上取整。Node 直接加载真实函数核对 12 项计数行为与 18 项附件大小行为：计数覆盖 0、999、1000、1,234,567 的千分位、负数、小数，以及 `NaN`、正负 `Infinity`、字符串、`null` 与 `undefined` 的空串回退；附件大小覆盖 0 / 999 / 1000 字节的分档、1.5 KB 与 2 KB 的取整、10 KB 边界、204,800 字节的 205 KB、199,999 / 200,000 / 200,001 字节同为 200 KB、999,999 字节的 1000 KB，以及负数、`NaN`、`Infinity` 与非数字的空串回退。
 
 ### `check_duration_parity.py`
 
@@ -541,7 +541,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_session_index_health.py`
 
-`scripts/check_session_index_health.py` 核对会话索引健康度的读数与设置页文案：配置必须是对象，`unreadableThreadCount` 必须是非负安全整数，否则返回 `null`；计数为零却列出不可读 id 是矛盾响应，同样返回 `null`；有计数时只收集 1–64 字符的字符串 id，去重后按 `SESSION_INDEX_MAX_IDS = 20` 截断。文案三态为「未报告」「N 个无法读取」「正常」，未报告不得写成正常。行为侧先在临时状态目录中真实构造 `ApplicationService`（`provider=none`，不联网），写入损坏的会话日志后读取 `config/read`：计数完整不随截断、id 按字典序截断到 `MAX_UNREADABLE_THREAD_IDS`、不符合会话 id 形状的文件名不计入、删除后不残留；再把真实 `sessionIndexHealth.ts` 复制到临时目录由 Node 直接加载，核对这些真实响应读出的计数、id 与文案，内核截断数量与桌面上限一致，以及非对象、安全整数、零计数矛盾、去重与截断名额的边界。共 42 项结构、37 项行为。检查不渲染设置页，组件里「最多列出 5 个 id」的截取不在范围内。
+`scripts/check_session_index_health.py` 核对会话索引健康度的读数与设置页文案：配置必须是对象，`unreadableThreadCount` 必须是非负安全整数，否则返回 `null`；计数为零却列出不可读 id 是矛盾响应，同样返回 `null`；有计数时只收集 1–64 字符的字符串 id，去重后按 `SESSION_INDEX_MAX_IDS = 20` 截断。文案三态为「未报告」「N 个无法读取」「正常」，数量经 `formatCount`，未报告不得写成正常。行为侧先在临时状态目录中真实构造 `ApplicationService`（`provider=none`，不联网），写入损坏的会话日志后读取 `config/read`：计数完整不随截断、id 按字典序截断到 `MAX_UNREADABLE_THREAD_IDS`、不符合会话 id 形状的文件名不计入、删除后不残留；再把真实 `sessionIndexHealth.ts` 复制到临时目录由 Node 直接加载，核对这些真实响应读出的计数、id 与文案，内核截断数量与桌面上限一致，以及非对象、安全整数、零计数矛盾、去重与截断名额的边界。共 43 项结构、39 项行为。检查不渲染设置页，组件里「最多列出 5 个 id」的截取不在范围内。
 
 ### `check_queue_status.py`
 
