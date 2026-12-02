@@ -20,6 +20,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 FRAGMENTS = (
     " * 把 `context/read.breakdown` 拆成可展示的构成项。",
     "export interface ContextBreakdownPart {",
+    "share: number;",
     "export interface ContextBreakdown {",
     "const count = (value: unknown): number | undefined =>",
     'typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;',
@@ -37,8 +38,14 @@ FRAGMENTS = (
     'key: "messages", label: "消息历史", tokens: messages',
     'key: "tools", label: "工具定义", tokens: tools',
     'key: "options", label: "选项", tokens: options',
-    "const total = parts.reduce((sum, part) => sum + part.tokens, 0);",
-    "return total > 0 ? { calibrated: baseline !== undefined, parts, total } : null;",
+    "const total = units.reduce((sum, part) => sum + part.tokens, 0);",
+    "if (total <= 0) return null;",
+    "const exact = part.tokens / total * 100;",
+    "const share = Math.floor(exact);",
+    "return { share, remainder: exact - share };",
+    "let leftover = 100 - shares.reduce((sum, item) => sum + item.share, 0);",
+    "current.share += 1;",
+    "share: shares[index]?.share ?? 0,",
 )
 
 NODE_SCRIPT = r"""
@@ -47,7 +54,8 @@ const { contextBreakdown } = await import(pathToFileURL(process.argv[1]).href);
 const shape = value => value === null ? null : {
   calibrated: value.calibrated,
   total: value.total,
-  parts: value.parts.map(part => [part.key, part.label, part.tokens]),
+  parts: value.parts.map(part => [part.key, part.label, part.tokens, part.share]),
+  shareSum: value.parts.reduce((sum, part) => sum + part.share, 0),
 };
 const result = {
   cases: [
@@ -79,17 +87,18 @@ process.stdout.write(JSON.stringify(result));
 """
 
 
-def _part(key, label, tokens):
-    return [key, label, tokens]
+def _part(key, label, tokens, share):
+    return [key, label, tokens, share]
 
 
 BASELINE = {
     "calibrated": True,
     "total": 150,
-    "parts": [_part("usageBaseline", "历史用量基线", 100), _part("messages", "新增消息", 50)],
+    "parts": [_part("usageBaseline", "历史用量基线", 100, 67), _part("messages", "新增消息", 50, 33)],
+    "shareSum": 100,
 }
-UNITS = [_part("system", "系统提示", 10), _part("messages", "消息历史", 20),
-         _part("tools", "工具定义", 30), _part("options", "选项", 40)]
+UNITS = [_part("system", "系统提示", 10, 10), _part("messages", "消息历史", 20, 20),
+         _part("tools", "工具定义", 30, 30), _part("options", "选项", 40, 40)]
 EXPECTED = (
     None,
     None,
@@ -97,21 +106,21 @@ EXPECTED = (
     None,
     None,
     BASELINE,
-    {"calibrated": True, "total": 5, "parts": [_part("usageBaseline", "历史用量基线", 0), _part("messages", "新增消息", 5)]},
+    {"calibrated": True, "total": 5, "parts": [_part("usageBaseline", "历史用量基线", 0, 0), _part("messages", "新增消息", 5, 100)], "shareSum": 100},
     None,
     None,
     None,
-    {"calibrated": True, "total": 100, "parts": [_part("usageBaseline", "历史用量基线", 100), _part("messages", "新增消息", 0)]},
-    {"calibrated": True, "total": 100, "parts": [_part("usageBaseline", "历史用量基线", 100), _part("messages", "新增消息", 0)]},
-    {"calibrated": False, "total": 100, "parts": UNITS},
+    {"calibrated": True, "total": 100, "parts": [_part("usageBaseline", "历史用量基线", 100, 100), _part("messages", "新增消息", 0, 0)], "shareSum": 100},
+    {"calibrated": True, "total": 100, "parts": [_part("usageBaseline", "历史用量基线", 100, 100), _part("messages", "新增消息", 0, 0)], "shareSum": 100},
+    {"calibrated": False, "total": 100, "parts": UNITS, "shareSum": 100},
     None,
-    {"calibrated": False, "total": 21, "parts": [_part("system", "系统提示", 0), _part("messages", "消息历史", 20), _part("tools", "工具定义", 0), _part("options", "选项", 1)]},
+    {"calibrated": False, "total": 21, "parts": [_part("system", "系统提示", 0, 0), _part("messages", "消息历史", 20, 95), _part("tools", "工具定义", 0, 0), _part("options", "选项", 1, 5)], "shareSum": 100},
     None,
     None,
     None,
-    {"calibrated": False, "total": 100, "parts": UNITS},
-    {"calibrated": False, "total": 10, "parts": [_part("system", "系统提示", 1), _part("messages", "消息历史", 2), _part("tools", "工具定义", 3), _part("options", "选项", 4)]},
-    {"calibrated": False, "total": 10, "parts": [_part("system", "系统提示", 1), _part("messages", "消息历史", 2), _part("tools", "工具定义", 3), _part("options", "选项", 4)]},
+    {"calibrated": False, "total": 100, "parts": UNITS, "shareSum": 100},
+    {"calibrated": False, "total": 10, "parts": [_part("system", "系统提示", 1, 10), _part("messages", "消息历史", 2, 20), _part("tools", "工具定义", 3, 30), _part("options", "选项", 4, 40)], "shareSum": 100},
+    {"calibrated": False, "total": 10, "parts": [_part("system", "系统提示", 1, 10), _part("messages", "消息历史", 2, 20), _part("tools", "工具定义", 3, 30), _part("options", "选项", 4, 40)], "shareSum": 100},
     None,
 )
 
@@ -173,8 +182,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_context_breakdown.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_breakdown.py")
-    if "共 21 项结构、22 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_breakdown.py 检查 21 项结构、21 项行为")
+    if "共 28 项结构、22 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_context_breakdown.py 检查 28 项结构、22 项行为")
     return 2
 
 

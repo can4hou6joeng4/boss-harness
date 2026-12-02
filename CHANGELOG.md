@@ -1,3 +1,9 @@
+## 0.2.0-rc.1083 - 2026-12-02
+
+- 上下文构成占比取整后相加恰好为 100（[Issue #4320](https://github.com/can4hou6joeng4/boss-harness/issues/4320)）：输入构成条的读屏文案此前在界面里逐项 `Math.round(tokens / total * 100)`，三项各占三分之一时读出来是「33%、33%、33%」，与色条的精确比例也对不上。现在 `contextBreakdown` 在返回每段 token 的同时给出 `share`，按最大余数法把四舍五入的差额补到余数最大的项上，成功结果的占比之和恒为 100；面板改用该值，不再自行取整。
+- `scripts/check_context_breakdown.py` 扩展为 28 项结构、22 项行为，每个成功用例同时核对占比之和为 100。
+- 源码候选更新为 npm `0.2.0-rc.1083` 和 Python `0.2.0rc1083`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1082 - 2026-12-02
 
 - 运行状态面板与输入区附件的数字展示接到统一口径（[Issue #4318](https://github.com/can4hou6joeng4/boss-harness/issues/4318)）：面板此前自建 `Intl.NumberFormat("en-US")`，与用量、技能字节数走的 `formatCount` 不是同一实现，非有限数会显示成 `NaN`；附件芯片把字节数除以 1000 再向上取整，500 字节显示成「1 KB」，刚好 200,000 字节的文件显示成「201 KB」，看起来超过了「每个文件不超过 200 KB」的上限。面板计数改为经 `formatCount`，必有字段非有限数留空、可选字段回退「未提供」；附件大小不足 1000 字节按字节显示，达到后按十进制 KB 就近取整，10 KB 以下保留一位小数，200,000 字节显示为「200 KB」。
