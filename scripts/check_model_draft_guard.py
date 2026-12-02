@@ -5,8 +5,8 @@
 未保存的修改要先确认。`modelDraftGuard.ts` 保持纯函数：端点与模型按主进程的
 保存语义去掉首尾空白后比较，输入凭据或勾选清除都算修改，草稿或权威视图尚未
 就绪时不报告未保存。`ConnectionSettings` 向 `SettingsDialog` 上报状态并在卸载
-时复位，`SettingsDialog` 的关闭、切换分区与打开快捷键共用守卫。本脚本静态核对
-接线与反向条件，并用 Node 直接加载真实模块覆盖边界。
+时复位，`SettingsDialog` 的关闭、切换分区、打开快捷键与登录入口共用守卫。本脚本
+静态核对接线与反向条件，并用 Node 直接加载真实模块覆盖边界。
 """
 
 from __future__ import annotations
@@ -50,6 +50,10 @@ DIALOG_FRAGMENTS = (
     # 打开快捷键会关闭设置页，同样不能绕过模型草稿。
     '    if (unsavedDraft && draftGuard?.kind !== "shortcuts") { setDraftGuard({ kind: "shortcuts" }); return; }',
     'draftGuard.kind === "shortcuts" ? "有未保存的模型配置；再次点击将丢弃修改并打开快捷键。"',
+    # 登录入口同样会收起设置并离开当前分区，确认后才放行。
+    '    if (unsavedDraft && draftGuard?.kind !== "login") { setDraftGuard({ kind: "login" }); return; }',
+    'draftGuard.kind === "login" ? "有未保存的模型配置；再次点击将丢弃修改并进入登录。"',
+    "onLogin={onLogin ? requestLogin : undefined}",
     "onModelDraftDirtyChange={setModelDraftDirty}",
     "data-model-draft-guard",
 )
@@ -118,16 +122,19 @@ def _check_structure() -> int:
     structure += _expect(FORM_FRAGMENTS, _read(FORM), FORM)
     structure += _expect(DIALOG_FRAGMENTS, _read(DIALOG), DIALOG)
     dialog = _read(DIALOG)
-    if dialog.count("unsavedDraft &&") != 3:
-        raise ValueError(f"{DIALOG} 的关闭、切换分区与打开快捷键必须同时考虑模型草稿（当前 {dialog.count('unsavedDraft &&')} 处）")
+    if dialog.count("unsavedDraft &&") != 4:
+        raise ValueError(f"{DIALOG} 的关闭、切换分区、打开快捷键与登录必须同时考虑模型草稿（当前 {dialog.count('unsavedDraft &&')} 处）")
     structure += 1
     close_body = dialog[dialog.index("const requestClose = (): void => {"):dialog.index("const selectSection = (next: SettingsSection): void => {")]
     section_body = dialog[dialog.index("const selectSection = (next: SettingsSection): void => {"):dialog.index("// Esc 与关闭按钮、遮罩走同一守卫")]
-    shortcuts_body = dialog[dialog.index("const openShortcuts = (): void => {"):dialog.index("if (!isOpen) return null;")]
-    for name, body in (("关闭", close_body), ("切换分区", section_body), ("打开快捷键", shortcuts_body)):
+    shortcuts_body = dialog[dialog.index("const openShortcuts = (): void => {"):dialog.index("const requestLogin = (): void => {")]
+    login_body = dialog[dialog.index("const requestLogin = (): void => {"):dialog.index("if (!isOpen) return null;")]
+    for name, body in (("关闭", close_body), ("切换分区", section_body), ("打开快捷键", shortcuts_body), ("登录", login_body)):
         if body.index("if (compactionSaving) return;") > body.index("unsavedDraft"):
             raise ValueError(f"{DIALOG} 的{name}守卫必须在保存压缩策略期间直接返回")
-    structure += 3
+    if "onClose()" in login_body:
+        raise ValueError(f"{DIALOG} 的登录守卫不得主动关闭设置：登录入口失败时设置必须保持打开")
+    structure += 5
     return structure
 
 

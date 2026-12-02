@@ -95,7 +95,7 @@ CHAIN_FRAGMENTS = {
         "/** 任意会话中正在运行的回合数；模型配置重启内核前据此要求确认。 */",
         "runningThreadCount?: number;",
         "runningThreadCount = 0",
-        "<ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange} onLogin={onLogin} onModelDraftDirtyChange={setModelDraftDirty} />",
+        "<ConnectionSettings harnessUp={harnessUp} runningThreadCount={runningThreadCount} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={onModelPendingRestartChange} onLogin={onLogin ? requestLogin : undefined} onModelDraftDirtyChange={setModelDraftDirty} />",
     ),
 }
 
