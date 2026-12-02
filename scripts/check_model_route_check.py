@@ -64,6 +64,18 @@ RESTART_START_FLOW = """    // 新一次重启：作废上一次重启后仍在�
 SAVE_INVALIDATE_FLOW = """        // 保存后配置尚未生效：在途的线路核对来自旧配置，不能覆盖保存回执。
         invalidateAttempts(routeAttempt.current);"""
 
+# 保存被拒绝或请求失败同样作废在途核对：旧线路结论不能覆盖拒绝或失败说明。
+SAVE_REJECT_FLOW = """        if (!result.ok) {
+          // 保存被内核拒绝：在途核对不能覆盖拒绝说明。
+          invalidateAttempts(routeAttempt.current);
+          setModelNotice(result.message);
+          return;
+        }"""
+
+SAVE_ERROR_FLOW = """        // 保存请求失败：在途核对不能覆盖失败提示。
+        invalidateAttempts(routeAttempt.current);
+        setModelNotice(`保存模型配置失败：${harnessErrorText(cause)}。`);"""
+
 # 重新连接同样重建内核：成功分支必须核对新内核的线路，替换旧结论与失败文案。
 RECONNECT_FLOW = """      // 与「重启内核」同样核对新内核的线路：旧结论（含重启失败文案）不能留在这里。
       if (status.running) void verifyKernelRoute();"""
@@ -79,6 +91,8 @@ FORM_FRAGMENTS = (
     RESTART_FLOW,
     RESTART_START_FLOW,
     SAVE_INVALIDATE_FLOW,
+    SAVE_REJECT_FLOW,
+    SAVE_ERROR_FLOW,
     RECONNECT_FLOW,
     'className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`}',
 )

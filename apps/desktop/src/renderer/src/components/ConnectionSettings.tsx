@@ -228,7 +228,12 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       .then(result => {
         if (!mounted.current) return;
         setModelSaving(false);
-        if (!result.ok) { setModelNotice(result.message); return; }
+        if (!result.ok) {
+          // 保存被内核拒绝：在途核对不能覆盖拒绝说明。
+          invalidateAttempts(routeAttempt.current);
+          setModelNotice(result.message);
+          return;
+        }
         setModelView(result.view);
         setModelDraft(modelDraftOf(result.view));
         setModelKeys({ openai: "", anthropic: "" });
@@ -248,6 +253,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       .catch(cause => {
         if (!mounted.current) return;
         setModelSaving(false);
+        // 保存请求失败：在途核对不能覆盖失败提示。
+        invalidateAttempts(routeAttempt.current);
         setModelNotice(`保存模型配置失败：${harnessErrorText(cause)}。`);
       });
   };
