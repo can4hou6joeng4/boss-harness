@@ -1,3 +1,9 @@
+## 0.2.0-rc.1074 - 2026-12-02
+
+- 关窗确认期间的退出请求不再被静默吞掉（[Issue #4299](https://github.com/can4hou6joeng4/boss-harness/issues/4299)）：macOS 设置页有未保存修改时，关闭窗口会弹出「关闭 BOSS Harness 窗口」sheet 并占用共享的 `quitPromptOpen`；此时按 Cmd+Q 或从菜单退出，`confirmQuit` 在 `preventDefault` 后直接返回，请求被丢弃，选择「放弃并关闭」后应用仍驻留，必须再退出一次。现在把这类退出请求记录为待处理：放弃关闭或确认框无法显示而关闭窗口后，延迟重新发起 `app.quit()` 进入正常退出判断（有运行回合或其他未保存修改时再确认一次，否则直接退出）；「继续编辑」按用户决定丢弃该请求，退出确认自身的结算也会清除残留标记。
+- 真实 Electron 离线探针（隔离 userData、拦截非本机网络、内核替换为不启动进程的替身）核对修复前后：旧版在关窗确认期间 `app.quit()` 被吞，放弃关闭后窗口销毁但应用驻留；修复后同一路径在放弃关闭后直接退出，`will-quit` / `quit` 正常触发。另核对「继续编辑」保留窗口并丢弃请求、随后再次 Cmd+Q 正常进入退出确认，以及未在确认期间退出的普通关窗路径；物理按键与非本机平台分支仍为模拟。`check_lifecycle.py` 固定关窗结算顺序，生命周期防护 114 → 117 项；桌面指南与技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1074` 和 Python `0.2.0rc1074`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1073 - 2026-12-02
 
 - 合并升级五个 GitHub Actions 主版本（[Issue #4298](https://github.com/can4hou6joeng4/boss-harness/issues/4298)）：`checkout` v4 → v7、`setup-node` v4 → v7、`setup-python` v5 → v7、`upload-artifact` v4 → v7、`dependency-review-action` v4 → v5，覆盖两个工作流的九处 `uses`。触发条件、权限、并发、超时、npm 缓存与 `persist-credentials: false` 不变；Dependabot 的五个独立分支不再逐项合并。本分支最新的远程运行会在一次 CI 中实际执行全部升级后的 action，包括 `python-dist` 产物上传与依赖审查；主干 Build 在合并后另行确认。

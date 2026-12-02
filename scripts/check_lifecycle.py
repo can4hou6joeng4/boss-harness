@@ -46,6 +46,7 @@ QUIT_FRAGMENTS = (
 HARNESS_FRAGMENTS = (
     "let quitConfirmed = false;",
     "let quitPromptOpen = false;",
+    "let quitPendingAfterClose = false;",
     "let quitClosing = false;",
     "let quitReady = false;",
     "const unsavedDraftWindows = new WeakMap<BrowserWindow, boolean>();",
@@ -54,7 +55,7 @@ HARNESS_FRAGMENTS = (
     "const content = quitConfirmationContent(turnStartedAt.size, unsavedDraftCount());",
     "if (!content) return true;",
     "event.preventDefault();",
-    "if (quitPromptOpen) return false;",
+    "if (quitPromptOpen) {\n    // 这里的确认框可能是关窗确认；由关窗结算决定继续退出还是随「继续编辑」丢弃。\n    quitPendingAfterClose = true;\n    return false;\n  }",
     "quitPromptOpen = true;",
     "const parent = [...windows].find((window) => !window.isDestroyed());",
     "prompt = parent ? dialog.showMessageBox(parent, content) : dialog.showMessageBox(content);",
@@ -62,7 +63,7 @@ HARNESS_FRAGMENTS = (
     "void prompt.then(({ response }) => {",
     "if (response !== 1) { revealWindow(); return; }",
     "if (response !== 1) { revealWindow(); return; }\n    quitConfirmed = true;\n    app.quit();",
-    "}, () => {\n    // 确认框无法显示或完成时按用户明确的退出意图继续退出，避免应用无法关闭。\n    quitPromptOpen = false;\n    quitConfirmed = true;\n    app.quit();\n  });",
+    "}, () => {\n    // 确认框无法显示或完成时按用户明确的退出意图继续退出，避免应用无法关闭。\n    quitPromptOpen = false;\n    quitPendingAfterClose = false;\n    quitConfirmed = true;\n    app.quit();\n  });",
     "app.quit();",
     "if (!confirmQuit(event)) return;",
     "platformLogin.cancel(); diagnostics?.reset(); diagnostics = null; startupCheckTarget = null;",
@@ -216,7 +217,8 @@ def check_lifecycle() -> int:
             "const content = quitConfirmationContent(turnStartedAt.size, unsavedDraftCount());",
             "if (!content) return true;",
             "event.preventDefault();",
-            "if (quitPromptOpen) return false;",
+            "if (quitPromptOpen) {",
+            "quitPendingAfterClose = true;",
             "quitPromptOpen = true;",
             "void prompt.then(({ response }) => {",
             "if (response !== 1) { revealWindow(); return; }",
@@ -239,6 +241,33 @@ def check_lifecycle() -> int:
         ),
         harness[close_start:close_end],
         f"{HARNESS} 的关窗确认",
+    )
+    # 关窗结算：先记录退出意图再关闭窗口；放弃关闭后重新发起退出，继续编辑则丢弃。
+    checked += _ordered(
+        (
+            "void prompt.then(({ response }) => {\n"
+            "      quitPromptOpen = false;\n"
+            "      // 关窗确认期间的退出请求只在放弃关闭后继续；选择「继续编辑」按用户决定丢弃。\n"
+            "      const quitAfterClose = quitPendingAfterClose;\n"
+            "      quitPendingAfterClose = false;\n"
+            "      if (response !== 1) { window.show(); window.focus(); return; }\n"
+            "      closeApproved = true;\n"
+            "      unsavedDraftWindows.set(window, false);\n"
+            "      window.close();\n"
+            "      if (quitAfterClose) setImmediate(() => app.quit());\n"
+            "    }, () => {\n"
+            "      // 确认框无法显示时按用户明确的关闭意图继续，避免窗口无法关闭。\n"
+            "      quitPromptOpen = false;\n"
+            "      const quitAfterClose = quitPendingAfterClose;\n"
+            "      quitPendingAfterClose = false;\n"
+            "      closeApproved = true;\n"
+            "      unsavedDraftWindows.set(window, false);\n"
+            "      window.close();\n"
+            "      if (quitAfterClose) setImmediate(() => app.quit());\n"
+            "    });",
+        ),
+        harness[close_start:close_end],
+        f"{HARNESS} 的关窗结算",
     )
     # 退出清理：确认通过后先拦住本次退出，清理自检并等待 Host 关闭，完成后再放行。
     checked += _ordered(
