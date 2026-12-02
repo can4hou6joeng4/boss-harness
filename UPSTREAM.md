@@ -1,5 +1,9 @@
 # 上游吸收记录
 
+## 工具参数的回放编码（Issue #4287）
+
+对照 Pi MIT 固定提交 `b4899f59ef0fba6507c2e619fd804dcde51920ba` 的 `packages/agent/src/agent-loop.ts`：`prepareToolCall` 在派发前校验参数，并把校验异常转为工具错误结果，让模型继续处理。本项目保持这一错误回传边界；Python 的 JSON 解码可产生非有限浮点与孤立代理项，后续 SDK 编码还可能拒绝这些值，因此额外在助手消息进入执行循环前净化参数，让执行、落库与下一轮回放使用同一副本。工具调用 id 保持原样，协议与允许清单不变。不复制源码、不引入依赖。
+
 ## 高编号描述符的输入等待（Issue #3700）
 
 对照 Pi MIT 固定提交 `b4899f59ef0fba6507c2e619fd804dcde51920ba` 的 `packages/coding-agent/docs/rpc.md` 与 `packages/coding-agent/src/modes/rpc/rpc-mode.ts`：RPC 命令由 Node 输入事件读取，`shutdown()` 先 dispose runtime，再 `detachInput()`、`process.stdin.pause()`，不经过文件描述符集合。
