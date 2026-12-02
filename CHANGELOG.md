@@ -1,3 +1,9 @@
+## 0.2.0-rc.1065 - 2026-12-02
+
+- 状态页同步 `v0.2.0-rc.1064` 发布记录（工程项，[Issue #4282](https://github.com/can4hou6joeng4/boss-harness/issues/4282)）：`docs/STATUS.md` 更新为 rc.1064，聚合 `v0.2.0-rc.1059` 之后合入 `main` 的 5 个用户可见候选（rc.1060–rc.1064），记录四个资产的字节数与 SHA-256、tag 对象 `f1a84765…` → 提交 `6394bc46…`、远程下载复核并与本地构建逐字节一致、wheel 与 sdist 的 59 项内核源码与归档逐字一致、uv Python 3.12 隔离安装两种分发包、归档内桌面构建、发布提交主干 Build（46810654840）；发布后阈值重置 0/5，后续候选只指向滚动记录。`check_status_stability.py` 通过。
+- 「已具备」补充三项稳定事实：退出应用与关闭窗口同样确认未保存的设置草稿、模型配置读取失败时保存不覆盖已有凭据、模型摘要过短或纯占位时按压缩失败处理。
+- 源码候选更新为 npm `0.2.0-rc.1065` 和 Python `0.2.0rc1065`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1064 - 2026-12-02
 
 - 删除会话的通知路径同步清理本地草稿与偏好（[Issue #4278](https://github.com/can4hou6joeng4/boss-harness/issues/4278)）：删除回执只在 `onDeleteSession` 返回成功时清理本机记录，内核已提交删除但回执丢失时结果被视为 `unknown`，该会话的未发送草稿、消息反馈、置顶 / 隐藏 / 别名 / 分组仍留在 localStorage；AppShell 又没有订阅内核已经广播的 `thread/deleted`，回执丢失时通知虽已到达也不会触发清理，残留直到 20 条草稿上限淘汰（外部 CLI 删除不向本进程发通知，仍属该上限兜底的边界）。现在把草稿、反馈与四项本地偏好抽取为幂等的 `forgetSessionLocalState`，删除回执与 `thread/deleted` 通知共用：订阅只读取 `deletedThreadId`，无关事件不触碰本地状态，重复通知与回执双触发安全；已删除 id 仍会阻断迟到回调重建草稿。`unknown` 分支保留列表并提示核对的语义不变。
