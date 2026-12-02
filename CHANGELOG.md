@@ -1,3 +1,9 @@
+## 0.2.0-rc.1061 - 2026-12-02
+
+- 「继承启动环境」的提示与字段覆盖行为一致（[Issue #4270](https://github.com/can4hou6joeng4/boss-harness/issues/4270)）：设置页在 `inherit` 下原本提示「线路、端点与凭据继承启动环境」，但实际注入会先把 inherit 解析为桌面默认线路（通常 openai），保存过的同线路端点、模型与凭据仍覆盖同名环境变量；用户以为环境变量已生效，排查时被提示误导，且保存字段在 inherit 表单中不可见。现在提示说明默认线路按启动环境解析、保存字段仍覆盖同名配置、推理强度以保存值为准，并给出清除入口（切到对应线路清空字段或勾选清除凭据）。
+- `check_model_settings.py` 固定新提示文案，并增加 inherit 下保存 OpenAI / Anthropic 字段覆盖环境的映射用例；变异探针（退回旧提示）exit 2，还原后 exit 0。共 95 项结构、56 项行为，技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1061` 和 Python `0.2.0rc1061`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1060 - 2026-12-02
 
 - 超大重试基数不再让内核启动与自检崩溃（[Issue #4269](https://github.com/can4hou6joeng4/boss-harness/issues/4269)）：`BOSS_HARNESS_RETRY_BASE_MS` 只做下界收敛，设置为超出浮点范围的十进制整数时，`retry_settings_from_environment` 在换算秒数处抛 `OverflowError`；模型 provider 构造与启动自检都会调用该解析，前者让内核启动失败，后者让 `startup_report` 整体抛错、其它检查项的结论也拿不到。该值本来也没有实际意义：`retry_delay` 已把单次退避封顶 8 秒。现在基数按 0–8000ms 收敛，越界标记 `adjusted` 并按 `RETRY_CONFIG_DEFAULTED` 提示，启动与自检不再崩溃。

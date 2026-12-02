@@ -565,7 +565,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
           {MODEL_EFFORTS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>}
-      {modelDraft.provider === "inherit" && <p className="settings-model-note">线路、端点与凭据继承启动环境；这里保存的推理强度仍会覆盖环境中的同名配置。</p>}
+      {modelDraft.provider === "inherit" && <p className="settings-model-note">线路按启动环境的默认线路解析；保存过的同线路端点、模型与凭据仍会覆盖环境中的同名配置，推理强度也以这里保存的值为准。如需让环境变量完全生效，请切到对应线路清空已保存字段或勾选清除凭据。</p>}
       {modelDraft.provider === "none" && <p className="settings-model-note">禁用后内核不发起模型请求，招聘 CLI 与只读工具仍可使用；旧会话需要具体线路才能继续回合。</p>}
       <div className="settings-model-actions">
         <button type="button" className="settings-button" data-model-action="save" ref={modelSaveButton} disabled={modelSaving || modelRestarting || reconnecting} onClick={saveModel}>{modelSaving ? "正在保存" : "保存模型配置"}</button>
