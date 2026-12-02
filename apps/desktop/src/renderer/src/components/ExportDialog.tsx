@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionExportSaveRequest, SessionExportSaveResult } from "@boss-harness/protocol";
-import { safeSlice } from "@boss-harness/shared";
+import { formatCount, safeSlice } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
 import { harnessErrorText } from "../data/harnessBridge";
 import { useClipboardCopy } from "../data/clipboardCopy";
@@ -21,7 +21,7 @@ type Status =
   | { kind: "saved"; result: Extract<SessionExportSaveResult, { saved: true }> }
   | { kind: "error"; message: string };
 
-const number = (value: number) => value.toLocaleString("zh-CN");
+const number = formatCount;
 
 function rpcError(value: unknown): Error | null {
   if (!value || typeof value !== "object" || !("__harnessRpcError" in value)) return null;

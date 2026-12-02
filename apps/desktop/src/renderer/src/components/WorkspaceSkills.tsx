@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import type { SkillDescriptor, SkillProblem, SkillReadResponse } from "@boss-harness/protocol";
 import { harnessErrorText, readSkill, type SkillCatalogState } from "../data/harnessBridge";
 import type { WorkspaceSkillDialog } from "./WorkspaceSkillDialogs";
@@ -56,7 +57,7 @@ export interface WorkspaceSkillsProps {
   savedSkill?: { id: string; token: number } | null;
 }
 
-const byteText = (value: number) => `${value.toLocaleString("zh-CN")} 字节`;
+const byteText = (value: number) => `${formatCount(value)} 字节`;
 
 /**
  * 「技能与工具」页的工作区技能列表、正文与新建 / 编辑 / 删除入口。正文来自 SKILL.md，
@@ -294,7 +295,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
           {detailLoading && <p className="page-empty-note">正在读取技能正文…</p>}
           {detailError && <p className="page-empty-note" role="alert">{detailError}</p>}
           {shownDetail && <pre className="workspace-skill-content">{shownDetail.content}</pre>}
-          <p className="page-empty-note">最多 {(shownDetail?.limitBytes ?? 64 * 1024).toLocaleString("zh-CN")} 字节；仍需在输入区选择后才会作为上下文注入，不改变工具权限。保存修改后下一回合生效。</p>
+          <p className="page-empty-note">最多 {formatCount(shownDetail?.limitBytes ?? 64 * 1024)} 字节；仍需在输入区选择后才会作为上下文注入，不改变工具权限。保存修改后下一回合生效。</p>
         </>}
       </div>
     </div>}

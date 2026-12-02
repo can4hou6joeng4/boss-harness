@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import type { WorkspaceInstructionsState, WorkspaceInstructionsText } from "@boss-harness/protocol";
 import { harnessErrorText, readWorkspaceInstructions } from "../data/harnessBridge";
 import { workspaceInstructionBytesOf, workspaceInstructionStatusOf } from "../data/workspaceInstructions";
@@ -22,7 +23,7 @@ const STATUS_TEXT: Record<WorkspaceInstructionsState["status"], string> = {
   too_large: "超过上限，已忽略",
   unreadable: "无法读取（需普通 UTF-8 文件且不是符号链接），已忽略",
 };
-const number = (value: number) => value.toLocaleString("zh-CN");
+const number = formatCount;
 
 /**
  * 「技能与工具」页的工作区常驻说明：没有活动会话也能查看状态并编辑，

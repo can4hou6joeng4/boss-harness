@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import type { ToolResultReadResponse, ToolResultReference } from "@boss-harness/protocol";
 import { MAX_WHOLE_RESULT_CHARS, readToolResultChunk, readWholeToolResult } from "../data/toolResultReads";
 import { useClipboardCopy } from "../data/clipboardCopy";
@@ -10,7 +11,7 @@ import { shouldFocusToolCopy } from "../data/toolCopyFocus";
 type PageTrigger = "first" | "prev" | "next";
 
 /** 字符数按简体中文区域分组，不随系统区域变成其他分组方式。 */
-const number = (value: number) => value.toLocaleString("zh-CN");
+const number = formatCount;
 
 export function ToolResultDetails({ output, resultRef }: { output?: string; resultRef?: ToolResultReference }) {
   if (resultRef) return <ChunkedResult key={`${resultRef.threadId}:${resultRef.itemId}:${resultRef.sha256}`} reference={resultRef} />;

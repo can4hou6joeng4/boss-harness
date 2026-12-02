@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
 import { WorkspaceInstructionsEditor } from "./WorkspaceInstructionsEditor";
 import type { ContextPanelState } from "../data/useContextPanel";
@@ -29,7 +30,7 @@ export interface ContextPanelProps {
   /** 内核声明 workspaceInstructionsEdit 时显示查看/保存入口。 */
   workspaceEditor?: boolean;
 }
-const number = (value: number) => value.toLocaleString("zh-CN");
+const number = formatCount;
 const usage = (value: Record<string, unknown> | null | undefined) => value ? Object.entries(value)
   .filter(([key, amount]) => typeof amount === "number" && /token|request|cost/i.test(key))
   .map(([key, amount]) => `${key}: ${typeof amount === "number" ? number(amount) : amount}`).join(" · ") || "服务返回了用量记录，未提供可展示的 token 数" : "暂无用量记录";

@@ -1,3 +1,9 @@
+## 0.2.0-rc.1081 - 2026-12-02
+
+- 统一计数与字节数的千分位展示（[Issue #4316](https://github.com/can4hou6joeng4/boss-harness/issues/4316)）：渲染层 11 处各自调用 `toLocaleString("zh-CN")`，区域参数散落且 `NaN` / `Infinity` 会原样显示。`packages/shared` 新增 `formatCount`，固定 `zh-CN` 千分位，非数字与非有限数返回空串；用量、上下文面板、导出、技能编辑与工作区说明改为共用该函数，渲染层不再直接调用 `toLocaleString("zh-CN")`。
+- 新增 `scripts/check_format_count.py`（4 项结构、12 项行为），Node 直接加载真实函数核对千分位与非法值回退，并注册进构建工作流与技术参考；`check_shared_utils.py` 同步固定新函数片段。
+- 源码候选更新为 npm `0.2.0-rc.1081` 和 Python `0.2.0rc1081`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1080 - 2026-12-02
 
 - 状态页同步 `v0.2.0-rc.1079` 发布记录（工程项，[Issue #4314](https://github.com/can4hou6joeng4/boss-harness/issues/4314)）：更新英文摘要与实际预发布入口，记录 rc.1074–rc.1078 的聚合范围、四个资产字节数与 SHA-256、tag 对象 `c6290d64…` → 提交 `3e407715…`、远程下载复核与本地构建逐字节一致、两种分发包的 59 项内核源码对照和隔离安装、归档内桌面构建及发布提交主干 Build（46830748806）；发布后阈值重置 0/5。真实 Electron 验证明确区分关窗确认与 React 19 生产构建的离线验收和模拟分支，保留原生跨平台、真实模型 / 平台与独立安装包的待验收范围。README 保持稳定入口。

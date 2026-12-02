@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import type { SkillDescriptor, SkillReadResponse } from "@boss-harness/protocol";
 import { harnessErrorText, writeSkill } from "../data/harnessBridge";
 import { skillDescriptorOf } from "../data/skillCatalog";
@@ -88,7 +89,7 @@ export function EditSkillDialog(props: Props) {
       <label>SKILL.md 正文
         <textarea value={content} disabled={saving} onChange={event => { setContent(event.target.value); setConfirmClose(false); }} spellCheck={false} />
       </label>
-      <p className={"skill-editor-count" + (overLimit ? " is-over" : "")}>{bytes.toLocaleString("zh-CN")} / {LIMIT_BYTES.toLocaleString("zh-CN")} 字节{overLimit ? "，已超过上限" : ""}</p>
+      <p className={"skill-editor-count" + (overLimit ? " is-over" : "")}>{formatCount(bytes)} / {formatCount(LIMIT_BYTES)} 字节{overLimit ? "，已超过上限" : ""}</p>
       {confirmClose && changed && <p className="skill-editor-warning" role="alert">有未保存的修改；再次关闭将丢弃。</p>}
       {error && <p className="skill-editor-error" role="alert">{error}</p>}
       <div className="dialog-actions">
