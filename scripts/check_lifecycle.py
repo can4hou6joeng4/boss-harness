@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """核对桌面启动接管、单实例与退出确认边界。
 
-存在运行中回合时退出必须先弹原生确认框，默认按钮与 Esc 都落在「继续运行」，确认框
-重复触发只保留一个；确认或无法显示时先拦住本次退出，清理自检并等待 Host 关闭
-（内核关闭卡住时由客户端的两级期限兜底），完成后再真正退出。首次以新名字启动
-时只接管空的新 userData 目录：旧目录非空不覆盖、删除空壳失败就不改名、改名失败保留
+存在运行中回合或未保存的设置修改时退出必须先弹原生确认框，默认按钮与 Esc 都落在
+「继续」侧，确认框重复触发只保留一个；确认或无法显示时先拦住本次退出，清理自检并
+等待 Host 关闭（内核关闭卡住时由客户端的两级期限兜底），完成后再真正退出。设置页有
+未保存修改时关闭窗口同样先确认，重新加载后旧脏状态不再生效。首次以新名字启动时只
+接管空的新 userData 目录：旧目录非空不覆盖、删除空壳失败就不改名、改名失败保留
 旧目录；整个过程不得递归删除或复制用户数据。后启动的实例只激活已有窗口。
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 QUIT = "apps/desktop/src/main/quitConfirmation.ts"
@@ -24,11 +28,16 @@ QUIT_FRAGMENTS = (
     'export type QuitConfirmationOptions = Pick<MessageBoxOptions,',
     '"type" | "title" | "message" | "detail" | "buttons" | "defaultId" | "cancelId" | "noLink">;',
     "const count = Number.isFinite(runningTurns) ? Math.floor(runningTurns) : 0;",
-    "if (count < 1) return null;",
+    "const drafts = Number.isFinite(unsavedDrafts) ? Math.floor(unsavedDrafts) : 0;",
+    "if (count < 1 && drafts < 1) return null;",
+    'message: "有未保存的设置修改",',
+    'detail: "现在退出会丢弃模型配置或自动压缩默认值，包括刚输入的凭据；输入区草稿已保存到本机，不受影响。",',
+    'buttons: ["继续编辑", "放弃并退出"],',
     'type: "warning",',
     'title: "退出 BOSS Harness",',
     'message: count === 1 ? "有 1 个招聘任务正在运行" : `有 ${count} 个招聘任务正在运行`,',
-    'detail: "现在退出会中断正在运行的回合；已排队但尚未开始的后续消息会保留，已执行的招聘操作不会撤回。",',
+    'detail: "现在退出会中断正在运行的回合；已排队但尚未开始的后续消息会保留，已执行的招聘操作不会撤回。"',
+    '"此外，未保存的设置修改（含刚输入的凭据）会丢弃；输入区草稿已保存到本机，不受影响。"',
     'buttons: ["继续运行", "停止并退出"],',
     "defaultId: 0,",
     "cancelId: 0,",
@@ -39,8 +48,10 @@ HARNESS_FRAGMENTS = (
     "let quitPromptOpen = false;",
     "let quitClosing = false;",
     "let quitReady = false;",
+    "const unsavedDraftWindows = new WeakMap<BrowserWindow, boolean>();",
+    "function unsavedDraftCount(): number {",
     "if (quitConfirmed) return true;",
-    "const content = quitConfirmationContent(turnStartedAt.size);",
+    "const content = quitConfirmationContent(turnStartedAt.size, unsavedDraftCount());",
     "if (!content) return true;",
     "event.preventDefault();",
     "if (quitPromptOpen) return false;",
@@ -60,6 +71,17 @@ HARNESS_FRAGMENTS = (
     "host = null; windows.clear();",
     "void closing.catch(() =>",
     "quitReady = true; app.quit();",
+    # 设置页未保存上报：只接收布尔值，关联到具体窗口。
+    'ipcMain.handle("app:unsaved-draft", (event, value: unknown): void => {',
+    "unsavedDraftWindows.set(window, value === true);",
+    # 关窗确认：应用退出流程或已确认的关闭不重复询问。
+    "if (quitReady || quitConfirmed || closeApproved) return;",
+    "if (unsavedDraftWindows.get(window) !== true) return;",
+    "const content = quitConfirmationContent(0, 1);",
+    "prompt = dialog.showMessageBox(window, content);",
+    "closeApproved = true;",
+    "window.close();",
+    "unsavedDraftWindows.delete(window);",
 )
 PROFILE_FRAGMENTS = (
     'import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";',
@@ -84,6 +106,21 @@ INDEX_FRAGMENTS = (
 )
 
 
+NODE_QUIT_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { quitConfirmationContent } = await import(pathToFileURL(process.argv[2]).href);
+const content = (turns, drafts) => quitConfirmationContent(turns, drafts);
+process.stdout.write(JSON.stringify({
+  idle: content(0, 0),
+  idleNotNumbers: content(Number.NaN, Number.NaN),
+  draftOnly: content(0, 1),
+  draftFraction: content(0, 1.9),
+  runningOne: content(1, 0),
+  runningTwoDirty: content(2, 1),
+}));
+"""
+
+
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
@@ -105,6 +142,63 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
+def _run_node(script: str, args: list[str], timeout: int = 120) -> object:
+    with tempfile.TemporaryDirectory() as directory:
+        harness = Path(directory) / "harness.mjs"
+        harness.write_text(script, encoding="utf-8")
+        try:
+            completed = subprocess.run(
+                ["node", "--no-warnings", str(harness), *args],
+                cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 退出确认用例超时") from None
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()[:400]
+        raise ValueError("Node 退出确认用例失败" + (f"：{detail}" if detail else ""))
+    try:
+        return json.loads(completed.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的退出确认结果") from None
+
+
+def _check_quit_behaviors() -> int:
+    payload = _run_node(NODE_QUIT_SCRIPT, [str(ROOT / QUIT)], timeout=60)
+    if not isinstance(payload, dict):
+        raise ValueError("退出确认结果不是对象")
+    if payload.get("idle") is not None or payload.get("idleNotNumbers") is not None:
+        raise ValueError("没有运行回合或未保存修改时不得返回确认内容")
+    for key in ("draftOnly", "draftFraction"):
+        content = payload.get(key)
+        if not isinstance(content, dict):
+            raise ValueError(f"{key} 必须在只有未保存修改时返回确认内容")
+        if content.get("message") != "有未保存的设置修改":
+            raise ValueError(f"{key} 的标题必须是未保存修改文案")
+        if content.get("buttons") != ["继续编辑", "放弃并退出"]:
+            raise ValueError(f"{key} 的按钮必须落在继续编辑与放弃并退出")
+        if content.get("defaultId") != 0 or content.get("cancelId") != 0:
+            raise ValueError(f"{key} 的默认与取消按钮必须落在继续编辑")
+        if "凭据" not in str(content.get("detail")):
+            raise ValueError(f"{key} 的明细必须说明凭据会丢弃")
+    running = payload.get("runningOne")
+    if not isinstance(running, dict) or running.get("message") != "有 1 个招聘任务正在运行":
+        raise ValueError("单个运行回合的标题不符")
+    if running.get("buttons") != ["继续运行", "停止并退出"]:
+        raise ValueError("运行中回合的按钮必须是继续运行与停止并退出")
+    if "未保存" in str(running.get("detail")):
+        raise ValueError("没有未保存修改时不得出现设置相关明细")
+    combined = payload.get("runningTwoDirty")
+    if not isinstance(combined, dict) or combined.get("message") != "有 2 个招聘任务正在运行":
+        raise ValueError("两个运行回合的标题不符")
+    if "未保存的设置修改" not in str(combined.get("detail")):
+        raise ValueError("运行回合与未保存修改同时存在时明细必须同时说明")
+    if combined.get("defaultId") != 0 or combined.get("cancelId") != 0:
+        raise ValueError("组合确认的默认与取消按钮必须落在继续运行")
+    return 10
+
+
 def check_lifecycle() -> int:
     quit_ = _read(QUIT)
     harness = _read(HARNESS)
@@ -115,11 +209,11 @@ def check_lifecycle() -> int:
     checked += _expect(HARNESS_FRAGMENTS, harness, HARNESS)
     checked += _expect(PROFILE_FRAGMENTS, profile, PROFILE)
     checked += _expect(INDEX_FRAGMENTS, index, INDEX)
-    # 退出确认：已确认放行 → 只在有运行回合时拦截 → 单次弹框 → 选择或失败后退出。
+    # 退出确认：已确认放行 → 有运行回合或未保存修改时拦截 → 单次弹框 → 选择或失败后退出。
     checked += _ordered(
         (
             "if (quitConfirmed) return true;",
-            "const content = quitConfirmationContent(turnStartedAt.size);",
+            "const content = quitConfirmationContent(turnStartedAt.size, unsavedDraftCount());",
             "if (!content) return true;",
             "event.preventDefault();",
             "if (quitPromptOpen) return false;",
@@ -129,6 +223,22 @@ def check_lifecycle() -> int:
         ),
         harness,
         HARNESS,
+    )
+    # 关窗确认：应用退出流程或已确认的关闭放行 → 只看当前窗口的脏状态 → 单次弹框后关闭。
+    close_start = harness.index('window.on("close", (event) => {')
+    close_end = harness.index('window.webContents.on("did-finish-load"', close_start)
+    checked += _ordered(
+        (
+            'window.on("close", (event) => {',
+            "if (quitReady || quitConfirmed || closeApproved) return;",
+            "if (unsavedDraftWindows.get(window) !== true) return;",
+            "event.preventDefault();",
+            "quitPromptOpen = true;",
+            "closeApproved = true;",
+            "window.close();",
+        ),
+        harness[close_start:close_end],
+        f"{HARNESS} 的关窗确认",
     )
     # 退出清理：确认通过后先拦住本次退出，清理自检并等待 Host 关闭，完成后再放行。
     checked += _ordered(
@@ -170,10 +280,11 @@ def check_lifecycle() -> int:
     )
     # 反向断言：确认框不得把默认 / 取消按钮放到「停止并退出」，旧目录接管不得递归删除或复制。
     if "defaultId: 1" in quit_ or "cancelId: 1" in quit_:
-        raise ValueError(f"{QUIT} 的默认与取消按钮必须落在继续运行")
+        raise ValueError(f"{QUIT} 的默认与取消按钮必须落在继续侧")
     for forbidden in ("rmSync(", "cpSync(", "recursive: true"):
         if forbidden in profile:
             raise ValueError(f"{PROFILE} 接管旧目录不得递归删除或复制：{forbidden}")
+    checked += _check_quit_behaviors()
     return checked + 1
 
 

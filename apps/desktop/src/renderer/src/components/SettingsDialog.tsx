@@ -54,6 +54,8 @@ export interface SettingsDialogProps {
   /** 应用内模型配置已保存但内核尚未重启：测试结果仍来自运行中的旧配置。 */
   modelPendingRestart?: boolean;
   onModelPendingRestartChange?: (next: boolean, generation?: number) => void;
+  /** 设置页未保存状态：常驻外壳上报主进程，关窗与退出前据此确认。 */
+  onUnsavedDraftChange?: (dirty: boolean) => void;
   /** 内核声明 autoCompactionConfig 后，才允许在设置页保存默认策略。 */
   autoCompactionConfig?: boolean;
   initialSection?: SettingsSection;
@@ -154,7 +156,7 @@ function Switch({ checked, onChange, label, disabled = false }: { checked: boole
 }
 
 /** Keep mounted with isOpen=false so saved interface preferences apply at startup. */
-export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenShortcuts, harnessUp, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange, autoCompactionConfig = false, initialSection, onLogin }: SettingsDialogProps): JSX.Element | null {
+export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenShortcuts, harnessUp, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange, onUnsavedDraftChange, autoCompactionConfig = false, initialSection, onLogin }: SettingsDialogProps): JSX.Element | null {
   const [section, setSection] = useState<SettingsSection>("general");
   const [preferences, setPreferences] = useState<UIPreferences>(readPreferences);
   const [status, setStatus] = useState("");
@@ -190,6 +192,9 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
   // 模型配置表单的未保存状态由 ConnectionSettings 上报；与压缩草稿共用同一守卫。
   const [modelDraftDirty, setModelDraftDirty] = useState(false);
   const unsavedDraft = compactionDirty || modelDraftDirty;
+  // 上报主进程：关窗与应用退出不在设置页内部，不能只靠关闭弹窗时的守卫。
+  useEffect(() => { onUnsavedDraftChange?.(unsavedDraft); }, [unsavedDraft, onUnsavedDraftChange]);
+  useEffect(() => () => { onUnsavedDraftChange?.(false); }, [onUnsavedDraftChange]);
   const [indexHealth, setIndexHealth] = useState<SessionIndexHealth | null>(null);
   const [indexHealthLoaded, setIndexHealthLoaded] = useState(false);
   const [indexHealthError, setIndexHealthError] = useState("");
@@ -717,7 +722,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                 {harnessUp && !compactionCurrent && <div className="settings-policy-actions"><button type="button" className="settings-button" data-settings-compaction-reload disabled={compactionBusy}
                   onClick={() => { compactionFocus.current = { trigger: "reload", phase: "wait" }; setCompactionReload(previous => previous + 1); }}>重新读取默认值</button></div>}
                 {compactionSaved && compactionCurrent && <p className="settings-policy-status is-saved" role="status">已保存到本机内核配置，立即生效。</p>}
-                {compactionDirty && <p className="settings-policy-status" role="status" data-settings-draft-dirty>有未保存的自动压缩默认值；关闭、切换分区、打开快捷键或登录前会先确认。</p>}
+                {compactionDirty && <p className="settings-policy-status" role="status" data-settings-draft-dirty>有未保存的自动压缩默认值；关闭、切换分区、打开快捷键、登录、退出应用或关闭窗口前会先确认。</p>}
                 {draftGuard && compactionDirty && <p className="settings-policy-status is-error" role="alert" data-settings-draft-guard>
                   {draftGuard.kind === "close" ? "有未保存的自动压缩默认值；再次关闭将丢弃。"
                     : draftGuard.kind === "shortcuts" ? "有未保存的自动压缩默认值；再次点击将丢弃修改并打开快捷键。"

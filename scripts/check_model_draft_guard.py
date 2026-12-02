@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GUARD = "apps/desktop/src/renderer/src/data/modelDraftGuard.ts"
 FORM = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
 DIALOG = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
+APP = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 GUARD_FRAGMENTS = (
@@ -42,7 +43,7 @@ FORM_FRAGMENTS = (
     "  useEffect(() => () => { onModelDraftDirtyChange?.(false); }, [onModelDraftDirtyChange]);",
     "data-model-draft-dirty",
     # 常驻提示必须列出全部受保护的出口，不能只提关闭与切换分区。
-    "有未保存的模型配置；关闭、切换分区、打开快捷键或登录前会先确认。",
+    "有未保存的模型配置；关闭、切换分区、打开快捷键、登录、退出应用或关闭窗口前会先确认。",
 )
 
 DIALOG_FRAGMENTS = (
@@ -57,8 +58,17 @@ DIALOG_FRAGMENTS = (
     'draftGuard.kind === "login" ? "有未保存的模型配置；再次点击将丢弃修改并进入登录。"',
     "onLogin={onLogin ? requestLogin : undefined}",
     "onModelDraftDirtyChange={setModelDraftDirty}",
+    # 合并后的未保存状态要经 AppShell 上报主进程，关窗与应用退出才能确认。
+    "onUnsavedDraftChange?: (dirty: boolean) => void;",
+    "useEffect(() => { onUnsavedDraftChange?.(unsavedDraft); }, [unsavedDraft, onUnsavedDraftChange]);",
     "data-model-draft-guard",
-    "有未保存的自动压缩默认值；关闭、切换分区、打开快捷键或登录前会先确认。",
+    "有未保存的自动压缩默认值；关闭、切换分区、打开快捷键、登录、退出应用或关闭窗口前会先确认。",
+)
+
+APP_FRAGMENTS = (
+    "const [settingsDirty, setSettingsDirty] = useState(false);",
+    "void window.boss?.reportUnsavedDraft?.(settingsDirty);",
+    "onUnsavedDraftChange={setSettingsDirty}",
 )
 
 NODE_GUARD_SCRIPT = r"""
@@ -124,6 +134,7 @@ def _check_structure() -> int:
     structure = _expect(GUARD_FRAGMENTS, _read(GUARD), GUARD)
     structure += _expect(FORM_FRAGMENTS, _read(FORM), FORM)
     structure += _expect(DIALOG_FRAGMENTS, _read(DIALOG), DIALOG)
+    structure += _expect(APP_FRAGMENTS, _read(APP), APP)
     dialog = _read(DIALOG)
     if dialog.count("unsavedDraft &&") != 4:
         raise ValueError(f"{DIALOG} 的关闭、切换分区、打开快捷键与登录必须同时考虑模型草稿（当前 {dialog.count('unsavedDraft &&')} 处）")

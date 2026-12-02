@@ -46,6 +46,10 @@ const api: BossBridge = {
   saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult> {
     return ipcRenderer.invoke("model-settings:save", input) as Promise<ModelSettingsSaveResult>;
   },
+  /** 设置页未保存状态上报：只传布尔值，关窗与退出前据此确认。 */
+  reportUnsavedDraft(dirty: boolean): Promise<void> {
+    return ipcRenderer.invoke("app:unsaved-draft", dirty) as Promise<void>;
+  },
   /** 导出会话：主进程向内核取脱敏文本并经保存对话框写盘；返回文件名与统计，不返回正文或路径。 */
   exportSession(request: SessionExportSaveRequest): Promise<SessionExportSaveResult> {
     return ipcRenderer.invoke("session-export:save", request) as Promise<SessionExportSaveResult>;

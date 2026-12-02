@@ -522,7 +522,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         {modelError && <p className="connection-check-error" role="alert">{modelError}<button type="button" className="settings-button" data-model-action="reload" ref={modelReloadButton} disabled={modelLoading} onClick={reloadModelSettings}>{modelLoading ? "正在读取" : "重新读取"}</button></p>}
         {modelNotice && <p className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`} role="status">{modelNotice}</p>}
         {modelPendingRestart && <p className="settings-row-description connection-startup-warning" role="status" data-model-pending-restart>已保存的模型配置尚未生效；重启内核或重新连接后生效。</p>}
-        {modelDirty && <p className="settings-policy-status" role="status" data-model-draft-dirty>有未保存的模型配置；关闭、切换分区、打开快捷键或登录前会先确认。</p>}
+        {modelDirty && <p className="settings-policy-status" role="status" data-model-draft-dirty>有未保存的模型配置；关闭、切换分区、打开快捷键、登录、退出应用或关闭窗口前会先确认。</p>}
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <p className="settings-row-description connection-startup-warning" role="status" data-model-restart-guard>有 {modelRestartRunningCount(runningThreadCount)} 个回合正在进行；确认重启会立即中断这些回合。</p>}
       </div>
       <div className="connection-check-controls">
