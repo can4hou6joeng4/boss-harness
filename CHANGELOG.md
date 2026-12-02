@@ -1,3 +1,9 @@
+## 0.2.0-rc.1055 - 2026-12-02
+
+- 工具参数含孤立代理项时回合不再因内循环提醒失败（[Issue #4260](https://github.com/can4hou6joeng4/boss-harness/issues/4260)）：模型给出的工具参数可能带孤立代理项（JSON 转义形式，上游回显非法 UTF-8 时可见）；参数校验按既有设计把这类调用拒绝并生成 `INVALID_PARAM` 结果，交还模型自纠，但随后的重复调用观察用原始参数取摘要，`canonical.encode("utf-8")` 在 `try` 之外抛 `UnicodeEncodeError`，整回合以「回合执行失败」结束，模型拿不到自纠机会。现在 `_argument_digest` 的 UTF-8 长度检查与哈希都在保护范围内，孤立代理项与不可序列化参数一样放弃观察并清空旧计数，回合继续。
+- `check_loop_guard.py` 增加孤立代理项行为用例（参数值、参数键、嵌套值与工具名）；变异探针（只回退 `loop_guard.py` 到旧实现）exit 2，还原后 exit 0。共 82 项阈值与注入防护，技术参考同步。修复前后用同一探针核对：旧源码回合以 `UnicodeEncodeError` 失败（1 次 provider 调用），新源码 `completed`（2 次调用、`INVALID_PARAM` 结果交还模型）。
+- 源码候选更新为 npm `0.2.0-rc.1055` 和 Python `0.2.0rc1055`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1054 - 2026-12-02
 
 - 状态页同步 `v0.2.0-rc.1053` 发布记录（工程项，[Issue #4258](https://github.com/can4hou6joeng4/boss-harness/issues/4258)）：`docs/STATUS.md` 更新为 rc.1053，聚合 `v0.2.0-rc.1047` 之后合入 `main` 的 5 个用户可见候选（rc.1049–rc.1053；rc.1048 为工程项），记录四个资产的字节数与 SHA-256、tag 对象 `c82f2746…` → 提交 `65f8d448…`、下载复核、59 项内核源码一致、uv Python 3.12 隔离安装与归档内桌面构建、发布提交主干 Build（46800600968）；发布后阈值重置 0/5；「已具备」补充保存期间表单禁用、保存 / 重启 / 重新连接三者互斥、读取失败就地重试与焦点结算。`check_status_stability.py` 通过。

@@ -236,6 +236,22 @@ def check_loop_guard() -> tuple[int, int]:
         checked += _expect(guard.observe("tool-a", {"a": 1}) is not None, True,
                            f"放弃后重新计数 {label}")
         checked += _expect(_argument_digest("tool-a", arguments), None, f"摘要放弃 {label}")
+    # 行为：工具名或参数含孤立代理项（JSON 转义形式）时无法按 UTF-8 编码，
+    # 与不可序列化同样放弃观察并清空旧计数，不抛 UnicodeEncodeError。
+    for label, tool_name, arguments in (
+            ("参数值", "tool-a", {"a": "\ud800"}),
+            ("参数键", "tool-a", {"\ud800": 1}),
+            ("嵌套值", "tool-a", {"a": [{"b": "\udfff"}]}),
+            ("工具名", "tool-\ud800", {"a": 1})):
+        guard = LoopGuard()
+        guard.observe("tool-a", {"a": 1})
+        guard.observe("tool-a", {"a": 1})
+        checked += _expect(guard.observe(tool_name, arguments), None, f"孤立代理项放弃观察 {label}")
+        checked += _expect(guard.observe("tool-a", {"a": 1}), None, f"孤立代理项放弃后重置 {label}")
+        guard.observe("tool-a", {"a": 1})
+        checked += _expect(guard.observe("tool-a", {"a": 1}) is not None, True,
+                           f"孤立代理项放弃后重新计数 {label}")
+        checked += _expect(_argument_digest(tool_name, arguments), None, f"孤立代理项摘要放弃 {label}")
     # 行为：超过 64 KiB 的参数不参与摘要并放弃观察。
     oversized = {"a": "x" * (64 * 1024)}
     checked += _expect(_argument_digest("tool-a", oversized), None, "超长摘要")
