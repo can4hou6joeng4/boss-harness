@@ -13,7 +13,6 @@
     "verbatimModuleSyntax": true,
     "jsx": "react-jsx",
     "noEmit": true,
-    "baseUrl": ".",
     "paths": {
       "@boss-harness/protocol": ["./packages/protocol/src/index.ts"],
       "@boss-harness/app-client": ["./packages/app-client/src/index.ts"],

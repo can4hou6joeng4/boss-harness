@@ -1,3 +1,9 @@
+## 0.2.0-rc.1078 - 2026-12-02
+
+- 升级 TypeScript 7 并移除 baseUrl（[Issue #4307](https://github.com/can4hou6joeng4/boss-harness/issues/4307)）：`typescript` ^5.6.0 → ^7.0.2，取代 Dependabot #4147。TypeScript 7 移除了 `tsconfig` 的 `baseUrl` 选项（TS5102）；删除 `tsconfig.base.json` 的 `"baseUrl": "."` 后，`paths` 的 `./packages/...` 值仍按 tsconfig 所在目录解析，workspace 包映射行为不变，无需其他迁移。
+- 验证：`npm run typecheck`（TypeScript 7.0.2）与 `npm run build` 通过；真实 Electron 45.5.0 加载构建产物（隔离 userData、拦截非本机请求、内核指向不存在的二进制）：窗口创建、renderer 加载、React 渲染、preload `window.boss` 注入与退出正常。TypeScript 只参与类型检查，不改变运行时产物。
+- 源码候选更新为 npm `0.2.0-rc.1078` 和 Python `0.2.0rc1078`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1077 - 2026-12-02
 
 - 升级 vite 8 与 @vitejs/plugin-react 6（[Issue #4305](https://github.com/can4hou6joeng4/boss-harness/issues/4305)）：`vite` 6.4.6 → 8.4.0，`@vitejs/plugin-react` 4.7.0 → 6.3.0，取代 Dependabot #4148 / #4149。electron-vite 6.0.0 的 peer 依赖覆盖 vite 8，但 npm 会把 `electron-vite` 的自动 peer 解析成随 lock 保留的 vite 6.4.6，与渲染层的 vite 8 形成双实例，`Plugin` 类型不兼容使类型检查失败；根 `package.json` 新增 `"overrides": { "vite": "8.4.0" }` 把整棵依赖树统一到 vite 8，`npm ci --dry-run` 通过。
