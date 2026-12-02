@@ -778,6 +778,8 @@ jobs:
         run: python scripts/check_model_test_pending.py
       - name: Verify model pending lifecycle
         run: python scripts/check_model_pending_lifecycle.py
+      - name: Verify model draft guard
+        run: python scripts/check_model_draft_guard.py
       - name: Verify settings focus
         run: python scripts/check_settings_focus.py
       - name: Verify version bump script

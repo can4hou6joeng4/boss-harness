@@ -80,7 +80,7 @@ SHELL_FRAGMENTS = (
 )
 
 FORM_FRAGMENTS = (
-    "onModelPendingRestartChange?: (next: boolean, generation?: number) => void }): JSX.Element {",
+    "onModelPendingRestartChange?: (next: boolean, generation?: number) => void; onModelDraftDirtyChange?: (dirty: boolean) => void }): JSX.Element {",
     "onModelPendingRestartChange?.(true, result.generation);",
 )
 

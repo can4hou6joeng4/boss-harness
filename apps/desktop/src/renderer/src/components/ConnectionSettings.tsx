@@ -4,6 +4,7 @@ import { harnessErrorText, connectionReport, configuredModels, harnessStatus, re
 import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";
 import { shouldFocusConnectionAction, type ConnectionAction } from "../data/connectionActionFocus";
 import { shouldFocusModelAction } from "../data/modelActionFocus";
+import { modelDraftDirty } from "../data/modelDraftGuard";
 import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from "../data/modelRestartGuard";
 import { modelRouteCheck } from "../data/modelRouteCheck";
 import { MODEL_TEST_PENDING_RESTART_NOTE, modelTestNotice } from "../data/modelTestNotice";
@@ -61,7 +62,7 @@ const BROWSER_SOURCE_LABELS: Record<NonNullable<ConnectionCheck["browserSourcePo
   "stored-cookie": "stored-cookie（仅使用本地凭据和指定 CDP）",
 };
 
-export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean, generation?: number) => void }): JSX.Element {
+export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange, onModelDraftDirtyChange }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean, generation?: number) => void; onModelDraftDirtyChange?: (dirty: boolean) => void }): JSX.Element {
   const [report, setReport] = useState<ConnectionReport | null>(null);
   const [error, setError] = useState("");
   const [requesting, setRequesting] = useState(false);
@@ -86,6 +87,11 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   // 重启后的线路核对结论不是普通成功提示：不可用、未报告与读取失败需要警示样式。
   const [modelNoticeWarn, setModelNoticeWarn] = useState(false);
   const [modelError, setModelError] = useState("");
+  // 未保存的模型修改：设置页关闭或切换分区前据此确认，避免草稿与刚输入的凭据静默丢失。
+  const modelDirty = modelDraftDirty({ draft: modelDraft, view: modelView, keys: modelKeys, clear: modelClear });
+  useEffect(() => { onModelDraftDirtyChange?.(modelDirty); }, [modelDirty, onModelDraftDirtyChange]);
+  // 组件卸载（关闭设置或切换分区）后草稿随之丢弃：父层的未保存状态必须复位。
+  useEffect(() => () => { onModelDraftDirtyChange?.(false); }, [onModelDraftDirtyChange]);
   const modelSaveButton = useRef<HTMLButtonElement>(null);
   const modelRestartButton = useRef<HTMLButtonElement>(null);
   const modelFocus = useRef<{ trigger: "save" | "restart"; phase: "wait" | "loading" } | null>(null);
@@ -475,6 +481,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         </p>}
         {modelError && <p className="connection-check-error" role="alert">{modelError}</p>}
         {modelNotice && <p className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`} role="status">{modelNotice}</p>}
+        {modelDirty && <p className="settings-policy-status" role="status" data-model-draft-dirty>有未保存的模型配置；关闭或切换分区前会先确认。</p>}
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <p className="settings-row-description connection-startup-warning" role="status" data-model-restart-guard>有 {modelRestartRunningCount(runningThreadCount)} 个回合正在进行；确认重启会立即中断这些回合。</p>}
       </div>
       <div className="connection-check-controls">
