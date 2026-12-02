@@ -33,6 +33,7 @@ EXPORT_FRAGMENTS = (
 )
 SHARED_FRAGMENTS = (
     "export function formatDurationMs(ms: number): string {",
+    'if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";',
     "const seconds = Math.round(ms / 1000);",
     "if (seconds < 1) return \"不足 1 秒\";",
     "if (seconds < 60) return `${seconds} 秒`;",
@@ -43,6 +44,11 @@ SHARED_FRAGMENTS = (
 )
 TURN_FRAGMENTS = (
     "export const formatTurnDuration = formatDurationMs;",
+)
+COCKPIT = "apps/desktop/src/renderer/src/data/cockpitData.ts"
+COCKPIT_FRAGMENTS = (
+    'import { formatDurationMs, safeSlice } from "@boss-harness/shared";',
+    "return formatDurationMs(seconds * 1000) || \"未知\";",
 )
 
 
@@ -114,6 +120,7 @@ def check_duration_parity() -> int:
     checked += _expect(EXPORT_FRAGMENTS, export, EXPORT)
     checked += _expect(SHARED_FRAGMENTS, shared, SHARED)
     checked += _expect(TURN_FRAGMENTS, turn, TURN)
+    checked += _expect(COCKPIT_FRAGMENTS, _read(COCKPIT), COCKPIT)
     # 内核：取整 → 不足 1 秒 → 秒 → 分（剩余秒）→ 小时（剩余分）。
     checked += _ordered(
         (
@@ -131,6 +138,7 @@ def check_duration_parity() -> int:
     # 桌面：取整 → 不足 1 秒 → 秒 → 分（剩余秒）→ 小时（剩余分）。
     checked += _ordered(
         (
+            'if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";',
             "const seconds = Math.round(ms / 1000);",
             "if (seconds < 1) return \"不足 1 秒\";",
             "if (seconds < 60) return `${seconds} 秒`;",
