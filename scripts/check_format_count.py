@@ -30,6 +30,7 @@ RESULT_DETAILS = "apps/desktop/src/renderer/src/components/ToolResultDetails.tsx
 BRANCH_DIALOG = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
 SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
+BRANCH_SUMMARY = "apps/desktop/src/renderer/src/components/BranchSummaryNotice.tsx"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
 SHARED_FRAGMENTS = (
@@ -92,6 +93,13 @@ SIDEBAR_FRAGMENTS = (
     '已归档{archived.length ? `（${formatCount(archived.length)}）` : ""}',
 )
 
+
+BRANCH_SUMMARY_FRAGMENTS = (
+    'import { formatCount, safeSlice } from "@boss-harness/shared";',
+    '概括 {formatCount(summary.abandonedTurnIds.length)} 个被放弃回合 · {formatCount(summary.characters)} 字符。',
+    '已处理 ${formatCount(job.processedCharacters ?? 0)}/${formatCount(job.totalCharacters)} 字符',
+    '模型请求 ${formatCount(job.modelRequestCount)} 次',
+)
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
     "export function attachmentSizeText(bytes: number): string {",
@@ -195,6 +203,7 @@ def _structure() -> int:
     checked += _require(RESULT_DETAILS, RESULT_FRAGMENTS)
     checked += _require(BRANCH_DIALOG, BRANCH_FRAGMENTS)
     checked += _require(SIDEBAR, SIDEBAR_FRAGMENTS)
+    checked += _require(BRANCH_SUMMARY, BRANCH_SUMMARY_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)

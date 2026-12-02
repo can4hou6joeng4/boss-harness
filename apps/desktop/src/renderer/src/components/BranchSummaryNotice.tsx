@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Ref } from "react";
 import { IconCheck, IconClock, IconClose } from "./Icons";
 import type { ContextBranchSummary, ContextCompactJob } from "@boss-harness/protocol";
-import { safeSlice } from "@boss-harness/shared";
+import { formatCount, safeSlice } from "@boss-harness/shared";
 import { readBranchSummary } from "../data/harnessBridge";
 
 function readError(error: unknown): string {
@@ -40,7 +40,7 @@ export function BranchSummaryMarker({ summary, threadId, canRead = false }: { su
     <span className="branch-summary-icon" aria-hidden="true"><IconCheck size={12} /></span>
     <div className="branch-summary-main">
       <p className="branch-summary-title">被放弃分支摘要</p>
-      <p className="branch-summary-detail">已写入此分支的后续模型上下文 · 概括 {summary.abandonedTurnIds.length} 个被放弃回合 · {summary.characters} 字。摘要属于模型判断，平台事实以原始工具结果为准，不扩大操作授权。</p>
+      <p className="branch-summary-detail">已写入此分支的后续模型上下文 · 概括 {formatCount(summary.abandonedTurnIds.length)} 个被放弃回合 · {formatCount(summary.characters)} 字符。摘要属于模型判断，平台事实以原始工具结果为准，不扩大操作授权。</p>
       {readable && <button type="button" className="branch-summary-toggle" data-branch-summary-toggle aria-expanded={open} aria-controls={bodyId} onClick={toggle}>
         {open ? "收起摘要正文" : "展开摘要正文"}
       </button>}
@@ -67,8 +67,8 @@ export function BranchSummaryJobNotice({ job, cancelInFlight, onCancel, onDismis
 }) {
   const running = job.status === "running";
   const failed = job.status === "failed" || job.status === "cancelled";
-  const progress = job.totalCharacters ? `已处理 ${job.processedCharacters ?? 0}/${job.totalCharacters} 字` : "";
-  const requests = job.modelRequestCount ? `模型请求 ${job.modelRequestCount} 次` : "";
+  const progress = job.totalCharacters ? `已处理 ${formatCount(job.processedCharacters ?? 0)}/${formatCount(job.totalCharacters)} 字符` : "";
+  const requests = job.modelRequestCount ? `模型请求 ${formatCount(job.modelRequestCount)} 次` : "";
   const title = running ? "正在为被放弃分支生成摘要…" : job.status === "completed" ? "被放弃分支摘要已生成"
     : job.status === "cancelled" ? "被放弃分支摘要已取消" : "被放弃分支摘要生成失败";
   // `job.code` 来自内核回执：普通对象索引会命中 `constructor` 等原型成员，必须先确认是自有键。
