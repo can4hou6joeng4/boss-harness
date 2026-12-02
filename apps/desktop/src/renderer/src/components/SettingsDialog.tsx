@@ -717,7 +717,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                 {harnessUp && !compactionCurrent && <div className="settings-policy-actions"><button type="button" className="settings-button" data-settings-compaction-reload disabled={compactionBusy}
                   onClick={() => { compactionFocus.current = { trigger: "reload", phase: "wait" }; setCompactionReload(previous => previous + 1); }}>重新读取默认值</button></div>}
                 {compactionSaved && compactionCurrent && <p className="settings-policy-status is-saved" role="status">已保存到本机内核配置，立即生效。</p>}
-                {compactionDirty && <p className="settings-policy-status" role="status" data-settings-draft-dirty>有未保存的自动压缩默认值；关闭或切换分区前会先确认。</p>}
+                {compactionDirty && <p className="settings-policy-status" role="status" data-settings-draft-dirty>有未保存的自动压缩默认值；关闭、切换分区、打开快捷键或登录前会先确认。</p>}
                 {draftGuard && compactionDirty && <p className="settings-policy-status is-error" role="alert" data-settings-draft-guard>
                   {draftGuard.kind === "close" ? "有未保存的自动压缩默认值；再次关闭将丢弃。"
                     : draftGuard.kind === "shortcuts" ? "有未保存的自动压缩默认值；再次点击将丢弃修改并打开快捷键。"
