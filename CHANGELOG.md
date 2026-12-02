@@ -1,3 +1,9 @@
+## 0.2.0-rc.1076 - 2026-12-02
+
+- 升级 Electron 45 与 electron-vite 6（[Issue #4303](https://github.com/can4hou6joeng4/boss-harness/issues/4303)）：`electron` 43.8.3 → 45.5.0，`electron-vite` 4.0.1 → 6.0.0，取代 Dependabot #4145。electron-vite 6 的 peer 依赖覆盖 vite 6 / 7 / 8，为后续 vite 8 升级（#4148）解锁路径；主进程与 preload 的 `externalizeDepsPlugin`、workspace 别名与渲染层 `@vitejs/plugin-react` 配置无需改动，构建产物格式（CJS preload、sandbox）保持不变。
+- 验证：`npx install-electron --no` 下载 Electron 45.5.0 二进制并核对 `--version`；`npm run typecheck` 与 `npm run build` 通过。真实 Electron 45.5.0 加载 electron-vite 6 生产构建产物（隔离 userData、拦截非本机请求、内核指向不存在的二进制）：窗口创建、renderer 加载、preload `window.boss` 注入与退出路径正常，内核启动失败按既有诊断分支处理、不崩溃。离线探针（esbuild 打包当前 `harness.ts`、内核替身）在 Electron 45 下复跑关窗确认两条路径：普通关窗选择「放弃并关闭」后按 macOS 语义驻留、再次 Cmd+Q 正常退出；关窗确认期间 Cmd+Q 的退出请求保留、放弃关闭后自动继续退出，rc.1074 的修复在 Electron 45 下仍生效。
+- 源码候选更新为 npm `0.2.0-rc.1076` 和 Python `0.2.0rc1076`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1075 - 2026-12-02
 
 - 压缩摘要退化门禁拒绝占位词复读与英文空摘要（[Issue #4300](https://github.com/can4hou6joeng4/boss-harness/issues/4300)）：rc.1063 的校验只做精确占位词匹配，去掉标点后长度达到 8 的复读 / 拼接占位（「摘要摘要摘要摘要」「无无无无无无无无」「N/A, N/A, N/A, N/A」「待补充 待补充 待补充」）和英文空摘要（「No summary available」「This conversation is empty.」）仍被判为有效，写入 completed 检查点并把模型可见的历史前缀换成占位文本。现在保留 8 字符下限与精确匹配，新增「整段归一化文本可由占位词表完整拼接」的判定，并登记十个英文空摘要词条；任何出现真实内容的位置都无法被完整切分，含编号短摘要、占位词前缀后接真实内容等正常摘要不受影响。
