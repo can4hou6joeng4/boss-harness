@@ -1,3 +1,8 @@
+## 0.2.0-rc.1073 - 2026-12-02
+
+- 合并升级五个 GitHub Actions 主版本（[Issue #4298](https://github.com/can4hou6joeng4/boss-harness/issues/4298)）：`checkout` v4 → v7、`setup-node` v4 → v7、`setup-python` v5 → v7、`upload-artifact` v4 → v7、`dependency-review-action` v4 → v5，覆盖两个工作流的九处 `uses`。触发条件、权限、并发、超时、npm 缓存与 `persist-credentials: false` 不变；Dependabot 的五个独立分支不再逐项合并。本分支最新的远程运行会在一次 CI 中实际执行全部升级后的 action，包括 `python-dist` 产物上传与依赖审查；主干 Build 在合并后另行确认。
+- 源码候选更新为 npm `0.2.0-rc.1073` 和 Python `0.2.0rc1073`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1072 - 2026-12-02
 
 - 状态页同步 `v0.2.0-rc.1071` 发布记录（工程项，[Issue #4296](https://github.com/can4hou6joeng4/boss-harness/issues/4296)）：更新英文摘要与实际预发布入口，记录 rc.1066–rc.1070 的聚合范围、四个资产字节数与 SHA-256、tag 对象 `f05a2eb1…` → 提交 `32045272…`、远程下载复核与本地构建逐字节一致、两种分发包的 59 项内核源码对照和隔离安装、归档内桌面构建及发布提交主干 Build（46818294450）；发布后阈值重置 0/5。真实 Electron 验证明确区分生产组件、实际窗口事件与模拟分支，保留原生跨平台、真实模型 / 平台与独立安装包的待验收范围。README 保持稳定入口。
