@@ -1446,7 +1446,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_context_breakdown.py`
 
-`scripts/check_context_breakdown.py` 核对上下文构成拆分：非对象与数组输入返回 null；计数字段必须是安全整数且非负；存在 `usageBaseline` 时只展示基线与新增消息两段并标记已校准，缺省时要求 system / messages / tools / options 四段齐全；总和为零返回 null，零值分段在总和为正时允许。行为侧用 Node 直接加载真实模块核对 22 个用例。共 21 项结构、22 项行为。
+`scripts/check_context_breakdown.py` 核对上下文构成拆分：非对象与数组输入返回 null；计数字段必须是安全整数且非负；存在 `usageBaseline` 时只展示基线与新增消息两段并标记已校准，缺省时要求 system / messages / tools / options 四段齐全；总和为零返回 null，零值分段在总和为正时允许。每段带 `share`：按 token 占合计的百分比取整，最大余数法把各项补齐到恰好 100，屏幕阅读器读到的占比不会因逐项四舍五入而相加不足或超出 100。行为侧用 Node 直接加载真实模块核对 22 个用例，每个成功用例同时核对占比之和为 100。共 28 项结构、22 项行为。
 
 ### `check_context_edit.py`
 
