@@ -40,6 +40,8 @@ QUEUE_COMPACTION = "apps/desktop/src/renderer/src/shell/queueCompaction.ts"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 CONTEXT_EDIT = "apps/desktop/src/renderer/src/components/ContextEditDialog.tsx"
 DIFF_CARD = "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
+DIFF_REVIEW = "apps/desktop/src/renderer/src/components/UnifiedDiffModal.tsx"
+RIGHT_PANEL = "apps/desktop/src/renderer/src/shell/RightPanel.tsx"
 
 SHARED_FRAGMENTS = (
     "export function formatCount(value: number): string {",
@@ -162,6 +164,15 @@ DIFF_CARD_FRAGMENTS = (
     '<span className="codex-diff-stat--del">−{formatCount(file.deletions)}</span>',
     ': `再显示 ${formatCount(extraFiles.length)} 个文件`}',
 )
+DIFF_REVIEW_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    '<span className="diff-added">+{formatCount(summary?.additions ?? 0)}</span><span className="diff-deleted">−{formatCount(summary?.deletions ?? 0)}</span>',
+    '<small className="diff-added">+{formatCount(item.additions)}</small><small className="diff-deleted">−{formatCount(item.deletions)}</small>',
+)
+RIGHT_PANEL_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    '<b className="diff-added">+{formatCount(summary.additions)}</b><b className="diff-deleted">−{formatCount(summary.deletions)}</b>',
+)
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
     "export function attachmentSizeText(bytes: number): string {",
@@ -277,6 +288,8 @@ def _structure() -> int:
     checked += _require(QUEUE_PANEL, QUEUE_EDIT_FRAGMENTS)
     checked += _require(CONTEXT_EDIT, CONTEXT_EDIT_FRAGMENTS)
     checked += _require(DIFF_CARD, DIFF_CARD_FRAGMENTS)
+    checked += _require(DIFF_REVIEW, DIFF_REVIEW_FRAGMENTS)
+    checked += _require(RIGHT_PANEL, RIGHT_PANEL_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
