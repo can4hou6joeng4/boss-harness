@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { formatCount } from "@boss-harness/shared";
 import { IconDiffFiles, IconUndo, IconChevronDown } from "../components/Icons";
 import { Tooltip } from "../components/Tooltip";
 import type { DiffFile } from "../data/mockData";
@@ -32,12 +33,12 @@ export const DiffCard: React.FC<DiffCardProps> = ({
           <div className="codex-diff-card__title-row">
             <IconDiffFiles size={16} style={{ color: "var(--text-muted)" }} />
             <span className="codex-diff-card__title">
-              已编辑 {fileCount} 个文件
+              已编辑 {formatCount(fileCount)} 个文件
             </span>
           </div>
           <div className="codex-diff-card__stats-row">
-            <span className="codex-diff-stat--add">+{additions}</span>
-            <span className="codex-diff-stat--del">−{deletions}</span>
+            <span className="codex-diff-stat--add">+{formatCount(additions)}</span>
+            <span className="codex-diff-stat--del">−{formatCount(deletions)}</span>
           </div>
         </div>
 
@@ -71,8 +72,8 @@ export const DiffCard: React.FC<DiffCardProps> = ({
           <div key={`init-${idx}`} className="codex-diff-card__file-row">
             <span className="codex-diff-card__file-name">{file.name}</span>
             <div className="codex-diff-card__file-stats">
-              <span className="codex-diff-stat--add">+{file.additions}</span>
-              <span className="codex-diff-stat--del">−{file.deletions}</span>
+              <span className="codex-diff-stat--add">+{formatCount(file.additions)}</span>
+              <span className="codex-diff-stat--del">−{formatCount(file.deletions)}</span>
             </div>
           </div>
         ))}
@@ -82,8 +83,8 @@ export const DiffCard: React.FC<DiffCardProps> = ({
             <div key={`extra-${idx}`} className="codex-diff-card__file-row">
               <span className="codex-diff-card__file-name">{file.name}</span>
               <div className="codex-diff-card__file-stats">
-                <span className="codex-diff-stat--add">+{file.additions}</span>
-                <span className="codex-diff-stat--del">−{file.deletions}</span>
+                <span className="codex-diff-stat--add">+{formatCount(file.additions)}</span>
+                <span className="codex-diff-stat--del">−{formatCount(file.deletions)}</span>
               </div>
             </div>
           ))}
@@ -99,7 +100,7 @@ export const DiffCard: React.FC<DiffCardProps> = ({
           <span>
             {expanded
               ? "收起文件列表"
-              : `再显示 ${extraFiles.length} 个文件`}
+              : `再显示 ${formatCount(extraFiles.length)} 个文件`}
           </span>
           <IconChevronDown
             size={12}

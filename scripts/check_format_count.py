@@ -39,6 +39,7 @@ RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
 QUEUE_COMPACTION = "apps/desktop/src/renderer/src/shell/queueCompaction.ts"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 CONTEXT_EDIT = "apps/desktop/src/renderer/src/components/ContextEditDialog.tsx"
+DIFF_CARD = "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 
 SHARED_FRAGMENTS = (
     "export function formatCount(value: number): string {",
@@ -151,6 +152,15 @@ CONTEXT_EDIT_FRAGMENTS = (
     'setError(`替换文本超过 ${formatCount(CONTEXT_EDIT_MAX_TEXT_LENGTH)} 字符上限，未提交。`);',
     '{formatCount(draftLength)} / {formatCount(CONTEXT_EDIT_MAX_TEXT_LENGTH)} 字符',
     '替换文本超过 {formatCount(CONTEXT_EDIT_MAX_TEXT_LENGTH)} 字符上限，无法提交；请精简后再试。',
+)
+DIFF_CARD_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    "已编辑 {formatCount(fileCount)} 个文件",
+    '<span className="codex-diff-stat--add">+{formatCount(additions)}</span>',
+    '<span className="codex-diff-stat--del">−{formatCount(deletions)}</span>',
+    '<span className="codex-diff-stat--add">+{formatCount(file.additions)}</span>',
+    '<span className="codex-diff-stat--del">−{formatCount(file.deletions)}</span>',
+    ': `再显示 ${formatCount(extraFiles.length)} 个文件`}',
 )
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
@@ -266,6 +276,7 @@ def _structure() -> int:
     checked += _require(QUEUE_COMPACTION, QUEUE_COMPACTION_FRAGMENTS)
     checked += _require(QUEUE_PANEL, QUEUE_EDIT_FRAGMENTS)
     checked += _require(CONTEXT_EDIT, CONTEXT_EDIT_FRAGMENTS)
+    checked += _require(DIFF_CARD, DIFF_CARD_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
