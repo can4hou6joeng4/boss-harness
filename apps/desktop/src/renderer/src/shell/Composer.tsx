@@ -6,7 +6,7 @@ import { MODEL_OPTIONS, type ConversationMode } from "../data/mockData";
 import { useModelSwitch } from "../data/modelSwitchState";
 import { modelMenuHints, selectableModelOf } from "../data/modelCatalog";
 import type { ModelDescriptor, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
-import { codePointLength } from "@boss-harness/shared";
+import { codePointLength, formatCount } from "@boss-harness/shared";
 import type { SkillCatalogState } from "../data/harnessBridge";
 import { harnessErrorText, isHarnessRpcRejection } from "../data/harnessBridge";
 import { filterSkills } from "../data/skillFilter";
@@ -303,7 +303,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     // 与内核 `_text` 的 `len()` 一致按 Unicode 码点计数；UTF-16 码元会把 emoji 算成两个字符。
     const textLength = codePointLength(text);
     if (textLength > MAX_MESSAGE_TEXT_LENGTH) {
-      setNotice(`消息连同附件共 ${textLength} 字符，超过内核单条 ${MAX_MESSAGE_TEXT_LENGTH} 字符上限；请减少附件或精简正文后再发送。`);
+      setNotice(`消息连同附件共 ${formatCount(textLength)} 字符，超过内核单条 ${formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限；请减少附件或精简正文后再发送。`);
       return;
     }
     const skillIds = submitted.skillIds ?? [];
