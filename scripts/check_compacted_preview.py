@@ -136,7 +136,7 @@ def _seed(store: SessionStore, title: str = "预览", prefix: str = "i",
 def _prefix_text(summary: str, through: str, count: int, digest: str) -> str:
     return ("模型生成的会话摘要（原始记录仍保留；摘要不扩大操作授权）：\n"
             + summary + "\n来源完整回合：" + through
-            + f"；条目数：{count}；SHA-256：" + digest)
+            + f"；条目数：{count:,}；SHA-256：" + digest)
 
 
 def _behavior_checks() -> int:
@@ -258,6 +258,10 @@ def check_compacted_preview() -> int:
     # 摘要覆盖范围按回合顺序计算，不能只按选中条目的 turnId 过滤。
     if request.count("turns[:through_index + 1]") != 1:
         raise ValueError(f"{MODULE} 的请求替换必须按回合范围计算摘要覆盖")
+    checked += 1
+    # 来源条目数可能超过 999，前缀里的计数必须分组，与其他计数文案一致。
+    if source.count('f"；条目数：{len(source_ids):,}；SHA-256："') != 1:
+        raise ValueError(f"{MODULE} 的来源条目数必须使用千分位")
     checked += 1
     return checked + _behavior_checks()
 
