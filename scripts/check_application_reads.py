@@ -461,9 +461,10 @@ def _skills_checks() -> int:
                             if not skill.get("builtin") and not skill.get("user")],
              "user": [skill["id"] for skill in listing["skills"] if skill.get("user")],
              "builtin": [skill["id"] for skill in listing["skills"] if skill.get("builtin")],
-             "problems": listing["problems"], "root": listing["root"]},
+             "problems": listing["problems"], "root": listing["root"],
+             "userRoot": listing.get("userRoot")},
             {"workspace": [], "user": [], "builtin": ["skill-authoring"], "problems": [],
-             "root": ".boss-harness/skills"}, "空技能目录")
+             "root": ".boss-harness/skills", "userRoot": None}, "空技能目录")
         checked += _expect_error(lambda: service.on_skills_read({"name": "missing"}),
                                  "skills/read 只接受 id", "技能读取参数")
     return checked

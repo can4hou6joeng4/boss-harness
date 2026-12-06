@@ -2107,6 +2107,11 @@ class ApplicationService:
     def on_skills_list(self, params: dict | None) -> dict:
         """只读技能目录投影；名称与描述按展示上限截断，列表整体仍受响应预算约束。"""
         result = {**self.skills.scan(), "root": self.skills_root}
+        user_root = self.skills.user_root
+        # 用户级目录只在确实可读时回报，避免把不存在的路径显示成生效来源；
+        # 与目录扫描一致，符号链接根目录不视为可读层。
+        if user_root is not None and user_root.is_dir() and not user_root.is_symlink():
+            result["userRoot"] = str(user_root)
         self._check_response_budget(result)
         return result
 

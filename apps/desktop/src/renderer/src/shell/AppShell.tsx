@@ -388,6 +388,7 @@ export function AppShell(props: AppShellProps) {
   const [skillCatalogState, setSkillCatalogState] = useState<SkillCatalogState>("unavailable");
   const [skillCatalogError, setSkillCatalogError] = useState("");
   const [skillRoot, setSkillRoot] = useState<string | null>(null);
+  const [skillUserRoot, setSkillUserRoot] = useState<string | null>(null);
   const [skillProblems, setSkillProblems] = useState<SkillProblem[]>([]);
   // 内核如实报告清单是否被截断：界面不能用不完整清单断言总数。
   const [skillSkillsTruncated, setSkillSkillsTruncated] = useState(false);
@@ -817,6 +818,7 @@ export function AppShell(props: AppShellProps) {
       // 断开或预览时旧目录已不可用，立即清空，避免继续展示可能过期的技能。
       setSkills([]);
       setSkillRoot(null);
+      setSkillUserRoot(null);
       setSkillProblems([]);
       setSkillSkillsTruncated(false);
       setSkillProblemsTruncated(false);
@@ -830,6 +832,7 @@ export function AppShell(props: AppShellProps) {
       if (!current) return;
       setSkills(result.skills);
       setSkillRoot(result.root);
+      setSkillUserRoot(result.userRoot);
       setSkillProblems(result.problems);
       setSkillSkillsTruncated(result.skillsTruncated);
       setSkillProblemsTruncated(result.problemsTruncated);
@@ -841,6 +844,7 @@ export function AppShell(props: AppShellProps) {
       if (!current) return;
       setSkills([]);
       setSkillRoot(null);
+      setSkillUserRoot(null);
       setSkillProblems([]);
       setSkillSkillsTruncated(false);
       setSkillProblemsTruncated(false);
@@ -902,7 +906,7 @@ export function AppShell(props: AppShellProps) {
                 <button type="button" onClick={() => resolveWorkspaceLeave(false)}>继续编辑</button>
               </>}
             </div>}
-            {page !== "home" ? <WorkspacePages page={page} folders={allFolders} messages={props.messages} onSelect={select} onNewTask={newTask} onDraft={useTemplate} tools={tools} toolCatalogState={toolCatalogState} toolCatalogError={toolCatalogError} onRefreshTools={() => setToolRefresh(previous => previous + 1)} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={() => setSkillRefresh(previous => previous + 1)} onOpenSkillDialog={openSkillDialog} skillMutationNotice={skillMutationNotice} skillMutationRevision={skillMutationRevision} skillsReadable={props.skillsReadable === true} skillsCreatable={props.skillsCreatable === true} skillsWritable={props.skillsWritable === true} skillsDeletable={props.skillsDeletable === true} skillRoot={skillRoot} skillProblems={skillProblems} skillSkillsTruncated={skillSkillsTruncated} skillProblemsTruncated={skillProblemsTruncated} skillCandidatesTruncated={skillCandidatesTruncated} onUseSkill={useSkillInNewChat} workspaceInstructionsEditable={props.workspaceInstructionsEditable === true} harnessUp={props.harnessUp === true} preview={props.simulateLocal ?? true} focusSkillId={skillFocus} onFocusSkill={() => setSkillFocus(null)} deletedSkill={skillDeleted} createdSkill={skillCreated} savedSkill={skillSaved} onInstructionsDirty={reportWorkspaceInstructionsDirty} onInstructionsSaving={reportWorkspaceInstructionsSaving} archivedVisibleCount={archivedVisibleCount} archivedSidebarVisible={sidebarPreferences.showArchived} onShowArchived={showArchivedSidebar} onShowHidden={showHiddenSidebar} /> : props.isHomeView ? <HomeView key={draft.id} folders={allFolders} draft={draft} onDraftChange={updateHomeDraft} pendingTemplate={pendingTemplate} onResolveTemplate={resolveTemplate} pendingNewTaskProject={pendingNewTask?.projectId ?? null} onResolveNewTask={resolveNewTask} selectedProjectId={draftProjectId} onSelectProject={setDraftProjectId} onNewProject={() => setNewProject(true)} preview={!window.boss} harnessUp={props.harnessUp ?? false} blocked={props.taskBlocked} models={props.models} activeModelProvider={props.activeModelProvider} activeModelId={props.activeModelId ?? "deepseek-v4"} configuredModelLabel={props.configuredModelLabel} modelCallsDisabled={props.modelCallsDisabled} onSelectModel={props.onSelectModel} currentMode={props.currentMode} onModeChange={props.onModeChange} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={() => setSkillRefresh(previous => previous + 1)} skillProblems={skillProblems} skillSkillsTruncated={skillSkillsTruncated} onStartSessionWithPrompt={startInProject} onOpenSettings={() => openSettings("connections")} /> : <>
+            {page !== "home" ? <WorkspacePages page={page} folders={allFolders} messages={props.messages} onSelect={select} onNewTask={newTask} onDraft={useTemplate} tools={tools} toolCatalogState={toolCatalogState} toolCatalogError={toolCatalogError} onRefreshTools={() => setToolRefresh(previous => previous + 1)} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={() => setSkillRefresh(previous => previous + 1)} onOpenSkillDialog={openSkillDialog} skillMutationNotice={skillMutationNotice} skillMutationRevision={skillMutationRevision} skillsReadable={props.skillsReadable === true} skillsCreatable={props.skillsCreatable === true} skillsWritable={props.skillsWritable === true} skillsDeletable={props.skillsDeletable === true} skillRoot={skillRoot} skillUserRoot={skillUserRoot} skillProblems={skillProblems} skillSkillsTruncated={skillSkillsTruncated} skillProblemsTruncated={skillProblemsTruncated} skillCandidatesTruncated={skillCandidatesTruncated} onUseSkill={useSkillInNewChat} workspaceInstructionsEditable={props.workspaceInstructionsEditable === true} harnessUp={props.harnessUp === true} preview={props.simulateLocal ?? true} focusSkillId={skillFocus} onFocusSkill={() => setSkillFocus(null)} deletedSkill={skillDeleted} createdSkill={skillCreated} savedSkill={skillSaved} onInstructionsDirty={reportWorkspaceInstructionsDirty} onInstructionsSaving={reportWorkspaceInstructionsSaving} archivedVisibleCount={archivedVisibleCount} archivedSidebarVisible={sidebarPreferences.showArchived} onShowArchived={showArchivedSidebar} onShowHidden={showHiddenSidebar} /> : props.isHomeView ? <HomeView key={draft.id} folders={allFolders} draft={draft} onDraftChange={updateHomeDraft} pendingTemplate={pendingTemplate} onResolveTemplate={resolveTemplate} pendingNewTaskProject={pendingNewTask?.projectId ?? null} onResolveNewTask={resolveNewTask} selectedProjectId={draftProjectId} onSelectProject={setDraftProjectId} onNewProject={() => setNewProject(true)} preview={!window.boss} harnessUp={props.harnessUp ?? false} blocked={props.taskBlocked} models={props.models} activeModelProvider={props.activeModelProvider} activeModelId={props.activeModelId ?? "deepseek-v4"} configuredModelLabel={props.configuredModelLabel} modelCallsDisabled={props.modelCallsDisabled} onSelectModel={props.onSelectModel} currentMode={props.currentMode} onModeChange={props.onModeChange} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={() => setSkillRefresh(previous => previous + 1)} skillProblems={skillProblems} skillSkillsTruncated={skillSkillsTruncated} onStartSessionWithPrompt={startInProject} onOpenSettings={() => openSettings("connections")} /> : <>
               <div className="conversation-pane">
                 {props.simulateLocal && <div className="conversation-preview-badge">示例会话 · 交互预览</div>}
                 <ErrorBoundary key={props.activeSession?.id ?? "conversation"} scope="会话区" compact hint="侧边栏、导航和其他会话仍可使用；切换会话或重试即可恢复。">

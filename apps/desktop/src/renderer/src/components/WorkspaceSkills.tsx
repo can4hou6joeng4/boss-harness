@@ -22,6 +22,8 @@ export interface WorkspaceSkillsProps {
   readable: boolean;
   /** 当前生效的技能目录；旧内核不返回时为 null。 */
   root: string | null;
+  /** 用户级只读技能目录的绝对路径；内核未读取该目录时为 null。 */
+  userRoot?: string | null;
   /** 内核声明 skillsCreate 时才显示新建入口。 */
   creatable: boolean;
   /** 内核声明 skillsWrite 时才显示编辑入口。 */
@@ -265,6 +267,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     {props.state === "unavailable" && <div className="page-tool-empty">{props.preview ? "浏览器预览未连接技能目录。启动桌面端后显示技能。" : "连接本地 Harness 后可读取技能目录。"}</div>}
     {props.state === "empty" && props.problems.length === 0 && <div className="page-tool-empty">当前没有可加载的技能。可在工作区 <code>.boss-harness/skills/&lt;id&gt;/SKILL.md</code> 添加。</div>}
     {props.root && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source">工作区技能目录：<code>{props.root}</code>{props.root === ".boss-cli/skills" ? "（旧目录；新建 .boss-harness/skills 后将改用新目录）" : ""}；内置技能随内核分发，不在此目录。</p>}
+    {props.userRoot && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source">用户级技能目录：<code>{props.userRoot}</code>（只读；在工作区新建同名技能即可覆盖）。</p>}
     {(props.state === "ready" || props.state === "empty") && (props.skills.length > 0 || props.problems.length > 0) && <div className="page-search workspace-skill-search"><IconSearch size={16} /><input aria-label="筛选技能" placeholder="搜索技能名称、描述或未加载原因…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="search-clear" aria-label="清除技能筛选" onClick={() => setQuery("")}><IconClose size={14} /></button>}</div>}
     {props.skillsTruncated && <p className="workspace-skill-source" role="status">可加载技能超过展示上限，以上只是字典序前 {props.skills.length} 个；其余技能不会出现在列表，也无法按 id 读取或选择。整理或移走部分技能后可刷新重试。</p>}
     {filtering && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source" role="status">匹配 {formatCount(filteredSkills.length)} / {formatCount(props.skills.length)} 个可加载技能{props.problems.length > 0 ? `，${formatCount(filteredProblems.length)} / ${formatCount(props.problems.length)} 个未加载项` : ""}。</p>}
