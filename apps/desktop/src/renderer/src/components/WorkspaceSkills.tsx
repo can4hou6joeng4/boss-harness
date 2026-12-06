@@ -267,9 +267,9 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     {props.root && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source">技能目录：<code>{props.root}</code>{props.root === ".boss-cli/skills" ? "（旧目录；新建 .boss-harness/skills 后将改用新目录）" : ""}</p>}
     {(props.state === "ready" || props.state === "empty") && (props.skills.length > 0 || props.problems.length > 0) && <div className="page-search workspace-skill-search"><IconSearch size={16} /><input aria-label="筛选工作区技能" placeholder="搜索技能名称、描述或未加载原因…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="search-clear" aria-label="清除技能筛选" onClick={() => setQuery("")}><IconClose size={14} /></button>}</div>}
     {props.skillsTruncated && <p className="workspace-skill-source" role="status">可加载技能超过展示上限，以上只是字典序前 {props.skills.length} 个；其余技能不会出现在列表，也无法按 id 读取或选择。整理或移走部分技能后可刷新重试。</p>}
-    {filtering && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source" role="status">匹配 {filteredSkills.length} / {props.skills.length} 个可加载技能{props.problems.length > 0 ? `，${filteredProblems.length} / ${props.problems.length} 个未加载项` : ""}。</p>}
+    {filtering && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source" role="status">匹配 {formatCount(filteredSkills.length)} / {formatCount(props.skills.length)} 个可加载技能{props.problems.length > 0 ? `，${formatCount(filteredProblems.length)} / ${formatCount(props.problems.length)} 个未加载项` : ""}。</p>}
     {filteredProblems.length > 0 && (props.state === "ready" || props.state === "empty") && <div className="workspace-skill-problems" role="status">
-      <strong>{filtering ? `${filteredProblems.length} 个未加载项匹配筛选` : `${props.problems.length} 个技能未能加载`}</strong>
+      <strong>{filtering ? `${formatCount(filteredProblems.length)} 个未加载项匹配筛选` : `${formatCount(props.problems.length)} 个技能未能加载`}</strong>
       <ul>{filteredProblems.slice(0, 5).map(problem => <li key={problem.id}><code>{problem.id}</code>：{problem.reason}</li>)}</ul>
       {filteredProblems.length > 5 && <p>另有 {filteredProblems.length - 5} 个未列出；修复后刷新目录即可。</p>}
       {props.problemsTruncated && <p>未能加载的目录超过展示上限，以上只是前 {props.problems.length} 项。</p>}
