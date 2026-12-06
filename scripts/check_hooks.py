@@ -114,6 +114,7 @@ EVENT_FRAGMENTS = (
     'return {"phase": "event", "event": method, "params": _safe_value(projected)}',
     "except queue.Full:",
     "self._dropped_events += 1",
+    'f"生命周期事件队列已满；累计丢弃 {count:,} 个观察事件"',
 )
 INVOKE_FRAGMENTS = (
     'policy = method in {"before_tool_call", "before_request", "transform_context"}',
@@ -127,6 +128,7 @@ INVOKE_FRAGMENTS = (
     'else freeze_context(context or {}) if method == "on_event" else None)',
     "if self._active >= MAX_ACTIVE_HOOK_CALLBACKS:",
     'self._busy_events += 1',
+    'f"生命周期观察 hook 达到在途回调上限；累计跳过 {count:,} 个观察回调"',
     '"HOOK_BUSY", "生命周期 hook 在途回调已达到内核上限"',
     '"HOOK_TIMEOUT", "生命周期 hook 超时", timed_out=True',
     "finished.wait(min(0.025, remaining))",

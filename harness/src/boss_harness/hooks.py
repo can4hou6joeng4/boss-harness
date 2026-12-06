@@ -537,7 +537,7 @@ class LifecycleHooks:
             hook = next((item for item in self._hooks if callable(getattr(item, "on_event", None))), self)
         if count:
             self._failure(hook, "on_event", None, "HOOK_EVENT_DROPPED",
-                          f"生命周期事件队列已满；累计丢弃 {count} 个观察事件")
+                          f"生命周期事件队列已满；累计丢弃 {count:,} 个观察事件")
 
     def _report_busy_events(self, *, force: bool = False) -> None:
         with self._lock:
@@ -550,7 +550,7 @@ class LifecycleHooks:
             self._last_busy_diagnostic = now
             hook = next((item for item in self._hooks if callable(getattr(item, "on_event", None))), self)
         self._failure(hook, "on_event", None, "HOOK_BUSY",
-                      f"生命周期观察 hook 达到在途回调上限；累计跳过 {count} 个观察回调")
+                      f"生命周期观察 hook 达到在途回调上限；累计跳过 {count:,} 个观察回调")
 
     def _drain_events(self) -> None:
         while True:
