@@ -43,8 +43,8 @@ LOAD_ORDER = (
     "for skill_id in dict.fromkeys(ids):",
     "if skill_id not in catalog:",
     'raise ValueError("技能不存在或不可读取")',
-    'path = self.root / skill_id / "SKILL.md"',
-    "if not path.parent.is_relative_to(self.root):",
+    "path, base = self._skill_file(catalog[skill_id])",
+    "if not path.parent.is_relative_to(base):",
     'raise ValueError("技能路径越界")',
     "loaded = self._read_bounded(path)",
     "if loaded is None:",
@@ -210,11 +210,11 @@ def check_skill_context() -> int:
         raise ValueError(f"{RESOURCES} 的选中技能必须来自目录记录")
     checked += 1
     # 路径：固定 SKILL.md 且不得越界。
-    if load.count('path = self.root / skill_id / "SKILL.md"') != 1:
-        raise ValueError(f"{RESOURCES} 的技能路径必须固定为 SKILL.md")
+    if load.count("path, base = self._skill_file(catalog[skill_id])") != 1:
+        raise ValueError(f"{RESOURCES} 的技能路径必须来自已列出的目录记录")
     checked += 1
-    if load.count("path.parent.is_relative_to(self.root)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能路径必须核对根目录")
+    if load.count("path.parent.is_relative_to(base)") != 1:
+        raise ValueError(f"{RESOURCES} 的技能路径必须核对所属根目录")
     checked += 1
     # 读取：有界读取一次，摘要必须一致。
     if load.count("self._read_bounded(path)") != 1:

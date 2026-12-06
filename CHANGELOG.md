@@ -1,3 +1,8 @@
+## 0.2.0-rc.1145 - 2026-12-07
+
+- 技能目录支持随内核分发的内置技能（[Issue #4447](https://github.com/can4hou6joeng4/boss-harness/issues/4447)）：内核包新增只读 `builtin_skills/<id>/SKILL.md`，`skills/list` 合并内置技能并在 descriptor 标记 `builtin: true`，工作区同名技能优先；`skills/read` 与上下文加载可读取内置技能，创建 / 替换 / 删除仍只作用于工作区。内置目录缺失或不可读时按没有内置技能处理。首个内置技能 `skill-authoring` 提供编写技能的结构、frontmatter、大小上限与工具边界指引；新增守卫脚本并同步技术参考。
+- 源码候选更新为 npm `0.2.0-rc.1145` 和 Python `0.2.0rc1145`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1144 - 2026-12-07
 
 - 开发运行使用独立的内核状态目录（[Issue #4445](https://github.com/can4hou6joeng4/boss-harness/issues/4445)）：`npm run dev` 与正式应用此前共用 `~/.boss-harness/harness`，开发会话会混进正式数据。未打包运行时，若未显式设置 `BOSS_HARNESS_DIR` / `BOSS_CLI_HARNESS_DIR`，内核子进程与启动自检改用 `userData/harness-dev`；`BOSS_HARNESS_DEV_DIR` 可覆盖，显式状态目录变量仍然优先，打包运行保持默认目录。新增守卫脚本并同步技术参考与使用指南。

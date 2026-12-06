@@ -409,7 +409,9 @@ class ApplicationService:
             self.context = ContextService(self.sessions)
             self._restore_compaction_jobs()
             skills_root = _skill_catalog_root(self.workspace)
-            self.skills = SkillCatalog(skills_root)
+            # 随包分发的内置技能作为最低优先级来源；工作区同名技能覆盖它。
+            self.skills = SkillCatalog(skills_root,
+                                       builtin_root=Path(__file__).resolve().parent / "builtin_skills")
             self.skills_root = _relative_workspace_path(skills_root, self.workspace)
             self.workspace_instructions = WorkspaceInstructions(self.workspace)
             self.attachments = AttachmentStore(self.sessions, state_dir / "attachments", self.workspace,
