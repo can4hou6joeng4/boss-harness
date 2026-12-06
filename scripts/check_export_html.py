@@ -164,17 +164,17 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         "完整日志（含已切离分支）" in _render(_meta(view="log")), True, "日志视图")
 
-    counted = _render(counts={"secrets": 1, "environment": 2, "paths": 3, "personalInfo": 4})
+    counted = _render(counts={"secrets": 1000, "environment": 2001, "paths": 3002, "personalInfo": 4003})
     checked += _expect_value(
-        "凭据 / 令牌 1 处，环境变量 2 处，本机路径 3 处，个人信息 4 处" in counted,
+        "凭据 / 令牌 1,000 处，环境变量 2,001 处，本机路径 3,002 处，个人信息 4,003 处" in counted,
         True, "脱敏统计")
-    truncated = _render(total_units=2)
+    truncated = _render(total_units=2002)
     checked += _expect_value(
-        ("已截断" in truncated, "仅包含前 0 / 2 个条目" in truncated,
+        ("已截断" in truncated, "仅包含前 0 / 2,002 个条目" in truncated,
          "超出导出上限 1,024 字节" in truncated),
         (True, True, True), "截断提示")
     checked += _expect_value(
-        "另有 3 个条目无法归属到任何回合" in _render(_meta(orphanEntries=3)),
+        "另有 3,000 个条目无法归属到任何回合" in _render(_meta(orphanEntries=3000)),
         True, "孤立条目提示")
     checked += _expect_value("标题：—" in _render(_meta(title="")), True, "空标题回退")
     return checked
