@@ -52,7 +52,7 @@ import { reduceModelRetry, settleModelRetryOnTurnEnd, type ModelRetryStatus } fr
 import { toMessage } from "./data/harnessBridge";
 import { deliveredTurnSkills } from "./data/turnSkills";
 import type { ContextEditReadResponse, InitializeResponse, ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
-import { codePointLength } from "@boss-harness/shared";
+import { codePointLength, formatCount } from "@boss-harness/shared";
 import { MAX_MESSAGE_TEXT_LENGTH, type QueueIntent, type QueueSubmissionCheck } from "./data/composerDraft";
 
 const LEGACY_ROUTE_HINT = "该旧会话记录的模型不属于默认线路，请先在模型菜单中选择线路后再发送。";
@@ -920,7 +920,7 @@ export function App(): JSX.Element {
       // 首页在输入区校验后才追加项目上下文；创建会话前按最终消息再校验，避免留下空聊天。
       const promptLength = codePointLength(prompt);
       if (promptLength > MAX_MESSAGE_TEXT_LENGTH) {
-        showError(`首条消息连同项目上下文与附件共 ${promptLength} 字符，超过单条 ${MAX_MESSAGE_TEXT_LENGTH} 字符上限；请减少附件或精简正文后再发送，草稿已保留。`);
+        showError(`首条消息连同项目上下文与附件共 ${formatCount(promptLength)} 字符，超过单条 ${formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限；请减少附件或精简正文后再发送，草稿已保留。`);
         return { status: "failed" };
       }
       const requestVersion = selectionVersion.current;
