@@ -352,7 +352,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     }
     if (!editing.draft.trim()) { setEditError("正文不能为空。"); return; }
     if (codePointLength(editing.draft) > MAX_MESSAGE_TEXT_LENGTH) {
-      setEditError(`正文超过 ${MAX_MESSAGE_TEXT_LENGTH} 字符上限，修改未保存。`);
+      setEditError(`正文超过 ${formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限，修改未保存。`);
       return;
     }
     if (!editChanged) { setEditing(null); setEditError(""); return; }
@@ -634,9 +634,9 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
             : "当前列表已不包含这条消息，修改无法保存；草稿仍保留，可选中并复制正文后关闭。"}</p>
         <textarea className="queue-input-editor" aria-label="排队消息正文" rows={10} maxLength={MAX_MESSAGE_TEXT_LENGTH * 2} disabled={saving}
           value={editing.draft} onChange={event => { setEditing(current => current ? { ...current, draft: event.target.value } : current); setConfirmEditClose(false); }} />
-        <div className="queue-input-editor-meta"><span>{editingDraftLength} / {MAX_MESSAGE_TEXT_LENGTH} 字符</span>
+        <div className="queue-input-editor-meta"><span>{formatCount(editingDraftLength)} / {formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符</span>
           <span className={!editingQueued || !editing.draft.trim() || editingDraftTooLong ? "is-warning" : ""}>{!editingQueued ? "修改无法保存"
-            : editingDraftTooLong ? <>正文超过 {MAX_MESSAGE_TEXT_LENGTH} 字符上限</>
+            : editingDraftTooLong ? <>正文超过 {formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限</>
             : editing.draft.trim() ? "保存后投递的是这段正文" : "正文不能为空"}</span></div>
         {confirmEditClose && editChanged && <p className="queue-input-edit-error" role="alert">有未保存的修改；再次关闭将丢弃。</p>}
         {editError && <p className="queue-input-edit-error" role="alert">{editError}</p>}
