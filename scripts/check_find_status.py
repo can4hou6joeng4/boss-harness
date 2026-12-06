@@ -21,8 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 STATUS = "apps/desktop/src/renderer/src/data/findStatus.ts"
 HIGHLIGHT = "apps/desktop/src/renderer/src/data/findHighlight.ts"
+SHARED = "packages/shared/src/index.ts"
 
-EXPECTED = 24
+EXPECTED = 28
 
 NODE_SCRIPT = """\
 import { findStatusText } from "./findStatus.ts";
@@ -128,10 +129,30 @@ expect(
     === "第 1 / 5 处命中 · 仅前 0 处高亮",
 );
 
+expect(
+  "总数超过 999",
+  findStatusText({ query: "q", total: 1234, position: 0 }) === "第 1 / 1,234 处命中",
+);
+expect(
+  "位次超过 999",
+  findStatusText({ query: "q", total: 2000, position: 1233 }) === "第 1,234 / 2,000 处命中",
+);
+expect(
+  "截断上限超过 999",
+  findStatusText({ query: "q", total: 5000, position: 0, capped: true, highlightLimit: 1234 })
+    === "第 1 / 5,000 处命中 · 仅前 1,234 处高亮",
+);
+expect(
+  "详情提示超过 999",
+  findStatusText({ query: "q", total: 0, position: 0, detailHits: 1234 })
+    === "正文无匹配 · 含详情可命中 1,234 条消息",
+);
+
 console.log(`PASS ${passed}`);
 """
 
 FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
     'import { FIND_HIGHLIGHT_LIMIT } from "./findHighlight";',
     "query: string;",
     "total: number;",
@@ -146,10 +167,10 @@ FRAGMENTS = (
     "const position = Math.min(whole(input.position), total - 1);",
     "const limit = whole(input.highlightLimit ?? FIND_HIGHLIGHT_LIMIT);",
     "return input.capped === true",
-    "? `第 ${position + 1} / ${total} 处命中 · 仅前 ${limit} 处高亮`",
-    ": `第 ${position + 1} / ${total} 处命中`;",
+    "? `第 ${formatCount(position + 1)} / ${formatCount(total)} 处命中 · 仅前 ${formatCount(limit)} 处高亮`",
+    ": `第 ${formatCount(position + 1)} / ${formatCount(total)} 处命中`;",
     "const detailHits = whole(input.detailHits ?? 0);",
-    "if (detailHits > 0) return `正文无匹配 · 含详情可命中 ${detailHits} 条消息`;",
+    "if (detailHits > 0) return `正文无匹配 · 含详情可命中 ${formatCount(detailHits)} 条消息`;",
     'return "无匹配消息";',
 )
 
@@ -162,9 +183,9 @@ ORDERED = (
         "const position = Math.min(whole(input.position), total - 1);",
         "const limit = whole(input.highlightLimit ?? FIND_HIGHLIGHT_LIMIT);",
         "return input.capped === true",
-        ": `第 ${position + 1} / ${total} 处命中`;",
+        ": `第 ${formatCount(position + 1)} / ${formatCount(total)} 处命中`;",
         "const detailHits = whole(input.detailHits ?? 0);",
-        "if (detailHits > 0) return `正文无匹配 · 含详情可命中 ${detailHits} 条消息`;",
+        "if (detailHits > 0) return `正文无匹配 · 含详情可命中 ${formatCount(detailHits)} 条消息`;",
         'return "无匹配消息";',
     ),
 )
@@ -193,7 +214,8 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def _rewrite(source: str) -> str:
     rewritten = source.replace('from "./findHighlight";', 'from "./findHighlight.ts";')
-    if 'from "./findHighlight";' in rewritten:
+    rewritten = rewritten.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+    if 'from "./findHighlight";' in rewritten or 'from "@boss-harness/shared"' in rewritten:
         raise ValueError(f"{STATUS} 的导入结构已变化，需要更新改写")
     return rewritten
 
@@ -229,6 +251,7 @@ def _check_behaviors() -> int:
         folder = Path(directory)
         (folder / "findStatus.ts").write_text(_rewrite(source), encoding="utf-8")
         (folder / "findHighlight.ts").write_text(_highlight_constant(highlight), encoding="utf-8")
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
         harness = folder / "harness.ts"
         harness.write_text(NODE_SCRIPT, encoding="utf-8")
         result = subprocess.run(
@@ -246,8 +269,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_find_status.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_find_status.py")
-    if "共 33 项结构、24 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_find_status.py 检查 33 项结构、24 项行为")
+    if "共 34 项结构、28 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_find_status.py 检查 34 项结构、28 项行为")
     return 2
 
 
