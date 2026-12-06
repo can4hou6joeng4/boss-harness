@@ -290,6 +290,18 @@ def _skill_checks() -> int:
         user_skill.write_text(SKILL, encoding="utf-8")
         service = workspace.service()
         try:
+            # 工作区技能目录尚未创建时，只读来源的拒绝要先说明来源，而不是「目录不存在」；
+            # 拒绝不应顺手创建工作区技能目录。
+            checked += _expect_rpc(
+                lambda: service.on_skills_write({"id": "demo-user", "content": SKILL,
+                                                 "expectedDigest": "0" * 64}), -32004,
+                "技能来自只读来源，不能修改；请在工作区新建同名技能覆盖它",
+                {"code": "SKILL_WRITE_INVALID"}, "缺工作区目录时用户级不可写")
+            checked += _expect_rpc(
+                lambda: service.on_skills_delete({"id": "demo-user", "expectedDigest": "0" * 64}), -32004,
+                "技能来自只读来源，不能删除", {"code": "SKILL_DELETE_INVALID"}, "缺工作区目录时用户级不可删除")
+            checked += _expect_value((workspace.workspace / ".boss-harness" / "skills").exists(), False,
+                                     "只读拒绝不创建工作区技能目录")
             created = service.on_skills_create({"id": "demo", "content": SKILL})
             checked += _expect_value(set(created), {"skill", "root"}, "创建结果键")
             checked += _expect_value(created["root"], ".boss-harness/skills", "技能根")

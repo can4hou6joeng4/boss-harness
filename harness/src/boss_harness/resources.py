@@ -485,14 +485,17 @@ class SkillCatalog:
             raise ValueError("技能正文不能为空")
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("技能摘要格式无效")
-        self._require_directory(self.create_root.parent)
-        self._require_directory(self.create_root)
         directory = self.create_root / skill_id
         try:
             observed = os.lstat(directory)
-        except FileNotFoundError:
+        except OSError:
+            # 只读来源的判定先于工作区目录检查：工作区还没建技能目录时，用户碰到的
+            # 是只读技能，而不是「目录不存在」。同名工作区技能存在时 lstat 成功，
+            # 仍按工作区副本处理，不受只读层影响。
             if self._readonly_layer(skill_id):
                 raise ValueError("技能来自只读来源，不能修改；请在工作区新建同名技能覆盖它") from None
+            self._require_directory(self.create_root.parent)
+            self._require_directory(self.create_root)
             raise ValueError("技能不存在或不可编辑") from None
         if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):
             raise ValueError("技能目录必须是普通目录")
@@ -513,14 +516,15 @@ class SkillCatalog:
         skill_id = self._existing_id(skill_id)
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("技能摘要格式无效")
-        self._require_directory(self.create_root.parent)
-        self._require_directory(self.create_root)
         directory = self.create_root / skill_id
         try:
             observed = os.lstat(directory)
-        except FileNotFoundError:
+        except OSError:
+            # 同 replace：先说明只读来源，再处理缺失的工作区目录。
             if self._readonly_layer(skill_id):
                 raise ValueError("技能来自只读来源，不能删除") from None
+            self._require_directory(self.create_root.parent)
+            self._require_directory(self.create_root)
             raise ValueError("技能不存在或不可删除") from None
         if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):
             raise ValueError("技能目录必须是普通目录")
