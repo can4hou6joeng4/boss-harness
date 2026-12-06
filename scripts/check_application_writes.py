@@ -394,6 +394,27 @@ def _skill_checks() -> int:
     return checked
 
 
+def _skill_readonly_truncation_checks() -> int:
+    """只读来源层自身超过窗口时也必须置位截断标记，而不是静默少列。"""
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        user_root = workspace.root / "skills"
+        for index in range(101):
+            target = user_root / f"user-{index:03d}"
+            target.mkdir(parents=True)
+            (target / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        service = workspace.service()
+        try:
+            listing = service.on_skills_list({})
+            checked += _expect_value(len(listing["skills"]), 100, "只读层溢出后仍封顶展示")
+            checked += _expect_value(listing.get("skillsTruncated"), True, "只读层溢出明确标记")
+            checked += _expect_value(listing.get("candidatesTruncated"), None, "目录已全部检查时不标候选截断")
+        finally:
+            service.close()
+    return checked
+
+
 def _instructions_checks() -> int:
     checked = 0
     with TemporaryDirectory() as directory, _clean_environment():
@@ -430,6 +451,7 @@ def _behavior_checks() -> int:
     checked = 0
     checked += _compaction_checks()
     checked += _skill_checks()
+    checked += _skill_readonly_truncation_checks()
     checked += _instructions_checks()
     return checked
 

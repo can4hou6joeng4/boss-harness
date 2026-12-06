@@ -169,17 +169,22 @@ class SkillCatalog:
         return sorted(candidates, key=lambda candidate: candidate[0]), dropped
 
     @staticmethod
-    def _readonly_candidates(root: Path | None, limit: int) -> list[tuple[str, Path]]:
-        """只读来源候选；目录缺失、不是普通目录或不可读时都按该层没有技能处理。"""
+    def _readonly_candidates(root: Path | None, limit: int) -> tuple[list[tuple[str, Path]], bool]:
+        """只读来源候选；第二项报告是否超过窗口而丢弃过目录。
+
+        只读层与工作区层各自开窗：目录数恰好等于窗口时长度相同，调用方无法据此
+        区分「全部看到」和「还有未保留」，所以显式返回丢弃标记，由 ``scan`` 并入
+        截断说明。目录缺失、不是普通目录或不可读时按该层没有技能处理。
+        """
         if root is None:
-            return []
+            return [], False
         try:
             observed = os.stat(root)
             if not stat.S_ISDIR(observed.st_mode):
-                return []
+                return [], False
             entries = os.scandir(root)
         except OSError:
-            return []
+            return [], False
         candidates: list[tuple[str, Path]] = []
         with entries:
             for entry in entries:
@@ -189,13 +194,14 @@ class SkillCatalog:
                 except (OSError, RuntimeError):
                     continue
                 candidates.append((entry.name, root / entry.name / "SKILL.md"))
-        return sorted(candidates, key=lambda candidate: candidate[0])[:limit]
+        ordered = sorted(candidates, key=lambda candidate: candidate[0])
+        return ordered[:limit], len(ordered) > limit
 
-    def _user_candidates(self, limit: int) -> list[tuple[str, Path]]:
+    def _user_candidates(self, limit: int) -> tuple[list[tuple[str, Path]], bool]:
         """用户级技能候选；用户目录只读，缺失或不可读时按没有这一层处理。"""
         return self._readonly_candidates(self.user_root, limit)
 
-    def _builtin_candidates(self, limit: int) -> list[tuple[str, Path]]:
+    def _builtin_candidates(self, limit: int) -> tuple[list[tuple[str, Path]], bool]:
         """内置技能候选；随包目录只读，缺失或不可读时按没有内置技能处理。"""
         return self._readonly_candidates(self.builtin_root, limit)
 
@@ -287,8 +293,10 @@ class SkillCatalog:
             # descriptor 用来源名（`user` / `builtin`）标明只读层，界面据此隐藏编辑入口。
             seen = {skill_id for skill_id, _ in candidates}
             merged = [(skill_id, path, "") for skill_id, path in candidates]
-            for layer, paths in (("user", self._user_candidates(limit)),
-                                 ("builtin", self._builtin_candidates(limit))):
+            readonly_dropped = False
+            for layer, (paths, layer_dropped) in (("user", self._user_candidates(limit)),
+                                                 ("builtin", self._builtin_candidates(limit))):
+                readonly_dropped = readonly_dropped or layer_dropped
                 for skill_id, path in paths:
                     if skill_id not in seen:
                         seen.add(skill_id)
@@ -326,7 +334,7 @@ class SkillCatalog:
                     skills_dropped = True
             # 没有候选被丢弃才说明目录已全部看到；仅比较长度会把「目录恰好等于窗口」
             # 误判成还有目录未检查，界面随之误报截断。
-            exhausted = not dropped
+            exhausted = not dropped and not readonly_dropped
             fulfilled = (len(skills) >= self.MAX_SKILL_DESCRIPTORS
                          and len(problems) >= self.MAX_SKILL_DESCRIPTORS)
             if exhausted or fulfilled or limit >= self.MAX_SKILL_SCAN_ENTRIES:
