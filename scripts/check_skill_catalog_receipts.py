@@ -32,6 +32,7 @@ FRAGMENTS = (
     "if (!Number.isSafeInteger(raw.bytes) || (raw.bytes as number) < 0) return null;",
     'if (raw.nameTruncated !== undefined && typeof raw.nameTruncated !== "boolean") return null;',
     'if (raw.descriptionTruncated !== undefined && typeof raw.descriptionTruncated !== "boolean") return null;',
+    'if (raw.builtin !== undefined && typeof raw.builtin !== "boolean") return null;',
     "id: raw.id,",
     "name: raw.name,",
     "description: raw.description,",
@@ -39,6 +40,7 @@ FRAGMENTS = (
     "bytes: raw.bytes as number,",
     "...(raw.nameTruncated === true ? { nameTruncated: true } : {}),",
     "...(raw.descriptionTruncated === true ? { descriptionTruncated: true } : {}),",
+    "...(raw.builtin === true ? { builtin: true } : {}),",
     "export function uniqueSkillIds(items: { id: string }[]): boolean {",
     "return new Set(items.map(item => item.id)).size === items.length;",
     "export function skillReadOf(value: unknown, expectedId: string): SkillReadResponse | null {",
@@ -79,6 +81,9 @@ const result = {
     skillDescriptorOf({ ...base(), nameTruncated: "yes" }),
     skillDescriptorOf({ ...base(), descriptionTruncated: "yes" }),
     skillDescriptorOf({ ...base(), extra: "ignored" }),
+    skillDescriptorOf({ ...base(), builtin: true }),
+    skillDescriptorOf({ ...base(), builtin: false }),
+    skillDescriptorOf({ ...base(), builtin: "yes" }),
   ],
   unique: [
     uniqueSkillIds([]),
@@ -108,10 +113,12 @@ process.stdout.write(JSON.stringify(result));
 BASE = {"id": "skill-1", "name": "技能", "description": "说明", "digest": "d1", "bytes": 100}
 TRUNCATED = {**BASE, "nameTruncated": True, "descriptionTruncated": True}
 UNTRUNCATED = BASE
+BUILTIN = {**BASE, "builtin": True}
 EXPECTED_DESCRIPTORS = (
     None, None, None,
     BASE, None, None, None, None, None, None, None, None, None,
     TRUNCATED, UNTRUNCATED, None, None, BASE,
+    BUILTIN, UNTRUNCATED, None,
 )
 EXPECTED_UNIQUE = (True, True, False, False)
 READ_BASE = {**BASE, "content": "正文", "limitBytes": 4096}
@@ -182,8 +189,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_skill_catalog_receipts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_skill_catalog_receipts.py")
-    if "共 30 项结构、35 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_skill_catalog_receipts.py 检查 30 项结构、35 项行为")
+    if "共 32 项结构、38 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_skill_catalog_receipts.py 检查 32 项结构、38 项行为")
     return 2
 
 
