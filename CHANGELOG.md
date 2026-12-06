@@ -1,3 +1,8 @@
+## 0.2.0-rc.1149 - 2026-12-07
+
+- 交互请求保留最后一个并发槽位（[Issue #4456](https://github.com/can4hou6joeng4/boss-harness/issues/4456)）：此前队列自动投递与用户手动发送共用同一会话并发上限，批量排队时最后一个槽位可能被后台占用，人在另一个会话发送会被 `TURN_CONCURRENCY_LIMIT` 拒绝。现在非交互投递最多使用 `capacity - 1`（单槽位时仍允许 1 个，不饿死队列），手动发送与续接仍可用满并发；仅剩保留槽位时，等待者优先检查不再拦住用户；拒绝数据在保留生效时附 `reserved`。容量守卫、行为场景与技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1149` 和 Python `0.2.0rc1149`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1148 - 2026-12-07
 
 - 技能页对内置技能改为只读（[Issue #4454](https://github.com/can4hou6joeng4/boss-harness/issues/4454)）：`skills/list` 已把随包内置技能标为 `builtin: true`，但桌面回执此前丢弃该字段，页面仍显示编辑与删除入口，点下去只会得到内核拒绝。协议类型与回执现在保留 `builtin`，技能行标注「内置」，正文区不再提供编辑 / 删除并说明可在工作区新建同名技能覆盖；守卫脚本与技术参考同步。

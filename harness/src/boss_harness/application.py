@@ -3287,7 +3287,7 @@ class ApplicationService:
                 queue_items = self.queue.list(thread_id)
             if any(item.get("status") == "delivering" for item in queue_items):
                 return fail("QUEUE_REQUIRES_REVIEW", "队列中仍有投递状态未核对的请求。")
-            if self._capacity_waiters and self.runtimes.has_capacity():
+            if self._capacity_waiters and self.runtimes.has_capacity(interactive=False):
                 return fail("TURN_ADMISSION_WAITING", "已有更早排队的任务等待并发槽位。")
         except Exception:
             return fail("CONTINUATION_STATE_UNAVAILABLE", "会话运行状态无法安全核对。")
@@ -3647,7 +3647,7 @@ class ApplicationService:
                 raise RpcError(-32004, plan.get("reason", "中断回合当前不能续接。"),
                                {"code": plan.get("reasonCode", "CONTINUATION_REJECTED"),
                                 "threadId": thread_id, "sourceTurnId": source_turn_id})
-            self.runtimes.check_admission(thread_id)
+            self.runtimes.check_admission(thread_id, interactive=True)
             source = plan["source"]
             config = plan["config"]
             policy = plan["compactionPolicy"]
@@ -3761,7 +3761,7 @@ class ApplicationService:
                     or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", client_id)):
                 raise ValueError("clientUserMessageId 格式无效")
         with self._follow_up_admission_lock, self.runtimes.lock:
-            if queue_item is None and self._capacity_waiters and self.runtimes.has_capacity():
+            if queue_item is None and self._capacity_waiters and self.runtimes.has_capacity(interactive=False):
                 thread = self.sessions.get_thread(thread_id)
                 if thread.get("archived"):
                     raise ValueError("请先恢复归档会话")
@@ -3834,7 +3834,9 @@ class ApplicationService:
                 model = config.model
                 skill_text, skills = self.skills.load(params.get("skillIds"))
                 attachment_text, attachments = self.attachments.context(thread_id, params.get("attachmentIds"))
-                self.runtimes.check_admission(thread_id)
+                # 队列自动投递让出保留槽位；用户手动发送与续接可用满并发。
+                interactive = queue_item is None
+                self.runtimes.check_admission(thread_id, interactive=interactive)
                 runner = self._runner_for(config)
                 self._reset_runner_history(runner)
                 runner.max_model_requests = max_model_requests
@@ -3855,7 +3857,7 @@ class ApplicationService:
                     return self.registry.validate(name, arguments)
 
                 runner.validate_arguments = validate
-                job = self.runtimes.reserve(thread_id, text, runner)
+                job = self.runtimes.reserve(thread_id, text, runner, interactive=interactive)
                 job["compactionPolicy"] = policy
                 def record_phase(phase: str, attempt: int) -> None:
                     self._record_turn_phase(job, phase, "running", attempt)
@@ -4588,7 +4590,7 @@ class ApplicationService:
         while attempts:
             attempts -= 1
             with self.runtimes.lock:
-                if not self.runtimes.has_capacity():
+                if not self.runtimes.has_capacity(interactive=False):
                     return
                 thread_id = self._capacity_waiters.popleft()
                 self._capacity_waiter_ids.discard(thread_id)

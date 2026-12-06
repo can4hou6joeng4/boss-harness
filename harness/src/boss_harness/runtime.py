@@ -18,6 +18,10 @@ from boss_harness.session import Entry, SessionStore
 from boss_harness.shutdown import TrackedAbort, join_until
 
 MAX_PENDING_QUEUE_ITEMS = 128
+# 留给交互请求的最后一个会话槽位：队列自动投递在 capacity - 1 处停下，用户手动
+# 发送与续接仍可用满 capacity，避免后台工作把界面锁在并发上限之外。capacity 为 1
+# 时不保留，队列至少还能跑一个回合。
+RESERVED_INTERACTIVE_SLOTS = 1
 MAX_PENDING_QUEUE_INPUT_BYTES = 4 * 1024 * 1024
 # 入队与编辑的单项正文上限；queue/get 对超限的持久记录按同一上限截断并标记。
 MAX_QUEUE_INPUT_CHARS = 100_000
@@ -92,28 +96,37 @@ class RuntimeManager:
         # Permit one batch of cleanup tails to overlap the active batch.
         return 2 * self.capacity
 
-    def has_capacity(self) -> bool:
+    def session_limit(self, *, interactive: bool) -> int:
+        """本次准入可用的会话槽位；非交互请求让出保留槽位。"""
+        if interactive:
+            return self.capacity
+        return max(1, self.capacity - RESERVED_INTERACTIVE_SLOTS)
+
+    def has_capacity(self, *, interactive: bool = True) -> bool:
         with self.lock:
-            return (not self.closed and len(self.active) < self.capacity
+            return (not self.closed and len(self.active) < self.session_limit(interactive=interactive)
                     and len(self.jobs) < self.owner_capacity)
 
-    def check_admission(self, thread_id: str) -> None:
+    def check_admission(self, thread_id: str, *, interactive: bool = True) -> None:
         """Preflight resource bounds; reserve repeats this under the same lock."""
         with self.lock:
             if self.closed:
                 raise RpcError(-32003, "内核正在关闭")
             if thread_id in self.active:
                 raise RpcError(-32004, "该会话已有回合运行", {"turnId": self.active[thread_id]["turnId"]})
-            if len(self.active) >= self.capacity:
-                raise RpcError(-32005, "已达到并发会话上限",
-                               {"code": "TURN_CONCURRENCY_LIMIT", "limit": self.capacity})
+            limit = self.session_limit(interactive=interactive)
+            if len(self.active) >= limit:
+                details: dict[str, Any] = {"code": "TURN_CONCURRENCY_LIMIT", "limit": limit}
+                if not interactive and self.capacity > limit:
+                    details["reserved"] = self.capacity - limit
+                raise RpcError(-32005, "已达到并发会话上限", details)
             if len(self.jobs) >= self.owner_capacity:
                 raise RpcError(-32005, "仍在执行或收尾的回合已达到内核资源上限",
                                {"code": "TURN_OWNER_LIMIT", "limit": self.owner_capacity})
 
-    def reserve(self, thread_id: str, text: str, runner: Any) -> dict:
+    def reserve(self, thread_id: str, text: str, runner: Any, *, interactive: bool = True) -> dict:
         with self.lock:
-            self.check_admission(thread_id)
+            self.check_admission(thread_id, interactive=interactive)
             job = {"threadId": thread_id, "turnId": uuid.uuid4().hex, "input": text,
                    "cancel": threading.Event(), "runner": runner, "worker": None,
                    "_startedMonotonic": time.monotonic()}
