@@ -1,3 +1,8 @@
+## 0.2.0-rc.1135 - 2026-12-07
+
+- 同步 v0.2.0-rc.1134 的发布记录（[Issue #4427](https://github.com/can4hou6joeng4/boss-harness/issues/4427)）：项目状态页记录该预发布的 tag 对象与目标提交、四项资产的字节数与 SHA-256、构建与隔离安装结果；源码候选先递增到 rc.1135，再在状态页命名已发布的 rc.1134。
+- 源码候选更新为 npm `0.2.0-rc.1135` 和 Python `0.2.0rc1135`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1134 - 2026-12-07
 
 - 队列批量操作的计数使用千分位（[Issue #4425](https://github.com/can4hou6joeng4/boss-harness/issues/4425)）：批量撤回与重新排队的进度写成「正在撤回…（1234/2000）」，入口按钮、确认框与未展开提示也直接拼接暂停项数量。长会话的暂停队列可以超过 999。现在这些计数都经 `formatCount`，小于 1000 不加分隔符；批量范围、顺序与停止行为不变。技术参考同步。
