@@ -1,4 +1,5 @@
 import { ClientMethods, type ToolResultReadResponse, type ToolResultReference } from "@boss-harness/protocol";
+import { formatCount } from "@boss-harness/shared";
 import { throwIfHarnessRpcError } from "./harnessRpcErrors";
 
 export type Requester = <T>(method: string, params: unknown) => Promise<T>;
@@ -100,7 +101,7 @@ export async function readWholeToolResult(
   if (!Number.isSafeInteger(ref.characterLength) || ref.characterLength < 1) throw new Error("结果引用无效");
   if (!Number.isSafeInteger(maxChars) || maxChars < 1) throw new Error("整体复制上限无效");
   if (ref.characterLength > maxChars) {
-    throw new Error(`结果共 ${ref.characterLength} 字符，超过整体复制上限 ${maxChars} 字符`);
+    throw new Error(`结果共 ${formatCount(ref.characterLength)} 字符，超过整体复制上限 ${formatCount(maxChars)} 字符`);
   }
   const chunkBudget = Math.ceil(ref.characterLength / MIN_WHOLE_CHUNK_CHARS) + 8;
   const parts: string[] = [];
