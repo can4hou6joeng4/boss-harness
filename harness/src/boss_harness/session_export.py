@@ -332,7 +332,7 @@ def _known_paths(extra: Iterable[Path | str]) -> list[str]:
 
 def _describe_value(value: Any, redactor: "Redactor | None" = None) -> str:
     if isinstance(value, list):
-        return f"列表 {len(value)} 项"
+        return f"列表 {len(value):,} 项"
     if isinstance(value, dict):
         keys = [(redactor.personal(redactor.sensitive(str(key))) if redactor is not None else str(key))[:40]
                 for key in list(value)[:12]]
@@ -345,7 +345,7 @@ def _describe_value(value: Any, redactor: "Redactor | None" = None) -> str:
     if isinstance(value, (int, float)):
         return "数值"
     if isinstance(value, str):
-        return f"文本 {len(value)} 字符"
+        return f"文本 {len(value):,} 字符"
     return "未知类型"
 
 

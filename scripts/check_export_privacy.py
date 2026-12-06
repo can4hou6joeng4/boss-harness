@@ -188,6 +188,8 @@ TOOL_PROJECTION = (
     "name = str(key)[:64]",
     "elif key in _SAFE_ARGUMENTS and (isinstance(value, (int, float, bool)) or value is None",
     'out[name] = f"{OMITTED}（{_describe_value(value, self.redactor)}）"',
+    'return f"列表 {len(value):,} 项"',
+    'return f"文本 {len(value):,} 字符"',
     'return redactor.personal(redactor.sensitive(str(key)))[:40]',
     'shape["fields"] = {name(key): _describe_value(value, redactor) for key, value in list(data.items())[:24]}',
     "return self._scrub_json(out, personal=not self.include)",
