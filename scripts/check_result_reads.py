@@ -19,10 +19,12 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[1]
 READS = "apps/desktop/src/renderer/src/data/toolResultReads.ts"
 SHARED = "packages/protocol/src/index.ts"
+SHARED_UI = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 READ_FRAGMENTS = (
     'import { ClientMethods, type ToolResultReadResponse, type ToolResultReference } from "@boss-harness/protocol";',
+    'import { formatCount } from "@boss-harness/shared";',
     'import { throwIfHarnessRpcError } from "./harnessRpcErrors";',
     "const CHUNK_LIMIT = 16384;",
     'export const STALE_RESULT_RECHECK_NOTICE = "结果版本已变化，请重新打开聊天并核对当前引用后查看";',
@@ -67,7 +69,7 @@ READ_FRAGMENTS = (
     "throwIfCancelled(signal);",
     "if (!Number.isSafeInteger(ref.characterLength) || ref.characterLength < 1) throw new Error(\"结果引用无效\");",
     "if (!Number.isSafeInteger(maxChars) || maxChars < 1) throw new Error(\"整体复制上限无效\");",
-    "throw new Error(`结果共 ${ref.characterLength} 字符，超过整体复制上限 ${maxChars} 字符`);",
+    "throw new Error(`结果共 ${formatCount(ref.characterLength)} 字符，超过整体复制上限 ${formatCount(maxChars)} 字符`);",
     "const chunkBudget = Math.ceil(ref.characterLength / MIN_WHOLE_CHUNK_CHARS) + 8;",
     "while (offset < ref.characterLength) {",
     "const chunk = await readToolResultChunk(ref, cursor, requester);",
@@ -217,7 +219,7 @@ EXPECTED_WHOLE = (
     "bad:结果共 9 字符，超过整体复制上限 8 字符",
     "bad:结果引用无效",
     "bad:结果引用无效",
-    "bad:结果共 1000001 字符，超过整体复制上限 1000000 字符",
+    "bad:结果共 1,000,001 字符，超过整体复制上限 1,000,000 字符",
     "bad:结果共 8 字符，超过整体复制上限 7 字符",
     "bad:整体复制上限无效",
     "bad:整体复制上限无效",
@@ -243,10 +245,14 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 def _node_matrix() -> tuple[dict, list]:
     with tempfile.TemporaryDirectory() as directory:
         target = Path(directory) / "toolResultReads.ts"
+        (Path(directory) / "shared.ts").write_text(_read(SHARED_UI), encoding="utf-8")
         source = _read(READS)
         source = source.replace(
             'from "@boss-harness/protocol"',
             f'from "{(ROOT / SHARED).as_uri()}"',
+        ).replace(
+            'from "@boss-harness/shared"',
+            'from "./shared.ts"',
         ).replace(
             'from "./harnessRpcErrors"',
             f'from "{(ROOT / "apps/desktop/src/renderer/src/data/harnessRpcErrors.ts").as_uri()}"',
@@ -303,8 +309,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_result_reads.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_result_reads.py")
-    if "共 60 项结构、40 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_result_reads.py 检查 49 项结构、42 项行为")
+    if "共 61 项结构、40 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_result_reads.py 检查 61 项结构、40 项行为")
     return 2
 
 
