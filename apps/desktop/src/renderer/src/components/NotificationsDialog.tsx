@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PendingApproval } from "@boss-harness/protocol";
+import { formatCount } from "@boss-harness/shared";
 import type { PendingApprovalList } from "../data/pendingApprovals";
 import { ModalSurface } from "./ModalSurface";
 import { IconNotification, IconCheck, IconClock } from "./Icons";
@@ -214,7 +215,7 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
       {!preview && state.status === "ready" && state.approvals.length > 0 && <div ref={listRef} onKeyDown={onListKeyDown}>
         <div className="notification-toolbar">
           <span title={state.truncated ? "内核还有待审批项未放入本次列表；处理当前项后刷新查看。" : undefined}>
-            {state.total ?? state.approvals.length} 项等待你确认{state.truncated ? "（仍有其他项未显示）" : ""} · ↑ ↓ 选择 · {formatLocalClock(new Date(state.updatedAt))} 更新
+            {formatCount(state.total ?? state.approvals.length)} 项等待你确认{state.truncated ? "（仍有其他项未显示）" : ""} · ↑ ↓ 选择 · {formatLocalClock(new Date(state.updatedAt))} 更新
           </span>
           <button className="secondary-button" onClick={retry}>刷新</button>
         </div>

@@ -16,11 +16,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/notificationRefresh.ts"
 FOCUS = "apps/desktop/src/renderer/src/data/notificationListFocus.ts"
 ANNOUNCE = "apps/desktop/src/renderer/src/data/notificationAnnouncement.ts"
+SHARED = "packages/shared/src/index.ts"
 DIALOG = "apps/desktop/src/renderer/src/components/NotificationsDialog.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -33,10 +35,11 @@ TARGET_FRAGMENTS = (
 )
 
 ANNOUNCE_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
     "export function pendingAnnouncement(count: number, total?: number, truncated = false): string {",
     "const pending = Math.max(count, total ?? 0);",
     'if (pending <= 0) return "目前没有新通知";',
-    'return `${pending} 项等待你确认${truncated ? "（仍有其他项未显示）" : ""}`;',
+    'return `${formatCount(pending)} 项等待你确认${truncated ? "（仍有其他项未显示）" : ""}`;',
 )
 
 FOCUS_FRAGMENTS = (
@@ -51,8 +54,10 @@ FOCUS_FRAGMENTS = (
 )
 
 DIALOG_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
     'import { staleRefreshNotice } from "../data/notificationRefresh";',
     'import { formatLocalClock } from "../data/timeFormat";',
+    '{formatCount(state.total ?? state.approvals.length)} 项等待你确认{state.truncated ? "（仍有其他项未显示）" : ""} · ↑ ↓ 选择 · {formatLocalClock(new Date(state.updatedAt))} 更新',
     'const [refreshNotice, setRefreshNotice] = useState("");',
     "const readyNow = useRef(false);",
     "updatedAt: number }",
@@ -161,6 +166,7 @@ process.stdout.write(JSON.stringify({
     pendingAnnouncement(3),
     pendingAnnouncement(2, 5, true),
     pendingAnnouncement(100, 120, true),
+    pendingAnnouncement(100, 1234, true),
     pendingAnnouncement(1, 1, false),
     pendingAnnouncement(0, 0, false),
     pendingAnnouncement(-1),
@@ -198,6 +204,7 @@ EXPECTED_ANNOUNCE = (
     "3 项等待你确认",                          # 没有持久总数时使用可见条数。
     "5 项等待你确认（仍有其他项未显示）",        # 持久总数优先于可见条数。
     "120 项等待你确认（仍有其他项未显示）",      # 超过列表上限。
+    "1,234 项等待你确认（仍有其他项未显示）",    # 持久总数超过 999 使用千分位。
     "1 项等待你确认",                          # 单条待审批。
     "目前没有新通知",                          # 总数为 0。
     "目前没有新通知",                          # 非正数按空列表处理。
@@ -225,10 +232,10 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def _behaviors() -> int:
+def _run_node(announce: Path) -> subprocess.CompletedProcess:
     try:
-        completed = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET), str(ROOT / FOCUS), str(ROOT / ANNOUNCE)],
+        return subprocess.run(
+            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET), str(ROOT / FOCUS), str(announce)],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
         )
     except FileNotFoundError:
@@ -241,6 +248,19 @@ def _behaviors() -> int:
             "Node 通知刷新提示与焦点试算失败，请核对 Node.js 24+、notificationRefresh.ts 与 notificationListFocus.ts"
             + (f"：{detail[:200]}" if detail else "")
         ) from None
+
+
+def _behaviors() -> int:
+    # 播报模块引用共享包的 formatCount；在临时目录改写成本地副本，CI 未安装依赖时也能直接加载。
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        announce = folder / "notificationAnnouncement.ts"
+        rewritten = _read(ANNOUNCE).replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+        if 'from "./shared.ts"' not in rewritten:
+            raise ValueError(f"{ANNOUNCE} 的共享导入已变化，需要更新改写")
+        announce.write_text(rewritten, encoding="utf-8")
+        completed = _run_node(announce)
     try:
         actual = json.loads(completed.stdout)
     except ValueError:
@@ -267,8 +287,8 @@ def _check_documentation() -> None:
     docs = _read(DOCS)
     if "`check_notifications_dialog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notifications_dialog.py")
-    if "共 83 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 83 项结构、25 项行为")
+    if "共 86 项结构、26 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notifications_dialog.py 检查 86 项结构、26 项行为")
 
 
 def check_notifications_dialog() -> tuple[int, int]:
