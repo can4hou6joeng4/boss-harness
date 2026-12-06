@@ -1,3 +1,8 @@
+## 0.2.0-rc.1147 - 2026-12-07
+
+- 状态页同步 `v0.2.0-rc.1146` 发布记录（工程项，[Issue #4452](https://github.com/can4hou6joeng4/boss-harness/issues/4452)）：`docs/STATUS.md` 更新为 rc.1146，聚合 rc.1142–rc.1146，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
+- 源码候选更新为 npm `0.2.0-rc.1147` 和 Python `0.2.0rc1147`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1146 - 2026-12-07
 
 - 资料库页的文件与工具来源计数使用千分位（[Issue #4449](https://github.com/can4hou6joeng4/boss-harness/issues/4449)）：「文件」与「工具来源」小节的可见 / 总数此前直接插值，长会话超过 999 项时与本仓库其他计数写法不一致；现在两处都经 `formatCount`，守卫脚本固定片段并同步技术参考。
