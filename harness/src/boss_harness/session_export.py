@@ -305,7 +305,7 @@ class Redactor:
 def _clip(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
-    return text[:limit] + f"\n…（本段已截断：原长 {len(text)} 字符，仅保留前 {limit} 字符）"
+    return text[:limit] + f"\n…（本段已截断：原长 {len(text):,} 字符，仅保留前 {limit:,} 字符）"
 
 
 def _known_secrets(extra: Iterable[str]) -> list[str]:

@@ -727,7 +727,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         (clipped.startswith("y" * MAX_TEXT_CHARS),
          clipped.endswith(
-             f"原长 {MAX_TEXT_CHARS + 1} 字符，仅保留前 {MAX_TEXT_CHARS} 字符）")),
+             f"原长 {MAX_TEXT_CHARS + 1:,} 字符，仅保留前 {MAX_TEXT_CHARS:,} 字符）")),
         (True, True), "默认截断上限")
 
     checked += _expect_value(
