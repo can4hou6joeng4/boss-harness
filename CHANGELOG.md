@@ -1,3 +1,8 @@
+## 0.2.0-rc.1155 - 2026-12-07
+
+- 技能页显示用户级技能目录（[Issue #4468](https://github.com/can4hou6joeng4/boss-harness/issues/4468)）：`skills/list` 在用户级只读目录确实可读时额外返回绝对路径 `userRoot`（不存在、不可读或为符号链接根目录时缺省），桌面端「技能与工具」页在目录信息下列出「用户级技能目录」并说明其只读、可由工作区同名技能覆盖。`root` 与旧内核行为不变。
+- 源码候选更新为 npm `0.2.0-rc.1155` 和 Python `0.2.0rc1155`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1154 - 2026-12-07
 
 - 只读技能来源的标记与写入拒绝说明真实原因（[Issue #4466](https://github.com/can4hou6joeng4/boss-harness/issues/4466)）：输入区技能菜单在名称后标出「用户」/「内置」，与技能页一致；对只读来源的技能执行 `skills/write` / `skills/delete` 时不再误报「技能不存在」，而是说明「技能来自只读来源，不能修改 / 删除」，并提示在工作区新建同名技能覆盖。工作区同名技能仍可正常修改与删除，只读文件不被改写。

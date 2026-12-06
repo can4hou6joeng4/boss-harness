@@ -1294,6 +1294,7 @@ export interface SkillDescriptor {
 export interface SkillProblem { id: string; reason: string }
 /**
  * 当前生效的技能目录相对工作区路径，如 `.boss-harness/skills`；旧内核不返回。
+ * `userRoot` 是用户级只读技能目录的绝对路径，仅在内核确实读取该目录时返回；旧内核不返回。
  * `problems` 列出目录里无法安全读取的 SKILL.md；旧内核不返回时不显示警示。
  * `skillsTruncated` 表示可加载技能超过展示上限、清单只含字典序前若干项；
  * `problemsTruncated` 表示未加载项超过展示上限、清单只含前若干条；
@@ -1301,7 +1302,7 @@ export interface SkillProblem { id: string; reason: string }
  * 三个标记都缺省即表示对应清单完整。
  */
 export interface SkillListResponse {
-  skills: SkillDescriptor[]; root?: string; problems?: SkillProblem[];
+  skills: SkillDescriptor[]; root?: string; userRoot?: string; problems?: SkillProblem[];
   skillsTruncated?: boolean; problemsTruncated?: boolean; candidatesTruncated?: boolean;
 }
 /** `skills/read` 参数；仅在 `capabilities.skillsRead` 为真时可用，只读且不写入会话。 */
