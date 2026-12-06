@@ -1,5 +1,5 @@
 import type { EventListResponse, ItemContentReference, ItemContentReadResponse, ItemListResponse, ThreadItem, ThreadReadResponse } from "@boss-harness/protocol";
-import { safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";
+import { formatCount, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";
 import { throwIfHarnessRpcError } from "./harnessRpcErrors";
 import type { HarnessEvent } from "./harnessEvents";
 import { trackCursor } from "./cursorChain";
@@ -318,7 +318,7 @@ export class HarnessReplica {
       if (next === null) {
         // 冻结快照的条目数固定；提前结束或多读都说明历史不完整，不能静默展示。
         if (expectedCount !== undefined && items.length !== expectedCount) {
-          throw new Error(`会话快照条目数不一致：声明 ${expectedCount} 个，实际读取 ${items.length} 个`);
+          throw new Error(`会话快照条目数不一致：声明 ${formatCount(expectedCount)} 个，实际读取 ${formatCount(items.length)} 个`);
         }
         return items;
       }

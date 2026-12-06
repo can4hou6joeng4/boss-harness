@@ -44,6 +44,7 @@ DIFF_REVIEW = "apps/desktop/src/renderer/src/components/UnifiedDiffModal.tsx"
 RIGHT_PANEL = "apps/desktop/src/renderer/src/shell/RightPanel.tsx"
 WORKSPACE_PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 APP = "apps/desktop/src/renderer/src/App.tsx"
+HARNESS_REPLICA = "apps/desktop/src/renderer/src/data/harnessReplica.ts"
 
 SHARED_FRAGMENTS = (
     "export function formatCount(value: number): string {",
@@ -184,6 +185,10 @@ APP_FRAGMENTS = (
     'import { codePointLength, formatCount } from "@boss-harness/shared";',
     'showError(`首条消息连同项目上下文与附件共 ${formatCount(promptLength)} 字符，超过单条 ${formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限；请减少附件或精简正文后再发送，草稿已保留。`);',
 )
+HARNESS_REPLICA_FRAGMENTS = (
+    'import { formatCount, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";',
+    "throw new Error(`会话快照条目数不一致：声明 ${formatCount(expectedCount)} 个，实际读取 ${formatCount(items.length)} 个`);",
+)
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
     "export function attachmentSizeText(bytes: number): string {",
@@ -303,6 +308,7 @@ def _structure() -> int:
     checked += _require(RIGHT_PANEL, RIGHT_PANEL_FRAGMENTS)
     checked += _require(WORKSPACE_PAGES, WORKSPACE_PAGES_FRAGMENTS)
     checked += _require(APP, APP_FRAGMENTS)
+    checked += _require(HARNESS_REPLICA, HARNESS_REPLICA_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
