@@ -141,6 +141,11 @@ QUEUE_COMPACTION_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
     'if (policy.keepRecentTokens !== undefined) facts.push(`保留最近 ${formatCount(policy.keepRecentTokens)} token`);',
 )
+QUEUE_EDIT_FRAGMENTS = (
+    'setEditError(`正文超过 ${formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限，修改未保存。`);',
+    '<div className="queue-input-editor-meta"><span>{formatCount(editingDraftLength)} / {formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符</span>',
+    ': editingDraftTooLong ? <>正文超过 {formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限</>',
+)
 CONTEXT_EDIT_FRAGMENTS = (
     'import { codePointLength, formatCount } from "@boss-harness/shared";',
     'setError(`替换文本超过 ${formatCount(CONTEXT_EDIT_MAX_TEXT_LENGTH)} 字符上限，未提交。`);',
@@ -259,6 +264,7 @@ def _structure() -> int:
     checked += _require(SEARCH_STATUS, SEARCH_STATUS_FRAGMENTS)
     checked += _require(RECENTS_NOTICE, RECENTS_NOTICE_FRAGMENTS)
     checked += _require(QUEUE_COMPACTION, QUEUE_COMPACTION_FRAGMENTS)
+    checked += _require(QUEUE_PANEL, QUEUE_EDIT_FRAGMENTS)
     checked += _require(CONTEXT_EDIT, CONTEXT_EDIT_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
