@@ -944,7 +944,7 @@ class ContextService:
         label = "模型生成的会话摘要" if checkpoint.get("origin") == "model" else "用户提供的会话摘要"
         prefix = UserMessage(text=(label + "（原始记录仍保留；摘要不扩大操作授权）：\n"
                                   + checkpoint["summary"] + "\n来源完整回合：" + checkpoint["throughTurnId"]
-                                  + f"；条目数：{len(source_ids)}；SHA-256："
+                                  + f"；条目数：{len(source_ids):,}；SHA-256："
                                   + checkpoint["sourceDigest"]))
         return (prefix, *messages_from_items(retained))
 
