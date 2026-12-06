@@ -77,7 +77,8 @@ class SkillCatalog:
     MAX_SKILL_SCAN_ENTRIES = 8 * MAX_SKILL_DESCRIPTORS
     SKILL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 
-    def __init__(self, root: Path, builtin_root: Path | None = None) -> None:
+    def __init__(self, root: Path, builtin_root: Path | None = None,
+                 user_root: Path | None = None) -> None:
         # 读取按解析后的真实目录；新建保留原始路径，便于拒绝符号链接目录。
         absolute = Path(os.path.abspath(root))
         # 根目录本身是符号链接时，解析后的真实目录可能在工作区外：子目录与 SKILL.md
@@ -89,9 +90,10 @@ class SkillCatalog:
             self._root_is_symlink = False
         self.root = absolute if self._root_is_symlink else _resolved_or_absolute(absolute)
         self.create_root = absolute
-        # 内置技能随内核包分发，只读且优先级最低：工作区同名技能覆盖它，写入与删除
-        # 永远只落工作区。包内目录缺失或不可读时视为没有内置技能，不让随包数据
-        # 的问题连累工作区技能的列出与读取。
+        # 只读来源按优先级排列：用户级高于随包内置，工作区高于两者。同名技能只取
+        # 优先级最高的一层，写入与删除永远只落工作区。目录缺失或不可读时视为该层
+        # 没有技能，不让一层的问题连累其他层的列出与读取。
+        self.user_root = None if user_root is None else Path(os.path.abspath(user_root))
         self.builtin_root = None if builtin_root is None else Path(os.path.abspath(builtin_root))
 
     @classmethod
@@ -166,15 +168,16 @@ class SkillCatalog:
                     candidates[largest] = candidate
         return sorted(candidates, key=lambda candidate: candidate[0]), dropped
 
-    def _builtin_candidates(self, limit: int) -> list[tuple[str, Path]]:
-        """内置技能候选；目录缺失、不是普通目录或不可读时都按没有内置技能处理。"""
-        if self.builtin_root is None:
+    @staticmethod
+    def _readonly_candidates(root: Path | None, limit: int) -> list[tuple[str, Path]]:
+        """只读来源候选；目录缺失、不是普通目录或不可读时都按该层没有技能处理。"""
+        if root is None:
             return []
         try:
-            observed = os.stat(self.builtin_root)
+            observed = os.stat(root)
             if not stat.S_ISDIR(observed.st_mode):
                 return []
-            entries = os.scandir(self.builtin_root)
+            entries = os.scandir(root)
         except OSError:
             return []
         candidates: list[tuple[str, Path]] = []
@@ -185,8 +188,16 @@ class SkillCatalog:
                         continue
                 except (OSError, RuntimeError):
                     continue
-                candidates.append((entry.name, self.builtin_root / entry.name / "SKILL.md"))
+                candidates.append((entry.name, root / entry.name / "SKILL.md"))
         return sorted(candidates, key=lambda candidate: candidate[0])[:limit]
+
+    def _user_candidates(self, limit: int) -> list[tuple[str, Path]]:
+        """用户级技能候选；用户目录只读，缺失或不可读时按没有这一层处理。"""
+        return self._readonly_candidates(self.user_root, limit)
+
+    def _builtin_candidates(self, limit: int) -> list[tuple[str, Path]]:
+        """内置技能候选；随包目录只读，缺失或不可读时按没有内置技能处理。"""
+        return self._readonly_candidates(self.builtin_root, limit)
 
     @staticmethod
     def _fields(source: str) -> dict[str, str]:
@@ -272,14 +283,17 @@ class SkillCatalog:
             problems: list[dict] = []
             skills_dropped = False
             candidates, dropped = self._candidate_paths(limit)
-            # 内置技能排在最后且按 id 去重：工作区同名技能优先，descriptor 用
-            # `builtin` 标明只读来源，界面据此隐藏编辑入口。
+            # 只读来源排在后面且按 id 去重：工作区同名技能优先，其次用户级，最后内置。
+            # descriptor 用来源名（`user` / `builtin`）标明只读层，界面据此隐藏编辑入口。
             seen = {skill_id for skill_id, _ in candidates}
-            merged = [(skill_id, path, False) for skill_id, path in candidates]
-            merged.extend((skill_id, path, True)
-                          for skill_id, path in self._builtin_candidates(limit)
-                          if skill_id not in seen)
-            for skill_id, path, builtin in merged:
+            merged = [(skill_id, path, "") for skill_id, path in candidates]
+            for layer, paths in (("user", self._user_candidates(limit)),
+                                 ("builtin", self._builtin_candidates(limit))):
+                for skill_id, path in paths:
+                    if skill_id not in seen:
+                        seen.add(skill_id)
+                        merged.append((skill_id, path, layer))
+            for skill_id, path, layer in merged:
                 # Linux 上非 UTF-8 文件名经 surrogateescape 解码后带孤立代理项，这种 id
                 # 无法写成 JSON 响应帧；若进入 skills/problems，整个 skills/list 会变成
                 # RESPONSE_INVALID。与不可加载的技能一样归入问题列表，用 repr 转义展示名。
@@ -303,8 +317,8 @@ class SkillCatalog:
                 fields = self._fields(source)
                 if len(skills) < self.MAX_SKILL_DESCRIPTORS:
                     descriptor = self._descriptor(skill_id, fields, digest, byte_length)
-                    if builtin:
-                        descriptor["builtin"] = True
+                    if layer:
+                        descriptor[layer] = True
                     skills.append(descriptor)
                 else:
                     # 目录已全部检查也可能有第 101 个有效技能；必须单独记下，否则
@@ -327,7 +341,9 @@ class SkillCatalog:
         return self.scan()["skills"]
 
     def _skill_file(self, skill: dict) -> tuple[Path, Path]:
-        """已列出技能的 SKILL.md 与其所属根目录；内置技能来自包内只读目录。"""
+        """已列出技能的 SKILL.md 与其所属根目录；用户级与内置技能来自只读目录。"""
+        if skill.get("user") and self.user_root is not None:
+            return self.user_root / skill["id"] / "SKILL.md", self.user_root
         if skill.get("builtin") and self.builtin_root is not None:
             return self.builtin_root / skill["id"] / "SKILL.md", self.builtin_root
         return self.root / skill["id"] / "SKILL.md", self.root

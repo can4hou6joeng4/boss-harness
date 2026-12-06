@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""核对随内核分发的内置技能。
+"""核对技能的只读来源层与随内核分发的内置技能。
 
-内置技能放在 `harness/src/boss_harness/builtin_skills/<id>/SKILL.md`，随
-`src/boss_harness` 包一起进入 wheel。`SkillCatalog` 接受可选的 `builtin_root`：
-扫描时内置技能排在最后并按 id 去重，工作区同名技能优先，descriptor 带
-`builtin: true`；读取与上下文加载按 descriptor 回到内置目录，创建 / 替换 /
-删除仍只落工作区。内置目录缺失或不可读时按没有内置技能处理，不连累工作区。
-这里固定接线、只读边界与每个内置技能文件的基本约束。
+只读来源有两层：用户级技能放在状态目录的上级 `skills`（默认
+`~/.boss-harness/skills`），内置技能放在
+`harness/src/boss_harness/builtin_skills/<id>/SKILL.md` 并随 `src/boss_harness`
+进入 wheel。`SkillCatalog` 接受可选的 `user_root` 与 `builtin_root`：扫描时按
+工作区 → 用户级 → 内置的顺序合并并按 id 去重，descriptor 用来源名（`user` /
+`builtin`）标记只读层；读取与上下文加载按 descriptor 回到对应目录，创建 /
+替换 / 删除仍只落工作区。只读目录缺失或不可读时按该层没有技能处理，不连累
+其他层。这里固定接线、只读边界与每个内置技能文件的基本约束。
 """
 
 from __future__ import annotations
@@ -23,33 +25,50 @@ PYPROJECT = "harness/pyproject.toml"
 BUILTIN = "harness/src/boss_harness/builtin_skills"
 
 INIT_FRAGMENTS = (
-    "def __init__(self, root: Path, builtin_root: Path | None = None) -> None:",
+    "def __init__(self, root: Path, builtin_root: Path | None = None,",
+    "user_root: Path | None = None) -> None:",
+    "self.user_root = None if user_root is None else Path(os.path.abspath(user_root))",
     "self.builtin_root = None if builtin_root is None else Path(os.path.abspath(builtin_root))",
 )
 CANDIDATE_FRAGMENTS = (
-    "def _builtin_candidates(self, limit: int) -> list[tuple[str, Path]]:",
-    "if self.builtin_root is None:",
+    "def _readonly_candidates(root: Path | None, limit: int) -> list[tuple[str, Path]]:",
+    "if root is None:",
     "return []",
-    "entries = os.scandir(self.builtin_root)",
+    "entries = os.scandir(root)",
+    'candidates.append((entry.name, root / entry.name / "SKILL.md"))',
     "return sorted(candidates, key=lambda candidate: candidate[0])[:limit]",
+    "def _user_candidates(self, limit: int) -> list[tuple[str, Path]]:",
+    "return self._readonly_candidates(self.user_root, limit)",
+    "def _builtin_candidates(self, limit: int) -> list[tuple[str, Path]]:",
+    "return self._readonly_candidates(self.builtin_root, limit)",
 )
 SCAN_FRAGMENTS = (
-    "seen = {skill_id for skill_id, _ in candidates}",
-    "if skill_id not in seen)",
-    "for skill_id, path, builtin in merged:",
-    'descriptor["builtin"] = True',
+    'merged = [(skill_id, path, "") for skill_id, path in candidates]',
+    'for layer, paths in (("user", self._user_candidates(limit)),',
+    '("builtin", self._builtin_candidates(limit))):',
+    "if skill_id not in seen:",
+    "seen.add(skill_id)",
+    "merged.append((skill_id, path, layer))",
+    "for skill_id, path, layer in merged:",
+    "descriptor[layer] = True",
 )
 READ_FRAGMENTS = (
     "def _skill_file(self, skill: dict) -> tuple[Path, Path]:",
+    'if skill.get("user") and self.user_root is not None:',
+    'return self.user_root / skill["id"] / "SKILL.md", self.user_root',
     'if skill.get("builtin") and self.builtin_root is not None:',
     'return self.builtin_root / skill["id"] / "SKILL.md", self.builtin_root',
     'return self.root / skill["id"] / "SKILL.md", self.root',
 )
 APPLICATION_FRAGMENTS = (
-    'builtin_root=Path(__file__).resolve().parent / "builtin_skills")',
+    'builtin_root=Path(__file__).resolve().parent / "builtin_skills",',
+    "user_root=state_dir.parent / \"skills\")",
 )
-# 只读来源只允许出现在这三个方法里；写入方法必须继续只用 create_root。
-READONLY_METHODS = {"__init__", "_builtin_candidates", "_skill_file"}
+# 每个只读根只允许出现在对应的只读方法里；写入方法必须继续只用 create_root。
+READONLY_METHODS = {
+    "self.builtin_root": {"__init__", "_builtin_candidates", "_skill_file"},
+    "self.user_root": {"__init__", "_user_candidates", "_skill_file"},
+}
 METHOD = re.compile(r"^    def (\w+)\(", re.MULTILINE)
 
 
@@ -104,14 +123,17 @@ def _readonly_boundary(source: str) -> int:
     for index, match in enumerate(matches):
         end = matches[index + 1].start() if index + 1 < len(matches) else len(segment)
         sections[match[1]] = segment[match.start():end]
-    users = sorted(name for name, body in sections.items() if "self.builtin_root" in body)
-    unexpected = [name for name in users if name not in READONLY_METHODS]
-    if unexpected:
-        raise ValueError(f"{RESOURCES} 的内置技能根只能在只读方法中使用：{'、'.join(unexpected)}")
-    missing = sorted(READONLY_METHODS - set(users))
-    if missing:
-        raise ValueError(f"{RESOURCES} 的只读方法没有使用内置技能根：{'、'.join(missing)}")
-    return len(users)
+    checked = 0
+    for attribute, allowed in READONLY_METHODS.items():
+        users = sorted(name for name, body in sections.items() if attribute in body)
+        unexpected = [name for name in users if name not in allowed]
+        if unexpected:
+            raise ValueError(f"{RESOURCES} 的 {attribute} 只能在只读方法中使用：{'、'.join(unexpected)}")
+        missing = sorted(allowed - set(users))
+        if missing:
+            raise ValueError(f"{RESOURCES} 的只读方法没有使用 {attribute}：{'、'.join(missing)}")
+        checked += len(users)
+    return checked
 
 
 def _builtin_skills(constants: dict[str, int]) -> int:
@@ -162,7 +184,7 @@ def _builtin_skills(constants: dict[str, int]) -> int:
     return checked
 
 
-def check_builtin_skills() -> int:
+def check_skill_sources() -> int:
     resources = _read(RESOURCES)
     constants = _skill_constants(resources)
     for name in ("MAX_SKILL_BYTES", "MAX_SKILL_DESCRIPTORS", "MAX_SKILL_NAME_CHARS",
@@ -179,9 +201,9 @@ def check_builtin_skills() -> int:
     # hatchling 默认打包包目录内的全部文件；固定包目标，避免内置技能被换到包外。
     checked += _expect(('packages = ["src/boss_harness"]',), _read(PYPROJECT), PYPROJECT)
     skills = _builtin_skills(constants)
-    print(f"内置技能目录一致：{checked} 项结构，{skills} 个技能")
+    print(f"技能来源一致：{checked} 项结构，{skills} 个内置技能")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(check_builtin_skills())
+    sys.exit(check_skill_sources())

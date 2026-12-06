@@ -23,6 +23,7 @@ export function skillDescriptorOf(value: unknown): SkillDescriptor | null {
   if (!Number.isSafeInteger(raw.bytes) || (raw.bytes as number) < 0) return null;
   if (raw.nameTruncated !== undefined && typeof raw.nameTruncated !== "boolean") return null;
   if (raw.descriptionTruncated !== undefined && typeof raw.descriptionTruncated !== "boolean") return null;
+  if (raw.user !== undefined && typeof raw.user !== "boolean") return null;
   if (raw.builtin !== undefined && typeof raw.builtin !== "boolean") return null;
   return {
     id: raw.id,
@@ -32,6 +33,7 @@ export function skillDescriptorOf(value: unknown): SkillDescriptor | null {
     bytes: raw.bytes as number,
     ...(raw.nameTruncated === true ? { nameTruncated: true } : {}),
     ...(raw.descriptionTruncated === true ? { descriptionTruncated: true } : {}),
+    ...(raw.user === true ? { user: true } : {}),
     ...(raw.builtin === true ? { builtin: true } : {}),
   };
 }
