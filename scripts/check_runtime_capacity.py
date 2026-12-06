@@ -53,19 +53,27 @@ CLASS_ORDER = (
     "self._capacity_worker_done.set()",
     "def owner_capacity(self) -> int:",
     "return 2 * self.capacity",
-    "def has_capacity(self) -> bool:",
-    "return (not self.closed and len(self.active) < self.capacity",
+    "def session_limit(self, *, interactive: bool) -> int:",
+    "if interactive:",
+    "return self.capacity",
+    "return max(1, self.capacity - RESERVED_INTERACTIVE_SLOTS)",
+    "def has_capacity(self, *, interactive: bool = True) -> bool:",
+    "return (not self.closed and len(self.active) < self.session_limit(interactive=interactive)",
     "and len(self.jobs) < self.owner_capacity)",
-    "def check_admission(self, thread_id: str) -> None:",
+    "def check_admission(self, thread_id: str, *, interactive: bool = True) -> None:",
     'raise RpcError(-32003, "内核正在关闭")',
     "if thread_id in self.active:",
     'raise RpcError(-32004, "该会话已有回合运行", {"turnId": self.active[thread_id]["turnId"]})',
-    "if len(self.active) >= self.capacity:",
-    '"code": "TURN_CONCURRENCY_LIMIT", "limit": self.capacity}',
+    "limit = self.session_limit(interactive=interactive)",
+    "if len(self.active) >= limit:",
+    'details: dict[str, Any] = {"code": "TURN_CONCURRENCY_LIMIT", "limit": limit}',
+    "if not interactive and self.capacity > limit:",
+    'details["reserved"] = self.capacity - limit',
+    'raise RpcError(-32005, "已达到并发会话上限", details)',
     "if len(self.jobs) >= self.owner_capacity:",
     '"code": "TURN_OWNER_LIMIT", "limit": self.owner_capacity}',
-    "def reserve(self, thread_id: str, text: str, runner: Any) -> dict:",
-    "self.check_admission(thread_id)",
+    "def reserve(self, thread_id: str, text: str, runner: Any, *, interactive: bool = True) -> dict:",
+    "self.check_admission(thread_id, interactive=interactive)",
     'job = {"threadId": thread_id, "turnId": uuid.uuid4().hex, "input": text,',
     '"cancel": threading.Event(), "runner": runner, "worker": None,',
     '"_startedMonotonic": time.monotonic()}',
@@ -229,6 +237,19 @@ def _behavior_checks() -> int:
     checked += _expect_rpc(lambda: manager.reserve("thread-1", "再次", runner), -32004,
                            "该会话已有回合运行", {"turnId": first["turnId"]}, "会话重复")
 
+    reserved = RuntimeManager(capacity=2)
+    reserved.reserve("thread-1", "后台", runner, interactive=False)
+    checked += _expect_value((reserved.session_limit(interactive=True),
+                              reserved.session_limit(interactive=False)), (2, 1), "保留槽位上限")
+    checked += _expect_value((reserved.has_capacity(interactive=True),
+                              reserved.has_capacity(interactive=False)), (True, False), "保留槽位可用性")
+    checked += _expect_rpc(lambda: reserved.check_admission("thread-2", interactive=False), -32005,
+                           "已达到并发会话上限",
+                           {"code": "TURN_CONCURRENCY_LIMIT", "limit": 1, "reserved": 1}, "保留槽位拒绝投递")
+    checked += _expect_value(reserved.reserve("thread-2", "交互", runner)["input"], "交互", "交互请求使用保留槽位")
+    checked += _expect_value(RuntimeManager(capacity=1).session_limit(interactive=False), 1,
+                             "单槽位不保留")
+
     owner = RuntimeManager(capacity=1)
     owner.jobs.update({"fake-1": {"turnId": "fake-1"}, "fake-2": {"turnId": "fake-2"}})
     checked += _expect_value(owner.has_capacity(), False, "归属上限不可用")
@@ -380,7 +401,7 @@ def check_runtime_capacity() -> int:
         raise ValueError(f"{RUNTIME} 的关闭标志必须只由 cancel_all 写入")
     checked += 1
     # 准入检查必须在 reserve 的锁内执行，准入顺序固定。
-    if reserve.count("            self.check_admission(thread_id)") != 1:
+    if reserve.count("            self.check_admission(thread_id, interactive=interactive)") != 1:
         raise ValueError(f"{RUNTIME} 的预留必须在锁内重复准入检查")
     checked += 1
     if admission.count('"TURN_CONCURRENCY_LIMIT"') != 1 or admission.count('"TURN_OWNER_LIMIT"') != 1:
