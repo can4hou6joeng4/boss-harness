@@ -1,3 +1,8 @@
+## 0.2.0-rc.1129 - 2026-12-06
+
+- 同步 v0.2.0-rc.1128 的发布记录（[Issue #4416](https://github.com/can4hou6joeng4/boss-harness/issues/4416)）：项目状态页记录该预发布的 tag 对象与目标提交、四项资产的字节数与 SHA-256、构建与隔离安装结果；源码候选先递增到 rc.1129，再在状态页命名已发布的 rc.1128。
+- 源码候选更新为 npm `0.2.0-rc.1129` 和 Python `0.2.0rc1129`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1128 - 2026-12-06
 
 - 会话快照条目数不一致的错误使用千分位（[Issue #4413](https://github.com/can4hou6joeng4/boss-harness/issues/4413)）：读取冻结快照副本时，声明条目数与实际不符会直接内插「声明 1001 个，实际读取 1000 个」。快照条目随会话增长，长会话很容易超过 999。现在两个数字都经 `formatCount`，小于 1000 不加分隔符；完整性校验与提前结束、多读的拒绝行为不变。技术参考同步。
