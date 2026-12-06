@@ -108,7 +108,7 @@ LABEL_FRAGMENTS = (
     'return "无模型请求记录" if bucket is None else _tokens(bucket)',
     'if bucket["requests"] == 0:\n        return "无模型请求记录"',
     "parts.append(f\"输入 {bucket['promptTokens']:,} / 输出 {bucket['outputTokens']:,} token\")",
-    'parts.append(f"provider 未上报用量 {unreported} 次（不按 0 计）")',
+    'parts.append(f"provider 未上报用量 {unreported:,} 次（不按 0 计）")',
     'return f"boss-harness-session-{thread_id}-{view}.{extension}"',
     'if "enabled" in policy:',
     'details.append("开启" if policy["enabled"] else "关闭")',
@@ -207,15 +207,15 @@ def _label_checks() -> int:
     empty = {"requests": 0, "verifiedRequests": 0, "promptTokens": 0, "outputTokens": 0,
              "unverifiedRequests": 0, "unverifiedReasons": {}}
     checked += _expect_value(_usage_line(empty), "无模型请求记录", "零请求用量")
-    verified = {"requests": 2, "verifiedRequests": 1, "promptTokens": 1500,
+    verified = {"requests": 1002, "verifiedRequests": 1, "promptTokens": 1500,
                 "outputTokens": 200, "unverifiedRequests": 0, "unverifiedReasons": {}}
     checked += _expect_value(_usage_line(verified),
-                             "模型请求 2 次；输入 1,500 / 输出 200 token", "已验证用量行")
-    unreported = {"requests": 3, "verifiedRequests": 1, "promptTokens": 10, "outputTokens": 5,
-                  "unverifiedRequests": 2, "unreportedRequests": 2, "unverifiedReasons": {}}
+                             "模型请求 1,002 次；输入 1,500 / 输出 200 token", "已验证用量行")
+    unreported = {"requests": 1003, "verifiedRequests": 1, "promptTokens": 10, "outputTokens": 5,
+                  "unverifiedRequests": 1002, "unreportedRequests": 1002, "unverifiedReasons": {}}
     checked += _expect_value(
         _usage_line(unreported),
-        "模型请求 3 次；输入 10 / 输出 5 token；provider 未上报用量 2 次（不按 0 计）",
+        "模型请求 1,003 次；输入 10 / 输出 5 token；provider 未上报用量 1,002 次（不按 0 计）",
         "未上报用量行")
     unverified = {"requests": 1, "verifiedRequests": 0, "promptTokens": 0, "outputTokens": 0,
                   "unverifiedRequests": 0, "unverifiedReasons": {}}

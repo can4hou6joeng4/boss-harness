@@ -1,3 +1,8 @@
+## 0.2.0-rc.1140 - 2026-12-07
+
+- 用量行的模型请求计数使用千分位（[Issue #4437](https://github.com/can4hou6joeng4/boss-harness/issues/4437)）：导出用量写成「模型请求 1003 次；…；provider 未上报用量 1002 次」。token 数已经分组，但请求数、未上报数与不可验证数仍是原始数字。现在三处都按中文千分位输出，小于 1000 不加分隔符；用量分支顺序不变。技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1140` 和 Python `0.2.0rc1140`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1139 - 2026-12-07
 
 - 导出头部的回合数使用千分位（[Issue #4435](https://github.com/can4hou6joeng4/boss-harness/issues/4435)）：Markdown 与 HTML 的头部写成「视图：当前分支；回合 1234 个」。长会话的回合数可以超过 999。现在按中文千分位输出，小于 1000 不加分隔符；导出范围与视图不变。技术参考同步。

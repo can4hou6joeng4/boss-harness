@@ -457,7 +457,7 @@ def _fence(text: str, language: str = "text") -> str:
 def _tokens(bucket: dict) -> str:
     if bucket["requests"] == 0:
         return "无模型请求记录"
-    parts = [f"模型请求 {bucket['requests']} 次"]
+    parts = [f"模型请求 {bucket['requests']:,} 次"]
     if bucket["verifiedRequests"]:
         parts.append(f"输入 {bucket['promptTokens']:,} / 输出 {bucket['outputTokens']:,} token")
         if bucket.get("cacheReadTokens") is not None:
@@ -468,11 +468,11 @@ def _tokens(bucket: dict) -> str:
             parts.append(f"推理 {bucket['reasoningTokens']:,}")
     unreported = bucket.get("unreportedRequests", 0)
     if unreported:
-        parts.append(f"provider 未上报用量 {unreported} 次（不按 0 计）")
+        parts.append(f"provider 未上报用量 {unreported:,} 次（不按 0 计）")
     other = bucket["unverifiedRequests"] - unreported
     if other > 0:
         reasons = "、".join(f"{key} {value}" for key, value in bucket["unverifiedReasons"].items() if key != "missing")
-        parts.append(f"不可验证 {other} 次（{reasons}）")
+        parts.append(f"不可验证 {other:,} 次（{reasons}）")
     if not bucket["verifiedRequests"]:
         parts.append("无可验证的 provider 用量")
     return "；".join(parts)
