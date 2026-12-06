@@ -158,9 +158,11 @@ ATTACHMENT_FRAGMENTS = (
 )
 
 COMPOSER_FRAGMENTS = (
+    'import { codePointLength, formatCount } from "@boss-harness/shared";',
     'import { attachmentSizeText } from "../data/attachmentSize";',
     "title={`${file.name} · ${attachmentSizeText(file.size)}`}",
     "<small>{attachmentSizeText(file.size)} · 文本</small>",
+    "setNotice(`消息连同附件共 ${formatCount(textLength)} 字符，超过内核单条 ${formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限；请减少附件或精简正文后再发送。`);",
 )
 
 NODE_SCRIPT = """\
