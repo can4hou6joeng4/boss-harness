@@ -187,6 +187,8 @@ WORKSPACE_PAGES_FRAGMENTS = (
     'import { formatCount, formatRelativeTime } from "@boss-harness/shared";',
     '· +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}',
     '本会话累计新增 {formatCount(selected.additions)} 行、删除 {formatCount(selected.deletions)} 行，出现 {formatCount(selected.occurrences)} 次。',
+    '文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span>',
+    '工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span>',
 )
 APP_FRAGMENTS = (
     'import { codePointLength, formatCount } from "@boss-harness/shared";',

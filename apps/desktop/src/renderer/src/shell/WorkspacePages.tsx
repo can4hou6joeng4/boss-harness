@@ -97,14 +97,14 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
       {empty ? <div className="page-empty"><IconFolder size={36} /><h2>资料会汇集在这里</h2><p>会话中出现的文件变更与工具来源会显示在这里。文件变更摘要目前只有示例会话提供；真实会话里调用工具后，来源会出现在下方列表。</p><button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>
         : noMatch ? <div className="page-empty-note page-empty-action" data-library-empty="no-match"><p>没有匹配的文件或来源。</p><button type="button" className="subtle-button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>
         : <>
-          {files.length > 0 && <><h2 className="page-section-title">文件 <span>{visibleFiles.length} / {files.length}</span></h2>
+          {files.length > 0 && <><h2 className="page-section-title">文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span></h2>
             {visibleFiles.length ? <div className="library-grid">{visibleFiles.map(item => <button key={item.path} onClick={() => setFile(item.path)}>
               <div className="library-file-preview"><IconFolder size={32} /><span>{item.kind}</span></div>
               <strong>{item.name}</strong>
               <small>{item.directory || "会话根目录"} · +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}</small>
             </button>)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>}
           </>}
-          {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{visibleSources.length} / {sources.length}</span></h2>
+          {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span></h2>
             {visibleSources.length ? <ul className="library-source-list">{visibleSources.map(source => <li key={source.ref}>
               <IconTerminal size={16} />
               <span><code>{source.ref}</code><small>{source.tool} · {formatSourceQueriedAt(source.queriedAt)}{source.turnId ? ` · 回合 ${shortLibraryId(source.turnId)}` : ""}</small></span>
