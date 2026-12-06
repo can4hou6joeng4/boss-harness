@@ -38,6 +38,7 @@ EXPORT_FRAGMENTS = (
     '_h(unit["usageLabel"])',
     '_h(unit["text"] or "（空）")',
     '_h(unit["text"] or "（无文本）")',
+    '模型推理内容 {unit["thinkingCharacters"]:,} 字符，未导出。',
     '_h(a["mediaType"] or "未知类型")',
     '_h(a["bytes"] if a["bytes"] is not None else "?")',
     '_h(unit["toolName"])',
