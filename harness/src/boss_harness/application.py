@@ -409,9 +409,11 @@ class ApplicationService:
             self.context = ContextService(self.sessions)
             self._restore_compaction_jobs()
             skills_root = _skill_catalog_root(self.workspace)
-            # 随包分发的内置技能作为最低优先级来源；工作区同名技能覆盖它。
+            # 只读来源按优先级排列：用户级技能在状态目录的上级 `skills`（默认
+            # `~/.boss-harness/skills`），随包内置最低；工作区同名技能覆盖两者。
             self.skills = SkillCatalog(skills_root,
-                                       builtin_root=Path(__file__).resolve().parent / "builtin_skills")
+                                       builtin_root=Path(__file__).resolve().parent / "builtin_skills",
+                                       user_root=state_dir.parent / "skills")
             self.skills_root = _relative_workspace_path(skills_root, self.workspace)
             self.workspace_instructions = WorkspaceInstructions(self.workspace)
             self.attachments = AttachmentStore(self.sessions, state_dir / "attachments", self.workspace,

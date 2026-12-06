@@ -1,3 +1,8 @@
+## 0.2.0-rc.1152 - 2026-12-07
+
+- 技能目录增加用户级只读来源（[Issue #4462](https://github.com/can4hou6joeng4/boss-harness/issues/4462)）：`SkillCatalog` 新增可选 `user_root`，扫描顺序为工作区 → 用户级 → 内置并按 id 去重，descriptor 以 `user: true` 标记用户级来源；读取与上下文加载按来源回到对应目录，创建 / 替换 / 删除仍只落工作区。用户级目录位于状态目录的上级 `skills`（默认 `~/.boss-harness/skills`），缺失或不可读时按该层没有技能处理。桌面技能页标出「用户」并隐藏编辑与删除入口；协议字段可选，旧内核不受影响。
+- 源码候选更新为 npm `0.2.0-rc.1152` 和 Python `0.2.0rc1152`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1151 - 2026-12-07
 
 - 技能页不再把内置技能称为工作区技能（[Issue #4460](https://github.com/can4hou6joeng4/boss-harness/issues/4460)）：标题、搜索占位与空态此前都只提「工作区」，而列表自内置技能接入后同时包含随内核分发的只读技能，目录行也只显示工作区路径。现在标题改为中性的「技能」，空态与筛选措辞不再限定来源，目录行补充内置技能不在此目录的说明；不改变协议、来源优先级或内核行为。

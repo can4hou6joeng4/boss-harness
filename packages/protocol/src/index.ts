@@ -1285,7 +1285,9 @@ export interface SkillDescriptor {
   bytes: number;
   nameTruncated?: boolean;
   descriptionTruncated?: boolean;
-  /** 随内核分发的只读内置技能；工作区同名技能覆盖它，写入与删除只落工作区。 */
+  /** 用户级只读技能；工作区同名技能覆盖它，写入与删除只落工作区。 */
+  user?: boolean;
+  /** 随内核分发的只读内置技能；工作区与用户级同名技能覆盖它，写入与删除只落工作区。 */
   builtin?: boolean;
 }
 /** 未能加载的技能目录：只给 id 与可展示原因，不包含文件内容。 */

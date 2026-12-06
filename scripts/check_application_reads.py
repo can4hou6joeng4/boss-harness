@@ -189,8 +189,8 @@ def _service():
     with TemporaryDirectory() as directory, _clean_environment():
         server = JsonRpcServer()
         server._out = io.StringIO()
-        service = ApplicationService(server, Path(directory), ModelConfig(provider="none", model="none"),
-                                     None)
+        service = ApplicationService(server, Path(directory) / "state",
+                                     ModelConfig(provider="none", model="none"), None)
         try:
             service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
                                    "protocolVersion": "0.2.0"})
@@ -457,10 +457,12 @@ def _skills_checks() -> int:
     with _service() as service:
         listing = service.on_skills_list({})
         checked += _expect_value(
-            {"workspace": [skill for skill in listing["skills"] if not skill.get("builtin")],
+            {"workspace": [skill for skill in listing["skills"]
+                            if not skill.get("builtin") and not skill.get("user")],
+             "user": [skill["id"] for skill in listing["skills"] if skill.get("user")],
              "builtin": [skill["id"] for skill in listing["skills"] if skill.get("builtin")],
              "problems": listing["problems"], "root": listing["root"]},
-            {"workspace": [], "builtin": ["skill-authoring"], "problems": [],
+            {"workspace": [], "user": [], "builtin": ["skill-authoring"], "problems": [],
              "root": ".boss-harness/skills"}, "空技能目录")
         checked += _expect_error(lambda: service.on_skills_read({"name": "missing"}),
                                  "skills/read 只接受 id", "技能读取参数")
