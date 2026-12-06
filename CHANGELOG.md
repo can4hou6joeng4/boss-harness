@@ -1,3 +1,8 @@
+## 0.2.0-rc.1156 - 2026-12-07
+
+- 工作区技能目录缺失时，只读来源的修改与删除仍说明来源（[Issue #4471](https://github.com/can4hou6joeng4/boss-harness/issues/4471)）：`skills/write` / `skills/delete` 此前先检查工作区技能目录，对用户级或内置技能会误报「技能目录不存在」；现在先判定只读来源并返回「技能来自只读来源，不能修改 / 删除」，不创建工作区目录。同名工作区技能仍按工作区副本处理，不存在的 id 仍返回「技能不存在」。
+- 源码候选更新为 npm `0.2.0-rc.1156` 和 Python `0.2.0rc1156`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1155 - 2026-12-07
 
 - 技能页显示用户级技能目录（[Issue #4468](https://github.com/can4hou6joeng4/boss-harness/issues/4468)）：`skills/list` 在用户级只读目录确实可读时额外返回绝对路径 `userRoot`（不存在、不可读或为符号链接根目录时缺省），桌面端「技能与工具」页在目录信息下列出「用户级技能目录」并说明其只读、可由工作区同名技能覆盖。`root` 与旧内核行为不变。
