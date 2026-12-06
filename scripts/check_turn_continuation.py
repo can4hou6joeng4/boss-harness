@@ -98,7 +98,7 @@ CONVERSATION_MARK = (
     "<strong>此回合已中断</strong>",
     "续接会再次发起模型请求；若上次请求结果未能确认，可能重复调用并产生额外费用。",
     '检查点：{currentContinuationCheck.response.boundary === "user_input" ? "用户输入" : "已完成的工具批次"}',
-    " · 已完成 ${currentContinuationCheck.response.completedToolCalls} 次工具调用",
+    " · 已完成 ${formatCount(currentContinuationCheck.response.completedToolCalls)} 次工具调用",
     'currentContinuationCheck.response.reason ?? "当前检查点不满足续接条件。"',
     "（${currentContinuationCheck.response.reasonCode}）",
     '"正在提交续接…" : currentContinuationCheck.uncertain ? "等待核对续接结果" : "继续中断回合"',

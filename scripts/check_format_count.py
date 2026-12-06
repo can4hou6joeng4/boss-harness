@@ -45,6 +45,7 @@ RIGHT_PANEL = "apps/desktop/src/renderer/src/shell/RightPanel.tsx"
 WORKSPACE_PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 APP = "apps/desktop/src/renderer/src/App.tsx"
 HARNESS_REPLICA = "apps/desktop/src/renderer/src/data/harnessReplica.ts"
+CONVERSATION_AREA = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 
 SHARED_FRAGMENTS = (
     "export function formatCount(value: number): string {",
@@ -189,6 +190,10 @@ HARNESS_REPLICA_FRAGMENTS = (
     'import { formatCount, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";',
     "throw new Error(`会话快照条目数不一致：声明 ${formatCount(expectedCount)} 个，实际读取 ${formatCount(items.length)} 个`);",
 )
+CONVERSATION_AREA_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    "` · 已完成 ${formatCount(currentContinuationCheck.response.completedToolCalls)} 次工具调用`",
+)
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
     "export function attachmentSizeText(bytes: number): string {",
@@ -309,6 +314,7 @@ def _structure() -> int:
     checked += _require(WORKSPACE_PAGES, WORKSPACE_PAGES_FRAGMENTS)
     checked += _require(APP, APP_FRAGMENTS)
     checked += _require(HARNESS_REPLICA, HARNESS_REPLICA_FRAGMENTS)
+    checked += _require(CONVERSATION_AREA, CONVERSATION_AREA_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)

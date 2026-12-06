@@ -1,3 +1,8 @@
+## 0.2.0-rc.1130 - 2026-12-06
+
+- 续接提示的已完成工具调用数使用千分位（[Issue #4415](https://github.com/can4hou6joeng4/boss-harness/issues/4415)）：中断回合的续接提示把检查点信息拼成「已完成 1234 次工具调用」。长 Agent 回合的工具调用次数可以超过 999。现在该计数经 `formatCount`，小于 1000 不加分隔符；检查点边界判断与续接行为不变。技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1130` 和 Python `0.2.0rc1130`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1129 - 2026-12-06
 
 - 同步 v0.2.0-rc.1128 的发布记录（[Issue #4416](https://github.com/can4hou6joeng4/boss-harness/issues/4416)）：项目状态页记录该预发布的 tag 对象与目标提交、四项资产的字节数与 SHA-256、构建与隔离安装结果；源码候选先递增到 rc.1129，再在状态页命名已发布的 rc.1128。
