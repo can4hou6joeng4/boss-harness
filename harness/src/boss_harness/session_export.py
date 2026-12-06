@@ -1049,7 +1049,7 @@ def _compaction_facts(policy: dict) -> list[str]:
     if "triggerPercent" in policy:
         details.append(f"阈值 {policy['triggerPercent']}%")
     if "keepRecentTokens" in policy:
-        details.append(f"保留最近 {policy['keepRecentTokens']} token")
+        details.append(f"保留最近 {policy['keepRecentTokens']:,} token")
     facts = ["自动压缩：" + " · ".join(details)] if details else []
     if any(key in policy for key in ("provider", "model", "effort")):
         line = f"摘要线路：{policy.get('provider') or '—'} / {policy.get('model') or '—'}"
