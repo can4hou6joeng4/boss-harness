@@ -72,7 +72,7 @@ USAGE_FRAGMENTS = (
     "if (typeof raw.status === \"string\" && TURN_STATUSES.has(raw.status))",
     "export function verifyUsageTurns(turns: ThreadUsageTurn[], declaredTotal: number | undefined): void {",
     "throw new Error(`回合用量条目标识重复：${safeSlice(turn.turnId, 40)}`);",
-    "throw new Error(`回合用量条目数不一致：声明 ${declaredTotal} 个，实际读取 ${turns.length} 个`);",
+    "throw new Error(`回合用量条目数不一致：声明 ${formatCount(declaredTotal)} 个，实际读取 ${formatCount(turns.length)} 个`);",
     "export function summaryJobOf(value: unknown): ThreadUsageSummaryJob | null {",
     'throw new Error("内核返回的摘要任务用量格式无法识别");',
     "throw new Error(`摘要任务用量条目标识重复：${safeSlice(job.jobId, 40)}`);",
@@ -299,7 +299,7 @@ EXPECTED_POLICY = (
     [{"triggerPercent": 50, "provider": None, "model": None, "effort": None}, "dropped"],
 )
 EXPECTED_VERIFY = (
-    ["ok", "ok", "ok", "回合用量条目标识重复：" + "a" * 40, "回合用量条目数不一致：声明 2 个，实际读取 1 个", "ok"],
+    ["ok", "ok", "ok", "回合用量条目标识重复：" + "a" * 40, "回合用量条目数不一致：声明 2 个，实际读取 1 个","ok"],
 )
 EXPECTED_SUMMARY = (
     [None, "threshold", None, False, None, "j1"],

@@ -2,7 +2,7 @@ import type {
   AutoCompactionPolicy, ThreadUsageBucket, ThreadUsageCacheWaste, ThreadUsageReadResponse,
   ThreadUsageSummaryJob, ThreadUsageTurn,
 } from "@boss-harness/protocol";
-import { codePointLength, safeSlice } from "@boss-harness/shared";
+import { codePointLength, formatCount, safeSlice } from "@boss-harness/shared";
 import { parseIsoDateTime } from "./timeFormat";
 
 const COUNT_KEYS = ["requests", "verifiedRequests", "unverifiedRequests", "promptTokens",
@@ -170,7 +170,7 @@ export function verifyUsageTurns(turns: ThreadUsageTurn[], declaredTotal: number
     seen.add(turn.turnId);
   }
   if (declaredTotal !== undefined && turns.length !== declaredTotal) {
-    throw new Error(`回合用量条目数不一致：声明 ${declaredTotal} 个，实际读取 ${turns.length} 个`);
+    throw new Error(`回合用量条目数不一致：声明 ${formatCount(declaredTotal)} 个，实际读取 ${formatCount(turns.length)} 个`);
   }
 }
 
