@@ -36,6 +36,7 @@ INDEX_HEALTH = "apps/desktop/src/renderer/src/data/sessionIndexHealth.ts"
 SEARCH_PREFERENCES = "apps/desktop/src/renderer/src/data/searchPreferences.ts"
 SEARCH_STATUS = "apps/desktop/src/renderer/src/data/searchStatus.ts"
 RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
+QUEUE_COMPACTION = "apps/desktop/src/renderer/src/shell/queueCompaction.ts"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 
 SHARED_FRAGMENTS = (
@@ -132,6 +133,10 @@ SEARCH_STATUS_FRAGMENTS = (
 RECENTS_NOTICE_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
     'const count = `${formatCount(options.total)} 个已归档聊天不在最近聊天中显示`;',
+)
+QUEUE_COMPACTION_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    'if (policy.keepRecentTokens !== undefined) facts.push(`保留最近 ${formatCount(policy.keepRecentTokens)} token`);',
 )
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
@@ -242,6 +247,7 @@ def _structure() -> int:
     checked += _require(SEARCH_PREFERENCES, SEARCH_PREFERENCES_FRAGMENTS)
     checked += _require(SEARCH_STATUS, SEARCH_STATUS_FRAGMENTS)
     checked += _require(RECENTS_NOTICE, RECENTS_NOTICE_FRAGMENTS)
+    checked += _require(QUEUE_COMPACTION, QUEUE_COMPACTION_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)
