@@ -1,3 +1,8 @@
+## 0.2.0-rc.1157 - 2026-12-07
+
+- 只读技能来源层溢出时不再静默少列（[Issue #4473](https://github.com/can4hou6joeng4/boss-harness/issues/4473)）：`_readonly_candidates` 现在同时报告是否超过窗口，用户级 / 内置层任一溢出都会让扫描继续扩大窗口，最终仍溢出时置 `candidatesTruncated`，有效技能超过展示上限时置 `skillsTruncated`；此前只读层被直接截断而两个标记都缺省，界面把部分清单当成全部。目录数恰好等于窗口时仍不算截断。
+- 源码候选更新为 npm `0.2.0-rc.1157` 和 Python `0.2.0rc1157`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1156 - 2026-12-07
 
 - 工作区技能目录缺失时，只读来源的修改与删除仍说明来源（[Issue #4471](https://github.com/can4hou6joeng4/boss-harness/issues/4471)）：`skills/write` / `skills/delete` 此前先检查工作区技能目录，对用户级或内置技能会误报「技能目录不存在」；现在先判定只读来源并返回「技能来自只读来源，不能修改 / 删除」，不创建工作区目录。同名工作区技能仍按工作区副本处理，不存在的 id 仍返回「技能不存在」。
