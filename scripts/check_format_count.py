@@ -42,6 +42,7 @@ CONTEXT_EDIT = "apps/desktop/src/renderer/src/components/ContextEditDialog.tsx"
 DIFF_CARD = "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 DIFF_REVIEW = "apps/desktop/src/renderer/src/components/UnifiedDiffModal.tsx"
 RIGHT_PANEL = "apps/desktop/src/renderer/src/shell/RightPanel.tsx"
+WORKSPACE_PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 
 SHARED_FRAGMENTS = (
     "export function formatCount(value: number): string {",
@@ -173,6 +174,11 @@ RIGHT_PANEL_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
     '<b className="diff-added">+{formatCount(summary.additions)}</b><b className="diff-deleted">−{formatCount(summary.deletions)}</b>',
 )
+WORKSPACE_PAGES_FRAGMENTS = (
+    'import { formatCount, formatRelativeTime } from "@boss-harness/shared";',
+    '· +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}',
+    '本会话累计新增 {formatCount(selected.additions)} 行、删除 {formatCount(selected.deletions)} 行，出现 {formatCount(selected.occurrences)} 次。',
+)
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
     "export function attachmentSizeText(bytes: number): string {",
@@ -290,6 +296,7 @@ def _structure() -> int:
     checked += _require(DIFF_CARD, DIFF_CARD_FRAGMENTS)
     checked += _require(DIFF_REVIEW, DIFF_REVIEW_FRAGMENTS)
     checked += _require(RIGHT_PANEL, RIGHT_PANEL_FRAGMENTS)
+    checked += _require(WORKSPACE_PAGES, WORKSPACE_PAGES_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)

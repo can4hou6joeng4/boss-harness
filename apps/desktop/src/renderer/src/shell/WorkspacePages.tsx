@@ -14,7 +14,7 @@ import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterL
 import { shouldFocusToolCatalogTarget } from "../data/toolCatalogFocus";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
 import { archivedRecentsNotice } from "../data/recentsArchivedNotice";
-import { formatRelativeTime } from "@boss-harness/shared";
+import { formatCount, formatRelativeTime } from "@boss-harness/shared";
 import type { WorkspacePage } from "./NavigationRail";
 interface Props { page: WorkspacePage; folders: ProjectFolder[]; messages: MessageItem[]; onSelect: (session: SessionItem) => void; onNewTask: () => void; onDraft: (text: string) => void; tools: ToolDescriptor[]; toolCatalogState: ToolCatalogState; toolCatalogError: string; onRefreshTools?: () => void; skills: SkillDescriptor[]; skillCatalogState: SkillCatalogState; skillCatalogError?: string; onRefreshSkills: () => void; onOpenSkillDialog: (dialog: WorkspaceSkillDialog) => void; skillMutationNotice: string; skillMutationRevision: number; skillsReadable: boolean; skillsCreatable: boolean; skillsWritable: boolean; skillsDeletable: boolean; skillRoot?: string | null; skillProblems: SkillProblem[]; skillSkillsTruncated?: boolean; skillProblemsTruncated?: boolean; skillCandidatesTruncated?: boolean; onUseSkill: (skillId: string) => void; workspaceInstructionsEditable: boolean; harnessUp: boolean; preview: boolean; focusSkillId?: string | null; onFocusSkill?: () => void; /** 删除成功回执；目录刷新移除该技能后由技能页恢复焦点。 */ deletedSkill?: { id: string; token: number } | null; /** 新建成功回执；目录刷新出现该技能后由技能页选中并聚焦。 */ createdSkill?: { id: string; token: number } | null; /** 保存成功回执；正文重读完成后由技能页把焦点交回编辑入口。 */ savedSkill?: { id: string; token: number } | null; /** 工作区说明的未保存状态交给外层，页面卸载前用于拦截导航。 */ onInstructionsDirty?: (dirty: boolean) => void; /** 工作区说明的保存在途状态交给外层。 */ onInstructionsSaving?: (saving: boolean) => void; /** 侧栏当前是否显示「已归档」分组；关闭时空态不能把用户指向不存在的分组。 */ archivedSidebarVisible: boolean; /** 侧栏「已归档」分组当前实际列出的会话数；为 0 时最近聊天空态不能指向空分组。 */ archivedVisibleCount: number; /** 从最近聊天空态打开侧栏「已归档」分组；只改本地偏好，不做归档数据操作。 */ onShowArchived: () => void; /** 从最近聊天空态开启「显示已隐藏的聊天」；只改本地偏好并展开侧栏。 */ onShowHidden: () => void; }
 export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, onDraft, tools, toolCatalogState, toolCatalogError, onRefreshTools, skills, skillCatalogState, skillCatalogError = "", onRefreshSkills, onOpenSkillDialog, skillMutationNotice, skillMutationRevision, skillsReadable, skillsCreatable, skillsWritable, skillsDeletable, skillRoot = null, skillProblems = [], skillSkillsTruncated = false, skillProblemsTruncated = false, skillCandidatesTruncated = false, onUseSkill, workspaceInstructionsEditable, harnessUp, preview, focusSkillId = null, onFocusSkill, deletedSkill = null, createdSkill = null, savedSkill = null, onInstructionsDirty, onInstructionsSaving, archivedSidebarVisible, archivedVisibleCount, onShowArchived, onShowHidden }: Props) {
@@ -101,7 +101,7 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
             {visibleFiles.length ? <div className="library-grid">{visibleFiles.map(item => <button key={item.path} onClick={() => setFile(item.path)}>
               <div className="library-file-preview"><IconFolder size={32} /><span>{item.kind}</span></div>
               <strong>{item.name}</strong>
-              <small>{item.directory || "会话根目录"} · +{item.additions} −{item.deletions}{item.occurrences > 1 ? ` · ${item.occurrences} 次` : ""}</small>
+              <small>{item.directory || "会话根目录"} · +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}</small>
             </button>)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>}
           </>}
           {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{visibleSources.length} / {sources.length}</span></h2>
@@ -116,7 +116,7 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
       {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)}><div className="file-reference-detail">
         <IconFolder size={32} /><code>{selected.path}</code>
         <p>所在目录：{selected.directory || "会话根目录"}</p>
-        <p>本会话累计新增 {selected.additions} 行、删除 {selected.deletions} 行，出现 {selected.occurrences} 次。</p>
+        <p>本会话累计新增 {formatCount(selected.additions)} 行、删除 {formatCount(selected.deletions)} 行，出现 {formatCount(selected.occurrences)} 次。</p>
         {selected.turnId && <p>来自回合 {shortLibraryId(selected.turnId)}。</p>}
         <p>这是会话中的文件变更引用。内核尚未提供文件读取接口，无法在这里预览内容，但可以复制路径后在本地打开。</p>
         <div className="library-detail-actions">
