@@ -1,3 +1,8 @@
+## 0.2.0-rc.1136 - 2026-12-07
+
+- 省略值的结构摘要计数使用千分位（[Issue #4429](https://github.com/can4hou6joeng4/boss-harness/issues/4429)）：导出工具参数与结果时，被省略的大列表与长文本只保留「列表 1234 项」「文本 16000 字符」这样的结构摘要。现在两个计数都按中文千分位输出，小于 1000 不加分隔符；省略与脱敏行为不变。技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1136` 和 Python `0.2.0rc1136`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1135 - 2026-12-07
 
 - 同步 v0.2.0-rc.1134 的发布记录（[Issue #4427](https://github.com/can4hou6joeng4/boss-harness/issues/4427)）：项目状态页记录该预发布的 tag 对象与目标提交、四项资产的字节数与 SHA-256、构建与隔离安装结果；源码候选先递增到 rc.1135，再在状态页命名已发布的 rc.1134。
