@@ -1,3 +1,8 @@
+## 0.2.0-rc.1146 - 2026-12-07
+
+- 资料库页的文件与工具来源计数使用千分位（[Issue #4449](https://github.com/can4hou6joeng4/boss-harness/issues/4449)）：「文件」与「工具来源」小节的可见 / 总数此前直接插值，长会话超过 999 项时与本仓库其他计数写法不一致；现在两处都经 `formatCount`，守卫脚本固定片段并同步技术参考。
+- 源码候选更新为 npm `0.2.0-rc.1146` 和 Python `0.2.0rc1146`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1145 - 2026-12-07
 
 - 技能目录支持随内核分发的内置技能（[Issue #4447](https://github.com/can4hou6joeng4/boss-harness/issues/4447)）：内核包新增只读 `builtin_skills/<id>/SKILL.md`，`skills/list` 合并内置技能并在 descriptor 标记 `builtin: true`，工作区同名技能优先；`skills/read` 与上下文加载可读取内置技能，创建 / 替换 / 删除仍只作用于工作区。内置目录缺失或不可读时按没有内置技能处理。首个内置技能 `skill-authoring` 提供编写技能的结构、frontmatter、大小上限与工具边界指引；新增守卫脚本并同步技术参考。
