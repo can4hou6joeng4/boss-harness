@@ -77,7 +77,7 @@ class SkillCatalog:
     MAX_SKILL_SCAN_ENTRIES = 8 * MAX_SKILL_DESCRIPTORS
     SKILL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, builtin_root: Path | None = None) -> None:
         # 读取按解析后的真实目录；新建保留原始路径，便于拒绝符号链接目录。
         absolute = Path(os.path.abspath(root))
         # 根目录本身是符号链接时，解析后的真实目录可能在工作区外：子目录与 SKILL.md
@@ -89,6 +89,10 @@ class SkillCatalog:
             self._root_is_symlink = False
         self.root = absolute if self._root_is_symlink else _resolved_or_absolute(absolute)
         self.create_root = absolute
+        # 内置技能随内核包分发，只读且优先级最低：工作区同名技能覆盖它，写入与删除
+        # 永远只落工作区。包内目录缺失或不可读时视为没有内置技能，不让随包数据
+        # 的问题连累工作区技能的列出与读取。
+        self.builtin_root = None if builtin_root is None else Path(os.path.abspath(builtin_root))
 
     @classmethod
     def _read_bounded(cls, path: Path) -> tuple[str, int, str] | None:
@@ -161,6 +165,28 @@ class SkillCatalog:
                 if entry.name < candidates[largest][0]:
                     candidates[largest] = candidate
         return sorted(candidates, key=lambda candidate: candidate[0]), dropped
+
+    def _builtin_candidates(self, limit: int) -> list[tuple[str, Path]]:
+        """内置技能候选；目录缺失、不是普通目录或不可读时都按没有内置技能处理。"""
+        if self.builtin_root is None:
+            return []
+        try:
+            observed = os.stat(self.builtin_root)
+            if not stat.S_ISDIR(observed.st_mode):
+                return []
+            entries = os.scandir(self.builtin_root)
+        except OSError:
+            return []
+        candidates: list[tuple[str, Path]] = []
+        with entries:
+            for entry in entries:
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                except (OSError, RuntimeError):
+                    continue
+                candidates.append((entry.name, self.builtin_root / entry.name / "SKILL.md"))
+        return sorted(candidates, key=lambda candidate: candidate[0])[:limit]
 
     @staticmethod
     def _fields(source: str) -> dict[str, str]:
@@ -246,7 +272,14 @@ class SkillCatalog:
             problems: list[dict] = []
             skills_dropped = False
             candidates, dropped = self._candidate_paths(limit)
-            for skill_id, path in candidates:
+            # 内置技能排在最后且按 id 去重：工作区同名技能优先，descriptor 用
+            # `builtin` 标明只读来源，界面据此隐藏编辑入口。
+            seen = {skill_id for skill_id, _ in candidates}
+            merged = [(skill_id, path, False) for skill_id, path in candidates]
+            merged.extend((skill_id, path, True)
+                          for skill_id, path in self._builtin_candidates(limit)
+                          if skill_id not in seen)
+            for skill_id, path, builtin in merged:
                 # Linux 上非 UTF-8 文件名经 surrogateescape 解码后带孤立代理项，这种 id
                 # 无法写成 JSON 响应帧；若进入 skills/problems，整个 skills/list 会变成
                 # RESPONSE_INVALID。与不可加载的技能一样归入问题列表，用 repr 转义展示名。
@@ -269,7 +302,10 @@ class SkillCatalog:
                 source, byte_length, digest = loaded
                 fields = self._fields(source)
                 if len(skills) < self.MAX_SKILL_DESCRIPTORS:
-                    skills.append(self._descriptor(skill_id, fields, digest, byte_length))
+                    descriptor = self._descriptor(skill_id, fields, digest, byte_length)
+                    if builtin:
+                        descriptor["builtin"] = True
+                    skills.append(descriptor)
                 else:
                     # 目录已全部检查也可能有第 101 个有效技能；必须单独记下，否则
                     # skills/list 的数量会被界面与文档当作总数。
@@ -290,6 +326,12 @@ class SkillCatalog:
     def list(self) -> list[dict]:
         return self.scan()["skills"]
 
+    def _skill_file(self, skill: dict) -> tuple[Path, Path]:
+        """已列出技能的 SKILL.md 与其所属根目录；内置技能来自包内只读目录。"""
+        if skill.get("builtin") and self.builtin_root is not None:
+            return self.builtin_root / skill["id"] / "SKILL.md", self.builtin_root
+        return self.root / skill["id"] / "SKILL.md", self.root
+
     def read(self, skill_id: Any) -> dict:
         """读取单个技能正文；与 list() 共用目录枚举与安全读取，拒绝越界 id。"""
         if not isinstance(skill_id, str):
@@ -298,7 +340,7 @@ class SkillCatalog:
         skill = catalog.get(skill_id)
         if skill is None:
             raise ValueError("技能不存在或不可读取")
-        loaded = self._read_bounded(self.root / skill_id / "SKILL.md")
+        loaded = self._read_bounded(self._skill_file(skill)[0])
         if loaded is None:
             raise ValueError("技能文件不可读取或超过大小限制")
         source, byte_length, digest = loaded
@@ -477,8 +519,8 @@ class SkillCatalog:
         for skill_id in dict.fromkeys(ids):
             if skill_id not in catalog:
                 raise ValueError("技能不存在或不可读取")
-            path = self.root / skill_id / "SKILL.md"
-            if not path.parent.is_relative_to(self.root):
+            path, base = self._skill_file(catalog[skill_id])
+            if not path.parent.is_relative_to(base):
                 raise ValueError("技能路径越界")
             loaded = self._read_bounded(path)
             if loaded is None:

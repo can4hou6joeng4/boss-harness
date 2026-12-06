@@ -347,7 +347,8 @@ def _skill_checks() -> int:
             deleted = service.on_skills_delete({"id": "demo",
                                                 "expectedDigest": updated["skill"]["digest"]})
             checked += _expect_value(deleted, {"id": "demo", "root": ".boss-harness/skills"}, "删除结果")
-            checked += _expect_value(service.on_skills_list({})["skills"], [], "删除后列表")
+            checked += _expect_value([skill["id"] for skill in service.on_skills_list({})["skills"]],
+                                     ["skill-authoring"], "删除后列表")
         finally:
             service.close()
     return checked
