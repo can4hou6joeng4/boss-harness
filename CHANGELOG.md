@@ -1,3 +1,8 @@
+## 0.2.0-rc.1159 - 2026-12-07
+
+- 状态页同步 `v0.2.0-rc.1158` 发布记录（工程项，[Issue #4477](https://github.com/can4hou6joeng4/boss-harness/issues/4477)）：`docs/STATUS.md` 更新为 rc.1158，聚合 rc.1154–rc.1158，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
+- 源码候选更新为 npm `0.2.0-rc.1159` 和 Python `0.2.0rc1159`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1158 - 2026-12-07
 
 - `userRoot` 只在用户级技能目录实际可读时回报（[Issue #4475](https://github.com/can4hou6joeng4/boss-harness/issues/4475)）：可读性判定移入 `SkillCatalog.readonly_root`，与目录扫描使用同一条件（`os.stat` 为目录且可打开枚举）；权限不足的目录不再显示为生效来源，指向可读目录的符号链接则与扫描结果一致地显示路径。`root` 与技能列表本身不变。
