@@ -305,6 +305,7 @@ def check_export_markdown() -> int:
     checked += _ordered(
         (
             "def _render_queue_markdown(queue: dict) -> str:",
+            'parts += [f"- 共 {queue[\'totalItems\']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。", ""]',
             'parts += [f"### {_queue_heading(item)}", ""]',
             "facts = _queue_facts(item, code=True)",
             'parts += ["- " + "；".join(facts), ""]',

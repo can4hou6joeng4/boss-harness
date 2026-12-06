@@ -1094,7 +1094,7 @@ def _render_queue_markdown(queue: dict) -> str:
     parts = ["## 消息队列（未形成回合）", "",
              "> 当前会话的队列状态，与导出视图无关；以下消息没有对应的已记录回合。", ""]
     if queue["totalItems"] > len(items):
-        parts += [f"- 共 {queue['totalItems']} 个未形成回合的队列项，最多列出 {len(items)} 个（暂停项优先）。", ""]
+        parts += [f"- 共 {queue['totalItems']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。", ""]
     for item in items:
         parts += [f"### {_queue_heading(item)}", ""]
         facts = _queue_facts(item, code=True)
@@ -1131,7 +1131,7 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
         header.append(f"- 摘要任务明细：最近 {len(shown)} / {usage.get('summaryJobCount', len(jobs))} 个任务")
         header += [f"  - {_inline_text('；'.join(_summary_job_facts(job)))}" for job in shown]
     if queue["totalItems"]:
-        header.append(f"- 消息队列：{queue['totalItems']} 个未形成回合的队列项")
+        header.append(f"- 消息队列：{queue['totalItems']:,} 个未形成回合的队列项")
     header += ["", "内容来源：「用户输入」为操作者原文；「模型输出」与模型生成的摘要属于模型判断，需核对；"
                "「工具调用」的执行状态与结果来自招聘平台工具，是平台事实的来源。", ""]
     body = [_render_unit(unit, view_log) for _, unit in units]
@@ -1356,7 +1356,7 @@ def _render_queue_html(queue: dict) -> str:
     parts = ['<section class="queue"><h2>消息队列（未形成回合）</h2>',
              "<p>当前会话的队列状态，与导出视图无关；以下消息没有对应的已记录回合。</p>"]
     if queue["totalItems"] > len(items):
-        parts.append(f"<p>共 {queue['totalItems']} 个未形成回合的队列项，最多列出 {len(items)} 个（暂停项优先）。</p>")
+        parts.append(f"<p>共 {queue['totalItems']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。</p>")
     for item in items:
         kind = _QUEUE_KIND.get(item["kind"], "类型不明")
         status = _QUEUE_STATUS.get(item["status"], "状态不明")
@@ -1396,7 +1396,7 @@ def _render_html(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
         rows.append(f"摘要任务明细：最近 {len(shown)} / {usage.get('summaryJobCount', len(jobs))} 个任务")
         rows += [f"摘要任务：{_h(_code_text('；'.join(_summary_job_facts(job))))}" for job in shown]
     if queue["totalItems"]:
-        rows.append(f"消息队列：{queue['totalItems']} 个未形成回合的队列项")
+        rows.append(f"消息队列：{queue['totalItems']:,} 个未形成回合的队列项")
     parts = ['<!doctype html>', '<html lang="zh-CN"><head><meta charset="utf-8">',
              '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">',
              '<meta name="referrer" content="no-referrer">',
