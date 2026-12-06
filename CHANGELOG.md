@@ -1,3 +1,8 @@
+## 0.2.0-rc.1139 - 2026-12-07
+
+- 导出头部的回合数使用千分位（[Issue #4435](https://github.com/can4hou6joeng4/boss-harness/issues/4435)）：Markdown 与 HTML 的头部写成「视图：当前分支；回合 1234 个」。长会话的回合数可以超过 999。现在按中文千分位输出，小于 1000 不加分隔符；导出范围与视图不变。技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1139` 和 Python `0.2.0rc1139`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1138 - 2026-12-07
 
 - 未导出的模型推理字数使用千分位（[Issue #4433](https://github.com/can4hou6joeng4/boss-harness/issues/4433)）：导出时模型推理内容只标注「模型推理内容 1234 字符，未导出」。长回合的推理经常超过 999 字符。现在 Markdown 与 HTML 两处都按中文千分位输出，小于 1000 不加分隔符；推理内容的省略行为不变。技术参考同步。

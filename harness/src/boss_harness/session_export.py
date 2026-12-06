@@ -1118,7 +1118,7 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
                 "未出现在工具数据中的姓名或联系方式可能无法识别，对外发送前请自行核对。"),
         "",
         f"- 会话：{_inline_code(meta['threadId'])}（标题：{_inline_text(meta['title']) or '—'}）",
-        f"- 视图：{'完整日志（含已切离分支）' if view_log else '当前分支'}；回合 {meta['turnCount']} 个",
+        f"- 视图：{'完整日志（含已切离分支）' if view_log else '当前分支'}；回合 {meta['turnCount']:,} 个",
         f"- 导出时间：{meta['exportedAt']}；内核 {meta['serverVersion']}；协议 {meta['protocolVersion']}",
         f"- 工具结果明文：{'已包含' if meta['toolResults'] == 'included' else '未包含'}",
         f"- 会话用量（{usage['source']}，费用未计价）：{_tokens(usage['totals'])}",
@@ -1382,7 +1382,7 @@ def _render_html(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
                       "未出现在工具数据中的姓名或联系方式可能无法识别，对外发送前请自行核对。"))
     rows = [
         f"会话：<code>{_h(meta['threadId'])}</code>（标题：{_h(meta['title']) or '—'}）",
-        f"视图：{'完整日志（含已切离分支）' if view_log else '当前分支'}；回合 {meta['turnCount']} 个",
+        f"视图：{'完整日志（含已切离分支）' if view_log else '当前分支'}；回合 {meta['turnCount']:,} 个",
         f"导出时间：{_h(meta['exportedAt'])}；内核 {_h(meta['serverVersion'])}；"
         f"协议 {_h(meta['protocolVersion'])}",
         f"工具结果明文：{'已包含' if meta['toolResults'] == 'included' else '未包含'}",

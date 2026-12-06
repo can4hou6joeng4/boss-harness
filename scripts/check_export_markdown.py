@@ -57,6 +57,7 @@ EXPORT_FRAGMENTS = (
     "_inline_code(unit['turnId'])",
     "f\"开始：{_inline_text(unit['startedAt'] or '—')}\"",
     "f\"结束：{_inline_text(unit['completedAt'] or '—')}\"",
+    "；回合 {meta['turnCount']:,} 个",
     "_inline_text(unit['provider'] or '—')",
     "_inline_text(unit['model'])",
     "_inline_code(unit['failureCode'])",
