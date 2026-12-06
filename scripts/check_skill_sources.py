@@ -52,6 +52,11 @@ SCAN_FRAGMENTS = (
     "for skill_id, path, layer in merged:",
     "descriptor[layer] = True",
 )
+LAYER_FRAGMENTS = (
+    "def _readonly_layer(self, skill_id: str) -> str | None:",
+    'for layer, root in (("user", self.user_root), ("builtin", self.builtin_root)):',
+    "if stat.S_ISDIR(observed.st_mode) and not stat.S_ISLNK(observed.st_mode):",
+)
 READ_FRAGMENTS = (
     "def _skill_file(self, skill: dict) -> tuple[Path, Path]:",
     'if skill.get("user") and self.user_root is not None:',
@@ -66,8 +71,8 @@ APPLICATION_FRAGMENTS = (
 )
 # 每个只读根只允许出现在对应的只读方法里；写入方法必须继续只用 create_root。
 READONLY_METHODS = {
-    "self.builtin_root": {"__init__", "_builtin_candidates", "_skill_file"},
-    "self.user_root": {"__init__", "_user_candidates", "_skill_file"},
+    "self.builtin_root": {"__init__", "_builtin_candidates", "_skill_file", "_readonly_layer"},
+    "self.user_root": {"__init__", "_user_candidates", "_skill_file", "_readonly_layer"},
 }
 METHOD = re.compile(r"^    def (\w+)\(", re.MULTILINE)
 
@@ -194,6 +199,7 @@ def check_skill_sources() -> int:
     checked = _expect(INIT_FRAGMENTS, resources, RESOURCES)
     checked += _expect(CANDIDATE_FRAGMENTS, resources, RESOURCES)
     checked += _expect(SCAN_FRAGMENTS, resources, RESOURCES)
+    checked += _expect(LAYER_FRAGMENTS, resources, RESOURCES)
     checked += _expect(READ_FRAGMENTS, resources, RESOURCES)
     checked += _readonly_boundary(resources)
     application = _read(APPLICATION)

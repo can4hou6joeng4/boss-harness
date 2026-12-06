@@ -365,6 +365,22 @@ class SkillCatalog:
         # 保持列表投影的截断标记，使客户端在同一次读取里看到同样的名称与描述。
         return {**skill, "content": source, "limitBytes": self.MAX_SKILL_BYTES, "bytes": byte_length}
 
+    def _readonly_layer(self, skill_id: str) -> str | None:
+        """技能 id 所在的只读来源层；工作区与不存在的 id 返回 None。
+
+        只用于把「技能不存在」与「技能被只读来源保护」区分开，不读取正文。
+        """
+        for layer, root in (("user", self.user_root), ("builtin", self.builtin_root)):
+            if root is None:
+                continue
+            try:
+                observed = os.lstat(root / skill_id)
+            except OSError:
+                continue
+            if stat.S_ISDIR(observed.st_mode) and not stat.S_ISLNK(observed.st_mode):
+                return layer
+        return None
+
     @staticmethod
     def _ensure_directory(path: Path) -> bool:
         """按需创建普通目录；返回本次是否新建，已存在但类型错误时拒绝。"""
@@ -475,6 +491,8 @@ class SkillCatalog:
         try:
             observed = os.lstat(directory)
         except FileNotFoundError:
+            if self._readonly_layer(skill_id):
+                raise ValueError("技能来自只读来源，不能修改；请在工作区新建同名技能覆盖它") from None
             raise ValueError("技能不存在或不可编辑") from None
         if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):
             raise ValueError("技能目录必须是普通目录")
@@ -501,6 +519,8 @@ class SkillCatalog:
         try:
             observed = os.lstat(directory)
         except FileNotFoundError:
+            if self._readonly_layer(skill_id):
+                raise ValueError("技能来自只读来源，不能删除") from None
             raise ValueError("技能不存在或不可删除") from None
         if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):
             raise ValueError("技能目录必须是普通目录")

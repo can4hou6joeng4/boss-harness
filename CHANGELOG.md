@@ -1,3 +1,8 @@
+## 0.2.0-rc.1154 - 2026-12-07
+
+- 只读技能来源的标记与写入拒绝说明真实原因（[Issue #4466](https://github.com/can4hou6joeng4/boss-harness/issues/4466)）：输入区技能菜单在名称后标出「用户」/「内置」，与技能页一致；对只读来源的技能执行 `skills/write` / `skills/delete` 时不再误报「技能不存在」，而是说明「技能来自只读来源，不能修改 / 删除」，并提示在工作区新建同名技能覆盖。工作区同名技能仍可正常修改与删除，只读文件不被改写。
+- 源码候选更新为 npm `0.2.0-rc.1154` 和 Python `0.2.0rc1154`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1153 - 2026-12-07
 
 - 状态页同步 `v0.2.0-rc.1152` 发布记录（工程项，[Issue #4464](https://github.com/can4hou6joeng4/boss-harness/issues/4464)）：`docs/STATUS.md` 更新为 rc.1152，聚合 rc.1148–rc.1152，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
