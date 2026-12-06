@@ -66,6 +66,7 @@ EXPORT_FRAGMENTS = (
     '_inline_text(a[\'mediaType\'] or \'未知类型\')',
     '_inline_text(unit[\'status\'])',
     'parts = [f"### 模型输出（模型判断，未经平台核实）{status}", "", _fence(unit["text"] or "（无文本）")]',
+    "模型推理内容 {unit['thinkingCharacters']:,} 字符，未导出。",
     # 工具调用：名称、状态、错误码与来源全部经单行中和。
     "_inline_code(unit['toolName'])",
     "_inline_code(execution['state'])",

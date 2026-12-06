@@ -970,7 +970,7 @@ def _render_unit(unit: dict, view_log: bool) -> str:
         status = "" if unit["status"] == "completed" else f"（状态：{_inline_text(unit['status'])}，可能不完整）"
         parts = [f"### 模型输出（模型判断，未经平台核实）{status}", "", _fence(unit["text"] or "（无文本）")]
         if unit["thinkingCharacters"]:
-            parts.append(f"\n模型推理内容 {unit['thinkingCharacters']} 字符，未导出。")
+            parts.append(f"\n模型推理内容 {unit['thinkingCharacters']:,} 字符，未导出。")
         return "\n".join(parts)
     if kind == "toolCall":
         execution = unit["execution"]
@@ -1287,7 +1287,7 @@ def _render_unit_html(unit: dict) -> str:
         parts = [f'<div class="entry model"><h3>模型输出（模型判断，未经平台核实）{_h(status)}</h3>',
                  f'<pre>{_h(unit["text"] or "（无文本）")}</pre>']
         if unit["thinkingCharacters"]:
-            parts.append(f'<p>模型推理内容 {unit["thinkingCharacters"]} 字符，未导出。</p>')
+            parts.append(f'<p>模型推理内容 {unit["thinkingCharacters"]:,} 字符，未导出。</p>')
         parts.append("</div>")
         return "".join(parts)
     if kind == "toolCall":
