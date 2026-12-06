@@ -16,14 +16,17 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/shell/queueCompaction.ts"
+SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
     'import type { AutoCompactionPolicy } from "@boss-harness/protocol";',
+    'import { formatCount } from "@boss-harness/shared";',
     "type CompactionFacts = Partial<AutoCompactionPolicy>;",
     "export const compactionLabel = (policy: CompactionFacts): string => {",
     "export const compactionTitle = (policy: CompactionFacts): string => {",
     'if (policy.enabled === false) return "压缩关闭";',
+    "if (policy.keepRecentTokens !== undefined) facts.push(`保留最近 ${formatCount(policy.keepRecentTokens)} token`);",
     'return facts.length ? facts.join("；") : "本回合沿用内核默认自动压缩策略";',
 )
 
@@ -67,8 +70,8 @@ EXPECTED_TITLES = (
     "启用自动压缩",
     "关闭自动压缩",
     "触发阈值 85%",
-    "保留最近 12000 token",
-    "启用自动压缩；触发阈值 80%；保留最近 8000 token",
+    "保留最近 12,000 token",
+    "启用自动压缩；触发阈值 80%；保留最近 8,000 token",
     "摘要线路 openai / 默认模型",
     "摘要线路 默认线路 / gpt-5",
     "摘要线路 默认线路 / 默认模型 · high",
@@ -91,8 +94,15 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def _node_matrix() -> dict:
     with tempfile.TemporaryDirectory() as directory:
-        target = Path(directory) / "queueCompaction.ts"
-        target.write_text(_read(TARGET), encoding="utf-8")
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        target = folder / "queueCompaction.ts"
+        rewritten = _read(TARGET).replace(
+            'from "@boss-harness/shared"', 'from "./shared.ts"'
+        )
+        if 'from "./shared.ts"' not in rewritten:
+            raise ValueError(f"{TARGET} 的共享导入已变化，需要更新改写")
+        target.write_text(rewritten, encoding="utf-8")
         try:
             result = subprocess.run(
                 ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
@@ -140,8 +150,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_queue_compaction.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_queue_compaction.py")
-    if "共 6 项结构、18 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_compaction.py 检查 6 项结构、18 项行为")
+    if "共 8 项结构、18 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_compaction.py 检查 8 项结构、18 项行为")
     return 2
 
 
