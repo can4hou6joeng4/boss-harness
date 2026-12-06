@@ -1,3 +1,8 @@
+## 0.2.0-rc.1144 - 2026-12-07
+
+- 开发运行使用独立的内核状态目录（[Issue #4445](https://github.com/can4hou6joeng4/boss-harness/issues/4445)）：`npm run dev` 与正式应用此前共用 `~/.boss-harness/harness`，开发会话会混进正式数据。未打包运行时，若未显式设置 `BOSS_HARNESS_DIR` / `BOSS_CLI_HARNESS_DIR`，内核子进程与启动自检改用 `userData/harness-dev`；`BOSS_HARNESS_DEV_DIR` 可覆盖，显式状态目录变量仍然优先，打包运行保持默认目录。新增守卫脚本并同步技术参考与使用指南。
+- 源码候选更新为 npm `0.2.0-rc.1144` 和 Python `0.2.0rc1144`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1143 - 2026-12-07
 
 - 工作区说明的字节数使用千分位（[Issue #4443](https://github.com/can4hou6joeng4/boss-harness/issues/4443)）：常驻说明注入上下文时写成「工作区说明（.boss-harness/CONTEXT.md，1234 字节；…」，超限提示写成「超过 8192 字节」。上限是 8 KiB，两位以上的文件字节数就超过 999。现在两处都按中文千分位输出，小于 1000 不加分隔符；注入内容与上限不变。技术参考同步。

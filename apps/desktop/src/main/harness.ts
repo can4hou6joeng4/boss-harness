@@ -73,10 +73,19 @@ function refreshModelEnv(): void {
   Object.assign(modelEnvTarget, modelEnv(modelSettingsStore().plain(), chooseProviderOverride(process.env.BOSS_HARNESS_PROVIDER)));
 }
 
+/** 开发运行时使用独立状态根，避免 npm run dev 的会话混入正式数据；显式状态目录优先。 */
+function devStateDirEnv(): Record<string, string> {
+  if (app.isPackaged) return {};
+  if ((process.env.BOSS_HARNESS_DIR || "").trim() || (process.env.BOSS_CLI_HARNESS_DIR || "").trim()) return {};
+  const explicit = (process.env.BOSS_HARNESS_DEV_DIR || "").trim();
+  return { BOSS_HARNESS_DIR: explicit || join(app.getPath("userData"), "harness-dev") };
+}
+
 /** 自检使用与内核相同的解释器与环境；模型配置变化后同步刷新，结论才对应同一份启动配置。 */
 function startupEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    ...devStateDirEnv(),
     PYTHONPATH: resolve(repoRoot, "harness", "src"), PYTHONUNBUFFERED: "1",
     ...modelEnvTarget, PYTHONIOENCODING: "utf-8",
   };
@@ -247,7 +256,7 @@ function createHost(): HarnessHostConnection {
   refreshModelEnv();
   // 重连会重新 spawn 并展开这份 env；模型键用 getter 读取当前配置，保存设置后下一次
   // 重连即生效，不需要重建宿主。未设置的键回退启动环境中的同名变量。
-  const env: NodeJS.ProcessEnv = { PYTHONPATH: resolve(repoRoot, "harness", "src"), PYTHONUNBUFFERED: "1" };
+  const env: NodeJS.ProcessEnv = { ...devStateDirEnv(), PYTHONPATH: resolve(repoRoot, "harness", "src"), PYTHONUNBUFFERED: "1" };
   for (const key of MODEL_ENV_KEYS) {
     Object.defineProperty(env, key, { enumerable: true, configurable: true, get: () => modelEnvTarget[key] ?? process.env[key] });
   }
