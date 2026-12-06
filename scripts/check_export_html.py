@@ -26,6 +26,7 @@ EXPORT_FRAGMENTS = (
     "_h(meta['exportedAt'])",
     "_h(meta['serverVersion'])",
     "_h(meta['protocolVersion'])",
+    "；回合 {meta['turnCount']:,} 个",
     "_h(usage['source'])",
     "_h(_tokens(usage['totals']))",
     "_h(_tokens(usage['summaryTasks']))",
