@@ -9,6 +9,7 @@
  * 说明「仅前 N 处高亮」，否则用户会把可停靠数当成真实命中数，也会把没有高亮的跳转
  * 当成查找失效。
  */
+import { formatCount } from "@boss-harness/shared";
 import { FIND_HIGHLIGHT_LIMIT } from "./findHighlight";
 
 export interface FindStatusInput {
@@ -43,10 +44,10 @@ export function findStatusText(input: FindStatusInput): string {
     const position = Math.min(whole(input.position), total - 1);
     const limit = whole(input.highlightLimit ?? FIND_HIGHLIGHT_LIMIT);
     return input.capped === true
-      ? `第 ${position + 1} / ${total} 处命中 · 仅前 ${limit} 处高亮`
-      : `第 ${position + 1} / ${total} 处命中`;
+      ? `第 ${formatCount(position + 1)} / ${formatCount(total)} 处命中 · 仅前 ${formatCount(limit)} 处高亮`
+      : `第 ${formatCount(position + 1)} / ${formatCount(total)} 处命中`;
   }
   const detailHits = whole(input.detailHits ?? 0);
-  if (detailHits > 0) return `正文无匹配 · 含详情可命中 ${detailHits} 条消息`;
+  if (detailHits > 0) return `正文无匹配 · 含详情可命中 ${formatCount(detailHits)} 条消息`;
   return "无匹配消息";
 }
