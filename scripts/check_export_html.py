@@ -210,6 +210,7 @@ def check_export_html() -> int:
     checked += _ordered(
         (
             "def _render_queue_html(queue: dict) -> str:",
+            'parts.append(f"<p>共 {queue[\'totalItems\']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。</p>")',
             '_h(item["queueId"])',
             "_h(fact)",
             '_h(item["input"] or "（空）")',
