@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
+import { formatCount } from "@boss-harness/shared";
 import { IconCopy, IconThumbsUp, IconThumbsDown, IconRewind, IconSparkles, IconCheck, IconQuote, IconEdit, IconChevronDown, IconTerminal, IconHelp, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
 import { DiffCard } from "./DiffCard";
 import { Composer } from "./Composer";
@@ -872,7 +873,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
         {currentContinuationCheck.response?.warning && <p>{currentContinuationCheck.response.warning}</p>}
         {currentContinuationCheck.response?.boundary && <p className="turn-continuation-boundary">
           检查点：{currentContinuationCheck.response.boundary === "user_input" ? "用户输入" : "已完成的工具批次"}
-          {currentContinuationCheck.response.completedToolCalls !== undefined ? ` · 已完成 ${currentContinuationCheck.response.completedToolCalls} 次工具调用` : ""}
+          {currentContinuationCheck.response.completedToolCalls !== undefined ? ` · 已完成 ${formatCount(currentContinuationCheck.response.completedToolCalls)} 次工具调用` : ""}
         </p>}
         {currentContinuationCheck.loading && <p role="status">正在核对持久检查点…</p>}
         {currentContinuationCheck.error && <p className="turn-continuation-error" role="alert">{currentContinuationCheck.error}</p>}
