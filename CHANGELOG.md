@@ -1,3 +1,8 @@
+## 0.2.0-rc.1158 - 2026-12-07
+
+- `userRoot` 只在用户级技能目录实际可读时回报（[Issue #4475](https://github.com/can4hou6joeng4/boss-harness/issues/4475)）：可读性判定移入 `SkillCatalog.readonly_root`，与目录扫描使用同一条件（`os.stat` 为目录且可打开枚举）；权限不足的目录不再显示为生效来源，指向可读目录的符号链接则与扫描结果一致地显示路径。`root` 与技能列表本身不变。
+- 源码候选更新为 npm `0.2.0-rc.1158` 和 Python `0.2.0rc1158`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1157 - 2026-12-07
 
 - 只读技能来源层溢出时不再静默少列（[Issue #4473](https://github.com/can4hou6joeng4/boss-harness/issues/4473)）：`_readonly_candidates` 现在同时报告是否超过窗口，用户级 / 内置层任一溢出都会让扫描继续扩大窗口，最终仍溢出时置 `candidatesTruncated`，有效技能超过展示上限时置 `skillsTruncated`；此前只读层被直接截断而两个标记都缺省，界面把部分清单当成全部。目录数恰好等于窗口时仍不算截断。
