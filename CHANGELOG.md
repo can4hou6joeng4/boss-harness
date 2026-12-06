@@ -1,3 +1,8 @@
+## 0.2.0-rc.1148 - 2026-12-07
+
+- 技能页对内置技能改为只读（[Issue #4454](https://github.com/can4hou6joeng4/boss-harness/issues/4454)）：`skills/list` 已把随包内置技能标为 `builtin: true`，但桌面回执此前丢弃该字段，页面仍显示编辑与删除入口，点下去只会得到内核拒绝。协议类型与回执现在保留 `builtin`，技能行标注「内置」，正文区不再提供编辑 / 删除并说明可在工作区新建同名技能覆盖；守卫脚本与技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1148` 和 Python `0.2.0rc1148`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1147 - 2026-12-07
 
 - 状态页同步 `v0.2.0-rc.1146` 发布记录（工程项，[Issue #4452](https://github.com/can4hou6joeng4/boss-harness/issues/4452)）：`docs/STATUS.md` 更新为 rc.1146，聚合 rc.1142–rc.1146，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
