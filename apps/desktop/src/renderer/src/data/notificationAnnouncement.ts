@@ -1,3 +1,5 @@
+import { formatCount } from "@boss-harness/shared";
+
 /**
  * 通知面板隐藏状态区的数量播报。
  *
@@ -8,5 +10,5 @@
 export function pendingAnnouncement(count: number, total?: number, truncated = false): string {
   const pending = Math.max(count, total ?? 0);
   if (pending <= 0) return "目前没有新通知";
-  return `${pending} 项等待你确认${truncated ? "（仍有其他项未显示）" : ""}`;
+  return `${formatCount(pending)} 项等待你确认${truncated ? "（仍有其他项未显示）" : ""}`;
 }
