@@ -1128,7 +1128,7 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
     jobs = usage.get("summaryJobs") or []
     if jobs:
         shown = jobs[-MAX_EXPORT_SUMMARY_JOBS:]
-        header.append(f"- 摘要任务明细：最近 {len(shown)} / {usage.get('summaryJobCount', len(jobs))} 个任务")
+        header.append(f"- 摘要任务明细：最近 {len(shown):,} / {usage.get('summaryJobCount', len(jobs)):,} 个任务")
         header += [f"  - {_inline_text('；'.join(_summary_job_facts(job)))}" for job in shown]
     if queue["totalItems"]:
         header.append(f"- 消息队列：{queue['totalItems']:,} 个未形成回合的队列项")
@@ -1139,13 +1139,13 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
     if queue_block:
         body.append(queue_block)
     footer = ["", "---", "",
-              f"脱敏统计：凭据 / 令牌 {counts['secrets']} 处，环境变量 {counts['environment']} 处，"
-              f"本机路径 {counts['paths']} 处，候选人信息 {counts['personalInfo']} 处。"]
+              f"脱敏统计：凭据 / 令牌 {counts['secrets']:,} 处，环境变量 {counts['environment']:,} 处，"
+              f"本机路径 {counts['paths']:,} 处，候选人信息 {counts['personalInfo']:,} 处。"]
     if len(units) < total_units:
-        footer.append(f"\n**已截断**：超出导出上限 {max_bytes:,} 字节，仅包含前 {len(units)} / {total_units} 个条目；"
+        footer.append(f"\n**已截断**：超出导出上限 {max_bytes:,} 字节，仅包含前 {len(units):,} / {total_units:,} 个条目；"
                       "其余回合与条目未导出。")
     if meta.get("orphanEntries"):
-        footer.append(f"\n另有 {meta['orphanEntries']} 个条目无法归属到任何回合（记录不完整），未导出。")
+        footer.append(f"\n另有 {meta['orphanEntries']:,} 个条目无法归属到任何回合（记录不完整），未导出。")
     if meta.get("branchSummaryIssueCount"):
         listed = "；".join(
             (_inline_code(issue["entryId"]) if issue["entryId"] else "缺少条目 id")
@@ -1393,7 +1393,7 @@ def _render_html(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
     jobs = usage.get("summaryJobs") or []
     if jobs:
         shown = jobs[-MAX_EXPORT_SUMMARY_JOBS:]
-        rows.append(f"摘要任务明细：最近 {len(shown)} / {usage.get('summaryJobCount', len(jobs))} 个任务")
+        rows.append(f"摘要任务明细：最近 {len(shown):,} / {usage.get('summaryJobCount', len(jobs)):,} 个任务")
         rows += [f"摘要任务：{_h(_code_text('；'.join(_summary_job_facts(job))))}" for job in shown]
     if queue["totalItems"]:
         rows.append(f"消息队列：{queue['totalItems']:,} 个未形成回合的队列项")
@@ -1425,13 +1425,13 @@ def _render_html(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
     if queue_html:
         parts.append(queue_html)
     parts.append("</main><footer>")
-    parts.append(f"<p>脱敏统计：凭据 / 令牌 {counts['secrets']} 处，环境变量 {counts['environment']} 处，"
-                 f"本机路径 {counts['paths']} 处，个人信息 {counts['personalInfo']} 处。</p>")
+    parts.append(f"<p>脱敏统计：凭据 / 令牌 {counts['secrets']:,} 处，环境变量 {counts['environment']:,} 处，"
+                 f"本机路径 {counts['paths']:,} 处，个人信息 {counts['personalInfo']:,} 处。</p>")
     if len(units) < total_units:
         parts.append(f"<p><strong>已截断</strong>：超出导出上限 {max_bytes:,} 字节，仅包含前 "
-                     f"{len(units)} / {total_units} 个条目；其余回合与条目未导出。</p>")
+                     f"{len(units):,} / {total_units:,} 个条目；其余回合与条目未导出。</p>")
     if meta.get("orphanEntries"):
-        parts.append(f"<p>另有 {meta['orphanEntries']} 个条目无法归属到任何回合（记录不完整），未导出。</p>")
+        parts.append(f"<p>另有 {meta['orphanEntries']:,} 个条目无法归属到任何回合（记录不完整），未导出。</p>")
     if meta.get("branchSummaryIssueCount"):
         listed = "；".join(
             (f"<code>{_h(issue['entryId'])}</code>" if issue["entryId"] else "缺少条目 id")
