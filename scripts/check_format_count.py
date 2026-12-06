@@ -110,6 +110,8 @@ BRANCH_SUMMARY_FRAGMENTS = (
 SETTINGS_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
     '（共 ${formatCount(indexHealth.count)} 个）',
+    '{formatCount(Number(compaction.keepRecentTokens))} token',
+    '近期保留目标不低于当前模型的上下文窗口（{formatCount(compactionWindow)} token）',
 )
 
 INDEX_HEALTH_FRAGMENTS = (

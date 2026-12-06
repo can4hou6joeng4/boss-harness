@@ -703,11 +703,11 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                       {showCompactionInputs
                         ? <><input className="settings-number-input" type="number" min={1} max={1000000} step={1000} aria-label="自动压缩近期保留 token" disabled={compactionFieldsDisabled}
                           value={compaction.keepRecentTokens} onChange={event => editCompaction({ keepRecentTokens: event.target.value })} /><span className="settings-number-suffix">token</span></>
-                        : <span className="settings-static-value">{compaction.keepRecentTokens} token</span>}
+                        : <span className="settings-static-value">{formatCount(Number(compaction.keepRecentTokens))} token</span>}
                     </SettingRow>
                     <SettingRow title="策略来源" description="环境变量显式设置时优先生效，界面不会覆盖它"><span className="settings-static-value">{compactionSourceLabel(compactionSource)}</span></SettingRow>
                     {compactionWindow !== null && keepTargetReachesLimit(Number(compaction.keepRecentTokens), compactionWindow)
-                      && <p className="settings-policy-status" role="status">近期保留目标不低于当前模型的上下文窗口（{compactionWindow} token）：自动压缩通常没有更早的可压缩内容，压缩后也可能仍超出窗口。请调低保留目标。</p>}
+                      && <p className="settings-policy-status" role="status">近期保留目标不低于当前模型的上下文窗口（{formatCount(compactionWindow)} token）：自动压缩通常没有更早的可压缩内容，压缩后也可能仍超出窗口。请调低保留目标。</p>}
                     {showCompactionInputs && <div className="settings-policy-actions"><button type="button" className="settings-button" data-settings-compaction-save disabled={compactionFieldsDisabled || !compactionCurrent}
                       onClick={() => { void saveCompaction(); }}>{compactionSaving ? "保存中…" : "保存默认策略"}</button></div>}
                     {harnessUp && !compactionEditable && <p className="settings-policy-status">{compactionSource === "environment"
