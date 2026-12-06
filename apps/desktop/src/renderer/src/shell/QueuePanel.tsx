@@ -614,13 +614,13 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     {(batch !== null || (onRetry && retryablePaused.length >= 2) || removablePaused.length >= 2) && <div className="turn-queue-batch">
       {onRetry && (batch?.mode === "retry" || retryablePaused.length >= 2) && <button type="button" disabled={batch !== null || queueBusy || !connected}
         title={connected ? "按列表顺序逐条用完整正文与技能重新创建排队消息并撤回旧项；遇到拒绝或结果未确认时停止，不自动重试" : "本机内核未连接，恢复连接后再重新排队"}
-        onClick={() => { void retryAll(); }}>{batch?.mode === "retry" ? `正在重新排队…（${batch.done}/${batch.total}）` : `重新排队全部暂停项（${retryablePaused.length}）`}</button>}
+        onClick={() => { void retryAll(); }}>{batch?.mode === "retry" ? `正在重新排队…（${formatCount(batch.done)}/${formatCount(batch.total)}）` : `重新排队全部暂停项（${formatCount(retryablePaused.length)}）`}</button>}
       {batch?.mode === "retry" && <button type="button" className="turn-queue-batch-stop" disabled={batchStopping}
         title="完成当前这一条后不再开始下一条；已重新排队的项保持原样"
         onClick={stopBatch}>{batchStopping ? "正在停止…" : "停止剩余"}</button>}
       {(batch?.mode === "remove" || removablePaused.length >= 2) && <button type="button" className="turn-queue-batch-remove" disabled={batch !== null || queueBusy || !connected}
         title={connected ? "按列表顺序逐条撤回暂停消息；撤回后正文不会自动恢复，遇到拒绝或结果未确认时停止" : "本机内核未连接，恢复连接后再撤回"}
-        onClick={startRemoveAll}>{batch?.mode === "remove" ? `正在撤回…（${batch.done}/${batch.total}）` : `撤回全部暂停项（${removablePaused.length}）`}</button>}
+        onClick={startRemoveAll}>{batch?.mode === "remove" ? `正在撤回…（${formatCount(batch.done)}/${formatCount(batch.total)}）` : `撤回全部暂停项（${formatCount(removablePaused.length)}）`}</button>}
     </div>}
     </section>}
     {viewing && <QueueInputDialog item={viewing.item} input={viewing.input} skillLabels={viewingSkillLabels}
@@ -668,21 +668,21 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     </ModalSurface>}
     {removeTargets && <ModalSurface title="撤回暂停消息" onClose={closeRemoveAll} closeDisabled={removeBusy || batch?.mode === "remove"} className="queue-remove-dialog queue-batch-remove-dialog">
       <div className="dialog-form queue-input-dialog">
-        <p className="dialog-note">将撤回 {removeTargets.length} 条暂停消息；撤回后这些消息不会再投递，正文也不会自动恢复。排队中、投递中与已结束项不在本次范围内。</p>
+        <p className="dialog-note">将撤回 {formatCount(removeTargets.length)} 条暂停消息；撤回后这些消息不会再投递，正文也不会自动恢复。排队中、投递中与已结束项不在本次范围内。</p>
         <ul className="queue-batch-remove-list">
           {removeTargets.slice(0, 3).map(item => <li key={item.id}>
             <span>{item.kind === "steering" ? "当前回合" : "后续回合"}</span>
             <p>{safeSlice(item.input, 120)}</p>
           </li>)}
         </ul>
-        {removeTargets.length > 3 && <p className="dialog-note">另有 {removeTargets.length - 3} 条未展开；撤回范围以打开确认框时的暂停列表为准。</p>}
+        {removeTargets.length > 3 && <p className="dialog-note">另有 {formatCount(removeTargets.length - 3)} 条未展开；撤回范围以打开确认框时的暂停列表为准。</p>}
         {!connected && <p className="queue-input-edit-error" role="alert">本机内核未连接，恢复连接后才能撤回。</p>}
         <div className="dialog-actions">
           {batch?.mode === "remove"
             ? <button type="button" className="secondary-button" disabled={batchStopping} onClick={stopBatch}>{batchStopping ? "正在停止…" : "停止剩余"}</button>
             : <button type="button" className="secondary-button" disabled={removeBusy} onClick={closeRemoveAll}>取消</button>}
           <button type="button" className="solid-button danger-button" disabled={removeBusy || batch !== null || !connected}
-            onClick={() => { void removeAll(); }}>{batch?.mode === "remove" ? `正在撤回…（${batch.done}/${batch.total}）` : `确认撤回 ${removeTargets.length} 条`}</button>
+            onClick={() => { void removeAll(); }}>{batch?.mode === "remove" ? `正在撤回…（${formatCount(batch.done)}/${formatCount(batch.total)}）` : `确认撤回 ${formatCount(removeTargets.length)} 条`}</button>
         </div>
       </div>
     </ModalSurface>}

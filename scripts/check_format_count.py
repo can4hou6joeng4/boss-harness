@@ -74,6 +74,11 @@ QUEUE_FRAGMENTS = (
     '列表已截断，已载入 ${formatCount(items.length)} 项',
     '仅显示 ${formatCount(visibleItems.length)} 项',
     '{formatCount(pendingCount)} 项待处理',
+    '`重新排队全部暂停项（${formatCount(retryablePaused.length)}）`',
+    '`撤回全部暂停项（${formatCount(removablePaused.length)}）`',
+    '将撤回 {formatCount(removeTargets.length)} 条暂停消息',
+    '另有 {formatCount(removeTargets.length - 3)} 条未展开',
+    '`确认撤回 ${formatCount(removeTargets.length)} 条`',
 )
 
 QUEUE_LIVE_FRAGMENTS = (

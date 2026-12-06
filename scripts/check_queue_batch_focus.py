@@ -206,8 +206,8 @@ BATCH_AREA_FRAGMENTS = (
     '{onRetry && (batch?.mode === "retry" || retryablePaused.length >= 2) && <button type="button" disabled={batch !== null || queueBusy || !connected}',
     '{(batch?.mode === "remove" || removablePaused.length >= 2) && <button type="button" className="turn-queue-batch-remove"',
     '{batch?.mode === "retry" && <button type="button" className="turn-queue-batch-stop"',
-    "`正在重新排队…（${batch.done}/${batch.total}）`",
-    "`正在撤回…（${batch.done}/${batch.total}）`",
+    "`正在重新排队…（${formatCount(batch.done)}/${formatCount(batch.total)}）`",
+    "`正在撤回…（${formatCount(batch.done)}/${formatCount(batch.total)}）`",
 )
 
 BATCH_AREA_BANNED = (
