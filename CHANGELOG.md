@@ -1,3 +1,8 @@
+## 0.2.0-rc.1141 - 2026-12-07
+
+- 同步 v0.2.0-rc.1140 的发布记录（[Issue #4439](https://github.com/can4hou6joeng4/boss-harness/issues/4439)）：项目状态页记录该预发布的 tag 对象与目标提交、四项资产的字节数与 SHA-256、构建与隔离安装结果；源码候选先递增到 rc.1141，再在状态页命名已发布的 rc.1140。
+- 源码候选更新为 npm `0.2.0-rc.1141` 和 Python `0.2.0rc1141`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1140 - 2026-12-07
 
 - 用量行的模型请求计数使用千分位（[Issue #4437](https://github.com/can4hou6joeng4/boss-harness/issues/4437)）：导出用量写成「模型请求 1003 次；…；provider 未上报用量 1002 次」。token 数已经分组，但请求数、未上报数与不可验证数仍是原始数字。现在三处都按中文千分位输出，小于 1000 不加分隔符；用量分支顺序不变。技术参考同步。
