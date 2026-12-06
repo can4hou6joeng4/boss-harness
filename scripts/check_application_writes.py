@@ -394,6 +394,27 @@ def _skill_checks() -> int:
     return checked
 
 
+def _skill_user_root_readability_checks() -> int:
+    """userRoot 必须反映内核实际可读的层：符号链接根可枚举时照样回报。"""
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        real_root = workspace.root / "real-user-skills"
+        (real_root / "demo-user").mkdir(parents=True)
+        (real_root / "demo-user" / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        os.symlink(real_root, workspace.root / "skills")
+        service = workspace.service()
+        try:
+            listing = service.on_skills_list({})
+            checked += _expect_value(listing.get("userRoot"), str(workspace.root / "skills"),
+                                     "符号链接用户根可读时回报路径")
+            checked += _expect_value([skill["id"] for skill in listing["skills"] if skill.get("user")],
+                                     ["demo-user"], "符号链接用户根仍被扫描")
+        finally:
+            service.close()
+    return checked
+
+
 def _skill_readonly_truncation_checks() -> int:
     """只读来源层自身超过窗口时也必须置位截断标记，而不是静默少列。"""
     checked = 0
@@ -452,6 +473,7 @@ def _behavior_checks() -> int:
     checked += _compaction_checks()
     checked += _skill_checks()
     checked += _skill_readonly_truncation_checks()
+    checked += _skill_user_root_readability_checks()
     checked += _instructions_checks()
     return checked
 

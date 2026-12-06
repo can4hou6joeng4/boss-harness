@@ -59,6 +59,11 @@ LAYER_FRAGMENTS = (
     "def _readonly_layer(self, skill_id: str) -> str | None:",
     'for layer, root in (("user", self.user_root), ("builtin", self.builtin_root)):',
     "if stat.S_ISDIR(observed.st_mode) and not stat.S_ISLNK(observed.st_mode):",
+    "def readonly_root(self, layer: str) -> Path | None:",
+    'root = {"user": self.user_root, "builtin": self.builtin_root}.get(layer)',
+    "if root is None:",
+    "with os.scandir(root):",
+    "return root",
 )
 READ_FRAGMENTS = (
     "def _skill_file(self, skill: dict) -> tuple[Path, Path]:",
@@ -71,11 +76,12 @@ READ_FRAGMENTS = (
 APPLICATION_FRAGMENTS = (
     'builtin_root=Path(__file__).resolve().parent / "builtin_skills",',
     "user_root=state_dir.parent / \"skills\")",
+    'user_root = self.skills.readonly_root("user")',
 )
 # 每个只读根只允许出现在对应的只读方法里；写入方法必须继续只用 create_root。
 READONLY_METHODS = {
-    "self.builtin_root": {"__init__", "_builtin_candidates", "_skill_file", "_readonly_layer"},
-    "self.user_root": {"__init__", "_user_candidates", "_skill_file", "_readonly_layer"},
+    "self.builtin_root": {"__init__", "_builtin_candidates", "_skill_file", "_readonly_layer", "readonly_root"},
+    "self.user_root": {"__init__", "_user_candidates", "_skill_file", "_readonly_layer", "readonly_root"},
 }
 METHOD = re.compile(r"^    def (\w+)\(", re.MULTILINE)
 

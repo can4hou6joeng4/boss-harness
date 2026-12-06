@@ -197,6 +197,26 @@ class SkillCatalog:
         ordered = sorted(candidates, key=lambda candidate: candidate[0])
         return ordered[:limit], len(ordered) > limit
 
+    def readonly_root(self, layer: str) -> Path | None:
+        """可读的只读来源根目录；目录缺失、不是目录或不可读时为 None。
+
+        与 ``_readonly_candidates`` 使用同一可读性条件（``os.stat`` 后打开枚举），
+        让 ``skills/list`` 回报的路径与内核实际扫描的层一致：符号链接根按枚举
+        行为跟随，权限不足的目录不会被当成生效来源。
+        """
+        root = {"user": self.user_root, "builtin": self.builtin_root}.get(layer)
+        if root is None:
+            return None
+        try:
+            observed = os.stat(root)
+            if not stat.S_ISDIR(observed.st_mode):
+                return None
+            with os.scandir(root):
+                pass
+        except OSError:
+            return None
+        return root
+
     def _user_candidates(self, limit: int) -> tuple[list[tuple[str, Path]], bool]:
         """用户级技能候选；用户目录只读，缺失或不可读时按没有这一层处理。"""
         return self._readonly_candidates(self.user_root, limit)
