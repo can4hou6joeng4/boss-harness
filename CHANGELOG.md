@@ -1,3 +1,8 @@
+## 0.2.0-rc.1143 - 2026-12-07
+
+- 工作区说明的字节数使用千分位（[Issue #4443](https://github.com/can4hou6joeng4/boss-harness/issues/4443)）：常驻说明注入上下文时写成「工作区说明（.boss-harness/CONTEXT.md，1234 字节；…」，超限提示写成「超过 8192 字节」。上限是 8 KiB，两位以上的文件字节数就超过 999。现在两处都按中文千分位输出，小于 1000 不加分隔符；注入内容与上限不变。技术参考同步。
+- 源码候选更新为 npm `0.2.0-rc.1143` 和 Python `0.2.0rc1143`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1142 - 2026-12-07
 
 - 技能页的匹配与未加载计数使用千分位（[Issue #4441](https://github.com/can4hou6joeng4/boss-harness/issues/4441)）：工作区技能页写成「匹配 12 / 34 个可加载技能，5 / 7 个未加载项」。技能目录与未加载项没有上限。现在四个计数都经 `formatCount`，小于 1000 不加分隔符；筛选与加载状态不变。技术参考同步。
