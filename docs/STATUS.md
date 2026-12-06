@@ -2,15 +2,15 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1146`; its tag, release notes and downloadable asset hashes were checked on 2026-12-07. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1152`; its tag, release notes and downloadable asset hashes were checked on 2026-12-07. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1146`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1146)。桌面从源码构建，尚无独立安装包或签名发行。
-- 该预发布聚合了 `v0.2.0-rc.1140` 之后合入 `main` 的 5 项可见修复（rc.1142、rc.1143、rc.1144、rc.1145、rc.1146）：技能页的匹配与未加载计数、工作区说明的字节数、资料库页的文件与工具来源计数改为中文千分位；开发运行改用独立的内核状态目录；技能目录支持随内核分发的只读内置技能（`builtin: true`，工作区同名技能优先）。发布资产：wheel 420715 字节 / `3870c22ca78449ea486dabb6f31c607cc5a98bda35b2a4be3e7e9b87e1308c43`，sdist 380908 字节 / `9c2e6b6865f70dcf6590e2e0d3ecb742a8cb06c1236703aa59ec99a072093652`，`build-info.json` 609 字节 / `11850935a30d1e465f9357e27a36653816f2ff7157d690cb8c893359a76ee5d6`，`SHA256SUMS.txt` 288 字节 / `b8f43bfae56993f36bd986bdde0c8278c7e77384a9c5cae3091addb5d3bbb0ff`。
-- 该预发布的发布记录已于 2026-12-07 核对：远程 annotated tag（对象 `fbadba2221d292315f99e668a258038e927e50bb`）指向提交 `100842bd5d2ac76684e221f56439993f5a4be545`；Release 正文与 `build-info.json`（`schemaVersion: 2`，`sourceRef: refs/heads/main`，`builtAt: 2026-12-06T19:56:43Z`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 使用 Python 3.12.13 构建，并在新建 Python 3.12 隔离环境分别安装 wheel 与 sdist 通过（`--version` 均为 `boss-harness 0.2.0rc1146`；两者以 `--no-deps` 安装后 `--check --provider none` 均通过）；发布前在同一提交的独立归档目录中执行 `npm ci`、完整 `npm run check`、`npm run typecheck` 与 `npm run build`，全部退出 0。该提交的主干 Build（47693946202）结论为 success。这次核对由项目维护流程执行，不是第三方审计。独立依赖安装跳过 Electron 二进制下载，本批未新增真实 Electron 交互验收；此前的关窗确认与生产构建记录不能代替本批或 Windows / Linux 原生验收。没有调用真实模型或招聘平台；验证材料仅留本地，具体范围与限制见 Release 正文。
-- `v0.2.0-rc.1146` 发布后阈值重置为 0/5；此后合入的用户可见候选与下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
+- 最新实际预发布为 [`v0.2.0-rc.1152`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1152)。桌面从源码构建，尚无独立安装包或签名发行。
+- 该预发布聚合了 `v0.2.0-rc.1146` 之后合入 `main` 的 5 项可见修复（rc.1148、rc.1149、rc.1150、rc.1151、rc.1152）：技能页对内置技能改为只读；并发准入为交互请求保留最后一个槽位；压缩摘要前缀的来源条目数使用千分位；技能页的来源措辞改为中性；技能目录增加用户级只读来源（`user: true`，工作区覆盖用户级、用户级覆盖内置）。发布资产：wheel 421460 字节 / `f355d2d6d44c16f5db8b5d1ab16b1ce15bf888af923aeb6429467bafb85f7c6f`，sdist 381601 字节 / `6288d81613e963819d6d239d5ce181fc4296720aa51fd0ea0f67898dae6709ec`，`build-info.json` 609 字节 / `2f3527c2408b4a6ed2a700305029621c5c10b2f1dcf02e31e991d3563ac62c26`，`SHA256SUMS.txt` 288 字节 / `222aa6ba6aaa46961529a2a9ef78d2b78dfbbc0815b7bfaa9a04dc1ff931c375`。
+- 该预发布的发布记录已于 2026-12-07 核对：远程 annotated tag（对象 `b86ef8c74b0af2cc8a36aad8949fd70b25107923`）指向提交 `2c2f22fabc36975ccfd3f706c89b07f05a4feebf`；Release 正文与 `build-info.json`（`schemaVersion: 2`，`sourceRef: refs/heads/main`，`builtAt: 2026-12-06T21:44:15Z`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 使用 Python 3.12.13 构建，并在新建 Python 3.12 隔离环境分别安装 wheel 与 sdist 通过（`--version` 均为 `boss-harness 0.2.0rc1152`；两者以 `--no-deps` 安装后 `--check --provider none` 均通过）；发布前在同一提交的独立归档目录中执行 `npm ci`、完整 `npm run check`、`npm run typecheck` 与 `npm run build`，全部退出 0。该提交的主干 Build（47705268976）结论为 success。这次核对由项目维护流程执行，不是第三方审计。独立依赖安装跳过 Electron 二进制下载，本批未新增真实 Electron 交互验收；此前的关窗确认与生产构建记录不能代替本批或 Windows / Linux 原生验收。没有调用真实模型或招聘平台；验证材料仅留本地，具体范围与限制见 Release 正文。
+- `v0.2.0-rc.1152` 发布后阈值重置为 0/5；此后合入的用户可见候选与下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
 - 源码采用 MIT 许可证；仓库可见性与许可证不因发布候选而改变。
@@ -24,7 +24,7 @@
 - 桌面：
   - 审批卡、会话查找与通知面板：刷新失败提示、最近刷新时间、页面重新可见时立即刷新，未读徽标轮询统一经页面可见性判定。
   - 任务队列面板：暂停项重试与撤回、批量重新排队（进行中保持进度与停止入口）、完整输入核对与读取失败后的焦点回退、把排队 follow-up 转为当前回合 steering。提交结果未知时可核对原请求，结果只结算发起时的草稿与提交代数，同编号重试的新尝试受到保护。
-  - 技能选择器与工作区技能管理；自动压缩策略设置。
+  - 技能选择器与工作区技能管理（工作区、用户级与内置来源）；自动压缩策略设置。
   - 应用内模型配置：设置页保存线路、端点、模型、凭据与推理强度（凭据经系统凭据加密，界面只显示是否已设置），保存覆盖启动环境同名变量；重启内核前确认进行中的回合，重启与重新连接后核对内核报告的线路是否生效；保存后到重启前的待重启横幅常驻在模型配置行（关闭设置再打开仍在），模型服务测试同时说明结果来自旧配置，内核被重建（含崩溃后的自动恢复）后两者自动清除。保存与重启互斥；线路核对只接受最新一次结果，保存、重启与重新连接都会作废在途核对；关闭设置、切换分区、打开快捷键、登录、退出应用与关闭窗口都会确认未保存的模型草稿与自动压缩默认值，保存失败与重启失败使用警示样式；模型配置读取失败时保存返回 `read-failed` 且不覆盖磁盘上的已有凭据。保存期间模型表单的 10 个控件全部禁用，保存、重启内核与重新连接三者互斥；模型配置读取失败时可就地重新读取，读取在途显示忙碌态，重试结算后把焦点交给表单或交回入口按钮。
   - 窗口装饰按平台分支：macOS 用 `hiddenInset` 把系统红绿灯嵌入自绘标题栏，其余平台用系统默认标题栏与跟随明暗主题的不透明底色；自绘装饰圆点只在 macOS 渲染。
   - 启动失败与手动配置自检：内核、协议、Python 与 Unicode 版本展示，协议不一致提示，错误与警告分列，结果可复制。
