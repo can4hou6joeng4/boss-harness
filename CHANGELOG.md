@@ -1,3 +1,8 @@
+## 0.2.0-rc.1160 - 2026-12-07
+
+- 技能页的截断提示不再依赖问题清单显示（[Issue #4479](https://github.com/can4hou6joeng4/boss-harness/issues/4479)）：「未能加载的目录超过展示上限」与「技能目录数量超过内核枚举上限」此前嵌在未加载项面板里，未加载项为空或被筛选掉时完全不显示；现在目录读取成功后独立显示，文案改为针对完整清单（「清单只含前 N 项」），候选截断不再限定「工作区」。
+- 源码候选更新为 npm `0.2.0-rc.1160` 和 Python `0.2.0rc1160`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1159 - 2026-12-07
 
 - 状态页同步 `v0.2.0-rc.1158` 发布记录（工程项，[Issue #4477](https://github.com/can4hou6joeng4/boss-harness/issues/4477)）：`docs/STATUS.md` 更新为 rc.1158，聚合 rc.1154–rc.1158，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。

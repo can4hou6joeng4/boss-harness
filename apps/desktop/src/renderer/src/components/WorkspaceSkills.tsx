@@ -275,9 +275,11 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       <strong>{filtering ? `${formatCount(filteredProblems.length)} 个未加载项匹配筛选` : `${formatCount(props.problems.length)} 个技能未能加载`}</strong>
       <ul>{filteredProblems.slice(0, 5).map(problem => <li key={problem.id}><code>{problem.id}</code>：{problem.reason}</li>)}</ul>
       {filteredProblems.length > 5 && <p>另有 {filteredProblems.length - 5} 个未列出；修复后刷新目录即可。</p>}
-      {props.problemsTruncated && <p>未能加载的目录超过展示上限，以上只是前 {props.problems.length} 项。</p>}
-      {props.candidatesTruncated && <p>工作区技能目录数量超过内核枚举上限，可能还有目录未被检查；整理目录后可刷新重试。</p>}
       <p>这些技能不会出现在列表，也不会被注入。常见原因：文件缺失、改为符号链接、超过 64 KiB 或不是 UTF-8。</p>
+    </div>}
+    {(props.state === "ready" || props.state === "empty") && (props.problemsTruncated || props.candidatesTruncated) && <div className="workspace-skill-problems" role="status">
+      {props.problemsTruncated && <p>未能加载的目录超过展示上限，清单只含前 {props.problems.length} 项。</p>}
+      {props.candidatesTruncated && <p>技能目录数量超过内核枚举上限，可能还有目录未被检查；整理目录后可刷新重试。</p>}
     </div>}
     {filtering && filteredSkills.length === 0 && (props.state === "ready" || props.state === "empty") && <div className="page-tool-empty">没有匹配的可加载技能{filteredProblems.length > 0 ? "；匹配的未加载项见上方。" : "。"}</div>}
     {filteredSkills.length > 0 && <div className="workspace-skill-layout">
