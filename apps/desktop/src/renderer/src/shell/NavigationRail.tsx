@@ -104,10 +104,17 @@ export function NavigationRail(props: Props) {
     [next[from], next[to]] = [next[to]!, next[from]!];
     return { ...prev, order: next };
   });
+  const saveLayout = (value: typeof layout): boolean => {
+    try { localStorage.setItem(UI_STORAGE_PREFIX + "navigation", JSON.stringify(value)); return true; }
+    catch { return false; }
+  };
   const finishReorder = () => {
     const picked = reorderSnapshot.current;
     reorderSnapshot.current = null; setGrabbed(null);
-    if (picked) setReorderStatus(`已放下${ITEMS.find(item => item.id === picked.id)?.title}，顺序已保存。`);
+    if (picked) {
+      const title = ITEMS.find(item => item.id === picked.id)?.title;
+      setReorderStatus(`已放下${title}，${saveLayout(layout) ? "顺序已保存。" : "本机未能保存顺序，仅在当前会话有效。"}`);
+    }
   };
   const pickReorder = (id: Destination) => {
     if (reorderSnapshot.current?.id === id) { finishReorder(); return; }
