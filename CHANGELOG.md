@@ -1,3 +1,9 @@
+## 0.2.0-rc.1183 - 2026-12-07
+
+- 已发布内核的安装指引按完整文件名选包（[Issue #4527](https://github.com/can4hou6joeng4/boss-harness/issues/4527)）：下载选定预发布的 wheel 和同页摘要清单，核对同名条目的 SHA-256 后再安装，避免同一目录多个版本被通配符同时选中。不改变依赖、运行时或已发布资产。
+- 使用两个真实预发布 wheel 在临时环境复现通配符安装冲突，按完整文件名安装后核对了发布摘要、已安装版本、命令帮助与禁用模型的本地自检；未运行招聘 CLI 或调用真实模型。
+- 源码候选更新为 npm `0.2.0-rc.1183` 和 Python `0.2.0rc1183`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1182 - 2026-12-07
 
 - 安装文档对齐当前 Electron 的 macOS 13 最低系统要求（[Issue #4524](https://github.com/can4hou6joeng4/boss-harness/issues/4524)）：README 中英文入口、安装指南、贡献与维护约定不再将 macOS 12 写成桌面支持范围；贡献文档链接实际包配置与锁文件，移除过期的 Electron 43 说明。同步既有安装指南构建检查的最低版本常量与技术参考，不改变运行时或 Python 内核的系统要求。
