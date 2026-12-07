@@ -1,3 +1,8 @@
+## 0.2.0-rc.1162 - 2026-12-07
+
+- 名称与描述被截断时显示省略号（[Issue #4483](https://github.com/can4hou6joeng4/boss-harness/issues/4483)）：`skills/list` 在超长时返回 `nameTruncated` / `descriptionTruncated`，技能页此前只给描述加「…」、名称从不提示；输入区菜单两者都不提示。现在技能列表行、详情标题与无正文读取分支的名称，以及菜单的名称和描述，在对应标记时都追加「…」。
+- 源码候选更新为 npm `0.2.0-rc.1162` 和 Python `0.2.0rc1162`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1161 - 2026-12-07
 
 - 重新排队后的焦点回退不再被已撤回旧项挡住（[Issue #4481](https://github.com/can4hou6joeng4/boss-harness/issues/4481)）：单项重新排队成功后旧项以 `cancelled` 状态留在有界队列投影里，`items.some(...)` 恒真使相邻条目回退永不执行；现在只看撤回按钮是否仍含旧项 id，与撤回路径一致。
