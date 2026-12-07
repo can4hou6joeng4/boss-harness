@@ -1386,7 +1386,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_model_pending_lifecycle.py`
 
-`scripts/check_model_pending_lifecycle.py` 核对待重启模型配置提示的生命周期：保存应用内模型配置时内核仍用旧配置运行，保存回执（`modelSettings:save` 的可选 `generation` 字段）记下当时内核连接的 generation；此后内核被重建（手动重启、重新连接或崩溃后的自动恢复）时，主进程的模型环境 getter 让新进程以保存的配置启动，提示不再成立。`modelPendingLifecycle.ts` 的 `modelPendingStillApplies` 保持纯函数：新内核已就绪（`running` 为 true）且当前 generation 大于保存值才判定重建；内核断开、重连进行中或重连失败，保存时未拿到值、当前状态读取失败或值不可信时一律保持提示（宁可多提醒一次）。`AppShell` 在打开设置且存在待重启配置时、以及设置打开期间内核恢复就绪（`harnessUp` 变化）时读取内核状态并对比 generation，判定重建后清除；模型配置行在待重启期间始终显示常驻横幅（不依赖模型服务行是否已有测试结果），保存回执的待重启通知必须写在挂载检查之前（设置页在回执返回前关闭也不会丢失）。保存模型配置后自检环境会被替换，自动启动自检必须在调用时读取最新目标（`startupCheckTarget ?? checkTarget`），与手动自检使用同一份模型环境。反向断言：`ConnectionSettings` 不得自行判定提示生命周期，保存回执必须带 generation，横幅必须唯一。行为侧用 Node 直接加载真实模块核对 11 个用例（相等、增大、减小、缺失保存值、缺失当前状态、非数字、小数、负数、从 0 到 1、内核未就绪与缺少 `running`）。共 28 项结构、11 项行为。
+`scripts/check_model_pending_lifecycle.py` 核对待重启模型配置提示的生命周期：保存应用内模型配置时内核仍用旧配置运行，保存回执（`modelSettings:save` 的可选 `generation` 字段）记下当时内核连接的 generation；此后内核被重建（手动重启、重新连接或崩溃后的自动恢复）时，主进程的模型环境 getter 让新进程以保存的配置启动，提示不再成立。`modelPendingLifecycle.ts` 的 `modelPendingStillApplies` 保持纯函数：新内核已就绪（`running` 为 true）且当前 generation 大于保存值才判定重建；内核断开、重连进行中或重连失败，保存时未拿到值、当前状态读取失败或值不可信时一律保持提示（宁可多提醒一次）。`AppShell` 在打开设置且存在待重启配置时、以及设置打开期间内核恢复就绪（`harnessUp` 变化）时读取内核状态并对比 generation，判定重建后清除；模型配置行在待重启期间始终显示常驻横幅（不依赖模型服务行是否已有测试结果），保存回执的待重启通知必须写在挂载检查之前（设置页在回执返回前关闭也不会丢失）。保存模型配置后自检环境会被替换，自动启动自检必须在调用时读取最新目标（`startupCheckTarget ?? checkTarget`），与手动自检使用同一份模型环境。反向断言：`ConnectionSettings` 不得自行判定提示生命周期，保存回执必须带 generation，横幅必须唯一，待重启时概览不得声称当前使用已保存配置。行为侧用 Node 直接加载真实模块核对 11 个用例（相等、增大、减小、缺失保存值、缺失当前状态、非数字、小数、负数、从 0 到 1、内核未就绪与缺少 `running`）。共 30 项结构、11 项行为。
 
 ### `check_model_draft_guard.py`
 
