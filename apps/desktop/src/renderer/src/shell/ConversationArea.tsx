@@ -173,8 +173,6 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const recallHistory = useMemo(() => recallablePrompts(messages), [messages]);
   const currentContinuationCheck = continuationCheck?.threadId === threadId ? continuationCheck : null;
   const currentModelRetry = !simulateLocal && modelRetry?.threadId === threadId ? modelRetry : undefined;
-  const [approvalDrafts, setApprovalDrafts] = useState<Record<string, string>>({});
-  const [approvalEditing, setApprovalEditing] = useState<Record<string, boolean>>({});
   const [questionPicks, setQuestionPicks] = useState<Record<string, string[]>>({});
   const [planEditing, setPlanEditing] = useState<Record<string, boolean>>({});
   const [planDrafts, setPlanDrafts] = useState<Record<string, string>>({});
@@ -1121,26 +1119,9 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                       {item.approval.description}
                     </div>
 
-                    {approvalEditing[item.id] ? (
-                      <textarea
-                        className="approval-edit-textarea"
-                        rows={5}
-                        value={
-                          approvalDrafts[item.id] ??
-                          JSON.stringify(item.approval.params, null, 2)
-                        }
-                        onChange={(e) =>
-                          setApprovalDrafts({
-                            ...approvalDrafts,
-                            [item.id]: e.target.value,
-                          })
-                        }
-                      />
-                    ) : (
-                      <pre className="approval-payload">
-                        {JSON.stringify(item.approval.params, null, 2)}
-                      </pre>
-                    )}
+                    <pre className="approval-payload">
+                      {JSON.stringify(item.approval.params, null, 2)}
+                    </pre>
 
                     {item.approval.decision ? (
                       <div
@@ -1185,69 +1166,23 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                         </label>
 
                         <div className="approval-actions">
-                          {approvalEditing[item.id] ? (
-                            <>
-                              <button
-                                className="approval-btn approve"
-                                data-approval-approve={item.id}
-                                onClick={() => {
-                                  setApprovalEditing({
-                                    ...approvalEditing,
-                                    [item.id]: false,
-                                  });
-                                  handleApproval(item.id, "approve");
-                                }}
-                              >
-                                修改并批准
-                              </button>
-                              <button
-                                className="approval-btn secondary"
-                                disabled={Boolean(item.approval.approvalId)}
-                                title={item.approval.approvalId ? "当前请求参数只读；请拒绝后重新发起" : "编辑示例参数"}
-                                onClick={() =>
-                                  setApprovalEditing({
-                                    ...approvalEditing,
-                                    [item.id]: false,
-                                  })
-                                }
-                              >
-                                取消
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                className="approval-btn approve"
-                                data-approval-approve={item.id}
-                                disabled={approvalReason !== null}
-                                title={approvalTitle}
-                                onClick={() => void handleApproval(item.id, "approve")}
-                              >
-                                {item.approval.submitted ? "已提交，等待确认" : approvalReason === "selfPending" ? "正在提交…" : "批准"}
-                              </button>
-                              <button
-                                className="approval-btn secondary"
-                                disabled={Boolean(item.approval.approvalId)}
-                                title={item.approval.approvalId ? "当前请求参数只读；请拒绝后重新发起" : "编辑示例参数"}
-                                onClick={() =>
-                                  setApprovalEditing({
-                                    ...approvalEditing,
-                                    [item.id]: true,
-                                  })
-                                }
-                              >
-                                改参数
-                              </button>
-                              <button
-                                className="approval-btn deny"
-                                disabled={approvalReason !== null}
-                                title={approvalTitle}
-                                onClick={() => handleApproval(item.id, "deny")}
-                              >
-                                {approvalReason === "selfPending" ? "正在提交…" : "拒绝"}
-                              </button>
-                            </>
-                          )}
+                          <button
+                            className="approval-btn approve"
+                            data-approval-approve={item.id}
+                            disabled={approvalReason !== null}
+                            title={approvalTitle}
+                            onClick={() => void handleApproval(item.id, "approve")}
+                          >
+                            {item.approval.submitted ? "已提交，等待确认" : approvalReason === "selfPending" ? "正在提交…" : "批准"}
+                          </button>
+                          <button
+                            className="approval-btn deny"
+                            disabled={approvalReason !== null}
+                            title={approvalTitle}
+                            onClick={() => handleApproval(item.id, "deny")}
+                          >
+                            {approvalReason === "selfPending" ? "正在提交…" : "拒绝"}
+                          </button>
                         </div>
                       </>
                     )}
