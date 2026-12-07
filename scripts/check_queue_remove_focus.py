@@ -14,7 +14,7 @@ decoy 不算数），清点 `focusAfterRemove.current` 的全部赋值（arming 
 filter(Boolean) 链，导入未被同名声明遮蔽，撤回按钮接入 `startRemove(item)`，
 列表行是 `li`，且结算先于面板卸载早退。行为侧除了用 Node 加载真实纯函数试算边界，
 还直接执行由 AST 取出的真实结算函数：在按真实渲染建模的桩环境里覆盖相邻项接管、
-用户移开、条目仍在、只剩终态项、行内按钮回退、确认框未关闭与面板卸载等场景。
+用户移开、条目仍在、只剩终态项、行内按钮回退（含跳过禁用按钮）、确认框未关闭与面板卸载等场景。
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ SETTLEMENT_FLOW = (
     "}\n"
     "if (ids.includes(removed)) return;\n"
     "focusAfterRemove.current = null;\n"
-    '(removeListRef.current?.querySelector<HTMLButtonElement>("li button")\n'
+    '(removeListRef.current?.querySelector<HTMLButtonElement>("li button:not(:disabled)")\n'
     '?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))\n'
     "?.focus();"
 )
@@ -347,11 +347,11 @@ const ORDER = ["a", "b", "c"];
 let trace = null;
 
 class StubElement {
-  constructor(id) { this.id = id; this.dataset = {}; }
-  focus() { trace.focused = this.id; }
+  constructor(id, disabled = false) { this.id = id; this.disabled = disabled; this.dataset = {}; }
+  focus() { if (!this.disabled) trace.focused = this.id; }
 }
 
-function settle({ current, pending, activeElement, keepInList = false, removeTargetOpen = false, refreshPresent = true, rowButtonPresent = false }) {
+function settle({ current, pending, activeElement, keepInList = false, removeTargetOpen = false, refreshPresent = true, rowButtonPresent = false, rowButtonDisabled = false }) {
   trace = { focused: null };
   const stubBody = new StubElement("body");
   const stubButtons = current.map(id => { const el = new StubElement(id); el.dataset.queueRemove = id; return el; });
@@ -362,10 +362,15 @@ function settle({ current, pending, activeElement, keepInList = false, removeTar
   // 真实面板在没有条目也没有对话框时直接 return null：列表、行内按钮与刷新按钮都不存在。
   const panelMounted = items.length > 0 || removeTargetOpen;
   const stubRefresh = panelMounted && refreshPresent ? new StubElement("refresh") : null;
-  const stubRow = panelMounted && rowButtonPresent ? new StubElement("row") : null;
+  const stubRow = panelMounted && rowButtonPresent && !rowButtonDisabled ? new StubElement("row") : null;
+  const stubDisabledRow = panelMounted && rowButtonDisabled ? new StubElement("disabled-row", true) : null;
   const stubList = panelMounted ? {
     querySelectorAll(selector) { return selector === "[data-queue-remove]" ? stubButtons : []; },
-    querySelector(selector) { return selector === "li button" ? stubRow : null; },
+    querySelector(selector) {
+      if (selector === "li button") return stubDisabledRow ?? stubRow;
+      if (selector === "li button:not(:disabled)") return stubRow;
+      return null;
+    },
     closest(selector) {
       if (selector !== ".turn-queue") return null;
       return { querySelector: sel => sel === ".turn-queue-refresh" ? stubRefresh : null };
@@ -399,6 +404,7 @@ const scenarios = [
   ["最后一个可撤回项撤回后仍在列表", { current: [], pending: "b", activeElement: "body", keepInList: true }],
   ["只剩终态项且无刷新按钮", { current: [], pending: "b", activeElement: "body", keepInList: true, refreshPresent: false }],
   ["列表仍有行内按钮时回退首个按钮", { current: [], pending: "b", activeElement: "body", keepInList: true, rowButtonPresent: true }],
+  ["行内按钮禁用时回退刷新按钮", { current: [], pending: "b", activeElement: "body", keepInList: true, rowButtonPresent: true, rowButtonDisabled: true }],
   ["确认框仍打开时不结算", { current: ["a", "c"], pending: "b", activeElement: "body", removeTargetOpen: true }],
   ["列表清空且面板卸载时不设置焦点", { current: [], pending: "b", activeElement: "body" }],
 ];
@@ -414,6 +420,7 @@ SETTLEMENT_EXPECTED = (
     ("refresh", None),
     (None, None),
     ("row", None),
+    ("refresh", None),
     (None, "b"),
     (None, None),
 )

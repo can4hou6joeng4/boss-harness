@@ -131,7 +131,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     // 撤回成功后记录以 cancelled 状态留在列表里，那个条件会恒真，焦点永远停在页面根部。
     if (ids.includes(removed)) return;
     focusAfterRemove.current = null;
-    (removeListRef.current?.querySelector<HTMLButtonElement>("li button")
+    (removeListRef.current?.querySelector<HTMLButtonElement>("li button:not(:disabled)")
       ?? removeListRef.current?.closest<HTMLElement>(".turn-queue")?.querySelector<HTMLButtonElement>(".turn-queue-refresh"))
       ?.focus();
   }, [items, removeTarget]);
