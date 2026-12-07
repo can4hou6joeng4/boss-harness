@@ -27,7 +27,7 @@ export function WorkspaceSkillDialogs({ dialog, onClose, onChanged, onSkillDelet
   if (dialog.kind === "create") return <CreateSkillDialog root={dialog.root} onClose={onClose}
     onCreated={skill => { onSkillCreated?.(skill.id); onChanged(`已创建技能 ${skill.id}；目录刷新后可在列表中查看。`); }} />;
   if (dialog.kind === "edit") return <EditSkillDialog skill={dialog.skill} root={dialog.root} onClose={onClose}
-    onSaved={skill => { onSkillSaved?.(skill.id); onChanged(`已保存技能 ${skill.id}；技能目录与正文已刷新，下一回合生效。`); }} />;
+    onSaved={skill => { onSkillSaved?.(skill.id); onChanged(`已保存技能 ${skill.id}；目录刷新后下一回合生效。`); }} />;
   return <DeleteSkillDialog skill={dialog.skill} root={dialog.root} onClose={onClose}
     onDeleted={id => { onSkillDeleted?.(id); onChanged(`已删除技能 ${id}；目录刷新后将从列表移除。`); }} />;
 }
