@@ -61,7 +61,7 @@ DIALOG_FRAGMENTS = (
     "/** 保存成功时报告技能 id，供技能页在正文重读完成后把焦点交回编辑入口。 */",
     "onSkillSaved?: (id: string) => void;",
     'if (dialog.kind === "edit") return <EditSkillDialog skill={dialog.skill} root={dialog.root} onClose={onClose}',
-    "onSaved={skill => { onSkillSaved?.(skill.id); onChanged(`已保存技能 ${skill.id}；技能目录与正文已刷新，下一回合生效。`); }} />;",
+    "onSaved={skill => { onSkillSaved?.(skill.id); onChanged(`已保存技能 ${skill.id}；目录刷新后下一回合生效。`); }} />;",
 )
 
 SHELL_FRAGMENTS = (
