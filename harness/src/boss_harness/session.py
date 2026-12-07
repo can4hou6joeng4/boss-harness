@@ -3908,6 +3908,11 @@ class SessionStore:
                 if affected_turn:
                     recovered_turns.add(affected_turn)
             for turn in turns:
+                # 已终态回合只结算遗留条目，不能改写状态：interrupted 是续接预检
+                # 唯一放行的状态，把 error / blocked / completed 改成它会让失败
+                # 回合看起来还可以续接，并丢掉原有的完成时间。
+                if turn.get("status") in _TERMINAL:
+                    continue
                 if turn.get("status") == "running" or turn["turnId"] in recovered_turns:
                     fields: dict[str, Any] = {"recoveryReason": "processExit"}
                     if last_activity is not None:
