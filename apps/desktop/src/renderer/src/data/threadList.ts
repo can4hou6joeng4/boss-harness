@@ -28,7 +28,8 @@ export function threadSummaryOf(value: unknown): ThreadSummary | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (!text(raw.id, ID_LIMIT)) return null;
-  if (typeof raw.title !== "string" || raw.title.length > TITLE_LIMIT) return null;
+  // 内核按 Unicode 码点限制标题；JS 的 length 是 UTF-16 码元，astral 字符（如 emoji）会被算成两个。
+  if (typeof raw.title !== "string" || [...raw.title].length > TITLE_LIMIT) return null;
   if (typeof raw.updatedAt !== "string" || raw.updatedAt.length > TIME_LIMIT) return null;
   if (raw.archived !== undefined && typeof raw.archived !== "boolean") return null;
   if (raw.toolPolicy !== undefined && raw.toolPolicy !== "readOnly" && raw.toolPolicy !== "approval") return null;

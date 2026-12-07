@@ -1,3 +1,8 @@
+## 0.2.0-rc.1172 - 2026-12-07
+
+- 会话标题上限按 Unicode 码点计数（[Issue #4503](https://github.com/can4hou6joeng4/boss-harness/issues/4503)）：内核按码点限制 500，桌面端却用 UTF-16 码元的 `length`，含 emoji 的合法标题会被判非法并让整份会话列表读取失败；现在改为按码点计数，与内核一致。
+- 源码候选更新为 npm `0.2.0-rc.1172` 和 Python `0.2.0rc1172`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1171 - 2026-12-07
 
 - 状态页同步 `v0.2.0-rc.1170` 发布记录（工程项，[Issue #4501](https://github.com/can4hou6joeng4/boss-harness/issues/4501)）：`docs/STATUS.md` 更新为 rc.1170，聚合 rc.1166–rc.1170，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
