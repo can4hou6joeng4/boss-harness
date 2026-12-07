@@ -150,8 +150,10 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
       buttons.find(button => button.dataset.queueRemove === target)?.focus();
       return;
     }
-    // 列表还没刷新：旧项仍在且没有新项，继续等待下一次 items 更新。
-    if (ids.includes(retired) || items.some(item => item.id === retired)) return;
+    // 列表还没刷新：旧项仍在且没有新项，继续等待下一次 items 更新。不能看 items
+    // 是否仍含该 id：重新排队成功后旧项以 cancelled 状态留在有界投影里，那个条件
+    // 会恒真，相邻条目回退永远不执行。
+    if (ids.includes(retired)) return;
     setFocusAfterRetry(null);
     // 新项已不可撤回或无法识别：焦点交给原位置的相邻条目，不强行设置。
     const fallback = queueFocusAfterRemoval(retryOrder.current, ids, retired);

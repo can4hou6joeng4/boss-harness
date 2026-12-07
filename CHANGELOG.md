@@ -1,3 +1,8 @@
+## 0.2.0-rc.1161 - 2026-12-07
+
+- 重新排队后的焦点回退不再被已撤回旧项挡住（[Issue #4481](https://github.com/can4hou6joeng4/boss-harness/issues/4481)）：单项重新排队成功后旧项以 `cancelled` 状态留在有界队列投影里，`items.some(...)` 恒真使相邻条目回退永不执行；现在只看撤回按钮是否仍含旧项 id，与撤回路径一致。
+- 源码候选更新为 npm `0.2.0-rc.1161` 和 Python `0.2.0rc1161`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1160 - 2026-12-07
 
 - 技能页的截断提示不再依赖问题清单显示（[Issue #4479](https://github.com/can4hou6joeng4/boss-harness/issues/4479)）：「未能加载的目录超过展示上限」与「技能目录数量超过内核枚举上限」此前嵌在未加载项面板里，未加载项为空或被筛选掉时完全不显示；现在目录读取成功后独立显示，文案改为针对完整清单（「清单只含前 N 项」），候选截断不再限定「工作区」。

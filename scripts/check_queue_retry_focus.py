@@ -37,7 +37,7 @@ setFocusAfterRetry(null);
 buttons.find(button => button.dataset.queueRemove === target)?.focus();
 return;
 }
-if (ids.includes(retired) || items.some(item => item.id === retired)) return;
+if (ids.includes(retired)) return;
 setFocusAfterRetry(null);
 const fallback = queueFocusAfterRemoval(retryOrder.current, ids, retired);
 if (fallback) buttons.find(button => button.dataset.queueRemove === fallback)?.focus();"""
@@ -63,7 +63,7 @@ PANEL_FRAGMENTS = (
     "const onTrigger = active instanceof HTMLElement && active.dataset.queueRetry === retired;",
     "if (active !== null && active !== document.body && !onTrigger) { setFocusAfterRetry(null); return; }",
     "const target = queueFocusAfterRetry(retryOrder.current, ids, retired);",
-    "if (ids.includes(retired) || items.some(item => item.id === retired)) return;",
+    "if (ids.includes(retired)) return;",
     "const fallback = queueFocusAfterRemoval(retryOrder.current, ids, retired);",
     "const retry = async (item: QueueItem, handoff = false):",
     'retryOrder.current = [...(removeListRef.current?.querySelectorAll<HTMLElement>("[data-queue-item-id]") ?? [])]',
