@@ -93,6 +93,8 @@ FORM_FRAGMENTS = (
     # 通知先于挂载检查：设置页在保存回执返回前关闭时也要把待重启状态交给常驻外壳。
     "        if (result.ok) onModelPendingRestartChange?.(true, result.generation);\n        if (!mounted.current) return;",
     '{modelPendingRestart && <p className="settings-row-description connection-startup-warning" role="status" data-model-pending-restart>已保存的模型配置尚未生效；重启内核或重新连接后生效。</p>}',
+    # 待重启时内核仍在用旧配置，概览不能声称「当前使用」已保存的配置。
+    '{modelView.stored ? (modelPendingRestart ? "应用内已保存模型配置，等待重启生效。" : "当前使用应用内已保存配置。") : "当前使用启动环境中的模型配置。"}',
 )
 
 DIALOG_FRAGMENTS = (
@@ -172,7 +174,9 @@ def _check_structure() -> int:
         raise ValueError(f"{FORM} 只能在保存成功分支记录待重启，并带上回执的 generation")
     if form.count("data-model-pending-restart") != 1:
         raise ValueError(f"{FORM} 的待重启横幅必须唯一且不随模型测试结果隐藏")
-    structure += 3
+    if '{modelView.stored ? "当前使用应用内已保存配置。" :' in form:
+        raise ValueError(f"{FORM} 待重启时不得声称当前使用已保存配置")
+    structure += 4
     return structure
 
 

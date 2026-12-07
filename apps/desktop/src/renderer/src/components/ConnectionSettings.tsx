@@ -515,7 +515,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         <div className="settings-row-title">模型配置</div>
         <p className="settings-row-description">在应用内选择线路并保存端点、模型与凭据。已保存的字段覆盖启动环境中的同名变量；保存后点「重启内核」生效，重启会中断进行中的回合。</p>
         {modelView && <p className="settings-row-description" role="status">
-          {modelView.stored ? "当前使用应用内已保存配置。" : "当前使用启动环境中的模型配置。"}
+          {modelView.stored ? (modelPendingRestart ? "应用内已保存模型配置，等待重启生效。" : "当前使用应用内已保存配置。") : "当前使用启动环境中的模型配置。"}
           {!modelView.encryptionAvailable && " 系统凭据加密不可用，无法保存凭据。"}
           {modelView.keyState === "unreadable" && " 已保存的凭据无法解密，请重新输入。"}
         </p>}
