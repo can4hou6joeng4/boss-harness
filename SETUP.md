@@ -20,7 +20,7 @@ python3 --version   # 需要 3.10 或更高；读取 Codex TOML 与开发建议 
 uv --version        # 缺失时让用户按官方说明安装
 ```
 
-三项都满足后再继续。`python3` 过旧时，用 `uv python install 3.12` 提供的解释器创建虚拟环境；桌面最低要求 macOS 12。
+三项都满足后再继续。`python3` 过旧时，用 `uv python install 3.12` 提供的解释器创建虚拟环境；桌面最低要求 macOS 13。这是当前 Electron 运行时的系统要求，不适用于单独安装 Python 内核 wheel。
 
 ## 2. 安装内核与桌面依赖
 

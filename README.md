@@ -80,7 +80,7 @@ uv pip install --python .venv/bin/python boss_harness-*.whl
 
 ### 从源码启动桌面
 
-桌面需要 Node.js 24+ 与本仓库依赖。只验证桌面能否连接本地内核，不需要安装招聘 CLI 或登录；使用招聘工具前再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)配置 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli)（其 README 提供安装命令）。先退出正在运行的桌面实例，再克隆并进入仓库根目录：
+桌面需要 Node.js 24+ 与本仓库依赖；macOS 上还需要 macOS 13 或更高版本，这是当前 Electron 运行时的最低系统要求，不是独立 Python 内核 wheel 的要求。只验证桌面能否连接本地内核，不需要安装招聘 CLI 或登录；使用招聘工具前再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)配置 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli)（其 README 提供安装命令）。先退出正在运行的桌面实例，再克隆并进入仓库根目录：
 
 ```sh
 git clone https://github.com/can4hou6joeng4/boss-harness.git
@@ -289,6 +289,7 @@ git diff --check
 BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that connects model turns, recruiting tools, and recoverable sessions into one bounded workflow. Recruiting actions always run through the separately installed `boss-agent-cli` subprocess; this repository owns the execution loop, context, sessions, approvals, and the Electron shell.
 
 - **Architecture**: Electron + React + TypeScript desktop shell, a Python ≥ 3.10 kernel, and a stdio JSON-RPC `0.2.0` process boundary. The shell does not import kernel code.
+- **Requirements**: Node.js 24+ for the desktop source build; on macOS, the current Electron runtime requires macOS 13 or later. This desktop requirement does not apply to the standalone Python kernel wheel.
 - **Execution**: streaming turns, steering / follow-up queues, per-action approvals and stop, append-only JSONL history with SQLite indexing, context budgets and compaction tasks, bounded read-only workspace instructions re-read every turn, durable restore, branch-aware session state, and explicit turn continuation behind a read-only precheck (completed tools are not re-run; new writes still require per-call approval).
 - **Safety boundary**: 14 allowlisted tools (13 read-only plus one greeting action that requires approval on every call); capability discovery never grants permissions; the business CLI browser source can be overridden per process via `BOSS_HARNESS_BROWSER_SOURCE`; neither the model nor the workbench renderer receives platform cookies.
 - **Data flow**: data leaves the machine along only two paths — the configured model route receives the context needed for a turn or summary (system prompt, messages including attachment text, tool definitions and results, workspace instructions, and summary jobs), and recruiting tools reach the platform through the local `boss-agent-cli`, which uses its own login state and browser source. Session records, attachment files, and UI preferences stay in local state directories and browser storage; the repository code contains no telemetry, crash reporting, or update checks.

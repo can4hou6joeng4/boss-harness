@@ -38,7 +38,7 @@ SETUP_PHRASES = (
     "不执行招聘平台写操作",
     "不读取、不回显、不写入任何凭据",
 )
-MACOS_MINIMUM = "桌面最低要求 macOS 12"
+MACOS_MINIMUM = "桌面最低要求 macOS 13"
 
 
 def _read(relative: str, parse):
