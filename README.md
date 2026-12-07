@@ -270,7 +270,7 @@ npm run build
 git diff --check
 ```
 
-`npm run check` 运行与 CI 一致的构建前检查，涵盖源码与配置核对及离线行为验证。运行条件和各脚本的覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
+`npm run check` 在依赖安装后运行本地全量检查，涵盖源码与配置核对及离线行为验证；CI 由 Source build 与 Python 版本矩阵联合覆盖这些脚本，单项通过不能代替整套检查通过。运行条件和各脚本的覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
 
 以上命令可用于验证工作树中的未提交改动。提交与 PR 流程见[贡献与交付约定](CONTRIBUTING.md)，隔离发布构建见[发布约定](RELEASING.md#构建与验收)，待验收范围见[项目状态](docs/STATUS.md#待完成与待验收)。
 
@@ -319,7 +319,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 - **What does a session export include, and how is it redacted?** Tool results are omitted by default; the export keeps structure and execution status. Credentials, environment values, local paths and candidate details are replaced with fixed markers, and known credentials are replaced in JSON-escaped and URL-encoded forms too. Export is read-only: it does not modify the session or call the model and tools.
 - **What do the redaction markers in an exported file mean?** The export uses four fixed markers for credentials, environment values, local paths and candidate details; replacement counts per category appear in the closing summary for Markdown and HTML and in the top-level `redaction.counts` for JSON, so a file can be checked before sharing, and the markers never contain the original text.
 
-See [Quick start](#快速开始) for setup. To run the same source checks and offline behavior checks as CI, use `npm run check` with the prerequisites in the [development guide](CONTRIBUTING.md).
+See [Quick start](#快速开始) for setup. After installing the dependencies in the [development guide](CONTRIBUTING.md), use `npm run check` for all local source and offline behavior checks. CI covers these scripts across Source build and the Python version matrix; a successful Source build alone does not mean the complete check suite passed.
 
 Further documentation is available in Chinese in the [user guide](docs/USER_GUIDE.md), [desktop guide](docs/DESKTOP_GUIDE.md), and [technical reference](docs/TECHNICAL_REFERENCE.md). Coding agents can start from [llms.txt](llms.txt) and [AGENTS.md](AGENTS.md).
 

@@ -1,3 +1,9 @@
+## 0.2.0-rc.1184 - 2026-12-07
+
+- 纠正本地全量检查与 CI 分组的说明（[Issue #4529](https://github.com/can4hou6joeng4/boss-harness/issues/4529)）：贡献指南、技术参考与 README 开发入口说明先安装项目依赖再运行 `npm run check`，CI 由 Source build 与 Python 版本矩阵联合覆盖检查脚本；单项成功不能代替最新提交的整套检查通过。不改变工作流、检查脚本或运行时行为。
+- 依据固定主干的检查脚本清单与实际工作流调用核对覆盖关系；这项文档修正不代表新增真实 Electron、模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1184` 和 Python `0.2.0rc1184`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1183 - 2026-12-07
 
 - 已发布内核的安装指引按完整文件名选包（[Issue #4527](https://github.com/can4hou6joeng4/boss-harness/issues/4527)）：下载选定预发布的 wheel 和同页摘要清单，核对同名条目的 SHA-256 后再安装，避免同一目录多个版本被通配符同时选中。不改变依赖、运行时或已发布资产。
