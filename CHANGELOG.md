@@ -1,3 +1,8 @@
+## 0.2.0-rc.1166 - 2026-12-07
+
+- 撤回后的焦点回退跳过禁用按钮（[Issue #4491](https://github.com/can4hou6joeng4/boss-harness/issues/4491)）：队列撤回确认框关闭后，无相邻条目时的回退用 `li button` 取行内第一个按钮，它可能因队列忙、批量任务或未连接而禁用，`focus()` 静默无效；现在改用 `li button:not(:disabled)`，与同文件其它回退一致，全部禁用时落到刷新按钮。
+- 源码候选更新为 npm `0.2.0-rc.1166` 和 Python `0.2.0rc1166`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1165 - 2026-12-07
 
 - 状态页同步 `v0.2.0-rc.1164` 发布记录（工程项，[Issue #4489](https://github.com/can4hou6joeng4/boss-harness/issues/4489)）：`docs/STATUS.md` 更新为 rc.1164，聚合 rc.1160–rc.1164，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
