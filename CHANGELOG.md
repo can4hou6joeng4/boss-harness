@@ -1,3 +1,8 @@
+## 0.2.0-rc.1171 - 2026-12-07
+
+- 状态页同步 `v0.2.0-rc.1170` 发布记录（工程项，[Issue #4501](https://github.com/can4hou6joeng4/boss-harness/issues/4501)）：`docs/STATUS.md` 更新为 rc.1170，聚合 rc.1166–rc.1170，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
+- 源码候选更新为 npm `0.2.0-rc.1171` 和 Python `0.2.0rc1171`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1170 - 2026-12-07
 
 - 技能保存提示不再提前宣称目录已刷新（[Issue #4499](https://github.com/can4hou6joeng4/boss-harness/issues/4499)）：编辑保存后目录刷新与正文重读仍在途，提示却写「技能目录与正文已刷新」；读取失败时同一屏还会出现「技能目录读取失败」。现在改为「目录刷新后下一回合生效」，与新建 / 删除的将来措辞一致。
