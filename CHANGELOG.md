@@ -1,3 +1,8 @@
+## 0.2.0-rc.1179 - 2026-12-07
+
+- 未确认的重新排队重试复用请求编号（[Issue #4517](https://github.com/can4hou6joeng4/boss-harness/issues/4517)）：入队超时或回执丢失时内核可能已经受理，旧暂停项却仍可再次点「重新排队」，每次都用新编号会再入一条同文消息；现在同一队列项在结果未确认时复用同一个 `clientUserMessageId`（内核按编号幂等），成功、明确拒绝或未发出后释放。
+- 源码候选更新为 npm `0.2.0-rc.1179` 和 Python `0.2.0rc1179`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1178 - 2026-12-07
 
 - 中断回合的完成时间按回合归属（[Issue #4514](https://github.com/can4hou6joeng4/boss-harness/issues/4514)）：启动恢复原先取整条线程的最后一条记录作为所有被恢复回合的 `completedAt`，会把后续回合的结束时间或本次启动恢复的流式条目时间算进去；现在取属于该回合、且在本进程启动前写入的最后一条记录。

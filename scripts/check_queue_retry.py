@@ -19,6 +19,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 RETRY = "apps/desktop/src/renderer/src/data/queueRetry.ts"
+APP = "apps/desktop/src/renderer/src/App.tsx"
 
 EXPECTED = 30
 
@@ -115,6 +116,16 @@ FRAGMENTS = (
     'return "已暂停且不会自动投递；当前不支持直接重新排队，请核对后决定是否撤回或作为新消息提交。";',
 )
 
+# 重新排队：结果未确认时同一队列项复用请求编号，确认后释放。
+APP_FRAGMENTS = (
+    "const retryRequestIds = useRef(new Map<string, string>());",
+    "const retryKey = `${session.id}:${item.id}`;",
+    "const retryId = retryRequestIds.current.get(retryKey) ?? crypto.randomUUID();",
+    "retryRequestIds.current.set(retryKey, retryId);",
+    "clientUserMessageId: retryId, skillIds: full.skillIds ?? [],",
+    "if (removed) retryRequestIds.current.delete(retryKey);",
+)
+
 ORDERED = (
     # 重试条件：类型、状态、去重、启动失败与三类暂停原因。
     (
@@ -197,7 +208,11 @@ def _check_structure(source: str) -> int:
         raise ValueError(f"{RETRY} 的输入已写入必须在三条文案与通用出口分别处理")
     if source.count('"TURN_START_FAILED"') != 2:
         raise ValueError(f"{RETRY} 的启动失败只出现在重试判定与通用出口")
-    return checked + 3
+    app = _read(APP)
+    checked += _expect(APP_FRAGMENTS, app, APP)
+    if "clientUserMessageId: crypto.randomUUID()" in app:
+        raise ValueError(f"{APP} 的重新排队必须复用未确认请求的编号，不能每次新建")
+    return checked + 4
 
 
 def _check_behaviors() -> int:
@@ -222,8 +237,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_queue_retry.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_queue_retry.py")
-    if "共 56 项结构、30 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_retry.py 检查 56 项结构、30 项行为")
+    if "共 63 项结构、30 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_retry.py 检查 63 项结构、30 项行为")
     return 2
 
 
