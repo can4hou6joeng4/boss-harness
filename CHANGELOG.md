@@ -1,3 +1,8 @@
+## 0.2.0-rc.1178 - 2026-12-07
+
+- 中断回合的完成时间按回合归属（[Issue #4514](https://github.com/can4hou6joeng4/boss-harness/issues/4514)）：启动恢复原先取整条线程的最后一条记录作为所有被恢复回合的 `completedAt`，会把后续回合的结束时间或本次启动恢复的流式条目时间算进去；现在取属于该回合、且在本进程启动前写入的最后一条记录。
+- 源码候选更新为 npm `0.2.0-rc.1178` 和 Python `0.2.0rc1178`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1177 - 2026-12-07
 
 - 状态页同步 `v0.2.0-rc.1176` 发布记录（工程项，[Issue #4513](https://github.com/can4hou6joeng4/boss-harness/issues/4513)）：`docs/STATUS.md` 更新为 rc.1176，聚合 rc.1172–rc.1176，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。

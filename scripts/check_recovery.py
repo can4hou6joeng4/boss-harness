@@ -4,7 +4,8 @@
 `recover` 遍历全部会话（含归档），跳过无法读取的损坏会话，按最新的
 `task_phase` 为已终态回合补 `terminalStateRecovered` / `closed` 收尾、为未终态
 回合写 `processExit` / `manual` 中断；随后把仍为 `running` 的条目或失效审批结算
-为失败修订，并把受影响回合改为 `interrupted`（已终态回合只结算条目，不改写状态）。进程异常退出后这是唯一把遗留
+为失败修订，并把受影响回合改为 `interrupted`（已终态回合只结算条目，不改写状态）。
+被恢复回合的 `completedAt` 取属于该回合、且在本次进程启动前写入的最后一条记录。进程异常退出后这是唯一把遗留
 `running` 状态收敛到终态的路径。本脚本在临时目录构造 `SessionStore` 做行为对照，
 不访问网络、模型或招聘平台。
 """
@@ -12,6 +13,7 @@
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import tempfile
@@ -23,12 +25,13 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.session import Entry, SessionStore  # noqa: E402
 
 RECOVERY_ORDER = (
-    "def recover(self) -> None:",
+    "def recover(self, started_at: float | None = None) -> None:",
+    "cutoff = datetime.fromtimestamp(started_at, timezone.utc) if started_at is not None else None",
     "for thread in self.list_threads(include_archived=True):",
     "entries = self.read_entries(thread_id)",
     "except (OSError, ValueError):",
     "turns = self._turns(entries, thread_id)",
-    'last_activity = _valid_timestamp(entries[-1].get("timestamp")) if entries else None',
+    "activities = _turn_activities(entries, cutoff)",
     'turns_by_id = {turn["turnId"]: turn for turn in turns}',
     "latest_phases: dict[str, dict[str, Any]] = {}",
     'if entry.get("type") != "task_phase" or not isinstance(entry.get("payload"), dict):',
@@ -108,9 +111,16 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def _add_item(store: SessionStore, thread_id: str, **payload) -> None:
-    store.append(thread_id, Entry(type="item", parent_id=store.last_entry_id(thread_id),
-                                  payload=payload))
+def _add_item(store: SessionStore, thread_id: str, *, timestamp: str | None = None, **payload) -> None:
+    fields: dict = {"type": "item", "parent_id": store.last_entry_id(thread_id), "payload": payload}
+    if timestamp is not None:
+        fields["timestamp"] = timestamp
+    store.append(thread_id, Entry(**fields))
+
+
+def _add_turn(store: SessionStore, thread_id: str, turn_id: str, status: str, timestamp: str) -> None:
+    store.append(thread_id, Entry(type="turn", parent_id=store.last_entry_id(thread_id),
+                                  timestamp=timestamp, payload={"turnId": turn_id, "status": status}))
 
 
 def _entries(store: SessionStore, thread_id: str) -> list[dict]:
@@ -165,6 +175,9 @@ def check_recovery() -> int:
     checked += 1
     if recover.count("self.record_turn(") != 1 or recover.count("self.append(") != 1:
         raise ValueError(f"{SESSION} 的启动恢复必须各写一条回合与条目记录")
+    checked += 1
+    if "entries[-1]" in recover:
+        raise ValueError(f"{SESSION} 的完成时间必须按回合归属，不能用整条线程的最后一条记录")
     checked += 1
     if recover.count("SESSION_INTERRUPTED") != 1:
         raise ValueError(f"{SESSION} 的启动恢复必须使用固定错误码")
@@ -226,6 +239,43 @@ def check_recovery() -> int:
             checked += 1
             _expect(_items(entries)[-1], ("failed", "not_executed", "SESSION_INTERRUPTED"),
                     "终态回合遗留条目结算")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：完成时间取属于该回合的最后一条记录，不是整条线程的最后一条。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            thread_id = store.create("完成时间归属")["id"]
+            _add_turn(store, thread_id, "turn-a", "running", "2026-01-01T00:00:00+00:00")
+            _add_item(store, thread_id, timestamp="2026-01-01T00:00:05+00:00",
+                      kind="toolCall", turnId="turn-a", status="running",
+                      executionState="queued", toolName="boss_hr_greet", toolArguments={})
+            _add_turn(store, thread_id, "turn-b", "completed", "2026-01-01T00:10:00+00:00")
+            store.recover()
+            entries = _entries(store, thread_id)
+            turn_a = [entry for entry in entries
+                      if entry.get("type") == "turn" and entry["payload"].get("turnId") == "turn-a"][-1]
+            _expect(turn_a["payload"].get("completedAt"), "2026-01-01T00:00:05+00:00",
+                    "完成时间取本回合最后活动")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：启动后写入的条目（如恢复的流式文本）不参与完成时间。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            thread_id = store.create("启动条目不计入")["id"]
+            _add_turn(store, thread_id, "turn-a", "running", "2026-01-01T00:00:00+00:00")
+            _add_turn(store, thread_id, "turn-a", "running", "2026-01-01T00:07:00+00:00")
+            cutoff = datetime(2026, 1, 1, 0, 5, tzinfo=timezone.utc).timestamp()
+            store.recover(cutoff)
+            entries = _entries(store, thread_id)
+            _expect(_turns(entries)[-1][2], "processExit", "启动条目场景仍中断")
+            turn_a = [entry for entry in entries
+                      if entry.get("type") == "turn" and entry["payload"].get("turnId") == "turn-a"][-1]
+            _expect(turn_a["payload"].get("completedAt"), "2026-01-01T00:00:00+00:00",
+                    "启动条目不参与完成时间")
             checked += 1
         finally:
             store.close()
