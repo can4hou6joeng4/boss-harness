@@ -4,6 +4,8 @@
 侧栏把条目直接映射为会话：标识用于去重与操作目标，标题与时间用于展示，
 末回合决定状态、失败标记与继续目标。这里固定必填与可选字段的边界、角色与状态
 白名单、失败码与恢复策略，以及重复 id 的拒绝，避免部分可疑列表被展示。
+标题上限与内核一致按 Unicode 码点计数，不按 JS 的 UTF-16 码元，astral 字符不会把
+合法标题误判为超长。
 
 切换过分支位置的会话，日志末回合 `lastTurn` 可能属于已放弃的分支：内核另报
 `branchLastTurn`（只由本会话条目推导），桌面端有该字段时按它计算，位置变化后刷新列表。
@@ -38,7 +40,7 @@ FRAGMENTS = (
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
     "const raw = value as Record<string, unknown>;",
     "if (!text(raw.id, ID_LIMIT)) return null;",
-    'if (typeof raw.title !== "string" || raw.title.length > TITLE_LIMIT) return null;',
+    'if (typeof raw.title !== "string" || [...raw.title].length > TITLE_LIMIT) return null;',
     'if (typeof raw.updatedAt !== "string" || raw.updatedAt.length > TIME_LIMIT) return null;',
     'if (raw.archived !== undefined && typeof raw.archived !== "boolean") return null;',
     'if (raw.toolPolicy !== undefined && raw.toolPolicy !== "readOnly" && raw.toolPolicy !== "approval") return null;',
@@ -65,7 +67,7 @@ ORDERED = (
         "export function threadSummaryOf(value: unknown): ThreadSummary | null {",
         'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
         "if (!text(raw.id, ID_LIMIT)) return null;",
-        "raw.title.length > TITLE_LIMIT",
+        "[...raw.title].length > TITLE_LIMIT",
         "raw.updatedAt.length > TIME_LIMIT",
         "raw.archived !== undefined",
         "raw.toolPolicy !== undefined",
@@ -152,7 +154,9 @@ def check_thread_list() -> int:
         raise ValueError(f"{THREADS} 的重复 id 必须拒绝")
     if "provider === undefined || model === undefined)" in source:
         raise ValueError(f"{THREADS} 必须同时校验 provider、model 与 reasoningEffort")
-    checked += 3
+    if "raw.title.length > TITLE_LIMIT" in source:
+        raise ValueError(f"{THREADS} 的标题上限必须按 Unicode 码点计数，不能按 UTF-16 码元")
+    checked += 4
     # 两个末回合字段共用一个校验函数：分别内联会让其中一个漏掉字段。
     if source.count("summaryTurnValid(") != 3:
         raise ValueError(f"{THREADS} 的末回合校验必须恰好定义一次并用于 lastTurn 与 branchLastTurn")

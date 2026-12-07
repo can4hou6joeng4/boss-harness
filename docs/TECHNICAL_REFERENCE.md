@@ -577,7 +577,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_thread_list.py`
 
-`scripts/check_thread_list.py` 核对 `thread/list` 条目的逐项校验与分页去重：标识、标题、更新时间与可选文本各有上限；`archived` 只接受布尔，`toolPolicy` 只接受 `readOnly` / `approval`；`optionalText` 把缺省与非法分开；`lastTurn` 与 `branchLastTurn` 共用一个校验函数：非空 `turnId`、状态属于 `running` / `completed` / `interrupted` / `blocked` / `error`，失败码与恢复策略出现时必须是字符串。`uniqueThreadIds` 用集合大小比较拒绝重复 id。
+`scripts/check_thread_list.py` 核对 `thread/list` 条目的逐项校验与分页去重：标识、标题、更新时间与可选文本各有上限；标题上限按 Unicode 码点计数（与内核一致，astral 字符不按两个 UTF-16 码元误判超长）；`archived` 只接受布尔，`toolPolicy` 只接受 `readOnly` / `approval`；`optionalText` 把缺省与非法分开；`lastTurn` 与 `branchLastTurn` 共用一个校验函数：非空 `turnId`、状态属于 `running` / `completed` / `interrupted` / `blocked` / `error`，失败码与恢复策略出现时必须是字符串。`uniqueThreadIds` 用集合大小比较拒绝重复 id。
 
 同一脚本还固定末回合的来源：切换过分支位置的会话，`lastTurn` 仍是日志中最后写入的回合，可能属于已放弃的分支；内核索引另写 `branchLastTurn`（当前分支末回合，位于会话开头时为 `null`），写入前先清掉会话头或会话信息记录带来的同名值，只对含位置记录的会话推导，分支无法投影时不写字段也不让列表失败，分叉出的会话头不继承。`thread/read` / `thread/resume` 的分支视图（普通读取与冻结快照）经同一个辅助函数把两个字段换成本次读取的同一个值，未切换过位置的会话不补字段。桌面端两处会话摘要映射都经 `summaryTurnOf` 选出回合（有 `branchLastTurn` 键就用它，否则用 `lastTurn`），不得直接读取任一字段；收到 `thread/leafChanged` 后除重读会话外还刷新会话列表，继续检查取自刷新后的摘要。索引只在会话文件变化后重建：升级前已切换过位置的会话由投影内容版本在首次启动时失效一次（见 [`check_persistence.py`](#check_persistencepy)）；之后若降级到不带该字段的版本并写入过这类会话，再升级后要到下一次写入才重新带上字段，缺省时桌面端按 `lastTurn` 处理。检查是源码字面量扫描，不读取会话索引。
 
