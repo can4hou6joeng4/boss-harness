@@ -90,6 +90,8 @@ export function App(): JSX.Element {
   const [harnessUp, setHarnessUp] = useState(false);
   // 最近一次连接状态：断开通知本身不带来源与重试信息，提示文案从这里取。
   const connectionRef = useRef<ConnectionView | null>(null);
+  // 重新排队结果未确认时同一队列项要复用请求编号，否则再次重试会重复入队。
+  const retryRequestIds = useRef(new Map<string, string>());
   const [continuationSupported, setContinuationSupported] = useState(false);
   const [capabilities, setCapabilities] = useState<InitializeResponse["capabilities"]>();
   const branchViewsRef = useRef(false);
@@ -1085,18 +1087,27 @@ export function App(): JSX.Element {
       return { status: "skipped", reason: `读取完整输入失败（${harnessErrorText(cause)}）` };
     }
     if (!queueItemRetryable(full)) {
+      retryRequestIds.current.delete(`${session.id}:${item.id}`);
       if (activeRef.current?.id === session.id) showError("队列项状态已变化或当前不支持重新排队，请刷新队列后再决定。");
       return { status: "skipped", reason: "队列项状态已变化或当前不支持重新排队，请先刷新队列" };
     }
+    // 超时或回执丢失时内核可能已经入队：同一队列项的重试必须复用请求编号，
+    // 让 queue/add 按编号幂等返回已有项，而不是再入一条同文消息。
+    const retryKey = `${session.id}:${item.id}`;
+    const retryId = retryRequestIds.current.get(retryKey) ?? crypto.randomUUID();
+    retryRequestIds.current.set(retryKey, retryId);
     let created: QueueItem;
     try {
       created = await queueFollowUp({ threadId: session.id, input: full.input,
-        clientUserMessageId: crypto.randomUUID(), skillIds: full.skillIds ?? [],
+        clientUserMessageId: retryId, skillIds: full.skillIds ?? [],
         ...(full.autoCompaction ? { autoCompaction: full.autoCompaction } : {}) });
     } catch (cause) {
       // 内核明确拒绝时请求没有入队；断连或回执不可读才交给面板按未确认处理。
       const rejection = queueRetryRejection(cause);
-      if (rejection) return rejection;
+      if (rejection) {
+        retryRequestIds.current.delete(retryKey);
+        return rejection;
+      }
       throw cause;
     }
     let removed = true;
@@ -1130,6 +1141,8 @@ export function App(): JSX.Element {
       }
     }
     // 面板按会话保存部分完成回执；批量须停止，但不能漏计已经受理的新项。
+    // 旧项已撤回时这次重试已确认完成，释放请求编号；部分完成时保留，供核对后重试复用。
+    if (removed) retryRequestIds.current.delete(retryKey);
     return removed ? { status: "done" } : { status: "partial" };
   }, [applyQueuePage, harnessUp, queueItems]);
   const handleRemoveQueueItem = useCallback(async (queueId: string): Promise<QueueActionOutcome> => {
