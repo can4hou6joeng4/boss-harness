@@ -1,3 +1,8 @@
+## 0.2.0-rc.1176 - 2026-12-07
+
+- 项目分组与显示名称不再虚报已保存（[Issue #4511](https://github.com/can4hou6joeng4/boss-harness/issues/4511)）：界面偏好写入 `localStorage` 失败时原先静默吞掉异常，三处文案仍说分组与别名保存在此设备上；现在写入失败时分别改为「本机存储不可用，重启后不会保留」「只在本次运行有效」，写入恢复后自动回到原说明。
+- 源码候选更新为 npm `0.2.0-rc.1176` 和 Python `0.2.0rc1176`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1175 - 2026-12-07
 
 - 主题偏好写入失败时不再宣称已保存（[Issue #4509](https://github.com/can4hou6joeng4/boss-harness/issues/4509)）：`localStorage` 不可写时原先静默吞掉异常，设置页仍说外观偏好保存在当前设备；现在外观分区就地显示「本机存储不可用，主题选择只在本次运行中生效」，「界面偏好」说明也改为如实描述，写入恢复后提示自动消失。

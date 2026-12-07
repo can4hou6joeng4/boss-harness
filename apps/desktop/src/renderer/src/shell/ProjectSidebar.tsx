@@ -19,7 +19,7 @@ interface Props {
   isOpen: boolean; folders: ProjectFolder[]; activeSessionId: string | null; isHomeView: boolean; pinned: string[];
   /** 本地隐藏的会话；开启「显示已隐藏」后仍会列出，并可从右键菜单取消隐藏。 */
   hiddenSessionIds?: string[]; onUnhideSession?: (id: string) => void;
-  preferences: SidebarPreferences; onPreferencesChange: (value: SidebarPreferences) => void; localGroupIds: string[];
+  preferences: SidebarPreferences; onPreferencesChange: (value: SidebarPreferences) => void; localGroupIds: string[]; /** 界面偏好写入本机存储失败；分组说明据此不再承诺持久化。 */ preferencesSaveFailed?: boolean;
   onSelectSession: (session: SessionItem) => void; onNewTask: () => void; onSearch: () => void;
   onNewTaskInProject: (folder: ProjectFolder) => void;
   onOpenSettings: () => void; onRecents: () => void; onNewProject: () => void; onNotifications: () => void; /** 跨会话待审批数量，0 或未知时不显示徽标。 */ pendingApprovals?: number; /** 数量只是已返回条数、内核还有未返回项。 */ pendingApprovalsTruncated?: boolean; /** 最近一次待审批读取失败；铃铛标题据此说明数量可能过期。 */ approvalReadFailed?: boolean; /** 每个会话的待审批数量；缺失或 0 时不显示会话行徽标。 */ approvalCounts?: Record<string, number>; /** 后台完成回合后尚未查看的会话；切到该会话后由外层清除。 */ completedUnread?: ReadonlySet<string>;
@@ -188,7 +188,7 @@ export function ProjectSidebar(props: Props) {
           <button className="menu-back" data-menu-keep-open onClick={() => setView("main")}><IconChevronRight className="rotate-back" />移至项目</button>
           <div className="menu-divider" />
           {props.folders.map(folder => <button role="menuitemradio" aria-checked={projectId === folder.id} key={folder.id} onClick={() => { markSessionFocus({ id: session.id, folderId: folder.id }); props.onMoveSession(session.id, folder.id); close(); }}><IconFolder /><span>{folder.name}</span>{projectId === folder.id && <IconCheck className="menu-check" />}</button>)}
-          <div className="menu-note">分组保存在此设备上。</div>
+          <div className="menu-note">{props.preferencesSaveFailed ? "本机存储不可用，分组只在本次运行有效。" : "分组保存在此设备上。"}</div>
         </> : <>
           <button className="menu-back" data-menu-keep-open onClick={() => setView("main")}><IconChevronRight className="rotate-back" />复制</button>
           <div className="menu-divider" />
