@@ -1,3 +1,8 @@
+## 0.2.0-rc.1165 - 2026-12-07
+
+- 状态页同步 `v0.2.0-rc.1164` 发布记录（工程项，[Issue #4489](https://github.com/can4hou6joeng4/boss-harness/issues/4489)）：`docs/STATUS.md` 更新为 rc.1164，聚合 rc.1160–rc.1164，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
+- 源码候选更新为 npm `0.2.0-rc.1165` 和 Python `0.2.0rc1165`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1164 - 2026-12-07
 
 - 技能页与输入区文案改为反映实际目录和只读状态（[Issue #4487](https://github.com/can4hou6joeng4/boss-harness/issues/4487)）：空态与旧目录提示改用 `skills/list` 返回的实际 `root`，并说明新建 `.boss-harness/skills` 后需重启内核才切换；「保存修改后下一回合生效」只在可编辑的工作区技能上显示，只读的用户级 / 内置技能不再暗示可以保存；输入区菜单的错误与空态不再限定「工作区」，因为目录同时包含用户级与内置技能。
