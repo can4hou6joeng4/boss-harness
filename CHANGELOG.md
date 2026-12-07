@@ -1,3 +1,8 @@
+## 0.2.0-rc.1163 - 2026-12-07
+
+- 审批参数编辑不再暗示修改会被提交（[Issue #4485](https://github.com/can4hou6joeng4/boss-harness/issues/4485)）：「改参数」编辑框里的草稿从未随「修改并批准」提交，批准时用的仍是原始参数，用户以为改过却按原样执行。现在审批卡片只读展示参数，动作收敛为「批准」与「拒绝」，不再提供会丢弃输入的编辑入口。
+- 源码候选更新为 npm `0.2.0-rc.1163` 和 Python `0.2.0rc1163`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1162 - 2026-12-07
 
 - 名称与描述被截断时显示省略号（[Issue #4483](https://github.com/can4hou6joeng4/boss-harness/issues/4483)）：`skills/list` 在超长时返回 `nameTruncated` / `descriptionTruncated`，技能页此前只给描述加「…」、名称从不提示；输入区菜单两者都不提示。现在技能列表行、详情标题与无正文读取分支的名称，以及菜单的名称和描述，在对应标记时都追加「…」。

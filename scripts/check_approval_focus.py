@@ -133,8 +133,8 @@ def _check_reverse() -> None:
         "待结算标记应在 effect 入口消费一次",
     )
     _reject(
-        panel.count("data-approval-approve={item.id}") != 2,
-        "普通批准与修改并批准两个入口都必须带定位属性",
+        panel.count("data-approval-approve={item.id}") != 1,
+        "批准入口必须带定位属性",
     )
     _reject(
         panel.count("data-approval-approve]") < 1,
