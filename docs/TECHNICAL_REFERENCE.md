@@ -1029,7 +1029,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_setup_guide.py`
 
-`scripts/check_setup_guide.py` 核对安装指南：`SETUP.md` 必须保留 9 条命令（Node / Python / uv 版本核对、`uv venv --python 3.12 .venv`、`uv pip install --python .venv/bin/python -e ./harness`、`npm ci`、`npx install-electron --no`、`--provider none` 的自检命令与 `BOSS_HARNESS_DIR` / `BOSS_HARNESS_PROVIDER=none` 的桌面启动命令），两条安全约定（不读取 / 回显 / 写入凭据、不执行招聘平台写操作）、macOS 12 最低版本，以及「需要 24 或更高」「需要 3.10 或更高」两条版本要求；Node / Python 最低版本从根 `package.json` 的 engines.node 与 `harness/pyproject.toml` 的 requires-python 推导，元数据变化而未更新文档会直接失败。文件不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 15 项结构、17 项行为。
+`scripts/check_setup_guide.py` 核对安装指南：`SETUP.md` 必须保留 9 条命令（Node / Python / uv 版本核对、`uv venv --python 3.12 .venv`、`uv pip install --python .venv/bin/python -e ./harness`、`npm ci`、`npx install-electron --no`、`--provider none` 的自检命令与 `BOSS_HARNESS_DIR` / `BOSS_HARNESS_PROVIDER=none` 的桌面启动命令），两条安全约定（不读取 / 回显 / 写入凭据、不执行招聘平台写操作）、macOS 13 最低版本，以及「需要 24 或更高」「需要 3.10 或更高」两条版本要求；Node / Python 最低版本从根 `package.json` 的 engines.node 与 `harness/pyproject.toml` 的 requires-python 推导，元数据变化而未更新文档会直接失败。文件不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 15 项结构、17 项行为。
 
 ### `check_archived_notice.py`
 

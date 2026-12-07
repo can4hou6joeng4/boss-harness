@@ -36,7 +36,7 @@
 | `harness/src/boss_harness/tools` | 招聘提示、工具契约、CLI 适配及平台暂停规则 |
 | `docs/` | 使用、桌面、内核、状态与发布文档，入口见 [docs/README.md](docs/README.md) |
 
-要求：Node.js 24+；Python 内核声明 ≥ 3.10（读 Codex TOML 需 3.11+，开发建议 3.12）；桌面最低 macOS 12。
+要求：Node.js 24+；Python 内核声明 ≥ 3.10（读 Codex TOML 需 3.11+，开发建议 3.12）；桌面最低 macOS 13。
 
 常用命令见 [README.md](README.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)：`npm ci`、`npx install-electron --no`、`npm run check`、`npm run typecheck`、`npm run build`、`BOSS_HARNESS_PROVIDER=none npm run dev`。测试脚本与夹具按约定不进入 Git。
 

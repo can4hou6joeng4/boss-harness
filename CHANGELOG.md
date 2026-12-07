@@ -1,3 +1,9 @@
+## 0.2.0-rc.1182 - 2026-12-07
+
+- 安装文档对齐当前 Electron 的 macOS 13 最低系统要求（[Issue #4524](https://github.com/can4hou6joeng4/boss-harness/issues/4524)）：README 中英文入口、安装指南、贡献与维护约定不再将 macOS 12 写成桌面支持范围；贡献文档链接实际包配置与锁文件，移除过期的 Electron 43 说明。同步既有安装指南构建检查的最低版本常量与技术参考，不改变运行时或 Python 内核的系统要求。
+- 已核对锁定 Electron 45.5.0 的 macOS arm64 运行时声明与主二进制最低部署版本为 13.0；该证据不是 macOS 13 真机桌面交互或真实模型、招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1182` 和 Python `0.2.0rc1182`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1181 - 2026-12-07
 
 - 恢复默认导航按实际保存结果提示（[Issue #4520](https://github.com/can4hou6joeng4/boss-harness/issues/4520)）：本机存储不可用时布局只在当前会话生效，原先仍提示「已恢复默认导航。」；现在保存失败时说明仅在当前会话有效，与拖动排序提示保持一致。
