@@ -67,16 +67,24 @@ BOSS Harness 不是把招聘平台包成一个聊天接口，而是把「模型�
 
 ### 安装已发布的内核
 
-从 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 下载最新的 `boss_harness-*.whl`，在独立虚拟环境中安装。wheel 只包含 Python 内核，不包含 Electron 桌面，也不包含招聘 CLI：
+在 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 打开要安装的预发布，把该页的 wheel 和 `SHA256SUMS.txt` 下载到同一目录。wheel 只包含 Python 内核，不包含 Electron 桌面，也不包含招聘 CLI。
+
+在下载目录执行以下命令，把 `完整文件名.whl` 换成下载的实际文件名，不使用通配符。先计算 wheel 的 SHA-256（也可用 `sha256sum './完整文件名.whl'`）：
+
+```sh
+shasum -a 256 './完整文件名.whl'
+```
+
+仅当摘要与 `SHA256SUMS.txt` 中同名条目完全一致时，才在独立虚拟环境中安装；如果清单缺少该条目或摘要不匹配，停止安装。
 
 ```sh
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python boss_harness-*.whl
+uv pip install --python .venv/bin/python './完整文件名.whl'
 .venv/bin/boss-harness --version
 .venv/bin/boss-harness --help
 ```
 
-把下载的 wheel 放在当前目录，或把命令中的文件名替换为实际路径。已发布资产及其校验和以对应 Release 说明为准；`--help` 列出该版本实际支持的参数，预发布之间可能变化。桌面与内核按同一源码版本配套使用，不要把旧预发布 wheel 与当前源码桌面混用。
+用 `--version` 核对安装的是所选版本；`--help` 列出该版本实际支持的参数，预发布之间可能变化。桌面与内核按同一源码版本配套使用，不要把旧预发布 wheel 与当前源码桌面混用。
 
 ### 从源码启动桌面
 
