@@ -66,6 +66,10 @@ export interface ConversationAreaProps {
   skills?: SkillDescriptor[]; skillCatalogState?: SkillCatalogState; skillCatalogError?: string; onRefreshSkills?: () => void; skillProblems?: SkillProblem[];
   /** 可加载技能超过展示上限；旧内核视为完整。 */
   skillSkillsTruncated?: boolean;
+  /** 未加载项清单是否已截断；旧内核视为完整。 */
+  skillProblemsTruncated?: boolean;
+  /** 技能目录枚举是否已截断；旧内核视为完整。 */
+  skillCandidatesTruncated?: boolean;
   /** turnId → 该回合实际注入的技能 id；用于在用户消息下方回显本回合用到的技能。 */
   turnSkillIds?: Record<string, string[]>;
   /** 点击回合技能标签时打开「技能与工具」并选中该技能；缺省时标签只读。 */
@@ -133,6 +137,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   onInterrupt, stopping, onApprovalDecision, onReviewDiff, onRevertDiff, onOpenRewind, onOpenContextEdit, loginGuide, onLogin,
   skills = [], skillCatalogState = "unavailable", skillCatalogError, onRefreshSkills, skillProblems = [],
   skillSkillsTruncated = false,
+  skillProblemsTruncated = false, skillCandidatesTruncated = false,
   turnSkillIds = {}, onInspectSkill,
   focusMessageId, focusRevealTool = false, focusOffBranch = false, focusApproval = false, onFocusMessage,
   searchHighlight, onDismissSearchHighlight,
@@ -1344,7 +1349,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             <button type="button" onClick={() => resolveMessageEdit(false)}>取消</button>
             {messageEditBusy && <span>正在读取附件或转交消息，请稍候。</span>}
           </div>}
-          <div className="thread-composer-input"><Composer ref={textareaRef} threadId={threadId} value={inputText} onChange={setInputText} onSend={onSendMessage} onQueue={simulateLocal ? undefined : onQueueMessage} onCheckQueueSubmission={simulateLocal ? undefined : onCheckQueueSubmission} draft={composerDraft} onDraftChange={updateDraft} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={onRefreshSkills} skillProblems={skillProblems} skillsTruncated={skillSkillsTruncated} history={recallHistory}
+          <div className="thread-composer-input"><Composer ref={textareaRef} threadId={threadId} value={inputText} onChange={setInputText} onSend={onSendMessage} onQueue={simulateLocal ? undefined : onQueueMessage} onCheckQueueSubmission={simulateLocal ? undefined : onCheckQueueSubmission} draft={composerDraft} onDraftChange={updateDraft} skills={skills} skillCatalogState={skillCatalogState} skillCatalogError={skillCatalogError} onRefreshSkills={onRefreshSkills} skillProblems={skillProblems} skillsTruncated={skillSkillsTruncated} skillProblemsTruncated={skillProblemsTruncated} skillCandidatesTruncated={skillCandidatesTruncated} history={recallHistory}
             readOnly={readOnly} archived={archived} isRunning={running} blocked={taskBlocked} onInterrupt={onInterrupt} stopping={stopping} preview={simulateLocal}
             currentMode={currentMode} onModeChange={onModeChange} models={models} activeModelProvider={activeModelProvider} activeModelId={activeModelId} configuredModelLabel={configuredModelLabel} modelCallsDisabled={modelCallsDisabled}
             onSelectModel={onSelectModel} sessionReasoning={sessionReasoning} onOpenSettings={onOpenSettings} onLogin={onLogin} /></div>
