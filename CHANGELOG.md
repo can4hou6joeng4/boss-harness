@@ -1,3 +1,8 @@
+## 0.2.0-rc.1177 - 2026-12-07
+
+- 状态页同步 `v0.2.0-rc.1176` 发布记录（工程项，[Issue #4513](https://github.com/can4hou6joeng4/boss-harness/issues/4513)）：`docs/STATUS.md` 更新为 rc.1176，聚合 rc.1172–rc.1176，记录资产哈希、tag 对象与提交、`builtAt` 与主干 Build；发布后阈值重置 0/5。
+- 源码候选更新为 npm `0.2.0-rc.1177` 和 Python `0.2.0rc1177`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1176 - 2026-12-07
 
 - 项目分组与显示名称不再虚报已保存（[Issue #4511](https://github.com/can4hou6joeng4/boss-harness/issues/4511)）：界面偏好写入 `localStorage` 失败时原先静默吞掉异常，三处文案仍说分组与别名保存在此设备上；现在写入失败时分别改为「本机存储不可用，重启后不会保留」「只在本次运行有效」，写入恢复后自动回到原说明。
