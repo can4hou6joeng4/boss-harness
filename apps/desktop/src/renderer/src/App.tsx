@@ -82,6 +82,8 @@ export function App(): JSX.Element {
   const [theme, setTheme] = useState<ThemePreference>(() => {
     try { return parseThemePreference(localStorage.getItem(UI_STORAGE_PREFIX + "theme")); } catch { return "system"; }
   });
+  // 写入失败时设置页要如实说明主题只在本次运行生效，不能继续宣称已保存在当前设备。
+  const [themeSaveFailed, setThemeSaveFailed] = useState(false);
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true);
   const isDark = resolveDarkTheme(theme, systemPrefersDark);
@@ -367,7 +369,8 @@ export function App(): JSX.Element {
   }, [continuationSupported]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDark);
-    try { localStorage.setItem(UI_STORAGE_PREFIX + "theme", serializeThemePreference(theme)); } catch {}
+    try { localStorage.setItem(UI_STORAGE_PREFIX + "theme", serializeThemePreference(theme)); setThemeSaveFailed(false); }
+    catch { setThemeSaveFailed(true); }
   }, [isDark, theme]);
   // 跟随系统时监听外观变化；固定浅色 / 深色时只记录系统值，不改变当前外观。
   useEffect(() => {
@@ -1353,7 +1356,7 @@ export function App(): JSX.Element {
     if (isBranchesOpen && branchTarget && !branchDialogVisible) { setIsBranchesOpen(false); setBranchTarget(null); }
   }, [isBranchesOpen, branchTarget, branchDialogVisible]);
   return <>
-    <AppShell isDark={isDark} theme={theme} onToggleTheme={() => setTheme(isDark ? "light" : "dark")} onThemeChange={setTheme} isSidebarOpen={isSidebarOpen} onToggleSidebar={() => setIsSidebarOpen(previous => !previous)}
+    <AppShell isDark={isDark} theme={theme} themeSaveFailed={themeSaveFailed} onToggleTheme={() => setTheme(isDark ? "light" : "dark")} onThemeChange={setTheme} isSidebarOpen={isSidebarOpen} onToggleSidebar={() => setIsSidebarOpen(previous => !previous)}
       folders={folders} activeSession={activeSession} isHomeView={isHomeView} messages={messages} turnSkillIds={turnSkillIds} currentMode={currentMode} onModeChange={setCurrentMode} completedUnread={completedUnread} loadingHistory={activeSession !== null && loadingHistory === activeSession.id}
       onSelectSession={handleSelectSession} onNewTask={handleNewTask} onDeleteSession={handleDeleteSession} onArchiveSession={handleArchiveSession} onRenameSession={window.boss ? handleRenameSession : undefined} onSendMessage={handleSendMessage} onQueueMessage={handleQueueMessage} onCheckQueueSubmission={handleCheckQueueSubmission} queueItems={queueItems} queueTotalItems={queueMeta.totalItems} queueActiveItems={queueMeta.activeItems} queueTruncated={queueMeta.truncated} onRemoveQueueItem={handleRemoveQueueItem} onRetryQueueItem={handleRetryQueueItem} onReadQueueItem={handleReadQueueItem} onUpdateQueueItem={capabilities?.queueUpdate === true ? handleUpdateQueueItem : undefined} onSteerQueueItem={capabilities?.queueSteer === true ? handleSteerQueueItem : undefined} steerAvailable={Boolean(activeSession && runningThreadIds.has(activeSession.id))} onRefreshQueue={handleRefreshQueue} autoCompactionConfig={capabilities?.autoCompactionConfig === true} simulateLocal={preview} harnessUp={harnessUp} sessionsLoaded={sessionsLoaded}
       onCreateConnectionSession={createConnectionSession}
