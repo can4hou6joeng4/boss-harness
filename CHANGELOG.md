@@ -1,3 +1,8 @@
+## 0.2.0-rc.1169 - 2026-12-07
+
+- 连接检查说明不再要求重启整个应用（[Issue #4497](https://github.com/can4hou6joeng4/boss-harness/issues/4497)）：说明此前写「更改模型配置后重新启动应用」，与同页「保存后点『重启内核』生效」及应用内已实现的重启内核 / 重新连接矛盾；现在统一指向「重启内核」。
+- 源码候选更新为 npm `0.2.0-rc.1169` 和 Python `0.2.0rc1169`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1168 - 2026-12-07
 
 - 输入区未加载技能提示在空态下仍显示（[Issue #4495](https://github.com/can4hou6joeng4/boss-harness/issues/4495)）：rc.1167 把提示限定在 `ready`，但没有任何可加载技能时状态是 `empty`，未加载项与截断说明会被隐藏；现在两种状态都显示。
