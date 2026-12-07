@@ -1,3 +1,8 @@
+## 0.2.0-rc.1168 - 2026-12-07
+
+- 输入区未加载技能提示在空态下仍显示（[Issue #4495](https://github.com/can4hou6joeng4/boss-harness/issues/4495)）：rc.1167 把提示限定在 `ready`，但没有任何可加载技能时状态是 `empty`，未加载项与截断说明会被隐藏；现在两种状态都显示。
+- 源码候选更新为 npm `0.2.0-rc.1168` 和 Python `0.2.0rc1168`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1167 - 2026-12-07
 
 - 输入区技能提示标明未加载清单截断（[Issue #4493](https://github.com/can4hou6joeng4/boss-harness/issues/4493)）：菜单此前只显示未加载项数量，`problemsTruncated` / `candidatesTruncated` 没有传入 Composer，部分清单被当成全部。现在首页与会话输入区都转发这两个标记，并在对应时分别说明「清单只含前 N 项」与「目录数量超过内核枚举上限」，与技能页口径一致。

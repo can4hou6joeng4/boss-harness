@@ -590,8 +590,8 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
             {staleSkillIds.length > 0 && skillCatalogKnown && <button type="button" disabled={submitting} onClick={() => updateDraft(previous => ({ ...previous, skillIds: previous.skillIds.filter(id => !staleSkillIds.includes(id)) }))}>清除不可用技能</button>}
             {selectedSkillIds.length > 0 && !skillCatalogKnown && <button type="button" disabled={submitting} onClick={() => updateDraft(previous => ({ ...previous, skillIds: [] }))}>清除已选技能</button>}
             {skillCatalogState === "ready" && skillsTruncated && <div className="composer-menu-footer" role="status">可加载技能超过展示上限，菜单只含字典序前 {skills.length} 个；其余技能不会出现在列表，也无法按 id 选择。整理目录后可刷新重试。</div>}
-            {skillCatalogState === "ready" && skillProblems.length > 0 && <div className="composer-menu-footer" role="status">{skillProblems.length} 个技能未能加载；到「技能与工具」页查看原因。</div>}
-            {skillCatalogState === "ready" && (skillProblemsTruncated || skillCandidatesTruncated) && <div className="composer-menu-footer" role="status">{skillProblemsTruncated ? `未能加载的目录超过展示上限，清单只含前 ${skillProblems.length} 项。` : ""}{skillCandidatesTruncated ? "技能目录数量超过内核枚举上限，可能还有目录未被检查。" : ""}到「技能与工具」页整理后可刷新重试。</div>}
+            {(skillCatalogState === "ready" || skillCatalogState === "empty") && skillProblems.length > 0 && <div className="composer-menu-footer" role="status">{skillProblems.length} 个技能未能加载；到「技能与工具」页查看原因。</div>}
+            {(skillCatalogState === "ready" || skillCatalogState === "empty") && (skillProblemsTruncated || skillCandidatesTruncated) && <div className="composer-menu-footer" role="status">{skillProblemsTruncated ? `未能加载的目录超过展示上限，清单只含前 ${skillProblems.length} 项。` : ""}{skillCandidatesTruncated ? "技能目录数量超过内核枚举上限，可能还有目录未被检查。" : ""}到「技能与工具」页整理后可刷新重试。</div>}
             {skillCatalogState !== "unavailable" && onRefreshSkills && <button type="button" disabled={submitting || skillCatalogState === "loading"} onClick={onRefreshSkills}>{skillCatalogState === "error" ? "重试加载技能" : "刷新技能目录"}</button>}
             <div className="composer-menu-footer">所选技能应用于本次发送或排到后续回合的消息；转交成功后清空。</div>
           </Popover>
