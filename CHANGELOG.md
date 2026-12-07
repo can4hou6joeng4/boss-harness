@@ -1,3 +1,8 @@
+## 0.2.0-rc.1174 - 2026-12-07
+
+- 启动恢复不再把已终态回合改写成中断（[Issue #4507](https://github.com/can4hou6joeng4/boss-harness/issues/4507)）：遗留 running 条目或失效审批的结算会把所属回合记入待中断集合，终态回合（error / blocked / completed）也因此被覆盖为 interrupted 并丢失原完成时间；现在只结算条目，终态回合保留原状态，仍为 running 的回合照常中断。
+- 源码候选更新为 npm `0.2.0-rc.1174` 和 Python `0.2.0rc1174`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1173 - 2026-12-07
 
 - 导航排序提示不再虚报已保存（[Issue #4505](https://github.com/can4hou6joeng4/boss-harness/issues/4505)）：放下排序项时先实际写入本机偏好，写入失败（存储被禁用、配额已满等）时提示「本机未能保存顺序，仅在当前会话有效」，不再一律宣称「顺序已保存」。

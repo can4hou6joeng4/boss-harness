@@ -4,7 +4,7 @@
 `recover` 遍历全部会话（含归档），跳过无法读取的损坏会话，按最新的
 `task_phase` 为已终态回合补 `terminalStateRecovered` / `closed` 收尾、为未终态
 回合写 `processExit` / `manual` 中断；随后把仍为 `running` 的条目或失效审批结算
-为失败修订，并把受影响回合改为 `interrupted`。进程异常退出后这是唯一把遗留
+为失败修订，并把受影响回合改为 `interrupted`（已终态回合只结算条目，不改写状态）。进程异常退出后这是唯一把遗留
 `running` 状态收敛到终态的路径。本脚本在临时目录构造 `SessionStore` 做行为对照，
 不访问网络、模型或招聘平台。
 """
@@ -72,6 +72,8 @@ RECOVERY_ORDER = (
     "self.append(thread_id, Entry(type=\"item\", parent_id=self.last_entry_id(thread_id), payload=payload))",
     "recovered_turns.add(affected_turn)",
     "for turn in turns:",
+    'if turn.get("status") in _TERMINAL:',
+    "continue",
     'if turn.get("status") == "running" or turn["turnId"] in recovered_turns:',
     'fields: dict[str, Any] = {"recoveryReason": "processExit"}',
     'self.record_turn(thread_id, turn["turnId"], "interrupted", **fields)',
@@ -207,6 +209,23 @@ def check_recovery() -> int:
             checked += 1
             _expect(_phases(entries)[-1],
                     ("finish", "completed", "terminalStateRecovered", "closed"), "终态收尾")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：已终态回合遗留 running 条目时只结算条目，不改写回合状态。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            thread_id = store.create("终态遗留条目")["id"]
+            store.record_turn(thread_id, "turn-a", "error", failureCode="TURN_EXECUTION_FAILED")
+            _add_item(store, thread_id, kind="toolCall", turnId="turn-a", status="running",
+                      executionState="queued", toolName="boss_hr_greet", toolArguments={})
+            store.recover()
+            entries = _entries(store, thread_id)
+            _expect(_turns(entries)[-1], ("turn-a", "error", None), "终态回合不被改写")
+            checked += 1
+            _expect(_items(entries)[-1], ("failed", "not_executed", "SESSION_INTERRUPTED"),
+                    "终态回合遗留条目结算")
             checked += 1
         finally:
             store.close()
