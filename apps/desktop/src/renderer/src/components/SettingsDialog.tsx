@@ -48,6 +48,8 @@ export interface SettingsDialogProps {
   isOpen: boolean;
   onClose: () => void;
   theme: ThemePreference;
+  /** 主题偏好写入本机存储失败；为真时不再宣称外观设置已保存在当前设备。 */
+  themeSaveFailed?: boolean;
   onThemeChange: (next: ThemePreference) => void;
   onOpenShortcuts: () => void;
   harnessUp: boolean;
@@ -158,7 +160,7 @@ function Switch({ checked, onChange, label, disabled = false }: { checked: boole
 }
 
 /** Keep mounted with isOpen=false so saved interface preferences apply at startup. */
-export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenShortcuts, harnessUp, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange, onUnsavedDraftChange, autoCompactionConfig = false, initialSection, onLogin }: SettingsDialogProps): JSX.Element | null {
+export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false, onThemeChange, onOpenShortcuts, harnessUp, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange, onUnsavedDraftChange, autoCompactionConfig = false, initialSection, onLogin }: SettingsDialogProps): JSX.Element | null {
   const [section, setSection] = useState<SettingsSection>("general");
   const [preferences, setPreferences] = useState<UIPreferences>(readPreferences);
   const [status, setStatus] = useState("");
@@ -657,7 +659,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
               <>
                 <SettingRow title="语言" description="菜单和界面使用的语言"><span className="settings-static-value">简体中文</span></SettingRow>
                 <SettingRow title="启动页面" description="打开工作台时显示的页面"><span className="settings-static-value">新聊天</span></SettingRow>
-                <SettingRow title="界面偏好" description="外观、字体和显示密度保存在当前设备"><button type="button" className="settings-text-button" onClick={() => selectSection("appearance")}>调整外观<IconChevronRight size={13} /></button></SettingRow>
+                <SettingRow title="界面偏好" description={themeSaveFailed ? "主题未能保存在当前设备，只在本次运行生效" : "外观、字体和显示密度保存在当前设备"}><button type="button" className="settings-text-button" onClick={() => selectSection("appearance")}>调整外观<IconChevronRight size={13} /></button></SettingRow>
                 <SettingRow title="键盘快捷键" description="查看工作区与输入操作"><button type="button" className="settings-button" onClick={openShortcuts}>查看快捷键</button></SettingRow>
               </>
             )}
@@ -671,6 +673,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onOpenSh
                     <button type="button" className={`settings-theme-option${theme === "dark" ? " is-selected" : ""}`} aria-pressed={theme === "dark"} onClick={() => onThemeChange("dark")}><span className="settings-theme-preview is-dark"><IconMoon size={19} /></span><span>深色</span>{theme === "dark" && <IconCheck className="settings-theme-check" size={12} />}</button>
                   </div>
                 </SettingRow>
+                {themeSaveFailed && <p className="settings-policy-status is-error" role="alert">本机存储不可用，主题选择只在本次运行中生效。</p>}
                 <SettingRow title="字体大小" description="调整会话和界面的文字大小"><select className="settings-select" aria-label="字体大小" value={preferences.fontSize} onChange={(event) => updatePreference("fontSize", Number(event.target.value))}>{PREFERENCE_FONT_SIZES.map((size) => <option key={size} value={size}>{size} px{size === 13 ? "（默认）" : ""}</option>)}</select></SettingRow>
                 <SettingRow title="紧凑会话" description="缩小消息与侧栏条目的间距"><Switch label="紧凑会话" checked={preferences.density === "compact"} onChange={() => updatePreference("density", preferences.density === "compact" ? "comfortable" : "compact")} /></SettingRow>
                 <SettingRow title="减少动态效果" description="减少过渡动画与平滑滚动"><Switch label="减少动态效果" checked={preferences.motion === "reduced"} onChange={() => updatePreference("motion", preferences.motion === "reduced" ? "full" : "reduced")} /></SettingRow>

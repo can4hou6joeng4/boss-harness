@@ -57,7 +57,7 @@ import type { QueueActionOutcome, QueueRetryOutcome } from "../data/queueAction"
 import "../styles/login-sidebar.css";
 
 export interface AppShellProps {
-  isDark: boolean; theme: ThemePreference; onToggleTheme: () => void; onThemeChange: (next: ThemePreference) => void; isSidebarOpen: boolean; onToggleSidebar: () => void;
+  isDark: boolean; theme: ThemePreference; /** 主题偏好写入本机存储失败；设置页据此不再宣称已保存。 */ themeSaveFailed?: boolean; onToggleTheme: () => void; onThemeChange: (next: ThemePreference) => void; isSidebarOpen: boolean; onToggleSidebar: () => void;
   folders: ProjectFolder[]; activeSession: SessionItem | null; isHomeView: boolean; messages: MessageItem[];
   /** turnId → 该回合实际注入的技能 id；旧内核不返回时为空。 */
   turnSkillIds?: Record<string, string[]>;
@@ -926,7 +926,7 @@ export function AppShell(props: AppShellProps) {
       threadId={contextEditTarget.threadId} itemId={contextEditTarget.itemId} threadTitle={contextEditTarget.title}
       title="后续模型上下文" onClose={() => setContextEditTarget(null)} onChanged={props.onContextEditChanged} />}
     <WorkspaceSkillDialogs dialog={skillDialog} onClose={() => setSkillDialog(null)} onChanged={skillChanged} onSkillDeleted={id => setSkillDeleted(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillCreated={id => setSkillCreated(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} onSkillSaved={id => setSkillSaved(previous => ({ id, token: (previous?.token ?? 0) + 1 }))} />
-    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={handleModelPendingRestartChange} onUnsavedDraftChange={setSettingsDirty} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
+    <SettingsDialog isOpen={settings} initialSection={settingsSection} onClose={() => setSettings(false)} theme={props.theme} themeSaveFailed={props.themeSaveFailed ?? false} onThemeChange={props.onThemeChange} onOpenShortcuts={() => { setSettings(false); props.onOpenShortcuts(); }} harnessUp={props.harnessUp ?? false} runningThreadCount={props.runningThreadCount ?? 0} modelPendingRestart={modelPendingRestart} onModelPendingRestartChange={handleModelPendingRestartChange} onUnsavedDraftChange={setSettingsDirty} autoCompactionConfig={props.autoCompactionConfig === true} onLogin={() => { void loginEntry(true); }} />
     {search && <SearchDialog folders={allFolders} onSelect={select} onOpenMessage={openMessage} onClose={() => setSearch(false)} searchMessages={props.threadSearchable === true} searchArchived={props.threadSearchArchived === true} />}
     {notifications && <NotificationsDialog folders={allFolders} preview={props.simulateLocal === true} refreshToken={approvalPulse} onSelect={select} onOpenMessage={(session, itemId) => openMessage(session, itemId, false, "", false, true)} onLoaded={list => {
               const badge = approvalBadgeState(list);
