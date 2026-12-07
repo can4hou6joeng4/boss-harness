@@ -327,6 +327,38 @@ def _valid_timestamp(value: Any) -> str | None:
     return value if _parse_iso_timestamp(value) is not None else None
 
 
+def _turn_activities(entries: list[dict], cutoff: datetime | None) -> dict[str, str]:
+    """每个回合在本进程启动前最后一条属于它的记录时间。
+
+    回合记录与条目带 ``turnId``，阶段检查点带 ``taskId``；不带归属的记录（队列、
+    检查点等）不参与。``cutoff`` 之后的条目由本次启动写入（例如恢复的流式文本），
+    不能当作崩溃前的活动时间。时间按解析后的值比较，字符串比较在混合时区偏移时
+    不可靠。
+    """
+    latest: dict[str, tuple[datetime, str]] = {}
+    for entry in entries:
+        payload = entry.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        owner = payload.get("turnId") or payload.get("taskId")
+        if not isinstance(owner, str):
+            continue
+        stamp = _valid_timestamp(entry.get("timestamp"))
+        if stamp is None:
+            continue
+        parsed = _parse_iso_timestamp(stamp)
+        if parsed is None:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        if cutoff is not None and parsed > cutoff:
+            continue
+        current = latest.get(owner)
+        if current is None or parsed > current[0]:
+            latest[owner] = (parsed, stamp)
+    return {owner: stamp for owner, (_, stamp) in latest.items()}
+
+
 MAX_SKILL_IDS = 10
 MAX_SKILL_ID_LENGTH = 200
 
@@ -3823,8 +3855,13 @@ class SessionStore:
             _rehash_continuation_boundaries(copied)
             return self._write_new(header, copied)
 
-    def recover(self) -> None:
-        """Finalize abandoned work, including archived sessions; never execute a tool."""
+    def recover(self, started_at: float | None = None) -> None:
+        """Finalize abandoned work, including archived sessions; never execute a tool.
+
+        ``started_at`` 是本次进程启动的 epoch 时间：启动时先恢复流式文本再调用本方法，
+        那些条目属于本次进程，不能当作崩溃前最后的活动时间。
+        """
+        cutoff = datetime.fromtimestamp(started_at, timezone.utc) if started_at is not None else None
         for thread in self.list_threads(include_archived=True):
             thread_id = thread["id"]
             try:
@@ -3834,10 +3871,10 @@ class SessionStore:
                 # startup recovery still has to finalize every other session.
                 continue
             turns = self._turns(entries, thread_id)
-            # The last record written before this process started is the closest
-            # known point to the previous exit. Recovered turns use it as their
-            # completedAt so downtime after a crash is not counted as busy time.
-            last_activity = _valid_timestamp(entries[-1].get("timestamp")) if entries else None
+            # 每个回合取属于自己的最后一条记录（启动前写入）作为完成时间：整条线程的
+            # 最后一条可能属于后续回合或本次启动恢复的流式条目，会把停机时间和别的
+            # 回合时间算进这个回合。
+            activities = _turn_activities(entries, cutoff)
             turns_by_id = {turn["turnId"]: turn for turn in turns}
             latest_phases: dict[str, dict[str, Any]] = {}
             for entry in entries:
@@ -3915,8 +3952,9 @@ class SessionStore:
                     continue
                 if turn.get("status") == "running" or turn["turnId"] in recovered_turns:
                     fields: dict[str, Any] = {"recoveryReason": "processExit"}
-                    if last_activity is not None:
-                        fields["completedAt"] = last_activity
+                    activity = activities.get(turn["turnId"])
+                    if activity is not None:
+                        fields["completedAt"] = activity
                     self.record_turn(thread_id, turn["turnId"], "interrupted", **fields)
 
     @staticmethod

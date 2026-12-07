@@ -378,8 +378,10 @@ class ApplicationService:
             self.snapshots = SnapshotStore(state_dir)
             self.events = EventHub(server, self.sessions, self.lifecycle_hooks)
             self.lifecycle_hooks.set_error_sink(self._record_hook_failure)
+            # 启动时刻是恢复的时间分界：此前写入的记录才属于上一个进程。
+            started_at = time.time()
             self._restore_partial_streams()
-            self.sessions.recover()
+            self.sessions.recover(started_at)
             self.queue = TurnQueue(self.sessions)
             self.queue.recover()
             self.runtimes = RuntimeManager()
