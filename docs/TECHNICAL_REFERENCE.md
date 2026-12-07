@@ -55,9 +55,9 @@ handler 可能已经产生外部或持久副作用，响应编码失败时不能
 
 `scripts/check_*.py` 核对源码、配置和文档。部分脚本还直接调用内核函数或本地子进程，验证工具结果投影、会话归并和双端搜索归一化等行为。涉及持久化写入的离线检查使用临时目录。运行这组脚本无需网络、模型凭据或招聘平台账号。
 
-在仓库根目录使用 Node.js 24+、npm 和 Python 3.11+ 运行 `npm run check`。命令默认使用 `.venv/bin/python`，也可通过 `PYTHON` 指定解释器。它按文件名顺序运行全部脚本，遇到首个失败即返回该脚本的退出码。可用同一个解释器单独运行某个脚本，例如 `.venv/bin/python scripts/check_tool_results.py`。
+在仓库根目录使用 Node.js 24+、npm 和 Python 3.11+，先按[贡献指南](../CONTRIBUTING.md#本地验证与构建)安装项目依赖，再运行 `npm run check`。部分检查会加载项目的 TypeScript 编译器，因此不能跳过 `npm ci`；依赖安装可能联网，不属于离线检查本身。命令默认使用 `.venv/bin/python`，也可通过 `PYTHON` 指定解释器。它按文件名顺序运行全部脚本，遇到首个失败即返回该脚本的退出码。可用同一个解释器单独运行某个脚本，例如 `.venv/bin/python scripts/check_tool_results.py`。
 
-CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python 3.10–3.14 的矩阵运行部分检查并编译源码。各脚本的覆盖范围见本节下表与对应说明，实际环境的验收范围见[项目状态](STATUS.md#待完成与待验收)。
+CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3.14 的矩阵先安装 npm 依赖，再运行另一组检查并编译源码。两类任务的检查集合有部分重叠，联合覆盖本地全量脚本；只看单个 Source build 成功不能认定整套检查通过，合并前仍须核对最新提交的全部约定检查。实际分组以[构建工作流](../.github/workflows/build.yml)为准，`check_ci_script_coverage.py` 核对工作流整体对检查脚本的覆盖，不要求每个任务重复全量执行。各脚本的覆盖范围见本节下表与对应说明，实际环境的验收范围见[项目状态](STATUS.md#待完成与待验收)。
 
 新增检查脚本时须接入 `.github/workflows/build.yml`，并在本节的索引表与同名小节各登记一处；索引表与说明小节由 `check_docs_links.py` 核对，工作流注册由 `check_workflows.py` 核对。
 

@@ -26,9 +26,9 @@ git diff --check
 
 以上命令用于开发检查，允许使用工作树中的未提交改动；发布构建必须按 [RELEASING.md](RELEASING.md) 从指定提交的 `git archive` 隔离目录执行，避免未跟踪文件进入资产。
 
-`npm run check` 运行与 CI 的 Source build 同一组 `scripts/check_*.py`。新增脚本的接入方式、解释器选择与各项覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
+`npm run check` 在本地运行全部 `scripts/check_*.py`，须先准备上面的 Python 环境并执行 `npm ci`；这些脚本不启动 Electron，无需下载其运行时。CI 把这些检查分布在 Source build 与 Python 版本矩阵中，两类任务联合覆盖全量脚本；单个 Source build 通过不能代替最新提交的整套 CI 检查通过。新增脚本的接入方式、解释器选择与各项覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
 
-CI 随后执行 npm 依赖审计、TypeScript 检查和 Electron 源码构建。Python 构建生成 wheel、sdist、构建清单和 SHA-256 摘要，分别隔离安装两种分发包并运行 `boss-harness --check --provider none`，最后上传 `python-dist` 工作流产物。Python 3.10–3.14 的矩阵另运行部分检查和源码编译。
+Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScript 检查和 Electron 源码构建。Python 构建生成 wheel、sdist、构建清单和 SHA-256 摘要，分别隔离安装两种分发包并运行 `boss-harness --check --provider none`，最后上传 `python-dist` 工作流产物。Python 3.10–3.14 的矩阵先安装 npm 依赖，再运行另一组检查和源码编译；两组检查有部分重叠。
 
 变更还需完成适用的工具契约、执行状态、中断、审批、异常恢复和上游兼容验证。离线验证使用模拟工具、脱敏数据和独立临时目录，避免调用真实平台或读取真实会话。
 
