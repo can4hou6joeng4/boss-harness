@@ -278,7 +278,7 @@ export function NavigationRail(props: Props) {
               else if (reorderSnapshot.current?.id === item.id && (event.key === "ArrowUp" || event.key === "ArrowDown")) { event.preventDefault(); event.stopPropagation(); moveGrabbed(item.id, event.key === "ArrowUp" ? -1 : 1); }
             }} onDragStart={event => { finishReorder(); event.dataTransfer.setData("text/plain", item.id); event.dataTransfer.effectAllowed = "move"; setDragged(item.id); }} onDragEnd={() => setDragged(null)} title="拖动排序，或用键盘调整"><IconGrip size={16} /></button>
         </div>)}</section>)}
-      </div><div className="navigation-reorder-status" role="status" aria-live="polite" aria-atomic="true">{reorderStatus}</div><div className="navigation-customize-footer"><button className="subtle-button" onClick={() => { finishReorder(); setLayout({ order: DEFAULT_ORDER, pinned: DEFAULT_ORDER }); setReorderStatus("已恢复默认导航。"); }}>恢复默认</button><button className="solid-button" onClick={closeCustomize}>完成</button></div>
+      </div><div className="navigation-reorder-status" role="status" aria-live="polite" aria-atomic="true">{reorderStatus}</div><div className="navigation-customize-footer"><button className="subtle-button" onClick={() => { finishReorder(); const defaults = { order: DEFAULT_ORDER, pinned: DEFAULT_ORDER }; setLayout(defaults); setReorderStatus(saveLayout(defaults) ? "已恢复默认导航。" : "已恢复默认导航，但本机未能保存，仅在当前会话有效。"); }}>恢复默认</button><button className="solid-button" onClick={closeCustomize}>完成</button></div>
     </ModalSurface>}
     {help && <ModalSurface title="使用 BOSS Harness" onClose={() => setHelp(false)} className="workspace-help-dialog"><div className="workspace-help-content">
       <h3>从一个招聘任务开始</h3><p>在新聊天中描述岗位需求、候选人筛选目标或沟通草稿。选择项目后，该项目名称会作为上下文随消息提供。</p>
