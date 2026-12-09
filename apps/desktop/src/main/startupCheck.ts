@@ -13,6 +13,7 @@ const MAX_REPORT_BYTES = 64 * 1024;
 const MAX_CHECKS = 16;
 const MAX_TEXT_LENGTH = 300;
 const CHECK_TIMEOUT_MS = 10_000;
+const CHECK_SHUTDOWN_TIMEOUT_MS = 2_000;
 const NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
 const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
 /** 说明与建议只接受单行可见文本：控制字符与行分隔符一律视为不合规。 */
@@ -48,7 +49,15 @@ export function closeStartupChecks(): Promise<void> {
   for (const request of [...pendingStartupChecks]) request.cancel();
   const active = activeStartupCheck;
   active?.cancel();
-  return active?.closed ?? Promise.resolve();
+  if (!active) return Promise.resolve();
+  // 退出时不再启动任何自检；子进程无法关闭时也不能让桌面无限等待。
+  return new Promise((resolve) => {
+    const timeout = setTimeout(resolve, CHECK_SHUTDOWN_TIMEOUT_MS);
+    void active.closed.then(() => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
 }
 
 function plainText(value: unknown): value is string {
