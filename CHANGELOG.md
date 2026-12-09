@@ -1,6 +1,6 @@
 ## 0.2.0-rc.1185 - 2026-12-07
 
-- 手动与启动失败自检共用单进程额度（[Issue #4531](https://github.com/can4hou6joeng4/boss-harness/issues/4531)）：旧进程确认关闭后才启动下一项，排队超时或取消后不再补跑；保留原有结果格式、连点复用、失败周期与 IPC 参数边界。退出时等待自检子进程关闭。
+- 手动与启动失败自检共用单进程额度（[Issue #4531](https://github.com/can4hou6joeng4/boss-harness/issues/4531)）：旧进程确认关闭后才启动下一项，排队超时或取消后不再补跑；保留原有结果格式、连点复用、失败周期与 IPC 参数边界。退出时最多等待自检子进程关闭 2 秒，超时后继续退出。
 - 用合成本地子进程对照两种入口顺序、重连、超时、取消与退出；验收范围见关联 PR，不把合成验证当作真实 Electron、模型或招聘平台验收。
 - 源码候选更新为 npm `0.2.0-rc.1185` 和 Python `0.2.0rc1185`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
 
