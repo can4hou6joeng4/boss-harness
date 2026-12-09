@@ -1,3 +1,9 @@
+## 0.2.0-rc.1186 - 2026-12-09
+
+- 导航布局保存在本机失败时，导航栏持续显示「未保存」，自定弹窗同时说明本次运行仍可使用；只有后续写入成功才清除提示。覆盖不打开弹窗的右键重置。[Issue #4523](https://github.com/can4hou6joeng4/boss-harness/issues/4523)
+- 本地通过合成存储故障和重试回执检查；未启动真实 Electron 或访问招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1186` 和 Python `0.2.0rc1186`。
+
 ## 0.2.0-rc.1185 - 2026-12-09
 
 - 合并更新桌面构建依赖 [React 插件 #4535](https://github.com/can4hou6joeng4/boss-harness/pull/4535) 与 [Vite #4536](https://github.com/can4hou6joeng4/boss-harness/pull/4536)，同步根 Vite 版本覆盖、桌面固定版本和 npm 锁文件。保持已合入的 Electron 与 React 版本不变。

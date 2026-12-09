@@ -42,3 +42,7 @@
 .workspace-help-content h3 { font-size: 13px; font-weight: 500; margin: 16px 0 8px; }
 .workspace-help-content p { font-size: 12px; line-height: 1.9; color: var(--text-muted); }
 .workspace-help-content > button { margin-top: 20px; }
+
+.rail-storage-status:empty { position: absolute; }
+.rail-storage-status { font-size: 11px; white-space: nowrap; }
+.rail-storage-status, .navigation-storage-warning { color: var(--accent-warning); }
