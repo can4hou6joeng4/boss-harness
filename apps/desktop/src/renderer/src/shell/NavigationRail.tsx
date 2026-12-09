@@ -23,6 +23,7 @@ const ITEMS: Array<{ id: Destination; title: string; icon: ComponentType<IconPro
   { id: "skills", title: "技能与工具", icon: IconSparkles, page: "skills", secondary: true },
 ];
 const DEFAULT_ORDER = ITEMS.map(item => item.id);
+const STORAGE_WARNING = "本机存储不可用，导航栏更改只在本次运行有效。";
 type Point = { x: number; y: number };
 function inRect(point: Point, rect: DOMRect): boolean {
   return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
@@ -45,6 +46,7 @@ function readLayout(): { order: Destination[]; pinned: Destination[] } {
 }
 export function NavigationRail(props: Props) {
   const [layout, setLayout] = useState(readLayout);
+  const [layoutStorageFailed, setLayoutStorageFailed] = useState(false);
   const [menu, setMenu] = useState<"explore" | "profile" | "context" | null>(null);
   const [profileView, setProfileView] = useState<"main" | "appearance" | "help">("main");
   const [contextPoint, setContextPoint] = useState<{ x: number; y: number }>();
@@ -104,10 +106,16 @@ export function NavigationRail(props: Props) {
     [next[from], next[to]] = [next[to]!, next[from]!];
     return { ...prev, order: next };
   });
-  const saveLayout = (value: typeof layout): boolean => {
-    try { localStorage.setItem(UI_STORAGE_PREFIX + "navigation", JSON.stringify(value)); return true; }
-    catch { return false; }
-  };
+  const saveLayout = useCallback((value: typeof layout): boolean => {
+    try {
+      localStorage.setItem(UI_STORAGE_PREFIX + "navigation", JSON.stringify(value));
+      setLayoutStorageFailed(false);
+      return true;
+    } catch {
+      setLayoutStorageFailed(true);
+      return false;
+    }
+  }, []);
   const finishReorder = () => {
     const picked = reorderSnapshot.current;
     reorderSnapshot.current = null; setGrabbed(null);
@@ -131,9 +139,7 @@ export function NavigationRail(props: Props) {
   const openSettings = (section?: SettingsSection) => { setMenu(null); props.onOpenSettings(section); };
   const openCustomize = () => { clearHoverTimers(); setMenu(null); setReorderStatus(""); setCustomize(true); };
   const closeCustomize = () => { finishReorder(); setCustomize(false); };
-  useEffect(() => {
-    try { localStorage.setItem(UI_STORAGE_PREFIX + "navigation", JSON.stringify(layout)); } catch { /* Preferences are optional. */ }
-  }, [layout]);
+  useEffect(() => { saveLayout(layout); }, [layout, saveLayout]);
   useLayoutEffect(() => {
     const target = grabbed ?? restoreReorderFocus.current;
     if (target) reorderHandles.current.get(target)?.focus({ preventScroll: true });
@@ -227,6 +233,9 @@ export function NavigationRail(props: Props) {
         </div>
         {ordered.some(item => item.secondary && layout.pinned.includes(item.id)) && <div className="rail-divider" />}
         {ordered.filter(item => item.secondary && layout.pinned.includes(item.id)).map(railItem)}
+        <div className="rail-storage-status" role="status">
+          {layoutStorageFailed && <span title={STORAGE_WARNING} aria-label={STORAGE_WARNING}>未保存</span>}
+        </div>
       </div>
       <div className="popover-anchor">
         <button className="rail-avatar" onClick={() => { setProfileView("main"); setMenu(menu === "profile" ? null : "profile"); }} aria-label="打开个人菜单" aria-haspopup="menu" aria-expanded={menu === "profile"} title="本地工作区">BO</button>
@@ -260,6 +269,7 @@ export function NavigationRail(props: Props) {
       </Popover>
     </nav>
     {customize && <ModalSurface title="自定导航栏" onClose={closeCustomize} className="navigation-customize-dialog">
+      {layoutStorageFailed && <p className="navigation-storage-warning">{STORAGE_WARNING}</p>}
       <div className="navigation-customize-content"><p>固定常用入口，拖动调整顺序。<span id={reorderHintId} className="navigation-reorder-hint">排序柄支持空格或回车拿起，上下键移动，Esc 取消。</span></p>
         <div className="navigation-customize-fixed"><IconHome size={18} /><span>主页</span><small>始终显示</small></div>
         {([false, true] as const).map(secondary => <section key={String(secondary)}><h3>{secondary ? "招聘扩展" : "快捷入口"}</h3>{ordered.filter(item => Boolean(item.secondary) === secondary).map((item, index, rows) => <div className={`navigation-customize-row ${dragged === item.id ? "is-dragging" : ""} ${grabbed === item.id ? "is-keyboard-dragging" : ""}`} key={item.id} onDragOver={event => { if (dragged && Boolean(ITEMS.find(row => row.id === dragged)?.secondary) === secondary) event.preventDefault(); }} onDrop={event => {
