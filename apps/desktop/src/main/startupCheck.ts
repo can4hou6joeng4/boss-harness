@@ -13,6 +13,7 @@ const MAX_REPORT_BYTES = 64 * 1024;
 const MAX_CHECKS = 16;
 const MAX_TEXT_LENGTH = 300;
 const CHECK_TIMEOUT_MS = 10_000;
+const CHECK_SHUTDOWN_TIMEOUT_MS = 2_000;
 const NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
 const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
 /** 说明与建议只接受单行可见文本：控制字符与行分隔符一律视为不合规。 */
@@ -23,6 +24,40 @@ export interface StartupCheckTarget {
   args: string[];
   cwd?: string;
   env: NodeJS.ProcessEnv;
+}
+
+interface StartupCheckRequest {
+  start: () => void;
+  cancel: () => void;
+  closed: Promise<void>;
+}
+
+const pendingStartupChecks: StartupCheckRequest[] = [];
+let activeStartupCheck: StartupCheckRequest | null = null;
+let startupChecksClosing = false;
+
+function startNextStartupCheck(): void {
+  if (activeStartupCheck || startupChecksClosing) return;
+  const request = pendingStartupChecks.shift();
+  if (!request) return;
+  activeStartupCheck = request;
+  request.start();
+}
+
+export function closeStartupChecks(): Promise<void> {
+  startupChecksClosing = true;
+  for (const request of [...pendingStartupChecks]) request.cancel();
+  const active = activeStartupCheck;
+  active?.cancel();
+  if (!active) return Promise.resolve();
+  // 退出时不再启动任何自检；子进程无法关闭时也不能让桌面无限等待。
+  return new Promise((resolve) => {
+    const timeout = setTimeout(resolve, CHECK_SHUTDOWN_TIMEOUT_MS);
+    void active.closed.then(() => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
 }
 
 function plainText(value: unknown): value is string {
@@ -79,50 +114,74 @@ export function parseStartupReport(output: string): StartupDiagnosis | null {
  */
 export function runStartupCheck(target: StartupCheckTarget, signal?: AbortSignal): Promise<StartupDiagnosis> {
   return new Promise((resolve) => {
+    const deadline = performance.now() + CHECK_TIMEOUT_MS;
     const chunks: Buffer[] = [];
     let size = 0;
     let child: ChildProcess | null = null;
     let done = false;
+    let released = false;
+    let resolveClosed!: () => void;
+    const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      const queued = pendingStartupChecks.indexOf(request);
+      if (queued >= 0) pendingStartupChecks.splice(queued, 1);
+      if (activeStartupCheck === request) activeStartupCheck = null;
+      resolveClosed();
+      startNextStartupCheck();
+    };
     const finish = (result: StartupDiagnosis): void => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
-      // 超时、取消或输出超限时进程可能仍在运行；自检只读，直接结束不留副作用。
-      if (child && child.exitCode === null && child.signalCode === null) {
-        try { child.kill("SIGKILL"); } catch { /* 进程已经退出。 */ }
+      if (child) {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
+        child.stdout?.destroy();
       }
       resolve(result);
+      if (!child) release();
     };
     const cancel = (): void => finish({ kind: "unavailable", reason: "timeout" });
     const timer = setTimeout(cancel, CHECK_TIMEOUT_MS);
-    if (signal?.aborted) { cancel(); return; }
-    signal?.addEventListener("abort", cancel, { once: true });
-    try {
-      child = spawn(target.command, target.args, {
-        cwd: target.cwd, env: target.env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
-        shell: false,
-      });
-    } catch {
-      finish({ kind: "unavailable", reason: "spawn" });
-      return;
-    }
-    // 监听保持到进程结束：结论已定之后的进程错误也不能成为主进程的未处理异常。
-    child.on("error", () => finish({ kind: "unavailable", reason: "spawn" }));
-    child.stdout?.on("error", () => finish({ kind: "unavailable", reason: "invalid" }));
-    child.stdout?.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > MAX_REPORT_BYTES) { finish({ kind: "unavailable", reason: "invalid" }); return; }
-      chunks.push(chunk);
-    });
-    child.once("close", (code) => {
-      let report: StartupDiagnosis | null = null;
+    const request: StartupCheckRequest = { cancel, closed, start: () => {
+      if (performance.now() >= deadline) { cancel(); return; }
       try {
-        report = parseStartupReport(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-      } catch { /* 非 UTF-8 输出按不合规处理。 */ }
-      // 有错误项的合规报告以退出码 2 结束，仍然采用；没有合规报告时才按退出码区分原因。
-      finish(report ?? { kind: "unavailable", reason: code === 0 ? "invalid" : "exit" });
-    });
+        child = spawn(target.command, target.args, {
+          cwd: target.cwd, env: target.env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+          shell: false,
+        });
+      } catch {
+        finish({ kind: "unavailable", reason: "spawn" });
+        return;
+      }
+      // 监听保持到进程结束：结论已定之后的进程错误也不能成为主进程的未处理异常。
+      child.on("error", () => finish({ kind: "unavailable", reason: "spawn" }));
+      child.stdout?.on("error", () => finish({ kind: "unavailable", reason: "invalid" }));
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (done) return;
+        size += chunk.length;
+        if (size > MAX_REPORT_BYTES) { finish({ kind: "unavailable", reason: "invalid" }); return; }
+        chunks.push(chunk);
+      });
+      child.once("close", (code) => {
+        child = null;
+        if (done) { release(); return; }
+        let report: StartupDiagnosis | null = null;
+        try {
+          report = parseStartupReport(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+        } catch { /* 非 UTF-8 输出按不合规处理。 */ }
+        // 有错误项的合规报告以退出码 2 结束，仍然采用；没有合规报告时才按退出码区分原因。
+        finish(report ?? { kind: "unavailable", reason: code === 0 ? "invalid" : "exit" });
+      });
+    } };
+    if (startupChecksClosing || signal?.aborted) { cancel(); return; }
+    signal?.addEventListener("abort", cancel, { once: true });
+    pendingStartupChecks.push(request);
+    startNextStartupCheck();
   });
 }
 
