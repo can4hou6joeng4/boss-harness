@@ -102,6 +102,34 @@ SEARCH_FILTER_VALUES: dict[str, tuple[str, ...]] = {
 }
 
 
+# 结果只复制已知路由、参数位置和无敏感含义的选项，不复制消息、检索词和业务标识。
+def _audit_argv(args: tuple[str, ...]) -> tuple[str, ...]:
+    routes = (
+        ("hr", "jobs", "list"), ("hr", "jobs", "detail"), ("hr", "chat"), ("hr", "greet"),
+        ("hr", "resume"), ("hr", "candidates"), ("hr", "recommendations"),
+        ("config", "list"), ("config", "get"), ("config",), ("agent", "history"),
+        ("stats",), ("status",), ("schema",), ("chat",), ("detail",), ("recommend",), ("search",),
+    )
+    route = next((r for r in routes if args[:len(r)] == r), ())
+    audit = list(route)
+    positional = False
+    for arg in args[len(route):]:
+        if not positional and arg == "--":
+            positional = True
+            audit.append("--")
+        elif not positional and (arg == "--yes" or re.fullmatch(r"--(?:page|limit)=[0-9]{1,6}", arg)):
+            audit.append(arg)
+        elif not positional and arg.partition("=")[0] in {
+            "--job-id", "--geek-id", "--expect-id", "--lid", "--security-id", "--message",
+            "--city", "--salary", "--experience", "--education", "--format",
+        }:
+            key, sep, _ = arg.partition("=")
+            audit.append(key + sep + ("[REDACTED]" if sep else ""))
+        else:
+            audit.append("[REDACTED]")
+    return tuple(audit)
+
+
 def _non_blank_string(description: str) -> dict[str, Any]:
     """必填字符串的公开契约：空白值在注册表校验阶段即被拒绝。"""
     return {"type": "string", "minLength": 1, "pattern": r"\S", "description": description}
@@ -247,10 +275,10 @@ class BossCliTool:
             argv += ["--browser-source", self.browser_source]
         argv += list(args)
         # 仅记录业务参数，不保存二进制、全局配置路径或 stdin。
-        business_argv = tuple(redact_secrets(arg) for arg in args)
+        business_argv = _audit_argv(args)
 
         def failure(code: str, message: str) -> ToolResult:
-            return ToolResult(ok=False, command=" ".join(args), cli_argv=business_argv, error={"code": code, "message": redact_secrets(message)})
+            return ToolResult(ok=False, command=" ".join(business_argv), cli_argv=business_argv, error={"code": code, "message": redact_secrets(message)})
 
         if self._stop_requested():
             return failure("CANCELLED", "操作已停止，未启动 CLI")
@@ -339,7 +367,7 @@ class BossCliTool:
         if not stdout:
             return ToolResult(
                 ok=False,
-                command=" ".join(args), cli_argv=business_argv,
+                command=" ".join(business_argv), cli_argv=business_argv,
                 error={"code": "CLI_ERROR", "message": redact_secrets(stderr.strip()[:400]) or "无输出"},
             )
         try:
@@ -369,7 +397,9 @@ class BossCliTool:
         # This business command reports list success even if summary enrichment
         # hits a platform stop. Project only its explicit metadata; candidate
         # content, free-form errors and other commands cannot trigger this rule.
-        if ok and args[:2] == ("hr", "chat") and envelope["command"] == _HR_CHAT_COMMAND[envelope["schema_version"]]:
+        if ok and args[:2] == ("hr", "chat"):
+            if envelope["command"] != _HR_CHAT_COMMAND[envelope["schema_version"]]:
+                return failure("CLI_CONTRACT_ERROR", "沟通列表响应的操作标识与本次调用不符，已暂停")
             hints = envelope["hints"]
             summaries = hints.get("summary_sources") if type(hints) is dict else None
             code = summaries.get("last_messages_error_code") if type(summaries) is dict else None

@@ -447,9 +447,9 @@ class TurnRunner:
                                          execution_state=final_state, disposition=disposition),
         }
         if result.cli_argv is not None:
-            payload["result"]["argv"] = list(result.cli_argv)
+            payload["cliArgv"] = list(result.cli_argv)
         if result.cli_schema_version is not None:
-            payload["result"]["schema_version"] = result.cli_schema_version
+            payload["cliSchemaVersion"] = result.cli_schema_version
         if disposition is not None:
             payload["disposition"] = disposition
         # 只统计获准后实际派发到返回的时间；未执行、拒绝或派发失败的调用不写这个字段。

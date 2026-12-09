@@ -368,6 +368,8 @@ export interface ThreadItem {
   toolCallId?: string;
   toolBatchId?: string;
   toolArguments?: Record<string, unknown>;
+  cliArgv?: string[];
+  cliSchemaVersion?: string;
   status?: "running" | "completed" | "failed";
   thinking?: string;
   resultSummary?: string;
@@ -379,7 +381,7 @@ export interface ThreadItem {
   executionState?: "queued" | "pending_approval" | "approved" | "not_approved" | "executing" | "completed" | "failed" | "not_executed" | "outcome_unknown";
   /** 工具错误的投递与重试安全性；只由内核根据执行状态派生，旧条目可能没有。 */
   disposition?: ToolDisposition;
-  result?: { ok: boolean; command: string; argv?: string[]; schema_version?: string; data: unknown; pagination?: Record<string, unknown> | null; error: unknown; hints: unknown };
+  result?: { ok: boolean; command: string; data: unknown; pagination?: Record<string, unknown> | null; error: unknown; hints: unknown };
   resultOmitted?: boolean;
   resultRef?: ToolResultReference;
   textOmitted?: boolean;

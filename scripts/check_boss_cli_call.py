@@ -143,7 +143,7 @@ ENVELOPE = (
     '            return failure("CLI_CONTRACT_ERROR", "上游输出不符合受支持版本的七键信封或退出码契约，请核对上游版本")',
 )
 PAUSE = (
-    '        if ok and args[:2] == ("hr", "chat") and envelope["command"] == _HR_CHAT_COMMAND[envelope["schema_version"]]:',
+    '        if ok and args[:2] == ("hr", "chat"):',
     '            code = summaries.get("last_messages_error_code") if type(summaries) is dict else None',
     "            if type(code) is str and code in PAUSE_CODES:",
     '                "recovery_action": "请先核对已取得结果，处理平台登录、验证或访问限制后，再明确发起后续任务；不要自动重试。",',
@@ -445,7 +445,7 @@ def _pause_checks(probe: _Probe) -> int:
 
     result = probe.call(tool, "envelope", args=("hr", "chat"),
                         envelope=_envelope(command="status", hints=hints))
-    checked += _expect_value(result.ok, True, "命令不匹配不投影")
+    checked += _expect_value(result.error["code"], "CLI_CONTRACT_ERROR", "操作标识不符时阻断")
 
     result = probe.call(tool, "envelope", args=("hr", "search"),
                         envelope=_envelope(command="recruiter-chat", hints=hints))
