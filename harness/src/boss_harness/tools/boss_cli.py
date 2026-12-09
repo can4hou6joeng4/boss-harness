@@ -414,6 +414,8 @@ class BossCliTool:
                               cli_schema_version=version, error={
                                   "code": error["code"], "message": "上游报告平台风险，已暂停；回执操作与请求不符。",
                                   "recovery_action": "请手动核对平台状态，不要按该回执继续或重试。",
+                                  # 本机无法关联回执；仅将已派发写结算为未知，不声称请求已送达。
+                                  "details": {"outcome_unknown": True},
                               })
         # This business command reports list success even if summary enrichment
         # hits a platform stop. Project only its explicit metadata; candidate
