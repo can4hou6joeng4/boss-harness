@@ -116,7 +116,7 @@ _CLI_ROUTES = {
     ("config", "get"): ("config", "config.get"),
     ("config",): ("config", "config"),
     ("agent", "history"): ("agent.history", "agent.history"),
-    **{(name,): (name, name) for name in ("stats", "status", "schema", "chat", "detail", "recommend", "search")},
+    **{(name,): (name, name) for name in ("stats", "status", "schema", "chat", "detail", "recommend", "search", "login")},
 }
 
 
@@ -408,11 +408,20 @@ class BossCliTool:
         error = envelope["error"]
         version = envelope["schema_version"]
         expected = _CLI_ROUTES[route][_COMMAND_INDEX[version]] if route else None
-        if not ok and error["code"] in {"ACCOUNT_RISK", "ENVIRONMENT_RISK"} and envelope["command"] != expected:
-            # 只接受停止信号。不关联错配回执的原文、断点、数据或重放建议。
+        if version == "2.0":
+            if route == ("config",) and args != route:
+                expected = None  # 未识别的子操作不能退回命名空间。
+            elif route == ("hr", "resume"):
+                options = args[:args.index("--")] if "--" in args else args
+                if "--exchange" in options:
+                    expected = None  # 宿主只接入查看简历。
+        risk = not ok and error["code"] in {"ACCOUNT_RISK", "ENVIRONMENT_RISK"}
+        if envelope["command"] != expected and (version == "2.0" or risk):
+            # 风险码只用作停止信号；错配信封中的其余字段不属于本次调用。
             return ToolResult(ok=False, command=expected or "boss", cli_argv=business_argv,
                               cli_schema_version=version, error={
-                                  "code": error["code"], "message": "上游报告平台风险，已暂停；回执操作与请求不符。",
+                                  "code": error["code"] if risk else "CLI_CONTRACT_ERROR",
+                                  "message": "回执操作无法与本次请求关联，已暂停。",
                                   "recovery_action": "请手动核对平台状态，不要按该回执继续或重试。",
                                   # 本机无法关联回执；仅将已派发写结算为未知，不声称请求已送达。
                                   "details": {"outcome_unknown": True},
