@@ -24,8 +24,8 @@ from boss_harness.process_io import BoundedProcessOutput
 from boss_harness.toolkit import ToolResult
 
 DEFAULT_TIMEOUT_SECONDS = 120
-# 七键及退出码相同；沟通列表的操作名按协议信封版本解释。
-_HR_CHAT_COMMAND = {"1.0": "recruiter-chat", "2.0": "hr.chat"}
+# 七键及退出码相同；操作名按版本选择 _CLI_ROUTES 中对应的列。
+_COMMAND_INDEX = {"1.0": 0, "2.0": 1}
 MAX_CLI_OUTPUT_BYTES = 16 * 1024 * 1024
 # 直接子进程退出后留给读取线程排空管道的窗口；超过它仍无 EOF 就视为后代持有管道。
 CHILD_EXIT_DRAIN_SECONDS = 0.5
@@ -102,15 +102,26 @@ SEARCH_FILTER_VALUES: dict[str, tuple[str, ...]] = {
 }
 
 
-# 结果只复制已知路由、参数位置和无敏感含义的选项，不复制消息、检索词和业务标识。
-def _audit_argv(args: tuple[str, ...]) -> tuple[str, ...]:
-    routes = (
-        ("hr", "jobs", "list"), ("hr", "jobs", "detail"), ("hr", "chat"), ("hr", "greet"),
-        ("hr", "resume"), ("hr", "candidates"), ("hr", "recommendations"),
-        ("config", "list"), ("config", "get"), ("config",), ("agent", "history"),
-        ("stats",), ("status",), ("schema",), ("chat",), ("detail",), ("recommend",), ("search",),
-    )
-    route = next((r for r in routes if args[:len(r)] == r), ())
+# 只按本地请求识别操作：不从 1.0 的共享旧标识倒推出唯一子命令。
+# 此表用于回执关联和审计投影；它不是工具允许清单，不授权执行。
+_CLI_ROUTES = {
+    ("hr", "jobs", "list"): ("recruiter-jobs-list", "hr.jobs.list"),
+    ("hr", "jobs", "detail"): ("recruiter-jobs-detail", "hr.jobs.detail"),
+    ("hr", "chat"): ("recruiter-chat", "hr.chat"),
+    ("hr", "greet"): ("recruiter-greet", "hr.greet"),
+    ("hr", "resume"): ("recruiter-resume", "hr.resume.show"),
+    ("hr", "candidates"): ("recruiter-candidates", "hr.candidates"),
+    ("hr", "recommendations"): ("recruiter-recommendations", "hr.recommendations"),
+    ("config", "list"): ("config", "config.list"),
+    ("config", "get"): ("config", "config.get"),
+    ("config",): ("config", "config"),
+    ("agent", "history"): ("agent.history", "agent.history"),
+    **{(name,): (name, name) for name in ("stats", "status", "schema", "chat", "detail", "recommend", "search")},
+}
+
+
+def _audit_argv(args: tuple[str, ...], route: tuple[str, ...]) -> tuple[str, ...]:
+    """结果只复制已知路由、参数位置和公开选项，不复制消息、检索词和业务标识。"""
     audit = list(route)
     positional = False
     for arg in args[len(route):]:
@@ -275,7 +286,8 @@ class BossCliTool:
             argv += ["--browser-source", self.browser_source]
         argv += list(args)
         # 仅记录业务参数，不保存二进制、全局配置路径或 stdin。
-        business_argv = _audit_argv(args)
+        route = next((args[:n] for n in (3, 2, 1) if args[:n] in _CLI_ROUTES), ())
+        business_argv = _audit_argv(args, route)
 
         def failure(code: str, message: str) -> ToolResult:
             return ToolResult(ok=False, command=" ".join(business_argv), cli_argv=business_argv, error={"code": code, "message": redact_secrets(message)})
@@ -381,7 +393,7 @@ class BossCliTool:
         if (not isinstance(envelope, dict) or set(envelope) != keys
                 or type(envelope["ok"]) is not bool
                 or not isinstance(envelope["schema_version"], str)
-                or envelope["schema_version"] not in _HR_CHAT_COMMAND
+                or envelope["schema_version"] not in _COMMAND_INDEX
                 or not isinstance(envelope["command"], str)
                 or proc.returncode != (0 if envelope["ok"] else 1)
                 or (envelope["hints"] is not None and not isinstance(envelope["hints"], dict))
@@ -394,11 +406,20 @@ class BossCliTool:
 
         ok = envelope["ok"]
         error = envelope["error"]
+        version = envelope["schema_version"]
+        expected = _CLI_ROUTES[route][_COMMAND_INDEX[version]] if route else None
+        if not ok and error["code"] in {"ACCOUNT_RISK", "ENVIRONMENT_RISK"} and envelope["command"] != expected:
+            # 只接受停止信号。不关联错配回执的原文、断点、数据或重放建议。
+            return ToolResult(ok=False, command=expected or "boss", cli_argv=business_argv,
+                              cli_schema_version=version, error={
+                                  "code": error["code"], "message": "上游报告平台风险，已暂停；回执操作与请求不符。",
+                                  "recovery_action": "请手动核对平台状态，不要按该回执继续或重试。",
+                              })
         # This business command reports list success even if summary enrichment
         # hits a platform stop. Project only its explicit metadata; candidate
         # content, free-form errors and other commands cannot trigger this rule.
         if ok and args[:2] == ("hr", "chat"):
-            if envelope["command"] != _HR_CHAT_COMMAND[envelope["schema_version"]]:
+            if envelope["command"] != expected:
                 return failure("CLI_CONTRACT_ERROR", "沟通列表响应的操作标识与本次调用不符，已暂停")
             hints = envelope["hints"]
             summaries = hints.get("summary_sources") if type(hints) is dict else None
