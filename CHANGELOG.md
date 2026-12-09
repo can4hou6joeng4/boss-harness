@@ -1,3 +1,9 @@
+## 0.2.0-rc.1185 - 2026-12-09
+
+- 合并更新桌面构建依赖 [React 插件 #4535](https://github.com/can4hou6joeng4/boss-harness/pull/4535) 与 [Vite #4536](https://github.com/can4hou6joeng4/boss-harness/pull/4536)，同步根 Vite 版本覆盖、桌面固定版本和 npm 锁文件。保持已合入的 Electron 与 React 版本不变。
+- 本地核对锁定依赖安装、类型检查和主进程、预加载、渲染器构建；没有启动真实 Electron 或访问招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1185` 和 Python `0.2.0rc1185`。
+
 ## 0.2.0-rc.1184 - 2026-12-07
 
 - 纠正本地全量检查与 CI 分组的说明（[Issue #4529](https://github.com/can4hou6joeng4/boss-harness/issues/4529)）：贡献指南、技术参考与 README 开发入口说明先安装项目依赖再运行 `npm run check`，CI 由 Source build 与 Python 版本矩阵联合覆盖检查脚本；单项成功不能代替最新提交的整套检查通过。不改变工作流、检查脚本或运行时行为。

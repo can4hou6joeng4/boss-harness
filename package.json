@@ -1,7 +1,7 @@
 {
   "name": "boss-harness",
   "private": true,
-  "version": "0.2.0-rc.1184",
+  "version": "0.2.0-rc.1185",
   "license": "MIT",
   "description": "BOSS Harness：面向招聘任务的 Agent Harness（Python 内核与 Electron 桌面）",
   "engines": {
@@ -29,6 +29,6 @@
     "url": "https://github.com/can4hou6joeng4/boss-harness/issues"
   },
   "overrides": {
-    "vite": "8.4.0"
+    "vite": "8.4.1"
   }
 }
