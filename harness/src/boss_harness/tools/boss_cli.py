@@ -24,6 +24,8 @@ from boss_harness.process_io import BoundedProcessOutput
 from boss_harness.toolkit import ToolResult
 
 DEFAULT_TIMEOUT_SECONDS = 120
+# 七键及退出码相同；沟通列表的操作名按协议信封版本解释。
+_HR_CHAT_COMMAND = {"1.0": "recruiter-chat", "2.0": "hr.chat"}
 MAX_CLI_OUTPUT_BYTES = 16 * 1024 * 1024
 # 直接子进程退出后留给读取线程排空管道的窗口；超过它仍无 EOF 就视为后代持有管道。
 CHILD_EXIT_DRAIN_SECONDS = 0.5
@@ -244,8 +246,11 @@ class BossCliTool:
             # `inherit` 已在上游参数解析时折叠为 None，不会出现在这里。
             argv += ["--browser-source", self.browser_source]
         argv += list(args)
+        # 仅记录业务参数，不保存二进制、全局配置路径或 stdin。
+        business_argv = tuple(redact_secrets(arg) for arg in args)
+
         def failure(code: str, message: str) -> ToolResult:
-            return ToolResult(ok=False, command=" ".join(args), error={"code": code, "message": redact_secrets(message)})
+            return ToolResult(ok=False, command=" ".join(args), cli_argv=business_argv, error={"code": code, "message": redact_secrets(message)})
 
         if self._stop_requested():
             return failure("CANCELLED", "操作已停止，未启动 CLI")
@@ -334,7 +339,7 @@ class BossCliTool:
         if not stdout:
             return ToolResult(
                 ok=False,
-                command=" ".join(args),
+                command=" ".join(args), cli_argv=business_argv,
                 error={"code": "CLI_ERROR", "message": redact_secrets(stderr.strip()[:400]) or "无输出"},
             )
         try:
@@ -348,7 +353,7 @@ class BossCliTool:
         if (not isinstance(envelope, dict) or set(envelope) != keys
                 or type(envelope["ok"]) is not bool
                 or not isinstance(envelope["schema_version"], str)
-                or not envelope["schema_version"].startswith("1.")
+                or envelope["schema_version"] not in _HR_CHAT_COMMAND
                 or not isinstance(envelope["command"], str)
                 or proc.returncode != (0 if envelope["ok"] else 1)
                 or (envelope["hints"] is not None and not isinstance(envelope["hints"], dict))
@@ -357,14 +362,14 @@ class BossCliTool:
                 or (not envelope["ok"] and (not isinstance(envelope["error"], dict)
                     or not isinstance(envelope["error"].get("code"), str)
                     or not isinstance(envelope["error"].get("message"), str)))):
-            return failure("CLI_CONTRACT_ERROR", "上游输出不符合 v1 七键信封或退出码契约，请核对上游版本")
+            return failure("CLI_CONTRACT_ERROR", "上游输出不符合受支持版本的七键信封或退出码契约，请核对上游版本")
 
         ok = envelope["ok"]
         error = envelope["error"]
         # This business command reports list success even if summary enrichment
         # hits a platform stop. Project only its explicit metadata; candidate
         # content, free-form errors and other commands cannot trigger this rule.
-        if ok and args[:2] == ("hr", "chat") and envelope["command"] == "recruiter-chat":
+        if ok and args[:2] == ("hr", "chat") and envelope["command"] == _HR_CHAT_COMMAND[envelope["schema_version"]]:
             hints = envelope["hints"]
             summaries = hints.get("summary_sources") if type(hints) is dict else None
             code = summaries.get("last_messages_error_code") if type(summaries) is dict else None
@@ -383,6 +388,8 @@ class BossCliTool:
             error=error,
             hints=envelope.get("hints"),
             raw=stdout,
+            cli_argv=business_argv,
+            cli_schema_version=envelope["schema_version"],
             pagination=envelope.get("pagination"),
         )
 

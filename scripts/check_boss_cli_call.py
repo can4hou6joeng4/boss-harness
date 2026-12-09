@@ -140,10 +140,10 @@ ENVELOPE = (
     '                or (envelope["hints"] is not None and not isinstance(envelope["hints"], dict))',
     '                or (envelope["pagination"] is not None and not isinstance(envelope["pagination"], dict))',
     '                or (envelope["ok"] and envelope["error"] is not None)',
-    '            return failure("CLI_CONTRACT_ERROR", "上游输出不符合 v1 七键信封或退出码契约，请核对上游版本")',
+    '            return failure("CLI_CONTRACT_ERROR", "上游输出不符合受支持版本的七键信封或退出码契约，请核对上游版本")',
 )
 PAUSE = (
-    '        if ok and args[:2] == ("hr", "chat") and envelope["command"] == "recruiter-chat":',
+    '        if ok and args[:2] == ("hr", "chat") and envelope["command"] == _HR_CHAT_COMMAND[envelope["schema_version"]]:',
     '            code = summaries.get("last_messages_error_code") if type(summaries) is dict else None',
     "            if type(code) is str and code in PAUSE_CODES:",
     '                "recovery_action": "请先核对已取得结果，处理平台登录、验证或访问限制后，再明确发起后续任务；不要自动重试。",',
@@ -407,7 +407,7 @@ def _envelope_checks(probe: _Probe) -> int:
     contracts = (
         ("缺少信封键", _envelope(), None),
         ("多出信封键", _envelope(extra=True), None),
-        ("版本不是 1.x", _envelope(schema_version="2.0"), None),
+        ("未知协议版本", _envelope(schema_version="3.0"), None),
         ("成功退出码非零", _envelope(), 1),
         ("失败退出码为零", _envelope(ok=False, error={"code": "TOOL_ERROR", "message": "失败"}), 0),
         ("失败缺错误消息", _envelope(ok=False, error={"code": "TOOL_ERROR"}), 1),
@@ -421,7 +421,7 @@ def _envelope_checks(probe: _Probe) -> int:
         result = probe.call(tool, "envelope", envelope=envelope, exit_code=exit_code)
         checked += _expect_value((result.error["code"], result.error["message"]),
                                  ("CLI_CONTRACT_ERROR",
-                                  "上游输出不符合 v1 七键信封或退出码契约，请核对上游版本"), label)
+                                  "上游输出不符合受支持版本的七键信封或退出码契约，请核对上游版本"), label)
     return checked
 
 
