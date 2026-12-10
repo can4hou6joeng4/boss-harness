@@ -2,15 +2,20 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1176`; its tag, release notes and downloadable asset hashes were checked on 2026-12-07. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1188`; its tag, release notes and downloadable asset hashes were checked on 2026-12-10. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1176`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1176)。桌面从源码构建，尚无独立安装包或签名发行。
-- 该预发布聚合了 `v0.2.0-rc.1170` 之后合入 `main` 的 5 项可见修复（rc.1172、rc.1173、rc.1174、rc.1175、rc.1176）：会话标题上限按 Unicode 码点计数；导航排序提示按实际保存结果给出；启动恢复不改写已终态回合；主题保存失败时如实提示；分组与别名保存失败时如实提示。发布资产：wheel 422531 字节 / `1edfb43e0e742d81d914d52fbb99d790cc92f778372443d79489b21a3a9e1cdb`，sdist 382642 字节 / `d46ad042ffe25a9cc12a8979becb0781518a189a89ed2272cd49deb6afbb7642`，`build-info.json` 609 字节 / `27a7c358f2e83a027faa2ac804d876c671da0bb119af7bc55c0d1fe724e15e83`，`SHA256SUMS.txt` 288 字节 / `06248934bf987efc269adc8b97073b3ab27cfe54774880441d443be6b0b187e4`。
-- 该预发布的发布记录已于 2026-12-07 核对：远程 annotated tag（对象 `8a3d1ae9314400247fa696424c42fa7c28505445`）指向提交 `dbb635e17cc2991bd5268383381f015ae1f42185`；Release 正文与 `build-info.json`（`schemaVersion: 2`，`sourceRef: refs/heads/main`，`builtAt: 2026-12-07T02:34:22Z`）指向同一提交；从 GitHub 下载的 wheel、sdist 与清单的 SHA-256 与 `SHA256SUMS.txt` 一致，`shasum -a 256 -c` 全部 OK，四个资产与本地构建逐字节一致。发布资产由该提交的 `git archive` 使用 Python 3.12.13 构建，并在新建 Python 3.12 隔离环境分别安装 wheel 与 sdist 通过（`--version` 均为 `boss-harness 0.2.0rc1176`）；发布前在同一提交的独立归档目录中执行 `npm ci`、完整 `npm run check`、`npm run typecheck` 与 `npm run build`，全部退出 0。该提交的主干 Build（47736244968）结论为 success。这次核对由项目维护流程执行，不是第三方审计。独立依赖安装跳过 Electron 二进制下载，本批未新增真实 Electron 交互验收；此前的关窗确认与生产构建记录不能代替本批或 Windows / Linux 原生验收。没有调用真实模型或招聘平台；验证材料仅留本地，具体范围与限制见 Release 正文。
-- `v0.2.0-rc.1176` 发布后阈值重置为 0/5；此后合入的用户可见候选与下一次发布的准备记录滚动维护在 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)，包含固定的候选提交、变化范围、构建与验收结果；实际发布须从最终 tag 提交重新构建并复核。
+- 最新实际预发布为 [`v0.2.0-rc.1188`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1188)。桌面从源码构建，尚无独立安装包或签名发行。
+- 本次聚合 rc.1176 之后的宿主改动：CLI 双协议信封与错配阻断、回合中断归属、未确认重试编号、配置与导航保存提示，以及桌面依赖和安装说明。远程 annotated tag 指向发布提交 `66886254b9df9904b76a96c8277004911d24595b`；[发布准备 PR #4542](https://github.com/can4hou6joeng4/boss-harness/pull/4542) 的八项检查和该提交的主干 Build 均通过。
+- 2026-12-10 从 GitHub Release 重新下载四项资产，以下为实测 SHA-256，与 GitHub 资产摘要及发布构建一致：
+  - `boss_harness-0.2.0rc1188-py3-none-any.whl`：`b9b969129e10117f1787ad3c9153d10b95c5819c2609d622f7e5f0c8709372f6`。
+  - `boss_harness-0.2.0rc1188.tar.gz`：`d635e270620dd08fa3943e36ef3926f08c59260f0ffb3292e8834f8a34e5c869`。
+  - `build-info.json`：`8ed2df78b25a5ddf1d94c236bc235eeecd67d39285bf7fdb3adf7f570a1ad618`。
+  - `SHA256SUMS.txt`：`86c808a0d6f9b030cf7761f6410f21a19d568cb23d9c48d8b5cc9081e39bf9eb`。
+- 正式 wheel / sdist 分别在全新 Python 3.12 环境安装，均报告 `boss-harness 0.2.0rc1188`。正式 wheel 对已发 3.9.98 与固定 4.0.0 候选分别通过 9/9、10/10 项（含真实 CLI 与实际 MCP 输出转接），关闭并重开存储核对；两类错配写均只启动一次，未推进同批后续调用。另在功能提交 ce4f7071 上通过 macOS arm64、Electron 45.6.1 的五项离线整机门禁；这不是正式桌面安装包或 Windows 整机验收。
+- 本次预发布后重新累计用户可见候选，后续准备见 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
 - 源码采用 MIT 许可证；仓库可见性与许可证不因发布候选而改变。
