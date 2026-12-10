@@ -1,3 +1,8 @@
+## 0.2.0-rc.1189 - 2026-12-10
+
+- 同步 [项目状态](docs/STATUS.md) 的 rc.1188 发布记录、正式下载摘要与复验范围，区分内核制品与源码桌面验收。[Issue #4543](https://github.com/can4hou6joeng4/boss-harness/issues/4543)
+- 源码候选更新为 npm `0.2.0-rc.1189` 和 Python `0.2.0rc1189`，仅为状态同步，不是另一次发布。
+
 ## 0.2.0-rc.1188 - 2026-12-10
 
 - 准备自实际预发布 rc.1176 以来的宿主交付：CLI 信封双协议及错配阻断、回合中断时间归属、未确认重试编号、配置重启与导航保存提示、桌面依赖与安装文档。范围与验收见 [Issue #4541](https://github.com/can4hou6joeng4/boss-harness/issues/4541)。
