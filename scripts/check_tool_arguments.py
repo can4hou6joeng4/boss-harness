@@ -43,7 +43,7 @@ CLI_FRAGMENTS = (
 AGENT_FRAGMENTS = (
     'unstarted = (result.error or {}).get("code") == "CLI_ARGUMENT_ERROR"',
     'if not result.ok and (pause or unstarted',
-    'not in {"INVALID_PARAM", "CANCELLED", "CLI_ARGUMENT_ERROR"}',
+    'not in {"INVALID_PARAM", "CANCELLED"}',
     "or prepared.handler is None or unstarted",
 )
 VALIDATE_FRAGMENTS = (

@@ -16,6 +16,8 @@ class ToolResult:
     hints: dict | None = None
     raw: str = ""
     pagination: dict | None = None
+    cli_argv: tuple[str, ...] | None = None
+    cli_schema_version: str | None = None
 
 
 def snapshot_result(result: object) -> ToolResult:
@@ -48,6 +50,10 @@ def snapshot_result(result: object) -> ToolResult:
                 or any(value is not None and type(value) is not dict
                        for value in (result.error, result.hints, result.pagination))):
             raise ValueError
+        if (result.cli_argv is not None and (type(result.cli_argv) is not tuple
+                or any(type(arg) is not str for arg in result.cli_argv))
+                or result.cli_schema_version is not None and type(result.cli_schema_version) is not str):
+            raise ValueError
         error = result.error
         if error is not None:
             if (type(error.get("code")) is not str or not error["code"]
@@ -67,6 +73,6 @@ def snapshot_result(result: object) -> ToolResult:
                     "error": error, "hints": result.hints, "pagination": result.pagination}
         check(envelope)
         copied = json.loads(json.dumps(envelope, ensure_ascii=False, allow_nan=False))
-        return ToolResult(**copied, raw=result.raw)
+        return ToolResult(**copied, raw=result.raw, cli_argv=result.cli_argv, cli_schema_version=result.cli_schema_version)
     except Exception:
         raise ValueError("工具处理器返回了无效 ToolResult") from None

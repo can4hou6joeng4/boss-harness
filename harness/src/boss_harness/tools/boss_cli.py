@@ -24,6 +24,8 @@ from boss_harness.process_io import BoundedProcessOutput
 from boss_harness.toolkit import ToolResult
 
 DEFAULT_TIMEOUT_SECONDS = 120
+# 七键及退出码相同；操作名按版本选择 _CLI_ROUTES 中对应的列。
+_COMMAND_INDEX = {"1.0": 0, "2.0": 1}
 MAX_CLI_OUTPUT_BYTES = 16 * 1024 * 1024
 # 直接子进程退出后留给读取线程排空管道的窗口；超过它仍无 EOF 就视为后代持有管道。
 CHILD_EXIT_DRAIN_SECONDS = 0.5
@@ -98,6 +100,45 @@ SEARCH_FILTER_VALUES: dict[str, tuple[str, ...]] = {
     "experience": ("应届", "1年以内", "1-3年", "3-5年", "5-10年", "10年以上"),
     "education": ("大专", "本科", "硕士", "博士"),
 }
+
+
+# 只按本地请求识别操作：不从 1.0 的共享旧标识倒推出唯一子命令。
+# 此表用于回执关联和审计投影；它不是工具允许清单，不授权执行。
+_CLI_ROUTES = {
+    ("hr", "jobs", "list"): ("recruiter-jobs-list", "hr.jobs.list"),
+    ("hr", "jobs", "detail"): ("recruiter-jobs-detail", "hr.jobs.detail"),
+    ("hr", "chat"): ("recruiter-chat", "hr.chat"),
+    ("hr", "greet"): ("recruiter-greet", "hr.greet"),
+    ("hr", "resume"): ("recruiter-resume", "hr.resume.show"),
+    ("hr", "candidates"): ("recruiter-candidates", "hr.candidates"),
+    ("hr", "recommendations"): ("recruiter-recommendations", "hr.recommendations"),
+    ("config", "list"): ("config", "config.list"),
+    ("config", "get"): ("config", "config.get"),
+    ("config",): ("config", "config"),
+    ("agent", "history"): ("agent.history", "agent.history"),
+    **{(name,): (name, name) for name in ("stats", "status", "schema", "chat", "detail", "recommend", "search", "login")},
+}
+
+
+def _audit_argv(args: tuple[str, ...], route: tuple[str, ...]) -> tuple[str, ...]:
+    """结果只复制已知路由、参数位置和公开选项，不复制消息、检索词和业务标识。"""
+    audit = list(route)
+    positional = False
+    for arg in args[len(route):]:
+        if not positional and arg == "--":
+            positional = True
+            audit.append("--")
+        elif not positional and (arg == "--yes" or re.fullmatch(r"--(?:page|limit)=[0-9]{1,6}", arg)):
+            audit.append(arg)
+        elif not positional and arg.partition("=")[0] in {
+            "--job-id", "--geek-id", "--expect-id", "--lid", "--security-id", "--message",
+            "--city", "--salary", "--experience", "--education", "--format",
+        }:
+            key, sep, _ = arg.partition("=")
+            audit.append(key + sep + ("[REDACTED]" if sep else ""))
+        else:
+            audit.append("[REDACTED]")
+    return tuple(audit)
 
 
 def _non_blank_string(description: str) -> dict[str, Any]:
@@ -244,8 +285,12 @@ class BossCliTool:
             # `inherit` 已在上游参数解析时折叠为 None，不会出现在这里。
             argv += ["--browser-source", self.browser_source]
         argv += list(args)
+        # 仅记录业务参数，不保存二进制、全局配置路径或 stdin。
+        route = next((args[:n] for n in (3, 2, 1) if args[:n] in _CLI_ROUTES), ())
+        business_argv = _audit_argv(args, route)
+
         def failure(code: str, message: str) -> ToolResult:
-            return ToolResult(ok=False, command=" ".join(args), error={"code": code, "message": redact_secrets(message)})
+            return ToolResult(ok=False, command=" ".join(business_argv), cli_argv=business_argv, error={"code": code, "message": redact_secrets(message)})
 
         if self._stop_requested():
             return failure("CANCELLED", "操作已停止，未启动 CLI")
@@ -334,7 +379,7 @@ class BossCliTool:
         if not stdout:
             return ToolResult(
                 ok=False,
-                command=" ".join(args),
+                command=" ".join(business_argv), cli_argv=business_argv,
                 error={"code": "CLI_ERROR", "message": redact_secrets(stderr.strip()[:400]) or "无输出"},
             )
         try:
@@ -348,7 +393,7 @@ class BossCliTool:
         if (not isinstance(envelope, dict) or set(envelope) != keys
                 or type(envelope["ok"]) is not bool
                 or not isinstance(envelope["schema_version"], str)
-                or not envelope["schema_version"].startswith("1.")
+                or envelope["schema_version"] not in _COMMAND_INDEX
                 or not isinstance(envelope["command"], str)
                 or proc.returncode != (0 if envelope["ok"] else 1)
                 or (envelope["hints"] is not None and not isinstance(envelope["hints"], dict))
@@ -357,14 +402,36 @@ class BossCliTool:
                 or (not envelope["ok"] and (not isinstance(envelope["error"], dict)
                     or not isinstance(envelope["error"].get("code"), str)
                     or not isinstance(envelope["error"].get("message"), str)))):
-            return failure("CLI_CONTRACT_ERROR", "上游输出不符合 v1 七键信封或退出码契约，请核对上游版本")
+            return failure("CLI_CONTRACT_ERROR", "上游输出不符合受支持版本的七键信封或退出码契约，请核对上游版本")
 
         ok = envelope["ok"]
         error = envelope["error"]
+        version = envelope["schema_version"]
+        expected = _CLI_ROUTES[route][_COMMAND_INDEX[version]] if route else None
+        if version == "2.0":
+            if route == ("config",) and args != route:
+                expected = None  # 未识别的子操作不能退回命名空间。
+            elif route == ("hr", "resume"):
+                options = args[:args.index("--")] if "--" in args else args
+                if "--exchange" in options:
+                    expected = None  # 宿主只接入查看简历。
+        risk = not ok and error["code"] in {"ACCOUNT_RISK", "ENVIRONMENT_RISK"}
+        if envelope["command"] != expected and (version == "2.0" or risk):
+            # 风险码只用作停止信号；错配信封中的其余字段不属于本次调用。
+            return ToolResult(ok=False, command=expected or "boss", cli_argv=business_argv,
+                              cli_schema_version=version, error={
+                                  "code": error["code"] if risk else "CLI_CONTRACT_ERROR",
+                                  "message": "回执操作无法与本次请求关联，已暂停。",
+                                  "recovery_action": "请手动核对平台状态，不要按该回执继续或重试。",
+                                  # 本机无法关联回执；仅将已派发写结算为未知，不声称请求已送达。
+                                  "details": {"outcome_unknown": True},
+                              })
         # This business command reports list success even if summary enrichment
         # hits a platform stop. Project only its explicit metadata; candidate
         # content, free-form errors and other commands cannot trigger this rule.
-        if ok and args[:2] == ("hr", "chat") and envelope["command"] == "recruiter-chat":
+        if ok and args[:2] == ("hr", "chat"):
+            if envelope["command"] != expected:
+                return failure("CLI_CONTRACT_ERROR", "沟通列表响应的操作标识与本次调用不符，已暂停")
             hints = envelope["hints"]
             summaries = hints.get("summary_sources") if type(hints) is dict else None
             code = summaries.get("last_messages_error_code") if type(summaries) is dict else None
@@ -383,6 +450,8 @@ class BossCliTool:
             error=error,
             hints=envelope.get("hints"),
             raw=stdout,
+            cli_argv=business_argv,
+            cli_schema_version=envelope["schema_version"],
             pagination=envelope.get("pagination"),
         )
 
