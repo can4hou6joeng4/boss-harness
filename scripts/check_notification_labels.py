@@ -20,7 +20,7 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 LABELS = "apps/desktop/src/renderer/src/data/notificationLabels.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED = 33
+EXPECTED = 42
 
 NODE_SCRIPT = """\
 import { NOTIFICATION_LABEL_LIMIT, notificationGroupLabel } from "./notificationLabels.ts";
@@ -118,12 +118,45 @@ expect(
     === ("p".repeat(100) + " · " + "t".repeat(100)).slice(0, 119) + "…",
 );
 expect(
-  "emoji 120 码元放行",
+  "60 个 emoji 放行",
   label({ threadId: "t1", session: { title: "😀".repeat(60) } }) === "😀".repeat(60),
 );
-const emojiCut = label({ threadId: "t1", session: { title: "😀".repeat(61) } });
-expect("截断不切半个码点", emojiCut === "😀".repeat(59) + "…");
+expect(
+  "61 个 emoji 按码点放行",
+  label({ threadId: "t1", session: { title: "😀".repeat(61) } }) === "😀".repeat(61),
+);
+expect(
+  "120 个 emoji 放行",
+  label({ threadId: "t1", session: { title: "😀".repeat(120) } }) === "😀".repeat(120),
+);
+expect(
+  "混合文本按 120 码点放行",
+  label({ threadId: "t1", session: { title: "😀a".repeat(60) } }) === "😀a".repeat(60),
+);
+const emojiCut = label({ threadId: "t1", session: { title: "😀".repeat(121) } });
+expect("121 个 emoji 截断为 119 个加省略号", emojiCut === "😀".repeat(119) + "…");
+expect("截断结果恰为 120 码点", [...emojiCut].length === 120);
 expect("截断结果是合法 Unicode", (emojiCut as any).isWellFormed() === true);
+expect(
+  "归档 58 个 emoji 不被提前截断",
+  label({ threadId: "t1", session: { title: "😀".repeat(58), archived: true } })
+    === "😀".repeat(58) + SUFFIX,
+);
+expect(
+  "归档 114 个 emoji 放行",
+  label({ threadId: "t1", session: { title: "😀".repeat(114), archived: true } })
+    === "😀".repeat(114) + SUFFIX,
+);
+const archivedEmojiCut = label({
+  threadId: "t1",
+  session: { title: "😀".repeat(115), archived: true },
+});
+expect(
+  "归档 115 个 emoji 截断并保留后缀",
+  archivedEmojiCut === "😀".repeat(113) + "…" + SUFFIX,
+);
+expect("归档 emoji 截断结果恰为 120 码点", [...archivedEmojiCut].length === 120);
+expect("归档 emoji 截断结果是合法 Unicode", (archivedEmojiCut as any).isWellFormed() === true);
 const raw = { threadId: "t1", session: { title: " 标题 ", archived: true }, project: " 项目 " };
 const snapshot = JSON.stringify(raw);
 label(raw);
@@ -133,11 +166,13 @@ console.log(`PASS ${passed}`);
 """
 
 FRAGMENTS = (
-    'import { safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength } from "@boss-harness/shared";',
     'import type { SessionItem } from "./mockData";',
     "export const NOTIFICATION_LABEL_LIMIT = 120;",
     'const ARCHIVED_SUFFIX = " · 已归档";',
     "const FALLBACK_ID_LIMIT = 8;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "function compact(value: unknown): string {",
     'return typeof value === "string" ? value.replace(/\\s+/g, " ").trim() : "";',
     "export function notificationGroupLabel(source: NotificationGroupSource): string {",
@@ -147,9 +182,10 @@ FRAGMENTS = (
     "const project = compact(source.project);",
     "const base = project && project !== title ? `${project} · ${title}` : title;",
     'const suffix = source.session?.archived === true ? ARCHIVED_SUFFIX : "";',
-    "if (base.length + suffix.length <= NOTIFICATION_LABEL_LIMIT) return `${base}${suffix}`;",
-    "const room = Math.max(1, NOTIFICATION_LABEL_LIMIT - suffix.length - 1);",
-    "return `${safeSlice(base, room)}…${suffix}`;",
+    "const suffixLength = codePointLength(suffix);",
+    "if (codePointLength(base) + suffixLength <= NOTIFICATION_LABEL_LIMIT) return `${base}${suffix}`;",
+    "const room = Math.max(1, NOTIFICATION_LABEL_LIMIT - suffixLength - 1);",
+    "return `${sliceCodePoints(base, room)}…${suffix}`;",
 )
 
 ORDERED = (
@@ -162,9 +198,10 @@ ORDERED = (
         "const project = compact(source.project);",
         "const base = project && project !== title",
         'const suffix = source.session?.archived === true ? ARCHIVED_SUFFIX : "";',
-        "if (base.length + suffix.length <= NOTIFICATION_LABEL_LIMIT) return `${base}${suffix}`;",
-        "const room = Math.max(1, NOTIFICATION_LABEL_LIMIT - suffix.length - 1);",
-        "return `${safeSlice(base, room)}…${suffix}`;",
+        "const suffixLength = codePointLength(suffix);",
+        "if (codePointLength(base) + suffixLength <= NOTIFICATION_LABEL_LIMIT) return `${base}${suffix}`;",
+        "const room = Math.max(1, NOTIFICATION_LABEL_LIMIT - suffixLength - 1);",
+        "return `${sliceCodePoints(base, room)}…${suffix}`;",
     ),
 )
 
@@ -204,10 +241,10 @@ def _check_structure(source: str) -> int:
     checked += _expect(FRAGMENTS, source, LABELS)
     for group in ORDERED:
         checked += _ordered(group, source, LABELS)
-    # 反向断言：截断必须按码点；长度判断必须计入后缀；放行路径也带后缀。
-    if "base.slice(" in source:
-        raise ValueError(f"{LABELS} 的截断必须按 Unicode 码点，不能按 UTF-16 码元")
-    if "if (base.length <= NOTIFICATION_LABEL_LIMIT)" in source:
+    # 反向断言：长度与截断必须按码点；长度判断必须计入归档后缀。
+    if "safeSlice" in source or "base.length" in source or "suffix.length" in source:
+        raise ValueError(f"{LABELS} 的长度判断与截断必须按 Unicode 码点，不能按 UTF-16 码元")
+    if "if (codePointLength(base) <= NOTIFICATION_LABEL_LIMIT)" in source:
         raise ValueError(f"{LABELS} 的长度判断必须计入归档后缀")
     return checked + 2
 
@@ -236,8 +273,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_notification_labels.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_notification_labels.py")
-    if "共 29 项结构、33 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_notification_labels.py 检查 29 项结构、33 项行为")
+    if "共 33 项结构、42 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_notification_labels.py 检查 33 项结构、42 项行为")
     return 2
 
 
