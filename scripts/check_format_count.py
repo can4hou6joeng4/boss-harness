@@ -28,6 +28,7 @@ QUEUE_PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 QUEUE_LIVE = "apps/desktop/src/renderer/src/data/queueLiveStatus.ts"
 RESULT_DETAILS = "apps/desktop/src/renderer/src/components/ToolResultDetails.tsx"
 BRANCH_DIALOG = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
+USAGE_DIALOG = "apps/desktop/src/renderer/src/components/UsageDialog.tsx"
 SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 BRANCH_SUMMARY = "apps/desktop/src/renderer/src/components/BranchSummaryNotice.tsx"
@@ -99,6 +100,15 @@ BRANCH_FRAGMENTS = (
     '${formatCount(state.endpoints.length)} 个',
     '{formatCount(turns.length)} 个已结束回合',
     '${formatCount(state.turns.length)} 个',
+    '第 {formatCount(endpoint.depth)} 回合',
+    '第 {formatCount(index + 1)} 回合之后',
+    'label: `第 ${formatCount(index + 1)} 回合之后`',
+)
+
+USAGE_DIALOG_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    "const number = formatCount;",
+    'return index >= 0 ? `第 ${number(index + 1)} 回合` : "不在当前视图";',
 )
 
 SIDEBAR_FRAGMENTS = (
@@ -194,6 +204,7 @@ WORKSPACE_PAGES_FRAGMENTS = (
 APP_FRAGMENTS = (
     'import { codePointLength, formatCount } from "@boss-harness/shared";',
     'showError(`首条消息连同项目上下文与附件共 ${formatCount(promptLength)} 字符，超过单条 ${formatCount(MAX_MESSAGE_TEXT_LENGTH)} 字符上限；请减少附件或精简正文后再发送，草稿已保留。`);',
+    'label: `第 ${formatCount(index)} 回合之后（重新输入第 ${formatCount(index + 1)} 条消息）`',
 )
 HARNESS_REPLICA_FRAGMENTS = (
     'import { formatCount, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";',
@@ -250,6 +261,7 @@ function expect(label, actual, expected) {
 expect("0", formatCount(0), "0");
 expect("999", formatCount(999), "999");
 expect("1000", formatCount(1000), "1,000");
+expect("1001", formatCount(1001), "1,001");
 expect("1234567", formatCount(1234567), "1,234,567");
 expect("负数", formatCount(-1500), "-1,500");
 expect("小数", formatCount(1.5), "1.5");
@@ -297,7 +309,7 @@ expect("非数字", attachmentSizeText("1000"), "");
 console.log(`PASS ${passed}`);
 """
 
-EXPECTED = 12
+EXPECTED = 13
 SIZE_EXPECTED = 18
 
 
@@ -321,6 +333,7 @@ def _structure() -> int:
     checked += _require(QUEUE_LIVE, QUEUE_LIVE_FRAGMENTS)
     checked += _require(RESULT_DETAILS, RESULT_FRAGMENTS)
     checked += _require(BRANCH_DIALOG, BRANCH_FRAGMENTS)
+    checked += _require(USAGE_DIALOG, USAGE_DIALOG_FRAGMENTS)
     checked += _require(SIDEBAR, SIDEBAR_FRAGMENTS)
     checked += _require(BRANCH_SUMMARY, BRANCH_SUMMARY_FRAGMENTS)
     checked += _require(SETTINGS, SETTINGS_FRAGMENTS)
@@ -348,6 +361,16 @@ def _structure() -> int:
     composer = _read(COMPOSER)
     if "file.size / 1000" in composer or "Math.ceil(file.size" in composer:
         raise ValueError(f"{COMPOSER} 仍按字节除以 1000 向上取整展示附件大小")
+    branch_dialog = _read(BRANCH_DIALOG)
+    for stale in ("第 {endpoint.depth} 回合", "第 {index + 1} 回合之后", "label: `第 ${index + 1} 回合之后`"):
+        if stale in branch_dialog:
+            raise ValueError(f"{BRANCH_DIALOG} 仍直接拼接回合序号：{stale}")
+    usage_dialog = _read(USAGE_DIALOG)
+    if "第 ${index + 1} 回合" in usage_dialog:
+        raise ValueError(f"{USAGE_DIALOG} 仍直接拼接回合序号")
+    app = _read(APP)
+    if "第 ${index} 回合之后（重新输入第 ${index + 1} 条消息）" in app:
+        raise ValueError(f"{APP} 仍直接拼接初始分支目标序号")
     direct = []
     for path in (ROOT / RENDERER).rglob("*.tsx"):
         for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
@@ -355,7 +378,7 @@ def _structure() -> int:
                 direct.append(f"{path.relative_to(ROOT)}:{line_number}")
     if direct:
         raise ValueError("渲染层仍直接调用 toLocaleString：" + "、".join(direct))
-    return checked + 3
+    return checked + 6
 
 
 def _run_node(folder: Path, script: str, name: str, expected: int, label: str) -> int:

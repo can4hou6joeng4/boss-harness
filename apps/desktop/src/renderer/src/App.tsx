@@ -1387,7 +1387,7 @@ export function App(): JSX.Element {
           const order = [...new Set(messages.flatMap(message => message.turnId ? [message.turnId] : []))];
           const index = restartTurnId ? order.indexOf(restartTurnId) : -1;
           setBranchInitialTarget(index < 0 ? null : index === 0 ? { turnId: null, label: "会话开头（重新输入第 1 条消息）", abandons: true }
-            : { turnId: order[index - 1]!, label: `第 ${index} 回合之后（重新输入第 ${index + 1} 条消息）`, abandons: true });
+            : { turnId: order[index - 1]!, label: `第 ${formatCount(index)} 回合之后（重新输入第 ${formatCount(index + 1)} 条消息）`, abandons: true });
           // 目标在打开时固定：通知切换背景会话不能把确认落到另一条会话。
           setBranchTarget({ threadId: session.id, title: session.title, provider: session.provider, archived: session.archived === true });
           setIsBranchesOpen(true);

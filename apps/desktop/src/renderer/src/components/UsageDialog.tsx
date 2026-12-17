@@ -75,7 +75,7 @@ export function UsageDialog({ isOpen, onClose, state, messages, target, branchVi
   const data = state.data?.view === state.view ? state.data : undefined;
   const order = [...new Set(messages.flatMap(message => message.turnId ? [message.turnId] : []))];
   const inputOf = (turnId: string) => messages.find(message => message.role === "user" && message.turnId === turnId)?.content;
-  const turnLabelById = (turnId: string) => { const index = order.indexOf(turnId); return index >= 0 ? `第 ${index + 1} 回合` : "不在当前视图"; };
+  const turnLabelById = (turnId: string) => { const index = order.indexOf(turnId); return index >= 0 ? `第 ${number(index + 1)} 回合` : "不在当前视图"; };
   const turnLabel = (turn: ThreadUsageTurn) => turnLabelById(turn.turnId);
   // WAI-ARIA 单选组：方向键在范围内循环切换，焦点跟随新选中项。
   // 按住方向键不重复切换，否则每个重复事件都会重新发起一次 thread/usage/read。

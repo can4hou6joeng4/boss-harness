@@ -122,7 +122,7 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
               <small>
                 {endpoint.isLeaf ? <b className="branch-badge">当前</b> : endpoint.containsLeaf ? <b className="branch-badge">含当前位置</b> : null}
                 {!endpoint.selectable && <b className="branch-badge muted">未结束</b>}
-                第 {endpoint.depth} 回合{timeOf(endpoint.completedAt ?? endpoint.updatedAt) ? ` · ${timeOf(endpoint.completedAt ?? endpoint.updatedAt)}` : ""}
+                第 {formatCount(endpoint.depth)} 回合{timeOf(endpoint.completedAt ?? endpoint.updatedAt) ? ` · ${timeOf(endpoint.completedAt ?? endpoint.updatedAt)}` : ""}
               </small>
               <strong title={endpoint.inputPreview ?? undefined}>{clip(endpoint.inputPreview, "（无文本输入）")}</strong>
               {endpoint.branchTurnId !== endpoint.turnId && <small title={endpoint.branchInputPreview ?? undefined}>分支首条输入：{clip(endpoint.branchInputPreview, "（无文本输入）")}</small>}
@@ -144,10 +144,10 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
               onClick={() => setTarget({ turnId: null, label: "会话开头", abandons: true })}>{state.leafTurnId === null ? "当前位置" : "从这里重新开始"}</button>
           </div>
           {turns.map((turn, index) => <div className={`branch-row ${turn.turnId === state.leafTurnId ? "current" : ""} ${target?.turnId === turn.turnId ? "selected" : ""}`} key={turn.turnId} data-branch-turn={turn.turnId}>
-            <span className="branch-row-copy"><small>第 {index + 1} 回合之后{timeOf(turn.updatedAt) ? ` · ${timeOf(turn.updatedAt)}` : ""}</small>
+            <span className="branch-row-copy"><small>第 {formatCount(index + 1)} 回合之后{timeOf(turn.updatedAt) ? ` · ${timeOf(turn.updatedAt)}` : ""}</small>
               <strong title={inputOf(turn.turnId)}>{clip(inputOf(turn.turnId), "（无文本输入）")}</strong></span>
             <button type="button" className="secondary-button" disabled={turn.turnId === state.leafTurnId || Boolean(block)} title={block ?? undefined}
-              onClick={() => setTarget({ turnId: turn.turnId, label: `第 ${index + 1} 回合之后`, abandons: true })}>{turn.turnId === state.leafTurnId ? "当前位置" : "从这里重新开始"}</button>
+              onClick={() => setTarget({ turnId: turn.turnId, label: `第 ${formatCount(index + 1)} 回合之后`, abandons: true })}>{turn.turnId === state.leafTurnId ? "当前位置" : "从这里重新开始"}</button>
           </div>)}
         </div>
       </section>
