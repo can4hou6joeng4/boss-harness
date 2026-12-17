@@ -1364,7 +1364,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_skill_chips.py`
 
-`scripts/check_skill_chips.py` 核对输入区技能标签投影：`skillChips.ts` 保留草稿 id 原样，对名称与描述折叠空白并按 60 / 200 个 UTF-16 码元安全截断；未知 id 只在目录已确认时标记为失效，空 id 与重复 id 被跳过，最多展示 10 项。行为侧用 Node 加载真实模块与真实 `safeSlice` 核对 22 个用例，覆盖目录命中与未命中、加载中标记、空名称回退、空描述省略、数量与代理对边界。共 28 项结构、22 项行为。
+`scripts/check_skill_chips.py` 核对输入区技能标签投影：`skillChips.ts` 保留草稿 id 原样，对名称与描述折叠空白并按 60 / 200 个 Unicode 码点安全截断；未知 id 只在目录已确认时标记为失效，空 id 与重复 id 被跳过，最多展示 10 项。行为侧用 Node 加载真实模块与真实 `codePointLength` 核对 37 个用例，覆盖目录命中与未命中、加载中标记、空名称回退、空描述省略、数量与代理对边界，以及 60 / 61 与 200 / 201 码点的 ASCII、emoji、混合文本与空白折叠边界；反向断言禁止退回 `safeSlice` 或字符串 `.length` 计数。共 33 项结构、37 项行为。
 
 ### `check_settings_focus.py`
 

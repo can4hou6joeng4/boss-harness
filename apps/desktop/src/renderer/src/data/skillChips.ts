@@ -1,4 +1,4 @@
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 import type { SkillDescriptor } from "@boss-harness/protocol";
 
 /** 输入区最多展示的已选技能；与每回合可选 10 项技能保持一致。 */
@@ -15,10 +15,15 @@ export interface SkillChip {
   description?: string;
 }
 
-/** 仅用于展示：折叠空白并按上限安全截断，不改变 id。 */
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
+/** 仅用于展示：折叠空白并按 Unicode 码点上限安全截断，不改变 id。 */
 function compact(value: unknown, limit: number): string {
   if (typeof value !== "string") return "";
-  return safeSlice(value.replace(/\s+/g, " ").trim(), limit);
+  const collapsed = value.replace(/\s+/g, " ").trim();
+  return codePointLength(collapsed) > limit ? sliceCodePoints(collapsed, limit) : collapsed;
 }
 
 /**
