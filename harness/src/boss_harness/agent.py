@@ -330,18 +330,27 @@ class TurnRunner:
             ),
         )
 
-    def append_agent(self, thread_id: str, text: str, *, emit: bool = True) -> Entry:
+    def append_agent(self, thread_id: str, text: str, *, emit: bool = True,
+                     status: str | None = None) -> Entry:
+        if status is not None and status not in ("completed", "failed"):
+            raise ValueError("助手消息状态必须是 completed 或 failed")
+        payload: dict[str, Any] = {"kind": "agentMessage", "text": text, "turnId": self.turn_id}
+        if status is not None:
+            payload["status"] = status
         entry = self.sessions.append(
             thread_id,
             Entry(
                 type="item",
                 parent_id=self.sessions.last_entry_id(thread_id),
-                payload={"kind": "agentMessage", "text": text, "turnId": self.turn_id},
+                payload=payload,
             ),
         )
         if emit:
-            self.notify(N_ITEM_COMPLETED, {"threadId": thread_id, "itemId": entry.id,
-                                           "kind": "agentMessage", "text": text})
+            notification: dict[str, Any] = {"threadId": thread_id, "itemId": entry.id,
+                                            "kind": "agentMessage", "text": text}
+            if status is not None:
+                notification["status"] = status
+            self.notify(N_ITEM_COMPLETED, notification)
         return entry
 
     def start_tool_call(
@@ -1038,7 +1047,7 @@ class TurnRunner:
                         if self.cancelled():
                             return "interrupted"
                         message = str(exc)
-                        self.append_agent(thread_id, message)
+                        self.append_agent(thread_id, message, status="failed")
                         self.notify(N_SESSION_ERROR, {"threadId": thread_id,
                             "code": "CONTEXT_BUDGET_EXCEEDED", "message": message})
                         return "blocked"
@@ -1095,7 +1104,7 @@ class TurnRunner:
                                 return "interrupted"
                             recovery_blocked = True
                             error = f"{error}（共享模型恢复次数已用尽，未启动自动上下文恢复）"
-                    self.append_agent(thread_id, f"模型调用失败：{error}")
+                    self.append_agent(thread_id, f"模型调用失败：{error}", status="failed")
                     details = {"threadId": thread_id, "message": error,
                                "outputObserved": self.last_stream_output_observed}
                     if self.last_stream_error is not None:
@@ -1113,7 +1122,8 @@ class TurnRunner:
                 calls = assistant.tool_calls()
                 # 持久化上限先于长度截断与续接处理：否则截断响应会逐条落库超限批次。
                 if len(calls) > MAX_TOOL_BATCH_CALLS:
-                    self.append_agent(thread_id, "模型工具调用数量超过单批次持久化上限；本批操作均未执行。")
+                    self.append_agent(thread_id, "模型工具调用数量超过单批次持久化上限；本批操作均未执行。",
+                                      status="failed")
                     self.notify(N_SESSION_ERROR, {"threadId": thread_id,
                         "code": "TOOL_BATCH_LIMIT", "message": "模型工具调用数量超过单批次上限，本批操作均未执行。"})
                     return "error"
@@ -1123,7 +1133,7 @@ class TurnRunner:
                         continuation = anthropic_continuation(assistant, assistant_item_id)
                     except ValueError:
                         message = "Anthropic 工具续接签名超过内核保存预算；本响应中的工具未执行。"
-                        self.append_agent(thread_id, message)
+                        self.append_agent(thread_id, message, status="failed")
                         self.notify(N_SESSION_ERROR, {
                             "threadId": thread_id,
                             "code": "PROVIDER_CONTINUATION_TOO_LARGE",
@@ -1139,7 +1149,7 @@ class TurnRunner:
                         "recovery_action": recovery,
                     }, provider_continuation=continuation, assistant_item_id=assistant_item_id)
                     message = "模型输出达到长度上限，本回合未正常完成；本次响应中的工具均未执行。\n\n恢复提示：" + recovery
-                    self.append_agent(thread_id, message)
+                    self.append_agent(thread_id, message, status="failed")
                     self.notify(N_SESSION_ERROR, {"threadId": thread_id, "code": code, "message": message})
                     return "error"
                 if not calls:
@@ -1186,7 +1196,8 @@ class TurnRunner:
                             result = self._blocked
                             code = (result.error or {}).get("code", "UNKNOWN")
                             recovery = (result.error or {}).get("recovery_action") or "请核对操作结果，处理后再明确发起下一步；不要自动重试。"
-                            self.append_agent(thread_id, f"操作已暂停（{code}）：{summarize_result(result)}\n\n恢复提示：{recovery}")
+                            self.append_agent(thread_id, f"操作已暂停（{code}）：{summarize_result(result)}\n\n恢复提示：{recovery}",
+                                              status="failed")
                             return "blocked"
                         if self.cancelled():
                             # 仅当整批均已真实执行收尾（无 not_executed）时才记完成，供显式续接复用结果。
@@ -1213,7 +1224,8 @@ class TurnRunner:
                             result = self._blocked
                             code = (result.error or {}).get("code", "UNKNOWN")
                             recovery = (result.error or {}).get("recovery_action") or "请核对操作结果，处理后再明确发起下一步；不要自动重试。"
-                            self.append_agent(thread_id, f"操作已暂停（{code}）：{summarize_result(result)}\n\n恢复提示：{recovery}")
+                            self.append_agent(thread_id, f"操作已暂停（{code}）：{summarize_result(result)}\n\n恢复提示：{recovery}",
+                                              status="failed")
                             return "blocked"
                         if self.cancelled():
                             if index + 1 < len(calls):
@@ -1238,7 +1250,7 @@ class TurnRunner:
 
             message = (f"已达到模型调用上限（{max_model_requests} 次请求），本回合已暂停。"
                        "已执行的工具结果已保留；请核对后明确发起新回合，不会自动继续或重试。")
-            self.append_agent(thread_id, message)
+            self.append_agent(thread_id, message, status="failed")
             self.notify(N_SESSION_ERROR, {"threadId": thread_id, "code": "TURN_ROUND_LIMIT", "message": message,
                                          "maxModelRequests": max_model_requests,
                                          "modelRequestCount": max_model_requests})
@@ -1255,7 +1267,7 @@ class TurnRunner:
         if self.cancelled():
             return "interrupted"
         message = self.safe_error(error)
-        self.append_agent(thread_id, message)
+        self.append_agent(thread_id, message, status="failed")
         self.notify(N_SESSION_ERROR, {"threadId": thread_id, "code": error.code, "message": message})
         return "blocked"
 
@@ -1265,7 +1277,7 @@ class TurnRunner:
             return "interrupted"
         message = self.safe_error(error)
         record_model_rejection(self.sessions, thread_id, error)
-        self.append_agent(thread_id, f"模型请求已拒绝（{error.code}）：{message}")
+        self.append_agent(thread_id, f"模型请求已拒绝（{error.code}）：{message}", status="failed")
         self.notify(N_SESSION_ERROR, {
             **error.context,
             "threadId": thread_id,

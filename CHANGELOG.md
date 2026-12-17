@@ -1,3 +1,8 @@
+## 0.2.0-rc.1197 - 2026-12-17
+
+- 失败与阻断提示不再回流模型上下文（[Issue #4558](https://github.com/can4hou6joeng4/boss-harness/issues/4558)）：`TurnRunner.append_agent` 新增可选终态状态，仅接受 `completed` / `failed`，传入时同步写入持久载荷与 `item/completed` 通知；模型调用失败、上下文预算阻断、策略拒绝、输出截断、工具暂停、回合上限与回合执行异常等终态提示标记为 `failed`，后续 `messages_from_items` / `runner.history` 不再将其当作完成助手正文回放；确定性阻断回复同样标为 `failed`，确定性完成回复与正常助手消息的既有载荷、通知与历史顺序保持不变。
+- 验证：`npm ci`、完整 366 个脚本的 `npm run check`（含 `check_turn_append.py` 90 项与 `check_context_estimate.py` 260 项）、`npm run typecheck` 与 `npm run build` 通过；离线真实 `TurnRunner` 复现确认模型失败、上下文预算阻断与策略拒绝提示均标记 `failed` 且下一回合 `runner.history` 不再包含，正常完成助手回复与确定性回复保持不变。未调用真实模型、招聘 CLI 或招聘平台。
+
 ## 0.2.0-rc.1196 - 2026-12-17
 
 - 联合更新桌面构建依赖（[Issue #4556](https://github.com/can4hou6joeng4/boss-harness/issues/4556)）：Electron `45.6.1 → 45.7.0`、Vite `8.4.1 → 8.4.2`，同步根 `overrides.vite` 与 npm 锁文件；保持 React、React 插件与 `electron-vite` 版本不变。联合更新取代 Dependabot 的 #4545 与 #4546。

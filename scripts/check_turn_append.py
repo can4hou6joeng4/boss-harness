@@ -2,7 +2,8 @@
 """核对回合条目的持久化与工具结算投影。
 
 `TurnRunner.append_user` / `append_agent` 把用户与助手消息挂到最后一条记录之后，
-后者只在 `emit` 时发送完成通知；`finish_tool_call` 按工具结果结算终态、来源、
+后者只在 `emit` 时发送完成通知，并可显式标记 `failed` 以使失败 / 阻断提示不进入
+后续模型上下文；`finish_tool_call` 按工具结果结算终态、来源、
 重试安全（`disposition`）与模型可见预算，先持久化再通知，通知失败以
 `ToolCompletionNotificationError` 上报且不回滚已写入的结果。这里按源码顺序固定
 这些边界，并用临时 `SessionStore` 与真实 `TurnRunner` 执行写入与结算；不调用
@@ -15,12 +16,16 @@ import ast
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import types
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/agent.py"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 from boss_harness import agent, toolkit  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.types import (  # noqa: E402
+    AssistantMessage, StreamEvent, TextBlock, UserMessage)
 from boss_harness.session import Entry, SessionStore  # noqa: E402
 
 APPEND_ORDER = (
@@ -31,16 +36,27 @@ APPEND_ORDER = (
     'payload={"kind": "userMessage", "text": text, "turnId": self.turn_id, **metadata},',
 )
 APPEND_AGENT_ORDER = (
-    "def append_agent(self, thread_id: str, text: str, *, emit: bool = True) -> Entry:",
+    "def append_agent(self, thread_id: str, text: str, *, emit: bool = True,",
+    "status: str | None = None) -> Entry:",
+    'if status is not None and status not in ("completed", "failed"):',
+    'raise ValueError("助手消息状态必须是 completed 或 failed")',
+    'payload: dict[str, Any] = {"kind": "agentMessage", "text": text, "turnId": self.turn_id}',
+    "if status is not None:",
+    'payload["status"] = status',
     "entry = self.sessions.append(",
     'type="item",',
     "parent_id=self.sessions.last_entry_id(thread_id),",
-    'payload={"kind": "agentMessage", "text": text, "turnId": self.turn_id},',
+    "payload=payload,",
     "if emit:",
-    'self.notify(N_ITEM_COMPLETED, {"threadId": thread_id, "itemId": entry.id,',
-    '"kind": "agentMessage", "text": text})',
+    'notification: dict[str, Any] = {"threadId": thread_id, "itemId": entry.id,',
+    '"kind": "agentMessage", "text": text}',
+    "if status is not None:",
+    'notification["status"] = status',
+    "self.notify(N_ITEM_COMPLETED, notification)",
     "return entry",
 )
+APP_ERROR_FRAGMENT = 'runner.append_agent(thread_id, "回合执行失败：" + message, status="failed")'
+APP_COMPLETE_FRAGMENT = 'runner.append_agent(thread_id, reply, status="failed" if blocked else None)'
 FINISH_ORDER = (
     "def finish_tool_call(",
     'status = "completed" if result.ok else "failed"',
@@ -133,6 +149,12 @@ def _tool_call(store: SessionStore, thread: str, name: str = "boss_status") -> E
     return entry
 
 
+class _FailingProvider:
+    def stream(self, request):
+        yield StreamEvent(type="start")
+        yield StreamEvent(type="error", error="模型离线")
+
+
 def _behavior_checks() -> int:
     checked = 0
     with TemporaryDirectory() as temporary:
@@ -169,6 +191,58 @@ def _behavior_checks() -> int:
             (len(notified), _last_item(store, thread).get("parentId")), (0, replied.id),
             "静默助手条目不通知")
         checked += _expect_value(silent.id, _last_item(store, thread)["id"], "静默条目返回")
+
+        notified.clear()
+        failed_notice = runner.append_agent(thread, "模型调用失败：离线", status="failed")
+        failed_record = _last_item(store, thread)
+        checked += _expect_value(
+            (failed_record["id"], failed_record["payload"]),
+            (failed_notice.id, {"kind": "agentMessage", "text": "模型调用失败：离线",
+                                "turnId": "turn-1", "status": "failed"}),
+            "失败助手条目投影")
+        checked += _expect_value(
+            notified, [("item/completed", {"threadId": thread, "itemId": failed_notice.id,
+                                           "kind": "agentMessage", "text": "模型调用失败：离线",
+                                           "status": "failed"})],
+            "失败助手完成通知")
+        checked += _expect_error(
+            lambda: runner.append_agent(thread, "非法状态", status="running"),
+            ValueError, "非法助手状态拒绝")
+
+        history_thread = store.create("失败提示历史")["id"]
+        runner.append_user(history_thread, "第一轮问题")
+        runner.append_agent(history_thread, "模型调用失败：离线", status="failed")
+        runner.append_agent(history_thread, "正常回复")
+        runner.append_user(history_thread, "第二轮问题")
+        checked += _expect_value(
+            runner.history(history_thread),
+            (UserMessage("第一轮问题"),
+             AssistantMessage(blocks=(TextBlock(text="正常回复"),)),
+             UserMessage("第二轮问题")),
+            "失败提示不回流模型历史")
+
+        failing_thread = store.create("真实失败回合")["id"]
+        failing_runner = agent.TurnRunner(
+            sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=None),
+            handlers={}, provider=_FailingProvider(),
+            config=ModelConfig(provider="openai", model="probe"),
+            notify=lambda method, params: None)
+        failing_runner.turn_id = "turn-fail"
+        failing_runner.append_user(failing_thread, "第一轮问题")
+        checked += _expect_value(
+            failing_runner.run(failing_thread, None), "error", "失败回合终态")
+        failing_items = [entry["payload"] for entry in store.read_entries(failing_thread)
+                         if entry.get("type") == "item"]
+        checked += _expect_value(
+            [(item.get("kind"), item.get("status")) for item in failing_items
+             if item.get("kind") == "agentMessage"],
+            [("agentMessage", "failed")], "真实失败提示标记")
+        failing_runner.turn_id = "turn-retry"
+        failing_runner.append_user(failing_thread, "第二轮问题")
+        checked += _expect_value(
+            failing_runner.history(failing_thread),
+            (UserMessage("第一轮问题"), UserMessage("第二轮问题")),
+            "真实失败提示不回流模型历史")
 
         tool = _tool_call(store, thread)
         notified.clear()
@@ -266,6 +340,7 @@ def _behavior_checks() -> int:
 
 def check_turn_append() -> int:
     source = _read(MODULE)
+    application_source = _read("harness/src/boss_harness/application.py")
     tree = ast.parse(source)
     user = _function(tree, source, "append_user")
     reply = _function(tree, source, "append_agent")
@@ -273,6 +348,20 @@ def check_turn_append() -> int:
     checked = _ordered(APPEND_ORDER, user, MODULE)
     checked += _ordered(APPEND_AGENT_ORDER, reply, MODULE)
     checked += _ordered(FINISH_ORDER, finish, MODULE)
+    checked += _ordered((APP_ERROR_FRAGMENT, APP_COMPLETE_FRAGMENT), application_source,
+                        "harness/src/boss_harness/application.py")
+    calls = [node for node in ast.walk(tree)
+             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+             and node.func.attr == "append_agent"
+             and isinstance(node.func.value, ast.Name) and node.func.value.id == "self"]
+    if not calls:
+        raise ValueError(f"{MODULE} 缺少终态提示追加调用")
+    for call in calls:
+        keyword = next((item for item in call.keywords if item.arg == "status"), None)
+        if (keyword is None or not isinstance(keyword.value, ast.Constant)
+                or keyword.value.value != "failed"):
+            raise ValueError(f"{MODULE} 的终态提示必须显式标记 status=\"failed\"")
+    checked += len(calls)
     # 助手完成通知只在 emit 分支出现一次。
     if reply.count("self.notify(") != 1 or reply.count("if emit:") != 1:
         raise ValueError(f"{MODULE} 的助手条目必须只在 emit 时通知")
