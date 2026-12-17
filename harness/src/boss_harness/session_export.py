@@ -10,7 +10,8 @@ export-html/（完整条目 + leaf 渲染为可阅读文档）。本模块独立
   结构与执行状态，个人信息按工具数据中识别到的字段值在全文打码（未出现在工具数据中的
   姓名可能无法识别）；调用方显式传入 ``includeToolResults`` 才导出工具参数与结果明文
   （凭据与路径仍脱敏）；
-- 区分用户输入、模型输出（模型判断）、工具调用（平台事实来源）与模型生成的摘要；
+- 区分用户输入、模型输出（模型判断）、工具调用（平台事实来源）、Harness 失败或阻断提示
+  （非模型输出，不会进入后续模型上下文）与模型生成的摘要；
 - 附带当前会话的队列状态（尚未形成回合的排队、暂停与已撤回消息）；
 - 输出有字节上限，超限按条目截断并在文末标注。
 """
@@ -495,6 +496,19 @@ def _approval_label(value: Any) -> str:
     return _APPROVAL_DECISIONS.get(value, "状态不明") if isinstance(value, str) else "状态不明"
 
 
+def _harness_notice(item: dict) -> bool:
+    """失败或阻断提示由 Harness 写入，不是模型输出。
+
+    ``TurnRunner.append_agent`` 的终态提示带 ``status="failed"``，载荷只有
+    ``kind`` / ``text`` / ``turnId`` / ``status``；流式模型输出（包括失败、中断或
+    截断的部分输出）经 ``_stream_round`` 写入修订，保留 ``revises`` 与 ``thinking``。
+    旧的无状态助手消息不属于提示，继续按模型输出导出。
+    """
+    return (item.get("kind") == "agentMessage" and item.get("status") == "failed"
+            and not item.get("revises") and "thinking" not in item
+            and not item.get("toolBatchId"))
+
+
 class _Exporter:
     def __init__(self, sessions: SessionStore, thread_id: str, *, branch: bool,
                  include_tool_results: bool, redactor: Redactor,
@@ -667,6 +681,11 @@ class _Exporter:
                                      "bytes": a.get("bytes") if type(a.get("bytes")) is int else None}
                                     for a in attachments[:32] if isinstance(a, dict)]}
         if kind == "agentMessage":
+            if _harness_notice(item):
+                return {"kind": "harnessNotice", "origin": "harness",
+                        "itemId": self._identifier(item.get("id"), 200),
+                        "status": self._status(item.get("status"), default="failed"),
+                        "text": self.redactor.text(item.get("text"))}
             thinking = item.get("thinking")
             return {"kind": "modelOutput", "origin": "model",
                     "itemId": self._identifier(item.get("id"), 200),
@@ -972,6 +991,9 @@ def _render_unit(unit: dict, view_log: bool) -> str:
         if unit["thinkingCharacters"]:
             parts.append(f"\n模型推理内容 {unit['thinkingCharacters']:,} 字符，未导出。")
         return "\n".join(parts)
+    if kind == "harnessNotice":
+        return "\n".join(["### Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）", "",
+                          _fence(unit["text"] or "（无文本）")])
     if kind == "toolCall":
         execution = unit["execution"]
         lines = [f"### 工具调用 {_inline_code(unit['toolName'])} — {execution['label']}", ""]
@@ -1133,6 +1155,7 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
     if queue["totalItems"]:
         header.append(f"- 消息队列：{queue['totalItems']:,} 个未形成回合的队列项")
     header += ["", "内容来源：「用户输入」为操作者原文；「模型输出」与模型生成的摘要属于模型判断，需核对；"
+               "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；"
                "「工具调用」的执行状态与结果来自招聘平台工具，是平台事实的来源。", ""]
     body = [_render_unit(unit, view_log) for _, unit in units]
     queue_block = _render_queue_markdown(queue)
@@ -1187,7 +1210,8 @@ def _render_json(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
     document = {**meta, "redaction": {"marks": {"secret": SECRET_MARK, "environment": ENV_MARK,
                                                  "path": PATH_MARK, "personalInfo": PII_MARK},
                                        "counts": dict(counts)},
-                "origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）"},
+                "origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",
+                            "harness": "Harness 失败或阻断提示（非模型输出）"},
                 "beforeFirstTurn": preamble, "turns": turns, "queue": queue,
                 "truncated": len(units) < total_units,
                 "exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}
@@ -1231,6 +1255,7 @@ section.turn > h2 { display: flex; gap: .5rem; align-items: baseline; flex-wrap:
 .entry { margin-top: 1rem; padding-top: .75rem; border-top: 1px dashed color-mix(in srgb, CanvasText 20%, Canvas); }
 .entry.user h3 { color: #1d4ed8; }
 .entry.model h3 { color: #7c3aed; }
+.entry.harness h3 { color: #b91c1c; }
 .entry.tool h3 { color: #047857; }
 .entry.tool.write h3 { color: #b45309; }
 .entry.summary h3 { color: #0369a1; }
@@ -1290,6 +1315,9 @@ def _render_unit_html(unit: dict) -> str:
             parts.append(f'<p>模型推理内容 {unit["thinkingCharacters"]:,} 字符，未导出。</p>')
         parts.append("</div>")
         return "".join(parts)
+    if kind == "harnessNotice":
+        return (f'<div class="entry harness"><h3>Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）</h3>'
+                f'<pre>{_h(unit["text"] or "（无文本）")}</pre></div>')
     if kind == "toolCall":
         execution = unit["execution"]
         executed = {True: "是", False: "否", None: "未知，需核对平台状态"}[execution["executed"]]
@@ -1406,6 +1434,7 @@ def _render_html(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
              f'<p class="notice">{notice}</p>',
              '<ul class="meta">' + "".join(f"<li>{row}</li>" for row in rows) + "</ul>",
              "<p>内容来源：「用户输入」为操作者原文；「模型输出」与模型生成的摘要属于模型判断，需核对；"
+             "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；"
              "「工具调用」的执行状态与结果来自招聘平台工具，是平台事实的来源。</p></header><main>"]
     open_section = False
     for _, unit in units:

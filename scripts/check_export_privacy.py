@@ -40,6 +40,7 @@ from boss_harness.session_export import (  # noqa: E402
     SECRET_MARK,
     Redactor,
     _continues_path,
+    _harness_notice,
     _known_paths,
     _known_secrets,
     _last_path_segment,
@@ -1015,6 +1016,91 @@ def _export_thread_checks() -> int:
             checked += _expect_value(
                 (name in jobs["content"], jobs["redactions"]["personalInfo"]),
                 (False, 9), "摘要任务标识个人信息打码（3 处）")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        notice_id = store.create("提示分类")["id"]
+        store.append(notice_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "error"}))
+        store.append(notice_id, Entry(
+            type="item", id="model-stream",
+            payload={"kind": "agentMessage", "text": "", "status": "running",
+                     "turnId": "turn-1"}))
+        store.append(notice_id, Entry(
+            type="item", id="model-partial",
+            payload={"kind": "agentMessage", "text": "已输出片段", "thinking": "推理",
+                     "revises": "model-stream", "status": "failed", "turnId": "turn-1"}))
+        store.append(notice_id, Entry(
+            type="item", id="notice-failed",
+            payload={"kind": "agentMessage", "text": f"模型调用失败：{secret}",
+                     "status": "failed", "turnId": "turn-1"}))
+        store.append(notice_id, Entry(
+            type="item", id="model-completed",
+            payload={"kind": "agentMessage", "text": "正常完成回复", "status": "completed",
+                     "turnId": "turn-1"}))
+        store.append(notice_id, Entry(
+            type="item", id="legacy-message",
+            payload={"kind": "agentMessage", "text": "旧的无状态回复", "turnId": "turn-1"}))
+        exports = {
+            fmt: export_thread(
+                store, notice_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version, secrets=(secret,))
+            for fmt in ("json", "markdown", "html")
+        }
+        notice_document = json.loads(exports["json"]["content"])
+        entries = notice_document["turns"][0]["entries"]
+        checked += _expect_value(
+            [(entry["kind"], entry["origin"], entry["status"]) for entry in entries],
+            [("modelOutput", "model", "failed"), ("harnessNotice", "harness", "failed"),
+             ("modelOutput", "model", "completed"), ("modelOutput", "model", "completed")],
+            "提示分类投影")
+        checked += _expect_value(
+            notice_document["origins"].get("harness"),
+            "Harness 失败或阻断提示（非模型输出）", "提示来源说明")
+        checked += _expect_value(
+            (entries[1]["text"], secret in exports["json"]["content"],
+             exports["json"]["redactions"]["secrets"]),
+            ("模型调用失败：[已脱敏:凭据]", False, 1), "提示正文默认脱敏")
+        checked += _expect_value(
+            "### Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）\n\n"
+            "```text\n模型调用失败：[已脱敏:凭据]\n```" in exports["markdown"]["content"],
+            True, "Markdown 提示标题与脱敏")
+        checked += _expect_value(
+            "### 模型输出（模型判断，未经平台核实）（状态：failed，可能不完整）\n\n"
+            "```text\n已输出片段\n```" in exports["markdown"]["content"],
+            True, "Markdown 部分输出保持模型输出")
+        checked += _expect_value(
+            '<div class="entry harness"><h3>Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）</h3>'
+            '<pre>模型调用失败：[已脱敏:凭据]</pre></div>' in exports["html"]["content"],
+            True, "HTML 提示标记")
+        checked += _expect_value(
+            '<div class="entry model"><h3>模型输出（模型判断，未经平台核实）（状态：failed，可能不完整）</h3>'
+            '<pre>已输出片段</pre>' in exports["html"]["content"],
+            True, "HTML 部分输出保持模型输出")
+        # 运行中的模型输出经恢复结算后带 revises，仍属于模型输出而不是 Harness 提示。
+        recovery_id = store.create("中断模型输出")["id"]
+        store.append(recovery_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "running"}))
+        store.append(recovery_id, Entry(
+            type="item", id="stream-abandoned",
+            payload={"kind": "agentMessage", "text": "半截回复", "status": "running",
+                     "turnId": "turn-1"}))
+        store.settle_abandoned_turn(recovery_id, "turn-1")
+        recovered = json.loads(export_thread(
+            store, recovery_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)["content"])
+        checked += _expect_value(
+            [(entry["kind"], entry["origin"], entry["status"])
+             for entry in recovered["turns"][0]["entries"]],
+            [("modelOutput", "model", "failed")], "恢复结算的模型输出保持模型类型")
+        checked += _expect_value(
+            (_harness_notice({"kind": "agentMessage", "status": "failed"}),
+             _harness_notice({"kind": "agentMessage", "status": "completed"}),
+             _harness_notice({"kind": "agentMessage", "status": "failed", "revises": "r1"}),
+             _harness_notice({"kind": "agentMessage", "status": "failed", "thinking": ""}),
+             _harness_notice({"kind": "agentMessage", "status": "failed", "toolBatchId": "b1"}),
+             _harness_notice({"kind": "agentMessage", "text": "旧记录"}),
+             _harness_notice({"kind": "userMessage", "status": "failed"})),
+            (True, False, False, False, False, False, False), "提示判定边界")
     return checked
 
 

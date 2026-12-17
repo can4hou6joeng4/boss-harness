@@ -24,6 +24,7 @@ from boss_harness.session_export import (  # noqa: E402
     _fence,
     _inline_code,
     _inline_text,
+    _render_markdown,
     _suggested_file_name,
     _turn_status_label,
     _usage_line,
@@ -67,7 +68,11 @@ EXPORT_FRAGMENTS = (
     '_inline_text(a[\'mediaType\'] or \'未知类型\')',
     '_inline_text(unit[\'status\'])',
     'parts = [f"### 模型输出（模型判断，未经平台核实）{status}", "", _fence(unit["text"] or "（无文本）")]',
+    'if kind == "harnessNotice":',
+    'return "\\n".join(["### Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）", "",',
+    '_fence(unit["text"] or "（无文本）")])',
     "模型推理内容 {unit['thinkingCharacters']:,} 字符，未导出。",
+    "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；",
     # 工具调用：名称、状态、错误码与来源全部经单行中和。
     "_inline_code(unit['toolName'])",
     "_inline_code(execution['state'])",
@@ -184,6 +189,49 @@ def _behavior_checks() -> int:
     checked += _expect_value(_fence(""), "```text\n\n```", "空正文围栏")
     checked += _expect_value(_fence("a\nb"), "```text\na\nb\n```", "围栏保留换行")
     checked += _label_checks()
+    checked += _notice_checks()
+    return checked
+
+
+def _notice_checks() -> int:
+    # Harness 失败/阻断提示与真实模型部分输出在同一份 Markdown 中必须区分标题与归属。
+    meta = {
+        "view": "branch", "toolResults": "omitted", "threadId": "thread-1", "title": "会话标题",
+        "exportedAt": "2026-01-01T00:00:00Z", "serverVersion": "0.0.0-check",
+        "protocolVersion": "0.2.0", "turnCount": 1,
+        "usage": {"source": "provider", "totals": {"requests": 0},
+                  "summaryTasks": {"requests": 0}, "summaryJobs": [], "summaryJobCount": 0},
+    }
+    counts = {"secrets": 0, "environment": 0, "paths": 0, "personalInfo": 0}
+    queue = {"totalItems": 0, "items": []}
+    units = [
+        ("turn-1", {"kind": "harnessNotice", "origin": "harness", "itemId": "notice-1",
+                    "status": "failed", "text": "模型调用失败：超时"}),
+        ("turn-1", {"kind": "modelOutput", "origin": "model", "itemId": "model-1",
+                    "status": "failed", "text": "部分输出", "thinkingCharacters": 3}),
+        ("turn-1", {"kind": "harnessNotice", "origin": "harness", "itemId": "notice-2",
+                    "status": "failed", "text": ""}),
+    ]
+    rendered = _render_markdown(meta, units, counts, len(units), 4096, queue)
+    checked = 0
+    checked += _expect_value(
+        "### Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）" in rendered,
+        True, "Harness 提示标题")
+    checked += _expect_value(
+        "```text\n模型调用失败：超时\n```" in rendered, True, "Harness 提示正文围栏")
+    checked += _expect_value(
+        "### 模型输出（模型判断，未经平台核实）（状态：failed，可能不完整）\n\n```text\n部分输出\n```"
+        in rendered, True, "模型部分输出仍标不完整")
+    checked += _expect_value(
+        rendered.count("### 模型输出（模型判断，未经平台核实）"), 1, "仅真实模型输出使用模型标题")
+    checked += _expect_value("模型推理内容 3 字符，未导出。" in rendered, True, "模型推理字数")
+    checked += _expect_value(
+        rendered.count("### Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）"), 2,
+        "Harness 提示数量")
+    checked += _expect_value("\n```text\n（无文本）\n```" in rendered, True, "Harness 提示空正文回退")
+    checked += _expect_value(
+        "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；" in rendered,
+        True, "来源说明")
     return checked
 
 
@@ -278,6 +326,9 @@ def check_export_markdown() -> int:
             'if kind == "modelOutput":',
             '_inline_text(unit[\'status\'])',
             '_fence(unit["text"] or "（无文本）")]',
+            'if kind == "harnessNotice":',
+            'return "\\n".join(["### Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）", "",',
+            '_fence(unit["text"] or "（无文本）")])',
         ),
         export,
         EXPORT,
