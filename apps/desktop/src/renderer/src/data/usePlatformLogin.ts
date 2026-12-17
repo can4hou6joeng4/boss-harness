@@ -71,12 +71,13 @@ export function usePlatformLogin() {
         ? "已有另一个会话在等待登录；请先回到该会话完成或取消，再试。"
         : "请检查本机连接后重试；已有账号登录态仍保留。";
       setError({ threadId, message: `无法启动登录：${detail}。${hint}` });
+      // 分栏是本次打开时乐观设置的：即使期间收到其他状态广播，失败后也只收起本次会话，
+      // 不覆盖仍属于其他会话的登录状态与取消入口。
+      setPanelThreadId(previous => previous === threadId ? null : previous);
       if (before === revision.current) {
         // 主进程可能仍持有其他会话的登录（另一会话等待扫码、宿主断开等）：不能把它的
         // threadId / browserId 覆盖成本会话的失败态，否则那边会失去可见性与取消入口。
         setStatus(previous => fallbackLoginStatus(previous, threadId));
-        // 没有新的广播说明失败发生在主进程改动状态之前，分栏不会加载出页面，回到会话内的引导与错误提示。
-        setPanelThreadId(null);
       }
     } finally { flight.current = false; setBusy(false); }
   };
