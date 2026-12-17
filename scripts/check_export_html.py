@@ -39,6 +39,11 @@ EXPORT_FRAGMENTS = (
     '_h(unit["usageLabel"])',
     '_h(unit["text"] or "（空）")',
     '_h(unit["text"] or "（无文本）")',
+    'if kind == "harnessNotice":',
+    '<div class="entry harness"><h3>Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）</h3>',
+    '<pre>{_h(unit["text"] or "（无文本）")}</pre></div>',
+    ".entry.harness h3 { color: #b91c1c; }",
+    "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；",
     '模型推理内容 {unit["thinkingCharacters"]:,} 字符，未导出。',
     '_h(a["mediaType"] or "未知类型")',
     '_h(a["bytes"] if a["bytes"] is not None else "?")',
@@ -179,6 +184,27 @@ def _behavior_checks() -> int:
         "另有 3,000 个条目无法归属到任何回合" in _render(_meta(orphanEntries=3000)),
         True, "孤立条目提示")
     checked += _expect_value("标题：—" in _render(_meta(title="")), True, "空标题回退")
+    harness = _render(units=[
+        ("turn-1", {"kind": "harnessNotice", "origin": "harness", "itemId": "notice-1",
+                    "status": "failed", "text": '<b>模型调用失败</b>&"'}),
+    ], total_units=1)
+    checked += _expect_value('class="entry harness"' in harness, True, "Harness 提示样式")
+    checked += _expect_value(
+        "Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）" in harness,
+        True, "Harness 提示标题")
+    checked += _expect_value(
+        "&lt;b&gt;模型调用失败&lt;/b&gt;&amp;&quot;" in harness, True, "Harness 提示转义")
+    checked += _expect_value(
+        "模型输出（模型判断，未经平台核实）" in harness, False, "Harness 提示不标模型输出")
+    checked += _expect_value(
+        "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；" in harness,
+        True, "来源说明")
+    empty_harness = _render(units=[
+        ("turn-1", {"kind": "harnessNotice", "origin": "harness", "itemId": "notice-2",
+                    "status": "failed", "text": ""}),
+    ], total_units=1)
+    checked += _expect_value(
+        "<pre>（无文本）</pre>" in empty_harness, True, "Harness 提示空正文回退")
     return checked
 
 

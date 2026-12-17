@@ -1,3 +1,9 @@
+## 0.2.0-rc.1200 - 2026-12-17
+
+- 会话导出不再把 Harness 失败与阻断提示标为模型输出（[Issue #4565](https://github.com/can4hou6joeng4/boss-harness/issues/4565)）：rc.1197 起 `append_agent` 的终态提示以 `agentMessage` + `status="failed"` 落库且没有流式模型的修订记录，但 `session_export` 把所有 `agentMessage` 一律映射为 `modelOutput` / `origin: "model"`，Markdown 与 HTML 标题写作「模型输出（模型判断，未经平台核实）」，导致复盘读者与下游脚本把系统报错当成模型判断。现在 `_harness_notice` 只把 `status="failed"` 且无 `revises` / `thinking` / `toolBatchId` 的 `agentMessage` 识别为 `harnessNotice`（`origin: "harness"`），Markdown 与 HTML 写作「Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）」，JSON 顶层 `origins` 增加 `harness` 说明；带 `revises` 的真实模型输出（包括失败、中断、截断及恢复结算的部分输出）、正常完成输出与旧无状态助手消息仍为 `modelOutput`，失败状态继续标「可能不完整」。默认脱敏、截断、只读、字节上限与 RPC 契约不变。
+- `check_export_markdown.py`、`check_export_html.py`、`check_export_json.py` 与 `check_export_privacy.py` 扩展为 179 / 95 / 77 / 298 项，覆盖分类边界、三种格式的标题与来源说明、默认脱敏及真实 `SessionStore` + `export_thread` 端到端对照；同步技术参考、使用指南与桌面指南。
+- 源码候选更新为 npm `0.2.0-rc.1200` 和 Python `0.2.0rc1200`。本条不代表已发布。
+
 ## 0.2.0-rc.1199 - 2026-12-17
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1198 发布记录、正式下载摘要与复验范围：远程 annotated tag（对象 `f4bfb58df6ba715aec0e8610babcc7232d9c1ec7`）指向发布提交 `7ed63801a6d88a825e5aa0ffd898fc499fc522d4`，该提交的 7 项远程检查与主干 Build（50040917922）通过；四项资产回下载后与本地落盘逐字节一致，wheel / sdist 各 60 项内核源码与发布归档逐字一致，两份分发包在全新 Python 3.12 环境安装后报告 `boss-harness 0.2.0rc1198` 并通过禁用模型本地自检；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建。验证范围为源码、分发包与离线检查，不代表真实模型、招聘 CLI、招聘平台或正式安装包验收。[Issue #4563](https://github.com/can4hou6joeng4/boss-harness/issues/4563)

@@ -40,11 +40,12 @@ EXPORT_FRAGMENTS = (
     "elif turns:",
     'turns[-1]["entries"].append(unit)',
     "preamble.append(unit)",
-    # 文档结构：meta 展开、四项脱敏标记、计数、三类来源与条目分组。
+    # 文档结构：meta 展开、四项脱敏标记、计数、四类来源与条目分组。
     'document = {**meta, "redaction": {"marks": {"secret": SECRET_MARK, "environment": ENV_MARK,',
     '"path": PATH_MARK, "personalInfo": PII_MARK},',
     '"counts": dict(counts)},',
-    '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）"},',
+    '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",',
+    '"harness": "Harness 失败或阻断提示（非模型输出）"},',
     '"beforeFirstTurn": preamble, "turns": turns, "queue": queue,',
     '"truncated": len(units) < total_units,',
     '"exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}',
@@ -137,7 +138,8 @@ def _behavior_checks() -> int:
          "path": PATH_MARK, "personalInfo": PII_MARK}, "脱敏标记")
     checked += _expect_value(
         document["origins"],
-        {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）"}, "来源说明")
+        {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",
+         "harness": "Harness 失败或阻断提示（非模型输出）"}, "来源说明")
     checked += _expect_value(raw.endswith("\n"), True, "尾部换行")
     checked += _expect_value("会话标题" in raw, True, "中文不转义")
     checked += _expect_value('\n  "schema"' in raw, True, "两空格缩进")
@@ -182,6 +184,11 @@ def _behavior_checks() -> int:
     document = json.loads(_render(units=[_unit("userInput", "only")], total_units=1))
     checked += _expect_value(
         (len(document["beforeFirstTurn"]), document["turns"]), (1, []), "无回合分组")
+    notice = {"kind": "harnessNotice", "origin": "harness", "itemId": "notice-1",
+              "status": "failed", "text": "模型调用失败：超时"}
+    document = json.loads(_render(units=[_unit("turn", "t1"), ("t1", notice)], total_units=2))
+    checked += _expect_value(
+        document["turns"][0]["entries"][0], notice, "Harness 提示单元原样保留")
     document = json.loads(_render(queue={"totalItems": 2, "items": [{"queueId": "q"}]}))
     checked += _expect_value(document["queue"]["totalItems"], 2, "队列快照")
     document = json.loads(_render(_meta(extra=1)))
@@ -247,7 +254,8 @@ def check_export_json() -> int:
             'document = {**meta, "redaction": {"marks": {"secret": SECRET_MARK, "environment": ENV_MARK,',
             '"path": PATH_MARK, "personalInfo": PII_MARK},',
             '"counts": dict(counts)},',
-            '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）"},',
+            '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",',
+            '"harness": "Harness 失败或阻断提示（非模型输出）"},',
             '"beforeFirstTurn": preamble, "turns": turns, "queue": queue,',
             '"truncated": len(units) < total_units,',
             '"exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}',
