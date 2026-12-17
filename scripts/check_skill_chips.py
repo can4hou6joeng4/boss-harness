@@ -2,8 +2,8 @@
 """核对输入区技能标签的映射、去重、失效标记与展示截断。
 
 `skillChips.ts` 把草稿中的技能 id 映射成可渲染标签：id 原样保留，名称与描述
-折叠空白并安全截断；未知 id 仅在目录已确认时标记为失效；重复 id 去重且最多
-展示 10 项。这里静态核对模块结构，并用 Node 加载真实模块与真实 `safeSlice`
+折叠空白并按 Unicode 码点安全截断；未知 id 仅在目录已确认时标记为失效；重复
+id 去重且最多展示 10 项。这里静态核对模块结构，并用 Node 加载真实模块与真实 `codePointLength`
 试算行为边界。
 """
 
@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/skillChips.ts"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
-SAFE_IMPORT = 'import { safeSlice } from "@boss-harness/shared";\n'
+CODEPOINT_IMPORT = 'import { codePointLength } from "@boss-harness/shared";\n'
 TYPE_IMPORT = 'import type { SkillDescriptor } from "@boss-harness/protocol";\n'
 
 FRAGMENTS = (
-    SAFE_IMPORT.rstrip("\n"),
+    CODEPOINT_IMPORT.rstrip("\n"),
     TYPE_IMPORT.rstrip("\n"),
     "/** 输入区最多展示的已选技能；与每回合可选 10 项技能保持一致。 */",
     "export const SKILL_CHIP_LIMIT = 10;",
@@ -34,9 +34,12 @@ FRAGMENTS = (
     "name: string;",
     "stale: boolean;",
     "description?: string;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "function compact(value: unknown, limit: number): string {",
     'if (typeof value !== "string") return "";',
-    r'return safeSlice(value.replace(/\s+/g, " ").trim(), limit);',
+    r'const collapsed = value.replace(/\s+/g, " ").trim();',
+    "return codePointLength(collapsed) > limit ? sliceCodePoints(collapsed, limit) : collapsed;",
     "export function skillChips(ids: readonly string[], skills: readonly SkillDescriptor[], catalogKnown = true): SkillChip[] {",
     "const byId = new Map(skills.map(skill => [skill.id, skill]));",
     "const seen = new Set<string>();",
@@ -55,8 +58,8 @@ FRAGMENTS = (
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { safeSlice } = await import(pathToFileURL(process.argv[2]).href);
-globalThis.safeSlice = safeSlice;
+const { codePointLength } = await import(pathToFileURL(process.argv[2]).href);
+globalThis.codePointLength = codePointLength;
 const { skillChips, SKILL_CHIP_LIMIT } = await import(pathToFileURL(process.argv[1]).href);
 const sk = (id, over = {}) => ({
   id, name: `技能${id}`, description: `说明${id}`, digest: `d${id}`, bytes: 10, ...over,
@@ -68,6 +71,21 @@ const longName = "n".repeat(61);
 const longDesc = "d".repeat(201);
 const emojiName = "x" + "😀".repeat(30);
 const emojiDesc = "😀".repeat(100) + "x";
+const asciiName60 = "a".repeat(60);
+const asciiName61 = "a".repeat(61);
+const emojiName60 = "😀".repeat(60);
+const emojiName61 = "😀".repeat(61);
+const mixedName60 = "ab" + "😀".repeat(58);
+const mixedName61 = "ab" + "😀".repeat(59);
+const spacedName61 = "  a " + "😀".repeat(59) + "   ";
+const asciiDesc200 = "d".repeat(200);
+const asciiDesc201 = "d".repeat(201);
+const emojiDesc200 = "😀".repeat(200);
+const emojiDesc201 = "😀".repeat(201);
+const mixedDesc200 = "ab" + "😀".repeat(198);
+const mixedDesc201 = "ab" + "😀".repeat(199);
+const spacedDesc201 = "  " + "d".repeat(198) + " " + "😀".repeat(3) + "  ";
+const emojiLongId = "😀".repeat(61);
 const result = [
   run([], []),
   run(["a"], []),
@@ -91,6 +109,21 @@ const result = [
   run(["a"], [sk("a")], false),
   run(["a", "missing"], [sk("a")], false),
   run(["a", "b"], [sk("a")]),
+  run(["a"], [sk("a", { name: asciiName60 })]),
+  run(["a"], [sk("a", { name: asciiName61 })]),
+  run(["a"], [sk("a", { name: emojiName60 })]),
+  run(["a"], [sk("a", { name: emojiName61 })]),
+  run(["a"], [sk("a", { name: mixedName60 })]),
+  run(["a"], [sk("a", { name: mixedName61 })]),
+  run(["a"], [sk("a", { name: spacedName61 })]),
+  run(["a"], [sk("a", { description: asciiDesc200 })]),
+  run(["a"], [sk("a", { description: asciiDesc201 })]),
+  run(["a"], [sk("a", { description: emojiDesc200 })]),
+  run(["a"], [sk("a", { description: emojiDesc201 })]),
+  run(["a"], [sk("a", { description: mixedDesc200 })]),
+  run(["a"], [sk("a", { description: mixedDesc201 })]),
+  run(["a"], [sk("a", { description: spacedDesc201 })]),
+  run([emojiLongId], []),
 ];
 process.stdout.write(JSON.stringify(result));
 """
@@ -108,8 +141,18 @@ def chip(identifier: str, name: str, stale: bool, description: str | None = None
 LONG_ID = "i" * 61
 LONG_NAME = "n" * 60
 LONG_DESC = "d" * 200
-EMOJI_NAME = "x" + "😀" * 29
-EMOJI_DESC = "😀" * 100
+EMOJI_NAME = "x" + "😀" * 30
+EMOJI_DESC = "😀" * 100 + "x"
+ASCII_NAME_60 = "a" * 60
+EMOJI_NAME_60 = "😀" * 60
+MIXED_NAME_60 = "ab" + "😀" * 58
+SPACED_NAME_60 = "a " + "😀" * 58
+ASCII_DESC_200 = "d" * 200
+EMOJI_DESC_200 = "😀" * 200
+MIXED_DESC_200 = "ab" + "😀" * 198
+SPACED_DESC_200 = "d" * 198 + " " + "😀"
+EMOJI_LONG_ID = "😀" * 61
+EMOJI_LONG_ID_NAME = "😀" * 60
 EXPECTED = (
     [],
     [chip("a", "a", True)],
@@ -133,6 +176,21 @@ EXPECTED = (
     [chip("a", "技能a", False, "说明a")],
     [chip("a", "技能a", False, "说明a"), chip("missing", "missing", False)],
     [chip("a", "技能a", False, "说明a"), chip("b", "b", True)],
+    [chip("a", ASCII_NAME_60, False, "说明a")],
+    [chip("a", ASCII_NAME_60, False, "说明a")],
+    [chip("a", EMOJI_NAME_60, False, "说明a")],
+    [chip("a", EMOJI_NAME_60, False, "说明a")],
+    [chip("a", MIXED_NAME_60, False, "说明a")],
+    [chip("a", MIXED_NAME_60, False, "说明a")],
+    [chip("a", SPACED_NAME_60, False, "说明a")],
+    [chip("a", "技能a", False, ASCII_DESC_200)],
+    [chip("a", "技能a", False, ASCII_DESC_200)],
+    [chip("a", "技能a", False, EMOJI_DESC_200)],
+    [chip("a", "技能a", False, EMOJI_DESC_200)],
+    [chip("a", "技能a", False, MIXED_DESC_200)],
+    [chip("a", "技能a", False, MIXED_DESC_200)],
+    [chip("a", "技能a", False, SPACED_DESC_200)],
+    [chip(EMOJI_LONG_ID, EMOJI_LONG_ID_NAME, True)],
 )
 
 
@@ -151,9 +209,9 @@ def _run_node(target: Path) -> list:
     with tempfile.TemporaryDirectory() as directory:
         copy = Path(directory) / "skillChips.ts"
         source = target.read_text(encoding="utf-8")
-        if SAFE_IMPORT not in source:
-            raise ValueError("目标模块缺少 safeSlice 导入，无法在隔离目录中试算")
-        copy.write_text(source.replace(SAFE_IMPORT, "", 1).replace(TYPE_IMPORT, "", 1), encoding="utf-8")
+        if CODEPOINT_IMPORT not in source:
+            raise ValueError("目标模块缺少 codePointLength 导入，无法在隔离目录中试算")
+        copy.write_text(source.replace(CODEPOINT_IMPORT, "", 1).replace(TYPE_IMPORT, "", 1), encoding="utf-8")
         try:
             result = subprocess.run(
                 [
@@ -194,17 +252,27 @@ def _check_behaviors() -> int:
     return _compare(_run_node(ROOT / TARGET), EXPECTED)
 
 
+def _check_structure() -> int:
+    source = _read(TARGET)
+    checked = _expect(FRAGMENTS, source, TARGET)
+    if "safeSlice" in source or ".length" in source.replace("chips.length", ""):
+        raise ValueError(f"{TARGET} 的展示截断必须按 Unicode 码点，不能按 UTF-16 码元")
+    if source.count("codePointLength(") != 1:
+        raise ValueError(f"{TARGET} 必须在 compact 的码点上限判断中恰好调用一次 codePointLength")
+    return checked + 2
+
+
 def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_skill_chips.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_skill_chips.py")
-    if "共 28 项结构、22 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_skill_chips.py 检查 28 项结构、22 项行为")
+    if "共 33 项结构、37 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_skill_chips.py 检查 33 项结构、37 项行为")
     return 2
 
 
 def check_skill_chips() -> tuple[int, int]:
-    structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    structure = _check_structure()
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
