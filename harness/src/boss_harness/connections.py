@@ -403,7 +403,7 @@ class ConnectionChecks:
             self._set("platform", state="blocked", code="ENVIRONMENT_RISK_LOCKED",
                       summary="本地存在平台风控锁；已停止在线检查，请在官方页面处理", checkedAt=_now())
             return False
-        if data.get("logged_in") is not True or auth == "broken":
+        if data.get("logged_in") is not True or auth in {"broken", "missing"}:
             self._set("platform", state="blocked", code="AUTH_REQUIRED", summary="本地登录态不可用，请先完成 boss login", checkedAt=_now())
             return False
         return True

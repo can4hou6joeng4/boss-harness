@@ -114,6 +114,10 @@ LOCAL_SCHEMA = (
     '                    result = bridge.call("schema", "--format", "mcp-tools", timeout=15)',
     '                    outcome = {"state": "ready", "summary": "CLI 可执行，JSON 契约有效", "binarySource": bridge.source} if result.ok else self._error(result)',
 )
+LOCAL_AUTH = (
+    '        if data.get("logged_in") is not True or auth in {"broken", "missing"}:',
+    '            self._set("platform", state="blocked", code="AUTH_REQUIRED", summary="本地登录态不可用，请先完成 boss login", checkedAt=_now())',
+)
 PROBES = (
     ("is_idle", IS_IDLE),
     ("read", READ),
@@ -125,6 +129,7 @@ PROBES = (
     ("_run", MODEL_REJECTED),
     ("_run", MODEL_SUCCESS),
     ("_run", LOCAL_SCHEMA),
+    ("_local_auth", LOCAL_AUTH),
 )
 
 
@@ -535,6 +540,22 @@ def _platform_checks() -> int:
     checked += _expect_value((broken.report["platform"]["state"], broken.report["platform"]["code"],
                               broken.report["platform"]["authState"]),
                              ("blocked", "AUTH_REQUIRED", "broken"), "登录态损坏阻断")
+    missing, missing_bridge = run({"logged_in": True, "auth_state": "missing"})
+    checked += _expect_value((missing.report["platform"]["state"], missing.report["platform"]["code"],
+                              missing.report["platform"]["authState"]),
+                             ("blocked", "AUTH_REQUIRED", "missing"), "缺失登录态阻断")
+    checked += _expect_value([name for name, _ in missing_bridge.calls], ["status"],
+                             "缺失登录态不发起在线验证")
+    partial, partial_bridge = run({"logged_in": True, "auth_state": "partial"})
+    checked += _expect_value((partial.report["platform"]["state"], partial.report["platform"]["authState"]),
+                             ("ready", "partial"), "部分登录态仍可在线核对")
+    checked += _expect_value([name for name, _ in partial_bridge.calls], ["status", "status"],
+                             "部分登录态继续在线验证")
+    typed, typed_bridge = run({"logged_in": "true", "auth_state": "complete"})
+    checked += _expect_value((typed.report["platform"]["state"], typed.report["platform"]["code"]),
+                             ("blocked", "AUTH_REQUIRED"), "非布尔登录标记阻断")
+    checked += _expect_value([name for name, _ in typed_bridge.calls], ["status"],
+                             "非布尔登录标记不发起在线验证")
     anonymous, _ = run({"logged_in": False, "auth_state": "complete"})
     checked += _expect_value((anonymous.report["platform"]["state"], anonymous.report["platform"]["code"]),
                              ("blocked", "AUTH_REQUIRED"), "未登录阻断")
@@ -560,6 +581,17 @@ def _cli_checks() -> int:
                              ("ready", "CLI 可执行，JSON 契约有效", "fake-boss"), "本地契约检查")
     checked += _expect_value([name for name, _ in bridge.calls], ["schema", "status"], "本地检查同时读取登录态")
     checked += _expect_value(checks.report["platform"]["authState"], "complete", "本地检查记录登录态")
+
+    missing_bridge = FakeBridge({"logged_in": True, "auth_state": "missing"})
+    missing = ConnectionChecks(ModelConfig(provider="none"), bridge_factory=lambda: missing_bridge)
+    missing.start("local")
+    _settle(missing, "本地缺失登录态检查")
+    checked += _expect_value((missing.report["cli"]["state"], missing.report["platform"]["state"],
+                              missing.report["platform"]["code"], missing.report["platform"]["authState"]),
+                             ("ready", "blocked", "AUTH_REQUIRED", "missing"),
+                             "本地检查保留 CLI 结果并阻断缺失登录态")
+    checked += _expect_value([name for name, _ in missing_bridge.calls], ["schema", "status"],
+                             "本地缺失登录态不访问平台")
 
     risk_bridge = FakeBridge({"logged_in": True, "auth_state": "complete", "cdp_risk_lock": {"locked": True}})
     risk = ConnectionChecks(ModelConfig(provider="none"), bridge_factory=lambda: risk_bridge)

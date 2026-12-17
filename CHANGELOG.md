@@ -1,3 +1,10 @@
+## 0.2.0-rc.1211 - 2026-12-17
+
+- 缺失登录态不再进入平台在线验证（[Issue #4587](https://github.com/can4hou6joeng4/boss-harness/issues/4587)）：`ConnectionChecks._save_login()` 已把 `logged_in=true` 且 `auth_state="missing"` 视为不可用登录态，但 `_local_auth()` 只阻断 `auth == "broken"`。离线替身回执 `{"logged_in": true, "auth_state": "missing"}` 时，本地检查保留 CLI 就绪结果却让平台卡片维持未检查，平台检查则继续调用 `status --live` 并报告在线验证通过。现在 `_local_auth()` 对 `logged_in` 非 true 或 `auth_state` 为 `broken` / `missing` 一律标记 `blocked` / `AUTH_REQUIRED` 并返回 `False`，本地检查仍保留 CLI 结果但阻断平台卡片，平台检查只读取本地 `status` 而不发起在线验证；`partial` 的既有在线核对、风险锁优先顺序、`_error` 脱敏与登录保存路径不变。
+- `scripts/check_connections.py` 扩展为 59 项结构、102 项行为（原 57 / 94），新增 `auth_state="missing"`、`logged_in` 非布尔值和 `partial` 回归，覆盖本地检查保留 CLI 结果、平台阻断及禁止 `status --live`；`scripts/check_login_flow.py` 同步固定 `_local_auth()` 的 `broken` / `missing` 判据。同步技术参考；README 与使用指南正文不变（使用指南仅随候选版本更新版本行）。
+- 验证：`python3 scripts/check_connections.py`、`python3 scripts/check_login_flow.py` 与离线替身探针确认缺失登录态在修复前会调用 `status --live` 并报告就绪，修复后仅保留本地 `status` 调用并阻断；`npm ci`、完整 366 项 `npm run check`、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。未调用真实模型、招聘 CLI 或招聘平台，验证范围仅限连接检查服务与离线脚本。
+- 源码候选更新为 npm `0.2.0-rc.1211` 和 Python `0.2.0rc1211`。本条不代表已发布。
+
 ## 0.2.0-rc.1210 - 2026-12-17
 
 - 本地连接检查不再固定宣称仅兼容 v1 JSON 契约（[Issue #4585](https://github.com/can4hou6joeng4/boss-harness/issues/4585)）：宿主自 rc.1187 起同时支持 `boss-agent-cli` 的 `1.0` 与 `2.0` 七键信封，但 `ConnectionChecks._run()` 在 `schema --format mcp-tools` 成功后仍报告「CLI 可执行，v1 JSON 契约有效」，让排查连接问题的用户误以为 CLI 2.0 兼容尚未启用。现在成功文案改为「CLI 可执行，JSON 契约有效」；schema 成功判据、失败码与脱敏、`binarySource`、后续本地 `status` 登录态读取、风控锁投影和在线验证保持不变。
