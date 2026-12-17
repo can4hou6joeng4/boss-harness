@@ -1,3 +1,9 @@
+## 0.2.0-rc.1198 - 2026-12-17
+
+- 失败或阻断提示不再提供无效的上下文编辑入口（[Issue #4560](https://github.com/can4hou6joeng4/boss-harness/issues/4560)）：rc.1197 起终态提示以 `status="failed"` 保存并跳过后续模型历史，但 `context/edit/read` 只拒绝 `status="running"` 的助手消息，失败提示仍返回可编辑并显示「后续模型请求使用原始文本」；提交替换也会追加 `context_edit` 记录，模型实际仍看不到替换内容。现在失败提示返回明确原因并拒绝新编辑；桌面在历史读取与实时 `item/completed` 事件中保留助手消息状态，隐藏上下文编辑入口，并标注「失败或阻断提示，不会进入后续模型上下文」。正常完成消息与旧的无状态助手消息仍可编辑，模型历史过滤规则不变。
+- `check_context_edits.py` 增加 14 项结构与 16 项行为断言，覆盖失败提示读取 / 写入拒绝、不追加记录、历史过滤、正常与旧记录兼容、消息状态校验与桌面状态映射。
+- 源码候选更新为 npm `0.2.0-rc.1198` 和 Python `0.2.0rc1198`。[公开发布记录](https://github.com/can4hou6joeng4/boss-harness/releases)
+
 ## 0.2.0-rc.1197 - 2026-12-17
 
 - 失败与阻断提示不再回流模型上下文（[Issue #4558](https://github.com/can4hou6joeng4/boss-harness/issues/4558)）：`TurnRunner.append_agent` 新增可选终态状态，仅接受 `completed` / `failed`，传入时同步写入持久载荷与 `item/completed` 通知；模型调用失败、上下文预算阻断、策略拒绝、输出截断、工具暂停、回合上限与回合执行异常等终态提示标记为 `failed`，后续 `messages_from_items` / `runner.history` 不再将其当作完成助手正文回放；确定性阻断回复同样标为 `failed`，确定性完成回复与正常助手消息的既有载荷、通知与历史顺序保持不变。

@@ -551,6 +551,8 @@ class ContextService:
             reason = "只能编辑已经结束回合中的消息。"
         elif item.get("kind") == "agentMessage" and item.get("status") == "running":
             reason = "不能编辑仍在生成的助手消息。"
+        elif item.get("kind") == "agentMessage" and item.get("status") == "failed":
+            reason = "该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"
         digest = self._context_edit_source_digest(item, edit["entryId"] if edit else None)
         return {"threadId": thread_id, "itemId": item_id, "sourceDigest": digest,
                 "originalText": item["text"], "currentText": current_text,

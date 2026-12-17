@@ -86,7 +86,7 @@ import { toolDurationMs } from "./toolTiming";
 import { toolOutcomeBadge } from "./toolOutcome";
 import {
   approvalConsequential, approvalDecision, itemContextEdit, itemResultRef, itemSource, itemText, itemToolName,
-  plainRecord, toolExecutionState, toolStatus,
+  messageStatus, plainRecord, toolExecutionState, toolStatus,
 } from "./itemFields";
 import type { MessageItem, SessionItem } from "./mockData";
 
@@ -558,8 +558,9 @@ export function toMessage(item: ThreadItem): MessageItem | null {
     case "agentMessage": {
       const text = itemText(item.text);
       const thinking = itemText(item.thinking);
+      const status = messageStatus(item.status);
       return { id: item.id, ...(turnId !== undefined ? { turnId } : {}), ...(contextEdit ? { contextEdit } : {}),
-        role: "agent", paragraphs: text ? [text] : [],
+        role: "agent", ...(status ? { status } : {}), paragraphs: text ? [text] : [],
         ...(thinking ? { thinkingTime: "思考过程", thinkingContent: thinking } : {}) };
     }
     case "toolCall": {

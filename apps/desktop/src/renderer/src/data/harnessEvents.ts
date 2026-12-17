@@ -4,8 +4,8 @@ import { toApproval, toMessage, type ApprovalDelivery } from "./harnessBridge";
 import { approvalDeadlineMs } from "./pendingApprovals";
 import { toolDurationMs } from "./toolTiming";
 import {
-  approvalConsequential, itemResultRef, itemSource, itemText, itemToolName, plainRecord, toolExecutionState,
-  toolStatus, turnIdOf,
+  approvalConsequential, itemResultRef, itemSource, itemText, itemToolName, messageStatus, plainRecord,
+  toolExecutionState, toolStatus, turnIdOf,
 } from "./itemFields";
 
 export interface HarnessEvent {
@@ -76,10 +76,12 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
       break;
     case "item/completed": {
       if (params.kind !== "agentMessage" && params.kind !== "userMessage") return previous;
+      const status = messageStatus(params.status);
       const message = toMessage({ id, threadId: params.threadId ?? "", turnId,
         kind: params.kind, text: itemText(params.text) ?? before?.paragraphs?.join(""),
-        thinking: itemText(params.thinking) ?? before?.thinkingContent });
+        thinking: itemText(params.thinking) ?? before?.thinkingContent, status });
       item = { ...item, ...message };
+      if (status) item.status = status; else delete item.status;
       break;
     }
     case "approval/decided": {

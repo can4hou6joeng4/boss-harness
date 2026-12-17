@@ -596,7 +596,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       : saved ? "已记录反馈，仅保存在本机。" : "已标记本次反馈，但本机存储不可用，重启后会丢失。" });
     feedbackNoteTimer.current = setTimeout(() => { feedbackNoteTimer.current = undefined; setFeedbackNote(null); }, 2600);
   };
-  const canEditContext = (item: MessageItem) => !simulateLocal && !running && Boolean(onOpenContextEdit && threadId && item.turnId)
+  const canEditContext = (item: MessageItem) => !simulateLocal && !running && item.status !== "failed"
+    && Boolean(onOpenContextEdit && threadId && item.turnId)
     && (item.role === "user" ? typeof item.content === "string" : Boolean(item.paragraphs?.length));
   const handleApproval = async (msgId: string, decision: "approve" | "deny") => {
     const target = messages.find(message => message.id === msgId);
@@ -1109,6 +1110,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                   <RichMarkdown content={item.paragraphs.join("\n\n")} />
                 )}
                 {item.contextEdit && <span className={`context-edit-badge ${item.contextEdit?.excluded ? "excluded" : "replaced"}`}>{item.contextEdit?.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"}</span>}
+                {item.status === "failed" && !item.contextEdit && <span className="context-edit-badge excluded">失败或阻断提示，不会进入后续模型上下文</span>}
 
                 {/* 工具审批卡 ApprovalCard */}
                 {item.approval && (
