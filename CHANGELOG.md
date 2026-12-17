@@ -1,3 +1,10 @@
+## 0.2.0-rc.1219 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1212`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1212) 以来的候选交付，聚合 rc.1213–rc.1218 的六次源码合入：rc.1213 同步 rc.1212 发布状态与复验范围；rc.1214 删除聊天确认框的本机清理计数统一使用中文千分位；rc.1215 生命周期 hook 与请求策略预览先完整脱敏再截断，并把 PEM 私钥规则改为不跨越下一次 `BEGIN` 的有界匹配；rc.1216 空 stdout 的 stderr 错误消息先脱敏再截断；rc.1217 导出参数键名与用量标识先脱敏再截断；rc.1218 默认导出对工具参数键名按默认口径打码个人信息。其中 rc.1214–rc.1218 为 5 项用户可见修复，rc.1213 为发布后状态同步。范围与验收见 [Issue #4603](https://github.com/can4hou6joeng4/boss-harness/issues/4603)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `npm ci`、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1219`）、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1219` 和 Python `0.2.0rc1219`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1218 - 2026-12-18
 
 - 默认会话导出的工具参数键名不再泄露候选人个人信息（[Issue #4601](https://github.com/can4hou6joeng4/boss-harness/issues/4601)）：`session_export._Exporter._scrub_json()` 的字典分支只对键名调用 `sensitive()`，不按 `personal=True` 打码个人信息，`_arguments()` 又在清理前把键名截到 64 字符；默认导出（`includeToolResults=false`）中作为工具参数键名的姓名、手机号、邮箱（含跨越 64 字符边界的键）会原样或截断后泄露，`redactions.personalInfo` 不计数。现在 `_scrub_json()` 在 `personal=True` 时对字典键先 `sensitive()` 再 `personal()`，`_arguments()` 先以原始字符串键经 `_scrub_json(out, personal=not self.include)` 完整清理，再把键名截到 64 字符；`includeToolResults=true` 仍按既有口径只脱敏凭据与路径、不做个人信息打码，40 项上限与安全参数白名单不变。
