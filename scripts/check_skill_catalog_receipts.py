@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""核对桌面技能目录回执的条目、唯一标识与读取结果。
+"""核对桌面技能目录回执的条目、问题清单、唯一标识与读取结果。
 
 `skillCatalog.ts` 把 `skills/list` 条目和 `skills/read` 回执收敛成可渲染的事实：
 标识、名称、描述的上限按 Unicode 码点计数，与内核 Python `len()` 一致；摘要保持原有
 长度校验，字节数与上限必须是非负 / 正整数，可选截断标记必须是布尔；同目录标识必须
-唯一，读取回执的标识必须与请求一致。这里把真实模块复制到临时目录、仅改写共享工具
-导入后由 Node 直接加载，逐项核对码点边界与回归分支。
+唯一，读取回执的标识必须与请求一致。`harnessBridge.ts` 的 `listSkills()` 同样按码点
+过滤 `problems` 的 200 字符标识与 300 字符原因，避免丢弃内核按码点截断后的真实问题。
+这里把真实模块复制到临时目录、仅改写导入后由 Node 直接加载，逐项核对码点边界与回归
+分支。
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/skillCatalog.ts"
+BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
+DATA_DIR = "apps/desktop/src/renderer/src/data"
+PROTOCOL = "packages/protocol/src/index.ts"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
@@ -57,6 +63,12 @@ FRAGMENTS = (
     'const root = typeof raw.root === "string" ? raw.root : undefined;',
     "return { ...descriptor, content: raw.content, limitBytes: raw.limitBytes as number,",
     "...(root !== undefined ? { root } : {}) };",
+)
+
+BRIDGE_FRAGMENTS = (
+    'import { codePointLength, formatRelativeTime, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";',
+    "&& codePointLength(item.id) > 0 && codePointLength(item.id) <= 200",
+    "&& codePointLength(item.reason) > 0 && codePointLength(item.reason) <= 300)",
 )
 
 NODE_SCRIPT = r"""
@@ -161,6 +173,98 @@ const result = {
 process.stdout.write(JSON.stringify(result));
 """
 
+PROBLEM_NODE_SCRIPT = r"""
+let response = null;
+globalThis.window = {
+  boss: {
+    request: async (method) => {
+      if (method !== "skills/list") throw new Error(`unexpected method ${method}`);
+      return response;
+    },
+    status: async () => ({ running: true, repoRoot: "" }),
+    reconnect: async () => ({ running: true, repoRoot: "" }),
+    onNotification: () => () => {},
+  },
+};
+const { listSkills } = await import("./harnessBridge.ts");
+const call = async (payload) => { response = payload; return listSkills(); };
+const skill = () => ({ id: "skill-1", name: "技能", description: "说明", digest: "d1", bytes: 100 });
+const problem = (id, reason) => ({ id, reason });
+const emoji = "\u{1F600}";
+const emoji200 = emoji.repeat(200);
+const emoji201 = emoji.repeat(201);
+const mixed200 = emoji + "a".repeat(199);
+const mixed201 = emoji + "a".repeat(200);
+const mixedReason300 = emoji + "r".repeat(299);
+const mixedReason301 = emoji + "r".repeat(300);
+const results = [];
+{
+  const r = await call({ skills: [] });
+  results.push([r.problems.length, r.root, r.userRoot, r.skillsTruncated, r.problemsTruncated, r.candidatesTruncated]);
+}
+{
+  const nonArray = await call({ skills: [], problems: "bad" });
+  const noisy = await call({ skills: [], problems: [
+    null, 42, {}, problem("", "missing"), problem("blank-id", ""),
+    { id: 7, reason: "missing" }, { id: "typed", reason: 7 },
+    problem("ok", "缺少 SKILL.md"),
+  ]});
+  results.push([nonArray.problems.length, noisy.problems]);
+}
+{
+  const r = await call({ skills: [], problems: [
+    problem("a".repeat(200), "r".repeat(300)),
+    problem("a".repeat(201), "ok"),
+    problem("ok", "r".repeat(301)),
+  ]});
+  results.push(r.problems.map(p => [p.id.length, p.reason.length]));
+}
+{
+  const r = await call({ skills: [], problems: [
+    problem(emoji200, "ok"),
+    problem(emoji201, "ok"),
+  ]});
+  results.push([r.problems.length, r.problems[0]?.id === emoji200]);
+}
+{
+  const r = await call({ skills: [], problems: [
+    problem(mixed200, "ok"),
+    problem(mixed201, "ok"),
+  ]});
+  results.push([r.problems.length, r.problems[0]?.id === mixed200]);
+}
+{
+  const r = await call({ skills: [], problems: [
+    problem("ok", emoji.repeat(300)),
+    problem("bad", emoji.repeat(301)),
+  ]});
+  results.push([r.problems.length, r.problems[0]?.reason === emoji.repeat(300)]);
+}
+{
+  const r = await call({ skills: [], problems: [
+    problem("ok", mixedReason300),
+    problem("bad", mixedReason301),
+  ]});
+  results.push([r.problems.length, r.problems[0]?.reason === mixedReason300]);
+}
+{
+  const on = await call({ skills: [], problems: [], skillsTruncated: true, problemsTruncated: true, candidatesTruncated: true });
+  const off = await call({ skills: [], problems: [], skillsTruncated: "yes", problemsTruncated: 1, candidatesTruncated: 0 });
+  results.push([
+    [on.skillsTruncated, on.problemsTruncated, on.candidatesTruncated],
+    [off.skillsTruncated, off.problemsTruncated, off.candidatesTruncated],
+  ]);
+}
+{
+  const name = emoji + "n".repeat(199);
+  const description = emoji + "d".repeat(1999);
+  const r = await call({ skills: [{ ...skill(), name, description }] });
+  results.push([r.skills.length, [...r.skills[0].name].length, [...r.skills[0].description].length,
+    r.skills[0].name === name, r.skills[0].description === description]);
+}
+process.stdout.write(JSON.stringify(results));
+"""
+
 BASE = {"id": "skill-1", "name": "技能", "description": "说明", "digest": "d1", "bytes": 100}
 TRUNCATED = {**BASE, "nameTruncated": True, "descriptionTruncated": True}
 UNTRUNCATED = BASE
@@ -221,6 +325,17 @@ EXPECTED_READ_BOUNDARIES = (
     None,
     None,
 )
+EXPECTED_PROBLEM_CASES = (
+    [0, None, None, False, False, False],
+    [0, [{"id": "ok", "reason": "缺少 SKILL.md"}]],
+    [[200, 300]],
+    [1, True],
+    [1, True],
+    [1, True],
+    [1, True],
+    [[True, True, True], [False, False, False]],
+    [1, 200, 2000, True, True],
+)
 
 
 def _read(relative: str) -> str:
@@ -280,6 +395,43 @@ def _compare(actual: list, expected: tuple, label: str) -> int:
     return len(expected)
 
 
+def _problem_matrix() -> list:
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        protocol_uri = (ROOT / PROTOCOL).as_uri()
+        shared_uri = (ROOT / SHARED).as_uri()
+        for path in (ROOT / DATA_DIR).glob("*.ts"):
+            text = path.read_text(encoding="utf-8")
+            text = re.sub(r'"\./([A-Za-z0-9_]+)"', r'"./\1.ts"', text)
+            text = text.replace('"@boss-harness/protocol"', json.dumps(protocol_uri))
+            text = text.replace('"@boss-harness/shared"', json.dumps(shared_uri))
+            (folder / path.name).write_text(text, encoding="utf-8")
+        harness = folder / "harness.ts"
+        harness.write_text(PROBLEM_NODE_SCRIPT, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 技能问题清单试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 技能问题清单试算失败，请核对 Node.js 24+ 与 harnessBridge.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的技能问题清单结果") from None
+    if not isinstance(payload, list):
+        raise ValueError("Node 未返回技能问题清单矩阵")
+    return payload
+
+
 def _check_behaviors() -> int:
     payload = _node_matrix()
     checked = 0
@@ -288,6 +440,7 @@ def _check_behaviors() -> int:
     checked += _compare(payload["reads"], EXPECTED_READS, "读取回执")
     checked += _compare(payload["boundaries"], EXPECTED_BOUNDARIES, "码点边界")
     checked += _compare(payload["readBoundaries"], EXPECTED_READ_BOUNDARIES, "读取码点边界")
+    checked += _compare(_problem_matrix(), EXPECTED_PROBLEM_CASES, "问题清单")
     return checked
 
 
@@ -304,6 +457,15 @@ def _check_structure() -> int:
     if target.count("codePointLength(") != 3:
         raise ValueError(f"{TARGET} 必须只对 id、name 与 description 各调用一次 codePointLength")
     checked += 1
+    bridge = _read(BRIDGE)
+    checked += _expect(BRIDGE_FRAGMENTS, bridge, BRIDGE)
+    for fragment in ("item.id.length", "item.reason.length"):
+        if fragment in bridge:
+            raise ValueError(f"{BRIDGE} 仍按 UTF-16 校验问题清单上限：{fragment}")
+        checked += 1
+    if bridge.count("codePointLength(item.id)") != 2 or bridge.count("codePointLength(item.reason)") != 2:
+        raise ValueError(f"{BRIDGE} 必须对问题 id 与 reason 各按上下界调用两次 codePointLength")
+    checked += 1
     return checked
 
 
@@ -311,8 +473,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_skill_catalog_receipts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_skill_catalog_receipts.py")
-    if "共 40 项结构、72 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_skill_catalog_receipts.py 检查 40 项结构、72 项行为")
+    if "共 46 项结构、81 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_skill_catalog_receipts.py 检查 46 项结构、81 项行为")
     return 2
 
 

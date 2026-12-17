@@ -70,7 +70,7 @@ import {
   type WorkspaceInstructionsWriteResponse,
   type StartupDiagnosis,
 } from "@boss-harness/protocol";
-import { formatRelativeTime, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";
+import { codePointLength, formatRelativeTime, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";
 import { throwIfHarnessRpcError } from "./harnessRpcErrors";
 import { isQueueItem, queuePageOf, threadQueueCountsOf, type QueuePage } from "./queueMapping";
 import { TURN_SKILL_PAGE_LIMIT, turnSkillPageOf } from "./turnSkills";
@@ -628,7 +628,8 @@ export async function listSkills(): Promise<{ skills: SkillDescriptor[]; root: s
   // 旧内核不返回 root / userRoot / problems：按「未知来源、没有已知问题」处理，而不是猜。
   const problems = Array.isArray(response.problems)
     ? response.problems.filter(item => item && typeof item.id === "string" && typeof item.reason === "string"
-      && item.id.length > 0 && item.id.length <= 200 && item.reason.length > 0 && item.reason.length <= 300)
+      && codePointLength(item.id) > 0 && codePointLength(item.id) <= 200
+      && codePointLength(item.reason) > 0 && codePointLength(item.reason) <= 300)
     : [];
   // 截断标记只在内核明确返回 true 时生效；旧内核视为清单完整。
   return { skills: known, root: typeof response.root === "string" && response.root ? response.root : null,

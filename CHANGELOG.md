@@ -1,3 +1,10 @@
+## 0.2.0-rc.1232 - 2026-12-18
+
+- 技能目录问题清单的标识与原因按 Unicode 码点校验（[Issue #4629](https://github.com/can4hou6joeng4/boss-harness/issues/4629)）：桌面 `listSkills()` 读取 `skills/list` 的 `problems` 时，此前用 `item.id.length <= 200` 与 `item.reason.length <= 300` 按 UTF-16 码元过滤。内核 `SkillCatalog.scan()` 按 Python `len()`（Unicode 码点）截断超长目录名；当目录名超过 200 个码点且包含 emoji 等补充平面字符时，内核返回的问题 `id` 恰为 200 个码点、201 个 UTF-16 码元，桌面会把它静默丢弃。`problemsTruncated` 仍为 `false`，界面却看不到任何未加载项，用户失去坏目录的警示与原因。现在问题标识与原因的上下界都改用共享 `codePointLength()`（1–200 / 1–300 个码点）；空串、非字符串与空值继续过滤，旧内核缺省 `problems` 视为空数组，三个截断标记与 `skills` 条目校验不变。
+- `scripts/check_skill_catalog_receipts.py` 固定 `harnessBridge.ts` 的 `codePointLength` 导入与问题清单判断，反向断言不得退回 `.length` 且对标识与原因各按上下界调用两次；行为侧把全部桌面数据模块复制到临时目录、仅改写导入并模拟 bridge，由 Node 24 直接加载真实 `listSkills()`，在原有 72 项回归之外新增 9 项问题清单行为（ASCII / emoji / 混合的 200 与 201 码点标识、300 与 301 码点原因、空值与旧内核、截断标记及技能条目集成），共 46 项结构、81 项行为；同步技术参考。
+- 验证：用真实 `SkillCatalog.scan()` 创建 201 码点目录名 `"😀" + "a" * 200`，修复前内核返回 1 条问题而桌面 `listSkills()` 过滤为 0 条；修复后桌面保留 1 条，问题 `id` 为 200 个码点 / 201 个 UTF-16 码元，原因与截断标记保持。`python3 scripts/check_skill_catalog_receipts.py`（46 项结构、81 项行为）、完整 366 项 `npm run check`（版本输出 `0.2.0rc1232`）、`npm run typecheck`、`npm run build`、`check_versions.py`、`check_docs_links.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check` 通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1232` 和 Python `0.2.0rc1232`。本条不代表已发布。
+
 ## 0.2.0-rc.1231 - 2026-12-18
 
 - 输入区历史调取的 20000 字符上限按 Unicode 码点判断（[Issue #4627](https://github.com/can4hou6joeng4/boss-harness/issues/4627)）：`recallablePrompts()` 此前用 `text.length > MAX_RECALL_CHARS`，按 UTF-16 码元计数；同一输入区的消息长度、草稿持久化与搜索等服务用户文本的「字符」上限均按 Unicode 码点计数（共享 `codePointLength()` 与内核 Python `len()` 一致）。用户发送 10001 个 emoji（10001 个码点、20002 个码元）或 `😀` 加 19999 个 `a`（20000 个码点、20001 个码元）的合法消息后，按 ↑ 会静默跳过该条，甚至转而调取更早的消息且没有原因提示。现在改用共享 `codePointLength(text) > MAX_RECALL_CHARS`；`MAX_RECALL_CHARS = 20_000`、`MAX_RECALL_PROMPTS = 50`、角色与空白过滤及从新到旧收集后反序的规则不变。
