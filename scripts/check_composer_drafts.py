@@ -7,8 +7,10 @@
 并稳定排序；未变条目沿用原时间戳；全空时删除存储键；存储不可用或超限时静默回退。
 `composerDraft.ts` 的 `appendQuote()` 按 Unicode 码点截取引用片段并追加到已有草稿，
 保留正文、附件与技能，空引用与非法上限不改变原草稿。
+`shouldPasteAsAttachment()` 按 Unicode 码点判断粘贴文本是否达到 5000 字符转附件阈值，
+输入区 `onPaste` 只调用该判定，不按 UTF-16 码元提前转换 emoji 文本。
 这里用 Node 在临时目录加载真实模块（改写共享包与无扩展名导入），逐项核对解析、
-加载、保存、恢复与消息引用。
+加载、保存、恢复、消息引用与粘贴转附件。
 
 技能数量上限另有一组对照：内核对超出上限的 `skillIds` 整条拒绝，所以草稿存储、
 输入区技能菜单、技能标签与重试必须是同一个数。结构侧核对它们引用同一常量或
@@ -79,6 +81,8 @@ COMPOSER_FRAGMENTS = (
     "disabled={submitting || (selectedSkillIds.length >= MAX_TURN_SKILLS && !selectedSkillIds.includes(skill.id))}",
     'selectedSkillIds.length >= MAX_TURN_SKILLS && <div className="composer-menu-footer">每回合最多选择 {MAX_TURN_SKILLS} 项技能。</div>}',
     "import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft,",
+    "draftQueueIntent, shouldPasteAsAttachment, withQueueIntent,",
+    "if (shouldPasteAsAttachment(text) && attachments.length < MAX_ATTACHMENTS && !readingRef.current && !readingAttachments && !submitting) {",
     "settle(previous => clearFoundQueueDraft(previous, pending));",
 )
 
@@ -99,6 +103,12 @@ QUOTE_FRAGMENTS = (
     'const quoted = `> ${body}${codePointLength(text) > limit ? "…" : ""}`;',
 )
 
+PASTE_FRAGMENTS = (
+    "export const PASTE_ATTACHMENT_MIN_CHARS = 5000;",
+    "export function shouldPasteAsAttachment(text: string): boolean {",
+    "return codePointLength(text) >= PASTE_ATTACHMENT_MIN_CHARS;",
+)
+
 # 仍各自声明数值的两处：输入区技能标签的展示上限与重试请求的技能上限。
 SIBLING_LIMITS = (
     ("apps/desktop/src/renderer/src/data/skillChips.ts", r"^export const SKILL_CHIP_LIMIT = (\d+);$", "输入区技能标签"),
@@ -111,9 +121,10 @@ const {
   parseComposerDraftStore, loadComposerDraftStore, saveComposerDrafts,
   restoreComposerDraft, restoreSessionDrafts, COMPOSER_DRAFT_STORAGE_KEY,
 } = await import(pathToFileURL(process.argv[1]).href);
-const { MAX_TURN_SKILLS, QUOTE_LIMIT, appendQuote, clearFoundQueueDraft, createComposerDraft } = await import(pathToFileURL(process.argv[2]).href);
+const { MAX_TURN_SKILLS, QUOTE_LIMIT, PASTE_ATTACHMENT_MIN_CHARS, appendQuote, clearFoundQueueDraft, shouldPasteAsAttachment, createComposerDraft } = await import(pathToFileURL(process.argv[2]).href);
 const draft = (over = {}) => ({ id: "d1", text: "", textVersion: 0, attachments: [], skillIds: [], pendingReads: 0, submitting: false, ...over });
 const ids = (total) => Array.from({ length: total }, (_, index) => `k${String(index).padStart(2, "0")}`);
+const pasteCase = (text) => [Array.from(text).length, text.length, shouldPasteAsAttachment(text)];
 const box = (initial) => {
   const map = new Map();
   if (initial !== undefined) map.set(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(initial));
@@ -415,6 +426,20 @@ const results = {
       return [QUOTE_LIMIT, defaulted === custom, defaulted === `> ${"a".repeat(100)}…\n\n`];
     })(),
   ],
+  pasteMin: PASTE_ATTACHMENT_MIN_CHARS,
+  paste: [
+    pasteCase(""),
+    pasteCase("a".repeat(4999)),
+    pasteCase("a".repeat(5000)),
+    pasteCase("😀".repeat(2500)),
+    pasteCase("😀".repeat(3000)),
+    pasteCase("😀".repeat(4999)),
+    pasteCase("😀".repeat(5000)),
+    pasteCase("😀" + "a".repeat(4998)),
+    pasteCase("😀" + "a".repeat(4999)),
+    pasteCase("a😀".repeat(2499) + "a"),
+    pasteCase("a😀".repeat(2500)),
+  ],
 };
 process.stdout.write(JSON.stringify(results));
 """
@@ -510,6 +535,20 @@ EXPECTED_QUOTE = (
     [100, True, True],
 )
 
+EXPECTED_PASTE = (
+    [0, 0, False],
+    [4999, 4999, False],
+    [5000, 5000, True],
+    [2500, 5000, False],
+    [3000, 6000, False],
+    [4999, 9998, False],
+    [5000, 10000, True],
+    [4999, 5000, False],
+    [5000, 5001, True],
+    [4999, 7498, False],
+    [5000, 7500, True],
+)
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -562,7 +601,7 @@ def _node_matrix() -> dict:
         raise ValueError("Node 未返回有效的草稿持久化结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回草稿持久化矩阵")
-    for key in ("parse", "load", "save", "restore", "quote"):
+    for key in ("parse", "load", "save", "restore", "quote", "paste"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     limit = payload.get("limit")
@@ -592,6 +631,7 @@ def _check_structure(storage: str, draft_source: str, composer: str, siblings: d
     checked += _expect(COMPOSER_FRAGMENTS, composer, COMPOSER)
     checked += _expect(QUEUE_CLEAR_FRAGMENTS, draft_source, COMPOSER_DRAFT)
     checked += _expect(QUOTE_FRAGMENTS, draft_source, COMPOSER_DRAFT)
+    checked += _expect(PASTE_FRAGMENTS, draft_source, COMPOSER_DRAFT)
     limit = _declared_limit(draft_source)
     checked += 1
     # 反向断言：草稿存储与输入区不得再各写一个数。
@@ -605,10 +645,13 @@ def _check_structure(storage: str, draft_source: str, composer: str, siblings: d
     if "safeSlice" in draft_source:
         raise ValueError(f"{COMPOSER_DRAFT} 的引用片段不得退回 safeSlice")
     if re.search(r"\b(?:body|text)\.length\b", draft_source) or "substring(" in draft_source:
-        raise ValueError(f"{COMPOSER_DRAFT} 的引用上限与截断不得按 UTF-16 码元")
+        raise ValueError(f"{COMPOSER_DRAFT} 的引用上限、截断与粘贴阈值不得按 UTF-16 码元")
     if "codePointLength(text) <= limit" in draft_source:
         raise ValueError(f"{COMPOSER_DRAFT} 的引用片段边界必须包含恰好等于上限的内容")
     checked += 3
+    if re.search(r"\btext\.length\b", composer):
+        raise ValueError(f"{COMPOSER} 的粘贴附件阈值不得退回 text.length")
+    checked += 1
     for relative, pattern, label in SIBLING_LIMITS:
         match = re.search(pattern, siblings[relative], re.MULTILINE)
         if not match:
@@ -670,6 +713,10 @@ def _check_behaviors() -> int:
         raise ValueError("Node 未返回队列命中清理用例")
     checked += _compare(payload["queueClear"], EXPECTED_QUEUE_CLEAR, "队列命中清理")
     checked += _compare(payload["quote"], EXPECTED_QUOTE, "消息引用")
+    checked += _compare(payload["paste"], EXPECTED_PASTE, "粘贴转附件")
+    if payload.get("pasteMin") != 5000:
+        raise ValueError(f"Node 导出的 PASTE_ATTACHMENT_MIN_CHARS 为 {payload.get('pasteMin')!r}，应为 5000")
+    checked += 1
     limit = payload["limit"]
     declared = _declared_limit(_read(COMPOSER_DRAFT))
     if limit != declared:
@@ -683,8 +730,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_composer_drafts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_composer_drafts.py")
-    if "共 60 项结构、66 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 60 项结构、66 项行为")
+    if "共 66 项结构、78 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 66 项结构、78 项行为")
     return 2
 
 
