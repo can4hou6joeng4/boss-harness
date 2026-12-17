@@ -17,6 +17,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "harness/src"))
+
+from boss_harness.application import ApplicationService  # noqa: E402
+
 SETTINGS = "apps/desktop/src/main/modelSettings.ts"
 STORE = "apps/desktop/src/main/modelSettingsStore.ts"
 HARNESS = "apps/desktop/src/main/harness.ts"
@@ -24,11 +28,13 @@ BRIDGE = "apps/desktop/src/preload/bridge.ts"
 PRELOAD = "apps/desktop/src/preload/index.ts"
 FORM = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
 MODEL_FOCUS = "apps/desktop/src/renderer/src/data/modelActionFocus.ts"
+SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 SETTINGS_FRAGMENTS = (
     " * 配置保存在桌面主进程：凭据经 Electron safeStorage 加密后写盘，渲染层只看到",
     " * 是否已设置。这里保持纯函数，不访问 Electron 与文件系统，便于在 Node 里直接",
+    'import { codePointLength } from "@boss-harness/shared";',
     "export const MODEL_ENV_KEYS = [",
     '"BOSS_HARNESS_PROVIDER",',
     '"BOSS_HARNESS_OPENAI_BASE_URL",',
@@ -45,9 +51,13 @@ SETTINGS_FRAGMENTS = (
     "export function parseStoredSettings(text: string): ModelSettingsStored | null {",
     "export function serializeStoredSettings(settings: ModelSettingsStored): string {",
     "export function plainFromStored(",
+    "const MAX_MODEL = 200;",
     "const BASE_URL = /^https?:\\/\\/\\S+$/i;",
     "const CONTROL = /[\\u0000-\\u001f\\u007f]/;",
+    r"const MODEL_WHITESPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;",
     'if (/\\s/.test(apiKey)) return { ok: false, message: `${label}的凭据不能包含空白字符` };',
+    "const model = text(route.model, \"模型\", MAX_MODEL, undefined, codePointLength);",
+    'if (MODEL_WHITESPACE.test(model.value)) return { ok: false, message: `${label}的模型不能包含空白字符` };',
     "const requested = (settings === null || settings.provider === \"inherit\" ? fallbackProvider : settings.provider)",
     ".trim().toLowerCase();",
     "const provider = requested === \"codex\" ? \"openai\" : requested;",
@@ -158,6 +168,36 @@ const settings = (provider, openai = {}, anthropic = {}, effort = "") => ({
   provider, openai: route(openai), anthropic: route(anthropic), effort,
 });
 const summarize = value => value.ok ? { ok: true, value: value.value } : { ok: false };
+const modelBounds = [
+  ["ascii-200", "openai", "m".repeat(200)],
+  ["ascii-201", "openai", "m".repeat(201)],
+  ["ascii-256", "openai", "m".repeat(256)],
+  ["emoji-128", "openai", "😀".repeat(128)],
+  ["emoji-129", "openai", "😀".repeat(129)],
+  ["emoji-200", "openai", "😀".repeat(200)],
+  ["emoji-201", "openai", "😀".repeat(201)],
+  ["mixed-200", "openai", "a😀".repeat(100)],
+  ["mixed-201", "openai", "a😀".repeat(100) + "a"],
+  ["padded", "openai", "  gpt-5  "],
+  ["space", "openai", "gpt 5"],
+  ["tab", "openai", "gpt\t5"],
+  ["ideographic-space", "openai", "gpt\u30005"],
+  ["unicode-nel", "openai", "gpt\u00855"],
+  ["anthropic-emoji-200", "anthropic", "😀".repeat(200)],
+  ["anthropic-emoji-201", "anthropic", "😀".repeat(201)],
+  ["anthropic-space", "anthropic", "gpt 5"],
+].map(([label, provider, input]) => {
+  const result = validateSettingsInput({
+    provider,
+    openai: provider === "openai" ? { model: input } : {},
+    anthropic: provider === "anthropic" ? { model: input } : {},
+  });
+  return {
+    label, input, codePoints: Array.from(input).length, utf16: input.length,
+    ok: result.ok, value: result.ok ? result.value[provider].model : null,
+    message: result.ok ? "" : result.message,
+  };
+});
 
 process.stdout.write(JSON.stringify({
   env: [
@@ -185,6 +225,7 @@ process.stdout.write(JSON.stringify({
     summarize(validateSettingsInput({ provider: "openai", effort: "extreme" })),
     summarize(validateSettingsInput({ provider: "openai", openai: { model: "gpt-5" } })),
   ],
+  modelBounds,
   keyPlan: keyPlan({ provider: "openai", openai: { baseUrl: "", model: "" }, anthropic: { baseUrl: "", model: "m", apiKey: "" }, effort: "" })
     .map(action => ({ route: action.route, action: action.action })),
   view: settingsView(settings("openai", { model: "gpt-5", apiKey: "sk-secret" }, { model: "claude", apiKey: "sk-ant" }, "high"), true, true, "stored"),
@@ -432,11 +473,58 @@ def _check_structure() -> int:
     if 'code !== "EEXIST"' not in store:
         raise ValueError(f"{STORE} 不得清理 EEXIST 路径")
     structure += 3
+    settings = _read(SETTINGS)
+    if "const MAX_MODEL = 256;" in settings:
+        raise ValueError(f"{SETTINGS} 的模型上限不得保留旧的 256 字符")
+    if "trimmed.length > limit" in settings:
+        raise ValueError(f"{SETTINGS} 的模型上限不得退回 UTF-16 长度比较")
+    structure += 2
     return structure
 
 
+MODEL_BOUND_EXPECTATIONS = (
+    ("ascii-200", "m" * 200, True, "m" * 200, ""),
+    ("ascii-201", "m" * 201, False, None, "OpenAI 线路的模型超过 200 个字符"),
+    ("ascii-256", "m" * 256, False, None, "OpenAI 线路的模型超过 200 个字符"),
+    ("emoji-128", "😀" * 128, True, "😀" * 128, ""),
+    ("emoji-129", "😀" * 129, True, "😀" * 129, ""),
+    ("emoji-200", "😀" * 200, True, "😀" * 200, ""),
+    ("emoji-201", "😀" * 201, False, None, "OpenAI 线路的模型超过 200 个字符"),
+    ("mixed-200", "a😀" * 100, True, "a😀" * 100, ""),
+    ("mixed-201", "a😀" * 100 + "a", False, None, "OpenAI 线路的模型超过 200 个字符"),
+    ("padded", "  gpt-5  ", True, "gpt-5", ""),
+    ("space", "gpt 5", False, None, "OpenAI 线路的模型不能包含空白字符"),
+    ("tab", "gpt\t5", False, None, "OpenAI 线路的模型包含控制字符"),
+    ("ideographic-space", "gpt\u30005", False, None, "OpenAI 线路的模型不能包含空白字符"),
+    ("unicode-nel", "gpt\u00855", False, None, "OpenAI 线路的模型不能包含空白字符"),
+    ("anthropic-emoji-200", "😀" * 200, True, "😀" * 200, ""),
+    ("anthropic-emoji-201", "😀" * 201, False, None, "Anthropic 线路的模型超过 200 个字符"),
+    ("anthropic-space", "gpt 5", False, None, "Anthropic 线路的模型不能包含空白字符"),
+)
+
+
+def _kernel_model_accepts(value: str) -> bool:
+    try:
+        ApplicationService._validate_model_id(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _copy_settings_module(folder: Path) -> Path:
+    (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+    target = folder / "modelSettings.ts"
+    target.write_text(
+        _read(SETTINGS).replace('from "@boss-harness/shared"', 'from "./shared.ts"'),
+        encoding="utf-8",
+    )
+    return target
+
+
 def _check_settings_behaviors() -> int:
-    payload = _run_node(NODE_SETTINGS_SCRIPT, [str(ROOT / SETTINGS)])
+    with tempfile.TemporaryDirectory() as directory:
+        target = _copy_settings_module(Path(directory))
+        payload = _run_node(NODE_SETTINGS_SCRIPT, [str(target)])
     if not isinstance(payload, dict):
         raise ValueError("模型配置纯函数结果不是对象")
     expected_env = [
@@ -481,6 +569,21 @@ def _check_settings_behaviors() -> int:
                "anthropic": {"baseUrl": "", "model": ""}, "effort": ""}
     if valid[7] != {"ok": True, "value": minimal}:
         raise ValueError(f"只填模型的合法输入结果不符：{valid[7]!r}")
+    bounds = payload.get("modelBounds", [])
+    if not isinstance(bounds, list) or len(bounds) != len(MODEL_BOUND_EXPECTATIONS):
+        raise ValueError(f"模型码点边界用例数量变化：{len(bounds) if isinstance(bounds, list) else bounds!r}")
+    for index, (item, expected) in enumerate(zip(bounds, MODEL_BOUND_EXPECTATIONS)):
+        label, raw, accepted, normalized, message = expected
+        if not isinstance(item, dict) or item.get("label") != label or item.get("input") != raw:
+            raise ValueError(f"模型码点边界第 {index + 1} 个用例不符：{item!r}")
+        if item.get("codePoints") != len(raw) or item.get("utf16") != len(raw.encode("utf-16-le")) // 2:
+            raise ValueError(f"模型码点边界用例 {label} 的码点 / 码元计数不符：{item!r}")
+        if item.get("ok") is not accepted or item.get("value") != normalized or item.get("message") != message:
+            raise ValueError(f"模型码点边界用例 {label} 结果不符：{item!r}")
+        if _kernel_model_accepts(raw) != (accepted and raw == raw.strip()):
+            raise ValueError(f"模型码点边界用例 {label} 与内核原始输入判定不一致")
+        if _kernel_model_accepts(normalized or "") is not accepted:
+            raise ValueError(f"模型码点边界用例 {label} 的规范化结果与内核不一致")
     if payload.get("keyPlan") != [{"route": "openai", "action": "keep"}, {"route": "anthropic", "action": "clear"}]:
         raise ValueError(f"凭据动作规划不符：{payload.get('keyPlan')!r}")
     view = payload.get("view") or {}
@@ -493,7 +596,7 @@ def _check_settings_behaviors() -> int:
         raise ValueError(f"凭据不可解密时视图仍标记为已设置：{unreadable!r}")
     if payload.get("parse") != [True, True, True, True]:
         raise ValueError(f"持久化解析用例不符：{payload.get('parse')!r}")
-    return 10 + 8 + 1 + 2 + 1 + 4
+    return len(expected_env) + len(valid) + len(bounds) + 1 + 2 + 4
 
 
 NODE_MODEL_FOCUS_SCRIPT = r"""
@@ -518,11 +621,10 @@ def _check_model_focus_behavior() -> int:
 
 
 def _check_store_behaviors() -> int:
-    source = _read(SETTINGS)
     store_source = _read(STORE).replace('from "./modelSettings"', 'from "./modelSettings.ts"')
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        (folder / "modelSettings.ts").write_text(source, encoding="utf-8")
+        _copy_settings_module(folder)
         (folder / "modelSettingsStore.ts").write_text(store_source, encoding="utf-8")
         payload = _run_node(NODE_STORE_SCRIPT, [str(folder / "modelSettingsStore.ts"), directory])
     if not isinstance(payload, dict):
