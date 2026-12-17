@@ -5,7 +5,7 @@ import type {
   RuntimeResourceWaiter,
   RuntimeResourcesReadResponse,
 } from "@boss-harness/protocol";
-import { formatCount, formatDurationMs, safeSlice } from "@boss-harness/shared";
+import { codePointLength, formatCount, formatDurationMs } from "@boss-harness/shared";
 import type { QueuePage } from "./queueMapping";
 import { labeledValue } from "./taskCheck";
 
@@ -72,6 +72,7 @@ export interface CockpitQueue {
 }
 
 const MAX_TEXT = 400;
+const TOOL_DESCRIPTION_LIMIT = 600;
 const REFRESH_METHODS = new Set([
   "turn/started",
   "turn/completed",
@@ -109,6 +110,11 @@ function finite(value: unknown): number | undefined {
 
 function boolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
+}
+
+/** 按 Unicode 码点截断，不切开代理对。 */
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
 }
 
 function compactionSource(value: unknown): AutoCompactionSource | undefined {
@@ -270,7 +276,9 @@ export function readCockpitTools(values: unknown): CockpitTool[] {
     const name = text(value.name, 200);
     // 描述超长时截断并标记省略，避免把半句话当成完整规则；预算内原样保留。
     const rawDescription = typeof value.description === "string" ? value.description : "";
-    const description = rawDescription.length > 600 ? `${safeSlice(rawDescription, 600)}…` : rawDescription;
+    const description = codePointLength(rawDescription) > TOOL_DESCRIPTION_LIMIT
+      ? `${sliceCodePoints(rawDescription, TOOL_DESCRIPTION_LIMIT)}…`
+      : rawDescription;
     const readOnly = boolean(value.readOnly);
     const requiresApproval = boolean(value.requiresApproval);
     const executionMode = value.executionMode === "sequential" || value.executionMode === "parallel" ? value.executionMode : undefined;
