@@ -97,7 +97,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function text(value: unknown, limit = MAX_TEXT): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= limit ? trimmed : undefined;
+  return trimmed && codePointLength(trimmed) <= limit ? trimmed : undefined;
 }
 
 function integer(value: unknown, minimum = 0): number | undefined {
@@ -123,7 +123,11 @@ function compactionSource(value: unknown): AutoCompactionSource | undefined {
 
 function textList(value: unknown, limit = 32): string[] | undefined {
   if (!Array.isArray(value) || value.length > limit) return undefined;
-  const items = value.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= MAX_TEXT);
+  const items = value.filter((item): item is string => {
+    if (typeof item !== "string") return false;
+    const length = codePointLength(item);
+    return length > 0 && length <= MAX_TEXT;
+  });
   return items.length === value.length ? items : undefined;
 }
 

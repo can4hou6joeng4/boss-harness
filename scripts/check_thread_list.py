@@ -4,8 +4,8 @@
 侧栏把条目直接映射为会话：标识用于去重与操作目标，标题与时间用于展示，
 末回合决定状态、失败标记与继续目标。这里固定必填与可选字段的边界、角色与状态
 白名单、失败码与恢复策略，以及重复 id 的拒绝，避免部分可疑列表被展示。
-标题上限与内核一致按 Unicode 码点计数，不按 JS 的 UTF-16 码元，astral 字符不会把
-合法标题误判为超长。
+标题、线路、模型等有界文本与内核一致按 Unicode 码点计数，不按 JS 的 UTF-16 码元，
+astral 字符不会把合法值误判为超长。
 
 切换过分支位置的会话，日志末回合 `lastTurn` 可能属于已放弃的分支：内核另报
 `branchLastTurn`（只由本会话条目推导），桌面端有该字段时按它计算，位置变化后刷新列表。
@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,22 +28,25 @@ APPLICATION = "harness/src/boss_harness/application.py"
 
 FRAGMENTS = (
     'import type { ThreadSummary } from "@boss-harness/protocol";',
+    'import { codePointLength } from "@boss-harness/shared";',
     "const ID_LIMIT = 200;",
     "const TITLE_LIMIT = 500;",
     "const TIME_LIMIT = 64;",
     "const CODE_LIMIT = 120;",
     'const TURN_STATUSES: ReadonlySet<string> = new Set(["running", "completed", "interrupted", "blocked", "error"]);',
     "function text(value: unknown, limit: number): value is string {",
-    'return typeof value === "string" && value.length > 0 && value.length <= limit;',
+    'if (typeof value !== "string") return false;',
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= limit;",
     "function optionalText(value: unknown, limit: number): string | null | undefined {",
     "if (value === undefined || value === null) return null;",
-    'return typeof value === "string" && value.length <= limit ? value : undefined;',
+    "return typeof value === \"string\" && codePointLength(value) <= limit ? value : undefined;",
     "export function threadSummaryOf(value: unknown): ThreadSummary | null {",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
     "const raw = value as Record<string, unknown>;",
     "if (!text(raw.id, ID_LIMIT)) return null;",
-    'if (typeof raw.title !== "string" || [...raw.title].length > TITLE_LIMIT) return null;',
-    'if (typeof raw.updatedAt !== "string" || raw.updatedAt.length > TIME_LIMIT) return null;',
+    'if (typeof raw.title !== "string" || codePointLength(raw.title) > TITLE_LIMIT) return null;',
+    'if (typeof raw.updatedAt !== "string" || codePointLength(raw.updatedAt) > TIME_LIMIT) return null;',
     'if (raw.archived !== undefined && typeof raw.archived !== "boolean") return null;',
     'if (raw.toolPolicy !== undefined && raw.toolPolicy !== "readOnly" && raw.toolPolicy !== "approval") return null;',
     "const provider = optionalText(raw.provider, ID_LIMIT);",
@@ -67,8 +72,8 @@ ORDERED = (
         "export function threadSummaryOf(value: unknown): ThreadSummary | null {",
         'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
         "if (!text(raw.id, ID_LIMIT)) return null;",
-        "[...raw.title].length > TITLE_LIMIT",
-        "raw.updatedAt.length > TIME_LIMIT",
+        "codePointLength(raw.title) > TITLE_LIMIT",
+        "codePointLength(raw.updatedAt) > TIME_LIMIT",
         "raw.archived !== undefined",
         "raw.toolPolicy !== undefined",
         "const provider = optionalText(raw.provider, ID_LIMIT);",
@@ -119,9 +124,58 @@ KERNEL_VIEW = (
 
 LEAF_REFRESH = 'if (event.method === "thread/leafChanged") { void replica.reload(id); void refresh(); return; }'
 
+NODE_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { threadSummaryOf } = await import(pathToFileURL(process.argv[1]).href);
+const emoji = "\u{1F600}";
+const base = { id: "th-1", title: "t", updatedAt: "2026-12-18T00:00:00Z", provider: "openai" };
+const acceptsModel = value => threadSummaryOf({ ...base, model: value })?.model === value;
+const acceptsTitle = value => threadSummaryOf({ ...base, title: value })?.title === value;
+const mixed200 = emoji + "a".repeat(199);
+const mixed201 = emoji + "a".repeat(200);
+process.stdout.write(JSON.stringify([
+  acceptsModel("m".repeat(200)),
+  acceptsModel("m".repeat(201)),
+  acceptsModel(emoji.repeat(101)),
+  acceptsModel(emoji.repeat(200)),
+  acceptsModel(emoji.repeat(201)),
+  acceptsModel(mixed200),
+  acceptsModel(mixed201),
+  acceptsTitle(emoji.repeat(500)),
+  acceptsTitle(emoji.repeat(501)),
+]));
+"""
+
+EXPECTED_BEHAVIOR = (True, False, True, True, False, True, False, True, False)
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def _behavior() -> int:
+    try:
+        result = subprocess.run(
+            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / THREADS)],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 会话列表码点试算超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 会话列表码点试算失败，请核对 Node.js 24+ 与 threadList.ts"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的会话列表码点结果") from None
+    if payload != list(EXPECTED_BEHAVIOR):
+        raise ValueError(f"会话列表码点行为不符：期望 {list(EXPECTED_BEHAVIOR)!r}，实际 {payload!r}")
+    return len(EXPECTED_BEHAVIOR)
 
 
 def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
@@ -156,7 +210,13 @@ def check_thread_list() -> int:
         raise ValueError(f"{THREADS} 必须同时校验 provider、model 与 reasoningEffort")
     if "raw.title.length > TITLE_LIMIT" in source:
         raise ValueError(f"{THREADS} 的标题上限必须按 Unicode 码点计数，不能按 UTF-16 码元")
-    checked += 4
+    if "[...raw.title].length" in source or "raw.updatedAt.length" in source:
+        raise ValueError(f"{THREADS} 的文本上限不得退回 UTF-16 码元或数组展开计数")
+    if "value.length > 0 && value.length <= limit" in source or "value.length <= limit ? value" in source:
+        raise ValueError(f"{THREADS} 的文本助手必须按 Unicode 码点计数")
+    if source.count("codePointLength(") != 4:
+        raise ValueError(f"{THREADS} 的标题、时间、文本与可选文本上限必须各调用一次 codePointLength")
+    checked += 7
     # 两个末回合字段共用一个校验函数：分别内联会让其中一个漏掉字段。
     if source.count("summaryTurnValid(") != 3:
         raise ValueError(f"{THREADS} 的末回合校验必须恰好定义一次并用于 lastTurn 与 branchLastTurn")
@@ -216,10 +276,14 @@ def check_thread_list() -> int:
 def main() -> int:
     try:
         checked = check_thread_list()
+        behavior = _behavior()
     except ValueError as error:
         print(f"会话列表核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"会话列表一致：{checked} 项校验、可选字段、去重、当前分支末回合与位置变化刷新")
+    print(
+        f"会话列表一致：{checked} 项校验、可选字段、去重、当前分支末回合与位置变化刷新；"
+        f"{behavior} 项模型与标题码点行为"
+    )
     return 0
 
 

@@ -1,4 +1,5 @@
 import type { ModelCapabilities, ModelDescriptor } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 const ID_LIMIT = 200;
 const PROVIDER_LIMIT = 100;
@@ -6,7 +7,9 @@ const SOURCE_LIMIT = 100;
 const MAX_EFFORTS = 16;
 
 function text(value: unknown, limit: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= limit;
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= limit;
 }
 
 function capabilitiesOf(value: unknown): ModelCapabilities | null | undefined {
