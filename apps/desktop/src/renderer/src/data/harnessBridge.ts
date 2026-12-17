@@ -86,7 +86,7 @@ import { toolDurationMs } from "./toolTiming";
 import { toolOutcomeBadge } from "./toolOutcome";
 import {
   approvalConsequential, approvalDecision, itemContextEdit, itemResultRef, itemSource, itemText, itemToolName,
-  messageStatus, plainRecord, toolExecutionState, toolStatus,
+  isHarnessNotice, messageStatus, plainRecord, toolExecutionState, toolStatus,
 } from "./itemFields";
 import type { MessageItem, SessionItem } from "./mockData";
 
@@ -559,8 +559,10 @@ export function toMessage(item: ThreadItem): MessageItem | null {
       const text = itemText(item.text);
       const thinking = itemText(item.thinking);
       const status = messageStatus(item.status);
+      const harnessNotice = isHarnessNotice(status, item.revises, item.thinking, item.toolBatchId);
       return { id: item.id, ...(turnId !== undefined ? { turnId } : {}), ...(contextEdit ? { contextEdit } : {}),
-        role: "agent", ...(status ? { status } : {}), paragraphs: text ? [text] : [],
+        role: "agent", ...(status ? { status } : {}), ...(harnessNotice ? { harnessNotice: true } : {}),
+        paragraphs: text ? [text] : [],
         ...(thinking ? { thinkingTime: "思考过程", thinkingContent: thinking } : {}) };
     }
     case "toolCall": {

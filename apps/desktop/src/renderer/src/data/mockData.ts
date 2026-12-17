@@ -170,6 +170,8 @@ export interface MessageItem {
   role: "user" | "agent";
   /** 助手条目的终态；失败或阻断提示不进入后续模型上下文。旧记录缺省。 */
   status?: ThreadItem["status"];
+  /** 失败状态是否由 Harness 终态提示写入；真实流式模型输出保留 revises / thinking / toolBatchId。 */
+  harnessNotice?: boolean;
   content?: string;
   paragraphs?: string[];
   bullets?: string[];

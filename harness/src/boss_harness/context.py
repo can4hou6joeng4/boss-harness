@@ -80,6 +80,19 @@ def _wire_assistant(message: AssistantMessage) -> AssistantMessage:
     return message if blocks == message.blocks else replace(message, blocks=blocks)
 
 
+def harness_notice(item: dict) -> bool:
+    """失败或阻断提示由 Harness 写入，不是模型输出。
+
+    ``TurnRunner.append_agent`` 的终态提示带 ``status="failed"``，载荷只有
+    ``kind`` / ``text`` / ``turnId`` / ``status``；流式模型输出（包括失败、中断或
+    截断的部分输出）经 ``_stream_round`` 写入修订，保留 ``revises`` 与 ``thinking``。
+    旧的无状态助手消息不属于提示，继续按模型输出处理。
+    """
+    return (item.get("kind") == "agentMessage" and item.get("status") == "failed"
+            and not item.get("revises") and "thinking" not in item
+            and not item.get("toolBatchId"))
+
+
 def messages_from_items(items: list[dict],
                         write_tools: frozenset[str] = frozenset({"boss_hr_greet"})) -> tuple[ChatMessage, ...]:
     """把持久条目还原为模型请求。
@@ -552,7 +565,9 @@ class ContextService:
         elif item.get("kind") == "agentMessage" and item.get("status") == "running":
             reason = "不能编辑仍在生成的助手消息。"
         elif item.get("kind") == "agentMessage" and item.get("status") == "failed":
-            reason = "该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"
+            reason = ("该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"
+                      if harness_notice(item) else
+                      "该助手消息是未完成的模型输出，不会进入后续模型上下文，无法编辑。")
         digest = self._context_edit_source_digest(item, edit["entryId"] if edit else None)
         return {"threadId": thread_id, "itemId": item_id, "sourceDigest": digest,
                 "originalText": item["text"], "currentText": current_text,

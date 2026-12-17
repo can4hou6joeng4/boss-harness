@@ -14,22 +14,39 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/context.py"
+SESSION_EXPORT = "harness/src/boss_harness/session_export.py"
+PROTOCOL = "packages/protocol/src/index.ts"
 ITEM_FIELDS = "apps/desktop/src/renderer/src/data/itemFields.ts"
 MOCK_DATA = "apps/desktop/src/renderer/src/data/mockData.ts"
 BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
 EVENTS = "apps/desktop/src/renderer/src/data/harnessEvents.ts"
 CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+DATA_DIR = "apps/desktop/src/renderer/src/data"
+SHARED = "packages/shared/src/index.ts"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness import session_export  # noqa: E402
 from boss_harness.context import (  # noqa: E402
-    ContextService, _context_edit, _is_one_of, _public_checkpoint, messages_from_items)
+    ContextService, _context_edit, _is_one_of, _public_checkpoint, harness_notice,
+    messages_from_items)
 from boss_harness.session import Entry, SessionStore  # noqa: E402
+
+NOTICE_FRAGMENTS = (
+    "def harness_notice(item: dict) -> bool:",
+    'return (item.get("kind") == "agentMessage" and item.get("status") == "failed"',
+    'and not item.get("revises") and "thinking" not in item',
+    'and not item.get("toolBatchId"))',
+)
+EXPORT_NOTICE_FRAGMENTS = (
+    "from boss_harness.context import harness_notice as _harness_notice, tool_execution_status",
+)
 
 ACTIVE_SUMMARY_ORDER = (
     "def active_summary_job_id(self, thread_id: str, *, entries: list[dict] | None = None) -> str | None:",
@@ -100,27 +117,40 @@ READ_FRAGMENTS = (
     'elif item.get("kind") == "agentMessage" and item.get("status") == "running":',
     'reason = "不能编辑仍在生成的助手消息。"',
     'elif item.get("kind") == "agentMessage" and item.get("status") == "failed":',
-    'reason = "该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"',
+    'reason = ("该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"',
+    "if harness_notice(item) else",
+    '"该助手消息是未完成的模型输出，不会进入后续模型上下文，无法编辑。")',
     '"canEdit": reason is None, "reason": reason}',
 )
 MESSAGE_FRAGMENTS = (
     ("/** 助手条目的终态；失败或阻断提示不进入后续模型上下文。旧记录缺省。 */", MOCK_DATA),
     ('status?: ThreadItem["status"];', MOCK_DATA),
+    ("/** 失败状态是否由 Harness 终态提示写入；真实流式模型输出保留 revises / thinking / toolBatchId。 */", MOCK_DATA),
+    ("harnessNotice?: boolean;", MOCK_DATA),
+    ("/** 流式模型输出修订的原条目 id；Harness 失败或阻断提示没有该字段。 */", PROTOCOL),
+    ("revises?: string;", PROTOCOL),
     ("export function messageStatus(value: unknown): ThreadItem[\"status\"] {", ITEM_FIELDS),
     ("export function toolStatus(value: unknown): ThreadItem[\"status\"] {", ITEM_FIELDS),
     ("return messageStatus(value);", ITEM_FIELDS),
+    ("export function isHarnessNotice(status: ThreadItem[\"status\"], revises: unknown,", ITEM_FIELDS),
+    ('return status === "failed" && !itemText(revises) && thinking === undefined && !itemText(toolBatchId);', ITEM_FIELDS),
     ("const status = messageStatus(item.status);", BRIDGE),
-    ('role: "agent", ...(status ? { status } : {}), paragraphs: text ? [text] : [],', BRIDGE),
+    ("const harnessNotice = isHarnessNotice(status, item.revises, item.thinking, item.toolBatchId);", BRIDGE),
+    ('role: "agent", ...(status ? { status } : {}), ...(harnessNotice ? { harnessNotice: true } : {}),', BRIDGE),
     ("const status = messageStatus(params.status);", EVENTS),
-    ("thinking: itemText(params.thinking) ?? before?.thinkingContent, status });", EVENTS),
+    ("revises?: string; toolBatchId?: string;", EVENTS),
+    ("revises: itemText(params.revises), toolBatchId: itemText(params.toolBatchId) });", EVENTS),
     ("if (status) item.status = status; else delete item.status;", EVENTS),
+    ("if (message?.harnessNotice) item.harnessNotice = true; else delete item.harnessNotice;", EVENTS),
     ('const canEditContext = (item: MessageItem) => !simulateLocal && !running && item.status !== "failed"', CONVERSATION),
-    ('{item.status === "failed" && !item.contextEdit && <span className="context-edit-badge excluded">失败或阻断提示，不会进入后续模型上下文</span>}', CONVERSATION),
+    ('{item.status === "failed" && !item.contextEdit && (', CONVERSATION),
+    ('? "失败或阻断提示，不会进入后续模型上下文"', CONVERSATION),
+    (': "未完成的模型输出，不会进入后续模型上下文"}', CONVERSATION),
 )
 
 STATUS_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { messageStatus } = await import(pathToFileURL(process.argv[1]).href);
+const { isHarnessNotice, messageStatus } = await import(pathToFileURL(process.argv[1]).href);
 const cases = [
   messageStatus("running") === "running",
   messageStatus("completed") === "completed",
@@ -130,6 +160,59 @@ const cases = [
   messageStatus(null) === undefined,
   messageStatus({ status: "failed" }) === undefined,
   messageStatus(1) === undefined,
+  isHarnessNotice("failed", undefined, undefined, undefined) === true,
+  isHarnessNotice("completed", undefined, undefined, undefined) === false,
+  isHarnessNotice(undefined, undefined, undefined, undefined) === false,
+  isHarnessNotice("failed", "r1", undefined, undefined) === false,
+  isHarnessNotice("failed", undefined, "", undefined) === false,
+  isHarnessNotice("failed", undefined, undefined, "b1") === false,
+  isHarnessNotice("failed", "", "", "") === false,
+  isHarnessNotice("failed", null, null, null) === false,
+];
+process.stdout.write(JSON.stringify({ cases }));
+"""
+NOTICE_BRIDGE_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const [bridgePath, eventsPath] = process.argv.slice(1);
+const { toMessage } = await import(pathToFileURL(bridgePath).href);
+const { reduceHarnessEvent } = await import(pathToFileURL(eventsPath).href);
+const partial = toMessage({
+  id: "a1", threadId: "t", turnId: "turn-1", kind: "agentMessage",
+  text: "模型已输出的半截正文", thinking: "思考中", revises: "a1", status: "failed",
+});
+const notice = toMessage({
+  id: "n1", threadId: "t", turnId: "turn-1", kind: "agentMessage",
+  text: "模型调用失败：连接中断", status: "failed",
+});
+const done = toMessage({
+  id: "d1", threadId: "t", turnId: "turn-1", kind: "agentMessage",
+  text: "完整回复", status: "completed",
+});
+const livePartial = reduceHarnessEvent([], {
+  method: "item/completed",
+  params: { threadId: "t", turnId: "turn-1", itemId: "a1", kind: "agentMessage",
+    text: "模型已输出的半截正文", thinking: "思考中", revises: "a1", status: "failed" },
+});
+const liveNotice = reduceHarnessEvent([], {
+  method: "item/completed",
+  params: { threadId: "t", turnId: "turn-1", itemId: "n1", kind: "agentMessage",
+    text: "模型调用失败：连接中断", status: "failed" },
+});
+const liveDone = reduceHarnessEvent([], {
+  method: "item/completed",
+  params: { threadId: "t", turnId: "turn-1", itemId: "d1", kind: "agentMessage",
+    text: "完整回复", status: "completed" },
+});
+const cases = [
+  partial?.status === "failed" && partial.harnessNotice === undefined,
+  notice?.status === "failed" && notice.harnessNotice === true,
+  done?.status === "completed" && done.harnessNotice === undefined,
+  livePartial.length === 1 && livePartial[0].status === "failed"
+    && livePartial[0].harnessNotice === undefined,
+  liveNotice.length === 1 && liveNotice[0].status === "failed"
+    && liveNotice[0].harnessNotice === true,
+  liveDone.length === 1 && liveDone[0].status === "completed"
+    && liveDone[0].harnessNotice === undefined,
 ];
 process.stdout.write(JSON.stringify({ cases }));
 """
@@ -462,20 +545,33 @@ def _notice_edit_checks() -> int:
         store.append(thread, Entry(type="item", id="failed", payload={
             "kind": "agentMessage", "text": "模型调用失败：网络中断",
             "status": "failed", "turnId": "turn-1"}))
+        store.append(thread, Entry(type="item", id="stream", payload={
+            "kind": "agentMessage", "text": "", "status": "running", "turnId": "turn-1"}))
+        store.append(thread, Entry(type="item", id="stream-final", payload={
+            "kind": "agentMessage", "text": "模型已输出的半截正文", "thinking": "思考中",
+            "revises": "stream", "status": "failed", "turnId": "turn-1"}))
         store.append(thread, Entry(type="item", id="done", payload={
             "kind": "agentMessage", "text": "已完成", "status": "completed", "turnId": "turn-1"}))
         store.append(thread, Entry(type="item", id="legacy", payload={
             "kind": "agentMessage", "text": "旧记录", "turnId": "turn-1"}))
         store.record_turn(thread, "turn-1", "error")
         reason = "该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"
+        partial_reason = "该助手消息是未完成的模型输出，不会进入后续模型上下文，无法编辑。"
         read = service.context_edit_read(thread, "failed")
         checked += _expect_value(
             (read["canEdit"], read["excluded"], read["reason"]),
             (False, False, reason), "失败提示读取")
+        partial = service.context_edit_read(thread, "stream")
+        checked += _expect_value(
+            (partial["canEdit"], partial["excluded"], partial["reason"]),
+            (False, False, partial_reason), "未完成模型输出读取")
         before = store.read_entries(thread)
         checked += _expect_error(
             lambda: service.context_edit(thread, "failed", "替换", read["sourceDigest"]),
             reason, "失败提示拒绝编辑")
+        checked += _expect_error(
+            lambda: service.context_edit(thread, "stream", "替换", partial["sourceDigest"]),
+            partial_reason, "未完成模型输出拒绝编辑")
         after = store.read_entries(thread)
         checked += _expect_value(
             (len(after), any(entry.get("type") == "context_edit" for entry in after)),
@@ -484,6 +580,16 @@ def _notice_edit_checks() -> int:
         checked += _expect_value(
             [type(message).__name__ for message in history],
             ["UserMessage", "AssistantMessage", "AssistantMessage"], "失败提示不进历史")
+        checked += _expect_value(
+            (harness_notice({"kind": "agentMessage", "status": "failed"}),
+             harness_notice({"kind": "agentMessage", "status": "completed"}),
+             harness_notice({"kind": "agentMessage", "status": "failed", "revises": "r1"}),
+             harness_notice({"kind": "agentMessage", "status": "failed", "thinking": ""}),
+             harness_notice({"kind": "agentMessage", "status": "failed", "toolBatchId": "b1"}),
+             harness_notice({"kind": "agentMessage", "text": "旧记录"}),
+             harness_notice({"kind": "userMessage", "status": "failed"}),
+             session_export._harness_notice is harness_notice),
+            (True, False, False, False, False, False, False, True), "Harness 提示判据")
         completed = service.context_edit_read(thread, "done")
         checked += _expect_value((completed["canEdit"], completed["reason"]), (True, None),
                                  "正常助手可编辑")
@@ -519,10 +625,46 @@ def _notice_edit_checks() -> int:
         payload = json.loads(result.stdout)
     except ValueError:
         raise ValueError("Node 未返回有效的消息状态结果") from None
-    if payload.get("cases") != [True] * 8:
+    if payload.get("cases") != [True] * 16:
         raise ValueError(f"消息状态校验用例不符：{payload.get('cases')!r}")
-    checked += 8
-    return checked
+    checked += 16
+    return checked + _notice_bridge_checks()
+
+
+def _notice_bridge_checks() -> int:
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        protocol_uri = (ROOT / PROTOCOL).as_uri()
+        shared_uri = (ROOT / SHARED).as_uri()
+        for path in (ROOT / DATA_DIR).glob("*.ts"):
+            text = path.read_text(encoding="utf-8")
+            text = re.sub(r'"\./([A-Za-z0-9_]+)"', r'"./\1.ts"', text)
+            text = text.replace('"@boss-harness/protocol"', json.dumps(protocol_uri))
+            text = text.replace('"@boss-harness/shared"', json.dumps(shared_uri))
+            (folder / path.name).write_text(text, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", NOTICE_BRIDGE_SCRIPT,
+                 str(folder / "harnessBridge.ts"), str(folder / "harnessEvents.ts")],
+                cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 失败提示映射校验超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 失败提示映射校验失败，请核对 Node.js 24+ 与数据模块"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的失败提示映射结果") from None
+    if payload.get("cases") != [True] * 6:
+        raise ValueError(f"失败提示映射用例不符：{payload.get('cases')!r}")
+    return 6
 
 
 def check_context_edits() -> int:
@@ -534,6 +676,11 @@ def check_context_edits() -> int:
                       APPLY_FRAGMENTS, DIGEST_FRAGMENTS, READ_FRAGMENTS,
                       EDIT_ENTRY_FRAGMENTS, CHECKPOINT_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
+    checked += _expect(NOTICE_FRAGMENTS, module, MODULE)
+    export_module = _read(SESSION_EXPORT)
+    checked += _expect(EXPORT_NOTICE_FRAGMENTS, export_module, SESSION_EXPORT)
+    if "def _harness_notice(" in export_module:
+        raise ValueError(f"{SESSION_EXPORT} 不得重复定义 Harness 提示判据")
     checked += sum(_expect((fragment,), _read(path), path) for fragment, path in MESSAGE_FRAGMENTS)
     # 编辑入口：校验现状与摘要，再构造提交后响应；响应校验必须先于落盘。
     checked += _ordered(

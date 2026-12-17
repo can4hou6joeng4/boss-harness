@@ -13,6 +13,7 @@ export interface HarnessEvent {
   params?: {
     threadId?: string; turnId?: string; itemId?: string; kind?: ThreadItem["kind"];
     text?: string; delta?: string; message?: string; thinking?: string;
+    revises?: string; toolBatchId?: string;
     status?: string; toolName?: string; arguments?: Record<string, unknown>;
     /** 工具事件的执行状态；内核旧版本缺省，渲染层按未知处理。 */
     executionState?: string;
@@ -79,9 +80,11 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
       const status = messageStatus(params.status);
       const message = toMessage({ id, threadId: params.threadId ?? "", turnId,
         kind: params.kind, text: itemText(params.text) ?? before?.paragraphs?.join(""),
-        thinking: itemText(params.thinking) ?? before?.thinkingContent, status });
+        thinking: itemText(params.thinking) ?? before?.thinkingContent, status,
+        revises: itemText(params.revises), toolBatchId: itemText(params.toolBatchId) });
       item = { ...item, ...message };
       if (status) item.status = status; else delete item.status;
+      if (message?.harnessNotice) item.harnessNotice = true; else delete item.harnessNotice;
       break;
     }
     case "approval/decided": {
