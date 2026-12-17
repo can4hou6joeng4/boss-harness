@@ -6,7 +6,7 @@
  * 非字符串的会话标识会污染错误缓存与提示归属。无法识别的通知整条丢弃，
  * 保留上一次有效提示。
  */
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
 const ID_LIMIT = 200;
 /** 提示条是单行摘要：折叠空白并按字符上限截断，避免损坏正文撑破布局。 */
@@ -20,10 +20,14 @@ export interface SessionErrorNotice {
   message: string;
 }
 
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
 function compact(value: string): string {
   const collapsed = value.replace(/\s+/g, " ").trim();
-  if (collapsed.length <= MESSAGE_LIMIT) return collapsed;
-  return `${safeSlice(collapsed, MESSAGE_LIMIT - 1).trimEnd()}…`;
+  if (codePointLength(collapsed) <= MESSAGE_LIMIT) return collapsed;
+  return `${sliceCodePoints(collapsed, MESSAGE_LIMIT - 1).trimEnd()}…`;
 }
 
 /**
