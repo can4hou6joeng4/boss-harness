@@ -15,6 +15,9 @@ import io
 import json
 from pathlib import Path
 import sys
+import threading
+import time
+from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/rpc.py"
@@ -28,6 +31,8 @@ from boss_harness.rpc import (  # noqa: E402
     FrameTooLargeError,
     JsonRpcServer,
     RpcError,
+    _MAX_TIMER_DELAY_SECONDS,
+    _RequestExpiry,
     _decode_json_frame,
     describe_failure,
 )
@@ -35,6 +40,7 @@ from boss_harness.rpc import (  # noqa: E402
 CONSTANT_FRAGMENTS = (
     "MAX_FRAME_BYTES = 8 * 1024 * 1024\n",
     "MAX_JSON_DEPTH = 64\n",
+    "_MAX_TIMER_DELAY_SECONDS = threading.TIMEOUT_MAX\n",
     "Handler = Callable[[dict[str, Any] | None], Any]\n",
 )
 REASON_FRAGMENTS = (
@@ -69,7 +75,7 @@ ERROR_FRAGMENTS = (
 SERVER_FRAGMENTS = (
     "self._write_lock = threading.Lock()",
     "self._pending_lock = threading.Lock()",
-    "self._pending: dict[str, tuple[Future, threading.Timer]] = {}",
+    "self._pending: dict[str, tuple[Future, _RequestExpiry]] = {}",
     "self._closed = False",
     "self.opt_out_notifications: frozenset[str] = frozenset()",
     "self.before_dispatch: Callable[[str], None] | None = None",
@@ -77,7 +83,7 @@ SERVER_FRAGMENTS = (
 REQUEST_FRAGMENTS = (
     "if method in self.opt_out_notifications:",
     'request_id = "server-" + uuid.uuid4().hex',
-    "timer.daemon = True",
+    "timer = _RequestExpiry(timeout, expire)",
     "if self._closed:",
     'raise ConnectionError("连接已关闭")',
     "self._pending[request_id] = (future, timer)",
@@ -87,6 +93,27 @@ REQUEST_FRAGMENTS = (
     "if not future.done():",
     'future.set_exception(error or ConnectionError("请求已取消"))',
     'self.cancel_request(request_id, ConnectionError("客户端连接已断开"))',
+)
+EXPIRY_FRAGMENTS = (
+    "class _RequestExpiry:",
+    "if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))",
+    "or not math.isfinite(timeout)):",
+    'raise ValueError("客户端请求期限必须是有限秒数")',
+    "if not math.isfinite(max_delay) or max_delay <= 0:",
+    'raise ValueError("客户端请求计时器单次上限必须是正的有限秒数")',
+    "self._deadline = (clock or time.monotonic)() + float(timeout)",
+    "self._timer_factory = timer_factory or threading.Timer",
+    "remaining = self._deadline - self._clock()",
+    "delay = min(max(0.0, remaining), self._max_delay)",
+    "timer = self._timer_factory(delay, self._wake)",
+    "timer.daemon = True",
+    "self._timer = timer",
+    "if self._deadline - self._clock() <= 0:",
+    "self._finished = True",
+    "self._on_expire()",
+    "def cancel(self) -> None:",
+    "if timer is not None:",
+    "timer.cancel()",
 )
 WRITE_FRAGMENTS = (
     'encoded = json.dumps(frame, ensure_ascii=False, allow_nan=False) + "\\n"',
@@ -184,6 +211,7 @@ def check_rpc() -> int:
     checked += _expect(ERROR_FRAGMENTS, module, MODULE)
     checked += _expect(SERVER_FRAGMENTS, module, MODULE)
     checked += _expect(REQUEST_FRAGMENTS, module, MODULE)
+    checked += _expect(EXPIRY_FRAGMENTS, module, MODULE)
     checked += _expect(WRITE_FRAGMENTS, module, MODULE)
     checked += _expect(RESPONSE_FRAGMENTS, module, MODULE)
     checked += _expect(SERVE_FRAGMENTS, module, MODULE)
@@ -232,6 +260,9 @@ def check_rpc() -> int:
         raise ValueError(f"{MODULE} 的诊断只能写入 stderr")
     if "allow_nan=True" in module:
         raise ValueError(f"{MODULE} 不得写出非有限数值")
+    if "threading.Timer(" in module:
+        raise ValueError(f"{MODULE} 不得直接创建可能溢出的 threading.Timer")
+    checked += 1
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
     return checked + 1
@@ -290,6 +321,52 @@ def _server() -> tuple[JsonRpcServer, io.StringIO]:
     out = io.StringIO()
     server._out = out
     return server, out
+
+
+class _FakeClock:
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class _FakeTimer:
+    def __init__(self, delay: float, callback: Callable[[], None]) -> None:
+        self.delay = delay
+        self.callback = callback
+        self.daemon = False
+        self.started = False
+        self.cancelled = False
+
+    def start(self) -> None:
+        self.started = True
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    def fire(self) -> None:
+        self.callback()
+
+
+def _expiry_driver(timeout: float, *, max_delay: float = 100.0):
+    clock = _FakeClock()
+    timers: list[_FakeTimer] = []
+    expired: list[float] = []
+
+    def factory(delay: float, callback: Callable[[], None]) -> _FakeTimer:
+        timer = _FakeTimer(delay, callback)
+        timers.append(timer)
+        return timer
+
+    expiry = _RequestExpiry(
+        timeout,
+        lambda: expired.append(clock.now),
+        clock=clock,
+        timer_factory=factory,
+        max_delay=max_delay,
+    )
+    return expiry, clock, timers, expired
 
 
 def _frames(out: io.StringIO) -> list[dict]:
@@ -504,6 +581,200 @@ def _behavior_checks() -> int:
         checked += 1
     finally:
         server.close()
+    # 请求到期调度：按真实单调时钟期限分段续排，不把一次唤醒当成到期。
+    checked += _expect_value(
+        0 < _MAX_TIMER_DELAY_SECONDS <= threading.TIMEOUT_MAX,
+        True, "单次等待上限")
+    expiry, clock, timers, expired = _expiry_driver(30.0)
+    expiry.start()
+    checked += _expect_value(len(timers), 1, "上限内只排一次")
+    checked += _expect_value(timers[0].delay, 30.0, "上限内使用真实延迟")
+    checked += _expect_value(timers[0].daemon, True, "请求计时器是守护线程")
+    checked += _expect_value(timers[0].started, True, "请求计时器已启动")
+    checked += _expect_value(expired, [], "未到期不触发回调")
+    clock.now += 30.0
+    timers[0].fire()
+    checked += _expect_value(expired, [1030.0], "上限内到期只触发一次")
+    timers[0].fire()
+    checked += _expect_value(expired, [1030.0], "到期后重复唤醒不再触发")
+    checked += _expect_value(len(timers), 1, "到期后不再续排")
+
+    expiry, clock, timers, expired = _expiry_driver(100.0)
+    expiry.start()
+    checked += _expect_value(timers[0].delay, 100.0, "恰好等于单次上限")
+    clock.now += 100.0
+    timers[0].fire()
+    checked += _expect_value(expired, [1100.0], "恰好上限到期")
+    checked += _expect_value(len(timers), 1, "恰好上限不再续排")
+
+    expiry, clock, timers, expired = _expiry_driver(100.25)
+    expiry.start()
+    clock.now += 100.0
+    timers[0].fire()
+    checked += _expect_value([timer.delay for timer in timers], [100.0, 0.25],
+                             "超上限边界续排")
+    clock.now += 0.25
+    timers[1].fire()
+    checked += _expect_value(expired, [1100.25], "超上限边界到期")
+    checked += _expect_value(len(timers), 2, "超上限边界到期不再续排")
+
+    expiry, clock, timers, expired = _expiry_driver(250.0)
+    expiry.start()
+    clock.now += 100.0
+    timers[0].fire()
+    chamber = [timer.delay for timer in timers]
+    checked += _expect_value(chamber, [100.0, 100.0], "跨段续排第二段")
+    checked += _expect_value(expired, [], "跨段首段未到期")
+    clock.now += 100.0
+    timers[1].fire()
+    checked += _expect_value([timer.delay for timer in timers], [100.0, 100.0, 50.0],
+                             "跨段续排收尾")
+    checked += _expect_value(expired, [], "跨段第二段未到期")
+    clock.now += 50.0
+    timers[2].fire()
+    checked += _expect_value(expired, [1250.0], "跨段真实期限到期")
+    checked += _expect_value(len(timers), 3, "跨段到期不再续排")
+
+    expiry, clock, timers, expired = _expiry_driver(150.0)
+    expiry.start()
+    clock.now = 1010.0
+    timers[0].fire()
+    checked += _expect_value([timer.delay for timer in timers], [100.0, 100.0],
+                             "提前唤醒按剩余时间续排")
+    clock.now = 990.0
+    timers[1].fire()
+    checked += _expect_value([timer.delay for timer in timers], [100.0, 100.0, 100.0],
+                             "时钟回拨继续按剩余时间续排")
+    checked += _expect_value(expired, [], "提前唤醒与回拨不误触发")
+    clock.now = 1150.0
+    timers[2].fire()
+    checked += _expect_value(expired, [1150.0], "真实期限到达触发")
+
+    expiry, _clock, timers, expired = _expiry_driver(250.0)
+    expiry.start()
+    expiry.cancel()
+    expiry.cancel()
+    checked += _expect_value(timers[0].cancelled, True, "取消清除当前计时器")
+    timers[0].fire()
+    checked += _expect_value(expired, [], "取消后不触发")
+    checked += _expect_value(len(timers), 1, "取消后不续排")
+
+    expiry, _clock, timers, _expired = _expiry_driver(30.0)
+    expiry.cancel()
+    expiry.start()
+    checked += _expect_value(timers, [], "启动前取消不排计时器")
+    expiry, _clock, timers, _expired = _expiry_driver(30.0)
+    expiry.start()
+    _expect_raises(lambda: expiry.start(), RuntimeError, "重复启动")
+    checked += 1
+
+    for invalid, label in ((float("nan"), "NaN 期限"), (float("inf"), "无穷期限"),
+                           (True, "布尔期限")):
+        _expect_error(
+            lambda invalid=invalid: _RequestExpiry(invalid, lambda: None),
+            "客户端请求期限必须是有限秒数", label)
+        checked += 1
+    _expect_error(
+        lambda: _RequestExpiry(1.0, lambda: None, max_delay=0),
+        "客户端请求计时器单次上限必须是正的有限秒数", "非正单次上限")
+    checked += 1
+
+    expiry, clock, timers, expired = _expiry_driver(0.0)
+    expiry.start()
+    checked += _expect_value(expired, [], "已到期仍异步触发")
+    timers[0].fire()
+    checked += _expect_value(expired, [1000.0], "零期限到期")
+
+    clock = _FakeClock()
+    attempts: list[_FakeTimer] = []
+    expired = []
+
+    def failing_factory(delay: float, callback: Callable[[], None]) -> _FakeTimer:
+        timer = _FakeTimer(delay, callback)
+        if attempts:
+            def fail_start() -> None:
+                raise RuntimeError("续排失败")
+            timer.start = fail_start
+        attempts.append(timer)
+        return timer
+
+    expiry = _RequestExpiry(
+        250.0, lambda: expired.append(clock.now),
+        clock=clock, timer_factory=failing_factory, max_delay=100.0,
+    )
+    expiry.start()
+    clock.now += 10.0
+    attempts[0].fire()
+    checked += _expect_value(len(attempts), 2, "续排计时器已创建")
+    checked += _expect_value(expired, [1010.0], "续排启动失败 fail closed")
+    expiry.cancel()
+    checked += _expect_value(len(attempts), 2, "续排失败后不继续排")
+
+    clock = _FakeClock()
+    attempts = []
+    expired = []
+
+    def raising_factory(delay: float, callback: Callable[[], None]) -> _FakeTimer:
+        timer = _FakeTimer(delay, callback)
+        if attempts:
+            raise RuntimeError("续排创建失败")
+        attempts.append(timer)
+        return timer
+
+    expiry = _RequestExpiry(
+        250.0, lambda: expired.append(clock.now),
+        clock=clock, timer_factory=raising_factory, max_delay=100.0,
+    )
+    expiry.start()
+    clock.now += 10.0
+    attempts[0].fire()
+    checked += _expect_value(expired, [1010.0], "续排创建失败 fail closed")
+    expiry.cancel()
+    checked += _expect_value(len(attempts), 1, "续排创建失败后不继续排")
+
+    # 端到端：拒绝非有限期限，正常短期限到期，超大期限不产生计时线程异常。
+    server, out = _server()
+    try:
+        _expect_error(
+            lambda: server.request("approval", {}, timeout=float("nan")),
+            "客户端请求期限必须是有限秒数", "请求拒绝非有限期限")
+        checked += 1
+        checked += _expect_value(len(_frames(out)), 0, "非有限期限不写出请求")
+        checked += _expect_value(server._pending, {}, "非有限期限不登记等待者")
+    finally:
+        server.close()
+
+    server, out = _server()
+    try:
+        short = server.request("approval", {}, timeout=0.03)
+        error = _expect_raises(lambda: short.future.result(timeout=1), TimeoutError, "真实超时")
+        checked += _expect_value(str(error), "客户端请求已过期", "真实超时文案")
+        checked += _expect_value(server._pending, {}, "真实超时清理等待者")
+    finally:
+        server.close()
+
+    server, out = _server()
+    captured: list[tuple[str, str]] = []
+    previous_hook = threading.excepthook
+    threading.excepthook = (
+        lambda args: captured.append((args.exc_type.__name__, str(args.exc_value))))
+    try:
+        for index, timeout in enumerate((threading.TIMEOUT_MAX + 1, 1e12)):
+            pending = server.request("approval", {"index": index}, timeout=timeout)
+            time.sleep(0.05)
+            checked += _expect_value(pending.future.done(), False,
+                                     f"超大期限保持等待 {timeout!r}")
+            checked += _expect_value(captured, [], f"超大期限不溢出 {timeout!r}")
+            checked += _expect_value(len(server._pending), 1, "超大期限保持登记")
+            checked += _expect_value(server.cancel_request(pending.id, ConnectionError("取消")),
+                                     True, "超大期限可取消")
+            checked += _expect_value(len(server._pending), 0, "超大期限取消后清理")
+        time.sleep(0.05)
+        checked += _expect_value(captured, [], "超大期限取消后无未捕获异常")
+    finally:
+        server.close()
+        threading.excepthook = previous_hook
+
     # 计时器启动失败必须 fail closed：写出请求但不留等待者。
     server, out = _server()
     real_timer = rpc_module.threading.Timer

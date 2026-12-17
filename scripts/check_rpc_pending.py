@@ -3,7 +3,8 @@
 
 `JsonRpcServer.request` / `cancel_request` / `close` / `_receive_response` 管理
 内核发起的客户端请求（审批等）。`pending` 注册必须在写出之前、`_write` 失败
-必须取消并重抛、计时器启动失败必须 fail closed；`Future` 的完成与 `Timer`
+必须取消并重抛、计时器启动失败必须 fail closed；请求期限超过平台单次等待上限
+时必须按单调时钟分段续排而不是在计时线程中溢出；`Future` 的完成与 `Timer`
 的取消必须在 `_pending_lock` 之外触发，否则完成回调再次进入 server 会死锁；
 `close` 在锁内取快照、锁外逐个取消。`_dispatch` 的错误帧与成功帧各自降级为
 `RESPONSE_TOO_LARGE` / `RESPONSE_INVALID`，带 id 回退到无 id，且绝不重跑 handler。
@@ -25,8 +26,7 @@ REQUEST_ORDER = (
     "future: Future = Future()",
     "def expire() -> None:",
     'self.cancel_request(request_id, TimeoutError("客户端请求已过期"))',
-    "timer = threading.Timer(timeout, expire)",
-    "timer.daemon = True",
+    "timer = _RequestExpiry(timeout, expire)",
     "with self._pending_lock:",
     "if self._closed:",
     'raise ConnectionError("连接已关闭")',
@@ -38,6 +38,37 @@ REQUEST_ORDER = (
     "except Exception:",
     'self.cancel_request(request_id, TimeoutError("客户端请求计时器未能启动"))',
     "return ServerRequest(request_id, future)",
+)
+EXPIRY_ORDER = (
+    "class _RequestExpiry:",
+    "if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))",
+    "or not math.isfinite(timeout)):",
+    'raise ValueError("客户端请求期限必须是有限秒数")',
+    "if not math.isfinite(max_delay) or max_delay <= 0:",
+    'raise ValueError("客户端请求计时器单次上限必须是正的有限秒数")',
+    "self._deadline = (clock or time.monotonic)() + float(timeout)",
+    "self._timer_factory = timer_factory or threading.Timer",
+    "def _arm_locked(self) -> Any:",
+    "delay = min(max(0.0, remaining), self._max_delay)",
+    "timer = self._timer_factory(delay, self._wake)",
+    "timer.daemon = True",
+    "self._timer = timer",
+    "def start(self) -> None:",
+    "timer = self._arm_locked()",
+    "timer.start()",
+    "def _wake(self) -> None:",
+    "timer = None",
+    "if self._deadline - self._clock() <= 0:",
+    "self._finished = True",
+    "if timer is not None:",
+    "timer.start()",
+    "except Exception:",
+    "self._on_expire()",
+    "if timer is None:",
+    "self._on_expire()",
+    "def cancel(self) -> None:",
+    "timer = self._timer",
+    "timer.cancel()",
 )
 CANCEL_ORDER = (
     "def cancel_request(self, request_id: str, error: Exception | None = None) -> bool:",
@@ -140,6 +171,15 @@ def _method(tree: ast.Module, source: str, name: str) -> str:
     raise ValueError(f"缺少方法 JsonRpcServer.{name}")
 
 
+def _class_source(tree: ast.Module, source: str, name: str) -> str:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == name:
+            segment = ast.get_source_segment(source, node)
+            if segment is not None:
+                return segment
+    raise ValueError(f"缺少类 {name}")
+
+
 def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     position = -1
     for fragment in fragments:
@@ -160,7 +200,9 @@ def check_rpc_pending() -> int:
     too_large = _method(tree, source, "_respond_too_large")
     invalid = _method(tree, source, "_respond_invalid")
     dispatch = _method(tree, source, "_dispatch")
+    expiry = _class_source(tree, source, "_RequestExpiry")
     checked = _ordered(REQUEST_ORDER, request, MODULE)
+    checked += _ordered(EXPIRY_ORDER, expiry, MODULE)
     checked += _ordered(CANCEL_ORDER, cancel, MODULE)
     checked += _ordered(CLOSE_ORDER, close, MODULE)
     checked += _ordered(RECEIVE_ORDER, receive, MODULE)
@@ -183,8 +225,14 @@ def check_rpc_pending() -> int:
     if "\n            raise\n        try:" not in request:
         raise ValueError(f"{MODULE} 的写出失败必须重新抛出")
     checked += 1
-    if request.count("timer.daemon = True") != 1 or request.index("timer.daemon = True") > request.index("timer.start()"):
-        raise ValueError(f"{MODULE} 的计时器必须为守护线程并先设置后启动")
+    if "threading.Timer(" in request:
+        raise ValueError(f"{MODULE} 的请求不得直接创建可能溢出的 threading.Timer")
+    checked += 1
+    if expiry.count("timer.daemon = True") != 1:
+        raise ValueError(f"{MODULE} 的请求计时器必须为守护线程")
+    checked += 1
+    if expiry.count("self._on_expire()") != 2:
+        raise ValueError(f"{MODULE} 的到期与续排失败路径必须各触发一次回调")
     checked += 1
     # 取消：锁内只 pop，Timer 与 Future 在锁外处理。
     if cancel.count("with self._pending_lock:") != 1:
