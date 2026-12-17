@@ -1,3 +1,10 @@
+## 0.2.0-rc.1210 - 2026-12-17
+
+- 本地连接检查不再固定宣称仅兼容 v1 JSON 契约（[Issue #4585](https://github.com/can4hou6joeng4/boss-harness/issues/4585)）：宿主自 rc.1187 起同时支持 `boss-agent-cli` 的 `1.0` 与 `2.0` 七键信封，但 `ConnectionChecks._run()` 在 `schema --format mcp-tools` 成功后仍报告「CLI 可执行，v1 JSON 契约有效」，让排查连接问题的用户误以为 CLI 2.0 兼容尚未启用。现在成功文案改为「CLI 可执行，JSON 契约有效」；schema 成功判据、失败码与脱敏、`binarySource`、后续本地 `status` 登录态读取、风控锁投影和在线验证保持不变。
+- `scripts/check_connections.py` 结构检查从 54 项扩展到 57 项、行为保持 94 项，固定本地 `schema --format mcp-tools` 调用与不绑定版本的 ready 文案，并反向断言源码不再出现「v1 JSON」；同步技术参考的说明与计数。README 与使用指南正文不变（使用指南仅随候选版本更新版本行）。
+- 验证：`python3 scripts/check_connections.py`、`npm ci`、完整 366 项 `npm run check`、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。未调用真实模型、招聘 CLI 或招聘平台，验证范围仅限连接检查服务与离线脚本。
+- 源码候选更新为 npm `0.2.0-rc.1210` 和 Python `0.2.0rc1210`。本条不代表已发布。
+
 ## 0.2.0-rc.1209 - 2026-12-17
 
 - CLI 2.0 参数错误不再被误判为契约错配（[Issue #4583](https://github.com/can4hou6joeng4/boss-harness/issues/4583)）：`BossCliTool.call` 此前对 `schema_version="2.0"` 的成功与失败回执一律要求 `command` 精确等于本地叶子，而上游 4.0.0 的迁移契约允许失败回执保留已确定的最深祖先命名空间，根级参数 / 配置拒绝使用入口诊断根 `boss`，且仅 `INVALID_PARAM` 可以落到祖先路径。用本地 `boss-agent-cli` 4.0.0 复现：`hr resume --job-id` 缺选项值返回 `command="hr.resume"`，损坏的 `config.json` 下 `status` 返回 `command="boss"`，两者错误码均为 `INVALID_PARAM`，宿主却改判为 `CLI_CONTRACT_ERROR` 并丢弃原始参数 / 配置诊断。现在仅当本地操作身份可确定、回执为 `2.0`、`ok=false` 且 `error.code="INVALID_PARAM"` 时，接受 `boss` 或按点号分段的严格祖先命名空间，并原样保留错误、`details`、`hints` 与 `cliSchemaVersion`；成功回执、非参数错误、跨路由、额外后缀、未识别的 `config` 子操作与宿主未接入的 `hr.resume --exchange` 继续阻断。风控码错配仍只保留风险码、宿主核对提示与 `outcome_unknown: true`，不采纳数据、断点、提示或重放标记；工具允许清单、审批与写结果未知策略不变。

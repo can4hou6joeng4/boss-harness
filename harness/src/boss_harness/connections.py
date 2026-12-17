@@ -482,7 +482,7 @@ class ConnectionChecks:
                 elif key == "cli":
                     # A local schema check validates the seven-key process contract.
                     result = bridge.call("schema", "--format", "mcp-tools", timeout=15)
-                    outcome = {"state": "ready", "summary": "CLI 可执行，v1 JSON 契约有效", "binarySource": bridge.source} if result.ok else self._error(result)
+                    outcome = {"state": "ready", "summary": "CLI 可执行，JSON 契约有效", "binarySource": bridge.source} if result.ok else self._error(result)
                     if result.ok:
                         self._local_auth(bridge, cancel)
                 elif self._local_auth(bridge, cancel):
