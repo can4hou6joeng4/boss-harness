@@ -473,7 +473,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_local_export.py`
 
-`scripts/check_local_export.py` 核对旧内核回退路径的本地 Markdown 导出：标题必须先经 `replace(/\s+/g, " ")` 折叠连续空白、`trim()` 去除首尾空白、共享 `safeSlice` 限制 200 个字符，空标题回退为「当前会话」，最终模板只能引用收敛后的 `exportedTitle`。正文顺序固定为消息正文、段落、`-` 列表与工具复制文本，空项过滤后以空行连接；工具或审批记录继续复用 `messageCopyText`，不改写用户或模型的 Markdown 正文。反向断言标题不得直接进入模板，也不得绕过共享截断改用 `title.slice` 或 `substring`。检查是源码字面量扫描，不执行渲染或导出。
+`scripts/check_local_export.py` 核对旧内核回退路径的本地 Markdown 导出：标题必须先经 `replace(/\s+/g, " ")` 折叠连续空白、`trim()` 去除首尾空白，再用共享 `codePointLength()` 判断 200 个 Unicode 码点上限，超限时用 `sliceCodePoints()` 按码点截断并绝不切开代理对，空标题回退为「当前会话」，最终模板只能引用收敛后的 `exportedTitle`。正文顺序固定为消息正文、段落、`-` 列表与工具复制文本，空项过滤后以空行连接；工具或审批记录继续复用 `messageCopyText`，不改写用户或模型的 Markdown 正文。反向断言标题不得直接进入模板，不得退回 `safeSlice`、`.length` 等 UTF-16 预算或 `title.slice` / `substring`，也不得把 200 码点边界写成 `<=`。行为侧把真实模块及消息复制依赖复制到临时目录、仅改写导入，由 Node 直接加载 `exportMarkdown()`，核对空标题与空白折叠、ASCII 200 / 201、60 / 100 / 101 / 120 / 200 / 201 个 emoji、混合 200 / 201 码点、末尾代理对、折叠空白后再计数、输入不可变，以及正文、段落、列表与待审批工具复制文本的拼装顺序和合法 Unicode 结果。共 39 项结构、24 项行为。
 
 ### `check_export_defaults.py`
 
