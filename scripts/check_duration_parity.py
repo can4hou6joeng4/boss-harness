@@ -47,7 +47,7 @@ TURN_FRAGMENTS = (
 )
 COCKPIT = "apps/desktop/src/renderer/src/data/cockpitData.ts"
 COCKPIT_FRAGMENTS = (
-    'import { formatCount, formatDurationMs, safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength, formatCount, formatDurationMs } from "@boss-harness/shared";',
     "return formatDurationMs(seconds * 1000) || \"未知\";",
 )
 

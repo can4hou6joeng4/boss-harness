@@ -10,6 +10,10 @@
 输入区附件芯片把字节数除以 1000 再向上取整，500 字节显示成「1 KB」，刚好 200,000
 字节的文件显示成「201 KB」，看起来超过了「不超过 200 KB」的上限。两者都要接到
 同一口径：驾驶舱计数走 `formatCount`，附件大小按十进制 KB 就近取整。
+
+驾驶舱的工具描述上限为 600 个 Unicode 码点；此前按 UTF-16 码元判断并用
+`safeSlice` 截断，500 / 600 个 emoji 会提前截成 300 个加省略号。这里同时用
+Node 执行真实 `readCockpitTools()`，核对 ASCII、emoji、混合码点与代理对边界。
 """
 
 from __future__ import annotations
@@ -64,7 +68,14 @@ COCKPIT_FRAGMENTS = (
 )
 
 COCKPIT_DATA_FRAGMENTS = (
-    'import { formatCount, formatDurationMs, safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength, formatCount, formatDurationMs } from "@boss-harness/shared";',
+    "const TOOL_DESCRIPTION_LIMIT = 600;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
+    'const rawDescription = typeof value.description === "string" ? value.description : "";',
+    "const description = codePointLength(rawDescription) > TOOL_DESCRIPTION_LIMIT",
+    '`${sliceCodePoints(rawDescription, TOOL_DESCRIPTION_LIMIT)}…`',
+    ": rawDescription;",
     '`保留 ${formatCount(policy.keepRecentTokens)} token`',
     '`待处理 ${formatCount(queue.active)} 项`',
     '`可见待处理 ${formatCount(visible)} 项（旧内核未提供总数）`',
@@ -309,8 +320,67 @@ expect("非数字", attachmentSizeText("1000"), "");
 console.log(`PASS ${passed}`);
 """
 
+TOOL_SCRIPT = """\
+import { readCockpitTools } from "./cockpitData.ts";
+
+let passed = 0;
+function expect(label: string, actual: unknown, expected: unknown): void {
+  if (actual !== expected) {
+    console.error(
+      `FAIL ${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+    );
+    process.exit(1);
+  }
+  passed += 1;
+}
+
+const emoji = "\\u{1F600}";
+function descriptionOf(value: unknown): string {
+  return readCockpitTools([
+    { name: "demo", description: value, readOnly: true, requiresApproval: false },
+  ])[0]?.description ?? "<missing>";
+}
+
+expect("600 ASCII 保留", descriptionOf("a".repeat(600)), "a".repeat(600));
+expect("601 ASCII 截断", descriptionOf("a".repeat(601)), "a".repeat(600) + "…");
+expect("500 emoji 保留", descriptionOf(emoji.repeat(500)), emoji.repeat(500));
+expect("600 emoji 保留", descriptionOf(emoji.repeat(600)), emoji.repeat(600));
+expect("601 emoji 截断", descriptionOf(emoji.repeat(601)), emoji.repeat(600) + "…");
+expect(
+  "混合 600 码点保留",
+  descriptionOf(emoji.repeat(300) + "a".repeat(300)),
+  emoji.repeat(300) + "a".repeat(300),
+);
+expect(
+  "混合 601 码点截断",
+  descriptionOf(emoji.repeat(300) + "a".repeat(301)),
+  emoji.repeat(300) + "a".repeat(300) + "…",
+);
+const cutAtAstral = descriptionOf("a".repeat(599) + emoji + "x");
+expect("在补充平面边界前截断", cutAtAstral, "a".repeat(599) + emoji + "…");
+expect(
+  "结果无孤立代理",
+  /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/.test(cutAtAstral),
+  false,
+);
+expect("非字符串描述为空串", descriptionOf(42), "");
+expect("缺失描述为空串", descriptionOf(undefined), "");
+
+const parsed = readCockpitTools([
+  { name: "", description: "无效", readOnly: true, requiresApproval: false },
+  { name: "demo", description: "规则", readOnly: true, requiresApproval: false, executionMode: "parallel" },
+]);
+expect("非法条目仍丢弃", parsed.length, 1);
+expect("只读标记保持不变", parsed[0]?.readOnly, true);
+expect("审批标记保持不变", parsed[0]?.requiresApproval, false);
+expect("已知执行模式保持不变", parsed[0]?.executionMode, "parallel");
+
+console.log(`PASS ${passed}`);
+"""
+
 EXPECTED = 13
 SIZE_EXPECTED = 18
+TOOL_EXPECTED = 15
 
 
 def _read(relative: str) -> str:
@@ -358,6 +428,11 @@ def _structure() -> int:
     cockpit = _read(COCKPIT)
     if "Intl.NumberFormat" in cockpit or "NUMBER.format" in cockpit:
         raise ValueError(f"{COCKPIT} 仍使用独立的数字格式化器")
+    cockpit_data = _read(COCKPIT_DATA)
+    if "safeSlice" in cockpit_data or "rawDescription.length" in cockpit_data:
+        raise ValueError(f"{COCKPIT_DATA} 的工具描述必须按 Unicode 码点截断，不得按 UTF-16 长度或偏移")
+    if cockpit_data.count("TOOL_DESCRIPTION_LIMIT") != 3:
+        raise ValueError(f"{COCKPIT_DATA} 的 TOOL_DESCRIPTION_LIMIT 只能声明一次，并同时用于判断与截断")
     composer = _read(COMPOSER)
     if "file.size / 1000" in composer or "Math.ceil(file.size" in composer:
         raise ValueError(f"{COMPOSER} 仍按字节除以 1000 向上取整展示附件大小")
@@ -378,7 +453,7 @@ def _structure() -> int:
                 direct.append(f"{path.relative_to(ROOT)}:{line_number}")
     if direct:
         raise ValueError("渲染层仍直接调用 toLocaleString：" + "、".join(direct))
-    return checked + 6
+    return checked + 8
 
 
 def _run_node(folder: Path, script: str, name: str, expected: int, label: str) -> int:
@@ -393,24 +468,36 @@ def _run_node(folder: Path, script: str, name: str, expected: int, label: str) -
     return expected
 
 
-def _behavior() -> tuple[int, int]:
+def _behavior() -> tuple[int, int, int]:
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "index.ts").write_text(_read(SHARED), encoding="utf-8")
         (folder / "attachmentSize.ts").write_text(_read(ATTACHMENT_SIZE), encoding="utf-8")
+        cockpit_data = _read(COCKPIT_DATA).replace(
+            'from "@boss-harness/shared"', 'from "./index.ts"'
+        ).replace('from "./taskCheck"', 'from "./taskCheck.ts"')
+        (folder / "cockpitData.ts").write_text(cockpit_data, encoding="utf-8")
+        (folder / "taskCheck.ts").write_text(
+            "export function labeledValue(_labels: Record<string, string>, value: string): string { return value; }\n",
+            encoding="utf-8",
+        )
         counts = _run_node(folder, NODE_SCRIPT, "harness.ts", EXPECTED, "计数展示")
         sizes = _run_node(folder, SIZE_SCRIPT, "sizeHarness.ts", SIZE_EXPECTED, "附件大小")
-    return counts, sizes
+        tools = _run_node(folder, TOOL_SCRIPT, "toolHarness.ts", TOOL_EXPECTED, "工具描述截断")
+    return counts, sizes, tools
 
 
 def main() -> int:
     try:
         structure = _structure()
-        counts, sizes = _behavior()
+        counts, sizes, tools = _behavior()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"计数展示核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"计数展示一致：{structure} 项结构、{counts} 项计数行为、{sizes} 项附件大小行为")
+    print(
+        f"计数展示一致：{structure} 项结构、{counts} 项计数行为、"
+        f"{sizes} 项附件大小行为、{tools} 项工具描述截断行为"
+    )
     return 0
 
 

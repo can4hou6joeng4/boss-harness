@@ -1,3 +1,10 @@
+## 0.2.0-rc.1229 - 2026-12-18
+
+- 驾驶舱的工具描述按 Unicode 码点截断（[Issue #4623](https://github.com/can4hou6joeng4/boss-harness/issues/4623)）：`readCockpitTools()` 此前用 `rawDescription.length > 600` 与 `safeSlice(rawDescription, 600)`，两者都按 UTF-16 码元计数；500 个 emoji 只有 500 个 Unicode 码点，却因 1,000 个码元被提前截成 300 个 emoji 加省略号，600 个 emoji 也只剩一半。现在改用 `codePointLength()` 判断 600 字符上限，并以 `Array.from()` 按码点安全截取，600 个 ASCII 或补充平面字符原样保留，601 个才截断为前 600 个码点加 `…`，不切开代理对；工具名称、只读 / 审批标记与执行模式校验、非法条目丢弃行为不变。
+- `scripts/check_format_count.py` 固定 `codePointLength` 导入、`TOOL_DESCRIPTION_LIMIT`、按码点截取函数与判断 / 截断调用，反向断言 `cockpitData.ts` 不再使用 `safeSlice` 或 `rawDescription.length`；新增 15 项 Node 行为用例，直接加载真实 `readCockpitTools()` 覆盖 600 / 601 个 ASCII、500 / 600 / 601 个 emoji、混合码点边界、补充平面边界不产生孤立代理，以及缺失 / 非字符串描述回退、非法条目丢弃与既有字段保留（133 项结构、13 项计数行为、18 项附件大小行为、15 项工具描述截断行为）；同步技术参考与桌面指南。
+- 验证：修复前离线探针复现 500 / 600 / 601 个 emoji 均被截成 300 个 emoji 加省略号（输出 301 个码点、601 个 UTF-16 码元）；修复后真实 `readCockpitTools()` 保留 500 与 600 个 emoji，601 个才截断为 600 个加省略号；`python scripts/check_format_count.py`、`scripts/check_duration_parity.py`、完整 366 项 `npm run check`（版本输出 `0.2.0rc1229`）、`npm run typecheck`、`npm run build`、`check_versions.py`、`check_docs_links.py` 与 `git diff --check` 全部通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1229` 和 Python `0.2.0rc1229`。本条不代表已发布。
+
 ## 0.2.0-rc.1228 - 2026-12-18
 
 - 会话用量的说明列按 Unicode 码点截断（[Issue #4621](https://github.com/can4hou6joeng4/boss-harness/issues/4621)）：`usageClip()` 此前用 `value.length > 40` 与 `safeSlice(value, 40)`，两者都按 UTF-16 码元计数；21 个 emoji 只有 21 个字符，却因 42 个码元被截成 20 个 emoji 加省略号，40 个 emoji 只剩 20 个，弹窗说明列与 CSV「说明」列都丢失了未超限原文。现在改用 `codePointLength()` 判断 40 字符上限，并以 `Array.from()` 按码点安全截取，emoji 等补充平面字符按一个字符计数且不切开代理对；空白折叠、空内容回退、弹窗与 CSV 共用行为及 CSV 转义不变。
