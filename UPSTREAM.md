@@ -1,5 +1,13 @@
 # 上游吸收记录
 
+## CLI 2.0 参数错误的祖先命名空间（Issue #4583）
+
+对照业务上游 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli) MIT 固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`（4.0.0）的 `docs/maintainer/envelope-command-migration.md` 与 `src/boss_agent_cli/mcp_server.py`：2.0 信封的成功回执必须属于实际叶子，失败回执可以使用已确定的最深 namespace，根级拒绝使用诊断根 `boss`，且只有 `INVALID_PARAM` 允许落到祖先路径；`_supported_child()` 按同一规则核对子进程输出。本项目只经 CLI argv 与七键 JSON 信封适配，不 import 上游模块，不复制源码或新增依赖。
+
+适配差异：本项目在 `BossCliTool.call` 中按本地路由表得到预期的 2.0 叶子，再独立实施同一限制。仅当 `schema_version="2.0"`、`ok=false`、`error.code="INVALID_PARAM"` 且本地身份可确定时，接受 `boss` 或按点号分段的严格祖先命名空间，并保留原错误、`details`、`hints` 与 `cliSchemaVersion`；成功回执、非参数错误、跨路由、额外后缀、未识别的 `config` 子操作、本地未接入的 `hr.resume --exchange` 仍按契约错配阻断。风控码错配继续只保留风险码、宿主核对提示和 `outcome_unknown: true`，不采纳子进程的数据、断点、提示或重放标记。工具允许清单、审批与写操作未知结果策略不变。
+
+本地用真实 4.0.0 与临时数据目录离线复现：`hr resume --job-id` 的回执为 `command="hr.resume"`、破损 `config.json` 下 `status` 的回执为 `command="boss"`，两者错误码均为 `INVALID_PARAM`；修复后宿主保留参数 / 配置诊断，其他路由继续阻断。未调用真实模型、招聘平台或真实账号，验证范围仅限 CLI 信封适配。
+
 ## 桌面验证配置目录隔离（Issue #4526）
 
 参考 [Open Vetta](https://github.com/openvetta/open-vetta) 在 Apache-2.0 许可下固定提交 `1b5b313b8b875d2f5c853170cb2fcdd8b99c8c3f` 的 `apps/desktop/scripts/run-dev-electron.mjs`：开发启动器显式选择独立的 Electron `userData` 目录，避免验证过程接触日常配置。该仓库与本项目没有代码或维护关系，链接不代表其维护者背书；本项目仅采用显式隔离验证目录这一交互与边界原则，不复制实现、文档文本或引入依赖。

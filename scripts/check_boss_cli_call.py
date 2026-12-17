@@ -142,6 +142,13 @@ ENVELOPE = (
     '                or (envelope["ok"] and envelope["error"] is not None)',
     '            return failure("CLI_CONTRACT_ERROR", "上游输出不符合受支持版本的七键信封或退出码契约，请核对上游版本")',
 )
+COMMAND_MATCH = (
+    '        risk = not ok and error["code"] in {"ACCOUNT_RISK", "ENVIRONMENT_RISK"}',
+    "        command_matches = (",
+    '            or (version == "2.0" and _v2_failure_command_matches(',
+    '                envelope["command"], expected, ok=ok, error=error))',
+    '        if not command_matches and (version == "2.0" or risk):',
+)
 PAUSE = (
     '        if ok and args[:2] == ("hr", "chat"):',
     '            code = summaries.get("last_messages_error_code") if type(summaries) is dict else None',
@@ -167,6 +174,7 @@ PROBES = (
     ("output_limit", OUTPUT_LIMIT),
     ("decode", DECODE),
     ("envelope", ENVELOPE),
+    ("command_match", COMMAND_MATCH),
     ("pause", PAUSE),
     ("result", RESULT),
 )
@@ -261,6 +269,18 @@ def _envelope(**overrides) -> dict:
              "pagination": None, "error": None, "hints": None}
     value.update(overrides)
     return value
+
+
+def _v2_envelope(*, command: str, ok: bool = False, code: str = "INVALID_PARAM",
+                 details: dict | None = None, hints: dict | None = None,
+                 data: object = None) -> dict:
+    error = None
+    if not ok:
+        error = {"code": code, "message": "合成业务错误", "recovery_action": "修正参数后重试"}
+        if details is not None:
+            error["details"] = details
+    return _envelope(ok=ok, schema_version="2.0", command=command, data=data,
+                     error=error, hints=hints)
 
 
 def _argv_checks(probe: _Probe) -> int:
@@ -453,6 +473,173 @@ def _pause_checks(probe: _Probe) -> int:
     return checked
 
 
+def _v2_checks(probe: _Probe) -> int:
+    checked = 0
+    tool = probe.tool()
+
+    # 成功回执仍须精确匹配本地叶子，不允许命名空间或入口诊断根冒充成功。
+    result = probe.call(tool, "envelope", args=("hr", "jobs", "list"),
+                        envelope=_v2_envelope(command="hr.jobs.list", ok=True, data={"items": []}))
+    checked += _expect_value((result.ok, result.command, result.data, result.cli_schema_version),
+                             (True, "hr.jobs.list", {"items": []}, "2.0"), "v2 成功精确匹配")
+    for label, args, command in (
+        ("v2 成功祖先命名空间阻断", ("hr", "jobs", "list"), "hr.jobs"),
+        ("v2 成功 hr 命名空间阻断", ("hr", "jobs", "list"), "hr"),
+        ("v2 成功 boss 诊断根阻断", ("status",), "boss"),
+        ("v2 成功 config 命名空间阻断", ("config", "get", "log_level"), "config"),
+        ("v2 成功跨叶子阻断", ("hr", "resume"), "hr.resume.exchange"),
+    ):
+        result = probe.call(tool, "envelope", args=args,
+                            envelope=_v2_envelope(command=command, ok=True, data={"stale": True}))
+        checked += _expect_value(
+            (result.ok, result.error["code"], result.error["details"], result.data,
+             result.cli_schema_version),
+            (False, "CLI_CONTRACT_ERROR", {"outcome_unknown": True}, None, "2.0"), label)
+
+    # 精确错误回执保留全部诊断字段与未知写结果标记。
+    details = {"outcome_unknown": True, "replay_safe": False, "request_sent": True,
+               "checkpoint": "synthetic"}
+    hints = {"operator_actions": ["人工核对平台状态"]}
+    exact = _v2_envelope(command="hr.resume.show", code="ACTION_UNCONFIRMED",
+                         details=details, hints=hints)
+    result = probe.call(tool, "envelope", args=("hr", "resume", "--job-id", "j", "--security-id", "s"),
+                        envelope=exact, exit_code=1)
+    checked += _expect_value((result.ok, result.error, result.hints, result.command,
+                              result.cli_schema_version, result.data),
+                             (False, exact["error"], hints, "hr.resume.show", "2.0", None),
+                             "v2 精确错误保留诊断")
+
+    # 仅 INVALID_PARAM 失败允许最深的确定祖先命名空间或 boss 入口诊断根。
+    for label, args, command in (
+        ("v2 hr.jobs 命名空间参数错误", ("hr", "jobs", "list"), "hr.jobs"),
+        ("v2 hr 命名空间参数错误", ("hr", "jobs", "list"), "hr"),
+        ("v2 hr.resume 命名空间参数错误", ("hr", "resume", "--job-id"), "hr.resume"),
+        ("v2 config 命名空间参数错误", ("config", "get", "log_level"), "config"),
+        ("v2 agent 命名空间参数错误", ("agent", "history"), "agent"),
+        ("v2 boss 入口参数错误", ("status",), "boss"),
+        ("v2 跨路径 boss 入口参数错误", ("hr", "jobs", "list"), "boss"),
+    ):
+        details = (
+            {"outcome_unknown": True, "replay_safe": False, "request_sent": True,
+             "reason": f"synthetic-{command}"}
+            if command == "hr.resume"
+            else {"reason": f"synthetic-{command}", "outcome_unknown": False}
+        )
+        error_hints = {"next_actions": [f"boss {command} --help"]}
+        envelope = _v2_envelope(command=command, details=details, hints=error_hints)
+        result = probe.call(tool, "envelope", args=args, envelope=envelope, exit_code=1)
+        checked += _expect_value(
+            (result.ok, result.error, result.hints, result.data, result.cli_schema_version,
+             result.command),
+            (False, envelope["error"], error_hints, None, "2.0", command), label)
+
+    # 非参数错误、跨路由、未知命名空间或额外后缀仍不可关联。
+    for label, args, command, code in (
+        ("v2 认证错误不得使用祖先", ("hr", "jobs", "list"), "hr", "AUTH_REQUIRED"),
+        ("v2 工具错误不得使用祖先", ("hr", "jobs", "list"), "hr.jobs", "TOOL_ERROR"),
+        ("v2 未知后缀不可关联", ("hr", "jobs", "list"), "hr.jobs.list.extra", "INVALID_PARAM"),
+        ("v2 mcp 诊断根不可关联", ("hr", "jobs", "list"), "mcp", "INVALID_PARAM"),
+        ("v2 跨路由命名空间不可关联", ("config", "get", "log_level"), "hr.jobs", "INVALID_PARAM"),
+        ("v2 无关系叶子不可关联", ("hr", "jobs", "list"), "cities", "INVALID_PARAM"),
+    ):
+        envelope = _v2_envelope(command=command, code=code, details={"checkpoint": "stale"},
+                                hints={"operator_actions": ["stale"]}, data={"stale": True})
+        result = probe.call(tool, "envelope", args=args, envelope=envelope, exit_code=1)
+        checked += _expect_value(
+            (result.ok, result.error["code"], result.error["details"], result.data,
+             result.hints, result.cli_schema_version),
+            (False, "CLI_CONTRACT_ERROR", {"outcome_unknown": True}, None, None, "2.0"), label)
+
+    # v2 的两个本地特判：未识别的 config 子操作与宿主未接入的 resume exchange 不可回退到命名空间。
+    for label, args, command, ok in (
+        ("v2 未识别 config 子操作阻断", ("config", "bogus"), "config", False),
+        ("v2 config boss 诊断根阻断", ("config", "bogus"), "boss", False),
+        ("v2 resume exchange 成功阻断", ("hr", "resume", "--exchange", "--friend-id", "1"),
+         "hr.resume.exchange", True),
+        ("v2 resume exchange 错误阻断", ("hr", "resume", "--exchange", "--friend-id", "1"),
+         "hr.resume", False),
+    ):
+        envelope = _v2_envelope(command=command, ok=ok, data={"stale": True} if ok else None)
+        result = probe.call(tool, "envelope", args=args, envelope=envelope,
+                            exit_code=0 if ok else 1)
+        checked += _expect_value((result.ok, result.error["code"], result.cli_schema_version),
+                                 (False, "CLI_CONTRACT_ERROR", "2.0"), label)
+
+    # 裸 config、config list 与 `--` 之后的普通位置参数仍按各自叶子处理。
+    result = probe.call(tool, "envelope", args=("config",),
+                        envelope=_v2_envelope(command="config", ok=True, data={"config": {}}))
+    checked += _expect_value((result.ok, result.command, result.data),
+                             (True, "config", {"config": {}}), "v2 裸 config 成功")
+    result = probe.call(tool, "envelope", args=("config", "list"),
+                        envelope=_v2_envelope(command="config.list", ok=True, data={"config": {}}))
+    checked += _expect_value((result.ok, result.command, result.data),
+                             (True, "config.list", {"config": {}}), "v2 config list 成功")
+    result = probe.call(tool, "envelope", args=("hr", "resume", "--", "--exchange"),
+                        envelope=_v2_envelope(command="hr.resume.show", ok=True, data={"resume": {}}))
+    checked += _expect_value((result.ok, result.command, result.data),
+                             (True, "hr.resume.show", {"resume": {}}), "v2 resume 位置参数成功")
+    result = probe.call(tool, "envelope", args=("hr", "resume", "--exchange=false"),
+                        envelope=_v2_envelope(command="hr.resume", code="INVALID_PARAM"),
+                        exit_code=1)
+    checked += _expect_value((result.ok, result.error["code"], result.command),
+                             (False, "INVALID_PARAM", "hr.resume"), "v2 resume 非法 exchange 取值")
+
+    # 风控错配仅保留停止信号；精确风控与 v1 风险错配保持原口径。
+    risk_details = {"request_sent": True, "replay_safe": False, "checkpoint": "secret"}
+    risk = _v2_envelope(command="cities", code="ACCOUNT_RISK", details=risk_details,
+                        hints={"operator_actions": ["stale"]}, data={"stale": True})
+    result = probe.call(tool, "envelope", args=("hr", "jobs", "list"), envelope=risk, exit_code=1)
+    checked += _expect_value(
+        (result.ok, result.command, result.error, result.hints, result.data, result.cli_schema_version),
+        (False, "hr.jobs.list",
+         {"code": "ACCOUNT_RISK", "message": "回执操作无法与本次请求关联，已暂停。",
+          "recovery_action": "请手动核对平台状态，不要按该回执继续或重试。",
+          "details": {"outcome_unknown": True}},
+         None, None, "2.0"), "v2 风控码错配仅保留停止信号")
+    ancestor_risk = _v2_envelope(command="hr", code="ENVIRONMENT_RISK", details=risk_details,
+                                 hints={"operator_actions": ["stale"]})
+    result = probe.call(tool, "envelope", args=("hr", "jobs", "list"), envelope=ancestor_risk,
+                        exit_code=1)
+    checked += _expect_value(
+        (result.ok, result.command, result.error["code"], result.error["details"], result.hints),
+        (False, "hr.jobs.list", "ENVIRONMENT_RISK", {"outcome_unknown": True}, None),
+        "v2 祖先风控码仍按错配阻断")
+    exact_risk = _v2_envelope(command="hr.jobs.list", code="ACCOUNT_RISK", details=risk_details,
+                              hints={"operator_actions": ["按官方页面核对"]})
+    result = probe.call(tool, "envelope", args=("hr", "jobs", "list"), envelope=exact_risk,
+                        exit_code=1)
+    checked += _expect_value((result.ok, result.error, result.hints, result.cli_schema_version),
+                             (False, exact_risk["error"], exact_risk["hints"], "2.0"),
+                             "v2 精确风控保留诊断")
+    legacy_risk = _envelope(ok=False, command="cities",
+                            error={"code": "ACCOUNT_RISK", "message": "合成风控",
+                                   "details": risk_details})
+    result = probe.call(tool, "envelope", args=("status",), envelope=legacy_risk, exit_code=1)
+    checked += _expect_value(
+        (result.ok, result.command, result.error["code"], result.error["details"],
+         result.cli_schema_version),
+        (False, "status", "ACCOUNT_RISK", {"outcome_unknown": True}, "1.0"),
+        "v1 风控码错配保持既有口径")
+
+    # v2 hr chat 摘要补取的暂停码投影与操作身份校验。
+    hints = {"summary_sources": {"last_messages_error_code": "RATE_LIMITED"}}
+    result = probe.call(tool, "envelope", args=("hr", "chat", "--page=1"),
+                        envelope=_v2_envelope(command="hr.chat", ok=True, hints=hints))
+    checked += _expect_value(
+        (result.ok, result.error["code"], result.cli_schema_version),
+        (False, "RATE_LIMITED", "2.0"), "v2 沟通摘要暂停码投影")
+    other = {"summary_sources": {"last_messages_error_code": "OTHER"}}
+    result = probe.call(tool, "envelope", args=("hr", "chat", "--page=1"),
+                        envelope=_v2_envelope(command="hr.chat", ok=True, hints=other))
+    checked += _expect_value((result.ok, result.cli_schema_version), (True, "2.0"),
+                             "v2 沟通非暂停码保持成功")
+    result = probe.call(tool, "envelope", args=("hr", "chat", "--page=1"),
+                        envelope=_v2_envelope(command="hr", ok=True, hints=hints))
+    checked += _expect_value((result.ok, result.error["code"]),
+                             (False, "CLI_CONTRACT_ERROR"), "v2 沟通过程身份不符阻断")
+    return checked
+
+
 def _daemon_checks(probe: _Probe) -> int:
     checked = 0
     tool = probe.tool()
@@ -471,6 +658,7 @@ def _behavior_checks() -> int:
         checked += _output_checks(probe)
         checked += _envelope_checks(probe)
         checked += _pause_checks(probe)
+        checked += _v2_checks(probe)
         checked += _daemon_checks(probe)
     return checked
 
