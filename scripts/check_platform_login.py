@@ -8,7 +8,9 @@
 核对迟到回执丢弃、卸载退订、`open` / `cancel` 的锁与失败回落，以及
 `show` / `visibleIn` 的分支。结构侧另核对主进程截止与取消回执的终态优先：
 超时、保存失败、连接中断与回执无法识别都允许内核终态收敛界面；
-登录入口在归属会话已删除时先取消旧 attempt。主进程行为侧把真实
+登录入口在归属会话已删除时先取消旧 attempt；内置浏览器面板的错误与遮挡
+状态必须绑定到当前会话、浏览器实例、登录状态与可用性，不能跨尝试残留。
+主进程行为侧把真实
 `platformLogin.ts` 复制到临时目录，替换 Electron、协议、安全与登录依赖为桩，
 由 Node 加载真实类，覆盖截止警告、成功 / 失败 / 风控终态、未完成回执不覆盖本地失败与启动失败分界。文档侧核对技术参考的计数，
 以及桌面指南的平台登录入口、安全验证、五分钟等待、保存终态与隔离边界。
@@ -28,8 +30,9 @@ SOURCE = "apps/desktop/src/renderer/src/data/usePlatformLogin.ts"
 STATE = "apps/desktop/src/renderer/src/data/platformLoginState.ts"
 MAIN = "apps/desktop/src/main/platformLogin.ts"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
+PANEL = "apps/desktop/src/renderer/src/shell/LoginBrowserPanel.tsx"
 
-EXPECTED = 38
+EXPECTED = 46
 MAIN_EXPECTED = 21
 
 #: 桌面指南必须保留的稳定事实：用户入口、安全验证、等待上限、保存终态与隔离边界。
@@ -41,6 +44,7 @@ GUIDE_FRAGMENTS = (
     "只允许 HTTPS 的官方 `zhipin.com` 与子域名",
     "候选人功能需要招聘者身份",
     "登录取消、失败或风控阻断后不再保留此前观察到的页面身份",
+    "旧提示与遮挡状态自动清除",
 )
 
 #: 主进程截止：保存阶段超时保留警告。
@@ -68,6 +72,38 @@ SHELL_ORDER = (
     "if (activeLogin && !owner && props.sessionsLoaded === true && login.status.threadId) {",
     "await login.cancel(login.status.threadId);",
     "const target = owner ?? (!props.isHomeView ? props.activeSession : null)",
+)
+#: 内置浏览器面板：错误与遮挡状态只在当前会话、浏览器实例与登录状态内生效。
+PANEL_FRAGMENTS = (
+    'import { loginPanelScope } from "../data/platformLoginState";',
+    "const controlAttempt = useRef(0);",
+    "const [controlError, setControlError] = useState<{ scope: string; message: string } | null>(null);",
+    "const scope = loginPanelScope(threadId, status);",
+    "setCovered(false);",
+    'setLayoutError("");',
+    "const request = ++controlAttempt.current;",
+    "const actionScope = loginPanelScope(threadId, status);",
+    "setControlError(null);",
+    "if (controlAttempt.current !== request) return;",
+    'setControlError({ scope: actionScope, message: `浏览器操作未完成：${harnessErrorText(cause)}。请检查连接后重试。` });',
+    'const controlMessage = controlError?.scope === scope ? controlError.message : "";',
+    "const coveredNow = covered && available;",
+    '{controlMessage && <p className="login-browser-control-error" role="alert">{controlMessage}</p>}',
+    '{(!available || failed || coveredNow) && <div className="login-browser-placeholder">',
+    '<h3>{coveredNow ? "浏览器已暂时隐藏" : connected ? "账号已连接" : failed ? "登录还未完成" : cancelled ? "本次登录已取消" : "正在打开官方页面"}</h3>',
+    '<p>{coveredNow ? "关闭当前菜单或弹窗后，官方页面会在这里恢复。" : connected ? "登录态已保存。返回会话后，可按账号身份继续使用工具。" : failed || cancelled ? status?.summary : "登录页面在隔离的浏览器中打开。"}</p>',
+)
+PANEL_RESET_ORDER = (
+    "useLayoutEffect(() => {",
+    "setCovered(false);",
+    'setLayoutError("");',
+    "if (!window.boss || !browserId || !available) return;",
+)
+PANEL_CONTROL_ORDER = (
+    "const request = ++controlAttempt.current;",
+    "const actionScope = loginPanelScope(threadId, status);",
+    "window.boss.platformLogin(action, { threadId, browserId })",
+    "if (controlAttempt.current !== request) return;",
 )
 
 REACT_STUB = """\
@@ -127,6 +163,7 @@ export function harnessErrorText(error: unknown): string {
 
 NODE_SCRIPT = """\
 import { usePlatformLogin } from "./usePlatformLogin.ts";
+import { loginPanelScope } from "./platformLoginState.ts";
 import { beginRender, effectCleanup, reset } from "./reactStub.ts";
 
 interface StatusLike {
@@ -480,6 +517,25 @@ async function run(): Promise<void> {
   view = render();
   expect("关闭面板并聚焦", view.panelThreadId === null && focused === beforeClose + 1);
 
+  const scopeStatus = {
+    state: "waiting", summary: "等待扫码", threadId: "t1", browserId: "b1",
+    browser: { available: true, loading: false, canGoBack: false, canGoForward: false },
+  };
+  const scope = loginPanelScope("t1", scopeStatus);
+  expect("面板作用域对同一尝试保持稳定", loginPanelScope("t1", { ...scopeStatus, summary: "页面加载中" }) === scope);
+  expect("面板作用域随登录状态变化", loginPanelScope("t1", { ...scopeStatus, state: "succeeded" }) !== scope);
+  expect("面板作用域随浏览器实例变化", loginPanelScope("t1", { ...scopeStatus, browserId: "b2" }) !== scope);
+  expect("面板作用域随浏览器可用性变化", loginPanelScope("t1", {
+    ...scopeStatus, browser: { ...scopeStatus.browser, available: false },
+  }) !== scope);
+  expect("面板作用域随会话参数变化", loginPanelScope("t2", scopeStatus) !== scope);
+  expect("面板作用域随状态归属会话变化", loginPanelScope("t1", { ...scopeStatus, threadId: "t2" }) !== scope);
+  expect("空闲与缺少状态共享稳定作用域", loginPanelScope("t1") !== scope
+    && loginPanelScope("t1") === loginPanelScope("t1", { state: "idle", summary: "" }));
+  expect("面板作用域不随页面阶段字段漂移", loginPanelScope("t1", {
+    ...scopeStatus, phase: "confirm", identity: "jobSeeker",
+  }) === scope);
+
   console.log(`PASS ${passed}`);
 }
 
@@ -744,6 +800,23 @@ def _check_order(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
+def _check_panel(panel: str) -> int:
+    checked = _expect(PANEL_FRAGMENTS, panel, PANEL)
+    checked += _check_order(PANEL_RESET_ORDER, panel, PANEL)
+    checked += _check_order(PANEL_CONTROL_ORDER, panel, PANEL)
+    if 'setControlError("")' in panel:
+        raise ValueError(f"{PANEL} 不得用无作用域空字符串清空控制错误")
+    if "{controlError &&" in panel:
+        raise ValueError(f"{PANEL} 必须先按当前作用域筛选控制错误再渲染")
+    if "{covered ?" in panel:
+        raise ValueError(f"{PANEL} 的遮挡文案必须受浏览器可用性约束")
+    if panel.count("controlAttempt.current") != 2:
+        raise ValueError(f"{PANEL} 的控制请求序号必须恰有发号与迟到回执校验两处")
+    if panel.count("loginPanelScope(") != 2:
+        raise ValueError(f"{PANEL} 必须在操作发起与渲染时各核对一次作用域")
+    return checked + 5
+
+
 def _check_behaviors() -> int:
     source = _read(SOURCE)
     state = _read(STATE)
@@ -790,8 +863,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_platform_login.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_platform_login.py")
-    if "共 33 项结构、38 项面板行为、21 项主进程行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 33 项结构、38 项面板行为、21 项主进程行为")
+    if "共 63 项结构、46 项面板行为、21 项主进程行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 63 项结构、46 项面板行为、21 项主进程行为")
     guide = _read(GUIDE)
     missing = [fragment for fragment in GUIDE_FRAGMENTS if fragment not in guide]
     if missing:
@@ -825,9 +898,10 @@ def _check_main(main: str) -> int:
 
 def check_platform_login() -> tuple[int, int, int]:
     source = _read(SOURCE)
+    panel = _read(PANEL)
     main = _read(MAIN)
     shell = _read(SHELL)
-    structure = _check_source(source) + _check_main(main) + _check_order(SHELL_ORDER, shell, SHELL)
+    structure = _check_source(source) + _check_panel(panel) + _check_main(main) + _check_order(SHELL_ORDER, shell, SHELL)
     panel_behavior = _check_behaviors()
     main_behavior = _check_main_behaviors()
     _check_documentation()
