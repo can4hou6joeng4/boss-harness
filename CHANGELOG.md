@@ -1,3 +1,10 @@
+## 0.2.0-rc.1218 - 2026-12-18
+
+- 默认会话导出的工具参数键名不再泄露候选人个人信息（[Issue #4601](https://github.com/can4hou6joeng4/boss-harness/issues/4601)）：`session_export._Exporter._scrub_json()` 的字典分支只对键名调用 `sensitive()`，不按 `personal=True` 打码个人信息，`_arguments()` 又在清理前把键名截到 64 字符；默认导出（`includeToolResults=false`）中作为工具参数键名的姓名、手机号、邮箱（含跨越 64 字符边界的键）会原样或截断后泄露，`redactions.personalInfo` 不计数。现在 `_scrub_json()` 在 `personal=True` 时对字典键先 `sensitive()` 再 `personal()`，`_arguments()` 先以原始字符串键经 `_scrub_json(out, personal=not self.include)` 完整清理，再把键名截到 64 字符；`includeToolResults=true` 仍按既有口径只脱敏凭据与路径、不做个人信息打码，40 项上限与安全参数白名单不变。
+- `scripts/check_export_privacy.py` 固定字典键的个人信息打码分支与 `_arguments()` 先清理后截断的顺序，新增默认导出 PII 键（姓名 / 手机号 / 邮箱与跨越 64 字符边界的手机号键）、`personalInfo` 计数及 `includeToolResults=true` 明文键名的行为用例（总项数 312）；同步技术参考。
+- 验证：`python3 scripts/check_export_privacy.py`（312 项）、`python3 scripts/check_secret.py`、完整 366 项 `npm run check`（版本输出 `0.2.0rc1218`）、`npm run typecheck`、`npm run build`、`git diff --check` 与 `check_versions.py` 通过。未调用真实模型、招聘 CLI、招聘平台或外部服务。
+- 源码候选更新为 npm `0.2.0-rc.1218` 和 Python `0.2.0rc1218`。本条不代表已发布。
+
 ## 0.2.0-rc.1217 - 2026-12-18
 
 - 会话导出的工具参数键名不再泄露跨越 64 字符预览边界的凭据（[Issue #4599](https://github.com/can4hou6joeng4/boss-harness/issues/4599)）：`session_export._Exporter._arguments()` 此前先执行 `name = str(key)[:64]`，再由 `_scrub_json()` 对已截断的键名调用 `sensitive()`；PEM 私钥需要闭合的 `-----END ... PRIVATE KEY-----`、URL userinfo 需要 `@`，跨越 64 字符边界的键名无法匹配，`https://alice:s3…` 与私钥正文会随导出 JSON / Markdown / HTML 输出，且 `redactions.secrets` 不计数。现在先对完整键名调用 `sensitive()` 再截断到 64 字符，脱敏计数与长度上限保持。

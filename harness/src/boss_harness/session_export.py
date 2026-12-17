@@ -569,7 +569,7 @@ class _Exporter:
             return {}
         out: dict[str, Any] = {}
         for key, value in list(arguments.items())[:40]:
-            name = self.redactor.sensitive(str(key))[:64]
+            name = str(key)
             if self.include:
                 out[name] = value
             elif key in _SAFE_ARGUMENTS and (isinstance(value, (int, float, bool)) or value is None
@@ -579,7 +579,8 @@ class _Exporter:
                 out[name] = value
             else:
                 out[name] = f"{OMITTED}（{_describe_value(value, self.redactor)}）"
-        return self._scrub_json(out, personal=not self.include)
+        scrubbed = self._scrub_json(out, personal=not self.include)
+        return {name[:64]: value for name, value in scrubbed.items()}
 
     def _scrub_json(self, value: Any, *, personal: bool, _depth: int = 0) -> Any:
         if _depth > MAX_SCRUB_DEPTH:
@@ -590,8 +591,12 @@ class _Exporter:
         if isinstance(value, list):
             return [self._scrub_json(child, personal=personal, _depth=_depth + 1) for child in value]
         if isinstance(value, dict):
-            return {self.redactor.sensitive(str(key)): self._scrub_json(child, personal=personal, _depth=_depth + 1)
-                    for key, child in value.items()}
+            return {
+                (self.redactor.personal(self.redactor.sensitive(str(key))) if personal
+                 else self.redactor.sensitive(str(key))):
+                self._scrub_json(child, personal=personal, _depth=_depth + 1)
+                for key, child in value.items()
+            }
         return value
 
     def _tool(self, item: dict) -> dict:
