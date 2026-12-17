@@ -1,3 +1,10 @@
+## 0.2.0-rc.1204 - 2026-12-17
+
+- 工具结果摘要的单字符预算不再回卷为完整原文（[Issue #4573](https://github.com/can4hou6joeng4/boss-harness/issues/4573)）：`_clip_middle` 在省略标记之后只剩 1 个字符时，`actual_tail` 为 `0`，Python 的 `text[-0:]` 会取回整段原文，使摘要从 15 字符膨胀到 51 字符并突破 `limit`；`tail <= 0` 也会经负尾部切片把开头放进尾部预算。现在尾部预算钳制为非负，零尾部使用空后缀，保证所有预算下返回长度不超过 `limit`；头尾保留、省略计数、极小预算退化与 `limit <= 0` 返回空串保持不变。当前主流程固定使用 `limit=4000`，本条是已复现的内部边界修复，不声称已观察到线上用户故障。
+- `scripts/check_turn_stream.py` 扩展 3 项摘要行为检查（13 → 16 项），覆盖单字符剩余预算、零 / 负尾部预算与极小 / 负 `limit` 的预算矩阵及双字符预算保留尾字符；同步技术参考中的检查说明。README 与使用指南正文不变（使用指南仅随候选版本更新版本行）。
+- 验证：`npm ci`、完整 366 项 `npm run check`（含 `scripts/check_turn_stream.py` 121 项）、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过；离线探针在修复前复现长度 51 > 15，修复后所有预算组合均不超限。未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1204` 和 Python `0.2.0rc1204`。本条不代表已发布。
+
 ## 0.2.0-rc.1203 - 2026-12-17
 
 - 平台登录面板在登录结束或重新打开后不再残留旧浏览器提示（[Issue #4571](https://github.com/can4hou6joeng4/boss-harness/issues/4571)）：`LoginBrowserPanel` 的 `controlError` 此前只在再次点击控制按钮时清空，`layoutError` 在浏览器不可用（`available` 为 `false`）时因布局 effect 提前返回而保留，`covered` 在观察器断开后也可能继续保持；登录成功、失败、取消或更换 `browserId` 后，面板仍会显示旧报错或「浏览器已暂时隐藏」。现在 `platformLoginState.ts` 新增 `loginPanelScope()`，按会话、浏览器实例、登录状态与可用性生成作用域；控制回执携带作用域且只采纳最新一次请求，布局 effect 入口清空遮挡与布局错误，遮挡提示只在浏览器可用时生效。同一尝试内的失败原因继续保留，旧回执不会写入新尝试或终态。
