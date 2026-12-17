@@ -17,7 +17,7 @@ import { readTurnEvent, recordTurnStart, turnNotificationContent } from "./turnN
 import { quitConfirmationContent } from "./quitConfirmation";
 import { normalizeBadgeCount } from "./notificationBadge";
 import { NotificationRegistry } from "./notificationRegistry";
-import { ManualStartupCheck, StartupDiagnostics, runStartupCheck, type StartupCheckTarget } from "./startupCheck";
+import { ManualStartupCheck, StartupDiagnostics, closeStartupChecks, runStartupCheck, type StartupCheckTarget } from "./startupCheck";
 import { MODEL_ENV_KEYS, modelEnv, validateSettingsInput } from "./modelSettings";
 import { ModelSettingsStore } from "./modelSettingsStore";
 
@@ -537,9 +537,11 @@ function registerIPC(): void {
     platformLogin.cancel(); diagnostics?.reset(); diagnostics = null; startupCheckTarget = null;
     // 超时计时器随主进程结束：退出前结束在途的手动自检，不留下无人回收的进程。
     manualStartupCheck.cancel();
+    const checksClosed = closeStartupChecks();
     const closing = manager.close();
     host = null; windows.clear();
     void closing.catch(() => { /* 关闭失败也要退出；进程已不可回收时由操作系统回收。 */ })
+      .then(() => checksClosed)
       .finally(() => { quitReady = true; app.quit(); });
   });
 }
