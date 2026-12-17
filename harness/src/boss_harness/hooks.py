@@ -121,7 +121,7 @@ def _safe_value(value: Any, *, depth: int = 0) -> Any:
     if depth >= MAX_CONTEXT_DEPTH:
         return "<omitted:depth>"
     if isinstance(value, str):
-        return redact_secrets(value[:MAX_CONTEXT_STRING])
+        return redact_secrets(value)[:MAX_CONTEXT_STRING]
     if value is None or isinstance(value, (bool, int, float)):
         if isinstance(value, float) and not math.isfinite(value):
             return "<omitted:number>"
@@ -141,7 +141,7 @@ def _safe_value(value: Any, *, depth: int = 0) -> Any:
         if len(value) > MAX_CONTEXT_ITEMS:
             result.append(f"<omitted:items:{len(value) - MAX_CONTEXT_ITEMS}>")
         return result
-    return redact_secrets(str(value)[:MAX_CONTEXT_STRING])
+    return redact_secrets(str(value))[:MAX_CONTEXT_STRING]
 
 
 def freeze_context(value: Mapping[str, Any]) -> Mapping[str, Any]:

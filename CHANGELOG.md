@@ -1,3 +1,11 @@
+## 0.2.0-rc.1215 - 2026-12-18
+
+- 生命周期 hook 的文本预览不再暴露跨越截断边界的凭据（[Issue #4595](https://github.com/can4hou6joeng4/boss-harness/issues/4595)）：`request_policy._unit_view()` 此前先取用户文本前 1,000 字符再脱敏，`hooks._safe_value()` 也先截到 16,384 字符再脱敏；PEM 私钥块需要闭合的 `-----END ... PRIVATE KEY-----`、URL userinfo 需要 `@`，凭据被预览边界截断后无法匹配，会向 `transform_context` 与 `on_event` 观察 hook 泄露私钥正文或被截断的 URL 凭据。现在两条路径都先对完整文本调用 `redact_secrets` 再截断，`userTextChars` 与观察上限不变，与 `summarize_result` 和会话导出的「先脱敏再裁剪」口径一致。
+- `redact_secrets` 的 PEM 私钥规则改为不跨越下一次 `-----BEGIN` 的有界匹配：先全文脱敏后，重复 `-----BEGIN ... PRIVATE KEY-----` 且无 `END` 的输入原本会在每次 BEGIN 位置向后扫描至末尾（实测 90,000 字符约 0.9 秒、1,000,000 字符超过 30 秒，而单条用户消息上限为 100,000 字符；有界匹配后 1,000,000 字符约 0.006 秒）。多个合法私钥块仍逐一整块替换，未闭合 BEGIN 原样保留且不吞掉后续正常私钥，公钥保持不变。
+- `scripts/check_request_policy.py` 固定先脱敏后截断并新增跨越 1,000 字符边界的 PEM 与 URL 凭据用例（57 项）；`scripts/check_hooks.py` 固定两个分支的顺序并新增跨越 16,384 字符边界的观察副本用例（147 项结构、85 个行为场景）；`scripts/check_secret.py` 固定有界 PEM 规则并覆盖多个私钥块、未闭合 BEGIN、无 END 原样保留与重复 BEGIN 线性扫描（492 项）；同步技术参考。README 与使用指南正文不变（使用指南仅随候选版本更新版本行）。
+- 验证：`python3 scripts/check_request_policy.py`、`python3 scripts/check_hooks.py`、`python3 scripts/check_secret.py`、`python3 scripts/check_export_privacy.py` 通过；离线探针在修复前复现 PEM 私钥正文与 URL 凭据前缀泄露，修复后仅输出 `<redacted>`，重复未闭合 BEGIN 的 272,000 字符输入从旧规则数秒级降为线性级；完整 366 项 `npm run check`（版本输出 `0.2.0rc1215`）、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。未调用真实模型、招聘 CLI 或招聘平台，验证范围仅限脱敏、hook 与导出隐私检查。
+- 源码候选更新为 npm `0.2.0-rc.1215` 和 Python `0.2.0rc1215`。本条不代表已发布。
+
 ## 0.2.0-rc.1214 - 2026-12-18
 
 - 删除聊天确认框的本机清理计数使用千分位（[Issue #4593](https://github.com/can4hou6joeng4/boss-harness/issues/4593)）：`deleteCleanupSummary` 此前直接把附件、已选技能与消息反馈的原始数字插入确认文案。单条本机反馈存储最多保留 2,000 条，同一会话超过 999 条时会显示「2000 条消息反馈」，与渲染层统一的 `formatCount` 中文千分位口径不一致。现在附件、已选技能与消息反馈计数都经 `@boss-harness/shared` 的 `formatCount`，1,200 条反馈显示为「1,200 条消息反馈」；类别顺序、仅统计当前会话、无效键跳过与无内容时返回空数组的行为不变。
