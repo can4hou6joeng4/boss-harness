@@ -86,6 +86,18 @@ def _decode_cli_envelope(raw: str) -> Any:
     _validate_json_value(value)
     return value
 
+
+def _redact_envelope_values(value: Any) -> Any:
+    """递归脱敏失败回执的字符串值，同时保留键名、数值、布尔值与数组顺序。"""
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        return {key: _redact_envelope_values(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_envelope_values(item) for item in value]
+    return value
+
+
 # Public CLI labels, checked against boss-agent-cli@bdc7034df563f1ea458d3af5bb4b40e8ea4603a8
 # src/boss_agent_cli/api/boss.yaml and search_filters.py. This adapter accepts
 # enum labels only; experience/education also accept explicit label arrays.
@@ -458,16 +470,19 @@ class BossCliTool:
                     "recovery_action": "请先核对已取得结果，处理平台登录、验证或访问限制后，再明确发起后续任务；不要自动重试。",
                 }
 
+        def result_value(value: Any) -> Any:
+            return value if ok else _redact_envelope_values(value)
+
         return ToolResult(
             ok=ok,
             command=str(envelope.get("command", " ".join(args))),
-            data=envelope.get("data"),
-            error=error,
-            hints=envelope.get("hints"),
+            data=result_value(envelope.get("data")),
+            error=result_value(error),
+            hints=result_value(envelope.get("hints")),
             raw=stdout,
             cli_argv=business_argv,
             cli_schema_version=envelope["schema_version"],
-            pagination=envelope.get("pagination"),
+            pagination=result_value(envelope.get("pagination")),
         )
 
     @staticmethod

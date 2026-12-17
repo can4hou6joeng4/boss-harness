@@ -1,3 +1,10 @@
+## 0.2.0-rc.1221 - 2026-12-18
+
+- CLI 失败回执的诊断字段不再把上游回显的凭据写入会话记录或模型上下文（[Issue #4607](https://github.com/can4hou6joeng4/boss-harness/issues/4607)）：`BossCliTool.call()` 接受合法七键信封后，直接把 `error` / `data` / `hints` / `pagination` 原样放进 `ToolResult`；失败信封的 `error.message`、`recovery_action`、`details` 或 `hints` / `data` 若含上游回显的 `Authorization: Bearer ...`、Cookie、赋值式凭据或带 userinfo 的代理 URL，`summarize_result()` 只保护摘要文本，`Agent.finish_tool_call()` 落盘的 `result` 与 `model_result()` 投影仍保留明文；`hr chat` 摘要暂停投影保留的 `data` / `hints` / `pagination` 同样绕过脱敏。现在新增 `_redact_envelope_values()` 递归脱敏字符串值，仅对失败回执的四个字段调用（保留键名、数值、布尔值、数组顺序、`error.code`、`outcome_unknown: true` 等状态语义）；操作身份、风险与暂停判定仍在脱敏前基于原始信封完成，成功业务数据与仅留在内存的原始输出 `raw` 不变。
+- `scripts/check_boss_cli_call.py` 固定 `_redact_envelope_values` 的字符串 / 字典 / 列表 / 标量分支与失败结果组装顺序，新增 v1.0 与 v2.0 失败信封（`error.message` / `recovery_action` / `details`、`data`、`hints`、`pagination` 含 Bearer、Basic、Cookie、赋值式凭据与 URL userinfo）及 `hr chat` 部分结果暂停投影的行为用例（70 项结构、86 项行为）；同步技术参考。
+- 验证：`python3 scripts/check_boss_cli_call.py`、`python3 scripts/check_secret.py`、离线假 CLI 探针修复前复现 `result.error`、`model_result()` 与持久字段含明文令牌 / URL userinfo，修复后 `ToolResult` 各字段仅余 `<redacted>` 且 `model_result()` 不再含凭据；完整 366 项 `npm run check`（版本输出 `0.2.0rc1221`）、`npm run typecheck`、`npm run build`、`git diff --check` 与 `check_versions.py` 通过。未调用真实 CLI、真实模型、招聘平台或外部服务。
+- 源码候选更新为 npm `0.2.0-rc.1221` 和 Python `0.2.0rc1221`。本条不代表已发布。
+
 ## 0.2.0-rc.1220 - 2026-12-18
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1219 发布记录与复验范围（[Issue #4605](https://github.com/can4hou6joeng4/boss-harness/issues/4605)）：远程 annotated tag（对象 `67903833ee3213389b5504d4059e9e6100ef5201`）指向发布提交 `5efe5cc61bb2d3e395718f561f21001ebdef8fa1`，发布准备见 Issue #4603 / PR #4604，该提交的 8 项远程检查、主干 Build（50115322251）与 Dependency Graph（50115335020）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；两份分发包在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1219`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。

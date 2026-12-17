@@ -157,9 +157,24 @@ PAUSE = (
     '                "recovery_action": "请先核对已取得结果，处理平台登录、验证或访问限制后，再明确发起后续任务；不要自动重试。",',
 )
 RESULT = (
+    "        def result_value(value: Any) -> Any:",
+    "            return value if ok else _redact_envelope_values(value)",
     "        return ToolResult(",
-    "            ok=ok,",
+    '            data=result_value(envelope.get("data")),',
+    "            error=result_value(error),",
+    '            hints=result_value(envelope.get("hints")),',
     "            raw=stdout,",
+    '            pagination=result_value(envelope.get("pagination")),',
+)
+REDACT_ENVELOPE = (
+    "def _redact_envelope_values(value: Any) -> Any:",
+    "    if isinstance(value, str):",
+    "        return redact_secrets(value)",
+    "    if isinstance(value, dict):",
+    "        return {key: _redact_envelope_values(item) for key, item in value.items()}",
+    "    if isinstance(value, list):",
+    "        return [_redact_envelope_values(item) for item in value]",
+    "    return value",
 )
 TERMINATE = (
     '                if os.name == "posix":',
@@ -226,6 +241,17 @@ def _check_structures() -> int:
     for fragment in TERMINATE:
         if fragment not in terminate:
             raise ValueError(f"BossCliTool._terminate 缺少：{fragment}")
+        checked += 1
+    helper = None
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "_redact_envelope_values":
+            helper = ast.get_source_segment(source, node)
+            break
+    if helper is None:
+        raise ValueError("boss_cli.py 缺少 _redact_envelope_values")
+    for fragment in REDACT_ENVELOPE:
+        if fragment not in helper:
+            raise ValueError(f"boss_cli.py 的 _redact_envelope_values 缺少：{fragment}")
         checked += 1
     return checked
 
@@ -490,6 +516,114 @@ def _pause_checks(probe: _Probe) -> int:
     return checked
 
 
+def _redaction_checks(probe: _Probe) -> int:
+    checked = 0
+    tool = probe.tool()
+    secret = "abcdef1234567890"
+    envelope = _envelope(
+        ok=False,
+        error={
+            "code": "AUTH_EXPIRED",
+            "message": "proxy failed: Authorization: Bearer abcdef1234567890 and https://alice:s3cr3t@proxy.example/path",
+            "recovery_action": "use api_key=abcdef123456 then retry",
+            "details": {
+                "outcome_unknown": True,
+                "replay_safe": False,
+                "retries": 2,
+                "headers": {"Authorization": "Basic dXNlcjpwYXNz"},
+                "notes": ["cookie: sid=abcdef123456", "保留中文"],
+                "flag": None,
+            },
+        },
+        data={"items": [{"note": "token=abcdef123456", "n": 1}], "ok": True},
+        hints={"next_actions": ["use api_key=abcdef123456"], "operator_actions": ["人工核对"], "count": 2},
+        pagination={"page": 1, "has_more": True, "cursor": "Authorization: Bearer abcdef123456"},
+    )
+    result = probe.call(tool, "envelope", envelope=envelope, exit_code=1)
+    checked += _expect_value(
+        (result.ok, result.error["code"], result.error["message"], result.error["recovery_action"]),
+        (False, "AUTH_EXPIRED",
+         "proxy failed: Authorization: Bearer <redacted> and https://<redacted>@proxy.example/path",
+         "use api_key=<redacted> then retry"),
+        "失败信封错误消息与恢复建议脱敏",
+    )
+    checked += _expect_value(
+        result.error["details"],
+        {
+            "outcome_unknown": True,
+            "replay_safe": False,
+            "retries": 2,
+            "headers": {"Authorization": "Basic <redacted>"},
+            "notes": ["cookie: <redacted>", "保留中文"],
+            "flag": None,
+        },
+        "失败信封嵌套 details 递归脱敏并保留结构",
+    )
+    checked += _expect_value(
+        (result.data, result.hints, result.pagination),
+        (
+            {"items": [{"note": "token=<redacted>", "n": 1}], "ok": True},
+            {"next_actions": ["use api_key=<redacted>"], "operator_actions": ["人工核对"], "count": 2},
+            {"page": 1, "has_more": True, "cursor": "Authorization: Bearer <redacted>"},
+        ),
+        "失败信封 data / hints / pagination 脱敏",
+    )
+    projected = json.dumps(
+        {"data": result.data, "error": result.error, "hints": result.hints, "pagination": result.pagination},
+        ensure_ascii=False,
+    )
+    checked += _expect_value(
+        any(fragment in projected for fragment in (secret, "s3cr3t", "dXNlcjpwYXNz", "sid=abcdef123456")),
+        False,
+        "失败信封各字段不含原始凭据",
+    )
+    checked += _expect_value(secret in result.raw, True, "失败信封 raw 保留原始输出")
+
+    v2_details = {"outcome_unknown": True, "replay_safe": False, "reason": "token=abcdef123456"}
+    v2_hints = {"operator_actions": ["cookie: sid=abcdef123456"], "next_actions": ["boss status"]}
+    v2 = _v2_envelope(command="hr.resume.show", code="ACTION_UNCONFIRMED",
+                      details=v2_details, hints=v2_hints, data={"note": "Basic dXNlcjpwYXNz"})
+    v2["error"] = {
+        "code": "ACTION_UNCONFIRMED",
+        "message": "upload failed: https://alice:s3cr3t@proxy.example/path",
+        "recovery_action": "check Authorization: Bearer abcdef1234567890",
+        "details": v2_details,
+    }
+    v2["pagination"] = {"page": 1, "cursor": "api_key=abcdef123456"}
+    result = probe.call(tool, "envelope", args=("hr", "resume", "--job-id", "j", "--security-id", "s"),
+                        envelope=v2, exit_code=1)
+    checked += _expect_value(
+        (result.ok, result.cli_schema_version, result.error["code"], result.error["details"]["outcome_unknown"],
+         result.error["details"]["replay_safe"], result.error["details"]["reason"],
+         result.error["message"], result.error["recovery_action"], result.hints, result.data,
+         result.pagination),
+        (False, "2.0", "ACTION_UNCONFIRMED", True, False, "token=<redacted>",
+         "upload failed: https://<redacted>@proxy.example/path",
+         "check Authorization: Bearer <redacted>",
+         {"operator_actions": ["cookie: <redacted>"], "next_actions": ["boss status"]},
+         {"note": "Basic <redacted>"},
+         {"page": 1, "cursor": "api_key=<redacted>"}),
+        "v2 精确失败信封保留诊断语义并脱敏",
+    )
+
+    pause_hints = {"summary_sources": {"last_messages_error_code": "RATE_LIMITED"},
+                   "diagnostic": "cookie: sid=abcdef123456"}
+    envelope = _envelope(command="recruiter-chat",
+                         data={"items": [{"note": "token=abcdef123456"}]},
+                         hints=pause_hints,
+                         pagination={"page": 1, "cursor": "https://alice:s3cr3t@example.test"})
+    result = probe.call(tool, "envelope", args=("hr", "chat"), envelope=envelope)
+    checked += _expect_value(
+        (result.ok, result.error["code"], result.data, result.hints, result.pagination),
+        (False, "RATE_LIMITED",
+         {"items": [{"note": "token=<redacted>"}]},
+         {"summary_sources": {"last_messages_error_code": "RATE_LIMITED"}, "diagnostic": "cookie: <redacted>"},
+         {"page": 1, "cursor": "https://<redacted>@example.test"}),
+        "部分结果暂停投影保留数据与提示并脱敏",
+    )
+    return checked
+
+
 def _v2_checks(probe: _Probe) -> int:
     checked = 0
     tool = probe.tool()
@@ -675,6 +809,7 @@ def _behavior_checks() -> int:
         checked += _output_checks(probe)
         checked += _envelope_checks(probe)
         checked += _pause_checks(probe)
+        checked += _redaction_checks(probe)
         checked += _v2_checks(probe)
         checked += _daemon_checks(probe)
     return checked
