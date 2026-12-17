@@ -1055,7 +1055,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_composer_history.py`
 
-`scripts/check_composer_history.py` 核对输入区 ↑ / ↓ 历史调取规则：`composerHistory.ts` 只收集本会话用户消息（跳过空白、非字符串与超过 20000 字符的条目），从旧到新最多保留最近 50 条；`recallOlder` 在空闲时进入最新一条并记住草稿，输入非空且存在匹配时按 NFKC + 大小写归一化后的前缀进入匹配集最新一条，无匹配回退逐条浏览，历史缩短（`index >= count`）时回到草稿；`recallNewer` 越过最新匹配或最新一条时恢复草稿；`recallAfterValueChange` 只在输入内容不是自己写回（`owned`）时收敛回空闲；`recallKeyDirection` 仅在无修饰键、无选区且单行或光标在开头时把空闲 ↑ 交给历史，浏览中上下键始终接管。行为侧把 `composerHistory.ts`、`searchText.ts`、`caseFold.ts` 复制到临时目录并改写为显式扩展名导入，用 Node 调用真实模块核对 29 个用例：收集 4 个、上翻 8 个（空历史、进入最新、前缀进入 / 回退 / 前进、最早保持、缩短收敛、普通上翻）、下翻 6 个（空闲、越过最新、普通前进、前缀前进 / 退出、缩短收敛）、变更收敛 3 个与方向判定 8 个（修饰键、开头 / 单行 / 多行、空闲 ↓、选区、浏览中上下键）。共 21 项结构、29 项行为。
+`scripts/check_composer_history.py` 核对输入区 ↑ / ↓ 历史调取规则：`composerHistory.ts` 只收集本会话用户消息（跳过空白、非字符串与超过 20000 个 Unicode 码点的条目，使用共享 `codePointLength()` 与内核 Python `len()` 同口径），从旧到新最多保留最近 50 条；`recallOlder` 在空闲时进入最新一条并记住草稿，输入非空且存在匹配时按 NFKC + 大小写归一化后的前缀进入匹配集最新一条，无匹配回退逐条浏览，历史缩短（`index >= count`）时回到草稿；`recallNewer` 越过最新匹配或最新一条时恢复草稿；`recallAfterValueChange` 只在输入内容不是自己写回（`owned`）时收敛回空闲；`recallKeyDirection` 仅在无修饰键、无选区且单行或光标在开头时把空闲 ↑ 交给历史，浏览中上下键始终接管。结构侧固定共享 `codePointLength` 导入与码点判断，反向断言不得退回 UTF-16 长度且只调用一次码点计数；行为侧把 `composerHistory.ts`、`searchText.ts`、`caseFold.ts` 与共享工具复制到临时目录并改写为显式扩展名导入，用 Node 调用真实模块核对 32 个用例：收集 7 个（原有角色 / 空白过滤、50 条上限与 ASCII 20000 / 20001 边界，新增 10001 个 emoji、20000 / 20001 个 emoji 与 `😀` + 19999 / 20000 个 `a` 的混合码点边界）、上翻 8 个（空历史、进入最新、前缀进入 / 回退 / 前进、最早保持、缩短收敛、普通上翻）、下翻 6 个（空闲、越过最新、普通前进、前缀前进 / 退出、缩短收敛）、变更收敛 3 个与方向判定 8 个（修饰键、开头 / 单行 / 多行、空闲 ↓、选区、浏览中上下键）。共 24 项结构、32 项行为。
 
 ### `check_quick_ask.py`
 
