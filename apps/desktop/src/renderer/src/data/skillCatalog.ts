@@ -1,4 +1,5 @@
 import type { SkillDescriptor, SkillReadResponse } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 const ID_LIMIT = 200;
 const NAME_LIMIT = 200;
@@ -16,9 +17,9 @@ const DIGEST_LIMIT = 128;
 export function skillDescriptorOf(value: unknown): SkillDescriptor | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (typeof raw.id !== "string" || raw.id.length === 0 || raw.id.length > ID_LIMIT) return null;
-  if (typeof raw.name !== "string" || raw.name.length > NAME_LIMIT) return null;
-  if (typeof raw.description !== "string" || raw.description.length > DESCRIPTION_LIMIT) return null;
+  if (typeof raw.id !== "string" || raw.id.length === 0 || codePointLength(raw.id) > ID_LIMIT) return null;
+  if (typeof raw.name !== "string" || codePointLength(raw.name) > NAME_LIMIT) return null;
+  if (typeof raw.description !== "string" || codePointLength(raw.description) > DESCRIPTION_LIMIT) return null;
   if (typeof raw.digest !== "string" || raw.digest.length === 0 || raw.digest.length > DIGEST_LIMIT) return null;
   if (!Number.isSafeInteger(raw.bytes) || (raw.bytes as number) < 0) return null;
   if (raw.nameTruncated !== undefined && typeof raw.nameTruncated !== "boolean") return null;
