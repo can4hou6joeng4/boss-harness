@@ -97,6 +97,8 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 同一脚本还固定驾驶舱的文本与模型目录按 Unicode 码点计数：`text()`、`textList()` 与 `readCockpitModels()` 使用共享 `codePointLength()`，保留文本 / 模型 400 / 300 码点与线路 100 码点上限，并反向断言不得退回 `.length`；Node 直接加载真实 `cockpitData.ts`，在 13 项计数行为、18 项附件大小行为与 15 项工具描述截断行为之外新增 10 项模型目录码点行为（ASCII / emoji / 混合的 300 与 301 码点模型、100 与 101 码点线路），共 137 项结构。
 
+队列撤回按钮的读屏标签与批量撤回预览分别按 80 / 120 个 Unicode 码点截断，`QueuePanel.tsx` 从共享包导入 `codePointLength` 与 `formatCount`，不再导入 `safeSlice`；手动刷新原因、撤回标签与批量预览的截断行为由 `check_queue_refresh.py` 与 `check_queue_remove_focus.py` 分别核对，Node 24 直接执行真实模块与从 AST 取出的截断函数。
+
 ### `check_duration_parity.py`
 
 `scripts/check_duration_parity.py` 核对会话导出与桌面界面的时长文案：内核 `session_export._duration_text` 必须按 `(ms + 500) // 1000` 取整，`packages/shared/src/index.ts` 的 `formatDurationMs` 必须按 `Math.round(ms / 1000)` 取整，并对非数字、非有限数与负数返回空串；两侧的「不足 1 秒」、秒、分（带剩余秒）、小时（带剩余分）阈值与分支顺序必须一致，四个中文标签必须同时存在；内核导出至少四处调用 `_duration_text`，桌面通知与运行状态面板的 `durationText` 都经 `formatDurationMs` 共用同一实现，面板对空串回退「未知」。反向断言两侧不得改用其它取整方式；并直接调用 `_duration_text`（61 项），覆盖 0 / 499 / 500 / 999 / 1000 / 1499 / 1500 毫秒的取整边界、59 秒 / 60 秒 / 61 秒 / 90 秒、59 分 58 秒 / 59 分 59 秒 / 60 分 / 1 小时 / 1 小时 1 分 / 2 小时、小时分支只保留整分、负数与极大值。检查不做跨语言运行比对。
@@ -1205,7 +1207,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_queue_refresh.py`
 
-`scripts/check_queue_refresh.py` 核对桌面队列手动刷新的结果文案：`queueRefresh.ts` 对非对象返回给出「刷新结果未确认」，`ok === true` 优先返回 null，其他情况把原因折叠空白、裁剪首尾并按 240 个 UTF-16 码元安全截断，空原因给出「原因未知」。行为侧用 Node 加载真实模块与真实 `safeSlice` 核对 20 个用例，覆盖数组对象、非字符串原因、整行空白、超长 ASCII 与补充平面字符的代理对边界。共 14 项结构、20 项行为。
+`scripts/check_queue_refresh.py` 核对桌面队列手动刷新的结果文案：`queueRefresh.ts` 对非对象返回给出「刷新结果未确认」，`ok === true` 优先返回 null，其他情况把原因折叠空白、裁剪首尾并按 240 个 Unicode 码点截断，空原因给出「原因未知」。结构侧固定共享 `codePointLength()`、本地 `sliceCodePoints()` 与 `MESSAGE_LIMIT = 240`，反向断言禁止退回 `safeSlice`、`.length` 或重复定义计数；行为侧用 Node 24 在临时目录加载真实模块与真实共享工具核对 38 个用例，覆盖非法输入、不可读与成功回执、空白折叠、240 / 241 码点的 ASCII、emoji、CJK 混合边界、不补省略号、代理对完整性与结果形状。共 24 项结构、38 项行为。
 
 ### `check_queue_view_focus.py`
 
@@ -1213,7 +1215,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_queue_remove_focus.py`
 
-`scripts/check_queue_remove_focus.py` 核对队列单项撤回成功后的键盘焦点落点：`queueFocusAfterRemoval.ts` 从当前列表排除被移除项，沿撤回前顺序优先选下一个仍有撤回按钮的条目，其次前一个；原顺序缺失时回退当前首项，列表已空或只剩被移除项时返回 undefined。面板在打开确认框前记录撤回按钮顺序，确认成功后置位待接管 id，确认框卸载后把焦点交给相邻条目；列表尚未刷新、原撤回按钮仍在 DOM 时等待下一次更新，用户已把焦点移到面板外时不抢占，被撤项只以 cancelled 记录留在列表时仍结算并回退到列表内可用按钮或刷新按钮。结构侧先用 TypeScript AST 定位真实的结算 `useLayoutEffect`：必须恰好一处，且是组件函数体里的直接调用，结算前不得有顶层 `return`，否则钩子不会注册；注释、decoy、`if (false)`、包装函数与同名遮蔽都不算数。再用 AST 固定结算的语句序列，并清点 `focusAfterRemove.current` 的全部赋值：arming 一处，必须位于 `confirmRemove` 的 `if (!failure)` 成功分支、早于关闭确认框；结算内恰好三次清空为 `null`（括号写法同样计入）；除此之外不得有别的赋值。`removeOrder.current` 必须唯一赋值于 `startRemove`，右侧是以 `[data-queue-remove]` 查询开始、经 `map` 与 `filter(Boolean)` 的完整链，并早于打开确认框；`useLayoutEffect` 与 `queueFocusAfterRemoval` 都必须从对应模块导入且不得被组件内的同名声明遮蔽，撤回按钮的 `onClick` 必须调用 `startRemove(item)`，队列行必须是 `li`，结算必须先于面板卸载早退。行为侧除了用 Node 加载真实纯函数核对 10 个用例，还剥掉 DOM 查询方法的单层类型实参后在按真实渲染建模的桩环境执行由 AST 取出的真实结算函数：列表为空且无对话框时面板卸载、没有刷新按钮，列表仍有行内按钮时可回退该按钮，行内按钮全部禁用时跳过并回退刷新按钮。场景覆盖相邻条目接管、触发按钮可用时继续结算、用户已移开焦点时不抢占、条目仍在列表时等待刷新、最后一个可撤回项撤回后仍留在列表、只剩终态项且无刷新按钮、列表仍有行内按钮时回退首个按钮、行内按钮禁用时回退刷新按钮、确认框仍打开时不结算与面板卸载时不设置焦点共 10 个。共 45 项结构、20 项行为。
+`scripts/check_queue_remove_focus.py` 核对队列单项撤回成功后的键盘焦点落点与撤回文案截断：`queueFocusAfterRemoval.ts` 从当前列表排除被移除项，沿撤回前顺序优先选下一个仍有撤回按钮的条目，其次前一个；原顺序缺失时回退当前首项，列表已空或只剩被移除项时返回 undefined。面板在打开确认框前记录撤回按钮顺序，确认成功后置位待接管 id，确认框卸载后把焦点交给相邻条目；列表尚未刷新、原撤回按钮仍在 DOM 时等待下一次更新，用户已把焦点移到面板外时不抢占，被撤项只以 cancelled 记录留在列表时仍结算并回退到列表内可用按钮或刷新按钮。结构侧先用 TypeScript AST 定位真实的结算 `useLayoutEffect`：必须恰好一处，且是组件函数体里的直接调用，结算前不得有顶层 `return`，否则钩子不会注册；注释、decoy、`if (false)`、包装函数与同名遮蔽都不算数。再用 AST 固定结算的语句序列，并清点 `focusAfterRemove.current` 的全部赋值：arming 一处，必须位于 `confirmRemove` 的 `if (!failure)` 成功分支、早于关闭确认框；结算内恰好三次清空为 `null`（括号写法同样计入）；除此之外不得有别的赋值。`removeOrder.current` 必须唯一赋值于 `startRemove`，右侧是以 `[data-queue-remove]` 查询开始、经 `map` 与 `filter(Boolean)` 的完整链，并早于打开确认框；`useLayoutEffect` 与 `queueFocusAfterRemoval` 都必须从对应模块导入且不得被组件内的同名声明遮蔽，撤回按钮的 `onClick` 必须调用 `startRemove(item)`，队列行必须是 `li`，结算必须先于面板卸载早退。撤回按钮读屏标签与批量撤回确认框预览分别通过本地 `sliceCodePoints()` 按 80 / 120 个 Unicode 码点截断，`REMOVE_ARIA_INPUT_LIMIT` 与 `REMOVE_PREVIEW_INPUT_LIMIT` 必须各只定义并使用一次，禁止退回 `safeSlice` 或按 UTF-16 码元截断。行为侧除了用 Node 加载真实纯函数核对 10 个用例，还剥掉 DOM 查询方法的单层类型实参后在按真实渲染建模的桩环境执行由 AST 取出的真实结算函数：列表为空且无对话框时面板卸载、没有刷新按钮，列表仍有行内按钮时可回退该按钮，行内按钮全部禁用时跳过并回退刷新按钮。场景覆盖相邻条目接管、触发按钮可用时继续结算、用户已移开焦点时不抢占、条目仍在列表时等待刷新、最后一个可撤回项撤回后仍留在列表、只剩终态项且无刷新按钮、列表仍有行内按钮时回退首个按钮、行内按钮禁用时回退刷新按钮、确认框仍打开时不结算与面板卸载时不设置焦点共 10 个。截断行为侧由 AST 取出真实 `sliceCodePoints()` 函数与 80 / 120 上限在 Node 24 执行，覆盖空串、80 / 81 与 120 / 121 码点的 ASCII、emoji、CJK、混合文本与代理对完整性共 22 个用例。共 60 项结构、42 项行为。
 
 ### `check_queue_retry_focus.py`
 

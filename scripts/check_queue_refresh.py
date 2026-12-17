@@ -2,8 +2,8 @@
 """核对桌面队列手动刷新结果的展示文案。
 
 `queueRefresh.ts` 把不可信的刷新返回值收敛成三种界面结果：成功为 null，
-不可读为保守提示，其余情况折叠空白、裁剪首尾并按 UTF-16 安全上限截断原因。
-这里静态核对模块结构，并用 Node 加载真实模块与真实 `safeSlice` 试算边界用例。
+不可读为保守提示，其余情况折叠空白、裁剪首尾并按 240 个 Unicode 码点上限截断原因。
+这里静态核对模块结构，并用 Node 24 加载真实模块与真实共享工具试算边界用例。
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/queueRefresh.ts"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
-IMPORT_LINE = 'import { safeSlice } from "@boss-harness/shared";\n'
+IMPORT_LINE = 'import { codePointLength } from "@boss-harness/shared";\n'
 
 FRAGMENTS = (
     IMPORT_LINE.rstrip("\n"),
@@ -27,59 +27,120 @@ FRAGMENTS = (
     "ok: boolean;",
     "message?: string;",
     "const MESSAGE_LIMIT = 240;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
+    "/** 折叠空白、裁剪首尾并按 Unicode 码点上限截断，不补省略号。 */",
+    "function compactMessage(message: string): string {",
+    r'const collapsed = message.replace(/\s+/g, " ").trim();',
+    "return codePointLength(collapsed) > MESSAGE_LIMIT ? sliceCodePoints(collapsed, MESSAGE_LIMIT) : collapsed;",
     "export function queueRefreshErrorText(value: unknown): string | null {",
     'if (!value || typeof value !== "object") return "刷新结果未确认";',
     "const record = value as Record<string, unknown>;",
     "if (record.ok === true) return null;",
-    'const message = typeof record.message === "string"',
-    r'? safeSlice(record.message.replace(/\s+/g, " ").trim(), MESSAGE_LIMIT)',
-    ': "";',
+    'const message = typeof record.message === "string" ? compactMessage(record.message) : "";',
     'return message || "原因未知";',
 )
 
 NODE_SCRIPT = r"""
-import { pathToFileURL } from "node:url";
-const { safeSlice } = await import(pathToFileURL(process.argv[2]).href);
-globalThis.safeSlice = safeSlice;
-const { queueRefreshErrorText } = await import(pathToFileURL(process.argv[1]).href);
+const E = "😀";
+const { queueRefreshErrorText } = await import("./queueRefresh.ts");
 const text = value => queueRefreshErrorText(value);
-const result = [
-  text(null),
-  text(undefined),
-  text(42),
-  text("ok"),
-  text([]),
-  text({}),
-  text({ ok: true }),
-  text({ ok: true, message: "失败" }),
-  text({ ok: "true" }),
-  text({ ok: false, message: "  失败  原因  " }),
-  text({ message: "" }),
-  text({ message: "   " }),
-  text({ message: "x".repeat(240) }),
-  text({ message: "x".repeat(241) }),
-  text({ message: "😀".repeat(120) }),
-  text({ message: "😀".repeat(120) + "x" }),
-  text({ message: "x" + "😀".repeat(120) }),
-  text({ ok: false, message: "\n失败\t原因\r\n下一行" }),
-  text({ ok: false, message: ["x"] }),
-  text({ ok: false, message: 42 }),
-];
+const truncated = text({ ok: false, message: E.repeat(241) });
+const spacedTruncated = text({ ok: false, message: `  ${E.repeat(241)}  ` });
+const result = {
+  unconfirmed: [text(null), text(undefined), text(42), text("ok")],
+  unknown: [
+    text([]),
+    text({}),
+    text({ ok: "true" }),
+    text({ message: "" }),
+    text({ message: "   " }),
+    text({ ok: false, message: ["x"] }),
+    text({ ok: false, message: 42 }),
+  ],
+  success: [text({ ok: true }), text({ ok: true, message: "失败" })],
+  whitespace: [
+    text({ ok: false, message: "  失败  原因  " }),
+    text({ ok: false, message: "\n失败\t原因\r\n下一行" }),
+    text({ ok: false, message: `  ${E.repeat(121)}  ` }),
+    text({ ok: false, message: ` ${E.repeat(120)}   x` }),
+    spacedTruncated,
+  ],
+  ascii: [
+    text({ message: "x".repeat(240) }),
+    text({ message: "x".repeat(241) }),
+    text({ message: "x".repeat(239) + E }),
+    text({ message: "x".repeat(240) + E }),
+  ],
+  emoji: [
+    text({ message: E.repeat(120) }),
+    text({ message: E.repeat(120) + "x" }),
+    text({ message: "x" + E.repeat(120) }),
+    text({ message: E.repeat(240) }),
+    text({ message: E.repeat(241) }),
+    text({ message: "a" + E.repeat(239) }),
+    text({ message: "ab" + E.repeat(239) }),
+    text({ message: "a" + E.repeat(240) }),
+    text({ message: E.repeat(239) + "ab" }),
+    text({ message: E.repeat(119) + "x".repeat(122) }),
+  ],
+  cjk: [
+    text({ message: "中".repeat(239) }),
+    text({ message: "中".repeat(240) }),
+    text({ message: "中".repeat(241) }),
+  ],
+  shapes: [
+    [truncated.isWellFormed(), Array.from(truncated).length, truncated.length],
+    [truncated.endsWith("…")],
+    [spacedTruncated.isWellFormed(), Array.from(spacedTruncated).length],
+  ],
+};
 process.stdout.write(JSON.stringify(result));
 """
 
 UNCONFIRMED = "刷新结果未确认"
 UNKNOWN = "原因未知"
-LONG = "x" * 240
-EMOJI_120 = "😀" * 120
-EMOJI_119 = "😀" * 119
-EXPECTED = (
-    UNCONFIRMED, UNCONFIRMED, UNCONFIRMED, UNCONFIRMED,
-    UNKNOWN, UNKNOWN, None, None, UNKNOWN,
-    "失败 原因", UNKNOWN, UNKNOWN,
-    LONG, LONG, EMOJI_120, EMOJI_120, "x" + EMOJI_119,
-    "失败 原因 下一行", UNKNOWN, UNKNOWN,
-)
+EMOJI = "😀"
+EXPECTED = {
+    "unconfirmed": (UNCONFIRMED,) * 4,
+    "unknown": (UNKNOWN,) * 7,
+    "success": (None, None),
+    "whitespace": (
+        "失败 原因",
+        "失败 原因 下一行",
+        EMOJI * 121,
+        f"{EMOJI * 120} x",
+        EMOJI * 240,
+    ),
+    "ascii": (
+        "x" * 240,
+        "x" * 240,
+        "x" * 239 + EMOJI,
+        "x" * 240,
+    ),
+    "emoji": (
+        EMOJI * 120,
+        EMOJI * 120 + "x",
+        "x" + EMOJI * 120,
+        EMOJI * 240,
+        EMOJI * 240,
+        "a" + EMOJI * 239,
+        "ab" + EMOJI * 238,
+        "a" + EMOJI * 239,
+        EMOJI * 239 + "a",
+        EMOJI * 119 + "x" * 121,
+    ),
+    "cjk": (
+        "中" * 239,
+        "中" * 240,
+        "中" * 240,
+    ),
+    "shapes": (
+        [True, 240, 480],
+        [False],
+        [True, 240],
+    ),
+}
 
 
 def _read(relative: str) -> str:
@@ -93,20 +154,31 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def _run_node(target: Path) -> list:
+def _brief(value: object) -> str:
+    text = repr(value)
+    return text if len(text) <= 160 else f"{text[:157]}…"
+
+
+def _run_node() -> dict:
     with tempfile.TemporaryDirectory() as directory:
-        copy = Path(directory) / "queueRefresh.ts"
-        source = target.read_text(encoding="utf-8")
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        source = _read(TARGET)
         if IMPORT_LINE not in source:
-            raise ValueError("目标模块缺少 safeSlice 导入，无法在隔离目录中试算")
-        copy.write_text(source.replace(IMPORT_LINE, "", 1), encoding="utf-8")
+            raise ValueError("目标模块缺少 codePointLength 导入，无法在隔离目录中试算")
+        shared_uri = (folder / "shared.ts").as_uri()
+        copied = source.replace(
+            IMPORT_LINE,
+            f"import {{ codePointLength }} from {json.dumps(shared_uri)};\n",
+            1,
+        )
+        (folder / "queueRefresh.ts").write_text(copied, encoding="utf-8")
+        harness = folder / "harness.ts"
+        harness.write_text(NODE_SCRIPT, encoding="utf-8")
         try:
             result = subprocess.run(
-                [
-                    "node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT,
-                    str(copy), str(ROOT / SHARED),
-                ],
-                cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
             )
         except FileNotFoundError:
             raise ValueError("无法运行 node，请安装 Node.js 24+") from None
@@ -122,35 +194,68 @@ def _run_node(target: Path) -> list:
         payload = json.loads(result.stdout)
     except ValueError:
         raise ValueError("Node 未返回有效的刷新文案结果") from None
-    if not isinstance(payload, list):
-        raise ValueError("Node 未返回刷新文案列表")
+    if not isinstance(payload, dict):
+        raise ValueError("Node 未返回刷新文案矩阵")
     return payload
 
 
-def _compare(actual: list, expected: tuple) -> int:
-    if len(actual) != len(expected):
-        raise ValueError(f"刷新文案用例数量变化：期望 {len(expected)}，实际 {len(actual)}")
-    for index, (got, want) in enumerate(zip(actual, expected)):
-        if got != want:
-            raise ValueError(f"刷新文案第 {index + 1} 个用例不符：期望 {want!r}，实际 {got!r}")
-    return len(expected)
+def _compare(payload: dict) -> int:
+    total = 0
+    for key, expected in EXPECTED.items():
+        actual = payload.get(key)
+        if not isinstance(actual, list):
+            raise ValueError(f"Node 未返回 {key} 列表")
+        if len(actual) != len(expected):
+            raise ValueError(f"刷新文案 {key} 用例数量变化：期望 {len(expected)}，实际 {len(actual)}")
+        for index, (got, want) in enumerate(zip(actual, expected)):
+            if got != want:
+                raise ValueError(
+                    f"刷新文案 {key} 第 {index + 1} 个用例不符："
+                    f"期望 {_brief(want)}，实际 {_brief(got)}"
+                )
+        total += len(expected)
+    return total
+
+
+def _check_structure() -> int:
+    source = _read(TARGET)
+    checked = _expect(FRAGMENTS, source, TARGET)
+    if "safeSlice" in source:
+        raise ValueError(f"{TARGET} 的队列刷新原因必须按 Unicode 码点截断，不能退回 safeSlice")
+    checked += 1
+    if ".length" in source:
+        raise ValueError(f"{TARGET} 不得按 UTF-16 码元长度截断刷新原因")
+    checked += 1
+    if source.count("MESSAGE_LIMIT") != 3:
+        raise ValueError(f"{TARGET} 的 240 码点上限必须只定义一次并用于判断与截断")
+    checked += 1
+    if source.count("codePointLength(") != 1:
+        raise ValueError(f"{TARGET} 必须恰好调用一次 codePointLength")
+    checked += 1
+    if source.count("sliceCodePoints(") != 2:
+        raise ValueError(f"{TARGET} 应按码点截取一次并本地定义一次 sliceCodePoints")
+    checked += 1
+    if source.count("compactMessage(") != 2:
+        raise ValueError(f"{TARGET} 的 compactMessage 必须定义一次并调用一次")
+    checked += 1
+    return checked
 
 
 def _check_behaviors() -> int:
-    return _compare(_run_node(ROOT / TARGET), EXPECTED)
+    return _compare(_run_node())
 
 
 def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_queue_refresh.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_queue_refresh.py")
-    if "共 14 项结构、20 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_refresh.py 检查 14 项结构、20 项行为")
+    if "共 24 项结构、38 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_refresh.py 检查 24 项结构、38 项行为")
     return 2
 
 
 def check_queue_refresh() -> tuple[int, int]:
-    structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    structure = _check_structure()
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
