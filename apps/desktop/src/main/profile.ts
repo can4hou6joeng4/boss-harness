@@ -1,4 +1,93 @@
-import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+} from "node:fs";
+import { isAbsolute } from "node:path";
+
+export const USER_DATA_DIR_ENV = "BOSS_HARNESS_USER_DATA_DIR";
+
+export type UserDataProfile =
+  | { kind: "default" }
+  | { kind: "isolated"; userData: string; sessionData: string }
+  | {
+    kind: "error";
+    code: "native-directory-conflict" | "invalid-path" | "missing" | "not-directory" | "inaccessible";
+    message: string;
+  };
+
+const NATIVE_DIRECTORY_FLAGS = ["--user-data-dir", "--session-data"];
+
+function nativeDirectoryFlag(argv: readonly string[]): string | null {
+  return argv.find(argument =>
+    NATIVE_DIRECTORY_FLAGS.some(flag => argument === flag || argument.startsWith(`${flag}=`))) ?? null;
+}
+
+/**
+ * 显式选择桌面配置目录：在 Electron 读取任何默认路径前校验并返回隔离目录。
+ * 不创建、不清理指定目录；只有现有、可读写的绝对目录才能启用。未设置或空白时
+ * 沿用正常启动与旧目录接管，不让无效配置悄悄回落到个人配置。
+ */
+export function resolveUserDataProfile(
+  raw: string | undefined,
+  argv: readonly string[] = process.argv,
+): UserDataProfile {
+  const requested = raw?.trim();
+  if (!requested) return { kind: "default" };
+  if (nativeDirectoryFlag(argv) !== null) {
+    return {
+      kind: "error",
+      code: "native-directory-conflict",
+      message: `${USER_DATA_DIR_ENV} 不能与 --user-data-dir 或 --session-data 同时使用。`,
+    };
+  }
+  if (requested.includes("\0") || !isAbsolute(requested)) {
+    return {
+      kind: "error",
+      code: "invalid-path",
+      message: `${USER_DATA_DIR_ENV} 必须是现有且可读写的绝对目录路径。`,
+    };
+  }
+  try {
+    if (!statSync(requested).isDirectory()) {
+      return {
+        kind: "error",
+        code: "not-directory",
+        message: `${USER_DATA_DIR_ENV} 必须是现有且可读写的绝对目录路径。`,
+      };
+    }
+    const canonical = realpathSync(requested);
+    if (!statSync(canonical).isDirectory()) {
+      return {
+        kind: "error",
+        code: "not-directory",
+        message: `${USER_DATA_DIR_ENV} 必须是现有且可读写的绝对目录路径。`,
+      };
+    }
+    accessSync(canonical, constants.R_OK | constants.W_OK | constants.X_OK);
+    // sessionData 与 userData 指向同一个隔离目录：Cookie、缓存、窗口状态与模型配置
+    // 都不会落到默认目录，且沿用 Electron 默认布局。
+    return { kind: "isolated", userData: canonical, sessionData: canonical };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return {
+        kind: "error",
+        code: "missing",
+        message: `${USER_DATA_DIR_ENV} 指定的目录不存在。`,
+      };
+    }
+    return {
+      kind: "error",
+      code: "inaccessible",
+      message: `${USER_DATA_DIR_ENV} 指定的目录不可访问或不可写。`,
+    };
+  }
+}
 
 /** 目录条目数；不存在视为 0，其它读取错误返回 null（不接管）。 */
 function directoryEntryCount(path: string): number | null {

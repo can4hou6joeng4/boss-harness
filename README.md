@@ -100,11 +100,12 @@ npm ci
 npx install-electron --no
 
 trial_dir="$(mktemp -d "${TMPDIR:-/tmp}/boss-harness-first-run.XXXXXX")"
+mkdir "$trial_dir/desktop"
 BOSS_HARNESS_DIR="$trial_dir/state" .venv/bin/boss-harness --check --provider none --format text
-BOSS_HARNESS_DIR="$trial_dir/state" BOSS_HARNESS_PROVIDER=none npm run dev
+BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/state" BOSS_HARNESS_PROVIDER=none npm run dev
 ```
 
-在同一终端执行自检与启动，首次验证使用同一个临时内核状态目录。`BOSS_HARNESS_DIR` 只作用于内核会话和附件等状态。退出桌面后，后续启动可省略这次的目录覆盖，恢复平时的状态路径。
+在同一终端执行自检与启动，首次验证使用同一个临时内核状态目录。`BOSS_HARNESS_DIR` 只作用于内核会话和附件等状态；`BOSS_HARNESS_USER_DATA_DIR` 必须指向已存在、可读写的绝对目录，本示例使用新建的空桌面配置目录，使窗口状态、模型配置与 Chromium 存储都只写入该目录，不读取或迁移日常配置。未设置或为空时仍使用正常桌面配置。退出桌面后，后续启动可省略这两个目录覆盖，恢复平时的状态路径；复用非空验证目录时会沿用其中已有的模型与界面设置。
 
 自检出现 `MODEL_DISABLED` 属于预期结果。确认报告没有错误后再启动桌面，看到已连接本地 Harness 即完成验证。`none` 只禁用模型，招聘 CLI 仍可运行，首次验证到连接成功为止。也可以让编码 Agent 按 [SETUP.md](SETUP.md) 协助安装、自检与首次启动。
 
@@ -247,6 +248,7 @@ flowchart LR
 | 桌面使用的解释器 | `BOSS_HARNESS_PYTHON`；未设置时使用仓库根目录的 `.venv/bin/python`，不存在则用 `python3`。 |
 | 招聘 CLI 可执行文件 | 按 `BOSS_CLI_BIN`、并排的 `boss-agent-cli/.venv/bin/boss`、PATH 顺序查找。 |
 | 两类本地状态 | `BOSS_CLI_DATA_DIR` 管理上游登录 / 平台状态；`BOSS_HARNESS_DIR` 管理本项目会话。 |
+| 桌面配置目录 | `BOSS_HARNESS_USER_DATA_DIR` 指定现有且可读写的绝对目录，同时作为 Electron `userData` 与 `sessionData`；未设置或为空时沿用正常配置。 |
 
 运行 `.venv/bin/boss-harness --check` 可做本地配置预检（加 `--format text` 输出终端可读文本）。配置优先级见[模型配置来源](docs/USER_GUIDE.md#模型配置来源)，请求期限、重试、审批期限、转向模式与附件配额等参数见[其他运行参数](docs/USER_GUIDE.md#其他运行参数)，检查码与故障排查见[本地配置自检](docs/USER_GUIDE.md#本地配置自检)和[桌面启动失败时的自检](docs/USER_GUIDE.md#桌面启动失败时的自检)。不要把 API key 或其他凭据写入仓库、配置样例或日志。
 
@@ -303,6 +305,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 - **Data flow**: data leaves the machine along only two paths — the configured model route receives the context needed for a turn or summary (system prompt, messages including attachment text, tool definitions and results, workspace instructions, and summary jobs), and recruiting tools reach the platform through the local `boss-agent-cli`, which uses its own login state and browser source. Session records, attachment files, and UI preferences stay in local state directories and browser storage; the repository code contains no telemetry, crash reporting, or update checks.
 - **Model routes**: OpenAI Responses (Codex or an explicit endpoint), Anthropic Messages, or `none`, sharing the same turn and tool contract. `none` disables the model only; recruiting CLI commands can still run.
 - **Desktop**: the renderer reaches the main process only through a single `window.boss` preload bridge over host-validated IPC, under a local-only CSP. The workbench shows the persistent turn queue, workspace skills and auto-compaction settings; platform login runs in an isolated browser partition and session export is sanitized.
+- **Isolated desktop profile**: set `BOSS_HARNESS_USER_DATA_DIR` to an existing writable absolute directory before launch to place window state, saved model settings and Chromium storage under one chosen `userData` / `sessionData` directory without reading or migrating the normal profile. Leaving it unset or blank keeps normal startup and legacy adoption; invalid paths or conflicts with `--user-data-dir` / `--session-data` exit before the app opens instead of falling back.
 - **Design notes**: the kernel follows Pi's agent-harness / durable design ideas but implements this project's recruiting safety contract independently. A read-only review log of external reference repositories is kept in [UPSTREAM.md](UPSTREAM.md); those projects are not upstreams and their links do not imply endorsement.
 - **Status**: `main` is the development branch and source candidates are not releases; use [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) for published versions. The desktop is built from source and has no standalone installer yet. [Project status](docs/STATUS.md) lists implemented, pending and non-goal boundaries.
 

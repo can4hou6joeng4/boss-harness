@@ -7,6 +7,8 @@
 未保存修改时关闭窗口同样先确认，重新加载后旧脏状态不再生效。首次以新名字启动时只
 接管空的新 userData 目录：旧目录非空不覆盖、删除空壳失败就不改名、改名失败保留
 旧目录；整个过程不得递归删除或复制用户数据。后启动的实例只激活已有窗口。
+显式 BOSS_HARNESS_USER_DATA_DIR 在任何路径读取、旧目录接管和单实例锁之前校验并
+同时设置 userData / sessionData；非法或与原生目录参数冲突时退出，不回落默认配置。
 """
 
 from __future__ import annotations
@@ -85,7 +87,17 @@ HARNESS_FRAGMENTS = (
     "unsavedDraftWindows.delete(window);",
 )
 PROFILE_FRAGMENTS = (
-    'import { existsSync, readdirSync, renameSync, rmdirSync } from "node:fs";',
+    '  accessSync,',
+    'import { isAbsolute } from "node:path";',
+    'export const USER_DATA_DIR_ENV = "BOSS_HARNESS_USER_DATA_DIR";',
+    'export function resolveUserDataProfile(',
+    "const requested = raw?.trim();",
+    'if (!requested) return { kind: "default" };',
+    "if (nativeDirectoryFlag(argv) !== null) {",
+    r'if (requested.includes("\0") || !isAbsolute(requested)) {',
+    "const canonical = realpathSync(requested);",
+    "accessSync(canonical, constants.R_OK | constants.W_OK | constants.X_OK);",
+    'return { kind: "isolated", userData: canonical, sessionData: canonical };',
     "try {\n    return readdirSync(path).length;\n  } catch (error) {",
     'return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? 0 : null;',
     "if (current === legacy || !existsSync(legacy)) return current;",
@@ -98,9 +110,18 @@ PROFILE_FRAGMENTS = (
 )
 INDEX_FRAGMENTS = (
     'app.setName("BOSS Harness");',
+    'import { adoptLegacyUserData, resolveUserDataProfile, USER_DATA_DIR_ENV } from "./profile";',
+    "const profile = resolveUserDataProfile(process.env[USER_DATA_DIR_ENV], process.argv);",
+    'if (profile.kind === "error") {',
+    "console.error(`BOSS Harness 启动失败：${profile.message}`);",
+    '} else if (profile.kind === "isolated") {',
+    'app.setPath("userData", profile.userData);',
+    'app.setPath("sessionData", profile.sessionData);',
+    "profileReady = true;",
+    "if (!profileReady) {\n  app.exit(1);\n} else {",
     'adoptLegacyUserData(app.getPath("userData"), join(app.getPath("appData"), "BOSS-CLI"));',
     "setHarnessWindowFactory(showMainWindow);",
-    "if (!app.requestSingleInstanceLock()) {\n  app.quit();\n} else {",
+    "  if (!app.requestSingleInstanceLock()) {\n    app.quit();\n  } else {",
     'app.on("second-instance", () => { void app.whenReady().then(showMainWindow); });',
     'app.on("window-all-closed", () => {',
     'if (process.platform !== "darwin") app.quit();',
@@ -119,6 +140,78 @@ process.stdout.write(JSON.stringify({
   runningOne: content(1, 0),
   runningTwoDirty: content(2, 1),
 }));
+"""
+
+NODE_PROFILE_SCRIPT = r"""
+import {
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync,
+  symlinkSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const { resolveUserDataProfile } = await import(pathToFileURL(process.argv[2]).href);
+const root = mkdtempSync(join(tmpdir(), "boss-harness-profile-"));
+let passed = 0;
+function expect(label, condition) {
+  if (!condition) {
+    console.error(`FAIL ${label}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+
+try {
+  const empty = join(root, "empty");
+  const nonEmpty = join(root, "non-empty");
+  const file = join(root, "file.txt");
+  const link = join(root, "link");
+  mkdirSync(empty);
+  mkdirSync(nonEmpty);
+  writeFileSync(join(nonEmpty, "model-settings.json"), '{"keep":true}', "utf8");
+  writeFileSync(file, "not a directory", "utf8");
+  symlinkSync(empty, link);
+
+  expect("未设置沿用默认目录", resolveUserDataProfile(undefined, []).kind === "default");
+  expect("空白沿用默认目录", resolveUserDataProfile(" \t ", ["electron"]).kind === "default");
+  const emptyResult = resolveUserDataProfile(empty, ["electron"]);
+  expect("现有空目录启用隔离", emptyResult.kind === "isolated");
+  expect("隔离目录规范化", emptyResult.userData === realpathSync(empty));
+  expect("sessionData 与 userData 同目录", emptyResult.sessionData === emptyResult.userData);
+  expect("解析不创建文件", readdirSync(empty).length === 0);
+
+  const nonEmptyResult = resolveUserDataProfile(` ${nonEmpty} `, ["electron"]);
+  expect("复用非空目录", nonEmptyResult.kind === "isolated" && nonEmptyResult.userData === realpathSync(nonEmpty));
+  expect("不修改已有设置", readFileSync(join(nonEmpty, "model-settings.json"), "utf8") === '{"keep":true}');
+  expect("不覆盖已有内容", readdirSync(nonEmpty).length === 1);
+
+  const linkResult = resolveUserDataProfile(link, ["electron"]);
+  expect("符号链接按真实路径隔离", linkResult.kind === "isolated" && linkResult.userData === realpathSync(empty));
+  expect("符号链接保留原位", lstatSync(link).isSymbolicLink() && existsSync(empty));
+
+  expect("相对路径拒绝", resolveUserDataProfile("./profile", []).code === "invalid-path");
+  expect("含空字符路径拒绝", resolveUserDataProfile(`${root}\0bad`, []).code === "invalid-path");
+  expect("缺失目录拒绝", resolveUserDataProfile(join(root, "missing"), []).code === "missing");
+  expect("普通文件拒绝", resolveUserDataProfile(file, []).code === "not-directory");
+  expect("父路径不是目录拒绝", resolveUserDataProfile(join(file, "child"), []).code === "inaccessible");
+  expect("缺失错误不泄漏本机路径", !resolveUserDataProfile(join(root, "missing"), []).message.includes(root));
+
+  for (const argv of [
+    ["electron", "--user-data-dir=/tmp/native"],
+    ["electron", "--user-data-dir", "/tmp/native"],
+    ["electron", "--session-data=/tmp/native"],
+    ["electron", "--session-data", "/tmp/native"],
+  ]) {
+    expect(`原生参数冲突拒绝 ${argv[1]}`, resolveUserDataProfile(empty, argv).code === "native-directory-conflict");
+  }
+  expect("相似原生参数不误判", resolveUserDataProfile(empty, ["electron", "--user-data-dir-extra"]).kind === "isolated");
+  expect("未启用时不因原生参数报冲突", resolveUserDataProfile("  ", ["electron", "--user-data-dir=/tmp/native"]).kind === "default");
+
+  console.log(JSON.stringify({ passed }));
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}
 """
 
 
@@ -198,6 +291,13 @@ def _check_quit_behaviors() -> int:
     if combined.get("defaultId") != 0 or combined.get("cancelId") != 0:
         raise ValueError("组合确认的默认与取消按钮必须落在继续运行")
     return 10
+
+
+def _check_profile_behaviors() -> int:
+    payload = _run_node(NODE_PROFILE_SCRIPT, [str(ROOT / PROFILE)], timeout=60)
+    if not isinstance(payload, dict) or payload.get("passed") != 23:
+        raise ValueError(f"Node 配置目录用例数量不符：{payload!r}")
+    return 23
 
 
 def check_lifecycle() -> int:
@@ -313,6 +413,37 @@ def check_lifecycle() -> int:
     for forbidden in ("rmSync(", "cpSync(", "recursive: true"):
         if forbidden in profile:
             raise ValueError(f"{PROFILE} 接管旧目录不得递归删除或复制：{forbidden}")
+    # 显式配置目录：先校验再设置 userData / sessionData，默认分支才接管旧目录。
+    checked += _ordered(
+        (
+            'app.setName("BOSS Harness");',
+            "const profile = resolveUserDataProfile(process.env[USER_DATA_DIR_ENV], process.argv);",
+            'app.setPath("userData", profile.userData);',
+            'app.setPath("sessionData", profile.sessionData);',
+            'adoptLegacyUserData(app.getPath("userData"), join(app.getPath("appData"), "BOSS-CLI"));',
+            "setHarnessWindowFactory(showMainWindow);",
+            "if (!app.requestSingleInstanceLock()) {",
+        ),
+        index,
+        INDEX,
+    )
+    isolated_start = index.index('} else if (profile.kind === "isolated") {')
+    default_start = index.index("} else {", isolated_start)
+    default_end = index.index("let mainWindow", default_start)
+    if "adoptLegacyUserData" in index[isolated_start:default_start]:
+        raise ValueError(f"{INDEX} 的隔离分支不得读取旧用户目录")
+    if "adoptLegacyUserData" not in index[default_start:default_end]:
+        raise ValueError(f"{INDEX} 的默认分支必须保留旧目录接管")
+    if index.count('app.setPath("userData"') != 1 or index.count('app.setPath("sessionData"') != 1:
+        raise ValueError(f"{INDEX} 必须各设置一次 userData 与 sessionData")
+    if index.count("adoptLegacyUserData(app.getPath") != 1:
+        raise ValueError(f"{INDEX} 只能在默认分支接管一次旧目录")
+    if "profile.kind === \"error\"" not in index or "if (!profileReady) {\n  app.exit(1);\n} else {" not in index:
+        raise ValueError(f"{INDEX} 的非法配置必须退出且不得回落默认目录")
+    if "mkdir" in profile[profile.index("export function resolveUserDataProfile"):profile.index("function directoryEntryCount")]:
+        raise ValueError(f"{PROFILE} 的隔离目录解析不得创建或清理指定目录")
+    checked += 5
+    checked += _check_profile_behaviors()
     checked += _check_quit_behaviors()
     return checked + 1
 
