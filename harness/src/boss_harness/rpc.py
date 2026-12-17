@@ -12,6 +12,7 @@ import json
 import math
 import sys
 import threading
+import time
 import uuid
 from typing import Any, Callable
 
@@ -20,6 +21,7 @@ from boss_harness.models.secret import redact_secrets
 Handler = Callable[[dict[str, Any] | None], Any]
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 MAX_JSON_DEPTH = 64
+_MAX_TIMER_DELAY_SECONDS = threading.TIMEOUT_MAX
 
 # OSError 的 str() 在带文件名时会拼出本机绝对路径；错误响应只保留可行动原因。
 _OS_ERROR_REASONS = {
@@ -128,6 +130,94 @@ class _ReadInterrupted(BaseException):
     """只用于让阻塞中的读取返回；继承 BaseException，途中的 `except Exception` 不会吞掉它。"""
 
 
+class _RequestExpiry:
+    """按真实期限分段等待的服务端请求计时器。
+
+    threading.TIMEOUT_MAX 是锁与 Event 单次等待的平台上限（64 位约 292 年）。
+    直接把它更大的期限交给 threading.Timer，会在计时线程内抛出 OverflowError，
+    请求永远不会结算。这里每次只等待不超过上限的一段，触发后重新核对单调时钟
+    的剩余时间；提前唤醒或时钟回拨时按剩余时间续排，取消会结束当前计时器并
+    阻止后续续排。
+    """
+
+    def __init__(
+        self,
+        timeout: float,
+        on_expire: Callable[[], None],
+        *,
+        clock: Callable[[], float] | None = None,
+        timer_factory: Callable[[float, Callable[[], None]], Any] | None = None,
+        max_delay: float = _MAX_TIMER_DELAY_SECONDS,
+    ) -> None:
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                or not math.isfinite(timeout)):
+            raise ValueError("客户端请求期限必须是有限秒数")
+        if not math.isfinite(max_delay) or max_delay <= 0:
+            raise ValueError("客户端请求计时器单次上限必须是正的有限秒数")
+        self._deadline = (clock or time.monotonic)() + float(timeout)
+        self._on_expire = on_expire
+        self._clock = clock or time.monotonic
+        self._timer_factory = timer_factory or threading.Timer
+        self._max_delay = max_delay
+        self._lock = threading.Lock()
+        self._timer: Any = None
+        self._started = False
+        self._finished = False
+
+    def _arm_locked(self) -> Any:
+        remaining = self._deadline - self._clock()
+        delay = min(max(0.0, remaining), self._max_delay)
+        timer = self._timer_factory(delay, self._wake)
+        timer.daemon = True
+        self._timer = timer
+        return timer
+
+    def start(self) -> None:
+        with self._lock:
+            if self._started:
+                raise RuntimeError("客户端请求计时器不能重复启动")
+            self._started = True
+            if self._finished:
+                return
+            timer = self._arm_locked()
+        timer.start()
+
+    def _wake(self) -> None:
+        timer = None
+        try:
+            with self._lock:
+                if self._finished:
+                    return
+                self._timer = None
+                if self._deadline - self._clock() <= 0:
+                    self._finished = True
+                    timer = None
+                else:
+                    timer = self._arm_locked()
+            if timer is not None:
+                timer.start()
+        except Exception:
+            with self._lock:
+                if self._finished:
+                    return
+                self._timer = None
+                self._finished = True
+            self._on_expire()
+            return
+        if timer is None:
+            self._on_expire()
+
+    def cancel(self) -> None:
+        with self._lock:
+            if self._finished:
+                return
+            self._finished = True
+            timer = self._timer
+            self._timer = None
+        if timer is not None:
+            timer.cancel()
+
+
 @dataclass(frozen=True)
 class ServerRequest:
     id: str
@@ -140,7 +230,7 @@ class JsonRpcServer:
         self._out = sys.stdout
         self._write_lock = threading.Lock()
         self._pending_lock = threading.Lock()
-        self._pending: dict[str, tuple[Future, threading.Timer]] = {}
+        self._pending: dict[str, tuple[Future, _RequestExpiry]] = {}
         self._closed = False
         self._stop_requested = False
         self._reading = False
@@ -166,8 +256,7 @@ class JsonRpcServer:
         def expire() -> None:
             self.cancel_request(request_id, TimeoutError("客户端请求已过期"))
 
-        timer = threading.Timer(timeout, expire)
-        timer.daemon = True
+        timer = _RequestExpiry(timeout, expire)
         with self._pending_lock:
             if self._closed:
                 raise ConnectionError("连接已关闭")
