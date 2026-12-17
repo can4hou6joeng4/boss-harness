@@ -110,6 +110,10 @@ MODEL_ORDER = (
     "                request = check_model_request(self.lifecycle_hooks, config, request, budget,",
     '                    purpose="connection_check", request_index=0, cancel_event=cancel)',
 )
+LOCAL_SCHEMA = (
+    '                    result = bridge.call("schema", "--format", "mcp-tools", timeout=15)',
+    '                    outcome = {"state": "ready", "summary": "CLI 可执行，JSON 契约有效", "binarySource": bridge.source} if result.ok else self._error(result)',
+)
 PROBES = (
     ("is_idle", IS_IDLE),
     ("read", READ),
@@ -120,6 +124,7 @@ PROBES = (
     ("complete_login", LOGIN_FAILED_START),
     ("_run", MODEL_REJECTED),
     ("_run", MODEL_SUCCESS),
+    ("_run", LOCAL_SCHEMA),
 )
 
 
@@ -274,6 +279,9 @@ def _check_structures() -> int:
             if fragment not in body:
                 raise ValueError(f"ConnectionChecks.{name} 缺少：{fragment}")
             checked += 1
+    if "v1 JSON" in source:
+        raise ValueError("连接检查不应再宣称仅兼容 v1 JSON 契约")
+    checked += 1
     for fragment in DISABLED_GUARD + DISABLED_CODE:
         if fragment not in _init_body(tree, source):
             raise ValueError(f"ConnectionChecks.__init__ 缺少：{fragment}")
@@ -549,7 +557,7 @@ def _cli_checks() -> int:
     _settle(checks, "本地检查")
     checked += _expect_value((checks.report["cli"]["state"], checks.report["cli"]["summary"],
                               checks.report["cli"]["binarySource"]),
-                             ("ready", "CLI 可执行，v1 JSON 契约有效", "fake-boss"), "本地契约检查")
+                             ("ready", "CLI 可执行，JSON 契约有效", "fake-boss"), "本地契约检查")
     checked += _expect_value([name for name, _ in bridge.calls], ["schema", "status"], "本地检查同时读取登录态")
     checked += _expect_value(checks.report["platform"]["authState"], "complete", "本地检查记录登录态")
 
