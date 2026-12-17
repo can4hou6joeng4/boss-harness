@@ -2,19 +2,19 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1198`; its tag, release notes and downloadable asset hashes were checked on 2026-12-17. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1205`; its tag, release notes and downloadable asset hashes were checked on 2026-12-17. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1198`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1198)。桌面从源码构建，尚无独立安装包或签名发行。
-- 本次聚合 rc.1194 之后的改动：rc.1195 同步 rc.1194 发布状态与复验范围；rc.1196 联合更新 Electron 45.7.0、Vite 8.4.2 与 npm 锁文件；rc.1197 让失败与阻断等终态提示标记为 `failed` 并不再回流后续模型上下文；rc.1198 拒绝失败提示的上下文编辑，在桌面隐藏入口并明确标注不会进入后续模型上下文。远程 annotated tag（对象 `f4bfb58df6ba715aec0e8610babcc7232d9c1ec7`）指向发布提交 `7ed63801a6d88a825e5aa0ffd898fc499fc522d4`；发布准备见 [Issue #4562](https://github.com/can4hou6joeng4/boss-harness/issues/4562)，该提交的 7 项远程检查与主干 Build（50040917922）均通过。
+- 最新实际预发布为 [`v0.2.0-rc.1205`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1205)。桌面从源码构建，尚无独立安装包或签名发行。
+- 本次聚合 rc.1199–rc.1205 的改动：rc.1199 同步 rc.1198 发布状态与复验范围；rc.1200 会话导出区分 Harness 失败 / 阻断提示与真实模型输出；rc.1201 桌面与上下文编辑区分未完成模型输出与 Harness 提示；rc.1202 平台登录取消、失败或风控阻断后清空旧页面身份；rc.1203 平台登录面板在切换作用域后清空旧浏览器错误与遮挡提示；rc.1204 修复工具结果摘要单字符预算回卷为完整原文；rc.1205 准备本次预发布。远程 annotated tag（对象 `254d1b723bcb244a5214ce8d36d7718ae048a20c`）指向发布提交 `c08c998c65f1c3a036977598d33021aaace511b0`；发布准备见 [Issue #4575](https://github.com/can4hou6joeng4/boss-harness/issues/4575) 与 [PR #4576](https://github.com/can4hou6joeng4/boss-harness/pull/4576)，该提交的 8 项远程检查与主干 Build（50071396947）均通过。
 - 2026-12-17 从 GitHub Release 重新下载四项资产，以下为实测 SHA-256，与 GitHub 资产摘要及发布构建一致：
-  - `boss_harness-0.2.0rc1198-py3-none-any.whl`（425086 字节）：`5492a9a97ecfb2f99fefd3e0ced545d5028f31ed489f7a04ccd9f9d2edb0a95b`。
-  - `boss_harness-0.2.0rc1198.tar.gz`（385278 字节）：`cfa4ef0b6da6b84fd292cb5443066790693b1d48e3e6004d5722aa5278ce4d4e`。
-  - `build-info.json`（609 字节）：`fe7e7c5e14624b27fcc2ce63dae293841851835b71e692ad7b535f30b29e9ba4`。
-  - `SHA256SUMS.txt`（288 字节）：`0d270e703c3e8acdabf1f3a97896d56d27781dc2d2dedfba97290ca0ec818116`。
-- 正式 wheel / sdist 分别在全新 Python 3.12 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1198`，`--check --provider none --format json` 返回 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；两份分发包各 60 项内核源码与发布归档逐字一致。远程四项资产回下载后与本地构建逐字节一致，`shasum -a 256 -c` 全部通过；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main` 与 `builtAt: 2026-12-17T11:49:32Z`；发布提交独立 `git archive` 归档内的 `npm ci`、完整 366 项检查、类型检查与源码构建通过。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收。
+  - `boss_harness-0.2.0rc1205-py3-none-any.whl`（425641 字节）：`131f2b33a590a02a69e70f99d74f1418aca92016bc9260c0931c066aebecf6c6`。
+  - `boss_harness-0.2.0rc1205.tar.gz`（385815 字节）：`9a6d7b8772762c47161296882c8ef9f7c39d8c2568c1b318ee38365b209ea3cf`。
+  - `build-info.json`（609 字节）：`063942f2bba29025664fcb7c088667588799ad5a89b7f2fddcfdaf716572518c`。
+  - `SHA256SUMS.txt`（288 字节）：`2968d7d0bc70bce3bf93bcf78445e5a01ea65f7f744b5e477431279cf3891857`。
+- 正式 wheel / sdist 分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1205`，`--check --provider none --format json` 返回 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；两份分发包各 60 项内核源码与发布归档逐字一致。远程四项资产回下载后与本地构建逐字节一致，`shasum -a 256 -c` 全部通过；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main` 与 `builtAt: 2026-12-17T14:08:24Z`；发布提交独立 `git archive` 归档内的 `npm ci`、完整 366 项检查、类型检查与源码构建通过。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收。
 - 本次预发布后重新累计用户可见候选，后续准备见 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
@@ -23,11 +23,12 @@
 ## 已具备
 
 - 执行循环：流式回合、steering / follow-up 队列、逐次审批与停止、连续同名同参调用的内存态提醒（仅提示、不阻断、不持久化）、持久化与恢复。
-- 上下文：预算、分段摘要、自动压缩与溢出恢复；摘要任务可查询；模型摘要为空、超长或过短 / 纯占位时按压缩失败处理、不写检查点；超长工具结果与模型可见预览按中间截断保留头尾（失败结果的 `recovery=` 与成功结果的 `total` 不再被切掉）；工作区常驻说明（有界、只读、每回合重新读取，内容不授予工具权限）。
-- 会话：append-only JSONL、SQLite 索引、冻结快照、分支（含被放弃分支摘要与按当前分支的末回合状态）、中断回合续接（只读预检、已完成工具不重跑）、归档与删除、导出脱敏。
+- 上下文：预算、分段摘要、自动压缩与溢出恢复；摘要任务可查询；模型摘要为空、超长或过短 / 纯占位时按压缩失败处理、不写检查点；超长工具结果与模型可见预览按中间截断保留头尾（失败结果的 `recovery=` 与成功结果的 `total` 不再被切掉），极小预算下摘要长度不越界；工作区常驻说明（有界、只读、每回合重新读取，内容不授予工具权限）。
+- 会话：append-only JSONL、SQLite 索引、冻结快照、分支（含被放弃分支摘要与按当前分支的末回合状态）、中断回合续接（只读预检、已完成工具不重跑）、归档与删除、导出脱敏，并在导出与上下文编辑中区分 Harness 失败 / 阻断提示与未完成模型输出（两者都不会进入后续模型上下文）。
 - 工具边界：14 个 allowlist 工具（13 个只读工具与需逐次审批的 `boss_hr_greet`）；桌面新建会话固定使用只读策略；业务 CLI 的浏览器来源可按进程覆盖（`BOSS_HARNESS_BROWSER_SOURCE`），只在启动阶段校验取值，不读取浏览器或 Cookie。
 - 桌面：
   - 审批卡、会话查找与通知面板：刷新失败提示、最近刷新时间、页面重新可见时立即刷新，未读徽标轮询统一经页面可见性判定。
+  - 平台登录：登录取消、失败或风控阻断后清空旧页面身份；面板在切换会话、浏览器实例、状态或可用性后清空旧浏览器错误与遮挡提示，只采纳最新控制回执。
   - 任务队列面板：暂停项重试与撤回、批量重新排队（进行中保持进度与停止入口）、完整输入核对与读取失败后的焦点回退、把排队 follow-up 转为当前回合 steering。提交结果未知时可核对原请求，结果只结算发起时的草稿与提交代数，同编号重试的新尝试受到保护。
   - 技能选择器与工作区技能管理（工作区、用户级与内置来源）；自动压缩策略设置。
   - 应用内模型配置：设置页保存线路、端点、模型、凭据与推理强度（凭据经系统凭据加密，界面只显示是否已设置），保存覆盖启动环境同名变量；重启内核前确认进行中的回合，重启与重新连接后核对内核报告的线路是否生效；保存后到重启前的待重启横幅常驻在模型配置行（关闭设置再打开仍在），模型服务测试同时说明结果来自旧配置，内核被重建（含崩溃后的自动恢复）后两者自动清除。保存与重启互斥；线路核对只接受最新一次结果，保存、重启与重新连接都会作废在途核对；关闭设置、切换分区、打开快捷键、登录、退出应用与关闭窗口都会确认未保存的模型草稿与自动压缩默认值，保存失败与重启失败使用警示样式；模型配置读取失败时保存返回 `read-failed` 且不覆盖磁盘上的已有凭据。保存期间模型表单的 10 个控件全部禁用，保存、重启内核与重新连接三者互斥；模型配置读取失败时可就地重新读取，读取在途显示忙碌态，重试结算后把焦点交给表单或交回入口按钮。
