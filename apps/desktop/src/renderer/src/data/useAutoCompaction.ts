@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AutoCompactionPolicy, TurnAutoCompactionOverride } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 import { harnessErrorText, readConfig } from "./harnessBridge";
 import { DEFAULT_AUTO_COMPACTION_DRAFT, autoCompactionDraftFrom as draftFrom, resetAutoCompactionDraft, type AutoCompactionDraft } from "./compactionDraft";
 
@@ -8,7 +9,7 @@ const _POLICY_TEXT_LIMIT = 200;
 const policyText = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= _POLICY_TEXT_LIMIT ? trimmed : null;
+  return trimmed && codePointLength(trimmed) <= _POLICY_TEXT_LIMIT ? trimmed : null;
 };
 /**
  * 自动压缩默认值的自读校验。

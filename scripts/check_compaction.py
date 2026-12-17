@@ -9,12 +9,18 @@ openai。任一放宽都会让坏配置静默生效，因此既静态固定关�
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/compaction.py"
+DESKTOP_MODULE = "apps/desktop/src/renderer/src/data/useAutoCompaction.ts"
+COMPACTION_DRAFT = "apps/desktop/src/renderer/src/data/compactionDraft.ts"
+SHARED = "packages/shared/src/index.ts"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
 
@@ -65,6 +71,11 @@ POLICY_FRAGMENTS = (
     'raise ValueError("自动压缩 effort 档位无效")',
     '"keepRecentTokens": self.keep_recent_tokens, "provider": self.provider,',
 )
+DESKTOP_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
+    "const _POLICY_TEXT_LIMIT = 200;",
+    "return trimmed && codePointLength(trimmed) <= _POLICY_TEXT_LIMIT ? trimmed : null;",
+)
 OVERRIDE_FRAGMENTS = (
     'set(value) - {"enabled", "triggerPercent", "keepRecentTokens"}',
     'raise ValueError("autoCompaction 必须是只包含 enabled、triggerPercent、keepRecentTokens 的对象")',
@@ -88,8 +99,56 @@ ENVIRONMENT_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "拒绝未知字段、重复键和无效类型，错误不显示原配置；空值或只有空白视为未设置，来源不报告为 `environment`。"),
+    (TECHNICAL_REFERENCE, "`useAutoCompaction.ts` 的 `policyText()` 使用共享 `codePointLength()` 按 Unicode 码点核对 200 上限"),
     (USER_GUIDE, "`BOSS_HARNESS_COMPACTION` 的 JSON 字段、类型或取值范围无效；空值或只有空白视为未设置。"),
+    (USER_GUIDE, "上下文面板按内核实际返回的模型展示"),
 )
+
+DESKTOP_POLICY_CASES = (
+    ("ascii-200", "m" * 200, "m" * 200),
+    ("ascii-201", "m" * 201, None),
+    ("emoji-128", "😀" * 128, "😀" * 128),
+    ("emoji-129", "😀" * 129, "😀" * 129),
+    ("emoji-200", "😀" * 200, "😀" * 200),
+    ("emoji-201", "😀" * 201, None),
+    ("mixed-200", "a😀" * 100, "a😀" * 100),
+    ("mixed-201", "a😀" * 100 + "a", None),
+    ("padded", "  gpt-5  ", "gpt-5"),
+    ("empty", "", None),
+    ("blank", "   ", None),
+)
+
+NODE_DESKTOP_POLICY_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { autoCompactionPolicyValue } = await import(pathToFileURL(process.argv[2]).href);
+const base = { enabled: true, triggerPercent: 80, keepRecentTokens: 20000 };
+const cases = [
+  ["ascii-200", "m".repeat(200)],
+  ["ascii-201", "m".repeat(201)],
+  ["emoji-128", "😀".repeat(128)],
+  ["emoji-129", "😀".repeat(129)],
+  ["emoji-200", "😀".repeat(200)],
+  ["emoji-201", "😀".repeat(201)],
+  ["mixed-200", "a😀".repeat(100)],
+  ["mixed-201", "a😀".repeat(100) + "a"],
+  ["padded", "  gpt-5  "],
+  ["empty", ""],
+  ["blank", "   "],
+].map(([label, value]) => {
+  const result = autoCompactionPolicyValue({ ...base, provider: "openai", model: value, effort: "high" });
+  return {
+    label, value, codePoints: Array.from(value).length, utf16: value.length,
+    ok: result !== null, model: result?.model ?? null,
+    provider: result?.provider ?? null, effort: result?.effort ?? null,
+  };
+});
+process.stdout.write(JSON.stringify({
+  cases,
+  nulls: autoCompactionPolicyValue({ ...base, provider: null, model: null, effort: null }),
+  invalid: autoCompactionPolicyValue({ ...base, enabled: "yes", provider: "openai", model: "gpt-5", effort: "high" }),
+  otherFields: autoCompactionPolicyValue({ ...base, provider: " anthropic ", model: "claude-sonnet-5-5", effort: " low " }),
+}));
+"""
 
 
 def _read(relative: str) -> str:
@@ -155,6 +214,99 @@ def _environment_check(raw, expected, label: str, stored=None) -> int:
         else:
             os.environ[name] = previous
     return _expect_value(actual, expected, label)
+
+
+def _run_node(script: str, arguments: list[str]) -> object:
+    with tempfile.TemporaryDirectory() as directory:
+        harness = Path(directory) / "harness.mjs"
+        harness.write_text(script, encoding="utf-8")
+        try:
+            completed = subprocess.run(
+                ["node", "--no-warnings", str(harness), *arguments],
+                cwd=ROOT, capture_output=True, text=True, timeout=120,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout).strip()[:600]
+        raise ValueError(f"桌面自动压缩默认值试算失败（exit {completed.returncode}）：{detail}")
+    try:
+        return json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"桌面自动压缩默认值试算输出不是 JSON：{completed.stdout[:300]!r}") from error
+
+
+def _copy_desktop_module(folder: Path) -> Path:
+    (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+    (folder / "compactionDraft.ts").write_text(_read(COMPACTION_DRAFT), encoding="utf-8")
+    (folder / "react.ts").write_text(
+        "export const useCallback = value => value;\n"
+        "export const useEffect = () => {};\n"
+        "export const useRef = value => ({ current: value });\n"
+        "export const useState = value => [value, () => {}];\n",
+        encoding="utf-8",
+    )
+    (folder / "harnessBridge.ts").write_text(
+        "export const harnessErrorText = value => String(value);\n"
+        "export const readConfig = async () => ({});\n",
+        encoding="utf-8",
+    )
+    source = _read(DESKTOP_MODULE)
+    source = source.replace('from "react"', 'from "./react.ts"')
+    source = source.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+    source = source.replace('from "./harnessBridge"', 'from "./harnessBridge.ts"')
+    source = source.replace('from "./compactionDraft"', 'from "./compactionDraft.ts"')
+    target = folder / "useAutoCompaction.ts"
+    target.write_text(source, encoding="utf-8")
+    return target
+
+
+def _kernel_compaction_accepts(model: str) -> bool:
+    try:
+        CompactionPolicy(model=model)
+        return True
+    except ValueError:
+        return False
+
+
+def _desktop_behavior_checks() -> int:
+    with tempfile.TemporaryDirectory() as directory:
+        target = _copy_desktop_module(Path(directory))
+        payload = _run_node(NODE_DESKTOP_POLICY_SCRIPT, [str(target)])
+    if not isinstance(payload, dict):
+        raise ValueError("桌面自动压缩默认值试算结果不是对象")
+    cases = payload.get("cases")
+    if not isinstance(cases, list) or len(cases) != len(DESKTOP_POLICY_CASES):
+        raise ValueError(f"桌面自动压缩模型边界用例数量变化：{len(cases) if isinstance(cases, list) else cases!r}")
+    checked = 2
+    for index, (item, expected_case) in enumerate(zip(cases, DESKTOP_POLICY_CASES)):
+        label, raw, expected_model = expected_case
+        if not isinstance(item, dict) or item.get("label") != label or item.get("value") != raw:
+            raise ValueError(f"桌面自动压缩模型边界第 {index + 1} 个用例不符：{item!r}")
+        if item.get("codePoints") != len(raw) or item.get("utf16") != len(raw.encode("utf-16-le")) // 2:
+            raise ValueError(f"桌面自动压缩模型边界用例 {label} 的码点 / 码元计数不符：{item!r}")
+        if (item.get("ok") is not True or item.get("model") != expected_model
+                or item.get("provider") != "openai" or item.get("effort") != "high"):
+            raise ValueError(f"桌面自动压缩模型边界用例 {label} 结果不符：{item!r}")
+        kernel_value = raw if label != "padded" else (expected_model or "")
+        if _kernel_compaction_accepts(kernel_value) != (expected_model is not None):
+            raise ValueError(f"桌面自动压缩模型边界用例 {label} 与内核 CompactionPolicy 判定不一致")
+        checked += 2
+    expected_nulls = {
+        "enabled": True, "triggerPercent": 80, "keepRecentTokens": 20000,
+        "provider": None, "model": None, "effort": None,
+    }
+    if payload.get("nulls") != expected_nulls:
+        raise ValueError(f"桌面自动压缩空线路字段结果不符：{payload.get('nulls')!r}")
+    if payload.get("invalid") is not None:
+        raise ValueError(f"桌面自动压缩非法数值字段未被拒绝：{payload.get('invalid')!r}")
+    expected_other = {
+        "enabled": True, "triggerPercent": 80, "keepRecentTokens": 20000,
+        "provider": "anthropic", "model": "claude-sonnet-5-5", "effort": "low",
+    }
+    if payload.get("otherFields") != expected_other:
+        raise ValueError(f"桌面自动压缩常规线路字段结果不符：{payload.get('otherFields')!r}")
+    return checked + 3
 
 
 def _behavior_checks() -> int:
@@ -402,7 +554,12 @@ def check_compaction() -> int:
         raise ValueError(f"{MODULE} 的错误不得回显原配置")
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
-    return checked + 1 + _behavior_checks()
+    desktop = _read(DESKTOP_MODULE)
+    checked += _expect(DESKTOP_FRAGMENTS, desktop, DESKTOP_MODULE)
+    if "trimmed.length <= _POLICY_TEXT_LIMIT" in desktop:
+        raise ValueError(f"{DESKTOP_MODULE} 不得退回 UTF-16 长度比较")
+    checked += 1
+    return checked + 1 + _behavior_checks() + _desktop_behavior_checks()
 
 
 def main() -> int:
