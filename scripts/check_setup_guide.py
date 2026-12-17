@@ -32,7 +32,8 @@ SETUP_COMMANDS = (
     "npm ci",
     "npx install-electron --no",
     ".venv/bin/boss-harness --check --provider none --format text",
-    'BOSS_HARNESS_DIR="$trial_dir/state" BOSS_HARNESS_PROVIDER=none npm run dev',
+    'mkdir "$trial_dir/desktop"',
+    'BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/state" BOSS_HARNESS_PROVIDER=none npm run dev',
 )
 SETUP_PHRASES = (
     "不执行招聘平台写操作",

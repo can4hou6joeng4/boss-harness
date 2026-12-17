@@ -1,3 +1,10 @@
+## 0.2.0-rc.1190 - 2026-12-17
+
+- 提供显式隔离的首次验证桌面配置目录（[Issue #4526](https://github.com/can4hou6joeng4/boss-harness/issues/4526)）：设置 `BOSS_HARNESS_USER_DATA_DIR` 后，桌面在读取任何配置路径、接管旧产品目录、初始化窗口和请求单实例锁之前校验该目录，并把规范化后的同一路径同时设为 Electron `userData` 与 `sessionData`。窗口状态、应用内模型配置与 Chromium 存储只写入所选目录；显式启用时不读取、迁移或写入日常配置与旧产品目录。未设置或只有空白时保持既有启动和旧目录接管。路径须为现有且可读写的绝对目录；路径非法、不可访问或与 `--user-data-dir` / `--session-data` 冲突时，在打开窗口前输出固定说明并以退出码 1 结束，不回落日常目录，也不创建或删除指定目录。单实例锁随目录隔离，复用非空目录仍沿用其中的模型与界面设置；该变量只隔离桌面本地存储，不是网络或凭据沙箱。
+- README、`SETUP.md`、使用指南、桌面指南、技术参考和 `UPSTREAM.md` 同步首次验证的新建桌面配置目录、失败边界与参考来源（Open Vetta 固定提交，仅借鉴显式隔离原则，不复制实现或引入依赖）。
+- 验证：`check_lifecycle.py` 通过 171 项生命周期防护（含 23 项直接加载真实 `profile.ts` 的配置目录行为）、`check_setup_guide.py` 16 项结构 / 18 项行为、`npm run typecheck` 与 `npm run build` 通过。真实 Electron 45.6.1 离线探针核对缺失目录、原生参数冲突与相对路径均在窗口打开前退出 1 且合成 HOME 为空；同一隔离目录的第二个实例退出 0，不同隔离目录可并行运行，Chromium 缓存只写入各自目录。未调用真实模型、招聘 CLI 或招聘平台；未验证签名安装包与 Windows / Linux 整机。
+- 源码候选更新为 npm `0.2.0-rc.1190` 和 Python `0.2.0rc1190`。
+
 ## 0.2.0-rc.1189 - 2026-12-10
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1188 发布记录、正式下载摘要与复验范围，区分内核制品与源码桌面验收。[Issue #4543](https://github.com/can4hou6joeng4/boss-harness/issues/4543)
