@@ -51,6 +51,12 @@ export function toolStatus(value: unknown): ThreadItem["status"] {
   return messageStatus(value);
 }
 
+/** 失败状态是否来自 Harness 终态提示；真实流式模型输出（含中断、截断）保留 revises / thinking / toolBatchId。 */
+export function isHarnessNotice(status: ThreadItem["status"], revises: unknown,
+                                thinking: unknown, toolBatchId: unknown): boolean {
+  return status === "failed" && !itemText(revises) && thinking === undefined && !itemText(toolBatchId);
+}
+
 export function toolExecutionState(value: unknown): ThreadItem["executionState"] {
   return typeof value === "string" && TOOL_EXECUTION_STATES.has(value as NonNullable<ThreadItem["executionState"]>)
     ? value as NonNullable<ThreadItem["executionState"]> : undefined;

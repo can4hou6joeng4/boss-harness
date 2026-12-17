@@ -1,3 +1,9 @@
+## 0.2.0-rc.1201 - 2026-12-17
+
+- 桌面与上下文编辑不再把未完成的模型输出误标为 Harness 提示（[Issue #4567](https://github.com/can4hou6joeng4/boss-harness/issues/4567)）：rc.1197 起真实流式模型输出在中断、供应商错误或达到输出上限时以 `status="failed"` 落库，但保留 `revises`、`thinking`（以及可能的 `toolBatchId`）；Harness 自己写入的终态提示同样带 `status="failed"` 却没有这些字段。桌面此前对任意 `status="failed"` 助手消息都显示「失败或阻断提示，不会进入后续模型上下文」，`context_edit_read` 也统一按提示拒绝，导致用户停止生成或输出截断时，已展示的模型半截正文被误标成 Harness 提示。现在内核在 `context.py` 提供共享 `harness_notice` 判据（`agentMessage` + `status="failed"` 且无 `revises` / `thinking` / `toolBatchId`），`session_export` 以 `_harness_notice` 导入复用；`context_edit_read` 对 Harness 提示返回原原因，对未完成的模型输出返回「该助手消息是未完成的模型输出，不会进入后续模型上下文，无法编辑。」，两者均拒绝新编辑且不追加记录、不进入后续模型上下文。桌面新增 `isHarnessNotice`，`toMessage` 与实时 `item/completed` 保留 `revises` / `toolBatchId` 分类，Harness 提示显示「失败或阻断提示，不会进入后续模型上下文」，未完成的模型输出显示「未完成的模型输出，不会进入后续模型上下文」，仍不提供上下文编辑入口；正常完成与旧的无状态助手消息保持不变。
+- `check_context_edits.py` 扩展为 48 项纯函数场景 + 13 项活动摘要任务场景 + 33 项失败提示与消息状态场景，覆盖共享判据边界、导出复用、未完成模型输出的读取 / 写入拒绝与历史过滤，以及真实 `toMessage` / `reduceHarnessEvent` 的分类矩阵；`check_export_privacy.py` 的 298 项保持通过。同步技术参考与使用指南。
+- 源码候选更新为 npm `0.2.0-rc.1201` 和 Python `0.2.0rc1201`。本条不代表已发布。
+
 ## 0.2.0-rc.1200 - 2026-12-17
 
 - 会话导出不再把 Harness 失败与阻断提示标为模型输出（[Issue #4565](https://github.com/can4hou6joeng4/boss-harness/issues/4565)）：rc.1197 起 `append_agent` 的终态提示以 `agentMessage` + `status="failed"` 落库且没有流式模型的修订记录，但 `session_export` 把所有 `agentMessage` 一律映射为 `modelOutput` / `origin: "model"`，Markdown 与 HTML 标题写作「模型输出（模型判断，未经平台核实）」，导致复盘读者与下游脚本把系统报错当成模型判断。现在 `_harness_notice` 只把 `status="failed"` 且无 `revises` / `thinking` / `toolBatchId` 的 `agentMessage` 识别为 `harnessNotice`（`origin: "harness"`），Markdown 与 HTML 写作「Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）」，JSON 顶层 `origins` 增加 `harness` 说明；带 `revises` 的真实模型输出（包括失败、中断、截断及恢复结算的部分输出）、正常完成输出与旧无状态助手消息仍为 `modelOutput`，失败状态继续标「可能不完整」。默认脱敏、截断、只读、字节上限与 RPC 契约不变。

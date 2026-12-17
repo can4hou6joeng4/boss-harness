@@ -367,6 +367,8 @@ export interface ThreadItem {
   toolName?: string;
   toolCallId?: string;
   toolBatchId?: string;
+  /** 流式模型输出修订的原条目 id；Harness 失败或阻断提示没有该字段。 */
+  revises?: string;
   toolArguments?: Record<string, unknown>;
   cliArgv?: string[];
   cliSchemaVersion?: string;

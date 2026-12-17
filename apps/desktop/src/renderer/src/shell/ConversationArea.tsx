@@ -1110,7 +1110,13 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                   <RichMarkdown content={item.paragraphs.join("\n\n")} />
                 )}
                 {item.contextEdit && <span className={`context-edit-badge ${item.contextEdit?.excluded ? "excluded" : "replaced"}`}>{item.contextEdit?.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"}</span>}
-                {item.status === "failed" && !item.contextEdit && <span className="context-edit-badge excluded">失败或阻断提示，不会进入后续模型上下文</span>}
+                {item.status === "failed" && !item.contextEdit && (
+                  <span className="context-edit-badge excluded">
+                    {item.harnessNotice
+                      ? "失败或阻断提示，不会进入后续模型上下文"
+                      : "未完成的模型输出，不会进入后续模型上下文"}
+                  </span>
+                )}
 
                 {/* 工具审批卡 ApprovalCard */}
                 {item.approval && (

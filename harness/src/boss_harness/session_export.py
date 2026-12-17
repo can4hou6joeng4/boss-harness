@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from boss_harness.compaction import verified_policy
-from boss_harness.context import tool_execution_status
+from boss_harness.context import harness_notice as _harness_notice, tool_execution_status
 from boss_harness.item_content import wire_text
 from boss_harness.models.secret import redact_secrets
 from boss_harness.protocol import PROTOCOL_VERSION
@@ -494,19 +494,6 @@ def _approval_label(value: Any) -> str:
     if value is None:
         return "等待审批"
     return _APPROVAL_DECISIONS.get(value, "状态不明") if isinstance(value, str) else "状态不明"
-
-
-def _harness_notice(item: dict) -> bool:
-    """失败或阻断提示由 Harness 写入，不是模型输出。
-
-    ``TurnRunner.append_agent`` 的终态提示带 ``status="failed"``，载荷只有
-    ``kind`` / ``text`` / ``turnId`` / ``status``；流式模型输出（包括失败、中断或
-    截断的部分输出）经 ``_stream_round`` 写入修订，保留 ``revises`` 与 ``thinking``。
-    旧的无状态助手消息不属于提示，继续按模型输出导出。
-    """
-    return (item.get("kind") == "agentMessage" and item.get("status") == "failed"
-            and not item.get("revises") and "thinking" not in item
-            and not item.get("toolBatchId"))
 
 
 class _Exporter:
