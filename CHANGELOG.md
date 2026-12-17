@@ -1,3 +1,10 @@
+## 0.2.0-rc.1230 - 2026-12-18
+
+- 技能目录回执按 Unicode 码点校验标识、名称与描述（[Issue #4625](https://github.com/can4hou6joeng4/boss-harness/issues/4625)）：`skillDescriptorOf()` / `skillReadOf()` 此前用 `raw.id.length`、`raw.name.length` 与 `raw.description.length` 判断上限，按 UTF-16 码元计数；名称为 `😀` 加 199 个 `a`（200 个码点、201 个码元）的技能会被内核正常返回，却让 `listSkills()` 抛出「技能目录包含无法识别的条目」，输入区技能菜单与「技能与工具」页整体加载失败，新建 / 保存成功回执也会误报为「内核返回的结果无法识别」。现在这三项上限改用共享 `codePointLength()`，与内核 Python `len()` 一致；`ID_LIMIT = 200`、`NAME_LIMIT = 200`、`DESCRIPTION_LIMIT = 2000`、`DIGEST_LIMIT = 128` 不变，摘要保持原字符串长度校验，空值、类型、截断标记、只读来源标记与 ID 归属校验不变。
+- `scripts/check_skill_catalog_receipts.py` 固定共享 `codePointLength` 导入、三项码点判断与摘要原校验，反向断言不得退回 UTF-16 上限或对摘要误用码点计数；行为侧将真实 `skillCatalog.ts` 与共享工具复制到临时目录、仅改写导入后由 Node 24 直接加载，在原有 41 项回归（条目 24、唯一标识 4、读取回执 13）之外新增 21 项码点边界（ASCII / emoji / 混合的 200 与 201 码点标识和名称、2000 与 2001 码点描述、摘要保持原校验）与 10 项读取回执码点边界，共 40 项结构、72 项行为；同步技术参考。
+- 验证：修复前探针请求 200 个码点（201 个 UTF-16 码元）的名称时，桌面 `skillDescriptorOf()` 与 `skillReadOf()` 均返回 `null`；修复后两者接受该条目并继续拒绝 201 个码点、错误长度摘要与错配 ID。`python3 scripts/check_skill_catalog_receipts.py`、完整 `npm run check`（版本输出 `0.2.0rc1230`）、`npm run typecheck`、`npm run build`、`check_versions.py`、`check_docs_links.py` 与 `git diff --check` 通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1230` 和 Python `0.2.0rc1230`。本条不代表已发布。
+
 ## 0.2.0-rc.1229 - 2026-12-18
 
 - 驾驶舱的工具描述按 Unicode 码点截断（[Issue #4623](https://github.com/can4hou6joeng4/boss-harness/issues/4623)）：`readCockpitTools()` 此前用 `rawDescription.length > 600` 与 `safeSlice(rawDescription, 600)`，两者都按 UTF-16 码元计数；500 个 emoji 只有 500 个 Unicode 码点，却因 1,000 个码元被提前截成 300 个 emoji 加省略号，600 个 emoji 也只剩一半。现在改用 `codePointLength()` 判断 600 字符上限，并以 `Array.from()` 按码点安全截取，600 个 ASCII 或补充平面字符原样保留，601 个才截断为前 600 个码点加 `…`，不切开代理对；工具名称、只读 / 审批标记与执行模式校验、非法条目丢弃行为不变。
