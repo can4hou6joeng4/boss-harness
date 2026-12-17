@@ -21,16 +21,18 @@ ROOT = Path(__file__).resolve().parents[1]
 HISTORY = "apps/desktop/src/renderer/src/data/composerHistory.ts"
 SEARCH = "apps/desktop/src/renderer/src/data/searchText.ts"
 CASE_FOLD = "apps/desktop/src/renderer/src/data/caseFold.ts"
+SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 HISTORY_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     "export const MAX_RECALL_PROMPTS = 50;",
     "export const MAX_RECALL_CHARS = 20_000;",
     "export function recallablePrompts(messages: readonly RecallMessage[]): string[] {",
     "for (let cursor = messages.length - 1; cursor >= 0 && prompts.length < MAX_RECALL_PROMPTS; cursor -= 1) {",
     'if (message?.role !== "user" || typeof message.content !== "string") continue;',
     "const text = message.content.trim();",
-    "if (!text || text.length > MAX_RECALL_CHARS) continue;",
+    "if (!text || codePointLength(text) > MAX_RECALL_CHARS) continue;",
     "return prompts.reverse();",
     "export function recallOlder(prompts: readonly string[], state: PromptRecallState, value: string): PromptRecallResult {",
     "if (state.index >= count) return { state: { index: -1, draft: state.draft }, text: value };",
@@ -57,6 +59,12 @@ const ev = (key, extra = {}) => ({
 });
 const stateOf = (state) => ({ index: state.index, draft: state.draft, prefix: state.prefix ?? "none" });
 const long = (length) => "x".repeat(length);
+const emoji = (length) => "😀".repeat(length);
+const mixed = (asciiLength) => `😀${long(asciiLength)}`;
+const kept = (content) => {
+  const prompts = recallablePrompts([{ role: "user", content }]);
+  return [prompts.length === 1, prompts[0] === content];
+};
 const many = Array.from({ length: 60 }, (_, index) => ({ role: "user", content: `m${index}` }));
 const results = {
   recallable: [
@@ -77,6 +85,13 @@ const results = {
         { role: "user", content: long(20001) },
       ]);
       return [prompts.length === 1, prompts[0] === long(20000)];
+    })(),
+    kept(emoji(10001)),
+    (() => {
+      return [kept(emoji(20000)), kept(emoji(20001))];
+    })(),
+    (() => {
+      return [kept(mixed(19999)), kept(mixed(20000))];
     })(),
     (() => {
       const prompts = recallablePrompts(many);
@@ -183,6 +198,9 @@ EXPECTED_RECALLABLE = (
     ["A", "B"],
     ["hi"],
     [True, True],
+    [True, True],
+    [[True, True], [False, False]],
+    [[True, True], [False, False]],
     [50, "m10", "m59"],
 )
 EXPECTED_OLDER = (
@@ -228,17 +246,25 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 
 def _node_matrix() -> dict:
-    # composerHistory 经 searchText 再导入 caseFold，都是无扩展名相对路径；
-    # Node 的类型剥离只解析显式扩展名，所以把三个文件复制到临时目录并改写导入，
-    # 不改动仓库源文件。
+    # composerHistory 导入共享包并链接 searchText / caseFold，都是无扩展名路径
+    # 或工作区包名；Node 的类型剥离只解析显式扩展名，所以把真实文件复制到临时
+    # 目录并改写导入，不改动仓库源文件。
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
+        (base / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
         (base / "caseFold.ts").write_text(_read(CASE_FOLD), encoding="utf-8")
         (base / "searchText.ts").write_text(
             _read(SEARCH).replace('from "./caseFold"', 'from "./caseFold.ts"'), encoding="utf-8")
         history = base / "composerHistory.ts"
+        source = _read(HISTORY)
+        if 'from "@boss-harness/shared"' not in source:
+            raise ValueError(f"{HISTORY} 缺少共享工具导入")
         history.write_text(
-            _read(HISTORY).replace('from "./searchText"', 'from "./searchText.ts"'), encoding="utf-8")
+            source
+            .replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+            .replace('from "./searchText"', 'from "./searchText.ts"'),
+            encoding="utf-8",
+        )
         try:
             result = subprocess.run(
                 ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(history)],
@@ -284,17 +310,27 @@ def _check_behaviors() -> int:
     return checked
 
 
+def _check_structure() -> int:
+    source = _read(HISTORY)
+    checked = _expect(HISTORY_FRAGMENTS, source, HISTORY)
+    if "text.length" in source:
+        raise ValueError(f"{HISTORY} 仍按 UTF-16 码元判断输入历史长度")
+    if source.count("codePointLength(") != 1:
+        raise ValueError(f"{HISTORY} 必须只在输入历史长度上限调用一次 codePointLength")
+    return checked + 2
+
+
 def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_composer_history.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_composer_history.py")
-    if "共 21 项结构、29 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_composer_history.py 检查 21 项结构、29 项行为")
+    if "共 24 项结构、32 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_composer_history.py 检查 24 项结构、32 项行为")
     return 2
 
 
 def check_composer_history() -> tuple[int, int]:
-    structure = _expect(HISTORY_FRAGMENTS, _read(HISTORY), HISTORY)
+    structure = _check_structure()
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

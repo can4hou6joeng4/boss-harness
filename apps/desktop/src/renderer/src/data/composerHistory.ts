@@ -1,3 +1,4 @@
+import { codePointLength } from "@boss-harness/shared";
 import type { MessageItem } from "./mockData";
 import { searchText } from "./searchText";
 
@@ -37,7 +38,7 @@ export function recallablePrompts(messages: readonly RecallMessage[]): string[] 
     const message = messages[cursor];
     if (message?.role !== "user" || typeof message.content !== "string") continue;
     const text = message.content.trim();
-    if (!text || text.length > MAX_RECALL_CHARS) continue;
+    if (!text || codePointLength(text) > MAX_RECALL_CHARS) continue;
     prompts.push(text);
   }
   return prompts.reverse();

@@ -1,3 +1,10 @@
+## 0.2.0-rc.1231 - 2026-12-18
+
+- 输入区历史调取的 20000 字符上限按 Unicode 码点判断（[Issue #4627](https://github.com/can4hou6joeng4/boss-harness/issues/4627)）：`recallablePrompts()` 此前用 `text.length > MAX_RECALL_CHARS`，按 UTF-16 码元计数；同一输入区的消息长度、草稿持久化与搜索等服务用户文本的「字符」上限均按 Unicode 码点计数（共享 `codePointLength()` 与内核 Python `len()` 一致）。用户发送 10001 个 emoji（10001 个码点、20002 个码元）或 `😀` 加 19999 个 `a`（20000 个码点、20001 个码元）的合法消息后，按 ↑ 会静默跳过该条，甚至转而调取更早的消息且没有原因提示。现在改用共享 `codePointLength(text) > MAX_RECALL_CHARS`；`MAX_RECALL_CHARS = 20_000`、`MAX_RECALL_PROMPTS = 50`、角色与空白过滤及从新到旧收集后反序的规则不变。
+- `scripts/check_composer_history.py` 固定共享 `codePointLength` 导入与码点判断，反向断言不得退回 `text.length` 且只调用一次码点计数；行为侧把真实 `composerHistory.ts`、`searchText.ts`、`caseFold.ts` 与共享工具复制到临时目录、仅改写导入后由 Node 24 直接加载，在原有 29 项回归之外新增 3 项码点边界（10001 个 emoji、20000 与 20001 个 emoji、`😀` 加 19999 与 20000 个 `a` 的混合文本），连同原有 ASCII 20000 / 20001 检查共覆盖 32 项行为，共 24 项结构、32 项行为；同步技术参考。
+- 验证：修复前离线用真实 `recallablePrompts()` 复现 10001 个 emoji、20000 个 emoji 与 `😀` 加 19999 个 `a` 均被跳过（`kept=0`），而 20000 个 ASCII 保留、20001 个跳过；修复后 20000 个码点的 ASCII、emoji 与混合文本均保留，20001 个码点均跳过。`python3 scripts/check_composer_history.py`（24 项结构、32 项行为）、完整 366 项 `npm run check`（版本输出 `0.2.0rc1231`）、`npm run typecheck`、`npm run build`、`check_versions.py`、`check_docs_links.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check` 通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1231` 和 Python `0.2.0rc1231`。本条不代表已发布。
+
 ## 0.2.0-rc.1230 - 2026-12-18
 
 - 技能目录回执按 Unicode 码点校验标识、名称与描述（[Issue #4625](https://github.com/can4hou6joeng4/boss-harness/issues/4625)）：`skillDescriptorOf()` / `skillReadOf()` 此前用 `raw.id.length`、`raw.name.length` 与 `raw.description.length` 判断上限，按 UTF-16 码元计数；名称为 `😀` 加 199 个 `a`（200 个码点、201 个码元）的技能会被内核正常返回，却让 `listSkills()` 抛出「技能目录包含无法识别的条目」，输入区技能菜单与「技能与工具」页整体加载失败，新建 / 保存成功回执也会误报为「内核返回的结果无法识别」。现在这三项上限改用共享 `codePointLength()`，与内核 Python `len()` 一致；`ID_LIMIT = 200`、`NAME_LIMIT = 200`、`DESCRIPTION_LIMIT = 2000`、`DIGEST_LIMIT = 128` 不变，摘要保持原字符串长度校验，空值、类型、截断标记、只读来源标记与 ID 归属校验不变。
