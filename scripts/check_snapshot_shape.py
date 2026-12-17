@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """核对会话恢复快照的身份与线路字段校验。
 
-`snapshotShape.ts` 在恢复前挡住不属于当前会话的回执、非字符串或超长的线路字段、
+`snapshotShape.ts` 在恢复前挡住不属于当前会话的回执、非字符串或超过 200 个 Unicode 码点的线路字段、
 格式错误的快照标识与缺失条目数组；`threadSnapshotOf` 只在校验通过后把值收窄为协议
 类型。这里用 Node 直接加载真实模块核对每条拒绝分支与成功收窄。
 """
@@ -12,12 +12,15 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/snapshotShape.ts"
+SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     "const SNAPSHOT_ID_PATTERN = /^[a-f0-9]{32}$/;",
     "const ROUTE_TEXT_LIMIT = 200;",
     "export function assertSnapshotRouteFields(thread: unknown): void {",
@@ -25,7 +28,7 @@ FRAGMENTS = (
     'for (const key of ["provider", "model"]) {',
     "const field = raw[key];",
     "if (field !== undefined && field !== null",
-    '&& (typeof field !== "string" || field.length > ROUTE_TEXT_LIMIT)) {',
+    "&& (typeof field !== \"string\" || codePointLength(field) > ROUTE_TEXT_LIMIT)) {",
     'throw new Error("会话快照线路字段无效");',
     "export function assertThreadSnapshot(value: unknown, threadId: string): void {",
     'if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("会话快照响应无效");',
@@ -66,6 +69,10 @@ const result = {
     capture(() => assertSnapshotRouteFields(route({ model: {} }))),
     capture(() => assertSnapshotRouteFields(route({ provider: "p".repeat(201) }))),
     capture(() => assertSnapshotRouteFields(route({ model: "m".repeat(200) }))),
+    capture(() => assertSnapshotRouteFields(route({ model: "\u{1F600}".repeat(200) }))),
+    capture(() => assertSnapshotRouteFields(route({ model: "\u{1F600}".repeat(201) }))),
+    capture(() => assertSnapshotRouteFields(route({ model: "\u{1F600}" + "m".repeat(199) }))),
+    capture(() => assertSnapshotRouteFields(route({ model: "\u{1F600}" + "m".repeat(200) }))),
   ],
   snapshots: [
     capture(() => assertThreadSnapshot(null, "th-1")),
@@ -93,7 +100,7 @@ INVALID_SNAPSHOT = "err:会话快照响应无效"
 INVALID_ROUTE = "err:会话快照线路字段无效"
 EXPECTED_ROUTES = (
     INVALID_SNAPSHOT, INVALID_SNAPSHOT, "ok", "ok", "ok", "ok",
-    INVALID_ROUTE, INVALID_ROUTE, INVALID_ROUTE, "ok",
+    INVALID_ROUTE, INVALID_ROUTE, INVALID_ROUTE, "ok", "ok", INVALID_ROUTE, "ok", INVALID_ROUTE,
 )
 EXPECTED_SNAPSHOTS = (
     INVALID_SNAPSHOT, INVALID_SNAPSHOT, INVALID_SNAPSHOT, INVALID_SNAPSHOT, INVALID_SNAPSHOT,
@@ -114,21 +121,29 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 
 def _node_matrix() -> dict:
-    try:
-        result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET)],
-            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        target = folder / Path(TARGET).name
+        target.write_text(
+            _read(TARGET).replace('from "@boss-harness/shared"', 'from "./shared.ts"'),
+            encoding="utf-8",
         )
-    except FileNotFoundError:
-        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
-    except subprocess.TimeoutExpired:
-        raise ValueError("Node 会话快照试算超时") from None
-    except (OSError, subprocess.CalledProcessError) as error:
-        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
-        raise ValueError(
-            "Node 会话快照试算失败，请核对 Node.js 24+ 与 snapshotShape.ts"
-            + (f"：{detail[:200]}" if detail else "")
-        ) from None
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 会话快照试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 会话快照试算失败，请核对 Node.js 24+ 与 snapshotShape.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
     try:
         payload = json.loads(result.stdout)
     except ValueError:
@@ -161,13 +176,19 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_snapshot_shape.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_snapshot_shape.py")
-    if "共 22 项结构、24 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_snapshot_shape.py 检查 22 项结构、24 项行为")
+    if "共 25 项结构、28 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_snapshot_shape.py 检查 25 项结构、28 项行为")
     return 2
 
 
 def check_snapshot_shape() -> tuple[int, int]:
-    structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    source = _read(TARGET)
+    structure = _expect(FRAGMENTS, source, TARGET)
+    if "field.length" in source:
+        raise ValueError(f"{TARGET} 仍按 UTF-16 码元校验线路字段长度")
+    if source.count("codePointLength(field)") != 1:
+        raise ValueError(f"{TARGET} 必须只在线路字段上限判断调用一次 codePointLength")
+    structure += 2
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

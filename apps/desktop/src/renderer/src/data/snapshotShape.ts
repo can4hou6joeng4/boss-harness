@@ -1,4 +1,5 @@
 import type { ThreadReadResponse } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 const SNAPSHOT_ID_PATTERN = /^[a-f0-9]{32}$/;
 const ROUTE_TEXT_LIMIT = 200;
@@ -16,7 +17,7 @@ export function assertSnapshotRouteFields(thread: unknown): void {
   for (const key of ["provider", "model"]) {
     const field = raw[key];
     if (field !== undefined && field !== null
-      && (typeof field !== "string" || field.length > ROUTE_TEXT_LIMIT)) {
+      && (typeof field !== "string" || codePointLength(field) > ROUTE_TEXT_LIMIT)) {
       throw new Error("会话快照线路字段无效");
     }
   }

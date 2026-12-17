@@ -1,4 +1,5 @@
 import type { StartupCheckEntry, StartupDiagnosis } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 /**
  * 本地内核未连接时的提示。
@@ -104,8 +105,8 @@ export function connectionViewOf(value: unknown): ConnectionView | null {
   if (bridge && typeof bridge === "object" && !Array.isArray(bridge)) {
     const record = bridge as Record<string, unknown>;
     // 与 harnessBridge 的握手解析同一上限：畸形字段按缺失处理，不用默认值冒充事实。
-    if (typeof record.provider === "string" && record.provider.length <= 200
-      && typeof record.model === "string" && record.model.length <= 200
+    if (typeof record.provider === "string" && codePointLength(record.provider) <= 200
+      && typeof record.model === "string" && codePointLength(record.model) <= 200
       && typeof record.driven === "boolean") {
       view.modelBridge = { provider: record.provider, model: record.model, driven: record.driven,
         ...(record.modelCallsDisabled === true ? { modelCallsDisabled: true } : {}) };

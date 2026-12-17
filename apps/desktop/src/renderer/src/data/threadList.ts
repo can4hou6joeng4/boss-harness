@@ -1,4 +1,5 @@
 import type { ThreadSummary } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 const ID_LIMIT = 200;
 const TITLE_LIMIT = 500;
@@ -7,13 +8,15 @@ const CODE_LIMIT = 120;
 const TURN_STATUSES: ReadonlySet<string> = new Set(["running", "completed", "interrupted", "blocked", "error"]);
 
 function text(value: unknown, limit: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= limit;
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= limit;
 }
 
 /** 可选字符串字段：缺省保持缺省；出现时必须是有界字符串，否则返回 `undefined`。 */
 function optionalText(value: unknown, limit: number): string | null | undefined {
   if (value === undefined || value === null) return null;
-  return typeof value === "string" && value.length <= limit ? value : undefined;
+  return typeof value === "string" && codePointLength(value) <= limit ? value : undefined;
 }
 
 /**
@@ -28,9 +31,8 @@ export function threadSummaryOf(value: unknown): ThreadSummary | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (!text(raw.id, ID_LIMIT)) return null;
-  // 内核按 Unicode 码点限制标题；JS 的 length 是 UTF-16 码元，astral 字符（如 emoji）会被算成两个。
-  if (typeof raw.title !== "string" || [...raw.title].length > TITLE_LIMIT) return null;
-  if (typeof raw.updatedAt !== "string" || raw.updatedAt.length > TIME_LIMIT) return null;
+  if (typeof raw.title !== "string" || codePointLength(raw.title) > TITLE_LIMIT) return null;
+  if (typeof raw.updatedAt !== "string" || codePointLength(raw.updatedAt) > TIME_LIMIT) return null;
   if (raw.archived !== undefined && typeof raw.archived !== "boolean") return null;
   if (raw.toolPolicy !== undefined && raw.toolPolicy !== "readOnly" && raw.toolPolicy !== "approval") return null;
   const provider = optionalText(raw.provider, ID_LIMIT);

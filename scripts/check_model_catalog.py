@@ -2,7 +2,7 @@
 """核对模型目录条目校验、菜单 key 去重与空态文案。
 
 `modelCatalog.ts` 把 `model/list` 的线路条目收敛成菜单可直接使用的形状：`id` 与
-`provider` 有长度上限，`configured` / `available` 必须是布尔，`capabilities` 出现
+`provider` 有按 Unicode 码点计数的长度上限，`configured` / `available` 必须是布尔，`capabilities` 出现
 时上下文窗口与输出上限须为非负安全整数，`reasoningEfforts` 最多 16 项且逐项校验
 并复制数组；重复 `provider:id` 由 `uniqueModelKeys` 拒绝；菜单空态按预览、目录
 数量、匹配数量与 none 线路禁用分流，禁用说明只作为附注或顶替空目录文案。这里用
@@ -15,18 +15,23 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = "apps/desktop/src/renderer/src/data/modelCatalog.ts"
+SHARED = "packages/shared/src/index.ts"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 CATALOG_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     "const ID_LIMIT = 200;",
     "const PROVIDER_LIMIT = 100;",
     "const SOURCE_LIMIT = 100;",
     "const MAX_EFFORTS = 16;",
-    'return typeof value === "string" && value.length > 0 && value.length <= limit;',
+    'if (typeof value !== "string") return false;',
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= limit;",
     "if (value === undefined || value === null) return null;",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;',
     "if (!Number.isSafeInteger(raw.contextWindow) || (raw.contextWindow as number) < 0) return undefined;",
@@ -124,6 +129,27 @@ const results = {
       return [Object.keys(descriptor), Object.keys(descriptor.capabilities)];
     })(),
   ],
+  boundaries: (() => {
+    const emoji = "\u{1F600}";
+    const mixed200 = emoji + "a".repeat(199);
+    const mixed201 = emoji + "a".repeat(200);
+    const model = (id) => modelDescriptorOf({ ...base, id });
+    const provider = (value) => modelDescriptorOf({ ...base, provider: value });
+    const source = (value) => modelDescriptorOf({ ...base, capabilities: { ...goodCaps, capabilitySource: value } });
+    return [
+      model("m".repeat(200)),
+      model("m".repeat(201)),
+      model(emoji.repeat(101)),
+      model(emoji.repeat(200)),
+      model(emoji.repeat(201)),
+      model(mixed200),
+      model(mixed201),
+      provider(emoji.repeat(100)),
+      provider(emoji.repeat(101)),
+      source(emoji.repeat(100)),
+      source(emoji.repeat(101)),
+    ].map(row => row === null ? null : [row.id, row.provider, row.capabilities?.capabilitySource ?? null]);
+  })(),
   keys: [
     [
       uniqueModelKeys([]),
@@ -178,6 +204,21 @@ EXPECTED_DESCRIPTOR = (
     ],
 )
 EXPECTED_KEYS = ([True, True, False, False],)
+EMOJI = "😀"
+MIXED_200 = EMOJI + "a" * 199
+EXPECTED_BOUNDARIES = (
+    ["m" * 200, "p", None],
+    None,
+    [EMOJI * 101, "p", None],
+    [EMOJI * 200, "p", None],
+    None,
+    [MIXED_200, "p", None],
+    None,
+    ["m", EMOJI * 100, None],
+    None,
+    ["m", "p", EMOJI * 100],
+    None,
+)
 EXPECTED_SELECTABLE = (
     ["q:m", "p:n"],
     ["p:m", "q:m", "p:n"],
@@ -208,26 +249,36 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 
 def _node_matrix() -> dict:
-    try:
-        result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / CATALOG)],
-            cwd=ROOT, capture_output=True, text=True, check=True,
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        target = folder / Path(CATALOG).name
+        target.write_text(
+            _read(CATALOG).replace('from "@boss-harness/shared"', 'from "./shared.ts"'),
+            encoding="utf-8",
         )
-    except FileNotFoundError:
-        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
-    except (OSError, subprocess.CalledProcessError) as error:
-        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
-        raise ValueError(
-            "Node 模型目录试算失败，请核对 Node.js 24+ 与 modelCatalog.ts"
-            + (f"：{detail[:200]}" if detail else "")
-        ) from None
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 模型目录试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 模型目录试算失败，请核对 Node.js 24+ 与 modelCatalog.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
     try:
         payload = json.loads(result.stdout)
     except ValueError:
         raise ValueError("Node 未返回有效的模型目录结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回模型目录矩阵")
-    for key in ("descriptor", "keys", "selectable", "hints"):
+    for key in ("descriptor", "boundaries", "keys", "selectable", "hints"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     if payload.get("note") != NOTE:
@@ -248,6 +299,7 @@ def _check_behaviors() -> int:
     payload = _node_matrix()
     checked = 0
     checked += _compare(payload["descriptor"], EXPECTED_DESCRIPTOR, "条目")
+    checked += _compare(payload["boundaries"], EXPECTED_BOUNDARIES, "码点边界")
     checked += _compare(payload["keys"], EXPECTED_KEYS, "去重")
     checked += _compare(payload["selectable"], EXPECTED_SELECTABLE, "可选")
     checked += _compare(payload["hints"], EXPECTED_HINTS, "空态")
@@ -258,14 +310,20 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_model_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_model_catalog.py")
-    if "共 33 项结构、21 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_model_catalog.py 检查 33 项结构、21 项行为")
+    if "共 38 项结构、32 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_model_catalog.py 检查 38 项结构、32 项行为")
     return 2
 
 
 def check_model_catalog() -> tuple[int, int]:
     structure = _expect(CATALOG_FRAGMENTS, _read(CATALOG), CATALOG)
     structure += _expect(COMPOSER_FRAGMENTS, _read(COMPOSER), COMPOSER)
+    catalog = _read(CATALOG)
+    if "value.length" in catalog:
+        raise ValueError(f"{CATALOG} 仍按 UTF-16 码元校验文本长度")
+    if catalog.count("codePointLength(") != 1:
+        raise ValueError(f"{CATALOG} 必须只在文本校验助手调用一次 codePointLength")
+    structure += 2
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

@@ -1,4 +1,5 @@
 import type { ConnectionCheck, ConnectionReport } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 import { MODEL_CALLS_DISABLED_NOTE } from "./modelCatalog";
 
 const SUMMARY_LIMIT = 4096;
@@ -26,18 +27,18 @@ function checkOf(value: unknown): ConnectionCheck | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.state !== "string" || !STATES.has(raw.state)) return null;
-  if (typeof raw.summary !== "string" || raw.summary.length > SUMMARY_LIMIT) return null;
+  if (typeof raw.summary !== "string" || codePointLength(raw.summary) > SUMMARY_LIMIT) return null;
   if (raw.checkedAt !== undefined && raw.checkedAt !== null
-    && (typeof raw.checkedAt !== "string" || raw.checkedAt.length > TIME_LIMIT)) return null;
+    && (typeof raw.checkedAt !== "string" || codePointLength(raw.checkedAt) > TIME_LIMIT)) return null;
   if (raw.code !== undefined && raw.code !== null
-    && (typeof raw.code !== "string" || raw.code.length > CODE_LIMIT)) return null;
+    && (typeof raw.code !== "string" || codePointLength(raw.code) > CODE_LIMIT)) return null;
   const check: ConnectionCheck = { state: raw.state as ConnectionCheck["state"], summary: raw.summary };
   if (raw.checkedAt !== undefined) check.checkedAt = raw.checkedAt as string | null;
   if (raw.code !== undefined) check.code = raw.code as string | null;
   for (const field of TEXT_FIELDS) {
     const text = raw[field];
     if (text === undefined) continue;
-    if (typeof text !== "string" || text.length > NAME_LIMIT) return null;
+    if (typeof text !== "string" || codePointLength(text) > NAME_LIMIT) return null;
     check[field] = text;
   }
   // `authState` 只接受内核枚举：`"constructor"` 等值在设置页的普通对象标签表里会命中原型成员。

@@ -14,6 +14,8 @@
 驾驶舱的工具描述上限为 600 个 Unicode 码点；此前按 UTF-16 码元判断并用
 `safeSlice` 截断，500 / 600 个 emoji 会提前截成 300 个加省略号。这里同时用
 Node 执行真实 `readCockpitTools()`，核对 ASCII、emoji、混合码点与代理对边界。
+驾驶舱的模型目录与文本助手也按 Unicode 码点计数：保留 300 码点模型上限与
+100 码点线路上限，避免合法 emoji 模型被按 UTF-16 码元丢弃。
 """
 
 from __future__ import annotations
@@ -72,6 +74,9 @@ COCKPIT_DATA_FRAGMENTS = (
     "const TOOL_DESCRIPTION_LIMIT = 600;",
     "function sliceCodePoints(text: string, limit: number): string {",
     'return Array.from(text).slice(0, limit).join("");',
+    "return trimmed && codePointLength(trimmed) <= limit ? trimmed : undefined;",
+    "const length = codePointLength(item);",
+    "return length > 0 && length <= MAX_TEXT;",
     'const rawDescription = typeof value.description === "string" ? value.description : "";',
     "const description = codePointLength(rawDescription) > TOOL_DESCRIPTION_LIMIT",
     '`${sliceCodePoints(rawDescription, TOOL_DESCRIPTION_LIMIT)}…`',
@@ -378,9 +383,42 @@ expect("已知执行模式保持不变", parsed[0]?.executionMode, "parallel");
 console.log(`PASS ${passed}`);
 """
 
+MODEL_SCRIPT = """\
+import { readCockpitModels } from "./cockpitData.ts";
+
+let passed = 0;
+function expect(label: string, actual: unknown, expected: unknown): void {
+  if (actual !== expected) {
+    console.error(
+      `FAIL ${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+    );
+    process.exit(1);
+  }
+  passed += 1;
+}
+
+const emoji = "\\u{1F600}";
+const model = (id: unknown) => readCockpitModels([{ id, provider: "openai", configured: true, available: true }]);
+const provider = (value: unknown) => readCockpitModels([{ id: "m", provider: value, configured: true, available: true }]);
+
+expect("300 ASCII 保留", model("m".repeat(300)).length, 1);
+expect("301 ASCII 丢弃", model("m".repeat(301)).length, 0);
+expect("150 emoji 保留", model(emoji.repeat(150)).length, 1);
+expect("200 emoji 保留", model(emoji.repeat(200))[0]?.id, emoji.repeat(200));
+expect("300 emoji 保留", model(emoji.repeat(300))[0]?.id, emoji.repeat(300));
+expect("301 emoji 丢弃", model(emoji.repeat(301)).length, 0);
+expect("混合 300 码点保留", model(emoji + "a".repeat(299))[0]?.id, emoji + "a".repeat(299));
+expect("混合 301 码点丢弃", model(emoji + "a".repeat(300)).length, 0);
+expect("100 emoji 线路保留", provider(emoji.repeat(100))[0]?.provider, emoji.repeat(100));
+expect("101 emoji 线路丢弃", provider(emoji.repeat(101)).length, 0);
+
+console.log(`PASS ${passed}`);
+"""
+
 EXPECTED = 13
 SIZE_EXPECTED = 18
 TOOL_EXPECTED = 15
+MODEL_EXPECTED = 10
 
 
 def _read(relative: str) -> str:
@@ -431,6 +469,8 @@ def _structure() -> int:
     cockpit_data = _read(COCKPIT_DATA)
     if "safeSlice" in cockpit_data or "rawDescription.length" in cockpit_data:
         raise ValueError(f"{COCKPIT_DATA} 的工具描述必须按 Unicode 码点截断，不得按 UTF-16 长度或偏移")
+    if "trimmed.length <= limit" in cockpit_data or "item.length > 0 && item.length <= MAX_TEXT" in cockpit_data:
+        raise ValueError(f"{COCKPIT_DATA} 的驾驶舱文本与模型目录必须按 Unicode 码点计数")
     if cockpit_data.count("TOOL_DESCRIPTION_LIMIT") != 3:
         raise ValueError(f"{COCKPIT_DATA} 的 TOOL_DESCRIPTION_LIMIT 只能声明一次，并同时用于判断与截断")
     composer = _read(COMPOSER)
@@ -453,7 +493,7 @@ def _structure() -> int:
                 direct.append(f"{path.relative_to(ROOT)}:{line_number}")
     if direct:
         raise ValueError("渲染层仍直接调用 toLocaleString：" + "、".join(direct))
-    return checked + 8
+    return checked + 9
 
 
 def _run_node(folder: Path, script: str, name: str, expected: int, label: str) -> int:
@@ -468,7 +508,7 @@ def _run_node(folder: Path, script: str, name: str, expected: int, label: str) -
     return expected
 
 
-def _behavior() -> tuple[int, int, int]:
+def _behavior() -> tuple[int, int, int, int]:
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
         (folder / "index.ts").write_text(_read(SHARED), encoding="utf-8")
@@ -484,19 +524,20 @@ def _behavior() -> tuple[int, int, int]:
         counts = _run_node(folder, NODE_SCRIPT, "harness.ts", EXPECTED, "计数展示")
         sizes = _run_node(folder, SIZE_SCRIPT, "sizeHarness.ts", SIZE_EXPECTED, "附件大小")
         tools = _run_node(folder, TOOL_SCRIPT, "toolHarness.ts", TOOL_EXPECTED, "工具描述截断")
-    return counts, sizes, tools
+        models = _run_node(folder, MODEL_SCRIPT, "modelHarness.ts", MODEL_EXPECTED, "模型目录码点")
+    return counts, sizes, tools, models
 
 
 def main() -> int:
     try:
         structure = _structure()
-        counts, sizes, tools = _behavior()
+        counts, sizes, tools, models = _behavior()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"计数展示核对失败，{error}", file=sys.stderr)
         return 2
     print(
         f"计数展示一致：{structure} 项结构、{counts} 项计数行为、"
-        f"{sizes} 项附件大小行为、{tools} 项工具描述截断行为"
+        f"{sizes} 项附件大小行为、{tools} 项工具描述截断行为、{models} 项模型目录码点行为"
     )
     return 0
 

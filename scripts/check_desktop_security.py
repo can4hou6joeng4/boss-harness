@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "apps/desktop/src/main"
@@ -834,6 +837,67 @@ def _check_startup_check_target() -> int:
 
 SHARED_INDEX = "packages/shared/src/index.ts"
 
+MODEL_SELECTION_NODE = r"""
+const { validateHarnessRequest } = await import("./security.ts");
+let passed = 0;
+function expect(label, actual, expected) {
+  if (actual !== expected) {
+    console.error(`FAIL ${label}: expected ${expected}, got ${actual}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+const accepts = value => {
+  try {
+    validateHarnessRequest({ method: "thread/model/set", params: { threadId: "th-1", provider: "openai", model: value } });
+    return true;
+  } catch { return false; }
+};
+const emoji = "\u{1F600}";
+expect("ASCII 200", accepts("m".repeat(200)), true);
+expect("ASCII 201", accepts("m".repeat(201)), false);
+expect("emoji 101", accepts(emoji.repeat(101)), true);
+expect("emoji 200", accepts(emoji.repeat(200)), true);
+expect("emoji 201", accepts(emoji.repeat(201)), false);
+expect("mixed 200", accepts(emoji + "a".repeat(199)), true);
+expect("mixed 201", accepts(emoji + "a".repeat(200)), false);
+expect("空白拒绝", accepts("bad model"), false);
+expect("空值拒绝", accepts(""), false);
+console.log(`PASS ${passed}`);
+"""
+
+
+def _check_model_selection_codepoints() -> int:
+    source = _main_text("security.ts")
+    regex = "/^[^\\s]{1,200}$/u.test(params.model)"
+    if regex not in source:
+        raise ValueError("apps/desktop/src/main/security.ts 的 thread/model/set 必须使用带 u 标志的 1–200 码点正则")
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text((ROOT / SHARED_INDEX).read_text(encoding="utf-8"), encoding="utf-8")
+        security = source.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+        (folder / "security.ts").write_text(security, encoding="utf-8")
+        harness = folder / "harness.ts"
+        harness.write_text(MODEL_SELECTION_NODE, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 模型选择码点试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 模型选择码点试算失败，请核对 Node.js 24+ 与 security.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    if "PASS 9" not in result.stdout:
+        raise ValueError(f"模型选择码点行为用例数量不符：{result.stdout.strip()}")
+    return 9
+
 
 def _check_python_interpreter() -> int:
     """空白变量按未设置，自动选择的虚拟环境解释器须为可执行的普通文件。"""
@@ -918,10 +982,12 @@ def check_desktop_security() -> tuple[int, int, int]:
     startup_check = _check_startup_check_target()
     interpreter = _check_python_interpreter()
     provider = _check_provider_override()
+    model_selection = _check_model_selection_codepoints()
     return (len(EXPECTED), checked,
             allowlist + handlers + navigation + external + preload + exposure + imports
             + boundaries + spawn + exec_guard + export + ipc + literals + boundary + restore
-            + csp + bootstrap + embed + trusted + origins + startup_check + interpreter + provider)
+            + csp + bootstrap + embed + trusted + origins + startup_check + interpreter + provider
+            + model_selection)
 
 
 def main() -> int:

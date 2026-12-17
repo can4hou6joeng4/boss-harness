@@ -263,7 +263,7 @@ export function validateHarnessRequest(payload: unknown): { method: string; para
   if (payload.method === "thread/model/set" && (!params ||
     Object.keys(params).some(key => !["threadId", "provider", "model"].includes(key)) ||
     typeof params.provider !== "string" || !PROVIDER_PATTERN.test(params.provider) ||
-    typeof params.model !== "string" || !/^[^\s]{1,200}$/.test(params.model))) {
+    typeof params.model !== "string" || !/^[^\s]{1,200}$/u.test(params.model))) {
     throw new Error("invalid thread model selection");
   }
   if (payload.method === "approval/respond" && (typeof params?.approvalId !== "string" || !params.approvalId ||

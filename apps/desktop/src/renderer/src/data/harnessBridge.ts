@@ -136,8 +136,8 @@ function modelBridgeOf(value: unknown): HarnessStatus["modelBridge"] | undefined
   const record = value as Record<string, unknown>;
   const provider = record.provider;
   const model = record.model;
-  if (typeof provider !== "string" || provider.length > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
-  if (typeof model !== "string" || model.length > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
+  if (typeof provider !== "string" || codePointLength(provider) > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
+  if (typeof model !== "string" || codePointLength(model) > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
   if (typeof record.driven !== "boolean") return undefined;
   const modelCallsDisabled = record.modelCallsDisabled;
   return { provider, model, driven: record.driven,
@@ -148,7 +148,7 @@ function modelBridgeOf(value: unknown): HarnessStatus["modelBridge"] | undefined
 function versionTextOf(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= MODEL_BRIDGE_TEXT_LIMIT ? trimmed : undefined;
+  return trimmed && codePointLength(trimmed) <= MODEL_BRIDGE_TEXT_LIMIT ? trimmed : undefined;
 }
 
 /** 校验状态回执的基本形状；`running` 是判断连接状态的唯一依据，不能是字符串或数字。 */

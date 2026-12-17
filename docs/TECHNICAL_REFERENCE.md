@@ -95,6 +95,8 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 `scripts/check_format_count.py` 核对计数与字节数的统一展示：`packages/shared/src/index.ts` 的 `formatCount` 必须固定 `zh-CN` 千分位，并对非数字与非有限数（`NaN`、`Infinity`）返回空串；渲染层不得再直接调用 `toLocaleString("zh-CN")`。运行状态面板的计数、队列摘要与自动压缩保留目标必须经 `formatCount`，不得再自建 `Intl.NumberFormat`；工具目录的描述上限按 600 个 Unicode 码点计算，超限时按码点安全截断并补一个省略号，不得按 UTF-16 码元或 `safeSlice` 提前截断；任务队列的标题、截断说明与读屏播报也经 `formatCount`；批量撤回与重新排队的进度、入口、确认与未展开计数同样经 `formatCount`；工具结果分段范围的起点、终点与总长度同样经 `formatCount`，不再把 `16384` 与上一行的「16,384」并列；会话分支弹窗的失效摘要数、端点数、端点深度、已结束回合数、截断时的已载入回合数与「第 N 回合之后」也经 `formatCount`，与上下文面板的同一失效摘要数一致；会话用量弹窗的回合标签（摘要任务明细、每回合用量与「复制 CSV」共用）同样经 `formatCount`；从消息「从这里重新开始」打开分支弹窗时，初始目标里的前序回合数与重新输入消息序号也经 `formatCount`。侧栏会话行的队列徽标与悬停说明同样经 `formatCount`，待处理总数、排队、投递中与暂停不再和任务队列标题的同一个总数分成两种写法；「待你处理」标题、项目行聊天数、显示选项中的已隐藏与已归档数量以及「已归档」标题也经 `formatCount`；被放弃分支摘要标注的回合数与字数、摘要进度的已处理字数和模型请求次数也经 `formatCount`，单位与上下文面板一样使用「字符」；设置页会话索引的「N 个无法读取」与「共 N 个」也经 `formatCount`，自动压缩默认为只读时的保留目标与「不低于上下文窗口」提示里的 token 数同样分组（可编辑输入框保留原始数字）；搜索弹窗被排除的归档数量（未包含、可查看、旧内核未搜索）与状态行的聊天数量也经 `formatCount`，消息条数仍保持原始数字；最近聊天页说明里的归档总数也经 `formatCount`；队列项压缩覆盖的保留量也经 `formatCount`，与上下文面板的同一字段一致；编辑排队消息的计数、超限警告与保存错误里的上限也经 `formatCount`（编辑框允许两倍上限的码元，计数不截断）；「编辑后续模型上下文」弹窗的替换文本计数与上限（含提交错误与超限警告）同样经 `formatCount`；输入区附件芯片必须经 `attachmentSizeText`，不足 1000 字节按字节显示，达到后按十进制 KB 就近取整（10 KB 以下保留一位小数），非有限数与负数返回空串，不得再把字节数除以 1000 向上取整；输入区超长消息提示里的正文总长与内核单条上限也经 `formatCount`（该提示只在总长超过 100,000 时出现），不得再裸写两个数字。聊天内文件变更卡片的已编辑文件数、增删行数、每个文件行的增删行数与「再显示 N 个文件」也经 `formatCount`。变更审阅弹窗工具栏与右侧摘要面板「变更」行的增删统计、弹窗文件列表每行的增删行数同样经 `formatCount`。资料库页文件卡片的增删行数与出现次数、文件详情弹窗的累计统计也经 `formatCount`。资料库页「文件」与「工具来源」小节的可见数与总数也经 `formatCount`。技能页的筛选匹配数与未加载项计数同样经 `formatCount`。删除聊天确认框的附件、已选技能与消息反馈计数同样经 `formatCount`，同一会话的 2,000 条反馈上限不再显示为未分组的四位数字。首条消息因项目上下文与附件超长被拒绝时的错误提示同样经 `formatCount`；会话快照条目数不一致的错误也经 `formatCount`；中断回合续接提示里的已完成工具调用数同样经 `formatCount`。Node 直接加载真实函数核对 13 项计数行为、18 项附件大小行为与 15 项工具描述截断行为：计数覆盖 0、999、1000、1,001、1,234,567 的千分位、负数、小数，以及 `NaN`、正负 `Infinity`、字符串、`null` 与 `undefined` 的空串回退；附件大小覆盖 0 / 999 / 1000 字节的分档、1.5 KB 与 2 KB 的取整、10 KB 边界、204,800 字节的 205 KB、199,999 / 200,000 / 200,001 字节同为 200 KB、999,999 字节的 1000 KB，以及负数、`NaN`、`Infinity` 与非数字的空串回退；工具描述覆盖 600 / 601 个 ASCII、500 / 600 / 601 个 emoji、混合码点边界与代理对完整性，并验证缺失与非字符串描述回退为空串、非法条目丢弃和既有字段保持不变。
 
+同一脚本还固定驾驶舱的文本与模型目录按 Unicode 码点计数：`text()`、`textList()` 与 `readCockpitModels()` 使用共享 `codePointLength()`，保留文本 / 模型 400 / 300 码点与线路 100 码点上限，并反向断言不得退回 `.length`；Node 直接加载真实 `cockpitData.ts`，在 13 项计数行为、18 项附件大小行为与 15 项工具描述截断行为之外新增 10 项模型目录码点行为（ASCII / emoji / 混合的 300 与 301 码点模型、100 与 101 码点线路），共 137 项结构。
+
 ### `check_duration_parity.py`
 
 `scripts/check_duration_parity.py` 核对会话导出与桌面界面的时长文案：内核 `session_export._duration_text` 必须按 `(ms + 500) // 1000` 取整，`packages/shared/src/index.ts` 的 `formatDurationMs` 必须按 `Math.round(ms / 1000)` 取整，并对非数字、非有限数与负数返回空串；两侧的「不足 1 秒」、秒、分（带剩余秒）、小时（带剩余分）阈值与分支顺序必须一致，四个中文标签必须同时存在；内核导出至少四处调用 `_duration_text`，桌面通知与运行状态面板的 `durationText` 都经 `formatDurationMs` 共用同一实现，面板对空串回退「未知」。反向断言两侧不得改用其它取整方式；并直接调用 `_duration_text`（61 项），覆盖 0 / 499 / 500 / 999 / 1000 / 1499 / 1500 毫秒的取整边界、59 秒 / 60 秒 / 61 秒 / 90 秒、59 分 58 秒 / 59 分 59 秒 / 60 分 / 1 小时 / 1 小时 1 分 / 2 小时、小时分支只保留整分、负数与极大值。检查不做跨语言运行比对。
@@ -146,6 +148,8 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 `runStartupCheck` 为手动与自动自检提供同一个进程额度。进入该函数后，排队与运行共用 10 秒期限；手动 IPC 原有的 `diagnostics.settled()` 等待不计入。取消、超时及进程或输出错误仍可先返回固定结果，但已创建的子进程要等 `close` 才释放额度；未启动即取消或同步启动失败可直接释放。连接就绪或显式重连会作废旧自动自检。确认退出后，`closeStartupChecks()` 停止接收后续自检、取消排队和仍在运行的请求；宿主关闭即使失败，退出也会等待已启动的自检进程关闭。
 - **外链与会话恢复**：渲染层 `RichMarkdown.tsx` 的 `EXTERNAL_SCHEMES` 与 `security.ts` 的 `isAllowedExternalUrl` 必须非空且集合一致，渲染层的 `externalTarget` 还必须保留 `EXTERNAL_SCHEMES.includes(` 与 `new URL(url).protocol` 判定；`window.ts` 的 `openExternal` 必须先调用 `isAllowedExternalUrl` 再交给 `shell.openExternal`，`setWindowOpenHandler` 调用该封装而不是直接打开；`shell.openExternal` 只允许在该函数中出现一次。脚本还核对渲染层会话恢复边界：`harnessReplica.ts` 必须保留分页与正文预算常量，以及内容引用的编码、SHA-256、线程 / 条目 / 快照标识、`part`、字符与 UTF-8 字节关系（含 4 倍上限与 16 MiB 上限）判定。
+
+- **模型选择**：主进程 `security.ts` 的 `thread/model/set` 必须用带 `u` 标志的 `/^[^\s]{1,200}$/u` 校验模型 ID，按 Unicode 码点与内核 `_validate_model_id()` 一致；脚本用 Node 24 直接加载真实 `validateHarnessRequest()` 核对 9 项边界行为（ASCII / emoji / 混合的 200 与 201 码点、空白与空值拒绝），反向断言不得退回无 `u` 正则。
 
 检查是静态对象字面量与文本扫描，动态生成或包装后的配置仍需人工核对。
 
@@ -583,6 +587,8 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 同一脚本还固定末回合的来源：切换过分支位置的会话，`lastTurn` 仍是日志中最后写入的回合，可能属于已放弃的分支；内核索引另写 `branchLastTurn`（当前分支末回合，位于会话开头时为 `null`），写入前先清掉会话头或会话信息记录带来的同名值，只对含位置记录的会话推导，分支无法投影时不写字段也不让列表失败，分叉出的会话头不继承。`thread/read` / `thread/resume` 的分支视图（普通读取与冻结快照）经同一个辅助函数把两个字段换成本次读取的同一个值，未切换过位置的会话不补字段。桌面端两处会话摘要映射都经 `summaryTurnOf` 选出回合（有 `branchLastTurn` 键就用它，否则用 `lastTurn`），不得直接读取任一字段；收到 `thread/leafChanged` 后除重读会话外还刷新会话列表，继续检查取自刷新后的摘要。索引只在会话文件变化后重建：升级前已切换过位置的会话由投影内容版本在首次启动时失效一次（见 [`check_persistence.py`](#check_persistencepy)）；之后若降级到不带该字段的版本并写入过这类会话，再升级后要到下一次写入才重新带上字段，缺省时桌面端按 `lastTurn` 处理。检查是源码字面量扫描，不读取会话索引。
 
+同一脚本还把真实 `threadList.ts` 交给 Node 24 直接加载，核对 9 项模型与标题码点行为：线路字段与 `title` 的上限统一按 Unicode 码点计数，200 / 201 码点模型（ASCII、emoji 与混合）及 500 / 501 码点标题与内核一致；反向断言不得退回 `.length` 或数组展开计数。当前共 99 项校验与 9 项码点行为。
+
 ### `check_session_start.py`
 
 `scripts/check_session_start.py` 核对新建会话与首条消息的四种结果：`started` / `unsent` / `unconfirmed` 都必须能打开已建立的会话，只有 `failed` 返回 `null`；发送结果把 `started` 映射为 `true`、`unconfirmed` 映射为 `"uncertain"`，其余为 `false`；主界面提示只覆盖 `unsent` 与 `unconfirmed`，快速提问提示额外覆盖 `failed` 并给出「未能创建会话」。反向断言 `unconfirmed` 不得按失败处理、创建失败提示只出现在快速提问。检查是源码字面量扫描，不发送消息。
@@ -965,6 +971,8 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 `scripts/check_connection_report.py` 核对连接报告字段投影：内核 `connections.read()` 是 `connection/read` 与 `connection/check` 的共同数据源，报告固定为 `cli` / `model` / `platform` 三卡；渲染层解析器必须收口状态、浏览器来源与认证状态枚举，并限制正文、代码、时间与文本字段长度，未知值整份拒绝而非显示空白。脚本同时核对桌面 bridge 与 `connection/check` 目标白名单。它是静态扫描，不证明运行时报告内容一定可信。
 
+连接报告、连接提示与握手状态中的线路字段同样按 Unicode 码点计数，`security.ts` 的 `thread/model/set` 正则必须带 `u` 标志；脚本用 Node 24 直接加载真实 `connectionReport.ts`、`connectionNotice.ts` 与 `harnessBridge.ts`，核对 7 组连接线路码点行为（ASCII / emoji / 混合的 200 与 201 码点），并反向断言不得退回未带 `u` 的正则或 `.length`。当前共 5 条读取路径、72 项字段与投影防护。
+
 ### `check_login_flow.py`
 
 `scripts/check_login_flow.py` 核对内核扫码登录的凭证校验、命令引用与保存回读边界：`begin_login` 要求平台可用、内核未关闭且没有并发的 CLI / 平台 / 登录检查，先探测上游可用性再创建取消事件与登录 id；`cancel_login` 只接受匹配的尝试 id 与 `waiting` / `saving` 状态；`complete_login` 要求 Cookie 为 1–200 项、User-Agent 不超过 512 字符且不含控制字符、Cookie 键符合 token 语法、值不含控制字符或分号，必须携带 `wt2`，Cookie 头不超过 64 KiB，Cookie 头与 User-Agent 分别经 `shlex.quote` 进入交给上游的数据，凭证不写入登录状态或平台报告；保存任务在调用前后与写回前检查取消标记，命令经 `--curl-file -` 与 `timeout=20` 交给上游，调用后清空命令文本，成功后再以 `timeout=15` 回读本地状态并区分 `LOGIN_READBACK_FAILED` / `LOGIN_INCOMPLETE`；`_local_auth` 先报风控锁再判登录态，`logged_in` 非 true 或 `auth_state` 为 `broken` / `missing` 时阻断，六处拒绝均返回 `False`。脚本含反向断言禁止 shell 拼接、凭证写入状态与旧任务清掉新槽位。检查是源码扫描，不执行登录、不读取真实 Cookie。
@@ -1081,7 +1089,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_model_catalog.py`
 
-`scripts/check_model_catalog.py` 核对模型目录条目与菜单文案：`modelCatalog.ts` 要求 `id` 不超过 200 字符、`provider` 不超过 100 字符，`configured` / `available` 必须是布尔；`capabilities` 出现时上下文窗口与输出上限须为非负安全整数，来源不超过 100 字符，估算标记必须是布尔，`reasoningEfforts` 最多 16 项且逐项非空且不超过 200 字符，并复制数组避免外部后续修改；重复 `provider:id` 由 `uniqueModelKeys` 拒绝，包含键分隔符冲突；`selectableModelOf` 在非预览时排除当前模型，预览时保留全部。输入区搜索框的 Enter 必须从该函数取首个可选项，`selectModel` 在非预览下重选当前模型必须直接返回，避免把会话推理强度重置为继承配置。菜单空态按预览、目录数量、匹配数量与 none 线路禁用分流：有匹配时说明只作为附注，无匹配且目录非空显示「未找到匹配模型」，目录为空时禁用说明顶替「没有可用的本机模型线路」而不是重复显示，预览模式与进程线路无关不显示说明。行为侧用 Node 直接加载真实模块核对 17 个用例：条目校验 8 个（非对象、长度边界、布尔标记、能力省略、能力非法值、`reasoningEfforts` 上限与复制、多余字段丢弃）、key 去重 1 个、可选模型 4 个（排除当前、当前不在列表、预览保留、无当前模型）、空态文案 8 个。共 33 项结构、21 项行为。
+`scripts/check_model_catalog.py` 核对模型目录条目与菜单文案：`modelCatalog.ts` 要求 `id` 不超过 200 个 Unicode 码点、`provider` 不超过 100 个 Unicode 码点，`configured` / `available` 必须是布尔；`capabilities` 出现时上下文窗口与输出上限须为非负安全整数，来源不超过 100 个 Unicode 码点，估算标记必须是布尔，`reasoningEfforts` 最多 16 项且逐项非空且不超过 200 个 Unicode 码点，并复制数组避免外部后续修改；重复 `provider:id` 由 `uniqueModelKeys` 拒绝，包含键分隔符冲突；`selectableModelOf` 在非预览时排除当前模型，预览时保留全部。输入区搜索框的 Enter 必须从该函数取首个可选项，`selectModel` 在非预览下重选当前模型必须直接返回，避免把会话推理强度重置为继承配置。菜单空态按预览、目录数量、匹配数量与 none 线路禁用分流：有匹配时说明只作为附注，无匹配且目录非空显示「未找到匹配模型」，目录为空时禁用说明顶替「没有可用的本机模型线路」而不是重复显示，预览模式与进程线路无关不显示说明。结构侧固定共享 `codePointLength` 导入与唯一调用，反向断言不得退回 `.length`。行为侧用 Node 直接加载真实模块核对 32 个用例：条目校验 8 个（非对象、长度边界、布尔标记、能力省略、能力非法值、`reasoningEfforts` 上限与复制、多余字段丢弃）、码点边界 11 个（ASCII / emoji / 混合的 200 与 201 码点模型、100 与 101 码点线路及来源）、key 去重 1 个、可选模型 4 个（排除当前、当前不在列表、预览保留、无当前模型）、空态文案 8 个。共 38 项结构、32 项行为。
 
 ### `check_approval_copy.py`
 
@@ -1181,7 +1189,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_snapshot_shape.py`
 
-`scripts/check_snapshot_shape.py` 核对会话恢复前的快照边界：`snapshotShape.ts` 拒绝非对象会话条目，`provider` / `model` 只允许缺省、`null` 或不超过 200 字符的字符串；快照必须携带与请求一致的会话标识，快照标识出现时必须是 32 位小写十六进制，条目必须是数组。`threadSnapshotOf` 只在校验通过后原样收窄为协议类型。行为侧用 Node 直接加载真实模块核对 24 个用例：线路字段 10、快照形状 11、类型收窄 3。共 22 项结构、24 项行为。
+`scripts/check_snapshot_shape.py` 核对会话恢复前的快照边界：`snapshotShape.ts` 拒绝非对象会话条目，`provider` / `model` 只允许缺省、`null` 或不超过 200 个 Unicode 码点的字符串（使用共享 `codePointLength()` 与内核一致）；快照必须携带与请求一致的会话标识，快照标识出现时必须是 32 位小写十六进制，条目必须是数组。`threadSnapshotOf` 只在校验通过后原样收窄为协议类型。结构侧固定共享导入与线路字段的码点判断，反向断言不得退回 `field.length`。行为侧用 Node 直接加载真实模块核对 28 个用例：线路字段 14、快照形状 11、类型收窄 3。共 25 项结构、28 项行为。
 
 ### `check_skill_catalog_receipts.py`
 
