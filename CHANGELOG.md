@@ -1,3 +1,10 @@
+## 0.2.0-rc.1226 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1219`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1219) 以来的候选交付，聚合 rc.1220–rc.1225 的六次源码合入：rc.1220 同步 rc.1219 发布状态与复验记录；rc.1221 CLI 失败回执诊断字段先递归脱敏再返回；rc.1222 桌面长会话回合序号、分支目标与用量 / CSV 标签统一使用中文千分位；rc.1223 app-client 审批期限按真实剩余时间分段续排；rc.1224 内核 JSON-RPC 请求期限超过平台计时器上限时分段等待；rc.1225 会话导出 Markdown / HTML 回合标题统一使用千分位。其中 rc.1221–rc.1225 为 5 项用户可见修复，rc.1220 为发布后状态同步。范围与验收见 [Issue #4617](https://github.com/can4hou6joeng4/boss-harness/issues/4617)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1226`）、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1226` 和 Python `0.2.0rc1226`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1225 - 2026-12-18
 
 - 长会话的导出回合标题统一使用千分位（[Issue #4615](https://github.com/can4hou6joeng4/boss-harness/issues/4615)）：`session_export._render_unit()` 的 Markdown 回合标题与 `_turn_heading_html()` 的 HTML 回合标题此前直接输出 `unit["index"]`，超过 999 回合时同一份导出在文首显示「回合 1,001 个」，正文却显示 `## 回合 1001 ·` 与 `<h2>回合 1001 ·`。现在仅在 Markdown / HTML 渲染标题时对回合序号使用中文千分位，小于 1,000 保持原样；JSON 的 `turns[].index` 继续为未格式化数值，截断、排序、脱敏与导出结构不变。
