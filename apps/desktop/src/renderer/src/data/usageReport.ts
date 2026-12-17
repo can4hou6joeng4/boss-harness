@@ -1,4 +1,4 @@
-import { formatCount, safeSlice } from "@boss-harness/shared";
+import { codePointLength, formatCount } from "@boss-harness/shared";
 import type { ThreadUsageBucket, ThreadUsageCacheWaste, ThreadUsageSummaryJob, ThreadUsageTurn } from "@boss-harness/protocol";
 import type { UsageView } from "./useThreadUsage";
 import { turnTimingLabel } from "./turnTiming";
@@ -56,11 +56,18 @@ export function usageReasonEntries(bucket: ThreadUsageBucket): Array<{ label: st
     .map(([reason, count]) => ({ label: reasonLabel(reason), count }));
 }
 
-/** 单行摘要片段：压缩空白后截断，空内容回退到给定文案。 */
+const USAGE_CLIP_LIMIT = 40;
+
+/** 按 Unicode 码点截断，不切开代理对。 */
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
+/** 单行摘要片段：压缩空白后按码点截断，空内容回退到给定文案。 */
 export function usageClip(text: string | undefined, fallback: string): string {
   const value = (text ?? "").replace(/\s+/g, " ").trim();
   if (!value) return fallback;
-  return value.length > 40 ? safeSlice(value, 40) + "…" : value;
+  return codePointLength(value) > USAGE_CLIP_LIMIT ? `${sliceCodePoints(value, USAGE_CLIP_LIMIT)}…` : value;
 }
 
 export const USAGE_CSV_COLUMNS = [

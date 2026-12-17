@@ -1,3 +1,10 @@
+## 0.2.0-rc.1228 - 2026-12-18
+
+- 会话用量的说明列按 Unicode 码点截断（[Issue #4621](https://github.com/can4hou6joeng4/boss-harness/issues/4621)）：`usageClip()` 此前用 `value.length > 40` 与 `safeSlice(value, 40)`，两者都按 UTF-16 码元计数；21 个 emoji 只有 21 个字符，却因 42 个码元被截成 20 个 emoji 加省略号，40 个 emoji 只剩 20 个，弹窗说明列与 CSV「说明」列都丢失了未超限原文。现在改用 `codePointLength()` 判断 40 字符上限，并以 `Array.from()` 按码点安全截取，emoji 等补充平面字符按一个字符计数且不切开代理对；空白折叠、空内容回退、弹窗与 CSV 共用行为及 CSV 转义不变。
+- `scripts/check_usage_report.py` 固定 `codePointLength` 导入、`USAGE_CLIP_LIMIT`、按码点截取函数与判断 / 截断调用，反向断言 `usageReport.ts` 不再使用 `safeSlice` 或 `value.length`；新增 13 项 Node 行为用例，直接加载真实 `usageClip()` 覆盖空内容回退、空白折叠、40 / 41 个 ASCII、21 / 40 / 41 个 emoji、混合码点边界与截断结果无孤立代理，共 83 项结构、13 项行为；同步技术参考与桌面指南。
+- 验证：修复前离线探针复现 21 个 emoji（42 个 UTF-16 码元）被截成 20 个加省略号、40 个 emoji 仅剩 20 个；修复后真实 `usageClip()` 探针保留 21 与 40 个 emoji，41 个才截断为 40 个加省略号；`python scripts/check_usage_report.py`（83 项结构、13 项行为，两个变异探针均 exit 2）、完整 366 项 `npm run check`（版本输出 `0.2.0rc1228`）、`npm run typecheck`、`npm run build`、`check_versions.py`、`check_docs_links.py` 与 `git diff --check` 全部通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1228` 和 Python `0.2.0rc1228`。本条不代表已发布。
+
 ## 0.2.0-rc.1227 - 2026-12-18
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1226 发布记录与复验范围（[Issue #4619](https://github.com/can4hou6joeng4/boss-harness/issues/4619)）：远程 annotated tag（对象 `1f7365725bef33fa6a04b746f37b46d9c85d42d1`）指向发布提交 `635bc76840835a0919c8c96a208e67063912f8c1`，发布准备见 Issue #4617 / PR #4618，该提交的 8 项远程检查、主干 Build（50138454388）与 Dependency Graph（50138461597）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；两份分发包在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1226`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。
