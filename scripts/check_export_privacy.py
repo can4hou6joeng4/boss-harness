@@ -187,14 +187,17 @@ TOOL_PROJECTION = (
     'DEPTH_MARK = "[嵌套层级超出显示上限]"',
     'if _depth > MAX_SCRUB_DEPTH:',
     "for key, value in list(arguments.items())[:40]:",
-    "name = self.redactor.sensitive(str(key))[:64]",
+    "name = str(key)",
     "elif key in _SAFE_ARGUMENTS and (isinstance(value, (int, float, bool)) or value is None",
     'out[name] = f"{OMITTED}（{_describe_value(value, self.redactor)}）"',
     'return f"列表 {len(value):,} 项"',
     'return f"文本 {len(value):,} 字符"',
     'return redactor.personal(redactor.sensitive(str(key)))[:40]',
     'shape["fields"] = {name(key): _describe_value(value, redactor) for key, value in list(data.items())[:24]}',
-    "return self._scrub_json(out, personal=not self.include)",
+    "scrubbed = self._scrub_json(out, personal=not self.include)",
+    "return {name[:64]: value for name, value in scrubbed.items()}",
+    "self.redactor.personal(self.redactor.sensitive(str(key))) if personal",
+    "else self.redactor.sensitive(str(key))):",
     'redactor.collect_personal(result.get("data"))',
     'redactor.collect_personal(result.get("error"))',
     'redactor.collect_personal(item.get("toolArguments"))',
@@ -227,12 +230,19 @@ def _check_tool_projection(tree: ast.Module, source: str) -> int:
         position = scrub.find(fragment)
         if position < 0 or (depth >= 0 and position < depth):
             raise ValueError("_scrub_json() 必须先检查递归上限再脱敏字符串")
+    key_personal = scrub.find("self.redactor.personal(self.redactor.sensitive(str(key))) if personal")
+    if key_personal < 0 or (depth >= 0 and key_personal < depth):
+        raise ValueError("_scrub_json() 必须先检查递归上限再对字典键名脱敏并按需打码个人信息")
+    args_scrub = arguments.find("scrubbed = self._scrub_json(out, personal=not self.include)")
+    args_clip = arguments.find("return {name[:64]: value for name, value in scrubbed.items()}")
+    if args_scrub < 0 or args_clip < 0 or args_scrub > args_clip:
+        raise ValueError("_arguments() 必须先完整清理键名再截断到 64 字符")
     tool = _method_source(tree, source, "_tool")
     included = tool.find('unit["result"] = {"included": True')
     structured = tool.find('"data": _structure(result.get("data"), self.redactor),')
     if included < 0 or structured < 0 or included > structured:
         raise ValueError("_tool() 的默认分支必须只导出结构与状态")
-    return len(TOOL_PROJECTION) + 3
+    return len(TOOL_PROJECTION) + 5
 
 
 def _check_identifier_personal(tree: ast.Module, source: str) -> int:
@@ -1017,6 +1027,44 @@ def _export_thread_checks() -> int:
             checked += _expect_value(
                 (name in jobs["content"], jobs["redactions"]["personalInfo"]),
                 (False, 9), "摘要任务标识个人信息打码（3 处）")
+            boundary_pii = "候选" * 30 + "13800138000"
+            pii_keys = {
+                name: "x",
+                "13800138000": "y",
+                "candidate@example.com": "z",
+                boundary_pii: "w",
+            }
+            store.append(ident_id, Entry(
+                type="item", id="item-pii-keys",
+                payload={"kind": "toolCall", "turnId": "turn-2", "toolName": "boss_hr_greet",
+                         "status": "failed", "toolArguments": pii_keys,
+                         "result": {"ok": False, "error": {"code": "INVALID_PARAM", "message": "bad"}}}))
+            key_redacted = export_thread(
+                store, ident_id, branch=False, fmt="json", include_tool_results=False,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            key_entries = json.loads(key_redacted["content"])["turns"][1]["entries"]
+            key_arguments = next(entry["arguments"] for entry in key_entries
+                                 if entry.get("itemId") == "item-pii-keys")
+            checked += _expect_value(
+                (name in key_redacted["content"], "13800138000" in key_redacted["content"],
+                 "candidate@example.com" in key_redacted["content"],
+                 set(key_arguments), max(len(key) for key in key_arguments)),
+                (False, False, False, {PII_MARK, "候选" * 30 + PII_MARK[:4]}, 64),
+                "参数键名个人信息先打码再截断")
+            checked += _expect_value(
+                key_redacted["redactions"]["personalInfo"],
+                jobs["redactions"]["personalInfo"] + 4,
+                "参数键名个人信息计数（4 处）")
+            key_included = export_thread(
+                store, ident_id, branch=False, fmt="json", include_tool_results=True,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            key_included_entries = json.loads(key_included["content"])["turns"][1]["entries"]
+            key_included_arguments = next(entry["arguments"] for entry in key_included_entries
+                                          if entry.get("itemId") == "item-pii-keys")
+            checked += _expect_value(
+                set(key_included_arguments),
+                {name, "13800138000", "candidate@example.com", boundary_pii[:64]},
+                "包含明文时保留工具参数键名不打码个人信息的既有口径")
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         notice_id = store.create("提示分类")["id"]
