@@ -27,6 +27,7 @@ EXPORT_FRAGMENTS = (
     "_h(meta['serverVersion'])",
     "_h(meta['protocolVersion'])",
     "；回合 {meta['turnCount']:,} 个",
+    '<h2>回合 {unit["index"]:,} ·',
     "_h(usage['source'])",
     "_h(_tokens(usage['totals']))",
     "_h(_tokens(usage['summaryTasks']))",
@@ -205,6 +206,26 @@ def _behavior_checks() -> int:
     ], total_units=1)
     checked += _expect_value(
         "<pre>（无文本）</pre>" in empty_harness, True, "Harness 提示空正文回退")
+
+    def turn(index: int) -> tuple[str, dict]:
+        turn_id = f"turn-{index}"
+        return turn_id, {
+            "kind": "turn", "index": index, "turnId": turn_id, "status": "completed",
+            "startedAt": "2026-01-01T00:00:00Z", "completedAt": "2026-01-01T00:00:01Z",
+            "provider": None, "model": None, "onCurrentBranch": True, "failureCode": None,
+            "compactionPolicy": {}, "skillIds": [], "usageLabel": "无模型请求记录",
+        }
+
+    turn_units = [turn(999), turn(1001)]
+    turn_page = _render(_meta(turnCount=1001), units=turn_units, total_units=len(turn_units))
+    checked += _expect_value(
+        '<h2>回合 999 · <code>turn-999</code> <span class="badge">已完成</span></h2>' in turn_page,
+        True, "三位回合标题")
+    checked += _expect_value(
+        '<h2>回合 1,001 · <code>turn-1001</code> <span class="badge">已完成</span></h2>' in turn_page,
+        True, "四位回合标题")
+    checked += _expect_value(
+        "<h2>回合 1001 ·" in turn_page, False, "四位回合标题不再裸写")
     return checked
 
 
@@ -250,6 +271,8 @@ def check_export_html() -> int:
     for forbidden in ("<script", "<iframe", "<object", "<embed", "onclick=", "onerror=", "javascript:", "src=", "href="):
         if forbidden in export:
             raise ValueError(f"{EXPORT} 的导出 HTML 不得包含 {forbidden}")
+    if '<h2>回合 {unit["index"]} ·' in export:
+        raise ValueError(f"{EXPORT} 的回合标题必须使用千分位")
     return checked + 1 + _behavior_checks()
 
 

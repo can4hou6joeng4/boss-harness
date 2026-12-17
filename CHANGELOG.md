@@ -1,3 +1,10 @@
+## 0.2.0-rc.1225 - 2026-12-18
+
+- 长会话的导出回合标题统一使用千分位（[Issue #4615](https://github.com/can4hou6joeng4/boss-harness/issues/4615)）：`session_export._render_unit()` 的 Markdown 回合标题与 `_turn_heading_html()` 的 HTML 回合标题此前直接输出 `unit["index"]`，超过 999 回合时同一份导出在文首显示「回合 1,001 个」，正文却显示 `## 回合 1001 ·` 与 `<h2>回合 1001 ·`。现在仅在 Markdown / HTML 渲染标题时对回合序号使用中文千分位，小于 1,000 保持原样；JSON 的 `turns[].index` 继续为未格式化数值，截断、排序、脱敏与导出结构不变。
+- `scripts/check_export_markdown.py` 固定 Markdown 回合标题的千分位调用并新增 999 / 1,001 渲染行为与反向断言（184 项）；`scripts/check_export_html.py` 固定 HTML 标题格式并新增 999 / 1,001 渲染行为与反向断言（99 项）；`scripts/check_export_json.py` 固定 `index` 保持数值 1001（78 项）；同步技术参考与桌面指南。
+- 验证：临时 `SessionStore` 写入 1,001 个已完成回合后，基线 `export_thread()` 的 Markdown / HTML 正文均显示未分组的 `1001`；修复版三种格式的 11 项离线探针全部通过，Markdown / HTML 文首与正文均显示 `1,001`，JSON 的 `turns[1000].index` 仍为数值 `1001`；`check_export_markdown.py`（184 项）、`check_export_html.py`（99 项）、`check_export_json.py`（78 项）、`check_export_privacy.py`（312 项）、`check_export_timestamps.py`（80 项）、`check_export_receipt.py`（15 项结构、26 项行为）、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1225`）、`npm run typecheck`、`npm run build`、`git diff --check`、`check_versions.py`、`check_docs_links.py`、`check_readme_stability.py` 与 `check_status_stability.py` 均通过。未调用真实模型、招聘 CLI、招聘平台或外部服务。
+- 源码候选更新为 npm `0.2.0-rc.1225` 和 Python `0.2.0rc1225`。本条不代表已发布。
+
 ## 0.2.0-rc.1224 - 2026-12-18
 
 - 超大审批期限不再使内核请求计时线程溢出（[Issue #4613](https://github.com/can4hou6joeng4/boss-harness/issues/4613)）：`JsonRpcServer.request()` 此前直接把 `timeout` 交给 `threading.Timer`；CPython 的 `Event.wait` 单次超时上限是 `threading.TIMEOUT_MAX`（64 位约 9,223,372,036 秒）。当 `BOSS_HARNESS_APPROVAL_TIMEOUT` 或调用方给出更大的有限期限时，`timer.start()` 虽返回正常，计时线程却在 `Event.wait` 中抛出 `OverflowError: timestamp out of range for platform time_t` 后退出，请求永不结算，`_pending` 留下等待者，stderr 还会出现未捕获线程异常；rc.1223 修复了桌面端 24.85 天截断，但内核侧仍有同一平台上限。现在新增 `_MAX_TIMER_DELAY_SECONDS = threading.TIMEOUT_MAX` 与 `_RequestExpiry`：以单调时钟记录真实 deadline，每次只等待不超过单次上限的一段，唤醒后重新核对剩余时间，提前唤醒或时钟回拨时按剩余时间续排；到期只触发一次过期，取消会清除当前计时器并阻止后续续排；计时器保持 `daemon=True`。初始启动失败继续以「客户端请求计时器未能启动」fail closed，续排计时器创建或启动失败也按过期 fail closed；非有限期限（含布尔值）在登记等待者前被拒绝。上限内的超时、响应关联与关闭取消行为不变，JSON-RPC 协议保持 `0.2.0`。
