@@ -2,7 +2,7 @@
 """核对渲染异常的摘要与详情收敛。
 
 `errorReport.ts` 把任意抛出值收敛成有上限的文本：单行摘要 300 字符、详情
-4000 字符；截断按 UTF-16 预算但不切开代理对；摘要折叠连续空白，详情只去掉
+4000 字符；截断按 Unicode 码点预算，不按 UTF-16 码元提前截短 emoji；摘要折叠连续空白，详情只去掉
 首尾空白行并保留行首缩进；Error 与形似对象取 message（为空时取 name）与
 堆栈，字符串折叠后作摘要并在有换行或截断时保留原文，其余值走 JSON 或
 `String()`，失败时给出固定文案。这里用 Node 在临时目录加载真实模块（改写共享
@@ -23,12 +23,15 @@ SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 REPORT_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     "export const MAX_ERROR_MESSAGE_LENGTH = 300;",
     "export const MAX_ERROR_DETAIL_LENGTH = 4_000;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "export function truncateErrorText(text: string, limit: number): string {",
     'if (limit <= 0) return "…";',
-    "if (text.length <= limit) return text;",
-    "return `${safeSlice(text, limit - 1)}…`;",
+    "if (codePointLength(text) <= limit) return text;",
+    "return `${sliceCodePoints(text, limit - 1)}…`;",
     "export function collapseErrorWhitespace(text: string): string {",
     'return text.replace(/\\s+/g, " ").trim();',
     "export function trimErrorBlankLines(text: string): string {",
@@ -49,8 +52,8 @@ REPORT_FRAGMENTS = (
     'const collapsed = collapseErrorWhitespace(parts.message || parts.name) || "未知错误";',
     "const stack = trimErrorBlankLines(parts.stack);",
     "if (stack) detail = truncateErrorText(stack, MAX_ERROR_DETAIL_LENGTH);",
-    "else if (collapsed.length > MAX_ERROR_MESSAGE_LENGTH) detail = truncateErrorText(collapsed, MAX_ERROR_DETAIL_LENGTH);",
-    "const needsDetail = text !== collapsed || collapsed.length > MAX_ERROR_MESSAGE_LENGTH;",
+    "else if (codePointLength(collapsed) > MAX_ERROR_MESSAGE_LENGTH) detail = truncateErrorText(collapsed, MAX_ERROR_DETAIL_LENGTH);",
+    "const needsDetail = text !== collapsed || codePointLength(collapsed) > MAX_ERROR_MESSAGE_LENGTH;",
     "export function errorSummary(report: ErrorReport, scope: string): string {",
     "return label ? `${label}渲染失败：${report.message}` : report.message;",
     "export function errorDetailText(report: ErrorReport, context: ErrorDetailContext): string {",
@@ -69,6 +72,13 @@ const {
 const results = {
   truncate: [
     [truncateErrorText("abc", 0), truncateErrorText("abc", -1), truncateErrorText("abc", 3), truncateErrorText("abcd", 3), truncateErrorText("😀😀", 3)],
+    [truncateErrorText("😀".repeat(300), 300) === "😀".repeat(300), truncateErrorText("😀".repeat(301), 300) === "😀".repeat(299) + "…", truncateErrorText("😀", 1), truncateErrorText("😀😀", 1)],
+    [truncateErrorText("ab" + "😀".repeat(298), 300) === "ab" + "😀".repeat(298), truncateErrorText("ab" + "😀".repeat(299), 300) === "ab" + "😀".repeat(297) + "…", truncateErrorText("a" + "😀".repeat(150), 300) === "a" + "😀".repeat(150)],
+    [truncateErrorText("😀".repeat(4000), 4000) === "😀".repeat(4000), truncateErrorText("😀".repeat(4001), 4000) === "😀".repeat(3999) + "…"],
+    (() => {
+      const out = truncateErrorText("😀".repeat(301), 300);
+      return [[...out].length, out.length, out.isWellFormed(), out.endsWith("…")];
+    })(),
   ],
   whitespace: [
     [collapseErrorWhitespace(" a\n\tb  c "), collapseErrorWhitespace("a　b"), collapseErrorWhitespace("   ")],
@@ -124,6 +134,22 @@ const results = {
       const report = describeThrown(new Error(""));
       return [report.message, report.detail ? report.detail.startsWith("Error") : false];
     })(),
+    (() => {
+      const report = describeThrown("😀".repeat(200));
+      return [report.message === "😀".repeat(200), report.detail === undefined];
+    })(),
+    (() => {
+      const report = describeThrown("😀".repeat(301));
+      return [[...report.message].length, report.message === "😀".repeat(299) + "…", report.detail === "😀".repeat(301)];
+    })(),
+    (() => {
+      const report = describeThrown({ message: "😀".repeat(310), stack: "" });
+      return [[...report.message].length, report.message === "😀".repeat(299) + "…", report.detail === "😀".repeat(310)];
+    })(),
+    (() => {
+      const report = describeThrown({ message: "m", name: 42, stack: "😀".repeat(4001) });
+      return [[...report.detail].length, report.detail === "😀".repeat(3999) + "…"];
+    })(),
   ],
   summary: [
     [errorSummary({ message: "boom" }, "会话区"), errorSummary({ message: "boom" }, "  "), errorSummary({ message: "boom" }, " a  b ")],
@@ -136,13 +162,24 @@ const results = {
       const last = text.split("\n").at(-1);
       return [last.length, last.endsWith("…")];
     })(),
+    (() => {
+      const text = errorDetailText({ message: "boom" }, { scope: "s", occurredAt: "t", componentStack: "😀".repeat(4001) });
+      const last = text.split("\n").at(-1);
+      return [[...last].length, last.isWellFormed(), last.endsWith("…")];
+    })(),
   ],
   limits: [MAX_ERROR_MESSAGE_LENGTH, MAX_ERROR_DETAIL_LENGTH],
 };
 process.stdout.write(JSON.stringify(results));
 """
 
-EXPECTED_TRUNCATE = (["…", "…", "abc", "ab…", "😀…"],)
+EXPECTED_TRUNCATE = (
+    ["…", "…", "abc", "ab…", "😀😀"],
+    [True, True, "😀", "…"],
+    [True, True, True],
+    [True, True],
+    [300, 599, True, True],
+)
 EXPECTED_WHITESPACE = (
     ["a b c", "a b", ""],
     ["  indented\nline", "a\nb", ""],
@@ -158,12 +195,17 @@ EXPECTED_DESCRIBE = (
     [300, True, 500],
     ["m", " s "],
     ["Error", True],
+    [True, True],
+    [300, True, True],
+    [300, True, True],
+    [4000, True],
 )
 EXPECTED_SUMMARY = (["会话区渲染失败：boom", "boom", "a b渲染失败：boom"],)
 EXPECTED_DETAIL = (
     "区域：会话区\n时间：2026-11-23T00:00:00Z\n摘要：boom\n\n堆栈：\nstack",
     "区域：未知区域\n时间：t\n摘要：boom\n\n组件栈：\n comp ",
     [4000, True],
+    [4000, True, True],
 )
 EXPECTED_LIMITS = (300, 4000)
 
@@ -234,17 +276,27 @@ def _check_behaviors() -> int:
     return checked
 
 
+def _check_structure() -> int:
+    source = _read(ERROR_REPORT)
+    checked = _expect(REPORT_FRAGMENTS, source, ERROR_REPORT)
+    if "safeSlice" in source or "text.length" in source or "collapsed.length" in source:
+        raise ValueError(f"{ERROR_REPORT} 的摘要与详情截断必须按 Unicode 码点，不能按 UTF-16 码元")
+    if source.count("codePointLength(") != 3:
+        raise ValueError(f"{ERROR_REPORT} 必须恰好调用三次 codePointLength 判断上限与详情条件")
+    return checked + 2
+
+
 def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_error_report.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_error_report.py")
-    if "共 35 项结构、19 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_error_report.py 检查 35 项结构、19 项行为")
+    if "共 40 项结构、28 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_error_report.py 检查 40 项结构、28 项行为")
     return 2
 
 
 def check_error_report() -> tuple[int, int]:
-    structure = _expect(REPORT_FRAGMENTS, _read(ERROR_REPORT), ERROR_REPORT)
+    structure = _check_structure()
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

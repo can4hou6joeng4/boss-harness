@@ -6,11 +6,11 @@
  * 可复制详情，避免异常对象本身把界面或剪贴板撑坏。
  */
 
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
-/** 单行摘要上限；异常消息可能是整段 JSON 或很长路径，界面只显示开头。 */
+/** 单行摘要上限（Unicode 码点）；异常消息可能是整段 JSON 或很长路径，界面只显示开头。 */
 export const MAX_ERROR_MESSAGE_LENGTH = 300;
-/** 详情（堆栈 / 序列化值）上限；足够定位问题，又不会把剪贴板写成几 MB。 */
+/** 详情（堆栈 / 序列化值）上限（Unicode 码点）；足够定位问题，又不会把剪贴板写成几 MB。 */
 export const MAX_ERROR_DETAIL_LENGTH = 4_000;
 
 export interface ErrorReport {
@@ -20,11 +20,15 @@ export interface ErrorReport {
   detail?: string;
 }
 
-/** 按字符数截断并追加省略号；上限本身非法时只返回省略号。边界落在代理对中间时少取一个码元。 */
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
+/** 按 Unicode 码点截断并追加省略号；上限本身非法时只返回省略号。 */
 export function truncateErrorText(text: string, limit: number): string {
   if (limit <= 0) return "…";
-  if (text.length <= limit) return text;
-  return `${safeSlice(text, limit - 1)}…`;
+  if (codePointLength(text) <= limit) return text;
+  return `${sliceCodePoints(text, limit - 1)}…`;
 }
 
 /** 把连续空白折叠成单个空格，摘要始终单行显示。 */
@@ -109,7 +113,7 @@ export function describeThrown(value: unknown): ErrorReport {
     let detail: string | undefined;
     // 堆栈第一行通常已包含完整消息；没有堆栈而摘要被截断时，详情补上原文。
     if (stack) detail = truncateErrorText(stack, MAX_ERROR_DETAIL_LENGTH);
-    else if (collapsed.length > MAX_ERROR_MESSAGE_LENGTH) detail = truncateErrorText(collapsed, MAX_ERROR_DETAIL_LENGTH);
+    else if (codePointLength(collapsed) > MAX_ERROR_MESSAGE_LENGTH) detail = truncateErrorText(collapsed, MAX_ERROR_DETAIL_LENGTH);
     return { message, detail };
   }
   const text = plainThrownText(value);
@@ -117,7 +121,7 @@ export function describeThrown(value: unknown): ErrorReport {
   if (!collapsed) return { message: "未知错误" };
   const message = truncateErrorText(collapsed, MAX_ERROR_MESSAGE_LENGTH);
   // 原文有换行或摘要被截断时保留详情，复制后仍能看到完整文本。
-  const needsDetail = text !== collapsed || collapsed.length > MAX_ERROR_MESSAGE_LENGTH;
+  const needsDetail = text !== collapsed || codePointLength(collapsed) > MAX_ERROR_MESSAGE_LENGTH;
   return {
     message,
     detail: needsDetail ? truncateErrorText(text, MAX_ERROR_DETAIL_LENGTH) : undefined,
