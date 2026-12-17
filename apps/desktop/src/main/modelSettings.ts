@@ -16,6 +16,7 @@ import type {
   ModelSettingsInput,
   ModelSettingsView,
 } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 /** 内核读取的模型环境变量；重连时逐项从当前配置读取，未设置的键继承启动环境。 */
 export const MODEL_ENV_KEYS = [
@@ -33,10 +34,11 @@ export const MODEL_PROVIDERS: readonly ModelProviderChoice[] = ["inherit", "open
 export const MODEL_EFFORTS: readonly ModelEffortChoice[] = ["", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 const MAX_BASE_URL = 2048;
-const MAX_MODEL = 256;
+const MAX_MODEL = 200;
 const MAX_KEY = 8192;
 const BASE_URL = /^https?:\/\/\S+$/i;
 const CONTROL = /[\u0000-\u001f\u007f]/;
+const MODEL_WHITESPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
 
 /** 解密后的内存形状；明文凭据只存在主进程内存与子进程环境。 */
 export interface ModelRoutePlain { baseUrl: string; model: string; apiKey: string }
@@ -65,19 +67,26 @@ function routeInput(value: unknown, label: string): { ok: true; value: { baseUrl
   if (value === undefined || value === null) return { ok: true, value: { baseUrl: "", model: "" } };
   if (typeof value !== "object" || Array.isArray(value)) return { ok: false, message: `${label}必须是对象` };
   const route = value as Record<string, unknown>;
-  const text = (field: unknown, name: string, limit: number, pattern?: RegExp): { ok: true; value: string } | { ok: false; message: string } => {
+  const text = (
+    field: unknown,
+    name: string,
+    limit: number,
+    pattern?: RegExp,
+    count: (value: string) => number = value => value.length,
+  ): { ok: true; value: string } | { ok: false; message: string } => {
     if (field === undefined || field === null) return { ok: true, value: "" };
     if (typeof field !== "string") return { ok: false, message: `${label}的${name}必须是字符串` };
     const trimmed = field.trim();
-    if (trimmed.length > limit) return { ok: false, message: `${label}的${name}超过 ${limit} 个字符` };
+    if (count(trimmed) > limit) return { ok: false, message: `${label}的${name}超过 ${limit} 个字符` };
     if (CONTROL.test(trimmed)) return { ok: false, message: `${label}的${name}包含控制字符` };
     if (pattern && trimmed !== "" && !pattern.test(trimmed)) return { ok: false, message: `${label}的${name}必须以 http:// 或 https:// 开头` };
     return { ok: true, value: trimmed };
   };
   const baseUrl = text(route.baseUrl, "端点", MAX_BASE_URL, BASE_URL);
   if (!baseUrl.ok) return baseUrl;
-  const model = text(route.model, "模型", MAX_MODEL);
+  const model = text(route.model, "模型", MAX_MODEL, undefined, codePointLength);
   if (!model.ok) return model;
+  if (MODEL_WHITESPACE.test(model.value)) return { ok: false, message: `${label}的模型不能包含空白字符` };
   if (route.apiKey === undefined) return { ok: true, value: { baseUrl: baseUrl.value, model: model.value } };
   if (typeof route.apiKey !== "string") return { ok: false, message: `${label}的凭据必须是字符串` };
   const apiKey = route.apiKey.trim();
