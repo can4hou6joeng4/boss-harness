@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { codePointLength, formatCount, safeSlice } from "@boss-harness/shared";
+import { codePointLength, formatCount } from "@boss-harness/shared";
 import type { QueueItem, SkillDescriptor } from "@boss-harness/protocol";
 import { IconClose } from "../components/Icons";
 import { ModalSurface } from "../components/ModalSurface";
@@ -26,6 +26,13 @@ import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
 import { QueueInputDialog } from "./QueueInputDialog";
 import { compactionLabel, compactionTitle } from "./queueCompaction";
+
+const REMOVE_ARIA_INPUT_LIMIT = 80;
+const REMOVE_PREVIEW_INPUT_LIMIT = 120;
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
 
 export function QueuePanel({ items, threadId, totalItems, activeItems, truncated, onRemove, onRetry, onReadFull, onUpdateInput, onSteer, steerAvailable = false, skills = [], connected = true, onRefresh }: {
   items: QueueItem[];
@@ -606,7 +613,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         {canRetry(item) && <button type="button" className="turn-queue-retry" data-queue-retry={item.id} disabled={queueBusy || batch !== null || !connected}
           title={connected ? "用同一输入与技能重新创建队列消息，并撤回旧项" : "本机内核未连接，恢复连接后再重新排队"}
           onClick={() => { setBatchNotice(""); void retry(item, true); }}>重新排队</button>}
-        {(item.status === "queued" || item.status === "paused") && <button type="button" data-queue-remove={item.id} aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}
+        {(item.status === "queued" || item.status === "paused") && <button type="button" data-queue-remove={item.id} aria-label={`撤回排队消息：${sliceCodePoints(item.input, REMOVE_ARIA_INPUT_LIMIT)}`}
           aria-haspopup="dialog"
           title={!connected ? "本机内核未连接，恢复连接后再撤回" : item.status === "paused" ? "撤回暂停的队列消息（需要确认）" : "撤回排队消息（需要确认）"}
           disabled={queueBusy || batch !== null || !connected} onClick={() => startRemove(item)}
@@ -674,7 +681,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         <ul className="queue-batch-remove-list">
           {removeTargets.slice(0, 3).map(item => <li key={item.id}>
             <span>{item.kind === "steering" ? "当前回合" : "后续回合"}</span>
-            <p>{safeSlice(item.input, 120)}</p>
+            <p>{sliceCodePoints(item.input, REMOVE_PREVIEW_INPUT_LIMIT)}</p>
           </li>)}
         </ul>
         {removeTargets.length > 3 && <p className="dialog-note">另有 {formatCount(removeTargets.length - 3)} 条未展开；撤回范围以打开确认框时的暂停列表为准。</p>}

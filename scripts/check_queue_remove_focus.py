@@ -12,9 +12,11 @@ decoy 不算数），清点 `focusAfterRemove.current` 的全部赋值（arming 
 `confirmRemove` 的 `if (!failure)` 成功分支并早于关闭确认框；结算内三次清空），
 核对 `removeOrder.current` 唯一赋值位于 `startRemove`、右侧是完整的查询 / map /
 filter(Boolean) 链，导入未被同名声明遮蔽，撤回按钮接入 `startRemove(item)`，
-列表行是 `li`，且结算先于面板卸载早退。行为侧除了用 Node 加载真实纯函数试算边界，
-还直接执行由 AST 取出的真实结算函数：在按真实渲染建模的桩环境里覆盖相邻项接管、
-用户移开、条目仍在、只剩终态项、行内按钮回退（含跳过禁用按钮）、确认框未关闭与面板卸载等场景。
+列表行是 `li`，且结算先于面板卸载早退；撤回按钮读屏标签与批量撤回确认框预览分别按
+80 / 120 个 Unicode 码点截断。行为侧除了用 Node 加载真实纯函数试算边界，
+还直接执行由 AST 取出的真实结算函数与 `sliceCodePoints` 截断函数：结算覆盖相邻项接管、
+用户移开、条目仍在、只剩终态项、行内按钮回退（含跳过禁用按钮）、确认框未关闭与面板卸载等场景，
+截断覆盖 80 / 81 与 120 / 121 码点的 ASCII、emoji、混合文本与代理对完整性。
 """
 
 from __future__ import annotations
@@ -49,13 +51,19 @@ DATA_FRAGMENTS = (
 
 PANEL_FRAGMENTS = (
     'import { queueFocusAfterRemoval } from "../data/queueFocusAfterRemoval";',
+    'import { codePointLength, formatCount } from "@boss-harness/shared";',
+    "const REMOVE_ARIA_INPUT_LIMIT = 80;",
+    "const REMOVE_PREVIEW_INPUT_LIMIT = 120;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "const removeListRef = useRef<HTMLUListElement>(null);",
     "const removeOrder = useRef<string[]>([]);",
     "const focusAfterRemove = useRef<string | null>(null);",
     "focusAfterRemove.current = removeTarget.id;",
     'removeOrder.current = [...(removeListRef.current?.querySelectorAll<HTMLButtonElement>("[data-queue-remove]") ?? [])]',
     "<ul ref={removeListRef}>",
-    "data-queue-remove={item.id} aria-label={`撤回排队消息：${safeSlice(item.input, 80)}`}",
+    "data-queue-remove={item.id} aria-label={`撤回排队消息：${sliceCodePoints(item.input, REMOVE_ARIA_INPUT_LIMIT)}`}",
+    "<p>{sliceCodePoints(item.input, REMOVE_PREVIEW_INPUT_LIMIT)}</p>",
 )
 
 SETTLEMENT_FLOW = (
@@ -119,6 +127,22 @@ const fail = message => {
   process.exit(0);
 };
 if (!component?.body) fail("找不到 QueuePanel 函数体");
+
+let sliceCodePointsSource = null;
+let ariaLimit = null;
+let previewLimit = null;
+for (const statement of sf.statements) {
+  if (ts.isFunctionDeclaration(statement) && statement.name?.text === "sliceCodePoints") {
+    sliceCodePointsSource = statement.getText(sf);
+  }
+  if (!ts.isVariableStatement(statement)) continue;
+  for (const declaration of statement.declarationList.declarations) {
+    if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
+    if (!ts.isNumericLiteral(declaration.initializer)) continue;
+    if (declaration.name.text === "REMOVE_ARIA_INPUT_LIMIT") ariaLimit = Number(declaration.initializer.text);
+    if (declaration.name.text === "REMOVE_PREVIEW_INPUT_LIMIT") previewLimit = Number(declaration.initializer.text);
+  }
+}
 
 const functionName = node => {
   let current = node;
@@ -312,6 +336,9 @@ process.stdout.write(JSON.stringify({
   onClick,
   rowTag,
   panelReturnLine,
+  sliceCodePointsSource,
+  ariaLimit,
+  previewLimit,
 }));
 """
 
@@ -424,6 +451,79 @@ SETTLEMENT_EXPECTED = (
     (None, "b"),
     (None, None),
 )
+
+TRUNCATION_HARNESS = r"""
+const E = "😀";
+const CJK = "中";
+__SLICE_FUNCTION__
+const aria = value => sliceCodePoints(value, __ARIA_LIMIT__);
+const preview = value => sliceCodePoints(value, __PREVIEW_LIMIT__);
+const ariaTruncated = aria(E.repeat(81));
+const previewTruncated = preview(E.repeat(121));
+const result = {
+  aria: [
+    aria(""),
+    aria(E.repeat(80)),
+    aria(E.repeat(81)),
+    aria("a" + E.repeat(79)),
+    aria("a" + E.repeat(80)),
+    aria("x".repeat(80)),
+    aria("x".repeat(81)),
+    aria(E.repeat(40) + "x" + E.repeat(40)),
+  ],
+  preview: [
+    preview(""),
+    preview(E.repeat(120)),
+    preview(E.repeat(121)),
+    preview(E.repeat(120) + "x"),
+    preview("a" + E.repeat(119)),
+    preview("a" + E.repeat(120)),
+    preview("x".repeat(120)),
+    preview("x".repeat(121)),
+    preview(CJK.repeat(120)),
+    preview(CJK.repeat(121)),
+    preview(E.repeat(60) + "x" + E.repeat(60)),
+  ],
+  shapes: [
+    [ariaTruncated.isWellFormed(), Array.from(ariaTruncated).length, ariaTruncated.length],
+    [previewTruncated.isWellFormed(), Array.from(previewTruncated).length, previewTruncated.length],
+    [ariaTruncated.endsWith("…"), previewTruncated.endsWith("…")],
+  ],
+};
+process.stdout.write(JSON.stringify(result));
+"""
+
+EMOJI = "😀"
+TRUNCATION_EXPECTED = {
+    "aria": (
+        "",
+        EMOJI * 80,
+        EMOJI * 80,
+        "a" + EMOJI * 79,
+        "a" + EMOJI * 79,
+        "x" * 80,
+        "x" * 80,
+        EMOJI * 40 + "x" + EMOJI * 39,
+    ),
+    "preview": (
+        "",
+        EMOJI * 120,
+        EMOJI * 120,
+        EMOJI * 120,
+        "a" + EMOJI * 119,
+        "a" + EMOJI * 119,
+        "x" * 120,
+        "x" * 120,
+        "中" * 120,
+        "中" * 120,
+        EMOJI * 60 + "x" + EMOJI * 59,
+    ),
+    "shapes": (
+        [True, 80, 160],
+        [True, 120, 240],
+        [False, False],
+    ),
+}
 
 
 def _read(relative: str) -> str:
@@ -550,6 +650,15 @@ def _check_ast(report: dict) -> int:
             or not report.get("settlementLine", 0) < report["panelReturnLine"]):
         raise ValueError(f"{PANEL} 的焦点结算 effect 必须先于面板卸载早退")
     checked += 1
+    if not report.get("sliceCodePointsSource"):
+        raise ValueError(f"{PANEL} 缺少按 Unicode 码点截断的 sliceCodePoints 函数")
+    checked += 1
+    if report.get("ariaLimit") != 80:
+        raise ValueError(f"{PANEL} 的撤回按钮读屏标签上限必须为 80 个 Unicode 码点")
+    checked += 1
+    if report.get("previewLimit") != 120:
+        raise ValueError(f"{PANEL} 的批量撤回预览上限必须为 120 个 Unicode 码点")
+    checked += 1
     return checked
 
 
@@ -583,7 +692,33 @@ def _check_reverse() -> int:
         panel.count("data-queue-remove={item.id}") != 1,
         "撤回按钮缺省只应渲染一次并携带条目 id",
     )
-    return 6
+    _reject(
+        panel.count("REMOVE_ARIA_INPUT_LIMIT") != 2,
+        "撤回按钮读屏标签必须只定义并使用一次 80 码点上限",
+    )
+    _reject(
+        panel.count("REMOVE_PREVIEW_INPUT_LIMIT") != 2,
+        "批量撤回预览必须只定义并使用一次 120 码点上限",
+    )
+    _reject("safeSlice" in panel, "队列撤回文案不得退回 safeSlice")
+    _reject(
+        panel.count("sliceCodePoints(item.input,") != 2,
+        "撤回按钮读屏标签与批量撤回预览必须各按 Unicode 码点截断一次",
+    )
+    aria_line = next((line for line in panel.splitlines() if "aria-label={`撤回排队消息：" in line), "")
+    preview_line = next(
+        (line for line in panel.splitlines() if "<p>{sliceCodePoints(item.input, REMOVE_PREVIEW_INPUT_LIMIT)}</p>" in line),
+        "",
+    )
+    _reject(
+        not aria_line or ".length" in aria_line or ".slice(" in aria_line,
+        "撤回按钮读屏标签不得按 UTF-16 码元截断",
+    )
+    _reject(
+        not preview_line or ".length" in preview_line or ".slice(" in preview_line,
+        "批量撤回预览不得按 UTF-16 码元截断",
+    )
+    return 12
 
 
 def _run_node(script: str, argument: Path, label: str) -> str:
@@ -658,6 +793,57 @@ def _check_settlement_behavior(report: dict) -> int:
     return len(SETTLEMENT_EXPECTED)
 
 
+def _check_truncation_behavior(report: dict) -> int:
+    source = report.get("sliceCodePointsSource")
+    aria_limit = report.get("ariaLimit")
+    preview_limit = report.get("previewLimit")
+    if not isinstance(source, str) or aria_limit != 80 or preview_limit != 120:
+        raise ValueError(f"{PANEL} 缺少可执行的 80 / 120 码点截断函数或上限")
+    script = (
+        TRUNCATION_HARNESS
+        .replace("__SLICE_FUNCTION__", source)
+        .replace("__ARIA_LIMIT__", str(aria_limit))
+        .replace("__PREVIEW_LIMIT__", str(preview_limit))
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        harness = Path(directory) / "truncation.ts"
+        harness.write_text(script, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=directory, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 队列撤回截断用例超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 队列撤回截断用例失败，请核对 Node.js 24+ 与 QueuePanel.tsx"
+                + (f"：{detail[:400]}" if detail else "")
+            ) from None
+    try:
+        actual = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的队列撤回截断结果") from None
+    if not isinstance(actual, dict):
+        raise ValueError("Node 未返回队列撤回截断矩阵")
+    total = 0
+    for key, expected in TRUNCATION_EXPECTED.items():
+        values = actual.get(key)
+        if not isinstance(values, list) or len(values) != len(expected):
+            raise ValueError(
+                f"队列撤回截断 {key} 用例数量变化：期望 {len(expected)}，"
+                f"实际 {len(values) if isinstance(values, list) else '非列表'}"
+            )
+        for index, (got, want) in enumerate(zip(values, expected)):
+            if got != want:
+                raise ValueError(f"队列撤回截断 {key} 第 {index + 1} 个用例不符：期望 {want!r}，实际 {got!r}")
+        total += len(expected)
+    return total
+
+
 def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_queue_remove_focus.py`" not in docs:
@@ -675,6 +861,7 @@ def check_queue_remove_focus() -> tuple[int, int]:
     structure += _check_reverse()
     behavior = _check_behaviors()
     behavior += _check_settlement_behavior(report)
+    behavior += _check_truncation_behavior(report)
     _check_documentation(structure, behavior)
     return structure, behavior
 

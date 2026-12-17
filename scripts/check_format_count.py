@@ -88,7 +88,7 @@ COCKPIT_DATA_FRAGMENTS = (
 )
 
 QUEUE_FRAGMENTS = (
-    'import { codePointLength, formatCount, safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength, formatCount } from "@boss-harness/shared";',
     '共 ${formatCount(total)} 项，已载入 ${formatCount(items.length)} 项',
     '列表已截断，已载入 ${formatCount(items.length)} 项',
     '仅显示 ${formatCount(visibleItems.length)} 项',
