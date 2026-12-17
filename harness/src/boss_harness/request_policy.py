@@ -48,7 +48,7 @@ def _unit_view(index: int, messages: tuple[ChatMessage, ...]) -> dict[str, Any]:
     tool_names = [call.name for message in messages if isinstance(message, AssistantMessage)
                   for call in message.tool_calls()]
     return {"index": index, "messageCount": len(messages),
-            "userText": redact_secrets(text[:MAX_UNIT_PREVIEW_CHARS]), "userTextChars": len(text),
+            "userText": redact_secrets(text)[:MAX_UNIT_PREVIEW_CHARS], "userTextChars": len(text),
             "assistantTextChars": sum(len(message.text()) for message in messages if isinstance(message, AssistantMessage)),
             "toolNames": tool_names[:64], "toolCallCount": len(tool_names),
             "toolResultChars": sum(len(item.content) for message in messages if isinstance(message, ToolResultsMessage)

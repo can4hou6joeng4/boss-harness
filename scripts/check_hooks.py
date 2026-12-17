@@ -65,7 +65,7 @@ DECISION_FRAGMENTS = (
 SAFE_FRAGMENTS = (
     "if depth >= MAX_CONTEXT_DEPTH:",
     'return "<omitted:depth>"',
-    "return redact_secrets(value[:MAX_CONTEXT_STRING])",
+    "return redact_secrets(value)[:MAX_CONTEXT_STRING]",
     "if isinstance(value, float) and not math.isfinite(value):",
     'return "<omitted:number>"',
     "if index >= MAX_CONTEXT_KEYS:",
@@ -73,7 +73,7 @@ SAFE_FRAGMENTS = (
     "result[key[:128]] = _safe_value(item, depth=depth + 1)",
     "for item in value[:MAX_CONTEXT_ITEMS]",
     'result.append(f"<omitted:items:{len(value) - MAX_CONTEXT_ITEMS}>")',
-    "return redact_secrets(str(value)[:MAX_CONTEXT_STRING])",
+    "return redact_secrets(str(value))[:MAX_CONTEXT_STRING]",
 )
 FREEZE_FRAGMENTS = (
     "return MappingProxyType({key: freeze(value) for key, value in item.items()})",
@@ -286,6 +286,29 @@ def _behavior_checks() -> int:
     checked += _expect_value(observed["args"]["text"], "<redacted>", "观察副本脱敏")
     long_text = "a" * 16_385
     checked += _expect_value(freeze_context({"text": long_text})["text"], "a" * 16_384, "观察字符串截断")
+    boundary_pem_text = ("x" * 16_320 + "-----BEGIN RSA PRIVATE KEY-----\n"
+                         + "DEMO-PRIVATE-KEY-BODY\n-----END RSA PRIVATE KEY-----")
+    boundary_pem = freeze_context({"text": boundary_pem_text})["text"]
+    checked += _expect_value(
+        ("DEMO-PRIVATE-KEY-BODY" in boundary_pem, "<redacted>" in boundary_pem,
+         len(boundary_pem)),
+        (False, True, 16_320 + len("<redacted>")), "观察副本跨边界 PEM 脱敏")
+
+    class _LongValue:
+        def __str__(self):
+            return boundary_pem_text
+
+    boundary_value = freeze_context({"text": _LongValue()})["text"]
+    checked += _expect_value(
+        ("DEMO-PRIVATE-KEY-BODY" in boundary_value, "<redacted>" in boundary_value,
+         len(boundary_value)),
+        (False, True, 16_320 + len("<redacted>")), "观察副本非字符串跨边界脱敏")
+    boundary_url_text = "x" * 16_360 + "https://u:DEMO-PASSWORD@example.test/x"
+    boundary_url = freeze_context({"text": boundary_url_text})["text"]
+    checked += _expect_value(
+        ("DEMO-PASSWORD" in boundary_url, "https://u:" in boundary_url,
+         "https://<redacted>@" in boundary_url, len(boundary_url)),
+        (False, False, True, 16_384), "观察副本跨边界 URL 凭据脱敏")
     deep = {"leaf": 1}
     for _ in range(6):
         deep = {"next": deep}

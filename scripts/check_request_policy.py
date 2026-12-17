@@ -48,7 +48,7 @@ PAYLOAD_FRAGMENTS = (
     '"requestRejected": True',
 )
 PREVIEW_FRAGMENTS = (
-    '"userText": redact_secrets(text[:MAX_UNIT_PREVIEW_CHARS])',
+    '"userText": redact_secrets(text)[:MAX_UNIT_PREVIEW_CHARS]',
     '"toolNames": tool_names[:64]',
     "for message in messages if isinstance(message, AssistantMessage)",
     "for message in messages if isinstance(message, ToolResultsMessage)",
@@ -151,6 +151,23 @@ def check_request_policy() -> int:
         (2, 3, 1005, 1000, 64, 65, 3, 4), "单元摘要")
     checked += _expect_value(_unit_view(0, (UserMessage(text="key sk-abcdef123456"),))["userText"],
                              "key <redacted>", "单元脱敏")
+    boundary_pem_text = ("x" * 900 + "-----BEGIN RSA PRIVATE KEY-----\n"
+                         + "DEMO-PRIVATE-KEY-BODY\n-----END RSA PRIVATE KEY-----")
+    boundary_pem = _unit_view(0, (UserMessage(text=boundary_pem_text),))
+    checked += _expect_value(
+        ("DEMO-PRIVATE-KEY-BODY" in boundary_pem["userText"],
+         "<redacted>" in boundary_pem["userText"],
+         boundary_pem["userTextChars"], len(boundary_pem["userText"])),
+        (False, True, len(boundary_pem_text), 900 + len("<redacted>")),
+        "跨预览边界 PEM 脱敏")
+    boundary_url_text = "x" * 980 + "https://u:DEMO-PASSWORD@example.test/x"
+    boundary_url = _unit_view(0, (UserMessage(text=boundary_url_text),))
+    checked += _expect_value(
+        ("DEMO-PASSWORD" in boundary_url["userText"],
+         "https://u:" in boundary_url["userText"],
+         "https://<redacted>@" in boundary_url["userText"],
+         boundary_url["userTextChars"]),
+        (False, False, True, len(boundary_url_text)), "跨预览边界 URL 凭据脱敏")
     # 行为：变换在单元不足或取消时放行，按结果丢弃整段历史。
     first, second = UserMessage(text="u1"), UserMessage(text="u2")
     request = _request((first, assistant, second))

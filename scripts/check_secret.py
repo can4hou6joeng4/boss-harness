@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/models/secret.py"
@@ -72,7 +73,7 @@ PATTERN_FRAGMENTS = (
     r"|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}",
     r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",
     r")(?![A-Za-z0-9_])",
-    r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----.*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)",
+    r"|(?s:-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----(?:(?!-----BEGIN ).)*?-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----)",
     r")",
     r'''r"(?i)(?<![A-Za-z0-9])"''',
     r'''r"(jsessionid|phpsessid|account[_-]?key|shared[_-]?access[_-]?key"''',
@@ -438,6 +439,17 @@ def _behavior_checks() -> int:
     checked += _expect_value(redact_secrets(f"key{pem}"), f"key{mark}", "PEM 无词前缀")
     checked += _expect_value(redact_secrets(openssh), mark, "OpenSSH 私钥")
     checked += _expect_value(redact_secrets(public), public, "公钥不替换")
+    checked += _expect_value(
+        redact_secrets(f"{pem}\n{openssh}"), f"{mark}\n{mark}", "多个 PEM 私钥整块替换")
+    orphan_begin = f"-----BEGIN {'RSA PRIVATE KEY'}-----\n"
+    checked += _expect_value(
+        redact_secrets(orphan_begin + pem), orphan_begin + mark, "未闭合 BEGIN 不吞后续私钥")
+    unmatched = f"-----BEGIN {'RSA PRIVATE KEY'}-----\n" * 4
+    checked += _expect_value(redact_secrets(unmatched), unmatched, "无 END 的 BEGIN 原样保留")
+    bulk = f"-----BEGIN {'RSA PRIVATE KEY'}-----\n" * 8_000
+    began = time.monotonic()
+    checked += _expect_value(redact_secrets(bulk), bulk, "重复未闭合 BEGIN 保持原样")
+    checked += _expect_value(time.monotonic() - began < 2.0, True, "重复未闭合 BEGIN 线性扫描")
 
     checked += _expect_value(
         redact_secrets(f"{api_key}={value}"), f"{api_key}={mark}", "api_key 赋值")
