@@ -1,3 +1,10 @@
+## 0.2.0-rc.1254 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1247`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1247) 以来的候选交付，聚合 rc.1248–rc.1253 的六次源码合入：rc.1248 同步 rc.1247 发布状态与复验记录；rc.1249 输入区技能标签名称与描述按 Unicode 码点截断；rc.1250 渲染异常摘要与详情按 Unicode 码点截断；rc.1251 渲染层内核错误文案按 Unicode 码点截断；rc.1252 审批系统通知标题与正文按 Unicode 码点截断；rc.1253 平台登录失败诊断消息按 Unicode 码点截断。其中 rc.1249–rc.1253 为 5 项用户可见修复，rc.1248 为发布后状态同步。范围与验收见 [Issue #4673](https://github.com/can4hou6joeng4/boss-harness/issues/4673)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1254`）、`npm run typecheck`、`npm run build`、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1254` 和 Python `0.2.0rc1254`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1253 - 2026-12-18
 
 - 平台登录失败诊断消息按 Unicode 码点截断（[Issue #4671](https://github.com/can4hou6joeng4/boss-harness/issues/4671)）：`apps/desktop/src/main/loginFailure.ts` 的 `loginFailureDetail()` 此前用共享 `safeSlice(raw, 200)` 按 UTF-16 码元截断去包装并修剪后的错误消息，150 个 emoji 的消息（150 码点 / 300 码元）只剩 100 个 emoji，200 个 emoji 只剩 100 个，`"a" + "😀"*199`（200 码点 / 399 码元）只剩 `a` 加 99 个 emoji，`"ab" + "😀"*199`（201 码点）只剩 101 码点；打开、保存或取消失败时，用户看到的原因因此被提前截半。现在用共享 `codePointLength()` 判断 200 码点上限，超限时用 `sliceCodePoints()` 按 Unicode 码点保留前 200 个，直接截断、不补省略号、不切开代理对；保留非空字符串 `data.code`、`stripIpcErrorWrapper()` 后再 `trim()`、空 / 纯空白 / 非字符串消息省略，以及 `loginViewGoneSummary()` 正常关闭与异常退出文案不变的既有语义。
