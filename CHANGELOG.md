@@ -1,3 +1,10 @@
+## 0.2.0-rc.1212 - 2026-12-17
+
+- 准备自实际预发布 [`v0.2.0-rc.1205`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1205) 以来的候选交付，聚合 rc.1206–rc.1211 的六次源码合入：rc.1206 同步 rc.1205 发布状态与复验记录；rc.1207 模型配置写入不再使用固定 `.tmp` 临时路径；rc.1208 平台登录打开失败后不再残留空白浏览器分栏；rc.1209 CLI 2.0 的 `INVALID_PARAM` 失败回执接受合法祖先命名空间与入口诊断根 `boss`；rc.1210 本地连接检查不再固定宣称 v1 JSON 契约；rc.1211 缺失登录态在平台在线验证前先阻断。其中 rc.1207–rc.1211 为 5 项用户可见修复，rc.1206 为发布后状态同步。范围与验收见 [Issue #4589](https://github.com/can4hou6joeng4/boss-harness/issues/4589)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `npm ci`、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1212`）、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1212` 和 Python `0.2.0rc1212`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1211 - 2026-12-17
 
 - 缺失登录态不再进入平台在线验证（[Issue #4587](https://github.com/can4hou6joeng4/boss-harness/issues/4587)）：`ConnectionChecks._save_login()` 已把 `logged_in=true` 且 `auth_state="missing"` 视为不可用登录态，但 `_local_auth()` 只阻断 `auth == "broken"`。离线替身回执 `{"logged_in": true, "auth_state": "missing"}` 时，本地检查保留 CLI 就绪结果却让平台卡片维持未检查，平台检查则继续调用 `status --live` 并报告在线验证通过。现在 `_local_auth()` 对 `logged_in` 非 true 或 `auth_state` 为 `broken` / `missing` 一律标记 `blocked` / `AUTH_REQUIRED` 并返回 `False`，本地检查仍保留 CLI 结果但阻断平台卡片，平台检查只读取本地 `status` 而不发起在线验证；`partial` 的既有在线核对、风险锁优先顺序、`_error` 脱敏与登录保存路径不变。
