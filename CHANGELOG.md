@@ -1,3 +1,8 @@
+## 0.2.0-rc.1196 - 2026-12-17
+
+- 联合更新桌面构建依赖（[Issue #4556](https://github.com/can4hou6joeng4/boss-harness/issues/4556)）：Electron `45.6.1 → 45.7.0`、Vite `8.4.1 → 8.4.2`，同步根 `overrides.vite` 与 npm 锁文件；保持 React、React 插件与 `electron-vite` 版本不变。联合更新取代 Dependabot 的 #4545 与 #4546。
+- 验证：`npm ci`、完整 366 项 `npm run check`、`npm run typecheck` 与 `npm run build` 通过；在 macOS arm64、Electron 45.7.0 的隔离 HOME、桌面配置与内核状态目录中，真实桌面加载、握手到 `0.2.0rc1196`、只读自检（仅预期 `MODEL_DISABLED` 警告）与退出码 0 均通过。未调用真实模型、招聘 CLI 或招聘平台，未验证 Windows / Linux 或独立安装包。
+
 ## 0.2.0-rc.1195 - 2026-12-17
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1194 发布记录、正式下载摘要与复验范围：远程四项资产回下载后与本地构建逐字节一致，wheel / sdist 各 60 项内核源码与发布归档逐字一致，并在全新 Python 3.12 环境安装核对；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建；记录 rc.1193 自检单进程修复与 7 个 macOS arm64 / Electron 45.6.1 离线合成宿主场景，区分桌面源码验收与正式安装包。[Issue #4554](https://github.com/can4hou6joeng4/boss-harness/issues/4554)
