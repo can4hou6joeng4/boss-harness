@@ -1,3 +1,4 @@
+import { codePointLength } from "@boss-harness/shared";
 import type { SkillDescriptor } from "@boss-harness/protocol";
 
 const LABEL_LIMIT = 10;
@@ -5,7 +6,7 @@ const ID_LIMIT = 200;
 
 /** 只接受非空、有界的字符串 id；非法项不占用 10 项名额。 */
 function skillId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;
+  return typeof value === "string" && codePointLength(value) > 0 && codePointLength(value) <= ID_LIMIT;
 }
 
 /**
