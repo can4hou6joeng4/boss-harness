@@ -634,6 +634,8 @@ jobs:
         run: python scripts/check_approval_badge.py
       - name: Verify error report
         run: python scripts/check_error_report.py
+      - name: Verify kernel error text
+        run: python scripts/check_harness_error_text.py
       - name: Verify usage mapping
         run: python scripts/check_usage_mapping.py
       - name: Verify context job

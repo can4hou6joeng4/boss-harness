@@ -70,7 +70,7 @@ import {
   type WorkspaceInstructionsWriteResponse,
   type StartupDiagnosis,
 } from "@boss-harness/protocol";
-import { codePointLength, formatRelativeTime, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";
+import { codePointLength, formatRelativeTime, stripIpcErrorWrapper } from "@boss-harness/shared";
 import { throwIfHarnessRpcError } from "./harnessRpcErrors";
 import { isQueueItem, queuePageOf, threadQueueCountsOf, type QueuePage } from "./queueMapping";
 import { TURN_SKILL_PAGE_LIMIT, turnSkillPageOf } from "./turnSkills";
@@ -182,6 +182,13 @@ export function isHarnessRpcRejection(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && (error as { rpcError?: unknown }).rpcError === true);
 }
 
+/** 渲染层展示用的内核错误文案上限（Unicode 码点）。 */
+const HARNESS_ERROR_TEXT_LIMIT = 300;
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
 /** 渲染层展示用的内核错误文案：保留 RPC 错误码与可选原因码，其余回退为通用描述。 */
 export function harnessErrorText(error: unknown): string {
   const value = error && typeof error === "object"
@@ -189,7 +196,9 @@ export function harnessErrorText(error: unknown): string {
   const data = value?.data && typeof value.data === "object" ? value.data as Record<string, unknown> : null;
   const raw = typeof value?.message === "string" && value.message.trim() ? value.message : "";
   // 未被主进程保留为 RPC 错误的方法只留下 Electron 拼接后的消息；去掉包装前缀再展示。
-  const message = raw ? safeSlice(stripIpcErrorWrapper(raw), 300)
+  const stripped = raw ? stripIpcErrorWrapper(raw) : "";
+  const message = raw
+    ? (codePointLength(stripped) > HARNESS_ERROR_TEXT_LIMIT ? sliceCodePoints(stripped, HARNESS_ERROR_TEXT_LIMIT) : stripped)
     : "无法读取本地内核响应";
   if (value?.rpcError === true && typeof value.code === "number") {
     return `${message}（内核 ${value.code}${typeof data?.code === "string" ? ` / ${data.code}` : ""}）`;
