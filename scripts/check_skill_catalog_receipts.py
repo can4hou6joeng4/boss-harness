@@ -66,7 +66,7 @@ FRAGMENTS = (
 )
 
 BRIDGE_FRAGMENTS = (
-    'import { codePointLength, formatRelativeTime, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";',
+    'import { codePointLength, formatRelativeTime, stripIpcErrorWrapper } from "@boss-harness/shared";',
     "&& codePointLength(item.id) > 0 && codePointLength(item.id) <= 200",
     "&& codePointLength(item.reason) > 0 && codePointLength(item.reason) <= 300)",
 )
