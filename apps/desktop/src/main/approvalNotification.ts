@@ -1,5 +1,5 @@
 import type { JsonRpcNotification } from "@boss-harness/protocol";
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
 const ID_LIMIT = 200;
 const TOOL_NAME_LIMIT = 120;
@@ -17,17 +17,21 @@ export interface ApprovalNotificationContent {
   itemId?: string;
 }
 
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
 function exactText(value: unknown, limit: number): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= limit ? trimmed : null;
+  return trimmed && codePointLength(trimmed) <= limit ? trimmed : null;
 }
 
-/** 折叠空白并按字符上限截断；通知正文不适合换行与超长文本。 */
+/** 折叠空白并按 Unicode 码点上限截断；通知正文不适合换行与超长文本。 */
 function compact(value: string, limit: number): string {
   const collapsed = value.replace(/\s+/g, " ").trim();
-  if (collapsed.length <= limit) return collapsed;
-  return `${safeSlice(collapsed, limit - 1).trimEnd()}…`;
+  if (codePointLength(collapsed) <= limit) return collapsed;
+  return `${sliceCodePoints(collapsed, limit - 1).trimEnd()}…`;
 }
 
 /**
