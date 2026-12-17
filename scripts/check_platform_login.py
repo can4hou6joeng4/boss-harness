@@ -30,7 +30,7 @@ MAIN = "apps/desktop/src/main/platformLogin.ts"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 
 EXPECTED = 38
-MAIN_EXPECTED = 15
+MAIN_EXPECTED = 21
 
 #: 桌面指南必须保留的稳定事实：用户入口、安全验证、等待上限、保存终态与隔离边界。
 GUIDE_FRAGMENTS = (
@@ -40,6 +40,7 @@ GUIDE_FRAGMENTS = (
     "只有内核回执成功才显示「BOSS 直聘已连接」",
     "只允许 HTTPS 的官方 `zhipin.com` 与子域名",
     "候选人功能需要招聘者身份",
+    "登录取消、失败或风控阻断后不再保留此前观察到的页面身份",
 )
 
 #: 主进程截止：保存阶段超时保留警告。
@@ -543,11 +544,11 @@ function expect(label: string, condition: boolean): void {
   passed += 1;
 }
 
-function instance(state: string, code: string | undefined) {
+function instance(state: string, code: string | undefined, extra: Record<string, unknown> = {}) {
   const pending: Array<{ resolve: (value: unknown) => void; reject: (error: unknown) => void }> = [];
   const request = () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
   const login: any = new PlatformLogin(request, () => {});
-  login.status = { state, code, summary: "保存结果未知，请检查本机登录态", threadId: "t1", browserId: "b1" };
+  login.status = { state, code, summary: "保存结果未知，请检查本机登录态", threadId: "t1", browserId: "b1", ...extra };
   login.attempt = "attempt-1";
   login.generation = 10;
   return { login, pending };
@@ -571,6 +572,43 @@ deadline();
 expect("保存阶段截止保留失败态", deadlineCase.login.status.state === "failed" && deadlineCase.login.status.code === "LOGIN_TIMEOUT");
 expect("保存阶段截止保留保存警告", String(deadlineCase.login.status.summary).includes("保存已停止")
   && String(deadlineCase.login.status.summary).includes("等待已超过五分钟"));
+
+const waitingObserved = instance("waiting", undefined, { phase: "credentials", identity: "jobSeeker" });
+waitingObserved.login.cancel();
+expect("取消等待清空页面阶段与身份", waitingObserved.login.status.state === "cancelled"
+  && waitingObserved.login.status.phase === undefined && waitingObserved.login.status.identity === undefined);
+
+const waitingDeadline = instance("waiting", undefined, { phase: "credentials", identity: "recruiter" });
+waitingDeadline.login.generation = 1;
+waitingDeadline.login.startDeadline(1);
+const waitingTimer = timers.pop();
+if (!waitingTimer) throw new Error("deadline timer missing");
+waitingTimer();
+expect("等待阶段截止清空页面阶段与身份", waitingDeadline.login.status.state === "failed"
+  && waitingDeadline.login.status.code === "LOGIN_TIMEOUT"
+  && waitingDeadline.login.status.phase === undefined && waitingDeadline.login.status.identity === undefined);
+
+const savingObserved = instance("saving", undefined, { phase: "verify", identity: "jobSeeker" });
+savingObserved.login.cancel();
+expect("保存阶段取消清空页面阶段与身份", savingObserved.login.status.state === "cancelled"
+  && savingObserved.login.status.phase === undefined && savingObserved.login.status.identity === undefined);
+savingObserved.pending[0]!.resolve({ id: "attempt-1", state: "succeeded", summary: "官方账号验证通过，登录态已保存" });
+await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+expect("取消后迟到的成功回执不恢复旧身份", savingObserved.login.status.state === "succeeded"
+  && savingObserved.login.status.phase === undefined && savingObserved.login.status.identity === undefined);
+
+const succeeded = instance("saving", undefined, { phase: "verify", identity: "jobSeeker" });
+succeeded.login.update({ id: "attempt-1", state: "succeeded", summary: "官方账号验证通过，登录态已保存" });
+expect("确认成功保留已观察的页面身份", succeeded.login.status.state === "succeeded"
+  && succeeded.login.status.identity === "jobSeeker");
+
+const blockedObserved = instance("waiting", undefined, { phase: "verify", identity: "jobSeeker" });
+blockedObserved.login.cancel();
+blockedObserved.pending[0]!.resolve({ id: "attempt-1", state: "blocked", code: "ENVIRONMENT_RISK_LOCKED", summary: "平台要求恢复登录或处理验证" });
+await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+expect("取消后风控回执不保留旧身份", blockedObserved.login.status.state === "blocked"
+  && blockedObserved.login.status.code === "ENVIRONMENT_RISK_LOCKED"
+  && blockedObserved.login.status.phase === undefined && blockedObserved.login.status.identity === undefined);
 
 for (const code of ["LOGIN_CONNECTION_LOST", "LOGIN_SAVE_FAILED", "LOGIN_READBACK_INVALID", "LOGIN_TIMEOUT"]) {
   const result = await cancelWith("failed", code, { id: "attempt-1", state: "succeeded", summary: "官方账号验证通过，登录态已保存" });
@@ -752,8 +790,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_platform_login.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_platform_login.py")
-    if "共 33 项结构、38 项面板行为、15 项主进程行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 33 项结构、38 项面板行为、15 项主进程行为")
+    if "共 33 项结构、38 项面板行为、21 项主进程行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 33 项结构、38 项面板行为、21 项主进程行为")
     guide = _read(GUIDE)
     missing = [fragment for fragment in GUIDE_FRAGMENTS if fragment not in guide]
     if missing:
