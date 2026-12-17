@@ -1,3 +1,4 @@
+import { codePointLength } from "@boss-harness/shared";
 import type { QueueItem, TurnListResponse, TurnSummary } from "@boss-harness/protocol";
 
 const SKILL_LIMIT = 10;
@@ -27,7 +28,7 @@ function normalizeSkillIds(value: unknown): string[] {
   if (!Array.isArray(value)) return ids;
   for (const id of value) {
     if (ids.length >= SKILL_LIMIT) break;
-    if (typeof id === "string" && id.length > 0 && id.length <= ID_LIMIT && !ids.includes(id)) ids.push(id);
+    if (typeof id === "string" && codePointLength(id) > 0 && codePointLength(id) <= ID_LIMIT && !ids.includes(id)) ids.push(id);
   }
   return ids;
 }
