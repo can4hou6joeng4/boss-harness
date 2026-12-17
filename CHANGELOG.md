@@ -1,3 +1,10 @@
+## 0.2.0-rc.1207 - 2026-12-17
+
+- 模型配置写入不再使用固定临时路径（[Issue #4579](https://github.com/can4hou6joeng4/boss-harness/issues/4579)）：`ModelSettingsStore.#write()` 此前固定写入 `${file}.tmp` 并直接改名，与窗口状态在 #802 修复的路径相同。若同目录预植 `.tmp` 符号链接，写入会跟随链接覆盖目标并把配置路径留成符号链接；预植普通 `.tmp` 会被覆盖移走，多实例或遗留文件也会争用同一临时路径。现在临时名带进程号、时间戳与进程内计数器，以 `wx` 排他创建（权限 0600），写入完成后原子替换；写入非 `EEXIST` 失败或改名失败只清理本次创建的临时路径，`EEXIST` 不删除预植项。safeStorage 加密、读取失败拒绝覆盖、0600 权限与保存语义不变。
+- `scripts/check_model_settings.py` 结构检查固定唯一临时路径、`wx` 排他创建与 `EEXIST` 保护，并新增真实文件系统行为用例，覆盖预植旧 `.tmp` 符号链接不写穿且目标保持原权限、最终配置为 0600 普通文件、预植普通 `.tmp` 原样保留、连续临时路径唯一以及改名失败清理临时文件。同步技术参考；README 与使用指南正文不变（使用指南仅随候选版本更新版本行）。
+- 验证：离线探针在修复前复现链接写穿与预植普通文件被移走，修复后均保持不变；`npm ci`、完整 366 项 `npm run check`（含 `scripts/check_model_settings.py` 106 项结构、65 项行为）、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1207` 和 Python `0.2.0rc1207`。本条不代表已发布。
+
 ## 0.2.0-rc.1206 - 2026-12-17
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1205 发布记录与复验范围（[Issue #4577](https://github.com/can4hou6joeng4/boss-harness/issues/4577)）：远程 annotated tag（对象 `254d1b723bcb244a5214ce8d36d7718ae048a20c`）指向发布提交 `c08c998c65f1c3a036977598d33021aaace511b0`，发布准备见 Issue #4575 / PR #4576，该提交的 8 项远程检查、主干 Build（50071396947）与 Dependency Graph（50071408417）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；两份分发包在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1205`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。

@@ -72,8 +72,14 @@ STORE_FRAGMENTS = (
     "this.#keyState = this.#keyStateOf(stored);",
     "if ((error as { code?: unknown }).code !== \"ENOENT\") {",
     "this.#readFailed = true;",
-    "writeFileSync(temporary, serializeStoredSettings(stored), { mode: 0o600 });",
+    "let tempSequence = 0;",
+    "export function modelSettingsTempPath(file: string): string {",
+    "tempSequence = (tempSequence + 1) % 1_000_000;",
+    "return `${file}.${process.pid}.${Date.now().toString(36)}.${tempSequence.toString(36)}.tmp`;",
+    "const temporary = modelSettingsTempPath(this.#file);",
+    "writeFileSync(temporary, serializeStoredSettings(stored), { encoding: \"utf8\", mode: 0o600, flag: \"wx\" });",
     "renameSync(temporary, this.#file);",
+    "if ((error as NodeJS.ErrnoException)?.code !== \"EEXIST\") {",
     "try { return this.#crypto.decrypt(value); } catch { return null; }",
     "return values.every(value => this.#decrypt(value) !== null) ? \"stored\" : \"unreadable\";",
 )
@@ -193,13 +199,16 @@ process.stdout.write(JSON.stringify({
 """
 
 NODE_STORE_SCRIPT = r"""
-import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { ModelSettingsStore } = await import(pathToFileURL(process.argv[2]).href);
+const { ModelSettingsStore, modelSettingsTempPath } = await import(pathToFileURL(process.argv[2]).href);
 
 const directory = process.argv[3];
 const file = join(directory, "model-settings.json");
+const readIfPresent = path => { try { return readFileSync(path, "utf8"); } catch { return null; } };
+const generatedTemps = (folder, base) => readdirSync(folder)
+  .filter(name => name !== `${base}.tmp` && name.startsWith(`${base}.`) && name.endsWith(".tmp"));
 const codec = {
   available: () => true,
   encrypt: value => Buffer.from(`enc:${value}`).toString("base64"),
@@ -299,6 +308,53 @@ result.toggleKeep = hidden.save(input({ apiKey: undefined }));
 result.toggleKeyState = hidden.view().keyState;
 result.togglePlainKey = hidden.plain().openai.apiKey;
 
+// 唯一临时路径：同一毫秒连续生成也不重复，也不再命中旧固定 `${file}.tmp`。
+const tempTarget = join(directory, "nested", "model-settings.json");
+const tempNames = Array.from({ length: 100 }, () => modelSettingsTempPath(tempTarget));
+result.tempNamesUnique = new Set(tempNames).size === tempNames.length;
+result.tempNamesShaped = tempNames.every(name =>
+  name.startsWith(`${tempTarget}.`) && name.endsWith(".tmp")
+  && name !== `${tempTarget}.tmp` && name.includes(`.${process.pid}.`));
+
+// 预植旧固定 `.tmp` 符号链接：不跟随写穿，最终配置是普通文件，链接本身保留。
+const linkDirectory = join(directory, "legacy-symlink");
+mkdirSync(linkDirectory);
+const linkFile = join(linkDirectory, "model-settings.json");
+const victim = join(linkDirectory, "victim.txt");
+writeFileSync(victim, "DO_NOT_TOUCH", { encoding: "utf8", mode: 0o640 });
+symlinkSync(victim, `${linkFile}.tmp`);
+const linkStore = new ModelSettingsStore(linkFile, codec);
+result.linkSave = linkStore.save(input());
+result.linkKeyState = linkStore.view().keyState;
+result.linkVictim = readIfPresent(victim);
+result.linkVictimMode = (statSync(victim).mode & 0o777).toString(8);
+result.linkTargetIsRegular = lstatSync(linkFile).isFile() && !lstatSync(linkFile).isSymbolicLink();
+result.linkTargetMode = (statSync(linkFile).mode & 0o777).toString(8);
+result.linkPreserved = lstatSync(`${linkFile}.tmp`).isSymbolicLink() && readIfPresent(`${linkFile}.tmp`) === "DO_NOT_TOUCH";
+result.linkLeftovers = generatedTemps(linkDirectory, "model-settings.json");
+
+// 预植旧固定 `.tmp` 普通文件：原样保留，不与配置写入互相覆盖。
+const plainDirectory = join(directory, "legacy-file");
+mkdirSync(plainDirectory);
+const plainFile = join(plainDirectory, "model-settings.json");
+writeFileSync(`${plainFile}.tmp`, "KEEP_ME", { encoding: "utf8", mode: 0o644 });
+const plainStore = new ModelSettingsStore(plainFile, codec);
+result.plainSave = plainStore.save(input());
+result.plainPreplanted = readIfPresent(`${plainFile}.tmp`);
+result.plainTargetIsRegular = lstatSync(plainFile).isFile() && !lstatSync(plainFile).isSymbolicLink();
+result.plainTargetMode = (statSync(plainFile).mode & 0o777).toString(8);
+result.plainLeftovers = generatedTemps(plainDirectory, "model-settings.json");
+
+// 改名失败：只清理本次创建的临时文件，目标目录保持原样并返回 write-failed。
+const renameDirectory = join(directory, "rename-fail");
+mkdirSync(renameDirectory);
+const renameFile = join(renameDirectory, "model-settings.json");
+const renameStore = new ModelSettingsStore(renameFile, codec);
+renameStore.view();
+mkdirSync(renameFile);
+result.renameFail = renameStore.save(input());
+result.renameLeftovers = generatedTemps(renameDirectory, "model-settings.json");
+
 // 清除后重新加载：磁盘无凭据，视图回到 none。
 result.finalReload = new ModelSettingsStore(file, codec);
 result.finalView = result.finalReload.view();
@@ -356,6 +412,7 @@ def _check_structure() -> int:
     # 反向断言：主进程不得把明文凭据写进日志或回执；设置页保存后必须清空输入。
     harness = _read(HARNESS)
     model_focus = _read(MODEL_FOCUS)
+    store = _read(STORE)
     if 'console.error("model settings"' in harness or 'console.log("model settings"' in harness:
         raise ValueError(f"{HARNESS} 不得把模型配置写入日志")
     form = _read(FORM)
@@ -368,6 +425,13 @@ def _check_structure() -> int:
     if model_focus.count("document.") or model_focus.count("window.") or model_focus.count(".focus("):
         raise ValueError(f"{MODEL_FOCUS} 不应依赖 DOM：判定必须保持纯函数")
     structure += 5
+    if "`${this.#file}.tmp`" in store:
+        raise ValueError(f"{STORE} 不得使用固定 .tmp 临时路径")
+    if 'flag: "wx"' not in store:
+        raise ValueError(f"{STORE} 必须以排他方式创建临时文件")
+    if 'code !== "EEXIST"' not in store:
+        raise ValueError(f"{STORE} 不得清理 EEXIST 路径")
+    structure += 3
     return structure
 
 
@@ -534,7 +598,30 @@ def _check_store_behaviors() -> int:
     final_view = payload.get("finalView") or {}
     if final_view.get("keyState") != "none" or (payload.get("finalPlain") or {}).get("openai", {}).get("apiKey") != "":
         raise ValueError(f"清除后重新加载不应再有凭据：{final_view!r}")
-    return 25
+    if payload.get("tempNamesUnique") is not True or payload.get("tempNamesShaped") is not True:
+        raise ValueError("模型配置临时路径必须唯一且不命中固定 .tmp")
+    link_save = payload.get("linkSave") or {}
+    if link_save.get("ok") is not True or payload.get("linkKeyState") != "stored":
+        raise ValueError(f"预植旧 .tmp 符号链接时保存应成功：{link_save!r}")
+    if payload.get("linkVictim") != "DO_NOT_TOUCH" or payload.get("linkVictimMode") != "640":
+        raise ValueError("预植旧 .tmp 符号链接时目标文件或其权限被改动")
+    if payload.get("linkTargetIsRegular") is not True or payload.get("linkTargetMode") != "600":
+        raise ValueError("预植旧 .tmp 符号链接时最终配置必须是 0600 普通文件")
+    if payload.get("linkPreserved") is not True or payload.get("linkLeftovers") != []:
+        raise ValueError("预植旧 .tmp 符号链接应保持原样且不得残留本次临时文件")
+    plain_save = payload.get("plainSave") or {}
+    if plain_save.get("ok") is not True or payload.get("plainPreplanted") != "KEEP_ME":
+        raise ValueError(f"预植旧 .tmp 普通文件时保存应成功且不覆盖原文件：{plain_save!r}")
+    if payload.get("plainTargetIsRegular") is not True or payload.get("plainTargetMode") != "600":
+        raise ValueError("预植旧 .tmp 普通文件时最终配置必须是 0600 普通文件")
+    if payload.get("plainLeftovers") != []:
+        raise ValueError("预植旧 .tmp 普通文件时不得残留本次临时文件")
+    rename_fail = payload.get("renameFail") or {}
+    if rename_fail.get("ok") is not False or rename_fail.get("code") != "write-failed":
+        raise ValueError(f"改名失败应返回 write-failed：{rename_fail!r}")
+    if payload.get("renameLeftovers") != []:
+        raise ValueError("改名失败后不得残留本次临时文件")
+    return 34
 
 
 def _check_documentation(structure: int, behavior: int) -> None:

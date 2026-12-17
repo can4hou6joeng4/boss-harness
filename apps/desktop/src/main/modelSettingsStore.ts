@@ -2,7 +2,7 @@
  * 应用内模型配置的持久化。
  *
  * - 凭据经调用方注入的加密接口（Electron safeStorage）处理后以 base64 写入，
- *   非敏感字段明文保存；文件权限 0600，经临时文件原子替换。
+ *   非敏感字段明文保存；文件权限 0600，经唯一排他临时文件原子替换。
  * - 写盘成功后才更新内存，保存失败不改变当前运行配置。
  * - 读取时解密失败不当作「未设置」：视图标记 unreadable，保存时保留原密文，
  *   等待用户重新输入，而不是静默丢弃凭据。
@@ -27,6 +27,18 @@ export interface ModelSettingsCrypto {
 }
 
 type KeyState = "none" | "stored" | "unreadable";
+
+/** 进程内计数器；同一毫秒内连续保存也能得到不同临时路径。 */
+let tempSequence = 0;
+
+/**
+ * 固定 `${file}.tmp` 会被同目录预植的链接或文件命中，多实例也会互相覆盖；
+ * 临时名带上进程号、时间戳与计数器，保证唯一。
+ */
+export function modelSettingsTempPath(file: string): string {
+  tempSequence = (tempSequence + 1) % 1_000_000;
+  return `${file}.${process.pid}.${Date.now().toString(36)}.${tempSequence.toString(36)}.tmp`;
+}
 
 export class ModelSettingsStore {
   readonly #file: string;
@@ -142,12 +154,20 @@ export class ModelSettingsStore {
   }
 
   #write(stored: ModelSettingsStored): void {
-    const temporary = `${this.#file}.tmp`;
+    const temporary = modelSettingsTempPath(this.#file);
     try {
-      writeFileSync(temporary, serializeStoredSettings(stored), { mode: 0o600 });
+      writeFileSync(temporary, serializeStoredSettings(stored), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    } catch (error) {
+      // `wx` 遇已有路径（含预植符号链接）直接 EEXIST；只有本次尝试创建的文件才清理。
+      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
+        try { unlinkSync(temporary); } catch { /* 临时文件可能尚未创建；清理失败不掩盖写入错误。 */ }
+      }
+      throw error;
+    }
+    try {
       renameSync(temporary, this.#file);
     } catch (error) {
-      try { unlinkSync(temporary); } catch { /* 临时文件可能尚未创建；清理失败不掩盖写入错误。 */ }
+      try { unlinkSync(temporary); } catch { /* 临时文件可能已随改名消失；清理失败不掩盖写入错误。 */ }
       throw error;
     }
   }
