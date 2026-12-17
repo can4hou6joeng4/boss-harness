@@ -390,7 +390,7 @@ class BossCliTool:
             return ToolResult(
                 ok=False,
                 command=" ".join(business_argv), cli_argv=business_argv,
-                error={"code": "CLI_ERROR", "message": redact_secrets(stderr.strip()[:400]) or "无输出"},
+                error={"code": "CLI_ERROR", "message": redact_secrets(stderr.strip())[:400] or "无输出"},
             )
         try:
             envelope = _decode_cli_envelope(stdout)

@@ -67,7 +67,8 @@ elif mode == "overflow":
     sys.stdout.write("x" * (17 * 1024 * 1024))
     sys.stdout.flush()
 elif mode == "empty":
-    pass
+    sys.stderr.write(os.environ.get("PROBE_STDERR", ""))
+    sys.stderr.flush()
 elif mode == "binary":
     sys.stdout.buffer.write(b"\\xff\\xfe")
     sys.stdout.flush()
@@ -127,7 +128,7 @@ DECODE = (
     "        except UnicodeDecodeError:",
     '            return failure("CLI_ERROR", "CLI 输出不是有效 UTF-8")',
     "        if not stdout:",
-    '                error={"code": "CLI_ERROR", "message": redact_secrets(stderr.strip()[:400]) or "无输出"},',
+    '                error={"code": "CLI_ERROR", "message": redact_secrets(stderr.strip())[:400] or "无输出"},',
 )
 ENVELOPE = (
     "            envelope = _decode_cli_envelope(stdout)",
@@ -249,7 +250,7 @@ class _Probe:
 
     def call(self, tool: BossCliTool, mode: str, *, envelope: dict | None = None,
              exit_code: int | None = None, args: tuple = ("status",),
-             timeout: int = 120, stdin: str | None = None):
+             timeout: int = 120, stdin: str | None = None, stderr: str | None = None):
         if envelope is not None:
             self.envelope_path.write_text(json.dumps(envelope), encoding="utf-8")
         env = {"PROBE_MODE": mode, "PROBE_MARKER": str(self.marker)}
@@ -257,6 +258,8 @@ class _Probe:
             env["PROBE_ENVELOPE"] = str(self.envelope_path)
         if exit_code is not None:
             env["PROBE_EXIT"] = str(exit_code)
+        if stderr is not None:
+            env["PROBE_STDERR"] = stderr
         with patch.dict(os.environ, env, clear=False):
             return tool.call(*args, timeout=timeout, stdin=stdin)
 
@@ -394,6 +397,20 @@ def _output_checks(probe: _Probe) -> int:
     result = probe.call(tool, "empty")
     checked += _expect_value((result.error["code"], result.error["message"]),
                              ("CLI_ERROR", "无输出"), "空输出")
+
+    pem = "x" * 340 + "-----BEGIN RSA PRIVATE KEY-----\n" + "M" * 64 + "\n-----END RSA PRIVATE KEY-----"
+    result = probe.call(tool, "empty", stderr=pem)
+    message = result.error["message"]
+    checked += _expect_value((message, "PRIVATE KEY" in message, "<redacted>" in message),
+                             ("x" * 340 + "<redacted>", False, True), "stderr 截断前脱敏 PEM 私钥")
+
+    url = "y" * 381 + "https://alice:s3cr3t@example.test/x"
+    result = probe.call(tool, "empty", stderr=url)
+    message = result.error["message"]
+    checked += _expect_value(("alice" in message, "<redacted>" in message),
+                             (False, True), "stderr 截断前脱敏 URL userinfo")
+    checked += _expect_value((message, len(message)),
+                             ("y" * 381 + "https://<redacted>@", 400), "stderr 脱敏后按 400 字符截断")
 
     result = probe.call(tool, "bad-json")
     checked += _expect_value((result.error["code"], result.error["message"]),

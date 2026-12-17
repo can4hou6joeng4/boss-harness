@@ -1,3 +1,10 @@
+## 0.2.0-rc.1216 - 2026-12-18
+
+- 上游 CLI 空输出错误不再泄露跨越 stderr 预览边界的凭据（[Issue #4597](https://github.com/can4hou6joeng4/boss-harness/issues/4597)）：`BossCliTool.call` 在 stdout 为空时用 `redact_secrets(stderr.strip()[:400])` 生成 `CLI_ERROR` 消息，先取 400 字符再脱敏；PEM 私钥需要闭合的 `-----END ... PRIVATE KEY-----`、URL userinfo 需要 `@`，凭据被截断后无法匹配，私钥正文与 URL 用户名 / 口令片段会进入 `ToolResult.error`、会话条目的 `result` / `resultSummary` 与模型上下文。现在先对完整 `stderr.strip()` 调用 `redact_secrets`，再按既有 400 字符上限截断；空 stderr 仍返回「无输出」，其他错误码与 400 字符预览上限不变。
+- `scripts/check_boss_cli_call.py` 的结构断言改为固定「先脱敏、后截断」的顺序，并新增跨越 400 字符边界的 PEM 私钥与 URL userinfo 行为用例（57 项结构、79 项行为）；同步技术参考。
+- 验证：`python3 scripts/check_boss_cli_call.py`、`python3 scripts/check_secret.py`、完整 366 项 `npm run check`（版本输出 `0.2.0rc1216`）、`npm run typecheck`、`npm run build`、`git diff --check` 与 `check_versions.py` 通过。未调用真实 CLI、真实模型、招聘平台或外部服务。
+- 源码候选更新为 npm `0.2.0-rc.1216` 和 Python `0.2.0rc1216`。本条不代表已发布。
+
 ## 0.2.0-rc.1215 - 2026-12-18
 
 - 生命周期 hook 的文本预览不再暴露跨越截断边界的凭据（[Issue #4595](https://github.com/can4hou6joeng4/boss-harness/issues/4595)）：`request_policy._unit_view()` 此前先取用户文本前 1,000 字符再脱敏，`hooks._safe_value()` 也先截到 16,384 字符再脱敏；PEM 私钥块需要闭合的 `-----END ... PRIVATE KEY-----`、URL userinfo 需要 `@`，凭据被预览边界截断后无法匹配，会向 `transform_context` 与 `on_event` 观察 hook 泄露私钥正文或被截断的 URL 凭据。现在两条路径都先对完整文本调用 `redact_secrets` 再截断，`userTextChars` 与观察上限不变，与 `summarize_result` 和会话导出的「先脱敏再裁剪」口径一致。
