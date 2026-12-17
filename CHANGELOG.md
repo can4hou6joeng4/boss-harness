@@ -1,3 +1,10 @@
+## 0.2.0-rc.1208 - 2026-12-17
+
+- 平台登录打开失败后不再残留空白浏览器分栏（[Issue #4581](https://github.com/can4hou6joeng4/boss-harness/issues/4581)）：`usePlatformLogin.open()` 一开始会乐观打开目标会话的登录分栏，失败时却只在 `before === revision.current` 内清空 `panelThreadId`。如果请求在途期间收到任意主进程广播（例如另一会话的浏览器加载或状态变化），`revision` 已递增，失败分支只保留错误文本而不会收起分栏，用户会在失败会话里看到没有实际浏览器实例的空白分栏，同时引导卡提示另一会话占用登录。现在失败分支始终仅收起本次尝试对应的分栏（`panelThreadId === threadId` 才清空），不覆盖其他会话仍在使用的状态、浏览器实例与取消入口；无新广播时仍写入本会话的失败回落状态与可读错误。
+- `scripts/check_platform_login.py` 新增广播竞争用例，覆盖另一会话在 `open` 在途期间广播后请求被拒的场景，验证活跃会话状态保持、失败会话分栏收起、错误归属与两会话可见性；结构检查固定按会话清理写法。同步技术参考的计数与说明；README 与使用指南正文不变（使用指南仅随候选版本更新版本行）。
+- 验证：离线探针在修复前复现广播竞争后 `panelThreadId` 仍为目标失败会话，修复后已收起；`npm ci`、完整 366 项 `npm run check`（含 `scripts/check_platform_login.py` 64 项结构、48 项面板行为、21 项主进程行为）、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1208` 和 Python `0.2.0rc1208`。本条不代表已发布。
+
 ## 0.2.0-rc.1207 - 2026-12-17
 
 - 模型配置写入不再使用固定临时路径（[Issue #4579](https://github.com/can4hou6joeng4/boss-harness/issues/4579)）：`ModelSettingsStore.#write()` 此前固定写入 `${file}.tmp` 并直接改名，与窗口状态在 #802 修复的路径相同。若同目录预植 `.tmp` 符号链接，写入会跟随链接覆盖目标并把配置路径留成符号链接；预植普通 `.tmp` 会被覆盖移走，多实例或遗留文件也会争用同一临时路径。现在临时名带进程号、时间戳与进程内计数器，以 `wx` 排他创建（权限 0600），写入完成后原子替换；写入非 `EEXIST` 失败或改名失败只清理本次创建的临时路径，`EEXIST` 不删除预植项。safeStorage 加密、读取失败拒绝覆盖、0600 权限与保存语义不变。

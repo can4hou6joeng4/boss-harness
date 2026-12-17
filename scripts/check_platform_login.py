@@ -32,7 +32,7 @@ MAIN = "apps/desktop/src/main/platformLogin.ts"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 PANEL = "apps/desktop/src/renderer/src/shell/LoginBrowserPanel.tsx"
 
-EXPECTED = 46
+EXPECTED = 48
 MAIN_EXPECTED = 21
 
 #: 桌面指南必须保留的稳定事实：用户入口、安全验证、等待上限、保存终态与隔离边界。
@@ -409,6 +409,30 @@ async function run(): Promise<void> {
   reset();
   boss = installBoss();
   view = render();
+  boss.emit({ state: "waiting", summary: "t1 等待", threadId: "t1", browserId: "b1" });
+  view = render();
+  const contended = view.open("t2");
+  view = render();
+  boss.emit({ state: "waiting", summary: "t1 页面变化", threadId: "t1", browserId: "b1" });
+  view = render();
+  boss.pending[1].reject(new Error("another thread owns this login"));
+  await contended;
+  view = render();
+  expect(
+    "广播竞争后失败仍保留另一会话状态",
+    view.status.state === "waiting" && view.status.threadId === "t1"
+      && view.status.summary === "t1 页面变化",
+  );
+  expect(
+    "广播竞争后失败收起本次空白分栏并保留错误",
+    view.panelThreadId === null && view.error?.threadId === "t2"
+      && view.error.message.includes("已有另一个会话在等待登录")
+      && view.visibleIn("t2") === true && view.visibleIn("t1") === true,
+  );
+
+  reset();
+  boss = installBoss();
+  view = render();
   boss.emit({ state: "waiting", summary: "等待扫码", threadId: "t1", browserId: "b1" });
   view = render();
   const active = view.open("t1");
@@ -741,6 +765,7 @@ FRAGMENTS = (
     "if (!window.boss || flight.current) return;",
     "if (status.threadId === threadId && loginActive(status)) return;",
     "setStatus(previous => fallbackLoginStatus(previous, threadId));",
+    "setPanelThreadId(previous => previous === threadId ? null : previous);",
     "const cancel = async (threadId: string) => {",
     "if (!window.boss || !status.browserId || status.threadId !== threadId || flight.current) return;",
     "visibleIn: (threadId: string) => choiceThreadId === threadId || error?.threadId === threadId || (!dismissed.includes(threadId) && status.threadId === threadId && status.state !== \"idle\"),",
@@ -863,8 +888,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_platform_login.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_platform_login.py")
-    if "共 63 项结构、46 项面板行为、21 项主进程行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 63 项结构、46 项面板行为、21 项主进程行为")
+    if "共 64 项结构、48 项面板行为、21 项主进程行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 64 项结构、48 项面板行为、21 项主进程行为")
     guide = _read(GUIDE)
     missing = [fragment for fragment in GUIDE_FRAGMENTS if fragment not in guide]
     if missing:
