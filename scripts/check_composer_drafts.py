@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""核对未发送草稿的本地持久化规则。
+"""核对未发送草稿的本地持久化、消息引用与输入区边界规则。
 
 `composerDraftStorage.ts` 只保存正文、技能 id 与历史调取前的原稿：单条正文按码点
 限制长度，技能 id 过滤、去重后按每回合上限 `MAX_TURN_SKILLS` 保留前几项；解析时
 校验版本、`projectId` 与 `recallDraft`，用无原型对象承接外部会话键；最多保留 20 条
 并稳定排序；未变条目沿用原时间戳；全空时删除存储键；存储不可用或超限时静默回退。
+`composerDraft.ts` 的 `appendQuote()` 按 Unicode 码点截取引用片段并追加到已有草稿，
+保留正文、附件与技能，空引用与非法上限不改变原草稿。
 这里用 Node 在临时目录加载真实模块（改写共享包与无扩展名导入），逐项核对解析、
-加载、保存与恢复。
+加载、保存、恢复与消息引用。
 
 技能数量上限另有一组对照：内核对超出上限的 `skillIds` 整条拒绝，所以草稿存储、
 输入区技能菜单、技能标签与重试必须是同一个数。结构侧核对它们引用同一常量或
@@ -87,6 +89,16 @@ QUEUE_CLEAR_FRAGMENTS = (
     "skillIds: (current.skillIds ?? []).filter(id => !sentSkills.has(id)),",
 )
 
+QUOTE_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
+    "export const QUOTE_LIMIT = 100;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
+    "if (!text || limit <= 0) return draft;",
+    "const body = sliceCodePoints(text, limit);",
+    'const quoted = `> ${body}${codePointLength(text) > limit ? "…" : ""}`;',
+)
+
 # 仍各自声明数值的两处：输入区技能标签的展示上限与重试请求的技能上限。
 SIBLING_LIMITS = (
     ("apps/desktop/src/renderer/src/data/skillChips.ts", r"^export const SKILL_CHIP_LIMIT = (\d+);$", "输入区技能标签"),
@@ -99,7 +111,7 @@ const {
   parseComposerDraftStore, loadComposerDraftStore, saveComposerDrafts,
   restoreComposerDraft, restoreSessionDrafts, COMPOSER_DRAFT_STORAGE_KEY,
 } = await import(pathToFileURL(process.argv[1]).href);
-const { MAX_TURN_SKILLS, clearFoundQueueDraft } = await import(pathToFileURL(process.argv[2]).href);
+const { MAX_TURN_SKILLS, QUOTE_LIMIT, appendQuote, clearFoundQueueDraft, createComposerDraft } = await import(pathToFileURL(process.argv[2]).href);
 const draft = (over = {}) => ({ id: "d1", text: "", textVersion: 0, attachments: [], skillIds: [], pendingReads: 0, submitting: false, ...over });
 const ids = (total) => Array.from({ length: total }, (_, index) => `k${String(index).padStart(2, "0")}`);
 const box = (initial) => {
@@ -118,6 +130,20 @@ const box = (initial) => {
 };
 const readStore = (b) => JSON.parse(b.map.get(COMPOSER_DRAFT_STORAGE_KEY));
 const memory = (get) => ({ getItem: get, setItem: () => {}, removeItem: () => {} });
+const quoteResult = (source, limit = QUOTE_LIMIT) => {
+  const out = appendQuote(createComposerDraft("q"), source, limit);
+  const start = out.text.startsWith("> ") ? 2 : -1;
+  const end = start >= 0 ? out.text.indexOf("\n", start) : -1;
+  const body = start >= 0 && end >= 0 ? out.text.slice(start, end) : null;
+  return {
+    body,
+    codePoints: body === null ? -1 : Array.from(body).length,
+    utf16: body === null ? -1 : body.length,
+    wellFormed: body !== null && body.isWellFormed(),
+    version: out.textVersion,
+    endsWithBlankLine: out.text.endsWith("\n\n"),
+  };
+};
 const results = {
   limit: MAX_TURN_SKILLS,
   parse: [
@@ -349,6 +375,46 @@ const results = {
       return [cleared.text, cleared.textVersion, cleared.skillIds, cleared.queueSubmission === undefined];
     })(),
   ],
+  quote: [
+    quoteResult("a".repeat(100)),
+    quoteResult("a".repeat(101)),
+    quoteResult("😀".repeat(50)),
+    quoteResult("😀".repeat(51)),
+    quoteResult("😀".repeat(99)),
+    quoteResult("😀".repeat(100)),
+    quoteResult("😀".repeat(101)),
+    quoteResult("a😀".repeat(50)),
+    quoteResult("a😀".repeat(50) + "a"),
+    quoteResult("😀", 1),
+    quoteResult("😀😀", 1),
+    quoteResult("😀😀", 2),
+    quoteResult("😀😀😀", 2),
+    quoteResult("  😀  "),
+    quoteResult("😀".repeat(100) + "  "),
+    (() => {
+      const current = createComposerDraft("q");
+      const empty = appendQuote(current, "", 100);
+      const blank = appendQuote(current, " \n\t ", 100);
+      const zero = appendQuote(current, "hello", 0);
+      const negative = appendQuote(current, "hello", -1);
+      return [empty === current, blank === current, zero === current, negative === current,
+        current.text, current.textVersion];
+    })(),
+    (() => {
+      const attachment = { id: "f1", name: "a.txt", text: "x", size: 1 };
+      const current = { ...createComposerDraft("q"), text: "原稿", textVersion: 4, attachments: [attachment], skillIds: ["s1"] };
+      const out = appendQuote(current, "引用", 100);
+      return [out.text, current.text, out.textVersion, out.attachments === current.attachments,
+        out.skillIds === current.skillIds, out.attachments.length, out.skillIds[0], out.text.endsWith("\n\n")];
+    })(),
+    (() => ["原稿", "原稿\n", "原稿\n\n"].map(text =>
+      appendQuote({ ...createComposerDraft("q"), text }, "引用", 100).text))(),
+    (() => {
+      const custom = appendQuote(createComposerDraft("q"), "a".repeat(101), 100).text;
+      const defaulted = appendQuote(createComposerDraft("q"), "a".repeat(101)).text;
+      return [QUOTE_LIMIT, defaulted === custom, defaulted === `> ${"a".repeat(100)}…\n\n`];
+    })(),
+  ],
 };
 process.stdout.write(JSON.stringify(results));
 """
@@ -411,6 +477,40 @@ EXPECTED_QUEUE_CLEAR = (
 )
 
 
+def _quote_expected(body: str) -> dict:
+    return {
+        "body": body,
+        "codePoints": len(body),
+        "utf16": len(body.encode("utf-16-le")) // 2,
+        "wellFormed": True,
+        "version": 1,
+        "endsWithBlankLine": True,
+    }
+
+
+EXPECTED_QUOTE = (
+    _quote_expected("a" * 100),
+    _quote_expected("a" * 100 + "…"),
+    _quote_expected("😀" * 50),
+    _quote_expected("😀" * 51),
+    _quote_expected("😀" * 99),
+    _quote_expected("😀" * 100),
+    _quote_expected("😀" * 100 + "…"),
+    _quote_expected("a😀" * 50),
+    _quote_expected("a😀" * 50 + "…"),
+    _quote_expected("😀"),
+    _quote_expected("😀…"),
+    _quote_expected("😀😀"),
+    _quote_expected("😀😀…"),
+    _quote_expected("😀"),
+    _quote_expected("😀" * 100),
+    [True, True, True, True, "", 0],
+    ["原稿\n\n> 引用\n\n", "原稿", 5, True, True, 1, "s1", True],
+    ["原稿\n\n> 引用\n\n"] * 3,
+    [100, True, True],
+)
+
+
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
@@ -462,7 +562,7 @@ def _node_matrix() -> dict:
         raise ValueError("Node 未返回有效的草稿持久化结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回草稿持久化矩阵")
-    for key in ("parse", "load", "save", "restore"):
+    for key in ("parse", "load", "save", "restore", "quote"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     limit = payload.get("limit")
@@ -491,6 +591,7 @@ def _check_structure(storage: str, draft_source: str, composer: str, siblings: d
     checked = _expect(STORAGE_FRAGMENTS, storage, STORAGE)
     checked += _expect(COMPOSER_FRAGMENTS, composer, COMPOSER)
     checked += _expect(QUEUE_CLEAR_FRAGMENTS, draft_source, COMPOSER_DRAFT)
+    checked += _expect(QUOTE_FRAGMENTS, draft_source, COMPOSER_DRAFT)
     limit = _declared_limit(draft_source)
     checked += 1
     # 反向断言：草稿存储与输入区不得再各写一个数。
@@ -500,6 +601,13 @@ def _check_structure(storage: str, draft_source: str, composer: str, siblings: d
         raise ValueError(f"{STORAGE} 的截断上限不得写成数字字面量")
     if re.search(r"(?:selectedSkillIds|current)\.length\s*>=\s*\d", composer):
         raise ValueError(f"{COMPOSER} 的技能数量必须与 MAX_TURN_SKILLS 比较")
+    checked += 3
+    if "safeSlice" in draft_source:
+        raise ValueError(f"{COMPOSER_DRAFT} 的引用片段不得退回 safeSlice")
+    if re.search(r"\b(?:body|text)\.length\b", draft_source) or "substring(" in draft_source:
+        raise ValueError(f"{COMPOSER_DRAFT} 的引用上限与截断不得按 UTF-16 码元")
+    if "codePointLength(text) <= limit" in draft_source:
+        raise ValueError(f"{COMPOSER_DRAFT} 的引用片段边界必须包含恰好等于上限的内容")
     checked += 3
     for relative, pattern, label in SIBLING_LIMITS:
         match = re.search(pattern, siblings[relative], re.MULTILINE)
@@ -561,6 +669,7 @@ def _check_behaviors() -> int:
     if not isinstance(payload.get("queueClear"), list):
         raise ValueError("Node 未返回队列命中清理用例")
     checked += _compare(payload["queueClear"], EXPECTED_QUEUE_CLEAR, "队列命中清理")
+    checked += _compare(payload["quote"], EXPECTED_QUOTE, "消息引用")
     limit = payload["limit"]
     declared = _declared_limit(_read(COMPOSER_DRAFT))
     if limit != declared:
@@ -574,8 +683,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_composer_drafts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_composer_drafts.py")
-    if "共 50 项结构、47 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 50 项结构、47 项行为")
+    if "共 60 项结构、66 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 60 项结构、66 项行为")
     return 2
 
 

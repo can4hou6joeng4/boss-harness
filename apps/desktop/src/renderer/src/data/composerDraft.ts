@@ -1,5 +1,5 @@
 /** 附件原文与提交流程状态只保存在当前应用内存；正文与技能选择由界面层持久化到本地。 */
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 import type { QueueSubmissionLookup } from "./queueMapping";
 
 export interface DraftAttachment { id: string; name: string; text: string; size: number; }
@@ -80,18 +80,22 @@ export function withDraftText(draft: ComposerDraft, text: string): ComposerDraft
   return draft.text === text ? draft : { ...draft, text, textVersion: draft.textVersion + 1 };
 }
 
-/** 引用片段上限：只取消息开头一段，避免把整段长回复塞进输入框。 */
+/** 引用片段上限：按 Unicode 码点只取消息开头一段，避免把整段长回复塞进输入框。 */
 export const QUOTE_LIMIT = 100;
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
 
 /**
  * 把一条消息的引用追加到当前草稿，保留尚未发送的正文、附件与技能选择。
- * 空引用不改变草稿；超长片段安全截断并标注省略号。
+ * 空引用不改变草稿；超长片段按 Unicode 码点截断并标注省略号。
  */
 export function appendQuote(draft: ComposerDraft, source: string, limit = QUOTE_LIMIT): ComposerDraft {
   const text = source.trim();
   if (!text || limit <= 0) return draft;
-  const body = safeSlice(text, limit);
-  const quoted = `> ${body}${body.length < text.length ? "…" : ""}`;
+  const body = sliceCodePoints(text, limit);
+  const quoted = `> ${body}${codePointLength(text) > limit ? "…" : ""}`;
   if (!draft.text) return withDraftText(draft, `${quoted}\n\n`);
   const separator = draft.text.endsWith("\n\n") ? "" : draft.text.endsWith("\n") ? "\n" : "\n\n";
   return withDraftText(draft, `${draft.text}${separator}${quoted}\n\n`);
