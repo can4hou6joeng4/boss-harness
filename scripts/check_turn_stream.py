@@ -105,8 +105,9 @@ SUMMARY_FRAGMENTS = (
     "SUMMARY_TAIL_CHARS = 1024",
     "def _clip_middle(text: str, limit: int, tail: int = SUMMARY_TAIL_CHARS) -> str:",
     "if limit <= 0:",
-    "actual_tail = min(tail, remaining // 2)",
-    "return text[:head_budget] + _OMITTED_MARKER.format(omitted) + text[-actual_tail:]",
+    "actual_tail = max(0, min(tail, remaining // 2))",
+    'suffix = text[-actual_tail:] if actual_tail > 0 else ""',
+    "return text[:head_budget] + _OMITTED_MARKER.format(omitted) + suffix",
     "def summarize_result(result: ToolResult, limit: int = 4000) -> str:",
     'body = json.dumps(result.data, ensure_ascii=False)',
     'page = "" if result.pagination is None else " pagination=" + json.dumps(result.pagination, ensure_ascii=False)',
@@ -281,6 +282,26 @@ def _behavior_checks() -> int:
         (summarize_result(ToolResult(ok=True, command="c", data="x"), limit=0),
          summarize_result(ToolResult(ok=False, command="c", error={"code": "X"}), limit=-5)),
         ("", ""), "负预算")
+    # 剩余预算仅 1 字符或尾部预算为零 / 负值时，不能因 [-0:] 回卷成完整原文。
+    boundary_text = "abcdefghijklmnopqrstuvwxyz0123456789"
+    boundary_marker = agent._OMITTED_MARKER.format(len(boundary_text))
+    boundary_limit = len(boundary_marker) + 1
+    boundary = agent._clip_middle(boundary_text, boundary_limit)
+    checked += _expect_value(
+        (len(boundary) <= boundary_limit,
+         boundary == "a" + agent._OMITTED_MARKER.format(len(boundary_text) - 1)),
+        (True, True), "单字符剩余预算")
+    budgets_ok = all(
+        len(agent._clip_middle(boundary_text, limit, tail=tail)) <= max(limit, 0)
+        for limit in range(-3, len(boundary_text) + len(boundary_marker) + 3)
+        for tail in (-5, 0, 1, 2, 1024)
+    )
+    checked += _expect_value(budgets_ok, True, "裁剪预算矩阵")
+    kept_tail = agent._clip_middle(boundary_text, len(boundary_marker) + 2)
+    checked += _expect_value(
+        (kept_tail == "a" + agent._OMITTED_MARKER.format(len(boundary_text) - 2) + "9",
+         len(kept_tail) == len(boundary_marker) + 2),
+        (True, True), "双字符预算保留尾字符")
     # 预算完全够用时不加标记，也不丢尾部。
     full = summarize_result(ToolResult(ok=True, command="c", data={"total": 3}), limit=4000)
     checked += _expect_value((full.endswith('"total": 3}'), "省略" not in full),
@@ -345,8 +366,8 @@ def check_turn_stream() -> int:
     # 反向断言：摘要不得退回只截头部的写法（会丢掉 recovery 与 total）。
     if 'data={body}"[:limit]' in module or 'recovery={recovery}")[:limit]' in module:
         raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
-    if "text[-actual_tail:]" not in module:
-        raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部")
+    if "text[-actual_tail:]" not in module or "actual_tail = max(0," not in module:
+        raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部并钳制零 / 负尾部预算")
     return checked + 2 + _behavior_checks() + _tool_name_behavior()
 
 

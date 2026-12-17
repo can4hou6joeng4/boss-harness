@@ -1588,10 +1588,11 @@ def _clip_middle(text: str, limit: int, tail: int = SUMMARY_TAIL_CHARS) -> str:
     remaining = limit - reserve
     if remaining <= 0:
         return text[:limit]
-    actual_tail = min(tail, remaining // 2)
+    actual_tail = max(0, min(tail, remaining // 2))
     head_budget = remaining - actual_tail
     omitted = len(text) - head_budget - actual_tail
-    return text[:head_budget] + _OMITTED_MARKER.format(omitted) + text[-actual_tail:]
+    suffix = text[-actual_tail:] if actual_tail > 0 else ""
+    return text[:head_budget] + _OMITTED_MARKER.format(omitted) + suffix
 
 
 def summarize_result(result: ToolResult, limit: int = 4000) -> str:
