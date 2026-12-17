@@ -2,19 +2,19 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1233`; its tag, release notes and downloadable asset hashes were checked on 2026-12-18. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1240`; its tag, release notes and downloadable asset hashes were checked on 2026-12-18. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1233`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1233)。桌面从源码构建，尚无独立安装包或签名发行。
-- 本次聚合 rc.1227–rc.1233 的改动：rc.1227 同步 rc.1226 发布状态与复验范围；rc.1228 会话用量弹窗与 CSV 说明列按 Unicode 码点截断；rc.1229 驾驶舱工具描述按 Unicode 码点截断；rc.1230 技能目录回执的标识、名称与描述上限按 Unicode 码点校验；rc.1231 输入区历史调取的 20000 字符上限按 Unicode 码点判断；rc.1232 技能目录问题清单的标识与原因按 Unicode 码点校验；rc.1233 准备本次预发布。远程 annotated tag（对象 `bfe05c275484eec2958105546c3b8ba94b2514b5`）指向发布提交 `e3f16797148d1b3fb629115b6833e64ad1b11a8f`；发布准备见 [Issue #4631](https://github.com/can4hou6joeng4/boss-harness/issues/4631) 与 [PR #4632](https://github.com/can4hou6joeng4/boss-harness/pull/4632)，该提交的 8 项远程检查、主干 Build（50149855231）与 Dependency Graph（50149859056）均通过。
+- 最新实际预发布为 [`v0.2.0-rc.1240`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1240)。桌面从源码构建，尚无独立安装包或签名发行。
+- 本次聚合 rc.1234–rc.1240 的改动：rc.1234 同步 rc.1233 发布状态与复验范围；rc.1235 模型线路字段按 Unicode 码点校验；rc.1236 桌面模型配置上限改为 200 码点并拒绝空白；rc.1237 自动压缩默认模型按 Unicode 码点校验；rc.1238 会话错误提示摘要按 Unicode 码点计数与截断；rc.1239 摘要任务回执文本按 Unicode 码点收敛；rc.1240 准备本次预发布。远程 annotated tag（对象 `cd1766d4e36881b05d7ca107bef30746102796db`）指向发布提交 `b0a9b3682c7997eda307440081c49321e0e0735e`；发布准备见 [Issue #4645](https://github.com/can4hou6joeng4/boss-harness/issues/4645) 与 [PR #4646](https://github.com/can4hou6joeng4/boss-harness/pull/4646)，该提交的 8 项远程检查、主干 Build（50162939127）与 Dependency Graph（50162946496）均通过。
 - 2026-12-18 从 GitHub Release 重新下载四项资产，以下为实测 SHA-256，与 GitHub 资产摘要及发布构建一致：
-  - `boss_harness-0.2.0rc1233-py3-none-any.whl`（426873 字节）：`2a4092e105c992715519359b4fd69373e04fa4d07e32fbb89af6e25af954489e`。
-  - `boss_harness-0.2.0rc1233.tar.gz`（387084 字节）：`63ecacb1f9cac40c72ecc5f5e12988a7eb175d52d34e8c335b0ae8c3628588c0`。
-  - `build-info.json`（609 字节）：`50ff7a3f0c191ae1a1436af3ea8de677a45cb45f4106093584bf15c0d641ee0f`。
-  - `SHA256SUMS.txt`（288 字节）：`4c5faa4a696ddc6502d8f2a6ba5a231533f1e57479cf98562e1c11d13c52ee2a`。
-- 正式 wheel / sdist 分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1233`，`--check --provider none --format json` 返回 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；两份分发包各 60 项内核源码与发布归档逐字一致。远程四项资产回下载后与本地构建逐字节一致，`shasum -a 256 -c` 全部通过；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main` 与 `builtAt: 2026-12-17T20:28:01Z`；发布提交独立 `git archive` 归档内的 `npm ci`、完整 366 项检查、类型检查与源码构建通过。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收。
+  - `boss_harness-0.2.0rc1240-py3-none-any.whl`（426872 字节）：`ea9d9d4212f898ddac59ff87ce288db1b5337cda67cc9a145b98f0ff45f0c107`。
+  - `boss_harness-0.2.0rc1240.tar.gz`（387080 字节）：`fed2e11db9a4cbbcc540f0e33eaa7c605693de6afd7a744298430d5590f97964`。
+  - `build-info.json`（609 字节）：`23014fad633c3e828a2b12783621c379768b983880d55bf40da8543aea3fc968`。
+  - `SHA256SUMS.txt`（288 字节）：`2bacf63ced1fe43a8df6bf3a974b7f0fe4af65b14d124fc321b084ef823e091b`。
+- 正式 wheel / sdist 分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1240`，`--check --provider none --format json` 返回 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；两份分发包各 60 项内核源码与发布归档逐字一致。远程四项资产回下载后与本地构建逐字节一致，`shasum -a 256 -c` 全部通过；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main` 与 `builtAt: 2026-12-17T21:36:03Z`；发布提交独立 `git archive` 归档内的 `npm ci`、完整 366 项检查、类型检查与源码构建通过。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收。
 - 本次预发布后重新累计用户可见候选，后续准备见 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
@@ -37,6 +37,7 @@
   - 启动失败与手动配置自检：内核、协议、Python 与 Unicode 版本展示，协议不一致提示，错误与警告分列，结果可复制；手动与自动自检共享单进程额度，自检进程关闭后才释放额度，确认退出时取消排队并最多等待已启动自检关闭 2 秒；本地 CLI 连接检查的成功文案不再固定宣称 v1 JSON 契约，缺失登录态在平台在线验证前先阻断。
   - 驾驶舱恢复上次查看的分区并按秒推进运行时长；运行时长与回合结束通知共用同一文案，半秒及以上进位，无法识别时显示「未知」。搜索面板记住「含已归档」勾选。
   - 文本上限与内核同源：会话用量说明、驾驶舱工具描述按 Unicode 码点截断；技能目录回执（标识、名称、描述）与未加载问题清单（标识、原因）按 Unicode 码点校验；输入区历史调取 20000 字符上限按 Unicode 码点判断，emoji 等补充平面字符不再被按 UTF-16 码元误判。
+  - 模型与摘要字段按 Unicode 码点统一：桌面模型目录、会话列表、恢复快照、连接报告、连接提示、握手状态、驾驶舱与主进程模型切换按 Unicode 码点校验 200 码点模型；桌面模型配置上限为 200 码点并拒绝空白，与内核一致；自动压缩默认模型、摘要任务回执与 `session/error` 提示正文按 Unicode 码点校验或截断，emoji 等补充平面字符不再被按 UTF-16 码元误判。
   - 计数与字节数使用中文千分位（包括删除聊天确认框的本机清理计数、长会话回合序号、分支目标与用量 / CSV 回合标签）；附件大小不足 1000 字节按字节显示，达到后按十进制 KB 就近取整。上下文构成的读屏占比相加为 100，色条仍按精确比例绘制。
   - 归档能力缺失时本地记录不生效；开关关闭时在状态行说明未包含的已归档聊天，提示经 live region 播报。
 - 协议：stdio JSON-RPC `0.2.0`；握手、请求预算、错误码与通知有静态核对，真实 stdio 进程还核对畸形帧后的存活、通知静默、超长帧有序退出与信号关闭；请求期限超过平台计时器单次上限时分段等待，避免计时线程溢出后请求永不结算。
