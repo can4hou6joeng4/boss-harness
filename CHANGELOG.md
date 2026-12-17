@@ -1,3 +1,10 @@
+## 0.2.0-rc.1223 - 2026-12-18
+
+- 审批期限超过计时器单次上限时不再提前把审批判为过期（[Issue #4611](https://github.com/can4hou6joeng4/boss-harness/issues/4611)）：`HarnessHostConnection` 受理 `item/tool/requestApproval` 时只把首次等待截到 `2,147,483,647` 毫秒（约 24.85 天），计时器触发后无条件回复 `-32001 Approval expired`；`BOSS_HARNESS_APPROVAL_TIMEOUT` 接受任意正的有限秒数，因此配置超过约 24.85 天或内核回执给出更远 `deadline` 时，桌面端会在真实期限之前提前放弃审批，而内核侧请求仍在等待。现在新增 `packages/app-client/src/approvalDeadline.ts`，按真实 `deadline` 分段续排：每次计时器触发都读取注入时钟重新核对剩余时间，尚未到期则按剩余时间（再截到单次上限）续排，提前唤醒或时钟回拨也不会误触发；到期只调用一次回调，取消清除当前计时器并阻止后续续排；回调始终异步触发，避免已到期期限在路由登记前同步执行；宿主经 `setTimer` 包装保留计时器 `unref()`。
+- `scripts/check_host_connection.py` 固定 `approvalDeadline.ts` 导入、路由保存可取消句柄、宿主 `setTimer` 的 `unref()` 包装，以及非持久裁决、持久裁决成功、终态清理与整体清理四处 `cancel()`，反向断言 `host.ts` 不再自行截断期限或直接清理原始计时器；Node 行为用例用可控时钟与假计时器驱动真实调度模块，覆盖上限内、跨两段上限、超出上限 1 毫秒边界、提前唤醒、时钟回拨、到期只触发一次、取消与重复取消、已到期期限异步触发及两个调度互不影响（123 项结构、26 项行为）；`scripts/check_quit_close.py` 的临时目录同步复制新模块；同步技术参考。
+- 验证：离线探针把父提交 `6d28cd93` 的旧 `host.ts` 与修复版分别接到同一假内核，审批期限设为单次上限再加 1 秒：旧实现在首次计时器（`2,147,483,647` 毫秒）触发时即回复 `-32001 Approval expired`，修复版在提前 1 秒的窗口内保持等待，并在真实期限到达后回复同一错误；`python scripts/check_host_connection.py`（123 项结构、26 项行为）、`python scripts/check_quit_close.py`、`python scripts/check_source_coverage.py`、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1223`）、`npm run typecheck`、`npm run build`、`git diff --check` 与 `check_versions.py` 通过。未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1223` 和 Python `0.2.0rc1223`。本条不代表已发布。
+
 ## 0.2.0-rc.1222 - 2026-12-18
 
 - 长会话的回合序号统一使用千分位（[Issue #4609](https://github.com/can4hou6joeng4/boss-harness/issues/4609)）：分支端点此前直接拼接 `endpoint.depth`，超过 999 回合的线性会话会显示「第 1001 回合」；当前分支列表的「第 N 回合之后」、会话用量弹窗中摘要任务 / 每回合用量 / 复制 CSV 共用的回合标签，以及从消息「从这里重新开始」打开分支弹窗时的初始目标前序回合与消息序号也未分组。现在这些回合序号统一经 `@boss-harness/shared` 的 `formatCount`，小于 1,000 保持原样，达到 1,000 显示中文千分位；回合计算方式、分支切换目标、用量统计范围、CSV 转义与未知值回退不变。
