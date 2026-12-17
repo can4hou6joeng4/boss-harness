@@ -470,6 +470,18 @@ def _behavior_checks() -> int:
         messages_from_items([user, agent]),
         (UserMessage("你好"), AssistantMessage(blocks=(TextBlock(text="回复"),))),
         "用户与助手")
+    checked += _expect_value(
+        messages_from_items([
+            user,
+            {"kind": "agentMessage", "id": "a3", "text": "模型调用失败：离线",
+             "status": "failed"},
+            agent,
+            {"kind": "userMessage", "id": "u4", "text": "继续"},
+        ]),
+        (UserMessage("你好"),
+         AssistantMessage(blocks=(TextBlock(text="回复"),)),
+         UserMessage("继续")),
+        "失败提示与正常助手顺序")
     for label, item in (
         ("运行中助手", {"kind": "agentMessage", "id": "a2", "text": "运行", "status": "running"}),
         ("失败助手", {"kind": "agentMessage", "id": "a3", "text": "失败", "status": "failed"}),

@@ -4197,7 +4197,7 @@ class ApplicationService:
             if status == "error":
                 message = runner.safe_error(exc)
                 try:
-                    runner.append_agent(thread_id, "回合执行失败：" + message)
+                    runner.append_agent(thread_id, "回合执行失败：" + message, status="failed")
                 except (OSError, ValueError):
                     pass
                 self._notify_runner(job, "session/error",
@@ -4312,8 +4312,9 @@ class ApplicationService:
                      if self.tool_bundle.offline_reply is not None else "当前未配置模型；请配置模型后继续任务。")
             if cancel is not None and cancel.is_set():
                 return "interrupted"
-            runner.append_agent(thread_id, reply)
-            return "blocked" if runner._blocked is not None else "completed"
+            blocked = runner._blocked is not None
+            runner.append_agent(thread_id, reply, status="failed" if blocked else None)
+            return "blocked" if blocked else "completed"
         finally:
             runner.tool_bridge.cancel_event = None
             runner._cancel = None
