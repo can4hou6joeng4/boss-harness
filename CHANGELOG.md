@@ -1,3 +1,10 @@
+## 0.2.0-rc.1233 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1226`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1226) 以来的候选交付，聚合 rc.1227–rc.1232 的六次源码合入：rc.1227 同步 rc.1226 发布状态与复验记录；rc.1228 会话用量弹窗与 CSV 说明列按 Unicode 码点截断；rc.1229 驾驶舱工具描述按 Unicode 码点截断；rc.1230 技能目录回执标识、名称与描述上限按 Unicode 码点校验；rc.1231 输入区历史调取 20000 字符上限按 Unicode 码点判断；rc.1232 技能目录问题清单标识与原因按 Unicode 码点校验。其中 rc.1228–rc.1232 为 5 项用户可见修复，rc.1227 为发布后状态同步。范围与验收见 [Issue #4631](https://github.com/can4hou6joeng4/boss-harness/issues/4631)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1233`）、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1233` 和 Python `0.2.0rc1233`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1232 - 2026-12-18
 
 - 技能目录问题清单的标识与原因按 Unicode 码点校验（[Issue #4629](https://github.com/can4hou6joeng4/boss-harness/issues/4629)）：桌面 `listSkills()` 读取 `skills/list` 的 `problems` 时，此前用 `item.id.length <= 200` 与 `item.reason.length <= 300` 按 UTF-16 码元过滤。内核 `SkillCatalog.scan()` 按 Python `len()`（Unicode 码点）截断超长目录名；当目录名超过 200 个码点且包含 emoji 等补充平面字符时，内核返回的问题 `id` 恰为 200 个码点、201 个 UTF-16 码元，桌面会把它静默丢弃。`problemsTruncated` 仍为 `false`，界面却看不到任何未加载项，用户失去坏目录的警示与原因。现在问题标识与原因的上下界都改用共享 `codePointLength()`（1–200 / 1–300 个码点）；空串、非字符串与空值继续过滤，旧内核缺省 `problems` 视为空数组，三个截断标记与 `skills` 条目校验不变。
