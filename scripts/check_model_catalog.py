@@ -15,9 +15,11 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = "apps/desktop/src/renderer/src/data/modelCatalog.ts"
+SHARED = "packages/shared/src/index.ts"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
@@ -247,19 +249,29 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 
 def _node_matrix() -> dict:
-    try:
-        result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / CATALOG)],
-            cwd=ROOT, capture_output=True, text=True, check=True,
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        target = folder / Path(CATALOG).name
+        target.write_text(
+            _read(CATALOG).replace('from "@boss-harness/shared"', 'from "./shared.ts"'),
+            encoding="utf-8",
         )
-    except FileNotFoundError:
-        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
-    except (OSError, subprocess.CalledProcessError) as error:
-        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
-        raise ValueError(
-            "Node 模型目录试算失败，请核对 Node.js 24+ 与 modelCatalog.ts"
-            + (f"：{detail[:200]}" if detail else "")
-        ) from None
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 模型目录试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 模型目录试算失败，请核对 Node.js 24+ 与 modelCatalog.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
     try:
         payload = json.loads(result.stdout)
     except ValueError:

@@ -12,9 +12,11 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/snapshotShape.ts"
+SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
@@ -119,21 +121,29 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 
 def _node_matrix() -> dict:
-    try:
-        result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET)],
-            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        target = folder / Path(TARGET).name
+        target.write_text(
+            _read(TARGET).replace('from "@boss-harness/shared"', 'from "./shared.ts"'),
+            encoding="utf-8",
         )
-    except FileNotFoundError:
-        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
-    except subprocess.TimeoutExpired:
-        raise ValueError("Node 会话快照试算超时") from None
-    except (OSError, subprocess.CalledProcessError) as error:
-        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
-        raise ValueError(
-            "Node 会话快照试算失败，请核对 Node.js 24+ 与 snapshotShape.ts"
-            + (f"：{detail[:200]}" if detail else "")
-        ) from None
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 会话快照试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 会话快照试算失败，请核对 Node.js 24+ 与 snapshotShape.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
     try:
         payload = json.loads(result.stdout)
     except ValueError:
