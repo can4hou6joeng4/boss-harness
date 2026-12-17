@@ -1,3 +1,9 @@
+## 0.2.0-rc.1203 - 2026-12-17
+
+- 平台登录面板在登录结束或重新打开后不再残留旧浏览器提示（[Issue #4571](https://github.com/can4hou6joeng4/boss-harness/issues/4571)）：`LoginBrowserPanel` 的 `controlError` 此前只在再次点击控制按钮时清空，`layoutError` 在浏览器不可用（`available` 为 `false`）时因布局 effect 提前返回而保留，`covered` 在观察器断开后也可能继续保持；登录成功、失败、取消或更换 `browserId` 后，面板仍会显示旧报错或「浏览器已暂时隐藏」。现在 `platformLoginState.ts` 新增 `loginPanelScope()`，按会话、浏览器实例、登录状态与可用性生成作用域；控制回执携带作用域且只采纳最新一次请求，布局 effect 入口清空遮挡与布局错误，遮挡提示只在浏览器可用时生效。同一尝试内的失败原因继续保留，旧回执不会写入新尝试或终态。
+- `scripts/check_platform_login.py` 扩展 `loginPanelScope()` 的 8 项行为与 `LoginBrowserPanel` 接线检查，补充桌面指南中的浏览器操作提示说明。
+- 源码候选更新为 npm `0.2.0-rc.1203` 和 Python `0.2.0rc1203`。本条不代表已发布。
+
 ## 0.2.0-rc.1202 - 2026-12-17
 
 - 平台登录取消、失败或风控阻断后不再显示旧身份（[Issue #4569](https://github.com/can4hou6joeng4/boss-harness/issues/4569)）：`PlatformLogin.update()` 此前用 `status.phase ?? this.status.phase` 与 `status.identity ?? this.status.identity` 合并状态；在等待扫码或保存阶段观察到官方页面身份后，取消登录、五分钟等待截止、保存失败、渲染进程退出或内核返回风控阻断只更新 `state` 与 `summary`，旧 `phase` / `identity` 被保留。`ConnectionSettings` 只要 `login.identity` 存在且不是 `unknown` 就显示「官方页面身份：求职者 / 招聘者」，导致已取消或失败的登录在设置页仍显示此前的页面身份。现在只有进行中（`opening` / `waiting` / `saving`）与成功（`succeeded`）保留已观察到的页面阶段与身份，其余终态清空；成功回执仍保留已观察到的身份提示，取消后迟到的成功回执不恢复已清空的身份，风控回执也不保留旧身份。

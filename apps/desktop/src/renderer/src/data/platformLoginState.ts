@@ -17,6 +17,22 @@ export const loginSettled = (status: PlatformLoginStatus): boolean =>
   ["succeeded", "blocked", "failed", "cancelled"].includes(status.state);
 
 /**
+ * 内置浏览器面板错误与遮挡状态的作用域。
+ *
+ * 操作结果只属于发起时的会话、浏览器实例、登录状态与页面可用性；
+ * 登录进入终态、重新打开浏览器或页面不可用后，旧提示不应继续显示。
+ */
+export function loginPanelScope(threadId: string, status?: PlatformLoginStatus): string {
+  return JSON.stringify([
+    threadId,
+    status?.threadId ?? "",
+    status?.browserId ?? "",
+    status?.state ?? "idle",
+    status?.browser?.available === true,
+  ]);
+}
+
+/**
  * 登录状态回执的形状校验。
  *
  * 主进程广播与 `platformLogin` 调用回执进入界面状态前都要逐项核对：

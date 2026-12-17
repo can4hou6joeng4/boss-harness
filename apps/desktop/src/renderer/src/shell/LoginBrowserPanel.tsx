@@ -3,21 +3,25 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { PlatformLoginAction, PlatformLoginStatus } from "@boss-harness/protocol";
 import { IconCheck, IconChevronRight, IconClose, IconLock } from "../components/Icons";
 import { harnessErrorText } from "../data/harnessBridge";
+import { loginPanelScope } from "../data/platformLoginState";
 
 export function LoginBrowserPanel({ status, threadId, expanded, onToggleExpanded, onClose, onRetry }: {
   status?: PlatformLoginStatus; threadId: string; expanded: boolean; onToggleExpanded: () => void; onClose: () => void; onRetry: () => void;
 }): JSX.Element {
   const slot = useRef<HTMLDivElement>(null);
+  const controlAttempt = useRef(0);
   const [covered, setCovered] = useState(false);
-  const [controlError, setControlError] = useState("");
+  const [controlError, setControlError] = useState<{ scope: string; message: string } | null>(null);
   const [layoutError, setLayoutError] = useState("");
   const browserId = status?.browserId;
   const available = Boolean(status?.browser?.available && ["waiting", "saving"].includes(status.state));
+  const scope = loginPanelScope(threadId, status);
   // The native page sits above HTML. Never leave it over a modal, menu, or another thread.
   useLayoutEffect(() => {
+    setCovered(false);
+    setLayoutError("");
     if (!window.boss || !browserId || !available) return;
     let alive = true, frame = 0, previous = "";
-    setLayoutError("");
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -56,10 +60,17 @@ export function LoginBrowserPanel({ status, threadId, expanded, onToggleExpanded
   }, [threadId, browserId, available]);
   const control = (action: PlatformLoginAction) => {
     if (!browserId) return;
-    setControlError("");
+    const request = ++controlAttempt.current;
+    const actionScope = loginPanelScope(threadId, status);
+    setControlError(null);
     // 内置浏览器操作失败通常是会话已关闭或页面已销毁；保留内核/进程给出的原因才能对症处理。
-    void window.boss.platformLogin(action, { threadId, browserId }).catch(cause => setControlError(`浏览器操作未完成：${harnessErrorText(cause)}。请检查连接后重试。`));
+    void window.boss.platformLogin(action, { threadId, browserId }).catch(cause => {
+      if (controlAttempt.current !== request) return;
+      setControlError({ scope: actionScope, message: `浏览器操作未完成：${harnessErrorText(cause)}。请检查连接后重试。` });
+    });
   };
+  const controlMessage = controlError?.scope === scope ? controlError.message : "";
+  const coveredNow = covered && available;
   const connected = status?.state === "succeeded";
   const failed = status?.state === "failed" || status?.state === "blocked";
   const cancelled = status?.state === "cancelled";
@@ -74,9 +85,9 @@ export function LoginBrowserPanel({ status, threadId, expanded, onToggleExpanded
       <div className="login-browser-address"><IconLock size={12} /><span>www.zhipin.com</span><small>官方页面</small></div>
     </div>
     {layoutError && <p className="login-browser-control-error" role="status">{layoutError}</p>}
-    {controlError && <p className="login-browser-control-error" role="alert">{controlError}</p>}
+    {controlMessage && <p className="login-browser-control-error" role="alert">{controlMessage}</p>}
     <div className="login-browser-viewport" ref={slot}>
-      {(!available || failed || covered) && <div className="login-browser-placeholder"><span className="login-browser-placeholder-icon">{connected ? <IconCheck size={28} /> : <IconLock size={26} />}</span><h3>{covered ? "浏览器已暂时隐藏" : connected ? "账号已连接" : failed ? "登录还未完成" : cancelled ? "本次登录已取消" : "正在打开官方页面"}</h3><p>{covered ? "关闭当前菜单或弹窗后，官方页面会在这里恢复。" : connected ? "登录态已保存。返回会话后，可按账号身份继续使用工具。" : failed || cancelled ? status?.summary : "登录页面在隔离的浏览器中打开。"}</p>{(failed || cancelled) && <button type="button" className="solid-button" onClick={onRetry}>重新打开</button>}{connected && <button type="button" className="solid-button" onClick={onClose}>返回当前会话</button>}</div>}
+      {(!available || failed || coveredNow) && <div className="login-browser-placeholder"><span className="login-browser-placeholder-icon">{connected ? <IconCheck size={28} /> : <IconLock size={26} />}</span><h3>{coveredNow ? "浏览器已暂时隐藏" : connected ? "账号已连接" : failed ? "登录还未完成" : cancelled ? "本次登录已取消" : "正在打开官方页面"}</h3><p>{coveredNow ? "关闭当前菜单或弹窗后，官方页面会在这里恢复。" : connected ? "登录态已保存。返回会话后，可按账号身份继续使用工具。" : failed || cancelled ? status?.summary : "登录页面在隔离的浏览器中打开。"}</p>{(failed || cancelled) && <button type="button" className="solid-button" onClick={onRetry}>重新打开</button>}{connected && <button type="button" className="solid-button" onClick={onClose}>返回当前会话</button>}</div>}
     </div>
     <footer className="login-browser-footer"><span className={status?.browser?.loading ? "is-loading" : ""} /><span>{footer}</span><span className="login-browser-footer-hint">{available && "用 BOSS 直聘 App 扫码，选择已有身份"}</span><button type="button" onClick={onClose}>返回会话</button></footer>
   </aside>;
