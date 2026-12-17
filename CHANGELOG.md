@@ -1,3 +1,10 @@
+## 0.2.0-rc.1214 - 2026-12-18
+
+- 删除聊天确认框的本机清理计数使用千分位（[Issue #4593](https://github.com/can4hou6joeng4/boss-harness/issues/4593)）：`deleteCleanupSummary` 此前直接把附件、已选技能与消息反馈的原始数字插入确认文案。单条本机反馈存储最多保留 2,000 条，同一会话超过 999 条时会显示「2000 条消息反馈」，与渲染层统一的 `formatCount` 中文千分位口径不一致。现在附件、已选技能与消息反馈计数都经 `@boss-harness/shared` 的 `formatCount`，1,200 条反馈显示为「1,200 条消息反馈」；类别顺序、仅统计当前会话、无效键跳过与无内容时返回空数组的行为不变。
+- `scripts/check_delete_cleanup_summary.py` 的结构检查固定 `formatCount` 导入与三处调用，行为用例由 11 项扩展到 13 项，新增 999 不加分隔符与 1,200 使用千分位的边界；`scripts/check_format_count.py` 将删除清理清单纳入统一计数口径的结构核对；同步技术参考的说明与计数。README 与使用指南正文不变（使用指南仅随候选版本更新版本行）。
+- 验证：`python3 scripts/check_delete_cleanup_summary.py`（10 项结构、13 项行为）与 `python3 scripts/check_format_count.py`（114 项结构、12 项计数行为、18 项附件大小行为）通过；完整 366 项 `npm run check`（版本输出 `0.2.0rc1214`）、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1214` 和 Python `0.2.0rc1214`。本条不代表已发布。
+
 ## 0.2.0-rc.1213 - 2026-12-18
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1212 发布记录与复验范围（[Issue #4591](https://github.com/can4hou6joeng4/boss-harness/issues/4591)）：远程 annotated tag（对象 `27fca0321ca2b95520d60549d86384a0a248ab8a`）指向发布提交 `a6d879351cb4d35d5b758fa360c3d92586122817`，发布准备见 Issue #4589 / PR #4590，该提交的 8 项远程检查、主干 Build（50096301834）与 Dependency Graph（50096306213）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；两份分发包在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1212`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。

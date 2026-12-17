@@ -47,6 +47,7 @@ APP = "apps/desktop/src/renderer/src/App.tsx"
 HARNESS_REPLICA = "apps/desktop/src/renderer/src/data/harnessReplica.ts"
 CONVERSATION_AREA = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 WORKSPACE_SKILLS = "apps/desktop/src/renderer/src/components/WorkspaceSkills.tsx"
+DELETE_CLEANUP = "apps/desktop/src/renderer/src/data/deleteCleanup.ts"
 
 SHARED_FRAGMENTS = (
     "export function formatCount(value: number): string {",
@@ -209,6 +210,13 @@ WORKSPACE_SKILLS_FRAGMENTS = (
     '`${formatCount(filteredProblems.length)} 个未加载项匹配筛选` : `${formatCount(props.problems.length)} 个技能未能加载`',
 )
 
+DELETE_CLEANUP_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    "if (draft.attachments.length > 0) parts.push(`${formatCount(draft.attachments.length)} 个附件`);",
+    "if (skillCount > 0) parts.push(`${formatCount(skillCount)} 项已选技能`);",
+    "if (feedbackCount > 0) parts.push(`${formatCount(feedbackCount)} 条消息反馈`);",
+)
+
 ATTACHMENT_FRAGMENTS = (
     "const KILOBYTE = 1000;",
     "export function attachmentSizeText(bytes: number): string {",
@@ -331,6 +339,7 @@ def _structure() -> int:
     checked += _require(HARNESS_REPLICA, HARNESS_REPLICA_FRAGMENTS)
     checked += _require(CONVERSATION_AREA, CONVERSATION_AREA_FRAGMENTS)
     checked += _require(WORKSPACE_SKILLS, WORKSPACE_SKILLS_FRAGMENTS)
+    checked += _require(DELETE_CLEANUP, DELETE_CLEANUP_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
     checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
     cockpit = _read(COCKPIT)

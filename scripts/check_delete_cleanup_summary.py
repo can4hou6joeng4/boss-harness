@@ -17,20 +17,23 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/deleteCleanup.ts"
+SHARED = "packages/shared/src/index.ts"
 STORAGE = "apps/desktop/src/renderer/src/data/uiStorage.ts"
 FEEDBACK = "apps/desktop/src/renderer/src/data/messageFeedback.ts"
 DRAFT = "apps/desktop/src/renderer/src/data/composerDraft.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
     'import type { ComposerDraft } from "./composerDraft";',
     'import type { MessageFeedbackStore } from "./messageFeedback";',
     'import { parseFeedbackEntryKey } from "./messageFeedback";',
     "export function deleteCleanupSummary(draft: ComposerDraft | undefined, feedback: MessageFeedbackStore, threadId: string): string[] {",
     'if (draft.text.trim()) parts.push("未发送正文");',
-    "if (draft.attachments.length > 0) parts.push(`${draft.attachments.length} 个附件`);",
-    "if (skillCount > 0) parts.push(`${skillCount} 项已选技能`);",
+    "if (draft.attachments.length > 0) parts.push(`${formatCount(draft.attachments.length)} 个附件`);",
+    "if (skillCount > 0) parts.push(`${formatCount(skillCount)} 项已选技能`);",
     "if (parseFeedbackEntryKey(key)?.[0] === threadId) feedbackCount += 1;",
+    "if (feedbackCount > 0) parts.push(`${formatCount(feedbackCount)} 条消息反馈`);",
 )
 
 NODE_SCRIPT = r"""
@@ -38,6 +41,9 @@ import { pathToFileURL } from "node:url";
 const { deleteCleanupSummary } = await import(pathToFileURL(process.argv[1]).href);
 const draft = (extra) => ({ id: "d", text: "", textVersion: 1, attachments: [], pendingReads: 0, ...extra });
 const attachment = (id) => ({ id, name: id + ".txt", text: "x", size: 1 });
+const feedback = (count, threadId = "t1") => Object.fromEntries(
+  Array.from({ length: count }, (_, index) => [JSON.stringify([threadId, "m" + index]), "up"]),
+);
 const cases = [
   JSON.stringify(deleteCleanupSummary(undefined, {}, "t1")) === "[]",
   JSON.stringify(deleteCleanupSummary(draft({ text: "   " }), {}, "t1")) === "[]",
@@ -56,11 +62,13 @@ const cases = [
   JSON.stringify(deleteCleanupSummary(draft({ text: "hi" }), { '["t2","m1"]': "up" }, "t1")) === '["未发送正文"]',
   JSON.stringify(deleteCleanupSummary(draft({ text: "hi" }), { bad: "up", '["t1","m1"]': "up" }, "t1"))
     === '["未发送正文","1 条消息反馈"]',
+  JSON.stringify(deleteCleanupSummary(draft(), feedback(999), "t1")) === '["999 条消息反馈"]',
+  JSON.stringify(deleteCleanupSummary(draft(), feedback(1200), "t1")) === '["1,200 条消息反馈"]',
 ];
 process.stdout.write(JSON.stringify({ cases }));
 """
 
-EXPECTED_CASES = (True,) * 11
+EXPECTED_CASES = (True,) * 13
 LABELS = {"cases": "用例"}
 
 
@@ -86,6 +94,7 @@ def _node_matrix() -> dict:
         target = folder / "deleteCleanup.ts"
         target.write_text(
             _read(TARGET)
+            .replace('from "@boss-harness/shared"', f'from "{(ROOT / SHARED).as_uri()}"')
             .replace('from "./composerDraft"', f'from "{(ROOT / DRAFT).as_uri()}"')
             .replace('from "./messageFeedback"', 'from "./messageFeedback.ts"'),
             encoding="utf-8",
@@ -136,8 +145,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_delete_cleanup_summary.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_delete_cleanup_summary.py")
-    if "共 8 项结构、11 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_delete_cleanup_summary.py 检查 8 项结构、11 项行为")
+    if "共 10 项结构、13 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_delete_cleanup_summary.py 检查 10 项结构、13 项行为")
     return 2
 
 

@@ -1,3 +1,4 @@
+import { formatCount } from "@boss-harness/shared";
 import type { ComposerDraft } from "./composerDraft";
 import type { MessageFeedbackStore } from "./messageFeedback";
 import { parseFeedbackEntryKey } from "./messageFeedback";
@@ -14,15 +15,15 @@ export function deleteCleanupSummary(draft: ComposerDraft | undefined, feedback:
   const parts: string[] = [];
   if (draft) {
     if (draft.text.trim()) parts.push("未发送正文");
-    if (draft.attachments.length > 0) parts.push(`${draft.attachments.length} 个附件`);
+    if (draft.attachments.length > 0) parts.push(`${formatCount(draft.attachments.length)} 个附件`);
     const skillCount = (draft.skillIds ?? []).length;
-    if (skillCount > 0) parts.push(`${skillCount} 项已选技能`);
+    if (skillCount > 0) parts.push(`${formatCount(skillCount)} 项已选技能`);
     if (draft.pendingReads > 0) parts.push("正在读取的附件");
   }
   let feedbackCount = 0;
   for (const key of Object.keys(feedback)) {
     if (parseFeedbackEntryKey(key)?.[0] === threadId) feedbackCount += 1;
   }
-  if (feedbackCount > 0) parts.push(`${feedbackCount} 条消息反馈`);
+  if (feedbackCount > 0) parts.push(`${formatCount(feedbackCount)} 条消息反馈`);
   return parts;
 }
