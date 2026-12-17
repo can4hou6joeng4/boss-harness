@@ -1,3 +1,10 @@
+## 0.2.0-rc.1222 - 2026-12-18
+
+- 长会话的回合序号统一使用千分位（[Issue #4609](https://github.com/can4hou6joeng4/boss-harness/issues/4609)）：分支端点此前直接拼接 `endpoint.depth`，超过 999 回合的线性会话会显示「第 1001 回合」；当前分支列表的「第 N 回合之后」、会话用量弹窗中摘要任务 / 每回合用量 / 复制 CSV 共用的回合标签，以及从消息「从这里重新开始」打开分支弹窗时的初始目标前序回合与消息序号也未分组。现在这些回合序号统一经 `@boss-harness/shared` 的 `formatCount`，小于 1,000 保持原样，达到 1,000 显示中文千分位；回合计算方式、分支切换目标、用量统计范围、CSV 转义与未知值回退不变。
+- `scripts/check_format_count.py` 固定分支端点深度、当前分支「第 N 回合之后」、用量回合标签与初始分支目标的 `formatCount` 调用，并反向断言旧裸拼接不再出现；Node 计数行为新增 `1001 → 1,001` 的千分位用例（124 项结构、13 项计数行为、18 项附件大小行为）；同步技术参考。
+- 验证：临时 `SessionStore` 写入 1,001 个已完成回合后，`list_branches()` 返回端点 `depth = 1001`，确认旧界面会显示未分组的「第 1001 回合」；`python scripts/check_format_count.py`（124 项结构、13 项计数行为、18 项附件大小行为）、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1222`）、`npm run typecheck`、`npm run build`、`git diff --check` 与 `check_versions.py` 通过。未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1222` 和 Python `0.2.0rc1222`。本条不代表已发布。
+
 ## 0.2.0-rc.1221 - 2026-12-18
 
 - CLI 失败回执的诊断字段不再把上游回显的凭据写入会话记录或模型上下文（[Issue #4607](https://github.com/can4hou6joeng4/boss-harness/issues/4607)）：`BossCliTool.call()` 接受合法七键信封后，直接把 `error` / `data` / `hints` / `pagination` 原样放进 `ToolResult`；失败信封的 `error.message`、`recovery_action`、`details` 或 `hints` / `data` 若含上游回显的 `Authorization: Bearer ...`、Cookie、赋值式凭据或带 userinfo 的代理 URL，`summarize_result()` 只保护摘要文本，`Agent.finish_tool_call()` 落盘的 `result` 与 `model_result()` 投影仍保留明文；`hr chat` 摘要暂停投影保留的 `data` / `hints` / `pagination` 同样绕过脱敏。现在新增 `_redact_envelope_values()` 递归脱敏字符串值，仅对失败回执的四个字段调用（保留键名、数值、布尔值、数组顺序、`error.code`、`outcome_unknown: true` 等状态语义）；操作身份、风险与暂停判定仍在脱敏前基于原始信封完成，成功业务数据与仅留在内存的原始输出 `raw` 不变。
