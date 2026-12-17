@@ -1,3 +1,9 @@
+## 0.2.0-rc.1220 - 2026-12-18
+
+- 同步 [项目状态](docs/STATUS.md) 的 rc.1219 发布记录与复验范围（[Issue #4605](https://github.com/can4hou6joeng4/boss-harness/issues/4605)）：远程 annotated tag（对象 `67903833ee3213389b5504d4059e9e6100ef5201`）指向发布提交 `5efe5cc61bb2d3e395718f561f21001ebdef8fa1`，发布准备见 Issue #4603 / PR #4604，该提交的 8 项远程检查、主干 Build（50115322251）与 Dependency Graph（50115335020）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；两份分发包在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1219`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。
+- 「已具备」补充本批稳定能力：生命周期 hook 与请求策略预览先完整脱敏再截断、PEM 私钥规则采用不跨越下一次 `BEGIN` 的有界匹配、CLI 空 stdout 的错误预览先完整脱敏再截断、导出工具参数键名与用量标识先脱敏再截断、默认导出对工具参数键名打码个人信息并保持 `includeToolResults=true` 的既有口径，以及删除聊天确认框本机清理计数使用中文千分位。README 保持稳定事实与导航，不追加版本更新说明。
+- 源码候选更新为 npm `0.2.0-rc.1220` 和 Python `0.2.0rc1220`。本条为发布后状态同步，不代表另一次发布，也不改变运行时行为或协议。
+
 ## 0.2.0-rc.1219 - 2026-12-18
 
 - 准备自实际预发布 [`v0.2.0-rc.1212`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1212) 以来的候选交付，聚合 rc.1213–rc.1218 的六次源码合入：rc.1213 同步 rc.1212 发布状态与复验范围；rc.1214 删除聊天确认框的本机清理计数统一使用中文千分位；rc.1215 生命周期 hook 与请求策略预览先完整脱敏再截断，并把 PEM 私钥规则改为不跨越下一次 `BEGIN` 的有界匹配；rc.1216 空 stdout 的 stderr 错误消息先脱敏再截断；rc.1217 导出参数键名与用量标识先脱敏再截断；rc.1218 默认导出对工具参数键名按默认口径打码个人信息。其中 rc.1214–rc.1218 为 5 项用户可见修复，rc.1213 为发布后状态同步。范围与验收见 [Issue #4603](https://github.com/can4hou6joeng4/boss-harness/issues/4603)。
