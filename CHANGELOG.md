@@ -1,3 +1,9 @@
+## 0.2.0-rc.1213 - 2026-12-18
+
+- 同步 [项目状态](docs/STATUS.md) 的 rc.1212 发布记录与复验范围（[Issue #4591](https://github.com/can4hou6joeng4/boss-harness/issues/4591)）：远程 annotated tag（对象 `27fca0321ca2b95520d60549d86384a0a248ab8a`）指向发布提交 `a6d879351cb4d35d5b758fa360c3d92586122817`，发布准备见 Issue #4589 / PR #4590，该提交的 8 项远程检查、主干 Build（50096301834）与 Dependency Graph（50096306213）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；两份分发包在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1212`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 366 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。
+- 「已具备」补充本批稳定能力：模型配置写入使用进程内唯一临时名、`wx` 排他创建、0600 权限与原子替换；平台登录打开失败时按会话收起本次尝试的分栏；CLI 2.0 的 `INVALID_PARAM` 失败回执接受合法祖先命名空间与入口诊断根 `boss`；本地 CLI 连接检查不再固定宣称 v1 JSON 契约；缺失登录态在平台在线验证前先阻断。README 保持稳定事实与导航，不追加版本更新说明。
+- 源码候选更新为 npm `0.2.0-rc.1213` 和 Python `0.2.0rc1213`。本条为发布后状态同步，不代表另一次发布，也不改变运行时行为或协议。
+
 ## 0.2.0-rc.1212 - 2026-12-17
 
 - 准备自实际预发布 [`v0.2.0-rc.1205`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1205) 以来的候选交付，聚合 rc.1206–rc.1211 的六次源码合入：rc.1206 同步 rc.1205 发布状态与复验记录；rc.1207 模型配置写入不再使用固定 `.tmp` 临时路径；rc.1208 平台登录打开失败后不再残留空白浏览器分栏；rc.1209 CLI 2.0 的 `INVALID_PARAM` 失败回执接受合法祖先命名空间与入口诊断根 `boss`；rc.1210 本地连接检查不再固定宣称 v1 JSON 契约；rc.1211 缺失登录态在平台在线验证前先阻断。其中 rc.1207–rc.1211 为 5 项用户可见修复，rc.1206 为发布后状态同步。范围与验收见 [Issue #4589](https://github.com/can4hou6joeng4/boss-harness/issues/4589)。
