@@ -39,6 +39,7 @@ from boss_harness.session_export import (  # noqa: E402
     PII_MARK,
     SECRET_MARK,
     Redactor,
+    _Exporter,
     _continues_path,
     _harness_notice,
     _known_paths,
@@ -69,7 +70,7 @@ REDACTION_FRAGMENTS = (
     "return [(turn_id, self._scrub_json(unit, personal=False)) for turn_id, unit in units]",
     # 摘要任务标识与用量明细中的任务/回合标识同样打码个人信息，与 entryId 等一致。
     "return self.redactor.personal(self.redactor.sensitive(identifier))",
-    "out[key] = self.redactor.personal(self.redactor.sensitive(value[:128]))",
+    "out[key] = self.redactor.personal(self.redactor.sensitive(value))[:128]",
 )
 PATH_SEGMENT_FRAGMENTS = (
     # 末段提取同时剥离两种分隔符，否则 Windows 路径的尾分隔符会把末段判为空。
@@ -186,7 +187,7 @@ TOOL_PROJECTION = (
     'DEPTH_MARK = "[嵌套层级超出显示上限]"',
     'if _depth > MAX_SCRUB_DEPTH:',
     "for key, value in list(arguments.items())[:40]:",
-    "name = str(key)[:64]",
+    "name = self.redactor.sensitive(str(key))[:64]",
     "elif key in _SAFE_ARGUMENTS and (isinstance(value, (int, float, bool)) or value is None",
     'out[name] = f"{OMITTED}（{_describe_value(value, self.redactor)}）"',
     'return f"列表 {len(value):,} 项"',
@@ -1101,6 +1102,44 @@ def _export_thread_checks() -> int:
              _harness_notice({"kind": "agentMessage", "text": "旧记录"}),
              _harness_notice({"kind": "userMessage", "status": "failed"})),
             (True, False, False, False, False, False, False), "提示判定边界")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        redaction_id = store.create("键名脱敏")["id"]
+        store.append(redaction_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        url_key = "k" * 50 + "https://alice:s3cr3t@example.test/x"
+        pem_key = "k" * 40 + "-----BEGIN RSA PRIVATE KEY-----\n" + "M" * 64 + "\n-----END RSA PRIVATE KEY-----"
+        store.append(redaction_id, Entry(
+            type="item", id="item-keys",
+            payload={"kind": "toolCall", "turnId": "turn-1", "toolName": "boss_geek",
+                     "status": "completed", "toolArguments": {url_key: "a", pem_key: "b"},
+                     "result": {"ok": True}}))
+        for include in (False, True):
+            exported = export_thread(
+                store, redaction_id, branch=False, fmt="json", include_tool_results=include,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            arguments = json.loads(exported["content"])["turns"][0]["entries"][0]["arguments"]
+            checked += _expect_value(
+                (any("alice" in key for key in arguments), "PRIVATE KEY" in exported["content"],
+                 any(len(key) > 64 for key in arguments)),
+                (False, False, False), f"参数键名先脱敏再截断（includeToolResults={include}）")
+            checked += _expect_value(
+                (exported["redactions"]["secrets"], "[已脱敏:凭据]" in exported["content"]),
+                (2, True), f"参数键名脱敏计数（includeToolResults={include}）")
+        exporter = _Exporter(store, redaction_id, branch=False, include_tool_results=False,
+                             redactor=Redactor(secrets=[], paths=[]))
+        long_url = "j" * 112 + "https://alice:s3cr3t@example.test/x"
+        long_pem = "z" * 140 + "-----BEGIN RSA PRIVATE KEY-----\n" + "M" * 64 + "\n-----END RSA PRIVATE KEY-----"
+        scrubbed = exporter._scrub_usage(
+            {"jobId": long_pem, "turnId": long_url, "throughTurnId": "turn-1"})
+        checked += _expect_value(
+            (scrubbed["jobId"], scrubbed["turnId"], scrubbed["throughTurnId"]),
+            ("z" * 128, "[已打码:候选人信息]/x", "turn-1"),
+            "用量标识先脱敏再截断")
+        checked += _expect_value(
+            (len(scrubbed["jobId"]), "PRIVATE KEY" in scrubbed["jobId"], "alice" in scrubbed["turnId"],
+             exporter.redactor.counts["secrets"], exporter.redactor.counts["personalInfo"]),
+            (128, False, False, 2, 1), "用量标识长度与脱敏计数")
     return checked
 
 
