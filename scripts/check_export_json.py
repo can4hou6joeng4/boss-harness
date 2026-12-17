@@ -172,6 +172,10 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         (document["turns"][0]["name"], document["turns"][0]["entries"][0]["kind"]),
         ("t1", "userInput"), "回合记录")
+    indexed = json.loads(_render(units=[_unit("turn", "t1001", index=1001)], total_units=1))
+    checked += _expect_value(
+        (type(indexed["turns"][0]["index"]), indexed["turns"][0]["index"]),
+        (int, 1001), "回合序号保持数值")
     checked += _expect_value(document["truncated"], False, "未截断标记")
     checked += _expect_value(
         (document["exportedEntries"], document["totalEntries"], document["maxBytes"]),

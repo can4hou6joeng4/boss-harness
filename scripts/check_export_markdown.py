@@ -59,6 +59,7 @@ EXPORT_FRAGMENTS = (
     "f\"开始：{_inline_text(unit['startedAt'] or '—')}\"",
     "f\"结束：{_inline_text(unit['completedAt'] or '—')}\"",
     "；回合 {meta['turnCount']:,} 个",
+    "## 回合 {unit['index']:,} ·",
     "_inline_text(unit['provider'] or '—')",
     "_inline_text(unit['model'])",
     "_inline_code(unit['failureCode'])",
@@ -190,6 +191,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(_fence("a\nb"), "```text\na\nb\n```", "围栏保留换行")
     checked += _label_checks()
     checked += _notice_checks()
+    checked += _turn_checks()
     return checked
 
 
@@ -232,6 +234,40 @@ def _notice_checks() -> int:
     checked += _expect_value(
         "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；" in rendered,
         True, "来源说明")
+    return checked
+
+
+def _turn_checks() -> int:
+    # 回合标题与文首回合总数使用同一中文千分位口径；JSON 的 index 数值不受影响。
+    meta = {
+        "view": "branch", "toolResults": "omitted", "threadId": "thread-1", "title": "会话标题",
+        "exportedAt": "2026-01-01T00:00:00Z", "serverVersion": "0.0.0-check",
+        "protocolVersion": "0.2.0", "turnCount": 1001,
+        "usage": {"source": "provider", "totals": {"requests": 0},
+                  "summaryTasks": {"requests": 0}, "summaryJobs": [], "summaryJobCount": 0},
+    }
+    counts = {"secrets": 0, "environment": 0, "paths": 0, "personalInfo": 0}
+    queue = {"totalItems": 0, "items": []}
+
+    def turn(index: int) -> tuple[str, dict]:
+        turn_id = f"turn-{index}"
+        return turn_id, {
+            "kind": "turn", "index": index, "turnId": turn_id, "status": "completed",
+            "startedAt": "2026-01-01T00:00:00Z", "completedAt": "2026-01-01T00:00:01Z",
+            "provider": None, "model": None, "onCurrentBranch": True, "failureCode": None,
+            "compactionPolicy": {}, "skillIds": [], "usageLabel": _usage_line(None),
+        }
+
+    units = [turn(999), turn(1001)]
+    rendered = _render_markdown(meta, units, counts, len(units), 4096, queue)
+    checked = 0
+    checked += _expect_value("回合 1,001 个" in rendered, True, "文首回合总数")
+    checked += _expect_value(
+        "## 回合 999 · `turn-999` · 已完成" in rendered, True, "三位回合标题")
+    checked += _expect_value(
+        "## 回合 1,001 · `turn-1001` · 已完成" in rendered, True, "四位回合标题")
+    checked += _expect_value(
+        "## 回合 1001 ·" in rendered, False, "四位回合标题不再裸写")
     return checked
 
 
@@ -370,7 +406,8 @@ def check_export_markdown() -> int:
     # 反向断言：围栏不得退回固定三个反引号/波浪线，正文不得再经单行中和，
     # 行内代码不得改用会插入反斜杠的正文转义。
     for forbidden in ('marker = "```"', 'marker = "~~~"', 'return "```" +', "_inline_text(_fence",
-                      '_inline_text(unit["text"]', 'return "`" + _inline_text(value) + "`"'):
+                      '_inline_text(unit["text"]', 'return "`" + _inline_text(value) + "`"',
+                      "## 回合 {unit['index']} ·"):
         if forbidden in export:
             raise ValueError(f"{EXPORT} 的 Markdown 渲染不得包含 {forbidden}")
     return checked + 1 + _behavior_checks()

@@ -949,7 +949,7 @@ def _result_facts(result: dict) -> list[str]:
 def _render_unit(unit: dict, view_log: bool) -> str:
     kind = unit["kind"]
     if kind == "turn":
-        lines = [f"## 回合 {unit['index']} · {_inline_code(unit['turnId'])} · "
+        lines = [f"## 回合 {unit['index']:,} · {_inline_code(unit['turnId'])} · "
                  f"{_turn_status_label(unit['status'])}", ""]
         meta = [f"开始：{_inline_text(unit['startedAt'] or '—')}",
                 f"结束：{_inline_text(unit['completedAt'] or '—')}"]
@@ -1280,7 +1280,7 @@ def _turn_heading_html(unit: dict, view_log: bool) -> str:
         meta.append("本回合技能：" + "、".join(unit["skillIds"]))
     return "".join([
         f'<section class="turn">',
-        f'<h2>回合 {unit["index"]} · <code>{_h(unit["turnId"])}</code> <span class="badge">{_h(status)}</span></h2>',
+        f'<h2>回合 {unit["index"]:,} · <code>{_h(unit["turnId"])}</code> <span class="badge">{_h(status)}</span></h2>',
         f'<p class="turn-meta">{"；".join(_h(item) for item in meta)}</p>',
         f'<p class="turn-meta">用量（provider 上报，不估算、不计价）：{_h(unit["usageLabel"])}</p>',
     ])
