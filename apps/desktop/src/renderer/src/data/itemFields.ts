@@ -7,7 +7,7 @@
  */
 import type { ApprovalState, ThreadItem } from "@boss-harness/protocol";
 
-const TOOL_STATUSES = new Set<NonNullable<ThreadItem["status"]>>(["running", "completed", "failed"]);
+const ITEM_STATUSES = new Set<NonNullable<ThreadItem["status"]>>(["running", "completed", "failed"]);
 const TOOL_EXECUTION_STATES = new Set<NonNullable<ThreadItem["executionState"]>>([
   "queued", "pending_approval", "approved", "not_approved", "executing",
   "completed", "failed", "not_executed", "outcome_unknown",
@@ -40,10 +40,15 @@ export function itemToolName(value: unknown): string {
   return typeof value === "string" && value ? value : "tool";
 }
 
-/** 校验事件或条目里的工具状态；未知值按缺失处理，不把内核新增状态当成已知。 */
-export function toolStatus(value: unknown): ThreadItem["status"] {
-  return typeof value === "string" && TOOL_STATUSES.has(value as NonNullable<ThreadItem["status"]>)
+/** 校验事件或条目里的状态；未知值按缺失处理，不把内核新增状态当成已知。 */
+export function messageStatus(value: unknown): ThreadItem["status"] {
+  return typeof value === "string" && ITEM_STATUSES.has(value as NonNullable<ThreadItem["status"]>)
     ? value as NonNullable<ThreadItem["status"]> : undefined;
+}
+
+/** 工具与消息共用同一状态枚举；分别命名以保留调用点语义。 */
+export function toolStatus(value: unknown): ThreadItem["status"] {
+  return messageStatus(value);
 }
 
 export function toolExecutionState(value: unknown): ThreadItem["executionState"] {

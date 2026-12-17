@@ -168,6 +168,8 @@ export interface MessageItem {
   turnId?: string;
   contextEdit?: { entryId?: string; excluded: boolean };
   role: "user" | "agent";
+  /** 助手条目的终态；失败或阻断提示不进入后续模型上下文。旧记录缺省。 */
+  status?: ThreadItem["status"];
   content?: string;
   paragraphs?: string[];
   bullets?: string[];

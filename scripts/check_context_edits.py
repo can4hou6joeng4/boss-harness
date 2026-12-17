@@ -12,16 +12,23 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/context.py"
+ITEM_FIELDS = "apps/desktop/src/renderer/src/data/itemFields.ts"
+MOCK_DATA = "apps/desktop/src/renderer/src/data/mockData.ts"
+BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
+EVENTS = "apps/desktop/src/renderer/src/data/harnessEvents.ts"
+CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.context import (  # noqa: E402
-    ContextService, _context_edit, _is_one_of, _public_checkpoint)
+    ContextService, _context_edit, _is_one_of, _public_checkpoint, messages_from_items)
 from boss_harness.session import Entry, SessionStore  # noqa: E402
 
 ACTIVE_SUMMARY_ORDER = (
@@ -92,8 +99,40 @@ READ_FRAGMENTS = (
     'reason = "只能编辑已经结束回合中的消息。"',
     'elif item.get("kind") == "agentMessage" and item.get("status") == "running":',
     'reason = "不能编辑仍在生成的助手消息。"',
+    'elif item.get("kind") == "agentMessage" and item.get("status") == "failed":',
+    'reason = "该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"',
     '"canEdit": reason is None, "reason": reason}',
 )
+MESSAGE_FRAGMENTS = (
+    ("/** 助手条目的终态；失败或阻断提示不进入后续模型上下文。旧记录缺省。 */", MOCK_DATA),
+    ('status?: ThreadItem["status"];', MOCK_DATA),
+    ("export function messageStatus(value: unknown): ThreadItem[\"status\"] {", ITEM_FIELDS),
+    ("export function toolStatus(value: unknown): ThreadItem[\"status\"] {", ITEM_FIELDS),
+    ("return messageStatus(value);", ITEM_FIELDS),
+    ("const status = messageStatus(item.status);", BRIDGE),
+    ('role: "agent", ...(status ? { status } : {}), paragraphs: text ? [text] : [],', BRIDGE),
+    ("const status = messageStatus(params.status);", EVENTS),
+    ("thinking: itemText(params.thinking) ?? before?.thinkingContent, status });", EVENTS),
+    ("if (status) item.status = status; else delete item.status;", EVENTS),
+    ('const canEditContext = (item: MessageItem) => !simulateLocal && !running && item.status !== "failed"', CONVERSATION),
+    ('{item.status === "failed" && !item.contextEdit && <span className="context-edit-badge excluded">失败或阻断提示，不会进入后续模型上下文</span>}', CONVERSATION),
+)
+
+STATUS_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { messageStatus } = await import(pathToFileURL(process.argv[1]).href);
+const cases = [
+  messageStatus("running") === "running",
+  messageStatus("completed") === "completed",
+  messageStatus("failed") === "failed",
+  messageStatus("queued") === undefined,
+  messageStatus("") === undefined,
+  messageStatus(null) === undefined,
+  messageStatus({ status: "failed" }) === undefined,
+  messageStatus(1) === undefined,
+];
+process.stdout.write(JSON.stringify({ cases }));
+"""
 EDIT_ENTRY_FRAGMENTS = (
     "if replacement_text is not None and (not isinstance(replacement_text, str)",
     'raise ValueError("替换文本必须为 1 到 32000 字符，且 UTF-8 不超过 128 KiB")',
@@ -411,6 +450,81 @@ def _summary_job_checks() -> int:
     return checked
 
 
+def _notice_edit_checks() -> int:
+    checked = 0
+    with TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        service = ContextService(store, window=200_000, reserve=64_000)
+        thread = store.create("失败提示")["id"]
+        store.append(thread, Entry(type="turn", payload={"turnId": "turn-1", "status": "running"}))
+        store.append(thread, Entry(type="item", id="u1", payload={
+            "kind": "userMessage", "text": "找职位", "turnId": "turn-1"}))
+        store.append(thread, Entry(type="item", id="failed", payload={
+            "kind": "agentMessage", "text": "模型调用失败：网络中断",
+            "status": "failed", "turnId": "turn-1"}))
+        store.append(thread, Entry(type="item", id="done", payload={
+            "kind": "agentMessage", "text": "已完成", "status": "completed", "turnId": "turn-1"}))
+        store.append(thread, Entry(type="item", id="legacy", payload={
+            "kind": "agentMessage", "text": "旧记录", "turnId": "turn-1"}))
+        store.record_turn(thread, "turn-1", "error")
+        reason = "该助手消息是失败或阻断提示，不会进入后续模型上下文，无法编辑。"
+        read = service.context_edit_read(thread, "failed")
+        checked += _expect_value(
+            (read["canEdit"], read["excluded"], read["reason"]),
+            (False, False, reason), "失败提示读取")
+        before = store.read_entries(thread)
+        checked += _expect_error(
+            lambda: service.context_edit(thread, "failed", "替换", read["sourceDigest"]),
+            reason, "失败提示拒绝编辑")
+        after = store.read_entries(thread)
+        checked += _expect_value(
+            (len(after), any(entry.get("type") == "context_edit" for entry in after)),
+            (len(before), False), "失败提示不追加编辑")
+        history = messages_from_items(store.read_items(thread))
+        checked += _expect_value(
+            [type(message).__name__ for message in history],
+            ["UserMessage", "AssistantMessage", "AssistantMessage"], "失败提示不进历史")
+        completed = service.context_edit_read(thread, "done")
+        checked += _expect_value((completed["canEdit"], completed["reason"]), (True, None),
+                                 "正常助手可编辑")
+        saved = service.context_edit(thread, "done", "替换完成", completed["sourceDigest"])
+        checked += _expect_value(
+            (saved["currentText"], saved["excluded"]), ("替换完成", False), "正常助手编辑生效")
+        legacy = service.context_edit_read(thread, "legacy")
+        checked += _expect_value((legacy["canEdit"], legacy["reason"]), (True, None),
+                                 "旧记录可编辑")
+        checked += _expect_value(
+            sum(type(message).__name__ == "AssistantMessage"
+                for message in messages_from_items(store.read_items(thread))),
+            2, "失败提示仍被过滤")
+    with TemporaryDirectory() as directory:
+        target = Path(directory) / "itemFields.ts"
+        target.write_text(_read(ITEM_FIELDS), encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", STATUS_SCRIPT, str(target)],
+                cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 消息状态校验超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 消息状态校验失败，请核对 Node.js 24+ 与 itemFields.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的消息状态结果") from None
+    if payload.get("cases") != [True] * 8:
+        raise ValueError(f"消息状态校验用例不符：{payload.get('cases')!r}")
+    checked += 8
+    return checked
+
+
 def check_context_edits() -> int:
     module = _read(MODULE)
     tree = ast.parse(module)
@@ -420,6 +534,7 @@ def check_context_edits() -> int:
                       APPLY_FRAGMENTS, DIGEST_FRAGMENTS, READ_FRAGMENTS,
                       EDIT_ENTRY_FRAGMENTS, CHECKPOINT_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
+    checked += sum(_expect((fragment,), _read(path), path) for fragment, path in MESSAGE_FRAGMENTS)
     # 编辑入口：校验现状与摘要，再构造提交后响应；响应校验必须先于落盘。
     checked += _ordered(
         (
@@ -457,7 +572,7 @@ def check_context_edits() -> int:
         raise ValueError(f"{MODULE} 只有 context_edit_states 可以跳过损坏编辑")
     if module.count('item.get("contextEdit")') != 1:
         raise ValueError(f"{MODULE} 的编辑标注必须经 _context_edit 映射读取")
-    return checked + 2 + _behavior_checks() + _summary_job_checks()
+    return checked + 2 + _behavior_checks() + _summary_job_checks() + _notice_edit_checks()
 
 
 def main() -> int:
