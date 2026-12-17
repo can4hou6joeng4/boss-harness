@@ -39,10 +39,11 @@ npx install-electron --no
 
 ```sh
 trial_dir="$(mktemp -d "${TMPDIR:-/tmp}/boss-harness-first-run.XXXXXX")"
+mkdir "$trial_dir/desktop"
 BOSS_HARNESS_DIR="$trial_dir/state" .venv/bin/boss-harness --check --provider none --format text
 ```
 
-保留这个终端，在第 4 步复用同一个 `trial_dir`。自检显式选择 `none`，并检查桌面将使用的临时内核状态路径。自检不创建该状态目录，不调用模型、执行招聘 CLI 或访问招聘平台。`通过` 或 `通过，N 项警告` 可以继续。若报告发现错误，先按检查码处理，再用同一路径重试。
+保留这个终端，在第 4 步复用同一个 `trial_dir`。自检显式选择 `none`，并检查桌面将使用的临时内核状态路径；`$trial_dir/desktop` 是本次新建的空桌面配置目录。自检不创建该状态目录，不调用模型、执行招聘 CLI 或访问招聘平台。`通过` 或 `通过，N 项警告` 可以继续。若报告发现错误，先按检查码处理，再用同一路径重试。
 
 | 检查结果 | 让用户做什么 |
 | --- | --- |
@@ -61,17 +62,17 @@ BOSS_HARNESS_DIR="$trial_dir/state" .venv/bin/boss-harness --check --provider no
 先退出已运行的桌面实例，再在第 3 步的终端启动，让新的进程读取本次配置。
 
 ```sh
-BOSS_HARNESS_DIR="$trial_dir/state" BOSS_HARNESS_PROVIDER=none npm run dev
+BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/state" BOSS_HARNESS_PROVIDER=none npm run dev
 ```
 
-桌面显示已连接本地 Harness，即完成安装验证。临时目录存放本次验证的内核会话和附件，Electron 窗口设置由桌面应用管理。`none` 只禁用模型，招聘 CLI 仍可运行，验证到连接成功为止。
+桌面显示已连接本地 Harness，即完成安装验证。临时目录分别存放本次验证的内核会话和附件，以及 Electron 的窗口状态、应用内模型配置与 Chromium 存储。`BOSS_HARNESS_USER_DATA_DIR` 必须指向现有且可读写的绝对目录；路径无效或与 `--user-data-dir` / `--session-data` 冲突时，桌面会在读取任何配置前退出，不会回落到日常目录。`none` 只禁用模型，招聘 CLI 仍可运行，验证到连接成功为止。
 
 ## 5. 交给用户：模型线路与平台登录
 
 停止自动操作，让用户自己完成：
 
 1. 按[模型配置来源](docs/USER_GUIDE.md#模型配置来源)在自己的 shell 设置 `ANTHROPIC_*` 或 `BOSS_HARNESS_OPENAI_*`；不要把密钥写进仓库、文档或日志。
-2. 先关闭第 4 步的桌面进程。后续使用平时的内核状态路径时，在自检和启动命令中省略临时的 `BOSS_HARNESS_DIR="$trial_dir/state"`。自检用 `--provider` 指定目标线路（例如 `--provider openai`），通过后用同一线路的 `BOSS_HARNESS_PROVIDER` 启动桌面。
+2. 先关闭第 4 步的桌面进程。后续使用平时的内核与桌面配置时，在自检和启动命令中省略临时的 `BOSS_HARNESS_DIR="$trial_dir/state"` 与 `BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop"`。自检用 `--provider` 指定目标线路（例如 `--provider openai`），通过后用同一线路的 `BOSS_HARNESS_PROVIDER` 启动桌面。复用非空验证目录会沿用其中的模型和界面设置，不能把目录本身当成禁用模型的保证。
 3. 需要招聘工具时，先安装并配置 `boss-agent-cli`，再由用户完成平台登录与浏览器来源配置；登录、验证码与风控步骤不要代劳。
 
 ## 6. 收尾

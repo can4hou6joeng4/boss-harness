@@ -177,7 +177,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_lifecycle.py`
 
-`scripts/check_lifecycle.py` 核对桌面启动接管、单实例与退出确认：`quitConfirmation.ts` 只在运行中回合或未保存的设置修改不少于 1 时返回确认内容；只有未保存修改时标题为「有未保存的设置修改」，明细说明凭据会丢弃，按钮 `["继续编辑", "放弃并退出"]`；有运行回合时标题按单复数、明细在同时存在未保存修改时追加说明，按钮 `["继续运行", "停止并退出"]`；所有分支 `defaultId` / `cancelId` 都为 0，`noLink` 为 true。`harness.ts` 的 `confirmQuit` 先放行已确认退出，再按 `turnStartedAt.size` 与各窗口上报的未保存状态判定是否拦截，`preventDefault` 后同一时刻只开一个确认框；选择「继续」恢复主窗口，选择退出或确认框无法显示才置确认位并退出；`before-quit` 在确认后先拦住本次退出，清理登录与自检并等待 Host 关闭（`manager.close()`，内核关闭卡住时由客户端的两级期限兜底），完成后再放行退出。非 macOS 关闭最后一个主窗口时先调用同一份 `confirmQuit`，一次确认运行中回合与未保存修改，取消时原窗口不关闭；macOS 或仍有其他主窗口时只按当前窗口的未保存状态确认，使用「关闭 BOSS Harness 窗口」「放弃并关闭」并说明后台回合继续执行。应用退出流程或已确认的关闭不重复询问，页面重新加载后旧脏状态清除。关窗确认打开期间收到的退出请求会记录为待处理：「放弃并关闭」或确认框无法显示而关闭后，延迟重新发起 `app.quit()` 进入正常退出判断（有运行回合或其他未保存修改时再确认一次），「继续编辑」则随窗口保留丢弃该请求；退出确认自身的结算也会清除残留标记。`profile.ts` 只在新目录为空壳时删除并改名接管旧目录，旧目录非空、删除失败或改名失败都保留新目录，且不递归删除或复制。`index.ts` 先设置应用名并接管旧目录，再注册窗口工厂与单实例锁。检查是源码字面量与首次出现顺序扫描，并用 Node 直接加载真实模块覆盖确认内容边界，不弹确认框、不改用户目录。
+`scripts/check_lifecycle.py` 核对桌面启动接管、单实例与退出确认：`quitConfirmation.ts` 只在运行中回合或未保存的设置修改不少于 1 时返回确认内容；只有未保存修改时标题为「有未保存的设置修改」，明细说明凭据会丢弃，按钮 `["继续编辑", "放弃并退出"]`；有运行回合时标题按单复数、明细在同时存在未保存修改时追加说明，按钮 `["继续运行", "停止并退出"]`；所有分支 `defaultId` / `cancelId` 都为 0，`noLink` 为 true。`harness.ts` 的 `confirmQuit` 先放行已确认退出，再按 `turnStartedAt.size` 与各窗口上报的未保存状态判定是否拦截，`preventDefault` 后同一时刻只开一个确认框；选择「继续」恢复主窗口，选择退出或确认框无法显示才置确认位并退出；`before-quit` 在确认后先拦住本次退出，清理登录与自检并等待 Host 关闭（`manager.close()`，内核关闭卡住时由客户端的两级期限兜底），完成后再放行退出。非 macOS 关闭最后一个主窗口时先调用同一份 `confirmQuit`，一次确认运行中回合与未保存修改，取消时原窗口不关闭；macOS 或仍有其他主窗口时只按当前窗口的未保存状态确认，使用「关闭 BOSS Harness 窗口」「放弃并关闭」并说明后台回合继续执行。应用退出流程或已确认的关闭不重复询问，页面重新加载后旧脏状态清除。关窗确认打开期间收到的退出请求会记录为待处理：「放弃并关闭」或确认框无法显示而关闭后，延迟重新发起 `app.quit()` 进入正常退出判断（有运行回合或其他未保存修改时再确认一次），「继续编辑」则随窗口保留丢弃该请求；退出确认自身的结算也会清除残留标记。`profile.ts` 的 `adoptLegacyUserData` 只在新目录为空壳时删除并改名接管旧目录，旧目录非空、删除失败或改名失败都保留新目录，且不递归删除或复制。`resolveUserDataProfile` 在任何路径读取前解析 `BOSS_HARNESS_USER_DATA_DIR`：未设置或只有空白时走正常启动；显式值必须是现有、可读写的绝对目录，且不得与 `--user-data-dir` / `--session-data` 冲突，否则返回固定错误并由 `index.ts` 输出后以退出码 1 结束，不回落默认目录。隔离模式在设置应用名后、任何 `getPath("userData")` / `getPath("appData")`、旧目录接管、窗口初始化与 `requestSingleInstanceLock()` 之前，把规范化后的同一目录同时设为 `userData` 与 `sessionData`；默认模式保留旧目录接管。单实例锁随目录隔离，同目录共享锁，不同目录可并行。检查是源码字面量与首次出现顺序扫描，并用 Node 直接加载真实模块覆盖确认内容与配置目录解析，不弹确认框、不启动 Electron 或写用户目录；共 171 项生命周期防护，其中配置目录行为 23 项。
 
 ### `check_client_transport.py`
 
@@ -209,7 +209,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_boss_cli_call.py`
 
-`scripts/check_boss_cli_call.py` 在临时目录写入假 CLI 脚本，驱动真实 `BossCliTool.call`（不联网、不调用真实 CLI），覆盖上游进程边界：`--json` / `--data-dir`（去空白、空值不传递）/ `--browser-source` / 工具参数的拼接，stdin 写入，开始前取消（不启动 CLI）与中途取消（终止进程组），内核停止时的进程级标记（置位后不启动 CLI，没有绑定取消事件的在途调用同样被终止），总时限收敛为 `TOOL_TIMEOUT`，16 MiB 输出上限收敛为 `CLI_OUTPUT_LIMIT`，非 UTF-8、空输出、坏 JSON 与 NaN 严格 JSON 的固定错误，七键信封与退出码契约（缺键 / 多键 / 版本不是 1.x / 成功退出码非零 / 失败退出码为零 / 失败缺错误消息 / hints 与 pagination 非对象 / 成功携带错误）全部收敛为 `CLI_CONTRACT_ERROR`，合法失败信封保留 error 与原始输出，`hr chat` 的 `summary_sources.last_messages_error_code` 命中暂停码时投影为失败并附带恢复建议、非暂停码 / 命令不匹配 / 工具不匹配保持成功，子进程退出但后代持有管道时排空后正常返回，不可执行二进制收敛为 `CLI_ERROR`。中途取消的线程等待边界为 35 秒（内层调用上限 30 秒加调度余量），超时先给出明确失败，不再访问未写入的结果列表。结构部分固定参数拼接、开始前取消、启动的 OSError / ValueError 分支、监督循环的取消 / 溢出 / 失败 / 时限判定、后代排空窗口、输出上限、UTF-8 / 空输出、JSON 解码、七键条件、暂停投影、结果组装与 `_terminate` 的 SIGTERM → SIGKILL 收尾。共 52 项结构、41 项行为。
+`scripts/check_boss_cli_call.py` 在临时目录写入假 CLI 脚本，驱动真实 `BossCliTool.call`（不联网、不调用真实 CLI），覆盖上游进程边界：`--json` / `--data-dir`（去空白、空值不传递）/ `--browser-source` / 工具参数的拼接，stdin 写入，开始前取消（不启动 CLI）与中途取消（终止进程组），内核停止时的进程级标记（置位后不启动 CLI，没有绑定取消事件的在途调用同样被终止），总时限收敛为 `TOOL_TIMEOUT`，16 MiB 输出上限收敛为 `CLI_OUTPUT_LIMIT`，非 UTF-8、空输出、坏 JSON 与 NaN 严格 JSON 的固定错误，七键信封与退出码契约（缺键 / 多键 / 未知协议版本 / 成功退出码非零 / 失败退出码为零 / 失败缺错误消息 / hints 与 pagination 非对象 / 成功携带错误）全部收敛为 `CLI_CONTRACT_ERROR`，合法失败信封保留 error 与原始输出，`hr chat` 的 `summary_sources.last_messages_error_code` 命中暂停码时投影为失败并附带恢复建议、操作标识不符阻断，非暂停码 / 工具不匹配保持成功，子进程退出但后代持有管道时排空后正常返回，不可执行二进制收敛为 `CLI_ERROR`。中途取消的线程等待边界为 35 秒（内层调用上限 30 秒加调度余量），超时先给出明确失败，不再访问未写入的结果列表。结构部分固定参数拼接、开始前取消、启动的 OSError / ValueError 分支、监督循环的取消 / 溢出 / 失败 / 时限判定、后代排空窗口、输出上限、UTF-8 / 空输出、JSON 解码、七键条件、暂停投影、结果组装与 `_terminate` 的 SIGTERM → SIGKILL 收尾。共 52 项结构、41 项行为。
 
 ### `check_tool_schema.py`
 
@@ -1031,7 +1031,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_setup_guide.py`
 
-`scripts/check_setup_guide.py` 核对安装指南：`SETUP.md` 必须保留 9 条命令（Node / Python / uv 版本核对、`uv venv --python 3.12 .venv`、`uv pip install --python .venv/bin/python -e ./harness`、`npm ci`、`npx install-electron --no`、`--provider none` 的自检命令与 `BOSS_HARNESS_DIR` / `BOSS_HARNESS_PROVIDER=none` 的桌面启动命令），两条安全约定（不读取 / 回显 / 写入凭据、不执行招聘平台写操作）、macOS 13 最低版本，以及「需要 24 或更高」「需要 3.10 或更高」两条版本要求；Node / Python 最低版本从根 `package.json` 的 engines.node 与 `harness/pyproject.toml` 的 requires-python 推导，元数据变化而未更新文档会直接失败。文件不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 15 项结构、17 项行为。
+`scripts/check_setup_guide.py` 核对安装指南：`SETUP.md` 必须保留 10 条命令（Node / Python / uv 版本核对、`uv venv --python 3.12 .venv`、`uv pip install --python .venv/bin/python -e ./harness`、`npm ci`、`npx install-electron --no`、`--provider none` 的自检命令、新建隔离桌面配置目录，以及带 `BOSS_HARNESS_USER_DATA_DIR`、`BOSS_HARNESS_DIR` 与 `BOSS_HARNESS_PROVIDER=none` 的桌面启动命令），两条安全约定（不读取 / 回显 / 写入凭据、不执行招聘平台写操作）、macOS 13 最低版本，以及「需要 24 或更高」「需要 3.10 或更高」两条版本要求；Node / Python 最低版本从根 `package.json` 的 engines.node 与 `harness/pyproject.toml` 的 requires-python 推导，元数据变化而未更新文档会直接失败。文件不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 16 项结构、18 项行为。
 
 ### `check_archived_notice.py`
 
@@ -1617,7 +1617,7 @@ JSON-RPC 输入帧在派发前使用严格 JSON 解码：对象键必须唯一�
 
 Harness 可通过进程环境变量 `BOSS_HARNESS_BROWSER_SOURCE` 显式传递上游支持的来源：`auto` 保留上游默认自动选择，可能探测 CDP 或降级到 headless；`existing-browser` 只复用现有 CDP 浏览器且不读取存储凭据；`stored-cookie` 使用上游存储凭据并只连接显式配置的 CDP，不自动探测或启动浏览器。另可显式设为 `inherit`，表示不覆盖上游配置，效果与未设置一致，不会添加参数。后二者会改变请求通道和运行前提，不能视为“无重试”或“零平台访问”模式。未设置变量时不添加参数，继续继承上游 `config.json`；显式参数被上游拒绝时只失败一次，不静默删参或重放。该参数只对支持它的业务 CLI 有效，更换 `BOSS_CLI_BIN` 后须重新核验。
 
-`boss-agent-cli --json` 的输出在进入七键集合、退出码和暂停码适配前，先经过严格 JSON 校验：对象键必须唯一，浮点数必须有限，嵌套最多 64 层，字符串不得包含孤立 Unicode 代理项。JSON 语法错误返回 `CLI_ERROR`；可解析但违反这些完整性约束的信封返回 `CLI_CONTRACT_ERROR`，不保存 `data`、不回交模型，且暂停当前回合、后续工具与队列，不自动重试。已派发写工具的该类错误仍记录 `outcome_unknown` 并要求核对外部状态。单次 CLI 派发仍不等于单次平台请求；这项校验只约束 Harness 与上游进程之间的信封边界。
+`boss-agent-cli --json` 的输出在进入七键集合、退出码和暂停码适配前，先经过严格 JSON 校验：对象键必须唯一，浮点数必须有限，嵌套最多 64 层，字符串不得包含孤立 Unicode 代理项。JSON 语法错误返回 `CLI_ERROR`；可解析但违反这些完整性约束的信封返回 `CLI_CONTRACT_ERROR`，不保存 `data`、不回交模型，且暂停当前回合、后续工具与队列，不自动重试。已派发写工具的该类错误仍记录 `outcome_unknown` 并要求核对外部状态。接受精确版本 `1.0` 和 `2.0`，共享七键与退出码校验。2.0 成功与错误回执均须与本地操作身份匹配；无法关联时不采纳数据或断点，暂停后续调用，已派发写按结果未知处理。招聘沟通列表的部分暂停仅匹配各版本的操作名。工具条目的可选 `cliArgv` 只记录业务路由、公开选项与占位符，不复制文本、检索词、业务标识、程序路径、全局选项及 stdin；可选 `cliSchemaVersion` 仅来自已校验信封。旧记录不补写，两次旧 `config` 仍由调用 ID 和请求参数区分。保留业务错误与派发标记，不从任意嵌套诊断推导已发送或可安全重试。账号或环境风险回执与请求操作不匹配时，只保存风险码和宿主核对提示，不采纳子进程的数据、断点、提示或重放标记。单次 CLI 派发仍不等于单次平台请求；这项校验只约束 Harness 与上游进程之间的信封边界。
 
 该覆盖不会读取 Chrome Cookie 数据库或 Keychain，也不修改共享上游配置；但 `auto` 仍允许上游的浏览器行为。Harness 无法约束忽略或误解该选项的任意二进制，也不能保证上游不会通过其他路径访问本地状态。浏览器来源策略不替代独立的请求预算或认证刷新契约；需要这些保证时，应使用明确支持并验证相应行为的上游版本。
 

@@ -446,6 +446,10 @@ class TurnRunner:
                                          max_bytes=self._tool_result_limit(name),
                                          execution_state=final_state, disposition=disposition),
         }
+        if result.cli_argv is not None:
+            payload["cliArgv"] = list(result.cli_argv)
+        if result.cli_schema_version is not None:
+            payload["cliSchemaVersion"] = result.cli_schema_version
         if disposition is not None:
             payload["disposition"] = disposition
         # 只统计获准后实际派发到返回的时间；未执行、拒绝或派发失败的调用不写这个字段。
@@ -696,14 +700,19 @@ class TurnRunner:
             self._blocked = result
         # CLI_ARGUMENT_ERROR 表示子进程从未启动：既不把结果说成可能已生效（终态按
         # 未执行结算），也要暂停本回合让操作者看到原因，不能由模型自行重试。
-        unstarted = (result.error or {}).get("code") == "CLI_ARGUMENT_ERROR"
-        if not result.ok and (pause or unstarted
-                              or (name in self.approval_required and (result.error or {}).get("code") not in {"INVALID_PARAM", "CANCELLED", "CLI_ARGUMENT_ERROR"})):
+        unstarted = (result.error or {}).get("code") == "CLI_ARGUMENT_ERROR" and result.cli_schema_version is None
+        # 仅用输出层的严格布尔未知标记收紧已派发写的处置；从不以 false、
+        # 可重放提示或深层平台诊断覆盖本地未知事实，也不据此放行重试。
+        details = (result.error or {}).get("details")
+        reported_unknown = (result.cli_schema_version is not None and isinstance(details, dict)
+                            and details.get("outcome_unknown") is True)
+        if not result.ok and (pause or unstarted or (name in self.approval_required and reported_unknown)
+                              or (name in self.approval_required and (result.error or {}).get("code") not in {"INVALID_PARAM", "CANCELLED"})):
             self._blocked = result
         unknown = (dispatched and name in self.approval_required and not result.ok
-                   and (result.error or {}).get("code") in {
+                   and not unstarted and (reported_unknown or (result.error or {}).get("code") in {
                        "CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR", "CLI_ERROR", "CLI_CONTRACT_ERROR", "CLI_OUTPUT_LIMIT", "INVALID_ENVELOPE",
-                       "GREET_RESULT_UNKNOWN", "ACTION_UNCONFIRMED"})
+                       "GREET_RESULT_UNKNOWN", "ACTION_UNCONFIRMED", "CLI_ARGUMENT_ERROR"}))
         execution_state = ("not_executed" if prepared.policy_denied or prepared.dispatch_persistence_failed
                            or prepared.cancelled_before_dispatch or prepared.invalid is not None
                            or prepared.handler is None or unstarted

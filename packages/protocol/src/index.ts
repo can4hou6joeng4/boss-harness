@@ -368,6 +368,8 @@ export interface ThreadItem {
   toolCallId?: string;
   toolBatchId?: string;
   toolArguments?: Record<string, unknown>;
+  cliArgv?: string[];
+  cliSchemaVersion?: string;
   status?: "running" | "completed" | "failed";
   thinking?: string;
   resultSummary?: string;

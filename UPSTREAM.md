@@ -1,5 +1,13 @@
 # 上游吸收记录
 
+## 桌面验证配置目录隔离（Issue #4526）
+
+参考 [Open Vetta](https://github.com/openvetta/open-vetta) 在 Apache-2.0 许可下固定提交 `1b5b313b8b875d2f5c853170cb2fcdd8b99c8c3f` 的 `apps/desktop/scripts/run-dev-electron.mjs`：开发启动器显式选择独立的 Electron `userData` 目录，避免验证过程接触日常配置。该仓库与本项目没有代码或维护关系，链接不代表其维护者背书；本项目仅采用显式隔离验证目录这一交互与边界原则，不复制实现、文档文本或引入依赖。
+
+本项目的适配边界：`BOSS_HARNESS_USER_DATA_DIR` 由桌面主进程在应用名设置后、任何 `app.getPath("userData")` / `app.getPath("appData")`、旧产品目录接管、窗口初始化与单实例锁之前读取。值未设置或只有空白时完全保留正常启动；显式值必须是现有、可读写的绝对目录，且不得与 `--user-data-dir` 或 `--session-data` 同时使用，否则在打开窗口前输出固定说明并以退出码 1 结束，不回落日常目录，也不创建或清理指定目录。通过校验后，同一规范化目录同时作为 Electron `userData` 与 `sessionData`，使窗口状态、模型配置和 Chromium 存储只落在一个目录内；旧产品目录接管仅在默认模式执行。Electron 的单实例锁按 `userData` 隔离，因此同目录仍共享一把锁，不同验证目录可同时运行。复用非空目录会沿用其中的模型与登录设置，所以需要禁用模型时仍显式使用 `BOSS_HARNESS_PROVIDER=none`；该变量不是网络或凭据沙箱。
+
+验证范围：Node 行为用例直接加载真实 `apps/desktop/src/main/profile.ts`，覆盖未设置 / 空白、空目录与非空目录、符号链接规范化且不改写内容、相对 / 缺失 / 文件 / 不可访问路径、四类原生目录参数冲突以及错误文案不泄漏本机路径；桌面生命周期与安装指南检查同步固定启动顺序、失败即停与首次验证命令。实际 Electron 隔离目录、不同目录并行单实例与拒绝无回退的探针记录见对应 PR；未调用真实模型、招聘 CLI 或招聘平台，未把这些离线验证当作签名安装包或跨平台整机验收。
+
 ## 工具参数的回放编码（Issue #4287）
 
 对照 Pi MIT 固定提交 `b4899f59ef0fba6507c2e619fd804dcde51920ba` 的 `packages/agent/src/agent-loop.ts`：`prepareToolCall` 在派发前校验参数，并把校验异常转为工具错误结果，让模型继续处理。本项目保持这一错误回传边界；Python 的 JSON 解码可产生非有限浮点与孤立代理项，后续 SDK 编码还可能拒绝这些值，因此额外在助手消息进入执行循环前净化参数，让执行、落库与下一轮回放使用同一副本。工具调用 id 保持原样，协议与允许清单不变。不复制源码、不引入依赖。

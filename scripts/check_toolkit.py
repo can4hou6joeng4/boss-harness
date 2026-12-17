@@ -58,7 +58,7 @@ COPY_FRAGMENTS = (
     'envelope = {"ok": result.ok, "command": result.command, "data": result.data,',
     '"error": error, "hints": result.hints, "pagination": result.pagination}',
     "copied = json.loads(json.dumps(envelope, ensure_ascii=False, allow_nan=False))",
-    "return ToolResult(**copied, raw=result.raw)",
+    "return ToolResult(**copied, raw=result.raw, cli_argv=result.cli_argv, cli_schema_version=result.cli_schema_version)",
     'raise ValueError("工具处理器返回了无效 ToolResult") from None',
 )
 DOC_FRAGMENTS = (
