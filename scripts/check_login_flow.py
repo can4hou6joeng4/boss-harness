@@ -140,7 +140,7 @@ LOCAL_ORDER = (
     'risk = data.get("cdp_risk_lock") or {}',
     'if isinstance(risk, dict) and (risk.get("locked") or risk.get("group_locked")):',
     'code="ENVIRONMENT_RISK_LOCKED"',
-    'if data.get("logged_in") is not True or auth == "broken":',
+    'if data.get("logged_in") is not True or auth in {"broken", "missing"}:',
     'code="AUTH_REQUIRED"',
     "return True",
 )

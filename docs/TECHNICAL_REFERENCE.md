@@ -955,7 +955,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_connections.py`
 
-`scripts/check_connections.py` 直接构造 `ConnectionChecks`，用假桥与假 provider 行为核对连接服务，并静态补足其他连接脚本未覆盖的契约：`is_idle` 持锁返回活动记录是否为空；`read()` 深拷贝报告且在平台能力被显式禁用时强制覆盖 `cli` / `platform` 为 disabled；`_error()` 只保留公开码并归一未知码、暂停码转为 blocked、不携带上游消息；`_new_bridge` 要求可弱引用并在失败时释放桥；`model_calls_disabled` 只接受布尔值且仅用于 `none` 线路，报告固定 `MODEL_DISABLED` 与平台能力文案；空闲通知在锁外、`close` 默认两秒截止。行为部分（57 项结构、94 项行为）覆盖：禁用报告、深拷贝隔离与强制覆盖、浏览器来源策略投影、显式禁用文案、登录等待标识与重复复用、未知标识不取消、检查中拒绝登录、九类登录态格式校验与 64 KiB 上限、过期标识拒绝、保存成功 / 读回失败 / 登录态不完整 / 保存中取消四条完成路径、平台风险锁与未登录阻断、本地契约与在线验证的成功和失败、`_error` 白名单、关闭准备的取消与模型检查标记、关闭后不再启动、非协作 worker 按截止时间返回并保留所有权，以及模型检查的成功、空响应、工具调用、错误事件、缺少 provider、请求被拒绝、准备顺序与请求约束、检查中重复启动被忽略。本地检查的成功文案保持与 schema 版本无关，不把同时兼容的 1.0 / 2.0 信封写成仅支持 v1。脚本不访问网络、不调用真实模型、不读取 Cookie。
+`scripts/check_connections.py` 直接构造 `ConnectionChecks`，用假桥与假 provider 行为核对连接服务，并静态补足其他连接脚本未覆盖的契约：`is_idle` 持锁返回活动记录是否为空；`read()` 深拷贝报告且在平台能力被显式禁用时强制覆盖 `cli` / `platform` 为 disabled；`_error()` 只保留公开码并归一未知码、暂停码转为 blocked、不携带上游消息；`_new_bridge` 要求可弱引用并在失败时释放桥；`model_calls_disabled` 只接受布尔值且仅用于 `none` 线路，报告固定 `MODEL_DISABLED` 与平台能力文案；空闲通知在锁外、`close` 默认两秒截止。行为部分（59 项结构、102 项行为）覆盖：禁用报告、深拷贝隔离与强制覆盖、浏览器来源策略投影、显式禁用文案、登录等待标识与重复复用、未知标识不取消、检查中拒绝登录、九类登录态格式校验与 64 KiB 上限、过期标识拒绝、保存成功 / 读回失败 / 登录态不完整 / 保存中取消四条完成路径、平台风险锁与未登录阻断、本地契约与在线验证的成功和失败、`_error` 白名单、关闭准备的取消与模型检查标记、关闭后不再启动、非协作 worker 按截止时间返回并保留所有权，以及模型检查的成功、空响应、工具调用、错误事件、缺少 provider、请求被拒绝、准备顺序与请求约束、检查中重复启动被忽略。本地检查的成功文案保持与 schema 版本无关，不把同时兼容的 1.0 / 2.0 信封写成仅支持 v1；本地登录态缺失或回执 `logged_in` 非 true 时先阻断且不调用 `status --live`，`partial` 仍可进入在线核对。脚本不访问网络、不调用真实模型、不读取 Cookie。
 
 ### `check_connection_lifecycle.py`
 
@@ -967,7 +967,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_login_flow.py`
 
-`scripts/check_login_flow.py` 核对内核扫码登录的凭证校验、命令引用与保存回读边界：`begin_login` 要求平台可用、内核未关闭且没有并发的 CLI / 平台 / 登录检查，先探测上游可用性再创建取消事件与登录 id；`cancel_login` 只接受匹配的尝试 id 与 `waiting` / `saving` 状态；`complete_login` 要求 Cookie 为 1–200 项、User-Agent 不超过 512 字符且不含控制字符、Cookie 键符合 token 语法、值不含控制字符或分号，必须携带 `wt2`，Cookie 头不超过 64 KiB，Cookie 头与 User-Agent 分别经 `shlex.quote` 进入交给上游的数据，凭证不写入登录状态或平台报告；保存任务在调用前后与写回前检查取消标记，命令经 `--curl-file -` 与 `timeout=20` 交给上游，调用后清空命令文本，成功后再以 `timeout=15` 回读本地状态并区分 `LOGIN_READBACK_FAILED` / `LOGIN_INCOMPLETE`；`_local_auth` 先报风控锁再判登录态，六处拒绝均返回 `False`。脚本含反向断言禁止 shell 拼接、凭证写入状态与旧任务清掉新槽位。检查是源码扫描，不执行登录、不读取真实 Cookie。
+`scripts/check_login_flow.py` 核对内核扫码登录的凭证校验、命令引用与保存回读边界：`begin_login` 要求平台可用、内核未关闭且没有并发的 CLI / 平台 / 登录检查，先探测上游可用性再创建取消事件与登录 id；`cancel_login` 只接受匹配的尝试 id 与 `waiting` / `saving` 状态；`complete_login` 要求 Cookie 为 1–200 项、User-Agent 不超过 512 字符且不含控制字符、Cookie 键符合 token 语法、值不含控制字符或分号，必须携带 `wt2`，Cookie 头不超过 64 KiB，Cookie 头与 User-Agent 分别经 `shlex.quote` 进入交给上游的数据，凭证不写入登录状态或平台报告；保存任务在调用前后与写回前检查取消标记，命令经 `--curl-file -` 与 `timeout=20` 交给上游，调用后清空命令文本，成功后再以 `timeout=15` 回读本地状态并区分 `LOGIN_READBACK_FAILED` / `LOGIN_INCOMPLETE`；`_local_auth` 先报风控锁再判登录态，`logged_in` 非 true 或 `auth_state` 为 `broken` / `missing` 时阻断，六处拒绝均返回 `False`。脚本含反向断言禁止 shell 拼接、凭证写入状态与旧任务清掉新槽位。检查是源码扫描，不执行登录、不读取真实 Cookie。
 
 ### `check_search_unicode.py`
 
