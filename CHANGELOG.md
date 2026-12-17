@@ -1,3 +1,10 @@
+## 0.2.0-rc.1247 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1240`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1240) 以来的候选交付，聚合 rc.1241–rc.1246 的六次源码合入：rc.1241 同步 rc.1240 发布状态与复验记录；rc.1242 通知分组标题按 Unicode 码点截断；rc.1243 本地 Markdown 导出标题按 Unicode 码点截断；rc.1244 输入区引用片段按 Unicode 码点截断；rc.1245 队列与回合技能 id 按 Unicode 码点校验；rc.1246 输入区粘贴转附件阈值按 Unicode 码点判断。其中 rc.1242–rc.1246 为 5 项用户可见修复，rc.1241 为发布后状态同步。范围与验收见 [Issue #4659](https://github.com/can4hou6joeng4/boss-harness/issues/4659)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 366 项 `npm run check`（最终版本行输出 `0.2.0rc1247`）、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1247` 和 Python `0.2.0rc1247`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1246 - 2026-12-18
 
 - 输入区粘贴转附件的 5000 字符阈值按 Unicode 码点判断（[Issue #4657](https://github.com/can4hou6joeng4/boss-harness/issues/4657)）：`apps/desktop/src/renderer/src/shell/Composer.tsx` 的 `onPaste` 此前用 `text.length >= 5000`，按 UTF-16 码元计数；同一输入区的消息长度、历史调取、引用与草稿阈值及内核 `_text` 的 `len()` 均按 Unicode 码点计数。粘贴 2500–4999 个 emoji 或 `"😀" + "a" * 4998` 这类补充平面字符较多的文本时会被提前转成「粘贴的文本.txt」附件，原本应留在输入框的正文变成附件，并与「附件：」标注一起占用单条消息上限。现在 `composerDraft.ts` 新增 `PASTE_ATTACHMENT_MIN_CHARS = 5000` 与 `shouldPasteAsAttachment()`，以共享 `codePointLength(text)` 判断是否达到 5000 个码点并交由输入区 `onPaste` 调用；附件名额上限、200 KB 大小上限、附件读取或提交中跳过与扩展名校验不变。
