@@ -197,7 +197,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_host_connection.py`
 
-`scripts/check_host_connection.py` 核对 Node 宿主的连接代际、重连预算与审批路由：`host.ts` 的连接状态集合、握手版本透出与 `willRetry` 公式；`ensureReady` 共享同一次初始化、递增代际、断开必须先确认传输层已失败、初始化回执必须带服务器名与协议版本、成功后发送 `initialized` 并进入 `ready`；`approval/respond` 的裁决必须是布尔值、审批路由必须属于当前代际、持久审批成功后释放客户端待答槽位、v0.1 内核保留兼容分支；`reconnect` 重置恢复预算并清理审批，`dispose` 后不再重连；断开事件固定携带 `outcome: unknown` 与 `automaticReplay: false`。自动重连受 `supportsReconnect`、次数上限与退避封顶约束，计时器 `unref()`。审批请求只接受 `item/tool/requestApproval`，字段缺失或重复 id 返回 `-32602`，期限默认 300 秒，损坏期限回退初始化回执、过去时间以 `-32001` 过期，计时上限 2,147,483,647 毫秒；回合终态、条目完成、工具调用完成与已裁决通知四条路径撤销审批路由。反向断言禁止 `String(params.status)` 宽松归一化、自动重放与跳过审批清理。
+`scripts/check_host_connection.py` 核对 Node 宿主的连接代际、重连预算与审批路由（共 123 项结构、26 项行为）：`host.ts` 的连接状态集合、握手版本透出与 `willRetry` 公式；`ensureReady` 共享同一次初始化、递增代际、断开必须先确认传输层已失败、初始化回执必须带服务器名与协议版本、成功后发送 `initialized` 并进入 `ready`；`approval/respond` 的裁决必须是布尔值、审批路由必须属于当前代际、持久审批成功后释放客户端待答槽位、v0.1 内核保留兼容分支；`reconnect` 重置恢复预算并清理审批，`dispose` 后不再重连；断开事件固定携带 `outcome: unknown` 与 `automaticReplay: false`。自动重连受 `supportsReconnect`、次数上限与退避封顶约束，计时器 `unref()`。审批请求只接受 `item/tool/requestApproval`，字段缺失或重复 id 返回 `-32602`，期限默认 300 秒，损坏期限回退初始化回执、过去时间以 `-32001` 过期；期限调度由 `approvalDeadline.ts` 负责，单次计时器上限 2,147,483,647 毫秒，更远期限按真实 deadline 分段续排，每次触发重新核对剩余时间，提前唤醒或时钟回拨时按剩余时间重排，到期只触发一次，回调异步触发，取消清除当前计时器并阻止续排，宿主传入的计时器保持 `unref()`；回合终态、条目完成、工具调用完成、已裁决通知与裁决成功路径都取消期限调度并撤销审批路由。反向断言禁止 `String(params.status)` 宽松归一化、自动重放、跳过审批清理、直接清理原始计时器或在 `host.ts` 内截断期限。行为侧把真实 `approvalDeadline.ts` 复制到临时目录，由 Node 以可控时钟和假计时器驱动，覆盖上限内、跨上限分段、边界超上限 1 毫秒、提前唤醒、时钟回拨、到期只触发一次、取消与重复取消、已到期期限异步触发及两个调度互不影响。
 
 ### `check_harness_tools.py`
 

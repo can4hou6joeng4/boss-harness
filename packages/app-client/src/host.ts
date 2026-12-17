@@ -5,6 +5,7 @@ import {
   type JsonRpcNotification,
   type JsonRpcRequest,
 } from "@boss-harness/protocol";
+import { scheduleApprovalExpiry, type ApprovalExpiryHandle } from "./approvalDeadline";
 import { HarnessClient, type HarnessClientOptions } from "./index";
 
 export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";
@@ -46,7 +47,7 @@ type ApprovalRoute = {
   generation: number;
   threadId: string;
   itemId: string;
-  timer: ReturnType<typeof setTimeout>;
+  expiry: ApprovalExpiryHandle;
 };
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -195,7 +196,7 @@ export class HarnessHostConnection {
       if (route) {
         if (route.generation !== this.#generation) throw new Error("approval belongs to a previous connection");
         if (this.#initialized?.capabilities?.durableApprovals !== true) {
-          clearTimeout(route.timer);
+          route.expiry.cancel();
           this.#approvals.delete(params.approvalId);
           client.respond(route.requestId, { approved: params.approved });
           return { accepted: true } as T;
@@ -207,7 +208,7 @@ export class HarnessHostConnection {
         // 触发断连并丢掉正在运行的回合。
         const result = await client.request<T>(method, params);
         if (this.#client === client) {
-          clearTimeout(route.timer);
+          route.expiry.cancel();
           this.#approvals.delete(params.approvalId);
           client.forgetServerRequest(route.requestId);
         }
@@ -331,16 +332,23 @@ export class HarnessHostConnection {
     if (!Number.isFinite(deadline) || deadline <= Date.now()) {
       client.respondError(request.id, { code: -32001, message: "Approval expired" }); return;
     }
-    const timer = setTimeout(() => {
+    // 单次计时器最长约 24.85 天；期限更远时由调度器按真实 deadline 分段续排，
+    // 每次唤醒重新核对剩余时间，避免把一次超时触发误判为审批到期。
+    const expiry = scheduleApprovalExpiry(deadline, () => {
       const route = this.#approvals.get(approvalId);
       if (route?.generation !== generation) return;
       this.#approvals.delete(approvalId);
       if (this.#isCurrent(client, generation)) {
         try { client.respondError(request.id, { code: -32001, message: "Approval expired" }); } catch {}
       }
-    }, Math.min(deadline - Date.now(), 2_147_483_647));
-    timer.unref();
-    this.#approvals.set(approvalId, { requestId: request.id, generation, threadId: params.threadId, itemId: params.itemId, timer });
+    }, {
+      setTimer: (callback, delayMs) => {
+        const timer = setTimeout(callback, delayMs);
+        timer.unref();
+        return timer;
+      },
+    });
+    this.#approvals.set(approvalId, { requestId: request.id, generation, threadId: params.threadId, itemId: params.itemId, expiry });
     this.#emit({ jsonrpc: "2.0", method: "approval/requested", params });
   }
 
@@ -371,13 +379,13 @@ export class HarnessHostConnection {
         ((object(params.approval) && params.approval.approvalId === approvalId) ||
           params.itemId === route.itemId);
       if (!completedTurn && !completedItem && !completedToolCall && !decidedApproval) continue;
-      clearTimeout(route.timer); this.#approvals.delete(approvalId);
+      route.expiry.cancel(); this.#approvals.delete(approvalId);
       try { client.respondError(route.requestId, { code: -32001, message: "Approval no longer active" }); } catch {}
     }
   }
 
   #clearApprovals(): void {
-    for (const route of this.#approvals.values()) clearTimeout(route.timer);
+    for (const route of this.#approvals.values()) route.expiry.cancel();
     this.#approvals.clear();
   }
 
