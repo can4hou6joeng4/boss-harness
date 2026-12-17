@@ -1,3 +1,8 @@
+## 0.2.0-rc.1192 - 2026-12-17
+
+- 同步 [项目状态](docs/STATUS.md) 的 rc.1191 发布记录、正式下载摘要与复验范围，区分内核制品与源码桌面验收。[Issue #4550](https://github.com/can4hou6joeng4/boss-harness/issues/4550)
+- 源码候选更新为 npm `0.2.0-rc.1192` 和 Python `0.2.0rc1192`，仅为状态同步，不是另一次发布。
+
 ## 0.2.0-rc.1191 - 2026-12-17
 
 - 准备自实际预发布 rc.1188 以来的候选交付：rc.1189 同步发布状态与复验记录，rc.1190 提供显式隔离的首次验证桌面配置目录。范围与验收见 [Issue #4548](https://github.com/can4hou6joeng4/boss-harness/issues/4548)。
