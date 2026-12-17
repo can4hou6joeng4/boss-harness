@@ -38,8 +38,11 @@ export class PlatformLogin {
   }
 
   private update(status: PlatformLoginStatus): void {
+    // 阶段与页面身份只属于进行中或成功的登录；取消、失败、风控与停用不能沿用旧观察。
+    const keep = ["opening", "waiting", "saving", "succeeded"].includes(status.state);
     this.status = { ...this.status, state: status.state, summary: status.summary, code: status.code,
-      phase: status.phase ?? this.status.phase, identity: status.identity ?? this.status.identity };
+      phase: status.phase ?? (keep ? this.status.phase : undefined),
+      identity: status.identity ?? (keep ? this.status.identity : undefined) };
     this.publish(this.read());
   }
 

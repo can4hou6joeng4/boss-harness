@@ -1,3 +1,9 @@
+## 0.2.0-rc.1202 - 2026-12-17
+
+- 平台登录取消、失败或风控阻断后不再显示旧身份（[Issue #4569](https://github.com/can4hou6joeng4/boss-harness/issues/4569)）：`PlatformLogin.update()` 此前用 `status.phase ?? this.status.phase` 与 `status.identity ?? this.status.identity` 合并状态；在等待扫码或保存阶段观察到官方页面身份后，取消登录、五分钟等待截止、保存失败、渲染进程退出或内核返回风控阻断只更新 `state` 与 `summary`，旧 `phase` / `identity` 被保留。`ConnectionSettings` 只要 `login.identity` 存在且不是 `unknown` 就显示「官方页面身份：求职者 / 招聘者」，导致已取消或失败的登录在设置页仍显示此前的页面身份。现在只有进行中（`opening` / `waiting` / `saving`）与成功（`succeeded`）保留已观察到的页面阶段与身份，其余终态清空；成功回执仍保留已观察到的身份提示，取消后迟到的成功回执不恢复已清空的身份，风控回执也不保留旧身份。
+- `check_platform_login.py` 主进程行为用例从 15 项扩展到 21 项，覆盖取消等待、等待截止、保存取消、成功保留身份、取消后迟到成功回执与风控终态清空身份；同步技术参考与桌面指南。
+- 源码候选更新为 npm `0.2.0-rc.1202` 和 Python `0.2.0rc1202`。本条不代表已发布。
+
 ## 0.2.0-rc.1201 - 2026-12-17
 
 - 桌面与上下文编辑不再把未完成的模型输出误标为 Harness 提示（[Issue #4567](https://github.com/can4hou6joeng4/boss-harness/issues/4567)）：rc.1197 起真实流式模型输出在中断、供应商错误或达到输出上限时以 `status="failed"` 落库，但保留 `revises`、`thinking`（以及可能的 `toolBatchId`）；Harness 自己写入的终态提示同样带 `status="failed"` 却没有这些字段。桌面此前对任意 `status="failed"` 助手消息都显示「失败或阻断提示，不会进入后续模型上下文」，`context_edit_read` 也统一按提示拒绝，导致用户停止生成或输出截断时，已展示的模型半截正文被误标成 Harness 提示。现在内核在 `context.py` 提供共享 `harness_notice` 判据（`agentMessage` + `status="failed"` 且无 `revises` / `thinking` / `toolBatchId`），`session_export` 以 `_harness_notice` 导入复用；`context_edit_read` 对 Harness 提示返回原原因，对未完成的模型输出返回「该助手消息是未完成的模型输出，不会进入后续模型上下文，无法编辑。」，两者均拒绝新编辑且不追加记录、不进入后续模型上下文。桌面新增 `isHarnessNotice`，`toMessage` 与实时 `item/completed` 保留 `revises` / `toolBatchId` 分类，Harness 提示显示「失败或阻断提示，不会进入后续模型上下文」，未完成的模型输出显示「未完成的模型输出，不会进入后续模型上下文」，仍不提供上下文编辑入口；正常完成与旧的无状态助手消息保持不变。
