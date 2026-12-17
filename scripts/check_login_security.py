@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""核对平台登录的官方域名、Cookie 选择与回执形状。
+"""核对平台登录的官方域名、Cookie 选择、回执形状与失败诊断。
 
 登录页在隔离分区里访问官方站点，成功后只把官方域的 Cookie 交给内核。域名判定、
 Cookie 具体性选择、主进程与渲染层对登录回执的字段上限、失败诊断的脱敏都必须
 一致：任何一处放宽都可能把非官方页面或无身份会话当成成功登录。验证页判定另外
-从源码提取正则，对真实 passport 验证地址与近似路径做行为对照。
+从源码提取正则，对真实 passport 验证地址与近似路径做行为对照；失败诊断则通过
+Node 24 加载真实模块，对 Unicode 码点截断与退出摘要做行为对照。
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +24,8 @@ COOKIES = "apps/desktop/src/main/loginCookies.ts"
 ATTEMPT = "apps/desktop/src/main/loginAttempt.ts"
 STATE = "apps/desktop/src/renderer/src/data/platformLoginState.ts"
 FAILURE = "apps/desktop/src/main/loginFailure.ts"
+RECOVERY = "apps/desktop/src/main/rendererRecovery.ts"
+SHARED = "packages/shared/src/index.ts"
 
 SECURITY_FRAGMENTS = (
     "export function isOfficialLoginUrl(url: string): boolean {",
@@ -85,12 +91,105 @@ STATE_FRAGMENTS = (
     'export const loginActive = (status: PlatformLoginStatus): boolean => ["opening", "waiting", "saving"].includes(status.state);',
 )
 FAILURE_FRAGMENTS = (
+    'import { codePointLength, stripIpcErrorWrapper } from "@boss-harness/shared";',
+    "const FAILURE_MESSAGE_LIMIT = 200;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "const data = value?.data && typeof value.data === \"object\" ? value.data as { code?: unknown } : null;",
     "const code = typeof data?.code === \"string\" && data.code ? data.code : undefined;",
     'const raw = typeof value?.message === "string" ? stripIpcErrorWrapper(value.message).trim() : "";',
-    "return { ...(code ? { code } : {}), ...(raw ? { message: safeSlice(raw, 200) } : {}) };",
+    "const message = raw && codePointLength(raw) > FAILURE_MESSAGE_LIMIT",
+    "? sliceCodePoints(raw, FAILURE_MESSAGE_LIMIT)",
+    ": raw;",
+    "return { ...(code ? { code } : {}), ...(message ? { message } : {}) };",
     'if (details?.reason === "clean-exit") return "官方登录页已关闭，请重新打开官方页面";',
 )
+
+LOGIN_FAILURE_DRIVER = r"""
+import { loginFailureDetail, loginViewGoneSummary } from "./loginFailure.ts";
+
+const E = "😀";
+const wrapped = body => `Error invoking remote method 'boss:request': Error: ${body}`;
+const rpcWrapped = body => `Error invoking remote method 'boss:request': HarnessRpcError: ${body}`;
+const shape = error => {
+  const detail = loginFailureDetail(error);
+  return [Object.keys(detail), detail.code ?? null, detail.message ?? null];
+};
+const message = error => {
+  const detail = loginFailureDetail(error);
+  return detail.message ?? null;
+};
+const rejections = [
+  shape(undefined),
+  shape(null),
+  shape("plain"),
+  shape(42),
+  shape(true),
+  shape([]),
+  shape(new Error("")),
+  shape(new Error(" \n\t ")),
+  shape({ message: 42 }),
+  shape({ message: null }),
+  shape({ message: ["x"] }),
+  shape({ message: "" }),
+  shape({ message: "   \n\t " }),
+];
+const codes = [
+  shape({ data: { code: "LOGIN_BUSY" } }),
+  shape({ data: { code: "LOGIN_BUSY" }, message: "   " }),
+  shape({ data: { code: "LOGIN_BUSY" }, message: "busy" }),
+  shape({ data: { code: " LOGIN_BUSY " }, message: "failed" }),
+  shape({ data: { code: "LOGIN_BUSY" }, message: 42 }),
+  shape({ data: { code: "" }, message: "failed" }),
+  shape({ data: { code: 42 }, message: "failed" }),
+  shape({ data: null, message: "failed" }),
+  shape({ data: "LOGIN_BUSY", message: "failed" }),
+  shape({ data: ["LOGIN_BUSY"], message: "failed" }),
+];
+const plain = {
+  ascii200: message({ message: "a".repeat(200) }),
+  ascii201: message({ message: "a".repeat(201) }),
+  emoji150: message({ message: E.repeat(150) }),
+  emoji200: message({ message: E.repeat(200) }),
+  emoji201: message({ message: E.repeat(201) }),
+  mixed200: message({ message: "a" + E.repeat(199) }),
+  mixed201: message({ message: "ab" + E.repeat(199) }),
+  cjk200: message({ message: "中".repeat(199) + E }),
+  cjk201: message({ message: "中".repeat(200) + E }),
+  trimmed: message({ message: `  ${E.repeat(201)}  ` }),
+  errorObject: message(new Error(E.repeat(201))),
+};
+const wrappers = [
+  shape(new Error(wrapped("boom"))),
+  shape(new Error(rpcWrapped("rpc boom"))),
+  shape(new Error(wrapped("  hi  "))),
+  shape(new Error(wrapped(""))),
+  shape(new Error(wrapped(E.repeat(150)))),
+  shape(new Error(wrapped(E.repeat(200)))),
+  shape(new Error(wrapped(E.repeat(201)))),
+  shape(new Error(wrapped(`  ${E.repeat(201)}  `))),
+  shape(new Error(rpcWrapped(E.repeat(201)))),
+  shape(new Error("Error invoking remote method 'boss:request': TypeError: plain")),
+  shape({ data: { code: "LOGIN_BUSY" }, message: wrapped(E.repeat(201)) }),
+];
+const emoji201 = message({ message: E.repeat(201) });
+const shapes = [
+  [emoji201.isWellFormed(), emoji201.length, [...emoji201].length, emoji201.endsWith("…")],
+  [message({ message: "a".repeat(201) }).endsWith("…")],
+];
+const gone = [
+  loginViewGoneSummary({ reason: "clean-exit", exitCode: 0 }),
+  loginViewGoneSummary({ reason: "crashed", exitCode: 139 }),
+  loginViewGoneSummary({ reason: "oom" }),
+  loginViewGoneSummary({ reason: "killed", exitCode: "9" }),
+  loginViewGoneSummary({ reason: "weird", exitCode: -1 }),
+  loginViewGoneSummary(null),
+];
+process.stdout.write(JSON.stringify({ rejections, codes, plain, wrappers, shapes, gone }));
+"""
+
+EMOJI = "😀"
+CLEAN_GONE = "官方登录页已关闭，请重新打开官方页面"
 #: 从 `security.ts` 提取验证页正则，避免另写一份副本造成漂移。
 VERIFICATION_PATTERN = re.compile(
     r"return /(.+?)/i\.test\(new URL\(url\)\.pathname\);")
@@ -119,6 +218,149 @@ def _check_verification_urls(security: str) -> int:
         if actual != expected:
             raise ValueError(f"{SECURITY} 验证页判定不符：{url} 期望 {expected}，实际 {actual}")
     return len(VERIFICATION_CASES)
+
+
+def _failure_shape(code: str | None = None, message: str | None = None) -> list[object]:
+    keys: list[str] = []
+    if code is not None:
+        keys.append("code")
+    if message is not None:
+        keys.append("message")
+    return [keys, code, message]
+
+
+def _failure_expected() -> dict[str, object]:
+    wrapped_type_error = "Error invoking remote method 'boss:request': TypeError: plain"
+    return {
+        "rejections": [_failure_shape() for _ in range(13)],
+        "codes": [
+            _failure_shape(code="LOGIN_BUSY"),
+            _failure_shape(code="LOGIN_BUSY"),
+            _failure_shape(code="LOGIN_BUSY", message="busy"),
+            _failure_shape(code=" LOGIN_BUSY ", message="failed"),
+            _failure_shape(code="LOGIN_BUSY"),
+            _failure_shape(message="failed"),
+            _failure_shape(message="failed"),
+            _failure_shape(message="failed"),
+            _failure_shape(message="failed"),
+            _failure_shape(message="failed"),
+        ],
+        "plain": {
+            "ascii200": "a" * 200,
+            "ascii201": "a" * 200,
+            "emoji150": EMOJI * 150,
+            "emoji200": EMOJI * 200,
+            "emoji201": EMOJI * 200,
+            "mixed200": "a" + EMOJI * 199,
+            "mixed201": "ab" + EMOJI * 198,
+            "cjk200": "中" * 199 + EMOJI,
+            "cjk201": "中" * 200,
+            "trimmed": EMOJI * 200,
+            "errorObject": EMOJI * 200,
+        },
+        "wrappers": [
+            _failure_shape(message="boom"),
+            _failure_shape(message="rpc boom"),
+            _failure_shape(message="hi"),
+            _failure_shape(),
+            _failure_shape(message=EMOJI * 150),
+            _failure_shape(message=EMOJI * 200),
+            _failure_shape(message=EMOJI * 200),
+            _failure_shape(message=EMOJI * 200),
+            _failure_shape(message=EMOJI * 200),
+            _failure_shape(message=wrapped_type_error),
+            _failure_shape(code="LOGIN_BUSY", message=EMOJI * 200),
+        ],
+        "shapes": [
+            [True, 400, 200, False],
+            [False],
+        ],
+        "gone": [
+            CLEAN_GONE,
+            "官方登录页界面进程已退出：崩溃（crashed，退出码 139），请重新打开官方页面",
+            "官方登录页界面进程已退出：内存不足（oom），请重新打开官方页面",
+            "官方登录页界面进程已退出：被终止（killed），请重新打开官方页面",
+            "官方登录页界面进程已退出：weird（weird，退出码 -1），请重新打开官方页面",
+            "官方登录页界面进程已退出：未知原因（unknown），请重新打开官方页面",
+        ],
+    }
+
+
+def _brief(value: object) -> str:
+    text = repr(value)
+    return text if len(text) <= 160 else f"{text[:157]}…"
+
+
+def _check_failure_behavior() -> int:
+    """用 Node 24 核对失败诊断的 Unicode 码点截断、原因码与退出摘要。"""
+    source = _read(FAILURE)
+    shared_import = 'from "@boss-harness/shared"'
+    recovery_import = 'from "./rendererRecovery"'
+    if shared_import not in source or recovery_import not in source:
+        raise ValueError(f"{FAILURE} 缺少共享工具或 rendererRecovery 导入")
+    with tempfile.TemporaryDirectory(prefix="boss-login-failure-") as folder:
+        base = Path(folder)
+        (base / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        (base / "rendererRecovery.ts").write_text(_read(RECOVERY), encoding="utf-8")
+        (base / "loginFailure.ts").write_text(
+            source.replace(shared_import, 'from "./shared.ts"', 1).replace(
+                recovery_import, 'from "./rendererRecovery.ts"', 1
+            ),
+            encoding="utf-8",
+        )
+        (base / "driver.ts").write_text(LOGIN_FAILURE_DRIVER, encoding="utf-8")
+        try:
+            completed = subprocess.run(
+                ["node", "--no-warnings", "driver.ts"],
+                cwd=base, capture_output=True, text=True, timeout=30, check=False,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("平台登录失败诊断行为探针超时") from None
+        except OSError as error:
+            raise ValueError(f"平台登录失败诊断行为探针无法启动：{error}") from None
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        raise ValueError(
+            "平台登录失败诊断行为探针失败，请核对 Node.js 24+ 与 loginFailure.ts"
+            + (f"：{detail[:200]}" if detail else "")
+        )
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"平台登录失败诊断行为探针输出不是 JSON：{completed.stdout!r}") from error
+    if not isinstance(payload, dict):
+        raise ValueError("平台登录失败诊断行为探针未返回对象")
+    expected = _failure_expected()
+    checked = 0
+    for key, want in expected.items():
+        actual = payload.get(key)
+        if isinstance(want, dict):
+            if not isinstance(actual, dict) or set(actual) != set(want):
+                raise ValueError(
+                    f"平台登录失败诊断 {key} 用例集合变化：期望 {sorted(want)}，实际 {_brief(actual)}"
+                )
+            for name, expected_value in want.items():
+                if actual[name] != expected_value:
+                    raise ValueError(
+                        f"平台登录失败诊断 {key}.{name} 不符："
+                        f"期望 {_brief(expected_value)}，实际 {_brief(actual[name])}"
+                    )
+            checked += len(want)
+            continue
+        if not isinstance(actual, list) or len(actual) != len(want):
+            raise ValueError(
+                f"平台登录失败诊断 {key} 用例数量变化：期望 {len(want)}，实际 {_brief(actual)}"
+            )
+        for index, (got, expected_value) in enumerate(zip(actual, want)):
+            if got != expected_value:
+                raise ValueError(
+                    f"平台登录失败诊断 {key} 第 {index + 1} 个用例不符："
+                    f"期望 {_brief(expected_value)}，实际 {_brief(got)}"
+                )
+        checked += len(want)
+    return checked
 
 
 def _read(relative: str) -> str:
@@ -197,7 +439,27 @@ def check_login_security() -> int:
         raise ValueError(f"{SECURITY} 的验证页判定必须失败关闭")
     if "LOGIN_DOMAINS.has(domain)" not in cookies:
         raise ValueError(f"{COOKIES} 必须只接受官方登录域")
-    return checked + 2
+    checked += 2
+    # 反向断言：登录失败诊断必须按 Unicode 码点截断，不能退回 UTF-16 码元口径。
+    if "safeSlice" in failure:
+        raise ValueError(f"{FAILURE} 的失败诊断必须按 Unicode 码点截断，不能退回 safeSlice")
+    checked += 1
+    start = failure.find("export function loginFailureDetail(")
+    end = failure.find("export function loginViewGoneSummary(", start)
+    if start < 0 or end < 0:
+        raise ValueError(f"{FAILURE} 缺少 loginFailureDetail 或 loginViewGoneSummary 函数块")
+    block = failure[start:end]
+    if ".length" in block:
+        raise ValueError(f"{FAILURE} 的 loginFailureDetail 不得按 UTF-16 码元计数")
+    if block.count("codePointLength(") != 1:
+        raise ValueError(f"{FAILURE} 的 loginFailureDetail 必须恰好调用一次 codePointLength")
+    if block.count("sliceCodePoints(") != 1:
+        raise ValueError(f"{FAILURE} 的 loginFailureDetail 必须恰好调用一次 sliceCodePoints")
+    if block.count("FAILURE_MESSAGE_LIMIT") != 2 or failure.count("FAILURE_MESSAGE_LIMIT") != 3:
+        raise ValueError(f"{FAILURE} 的 200 码点上限必须只定义一次并用于判断与截取")
+    checked += 4
+    checked += _check_failure_behavior()
+    return checked
 
 
 def main() -> int:
@@ -206,7 +468,7 @@ def main() -> int:
     except ValueError as error:
         print(f"平台登录安全核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"平台登录安全一致：{checked} 项域名、Cookie 与回执防护")
+    print(f"平台登录安全一致：{checked} 项域名、Cookie、回执与失败诊断防护")
     return 0
 
 
