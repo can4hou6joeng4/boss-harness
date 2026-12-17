@@ -1,5 +1,5 @@
 import type { ContextCompactJob, ContextCompactionJobStatus } from "@boss-harness/protocol";
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
 const COMPACTION_STATUSES: ReadonlySet<string> = new Set(["running", "completed", "failed", "cancelled"]);
 const COMPACTION_REASONS: ReadonlySet<string> = new Set(["threshold", "budget", "overflow"]);
@@ -11,6 +11,10 @@ const MESSAGE_LIMIT = 4096;
 const MODEL_LIMIT = 200;
 const EFFORT_LIMIT = 64;
 const MAX_ABANDONED_TURNS = 10_000;
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
 
 const isId = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;
@@ -82,7 +86,7 @@ export function contextJobOf(value: unknown): ContextCompactJob | null {
     const field = raw[key];
     if (field === undefined || field === null) return undefined;
     if (typeof field !== "string") invalid();
-    return safeSlice(field, limit);
+    return codePointLength(field) <= limit ? field : sliceCodePoints(field, limit);
   };
   const id = (key: string): string | undefined => {
     const field = raw[key];

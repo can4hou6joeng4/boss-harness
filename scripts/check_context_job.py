@@ -6,9 +6,9 @@
 任务上的畸形展示字段抛错；`branchJobOf` 把畸形载荷当作不适用并丢弃，不中断
 事件回调。引用要求 `jobId` 匹配 1–128 位字母数字 / 下划线 / 连字符、状态与
 `active` 合法；回执要求线程与贯穿回合标识有界、来源摘要为 64 位小写十六进制，
-可选原因 / 文本 / 标识 / 计数 / 布尔 / 弃用回合数组逐项校验，文本按上限截断，
-未知字段不进入结果。这里用 Node 在临时目录加载真实模块（共享包导入改写为
-文件 URL）逐项核对。
+可选原因 / 文本 / 标识 / 计数 / 布尔 / 弃用回合数组逐项校验，文本按 Unicode
+码点上限截断，未知字段不进入结果。这里用 Node 在临时目录加载真实模块
+（共享包导入改写为文件 URL）逐项核对。
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 JOB_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     'const COMPACTION_STATUSES: ReadonlySet<string> = new Set(["running", "completed", "failed", "cancelled"]);',
     'const COMPACTION_REASONS: ReadonlySet<string> = new Set(["threshold", "budget", "overflow"]);',
     "const JOB_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;",
@@ -35,6 +36,8 @@ JOB_FRAGMENTS = (
     "const MODEL_LIMIT = 200;",
     "const EFFORT_LIMIT = 64;",
     "const MAX_ABANDONED_TURNS = 10_000;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "const isId = (value: unknown): value is string =>",
     'typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;',
     "const isCount = (value: unknown): value is number =>",
@@ -57,7 +60,7 @@ JOB_FRAGMENTS = (
     '|| (raw.kind !== undefined && raw.kind !== "branchSummary")) return null;',
     'if (raw.kind === "branchSummary") job.kind = "branchSummary";',
     'if (typeof raw.reason !== "string" || !COMPACTION_REASONS.has(raw.reason)) invalid();',
-    "return safeSlice(field, limit);",
+    "return codePointLength(field) <= limit ? field : sliceCodePoints(field, limit);",
     "if (!isId(field)) invalid();",
     "if (raw.requestRejected !== undefined && raw.requestRejected !== null) {",
     'if (typeof raw.requestRejected !== "boolean") invalid();',
@@ -136,6 +139,35 @@ const results = {
       return [value.code.length, value.message.length, value.summaryProvider.length, value.summaryModel.length, value.summaryEffort.length];
     })(),
   ],
+  jobTextCodePoints: [
+    (() => {
+      const asciiPreserved = contextJobOf(job({ summaryModel: "m".repeat(200) })).summaryModel;
+      const asciiCut = contextJobOf(job({ summaryModel: "m".repeat(201) })).summaryModel;
+      const emojiPreserved = contextJobOf(job({ summaryModel: "😀".repeat(200) })).summaryModel;
+      const emojiCut = contextJobOf(job({ summaryModel: "😀".repeat(201) })).summaryModel;
+      const mixedCut = contextJobOf(job({ summaryModel: "😀a".repeat(100) + "x" })).summaryModel;
+      return [
+        asciiPreserved === "m".repeat(200),
+        asciiCut === "m".repeat(200),
+        emojiPreserved === "😀".repeat(200),
+        [...emojiPreserved].length,
+        emojiPreserved.length,
+        emojiCut === "😀".repeat(200),
+        emojiCut.isWellFormed(),
+        [...emojiCut].length,
+        emojiCut.length,
+        mixedCut === "😀a".repeat(100),
+        mixedCut.isWellFormed(),
+      ];
+    })(),
+    (() => {
+      const value = contextJobOf(job({
+        code: "😀".repeat(120), message: "😀".repeat(4097),
+        summaryProvider: "😀".repeat(200), summaryEffort: "😀".repeat(64),
+      }));
+      return [value.code, value.message, value.summaryProvider, value.summaryEffort].map(item => [...item].length);
+    })(),
+  ],
   jobTextInvalid: [
     [42, {}, true].map(code => thrown(() => contextJobOf(job({ code })))),
     (() => {
@@ -210,6 +242,10 @@ EXPECTED_JOB_IDENTITY = (
 )
 EXPECTED_JOB_REASON = ([False, "budget", SENTINEL],)
 EXPECTED_JOB_TEXT = ([120, 4096, 200, 200, 64],)
+EXPECTED_JOB_TEXT_CODEPOINTS = (
+    [True, True, True, 200, 400, True, True, 200, 400, True, True],
+    [120, 4096, 200, 64],
+)
 EXPECTED_JOB_TEXT_INVALID = ([SENTINEL, SENTINEL, SENTINEL], [False, False])
 EXPECTED_JOB_IDS = ([SENTINEL, SENTINEL, SENTINEL, SENTINEL],)
 EXPECTED_JOB_COUNTS = ([0, 100], [SENTINEL, SENTINEL, SENTINEL, SENTINEL])
@@ -260,7 +296,8 @@ def _node_matrix() -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回摘要任务矩阵")
     for key in ("refs", "refFields", "jobFull", "jobMinimal", "jobIdentity", "jobReason", "jobText",
-                "jobTextInvalid", "jobIds", "jobCounts", "jobFlag", "jobAbandoned", "manual", "branch"):
+                "jobTextCodePoints", "jobTextInvalid", "jobIds", "jobCounts", "jobFlag", "jobAbandoned",
+                "manual", "branch"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     return payload
@@ -285,6 +322,7 @@ def _check_behaviors() -> int:
     checked += _compare(payload["jobIdentity"], EXPECTED_JOB_IDENTITY, "身份")
     checked += _compare(payload["jobReason"], EXPECTED_JOB_REASON, "原因")
     checked += _compare(payload["jobText"], EXPECTED_JOB_TEXT, "文本")
+    checked += _compare(payload["jobTextCodePoints"], EXPECTED_JOB_TEXT_CODEPOINTS, "文本码点")
     checked += _compare(payload["jobTextInvalid"], EXPECTED_JOB_TEXT_INVALID, "文本非法")
     checked += _compare(payload["jobIds"], EXPECTED_JOB_IDS, "标识")
     checked += _compare(payload["jobCounts"], EXPECTED_JOB_COUNTS, "计数")
@@ -295,17 +333,27 @@ def _check_behaviors() -> int:
     return checked
 
 
+def _check_structure() -> int:
+    source = _read(JOB)
+    checked = _expect(JOB_FRAGMENTS, source, JOB)
+    if "safeSlice" in source or "field.length" in source:
+        raise ValueError(f"{JOB} 的文本收敛必须按 Unicode 码点，不能按 UTF-16 码元")
+    if source.count("codePointLength(") != 1:
+        raise ValueError(f"{JOB} 必须在文本收敛中恰好调用一次 codePointLength")
+    return checked + 2
+
+
 def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_context_job.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_job.py")
-    if "共 43 项结构、26 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_job.py 检查 43 项结构、26 项行为")
+    if "共 48 项结构、28 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_context_job.py 检查 48 项结构、28 项行为")
     return 2
 
 
 def check_context_job() -> tuple[int, int]:
-    structure = _expect(JOB_FRAGMENTS, _read(JOB), JOB)
+    structure = _check_structure()
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
