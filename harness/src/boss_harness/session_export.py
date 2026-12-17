@@ -569,7 +569,7 @@ class _Exporter:
             return {}
         out: dict[str, Any] = {}
         for key, value in list(arguments.items())[:40]:
-            name = str(key)[:64]
+            name = self.redactor.sensitive(str(key))[:64]
             if self.include:
                 out[name] = value
             elif key in _SAFE_ARGUMENTS and (isinstance(value, (int, float, bool)) or value is None
@@ -813,7 +813,7 @@ class _Exporter:
         for key in ("jobId", "turnId", "throughTurnId"):
             value = out.get(key)
             if isinstance(value, str):
-                out[key] = self.redactor.personal(self.redactor.sensitive(value[:128]))
+                out[key] = self.redactor.personal(self.redactor.sensitive(value))[:128]
         return out
 
     def _compaction_policy(self, value: Any) -> dict | None:
