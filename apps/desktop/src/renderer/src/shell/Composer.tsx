@@ -14,7 +14,7 @@ import { skillChips } from "../data/skillChips";
 import { attachmentFailureNotice, readTextAttachments } from "../data/attachmentRead";
 import { attachmentSizeText } from "../data/attachmentSize";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
-import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft, composerSendResult, composedMessageText, draftQueueIntent, withQueueIntent, MAX_MESSAGE_TEXT_LENGTH, MAX_TURN_SKILLS, type ComposerDraft, type UpdateComposerDraft, type ComposerSend, type ComposerSendOutcome, type ComposerQueue, type QueueIntent, type QueueSubmission, type CheckQueueSubmission } from "../data/composerDraft";
+import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft, composerSendResult, composedMessageText, draftQueueIntent, shouldPasteAsAttachment, withQueueIntent, MAX_MESSAGE_TEXT_LENGTH, MAX_TURN_SKILLS, type ComposerDraft, type UpdateComposerDraft, type ComposerSend, type ComposerSendOutcome, type ComposerQueue, type QueueIntent, type QueueSubmission, type CheckQueueSubmission } from "../data/composerDraft";
 import { queueSkillNotice } from "../data/queueSkillNotice";
 import { queueStatusLabel } from "../data/queueStatus";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
@@ -508,7 +508,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         const files = [...event.clipboardData.files];
         if (files.length) { event.preventDefault(); void addFiles(files); return; }
         const text = event.clipboardData.getData("text/plain");
-        if (text.length >= 5000 && attachments.length < MAX_ATTACHMENTS && !readingRef.current && !readingAttachments && !submitting) {
+        if (shouldPasteAsAttachment(text) && attachments.length < MAX_ATTACHMENTS && !readingRef.current && !readingAttachments && !submitting) {
           const file = new File([text], "粘贴的文本.txt", { type: "text/plain" });
           if (file.size <= MAX_ATTACHMENT_BYTES) { event.preventDefault(); void addFiles([file]); }
         }

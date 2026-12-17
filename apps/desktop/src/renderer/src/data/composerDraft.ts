@@ -5,6 +5,14 @@ import type { QueueSubmissionLookup } from "./queueMapping";
 export interface DraftAttachment { id: string; name: string; text: string; size: number; }
 /** 内核 `_text` 对单条 input 的字符上限；`turn/start` 与 `queue/add` 共用。 */
 export const MAX_MESSAGE_TEXT_LENGTH = 100_000;
+/** 输入区粘贴文本达到多少 Unicode 码点时转为附件；与内核 `_text` 的 `len()` 同口径。 */
+export const PASTE_ATTACHMENT_MIN_CHARS = 5000;
+
+/** 按 Unicode 码点判断粘贴文本是否达到转附件阈值，不按 UTF-16 码元提前触发。 */
+export function shouldPasteAsAttachment(text: string): boolean {
+  return codePointLength(text) >= PASTE_ATTACHMENT_MIN_CHARS;
+}
+
 /**
  * 内核 `skillIds` 对单次请求的数量上限；`turn/start` 与 `queue/add` 共用，超出时整条请求被拒绝。
  * 技能菜单、首页技能并入与本地草稿的保存 / 恢复都引用这一个值，避免各处各写一个数。
