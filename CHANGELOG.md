@@ -1,3 +1,10 @@
+## 0.2.0-rc.1209 - 2026-12-17
+
+- CLI 2.0 参数错误不再被误判为契约错配（[Issue #4583](https://github.com/can4hou6joeng4/boss-harness/issues/4583)）：`BossCliTool.call` 此前对 `schema_version="2.0"` 的成功与失败回执一律要求 `command` 精确等于本地叶子，而上游 4.0.0 的迁移契约允许失败回执保留已确定的最深祖先命名空间，根级参数 / 配置拒绝使用入口诊断根 `boss`，且仅 `INVALID_PARAM` 可以落到祖先路径。用本地 `boss-agent-cli` 4.0.0 复现：`hr resume --job-id` 缺选项值返回 `command="hr.resume"`，损坏的 `config.json` 下 `status` 返回 `command="boss"`，两者错误码均为 `INVALID_PARAM`，宿主却改判为 `CLI_CONTRACT_ERROR` 并丢弃原始参数 / 配置诊断。现在仅当本地操作身份可确定、回执为 `2.0`、`ok=false` 且 `error.code="INVALID_PARAM"` 时，接受 `boss` 或按点号分段的严格祖先命名空间，并原样保留错误、`details`、`hints` 与 `cliSchemaVersion`；成功回执、非参数错误、跨路由、额外后缀、未识别的 `config` 子操作与宿主未接入的 `hr.resume --exchange` 继续阻断。风控码错配仍只保留风险码、宿主核对提示与 `outcome_unknown: true`，不采纳数据、断点、提示或重放标记；工具允许清单、审批与写结果未知策略不变。
+- `scripts/check_boss_cli_call.py` 扩展为 57 项结构、76 项行为（原 52 / 41），新增 v2 精确成功 / 错误、`INVALID_PARAM` 祖先命名空间与 `boss`、非参数错误祖先、跨路由 / 额外后缀 / `mcp`、`config` 与 `hr.resume` 特判、`--` 位置参数、`--exchange=false`、风控码错配、v1 风险口径与 v2 `hr chat` 暂停投影的离线回归；同步技术参考与 [UPSTREAM.md](UPSTREAM.md)。
+- 验证：本地真实 `boss-agent-cli` 4.0.0 离线复现用例在修复前分别得到 `CLI_CONTRACT_ERROR`，修复后保留 `INVALID_PARAM` 诊断；`npm ci`、完整 366 项 `npm run check`（含 `scripts/check_boss_cli_call.py` 57 项结构、76 项行为）、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过。未调用真实模型或招聘平台，验证范围仅限 CLI 信封适配与离线检查。
+- 源码候选更新为 npm `0.2.0-rc.1209` 和 Python `0.2.0rc1209`。本条不代表已发布。
+
 ## 0.2.0-rc.1208 - 2026-12-17
 
 - 平台登录打开失败后不再残留空白浏览器分栏（[Issue #4581](https://github.com/can4hou6joeng4/boss-harness/issues/4581)）：`usePlatformLogin.open()` 一开始会乐观打开目标会话的登录分栏，失败时却只在 `before === revision.current` 内清空 `panelThreadId`。如果请求在途期间收到任意主进程广播（例如另一会话的浏览器加载或状态变化），`revision` 已递增，失败分支只保留错误文本而不会收起分栏，用户会在失败会话里看到没有实际浏览器实例的空白分栏，同时引导卡提示另一会话占用登录。现在失败分支始终仅收起本次尝试对应的分栏（`panelThreadId === threadId` 才清空），不覆盖其他会话仍在使用的状态、浏览器实例与取消入口；无新广播时仍写入本会话的失败回落状态与可读错误。

@@ -120,6 +120,16 @@ _CLI_ROUTES = {
 }
 
 
+def _v2_failure_command_matches(command: str, expected: str | None, *, ok: bool, error: Any) -> bool:
+    """2.0 仅在 INVALID_PARAM 失败时保留祖先命名空间或 boss 入口诊断根。"""
+    if ok or expected is None or not isinstance(error, dict) or error.get("code") != "INVALID_PARAM":
+        return False
+    if command == "boss":
+        return True
+    parts = expected.split(".")
+    return any(command == ".".join(parts[:depth]) for depth in range(1, len(parts)))
+
+
 def _audit_argv(args: tuple[str, ...], route: tuple[str, ...]) -> tuple[str, ...]:
     """结果只复制已知路由、参数位置和公开选项，不复制消息、检索词和业务标识。"""
     audit = list(route)
@@ -416,7 +426,12 @@ class BossCliTool:
                 if "--exchange" in options:
                     expected = None  # 宿主只接入查看简历。
         risk = not ok and error["code"] in {"ACCOUNT_RISK", "ENVIRONMENT_RISK"}
-        if envelope["command"] != expected and (version == "2.0" or risk):
+        command_matches = (
+            envelope["command"] == expected
+            or (version == "2.0" and _v2_failure_command_matches(
+                envelope["command"], expected, ok=ok, error=error))
+        )
+        if not command_matches and (version == "2.0" or risk):
             # 风险码只用作停止信号；错配信封中的其余字段不属于本次调用。
             return ToolResult(ok=False, command=expected or "boss", cli_argv=business_argv,
                               cli_schema_version=version, error={
