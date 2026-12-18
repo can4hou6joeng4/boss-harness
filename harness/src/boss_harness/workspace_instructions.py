@@ -10,9 +10,17 @@ import hashlib
 import os
 from pathlib import Path
 import stat
-import tempfile
-from boss_harness.settings import _fsync_directory
 from typing import Any
+
+from boss_harness.workspace_fs import (
+    WORKSPACE_FS_UNSUPPORTED,
+    WorkspacePathError,
+    lstat_entry,
+    open_child_directory,
+    open_workspace_chain,
+    read_regular_file,
+    write_atomic_file,
+)
 
 MAX_INSTRUCTIONS_BYTES = 8 * 1024
 _PREFERRED = Path(".boss-harness") / "CONTEXT.md"
@@ -50,57 +58,53 @@ def _decoded_text(data: bytes) -> str:
         return ""
 
 
-def _read_regular(path: Path) -> bytes | None:
-    """读取普通文件；拒绝符号链接、目录与读取期间被替换的文件。"""
-    descriptor = -1
-    try:
-        observed = os.lstat(path)
-        if not stat.S_ISREG(observed.st_mode):
-            return None
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        opened = os.fstat(descriptor)
-        if (not stat.S_ISREG(opened.st_mode)
-                or opened.st_dev != observed.st_dev
-                or opened.st_ino != observed.st_ino):
-            return None
-        with os.fdopen(descriptor, "rb") as handle:
-            descriptor = -1
-            return handle.read(MAX_INSTRUCTIONS_BYTES + 1)
-    except OSError:
-        return None
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-
-
 class WorkspaceInstructions:
     """按固定候选顺序加载工作区说明；不做跨回合缓存。"""
 
     def __init__(self, workspace: Path) -> None:
         self.workspace = workspace.resolve()
 
-    def _candidate(self) -> tuple[str, Path] | None:
-        # lstat 成功就固定该候选：首选路径存在但不是普通文件（符号链接、目录），
-        # 或存在性未知（父目录不可访问、父路径被文件占位）时必须如实报不可读，
-        # 静默回落到旧路径会让用户看不出首选文件被忽略。
-        for relative in (_PREFERRED, _LEGACY):
-            path = self.workspace / relative
-            try:
-                os.lstat(path)
-            except FileNotFoundError:
-                continue
-            except OSError:
-                pass
-            return relative.as_posix(), path
-        return None
+    def _inspect(self) -> tuple[str | None, bytes | None, str | None]:
+        """返回 (相对路径, 原始字节, 问题)；任何一级符号链接都固定为不可读。
+
+        首选目录缺失或首选文件缺失时才回落旧路径；首选目录是符号链接、普通文件或
+        不可访问时，必须固定首选并报不可读，不能让旧路径掩盖被拒绝的首选路径。
+        """
+        try:
+            with open_workspace_chain(self.workspace, ()) as root:
+                for relative in (_PREFERRED, _LEGACY):
+                    try:
+                        directory, _created = open_child_directory(
+                            root.fd, relative.parent.as_posix())
+                    except WorkspacePathError as error:
+                        if error.reason == "missing":
+                            continue
+                        return relative.as_posix(), None, "unreadable"
+                    try:
+                        result = read_regular_file(
+                            directory, relative.name, MAX_INSTRUCTIONS_BYTES)
+                    finally:
+                        os.close(directory)
+                    if result.status == "missing":
+                        continue
+                    if result.status == "too_large":
+                        return relative.as_posix(), None, "too_large"
+                    if result.status != "ok":
+                        return relative.as_posix(), None, "unreadable"
+                    return relative.as_posix(), result.data, None
+        except WorkspacePathError as error:
+            if error.reason == "missing":
+                return None, None, None
+            return _PREFERRED.as_posix(), None, "unreadable"
+        return None, None, None
 
     def load(self) -> WorkspaceInstruction | None:
-        candidate = self._candidate()
-        if candidate is None:
+        relative_path, data, issue = self._inspect()
+        if relative_path is None:
             return None
-        relative_path, path = candidate
-        data = _read_regular(path)
-        if data is None:
+        if issue == "too_large":
+            return WorkspaceInstruction(relative_path, "", 0, "", issue="too_large")
+        if issue is not None or data is None:
             return WorkspaceInstruction(relative_path, "", 0, "", issue="unreadable")
         if len(data) > MAX_INSTRUCTIONS_BYTES:
             return WorkspaceInstruction(relative_path, "", 0, "", issue="too_large")
@@ -114,15 +118,13 @@ class WorkspaceInstructions:
 
     def describe(self) -> dict[str, Any] | None:
         """只读状态：与 load() 共用同一候选顺序与读取路径，供 context/read 展示。"""
-        candidate = self._candidate()
-        if candidate is None:
+        relative_path, data, issue = self._inspect()
+        if relative_path is None:
             return None
-        relative_path, path = candidate
-        data = _read_regular(path)
-        if data is None:
+        if issue is not None:
+            status, byte_length = issue, None
+        elif data is None:
             status, byte_length = "unreadable", None
-        elif len(data) > MAX_INSTRUCTIONS_BYTES:
-            status, byte_length = "too_large", None
         else:
             try:
                 text = data.decode("utf-8-sig").strip()
@@ -138,22 +140,27 @@ class WorkspaceInstructions:
 
         文件超限或无法解码时正文为空，但保留状态与路径，便于就地覆盖修复。
         """
-        candidate = self._candidate()
-        described = self.describe()
-        status = described["status"] if described is not None else "empty"
-        text = ""
-        if candidate is not None and status == "loaded":
-            data = _read_regular(candidate[1])
-            if data is not None:
-                try:
-                    text = data.decode("utf-8-sig").strip()
-                except UnicodeDecodeError:
-                    text = ""
-        return {"path": candidate[0] if candidate is not None else _PREFERRED.as_posix(),
+        relative_path, data, issue = self._inspect()
+        if relative_path is None:
+            return {"path": _PREFERRED.as_posix(),
+                    "pathPreferred": _PREFERRED.as_posix(),
+                    "content": "", "status": "empty", "limitBytes": MAX_INSTRUCTIONS_BYTES,
+                    "bytes": None}
+        if issue is not None or data is None:
+            status, content, byte_length = issue or "unreadable", "", None
+        else:
+            byte_length = len(data)
+            try:
+                text = data.decode("utf-8-sig").strip()
+            except UnicodeDecodeError:
+                status, content, byte_length = "unreadable", "", None
+            else:
+                status, content = ("loaded" if text else "empty"), text
+        return {"path": relative_path,
                 "pathPreferred": _PREFERRED.as_posix(),
-                "content": text, "status": status, "limitBytes": MAX_INSTRUCTIONS_BYTES,
+                "content": content, "status": status, "limitBytes": MAX_INSTRUCTIONS_BYTES,
                 # 正文会去掉 BOM 与首尾空白，字节数仍按文件本身计，供界面与预算状态一致展示。
-                "bytes": described["bytes"] if described is not None else None}
+                "bytes": byte_length}
 
     def write_text(self, text: str) -> dict[str, Any]:
         """把正文原子写入首选路径；拒绝符号链接与非普通文件。
@@ -169,45 +176,29 @@ class WorkspaceInstructions:
             raise ValueError("工作区说明必须是可编码为 UTF-8 的文本") from None
         if len(data) > MAX_INSTRUCTIONS_BYTES:
             raise ValueError(f"工作区说明超过 {MAX_INSTRUCTIONS_BYTES} 字节上限")
-        target = self.workspace / _PREFERRED
-        directory = target.parent
-        created_directory = False
         try:
-            if not self.workspace.is_dir():
-                raise OSError("工作区目录不存在")
-            try:
-                existing_dir = os.lstat(directory)
-            except FileNotFoundError:
-                os.mkdir(directory, 0o755)
-                created_directory = True
-            else:
-                if not stat.S_ISDIR(existing_dir.st_mode) or os.path.islink(directory):
-                    raise OSError("目标目录不是普通目录")
-            try:
-                existing_file = os.lstat(target)
-            except FileNotFoundError:
-                existing_file = None
-            if existing_file is not None and not stat.S_ISREG(existing_file.st_mode):
-                raise OSError("目标不是普通文件（拒绝符号链接）")
-            descriptor, temporary = tempfile.mkstemp(prefix=".CONTEXT-", suffix=".tmp", dir=directory)
-            try:
-                with os.fdopen(descriptor, "wb") as handle:
-                    handle.write(data)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.chmod(temporary, stat.S_IMODE(existing_file.st_mode) if existing_file is not None else 0o644)
-                os.replace(temporary, target)
-                # 目录项要等 fsync 后才落盘：先同步新建的说明目录，再同步工作区
-                # 中的目录项；覆盖已有文件时只需同步说明目录。
-                _fsync_directory(directory)
-                if created_directory:
-                    _fsync_directory(self.workspace)
-            except BaseException:
-                try:
-                    os.unlink(temporary)
-                except OSError:
-                    pass
-                raise
+            with open_workspace_chain(
+                    self.workspace, (_PREFERRED.parent.as_posix(),), create=True) as chain:
+                directory = chain.fd
+                existing = lstat_entry(directory, _PREFERRED.name)
+                if existing is not None and not stat.S_ISREG(existing.st_mode):
+                    raise WorkspacePathError("not_regular")
+                mode = stat.S_IMODE(existing.st_mode) if existing is not None else 0o644
+                # 目录项要等 fsync 后才落盘：write_atomic_file 同步说明目录，再同步
+                # 刚创建的首选目录工作区项。
+                write_atomic_file(directory, _PREFERRED.name, data, mode, ".CONTEXT-")
+                if chain.created[-1]:
+                    os.fsync(chain.fd_at(0))
+        except WorkspacePathError as error:
+            if error.reason == "unsupported":
+                raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
+            if error.component_index == 0:
+                raise OSError("工作区目录不存在") from None
+            if error.reason == "not_regular":
+                raise OSError("目标不是普通文件（拒绝符号链接）") from None
+            if error.reason in {"symlink", "not_directory", "changed"}:
+                raise OSError("目标目录不是普通目录") from None
+            raise OSError("无法访问工作区说明目录") from None
         except OSError as exc:
             raise OSError(exc.strerror or "写入失败") from None
         return {"path": _PREFERRED.as_posix(), "bytes": len(data),

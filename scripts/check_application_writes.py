@@ -215,6 +215,10 @@ def _expect_rpc(call, code: int, message: str, data: dict, label: str) -> int:
     raise ValueError(f"写入入口行为变化 {label}：期望 RpcError({code})，实际未抛出")
 
 
+def _snapshot(path: Path) -> tuple[bytes, int]:
+    return path.read_bytes(), os.lstat(path).st_mtime_ns
+
+
 SETTINGS = {"enabled": False, "triggerPercent": 60, "keepRecentTokens": 12_000}
 
 
@@ -436,6 +440,148 @@ def _skill_readonly_truncation_checks() -> int:
     return checked
 
 
+def _skill_ancestor_symlink_checks() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        outside = workspace.root / "outside"
+        external_skill = outside / "skills" / "victim" / "SKILL.md"
+        external_skill.parent.mkdir(parents=True)
+        external_skill.write_text(SKILL, encoding="utf-8")
+        external_context = outside / "CONTEXT.md"
+        external_context.write_text("外部说明", encoding="utf-8")
+        skill_before = _snapshot(external_skill)
+        context_before = _snapshot(external_context)
+        (workspace.workspace / ".boss-harness").symlink_to(
+            outside, target_is_directory=True)
+        legacy_dir = workspace.workspace / ".boss-cli" / "skills" / "legacy-demo"
+        legacy_dir.mkdir(parents=True)
+        (legacy_dir / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        service = workspace.service()
+        try:
+            checked += _expect_error(
+                lambda: service.on_skills_list({}),
+                "技能目录不能是符号链接；请改为工作区内的普通目录",
+                "祖先链接技能列表拒绝")
+            checked += _expect_rpc(
+                lambda: service.on_skills_read({"id": "victim"}), -32004,
+                "技能目录不能是符号链接；请改为工作区内的普通目录",
+                {"code": "SKILL_UNREADABLE"}, "祖先链接技能读取拒绝")
+            checked += _expect_rpc(
+                lambda: service.on_skills_create({"id": "created", "content": SKILL}),
+                -32004,
+                "技能创建失败：技能目录不能是符号链接；请改为工作区内的普通目录",
+                {"code": "SKILL_CREATE_FAILED"}, "祖先链接技能创建拒绝")
+            checked += _expect_rpc(
+                lambda: service.on_skills_write({"id": "victim", "content": SKILL,
+                                                 "expectedDigest": "0" * 64}), -32004,
+                "技能目录必须是普通目录", {"code": "SKILL_WRITE_INVALID"},
+                "祖先链接技能替换拒绝")
+            checked += _expect_rpc(
+                lambda: service.on_skills_delete({"id": "victim",
+                                                  "expectedDigest": "0" * 64}), -32004,
+                "技能目录必须是普通目录", {"code": "SKILL_DELETE_INVALID"},
+                "祖先链接技能删除拒绝")
+            read = service.on_context_instructions_read({})
+            checked += _expect_value(
+                (read["path"], read["content"], read["status"], read["bytes"]),
+                (".boss-harness/CONTEXT.md", "", "unreadable", None),
+                "祖先链接说明读取状态")
+            checked += _expect_rpc(
+                lambda: service.on_context_instructions_write({"content": "篡改"}),
+                -32004, "工作区说明写入失败：目标目录不是普通目录",
+                {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"},
+                "祖先链接说明写入拒绝")
+            checked += _expect_value(_snapshot(external_skill), skill_before,
+                                     "祖先链接外部技能不变")
+            checked += _expect_value(_snapshot(external_context), context_before,
+                                     "祖先链接外部说明不变")
+            checked += _expect_value(
+                (outside / "skills" / "created").exists(), False,
+                "祖先链接未创建外部技能")
+            checked += _expect_value(
+                (legacy_dir / "SKILL.md").exists(), True,
+                "祖先链接未误用旧工作区技能目录")
+        finally:
+            service.close()
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        outside = workspace.root / "legacy-outside"
+        external_skill = outside / "skills" / "victim" / "SKILL.md"
+        external_skill.parent.mkdir(parents=True)
+        external_skill.write_text(SKILL, encoding="utf-8")
+        external_before = _snapshot(external_skill)
+        (workspace.workspace / ".boss-cli").symlink_to(
+            outside, target_is_directory=True)
+        service = workspace.service()
+        try:
+            checked += _expect_value(service.skills_root, ".boss-cli/skills",
+                                     "旧祖先符号链接固定旧路径交拒绝")
+            checked += _expect_error(
+                lambda: service.on_skills_list({}),
+                "技能目录不能是符号链接；请改为工作区内的普通目录",
+                "旧祖先链接技能列表拒绝")
+            checked += _expect_rpc(
+                lambda: service.on_skills_read({"id": "victim"}), -32004,
+                "技能目录不能是符号链接；请改为工作区内的普通目录",
+                {"code": "SKILL_UNREADABLE"}, "旧祖先链接技能读取拒绝")
+            checked += _expect_rpc(
+                lambda: service.on_skills_create({"id": "created", "content": SKILL}),
+                -32004,
+                "技能创建失败：技能目录不能是符号链接；请改为工作区内的普通目录",
+                {"code": "SKILL_CREATE_FAILED"}, "旧祖先链接技能创建拒绝")
+            checked += _expect_value(_snapshot(external_skill), external_before,
+                                     "旧祖先链接外部技能不变")
+        finally:
+            service.close()
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        outside = workspace.root / "skills-outside"
+        external_skill = outside / "skills" / "victim" / "SKILL.md"
+        external_skill.parent.mkdir(parents=True)
+        external_skill.write_text(SKILL, encoding="utf-8")
+        external_before = _snapshot(external_skill)
+        (workspace.workspace / ".boss-harness").mkdir()
+        (workspace.workspace / ".boss-harness" / "skills").symlink_to(
+            outside / "skills", target_is_directory=True)
+        service = workspace.service()
+        try:
+            checked += _expect_error(
+                lambda: service.on_skills_list({}),
+                "技能目录不能是符号链接；请改为工作区内的普通目录",
+                "skills 符号链接列表拒绝")
+            checked += _expect_rpc(
+                lambda: service.on_skills_create({"id": "created", "content": SKILL}),
+                -32004,
+                "技能创建失败：技能目录不能是符号链接；请改为工作区内的普通目录",
+                {"code": "SKILL_CREATE_FAILED"}, "skills 符号链接创建拒绝")
+            checked += _expect_value(_snapshot(external_skill), external_before,
+                                     "skills 符号链接外部技能不变")
+        finally:
+            service.close()
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        (workspace.workspace / ".boss-harness").write_text(
+            "占位", encoding="utf-8")
+        legacy = workspace.workspace / ".boss-cli" / "skills" / "legacy-demo"
+        legacy.mkdir(parents=True)
+        (legacy / "SKILL.md").write_text(SKILL, encoding="utf-8")
+        service = workspace.service()
+        try:
+            checked += _expect_value(service.skills_root, ".boss-cli/skills",
+                                     "新祖先文件占位回退旧目录")
+            listing = service.on_skills_list({})
+            checked += _expect_value(
+                "legacy-demo" in [item["id"] for item in listing["skills"]], True,
+                "回退旧目录后可列出技能")
+        finally:
+            service.close()
+    return checked
+
+
 def _instructions_checks() -> int:
     checked = 0
     with TemporaryDirectory() as directory, _clean_environment():
@@ -465,6 +611,27 @@ def _instructions_checks() -> int:
                     {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"}, "写入失败")
         finally:
             service.close()
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        outside = workspace.root / "legacy-context-outside"
+        outside.mkdir()
+        external_context = outside / "CONTEXT.md"
+        external_context.write_text("外部旧说明", encoding="utf-8")
+        before = _snapshot(external_context)
+        (workspace.workspace / ".boss-cli").symlink_to(
+            outside, target_is_directory=True)
+        service = workspace.service()
+        try:
+            read = service.on_context_instructions_read({})
+            checked += _expect_value(
+                (read["path"], read["content"], read["status"], read["bytes"]),
+                (".boss-cli/CONTEXT.md", "", "unreadable", None),
+                "旧祖先链接说明读取状态")
+            checked += _expect_value(_snapshot(external_context), before,
+                                     "旧祖先链接外部说明不变")
+        finally:
+            service.close()
     return checked
 
 
@@ -474,6 +641,7 @@ def _behavior_checks() -> int:
     checked += _skill_checks()
     checked += _skill_readonly_truncation_checks()
     checked += _skill_user_root_readability_checks()
+    checked += _skill_ancestor_symlink_checks()
     checked += _instructions_checks()
     return checked
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -14,15 +15,26 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import stat
-import tempfile
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from boss_harness.item_content import decode_cursor_base64, wire_text
-from boss_harness.settings import _fsync_directory
 from boss_harness.private_files import ensure_private_directory, open_private_file, restrict_private_file
 from boss_harness.session import Entry, SessionStore
 from boss_harness.tool_bundle import ToolDefinition, ToolRegistry as _ToolRegistry
+from boss_harness.workspace_fs import (
+    WORKSPACE_FS_UNSUPPORTED,
+    FileRead,
+    WorkspacePathError,
+    is_safe_component,
+    lstat_entry,
+    open_child_directory,
+    open_source_root,
+    open_workspace_chain,
+    read_regular_file,
+    verify_directory_entry,
+    write_atomic_file,
+)
 
 
 class ToolRegistry(_ToolRegistry):
@@ -63,6 +75,37 @@ def _resolved_or_absolute(path: Path) -> Path:
         return Path(os.path.abspath(path))
 
 
+def _skill_catalog_location(root: Path, workspace: Path | None) -> tuple[Path, tuple[str, ...]]:
+    """把技能根表示为已解析 workspace 根后的相对组件，避免跟随祖先符号链接。"""
+    root_abs = Path(os.path.abspath(root))
+    if workspace is None:
+        if root_abs.parent.name in {".boss-harness", ".boss-cli"}:
+            workspace_abs = root_abs.parent.parent
+            parts = (root_abs.parent.name, root_abs.name)
+        else:
+            workspace_abs = root_abs.parent
+            parts = (root_abs.name,)
+    else:
+        workspace_abs = Path(os.path.abspath(workspace))
+        workspace_root = _resolved_or_absolute(workspace_abs)
+        parts: tuple[str, ...] = ()
+        # 只允许 workspace 根本身是符号链接；root 经 workspace 的路径前缀必须是
+        # 纯字面包含关系，不能把 .boss-harness 等受控组件交给 resolve() 展开。
+        for base in (workspace_abs, workspace_root):
+            try:
+                relative = root_abs.relative_to(base)
+            except ValueError:
+                continue
+            parts = relative.parts
+            break
+        if not parts:
+            raise ValueError("技能目录必须位于工作区内")
+    if any(not is_safe_component(part) for part in parts):
+        raise ValueError("技能目录路径无效")
+    workspace_root = _resolved_or_absolute(workspace_abs)
+    return workspace_root, parts
+
+
 class SkillCatalog:
     MAX_SKILL_BYTES = 64 * 1024
     MAX_SKILL_DESCRIPTORS = 100
@@ -78,53 +121,27 @@ class SkillCatalog:
     SKILL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 
     def __init__(self, root: Path, builtin_root: Path | None = None,
-                 user_root: Path | None = None) -> None:
-        # 读取按解析后的真实目录；新建保留原始路径，便于拒绝符号链接目录。
-        absolute = Path(os.path.abspath(root))
-        # 根目录本身是符号链接时，解析后的真实目录可能在工作区外：子目录与 SKILL.md
-        # 都按「不跟随符号链接」读取，但根这一跳会把整个目录带到界外。记录后由
-        # `_candidate_paths()` 拒绝，按「不可读的技能目录」上报。
-        try:
-            self._root_is_symlink = os.path.islink(absolute)
-        except OSError:
-            self._root_is_symlink = False
-        self.root = absolute if self._root_is_symlink else _resolved_or_absolute(absolute)
-        self.create_root = absolute
+                 user_root: Path | None = None, *, workspace: Path | None = None) -> None:
+        # 所有工作区路径都保存为已解析 workspace 根后的相对组件；读取与写入都
+        # 从该根逐级打开，不能把含祖先符号链接的 root 解析成真实路径后直接使用。
+        self.workspace, self._root_parts = _skill_catalog_location(root, workspace)
+        self.root = self.workspace.joinpath(*self._root_parts)
         # 只读来源按优先级排列：用户级高于随包内置，工作区高于两者。同名技能只取
         # 优先级最高的一层，写入与删除永远只落工作区。目录缺失或不可读时视为该层
         # 没有技能，不让一层的问题连累其他层的列出与读取。
         self.user_root = None if user_root is None else Path(os.path.abspath(user_root))
         self.builtin_root = None if builtin_root is None else Path(os.path.abspath(builtin_root))
 
-    @classmethod
-    def _read_bounded(cls, path: Path) -> tuple[str, int, str] | None:
-        """Read a regular skill file without trusting a prior stat result."""
-        descriptor = -1
+    @staticmethod
+    def _entry_is_candidate(entry: os.DirEntry[str]) -> bool:
+        """技能目录候选包括普通目录与符号链接，后者留到读取阶段明确拒绝。"""
         try:
-            observed = os.lstat(path)
-            if not stat.S_ISREG(observed.st_mode):
-                return None
-            descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-            opened = os.fstat(descriptor)
-            if (not stat.S_ISREG(opened.st_mode)
-                    or opened.st_dev != observed.st_dev
-                    or opened.st_ino != observed.st_ino):
-                return None
-            with os.fdopen(descriptor, "rb") as handle:
-                descriptor = -1
-                data = handle.read(cls.MAX_SKILL_BYTES + 1)
-            if len(data) > cls.MAX_SKILL_BYTES:
-                return None
-            source = data.decode("utf-8")
-            return source, len(data), hashlib.sha256(data).hexdigest()
-        except (OSError, UnicodeDecodeError):
-            return None
-        finally:
-            if descriptor >= 0:
-                os.close(descriptor)
+            return entry.is_dir(follow_symlinks=False) or entry.is_symlink()
+        except (OSError, RuntimeError):
+            return False
 
-    def _candidate_paths(self, limit: int = MAX_SKILL_DESCRIPTORS) -> tuple[list[tuple[str, Path]], bool]:
-        """Keep only the lexicographically first candidates, without glob materialization.
+    def _candidate_ids(self, limit: int = MAX_SKILL_DESCRIPTORS) -> tuple[list[str], bool]:
+        """有界枚举工作区技能目录，保留字典序更小的候选，不按路径重新解析。
 
         第二项返回值报告是否丢弃过目录候选。目录总数恰好等于 ``limit`` 时，候选集长度
         与窗口相同，调用方无法据此区分「全部看到」和「还有未保留」；只有显式记录是否
@@ -132,96 +149,99 @@ class SkillCatalog:
         """
         # 缺失的根目录是首次使用，按「没有技能」处理；存在但读不了则必须如实报错，
         # 否则界面会把权限问题或同名文件当成空工作区。
-        if self._root_is_symlink:
-            raise ValueError("技能目录不能是符号链接；请改为工作区内的普通目录")
         try:
-            observed = os.stat(self.root)
-        except FileNotFoundError:
-            return [], False
-        except OSError:
+            chain = open_workspace_chain(self.workspace, self._root_parts)
+        except WorkspacePathError as error:
+            if error.reason == "missing":
+                return [], False
+            if error.reason == "symlink":
+                raise ValueError("技能目录不能是符号链接；请改为工作区内的普通目录") from None
+            if error.reason == "unsupported":
+                raise ValueError(WORKSPACE_FS_UNSUPPORTED) from None
+            if error.reason == "not_directory":
+                raise ValueError("技能目录不是普通目录") from None
             raise ValueError("无法读取技能目录；请检查目录权限后重试") from None
-        if not stat.S_ISDIR(observed.st_mode):
-            raise ValueError("技能目录不是普通目录")
-        candidates: list[tuple[str, Path]] = []
-        dropped = False
         try:
-            entries = os.scandir(self.root)
-        except FileNotFoundError:
-            return [], False
-        except OSError:
-            raise ValueError("无法读取技能目录；请检查目录权限后重试") from None
-        with entries:
-            for entry in entries:
-                try:
-                    if not entry.is_dir(follow_symlinks=False):
-                        continue
-                except (OSError, RuntimeError):
-                    continue
-                path = self.root / entry.name / "SKILL.md"
-                candidate = (entry.name, path)
-                if len(candidates) < limit:
-                    candidates.append(candidate)
-                    continue
-                dropped = True
-                largest = max(range(len(candidates)), key=lambda index: candidates[index][0])
-                if entry.name < candidates[largest][0]:
-                    candidates[largest] = candidate
-        return sorted(candidates, key=lambda candidate: candidate[0]), dropped
+            candidates: list[str] = []
+            dropped = False
+            try:
+                with os.scandir(chain.fd) as entries:
+                    for entry in entries:
+                        if not self._entry_is_candidate(entry):
+                            continue
+                        if len(candidates) < limit:
+                            candidates.append(entry.name)
+                            continue
+                        dropped = True
+                        largest = max(range(len(candidates)),
+                                      key=lambda index: candidates[index])
+                        if entry.name < candidates[largest]:
+                            candidates[largest] = entry.name
+            except OSError:
+                raise ValueError("无法读取技能目录；请检查目录权限后重试") from None
+            return sorted(candidates), dropped
+        finally:
+            chain.close()
 
     @staticmethod
-    def _readonly_candidates(root: Path | None, limit: int) -> tuple[list[tuple[str, Path]], bool]:
-        """只读来源候选；第二项报告是否超过窗口而丢弃过目录。
+    def _readonly_candidates(root: Path | None, limit: int) -> tuple[list[str], bool]:
+        """只读来源候选；只跟随显式配置的来源根，子目录仍拒绝符号链接。
 
-        只读层与工作区层各自开窗：目录数恰好等于窗口时长度相同，调用方无法据此
-        区分「全部看到」和「还有未保留」，所以显式返回丢弃标记，由 ``scan`` 并入
-        截断说明。目录缺失、不是普通目录或不可读时按该层没有技能处理。
+        第二项报告是否超过窗口而丢弃过目录。只读层与工作区层各自开窗：目录数恰好
+        等于窗口时长度相同，调用方无法据此区分「全部看到」和「还有未保留」，所以
+        显式返回丢弃标记，由 ``scan`` 并入截断说明。目录缺失、不是普通目录或不可读
+        时按该层没有技能处理。
         """
         if root is None:
             return [], False
         try:
-            observed = os.stat(root)
-            if not stat.S_ISDIR(observed.st_mode):
-                return [], False
-            entries = os.scandir(root)
-        except OSError:
+            root_fd = open_source_root(root)
+        except WorkspacePathError:
             return [], False
-        candidates: list[tuple[str, Path]] = []
-        with entries:
-            for entry in entries:
-                try:
-                    if not entry.is_dir(follow_symlinks=False):
-                        continue
-                except (OSError, RuntimeError):
-                    continue
-                candidates.append((entry.name, root / entry.name / "SKILL.md"))
-        ordered = sorted(candidates, key=lambda candidate: candidate[0])
+        candidates: list[str] = []
+        try:
+            try:
+                with os.scandir(root_fd) as entries:
+                    for entry in entries:
+                        if not SkillCatalog._entry_is_candidate(entry):
+                            continue
+                        candidates.append(entry.name)
+            except OSError:
+                return [], False
+        finally:
+            os.close(root_fd)
+        ordered = sorted(candidates)
         return ordered[:limit], len(ordered) > limit
 
     def readonly_root(self, layer: str) -> Path | None:
         """可读的只读来源根目录；目录缺失、不是目录或不可读时为 None。
 
-        与 ``_readonly_candidates`` 使用同一可读性条件（``os.stat`` 后打开枚举），
-        让 ``skills/list`` 回报的路径与内核实际扫描的层一致：符号链接根按枚举
-        行为跟随，权限不足的目录不会被当成生效来源。
+        与 ``_readonly_candidates`` 使用同一可读性条件（打开来源根后枚举子项），
+        让 ``skills/list`` 回报的路径与内核实际扫描的层一致：来源根本身允许显式
+        配置成符号链接，子技能目录仍按不跟随读取，权限不足的目录不当成生效来源。
         """
         root = {"user": self.user_root, "builtin": self.builtin_root}.get(layer)
         if root is None:
             return None
         try:
-            observed = os.stat(root)
-            if not stat.S_ISDIR(observed.st_mode):
-                return None
-            with os.scandir(root):
-                pass
-        except OSError:
+            root_fd = open_source_root(root)
+        except WorkspacePathError:
             return None
+        try:
+            try:
+                with os.scandir(root_fd):
+                    pass
+            except OSError:
+                return None
+        finally:
+            os.close(root_fd)
         return root
 
-    def _user_candidates(self, limit: int) -> tuple[list[tuple[str, Path]], bool]:
+    def _user_candidates(self, limit: int) -> tuple[list[str], bool]:
         """用户级技能候选；用户目录只读，缺失或不可读时按没有这一层处理。"""
         return self._readonly_candidates(self.user_root, limit)
 
-    def _builtin_candidates(self, limit: int) -> tuple[list[tuple[str, Path]], bool]:
+    def _builtin_candidates(self, limit: int) -> tuple[list[str], bool]:
         """内置技能候选；随包目录只读，缺失或不可读时按没有内置技能处理。"""
         return self._readonly_candidates(self.builtin_root, limit)
 
@@ -260,31 +280,83 @@ class SkillCatalog:
             descriptor["descriptionTruncated"] = True
         return descriptor
 
-    @classmethod
-    def _problem_reason(cls, path: Path) -> str:
-        """归类未能加载的技能文件；只返回可展示的原因，不读取正文。"""
+    @staticmethod
+    def _decode_skill(result: FileRead) -> tuple[str, int, str] | None:
+        """把已核验的普通文件字节解码为正文、字节数与摘要。"""
+        if result.status != "ok":
+            return None
         try:
-            observed = os.lstat(path)
-        except FileNotFoundError:
-            return "缺少 SKILL.md 文件"
-        except OSError:
-            return "无法读取 SKILL.md"
-        if not stat.S_ISREG(observed.st_mode):
-            return "SKILL.md 不是普通文件（可能是符号链接或目录）"
-        if observed.st_size > cls.MAX_SKILL_BYTES:
-            return f"SKILL.md 超过 {cls.MAX_SKILL_BYTES} 字节"
-        try:
-            with open(path, "rb") as handle:
-                data = handle.read(cls.MAX_SKILL_BYTES + 1)
-        except OSError:
-            return "无法读取 SKILL.md"
-        if len(data) > cls.MAX_SKILL_BYTES:
-            return f"SKILL.md 超过 {cls.MAX_SKILL_BYTES} 字节"
-        try:
-            data.decode("utf-8")
+            source = result.data.decode("utf-8")
         except UnicodeDecodeError:
-            return "SKILL.md 不是有效的 UTF-8 文本"
+            return None
+        return source, len(result.data), hashlib.sha256(result.data).hexdigest()
+
+    @classmethod
+    def _problem_reason(cls, result: FileRead) -> str:
+        """归类描述符读取状态；只返回稳定原因，不回显任何路径。"""
+        if result.status == "missing":
+            return "缺少 SKILL.md 文件"
+        if result.status == "not_regular":
+            return "SKILL.md 不是普通文件（可能是符号链接或目录）"
+        if result.status == "too_large":
+            return f"SKILL.md 超过 {cls.MAX_SKILL_BYTES} 字节"
+        if result.status == "directory_symlink":
+            return "技能目录不能是符号链接"
+        if result.status in {"directory_not_directory", "directory_changed"}:
+            return "技能目录不是普通目录"
+        if result.status == "directory_missing":
+            return "技能目录不存在或不可读取"
+        if result.status == "directory_unreadable":
+            return "无法读取技能目录"
+        if result.status == "directory_unsupported":
+            return WORKSPACE_FS_UNSUPPORTED
+        if result.status == "directory_invalid":
+            return "技能路径越界"
+        if result.status == "unreadable":
+            return "无法读取 SKILL.md"
         return "SKILL.md 不可读取"
+
+    @contextmanager
+    def _open_skill_directory(self, skill_id: str, layer: str) -> Iterator[int]:
+        """打开单个技能目录；工作区逐级无跟随，只读来源仅根允许符号链接。"""
+        if layer in {"user", "builtin"}:
+            root = self.user_root if layer == "user" else self.builtin_root
+            if root is None:
+                raise WorkspacePathError("missing")
+            root_fd = open_source_root(root)
+            try:
+                directory, _ = open_child_directory(root_fd, skill_id)
+            except BaseException:
+                os.close(root_fd)
+                raise
+            try:
+                yield directory
+            finally:
+                os.close(directory)
+                os.close(root_fd)
+            return
+        if layer != "workspace":
+            raise WorkspacePathError("invalid")
+        with open_workspace_chain(self.workspace, (*self._root_parts, skill_id)) as chain:
+            yield chain.fd
+
+    def _read_skill(self, skill_id: str, layer: str) -> FileRead:
+        """在已逐级打开的目录描述符上读取 SKILL.md，失败由稳定状态表示。"""
+        try:
+            with self._open_skill_directory(skill_id, layer) as directory:
+                return read_regular_file(directory, "SKILL.md", self.MAX_SKILL_BYTES)
+        except WorkspacePathError as error:
+            return FileRead(f"directory_{error.reason}")
+        except OSError:
+            return FileRead("unreadable")
+
+    def _skill_layer(self, skill: dict) -> str | None:
+        """由目录投影确定只读来源层；来源缺失时返回 None。"""
+        if skill.get("user"):
+            return "user" if self.user_root is not None else None
+        if skill.get("builtin"):
+            return "builtin" if self.builtin_root is not None else None
+        return "workspace"
 
     def scan(self) -> dict:
         """返回可加载技能与未能加载目录的原因；两者共享同一有界目录枚举。
@@ -308,20 +380,20 @@ class SkillCatalog:
             skills: list[dict] = []
             problems: list[dict] = []
             skills_dropped = False
-            candidates, dropped = self._candidate_paths(limit)
+            candidates, dropped = self._candidate_ids(limit)
             # 只读来源排在后面且按 id 去重：工作区同名技能优先，其次用户级，最后内置。
             # descriptor 用来源名（`user` / `builtin`）标明只读层，界面据此隐藏编辑入口。
-            seen = {skill_id for skill_id, _ in candidates}
-            merged = [(skill_id, path, "") for skill_id, path in candidates]
+            seen = set(candidates)
+            merged = [(skill_id, "workspace") for skill_id in candidates]
             readonly_dropped = False
-            for layer, (paths, layer_dropped) in (("user", self._user_candidates(limit)),
-                                                 ("builtin", self._builtin_candidates(limit))):
+            for layer, (ids, layer_dropped) in (("user", self._user_candidates(limit)),
+                                                ("builtin", self._builtin_candidates(limit))):
                 readonly_dropped = readonly_dropped or layer_dropped
-                for skill_id, path in paths:
+                for skill_id in ids:
                     if skill_id not in seen:
                         seen.add(skill_id)
-                        merged.append((skill_id, path, layer))
-            for skill_id, path, layer in merged:
+                        merged.append((skill_id, layer))
+            for skill_id, layer in merged:
                 # Linux 上非 UTF-8 文件名经 surrogateescape 解码后带孤立代理项，这种 id
                 # 无法写成 JSON 响应帧；若进入 skills/problems，整个 skills/list 会变成
                 # RESPONSE_INVALID。与不可加载的技能一样归入问题列表，用 repr 转义展示名。
@@ -337,15 +409,18 @@ class SkillCatalog:
                     problems.append({"id": skill_id[:self.MAX_EXISTING_SKILL_ID],
                                      "reason": f"目录名超过 {self.MAX_EXISTING_SKILL_ID} 个字符，无法按技能读取"})
                     continue
-                loaded = self._read_bounded(path)
+                result = self._read_skill(skill_id, layer)
+                loaded = self._decode_skill(result)
                 if loaded is None:
-                    problems.append({"id": skill_id, "reason": self._problem_reason(path)})
+                    reason = ("SKILL.md 不是有效的 UTF-8 文本" if result.status == "ok"
+                              else self._problem_reason(result))
+                    problems.append({"id": skill_id, "reason": reason})
                     continue
                 source, byte_length, digest = loaded
                 fields = self._fields(source)
                 if len(skills) < self.MAX_SKILL_DESCRIPTORS:
                     descriptor = self._descriptor(skill_id, fields, digest, byte_length)
-                    if layer:
+                    if layer != "workspace":
                         descriptor[layer] = True
                     skills.append(descriptor)
                 else:
@@ -368,14 +443,6 @@ class SkillCatalog:
     def list(self) -> list[dict]:
         return self.scan()["skills"]
 
-    def _skill_file(self, skill: dict) -> tuple[Path, Path]:
-        """已列出技能的 SKILL.md 与其所属根目录；用户级与内置技能来自只读目录。"""
-        if skill.get("user") and self.user_root is not None:
-            return self.user_root / skill["id"] / "SKILL.md", self.user_root
-        if skill.get("builtin") and self.builtin_root is not None:
-            return self.builtin_root / skill["id"] / "SKILL.md", self.builtin_root
-        return self.root / skill["id"] / "SKILL.md", self.root
-
     def read(self, skill_id: Any) -> dict:
         """读取单个技能正文；与 list() 共用目录枚举与安全读取，拒绝越界 id。"""
         if not isinstance(skill_id, str):
@@ -384,7 +451,10 @@ class SkillCatalog:
         skill = catalog.get(skill_id)
         if skill is None:
             raise ValueError("技能不存在或不可读取")
-        loaded = self._read_bounded(self._skill_file(skill)[0])
+        layer = self._skill_layer(skill)
+        if not is_safe_component(skill_id) or layer is None:
+            raise ValueError("技能路径越界")
+        loaded = self._decode_skill(self._read_skill(skill_id, layer))
         if loaded is None:
             raise ValueError("技能文件不可读取或超过大小限制")
         source, byte_length, digest = loaded
@@ -402,24 +472,19 @@ class SkillCatalog:
             if root is None:
                 continue
             try:
-                observed = os.lstat(root / skill_id)
-            except OSError:
+                root_fd = open_source_root(root)
+            except WorkspacePathError:
                 continue
-            if stat.S_ISDIR(observed.st_mode) and not stat.S_ISLNK(observed.st_mode):
-                return layer
+            try:
+                try:
+                    observed = lstat_entry(root_fd, skill_id)
+                except WorkspacePathError:
+                    continue
+                if observed is not None and stat.S_ISDIR(observed.st_mode):
+                    return layer
+            finally:
+                os.close(root_fd)
         return None
-
-    @staticmethod
-    def _ensure_directory(path: Path) -> bool:
-        """按需创建普通目录；返回本次是否新建，已存在但类型错误时拒绝。"""
-        try:
-            observed = os.lstat(path)
-        except FileNotFoundError:
-            os.mkdir(path, 0o755)
-            return True
-        if not stat.S_ISDIR(observed.st_mode) or os.path.islink(path):
-            raise OSError("技能目录必须是普通目录")
-        return False
 
     @classmethod
     def _existing_id(cls, skill_id: Any) -> str:
@@ -430,35 +495,6 @@ class SkillCatalog:
                 or any(ord(ch) < 32 or ord(ch) == 127 for ch in skill_id)):
             raise ValueError("技能 id 不能包含路径分隔符或控制字符")
         return skill_id
-
-    @staticmethod
-    def _require_directory(path: Path) -> None:
-        """确认路径是已存在的普通目录；不存在、符号链接或普通文件都拒绝。"""
-        try:
-            observed = os.lstat(path)
-        except FileNotFoundError:
-            raise ValueError("技能目录不存在") from None
-        if not stat.S_ISDIR(observed.st_mode) or os.path.islink(path):
-            raise ValueError("技能目录必须是普通目录")
-
-    @staticmethod
-    def _write_atomic(directory: Path, data: bytes) -> None:
-        """在技能目录内写临时文件并原子替换 SKILL.md，失败时清理临时文件。"""
-        descriptor, temporary = tempfile.mkstemp(prefix=".SKILL-", suffix=".tmp", dir=directory)
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(temporary, 0o644)
-            os.replace(temporary, directory / "SKILL.md")
-            _fsync_directory(directory)
-        except BaseException:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
-            raise
 
     def create(self, skill_id: Any, content: Any) -> dict:
         """新建技能文件：只创建不覆盖，写入当前生效目录。
@@ -475,27 +511,50 @@ class SkillCatalog:
         if not data.strip():
             raise ValueError("技能正文不能为空")
         try:
-            parent_created = self._ensure_directory(self.create_root.parent)
-            root_created = self._ensure_directory(self.create_root)
-            target = self.create_root / skill_id
-            try:
-                os.mkdir(target, 0o755)
-            except FileExistsError:
-                raise ValueError("同名技能已存在，不会覆盖") from None
-            try:
-                self._write_atomic(target, data)
-                # 新建目录的目录项也要落盘：先技能目录（_write_atomic），再技能
-                # 根目录与父目录；顺序保证崩溃时不会留下空壳技能。
-                if root_created:
-                    _fsync_directory(self.create_root)
-                if parent_created:
-                    _fsync_directory(self.create_root.parent)
-            except BaseException:
+            with open_workspace_chain(self.workspace, self._root_parts, create=True) as chain:
+                root_fd = chain.fd
                 try:
-                    os.rmdir(target)
-                except OSError:
-                    pass
-                raise
+                    os.mkdir(skill_id, 0o755, dir_fd=root_fd)
+                except FileExistsError:
+                    raise ValueError("同名技能已存在，不会覆盖") from None
+                except OSError as exc:
+                    raise OSError(exc.strerror or "技能创建失败") from None
+                directory_fd = -1
+                try:
+                    directory_fd, _ = open_child_directory(
+                        root_fd, skill_id, component_index=len(self._root_parts) + 1)
+                    verify_directory_entry(
+                        root_fd, skill_id, directory_fd, len(self._root_parts) + 1)
+                    write_atomic_file(directory_fd, "SKILL.md", data, 0o644, ".SKILL-")
+                except BaseException:
+                    try:
+                        os.rmdir(skill_id, dir_fd=root_fd)
+                    except OSError:
+                        pass
+                    raise
+                finally:
+                    if directory_fd >= 0:
+                        os.close(directory_fd)
+                # 先同步新技能目录（write_atomic_file 内完成），再同步技能根与所有
+                # 本次新建祖先目录的父目录项，保证崩溃时不会留下空壳技能。
+                os.fsync(root_fd)
+                for index, created in enumerate(chain.created, start=1):
+                    if created:
+                        os.fsync(chain.fd_at(index - 1))
+        except ValueError:
+            raise
+        except WorkspacePathError as error:
+            if error.reason == "unsupported":
+                raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
+            if error.reason == "symlink":
+                raise OSError("技能目录不能是符号链接；请改为工作区内的普通目录") from None
+            if error.reason in {"not_directory", "changed"}:
+                raise OSError("技能目录必须是普通目录") from None
+            if error.reason == "missing" and error.component_index == 0:
+                raise OSError("工作区目录不存在") from None
+            if error.reason == "not_regular":
+                raise OSError("目标不是普通文件（拒绝符号链接）") from None
+            raise OSError("无法访问技能目录") from None
         except OSError as exc:
             raise OSError(exc.strerror or str(exc) or "技能创建失败") from None
         fields = self._fields(content)
@@ -513,29 +572,47 @@ class SkillCatalog:
             raise ValueError("技能正文不能为空")
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("技能摘要格式无效")
-        directory = self.create_root / skill_id
         try:
-            observed = os.lstat(directory)
-        except OSError:
+            chain = open_workspace_chain(self.workspace, (*self._root_parts, skill_id))
+        except WorkspacePathError as error:
             # 只读来源的判定先于工作区目录检查：工作区还没建技能目录时，用户碰到的
             # 是只读技能，而不是「目录不存在」。同名工作区技能存在时 lstat 成功，
             # 仍按工作区副本处理，不受只读层影响。
-            if self._readonly_layer(skill_id):
-                raise ValueError("技能来自只读来源，不能修改；请在工作区新建同名技能覆盖它") from None
-            self._require_directory(self.create_root.parent)
-            self._require_directory(self.create_root)
-            raise ValueError("技能不存在或不可编辑") from None
-        if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):
-            raise ValueError("技能目录必须是普通目录")
-        loaded = self._read_bounded(directory / "SKILL.md")
-        if loaded is None:
-            raise ValueError("技能文件不可读取或超过大小限制")
-        if loaded[2] != expected_digest:
-            raise ValueError("技能内容已变化，请刷新后重试")
-        try:
-            self._write_atomic(directory, data)
-        except OSError as exc:
-            raise OSError(exc.strerror or str(exc) or "技能写入失败") from None
+            if error.reason == "missing":
+                if self._readonly_layer(skill_id):
+                    raise ValueError("技能来自只读来源，不能修改；请在工作区新建同名技能覆盖它") from None
+                raise ValueError("技能不存在或不可编辑") from None
+            if error.reason == "unsupported":
+                raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
+            if error.reason == "unreadable":
+                raise OSError("无法访问技能目录") from None
+            raise ValueError("技能目录必须是普通目录") from None
+        with chain:
+            try:
+                verify_directory_entry(
+                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
+            except WorkspacePathError:
+                raise ValueError("技能目录必须是普通目录") from None
+            loaded = self._decode_skill(
+                read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES))
+            if loaded is None:
+                raise ValueError("技能文件不可读取或超过大小限制")
+            if loaded[2] != expected_digest:
+                raise ValueError("技能内容已变化，请刷新后重试")
+            try:
+                verify_directory_entry(
+                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
+                write_atomic_file(chain.fd, "SKILL.md", data, 0o644, ".SKILL-")
+            except WorkspacePathError as error:
+                if error.reason == "unsupported":
+                    raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
+                if error.reason == "not_regular":
+                    raise OSError("目标不是普通文件（拒绝符号链接）") from None
+                if error.reason == "invalid":
+                    raise ValueError("技能路径越界") from None
+                raise ValueError("技能目录必须是普通目录") from None
+            except OSError as exc:
+                raise OSError(exc.strerror or str(exc) or "技能写入失败") from None
         fields = self._fields(content)
         return self._descriptor(skill_id, fields, hashlib.sha256(data).hexdigest(), len(data))
 
@@ -544,35 +621,50 @@ class SkillCatalog:
         skill_id = self._existing_id(skill_id)
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("技能摘要格式无效")
-        directory = self.create_root / skill_id
         try:
-            observed = os.lstat(directory)
-        except OSError:
+            chain = open_workspace_chain(self.workspace, (*self._root_parts, skill_id))
+        except WorkspacePathError as error:
             # 同 replace：先说明只读来源，再处理缺失的工作区目录。
-            if self._readonly_layer(skill_id):
-                raise ValueError("技能来自只读来源，不能删除") from None
-            self._require_directory(self.create_root.parent)
-            self._require_directory(self.create_root)
-            raise ValueError("技能不存在或不可删除") from None
-        if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):
-            raise ValueError("技能目录必须是普通目录")
-        loaded = self._read_bounded(directory / "SKILL.md")
-        if loaded is None:
-            raise ValueError("技能文件不可读取或超过大小限制")
-        if loaded[2] != expected_digest:
-            raise ValueError("技能内容已变化，请刷新后重试")
-        try:
-            with os.scandir(directory) as scan:
-                entries = list(scan)
-        except OSError as exc:
-            raise OSError(exc.strerror or str(exc) or "技能删除失败") from None
-        if [entry.name for entry in entries] != ["SKILL.md"]:
-            raise ValueError("技能目录还包含其他文件，请先手动清理后再删除")
-        try:
-            os.unlink(directory / "SKILL.md")
-            os.rmdir(directory)
-        except OSError as exc:
-            raise OSError(exc.strerror or str(exc) or "技能删除失败") from None
+            if error.reason == "missing":
+                if self._readonly_layer(skill_id):
+                    raise ValueError("技能来自只读来源，不能删除") from None
+                raise ValueError("技能不存在或不可删除") from None
+            if error.reason == "unsupported":
+                raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
+            if error.reason == "unreadable":
+                raise OSError("无法访问技能目录") from None
+            raise ValueError("技能目录必须是普通目录") from None
+        with chain:
+            try:
+                verify_directory_entry(
+                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
+            except WorkspacePathError:
+                raise ValueError("技能目录必须是普通目录") from None
+            loaded = self._decode_skill(
+                read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES))
+            if loaded is None:
+                raise ValueError("技能文件不可读取或超过大小限制")
+            if loaded[2] != expected_digest:
+                raise ValueError("技能内容已变化，请刷新后重试")
+            try:
+                with os.scandir(chain.fd) as scan:
+                    entries = [entry.name for entry in scan]
+            except OSError as exc:
+                raise OSError(exc.strerror or str(exc) or "技能删除失败") from None
+            if entries != ["SKILL.md"]:
+                raise ValueError("技能目录还包含其他文件，请先手动清理后再删除")
+            try:
+                verify_directory_entry(
+                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
+                os.unlink("SKILL.md", dir_fd=chain.fd)
+                os.rmdir(skill_id, dir_fd=chain.parent_fd)
+                os.fsync(chain.parent_fd)
+            except WorkspacePathError as error:
+                if error.reason == "unsupported":
+                    raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
+                raise ValueError("技能目录必须是普通目录") from None
+            except OSError as exc:
+                raise OSError(exc.strerror or str(exc) or "技能删除失败") from None
         return {"id": skill_id, "digest": expected_digest}
 
     def load(self, ids: Any) -> tuple[str, list[dict]]:
@@ -587,10 +679,10 @@ class SkillCatalog:
         for skill_id in dict.fromkeys(ids):
             if skill_id not in catalog:
                 raise ValueError("技能不存在或不可读取")
-            path, base = self._skill_file(catalog[skill_id])
-            if not path.parent.is_relative_to(base):
+            layer = self._skill_layer(catalog[skill_id])
+            if not is_safe_component(skill_id) or layer is None:
                 raise ValueError("技能路径越界")
-            loaded = self._read_bounded(path)
+            loaded = self._decode_skill(self._read_skill(skill_id, layer))
             if loaded is None:
                 raise ValueError("技能文件不可读取或超过大小限制")
             source, _, digest = loaded

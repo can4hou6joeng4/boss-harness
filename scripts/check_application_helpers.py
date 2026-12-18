@@ -58,9 +58,20 @@ INPUT_FRAGMENTS = (
     'raise ValueError(f"{key} 必须是非空字符串（最多 {maximum} 字符）")',
 )
 PATH_FRAGMENTS = (
+    "from boss_harness.workspace_fs import directory_state",
     'legacy = workspace / ".boss-cli" / "skills"',
     'preferred = workspace / ".boss-harness" / "skills"',
-    "return legacy if legacy.is_dir() and not preferred.is_dir() else preferred",
+    'preferred_state = directory_state(workspace, (".boss-harness", "skills"))',
+    'if preferred_state == "directory":',
+    "return preferred",
+    'if preferred_state not in {"missing", "not_directory"}:',
+    "return preferred",
+    'legacy_state = directory_state(workspace, (".boss-cli", "skills"))',
+    'if legacy_state == "directory":',
+    "return legacy",
+    'if legacy_state in {"symlink", "unreadable", "changed", "unsupported"}:',
+    "return legacy",
+    "return preferred",
     "return path.relative_to(workspace).as_posix()",
     "except ValueError:\n        return path.name",
 )
@@ -248,6 +259,72 @@ def _behavior_checks() -> int:
         preferred.write_text("x", encoding="utf-8")
         legacy.mkdir()
         _expect_value(_skill_catalog_root(root), legacy, "新路径是文件时回退")
+        checked += 1
+    # 祖先符号链接固定首选交给 SkillCatalog fail closed；只有新路径缺失或文件占位才回退旧目录。
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        outside = root / "outside"
+        outside.mkdir()
+        legacy_workspace = root / "legacy-workspace"
+        legacy_workspace.mkdir()
+        (legacy_workspace / ".boss-cli" / "skills").mkdir(parents=True)
+        (legacy_workspace / ".boss-harness").symlink_to(
+            outside, target_is_directory=True)
+        _expect_value(
+            _skill_catalog_root(legacy_workspace),
+            legacy_workspace / ".boss-harness" / "skills",
+            "新祖先符号链接固定首选不回退")
+        checked += 1
+
+        file_workspace = root / "file-workspace"
+        file_workspace.mkdir()
+        (file_workspace / ".boss-cli" / "skills").mkdir(parents=True)
+        (file_workspace / ".boss-harness").write_text("占位", encoding="utf-8")
+        _expect_value(
+            _skill_catalog_root(file_workspace),
+            file_workspace / ".boss-cli" / "skills",
+            "新祖先文件占位仍回退旧目录")
+        checked += 1
+
+        skills_link_workspace = root / "skills-link-workspace"
+        (skills_link_workspace / ".boss-harness").mkdir(parents=True)
+        external_skills = root / "external-skills"
+        external_skills.mkdir()
+        (skills_link_workspace / ".boss-harness" / "skills").symlink_to(
+            external_skills, target_is_directory=True)
+        _expect_value(
+            _skill_catalog_root(skills_link_workspace),
+            skills_link_workspace / ".boss-harness" / "skills",
+            "skills 符号链接固定首选")
+        checked += 1
+
+        old_link_workspace = root / "old-link-workspace"
+        old_link_workspace.mkdir()
+        (old_link_workspace / ".boss-cli").symlink_to(
+            outside, target_is_directory=True)
+        _expect_value(
+            _skill_catalog_root(old_link_workspace),
+            old_link_workspace / ".boss-cli" / "skills",
+            "旧祖先符号链接交给 SkillCatalog 拒绝")
+        checked += 1
+
+        old_skills_link_workspace = root / "old-skills-link-workspace"
+        (old_skills_link_workspace / ".boss-cli").mkdir(parents=True)
+        (old_skills_link_workspace / ".boss-cli" / "skills").symlink_to(
+            external_skills, target_is_directory=True)
+        _expect_value(
+            _skill_catalog_root(old_skills_link_workspace),
+            old_skills_link_workspace / ".boss-cli" / "skills",
+            "旧 skills 符号链接交给 SkillCatalog 拒绝")
+        checked += 1
+
+        old_file_workspace = root / "old-file-workspace"
+        old_file_workspace.mkdir()
+        (old_file_workspace / ".boss-cli").write_text("占位", encoding="utf-8")
+        _expect_value(
+            _skill_catalog_root(old_file_workspace),
+            old_file_workspace / ".boss-harness" / "skills",
+            "旧祖先文件占位仍用首选")
         checked += 1
     # 检查点归属：每个任务最多两个不同回合，重复不占位，非法 id 归为空串。
     turns: dict[str, set[str]] = {}

@@ -3,8 +3,9 @@
 
 `SkillCatalog.load` 把用户选中的技能正文注入当前回合：`ids` 必须是最多 10 项
 的字符串数组，去重保序；每次调用以 `list()` 重建目录映射；技能 id 必须存在，
-路径固定为 `<root>/<id>/SKILL.md` 且不得越界；读取经 `_read_bounded` 受大小
-限制，摘要必须与目录记录一致，否则提示重新选择；注入文本以
+id 必须经 `is_safe_component` 校验并由 `_skill_layer` 解析到对应来源；读取经
+workspace 根逐级打开目录描述符，以 `_read_skill` 受大小限制并拒绝符号链接，
+摘要必须与目录记录一致，否则提示重新选择；注入文本以
 `<skill name={json.dumps(id)}>` 包装并以空行连接，返回的选中记录来自目录而
 不是用户输入。`session.bounded_skill_ids` 则把持久记录还原为注入集合：非列表
 返回空，非法项先跳过再计数、去重保序、最多 10 项且单个最多 200 字符。
@@ -15,6 +16,7 @@
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -43,10 +45,10 @@ LOAD_ORDER = (
     "for skill_id in dict.fromkeys(ids):",
     "if skill_id not in catalog:",
     'raise ValueError("技能不存在或不可读取")',
-    "path, base = self._skill_file(catalog[skill_id])",
-    "if not path.parent.is_relative_to(base):",
+    "layer = self._skill_layer(catalog[skill_id])",
+    "if not is_safe_component(skill_id) or layer is None:",
     'raise ValueError("技能路径越界")',
-    "loaded = self._read_bounded(path)",
+    "loaded = self._decode_skill(self._read_skill(skill_id, layer))",
     "if loaded is None:",
     'raise ValueError("技能文件不可读取或超过大小限制")',
     "source, _, digest = loaded",
@@ -168,6 +170,25 @@ def _behavior_checks() -> int:
         checked += _expect_error(
             lambda: escaped.load(["/escape"]), "技能路径越界", "路径越界")
 
+        # 祖先 .boss-harness 为符号链接：加载直接拒绝，不读取外部技能。
+        outside = Path(temporary) / "outside"
+        _write_skill(outside / "skills", "victim", "外部")
+        outside_skill = outside / "skills" / "victim" / "SKILL.md"
+        outside_before = (outside_skill.read_bytes(), os.lstat(outside_skill).st_mtime_ns)
+        linked_workspace = Path(temporary) / "linked-workspace"
+        linked_workspace.mkdir()
+        (linked_workspace / ".boss-harness").symlink_to(
+            outside, target_is_directory=True)
+        linked = SkillCatalog(
+            linked_workspace / ".boss-harness" / "skills",
+            workspace=linked_workspace)
+        checked += _expect_error(
+            lambda: linked.load(["victim"]),
+            "技能目录不能是符号链接；请改为工作区内的普通目录", "祖先链接加载拒绝")
+        checked += _expect_value(
+            (outside_skill.read_bytes(), os.lstat(outside_skill).st_mtime_ns),
+            outside_before, "祖先链接外部文件不变")
+
         checked += _expect_value(bounded_skill_ids(None), [], "持久 id 非列表")
         checked += _expect_value(bounded_skill_ids("skill-a"), [], "持久 id 字符串")
         checked += _expect_value(
@@ -209,17 +230,21 @@ def check_skill_context() -> int:
     if load.count("selected.append(catalog[skill_id])") != 1:
         raise ValueError(f"{RESOURCES} 的选中技能必须来自目录记录")
     checked += 1
-    # 路径：固定 SKILL.md 且不得越界。
-    if load.count("path, base = self._skill_file(catalog[skill_id])") != 1:
-        raise ValueError(f"{RESOURCES} 的技能路径必须来自已列出的目录记录")
+    # 路径：id 必须安全，来源必须可解析，读取只经已打开目录描述符。
+    if load.count("layer = self._skill_layer(catalog[skill_id])") != 1:
+        raise ValueError(f"{RESOURCES} 的技能来源必须由目录记录解析")
     checked += 1
-    if load.count("path.parent.is_relative_to(base)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能路径必须核对所属根目录")
+    if load.count("if not is_safe_component(skill_id) or layer is None:") != 1:
+        raise ValueError(f"{RESOURCES} 的技能 id 与来源必须共同通过越界检查")
     checked += 1
-    # 读取：有界读取一次，摘要必须一致。
-    if load.count("self._read_bounded(path)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能正文必须只读取一次")
+    if load.count("self._decode_skill(self._read_skill(skill_id, layer))") != 1:
+        raise ValueError(f"{RESOURCES} 的技能正文必须只经安全目录描述符读取一次")
     checked += 1
+    for legacy in ("_skill_file", "_read_bounded", "is_relative_to"):
+        if legacy in load:
+            raise ValueError(f"{RESOURCES} 的技能加载不得回到路径拼接：{legacy}")
+    checked += 1
+    # 摘要必须一致。
     if load.count('if digest != catalog[skill_id]["digest"]:') != 1:
         raise ValueError(f"{RESOURCES} 的技能摘要必须与目录一致")
     checked += 1

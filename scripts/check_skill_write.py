@@ -1,24 +1,31 @@
 #!/usr/bin/env python3
 """核对技能创建、替换与删除的独占、原子与摘要口径。
 
-`SkillCatalog.create` 只创建不覆盖：id 限定小写字母 / 数字 / 下划线 / 连字符
-且不超过 64 字符，正文非空且不超过大小上限，目录按需创建，`mkdir` 独占目标
-目录，写入失败时回退空目录，新建的技能目录、根与父目录依次 fsync。
-`_write_atomic` 在目标目录内用 `.SKILL-*.tmp` 临时文件写入、fsync、
-`chmod 0644` 后 `os.replace` 发布并 fsync 目录，失败清理临时文件。
-`replace` / `delete` 先核对 id 与摘要格式，再确认根目录与技能目录均为普通
-目录，读取当前摘要必须与调用方一致；删除只允许目录中恰好只有 `SKILL.md`，
-顺序为先 unlink 后 rmdir。这里按源码顺序固定这些边界。
+`SkillCatalog` 从 workspace 根逐级打开目录描述符，`create` 在技能根目录描述符
+上独占 `mkdir`，写入经 `workspace_fs.write_atomic_file` 以临时文件、fsync、
+`fchmod`、相对目录描述符 `os.replace` 发布，失败清理空目录与临时文件。
+`replace` / `delete` 只操作已核验的普通目录描述符，摘要一致后才写入或先
+unlink 后 rmdir；祖先、技能目录或 `SKILL.md` 为符号链接时均拒绝且不触达
+外部目标。这里固定静态边界，并用临时目录做行为回归。
 """
 
 from __future__ import annotations
 
 import ast
+import hashlib
+import os
 from pathlib import Path
+import stat
 import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.resources import SkillCatalog  # noqa: E402
+
 RESOURCES = "harness/src/boss_harness/resources.py"
+WORKSPACE_FS = "harness/src/boss_harness/workspace_fs.py"
 
 CREATE_ORDER = (
     "def create(self, skill_id: Any, content: Any) -> dict:",
@@ -31,18 +38,32 @@ CREATE_ORDER = (
     'raise ValueError(f"技能正文不得超过 {self.MAX_SKILL_BYTES} 字节")',
     "if not data.strip():",
     'raise ValueError("技能正文不能为空")',
-    "parent_created = self._ensure_directory(self.create_root.parent)",
-    "root_created = self._ensure_directory(self.create_root)",
-    "target = self.create_root / skill_id",
-    "os.mkdir(target, 0o755)",
+    "with open_workspace_chain(self.workspace, self._root_parts, create=True) as chain:",
+    "root_fd = chain.fd",
+    "os.mkdir(skill_id, 0o755, dir_fd=root_fd)",
     "except FileExistsError:",
     'raise ValueError("同名技能已存在，不会覆盖") from None',
-    "self._write_atomic(target, data)",
-    "if root_created:",
-    "_fsync_directory(self.create_root)",
-    "if parent_created:",
-    "_fsync_directory(self.create_root.parent)",
-    "os.rmdir(target)",
+    "directory_fd = -1",
+    "directory_fd, _ = open_child_directory(",
+    "root_fd, skill_id, component_index=len(self._root_parts) + 1)",
+    "verify_directory_entry(",
+    "root_fd, skill_id, directory_fd, len(self._root_parts) + 1)",
+    'write_atomic_file(directory_fd, "SKILL.md", data, 0o644, ".SKILL-")',
+    "except BaseException:",
+    "os.rmdir(skill_id, dir_fd=root_fd)",
+    "except OSError:",
+    "pass",
+    "raise",
+    "finally:",
+    "if directory_fd >= 0:",
+    "os.close(directory_fd)",
+    "os.fsync(root_fd)",
+    "for index, created in enumerate(chain.created, start=1):",
+    "if created:",
+    "os.fsync(chain.fd_at(index - 1))",
+    "except WorkspacePathError as error:",
+    'if error.reason == "symlink":',
+    'raise OSError("技能目录不能是符号链接；请改为工作区内的普通目录") from None',
     "except OSError as exc:",
     'raise OSError(exc.strerror or str(exc) or "技能创建失败") from None',
     "fields = self._fields(content)",
@@ -57,22 +78,24 @@ REPLACE_ORDER = (
     "if not data.strip():",
     'if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):',
     'raise ValueError("技能摘要格式无效")',
-    "directory = self.create_root / skill_id",
-    "observed = os.lstat(directory)",
-    "except OSError:",
+    "chain = open_workspace_chain(self.workspace, (*self._root_parts, skill_id))",
+    "except WorkspacePathError as error:",
+    'if error.reason == "missing":',
     "if self._readonly_layer(skill_id):",
     'raise ValueError("技能来自只读来源，不能修改；请在工作区新建同名技能覆盖它") from None',
-    "self._require_directory(self.create_root.parent)",
-    "self._require_directory(self.create_root)",
     'raise ValueError("技能不存在或不可编辑") from None',
-    "if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):",
-    'raise ValueError("技能目录必须是普通目录")',
-    'loaded = self._read_bounded(directory / "SKILL.md")',
+    "with chain:",
+    "verify_directory_entry(",
+    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
+    "loaded = self._decode_skill(",
+    'read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES)',
     "if loaded is None:",
     'raise ValueError("技能文件不可读取或超过大小限制")',
     "if loaded[2] != expected_digest:",
     'raise ValueError("技能内容已变化，请刷新后重试")',
-    "self._write_atomic(directory, data)",
+    "verify_directory_entry(",
+    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
+    'write_atomic_file(chain.fd, "SKILL.md", data, 0o644, ".SKILL-")',
     "except OSError as exc:",
     'raise OSError(exc.strerror or str(exc) or "技能写入失败") from None',
     "fields = self._fields(content)",
@@ -83,56 +106,63 @@ DELETE_ORDER = (
     "skill_id = self._existing_id(skill_id)",
     'if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):',
     'raise ValueError("技能摘要格式无效")',
-    "directory = self.create_root / skill_id",
-    "observed = os.lstat(directory)",
-    "except OSError:",
+    "chain = open_workspace_chain(self.workspace, (*self._root_parts, skill_id))",
+    "except WorkspacePathError as error:",
+    'if error.reason == "missing":',
     "if self._readonly_layer(skill_id):",
     'raise ValueError("技能来自只读来源，不能删除") from None',
-    "self._require_directory(self.create_root.parent)",
-    "self._require_directory(self.create_root)",
     'raise ValueError("技能不存在或不可删除") from None',
-    "if not stat.S_ISDIR(observed.st_mode) or os.path.islink(directory):",
-    'raise ValueError("技能目录必须是普通目录")',
-    'loaded = self._read_bounded(directory / "SKILL.md")',
+    "with chain:",
+    "verify_directory_entry(",
+    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
+    "loaded = self._decode_skill(",
+    'read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES)',
     "if loaded is None:",
     'raise ValueError("技能文件不可读取或超过大小限制")',
     "if loaded[2] != expected_digest:",
     'raise ValueError("技能内容已变化，请刷新后重试")',
-    "with os.scandir(directory) as scan:",
-    "entries = list(scan)",
-    "except OSError as exc:",
-    'raise OSError(exc.strerror or str(exc) or "技能删除失败") from None',
-    'if [entry.name for entry in entries] != ["SKILL.md"]:',
+    "with os.scandir(chain.fd) as scan:",
+    "entries = [entry.name for entry in scan]",
+    'if entries != ["SKILL.md"]:',
     'raise ValueError("技能目录还包含其他文件，请先手动清理后再删除")',
-    'os.unlink(directory / "SKILL.md")',
-    "os.rmdir(directory)",
+    "verify_directory_entry(",
+    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
+    'os.unlink("SKILL.md", dir_fd=chain.fd)',
+    "os.rmdir(skill_id, dir_fd=chain.parent_fd)",
+    "os.fsync(chain.parent_fd)",
     'return {"id": skill_id, "digest": expected_digest}',
 )
 ATOMIC_ORDER = (
-    "def _write_atomic(directory: Path, data: bytes) -> None:",
-    'descriptor, temporary = tempfile.mkstemp(prefix=".SKILL-", suffix=".tmp", dir=directory)',
-    'with os.fdopen(descriptor, "wb") as handle:',
-    "handle.write(data)",
-    "handle.flush()",
+    "def write_atomic_file(parent_fd: int, name: str, data: bytes, mode: int,",
+    "prefix: str) -> None:",
+    "os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW",
+    "0o600, dir_fd=parent_fd)",
+    "os.fchmod(handle.fileno(), mode)",
     "os.fsync(handle.fileno())",
-    "os.chmod(temporary, 0o644)",
-    'os.replace(temporary, directory / "SKILL.md")',
-    "_fsync_directory(directory)",
-    "except BaseException:",
-    "os.unlink(temporary)",
+    "os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)",
+    "temporary = None",
+    "os.fsync(parent_fd)",
+    "finally:",
+    "os.unlink(temporary, dir_fd=parent_fd)",
     "except OSError:",
     "pass",
-    "raise",
 )
-ENSURE_ORDER = (
-    "def _ensure_directory(path: Path) -> bool:",
-    "observed = os.lstat(path)",
-    "except FileNotFoundError:",
-    "os.mkdir(path, 0o755)",
-    "return True",
-    "if not stat.S_ISDIR(observed.st_mode) or os.path.islink(path):",
-    'raise OSError("技能目录必须是普通目录")',
-    "return False",
+CHAIN_FRAGMENTS = (
+    "def open_workspace_chain(workspace: Path, parts: Sequence[str], *,",
+    "create: bool = False) -> OpenedDirectory:",
+    "descriptors = [_open_root(workspace, follow_root_symlink=False)]",
+    "descriptor, made = open_child_directory(",
+    "return OpenedDirectory(tuple(descriptors), tuple(created))",
+    "def parent_fd(self) -> int:",
+    "return self._descriptors[-2]",
+)
+VERIFY_ORDER = (
+    "def verify_directory_entry(parent_fd: int, name: str, directory_fd: int,",
+    "os.stat(name, dir_fd=parent_fd, follow_symlinks=False)",
+    "opened = os.fstat(directory_fd)",
+    "if stat.S_ISLNK(observed.st_mode):",
+    "if not stat.S_ISDIR(observed.st_mode) or not stat.S_ISDIR(opened.st_mode):",
+    "if (observed.st_dev, observed.st_ino) != (opened.st_dev, opened.st_ino):",
 )
 EXISTING_ID_ORDER = (
     "def _existing_id(cls, skill_id: Any) -> str:",
@@ -143,14 +173,8 @@ EXISTING_ID_ORDER = (
     'raise ValueError("技能 id 不能包含路径分隔符或控制字符")',
     "return skill_id",
 )
-REQUIRE_ORDER = (
-    "def _require_directory(path: Path) -> None:",
-    "observed = os.lstat(path)",
-    "except FileNotFoundError:",
-    'raise ValueError("技能目录不存在") from None',
-    "if not stat.S_ISDIR(observed.st_mode) or os.path.islink(path):",
-    'raise ValueError("技能目录必须是普通目录")',
-)
+SKILL_TEXT = "---\nname: Demo\ndescription: 演示技能\n---\n正文"
+UPDATED_SKILL_TEXT = "---\nname: Demo\ndescription: 演示技能\n---\n更新正文"
 
 
 def _read(relative: str) -> str:
@@ -171,6 +195,15 @@ def _method(tree: ast.Module, source: str, name: str) -> str:
     raise ValueError(f"缺少方法 SkillCatalog.{name}")
 
 
+def _function(tree: ast.Module, source: str, name: str) -> str:
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            segment = ast.get_source_segment(source, node)
+            if segment is not None:
+                return segment
+    raise ValueError(f"缺少函数 {name}")
+
+
 def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     position = -1
     for fragment in fragments:
@@ -181,38 +214,226 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
+def _expect_value(actual, expected, label: str) -> int:
+    if actual != expected:
+        raise ValueError(
+            f"技能写入行为变化 {label}：期望 {expected!r}，实际 {actual!r}")
+    return 1
+
+
+def _expect_error(call, error_type: type[BaseException], message: str,
+                  label: str) -> int:
+    try:
+        call()
+    except error_type as error:
+        if str(error) != message:
+            raise ValueError(
+                f"技能写入行为变化 {label}：期望 {message!r}，实际 {str(error)!r}"
+            ) from None
+        return 1
+    except Exception as error:  # noqa: BLE001 - 区分错误类型
+        raise ValueError(
+            f"技能写入行为变化 {label}：期望 {error_type.__name__}，"
+            f"实际 {type(error).__name__}") from None
+    raise ValueError(
+        f"技能写入行为变化 {label}：期望 {error_type.__name__}，实际未抛出")
+
+
+def _snapshot(path: Path) -> tuple[bytes, int]:
+    return path.read_bytes(), os.lstat(path).st_mtime_ns
+
+
+def _behavior_checks() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory:
+        base = Path(directory)
+        workspace = base / "workspace"
+        workspace.mkdir()
+        root = workspace / ".boss-harness" / "skills"
+        catalog = SkillCatalog(root, workspace=workspace)
+
+        created = catalog.create("demo", SKILL_TEXT)
+        target = root / "demo" / "SKILL.md"
+        checked += _expect_value(
+            (created["id"], created["digest"], target.read_bytes(),
+             sorted(entry.name for entry in target.parent.iterdir()),
+             stat.S_IMODE(os.lstat(target).st_mode)),
+            ("demo", hashlib.sha256(SKILL_TEXT.encode("utf-8")).hexdigest(),
+             SKILL_TEXT.encode("utf-8"), ["SKILL.md"], 0o644),
+            "正常创建")
+        checked += _expect_error(
+            lambda: catalog.create("demo", UPDATED_SKILL_TEXT), ValueError,
+            "同名技能已存在，不会覆盖", "同名创建拒绝")
+        checked += _expect_value(target.read_text(encoding="utf-8"), SKILL_TEXT,
+                                 "同名拒绝不改写")
+        checked += _expect_error(
+            lambda: catalog.replace("demo", UPDATED_SKILL_TEXT, "0" * 64),
+            ValueError, "技能内容已变化，请刷新后重试", "替换摘要不符")
+        checked += _expect_value(target.read_text(encoding="utf-8"), SKILL_TEXT,
+                                 "替换拒绝不改写")
+        replaced = catalog.replace("demo", UPDATED_SKILL_TEXT, created["digest"])
+        checked += _expect_value(
+            (catalog.read("demo")["content"],
+             sorted(entry.name for entry in target.parent.iterdir())),
+            (UPDATED_SKILL_TEXT, ["SKILL.md"]), "正常替换")
+        checked += _expect_error(
+            lambda: catalog.delete("demo", created["digest"]), ValueError,
+            "技能内容已变化，请刷新后重试", "删除摘要不符")
+        removed = catalog.delete("demo", replaced["digest"])
+        checked += _expect_value(
+            (removed["id"], target.parent.exists()), ("demo", False), "正常删除")
+
+        with patch("boss_harness.resources.write_atomic_file",
+                   side_effect=OSError("disk full")):
+            checked += _expect_error(
+                lambda: catalog.create("rollback", SKILL_TEXT), OSError,
+                "disk full", "写入失败回滚")
+        checked += _expect_value((root / "rollback").exists(), False,
+                                 "写失败删除空技能目录")
+
+        external_skill = base / "external" / "victim"
+        external_skill.mkdir(parents=True)
+        external_target = external_skill / "SKILL.md"
+        external_target.write_text(SKILL_TEXT, encoding="utf-8")
+        external_before = _snapshot(external_target)
+
+        (root / "linked-dir").symlink_to(external_skill,
+                                         target_is_directory=True)
+        problems = {item["id"]: item["reason"]
+                    for item in catalog.scan()["problems"]}
+        checked += _expect_value(
+            problems.get("linked-dir"), "技能目录不能是符号链接", "技能目录链接归类")
+        checked += _expect_error(
+            lambda: catalog.read("linked-dir"), ValueError, "技能不存在或不可读取",
+            "技能目录链接不读取")
+        checked += _expect_error(
+            lambda: catalog.create("linked-dir", UPDATED_SKILL_TEXT), ValueError,
+            "同名技能已存在，不会覆盖", "技能目录链接不覆盖")
+        checked += _expect_error(
+            lambda: catalog.replace("linked-dir", UPDATED_SKILL_TEXT, "0" * 64),
+            ValueError, "技能目录必须是普通目录", "技能目录链接不替换")
+        checked += _expect_error(
+            lambda: catalog.delete("linked-dir", "0" * 64), ValueError,
+            "技能目录必须是普通目录", "技能目录链接不删除")
+
+        (root / "linked-file").mkdir()
+        (root / "linked-file" / "SKILL.md").symlink_to(external_target)
+        problems = {item["id"]: item["reason"]
+                    for item in catalog.scan()["problems"]}
+        checked += _expect_value(
+            problems.get("linked-file"),
+            "SKILL.md 不是普通文件（可能是符号链接或目录）", "技能文件链接归类")
+        checked += _expect_error(
+            lambda: catalog.replace("linked-file", UPDATED_SKILL_TEXT, "0" * 64),
+            ValueError, "技能文件不可读取或超过大小限制", "技能文件链接不替换")
+        checked += _expect_error(
+            lambda: catalog.delete("linked-file", "0" * 64), ValueError,
+            "技能文件不可读取或超过大小限制", "技能文件链接不删除")
+        checked += _expect_value(_snapshot(external_target), external_before,
+                                 "技能链接目标不变")
+
+        linked_workspace = base / "linked-workspace"
+        linked_workspace.mkdir()
+        ancestor_target = base / "ancestor-outside"
+        (ancestor_target / "skills" / "victim").mkdir(parents=True)
+        ancestor_file = ancestor_target / "skills" / "victim" / "SKILL.md"
+        ancestor_file.write_text(SKILL_TEXT, encoding="utf-8")
+        ancestor_before = _snapshot(ancestor_file)
+        (linked_workspace / ".boss-harness").symlink_to(
+            ancestor_target, target_is_directory=True)
+        linked_catalog = SkillCatalog(
+            linked_workspace / ".boss-harness" / "skills",
+            workspace=linked_workspace)
+        checked += _expect_error(
+            linked_catalog.list, ValueError,
+            "技能目录不能是符号链接；请改为工作区内的普通目录", "祖先链接不列出")
+        checked += _expect_error(
+            lambda: linked_catalog.read("victim"), ValueError,
+            "技能目录不能是符号链接；请改为工作区内的普通目录", "祖先链接不读取")
+        checked += _expect_error(
+            lambda: linked_catalog.create("created", SKILL_TEXT), OSError,
+            "技能目录不能是符号链接；请改为工作区内的普通目录", "祖先链接不创建")
+        checked += _expect_error(
+            lambda: linked_catalog.replace("victim", UPDATED_SKILL_TEXT, "0" * 64),
+            ValueError, "技能目录必须是普通目录", "祖先链接不替换")
+        checked += _expect_error(
+            lambda: linked_catalog.delete("victim", "0" * 64), ValueError,
+            "技能目录必须是普通目录", "祖先链接不删除")
+        checked += _expect_value(_snapshot(ancestor_file), ancestor_before,
+                                 "祖先链接外部文件不变")
+        checked += _expect_value(
+            (ancestor_target / "skills" / "created").exists(), False,
+            "祖先链接未创建外部目录")
+
+        legacy_workspace = base / "legacy-workspace"
+        legacy_workspace.mkdir()
+        legacy_target = base / "legacy-outside"
+        (legacy_target / "skills" / "victim").mkdir(parents=True)
+        legacy_file = legacy_target / "skills" / "victim" / "SKILL.md"
+        legacy_file.write_text(SKILL_TEXT, encoding="utf-8")
+        legacy_before = _snapshot(legacy_file)
+        (legacy_workspace / ".boss-cli").symlink_to(
+            legacy_target, target_is_directory=True)
+        legacy_catalog = SkillCatalog(
+            legacy_workspace / ".boss-cli" / "skills", workspace=legacy_workspace)
+        checked += _expect_error(
+            legacy_catalog.list, ValueError,
+            "技能目录不能是符号链接；请改为工作区内的普通目录", "旧祖先链接不列出")
+        checked += _expect_value(_snapshot(legacy_file), legacy_before,
+                                 "旧祖先链接外部文件不变")
+
+        skills_workspace = base / "skills-link-workspace"
+        (skills_workspace / ".boss-harness").mkdir(parents=True)
+        (skills_workspace / ".boss-harness" / "skills").symlink_to(
+            ancestor_target / "skills", target_is_directory=True)
+        skills_catalog = SkillCatalog(
+            skills_workspace / ".boss-harness" / "skills",
+            workspace=skills_workspace)
+        checked += _expect_error(
+            skills_catalog.list, ValueError,
+            "技能目录不能是符号链接；请改为工作区内的普通目录", "skills 链接不列出")
+        checked += _expect_value(_snapshot(ancestor_file), ancestor_before,
+                                 "skills 链接外部文件不变")
+    return checked
+
+
 def check_skill_write() -> int:
     source = _read(RESOURCES)
     tree = ast.parse(source)
+    fs_source = _read(WORKSPACE_FS)
+    fs_tree = ast.parse(fs_source)
     create = _method(tree, source, "create")
     replace = _method(tree, source, "replace")
     delete = _method(tree, source, "delete")
-    atomic = _method(tree, source, "_write_atomic")
-    ensure = _method(tree, source, "_ensure_directory")
     existing = _method(tree, source, "_existing_id")
-    require = _method(tree, source, "_require_directory")
+    atomic = _function(fs_tree, fs_source, "write_atomic_file")
+    verify = _function(fs_tree, fs_source, "verify_directory_entry")
     checked = _ordered(CREATE_ORDER, create, RESOURCES)
     checked += _ordered(REPLACE_ORDER, replace, RESOURCES)
     checked += _ordered(DELETE_ORDER, delete, RESOURCES)
-    checked += _ordered(ATOMIC_ORDER, atomic, RESOURCES)
-    checked += _ordered(ENSURE_ORDER, ensure, RESOURCES)
+    checked += _ordered(ATOMIC_ORDER, atomic, WORKSPACE_FS)
+    checked += _ordered(VERIFY_ORDER, verify, WORKSPACE_FS)
     checked += _ordered(EXISTING_ID_ORDER, existing, RESOURCES)
-    checked += _ordered(REQUIRE_ORDER, require, RESOURCES)
+    missing = [fragment for fragment in CHAIN_FRAGMENTS if fragment not in fs_source]
+    if missing:
+        raise ValueError(f"{WORKSPACE_FS} 的目录链缺少：" + "、".join(missing))
+    checked += len(CHAIN_FRAGMENTS)
     # 新建：id 规则、独占创建、失败回退与目录 fsync 顺序。
     if create.count("self.SKILL_ID.match(skill_id)") != 1:
         raise ValueError(f"{RESOURCES} 的技能新建必须匹配固定 id 规则")
     checked += 1
-    if create.count("os.mkdir(target, 0o755)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能目录必须以独占方式创建")
+    if create.count("os.mkdir(skill_id, 0o755, dir_fd=root_fd)") != 1:
+        raise ValueError(f"{RESOURCES} 的技能目录必须在已打开技能根上独占创建")
     checked += 1
     if create.count('raise ValueError("同名技能已存在，不会覆盖") from None') != 1:
         raise ValueError(f"{RESOURCES} 的重复技能必须拒绝覆盖")
     checked += 1
-    if create.count("os.rmdir(target)") != 1:
-        raise ValueError(f"{RESOURCES} 的写入失败必须回退空目录")
+    if create.count("os.rmdir(skill_id, dir_fd=root_fd)") != 1:
+        raise ValueError(f"{RESOURCES} 的写入失败必须经目录描述符回退空目录")
     checked += 1
-    if create.count("_fsync_directory(self.create_root)") != 1 or create.count("_fsync_directory(self.create_root.parent)") != 1:
-        raise ValueError(f"{RESOURCES} 的新建技能必须刷新根与父目录")
+    if (create.count("os.fsync(root_fd)") != 1
+            or create.count("os.fsync(chain.fd_at(index - 1))") != 1):
+        raise ValueError(f"{RESOURCES} 的新建技能必须刷新技能根与新建祖先")
     checked += 1
     if create.count("hashlib.sha256(data).hexdigest()") != 1:
         raise ValueError(f"{RESOURCES} 的新建技能必须返回摘要")
@@ -221,32 +442,32 @@ def check_skill_write() -> int:
         raise ValueError(f"{RESOURCES} 的新建失败必须转 OSError")
     checked += 1
     # 原子写入：临时名、fsync、权限、替换、目录 fsync 与失败清理。
-    if create.count("self._write_atomic(target, data)") != 1:
-        raise ValueError(f"{RESOURCES} 的新建必须经原子写入")
+    if create.count('write_atomic_file(directory_fd, "SKILL.md", data, 0o644, ".SKILL-")') != 1:
+        raise ValueError(f"{RESOURCES} 的新建必须经目录描述符原子写入")
     checked += 1
-    if atomic.count('tempfile.mkstemp(prefix=".SKILL-", suffix=".tmp", dir=directory)') != 1:
-        raise ValueError(f"{RESOURCES} 的技能临时文件必须使用固定前缀与目录")
+    if atomic.count('candidate = f"{prefix}{uuid.uuid4().hex}.tmp"') != 1:
+        raise ValueError(f"{WORKSPACE_FS} 的技能临时文件必须使用固定前缀与独占名称")
     checked += 1
     if atomic.count("os.fsync(handle.fileno())") != 1:
-        raise ValueError(f"{RESOURCES} 的技能候选文件必须 fsync")
+        raise ValueError(f"{WORKSPACE_FS} 的技能候选文件必须 fsync")
     checked += 1
-    if atomic.count("os.chmod(temporary, 0o644)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能文件必须设为 0644")
+    if atomic.count("os.fchmod(handle.fileno(), mode)") != 1:
+        raise ValueError(f"{WORKSPACE_FS} 的技能文件必须在描述符上设置权限")
     checked += 1
-    if atomic.count('os.replace(temporary, directory / "SKILL.md")') != 1:
-        raise ValueError(f"{RESOURCES} 的技能必须原子替换 SKILL.md")
+    if atomic.count("os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)") != 1:
+        raise ValueError(f"{WORKSPACE_FS} 的技能必须经目录描述符原子替换")
     checked += 1
-    if atomic.count("_fsync_directory(directory)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能发布必须刷新目录")
+    if atomic.count("os.fsync(parent_fd)") != 1:
+        raise ValueError(f"{WORKSPACE_FS} 的技能发布必须刷新目录")
     checked += 1
-    if atomic.count("os.unlink(temporary)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能失败必须清理临时文件")
+    if atomic.count("os.unlink(temporary, dir_fd=parent_fd)") != 1:
+        raise ValueError(f"{WORKSPACE_FS} 的技能失败必须清理临时文件")
     checked += 1
-    if atomic.count("except BaseException:") != 1:
-        raise ValueError(f"{RESOURCES} 的技能失败必须覆盖所有异常")
+    if "finally:" not in atomic:
+        raise ValueError(f"{WORKSPACE_FS} 的技能临时文件必须在 finally 中清理")
     checked += 1
-    if '            except OSError:\n                pass\n            raise' not in atomic:
-        raise ValueError(f"{RESOURCES} 的技能清理失败不得影响原异常")
+    if "except OSError:\n                pass" not in atomic:
+        raise ValueError(f"{WORKSPACE_FS} 的技能清理失败不得影响原异常")
     checked += 1
     # 替换：摘要格式、目录检查、当前摘要一致后才原子写入。
     if replace.count("self._existing_id(skill_id)") != 1:
@@ -255,14 +476,17 @@ def check_skill_write() -> int:
     if replace.count('re.fullmatch(r"[a-f0-9]{64}", expected_digest)') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换必须校验摘要格式")
     checked += 1
-    if replace.count("self._require_directory(self.create_root.parent)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能替换必须校验父目录")
+    if replace.count("open_workspace_chain(self.workspace, (*self._root_parts, skill_id))") != 1:
+        raise ValueError(f"{RESOURCES} 的技能替换必须从 workspace 根逐级打开技能目录")
+    checked += 1
+    if replace.count("verify_directory_entry(") != 2:
+        raise ValueError(f"{RESOURCES} 的技能替换必须在读写前核验目录仍位于原路径")
     checked += 1
     if replace.count('if loaded[2] != expected_digest:') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换必须核对当前摘要")
     checked += 1
-    if replace.count("self._write_atomic(directory, data)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能替换必须经原子写入")
+    if replace.count('write_atomic_file(chain.fd, "SKILL.md", data, 0o644, ".SKILL-")') != 1:
+        raise ValueError(f"{RESOURCES} 的技能替换必须经目录描述符原子写入")
     checked += 1
     if replace.count('raise OSError(exc.strerror or str(exc) or "技能写入失败") from None') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换失败必须转 OSError")
@@ -274,41 +498,34 @@ def check_skill_write() -> int:
     if delete.count('re.fullmatch(r"[a-f0-9]{64}", expected_digest)') != 1:
         raise ValueError(f"{RESOURCES} 的技能删除必须校验摘要格式")
     checked += 1
-    if delete.count("self._require_directory(self.create_root.parent)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能删除必须校验父目录")
+    if delete.count("open_workspace_chain(self.workspace, (*self._root_parts, skill_id))") != 1:
+        raise ValueError(f"{RESOURCES} 的技能删除必须从 workspace 根逐级打开技能目录")
+    checked += 1
+    if delete.count("verify_directory_entry(") != 2:
+        raise ValueError(f"{RESOURCES} 的技能删除必须在读取与删除前核验目录仍位于原路径")
     checked += 1
     if delete.count('if loaded[2] != expected_digest:') != 1:
         raise ValueError(f"{RESOURCES} 的技能删除必须核对当前摘要")
     checked += 1
-    if delete.count("entries = list(scan)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能删除必须枚举目录")
+    if delete.count("with os.scandir(chain.fd) as scan:") != 1:
+        raise ValueError(f"{RESOURCES} 的技能删除必须枚举已打开的技能目录")
     checked += 1
-    if delete.count('if [entry.name for entry in entries] != ["SKILL.md"]:') != 1:
+    if delete.count('if entries != ["SKILL.md"]:') != 1:
         raise ValueError(f"{RESOURCES} 的技能删除必须要求目录只有 SKILL.md")
     checked += 1
-    unlink = delete.index('os.unlink(directory / "SKILL.md")')
-    rmdir = delete.index("os.rmdir(directory)")
+    unlink = delete.index('os.unlink("SKILL.md", dir_fd=chain.fd)')
+    rmdir = delete.index("os.rmdir(skill_id, dir_fd=chain.parent_fd)")
     if unlink > rmdir:
         raise ValueError(f"{RESOURCES} 的技能删除必须先 unlink 再 rmdir")
+    checked += 1
+    if delete.count("os.fsync(chain.parent_fd)") != 1:
+        raise ValueError(f"{RESOURCES} 的技能删除必须刷新父目录")
     checked += 1
     if delete.count('return {"id": skill_id, "digest": expected_digest}') != 1:
         raise ValueError(f"{RESOURCES} 的技能删除必须回执摘要")
     checked += 1
-    # 目录辅助：按需创建普通目录，拒绝符号链接。
-    if ensure.count("os.mkdir(path, 0o755)") != 1 or ensure.count("return True") != 1:
-        raise ValueError(f"{RESOURCES} 的技能目录必须按需创建")
-    checked += 1
-    if ensure.count("os.path.islink(path)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能目录不得是符号链接")
-    checked += 1
-    if require.count('raise ValueError("技能目录不存在") from None') != 1:
-        raise ValueError(f"{RESOURCES} 的技能目录必须存在")
-    checked += 1
-    if require.count("os.path.islink(path)") != 1:
-        raise ValueError(f"{RESOURCES} 的技能目录检查不得接受符号链接")
-    checked += 1
     # 目录名：单层、无控制字符、长度受限于既有 id 上限。
-    if existing.count("skill_id in {\".\", \"..\"}") != 1:
+    if existing.count('skill_id in {".", ".."}') != 1:
         raise ValueError(f"{RESOURCES} 的技能目录名不得是点目录")
     checked += 1
     if existing.count('"/" in skill_id') != 1:
@@ -320,7 +537,16 @@ def check_skill_write() -> int:
     if existing.count("len(skill_id) > cls.MAX_EXISTING_SKILL_ID") != 1:
         raise ValueError(f"{RESOURCES} 的技能目录名必须限制长度")
     checked += 1
-    return checked
+    # 旧路径写入辅助必须彻底退场，SkillCatalog 不得回到按路径拼接或替换。
+    start = source.find("class SkillCatalog:")
+    end = source.find("\nclass ", start + 1)
+    catalog = source[start:] if end < 0 else source[start:end]
+    for legacy in ("_write_atomic", "_ensure_directory", "_require_directory",
+                   "tempfile", "os.replace(", "self.create_root", "os.mkdir(target"):
+        if legacy in catalog:
+            raise ValueError(f"{RESOURCES} 的 SkillCatalog 不得保留旧路径写入：{legacy}")
+    checked += 1
+    return checked + _behavior_checks()
 
 
 def main() -> int:

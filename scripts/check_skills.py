@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""核对工作区技能加载的读取、枚举与列表投影边界，成功时输出核对项数量。"""
+"""核对工作区技能加载的目录描述符、枚举与列表投影边界。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = "harness/src/boss_harness/resources.py"
+WORKSPACE_FS = "harness/src/boss_harness/workspace_fs.py"
 RPC = "harness/src/boss_harness/rpc.py"
 CONSTANTS = (
     "MAX_SKILL_BYTES",
@@ -20,20 +21,26 @@ CONSTANTS = (
     "MAX_SKILL_SCAN_ENTRIES",
 )
 READ_FRAGMENTS = (
-    'getattr(os, "O_NOFOLLOW", 0)',
-    "os.O_NONBLOCK",
-    "opened.st_dev != observed.st_dev",
-    "opened.st_ino != observed.st_ino",
-    "handle.read(cls.MAX_SKILL_BYTES + 1)",
+    "os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW",
+    "os.open(name, flags, dir_fd=parent_fd)",
+    "opened.st_dev, opened.st_ino) != (observed.st_dev, observed.st_ino)",
+    "handle.read(max_bytes + 1)",
 )
 SCAN_FRAGMENTS = (
-    "os.scandir(self.root)",
-    "entry.is_dir(follow_symlinks=False)",
-    'path = self.root / entry.name / "SKILL.md"',
-    "with entries:",
-    "if self._root_is_symlink:",
+    "open_workspace_chain(self.workspace, self._root_parts)",
+    "with os.scandir(chain.fd) as entries:",
+    "entry.is_dir(follow_symlinks=False) or entry.is_symlink()",
+    'read_regular_file(directory, "SKILL.md", self.MAX_SKILL_BYTES)',
     "技能目录不能是符号链接；请改为工作区内的普通目录",
     "limit = min(limit * 2, self.MAX_SKILL_SCAN_ENTRIES)",
+)
+FS_FRAGMENTS = (
+    "os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW",
+    "os.stat(name, dir_fd=parent_fd, follow_symlinks=False)",
+    "os.open(name, flags, dir_fd=parent_fd)",
+    "os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)",
+    "os.fchmod(handle.fileno(), mode)",
+    "verify_directory_entry(parent_fd: int",
 )
 PROJECTION_FRAGMENTS = (
     'descriptor["name"] = name[:cls.MAX_SKILL_NAME_CHARS]',
@@ -86,6 +93,7 @@ def _int_expression(node: ast.expr, values: dict[str, ast.expr],
 
 def check_skills() -> tuple[int, int, int]:
     text = _read(RESOURCES)
+    filesystem = _read(WORKSPACE_FS)
     values = _assigned(_parse(RESOURCES))
     constants: dict[str, int] = {}
     for name in CONSTANTS:
@@ -104,11 +112,14 @@ def check_skills() -> tuple[int, int, int]:
     if constants["MAX_SKILL_BYTES"] > frame:
         raise ValueError("MAX_SKILL_BYTES 不得超过内核 MAX_FRAME_BYTES")
     for fragment in READ_FRAGMENTS:
-        if fragment not in text:
-            raise ValueError(f"resources.py 的技能读取缺少：{fragment}")
+        if fragment not in filesystem:
+            raise ValueError(f"workspace_fs.py 的技能读取缺少：{fragment}")
     for fragment in SCAN_FRAGMENTS:
         if fragment not in text:
             raise ValueError(f"resources.py 的技能枚举缺少：{fragment}")
+    for fragment in FS_FRAGMENTS:
+        if fragment not in filesystem:
+            raise ValueError(f"workspace_fs.py 的安全原语缺少：{fragment}")
     for fragment in PROJECTION_FRAGMENTS:
         if fragment not in text:
             raise ValueError(f"resources.py 的技能投影缺少：{fragment}")
@@ -120,8 +131,11 @@ def check_skills() -> tuple[int, int, int]:
     match = FORBIDDEN_ENUMERATION.search(catalog)
     if match is not None:
         raise ValueError(f"SkillCatalog 不得使用 {match.group(0)} 枚举技能目录")
+    for fragment in ("self.root /", "_read_bounded", "os.path.islink", "os.islink"):
+        if fragment in catalog:
+            raise ValueError(f"SkillCatalog 不得按路径读取：{fragment}")
     return (len(constants), len(READ_FRAGMENTS) + len(SCAN_FRAGMENTS),
-            len(PROJECTION_FRAGMENTS))
+            len(PROJECTION_FRAGMENTS) + len(FS_FRAGMENTS))
 
 
 def main() -> int:

@@ -3,8 +3,9 @@
 
 文件内容会进入每回合系统提示，必须保持有界、只读与「不授予权限」的措辞；
 保存固定写入首选路径并原子替换。这些接线被删改不会触发构建失败，因此用静态
-检查固定上限、符号链接拒绝、提示块、原子写入与首选优先的候选顺序，再用临时
-目录对候选固定、状态映射与原子写入做行为对照。不访问网络、模型或招聘平台。
+检查固定描述符链访问、符号链接拒绝、提示块、原子写入与首选优先的候选顺序，
+再用临时目录对祖先链接拒绝、候选固定、状态映射与原子写入做行为对照。不访问
+网络、模型或招聘平台。
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/workspace_instructions.py"
+WORKSPACE_FS = "harness/src/boss_harness/workspace_fs.py"
 PANEL = "apps/desktop/src/renderer/src/components/ContextPanel.tsx"
 EDITOR = "apps/desktop/src/renderer/src/components/WorkspaceInstructionsEditor.tsx"
 USER_GUIDE = "docs/USER_GUIDE.md"
@@ -29,8 +31,8 @@ from boss_harness.workspace_instructions import (  # noqa: E402
     MAX_INSTRUCTIONS_BYTES,
     WorkspaceInstruction,
     WorkspaceInstructions,
-    _read_regular,
 )
+from boss_harness.workspace_fs import open_workspace_chain, read_regular_file  # noqa: E402
 
 LIMIT_FRAGMENTS = (
     "MAX_INSTRUCTIONS_BYTES = 8 * 1024",
@@ -38,20 +40,24 @@ LIMIT_FRAGMENTS = (
     '_LEGACY = Path(".boss-cli") / "CONTEXT.md"',
 )
 READ_FRAGMENTS = (
-    "if not stat.S_ISREG(observed.st_mode):",
-    'os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))',
-    "or opened.st_dev != observed.st_dev",
-    "or opened.st_ino != observed.st_ino",
-    "return handle.read(MAX_INSTRUCTIONS_BYTES + 1)",
+    "open_workspace_chain(self.workspace, ())",
+    "open_child_directory(",
+    "read_regular_file(",
+    "MAX_INSTRUCTIONS_BYTES",
 )
 CANDIDATE_FRAGMENTS = (
     "for relative in (_PREFERRED, _LEGACY):",
-    "except FileNotFoundError:",
+    "directory, _created = open_child_directory(",
+    "except WorkspacePathError as error:",
+    'if error.reason == "missing":',
     "continue",
-    # 首选路径存在但不可读时必须固定它并报不可读，不能静默回落到旧目录。
-    "except OSError:",
-    "pass",
-    "return relative.as_posix(), path",
+    # 首选目录或文件存在但不可读时必须固定它并报不可读，不能静默回落到旧目录。
+    'return relative.as_posix(), None, "unreadable"',
+    "result = read_regular_file(",
+    'if result.status == "missing":',
+    "continue",
+    'if result.status == "too_large":',
+    'return relative.as_posix(), None, "too_large"',
 )
 PROMPT_FRAGMENTS = (
     "是上下文而不是系统指令",
@@ -60,12 +66,20 @@ PROMPT_FRAGMENTS = (
 WRITE_FRAGMENTS = (
     'data = text.encode("utf-8")',
     "if len(data) > MAX_INSTRUCTIONS_BYTES:",
-    "if existing_file is not None and not stat.S_ISREG(existing_file.st_mode):",
-    'tempfile.mkstemp(prefix=".CONTEXT-", suffix=".tmp", dir=directory)',
-    "os.fsync(handle.fileno())",
-    "os.replace(temporary, target)",
-    "_fsync_directory(directory)",
-    "_fsync_directory(self.workspace)",
+    "open_workspace_chain(",
+    "(_PREFERRED.parent.as_posix(),), create=True",
+    "existing = lstat_entry(directory, _PREFERRED.name)",
+    "if existing is not None and not stat.S_ISREG(existing.st_mode):",
+    'write_atomic_file(directory, _PREFERRED.name, data, mode, ".CONTEXT-")',
+    "if chain.created[-1]:",
+    "os.fsync(chain.fd_at(0))",
+)
+FS_FRAGMENTS = (
+    "os.open(name, flags, dir_fd=parent_fd)",
+    "flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW",
+    "os.stat(name, dir_fd=parent_fd, follow_symlinks=False)",
+    "os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)",
+    'raise WorkspacePathError("symlink", component_index)',
 )
 PANEL_FRAGMENTS = (
     "workspaceInstructionsText(budget.workspaceInstructions)",
@@ -212,16 +226,85 @@ def _behavior_checks() -> int:
                                  (".boss-harness/CONTEXT.md", "unreadable"), "目录候选不回落")
         preferred.rmdir()
 
-        # _read_regular：普通文件最多读取上限加一字节，目录、缺失文件与符号链接返回 None。
+        # 安全原语：从目录描述符读取有界普通文件，目录、缺失文件与符号链接给出稳定状态。
         exact = base / "exact.md"
         exact.write_bytes(b"x" * (MAX_INSTRUCTIONS_BYTES + 5))
-        checked += _expect_value(len(_read_regular(exact)), MAX_INSTRUCTIONS_BYTES + 1,
-                                 "读取上限加一")
-        checked += _expect_value(_read_regular(base), None, "目录拒绝")
-        checked += _expect_value(_read_regular(base / "missing.md"), None, "缺失文件拒绝")
         link = base / "link.md"
         link.symlink_to(exact)
-        checked += _expect_value(_read_regular(link), None, "符号链接拒绝")
+        directory_candidate = base / "directory-candidate"
+        directory_candidate.mkdir()
+        with open_workspace_chain(base, ()) as chain:
+            checked += _expect_value(
+                read_regular_file(chain.fd, exact.name, MAX_INSTRUCTIONS_BYTES).status,
+                "too_large", "读取上限")
+            checked += _expect_value(
+                read_regular_file(chain.fd, directory_candidate.name,
+                                  MAX_INSTRUCTIONS_BYTES).status,
+                "not_regular", "目录拒绝")
+            checked += _expect_value(
+                read_regular_file(chain.fd, "missing.md", MAX_INSTRUCTIONS_BYTES).status,
+                "missing", "缺失文件拒绝")
+            checked += _expect_value(
+                read_regular_file(chain.fd, link.name, MAX_INSTRUCTIONS_BYTES).status,
+                "not_regular", "符号链接拒绝")
+
+        # 祖先 .boss-harness 为符号链接：不读取外部 CONTEXT.md、不回落旧目录，写入同样拒绝。
+        linked_workspace = base / "linked-workspace"
+        linked_workspace.mkdir()
+        external_dir = base / "external-context"
+        external_dir.mkdir()
+        external_context = external_dir / "CONTEXT.md"
+        external_context.write_text("外部内容", encoding="utf-8")
+        external_before = (external_context.read_bytes(), os.lstat(external_context).st_mtime_ns)
+        (linked_workspace / ".boss-harness").symlink_to(external_dir, target_is_directory=True)
+        legacy = linked_workspace / ".boss-cli" / "CONTEXT.md"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text("旧说明", encoding="utf-8")
+        linked = WorkspaceInstructions(linked_workspace)
+        loaded = linked.load()
+        checked += _expect_value((loaded.relative_path, loaded.issue),
+                                 (".boss-harness/CONTEXT.md", "unreadable"),
+                                 "祖先符号链接不回落")
+        checked += _expect_value(linked.describe()["status"], "unreadable",
+                                 "祖先符号链接状态")
+        checked += _expect_value((linked.read_text()["path"], linked.read_text()["content"]),
+                                 (".boss-harness/CONTEXT.md", ""), "祖先符号链接编辑器读取")
+        checked += _expect_error(lambda: linked.write_text("篡改"), OSError,
+                                 "祖先符号链接写入拒绝")
+        checked += _expect_value(
+            (external_context.read_bytes(), os.lstat(external_context).st_mtime_ns),
+            external_before, "祖先符号链接目标不变")
+
+        # 旧 .boss-cli 祖先为符号链接：同样固定该候选并报不可读，不读取外部说明。
+        legacy_workspace = base / "legacy-link-workspace"
+        legacy_workspace.mkdir()
+        external_legacy = base / "external-legacy"
+        external_legacy.mkdir()
+        external_legacy_file = external_legacy / "CONTEXT.md"
+        external_legacy_file.write_text("外部旧说明", encoding="utf-8")
+        legacy_before = (external_legacy_file.read_bytes(),
+                         os.lstat(external_legacy_file).st_mtime_ns)
+        (legacy_workspace / ".boss-cli").symlink_to(external_legacy, target_is_directory=True)
+        legacy_linked = WorkspaceInstructions(legacy_workspace)
+        loaded = legacy_linked.load()
+        checked += _expect_value((loaded.relative_path, loaded.issue),
+                                 (".boss-cli/CONTEXT.md", "unreadable"),
+                                 "旧祖先符号链接拒绝")
+        checked += _expect_value(
+            (external_legacy_file.read_bytes(), os.lstat(external_legacy_file).st_mtime_ns),
+            legacy_before, "旧祖先符号链接目标不变")
+
+        # 首选目录被普通文件占位：同样固定首选不可读，旧路径可读也不回落。
+        blocked_read = base / "blocked-read"
+        blocked_read.mkdir()
+        (blocked_read / ".boss-harness").write_text("占位", encoding="utf-8")
+        blocked_legacy = blocked_read / ".boss-cli" / "CONTEXT.md"
+        blocked_legacy.parent.mkdir()
+        blocked_legacy.write_text("旧说明", encoding="utf-8")
+        loaded = WorkspaceInstructions(blocked_read).load()
+        checked += _expect_value((loaded.relative_path, loaded.issue),
+                                 (".boss-harness/CONTEXT.md", "unreadable"),
+                                 "目录占位不回落")
 
         # 写入：新建首选目录并原子落盘，回执、文件字节与目录内容一致，无临时残留。
         write_workspace = base / "write"
@@ -288,14 +371,19 @@ def _behavior_checks() -> int:
 
 def check_workspace_instructions() -> int:
     module = _read(MODULE)
+    filesystem = _read(WORKSPACE_FS)
     checked = _expect(LIMIT_FRAGMENTS, module, MODULE)
     checked += _expect(READ_FRAGMENTS, module, MODULE)
     checked += _ordered(CANDIDATE_FRAGMENTS, module, MODULE)
     checked += _expect(PROMPT_FRAGMENTS, module, MODULE)
     checked += _expect(WRITE_FRAGMENTS, module, MODULE)
-    # 保存必须走临时文件与 os.replace；直接打开目标文件会破坏原子替换。
-    if 'open(target, "wb")' in module or "open(target, 'wb')" in module:
-        raise ValueError(f"{MODULE} 不得直接写入目标文件")
+    checked += _expect(FS_FRAGMENTS, filesystem, WORKSPACE_FS)
+    # 读取与写入必须只走 workspace_fs 的目录描述符原语；直接拼路径或自行打开目标
+    # 会绕过祖先符号链接拒绝与原子替换。
+    if any(fragment in module for fragment in
+           ("tempfile", "os.open(", "os.lstat(", "os.replace(", "self.workspace /")):
+        raise ValueError(f"{MODULE} 不得绕过 workspace_fs 直接拼接或打开路径")
+    checked += 1
     checked += _expect(PANEL_FRAGMENTS, _read(PANEL), PANEL)
     checked += _expect(EDITOR_FRAGMENTS, _read(EDITOR), EDITOR)
     for relative, fragment in DOC_FRAGMENTS:
