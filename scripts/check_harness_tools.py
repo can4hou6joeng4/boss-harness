@@ -13,6 +13,8 @@ import threading
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+COMPOSER = ROOT / "apps/desktop/src/renderer/src/shell/Composer.tsx"
+COCKPIT = ROOT / "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
 TOOLS_SOURCE = ROOT / "harness/src/boss_harness/tools/boss_cli.py"
 PROCESS_IO_SOURCE = ROOT / "harness/src/boss_harness/process_io.py"
 CONTEXT_SOURCE = ROOT / "harness/src/boss_harness/context.py"
@@ -35,6 +37,7 @@ from boss_harness.tools import boss_cli as boss_cli_module  # noqa: E402
 from boss_harness.tools.boss_cli import (  # noqa: E402
     BROWSER_SOURCE_ENV,
     MCP_LITERAL_ARGV_ENV,
+    PAUSE_CODES,
     TOOLS,
     _child_env,
     _decode_cli_envelope,
@@ -95,6 +98,26 @@ EXPECTED_TOOLS = frozenset({
     "boss_list_tools",
 })
 WRITE_TOOLS = frozenset({"boss_hr_greet", "boss_hr_resume"})
+UI_ACCESS_FRAGMENTS = (
+    (COMPOSER, (
+        "可查询职位、候选人列表与沟通列表；查看简历、打招呼等操作不可用",
+        "查看简历、对外沟通、投递等操作前由你确认",
+        "敏感查看与对外操作仍需明确授权",
+    )),
+    (COCKPIT, (
+        'if (tool.name === "boss_hr_resume") return "敏感查看";',
+        "当前没有待审批的调用。敏感查看与需审批操作仍会逐次请求批准。",
+        "只读工具无需批准，敏感查看与需审批操作逐次批准。",
+        "{toolAccessLabel(tool)}",
+    )),
+)
+UI_ACCESS_STALE = (
+    "可读取职位与履历",
+    "服务端禁止对外写操作",
+    "写操作仍会逐次请求批准",
+    "写操作逐次批准",
+    'tool.readOnly ? "只读" : "写操作"',
+)
 #: 数据目录与自检口径一致：去除首尾空白，空值或仅空白视为未设置。
 DATA_DIR_FRAGMENTS = (
     'raw_dir = data_dir if data_dir is not None else os.environ.get("BOSS_CLI_DATA_DIR")',
@@ -362,6 +385,18 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
         raise ValueError(
             "boss_hr_resume 描述必须声明 effect=unknown、可能消耗查看额度、需逐次审批且不得自动重试"
         )
+    for path, fragments in UI_ACCESS_FRAGMENTS:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            raise ValueError(f"无法读取 {path.name}") from None
+        missing = [fragment for fragment in fragments if fragment not in text]
+        if missing:
+            raise ValueError(f"{path.name} 的权限文案必须区分只读、敏感查看与需审批操作：缺少 "
+                             + "、".join(missing))
+        stale = [fragment for fragment in UI_ACCESS_STALE if fragment in text]
+        if stale:
+            raise ValueError(f"{path.name} 仍把敏感查看归为只读或写操作：" + "、".join(stale))
     process_io_source = PROCESS_IO_SOURCE.read_text(encoding="utf-8")
     missing = [fragment for fragment in PROCESS_IO_FRAGMENTS if fragment not in process_io_source]
     if missing:
@@ -536,7 +571,8 @@ def _approval_checks() -> int:
         arguments = {"geek_id": "geek-1", "job_id": "job-1", "security_id": "security-1"}
 
         def run_case(decision: str | None, *, cancelled: bool = False,
-                     failure_code: str | None = None) -> tuple[list[dict], list[str], dict, ToolResult | None]:
+                     failure_code: str | None = None,
+                     schema_version: str | None = None) -> tuple[list[dict], list[str], dict, ToolResult | None]:
             thread_id = store.create("审批边界")["id"]
             calls: list[dict] = []
             events: list[str] = []
@@ -549,6 +585,7 @@ def _approval_checks() -> int:
                     command="boss_hr_resume",
                     error=None if failure_code is None else {
                         "code": failure_code, "message": "合成失败"},
+                    cli_schema_version=schema_version,
                 )
 
             runner = TurnRunner(
@@ -579,8 +616,9 @@ def _approval_checks() -> int:
         checked += _expect_value(
             (len(calls), "approval/requested" in events,
              events.index("approval/requested") < events.index("handler"),
-             final.get("executionState"), (final.get("approval") or {}).get("decision"), blocked),
-            (1, True, True, "completed", "approve", None), "批准后才派发简历查看")
+             final.get("executionState"), final.get("disposition"),
+             (final.get("approval") or {}).get("decision"), blocked),
+            (1, True, True, "completed", None, "approve", None), "批准后才派发简历查看")
 
         calls, _events, final, blocked = run_case("deny")
         checked += _expect_value(
@@ -603,9 +641,17 @@ def _approval_checks() -> int:
             (0, False, "not_executed", "CANCELLED",
              {"delivery": "not_delivered", "retry": "safe"}, None), "取消不派发简历查看")
 
+        failure_codes = tuple(dict.fromkeys((
+            "CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR", "CLI_ERROR",
+            "CLI_ARGUMENT_ERROR", "CLI_CONTRACT_ERROR", "CLI_OUTPUT_LIMIT",
+            "INVALID_ENVELOPE", "INVALID_PARAM", "GREET_RESULT_UNKNOWN",
+            "ACTION_UNCONFIRMED", "UNREGISTERED_PLATFORM_ERROR",
+            *sorted(PAUSE_CODES),
+        )))
         failures = []
-        for code in ("CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR"):
-            calls, _events, final, blocked = run_case("approve", failure_code=code)
+        for code in failure_codes:
+            calls, _events, final, blocked = run_case(
+                "approve", failure_code=code, schema_version="2.0")
             failures.append((
                 len(calls), final.get("executionState"), final.get("disposition"),
                 (blocked.error or {}).get("code") if blocked is not None else None,
@@ -613,9 +659,18 @@ def _approval_checks() -> int:
         checked += _expect_value(
             failures,
             [(1, "outcome_unknown", {"delivery": "delivery_uncertain", "retry": "unsafe"},
-              code if code != "CANCELLED" else None)
-             for code in ("CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR")],
+              code if code not in {"CANCELLED", "INVALID_PARAM"} else None)
+             for code in failure_codes],
             "批准后派发失败按未知结果处理")
+
+        calls, _events, final, blocked = run_case(
+            "approve", failure_code="CLI_ARGUMENT_ERROR")
+        checked += _expect_value(
+            (len(calls), final.get("executionState"), final.get("disposition"),
+             (blocked.error or {}).get("code") if blocked is not None else None),
+            (1, "not_executed", {"delivery": "not_delivered", "retry": "safe"},
+             "CLI_ARGUMENT_ERROR"),
+            "确认 CLI 未启动时按未执行结算")
     return checked
 
 
