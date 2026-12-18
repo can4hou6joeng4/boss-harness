@@ -3,8 +3,9 @@
 
 `OpenAIResponsesProvider._stream_once` 把 SDK 的原始事件流映射成 StreamEvent：
 输出项标识与 `call_id` 必须在起始、参数事件、完成项与终态响应之间保持一致；
-终态响应是权威集合，流中出现但被撤回的块不能进入最终消息；参数以 `done` 事件
-为准且只补发后缀；协议错误必须收敛成 `error` 事件，不能把异常抛给调用方。
+终态响应是权威集合，流中出现但被撤回的块不能进入最终消息；已由完成项收尾的块
+不得在终态重复发送结束事件，缺少完成项时仍由终态补齐唯一结束事件；参数以
+`done` 事件为准且只补发后缀；协议错误必须收敛成 `error` 事件，不能把异常抛给调用方。
 
 这里用假的 `openai` 客户端驱动真实 `_stream_once`（不联网、不调用模型），
 逐类验证身份校验、增量归属、参数缓冲、坏 JSON 收敛、撤回块过滤、终态原因与
@@ -127,6 +128,12 @@ TERMINAL = (
     '                                raise ValueError("工具调用缺少完整的 output_item.done 事件")',
     '                                    raise ValueError("响应中的工具参数终态来源冲突")',
 )
+END_DEDUPE = (
+    '                                if item_index not in closed_output_indexes:\n'
+    '                                    yield StreamEvent(type="thinking_end", content_index=item_index, text=text)',
+    '                                if item_index not in closed_output_indexes:\n'
+    '                                    yield StreamEvent(type="text_end", content_index=item_index, text=text)',
+)
 ENDING = (
     "                if started_function_calls != final_items_seen:",
     '                    raise ValueError("工具调用缺少完整的 output_item.done 事件")',
@@ -158,6 +165,7 @@ PROBES = (
     ("argument_done", ARGUMENT_DONE),
     ("item_done", ITEM_DONE),
     ("terminal", TERMINAL),
+    ("end_dedupe", END_DEDUPE),
     ("ending", ENDING),
     ("guard", GUARD),
     ("api_error", API_ERROR),
@@ -402,6 +410,12 @@ def _text_checks() -> int:
     checked += _expect_value(types_seen[-1], "done", "文本流以 done 结束")
     checked += _expect_value(_blocks(result), [("TextBlock", "你好", None, None)], "文本终态块")
     checked += _expect_value(_done(result).message.stop_reason, "stop", "文本终态原因")
+    checked += _expect_value(
+        (types_seen, [(event.content_index, event.text) for event in result
+                      if event.type == "text_end"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], [(0, "你好")]),
+        "正常文本完成只发一次结束事件",
+    )
 
     authoritative = _message("m1", "最终")
     result = _run([_added(0, _message("m1")),
@@ -409,6 +423,36 @@ def _text_checks() -> int:
                    _item_done(0, authoritative),
                    _terminal([authoritative])])
     checked += _expect_value(_blocks(result), [("TextBlock", "最终", None, None)], "完成项文本优先于增量")
+
+    no_done = _message("m2", "终态")
+    result = _run([_added(0, _message("m2")),
+                   SimpleNamespace(type="response.output_text.delta", output_index=0, delta="终态"),
+                   _terminal([no_done])])
+    checked += _expect_value(
+        (_types(result), [event.text for event in result if event.type == "text_end"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], ["终态"]),
+        "缺完成项时终态补齐唯一文本结束事件",
+    )
+
+    only_terminal = _message("m_only", "仅终态")
+    result = _run([_terminal([only_terminal])])
+    checked += _expect_value(
+        (_types(result), [(event.content_index, event.text) for event in result
+                          if event.type == "text_end"], _blocks(result)),
+        (["start", "text_end", "done"], [(0, "仅终态")],
+         [("TextBlock", "仅终态", None, None)]),
+        "仅有终态文本时补齐唯一结束事件",
+    )
+
+    done_only = _message("m_done_only", "仅完成")
+    result = _run([_added(0, _message("m_done_only")),
+                   _item_done(0, done_only),
+                   _terminal([done_only])])
+    checked += _expect_value(
+        (_types(result), [event.text for event in result if event.type == "text_end"]),
+        (["start", "text_start", "text_end", "done"], ["仅完成"]),
+        "无增量的完成项只收尾一次",
+    )
 
     result = _run([_added(0, _message("m1")),
                    SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a"),
@@ -437,19 +481,42 @@ def _text_checks() -> int:
 
 def _thinking_checks() -> int:
     checked = 0
-    partial = _reasoning("r1", ("第一段",))
     complete = _reasoning("r1", ("第一段", "第二段"))
     result = _run([_added(0, _reasoning("r1")),
                    SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="第一段"),
                    SimpleNamespace(type="response.reasoning_summary_part.done", output_index=0),
                    SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="第二段"),
-                   _item_done(0, partial),
+                   _item_done(0, complete),
                    _terminal([complete])])
     checked += _expect_value(_blocks(result), [("ThinkingBlock", None, "第一段\n\n第二段", None)], "思考终态文本")
     checked += _expect_value([event.delta for event in result if event.type == "thinking_delta"],
                              ["第一段", "\n\n", "第二段"], "思考段落分隔延后")
-    ends = [event.text for event in result if event.type == "thinking_end"]
-    checked += _expect_value(ends[-1], "第一段\n\n第二段", "思考完成事件文本")
+    ends = [event for event in result if event.type == "thinking_end"]
+    checked += _expect_value(
+        (len(ends), [(event.content_index, event.text) for event in ends]),
+        (1, [(0, "第一段\n\n第二段")]),
+        "正常思考完成只发一次结束事件",
+    )
+
+    terminal_only = _reasoning("r2", ("终态思考",))
+    result = _run([_added(0, _reasoning("r2")),
+                   SimpleNamespace(type="response.reasoning_text.delta", output_index=0, delta="终态思考"),
+                   _terminal([terminal_only])])
+    ends = [event for event in result if event.type == "thinking_end"]
+    checked += _expect_value(
+        (_types(result), [(event.content_index, event.text) for event in ends], _blocks(result)),
+        (["start", "thinking_start", "thinking_delta", "thinking_end", "done"],
+         [(0, "终态思考")], [("ThinkingBlock", None, "终态思考", None)]),
+        "缺完成项时终态补齐唯一思考结束事件",
+    )
+
+    only_terminal = _reasoning("r_only", ("仅终态思考",))
+    result = _run([_terminal([only_terminal])])
+    checked += _expect_value(
+        (_types(result), [event.text for event in result if event.type == "thinking_end"]),
+        (["start", "thinking_end", "done"], ["仅终态思考"]),
+        "仅有终态思考时补齐唯一结束事件",
+    )
     return checked
 
 
@@ -541,7 +608,6 @@ def _multi_item_checks() -> int:
             "text_delta", "thinking_delta", "text_delta", "toolcall_delta",
             "text_delta", "toolcall_delta",
             "thinking_end", "text_end", "toolcall_end", "text_end",
-            "thinking_end", "text_end", "text_end",
             "done",
         ],
         "多输出项交错流事件序列",
@@ -700,6 +766,45 @@ def _repeated_index_checks() -> int:
     return checked
 
 
+def _mixed_checks() -> int:
+    checked = 0
+    reasoning = _reasoning("r1", ("先查",))
+    message = _message("m1", "结果")
+    call = _call("fc1", "c1", "boss_search", '{"q": "x"}')
+    result = _run([
+        _added(0, _reasoning("r1")),
+        SimpleNamespace(type="response.reasoning_text.delta", output_index=0, delta="先查"),
+        _item_done(0, reasoning),
+        _added(1, _message("m1")),
+        SimpleNamespace(type="response.output_text.delta", output_index=1, delta="结果"),
+        _item_done(1, message),
+        _added(2, _call("fc1", "c1", "boss_search")),
+        SimpleNamespace(type="response.function_call_arguments.delta", output_index=2,
+                        item_id="fc1", delta='{"q":'),
+        SimpleNamespace(type="response.function_call_arguments.delta", output_index=2,
+                        item_id="fc1", delta=' "x"}'),
+        _item_done(2, call),
+        _terminal([reasoning, message, call]),
+    ])
+    ends = [(event.type, event.content_index) for event in result
+            if event.type in ("thinking_end", "text_end", "toolcall_end")]
+    checked += _expect_value(
+        ends, [("thinking_end", 0), ("text_end", 1), ("toolcall_end", 2)],
+        "混合输出每项只发一次结束事件",
+    )
+    checked += _expect_value(
+        (_blocks(result), _done(result).message.stop_reason),
+        ([("ThinkingBlock", None, "先查", None),
+          ("TextBlock", "结果", None, None),
+          ("ToolCallBlock", None, None, {"q": "x"})],
+         "tool_use"),
+        "混合输出保留思考、文本与工具调用终态",
+    )
+    checked += _expect_value(
+        _done(result).message.tool_calls()[0].id, "c1", "混合输出保留工具调用身份")
+    return checked
+
+
 def _terminal_checks() -> int:
     checked = 0
     message = _message("m1", "a")
@@ -709,6 +814,10 @@ def _terminal_checks() -> int:
                              incomplete_details=SimpleNamespace(reason="max_output_tokens"))])
     checked += _expect_value(_done(result).message.stop_reason, "length", "长度截断终态原因")
     checked += _expect_value(_blocks(result), [("TextBlock", "a", None, None)], "截断仍保留已收文本")
+    checked += _expect_value(
+        [event.text for event in result if event.type == "text_end"],
+        ["a"], "截断流缺完成项时仍只补发一次文本结束",
+    )
 
     usage = SimpleNamespace(input_tokens=5, output_tokens=2)
     result = _run([_added(0, _message("m1")),
@@ -750,6 +859,43 @@ def _terminal_checks() -> int:
     result = _run([SimpleNamespace(type="response.failed", response=SimpleNamespace(
         error=SimpleNamespace(code="server_error", type="service_unavailable_error", message="过载了")))])
     checked += _expect_value(_last_error(result).error, "接口错误 server_error：过载了", "流内失败事件")
+
+    result = _run([
+        _added(0, _message("m1")),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a"),
+        _item_done(0, message),
+        SimpleNamespace(type="response.failed", response=SimpleNamespace(
+            error=SimpleNamespace(code="server_error", type="service_unavailable_error", message="过载了"))),
+    ])
+    checked += _expect_value(
+        (_types(result), [event.text for event in result if event.type == "text_end"]),
+        (["start", "text_start", "text_delta", "text_end", "error"], ["a"]),
+        "失败保留已完成文本且不重复结束",
+    )
+
+    result = _run([
+        _added(0, _reasoning("r1")),
+        SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="半截"),
+        SimpleNamespace(type="response.failed", response=SimpleNamespace(
+            error=SimpleNamespace(code="server_error", type="service_unavailable_error", message="过载了"))),
+    ])
+    checked += _expect_value(
+        (_types(result), _types(result).count("thinking_end")),
+        (["start", "thinking_start", "thinking_delta", "error"], 0),
+        "失败未完成思考不误发结束事件",
+    )
+
+    result = _run([
+        _added(0, _message("m1")),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta="半截"),
+        _added(1, _reasoning("r1")),
+        SimpleNamespace(type="response.reasoning_text.delta", output_index=1, delta="半截"),
+    ], abort=True)
+    checked += _expect_value(
+        (_types(result), _last_error(result).reason, _last_error(result).error),
+        (["start", "error"], "aborted", "请求已取消"),
+        "取消路径不误发文本或思考结束事件",
+    )
 
     result = _run([SimpleNamespace(type="error", code="server_error", message="temporarily unavailable")])
     checked += _expect_value(_last_error(result).error, "接口错误 server_error：temporarily unavailable",
@@ -890,6 +1036,14 @@ def _protocol_error_checks() -> int:
     checked += fails("终态输出项类型与流事件不一致", [
         _added(0, _reasoning("r1")),
         _terminal([_message("r1", "x")])])
+    checked += fails("已关闭输出项终态类型不一致", [
+        _added(0, _message("m1")),
+        _item_done(0, _message("m1", "a")),
+        _terminal([_reasoning("m1", ("x",))])])
+    checked += fails("已关闭输出项终态重复索引", [
+        _added(0, _message("m1")),
+        _item_done(0, _message("m1", "a")),
+        _terminal([_message("", "b"), _message("m1", "a")])])
     checked += fails("终态重复使用输出项标识", [
         _terminal([_message("m1", "a"), _message("m1", "b")])])
     checked += fails("工具调用缺少完成项", [
@@ -905,6 +1059,7 @@ def _behavior_checks() -> int:
     checked += _thinking_checks()
     checked += _call_checks()
     checked += _multi_item_checks()
+    checked += _mixed_checks()
     checked += _repeated_index_checks()
     checked += _terminal_checks()
     checked += _api_error_checks()
