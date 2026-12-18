@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 from contextlib import nullcontext
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -22,7 +23,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
 
-from boss_harness.session import Entry, SessionStore, ToolRevisionPersistenceError  # noqa: E402
+from boss_harness.session import (  # noqa: E402
+    Entry,
+    SessionStore,
+    ToolRevisionPersistenceError,
+    _SessionHeaderVersionError,
+)
 
 SESSION = "harness/src/boss_harness/session.py"
 
@@ -113,6 +119,31 @@ def _expect_outcome(store: SessionStore, thread_id: str, revision: Entry,
         raise ValueError(f"{label}应报告持久化错误 {expected}")
 
 
+def _rewrite_header_version(path: Path, version: object) -> None:
+    lines = path.read_bytes().splitlines(keepends=True)
+    header = json.loads(lines[0].decode("utf-8"))
+    header["version"] = version
+    lines[0] = (json.dumps(header, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    path.write_bytes(b"".join(lines))
+
+
+def _expect_version_failure(call, message: str, label: str) -> int:
+    try:
+        call()
+    except ToolRevisionPersistenceError as error:
+        raise ValueError(
+            f"工具结果修订版本行为变化 {label}：被改写为持久化错误 {error.outcome}") from None
+    except _SessionHeaderVersionError as error:
+        if str(error) != message:
+            raise ValueError(
+                f"工具结果修订版本行为变化 {label}：期望 {message!r}，实际 {str(error)!r}") from None
+        return 1
+    except Exception as error:
+        raise ValueError(
+            f"工具结果修订版本行为变化 {label}：期望会话版本错误，实际 {type(error).__name__}") from None
+    raise ValueError(f"工具结果修订版本行为变化 {label}：未抛出会话版本错误")
+
+
 def _behavior_case(root: Path, label: str, steps: tuple[str, ...],
                    outcome: bool | str, saved: str) -> None:
     store = SessionStore(root / "sessions")
@@ -175,6 +206,74 @@ def _behavior_checks() -> int:
     return len(cases)
 
 
+def _version_behavior_checks() -> int:
+    newer = "会话头版本较新，请使用兼容的应用版本"
+    malformed = "会话头第 1 行格式无效"
+    checked = 0
+    with TemporaryDirectory() as directory:
+        base = Path(directory)
+        revision = Entry("item", payload={"kind": "toolCall", "revises": "original", "result": "结果"})
+
+        store = SessionStore(base / "first" / "sessions")
+        thread_id = store.create("首次版本")["id"]
+        path = store.path_for(thread_id)
+        _rewrite_header_version(path, 3)
+        before = path.read_bytes()
+        with patch.object(store, "require_thread", wraps=store.require_thread) as require, \
+                patch.object(store, "_append_line", wraps=store._append_line) as writer:
+            checked += _expect_version_failure(
+                lambda: store.append_tool_revision(thread_id, revision), newer, "首次路径未来版本")
+            _expect_value(writer.call_count, 0, "首次路径不追加")
+            checked += 1
+            _expect_value(require.call_count, 1, "首次路径不进入重试")
+            checked += 1
+        _expect_value(path.read_bytes(), before, "首次路径不改写日志")
+        checked += 1
+
+        store = SessionStore(base / "malformed" / "sessions")
+        thread_id = store.create("格式版本")["id"]
+        path = store.path_for(thread_id)
+        _rewrite_header_version(path, 2.0)
+        with patch.object(store, "_append_line", wraps=store._append_line) as writer:
+            checked += _expect_version_failure(
+                lambda: store.append_tool_revision(thread_id, revision), malformed, "非法版本")
+            _expect_value(writer.call_count, 0, "非法版本不追加")
+            checked += 1
+
+        store = SessionStore(base / "retry" / "sessions")
+        thread_id = store.create("重试版本")["id"]
+        path = store.path_for(thread_id)
+
+        def promote_then_fail(target: Path, value: dict) -> None:
+            _rewrite_header_version(path, 3)
+            raise OSError("模拟追加故障")
+
+        with patch.object(store, "_append_line", side_effect=promote_then_fail) as writer:
+            checked += _expect_version_failure(
+                lambda: store.append_tool_revision(thread_id, revision), newer, "重试路径版本提升")
+            _expect_value(writer.call_count, 1, "重试路径版本提升不再追加")
+            checked += 1
+
+        store = SessionStore(base / "reconcile" / "sessions")
+        thread_id = store.create("核对版本")["id"]
+        path = store.path_for(thread_id)
+        calls = 0
+
+        def fail_twice_and_promote(target: Path, value: dict) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                _rewrite_header_version(path, 3)
+            raise OSError(f"模拟追加故障 {calls}")
+
+        with patch.object(store, "_append_line", side_effect=fail_twice_and_promote) as writer:
+            checked += _expect_version_failure(
+                lambda: store.append_tool_revision(thread_id, revision), newer, "二次核对版本提升")
+            _expect_value(writer.call_count, 2, "二次核对版本提升不重写")
+            checked += 1
+    return checked
+
+
 def check_tool_revision() -> int:
     source = _read(SESSION)
     tree = ast.parse(source)
@@ -227,6 +326,18 @@ def check_tool_revision() -> int:
     if revision.count("except ToolRevisionPersistenceError:\n                raise") != 1:
         raise ValueError(f"{SESSION} 的持久化错误不得被重试循环吞掉")
     checked += 1
+    for label, fragment in (
+        ("首次追加", "except _SessionHeaderVersionError:\n            raise"),
+        ("重试循环", "except _SessionHeaderVersionError:\n                raise"),
+        ("二次核对", "except _SessionHeaderVersionError:\n                    raise"),
+    ):
+        if revision.count(fragment) != 1:
+            raise ValueError(f"{SESSION} 的{label}必须直接重抛会话版本错误")
+        checked += 1
+    if (not issubclass(_SessionHeaderVersionError, ValueError)
+            or issubclass(_SessionHeaderVersionError, OSError)):
+        raise ValueError(f"{SESSION} 的会话版本错误必须保持独立 ValueError 语义")
+    checked += 1
     if revision.count("except Exception as exc:") != 2:
         raise ValueError(f"{SESSION} 的首次追加与重试循环必须分别捕获失败")
     checked += 1
@@ -261,10 +372,12 @@ def main() -> int:
     try:
         checked = check_tool_revision()
         behavior_cases = _behavior_checks()
+        version_cases = _version_behavior_checks()
     except (ValueError, SyntaxError, ToolRevisionPersistenceError) as error:
         print(f"工具结果修订核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"工具结果修订一致：{checked} 项结构校验、{behavior_cases} 项恢复场景")
+    print(f"工具结果修订一致：{checked} 项结构校验、{behavior_cases} 项恢复场景、"
+          f"{version_cases} 项版本拒绝场景")
     return 0
 
 

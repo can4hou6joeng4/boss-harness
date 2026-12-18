@@ -22,7 +22,7 @@ APPLICATION = "harness/src/boss_harness/application.py"
 SESSION = "harness/src/boss_harness/session.py"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
-from boss_harness.session import SessionStore  # noqa: E402
+from boss_harness.session import SessionStore, _SessionHeaderVersionError  # noqa: E402
 
 EXPECTED_CONSTANTS = {
     "DEFAULT_ATTACHMENT_STORAGE_BYTES": 512 * 1024 * 1024,
@@ -176,6 +176,9 @@ def check_attachments() -> tuple[int, int]:
     if purge.count("original.st_nlink != 1") != 2:
         raise ValueError("session.py 的附件清理必须在会话文件与附件文件上各做一次单链接检查")
     guards += 3
+    if "except _SessionHeaderVersionError:\n                raise\n            except ValueError:" not in purge:
+        raise ValueError("session.py 的附件清理必须先重抛会话版本错误，再收敛损坏错误")
+    guards += 1
     return len(EXPECTED_CONSTANTS), guards
 
 
@@ -259,6 +262,20 @@ def _expect_error(call, message: str, label: str) -> int:
     except Exception as error:
         raise ValueError(
             f"附件清理行为变化 {label}：期望 ValueError，实际 {type(error).__name__}") from None
+    raise ValueError(f"附件清理行为变化 {label}：未抛出错误")
+
+
+def _expect_version_error(call, message: str, label: str) -> int:
+    try:
+        call()
+    except _SessionHeaderVersionError as error:
+        if str(error) != message:
+            raise ValueError(
+                f"附件清理行为变化 {label}：期望 {message!r}，实际 {str(error)!r}") from None
+        return 1
+    except Exception as error:
+        raise ValueError(
+            f"附件清理行为变化 {label}：期望 _SessionHeaderVersionError，实际 {type(error).__name__}") from None
     raise ValueError(f"附件清理行为变化 {label}：未抛出错误")
 
 
@@ -358,6 +375,24 @@ def _behavior_checks() -> int:
              "timestamp": _TIMESTAMP, "payload": "bad"}) + "\n", encoding="utf-8")
         checked += _expect_error(
             lambda: store._purge_unreferenced_attachments([_digest("x")]), corrupt, "载荷非对象")
+
+        # 会话头版本不受支持时必须原样透传版本错误，候选附件与文件保持不变。
+        for name, version, message in (
+            ("version-newer", 3, "会话头版本较新，请使用兼容的应用版本"),
+            ("version-malformed", None, "会话头第 1 行格式无效"),
+        ):
+            store, sessions, attachments = _build(base, name)
+            path = sessions / f"{_THREAD}.jsonl"
+            path.write_text(json.dumps({**_header(_THREAD), "version": version},
+                                       ensure_ascii=False) + "\n", encoding="utf-8")
+            candidate = _digest(f"version-{name}")
+            candidate_path = _object(attachments, candidate)
+            checked += _expect_version_error(
+                lambda: store._purge_unreferenced_attachments([candidate]),
+                message, f"会话版本 {name}")
+            checked += _expect_value(
+                (candidate_path.exists(), path.exists()), (True, True),
+                f"会话版本 {name} fail closed 保留文件")
 
         # 会话文件拒绝符号链接与硬链接。
         store, sessions, attachments = _build(base, "symlink-session")

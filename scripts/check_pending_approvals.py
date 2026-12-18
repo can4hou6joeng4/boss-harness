@@ -60,6 +60,22 @@ WHERE_ORDER = (
     "parameters.extend(pending_deletions)",
     "return where, parameters",
 )
+# 版本不兼容的陈旧审批投影：只在候选会话上校验头部，移除投影与不可读登记后再重查。
+INVALIDATE_ORDER = (
+    "def _invalidate_incompatible_approval_threads(self, thread_ids: set[object]) -> bool:",
+    "for thread_id in sorted(thread_id for thread_id in thread_ids",
+    "if isinstance(thread_id, str) and _THREAD_ID.fullmatch(thread_id)):",
+    "self.require_thread(thread_id)",
+    "except _SessionHeaderVersionError:",
+    "incompatible.append(thread_id)",
+    "except (OSError, ValueError):",
+    "if not incompatible:",
+    "return False",
+    "with self._index.transaction() as connection:",
+    "self.unreadable_threads.add(thread_id)",
+    'connection.execute("DELETE FROM threads WHERE id=?", (thread_id,))',
+    "return True",
+)
 # 列表分页：条目上限 → 共享条件 → 稳定排序 → 多取一行判定截断 → 损坏行跳过 →
 # 固定展示字段。
 LIST_ORDER = (
@@ -192,6 +208,16 @@ def _add_approval(store: SessionStore, thread_id: str, item_id: str, turn_id: st
                   approval_id: str | None = None, **options) -> None:
     store.append(thread_id, Entry(type="item", id=item_id, payload=_approval_payload(
         turn_id, approval_id=approval_id or _approval_id(item_id), **options)))
+
+
+def _rewrite_header_version(path: Path, version: object) -> bytes:
+    lines = path.read_bytes().splitlines(keepends=True)
+    header = json.loads(lines[0])
+    header["version"] = version
+    lines[0] = (json.dumps(header, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    data = b"".join(lines)
+    path.write_bytes(data)
+    return data
 
 
 def _behavior_checks() -> int:
@@ -379,6 +405,71 @@ def _behavior_checks() -> int:
         approvals[0]["itemId"] = "changed"
         checked += _expect_value(store.pending_approvals()[0][0]["itemId"], first_item,
                                  "投影不复用返回对象")
+
+    with TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        healthy = store.create("健康审批")["id"]
+        _add_turn(store, healthy, "turn-healthy")
+        _add_approval(store, healthy, "item-healthy", "turn-healthy")
+        future = store.create("未来版本")["id"]
+        _add_turn(store, future, "turn-future")
+        _add_approval(store, future, "item-future", "turn-future")
+        with store._index.connection() as connection:
+            connection.execute(
+                "UPDATE threads SET updated_at=? WHERE id=?",
+                ("2026-01-02T00:00:00+00:00", future))
+            connection.execute(
+                "UPDATE threads SET updated_at=? WHERE id=?",
+                ("2026-01-01T00:00:00+00:00", healthy))
+        future_path = store.path_for(future)
+        future_bytes = _rewrite_header_version(future_path, 3)
+        approvals, truncated = store.pending_approvals(limit=1)
+        checked += _expect_value(
+            ([row["itemId"] for row in approvals], truncated), (["item-healthy"], False),
+            "全局列表移除未来版本会话后重查")
+        checked += _expect_value(future in store.unreadable_threads, True,
+                                 "全局列表登记未来版本会话不可读")
+        with store._index.connection() as connection:
+            threads = connection.execute(
+                "SELECT id FROM threads WHERE id IN (?,?) ORDER BY id",
+                (healthy, future)).fetchall()
+            approvals_rows = connection.execute(
+                "SELECT item_id FROM approvals WHERE thread_id IN (?,?)",
+                (healthy, future)).fetchall()
+        checked += _expect_value(
+            ([row["id"] for row in threads],
+             sorted(row["item_id"] for row in approvals_rows)),
+            ([healthy], ["item-healthy"]), "全局列表清理未来版本投影与审批")
+        checked += _expect_value(future_path.read_bytes(), future_bytes,
+                                 "全局列表不改写未来版本会话文件")
+        checked += _expect_value(store.pending_approval_counts(), {healthy: 1},
+                                 "全局计数沿用已被列表移除的未来版本投影")
+        checked += _expect_error(
+            lambda: store.pending_approvals(future),
+            "会话头版本较新，请使用兼容的应用版本", "指定会话列表拒绝未来版本")
+        checked += _expect_error(
+            lambda: store.pending_approval_counts(future),
+            "会话头版本较新，请使用兼容的应用版本", "指定会话计数拒绝未来版本")
+
+        counts_future = store.create("计数未来版本")["id"]
+        _add_turn(store, counts_future, "turn-counts")
+        _add_approval(store, counts_future, "item-counts", "turn-counts")
+        counts_path = store.path_for(counts_future)
+        _rewrite_header_version(counts_path, None)
+        checked += _expect_value(store.pending_approval_counts(), {healthy: 1},
+                                 "全局计数移除非法版本会话")
+        checked += _expect_value(counts_future in store.unreadable_threads, True,
+                                 "全局计数登记非法版本会话不可读")
+        with store._index.connection() as connection:
+            remaining = connection.execute(
+                "SELECT item_id FROM approvals WHERE thread_id=?", (counts_future,)).fetchall()
+        checked += _expect_value(remaining, [], "全局计数清理非法版本审批投影")
+        checked += _expect_value(
+            [row["itemId"] for row in store.pending_approvals()[0]], ["item-healthy"],
+            "全局列表排除非法版本审批投影")
+        checked += _expect_error(
+            lambda: store.pending_approvals(counts_future),
+            "会话头第 1 行格式无效", "指定会话列表拒绝非法版本")
     return checked
 
 
@@ -462,10 +553,12 @@ def check_pending_approvals() -> int:
     source = _read(SESSION)
     tree = ast.parse(source)
     where = _function(tree, source, "_pending_approvals_where")
+    invalidate = _function(tree, source, "_invalidate_incompatible_approval_threads")
     listing = _function(tree, source, "pending_approvals")
     counts = _function(tree, source, "pending_approval_counts")
     deadline = _function(tree, source, "next_recoverable_approval_deadline")
     checked = _ordered(WHERE_ORDER, where, SESSION)
+    checked += _ordered(INVALIDATE_ORDER, invalidate, SESSION)
     checked += _ordered(LIST_ORDER, listing, SESSION)
     checked += _ordered(COUNT_ORDER, counts, SESSION)
     checked += _ordered(DEADLINE_ORDER, deadline, SESSION)
@@ -535,6 +628,14 @@ def check_pending_approvals() -> int:
     if deadline.count("a.decision IS NULL") != 1:
         raise ValueError(f"{SESSION} 的可恢复期限必须排除已裁决审批")
     checked += 1
+    # 全局列表与计数必须核对候选会话头版本，并在移除不兼容投影后重查。
+    for label, text in (("列表", listing), ("计数", counts)):
+        if text.count("self._invalidate_incompatible_approval_threads(") != 1:
+            raise ValueError(f"{SESSION} 的待审批{label}必须核对候选会话版本")
+        checked += 1
+        if "while True:" not in text or "or not self._invalidate_incompatible_approval_threads(" not in text:
+            raise ValueError(f"{SESSION} 的待审批{label}必须在移除不兼容投影后重查")
+        checked += 1
     return checked
 
 

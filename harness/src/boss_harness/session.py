@@ -1251,6 +1251,8 @@ class SessionStore:
                 self._append_line(path, expected)
                 self._index_thread(thread_id, connection)
             return entry, False
+        except _SessionHeaderVersionError:
+            raise
         except Exception as exc:
             last_error = exc
 
@@ -1270,6 +1272,8 @@ class SessionStore:
                         return entry, True
             except ToolRevisionPersistenceError:
                 raise
+            except _SessionHeaderVersionError:
+                raise
             except Exception as exc:
                 last_error = exc
                 try:
@@ -1278,6 +1282,8 @@ class SessionStore:
                         outcome = inspect_and_sync()
                     if outcome == "durable":
                         return entry, True
+                except _SessionHeaderVersionError:
+                    raise
                 except Exception as reconcile_error:
                     last_error = reconcile_error
                     outcome = "uncertain"
@@ -1798,6 +1804,26 @@ class SessionStore:
             return False
         return approval.get("paramsDigest") == digest
 
+    def _invalidate_incompatible_approval_threads(self, thread_ids: set[object]) -> bool:
+        """丢弃会话头版本不受支持的陈旧审批投影，返回是否移除了投影。"""
+        incompatible: list[str] = []
+        for thread_id in sorted(thread_id for thread_id in thread_ids
+                                if isinstance(thread_id, str) and _THREAD_ID.fullmatch(thread_id)):
+            try:
+                self.require_thread(thread_id)
+            except _SessionHeaderVersionError:
+                incompatible.append(thread_id)
+            except (OSError, ValueError):
+                # 常规损坏或缺失沿用既有投影口径；这里只为会话头版本失败关闭。
+                continue
+        if not incompatible:
+            return False
+        with self._index.transaction() as connection:
+            for thread_id in incompatible:
+                self.unreadable_threads.add(thread_id)
+                connection.execute("DELETE FROM threads WHERE id=?", (thread_id,))
+        return True
+
     def _pending_approvals_where(self, thread_id: str | None) -> tuple[str, list[Any]] | None:
         """待审批的共享过滤条件；删除占位过多时返回 None，调用方放弃整次读取。"""
         pending_deletions = sorted(self._pending_deletion_ids())
@@ -1843,8 +1869,13 @@ class SessionStore:
                      + " ORDER BY t.updated_at DESC,a.thread_id DESC,a.item_id DESC LIMIT ?")
             # Fetch one extra row only to distinguish “exactly at the limit” from “more remain”.
             parameters.append(limit + 1)
-            with self._index.connection() as connection:
-                rows = connection.execute(query, parameters).fetchall()
+            while True:
+                with self._index.connection() as connection:
+                    rows = connection.execute(query, parameters).fetchall()
+                if (thread_id is not None
+                        or not self._invalidate_incompatible_approval_threads(
+                            {row["thread_id"] for row in rows})):
+                    break
             truncated = len(rows) > limit
             approvals = []
             for row in rows[:limit]:
@@ -1881,10 +1912,15 @@ class SessionStore:
             if condition is None:
                 return {}
             where, parameters = condition
-            with self._index.connection() as connection:
-                rows = connection.execute(
-                    "SELECT a.thread_id,COUNT(*)" + where + " GROUP BY a.thread_id",
-                    parameters).fetchall()
+            while True:
+                with self._index.connection() as connection:
+                    rows = connection.execute(
+                        "SELECT a.thread_id,COUNT(*)" + where + " GROUP BY a.thread_id",
+                        parameters).fetchall()
+                if (thread_id is not None
+                        or not self._invalidate_incompatible_approval_threads(
+                            {row[0] for row in rows})):
+                    break
             return {str(row[0]): int(row[1]) for row in rows}
 
     def _append_approval_decision(self, thread_id: str, item: dict, decision: str,
@@ -2769,6 +2805,8 @@ class SessionStore:
                         digest = entry["payload"].get("digest")
                         if isinstance(digest, str) and _ATTACHMENT_DIGEST.fullmatch(digest):
                             referenced.add(digest)
+            except _SessionHeaderVersionError:
+                raise
             except ValueError:
                 raise ValueError("会话记录损坏，无法确认共享附件引用") from None
         changed = False
