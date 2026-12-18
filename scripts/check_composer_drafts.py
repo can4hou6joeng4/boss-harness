@@ -10,8 +10,10 @@
 保留正文、附件与技能，空引用与非法上限不改变原草稿。
 `shouldPasteAsAttachment()` 按 Unicode 码点判断粘贴文本是否达到 5000 字符转附件阈值，
 输入区 `onPaste` 只调用该判定，不按 UTF-16 码元提前转换 emoji 文本。
+`settleRejectedComposerSubmit()` 在发送回调抛异常时解除普通发送的提交锁并保留草稿，
+队列发送继续保留原请求编号并标记待核对；草稿 id 已变化时不改动当前草稿。
 这里用 Node 在临时目录加载真实模块（改写共享包与无扩展名导入），逐项核对解析、
-加载、保存、恢复、消息引用与粘贴转附件。
+加载、保存、恢复、消息引用、粘贴转附件与提交结算。
 
 技能数量上限另有一组对照：内核对超出上限的 `skillIds` 整条拒绝，所以草稿存储、
 输入区技能菜单、技能标签与重试必须是同一个数。结构侧核对它们引用同一常量或
@@ -87,9 +89,11 @@ COMPOSER_FRAGMENTS = (
     "disabled={submitting || (selectedSkillIds.length >= MAX_TURN_SKILLS && !selectedSkillIds.includes(skill.id))}",
     'selectedSkillIds.length >= MAX_TURN_SKILLS && <div className="composer-menu-footer">每回合最多选择 {MAX_TURN_SKILLS} 项技能。</div>}',
     "import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft,",
-    "draftQueueIntent, shouldPasteAsAttachment, withQueueIntent,",
+    "draftQueueIntent, settleRejectedComposerSubmit, shouldPasteAsAttachment, withQueueIntent,",
     "if (shouldPasteAsAttachment(text) && attachments.length < MAX_ATTACHMENTS && !readingRef.current && !readingAttachments && !submitting) {",
     "settle(previous => clearFoundQueueDraft(previous, pending));",
+    "updateDraft(previous => settleRejectedComposerSubmit(previous, submitted.id, queueing, queueRequest));",
+    ': "提交结果尚未确认；内容已保留在输入框，请先核对聊天记录再决定是否重发。");',
 )
 
 # 核对命中与发送成功共用同一边界：正文 / 附件按原请求清理，技能只移除已提交的 id。
@@ -115,6 +119,14 @@ PASTE_FRAGMENTS = (
     "return codePointLength(text) >= PASTE_ATTACHMENT_MIN_CHARS;",
 )
 
+# 回调异常经同一结算函数：普通发送解锁，队列发送保留编号并标记待核对，冲突 id 不改动。
+SETTLE_FRAGMENTS = (
+    "export function settleRejectedComposerSubmit(",
+    "if (current.id !== submittedId) return current;",
+    "if (!queueing || !queueRequest) return { ...current, submitting: false };",
+    "return { ...current, submitting: false, queueSubmission: { ...queueRequest, uncertain: true } };",
+)
+
 # 仍各自声明数值的两处：输入区技能标签的展示上限与重试请求的技能上限。
 SIBLING_LIMITS = (
     ("apps/desktop/src/renderer/src/data/skillChips.ts", r"^export const SKILL_CHIP_LIMIT = (\d+);$", "输入区技能标签"),
@@ -127,10 +139,40 @@ const {
   parseComposerDraftStore, loadComposerDraftStore, saveComposerDrafts,
   restoreComposerDraft, restoreSessionDrafts, COMPOSER_DRAFT_STORAGE_KEY,
 } = await import(pathToFileURL(process.argv[1]).href);
-const { MAX_TURN_SKILLS, QUOTE_LIMIT, PASTE_ATTACHMENT_MIN_CHARS, appendQuote, clearFoundQueueDraft, shouldPasteAsAttachment, createComposerDraft } = await import(pathToFileURL(process.argv[2]).href);
+const {
+  MAX_TURN_SKILLS, QUOTE_LIMIT, PASTE_ATTACHMENT_MIN_CHARS, appendQuote, clearFoundQueueDraft,
+  clearTransferredDraft, composerSendResult, settleRejectedComposerSubmit, shouldPasteAsAttachment, createComposerDraft,
+} = await import(pathToFileURL(process.argv[2]).href);
 const draft = (over = {}) => ({ id: "d1", text: "", textVersion: 0, attachments: [], skillIds: [], pendingReads: 0, submitting: false, ...over });
 const ids = (total) => Array.from({ length: total }, (_, index) => `k${String(index).padStart(2, "0")}`);
 const pasteCase = (text) => [Array.from(text).length, text.length, shouldPasteAsAttachment(text)];
+const submitCase = async (mode, queueing = false, queueRequest) => {
+  const submitted = draft({ text: "hello", attachments: [{ id: "a1", name: "a.txt", text: "x", size: 1 }], skillIds: ["s1"], submitting: true });
+  let settled;
+  try {
+    const transferred = mode === "reject"
+      ? await Promise.reject(new Error("boom"))
+      : mode === "throw"
+        ? (() => { throw new Error("boom"); })()
+        : mode;
+    const normalized = composerSendResult(transferred);
+    settled = normalized === "sent"
+      ? clearTransferredDraft(submitted, submitted)
+      : normalized === "rejected" && queueing
+        ? { ...submitted, submitting: false, queueSubmission: undefined }
+        : settleRejectedComposerSubmit(submitted, submitted.id, queueing, queueRequest);
+  } catch {
+    settled = settleRejectedComposerSubmit(submitted, submitted.id, queueing, queueRequest);
+  }
+  return [
+    settled.text,
+    settled.attachments.length,
+    settled.skillIds.slice(),
+    settled.submitting,
+    settled.queueSubmission?.uncertain ?? null,
+    settled.queueSubmission?.id ?? null,
+  ];
+};
 const box = (initial) => {
   const map = new Map();
   if (initial !== undefined) map.set(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(initial));
@@ -501,6 +543,29 @@ const results = {
     pasteCase("a😀".repeat(2499) + "a"),
     pasteCase("a😀".repeat(2500)),
   ],
+  settle: [
+    await submitCase(false),
+    await submitCase("uncertain"),
+    await submitCase("reject"),
+    await submitCase("throw"),
+    await submitCase(true),
+    await submitCase(false, true),
+    await submitCase("throw", true),
+    await submitCase("throw", true, undefined),
+    await submitCase("reject", true, { text: "hello", intent: "steering", id: "q1", skillIds: [], uncertain: false }),
+    await submitCase("reject", true, { text: "hello", intent: "steering", id: "q2", skillIds: [], uncertain: false }),
+    (() => {
+      const other = draft({ id: "other", submitting: true });
+      const settled = settleRejectedComposerSubmit(other, "d1", false);
+      return settled === other;
+    })(),
+    (() => {
+      const other = draft({ id: "other", submitting: true });
+      const pending = { text: "hello", intent: "steering", id: "q3", skillIds: [], uncertain: false };
+      const settled = settleRejectedComposerSubmit(other, "d1", true, pending);
+      return settled === other;
+    })(),
+  ],
 };
 process.stdout.write(JSON.stringify(results));
 """
@@ -625,6 +690,21 @@ EXPECTED_PASTE = (
     [5000, 7500, True],
 )
 
+EXPECTED_SETTLE = (
+    ["hello", 1, ["s1"], False, None, None],
+    ["hello", 1, ["s1"], False, None, None],
+    ["hello", 1, ["s1"], False, None, None],
+    ["hello", 1, ["s1"], False, None, None],
+    ["", 0, [], False, None, None],
+    ["hello", 1, ["s1"], False, None, None],
+    ["hello", 1, ["s1"], False, None, None],
+    ["hello", 1, ["s1"], False, None, None],
+    ["hello", 1, ["s1"], False, True, "q1"],
+    ["hello", 1, ["s1"], False, True, "q2"],
+    True,
+    True,
+)
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -677,7 +757,7 @@ def _node_matrix() -> dict:
         raise ValueError("Node 未返回有效的草稿持久化结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回草稿持久化矩阵")
-    for key in ("parse", "load", "save", "restore", "quote", "paste"):
+    for key in ("parse", "load", "save", "restore", "quote", "paste", "settle"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     limit = payload.get("limit")
@@ -715,6 +795,7 @@ def _check_structure(storage: str, draft_source: str, composer: str, siblings: d
     checked += _expect(QUEUE_CLEAR_FRAGMENTS, draft_source, COMPOSER_DRAFT)
     checked += _expect(QUOTE_FRAGMENTS, draft_source, COMPOSER_DRAFT)
     checked += _expect(PASTE_FRAGMENTS, draft_source, COMPOSER_DRAFT)
+    checked += _expect(SETTLE_FRAGMENTS, draft_source, COMPOSER_DRAFT)
     limit = _declared_limit(draft_source)
     checked += 1
     # 反向断言：草稿存储与输入区不得再各写一个数。
@@ -838,6 +919,7 @@ def _check_behaviors() -> int:
     checked += _compare(payload["queueClear"], EXPECTED_QUEUE_CLEAR, "队列命中清理")
     checked += _compare(payload["quote"], EXPECTED_QUOTE, "消息引用")
     checked += _compare(payload["paste"], EXPECTED_PASTE, "粘贴转附件")
+    checked += _compare(payload["settle"], EXPECTED_SETTLE, "提交结算")
     if payload.get("pasteMin") != 5000:
         raise ValueError(f"Node 导出的 PASTE_ATTACHMENT_MIN_CHARS 为 {payload.get('pasteMin')!r}，应为 5000")
     checked += 1
@@ -855,8 +937,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_composer_drafts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_composer_drafts.py")
-    if "共 68 项结构、84 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 68 项结构、84 项行为")
+    if "共 74 项结构、96 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 74 项结构、96 项行为")
     return 2
 
 

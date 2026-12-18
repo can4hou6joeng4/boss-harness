@@ -1,3 +1,9 @@
+## 0.2.0-rc.1362 - 2026-12-21
+
+- 解除 Composer 发送回调异常后的提交锁（[Issue #4826](https://github.com/can4hou6joeng4/boss-harness/issues/4826)）：`onSend` 返回 rejected Promise 或同步抛出时，此前 catch 只写「结果尚未确认」提示，草稿的 `submitting` 保持为 `true`，提交按钮、附件与技能控件永久禁用。现在 `settleRejectedComposerSubmit()` 把普通发送的 Promise rejection 与 `"uncertain"` 返回值收敛到同一可恢复状态：保留正文、附件、技能与「结果尚未确认」提示，不自动重发，解除 `submitting` 提交锁，由用户核对聊天记录后决定是否人工重试；队列发送仍保留原 `clientUserMessageId` 并将 `queueSubmission.uncertain` 置为 `true`，继续提供「恢复待确认消息」与「核对服务端队列」，内核明确 RPC 拒绝时仍清除待核对请求并允许修改后重试；草稿 id 已变化时不改动当前草稿。
+- 回归与文档：`scripts/check_composer_drafts.py` 扩至 74 项结构、96 项行为，用真实 `composerDraft.ts` 对照 `false` / `"uncertain"` / rejected Promise / 同步 throw / `true` 以及队列发送与草稿 id 冲突分支，并静态核对 `Composer.tsx` 的 catch 与提示接线；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_versions.py`、`scripts/check_composer_drafts.py`、`scripts/check_composer_history.py`、`scripts/check_send_failure.py`、`scripts/check_queue_state.py`、`scripts/check_queue_mapping.py` 与 `scripts/check_docs_links.py` 通过；完整 `npm run check` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用离线检查脚本与源码字面量扫描，未执行真实 Electron 桌面交互、真实内核发送或招聘平台操作。
+- 源码候选更新为 npm `0.2.0-rc.1362` 和 Python `0.2.0rc1362`。本条是源码候选准备记录，不代表已发布。
 ## 0.2.0-rc.1361 - 2026-12-21
 
 - 保留提交型 RPC 错误语义并避免误报未生效（[Issue #4844](https://github.com/can4hou6joeng4/boss-harness/issues/4844)）：主进程 `rpcErrors.ts` 为 `thread/archive`、`thread/unarchive`、`thread/fork`、`queue/update`、`skills/create`、`skills/write`、`skills/delete` 与 `context/instructions/write` 保留结构化 `HarnessRpcError`；渲染层归档 / 恢复、分叉与队列改写改经 `contextRequest()` 解包 `__harnessRpcError`，不再把错误封装当作畸形成功回执。
