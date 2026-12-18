@@ -1358,7 +1358,8 @@ class TurnRunner:
                        "success": reason == "success"}
             if reason != "success":
                 payload["reason"] = "aborted" if reason == "aborted" else "error"
-                payload["finalError"] = final_error or ("请求已取消" if reason == "aborted" else "模型请求失败")
+                payload["finalError"] = (self.safe_error(final_error) if final_error else "") or (
+                    "请求已取消" if reason == "aborted" else "模型请求失败")
             self.notify(N_MODEL_RETRY_ENDED, payload)
 
         stream = self.provider.stream(request)
@@ -1386,7 +1387,7 @@ class TurnRunner:
                     self.notify(N_MODEL_RETRY_STARTED, {
                         "threadId": thread_id, "turnId": self.turn_id, "attempt": event.attempt,
                         "maxAttempts": event.max_attempts, "delayMs": event.delay_ms,
-                        "errorMessage": event.error})
+                        "errorMessage": self.safe_error(event.error) if event.error else ""})
                     continue
                 if event.type == "retry_end":
                     end_retry(event.attempt, event.reason, event.error)

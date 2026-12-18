@@ -76,7 +76,9 @@ STREAM_FRAGMENTS = (
     "if retry_pending is None:\n                return",
     'payload = {"threadId": thread_id, "turnId": self.turn_id, "attempt": attempt,',
     'payload["reason"] = "aborted" if reason == "aborted" else "error"',
+    "self.safe_error(final_error) if final_error else \"\"",
     "if event.type == \"retry_start\":",
+    '"errorMessage": self.safe_error(event.error) if event.error else ""',
     'if event.type.startswith(("text_", "thinking_", "toolcall_")):',
     'output_budget.account(("thinking", event.content_index), event.delta)',
     'output_budget.account(("text", event.content_index), event.delta)',
@@ -134,6 +136,7 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness import agent  # noqa: E402
 from boss_harness.agent import summarize_result, tool_source  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.secret import Secret  # noqa: E402
 from boss_harness.models.types import (  # noqa: E402
     AssistantMessage, StreamEvent, TextBlock, ToolCallBlock, ToolSpec)
 from boss_harness.session import SessionStore  # noqa: E402
@@ -225,6 +228,54 @@ def _tool_name_behavior() -> int:
     status, calls, tools = _run_turn("probe_search")
     checked += _expect_value((status, calls, tools[-1].get("status") if tools else None),
                              ("completed", 2, "completed"), "合法工具名照常执行")
+    return checked
+
+
+class _RetrySecretProvider:
+    id = "openai"
+
+    def __init__(self, secret: str) -> None:
+        self.secret = secret
+
+    def stream(self, request):
+        yield StreamEvent(type="retry_start", attempt=1, max_attempts=2, delay_ms=100,
+                          error=f"Authorization: Bearer {self.secret}")
+        yield StreamEvent(type="retry_end", attempt=1, reason="error",
+                          error=f"api_key={self.secret}")
+        yield StreamEvent(type="error", reason="error", error=f"auth failed: {self.secret}")
+
+
+def _retry_redaction_behavior() -> int:
+    secret = "sk-" + "test-" + "0123456789abcdef"
+    notifications: list[tuple[str, dict]] = []
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        try:
+            thread_id = store.create("retry probe")["id"]
+            runner = agent.TurnRunner(
+                sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=None), handlers={},
+                provider=_RetrySecretProvider(secret),
+                config=ModelConfig(provider="openai", model="probe", api_key=Secret(secret),
+                                   max_tokens=1024),
+                notify=lambda method, payload=None: notifications.append((method, payload or {})),
+                system_prompt="system", max_model_requests=1)
+            runner.turn_id = "turn-retry"
+            store.record_turn(thread_id, "turn-retry", "running")
+            runner.append_user(thread_id, "hello")
+            status = runner.run(thread_id, threading.Event())
+            started = next((payload for method, payload in notifications
+                            if method == "model/retryStarted"), {})
+            ended = next((payload for method, payload in notifications
+                          if method == "model/retryEnded"), {})
+            checked = _expect_value(
+                (status, secret in str(notifications),
+                 "Bearer <redacted>" in started.get("errorMessage", ""),
+                 "api_key=<redacted>" in ended.get("finalError", ""),
+                 "<redacted>" in started.get("errorMessage", ""),
+                 "<redacted>" in ended.get("finalError", "")),
+                ("error", False, True, True, True, True), "重试通知脱敏")
+        finally:
+            store.close()
     return checked
 
 
@@ -368,7 +419,7 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
     if "text[-actual_tail:]" not in module or "actual_tail = max(0," not in module:
         raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部并钳制零 / 负尾部预算")
-    return checked + 2 + _behavior_checks() + _tool_name_behavior()
+    return checked + 2 + _behavior_checks() + _tool_name_behavior() + _retry_redaction_behavior()
 
 
 def main() -> int:
