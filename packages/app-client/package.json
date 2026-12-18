@@ -1,6 +1,6 @@
 {
   "name": "@boss-harness/app-client",
-  "version": "0.2.0-rc.1269",
+  "version": "0.2.0-rc.1270",
   "private": true,
   "license": "MIT",
   "description": "BOSS Harness 的 stdio JSON-RPC 子进程客户端",
@@ -10,6 +10,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@boss-harness/protocol": "*"
+    "@boss-harness/protocol": "*",
+    "@boss-harness/shared": "*"
   }
 }

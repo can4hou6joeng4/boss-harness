@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLIENT_INDEX = "packages/app-client/src/index.ts"
 CLIENT_HOST = "packages/app-client/src/host.ts"
 CLIENT_APPROVAL_EXPIRY = "packages/app-client/src/approvalDeadline.ts"
+CLIENT_SHARED = "packages/shared/src/index.ts"
 PROTOCOL = "packages/protocol/src/index.ts"
 MAIN = "apps/desktop/src/main/harness.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -149,7 +150,11 @@ def _prepare(folder: Path, scenario: str) -> tuple[Path, Path]:
     host = host.replace('from "./approvalDeadline";', 'from "./approvalDeadline.ts";')
     host = host.replace('from "./index";', 'from "./index.ts";')
     (folder / "host.ts").write_text(host, encoding="utf-8")
-    (folder / "approvalDeadline.ts").write_text(_read(CLIENT_APPROVAL_EXPIRY), encoding="utf-8")
+    approval_deadline = _read(CLIENT_APPROVAL_EXPIRY).replace(
+        'from "@boss-harness/shared";', 'from "./shared.ts";'
+    )
+    (folder / "approvalDeadline.ts").write_text(approval_deadline, encoding="utf-8")
+    (folder / "shared.ts").write_text(_read(CLIENT_SHARED), encoding="utf-8")
     (folder / "protocol.ts").write_text(_read(PROTOCOL), encoding="utf-8")
     (folder / "driver.ts").write_text(NODE_DRIVER, encoding="utf-8")
     kernel = folder / "kernel.py"
