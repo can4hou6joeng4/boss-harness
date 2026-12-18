@@ -1,3 +1,10 @@
+## 0.2.0-rc.1325 - 2026-12-18
+
+- 延迟推送先忽略已销毁窗口（[Issue #4904](https://github.com/can4hou6joeng4/boss-harness/issues/4904)）：`sendToTrustedMainFrameWhenLoaded()` 此前在检查窗口销毁状态前就读取 `window.webContents.isLoadingMainFrame()`。Electron 45.7.0 中窗口销毁后访问 `window.webContents` 会抛出 `TypeError: Object has been destroyed`，与“销毁窗口不会抛出”的文档承诺不符。现在先检查 `window.isDestroyed()`，在 `try/catch` 中获取 `webContents`，再检查其销毁状态，并在注册、加载查询与 `did-finish-load` 交付全程复用同一引用；销毁竞态下静默返回，不注册监听、不发送。
+- 回归与文档：`scripts/check_desktop_security.py` 增加 getter 抛错、注册前已销毁、加载中销毁与 `webContents` 已销毁用例，断言不抛异常、不注册监听、不发送；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_desktop_security.py`、`scripts/check_platform_login.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check` 通过。仅使用本地 Electron 替身与合成事件，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1325` 和 Python `0.2.0rc1325`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1324 - 2026-12-18
 
 - 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。
