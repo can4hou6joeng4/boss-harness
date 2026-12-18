@@ -23,7 +23,20 @@ EXPORT_MODULE = "harness/src/boss_harness/session_export.py"
 APPLICATION_MODULE = "harness/src/boss_harness/application.py"
 SECURITY_MODULE = "apps/desktop/src/main/security.ts"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
-IDENTIFIER_PERSONAL_METHODS = ("_job_identifier", "_scrub_usage")
+IDENTIFIER_PERSONAL_METHODS = (
+    "_job_identifier", "_identifier", "_status", "_skill_ids", "_scrub_usage", "_tool", "queue",
+)
+PERSISTED_TOOL_PERSONAL_FIELDS = (
+    'status["state"] = self._identifier(status["state"], 40)',
+    'decided_at = self._identifier(approval.get("decidedAt"), 64)',
+    'error_code = (self.redactor.personal(self.redactor.sensitive(error.get("code")))',
+    '"code": error_code,',
+)
+PERSISTED_QUEUE_PERSONAL_FIELDS = (
+    'failure_code = (self.redactor.personal(self.redactor.sensitive(failure))',
+    '"queueId": self._identifier(queue_id, 120),',
+    '"failureCode": failure_code,',
+)
 
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.session import Entry, SessionStore  # noqa: E402
@@ -252,10 +265,24 @@ def _check_identifier_personal(tree: ast.Module, source: str) -> int:
         for fragment in ("self.redactor.sensitive(", "self.redactor.personal("):
             if fragment not in body:
                 raise ValueError(f"会话导出的 {method}() 必须同时脱敏并打码个人信息")
-    return len(IDENTIFIER_PERSONAL_METHODS)
+    for method, steps in (
+        ("_tool", PERSISTED_TOOL_PERSONAL_FIELDS),
+        ("queue", PERSISTED_QUEUE_PERSONAL_FIELDS),
+    ):
+        _ordered_steps(_method_source(tree, source, method), steps, f"{method}()")
+    return (len(IDENTIFIER_PERSONAL_METHODS)
+            + len(PERSISTED_TOOL_PERSONAL_FIELDS)
+            + len(PERSISTED_QUEUE_PERSONAL_FIELDS))
 
 
 def _method_source(tree: ast.Module, source: str, method_name: str) -> str:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "_Exporter":
+            for child in node.body:
+                if isinstance(child, ast.FunctionDef) and child.name == method_name:
+                    segment = ast.get_source_segment(source, child)
+                    if segment is not None:
+                        return segment
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == method_name:
             segment = ast.get_source_segment(source, node)
@@ -1065,6 +1092,83 @@ def _export_thread_checks() -> int:
                 set(key_included_arguments),
                 {name, "13800138000", "candidate@example.com", boundary_pii[:64]},
                 "包含明文时保留工具参数键名不打码个人信息的既有口径")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        personal_id = store.create("工具与队列字段个人信息")["id"]
+        personal_name = "王小明"
+        personal_phone = "13800138000"
+        store.append(personal_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(personal_id, Entry(
+            type="item", id="collect-personal",
+            payload={"kind": "toolCall", "turnId": "turn-1", "toolName": "boss_geek",
+                     "status": "completed", "toolArguments": {"query": "x"},
+                     "result": {"ok": True, "data": {"name": personal_name}}}))
+        store.append(personal_id, Entry(
+            type="item", id="personal-fields",
+            payload={"kind": "toolCall", "turnId": "turn-1", "toolName": "boss_hr_greet",
+                     "status": "completed", "executionState": personal_name,
+                     "approval": {"decision": "approve", "decidedAt": personal_phone,
+                                  "description": "ok"},
+                     "toolArguments": {"query": "x"},
+                     "result": {"ok": False, "error": {"code": personal_phone,
+                                                       "message": "bad"}}}))
+        store.append(personal_id, Entry(
+            type="item", id="normal-fields",
+            payload={"kind": "toolCall", "turnId": "turn-1", "toolName": "boss_geek",
+                     "status": "completed", "executionState": "completed",
+                     "approval": {"decision": "approve",
+                                  "decidedAt": "2026-01-01T00:00:00Z",
+                                  "description": "ok"},
+                     "toolArguments": {"query": "x"},
+                     "result": {"ok": False, "error": {"code": "", "message": "bad"}}}))
+        store.append(personal_id, Entry(
+            type="queue",
+            payload={"id": personal_name, "status": "paused", "kind": "steering",
+                     "input": "排队", "failureCode": personal_phone,
+                     "pausedReason": "TURN_NOT_COMPLETED"}))
+        store.append(personal_id, Entry(
+            type="queue",
+            payload={"id": "queue-limit", "status": "paused", "kind": "steering",
+                     "input": "边界失败码", "failureCode": "Y" * 120,
+                     "pausedReason": "TURN_NOT_COMPLETED"}))
+        store.append(personal_id, Entry(
+            type="queue",
+            payload={"id": "queue-long", "status": "paused", "kind": "steering",
+                     "input": "超长失败码", "failureCode": "Z" * 121,
+                     "pausedReason": "TURN_NOT_COMPLETED"}))
+        exported_formats = {
+            fmt: export_thread(
+                store, personal_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+            for fmt in ("json", "markdown", "html")
+        }
+        for fmt, exported in exported_formats.items():
+            checked += _expect_value(
+                (personal_name in exported["content"], personal_phone in exported["content"],
+                 exported["redactions"]["personalInfo"], PII_MARK in exported["content"]),
+                (False, False, 5, True), f"工具与队列字段个人信息打码（{fmt}）")
+        document = json.loads(exported_formats["json"]["content"])
+        entries = document["turns"][0]["entries"]
+        personal_entry = next(entry for entry in entries if entry.get("itemId") == "personal-fields")
+        normal_entry = next(entry for entry in entries if entry.get("itemId") == "normal-fields")
+        queue_items = {item["queueId"]: item for item in document["queue"]["items"]}
+        checked += _expect_value(
+            (personal_entry["status"], personal_entry["execution"]["state"],
+             personal_entry["approval"]["decidedAt"],
+             personal_entry["result"]["error"]["code"],
+             queue_items[PII_MARK]["failureCode"]),
+            ("completed", PII_MARK, PII_MARK, PII_MARK, PII_MARK),
+            "工具与队列字段个人信息替换结果")
+        checked += _expect_value(
+            (normal_entry["execution"]["state"], normal_entry["execution"]["label"],
+             normal_entry["approval"]["decidedAt"],
+             normal_entry["result"]["error"]["code"],
+             queue_items["queue-limit"]["failureCode"],
+             queue_items["queue-long"]["failureCode"]),
+            ("completed", "已执行成功", "2026-01-01T00:00:00Z", "",
+             "Y" * 120, None),
+            "工具与队列字段正常值与长度边界")
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         notice_id = store.create("提示分类")["id"]

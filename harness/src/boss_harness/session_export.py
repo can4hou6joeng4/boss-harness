@@ -601,8 +601,8 @@ class _Exporter:
 
     def _tool(self, item: dict) -> dict:
         status = tool_execution_status(item)
-        # state 来自持久记录的原值（非枚举时保留原文），导出前同样默认脱敏。
-        status["state"] = self.redactor.sensitive(status["state"]) if isinstance(status["state"], str) else None
+        # state 来自持久记录的原值（非枚举时保留原文），导出前同样默认脱敏并打码个人信息。
+        status["state"] = self._identifier(status["state"], 40)
         result = item.get("result") if isinstance(item.get("result"), dict) else None
         approval = item.get("approval") if isinstance(item.get("approval"), dict) else None
         unit: dict[str, Any] = {
@@ -627,9 +627,7 @@ class _Exporter:
             if decision is not None and not (isinstance(decision, str)
                                              and decision in _APPROVAL_DECISIONS):
                 decision = "unknown"
-            decided_at = _short_text(approval.get("decidedAt"), 64)
-            if decided_at is not None:
-                decided_at = self.redactor.sensitive(decided_at)
+            decided_at = self._identifier(approval.get("decidedAt"), 64)
             record = {"required": True, "decision": decision,
                       "decidedAt": decided_at,
                       "description": self.redactor.text(approval.get("description"), limit=300)}
@@ -650,11 +648,13 @@ class _Exporter:
             unit["result"] = {"included": True, "text": _clip(text, MAX_RESULT_CHARS)}
         else:
             error = result.get("error") if isinstance(result.get("error"), dict) else None
+            error_code = (self.redactor.personal(self.redactor.sensitive(error.get("code")))
+                          if error is not None and isinstance(error.get("code"), str) else None)
             unit["result"] = {
                 "included": False, "ok": result.get("ok") if isinstance(result.get("ok"), bool) else None,
                 "data": _structure(result.get("data"), self.redactor),
                 "pagination": _pagination(result.get("pagination"), self.redactor),
-                "error": ({"code": error.get("code") if isinstance(error.get("code"), str) else None,
+                "error": ({"code": error_code,
                            "message": self.redactor.text(error.get("message"), limit=600) or None}
                           if error else None),
                 "hintCount": len(result["hints"]) if isinstance(result.get("hints"), list) else 0,
@@ -862,15 +862,16 @@ class _Exporter:
             kind = payload.get("kind")
             skill_ids = self._skill_ids(payload.get("skillIds"))
             failure = payload.get("failureCode")
+            failure_code = (self.redactor.personal(self.redactor.sensitive(failure))
+                            if isinstance(failure, str) and len(failure) <= 120 else None)
             items.append({
-                "queueId": self.redactor.sensitive(queue_id),
+                "queueId": self._identifier(queue_id, 120),
                 "kind": kind if isinstance(kind, str) and kind in {"steering", "followUp"} else "unknown",
                 "status": payload["status"],
                 "input": self.redactor.text(payload.get("input"), limit=MAX_QUEUE_INPUT_CHARS) or "",
                 "skillCount": len(skill_ids),
                 "skillIds": skill_ids,
-                "failureCode": self.redactor.sensitive(failure)
-                if isinstance(failure, str) and len(failure) <= 120 else None,
+                "failureCode": failure_code,
                 # 暂停来源只导出内核拥有的有限枚举，避免损坏记录把任意文本带进导出。
                 "pausedReason": payload["pausedReason"]
                 if payload["status"] == "paused"
