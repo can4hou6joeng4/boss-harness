@@ -35,7 +35,7 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1329` / Python `0.2.0rc1329` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1366` / Python `0.2.0rc1366` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
@@ -376,7 +376,7 @@ OpenAI Responses 与 Anthropic Messages 的单次传输默认最多运行 600 �
 
 工作区存在 `.boss-harness/CONTEXT.md`（旧 `.boss-cli/CONTEXT.md` 仍兼容读取）时，内核在每个回合准备非系统外部上下文时读取一次，把正文封装为 `<external-context kind="workspace-instruction" source="workspace" …>`，放在该回合模型输入最前的合成用户消息中，不进入系统提示，用于城市、薪资、硬性技能等长期偏好。文件须为不超过 8 KiB 的普通 UTF-8 文件，所属 `.boss-harness` / `.boss-cli` 目录也不能是符号链接，任何一级符号链接都会被拒绝，读取与保存都不会跟随到外部目标；读取前后与原子保存前会复核完整祖先链和目录身份（dev/inode），目录被换名后再替换为符号链接或新的普通目录同样会被拒绝。标准 `dir_fd` 原语无法将最后一次复核与最终替换系统调用合为一次原子操作，因此仍存在极窄的并发重命名竞态窗口。内容只是上下文，不授予或扩大工具权限，也不改变审批要求、只读限制或平台暂停规则。编辑后下一回合生效，不需要重启；首选目录存在但不可读、被普通文件占位或超限时，状态会如实标注并忽略内容，不会静默回落到旧目录，生成的忽略说明也只进入非系统上下文。
 
-会话上下文面板显示该文件是否已加载、为空或已忽略；内核声明 `workspaceInstructionsEdit` 时可直接查看并保存，保存固定写入首选路径，旧位置仍生效时保存后旧文件不再被读取。「技能与工具」页提供同一入口，不用先打开会话。交互细节见[桌面交互指南](DESKTOP_GUIDE.md#技能与工作区说明)。
+会话上下文面板显示该文件是否已加载、为空或已忽略；内核声明 `workspaceInstructionsEdit` 时可直接查看并保存，保存固定写入首选路径，旧位置仍生效时保存后旧文件不再被读取。读取结果包含原始文件字节的 SHA-256 摘要，保存时携带读取时的摘要；文件在外部被修改或删除后，保存会以冲突拒绝且不落盘，草稿保留，重新读取核对最新摘要后才能再保存。无候选文件时允许创建；已有文件摘要缺失或无法核对（如超过 1 MiB、符号链接或不可读）时禁用保存，不静默退回无校验覆盖。「技能与工具」页提供同一入口，不用先打开会话。交互细节见[桌面交互指南](DESKTOP_GUIDE.md#技能与工作区说明)。
 
 ## 消息的后续模型上下文
 

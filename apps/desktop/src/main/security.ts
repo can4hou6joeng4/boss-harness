@@ -126,6 +126,18 @@ function validAutoCompaction(policy: unknown): boolean {
       Number.isSafeInteger(policy.keepRecentTokens) && policy.keepRecentTokens >= 1 && policy.keepRecentTokens <= 1_000_000));
 }
 
+function validWorkspaceInstructionsWrite(params: unknown): params is { content: string; expectedDigest: string | null } {
+  if (!record(params)) return false;
+  const prototype = Object.getPrototypeOf(params);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  const keys = Reflect.ownKeys(params);
+  if (keys.length !== 2 || !keys.includes("content") || !keys.includes("expectedDigest")) return false;
+  return Object.hasOwn(params, "content") && Object.hasOwn(params, "expectedDigest") &&
+    typeof params.content === "string" && Buffer.byteLength(params.content, "utf8") <= 8 * 1024 &&
+    (params.expectedDigest === null ||
+      (typeof params.expectedDigest === "string" && /^[a-f0-9]{64}$/.test(params.expectedDigest)));
+}
+
 export function validateHarnessRequest(payload: unknown): { method: string; params?: Record<string, unknown> } {
   if (!record(payload) || typeof payload.method !== "string" || !RENDERER_METHODS.has(payload.method)) {
     throw new Error("harness method is not exposed to the renderer");
@@ -307,9 +319,7 @@ export function validateHarnessRequest(payload: unknown): { method: string; para
     typeof params.expectedDigest !== "string" || !/^[a-f0-9]{64}$/.test(params.expectedDigest))) {
     throw new Error("invalid skill delete");
   }
-  if (payload.method === "context/instructions/write" && (!params ||
-    Reflect.ownKeys(params).length !== 1 || typeof params.content !== "string" ||
-    Buffer.byteLength(params.content, "utf8") > 8 * 1024)) {
+  if (payload.method === "context/instructions/write" && !validWorkspaceInstructionsWrite(params)) {
     throw new Error("invalid workspace instructions write");
   }
   if (payload.method === "context/compact/plan" || payload.method === "context/compact/start") {

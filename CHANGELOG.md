@@ -1,3 +1,11 @@
+## 0.2.0-rc.1366 - 2026-12-18
+
+- 工作区说明写入增加摘要前置条件与冲突拒绝（[Issue #4795](https://github.com/can4hou6joeng4/boss-harness/issues/4795)）：`context/instructions/read` 返回当前生效候选原始字节的 SHA-256 `digest`；`context/instructions/write` 必须携带读取时的 `expectedDigest`（64 位小写十六进制），仅当前首选与旧候选都不存在时允许传 `null` 创建。内核在进程内锁与非阻塞目录锁内重读当前候选，并在临时文件 fsync 后、原子替换前再次核对摘要；外部修改、并发创建、删除后的旧摘要或已有文件上的空摘要均返回 `WORKSPACE_INSTRUCTIONS_CONFLICT` 且不落盘，成功回执返回新摘要。保留 8 KiB 正文上限、UTF-8、符号链接 / 目录边界、原子替换与权限保留；摘要核对上限为 1 MiB，超过时读取返回空摘要并禁用界面保存，不退回无校验覆盖。
+- 桌面端同步：协议读取回执与写入参数 / 回执携带摘要，主进程 `context/instructions/write` 使用精确键集合 `content` 与 `expectedDigest`，缺失、继承或额外字段均拒绝；编辑器以读取摘要为基线，冲突提示明确本次未写入并保留草稿，新增「重新读取」入口；重连保留草稿时不静默推进摘要基线，必须显式重新读取后才能覆盖新的内核内容。冲突错误码经主进程保留并在渲染层解包。
+- 回归与文档：`scripts/check_workspace_instructions.py` 覆盖摘要边界、外部修改、删除后创建 / 覆盖、并发创建 / 覆盖 / 迁移、跨进程持锁与替换前冲突；`scripts/check_application_writes.py`、`scripts/check_application_context.py` 覆盖 RPC 参数、冲突错误码与摘要回读；`scripts/check_desktop_security.py`、`scripts/check_workspace_instruction_receipts.py`、`scripts/check_instructions_focus.py` 覆盖主进程白名单、回执与焦点；同步协议、使用指南、桌面指南与技术参考。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证（#4795）：定向运行 `scripts/check_workspace_instructions.py`（353 项）、`scripts/check_workspace_instruction_receipts.py`（68 项结构、62 项行为）、`scripts/check_application_writes.py`（52 项结构、97 项行为）、`scripts/check_application_context.py`（41 项结构、38 项行为）、`scripts/check_context_read.py`、`scripts/check_desktop_security.py`（332 项防护）、`scripts/check_instructions_focus.py`（91 项结构、10 项行为）、`scripts/check_protocol.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check` 通过。仅使用临时工作区、合成说明与离线组件检查，未读取真实用户文件，未启动真实 Electron 窗口、真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1366` 和 Python `0.2.0rc1366`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1329 - 2026-12-18
 
 - 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""核对工作区说明编辑器打开、关闭与保存后的键盘焦点。
+"""核对工作区说明编辑器打开、关闭、保存与重新读取后的键盘焦点。
 
 工作区常驻说明使用内联编辑器：在上下文面板打开会卸载「编辑」入口，正文读取
 期间输入框禁用；关闭会卸载「编辑」与「保存」按钮，焦点退回页面根部；保存期间
@@ -8,9 +8,9 @@
 出现且可用后结算，入口不可用时回退到仍可用的「刷新预算」按钮；
 `WorkspaceInstructionsSection.tsx` 在关闭时记录回执，等编辑入口重新出现且可用后
 结算；`WorkspaceInstructionsEditor.tsx` 在打开时等正文读取完成、输入框可用后聚焦
-正文，在保存开始时记录回执，等保存结束、按钮恢复后结算。各处都只在焦点仍位于
-页面根部或目标按钮时接管，用户已移到别处时不抢占。`instructionsFocus.ts` 只表达
-判定本身；这里静态核对模块与三处接线，并用 Node 加载真实纯函数试算边界。
+正文，在保存或重新读取开始时记录回执，等结束、按钮恢复后结算（含失败）。各处都只在
+焦点仍位于页面根部或目标按钮时接管，用户已移到别处时不抢占。`instructionsFocus.ts`
+只表达判定本身；这里静态核对模块与三处接线，并用 Node 加载真实纯函数试算边界。
 """
 
 from __future__ import annotations
@@ -64,10 +64,12 @@ EDITOR_FRAGMENTS = (
     "  /** 从上下文面板打开时，正文读取完成且输入框可用后把焦点放进正文。 */",
     "  autoFocus?: boolean;",
     "/** 保存回执：按钮在保存期间禁用，结束（含失败）后恢复时把焦点交回该按钮。 */",
+    "/** 重新读取回执：按钮在读取期间禁用，结束（含失败）后恢复时把焦点交回该按钮。 */",
     "/** 打开回执：只在父级显式传入 autoFocus 时生效，等待正文读取完成。 */",
     "const focusOnOpen = useRef(false);",
     "const textareaRef = useRef<HTMLTextAreaElement>(null);",
     "const saveFocus = useRef(false);",
+    "const reloadFocus = useRef(false);",
     "const rootRef = useRef<HTMLDivElement>(null);",
     "if (!props.open) { focusOnOpen.current = false; return; }",
     "if (props.autoFocus) focusOnOpen.current = true;",
@@ -78,12 +80,22 @@ EDITOR_FRAGMENTS = (
     "if (!shouldFocusInstructionsEntry(button !== null, active === null || active === document.body, onTrigger)) return;",
     "button?.focus();",
     "}, [saving, info, loading]);",
+    "if (!reloadFocus.current) setLoading(false);",
+    "if (!reloadFocus.current || loading || saving || !props.connected) return;",
+    "const onTrigger = active instanceof HTMLElement && active.dataset.instructionsReload !== undefined;",
+    'const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-instructions-reload]") ?? null;',
+    "if (!shouldFocusInstructionsEntry(button !== null && !button.disabled,",
+    "active === null || active === document.body, onTrigger)) return;",
+    "reloadFocus.current = false;",
+    "}, [loading, saving, props.connected]);",
+    "reloadFocus.current = true;",
     "if (!focusOnOpen.current || !props.open) return;",
     "if (loading || saving || !props.connected || info === null) return;",
     "if (active !== null && active !== document.body) return;",
     "textareaRef.current?.focus();",
     "}, [loading, saving, props.connected, info, props.open]);",
     "data-instructions-save",
+    'data-instructions-reload onClick={reload} disabled={loading || saving || !props.connected}>{loading ? "正在读取…" : "重新读取"}</button>',
     "ref={textareaRef}",
     '<div className="context-panel-instructions-editor" ref={rootRef}>',
 )
@@ -188,6 +200,30 @@ def _check_structure() -> int:
         "先定位保存按钮，再按纯函数结论决定是否聚焦",
     )
     count += _expect_order(
+        editor,
+        "reloadFocus.current = true;",
+        "setLoading(true);",
+        "重新读取回执必须在进入读取态之前记录",
+    )
+    count += _expect_order(
+        editor,
+        "reloadFocus.current = true;",
+        "setReloadVersion(previous => previous + 1);",
+        "记录重新读取回执后必须触发读取版本",
+    )
+    count += _expect_order(
+        editor,
+        "if (!reloadFocus.current || loading || saving || !props.connected) return;",
+        "reloadFocus.current = false;",
+        "重新读取仍在进行时不能结算焦点回执",
+    )
+    count += _expect_order(
+        editor,
+        'const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-instructions-reload]") ?? null;',
+        "button?.focus();",
+        "先定位重新读取按钮，再按纯函数结论决定是否聚焦",
+    )
+    count += _expect_order(
         panel,
         "instructionsCloseFocus.current = true;",
         "setEditingInstructions(false);",
@@ -230,12 +266,16 @@ def _check_reverse() -> None:
         "保存按钮标记应只出现在按钮与其定位选择器上",
     )
     _reject(
+        editor.count("data-instructions-reload") != 2,
+        "重新读取按钮标记应只出现在按钮与其定位选择器上",
+    )
+    _reject(
         section.count("shouldFocusInstructionsEntry(") != 1,
         "关闭路径的是否接管判定只能经由纯函数试算一次",
     )
     _reject(
-        editor.count("shouldFocusInstructionsEntry(") != 1,
-        "保存路径的是否接管判定只能经由纯函数试算一次",
+        editor.count("shouldFocusInstructionsEntry(") != 2,
+        "保存与重新读取路径的是否接管判定应各经由纯函数试算一次",
     )
     _reject(
         section.count("closeFocus.current = true") != 1,
@@ -246,12 +286,24 @@ def _check_reverse() -> None:
         "保存回执只能记录一次",
     )
     _reject(
+        editor.count("reloadFocus.current = true") != 1,
+        "重新读取回执只能记录一次",
+    )
+    _reject(
+        editor.count("reloadFocus.current = false") != 2,
+        "重新读取回执只能在关闭或读取结算时清除",
+    )
+    _reject(
         "if (editing || !closeFocus.current) return;" not in section,
         "编辑器仍打开时不能结算关闭回执",
     )
     _reject(
         "if (!saveFocus.current || saving) return;" not in editor,
         "保存仍在进行时不能结算保存回执",
+    )
+    _reject(
+        "if (!reloadFocus.current || loading || saving || !props.connected) return;" not in editor,
+        "重新读取仍在进行时不能结算读取回执",
     )
     _reject(
         panel.count("shouldFocusInstructionsEntry(") != 1,
@@ -336,21 +388,23 @@ def _check_behaviors() -> int:
     return total
 
 
-def _check_documentation() -> None:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_instructions_focus.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_instructions_focus.py")
     if "(#check_instructions_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_instructions_focus.py 链接")
-    if "共 75 项结构、10 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_instructions_focus.py 检查 75 项结构、10 项行为")
+    if f"共 {structure} 项结构、{behavior} 项行为" not in docs:
+        raise ValueError(
+            f"{DOCS} 需说明 check_instructions_focus.py 检查 {structure} 项结构、{behavior} 项行为"
+        )
 
 
 def check_instructions_focus() -> tuple[int, int]:
     structure = _check_structure()
     _check_reverse()
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 

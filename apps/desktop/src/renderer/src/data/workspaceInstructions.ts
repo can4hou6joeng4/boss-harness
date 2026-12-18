@@ -22,6 +22,13 @@ export function workspaceInstructionBytesOf(value: unknown): number | null | und
   return undefined;
 }
 
+/** 摘要允许为 `null`（无文件、无法读取原始字节或超出核对上限），否则必须是 64 位小写十六进制。 */
+export function workspaceInstructionDigestOf(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) return value;
+  return undefined;
+}
+
 /**
  * 保存回执的规范化结果；字段缺失或类型不符时返回 `null`。
  *
@@ -39,5 +46,7 @@ export function workspaceInstructionWriteOf(value: unknown): WorkspaceInstructio
   if (bytes === null || bytes === undefined) return null;
   if (typeof raw.limitBytes !== "number" || !Number.isSafeInteger(raw.limitBytes) || raw.limitBytes <= 0) return null;
   if (typeof raw.path !== "string" || !raw.path || raw.path.length > 4096) return null;
-  return { path: raw.path, bytes, status, limitBytes: raw.limitBytes };
+  const digest = workspaceInstructionDigestOf(raw.digest);
+  if (digest === null || digest === undefined) return null;
+  return { path: raw.path, bytes, status, limitBytes: raw.limitBytes, digest };
 }
