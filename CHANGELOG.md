@@ -1,3 +1,10 @@
+## 0.2.0-rc.1319 - 2026-12-18
+
+- 摘要前对超大工具结果和超长材料做确定性预算投影（[Issue #4793](https://github.com/can4hou6joeng4/boss-harness/issues/4793)）：`ContextService.compaction_material_details()` 在普通规模材料逐字节保留；仅当材料超过 1,000,000 字符或摘要模型无法在 32 次请求内完成时，才在发送摘要模型前启用版本 1 的白名单投影。`toolCall` 保留有界标识、执行状态、与模型结果同口径的 `disposition`、来源、错误、`resultSummary`、审批摘要与头尾码点预览；超大 `result` 以 `resultOmitted`、`resultRef` / `resultUnavailable` 替代，不复制完整 `modelResult` 或审批 `params`，超长消息、未知 / 损坏条目与上一检查点同样收敛到有界字段，投影预算逐级减半并在结构字段仍超预算时明确失败。原始会话记录与计划 `sourceDigest` 不变；仅实际投影时在检查点写入 `summaryProjectionVersion`、`summaryProjectionItemCount`、`summaryProjectionCharactersBefore` 与 `summaryProjectionCharactersAfter`，并为 `context/compact`、自动压缩与溢出恢复共用同一材料入口。
+- 回归与文档：扩展 `scripts/check_compaction_preview.py`（148 项）、`scripts/check_summary.py`（65 项结构、66 个行为场景）、`scripts/check_application_compaction.py`（88 项结构、46 项行为）、`scripts/check_context_edits.py`（256 项）、`scripts/check_item_content.py`（77 项）及 `packages/protocol`、`docs/TECHNICAL_REFERENCE.md`、`docs/USER_GUIDE.md`、`UPSTREAM.md`、`docs/STATUS.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支定向运行 `scripts/check_compaction_preview.py`、`scripts/check_summary.py`、`scripts/check_application_compaction.py`、`scripts/check_context_edits.py`、`scripts/check_item_content.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；使用合成工具结果、临时会话与离线检查，未调用真实模型、招聘平台或外部服务，未执行完整 `npm run check`。
+- 源码候选更新为 npm `0.2.0-rc.1319` 和 Python `0.2.0rc1319`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1318 - 2026-12-18
 
 - Anthropic 生命周期事件严格校验（[Issue #4834](https://github.com/can4hou6joeng4/boss-harness/issues/4834)）：`AnthropicProvider._stream_once()` 现在要求 `message_start` 与 `message_delta` 各出现一次且顺序合法：`message_start` 先于内容块与停止事件，`message_delta` 位于 `message_stop` 前；重复、缺失或乱序事件不会覆盖已记录的停止原因与用量，并按既有脱敏 `error` 事件失败关闭，不产出 `done`、`toolcall_end` 或正常终止消息，不触发自动重试，也不消耗共享恢复预算。保留 #4816 的未关闭内容块、停止原因与 `message_stop` 后额外事件校验，合法文本 / thinking / tool_use 流不变。
@@ -37,7 +44,6 @@
 - 回归与文档：扩展 `scripts/check_snapshot_store.py` 与 `scripts/check_shutdown.py`，用真实线程、真实 `ApplicationService` 与控件替身覆盖构造器阻塞时关闭按期限返回、阻塞构建与清理期间不删除临时文件、清理阻塞期间保留所有权且空闲回调不提前回收、超期关闭由补偿线程在锁释放后完成清理；同步 `docs/TECHNICAL_REFERENCE.md` 的检查说明与计数。README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：定向执行 `scripts/check_snapshot_store.py`（313 项、125 个行为场景）、`scripts/check_shutdown.py`（99 项、52 个行为场景）、`scripts/check_application_lifecycle.py`、`scripts/check_ownership.py`、`scripts/check_snapshot_shape.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。本轮未验证真实 Electron 桌面交互与真实招聘平台验收。
 - 源码候选更新为 npm `0.2.0-rc.1308` 和 Python `0.2.0rc1308`。本条为源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
-
 ## 0.2.0-rc.1307 - 2026-12-18
 
 - CLI 收尾共享单一截止时间并加固管道轮询（[Issue #4806](https://github.com/can4hou6joeng4/boss-harness/issues/4806)，[PR #4854](https://github.com/can4hou6joeng4/boss-harness/pull/4854)）：`BoundedProcessOutput` 在 POSIX 真实管道上切换为非阻塞，并以 `select.poll` 轮询替代受 `FD_SETSIZE` 限制的选择接口，支持高编号 fd 并能以 50 ms 可中断窗口响应中止；`BossCliTool` 在取消、超时、输出超限、输入输出异常、子进程退出后后代持有管道及正常退出收尾路径共享同一条单调截止时间，`join` / `settled` / `abort` 区分「线程已停止」与「已确认收尾」，POSIX 上逃逸到新会话的后代继续持有管道时在共享 1 秒收尾期限内中止 I/O 线程并返回「CLI 收尾未确认」或「收尾未确认」，不再解析未完成缓冲或声称已关闭。非 POSIX 回退为直接子进程终止与阻塞 I/O，不保证终止后代或打断阻塞线程，也不在无线程泄漏断言范围内；Windows / 非 POSIX 实际行为未在本机验证。
