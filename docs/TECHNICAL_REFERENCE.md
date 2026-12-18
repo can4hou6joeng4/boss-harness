@@ -114,7 +114,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 - 宿主在 `packages/app-client` 以 `method` 字面量发送的通知出现在 `ServerNotifications` 中；该常量中除内核静态发送、宿主发送与脚本 `DYNAMIC_KERNEL_NOTIFICATIONS` 显式登记的动态方法外，不得有未登记发送方的条目；
 - 桌面主进程和渲染层以 `method` 字面量比较或构造、且含 `/` 的方法名出现在 `ClientMethods` 或 `ServerNotifications` 中；
 - `on_initialize` 返回的 `capabilities` 键与 `InitializeResponse.capabilities` 的布尔字段一致；
-- `RENDERER_METHODS` 是 `ClientMethods` 的子集，仅主进程方法在脚本的 `MAIN_ONLY_METHODS` 中显式登记，`THREAD_METHODS` 是渲染层方法的子集；
+- `RENDERER_METHODS` 是 `ClientMethods` 的子集，仅主进程或非渲染层宿主方法在脚本的 `MAIN_ONLY_METHODS` 中显式登记，`THREAD_METHODS` 是渲染层方法的子集；`FORBIDDEN_RENDERER_METHODS` 显式列出不得重新暴露的遗留入口（当前为 `context/compact`），脚本同时把该集合注入两份白名单做负向校验，并用 Node 24 加载真实 `validateHarnessRequest()` 确认它拒绝 `context/compact`，保留 `context/compact/plan|start|read|abort` 与 `context/read`；
 - 内核 `protocol.py` 的 `PROTOCOL_VERSION` 与协议包常量相同，且 `application.py` / `session_export.py` 不重复定义；
 - 宿主与桌面源码中的 `protocolVersion ?? "…"` 默认值必须引用 `PROTOCOL_VERSION`，不得另立协议版本字面量；
 - 根 `package.json` 声明的工作区源码导入 `@boss-harness/*` 时，对应包必须出现在该工作区的 `dependencies` 或 `devDependencies` 中；
