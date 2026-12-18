@@ -315,11 +315,13 @@ export class HarnessHostConnection {
     const approvalId = params.approvalId;
     // 初始化回执来自外部进程：畸形 timeoutSeconds（字符串、NaN、负数）会让
     // 截止时间变成 NaN 或过去时间，宿主把审批静默回成 -32001，内核把工具记为
-    // 未执行。非正有限数一律按默认 300 秒处理。
+    // 未执行。非正有限数一律按默认 300 秒处理；正的超大值在换算为毫秒时
+    // 饱和到 Number.MAX_VALUE，避免乘法溢出为 Infinity 后被误判成已过期。
     const configuredTimeout = this.#initialized?.approval?.timeoutSeconds;
     const timeoutSeconds = typeof configuredTimeout === "number" && Number.isFinite(configuredTimeout) &&
       configuredTimeout > 0 ? configuredTimeout : 300;
-    let deadline = Date.now() + timeoutSeconds * 1_000;
+    const timeoutMilliseconds = Math.min(timeoutSeconds * 1_000, Number.MAX_VALUE);
+    let deadline = Date.now() + timeoutMilliseconds;
     // 回执里的 deadline 同样来自外部进程：无法严格解析的时间串或非有限数字按缺失
     // 处理，退回初始化回执的默认期限。把损坏值当成「已过期」会让审批被静默
     // 拒绝；明确的过去时间仍按过期处理。
