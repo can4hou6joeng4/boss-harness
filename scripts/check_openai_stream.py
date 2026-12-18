@@ -79,10 +79,10 @@ ADDED = (
     "                        if item_id:",
     "                            if item_id in item_ids:",
     '                                raise ValueError("响应重复使用输出项标识")',
-    "                            if claimed is not None and claimed != item_type:",
-    '                                raise ValueError("响应重复使用输出项索引")',
     "                            if index in closed_output_indexes:",
     '                                raise ValueError("输出项关闭后仍收到起始事件")',
+    "                            if index in output_item_types:",
+    '                                raise ValueError("响应重复使用输出项索引")',
 )
 FUNCTION_ADDED = (
     '                        elif item_type == "function_call":',
@@ -361,6 +361,11 @@ def _check_structures() -> int:
          'kind in _TEXT_DELTA_EVENTS', 'kind == "response.function_call_arguments.delta"',
          'kind == "response.function_call_arguments.done"', 'kind == "response.output_item.done"',
          'kind in ("response.completed", "response.incomplete")'),
+        ('raise ValueError("响应重复使用输出项索引")',
+         "thinking_buffers[index] = [text] if text else []",
+         'yield StreamEvent(type="thinking_start", content_index=index)',
+         "text_buffers[index] = [text] if text else []",
+         'yield StreamEvent(type="text_start", content_index=index)'),
     ):
         position = -1
         for fragment in order:
@@ -500,6 +505,198 @@ def _call_checks() -> int:
                    _item_done(0, conflict),
                    _terminal([conflict])])
     checked += _expect_value(_last_error(result).error, "工具调用参数不完整：n", "参数来源冲突不产生终态消息")
+    return checked
+
+
+def _multi_item_checks() -> int:
+    checked = 0
+    reasoning = _reasoning("r0", ("先想",))
+    first = _message("m1", "甲")
+    call = _call("fc1", "call1", "boss_search", '{"keyword": "x"}')
+    second = _message("m2", "乙!")
+    result = _run([
+        _added(0, _reasoning("r0")),
+        _added(1, _message("m1")),
+        _added(2, _call("fc1", "call1", "boss_search")),
+        _added(3, _message("m2")),
+        SimpleNamespace(type="response.output_text.delta", output_index=1, delta="甲"),
+        SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="先想"),
+        SimpleNamespace(type="response.output_text.delta", output_index=3, delta="乙"),
+        SimpleNamespace(type="response.function_call_arguments.delta", output_index=2,
+                        item_id="fc1", delta='{"keyword":'),
+        SimpleNamespace(type="response.output_text.delta", output_index=3, delta="!"),
+        SimpleNamespace(type="response.function_call_arguments.delta", output_index=2,
+                        item_id="fc1", delta=' "x"}'),
+        _item_done(0, reasoning),
+        _item_done(1, first),
+        _item_done(2, call),
+        _item_done(3, second),
+        _terminal([reasoning, first, call, second]),
+    ])
+    checked += _expect_value(
+        _types(result),
+        [
+            "start",
+            "thinking_start", "text_start", "toolcall_start", "text_start",
+            "text_delta", "thinking_delta", "text_delta", "toolcall_delta",
+            "text_delta", "toolcall_delta",
+            "thinking_end", "text_end", "toolcall_end", "text_end",
+            "thinking_end", "text_end", "text_end",
+            "done",
+        ],
+        "多输出项交错流事件序列",
+    )
+    checked += _expect_value(
+        [(event.type, event.content_index, event.delta) for event in result
+         if event.type in ("text_delta", "thinking_delta", "toolcall_delta")],
+        [
+            ("text_delta", 1, "甲"),
+            ("thinking_delta", 0, "先想"),
+            ("text_delta", 3, "乙"),
+            ("toolcall_delta", 2, '{"keyword":'),
+            ("text_delta", 3, "!"),
+            ("toolcall_delta", 2, ' "x"}'),
+        ],
+        "多输出项交错增量归属",
+    )
+    checked += _expect_value(
+        _blocks(result),
+        [
+            ("ThinkingBlock", None, "先想", None),
+            ("TextBlock", "甲", None, None),
+            ("ToolCallBlock", None, None, {"keyword": "x"}),
+            ("TextBlock", "乙!", None, None),
+        ],
+        "思维/文本/工具混合终态",
+    )
+    checked += _expect_value(_done(result).message.stop_reason, "tool_use", "多输出项终止原因")
+
+    first = _message("", "甲")
+    second = _message("", "乙")
+    result = _run([
+        _added(0, _message("")),
+        _added(1, _message("")),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta="甲"),
+        SimpleNamespace(type="response.output_text.delta", output_index=1, delta="乙"),
+        _item_done(0, first),
+        _item_done(1, second),
+        _terminal([first, second]),
+    ])
+    checked += _expect_value(
+        _blocks(result),
+        [("TextBlock", "甲", None, None), ("TextBlock", "乙", None, None)],
+        "同类型独立索引缺失标识仍按索引隔离",
+    )
+    return checked
+
+
+def _repeated_index_checks() -> int:
+    checked = 0
+
+    def fails(label: str, events: list, *, start_type: str, delta_type: str,
+              expected_deltas: list[str]) -> int:
+        result = _run(events)
+        error = _last_error(result)
+        types_seen = _types(result)
+        count = 0
+        count += _expect_value(
+            (error.reason, error.error),
+            ("error", "模型流处理异常（ValueError）"),
+            f"{label}协议错误事件",
+        )
+        count += _expect_value("done" in types_seen, False, f"{label}不产出 done")
+        count += _expect_value(types_seen.count(start_type), 1, f"{label}不重复发出起始事件")
+        count += _expect_value(
+            [event.delta for event in result if event.type == delta_type],
+            expected_deltas,
+            f"{label}不覆盖已有增量缓冲",
+        )
+        return count
+
+    second = _message("m2", "b")
+    checked += fails(
+        "同类型消息复用 output_index",
+        [
+            _added(0, _message("m1")),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a"),
+            _added(0, second),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="b"),
+            _item_done(0, second),
+            _terminal([second]),
+        ],
+        start_type="text_start", delta_type="text_delta", expected_deltas=["a"],
+    )
+    second = _message("", "b")
+    checked += fails(
+        "同类型消息无标识复用 output_index",
+        [
+            _added(0, _message("")),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a"),
+            _added(0, second),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="b"),
+            _item_done(0, second),
+            _terminal([second]),
+        ],
+        start_type="text_start", delta_type="text_delta", expected_deltas=["a"],
+    )
+    second = _reasoning("r2", ("后想",))
+    checked += fails(
+        "同类型思考复用 output_index",
+        [
+            _added(0, _reasoning("r1")),
+            SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="先想"),
+            _added(0, second),
+            SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="后想"),
+            _item_done(0, second),
+            _terminal([second]),
+        ],
+        start_type="thinking_start", delta_type="thinking_delta", expected_deltas=["先想"],
+    )
+    second = _reasoning("", ("后想",))
+    checked += fails(
+        "同类型思考无标识复用 output_index",
+        [
+            _added(0, _reasoning("")),
+            SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="先想"),
+            _added(0, second),
+            SimpleNamespace(type="response.reasoning_summary_text.delta", output_index=0, delta="后想"),
+            _item_done(0, second),
+            _terminal([second]),
+        ],
+        start_type="thinking_start", delta_type="thinking_delta", expected_deltas=["先想"],
+    )
+    checked += fails(
+        "跨类型复用 output_index",
+        [
+            _added(0, _message("m1")),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a"),
+            _added(0, _reasoning("r1")),
+            _terminal([_reasoning("r1")]),
+        ],
+        start_type="text_start", delta_type="text_delta", expected_deltas=["a"],
+    )
+    closed = _message("m2", "b")
+    checked += fails(
+        "关闭后同类型复用 output_index",
+        [
+            _added(0, _message("m1")),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a"),
+            _item_done(0, _message("m1", "a")),
+            _added(0, closed),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="b"),
+            _terminal([closed]),
+        ],
+        start_type="text_start", delta_type="text_delta", expected_deltas=["a"],
+    )
+    checked += fails(
+        "关闭后跨类型复用 output_index",
+        [
+            _added(0, _message("m1")),
+            _item_done(0, _message("m1", "a")),
+            _added(0, _reasoning("r1")),
+        ],
+        start_type="text_start", delta_type="text_delta", expected_deltas=[],
+    )
     return checked
 
 
@@ -707,6 +904,8 @@ def _behavior_checks() -> int:
     checked += _text_checks()
     checked += _thinking_checks()
     checked += _call_checks()
+    checked += _multi_item_checks()
+    checked += _repeated_index_checks()
     checked += _terminal_checks()
     checked += _api_error_checks()
     checked += _protocol_error_checks()

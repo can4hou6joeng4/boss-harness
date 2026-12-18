@@ -521,11 +521,10 @@ class OpenAIResponsesProvider:
                                 raise ValueError("响应重复使用输出项标识")
                             item_ids[item_id] = index
                         if item_type in ("reasoning", "message", "function_call"):
-                            claimed = output_item_types.get(index)
-                            if claimed is not None and claimed != item_type:
-                                raise ValueError("响应重复使用输出项索引")
                             if index in closed_output_indexes:
                                 raise ValueError("输出项关闭后仍收到起始事件")
+                            if index in output_item_types:
+                                raise ValueError("响应重复使用输出项索引")
                             output_item_types[index] = item_type
                         if item_type == "reasoning":
                             # 每个 reasoning 项自成一段：不清零的话，上一项遗留的待分隔标记会被
