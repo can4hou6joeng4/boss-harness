@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import binascii
 import hashlib
 import json
 import os
@@ -16,11 +17,13 @@ import platform
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import tomllib
+import unicodedata
 import zipfile
 from datetime import datetime, timezone
 from email.parser import Parser
@@ -43,11 +46,13 @@ except ImportError:  # pragma: no cover - packaging 来自构建环境
 CHUNK_BYTES = 1024 * 1024
 COMMIT_PATTERN = re.compile(r"[0-9a-fA-F]{40}\Z")
 BUILT_AT_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
-CONTROL_PATTERN = re.compile(r"[\u0000-\u001f\u007f]")
+CONTROL_PATTERN = re.compile(r"[\u0000-\u001f\u007f-\u009f]")
+WINDOWS_DRIVE_PATTERN = re.compile(r"[A-Za-z]:")
 BUILD_INFO_NAME = "build-info.json"
 SUMS_NAME = "SHA256SUMS.txt"
 RESERVED_NAMES = {BUILD_INFO_NAME, SUMS_NAME}
 MANIFEST_SCHEMA_VERSION = 2
+UNICODE_PATH_EXTRA = 0x7075
 
 
 def fail(message: str) -> None:
@@ -125,6 +130,220 @@ def _verify_filename(name: str, expected_name: str, expected_version: Version) -
         fail(f"{name} 的文件名身份与 {expected_name} {expected_version} 不一致")
 
 
+def _normalize_archive_member_path(
+    raw_name: str, is_directory: bool, archive_name: str
+) -> str:
+    if not raw_name:
+        fail(f"{archive_name} 包含空成员路径")
+    if CONTROL_PATTERN.search(raw_name):
+        fail(f"{archive_name} 包含带控制字符的成员路径：{raw_name!r}")
+    if "\\" in raw_name:
+        fail(f"{archive_name} 的成员路径不能包含反斜杠：{raw_name!r}")
+    if raw_name.startswith("/"):
+        fail(f"{archive_name} 包含绝对路径成员：{raw_name!r}")
+    if WINDOWS_DRIVE_PATTERN.match(raw_name):
+        fail(f"{archive_name} 包含 Windows 盘符前缀成员：{raw_name!r}")
+    normalized = raw_name[:-1] if is_directory and raw_name.endswith("/") else raw_name
+    if not normalized:
+        fail(f"{archive_name} 包含空成员路径")
+    parts = normalized.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        fail(f"{archive_name} 包含不安全成员路径：{raw_name!r}")
+    return unicodedata.normalize("NFC", normalized)
+
+
+def _remember_archive_member_path(
+    seen: dict[str, str], normalized: str, raw_name: str, archive_name: str
+) -> None:
+    folded = unicodedata.normalize("NFC", normalized.casefold())
+    if folded in seen:
+        fail(
+            f"{archive_name} 包含大小写不敏感的重复成员路径："
+            f"{raw_name!r}（与 {seen[folded]!r} 冲突）"
+        )
+    seen[folded] = raw_name
+
+
+def _zip_unicode_path_names(
+    extra: bytes, original_bytes: bytes, archive_name: str, location: str
+) -> list[str]:
+    if not isinstance(extra, bytes):
+        fail(f"{archive_name} 的{location}包含无效的 ZIP 扩展字段")
+    names: list[str] = []
+    offset = 0
+    while offset + 4 <= len(extra):
+        header_id, size = struct.unpack_from("<HH", extra, offset)
+        offset += 4
+        if offset + size > len(extra):
+            fail(f"{archive_name} 的{location}包含截断的 ZIP 扩展字段")
+        data = extra[offset:offset + size]
+        offset += size
+        if header_id != UNICODE_PATH_EXTRA:
+            continue
+        if len(data) < 5 or data[0] != 1:
+            fail(f"{archive_name} 的{location}包含无效的 Unicode 路径扩展字段")
+        expected_crc = binascii.crc32(original_bytes) & 0xFFFFFFFF
+        actual_crc = int.from_bytes(data[1:5], "little")
+        if actual_crc != expected_crc:
+            fail(f"{archive_name} 的{location} Unicode 路径扩展 CRC 不一致")
+        try:
+            extra_name = data[5:].decode("utf-8")
+        except UnicodeDecodeError:
+            fail(f"{archive_name} 的{location} Unicode 路径扩展不是有效 UTF-8")
+        if not extra_name:
+            fail(f"{archive_name} 的{location} Unicode 路径扩展为空")
+        names.append(extra_name)
+    if offset != len(extra):
+        fail(f"{archive_name} 的{location}包含截断的 ZIP 扩展字段")
+    return names
+
+
+def _zip_local_header_fields(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, archive_name: str
+) -> tuple[int, bytes, bytes]:
+    stream = archive.fp
+    if stream is None or not hasattr(stream, "seek"):
+        fail(f"{archive_name} 无法读取 ZIP 本地文件头")
+    position: int | None = None
+    try:
+        position = stream.tell()
+        stream.seek(info.header_offset)
+        raw_header = stream.read(30)
+        if len(raw_header) != 30:
+            fail(f"{archive_name} 包含截断的 ZIP 本地文件头")
+        (
+            signature,
+            _version,
+            flags,
+            _compression,
+            _modified_time,
+            _modified_date,
+            _crc,
+            _compressed_size,
+            _uncompressed_size,
+            name_length,
+            extra_length,
+        ) = struct.unpack("<4s5H3L2H", raw_header)
+        if signature != b"PK\x03\x04":
+            fail(f"{archive_name} 的 ZIP 本地文件头签名无效")
+        local_name = stream.read(name_length)
+        local_extra = stream.read(extra_length)
+    except (OSError, AttributeError) as exc:
+        fail(f"{archive_name} 无法读取 ZIP 本地文件头：{exc}")
+    finally:
+        if position is not None:
+            try:
+                stream.seek(position)
+            except (OSError, AttributeError):
+                pass
+    if len(local_name) != name_length or len(local_extra) != extra_length:
+        fail(f"{archive_name} 包含截断的 ZIP 本地文件头或扩展字段")
+    return flags, local_name, local_extra
+
+
+def _validate_wheel_members(
+    archive: zipfile.ZipFile, archive_name: str
+) -> list[tuple[zipfile.ZipInfo, str]]:
+    seen: dict[str, str] = {}
+    validated: list[tuple[zipfile.ZipInfo, str]] = []
+    for info in archive.infolist():
+        raw_name = getattr(info, "orig_filename", None)
+        effective_name = getattr(info, "filename", None)
+        if not isinstance(raw_name, str) or not isinstance(effective_name, str):
+            fail(f"{archive_name} 包含无效成员路径")
+        file_type = stat.S_IFMT((info.external_attr >> 16) & 0xFFFF)
+        if file_type == stat.S_IFLNK:
+            fail(f"{archive_name} 包含符号链接成员：{raw_name!r}")
+        if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+            fail(f"{archive_name} 包含非常规文件或目录成员：{raw_name!r}")
+        filename_encoding = "utf-8" if info.flag_bits & 0x800 else "cp437"
+        try:
+            central_name_bytes = raw_name.encode(filename_encoding)
+        except UnicodeEncodeError:
+            fail(f"{archive_name} 的中央目录成员名无法还原原始字节：{raw_name!r}")
+        local_flags, local_name_bytes, local_extra = _zip_local_header_fields(
+            archive, info, archive_name
+        )
+        if (local_flags & 0x800) != (info.flag_bits & 0x800):
+            fail(
+                f"{archive_name} 的 ZIP 本地文件头与中央目录的 UTF-8 标志不一致："
+                f"{raw_name!r}"
+            )
+        if local_name_bytes != central_name_bytes:
+            fail(
+                f"{archive_name} 的 ZIP 本地文件头与中央目录成员名不一致："
+                f"{raw_name!r}"
+            )
+        alias_names = [("原始", raw_name), ("有效", effective_name)]
+        alias_names.extend(
+            ("Unicode", name)
+            for name in _zip_unicode_path_names(
+                info.extra, central_name_bytes, archive_name, "中央目录"
+            )
+        )
+        alias_names.extend(
+            ("Unicode", name)
+            for name in _zip_unicode_path_names(
+                local_extra, local_name_bytes, archive_name, "本地文件头"
+            )
+        )
+        directory_marks = {name.endswith("/") for _, name in alias_names}
+        if file_type == stat.S_IFDIR:
+            is_directory = True
+        elif file_type == stat.S_IFREG:
+            is_directory = False
+        else:
+            if len(directory_marks) != 1:
+                fail(f"{archive_name} 的成员目录标记不一致：{raw_name!r}")
+            is_directory = directory_marks.pop()
+        normalized_aliases = {
+            _normalize_archive_member_path(name, is_directory, archive_name)
+            for _, name in alias_names
+        }
+        if len(normalized_aliases) != 1:
+            fail(
+                f"{archive_name} 的成员路径别名不一致："
+                f"{raw_name!r}、{effective_name!r} 与扩展路径"
+            )
+        normalized = normalized_aliases.pop()
+        _remember_archive_member_path(seen, normalized, raw_name, archive_name)
+        try:
+            with archive.open(info):
+                pass
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+            fail(
+                f"{archive_name} 的 ZIP 本地文件头与中央目录不一致或无法读取：{exc}"
+            )
+        validated.append((info, normalized))
+    return validated
+
+
+def _validate_sdist_members(
+    members: list[tarfile.TarInfo], archive_name: str, expected_root: str
+) -> None:
+    seen: dict[str, str] = {}
+    for member in members:
+        raw_name = member.name
+        if not isinstance(raw_name, str):
+            fail(f"{archive_name} 包含无效成员路径")
+        if member.issparse() or any(
+            key.startswith("GNU.sparse.") for key in member.pax_headers
+        ):
+            fail(f"{archive_name} 包含非普通文件或目录的成员：{raw_name!r}")
+        if member.isdir():
+            is_directory = True
+        elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.CONTTYPE):
+            is_directory = False
+        else:
+            fail(f"{archive_name} 包含非普通文件或目录的成员：{raw_name!r}")
+        normalized = _normalize_archive_member_path(raw_name, is_directory, archive_name)
+        if normalized != expected_root and not normalized.startswith(expected_root + "/"):
+            fail(f"{archive_name} 包含 sdist 根目录之外的成员：{raw_name!r}")
+        if normalized == expected_root and not is_directory:
+            fail(f"{archive_name} 的 sdist 根目录必须是目录：{raw_name!r}")
+        _remember_archive_member_path(seen, normalized, raw_name, archive_name)
+
+
 def verify_artifact_identity(handle, name: str, expected_name: str,
                              expected_version: Version) -> None:
     """核对与 SHA-256 同一文件描述符中的包名和版本元数据。"""
@@ -132,10 +351,21 @@ def verify_artifact_identity(handle, name: str, expected_name: str,
     try:
         if name.endswith(".whl"):
             with zipfile.ZipFile(handle) as archive:
-                candidates = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA")]
+                validated = _validate_wheel_members(archive, name)
+                dist_info_dirs = {
+                    normalized.split("/", 1)[0]
+                    for _, normalized in validated
+                    if normalized.split("/", 1)[0].casefold().endswith(".dist-info")
+                }
+                if len(dist_info_dirs) != 1:
+                    fail(f"{name} 未包含唯一的 .dist-info 目录")
+                dist_info = dist_info_dirs.pop()
+                candidates = [
+                    info for info, normalized in validated
+                    if normalized == f"{dist_info}/METADATA"
+                ]
                 if len(candidates) != 1:
                     fail(f"{name} 未包含唯一的 METADATA")
-                dist_info = candidates[0].split("/", 1)[0]
                 actual_name, actual_version = _metadata_identity(archive.read(candidates[0]), name)
                 expected_dist_info = f"{expected_name.replace('-', '_')}-{expected_version}.dist-info"
                 if dist_info.casefold() != expected_dist_info.casefold():
@@ -143,6 +373,8 @@ def verify_artifact_identity(handle, name: str, expected_name: str,
         elif name.endswith(".tar.gz"):
             with tarfile.open(fileobj=handle, mode="r:gz") as archive:
                 members = archive.getmembers()
+                expected_root = name[:-len(".tar.gz")]
+                _validate_sdist_members(members, name, expected_root)
                 roots = {m.name.split("/", 1)[0] for m in members if "/" in m.name}
                 if len(roots) != 1:
                     fail(f"{name} 必须包含唯一的 sdist 根目录")
