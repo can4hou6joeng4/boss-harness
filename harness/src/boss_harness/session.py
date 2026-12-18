@@ -879,7 +879,10 @@ class SessionStore:
                 path.lstat()
             except FileNotFoundError:
                 continue
-            restrict_private_file(path)
+            try:
+                restrict_private_file(path)
+            except FileNotFoundError:
+                continue
         self._index = PersistenceIndex(self.database_path)
         self._recover_deletions()
         # Unindexed logs that could not be projected on the last refresh; repair
