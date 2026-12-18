@@ -1,3 +1,10 @@
+## 0.2.0-rc.1333 - 2026-12-18
+
+- Anthropic 未知内容块与增量失败关闭（[Issue #4868](https://github.com/can4hou6joeng4/boss-harness/issues/4868)）：`AnthropicProvider._stream_once()` 为 `content_block_start.type` 与 `content_block_delta.delta.type` 建立显式 allowlist，只接受 `text` / `thinking` / `redacted_thinking` / `tool_use` 及四类已知增量；未知或非字符串类型、原有 `fallback` 块都按既有脱敏 `error` 事件失败关闭，不产出 `done` / `toolcall_end`，不自动重试，也不消耗共享恢复预算。`stop_reason=tool_use` 现在必须至少对应一个已开始工具块，零调用按协议错误收尾；`TurnRunner._stream_round()` 同时拒绝自定义 provider 以 `done` 声称 `tool_use` 却没有 `ToolCallBlock` 的伪完成，助手条目标记 `failed`，不会落成 `completed`。合法 text / thinking / redacted_thinking / tool_use 混合流的事件序列与终态块保持不变。
+- 回归与文档：`scripts/check_anthropic_provider.py` 扩至 249 项，`scripts/check_anthropic_stream.py` 扩至 258 项结构、237 项行为，`scripts/check_turn_stream.py` 扩至 217 项；使用假 SDK 与合成事件覆盖未知工具块仅带初始 `input`、未知块带未知增量、未知块带 `input_json_delta`、已知文本块带未知增量、零内容块加 `tool_use`、文本加未知工具块加 `tool_use`，并断言异常路径无 `done` / `toolcall_end`、无重试 / 预算消耗且错误脱敏。同步 `docs/TECHNICAL_REFERENCE.md` 与实际计数；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_anthropic_stream.py`（258 项结构、237 项行为）、`scripts/check_anthropic_provider.py`（249 项）、`scripts/check_retry.py`（189 项）、`scripts/check_turn_stream.py`（217 项）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，并完成隔离变异探针；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 Draft PR 的 GitHub CI 验收。仅使用假 SDK、合成事件与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1333` 和 Python `0.2.0rc1333`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1332 - 2026-12-18
 
 - OpenAI `message` / `reasoning` 输出项标识一致性（[Issue #4865](https://github.com/can4hou6joeng4/boss-harness/issues/4865)）：`OpenAIResponsesProvider._stream_once()` 现在为受支持的 `message` / `reasoning` 建立 `response.output_item.added` → `response.output_item.done` → `response.completed` / `response.incomplete` 的 `item.id` 绑定；同一 `output_index` 换号在覆盖缓冲区、发送 `text_end` / `thinking_end` 或产出 `done` 前按既有脱敏 `error` 事件失败关闭，不触发自动重试，终态同时携带旧、新标识也不会产生重复结束事件或文本块。`item.id` 全程或后续缺失继续按索引兼容，合法多输出项交错流与 `function_call` 的独立身份校验保持不变。
