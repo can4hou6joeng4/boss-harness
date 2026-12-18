@@ -11,12 +11,14 @@
 """
 from __future__ import annotations
 
+import ctypes
 from dataclasses import dataclass
 import errno
 import hashlib
 import os
 from pathlib import Path
 import stat
+import sys
 from typing import Callable, Sequence
 import uuid
 
@@ -150,6 +152,7 @@ def open_source_root(root: Path) -> int:
 
 
 def open_child_directory(parent_fd: int, name: str, *, create: bool = False,
+                         mode: int = 0o755,
                          component_index: int | None = None) -> tuple[int, bool]:
     """以目录描述符打开单个子目录，拒绝符号链接与非目录，可失败关闭地创建。"""
     _require_supported()
@@ -161,7 +164,7 @@ def open_child_directory(parent_fd: int, name: str, *, create: bool = False,
         if not create:
             raise WorkspacePathError("missing", component_index) from None
         try:
-            os.mkdir(name, 0o755, dir_fd=parent_fd)
+            os.mkdir(name, mode, dir_fd=parent_fd)
             created = True
         except FileExistsError:
             pass
@@ -469,6 +472,52 @@ def write_atomic_file(parent_fd: int, name: str, data: bytes, mode: int,
                 os.unlink(temporary, dir_fd=parent_fd)
             except OSError:
                 pass
+
+
+def rename_noreplace(source_parent_fd: int, source_name: str,
+                     target_parent_fd: int, target_name: str) -> None:
+    """在同一文件系统内原子移动目录项；目标存在时失败而不是覆盖。
+
+    平台或文件系统不支持不覆盖重命名时按 ``unsupported`` 失败关闭，不退回
+    可能覆盖已有目标目录的 ``os.rename``。
+    """
+    _require_supported()
+    _validate_component(source_name)
+    _validate_component(target_name)
+    if sys.platform == "darwin":
+        flag = 0x00000004  # RENAME_EXCL
+        symbol = "renameatx_np"
+    elif sys.platform.startswith("linux"):
+        flag = 0x00000001  # RENAME_NOREPLACE
+        symbol = "renameat2"
+    else:
+        raise WorkspacePathError("unsupported")
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        function = getattr(libc, symbol, None)
+    except OSError:
+        raise WorkspacePathError("unsupported") from None
+    if function is None:
+        raise WorkspacePathError("unsupported")
+    function.argtypes = (
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint,
+    )
+    function.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    result = function(
+        source_parent_fd, os.fsencode(source_name),
+        target_parent_fd, os.fsencode(target_name), flag,
+    )
+    if result == 0:
+        return
+    code = ctypes.get_errno()
+    unsupported = {errno.ENOSYS, errno.EINVAL, errno.ENOTSUP,
+                   getattr(errno, "EOPNOTSUPP", errno.ENOTSUP)}
+    if code in unsupported:
+        raise WorkspacePathError("unsupported")
+    if code in {errno.ELOOP, errno.ENOTDIR, errno.ENOENT, errno.EACCES, errno.EPERM}:
+        raise _translate_os_error(OSError(code, os.strerror(code)), None) from None
+    raise OSError(code, os.strerror(code))
 
 
 def verify_directory_entry(parent_fd: int, name: str, directory_fd: int,
