@@ -169,6 +169,21 @@ def _behavior_checks() -> int:
     checked += _expect_value(_ids(SessionStore._active_entries(
         [_record("leaf", "only", {"targetId": None})])), [], "仅叶记录为空投影")
 
+    mid_damaged = [
+        _record("item", "u1", {"kind": "userMessage", "turnId": "t1"}),
+        _record("turn", "t1", {"turnId": "t1", "status": "completed"}),
+        _record("item", "u2", {"kind": "userMessage", "turnId": "t2"}),
+        _record("turn", "t2", {"turnId": "t2", "status": "completed"}),
+        _record("leaf", "bad-mid-1", {"targetId": "u1"}),
+        _record("leaf", "bad-mid-2", {"targetId": "missing"}),
+        _record("leaf", "bad-mid-3", {"targetId": 9}),
+        _record("item", "u3", {"kind": "userMessage", "turnId": "t3"}),
+        _record("turn", "t3", {"turnId": "t3", "status": "completed"}),
+    ]
+    checked += _expect_value(_ids(SessionStore._active_entries(mid_damaged)),
+                             ["u1", "t1", "u2", "t2", "u3", "t3"],
+                             "回合间损坏叶沿用有效叶")
+
     duplicate = [
         _record("item", "u1", {"kind": "userMessage"}),
         _record("turn", "t1", {"turnId": "t1", "status": "running"}),

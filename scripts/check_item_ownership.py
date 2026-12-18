@@ -60,9 +60,14 @@ TREE_ORDER = (
     "parent: dict[str, str | None] = {}",
     "order: list[str] = []",
     "record_turn: dict[str, str | None] = {}",
+    "turn_entries: set[str] = set()",
     "tail: str | None = None",
+    'if kind == LEAF_ENTRY_TYPE:',
+    'target = payload.get("targetId")',
+    "if target is not None and (not isinstance(target, str) or target not in turn_entries):",
     "tail = record_turn.get(target) if isinstance(target, str) else None",
     'if kind == "turn":',
+    'turn_entries.add(entry["id"])',
     'owner = payload.get("turnId")',
     'elif kind == "item":',
     'owner = owners.get(entry["id"])',
@@ -192,6 +197,24 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         tree([_turn("bad id!"), _turn("t1")]),
         ({"t1": None}, ["t1"]), "非法回合号不进入树")
+    checked += _expect_value(
+        tree([_turn("t1"), _turn("t2"),
+              {"type": "leaf", "id": "leaf-a", "payload": {"targetId": "turn:t1"}},
+              _turn("t3")]),
+        ({"t1": None, "t2": "t1", "t3": "t1"}, ["t1", "t2", "t3"]), "合法叶切换尾部")
+    checked += _expect_value(
+        tree([_item("u1", kind="message", turnId="t1"), _turn("t1"),
+              _item("u2", kind="message", turnId="t2"), _turn("t2"),
+              {"type": "leaf", "id": "bad-1", "payload": {"targetId": "u1"}},
+              {"type": "leaf", "id": "bad-2", "payload": {"targetId": "missing"}},
+              {"type": "leaf", "id": "bad-3", "payload": {"targetId": 123}},
+              _item("u3", kind="message", turnId="t3"), _turn("t3")]),
+        ({"t1": None, "t2": "t1", "t3": "t2"}, ["t1", "t2", "t3"]), "损坏叶沿用有效尾")
+    checked += _expect_value(
+        tree([_turn("t1"), _turn("t2"),
+              {"type": "leaf", "id": "root", "payload": {"targetId": None}},
+              _turn("t3")]),
+        ({"t1": None, "t2": "t1", "t3": None}, ["t1", "t2", "t3"]), "空叶目标回到根")
     return checked
 
 
@@ -208,6 +231,14 @@ def check_item_ownership() -> int:
     # 回合树必须恰好校验一次投影，且不信任任何写入方 parentId。
     if tree.count("cls._active_entries(entries)") != 1 or "parentId" in tree:
         raise ValueError(f"{SESSION} 的回合树必须先经投影校验且不读取写入方 parentId")
+    checked += 1
+    # 损坏叶指针必须沿用上一个有效叶：校验块只允许 continue，不得重置 tail。
+    leaf_block = tree[tree.index("if target is not None and"):tree.index("tail = record_turn.get(target)")]
+    if "continue" not in leaf_block or "tail =" in leaf_block:
+        raise ValueError(f"{SESSION} 的回合树损坏叶指针必须沿用上一个有效叶")
+    checked += 1
+    if tree.count("turn_entries.add(") != 1:
+        raise ValueError(f"{SESSION} 的回合树叶目标只能指向此前已出现的回合记录")
     checked += 1
     # 重复编号保留首个归属：守卫必须在写入 owners 之前出现且只有一次。
     if owners.count('if entry["id"] not in owners:') != 1:

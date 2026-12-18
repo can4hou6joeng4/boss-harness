@@ -295,6 +295,51 @@ def _summary_checks() -> int:
     return checked
 
 
+def _damaged_leaf_checks() -> int:
+    """损坏叶指针后，分支端点必须与当前分支回合保持一致。"""
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        service = workspace.service()
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            for turn_id, text in (("turn-1", "第一轮"), ("turn-2", "第二轮")):
+                service.sessions.append(thread_id, Entry(
+                    type="item", id=f"item-{turn_id}",
+                    payload={"kind": "userMessage", "text": text, "turnId": turn_id}))
+                service.sessions.append(thread_id, Entry(
+                    type="turn", payload={"turnId": turn_id, "status": "completed"}))
+            for target in ("item-turn-1", "missing", 7):
+                service.sessions.append(thread_id, Entry(
+                    type="leaf", payload={"targetId": target}))
+            service.sessions.append(thread_id, Entry(
+                type="item", id="item-turn-3",
+                payload={"kind": "userMessage", "text": "第三轮", "turnId": "turn-3"}))
+            service.sessions.append(thread_id, Entry(
+                type="turn", payload={"turnId": "turn-3", "status": "completed"}))
+            listed = service.on_thread_branches_list({"threadId": thread_id})
+            checked += _expect_value(
+                (listed["turnCount"], listed["leafTurnId"],
+                 [endpoint["turnId"] for endpoint in listed["endpoints"]]),
+                (3, "turn-3", ["turn-3"]), "损坏叶后分支列表")
+            endpoint = listed["endpoints"][0]
+            checked += _expect_value(
+                (endpoint["depth"], endpoint["forkTurnId"], endpoint["branchTurnId"],
+                 endpoint["isLeaf"], endpoint["containsLeaf"], endpoint["selectable"],
+                 endpoint["branchInputPreview"], endpoint["inputPreview"]),
+                (3, None, "turn-1", True, True, True, "第一轮", "第三轮"),
+                "损坏叶后分支端点投影")
+            branch_turns = service.on_turn_list({"threadId": thread_id, "view": "branch"})
+            checked += _expect_value(
+                ([turn["turnId"] for turn in branch_turns["turns"]],
+                 branch_turns["branch"]["leafTurnId"], branch_turns["branch"]["activeTurnIds"]),
+                (["turn-1", "turn-2", "turn-3"], "turn-3",
+                 ["turn-1", "turn-2", "turn-3"]), "损坏叶后当前位置回合")
+        finally:
+            service.close()
+    return checked
+
+
 def _check_documentation(structures: int, behaviors: int) -> None:
     reference = _read(TECHNICAL_REFERENCE)
     if "scripts/check_application_branches.py" not in reference:
@@ -306,7 +351,7 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 
 def main() -> int:
     structures = _check_structures()
-    behaviors = sum((_list_checks(), _summary_checks()))
+    behaviors = sum((_list_checks(), _summary_checks(), _damaged_leaf_checks()))
     _check_documentation(structures, behaviors)
     print(f"分支读取入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0

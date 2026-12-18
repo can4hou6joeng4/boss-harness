@@ -3425,15 +3425,21 @@ class SessionStore:
         parent: dict[str, str | None] = {}
         order: list[str] = []
         record_turn: dict[str, str | None] = {}
+        turn_entries: set[str] = set()
         tail: str | None = None
         for entry in entries:
             kind = entry.get("type")
             payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
             if kind == LEAF_ENTRY_TYPE:
                 target = payload.get("targetId")
+                # 与 _active_entries 同一规则：叶目标只能是 null 或此前已出现的回合记录；
+                # 损坏指针沿用上一个有效叶，不能重置尾部或指向普通条目。
+                if target is not None and (not isinstance(target, str) or target not in turn_entries):
+                    continue
                 tail = record_turn.get(target) if isinstance(target, str) else None
                 continue
             if kind == "turn":
+                turn_entries.add(entry["id"])
                 owner = payload.get("turnId")
             elif kind == "item":
                 owner = owners.get(entry["id"])
