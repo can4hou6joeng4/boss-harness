@@ -5,6 +5,13 @@
 - 验证：定向运行 `scripts/check_turn_stream.py`、`scripts/check_execution_status.py`、`scripts/check_tool_results.py`、`scripts/check_harness_tools.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；隔离变异探针仅把 `_tool_batch_completed` 替换为旧的 `len(results) == call_count`，回归在“串行 hook 取消第二个调用”的批次状态处按预期失败。仅使用假 provider、真实生命周期 hook 与临时会话，未调用真实模型、招聘 CLI 或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1363` 和 Python `0.2.0rc1363`。本条是源码候选准备记录，不代表已发布。
 
+## 0.2.0-rc.1329 - 2026-12-18
+
+- 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。
+- 回归与文档：`scripts/check_anthropic_stream.py` 扩至 236 项结构、223 项行为，`scripts/check_openai_stream.py` 扩至 97 项结构、128 项行为，`scripts/check_openai_responses.py` 扩至 269 项，`scripts/check_anthropic_provider.py` 扩至 230 项；使用假 provider、假 SDK 与异步流覆盖首次迭代前取消、取消后复用、未迭代或部分消费后关闭、SDK 异常后复用，并静态固定 `stream()` 返回前初始化取消状态的写法；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_anthropic_stream.py`（236 项结构、223 项行为）、`scripts/check_openai_stream.py`（97 项结构、128 项行为）、`scripts/check_openai_responses.py`（269 项）、`scripts/check_anthropic_provider.py`（230 项）、`scripts/check_retry.py`、`scripts/check_turn_stream.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用假 SDK、合成事件与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1329` 和 Python `0.2.0rc1329`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1328 - 2026-12-18
 
 - 审批裁决与归档的跨实例读改写进入同一写事务（[Issue #4829](https://github.com/can4hou6joeng4/boss-harness/issues/4829)）：`SessionStore.decide_approval()` 现在在同一 `BEGIN IMMEDIATE` 写事务内完成审批索引查询、索引同步、会话与条目读取、删除 / 归档 / 期限 / 回合校验、既有裁决检查与裁决追加，并在索引同步后重新确认同一 `approvalId` 仍唯一指向原会话，以刷新后的 `item_id` 定位；`archive_thread()` 在同一事务内重新核对归档状态，用内存中的 `parent_id` 连续追加全部 `expired` 修订与 `archived=true` 事件，末尾只重建一次投影，避免按待决审批数重复全量索引。新增接收现有连接的 `_append_approval_decision(..., connection=...)`，直接追加 JSONL 并刷新索引，禁止事务内再次调用会自行开启事务的 `append()`。相反决策仍返回 `APPROVAL_CONFLICT`，相同决策保持幂等，畸形审批继续跳过结算；跨实例并发不再产生双重相反裁决、重复 `expired` 修订或重复归档事件，后提交结果与先提交状态一致。

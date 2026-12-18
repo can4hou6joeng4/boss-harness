@@ -237,6 +237,7 @@ class _FakeResponses:
         self.holder = holder
 
     async def create(self, **kwargs):
+        self.holder["requests"] = self.holder.get("requests", 0) + 1
         return _FakeStream(self.holder["events"])
 
 
@@ -299,6 +300,15 @@ def _run_provider(events: list, *, abort: bool = False, secret: str = "k") -> tu
 
 def _run(events: list, *, abort: bool = False) -> list:
     return _run_provider(events, abort=abort)[1]
+
+
+def _text_response_events(text: str = "正常") -> list:
+    message = _message("m1", text)
+    return [
+        _added(0, _message("m1")),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta=text),
+        _terminal([message]),
+    ]
 
 
 def _types(result: list) -> list[str]:
@@ -1052,6 +1062,77 @@ def _protocol_error_checks() -> int:
     return checked
 
 
+def _lazy_abort_checks() -> int:
+    checked = 0
+    _install_fake_sdk()
+    request = ModelRequest(model="m1", system="sys", messages=(UserMessage("hi"),))
+    provider = openai_responses.OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret("k"))
+    )
+
+    _FakeOpenAI.holder.update(events=[], requests=0)
+    stream = provider.stream(request)
+    provider.request_abort()
+    events = list(stream)
+    error = _last_error(events)
+    checked += _expect_value(_types(events), ["start", "error"], "首次迭代前取消事件序列")
+    checked += _expect_value(
+        (_FakeOpenAI.holder.get("requests", 0), error.reason, error.error,
+         any(event.type == "done" or event.type.startswith(("text_", "thinking_", "toolcall_"))
+             for event in events)),
+        (0, "aborted", "请求已取消", False),
+        "首次迭代前取消不发起请求且不产出正文或 done",
+    )
+    checked += _expect_value(
+        (provider._abort_requested, provider._abort_event.is_set()), (True, True),
+        "首次迭代不清除已到达的取消状态",
+    )
+
+    _FakeOpenAI.holder.update(events=_text_response_events(), requests=0)
+    reused = provider.stream(request)
+    checked += _expect_value(
+        (provider._abort_requested, provider._abort_event.is_set()), (False, False),
+        "新流初始化取消状态",
+    )
+    recovered = list(reused)
+    checked += _expect_value(
+        (_types(recovered), _FakeOpenAI.holder.get("requests", 0),
+         recovered[-1].message.text() if recovered and recovered[-1].type == "done" else None),
+        (["start", "text_start", "text_delta", "text_end", "done"], 1, "正常"),
+        "取消后新流正常迭代",
+    )
+
+    _FakeOpenAI.holder.update(events=_text_response_events(), requests=0)
+    pending = provider.stream(request)
+    provider.request_abort()
+    pending.close()
+    after_close = list(provider.stream(request))
+    checked += _expect_value(
+        (_types(after_close), _FakeOpenAI.holder.get("requests", 0)),
+        (["start", "text_start", "text_delta", "text_end", "done"], 1),
+        "关闭未迭代的已取消流后新流正常",
+    )
+
+    _FakeOpenAI.holder.update(events=_text_response_events(), requests=0)
+    partial = provider.stream(request)
+    first = next(partial)
+    second = next(partial)
+    requests_before_close = _FakeOpenAI.holder.get("requests", 0)
+    partial.close()
+    checked += _expect_value(
+        (first.type, second.type, requests_before_close, provider._active_stream),
+        ("start", "text_start", 1, None),
+        "部分消费后关闭流清理活动句柄",
+    )
+    after_partial_close = list(provider.stream(request))
+    checked += _expect_value(
+        (_types(after_partial_close), _FakeOpenAI.holder.get("requests", 0)),
+        (["start", "text_start", "text_delta", "text_end", "done"], 2),
+        "部分关闭后新流正常完成",
+    )
+    return checked
+
+
 def _behavior_checks() -> int:
     _install_fake_sdk()
     checked = 0
@@ -1064,6 +1145,7 @@ def _behavior_checks() -> int:
     checked += _terminal_checks()
     checked += _api_error_checks()
     checked += _protocol_error_checks()
+    checked += _lazy_abort_checks()
     return checked
 
 

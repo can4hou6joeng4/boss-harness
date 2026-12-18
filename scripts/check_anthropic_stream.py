@@ -685,6 +685,24 @@ def _success_events() -> list[SimpleNamespace]:
     return [_message_start(1), _message_delta("end_turn"), _message_stop()]
 
 
+def _text_success_events() -> list[SimpleNamespace]:
+    return [
+        _message_start(1),
+        _block(0, _text("正常")),
+        _block_stop(0),
+        _message_delta("end_turn"),
+        _message_stop(),
+    ]
+
+
+def _new_provider() -> anthropic_provider.AnthropicProvider:
+    with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-api-key"}, clear=False):
+        os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+        return anthropic_provider.AnthropicProvider(
+            ModelConfig(provider="anthropic", model="m1", api_key=Secret("k"))
+        )
+
+
 def _check_structures() -> int:
     source = _read(MODULE)
     tree = _tree(MODULE)
@@ -1521,6 +1539,114 @@ def _retry_stream_checks() -> int:
     return checked
 
 
+def _lazy_abort_checks() -> int:
+    checked = 0
+    request = _request()
+
+    _FakeAsyncAnthropic.holder.clear()
+    _FakeAsyncAnthropic.holder.update(
+        batches=[_text_success_events(), _text_success_events()], requests=0
+    )
+    provider = _new_provider()
+    stream = provider.stream(request)
+    provider.request_abort()
+    events = list(stream)
+    error = events[-1]
+    checked += _expect_value(
+        _types(events), ["start", "error"], "首次迭代前取消事件序列"
+    )
+    checked += _expect_value(
+        (_FakeAsyncAnthropic.holder["requests"], error.reason, error.error,
+         any(event.type == "done" or event.type.startswith(("text_", "thinking_", "toolcall_"))
+             for event in events)),
+        (0, "aborted", "请求已取消", False),
+        "首次迭代前取消不发起请求且不产出正文或 done",
+    )
+    checked += _expect_value(
+        (provider._abort_requested, provider._abort_event.is_set()), (True, True),
+        "首次迭代不清除已到达的取消状态",
+    )
+
+    reused = provider.stream(request)
+    checked += _expect_value(
+        (provider._abort_requested, provider._abort_event.is_set()), (False, False),
+        "新流初始化取消状态",
+    )
+    recovered = list(reused)
+    checked += _expect_value(
+        (_types(recovered), _FakeAsyncAnthropic.holder["requests"],
+         recovered[-1].message.text() if recovered and recovered[-1].type == "done" else None),
+        (["start", "text_start", "text_delta", "text_end", "done"], 1, "正常"),
+        "取消后新流正常迭代",
+    )
+    repeated = list(provider.stream(request))
+    checked += _expect_value(
+        (repeated[-1].type, _FakeAsyncAnthropic.holder["requests"]), ("done", 2),
+        "完成后新流仍可复用",
+    )
+    _FakeAsyncAnthropic.holder.clear()
+    _FakeAsyncAnthropic.holder.update(batches=[_text_success_events()], requests=0)
+    provider = _new_provider()
+    pending = provider.stream(request)
+    provider.request_abort()
+    pending.close()
+    after_close = list(provider.stream(request))
+    checked += _expect_value(
+        (_types(after_close), _FakeAsyncAnthropic.holder["requests"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], 1),
+        "关闭未迭代的已取消流后新流正常",
+    )
+
+    _FakeAsyncAnthropic.holder.clear()
+    _FakeAsyncAnthropic.holder.update(
+        batches=[_text_success_events(), _text_success_events()], requests=0
+    )
+    provider = _new_provider()
+    partial = provider.stream(request)
+    first = next(partial)
+    second = next(partial)
+    requests_before_close = _FakeAsyncAnthropic.holder["requests"]
+    partial.close()
+    checked += _expect_value(
+        (first.type, second.type, requests_before_close, provider._active_stream),
+        ("start", "text_start", 1, None),
+        "部分消费后关闭流清理活动句柄",
+    )
+    after_partial_close = list(provider.stream(request))
+    checked += _expect_value(
+        (_types(after_partial_close), _FakeAsyncAnthropic.holder["requests"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], 2),
+        "部分关闭后新流正常完成",
+    )
+
+    _FakeAsyncAnthropic.holder.clear()
+    _FakeAsyncAnthropic.holder.update(batches=[
+        [_ApiStatusError(
+            "bad request",
+            status_code=400,
+            body={"type": "error", "error": {
+                "type": "invalid_request_error", "message": "bad request"
+            }},
+        )],
+        _text_success_events(),
+    ], requests=0)
+    provider = _new_provider()
+    failed = list(provider.stream(request))
+    error = failed[-1]
+    checked += _expect_value(
+        (_types(failed), error.reason, _FakeAsyncAnthropic.holder["requests"]),
+        (["start", "error"], "error", 1),
+        "SDK 异常按既有错误事件收尾",
+    )
+    after_error = list(provider.stream(request))
+    checked += _expect_value(
+        (_types(after_error), _FakeAsyncAnthropic.holder["requests"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], 2),
+        "SDK 异常后新流正常完成",
+    )
+    return checked
+
+
 def _behavior_checks() -> int:
     _install_fake_sdk()
     checked = 0
@@ -1538,6 +1664,7 @@ def _behavior_checks() -> int:
     checked += _termination_checks()
     checked += _lifecycle_checks()
     checked += _retry_stream_checks()
+    checked += _lazy_abort_checks()
     return checked
 
 
