@@ -1,16 +1,39 @@
 #!/usr/bin/env python3
-"""核对审批裁决的字段、归属与过期边界，成功时输出核对项数量。"""
+"""核对审批裁决的字段、归属、过期边界与双向请求登记竞态。"""
 
 from __future__ import annotations
 
 import ast
+from contextlib import contextmanager
+import io
+import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
+import threading
+from typing import Any, Callable
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "harness/src"))
+
+from boss_harness.application import ApplicationService  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.rpc import JsonRpcServer, RpcError  # noqa: E402
+from boss_harness.toolkit import ToolResult  # noqa: E402
+
 APPLICATION = "harness/src/boss_harness/application.py"
 AGENT = "harness/src/boss_harness/agent.py"
 SESSION = "harness/src/boss_harness/session.py"
+DOCS = "docs/TECHNICAL_REFERENCE.md"
+ENVIRONMENT_KEYS = (
+    "BOSS_HARNESS_COMPACTION", "BOSS_HARNESS_PROVIDER", "BOSS_HARNESS_MODEL",
+    "BOSS_HARNESS_EFFORT", "BOSS_HARNESS_MAX_MODEL_REQUESTS", "BOSS_HARNESS_STEERING",
+    "BOSS_HARNESS_APPROVAL_TIMEOUT", "BOSS_HARNESS_ATTACHMENT_MAX_BYTES",
+    "BOSS_HARNESS_ATTACHMENT_MAX_OBJECTS", "BOSS_CLI_BIN", "BOSS_CLI_DATA_DIR",
+    "BOSS_HARNESS_BROWSER_SOURCE", "BOSS_HARNESS_MODEL_CALLS_DISABLED",
+)
+THREAD_WAIT_SECONDS = 5.0
 RESPOND_FRAGMENTS = (
     'if not isinstance(params, dict) or set(params) != {"approvalId", "approved"}:',
     'approval_id = _text(params, "approvalId", maximum=64)',
@@ -37,6 +60,38 @@ AGENT_FRAGMENTS = (
     "remaining = wait.deadline - time.monotonic()",
     "wait.event.wait(min(0.2, remaining))",
     "self._pending_approvals.clear()",
+)
+SETTLE_FRAGMENTS = (
+    "def approval_settled(self, approval_id: str) -> bool:",
+    "with self._approval_lock:",
+    "wait = self._pending_approvals.get(approval_id)",
+    "return wait is None or wait.decision is not None",
+)
+NOTIFY_ORDER = (
+    'if method == "toolCall/completed" and isinstance(payload.get("approval"), dict):',
+    'request_id = self._server_approvals.pop(payload["approval"]["approvalId"], None)',
+    "if request_id:",
+    "self.server.cancel_request(request_id)",
+    'if method != "approval/requested" or not self._bidirectional:',
+    "event = self.events.emit(method, payload, publish=False)",
+    'request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)',
+    'approval_id = payload["approvalId"]',
+    "self._server_approvals[approval_id] = request.id",
+    'if job["runner"].approval_settled(approval_id):',
+    "self._server_approvals.pop(approval_id, None)",
+    "self.server.cancel_request(request.id)",
+    "return",
+    "def completed(future: Any) -> None:",
+    "self._server_approvals.pop(approval_id, None)",
+    "try:",
+    "result = future.result()",
+    'if not isinstance(result, dict) or type(result.get("approved")) is not bool:',
+    'raise ValueError("审批响应无效")',
+    "job[\"runner\"].resolve_approval(approval_id, result[\"approved\"], persist=lambda:",
+    'self.sessions.decide_approval(approval_id, result["approved"], live_owner=True))',
+    "except Exception:",
+    "job[\"runner\"].expire_approval(approval_id)",
+    "request.future.add_done_callback(completed)",
 )
 SESSION_FRAGMENTS = (
     "if not isinstance(approval_id, str) or not _EVENT_ID.fullmatch(approval_id):",
@@ -91,7 +146,28 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def check_approval() -> tuple[int, int]:
+def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
+    position = -1
+    for fragment in fragments:
+        index = text.find(fragment, position + 1)
+        if index < 0:
+            raise ValueError(f"{label} 缺少或顺序变化：{fragment}")
+        position = index
+    return len(fragments)
+
+
+def _expect_value(actual: Any, expected: Any, label: str) -> int:
+    if actual != expected:
+        raise ValueError(f"审批行为变化 {label}：期望 {expected!r}，实际 {actual!r}")
+    return 1
+
+
+def _wait(event: threading.Event, label: str) -> None:
+    if not event.wait(THREAD_WAIT_SECONDS):
+        raise ValueError(f"审批并发行为超时：{label}")
+
+
+def _check_structures() -> tuple[int, int]:
     application = _read(APPLICATION)
     agent = _read(AGENT)
     session = _read(SESSION)
@@ -102,6 +178,24 @@ def check_approval() -> tuple[int, int]:
     checked += _expect(RESPOND_FRAGMENTS, _function(
         application_tree, application, "on_approval_respond"), "on_approval_respond")
     checked += _expect(AGENT_FRAGMENTS, agent, "agent.py")
+    settle = _function(agent_tree, agent, "approval_settled")
+    checked += _ordered(SETTLE_FRAGMENTS, settle, "approval_settled")
+    if "wait.decision =" in settle or "wait.event.set()" in settle:
+        raise ValueError("approval_settled 只能观察裁决状态，不得写入裁决或唤醒等待方")
+    checked += 1
+    notify = _function(application_tree, application, "_notify_runner")
+    checked += _ordered(NOTIFY_ORDER, notify, "_notify_runner")
+    if notify.count("self._server_approvals.pop(approval_id, None)") != 2:
+        raise ValueError("_notify_runner 必须分别在复查与完成回调中移除审批映射")
+    checked += 1
+    if notify.count("self.server.cancel_request(request.id)") != 1:
+        raise ValueError("_notify_runner 的复查分支必须且只能取消一次服务端审批请求")
+    checked += 1
+    early_end = notify.index("def completed")
+    early = notify[notify.index('if job["runner"].approval_settled(approval_id):'):early_end]
+    if any(token in early for token in ("resolve_approval", "decide_approval", "wait.decision")):
+        raise ValueError("登记后复查不得把已裁决或失效状态转成执行授权")
+    checked += 1
     checked += _expect(SESSION_FRAGMENTS, _function(
         session_tree, session, "decide_approval") + _function(
         session_tree, session, "expired_pending_approvals"), "session.py")
@@ -109,13 +203,523 @@ def check_approval() -> tuple[int, int]:
     return 3, checked
 
 
+@contextmanager
+def _clean_environment():
+    with patch.dict(os.environ, {}, clear=False):
+        for name in ENVIRONMENT_KEYS:
+            os.environ.pop(name, None)
+        yield
+
+
+def _server_pending(server: JsonRpcServer) -> dict[str, Any]:
+    with server._pending_lock:
+        return dict(server._pending)
+
+
+class _Probe:
+    def __init__(self, directory: str, *, timeout: float = 60.0,
+                 handler_result: Callable[[], ToolResult] | None = None) -> None:
+        root = Path(directory)
+        workspace = root / "workspace"
+        workspace.mkdir()
+        self.server = JsonRpcServer()
+        self.server._out = io.StringIO()
+        self.service = ApplicationService(
+            self.server, root / "state", ModelConfig(provider="none", model="none"),
+            None, workspace=workspace)
+        try:
+            self.service.on_initialize({
+                "clientInfo": {"name": "approval-probe", "version": "1.0"},
+                "protocolVersion": "0.2.0",
+                "capabilities": {"bidirectionalRequests": True},
+            })
+            self.service.on_initialized(None)
+            self.thread_id = self.service.on_thread_start({})["thread"]["id"]
+            self.turn_id = "turn-approval-probe"
+            self.service.sessions.record_turn(self.thread_id, self.turn_id, "running")
+            self.runner = self.service.runner
+            self.runner.turn_id = self.turn_id
+            self.runner._cancel = threading.Event()
+            self.runner.approval_timeout = timeout
+            self.runner.approval_required = frozenset({"probe_write"})
+            self.runner.validate_arguments = None
+            self.handler_result = handler_result
+            self.handler_calls: list[dict[str, Any]] = []
+            self.handler_decisions: list[str | None] = []
+            self.handler_entered = threading.Event()
+            self.handler_release = threading.Event()
+            self.block_handler = False
+            self.runner.handlers = {**self.runner.handlers, "probe_write": self._handle}
+            self.job = {"threadId": self.thread_id, "turnId": self.turn_id, "runner": self.runner}
+            self.runner.notify = lambda method, payload=None: self.service._notify_runner(
+                self.job, method, payload)
+        except Exception:
+            self.service.close()
+            raise
+
+    def _handle(self, _bridge: Any, arguments: dict[str, Any]) -> ToolResult:
+        self.handler_calls.append(dict(arguments))
+        current = next((item for item in reversed(
+            self.service.sessions.read_items(self.thread_id))
+            if item.get("kind") == "toolCall"), {})
+        self.handler_decisions.append((current.get("approval") or {}).get("decision"))
+        if self.block_handler:
+            self.handler_entered.set()
+            if not self.handler_release.wait(THREAD_WAIT_SECONDS):
+                raise RuntimeError("工具处理器等待超时")
+        if self.handler_result is not None:
+            return self.handler_result()
+        return ToolResult(ok=True, command="probe_write", data={"ok": True})
+
+    def execute(self) -> Any:
+        return self.runner.execute_tool(
+            self.thread_id, "probe_write", {"value": "probe"}, call_id="call-probe")
+
+    def final_item(self) -> dict[str, Any]:
+        return next(item for item in reversed(self.service.sessions.read_items(self.thread_id))
+                    if item.get("kind") == "toolCall")
+
+    def pending_state(self) -> tuple[int, dict[str, str], int, int]:
+        pending = _server_pending(self.server)
+        return (len(pending), dict(self.service._server_approvals),
+                len(self.runner._pending_approvals),
+                len(self.service.on_approval_list(None)["approvals"]))
+
+    def close(self) -> None:
+        self.runner._cancel.set()
+        self.service.close()
+
+
+def _start_tool(probe: _Probe) -> tuple[threading.Thread, dict[str, Any]]:
+    outcome: dict[str, Any] = {}
+
+    def execute() -> None:
+        try:
+            outcome["result"] = probe.execute()
+        except BaseException as error:
+            outcome["error"] = error
+
+    thread = threading.Thread(target=execute, name="approval-probe", daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def _finish_tool(thread: threading.Thread, outcome: dict[str, Any], label: str) -> Any:
+    thread.join(THREAD_WAIT_SECONDS)
+    if thread.is_alive():
+        raise ValueError(f"审批行为超时：{label}未在期限内结束")
+    if "error" in outcome:
+        error = outcome["error"]
+        raise ValueError(f"审批行为异常：{label}抛出 {type(error).__name__}: {error}")
+    return outcome["result"]
+
+
+def _execute(probe: _Probe, label: str) -> Any:
+    thread, outcome = _start_tool(probe)
+    thread.join(THREAD_WAIT_SECONDS)
+    if thread.is_alive():
+        with probe.runner._approval_lock:
+            approval_ids = tuple(probe.runner._pending_approvals)
+        for approval_id in approval_ids:
+            probe.runner.expire_approval(approval_id)
+        probe.runner.interrupt()
+        thread.join(THREAD_WAIT_SECONDS)
+        raise ValueError(f"审批行为超时：{label}未在期限内结束")
+    if "error" in outcome:
+        error = outcome["error"]
+        raise ValueError(f"审批行为异常：{label}抛出 {type(error).__name__}: {error}")
+    return outcome["result"]
+
+
+def _before_registration_decision() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory)
+        try:
+            probe.block_handler = True
+            visible = threading.Event()
+            release_write = threading.Event()
+            frames: list[dict[str, Any]] = []
+            original_write = probe.server._write
+
+            def blocked_write(frame: dict[str, Any]) -> None:
+                original_write(frame)
+                if frame.get("method") == "item/tool/requestApproval":
+                    frames.append(frame)
+                    visible.set()
+                    if not release_write.wait(THREAD_WAIT_SECONDS):
+                        raise RuntimeError("服务端审批写帧等待超时")
+
+            probe.server._write = blocked_write
+            thread, outcome = _start_tool(probe)
+            try:
+                _wait(visible, "服务端审批请求写出")
+                frame = frames[0]
+                approval_id = frame["params"]["approvalId"]
+                request_id = frame["id"]
+                pending = _server_pending(probe.server)
+                checked += _expect_value(set(pending), {request_id}, "登记前服务端 pending")
+                request_future = pending[request_id][0]
+                checked += _expect_value(dict(probe.service._server_approvals), {}, "登记前审批映射")
+                checked += _expect_value(probe.runner.approval_settled(approval_id), False, "登记前未裁决")
+                checked += _expect_value(len(probe.runner._pending_approvals), 1, "登记前等待项")
+                checked += _expect_value(
+                    len(probe.service.on_approval_list(None)["approvals"]), 1, "登记前持久待审批")
+                checked += _expect_value(probe.handler_calls, [], "登记前未执行工具")
+                answer = probe.service.on_approval_respond(
+                    {"approvalId": approval_id, "approved": True})
+                checked += _expect_value(answer, {
+                    "approvalId": approval_id, "approved": True, "accepted": True,
+                    "durable": True, "executionPending": True,
+                }, "登记前裁决回执")
+                checked += _expect_value(probe.handler_calls, [], "裁决后等待服务端请求")
+                checked += _expect_value(probe.runner.approval_settled(approval_id), True, "登记前已裁决")
+                checked += _expect_value(request_future.done(), False, "登记前尚未取消服务端请求")
+                release_write.set()
+                _wait(probe.handler_entered, "已裁决审批进入工具处理器")
+                checked += _expect_value(_server_pending(probe.server), {}, "登记后复查立即取消请求")
+                checked += _expect_value(dict(probe.service._server_approvals), {}, "登记后复查清理映射")
+                checked += _expect_value(request_future.done(), True, "登记后取消已完成 Future")
+                checked += _expect_value(
+                    isinstance(request_future.exception(), ConnectionError), True, "登记后取消异常")
+                checked += _expect_value(len(probe.handler_calls), 1, "批准后只执行一次工具")
+                probe.handler_release.set()
+                result = _finish_tool(thread, outcome, "登记前裁决")
+                checked += _expect_value(result.is_error, False, "登记前批准成功")
+                checked += _expect_value(probe.handler_decisions, ["approve"], "执行前已持久批准")
+                final = probe.final_item()
+                checked += _expect_value(
+                    (final.get("executionState"), (final.get("approval") or {}).get("decision")),
+                    ("completed", "approve"), "登记前裁决终态")
+                checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "登记前裁决后无泄漏")
+            finally:
+                release_write.set()
+                probe.handler_release.set()
+                thread.join(THREAD_WAIT_SECONDS)
+        finally:
+            probe.close()
+    return checked
+
+
+def _after_registration_decision() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory)
+        try:
+            entered = threading.Event()
+            release = threading.Event()
+            original_settled = probe.runner.approval_settled
+
+            def gated_settled(approval_id: str) -> bool:
+                entered.set()
+                if not release.wait(THREAD_WAIT_SECONDS):
+                    raise RuntimeError("审批复查等待超时")
+                return original_settled(approval_id)
+
+            probe.runner.approval_settled = gated_settled
+            thread, outcome = _start_tool(probe)
+            try:
+                _wait(entered, "登记映射后的复查")
+                pending = _server_pending(probe.server)
+                mapping = dict(probe.service._server_approvals)
+                checked += _expect_value(len(pending), 1, "登记后服务端 pending")
+                checked += _expect_value(len(mapping), 1, "登记后审批映射")
+                approval_id, request_id = next(iter(mapping.items()))
+                checked += _expect_value(set(pending), {request_id}, "映射与 pending 对应")
+                request_future = pending[request_id][0]
+                checked += _expect_value(probe.handler_calls, [], "登记后未自动授权")
+                answer = probe.service.on_approval_respond(
+                    {"approvalId": approval_id, "approved": True})
+                checked += _expect_value(answer, {
+                    "approvalId": approval_id, "approved": True, "accepted": True,
+                    "durable": True, "executionPending": True,
+                }, "登记后裁决回执")
+                checked += _expect_value(dict(probe.service._server_approvals), {}, "裁决立即消费映射")
+                checked += _expect_value(_server_pending(probe.server), {}, "裁决立即取消请求")
+                checked += _expect_value(request_future.done(), True, "登记后取消已完成 Future")
+                checked += _expect_value(
+                    isinstance(request_future.exception(), ConnectionError), True, "登记后取消异常")
+                checked += _expect_value(probe.handler_calls, [], "复查放行前不执行工具")
+                duplicate = probe.service.on_approval_respond(
+                    {"approvalId": approval_id, "approved": True})
+                checked += _expect_value(duplicate, {
+                    "approvalId": approval_id, "approved": True, "accepted": True,
+                    "executed": None, "recovered": True, "executionState": "approved",
+                    "status": "running",
+                }, "相同重复裁决")
+                try:
+                    probe.service.on_approval_respond(
+                        {"approvalId": approval_id, "approved": False})
+                except RpcError as error:
+                    checked += _expect_value(
+                        (error.code, str(error), error.data),
+                        (-32004, "该审批已经按相反决策处理",
+                         {"code": "APPROVAL_CONFLICT", "approvalId": approval_id}),
+                        "相反重复裁决")
+                else:
+                    raise ValueError("审批行为变化 相反重复裁决：期望 RpcError，实际返回")
+                release.set()
+                result = _finish_tool(thread, outcome, "登记后裁决")
+                checked += _expect_value(result.is_error, False, "登记后批准成功")
+                checked += _expect_value(len(probe.handler_calls), 1, "登记后只执行一次工具")
+                final = probe.final_item()
+                checked += _expect_value(
+                    (final.get("executionState"), (final.get("approval") or {}).get("decision")),
+                    ("completed", "approve"), "登记后裁决终态")
+                checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "登记后裁决无泄漏")
+                events = probe.service.sessions.events_after(
+                    "0", methods=["approval/decided"])
+                checked += _expect_value(
+                    len(events["events"]), 1, "重复裁决不重复发出 approval/decided")
+            finally:
+                release.set()
+                thread.join(THREAD_WAIT_SECONDS)
+        finally:
+            probe.close()
+    return checked
+
+
+def _immediate_approval() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory)
+        try:
+            requests: list[Any] = []
+            original_request = probe.server.request
+
+            def immediate_request(method: str, params: dict[str, Any], *,
+                                  timeout: float = 300) -> Any:
+                request = original_request(method, params, timeout=timeout)
+                if method == "item/tool/requestApproval":
+                    requests.append(request)
+                    probe.server._receive_response({
+                        "jsonrpc": "2.0", "id": request.id, "result": {"approved": True},
+                    })
+                return request
+
+            probe.server.request = immediate_request
+            result = _execute(probe, "立即回应批准")
+            checked += _expect_value(result.is_error, False, "立即批准成功")
+            checked += _expect_value(probe.handler_calls, [{"value": "probe"}], "立即批准执行工具")
+            checked += _expect_value(probe.handler_decisions, ["approve"], "回调登记前已回应并持久化")
+            final = probe.final_item()
+            checked += _expect_value(
+                (final.get("executionState"), (final.get("approval") or {}).get("decision")),
+                ("completed", "approve"), "立即批准终态")
+            checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "立即批准无泄漏")
+            checked += _expect_value(len(requests), 1, "立即回应只有一个服务端请求")
+            checked += _expect_value(requests[0].future.result(), {"approved": True}, "立即回应结果")
+        finally:
+            probe.close()
+    return checked
+
+
+def _immediate_rejection() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory)
+        try:
+            original_request = probe.server.request
+
+            def immediate_request(method: str, params: dict[str, Any], *,
+                                  timeout: float = 300) -> Any:
+                request = original_request(method, params, timeout=timeout)
+                if method == "item/tool/requestApproval":
+                    probe.server._receive_response({
+                        "jsonrpc": "2.0", "id": request.id, "result": {"approved": False},
+                    })
+                return request
+
+            probe.server.request = immediate_request
+            result = _execute(probe, "立即回应拒绝")
+            checked += _expect_value(result.is_error, True, "立即拒绝未执行工具")
+            checked += _expect_value(probe.handler_calls, [], "立即拒绝不调用处理器")
+            final = probe.final_item()
+            checked += _expect_value(
+                (final.get("errorCode"), final.get("executionState"),
+                 (final.get("approval") or {}).get("decision")),
+                ("NOT_APPROVED", "not_approved", "deny"), "立即拒绝终态")
+            checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "立即拒绝无泄漏")
+        finally:
+            probe.close()
+    return checked
+
+
+def _immediate_invalid_or_cancel() -> int:
+    checked = 0
+    cases = (
+        ("无效响应", {"approved": "yes"}, False),
+        ("客户端取消", None, True),
+    )
+    for label, payload, cancel in cases:
+        with TemporaryDirectory() as directory, _clean_environment():
+            probe = _Probe(directory)
+            try:
+                original_request = probe.server.request
+
+                def immediate_request(method: str, params: dict[str, Any], *,
+                                      timeout: float = 300, payload=payload,
+                                      cancel=cancel) -> Any:
+                    request = original_request(method, params, timeout=timeout)
+                    if method == "item/tool/requestApproval":
+                        if cancel:
+                            probe.server.cancel_request(
+                                request.id, ConnectionError("客户端连接已断开"))
+                        else:
+                            probe.server._receive_response({
+                                "jsonrpc": "2.0", "id": request.id, "result": payload,
+                            })
+                    return request
+
+                probe.server.request = immediate_request
+                result = _execute(probe, f"立即{label}")
+                checked += _expect_value(result.is_error, True, f"立即{label}失败")
+                checked += _expect_value(probe.handler_calls, [], f"立即{label}不执行工具")
+                final = probe.final_item()
+                checked += _expect_value(
+                    (final.get("errorCode"), final.get("executionState"),
+                     (final.get("approval") or {}).get("decision")),
+                    ("APPROVAL_EXPIRED", "not_executed", "expired"), f"立即{label}终态")
+                checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), f"立即{label}无泄漏")
+            finally:
+                probe.close()
+    return checked
+
+
+def _timeout_and_interrupt() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory, timeout=0)
+        try:
+            result = _execute(probe, "审批超时")
+            checked += _expect_value(result.is_error, True, "审批超时未执行")
+            checked += _expect_value(probe.handler_calls, [], "审批超时不调用处理器")
+            final = probe.final_item()
+            checked += _expect_value(
+                (final.get("errorCode"), final.get("executionState"),
+                 (final.get("approval") or {}).get("decision")),
+                ("APPROVAL_EXPIRED", "not_executed", "expired"), "审批超时终态")
+            checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "审批超时无泄漏")
+        finally:
+            probe.close()
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory)
+        try:
+            visible = threading.Event()
+            release_write = threading.Event()
+            original_write = probe.server._write
+
+            def blocked_write(frame: dict[str, Any]) -> None:
+                original_write(frame)
+                if frame.get("method") == "item/tool/requestApproval":
+                    visible.set()
+                    if not release_write.wait(THREAD_WAIT_SECONDS):
+                        raise RuntimeError("中断审批写帧等待超时")
+
+            probe.server._write = blocked_write
+            thread, outcome = _start_tool(probe)
+            try:
+                _wait(visible, "中断前服务端审批请求写出")
+                probe.runner.interrupt()
+                release_write.set()
+                result = _finish_tool(thread, outcome, "审批等待中取消")
+                checked += _expect_value(result.is_error, True, "取消审批未执行")
+                checked += _expect_value(probe.handler_calls, [], "取消审批不调用处理器")
+                final = probe.final_item()
+                checked += _expect_value(
+                    (final.get("errorCode"), final.get("executionState"),
+                     (final.get("approval") or {}).get("decision")),
+                    ("CANCELLED", "not_executed", "expired"), "取消审批终态")
+                checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "取消审批无泄漏")
+            finally:
+                release_write.set()
+                thread.join(THREAD_WAIT_SECONDS)
+        finally:
+            probe.close()
+    return checked
+
+
+def _outcome_unknown() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(
+            directory,
+            handler_result=lambda: ToolResult(
+                ok=False, command="probe_write",
+                error={"code": "TOOL_TIMEOUT", "message": "工具结果未知"}))
+        try:
+            original_request = probe.server.request
+
+            def immediate_request(method: str, params: dict[str, Any], *,
+                                  timeout: float = 300) -> Any:
+                request = original_request(method, params, timeout=timeout)
+                if method == "item/tool/requestApproval":
+                    probe.server._receive_response({
+                        "jsonrpc": "2.0", "id": request.id, "result": {"approved": True},
+                    })
+                return request
+
+            probe.server.request = immediate_request
+            result = _execute(probe, "结果未知")
+            checked += _expect_value(result.is_error, True, "结果未知保持工具失败")
+            checked += _expect_value(len(probe.handler_calls), 1, "结果未知只执行一次")
+            checked += _expect_value(probe.handler_decisions, ["approve"], "结果未知前已批准")
+            final = probe.final_item()
+            checked += _expect_value(
+                (final.get("status"), final.get("executionState"), final.get("errorCode"),
+                 (final.get("approval") or {}).get("decision")),
+                ("failed", "outcome_unknown", "TOOL_TIMEOUT", "approve"), "结果未知终态")
+            checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "结果未知无泄漏")
+        finally:
+            probe.close()
+    return checked
+
+
+def _check_behaviors() -> int:
+    return sum((
+        _before_registration_decision(),
+        _after_registration_decision(),
+        _immediate_approval(),
+        _immediate_rejection(),
+        _immediate_invalid_or_cancel(),
+        _timeout_and_interrupt(),
+        _outcome_unknown(),
+    ))
+
+
+def _check_documentation(modules: int, structures: int, behaviors: int) -> None:
+    docs = _read(DOCS)
+    marker = "### `check_approval.py`"
+    start = docs.find(marker)
+    if start < 0:
+        raise ValueError(f"{DOCS} 缺少 check_approval.py 章节")
+    end = docs.find("\n### ", start + len(marker))
+    section = docs[start:end if end >= 0 else None]
+    summary = f"共 {structures} 项结构、{behaviors} 项行为"
+    if summary not in section:
+        raise ValueError(f"{DOCS} 需说明 check_approval.py 检查 {summary}")
+    for required in ("approval_settled", "映射登记前", "映射登记后", "立即回应"):
+        if required not in section:
+            raise ValueError(f"{DOCS} 的 check_approval.py 章节缺少：{required}")
+    if f"{modules} 个模块" not in section:
+        raise ValueError(f"{DOCS} 的 check_approval.py 章节缺少模块数：{modules} 个模块")
+
+
+def check_approval() -> tuple[int, int, int]:
+    modules, structures = _check_structures()
+    behaviors = _check_behaviors()
+    _check_documentation(modules, structures, behaviors)
+    return modules, structures, behaviors
+
+
 def main() -> int:
     try:
-        modules, guards = check_approval()
+        modules, structures, behaviors = check_approval()
     except (ValueError, SyntaxError) as error:
         print(f"审批裁决边界核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"审批裁决边界一致：{modules} 个模块、{guards} 项字段与归属防护")
+    print(f"审批裁决边界一致：{modules} 个模块、{structures} 项结构、{behaviors} 项行为")
     return 0
 
 
