@@ -848,6 +848,18 @@ class _IndexedMetadataError(ValueError):
         self.thread_id = thread_id
 
 
+class _SessionHeaderVersionError(ValueError):
+    """会话头版本不受支持；刷新据此移除不可信的旧投影。"""
+
+
+def _validate_session_header_version(version: object) -> None:
+    if type(version) is int and version == 2:
+        return
+    if type(version) is int and version > 2:
+        raise _SessionHeaderVersionError("会话头版本较新，请使用兼容的应用版本")
+    raise _SessionHeaderVersionError("会话头第 1 行格式无效")
+
+
 class SessionStore:
     def __init__(self, root: Path, *, attachments_root: Path | None = None) -> None:
         self.root = Path(root).resolve()
@@ -994,6 +1006,7 @@ class SessionStore:
                 raise ValueError("会话头损坏，请保留原文件后恢复") from None
             if header.get("type") != "session" or header.get("id") != thread_id:
                 raise ValueError("会话头第 1 行格式无效")
+            _validate_session_header_version(header.get("version"))
             return header
 
     @staticmethod
@@ -1061,6 +1074,7 @@ class SessionStore:
                 pass
 
     def _write_new(self, header: dict, entries: list[dict] | None = None) -> dict:
+        _validate_session_header_version(header.get("version"))
         path = self.path_for(header["id"])
         encoded = b"".join([
             _encode_session_line(header, maximum=MAX_SESSION_HEADER_BYTES, label="会话头"),
@@ -1583,6 +1597,7 @@ class SessionStore:
         with self._lock:
             if self._delete_intent_path(thread_id).exists():
                 raise ValueError("会话正在删除，暂不可读取")
+            self.require_thread(thread_id)
 
             def read() -> tuple[dict, list[dict], bool]:
                 with self._index.connection() as connection:
@@ -2335,6 +2350,15 @@ class SessionStore:
                 if not isinstance(thread_id, str) or not _THREAD_ID.fullmatch(thread_id):
                     continue
                 try:
+                    self.require_thread(thread_id)
+                except _SessionHeaderVersionError:
+                    # 版本不受支持的旧投影由随后的刷新删除并登记，不在失效阶段
+                    # 改写其 SQLite 行。
+                    continue
+                except (OSError, ValueError):
+                    # 常规损坏或读取失败的日志仍按既有位置记录扫描策略处理。
+                    pass
+                try:
                     outdated = _log_mentions_leaf(self.root / f"{thread_id}.jsonl")
                 except FileNotFoundError:
                     continue
@@ -2357,6 +2381,12 @@ class SessionStore:
                 indexed = connection.execute("SELECT 1 FROM threads WHERE id=?", (path.stem,)).fetchone()
                 try:
                     self._index_thread(path.stem, connection)
+                except _SessionHeaderVersionError:
+                    # 不支持的会话版本不能沿用旧投影：删除派生行并登记诊断，
+                    # 让列表、搜索与恢复直接跳过；常规损坏仍走下方保留策略。
+                    self.unreadable_threads.add(path.stem)
+                    connection.execute("DELETE FROM threads WHERE id=?", (path.stem,))
+                    continue
                 except (OSError, ValueError):
                     if indexed is None:
                         # Leave an unindexed unreadable log untouched so one damaged

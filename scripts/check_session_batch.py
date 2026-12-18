@@ -4,9 +4,10 @@
 `SessionStore` 的 JSONL 是会话事实源，写入顺序决定并发下的可见性：
 `append_many` 先校验批次并完成编码，再进入唯一写事务；末尾缺换行时上限
 按 1 字节前缀计入，写前与写后各刷新一次索引投影。`append` 保持单条
-「require → 刷新 → 追加 → 刷新」。`_write_new` 只在临时文件 fsync 后
-用 `os.link` 发布完整会话。`append_attachment` 先逐行校验历史，再发布
-内容、fsync 附件目录，最后写引用行；清理只删除未被任何会话引用的摘要。
+「require → 刷新 → 追加 → 刷新」。`_write_new` 先校验会话头版本恰为整数 2，
+再构造路径并编码，且只在临时文件 fsync 后用 `os.link` 发布完整会话。
+`append_attachment` 先逐行校验历史，再发布内容、fsync 附件目录，最后写引用行；
+清理只删除未被任何会话引用的摘要。
 这里先按源码顺序固定这些边界，再用临时目录与合成 `SessionStore` 实际执行
 四个写入方法，覆盖失败路径与顺序不变量。
 """
@@ -70,6 +71,7 @@ APPEND_ORDER = (
 )
 NEW_ORDER = (
     "def _write_new(self, header: dict, entries: list[dict] | None = None) -> dict:",
+    '_validate_session_header_version(header.get("version"))',
     'path = self.path_for(header["id"])',
     'encoded = b"".join([',
     '_encode_session_line(header, maximum=MAX_SESSION_HEADER_BYTES, label="会话头"),',
@@ -391,8 +393,62 @@ def _behavior_checks() -> int:
         checked += _expect_value(path.read_bytes(), original, "冲突不覆盖")
         checked += _expect_value(list(sessions.glob(f".{thread}.jsonl.*.tmp")), [],
                                  "冲突清理临时")
-        checked += _expect_error(lambda: store._write_new({"id": "bad id"}),
+        checked += _expect_error(lambda: store._write_new(_header("bad id")),
                                  "threadId 格式无效", "非法会话号")
+        malformed_version = "会话头第 1 行格式无效"
+        newer_version = "会话头版本较新，请使用兼容的应用版本"
+        version_source = _header("aaaaaaaaaaaa")
+        missing_version = dict(version_source)
+        missing_version.pop("version")
+        version_cases = (
+            ("缺失", missing_version, malformed_version),
+            ("null", {**version_source, "version": None}, malformed_version),
+            ("true", {**version_source, "version": True}, malformed_version),
+            ("false", {**version_source, "version": False}, malformed_version),
+            ("float", {**version_source, "version": 2.0}, malformed_version),
+            ("string", {**version_source, "version": "2"}, malformed_version),
+            ("zero", {**version_source, "version": 0}, malformed_version),
+            ("one", {**version_source, "version": 1}, malformed_version),
+            ("three", {**version_source, "version": 3}, newer_version),
+            ("ninety-nine", {**version_source, "version": 99}, newer_version),
+        )
+        before_names = sorted(entry.name for entry in sessions.iterdir())
+        with store._index.connection() as connection:
+            before_ids = [row["id"] for row in connection.execute(
+                "SELECT id FROM threads ORDER BY id")]
+        trace: list[str] = []
+        original_path_for = store.path_for
+        original_encode = session_module._encode_session_line
+
+        def traced_path_for(thread_id: str) -> Path:
+            trace.append("path")
+            return original_path_for(thread_id)
+
+        def traced_encode(*args, **kwargs):
+            trace.append("encode")
+            return original_encode(*args, **kwargs)
+
+        try:
+            store.path_for = traced_path_for
+            session_module._encode_session_line = traced_encode
+            for label, header, message in version_cases:
+                trace.clear()
+                checked += _expect_error(
+                    lambda header=header: store._write_new(header),
+                    message, f"非法版本{label}")
+                checked += _expect_value(
+                    trace, [], f"非法版本{label}不构造路径或编码")
+        finally:
+            del store.path_for
+            session_module._encode_session_line = original_encode
+        checked += _expect_value(
+            sorted(entry.name for entry in sessions.iterdir()), before_names,
+            "非法版本不写文件或临时名")
+        checked += _expect_value(path.read_bytes(), original, "非法版本不改动既有会话")
+        with store._index.connection() as connection:
+            after_ids = [row["id"] for row in connection.execute(
+                "SELECT id FROM threads ORDER BY id")]
+        checked += _expect_value(after_ids, before_ids, "非法版本不写索引")
         checked += _expect_raises(
             lambda: store._write_new(_header("cccccccccccc"), [
                 {"type": "item", "id": "x", "parentId": None, "timestamp": _TIMESTAMP,
