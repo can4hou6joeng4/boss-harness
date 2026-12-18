@@ -1,3 +1,10 @@
+## 0.2.0-rc.1294 - 2026-12-18
+
+- 工作区技能与常驻说明拒绝祖先符号链接越界（[Issue #4747](https://github.com/can4hou6joeng4/boss-harness/issues/4747)）：此前 `.boss-harness` / `.boss-cli` 的祖先检查不完整，构造 `workspace/.boss-harness -> outside` 后可读取、随回合发送、替换或删除工作区外的 `SKILL.md` / `CONTEXT.md`。现在技能枚举、读取、创建、替换、删除与工作区说明读写统一经 `workspace_fs` 从已解析 workspace 根逐级以 `O_NOFOLLOW` 打开目录链，并在扫描、读取、原子发布及删除前后核对目录项类型与 `(st_dev, st_ino)`；任意一级符号链接、换名为符号链接或新目录都 fail-closed，错误不泄露外部路径。首选 `.boss-harness` 祖先符号链接或不可读时不再回退旧路径，只有首选目录缺失或被普通文件占位时才兼容真实 `.boss-cli/skills`；只读用户 / 内置技能根自身允许显式符号链接，但其子目录不跟随。标准 `dir_fd` 原语仍保留最后一次复核与最终系统调用之间的极窄并发换名窗口，已在文档中明确披露。
+- 回归与文档：新增或扩展 `check_skill_catalog.py`（232 项，含 43 项真实临时目录行为）、`check_skill_write.py`（267 项，含 54 项行为）、`check_workspace_instructions.py`（118 项）、`check_skill_context.py`（66 项）、`check_skill_sources.py`（93 项）、`check_application_helpers.py`（119 项）、`check_application_context.py`（27 项结构 / 32 项行为）、`check_application_writes.py`（49 项结构 / 81 项行为），覆盖祖先与末级链接、换名替换、缺失目录、只读来源及正常读写；同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：候选分支通过完整 367 项 `npm run check`、`npm run typecheck`、`npm run build`、`git diff --check` 与真实文件系统探针；隔离变异探针中移除 `O_NOFOLLOW`、移除目录项校验、恢复 `is_dir()` 回退或把受控祖先交给 `resolve()` 均被对应检查拦截。未执行真实 Electron 桌面交互、Linux / Windows 整机或真实招聘平台验证。
+- 源码候选更新为 npm `0.2.0-rc.1294` 和 Python `0.2.0rc1294`。本条不代表已发布。
+
 ## 0.2.0-rc.1293 - 2026-12-18
 
 - 对齐上游 `boss-agent-cli` 4.0.0 招聘工具契约（[Issue #4743](https://github.com/can4hou6joeng4/boss-harness/issues/4743)）：`boss_hr_greet` 的必填 `lid` 允许空串与纯空白并仍原样传递 `--lid=`，缺失 `lid` 或其它必填字段空白继续拒绝；浏览器来源白名单、启动自检、协议类型、桌面连接报告与设置页补齐上游 `httpx-only`（不打开浏览器、不读取存储凭据，需要页面通道的能力由上游返回 `BROWSER_DISABLED`）；Windows 子进程环境复制后设置 `BOSS_MCP_LITERAL_ARGV=1`，避免 Click 二次展开 `*` / `@`，非 Windows 不设置该变量且不修改父环境。业务允许清单、审批边界与既有 JSON 信封校验保持不变。

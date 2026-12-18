@@ -178,6 +178,10 @@ def _expect_rpc(call, code: int, message: str, data: dict, label: str) -> int:
     raise ValueError(f"上下文入口行为变化 {label}：期望 RpcError({code})，实际未抛出")
 
 
+def _snapshot(path: Path) -> tuple[bytes, int]:
+    return path.read_bytes(), os.lstat(path).st_mtime_ns
+
+
 def _seed(service: ApplicationService, thread_id: str) -> None:
     service.sessions.record_turn(thread_id, "turn-1", "completed")
     service.sessions.append(thread_id, Entry(type="item", payload={"kind": "userMessage",
@@ -211,6 +215,34 @@ def _instructions_checks() -> int:
             read = service.on_context_instructions_read({})
             checked += _expect_value((read["content"], read["status"], read["bytes"]),
                                      ("招聘助手说明", "loaded", 18), "说明回读")
+        finally:
+            service.close()
+
+    # 首选 .boss-harness 是符号链接：读取固定不可读，保存拒绝且不触达外部目标。
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        outside = workspace.root / "outside-context"
+        outside.mkdir()
+        external = outside / "CONTEXT.md"
+        external.write_text("外部说明", encoding="utf-8")
+        before = _snapshot(external)
+        (workspace.workspace / ".boss-harness").symlink_to(
+            outside, target_is_directory=True)
+        service = workspace.service()
+        try:
+            read = service.on_context_instructions_read({})
+            checked += _expect_value(
+                (read["path"], read["pathPreferred"], read["content"],
+                 read["status"], read["bytes"]),
+                (".boss-harness/CONTEXT.md", ".boss-harness/CONTEXT.md", "",
+                 "unreadable", None), "祖先链接说明读取")
+            checked += _expect_rpc(
+                lambda: service.on_context_instructions_write({"content": "篡改"}),
+                -32004, "工作区说明写入失败：目标目录不是普通目录",
+                {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"},
+                "祖先链接说明写入拒绝")
+            checked += _expect_value(_snapshot(external), before,
+                                     "祖先链接外部说明不变")
         finally:
             service.close()
     return checked
@@ -249,6 +281,33 @@ def _context_checks() -> int:
                                      "预览请求")
             checked += _expect_error(lambda: service.on_context_read({"threadId": "000000000000"}),
                                      "会话不存在", "未知线程")
+        finally:
+            service.close()
+
+    # 祖先 .boss-harness 是符号链接：上下文预算只标记不可读，不把外部说明送入请求。
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        outside = workspace.root / "outside-context"
+        outside.mkdir()
+        external = outside / "CONTEXT.md"
+        external.write_text("外部秘密内容", encoding="utf-8")
+        before = _snapshot(external)
+        (workspace.workspace / ".boss-harness").symlink_to(
+            outside, target_is_directory=True)
+        service = workspace.service()
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            result = service.on_context_read({"threadId": thread_id})
+            checked += _expect_value(
+                result["workspaceInstructions"],
+                {"path": ".boss-harness/CONTEXT.md", "status": "unreadable",
+                 "bytes": None, "limitBytes": 8192},
+                "祖先链接上下文说明投影")
+            checked += _expect_value(
+                "外部秘密内容" in json.dumps(result, ensure_ascii=False), False,
+                "祖先链接外部说明未进入上下文")
+            checked += _expect_value(_snapshot(external), before,
+                                     "祖先链接外部说明不变")
         finally:
             service.close()
     return checked

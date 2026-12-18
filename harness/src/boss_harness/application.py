@@ -66,6 +66,7 @@ from boss_harness.task_ownership import (queue_snapshot, recovery_policy,
                                          resolve_compaction_relation, resolve_queue_relation,
                                          turn_snapshot, user_message_refs)
 from boss_harness.turn_limits import model_request_limit, model_request_limit_from_environment
+from boss_harness.workspace_fs import directory_state
 from boss_harness.workspace_instructions import WorkspaceInstructions
 
 DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300.0
@@ -89,10 +90,24 @@ MODEL_CALLS_DISABLED = "当前进程已显式禁用模型调用（provider=none�
 
 
 def _skill_catalog_root(workspace: Path) -> Path:
-    """工作区技能目录：旧目录存在而新目录没有时回退，避免升级后技能凭空消失。"""
+    """工作区技能目录：仅旧目录是普通目录且新目录缺失或为文件占位时回退。
+
+    首选祖先目录为符号链接、不可访问或类型变化时固定首选，交给 SkillCatalog
+    fail closed；不能因 ``is_dir()`` 跟随链接或回退旧路径而掩盖被拒绝的路径。
+    """
     legacy = workspace / ".boss-cli" / "skills"
     preferred = workspace / ".boss-harness" / "skills"
-    return legacy if legacy.is_dir() and not preferred.is_dir() else preferred
+    preferred_state = directory_state(workspace, (".boss-harness", "skills"))
+    if preferred_state == "directory":
+        return preferred
+    if preferred_state not in {"missing", "not_directory"}:
+        return preferred
+    legacy_state = directory_state(workspace, (".boss-cli", "skills"))
+    if legacy_state == "directory":
+        return legacy
+    if legacy_state in {"symlink", "unreadable", "changed", "unsupported"}:
+        return legacy
+    return preferred
 
 
 def _relative_workspace_path(path: Path, workspace: Path) -> str:
@@ -415,7 +430,8 @@ class ApplicationService:
             # `~/.boss-harness/skills`），随包内置最低；工作区同名技能覆盖两者。
             self.skills = SkillCatalog(skills_root,
                                        builtin_root=Path(__file__).resolve().parent / "builtin_skills",
-                                       user_root=state_dir.parent / "skills")
+                                       user_root=state_dir.parent / "skills",
+                                       workspace=self.workspace)
             self.skills_root = _relative_workspace_path(skills_root, self.workspace)
             self.workspace_instructions = WorkspaceInstructions(self.workspace)
             self.attachments = AttachmentStore(self.sessions, state_dir / "attachments", self.workspace,
