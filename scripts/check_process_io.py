@@ -2,19 +2,23 @@
 """对照子进程输出捕获的溢出、失败与收尾口径。
 
 `BoundedProcessOutput` 用三个 daemon 线程读取 stdout / stderr 并向 stdin 写入：
-读取在共享字节上限处设置 `overflow` 并停止，任一操作抛异常设置 `failed`，全部
-线程结束后设置 `done`；`join` 只做有界等待，`alive` 报告是否仍有已启动且存活
-的线程，`close_unstarted` 只关闭尚未启动线程对应的管道。本脚本用本地 Python
-子进程与自定义流做行为对照，不访问网络、模型或招聘平台。
+POSIX 真实管道切换为非阻塞并按 `select` 轮询，所有线程共享同一条单调截止时间；
+内存流在共享上限处停止，真实管道溢出后继续排空到 EOF 且不再保存字节。任一操作
+抛异常设置 `failed`，全部线程结束后设置 `done`；`join` 只做共享截止时间内的
+有界等待，`settled` 区分正常收尾与 `abort()` 放弃等待管道 EOF，`alive` 报告是否
+仍有已启动且存活的线程，`close_unstarted` 只关闭尚未启动线程对应的管道。本脚本
+用本地 Python 子进程、真实管道与自定义流做行为对照，不访问网络、模型或招聘平台。
 """
 
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/process_io.py"
@@ -23,16 +27,30 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.process_io import BoundedProcessOutput  # noqa: E402
 
 READ_ORDER = (
+    "descriptor = self._descriptor(stream)",
+    "if descriptor is None:",
     "while not self.overflow.is_set():",
     "chunk = stream.read1(self.CHUNK_BYTES)",
     "if not chunk:",
+    "if not self._record(chunk, destination):",
+    "os.set_blocking(descriptor, False)",
+    "while not self._stop.is_set():",
+    "select.select([descriptor], [], [], self.POLL_SECONDS)",
+    "chunk = os.read(descriptor, self.CHUNK_BYTES)",
+    "except BlockingIOError:",
+    "if not chunk:",
+    "if self.overflow.is_set():",
+    "if not self._record(chunk, destination):",
+    "stream.close()",
+)
+
+RECORD_ORDER = (
     "with self._lock:",
     "if self.overflow.is_set():",
     "if self._bytes + len(chunk) > self._limit:",
     "self.overflow.set()",
     "self._bytes += len(chunk)",
     "destination.extend(chunk)",
-    "stream.close()",
 )
 
 RUN_ORDER = (
@@ -48,19 +66,46 @@ RUN_ORDER = (
 )
 
 WRITE_ORDER = (
-    'stream.write(text.encode("utf-8"))',
+    'payload = text.encode("utf-8")',
+    "descriptor = self._descriptor(stream)",
+    "if descriptor is None:",
+    "stream.write(payload)",
     "stream.flush()",
     "except BrokenPipeError:",
-    "pass",
-    "finally:",
+    "os.set_blocking(descriptor, False)",
+    "while offset < len(payload) and not self._stop.is_set():",
+    "select.select([], [descriptor], [], self.POLL_SECONDS)",
+    "written = os.write(descriptor, payload[offset:offset + self.CHUNK_BYTES])",
+    "except BlockingIOError:",
+    "offset += written",
+    "stream.flush()",
+    "except BrokenPipeError:",
     "stream.close()",
 )
 
+DESCRIPTOR_ORDER = (
+    'if os.name != "posix":',
+    "descriptor = stream.fileno()",
+    "except (AttributeError, OSError, ValueError):",
+    "return descriptor if isinstance(descriptor, int) else None",
+)
+
 JOIN_ORDER = (
+    "if deadline is None:",
+    "deadline = time.monotonic() + max(0.0, timeout)",
     "for thread in self._threads:",
     "if thread.ident is not None:",
-    "thread.join(timeout)",
+    "thread.join(max(0.0, deadline - time.monotonic()))",
     "return not self.alive()",
+)
+
+SETTLED_ORDER = (
+    "return not self.alive() and not self._abandoned",
+)
+
+ABORT_ORDER = (
+    "self._abandoned = True",
+    "self._stop.set()",
 )
 
 ALIVE_ORDER = (
@@ -163,6 +208,16 @@ class _Blocking:
         self.closed = True
 
 
+class _BlockingWriter(_Writer):
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = threading.Event()
+
+    def write(self, chunk: bytes) -> None:
+        self.gate.wait(5)
+        self.data += chunk
+
+
 class _FakeProcess:
     def __init__(self, stdout, stderr, stdin=None) -> None:
         self.stdout = stdout
@@ -174,17 +229,28 @@ def check_process_io() -> int:
     source = _read(MODULE)
     tree = ast.parse(source)
     checked = _ordered(READ_ORDER, _method(tree, source, "_read"), "_read")
+    checked += _ordered(RECORD_ORDER, _method(tree, source, "_record"), "_record")
     checked += _ordered(RUN_ORDER, _method(tree, source, "_run"), "_run")
     checked += _ordered(WRITE_ORDER, _method(tree, source, "_write"), "_write")
+    checked += _ordered(DESCRIPTOR_ORDER, _method(tree, source, "_descriptor"), "_descriptor")
     checked += _ordered(JOIN_ORDER, _method(tree, source, "join"), "join")
+    join_method = _method(tree, source, "join")
+    if "thread.join(timeout)" in join_method:
+        raise ValueError("进程输出捕获行为变化 join：仍按线程重复等待完整 timeout")
+    checked += 1
+    checked += _ordered(SETTLED_ORDER, _method(tree, source, "settled"), "settled")
+    checked += _ordered(ABORT_ORDER, _method(tree, source, "abort"), "abort")
     checked += _ordered(ALIVE_ORDER, _method(tree, source, "alive"), "alive")
     checked += _ordered(CLOSE_ORDER, _method(tree, source, "close_unstarted"), "close_unstarted")
     init = _method(tree, source, "__init__")
     checked += _ordered((
         "CHUNK_BYTES = 64 * 1024",
+        "POLL_SECONDS = 0.05",
     ), source, "CHUNK_BYTES")
     checked += _ordered((
         "self._remaining = 2 + (stdin is not None)",
+        "self._stop = threading.Event()",
+        "self._abandoned = False",
         'threading.Thread(target=self._run, args=(self._read, process.stdout, self.stdout)',
         'threading.Thread(target=self._run, args=(self._read, process.stderr, self.stderr)',
         "self._threads.append(threading.Thread(target=self._run,",
@@ -258,6 +324,66 @@ def check_process_io() -> int:
     checked += _expect(guard.join(5), True, "释放后收尾")
     checked += _expect((guard.alive(), guard.done.is_set(), blocking.closed),
                        (False, True, True), "收尾状态")
+    # 行为：三个阻塞流共享同一条截止时间，不按线程线性放大等待。
+    stdout, stderr, writer = _Blocking(), _Blocking(), _BlockingWriter()
+    guard = BoundedProcessOutput(_FakeProcess(stdout, stderr, writer), "payload", 1024)
+    guard.start()
+    started = time.monotonic()
+    joined = guard.join(0.25)
+    elapsed = time.monotonic() - started
+    checked += _expect((joined, elapsed < 0.55), (False, True), "多流共享截止时间")
+    checked += _expect((guard.alive(), guard.settled()), (True, False), "共享截止时间后未确认收尾")
+    stdout.gate.set()
+    stderr.gate.set()
+    writer.gate.set()
+    checked += _expect(guard.join(2), True, "释放多流后收尾")
+    checked += _expect((guard.alive(), guard.settled(), guard.done.is_set(), writer.closed),
+                       (False, True, True, True), "多流释放后收尾状态")
+    # 行为：真实管道被后代持有且写入背压时，abort 让全部 I/O 线程退出，
+    # 但 settled 仍为假，不能把放弃读取当作完整收尾。
+    if os.name == "posix":
+        stdout_read, stdout_write = os.pipe()
+        stderr_read, stderr_write = os.pipe()
+        stdin_read, stdin_write = os.pipe()
+        streams = []
+        guard = None
+        try:
+            stdout_stream = os.fdopen(stdout_read, "rb", buffering=0)
+            streams.append(stdout_stream)
+            stderr_stream = os.fdopen(stderr_read, "rb", buffering=0)
+            streams.append(stderr_stream)
+            stdin_stream = os.fdopen(stdin_write, "wb", buffering=0)
+            streams.append(stdin_stream)
+            guard = BoundedProcessOutput(
+                _FakeProcess(stdout_stream, stderr_stream, stdin_stream),
+                "x" * (2 * 1024 * 1024),
+                1024,
+            )
+            guard.start()
+            time.sleep(0.1)
+            checked += _expect(guard.join(0.1), False, "真实管道阻塞有界等待")
+            checked += _expect(guard.settled(), False, "真实管道超时未确认收尾")
+            guard.abort()
+            checked += _expect(guard.join(2), True, "真实管道中止后线程退出")
+            checked += _expect((guard.alive(), guard.settled(), guard.done.is_set(), guard.failed),
+                               (False, False, True, False), "真实管道中止状态")
+            leaked = [thread.name for thread in threading.enumerate()
+                      if thread.name.startswith("boss-cli-") and thread.is_alive()]
+            checked += _expect(leaked, [], "真实管道中止无线程泄漏")
+        finally:
+            if guard is not None and guard.alive():
+                guard.abort()
+                guard.join(2)
+            for stream in streams:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+            for descriptor in (stdout_write, stderr_write, stdin_read):
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
     # 行为：close_unstarted 只关闭未启动线程对应的管道。
     stdout, stderr, writer = _Recorder(), _Recorder(), _Writer()
     guard = BoundedProcessOutput(_FakeProcess(stdout, stderr, writer), "x", 1024)
