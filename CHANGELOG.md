@@ -2,8 +2,12 @@
 
 - 延迟推送先忽略已销毁窗口（[Issue #4904](https://github.com/can4hou6joeng4/boss-harness/issues/4904)）：`sendToTrustedMainFrameWhenLoaded()` 此前在检查窗口销毁状态前就读取 `window.webContents.isLoadingMainFrame()`。Electron 45.7.0 中窗口销毁后访问 `window.webContents` 会抛出 `TypeError: Object has been destroyed`，与“销毁窗口不会抛出”的文档承诺不符。现在先检查 `window.isDestroyed()`，在 `try/catch` 中获取 `webContents`，再检查其销毁状态，并在注册、加载查询与 `did-finish-load` 交付全程复用同一引用；销毁竞态下静默返回，不注册监听、不发送。
 - 回归与文档：`scripts/check_desktop_security.py` 增加 getter 抛错、注册前已销毁、加载中销毁与 `webContents` 已销毁用例，断言不抛异常、不注册监听、不发送；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
-- 验证：定向运行 `scripts/check_desktop_security.py`、`scripts/check_platform_login.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check` 通过。仅使用本地 Electron 替身与合成事件，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
-- 源码候选更新为 npm `0.2.0-rc.1325` 和 Python `0.2.0rc1325`。本条是源码候选准备记录，不代表已发布。
+- 验证（#4904）：定向运行 `scripts/check_desktop_security.py`、`scripts/check_platform_login.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check` 通过。仅使用本地 Electron 替身与合成事件，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
+- 准备自实际预发布 [`v0.2.0-rc.1303`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1303) 以来的候选交付（[Issue #4874](https://github.com/can4hou6joeng4/boss-harness/issues/4874)），聚合 rc.1304–rc.1324 的 16 次源码合入；其中 rc.1304 为 rc.1303 发布后状态同步，不计入 15 项用户可见候选。逐项主题：rc.1304 同步 rc.1303 发布状态与复验记录；rc.1305 SQLite 损坏、缺列或锁定的索引修复备份不再阻断删除恢复与内核启动；rc.1306 增加不入模型历史的 `model_attempt` 模型尝试审计条目；rc.1307 CLI 收尾共享单一截止时间并加固 POSIX 管道轮询；rc.1308 冻结快照构建期间保留状态目录所有权；rc.1309 工作区说明与技能正文不再以系统指令角色注入；rc.1310 将 `boss_hr_resume` 纳入逐次审批与只读排除；rc.1313 拒绝 OpenAI Responses 同类型输出项复用 `output_index`；rc.1317 去重 OpenAI 正常完成流结束事件；rc.1318 严格校验 Anthropic 生命周期事件；rc.1319 摘要前对超大工具结果和超长材料做确定性预算投影；rc.1320 统一状态目录、工具计数、RPC 名称与文档入口口径；rc.1321 高 fd 检查兼容低 `RLIMIT_NOFILE`；rc.1322 CLI 收尾的 abort 宽限纳入共享截止时间；rc.1323 主窗口拦截主框架服务端重定向并限制推送对象；rc.1324 明文导出须由主进程独立确认。
+- 本发布准备 PR 在 #4906 已建立 rc.1325 候选号的基础上，只汇总版本、CHANGELOG 与发布记录，不额外改动运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 同时修复 [Issue #4867](https://github.com/can4hou6joeng4/boss-harness/issues/4867)：将 rc.1317 条目末尾的陈旧 npm / Python 候选号改为 rc.1317，并补齐该条与 rc.1313 之间的空行；该条其他行为与验证记录不变。
+- 验证：release 分支 rebase 到含 #4906 的 rc.1325 基线后，完整 `npm run check`（367 个脚本）、`npm run typecheck`、`npm run build` 与 `git diff --check` 均通过，`npm run check` 最终版本行输出 `0.2.0rc1325`；隔离 wheel / sdist 预演结果记录于 PR。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1325` 和 Python `0.2.0rc1325`。本条是发布准备记录，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
 
 ## 0.2.0-rc.1324 - 2026-12-18
 
@@ -56,7 +60,8 @@
 - OpenAI 正常完成流结束事件去重（[Issue #4831](https://github.com/can4hou6joeng4/boss-harness/issues/4831)）：`OpenAIResponsesProvider._stream_once()` 此前已在 `response.output_item.done` 为文本 / 思考项发出 `text_end` / `thinking_end`，又会在 `response.completed` / `response.incomplete` 遍历终态输出时对同一 `output_index` 重复发出结束事件，破坏 `start → delta* → end` 的单终态契约。现在终态补齐逻辑仅在输出项尚未关闭时发出结束事件；缺少完成项的兼容路径仍由终态补齐唯一结束事件，已由完成项收尾的块不再重复结束；撤回块、混合输出、工具调用身份与参数、失败 / 取消边界及终态一致性校验保持不变。
 - 回归与文档：`scripts/check_openai_stream.py` 扩至 97 项结构、120 项行为，使用假 SDK 与合成事件覆盖正常、仅终态、缺少完成项的文本与思考流、混合输出、失败和取消路径及终态一致性；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：定向执行 `scripts/check_openai_stream.py`（97 项结构、120 项行为）、`scripts/check_openai_responses.py`、`scripts/check_retry.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用假 SDK、合成事件与离线检查，未调用真实模型、真实招聘平台或 Electron 桌面。
-- 源码候选更新为 npm `0.2.0-rc.1312` 和 Python `0.2.0rc1312`。本条是源码候选准备记录，不代表已发布。
+- 源码候选更新为 npm `0.2.0-rc.1317` 和 Python `0.2.0rc1317`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1313 - 2026-12-18
 
 - OpenAI Responses 同类型输出项复用 `output_index` 拒绝（[Issue #4833](https://github.com/can4hou6joeng4/boss-harness/issues/4833)）：`OpenAIResponsesProvider._stream_once()` 在处理 `response.output_item.added` 时此前仅拒绝跨类型索引复用，同类型 `message` / `reasoning` 输出项再次使用同一 `output_index` 会覆盖既有缓冲区并重复发出 `text_start` / `thinking_start`。现在受支持的 `reasoning` / `message` / `function_call` 输出项在对应索引已有活动项或已关闭时均按协议错误收敛为脱敏 `error` 事件，不产出 `done`；不依赖 `item.id` 去重，缺失或变化标识同样拒绝，且索引复用守卫先于缓冲赋值与开始事件。合法多输出项交错流（含不同类型与独立索引的同类型项）逐事件保持不变。
