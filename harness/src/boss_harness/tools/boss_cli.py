@@ -29,10 +29,11 @@ _COMMAND_INDEX = {"1.0": 0, "2.0": 1}
 MAX_CLI_OUTPUT_BYTES = 16 * 1024 * 1024
 # 直接子进程退出后留给读取线程排空管道的窗口；超过它仍无 EOF 就视为后代持有管道。
 CHILD_EXIT_DRAIN_SECONDS = 0.5
-# 收尾阶段（终止进程组、等待 I/O 线程）共享的单调截止时间；避免多个阻塞流或
-# 重复收尾把等待预算线性放大。
+# 收尾阶段（终止进程组、等待 I/O 线程）共享的唯一单调截止时间；避免多个阻塞流、
+# abort 后线程退出等待或重复收尾把等待预算线性放大。
 TEARDOWN_TIMEOUT_SECONDS = 1.0
-# 放弃等待管道 EOF 后，留给可中断 I/O 线程退出轮询的短窗口。
+# 放弃等待管道 EOF 前预留的子窗口，不超过共享截止时间内的剩余预算；可中断的
+# POSIX I/O 线程在这段窗口内退出轮询。
 ABORT_GRACE_SECONDS = 0.25
 MAX_ENVELOPE_JSON_DEPTH = 64
 
@@ -578,7 +579,13 @@ class BossCliTool:
     @staticmethod
     def _finish_output(output: BoundedProcessOutput, deadline: float) -> bool:
         """在共享截止时间前确认 I/O 线程收尾；仅 POSIX 管道能由 abort() 打断。"""
-        output.join(deadline=deadline)
+        # 管道可能永远等不到 EOF（例如逃逸后代仍持有它）；abort() 只能让可中断
+        # 的 POSIX I/O 线程停止。宽限窗口必须从共享截止时间的剩余预算中预留，
+        # 不能在共享时间耗尽后再另起一段等待。
+        remaining = max(0.0, deadline - time.monotonic())
+        grace_budget = min(ABORT_GRACE_SECONDS, remaining)
+        first_deadline = deadline - grace_budget
+        output.join(deadline=first_deadline)
         settled = output.settled()
         if settled:
             return True
@@ -586,7 +593,7 @@ class BossCliTool:
         # interruptible POSIX workers to exit; blocking fallbacks may remain
         # alive, and abandoning a pipe is never a confirmed complete capture.
         output.abort()
-        output.join(deadline=time.monotonic() + ABORT_GRACE_SECONDS)
+        output.join(deadline=deadline)
         return False
 
     @classmethod

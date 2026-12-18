@@ -1,3 +1,10 @@
+## 0.2.0-rc.1322 - 2026-12-18
+
+- CLI 收尾的 abort 宽限纳入共享截止时间（[Issue #4863](https://github.com/can4hou6joeng4/boss-harness/issues/4863)）：`BossCliTool._finish_output()` 此前在共享 1 秒截止时间耗尽后又以 `time.monotonic() + ABORT_GRACE_SECONDS` 另起 0.25 秒等待。现在从 `begin_teardown()` 建立的同一截止时间剩余预算中预留最多 0.25 秒供 `abort()` 后的 I/O 线程退出，两次 `join` 均不越过共享截止时间，`TEARDOWN_TIMEOUT_SECONDS = 1.0` 真正覆盖 `_terminate` 与 I/O 线程收尾。未确认收尾仍返回「CLI 收尾未确认」且不解析未完成缓冲，正常退出、取消、超时、输出溢出与启动失败路径语义不变。
+- 回归与文档：`scripts/check_boss_cli_call.py` 扩至 155 项结构、116 项行为，新增 `_finish_output` 截止时间替身检查，以及 POSIX 上忽略 SIGTERM、17 MiB 输出、2 MiB stdin 背压且逃逸后代持有三路管道的真实收尾探针；断言第二次 `join` 截止时间不越过共享截止时间、收尾阶段不超过 1 秒、进程组与 I/O 线程无泄漏，并收紧既有逃逸后代路径的耗时上界。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_boss_cli_call.py`（155 项结构、116 项行为）、`scripts/check_process_io.py`、`scripts/check_harness_tools.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；真实逃逸后代探针修复后收尾约 0.80 秒、回退实现约 1.05 秒。未执行完整 `npm run check`、`npm run typecheck` 与 `npm run build`，交由 PR 最新 head 的 GitHub CI 验收；未验证 Windows / 非 POSIX 行为，未调用真实招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1322` 和 Python `0.2.0rc1322`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1321 - 2026-12-18
 
 - 高 fd 检查兼容低 `RLIMIT_NOFILE`（[Issue #4864](https://github.com/can4hou6joeng4/boss-harness/issues/4864)）：`scripts/check_process_io.py` 的 `_high_fd_checks()` 在 POSIX 下先读取 `RLIMIT_NOFILE`；soft limit 低于高 fd 测试所需值时，在 hard limit 允许范围内临时提升，并在检查结束（含异常路径）恢复原 soft limit。hard limit 不足以容纳两个 fd ≥ 1104、无法调整限制、非 POSIX 或缺少 `fcntl` / `resource` 时，输出明确跳过原因并以成功状态跳过该子项；原有高编号真实管道端到端读写与 `select.poll` 断言保持不变，不回退为低 fd。README 保持稳定事实与导航，不追加版本更新说明。
