@@ -1,3 +1,10 @@
+## 0.2.0-rc.1363 - 2026-12-18
+
+- 存在未执行工具时批次状态不得标为完成（[Issue #4804](https://github.com/can4hou6joeng4/boss-harness/issues/4804)）：`TurnRunner` 此前仅用结果数量判断整批工具已收尾；生命周期 hook 在第二个调用前触发取消时，第二个条目虽已持久化为 `not_executed`，批次仍会写入 `completed`。现在串行与并行收尾都以 `_SettledToolCall` 同时携带模型结果与持久化的实际 `executionState`，`_tool_batch_completed` 仅在预期调用全部为 `completed` / `failed` 时返回真，`_record_completed_tool_batch` 是唯一写入完成状态的入口；任一 `not_executed`、`not_approved`、`outcome_unknown` 或缺失结果都保留 `started`，与续接预检的终态门槛一致。
+- 回归与文档：`scripts/check_turn_stream.py` 新增 9 个真实工具批次场景，覆盖串行 / 并行 hook 取消第二个调用、串行 / 并行末个调用完成后取消、hook 策略拒绝、串行 / 并行参数无效导致部分执行、串行 / 并行全部完成；逐项核对持久 `tool_batch`、工具条目的 `status` / `executionState` / `errorCode`、`before_tool_call` 与 `after_tool_call` 观察及真实 `_turn_continuation_plan`，并以 6 项判定矩阵固定 `_tool_batch_completed`。同步 `scripts/check_loop_guard.py` 的结果消息结构断言与 `docs/TECHNICAL_REFERENCE.md`，当前为 147 项结构、152 项行为。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_turn_stream.py`、`scripts/check_execution_status.py`、`scripts/check_tool_results.py`、`scripts/check_harness_tools.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；隔离变异探针仅把 `_tool_batch_completed` 替换为旧的 `len(results) == call_count`，回归在“串行 hook 取消第二个调用”的批次状态处按预期失败。仅使用假 provider、真实生命周期 hook 与临时会话，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1363` 和 Python `0.2.0rc1363`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1329 - 2026-12-18
 
 - 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。
