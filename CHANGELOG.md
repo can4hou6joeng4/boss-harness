@@ -1,3 +1,10 @@
+## 0.2.0-rc.1302 - 2026-12-18
+
+- 模型重试通知边界统一脱敏（[Issue #4809](https://github.com/can4hou6joeng4/boss-harness/issues/4809)，[PR #4813](https://github.com/can4hou6joeng4/boss-harness/pull/4813)）：`TurnRunner._stream_round` 此前将 provider 流里的 `retry_start.error` 与 `retry_end.error` 直接写入 `model/retryStarted.errorMessage`、`model/retryEnded.finalError`；内置 provider 虽会预脱敏，但宿主边界仍信任任意 provider 的原始错误文本，合成或异常 provider 可把凭据形态文本送入实时通知。现在两条通知在发送前都经 `safe_error()` 脱敏；空错误回退、取消文案「请求已取消」、失败文案「模型请求失败」及重试判定、退避、恢复预算、回合终态与 JSON-RPC 协议均不变。
+- 回归与文档：扩展 `scripts/check_turn_stream.py`，用合成 provider 与合成凭据验证重试起点、重试终点及最终错误通知均不含凭据形态文本；同步 `docs/TECHNICAL_REFERENCE.md` 的检查说明与计数。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支通过 `check_turn_stream.py`（124 项）、`check_retry.py`（178 项）、`check_errors.py`（261 项）、`check_secret.py`（492 项）、`check_model_retry.py`、`check_turn_continuation.py`、OpenAI / Anthropic provider 回归、版本 / 发布文档 / 链接 / 稳定事实 / 源码与 CI 覆盖 / 离线边界检查及 `git diff --check`。隔离变异探针仅撤销 `agent.py` 的边界脱敏后，静态断言以 exit 2 拒绝，行为断言以 exit 1 失败（实际通知含合成凭据），恢复后通过。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收，本轮未在本地重复执行。未执行真实模型、真实招聘平台、真实 Electron 交互或独立安装包验收。
+- 源码候选更新为 npm `0.2.0-rc.1302` 和 Python `0.2.0rc1302`。本条是源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1301 - 2026-12-18
 
 - Anthropic 流终止失败关闭（[Issue #4785](https://github.com/can4hou6joeng4/boss-harness/issues/4785)）：在保留 rc.1299 上下文窗口超限与未知停止原因分类的基础上，`AnthropicProvider._stream_once()` 现在要求内容块索引为非负整数且按顺序开始，关闭事件只能针对尚未关闭的已开始块，开始下一块前必须已关闭前一块，`message_delta` 后不再接受内容块事件，正常完成前所有已开始文本 / 思考块均已关闭且工具块通过收尾校验；`message_stop` 前必须收到 `message_delta` 及非空、无首尾空白的字符串停止原因。缺失或非法停止原因与未关闭内容块、关闭未开始块及索引 / 顺序异常均按既有脱敏 `error` 事件收敛，不产出 `done`、不重试且不消耗恢复预算；已生成内容后的错误语义与合法停止原因保持不变。
