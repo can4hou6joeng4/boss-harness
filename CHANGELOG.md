@@ -1,3 +1,10 @@
+## 0.2.0-rc.1345 - 2026-12-18
+
+- 清理、删除与失败回退后按实际对象维护附件配额（[Issue #4767](https://github.com/can4hou6joeng4/boss-harness/issues/4767)）：`AttachmentStore` 启动时先在同一共享写事务内清理 `tmp-` 中断残留，再全量校验并统计实际保留对象，临时文件不再先计入配额；附件目录按规范化真实路径共享增量账本与删除观察者，根创建后按父目录实际条目名合并相对路径、尾分隔符、符号链接与大小写别名，且不依赖会在临时目录删除后复用的 inode，跨实例新增、拒绝与删除即时同步，避免旧基线突破上限。构造时进一步核对附件根与所属 `SessionStore.attachments_root` 一致，并禁止同一附件目录归属不同会话根或同一会话根切换附件目录，避免跨 `SessionStore` 共享根绕过配额或删除仍被其他存储引用的对象。会话删除与发布失败回退只在对象实际 `unlink` 后按原文件逻辑长度释放配额；仍有共享引用、对象缺失或清理失败时保持占用；JSONL 已追加而索引刷新失败时继续保留真实占用，重启后按清理临时文件后的全量扫描重新校准。附件大小上限、保留目录规则与真实平台行为不变。
+- 回归与文档：`scripts/check_attachment_add.py` 扩至 135 项结构 / 配额边界与 155 个行为场景，使用真实 `SessionStore` / `AttachmentStore` 覆盖启动清理、删除释放、发布后回退、索引失败、重启恢复、并发新增与删除，以及默认布局、根不一致 / 空根 / 非路径根拒绝、不存在目标根、相对路径与尾分隔符、符号链接与大小写别名、跨会话根共享根、同一会话根切换根、两个 `SessionStore` 同根共享配额、双实例并发启动与最后配额位争抢；`scripts/check_attachments.py` 的 48 项防护与 47 个行为场景补充规范化路径观察者、删除通知、去重与同根跨实例共享，`check_session_batch.py` 固定无嵌套锁的临时清理 helper。同步 `docs/TECHNICAL_REFERENCE.md` 的检查计数与持久附件说明；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_attachment_add.py`（135 项结构 / 配额边界、155 个行为场景）、`scripts/check_attachments.py`（48 项防护、47 个行为场景）、`scripts/check_attachment_read.py`（102 项校验、56 个行为场景）、`scripts/check_session_batch.py`（104 项校验、64 个行为场景）、`scripts/check_versions.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、合成会话与附件对象，未在真实招聘平台、真实会话或独立桌面安装包验证。
+- 源码候选更新为 npm `0.2.0-rc.1345` 和 Python `0.2.0rc1345`。本条不代表已发布。
+
 ## 0.2.0-rc.1334 - 2026-12-18
 
 - 关闭重试退避中的模型流会归还尚未提交的恢复预算（[Issue #4787](https://github.com/can4hou6joeng4/boss-harness/issues/4787)）：`OpenAIResponsesProvider._stream()` 与 `AnthropicProvider._stream()` 此前只在 `_abort_event.wait()` 返回真时释放已预留的模型恢复额度；调用方在收到 `retry_start` 后关闭生成器（`stream.close()` / `GeneratorExit`）、等待中取消或异常退出时，预留会永久停留在 `reserved`，使后续回合共享的恢复预算永久少一次。现在两家 provider 都用 `try/finally` 统一结算：仅释放尚未提交的预留，已 `commit()` 的预留保持消耗；正常重试、`Retry-After` 上限、退避时长、请求协议与 `release()` 幂等语义不变。

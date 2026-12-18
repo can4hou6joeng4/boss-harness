@@ -7,29 +7,36 @@
 2 MiB + 1。正文必须是 UTF-8，摘要为 SHA-256。`_publish_object` 先查重，再按
 增量计数判定字节与对象两项配额；候选文件为 `tmp-` + uuid，独占创建、fsync 后
 `os.replace` 发布，记账完成才回调，finally 清理临时名。`add` 在发布之后失败时
-清理未引用对象，只有清理成功才回退计数。这里先按源码顺序固定这些边界，再用
-临时工作区与合成会话实际执行 `add`、配额判定与对象校验。
+清理未引用对象；配额只由实际发布与删除记账，引用仍在时继续占用。这里先按
+源码顺序固定这些边界，再用临时工作区、合成会话与真实 `SessionStore` 执行
+`add`、配额判定、删除释放、失败回退、重启与并发一致性校验。
 """
 
 from __future__ import annotations
 
 import ast
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = "harness/src/boss_harness/resources.py"
+SESSION = "harness/src/boss_harness/session.py"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
+import boss_harness.session as session_module  # noqa: E402
 from boss_harness.resources import (  # noqa: E402
     _MAX_ATTACHMENT_STORAGE_LIMIT,
     AttachmentQuotaExceeded,
     AttachmentStorageLimits,
     AttachmentStore,
 )
+from boss_harness.session import SessionStore  # noqa: E402
 
 ADD_ORDER = (
     "def add(self, thread_id: str, path: str) -> dict:",
@@ -60,10 +67,43 @@ ADD_ORDER = (
     'thread_id, Entry(type="attachment", payload=attachment),',
     "lambda: self._publish_object(digest, data, mark_published),",
     "except BaseException:",
+    "if published:",
     "self.sessions.cleanup_unreferenced_attachments([digest])",
-    "self._used_bytes -= len(data)",
-    "self._used_objects -= 1",
     "return attachment",
+)
+INIT_ORDER = (
+    "def __init__(self, sessions: SessionStore, root: Path, allowed_root: Path,",
+    'self.root = _attachment_path(root, "附件根路径")',
+    "sessions_attachments_root = getattr(self.sessions, \"attachments_root\", None)",
+    'raise ValueError("会话存储缺少附件根")',
+    'expected_root = _attachment_path(sessions_attachments_root, "会话附件根路径")',
+    "if not _attachment_roots_match(self.root, expected_root):",
+    'raise ValueError("附件根与会话附件根不一致")',
+    "ensure_private_directory(self.root)",
+    'raise ValueError("附件根与会话附件根不一致")',
+    "self._root_binding = _bind_attachment_roots(",
+    "self._usage = _attachment_usage(self.root)",
+    "for path in self.root.iterdir():",
+    'raise ValueError("附件状态必须是普通文件")',
+    "restrict_private_file(path)",
+    "self._usage.reset(used_bytes, used_objects)",
+    "self.sessions.observe_attachment_deletions(self._usage.release)",
+    "self.sessions.initialize_attachment_storage(prepare)",
+)
+USAGE_RESET_ORDER = (
+    "def reset(self, used_bytes: int, used_objects: int) -> None:",
+    "self._used_bytes = used_bytes",
+    "self._used_objects = used_objects",
+)
+USAGE_RETAIN_ORDER = (
+    "def retain(self, size: int) -> None:",
+    "self._used_bytes += size",
+    "self._used_objects += 1",
+)
+USAGE_RELEASE_ORDER = (
+    "def release(self, size: int) -> None:",
+    "self._used_bytes = max(0, self._used_bytes - size)",
+    "self._used_objects = max(0, self._used_objects - 1)",
 )
 PUBLISH_ORDER = (
     "def _publish_object(self, digest: str, data: bytes, on_published: Callable[[], None]) -> None:",
@@ -81,8 +121,7 @@ PUBLISH_ORDER = (
     "handle.flush()",
     "os.fsync(handle.fileno())",
     "os.replace(temporary, self.root / digest)",
-    "self._used_bytes += len(data)",
-    "self._used_objects += 1",
+    "self._usage.retain(len(data))",
     "on_published()",
     "temporary.unlink(missing_ok=True)",
 )
@@ -112,7 +151,7 @@ STORAGE_ORDER = (
     'raise ValueError("附件目录不可用") from None',
     "if not stat.S_ISDIR(root_stat.st_mode) or root_stat.st_uid != os.getuid():",
     'raise ValueError("附件目录不可信，写入已停止")',
-    "return self._used_bytes, self._used_objects",
+    "return self._usage.snapshot()",
 )
 
 
@@ -123,15 +162,15 @@ def _read(relative: str) -> str:
         raise ValueError(f"无法读取 {relative}") from None
 
 
-def _method(tree: ast.Module, source: str, name: str) -> str:
+def _method(tree: ast.Module, source: str, name: str, class_name: str = "AttachmentStore") -> str:
     for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == "AttachmentStore":
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
             for child in node.body:
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == name:
                     segment = ast.get_source_segment(source, child)
                     if segment is not None:
                         return segment
-    raise ValueError(f"缺少方法 AttachmentStore.{name}")
+    raise ValueError(f"缺少方法 {class_name}.{name}")
 
 
 def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
@@ -146,12 +185,19 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def check_attachment_add() -> int:
     source = _read(RESOURCES)
+    session_source = _read(SESSION)
     tree = ast.parse(source)
     add = _method(tree, source, "add")
     publish = _method(tree, source, "_publish_object")
     read_object = _method(tree, source, "_read_object")
     storage = _method(tree, source, "_storage_usage")
+    initialize = _method(tree, source, "__init__")
+    usage_release = _method(tree, source, "release", "_AttachmentUsage")
     checked = _ordered(ADD_ORDER, add, RESOURCES)
+    checked += _ordered(INIT_ORDER, initialize, RESOURCES)
+    checked += _ordered(USAGE_RESET_ORDER, _method(tree, source, "reset", "_AttachmentUsage"), RESOURCES)
+    checked += _ordered(USAGE_RETAIN_ORDER, _method(tree, source, "retain", "_AttachmentUsage"), RESOURCES)
+    checked += _ordered(USAGE_RELEASE_ORDER, usage_release, RESOURCES)
     checked += _ordered(PUBLISH_ORDER, publish, RESOURCES)
     checked += _ordered(READ_OBJECT_ORDER, read_object, RESOURCES)
     checked += _ordered(STORAGE_ORDER, storage, RESOURCES)
@@ -184,14 +230,47 @@ def check_attachment_add() -> int:
     if add.count("self.sessions.cleanup_unreferenced_attachments([digest])") != 1:
         raise ValueError(f"{RESOURCES} 的发布失败必须清理未引用对象")
     checked += 1
-    if add.count('                except Exception:\n                    pass\n                else:') != 1:
-        raise ValueError(f"{RESOURCES} 的清理失败不得影响原异常")
+    if "self._used_bytes" in add or "self._used_objects" in add:
+        raise ValueError(f"{RESOURCES} 的失败回退不得直接改写配额计数")
     checked += 1
-    if add.count("self._used_bytes -= len(data)") != 1 or add.count("self._used_objects -= 1") != 1:
-        raise ValueError(f"{RESOURCES} 的清理成功必须回退配额计数")
+    if add.count('                except Exception:\n') != 1 or "                else:" in add:
+        raise ValueError(f"{RESOURCES} 的清理失败不得影响原异常")
     checked += 1
     if "\n            raise\n        return attachment" not in add:
         raise ValueError(f"{RESOURCES} 的失败必须重新抛出原异常")
+    checked += 1
+    # 配额初始化：启动清理临时文件后再全量校验并计量，随后登记真实删除回调。
+    if "self.sessions.initialize_attachment_storage(prepare)" not in initialize:
+        raise ValueError(f"{RESOURCES} 的启动计量必须在附件写锁内进行")
+    checked += 1
+    if "self._usage = _attachment_usage(self.root)" not in initialize:
+        raise ValueError(f"{RESOURCES} 的配额账本必须按附件根路径共享")
+    checked += 1
+    if initialize.index("observe_attachment_deletions") > initialize.index(
+            "initialize_attachment_storage"):
+        raise ValueError(f"{RESOURCES} 的删除回调必须在初始化写锁内、返回前登记")
+    checked += 1
+    if usage_release.count("max(0, self._used_bytes - size)") != 1 or usage_release.count(
+            "max(0, self._used_objects - 1)") != 1:
+        raise ValueError(f"{RESOURCES} 的配额释放必须按实际删除对象扣减且不得为负")
+    checked += 1
+    if "_ATTACHMENT_USAGES: weakref.WeakValueDictionary" not in source:
+        raise ValueError(f"{RESOURCES} 的配额账本必须按附件根弱引用共享")
+    checked += 1
+    if ("_attachment_storage_key(root)" not in source
+            or "_ATTACHMENT_USAGES.get(key)" not in source):
+        raise ValueError(f"{RESOURCES} 的配额账本必须按规范化附件根查找")
+    checked += 1
+    if ("os.path.samefile(left, right)" not in source
+            or "同一附件根不能归属不同会话根" not in source
+            or "同一会话根不能使用不同附件根" not in source):
+        raise ValueError(f"{RESOURCES} 的附件根必须唯一绑定会话根并识别路径别名")
+    checked += 1
+    if ("def _existing_path_case(path: Path) -> Path:" not in session_source
+            or "selected = entry.name" not in session_source
+            or "entry.name.casefold() != part.casefold()" not in session_source
+            or 'return ("path", os.path.normcase(os.path.realpath(' not in session_source):
+        raise ValueError(f"{SESSION} 的附件根身份必须使用规范化真实路径")
     checked += 1
     # 发布：先查重，再按两项配额判定，临时文件独占创建后 fsync 替换。
     if publish.count("existing = self._read_object(digest, len(data))") != 1:
@@ -215,10 +294,10 @@ def check_attachment_add() -> int:
     if publish.count("os.replace(temporary, self.root / digest)") != 1:
         raise ValueError(f"{RESOURCES} 的附件必须原子替换发布")
     checked += 1
-    if publish.count("self._used_bytes += len(data)") != 1 or publish.count("self._used_objects += 1") != 1:
+    if publish.count("self._usage.retain(len(data))") != 1:
         raise ValueError(f"{RESOURCES} 的附件发布必须先记账")
     checked += 1
-    if publish.index("self._used_objects += 1") > publish.index("on_published()"):
+    if publish.index("self._usage.retain(len(data))") > publish.index("on_published()"):
         raise ValueError(f"{RESOURCES} 的附件回调必须在记账之后")
     checked += 1
     if publish.count("temporary.unlink(missing_ok=True)") != 1:
@@ -247,6 +326,19 @@ def check_attachment_add() -> int:
     return checked
 
 
+def _index_write_available(path: Path) -> bool:
+    connection = sqlite3.connect(path, timeout=0.2, isolation_level=None)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        return False
+    else:
+        connection.execute("ROLLBACK")
+        return True
+    finally:
+        connection.close()
+
+
 class _Sessions:
     def __init__(self, *, fail_before_publish: Exception | None = None,
                  fail_after_publish: Exception | None = None,
@@ -254,6 +346,9 @@ class _Sessions:
         self.entries: list = []
         self.cleaned: list[list[str]] = []
         self.threads: list[str] = []
+        self.observers: list = []
+        self.root: Path | None = None
+        self.attachments_root: Path | None = None
         self.fail_before_publish = fail_before_publish
         self.fail_after_publish = fail_after_publish
         self.fail_cleanup = fail_cleanup
@@ -265,26 +360,59 @@ class _Sessions:
         if self.fail_before_publish is not None:
             raise self.fail_before_publish
         publish()
-        self.entries.append(entry)
         if self.fail_after_publish is not None:
             raise self.fail_after_publish
+        self.entries.append(entry)
 
     def cleanup_unreferenced_attachments(self, digests: list[str]) -> None:
         self.cleaned.append(list(digests))
         if self.fail_cleanup is not None:
             raise self.fail_cleanup
+        referenced = {entry.payload.get("digest") for entry in self.entries
+                      if entry.type == "attachment" and isinstance(entry.payload, dict)}
+        for digest in digests:
+            if digest in referenced or self.attachments_root is None:
+                continue
+            path = self.attachments_root / digest
+            try:
+                original = path.lstat()
+            except FileNotFoundError:
+                continue
+            path.unlink()
+            for observer in self.observers:
+                observer(original.st_size)
 
-    def cleanup_attachment_temporaries(self) -> None:
-        return None
+    def initialize_attachment_storage(self, prepare):
+        return prepare()
+
+    def observe_attachment_deletions(self, observer) -> None:
+        if observer not in self.observers:
+            self.observers.append(observer)
 
 
 def _store(base: Path, name: str, sessions: _Sessions,
            limits: AttachmentStorageLimits | None = None) -> tuple[AttachmentStore, Path]:
     workspace = base / f"{name}-workspace"
     workspace.mkdir(parents=True)
-    store = AttachmentStore(sessions, base / f"{name}-state", workspace,
+    state = base / f"{name}-state"
+    sessions.root = base / f"{name}-sessions"
+    sessions.root.mkdir()
+    sessions.attachments_root = state
+    store = AttachmentStore(sessions, state, workspace,
                             limits=limits if limits is not None else AttachmentStorageLimits())
     return store, workspace
+
+
+def _real_store(base: Path, name: str, *, max_bytes: int = 64,
+                max_objects: int = 4) -> tuple[SessionStore, AttachmentStore, Path]:
+    state = base / name
+    workspace = state / "workspace"
+    workspace.mkdir(parents=True)
+    sessions = SessionStore(state / "sessions", attachments_root=state / "attachments")
+    store = AttachmentStore(sessions, state / "attachments", workspace,
+                            limits=AttachmentStorageLimits(max_bytes=max_bytes,
+                                                           max_objects=max_objects))
+    return sessions, store, workspace
 
 
 def _expect_value(actual, expected, label: str) -> int:
@@ -579,10 +707,589 @@ def _behavior_checks() -> int:
     return checked
 
 
+def _consistency_checks() -> int:
+    checked = 0
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+
+        # 默认布局允许附件根尚不存在，但 AttachmentStore 必须与 SessionStore
+        # 声明的附件根一致；不一致在创建目录或计量前失败关闭。
+        layout = base / "layout"
+        layout_sessions = SessionStore(layout / "sessions")
+        layout_store = AttachmentStore(
+            layout_sessions, layout / "attachments", layout / "workspace",
+            limits=AttachmentStorageLimits())
+        checked += _expect_value(
+            (layout_store.root, layout_store.root.is_dir()),
+            ((layout / "attachments").resolve(), True), "默认附件布局")
+        other_attachments = layout / "other-attachments"
+        checked += _expect_error(
+            lambda: AttachmentStore(
+                layout_sessions, other_attachments, layout / "workspace",
+                limits=AttachmentStorageLimits()),
+            "附件根与会话附件根不一致", "附件根与会话根不一致")
+        checked += _expect_value(
+            other_attachments.exists(), False, "根不一致时不创建附件目录")
+        checked += _expect_error(
+            lambda: AttachmentStore(
+                layout_sessions, "", layout / "workspace",
+                limits=AttachmentStorageLimits()),
+            "附件根路径不能为空", "空附件根")
+        checked += _expect_error(
+            lambda: AttachmentStore(
+                layout_sessions, None, layout / "workspace",
+                limits=AttachmentStorageLimits()),
+            "附件根路径必须是有效路径", "非路径附件根")
+
+        # 不存在的目标根按默认布局创建；相对路径、尾分隔符和符号链接别名
+        # 指向同一目录时仍应通过。
+        missing = base / "missing"
+        missing_sessions = SessionStore(
+            missing / "sessions", attachments_root=missing / "attachments")
+        missing_store = AttachmentStore(
+            missing_sessions, missing / "attachments", missing / "workspace",
+            limits=AttachmentStorageLimits())
+        checked += _expect_value(
+            missing_store.root.is_dir(), True, "不存在附件根按匹配路径创建")
+        relative_root = os.path.relpath(
+            layout_sessions.attachments_root, Path.cwd()) + os.sep
+        relative_store = AttachmentStore(
+            layout_sessions, relative_root, layout / "workspace",
+            limits=AttachmentStorageLimits())
+        checked += _expect_value(
+            relative_store.root, layout_sessions.attachments_root,
+            "相对路径与尾分隔符规范化")
+
+        linked = base / "linked"
+        real_attachments = linked / "real"
+        real_attachments.mkdir(parents=True)
+        attachment_link = linked / "attachments-link"
+        os.symlink(real_attachments, attachment_link)
+        linked_sessions = SessionStore(
+            linked / "sessions", attachments_root=attachment_link)
+        linked_store = AttachmentStore(
+            linked_sessions, attachment_link, linked / "workspace",
+            limits=AttachmentStorageLimits())
+        checked += _expect_value(
+            (linked_sessions.attachments_root, linked_store.root),
+            (real_attachments.resolve(), real_attachments.resolve()),
+            "符号链接附件根规范化")
+        other_real = linked / "other"
+        other_real.mkdir()
+        other_link = linked / "other-link"
+        os.symlink(other_real, other_link)
+        checked += _expect_error(
+            lambda: AttachmentStore(
+                linked_sessions, other_link, linked / "workspace",
+                limits=AttachmentStorageLimits()),
+            "附件根与会话附件根不一致", "符号链接指向其他目录")
+
+        case_base = base / "case"
+        case_root = case_base / "attachments"
+        case_root.mkdir(parents=True)
+        case_alias = case_root.with_name(case_root.name.swapcase())
+        case_sessions = SessionStore(
+            case_base / "sessions", attachments_root=case_alias)
+        if case_alias.exists() and os.path.samefile(case_root, case_alias):
+            case_store = AttachmentStore(
+                case_sessions, case_root, case_base / "workspace",
+                limits=AttachmentStorageLimits())
+            checked += _expect_value(
+                case_store.root, case_root.resolve(), "大小写别名规范化")
+        else:
+            checked += _expect_error(
+                lambda: AttachmentStore(
+                    case_sessions, case_root, case_base / "workspace",
+                    limits=AttachmentStorageLimits()),
+                "附件根与会话附件根不一致", "大小写不同的独立目录")
+
+        # 一个附件根只能归属一个会话根；同一会话根也不能切换附件根。
+        shared_root = base / "binding" / "shared"
+        shared_root.mkdir(parents=True)
+        owner_a = SessionStore(
+            base / "binding" / "a" / "sessions", attachments_root=shared_root)
+        root_owner_store = AttachmentStore(
+            owner_a, shared_root, base / "binding" / "workspace",
+            limits=AttachmentStorageLimits())
+        owner_b = SessionStore(
+            base / "binding" / "b" / "sessions", attachments_root=shared_root)
+        checked += _expect_error(
+            lambda: AttachmentStore(
+                owner_b, shared_root, base / "binding" / "workspace",
+                limits=AttachmentStorageLimits()),
+            "同一附件根不能归属不同会话根", "跨会话根共享附件根")
+
+        same_sessions = base / "binding" / "same" / "sessions"
+        first_root = base / "binding" / "first"
+        second_root = base / "binding" / "second"
+        first_owner = SessionStore(same_sessions, attachments_root=first_root)
+        first_root_store = AttachmentStore(
+            first_owner, first_root, base / "binding" / "workspace",
+            limits=AttachmentStorageLimits())
+        second_owner = SessionStore(same_sessions, attachments_root=second_root)
+        checked += _expect_error(
+            lambda: AttachmentStore(
+                second_owner, second_root, base / "binding" / "workspace",
+                limits=AttachmentStorageLimits()),
+            "同一会话根不能使用不同附件根", "同一会话根切换附件根")
+
+        # 两个 SessionStore 同根时允许共享，且最后配额位不会被旧基线突破。
+        same_state = base / "same-root"
+        same_attachments = same_state / "attachments"
+        same_root_sessions_a = SessionStore(
+            same_state / "sessions", attachments_root=same_attachments)
+        same_root_sessions_b = SessionStore(
+            same_state / "sessions", attachments_root=same_attachments)
+        same_limits = AttachmentStorageLimits(max_bytes=5, max_objects=1)
+        same_store_a = AttachmentStore(
+            same_root_sessions_a, same_attachments, same_state / "workspace",
+            limits=same_limits)
+        same_store_b = AttachmentStore(
+            same_root_sessions_b, same_attachments, same_state / "workspace",
+            limits=same_limits)
+        same_thread_a = same_root_sessions_a.create("一")["id"]
+        same_thread_b = same_root_sessions_a.create("二")["id"]
+        same_workspace = same_state / "workspace"
+        same_workspace.mkdir()
+        (same_workspace / "a.txt").write_text("hello", encoding="utf-8")
+        (same_workspace / "b.txt").write_text("world", encoding="utf-8")
+        same_store_a.add(same_thread_a, "a.txt")
+        checked += _expect_quota(
+            lambda: same_store_b.add(same_thread_b, "b.txt"),
+            "两个 SessionStore 同根共享配额",
+            usedBytes=5, limitBytes=5, requestedBytes=5, usedObjects=1,
+            limitObjects=1, requestedObjects=1)
+
+        # 启动先清理临时对象再计量：残留临时文件不占配额。
+        startup = base / "startup"
+        attachments_root = startup / "attachments"
+        attachments_root.mkdir(parents=True, mode=0o700)
+        retained = b"hello"
+        retained_digest = hashlib.sha256(retained).hexdigest()
+        (attachments_root / retained_digest).write_bytes(retained)
+        os.chmod(attachments_root / retained_digest, 0o600)
+        stale_temp = attachments_root / ("tmp-" + "a" * 32)
+        stale_temp.write_bytes(b"x" * 50)
+        os.chmod(stale_temp, 0o600)
+        sessions = SessionStore(startup / "sessions", attachments_root=attachments_root)
+        store = AttachmentStore(sessions, attachments_root, startup / "workspace",
+                                limits=AttachmentStorageLimits(max_bytes=5, max_objects=1))
+        checked += _expect_value(stale_temp.exists(), False, "启动清理残留临时文件")
+        checked += _expect_value((store._used_bytes, store._used_objects), (5, 1),
+                                 "启动清理后再计量")
+        workspace = startup / "workspace"
+        workspace.mkdir(parents=True)
+        thread_id = sessions.create("启动")["id"]
+        (workspace / "same.txt").write_bytes(retained)
+        store.add(thread_id, "same.txt")
+        checked += _expect_value((store._used_bytes, store._used_objects), (5, 1),
+                                 "临时文件不阻塞复用已有对象")
+
+        # 删除会话后按实际删除的对象释放配额。
+        sessions, store, workspace = _real_store(base, "delete", max_bytes=5, max_objects=1)
+        first = sessions.create("一")["id"]
+        second = sessions.create("二")["id"]
+        (workspace / "first.txt").write_text("hello", encoding="utf-8")
+        (workspace / "second.txt").write_text("world", encoding="utf-8")
+        store.add(first, "first.txt")
+        checked += _expect_quota(
+            lambda: store.add(second, "second.txt"), "删除前配额",
+            usedBytes=5, limitBytes=5, requestedBytes=5, usedObjects=1,
+            limitObjects=1, requestedObjects=1)
+        sessions.delete_thread(first)
+        checked += _expect_value((store._used_bytes, store._used_objects), (0, 0),
+                                 "删除会话释放配额")
+        checked += _expect_value(list(store.root.iterdir()), [], "删除会话清理对象")
+        store.add(second, "second.txt")
+        checked += _expect_value((store._used_bytes, store._used_objects), (5, 1),
+                                 "释放后可重新写入")
+
+        # 仍有其他会话引用时保留占用，最后一个引用删除后才释放。
+        sessions, store, workspace = _real_store(base, "shared-quota",
+                                                 max_bytes=10, max_objects=2)
+        first = sessions.create("一")["id"]
+        second = sessions.create("二")["id"]
+        (workspace / "shared.txt").write_text("hello", encoding="utf-8")
+        store.add(first, "shared.txt")
+        store.add(second, "shared.txt")
+        sessions.delete_thread(first)
+        checked += _expect_value((store._used_bytes, store._used_objects), (5, 1),
+                                 "仍有共享引用时保留占用")
+        sessions.delete_thread(second)
+        checked += _expect_value((store._used_bytes, store._used_objects), (0, 0),
+                                 "最后一个引用删除后释放占用")
+
+        # 发布后、写入引用前失败：清理实际删除对象并释放配额。
+        sessions, store, workspace = _real_store(base, "rollback-real",
+                                                 max_bytes=5, max_objects=1)
+        thread_id = sessions.create("回退")["id"]
+        (workspace / "a.txt").write_text("hello", encoding="utf-8")
+        original_fsync = session_module._fsync_directory
+        calls = {"count": 0}
+
+        def fail_first_fsync(path: Path) -> None:
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("目录同步失败")
+            original_fsync(path)
+
+        session_module._fsync_directory = fail_first_fsync
+        try:
+            try:
+                store.add(thread_id, "a.txt")
+            except RuntimeError as error:
+                checked += _expect_value(str(error), "目录同步失败", "真实回退原异常")
+            else:
+                raise ValueError("附件添加行为变化 真实回退：未抛出错误")
+        finally:
+            session_module._fsync_directory = original_fsync
+        checked += _expect_value(list(store.root.iterdir()), [], "未引用对象实际删除")
+        checked += _expect_value((store._used_bytes, store._used_objects), (0, 0),
+                                 "实际删除后释放配额")
+        (workspace / "b.txt").write_text("world", encoding="utf-8")
+        store.add(thread_id, "b.txt")
+        checked += _expect_value((store._used_bytes, store._used_objects), (5, 1),
+                                 "回退释放后可重新写入")
+
+        # 引用已写入而索引刷新失败：对象仍被引用，不能盲目扣减配额。
+        sessions, store, workspace = _real_store(base, "index-failure",
+                                                 max_bytes=5, max_objects=1)
+        thread_id = sessions.create("索引")["id"]
+        (workspace / "a.txt").write_text("hello", encoding="utf-8")
+        original_index = sessions._index_thread
+
+        def failing_index(thread_id: str, connection) -> None:
+            raise RuntimeError("索引刷新失败")
+
+        sessions._index_thread = failing_index
+        try:
+            try:
+                store.add(thread_id, "a.txt")
+            except RuntimeError as error:
+                checked += _expect_value(str(error), "索引刷新失败", "索引失败原异常")
+            else:
+                raise ValueError("附件添加行为变化 索引失败：未抛出错误")
+        finally:
+            sessions._index_thread = original_index
+        digest = hashlib.sha256(b"hello").hexdigest()
+        checked += _expect_value((store.root / digest).exists(), True, "引用仍在时保留对象")
+        checked += _expect_value((store._used_bytes, store._used_objects), (5, 1),
+                                 "引用仍在时不回退配额")
+        entries = sessions.read_entries(thread_id)
+        attachment = next(entry["payload"] for entry in entries if entry["type"] == "attachment")
+        checked += _expect_value(store.read(thread_id, attachment["id"])["content"], "hello",
+                                 "索引失败后引用仍可读")
+        (workspace / "b.txt").write_text("world", encoding="utf-8")
+        checked += _expect_quota(
+            lambda: store.add(thread_id, "b.txt"), "索引失败后仍受配额限制",
+            usedBytes=5, limitBytes=5, requestedBytes=5, usedObjects=1,
+            limitObjects=1, requestedObjects=1)
+        reopened_sessions = SessionStore(base / "index-failure" / "sessions",
+                                         attachments_root=base / "index-failure" / "attachments")
+        reopened_store = AttachmentStore(
+            reopened_sessions, base / "index-failure" / "attachments", workspace,
+            limits=AttachmentStorageLimits(max_bytes=5, max_objects=1))
+        checked += _expect_value(
+            (reopened_store._used_bytes, reopened_store._used_objects), (5, 1),
+            "重启扫描保留引用对象配额")
+        sessions.delete_thread(thread_id)
+        checked += _expect_value((store._used_bytes, store._used_objects), (0, 0),
+                                 "索引失败会话删除后释放配额")
+
+        # 重启完成待删除会话后，附件配额按剩余磁盘对象计量。
+        sessions, store, workspace = _real_store(base, "recover-delete",
+                                                 max_bytes=5, max_objects=1)
+        removed = sessions.create("待删")["id"]
+        (workspace / "removed.txt").write_text("hello", encoding="utf-8")
+        store.add(removed, "removed.txt")
+        sessions._write_delete_intent(removed, sessions.read_entries(removed))
+        reopened_sessions = SessionStore(base / "recover-delete" / "sessions",
+                                         attachments_root=base / "recover-delete" / "attachments")
+        reopened_store = AttachmentStore(
+            reopened_sessions, base / "recover-delete" / "attachments", workspace,
+            limits=AttachmentStorageLimits(max_bytes=5, max_objects=1))
+        checked += _expect_value(
+            (reopened_sessions.path_for(removed).exists(), reopened_store._used_bytes,
+             reopened_store._used_objects), (False, 0, 0), "重启完成删除后配额归零")
+        kept = reopened_sessions.create("新会话")["id"]
+        (workspace / "kept.txt").write_text("world", encoding="utf-8")
+        reopened_store.add(kept, "kept.txt")
+        checked += _expect_value((reopened_store._used_bytes, reopened_store._used_objects),
+                                 (5, 1), "恢复删除后可重新写入")
+
+        # 并发争抢最后一个配额位：恰好一个成功，计数与磁盘一致。
+        sessions, store, workspace = _real_store(base, "race-quota",
+                                                 max_bytes=16, max_objects=1)
+        first = sessions.create("一")["id"]
+        second = sessions.create("二")["id"]
+        (workspace / "a.txt").write_text("hello", encoding="utf-8")
+        (workspace / "b.txt").write_text("world", encoding="utf-8")
+        barrier = threading.Barrier(2)
+        results: list[object] = []
+
+        def race_add(thread_id: str, relative: str) -> None:
+            barrier.wait()
+            try:
+                results.append(store.add(thread_id, relative))
+            except Exception as error:
+                results.append(error)
+
+        workers = [threading.Thread(target=race_add, args=(first, "a.txt")),
+                   threading.Thread(target=race_add, args=(second, "b.txt"))]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        checked += _expect_value(
+            (sum(isinstance(item, dict) for item in results),
+             sum(isinstance(item, AttachmentQuotaExceeded) for item in results)),
+            (1, 1), "并发争抢最后配额位")
+        files = list(store.root.iterdir())
+        checked += _expect_value(
+            (store._used_bytes, store._used_objects),
+            (sum(path.stat().st_size for path in files), len(files)),
+            "并发配额计数与磁盘一致")
+        checked += _expect_value((store._used_bytes, store._used_objects), (5, 1),
+                                 "并发后仅保留一个对象")
+
+        # 并发新增与删除：无论谁先获得写锁，结束后计数都与磁盘一致。
+        for round_number in range(4):
+            sessions, store, workspace = _real_store(
+                base, f"race-delete-{round_number}", max_bytes=5, max_objects=1)
+            owner = sessions.create("持有")["id"]
+            newcomer = sessions.create("新增")["id"]
+            (workspace / "a.txt").write_text("hello", encoding="utf-8")
+            (workspace / "b.txt").write_text("world", encoding="utf-8")
+            store.add(owner, "a.txt")
+            barrier = threading.Barrier(2)
+            outcomes: dict[str, object] = {}
+            errors: list[BaseException] = []
+
+            def delete_owner() -> None:
+                barrier.wait()
+                try:
+                    outcomes["delete"] = sessions.delete_thread(owner)
+                except BaseException as error:
+                    errors.append(error)
+
+            def add_new() -> None:
+                barrier.wait()
+                try:
+                    outcomes["add"] = store.add(newcomer, "b.txt")
+                except BaseException as error:
+                    outcomes["add"] = error
+
+            workers = [threading.Thread(target=delete_owner),
+                       threading.Thread(target=add_new)]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join()
+            checked += _expect_value(errors, [], f"并发删除第 {round_number} 轮无异常")
+            if isinstance(outcomes["add"], AttachmentQuotaExceeded):
+                store.add(newcomer, "b.txt")
+            elif not isinstance(outcomes["add"], dict):
+                raise ValueError(
+                    f"附件添加行为变化 并发新增第 {round_number} 轮："
+                    f"未预期 {type(outcomes['add']).__name__}: {outcomes['add']}")
+            files = list(store.root.iterdir())
+            checked += _expect_value(
+                (store._used_bytes, store._used_objects),
+                (sum(path.stat().st_size for path in files), len(files)),
+                f"并发删除与新增第 {round_number} 轮计数一致")
+            checked += _expect_value(
+                (store._used_bytes, store._used_objects), (5, 1),
+                f"并发删除与新增第 {round_number} 轮仅保留新对象")
+
+        # 两个 SessionStore 并发启动与删除：启动扫描持有跨实例写事务，且删除后
+        # 共享账本立即同步，不能留下幽灵占用。
+        state = base / "dual-startup"
+        workspace = state / "workspace"
+        workspace.mkdir(parents=True)
+        attachments = state / "attachments"
+        sessions_a = SessionStore(state / "sessions", attachments_root=attachments)
+        store_a = AttachmentStore(sessions_a, attachments, workspace,
+                                  limits=AttachmentStorageLimits(max_bytes=10, max_objects=2))
+        owner = sessions_a.create("并发启动")["id"]
+        (workspace / "first.txt").write_text("hello", encoding="utf-8")
+        first_attachment = store_a.add(owner, "first.txt")
+        object_path = store_a.root / first_attachment["digest"]
+        sessions_b = SessionStore(state / "sessions", attachments_root=attachments)
+        scan_entered = threading.Event()
+        release_scan = threading.Event()
+        scan_threads: list[threading.Thread] = []
+        scanned_store: dict[str, object] = {}
+        original_lstat = Path.lstat
+
+        def paused_lstat(path: Path):
+            observed = original_lstat(path)
+            if (scan_threads and threading.current_thread() is scan_threads[0]
+                    and path == object_path):
+                scan_entered.set()
+                if not release_scan.wait(5):
+                    raise TimeoutError("并发启动扫描等待超时")
+            return observed
+
+        def initialize_second_store() -> None:
+            scan_threads.append(threading.current_thread())
+            try:
+                scanned_store["store"] = AttachmentStore(
+                    sessions_b, attachments, workspace,
+                    limits=AttachmentStorageLimits(max_bytes=10, max_objects=2))
+            except BaseException as error:
+                scanned_store["error"] = error
+
+        scanner = threading.Thread(target=initialize_second_store)
+        deletion: dict[str, object] = {}
+        deleter: threading.Thread | None = None
+        transaction_attempted = threading.Event()
+        original_transaction = sessions_a._index.transaction
+
+        @contextmanager
+        def tracked_transaction():
+            transaction_attempted.set()
+            with original_transaction() as connection:
+                yield connection
+
+        try:
+            Path.lstat = paused_lstat
+            scanner.start()
+            if not scan_entered.wait(5):
+                raise ValueError("附件添加行为变化 并发启动：扫描未进入预期位置")
+            checked += _expect_value(
+                _index_write_available(sessions_a.database_path), False,
+                "启动扫描持有跨实例写事务")
+            sessions_a._index.transaction = tracked_transaction
+
+            def delete_first_owner() -> None:
+                try:
+                    deletion["event"] = sessions_a.delete_thread(owner)
+                except BaseException as error:
+                    deletion["error"] = error
+
+            deleter = threading.Thread(target=delete_first_owner)
+            deleter.start()
+            checked += _expect_value(
+                transaction_attempted.wait(5), True, "并发删除进入共享写事务竞争")
+        finally:
+            release_scan.set()
+            if scanner.ident is not None:
+                scanner.join(5)
+            if deleter is not None and deleter.ident is not None:
+                deleter.join(5)
+            sessions_a._index.transaction = original_transaction
+            Path.lstat = original_lstat
+        if scanner.is_alive():
+            raise ValueError("附件添加行为变化 并发启动：启动线程未结束")
+        if "store" not in scanned_store:
+            error = scanned_store.get("error")
+            raise ValueError(f"附件添加行为变化 并发启动：{type(error).__name__}: {error}")
+        if deleter is None:
+            raise ValueError("附件添加行为变化 并发删除：删除线程未启动")
+        if deleter.is_alive():
+            raise ValueError("附件添加行为变化 并发删除：删除线程未结束")
+        if "error" in deletion:
+            raise ValueError(f"附件添加行为变化 并发删除：{deletion['error']}")
+        store_b = scanned_store["store"]
+        checked += _expect_value(object_path.exists(), False, "并发启动后删除对象已清理")
+        checked += _expect_value(
+            (store_a._used_bytes, store_a._used_objects,
+             store_b._used_bytes, store_b._used_objects),
+            (0, 0, 0, 0), "并发启动与删除后双实例共享配额归零")
+
+        # 两个 AttachmentStore 共享同一附件根的增量账本：一个实例新增后另一个必须
+        # 立即看到，删除释放后两边同步，不能以旧基线突破配额。
+        state = base / "dual-quota"
+        workspace = state / "workspace"
+        workspace.mkdir(parents=True)
+        attachments = state / "attachments"
+        sessions_a = SessionStore(state / "sessions", attachments_root=attachments)
+        sessions_b = SessionStore(state / "sessions", attachments_root=attachments)
+        limits = AttachmentStorageLimits(max_bytes=10, max_objects=2)
+        store_a = AttachmentStore(sessions_a, attachments, workspace, limits=limits)
+        store_b = AttachmentStore(sessions_b, attachments, workspace, limits=limits)
+        first = sessions_a.create("一")["id"]
+        second = sessions_a.create("二")["id"]
+        third = sessions_a.create("三")["id"]
+        (workspace / "first.txt").write_text("hello", encoding="utf-8")
+        (workspace / "second.txt").write_text("world", encoding="utf-8")
+        (workspace / "third.txt").write_text("extra", encoding="utf-8")
+        store_a.add(first, "first.txt")
+        store_a.add(second, "second.txt")
+        checked += _expect_value(
+            (store_a._used_bytes, store_a._used_objects,
+             store_b._used_bytes, store_b._used_objects),
+            (10, 2, 10, 2), "双实例共享新增后的配额")
+        checked += _expect_quota(
+            lambda: store_b.add(third, "third.txt"), "双实例旧基线不得突破配额",
+            usedBytes=10, limitBytes=10, requestedBytes=5, usedObjects=2,
+            limitObjects=2, requestedObjects=1)
+        checked += _expect_value(
+            (store_a._used_bytes, store_a._used_objects,
+             store_b._used_bytes, store_b._used_objects, len(list(attachments.iterdir()))),
+            (10, 2, 10, 2, 2), "双实例拒绝后配额与磁盘一致")
+        sessions_a.delete_thread(first)
+        checked += _expect_value(
+            (store_a._used_bytes, store_a._used_objects,
+             store_b._used_bytes, store_b._used_objects),
+            (5, 1, 5, 1), "双实例共享删除后的配额")
+        store_b.add(third, "third.txt")
+        files = list(attachments.iterdir())
+        checked += _expect_value(
+            (store_a._used_bytes, store_a._used_objects,
+             store_b._used_bytes, store_b._used_objects,
+             sum(path.stat().st_size for path in files), len(files)),
+            (10, 2, 10, 2, 10, 2), "双实例删除后新增与磁盘一致")
+
+        # 双实例并发争抢最后配额位：SQLite 写事务与共享账本共同保证仅一个成功。
+        state = base / "dual-race"
+        workspace = state / "workspace"
+        workspace.mkdir(parents=True)
+        attachments = state / "attachments"
+        sessions_a = SessionStore(state / "sessions", attachments_root=attachments)
+        sessions_b = SessionStore(state / "sessions", attachments_root=attachments)
+        race_limits = AttachmentStorageLimits(max_bytes=5, max_objects=1)
+        store_a = AttachmentStore(sessions_a, attachments, workspace, limits=race_limits)
+        store_b = AttachmentStore(sessions_b, attachments, workspace, limits=race_limits)
+        first = sessions_a.create("一")["id"]
+        second = sessions_a.create("二")["id"]
+        (workspace / "a.txt").write_text("hello", encoding="utf-8")
+        (workspace / "b.txt").write_text("world", encoding="utf-8")
+        barrier = threading.Barrier(2)
+        outcomes: list[object] = []
+
+        def race_instance(store: AttachmentStore, thread_id: str, relative: str) -> None:
+            barrier.wait()
+            try:
+                outcomes.append(store.add(thread_id, relative))
+            except Exception as error:
+                outcomes.append(error)
+
+        workers = [
+            threading.Thread(target=race_instance, args=(store_a, first, "a.txt")),
+            threading.Thread(target=race_instance, args=(store_b, second, "b.txt")),
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        checked += _expect_value(
+            (sum(isinstance(item, dict) for item in outcomes),
+             sum(isinstance(item, AttachmentQuotaExceeded) for item in outcomes)),
+            (1, 1), "双实例并发争抢最后配额位")
+        files = list(attachments.iterdir())
+        checked += _expect_value(
+            (store_a._used_bytes, store_a._used_objects,
+             store_b._used_bytes, store_b._used_objects,
+             sum(path.stat().st_size for path in files), len(files)),
+            (5, 1, 5, 1, 5, 1), "双实例并发后配额与磁盘一致")
+    return checked
+
+
 def main() -> int:
     try:
         checked = check_attachment_add()
-        scenarios = _behavior_checks()
+        scenarios = _behavior_checks() + _consistency_checks()
     except (ValueError, SyntaxError) as error:
         print(f"附件添加核对失败，{error}", file=sys.stderr)
         return 2

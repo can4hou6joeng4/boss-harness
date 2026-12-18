@@ -15,13 +15,15 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 import stat
+import threading
 import uuid
+import weakref
 from typing import Any, Callable, Iterator
 
 from boss_harness.external_context import external_context_block
 from boss_harness.item_content import decode_cursor_base64, wire_text
 from boss_harness.private_files import ensure_private_directory, open_private_file, restrict_private_file
-from boss_harness.session import Entry, SessionStore
+from boss_harness.session import Entry, SessionStore, _attachment_storage_key
 from boss_harness.tool_bundle import ToolDefinition, ToolRegistry as _ToolRegistry
 from boss_harness.workspace_fs import (
     WORKSPACE_FS_UNSUPPORTED,
@@ -823,6 +825,102 @@ def _attachment_cursor_offset(cursor: Any, reference: dict, length: int) -> int:
         raise ValueError("附件分页游标无效、归属不匹配或内容已变化") from None
 
 
+def _attachment_path(path: Any, label: str) -> Path:
+    try:
+        raw = os.fspath(path)
+    except TypeError:
+        raise ValueError(f"{label}必须是有效路径") from None
+    if not isinstance(raw, str) or not raw:
+        raise ValueError(f"{label}不能为空")
+    return _resolved_or_absolute(Path(raw))
+
+
+def _attachment_roots_match(left: Path, right: Path) -> bool:
+    if _attachment_storage_key(left) == _attachment_storage_key(right):
+        return True
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+class _AttachmentRootBinding:
+    def __init__(self, sessions_key: tuple[object, ...],
+                 attachment_key: tuple[object, ...]) -> None:
+        self.sessions_key = sessions_key
+        self.attachment_key = attachment_key
+
+
+_ATTACHMENT_ROOT_BINDINGS: list[weakref.ReferenceType[_AttachmentRootBinding]] = []
+_ATTACHMENT_ROOT_BINDINGS_LOCK = threading.Lock()
+
+
+def _bind_attachment_roots(sessions_key: tuple[object, ...],
+                           attachment_key: tuple[object, ...]) -> _AttachmentRootBinding:
+    """Bind one attachment root to exactly one session root for this process."""
+    with _ATTACHMENT_ROOT_BINDINGS_LOCK:
+        bindings: list[_AttachmentRootBinding] = []
+        for reference in _ATTACHMENT_ROOT_BINDINGS:
+            binding = reference()
+            if binding is None:
+                continue
+            bindings.append(binding)
+            if (binding.attachment_key == attachment_key
+                    and binding.sessions_key != sessions_key):
+                raise ValueError("同一附件根不能归属不同会话根")
+            if (binding.sessions_key == sessions_key
+                    and binding.attachment_key != attachment_key):
+                raise ValueError("同一会话根不能使用不同附件根")
+        _ATTACHMENT_ROOT_BINDINGS[:] = [weakref.ref(binding) for binding in bindings]
+        binding = _AttachmentRootBinding(sessions_key, attachment_key)
+        _ATTACHMENT_ROOT_BINDINGS.append(weakref.ref(binding))
+        return binding
+
+
+class _AttachmentUsage:
+    """同一附件目录在本进程内共享的增量配额账本。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._used_bytes = 0
+        self._used_objects = 0
+
+    def snapshot(self) -> tuple[int, int]:
+        with self._lock:
+            return self._used_bytes, self._used_objects
+
+    def reset(self, used_bytes: int, used_objects: int) -> None:
+        with self._lock:
+            self._used_bytes = used_bytes
+            self._used_objects = used_objects
+
+    def retain(self, size: int) -> None:
+        with self._lock:
+            self._used_bytes += size
+            self._used_objects += 1
+
+    def release(self, size: int) -> None:
+        with self._lock:
+            self._used_bytes = max(0, self._used_bytes - size)
+            self._used_objects = max(0, self._used_objects - 1)
+
+
+_ATTACHMENT_USAGES: weakref.WeakValueDictionary[str, _AttachmentUsage] = (
+    weakref.WeakValueDictionary()
+)
+_ATTACHMENT_USAGES_LOCK = threading.Lock()
+
+
+def _attachment_usage(root: Path) -> _AttachmentUsage:
+    key = _attachment_storage_key(root)
+    with _ATTACHMENT_USAGES_LOCK:
+        usage = _ATTACHMENT_USAGES.get(key)
+        if usage is None:
+            usage = _AttachmentUsage()
+            _ATTACHMENT_USAGES[key] = usage
+        return usage
+
+
 class AttachmentStore:
     MAX_BYTES = 2 * 1024 * 1024
     EXTENSIONS = frozenset({".txt", ".md", ".json", ".csv", ".tsv", ".log"})
@@ -856,38 +954,78 @@ class AttachmentStore:
     def __init__(self, sessions: SessionStore, root: Path, allowed_root: Path,
                  *, limits: AttachmentStorageLimits | None = None) -> None:
         self.sessions = sessions
-        self.root, self.allowed_root = _resolved_or_absolute(root), _resolved_or_absolute(allowed_root)
+        self.root = _attachment_path(root, "附件根路径")
+        self.allowed_root = _resolved_or_absolute(allowed_root)
         self.limits = limits if limits is not None else self.limits_from_environment()
         if (not isinstance(self.limits, AttachmentStorageLimits)
                 or type(self.limits.max_bytes) is not int or type(self.limits.max_objects) is not int
                 or not 1 <= self.limits.max_bytes <= _MAX_ATTACHMENT_STORAGE_LIMIT
                 or not 1 <= self.limits.max_objects <= _MAX_ATTACHMENT_STORAGE_LIMIT):
             raise ValueError("附件存储上限必须是正整数")
+        sessions_root = getattr(self.sessions, "root", None)
+        sessions_attachments_root = getattr(self.sessions, "attachments_root", None)
+        if sessions_root is None or sessions_attachments_root is None:
+            raise ValueError("会话存储缺少附件根")
+        expected_root = _attachment_path(sessions_attachments_root, "会话附件根路径")
+        if not _attachment_roots_match(self.root, expected_root):
+            raise ValueError("附件根与会话附件根不一致")
+        root_existed = os.path.lexists(self.root)
         ensure_private_directory(self.root)
-        used_bytes = used_objects = 0
-        for path in self.root.iterdir():
-            observed = path.lstat()
-            if not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1:
-                raise ValueError("附件状态必须是普通文件")
-            restrict_private_file(path)
-            used_bytes += observed.st_size
-            used_objects += 1
-        # 附件目录由本进程独占增删：启动时全量校验并统计一次，运行期按发布与
-        # 失败清理增量维护，避免每次 add 都重扫全部对象（填满配额时呈平方级）。
-        self._used_bytes = used_bytes
-        self._used_objects = used_objects
-        self.sessions.cleanup_attachment_temporaries()
+        if not _attachment_roots_match(self.root, expected_root):
+            if not root_existed:
+                try:
+                    self.root.rmdir()
+                except OSError:
+                    pass
+            raise ValueError("附件根与会话附件根不一致")
+        try:
+            self._root_binding = _bind_attachment_roots(
+                _attachment_storage_key(Path(sessions_root)),
+                _attachment_storage_key(self.root))
+        except ValueError:
+            if not root_existed:
+                try:
+                    self.root.rmdir()
+                except OSError:
+                    pass
+            raise
+        self._usage = _attachment_usage(self.root)
+
+        def prepare() -> None:
+            used_bytes = used_objects = 0
+            for path in self.root.iterdir():
+                observed = path.lstat()
+                if not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 1:
+                    raise ValueError("附件状态必须是普通文件")
+                restrict_private_file(path)
+                used_bytes += observed.st_size
+                used_objects += 1
+            self._usage.reset(used_bytes, used_objects)
+            self.sessions.observe_attachment_deletions(self._usage.release)
+
+        # 附件目录由本进程独占增删：同一规范化路径的实例共享配额账本与删除观察者。
+        # 启动时在共享写事务内清理中断残留的临时对象，再全量校验并统计保留对象；
+        # 运行期按实际发布与删除增量维护，避免每次 add 重扫目录。
+        self.sessions.initialize_attachment_storage(prepare)
+
+    @property
+    def _used_bytes(self) -> int:
+        return self._usage.snapshot()[0]
+
+    @property
+    def _used_objects(self) -> int:
+        return self._usage.snapshot()[1]
 
     def _storage_usage(self) -> tuple[int, int]:
-        # 目录本身仍每次校验；对象计数来自增量维护，外部改动由下次启动的全量
-        # 校验纠正，读取路径也会按需收紧权限。
+        # 目录本身仍每次校验；对象计数来自同一附件根共享的增量账本，外部改动由
+        # 下次启动的全量校验纠正，读取路径也会按需收紧权限。
         try:
             root_stat = self.root.lstat()
         except FileNotFoundError:
             raise ValueError("附件目录不可用") from None
         if not stat.S_ISDIR(root_stat.st_mode) or root_stat.st_uid != os.getuid():
             raise ValueError("附件目录不可信，写入已停止")
-        return self._used_bytes, self._used_objects
+        return self._usage.snapshot()
 
     def _read_object(self, digest: str, expected_bytes: int) -> bytes | None:
         path = self.root / digest
@@ -937,9 +1075,8 @@ class AttachmentStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, self.root / digest)
-            # 对象已落盘：先记账再回调；回调失败时由 add 的清理路径回退。
-            self._used_bytes += len(data)
-            self._used_objects += 1
+            # 对象已落盘：先记账再回调；后续失败由清理路径在实际删除对象时释放配额。
+            self._usage.retain(len(data))
             on_published()
         finally:
             temporary.unlink(missing_ok=True)
@@ -996,11 +1133,8 @@ class AttachmentStore:
                 try:
                     self.sessions.cleanup_unreferenced_attachments([digest])
                 except Exception:
+                    # 清理失败时对象可能仍在；配额只按实际删除记账，留待下次启动校正。
                     pass
-                else:
-                    # 清理成功才回退计数；清理失败时对象可能仍在，留给下次启动校验。
-                    self._used_bytes -= len(data)
-                    self._used_objects -= 1
             raise
         return attachment
 
