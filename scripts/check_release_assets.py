@@ -92,6 +92,10 @@ FRAGMENTS = (
     "def _zip_unicode_path_names(",
     "if header_id != UNICODE_PATH_EXTRA:",
     "if actual_crc != expected_crc:",
+    "def _zip_local_header_fields(",
+    "if signature != b\"PK\\x03\\x04\":",
+    "if local_name_bytes != central_name_bytes:",
+    "local_extra, local_name_bytes, archive_name, \"本地文件头\"",
     "def _validate_wheel_members(",
     "for info in archive.infolist():",
     "if file_type == stat.S_IFLNK:",
@@ -100,6 +104,7 @@ FRAGMENTS = (
     "if len(normalized_aliases) != 1:",
     "with archive.open(info):",
     "def _validate_sdist_members(",
+    "if member.issparse() or any(",
     "if member.isdir():",
     "elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.CONTTYPE):",
     'fail(f"{archive_name} 包含非普通文件或目录的成员：{raw_name!r}")',
@@ -285,6 +290,46 @@ def _write_wheel(
         if len(old) != len(new) or raw.count(old) < 1:
             raise ValueError("临时 wheel 的本地头成员名补丁位置不足")
         path.write_bytes(raw.replace(old, new, 1))
+
+
+def _replace_central_extra_header_id(path: Path, old_id: int, new_id: int) -> None:
+    with zipfile.ZipFile(path) as archive:
+        offset = archive.start_dir
+    raw = bytearray(path.read_bytes())
+    while offset + 46 <= len(raw) and raw[offset:offset + 4] == b"PK\x01\x02":
+        name_length, extra_length, comment_length = struct.unpack_from(
+            "<HHH", raw, offset + 28
+        )
+        cursor = offset + 46 + name_length
+        end = cursor + extra_length
+        if end > len(raw):
+            raise ValueError("临时 wheel 的中央目录扩展字段截断")
+        while cursor + 4 <= end:
+            header_id, size = struct.unpack_from("<HH", raw, cursor)
+            if cursor + 4 + size > end:
+                raise ValueError("临时 wheel 的中央目录扩展字段截断")
+            if header_id == old_id:
+                struct.pack_into("<H", raw, cursor, new_id)
+            cursor += 4 + size
+        offset = end + comment_length
+    path.write_bytes(raw)
+
+
+def _corrupt_local_unicode_crc(path: Path) -> None:
+    with zipfile.ZipFile(path) as archive:
+        info = archive.infolist()[-1]
+    raw = bytearray(path.read_bytes())
+    name_length, extra_length = struct.unpack_from("<HH", raw, info.header_offset + 26)
+    cursor = info.header_offset + 30 + name_length
+    end = cursor + extra_length
+    while cursor + 4 <= end:
+        header_id, size = struct.unpack_from("<HH", raw, cursor)
+        if header_id == 0x7075:
+            raw[cursor + 5:cursor + 9] = b"\x00\x00\x00\x00"
+            path.write_bytes(raw)
+            return
+        cursor += 4 + size
+    raise ValueError("临时 wheel 的本地文件头缺少 Unicode 路径扩展")
 
 
 def _tar_info(
@@ -478,6 +523,72 @@ def _check_behaviors() -> int:
         )
         _write_wheel(
             wheel,
+            (
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/safe.txt", "../local-escape.txt"
+                    ),
+                    b"",
+                ),
+            ),
+        )
+        _replace_central_extra_header_id(wheel, 0x7075, 0x7074)
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="不安全成员路径"
+        )
+        _write_wheel(
+            wheel,
+            (
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/safe.txt", "boss_harness/local-other.txt"
+                    ),
+                    b"",
+                ),
+            ),
+        )
+        _replace_central_extra_header_id(wheel, 0x7075, 0x7074)
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="成员路径别名不一致"
+        )
+        _write_wheel(
+            wheel,
+            (
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/first.txt", "boss_harness/shared.txt"
+                    ),
+                    b"",
+                ),
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/second.txt", "boss_harness/shared.txt"
+                    ),
+                    b"",
+                ),
+            ),
+        )
+        _replace_central_extra_header_id(wheel, 0x7075, 0x7074)
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="成员路径别名不一致"
+        )
+        _write_wheel(
+            wheel,
+            (
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/safe.txt", "boss_harness/safe.txt"
+                    ),
+                    b"",
+                ),
+            ),
+        )
+        _corrupt_local_unicode_crc(wheel)
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="本地文件头 Unicode 路径扩展 CRC 不一致"
+        )
+        _write_wheel(
+            wheel,
             ((_zip_info("boss_harness/LOCALX.txt"), b"x"),),
             patch_first_name=("boss_harness/LOCALX.txt", "../escape/xxxxxxxxxxxxx"),
         )
@@ -619,6 +730,15 @@ def _check_behaviors() -> int:
                 ),
             ),
         )
+        checked += _expect_archive(
+            module, sdist, SDIST_NAME, accepted=False, contains="非普通文件或目录"
+        )
+        pax_sparse = _tar_info(f"{SDIST_ROOT}/pax-sparse", data=b"x")
+        pax_sparse.pax_headers = {
+            "GNU.sparse.map": "0,1",
+            "GNU.sparse.size": "1",
+        }
+        _write_sdist(sdist, ((pax_sparse, b"x"),))
         checked += _expect_archive(
             module, sdist, SDIST_NAME, accepted=False, contains="非普通文件或目录"
         )

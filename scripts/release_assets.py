@@ -165,41 +165,80 @@ def _remember_archive_member_path(
 
 
 def _zip_unicode_path_names(
-    info: zipfile.ZipInfo, archive_name: str
+    extra: bytes, original_bytes: bytes, archive_name: str, location: str
 ) -> list[str]:
-    extra = info.extra
     if not isinstance(extra, bytes):
-        fail(f"{archive_name} 包含无效的 ZIP 扩展字段")
+        fail(f"{archive_name} 的{location}包含无效的 ZIP 扩展字段")
     names: list[str] = []
     offset = 0
     while offset + 4 <= len(extra):
         header_id, size = struct.unpack_from("<HH", extra, offset)
         offset += 4
         if offset + size > len(extra):
-            fail(f"{archive_name} 包含截断的 ZIP 扩展字段")
+            fail(f"{archive_name} 的{location}包含截断的 ZIP 扩展字段")
         data = extra[offset:offset + size]
         offset += size
         if header_id != UNICODE_PATH_EXTRA:
             continue
         if len(data) < 5 or data[0] != 1:
-            fail(f"{archive_name} 包含无效的 Unicode 路径扩展字段")
-        encoding = "utf-8" if info.flag_bits & 0x800 else "cp437"
-        try:
-            original_bytes = info.orig_filename.encode(encoding)
-        except (AttributeError, UnicodeEncodeError):
-            fail(f"{archive_name} 的原始成员名无法校验 Unicode 路径扩展")
+            fail(f"{archive_name} 的{location}包含无效的 Unicode 路径扩展字段")
         expected_crc = binascii.crc32(original_bytes) & 0xFFFFFFFF
         actual_crc = int.from_bytes(data[1:5], "little")
         if actual_crc != expected_crc:
-            fail(f"{archive_name} 的 Unicode 路径扩展 CRC 不一致")
+            fail(f"{archive_name} 的{location} Unicode 路径扩展 CRC 不一致")
         try:
             extra_name = data[5:].decode("utf-8")
         except UnicodeDecodeError:
-            fail(f"{archive_name} 的 Unicode 路径扩展不是有效 UTF-8")
+            fail(f"{archive_name} 的{location} Unicode 路径扩展不是有效 UTF-8")
         if not extra_name:
-            fail(f"{archive_name} 的 Unicode 路径扩展为空")
+            fail(f"{archive_name} 的{location} Unicode 路径扩展为空")
         names.append(extra_name)
+    if offset != len(extra):
+        fail(f"{archive_name} 的{location}包含截断的 ZIP 扩展字段")
     return names
+
+
+def _zip_local_header_fields(
+    archive: zipfile.ZipFile, info: zipfile.ZipInfo, archive_name: str
+) -> tuple[int, bytes, bytes]:
+    stream = archive.fp
+    if stream is None or not hasattr(stream, "seek"):
+        fail(f"{archive_name} 无法读取 ZIP 本地文件头")
+    position: int | None = None
+    try:
+        position = stream.tell()
+        stream.seek(info.header_offset)
+        raw_header = stream.read(30)
+        if len(raw_header) != 30:
+            fail(f"{archive_name} 包含截断的 ZIP 本地文件头")
+        (
+            signature,
+            _version,
+            flags,
+            _compression,
+            _modified_time,
+            _modified_date,
+            _crc,
+            _compressed_size,
+            _uncompressed_size,
+            name_length,
+            extra_length,
+        ) = struct.unpack("<4s5H3L2H", raw_header)
+        if signature != b"PK\x03\x04":
+            fail(f"{archive_name} 的 ZIP 本地文件头签名无效")
+        local_name = stream.read(name_length)
+        local_extra = stream.read(extra_length)
+    except (OSError, AttributeError) as exc:
+        fail(f"{archive_name} 无法读取 ZIP 本地文件头：{exc}")
+    finally:
+        if position is not None:
+            try:
+                stream.seek(position)
+            except (OSError, AttributeError):
+                pass
+    if len(local_name) != name_length or len(local_extra) != extra_length:
+        fail(f"{archive_name} 包含截断的 ZIP 本地文件头或扩展字段")
+    return flags, local_name, local_extra
 
 
 def _validate_wheel_members(
@@ -217,9 +256,36 @@ def _validate_wheel_members(
             fail(f"{archive_name} 包含符号链接成员：{raw_name!r}")
         if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
             fail(f"{archive_name} 包含非常规文件或目录成员：{raw_name!r}")
+        filename_encoding = "utf-8" if info.flag_bits & 0x800 else "cp437"
+        try:
+            central_name_bytes = raw_name.encode(filename_encoding)
+        except UnicodeEncodeError:
+            fail(f"{archive_name} 的中央目录成员名无法还原原始字节：{raw_name!r}")
+        local_flags, local_name_bytes, local_extra = _zip_local_header_fields(
+            archive, info, archive_name
+        )
+        if (local_flags & 0x800) != (info.flag_bits & 0x800):
+            fail(
+                f"{archive_name} 的 ZIP 本地文件头与中央目录的 UTF-8 标志不一致："
+                f"{raw_name!r}"
+            )
+        if local_name_bytes != central_name_bytes:
+            fail(
+                f"{archive_name} 的 ZIP 本地文件头与中央目录成员名不一致："
+                f"{raw_name!r}"
+            )
         alias_names = [("原始", raw_name), ("有效", effective_name)]
         alias_names.extend(
-            ("Unicode", name) for name in _zip_unicode_path_names(info, archive_name)
+            ("Unicode", name)
+            for name in _zip_unicode_path_names(
+                info.extra, central_name_bytes, archive_name, "中央目录"
+            )
+        )
+        alias_names.extend(
+            ("Unicode", name)
+            for name in _zip_unicode_path_names(
+                local_extra, local_name_bytes, archive_name, "本地文件头"
+            )
         )
         directory_marks = {name.endswith("/") for _, name in alias_names}
         if file_type == stat.S_IFDIR:
@@ -237,7 +303,7 @@ def _validate_wheel_members(
         if len(normalized_aliases) != 1:
             fail(
                 f"{archive_name} 的成员路径别名不一致："
-                f"{raw_name!r} 与 {effective_name!r}"
+                f"{raw_name!r}、{effective_name!r} 与扩展路径"
             )
         normalized = normalized_aliases.pop()
         _remember_archive_member_path(seen, normalized, raw_name, archive_name)
@@ -260,6 +326,10 @@ def _validate_sdist_members(
         raw_name = member.name
         if not isinstance(raw_name, str):
             fail(f"{archive_name} 包含无效成员路径")
+        if member.issparse() or any(
+            key.startswith("GNU.sparse.") for key in member.pax_headers
+        ):
+            fail(f"{archive_name} 包含非普通文件或目录的成员：{raw_name!r}")
         if member.isdir():
             is_directory = True
         elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.CONTTYPE):
