@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ContextBranchSummary, ContextBranchSummaryIssue, ContextCompactJob, InitializeResponse, QueueItem, ThreadBranchEndpoint, TurnSummary } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 import { abortContextCompaction, harnessErrorText, listBranchTurns, listQueue, listThreadBranches, readContext, readContextCompaction, setThreadLeaf } from "./harnessBridge";
 import { readPagedItems } from "./pagedRead";
 import { branchJobOf, compactionReferenceOf } from "./contextJob";
@@ -182,7 +183,7 @@ export function useSessionBranches(threadId: string | null, connected: boolean, 
           if (page.threadId !== id || !Array.isArray(page.endpoints)
             || typeof page.branched !== "boolean" || !Number.isSafeInteger(page.turnCount) || page.turnCount < 0
             || (page.leafTurnId !== null && (typeof page.leafTurnId !== "string"
-              || page.leafTurnId.length === 0 || page.leafTurnId.length > 200))) {
+              || codePointLength(page.leafTurnId) === 0 || codePointLength(page.leafTurnId) > 200))) {
             throw new Error("分支列表不属于当前会话或格式无法识别");
           }
           // 端点条目直接渲染并作为切换目标；损坏条目不能让弹窗在应用级错误边界里接管界面。

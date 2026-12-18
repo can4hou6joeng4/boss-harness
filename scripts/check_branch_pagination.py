@@ -22,22 +22,33 @@
 
 「会话用量」的当前分支视图同样逐页比较位置：合计取自第一页、回合逐页拼接，两条分支
 有用量的回合数相同时，重复与总数校验都发现不了混用。「全部记录」不随位置变化，不读取。
+
+分支分页字段的 200 / 4096 字符串上限按 Unicode 码点校验，与内核 Python `len()` 一致：
+端点时间、预览、分叉与叶标识以及当前分支回合的 `updatedAt` 不得按 UTF-16 码元计数，
+否则补充平面字符翻倍后会把内核原样返回的合法值误判为无法识别。结构侧固定共享工具
+导入与上限判断并反向禁止退回 `.length`；行为侧由 Node 24 加载真实 `branchPages.ts`，
+覆盖 4096 / 4097 码点时间戳与预览、200 / 201 码点标识及可选字段口径。
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGED = "apps/desktop/src/renderer/src/data/pagedRead.ts"
 BRANCHES = "apps/desktop/src/renderer/src/data/useSessionBranches.ts"
 PAGES = "apps/desktop/src/renderer/src/data/branchPages.ts"
+SHARED = "packages/shared/src/index.ts"
 SESSION = "harness/src/boss_harness/session.py"
 APPLICATION = "harness/src/boss_harness/application.py"
 USAGE = "apps/desktop/src/renderer/src/data/useThreadUsage.ts"
 DIALOG = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
 CONTEXT_PANEL = "apps/desktop/src/renderer/src/data/useContextPanel.ts"
+EXPECTED_FIELD_BEHAVIORS = 16
 
 PLAN_INVALIDATION = (
     'const PLAN_INVALIDATING_EVENTS: readonly string[] = ["turn/started", "turn/completed", "thread/updated", '
@@ -156,6 +167,204 @@ PAGED_FRAGMENTS = (
     "return { items, truncated: true, pages: maxPages };",
 )
 
+PAGE_FIELD_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
+    "const TURN_ID_LIMIT = 200;",
+    "const TEXT_LIMIT = 4096;",
+    "function text(value: unknown, limit: number): value is string {",
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= limit;",
+    'return typeof value === "string" && codePointLength(value) <= limit ? value : undefined;',
+    "if (raw.updatedAt !== undefined",
+    '&& (typeof raw.updatedAt !== "string" || codePointLength(raw.updatedAt) > TEXT_LIMIT)) return null;',
+)
+
+BRANCHES_FIELD_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
+    "|| codePointLength(page.leafTurnId) === 0 || codePointLength(page.leafTurnId) > 200))) {",
+)
+
+NODE_SCRIPT = r"""
+import { branchEndpointOf, branchPageLeafOf, branchTurnOf } from "./branchPages.ts";
+
+let passed = 0;
+function expect(label: string, condition: boolean): void {
+  if (!condition) {
+    console.error(`FAIL ${label}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+
+const endpoint = (overrides: Record<string, unknown> = {}): any => ({
+  turnId: "turn-1",
+  status: "completed",
+  startedAt: "2026-12-18T00:00:00Z",
+  updatedAt: "2026-12-18T00:00:01Z",
+  completedAt: "2026-12-18T00:00:02Z",
+  depth: 2,
+  forkTurnId: null,
+  branchTurnId: "turn-1",
+  branchInputPreview: "分支输入",
+  inputPreview: "当前输入",
+  containsLeaf: true,
+  isLeaf: true,
+  selectable: true,
+  ...overrides,
+});
+const turn = (overrides: Record<string, unknown> = {}): any => ({
+  turnId: "turn-1",
+  threadId: "thread-1",
+  status: "completed",
+  startedAt: "2026-12-18T00:00:00Z",
+  updatedAt: "2026-12-18T00:00:01Z",
+  ...overrides,
+});
+
+const ascii4096 = "a".repeat(4096);
+const emoji4096 = "😀".repeat(4096);
+const mixed4096 = "a😀".repeat(2048);
+const ascii4097 = "a".repeat(4097);
+const emoji4097 = "😀".repeat(4097);
+const mixed4097 = "a😀".repeat(2048) + "a";
+const emoji200 = "😀".repeat(200);
+const mixed200 = "a😀".repeat(100);
+const emoji201 = "😀".repeat(201);
+const mixed201 = "a😀".repeat(100) + "a";
+
+expect(
+  "UTF-16 观测覆盖补充平面字符",
+  Array.from(emoji4096).length === 4096 && emoji4096.length === 8192
+    && Array.from(mixed4096).length === 4096 && mixed4096.length === 6144
+    && Array.from(emoji200).length === 200 && emoji200.length === 400
+    && Array.from(mixed200).length === 200 && mixed200.length === 300,
+);
+const baseline = branchEndpointOf(endpoint());
+expect(
+  "合法端点完整保留",
+  baseline !== null
+    && baseline.turnId === "turn-1"
+    && baseline.branchTurnId === "turn-1"
+    && baseline.startedAt === "2026-12-18T00:00:00Z"
+    && baseline.updatedAt === "2026-12-18T00:00:01Z"
+    && baseline.completedAt === "2026-12-18T00:00:02Z"
+    && baseline.forkTurnId === null
+    && baseline.branchInputPreview === "分支输入"
+    && baseline.inputPreview === "当前输入"
+    && baseline.depth === 2
+    && baseline.isLeaf === true,
+);
+const stampFields = ["startedAt", "updatedAt", "completedAt"] as const;
+const stamp4096 = [ascii4096, emoji4096, mixed4096];
+const stamp4097 = [ascii4097, emoji4097, mixed4097];
+expect(
+  "端点时间戳 4096 码点通过",
+  stampFields.every(field => stamp4096.every(value => {
+    const parsed = branchEndpointOf(endpoint({ [field]: value }));
+    return parsed !== null && parsed[field] === value;
+  })),
+);
+expect(
+  "端点时间戳 4097 码点拒绝",
+  stampFields.every(field => stamp4097.every(value => branchEndpointOf(endpoint({ [field]: value })) === null)),
+);
+const previewFields = ["branchInputPreview", "inputPreview"] as const;
+expect(
+  "端点预览 4096 码点通过",
+  previewFields.every(field => stamp4096.every(value => {
+    const parsed = branchEndpointOf(endpoint({ [field]: value }));
+    return parsed !== null && parsed[field] === value;
+  })),
+);
+expect(
+  "端点预览 4097 码点拒绝",
+  previewFields.every(field => stamp4097.every(value => branchEndpointOf(endpoint({ [field]: value })) === null)),
+);
+const optional = branchEndpointOf(endpoint({
+  startedAt: undefined,
+  updatedAt: null,
+  completedAt: "",
+  forkTurnId: undefined,
+  branchInputPreview: null,
+  inputPreview: "",
+}));
+expect(
+  "端点可选字段缺省、null 与空串口径不变",
+  optional !== null
+    && optional.startedAt === null
+    && optional.updatedAt === null
+    && optional.completedAt === ""
+    && optional.forkTurnId === null
+    && optional.branchInputPreview === null
+    && optional.inputPreview === "",
+);
+expect(
+  "端点标识 200 码点通过",
+  (["turnId", "branchTurnId", "forkTurnId"] as const).every(field =>
+    [emoji200, mixed200].every(value => {
+      const parsed = branchEndpointOf(endpoint({ [field]: value }));
+      return parsed !== null && parsed[field] === value;
+    })),
+);
+expect(
+  "端点标识 201 码点与空串拒绝",
+  (["turnId", "branchTurnId", "forkTurnId"] as const).every(field =>
+    [emoji201, mixed201].every(value => branchEndpointOf(endpoint({ [field]: value })) === null))
+    && branchEndpointOf(endpoint({ turnId: "" })) === null
+    && branchEndpointOf(endpoint({ branchTurnId: "" })) === null,
+);
+expect(
+  "端点既有形状校验不变",
+  branchEndpointOf(null) === null
+    && branchEndpointOf(endpoint({ status: "unknown" })) === null
+    && branchEndpointOf(endpoint({ depth: -1 })) === null
+    && branchEndpointOf(endpoint({ depth: 1_000_001 })) === null
+    && branchEndpointOf(endpoint({ isLeaf: "true" })) === null,
+);
+expect(
+  "分支位置标识 200 码点通过",
+  [emoji200, mixed200].every(value => {
+    const parsed = branchPageLeafOf({ threadId: "thread-1", leafTurnId: value }, "thread-1");
+    return parsed !== "missing" && parsed !== "invalid" && parsed.leafTurnId === value;
+  }),
+);
+expect(
+  "分支位置 201 码点与空串拒绝",
+  [emoji201, mixed201, "", 7].every(value =>
+    branchPageLeafOf({ threadId: "thread-1", leafTurnId: value }, "thread-1") === "invalid"),
+);
+const emptyLeaf = branchPageLeafOf({ threadId: "thread-1", leafTurnId: null }, "thread-1");
+expect(
+  "分支位置缺省、空位置与归属不变",
+  branchPageLeafOf(undefined, "thread-1") === "missing"
+    && emptyLeaf !== "missing" && emptyLeaf !== "invalid" && emptyLeaf.leafTurnId === null
+    && branchPageLeafOf({ threadId: "thread-2", leafTurnId: "turn-1" }, "thread-1") === "invalid",
+);
+expect(
+  "回合时间戳 4096 码点通过",
+  stamp4096.every(value => {
+    const parsed = branchTurnOf(turn({ updatedAt: value }), "thread-1");
+    return parsed !== null && parsed.updatedAt === value && parsed.turnId === "turn-1";
+  }),
+);
+expect(
+  "回合时间戳 4097 码点拒绝",
+  stamp4097.every(value => branchTurnOf(turn({ updatedAt: value }), "thread-1") === null),
+);
+const omittedUpdatedAt = turn();
+delete omittedUpdatedAt.updatedAt;
+expect(
+  "回合时间戳缺省兼容且非法值拒绝",
+  branchTurnOf(omittedUpdatedAt, "thread-1") !== null
+    && branchTurnOf(turn({ updatedAt: undefined }), "thread-1") !== null
+    && branchTurnOf(turn({ updatedAt: null }), "thread-1") === null
+    && branchTurnOf(turn({ updatedAt: 7 }), "thread-1") === null
+    && branchTurnOf(turn({ threadId: "thread-2" }), "thread-1") === null,
+);
+
+console.log(`PASS ${passed}`);
+"""
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -174,6 +383,56 @@ def _positions(text: str, fragment: str) -> list[int]:
         found.append(index)
         index = text.find(fragment, index + 1)
     return found
+
+
+def _check_page_fields(pages: str, branches: str) -> int:
+    checked = _expect(PAGE_FIELD_FRAGMENTS, pages, PAGES)
+    checked += _expect(BRANCHES_FIELD_FRAGMENTS, branches, BRANCHES)
+    # 反向断言：字符串上限只能按 Unicode 码点；唯一允许的 .length 是 uniqueTurnIds 的数组长度。
+    utf16_lengths = {
+        match.group(1) for match in re.finditer(
+            r"([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.length\b", pages)
+        if match.group(1) != "items"
+    }
+    if utf16_lengths:
+        raise ValueError(
+            f"{PAGES} 的字符串上限必须按 Unicode 码点，不能按 UTF-16 码元："
+            + "、".join(sorted(utf16_lengths)))
+    if pages.count("codePointLength(") != 3:
+        raise ValueError(f"{PAGES} 必须在必填文本、可选文本与 updatedAt 校验中各调用一次 codePointLength")
+    if "page.leafTurnId.length" in branches:
+        raise ValueError(f"{BRANCHES} 的顶层 leafTurnId 上限必须按 Unicode 码点，不能按 UTF-16 码元")
+    if branches.count("codePointLength(page.leafTurnId)") != 2:
+        raise ValueError(f"{BRANCHES} 必须用 codePointLength 分别检查顶层 leafTurnId 的非空与上限")
+    return checked + 4
+
+
+def _rewrite_pages(source: str) -> str:
+    shared = (ROOT / SHARED).as_uri()
+    rewritten = source.replace('from "@boss-harness/shared"', f'from "{shared}"')
+    if "@boss-harness/shared" in rewritten:
+        raise ValueError(f"{PAGES} 的共享包导入未能改写")
+    return rewritten
+
+
+def _check_page_field_behaviors() -> int:
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "branchPages.ts").write_text(_rewrite_pages(_read(PAGES)), encoding="utf-8")
+        harness = folder / "harness.ts"
+        harness.write_text(NODE_SCRIPT, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", str(harness)], capture_output=True, text=True, timeout=120
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError("分支分页字段行为用例失败：" + detail[:400])
+    if f"PASS {EXPECTED_FIELD_BEHAVIORS}" not in result.stdout:
+        raise ValueError(f"分支分页字段行为用例数量不符：{result.stdout.strip()}")
+    return EXPECTED_FIELD_BEHAVIORS
 
 
 def check_branch_pagination() -> int:
@@ -387,16 +646,21 @@ def check_branch_pagination() -> int:
             < usage_body.find(USAGE_KERNEL[0]) or usage_body.find("with self._lock:") < 0:
         raise ValueError("用量页的位置必须与回合在同一次持锁读取内由同一份条目算出")
     checked += 1
+    checked += _check_page_fields(pages, branches)
+    checked += _check_page_field_behaviors()
     return checked
 
 
 def main() -> int:
     try:
         checked = check_branch_pagination()
-    except ValueError as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"分支分页一致性核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"分支分页一致：{checked} 项页数统计、逐页位置核对、单次重读、重读触发、整理计划失效、旧列表提示与内核同源读取（回合页、会话读取与用量）")
+    print(
+        f"分支分页一致：{checked} 项页数统计、逐页位置核对、单次重读、重读触发、整理计划失效、"
+        "旧列表提示、内核同源读取与分页字段码点校验（含 Node 行为对照）"
+    )
     return 0
 
 
