@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""核对模型类型契约：计数规整、用量求和、消息投影、诊断裁剪与恢复预算并发。
+"""核对模型类型契约：计数规整、超长十进制、用量求和、消息投影、诊断裁剪与恢复预算并发。
 
 `models/types.py` 是模型层与执行循环共用的类型契约：`token_count` 决定哪些
 provider 计数算“已上报”，`Usage.total` 决定回合用量，`AssistantMessage` 投影
 文本与工具调用，`ModelErrorInfo.event_payload` 裁剪公开诊断，`ModelRecoveryBudget`
 在多个请求之间共享有限的重试额度。这里直接构造对象与多线程场景，固定这些语义；
-静态部分锁定计数规则、预算锁与预留 / 提交 / 释放的拒绝分支。
+静态部分锁定计数规则、超长十进制保护、预算锁与预留 / 提交 / 释放的拒绝分支。
 """
 
 from __future__ import annotations
 
+import ast
 from dataclasses import FrozenInstanceError
+import json
 from pathlib import Path
 import sys
 import threading
@@ -28,9 +30,15 @@ from boss_harness.models.types import (  # noqa: E402
     ThinkingBlock,
     ToolCallBlock,
     Usage,
+    _MAX_TOKEN_COUNT_DIGITS,
+    _TOKEN_COUNT_OVERFLOW,
     token_count,
 )
 
+TOKEN_COUNT_CONSTANTS = (
+    "_MAX_TOKEN_COUNT_DIGITS = 4300",
+    "_TOKEN_COUNT_OVERFLOW = 2 ** 53 - 1",
+)
 TOKEN_COUNT = (
     "    if value is None or isinstance(value, bool):",
     "        return None",
@@ -38,10 +46,22 @@ TOKEN_COUNT = (
     "        return value",
     "    if isinstance(value, float):",
     "        return int(value) if value.is_integer() else None",
+    "    if isinstance(value, str):",
     "        text = value.strip()",
-    '        digits = text[1:] if text.startswith("-") else text',
+    '        negative = text.startswith("-")',
+    "        digits = text[1:] if negative else text",
     "        if digits.isascii() and digits.isdigit():",
-    "            return int(text)",
+    '            significant = digits.lstrip("0")',
+    "            if not significant:",
+    "                return 0",
+    "            if len(significant) > _MAX_TOKEN_COUNT_DIGITS:",
+    "                return -_TOKEN_COUNT_OVERFLOW if negative else _TOKEN_COUNT_OVERFLOW",
+    "            try:",
+    "                magnitude = int(significant)",
+    "            except ValueError:",
+    "                magnitude = _TOKEN_COUNT_OVERFLOW",
+    "            return -magnitude if negative else magnitude",
+    "    return None",
 )
 USAGE_TOTAL = (
     "    def total(self) -> int:",
@@ -170,12 +190,31 @@ def _method_segment(source: str, name: str) -> str:
     return source[start:] if end < 0 else source[start:end]
 
 
+def _function_segment(source: str, name: str) -> str:
+    tree = ast.parse(source)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            segment = ast.get_source_segment(source, node)
+            if segment is not None:
+                return segment
+    raise ValueError(f"types.py 缺少函数 {name}")
+
+
 def _check_structures() -> int:
     source = _read(MODULE)
     checked = 0
+    for fragment in TOKEN_COUNT_CONSTANTS:
+        checked += _expect(fragment, source, "token_count_constants")
     for name, fragments in PROBES:
         for fragment in fragments:
             checked += _expect(fragment, source, name)
+    token_segment = _function_segment(source, "token_count")
+    if "int(text)" in token_segment:
+        raise ValueError("types.py 的 token_count 不得直接解析整段数字字符串")
+    checked += 1
+    if token_segment.count("int(significant)") != 1:
+        raise ValueError("types.py 的 token_count 必须在长度检查后解析有效数字")
+    checked += 1
     for method, fragments in (("commit", RESERVATION_COMMIT), ("release", RESERVATION_RELEASE)):
         segment = _method_segment(source, method)
         position = -1
@@ -193,6 +232,8 @@ def _check_structures() -> int:
 
 def _token_checks() -> int:
     checked = 0
+    checked += _expect_value((_MAX_TOKEN_COUNT_DIGITS, _TOKEN_COUNT_OVERFLOW > 50_000_000),
+                             (4300, True), "计数保护常量")
     checked += _expect_value(token_count(None), None, "缺失计数")
     checked += _expect_value((token_count(True), token_count(False)), (None, None), "布尔不是计数")
     checked += _expect_value((token_count(0), token_count(-3), token_count(10**9)),
@@ -207,6 +248,26 @@ def _token_checks() -> int:
                              (None, None, None, None, None), "非法字符串")
     checked += _expect_value((token_count("١٢"), token_count("１２")), (None, None),
                              "非 ASCII 数字")
+    boundary = "9" * _MAX_TOKEN_COUNT_DIGITS
+    over = "9" * (_MAX_TOKEN_COUNT_DIGITS + 1)
+    checked += _expect_value((token_count("0" * 4301), token_count("000" + over)),
+                             (0, _TOKEN_COUNT_OVERFLOW), "超长前导零")
+    checked += _expect_value((token_count(boundary), token_count("-" + boundary)),
+                             (10**_MAX_TOKEN_COUNT_DIGITS - 1,
+                              -(10**_MAX_TOKEN_COUNT_DIGITS - 1)), "十进制上限边界")
+    checked += _expect_value((token_count(over), token_count("-" + over)),
+                             (_TOKEN_COUNT_OVERFLOW, -_TOKEN_COUNT_OVERFLOW),
+                             "超长十进制保留符号")
+    checked += _expect_value(json.loads(json.dumps(token_count(over))),
+                             _TOKEN_COUNT_OVERFLOW, "超长计数可序列化")
+    if hasattr(sys, "set_int_max_str_digits"):
+        previous_limit = sys.get_int_max_str_digits()
+        try:
+            sys.set_int_max_str_digits(640)
+            checked += _expect_value(token_count("9" * 700), _TOKEN_COUNT_OVERFLOW,
+                                     "运行时更低转换上限")
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
     return checked
 
 

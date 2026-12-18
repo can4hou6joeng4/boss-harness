@@ -102,6 +102,8 @@ ChatMessage = UserMessage | AssistantMessage | ToolResultsMessage
 DEFAULT_MODEL_TOOL_RESULT_BYTES = 20 * 1024
 MIN_MODEL_TOOL_RESULT_BYTES = 8 * 1024
 MAX_MODEL_TOOL_RESULT_BYTES = 1024 * 1024
+_MAX_TOKEN_COUNT_DIGITS = 4300
+_TOKEN_COUNT_OVERFLOW = 2 ** 53 - 1
 
 
 @dataclass(frozen=True)
@@ -121,7 +123,8 @@ def token_count(value: Any) -> int | None:
     """把 provider 上报的单个 token 计数转成 int；缺失或无法识别时返回 None。
 
     不把缺失当成 0：调用方据此区分“provider 未上报”与“上报为 0”。
-    负数与超大值原样保留，交给 usage 校验按原因标注。
+    负数与可表示的超大值原样保留；超出十进制转换上限的值保留符号并收敛到
+    有限溢出哨兵，交给 usage 校验按原因标注。
     """
     if value is None or isinstance(value, bool):
         return None
@@ -131,9 +134,19 @@ def token_count(value: Any) -> int | None:
         return int(value) if value.is_integer() else None
     if isinstance(value, str):
         text = value.strip()
-        digits = text[1:] if text.startswith("-") else text
+        negative = text.startswith("-")
+        digits = text[1:] if negative else text
         if digits.isascii() and digits.isdigit():
-            return int(text)
+            significant = digits.lstrip("0")
+            if not significant:
+                return 0
+            if len(significant) > _MAX_TOKEN_COUNT_DIGITS:
+                return -_TOKEN_COUNT_OVERFLOW if negative else _TOKEN_COUNT_OVERFLOW
+            try:
+                magnitude = int(significant)
+            except ValueError:
+                magnitude = _TOKEN_COUNT_OVERFLOW
+            return -magnitude if negative else magnitude
     return None
 
 

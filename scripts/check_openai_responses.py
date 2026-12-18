@@ -38,7 +38,7 @@ from boss_harness.models.openai_responses import (  # noqa: E402
     _usage_from_response,
 )
 from boss_harness.models.output_budget import ResponseTextBudget  # noqa: E402
-from boss_harness.models.types import ModelErrorInfo, Usage  # noqa: E402
+from boss_harness.models.types import ModelErrorInfo, Usage, _TOKEN_COUNT_OVERFLOW  # noqa: E402
 
 MODULE = "harness/src/boss_harness/models/openai_responses.py"
 
@@ -275,6 +275,32 @@ def _behavior_checks() -> int:
     ):
         _expect_value(_usage_from_response(response), expected, f"用量映射 {response!r}")
         checked += 1
+    huge = "9" * 4301
+    _expect_value(
+        _usage_from_response(SimpleNamespace(
+            usage=SimpleNamespace(input_tokens=huge, output_tokens="1",
+                                  input_tokens_details=None, output_tokens_details=None))),
+        Usage(input=_TOKEN_COUNT_OVERFLOW, output=1), "超长用量映射")
+    _expect_value(
+        _usage_from_response(SimpleNamespace(
+            usage=SimpleNamespace(input_tokens="0" * 4301, output_tokens="1",
+                                  input_tokens_details=None, output_tokens_details=None))),
+        Usage(input=0, output=1), "超长前导零用量映射")
+    _expect_value(
+        _usage_from_response(SimpleNamespace(
+            usage=SimpleNamespace(input_tokens="-" + huge, output_tokens="1",
+                                  input_tokens_details=None, output_tokens_details=None))),
+        Usage(input=-_TOKEN_COUNT_OVERFLOW, output=1), "超长负用量映射")
+    _expect_value(
+        _usage_from_response(SimpleNamespace(
+            usage=SimpleNamespace(
+                input_tokens=5, output_tokens=2,
+                input_tokens_details=SimpleNamespace(cached_tokens=huge),
+                output_tokens_details=SimpleNamespace(reasoning_tokens=huge),
+            ))),
+        Usage(input=5, output=2, cache_read=_TOKEN_COUNT_OVERFLOW,
+              reasoning=_TOKEN_COUNT_OVERFLOW), "超长明细用量映射")
+    checked += 4
     # 流内错误：上下文溢出与结构化结论优先，只有没有结论时才回退文本标记。
     for error_info, code, detail, expected in (
         (None, "server_error", "", True),
