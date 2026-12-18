@@ -1,3 +1,10 @@
+## 0.2.0-rc.1298 - 2026-12-18
+
+- 模型错误码拒绝未脱敏凭据（[Issue #4786](https://github.com/can4hou6joeng4/boss-harness/issues/4786)）：`models/errors.py` 的 `_safe_provider_code` 此前只检查长度与字符集，未经过凭据脱敏。provider 在 `error.code` 或 `error.type` 返回合成 `sk-` 凭据时，主错误文本已脱敏，`provider_code` 仍原样进入 `ModelErrorInfo`、`session/error` 与 `model_error` 持久化。现在返回前先调用既有 `redact_secrets`，只要会被改写就返回 `None`，不新增绕过路径也不打印原始值；合法短错误码（如 `rate_limit_exceeded`）和非敏感智谱 1308 保持原样，非敏感非法 code 仍按既有规则回退 `type`。不修改实际模型请求、重试或招聘平台逻辑。
+- 回归与文档：`scripts/check_errors.py` 扩展为 261 项，覆盖常见凭据前缀与 Bearer / JSON / `sk-` / GitHub / AWS / JWT / 赋值式形态、脱敏长度阈值与 128 / 129 长度边界、非敏感短代码与分类保留，并让真实 JSON 错误体构造 `ModelErrorInfo` 后经临时 `SessionStore` 与 `TurnRunner` 驱动 `session/error` 与 `model_error`，确认敏感 `provider_code` 不进入通知或日志；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支通过 `scripts/check_errors.py`（261 项）、`scripts/check_versions.py` 与 `git diff --check`；完整 367 项 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 Draft PR 的 GitHub CI 验证。仅使用合成凭据字符串与离线检查，不读取真实 `.env` 或调用模型、招聘 CLI / 平台或 Electron 桌面。
+- 源码候选更新为 npm `0.2.0-rc.1298` 和 Python `0.2.0rc1298`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1297 - 2026-12-18
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1296 发布记录与复验范围（[Issue #4814](https://github.com/can4hou6joeng4/boss-harness/issues/4814)）：远程 annotated tag（对象 `b5a127c35ff80dda36a8393a70b3d246144ebcb8`）指向发布提交 `621ca745d2917d3e8e1d2d9a4d5a3011b7b9c504`，发布准备见 Issue #4811 / PR #4812，PR 最新 head 八项检查、主干 Build（50299997652）与 Dependency Graph（50300013407）通过。四项资产重新下载后通过 `shasum -a 256 -c SHA256SUMS.txt`；wheel / sdist 各为 66 个条目、61 项内核源码，均无 `__pycache__` / `.pyc`，且 61 项与发布提交归档逐字一致；两种分发包分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1296`，禁用模型自检为 `ok=true`、5 项检查与仅 1 项预期 `MODEL_DISABLED` 警告；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main`、`builtAt: 2026-12-18T13:04:28Z` 与 `pythonVersion: 3.12.13`。验证范围限于远程资产、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或独立安装包验收。

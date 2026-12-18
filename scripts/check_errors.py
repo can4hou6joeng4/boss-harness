@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""核对模型错误的溢出分类、重试提示与传输诊断边界。
+"""核对模型错误的溢出分类、重试提示、凭据脱敏与传输诊断边界。
 
 errors.py 是可信 provider 错误边界：只有精确的 OpenAI code、有界 llama.cpp /
 LiteLLM 文本与 Anthropic 带数字的 prompt 拒绝才算上下文溢出；配额耗尽不可重试，
-未知 429 保持未知；传输诊断只输出固定标签与白名单 errno。任一放宽都会把普通
-失败误判为可恢复溢出，或把供应商原文带进诊断，因此静态固定，并直接构造错误
-载荷与异常链，对照溢出、重试与诊断的实际判定。不访问网络、模型或招聘平台。
+未知 429 保持未知；provider code 经 `redact_secrets` 校验，任何会被脱敏改写的
+值都不能进入 `ModelErrorInfo`、`session/error` 或 `model_error` 记录；传输诊断只
+输出固定标签与白名单 errno。任一放宽都会把普通失败误判为可恢复溢出，或把供应商
+原文与凭据带进诊断，因此静态固定，并直接构造错误载荷、真实回合与异常链，对照
+溢出、重试、脱敏与诊断的实际判定。不访问网络、模型或招聘平台。
 """
 
 from __future__ import annotations
 
 import errno
+import json
 from pathlib import Path
 import socket
 import sys
+from tempfile import TemporaryDirectory
+import threading
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +26,7 @@ MODULE = "harness/src/boss_harness/models/errors.py"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.agent import N_SESSION_ERROR, TurnRunner  # noqa: E402
 from boss_harness.models.errors import (  # noqa: E402
     _error_payload,
     _is_overflow_source,
@@ -36,7 +42,9 @@ from boss_harness.models.errors import (  # noqa: E402
     openai_error_info,
     transport_diagnostic,
 )
-from boss_harness.models.types import ModelErrorInfo  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.types import ModelErrorInfo, StreamEvent  # noqa: E402
+from boss_harness.session import SessionStore  # noqa: E402
 
 CONSTANT_FRAGMENTS = (
     r'_PROVIDER_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")',
@@ -86,11 +94,16 @@ SOURCE_FRAGMENTS = (
     "return status_code is None",
 )
 CODE_FRAGMENTS = (
+    "from boss_harness.models.secret import redact_secrets",
     "def _safe_provider_code(error: object) -> str | None:",
     'for field in ("code", "type"):',
-    "if type(value) is str and _PROVIDER_CODE.fullmatch(value):",
     'if field == "code" and type(value) is int and value == 1308:',
-    "return str(value)",
+    "value = str(value)",
+    "if type(value) is not str:",
+    "if redact_secrets(value) != value:",
+    "return None",
+    "if _PROVIDER_CODE.fullmatch(value):",
+    "return value",
     "def _is_zhipu_usage_limit(error: object) -> bool:",
     'return (type(code) is str and code == "1308") or (type(code) is int and code == 1308)',
 )
@@ -147,6 +160,7 @@ DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "仅在 OpenAI 可信错误字段精确返回 `context_length_exceeded`"),
     (TECHNICAL_REFERENCE, "裸 HTTP 413、其他 413 消息、输出 `length`、限流、认证、连接错误、任意其他错误文字或超窗 usage 均不触发此恢复"),
     (TECHNICAL_REFERENCE, "错误记录不包含响应正文、请求、响应头或凭据"),
+    (TECHNICAL_REFERENCE, "经过字符集与长度筛选且不会被凭据脱敏改写的 provider code"),
     (TECHNICAL_REFERENCE, "只有已知的临时限流/服务端错误才标记可重试，含义不明的 HTTP 429 保持未知"),
 )
 
@@ -458,6 +472,187 @@ def _payload_checks() -> int:
     return checked
 
 
+class _ErrorProvider:
+    id = "openai"
+
+    def __init__(self, error: str, error_info: ModelErrorInfo | None) -> None:
+        self.error = error
+        self.error_info = error_info
+        self.calls = 0
+
+    def stream(self, request):
+        self.calls += 1
+        yield StreamEvent(type="start")
+        yield StreamEvent(type="error", error=self.error, error_info=self.error_info)
+
+
+def _run_error_turn(error: str, error_info: ModelErrorInfo | None):
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("模型错误脱敏回归")["id"]
+        notifications: list[tuple[str, dict | None]] = []
+        provider = _ErrorProvider(error, error_info)
+        runner = TurnRunner(
+            sessions=store,
+            tool_bridge=SimpleNamespace(cancel_event=None),
+            handlers={},
+            provider=provider,
+            config=ModelConfig(provider="openai", model="probe"),
+            notify=lambda method, params=None: notifications.append((method, params)),
+            max_model_requests=1,
+        )
+        runner.turn_id = "turn-provider-code"
+        store.record_turn(thread_id, "turn-provider-code", "running")
+        runner.append_user(thread_id, "probe")
+        status = runner.run(thread_id, threading.Event())
+        entries = store.read_entries(thread_id)
+        raw_log = store.path_for(thread_id).read_text(encoding="utf-8")
+        return status, provider.calls, notifications, entries, raw_log
+
+
+def _provider_code_checks() -> int:
+    token = "abc" + "defgh"
+    bearer = f"Bearer {token}"
+    json_credentials = json.dumps(
+        {"authorization": bearer, "api_key": token},
+        ensure_ascii=False, separators=(",", ":"))
+    sensitive_values = (
+        ("Bearer 头", bearer),
+        ("JSON 授权对象", json_credentials),
+        ("JSON 授权字符串", f'{{"Authorization":"Bearer {token}"}}'),
+        ("sk 前缀", "sk-" + "a" * 12),
+        ("GitHub 前缀", "ghp_" + "b" * 36),
+        ("AWS 前缀", "AKIA" + "A" * 16),
+        ("JWT", "eyJ" + "a" * 8 + "." + "b" * 8 + "." + "c" * 4),
+        ("赋值式凭据", "api_key:" + token),
+    )
+    checked = 0
+    for label, value in sensitive_values:
+        checked += _expect_value(_safe_provider_code({"code": value}), None, f"拒绝{label}")
+        checked += _expect_value(
+            _safe_provider_code({"code": value, "type": "rate_limit_error"}), None,
+            f"{label} 命中后不回退 type")
+    checked += _expect_value(
+        _safe_provider_code({"type": bearer}), None, "type 字段的 Bearer 凭据同样拒绝")
+
+    safe_values = (
+        ("最短合法 code", "x"),
+        ("合法短数字 code", "1308"),
+        ("合法分类 code", "rate_limit_error"),
+        ("合法点号 code", "error.code"),
+        ("128 字符合法 code", "e" * 128),
+    )
+    for label, value in safe_values:
+        checked += _expect_value(_safe_provider_code({"code": value}), value, label)
+    checked += _expect_value(
+        _safe_provider_code({"code": "bad code", "type": "server_error"}),
+        "server_error", "非凭据非法 code 仍回退 type")
+
+    at_redaction_threshold = "sk-" + "a" * 6
+    checked += _expect_value(
+        _safe_provider_code({"code": "sk-" + "a" * 5}), "sk-" + "a" * 5,
+        "脱敏长度阈值以下的短代码保留")
+    checked += _expect_value(
+        _safe_provider_code({"code": at_redaction_threshold}), None,
+        "脱敏长度阈值恰好命中的代码拒绝")
+    checked += _expect_value(
+        _safe_provider_code({"code": "e" * 129}), None,
+        "129 字符 provider code 拒绝")
+    checked += _expect_value(
+        _safe_provider_code({"code": "sk-" + "a" * 125}), None,
+        "128 字符敏感 provider code 拒绝")
+    return checked
+
+
+def _error_pipeline_checks() -> int:
+    token = "abc" + "defgh"
+    sensitive_code = "sk-" + "a" * 24
+    sensitive_json = json.dumps({
+        "error": {
+            "type": "rate_limit_error",
+            "code": sensitive_code,
+            "message": f"rejected Authorization: Bearer {token}",
+        },
+    }).encode("utf-8")
+    sensitive_info = openai_error_info(
+        json.loads(sensitive_json), source="http_error", status_code=429)
+    if sensitive_info is None:
+        raise ValueError("模型错误分类行为变化：真实 JSON 错误未构造出 ModelErrorInfo")
+    checked = _expect_value(
+        (sensitive_info.provider, sensitive_info.source, sensitive_info.code,
+         sensitive_info.provider_code, sensitive_info.status_code, sensitive_info.retryable),
+        ("openai", "http_error", None, None, 429, True),
+        "真实 JSON 错误构造的 ModelErrorInfo 不保留敏感 provider_code")
+    status, calls, notifications, entries, raw_log = _run_error_turn(
+        f"接口错误 429：Authorization: Bearer {token}", sensitive_info)
+    session_errors = [params for method, params in notifications if method == N_SESSION_ERROR]
+    checked += _expect_value(
+        (status, calls, len(session_errors)),
+        ("error", 1, 1), "敏感错误端到端回合终态")
+    notice = session_errors[0] if session_errors else {}
+    checked += _expect_value(
+        (notice.get("message"), notice.get("errorInfo")),
+        ("接口错误 429：Authorization: Bearer <redacted>",
+         {"provider": "openai", "source": "http_error",
+          "statusCode": 429, "retryable": True}),
+        "session/error 不暴露凭据且省略敏感 providerCode")
+    model_errors = [entry["payload"] for entry in entries if entry.get("type") == "model_error"]
+    checked += _expect_value(len(model_errors), 1, "敏感错误持久化单条 model_error")
+    payload = model_errors[0] if model_errors else {}
+    error_info = payload.get("errorInfo") or {}
+    checked += _expect_value(
+        (payload.get("message"), error_info.get("provider_code"),
+         error_info.get("status_code"), error_info.get("retryable")),
+        ("接口错误 429：Authorization: Bearer <redacted>", None, 429, True),
+        "model_error 保留现有信息结构且不含敏感 provider_code")
+    checked += _expect_value(
+        (sensitive_code in raw_log, token in raw_log, "<redacted>" in raw_log),
+        (False, False, True), "会话日志不落敏感 code 与 Bearer")
+
+    safe_json = json.dumps({
+        "error": {
+            "type": "invalid_request_error",
+            "code": "rate_limit_exceeded",
+            "message": "normal limit",
+        },
+    }).encode("utf-8")
+    safe_info = openai_error_info(
+        json.loads(safe_json), source="http_error", status_code=429)
+    status, calls, notifications, entries, raw_log = _run_error_turn(
+        "接口错误 429：rate_limit_exceeded", safe_info)
+    session_errors = [params for method, params in notifications if method == N_SESSION_ERROR]
+    checked += _expect_value(
+        (status, calls, len(session_errors)),
+        ("error", 1, 1), "非敏感错误端到端回合终态")
+    notice = session_errors[0] if session_errors else {}
+    checked += _expect_value(
+        (notice.get("message"), notice.get("errorInfo")),
+        ("接口错误 429：rate_limit_exceeded",
+         {"provider": "openai", "source": "http_error", "providerCode": "rate_limit_exceeded",
+          "statusCode": 429, "retryable": True}),
+        "session/error 保留合法短 providerCode")
+    payload = next((entry["payload"] for entry in entries
+                    if entry.get("type") == "model_error"), {})
+    error_info = payload.get("errorInfo") or {}
+    checked += _expect_value(
+        (payload.get("message"), error_info.get("provider_code"),
+         error_info.get("status_code"), error_info.get("retryable"),
+         "rate_limit_exceeded" in raw_log),
+        ("接口错误 429：rate_limit_exceeded", "rate_limit_exceeded", 429, True, True),
+        "model_error 保留合法 provider_code 与分类")
+
+    anthropic_body = json.loads(json.dumps({
+        "type": "error",
+        "error": {"type": "rate_limit_error", "code": "sk-" + "b" * 24, "message": "limited"},
+    }))
+    anthropic_info = anthropic_error_info(
+        anthropic_body, source="http_error", status_code=429)
+    checked += _expect_value(
+        (anthropic_info.provider, anthropic_info.provider_code, anthropic_info.retryable),
+        ("anthropic", None, True), "Anthropic 同样过滤敏感 provider_code 并保留分类")
+    return checked
+
+
 def check_errors() -> int:
     module = _read(MODULE)
     checked = _expect(CONSTANT_FRAGMENTS, module, MODULE)
@@ -472,6 +667,21 @@ def check_errors() -> int:
     checked += _expect(PROXY_FRAGMENTS, module, MODULE)
     checked += _expect(OPENAI_FRAGMENTS, module, MODULE)
     checked += _expect(ANTHROPIC_FRAGMENTS, module, MODULE)
+    # provider code：1308 整数规范化 → 脱敏拒绝 → 字符集与长度白名单。
+    checked += _ordered(
+        (
+            "def _safe_provider_code(error: object) -> str | None:",
+            'if field == "code" and type(value) is int and value == 1308:',
+            "            value = str(value)",
+            "        if type(value) is not str:",
+            "        if redact_secrets(value) != value:",
+            "            return None",
+            "        if _PROVIDER_CODE.fullmatch(value):",
+            "            return value",
+        ),
+        module,
+        MODULE,
+    )
     # 传输链：逐层身份去重 → 类型映射 → 白名单 errno → 因果链。
     checked += _ordered(
         (
@@ -528,9 +738,17 @@ def check_errors() -> int:
         raise ValueError(f"{MODULE} 的代理 413 分类必须锁定状态码")
     if "str(error)" in module or "repr(error)" in module:
         raise ValueError(f"{MODULE} 不得把异常原文写入诊断")
+    if "if redact_secrets(value) != value:\n            return None" not in module:
+        raise ValueError(f"{MODULE} 的 provider code 命中脱敏后必须返回 None")
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
-    return checked + 1 + _behavior_checks() + _payload_checks()
+    total = (checked + 1 + _behavior_checks() + _payload_checks()
+             + _provider_code_checks() + _error_pipeline_checks())
+    reference = _read(TECHNICAL_REFERENCE)
+    if f"且正常值不变（{total} 项）。" not in reference:
+        raise ValueError(
+            f"{TECHNICAL_REFERENCE} 的模型错误检查计数应为「{total} 项」")
+    return total
 
 
 def main() -> int:
