@@ -86,17 +86,19 @@ const RENDERER_METHODS = new Set([
   "thread/archive", "thread/unarchive", "thread/delete", "thread/name/set", "thread/model/set", "thread/reasoning/read", "thread/reasoning/set", "thread/turns/list", "thread/items/list", "thread/item/result/read", "thread/item/content/read",
   "turn/start", "turn/interrupt", "turn/steer", "turn/read", "turn/continuation/read", "turn/continue", "task/read", "queue/list", "queue/get", "queue/add", "queue/update", "queue/steer", "queue/remove",
   "event/list", "model/list", "config/read", "config/autoCompaction/set", "skills/list", "skills/read", "skills/create", "skills/write", "skills/delete", "tool/list", "attachment/add", "attachment/read",
-  "context/read", "context/compact/plan", "context/compact/start", "context/compact/abort", "context/compact/read", "context/compact", "context/edit/read", "context/edit", "context/instructions/read", "context/instructions/write", "approval/list", "approval/respond",
+  "context/read", "context/compact/plan", "context/compact/start", "context/compact/abort", "context/compact/read", "context/edit/read", "context/edit", "context/instructions/read", "context/instructions/write", "approval/list", "approval/respond",
   "connection/read", "connection/check",
   "runtime/resources/read",
 ]);
 // "thread/export" is deliberately absent: only the main process requests it (session-export:save),
 // so exported text goes straight from the kernel to the user-chosen file and never reaches the renderer.
+// "context/compact" is deliberately absent too: the renderer uses the asynchronous
+// plan/start/read/abort flow; non-renderer clients may still call the synchronous kernel method.
 const THREAD_METHODS = new Set([
   "thread/read", "thread/resume", "thread/fork", "thread/leaf/read", "thread/leaf/set", "thread/branches/list",
   "thread/branchSummary/read", "thread/usage/read", "thread/archive", "thread/unarchive", "thread/delete", "thread/name/set", "thread/model/set",
   "thread/reasoning/read", "thread/reasoning/set", "thread/turns/list", "thread/items/list", "thread/item/result/read", "thread/item/content/read", "turn/start", "turn/interrupt", "turn/steer", "turn/read", "turn/continuation/read", "turn/continue",
-  "task/read", "queue/list", "queue/get", "queue/add", "queue/update", "queue/steer", "queue/remove", "context/read", "context/compact/plan", "context/compact/start", "context/compact", "context/edit/read", "context/edit",
+  "task/read", "queue/list", "queue/get", "queue/add", "queue/update", "queue/steer", "queue/remove", "context/read", "context/compact/plan", "context/compact/start", "context/edit/read", "context/edit",
 ]);
 
 /** 已存在技能的目录名：允许旧名称，但必须是单层安全路径。 */

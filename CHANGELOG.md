@@ -1,3 +1,10 @@
+## 0.2.0-rc.1326 - 2026-12-18
+
+- 移除渲染层遗留的同步压缩写入口（[Issue #4842](https://github.com/can4hou6joeng4/boss-harness/issues/4842)）：`RENDERER_METHODS` 与 `THREAD_METHODS` 不再暴露 `context/compact`，渲染层保留异步 `plan` -> `start` -> `read` / `abort` 链路与 `context/read`；同步压缩内核方法仅供主进程或其它非渲染层宿主调用，避免被攻破的 renderer 直接提交任意摘要和上下文范围。
+- 回归与文档：`scripts/check_protocol.py` 将 `context/compact` 登记为仅主进程与禁止重新暴露的方法，向两份桌面白名单分别注入该入口执行负向校验，并用 Node 24 加载真实 `validateHarnessRequest()` 确认同步写入口被拒绝、异步压缩链路仍被接受；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支通过 `scripts/check_desktop_security.py`（2 个 webPreferences 块、17 项布尔值、285 项防护）、`scripts/check_protocol.py`（70 个方法、61 个渲染层方法、37 个线程方法）、`scripts/check_docs_links.py`（617 个相对链接、476 个页内锚点）、`scripts/check_versions.py`（`0.2.0rc1326`）、`git diff --check` 与 `npm run typecheck`；仅使用合成参数与离线检查，未调用真实模型、招聘 CLI、招聘平台或 Electron 桌面交互。完整 `npm run check` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1326` 和 Python `0.2.0rc1326`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1325 - 2026-12-18
 
 - 延迟推送先忽略已销毁窗口（[Issue #4904](https://github.com/can4hou6joeng4/boss-harness/issues/4904)）：`sendToTrustedMainFrameWhenLoaded()` 此前在检查窗口销毁状态前就读取 `window.webContents.isLoadingMainFrame()`。Electron 45.7.0 中窗口销毁后访问 `window.webContents` 会抛出 `TypeError: Object has been destroyed`，与“销毁窗口不会抛出”的文档承诺不符。现在先检查 `window.isDestroyed()`，在 `try/catch` 中获取 `webContents`，再检查其销毁状态，并在注册、加载查询与 `did-finish-load` 交付全程复用同一引用；销毁竞态下静默返回，不注册监听、不发送。
@@ -8,7 +15,6 @@
 - 同时修复 [Issue #4867](https://github.com/can4hou6joeng4/boss-harness/issues/4867)：将 rc.1317 条目末尾的陈旧 npm / Python 候选号改为 rc.1317，并补齐该条与 rc.1313 之间的空行；该条其他行为与验证记录不变。
 - 验证：release 分支 rebase 到含 #4906 的 rc.1325 基线后，完整 `npm run check`（367 个脚本）、`npm run typecheck`、`npm run build` 与 `git diff --check` 均通过，`npm run check` 最终版本行输出 `0.2.0rc1325`；隔离 wheel / sdist 预演结果记录于 PR。未执行真实 Electron 交互、真实模型或招聘平台验收。
 - 源码候选更新为 npm `0.2.0-rc.1325` 和 Python `0.2.0rc1325`。本条是发布准备记录，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
-
 ## 0.2.0-rc.1324 - 2026-12-18
 
 - 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。
@@ -41,7 +47,6 @@
 - 统一入口文档与源码事实（[Issue #4823](https://github.com/can4hou6joeng4/boss-harness/issues/4823)）：`docs/USER_GUIDE.md` 明确未打包桌面仅在 `BOSS_HARNESS_DIR` 与旧变量 `BOSS_CLI_HARNESS_DIR` 去除首尾空白后均为空时使用 `userData/harness-dev`，`BOSS_HARNESS_DEV_DIR` 可替换该开发目录，`BOSS_CLI_DATA_DIR` 不参与开发状态目录判定；`docs/TECHNICAL_REFERENCE.md` 将 `items/list`、`turn/list`、`item/content/read`、`tool/result/read` 统一为协议完整名 `thread/items/list`、`thread/turns/list`、`thread/item/content/read`、`thread/item/result/read`；`README.md` 中英文 FAQ 区分 14 项招聘工具 allowlist（12 项只读与 2 项逐次审批）与模型固定获得的只读内核工具 `read_session_tool_result`（默认审批策略下模型共可见 15 个工具，桌面只读策略下为 12 项招聘只读工具加该内核工具）；`llms.txt` 使 `SETUP.md` 与用户指南入口描述覆盖实际章节。仅同步文档与源码候选号，不改运行时代码、工具清单、审批策略或 JSON-RPC 协议版本；README 不追加版本更新说明。
 - 验证：在 rebase 到 `4879228d` 后的分支执行 `check_versions.py`、`check_docs_links.py` 与 `git diff --check`，全部通过；未执行完整 `npm run check`、真实 Electron 桌面交互、真实模型或招聘平台验证。
 - 源码候选更新为 npm `0.2.0-rc.1320` 和 Python `0.2.0rc1320`。本条为源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
-
 ## 0.2.0-rc.1319 - 2026-12-18
 
 - 摘要前对超大工具结果和超长材料做确定性预算投影（[Issue #4793](https://github.com/can4hou6joeng4/boss-harness/issues/4793)）：`ContextService.compaction_material_details()` 在普通规模材料逐字节保留；仅当材料超过 1,000,000 字符或摘要模型无法在 32 次请求内完成时，才在发送摘要模型前启用版本 1 的白名单投影。`toolCall` 保留有界标识、执行状态、与模型结果同口径的 `disposition`、来源、错误、`resultSummary`、审批摘要与头尾码点预览；超大 `result` 以 `resultOmitted`、`resultRef` / `resultUnavailable` 替代，不复制完整 `modelResult` 或审批 `params`，超长消息、未知 / 损坏条目与上一检查点同样收敛到有界字段，投影预算逐级减半并在结构字段仍超预算时明确失败。原始会话记录与计划 `sourceDigest` 不变；仅实际投影时在检查点写入 `summaryProjectionVersion`、`summaryProjectionItemCount`、`summaryProjectionCharactersBefore` 与 `summaryProjectionCharactersAfter`，并为 `context/compact`、自动压缩与溢出恢复共用同一材料入口。

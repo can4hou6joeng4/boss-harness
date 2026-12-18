@@ -7,7 +7,9 @@ import ast
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = "packages/protocol/src/index.ts"
@@ -29,11 +31,15 @@ PROTOCOL_DEFAULT = re.compile(r'protocolVersion\s*\?\?\s*"(\d+\.\d+\.\d+)"')
 WORKSPACE_IMPORT = re.compile(r'(?:from\s+|import\(\s*)"(@boss-harness/[^"]+)"')
 # 内核经变量或元组发送、静态扫描无法识别的通知。新增此类路径时在此显式登记。
 DYNAMIC_KERNEL_NOTIFICATIONS = frozenset({"thread/deleted", "turn/completed"})
-# 经协议暴露、但只允许主进程调用的方法。新增此类方法时在此显式登记。
+# 经协议暴露、但不向渲染层开放的方法；由主进程或其它非渲染层宿主调用。新增此类方法时在此显式登记。
 MAIN_ONLY_METHODS = frozenset({
     "initialize", "initialized", "shutdown",
     "platform/login/start", "platform/login/read", "platform/login/complete", "platform/login/cancel",
-    "thread/export",
+    "thread/export", "context/compact",
+})
+# 协议保留但明确禁止重新暴露给渲染层的遗留方法。即使登记为仅主进程，也不得回到渲染层白名单。
+FORBIDDEN_RENDERER_METHODS = frozenset({
+    "context/compact",
 })
 
 
@@ -64,9 +70,122 @@ def _desktop_methods(text: str, name: str) -> set[str]:
     return values
 
 
+def _check_forbidden_renderer(
+    client: set[str],
+    renderer: set[str],
+    thread: set[str],
+    main_only: frozenset[str] = MAIN_ONLY_METHODS,
+) -> int:
+    outside = FORBIDDEN_RENDERER_METHODS - client
+    if outside:
+        raise ValueError("显式不可暴露方法不在协议中：" + "、".join(sorted(outside)))
+    unregistered = FORBIDDEN_RENDERER_METHODS - main_only
+    if unregistered:
+        raise ValueError("显式不可暴露方法未登记为仅主进程：" + "、".join(sorted(unregistered)))
+    exposed_renderer = FORBIDDEN_RENDERER_METHODS & renderer
+    if exposed_renderer:
+        raise ValueError(
+            "仅主进程方法不得暴露给渲染层（RENDERER_METHODS）："
+            + "、".join(sorted(exposed_renderer))
+        )
+    exposed_thread = FORBIDDEN_RENDERER_METHODS & thread
+    if exposed_thread:
+        raise ValueError(
+            "仅主进程方法不得暴露给渲染层（THREAD_METHODS）："
+            + "、".join(sorted(exposed_thread))
+        )
+    return 4
+
+
+def _probe_forbidden_renderer(client: set[str], renderer: set[str], thread: set[str]) -> int:
+    """把禁暴露方法注入两份白名单，确认校验会明确拒绝重新暴露。"""
+    checked = 0
+    for label, candidate_renderer, candidate_thread in (
+        ("RENDERER_METHODS", renderer | FORBIDDEN_RENDERER_METHODS, thread),
+        ("THREAD_METHODS", renderer, thread | FORBIDDEN_RENDERER_METHODS),
+    ):
+        try:
+            _check_forbidden_renderer(client, candidate_renderer, candidate_thread)
+        except ValueError as error:
+            message = str(error)
+            if ("仅主进程方法不得暴露给渲染层" not in message
+                    or not all(method in message for method in FORBIDDEN_RENDERER_METHODS)):
+                raise ValueError(f"不可暴露方法负向探针在 {label} 的拒绝原因不符：{message}") from None
+            checked += 1
+        else:
+            raise ValueError(f"不可暴露方法负向探针未能拒绝 {label} 中的遗留入口")
+    return checked
+
+
+def _probe_renderer_validation(security: str) -> int:
+    """加载真实 security.ts，确认遗留写入口被拒绝而异步压缩链路仍可用。"""
+    node = r"""
+const { validateHarnessRequest } = await import("./security.ts");
+function rejects(method, params) {
+  try {
+    validateHarnessRequest({ method, params });
+    return false;
+  } catch (error) {
+    return String(error?.message || error) === "harness method is not exposed to the renderer";
+  }
+}
+function accepts(method, params) {
+  try {
+    const result = validateHarnessRequest({ method, params });
+    return result?.method === method;
+  } catch {
+    return false;
+  }
+}
+const checks = [
+  rejects("context/compact", { threadId: "th-1", summary: "synthetic", throughTurnId: "turn-1" }),
+  accepts("context/compact/plan", { threadId: "th-1", throughTurnId: "turn-1" }),
+  accepts("context/compact/start", { threadId: "th-1", throughTurnId: "turn-1" }),
+  accepts("context/compact/read", { jobId: "job-1" }),
+  accepts("context/compact/abort", { jobId: "job-1" }),
+  accepts("context/read", { threadId: "th-1" }),
+];
+if (!checks.every(Boolean)) {
+  console.error(JSON.stringify(checks));
+  process.exit(1);
+}
+console.log(`PASS ${checks.length}`);
+"""
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text((ROOT / "packages/shared/src/index.ts").read_text(encoding="utf-8"), encoding="utf-8")
+        (folder / "security.ts").write_text(
+            security.replace('from "@boss-harness/shared"', 'from "./shared.ts"'),
+            encoding="utf-8",
+        )
+        (folder / "probe.mjs").write_text(node, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(folder / "probe.mjs")],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("security.ts 渲染层方法探针超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "security.ts 渲染层方法探针失败"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    if "PASS 6" not in result.stdout:
+        raise ValueError(f"security.ts 渲染层方法探针计数不符：{result.stdout.strip()}")
+    return 6
+
+
 def _check_desktop(client: set[str]) -> tuple[int, int]:
     security = _read(SECURITY)
     renderer = _desktop_methods(security, "RENDERER_METHODS")
+    thread = _desktop_methods(security, "THREAD_METHODS")
+    _check_forbidden_renderer(client, renderer, thread)
+    _probe_forbidden_renderer(client, renderer, thread)
+    _probe_renderer_validation(security)
     outside = renderer - client
     if outside:
         raise ValueError("RENDERER_METHODS 含协议之外的方法：" + "、".join(sorted(outside)))
@@ -76,7 +195,6 @@ def _check_desktop(client: set[str]) -> tuple[int, int]:
     promoted = MAIN_ONLY_METHODS - (client - renderer)
     if promoted:
         raise ValueError("仅主进程方法已暴露给渲染层或不在协议中：" + "、".join(sorted(promoted)))
-    thread = _desktop_methods(security, "THREAD_METHODS")
     stray = thread - renderer
     if stray:
         raise ValueError("THREAD_METHODS 含未暴露给渲染层的方法：" + "、".join(sorted(stray)))
