@@ -1,3 +1,10 @@
+## 0.2.0-rc.1362 - 2026-12-18
+
+- 首桥创建期间取消不再重复写入工具事件（[Issue #4803](https://github.com/can4hou6joeng4/boss-harness/issues/4803)）：`TurnRunner` 此前只以 `results` 是否为空判断并行批次是否接管；首个并行工具桥工厂阻塞期间取消后，`_execute_parallel_batch()` 已通过 `_skip_calls` 为整批写入 start / final 并返回空结果，调用方却再次进入串行路径补跑，真实探针得到 `start_count=4`、`final_count=4`。现在以独立的 `parallel_handled` 标记区分「并行路径已接管（含空结果）」与「首桥不可用的 `_ParallelUnavailable` 回退」，一旦已 prepare 或 skip 任一调用就不再串行补跑；正常并行、回退串行、部分 prepare 后取消或异常均保持按模型顺序收尾且每调用至多一次 start / final。
+- 回归与文档：`scripts/check_turn_stream.py` 增加真实并行行为回归（21 项断言），用屏障核对正常并发，用阻塞工具桥工厂覆盖首桥取消后返回桥 / 返回 `None`，并覆盖部分 prepare 后取消、`KeyboardInterrupt` 原样传播、批次状态与工具桥关闭；增加结构顺序与反向断言，校验 `docs/TECHNICAL_REFERENCE.md` 的合计计数。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证（#4803）：`scripts/check_turn_stream.py`（243 项）、`check_shutdown.py`（99 项中止与等待防护、52 个行为场景）、`check_harness_tools.py`（14 个工具、106 个行为场景）、`check_versions.py`、`check_docs_links.py`（617 个相对链接、476 个页内锚点）与 `git diff --check` 通过；隔离变异探针在临时副本恢复旧 `if results` / `if not results` 串行门后，行为探针稳定得到 `start_count=4` / `final_count=4`，行为断言报出 `{'c1': 2, 'c2': 2}`，`check_turn_stream.py` 以 exit 2 拒绝；恢复修复后通过。未执行真实模型、真实招聘平台或 Electron 桌面验收。
+- 源码候选更新为 npm `0.2.0-rc.1362` 和 Python `0.2.0rc1362`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1329 - 2026-12-18
 
 - 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。
