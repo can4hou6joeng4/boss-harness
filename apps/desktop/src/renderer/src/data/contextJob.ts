@@ -16,8 +16,11 @@ function sliceCodePoints(text: string, limit: number): string {
   return Array.from(text).slice(0, limit).join("");
 }
 
-const isId = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;
+const isId = (value: unknown): value is string => {
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= ID_LIMIT;
+};
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const plainRecord = (value: unknown): Record<string, unknown> | null =>
