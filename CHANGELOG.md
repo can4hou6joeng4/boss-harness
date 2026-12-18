@@ -1,3 +1,10 @@
+## 0.2.0-rc.1295 - 2026-12-18
+
+- 平台登录迟到回执不得取消新登录尝试（[Issue #4755](https://github.com/can4hou6joeng4/boss-harness/issues/4755)）：`PlatformLogin` 此前未把取消请求与创建时的 generation / attempt 绑定；重开或父窗口跨代际关闭后，迟到的旧 `platform/login/start` 回执可能取消新代际仍在使用的 `waiting` attempt，旧代际取消失败也会覆盖新状态，主框架加载失败则未先释放内核 waiting attempt。现在记录在途 `pendingStart`、`deferredCancels` 与按代际去重的 `cancelClaimed`：旧回执只释放自己对应的旧 attempt；新代际接管同一 attempt 时保持有效，不同 attempt 时仅释放旧 attempt；`cancel()` 不取消当前仍持有的 attempt，旧父窗口 `closed` / `render-process-gone` / `hide` / `resize` / `did-start-loading` 回调受 generation 守卫且取消后移除监听；主框架加载失败先写入固定失败态，再经取消入口释放内核 attempt 与本地视图。旧代际取消失败只写脱敏诊断，不覆盖新代际状态。
+- 回归与文档：`scripts/check_platform_login.py` 扩至 85 项结构、48 项面板行为、52 项主进程行为，使用可事件化的 Electron 桩覆盖迟到 `start`、重开接管与旧尝试释放、关闭后迟到回执、加载失败 / 视图崩溃清理、旧与当前代际取消失败、迟到取消成功回执的 generation 守卫、重复取消幂等、旧父窗口事件与监听器完整移除；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：候选分支通过完整 367 项 `npm run check`、`npm run typecheck`、`npm run build`、定向检查与 `git diff --check`；7 个隔离变异探针（迟到取消成功守卫、旧 `hide` 代际守卫及 5 个监听器清理删除）均被行为检查拦截。未执行真实 Electron 交互、真实招聘平台扫码登录或凭据保存验证。
+- 源码候选更新为 npm `0.2.0-rc.1295` 和 Python `0.2.0rc1295`。本条不代表已发布。
+
 ## 0.2.0-rc.1294 - 2026-12-18
 
 - 工作区技能与常驻说明拒绝祖先符号链接越界（[Issue #4747](https://github.com/can4hou6joeng4/boss-harness/issues/4747)）：此前 `.boss-harness` / `.boss-cli` 的祖先检查不完整，构造 `workspace/.boss-harness -> outside` 后可读取、随回合发送、替换或删除工作区外的 `SKILL.md` / `CONTEXT.md`。现在技能枚举、读取、创建、替换、删除与工作区说明读写统一经 `workspace_fs` 从已解析 workspace 根逐级以 `O_NOFOLLOW` 打开目录链，并在扫描、读取、原子发布及删除前后核对目录项类型与 `(st_dev, st_ino)`；任意一级符号链接、换名为符号链接或新目录都 fail-closed，错误不泄露外部路径。首选 `.boss-harness` 祖先符号链接或不可读时不再回退旧路径，只有首选目录缺失或被普通文件占位时才兼容真实 `.boss-cli/skills`；只读用户 / 内置技能根自身允许显式符号链接，但其子目录不跟随。标准 `dir_fd` 原语仍保留最后一次复核与最终系统调用之间的极窄并发换名窗口，已在文档中明确披露。
