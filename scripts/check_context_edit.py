@@ -21,15 +21,21 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
     'import type { ContextEditReadResponse } from "@boss-harness/protocol";',
-    'import { safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength } from "@boss-harness/shared";',
     " * 编辑弹窗把 `reason` 直接作为状态说明与警告正文渲染：对象或数组会让 React 抛",
     "const ID_LIMIT = 200;",
     "const TEXT_LIMIT = 2_000_000;",
     "const REASON_LIMIT = 4096;",
     "const SOURCE_DIGEST = /^[a-f0-9]{64}$/;",
-    "const isText = (value: unknown): value is string => typeof value === \"string\" && value.length <= TEXT_LIMIT;",
-    "const isId = (value: unknown): value is string =>",
-    'typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;',
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
+    "const isText = (value: unknown): value is string =>",
+    'typeof value === "string" && codePointLength(value) <= TEXT_LIMIT;',
+    "const isId = (value: unknown): value is string => {",
+    'if (typeof value !== "string") return false;',
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= ID_LIMIT;",
+    "};",
     "const plainRecord = (value: unknown): Record<string, unknown> | null =>",
     'value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;',
     "function invalid(): never {",
@@ -45,12 +51,18 @@ FRAGMENTS = (
     "if (raw.reason !== undefined && raw.reason !== null) {",
     'if (typeof raw.reason !== "string") invalid();',
     "const reason = raw.reason.trim();",
-    "if (reason) result.reason = safeSlice(reason, REASON_LIMIT);",
+    "if (reason) {",
+    "result.reason = codePointLength(reason) > REASON_LIMIT",
+    "? sliceCodePoints(reason, REASON_LIMIT)",
+    ": reason;",
+    "}",
 )
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { contextEditOf } = await import(pathToFileURL(process.argv[1]).href);
+const E = "😀";
+const C = "中";
 const expected = { threadId: "t1", itemId: "i1" };
 const digest = "a".repeat(64);
 const base = { threadId: "t1", itemId: "i1", sourceDigest: digest, originalText: "hello", currentText: null, canEdit: true, excluded: false };
@@ -103,12 +115,37 @@ const result = {
     attempt({ ...base, threadId: "x".repeat(201) }, { threadId: "x".repeat(201), itemId: "i1" }),
     attempt({ ...base, itemId: "y".repeat(201) }, { threadId: "t1", itemId: "y".repeat(201) }),
     attempt({ ...base, threadId: "x".repeat(200) }, { threadId: "x".repeat(200), itemId: "i1" }),
+    attempt({ ...base, threadId: E.repeat(200) }, { threadId: E.repeat(200), itemId: "i1" }),
+    attempt({ ...base, itemId: E.repeat(200) }, { threadId: "t1", itemId: E.repeat(200) }),
+    attempt({ ...base, threadId: E.repeat(201) }, { threadId: E.repeat(201), itemId: "i1" }),
+    attempt({ ...base, itemId: E.repeat(201) }, { threadId: "t1", itemId: E.repeat(201) }),
+    attempt({ ...base, threadId: "a" + E.repeat(199) }, { threadId: "a" + E.repeat(199), itemId: "i1" }),
+    attempt({ ...base, itemId: "a" + E.repeat(200) }, { threadId: "t1", itemId: "a" + E.repeat(200) }),
+    attempt({ ...base, originalText: E.repeat(2_000_000) }),
+    attempt({ ...base, originalText: "a" + E.repeat(1_999_999) }),
+    attempt({ ...base, originalText: E.repeat(2_000_001) }),
+    attempt({ ...base, originalText: "a" + E.repeat(2_000_000) }),
+    attempt({ ...base, currentText: E.repeat(2_000_000) }),
+    attempt({ ...base, currentText: "a" + E.repeat(2_000_000) }),
+    attempt({ ...base, originalText: C.repeat(2_000_000) }),
+    attempt({ ...base, originalText: C.repeat(2_000_001) }),
+    attempt({ ...base, reason: E.repeat(4096) }),
+    attempt({ ...base, reason: E.repeat(4097) }),
+    attempt({ ...base, reason: "a" + E.repeat(4095) }),
+    attempt({ ...base, reason: "a" + E.repeat(4096) }),
+    attempt({ ...base, reason: "ab" + E.repeat(4095) }),
+    attempt({ ...base, reason: "  " + E.repeat(4097) + "  " }),
+    attempt({ ...base, reason: C.repeat(4096) }),
+    attempt({ ...base, reason: C.repeat(4097) }),
+    attempt({ ...base, reason: C.repeat(2048) + E.repeat(2048) }),
   ],
 };
 process.stdout.write(JSON.stringify(result));
 """
 
 ERROR = {"error": "上下文编辑响应与当前消息不匹配，已停止操作。"}
+EMOJI = "😀"
+CJK = "中"
 
 
 def _ok(*, thread="t1", item_length=2, original=5, current=None, can_edit=True, excluded=False,
@@ -144,11 +181,34 @@ EXPECTED = (
     _ok(),
     _ok(reason="why", reason_length=3, last_code_unit=ord("y")),
     ERROR,
-    _ok(reason="🙂" * 2048, reason_length=2048, last_code_unit=0xDE42),
+    _ok(reason="🙂" * 4096, reason_length=4096, last_code_unit=0xDE42),
     _ok(),
     ERROR,
     ERROR,
     _ok(thread="x" * 200, item_length=2),
+    _ok(thread=EMOJI * 200, item_length=2),
+    _ok(item_length=400),
+    ERROR,
+    ERROR,
+    _ok(thread="a" + EMOJI * 199, item_length=2),
+    ERROR,
+    _ok(original=4_000_000),
+    _ok(original=3_999_999),
+    ERROR,
+    ERROR,
+    _ok(current=4_000_000),
+    ERROR,
+    _ok(original=2_000_000),
+    ERROR,
+    _ok(reason=EMOJI * 4096, reason_length=4096, last_code_unit=0xDE00),
+    _ok(reason=EMOJI * 4096, reason_length=4096, last_code_unit=0xDE00),
+    _ok(reason="a" + EMOJI * 4095, reason_length=4096, last_code_unit=0xDE00),
+    _ok(reason="a" + EMOJI * 4095, reason_length=4096, last_code_unit=0xDE00),
+    _ok(reason="ab" + EMOJI * 4094, reason_length=4096, last_code_unit=0xDE00),
+    _ok(reason=EMOJI * 4096, reason_length=4096, last_code_unit=0xDE00),
+    _ok(reason=CJK * 4096, reason_length=4096, last_code_unit=0x4E2D),
+    _ok(reason=CJK * 4096, reason_length=4096, last_code_unit=0x4E2D),
+    _ok(reason=CJK * 2048 + EMOJI * 2048, reason_length=4096, last_code_unit=0xDE00),
 )
 
 
@@ -215,13 +275,30 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_context_edit.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_edit.py")
-    if "共 26 项结构、27 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_edit.py 检查 26 项结构、25 项行为")
+    if "共 43 项结构、50 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_context_edit.py 检查 43 项结构、50 项行为")
     return 2
 
 
 def check_context_edit() -> tuple[int, int]:
-    structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    target = _read(TARGET)
+    structure = _expect(FRAGMENTS, target, TARGET)
+    if "safeSlice" in target:
+        raise ValueError(f"{TARGET} 的原因与标识必须按 Unicode 码点处理，不能退回 safeSlice")
+    structure += 1
+    if ".length" in target:
+        raise ValueError(f"{TARGET} 不得按 UTF-16 码元长度校验或截断")
+    structure += 1
+    if target.count("codePointLength(") != 3:
+        raise ValueError(f"{TARGET} 必须在正文、标识与原因三处调用 codePointLength")
+    structure += 1
+    if target.count("sliceCodePoints(") != 2:
+        raise ValueError(f"{TARGET} 应定义一次 sliceCodePoints 并调用一次")
+    structure += 1
+    for name, expected in (("TEXT_LIMIT", 2), ("ID_LIMIT", 2), ("REASON_LIMIT", 3)):
+        if target.count(name) != expected:
+            raise ValueError(f"{TARGET} 的 {name} 必须只定义一次并用于一次判断或截取")
+        structure += 1
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

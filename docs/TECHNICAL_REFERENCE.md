@@ -1476,7 +1476,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_context_edit.py`
 
-`scripts/check_context_edit.py` 核对上下文编辑回执：身份必须与期望的 threadId / itemId 完全一致且为 1–200 字符；来源摘要为 64 位小写十六进制；`originalText` 不超过 2,000,000 字符，`currentText` 允许 null；两个布尔标记缺一不可；可选原因允许缺省或 null，空白按缺失处理，其余 trim 后按 4096 安全截断，类型非法整体报错。行为侧在临时目录加载真实模块核对 27 个用例。共 26 项结构、27 项行为。
+`scripts/check_context_edit.py` 核对上下文编辑回执：身份必须与期望的 threadId / itemId 完全一致且为 1–200 个 Unicode 码点；`originalText` / `currentText` 各不超过 2,000,000 个 Unicode 码点，`currentText` 允许 null；来源摘要为 64 位小写十六进制；两个布尔标记缺一不可；可选原因允许缺省或 null，空白按缺失处理，其余 trim 后按 4096 个 Unicode 码点截断、不补省略号、不切开代理对，类型非法整体报错。检查固定共享 `codePointLength()`、本地 `sliceCodePoints()` 与 200 / 2,000,000 / 4096 上限，反向断言禁止退回 `safeSlice` 或 `.length`；行为侧在临时目录加载真实模块核对 50 个用例，覆盖 200 / 201、4096 / 4097 与 2,000,000 / 2,000,001 码点的 ASCII、emoji、CJK 与混合文本。共 43 项结构、50 项行为。
 
 ### `check_about_info.py`
 
