@@ -7,8 +7,9 @@
 摘要任务的记录字段复制后透传，引用沿用 `contextJob.ts` 的严格校验；分支摘要
 只保留数组形状。系统提示词按 64 节上限、逐项过滤非法分节；问题清单逐项过滤并
 截断 20 条，总数不能少于可见条数，否则两者都丢弃；工作区说明严格校验路径、
-状态、字节与上限。这里在临时目录复制 `contextRead.ts` / `contextJob.ts` 并改写
-导入，用 Node 逐项核对。
+状态、字节与上限。字符串上限按 Unicode 码点计数，与内核 Python `len()` 一致。
+这里在临时目录复制 `contextRead.ts` / `contextJob.ts` 并改写导入，用 Node 逐项
+核对 ASCII、emoji 与混合文本的码点边界。
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 READ_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     "const ID_LIMIT = 200;",
     "const TEXT_LIMIT = 4096;",
     "const MAX_SECTIONS = 64;",
@@ -40,17 +42,23 @@ READ_FRAGMENTS = (
     "const isCount = (value: unknown): value is number =>",
     'typeof value === "number" && Number.isSafeInteger(value) && value >= 0;',
     "const isText = (value: unknown, limit: number): value is string =>",
-    'typeof value === "string" && value.length <= limit;',
+    'typeof value === "string" && codePointLength(value) <= limit;',
     "const plainRecord = (value: unknown): Record<string, unknown> | null =>",
     'value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;',
     'throw new Error("上下文预算回执无法识别");',
     "function optionalId(value: unknown): string | undefined {",
-    "return typeof value === \"string\" && value.length > 0 && value.length <= ID_LIMIT ? value : undefined;",
+    "if (typeof value !== \"string\") return undefined;",
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= ID_LIMIT ? value : undefined;",
     "function optionalNullableText(value: unknown, limit: number, allowEmpty = false): string | null | undefined {",
     "if (value === null) return null;",
-    "if (typeof value !== \"string\" || value.length > limit || (!allowEmpty && value.length === 0)) return undefined;",
+    "if (typeof value !== \"string\") return undefined;",
+    "const length = codePointLength(value);",
+    "return length <= limit && (allowEmpty || length > 0) ? value : undefined;",
     "function workspaceInstructionsOf(value: unknown): WorkspaceInstructionsState | null | undefined {",
-    "if (typeof raw.path !== \"string\" || raw.path.length === 0 || raw.path.length > TEXT_LIMIT) return undefined;",
+    "if (typeof raw.path !== \"string\") return undefined;",
+    "const pathLength = codePointLength(raw.path);",
+    "if (pathLength === 0 || pathLength > TEXT_LIMIT) return undefined;",
     "if (typeof raw.status !== \"string\" || !INSTRUCTION_STATUSES.has(raw.status)) return undefined;",
     "if (raw.bytes !== null && !isCount(raw.bytes)) return undefined;",
     "if (!isCount(raw.limitBytes)) return undefined;",
@@ -58,14 +66,20 @@ READ_FRAGMENTS = (
     "if (!raw || !isCount(raw.bytes)) return undefined;",
     "if (raw.sections === undefined) return { bytes: raw.bytes };",
     "if (!Array.isArray(raw.sections) || raw.sections.length > MAX_SECTIONS) return undefined;",
-    'if (typeof section.id !== "string" || section.id.length === 0 || section.id.length > ID_LIMIT) continue;',
+    'if (typeof section.id !== "string") continue;',
+    "const idLength = codePointLength(section.id);",
+    "if (idLength === 0 || idLength > ID_LIMIT) continue;",
     "if (!isText(section.title, TEXT_LIMIT) || !isCount(section.bytes)) continue;",
     "function issuesOf(value: unknown): ContextBranchSummaryIssue[] | undefined {",
-    'if (typeof issue.entryId !== "string" || issue.entryId.length > ID_LIMIT) continue;',
-    'if (typeof issue.reason !== "string" || issue.reason.length === 0 || issue.reason.length > TEXT_LIMIT) continue;',
+    'if (typeof issue.entryId !== "string" || codePointLength(issue.entryId) > ID_LIMIT) continue;',
+    'if (typeof issue.reason !== "string") continue;',
+    "const reasonLength = codePointLength(issue.reason);",
+    "if (reasonLength === 0 || reasonLength > TEXT_LIMIT) continue;",
     "return issues.slice(0, MAX_ISSUES);",
     "export function contextReadOf(value: unknown, expectedThreadId: string): ContextReadResponse {",
-    "|| raw.threadId !== expectedThreadId) invalid();",
+    "if (typeof raw.threadId !== \"string\" || raw.threadId !== expectedThreadId) invalid();",
+    "const threadIdLength = codePointLength(raw.threadId);",
+    "if (threadIdLength === 0 || threadIdLength > ID_LIMIT) invalid();",
     'if (typeof raw.requestSource !== "string" || !REQUEST_SOURCES.has(raw.requestSource)) invalid();',
     "for (const key of CORE_COUNTS) if (!isCount(raw[key])) invalid();",
     "if (raw.usage !== null && !plainRecord(raw.usage)) invalid();",
@@ -73,6 +87,7 @@ READ_FRAGMENTS = (
     "if (raw.summaryUsage === null) result.summaryUsage = null;",
     "else if (plainRecord(raw.summaryUsage)) result.summaryUsage = { ...raw.summaryUsage as Record<string, unknown> };",
     'else if (plainRecord(raw.lastBudget)) result.lastBudget = { ...raw.lastBudget as Record<string, unknown> } as unknown as ContextReadResponse["lastBudget"];',
+    'if (typeof checkpointIssue === "string" && codePointLength(checkpointIssue) <= TEXT_LIMIT) result.checkpointIssue = checkpointIssue;',
     "if (Array.isArray(raw.branchSummaries)) result.branchSummaries = raw.branchSummaries as ContextReadResponse[\"branchSummaries\"];",
     "if (issueTotal === undefined) {",
     "} else if (isCount(issueTotal) && issueTotal >= issues.length) {",
@@ -80,6 +95,17 @@ READ_FRAGMENTS = (
     "const instructions = workspaceInstructionsOf(raw.workspaceInstructions);",
     "const systemPrompt = systemPromptOf(raw.systemPromptInfo);",
     "return result;",
+)
+
+UTF16_BOUND_FRAGMENTS = (
+    "value.length > 0 && value.length <= ID_LIMIT",
+    "value.length > limit",
+    "raw.path.length",
+    "section.id.length",
+    "issue.entryId.length",
+    "issue.reason.length",
+    "raw.threadId.length",
+    "checkpointIssue.length",
 )
 
 NODE_SCRIPT = r"""
@@ -96,6 +122,8 @@ const core = {
 };
 const read = (over = {}, expected = "t1") => contextReadOf({ ...core, ...over }, expected);
 const thrown = (fn) => { try { fn(); return "ok"; } catch (error) { return error.message; } };
+const shape = (value) => value === undefined ? "missing" : [[...value].length, value.length];
+const fieldShape = (value, key) => key in value ? shape(value[key]) : "missing";
 const results = {
   core: [
     (() => {
@@ -232,6 +260,68 @@ const results = {
   usageCheckpoint: [
     (() => { const value = read({ usage: { totalTokens: 5 }, checkpoint: { id: "c" } }); return [value.usage, value.checkpoint]; })(),
   ],
+  unicodeCore: [
+    (() => {
+      const id = "😀".repeat(200);
+      const value = read({ threadId: id }, id);
+      return [value.threadId === id, shape(value.threadId)];
+    })(),
+    thrown(() => read({ threadId: "😀".repeat(201) }, "😀".repeat(201))),
+    fieldShape(read({ model: "😀".repeat(4096) }), "model"),
+    thrown(() => read({ model: "😀".repeat(4097) })),
+  ],
+  unicodeOptional: [
+    fieldShape(read({ turnId: "😀".repeat(200) }), "turnId"),
+    fieldShape(read({ turnId: "😀".repeat(201) }), "turnId"),
+    fieldShape(read({ turnId: "a".repeat(199) + "😀" }), "turnId"),
+    fieldShape(read({ reasoningEffort: "😀".repeat(200) }), "reasoningEffort"),
+    fieldShape(read({ reasoningEffort: "😀".repeat(201) }), "reasoningEffort"),
+    fieldShape(read({ checkpointIssue: "😀".repeat(4096) }), "checkpointIssue"),
+    fieldShape(read({ checkpointIssue: "😀".repeat(4097) }), "checkpointIssue"),
+    fieldShape(read({ usageAnchorTurnId: "a".repeat(199) + "😀" }), "usageAnchorTurnId"),
+  ],
+  unicodeIssues: [
+    (() => {
+      const entryId = "😀".repeat(200), reason = "中".repeat(4096);
+      const value = read({ branchSummaryIssues: [{ entryId, reason }], branchSummaryIssueCount: 1 });
+      return [value.branchSummaryIssueCount, value.branchSummaryIssues.map(issue => [shape(issue.entryId), shape(issue.reason)])];
+    })(),
+    (() => {
+      const value = read({ branchSummaryIssues: [{ entryId: "😀".repeat(201), reason: "why" }], branchSummaryIssueCount: 1 });
+      return ["branchSummaryIssues" in value, value.branchSummaryIssues.length, value.branchSummaryIssueCount];
+    })(),
+    (() => {
+      const value = read({ branchSummaryIssues: [{ entryId: "e", reason: "😀".repeat(4097) }], branchSummaryIssueCount: 1 });
+      return ["branchSummaryIssues" in value, value.branchSummaryIssues.length, value.branchSummaryIssueCount];
+    })(),
+    shape(read({ branchSummaryIssues: [{ entryId: "a".repeat(199) + "😀", reason: "why" }] }).branchSummaryIssues[0].entryId),
+  ],
+  unicodeInstructions: [
+    fieldShape(read({ workspaceInstructions: { path: "😀".repeat(4096), status: "loaded", bytes: 0, limitBytes: 1 } }).workspaceInstructions, "path"),
+    (() => {
+      const value = read({ workspaceInstructions: { path: "😀".repeat(4097), status: "loaded", bytes: 0, limitBytes: 1 } });
+      return "workspaceInstructions" in value;
+    })(),
+  ],
+  unicodePrompt: [
+    (() => {
+      const id = "😀".repeat(200), title = "中".repeat(4096);
+      const value = read({ systemPromptInfo: { bytes: 1, sections: [{ id, title, bytes: 1 }] } });
+      return value.systemPromptInfo.sections.map(section => [shape(section.id), shape(section.title)]);
+    })(),
+    (() => {
+      const value = read({ systemPromptInfo: { bytes: 1, sections: [
+        { id: "😀".repeat(201), title: "t", bytes: 1 }, { id: "ok", title: "t", bytes: 1 },
+      ] } });
+      return value.systemPromptInfo.sections.map(section => section.id);
+    })(),
+    (() => {
+      const value = read({ systemPromptInfo: { bytes: 1, sections: [
+        { id: "ok", title: "😀".repeat(4097), bytes: 1 }, { id: "ok2", title: "t", bytes: 1 },
+      ] } });
+      return value.systemPromptInfo.sections.map(section => section.id);
+    })(),
+  ],
 };
 process.stdout.write(JSON.stringify(results));
 """
@@ -280,6 +370,37 @@ EXPECTED_PROMPT = (
     ["missing"] * 5,
 )
 EXPECTED_USAGE_CHECKPOINT = ([{"totalTokens": 5}, {"id": "c"}],)
+EXPECTED_UNICODE_CORE = (
+    [True, [200, 400]],
+    SENTINEL,
+    [4096, 8192],
+    SENTINEL,
+)
+EXPECTED_UNICODE_OPTIONAL = (
+    [200, 400],
+    "missing",
+    [200, 201],
+    [200, 400],
+    "missing",
+    [4096, 8192],
+    "missing",
+    [200, 201],
+)
+EXPECTED_UNICODE_ISSUES = (
+    [1, [[[200, 400], [4096, 4096]]]],
+    [True, 0, 1],
+    [True, 0, 1],
+    [200, 201],
+)
+EXPECTED_UNICODE_INSTRUCTIONS = (
+    [4096, 8192],
+    False,
+)
+EXPECTED_UNICODE_PROMPT = (
+    [[[200, 400], [4096, 4096]]],
+    ["ok"],
+    ["ok2"],
+)
 
 
 def _read(relative: str) -> str:
@@ -302,7 +423,12 @@ def _node_matrix() -> dict:
             encoding="utf-8",
         )
         target = base / "contextRead.ts"
-        target.write_text(_read(READ).replace('from "./contextJob"', 'from "./contextJob.ts"'), encoding="utf-8")
+        target.write_text(
+            _read(READ)
+            .replace('from "@boss-harness/shared"', f'from "{shared}"')
+            .replace('from "./contextJob"', 'from "./contextJob.ts"'),
+            encoding="utf-8",
+        )
         try:
             result = subprocess.run(
                 ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
@@ -323,7 +449,8 @@ def _node_matrix() -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回上下文回执矩阵")
     for key in ("core", "optional", "flags", "issueText", "records", "nullable", "job",
-                "branchSummaries", "issues", "instructions", "prompt", "usageCheckpoint"):
+                "branchSummaries", "issues", "instructions", "prompt", "usageCheckpoint",
+                "unicodeCore", "unicodeOptional", "unicodeIssues", "unicodeInstructions", "unicodePrompt"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     return payload
@@ -353,6 +480,11 @@ def _check_behaviors() -> int:
     checked += _compare(payload["instructions"], EXPECTED_INSTRUCTIONS, "工作区说明")
     checked += _compare(payload["prompt"], EXPECTED_PROMPT, "系统提示词")
     checked += _compare(payload["usageCheckpoint"], EXPECTED_USAGE_CHECKPOINT, "用量与检查点")
+    checked += _compare(payload["unicodeCore"], EXPECTED_UNICODE_CORE, "核心码点边界")
+    checked += _compare(payload["unicodeOptional"], EXPECTED_UNICODE_OPTIONAL, "可选字段码点边界")
+    checked += _compare(payload["unicodeIssues"], EXPECTED_UNICODE_ISSUES, "问题清单码点边界")
+    checked += _compare(payload["unicodeInstructions"], EXPECTED_UNICODE_INSTRUCTIONS, "工作区说明码点边界")
+    checked += _compare(payload["unicodePrompt"], EXPECTED_UNICODE_PROMPT, "系统提示词码点边界")
     return checked
 
 
@@ -360,13 +492,19 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_context_read.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_read.py")
-    if "共 54 项结构、28 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_read.py 检查 54 项结构、28 项行为")
+    if "共 77 项结构、49 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_context_read.py 检查 77 项结构、49 项行为")
     return 2
 
 
 def check_context_read() -> tuple[int, int]:
-    structure = _expect(READ_FRAGMENTS, _read(READ), READ)
+    source = _read(READ)
+    if "codePointLength(" not in source:
+        raise ValueError(f"{READ} 缺少共享 codePointLength() 校验")
+    structure = _expect(READ_FRAGMENTS, source, READ)
+    if any(fragment in source for fragment in UTF16_BOUND_FRAGMENTS):
+        raise ValueError(f"{READ} 不得按 UTF-16 码元校验字符串上限")
+    structure += len(UTF16_BOUND_FRAGMENTS) + 1
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

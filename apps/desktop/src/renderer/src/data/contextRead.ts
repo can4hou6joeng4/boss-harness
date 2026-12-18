@@ -2,6 +2,7 @@ import type {
   ContextBranchSummaryIssue, ContextCompactionJobStatus, ContextReadResponse,
   SystemPromptInfo, SystemPromptSectionInfo, WorkspaceInstructionsState,
 } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 import { compactionReferenceOf } from "./contextJob";
 
 /**
@@ -11,6 +12,7 @@ import { compactionReferenceOf } from "./contextJob";
  * 与 `branchSummaryIssues` 会被 `.map` / `.slice` 消费，工作区说明按 `status`
  * 分支展示。任一字段畸形都可能让面板渲染抛错并落入应用级错误边界；无法识别
  * 的必填字段整体拒绝，展示型可选字段逐项收敛为缺失，不展示部分可疑数据。
+ * 字符串上限按 Unicode 码点计数，与内核 Python `len()` 的口径一致。
  */
 const ID_LIMIT = 200;
 const TEXT_LIMIT = 4096;
@@ -28,7 +30,7 @@ const CORE_FLAGS = ["capacityIsEstimate", "withinBudget", "usageApplied"] as con
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const isText = (value: unknown, limit: number): value is string =>
-  typeof value === "string" && value.length <= limit;
+  typeof value === "string" && codePointLength(value) <= limit;
 const plainRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
@@ -38,21 +40,26 @@ function invalid(): never {
 
 /** 会话标识或可选短字符串；缺失、`null` 与非法值都按缺失处理。 */
 function optionalId(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT ? value : undefined;
+  if (typeof value !== "string") return undefined;
+  const length = codePointLength(value);
+  return length > 0 && length <= ID_LIMIT ? value : undefined;
 }
 
 /** `string | null` 可选字段：保留 `null` 语义，非法值按缺失。标识类字段不接受空串。 */
 function optionalNullableText(value: unknown, limit: number, allowEmpty = false): string | null | undefined {
   if (value === null) return null;
-  if (typeof value !== "string" || value.length > limit || (!allowEmpty && value.length === 0)) return undefined;
-  return value;
+  if (typeof value !== "string") return undefined;
+  const length = codePointLength(value);
+  return length <= limit && (allowEmpty || length > 0) ? value : undefined;
 }
 
 function workspaceInstructionsOf(value: unknown): WorkspaceInstructionsState | null | undefined {
   if (value === undefined || value === null) return value;
   const raw = plainRecord(value);
   if (!raw) return undefined;
-  if (typeof raw.path !== "string" || raw.path.length === 0 || raw.path.length > TEXT_LIMIT) return undefined;
+  if (typeof raw.path !== "string") return undefined;
+  const pathLength = codePointLength(raw.path);
+  if (pathLength === 0 || pathLength > TEXT_LIMIT) return undefined;
   if (typeof raw.status !== "string" || !INSTRUCTION_STATUSES.has(raw.status)) return undefined;
   if (raw.bytes !== null && !isCount(raw.bytes)) return undefined;
   if (!isCount(raw.limitBytes)) return undefined;
@@ -74,7 +81,9 @@ function systemPromptOf(value: unknown): SystemPromptInfo | undefined {
   for (const item of raw.sections) {
     const section = plainRecord(item);
     if (!section) continue;
-    if (typeof section.id !== "string" || section.id.length === 0 || section.id.length > ID_LIMIT) continue;
+    if (typeof section.id !== "string") continue;
+    const idLength = codePointLength(section.id);
+    if (idLength === 0 || idLength > ID_LIMIT) continue;
     if (!isText(section.title, TEXT_LIMIT) || !isCount(section.bytes)) continue;
     sections.push({ id: section.id, title: section.title, bytes: section.bytes });
   }
@@ -89,8 +98,10 @@ function issuesOf(value: unknown): ContextBranchSummaryIssue[] | undefined {
     const issue = plainRecord(item);
     if (!issue) continue;
     // 记录本身缺少 id 时协议允许空字符串，不能按缺失丢弃。
-    if (typeof issue.entryId !== "string" || issue.entryId.length > ID_LIMIT) continue;
-    if (typeof issue.reason !== "string" || issue.reason.length === 0 || issue.reason.length > TEXT_LIMIT) continue;
+    if (typeof issue.entryId !== "string" || codePointLength(issue.entryId) > ID_LIMIT) continue;
+    if (typeof issue.reason !== "string") continue;
+    const reasonLength = codePointLength(issue.reason);
+    if (reasonLength === 0 || reasonLength > TEXT_LIMIT) continue;
     issues.push({ entryId: issue.entryId, reason: issue.reason });
   }
   return issues.slice(0, MAX_ISSUES);
@@ -104,8 +115,9 @@ function issuesOf(value: unknown): ContextBranchSummaryIssue[] | undefined {
 export function contextReadOf(value: unknown, expectedThreadId: string): ContextReadResponse {
   const raw = plainRecord(value);
   if (!raw) invalid();
-  if (typeof raw.threadId !== "string" || raw.threadId.length === 0 || raw.threadId.length > ID_LIMIT
-    || raw.threadId !== expectedThreadId) invalid();
+  if (typeof raw.threadId !== "string" || raw.threadId !== expectedThreadId) invalid();
+  const threadIdLength = codePointLength(raw.threadId);
+  if (threadIdLength === 0 || threadIdLength > ID_LIMIT) invalid();
   if (typeof raw.requestSource !== "string" || !REQUEST_SOURCES.has(raw.requestSource)) invalid();
   for (const key of CORE_COUNTS) if (!isCount(raw[key])) invalid();
   for (const key of CORE_TEXTS) if (!isText(raw[key], TEXT_LIMIT)) invalid();
@@ -139,7 +151,7 @@ export function contextReadOf(value: unknown, expectedThreadId: string): Context
   const summaryAvailable = raw.summaryAvailable;
   if (typeof summaryAvailable === "boolean") result.summaryAvailable = summaryAvailable;
   const checkpointIssue = raw.checkpointIssue;
-  if (typeof checkpointIssue === "string" && checkpointIssue.length <= TEXT_LIMIT) result.checkpointIssue = checkpointIssue;
+  if (typeof checkpointIssue === "string" && codePointLength(checkpointIssue) <= TEXT_LIMIT) result.checkpointIssue = checkpointIssue;
   if (raw.summaryUsage === null) result.summaryUsage = null;
   else if (plainRecord(raw.summaryUsage)) result.summaryUsage = { ...raw.summaryUsage as Record<string, unknown> };
   if (raw.lastBudget === null) result.lastBudget = null;
