@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import ast
+import binascii
 from contextlib import redirect_stderr
 import importlib.util
 import io
 from pathlib import Path
 import re
 import stat
+import struct
 import sys
 import tarfile
 import tempfile
@@ -86,17 +88,26 @@ FRAGMENTS = (
     'return unicodedata.normalize("NFC", normalized)',
     'folded = unicodedata.normalize("NFC", normalized.casefold())',
     "if folded in seen:",
+    "UNICODE_PATH_EXTRA = 0x7075",
+    "def _zip_unicode_path_names(",
+    "if header_id != UNICODE_PATH_EXTRA:",
+    "if actual_crc != expected_crc:",
     "def _validate_wheel_members(",
+    "for info in archive.infolist():",
     "if file_type == stat.S_IFLNK:",
     "if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):",
+    "alias_names.extend(",
+    "if len(normalized_aliases) != 1:",
+    "with archive.open(info):",
     "def _validate_sdist_members(",
     "if member.isdir():",
-    "elif member.isfile():",
+    "elif member.type in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.CONTTYPE):",
     'fail(f"{archive_name} 包含非普通文件或目录的成员：{raw_name!r}")',
-    "members = archive.infolist()",
-    "_validate_wheel_members(members, name)",
+    'if normalized != expected_root and not normalized.startswith(expected_root + "/"):',
+    "if len(dist_info_dirs) != 1:",
+    "_validate_wheel_members(archive, name)",
     "members = archive.getmembers()",
-    "_validate_sdist_members(members, name)",
+    "_validate_sdist_members(members, name, expected_root)",
 )
 WORKFLOW_FRAGMENTS = (
     "python scripts/release_assets.py \\",
@@ -223,12 +234,26 @@ def _zip_info(
     return info
 
 
+def _zip_info_with_unicode_path(
+    name: str, unicode_name: str, file_type: int = stat.S_IFREG
+) -> zipfile.ZipInfo:
+    info = _zip_info(name, file_type)
+    payload = (
+        b"\x01"
+        + struct.pack("<I", binascii.crc32(name.encode("cp437")) & 0xFFFFFFFF)
+        + unicode_name.encode("utf-8")
+    )
+    info.extra = struct.pack("<HH", 0x7075, len(payload)) + payload
+    return info
+
+
 def _write_wheel(
     path: Path,
     extras: tuple[tuple[zipfile.ZipInfo, bytes], ...] = (),
     *,
     include_metadata: bool = True,
     patch_name: tuple[str, str] | None = None,
+    patch_first_name: tuple[str, str] | None = None,
 ) -> None:
     entries: list[tuple[zipfile.ZipInfo, bytes]] = [
         (_zip_info("boss_harness/", stat.S_IFDIR), b""),
@@ -252,6 +277,14 @@ def _write_wheel(
         if len(old) != len(new) or raw.count(old) < 2:
             raise ValueError("临时 wheel 的成员名补丁位置不足")
         path.write_bytes(raw.replace(old, new))
+    if patch_first_name is not None:
+        placeholder, replacement = patch_first_name
+        old = placeholder.encode("utf-8")
+        new = replacement.encode("utf-8")
+        raw = path.read_bytes()
+        if len(old) != len(new) or raw.count(old) < 1:
+            raise ValueError("临时 wheel 的本地头成员名补丁位置不足")
+        path.write_bytes(raw.replace(old, new, 1))
 
 
 def _tar_info(
@@ -318,6 +351,11 @@ def _verify_archive(module, path: Path, name: str) -> tuple[bool, str]:
                 handle, name, PROJECT_NAME, module.Version(PROJECT_VERSION)
             )
     except SystemExit as exc:
+        if exc.code != 2:
+            raise ValueError(
+                f"{name} 被拒绝时退出码必须为 2，实际为 {exc.code!r}："
+                f"{error.getvalue().strip()}"
+            )
         return False, f"exit={exc.code}: {error.getvalue().strip()}"
     return True, error.getvalue().strip()
 
@@ -357,6 +395,18 @@ def _check_behaviors() -> int:
         checked += _expect_archive(module, wheel, WHEEL_NAME, accepted=True)
         _write_sdist(sdist)
         checked += _expect_archive(module, sdist, SDIST_NAME, accepted=True)
+        _write_wheel(
+            wheel,
+            (
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/label.txt", "boss_harness/label.txt"
+                    ),
+                    b"label",
+                ),
+            ),
+        )
+        checked += _expect_archive(module, wheel, WHEEL_NAME, accepted=True)
 
         _write_wheel(wheel, ((_zip_info("/escape.py"), b""),))
         checked += _expect_archive(
@@ -397,6 +447,56 @@ def _check_behaviors() -> int:
         _write_wheel(wheel, ((_zip_info("boss_harness/../escape.py"), b""),))
         checked += _expect_archive(
             module, wheel, WHEEL_NAME, accepted=False, contains="不安全成员路径"
+        )
+        _write_wheel(
+            wheel,
+            (
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/safe.txt", "../escaped.txt"
+                    ),
+                    b"",
+                ),
+            ),
+        )
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="不安全成员路径"
+        )
+        _write_wheel(
+            wheel,
+            (
+                (
+                    _zip_info_with_unicode_path(
+                        "boss_harness/safe.txt", "boss_harness/other.txt"
+                    ),
+                    b"",
+                ),
+            ),
+        )
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="成员路径别名不一致"
+        )
+        _write_wheel(
+            wheel,
+            ((_zip_info("boss_harness/LOCALX.txt"), b"x"),),
+            patch_first_name=("boss_harness/LOCALX.txt", "../escape/xxxxxxxxxxxxx"),
+        )
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="本地文件头"
+        )
+        _write_wheel(
+            wheel,
+            ((_zip_info("boss_harness/trailing.txt/"), b""),),
+        )
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="不安全成员路径"
+        )
+        _write_wheel(
+            wheel,
+            ((_zip_info("other-1.0.dist-info/WHEEL"), b"Wheel-Version: 1.0\n"),),
+        )
+        checked += _expect_archive(
+            module, wheel, WHEEL_NAME, accepted=False, contains="唯一的 .dist-info"
         )
         _write_wheel(
             wheel,
@@ -495,6 +595,32 @@ def _check_behaviors() -> int:
         )
         checked += _expect_archive(
             module, sdist, SDIST_NAME, accepted=False, contains="不安全成员路径"
+        )
+        _write_sdist(
+            sdist,
+            ((_tar_info("escape.py", data=b""), b""),),
+        )
+        checked += _expect_archive(
+            module, sdist, SDIST_NAME, accepted=False, contains="sdist 根目录之外"
+        )
+        _write_sdist(
+            sdist,
+            ((_tar_info("escape/", tarfile.DIRTYPE), None),),
+        )
+        checked += _expect_archive(
+            module, sdist, SDIST_NAME, accepted=False, contains="sdist 根目录之外"
+        )
+        _write_sdist(
+            sdist,
+            (
+                (
+                    _tar_info(f"{SDIST_ROOT}/sparse", tarfile.GNUTYPE_SPARSE),
+                    None,
+                ),
+            ),
+        )
+        checked += _expect_archive(
+            module, sdist, SDIST_NAME, accepted=False, contains="非普通文件或目录"
         )
         _write_sdist(
             sdist,
@@ -610,7 +736,11 @@ def _check_behaviors() -> int:
         )
         _write_wheel(wheel, include_metadata=False)
         checked += _expect_archive(
-            module, wheel, WHEEL_NAME, accepted=False, contains="未包含唯一的 METADATA"
+            module,
+            wheel,
+            WHEEL_NAME,
+            accepted=False,
+            contains="未包含唯一的 .dist-info 目录",
         )
         _write_sdist(sdist, include_metadata=False)
         checked += _expect_archive(

@@ -85,7 +85,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_release_assets.py`
 
-`scripts/check_release_assets.py` 核对发布资产清单守卫：`release_assets.py` 的清单 schema 版本、保留输出名、提交 / 时间 / SHA-256 格式、wheel 与 sdist 的文件名 / 元数据 / 根目录身份校验、输出目录归属、`O_NOFOLLOW`、inode 一致、重复文件名拒绝，以及全部归档成员的路径与类型校验必须保留，共 2 个常量、67 项清单与工作流防护；CI 的 `Source build` 还必须保留清单生成命令与 `sha256sum -c SHA256SUMS.txt`。行为侧在临时目录构造真实 wheel / sdist，覆盖合法归档通过、绝对路径 / Windows 盘符 / 反斜杠 / NUL 与控制字符 / 空路径与不安全分量 / 大小写不敏感及 NFC 重复路径 / 符号链接 / 硬链接 / 设备与特殊成员被拒绝，缺少元数据的归档仍被拒绝，且不安全成员先于元数据缺失报出；共 35 项归档行为。本检查不构建或发布资产，也不授予发布权限。
+`scripts/check_release_assets.py` 核对发布资产清单守卫：`release_assets.py` 的清单 schema 版本、保留输出名、提交 / 时间 / SHA-256 格式、wheel 与 sdist 的文件名 / 元数据 / 根目录身份校验、输出目录归属、`O_NOFOLLOW`、inode 一致、重复文件名拒绝，以及全部归档成员的路径与类型校验必须保留，共 2 个常量、76 项清单与工作流防护；CI 的 `Source build` 还必须保留清单生成命令与 `sha256sum -c SHA256SUMS.txt`。行为侧在临时目录构造真实 wheel / sdist，覆盖合法归档通过、绝对路径 / Windows 盘符 / 反斜杠 / NUL 与控制字符 / 空路径与不安全分量 / 大小写不敏感及 NFC 重复路径 / 符号链接 / 硬链接 / 设备与特殊成员 / ZIP Unicode Path 扩展与本地文件头不一致 / 多个 `.dist-info` / 普通文件尾斜杠 / sdist 顶层成员越出根目录 / GNU sparse 被拒绝，缺少元数据的归档仍被拒绝，且不安全成员先于元数据缺失报出；共 44 项归档行为。本检查不构建或发布资产，也不授予发布权限。
 
 ### `check_shared_utils.py`
 
