@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""核对分支摘要条目的逐项校验规则。
+"""核对分支摘要条目的逐项校验规则与读取失败原因。
 
 `branchSummaries.ts` 校验 `context/read.branchSummaries`，非法条目丢弃并计数，
 合法条目继续展示。这里静态核对模块契约，并用 Node 直接加载真实模块覆盖非数组
 输入、标识上限与重复、可选引用、废弃回合数组、字符数与顺序保留等边界。
+`BranchSummaryNotice.tsx` 的 `readError()` 按 300 个 Unicode 码点截断失败原因并
+保留内核 code / data.code 后缀；这里同时用 TypeScript AST 提取并执行真实函数，
+覆盖 ASCII、emoji、CJK、混合文本与回退格式。
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/branchSummaries.ts"
+NOTICE = "apps/desktop/src/renderer/src/components/BranchSummaryNotice.tsx"
+SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
@@ -41,9 +46,54 @@ FRAGMENTS = (
     "return { summaries, dropped };",
 )
 
+NOTICE_FRAGMENTS = (
+    'import { codePointLength, formatCount } from "@boss-harness/shared";',
+    "const BRANCH_SUMMARY_ERROR_LIMIT = 300;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
+    "function readError(error: unknown): string {",
+    "const data = value?.data && typeof value.data === \"object\" ? value.data as Record<string, unknown> : null;",
+    "const message = typeof value?.message === \"string\"",
+    "? (codePointLength(value.message) > BRANCH_SUMMARY_ERROR_LIMIT",
+    "? sliceCodePoints(value.message, BRANCH_SUMMARY_ERROR_LIMIT)",
+    ": value.message)",
+    ': "无法读取本地内核响应";',
+    "const code = typeof value?.code === \"number\" ? `内核 ${value.code}${typeof data?.code === \"string\" ? ` / ${data.code}` : \"\"}` : \"\";",
+    "return code ? `${message}（${code}）` : message;",
+)
+
 NODE_SCRIPT = r"""
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 const { branchSummariesOf } = await import(pathToFileURL(process.argv[1]).href);
+const require = createRequire(process.cwd() + "/");
+const ts = require("typescript");
+const componentFile = process.argv[2];
+const sharedUrl = pathToFileURL(process.argv[3]).href;
+const tree = ts.createSourceFile(componentFile, readFileSync(componentFile, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+let limitSource = null;
+let sliceSource = null;
+let readErrorSource = null;
+for (const statement of tree.statements) {
+  if (ts.isFunctionDeclaration(statement)) {
+    if (statement.name?.text === "sliceCodePoints") sliceSource = statement.getText(tree);
+    if (statement.name?.text === "readError") readErrorSource = statement.getText(tree);
+  }
+  if (!ts.isVariableStatement(statement)) continue;
+  for (const declaration of statement.declarationList.declarations) {
+    if (ts.isIdentifier(declaration.name) && declaration.name.text === "BRANCH_SUMMARY_ERROR_LIMIT"
+        && declaration.initializer && ts.isNumericLiteral(declaration.initializer)) {
+      limitSource = statement.getText(tree);
+    }
+  }
+}
+if (!limitSource || !sliceSource || !readErrorSource) {
+  process.stdout.write(JSON.stringify({ error: "无法从 BranchSummaryNotice.tsx 提取 readError 或 300 码点上限" }));
+  process.exit(0);
+}
 const shape = result => ({
   n: result.summaries.length,
   dropped: result.dropped,
@@ -61,37 +111,85 @@ const valid = { entryId: "e1", targetTurnId: "t1", fromTurnId: "t0", abandonedTu
 const copySource = { ...valid, abandonedTurnIds: ["a1", "a2"] };
 const copied = branchSummariesOf([copySource]);
 copySource.abandonedTurnIds.push("a3");
-const result = {
-  cases: [
-    shape(branchSummariesOf(null)),
-    shape(branchSummariesOf({})),
-    shape(branchSummariesOf([])),
-    shape(branchSummariesOf([valid])),
-    shape(branchSummariesOf([{ ...valid, entryId: "" }])),
-    shape(branchSummariesOf([{ ...valid, entryId: "x".repeat(201) }])),
-    shape(branchSummariesOf([{ ...valid, entryId: "x".repeat(200) }])),
-    shape(branchSummariesOf([valid, { ...valid, characters: 20 }])),
-    shape(branchSummariesOf([{ entryId: "e1", abandonedTurnIds: [], characters: 0 }])),
-    shape(branchSummariesOf([{ ...valid, targetTurnId: null, fromTurnId: null, summaryJobId: null }])),
-    shape(branchSummariesOf([{ ...valid, targetTurnId: "x".repeat(201) }])),
-    shape(branchSummariesOf([{ ...valid, targetTurnId: 42 }])),
-    shape(branchSummariesOf([null])),
-    shape(branchSummariesOf([[]])),
-    shape(branchSummariesOf([{ ...valid, abandonedTurnIds: undefined }])),
-    shape(branchSummariesOf([{ ...valid, abandonedTurnIds: {} }])),
-    shape(branchSummariesOf([{ ...valid, abandonedTurnIds: Array.from({ length: 1001 }, (_, i) => `a${i}`) }])),
-    shape(branchSummariesOf([{ ...valid, abandonedTurnIds: Array.from({ length: 1000 }, (_, i) => `a${i}`) }])),
-    shape(branchSummariesOf([{ ...valid, abandonedTurnIds: [""] }])),
-    shape(branchSummariesOf([{ ...valid, abandonedTurnIds: ["x".repeat(201)] }])),
-    shape(branchSummariesOf([{ ...valid, characters: -1 }])),
-    shape(branchSummariesOf([{ ...valid, characters: 1.5 }])),
-    shape(branchSummariesOf([{ ...valid, characters: "10" }])),
-    shape(branchSummariesOf([{ ...valid, characters: 0 }])),
-    shape(branchSummariesOf([valid, { ...valid, entryId: "e2", characters: -1 }, { ...valid, characters: 30 }, { ...valid, entryId: "e3", characters: 0 }])),
-  ],
-  copy: [copied.summaries[0]?.abandonedTurnIds.length ?? null],
-};
-process.stdout.write(JSON.stringify(result));
+const directory = mkdtempSync(join(tmpdir(), "branch-summary-read-error-"));
+try {
+  const modulePath = join(directory, "readError.ts");
+  writeFileSync(modulePath, [
+    `import { codePointLength } from ${JSON.stringify(sharedUrl)};`,
+    limitSource,
+    sliceSource,
+    readErrorSource,
+    "export { readError };",
+  ].join("\n"));
+  const { readError } = await import(pathToFileURL(modulePath).href);
+  const readErrorShape = value => {
+    const text = readError(value);
+    return [text, [...text].length, text.length, text.toWellFormed() === text];
+  };
+  const result = {
+    cases: [
+      shape(branchSummariesOf(null)),
+      shape(branchSummariesOf({})),
+      shape(branchSummariesOf([])),
+      shape(branchSummariesOf([valid])),
+      shape(branchSummariesOf([{ ...valid, entryId: "" }])),
+      shape(branchSummariesOf([{ ...valid, entryId: "x".repeat(201) }])),
+      shape(branchSummariesOf([{ ...valid, entryId: "x".repeat(200) }])),
+      shape(branchSummariesOf([valid, { ...valid, characters: 20 }])),
+      shape(branchSummariesOf([{ entryId: "e1", abandonedTurnIds: [], characters: 0 }])),
+      shape(branchSummariesOf([{ ...valid, targetTurnId: null, fromTurnId: null, summaryJobId: null }])),
+      shape(branchSummariesOf([{ ...valid, targetTurnId: "x".repeat(201) }])),
+      shape(branchSummariesOf([{ ...valid, targetTurnId: 42 }])),
+      shape(branchSummariesOf([null])),
+      shape(branchSummariesOf([[]])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: undefined }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: {} }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: Array.from({ length: 1001 }, (_, i) => `a${i}`) }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: Array.from({ length: 1000 }, (_, i) => `a${i}`) }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: [""] }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: ["x".repeat(201)] }])),
+      shape(branchSummariesOf([{ ...valid, characters: -1 }])),
+      shape(branchSummariesOf([{ ...valid, characters: 1.5 }])),
+      shape(branchSummariesOf([{ ...valid, characters: "10" }])),
+      shape(branchSummariesOf([{ ...valid, characters: 0 }])),
+      shape(branchSummariesOf([valid, { ...valid, entryId: "e2", characters: -1 }, { ...valid, characters: 30 }, { ...valid, entryId: "e3", characters: 0 }])),
+    ],
+    copy: [copied.summaries[0]?.abandonedTurnIds.length ?? null],
+    readErrors: [
+      readErrorShape(undefined),
+      readErrorShape(null),
+      readErrorShape({}),
+      readErrorShape({ message: 42 }),
+      readErrorShape({ message: null }),
+      readErrorShape("boom"),
+      readErrorShape({ message: "" }),
+      readErrorShape({ message: "   " }),
+      readErrorShape({ message: "boom" }),
+      readErrorShape({ message: "x".repeat(300) }),
+      readErrorShape({ message: "x".repeat(301) }),
+      readErrorShape({ message: "😀".repeat(300) }),
+      readErrorShape({ message: "😀".repeat(301) }),
+      readErrorShape({ message: "中".repeat(300) }),
+      readErrorShape({ message: "中".repeat(301) }),
+      readErrorShape({ message: "a".repeat(299) + "😀" }),
+      readErrorShape({ message: "a".repeat(300) + "😀" }),
+      readErrorShape({ message: "a".repeat(298) + "😀y" }),
+      readErrorShape({ message: "a".repeat(298) + "😀yz" }),
+      readErrorShape({ message: "boom", code: -32000 }),
+      readErrorShape({ message: "boom", code: -32000, data: { code: "BAD" } }),
+      readErrorShape({ message: "boom", code: 0, data: { code: "ZERO" } }),
+      readErrorShape({ message: "boom", code: "32000", data: { code: "BAD" } }),
+      readErrorShape({ message: "boom", code: -32000, data: { code: 42 } }),
+      readErrorShape({ message: "boom", code: -32000, data: null }),
+      readErrorShape({ message: "😀".repeat(301), code: -32000, data: { code: "BAD" } }),
+      readErrorShape({ message: "  " + "😀".repeat(301) + "  " }),
+      readErrorShape({ message: "x".repeat(301), data: { code: "BAD" } }),
+    ],
+  };
+  process.stdout.write(JSON.stringify(result));
+} finally {
+  rmSync(directory, { recursive: true, force: true });
+}
 """
 
 
@@ -133,7 +231,44 @@ EXPECTED_CASES = (
     {"n": 2, "dropped": 2, "entries": [_entry(2, 10), _entry(2, 0, target="t1", source="t0", job="j1")]},
 )
 EXPECTED_COPY = (2,)
-LABELS = {"cases": "条目", "copy": "数组复制"}
+FALLBACK = "无法读取本地内核响应"
+
+
+def _error_shape(text: str) -> list:
+    return [text, len(text), len(text.encode("utf-16-le")) // 2, True]
+
+
+EXPECTED_READ_ERRORS = (
+    _error_shape(FALLBACK),
+    _error_shape(FALLBACK),
+    _error_shape(FALLBACK),
+    _error_shape(FALLBACK),
+    _error_shape(FALLBACK),
+    _error_shape(FALLBACK),
+    _error_shape(""),
+    _error_shape("   "),
+    _error_shape("boom"),
+    _error_shape("x" * 300),
+    _error_shape("x" * 300),
+    _error_shape("😀" * 300),
+    _error_shape("😀" * 300),
+    _error_shape("中" * 300),
+    _error_shape("中" * 300),
+    _error_shape("a" * 299 + "😀"),
+    _error_shape("a" * 300),
+    _error_shape("a" * 298 + "😀y"),
+    _error_shape("a" * 298 + "😀y"),
+    _error_shape("boom（内核 -32000）"),
+    _error_shape("boom（内核 -32000 / BAD）"),
+    _error_shape("boom（内核 0 / ZERO）"),
+    _error_shape("boom"),
+    _error_shape("boom（内核 -32000）"),
+    _error_shape("boom（内核 -32000）"),
+    _error_shape("😀" * 300 + "（内核 -32000 / BAD）"),
+    _error_shape("  " + "😀" * 298),
+    _error_shape("x" * 300),
+)
+LABELS = {"cases": "条目", "copy": "数组复制", "readErrors": "读取失败原因"}
 
 
 def _read(relative: str) -> str:
@@ -150,7 +285,10 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 def _node_matrix() -> dict:
     try:
         result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET)],
+            [
+                "node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT,
+                str(ROOT / TARGET), str(ROOT / NOTICE), str(ROOT / SHARED),
+            ],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
         )
     except FileNotFoundError:
@@ -167,6 +305,8 @@ def _node_matrix() -> dict:
         payload = json.loads(result.stdout)
     except ValueError:
         raise ValueError("Node 未返回有效的分支摘要结果") from None
+    if isinstance(payload, dict) and payload.get("error"):
+        raise ValueError(str(payload["error"]))
     for key in LABELS:
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
@@ -183,7 +323,11 @@ def _compare(actual: list, expected: tuple, label: str) -> int:
 
 
 def _compare_all(payload: dict) -> int:
-    return _compare(payload["cases"], EXPECTED_CASES, LABELS["cases"]) + _compare(payload["copy"], EXPECTED_COPY, LABELS["copy"])
+    return (
+        _compare(payload["cases"], EXPECTED_CASES, LABELS["cases"])
+        + _compare(payload["copy"], EXPECTED_COPY, LABELS["copy"])
+        + _compare(payload["readErrors"], EXPECTED_READ_ERRORS, LABELS["readErrors"])
+    )
 
 
 def _check_behaviors() -> int:
@@ -194,13 +338,28 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_branch_summaries.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_branch_summaries.py")
-    if "共 21 项结构、26 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_branch_summaries.py 检查 21 项结构、25 项行为")
+    if "共 38 项结构、54 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_branch_summaries.py 检查 38 项结构、54 项行为")
     return 2
 
 
+def _check_structure() -> int:
+    checked = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    notice = _read(NOTICE)
+    checked += _expect(NOTICE_FRAGMENTS, notice, NOTICE)
+    if "safeSlice" in notice:
+        raise ValueError(f"{NOTICE} 的读取失败原因必须按 Unicode 码点截断，不能退回 safeSlice")
+    if "value.message.length" in notice or "value?.message.length" in notice:
+        raise ValueError(f"{NOTICE} 不得按 UTF-16 码元校验读取失败原因长度")
+    if notice.count("codePointLength(") != 1 or notice.count("sliceCodePoints(") != 2:
+        raise ValueError(f"{NOTICE} 必须在 readError() 调用一次 codePointLength 与 sliceCodePoints")
+    if notice.count("BRANCH_SUMMARY_ERROR_LIMIT") != 3:
+        raise ValueError(f"{NOTICE} 的 BRANCH_SUMMARY_ERROR_LIMIT 必须只定义一次并用于判断与截取")
+    return checked + 4
+
+
 def check_branch_summaries() -> tuple[int, int]:
-    structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    structure = _check_structure()
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

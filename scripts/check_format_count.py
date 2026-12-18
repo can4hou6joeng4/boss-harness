@@ -142,7 +142,7 @@ SIDEBAR_FRAGMENTS = (
 
 
 BRANCH_SUMMARY_FRAGMENTS = (
-    'import { formatCount, safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength, formatCount } from "@boss-harness/shared";',
     '概括 {formatCount(summary.abandonedTurnIds.length)} 个被放弃回合 · {formatCount(summary.characters)} 字符。',
     '已处理 ${formatCount(job.processedCharacters ?? 0)}/${formatCount(job.totalCharacters)} 字符',
     '模型请求 ${formatCount(job.modelRequestCount)} 次',
