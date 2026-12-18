@@ -18,7 +18,7 @@ DEFAULT_RETRY_ATTEMPTS = 3
 DEFAULT_RETRY_BASE_MS = 500
 _MIN_RETRY_ATTEMPTS = 1
 _MAX_RETRY_ATTEMPTS = 10
-#: 退避基数的上限：``retry_delay`` 已把单次等待封顶 8 秒，更大的基数行为完全相同；
+#: 退避基数的上限：无 Retry-After 时 ``retry_delay`` 已把单次等待封顶 8 秒，更大的基数行为完全相同；
 #: 不设上界时，超出浮点范围的十进制整数会让 ``base_ms / 1000.0`` 抛 OverflowError。
 _MAX_RETRY_BASE_MS = 8000
 
@@ -82,10 +82,12 @@ def retry_settings() -> tuple[int, float]:
     return attempts, base_delay
 
 
-def retry_delay(base_delay: float, attempt: int, retry_after: float | None) -> float:
-    """退避时长：网关给了 Retry-After 就听它的，否则指数退避，两者都设上限。"""
+def retry_delay(base_delay: float, attempt: int, retry_after: float | None) -> float | None:
+    """退避时长：Retry-After 是最小等待时间，超过本地上限时返回 None 停止自动重试。"""
     if retry_after is not None:
-        return max(0.0, min(retry_after, MAX_RETRY_DELAY_SECONDS))
+        if retry_after > MAX_RETRY_DELAY_SECONDS:
+            return None
+        return max(0.0, retry_after)
     return min(base_delay * (2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)
 
 

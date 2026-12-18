@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import ast
 import asyncio
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -28,6 +30,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/models/anthropic_provider.py"
+_RETRY_AFTER_SUFFIX = "服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试"
+_SECRET = "sk-test-retry-after-secret"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 # Source build 在安装依赖前运行本脚本：模块级导入 SDK，这里注入最小占位模块
@@ -48,6 +52,7 @@ from boss_harness.models.continuation import anthropic_prefix_digest  # noqa: E4
 from boss_harness.models.secret import Secret  # noqa: E402
 from boss_harness.models.types import (  # noqa: E402
     AssistantMessage,
+    ModelRecoveryBudget,
     ModelRequest,
     ModelTaskContext,
     ThinkingBlock,
@@ -333,7 +338,11 @@ class _FakeMessages:
     async def create(self, **kwargs):
         self.holder["path"] = self.label
         self.holder["kwargs"] = kwargs
-        return _FakeStream(self.holder["events"], self.holder.get("gate"),
+        self.holder["requests"] = self.holder.get("requests", 0) + 1
+        batches = self.holder.get("batches")
+        events = (self.holder["events"] if batches is None else
+                  batches[min(self.holder["requests"] - 1, len(batches) - 1)])
+        return _FakeStream(events, self.holder.get("gate"),
                            int(self.holder.get("gate_after", 0)))
 
 
@@ -387,16 +396,26 @@ class _ApiStatusError(_ApiError):
 
 
 class _RateLimitError(_ApiError):
-    def __init__(self, message: str, *, body=None) -> None:
+    def __init__(self, message: str, *, body=None, headers=None) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = 429
         self.body = body
-        self.response = None
+        self.response = SimpleNamespace(headers=headers) if headers is not None else None
 
 
 class _ApiConnectionError(_ApiError):
     pass
+
+
+class _TrackingBudget(ModelRecoveryBudget):
+    def __init__(self, retries: int = 3) -> None:
+        super().__init__(retries)
+        self.reserve_calls = 0
+
+    def reserve_retry(self, cancel_event=None):
+        self.reserve_calls += 1
+        return super().reserve_retry(cancel_event)
 
 
 def _install_fake_sdk() -> None:
@@ -428,6 +447,28 @@ def _run(events: list, *, fallback: bool = False, abort: bool = False,
             provider._abort_requested = True
         result = list(provider._stream_once(request or _request()))
     return provider, result
+
+
+def _run_stream(batches: list[list[object]], *, retries: int = 3) -> tuple:
+    _FakeAsyncAnthropic.holder.clear()
+    _FakeAsyncAnthropic.holder.update(batches=batches, requests=0)
+    with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-api-key"}, clear=False):
+        os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+        provider = anthropic_provider.AnthropicProvider(
+            ModelConfig(provider="anthropic", model="m1", api_key=Secret(_SECRET)))
+        provider._max_attempts = 3
+        provider._retry_base_delay = 0.5
+        waits: list[float | None] = []
+
+        def no_wait(timeout: float | None = None) -> bool:
+            waits.append(timeout)
+            return False
+
+        provider._abort_event.wait = no_wait
+        budget = _TrackingBudget(retries)
+        with redirect_stderr(io.StringIO()):
+            events = list(provider.stream(_request(recovery_budget=budget)))
+    return events, _FakeAsyncAnthropic.holder["requests"], budget, waits
 
 
 def _types(result: list) -> list[str]:
@@ -511,6 +552,19 @@ def _signature_delta(value: str = "") -> SimpleNamespace:
 
 def _input_delta(value: str = "") -> SimpleNamespace:
     return SimpleNamespace(type="input_json_delta", partial_json=value)
+
+
+def _rate_limit_error(headers: dict[str, str] | None = None) -> _RateLimitError:
+    message = f"限流 {_SECRET}"
+    return _RateLimitError(
+        message,
+        body={"type": "error", "error": {"type": "rate_limit_error", "message": message}},
+        headers=headers,
+    )
+
+
+def _success_events() -> list[SimpleNamespace]:
+    return [_message_start(1), _message_delta("end_turn"), _message_stop()]
 
 
 def _check_structures() -> int:
@@ -937,6 +991,88 @@ def _protocol_error_checks() -> int:
     return checked
 
 
+def _retry_stream_checks() -> int:
+    checked = 0
+    for label, headers, raw in (
+        ("60", {"retry-after": "60"}, "60"),
+        ("8.001", {"retry-after": "8.001"}, "8.001"),
+    ):
+        events, requests, budget, waits = _run_stream([
+            [_rate_limit_error(headers)],
+            _success_events(),
+        ])
+        types_seen = _types(events)
+        error = events[-1]
+        checked += _expect_value(requests, 1, f"Retry-After {label} 请求次数")
+        checked += _expect_value(waits, [], f"Retry-After {label} 不等待")
+        checked += _expect_value(
+            ("retry_start" in types_seen, "retry_end" in types_seen), (False, False),
+            f"Retry-After {label} 重试事件",
+        )
+        checked += _expect_value((budget.remaining, budget.reserve_calls), (3, 0),
+                                 f"Retry-After {label} 恢复预算")
+        checked += _expect_value(
+            (error.type, error.error_info.retryable if error.error_info else None),
+            ("error", False), f"Retry-After {label} 错误不可重试",
+        )
+        checked += _expect_value(error.error.endswith(_RETRY_AFTER_SUFFIX), True,
+                                 f"Retry-After {label} 固定说明")
+        checked += _expect_value(raw not in error.error, True,
+                                 f"Retry-After {label} 不回显原始头")
+        checked += _expect_value((_SECRET not in error.error, "<redacted>" in error.error),
+                                 (True, True), f"Retry-After {label} 脱敏")
+    for label, headers, delay_ms in (
+        ("0", {"retry-after": "0"}, 0),
+        ("2", {"retry-after": "2"}, 2000),
+        ("8.0", {"retry-after": "8.0"}, 8000),
+    ):
+        events, requests, budget, waits = _run_stream([
+            [_rate_limit_error(headers)],
+            _success_events(),
+        ])
+        starts = [event for event in events if event.type == "retry_start"]
+        ends = [event for event in events if event.type == "retry_end"]
+        checked += _expect_value(requests, 2, f"Retry-After {label} 重试请求")
+        checked += _expect_value(waits, [delay_ms / 1000.0], f"Retry-After {label} 等待")
+        checked += _expect_value((budget.remaining, budget.reserve_calls), (2, 1),
+                                 f"Retry-After {label} 恢复预算")
+        checked += _expect_value(
+            (len(starts), starts[0].delay_ms if starts else -1,
+             ends[0].reason if ends else "", events[-1].type),
+            (1, delay_ms, "success", "done"),
+            f"Retry-After {label} 重试事件与终态",
+        )
+    for label, headers in (
+        ("缺失", {}),
+        ("非法文本", {"retry-after": "abc"}),
+        ("非有限值", {"retry-after": "NaN"}),
+        ("非法毫秒头", {"retry-after-ms": "NaN", "retry-after": "invalid"}),
+    ):
+        events, requests, budget, waits = _run_stream([
+            [_rate_limit_error(headers)],
+            _success_events(),
+        ])
+        starts = [event for event in events if event.type == "retry_start"]
+        checked += _expect_value(requests, 2, f"Retry-After {label} 仍重试")
+        checked += _expect_value(waits, [0.5], f"Retry-After {label} 回退指数退避")
+        checked += _expect_value((budget.remaining, budget.reserve_calls), (2, 1),
+                                 f"Retry-After {label} 恢复预算")
+        checked += _expect_value((starts[0].delay_ms if starts else -1, events[-1].type),
+                                 (500, "done"), f"Retry-After {label} 重试事件")
+    events, requests, budget, waits = _run_stream(
+        [[_rate_limit_error({"retry-after": "0"})], _success_events()], retries=0
+    )
+    error = events[-1]
+    checked += _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                             (1, [], 0, 1), "恢复预算耗尽仍停止")
+    checked += _expect_value(
+        ("retry_start" in _types(events),
+         error.error.endswith("共享模型恢复次数已用尽，已停止自动重试")),
+        (False, True), "恢复预算耗尽文案",
+    )
+    return checked
+
+
 def _behavior_checks() -> int:
     _install_fake_sdk()
     checked = 0
@@ -949,6 +1085,7 @@ def _behavior_checks() -> int:
     checked += _cache_checks()
     checked += _request_checks()
     checked += _protocol_error_checks()
+    checked += _retry_stream_checks()
     return checked
 
 

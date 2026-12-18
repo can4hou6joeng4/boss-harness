@@ -314,7 +314,8 @@ class AnthropicProvider:
 
         只在**尚未向调用方产出任何内容**、失败可重试（连接失败、HTTP 408/409/429/5xx/529、
         流内 overloaded 等瞬时错误）且未取消时重试；硬用量上限、上下文溢出、参数/鉴权错误照实上报。
-        每次重试先向回合共享的模型恢复预算预留一次，预算耗尽即停止；等待尊重 Retry-After。
+        每次重试先向回合共享的模型恢复预算预留一次，预算耗尽即停止；等待尊重 Retry-After，
+        超过本机 8 秒上限时停止自动重试。
         `start` 只发一次；每次退避前产出不含内容的 `retry_start`，结束时补 `retry_end`。
         """
         self._abort_requested = False
@@ -367,6 +368,15 @@ class AnthropicProvider:
                 self._last_error_retryable = False
                 yield self._final_retry_error(retry_event, "；后台清理未确认，已停止自动重试")
                 return
+            delay = retry_delay(self._retry_base_delay, attempt, retry_after)
+            if delay is None:
+                self._last_error_retryable = False
+                self._last_error_retry_after = None
+                yield self._final_retry_error(
+                    retry_event,
+                    "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试",
+                )
+                return
             budget = request.recovery_budget
             reservation = budget.reserve_retry(self._abort_event) if budget is not None else None
             if budget is not None and reservation is None:
@@ -377,7 +387,6 @@ class AnthropicProvider:
                 self._last_error_retry_after = None
                 yield self._final_retry_error(retry_event, "；共享模型恢复次数已用尽，已停止自动重试")
                 return
-            delay = retry_delay(self._retry_base_delay, attempt, retry_after)
             print(
                 f"[harness] 模型请求第 {attempt}/{attempts} 次尝试失败，{delay:.1f}s 后重试：{retry_message}",
                 file=sys.stderr,
