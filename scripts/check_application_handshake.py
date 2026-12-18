@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""核对内核握手状态机：顺序、协议协商、能力声明与桥接投影。
+"""核对内核握手状态机：顺序、协议协商、能力声明、原子提交与桥接投影。
 
 `ApplicationService` 以 `_check_ready` 把连接限制在 cold → initializing →
 ready 的顺序里：`initialize` 校验 `clientInfo`、协议版本与客户端能力，按协议
-版本决定单步就绪还是等待 `initialized`，并一次性投影工具桥、模型线路、审批与
-事件游标。这里在临时状态目录中真实构造服务（`provider=none`，不联网、不调用
-上游），逐类验证拒绝分支与投影字段；静态部分锁定这些分支的源码顺序。
+版本决定单步就绪还是等待 `initialized`；工具桥、模型线路、审批与事件游标
+须完整构造成功后才提交连接状态，读取失败时连接保持可重试。这里在临时状态
+目录中真实构造服务（`provider=none`，不联网、不调用上游），逐类验证拒绝分支
+与投影字段；静态部分锁定这些分支的源码顺序。
 """
 
 from __future__ import annotations
 
 import ast
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -85,16 +87,16 @@ INIT_CAPS = (
     "                not isinstance(name, str) or len(name) > 200 for name in opt_out):",
     '            raise ValueError("客户端能力声明无效")',
 )
-INIT_STATE = (
+INIT_PREPARE = (
     "        bridge_description = self._bridge_description()",
-    "        self._bidirectional = bidirectional and protocol == PROTOCOL_VERSION",
-    "        self._protocol = protocol",
-    "        self.server.opt_out_notifications = frozenset(opt_out)",
-    '        self._state = "initializing" if protocol == PROTOCOL_VERSION else "ready"',
+    "        event_cursor = self.sessions.latest_event_cursor()",
+    "        opt_out_notifications = frozenset(opt_out)",
+    "        bidirectional_enabled = bidirectional and protocol == PROTOCOL_VERSION",
+    '        next_state = "initializing" if protocol == PROTOCOL_VERSION else "ready"',
     '        anthropic = self.config.provider == "anthropic"',
 )
 INIT_RESULT = (
-    '        return {"serverName": "boss-harness", "serverVersion": __version__, "protocolVersion": protocol,',
+    '        result = {"serverName": "boss-harness", "serverVersion": __version__, "protocolVersion": protocol,',
     '            "capabilities": {"bidirectionalRequests": True, "eventReplay": True,',
     '                             "pagination": True, "parallelThreads": True,',
     '                             "durableApprovals": True, "explicitTurnContinuation": True,',
@@ -116,8 +118,16 @@ INIT_RESULT = (
     '                "thinking": dict(self.config.thinking) if anthropic and self.config.thinking else None,',
     '                "serverSideFallback": anthropic and self.config.server_side_fallback},',
     '            "approval": {"requiredTools": sorted(self.approval_required), "timeoutSeconds": self.approval_timeout},',
-    '            "eventCursor": self.sessions.latest_event_cursor()}',
+    '            "eventCursor": event_cursor}',
 )
+INIT_COMMIT = (
+    "        self._bidirectional = bidirectional_enabled",
+    "        self._protocol = protocol",
+    "        self.server.opt_out_notifications = opt_out_notifications",
+    "        self._state = next_state",
+    "        return result",
+)
+INIT_ATOMIC = INIT_PREPARE + INIT_RESULT + INIT_COMMIT
 INITIALIZED = (
     '        if self._state != "initializing":',
     '            raise RpcError(-32600, "连接不在初始化阶段")',
@@ -198,8 +208,7 @@ def _check_structures() -> int:
     checks.method(initialize, "on_initialize", INIT_ENTRY)
     checks.order(initialize, "on_initialize", INIT_PROTOCOL)
     checks.order(initialize, "on_initialize", INIT_CAPS)
-    checks.order(initialize, "on_initialize", INIT_STATE)
-    checks.method(initialize, "on_initialize", INIT_RESULT)
+    checks.order(initialize, "on_initialize", INIT_ATOMIC)
     checks.method(_method(tree, source, "on_initialized"), "on_initialized", INITIALIZED)
     checks.method(_method(tree, source, "_bridge_description"), "_bridge_description", BRIDGE)
     checks.method(_method(tree, source, "_register"), "_register", REGISTER)
@@ -501,6 +510,89 @@ def _bridge_checks() -> int:
     return checked
 
 
+def _atomic_params(protocol: str) -> dict:
+    return _params(protocolVersion=protocol, capabilities={
+        "bidirectionalRequests": True,
+        "optOutNotificationMethods": ["retry/event", "retry/event", "retry/other"],
+    })
+
+
+def _handshake_state(server, service) -> tuple:
+    return (service._state, service._protocol, service._bidirectional,
+            server.opt_out_notifications)
+
+
+def _dispatch_initialize(server, request_id: str, params: dict) -> tuple[list, list]:
+    responses: list[tuple[object, dict]] = []
+    errors: list[tuple[object, int, str, object]] = []
+    with patch.object(server, "respond",
+                      side_effect=lambda rid, result: responses.append((rid, result))), \
+         patch.object(server, "respond_error",
+                      side_effect=lambda rid, code, message, data=None:
+                      errors.append((rid, code, message, data))), \
+         redirect_stderr(io.StringIO()):
+        server._dispatch({"jsonrpc": "2.0", "id": request_id, "method": "initialize",
+                          "params": params})
+    return responses, errors
+
+
+def _retry_checks(server, service, protocol: str, event_cursor: str) -> int:
+    checked = 0
+    responses, errors = _dispatch_initialize(server, "retry", _atomic_params(protocol))
+    checked += _expect_value(errors, [], f"{protocol} 修复后 RPC 重试不返回错误")
+    checked += _expect_value(len(responses), 1, f"{protocol} 修复后 RPC 重试返回结果")
+    request_id, result = responses[0]
+    checked += _expect_value(request_id, "retry", f"{protocol} 修复后 RPC 重试响应标识")
+    expected_state = "initializing" if protocol == "0.2.0" else "ready"
+    checked += _expect_value(
+        _handshake_state(server, service),
+        (expected_state, protocol, protocol == "0.2.0", frozenset({"retry/event", "retry/other"})),
+        f"{protocol} 修复后重试提交握手状态")
+    checked += _expect_value((result["protocolVersion"], result["eventCursor"]),
+                             (protocol, event_cursor), f"{protocol} 修复后重试事件投影")
+    if protocol == "0.2.0":
+        checked += _expect_value(service.on_initialized(None), {"ready": True}, "0.2.0 重试后完成握手")
+        checked += _expect_value(service._state, "ready", "0.2.0 重试后进入就绪状态")
+    return checked
+
+
+def _atomic_checks() -> int:
+    checked = 0
+    for protocol in ("0.1.0", "0.2.0"):
+        with _service() as (server, service):
+            params = _atomic_params(protocol)
+            service.sessions.append_event("probe/event")
+            events_path = service.sessions.events_path
+            original = events_path.read_text(encoding="utf-8")
+            damaged = json.loads(original)
+            damaged["params"]["eventCursor"] = "not-a-cursor"
+            events_path.write_text(json.dumps(damaged, ensure_ascii=False) + "\n", encoding="utf-8")
+            responses, errors = _dispatch_initialize(server, "damaged", params)
+            checked += _expect_value(responses, [], f"{protocol} 损坏事件游标不返回结果")
+            checked += _expect_value(
+                errors, [("damaged", -32602, "事件日志第 1 行游标无效，读取已停止", None)],
+                f"{protocol} 损坏事件游标 RPC 拒绝握手")
+            checked += _expect_value(_handshake_state(server, service),
+                                     ("cold", "0.1.0", False, frozenset()),
+                                     f"{protocol} 损坏事件游标不提交握手状态")
+            events_path.write_text(original, encoding="utf-8")
+            checked += _retry_checks(server, service, protocol, "1")
+        with _service() as (server, service):
+            params = _atomic_params(protocol)
+            with patch.object(service.sessions, "latest_event_cursor",
+                              side_effect=OSError("事件游标暂不可读")):
+                responses, errors = _dispatch_initialize(server, "unreadable", params)
+            checked += _expect_value(responses, [], f"{protocol} 事件游标异常不返回结果")
+            checked += _expect_value(
+                errors, [("unreadable", -32603, "事件游标暂不可读", None)],
+                f"{protocol} 事件游标异常 RPC 内部错误")
+            checked += _expect_value(_handshake_state(server, service),
+                                     ("cold", "0.1.0", False, frozenset()),
+                                     f"{protocol} 事件游标异常不提交握手状态")
+            checked += _retry_checks(server, service, protocol, "0")
+    return checked
+
+
 def _behavior_checks() -> int:
     checked = 0
     checked += _state_checks()
@@ -512,13 +604,14 @@ def _behavior_checks() -> int:
     checked += _source_checks()
     checked += _disabled_checks()
     checked += _bridge_checks()
+    checked += _atomic_checks()
     return checked
 
 
 def check_handshake() -> int:
     reference = _read(TECHNICAL_REFERENCE)
     for marker in ("check_application_handshake.py", "### `check_application_handshake.py`",
-                   "握手状态机"):
+                   "握手状态机", "完整构造", "同一连接"):
         if marker not in reference:
             raise ValueError(f"技术参考缺少握手检查说明：{marker}")
     structural = _check_structures()

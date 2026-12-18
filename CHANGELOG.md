@@ -1,3 +1,10 @@
+## 0.2.0-rc.1343 - 2026-12-18
+
+- 握手失败不再提前提交连接状态（[Issue #4781](https://github.com/can4hou6joeng4/boss-harness/issues/4781)）：`ApplicationService.on_initialize()` 此前在构造完整回执前写入 `_bidirectional` / `_protocol` / `server.opt_out_notifications` / `_state`，随后 `sessions.latest_event_cursor()` 因损坏事件游标或存储异常失败时，RPC 返回错误但连接已被标记为已初始化或已就绪，同一连接无法按契约重试。现在先完成工具桥、能力与审批投影并读取事件游标，全部成功后再一次性提交四项连接状态；被拒绝的握手保持 `cold`，协议、双向能力与退订集均为初值，修复事件日志后同一连接可在 `0.1.0` / `0.2.0` 下重试成功。正常回执字段、版本协商与初始化后状态机不变。
+- 回归与文档：扩展 `scripts/check_application_handshake.py`，以临时状态目录、损坏事件游标与 `latest_event_cursor()` 异常覆盖两条协议路径的 JSON-RPC 拒绝（`-32602` / `-32603`）、状态不变与同连接重试，并静态固定 `on_initialize` 的「结果与事件游标投影 → 四项状态提交 → 返回结果」顺序；同步 `docs/TECHNICAL_REFERENCE.md` 的检查说明与计数（79 项结构、137 项行为）。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支通过 `scripts/check_application_handshake.py`（79 项结构、137 项行为）、`scripts/check_client_transport.py`、`scripts/check_harness_error_text.py`、`scripts/check_harness_events.py`、`scripts/check_harness_replica.py`、`scripts/check_harness_tools.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；本轮不涉及 TypeScript 与 Electron 渲染代码，未执行 `npm run typecheck` / `npm run build`，交由 PR 最新 head 的 GitHub CI 验收。仅使用临时状态目录、合成记录与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1343` 和 Python `0.2.0rc1343`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1324 - 2026-12-18
 
 - 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。
