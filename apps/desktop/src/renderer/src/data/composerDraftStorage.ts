@@ -64,7 +64,7 @@ function draftEntry(value: unknown): PersistedComposerDraft | null {
     : 0;
   // 旧版本条目没有项目字段，按「不指定项目」恢复；非法类型同样忽略，不影响正文与技能。
   const projectId = typeof record.projectId === "string" && record.projectId.trim() === record.projectId
-    && record.projectId.trim().length > 0 && record.projectId.length <= MAX_PROJECT_ID_LENGTH
+    && record.projectId.trim().length > 0 && codePointLength(record.projectId) <= MAX_PROJECT_ID_LENGTH
     ? record.projectId : undefined;
   return { text: record.text, skillIds, updatedAt, ...(projectId ? { projectId } : {}), ...(recallDraft !== undefined ? { recallDraft } : {}) };
 }
