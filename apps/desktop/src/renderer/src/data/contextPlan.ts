@@ -1,3 +1,4 @@
+import { codePointLength } from "@boss-harness/shared";
 import type { ContextCompactPlan } from "@boss-harness/protocol";
 
 /**
@@ -17,8 +18,11 @@ const SELECTIONS: ReadonlySet<string> = new Set(["explicit", "keepRecentTokens"]
 
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-const isId = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;
+const isId = (value: unknown): value is string => {
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= ID_LIMIT;
+};
 const plainRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
