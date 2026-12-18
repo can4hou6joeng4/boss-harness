@@ -1,3 +1,10 @@
+## 0.2.0-rc.1367 - 2026-12-18
+
+- 分支摘要存在时恢复用量锚点校准（[Issue #4798](https://github.com/can4hou6joeng4/boss-harness/issues/4798)）：`_compaction_snapshot()` 的 `mapped_messages` / `mapped_owners` 此前只重建普通回合消息，`retained_messages` 却含 `_history_projection()` 插入的被放弃分支摘要，导致全局相等判断恒为假，`_retained_usage_estimate()` 永远不执行。现在映射按同一插入位置与顺序生成，摘要占位归属为空；包含占位的区间跳过校准，摘要前后的其它区间继续使用各自锚点，不再因一条无关摘要禁用全部校准。无法精确归属时保留原有回合估算路径并关闭本次校准，不改变压缩预算口径、会话持久格式或供应商接口。
+- 回归与文档：`scripts/check_compaction_preview.py` 增加含真实分支摘要、跨摘要锚点与后续可校准区间的行为回归，断言 3 个已用锚点、`retentionUsageApplied=True` 与 400 token 估算；隔离变异（忽略摘要插入）退回 0 个锚点与字符估算并以 exit 2 失败。同步 `docs/TECHNICAL_REFERENCE.md` 的用量校准说明与行为计数（59 项）；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_context*.py`（13 个脚本）、`scripts/check_usage*.py`（5 个）、`scripts/check_compaction*.py`（5 个）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过；`check_compaction_preview.py` 共 150 项。仅使用临时 `SessionStore` 与合成用量锚点，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1367` 和 Python `0.2.0rc1367`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1329 - 2026-12-18
 
 - 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。
