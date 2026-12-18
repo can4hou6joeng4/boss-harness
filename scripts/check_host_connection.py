@@ -7,13 +7,15 @@
 单次计时器上限约 24.85 天，更远期限分段续排，每次触发重新核对剩余时间。
 这里固定：代际归属判定、断开只由失败传输触发、初始化回执的形状校验、
 审批裁决的类型与代际检查、持久审批释放客户端待答槽位、期限默认值与
-损坏值的处理、重连次数与退避上限、关闭后不再重连；行为侧以可控时钟与
-假计时器驱动真实调度模块，覆盖上限内、跨上限分段、提前唤醒、时钟回拨、
-单次触发与取消。
+损坏值的严格 ISO 解析、重连次数与退避上限、关闭后不再重连；行为侧以可控
+时钟与假计时器驱动真实调度模块，覆盖上限内、跨上限分段、提前唤醒、时钟
+回拨、单次触发与取消，并把真实宿主与假内核组成进程对，核对畸形或过去期限
+分别回退审批、拒绝，以及合法未来时间可以正常展示与批准。
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -23,8 +25,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 HOST = "packages/app-client/src/host.ts"
 APPROVAL_DEADLINE = "packages/app-client/src/approvalDeadline.ts"
+CLIENT_INDEX = "packages/app-client/src/index.ts"
+CLIENT_PACKAGE = "packages/app-client/package.json"
+LOCKFILE = "package-lock.json"
+PROTOCOL = "packages/protocol/src/index.ts"
+SHARED = "packages/shared/src/index.ts"
 
-EXPECTED_BEHAVIORS = 26
+EXPECTED_BEHAVIORS = 84
 
 STATE_FRAGMENTS = (
     'export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";',
@@ -105,9 +112,8 @@ APPROVAL_FRAGMENTS = (
     "const configuredTimeout = this.#initialized?.approval?.timeoutSeconds;",
     "configuredTimeout > 0 ? configuredTimeout : 300;",
     "let deadline = Date.now() + timeoutSeconds * 1_000;",
-    "if (typeof params.deadline === \"string\") {",
-    "if (Number.isFinite(parsed)) deadline = parsed;",
-    "deadline = params.deadline > 1e12 ? params.deadline : params.deadline * 1_000;",
+    "const requestedDeadline = parseApprovalDeadline(params.deadline);",
+    "if (requestedDeadline !== undefined) deadline = requestedDeadline;",
     'client.respondError(request.id, { code: -32001, message: "Approval expired" }); return;',
     "const expiry = scheduleApprovalExpiry(deadline, () => {",
     "setTimer: (callback, delayMs) => {",
@@ -124,13 +130,19 @@ APPROVAL_FRAGMENTS = (
     'client.respondError(route.requestId, { code: -32001, message: "Approval no longer active" });',
 )
 EXPIRY_WIRING_FRAGMENTS = (
-    'import { scheduleApprovalExpiry, type ApprovalExpiryHandle } from "./approvalDeadline";',
+    'import { parseApprovalDeadline, scheduleApprovalExpiry, type ApprovalExpiryHandle } from "./approvalDeadline";',
     "expiry: ApprovalExpiryHandle;",
     "route.expiry.cancel();",
     "for (const route of this.#approvals.values()) route.expiry.cancel();",
 )
 DEADLINE_FRAGMENTS = (
+    'import { parseIsoDateTime } from "@boss-harness/shared";',
     "export const MAX_TIMER_DELAY_MS = 2_147_483_647;",
+    "export function parseApprovalDeadline(value: unknown): number | undefined {",
+    'if (typeof value === "string") return parseIsoDateTime(value)?.getTime();',
+    'if (typeof value === "number" && Number.isFinite(value)) {',
+    "return value > 1e12 ? value : value * 1_000;",
+    "return undefined;",
     "export interface ApprovalExpiryHandle {",
     "cancel(): void;",
     "export interface ApprovalExpiryDeps {",
@@ -161,7 +173,11 @@ MANAGER_FRAGMENTS = (
 )
 
 NODE_SCRIPT = """\
-import { MAX_TIMER_DELAY_MS, scheduleApprovalExpiry } from "./approvalDeadline.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { MAX_TIMER_DELAY_MS, parseApprovalDeadline, scheduleApprovalExpiry } from "./approvalDeadline.ts";
+import { HarnessHostConnection } from "./host.ts";
 
 let passed = 0;
 function expect(label: string, condition: boolean): void {
@@ -312,7 +328,180 @@ function schedule(clock: Clock, deadline: number, onExpire: () => void) {
   expect("另一个按自己的期限触发", second === 1 && first === 0 && clock.pending.size === 0);
 }
 
+for (const invalid of [
+  "1",
+  "2026",
+  "2026-11-05",
+  "2026-02-30T00:00:00Z",
+  "2026-04-31T00:00:00Z",
+  "2026-12-18 04:00:00",
+  "not-a-date",
+  "",
+  "   ",
+  "2025-02-29T00:00:00Z",
+]) {
+  expect(`畸形日期 ${JSON.stringify(invalid)} 回退缺失`, parseApprovalDeadline(invalid) === undefined);
+}
+expect("null 回退缺失", parseApprovalDeadline(null) === undefined);
+expect("undefined 回退缺失", parseApprovalDeadline(undefined) === undefined);
+expect("布尔回退缺失", parseApprovalDeadline(true) === undefined);
+expect("对象回退缺失", parseApprovalDeadline({}) === undefined);
+expect("数组回退缺失", parseApprovalDeadline([]) === undefined);
+expect("NaN 回退缺失", parseApprovalDeadline(Number.NaN) === undefined);
+expect("Infinity 回退缺失", parseApprovalDeadline(Number.POSITIVE_INFINITY) === undefined);
+expect("-Infinity 回退缺失", parseApprovalDeadline(Number.NEGATIVE_INFINITY) === undefined);
+expect("完整 UTC ISO", parseApprovalDeadline("2026-12-18T04:00:00Z") === 1_797_566_400_000);
+expect("带毫秒 ISO", parseApprovalDeadline("2026-12-18T04:00:00.250Z") === 1_797_566_400_250);
+expect("带偏移 ISO", parseApprovalDeadline("2026-12-18T12:00:00+08:00") === 1_797_566_400_000);
+expect("ISO 首尾空白", parseApprovalDeadline(" 2026-12-18T04:00:00Z ") === 1_797_566_400_000);
+expect("闰日 ISO", parseApprovalDeadline("2024-02-29T00:00:00Z") === 1_709_164_800_000);
+expect("过去 ISO 仍解析", parseApprovalDeadline("2000-01-01T00:00:00Z") === 946_684_800_000);
+expect("Unix 秒换算毫秒", parseApprovalDeadline(1_797_566_400) === 1_797_566_400_000);
+expect("Unix 毫秒原样保留", parseApprovalDeadline(1_700_000_000_000) === 1_700_000_000_000);
+expect("1e12 边界按秒", parseApprovalDeadline(1e12) === 1e15);
+expect("1e12+1 按毫秒", parseApprovalDeadline(1e12 + 1) === 1_000_000_000_001);
+expect("零值保留为已过期候选", parseApprovalDeadline(0) === 0);
+expect("负值保留为已过期候选", parseApprovalDeadline(-1) === -1_000);
+
+const here = dirname(fileURLToPath(import.meta.url));
+const kernelPath = join(here, "approval-kernel.mjs");
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitFor(predicate: () => boolean, timeoutMs = 4_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await sleep(10);
+  }
+  return predicate();
+}
+
+type ScenarioReport = {
+  state?: string;
+  emitted: number;
+  deadline?: unknown;
+  accepted?: { accepted?: unknown } | null;
+  response?: { result?: { approved?: unknown }; error?: { code?: unknown; message?: unknown } } | null;
+  error?: string;
+  closed?: boolean;
+};
+
+async function runApprovalScenario(name: string, config: Record<string, unknown>): Promise<ScenarioReport> {
+  const resultPath = join(here, `${name}.result.json`);
+  const host = new HarnessHostConnection({
+    hostId: `probe-${name}`,
+    client: {
+      command: process.execPath,
+      args: [kernelPath],
+      env: { APPROVAL_PROBE: JSON.stringify(config), APPROVAL_RESULT: resultPath },
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "approval-probe", version: "1.0" },
+    supportsReconnect: false,
+  });
+  const approvals: Array<Record<string, unknown>> = [];
+  host.onNotification((notification) => {
+    if (notification.method === "approval/requested" && notification.params &&
+      typeof notification.params === "object" && !Array.isArray(notification.params)) {
+      approvals.push(notification.params as Record<string, unknown>);
+    }
+  });
+  const report: ScenarioReport = { emitted: 0 };
+  try {
+    await host.ensureReady();
+    report.state = host.status().state;
+    await waitFor(() => approvals.length > 0 || existsSync(resultPath));
+    report.emitted = approvals.length;
+    if (approvals.length > 0) report.deadline = approvals[0].deadline;
+    if (approvals.length > 0) {
+      report.accepted = await host.request<{ accepted?: unknown }>("approval/respond", {
+        approvalId: "a".repeat(32),
+        approved: true,
+      });
+    }
+    await waitFor(() => existsSync(resultPath));
+    if (existsSync(resultPath)) report.response = JSON.parse(readFileSync(resultPath, "utf8"));
+  } catch (error) {
+    report.error = String((error as Error)?.message ?? error);
+  } finally {
+    host.dispose();
+    await Promise.race([host.waitForClose(), sleep(3_000)]);
+    report.closed = host.status().state === "stopped";
+  }
+  return report;
+}
+
+const approvalScenarios: Array<{ name: string; label: string; config: Record<string, unknown> }> = [
+  { name: "bad-year", label: "仅年份", config: { deadline: "1" } },
+  { name: "bad-calendar", label: "非法日历日期", config: { deadline: "2026-02-30T00:00:00Z" } },
+  { name: "bad-space", label: "本地空格时间", config: { deadline: "2026-12-18 04:00:00" } },
+  { name: "future-iso", label: "合法未来 ISO", config: { deadline: "2999-01-01T00:00:00Z" } },
+  { name: "future-seconds", label: "合法未来 Unix 秒", config: { deadline: 4_102_444_800 } },
+  { name: "missing", label: "缺失期限", config: {} },
+];
+const hostReports: ScenarioReport[] = [];
+for (const scenario of approvalScenarios) {
+  const expectedDeadline = scenario.config.deadline;
+  const report = await runApprovalScenario(scenario.name, scenario.config);
+  hostReports.push(report);
+  expect(`${scenario.label}握手成功且无错误`, report.state === "ready" && !report.error);
+  expect(`${scenario.label}仍发出审批请求`, report.emitted === 1);
+  expect(`${scenario.label}保留原始截止值`, report.deadline === expectedDeadline);
+  expect(`${scenario.label}批准回执送达内核`,
+    report.accepted?.accepted === true && report.response?.result?.approved === true);
+}
+const expired = await runApprovalScenario("past-iso", { deadline: "2000-01-01T00:00:00Z" });
+hostReports.push(expired);
+expect("合法过去时间握手成功且无意外错误", expired.state === "ready" && !expired.error);
+expect("合法过去时间不发出审批", expired.emitted === 0);
+expect("合法过去时间回 -32001",
+  expired.response?.error?.code === -32001 && expired.response?.error?.message === "Approval expired");
+expect("所有探针宿主均已关闭", hostReports.every((report) => report.closed === true));
+
 console.log(`PASS ${passed}`);
+"""
+
+KERNEL_SCRIPT = """\
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const config = JSON.parse(process.env.APPROVAL_PROBE ?? "{}");
+const resultPath = process.env.APPROVAL_RESULT ?? "";
+const approvalId = "a".repeat(32);
+const requestId = "approval-probe";
+const params = {
+  approvalId,
+  threadId: "thread-probe",
+  itemId: "item-probe",
+  toolName: "boss_hr_greet",
+  summary: "审批截止时间探针",
+  consequential: true,
+  ...(Object.prototype.hasOwnProperty.call(config, "deadline") ? { deadline: config.deadline } : {}),
+};
+let requested = false;
+function send(frame) {
+  process.stdout.write(`${JSON.stringify(frame)}\\n`);
+}
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  let frame;
+  try { frame = JSON.parse(line); } catch { return; }
+  if (frame.method === "initialize" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: frame.id, result: {
+      serverName: "approval-probe",
+      protocolVersion: "0.2.0",
+      approval: { timeoutSeconds: 300 },
+    } });
+    return;
+  }
+  if (frame.method === "initialized" && !requested) {
+    requested = true;
+    send({ jsonrpc: "2.0", id: requestId, method: "item/tool/requestApproval", params });
+    return;
+  }
+  if (frame.id === requestId && !("method" in frame)) {
+    writeFileSync(resultPath, JSON.stringify(frame));
+  }
+});
 """
 
 
@@ -351,24 +540,55 @@ def _check_structure() -> int:
         raise ValueError(f"{HOST} 不得自行截断审批期限，续排归 approvalDeadline.ts")
     if "Date.now()" in deadline_source:
         raise ValueError(f"{APPROVAL_DEADLINE} 必须通过注入时钟核对剩余时间")
-    return checked + 8
+    if "Date.parse(" in source or "Date.parse(" in deadline_source:
+        raise ValueError(f"{HOST} 与 {APPROVAL_DEADLINE} 不得使用宽松 Date.parse 解析审批截止时间")
+    manifest = json.loads(_read(CLIENT_PACKAGE))
+    if manifest.get("dependencies", {}).get("@boss-harness/shared") != "*":
+        raise ValueError(f"{CLIENT_PACKAGE} 必须声明 @boss-harness/shared 依赖")
+    lock = json.loads(_read(LOCKFILE))
+    lock_client = lock.get("packages", {}).get("packages/app-client", {})
+    if lock_client.get("dependencies", {}).get("@boss-harness/shared") != "*":
+        raise ValueError(f"{LOCKFILE} 必须同步 @boss-harness/shared 依赖")
+    return checked + 11
+
+
+def _prepare_client(folder: Path) -> None:
+    (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+    deadline_source = _read(APPROVAL_DEADLINE).replace(
+        'from "@boss-harness/shared";', 'from "./shared.ts";'
+    )
+    (folder / "approvalDeadline.ts").write_text(deadline_source, encoding="utf-8")
+    (folder / "protocol.ts").write_text(_read(PROTOCOL), encoding="utf-8")
+    index_source = _read(CLIENT_INDEX)
+    for line in (
+        'export { HarnessHostConnection, HarnessHostManager } from "./host";\n',
+        'export type { HarnessConnectionState, HarnessConnectionStatus, HarnessHostOptions } from "./host";\n',
+    ):
+        index_source = index_source.replace(line, "")
+    index_source = index_source.replace('from "@boss-harness/protocol";', 'from "./protocol.ts";')
+    (folder / "index.ts").write_text(index_source, encoding="utf-8")
+    host_source = _read(HOST)
+    host_source = host_source.replace('from "@boss-harness/protocol";', 'from "./protocol.ts";')
+    host_source = host_source.replace('from "./approvalDeadline";', 'from "./approvalDeadline.ts";')
+    host_source = host_source.replace('from "./index";', 'from "./index.ts";')
+    (folder / "host.ts").write_text(host_source, encoding="utf-8")
 
 
 def _check_behaviors() -> int:
-    source = _read(APPROVAL_DEADLINE)
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        (folder / "approvalDeadline.ts").write_text(source, encoding="utf-8")
+        _prepare_client(folder)
         harness = folder / "harness.ts"
         harness.write_text(NODE_SCRIPT, encoding="utf-8")
+        (folder / "approval-kernel.mjs").write_text(KERNEL_SCRIPT, encoding="utf-8")
         result = subprocess.run(
             ["node", str(harness)], capture_output=True, text=True, timeout=120
         )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
-        raise ValueError("审批期限续排行为用例失败：" + detail[:400])
+        raise ValueError("宿主与审批期限行为用例失败：" + detail[:400])
     if f"PASS {EXPECTED_BEHAVIORS}" not in result.stdout:
-        raise ValueError(f"审批期限续排行为用例数量不符：{result.stdout.strip()}")
+        raise ValueError(f"宿主与审批期限行为用例数量不符：{result.stdout.strip()}")
     return EXPECTED_BEHAVIORS
 
 
@@ -378,10 +598,12 @@ def _check_documentation(structure: int) -> int:
         raise ValueError(f"{DOCS} 缺少 check_host_connection.py")
     if "`approvalDeadline.ts`" not in docs:
         raise ValueError(f"{DOCS} 缺少 approvalDeadline.ts 的调度说明")
+    if "`parseApprovalDeadline()`" not in docs or "Date.parse" not in docs:
+        raise ValueError(f"{DOCS} 缺少严格 ISO 审批截止时间解析说明")
     expected = f"共 {structure} 项结构、{EXPECTED_BEHAVIORS} 项行为"
     if expected not in docs:
         raise ValueError(f"{DOCS} 需说明 check_host_connection.py 检查 {expected}")
-    return 3
+    return 5
 
 
 def check_host_connection() -> tuple[int, int]:
@@ -397,7 +619,7 @@ def main() -> int:
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"宿主连接核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"宿主连接一致：{structure} 项代际、重连与审批防护、{behavior} 项期限续排行为")
+    print(f"宿主连接一致：{structure} 项代际、重连与审批防护、{behavior} 项期限与宿主行为")
     return 0
 
 

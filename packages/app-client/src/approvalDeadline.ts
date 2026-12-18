@@ -1,3 +1,5 @@
+import { parseIsoDateTime } from "@boss-harness/shared";
+
 export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 type TimerHandle = ReturnType<typeof setTimeout>;
@@ -10,6 +12,21 @@ export interface ApprovalExpiryDeps {
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => TimerHandle;
   clearTimer?: (handle: TimerHandle) => void;
+}
+
+/**
+ * 解析审批请求的显式截止时间（毫秒）。
+ *
+ * 字符串只接受带秒与时区的完整 ISO 时间，避免 `Date.parse` 把仅年份、仅日期或
+ * 非法日历日期猜成真实时刻；数值沿用既有口径：大于 1e12 按 Unix 毫秒，否则按
+ * Unix 秒。无法解析或非有限时返回 undefined，由宿主回退初始化回执的默认期限。
+ */
+export function parseApprovalDeadline(value: unknown): number | undefined {
+  if (typeof value === "string") return parseIsoDateTime(value)?.getTime();
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value > 1e12 ? value : value * 1_000;
+  }
+  return undefined;
 }
 
 /**
