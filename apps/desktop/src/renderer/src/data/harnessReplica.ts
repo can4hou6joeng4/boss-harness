@@ -1,5 +1,5 @@
 import type { EventListResponse, ItemContentReference, ItemContentReadResponse, ItemListResponse, ThreadItem, ThreadReadResponse } from "@boss-harness/protocol";
-import { formatCount, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";
+import { codePointLength, formatCount, stripIpcErrorWrapper } from "@boss-harness/shared";
 import { throwIfHarnessRpcError } from "./harnessRpcErrors";
 import type { HarnessEvent } from "./harnessEvents";
 import { trackCursor } from "./cursorChain";
@@ -10,6 +10,8 @@ interface Api { request<T>(method: string, params?: unknown): Promise<T> }
 const MAX_PAGE_COUNT = 10_000;
 const MAX_CURSOR_LENGTH = 2048;
 const ITEM_ID_LIMIT = 200;
+const DUPLICATE_ID_PREVIEW_LIMIT = 40;
+const FAILURE_DETAIL_LIMIT = 300;
 /** 正文分段读取的最小合理粒度：异常内核用 1 个码点分页时，不能把恢复拖成数百万次请求。 */
 const MIN_CONTENT_CHUNK_CHARS = 1024;
 /** 一次恢复允许的正文分页请求总量：异常内核用大量小条目也能把恢复拖成百万次请求。 */
@@ -19,6 +21,10 @@ interface ContentReadBudget { pages: number }
 const STALE_CONTENT_RECHECK_NOTICE = "会话内容版本已变化，请重新打开会话并核对当前引用后查看";
 
 type HarnessRpcError = Error & { code?: unknown; data?: unknown; rpcError?: boolean };
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
 
 function staleContentError(error: unknown): string | null {
   const rpc = error as HarnessRpcError;
@@ -41,7 +47,9 @@ function staleContentError(error: unknown): string | null {
 function threadItemId(value: unknown): string | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const id = (value as { id?: unknown }).id;
-  return typeof id === "string" && id.length > 0 && id.length <= ITEM_ID_LIMIT ? id : null;
+  if (typeof id !== "string") return null;
+  const length = codePointLength(id);
+  return length > 0 && length <= ITEM_ID_LIMIT ? id : null;
 }
 
 /** 冻结快照声明的条目总数；旧内核缺省，存在但非法时整体拒绝。 */
@@ -311,7 +319,7 @@ export class HarnessReplica {
         const id = threadItemId(entry);
         if (id === null) throw new Error("会话条目缺少有效标识");
         // 同一条记录只能出现一次；重复 id 会让消息定位与本地状态合并无法区分条目。
-        if (seenIds.has(id)) throw new Error(`会话条目标识重复：${safeSlice(id, 40)}`);
+        if (seenIds.has(id)) throw new Error(`会话条目标识重复：${sliceCodePoints(id, DUPLICATE_ID_PREVIEW_LIMIT)}`);
         seenIds.add(id);
         items.push(entry);
       }
@@ -359,7 +367,9 @@ export class HarnessReplica {
   private reportFailure(threadId: string, error: unknown): void {
     // 非保留错误码的方法会由主进程抛出，Electron 在渲染层拼接 IPC 包装；提示只保留真实原因。
     const stale = staleContentError(error);
-    const detail = stale ?? (error instanceof Error ? safeSlice(stripIpcErrorWrapper(error.message), 300) : "响应无效");
+    const detail = stale ?? (error instanceof Error
+      ? sliceCodePoints(stripIpcErrorWrapper(error.message), FAILURE_DETAIL_LIMIT)
+      : "响应无效");
     const message = `读取会话内容失败：${detail}。已保留当前内容，请重新打开会话重试。`;
     if (threadId) this.failures.set(threadId, message);
     this.onEvent({ method: "session/error", params: { threadId, message } });

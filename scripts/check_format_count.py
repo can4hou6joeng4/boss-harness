@@ -223,7 +223,7 @@ APP_FRAGMENTS = (
     'label: `第 ${formatCount(index)} 回合之后（重新输入第 ${formatCount(index + 1)} 条消息）`',
 )
 HARNESS_REPLICA_FRAGMENTS = (
-    'import { formatCount, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";',
+    'import { codePointLength, formatCount, stripIpcErrorWrapper } from "@boss-harness/shared";',
     "throw new Error(`会话快照条目数不一致：声明 ${formatCount(expectedCount)} 个，实际读取 ${formatCount(items.length)} 个`);",
 )
 CONVERSATION_AREA_FRAGMENTS = (
