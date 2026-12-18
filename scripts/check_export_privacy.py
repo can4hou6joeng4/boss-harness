@@ -1418,6 +1418,40 @@ def _export_thread_checks() -> int:
                  '<div class="entry harness model-attempt"><h3>模型尝试 2 · 错误'
                  '（Harness 审计投影，非模型输出）</h3>')),
             (1, 1), "模型尝试三种格式保留")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        nested_id = store.create("嵌套敏感键导出")["id"]
+        nested_secrets = {
+            "AWS_SECRET_ACCESS_KEY": "aws" + "exportsecret",
+            "x-api-key": "xapi" + "exportsecret",
+            "OAuth-Token": "oauth" + "exportsecret",
+            "Cookie": "sid=" + "cookieexportsecret",
+        }
+        direct_secret = "direct" + "exportsecret"
+        escaped_secret = "escaped" + "exportsecret"
+        nested_text = json.dumps({"outer": json.dumps(nested_secrets)})
+        mixed_text = (
+            f'{{"api_key": "{direct_secret}"}} 与 '
+            f'{{\\"token\\": \\"{escaped_secret}\\"}}')
+        store.append(nested_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(nested_id, Entry(
+            type="item", id="nested-secrets",
+            payload={"kind": "agentMessage", "turnId": "turn-1",
+                     "status": "completed", "text": nested_text + "\n" + mixed_text}))
+        nested_exports = {
+            fmt: export_thread(
+                store, nested_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+            for fmt in ("json", "markdown", "html")
+        }
+        nested_plaintexts = (
+            *nested_secrets.values(), direct_secret, escaped_secret)
+        for fmt, exported in nested_exports.items():
+            checked += _expect_value(
+                (any(plaintext in exported["content"] for plaintext in nested_plaintexts),
+                 SECRET_MARK in exported["content"]),
+                (False, True), f"嵌套敏感键三格式导出不留明文（{fmt}）")
     return checked
 
 

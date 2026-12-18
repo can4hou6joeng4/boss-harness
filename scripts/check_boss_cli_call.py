@@ -789,6 +789,24 @@ def _output_checks(probe: _Probe) -> int:
     checked += _expect_value((message, len(message)),
                              ("y" * 381 + "https://<redacted>@", 400), "stderr 脱敏后按 400 字符截断")
 
+    truncated_values = (
+        "cli" + "bearersecret",
+        "cli" + "basicsecret",
+        "cli" + "proxysecret",
+        "cli" + "authsecret",
+    )
+    truncated_stderr = "\n".join((
+        f'Bearer "{truncated_values[0]}',
+        f'Basic "{truncated_values[1]}',
+        f'Proxy-Authorization: Basic "{truncated_values[2]}',
+        f'"Authorization": "Custom.Scheme {truncated_values[3]}',
+    ))
+    result = probe.call(tool, "empty", stderr=truncated_stderr)
+    message = result.error["message"]
+    checked += _expect_value(
+        (any(value in message for value in truncated_values), "<redacted>" in message),
+        (False, True), "stderr 截断引号认证失败关闭")
+
     result = probe.call(tool, "bad-json")
     checked += _expect_value((result.error["code"], result.error["message"]),
                              ("CLI_ERROR", "stdout 不是 JSON 信封"), "坏 JSON")
