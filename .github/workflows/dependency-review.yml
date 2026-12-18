@@ -24,5 +24,7 @@ jobs:
       - name: Review dependency changes
         uses: actions/dependency-review-action@v5
         with:
-          # 预发布依赖与 workspace 包不走 lockfile 差异，只阻断已知高危与禁止许可证。
+          # 仅放行已盘点、与 MIT 分发兼容且可满足归属或源代码提供义务的许可证；
+          # 预发布依赖与 workspace 包不走 lockfile 差异。
+          allow-licenses: 0BSD, Apache-2.0, BlueOak-1.0.0, BSD-3-Clause, CC-BY-4.0, ISC, MIT, MPL-2.0
           fail-on-severity: high

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import re
 from pathlib import Path
 import sys
@@ -24,6 +25,26 @@ AUDIT_COMMANDS = (
     "npm audit --audit-level=moderate --omit=dev",
     "npm audit --audit-level=critical",
 )
+DEPENDENCY_REVIEW_ALLOWED_LICENSES = (
+    "0BSD",
+    "Apache-2.0",
+    "BlueOak-1.0.0",
+    "BSD-3-Clause",
+    "CC-BY-4.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+)
+
+
+@dataclass(frozen=True)
+class _YamlEntry:
+    indent: int
+    key_indent: int
+    sequence: bool
+    key: str | None
+    value: str
+    block: str | None
 
 
 def _steps(text: str) -> list[str]:
@@ -39,6 +60,543 @@ def _steps(text: str) -> list[str]:
     if current:
         blocks.append("\n".join(current))
     return blocks
+
+
+def _strip_yaml_comment(line: str) -> str:
+    quote: str | None = None
+    escaped = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote == '"':
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(line) and line[index + 1] == "'":
+                    index += 1
+                else:
+                    quote = None
+        elif char in {"'", '"'}:
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+        index += 1
+    return line
+
+
+def _unquote_yaml(text: str) -> str:
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        return text[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return text
+
+
+def _split_mapping_entry(
+        content: str, *, flow: bool = False) -> tuple[str, str] | None:
+    quote: str | None = None
+    escaped = False
+    depth = 0
+    for index, char in enumerate(content):
+        if quote == '"':
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quote = None
+            continue
+        if quote == "'":
+            if char == "'":
+                quote = None
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            continue
+        if char in "[{":
+            depth += 1
+            continue
+        if char in "]}":
+            depth = max(0, depth - 1)
+            continue
+        if char == ":" and depth == 0:
+            after = content[index + 1:index + 2]
+            if flow or not after or after.isspace():
+                key_text = content[:index].strip()
+                if not key_text:
+                    return None
+                return _unquote_yaml(key_text), content[index + 1:].strip()
+    return None
+
+
+def _is_block_scalar(value: str) -> bool:
+    if not value or value[0] not in "|>":
+        return False
+    indicators = value[1:]
+    if len(indicators) > 2:
+        return False
+    seen_digit = False
+    seen_chomp = False
+    for char in indicators:
+        if char in "+-" and not seen_chomp:
+            seen_chomp = True
+        elif char in "123456789" and not seen_digit:
+            seen_digit = True
+        else:
+            return False
+    return True
+
+
+def _normalize_block(lines: list[str], *, folded: bool) -> str:
+    non_empty = [line for line in lines if line.strip()]
+    if not non_empty:
+        return ""
+    margin = min(len(line) - len(line.lstrip(" ")) for line in non_empty)
+    dedented = [line[margin:] if line.strip() else "" for line in lines]
+    if folded:
+        return " ".join(line.strip() for line in dedented if line.strip())
+    return "\n".join(dedented).strip("\n")
+
+
+def _yaml_entries(text: str) -> list[_YamlEntry]:
+    lines = text.splitlines()
+    entries: list[_YamlEntry] = []
+    index = 0
+    while index < len(lines):
+        cleaned = _strip_yaml_comment(lines[index]).rstrip()
+        if not cleaned:
+            index += 1
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        content = cleaned[indent:]
+        sequence = content == "-" or content.startswith("- ")
+        if sequence:
+            remainder = content[1:]
+            padding = len(remainder) - len(remainder.lstrip(" "))
+            key_indent = indent + 1 + padding
+            mapping = remainder.strip()
+        else:
+            key_indent = indent
+            mapping = content
+        parsed = _split_mapping_entry(mapping) if mapping else None
+        if parsed is None:
+            key, value = None, mapping
+        else:
+            key, value = parsed
+        block = None
+        next_index = index + 1
+        if _is_block_scalar(value):
+            owner_indent = indent if sequence and parsed is None else key_indent
+            body: list[str] = []
+            folded = value.startswith(">")
+            while next_index < len(lines):
+                raw = lines[next_index]
+                if not raw.strip():
+                    body.append("")
+                    next_index += 1
+                    continue
+                body_indent = len(raw) - len(raw.lstrip(" "))
+                if body_indent <= owner_indent:
+                    break
+                body.append(raw)
+                next_index += 1
+            block = _normalize_block(body, folded=folded)
+        entries.append(_YamlEntry(indent, key_indent, sequence, key, value, block))
+        index = next_index
+    return entries
+
+
+def _sequence_items(
+        entries: list[_YamlEntry]
+        ) -> list[tuple[list[_YamlEntry], tuple[str, ...]]]:
+    items: list[tuple[list[_YamlEntry], tuple[str, ...]]] = []
+    active: list[tuple[int, list[_YamlEntry]]] = []
+    parents: list[tuple[int, str]] = []
+    for entry in entries:
+        if entry.sequence:
+            while parents and parents[-1][0] > entry.indent:
+                parents.pop()
+            parent_path = tuple(key for _, key in parents)
+        else:
+            while parents and parents[-1][0] >= entry.indent:
+                parents.pop()
+            parent_path = ()
+        while active and active[-1][0] >= entry.indent:
+            active.pop()
+        if entry.sequence:
+            item = [entry]
+            items.append((item, parent_path))
+            active.append((entry.indent, item))
+        else:
+            if active:
+                active[-1][1].append(entry)
+            if entry.key is not None and entry.value == "" and entry.block is None:
+                parents.append((entry.indent, entry.key))
+    return items
+
+
+def _split_flow_items(text: str) -> list[str] | None:
+    parts: list[str] = []
+    start = 0
+    quote: str | None = None
+    escaped = False
+    depth = 0
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote == '"':
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(text) and text[index + 1] == "'":
+                    index += 1
+                else:
+                    quote = None
+        elif char in {"'", '"'}:
+            quote = char
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif char == "," and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+        index += 1
+    if quote is not None or depth != 0:
+        return None
+    parts.append(text[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _parse_flow_mapping(value: str) -> dict[str, list[str]] | None:
+    value = value.strip()
+    if not (value.startswith("{") and value.endswith("}")):
+        return None
+    inner = value[1:-1].strip()
+    if not inner:
+        return {}
+    parts = _split_flow_items(inner)
+    if parts is None:
+        return None
+    mapping: dict[str, list[str]] = {}
+    for part in parts:
+        parsed = _split_mapping_entry(part, flow=True)
+        if parsed is None:
+            return None
+        key, item_value = parsed
+        mapping.setdefault(key, []).append(_unquote_yaml(item_value))
+    return mapping
+
+
+def _dependency_review_policy_problems(
+        mapping: dict[str, list[str]]) -> list[str]:
+    problems: list[str] = []
+    for key in ("allow-licenses", "fail-on-severity", "license-check",
+                "deny-licenses"):
+        if len(mapping.get(key, [])) > 1:
+            problems.append(f"dependency-review 的 with.{key} 重复")
+    if mapping.get("deny-licenses"):
+        problems.append("dependency-review 不得同时配置 deny-licenses")
+    allow_values = mapping.get("allow-licenses")
+    if not allow_values:
+        problems.append("dependency-review 缺少 allow-licenses 许可证策略")
+    else:
+        tokens = [token.strip() for token in allow_values[0].split(",")]
+        if any(not token or "\n" in token for token in tokens):
+            problems.append(
+                "dependency-review 的 allow-licenses 必须是逗号分隔的许可证标识"
+            )
+        else:
+            allowed = set(tokens)
+            expected = set(DEPENDENCY_REVIEW_ALLOWED_LICENSES)
+            missing = [
+                license_id for license_id in DEPENDENCY_REVIEW_ALLOWED_LICENSES
+                if license_id not in allowed
+            ]
+            extra = sorted(allowed - expected)
+            if missing:
+                problems.append(
+                    "dependency-review 的 allow-licenses 缺少：" + "、".join(missing)
+                )
+            if extra:
+                problems.append(
+                    "dependency-review 的 allow-licenses 含未批准许可证："
+                    + "、".join(extra)
+                )
+            if len(tokens) != len(allowed):
+                problems.append("dependency-review 的 allow-licenses 含重复许可证")
+    severity = mapping.get("fail-on-severity")
+    if not severity or _unquote_yaml(severity[0]).strip().lower() != "high":
+        problems.append("dependency-review 必须保留 fail-on-severity: high")
+    license_check = mapping.get("license-check")
+    if license_check and _unquote_yaml(license_check[0]).strip().lower() != "true":
+        problems.append("dependency-review 不得关闭 license-check")
+    return problems
+
+
+def _check_dependency_review_item(
+        item: list[_YamlEntry], uses: _YamlEntry) -> list[str]:
+    step_indent = uses.key_indent
+    direct = [
+        entry for entry in item
+        if entry.key is not None and entry.key_indent == step_indent
+    ]
+    with_entries = [entry for entry in direct if entry.key == "with"]
+    if not with_entries:
+        return ["dependency-review 缺少 with 配置"]
+    if len(with_entries) > 1:
+        return ["dependency-review 的 with 配置重复"]
+    with_entry = with_entries[0]
+    if with_entry.block is not None:
+        return ["dependency-review 的 with 必须是映射"]
+    if with_entry.value:
+        mapping = _parse_flow_mapping(with_entry.value)
+        if mapping is None:
+            return ["dependency-review 的 with 必须是映射"]
+    else:
+        mapping = {}
+        children: list[_YamlEntry] = []
+        for entry in item[item.index(with_entry) + 1:]:
+            if entry.key_indent <= with_entry.key_indent:
+                break
+            children.append(entry)
+        child_indent = min(
+            (entry.key_indent for entry in children if entry.key is not None),
+            default=None,
+        )
+        if child_indent is not None:
+            for entry in children:
+                if entry.key is None or entry.key_indent != child_indent:
+                    continue
+                value = (
+                    entry.block if entry.block is not None
+                    else _unquote_yaml(entry.value)
+                )
+                mapping.setdefault(entry.key, []).append(value)
+    return _dependency_review_policy_problems(mapping)
+
+
+def _dependency_review_problems(workflows: list[str]) -> list[str]:
+    problems: list[str] = []
+    found = 0
+    for text in workflows:
+        for item, parent_path in _sequence_items(_yaml_entries(text)):
+            if (len(parent_path) != 3 or parent_path[0] != "jobs"
+                    or parent_path[2] != "steps"):
+                continue
+            for uses_entry in (entry for entry in item if entry.key == "uses"):
+                action = _unquote_yaml(uses_entry.value)
+                if not action.startswith("actions/dependency-review-action@"):
+                    continue
+                found += 1
+                problems.extend(_check_dependency_review_item(item, uses_entry))
+    if found == 0:
+        problems.append("工作流缺少 actions/dependency-review-action 步骤")
+    return problems
+
+
+def _dependency_review_self_check() -> int:
+    allowed = ", ".join(DEPENDENCY_REVIEW_ALLOWED_LICENSES)
+    valid_with = (
+        f"          allow-licenses: {allowed}\n"
+        "          fail-on-severity: high\n"
+    )
+
+    def workflow(with_block: str, *,
+                 uses: str = "actions/dependency-review-action@v5") -> str:
+        return (
+            "jobs:\n"
+            "  review:\n"
+            "    steps:\n"
+            "      - name: Review\n"
+            f"        uses: {uses}\n"
+            "        with:\n"
+            + with_block
+        )
+
+    def problems(with_block: str) -> int:
+        return len(_dependency_review_problems([workflow(with_block)]))
+
+    checked = 0
+    checked += _expect_value(problems(valid_with), 0, "依赖审查合法配置")
+    quoted_with = (
+        f'          allow-licenses: "{allowed}" # 已审查\n'
+        "          fail-on-severity: high # 保留高危阻断\n"
+    )
+    checked += _expect_value(problems(quoted_with), 0, "依赖审查引号与行内注释")
+    first, last = allowed.rsplit(", ", 1)
+    folded_with = (
+        "          allow-licenses: >-\n"
+        f"            {first},\n"
+        f"            {last}\n"
+        "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(problems(folded_with), 0, "依赖审查折叠标量")
+    flow = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - uses: actions/dependency-review-action@v5\n"
+        f'        with: {{allow-licenses: "{allowed}", fail-on-severity: high}}\n'
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([flow])), 0, "依赖审查 flow 映射"
+    )
+    checked += _expect_value(
+        problems("          fail-on-severity: high\n"),
+        1,
+        "依赖审查缺少 allow-licenses",
+    )
+    checked += _expect_value(
+        problems(
+            f"          # allow-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
+        ),
+        1,
+        "依赖审查注释 allow-licenses",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow_licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
+        ),
+        1,
+        "依赖审查下划线重命名",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allowed-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
+        ),
+        1,
+        "依赖审查连字符重命名",
+    )
+    checked += _expect_value(
+        problems(
+            "          allow-licenses: MIT\n"
+            "          fail-on-severity: high\n"
+        ),
+        1,
+        "依赖审查允许集合不全",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}, GPL-3.0\n"
+            "          fail-on-severity: high\n"
+        ),
+        1,
+        "依赖审查未批准许可证",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
+            "          fail-on-severity: moderate\n"
+        ),
+        1,
+        "依赖审查漏洞阈值",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
+            "          license-check: false\n"
+        ),
+        1,
+        "依赖审查关闭许可证检查",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
+            "          deny-licenses: GPL-3.0\n"
+        ),
+        1,
+        "依赖审查互斥策略",
+    )
+    misplaced_env = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - name: Review\n"
+        "        uses: actions/dependency-review-action@v5\n"
+        "        env:\n"
+        f"          allow-licenses: {allowed}\n"
+        "        with:\n"
+        "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([misplaced_env])),
+        1,
+        "依赖审查 env 中的伪配置",
+    )
+    misplaced_run = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - name: Review\n"
+        "        uses: actions/dependency-review-action@v5\n"
+        "        run: |\n"
+        f"          allow-licenses: {allowed}\n"
+        "        with:\n"
+        "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([misplaced_run])),
+        1,
+        "依赖审查块标量中的伪配置",
+    )
+    missing_step = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - run: echo ok\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([missing_step])),
+        1,
+        "依赖审查缺少步骤",
+    )
+    decoy = (
+        "jobs:\n"
+        "  review:\n"
+        "    env:\n"
+        "      - uses: actions/dependency-review-action@v5\n"
+        "        with:\n"
+        f"          allow-licenses: {allowed}\n"
+        "          fail-on-severity: high\n"
+        "    steps:\n"
+        "      - run: echo ok\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([decoy])),
+        1,
+        "依赖审查非步骤伪配置",
+    )
+    second_missing = workflow(valid_with) + (
+        "      - name: Second review\n"
+        "        uses: actions/dependency-review-action@v5\n"
+        "        with:\n"
+        "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([second_missing])),
+        1,
+        "依赖审查第二个步骤缺少策略",
+    )
+    return checked
 
 
 def _check_workflow(path: Path) -> tuple[int, int]:
@@ -178,6 +736,9 @@ def check_workflows() -> tuple[int, int, int, int]:
     absent = [command for command in AUDIT_COMMANDS if command not in "\n".join(combined)]
     if absent:
         raise ValueError("工作流缺少依赖审计命令：" + "、".join(absent))
+    licenses = _dependency_review_problems(combined)
+    if licenses:
+        raise ValueError("依赖审查许可证策略不一致：" + "；".join(licenses))
     sources: dict[str, str] = {}
     for name in sorted(scripts):
         try:
@@ -188,6 +749,7 @@ def check_workflows() -> tuple[int, int, int, int]:
     if matrix:
         raise ValueError("工作流矩阵兼容不一致：" + "；".join(matrix))
     _matrix_self_check()
+    _dependency_review_self_check()
     return len(paths), checkouts, actions, len(scripts)
 
 
