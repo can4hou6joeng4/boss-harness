@@ -1,3 +1,10 @@
+## 0.2.0-rc.1263 - 2026-12-18
+
+- 剪贴板写入失败原因按 Unicode 码点截断（[Issue #4691](https://github.com/can4hou6joeng4/boss-harness/issues/4691)）：`apps/desktop/src/renderer/src/data/clipboardCopy.ts` 的 `copyText()` 此前把去除首尾空白后的 `Error.message` 或字符串交给共享 `safeSlice(..., 80)`，按 UTF-16 码元预算截断；80 / 81 / 100 个 emoji 的失败原因只保留 40 个 emoji，79 个 ASCII 加 1 个 emoji 的合法 80 码点原因反而丢掉尾部 emoji。现在改用共享 `codePointLength()` 判断 80 个 Unicode 码点上限，超限时用本地 `sliceCodePoints()` 保留前 80 个码点，不补省略号、不切开代理对；80 码点及以内原样保留，空白原因仍回退「系统拒绝了剪贴板写入」，环境不支持与成功 / 失败结果、`useClipboardCopy` 的版本令牌、计时器、迟到回执丢弃与重置 / 卸载清理不变。
+- `scripts/check_clipboard_copy.py` 固定共享 `codePointLength()`、本地 `sliceCodePoints()` 与 80 码点上限，反向断言禁止退回 `safeSlice` 或 `.length`；行为侧在临时目录加载真实模块，把 Node 24 用例由 23 项扩充到 39 项，新增 80 / 81 / 100 个 emoji、80 / 81 个 ASCII、80 / 81 个 CJK、78 / 79 / 80 个 ASCII 与 emoji / CJK 混合边界、首尾空白、空白 / 非字符串回退与代理对完整性；结构由 64 项增至 84 项。同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md`。
+- 验证：修复前实测真实模块把 80 / 81 / 100 个 emoji 截成 40 个、把 79 个 ASCII 加 1 个 emoji 的 80 码点原因截成 79 个 ASCII；修复后 80 码点原样保留，81 / 100 个 emoji 与混合文本保留前 80 个码点、代理对完整（160 个 UTF-16 码元）。`python3 scripts/check_clipboard_copy.py`（84 项结构、39 项行为）与 9 组隔离变异探针（均 exit 2）通过；完整 367 项 `npm run check`（版本输出 `0.2.0rc1263`）、`npm run typecheck`、`npm run build`、版本与文档守卫和 `git diff --check` 通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1263` 和 Python `0.2.0rc1263`。本条不代表已发布。
+
 ## 0.2.0-rc.1262 - 2026-12-18
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1261 发布记录与复验范围（[Issue #4689](https://github.com/can4hou6joeng4/boss-harness/issues/4689)）：远程 annotated tag（对象 `3f4b9608e18e0cf990edb072809058efe65c0add`）指向发布提交 `cb7d68294afd3926cb696f5d0bb51ee7a557e0d0`，发布准备见 Issue #4687 / PR #4688，PR 最新 head 八项检查、主干 Build（50193438892）与 Dependency Graph（50193512780）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；两份分发包在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1261`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 367 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。

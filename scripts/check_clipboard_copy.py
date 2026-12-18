@@ -4,8 +4,8 @@
 界面只有在真正写入成功后才显示「已复制」；失败原因只用于提示，不能
 包含被复制的正文。连续点击时用版本令牌丢弃迟到回执，重置或卸载后清除
 计时器，避免旧提示重新出现或卸载后继续更新状态。结构侧固定写入路径、
-原因截断与清理顺序；行为侧把真实模块复制到临时目录，以 `react`、
-共享包与计时器桩加载，由 Node 驱动 `copyText` 与 `useClipboardCopy`。
+按 Unicode 码点的原因截断与清理顺序；行为侧把真实模块复制到临时目录，以
+`react`、共享包与计时器桩加载，由 Node 驱动 `copyText` 与 `useClipboardCopy`。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 CLIPBOARD = "apps/desktop/src/renderer/src/data/clipboardCopy.ts"
 
-EXPECTED = 23
+EXPECTED = 39
 
 REACT_STUB = """\
 export interface Slot {
@@ -75,11 +75,17 @@ export function useEffect(run: () => void | (() => void)): void {
 """
 
 SHARED_STUB = """\
-export function safeSlice(text: string, end: number): string {
-  const limit = Math.min(Math.floor(end), text.length);
-  if (!Number.isFinite(limit) || limit <= 0) return "";
-  const last = text.charCodeAt(limit - 1);
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit);
+export function codePointLength(text: string): number {
+  let length = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) index += 1;
+    }
+    length += 1;
+  }
+  return length;
 }
 """
 
@@ -182,9 +188,70 @@ async function run(): Promise<void> {
   const emptyFailed = await copyText("正文");
   expect("空原因回退固定文案", emptyFailed.ok === false && emptyFailed.reason === "系统拒绝了剪贴板写入");
 
-  mode = "reject-error"; rejection = "x".repeat(200);
-  const longFailed = await copyText("正文");
-  expect("长原因截断到 80", longFailed.ok === false && longFailed.reason.length === 80);
+  mode = "reject-error"; rejection = "x".repeat(80);
+  const ascii80 = await copyText("正文");
+  expect("80 个 ASCII 码点原样保留", ascii80.ok === false && ascii80.reason === "x".repeat(80));
+
+  mode = "reject-error"; rejection = "x".repeat(81);
+  const ascii81 = await copyText("正文");
+  expect("81 个 ASCII 码点截断为前 80 个", ascii81.ok === false && ascii81.reason === "x".repeat(80));
+
+  mode = "reject-error"; rejection = "🙂".repeat(80);
+  const emoji80 = await copyText("正文");
+  expect("80 个 emoji 码点原样保留", emoji80.ok === false && emoji80.reason === "🙂".repeat(80));
+
+  mode = "reject-error"; rejection = "🙂".repeat(81);
+  const emoji81 = await copyText("正文");
+  expect("81 个 emoji 码点截断为前 80 个", emoji81.ok === false && emoji81.reason === "🙂".repeat(80));
+  expect("80 个 emoji 截断后代理对完整", emoji81.ok === false && emoji81.reason.length === 160);
+
+  mode = "reject-error"; rejection = "🙂".repeat(100);
+  const emoji100 = await copyText("正文");
+  expect("100 个 emoji 码点截断为前 80 个", emoji100.ok === false && emoji100.reason === "🙂".repeat(80));
+
+  mode = "reject-error"; rejection = "x".repeat(79) + "🙂";
+  const mixed80 = await copyText("正文");
+  expect("79 个 ASCII 加 emoji 的 80 码点原样保留", mixed80.ok === false && mixed80.reason === "x".repeat(79) + "🙂");
+
+  mode = "reject-error"; rejection = "x".repeat(80) + "🙂";
+  const mixed81 = await copyText("正文");
+  expect("80 个 ASCII 加 emoji 截断为前 80 码点", mixed81.ok === false && mixed81.reason === "x".repeat(80));
+
+  mode = "reject-error"; rejection = "x".repeat(78) + "🙂" + "y";
+  const mixed80b = await copyText("正文");
+  expect("78 个 ASCII 加 emoji 加 y 的 80 码点原样保留", mixed80b.ok === false && mixed80b.reason === "x".repeat(78) + "🙂y");
+
+  mode = "reject-error"; rejection = "x".repeat(78) + "🙂" + "yz";
+  const mixed81b = await copyText("正文");
+  expect("78 个 ASCII 加 emoji 加 yz 截断为前 80 码点", mixed81b.ok === false && mixed81b.reason === "x".repeat(78) + "🙂y");
+
+  mode = "reject-error"; rejection = "中".repeat(80);
+  const cjk80 = await copyText("正文");
+  expect("80 个 CJK 码点原样保留", cjk80.ok === false && cjk80.reason === "中".repeat(80));
+
+  mode = "reject-error"; rejection = "中".repeat(81);
+  const cjk81 = await copyText("正文");
+  expect("81 个 CJK 码点截断为前 80 个", cjk81.ok === false && cjk81.reason === "中".repeat(80));
+
+  mode = "reject-error"; rejection = "中".repeat(79) + "🙂";
+  const cjkEmoji80 = await copyText("正文");
+  expect("79 个 CJK 加 emoji 的 80 码点原样保留", cjkEmoji80.ok === false && cjkEmoji80.reason === "中".repeat(79) + "🙂");
+
+  mode = "reject-error"; rejection = "  " + "🙂".repeat(81) + "  ";
+  const trimmedEmoji = await copyText("正文");
+  expect("先 trim 再按 80 码点截断", trimmedEmoji.ok === false && trimmedEmoji.reason === "🙂".repeat(80));
+
+  mode = "reject-error"; rejection = "  " + "x".repeat(79) + "🙂" + "\\n";
+  const trimmedMixed = await copyText("正文");
+  expect("trim 后 80 码点混合原因原样保留", trimmedMixed.ok === false && trimmedMixed.reason === "x".repeat(79) + "🙂");
+
+  mode = "reject-error"; rejection = "  \\t\\n  ";
+  const blankFailed = await copyText("正文");
+  expect("空白原因回退固定文案", blankFailed.ok === false && blankFailed.reason === "系统拒绝了剪贴板写入");
+
+  mode = "reject-string"; rejection = 42;
+  const numberFailed = await copyText("正文");
+  expect("非字符串错误回退固定文案", numberFailed.ok === false && numberFailed.reason === "系统拒绝了剪贴板写入");
 
   const saved = (globalThis as { navigator?: unknown }).navigator;
   delete (globalThis as { navigator?: unknown }).navigator;
@@ -267,16 +334,25 @@ await run();
 
 FRAGMENTS = (
     'import { useCallback, useEffect, useRef, useState } from "react";',
-    'import { safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength } from "@boss-harness/shared";',
     "export type CopyResult = { ok: true } | { ok: false; reason: string };",
     "const MAX_REASON_LENGTH = 80;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "export async function copyText(text: string): Promise<CopyResult> {",
     "const clipboard = typeof navigator === \"undefined\" ? undefined : navigator.clipboard;",
     "if (!clipboard || typeof clipboard.writeText !== \"function\") return { ok: false, reason: \"当前环境不支持剪贴板写入\" };",
     "await clipboard.writeText(text);",
     "return { ok: true };",
     "const message = error instanceof Error ? error.message : typeof error === \"string\" ? error : \"\";",
-    "return { ok: false, reason: safeSlice(message.trim(), MAX_REASON_LENGTH) || \"系统拒绝了剪贴板写入\" };",
+    "const trimmed = message.trim();",
+    "if (!trimmed) return { ok: false, reason: \"系统拒绝了剪贴板写入\" };",
+    "return {",
+    "ok: false,",
+    "reason: codePointLength(trimmed) > MAX_REASON_LENGTH",
+    "? sliceCodePoints(trimmed, MAX_REASON_LENGTH)",
+    ": trimmed,",
+    "};",
     "export interface CopyFeedback {",
     "key: string;",
     "ok: boolean;",
@@ -313,11 +389,18 @@ ORDERED = (
         "await clipboard.writeText(text);",
         "return { ok: true };",
     ),
-    # 失败：只取错误消息并截断，为空时回退固定文案。
+    # 失败：只取错误消息，按 Unicode 码点裁剪空白并截断，为空时回退固定文案。
     (
         "try {",
         "const message = error instanceof Error ? error.message : typeof error === \"string\" ? error : \"\";",
-        "return { ok: false, reason: safeSlice(message.trim(), MAX_REASON_LENGTH) || \"系统拒绝了剪贴板写入\" };",
+        "const trimmed = message.trim();",
+        "if (!trimmed) return { ok: false, reason: \"系统拒绝了剪贴板写入\" };",
+        "return {",
+        "ok: false,",
+        "reason: codePointLength(trimmed) > MAX_REASON_LENGTH",
+        "? sliceCodePoints(trimmed, MAX_REASON_LENGTH)",
+        ": trimmed,",
+        "};",
     ),
     # 清理：先取消计时器再清空引用。
     (
@@ -381,17 +464,25 @@ def _check_structure(source: str) -> int:
     checked += _expect(FRAGMENTS, source, CLIPBOARD)
     for group in ORDERED:
         checked += _ordered(group, source, CLIPBOARD)
-    # 反向断言：失败原因不得拼接正文；迟到回执不得恢复提示；
+    # 反向断言：失败原因必须按 Unicode 码点截断、不得拼接正文；迟到回执不得恢复提示；
     # 版本令牌必须在卸载与重置时推进。
-    if "safeSlice(text" in source:
-        raise ValueError(f"{CLIPBOARD} 的失败原因不得包含被复制正文")
+    if "safeSlice" in source:
+        raise ValueError(f"{CLIPBOARD} 的失败原因必须按 Unicode 码点截断，不能退回 safeSlice")
+    if "message.length" in source or "trimmed.length" in source:
+        raise ValueError(f"{CLIPBOARD} 不得按 UTF-16 码元校验或截断失败原因")
+    if source.count("codePointLength(") != 1:
+        raise ValueError(f"{CLIPBOARD} 必须在失败原因处调用一次 codePointLength")
+    if source.count("sliceCodePoints(") != 2:
+        raise ValueError(f"{CLIPBOARD} 应定义一次 sliceCodePoints 并调用一次")
+    if source.count("MAX_REASON_LENGTH") != 3:
+        raise ValueError(f"{CLIPBOARD} 的 MAX_REASON_LENGTH 必须只定义一次并用于判断与截取")
     if "version.current === mine" in source:
         raise ValueError(f"{CLIPBOARD} 的迟到回执必须丢弃")
     if source.count("version.current += 1") != 2:
         raise ValueError(f"{CLIPBOARD} 的版本令牌必须在卸载与重置时推进")
     if source.count("setFeedback(null)") != 3:
         raise ValueError(f"{CLIPBOARD} 的清空必须覆盖开始、计时器与重置")
-    return checked + 4
+    return checked + 8
 
 
 def _check_behaviors() -> int:
@@ -419,8 +510,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_clipboard_copy.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_clipboard_copy.py")
-    if "共 64 项结构、23 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_clipboard_copy.py 检查 64 项结构、23 项行为")
+    if "共 84 项结构、39 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_clipboard_copy.py 检查 84 项结构、39 项行为")
     return 2
 
 
