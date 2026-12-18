@@ -504,6 +504,45 @@ def _task_checks() -> int:
                                      "id 格式无效", "任务标识")
             checked += _expect_error(lambda: service.on_task_read({"threadId": thread_id, "kind": "turn"}),
                                      "task/read 参数无效", "任务参数集合")
+            for index, reason in enumerate(("terminalPersistenceFailure", "queueSettlementFailure",
+                                            "phasePersistenceFailure"), start=1):
+                turn_id = f"turn-settlement-{index}"
+                service.sessions.record_turn(thread_id, turn_id, "running")
+                service.sessions.record_task_phase(thread_id, turn_id, "prepare", "running")
+                service.sessions.record_turn(thread_id, turn_id, "error", recoveryReason=reason)
+                service.sessions.record_task_phase(thread_id, turn_id, "finish", "error")
+                read = service.on_turn_read({"threadId": thread_id, "turnId": turn_id})["turn"]
+                task = service.on_task_read({"threadId": thread_id, "kind": "turn", "id": turn_id})["task"]
+                checked += _expect_value(
+                    (read.get("recoveryReason"), task["phase"].get("recoveryReason")),
+                    (reason, reason), f"结算失败恢复原因 {reason}")
+            service.sessions.record_turn(thread_id, "turn-phase-priority", "error",
+                                         recoveryReason="queueSettlementFailure")
+            service.sessions.record_task_phase(thread_id, "turn-phase-priority", "finish", "error",
+                                               recovery_reason="terminalStateRecovered")
+            priority = service.on_task_read({"threadId": thread_id, "kind": "turn",
+                                             "id": "turn-phase-priority"})["task"]["phase"]
+            checked += _expect_value(priority.get("recoveryReason"), "terminalStateRecovered",
+                                     "阶段恢复原因优先")
+            service.sessions.record_turn(thread_id, "turn-latest-reason", "error",
+                                         recoveryReason="queueSettlementFailure")
+            service.sessions.record_turn(thread_id, "turn-latest-reason", "error",
+                                         recoveryReason="terminalPersistenceFailure")
+            service.sessions.record_turn(thread_id, "turn-latest-reason", "error",
+                                         recoveryReason="unknown")
+            service.sessions.record_task_phase(thread_id, "turn-latest-reason", "finish", "error")
+            latest = service.on_task_read({"threadId": thread_id, "kind": "turn",
+                                           "id": "turn-latest-reason"})["task"]["phase"]
+            checked += _expect_value(latest.get("recoveryReason"), "terminalPersistenceFailure",
+                                     "最新合法回合恢复原因")
+            for index, invalid in enumerate(("unknown", 7, "x" * 257), start=1):
+                turn_id = f"turn-invalid-{index}"
+                service.sessions.record_turn(thread_id, turn_id, "error", recoveryReason=invalid)
+                service.sessions.record_task_phase(thread_id, turn_id, "finish", "error")
+                invalid_phase = service.on_task_read({"threadId": thread_id, "kind": "turn",
+                                                      "id": turn_id})["task"]["phase"]
+                checked += _expect_value("recoveryReason" in invalid_phase, False,
+                                         f"非法恢复原因忽略 {index}")
         finally:
             service.close()
     return checked

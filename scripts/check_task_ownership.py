@@ -36,6 +36,18 @@ CONSTANT_FRAGMENTS = (
     '_QUEUE_IDENTITY_FIELDS = ("kind", "inputDigest", "expectedTurnId", "clientUserMessageId")\n',
     '_TERMINAL_TURNS = frozenset({"completed", "interrupted", "blocked", "error"})\n',
     '_TASK_PHASES = frozenset({"admission", "prepare", "model_request", "tool_execution", "finish"})\n',
+    '_RECOVERY_REASONS = frozenset({\n'
+    '    "processExit",\n'
+    '    "terminalStateRecovered",\n'
+    '    "terminalPersistenceFailure",\n'
+    '    "queueSettlementFailure",\n'
+    '    "phasePersistenceFailure",\n'
+    '})\n',
+)
+RECOVERY_REASON_FRAGMENTS = (
+    "def _recovery_reason(value: object) -> str | None:",
+    "return value if (isinstance(value, str) and len(value) <= 256",
+    "and value in _RECOVERY_REASONS) else None",
 )
 TURN_FRAGMENTS = (
     "limit: int = 257\n",
@@ -46,7 +58,12 @@ TURN_FRAGMENTS = (
     'payload.get("ownerKind") == "turn"',
     "and 1 <= attempt <= 1_000 and type(restart_limit) is int\n",
     "and 0 <= restart_limit <= 32):\n",
-    '"processExit", "terminalStateRecovered"',
+    'recovery_reason = _recovery_reason(payload.get("recoveryReason"))',
+    "recovery_reasons[turn_id] = recovery_reason",
+    '"recoveryReason": _recovery_reason(payload.get("recoveryReason")),',
+    'recovery_reason = phase.get("recoveryReason")',
+    "recovery_reason = recovery_reasons.get(task_id)",
+    'turn["taskRecoveryReason"] = recovery_reason',
     '{"manual", "closed"} else None',
     # 恢复策略只由内核在 finish 阶段按状态显式给出，缺省不推断。
     'expected_policy = "manual" if phase.get("status") == "interrupted" else "closed"',
@@ -112,7 +129,7 @@ RECOVERY_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, '队列任务的持久状态缺失或非法时，`task/read` 返回字符串 `unknown` 与 `recoveryPolicy: "manual_review"`'),
-    (USER_GUIDE, "回合 owner 可手动核对 `task/read` 持久记录：展示持久状态、归属、当前进程持有情况、恢复策略、任务阶段与已验证关联"),
+    (USER_GUIDE, "回合 owner 可手动核对 `task/read` 持久记录：展示持久状态、归属、当前进程持有情况、恢复策略、任务阶段与恢复原因、已验证关联"),
 )
 
 
@@ -362,6 +379,64 @@ def _behavior_checks() -> int:
          snapshot[0].get("taskRecoveryReason"), snapshot[0].get("taskResumePolicy")),
         ("finish", 2, 3, "processExit", "closed"), "阶段绑定",
     )
+    for reason in ("terminalPersistenceFailure", "queueSettlementFailure",
+                   "phasePersistenceFailure"):
+        snapshot, _, _ = turn_snapshot([
+            {"type": "turn", "payload": {"turnId": "t1", "status": "error",
+                                         "recoveryReason": reason}},
+            {"type": "task_phase", "payload": {
+                "ownerKind": "turn", "taskId": "t1", "phase": "finish", "status": "error",
+                "attempt": 1, "restartLimit": 0,
+            }},
+        ])
+        checked += _expect_value(
+            snapshot[0].get("taskRecoveryReason"), reason, f"回合恢复原因 {reason}")
+    snapshot, _, _ = turn_snapshot([
+        {"type": "turn", "payload": {"turnId": "t1", "status": "error",
+                                     "recoveryReason": "queueSettlementFailure"}},
+        {"type": "task_phase", "payload": {
+            "ownerKind": "turn", "taskId": "t1", "phase": "finish", "status": "error",
+            "attempt": 1, "restartLimit": 0, "recoveryReason": "terminalStateRecovered",
+        }},
+    ])
+    checked += _expect_value(
+        snapshot[0].get("taskRecoveryReason"), "terminalStateRecovered", "阶段恢复原因优先")
+    snapshot, _, _ = turn_snapshot([
+        {"type": "turn", "payload": {"turnId": "t1", "status": "error",
+                                     "recoveryReason": "queueSettlementFailure"}},
+        {"type": "turn", "payload": {"turnId": "t1", "status": "error",
+                                     "recoveryReason": "terminalPersistenceFailure"}},
+        {"type": "turn", "payload": {"turnId": "t1", "status": "error",
+                                     "recoveryReason": "unknown"}},
+        {"type": "task_phase", "payload": {
+            "ownerKind": "turn", "taskId": "t1", "phase": "finish", "status": "error",
+            "attempt": 1, "restartLimit": 0,
+        }},
+    ])
+    checked += _expect_value(
+        snapshot[0].get("taskRecoveryReason"), "terminalPersistenceFailure",
+        "最新合法回合恢复原因")
+    for invalid in ("unknown", 7, "x" * 257):
+        snapshot, _, _ = turn_snapshot([
+            {"type": "turn", "payload": {"turnId": "t1", "status": "error",
+                                         "recoveryReason": invalid}},
+            {"type": "task_phase", "payload": {
+                "ownerKind": "turn", "taskId": "t1", "phase": "finish", "status": "error",
+                "attempt": 1, "restartLimit": 0,
+            }},
+        ])
+        checked += _expect_value(
+            "taskRecoveryReason" in snapshot[0], False, "非法回合恢复原因")
+    snapshot, _, _ = turn_snapshot([
+        {"type": "turn", "payload": {"turnId": "t1", "status": "error",
+                                     "recoveryReason": "phasePersistenceFailure"}},
+        {"type": "task_phase", "payload": {
+            "ownerKind": "turn", "taskId": "t1", "phase": "finish", "status": "error",
+            "attempt": 1, "restartLimit": 0, "recoveryReason": "unknown",
+        }},
+    ])
+    checked += _expect_value(
+        snapshot[0].get("taskRecoveryReason"), "phasePersistenceFailure", "非法阶段原因回退")
 
     states, conflicts, overflow = queue_snapshot([
         {"type": "queue", "payload": {"id": "q1", "kind": "steering", "status": "queued", "input": "消息"}},
@@ -437,6 +512,7 @@ def _behavior_checks() -> int:
 def check_task_ownership() -> int:
     module = _read(MODULE)
     checked = _expect(CONSTANT_FRAGMENTS, module, MODULE)
+    checked += _expect(RECOVERY_REASON_FRAGMENTS, module, MODULE)
     checked += _expect(TURN_FRAGMENTS, module, MODULE)
     checked += _expect(QUEUE_FRAGMENTS, module, MODULE)
     checked += _expect(USER_MESSAGE_FRAGMENTS, module, MODULE)

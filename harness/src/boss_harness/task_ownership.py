@@ -10,6 +10,18 @@ _AUTO_COMPACTION_REASONS = frozenset({"threshold", "budget", "overflow"})
 _QUEUE_IDENTITY_FIELDS = ("kind", "inputDigest", "expectedTurnId", "clientUserMessageId")
 _TERMINAL_TURNS = frozenset({"completed", "interrupted", "blocked", "error"})
 _TASK_PHASES = frozenset({"admission", "prepare", "model_request", "tool_execution", "finish"})
+_RECOVERY_REASONS = frozenset({
+    "processExit",
+    "terminalStateRecovered",
+    "terminalPersistenceFailure",
+    "queueSettlementFailure",
+    "phasePersistenceFailure",
+})
+
+
+def _recovery_reason(value: object) -> str | None:
+    return value if (isinstance(value, str) and len(value) <= 256
+                     and value in _RECOVERY_REASONS) else None
 
 
 def _input_digest(value: str) -> str:
@@ -25,6 +37,7 @@ def turn_snapshot(entries: Iterable[dict], *, turn_ids: set[str] | None = None,
     """Project bounded task facts, excluding turn transcript and model metadata."""
     turns: dict[str, dict] = {}
     phases: dict[str, dict] = {}
+    recovery_reasons: dict[str, str] = {}
     duplicates: set[str] = set()
     overflow = False
     for entry in entries:
@@ -54,6 +67,9 @@ def turn_snapshot(entries: Iterable[dict], *, turn_ids: set[str] | None = None,
                     and payload["queueId"] != turn["queueId"]):
                 duplicates.add(turn_id)
             turn["status"] = status
+            recovery_reason = _recovery_reason(payload.get("recoveryReason"))
+            if recovery_reason is not None:
+                recovery_reasons[turn_id] = recovery_reason
             if "queueId" in payload:
                 if isinstance(queue_id, str) and _IDENTIFIER.fullmatch(queue_id):
                     turn["queueId"] = queue_id
@@ -75,11 +91,7 @@ def turn_snapshot(entries: Iterable[dict], *, turn_ids: set[str] | None = None,
                     "status": status,
                     "attempt": attempt,
                     "restartLimit": restart_limit,
-                    "recoveryReason": (payload.get("recoveryReason")
-                                       if isinstance(payload.get("recoveryReason"), str)
-                                       and payload["recoveryReason"] in {
-                                           "processExit", "terminalStateRecovered"
-                                       } else None),
+                    "recoveryReason": _recovery_reason(payload.get("recoveryReason")),
                     "resumePolicy": (payload.get("resumePolicy")
                                      if isinstance(payload.get("resumePolicy"), str)
                                      and payload["resumePolicy"] in {"manual", "closed"} else None),
@@ -90,8 +102,11 @@ def turn_snapshot(entries: Iterable[dict], *, turn_ids: set[str] | None = None,
             continue
         turn.update(taskPhase=phase["phase"], taskPhaseStatus=phase["status"],
                     taskAttempt=phase["attempt"], taskRestartLimit=phase["restartLimit"])
-        if isinstance(phase.get("recoveryReason"), str) and len(phase["recoveryReason"]) <= 256:
-            turn["taskRecoveryReason"] = phase["recoveryReason"]
+        recovery_reason = phase.get("recoveryReason")
+        if recovery_reason is None:
+            recovery_reason = recovery_reasons.get(task_id)
+        if recovery_reason is not None:
+            turn["taskRecoveryReason"] = recovery_reason
         expected_policy = "manual" if phase.get("status") == "interrupted" else "closed"
         if (phase.get("phase") == "finish" and phase.get("status") in _TERMINAL_TURNS
                 and phase.get("resumePolicy") == expected_policy):

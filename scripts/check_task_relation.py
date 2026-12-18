@@ -202,6 +202,41 @@ def check_task_relation() -> int:
     checked += _expect((turns[0].get("taskAttempt"), turns[0].get("taskRestartLimit"),
                         turns[0].get("taskRecoveryReason"), turns[0].get("taskPhase")),
                        (1, 0, None, "finish"), "阶段非法字段")
+    # 行为：回合记录上的结算失败原因在阶段无原因时保留，阶段自身原因仍优先。
+    for reason in ("terminalPersistenceFailure", "queueSettlementFailure",
+                   "phasePersistenceFailure"):
+        turns, _, _ = turn_snapshot([
+            _turn("turn-a", "error", recoveryReason=reason),
+            _phase("turn-a", "finish", "error"),
+        ])
+        checked += _expect(turns[0].get("taskRecoveryReason"), reason,
+                           f"结算失败原因 {reason}")
+    turns, _, _ = turn_snapshot([
+        _turn("turn-a", "error", recoveryReason="queueSettlementFailure"),
+        _phase("turn-a", "finish", "error", recoveryReason="terminalStateRecovered"),
+    ])
+    checked += _expect(turns[0].get("taskRecoveryReason"), "terminalStateRecovered",
+                       "阶段恢复原因优先")
+    turns, _, _ = turn_snapshot([
+        _turn("turn-a", "error", recoveryReason="queueSettlementFailure"),
+        _turn("turn-a", "error", recoveryReason="terminalPersistenceFailure"),
+        _turn("turn-a", "error", recoveryReason="unknown"),
+        _phase("turn-a", "finish", "error"),
+    ])
+    checked += _expect(turns[0].get("taskRecoveryReason"), "terminalPersistenceFailure",
+                       "最新合法回合恢复原因")
+    for invalid in ("unknown", 7, "x" * 257):
+        turns, _, _ = turn_snapshot([
+            _turn("turn-a", "error", recoveryReason=invalid),
+            _phase("turn-a", "finish", "error"),
+        ])
+        checked += _expect("taskRecoveryReason" in turns[0], False, "非法回合恢复原因")
+    turns, _, _ = turn_snapshot([
+        _turn("turn-a", "error", recoveryReason="phasePersistenceFailure"),
+        _phase("turn-a", "finish", "error", recoveryReason="unknown"),
+    ])
+    checked += _expect(turns[0].get("taskRecoveryReason"), "phasePersistenceFailure",
+                       "非法阶段原因回退")
     turns, _, _ = turn_snapshot([
         _turn("turn-a", "running"),
         {"type": "task_phase", "payload": {"ownerKind": "queue", "taskId": "turn-a",
