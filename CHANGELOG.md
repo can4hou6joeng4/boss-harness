@@ -1,3 +1,10 @@
+## 0.2.0-rc.1352 - 2026-12-18
+
+- 依赖审查启用许可证策略阻断（[Issue #4773](https://github.com/can4hou6joeng4/boss-harness/issues/4773)）：`.github/workflows/dependency-review.yml` 为此前只配置 `fail-on-severity: high` 的 `actions/dependency-review-action@v5` 步骤补充显式 `allow-licenses: 0BSD, Apache-2.0, BlueOak-1.0.0, BSD-3-Clause, CC-BY-4.0, ISC, MIT, MPL-2.0`，仅放行当前盘点确认与 MIT 分发兼容且可满足归属或源码提供义务的许可证；保留高危漏洞阻断，不引入付费服务、遥测、额外外部网络请求或运行时依赖变更。
+- 结构守卫与文档：`scripts/check_workflows.py` 按缩进与注释感知解析 `steps:` 下依赖审查步骤的实际 `with:` 映射与块标量，支持显式映射键、内联 flow 步骤与双引号转义，忽略注释、`env:` / `run:` 等正文及其他步骤；缺少 `allow-licenses` / `fail-on-severity`、允许集合不全或含未批准许可证、`license-check` / `vulnerability-check` 被关闭、`deny-licenses` / `warn-only` / `config-file` 等未登记输入、重复键、嵌套 `uses` 伪步骤与无法可靠解析的引用均失败关闭。`CONTRIBUTING.md` 与 `docs/TECHNICAL_REFERENCE.md` 同步依赖升级核对与允许集合；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_workflows.py`（合成工作流覆盖缺失策略失败与合法配置通过）、`scripts/check_ci_script_coverage.py`、`scripts/check_source_coverage.py`、`scripts/check_offline_checks.py`、`scripts/check_release_docs.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；未执行完整 `npm run check`、`npm run typecheck`、`npm run build` 与真实 GitHub Actions 依赖审查运行，交由 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1352` 和 Python `0.2.0rc1352`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1324 - 2026-12-18
 
 - 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。
