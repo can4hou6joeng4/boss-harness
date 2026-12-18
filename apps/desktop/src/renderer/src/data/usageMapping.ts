@@ -2,7 +2,7 @@ import type {
   AutoCompactionPolicy, ThreadUsageBucket, ThreadUsageCacheWaste, ThreadUsageReadResponse,
   ThreadUsageSummaryJob, ThreadUsageTurn,
 } from "@boss-harness/protocol";
-import { codePointLength, formatCount, safeSlice } from "@boss-harness/shared";
+import { codePointLength, formatCount } from "@boss-harness/shared";
 import { parseIsoDateTime } from "./timeFormat";
 
 const COUNT_KEYS = ["requests", "verifiedRequests", "unverifiedRequests", "promptTokens",
@@ -10,6 +10,11 @@ const COUNT_KEYS = ["requests", "verifiedRequests", "unverifiedRequests", "promp
 const NULLABLE_KEYS = ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] as const;
 /** 未验证原因最多展示 20 项；超出部分合并为一项，保持展示合计与未计入请求一致。 */
 const REASON_LIMIT = 20;
+const DUPLICATE_ID_PREVIEW_LIMIT = 40;
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
 
 export const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -166,7 +171,7 @@ const turnIdOrNull = idOrNull;
 export function verifyUsageTurns(turns: ThreadUsageTurn[], declaredTotal: number | undefined): void {
   const seen = new Set<string>();
   for (const turn of turns) {
-    if (seen.has(turn.turnId)) throw new Error(`回合用量条目标识重复：${safeSlice(turn.turnId, 40)}`);
+    if (seen.has(turn.turnId)) throw new Error(`回合用量条目标识重复：${sliceCodePoints(turn.turnId, DUPLICATE_ID_PREVIEW_LIMIT)}`);
     seen.add(turn.turnId);
   }
   if (declaredTotal !== undefined && turns.length !== declaredTotal) {
@@ -222,7 +227,7 @@ export function summaryJobsOf(
   // 表格按 jobId 作为 key：重复标识会让行错置或复用错误状态，与回合明细同一口径拒绝。
   const seen = new Set<string>();
   for (const job of jobs as ThreadUsageSummaryJob[]) {
-    if (seen.has(job.jobId)) throw new Error(`摘要任务用量条目标识重复：${safeSlice(job.jobId, 40)}`);
+    if (seen.has(job.jobId)) throw new Error(`摘要任务用量条目标识重复：${sliceCodePoints(job.jobId, DUPLICATE_ID_PREVIEW_LIMIT)}`);
     seen.add(job.jobId);
   }
   const count = page.summaryJobCount ?? page.summaryJobs.length;
