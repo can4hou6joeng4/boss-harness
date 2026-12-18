@@ -1,3 +1,10 @@
+## 0.2.0-rc.1272 - 2026-12-18
+
+- 上下文回执按 Unicode 码点校验字段长度（[Issue #4709](https://github.com/can4hou6joeng4/boss-harness/issues/4709)）：`apps/desktop/src/renderer/src/data/contextRead.ts` 此前用 JavaScript `String.length`（UTF-16 码元）对照 200 / 4096 上限，而内核使用 Python `len()`（Unicode 码点）。200 个 emoji 的摘要记录 id 在内核回执中是合法值（200 码点 / 400 码元），桌面端却因超限丢弃整条问题记录，使 `branchSummaryIssueCount = 1` 但 `branchSummaryIssues = []`，面板显示「1 条未生效：原因未提供」；101–200 个 emoji 的可选标识、101–200 个 emoji 的系统提示分节 id、2049–4096 个 emoji 的诊断文本、工作区说明路径、问题原因与核心文本也会被误丢，`threadId` 超限时还会让整份回执被拒绝。现在全部字符串上限改用共享 `codePointLength()` 计数；空串 / `null` 规则、过滤顺序、64 节与 20 条上限、必填字段整体拒绝和可选字段逐项收敛不变。协议字段、内核逻辑、工具允许清单、审批与真实招聘平台边界不变。
+- 扩展 `scripts/check_context_read.py`：固定共享 `codePointLength()` 导入与各处码点校验，反向断言禁止退回 UTF-16 `.length`；新增 21 个边界用例，覆盖 `threadId`、核心文本、可选标识 / 可空文本、诊断文本、分支摘要问题清单、工作区说明路径和系统提示分节 id / 标题在 200 / 4096 码点及溢出时的结果；结构由 54 项增至 77 项，行为由 28 项增至 49 项。同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md`。
+- 验证：修复前真实 `ApplicationService`（`provider=none`）写入 200 个 emoji 记录 id 的损坏分支摘要后，`context/read` 返回 `branchSummaryIssueCount = 1` 与 200 码点的 `entryId` / 原因「摘要正文为空」，当前 `contextReadOf()` 却将其收敛为 `branchSummaryIssues = []`；修复后同一真实内核回执得到 1 条问题并保留原因。`python3 scripts/check_context_read.py`（77 项结构、49 项行为）、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1272`）、`npm run typecheck`、`npm run build`、版本与文档守卫及 `git diff --check` 通过；两组隔离变异探针分别以「问题清单 id 退回 UTF-16 长度」和「核心文本退回 UTF-16 长度」失败。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1272` 和 Python `0.2.0rc1272`。本条不代表已发布。
+
 ## 0.2.0-rc.1271 - 2026-12-18
 
 - 审批期限换算溢出防护（[Issue #4707](https://github.com/can4hou6joeng4/boss-harness/issues/4707)）：`packages/app-client/src/host.ts` 此前把初始化回执中正的有限 `approval.timeoutSeconds` 直接乘以 1000，`1e306` 等超大值会先溢出为 `Infinity`，使 `deadline` 非有限并被误判为已过期，宿主立即回 `-32001 Approval expired` 且不发出 `approval/requested`。现在换算结果饱和到 `Number.MAX_VALUE`，超大有限配置期限与默认期限一样正常展示并可批准；`packages/app-client/src/approvalDeadline.ts` 的 `parseApprovalDeadline()` 对有限数值的溢出换算同样饱和到有限边界，极大负秒值仍作为已过期候选，极大正毫秒值保留为有限未来值，不再产生 `-Infinity` 内部期限。协议字段、默认 300 秒、正常超时与取消调度、审批权限、工具允许清单与真实招聘平台边界不变。
