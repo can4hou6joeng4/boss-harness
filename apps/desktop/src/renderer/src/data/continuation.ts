@@ -1,5 +1,5 @@
 import type { TurnContinuationBoundary, TurnContinuationReadResponse } from "@boss-harness/protocol";
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
 /**
  * `turn/continuation/read` 回执的形状校验。
@@ -17,8 +17,16 @@ const REASON_LIMIT = 2048;
 const REASON_CODE_LIMIT = 120;
 const BOUNDARIES: ReadonlySet<string> = new Set(["user_input", "completed_tool_batch"]);
 
-const isId = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
+function isId(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= ID_LIMIT;
+}
+
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const plainRecord = (value: unknown): Record<string, unknown> | null =>
@@ -46,7 +54,7 @@ export function continuationReadOf(value: unknown, expected: ContinuationExpecta
     threadId: raw.threadId,
     sourceTurnId: raw.sourceTurnId,
     eligible: raw.eligible,
-    warning: safeSlice(raw.warning, WARNING_LIMIT),
+    warning: sliceCodePoints(raw.warning, WARNING_LIMIT),
   };
   // 检查点边界只接受两个已知值：未知值会被会话区显示成「已完成的工具批次」。
   if (raw.boundary !== undefined && raw.boundary !== null) {
@@ -58,14 +66,14 @@ export function continuationReadOf(value: unknown, expected: ContinuationExpecta
     if (!isCount(raw.completedToolCalls)) invalid();
     result.completedToolCalls = raw.completedToolCalls;
   }
-  // 原因与原因码只用于说明不可续接的缘由；空白按缺失处理，过长截断且不切开代理对。
+  // 原因与原因码只用于说明不可续接的缘由；空白按缺失处理，超长时按 Unicode 码点截断。
   for (const [key, limit] of [["reason", REASON_LIMIT], ["reasonCode", REASON_CODE_LIMIT]] as const) {
     const field = raw[key];
     if (field === undefined || field === null) continue;
     if (typeof field !== "string") invalid();
     const text = field.trim();
     if (!text) continue;
-    result[key] = safeSlice(text, limit);
+    result[key] = sliceCodePoints(text, limit);
   }
   return result;
 }

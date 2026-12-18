@@ -99,6 +99,8 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 队列撤回按钮的读屏标签与批量撤回预览分别按 80 / 120 个 Unicode 码点截断，`QueuePanel.tsx` 从共享包导入 `codePointLength` 与 `formatCount`，不再导入 `safeSlice`；手动刷新原因、撤回标签与批量预览的截断行为由 `check_queue_refresh.py` 与 `check_queue_remove_focus.py` 分别核对，Node 24 直接执行真实模块与从 AST 取出的截断函数。
 
+中断回合续接的预检回执在进入会话区前由 `continuationReadOf()` 按 Unicode 码点收敛展示字段：`continuationReadOf()` 对 `warning`、`reason` 与 `reasonCode` 按 Unicode 码点分别最多保留 2048 / 2048 / 120 个码点，身份按 1–200 个码点校验；emoji 等补充平面字符不再被按 UTF-16 码元提前截断，`check_turn_continuation.py` 负责固定这些规则。
+
 ### `check_duration_parity.py`
 
 `scripts/check_duration_parity.py` 核对会话导出与桌面界面的时长文案：内核 `session_export._duration_text` 必须按 `(ms + 500) // 1000` 取整，`packages/shared/src/index.ts` 的 `formatDurationMs` 必须按 `Math.round(ms / 1000)` 取整，并对非数字、非有限数与负数返回空串；两侧的「不足 1 秒」、秒、分（带剩余秒）、小时（带剩余分）阈值与分支顺序必须一致，四个中文标签必须同时存在；内核导出至少四处调用 `_duration_text`，桌面通知与运行状态面板的 `durationText` 都经 `formatDurationMs` 共用同一实现，面板对空串回退「未知」。反向断言两侧不得改用其它取整方式；并直接调用 `_duration_text`（61 项），覆盖 0 / 499 / 500 / 999 / 1000 / 1499 / 1500 毫秒的取整边界、59 秒 / 60 秒 / 61 秒 / 90 秒、59 分 58 秒 / 59 分 59 秒 / 60 分 / 1 小时 / 1 小时 1 分 / 2 小时、小时分支只保留整分、负数与极大值。检查不做跨语言运行比对。
@@ -827,7 +829,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_turn_continuation.py`
 
-`scripts/check_turn_continuation.py` 核对中断回合续接的预检边界与文档一致性：`_turn_continuation_plan` 的原因码集合必须与「中断回合续接」一节的表格双向一致（当前 28 个，其中 6 个是与其它操作共用的 `THREAD_*` / `KERNEL_*` / `QUEUE_*` / `TURN_*` 门禁码）；运行状态门禁的先后顺序、最新回合与已有续接回合必须按当前分支（`_active_entries`）判定；`turn/continue` 的 `continuationId` 去重必须读取整份日志，并对来源不一致返回 `CONTINUATION_ID_CONFLICT`；预检回执的固定字段与可选字段、只读参数校验、`CONTINUATION_WARNING` 文案、桌面入口条件（当前分支中断回合、`explicitTurnContinuation`、未归档）、回执形状整体校验，以及按钮禁用条件（提交中、回执未知、运行中、内核未连接）也必须保留。反向断言禁止去重读取改用分支投影、禁止 `eligible` 使用真假值判断。续接边界摘要必须由 `session.continuation_entries_digest` 单点计算，`ApplicationService` 只做委托；`fork_thread` 在 `_write_new` 之前按复制前缀重算继承边界、边界条目未复制时清除摘要；`_on_turn_start` 在 `_runner_for` 之后、设置 `max_model_requests` 之前调用 `_reset_runner_history`。检查是源码文本与首次出现顺序扫描，不执行续接，也不调用模型。
+`scripts/check_turn_continuation.py` 核对中断回合续接的预检边界与文档一致性：`_turn_continuation_plan` 的原因码集合必须与「中断回合续接」一节的表格双向一致（当前 28 个，其中 6 个是与其它操作共用的 `THREAD_*` / `KERNEL_*` / `QUEUE_*` / `TURN_*` 门禁码）；运行状态门禁的先后顺序、最新回合与已有续接回合必须按当前分支（`_active_entries`）判定；`turn/continue` 的 `continuationId` 去重必须读取整份日志，并对来源不一致返回 `CONTINUATION_ID_CONFLICT`；预检回执的固定字段与可选字段、只读参数校验、`CONTINUATION_WARNING` 文案、桌面入口条件（当前分支中断回合、`explicitTurnContinuation`、未归档）、回执形状整体校验，以及按钮禁用条件（提交中、回执未知、运行中、内核未连接）也必须保留。反向断言禁止去重读取改用分支投影、禁止 `eligible` 使用真假值判断，并要求回执文案按码点截断、不得退回 `safeSlice` 或 `.length`。续接边界摘要必须由 `session.continuation_entries_digest` 单点计算，`ApplicationService` 只做委托；`fork_thread` 在 `_write_new` 之前按复制前缀重算继承边界、边界条目未复制时清除摘要；`_on_turn_start` 在 `_runner_for` 之后、设置 `max_model_requests` 之前调用 `_reset_runner_history`。结构侧是源码文本与首次出现顺序扫描；Node 24 在临时目录加载真实 `continuation.ts` 与共享工具核对回执行为，覆盖身份、布尔与码点标识、2048 / 2049 与 120 / 121 码点边界、可选字段与结果形状。检查共 134 项结构、72 项行为；检查不执行续接，也不调用模型。
 
 ### `check_capabilities.py`
 
