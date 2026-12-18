@@ -71,6 +71,7 @@ _STOP_REASONS = {
     "max_tokens": "length",
     "pause_turn": "stop",
     "refusal": "error",
+    "model_context_window_exceeded": "error",
 }
 #: 可重试的 HTTP 状态：请求超时/冲突/限流/服务端错误，以及 Anthropic 的 529 overloaded。
 _RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
@@ -437,6 +438,8 @@ class AnthropicProvider:
         # 实际收到过的 usage 字段；input 或 output 计数缺失时视为 provider 未上报，不伪造 0。
         usage_seen: set[str] = set()
         stop_reason: str | None = None
+        stop_name = ""
+        stop_error: StreamEvent | None = None
         saw_message_stop = False
         request_has_private = any(
             isinstance(message, AssistantMessage)
@@ -648,7 +651,29 @@ class AnthropicProvider:
                             closed_tool_blocks.add(index)
                 if not saw_message_stop:
                     raise ValueError("模型流未正常结束")
-                if started_tools and any(
+                stop_name = str(stop_reason or "")
+                if stop_name == "model_context_window_exceeded":
+                    error_info = private_error_info(replace(
+                        anthropic_error_info(None, source="stream_error", status_code=200,
+                                             retryable=False),
+                        code="CONTEXT_OVERFLOW",
+                        provider_code=stop_name,
+                    ))
+                    stop_error = StreamEvent(
+                        type="error",
+                        reason="error",
+                        error="模型上下文窗口已超出",
+                        error_info=error_info,
+                    )
+                elif stop_name not in _STOP_REASONS:
+                    stop_error = StreamEvent(
+                        type="error",
+                        reason="error",
+                        error=self._redact(
+                            f"模型返回未识别的停止原因：{stop_name or '缺失'}"
+                        ),
+                    )
+                elif started_tools and any(
                         index not in signatures or index not in closed_blocks
                         for index, value in block_types.items() if value == "thinking"):
                     raise ValueError("工具响应缺少完整的 thinking 签名")
@@ -728,6 +753,10 @@ class AnthropicProvider:
         finally:
             self._active_stream = None
 
+        if stop_error is not None:
+            yield stop_error
+            return
+
         tool_arguments: dict[int, dict[str, object]] = {}
         for index in sorted(started_tools):
             if index not in closed_tool_blocks:
@@ -768,7 +797,7 @@ class AnthropicProvider:
                 blocks.append(call)
                 yield StreamEvent(type="toolcall_end", tool_call=call)
 
-        mapped_stop_reason = _STOP_REASONS.get(str(stop_reason or ""), "stop")
+        mapped_stop_reason = _STOP_REASONS[stop_name]
         message = AssistantMessage(
             blocks=tuple(blocks),  # type: ignore[arg-type]
             stop_reason=mapped_stop_reason,  # type: ignore[arg-type]
@@ -777,7 +806,7 @@ class AnthropicProvider:
                          cache_write=usage["cache_creation_input_tokens"])
                    if {"input_tokens", "output_tokens"} <= usage_seen else None),
         )
-        if str(stop_reason) == "refusal":
+        if stop_name == "refusal":
             yield StreamEvent(type="error", reason="error", error="模型以安全原因拒绝")
             return
         yield StreamEvent(type="done", reason=mapped_stop_reason, message=message)

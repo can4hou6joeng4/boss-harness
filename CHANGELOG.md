@@ -1,3 +1,10 @@
+## 0.2.0-rc.1299 - 2026-12-18
+
+- Anthropic 流停止原因正确分类（[Issue #4783](https://github.com/can4hou6joeng4/boss-harness/issues/4783)）：官方 `model_context_window_exceeded` 显式映射为 `CONTEXT_OVERFLOW` 错误并保留 `model_context_window_exceeded` provider code，文本与已关闭 `tool_use` 路径均不产出正常 `done`、`toolcall_end` 或可执行工具终态；未知或缺失停止原因改为脱敏错误失败关闭，不再回退为 `stop`，且上下文窗口超限与未知停止原因均不自动重试。已生成内容后的错误语义、私有续接的 provider code 隐藏与既有合法停止原因保持不变。
+- 回归与文档：扩展 `scripts/check_anthropic_provider.py` 至 213 项、`scripts/check_anthropic_stream.py` 至 147 项结构 / 164 项行为，覆盖文本、工具调用、截断工具参数、无输出重试、私有续接以及未知与缺失停止原因；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_anthropic_provider.py`（213 项）与 `scripts/check_anthropic_stream.py`（147 项结构、164 项行为）通过，`git diff --check` 通过；完整 367 项 `npm run check`、`npm run typecheck`、`npm run build` 交由 PR CI 验证。
+- 源码候选更新为 npm `0.2.0-rc.1299` 和 Python `0.2.0rc1299`。本条为源码候选准备，不代表已发布。
+
 ## 0.2.0-rc.1298 - 2026-12-18
 
 - 模型错误码拒绝未脱敏凭据（[Issue #4786](https://github.com/can4hou6joeng4/boss-harness/issues/4786)）：`models/errors.py` 的 `_safe_provider_code` 此前只检查长度与字符集，未经过凭据脱敏。provider 在 `error.code` 或 `error.type` 返回合成 `sk-` 凭据时，主错误文本已脱敏，`provider_code` 仍原样进入 `ModelErrorInfo`、`session/error` 与 `model_error` 持久化。现在返回前先调用既有 `redact_secrets`，只要会被改写就返回 `None`，不新增绕过路径也不打印原始值；合法短错误码（如 `rate_limit_exceeded`）和非敏感智谱 1308 保持原样，非敏感非法 code 仍按既有规则回退 `type`。不修改实际模型请求、重试或招聘平台逻辑。

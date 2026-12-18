@@ -155,7 +155,17 @@ STOP = (
 ENDING = (
     "                if not saw_message_stop:",
     '                    raise ValueError("模型流未正常结束")',
-    "                if started_tools and any(",
+    '                stop_name = str(stop_reason or "")',
+    '                if stop_name == "model_context_window_exceeded":',
+    '                    error_info = private_error_info(replace(',
+    '                        anthropic_error_info(None, source="stream_error", status_code=200,',
+    "                                             retryable=False),",
+    '                        code="CONTEXT_OVERFLOW",',
+    "                        provider_code=stop_name,",
+    '                        error="模型上下文窗口已超出",',
+    "                elif stop_name not in _STOP_REASONS:",
+    '                            f"模型返回未识别的停止原因：{stop_name or \'缺失\'}"',
+    "                elif started_tools and any(",
     "                        index not in signatures or index not in closed_blocks",
     '                        for index, value in block_types.items() if value == "thinking"):',
     '                    raise ValueError("工具响应缺少完整的 thinking 签名")',
@@ -171,8 +181,8 @@ TOOL_FINISH = (
 USAGE = (
     '            usage=(Usage(input=usage["input_tokens"], output=usage["output_tokens"],',
     '                   if {"input_tokens", "output_tokens"} <= usage_seen else None),',
-    '        mapped_stop_reason = _STOP_REASONS.get(str(stop_reason or ""), "stop")',
-    '        if str(stop_reason) == "refusal":',
+    "        mapped_stop_reason = _STOP_REASONS[stop_name]",
+    '        if stop_name == "refusal":',
     '            yield StreamEvent(type="error", reason="error", error="模型以安全原因拒绝")',
     '        yield StreamEvent(type="done", reason=mapped_stop_reason, message=message)',
 )
@@ -214,11 +224,15 @@ EVENT_BRANCHES = (
 )
 FINISH_ORDER = (
     "                if not saw_message_stop:",
-    "                if started_tools and any(",
+    '                stop_name = str(stop_reason or "")',
+    '                if stop_name == "model_context_window_exceeded":',
+    "                elif stop_name not in _STOP_REASONS:",
+    "                elif started_tools and any(",
+    "        if stop_error is not None:",
     "        tool_arguments: dict[int, dict[str, object]] = {}",
     "        blocks: list[object] = []",
-    "        mapped_stop_reason = _STOP_REASONS.get(str(stop_reason or \"\"), \"stop\")",
-    '        if str(stop_reason) == "refusal":',
+    "        mapped_stop_reason = _STOP_REASONS[stop_name]",
+    '        if stop_name == "refusal":',
     '        yield StreamEvent(type="done", reason=mapped_stop_reason, message=message)',
 )
 EXCEPTION_ORDER = (
@@ -268,6 +282,7 @@ STOP_REASONS = (
     '    "max_tokens": "length",',
     '    "pause_turn": "stop",',
     '    "refusal": "error",',
+    '    "model_context_window_exceeded": "error",',
 )
 
 
@@ -610,7 +625,7 @@ def _text_checks() -> int:
                              (5, 2), "两次上报的用量合并")
 
     for reason, expected in (("max_tokens", "length"), ("pause_turn", "stop"),
-                             ("stop_sequence", "stop"), ("future_reason", "stop")):
+                             ("stop_sequence", "stop")):
         result = _run([_message_start(1), _message_delta(reason), _message_stop()])[1]
         checked += _expect_value(_done(result).message.stop_reason, expected, f"停止原因 {reason}")
 
@@ -721,11 +736,12 @@ def _call_checks() -> int:
                              [("ToolCallBlock", None, None, None, None, {})], "无参数工具为空对象")
 
     result = _run([_message_start(1), _block(0, _tool()), _delta(0, _input_delta("{bad")),
-                   _block_stop(0), _message_stop()])[1]
+                   _block_stop(0), _message_delta("tool_use"), _message_stop()])[1]
     checked += _expect_value(_last_error(result).error, "工具调用参数不是完整 JSON object：boss_search",
                              "坏参数不产生终态消息")
 
-    result = _run([_message_start(1), _block(0, _tool()), _message_stop()])[1]
+    result = _run([_message_start(1), _block(0, _tool()), _message_delta("tool_use"),
+                   _message_stop()])[1]
     checked += _expect_value(_last_error(result).error, "工具调用参数流未完整结束：boss_search",
                              "未关闭的工具不产生终态消息")
     return checked
@@ -772,8 +788,144 @@ def _terminal_checks() -> int:
                                         body={"type": "error", "error": {"type": "overloaded_error",
                                                                           "message": "过载"}})])
     checked += _expect_value(provider._last_error_retryable, True, "可重试状态标记")
-    provider, _ = _run([_message_start(1), _message_stop()])
+    provider, _ = _run([_message_start(1), _message_delta("end_turn"), _message_stop()])
     checked += _expect_value(provider._last_error_retryable, False, "每次尝试重置重试标记")
+    return checked
+
+
+def _context_window_checks() -> int:
+    checked = 0
+    provider, result = _run([
+        _message_start(1), _block(0, _text("你")), _delta(0, _text_delta("好")),
+        _block_stop(0), _message_delta("model_context_window_exceeded", output_tokens=2),
+        _message_stop(),
+    ])
+    error = _last_error(result)
+    types_seen = _types(result)
+    checked += _expect_value(
+        (types_seen, "done" in types_seen, "toolcall_end" in types_seen),
+        (["start", "text_start", "text_delta", "text_delta", "text_end", "error"],
+         False, False),
+        "上下文窗口超限文本路径终态",
+    )
+    checked += _expect_value(
+        (error.reason, error.error, error.error_info.provider, error.error_info.source,
+         error.error_info.code, error.error_info.provider_code, error.error_info.status_code,
+         error.error_info.retryable),
+        ("error", "模型上下文窗口已超出", "anthropic", "stream_error",
+         "CONTEXT_OVERFLOW", "model_context_window_exceeded", 200, False),
+        "上下文窗口超限文本路径错误分类",
+    )
+    checked += _expect_value(
+        (provider._last_error_retryable, provider._last_error_retry_after),
+        (False, None),
+        "上下文窗口超限文本路径不可重试",
+    )
+
+    provider, result = _run([
+        _message_start(1), _block(0, _tool()), _delta(0, _input_delta('{"keyword":"x"}')),
+        _block_stop(0), _message_delta("model_context_window_exceeded", output_tokens=6),
+        _message_stop(),
+    ])
+    error = _last_error(result)
+    types_seen = _types(result)
+    checked += _expect_value(
+        (types_seen, "done" in types_seen, "toolcall_end" in types_seen,
+         any(event.tool_call is not None for event in result)),
+        (["start", "toolcall_start", "toolcall_delta", "error"], False, False, False),
+        "上下文窗口超限工具路径无执行终态",
+    )
+    checked += _expect_value(
+        (error.error_info.code, error.error_info.provider_code,
+         error.error_info.retryable, provider._last_error_retryable,
+         provider._last_error_retry_after),
+        ("CONTEXT_OVERFLOW", "model_context_window_exceeded", False, False, None),
+        "上下文窗口超限工具路径错误分类",
+    )
+
+    provider, result = _run([
+        _message_start(1), _block(0, _tool()), _delta(0, _input_delta('{"keyword":')),
+        _block_stop(0), _message_delta("model_context_window_exceeded"), _message_stop(),
+    ])
+    checked += _expect_value(
+        (_last_error(result).error, _last_error(result).error_info.code,
+         "done" in _types(result), "toolcall_end" in _types(result)),
+        ("模型上下文窗口已超出", "CONTEXT_OVERFLOW", False, False),
+        "上下文窗口超限优先于截断工具参数错误",
+    )
+
+    events, requests, budget, waits = _run_stream([
+        [_message_start(1), _message_delta("model_context_window_exceeded"), _message_stop()],
+        _success_events(),
+    ])
+    error = events[-1]
+    checked += _expect_value(
+        (_types(events), requests, waits, budget.remaining, budget.reserve_calls,
+         error.error_info.code, error.error_info.retryable),
+        (["start", "error"], 1, [], 3, 0, "CONTEXT_OVERFLOW", False),
+        "上下文窗口超限无输出仍不自动重试且不耗恢复预算",
+    )
+
+    private_history = (AssistantMessage((ThinkingBlock(thinking="t", signature="s"),)),
+                       UserMessage("hi"))
+    result = _run(
+        [_message_start(1), _message_delta("model_context_window_exceeded"), _message_stop()],
+        request=_request(messages=private_history),
+    )[1]
+    info = _last_error(result).error_info
+    checked += _expect_value(
+        (info.code, info.provider_code),
+        ("CONTEXT_OVERFLOW", None),
+        "私有续接保留超限分类并隐藏 provider code",
+    )
+    return checked
+
+
+def _unknown_stop_checks() -> int:
+    checked = 0
+    for label, events, message in (
+        ("未知停止原因",
+         [_message_start(1), _message_delta("future_reason"), _message_stop()],
+         "模型返回未识别的停止原因：future_reason"),
+        ("缺失停止原因",
+         [_message_start(1), _message_stop()],
+         "模型返回未识别的停止原因：缺失"),
+    ):
+        provider, result = _run(events)
+        error = _last_error(result)
+        checked += _expect_value(
+            (error.reason, error.error, error.error_info, "done" in _types(result),
+             "toolcall_end" in _types(result), provider._last_error_retryable,
+             provider._last_error_retry_after),
+            ("error", message, None, False, False, False, None),
+            label,
+        )
+
+    provider, result = _run([
+        _message_start(1), _block(0, _tool()), _delta(0, _input_delta('{"x":1}')),
+        _block_stop(0), _message_delta("future_reason"), _message_stop(),
+    ])
+    checked += _expect_value(
+        (_last_error(result).error, "done" in _types(result),
+         "toolcall_end" in _types(result),
+         any(event.tool_call is not None for event in result),
+         provider._last_error_retryable),
+        ("模型返回未识别的停止原因：future_reason", False, False, False, False),
+        "未知停止原因不产生可执行工具终态",
+    )
+
+    events, requests, budget, waits = _run_stream([
+        [_message_start(1), _message_delta(f"future_{_SECRET}"), _message_stop()],
+        _success_events(),
+    ])
+    error = events[-1]
+    checked += _expect_value(
+        (requests, waits, budget.remaining, budget.reserve_calls,
+         "retry_start" in _types(events), "retry_end" in _types(events),
+         _SECRET in error.error, "<redacted>" in error.error),
+        (1, [], 3, 0, False, False, False, True),
+        "未知停止原因脱敏且不自动重试",
+    )
     return checked
 
 
@@ -987,7 +1139,8 @@ def _protocol_error_checks() -> int:
                                             _delta(0, _text_delta("x")), _block_stop(0)])
     checked += fails("工具响应缺少思考签名",
                      [_message_start(1), _block(0, _thinking("想")), _block_stop(0),
-                      _block(1, _tool(initial={})), _block_stop(1), _message_stop()])
+                      _block(1, _tool(initial={})), _block_stop(1), _message_delta("tool_use"),
+                      _message_stop()])
     return checked
 
 
@@ -1080,6 +1233,8 @@ def _behavior_checks() -> int:
     checked += _thinking_checks()
     checked += _call_checks()
     checked += _terminal_checks()
+    checked += _context_window_checks()
+    checked += _unknown_stop_checks()
     checked += _error_checks()
     # 排在请求路径之前：断点用途判定出错时由这里的用例报告，而不是由基本字段的用例顺带发现。
     checked += _cache_checks()
