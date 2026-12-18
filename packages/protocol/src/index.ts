@@ -1277,6 +1277,7 @@ export interface PlatformLoginContext {
   visible?: boolean;
   bounds?: { x: number; y: number; width: number; height: number };
 }
+export type SkillSource = "workspace" | "user" | "builtin";
 /**
  * 技能列表与写入结果共用的投影。名称最多 200 字符、描述最多 500 字符：超长部分
  * 截断并分别置 `nameTruncated` / `descriptionTruncated`，正文仍由 `skills/read` 完整返回。
@@ -1289,6 +1290,10 @@ export interface SkillDescriptor {
   bytes: number;
   nameTruncated?: boolean;
   descriptionTruncated?: boolean;
+  /** 当前生效来源；旧内核不返回时桌面端按兼容标记推断，当前内核始终返回。 */
+  source?: SkillSource;
+  /** 被当前同名技能实际覆盖的低层只读来源，按用户级、内置顺序；无覆盖时省略。 */
+  overrides?: ("user" | "builtin")[];
   /** 用户级只读技能；工作区同名技能覆盖它，写入与删除只落工作区。 */
   user?: boolean;
   /** 随内核分发的只读内置技能；工作区与用户级同名技能覆盖它，写入与删除只落工作区。 */

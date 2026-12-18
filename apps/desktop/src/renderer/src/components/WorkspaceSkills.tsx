@@ -6,7 +6,7 @@ import type { WorkspaceSkillDialog } from "./WorkspaceSkillDialogs";
 import { IconChevronRight, IconClose, IconSearch, IconSparkles } from "./Icons";
 import { filterSkillProblems, filterSkills } from "../data/skillFilter";
 import { resolveSkillFocus } from "../data/skillFocus";
-import { skillReadOf } from "../data/skillCatalog";
+import { skillReadOf, skillSourceOf, skillSourceSummary } from "../data/skillCatalog";
 import { skillSelectionSurvives, visibleSkillDetail } from "../data/skillDetail";
 import { skillFocusAfterDelete } from "../data/skillFocusAfterDelete";
 import { shouldFocusCreatedSkill } from "../data/skillFocusAfterCreate";
@@ -101,8 +101,14 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
   const selected = filteredSkills.find(skill => skill.id === selectedId) ?? null;
   // 目录里该技能的摘要；变化说明文件已被外部修改，已读正文需要重取。
   const selectedDigest = props.skills.find(skill => skill.id === selectedId)?.digest ?? "";
+  const selectedOrigin = selected
+    ? `${skillSourceOf(selected)}:${(selected.overrides ?? []).join(",")}` : "";
   // 切换选中项后旧的正文快照会保留到 effect 执行；详情区只认属于当前选中技能的正文。
   const shownDetail = visibleSkillDetail(selected, detail);
+  const detailSkill = shownDetail ?? selected;
+  const detailSource = detailSkill === null ? null : skillSourceOf(detailSkill);
+  const detailOverrides = detailSkill?.overrides ?? [];
+  const workspaceEditable = detailSource === "workspace";
   detailRef.current = detail;
   useEffect(() => {
     // 刷新期间目录仍是上一次结果，不能据此清空选中项；等读取进入终态再判断。
@@ -232,9 +238,12 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     // 只有目录同步才复用已读快照；显式重读与操作完成必须访问文件，即使目录摘要还没更新。
     // 决定复用前不能清空 detail，否则会连正文与编辑 / 删除入口一起移除。
     const current = detailRef.current;
+    const currentOrigin = current
+      ? `${skillSourceOf(current)}:${(current.overrides ?? []).join(",")}` : "";
     if (props.readable && previousRequest?.id === selectedId && previousRequest.reload === reload
       && previousRequest.revision === props.mutationRevision
-      && current?.id === selectedId && current.digest === selectedDigest) return;
+      && current?.id === selectedId && current.digest === selectedDigest
+      && currentOrigin === selectedOrigin) return;
     setDetail(null); setDetailError("");
     if (!selectedId || !props.readable) { setDetailLoading(false); return; }
     let active = true;
@@ -252,7 +261,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
     }).catch(cause => { if (active) setDetailError(`读取技能正文失败：${harnessErrorText(cause)}`); })
       .finally(() => { if (active) setDetailLoading(false); });
     return () => { active = false; };
-  }, [selectedId, props.readable, reload, selectedDigest, props.mutationRevision]);
+  }, [selectedId, props.readable, reload, selectedDigest, selectedOrigin, props.mutationRevision]);
   return <section aria-labelledby="workspace-skills-heading" ref={sectionRef}>
     <div className="page-section-head">
       <h2 className="page-section-title" id="workspace-skills-heading">技能 <span>{props.skills.length || (props.state === "ready" || props.state === "empty" ? 0 : "—")}{props.skillsTruncated ? "+" : ""}</span></h2>
@@ -286,23 +295,22 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       <div className="workspace-skill-list" ref={listRef}>
         {filteredSkills.map(skill => <button type="button" key={skill.id} data-skill-id={skill.id} aria-pressed={skill.id === selectedId} className={"workspace-skill-row" + (skill.id === selectedId ? " is-selected" : "")} onClick={() => { setSelectedId(skill.id); setReload(0); }}>
           <span className="skill-icon"><IconSparkles size={18} /></span>
-          <span><strong>{skill.name}{skill.nameTruncated ? "…" : ""}</strong><small>{skill.id} · {byteText(skill.bytes)}{skill.user ? " · 用户" : ""}{skill.builtin ? " · 内置" : ""}</small><p>{skill.description || "无描述"}{skill.descriptionTruncated ? "…" : ""}</p></span>
+          <span><strong>{skill.name}{skill.nameTruncated ? "…" : ""}</strong><small>{skill.id} · {byteText(skill.bytes)} · {skillSourceSummary(skill)}</small><p>{skill.description || "无描述"}{skill.descriptionTruncated ? "…" : ""}</p></span>
           <IconChevronRight size={14} />
         </button>)}
       </div>
       <div className="workspace-skill-detail" aria-live="polite">
         {!selected && <p className="page-empty-note">选择技能可查看它会向模型注入的正文。</p>}
-        {selected && !props.readable && <><strong>{selected.name}{selected.nameTruncated ? "…" : ""}</strong><p className="workspace-skill-description">{selected.description || "无描述"}{selected.descriptionTruncated ? "…" : ""}</p><p className="page-empty-note">当前内核未声明技能正文读取能力，无法在应用内查看内容；仍可在输入区选择该技能。</p></>}
+        {selected && !props.readable && <><strong>{selected.name}{selected.nameTruncated ? "…" : ""}</strong><p className="workspace-skill-description">{selected.description || "无描述"}{selected.descriptionTruncated ? "…" : ""}</p><p className="page-empty-note">当前来源：{skillSourceSummary(selected)}。</p><p className="page-empty-note">当前内核未声明技能正文读取能力，无法在应用内查看内容；仍可在输入区选择该技能。</p></>}
         {selected && props.readable && <>
-          <div className="page-section-head"><strong>{(shownDetail ?? selected).name}{(shownDetail ?? selected).nameTruncated ? "…" : ""}</strong><span className="workspace-skill-tools"><button type="button" className="subtle-button" data-skill-reload onClick={() => { const next = reload + 1; reloadFocus.current = { id: selectedId ?? "", reload: next }; setReload(next); }} disabled={detailLoading}>{detailLoading ? "正在读取…" : "重新读取"}</button>{props.writable && shownDetail && !shownDetail.builtin && !shownDetail.user && !detailLoading && <button type="button" className="subtle-button" data-skill-edit onClick={() => openDialog({ kind: "edit", root: props.root, skill: shownDetail })}>编辑技能…</button>}{props.deletable && shownDetail && !shownDetail.builtin && !shownDetail.user && !detailLoading && <button type="button" className="subtle-button danger-button" onClick={() => openDialog({ kind: "delete", root: props.root, skill: shownDetail })}>删除技能…</button>}</span></div>
-          <small className="workspace-skill-meta">{selected.id} · {byteText(shownDetail?.bytes ?? selected.bytes)} · 摘要 {(shownDetail?.digest ?? selected.digest).slice(0, 12)}…</small>
-          {(shownDetail ?? selected).user && <p className="page-empty-note">用户级技能来自用户技能目录，只读；在工作区新建同名技能即可覆盖它。</p>}
-          {(shownDetail ?? selected).builtin && <p className="page-empty-note">内置技能随内核分发，只读；在工作区与用户级新建同名技能即可覆盖它。</p>}
+          <div className="page-section-head"><strong>{(detailSkill ?? selected).name}{(detailSkill ?? selected).nameTruncated ? "…" : ""}</strong><span className="workspace-skill-tools"><button type="button" className="subtle-button" data-skill-reload onClick={() => { const next = reload + 1; reloadFocus.current = { id: selectedId ?? "", reload: next }; setReload(next); }} disabled={detailLoading}>{detailLoading ? "正在读取…" : "重新读取"}</button>{props.writable && shownDetail && workspaceEditable && !detailLoading && <button type="button" className="subtle-button" data-skill-edit onClick={() => openDialog({ kind: "edit", root: props.root, skill: shownDetail })}>编辑技能…</button>}{props.deletable && shownDetail && workspaceEditable && !detailLoading && <button type="button" className="subtle-button danger-button" onClick={() => openDialog({ kind: "delete", root: props.root, skill: shownDetail })}>删除技能…</button>}</span></div>
+          <small className="workspace-skill-meta">{selected.id} · {byteText(shownDetail?.bytes ?? selected.bytes)} · {skillSourceSummary(detailSkill ?? selected)} · 摘要 {(shownDetail?.digest ?? selected.digest).slice(0, 12)}…</small>
+          <p className="page-empty-note">当前来源：{skillSourceSummary(detailSkill ?? selected)}。{detailSource === "user" ? "用户级技能来自用户技能目录，只读；在工作区新建同名技能即可覆盖它。" : detailSource === "builtin" ? "内置技能随内核分发，只读；在工作区与用户级新建同名技能即可覆盖它。" : detailOverrides.length > 0 ? "当前工作区技能覆盖了同名的低层只读版本；被覆盖版本仍保留，删除当前工作区技能后将恢复。" : props.writable && props.deletable ? "工作区技能可编辑或删除。" : props.writable ? "工作区技能可编辑。" : props.deletable ? "工作区技能可删除。" : "工作区技能当前只读。"}</p>
           <div className="workspace-skill-actions"><button type="button" className="solid-button" onClick={() => props.onUseSkill(selected.id)}>在新聊天中使用该技能</button><span className="workspace-skill-hint">只预选到新会话草稿，不会自动发送。</span></div>
           {detailLoading && <p className="page-empty-note">正在读取技能正文…</p>}
           {detailError && <p className="page-empty-note" role="alert">{detailError}</p>}
           {shownDetail && <pre className="workspace-skill-content">{shownDetail.content}</pre>}
-          <p className="page-empty-note">最多 {formatCount(shownDetail?.limitBytes ?? 64 * 1024)} 字节；仍需在输入区选择后才会作为上下文注入，不改变工具权限。{props.writable && shownDetail && !shownDetail.builtin && !shownDetail.user ? "保存修改后下一回合生效。" : ""}</p>
+          <p className="page-empty-note">最多 {formatCount(shownDetail?.limitBytes ?? 64 * 1024)} 字节；仍需在输入区选择后才会作为上下文注入，不改变工具权限。{props.writable && shownDetail && workspaceEditable ? "保存修改后下一回合生效。" : ""}</p>
         </>}
       </div>
     </div>}

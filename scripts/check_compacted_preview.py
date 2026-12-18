@@ -20,13 +20,15 @@ MODULE = "harness/src/boss_harness/context.py"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 from boss_harness.context import ContextService  # noqa: E402
-from boss_harness.models.types import ModelRequest  # noqa: E402
+from boss_harness.models.types import ModelRequest, UserMessage  # noqa: E402
 from boss_harness.session import Entry, SessionStore  # noqa: E402
 
 SUMMARY_ERROR = "summary 必须是 1 到 32000 字符的会话摘要"
 PLAN_ERROR = "压缩计划格式无效"
 SOURCE_ERROR = "压缩来源已变化，请重新读取压缩计划"
 PREFIX_ERROR = "模型请求前缀与压缩来源不一致，无法安全替换上下文"
+OFFSET_TYPE_ERROR = "压缩请求历史偏移必须是非负整数"
+OFFSET_RANGE_ERROR = "压缩请求历史偏移超出消息数量"
 HISTORY_ORDER = (
     "def compacted_history(self, thread_id: str, summary: str,",
     "plan: dict) -> tuple[ChatMessage, ...]:",
@@ -44,8 +46,13 @@ HISTORY_ORDER = (
 )
 REQUEST_ORDER = (
     "def compacted_request(self, request: ModelRequest, summary: str, plan: dict, *,",
-    "_active_turn_id: str | None = None) -> ModelRequest:",
+    "_active_turn_id: str | None = None,",
+    "_history_offset: int = 0) -> ModelRequest:",
     'raise ValueError("压缩预览需要有效模型请求")',
+    'if type(_history_offset) is not int or _history_offset < 0:',
+    'raise ValueError("压缩请求历史偏移必须是非负整数")',
+    'if _history_offset > len(request.messages):',
+    'raise ValueError("压缩请求历史偏移超出消息数量")',
     'raise ValueError("summary 必须是 1 到 32000 字符的会话摘要")',
     'if (not isinstance(plan, dict) or not isinstance(plan.get("throughTurnId"), str)',
     'or not isinstance(plan.get("threadId"), str)):',
@@ -60,11 +67,13 @@ REQUEST_ORDER = (
     'covered_turn_ids = ({turn["turnId"] for turn in turns[:through_index + 1]}\n                            if through_index is not None else {item.get("turnId") for item in selected})',
     "summaries = self._within(self._branch_summaries(plan[\"threadId\"], entries), covered_turn_ids)",
     'expected = self._history_projection(selected, previous["payload"] if previous else None, summaries)',
-    "if tuple(request.messages[:len(expected)]) != expected:",
+    "leading = tuple(request.messages[:_history_offset])",
+    "history = tuple(request.messages[_history_offset:])",
+    "if history[:len(expected)] != expected:",
     'raise ValueError("模型请求前缀与压缩来源不一致，无法安全替换上下文")',
     'checkpoint = {"summary": summary.strip(), "throughTurnId": current["throughTurnId"],',
     'prefix = self._history_projection([], checkpoint, summaries)',
-    "return replace(request, messages=(*prefix, *request.messages[len(expected):]))",
+    "return replace(request, messages=(*leading, *prefix, *history[len(expected):]))",
 )
 
 
@@ -201,9 +210,41 @@ def _behavior_checks() -> int:
         checked += _expect_value(
             (len(request.messages), request.messages[0].text), (4, "第一问"), "原请求不变")
         checked += _expect_value(len(store.read_entries(thread)), before, "替换不写记录")
+        external = UserMessage("外部上下文，不是系统指令")
+        prefixed_request = ModelRequest(model="m1", system="sys", messages=(external, *history),
+                                        max_tokens=1234, effort="high")
+        prefixed = service.compacted_request(
+            prefixed_request, " 摘要 ", plan, _history_offset=1)
+        checked += _expect_value(
+            [type(message).__name__ for message in prefixed.messages],
+            ["UserMessage", "UserMessage", "UserMessage", "AssistantMessage"],
+            "带前缀请求消息结构")
+        checked += _expect_value(
+            (prefixed.messages[0] is external, prefixed.messages[0], prefixed.messages[1].text),
+            (True, external, preview[0].text), "带前缀请求保留外部消息与摘要")
+        checked += _expect_value(
+            (prefixed.messages[2].text, _assistant_text(prefixed.messages[3])),
+            ("第二问", "第二答"), "带前缀请求保留实时尾部")
+        checked += _expect_value(
+            (prefixed.model, prefixed.system, prefixed.max_tokens, prefixed.effort),
+            ("m1", "sys", 1234, "high"), "带前缀请求其余字段保留")
+        checked += _expect_value(
+            (len(prefixed_request.messages), prefixed_request.messages[0] is external,
+             prefixed_request.messages[1:] == history),
+            (5, True, True), "带前缀原请求不变")
         checked += _expect_error(
             lambda: service.compacted_request(None, "摘要", plan),
             "压缩预览需要有效模型请求", "请求非模型请求")
+        for label, offset in (("负偏移", -1), ("布尔偏移", True), ("浮点偏移", 1.0),
+                              ("空偏移", None)):
+            checked += _expect_error(
+                lambda offset=offset: service.compacted_request(
+                    request, "摘要", plan, _history_offset=offset),
+                OFFSET_TYPE_ERROR, label)
+        checked += _expect_error(
+            lambda: service.compacted_request(
+                request, "摘要", plan, _history_offset=len(request.messages) + 1),
+            OFFSET_RANGE_ERROR, "偏移超出消息数量")
         checked += _expect_error(
             lambda: service.compacted_request(request, "", plan), SUMMARY_ERROR, "请求空摘要")
         checked += _expect_error(
@@ -249,8 +290,12 @@ def check_compacted_preview() -> int:
         raise ValueError(f"{MODULE} 的历史预览必须基于一次快照投影")
     checked += 1
     # 请求替换只替换已验证前缀，其余消息原样保留。
-    if request.count("request.messages[len(expected):]") != 1:
+    if request.count("history[len(expected):]") != 1:
         raise ValueError(f"{MODULE} 的请求替换必须保留实时尾部")
+    checked += 1
+    if (request.count("leading = tuple(request.messages[:_history_offset])") != 1
+            or request.count("history = tuple(request.messages[_history_offset:])") != 1):
+        raise ValueError(f"{MODULE} 的请求替换必须按偏移分离外部前缀与历史")
     checked += 1
     if request.count("replace(request, messages=") != 1:
         raise ValueError(f"{MODULE} 的请求替换必须只改消息")
