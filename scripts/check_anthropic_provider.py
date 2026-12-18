@@ -71,7 +71,8 @@ CONSTANT_FRAGMENTS = (
     '"pause_turn": "stop",',
     '"refusal": "error",',
     '"model_context_window_exceeded": "error",',
-    "_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})",
+    "ANTHROPIC_RETRYABLE_STATUSES,",
+    "_RETRYABLE_STATUS = ANTHROPIC_RETRYABLE_STATUSES",
     'raise ValueError(f"非法 JSON 常量: {value}")',
     "parsed = json.loads(raw, parse_constant=_reject_json_constant)",
     "except (TypeError, ValueError, RecursionError):\n        return None",
@@ -294,7 +295,12 @@ def _behavior_checks() -> int:
         (info(retryable=None), 429, True),
         (info(retryable=None), 529, True),
         (info(retryable=None), 408, True),
+        (info(retryable=None), 500, True),
+        (info(retryable=None), 503, True),
+        (info(retryable=None), 504, True),
         (info(retryable=None), 400, False),
+        (info(retryable=None), 401, False),
+        (info(retryable=None), 403, False),
         (info(retryable=None), "429", False),
     ):
         _expect_value(_status_retryable(error_info, status), expected, f"状态重试 {error_info} {status!r}")
