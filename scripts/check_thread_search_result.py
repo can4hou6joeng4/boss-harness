@@ -4,12 +4,14 @@
 `thread/search` 的命中条目直接进入搜索弹窗：标识拼进选项 key，片段交给
 关键词高亮，角色决定显示成你、助手还是工具。这里固定对象与数组判定、
 标识与文本上限、角色白名单、回执级上限与「任一命中非法即整体拒绝」，
-避免把内核异常传成渲染期抛错或把损坏响应当成完整结果。
+避免把内核异常传成渲染期抛错或把损坏响应当成完整结果；标识与文本均按
+Unicode 码点限长，与内核 Python `len()` 一致。
 
 会话区按当前分支视图展示，搜索却覆盖完整日志：命中可能位于被放弃的分支上。
 这里同时固定内核的分支标记、弹窗标签与会话区的定位说明，避免再次出现
 「点击搜索结果后什么都没发生」。行为侧把真实 `threadSearchResult.ts` 复制
-到临时目录、删去类型导入，由 Node 直接加载驱动条目与回执的边界。
+到临时目录、删去类型导入并改写共享包导入，由 Node 直接加载驱动条目与回执的
+ASCII、emoji 与混合文本边界。
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 RESULT = "apps/desktop/src/renderer/src/data/threadSearchResult.ts"
+SHARED = "packages/shared/src/index.ts"
 SESSION = "harness/src/boss_harness/session.py"
 DIALOG = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
@@ -29,7 +32,7 @@ CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 PROTOCOL = "packages/protocol/src/index.ts"
 CSS = "apps/desktop/src/renderer/src/styles/replica.css"
 
-EXPECTED = 35
+EXPECTED = 42
 
 NODE_SCRIPT = """\
 import {
@@ -165,25 +168,93 @@ expect(
 const rawResult = resultOf();
 threadSearchResultOf(rawResult);
 expect("回执不被修改", same(rawResult, resultOf()));
+const cp = (value: string): number => [...value].length;
+const styles = (length: number): Record<string, string> => ({
+  ascii: "a".repeat(length),
+  emoji: "😀".repeat(length),
+  mixed: "😀".repeat(Math.floor(length / 2)) + "a".repeat(length - Math.floor(length / 2)),
+});
+{
+  const fields = ["threadId", "itemId"] as const;
+  const at128 = styles(128);
+  expect(
+    "128 码点标识通过并保留",
+    fields.every(field => Object.values(at128).every(value => {
+      const match = threadSearchMatchOf(entry({ [field]: value }));
+      return match !== null && match[field] === value && cp(value) === 128;
+    })),
+  );
+  const at200 = styles(200);
+  expect(
+    "200 码点标识通过并保留",
+    Object.values(at200).every(value => fields.every(field => {
+      const match = threadSearchMatchOf(entry({ [field]: value }));
+      return match !== null && match[field] === value && cp(value) === 200;
+    }))
+      && [at200.ascii.length, at200.emoji.length, at200.mixed.length].join(",") === "200,400,300",
+  );
+  const at201 = styles(201);
+  expect(
+    "201 码点标识拒绝",
+    fields.every(field => Object.values(at201).every(value => threadSearchMatchOf(entry({ [field]: value })) === null)),
+  );
+  const textFields = ["threadTitle", "snippet"] as const;
+  expect(
+    "128 码点标题与片段通过并保留",
+    textFields.every(field => Object.values(at128).every(value => {
+      const match = threadSearchMatchOf(entry({ [field]: value }));
+      return match !== null && match[field] === value && cp(value) === 128;
+    })),
+  );
+  const at4096 = styles(4096);
+  expect(
+    "4096 码点标题与片段通过并保留",
+    textFields.every(field => Object.values(at4096).every(value => {
+      const match = threadSearchMatchOf(entry({ [field]: value }));
+      return match !== null && match[field] === value && cp(value) === 4096;
+    }))
+      && [at4096.ascii.length, at4096.emoji.length, at4096.mixed.length].join(",") === "4096,8192,6144",
+  );
+  const at4097 = styles(4097);
+  expect(
+    "4097 码点标题与片段拒绝",
+    textFields.every(field => Object.values(at4097).every(value => threadSearchMatchOf(entry({ [field]: value })) === null)),
+  );
+  const emoji128 = at128.emoji;
+  const result = threadSearchResultOf({
+    matches: [entry({ threadId: emoji128, itemId: emoji128, threadTitle: emoji128, snippet: emoji128, onBranch: true })],
+    truncated: false,
+  });
+  expect(
+    "128 码点 emoji 回执整包保留",
+    result !== null && result.matches.length === 1 && result.truncated === false
+      && result.matches[0].threadId === emoji128 && result.matches[0].itemId === emoji128
+      && result.matches[0].threadTitle === emoji128 && result.matches[0].snippet === emoji128
+      && result.matches[0].onBranch === true,
+  );
+}
 
 console.log(`PASS ${passed}`);
 """
 
 FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     "const ID_LIMIT = 200;",
     "const TITLE_LIMIT = 4096;",
     "const SNIPPET_LIMIT = 4096;",
     "export const SEARCH_MATCH_LIMIT = 200;",
     'const ROLES: ReadonlySet<string> = new Set(["user", "agent", "tool"]);',
     "function boundedText(value: unknown, limit: number): value is string {",
-    'return typeof value === "string" && value.length > 0 && value.length <= limit;',
+    'if (typeof value !== "string") return false;',
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= limit;",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
     "const raw = value as Record<string, unknown>;",
     "if (!boundedText(raw.threadId, ID_LIMIT)) return null;",
-    'if (typeof raw.threadTitle !== "string" || raw.threadTitle.length > TITLE_LIMIT) return null;',
+    'if (typeof raw.threadTitle !== "string" || codePointLength(raw.threadTitle) > TITLE_LIMIT) return null;',
     "if (!boundedText(raw.itemId, ID_LIMIT)) return null;",
     'if (typeof raw.role !== "string" || !ROLES.has(raw.role)) return null;',
-    'if (typeof raw.snippet !== "string" || raw.snippet.length > SNIPPET_LIMIT) return null;',
+    'if (typeof raw.snippet !== "string" || codePointLength(raw.snippet) > SNIPPET_LIMIT) return null;',
     'if (raw.onBranch !== undefined && typeof raw.onBranch !== "boolean") return null;',
     'role: raw.role as ThreadSearchMatch["role"],',
     '...(typeof raw.onBranch === "boolean" ? { onBranch: raw.onBranch } : {}),',
@@ -202,10 +273,10 @@ ORDERED = (
         "export function threadSearchMatchOf(value: unknown): ThreadSearchMatch | null {",
         'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
         "if (!boundedText(raw.threadId, ID_LIMIT)) return null;",
-        'if (typeof raw.threadTitle !== "string" || raw.threadTitle.length > TITLE_LIMIT) return null;',
+        'if (typeof raw.threadTitle !== "string" || codePointLength(raw.threadTitle) > TITLE_LIMIT) return null;',
         "if (!boundedText(raw.itemId, ID_LIMIT)) return null;",
         'if (typeof raw.role !== "string" || !ROLES.has(raw.role)) return null;',
-        'if (typeof raw.snippet !== "string" || raw.snippet.length > SNIPPET_LIMIT) return null;',
+        'if (typeof raw.snippet !== "string" || codePointLength(raw.snippet) > SNIPPET_LIMIT) return null;',
         'if (raw.onBranch !== undefined && typeof raw.onBranch !== "boolean") return null;',
         'role: raw.role as ThreadSearchMatch["role"],',
         '...(typeof raw.onBranch === "boolean" ? { onBranch: raw.onBranch } : {}),',
@@ -283,11 +354,14 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 
 def _rewrite(source: str) -> str:
+    shared = (ROOT / SHARED).as_uri()
     rewritten = "".join(
         line for line in source.splitlines(keepends=True) if not line.startswith("import type ")
-    )
+    ).replace('from "@boss-harness/shared"', f'from "{shared}"')
     if "import type" in rewritten:
         raise ValueError(f"{RESULT} 的导入结构已变化，需要更新改写")
+    if "@boss-harness/shared" in rewritten:
+        raise ValueError(f"{RESULT} 的共享包导入未能改写")
     return rewritten
 
 
@@ -304,6 +378,11 @@ def _check_structure(source: str, session: str, dialog: str,
         raise ValueError(f"{RESULT} 的截断标记只能取显式 true")
     if "if (!match) continue;" in source:
         raise ValueError(f"{RESULT} 的单条命中非法时必须拒绝整包回执")
+    if any(fragment in source for fragment in ("value.length", "raw.threadTitle.length", "raw.snippet.length")):
+        raise ValueError(f"{RESULT} 的标识与文本上限必须按 Unicode 码点，不能按 UTF-16 码元")
+    if source.count("codePointLength(") != 3:
+        raise ValueError(f"{RESULT} 必须在标识、标题与片段校验中各调用一次 codePointLength")
+    checked += 2
     # 分支标记只能取显式布尔：真假值判断会把缺失字段当成「其他分支」。
     if source.count('raw.onBranch === "boolean"') != 1 or "raw.onBranch === false" in source:
         raise ValueError(f"{RESULT} 的 onBranch 只能按显式布尔传递")
@@ -364,8 +443,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_thread_search_result.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_thread_search_result.py")
-    if "共 82 项结构、35 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_thread_search_result.py 检查 82 项结构、35 项行为")
+    if "共 87 项结构、42 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_thread_search_result.py 检查 87 项结构、42 项行为")
     return 2
 
 
