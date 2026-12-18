@@ -329,10 +329,9 @@ export async function unarchiveThread(threadId: string): Promise<void> {
 }
 
 async function setThreadArchived(threadId: string, archived: boolean): Promise<void> {
-  const api = bridge();
-  if (!api) throw new Error("本地 Harness 未连接");
   const method = archived ? ClientMethods.threadArchive : ClientMethods.threadUnarchive;
-  const response = await api.request<ThreadArchiveResponse>(method, { threadId });
+  // 归档 / 恢复在主进程保留结构化错误；必须解包后再校验回执，不能把错误封装当成畸形成功响应。
+  const response = await contextRequest<ThreadArchiveResponse>(method, { threadId });
   if (!response?.thread || response.thread.id !== threadId || response.thread.archived !== archived) {
     throw new Error(archived ? "归档会话响应无法识别" : "恢复会话响应无法识别");
   }
@@ -490,9 +489,8 @@ export async function listQueue(threadId: string): Promise<QueuePage> {
 
 /** 仅内核声明 `queueUpdate` 后调用；只改写仍在排队（queued）的正文。 */
 export async function updateQueuedItem(threadId: string, queueId: string, input: string): Promise<QueueItem> {
-  const api = bridge();
-  if (!api) throw new Error("本地 Harness 未连接");
-  const response = await api.request<QueueItemResponse>(ClientMethods.queueUpdate, { threadId, queueId, input });
+  // 内核可能已持久化新正文；结构化拒绝与回执未知要由调用方分开处理。
+  const response = await contextRequest<QueueItemResponse>(ClientMethods.queueUpdate, { threadId, queueId, input });
   return requireQueueItem(response);
 }
 
@@ -695,9 +693,8 @@ export async function reconnectHarness(): Promise<HarnessStatus> {
 
 /** 从指定回合分叉新会话。失败不吞掉：调用方要用真实原因提示，而不是猜「回合未结束」。 */
 export async function forkThread(threadId: string, turnId: string): Promise<SessionItem> {
-  const api = bridge();
-  if (!api) throw new Error("本地 Harness 未连接");
-  const response = await api.request<ThreadReadResponse>(ClientMethods.threadFork, { threadId, turnId });
+  // 分叉可能已提交；先解包 `__harnessRpcError`，再按回执形状判定成功或结果未确认。
+  const response = await contextRequest<ThreadReadResponse>(ClientMethods.threadFork, { threadId, turnId });
   const thread = threadSummaryOf(response?.thread);
   if (!thread) throw new Error("分支响应无法识别");
   return { id: thread.id, title: thread.title, timeAgo: "刚刚", status: "idle", projectId: HARNESS_PROJECT_ID,

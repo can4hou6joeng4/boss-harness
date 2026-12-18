@@ -1,3 +1,11 @@
+## 0.2.0-rc.1360 - 2026-12-19
+
+- 提交型 RPC 保留错误语义并区分结果未确认（[Issue #4844](https://github.com/can4hou6joeng4/boss-harness/issues/4844)）：主进程 `rpcErrors.ts` 为 `thread/archive`、`thread/unarchive`、`thread/fork`、`queue/update`、`skills/create`、`skills/write`、`skills/delete` 与 `context/instructions/write` 保留结构化 `HarnessRpcError`；渲染层归档 / 恢复、分叉与队列改写改经 `contextRequest()` 解包 `__harnessRpcError`，不再把错误封装当作畸形成功回执。
+- 失败提示只在 `rpcError === true` 的明确拒绝时断言未生效（未归档 / 仍未恢复 / 名称保持不变 / 创建失败）；断连、超时、IPC 失败、提交后响应丢失或回执无法解析时统一显示「结果尚未确认」，并重读会话列表、队列、技能目录或工作区说明；归档 / 恢复、重命名、分叉、队列编辑、技能新建 / 修改 / 删除与畸形回执均接入重读，避免诱导重复提交。
+- 回归与文档：新增 `scripts/check_commit_rpc_failure.py`（47 项结构、103 项行为），用 Node 24 与可切换假宿主覆盖 9 个提交型方法的成功、明确拒绝、提交后响应丢失、断连 / 超时与畸形回执，并核对 9 组失败文案；`scripts/check_queue_edit_drafts.py` 扩至 22 项结构、28 项行为，覆盖明确拒绝、未确认文案与重读回调。同步 `docs/DESKTOP_GUIDE.md`、`docs/TECHNICAL_REFERENCE.md` 与 CI 工作流；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证（#4844）：定向运行新增与受影响的检查、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check` 通过。仅使用本地假宿主、合成会话与临时目录，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1360` 和 Python `0.2.0rc1360`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1325 - 2026-12-18
 
 - 延迟推送先忽略已销毁窗口（[Issue #4904](https://github.com/can4hou6joeng4/boss-harness/issues/4904)）：`sendToTrustedMainFrameWhenLoaded()` 此前在检查窗口销毁状态前就读取 `window.webContents.isLoadingMainFrame()`。Electron 45.7.0 中窗口销毁后访问 `window.webContents` 会抛出 `TypeError: Object has been destroyed`，与“销毁窗口不会抛出”的文档承诺不符。现在先检查 `window.isDestroyed()`，在 `try/catch` 中获取 `webContents`，再检查其销毁状态，并在注册、加载查询与 `did-finish-load` 交付全程复用同一引用；销毁竞态下静默返回，不注册监听、不发送。

@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import type { QueueItem } from "@boss-harness/protocol";
-import { harnessErrorText } from "./harnessBridge";
+import { queueUpdateFailureNotice } from "./commitFailure";
 
 /** 一条排队消息的未保存编辑：条目快照用于条目移出队列后仍可核对与复制。 */
 export interface QueueEditDraft {
@@ -34,7 +34,10 @@ function createEditor() {
     setEditError: (editError: string) => {
       if (editError !== state.editError) update({ ...state, editError });
     },
-    saveEditing: async (write: (draft: QueueEditDraft) => Promise<unknown>) => {
+    saveEditing: async (
+      write: (draft: QueueEditDraft) => Promise<unknown>,
+      options?: { onUnconfirmed?: () => void },
+    ) => {
       const submitted = state.editing;
       // 同步持有锁：通知切回后的新组件也不能在原回执到达前再次提交。
       if (!submitted || state.saving) return;
@@ -44,7 +47,10 @@ function createEditor() {
         // 即使没有任何组件订阅，成功仍须清除原会话草稿，避免下次打开复活旧正文。
         update({ editing: null, saving: false, editError: "" });
       } catch (cause) {
-        update({ ...state, saving: false, editError: `保存失败：${harnessErrorText(cause)}。草稿仍保留在编辑框中。` });
+        const failure = queueUpdateFailureNotice(cause);
+        update({ ...state, saving: false, editError: failure.notice });
+        // 明确拒绝说明正文没有改写；其余情况可能已经持久化，由面板重读队列核对。
+        if (!failure.rejected) options?.onUnconfirmed?.();
       }
     },
   };

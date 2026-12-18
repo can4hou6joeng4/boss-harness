@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "@boss-harness/shared";
 import type { SkillDescriptor, SkillReadResponse } from "@boss-harness/protocol";
-import { harnessErrorText, writeSkill } from "../data/harnessBridge";
+import { writeSkill } from "../data/harnessBridge";
+import { skillMutationFailureNotice } from "../data/commitFailure";
 import { skillDescriptorOf } from "../data/skillCatalog";
 import { skillDialogCloseIntent } from "../data/skillEditorClose";
 import { shouldFocusSkillSubmit } from "../data/skillSubmitFocus";
@@ -14,6 +15,8 @@ interface Props {
   root: string | null;
   onClose: () => void;
   onSaved: (skill: SkillDescriptor) => void;
+  /** 结果未确认时重读技能目录；保存可能已经写入，不能直接重复提交。 */
+  onUnconfirmed?: () => void;
 }
 
 const LIMIT_BYTES = 64 * 1024;
@@ -70,12 +73,16 @@ export function EditSkillDialog(props: Props) {
       // 回执来自进程边界：形状与归属都必须成立，错配 id 不能写成「已保存技能 X」。
       const skill = skillDescriptorOf(result?.skill);
       if (!skill || skill.id !== props.skill.id) {
-        setError("内核返回的修改结果无法识别；请关闭后重新读取技能确认。");
+        // 回执无法核对时不能断言保存失败；重读目录确认正文是否已经落盘。
+        setError("保存结果尚未确认：内核返回的修改结果无法识别。正在重新读取技能目录；请以目录中的摘要与正文为准，请勿重复保存。");
+        props.onUnconfirmed?.();
         return;
       }
       props.onSaved(skill);
     } catch (cause) {
-      setError(`修改技能失败：${harnessErrorText(cause)}`);
+      const failure = skillMutationFailureNotice("write", cause);
+      setError(failure.notice);
+      if (!failure.rejected) props.onUnconfirmed?.();
     } finally {
       setSaving(false);
     }
