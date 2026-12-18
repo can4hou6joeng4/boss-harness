@@ -1,3 +1,10 @@
+## 0.2.0-rc.1290 - 2026-12-18
+
+- 同步 [项目状态](docs/STATUS.md) 的 rc.1289 发布记录与复验范围（[Issue #4757](https://github.com/can4hou6joeng4/boss-harness/issues/4757)）：远程 annotated tag（对象 `9bb123f5bd7a0d839427f024f6773fa6d9466146`）指向发布提交 `e448f478ff6c991bef0486caf260ceab3daee99b`，发布准备见 Issue #4754 / PR #4756，PR 最新 head 八项检查、主干 Build（50286568433）与 Dependency Graph（50286576510）通过。四项资产回下载后与发布构建逐字节一致；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致且各为 65 个条目，无 `__pycache__` / `.pyc`；正式分发包与远程回下载产物分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1289`，禁用模型自检为 `ok=true`、5 项检查与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 367 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。
+- 「已具备」补充本批稳定能力：任务读取保留结算失败恢复原因；回合树对损坏叶指针沿用有效分支；分支分页字段按 Unicode 码点校验长度；超长用量数字串不再中断模型流；发布资产清单拒绝不安全归档成员。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前状态同步分支执行 `check_versions.py`、`check_status_stability.py`、`check_docs_links.py`、`check_readme_stability.py`、`check_release_docs.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1290`）、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过。
+- 源码候选更新为 npm `0.2.0-rc.1290` 和 Python `0.2.0rc1290`。本条为发布后状态同步，不代表另一次发布，也不改变运行时行为或协议。
+
 ## 0.2.0-rc.1289 - 2026-12-18
 
 - 准备自实际预发布 [`v0.2.0-rc.1282`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1282) 以来的候选交付，聚合 rc.1283–rc.1288 的六次源码合入：rc.1283 同步 rc.1282 发布状态与复验记录（[Issue #4731](https://github.com/can4hou6joeng4/boss-harness/issues/4731)）；rc.1284 任务读取保留结算失败恢复原因（[Issue #4733](https://github.com/can4hou6joeng4/boss-harness/issues/4733)）；rc.1285 回合树对损坏叶指针沿用有效分支（[Issue #4735](https://github.com/can4hou6joeng4/boss-harness/issues/4735)）；rc.1286 分支分页字段按 Unicode 码点校验长度（[Issue #4737](https://github.com/can4hou6joeng4/boss-harness/issues/4737)）；rc.1287 超长用量数字串不再中断模型流（[Issue #4739](https://github.com/can4hou6joeng4/boss-harness/issues/4739)）；rc.1288 发布资产清单拒绝不安全归档成员（[Issue #4741](https://github.com/can4hou6joeng4/boss-harness/issues/4741)）。其中 rc.1284–rc.1288 为 5 项用户可见修复，rc.1283 为发布后状态同步。范围与验收见 [Issue #4754](https://github.com/can4hou6joeng4/boss-harness/issues/4754)。
