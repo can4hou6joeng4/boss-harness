@@ -12,6 +12,7 @@ const PRESERVED: ReadonlySet<string> = new Set([
   "context/compact/start",
   "context/edit",
   "context/edit/read",
+  "context/instructions/write",
   "queue/add",
   "queue/steer",
   "queue/remove",

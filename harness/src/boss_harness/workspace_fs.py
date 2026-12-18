@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import errno
+import hashlib
 import os
 from pathlib import Path
 import stat
@@ -38,6 +39,16 @@ class FileRead:
     status: str
     data: bytes = b""
     size: int = 0
+
+
+@dataclass(frozen=True)
+class FileSnapshot:
+    """有界普通文件快照：正文前缀与完整原始字节摘要均受上限约束。"""
+
+    status: str
+    data: bytes = b""
+    size: int = 0
+    digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -317,6 +328,69 @@ def read_regular_file(parent_fd: int, name: str, max_bytes: int) -> FileRead:
         if error.errno == errno.ELOOP:
             return FileRead("not_regular")
         return FileRead("unreadable")
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def read_regular_file_snapshot(parent_fd: int, name: str, max_content_bytes: int,
+                               max_digest_bytes: int) -> FileSnapshot:
+    """从已打开目录读取普通文件摘要与有界正文前缀。
+
+    文件总字节数不超过 ``max_digest_bytes`` 时返回完整原始字节 SHA-256；
+    超过摘要上限或读取期间增长时立即返回 ``too_large`` 且不继续扫描 EOF。
+    """
+    _require_supported()
+    _validate_component(name)
+    if max_content_bytes < 0 or max_digest_bytes < max_content_bytes:
+        raise WorkspacePathError("invalid")
+    try:
+        observed = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return FileSnapshot("missing")
+    except OSError as error:
+        translated = _translate_os_error(error)
+        return FileSnapshot("missing" if translated.reason == "missing" else "unreadable")
+    if not stat.S_ISREG(observed.st_mode):
+        return FileSnapshot("not_regular")
+    if observed.st_size > max_digest_bytes:
+        return FileSnapshot("too_large", size=observed.st_size)
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    descriptor = -1
+    try:
+        descriptor = os.open(name, flags, dir_fd=parent_fd)
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode):
+            return FileSnapshot("not_regular")
+        if (opened.st_dev, opened.st_ino) != (observed.st_dev, observed.st_ino):
+            return FileSnapshot("unreadable")
+        if opened.st_size > max_digest_bytes:
+            return FileSnapshot("too_large", size=opened.st_size)
+        digest = hashlib.sha256()
+        prefix = bytearray()
+        total = 0
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            while total <= max_digest_bytes:
+                wanted = min(64 * 1024, max_digest_bytes + 1 - total)
+                chunk = handle.read(wanted)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_digest_bytes:
+                    return FileSnapshot("too_large", size=total)
+                digest.update(chunk)
+                remaining = max_content_bytes - len(prefix)
+                if remaining > 0:
+                    prefix.extend(chunk[:remaining])
+        return FileSnapshot("too_large" if total > max_content_bytes else "ok",
+                            data=bytes(prefix), size=total, digest=digest.hexdigest())
+    except FileNotFoundError:
+        return FileSnapshot("missing")
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            return FileSnapshot("not_regular")
+        return FileSnapshot("unreadable")
     finally:
         if descriptor >= 0:
             os.close(descriptor)

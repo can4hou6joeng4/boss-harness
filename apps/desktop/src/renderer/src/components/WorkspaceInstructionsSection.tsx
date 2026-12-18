@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "@boss-harness/shared";
 import type { WorkspaceInstructionsState, WorkspaceInstructionsText } from "@boss-harness/protocol";
 import { harnessErrorText, readWorkspaceInstructions } from "../data/harnessBridge";
-import { workspaceInstructionBytesOf, workspaceInstructionStatusOf } from "../data/workspaceInstructions";
+import { workspaceInstructionBytesOf, workspaceInstructionDigestOf, workspaceInstructionStatusOf } from "../data/workspaceInstructions";
 import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 import { WorkspaceInstructionsEditor } from "./WorkspaceInstructionsEditor";
 
@@ -54,6 +54,7 @@ export function WorkspaceInstructionsSection(props: WorkspaceInstructionsSection
       if (!active) return;
       if (!value || typeof value.path !== "string" || workspaceInstructionStatusOf(value.status) === null
         || workspaceInstructionBytesOf(value.bytes) === undefined
+        || workspaceInstructionDigestOf(value.digest) === undefined
         || typeof value.limitBytes !== "number" || !Number.isSafeInteger(value.limitBytes) || value.limitBytes < 0) {
         setError("内核返回的工作区说明状态无法识别。");
         return;
