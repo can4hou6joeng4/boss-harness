@@ -1,3 +1,10 @@
+## 0.2.0-rc.1275 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1268`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1268) 以来的候选交付，聚合 rc.1269–rc.1274 的六次源码合入：rc.1269 同步 rc.1268 发布状态与复验记录；rc.1270 审批截止时间改为严格 ISO 解析；rc.1271 审批期限换算溢出防护；rc.1272 上下文回执按 Unicode 码点校验字段长度；rc.1273 分支摘要标识按 Unicode 码点校验长度；rc.1274 摘要任务标识按 Unicode 码点校验长度。其中 rc.1270–rc.1274 为 5 项用户可见修复，rc.1269 为发布后状态同步。范围与验收见 [Issue #4715](https://github.com/can4hou6joeng4/boss-harness/issues/4715)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1275`）、`npm run typecheck`、`npm run build`、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1275` 和 Python `0.2.0rc1275`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1274 - 2026-12-18
 
 - 摘要任务标识按 Unicode 码点校验长度（[Issue #4713](https://github.com/can4hou6joeng4/boss-harness/issues/4713)）：`apps/desktop/src/renderer/src/data/contextJob.ts` 的 `isId()` 此前用 JavaScript `String.length`（UTF-16 码元）对照 200 上限，而内核恢复路径对 `turnId`、`firstKeptItemId`、`targetTurnId`、`fromTurnId` 使用 Python `len()` 限长 128 个 Unicode 码点，`abandonedTurnIds` 每项 128 码点且合计最多 4096 码点，并按字符串恢复 `throughTurnId`。真实 `ApplicationService` 从持久事件恢复后，`context/read.compactionJob` 返回终态引用，`context/compact/read` 原样返回 128 个 emoji 的合法标识（128 码点 / 256 UTF-16 码元），旧桌面 `contextJobOf()` 却因 UTF-16 长度超限把整份已结束任务判为 `null`，使上下文面板提示详情无法识别，分支摘要任务同样被 `branchJobOf()` 丢弃。现在 `isId()` 改用共享 `codePointLength()`；200 / 201 个 Unicode 码点的本地上限、空串 / `null` / 非字符串规则、`JOB_ID_PATTERN`、可选字段缺失语义、10000 项废弃回合上限与返回字段顺序不变。协议字段、内核逻辑、工具允许清单、审批与招聘平台边界不变。
