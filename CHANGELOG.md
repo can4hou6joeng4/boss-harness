@@ -1,3 +1,10 @@
+## 0.2.0-rc.1260 - 2026-12-18
+
+- 附件读取失败原因按 Unicode 码点截断（[Issue #4685](https://github.com/can4hou6joeng4/boss-harness/issues/4685)）：`apps/desktop/src/renderer/src/data/attachmentRead.ts` 的 `failureReason()` 此前把去除首尾空白后的 `Error.message` 或字符串交给共享 `safeSlice(..., 80)`，按 UTF-16 码元预算截断；80 / 81 / 100 个 emoji 的失败原因只剩 40 个 emoji，79 个 ASCII 加一个 emoji 的合法 80 码点原因反而丢掉尾部 emoji。现在改用共享 `codePointLength()` 判断 80 个 Unicode 码点上限，超限时用本地 `sliceCodePoints()` 保留前 80 个码点，不补省略号、不切开代理对；80 码点及以内原样保留，失败原因归一化、单个失败隔离、成功项顺序与提示文案不变。
+- `scripts/check_attachment_read_text.py` 固定共享 `codePointLength()`、本地 `sliceCodePoints()` 与 80 码点上限，反向断言禁止退回 `safeSlice` 或对原因使用 `.length`；行为侧在临时目录加载真实模块，把 Node 24 用例由 19 项扩充到 37 项，新增 80 / 81 / 100 个 emoji、80 / 81 个 CJK、79 个 ASCII 加 emoji、混合边界、首尾空白与 80 个 emoji 的提示渲染；结构由 19 项增至 31 项。同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md`。
+- 验证：修复前真实模块把 100 个 emoji 截成 40 个、把 79 个 ASCII 加 1 个 emoji 截成 79 个 ASCII；修复后 80 码点原样保留，81 / 100 个 emoji 与混合文本保留前 80 个码点、代理对完整。`python3 scripts/check_attachment_read_text.py`（31 项结构、37 项行为）与隔离变异探针通过；完整 367 项 `npm run check`（版本输出 `0.2.0rc1260`）、`npm run typecheck`、`npm run build`、版本与文档守卫和 `git diff --check` 通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1260` 和 Python `0.2.0rc1260`。本条不代表已发布。
+
 ## 0.2.0-rc.1259 - 2026-12-18
 
 - 上下文编辑回执的身份、正文与不可编辑原因按 Unicode 码点校验和截断（[Issue #4683](https://github.com/can4hou6joeng4/boss-harness/issues/4683)）：`apps/desktop/src/renderer/src/data/contextEdit.ts` 的 `isText()` / `isId()` 此前用 `.length` 按 UTF-16 码元对照 2,000,000 / 200 上限，`reason` 经共享 `safeSlice(..., 4096)` 按 UTF-16 码元截断；101 / 200 个 emoji 的匹配身份被误拒绝，2,000,000 个 emoji 的原文被误拒绝，4096 个 emoji 的原因只剩 2048 个。现在三处均改用共享 `codePointLength()`，`isText()` 按 0–2,000,000 个 Unicode 码点校验，`isId()` 按 1–200 个 Unicode 码点校验，`reason` 保留先 `trim()`、空白按缺失处理的语义，非空时用本地 `sliceCodePoints()` 按 Unicode 码点最多保留 4096 个，不补省略号、不切开代理对；身份不一致、来源摘要 64 位小写十六进制、`currentText` 可为 `null`、`canEdit` / `excluded` 显式布尔、未知字段丢弃与固定错误文案保持不变。

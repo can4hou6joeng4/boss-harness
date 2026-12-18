@@ -21,14 +21,20 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
     "/** 附件读取：逐个文件读取文本，单个失败不拖累同批其余文件，并把原因带回界面。 */",
-    'import { safeSlice } from "@boss-harness/shared";',
+    'import { codePointLength } from "@boss-harness/shared";',
     "export interface ReadAttachment { id: string; name: string; text: string; size: number }",
     "export interface AttachmentFailure { name: string; reason: string }",
     "const MAX_REASON_LENGTH = 80;",
     "const MAX_LISTED_FAILURES = 3;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "function failureReason(error: unknown): string {",
     'const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";',
-    'return trimmed ? safeSlice(trimmed, MAX_REASON_LENGTH) : "无法读取";',
+    "const trimmed = message.trim();",
+    'if (!trimmed) return "无法读取";',
+    "return codePointLength(trimmed) > MAX_REASON_LENGTH",
+    "? sliceCodePoints(trimmed, MAX_REASON_LENGTH)",
+    ": trimmed;",
     "export async function readTextAttachments(",
     "return { added: { id: makeId(), name: file.name, text: await file.text(), size: file.size } };",
     'if ("added" in result) added.push(result.added);',
@@ -44,6 +50,8 @@ FRAGMENTS = (
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { readTextAttachments, attachmentFailureNotice } = await import(pathToFileURL(process.argv[1]).href);
+const E = "🙂";
+const C = "中";
 let counter = 0;
 const makeId = () => `id-${++counter}`;
 const file = (name, text, size, error) => ({
@@ -73,9 +81,26 @@ const result = {
     await run([file("bad.txt", "", 0, 42)]),
     await run([file("bad.txt", "", 0, new Error(""))]),
     await run([file("bad.txt", "", 0, new Error("   "))]),
+    await run([file("bad.txt", "", 0, new Error("\t\n"))]),
+    await run([file("bad.txt", "", 0, new Error("x".repeat(80)))]),
+    await run([file("bad.txt", "", 0, new Error("x".repeat(81)))]),
     await run([file("bad.txt", "", 0, new Error("x".repeat(100)))]),
-    await run([file("bad.txt", "", 0, new Error("🙂".repeat(100)))]),
-    await run([file("bad.txt", "", 0, new Error("x".repeat(79) + "🙂"))]),
+    await run([file("bad.txt", "", 0, new Error(E.repeat(80)))]),
+    await run([file("bad.txt", "", 0, new Error(E.repeat(81)))]),
+    await run([file("bad.txt", "", 0, new Error(E.repeat(100)))]),
+    await run([file("bad.txt", "", 0, new Error(C.repeat(80)))]),
+    await run([file("bad.txt", "", 0, new Error(C.repeat(81)))]),
+    await run([file("bad.txt", "", 0, new Error("x".repeat(79) + E))]),
+    await run([file("bad.txt", "", 0, new Error("x".repeat(78) + E + "y"))]),
+    await run([file("bad.txt", "", 0, new Error("x".repeat(78) + E + "yz"))]),
+    await run([file("bad.txt", "", 0, new Error("x".repeat(79) + E + "y"))]),
+    await run([file("bad.txt", "", 0, new Error(E.repeat(79) + "x"))]),
+    await run([file("bad.txt", "", 0, new Error(E.repeat(79) + "xy"))]),
+    await run([file("bad.txt", "", 0, new Error(C.repeat(79) + E))]),
+    await run([file("bad.txt", "", 0, new Error(C.repeat(79) + E + "y"))]),
+    await run([file("bad.txt", "", 0, new Error("  " + E.repeat(81) + "  "))]),
+    await run([file("bad.txt", "", 0, new Error("  " + "x".repeat(79) + E + "\n"))]),
+    await run([file("bad.txt", "", 0, new Error(" 权限不足 "))]),
     await run([file("b.txt", "", 0, new Error("b")), file("a.txt", "", 0, new Error("a"))]),
     await run([file("ok.txt", "data", 4), file("bad1.txt", "", 0, new Error("e1")), file("bad2.txt", "", 0, new Error("e2"))]),
   ],
@@ -86,10 +111,14 @@ const result = {
     notice([["a.txt", "x"], ["b.txt", "y"], ["c.txt", "z"]], 2),
     notice([["a.txt", "x"], ["b.txt", "y"], ["c.txt", "z"], ["d.txt", "w"]], 0),
     notice([["a.txt", "x"], ["b.txt", "y"], ["c.txt", "z"], ["d.txt", "w"], ["e.txt", "v"]], 1),
+    notice([["emoji.txt", E.repeat(80)]], 1),
   ],
 };
 process.stdout.write(JSON.stringify(result));
 """
+
+EMOJI = "🙂"
+CJK = "中"
 
 EXPECTED_READS = (
     {"added": [], "failures": []},
@@ -100,9 +129,26 @@ EXPECTED_READS = (
     {"added": [], "failures": [["bad.txt", "无法读取"]]},
     {"added": [], "failures": [["bad.txt", "无法读取"]]},
     {"added": [], "failures": [["bad.txt", "无法读取"]]},
+    {"added": [], "failures": [["bad.txt", "无法读取"]]},
     {"added": [], "failures": [["bad.txt", "x" * 80]]},
-    {"added": [], "failures": [["bad.txt", "🙂" * 40]]},
-    {"added": [], "failures": [["bad.txt", "x" * 79]]},
+    {"added": [], "failures": [["bad.txt", "x" * 80]]},
+    {"added": [], "failures": [["bad.txt", "x" * 80]]},
+    {"added": [], "failures": [["bad.txt", EMOJI * 80]]},
+    {"added": [], "failures": [["bad.txt", EMOJI * 80]]},
+    {"added": [], "failures": [["bad.txt", EMOJI * 80]]},
+    {"added": [], "failures": [["bad.txt", CJK * 80]]},
+    {"added": [], "failures": [["bad.txt", CJK * 80]]},
+    {"added": [], "failures": [["bad.txt", "x" * 79 + EMOJI]]},
+    {"added": [], "failures": [["bad.txt", "x" * 78 + EMOJI + "y"]]},
+    {"added": [], "failures": [["bad.txt", "x" * 78 + EMOJI + "y"]]},
+    {"added": [], "failures": [["bad.txt", "x" * 79 + EMOJI]]},
+    {"added": [], "failures": [["bad.txt", EMOJI * 79 + "x"]]},
+    {"added": [], "failures": [["bad.txt", EMOJI * 79 + "x"]]},
+    {"added": [], "failures": [["bad.txt", CJK * 79 + EMOJI]]},
+    {"added": [], "failures": [["bad.txt", CJK * 79 + EMOJI]]},
+    {"added": [], "failures": [["bad.txt", EMOJI * 80]]},
+    {"added": [], "failures": [["bad.txt", "x" * 79 + EMOJI]]},
+    {"added": [], "failures": [["bad.txt", "权限不足"]]},
     {"added": [], "failures": [["b.txt", "b"], ["a.txt", "a"]]},
     {"added": [["id-1", "ok.txt", "data", 4]], "failures": [["bad1.txt", "e1"], ["bad2.txt", "e2"]]},
 )
@@ -113,6 +159,7 @@ EXPECTED_NOTICES = (
     "未能读取 a.txt（x）、b.txt（y）、c.txt（z）；其余 2 个文件已添加。请重新选择这些文件。",
     "未能读取 a.txt（x）、b.txt（y）、c.txt（z）等 4 个文件。请重新选择这些文件。",
     "未能读取 a.txt（x）、b.txt（y）、c.txt（z）等 5 个文件；其余 1 个文件已添加。请重新选择这些文件。",
+    "未能读取 emoji.txt（" + EMOJI * 80 + "）；其余 1 个文件已添加。请重新选择该文件。",
 )
 LABELS = {"reads": "读取", "notices": "提示"}
 
@@ -182,13 +229,30 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_attachment_read_text.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_attachment_read_text.py")
-    if "共 19 项结构、19 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_attachment_read_text.py 检查 19 项结构、19 项行为")
+    if "共 31 项结构、37 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_attachment_read_text.py 检查 31 项结构、37 项行为")
     return 2
 
 
 def check_attachment_read_text() -> tuple[int, int]:
-    structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    target = _read(TARGET)
+    structure = _expect(FRAGMENTS, target, TARGET)
+    if "safeSlice" in target:
+        raise ValueError(f"{TARGET} 的失败原因必须按 Unicode 码点处理，不能退回 safeSlice")
+    structure += 1
+    if "trimmed.length" in target or "message.length" in target:
+        raise ValueError(f"{TARGET} 不得按 UTF-16 码元校验或截断")
+    structure += 1
+    if target.count("codePointLength(") != 1:
+        raise ValueError(f"{TARGET} 必须在失败原因处调用一次 codePointLength")
+    structure += 1
+    if target.count("sliceCodePoints(") != 2:
+        raise ValueError(f"{TARGET} 应定义一次 sliceCodePoints 并调用一次")
+    structure += 1
+    for name, expected in (("MAX_REASON_LENGTH", 3), ("MAX_LISTED_FAILURES", 3)):
+        if target.count(name) != expected:
+            raise ValueError(f"{TARGET} 的 {name} 必须只定义一次并用于一次判断或截取")
+        structure += 1
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

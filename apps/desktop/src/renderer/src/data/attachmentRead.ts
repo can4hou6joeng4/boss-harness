@@ -1,5 +1,5 @@
 /** 附件读取：逐个文件读取文本，单个失败不拖累同批其余文件，并把原因带回界面。 */
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
 export interface ReadAttachment { id: string; name: string; text: string; size: number }
 export interface AttachmentFailure { name: string; reason: string }
@@ -7,10 +7,17 @@ export interface AttachmentFailure { name: string; reason: string }
 const MAX_REASON_LENGTH = 80;
 const MAX_LISTED_FAILURES = 3;
 
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
 function failureReason(error: unknown): string {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const trimmed = message.trim();
-  return trimmed ? safeSlice(trimmed, MAX_REASON_LENGTH) : "无法读取";
+  if (!trimmed) return "无法读取";
+  return codePointLength(trimmed) > MAX_REASON_LENGTH
+    ? sliceCodePoints(trimmed, MAX_REASON_LENGTH)
+    : trimmed;
 }
 
 export async function readTextAttachments(
