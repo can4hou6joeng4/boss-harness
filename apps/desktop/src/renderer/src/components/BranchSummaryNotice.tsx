@@ -2,13 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import type { Ref } from "react";
 import { IconCheck, IconClock, IconClose } from "./Icons";
 import type { ContextBranchSummary, ContextCompactJob } from "@boss-harness/protocol";
-import { formatCount, safeSlice } from "@boss-harness/shared";
+import { codePointLength, formatCount } from "@boss-harness/shared";
 import { readBranchSummary } from "../data/harnessBridge";
+
+const BRANCH_SUMMARY_ERROR_LIMIT = 300;
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
 
 function readError(error: unknown): string {
   const value = error && typeof error === "object" ? error as { code?: unknown; message?: unknown; data?: unknown } : null;
   const data = value?.data && typeof value.data === "object" ? value.data as Record<string, unknown> : null;
-  const message = typeof value?.message === "string" ? safeSlice(value.message, 300) : "无法读取本地内核响应";
+  const message = typeof value?.message === "string"
+    ? (codePointLength(value.message) > BRANCH_SUMMARY_ERROR_LIMIT
+      ? sliceCodePoints(value.message, BRANCH_SUMMARY_ERROR_LIMIT)
+      : value.message)
+    : "无法读取本地内核响应";
   const code = typeof value?.code === "number" ? `内核 ${value.code}${typeof data?.code === "string" ? ` / ${data.code}` : ""}` : "";
   return code ? `${message}（${code}）` : message;
 }

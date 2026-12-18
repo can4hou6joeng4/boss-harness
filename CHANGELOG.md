@@ -1,3 +1,10 @@
+## 0.2.0-rc.1266 - 2026-12-18
+
+- 分支摘要读取失败原因按 Unicode 码点截断（[Issue #4697](https://github.com/can4hou6joeng4/boss-harness/issues/4697)）：`apps/desktop/src/renderer/src/components/BranchSummaryNotice.tsx` 的 `readError()` 此前把 `value.message` 交给共享 `safeSlice(..., 300)`，按 UTF-16 码元预算截断；300 / 301 个 emoji 的失败原因只显示 150 个 emoji，299 个 ASCII 加 1 个 emoji 的合法 300 码点原因反而丢掉尾部 emoji。现在改用共享 `codePointLength()` 判断 300 个 Unicode 码点上限，超限时用本地 `sliceCodePoints()` 保留前 300 个，不补省略号、不切开代理对；保留非字符串回退「无法读取本地内核响应」、数字 `code` 与字符串 `data.code` 的「内核 code / data.code」附加格式及既有展示外壳。
+- 扩展 `scripts/check_branch_summaries.py`：固定共享 `codePointLength()` 导入、本地 `sliceCodePoints()`、300 码点上限与两处调用，反向断言禁止退回 `safeSlice` 或对消息使用 `.length`，并要求上限只定义一次并用于判断与截取；行为侧在临时目录加载真实 `branchSummaries.ts` 核对 26 项既有条目与数组复制用例，并用 TypeScript AST 提取、执行真实 `readError()` 核对新增 28 项用例，覆盖非法输入与空白、300 / 301 码点的 ASCII、emoji、CJK 与混合文本、不补省略号、代理对完整性、数字 `code` 与字符串 `data.code` 后缀、零值 code 与无 code 回退；结构由 21 项增至 38 项、行为由 26 项增至 54 项。同步 `scripts/check_format_count.py` 的导入断言、`docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md`。
+- 验证：修复前实测真实 `readError()` 把 300 / 301 个 emoji 的失败原因截成 150 个 emoji、把 `"a".repeat(299) + "😀"` 的合法 300 码点原因截成 299 个 ASCII；修复后 300 码点原样保留，301 码点按码点截断为 300 码点，emoji 输出 600 个 UTF-16 码元且代理对完整，`code` / `data.code` 后缀保持原格式。`python3 scripts/check_branch_summaries.py`（38 项结构、54 项行为）与 12 组隔离变异探针（均 exit 2）通过；完整 367 项 `npm run check`（版本输出 `0.2.0rc1266`）、`npm run typecheck`、`npm run build`、版本与文档守卫和 `git diff --check` 通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1266` 和 Python `0.2.0rc1266`。本条不代表已发布。
+
 ## 0.2.0-rc.1265 - 2026-12-18
 
 - 用量映射的重复标识提示按 Unicode 码点截断（[Issue #4695](https://github.com/can4hou6joeng4/boss-harness/issues/4695)）：`apps/desktop/src/renderer/src/data/usageMapping.ts` 的 `verifyUsageTurns()` 与 `summaryJobsOf()` 此前分别用共享 `safeSlice(turn.turnId, 40)` / `safeSlice(job.jobId, 40)` 生成重复标识错误提示，按 UTF-16 码元预算截断；45 个 emoji 的标识只显示前 20 个，39 个 ASCII 加 1 个 emoji 的合法 40 码点标识反而丢掉尾部 emoji。现在移除 `safeSlice`，新增本地 `sliceCodePoints()` 与 `DUPLICATE_ID_PREVIEW_LIMIT = 40`，两处重复提示均按 Unicode 码点保留前 40 个，不补省略号、不切开代理对；保留既有错误前缀、标识 1–128 码点校验、条目计数与 `formatCount` 文案，不改变内核、协议、工具允许清单、审批或真实招聘平台边界。
