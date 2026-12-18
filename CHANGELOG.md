@@ -1,3 +1,10 @@
+## 0.2.0-rc.1289 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1282`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1282) 以来的候选交付，聚合 rc.1283–rc.1288 的六次源码合入：rc.1283 同步 rc.1282 发布状态与复验记录（[Issue #4731](https://github.com/can4hou6joeng4/boss-harness/issues/4731)）；rc.1284 任务读取保留结算失败恢复原因（[Issue #4733](https://github.com/can4hou6joeng4/boss-harness/issues/4733)）；rc.1285 回合树对损坏叶指针沿用有效分支（[Issue #4735](https://github.com/can4hou6joeng4/boss-harness/issues/4735)）；rc.1286 分支分页字段按 Unicode 码点校验长度（[Issue #4737](https://github.com/can4hou6joeng4/boss-harness/issues/4737)）；rc.1287 超长用量数字串不再中断模型流（[Issue #4739](https://github.com/can4hou6joeng4/boss-harness/issues/4739)）；rc.1288 发布资产清单拒绝不安全归档成员（[Issue #4741](https://github.com/can4hou6joeng4/boss-harness/issues/4741)）。其中 rc.1284–rc.1288 为 5 项用户可见修复，rc.1283 为发布后状态同步。范围与验收见 [Issue #4754](https://github.com/can4hou6joeng4/boss-harness/issues/4754)。
+- 本发布准备 PR 只递增源码候选号、追加 CHANGELOG 与同步 `docs/USER_GUIDE.md` 的当前源码版本行，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1289`）、`npm run typecheck`、`npm run build`、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1289` 和 Python `0.2.0rc1289`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1288 - 2026-12-18
 
 - 发布资产清单拒绝不安全归档成员（[Issue #4741](https://github.com/can4hou6joeng4/boss-harness/issues/4741)）：`scripts/release_assets.py` 的 `verify_artifact_identity()` 此前在核对 wheel / sdist 时只读取包名与版本元数据，不校验归档成员；实测包含 `root/../../escaped` 符号链接的 sdist 仍以 exit 0 生成清单。现在在读取任何元数据前检查全部归档成员：拒绝绝对路径、Windows 盘符前缀、反斜杠、NUL 与其他 C0 / C1 控制字符、空路径以及空分量 / `.` / `..`；路径去除目录尾斜杠后按 NFC 规范化并以大小写不敏感方式拒绝重复成员；wheel 同时解析中央目录与 ZIP 本地文件头的 filename、UTF-8 标志和 `0x7075` Unicode Path 扩展，校验 CRC、UTF-8、目录标记与归一别名一致，拒绝符号链接、非常规文件 / 目录成员与多个顶层 `.dist-info`；sdist 只接受普通文件与目录，拒绝符号链接、硬链接、GNU / PAX sparse 与设备 / FIFO 等特殊成员，并要求每个成员位于文件名确定的唯一根目录内。合法 wheel / sdist 的内容与清单 schema 不变。
