@@ -34,7 +34,7 @@ DAMAGED_LOG = b'{"broken": \n'
 # 不符合会话 id 形状（12 位小写十六进制）的文件名，内核不当作会话日志。
 FOREIGN_NAMES = ("not-a-thread.jsonl", "a" * 13 + ".jsonl", "A" * 12 + ".jsonl")
 
-KERNEL_EXPECTED = 6
+KERNEL_EXPECTED = 8
 NODE_EXPECTED = 33
 
 NODE_SCRIPT = """\
@@ -267,10 +267,24 @@ def _kernel_checks() -> tuple[int, dict]:
             if _report(clean) != (0, []):
                 raise ValueError(f"没有损坏日志时内核应报告 0 与空列表，实际 {_report(clean)!r}")
             checked += 1
+            future = ids[0]
+            (root / f"{future}.jsonl").write_text(
+                json.dumps({"type": "session", "version": 3, "id": future}) + "\n",
+                encoding="utf-8")
+            versioned = service.on_config_read({})
+            if _report(versioned) != (1, [future]):
+                raise ValueError(
+                    f"版本不受支持的会话应登记为不可读，实际 {_report(versioned)!r}")
+            checked += 1
+            listed = service.on_thread_list({})
+            if listed != {"threads": [], "nextCursor": None}:
+                raise ValueError(f"版本不受支持的会话不得出现在列表，实际 {listed!r}")
+            checked += 1
             for thread_id in few:
                 (root / f"{thread_id}.jsonl").write_bytes(DAMAGED_LOG)
             few_response = service.on_config_read({})
-            if _report(few_response) != (len(few), few):
+            expected_few = [future, *few]
+            if _report(few_response) != (len(expected_few), expected_few):
                 raise ValueError(f"少量损坏日志应逐个按字典序列出，实际 {_report(few_response)!r}")
             checked += 1
             for thread_id in ids:
@@ -300,7 +314,7 @@ def _kernel_checks() -> tuple[int, dict]:
                 service.close()
     if checked != KERNEL_EXPECTED:
         raise ValueError(f"内核配置读取断言数量不符：{checked}")
-    payload = {"clean": clean, "few": few_response, "fewIds": few,
+    payload = {"clean": clean, "few": few_response, "fewIds": expected_few,
                "many": many, "manyIds": ids[:cap], "total": total}
     return checked, payload
 
@@ -343,8 +357,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_session_index_health.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_session_index_health.py")
-    if "共 43 项结构、39 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_session_index_health.py 检查 43 项结构、39 项行为")
+    if "共 43 项结构、41 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_session_index_health.py 检查 43 项结构、41 项行为")
     return 2
 
 

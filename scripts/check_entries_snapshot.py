@@ -73,12 +73,13 @@ CLASS_ORDER = (
     "data = _decode_session_record(raw_line, line_number=line_number)",
     "yield data",
 )
-# 快照投影：删除意图 → 索引读取与同源校验 → 可跳过回合 → 上限 50 → 逐回合字节
-# 预算与截断 → 损坏重建。
+# 快照投影：删除意图 → 会话头与版本校验 → 索引读取与同源校验 → 可跳过回合 →
+# 上限 50 → 逐回合字节预算与截断 → 损坏重建。
 PROJECTION_ORDER = (
     "def snapshot_projection(self, thread_id: str, *, include_turns: bool = True,",
     "if self._delete_intent_path(thread_id).exists():",
     'raise ValueError("会话正在删除，暂不可读取")',
+    "self.require_thread(thread_id)",
     '"SELECT id,metadata_json,indexed_size,indexed_mtime_ns FROM threads WHERE id=?"',
     'raise ValueError("会话不存在")',
     'raise ValueError("会话索引与日志不同步，请重试冻结快照")',
@@ -436,6 +437,45 @@ def _snapshot_source_checks() -> int:
             checked += _expect_error(
                 lambda: store.open_snapshot_source("000000000000"),
                 "会话不存在", "未知会话源")
+        finally:
+            store.close()
+    # 快照投影即使投影行与日志同源，也必须先按会话头版本失败关闭。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            malformed = "会话头第 1 行格式无效"
+            newer = "会话头版本较新，请使用兼容的应用版本"
+            cases = (
+                ("缺失", None, True, malformed),
+                ("null", None, False, malformed),
+                ("true", True, False, malformed),
+                ("false", False, False, malformed),
+                ("float", 2.0, False, malformed),
+                ("string", "2", False, malformed),
+                ("zero", 0, False, malformed),
+                ("one", 1, False, malformed),
+                ("three", 3, False, newer),
+                ("ninety-nine", 99, False, newer),
+            )
+            for label, version, missing, message in cases:
+                thread_id = store.create(f"快照版本{label}")["id"]
+                path = store.path_for(thread_id)
+                header = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+                if missing:
+                    header.pop("version", None)
+                else:
+                    header["version"] = version
+                path.write_text(
+                    json.dumps(header, ensure_ascii=False, separators=(",", ":")) + "\n",
+                    encoding="utf-8")
+                stat_result = path.stat()
+                with store._index.transaction() as connection:
+                    connection.execute(
+                        "UPDATE threads SET indexed_size=?,indexed_mtime_ns=? WHERE id=?",
+                        (stat_result.st_size, stat_result.st_mtime_ns, thread_id))
+                checked += _expect_error(
+                    lambda thread_id=thread_id: store.snapshot_projection(thread_id),
+                    message, f"快照投影非法版本{label}")
         finally:
             store.close()
     return checked

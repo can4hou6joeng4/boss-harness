@@ -350,6 +350,75 @@ def check_thread_page() -> int:
             checked += 1
         finally:
             store.close()
+    # 行为：版本不受支持的已索引与未索引会话都从列表排除并登记不可读；普通损坏
+    # 的已索引会话仍保留旧列表投影，不进入不可读集合。
+    with tempfile.TemporaryDirectory() as temporary:
+        sessions = Path(temporary) / "sessions"
+        store = SessionStore(sessions)
+        try:
+            healthy = store.create("健康")["id"]
+            future = store.create("未来版本")["id"]
+            malformed = store.create("格式错误")["id"]
+            damaged = store.create("常规损坏")["id"]
+            future_path = store.path_for(future)
+            malformed_path = store.path_for(malformed)
+            damaged_path = store.path_for(damaged)
+            for path, version in ((future_path, 3), (malformed_path, None)):
+                header = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+                header["version"] = version
+                path.write_text(
+                    json.dumps(header, ensure_ascii=False, separators=(",", ":")) + "\n",
+                    encoding="utf-8")
+            damaged_path.write_bytes(damaged_path.read_bytes() + b'{"broken": \n')
+            unindexed = "eeeeeeeeeeee"
+            unindexed_path = sessions / f"{unindexed}.jsonl"
+            unindexed_path.write_text(
+                json.dumps({"type": "session", "version": 9, "id": unindexed},
+                           ensure_ascii=False, separators=(",", ":")) + "\n",
+                encoding="utf-8")
+            future_bytes = future_path.read_bytes()
+            malformed_bytes = malformed_path.read_bytes()
+            unindexed_bytes = unindexed_path.read_bytes()
+        finally:
+            store.close()
+        reopened = SessionStore(sessions)
+        try:
+            listed = reopened.list_threads()
+            if {item["id"] for item in listed} != {healthy, damaged}:
+                raise ValueError("版本不受支持的会话必须从列表排除，常规损坏保留旧投影")
+            checked += 1
+            page = reopened.list_threads_page()
+            if {item["id"] for item in page["threads"]} != {healthy, damaged}:
+                raise ValueError("版本不受支持的会话必须从分页列表排除")
+            checked += 1
+            if reopened.unreadable_thread_ids() != sorted([future, malformed, unindexed]):
+                raise ValueError("版本不受支持的会话必须登记为不可读，常规损坏不登记")
+            checked += 1
+            if (future_path.read_bytes(), malformed_path.read_bytes(),
+                    unindexed_path.read_bytes()) != (future_bytes, malformed_bytes,
+                                                     unindexed_bytes):
+                raise ValueError("版本校验不得改写原始会话文件")
+            checked += 1
+            with reopened._index.connection() as connection:
+                indexed = {row["id"] for row in connection.execute("SELECT id FROM threads")}
+            if future in indexed or malformed in indexed or unindexed in indexed:
+                raise ValueError("版本不受支持的会话必须移除 SQLite 投影")
+            checked += 1
+            if damaged not in indexed:
+                raise ValueError("常规损坏的已索引会话必须保留旧投影")
+            checked += 1
+            for thread_id, message in (
+                (future, "会话头版本较新，请使用兼容的应用版本"),
+                (malformed, "会话头第 1 行格式无效"),
+            ):
+                _expect_error(lambda thread_id=thread_id: reopened.require_thread(thread_id),
+                              message, "版本错误读取")
+                checked += 1
+            if next(item["title"] for item in listed if item["id"] == damaged) != "常规损坏":
+                raise ValueError("常规损坏的旧投影标题必须保留")
+            checked += 1
+        finally:
+            reopened.close()
     # 行为：超长字段截断标记。
     with tempfile.TemporaryDirectory() as temporary:
         store = SessionStore(Path(temporary) / "sessions")

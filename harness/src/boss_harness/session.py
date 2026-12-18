@@ -848,6 +848,18 @@ class _IndexedMetadataError(ValueError):
         self.thread_id = thread_id
 
 
+class _SessionHeaderVersionError(ValueError):
+    """会话头版本不受支持；刷新据此移除不可信的旧投影。"""
+
+
+def _validate_session_header_version(version: object) -> None:
+    if type(version) is int and version == 2:
+        return
+    if type(version) is int and version > 2:
+        raise _SessionHeaderVersionError("会话头版本较新，请使用兼容的应用版本")
+    raise _SessionHeaderVersionError("会话头第 1 行格式无效")
+
+
 class SessionStore:
     def __init__(self, root: Path, *, attachments_root: Path | None = None) -> None:
         self.root = Path(root).resolve()
@@ -994,6 +1006,7 @@ class SessionStore:
                 raise ValueError("会话头损坏，请保留原文件后恢复") from None
             if header.get("type") != "session" or header.get("id") != thread_id:
                 raise ValueError("会话头第 1 行格式无效")
+            _validate_session_header_version(header.get("version"))
             return header
 
     @staticmethod
@@ -1061,6 +1074,7 @@ class SessionStore:
                 pass
 
     def _write_new(self, header: dict, entries: list[dict] | None = None) -> dict:
+        _validate_session_header_version(header.get("version"))
         path = self.path_for(header["id"])
         encoded = b"".join([
             _encode_session_line(header, maximum=MAX_SESSION_HEADER_BYTES, label="会话头"),
@@ -1237,6 +1251,8 @@ class SessionStore:
                 self._append_line(path, expected)
                 self._index_thread(thread_id, connection)
             return entry, False
+        except _SessionHeaderVersionError:
+            raise
         except Exception as exc:
             last_error = exc
 
@@ -1256,6 +1272,8 @@ class SessionStore:
                         return entry, True
             except ToolRevisionPersistenceError:
                 raise
+            except _SessionHeaderVersionError:
+                raise
             except Exception as exc:
                 last_error = exc
                 try:
@@ -1264,6 +1282,8 @@ class SessionStore:
                         outcome = inspect_and_sync()
                     if outcome == "durable":
                         return entry, True
+                except _SessionHeaderVersionError:
+                    raise
                 except Exception as reconcile_error:
                     last_error = reconcile_error
                     outcome = "uncertain"
@@ -1583,6 +1603,7 @@ class SessionStore:
         with self._lock:
             if self._delete_intent_path(thread_id).exists():
                 raise ValueError("会话正在删除，暂不可读取")
+            self.require_thread(thread_id)
 
             def read() -> tuple[dict, list[dict], bool]:
                 with self._index.connection() as connection:
@@ -1783,6 +1804,26 @@ class SessionStore:
             return False
         return approval.get("paramsDigest") == digest
 
+    def _invalidate_incompatible_approval_threads(self, thread_ids: set[object]) -> bool:
+        """丢弃会话头版本不受支持的陈旧审批投影，返回是否移除了投影。"""
+        incompatible: list[str] = []
+        for thread_id in sorted(thread_id for thread_id in thread_ids
+                                if isinstance(thread_id, str) and _THREAD_ID.fullmatch(thread_id)):
+            try:
+                self.require_thread(thread_id)
+            except _SessionHeaderVersionError:
+                incompatible.append(thread_id)
+            except (OSError, ValueError):
+                # 常规损坏或缺失沿用既有投影口径；这里只为会话头版本失败关闭。
+                continue
+        if not incompatible:
+            return False
+        with self._index.transaction() as connection:
+            for thread_id in incompatible:
+                self.unreadable_threads.add(thread_id)
+                connection.execute("DELETE FROM threads WHERE id=?", (thread_id,))
+        return True
+
     def _pending_approvals_where(self, thread_id: str | None) -> tuple[str, list[Any]] | None:
         """待审批的共享过滤条件；删除占位过多时返回 None，调用方放弃整次读取。"""
         pending_deletions = sorted(self._pending_deletion_ids())
@@ -1828,8 +1869,13 @@ class SessionStore:
                      + " ORDER BY t.updated_at DESC,a.thread_id DESC,a.item_id DESC LIMIT ?")
             # Fetch one extra row only to distinguish “exactly at the limit” from “more remain”.
             parameters.append(limit + 1)
-            with self._index.connection() as connection:
-                rows = connection.execute(query, parameters).fetchall()
+            while True:
+                with self._index.connection() as connection:
+                    rows = connection.execute(query, parameters).fetchall()
+                if (thread_id is not None
+                        or not self._invalidate_incompatible_approval_threads(
+                            {row["thread_id"] for row in rows})):
+                    break
             truncated = len(rows) > limit
             approvals = []
             for row in rows[:limit]:
@@ -1866,10 +1912,15 @@ class SessionStore:
             if condition is None:
                 return {}
             where, parameters = condition
-            with self._index.connection() as connection:
-                rows = connection.execute(
-                    "SELECT a.thread_id,COUNT(*)" + where + " GROUP BY a.thread_id",
-                    parameters).fetchall()
+            while True:
+                with self._index.connection() as connection:
+                    rows = connection.execute(
+                        "SELECT a.thread_id,COUNT(*)" + where + " GROUP BY a.thread_id",
+                        parameters).fetchall()
+                if (thread_id is not None
+                        or not self._invalidate_incompatible_approval_threads(
+                            {row[0] for row in rows})):
+                    break
             return {str(row[0]): int(row[1]) for row in rows}
 
     def _append_approval_decision(self, thread_id: str, item: dict, decision: str,
@@ -1974,7 +2025,7 @@ class SessionStore:
     def expired_pending_approvals(self, *, limit: int = 32) -> list[str]:
         _limit(limit, maximum=128)
         now = time.time()
-        with self._lock, self._index.connection() as connection:
+        with self._lock:
             pending_deletions = sorted(self._pending_deletion_ids())
             if len(pending_deletions) > 800:
                 return []
@@ -1984,20 +2035,25 @@ class SessionStore:
                 exclusion = " AND a.thread_id NOT IN (" + ",".join("?" for _ in pending_deletions) + ")"
                 parameters.extend(pending_deletions)
             parameters.append(limit)
-            rows = connection.execute("""SELECT a.approval_id FROM approvals a
-                JOIN threads t ON t.id=a.thread_id
-                JOIN turns r ON r.thread_id=a.thread_id AND r.turn_id=a.turn_id
-                WHERE a.decision IS NULL AND a.status='running'
-                  AND a.execution_state='pending_approval' AND a.deadline<=?
-                  AND t.archived=0 AND r.status='interrupted'
-                  AND typeof(a.approval_id)='text' AND typeof(a.thread_id)='text'
-                  AND typeof(a.turn_id)='text' AND typeof(a.item_id)='text'
-                  AND typeof(a.deadline) IN ('integer','real')""" + exclusion +
-                " ORDER BY a.deadline,a.thread_id,a.item_id LIMIT ?", parameters).fetchall()
+            while True:
+                with self._index.connection() as connection:
+                    rows = connection.execute("""SELECT a.approval_id,a.thread_id FROM approvals a
+                        JOIN threads t ON t.id=a.thread_id
+                        JOIN turns r ON r.thread_id=a.thread_id AND r.turn_id=a.turn_id
+                        WHERE a.decision IS NULL AND a.status='running'
+                          AND a.execution_state='pending_approval' AND a.deadline<=?
+                          AND t.archived=0 AND r.status='interrupted'
+                          AND typeof(a.approval_id)='text' AND typeof(a.thread_id)='text'
+                          AND typeof(a.turn_id)='text' AND typeof(a.item_id)='text'
+                          AND typeof(a.deadline) IN ('integer','real')""" + exclusion +
+                        " ORDER BY a.deadline,a.thread_id,a.item_id LIMIT ?", parameters).fetchall()
+                if not self._invalidate_incompatible_approval_threads(
+                        {row["thread_id"] for row in rows}):
+                    break
         return [row["approval_id"] for row in rows]
 
     def next_recoverable_approval_deadline(self) -> float | None:
-        with self._lock, self._index.connection() as connection:
+        with self._lock:
             pending_deletions = sorted(self._pending_deletion_ids())
             if len(pending_deletions) > 800:
                 return None
@@ -2006,16 +2062,22 @@ class SessionStore:
             if pending_deletions:
                 exclusion = " AND a.thread_id NOT IN (" + ",".join("?" for _ in pending_deletions) + ")"
                 parameters.extend(pending_deletions)
-            row = connection.execute("""SELECT MIN(a.deadline) FROM approvals a
-                JOIN threads t ON t.id=a.thread_id
-                JOIN turns r ON r.thread_id=a.thread_id AND r.turn_id=a.turn_id
-                WHERE a.decision IS NULL AND a.status='running'
-                  AND a.execution_state='pending_approval' AND t.archived=0
-                  AND r.status='interrupted'
-                  AND typeof(a.approval_id)='text' AND typeof(a.thread_id)='text'
-                  AND typeof(a.turn_id)='text' AND typeof(a.item_id)='text'
-                  AND typeof(a.deadline) IN ('integer','real')""" + exclusion, parameters).fetchone()
-        return row[0] if row and row[0] is not None else None
+            while True:
+                with self._index.connection() as connection:
+                    row = connection.execute("""SELECT a.thread_id,a.deadline FROM approvals a
+                        JOIN threads t ON t.id=a.thread_id
+                        JOIN turns r ON r.thread_id=a.thread_id AND r.turn_id=a.turn_id
+                        WHERE a.decision IS NULL AND a.status='running'
+                          AND a.execution_state='pending_approval' AND t.archived=0
+                          AND r.status='interrupted'
+                          AND typeof(a.approval_id)='text' AND typeof(a.thread_id)='text'
+                          AND typeof(a.turn_id)='text' AND typeof(a.item_id)='text'
+                          AND typeof(a.deadline) IN ('integer','real')""" + exclusion +
+                        " ORDER BY a.deadline,a.thread_id,a.item_id LIMIT 1", parameters).fetchone()
+                if row is None or not self._invalidate_incompatible_approval_threads(
+                        {row["thread_id"]}):
+                    break
+        return row["deadline"] if row is not None else None
 
     def expire_approval(self, approval_id: str) -> dict | None:
         try:
@@ -2335,6 +2397,15 @@ class SessionStore:
                 if not isinstance(thread_id, str) or not _THREAD_ID.fullmatch(thread_id):
                     continue
                 try:
+                    self.require_thread(thread_id)
+                except _SessionHeaderVersionError:
+                    # 版本不受支持的旧投影由随后的刷新删除并登记，不在失效阶段
+                    # 改写其 SQLite 行。
+                    continue
+                except (OSError, ValueError):
+                    # 常规损坏或读取失败的日志仍按既有位置记录扫描策略处理。
+                    pass
+                try:
                     outdated = _log_mentions_leaf(self.root / f"{thread_id}.jsonl")
                 except FileNotFoundError:
                     continue
@@ -2357,6 +2428,12 @@ class SessionStore:
                 indexed = connection.execute("SELECT 1 FROM threads WHERE id=?", (path.stem,)).fetchone()
                 try:
                     self._index_thread(path.stem, connection)
+                except _SessionHeaderVersionError:
+                    # 不支持的会话版本不能沿用旧投影：删除派生行并登记诊断，
+                    # 让列表、搜索与恢复直接跳过；常规损坏仍走下方保留策略。
+                    self.unreadable_threads.add(path.stem)
+                    connection.execute("DELETE FROM threads WHERE id=?", (path.stem,))
+                    continue
                 except (OSError, ValueError):
                     if indexed is None:
                         # Leave an unindexed unreadable log untouched so one damaged
@@ -2739,6 +2816,8 @@ class SessionStore:
                         digest = entry["payload"].get("digest")
                         if isinstance(digest, str) and _ATTACHMENT_DIGEST.fullmatch(digest):
                             referenced.add(digest)
+            except _SessionHeaderVersionError:
+                raise
             except ValueError:
                 raise ValueError("会话记录损坏，无法确认共享附件引用") from None
         changed = False
