@@ -299,6 +299,9 @@ class AnthropicProvider:
     # ---------- 事件流 ----------
 
     def stream(self, request: ModelRequest) -> Iterator[StreamEvent]:
+        # 在返回惰性流之前初始化取消状态，避免首次 next() 吞掉已到达的取消。
+        self._abort_requested = False
+        self._abort_event.clear()
         # retry_end 要看到取消归一化之后的终态，所以包在最外层。
         return with_retry_outcome(self._normalized_stream(request))
 
@@ -326,8 +329,6 @@ class AnthropicProvider:
         超过本机 8 秒上限时停止自动重试。
         `start` 只发一次；每次退避前产出不含内容的 `retry_start`，结束时补 `retry_end`。
         """
-        self._abort_requested = False
-        self._abort_event.clear()
         yield StreamEvent(type="start")
 
         attempts = self._max_attempts

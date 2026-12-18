@@ -127,12 +127,15 @@ REQUEST_FRAGMENTS = (
     "self._abort_event.set()",
     "stop = cancel if callable(cancel) else close",
     "if callable(stop):",
-    "return with_retry_outcome(self._normalized_stream(request))",
+    "    def stream(self, request: ModelRequest) -> Iterator[StreamEvent]:\n"
+    "        # 在返回惰性流之前初始化取消状态，避免首次 next() 吞掉已到达的取消。\n"
+    "        self._abort_requested = False\n"
+    "        self._abort_event.clear()\n"
+    "        # retry_end 要看到取消归一化之后的终态，所以包在最外层。\n"
+    "        return with_retry_outcome(self._normalized_stream(request))",
     'if event.type == "error" and self._abort_requested:',
     'event = StreamEvent(type="error", reason="aborted", error="请求已取消")',
     "finally:\n            events.close()",
-    "self._abort_requested = False",
-    "self._abort_event.clear()",
     "for attempt in range(1, attempts + 1):",
     "if retryable and not emitted and attempt < attempts:",
     "emitted = True",
@@ -320,6 +323,22 @@ def _completed_events() -> list[SimpleNamespace]:
             type="response.completed",
             response=SimpleNamespace(status="completed", output=[], usage=None),
         )
+    ]
+
+
+def _text_response_events(text: str = "正常") -> list[SimpleNamespace]:
+    message = SimpleNamespace(type="message", id="m1", content=[SimpleNamespace(text=text)])
+    return [
+        SimpleNamespace(
+            type="response.output_item.added",
+            output_index=0,
+            item=SimpleNamespace(type="message", id="m1", content=[]),
+        ),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta=text),
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(status="completed", output=[message], usage=None),
+        ),
     ]
 
 
@@ -516,6 +535,143 @@ def _stream_api_error_behavior_checks() -> int:
     return checked
 
 
+def _lazy_abort_behavior_checks() -> int:
+    checked = 0
+    request = ModelRequest(model="m1", system="sys", messages=(UserMessage("hi"),))
+
+    _FakeAsyncOpenAI.holder.clear()
+    _FakeAsyncOpenAI.holder.update(
+        outcomes=[_text_response_events(), _text_response_events()], requests=0
+    )
+    provider = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
+    )
+    stream = provider.stream(request)
+    provider.request_abort()
+    events = list(stream)
+    error = events[-1]
+    _expect_value(
+        [event.type for event in events], ["start", "error"],
+        "首次迭代前取消事件序列",
+    )
+    checked += 1
+    _expect_value(
+        (_FakeAsyncOpenAI.holder["requests"], error.reason, error.error,
+         any(event.type == "done" or event.type.startswith(("text_", "thinking_", "toolcall_"))
+             for event in events)),
+        (0, "aborted", "请求已取消", False),
+        "首次迭代前取消不发起请求且不产出正文或 done",
+    )
+    checked += 1
+    _expect_value(
+        (provider._abort_requested, provider._abort_event.is_set()), (True, True),
+        "首次迭代不清除已到达的取消状态",
+    )
+    checked += 1
+
+    reused = provider.stream(request)
+    _expect_value(
+        (provider._abort_requested, provider._abort_event.is_set()), (False, False),
+        "新流初始化取消状态",
+    )
+    checked += 1
+    recovered = list(reused)
+    _expect_value(
+        ([event.type for event in recovered], _FakeAsyncOpenAI.holder["requests"],
+         recovered[-1].message.text() if recovered and recovered[-1].type == "done" else None),
+        (["start", "text_start", "text_delta", "text_end", "done"], 1, "正常"),
+        "取消后新流正常迭代",
+    )
+    checked += 1
+    _FakeAsyncOpenAI.holder.update(outcomes=[_text_response_events(), _text_response_events()])
+    early = provider.stream(request)
+    next(early)
+    early.close()
+    _FakeAsyncOpenAI.holder.update(outcomes=[_text_response_events(), _text_response_events()])
+    _FakeAsyncOpenAI.holder["requests"] = 0
+    repeated = list(provider.stream(request))
+    _expect_value(
+        ([event.type for event in repeated], _FakeAsyncOpenAI.holder["requests"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], 1),
+        "提前关闭流后新流仍可复用",
+    )
+    checked += 1
+
+    _FakeAsyncOpenAI.holder.clear()
+    _FakeAsyncOpenAI.holder.update(
+        outcomes=[_text_response_events(), _text_response_events(), _text_response_events()],
+        requests=0
+    )
+    provider = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
+    )
+    pending = provider.stream(request)
+    provider.request_abort()
+    pending.close()
+    after_close = list(provider.stream(request))
+    _expect_value(
+        ([event.type for event in after_close], _FakeAsyncOpenAI.holder["requests"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], 1),
+        "关闭未迭代的已取消流后新流正常",
+    )
+    checked += 1
+
+    _FakeAsyncOpenAI.holder.clear()
+    _FakeAsyncOpenAI.holder.update(
+        outcomes=[_text_response_events(), _text_response_events()], requests=0
+    )
+    provider = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
+    )
+    partial = provider.stream(request)
+    first = next(partial)
+    second = next(partial)
+    requests_before_close = _FakeAsyncOpenAI.holder["requests"]
+    partial.close()
+    _expect_value(
+        (first.type, second.type, requests_before_close, provider._active_stream),
+        ("start", "text_start", 1, None),
+        "部分消费后关闭流清理活动句柄",
+    )
+    checked += 1
+    after_partial_close = list(provider.stream(request))
+    _expect_value(
+        ([event.type for event in after_partial_close], _FakeAsyncOpenAI.holder["requests"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], 2),
+        "部分关闭后新流正常完成",
+    )
+    checked += 1
+
+    _FakeAsyncOpenAI.holder.clear()
+    _FakeAsyncOpenAI.holder.update(outcomes=[
+        _FakeAPIStatusError(
+            "bad request",
+            status_code=400,
+            body={"error": {"type": "invalid_request_error", "message": "bad request"}},
+        ),
+        _text_response_events(),
+    ], requests=0)
+    provider = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
+    )
+    failed = list(provider.stream(request))
+    error = failed[-1]
+    _expect_value(
+        ([event.type for event in failed], error.reason, _FakeAsyncOpenAI.holder["requests"]),
+        (["start", "error"], "error", 1),
+        "SDK 异常按既有错误事件收尾",
+    )
+    checked += 1
+    after_error = list(provider.stream(request))
+    _expect_value(
+        ([event.type for event in after_error], _FakeAsyncOpenAI.holder["requests"]),
+        (["start", "text_start", "text_delta", "text_end", "done"], 2),
+        "SDK 异常后新流正常完成",
+    )
+    checked += 1
+    return checked
+
+
 def _retry_behavior_checks() -> int:
     previous = openai_responses.openai
     openai_responses.openai = types.SimpleNamespace(
@@ -604,6 +760,7 @@ def _retry_behavior_checks() -> int:
         )
         checked += 2
         checked += _stream_api_error_behavior_checks()
+        checked += _lazy_abort_behavior_checks()
     finally:
         openai_responses.openai = previous
     return checked
