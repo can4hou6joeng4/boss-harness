@@ -7,6 +7,7 @@ import json
 import signal
 import select
 import socket
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -324,6 +325,13 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"[harness] 启动失败（{type(exc).__name__}）：{_failure_text(exc)}", file=sys.stderr)
         # 固定文字，不带路径或取值：自检不联网、不写入，能把同一条件映射为检查码与处理建议。
+        print("[harness] 可用相同参数与环境运行 boss-harness --check，查看本地条件的检查码与处理建议。",
+              file=sys.stderr)
+        return 2
+    except sqlite3.DatabaseError as exc:
+        print(f"[harness] 启动失败（{type(exc).__name__}）："
+              "会话索引无法初始化；确认状态目录可写且未被其他进程占用，然后重新连接。",
+              file=sys.stderr)
         print("[harness] 可用相同参数与环境运行 boss-harness --check，查看本地条件的检查码与处理建议。",
               file=sys.stderr)
         return 2

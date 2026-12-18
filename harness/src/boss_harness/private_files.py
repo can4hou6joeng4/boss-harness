@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import sys
+import time
 from typing import Any
 
 _ACL_TYPE_EXTENDED = 0x00000100
@@ -22,6 +23,13 @@ _ACL_DIRECTORY_PERMISSIONS = (0x00000002, 0x00000004, 0x00000008, 0x00000010,
                               0x00000020, 0x00000040, 0x00000080, 0x00000100,
                               0x00000200, 0x00000400, 0x00000800, 0x00001000,
                               0x00002000)
+_IDENTITY_RETRY_SECONDS = 1.0
+_IDENTITY_RETRY_INITIAL_SECONDS = 0.01
+_IDENTITY_RETRY_MAX_SECONDS = 0.1
+
+
+class _PrivateFileIdentityChanged(Exception):
+    """Path was replaced between lstat and open; retry only this transient race."""
 
 
 @lru_cache(maxsize=1)
@@ -271,8 +279,7 @@ def open_private_file(path: Path, flags: int) -> int:
         raise
 
 
-def restrict_private_file(path: Path) -> None:
-    """Restrict an owned regular file, rejecting links and foreign owners."""
+def _restrict_private_file_once(path: Path) -> None:
     uid = ensure_private_file_support()
     original = path.lstat()
     if not stat.S_ISREG(original.st_mode):
@@ -281,10 +288,35 @@ def restrict_private_file(path: Path) -> None:
     descriptor = os.open(path, os.O_RDONLY | nofollow)
     try:
         opened = os.fstat(descriptor)
-        if (not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) !=
-                (original.st_dev, original.st_ino) or opened.st_uid != uid):
+        if not stat.S_ISREG(opened.st_mode) or opened.st_uid != uid:
             raise ValueError("状态文件必须是当前用户拥有的普通文件")
+        if (opened.st_dev, opened.st_ino) != (original.st_dev, original.st_ino):
+            raise _PrivateFileIdentityChanged
         _clear_extended_acl(descriptor)
         os.fchmod(descriptor, 0o600)
+        current = path.lstat()
+        if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+            raise _PrivateFileIdentityChanged
     finally:
         os.close(descriptor)
+
+
+def restrict_private_file(path: Path) -> None:
+    """Restrict an owned regular file, rejecting links and foreign owners.
+
+    SQLite may remove and recreate ``-wal`` / ``-shm`` sidecars while startup
+    inspects them. Retry only a bounded identity change after the initial lstat;
+    symlinks, non-regular files, and foreign-owned replacements still fail closed.
+    """
+    deadline = time.monotonic() + _IDENTITY_RETRY_SECONDS
+    delay = _IDENTITY_RETRY_INITIAL_SECONDS
+    while True:
+        try:
+            _restrict_private_file_once(path)
+            return
+        except _PrivateFileIdentityChanged:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("状态文件在收紧权限时持续变化") from None
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, _IDENTITY_RETRY_MAX_SECONDS)

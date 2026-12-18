@@ -1,3 +1,10 @@
+## 0.2.0-rc.1330 - 2026-12-18
+
+- 非 WAL 索引初始化与 sidecar 权限竞态修复（[Issue #4830](https://github.com/can4hou6joeng4/boss-harness/issues/4830)）：`PersistenceIndex` 初始化先读取当前 `journal_mode`，已经为 WAL 时不再执行写模式切换；切换语句必须返回 `wal`，SQLite 返回原模式时以固定 `PersistenceUnavailableError` 失败关闭。非 WAL 模式遇到底层 `database is locked` / `busy` 时按 10 秒单调截止时间和 0.01–0.1 秒退避有界重试，耗尽后转成固定异常；其他 `OperationalError` 不重试，入口将 SQLite `DatabaseError` 收敛为不含原始文本的固定启动失败文案。WAL 切换保持在事务外，schema 迁移仍由单一 `BEGIN IMMEDIATE` 事务原子完成。`restrict_private_file()` 对同一路径在 `lstat()` 与打开之间发生的身份变化按 1 秒单调截止时间有界重试，符号链接、非普通文件与他人所有仍立即拒绝；并发清理使 `-wal` / `-shm` 等路径消失时仍只忽略 `FileNotFoundError`。修复后短暂写锁释放不再阻断索引 / 会话存储启动，sidecar 删除重建不再以未捕获异常终止启动。
+- 回归与文档：扩展 `scripts/check_persistence.py` 至 119 项结构核对、75 个行为场景，在真实临时目录中使用 SQLite 写锁持有连接、线程、`vfs=unix-none` 与真实 `lstat` / open 时序覆盖：DELETE 模式写锁期间确认发生 `locked` / `busy` 退避，释放后在 5 秒内完成构造与 WAL 切换；16 轮 8 线程同时首次构造同一状态目录均成功；既有 WAL sidecar 迁移后仍按 inode 收紧为 `0600`；已为 WAL 时不执行写模式切换；v1 → v2 迁移失败完整回滚，解除阻塞后可继续迁移；WAL 返回非 `wal`、锁等待耗尽、非锁错误不重试与入口 SQLite 固定文案均按各自边界验证；sidecar 删除重建后收紧成功，符号链接替换仍被拒绝且不重试改写。同步 `docs/TECHNICAL_REFERENCE.md` 的初始化、重试、固定错误与 sidecar 处理口径；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`npm ci` 后定向执行 `scripts/check_persistence.py`（119 项结构、75 个行为场景）、`check_private_files.py`、`check_ownership.py`、`check_item_ownership.py`、`check_task_ownership.py`、`check_session_log.py`、`check_session_batch.py`、`check_session_index_health.py`、`check_session_state.py`、`check_session_start.py`、`check_session_fork.py`、`check_session_title.py`、`check_session_error_notice.py`、`check_versions.py`（`0.2.0rc1330`）、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py` 与 `check_ci_script_coverage.py` 全部通过；完整 `PYTHON=python3 npm run check`（367 个检查脚本）与 `git diff --check` 通过。验证仅使用临时目录、真实 SQLite 连接、线程与离线检查，未调用真实模型、招聘 CLI 或招聘平台，未执行 Electron 桌面交互。
+- 源码候选更新为 npm `0.2.0-rc.1330` 和 Python `0.2.0rc1330`。本条是源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1329 - 2026-12-18
 
 - 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。
@@ -11,7 +18,6 @@
 - 回归与文档：`scripts/check_approval.py` 扩至 69 项字段与归属防护、41 项并发与投影行为，`scripts/check_thread_meta.py` 扩至 145 项字段、上限与归档校验；用两个 `SessionStore` 实例的真实 SQLite `BEGIN IMMEDIATE` 锁覆盖 `live_owner=True` / `False` 下相反 / 相同裁决、双实例归档、归档先提交与批准先提交顺序，并断言 JSONL 与 `approvals` 索引各只保留一条结论；另覆盖陈旧投影 `item_id` 的同步恢复与同步后重复审批的 `APPROVAL_AMBIGUOUS`，以及 20,000 条记录、256 条待审批的批量归档只调用两次索引同步且仅触发一次全量重建；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：运行 `scripts/check_approval.py`（69 项防护、41 项并发与投影行为）、`scripts/check_thread_meta.py`（145 项；20,000 条记录 + 256 条待审批归档约 0.2 秒）、全部 `check_approval*.py` 与 `check_session_*.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`git diff --check` 及独立两实例并发探针通过；仓库无 `check_session_store.py`。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、真实 SQLite 文件锁与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1328` 和 Python `0.2.0rc1328`。本条是源码候选准备记录，不代表已发布。
-
 ## 0.2.0-rc.1327 - 2026-12-18
 
 - 从桌面渲染层白名单移除未使用的附件 RPC（[Issue #4843](https://github.com/can4hou6joeng4/boss-harness/issues/4843)）：`apps/desktop/src/main/security.ts` 的 `RENDERER_METHODS` 不再开放 `attachment/add` 与 `attachment/read`，并删除无用的 `attachment/read` 参数分支；桌面附件继续只经文件选择器、拖入或粘贴的浏览器 `File` 在渲染层读取文本，不提交工作区路径，也不调用这两条内核 RPC。内核协议与附件持久化能力保持不变，主进程或其它非渲染层宿主仍可调用；现有路径、扩展名、隐藏目录 / `.env*`、符号链接、编码与 2 MiB 限制不变。

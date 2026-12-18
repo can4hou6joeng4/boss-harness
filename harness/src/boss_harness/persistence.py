@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -16,6 +17,15 @@ from boss_harness.private_files import ensure_private_directory, open_private_fi
 
 
 SCHEMA_VERSION = 2
+_JOURNAL_MODE_RETRY_SECONDS = 10.0
+_JOURNAL_MODE_RETRY_INITIAL_SECONDS = 0.01
+_JOURNAL_MODE_RETRY_MAX_SECONDS = 0.1
+_WAL_UNAVAILABLE_MESSAGE = "会话索引无法启用 WAL；确认状态目录可写且未被其他进程占用，然后重新连接。"
+_WAL_LOCK_TIMEOUT_MESSAGE = "会话索引等待写锁超时；确认没有其他进程长期占用状态目录，然后重新连接。"
+
+
+class PersistenceUnavailableError(ValueError):
+    """索引初始化失败的固定可展示原因，不携带 SQLite 原文或本地路径。"""
 
 
 def _decode_text(raw: bytes) -> str:
@@ -30,6 +40,39 @@ def _decode_text(raw: bytes) -> str:
 
 
 class PersistenceIndex:
+    @staticmethod
+    def _ensure_wal(connection: sqlite3.Connection) -> None:
+        """Read the current mode first; only switch to WAL when it is not active.
+
+        SQLite's journal_mode write can fail immediately with SQLITE_BUSY when
+        another connection holds a write transaction on a non-WAL database,
+        without honoring busy_timeout. Retry only that bounded, transient case
+        so a legitimately released lock resolves and an unreleased lock still
+        fails within the configured timeout.
+        """
+        deadline = time.monotonic() + _JOURNAL_MODE_RETRY_SECONDS
+        delay = _JOURNAL_MODE_RETRY_INITIAL_SECONDS
+        while True:
+            try:
+                current = connection.execute("PRAGMA journal_mode").fetchone()
+                mode = str(current[0]).lower() if current is not None else ""
+                if mode == "wal":
+                    return
+                switched = connection.execute("PRAGMA journal_mode=WAL").fetchone()
+                switched_mode = str(switched[0]).lower() if switched is not None else ""
+                if switched_mode != "wal":
+                    raise PersistenceUnavailableError(_WAL_UNAVAILABLE_MESSAGE)
+                return
+            except sqlite3.OperationalError as error:
+                message = str(error).lower()
+                if "locked" not in message and "busy" not in message:
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise PersistenceUnavailableError(_WAL_LOCK_TIMEOUT_MESSAGE) from None
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, _JOURNAL_MODE_RETRY_MAX_SECONDS)
+
     def __init__(self, path: Path) -> None:
         self.path = Path(path).absolute()
         ensure_private_directory(self.path.parent)
@@ -41,7 +84,7 @@ class PersistenceIndex:
         else:
             os.close(descriptor)
         with self.connection() as connection:
-            connection.execute("PRAGMA journal_mode=WAL")
+            self._ensure_wal(connection)
             connection.execute("BEGIN IMMEDIATE")
             self._restrict_sidecars()
             try:
