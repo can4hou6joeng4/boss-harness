@@ -3,18 +3,23 @@
 
 `_validate_changes` 把 `project_id` 规范化为 `projectId` 并按七个字段的白名单
 逐个校验；`update_thread` 只在非空时追加 `thread_info` 记录；`archive_thread`
-在锁内把未裁决的待审批标记为 `expired` 后写入 `{"archived": true}`，重复归档
-幂等；`unarchive_thread` 只在已归档时写记录。本脚本在临时目录构造 `SessionStore`，
-覆盖更新、字段边界、归档待审批结算与无效审批跳过，并扫描源码；不访问网络、
-模型或招聘平台。
+在同一跨实例写事务内重新核对归档状态，把未裁决的待审批标记为 `expired` 后写入
+`{"archived": true}`，重复归档幂等；`unarchive_thread` 只在已归档时写记录。
+本脚本在临时目录构造 `SessionStore`，覆盖更新、字段边界、归档待审批结算、无效
+审批跳过、双实例归档与归档 / 裁决竞争顺序，并扫描源码；不访问网络、模型或招聘
+平台。
 """
 
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
+import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = "harness/src/boss_harness/session.py"
@@ -22,6 +27,7 @@ SESSION = "harness/src/boss_harness/session.py"
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.session import (  # noqa: E402
     REASONING_EFFORTS,
+    ApprovalDecisionError,
     Entry,
     SessionStore,
     approval_parameters_digest,
@@ -61,18 +67,28 @@ UPDATE_ORDER = (
 )
 ARCHIVE_ORDER = (
     "def archive_thread(self, thread_id: str) -> dict:",
-    "with self._lock:",
-    "thread = self.get_thread(thread_id)",
+    "with self._lock, self._index.transaction() as connection:",
+    "self._index_thread(thread_id, connection)",
+    "thread = self._thread_for_connection(thread_id, connection)",
     'if not thread["archived"]:',
     "entries = self.read_entries(thread_id)",
+    'parent_id = entries[-1]["id"] if entries else None',
     "for item in self._project_items(thread_id, entries):",
     'approval = item.get("approval")',
     'if (item.get("executionState") == "pending_approval"',
     'and isinstance(approval, dict) and not approval.get("decision")',
     "and self._valid_approval_item(item, pending_only=False)):",
-    'self._append_approval_decision(thread_id, item, "expired", live_owner=False)',
-    'payload={"archived": True}',
-    "return self.get_thread(thread_id)",
+    "_, payload = self._approval_decision_payload(",
+    'item, "expired", live_owner=False)',
+    "revision = Entry(type=\"item\", parent_id=parent_id, payload=payload)",
+    "self._append_line(self.path_for(thread_id), revision.to_dict())",
+    "parent_id = revision.id",
+    "archive_entry = Entry(type=\"thread_info\", parent_id=parent_id,",
+    'payload={"archived": True})',
+    "self._append_line(self.path_for(thread_id), archive_entry.to_dict())",
+    "self._index_thread(thread_id, connection)",
+    "thread = self._thread_for_connection(thread_id, connection)",
+    "return thread",
 )
 UNARCHIVE_ORDER = (
     "def unarchive_thread(self, thread_id: str) -> dict:",
@@ -138,6 +154,274 @@ def _pending_item(store: SessionStore, thread_id: str, approval_id: str) -> Entr
                                          parent_id=store.last_entry_id(thread_id), payload=payload))
 
 
+def _add_turn(store: SessionStore, thread_id: str, status: str) -> None:
+    store.record_turn(thread_id, "turn-1", status)
+
+
+def _writer_locked(store: SessionStore) -> bool:
+    connection = sqlite3.connect(store.database_path, timeout=0.05, isolation_level=None)
+    try:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            if "locked" not in str(error).lower():
+                raise
+            return True
+        connection.rollback()
+        return False
+    finally:
+        connection.close()
+
+
+def _decision_revisions(store: SessionStore, thread_id: str) -> list[str]:
+    revisions = []
+    for entry in store.read_entries(thread_id):
+        payload = entry.get("payload")
+        if entry.get("type") != "item" or not isinstance(payload, dict):
+            continue
+        approval = payload.get("approval")
+        if isinstance(approval, dict) and isinstance(approval.get("decision"), str):
+            revisions.append(approval["decision"])
+    return revisions
+
+
+def _archive_events(store: SessionStore, thread_id: str) -> list[bool]:
+    return [entry["payload"]["archived"] for entry in store.read_entries(thread_id)
+            if entry.get("type") == "thread_info"
+            and isinstance(entry.get("payload"), dict)
+            and "archived" in entry["payload"]]
+
+
+def _run_gated(gate_target, gated_method: str, *,
+               first, second) -> tuple[dict, list[BaseException], bool]:
+    entered = threading.Event()
+    release = threading.Event()
+    original = getattr(gate_target, gated_method)
+
+    def gated(*args, **kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("归档并发事务门未释放")
+        return original(*args, **kwargs)
+
+    setattr(gate_target, gated_method, gated)
+    results: dict = {}
+    errors: list[BaseException] = []
+
+    def run(name: str, action) -> None:
+        try:
+            results[name] = action()
+        except BaseException as error:
+            errors.append(error)
+
+    first_thread = threading.Thread(target=run, args=("first", first))
+    second_thread = threading.Thread(target=run, args=("second", second))
+    first_thread.start()
+    lock_held = False
+    try:
+        if not entered.wait(5):
+            raise ValueError("首个归档事务未进入写事务窗口")
+        lock_held = _writer_locked(gate_target)
+        if not lock_held:
+            raise ValueError("归档未持有跨实例 SQLite 写锁")
+        second_thread.start()
+        time.sleep(0.15)
+    finally:
+        release.set()
+        first_thread.join(5)
+        if second_thread.ident is not None:
+            second_thread.join(5)
+    if first_thread.is_alive() or (second_thread.ident is not None and second_thread.is_alive()):
+        raise ValueError("并发归档未在期限内结束")
+    return results, errors, lock_held
+
+
+def _concurrency_checks() -> int:
+    checked = 0
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "sessions"
+        for live_owner in (True, False):
+            first = SessionStore(root)
+            second = SessionStore(root)
+            thread_id = first.create("并发归档")["id"]
+            _add_turn(first, thread_id, "running" if live_owner else "interrupted")
+            approval_id = ("a" if live_owner else "b") + "1" * 31
+            _pending_item(first, thread_id, approval_id)
+            results, errors, lock_held = _run_gated(
+                first, "_index_thread",
+                first=lambda: first.archive_thread(thread_id),
+                second=lambda: second.archive_thread(thread_id))
+            if errors:
+                raise ValueError(f"双实例归档不应失败：{errors!r}")
+            if not lock_held:
+                raise ValueError("归档未持有跨实例 SQLite 写锁")
+            checked += 1
+            if results["first"]["archived"] is not True or results["second"]["archived"] is not True:
+                raise ValueError("双实例归档必须都返回已归档状态")
+            checked += 1
+            if _decision_revisions(first, thread_id) != ["expired"]:
+                raise ValueError("双实例归档只能写入一条 expired 裁决")
+            checked += 1
+            if _archive_events(first, thread_id) != [True]:
+                raise ValueError("双实例归档只能写入一条归档记录")
+            checked += 1
+        for order in ("archive_first", "approve_first"):
+            for live_owner in (True, False):
+                first = SessionStore(root)
+                second = SessionStore(root)
+                thread_id = first.create("归档与裁决")["id"]
+                _add_turn(first, thread_id, "running" if live_owner else "interrupted")
+                approval_id = ("c" if order == "archive_first" else "d") + (
+                    "2" if live_owner else "3") * 31
+                _pending_item(first, thread_id, approval_id)
+
+                def archive_action() -> dict:
+                    return first.archive_thread(thread_id)
+
+                def approval_action() -> dict:
+                    return second.decide_approval(
+                        approval_id, True, live_owner=live_owner)
+
+                if order == "archive_first":
+                    gate_target = first
+                    results, errors, lock_held = _run_gated(
+                        gate_target, "_index_thread",
+                        first=archive_action, second=approval_action)
+                else:
+                    gate_target = second
+                    results, errors, lock_held = _run_gated(
+                        gate_target, "_index_thread",
+                        first=approval_action, second=archive_action)
+                if not lock_held:
+                    raise ValueError("归档或裁决未持有跨实例 SQLite 写锁")
+                checked += 1
+                if order == "archive_first":
+                    if (len(errors) != 1 or not isinstance(errors[0], ApprovalDecisionError)
+                            or errors[0].code != "APPROVAL_CONFLICT"):
+                        raise ValueError(f"归档先提交后的裁决结果异常：{errors!r}")
+                    if _decision_revisions(first, thread_id) != ["expired"]:
+                        raise ValueError("归档先提交时最终裁决必须为 expired")
+                    if _archive_events(first, thread_id) != [True]:
+                        raise ValueError("归档先提交时必须只有一条归档记录")
+                    checked += 2
+                else:
+                    if errors:
+                        raise ValueError(f"裁决先提交时归档不应失败：{errors!r}")
+                    if _decision_revisions(first, thread_id) != ["approve"]:
+                        raise ValueError("裁决先提交时最终裁决必须保留 approve")
+                    if not results["first"].get("changed"):
+                        raise ValueError("裁决先提交时必须返回 changed=True")
+                    if results["second"]["archived"] is not True:
+                        raise ValueError("裁决先提交后归档必须成功")
+                    if _archive_events(first, thread_id) != [True]:
+                        raise ValueError("裁决先提交后必须只有一条归档记录")
+                    checked += 3
+        # 已归档但遗留待决审批时，裁决必须按归档边界拒绝。
+        legacy_first = SessionStore(root)
+        legacy_second = SessionStore(root)
+        archived = legacy_first.create("遗留归档")["id"]
+        _add_turn(legacy_first, archived, "interrupted")
+        _pending_item(legacy_first, archived, "e" * 32)
+        path = legacy_first.path_for(archived)
+        lines = path.read_bytes().splitlines(keepends=True)
+        header = json.loads(lines[0])
+        header["archived"] = True
+        lines[0] = (json.dumps(header, ensure_ascii=False, separators=(",", ":"))
+                    + "\n").encode("utf-8")
+        path.write_bytes(b"".join(lines))
+        try:
+            legacy_second.decide_approval("e" * 32, True, live_owner=False)
+        except ApprovalDecisionError as error:
+            if error.code != "APPROVAL_CLOSED":
+                raise ValueError(f"归档遗留审批错误码变化：{error.code}") from None
+            checked += 1
+        else:
+            raise ValueError("归档遗留审批必须拒绝裁决")
+    return checked
+
+
+def _archive_batch_checks() -> int:
+    """20k 条记录 + 256 条待审批：归档必须在末尾只做一次全量索引重建。"""
+    checked = 0
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "sessions"
+        store = SessionStore(root)
+        try:
+            thread_id = store.create("批量归档")["id"]
+            store.record_turn(thread_id, "turn-1", "running")
+            parent_id = store.last_entry_id(thread_id)
+            path = store.path_for(thread_id)
+            with path.open("ab") as handle:
+                for index in range(20_000):
+                    if index < 256:
+                        approval_id = f"{index:032x}"
+                        arguments = {"greeting": "hi"}
+                        payload = {
+                            "kind": "toolCall",
+                            "toolName": "boss_hr_greet",
+                            "toolArguments": arguments,
+                            "status": "running",
+                            "executionState": "pending_approval",
+                            "turnId": "turn-1",
+                            "approval": {
+                                "approvalId": approval_id,
+                                "toolName": "boss_hr_greet",
+                                "params": arguments,
+                                "deadline": 4102444800,
+                                "description": "批量归档探针",
+                                "paramsDigest": approval_parameters_digest(arguments),
+                            },
+                        }
+                    else:
+                        payload = {"kind": "message", "role": "assistant", "text": "x"}
+                    entry = Entry(type="item", parent_id=parent_id, payload=payload)
+                    handle.write((json.dumps(entry.to_dict(), ensure_ascii=False,
+                                             separators=(",", ":")) + "\n").encode("utf-8"))
+                    parent_id = entry.id
+            store._sync_thread(thread_id)
+
+            calls: list[str] = []
+            full_rebuilds: list[str] = []
+            original_index = store._index_thread
+
+            def counted(thread_id: str, connection: sqlite3.Connection) -> None:
+                stat = store.path_for(thread_id).stat()
+                row = connection.execute(
+                    "SELECT indexed_size,indexed_mtime_ns FROM threads WHERE id=?",
+                    (thread_id,)).fetchone()
+                calls.append(thread_id)
+                if row is None or (row[0], row[1]) != (stat.st_size, stat.st_mtime_ns):
+                    full_rebuilds.append(thread_id)
+                original_index(thread_id, connection)
+
+            store._index_thread = counted
+            started = time.perf_counter()
+            archived = store.archive_thread(thread_id)
+            elapsed = time.perf_counter() - started
+            if archived["archived"] is not True:
+                raise ValueError("批量归档必须返回 archived=True")
+            checked += 1
+            if len(calls) != 2:
+                raise ValueError(f"归档索引同步次数变化：期望 2，实际 {len(calls)}")
+            checked += 1
+            if full_rebuilds != [thread_id]:
+                raise ValueError(f"归档必须只触发一次全量索引：{full_rebuilds}")
+            checked += 1
+            if _decision_revisions(store, thread_id) != ["expired"] * 256:
+                raise ValueError("批量归档必须为每条待审批只写一条 expired 裁决")
+            checked += 1
+            if _archive_events(store, thread_id) != [True]:
+                raise ValueError("批量归档必须只写一条归档事件")
+            checked += 1
+            if len(store.read_entries(thread_id)) != 1 + 20_000 + 256 + 1:
+                raise ValueError("批量归档条目数变化")
+            checked += 1
+            print(f"归档批量索引探针：20,000 条记录、256 条待审批，归档耗时 {elapsed:.3f} 秒")
+        finally:
+            store.close()
+    return checked
+
+
 def check_thread_meta() -> int:
     source = _read(SESSION)
     tree = ast.parse(source)
@@ -166,8 +450,19 @@ def check_thread_meta() -> int:
     if archive.count('if not thread["archived"]:') != 1:
         raise ValueError(f"{SESSION} 的归档必须在未归档时写入")
     checked += 1
-    if archive.count("self._append_approval_decision(thread_id, item, \"expired\", live_owner=False)") != 1:
-        raise ValueError(f"{SESSION} 的归档必须结算未裁决审批")
+    if (archive.count("self._append_approval_decision(") != 0
+            or archive.count("self._approval_decision_payload(") != 1):
+        raise ValueError(f"{SESSION} 的归档必须批量构造未裁决审批修订")
+    checked += 1
+    if (archive.count("self._append_line(self.path_for(thread_id),") != 2
+            or archive.count("parent_id = revision.id") != 1):
+        raise ValueError(f"{SESSION} 的归档必须用内存 parent_id 串联批量追加")
+    checked += 1
+    if archive.count("self._index_thread(thread_id, connection)") != 2:
+        raise ValueError(f"{SESSION} 的归档只能在事务开头与末尾各同步一次索引")
+    checked += 1
+    if archive.count("self.append(") != 0:
+        raise ValueError(f"{SESSION} 的归档不得在事务内再次调用 append")
     checked += 1
     if unarchive.count('payload={"archived": False}') != 1 or "for " in unarchive:
         raise ValueError(f"{SESSION} 的恢复只在已归档时写一条记录")
@@ -333,7 +628,7 @@ def check_thread_meta() -> int:
             checked += 1
         finally:
             store.close()
-    return checked
+    return checked + _concurrency_checks() + _archive_batch_checks()
 
 
 def main() -> int:

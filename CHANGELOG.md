@@ -1,3 +1,10 @@
+## 0.2.0-rc.1328 - 2026-12-18
+
+- 审批裁决与归档的跨实例读改写进入同一写事务（[Issue #4829](https://github.com/can4hou6joeng4/boss-harness/issues/4829)）：`SessionStore.decide_approval()` 现在在同一 `BEGIN IMMEDIATE` 写事务内完成审批索引查询、索引同步、会话与条目读取、删除 / 归档 / 期限 / 回合校验、既有裁决检查与裁决追加，并在索引同步后重新确认同一 `approvalId` 仍唯一指向原会话，以刷新后的 `item_id` 定位；`archive_thread()` 在同一事务内重新核对归档状态，用内存中的 `parent_id` 连续追加全部 `expired` 修订与 `archived=true` 事件，末尾只重建一次投影，避免按待决审批数重复全量索引。新增接收现有连接的 `_append_approval_decision(..., connection=...)`，直接追加 JSONL 并刷新索引，禁止事务内再次调用会自行开启事务的 `append()`。相反决策仍返回 `APPROVAL_CONFLICT`，相同决策保持幂等，畸形审批继续跳过结算；跨实例并发不再产生双重相反裁决、重复 `expired` 修订或重复归档事件，后提交结果与先提交状态一致。
+- 回归与文档：`scripts/check_approval.py` 扩至 69 项字段与归属防护、41 项并发与投影行为，`scripts/check_thread_meta.py` 扩至 145 项字段、上限与归档校验；用两个 `SessionStore` 实例的真实 SQLite `BEGIN IMMEDIATE` 锁覆盖 `live_owner=True` / `False` 下相反 / 相同裁决、双实例归档、归档先提交与批准先提交顺序，并断言 JSONL 与 `approvals` 索引各只保留一条结论；另覆盖陈旧投影 `item_id` 的同步恢复与同步后重复审批的 `APPROVAL_AMBIGUOUS`，以及 20,000 条记录、256 条待审批的批量归档只调用两次索引同步且仅触发一次全量重建；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：运行 `scripts/check_approval.py`（69 项防护、41 项并发与投影行为）、`scripts/check_thread_meta.py`（145 项；20,000 条记录 + 256 条待审批归档约 0.2 秒）、全部 `check_approval*.py` 与 `check_session_*.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`git diff --check` 及独立两实例并发探针通过；仓库无 `check_session_store.py`。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、真实 SQLite 文件锁与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1328` 和 Python `0.2.0rc1328`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1327 - 2026-12-18
 
 - 从桌面渲染层白名单移除未使用的附件 RPC（[Issue #4843](https://github.com/can4hou6joeng4/boss-harness/issues/4843)）：`apps/desktop/src/main/security.ts` 的 `RENDERER_METHODS` 不再开放 `attachment/add` 与 `attachment/read`，并删除无用的 `attachment/read` 参数分支；桌面附件继续只经文件选择器、拖入或粘贴的浏览器 `File` 在渲染层读取文本，不提交工作区路径，也不调用这两条内核 RPC。内核协议与附件持久化能力保持不变，主进程或其它非渲染层宿主仍可调用；现有路径、扩展名、隐藏目录 / `.env*`、符号链接、编码与 2 MiB 限制不变。

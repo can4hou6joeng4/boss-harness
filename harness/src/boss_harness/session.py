@@ -1924,8 +1924,9 @@ class SessionStore:
                     break
             return {str(row[0]): int(row[1]) for row in rows}
 
-    def _append_approval_decision(self, thread_id: str, item: dict, decision: str,
-                                  *, live_owner: bool) -> dict:
+    @staticmethod
+    def _approval_decision_payload(item: dict, decision: str, *,
+                                   live_owner: bool) -> tuple[dict, dict]:
         approval = {**item["approval"], "decision": decision, "decidedAt": _now()}
         payload = {key: value for key, value in item.items() if key not in {"id", "threadId"}}
         payload.update(revises=item["id"], approval=approval)
@@ -1943,7 +1944,16 @@ class SessionStore:
             else:
                 payload.update(executionState="not_executed", errorCode="APPROVAL_EXPIRED",
                                resultSummary="审批已失效；工具未执行。", recoveryAction=None)
-        self.append(thread_id, Entry(type="item", parent_id=self.last_entry_id(thread_id), payload=payload))
+        return approval, payload
+
+    def _append_approval_decision(self, thread_id: str, item: dict, decision: str,
+                                  *, live_owner: bool,
+                                  connection: sqlite3.Connection) -> dict:
+        approval, payload = self._approval_decision_payload(
+            item, decision, live_owner=live_owner)
+        self._append_line(self.path_for(thread_id), Entry(
+            type="item", parent_id=self.last_entry_id(thread_id), payload=payload).to_dict())
+        self._index_thread(thread_id, connection)
         return {"approval": approval, "executionState": payload["executionState"],
                 "status": payload.get("status", item.get("status")),
                 "threadId": thread_id, "turnId": item.get("turnId"), "itemId": item["id"],
@@ -1962,18 +1972,30 @@ class SessionStore:
                 or (expire_only and live_owner)):
             raise ApprovalDecisionError("APPROVAL_INVALID", "审批裁决参数无效")
         requested = "approve" if approved else "deny"
-        with self._lock:
-            with self._index.connection() as connection:
-                rows = connection.execute("SELECT thread_id,item_id FROM approvals WHERE approval_id=?",
-                                          (approval_id,)).fetchall()
+        with self._lock, self._index.transaction() as connection:
+            rows = connection.execute("SELECT thread_id,item_id FROM approvals WHERE approval_id=?",
+                                      (approval_id,)).fetchall()
             if len(rows) != 1:
                 code = "APPROVAL_NOT_FOUND" if not rows else "APPROVAL_AMBIGUOUS"
                 message = "审批不存在或所属会话已删除" if not rows else "审批记录重复，已拒绝裁决"
                 raise ApprovalDecisionError(code, message)
             thread_id, item_id = rows[0]["thread_id"], rows[0]["item_id"]
+            self._index_thread(thread_id, connection)
+            # 初次查询可能来自陈旧投影。索引同步后必须重新确认审批仍唯一指向
+            # 同一会话；同一会话内的条目定位以刷新后的 item_id 为准。
+            rows = connection.execute("SELECT thread_id,item_id FROM approvals WHERE approval_id=?",
+                                      (approval_id,)).fetchall()
+            if len(rows) != 1:
+                code = "APPROVAL_NOT_FOUND" if not rows else "APPROVAL_AMBIGUOUS"
+                message = "审批不存在或所属会话已删除" if not rows else "审批记录重复，已拒绝裁决"
+                raise ApprovalDecisionError(code, message)
+            refreshed_thread_id, refreshed_item_id = rows[0]["thread_id"], rows[0]["item_id"]
+            if refreshed_thread_id != thread_id:
+                raise ApprovalDecisionError("APPROVAL_INVALID", "索引同步后审批归属变化，已拒绝裁决")
+            item_id = refreshed_item_id
             if thread_id in self._pending_deletion_ids():
                 raise ApprovalDecisionError("APPROVAL_NOT_FOUND", "审批所属会话已删除")
-            thread = self.get_thread(thread_id)
+            thread = self._thread_for_connection(thread_id, connection)
             entries = self.read_entries(thread_id)
             item = next((value for value in self._project_items(thread_id, entries)
                          if value["id"] == item_id), None)
@@ -2008,7 +2030,8 @@ class SessionStore:
             if expire_only and approval["deadline"] > now:
                 return None
             if approval["deadline"] <= now:
-                return self._append_approval_decision(thread["id"], item, "expired", live_owner=False)
+                return self._append_approval_decision(
+                    thread["id"], item, "expired", live_owner=False, connection=connection)
             turn_id = item.get("turnId")
             turn = next((turn for turn in self._turns(entries, thread["id"])
                          if turn.get("turnId") == turn_id), None)
@@ -2021,7 +2044,8 @@ class SessionStore:
                 code = "APPROVAL_BUSY" if turn.get("status") == "running" else "APPROVAL_CLOSED"
                 message = "审批仍由活动回合持有" if code == "APPROVAL_BUSY" else "审批所属回合状态不支持恢复裁决"
                 raise ApprovalDecisionError(code, message)
-            return self._append_approval_decision(thread["id"], item, requested, live_owner=live_owner)
+            return self._append_approval_decision(
+                thread["id"], item, requested, live_owner=live_owner, connection=connection)
 
     def expired_pending_approvals(self, *, limit: int = 32) -> list[str]:
         _limit(limit, maximum=128)
@@ -2469,6 +2493,25 @@ class SessionStore:
 
         return self._with_repaired_index(read)
 
+    def _thread_for_connection(self, thread_id: str, connection: sqlite3.Connection) -> dict:
+        """Read one thread projection using an existing writer transaction."""
+        repaired = False
+        while True:
+            row = connection.execute(
+                "SELECT id,metadata_json FROM threads WHERE id=?", (thread_id,)).fetchone()
+            if row is None:
+                raise ValueError("会话不存在")
+            try:
+                return self._thread_metadata(row)
+            except _IndexedMetadataError:
+                if repaired:
+                    raise ValueError("会话索引已损坏，请重新打开应用后重试") from None
+                repaired = True
+                connection.execute(
+                    "UPDATE threads SET indexed_size=-1,indexed_mtime_ns=-1 WHERE id=?",
+                    (thread_id,))
+                self._index_thread(thread_id, connection)
+
     @staticmethod
     def _validate_changes(changes: dict) -> dict:
         changes = dict(changes)
@@ -2504,10 +2547,12 @@ class SessionStore:
         return self.get_thread(thread_id)
 
     def archive_thread(self, thread_id: str) -> dict:
-        with self._lock:
-            thread = self.get_thread(thread_id)
+        with self._lock, self._index.transaction() as connection:
+            self._index_thread(thread_id, connection)
+            thread = self._thread_for_connection(thread_id, connection)
             if not thread["archived"]:
                 entries = self.read_entries(thread_id)
+                parent_id = entries[-1]["id"] if entries else None
                 for item in self._project_items(thread_id, entries):
                     approval = item.get("approval")
                     # 与 decide_approval / 索引重建 / 启动恢复同一校验：畸形审批没有
@@ -2517,10 +2562,17 @@ class SessionStore:
                     if (item.get("executionState") == "pending_approval"
                             and isinstance(approval, dict) and not approval.get("decision")
                             and self._valid_approval_item(item, pending_only=False)):
-                        self._append_approval_decision(thread_id, item, "expired", live_owner=False)
-                self.append(thread_id, Entry(type="thread_info", parent_id=self.last_entry_id(thread_id),
-                                             payload={"archived": True}))
-            return self.get_thread(thread_id)
+                        _, payload = self._approval_decision_payload(
+                            item, "expired", live_owner=False)
+                        revision = Entry(type="item", parent_id=parent_id, payload=payload)
+                        self._append_line(self.path_for(thread_id), revision.to_dict())
+                        parent_id = revision.id
+                archive_entry = Entry(type="thread_info", parent_id=parent_id,
+                                      payload={"archived": True})
+                self._append_line(self.path_for(thread_id), archive_entry.to_dict())
+                self._index_thread(thread_id, connection)
+                thread = self._thread_for_connection(thread_id, connection)
+            return thread
 
     def unarchive_thread(self, thread_id: str) -> dict:
         if self.get_thread(thread_id)["archived"]:
