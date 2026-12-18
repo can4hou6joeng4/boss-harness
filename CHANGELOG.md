@@ -1,3 +1,10 @@
+## 0.2.0-rc.1353 - 2026-12-19
+
+- 提升搜索与设置控件对比度和焦点可见性（[Issue #4777](https://github.com/can4hou6joeng4/boss-harness/issues/4777)）：搜索弹窗关键词高亮 `.search-match` 不再写死 28% 暖黄背景并继承文字颜色，改为由主题令牌 `--highlight-search-match-bg` 提供叠层背景、`--text-main` 提供前景，深浅主题以及普通、选中与悬停结果行都保持正文可读。设置弹窗的共享焦点环从 `button` / `select` / `a` 扩展到 `input`，并移除 `.settings-number-input:focus-visible` 与 `.settings-model-input:focus-visible` 中的 `outline: none`，数字和模型输入框获得与其它设置控件一致的 2px 实线焦点环。
+- 回归与文档：`scripts/check_find_highlight.py` 增加搜索关键词高亮的源码绑定、单条主规则与主题令牌约束，并复用新增的离线颜色辅助 `scripts/style_contrast.py` 实算深浅主题下三种结果行状态的 WCAG 对比度，均不低于 4.5:1；`scripts/check_focus_visibility.py` 将设置数字与模型输入纳入焦点替代检查，单独核对设置弹窗共享焦点环覆盖 `input`、宽度、线型、主题颜色与非负偏移，并实算焦点环对输入底色和面板背景的对比度，均不低于 3:1；`scripts/check_offline_checks.py` 将共享辅助纳入离线边界扫描。同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_find_highlight.py`、`scripts/check_focus_visibility.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check`；完整 `npm run check`、`npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用源码与样式扫描、离线颜色计算和合成 CSS，不启动浏览器、不执行 DOM 查找、不调用真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1353` 和 Python `0.2.0rc1353`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1330 - 2026-12-18
 
 - 非 WAL 索引初始化与 sidecar 权限竞态修复（[Issue #4830](https://github.com/can4hou6joeng4/boss-harness/issues/4830)）：`PersistenceIndex` 初始化先读取当前 `journal_mode`，已经为 WAL 时不再执行写模式切换；切换语句必须返回 `wal`，SQLite 返回原模式时以固定 `PersistenceUnavailableError` 失败关闭。非 WAL 模式遇到底层 `database is locked` / `busy` 时按 10 秒单调截止时间和 0.01–0.1 秒退避有界重试，耗尽后转成固定异常；其他 `OperationalError` 不重试，入口将 SQLite `DatabaseError` 收敛为不含原始文本的固定启动失败文案。WAL 切换保持在事务外，schema 迁移仍由单一 `BEGIN IMMEDIATE` 事务原子完成。`restrict_private_file()` 对同一路径在 `lstat()` 与打开之间发生的身份变化按 1 秒单调截止时间有界重试，符号链接、非普通文件与他人所有仍立即拒绝；并发清理使 `-wal` / `-shm` 等路径消失时仍只忽略 `FileNotFoundError`。修复后短暂写锁释放不再阻断索引 / 会话存储启动，sidecar 删除重建不再以未捕获异常终止启动。
@@ -18,6 +25,7 @@
 - 回归与文档：`scripts/check_approval.py` 扩至 69 项字段与归属防护、41 项并发与投影行为，`scripts/check_thread_meta.py` 扩至 145 项字段、上限与归档校验；用两个 `SessionStore` 实例的真实 SQLite `BEGIN IMMEDIATE` 锁覆盖 `live_owner=True` / `False` 下相反 / 相同裁决、双实例归档、归档先提交与批准先提交顺序，并断言 JSONL 与 `approvals` 索引各只保留一条结论；另覆盖陈旧投影 `item_id` 的同步恢复与同步后重复审批的 `APPROVAL_AMBIGUOUS`，以及 20,000 条记录、256 条待审批的批量归档只调用两次索引同步且仅触发一次全量重建；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：运行 `scripts/check_approval.py`（69 项防护、41 项并发与投影行为）、`scripts/check_thread_meta.py`（145 项；20,000 条记录 + 256 条待审批归档约 0.2 秒）、全部 `check_approval*.py` 与 `check_session_*.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`git diff --check` 及独立两实例并发探针通过；仓库无 `check_session_store.py`。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、真实 SQLite 文件锁与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1328` 和 Python `0.2.0rc1328`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1327 - 2026-12-18
 
 - 从桌面渲染层白名单移除未使用的附件 RPC（[Issue #4843](https://github.com/can4hou6joeng4/boss-harness/issues/4843)）：`apps/desktop/src/main/security.ts` 的 `RENDERER_METHODS` 不再开放 `attachment/add` 与 `attachment/read`，并删除无用的 `attachment/read` 参数分支；桌面附件继续只经文件选择器、拖入或粘贴的浏览器 `File` 在渲染层读取文本，不提交工作区路径，也不调用这两条内核 RPC。内核协议与附件持久化能力保持不变，主进程或其它非渲染层宿主仍可调用；现有路径、扩展名、隐藏目录 / `.env*`、符号链接、编码与 2 MiB 限制不变。

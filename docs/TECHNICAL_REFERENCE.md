@@ -53,7 +53,7 @@ handler 可能已经产生外部或持久副作用，响应编码失败时不能
 
 ## 构建前检查
 
-`scripts/check_*.py` 核对源码、配置和文档。部分脚本还直接调用内核函数或本地子进程，验证工具结果投影、会话归并和双端搜索归一化等行为。涉及持久化写入的离线检查使用临时目录。运行这组脚本无需网络、模型凭据或招聘平台账号。
+`scripts/check_*.py` 核对源码、配置和文档。部分脚本还直接调用内核函数或本地子进程，验证工具结果投影、会话归并和双端搜索归一化等行为。涉及持久化写入的离线检查使用临时目录。运行这组脚本无需网络、模型凭据或招聘平台账号。供检查复用的 Python 辅助（如 `scripts/style_contrast.py`）不是独立检查脚本，同样只读本地源码与样式、不联网、不启动浏览器、不读取凭据，并由 `check_offline_checks.py` 纳入离线边界扫描。
 
 在仓库根目录使用 Node.js 24+、npm 和 Python 3.11+，先按[贡献指南](../CONTRIBUTING.md#本地验证与构建)安装项目依赖，再运行 `npm run check`。部分检查会加载项目的 TypeScript 编译器，因此不能跳过 `npm ci`；依赖安装可能联网，不属于离线检查本身。命令默认使用 `.venv/bin/python`，也可通过 `PYTHON` 指定解释器。它按文件名顺序运行全部脚本，遇到首个失败即返回该脚本的退出码。可用同一个解释器单独运行某个脚本，例如 `.venv/bin/python scripts/check_tool_results.py`。
 
@@ -513,7 +513,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_find_highlight.py`
 
-`scripts/check_find_highlight.py` 核对会话内查找的高亮区间：先在整串 NFKC 小写归一化文本中扫描命中，再把归一化偏移映射回原文；同一次字素展开产生的重叠区间合并时取最大结束位置，并从命中末尾继续；单段文本最多 200 个区间。拆分按区间顺序输出未命中与命中片段，末尾补剩余原文。关闭的 `<details>` 内文字默认不参与匹配与高亮，`summary` 例外；`includeFolded` 为假时只收集可见正文。反向断言不得直接对原文使用 `indexOf`、不得省略重叠合并、不得移除折叠块排除，且上限保持 200。检查是源码字面量扫描，不执行 DOM 或查找。
+`scripts/check_find_highlight.py` 核对会话内查找的高亮区间：先在整串 NFKC 小写归一化文本中扫描命中，再把归一化偏移映射回原文；同一次字素展开产生的重叠区间合并时取最大结束位置，并从命中末尾继续；单段文本最多 200 个区间。拆分按区间顺序输出未命中与命中片段，末尾补剩余原文。关闭的 `<details>` 内文字默认不参与匹配与高亮，`summary` 例外；`includeFolded` 为假时只收集可见正文。反向断言不得直接对原文使用 `indexOf`、不得省略重叠合并、不得移除折叠块排除，且上限保持 200。同一脚本还核对搜索弹窗关键词高亮 `.search-match`：`SearchDialog.tsx` 必须把命中绑定到 `.search-match`，`replica.css` 只保留一条 `.search-match` 主规则，其背景与前景都必须引用主题变量（当前为 `--highlight-search-match-bg` 与 `--text-main`），不得写死颜色或使用 `inherit`，其他方案也不得用颜色、背景或不透明度覆盖该规则。它由 `scripts/style_contrast.py` 离线解析 `tokens.css` 的深浅主题令牌与 `var()`，把半透明高亮依次叠在 `.surface-dialog` 和结果行背景（`.search-result`、`.search-result.highlighted`、`.search-message-hit:hover`）上，按 WCAG 实算两套主题 × 三种结果行状态的对比度，全部须不低于 4.5:1；行为侧用改写后的真实 CSS 核对旧 `--text-muted` / `--text-faint` 取色、写死背景、继承前景、重复或更具体的 `.search-match` 规则、缺失令牌与透明叠层合成都会被检出。检查是源码与样式扫描加离线颜色计算，不启动浏览器、不执行 DOM 或查找，共 60 项结构、10 项行为。
 
 ### `check_search_status.py`
 
@@ -1013,7 +1013,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_offline_checks.py`
 
-`scripts/check_offline_checks.py` 核对构建前检查的离线边界，守住「运行这组脚本无需网络、模型凭据或招聘平台账号」的承诺。它用 AST 扫描全部 `scripts/check_*.py`：禁止导入 `urllib.request`、`urllib.error`、`http`、`http.client`、`requests`、`httpx`、`aiohttp`、`websocket`、`websockets`、`smtplib`、`ftplib`、`imaplib`、`poplib`、`telnetlib`、`xmlrpc`、`grpc`、`boto3`、`paramiko`、`pycurl` 与 `ssl`；允许 `import socket` 与 `socket.gaierror` 等错误类型，但禁止 `socket.socket`、`socket.create_connection`、`socket.getaddrinfo`、`socket.gethostbyname`、`socket.gethostbyaddr` 调用与 `from socket import socket`；禁止 `__import__("…")` 与 `importlib.import_module("…")` 动态加载上述模块，`urllib.parse` 保持允许。行为侧用合成源码逐条核对每条禁令都会检出、允许项不误报。共 28 项结构、11 项行为。
+`scripts/check_offline_checks.py` 核对构建前检查的离线边界，守住「运行这组脚本无需网络、模型凭据或招聘平台账号」的承诺。它用 AST 扫描全部 `scripts/check_*.py` 与共享 Python 辅助 `scripts/style_contrast.py`：禁止导入 `urllib.request`、`urllib.error`、`http`、`http.client`、`requests`、`httpx`、`aiohttp`、`websocket`、`websockets`、`smtplib`、`ftplib`、`imaplib`、`poplib`、`telnetlib`、`xmlrpc`、`grpc`、`boto3`、`paramiko`、`pycurl` 与 `ssl`；允许 `import socket` 与 `socket.gaierror` 等错误类型，但禁止 `socket.socket`、`socket.create_connection`、`socket.getaddrinfo`、`socket.gethostbyname`、`socket.gethostbyaddr` 调用与 `from socket import socket`；禁止 `__import__("…")` 与 `importlib.import_module("…")` 动态加载上述模块，`urllib.parse` 保持允许。行为侧用合成源码逐条核对每条禁令都会检出、允许项不误报。共 28 项结构、11 项行为。
 
 ### `check_readme_screenshots.py`
 
@@ -1057,7 +1057,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_focus_visibility.py`
 
-`scripts/check_focus_visibility.py` 核对移除默认焦点环的输入框都有焦点替代：扫描 `styles/*.css`，对 `.page-search input`、`.search-field input`、`.composer-menu-search input`、`.composer-surface>textarea`、`.dialog-form input` 与 `.sidechat-composer input` 检查规则或 `:focus-visible` 规则是否写了 `outline: none`；一旦写了，替代必须是容器的 `:focus-within`（`.page-search:focus-within`、`.search-field:focus-within`、`.composer-menu-search:focus-within`、`.composer-surface:focus-within`）或输入自身的 `:focus-visible`（`.dialog-form input:focus-visible`、`.sidechat-composer input:focus-visible`），且替代规则必须包含 `outline: 2px`、边框、背景或阴影之一，不能只是再次 `outline: none`。保留默认焦点环的输入不要求替代，输入规则缺失同样失败。行为侧用合成 CSS 核对缺少替代、保留默认环与缺少输入规则三种情形。共 12 项结构、4 项行为。
+`scripts/check_focus_visibility.py` 核对移除默认焦点环的输入框都有焦点替代：扫描 `styles/*.css`，对 `.page-search input`、`.search-field input`、`.composer-menu-search input`、`.composer-surface>textarea`、`.dialog-form input`、`.sidechat-composer input`、`.settings-number-input` 与 `.settings-model-input` 检查规则或 `:focus-visible` 规则是否写了 `outline: none`；一旦写了，替代必须是容器的 `:focus-within`（`.page-search:focus-within`、`.search-field:focus-within`、`.composer-menu-search:focus-within`、`.composer-surface:focus-within`）或输入自身的 `:focus-visible`（`.dialog-form input:focus-visible`、`.sidechat-composer input:focus-visible` 与设置弹窗共享的 `.settings-dialog :is(button, select, a, input):focus-visible`），且替代规则必须包含 `outline: 2px`、边框、背景或阴影之一，不能只是再次 `outline: none`。保留默认焦点环的输入不要求替代，输入规则缺失同样失败。设置弹窗还单独核对共享焦点环：选择器必须同时覆盖 `button` / `select` / `a` / `input`，`outline` 宽度不小于 2px、线型为 `solid`、颜色引用主题变量且带非负 `outline-offset`，`.settings-number-input:focus-visible`、`.settings-model-input:focus-visible` 以及更宽泛的设置输入 `:focus` / `:focus-visible` 规则都不得声明 `outline` 或 `outline-*` 覆盖共享规则；`scripts/style_contrast.py` 离线计算深浅主题下焦点环颜色分别对输入底色（`--bg-window`）和所在面板（`.settings-dialog` 的 `--bg-window`、`.settings-model-form` 的 `--panel-bg`）的对比度，均须不低于 3:1。行为侧用合成 CSS 核对缺少替代、保留默认环与缺少输入规则三种情形，并用改写后的真实设置样式核对低对比度焦点环、漏掉 `input`、移除焦点环、输入独占规则及其 `outline-*` 长属性、宽泛设置输入规则覆盖共享焦点环与缺失颜色令牌都会检出，共 43 项结构、12 项行为。
 
 ### `check_shortcuts.py`
 
