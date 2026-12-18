@@ -1,3 +1,9 @@
+## 0.2.0-rc.1317 - 2026-12-18
+
+- OpenAI 正常完成流结束事件去重（[Issue #4831](https://github.com/can4hou6joeng4/boss-harness/issues/4831)）：`OpenAIResponsesProvider._stream_once()` 此前已在 `response.output_item.done` 为文本 / 思考项发出 `text_end` / `thinking_end`，又会在 `response.completed` / `response.incomplete` 遍历终态输出时对同一 `output_index` 重复发出结束事件，破坏 `start → delta* → end` 的单终态契约。现在终态补齐逻辑仅在输出项尚未关闭时发出结束事件；缺少完成项的兼容路径仍由终态补齐唯一结束事件，已由完成项收尾的块不再重复结束；撤回块、混合输出、工具调用身份与参数、失败 / 取消边界及终态一致性校验保持不变。
+- 回归与文档：`scripts/check_openai_stream.py` 扩至 97 项结构、120 项行为，使用假 SDK 与合成事件覆盖正常、仅终态、缺少完成项的文本与思考流、混合输出、失败和取消路径及终态一致性；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_openai_stream.py`（97 项结构、120 项行为）、`scripts/check_openai_responses.py`、`scripts/check_retry.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用假 SDK、合成事件与离线检查，未调用真实模型、真实招聘平台或 Electron 桌面。
+- 源码候选更新为 npm `0.2.0-rc.1312` 和 Python `0.2.0rc1312`。本条是源码候选准备记录，不代表已发布。
 ## 0.2.0-rc.1313 - 2026-12-18
 
 - OpenAI Responses 同类型输出项复用 `output_index` 拒绝（[Issue #4833](https://github.com/can4hou6joeng4/boss-harness/issues/4833)）：`OpenAIResponsesProvider._stream_once()` 在处理 `response.output_item.added` 时此前仅拒绝跨类型索引复用，同类型 `message` / `reasoning` 输出项再次使用同一 `output_index` 会覆盖既有缓冲区并重复发出 `text_start` / `thinking_start`。现在受支持的 `reasoning` / `message` / `function_call` 输出项在对应索引已有活动项或已关闭时均按协议错误收敛为脱敏 `error` 事件，不产出 `done`；不依赖 `item.id` 去重，缺失或变化标识同样拒绝，且索引复用守卫先于缓冲赋值与开始事件。合法多输出项交错流（含不同类型与独立索引的同类型项）逐事件保持不变。

@@ -750,13 +750,15 @@ class OpenAIResponsesProvider:
                                 text = _reasoning_text(item, text_budget, item_index)
                                 thinking_buffers[item_index] = [text]
                                 blocks[item_index] = ThinkingBlock(thinking=text)
-                                yield StreamEvent(type="thinking_end", content_index=item_index, text=text)
+                                if item_index not in closed_output_indexes:
+                                    yield StreamEvent(type="thinking_end", content_index=item_index, text=text)
                                 continue
                             if item_type == "message":
                                 text = _message_text(item, text_budget, item_index)
                                 text_buffers[item_index] = [text]
                                 blocks[item_index] = TextBlock(text=text)
-                                yield StreamEvent(type="text_end", content_index=item_index, text=text)
+                                if item_index not in closed_output_indexes:
+                                    yield StreamEvent(type="text_end", content_index=item_index, text=text)
                                 continue
                             if item_type != "function_call":
                                 continue
