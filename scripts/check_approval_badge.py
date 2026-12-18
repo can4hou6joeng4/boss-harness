@@ -6,7 +6,9 @@
 整体丢弃，未截断时计数与可见条目必须一致，偏大按「至少」处理。到期时间低于
 `1e12` 按 Unix 秒换算为毫秒；倒计时区分已过期、即将过期、分钟与小时；徽标超过
 9 条显示 `9+`，截断文案使用「至少」；键盘索引在条目间循环；通知点击目标与按
-会话分组只接受可定位的字段。这里用 Node 直接加载真实模块逐项核对。
+会话分组只接受可定位的字段。字段与计数键在去掉首尾空白后按 Unicode 码点限长，
+与内核 Python `len()` 一致。这里在临时目录改写共享包导入，用 Node 直接加载
+真实模块逐项核对。
 """
 
 from __future__ import annotations
@@ -15,19 +17,22 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = "apps/desktop/src/renderer/src/data/pendingApprovals.ts"
+SHARED = "packages/shared/src/index.ts"
 SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 PENDING_FRAGMENTS = (
+    'import { codePointLength } from "@boss-harness/shared";',
     "const FIELD_LIMIT = 200;",
     "const SUMMARY_LIMIT = 400;",
     "const DIGEST_LIMIT = 128;",
     'if (typeof value !== "string") return null;',
-    "return trimmed && trimmed.length <= limit ? trimmed : null;",
+    "return trimmed && codePointLength(trimmed) <= limit ? trimmed : null;",
     "function optionalText(value: unknown, limit: number): string | undefined {",
     "if (!approvalId || !threadId || !itemId || !toolName) return null;",
     "if (deadline === undefined) return null;",
@@ -95,6 +100,12 @@ const {
 const approval = (over = {}) => ({ approvalId: "a1", threadId: "t1", itemId: "i1", toolName: "boss_hr_greet", deadline: 1700000000, ...over });
 const thrown = (fn) => { try { fn(); return "no-throw"; } catch (error) { return error.message; } };
 const now = 1_000_000;
+const cp = (value) => [...value].length;
+const styles = (length) => ({
+  ascii: "a".repeat(length),
+  emoji: "😀".repeat(length),
+  mixed: "😀".repeat(Math.floor(length / 2)) + "a".repeat(length - Math.floor(length / 2)),
+});
 const results = {
   map: [
     [
@@ -242,6 +253,91 @@ const results = {
     ]);
     return groups.map(item => [item.threadId, item.approvals.map(entry => entry.approvalId)]);
   })(),
+  unicode: [
+    (() => {
+      const emoji128 = styles(128).emoji;
+      const mapped = mapPendingApprovals({
+        approvals: [approval({
+          approvalId: emoji128, threadId: emoji128, itemId: emoji128, toolName: emoji128,
+          turnId: emoji128, summary: emoji128, paramsDigest: emoji128,
+        })],
+        threadCounts: { [emoji128]: 1 },
+        truncated: false,
+      });
+      const focus = readApprovalFocus({ threadId: emoji128, itemId: emoji128 });
+      const item = mapped.approvals[0];
+      return [
+        mapped.approvals.length, mapped.truncated, mapped.total, mapped.threadCounts?.[emoji128],
+        item?.approvalId === emoji128, item?.threadId === emoji128, item?.itemId === emoji128,
+        item?.toolName === emoji128, item?.turnId === emoji128, item?.summary === emoji128,
+        item?.paramsDigest === emoji128, cp(item?.itemId ?? ""), item?.itemId.length,
+        focus?.threadId === emoji128, focus?.itemId === emoji128,
+      ];
+    })(),
+    (() => {
+      const failures = [];
+      for (const field of ["approvalId", "threadId", "itemId", "toolName"]) {
+        for (const [kind, make] of Object.entries(styles)) {
+          for (const length of [128, 200]) {
+            const value = make(length);
+            const mapped = mapPendingApprovals({ approvals: [approval({ [field]: ` ${value} ` })] });
+            const item = mapped.approvals[0];
+            if (mapped.approvals.length !== 1 || item[field] !== value || cp(item[field]) !== length) {
+              failures.push(`${field}:${kind}:${length}`);
+            }
+          }
+          const over = mapPendingApprovals({ approvals: [approval({ [field]: make(201) })] });
+          if (over.approvals.length !== 0) failures.push(`${field}:${kind}:201`);
+        }
+      }
+      return [failures, styles(128).emoji.length, styles(200).emoji.length, styles(200).mixed.length];
+    })(),
+    (() => {
+      const read = (field, value) => {
+        const mapped = mapPendingApprovals({ approvals: [approval({ [field]: value })] });
+        return mapped.approvals[0]?.[field];
+      };
+      const failures = [];
+      for (const [kind, make] of Object.entries(styles)) {
+        const turn = make(200);
+        if (read("turnId", ` ${turn} `) !== turn) failures.push(`turnId:${kind}:200`);
+        if (read("turnId", make(201)) !== undefined) failures.push(`turnId:${kind}:201`);
+        const summary = make(400);
+        if (read("summary", ` ${summary} `) !== summary) failures.push(`summary:${kind}:400`);
+        if (read("summary", make(401)) !== "") failures.push(`summary:${kind}:401`);
+        const digest = make(128);
+        if (read("paramsDigest", ` ${digest} `) !== digest) failures.push(`paramsDigest:${kind}:128`);
+        if (read("paramsDigest", make(129)) !== "") failures.push(`paramsDigest:${kind}:129`);
+      }
+      return failures;
+    })(),
+    (() => {
+      const failures = [];
+      for (const [kind, make] of Object.entries(styles)) {
+        for (const length of [128, 200]) {
+          const key = make(length);
+          const mapped = mapPendingApprovals({ approvals: [], truncated: true, threadCounts: { [key]: 1 } });
+          if (mapped.total !== 1 || mapped.threadCounts?.[key] !== 1) failures.push(`${kind}:${length}`);
+        }
+        const over = make(201);
+        const mapped = mapPendingApprovals({ approvals: [], truncated: true, threadCounts: { [over]: 1 } });
+        if (mapped.threadCounts !== undefined || mapped.total !== undefined) failures.push(`${kind}:201`);
+      }
+      return failures;
+    })(),
+    (() => {
+      const failures = [];
+      for (const [kind, make] of Object.entries(styles)) {
+        for (const length of [128, 200]) {
+          const value = make(length);
+          const focus = readApprovalFocus({ threadId: value, itemId: ` ${value} ` });
+          if (!focus || focus.threadId !== value || focus.itemId !== value) failures.push(`${kind}:${length}`);
+        }
+        if (readApprovalFocus({ threadId: make(201), itemId: "i1" }) !== null) failures.push(`${kind}:201`);
+      }
+      return failures;
+    })(),
+  ],
 };
 process.stdout.write(JSON.stringify(results));
 """
@@ -308,6 +404,13 @@ EXPECTED_COUNTS = (
     True,
 )
 EXPECTED_GROUP = (["t2", ["b1", "b2"]], ["t1", ["a1"]])
+EXPECTED_UNICODE = (
+    [1, False, 1, 1, True, True, True, True, True, True, True, 128, 256, True, True],
+    [[], 256, 400, 300],
+    [],
+    [],
+    [],
+)
 
 
 def _read(relative: str) -> str:
@@ -322,26 +425,32 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 
 def _node_matrix() -> dict:
-    try:
-        result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / PENDING)],
-            cwd=ROOT, capture_output=True, text=True, check=True,
+    with tempfile.TemporaryDirectory() as directory:
+        target = Path(directory) / "pendingApprovals.ts"
+        target.write_text(
+            _read(PENDING).replace('from "@boss-harness/shared"', f'from "{(ROOT / SHARED).as_uri()}"'),
+            encoding="utf-8",
         )
-    except FileNotFoundError:
-        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
-    except (OSError, subprocess.CalledProcessError) as error:
-        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
-        raise ValueError(
-            "Node 待审批试算失败，请核对 Node.js 24+ 与 pendingApprovals.ts"
-            + (f"：{detail[:200]}" if detail else "")
-        ) from None
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(target)],
+                cwd=ROOT, capture_output=True, text=True, check=True,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 待审批试算失败，请核对 Node.js 24+ 与 pendingApprovals.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
     try:
         payload = json.loads(result.stdout)
     except ValueError:
         raise ValueError("Node 未返回有效的待审批结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回待审批矩阵")
-    for key in ("map", "badge", "deadline", "urgency", "remaining", "text", "index", "focus", "counts"):
+    for key in ("map", "badge", "deadline", "urgency", "remaining", "text", "index", "focus", "counts", "group", "unicode"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     return payload
@@ -369,6 +478,7 @@ def _check_behaviors() -> int:
     checked += _compare(payload["focus"], EXPECTED_FOCUS, "焦点")
     checked += _compare(payload["counts"], EXPECTED_COUNTS, "计数")
     checked += _compare(payload["group"], EXPECTED_GROUP, "分组")
+    checked += _compare(payload["unicode"], EXPECTED_UNICODE, "码点边界")
     return checked
 
 
@@ -376,13 +486,19 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_approval_badge.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_approval_badge.py")
-    if "共 54 项结构、64 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_approval_badge.py 检查 54 项结构、64 项行为")
+    if "共 57 项结构、69 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_approval_badge.py 检查 57 项结构、69 项行为")
     return 2
 
 
 def check_pending_approvals() -> tuple[int, int]:
-    structure = _expect(PENDING_FRAGMENTS, _read(PENDING), PENDING)
+    pending = _read(PENDING)
+    structure = _expect(PENDING_FRAGMENTS, pending, PENDING)
+    if "trimmed.length" in pending:
+        raise ValueError(f"{PENDING} 的字段上限必须按 Unicode 码点，不能按 UTF-16 码元")
+    if pending.count("codePointLength(") != 1:
+        raise ValueError(f"{PENDING} 必须在 text() 中恰好调用一次 codePointLength")
+    structure += 2
     sidebar = _read(SIDEBAR)
     structure += _expect(SIDEBAR_FRAGMENTS, sidebar, SIDEBAR)
     shell = _read(SHELL)
