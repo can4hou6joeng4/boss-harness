@@ -1,3 +1,10 @@
+## 0.2.0-rc.1379 - 2026-12-21
+
+- 登录选择单选组采用完整的 WAI-ARIA 键盘模型（[Issue #4821](https://github.com/can4hou6joeng4/boss-harness/issues/4821)）：`LoginChoice.tsx` 的 `role="radiogroup"` 现在只有一个 roving Tab 停靠点，方向键与 Home / End 同步移动 DOM 焦点和 `aria-checked`；Enter / 空格提交当前聚焦项而不是旧选择，数字键快捷方式、IME、重复按键、忙碌态与 `dismiss` 例外保持。选择后的 180 ms 过渡态与后续忙碌态把焦点交给可见的 `role="status"` 文案，结算时仅在焦点落到页面根部时回到状态说明；「登录选项」触发器保持挂载并改用动态 `aria-expanded`、`aria-haspopup="dialog"` 与指向实际存在面板的 `aria-controls`，选择面板声明 `role="dialog"`，展开 / 收起、Esc、焦点返回、重复打开与外部指针关闭均有真实组件 DOM 回归。登录状态机、平台调用与网络边界不变。
+- 回归与文档：新增 `scripts/check_login_choice_radio.py`，以 Node 24 类型剥离加载真实 `loginChoiceKeys.ts`，并用 jsdom + React 19 挂载真实 `LoginChoice` 组件，核对 accessible tree、触发器在面板打开期间仍连接、`aria-controls` 目标存在且为 `role="dialog"`、radiogroup / roving tabindex、方向键与 Home / End、Enter / 空格、180 ms 状态落点、重复打开、Esc 焦点返回、触发器切换与外部指针关闭；接入 Source build 并同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `check_login_choice_radio.py`（110 项结构、21 项纯函数行为、49 项真实组件 DOM 行为）、`check_platform_login.py`（85 项结构、48 项面板行为、52 项主进程行为）、`check_login_security.py`（146 项）、`check_login_action_focus.py`（35 项结构、6 项行为）、`check_desktop_security.py`（2 个 webPreferences 块、17 项布尔值、304 项权限、导航、桥接与渲染层隔离防护）、`check_ci_script_coverage.py`、`check_source_coverage.py`、`check_versions.py`、`check_docs_links.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过；未启动真实 Electron、未连接真实 BOSS 直聘账号，真实读屏与独立安装包验收仍由 CI / 后续桌面验收覆盖。
+- 源码候选更新为 npm `0.2.0-rc.1379` 和 Python `0.2.0rc1379`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1374 - 2026-12-21
 
 - 准备自实际预发布 [`v0.2.0-rc.1366`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1366)（发布提交 `87c8e00e73443b52de156d1ae9bd0b479a871a0e`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1369–rc.1373 共 5 次用户可见源码合入；rc.1367 为 `v0.2.0-rc.1366` 发布后状态同步、rc.1368 未使用，均不计入。逐项主题：rc.1369 握手失败不再提前提交连接状态，被拒绝握手保持 `cold` 且同一连接可修正后重试；rc.1370 变更审阅与分支目标补齐程序化选中态与可区分可访问名称；rc.1371 发布 CI 固定 Python 发布工具链并在 `build-info.json` 记录解析版本防漂移；rc.1372 依赖审查启用许可证策略阻断，名单外许可证默认拒绝；rc.1373 首桥创建期间取消不再重复写入工具事件，并行批次接管判定改以独立 `parallel_handled` 标记。主题集中在握手失败恢复语义、桌面选择态无障碍、发布工具链固定与依赖审查加固、执行循环并行取消收尾。

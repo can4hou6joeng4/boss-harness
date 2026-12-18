@@ -1,12 +1,14 @@
 import type { JSX } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, RefObject } from "react";
 import type { PlatformLoginStatus } from "@boss-harness/protocol";
 import { IconCheck, IconClose, IconLock, IconPanelRight } from "./Icons";
 import { shouldFocusLoginAction } from "../data/loginActionFocus";
 import type { LoginAction } from "../data/loginActionFocus";
+import { loginChoiceIntent, loginChoiceProgress } from "../data/loginChoiceKeys";
+import type { LoginChoiceId } from "../data/loginChoiceKeys";
 
-type Choice = "open" | "later" | "cancel";
+type Choice = LoginChoiceId;
 interface LoginOption { id: Choice; label: string; detail: string; recommended?: boolean; }
 const connectionOptions: LoginOption[] = [
   { id: "open", label: "打开官方登录页", detail: "在右侧浏览器完成登录，求职者也可以使用。", recommended: true },
@@ -18,53 +20,83 @@ const waitingOptions: LoginOption[] = [
   { id: "cancel", label: "取消本次登录", detail: "结束本次等待，保留此前已保存的账号登录态。" },
 ];
 
-function LoginRequest({ pending, busy, error, onAnswer, onClose }: {
-  pending: boolean; busy: boolean; error?: string; onAnswer: (choice: Choice) => void; onClose: () => void;
+function LoginRequest({ dialogId, triggerRef, pending, busy, error, onAnswer, onClose }: {
+  dialogId: string; triggerRef: RefObject<HTMLButtonElement | null>; pending: boolean; busy: boolean; error?: string;
+  onAnswer: (choice: Choice) => void; onClose: (returnFocus?: boolean) => void;
 }): JSX.Element {
   const id = useId();
   const options = pending ? connectionOptions : waitingOptions;
+  const optionIds = options.map(option => option.id);
   const [choice, setChoice] = useState<Choice>(options[0]!.id);
   const [hovered, setHovered] = useState<Choice>();
   const [advancing, setAdvancing] = useState<Choice>();
-  const surface = useRef<HTMLElement>(null);
+  const optionsGroup = useRef<HTMLDivElement>(null);
+  const progress = useRef<HTMLParagraphElement>(null);
+  const dialog = useRef<HTMLElement>(null);
+  const initialFocus = useRef(false);
+  const wasBlocked = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useLayoutEffect(() => { surface.current?.focus({ preventScroll: true }); }, []);
+  const focusRadio = (id: Choice) => optionsGroup.current?.querySelector<HTMLButtonElement>(`[data-login-choice="${id}"]`)?.focus({ preventScroll: true });
+  const focusSelected = () => optionsGroup.current?.querySelector<HTMLButtonElement>('[role="radio"][tabindex="0"]')?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (busy || advancing) {
+      wasBlocked.current = true;
+      progress.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (!initialFocus.current) { initialFocus.current = true; focusSelected(); return; }
+    if (!wasBlocked.current) return;
+    wasBlocked.current = false;
+    const active = document.activeElement;
+    if (active === progress.current || active === document.body || active === document.documentElement) focusSelected();
+  }, [busy, advancing]);
   useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
-  const close = () => {
+  const close = (returnFocus = true) => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
-    onClose();
+    onClose(returnFocus);
   };
+  useEffect(() => {
+    const handleOutsidePointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (dialog.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      close(false);
+    };
+    document.addEventListener("pointerdown", handleOutsidePointer, true);
+    return () => document.removeEventListener("pointerdown", handleOutsidePointer, true);
+  });
   const answer = (next: Choice) => {
-    if (busy || timer.current !== null) return;
+    if (busy || advancing || timer.current !== null) return;
     setChoice(next); setHovered(next); setAdvancing(next);
     timer.current = setTimeout(() => { timer.current = null; onAnswer(next); }, 180);
   };
   const handleKeys = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
-    if (busy || event.target instanceof Element && event.target.closest("[data-login-dismiss]")) return;
+    if (busy || advancing || event.target instanceof Element && event.target.closest("[data-login-dismiss]")) return;
     const digit = /^[1-9]$/.test(event.key) ? options[Number(event.key) - 1] : undefined;
     if (digit) { event.preventDefault(); if (!event.repeat) answer(digit.id); return; }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      if (timer.current !== null) return;
-      const index = options.findIndex(option => option.id === choice);
-      const next = options[Math.min(options.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]!;
-      setChoice(next.id); setHovered(next.id);
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      if (!event.repeat) answer(choice);
-    }
+    if (event.target instanceof Element && event.target.closest("[role='radio']") === null) return;
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.loginChoice : undefined;
+    const intent = loginChoiceIntent(optionIds, choice, focused, event.key, event.repeat);
+    if (intent.type === "none") return;
+    event.preventDefault();
+    if (intent.type === "block") return;
+    if (intent.type === "submit") { answer(intent.choice); return; }
+    if (timer.current !== null) return;
+    setChoice(intent.choice); setHovered(intent.choice);
+    focusRadio(intent.choice);
   };
-  return <section ref={surface} tabIndex={0} className="login-choice is-choosing" aria-labelledby={`${id}-title`} onKeyDown={handleKeys} aria-busy={busy || !!advancing}>
+  return <section ref={dialog} id={dialogId} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`} className="login-choice is-choosing" onKeyDown={handleKeys} aria-busy={busy || !!advancing}>
     <header className="login-choice-heading">
       <h3 id={`${id}-title`}>{pending ? "如何连接 BOSS 直聘？" : "接下来如何处理登录？"}</h3>
-      <button data-login-dismiss type="button" className="login-choice-close" aria-label={pending ? "收起登录选择" : "收起登录选项"} title="收起 · Esc" onClick={close}><IconClose size={14} /></button>
+      <button data-login-dismiss type="button" className="login-choice-close" aria-label={pending ? "收起登录选择" : "收起登录选项"} title="收起 · Esc" onClick={() => close()}><IconClose size={14} /></button>
     </header>
     <div className="login-request-body">
-      <div className="login-choice-options" role="radiogroup" aria-labelledby={`${id}-title`}>
+      <div ref={optionsGroup} className="login-choice-options" role="radiogroup" aria-labelledby={`${id}-title`} aria-orientation="vertical">
         {options.map((option, index) => <button key={option.id} type="button" role="radio" aria-checked={choice === option.id}
+          tabIndex={choice === option.id ? 0 : -1} data-login-choice={option.id} aria-posinset={index + 1} aria-setsize={options.length}
           className={`login-choice-option${(advancing ?? hovered ?? choice) === option.id ? " is-highlighted" : ""}${advancing === option.id ? " is-advancing" : ""}`}
           aria-labelledby={`${id}-${option.id}-label${option.recommended ? ` ${id}-${option.id}-recommended` : ""}`} aria-describedby={`${id}-${option.id}-detail`}
           aria-keyshortcuts={String(index + 1)} disabled={busy || !!advancing}
@@ -77,8 +109,9 @@ function LoginRequest({ pending, busy, error, onAnswer, onClose }: {
           <span className="login-option-enter" aria-hidden="true">↵</span>
         </button>)}
       </div>
+      <p ref={progress} className="login-choice-progress" role="status" aria-live="polite" aria-atomic="true" tabIndex={-1}>{loginChoiceProgress(advancing, pending, busy)}</p>
       {error && <p className="login-choice-error" role="alert">{error}</p>}
-      <footer className="login-request-footer"><button data-login-dismiss type="button" className="login-choice-secondary" disabled={busy || !!advancing} onClick={close}>跳过</button></footer>
+      <footer className="login-request-footer"><button data-login-dismiss type="button" className="login-choice-secondary" disabled={busy || !!advancing} onClick={() => close()}>跳过</button></footer>
     </div>
   </section>;
 }
@@ -90,6 +123,11 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
   const id = useId();
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
+  const statusRegion = useRef<HTMLParagraphElement>(null);
+  const busyStatus = useRef<HTMLParagraphElement>(null);
+  const focusAfterChoice = useRef(false);
+  const busyLanding = useRef(false);
+  const optionsDialogId = `${id}-options`;
   const waiting = status?.state === "waiting";
   const opening = status?.state === "opening" || (!status && busy);
   const saving = status?.state === "saving";
@@ -125,18 +163,45 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
     if (!shouldFocusLoginAction(target !== null, current === null || current === document.body, onTrigger)) return;
     target?.focus();
   }, [busy, status?.state]);
+  useLayoutEffect(() => {
+    if (choosing) {
+      if (busy && busyStatus.current && (actionFocus.current !== null || focusAfterChoice.current)) {
+        focusAfterChoice.current = false;
+        busyLanding.current = true;
+        busyStatus.current.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (busy) {
+      if (busyStatus.current && (actionFocus.current !== null || focusAfterChoice.current)) {
+        focusAfterChoice.current = false;
+        busyLanding.current = true;
+        busyStatus.current.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (focusAfterChoice.current) {
+      focusAfterChoice.current = false;
+      if (document.activeElement === document.body) statusRegion.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (busyLanding.current) {
+      busyLanding.current = false;
+      if (document.activeElement === document.body) statusRegion.current?.focus({ preventScroll: true });
+    }
+  }, [busy, choosing]);
 
-  const closeOptions = () => {
+  const closeOptions = (returnFocus = true) => {
     if (pending) onDismiss();
     else {
       setOptionsOpen(false);
-      requestAnimationFrame(() => optionsTrigger.current?.focus({ preventScroll: true }));
+      if (returnFocus) requestAnimationFrame(() => optionsTrigger.current?.focus({ preventScroll: true }));
     }
   };
-  if (choosing) return <LoginRequest key={`${pending ? "connect" : "waiting"}:${status?.browserId ?? ""}`} pending={pending} busy={busy} error={error} onClose={closeOptions} onAnswer={answer => {
+  const request = <LoginRequest key={`${pending ? "connect" : "waiting"}:${status?.browserId ?? ""}`} dialogId={optionsDialogId} triggerRef={optionsTrigger} pending={pending} busy={busy} error={error} onClose={closeOptions} onAnswer={answer => {
       setOptionsOpen(false);
-      if (answer === "open") { if (pending) actionFocus.current = { trigger: "open", phase: "wait" }; onOpen(); }
-      else if (answer === "cancel") onCancel();
+      if (answer === "open") { focusAfterChoice.current = true; if (pending) actionFocus.current = { trigger: "open", phase: "wait" }; onOpen(); }
+      else if (answer === "cancel") { focusAfterChoice.current = true; onCancel(); }
       else if (pending) onDismiss();
       else onHide();
     }} />;
@@ -146,14 +211,15 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
   const description = waiting && status?.phase === "scan"
     ? panelOpen ? "在右侧选择「APP 扫码登录」，用 BOSS 直聘 App 扫码。" : "官方页面已收起，可以在浏览器中继续登录。"
     : status?.summary || "正在准备官方登录页，请稍候。";
-  return <section className={`login-choice is-status${connected ? " is-connected" : ""}${failed ? " is-error" : ""}`} aria-labelledby={`${id}-title`} aria-busy={opening || saving}>
+  const statusPanel = <section className={`login-choice is-status${connected ? " is-connected" : ""}${failed ? " is-error" : ""}`} aria-labelledby={`${id}-title`} aria-busy={opening || saving || busy}>
     <div className="login-choice-heading">
       <span className={`login-status-symbol${opening || saving ? " is-loading" : ""}`} aria-hidden="true">{connected ? <IconCheck size={15} /> : <IconLock size={14} />}</span>
       <h3 id={`${id}-title`}>{title}</h3>
-      {waiting ? <button ref={optionsTrigger} type="button" className="login-options-trigger" aria-expanded={false} onClick={() => setOptionsOpen(true)}>登录选项</button>
+      {waiting ? <button ref={optionsTrigger} type="button" className="login-options-trigger" data-login-options-trigger aria-haspopup="dialog" aria-expanded={optionsOpen} aria-controls={optionsOpen ? optionsDialogId : undefined} onClick={optionsOpen ? () => closeOptions() : () => setOptionsOpen(true)}>登录选项</button>
         : !active && <button type="button" className="login-choice-close" aria-label="收起登录引导" onClick={onDismiss}><IconClose size={14} /></button>}
     </div>
-    <p className="login-choice-description" role="status" aria-live="polite">{description}</p>
+    <p ref={statusRegion} className="login-choice-description" role="status" aria-live="polite" aria-atomic="true" tabIndex={-1}>{description}</p>
+    {busy && <p ref={busyStatus} className="login-choice-progress" role="status" aria-live="polite" aria-atomic="true" tabIndex={-1}>正在处理登录操作…</p>}
     {connected && <p className="login-choice-capability">{status?.identity === "jobSeeker" ? "当前页面身份为求职者。" : ""}求职者可检索职位，候选人功能需要招聘者身份。</p>}
     {error && <p className="login-choice-error" role="alert">{error}</p>}
     {(!waiting || !panelOpen) && <div className="login-choice-actions">
@@ -163,4 +229,8 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
     </div>}
     {status?.code && <details className="login-choice-details"><summary>查看错误代码</summary><code>{status.code}</code></details>}
   </section>;
+  return <>
+    {(!choosing || !pending) && statusPanel}
+    {choosing && request}
+  </>;
 }
