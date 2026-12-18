@@ -24,6 +24,17 @@ AUDIT_COMMANDS = (
     "npm audit --audit-level=moderate --omit=dev",
     "npm audit --audit-level=critical",
 )
+RELEASE_TOOLCHAIN_COMMANDS = (
+    "python -m pip install --disable-pip-version-check --no-deps --requirement requirements-release.txt",
+    "python -m pip check",
+    "python -m build --no-isolation ./harness --outdir dist/python",
+)
+LEGACY_RELEASE_COMMANDS = (
+    "python -m pip install build packaging",
+    "python -m build ./harness --outdir dist/python",
+)
+RUN_KEY = re.compile(r"^(?P<indent>[ ]*)(?:- )?run:\s*(?P<rest>.*)$")
+COMMAND_WORD = re.compile(r"[A-Za-z0-9_./:$@{}=+-]+")
 
 
 def _steps(text: str) -> list[str]:
@@ -39,6 +50,50 @@ def _steps(text: str) -> list[str]:
     if current:
         blocks.append("\n".join(current))
     return blocks
+
+
+def _run_commands(workflow: str) -> list[str]:
+    lines = workflow.splitlines()
+    commands: list[str] = []
+    index = 0
+    while index < len(lines):
+        match = RUN_KEY.match(lines[index])
+        if match is None:
+            index += 1
+            continue
+        indent = len(match.group("indent"))
+        rest = match.group("rest").strip()
+        index += 1
+        if rest.startswith(("|", ">")):
+            while index < len(lines):
+                line = lines[index]
+                stripped = line.strip()
+                if stripped and len(line) - len(line.lstrip(" ")) <= indent:
+                    break
+                if stripped and not stripped.startswith("#"):
+                    commands.append(stripped)
+                index += 1
+        elif rest:
+            commands.append(rest)
+    return commands
+
+
+def _pip_installs_build_or_packaging(command: str) -> bool:
+    words = COMMAND_WORD.findall(command)
+    names = [word.rsplit("/", 1)[-1] for word in words]
+    has_pip = any(re.fullmatch(r"pip(?:\d+(?:\.\d+)*)?", name) for name in names)
+    return has_pip and "install" in names and bool({"build", "packaging"} & set(names))
+
+
+def _runs_python_build(command: str) -> bool:
+    words = COMMAND_WORD.findall(command)
+    for index in range(len(words) - 2):
+        name = words[index].rsplit("/", 1)[-1]
+        if (re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", name)
+                and words[index + 1] == "-m"
+                and words[index + 2] == "build"):
+            return True
+    return False
 
 
 def _check_workflow(path: Path) -> tuple[int, int]:
@@ -114,6 +169,20 @@ def _matrix_problems(workflows: list[str], sources: dict[str, str]) -> list[str]
     return found
 
 
+def _job_text(workflow: str, job_name: str) -> str | None:
+    heading = re.search(r"(?m)^jobs:\s*$", workflow)
+    if heading is None:
+        return None
+    jobs_text = workflow[heading.end():]
+    jobs = list(JOB.finditer(jobs_text))
+    for index, job in enumerate(jobs):
+        if job.group(1) != job_name:
+            continue
+        end = jobs[index + 1].start() if index + 1 < len(jobs) else len(jobs_text)
+        return jobs_text[job.end():end]
+    return None
+
+
 def _expect_value(actual, expected, label: str) -> int:
     if actual != expected:
         raise ValueError(f"CI 工作流安全配置变化 {label}：期望 {expected!r}，实际 {actual!r}")
@@ -146,6 +215,83 @@ def _matrix_self_check() -> int:
     checked += _expect_value(len(_matrix_problems([ghost], sources)), 1, "矩阵内未知脚本")
     outside = workflow.replace("scripts/check_versions.py", "scripts/check_ghost.py")
     checked += _expect_value(len(_matrix_problems([outside], sources)), 0, "矩阵外未知脚本")
+    return checked
+
+
+def _release_toolchain_problems(workflow: str) -> list[str]:
+    found: list[str] = []
+    source_job = _job_text(workflow, "build")
+    source_commands = _run_commands(source_job) if source_job is not None else []
+    for command in RELEASE_TOOLCHAIN_COMMANDS:
+        if command not in source_commands:
+            found.append(f"缺少固定发布工具链命令：{command}")
+    for command in _run_commands(workflow):
+        if command in RELEASE_TOOLCHAIN_COMMANDS:
+            continue
+        if (_pip_installs_build_or_packaging(command)
+                or _runs_python_build(command)):
+            found.append(f"禁止未固定的发布构建命令：{command}")
+    return found
+
+
+def _release_toolchain_self_check() -> int:
+    def workflow(commands: list[str], job: str = "build") -> str:
+        steps = "".join(f"      - run: {command}\n" for command in commands)
+        return f"jobs:\n  {job}:\n    steps:\n" + steps
+
+    fixed = list(RELEASE_TOOLCHAIN_COMMANDS)
+    checked = 0
+    checked += _expect_value(
+        len(_release_toolchain_problems(workflow(fixed))), 0, "固定发布工具链"
+    )
+    for command in fixed:
+        reduced = [item for item in fixed if item != command]
+        checked += _expect_value(
+            len(_release_toolchain_problems(workflow(reduced))),
+            1,
+            f"缺少固定命令 {command}",
+        )
+    legacy_variants = [
+        "python3 -m pip install build packaging",
+        "python3 -m build ./harness --outdir dist/python",
+        "python -m build --outdir ../dist/python",
+    ]
+    for command in list(LEGACY_RELEASE_COMMANDS) + legacy_variants:
+        checked += _expect_value(
+            len(_release_toolchain_problems(workflow(fixed + [command]))),
+            1,
+            f"未固定命令 {command}",
+        )
+    comments = "".join(f"      # {command}\n" for command in fixed)
+    commented = (
+        "jobs:\n  build:\n    steps:\n"
+        + comments
+        + "".join(f"      - run: {command}\n" for command in legacy_variants)
+    )
+    checked += _expect_value(
+        len(_release_toolchain_problems(commented)),
+        len(fixed) + len(legacy_variants),
+        "注释中的固定命令",
+    )
+    block = (
+        "jobs:\n  build:\n    steps:\n      - run: |2- # pinned\n"
+        + "".join(f"          {command}\n" for command in fixed)
+    )
+    checked += _expect_value(
+        len(_release_toolchain_problems(block)), 0, "块标量固定命令"
+    )
+    hidden = (
+        workflow(fixed)
+        + "      - run: |2- # hidden\n"
+        + "          python -m build --outdir ../dist/python\n"
+    )
+    checked += _expect_value(
+        len(_release_toolchain_problems(hidden)), 1, "块标量隐藏旧命令"
+    )
+    moved = workflow(fixed, job="other")
+    checked += _expect_value(
+        len(_release_toolchain_problems(moved)), len(fixed), "固定命令离开 build 作业"
+    )
     return checked
 
 
@@ -187,7 +333,15 @@ def check_workflows() -> tuple[int, int, int, int]:
     matrix = _matrix_problems(combined, sources)
     if matrix:
         raise ValueError("工作流矩阵兼容不一致：" + "；".join(matrix))
+    try:
+        release_workflow = (WORKFLOWS / "build.yml").read_text(encoding="utf-8")
+    except OSError:
+        raise ValueError("无法读取 .github/workflows/build.yml") from None
+    release_problems = _release_toolchain_problems(release_workflow)
+    if release_problems:
+        raise ValueError("发布工具链步骤不一致：" + "；".join(release_problems))
     _matrix_self_check()
+    _release_toolchain_self_check()
     return len(paths), checkouts, actions, len(scripts)
 
 

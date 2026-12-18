@@ -85,7 +85,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_release_assets.py`
 
-`scripts/check_release_assets.py` 核对发布资产清单守卫：`release_assets.py` 的清单 schema 版本、保留输出名、提交 / 时间 / SHA-256 格式、wheel 与 sdist 的文件名 / 元数据 / 根目录身份校验、输出目录归属、`O_NOFOLLOW`、inode 一致、重复文件名拒绝，以及全部归档成员的路径与类型校验必须保留，共 2 个常量、81 项清单与工作流防护；CI 的 `Source build` 还必须保留清单生成命令与 `sha256sum -c SHA256SUMS.txt`。行为侧在临时目录构造真实 wheel / sdist，覆盖合法归档通过、绝对路径 / Windows 盘符 / 反斜杠 / NUL 与控制字符 / 空路径与不安全分量 / 大小写不敏感及 NFC 重复路径 / 符号链接 / 硬链接 / 设备与特殊成员 / 中央目录与本地文件头 ZIP Unicode Path 扩展、CRC、别名与本地 filename 不一致 / 多个 `.dist-info` / 普通文件尾斜杠 / sdist 顶层成员越出根目录 / GNU 与 PAX sparse 被拒绝，缺少元数据的归档仍被拒绝，且不安全成员先于元数据缺失报出；共 49 项归档行为。本检查不构建或发布资产，也不授予发布权限。
+`scripts/check_release_assets.py` 核对发布资产清单守卫：`release_assets.py` 的清单 schema 版本、保留输出名、提交 / 时间 / SHA-256 格式、wheel 与 sdist 的文件名 / 元数据 / 根目录身份校验、输出目录归属、`O_NOFOLLOW`、inode 一致、重复文件名拒绝、`requirements-release.txt` 精确固定与 PEP 440 版本校验（含清单顶层与子字段）、构建环境版本一致性、项目约束满足、已安装元数据依赖闭包以及全部归档成员的路径与类型校验必须保留，共 2 个常量、115 项清单与工作流防护；CI 的 `Source build` 还必须保留 `--no-deps` 固定工具链安装、`python -m pip check`、`--no-isolation` 构建、清单生成命令与 `sha256sum -c SHA256SUMS.txt`。行为侧在临时目录构造真实 wheel / sdist，覆盖合法归档通过、绝对路径 / Windows 盘符 / 反斜杠 / NUL 与控制字符 / 空路径与不安全分量 / 大小写不敏感及 NFC 重复路径 / 符号链接 / 硬链接 / 设备与特殊成员 / 中央目录与本地文件头 ZIP Unicode Path 扩展、CRC、别名与本地 filename 不一致 / 多个 `.dist-info` / 普通文件尾斜杠 / sdist 顶层成员越出根目录 / GNU 与 PAX sparse 被拒绝，缺少元数据的归档仍被拒绝，且不安全成员先于元数据缺失报出；清单行为覆盖 v3 顶层与 `buildEnvironment` 必填字段、构建后端 / 构建工具 / 运行时依赖与 `resolvedPackages` 一致性、后端模块与包名绑定、Python 版本与 runner 校验；环境行为覆盖完整锁定包记录、非 GitHub Actions 不写 runner、缺失 / 重复 / 未固定 / 非 PEP 440 版本 / 版本漂移 / 约束不满足 / 未固定传递依赖拒绝以及仓库固定文件的核心包覆盖；共 84 项归档、清单与环境行为。本检查不构建或发布资产，也不授予发布权限。
 
 ### `check_shared_utils.py`
 
@@ -1009,7 +1009,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_workflows.py`
 
-`scripts/check_workflows.py` 扫描 `.github/workflows` 下的 YAML：要求顶层 `permissions` 含 `contents: read` 且不含 `write`，且顶层之外不得再声明 `permissions`（job 级或 step 级声明同样会使检查失败）；`concurrency` 启用 `cancel-in-progress: true`，每个 `actions/checkout` 步骤带 `persist-credentials: false`，并禁止 `pull_request_target` / `workflow_run` 与非 `actions/` 的 `uses`，每个作业必须声明正整数 `timeout-minutes`；每个 `uses` 引用必须匹配 `actions/<名称>@v<主版本>`，`@main` / `@master` 等可变引用失败；工作流聚合文本还必须保留两条 `npm audit` 命令（生产 moderate、全量 critical），缺失即失败。它还收集 `scripts/check_*.py` 与工作流文本中的脚本引用，要求集合完全一致；未接入 CI 的检查脚本或引用不存在的脚本都会失败。`python-matrix` 作业（Python 3.10–3.14）中运行的检查脚本不得导入 `tomllib`（3.11+ 标准库）或指向不存在的脚本，矩阵外的步骤不受限制；合成工作流的行为用例覆盖矩阵内 tomllib / 未知脚本、矩阵外 tomllib 与未知脚本。检查是文本静态扫描，不解析完整 YAML 语义；复用工作流或动态表达式仍需人工核对。
+`scripts/check_workflows.py` 扫描 `.github/workflows` 下的 YAML：要求顶层 `permissions` 含 `contents: read` 且不含 `write`，且顶层之外不得再声明 `permissions`（job 级或 step 级声明同样会使检查失败）；`concurrency` 启用 `cancel-in-progress: true`，每个 `actions/checkout` 步骤带 `persist-credentials: false`，并禁止 `pull_request_target` / `workflow_run` 与非 `actions/` 的 `uses`，每个作业必须声明正整数 `timeout-minutes`；每个 `uses` 引用必须匹配 `actions/<名称>@v<主版本>`，`@main` / `@master` 等可变引用失败；工作流聚合文本还必须保留两条 `npm audit` 命令（生产 moderate、全量 critical），缺失即失败；`build.yml` 的 `build` 作业（Source build）必须从有效 `run:` 块使用 `requirements-release.txt` 与 `--no-deps` 安装固定发布工具链、执行 `python -m pip check` 并以 `--no-isolation` 构建，YAML 注释不能冒充命令，其他作业中的固定命令不能满足要求，任何未精确匹配的未固定 pip / `python* -m build` 命令（包括 `python3` 与 `working-directory` 变体）都不得出现。它还收集 `scripts/check_*.py` 与工作流文本中的脚本引用，要求集合完全一致；未接入 CI 的检查脚本或引用不存在的脚本都会失败。`python-matrix` 作业（Python 3.10–3.14）中运行的检查脚本不得导入 `tomllib`（3.11+ 标准库）或指向不存在的脚本，矩阵外的步骤不受限制；合成工作流的行为用例覆盖矩阵内 tomllib / 未知脚本、矩阵外 tomllib 与未知脚本，以及固定发布工具链命令缺失、注释伪装、块标量、作业错位与旧命令回归。检查是文本静态扫描，不解析完整 YAML 语义；复用工作流或动态表达式仍需人工核对。
 
 ### `check_offline_checks.py`
 
@@ -1037,7 +1037,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_release_docs.py`
 
-`scripts/check_release_docs.py` 核对发布文档的稳定事实：`RELEASING.md` 必须保留「发布仍需要对应授权」、完整的四项需单独授权动作（推送 annotated tag / 创建候选预发布 GitHub Release / 上传已核对资产 / 向 npm、PyPI 等注册表发布）、「完整 40 位 head SHA」绑定、PEP 440 候选拼写说明、「尚未执行的检查写为待执行」与「工作流产物不等于 GitHub Release 资产」，以及「源码 PR 的推送 / 合并授权，不自动覆盖 tag、Release、注册表或第三方社区发送」的边界；`UPSTREAM.md` 必须保留 Pi 固定提交 `b4899f59ef0fba6507c2e619fd804dcde51920ba`；两个文件都不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 13 项结构、15 项行为。
+`scripts/check_release_docs.py` 核对发布文档的稳定事实：`RELEASING.md` 必须保留「发布仍需要对应授权」、完整的四项需单独授权动作（推送 annotated tag / 创建候选预发布 GitHub Release / 上传已核对资产 / 向 npm、PyPI 等注册表发布）、「完整 40 位 head SHA」绑定、PEP 440 候选拼写说明、「尚未执行的检查写为待执行」与「工作流产物不等于 GitHub Release 资产」、`--no-deps` 固定工具链安装命令、`python -m pip check`、`--no-isolation` 构建命令、`schemaVersion` 为 `3` 与 `buildEnvironment` 字段说明，以及「源码 PR 的推送 / 合并授权，不自动覆盖 tag、Release、注册表或第三方社区发送」的边界；`UPSTREAM.md` 必须保留 Pi 固定提交 `b4899f59ef0fba6507c2e619fd804dcde51920ba`；两个文件都不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 22 项结构、24 项行为。
 
 ### `check_motion_preferences.py`
 
