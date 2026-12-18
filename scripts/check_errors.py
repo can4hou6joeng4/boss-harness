@@ -149,12 +149,21 @@ OPENAI_FRAGMENTS = (
     "retryable=retryable if retryable is not None else _retryable_hint(error, status_code)",
 )
 ANTHROPIC_FRAGMENTS = (
+    "_ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES = _TRANSIENT_STATUSES | {529}",
+    "ANTHROPIC_RETRYABLE_STATUSES = _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES | {429}",
     "def anthropic_error_info(error: object, *, source: ErrorSource,",
     'and _field(payload, "type") == "invalid_request_error"',
     "and type(message) is str and len(message) <= 512):",
     "match = _ANTHROPIC_PROMPT_LIMIT.fullmatch(message.strip())",
     "actual, limit = map(int, match.groups())",
     "overflow = overflow or (limit > 0 and actual > limit)",
+    "else _anthropic_retryable_hint(error, status_code)",
+)
+ANTHROPIC_RETRY_FRAGMENTS = (
+    "def _anthropic_retryable_hint(error: object, status_code: int | None) -> bool | None:",
+    "hint = _retryable_hint(error, status_code)",
+    "if hint is None and status_code in _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES:\n        return True",
+    "return hint",
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "仅在 OpenAI 可信错误字段精确返回 `context_length_exceeded`"),
@@ -264,14 +273,16 @@ def _behavior_checks() -> int:
         checked += _expect_value(_is_zhipu_usage_limit(payload), expected,
                                  f"智谱配额 {payload!r}")
 
-    # 重试提示：配额优先于临时错误，已知临时状态可重试，400/401/403 拒绝，裸 429 未知。
+    # 重试提示：配额优先于临时错误，已知临时状态可重试，400/401/403 拒绝，裸 429/529 未知。
     for payload, status, expected in (
         ({"code": "insufficient_quota"}, 500, False),
         ({"code": 1308}, 500, False),
         ({"code": "server_error"}, 400, True),
         ({}, 500, True),
+        ({}, 401, False),
         ({}, 403, False),
         ({}, 429, None),
+        ({}, 529, None),
         ({}, 404, None),
         ({"code": "insufficient_quota", "type": "server_error"}, 500, False),
     ):
@@ -340,6 +351,9 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         openai_error_info({}, source="transport_error", status_code=400), None,
         "传输带状态码")
+    checked += _expect_value(
+        openai_error_info({}, source="http_error", status_code=529).retryable, None,
+        "OpenAI 529 保持未知")
     structured = openai_error_info({"code": "context_length_exceeded"},
                                    source="http_error", status_code=400)
     checked += _expect_value(
@@ -416,6 +430,26 @@ def _behavior_checks() -> int:
         anthropic_error_info({"type": "invalid_request_error", "message": prompt},
                              source="http_error", status_code=400, retryable=True).retryable,
         True, "Anthropic 显式重试")
+    for status, expected in (
+        (408, True), (409, True), (429, None), (500, True), (502, True),
+        (503, True), (504, True), (529, True), (400, False), (401, False),
+        (403, False), (404, None),
+    ):
+        checked += _expect_value(
+            anthropic_error_info({}, source="http_error", status_code=status).retryable,
+            expected, f"Anthropic {status} 重试分级")
+    checked += _expect_value(
+        anthropic_error_info({"type": "rate_limit_error"}, source="http_error",
+                             status_code=429).retryable,
+        True, "Anthropic 429 已知限流码可重试")
+    checked += _expect_value(
+        anthropic_error_info({}, source="http_error", status_code=529,
+                             retryable=False).retryable,
+        False, "Anthropic 529 显式禁止重试")
+    checked += _expect_value(
+        anthropic_error_info({"code": "insufficient_quota"}, source="http_error",
+                             status_code=529).retryable,
+        False, "Anthropic 529 配额错误优先")
     reset = anthropic_error_info({}, source="transport_error",
                                  transport_error=ConnectionResetError(errno.ECONNRESET, "x"))
     checked += _expect_value((reset.transport_cause, reset.transport_code),
@@ -667,6 +701,7 @@ def check_errors() -> int:
     checked += _expect(PROXY_FRAGMENTS, module, MODULE)
     checked += _expect(OPENAI_FRAGMENTS, module, MODULE)
     checked += _expect(ANTHROPIC_FRAGMENTS, module, MODULE)
+    checked += _expect(ANTHROPIC_RETRY_FRAGMENTS, module, MODULE)
     # provider code：1308 整数规范化 → 脱敏拒绝 → 字符集与长度白名单。
     checked += _ordered(
         (
