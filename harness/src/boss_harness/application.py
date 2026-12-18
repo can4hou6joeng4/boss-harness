@@ -2996,6 +2996,8 @@ class ApplicationService:
             self._compaction_failed(job, exc.code, exc)
         except ModelRequestRejected as exc:
             self._compaction_failed(job, exc.code, exc)
+        except CheckpointCommittedError as exc:
+            self._compaction_committed_warning(job, exc)
         except CheckpointCommitUncertain as exc:
             self._compaction_failed(job, exc.code, exc)
         except ValueError as exc:
