@@ -14,7 +14,7 @@ export function sendToTrustedMainFrame(
   try { window.webContents.send(channel, payload); } catch {}
 }
 
-/** 新窗口加载完成前发送会丢失；等主 frame 加载后再发，并在交付时重新核对来源。 */
+/** 新窗口加载完成前发送会丢失；先忽略已销毁窗口，等主 frame 加载后再发并重新核对来源。 */
 export function sendToTrustedMainFrameWhenLoaded(
   window: BrowserWindow,
   channel: string,
@@ -22,9 +22,18 @@ export function sendToTrustedMainFrameWhenLoaded(
   entryFile: string,
   devUrl?: string,
 ): void {
+  if (window.isDestroyed()) return;
+  let webContents: BrowserWindow["webContents"];
+  try {
+    webContents = window.webContents;
+  } catch {
+    return;
+  }
+  if (webContents.isDestroyed()) return;
   const deliver = (): void => {
+    if (webContents.isDestroyed()) return;
     sendToTrustedMainFrame(window, channel, payload, entryFile, devUrl);
   };
-  if (window.webContents.isLoadingMainFrame()) window.webContents.once("did-finish-load", deliver);
+  if (webContents.isLoadingMainFrame()) webContents.once("did-finish-load", deliver);
   else deliver();
 }

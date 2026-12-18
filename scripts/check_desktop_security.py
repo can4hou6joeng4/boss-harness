@@ -765,8 +765,12 @@ MAIN_FRAME_PUSH_FRAGMENTS = (
     "window.webContents.mainFrame.url",
     "isTrustedRendererUrl(",
     "window.webContents.send(channel, payload)",
-    "window.webContents.isLoadingMainFrame()",
-    'window.webContents.once("did-finish-load", deliver)',
+    "if (window.isDestroyed()) return;",
+    "try {\n    webContents = window.webContents;\n  } catch {\n    return;\n  }",
+    "if (webContents.isDestroyed()) return;",
+    "webContents.isLoadingMainFrame()",
+    'webContents.once("did-finish-load", deliver)',
+    "if (webContents.isDestroyed()) return;\n    sendToTrustedMainFrame(window, channel, payload, entryFile, devUrl);",
 )
 
 # 主窗口推送必须先核对当前主框架；只有统一发送器可以直接调用 webContents.send。
@@ -811,6 +815,20 @@ def _check_main_frame_push() -> int:
             "apps/desktop/src/main/mainFramePush.ts 的受信主框架推送缺少："
             + "、".join(missing)
         )
+    when_loaded = _named_body(text, "sendToTrustedMainFrameWhenLoaded")
+    ordered = (
+        "if (window.isDestroyed()) return;",
+        "webContents = window.webContents;",
+        "if (webContents.isDestroyed()) return;",
+        "webContents.isLoadingMainFrame()",
+        'webContents.once("did-finish-load", deliver)',
+    )
+    positions = [when_loaded.find(fragment) for fragment in ordered]
+    if not when_loaded or any(position < 0 for position in positions) or positions != sorted(positions):
+        raise ValueError(
+            "apps/desktop/src/main/mainFramePush.ts 的延迟推送必须先检查窗口销毁，"
+            "再获取、核对并复用同一个 webContents 引用"
+        )
     for path in sorted(MAIN.rglob("*.ts")):
         if path.name == MAIN_PUSH_OWNER:
             continue
@@ -848,7 +866,7 @@ def _check_main_frame_push() -> int:
         raise ValueError("harness.ts 的 sendWhenLoaded 必须经受信延迟发送器校验当前主框架")
     if "webContents.send" in send_when_loaded or "webContents.once(" in send_when_loaded:
         raise ValueError("harness.ts 的 sendWhenLoaded 不得绕过统一受信延迟发送器")
-    return len(MAIN_FRAME_PUSH_FRAGMENTS) + 8
+    return len(MAIN_FRAME_PUSH_FRAGMENTS) + 9
 
 
 MAIN_FRAME_PUSH_NODE = r"""
@@ -938,6 +956,109 @@ sent = [];
 sendToTrustedMainFrameWhenLoaded(windowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload])), "test:immediate", { ok: true }, entry, dev);
 expect("loaded immediate delivered", sent.length, 1);
 expect("loaded immediate channel", sent[0][0], "test:immediate");
+let getterThrew = false;
+try {
+  sendToTrustedMainFrameWhenLoaded({
+    isDestroyed: () => false,
+    get webContents() { throw new TypeError("Object has been destroyed"); },
+  }, "test:getter-destroyed", { ok: true }, entry, dev);
+} catch {
+  getterThrew = true;
+}
+expect("destroyed getter does not throw", getterThrew, false);
+let destroyedWindowRegistrations = 0;
+let destroyedWindowSent = 0;
+let destroyedWindowThrew = false;
+try {
+  sendToTrustedMainFrameWhenLoaded({
+    isDestroyed: () => true,
+    webContents: {
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => { destroyedWindowRegistrations += 1; return true; },
+      once: () => { destroyedWindowRegistrations += 1; },
+      mainFrame: { url: "http://127.0.0.1:5173/" },
+      send: () => { destroyedWindowSent += 1; },
+    },
+  }, "test:destroyed-window", { ok: true }, entry, dev);
+} catch {
+  destroyedWindowThrew = true;
+}
+expect("destroyed window does not throw", destroyedWindowThrew, false);
+expect("destroyed window registers no listener", destroyedWindowRegistrations, 0);
+expect("destroyed window sends nothing", destroyedWindowSent, 0);
+let loadingDestroyedQueries = 0;
+let loadingDestroyedRegistrations = 0;
+let loadingDestroyedSent = 0;
+let loadingDestroyedThrew = false;
+try {
+  sendToTrustedMainFrameWhenLoaded({
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => true,
+      isLoadingMainFrame: () => { loadingDestroyedQueries += 1; return true; },
+      once: () => { loadingDestroyedRegistrations += 1; },
+      mainFrame: { url: "http://127.0.0.1:5173/" },
+      send: () => { loadingDestroyedSent += 1; },
+    },
+  }, "test:loading-destroyed", { ok: true }, entry, dev);
+} catch {
+  loadingDestroyedThrew = true;
+}
+expect("loading destroyed webContents does not throw", loadingDestroyedThrew, false);
+expect("loading destroyed webContents skips load query", loadingDestroyedQueries, 0);
+expect("loading destroyed webContents registers no listener", loadingDestroyedRegistrations, 0);
+expect("loading destroyed webContents sends nothing", loadingDestroyedSent, 0);
+let destroyedContentsRegistrations = 0;
+let destroyedContentsSent = 0;
+let destroyedContentsThrew = false;
+try {
+  sendToTrustedMainFrameWhenLoaded({
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => true,
+      isLoadingMainFrame: () => false,
+      once: () => { destroyedContentsRegistrations += 1; },
+      mainFrame: { url: "http://127.0.0.1:5173/" },
+      send: () => { destroyedContentsSent += 1; },
+    },
+  }, "test:contents-destroyed", { ok: true }, entry, dev);
+} catch {
+  destroyedContentsThrew = true;
+}
+expect("destroyed webContents does not throw", destroyedContentsThrew, false);
+expect("destroyed webContents registers no listener", destroyedContentsRegistrations, 0);
+expect("destroyed webContents sends nothing", destroyedContentsSent, 0);
+let destroyedWhileLoadingSent = 0;
+const destroyedWhileLoadingContents = {
+  destroyed: false,
+  isDestroyed() { return this.destroyed; },
+  isLoadingMainFrame() { return true; },
+  mainFrame: { url: "http://127.0.0.1:5173/" },
+  listeners: [],
+  once(event, listener) {
+    if (event !== "did-finish-load") throw new Error(`unexpected event ${event}`);
+    this.listeners.push(listener);
+  },
+  send() { destroyedWhileLoadingSent += 1; },
+};
+const destroyedWhileLoadingWindow = {
+  isDestroyed: () => false,
+  webContents: destroyedWhileLoadingContents,
+};
+sendToTrustedMainFrameWhenLoaded(destroyedWhileLoadingWindow, "test:destroyed-while-loading", { ok: true }, entry, dev);
+expect("destroyed while loading registers once", destroyedWhileLoadingContents.listeners.length, 1);
+destroyedWhileLoadingContents.destroyed = true;
+Object.defineProperty(destroyedWhileLoadingWindow, "webContents", {
+  get() { throw new Error("destroyed window must use validated webContents"); },
+});
+let destroyedWhileLoadingThrew = false;
+try {
+  destroyedWhileLoadingContents.listeners[0]();
+} catch {
+  destroyedWhileLoadingThrew = true;
+}
+expect("destroyed while loading delivery does not throw", destroyedWhileLoadingThrew, false);
+expect("destroyed while loading delivery sends nothing", destroyedWhileLoadingSent, 0);
 console.log(`PASS ${passed}`);
 """
 
@@ -976,9 +1097,9 @@ def _check_main_frame_push_behavior() -> int:
                 "Node 主框架推送行为试算失败"
                 + (f"：{detail[:200]}" if detail else "")
             ) from None
-    if "PASS 20" not in result.stdout:
+    if "PASS 34" not in result.stdout:
         raise ValueError(f"主框架推送行为用例数量不符：{result.stdout.strip()}")
-    return 20
+    return 34
 
 
 WINDOW_REDIRECT_NODE = r"""
