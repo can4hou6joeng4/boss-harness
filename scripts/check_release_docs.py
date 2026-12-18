@@ -28,6 +28,17 @@ RELEASING_PHRASES = (
     "尚未执行的检查写为待执行",
     "不等于 GitHub Release 资产",
 )
+RELEASE_TOOLCHAIN_PHRASES = (
+    "uv pip install --python .venv/bin/python --no-deps --requirement requirements-release.txt",
+    ".venv/bin/python -m pip check",
+    ".venv/bin/python -m build --no-isolation ./harness --outdir dist/python",
+    "`schemaVersion` 为 `3`",
+    "`buildEnvironment`",
+    "`buildBackend`",
+    "`buildTools`",
+    "`runtimeDependencies`",
+    "`resolvedPackages`",
+)
 AUTHORIZATION_ACTIONS = (
     "推送 annotated tag。",
     "创建 GitHub Release，并标为候选预发布。",
@@ -61,6 +72,9 @@ def _missing_phrases(text: str, phrases, label: str, kind: str) -> list[str]:
 def _releasing_problems(text: str) -> list[str]:
     found = _local_path_problems(text, RELEASING)
     found += _missing_phrases(text, RELEASING_PHRASES, RELEASING, "稳定表述")
+    found += _missing_phrases(
+        text, RELEASE_TOOLCHAIN_PHRASES, RELEASING, "固定发布环境表述"
+    )
     found += _missing_phrases(text, AUTHORIZATION_ACTIONS, RELEASING, "授权动作")
     found += _missing_phrases(text, (AUTHORIZATION_BOUNDARY,), RELEASING, "授权边界")
     return found
@@ -82,12 +96,13 @@ def _check_structures() -> int:
     problems = _releasing_problems(_read(RELEASING)) + _upstream_problems(_read(UPSTREAM))
     if problems:
         raise ValueError("发布文档变化：" + "；".join(problems))
-    return (1 + len(RELEASING_PHRASES) + len(AUTHORIZATION_ACTIONS) + 1
+    return (1 + len(RELEASING_PHRASES) + len(RELEASE_TOOLCHAIN_PHRASES)
+            + len(AUTHORIZATION_ACTIONS) + 1
             + 1 + 1)
 
 
 def _clean_releasing() -> str:
-    phrases = "\n".join(RELEASING_PHRASES)
+    phrases = "\n".join(RELEASING_PHRASES + RELEASE_TOOLCHAIN_PHRASES)
     actions = "\n".join(f"- {action}" for action in AUTHORIZATION_ACTIONS)
     return (f"# 发布约定\n\n{phrases}\n\n{AUTHORIZATION_BOUNDARY}\n\n{actions}\n")
 
@@ -120,6 +135,10 @@ def _check_behaviors() -> int:
     checked += _expect_count(
         len(_releasing_problems(_clean_releasing().replace("不等于 GitHub Release 资产", ""))),
         1, "缺少资产口径")
+    for phrase in RELEASE_TOOLCHAIN_PHRASES:
+        checked += _expect_count(
+            len(_releasing_problems(_clean_releasing().replace(phrase, ""))),
+            1, f"缺少固定发布环境表述 {phrase}")
     checked += _expect_count(
         len(_releasing_problems(_clean_releasing().replace(AUTHORIZATION_BOUNDARY, ""))),
         1, "缺少授权边界")

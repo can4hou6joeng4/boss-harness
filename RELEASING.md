@@ -50,15 +50,18 @@ npm run typecheck
 npm run build
 ```
 
-Python 内核包构建使用满足项目要求的独立环境。生成资产清单前先清空 `dist/python` 并重新构建，避免旧候选资产混入清单：
+Python 内核包构建使用满足项目要求的独立环境。发布环境由仓库根目录的 `requirements-release.txt` 锁定为 Python 3.12 的完整依赖闭包；`harness/pyproject.toml` 仍保留库使用者的依赖下限，二者职责不同。生成资产清单前先清空 `dist/python` 并重新构建，避免旧候选资产混入清单：
 
 ```sh
 cd "$SOURCE_DIR"
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python build packaging
+uv pip install --python .venv/bin/python --no-deps --requirement requirements-release.txt
+.venv/bin/python -m pip check
 rm -rf dist/python
-.venv/bin/python -m build ./harness --outdir dist/python
+.venv/bin/python -m build --no-isolation ./harness --outdir dist/python
 ```
+
+`requirements-release.txt` 固定 `build`、`pip`、`packaging`、`pyproject-hooks`、`hatchling` 以及 `anthropic` / `openai` 的完整解析闭包。必须使用 `--no-deps` 安装，避免 pip 自行解析未登记的传递依赖，再由 `pip check` 核对已安装发行版的依赖全部满足；`scripts/release_assets.py` 还会逐项验证固定版本满足 `harness/pyproject.toml` 的构建与运行时兼容范围，并遍历已安装包元数据确认所有适用依赖均已固定且版本兼容。构建必须配合 `--no-isolation`：否则 `build` 会在隔离环境中重新解析未固定的构建后端。CI 的 Source build 使用同一文件与命令，避免本地和远端各自解析出不同版本。
 
 `git archive` 只包含提交中的已跟踪文件；不要直接从普通工作树构建发布资产，也不要给构建后端传入额外文件或目录。Source build 在 wheel / sdist 之后运行 `scripts/release_assets.py`，生成 `build-info.json` 与 `SHA256SUMS.txt`，并把整个目录作为 `python-dist` 工作流产物上传。本地复现使用同一入口，`--commit "$COMMIT"` 必须是构建输入的完整提交；在包含 `.git` 的 Git 仓库中脚本会用 `git rev-parse --verify` 确认该提交可解析，隔离归档目录则只校验格式。需要标明触发来源时传 `--source-ref`（例如 CI 的 `$GITHUB_REF`），否则清单不包含该字段：
 
@@ -73,7 +76,7 @@ SOURCE_VERSION="$(.venv/bin/python scripts/check_versions.py)"
   dist/python/*.whl dist/python/*.tar.gz
 ```
 
-需要固定构建时间以便复核时，追加 `--built-at 2026-11-16T04:30:00Z`。脚本只处理输出目录内显式列出的普通文件，拒绝符号链接、目录、重复文件名与保留输出名；保留名和重复名按大小写不敏感比较。读取 wheel / sdist 元数据前，脚本先校验归档内的全部成员：拒绝绝对路径、Windows 盘符前缀、反斜杠、NUL / 控制字符、空成员路径、空路径分量及 `.` / `..` 分量，拒绝去除目录尾斜杠并按 NFC 规范化后大小写不敏感比较重复的成员路径；wheel 校验中央目录与本地文件头中的 filename、UTF-8 标志以及每个成员的 `0x7075` Unicode Path 扩展，要求 CRC、UTF-8、目录标记与归一别名一致，拒绝符号链接、非常规文件 / 目录成员与多个顶层 `.dist-info` 目录；sdist 只接受普通文件与目录，拒绝符号链接、硬链接、GNU / PAX sparse 及设备 / FIFO 等特殊成员，且每个成员必须位于文件名确定的唯一根目录内。包名与版本按 `pyproject.toml` 和 PEP 440 归一后，与 wheel / sdist 文件名、sdist 根目录、wheel `METADATA`、sdist `PKG-INFO` 及 sdist 根 `pyproject.toml` 逐一核对，源 `harness/pyproject.toml` 的版本也必须与 `--version` 一致，不一致即失败。摘要按块流式计算，两个清单先写临时文件再原子替换。`build-info.json` 的 `schemaVersion` 为 `2`，记录项目名、Python 版本、源码提交（仓库内运行时仅接受可解析提交）、可选的 `sourceRef`、`builtAt`、构建用 Python 版本与每个资产的 `name` / `bytes` / `sha256`；`sourceRef` 只描述触发来源，不能替代提交。CI 的 `pull_request` 构建把临时 merge commit 记为 `sourceCommit`，同时用 `sourceRef: refs/pull/N/merge` 标明其可复现范围；该类产物不能当作已合并的稳定发布输入，实际发布须从最终 tag 提交重新构建。已发布 rc.15 的 `schemaVersion: 1` 使用 `release`、`source`（含 `commit` / `tree`）、`versions`（npm / python / protocol）、`build`、`assets[]`（`name` / `size` / `sha256`）、`license`、`verification`，两者结构不同，解析时必须按 schemaVersion 分流。`SHA256SUMS.txt` 覆盖 wheel、sdist 与最终 `build-info.json` 的摘要，不包含自身；生成后应执行 `sha256sum -c SHA256SUMS.txt`（macOS 可用 `shasum -a 256 -c SHA256SUMS.txt`）复核。工作流产物用于审阅与核对，不等于 GitHub Release 资产；实际发布仍须从 tag 提交重新构建、复核哈希后上传。
+需要固定构建时间以便复核时，追加 `--built-at 2026-11-16T04:30:00Z`。脚本只处理输出目录内显式列出的普通文件，拒绝符号链接、目录、重复文件名与保留输出名；保留名和重复名按大小写不敏感比较。读取 wheel / sdist 元数据前，脚本先校验归档内的全部成员：拒绝绝对路径、Windows 盘符前缀、反斜杠、NUL / 控制字符、空成员路径、空路径分量及 `.` / `..` 分量，拒绝去除目录尾斜杠并按 NFC 规范化后大小写不敏感比较重复的成员路径；wheel 校验中央目录与本地文件头中的 filename、UTF-8 标志以及每个成员的 `0x7075` Unicode Path 扩展，要求 CRC、UTF-8、目录标记与归一别名一致，拒绝符号链接、非常规文件 / 目录成员与多个顶层 `.dist-info` 目录；sdist 只接受普通文件与目录，拒绝符号链接、硬链接、GNU / PAX sparse 及设备 / FIFO 等特殊成员，且每个成员必须位于文件名确定的唯一根目录内。包名与版本按 `pyproject.toml` 和 PEP 440 归一后，与 wheel / sdist 文件名、sdist 根目录、wheel `METADATA`、sdist `PKG-INFO` 及 sdist 根 `pyproject.toml` 逐一核对，源 `harness/pyproject.toml` 的版本也必须与 `--version` 一致，不一致即失败。摘要按块流式计算，两个清单先写临时文件再原子替换。`build-info.json` 的 `schemaVersion` 为 `3`，保留项目名、Python 版本、源码提交（仓库内运行时仅接受可解析提交）、可选 `sourceRef`、`builtAt` 与资产的 `name` / `bytes` / `sha256`，并新增 `buildEnvironment`：记录实际解析的 Python 版本与实现、操作系统与机器架构、适用时的 CI runner、`buildBackend`（模块、包与版本，包名必须与模块顶层一致）、`buildTools`（`build` / `pip` / `packaging` / `pyproject-hooks`）、`runtimeDependencies` 与完整的 `resolvedPackages`。生成前脚本逐项核对实际安装的包版本与 `requirements-release.txt` 完全一致，验证 `harness/pyproject.toml` 约束与已安装包元数据依赖闭包，缺失、漂移、版本不兼容或未固定传递依赖直接失败，不写入清单；相同源码、锁定环境和固定 `--built-at` 下重复构建应得到相同哈希。schema 版本按整数递增，v1 / v2 历史清单保持各自字段布局，解析时必须按 schemaVersion 分流；`sourceRef` 只描述触发来源，不能替代提交。CI 的 `pull_request` 构建把临时 merge commit 记为 `sourceCommit`，同时用 `sourceRef: refs/pull/N/merge` 标明其可复现范围；该类产物不能当作已合并的稳定发布输入，实际发布须从最终 tag 提交重新构建。已发布 rc.15 的 `schemaVersion: 1` 使用 `release`、`source`（含 `commit` / `tree`）、`versions`（npm / python / protocol）、`build`、`assets[]`（`name` / `size` / `sha256`）、`license`、`verification`；`schemaVersion: 2` 为 `name`、`version`、`sourceCommit`、`builtAt`、`pythonVersion`、可选 `sourceRef` 与 `artifacts`，不含 `buildEnvironment`，三者结构不同，解析时必须按 schemaVersion 分流。`SHA256SUMS.txt` 覆盖 wheel、sdist 与最终 `build-info.json` 的摘要，不包含自身；生成后应执行 `sha256sum -c SHA256SUMS.txt`（macOS 可用 `shasum -a 256 -c SHA256SUMS.txt`）复核。工作流产物用于审阅与核对，不等于 GitHub Release 资产；实际发布仍须从 tag 提交重新构建、复核哈希后上传。
 
 按本次变更补充适用的真实 Electron 离线验收；使用临时 HOME、userData、工作区与内核目录，隔离凭据和真实会话。`none` 仅表示不调用模型，部分命令仍可调用招聘 CLI，不能把它当成平台网络隔离；验收应独立阻断并核对模型、真实回合、招聘工具与平台网络尝试。
 

@@ -1,0 +1,32 @@
+# Python 3.12 release environment: complete pinned build/runtime dependency closure.
+# Install: uv pip install --python .venv/bin/python --no-deps --requirement requirements-release.txt
+# Check:   .venv/bin/python -m pip check
+# Build:   .venv/bin/python -m build --no-isolation ./harness --outdir dist/python
+# Keep harness/pyproject.toml runtime requirements as compatibility ranges.
+annotated-types==0.8.0
+anthropic==1.15.0
+anyio==4.16.0
+build==1.6.1
+colorama==0.4.6
+docstring-parser==0.18.0
+h11==0.16.0
+hatchling==1.33.0
+httpcore2==2.18.1
+httpx2==2.18.1
+idna==3.22
+jiter==0.21.0
+openai==3.35.1
+opentelemetry-api==1.46.2
+packaging==26.3
+pathspec==1.1.1
+pip==26.3.1
+pluggy==1.7.0
+pydantic==2.14.4
+pydantic-core==2.50.5
+pyproject-hooks==1.3.3
+sniffio==1.3.1
+tomlkit==0.15.3
+trove-classifiers==2026.9.21.13
+truststore==0.10.5
+typing-extensions==4.16.0
+typing-inspection==0.4.5
