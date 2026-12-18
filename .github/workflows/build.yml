@@ -94,8 +94,6 @@ jobs:
         run: python scripts/check_export_timestamps.py
       - name: Verify local Markdown export
         run: python scripts/check_local_export.py
-      - name: Verify export dialog
-        run: python scripts/check_export_dialog.py
       - name: Verify export defaults
         run: python scripts/check_export_defaults.py
       - name: Verify usage CSV export
@@ -425,6 +423,8 @@ jobs:
       - name: Verify documentation links
         run: python scripts/check_docs_links.py
       - run: npm ci
+      - name: Verify export dialog
+        run: python scripts/check_export_dialog.py
       # 生产产物不打包开发依赖；生产树按 moderate 阻断，开发树仍按 critical 阻断，
       # 避免上游尚无修复版的高危构建工具公告长期冻结所有源码 PR。
       - run: npm audit --audit-level=moderate --omit=dev
