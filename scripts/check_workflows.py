@@ -35,6 +35,12 @@ DEPENDENCY_REVIEW_ALLOWED_LICENSES = (
     "MIT",
     "MPL-2.0",
 )
+DEPENDENCY_REVIEW_WITH_INPUTS = frozenset({
+    "allow-licenses",
+    "fail-on-severity",
+    "license-check",
+    "vulnerability-check",
+})
 
 
 @dataclass(frozen=True)
@@ -304,12 +310,14 @@ def _parse_flow_mapping(value: str) -> dict[str, list[str]] | None:
 def _dependency_review_policy_problems(
         mapping: dict[str, list[str]]) -> list[str]:
     problems: list[str] = []
-    for key in ("allow-licenses", "fail-on-severity", "license-check",
-                "deny-licenses"):
-        if len(mapping.get(key, [])) > 1:
+    for key in sorted(mapping):
+        if len(mapping[key]) > 1:
             problems.append(f"dependency-review 的 with.{key} 重复")
-    if mapping.get("deny-licenses"):
-        problems.append("dependency-review 不得同时配置 deny-licenses")
+    unsupported = sorted(set(mapping) - DEPENDENCY_REVIEW_WITH_INPUTS)
+    if unsupported:
+        problems.append(
+            "dependency-review 含未允许的 with 输入：" + "、".join(unsupported)
+        )
     allow_values = mapping.get("allow-licenses")
     if not allow_values:
         problems.append("dependency-review 缺少 allow-licenses 许可证策略")
@@ -344,6 +352,10 @@ def _dependency_review_policy_problems(
     license_check = mapping.get("license-check")
     if license_check and _unquote_yaml(license_check[0]).strip().lower() != "true":
         problems.append("dependency-review 不得关闭 license-check")
+    vulnerability_check = mapping.get("vulnerability-check")
+    if (vulnerability_check
+            and _unquote_yaml(vulnerability_check[0]).strip().lower() != "true"):
+        problems.append("dependency-review 不得关闭 vulnerability-check")
     return problems
 
 
@@ -455,10 +467,36 @@ def _dependency_review_self_check() -> int:
     checked += _expect_value(
         len(_dependency_review_problems([flow])), 0, "依赖审查 flow 映射"
     )
+    explicit_checks = (
+        f"          allow-licenses: {allowed}\n"
+        "          fail-on-severity: high\n"
+        "          license-check: true\n"
+        "          vulnerability-check: true\n"
+    )
+    checked += _expect_value(
+        problems(explicit_checks), 0, "依赖审查显式启用检查"
+    )
     checked += _expect_value(
         problems("          fail-on-severity: high\n"),
         1,
         "依赖审查缺少 allow-licenses",
+    )
+    checked += _expect_value(
+        problems(f"          allow-licenses: {allowed}\n"),
+        1,
+        "依赖审查缺少 fail-on-severity",
+    )
+    missing_with = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - name: Review\n"
+        "        uses: actions/dependency-review-action@v5\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([missing_with])),
+        1,
+        "依赖审查缺少 with",
     )
     checked += _expect_value(
         problems(
@@ -473,7 +511,7 @@ def _dependency_review_self_check() -> int:
             f"          allow_licenses: {allowed}\n"
             "          fail-on-severity: high\n"
         ),
-        1,
+        2,
         "依赖审查下划线重命名",
     )
     checked += _expect_value(
@@ -481,7 +519,7 @@ def _dependency_review_self_check() -> int:
             f"          allowed-licenses: {allowed}\n"
             "          fail-on-severity: high\n"
         ),
-        1,
+        2,
         "依赖审查连字符重命名",
     )
     checked += _expect_value(
@@ -521,10 +559,49 @@ def _dependency_review_self_check() -> int:
         problems(
             f"          allow-licenses: {allowed}\n"
             "          fail-on-severity: high\n"
+            "          vulnerability-check: false\n"
+        ),
+        1,
+        "依赖审查关闭漏洞检查",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
             "          deny-licenses: GPL-3.0\n"
         ),
         1,
         "依赖审查互斥策略",
+    )
+    for label, option in (
+        ("warn-only", "warn-only: true"),
+        ("allow-dependencies-licenses",
+         "allow-dependencies-licenses: pkg:npm/example"),
+        ("allow-ghsas", "allow-ghsas: GHSA-0000-0000-0000"),
+        ("config-file", "config-file: ./.github/dependency-review.yml"),
+        ("fail-on-scopes", "fail-on-scopes: development"),
+    ):
+        checked += _expect_value(
+            problems(
+                f"          allow-licenses: {allowed}\n"
+                "          fail-on-severity: high\n"
+                f"          {option}\n"
+            ),
+            1,
+            f"依赖审查拒绝 {label}",
+        )
+    flow_warn_only = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - uses: actions/dependency-review-action@v5\n"
+        f'        with: {{allow-licenses: "{allowed}", '
+        "fail-on-severity: high, warn-only: true}\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([flow_warn_only])),
+        1,
+        "依赖审查 flow 映射绕过开关",
     )
     misplaced_env = (
         "jobs:\n"
