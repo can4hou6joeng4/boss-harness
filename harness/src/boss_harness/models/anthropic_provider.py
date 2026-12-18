@@ -21,7 +21,11 @@ from typing import Any
 
 import anthropic
 
-from boss_harness.models.errors import SDK_TRANSPORT_ERRORS, anthropic_error_info
+from boss_harness.models.errors import (
+    ANTHROPIC_RETRYABLE_STATUSES,
+    SDK_TRANSPORT_ERRORS,
+    anthropic_error_info,
+)
 from boss_harness.models.continuation import (
     MAX_ANTHROPIC_SIGNATURE_BYTES,
     MAX_ANTHROPIC_SIGNATURE_TOTAL_BYTES,
@@ -73,8 +77,9 @@ _STOP_REASONS = {
     "refusal": "error",
     "model_context_window_exceeded": "error",
 }
-#: 可重试的 HTTP 状态：请求超时/冲突/限流/服务端错误，以及 Anthropic 的 529 overloaded。
-_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
+#: 可重试的 HTTP 状态由错误分类模块统一提供：请求超时/冲突/限流/服务端错误，
+#: 以及 Anthropic 的 529 overloaded。
+_RETRYABLE_STATUS = ANTHROPIC_RETRYABLE_STATUSES
 
 
 def _reject_json_constant(value: str) -> None:

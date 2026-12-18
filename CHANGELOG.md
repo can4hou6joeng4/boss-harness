@@ -1,3 +1,10 @@
+## 0.2.0-rc.1340 - 2026-12-18
+
+- Anthropic 529 公开诊断与自动重试对齐（[Issue #4839](https://github.com/can4hou6joeng4/boss-harness/issues/4839)）：`errors.py` 新增 Anthropic 专属诊断集合与自动重试集合，`anthropic_error_info()` 对未带明确不可重试覆盖的裸 529 返回 `retryable=True`，与 `AnthropicProvider._status_retryable()` 及实际重试行为一致；OpenAI 的裸 529 仍为未知，Anthropic 裸 429 诊断保持未知而自动重试不变，配额错误及 400/401/403 仍为不可重试。`anthropic_provider._RETRYABLE_STATUS` 改为复用 `errors.py` 导出的集合，消除两套状态表漂移；实际重试次数、恢复预算、退避、`Retry-After` 上限、错误脱敏与 `errorInfo` 私有内容过滤均不变。
+- 回归与文档：`scripts/check_errors.py`、`scripts/check_anthropic_provider.py` 与 `scripts/check_anthropic_stream.py` 增加裸 529 在 `attempts=2` 实际重试、`attempts=1` 不重试、已输出后不重试、配额覆盖、429 未知诊断与 500 一致性的假 SDK 场景，并断言 OpenAI 529 与 400/401/403 分类不回归；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_errors.py`（286 项）、`scripts/check_anthropic_provider.py`（238 项）、`scripts/check_anthropic_stream.py`（236 项结构、227 项行为）、`scripts/check_retry.py`（189 项）、`scripts/check_model_retry.py`（23 项结构、33 项行为）、`scripts/check_message_retry.py`（33 项结构、22 项行为）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过。仅使用纯函数、假 SDK 与离线检查，未调用真实模型或招聘平台；未执行完整 `npm run check` 与 `npm run typecheck`，交由 PR 最新 head 的 CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1340` 和 Python `0.2.0rc1340`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1324 - 2026-12-18
 
 - 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。

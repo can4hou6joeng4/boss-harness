@@ -24,6 +24,10 @@ _QUOTA_CODES = frozenset({"insufficient_quota", "billing_hard_limit_reached", "b
 _TRANSIENT_CODES = frozenset({"rate_limit_exceeded", "rate_limit_error", "server_error",
                               "service_unavailable_error", "overloaded_error"})
 _TRANSIENT_STATUSES = frozenset({408, 409, 500, 502, 503, 504})
+#: Anthropic 对外诊断把 529 overloaded 明确标为可重试；裸 429 仍可能表示额度耗尽，
+#: 诊断保持未知，但自动重试沿用包含 429 的既有状态集合。
+_ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES = _TRANSIENT_STATUSES | {529}
+ANTHROPIC_RETRYABLE_STATUSES = _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES | {429}
 _ANTHROPIC_PROMPT_LIMIT = re.compile(
     r"prompt is too long:\s*([0-9]+) tokens\s*>\s*([0-9]+) maximum\.?",
     re.IGNORECASE,
@@ -219,6 +223,13 @@ def _retryable_hint(error: object, status_code: int | None) -> bool | None:
     return None
 
 
+def _anthropic_retryable_hint(error: object, status_code: int | None) -> bool | None:
+    hint = _retryable_hint(error, status_code)
+    if hint is None and status_code in _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES:
+        return True
+    return hint
+
+
 def _is_overflow_source(source: str, status_code: int | None) -> bool:
     if source == "http_error":
         return type(status_code) is int and status_code == 400
@@ -303,5 +314,6 @@ def anthropic_error_info(error: object, *, source: ErrorSource,
     return ModelErrorInfo(provider="anthropic", source=source,
                           code="CONTEXT_OVERFLOW" if overflow else None,
                           provider_code=_safe_provider_code(error), status_code=status_code,
-                          retryable=retryable if retryable is not None else _retryable_hint(error, status_code),
+                          retryable=(retryable if retryable is not None
+                                     else _anthropic_retryable_hint(error, status_code)),
                           transport_cause=transport_cause, transport_code=transport_code)
