@@ -142,6 +142,7 @@ export function setHarnessWindowFactory(factory: () => BrowserWindow | null): vo
 
 /** 点击系统通知后回到工作台：恢复最小化窗口并聚焦；没有窗口时创建新窗口，返回目标窗口。 */
 function revealWindow(): BrowserWindow | null {
+  if (isQuitting()) return null;
   const existing = [...windows].find((window) => !window.isDestroyed());
   if (!existing) return windowFactory?.() ?? null;
   if (existing.isMinimized()) existing.restore();
@@ -324,6 +325,11 @@ let quitPromptOpen = false;
 let quitPendingAfterClose = false;
 let quitClosing = false;
 let quitReady = false;
+let quitting = false;
+
+export function isQuitting(): boolean {
+  return quitting;
+}
 
 function unsavedDraftCount(): number {
   let count = 0;
@@ -549,12 +555,14 @@ function registerIPC(): void {
   app.on("before-quit", (event) => {
     // 关闭完成后的最后一次退出：直接放行。
     if (quitReady) return;
+    if (quitting) { event.preventDefault(); return; }
     if (!confirmQuit(event)) return;
     // 主进程退出后子进程不会再收到信号，关闭升级的计时器也随事件循环消失：先拦住
     // 这次退出，等宿主把内核关完（卡住时按 2.5 秒 + 1 秒升级到 SIGKILL）再退出。
     event.preventDefault();
     if (quitClosing) return;
     quitClosing = true;
+    quitting = true;
     platformLogin.cancel(); diagnostics?.reset(); diagnostics = null; startupCheckTarget = null;
     // 超时计时器随主进程结束：退出前结束在途的手动自检，不留下无人回收的进程。
     manualStartupCheck.cancel();
@@ -569,6 +577,7 @@ function registerIPC(): void {
 
 /** Windows subscribe to the host registry; closing one window cannot stop the backend. */
 export function attachHarness(window: BrowserWindow): void {
+  if (isQuitting()) return;
   if (windows.has(window)) return;
   windows.add(window);
   window.once("closed", () => { windows.delete(window); if (!windows.size) platformLogin.cancel(); });

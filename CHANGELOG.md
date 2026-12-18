@@ -1,3 +1,10 @@
+## 0.2.0-rc.1361 - 2026-12-18
+
+- 退出等待期间禁止重建主窗口或登记新宿主（[Issue #4801](https://github.com/can4hou6joeng4/boss-harness/issues/4801)）：`before-quit` 在确认退出后设置不可逆的退出中状态，`showMainWindow()`、`revealWindow()`、`second-instance`、`activate` 与 `attachHarness()` 在关闭等待期间不再读取窗口状态、重建窗口或登记新宿主；重复退出请求只保留最终退出，不提前放行。`HarnessHostManager.close()` 在首个调用时同步标记关闭中并拒绝此后的 `add()`，并发或重复 `close()` 复用同一关闭 Promise，已登记宿主仍按原流程关闭与等待。正常启动、单实例激活、窗口恢复与既有退出确认不变。
+- 回归与文档：`scripts/check_quit_close.py` 增加关闭中 `add()`、并发 `close()`、退出等待期间 `second-instance` / `activate` / 通知点击 / 直接 `attachHarness()` 的行为回归，确认没有新窗口、新宿主或额外内核，旧宿主完成后才真正退出；同步 `docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证（#4801）：定向运行 `scripts/check_quit_close.py`（23 项结构、34 项行为结果）、`scripts/check_client_close.py`（7 项结构、7 项真实进程结果）、`scripts/check_desktop_security.py`（2 个 `webPreferences` 块、17 项布尔值、304 项防护）与 `npm run typecheck` 通过；仅使用本地 Electron、宿主与子进程替身以及临时目录，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1361` 和 Python `0.2.0rc1361`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1326 - 2026-12-18
 
 - 移除渲染层遗留的同步压缩写入口（[Issue #4842](https://github.com/can4hou6joeng4/boss-harness/issues/4842)）：`RENDERER_METHODS` 与 `THREAD_METHODS` 不再暴露 `context/compact`，渲染层保留异步 `plan` -> `start` -> `read` / `abort` 链路与 `context/read`；同步压缩内核方法仅供主进程或其它非渲染层宿主调用，避免被攻破的 renderer 直接提交任意摘要和上下文范围。
