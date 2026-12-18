@@ -3,7 +3,7 @@
 
 `tool_execution_status` 为上下文摘要与会话导出派生执行标签：状态优先取
 `executionState`，空串时回退 `status`；非字符串、空串与超过 40 字符的损坏值
-一律置 None 并标注「状态不明，不得视为已执行」。写工具 `boss_hr_greet` 或带
+一律置 None 并标注「状态不明，不得视为已执行」。需审批工具 `boss_hr_greet`、`boss_hr_resume` 或带
 `approval` 字段的条目按外部写操作处理，`outcome_unknown` 在写操作上使用
 「结果未知，需核对」。`executed` 只有完成态为真、拒绝与未执行态为假，其余
 为未知。`_annotate_tool_execution` 只对工具调用派生新对象，不写回输入。
@@ -97,13 +97,15 @@ def _behavior_checks() -> int:
             {"state": state, "label": label, "externalWrite": False,
              "executed": expected_executed[state]}, f"读工具 {state}")
     checked += _expect_value(
-        _read_status("outcome_unknown", tool="boss_hr_greet"),
-        {"state": "outcome_unknown", "label": "结果未知，需核对",
-         "externalWrite": True, "executed": None}, "写工具未知结局")
+        tuple(_read_status("outcome_unknown", tool=tool)
+              for tool in ("boss_hr_greet", "boss_hr_resume")),
+        ({"state": "outcome_unknown", "label": "结果未知，需核对",
+          "externalWrite": True, "executed": None},) * 2, "写工具未知结局")
     checked += _expect_value(
-        _read_status("completed", tool="boss_hr_greet"),
-        {"state": "completed", "label": "已执行成功", "externalWrite": True,
-         "executed": True}, "写工具完成")
+        tuple(_read_status("completed", tool=tool)
+              for tool in ("boss_hr_greet", "boss_hr_resume")),
+        ({"state": "completed", "label": "已执行成功", "externalWrite": True,
+          "executed": True},) * 2, "写工具完成")
     checked += _expect_value(
         tool_execution_status({"toolName": "boss_list_jobs", "approval": {}}),
         {"state": None, "label": UNKNOWN, "externalWrite": True, "executed": None},
@@ -161,8 +163,8 @@ def check_execution_status() -> int:
         raise ValueError(
             f"{CONTEXT} 的执行标签映射变化：期望 {LABELS!r}，实际 {_EXECUTION_LABELS!r}")
     checked += 1
-    if _WRITE_TOOLS != frozenset({"boss_hr_greet"}):
-        raise ValueError(f"{CONTEXT} 的写工具集合必须只有 boss_hr_greet")
+    if _WRITE_TOOLS != frozenset({"boss_hr_greet", "boss_hr_resume"}):
+        raise ValueError(f"{CONTEXT} 的写工具集合必须恰为 boss_hr_greet、boss_hr_resume")
     checked += 1
     return checked + _behavior_checks()
 

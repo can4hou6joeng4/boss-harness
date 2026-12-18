@@ -803,7 +803,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_resume",
-        "description": "招聘者模式：查看候选人在线简历（只读）",
+        "description": "招聘者模式：查看候选人在线简历（effect=unknown 的敏感查看，可能消耗查看额度且结果未知；需逐次审批，不得自动重试）",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -814,7 +814,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "required": ["geek_id", "job_id", "security_id"],
             "additionalProperties": False,
         },
-        "requires_approval": False,
+        "requires_approval": True,
         "handler": lambda tool, args: tool.call("hr", "resume", f"--job-id={args['job_id']}", f"--security-id={args['security_id']}", "--", args["geek_id"]),
     },
     {

@@ -94,7 +94,7 @@ def harness_notice(item: dict) -> bool:
 
 
 def messages_from_items(items: list[dict],
-                        write_tools: frozenset[str] = frozenset({"boss_hr_greet"})) -> tuple[ChatMessage, ...]:
+                        write_tools: frozenset[str] = frozenset({"boss_hr_greet", "boss_hr_resume"})) -> tuple[ChatMessage, ...]:
     """把持久条目还原为模型请求。
 
     持久记录可能含孤立代理项（损坏记录、``surrogateescape`` 路径或旧版本写入）。
@@ -165,7 +165,7 @@ _EXECUTION_LABELS = {
     "outcome_unknown": "已中断或结果未知，需核对",
     "running": "进行中（导出时尚未结束）",
 }
-_WRITE_TOOLS = frozenset({"boss_hr_greet"})
+_WRITE_TOOLS = frozenset({"boss_hr_greet", "boss_hr_resume"})
 
 
 def tool_execution_status(item: dict[str, Any]) -> dict[str, Any]:

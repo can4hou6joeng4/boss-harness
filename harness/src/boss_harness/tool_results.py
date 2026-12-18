@@ -254,7 +254,7 @@ def _merge_outcome(existing: str, execution_state: str | None,
     return None
 
 
-LEGACY_WRITE_TOOLS = frozenset({"boss_hr_greet"})
+LEGACY_WRITE_TOOLS = frozenset({"boss_hr_greet", "boss_hr_resume"})
 
 
 def model_result_for_item(item: dict, write_tools: frozenset[str] = LEGACY_WRITE_TOOLS) -> str:

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,10 @@ HARNESS_README = ROOT / "harness/README.md"
 UPSTREAM = ROOT / "UPSTREAM.md"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
+from boss_harness.agent import TurnRunner  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.session import SessionStore  # noqa: E402
+from boss_harness.tool_bundle import ToolRegistry  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
 from boss_harness.tools import boss_cli as boss_cli_module  # noqa: E402
 from boss_harness.tools.boss_cli import (  # noqa: E402
@@ -89,7 +94,7 @@ EXPECTED_TOOLS = frozenset({
     "boss_hr_greet",
     "boss_list_tools",
 })
-WRITE_TOOLS = frozenset({"boss_hr_greet"})
+WRITE_TOOLS = frozenset({"boss_hr_greet", "boss_hr_resume"})
 #: 数据目录与自检口径一致：去除首尾空白，空值或仅空白视为未设置。
 DATA_DIR_FRAGMENTS = (
     'raw_dir = data_dir if data_dir is not None else os.environ.get("BOSS_CLI_DATA_DIR")',
@@ -296,7 +301,7 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
         )
     if approval != WRITE_TOOLS:
         raise ValueError(
-            "TOOLS 的需批准工具应恰为 boss_hr_greet，实际为："
+            "TOOLS 的需批准工具应恰为 " + "、".join(sorted(WRITE_TOOLS)) + "，实际为："
             + ("、".join(sorted(approval)) or "无")
         )
     write_sets = (
@@ -310,7 +315,7 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
     for label, values in write_sets:
         if values != WRITE_TOOLS:
             raise ValueError(
-                f"{label} 应恰为 boss_hr_greet，实际为："
+                f"{label} 应恰为 " + "、".join(sorted(WRITE_TOOLS)) + "，实际为："
                 + ("、".join(sorted(values)) or "无")
             )
     bundle_text = BUNDLE_SOURCE.read_text(encoding="utf-8")
@@ -349,6 +354,14 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
     missing = [fragment for fragment in EMPTY_REQUIRED_FRAGMENTS if fragment not in tools_source]
     if missing:
         raise ValueError("boss_cli.py 的 boss_hr_greet.lid 空串豁免不完整：缺少 " + "、".join(missing))
+    resume = next((item for item in TOOLS if item["name"] == "boss_hr_resume"), None)
+    if resume is None or not all(
+        fragment in resume["description"]
+        for fragment in ("effect=unknown", "可能消耗查看额度", "需逐次审批", "不得自动重试")
+    ):
+        raise ValueError(
+            "boss_hr_resume 描述必须声明 effect=unknown、可能消耗查看额度、需逐次审批且不得自动重试"
+        )
     process_io_source = PROCESS_IO_SOURCE.read_text(encoding="utf-8")
     missing = [fragment for fragment in PROCESS_IO_FRAGMENTS if fragment not in process_io_source]
     if missing:
@@ -508,6 +521,101 @@ def _bundle_checks() -> int:
     checked += _expect_value(bundle.describe_bridge(_StubBridge(False, "/opt/boss", "path")),
                              {"available": False, "binary": "/opt/boss", "binarySource": "path"},
                              "bridge 不可用投影")
+    return checked
+
+
+def _approval_checks() -> int:
+    bundle = create_boss_bundle()
+    registry = ToolRegistry(bundle.tools)
+    checked = _expect_value(registry.allowed_names(read_only=True) & WRITE_TOOLS, frozenset(),
+                            "只读投影排除逐次审批工具")
+    checked += _expect_value(registry.approval_required, WRITE_TOOLS, "默认注册表审批工具集")
+
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        arguments = {"geek_id": "geek-1", "job_id": "job-1", "security_id": "security-1"}
+
+        def run_case(decision: str | None, *, cancelled: bool = False,
+                     failure_code: str | None = None) -> tuple[list[dict], list[str], dict, ToolResult | None]:
+            thread_id = store.create("审批边界")["id"]
+            calls: list[dict] = []
+            events: list[str] = []
+
+            def handler(_bridge, values):
+                calls.append(dict(values))
+                events.append("handler")
+                return ToolResult(
+                    ok=failure_code is None,
+                    command="boss_hr_resume",
+                    error=None if failure_code is None else {
+                        "code": failure_code, "message": "合成失败"},
+                )
+
+            runner = TurnRunner(
+                sessions=store, tool_bridge=object(),
+                handlers={"boss_hr_resume": handler},
+                provider=None, config=ModelConfig(provider="none", model="none"),
+                notify=lambda method, _params: events.append(method),
+                approval_required=registry.approval_required,
+                tools=registry.specs(), system_prompt=bundle.system_prompt,
+                validate_arguments=registry.validate,
+                pause_on_result=bundle.pause_on_result,
+                execution_modes=registry.execution_modes())
+            runner.turn_id = "turn-resume"
+            if cancelled:
+                runner._cancel = threading.Event()
+                runner._cancel.set()
+            else:
+                runner._await_approval = lambda _approval_id: decision
+            runner.execute_tool(thread_id, "boss_hr_resume", arguments, call_id="call-resume")
+            payloads = [
+                entry["payload"] for entry in store.read_entries(thread_id)
+                if entry.get("type") == "item"
+                and (entry.get("payload") or {}).get("kind") == "toolCall"
+            ]
+            return calls, events, payloads[-1], runner._blocked
+
+        calls, events, final, blocked = run_case("approve")
+        checked += _expect_value(
+            (len(calls), "approval/requested" in events,
+             events.index("approval/requested") < events.index("handler"),
+             final.get("executionState"), (final.get("approval") or {}).get("decision"), blocked),
+            (1, True, True, "completed", "approve", None), "批准后才派发简历查看")
+
+        calls, _events, final, blocked = run_case("deny")
+        checked += _expect_value(
+            (len(calls), final.get("executionState"), final.get("errorCode"),
+             final.get("disposition"), blocked),
+            (0, "not_approved", "NOT_APPROVED",
+             {"delivery": "not_delivered", "retry": "safe"}, None), "拒绝不派发简历查看")
+
+        calls, _events, final, blocked = run_case("expired")
+        checked += _expect_value(
+            (len(calls), final.get("executionState"), final.get("errorCode"),
+             final.get("disposition"), blocked),
+            (0, "not_executed", "APPROVAL_EXPIRED",
+             {"delivery": "not_delivered", "retry": "safe"}, None), "审批超时不派发简历查看")
+
+        calls, events, final, blocked = run_case(None, cancelled=True)
+        checked += _expect_value(
+            (len(calls), "approval/requested" in events, final.get("executionState"),
+             final.get("errorCode"), final.get("disposition"), blocked),
+            (0, False, "not_executed", "CANCELLED",
+             {"delivery": "not_delivered", "retry": "safe"}, None), "取消不派发简历查看")
+
+        failures = []
+        for code in ("CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR"):
+            calls, _events, final, blocked = run_case("approve", failure_code=code)
+            failures.append((
+                len(calls), final.get("executionState"), final.get("disposition"),
+                (blocked.error or {}).get("code") if blocked is not None else None,
+            ))
+        checked += _expect_value(
+            failures,
+            [(1, "outcome_unknown", {"delivery": "delivery_uncertain", "retry": "unsafe"},
+              code if code != "CANCELLED" else None)
+             for code in ("CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR")],
+            "批准后派发失败按未知结果处理")
     return checked
 
 
@@ -730,7 +838,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(all(callable(handler) for handler in handlers.values()), True,
                              "处理函数可调用")
     checked += _greet_handler_checks(handlers)
-    checked += _expect_value(approval_required_tools(), frozenset({"boss_hr_greet"}),
+    checked += _expect_value(approval_required_tools(), WRITE_TOOLS,
                              "审批工具集")
 
     checked += _expect_value(should_pause(_result(True, "RATE_LIMITED")), False,
@@ -742,6 +850,7 @@ def _behavior_checks() -> int:
                              "未知错误不暂停")
     checked += _expect_value(should_pause(_result(False)), False, "无错误码不暂停")
     checked += _bundle_checks()
+    checked += _approval_checks()
     return checked
 
 
@@ -764,8 +873,8 @@ def _documentation_check(scenarios: int, total: int, read_only: int) -> None:
     if missing:
         raise ValueError("技术参考与工具检查不一致：" + "、".join(missing))
     registrations = (
-        (README, f"固定 {total} 项工具 allowlist（{read_only} 项只读，招聘者打招呼需逐次审批）"),
-        (STATUS, f"{total} 个 allowlist 工具（{read_only} 个只读工具与需逐次审批的 `boss_hr_greet`）"),
+        (README, f"固定 {total} 项工具 allowlist（{read_only} 项只读，招聘者打招呼与查看简历需逐次审批）"),
+        (STATUS, f"{total} 个 allowlist 工具（{read_only} 个只读工具与需逐次审批的 `boss_hr_greet`、`boss_hr_resume`）"),
         (HARNESS_README, f"默认 {total} 个工具中 {read_only} 个只读"),
         (UPSTREAM, f"固定 {total} 项工具 allowlist"),
     )
