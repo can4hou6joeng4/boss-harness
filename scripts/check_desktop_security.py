@@ -18,6 +18,9 @@ PRELOAD_INVOKE = re.compile(r'ipcRenderer\.invoke\(\s*"([^"]+)"')
 PRELOAD_LISTEN = re.compile(r'ipcRenderer\.on\(\s*"([^"]+)"')
 MAIN_HANDLE = re.compile(r'ipcMain\.handle\(\s*"([^"]+)"')
 MAIN_SEND = re.compile(r'\b(?:send|sendWhenLoaded)\(\s*(?:[^,()]+,\s*)?"([^"]+)"')
+MAIN_SEND_CHANNEL = re.compile(
+    r'\bsendChannel\(\s*[^,()]+,\s*"([^"]+)"'
+)
 CHANNEL_CALLS = (
     (re.compile(r'\bipcRenderer\.invoke\(\s*(?!")'), "ipcRenderer.invoke"),
     (re.compile(r'\bipcRenderer\.on\(\s*(?!")'), "ipcRenderer.on"),
@@ -65,6 +68,7 @@ NAVIGATION_HANDLERS: dict[str, dict[str, tuple[str, ...]]] = {
     "window.ts": {
         "will-navigate": ("isTrustedRendererUrl(url", "preventDefault()"),
         "will-frame-navigate": ("event.isMainFrame", "isTrustedRendererUrl(event.url", "preventDefault()"),
+        "will-redirect": ("isMainFrame", "isTrustedRendererUrl(url", "preventDefault()"),
     },
     "platformLogin.ts": {
         "will-navigate": ("isOfficialLoginUrl(url", "preventDefault()"),
@@ -657,6 +661,7 @@ def _check_ipc_channels() -> int:
     for file in sorted(MAIN.rglob("*.ts")):
         source = file.read_text(encoding="utf-8")
         sent.update(MAIN_SEND.findall(source))
+        sent.update(MAIN_SEND_CHANNEL.findall(source))
         for match in MAIN_HANDLE.finditer(source):
             channel = match.group(1)
             if channel in handled:
@@ -726,6 +731,18 @@ TRUSTED_SENDER_FRAGMENTS = (
     "webContents === event.sender",
 )
 
+MAIN_FRAME_PUSH_FRAGMENTS = (
+    "export function sendToTrustedMainFrame(",
+    "window.isDestroyed() || window.webContents.isDestroyed()",
+    "window.webContents.mainFrame.url",
+    "isTrustedRendererUrl(",
+    "window.webContents.send(channel, payload)",
+)
+
+# 主窗口推送必须先核对当前主框架；只有统一发送器可以直接调用 webContents.send。
+MAIN_PUSH_DIRECT_SEND = re.compile(r"\bwebContents\.send\s*\(")
+MAIN_PUSH_OWNER = "mainFramePush.ts"
+
 
 def _check_origin_policies() -> int:
     text = _main_text("security.ts")
@@ -754,6 +771,135 @@ def _check_trusted_sender() -> int:
             f"{relative} 的 trustedSender 必须分别拒绝非主窗口 / 非主框架与非受信来源"
         )
     return len(TRUSTED_SENDER_FRAGMENTS) + 1
+
+
+def _check_main_frame_push() -> int:
+    text = _main_text("mainFramePush.ts")
+    missing = [fragment for fragment in MAIN_FRAME_PUSH_FRAGMENTS if fragment not in text]
+    if missing:
+        raise ValueError(
+            "apps/desktop/src/main/mainFramePush.ts 的受信主框架推送缺少："
+            + "、".join(missing)
+        )
+    for path in sorted(MAIN.rglob("*.ts")):
+        if path.name == MAIN_PUSH_OWNER:
+            continue
+        if MAIN_PUSH_DIRECT_SEND.search(path.read_text(encoding="utf-8")):
+            raise ValueError(
+                "主进程推送必须经 mainFramePush.sendToTrustedMainFrame，"
+                f"不得直接调用 webContents.send：{path.relative_to(ROOT).as_posix()}"
+            )
+    harness = _main_text("harness.ts")
+    for fragment in (
+        'import { sendToTrustedMainFrame } from "./mainFramePush";',
+        "function sendChannel(window: BrowserWindow, channel: string, payload: unknown): void {",
+        "sendToTrustedMainFrame(",
+    ):
+        if fragment not in harness:
+            raise ValueError(
+                "apps/desktop/src/main/harness.ts 的主窗口推送缺少：" + fragment
+            )
+    for channel in (
+        "harness:notification",
+        "platform-login:status",
+        "harness:focus-approval",
+        "harness:focus-thread",
+    ):
+        if channel not in harness:
+            raise ValueError(f"apps/desktop/src/main/harness.ts 缺少主窗口推送通道 {channel}")
+    for channel in ("platform-login:status", "harness:notification"):
+        if f'sendChannel(window, "{channel}"' not in harness:
+            raise ValueError(
+                f"apps/desktop/src/main/harness.ts 缺少经受信发送器的 {channel} 推送"
+            )
+    if "sendChannel(" not in _named_body(harness, "sendWhenLoaded"):
+        raise ValueError("harness.ts 的 sendWhenLoaded 必须经 sendChannel 校验当前主框架")
+    return len(MAIN_FRAME_PUSH_FRAGMENTS) + 7
+
+
+MAIN_FRAME_PUSH_NODE = r"""
+const { isTrustedRendererUrl } = await import("./security.ts");
+const { sendToTrustedMainFrame } = await import("./mainFramePush.ts");
+let passed = 0;
+function expect(label, actual, expected) {
+  if (actual !== expected) {
+    console.error(`FAIL ${label}: expected ${expected}, got ${actual}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+const entry = "/app/out/renderer/index.html";
+const dev = "http://127.0.0.1:5173/";
+expect("file trusted", isTrustedRendererUrl("file:///app/out/renderer/index.html", entry), true);
+expect("file other path", isTrustedRendererUrl("file:///app/out/renderer/other.html", entry), false);
+expect("dev trusted", isTrustedRendererUrl("http://127.0.0.1:5173/", entry, dev), true);
+expect("dev other path", isTrustedRendererUrl("http://127.0.0.1:5173/redirect", entry, dev), false);
+expect("dev other origin", isTrustedRendererUrl("http://127.0.0.1:5174/", entry, dev), false);
+expect("dev https scheme", isTrustedRendererUrl("https://127.0.0.1:5173/", entry, dev), false);
+function windowWith(url, send, destroyed = false) {
+  return {
+    isDestroyed: () => destroyed,
+    webContents: {
+      isDestroyed: () => false,
+      mainFrame: { url },
+      send,
+    },
+  };
+}
+let sent = [];
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload])), "test:allowed", { ok: true }, entry, dev);
+expect("trusted push", sent.length, 1);
+expect("trusted channel", sent[0][0], "test:allowed");
+sent = [];
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5174/", (channel, payload) => sent.push([channel, payload])), "test:blocked", true, entry, dev);
+expect("blocked cross origin", sent.length, 0);
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/redirect", (channel, payload) => sent.push([channel, payload])), "test:blocked", true, entry, dev);
+expect("blocked cross path", sent.length, 0);
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload]), true), "test:blocked", true, entry, dev);
+expect("blocked destroyed", sent.length, 0);
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/", () => { throw new Error("closed"); }), "test:throws", true, entry, dev);
+expect("send exception swallowed", true, true);
+console.log(`PASS ${passed}`);
+"""
+
+
+def _check_main_frame_push_behavior() -> int:
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(
+            (ROOT / SHARED_INDEX).read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        for name in ("security.ts", "mainFramePush.ts"):
+            source = _main_text(name)
+            source = source.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+            source = source.replace('from "electron"', 'from "./electronStub.ts"')
+            source = source.replace('from "./security"', 'from "./security.ts"')
+            (folder / name).write_text(source, encoding="utf-8")
+        (folder / "electronStub.ts").write_text(
+            "export type BrowserWindow = { isDestroyed(): boolean; webContents: {"
+            " isDestroyed(): boolean; mainFrame: { url: string }; send(...args: unknown[]): void; } };\n",
+            encoding="utf-8",
+        )
+        harness = folder / "mainFramePushProbe.ts"
+        harness.write_text(MAIN_FRAME_PUSH_NODE, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 主框架推送行为试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 主框架推送行为试算失败"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    if "PASS 12" not in result.stdout:
+        raise ValueError(f"主框架推送行为用例数量不符：{result.stdout.strip()}")
+    return 12
 
 
 STARTUP_CHECK_SIGNATURE = re.compile(
@@ -978,6 +1124,8 @@ def check_desktop_security() -> tuple[int, int, int]:
     bootstrap = _check_renderer_bootstrap()
     embed = _check_renderer_embed()
     trusted = _check_trusted_sender()
+    main_frame_push = _check_main_frame_push()
+    main_frame_push_behavior = _check_main_frame_push_behavior()
     origins = _check_origin_policies()
     startup_check = _check_startup_check_target()
     interpreter = _check_python_interpreter()
@@ -987,7 +1135,7 @@ def check_desktop_security() -> tuple[int, int, int]:
             allowlist + handlers + navigation + external + preload + exposure + imports
             + boundaries + spawn + exec_guard + export + ipc + literals + boundary + restore
             + csp + bootstrap + embed + trusted + origins + startup_check + interpreter + provider
-            + model_selection)
+            + model_selection + main_frame_push + main_frame_push_behavior)
 
 
 def main() -> int:
