@@ -981,10 +981,11 @@ class SessionStore:
                 continue
             try:
                 self._finish_deletion(intent)
-            except (OSError, ValueError):
+            except (OSError, ValueError, sqlite3.DatabaseError):
                 # The target cannot be removed yet (foreign file, unexpected link,
-                # untrusted attachment directory). Keep the marker and retry on the
-                # next start; one stuck deletion must not stop the kernel.
+                # untrusted attachment or locked/damaged repair database). Keep the
+                # marker and retry on the next start; one stuck deletion must not
+                # stop the kernel.
                 continue
 
     def require_thread(self, thread_id: str) -> dict:
@@ -2851,35 +2852,38 @@ class SessionStore:
                     or original.st_nlink != 1):
                 raise ValueError("修复备份不是私有普通文件，清理已暂停")
             restrict_private_file(database_path)
-            backup = sqlite3.connect(database_path, timeout=10, isolation_level=None)
             try:
-                backup.execute("PRAGMA busy_timeout=10000")
-                backup.execute("PRAGMA foreign_keys=ON")
-                backup.execute("PRAGMA synchronous=FULL")
-                backup.execute("PRAGMA secure_delete=ON")
-                version = int(backup.execute("PRAGMA user_version").fetchone()[0])
-                if version > SCHEMA_VERSION:
-                    raise ValueError("修复备份包含较新索引，无法安全删除会话")
-                tables = {row[0] for row in backup.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-                backup.execute("BEGIN IMMEDIATE")
+                backup = sqlite3.connect(database_path, timeout=10, isolation_level=None)
                 try:
-                    if "events" in tables:
-                        backup.execute("DELETE FROM events WHERE thread_id=?", (thread_id,))
-                    if "turns" in tables:
-                        backup.execute("DELETE FROM turns WHERE thread_id=?", (thread_id,))
-                    if "threads" in tables:
-                        backup.execute("DELETE FROM threads WHERE id=?", (thread_id,))
-                    backup.commit()
-                except BaseException:
-                    backup.rollback()
-                    raise
-                backup.execute("VACUUM")
-                result = backup.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-                if result and result[0] != 0:
-                    raise OSError("修复备份 WAL 尚未收敛")
-            finally:
-                backup.close()
+                    backup.execute("PRAGMA busy_timeout=10000")
+                    backup.execute("PRAGMA foreign_keys=ON")
+                    backup.execute("PRAGMA synchronous=FULL")
+                    backup.execute("PRAGMA secure_delete=ON")
+                    version = int(backup.execute("PRAGMA user_version").fetchone()[0])
+                    if version > SCHEMA_VERSION:
+                        raise ValueError("修复备份包含较新索引，无法安全删除会话")
+                    tables = {row[0] for row in backup.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                    backup.execute("BEGIN IMMEDIATE")
+                    try:
+                        if "events" in tables:
+                            backup.execute("DELETE FROM events WHERE thread_id=?", (thread_id,))
+                        if "turns" in tables:
+                            backup.execute("DELETE FROM turns WHERE thread_id=?", (thread_id,))
+                        if "threads" in tables:
+                            backup.execute("DELETE FROM threads WHERE id=?", (thread_id,))
+                        backup.commit()
+                    except BaseException:
+                        backup.rollback()
+                        raise
+                    backup.execute("VACUUM")
+                    result = backup.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if result and result[0] != 0:
+                        raise OSError("修复备份 WAL 尚未收敛")
+                finally:
+                    backup.close()
+            except sqlite3.DatabaseError:
+                raise ValueError("修复备份数据库无法读取或暂时被锁定，清理已暂停，请重试") from None
             backup_directory = database_path.parent
             for sidecar in (database_path.with_name(database_path.name + "-wal"),
                             database_path.with_name(database_path.name + "-shm")):

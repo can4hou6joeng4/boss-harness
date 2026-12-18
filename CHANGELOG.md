@@ -1,3 +1,10 @@
+## 0.2.0-rc.1305 - 2026-12-18
+
+- SQLite 损坏、缺列或锁定的索引修复备份不再阻断删除恢复与内核启动（[Issue #4828](https://github.com/can4hou6joeng4/boss-harness/issues/4828)）：`_purge_repair_backups()` 将连接、PRAGMA、schema 读取、事务、`VACUUM`、WAL checkpoint 等阶段的 `sqlite3.DatabaseError` 转换为可重试的固定 `ValueError`，失败时回滚事务并保留损坏或锁定的备份，不泄漏未处理 SQLite 异常；`_recover_deletions()` 捕获 `sqlite3.DatabaseError`，保留失败删除标记并继续启动，其余健康会话仍可正常列出，后续移除或替换损坏备份、执行 `repair_index()` 后可继续完成删除。同步更新 `docs/TECHNICAL_REFERENCE.md`，README 保持稳定事实与导航，不追加版本更新说明。
+- 回归：扩展 `scripts/check_repair_backup.py`（138 项）、`scripts/check_delete_intent.py`（129 项）与 `scripts/check_maintenance.py`（87 项结构防护、10 个修复场景），覆盖损坏数据库与缺列时的异常转换和权限收紧、有效备份被短暂锁定后等待解锁完成清理、损坏备份存在时删除标记保留与重启恢复，以及修复后索引构造和删除完成语义。
+- 验证：本轮定向运行 `check_repair_backup.py`（138 项）、`check_delete_intent.py`（129 项）、`check_maintenance.py`（87 项结构防护、10 个修复场景）、`check_persistence.py`、`check_session_start.py`、`check_versions.py`、`check_docs_links.py` 与 `git diff --check`，全部通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验证；未执行真实平台验证。
+- 源码候选更新为 npm `0.2.0-rc.1305` 和 Python `0.2.0rc1305`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1304 - 2026-12-18
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1303 发布记录与复验范围（[Issue #4840](https://github.com/can4hou6joeng4/boss-harness/issues/4840)）：`v0.2.0-rc.1303` 已于 2026-12-18 发布，聚合自基线 [`v0.2.0-rc.1296`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1296) 以来的 rc.1297–rc.1302（其中 5 项为用户可见修复，rc.1297 为发布后状态同步）。远程 annotated tag（对象 `4a6a24d387cbd22be6fa27a7a91957a1f8442582`）指向发布提交 `779ac3295c17ec915d9bfbceda8ab2d255dca374`；发布准备见 [Issue #4820](https://github.com/can4hou6joeng4/boss-harness/issues/4820) 与 [PR #4832](https://github.com/can4hou6joeng4/boss-harness/pull/4832)，PR 最新 head 八项远程检查全部通过，主干 Build（50319572431）与 Configured Graph Update（50319595043）均 `success`。
