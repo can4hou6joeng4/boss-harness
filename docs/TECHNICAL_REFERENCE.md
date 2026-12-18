@@ -1545,7 +1545,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_attachment_read_text.py`
 
-`scripts/check_attachment_read_text.py` 核对渲染层附件文本读取：成功项保留 id、名称、正文与大小并按输入顺序返回，失败项只带名称与归一化原因且互不影响；原因取 `Error.message` 或字符串，去除首尾空白后按 80 个 UTF-16 码元安全截断（不拆代理对），空原因回退「无法读取」；失败提示列出前三项、其余计数、已添加数量与单 / 复数重试文案。行为侧改写共享包导入后由 Node 直接加载真实模块执行 19 个用例。共 19 项结构、19 项行为。
+`scripts/check_attachment_read_text.py` 核对渲染层附件文本读取：成功项保留 id、名称、正文与大小并按输入顺序返回，失败项只带名称与归一化原因且互不影响；原因取 `Error.message` 或字符串，去除首尾空白后按 80 个 Unicode 码点截断、不补省略号、不切开代理对，80 码点及以内原样保留，空原因回退「无法读取」；失败提示列出前三项、其余计数、已添加数量与单 / 复数重试文案。检查固定共享 `codePointLength()`、本地 `sliceCodePoints()` 与 80 上限，反向断言禁止退回 `safeSlice` 或对原因使用 `.length`；行为侧改写共享包导入后由 Node 直接加载真实模块执行 37 个用例，覆盖 80 / 81 码点的 ASCII、emoji、CJK 与混合文本、首尾空白与代理对完整性。共 31 项结构、37 项行为。
 
 ### `check_project_name.py`
 
