@@ -1423,7 +1423,7 @@ export interface SessionExportSaveRequest {
   view: "log" | "branch";
   format: "markdown" | "json" | "html";
   includeToolResults: boolean;
-  /** 必填 true 才能带明文导出；主进程同样校验，不只依赖渲染层的确认框。 */
+  /** 渲染层风险勾选状态，仅用于界面提示；包含明文时主进程仍会弹出独立的原生确认。 */
   acknowledgePlaintext?: boolean;
 }
 export type SessionExportSaveResult =

@@ -1,3 +1,10 @@
+## 0.2.0-rc.1324 - 2026-12-18
+
+- 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。
+- 文档与回归：同步桌面指南与技术参考，扩展 `scripts/check_export_dialog.py` 与 `scripts/check_desktop_security.py` 的主进程确认契约与负向探针，覆盖取消、确认、缺少 renderer 确认、默认不含明文、写盘失败、权限收紧失败、确认期间窗口关闭 / 宿主断开、内核错误与并发确认；继续保留可信发送方、请求白名单、导出回执不含正文 / 路径、符号链接拒绝与 0600 权限收紧保护。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_export_dialog.py`（145 项结构、76 项行为）、`scripts/check_export_privacy.py`（350 项）、`scripts/check_desktop_security.py`（2 个 `webPreferences` 块、17 项布尔值、285 项防护）、`scripts/check_export_write.py`（64 项）、`scripts/check_versions.py`、`scripts/check_docs_links.py`（617 个相对链接、476 个页内锚点）、`npm run typecheck` 与 `git diff --check` 通过；未运行完整 `npm run check`、`npm run build` 或真实 Electron GUI 验收。仅使用合成会话、stub 的 Electron `dialog` 与临时目录，未读取真实招聘数据或调用招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1324` 和 Python `0.2.0rc1324`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1323 - 2026-12-18
 
 - 主窗口拦截主框架服务端重定向并限制推送对象（[Issue #4841](https://github.com/can4hou6joeng4/boss-harness/issues/4841)）：`window.ts` 新增 `will-redirect` 处理，仅允许主框架重定向到与当前加载入口完全匹配的受信 URL；非受信跨 origin、跨 path 或 `file:` 路径调用 `preventDefault()`，不再让重定向页面加载 preload。`harness:notification`、`platform-login:status`、`harness:focus-approval` 与 `harness:focus-thread` 统一经 `mainFramePush.ts` 发送，每次交付前重新核对窗口未销毁且当前 `mainFrame.url` 受信；延迟推送在 `did-finish-load` 实际交付时再次核对，避免等待期间导航或重定向后仍送达旧订阅者。修复不改变同源精确入口导航、正常加载失败页或生产 `loadFile` 路径。
