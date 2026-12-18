@@ -2,8 +2,9 @@
 """核对模型重试的退避上限、环境解析与观测事件边界。
 
 retry.py 只决定「等多久、最多几次」：环境变量去空白后按 ASCII 十进制解析并在 1–10 与
-0–8000 基数内收敛；网关 Retry-After 优先于指数退避，两者都封顶 8 秒，非 ASCII 数字、非有限值
-与负数视为无效并回退指数退避；观测事件只带次数、毫秒与错误说明，retry_end 在首个
+0–8000 基数内收敛；网关 Retry-After 是最小等待时间，超过本机 8 秒上限时返回 None 停止
+自动重试，未超限则按该值等待，否则指数退避封顶 8 秒；非 ASCII 数字、非有限值与负数视为
+无效并回退指数退避；观测事件只带次数、毫秒与错误说明，retry_end 在首个
 非错误事件补成功、在错误事件补失败。
 任一放宽都会让等待无界或让观测事件与真实尝试次数不符，因此静态固定，并用
 行为对照核对解析、退避与事件补发。不访问网络、模型或招聘平台。
@@ -63,9 +64,11 @@ ENV_FRAGMENTS = (
     "return attempts, base_delay",
 )
 DELAY_FRAGMENTS = (
-    "def retry_delay(base_delay: float, attempt: int, retry_after: float | None) -> float:",
+    "def retry_delay(base_delay: float, attempt: int, retry_after: float | None) -> float | None:",
     "if retry_after is not None:",
-    "return max(0.0, min(retry_after, MAX_RETRY_DELAY_SECONDS))",
+    "if retry_after > MAX_RETRY_DELAY_SECONDS:",
+    "return None",
+    "return max(0.0, retry_after)",
     "return min(base_delay * (2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)",
 )
 HEADER_FRAGMENTS = (
@@ -116,6 +119,12 @@ DOC_FRAGMENTS = (
     (USER_GUIDE, "自动重试的退避基数（毫秒），每次重试翻倍"),
     (USER_GUIDE, "负数按 0 处理"),
     (USER_GUIDE, "超过 8000 按 8000 处理"),
+    (USER_GUIDE, "`Retry-After` 是最小等待时间，不是建议值"),
+    (USER_GUIDE, "超过本机 8 秒上限时不再等待或自动重试"),
+    (USER_GUIDE, "不消耗回合内共享的模型恢复预算"),
+    (USER_GUIDE, "服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试"),
+    (USER_GUIDE, "不拼接原始头值"),
+    (USER_GUIDE, "没有 `Retry-After` 或该头非法时仍按指数退避并封顶 8 秒"),
 )
 
 
@@ -206,12 +215,16 @@ def _behavior_checks() -> int:
                                          "BOSS_HARNESS_RETRY_BASE_MS": "-1"}),
         (5, 0.0, True), "两项独立")
 
-    # 退避：指数增长与 8 秒封顶，网关建议优先且夹到 [0, 8]。
+    # 退避：指数增长与 8 秒封顶；Retry-After 未超限时按值（负值归零），超限返回 None。
     checked += _expect_value(retry_delay(0.5, 1, None), 0.5, "首次退避")
     checked += _expect_value(retry_delay(0.5, 3, None), 2.0, "指数退避")
     checked += _expect_value(retry_delay(0.5, 10, None), 8.0, "指数封顶")
     checked += _expect_value(retry_delay(0.5, 1, 2.0), 2.0, "网关优先")
-    checked += _expect_value(retry_delay(0.5, 1, 1000.0), 8.0, "网关封顶")
+    checked += _expect_value(retry_delay(0.5, 1, 0.0), 0.0, "网关零")
+    checked += _expect_value(retry_delay(0.5, 1, 7.999), 7.999, "网关上限内")
+    checked += _expect_value(retry_delay(0.5, 1, 8.0), 8.0, "网关上限")
+    checked += _expect_value(retry_delay(0.5, 1, 8.001), None, "网关超限边界")
+    checked += _expect_value(retry_delay(0.5, 1, 60.0), None, "网关超限停止")
     checked += _expect_value(retry_delay(0.5, 1, -5.0), 0.0, "网关负数")
     checked += _expect_value(retry_delay(0.0, 5, None), 0.0, "零基数")
 
@@ -331,11 +344,13 @@ def check_retry() -> int:
     if module.count("pending = 0") != 3:
         raise ValueError(f"{MODULE} 的待补尝试次数必须在循环前、retry_end 与补发后归零")
     checked += 1
-    # 退避：网关值先夹到 [0, 8]，否则指数退避同样封顶。
+    # 退避：Retry-After 超过本地上限时停止，否则按值（负值归零）；无头指数退避封顶。
     checked += _ordered(
         (
             "if retry_after is not None:",
-            "return max(0.0, min(retry_after, MAX_RETRY_DELAY_SECONDS))",
+            "if retry_after > MAX_RETRY_DELAY_SECONDS:",
+            "return None",
+            "return max(0.0, retry_after)",
             "return min(base_delay * (2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)",
         ),
         module,
@@ -379,6 +394,9 @@ def check_retry() -> int:
         raise ValueError(f"{MODULE} 必须用 get 读取响应头")
     if 'type="retry_start", content' in module:
         raise ValueError(f"{MODULE} 的观测事件不得携带内容")
+    if "min(retry_after, MAX_RETRY_DELAY_SECONDS)" in module:
+        raise ValueError(f"{MODULE} 不得把超长 Retry-After 夹到本机等待上限后重试")
+    checked += 1
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
     # 基数上界必须与单次退避封顶一致：超出它的基数行为完全相同，

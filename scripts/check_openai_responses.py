@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr
+import io
 from pathlib import Path
 import sys
 import types
@@ -28,7 +30,9 @@ except ModuleNotFoundError as error:
     stub.AsyncOpenAI = type("AsyncOpenAI", (), {})
     sys.modules["openai"] = stub
 
+from boss_harness.models import openai_responses  # noqa: E402
 from boss_harness.models.openai_responses import (  # noqa: E402
+    OpenAIResponsesProvider,
     _error_message,
     _message_text,
     _parse_arguments,
@@ -38,9 +42,20 @@ from boss_harness.models.openai_responses import (  # noqa: E402
     _usage_from_response,
 )
 from boss_harness.models.output_budget import ResponseTextBudget  # noqa: E402
-from boss_harness.models.types import ModelErrorInfo, Usage, _TOKEN_COUNT_OVERFLOW  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.secret import Secret  # noqa: E402
+from boss_harness.models.types import (  # noqa: E402
+    ModelErrorInfo,
+    ModelRecoveryBudget,
+    ModelRequest,
+    Usage,
+    UserMessage,
+    _TOKEN_COUNT_OVERFLOW,
+)
 
 MODULE = "harness/src/boss_harness/models/openai_responses.py"
+_RETRY_AFTER_SUFFIX = "服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试"
+_SECRET = "sk-test-retry-after-secret"
 
 CONSTANT_FRAGMENTS = (
     "_STOP_REASONS = {",
@@ -122,10 +137,14 @@ REQUEST_FRAGMENTS = (
     "；后台清理未确认，已停止自动重试",
     "request.recovery_budget.reserve_retry(self._abort_event)",
     "；共享模型恢复次数已用尽，已停止自动重试",
+    "delay = self._retry_delay(attempt, retry_after)",
+    "if delay is None:",
+    "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试",
     "yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or \"\"))",
     "if self._abort_event.wait(delay):",
     "yield retry_aborted_before_attempt_event(attempt + 1)",
     "finally:\n            self._active_stream = None",
+    "def _retry_delay(self, attempt: int, retry_after: float | None) -> float | None:",
     "async with openai.AsyncOpenAI(api_key=self._secret, base_url=self.base_url,",
     "timeout=30.0, max_retries=0",
     "stream = await client.responses.create(**kwargs, stream=True)",
@@ -200,6 +219,222 @@ def _expect_value(actual: object, expected: object, label: str) -> None:
 
 def _model_error(**kwargs: object) -> ModelErrorInfo:
     return ModelErrorInfo(provider="openai", source="stream_error", **kwargs)
+
+
+class _FakeAPIError(Exception):
+    pass
+
+
+class _FakeAPIStatusError(_FakeAPIError):
+    def __init__(self, message: str, *, status_code: int = 429, body=None,
+                 headers: dict[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.body = body
+        self.response = SimpleNamespace(headers=headers) if headers is not None else None
+
+
+class _FakeAPIConnectionError(_FakeAPIError):
+    pass
+
+
+class _FakeResponseStream:
+    def __init__(self, events: list[object]) -> None:
+        self.events = list(events)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if not self.events:
+            raise StopAsyncIteration
+        value = self.events.pop(0)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+
+class _FakeResponses:
+    def __init__(self, holder: dict) -> None:
+        self.holder = holder
+
+    async def create(self, **kwargs):
+        self.holder["requests"] = self.holder.get("requests", 0) + 1
+        outcomes = self.holder["outcomes"]
+        outcome = outcomes[min(self.holder["requests"] - 1, len(outcomes) - 1)]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return _FakeResponseStream(outcome)
+
+
+class _FakeOpenAIClient:
+    def __init__(self, holder: dict) -> None:
+        self.responses = _FakeResponses(holder)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class _FakeAsyncOpenAI:
+    holder: dict = {}
+
+    def __new__(cls, **kwargs):
+        return _FakeOpenAIClient(cls.holder)
+
+
+class _TrackingBudget(ModelRecoveryBudget):
+    def __init__(self, retries: int = 3) -> None:
+        super().__init__(retries)
+        self.reserve_calls = 0
+
+    def reserve_retry(self, cancel_event=None):
+        self.reserve_calls += 1
+        return super().reserve_retry(cancel_event)
+
+
+def _completed_events() -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(
+            type="response.completed",
+            response=SimpleNamespace(status="completed", output=[], usage=None),
+        )
+    ]
+
+
+def _rate_limit_error(headers: dict[str, str] | None = None) -> _FakeAPIStatusError:
+    message = f"rate limited {_SECRET}"
+    return _FakeAPIStatusError(
+        message,
+        status_code=429,
+        body={"error": {"type": "rate_limit_exceeded", "message": message}},
+        headers=headers,
+    )
+
+
+def _run_retry_stream(outcomes: list[object], *, retries: int = 3) -> tuple:
+    _FakeAsyncOpenAI.holder.clear()
+    _FakeAsyncOpenAI.holder.update(outcomes=outcomes, requests=0)
+    provider = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
+    )
+    provider._max_attempts = 3
+    provider._retry_base_delay = 0.5
+    waits: list[float | None] = []
+
+    def no_wait(timeout: float | None = None) -> bool:
+        waits.append(timeout)
+        return False
+
+    provider._abort_event.wait = no_wait
+    budget = _TrackingBudget(retries)
+    request = ModelRequest(
+        model="m1", system="sys", messages=(UserMessage("hi"),), recovery_budget=budget
+    )
+    with redirect_stderr(io.StringIO()):
+        events = list(provider.stream(request))
+    return events, _FakeAsyncOpenAI.holder["requests"], budget, waits
+
+
+def _retry_behavior_checks() -> int:
+    previous = openai_responses.openai
+    openai_responses.openai = types.SimpleNamespace(
+        AsyncOpenAI=_FakeAsyncOpenAI,
+        APIError=_FakeAPIError,
+        APIStatusError=_FakeAPIStatusError,
+        APIConnectionError=_FakeAPIConnectionError,
+    )
+    checked = 0
+    try:
+        for label, headers, raw in (
+            ("60", {"retry-after": "60"}, "60"),
+            ("8.001", {"retry-after": "8.001"}, "8.001"),
+        ):
+            events, requests, budget, waits = _run_retry_stream(
+                [_rate_limit_error(headers), _completed_events()]
+            )
+            types_seen = [event.type for event in events]
+            error = events[-1]
+            _expect_value(requests, 1, f"Retry-After {label} 请求次数")
+            _expect_value(waits, [], f"Retry-After {label} 不等待")
+            _expect_value(
+                ("retry_start" in types_seen, "retry_end" in types_seen), (False, False),
+                f"Retry-After {label} 重试事件",
+            )
+            _expect_value((budget.remaining, budget.reserve_calls), (3, 0),
+                          f"Retry-After {label} 恢复预算")
+            _expect_value(
+                (error.type, error.error_info.retryable if error.error_info else None),
+                ("error", False), f"Retry-After {label} 错误不可重试",
+            )
+            _expect_value(error.error.endswith(_RETRY_AFTER_SUFFIX), True,
+                          f"Retry-After {label} 固定说明")
+            _expect_value(raw not in error.error, True, f"Retry-After {label} 不回显原始头")
+            _expect_value((_SECRET not in error.error, "<redacted>" in error.error),
+                          (True, True), f"Retry-After {label} 脱敏")
+            checked += 8
+        for label, headers, delay_ms in (
+            ("0", {"retry-after": "0"}, 0),
+            ("2", {"retry-after": "2"}, 2000),
+            ("8.0", {"retry-after": "8.0"}, 8000),
+        ):
+            events, requests, budget, waits = _run_retry_stream(
+                [_rate_limit_error(headers), _completed_events()]
+            )
+            starts = [event for event in events if event.type == "retry_start"]
+            ends = [event for event in events if event.type == "retry_end"]
+            _expect_value(requests, 2, f"Retry-After {label} 重试请求")
+            _expect_value(waits, [delay_ms / 1000.0], f"Retry-After {label} 等待")
+            _expect_value((budget.remaining, budget.reserve_calls), (2, 1),
+                          f"Retry-After {label} 恢复预算")
+            _expect_value(
+                (len(starts), starts[0].delay_ms if starts else -1,
+                 ends[0].reason if ends else "", events[-1].type),
+                (1, delay_ms, "success", "done"),
+                f"Retry-After {label} 重试事件与终态",
+            )
+            checked += 4
+        for label, headers in (
+            ("缺失", {}),
+            ("非法文本", {"retry-after": "abc"}),
+            ("非有限值", {"retry-after": "NaN"}),
+            ("非法毫秒头", {"retry-after-ms": "NaN", "retry-after": "invalid"}),
+        ):
+            events, requests, budget, waits = _run_retry_stream(
+                [_rate_limit_error(headers), _completed_events()]
+            )
+            starts = [event for event in events if event.type == "retry_start"]
+            _expect_value(requests, 2, f"Retry-After {label} 仍重试")
+            _expect_value(waits, [0.5], f"Retry-After {label} 回退指数退避")
+            _expect_value((budget.remaining, budget.reserve_calls), (2, 1),
+                          f"Retry-After {label} 恢复预算")
+            _expect_value((starts[0].delay_ms if starts else -1, events[-1].type),
+                          (500, "done"), f"Retry-After {label} 重试事件")
+            checked += 4
+        events, requests, budget, waits = _run_retry_stream(
+            [_rate_limit_error({"retry-after": "0"}), _completed_events()], retries=0
+        )
+        error = events[-1]
+        _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                      (1, [], 0, 1), "恢复预算耗尽仍停止")
+        _expect_value(
+            ("retry_start" in [event.type for event in events],
+             error.error.endswith("共享模型恢复次数已用尽，已停止自动重试")),
+            (False, True), "恢复预算耗尽文案",
+        )
+        checked += 2
+    finally:
+        openai_responses.openai = previous
+    return checked
 
 
 def _behavior_checks() -> int:
@@ -373,7 +608,22 @@ def check_openai_responses() -> int:
         checked += _expect(fragments, module, MODULE)
     # 终态映射必须按 completed → incomplete → failed/cancelled → in_progress/queued 收敛。
     checked += _ordered(STOP_ORDER, module, MODULE)
+    # Retry-After 超限必须在预算预留前停止；清理未确认与预算耗尽仍先于 retry_start。
+    checked += _ordered(
+        (
+            "；后台清理未确认，已停止自动重试",
+            "delay = self._retry_delay(attempt, retry_after)",
+            "if delay is None:",
+            "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试",
+            "request.recovery_budget.reserve_retry(self._abort_event)",
+            "；共享模型恢复次数已用尽，已停止自动重试",
+            "yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or \"\"))",
+        ),
+        module,
+        MODULE,
+    )
     checked += _behavior_checks()
+    checked += _retry_behavior_checks()
     # 反向断言：流内错误必须先看结构化结论，不得整体吞掉异常。
     if "except Exception:" in module.split("def to_input_items")[0]:
         raise ValueError(f"{MODULE} 的流内错误判定不得吞掉全部异常")

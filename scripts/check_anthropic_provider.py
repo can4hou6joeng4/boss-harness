@@ -143,6 +143,9 @@ REQUEST_FRAGMENTS = (
     "if pump is not None and not pump.worker_done:",
     "；后台清理未确认，已停止自动重试",
     "；共享模型恢复次数已用尽，已停止自动重试",
+    "delay = retry_delay(self._retry_base_delay, attempt, retry_after)",
+    "if delay is None:",
+    "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试",
     "yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or \"\"))",
     "if self._abort_event.wait(delay):",
     "def _final_retry_error(self, event: StreamEvent, suffix: str) -> StreamEvent:",
@@ -208,6 +211,16 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     missing = [fragment for fragment in fragments if fragment not in text]
     if missing:
         raise ValueError(f"{label} 缺少：" + "、".join(missing))
+    return len(fragments)
+
+
+def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
+    position = -1
+    for fragment in fragments:
+        index = text.find(fragment)
+        if index < 0 or index <= position:
+            raise ValueError(f"{label} 缺少或首次出现顺序变化：{fragment}")
+        position = index
     return len(fragments)
 
 
@@ -458,6 +471,20 @@ def check_anthropic_provider() -> int:
                       TRANSFORM_FRAGMENTS, CACHE_FRAGMENTS, CREDENTIAL_FRAGMENTS, REQUEST_FRAGMENTS,
                       STREAM_ONCE_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
+    # 超长 Retry-After 在清理检查之后、恢复预算预留之前停止；预算耗尽与重试事件顺序不变。
+    checked += _ordered(
+        (
+            "；后台清理未确认，已停止自动重试",
+            "delay = retry_delay(self._retry_base_delay, attempt, retry_after)",
+            "if delay is None:",
+            "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试",
+            "reservation = budget.reserve_retry(self._abort_event) if budget is not None else None",
+            "；共享模型恢复次数已用尽，已停止自动重试",
+            "yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or \"\"))",
+        ),
+        module,
+        MODULE,
+    )
     # 签名预算必须同时限制单块与总量。
     if "MAX_ANTHROPIC_SIGNATURE_BYTES" not in module or "MAX_ANTHROPIC_SIGNATURE_TOTAL_BYTES" not in module:
         raise ValueError(f"{MODULE} 必须保留思考签名预算")

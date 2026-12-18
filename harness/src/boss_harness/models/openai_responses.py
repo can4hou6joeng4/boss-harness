@@ -295,7 +295,8 @@ class OpenAIResponsesProvider:
            参数错、鉴权错等不重试。
 
         `start` 只发一次；每次退避前产出不含内容的 `retry_start`，结束时补 `retry_end`
-        （见 `with_retry_outcome`），调用方可忽略二者。
+        （见 `with_retry_outcome`），调用方可忽略二者。`Retry-After` 超过本机 8 秒上限时
+        不再等待或自动重试。
         """
         self._abort_requested = False
         self._abort_event.clear()
@@ -350,6 +351,17 @@ class OpenAIResponsesProvider:
                     yield replace(retry_event, error=self._redact(
                         retry_message + "；后台清理未确认，已停止自动重试"), error_info=info)
                     return
+                delay = self._retry_delay(attempt, retry_after)
+                if delay is None:
+                    self._last_error_retryable = False
+                    self._last_error_retry_after = None
+                    assert retry_event is not None
+                    info = (replace(retry_event.error_info, retryable=False)
+                            if retry_event.error_info is not None else None)
+                    yield replace(retry_event, error=self._redact(
+                        retry_message + "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试"),
+                        error_info=info)
+                    return
                 reservation = (request.recovery_budget.reserve_retry(self._abort_event)
                                if request.recovery_budget is not None else None)
                 if request.recovery_budget is not None and reservation is None:
@@ -364,7 +376,6 @@ class OpenAIResponsesProvider:
                     yield replace(retry_event, error=self._redact(
                         retry_message + "；共享模型恢复次数已用尽，已停止自动重试"), error_info=info)
                     return
-                delay = self._retry_delay(attempt, retry_after)
                 print(
                     f"[harness] 模型请求第 {attempt}/{attempts} 次尝试失败，{delay:.1f}s 后重试：{retry_message}",
                     file=sys.stderr,
@@ -385,7 +396,7 @@ class OpenAIResponsesProvider:
         finally:
             self._active_stream = None
 
-    def _retry_delay(self, attempt: int, retry_after: float | None) -> float:
+    def _retry_delay(self, attempt: int, retry_after: float | None) -> float | None:
         return retry_delay(self._retry_base_delay, attempt, retry_after)
 
     # ---------- 单次尝试 ----------

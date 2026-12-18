@@ -1,5 +1,13 @@
 # 上游吸收记录
 
+## Retry-After 作为最小等待时间（Issue #4742）
+
+参考 [Open Vetta ADR-0085](https://github.com/openvetta/open-vetta/blob/96d62aed2093bb70540af50ef5c60ddfdc402844/docs/adr/0085-runtime-default-capabilities-and-retry-coordination.md)（`openvetta/open-vetta`，固定提交 `96d62aed2093bb70540af50ef5c60ddfdc402844`，Apache-2.0，核对时状态为 Accepted）：该 ADR 将 `Retry-After` 视为最小等待时间，超过调用方配置的最大延迟时停止自动重试而不是提前请求。该仓库与本项目没有代码或维护关系，链接不代表其维护者背书；本项目只独立采用这一等待边界原则，不复制实现、文档文本或引入依赖。
+
+适配差异：Open Vetta 把重试放在 Runtime Core 的 Strategy + Coordinator，自动重试默认关闭，并支持调用方配置最大延迟；本项目保持各 provider 内、首个输出前的自动重试，默认最多 3 次尝试与 8 秒等待上限。`retry_delay()` 仅在 `Retry-After > 8.0` 时返回 `None`，OpenAI Responses 与 Anthropic Messages 在后台清理确认之后、`reserve_retry()` 之前停止：不等待、不发出 `retry_start` / `retry_end`、不发起下一次请求、不消耗回合共享的模型恢复预算；错误经既有脱敏路径，`error_info.retryable=False`，并附固定说明「服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试」。`0..8.0`、负值、无头与非法头沿用原有等待与指数退避策略。
+
+离线假 SDK 检查直接驱动两条 provider 的 `stream()` / `_stream()`，覆盖 `Retry-After` 60 与 8.001 停止且不预留预算、0 与 8.0 正常重试、缺失 / 非法 / 非有限头回退指数退避，以及恢复预算耗尽仍停止；未调用真实模型、招聘 CLI 或招聘平台。检查结果见本次交付记录。
+
 ## CLI 2.0 参数错误的祖先命名空间（Issue #4583）
 
 对照业务上游 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli) MIT 固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`（4.0.0）的 `docs/maintainer/envelope-command-migration.md` 与 `src/boss_agent_cli/mcp_server.py`：2.0 信封的成功回执必须属于实际叶子，失败回执可以使用已确定的最深 namespace，根级拒绝使用诊断根 `boss`，且只有 `INVALID_PARAM` 允许落到祖先路径；`_supported_child()` 按同一规则核对子进程输出。本项目只经 CLI argv 与七键 JSON 信封适配，不 import 上游模块，不复制源码或新增依赖。
