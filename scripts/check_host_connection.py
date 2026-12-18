@@ -6,12 +6,15 @@
 `packages/app-client/src/approvalDeadline.ts` 按真实截止时间调度审批过期：
 单次计时器上限约 24.85 天，更远期限分段续排，每次触发重新核对剩余时间。
 这里固定：代际归属判定、断开只由失败传输触发、初始化回执的形状校验、
-审批裁决的类型与代际检查、持久审批释放客户端待答槽位、期限默认值、超大有限
-期限的饱和换算与损坏值的严格 ISO 解析、重连次数与退避上限、关闭后不再重连；
-行为侧以可控时钟与假计时器驱动真实调度模块，覆盖上限内、跨上限分段、提前
-唤醒、时钟回拨、单次触发与取消，并把真实宿主与假内核组成进程对，核对畸形或
-过去期限分别回退审批、拒绝，超大有限配置期限不会溢出为立即过期，以及合法未来
-时间可以正常展示与批准。
+审批裁决的类型与代际检查、持久审批释放客户端待答槽位、到期与失效回包失败时
+释放待答槽位、期限默认值、超大有限期限的饱和换算与损坏值的严格 ISO 解析、
+重连次数与退避上限、关闭后不再重连；行为侧以可控时钟与假计时器驱动真实调度
+模块，覆盖上限内、跨上限分段、提前唤醒、时钟回拨、单次触发与取消，并把真实
+宿主与假内核组成进程对，核对畸形或过去期限分别回退审批、拒绝，超大有限配置
+期限不会溢出为立即过期，以及合法未来时间可以正常展示与批准；到期与失效路径
+连续 256 次回包失败后，第 257 个服务器请求仍能正常处理。旧协议审批在回包
+局部失败后保留 route 供重试，成功后重复提交拒绝；256 次失败可由失效通知
+显式清理全部槽位，再恢复自动拒答容量。
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ LOCKFILE = "package-lock.json"
 PROTOCOL = "packages/protocol/src/index.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED_BEHAVIORS = 90
+EXPECTED_BEHAVIORS = 112
 
 STATE_FRAGMENTS = (
     'export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";',
@@ -131,6 +134,14 @@ APPROVAL_FRAGMENTS = (
     'const decidedApproval = notification.method === "approval/decided" &&',
     'client.respondError(route.requestId, { code: -32001, message: "Approval no longer active" });',
 )
+EXPIRY_FAILURE_CATCH = (
+    'try { client.respondError(request.id, { code: -32001, message: "Approval expired" }); }\n'
+    '        catch { client.forgetServerRequest(request.id); }'
+)
+INACTIVE_FAILURE_CATCH = (
+    'try { client.respondError(route.requestId, { code: -32001, message: "Approval no longer active" }); }\n'
+    '      catch { client.forgetServerRequest(route.requestId); }'
+)
 EXPIRY_WIRING_FRAGMENTS = (
     'import { parseApprovalDeadline, scheduleApprovalExpiry, type ApprovalExpiryHandle } from "./approvalDeadline";',
     "expiry: ApprovalExpiryHandle;",
@@ -181,6 +192,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_TIMER_DELAY_MS, parseApprovalDeadline, scheduleApprovalExpiry } from "./approvalDeadline.ts";
 import { HarnessHostConnection } from "./host.ts";
+import { HarnessClient } from "./index.ts";
 
 let passed = 0;
 function expect(label: string, condition: boolean): void {
@@ -190,6 +202,28 @@ function expect(label: string, condition: boolean): void {
   }
   passed += 1;
 }
+
+const originalRespondError = HarnessClient.prototype.respondError;
+const originalRespond = HarnessClient.prototype.respond;
+let forcedError: { code: number; message: string } | null = null;
+let forcedFailures = 0;
+let forcedRespondFailures = 0;
+let forcedRespondAttempts = 0;
+HarnessClient.prototype.respondError = function (id, error) {
+  if (forcedError && error.code === forcedError.code && error.message === forcedError.message) {
+    forcedFailures += 1;
+    throw new Error("forced approval response failure");
+  }
+  originalRespondError.call(this, id, error);
+};
+HarnessClient.prototype.respond = function (id, result) {
+  forcedRespondAttempts += 1;
+  if (forcedRespondFailures > 0) {
+    forcedRespondFailures -= 1;
+    throw new Error("forced legacy approval respond failure");
+  }
+  return originalRespond.call(this, id, result);
+};
 
 function fakeClock(start: number) {
   let current = start;
@@ -370,6 +404,8 @@ expect("负值保留为已过期候选", parseApprovalDeadline(-1) === -1_000);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const kernelPath = join(here, "approval-kernel.mjs");
+const failureKernelPath = join(here, "approval-failure-kernel.mjs");
+const legacyKernelPath = join(here, "approval-legacy-kernel.mjs");
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitFor(predicate: () => boolean, timeoutMs = 4_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -378,6 +414,12 @@ async function waitFor(predicate: () => boolean, timeoutMs = 4_000): Promise<boo
     await sleep(10);
   }
   return predicate();
+}
+
+function readFrames(path: string): Array<Record<string, unknown>> {
+  let text = "";
+  try { text = readFileSync(path, "utf8"); } catch { return []; }
+  return text.split("\\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
 type ScenarioReport = {
@@ -435,6 +477,211 @@ async function runApprovalScenario(name: string, config: Record<string, unknown>
   return report;
 }
 
+type ResponseFailureReport = {
+  state?: string;
+  failures: number;
+  probe: string;
+  probeError: string;
+  response?: { id?: unknown; error?: { code?: unknown; message?: unknown } };
+  closed?: boolean;
+};
+
+async function runApprovalResponseFailureScenario(
+  mode: "expire" | "invalidate",
+): Promise<ResponseFailureReport> {
+  const transcript = join(here, `approval-${mode}-failure.jsonl`);
+  forcedError = mode === "expire"
+    ? { code: -32001, message: "Approval expired" }
+    : { code: -32001, message: "Approval no longer active" };
+  forcedFailures = 0;
+  const host = new HarnessHostConnection({
+    hostId: `failure-${mode}`,
+    client: {
+      command: process.execPath,
+      args: [failureKernelPath, mode, transcript],
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "approval-failure-probe", version: "1.0" },
+    supportsReconnect: false,
+  });
+  const report: ResponseFailureReport = { failures: 0, probe: "", probeError: "" };
+  try {
+    await host.ensureReady();
+    await waitFor(() => forcedFailures >= 256 || host.status().state !== "ready", 8_000);
+    report.failures = forcedFailures;
+    try { report.probe = await host.request<string>("probe/next"); }
+    catch (error) { report.probeError = String((error as Error)?.message ?? error); }
+    await waitFor(() => readFrames(transcript).some((frame) =>
+      frame.id === "after-limit" && !("method" in frame)));
+    report.state = host.status().state;
+    const response = readFrames(transcript).find((frame) =>
+      frame.id === "after-limit" && !("method" in frame));
+    if (response) report.response = response;
+  } catch (error) {
+    report.probeError = String((error as Error)?.message ?? error);
+  } finally {
+    forcedError = null;
+    host.dispose();
+    await Promise.race([host.waitForClose(), sleep(3_000)]);
+    report.closed = host.status().state === "stopped";
+  }
+  return report;
+}
+
+type LegacyApprovalReport = {
+  respondAttempts: number;
+  rejections: string[];
+  accepted?: { accepted?: unknown } | null;
+  duplicateError: string;
+  stateAfterRejections?: string;
+  probe: string;
+  probeError: string;
+  response?: Record<string, unknown>;
+  responseFailures: number;
+  cleanup: string;
+  cleanupError: string;
+  state?: string;
+  responses: Array<Record<string, unknown>>;
+  closed?: boolean;
+  error: string;
+};
+
+async function runLegacyApprovalRetryScenario(): Promise<LegacyApprovalReport> {
+  const transcript = join(here, "legacy-approval-retry.jsonl");
+  forcedRespondFailures = 3;
+  forcedRespondAttempts = 0;
+  forcedFailures = 0;
+  forcedError = null;
+  const host = new HarnessHostConnection({
+    hostId: "legacy-approval-retry",
+    client: {
+      command: process.execPath,
+      args: [legacyKernelPath, "retry", transcript, "1"],
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "legacy-approval-retry", version: "1.0" },
+    supportsReconnect: false,
+  });
+  const approvals: Array<Record<string, unknown>> = [];
+  host.onNotification((notification) => {
+    if (notification.method === "approval/requested" && notification.params &&
+      typeof notification.params === "object" && !Array.isArray(notification.params)) {
+      approvals.push(notification.params as Record<string, unknown>);
+    }
+  });
+  const report: LegacyApprovalReport = {
+    respondAttempts: 0, rejections: [], accepted: null, duplicateError: "",
+    probe: "", probeError: "", responseFailures: 0, cleanup: "", cleanupError: "",
+    responses: [], error: "",
+  };
+  try {
+    await host.ensureReady();
+    await waitFor(() => approvals.length === 1 || host.status().state !== "ready");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await host.request("approval/respond", { approvalId: "approval-0", approved: true });
+      } catch (error) {
+        report.rejections.push(String((error as Error)?.message ?? error));
+      }
+    }
+    report.stateAfterRejections = host.status().state;
+    report.accepted = await host.request<{ accepted?: unknown }>("approval/respond", {
+      approvalId: "approval-0", approved: true,
+    });
+    try {
+      await host.request("approval/respond", { approvalId: "approval-0", approved: true });
+    } catch (error) {
+      report.duplicateError = String((error as Error)?.message ?? error);
+    }
+    try { report.probe = await host.request<string>("probe/next"); }
+    catch (error) { report.probeError = String((error as Error)?.message ?? error); }
+    await waitFor(() => readFrames(transcript).some((frame) =>
+      frame.id === "after-limit" && !("method" in frame)));
+    report.respondAttempts = forcedRespondAttempts;
+    report.responseFailures = forcedFailures;
+    report.responses = readFrames(transcript).filter((frame) => !("method" in frame));
+    const extra = report.responses.find((frame) => frame.id === "after-limit");
+    if (extra) report.response = extra;
+    report.state = host.status().state;
+  } catch (error) {
+    report.error = String((error as Error)?.message ?? error);
+  } finally {
+    forcedRespondFailures = 0;
+    forcedError = null;
+    host.dispose();
+    await Promise.race([host.waitForClose(), sleep(3_000)]);
+    report.closed = host.status().state === "stopped";
+  }
+  return report;
+}
+
+async function runLegacyApprovalCleanupScenario(): Promise<LegacyApprovalReport> {
+  const transcript = join(here, "legacy-approval-cleanup.jsonl");
+  const batch = 256;
+  forcedRespondFailures = batch;
+  forcedRespondAttempts = 0;
+  forcedError = { code: -32001, message: "Approval no longer active" };
+  forcedFailures = 0;
+  const host = new HarnessHostConnection({
+    hostId: "legacy-approval-cleanup",
+    client: {
+      command: process.execPath,
+      args: [legacyKernelPath, "cleanup", transcript, String(batch)],
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "legacy-approval-cleanup", version: "1.0" },
+    supportsReconnect: false,
+  });
+  const approvals: Array<Record<string, unknown>> = [];
+  host.onNotification((notification) => {
+    if (notification.method === "approval/requested" && notification.params &&
+      typeof notification.params === "object" && !Array.isArray(notification.params)) {
+      approvals.push(notification.params as Record<string, unknown>);
+    }
+  });
+  const report: LegacyApprovalReport = {
+    respondAttempts: 0, rejections: [], accepted: null, duplicateError: "",
+    probe: "", probeError: "", responseFailures: 0, cleanup: "", cleanupError: "",
+    responses: [], error: "",
+  };
+  try {
+    await host.ensureReady();
+    await waitFor(() => approvals.length === batch || host.status().state !== "ready", 8_000);
+    for (const approval of approvals) {
+      try {
+        await host.request("approval/respond", {
+          approvalId: String(approval.approvalId), approved: true,
+        });
+      } catch (error) {
+        report.rejections.push(String((error as Error)?.message ?? error));
+      }
+    }
+    report.stateAfterRejections = host.status().state;
+    try { report.cleanup = await host.request<string>("cleanup/approvals"); }
+    catch (error) { report.cleanupError = String((error as Error)?.message ?? error); }
+    await waitFor(() => forcedFailures >= batch, 8_000);
+    try { report.probe = await host.request<string>("probe/next"); }
+    catch (error) { report.probeError = String((error as Error)?.message ?? error); }
+    await waitFor(() => readFrames(transcript).some((frame) =>
+      frame.id === "after-limit" && !("method" in frame)));
+    report.respondAttempts = forcedRespondAttempts;
+    report.responseFailures = forcedFailures;
+    report.responses = readFrames(transcript).filter((frame) => !("method" in frame));
+    const extra = report.responses.find((frame) => frame.id === "after-limit");
+    if (extra) report.response = extra;
+    report.state = host.status().state;
+  } catch (error) {
+    report.error = String((error as Error)?.message ?? error);
+  } finally {
+    forcedRespondFailures = 0;
+    forcedError = null;
+    host.dispose();
+    await Promise.race([host.waitForClose(), sleep(3_000)]);
+    report.closed = host.status().state === "stopped";
+  }
+  return report;
+}
+
 const approvalScenarios: Array<{ name: string; label: string; config: Record<string, unknown> }> = [
   { name: "bad-year", label: "仅年份", config: { deadline: "1" } },
   { name: "bad-calendar", label: "非法日历日期", config: { deadline: "2026-02-30T00:00:00Z" } },
@@ -462,6 +709,58 @@ expect("合法过去时间不发出审批", expired.emitted === 0);
 expect("合法过去时间回 -32001",
   expired.response?.error?.code === -32001 && expired.response?.error?.message === "Approval expired");
 expect("所有探针宿主均已关闭", hostReports.every((report) => report.closed === true));
+
+for (const scenario of [
+  { label: "审批到期", mode: "expire" as const },
+  { label: "审批失效", mode: "invalidate" as const },
+]) {
+  const report = await runApprovalResponseFailureScenario(scenario.mode);
+  expect(`${scenario.label}回包连续失败 256 次`, report.failures === 256);
+  expect(`${scenario.label}回包失败后宿主仍 ready`, report.state === "ready" && report.probeError === "");
+  expect(`${scenario.label}回包失败后第 257 个服务器请求收到 -32601`,
+    report.probe === "ok" && report.response?.id === "after-limit" &&
+    report.response?.error?.code === -32601 &&
+    report.response?.error?.message === "Method not found" &&
+    !("result" in (report.response ?? {})));
+  expect(`${scenario.label}失败场景宿主正常关闭`, report.closed === true);
+}
+
+const legacyRetry = await runLegacyApprovalRetryScenario();
+expect("旧协议审批连续三次入队失败均按错误返回",
+  legacyRetry.rejections.length === 3 &&
+  legacyRetry.rejections.every((message) => message === "forced legacy approval respond failure"));
+expect("旧协议审批入队失败后宿主保持 ready", legacyRetry.stateAfterRejections === "ready");
+expect("旧协议审批失败后重试成功",
+  legacyRetry.respondAttempts === 4 && legacyRetry.accepted?.accepted === true);
+expect("旧协议审批成功后重复提交被拒绝",
+  legacyRetry.duplicateError === "approval is no longer pending");
+expect("旧协议审批成功只写出一条响应",
+  legacyRetry.responses.filter((frame) => frame.id === "request-0").length === 1);
+expect("旧协议审批重复提交后仍可处理第 257 个请求",
+  legacyRetry.probe === "ok" && legacyRetry.response?.id === "after-limit" &&
+  (legacyRetry.response?.error as { code?: unknown; message?: unknown } | undefined)?.code === -32601 &&
+  (legacyRetry.response?.error as { code?: unknown; message?: unknown } | undefined)?.message === "Method not found");
+expect("旧协议审批重试场景正常关闭", legacyRetry.closed === true && legacyRetry.error === "");
+
+const legacyCleanup = await runLegacyApprovalCleanupScenario();
+expect("旧协议审批连续 256 次入队失败均保留可诊断错误",
+  legacyCleanup.respondAttempts === 256 && legacyCleanup.rejections.length === 256 &&
+  legacyCleanup.rejections.every((message) => message === "forced legacy approval respond failure"));
+expect("旧协议审批 256 次失败后宿主仍 ready", legacyCleanup.stateAfterRejections === "ready");
+expect("旧协议审批失效通知显式清理 256 个槽位",
+  legacyCleanup.cleanup === "cleaned" && legacyCleanup.cleanupError === "" &&
+  legacyCleanup.responseFailures === 256);
+expect("旧协议审批显式清理后第 257 个请求正常处理",
+  legacyCleanup.probe === "ok" && legacyCleanup.response?.id === "after-limit" &&
+  (legacyCleanup.response?.error as { code?: unknown; message?: unknown } | undefined)?.code === -32601 &&
+  (legacyCleanup.response?.error as { code?: unknown; message?: unknown } | undefined)?.message === "Method not found");
+expect("旧协议审批失败响应不会误报成功", legacyCleanup.accepted === null);
+expect("旧协议审批失败与清理未写出响应帧",
+  legacyCleanup.responses.every((frame) => !String(frame.id ?? "").startsWith("request-")));
+expect("旧协议审批清理场景正常关闭", legacyCleanup.closed === true && legacyCleanup.error === "");
+
+HarnessClient.prototype.respondError = originalRespondError;
+HarnessClient.prototype.respond = originalRespond;
 
 console.log(`PASS ${passed}`);
 """
@@ -511,6 +810,136 @@ input.on("line", (line) => {
 });
 """
 
+FAILURE_KERNEL_SCRIPT = """\
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const [mode, transcript] = process.argv.slice(2);
+const BATCH = 256;
+const THREAD_ID = "thread-capacity";
+const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\\n`);
+let sent = false;
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  let frame;
+  try { frame = JSON.parse(line); } catch { return; }
+  if (transcript) appendFileSync(transcript, `${JSON.stringify(frame)}\\n`);
+  if (frame.method === "initialize" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: frame.id, result: {
+      serverName: "capacity-probe",
+      protocolVersion: "0.2.0",
+      approval: { timeoutSeconds: 3_600 },
+    } });
+    return;
+  }
+  if (frame.method === "initialized" && !sent) {
+    sent = true;
+    const approvals = Array.from({ length: BATCH }, (_, index) => ({
+      approvalId: `approval-${index}`,
+      itemId: `item-${index}`,
+      ...(mode === "expire" ? { deadline: Date.now() + 500 } : {}),
+    }));
+    for (const approval of approvals) {
+      send({
+        jsonrpc: "2.0",
+        id: `request-${approval.approvalId}`,
+        method: "item/tool/requestApproval",
+        params: {
+          approvalId: approval.approvalId,
+          threadId: THREAD_ID,
+          itemId: approval.itemId,
+          toolName: "boss_hr_greet",
+          summary: "审批待答槽位回归探针",
+          consequential: true,
+          ...("deadline" in approval ? { deadline: approval.deadline } : {}),
+        },
+      });
+    }
+    if (mode === "invalidate") {
+      for (const approval of approvals) {
+        send({
+          jsonrpc: "2.0",
+          method: "approval/decided",
+          params: {
+            threadId: THREAD_ID,
+            itemId: approval.itemId,
+            approval: { approvalId: approval.approvalId, approved: true },
+          },
+        });
+      }
+    }
+    return;
+  }
+  if (frame.method === "probe/next" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: "after-limit", method: "unexpected" });
+    send({ jsonrpc: "2.0", id: frame.id, result: "ok" });
+  }
+});
+"""
+
+LEGACY_APPROVAL_KERNEL_SCRIPT = """\
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const [mode, transcript, countText] = process.argv.slice(2);
+const count = Number(countText ?? "0");
+const THREAD_ID = "thread-legacy";
+const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\\n`);
+let requested = false;
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  let frame;
+  try { frame = JSON.parse(line); } catch { return; }
+  if (transcript) appendFileSync(transcript, `${JSON.stringify(frame)}\\n`);
+  if (frame.method === "initialize" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: frame.id, result: {
+      serverName: "legacy-approval-probe",
+      protocolVersion: "0.2.0",
+      approval: { timeoutSeconds: 3_600 },
+    } });
+    return;
+  }
+  if (frame.method === "initialized" && !requested) {
+    requested = true;
+    for (let index = 0; index < count; index += 1) {
+      send({
+        jsonrpc: "2.0",
+        id: `request-${index}`,
+        method: "item/tool/requestApproval",
+        params: {
+          approvalId: `approval-${index}`,
+          threadId: THREAD_ID,
+          itemId: `item-${index}`,
+          toolName: "boss_hr_greet",
+          summary: "旧协议审批重试探针",
+          consequential: true,
+        },
+      });
+    }
+    return;
+  }
+  if (mode === "cleanup" && frame.method === "cleanup/approvals" && "id" in frame) {
+    for (let index = 0; index < count; index += 1) {
+      send({
+        jsonrpc: "2.0",
+        method: "approval/decided",
+        params: {
+          threadId: THREAD_ID,
+          itemId: `item-${index}`,
+          approval: { approvalId: `approval-${index}`, approved: true },
+        },
+      });
+    }
+    send({ jsonrpc: "2.0", id: frame.id, result: "cleaned" });
+    return;
+  }
+  if (frame.method === "probe/next" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: "after-limit", method: "unexpected" });
+    send({ jsonrpc: "2.0", id: frame.id, result: "ok" });
+  }
+});
+"""
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -521,6 +950,18 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     if missing:
         raise ValueError(f"{label} 缺少：" + "、".join(missing))
     return len(fragments)
+
+
+def _method_body(source: str, signature: str, next_marker: str) -> str:
+    start = source.find(signature)
+    if start < 0:
+        raise ValueError(f"{HOST} 缺少方法：{signature}")
+    end = source.find(next_marker, start + len(signature))
+    if end < 0:
+        raise ValueError(f"{HOST} 缺少方法边界：{next_marker}")
+    section = source[start:end]
+    _, _, body = section.partition("{")
+    return body.rsplit("}", 1)[0].strip()
 
 
 def _check_structure() -> int:
@@ -541,6 +982,22 @@ def _check_structure() -> int:
         raise ValueError(f"{HOST} 必须清理审批路由")
     if source.count("route.expiry.cancel();") != 4:
         raise ValueError(f"{HOST} 的四处审批清理都必须取消期限调度")
+    server_body = _method_body(
+        source,
+        "  #serverRequest(request: JsonRpcRequest, client: HarnessClient, generation: number): void {",
+        "  #expireFinishedApprovals(",
+    )
+    invalidate_body = _method_body(
+        source,
+        "  #expireFinishedApprovals(notification: JsonRpcNotification, client: HarnessClient): void {",
+        "  #clearApprovals(): void {",
+    )
+    if server_body.count("catch") != 1 or server_body.count(EXPIRY_FAILURE_CATCH) != 1:
+        raise ValueError(f"{HOST} 的审批到期回包失败必须经 catch 调用 forgetServerRequest(request.id)")
+    if invalidate_body.count("catch") != 1 or invalidate_body.count(INACTIVE_FAILURE_CATCH) != 1:
+        raise ValueError(f"{HOST} 的审批失效回包失败必须经 catch 调用 forgetServerRequest(route.requestId)")
+    if source.count("client.forgetServerRequest(") != 3:
+        raise ValueError(f"{HOST} 的持久审批成功、到期回包失败与失效回包失败三处都必须释放待答槽位")
     if "clearTimeout(route.timer)" in source:
         raise ValueError(f"{HOST} 不得继续直接清理审批计时器")
     if "2_147_483_647" in source or "Math.min(deadline - Date.now()" in source:
@@ -558,7 +1015,7 @@ def _check_structure() -> int:
     lock_client = lock.get("packages", {}).get("packages/app-client", {})
     if lock_client.get("dependencies", {}).get("@boss-harness/shared") != "*":
         raise ValueError(f"{LOCKFILE} 必须同步 @boss-harness/shared 依赖")
-    return checked + 12
+    return checked + 15
 
 
 def _prepare_client(folder: Path) -> None:
@@ -590,6 +1047,8 @@ def _check_behaviors() -> int:
         harness = folder / "harness.ts"
         harness.write_text(NODE_SCRIPT, encoding="utf-8")
         (folder / "approval-kernel.mjs").write_text(KERNEL_SCRIPT, encoding="utf-8")
+        (folder / "approval-failure-kernel.mjs").write_text(FAILURE_KERNEL_SCRIPT, encoding="utf-8")
+        (folder / "approval-legacy-kernel.mjs").write_text(LEGACY_APPROVAL_KERNEL_SCRIPT, encoding="utf-8")
         result = subprocess.run(
             ["node", str(harness)], capture_output=True, text=True, timeout=120
         )
