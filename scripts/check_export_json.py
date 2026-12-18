@@ -14,19 +14,25 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT = "harness/src/boss_harness/session_export.py"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.session import Entry, SessionStore  # noqa: E402
 from boss_harness.session_export import (  # noqa: E402
+    DEFAULT_EXPORT_BYTES,
     ENV_MARK,
     EXPORT_SCHEMA,
+    MIN_EXPORT_BYTES,
     PATH_MARK,
     PII_MARK,
     SECRET_MARK,
     _render_json,
+    _wire_bytes,
+    export_thread,
 )
 
 EXPORT_FRAGMENTS = (
@@ -47,7 +53,7 @@ EXPORT_FRAGMENTS = (
     '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",',
     '"harness": "Harness 审计投影、失败或阻断提示（非模型输出）"},',
     '"beforeFirstTurn": preamble, "turns": turns, "queue": queue,',
-    '"truncated": len(units) < total_units,',
+    '"truncated": len(units) < total_units or queue.get("budgetTruncated", False),',
     '"exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}',
     # 严格编码：保留中文、两空格缩进、非 JSON 值降级为字符串、拒绝 NaN / Infinity。
     'return json.dumps(document, ensure_ascii=False, indent=2, default=str, allow_nan=False) + "\\n"',
@@ -204,6 +210,16 @@ def _behavior_checks() -> int:
         document["turns"][0]["entries"][1], attempt, "模型尝试审计单元原样保留")
     document = json.loads(_render(queue={"totalItems": 2, "items": [{"queueId": "q"}]}))
     checked += _expect_value(document["queue"]["totalItems"], 2, "队列快照")
+    document = json.loads(_render(queue={
+        "totalItems": 2, "items": [{"queueId": "q"}], "budgetTruncated": True}))
+    checked += _expect_value(
+        (document["truncated"], document["queue"]["budgetTruncated"]),
+        (True, True), "队列预算截断标记")
+    document = json.loads(_render(queue={
+        "totalItems": 2, "items": [{"queueId": "q"}], "budgetTruncated": False}))
+    checked += _expect_value(
+        (document["truncated"], document["queue"]["budgetTruncated"]),
+        (False, False), "队列未预算截断")
     document = json.loads(_render(_meta(extra=1)))
     checked += _expect_value(document["extra"], 1, "额外字段")
     document = json.loads(_render(_meta(path=Path("/tmp/导出"))))
@@ -243,6 +259,101 @@ def _behavior_checks() -> int:
     return checked
 
 
+def _queue_budget_checks() -> int:
+    checked = 0
+    version = "0.0.0-check"
+    skill = "技能" * 93 + "x"
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        empty_id = store.create("空队列")["id"]
+        empty = export_thread(
+            store, empty_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        empty_document = json.loads(empty["content"])
+        checked += _expect_value(
+            (empty["truncated"], empty_document["queue"]["totalItems"],
+             empty_document["queue"]["items"],
+             empty_document["truncated"]),
+            (False, 0, [], False), "空队列 JSON")
+        budget_id = store.create("队列预算")["id"]
+        for index in range(20):
+            store.append(budget_id, Entry(
+                type="queue",
+                payload={"id": f"queue-{index:02d}", "status": "paused",
+                         "kind": "followUp", "input": f"第 {index} 条输入",
+                         "skillIds": [f"{skill}{skill_index}" for skill_index in range(10)]}))
+        budget = export_thread(
+            store, budget_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        budget_document = json.loads(budget["content"])
+        queue = budget_document["queue"]
+        checked += _expect_value(
+            (budget["bytes"] <= MIN_EXPORT_BYTES, budget["truncated"],
+             queue["totalItems"], 0 < len(queue["items"]) < 20,
+             queue["truncated"], queue["budgetTruncated"],
+             budget_document["truncated"], budget_document["totalEntries"],
+             budget_document["exportedEntries"]),
+            (True, True, 20, True, True, True, True, 0, 0), "20 项 paused 队列 JSON 预算")
+        checked += _expect_value(
+            {item["status"] for item in queue["items"]}, {"paused"}, "队列 JSON 暂停状态")
+    checked += _near_limit_checks()
+    return checked
+
+
+def _near_limit_entries(messages: list[str]) -> list[dict]:
+    timestamp = "2026-01-01T00:00:00+00:00"
+    entries = [{
+        "type": "turn", "id": "entry-0", "parentId": None, "timestamp": timestamp,
+        "payload": {"turnId": "turn-1", "status": "completed"},
+    }]
+    entries.extend({
+        "type": "item", "id": f"item-{index:02d}", "parentId": None,
+        "timestamp": timestamp,
+        "payload": {"kind": "agentMessage", "turnId": "turn-1",
+                    "status": "completed", "text": text},
+    } for index, text in enumerate(messages))
+    return entries
+
+
+def _near_limit_checks() -> int:
+    checked = 0
+    version = "0.0.0-check"
+    scenarios = (
+        ("514288", [
+            *(["x" * 16_000] * 30),
+            "z" * 15_853,
+            "y" * 8_000,
+        ], 514_288, 514_205, 33, 8_000),
+        ("524288", [
+            *(["x" * 16_000] * 31),
+            "z" * 15_858,
+            "y" * 1_770,
+        ], DEFAULT_EXPORT_BYTES, 524_213, 34, 1_770),
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        for label, messages, max_bytes, expected_wire, expected_units, tail_chars in scenarios:
+            thread_id = store.create(f"near-{label}")["id"]
+            entries = _near_limit_entries(messages)
+            exported = export_thread(
+                store, thread_id, branch=False, fmt="json", include_tool_results=False,
+                max_bytes=max_bytes, server_version=version, entries=entries)
+            document = json.loads(exported["content"])
+            queue = document["queue"]
+            tail = document["turns"][0]["entries"][-1]["text"]
+            checked += _expect_value(
+                (exported["truncated"], document["truncated"],
+                 document["exportedEntries"], document["totalEntries"],
+                 _wire_bytes(exported["content"]), exported["bytes"] <= max_bytes,
+                 len(tail), tail.startswith("y"),
+                 list(queue), queue["totalItems"], queue["items"]),
+                (False, False, expected_units, expected_units,
+                 expected_wire, True, tail_chars, True,
+                 ["items", "totalItems", "maxItems"], 0, []),
+                f"{label} 空队列近上限完整导出")
+    return checked
+
+
 def check_export_json() -> int:
     export = _read(EXPORT)
     checked = 0
@@ -270,7 +381,7 @@ def check_export_json() -> int:
             '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",',
             '"harness": "Harness 审计投影、失败或阻断提示（非模型输出）"},',
             '"beforeFirstTurn": preamble, "turns": turns, "queue": queue,',
-            '"truncated": len(units) < total_units,',
+            '"truncated": len(units) < total_units or queue.get("budgetTruncated", False),',
             '"exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}',
             "return json.dumps(document, ensure_ascii=False, indent=2, default=str, allow_nan=False)",
         ),
@@ -298,7 +409,7 @@ def check_export_json() -> int:
     for forbidden in ("allow_nan=True", "ensure_ascii=True", "json.dumps(document)", "default=repr"):
         if forbidden in export:
             raise ValueError(f"{EXPORT} 的 JSON 导出不得包含 {forbidden}")
-    return checked + 3 + _behavior_checks()
+    return checked + 3 + _behavior_checks() + _queue_budget_checks()
 
 
 def _documentation_check(checked: int) -> None:
