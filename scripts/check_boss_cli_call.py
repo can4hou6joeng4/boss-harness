@@ -42,6 +42,7 @@ from boss_harness.tools.boss_cli import BossCliTool  # noqa: E402
 CLI_SCRIPT = '''#!/usr/bin/env python3
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -128,6 +129,12 @@ elif mode == "escape_overflow":
     spawn_escaped_holder()
     sys.stdout.write("x" * (17 * 1024 * 1024))
     sys.stdout.flush()
+elif mode == "escape_overflow_stubborn":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    spawn_escaped_holder()
+    sys.stdout.write("x" * (17 * 1024 * 1024))
+    sys.stdout.flush()
+    time.sleep(60)
 '''
 
 ARGV = (
@@ -297,12 +304,15 @@ TERMINATE = (
 )
 FINISH_OUTPUT = (
     "def _finish_output(output: BoundedProcessOutput, deadline: float) -> bool:",
-    "output.join(deadline=deadline)",
+    "remaining = max(0.0, deadline - time.monotonic())",
+    "grace_budget = min(ABORT_GRACE_SECONDS, remaining)",
+    "first_deadline = deadline - grace_budget",
+    "output.join(deadline=first_deadline)",
     "settled = output.settled()",
     "if settled:",
     "return True",
     "output.abort()",
-    "output.join(deadline=time.monotonic() + ABORT_GRACE_SECONDS)",
+    "output.join(deadline=deadline)",
     "return False",
 )
 SETTLE = (
@@ -565,6 +575,26 @@ def _cleanup_probe(probe: _Probe) -> bool:
     while pids and any(_pid_alive(pid) for pid in pids) and time.monotonic() < deadline:
         time.sleep(0.02)
     return not any(_pid_alive(pid) for pid in pids)
+
+
+class _DeadlineOnlyOutput:
+    """只按 join 截止时间等待，模拟被逃逸后代永久持有的管道。"""
+
+    def __init__(self) -> None:
+        self.deadlines: list[float | None] = []
+        self.aborted = 0
+
+    def join(self, timeout: float = 1.0, *, deadline: float | None = None) -> bool:
+        self.deadlines.append(deadline)
+        if deadline is not None:
+            time.sleep(max(0.0, deadline - time.monotonic()))
+        return False
+
+    def settled(self) -> bool:
+        return False
+
+    def abort(self) -> None:
+        self.aborted += 1
 
 
 def _envelope(**overrides) -> dict:
@@ -1139,7 +1169,7 @@ def _escape_normal_checks(probe: _Probe) -> int:
         "正常退出遇逃逸后代诊断文案",
     )
     checked += _expect_value(
-        (elapsed < 4.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (elapsed < 2.2, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "正常退出遇逃逸后代及时收尾且无线程或进程组泄漏",
     )
@@ -1193,7 +1223,7 @@ def _escape_cancel_checks(probe: _Probe) -> int:
         "逃逸后代取消不冒充已关闭",
     )
     checked += _expect_value(
-        (elapsed < 3.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (elapsed < 1.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "逃逸后代取消共享截止且无线程或进程组泄漏",
     )
@@ -1232,7 +1262,7 @@ def _escape_timeout_checks(probe: _Probe) -> int:
         "逃逸后代超时不冒充已关闭",
     )
     checked += _expect_value(
-        (elapsed < 4.7, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (elapsed < 3.4, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "逃逸后代超时共享截止且无线程或进程组泄漏",
     )
@@ -1271,9 +1301,86 @@ def _escape_overflow_checks(probe: _Probe) -> int:
         "逃逸后代溢出明确收尾未确认",
     )
     checked += _expect_value(
-        (elapsed < 3.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (elapsed < 1.6, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "逃逸后代溢出共享截止且无线程或进程组泄漏",
+    )
+    return checked
+
+
+def _escape_overflow_stubborn_checks(probe: _Probe) -> int:
+    """SIGTERM 无效、输出溢出且三路管道都被逃逸后代持有时的共享预算。"""
+    tool = probe.tool()
+    records: dict[str, object] = {"started": None, "deadline": None, "joins": []}
+    original_terminate = BossCliTool._terminate
+    original_join = boss_cli.BoundedProcessOutput.join
+
+    def recording_terminate(proc, deadline=None):
+        if records["started"] is None:
+            records["started"] = time.monotonic()
+            records["deadline"] = deadline
+        return original_terminate(proc, deadline)
+
+    def recording_join(self, timeout=1.0, *, deadline=None):
+        joins = records["joins"]
+        if isinstance(joins, list):
+            joins.append(deadline)
+        return original_join(self, timeout, deadline=deadline)
+
+    try:
+        with patch.object(BossCliTool, "_terminate", staticmethod(recording_terminate)), \
+                patch.object(boss_cli.BoundedProcessOutput, "join", recording_join):
+            result = probe.call(
+                tool,
+                "escape_overflow_stubborn",
+                timeout=10,
+                stdin="x" * (2 * 1024 * 1024),
+            )
+        finished = time.monotonic()
+        cli_pid = _read_pid(probe.cli_pid_path)
+        descendant_pid = _read_pid(probe.descendant_path)
+        cli_alive = _pid_alive(cli_pid)
+        group_alive = _group_alive(cli_pid)
+        descendant_alive = _pid_alive(descendant_pid)
+        leaked = _boss_cli_threads()
+    finally:
+        cleaned = _cleanup_probe(probe)
+    message = result.error["message"]
+    started = records["started"]
+    deadline = records["deadline"]
+    joins = records["joins"]
+    checked = _expect_value(
+        (result.ok, result.error["code"]),
+        (False, "CLI_OUTPUT_LIMIT"),
+        "顽固逃逸后代溢出返回 CLI_OUTPUT_LIMIT",
+    )
+    checked += _expect_value(
+        (message.startswith("CLI 标准输出与错误输出合计超过"), "收尾未确认" in message),
+        (True, True),
+        "顽固逃逸后代溢出明确收尾未确认",
+    )
+    checked += _expect_value(
+        (isinstance(started, float), isinstance(deadline, float),
+         isinstance(joins, list) and len(joins) >= 2),
+        (True, True, True),
+        "顽固逃逸后代进入共享收尾",
+    )
+    if isinstance(deadline, float) and isinstance(joins, list):
+        checked += _expect_value(
+            all(isinstance(value, float) and value <= deadline + 1e-6 for value in joins),
+            True,
+            "abort 后的等待不得越过共享截止时间",
+        )
+        elapsed = finished - started if isinstance(started, float) else float("inf")
+        checked += _expect_value(
+            elapsed <= boss_cli.TEARDOWN_TIMEOUT_SECONDS,
+            True,
+            "顽固逃逸后代总收尾耗时不得超过共享预算",
+        )
+    checked += _expect_value(
+        (cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (False, False, True, True, []),
+        "顽固逃逸后代收尾后无线程或进程组泄漏",
     )
     return checked
 
@@ -1286,6 +1393,30 @@ def _escape_checks(probe: _Probe) -> int:
     checked += _escape_cancel_checks(probe)
     checked += _escape_timeout_checks(probe)
     checked += _escape_overflow_checks(probe)
+    checked += _escape_overflow_stubborn_checks(probe)
+    return checked
+
+
+def _finish_output_budget_checks() -> int:
+    output = _DeadlineOnlyOutput()
+    started = time.monotonic()
+    shared_deadline = started + boss_cli.TEARDOWN_TIMEOUT_SECONDS
+    settled = BossCliTool._finish_output(output, shared_deadline)
+    elapsed = time.monotonic() - started
+    checked = _expect_value(settled, False, "收尾预算未确认")
+    checked += _expect_value(output.aborted, 1, "收尾预算只中止一次")
+    checked += _expect_value(len(output.deadlines), 2, "收尾预算包含中止前后两次等待")
+    checked += _expect_value(
+        all(deadline is not None and deadline <= shared_deadline + 1e-6
+            for deadline in output.deadlines),
+        True,
+        "abort 宽限不得另起截止时间",
+    )
+    checked += _expect_value(
+        elapsed <= boss_cli.TEARDOWN_TIMEOUT_SECONDS + 0.1,
+        True,
+        "abort 宽限不得突破共享收尾预算",
+    )
     return checked
 
 
@@ -1328,6 +1459,7 @@ def _behavior_checks() -> int:
         checked += _redaction_checks(probe)
         checked += _v2_checks(probe)
         checked += _escape_checks(probe)
+        checked += _finish_output_budget_checks()
         checked += _daemon_checks(probe)
     return checked
 
