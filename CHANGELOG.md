@@ -1,3 +1,11 @@
+## 0.2.0-rc.1363 - 2026-12-21
+
+- 结构化提问卡不再在发送回调返回前写回“已提交”（[Issue #4822](https://github.com/can4hou6joeng4/boss-harness/issues/4822)）：`ConversationArea.tsx` 现在先把单条提问置为 `submitting`，以同步 ref 防止连点重复调用，只等待一次 `onSendMessage`；`true` / `undefined` 才进入 `sent` 并写回 `answered: true`，`false` 记为 `rejected`，`"uncertain"`、同步抛错与 Promise rejection 统一记为 `uncertain`。失败与待核对分支保留选择和卡片，经 `harnessErrorText` 给出可读原因并保留“重试提交”，不会自动重试或重复发送。
+- 提问卡补齐可访问语义与焦点：单选使用 `radiogroup` / `radio`、`aria-checked` 与 roving `tabindex`，方向键（含 Home / End）同步切换选中与焦点；多选使用具名 `group` 与 `aria-pressed` 切换按钮，提交中禁用全部选项与提交按钮。状态节点常驻并以 `role="status"` / `role="alert"` 区分成功与失败，成功后聚焦可朗读的状态节点，失败或待核对时回到提交按钮；提交回执与提交渲染被合并时也按状态迁移接管焦点，不把焦点落到 `body`。
+- 回归与文档：新增 `scripts/check_question_card.py`，用真实纯函数与 `react-dom/server` 渲染 mock 提问卡，覆盖发送回执矩阵、同步 / 异步异常、单次回调、单选 / 多选语义、方向键、禁用、失败 / 待核对 / 成功状态与焦点迁移；同步 `docs/TECHNICAL_REFERENCE.md` 与 CI。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1363`）、`scripts/check_question_card.py`（99 项结构、24 项行为）、`scripts/check_docs_links.py` 与 `git diff origin/main --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。仅使用 mock 提问、合成回执与离线检查，未接入真实协议、未调用真实模型或招聘平台，未执行真实 Electron 桌面交互。
+- 源码候选更新为 npm `0.2.0-rc.1363` 和 Python `0.2.0rc1363`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1362 - 2026-12-21
 
 - 解除 Composer 发送回调异常后的提交锁（[Issue #4826](https://github.com/can4hou6joeng4/boss-harness/issues/4826)）：`onSend` 返回 rejected Promise 或同步抛出时，此前 catch 只写「结果尚未确认」提示，草稿的 `submitting` 保持为 `true`，提交按钮、附件与技能控件永久禁用。现在 `settleRejectedComposerSubmit()` 把普通发送的 Promise rejection 与 `"uncertain"` 返回值收敛到同一可恢复状态：保留正文、附件、技能与「结果尚未确认」提示，不自动重发，解除 `submitting` 提交锁，由用户核对聊天记录后决定是否人工重试；队列发送仍保留原 `clientUserMessageId` 并将 `queueSubmission.uncertain` 置为 `true`，继续提供「恢复待确认消息」与「核对服务端队列」，内核明确 RPC 拒绝时仍清除待核对请求并允许修改后重试；草稿 id 已变化时不改动当前草稿。
@@ -11,6 +19,7 @@
 - 回归与文档：新增 `scripts/check_commit_rpc_failure.py`（47 项结构、103 项行为），用 Node 24 与可切换假宿主覆盖 9 个提交型方法的成功、明确拒绝、提交后响应丢失、断连 / 超时与畸形回执，并核对 9 组失败文案；`scripts/check_queue_edit_drafts.py` 扩至 22 项结构、28 项行为，覆盖明确拒绝、未确认文案与重读回调。同步 `docs/DESKTOP_GUIDE.md`、`docs/TECHNICAL_REFERENCE.md` 与 CI 工作流；README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：`scripts/check_versions.py`（`0.2.0rc1361`）、`scripts/check_commit_rpc_failure.py`（47 项结构、103 项行为）、`scripts/check_queue_edit_drafts.py`（22 项结构、28 项行为）、`scripts/check_source_coverage.py`（12 项结构、14 项行为）、`scripts/check_ci_script_coverage.py`（12 项结构、20 项行为）、`scripts/check_workflows.py`（2 个工作流、3 个 checkout、9 个 action、368 个检查脚本全覆盖）、`scripts/check_docs_links.py`（620 个相对链接、2 个自仓库绝对链接、477 个页内锚点）与 `git diff origin/main --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。仅使用本地假宿主、合成会话与临时目录，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1361` 和 Python `0.2.0rc1361`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1360 - 2026-12-21
 
 - 工作区说明写入增加摘要前置条件与冲突拒绝（[Issue #4795](https://github.com/can4hou6joeng4/boss-harness/issues/4795)）：`context/instructions/read` 返回当前生效候选原始字节的 SHA-256 `digest`；`context/instructions/write` 必须携带读取时的 `expectedDigest`（64 位小写十六进制），仅当前首选与旧候选都不存在时允许传 `null` 创建。内核在进程内锁与非阻塞目录锁内重读当前候选，并在临时文件 fsync 后、原子替换前再次核对摘要；外部修改、并发创建、删除后的旧摘要或已有文件上的空摘要均返回 `WORKSPACE_INSTRUCTIONS_CONFLICT` 且不落盘，成功回执返回新摘要。保留 8 KiB 正文上限、UTF-8、符号链接 / 目录边界、原子替换与权限保留；摘要核对上限为 1 MiB，超过时读取返回空摘要并禁用界面保存，不退回无校验覆盖。
@@ -233,6 +242,7 @@
 - 回归与文档：`scripts/check_approval.py` 扩至 69 项字段与归属防护、41 项并发与投影行为，`scripts/check_thread_meta.py` 扩至 145 项字段、上限与归档校验；用两个 `SessionStore` 实例的真实 SQLite `BEGIN IMMEDIATE` 锁覆盖 `live_owner=True` / `False` 下相反 / 相同裁决、双实例归档、归档先提交与批准先提交顺序，并断言 JSONL 与 `approvals` 索引各只保留一条结论；另覆盖陈旧投影 `item_id` 的同步恢复与同步后重复审批的 `APPROVAL_AMBIGUOUS`，以及 20,000 条记录、256 条待审批的批量归档只调用两次索引同步且仅触发一次全量重建；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：运行 `scripts/check_approval.py`（69 项防护、41 项并发与投影行为）、`scripts/check_thread_meta.py`（145 项；20,000 条记录 + 256 条待审批归档约 0.2 秒）、全部 `check_approval*.py` 与 `check_session_*.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`git diff --check` 及独立两实例并发探针通过；仓库无 `check_session_store.py`。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、真实 SQLite 文件锁与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1328` 和 Python `0.2.0rc1328`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1327 - 2026-12-18
 
 - 从桌面渲染层白名单移除未使用的附件 RPC（[Issue #4843](https://github.com/can4hou6joeng4/boss-harness/issues/4843)）：`apps/desktop/src/main/security.ts` 的 `RENDERER_METHODS` 不再开放 `attachment/add` 与 `attachment/read`，并删除无用的 `attachment/read` 参数分支；桌面附件继续只经文件选择器、拖入或粘贴的浏览器 `File` 在渲染层读取文本，不提交工作区路径，也不调用这两条内核 RPC。内核协议与附件持久化能力保持不变，主进程或其它非渲染层宿主仍可调用；现有路径、扩展名、隐藏目录 / `.env*`、符号链接、编码与 2 MiB 限制不变。
