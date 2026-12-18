@@ -8,8 +8,11 @@
 停止标记与取消事件走同一处判断：不再启动 CLI，在途调用按取消终止进程组。
 
 这里在临时目录写入假 CLI 脚本，驱动真实 `BossCliTool.call`（不联网、不调用
-真实 CLI），逐类验证进程生命周期与信封契约；静态部分锁定参数拼接、启动、
-监督、收尾、解码、信封与暂停投影的关键分支。
+真实 CLI），逐类验证进程生命周期与信封契约；仅在 POSIX 上用
+`start_new_session=True` 的逃逸后代持有管道，覆盖取消、超时、溢出与正常退出的
+共享截止时间、未确认诊断和无线程泄漏。非 POSIX 回退为直接子进程终止与阻塞 I/O，
+不保证打断后代持有的管道或及时退出阻塞线程，不在这些断言范围内。静态部分锁定
+参数拼接、启动、监督、收尾、解码、信封与暂停投影的关键分支。
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import ast
 import json
 from pathlib import Path
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -29,6 +33,7 @@ MODULE = "harness/src/boss_harness/tools/boss_cli.py"
 #: 中途取消线程内部的 `probe.call` 上限是 30 秒；这里留出调度余量，
 #: 超时先给出明确失败，不访问尚未写入的结果列表。
 CANCEL_JOIN_SECONDS = 35.0
+_KILL_SIGNAL = getattr(signal, "SIGKILL", signal.SIGTERM)
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 from boss_harness.tools import boss_cli  # noqa: E402
@@ -46,6 +51,10 @@ marker = os.environ.get("PROBE_MARKER")
 if marker:
     with open(marker, "a", encoding="utf-8") as handle:
         handle.write(" ".join(sys.argv[1:]) + "\\n")
+cli_pid = os.environ.get("PROBE_CLI_PID")
+if cli_pid:
+    with open(cli_pid, "w", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
 
 
 def envelope(**overrides):
@@ -53,6 +62,22 @@ def envelope(**overrides):
              "pagination": None, "error": None, "hints": None}
     value.update(overrides)
     return value
+
+
+def record_descendant(child):
+    path = os.environ.get("PROBE_DESCENDANT")
+    if path:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(str(child.pid))
+
+
+def spawn_escaped_holder():
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        start_new_session=True,
+    )
+    record_descendant(child)
+    return child
 
 
 if mode == "argv":
@@ -88,8 +113,21 @@ elif mode == "envelope":
     if exit_code is not None:
         sys.exit(int(exit_code))
 elif mode == "daemon":
-    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    record_descendant(
+        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    )
     print(json.dumps(envelope()))
+elif mode == "escape":
+    spawn_escaped_holder()
+    print(json.dumps(envelope()))
+    sys.stdout.flush()
+elif mode == "escape_hold":
+    spawn_escaped_holder()
+    time.sleep(30)
+elif mode == "escape_overflow":
+    spawn_escaped_holder()
+    sys.stdout.write("x" * (17 * 1024 * 1024))
+    sys.stdout.flush()
 '''
 
 ARGV = (
@@ -113,20 +151,77 @@ SPAWN = (
     '            return failure("CLI_ARGUMENT_ERROR", "工具参数无法作为命令行参数传递，CLI 未启动；本次操作未发出，请修正参数后重新发起新回合。")',
 )
 SUPERVISE = (
-    "            output = BoundedProcessOutput(proc, stdin, MAX_CLI_OUTPUT_BYTES)",
-    "            cancelled = self._stop_requested()",
-    "            if cancelled or output.overflow.is_set() or output.failed or time.monotonic() >= deadline:",
-    '                code = "CANCELLED" if cancelled else "TOOL_TIMEOUT"',
-    '                return failure(code, "CLI 已停止；已发出的操作可能生效，请先核对平台状态，不要直接重试。")',
-    "            if output.done.is_set() and proc.poll() is not None:",
-    "                elif time.monotonic() - exited_at >= CHILD_EXIT_DRAIN_SECONDS:",
-    "            output.overflow.wait(min(0.1, max(0.001, deadline - time.monotonic())))",
+    "output = BoundedProcessOutput(proc, stdin, MAX_CLI_OUTPUT_BYTES)",
+    "cancelled = self._stop_requested()",
+    "if cancelled:",
+    'exit_reason = "CANCELLED"',
+    "if output.overflow.is_set():",
+    'exit_reason = "CLI_OUTPUT_LIMIT"',
+    "if output.failed:",
+    'exit_reason = "CLI_ERROR"',
+    "if time.monotonic() >= deadline:",
+    'exit_reason = "TOOL_TIMEOUT"',
+    "if output.done.is_set() and proc.poll() is not None:",
+    "elif time.monotonic() - exited_at >= CHILD_EXIT_DRAIN_SECONDS:",
+    'exit_reason = "CHILD_EXIT_DRAIN"',
+    "output.overflow.wait(min(0.1, max(0.001, deadline - time.monotonic())))",
+)
+TEARDOWN_CONSTANTS = (
+    "CHILD_EXIT_DRAIN_SECONDS = 0.5",
+    "TEARDOWN_TIMEOUT_SECONDS = 1.0",
+    "ABORT_GRACE_SECONDS = 0.25",
+)
+TEARDOWN = (
+    "teardown_deadline: float | None = None",
+    "def begin_teardown() -> float:",
+    "nonlocal teardown_deadline",
+    "if teardown_deadline is None:",
+    "teardown_deadline = time.monotonic() + TEARDOWN_TIMEOUT_SECONDS",
+    "return teardown_deadline",
+    "process_settled = self._terminate(proc, begin_teardown())",
+    "process_settled, io_settled = self._settle(proc, output, begin_teardown())",
+    "if output is None:",
+    "for pipe in (proc.stdin, proc.stdout, proc.stderr):",
+    "if process_settled and io_settled:",
+    'return failure("CLI_ERROR", "CLI 输入输出未能启动，进程已停止；请先核对已发出的操作。")',
+    'return failure("CLI_ERROR", unconfirmed_message(process_settled, io_settled))',
+)
+SETTLED_BRANCHES = (
+    "terminated = exit_reason is not None",
+    "if terminated:",
+    "settled = process_settled and io_settled",
+    "settled = self._finish_output(output, begin_teardown())",
+    "process_settled, io_settled = proc.poll() is not None, settled",
+    'if exit_reason == "CANCELLED":',
+    'if exit_reason == "TOOL_TIMEOUT":',
+    'if exit_reason == "CLI_OUTPUT_LIMIT":',
+    'if exit_reason == "CLI_ERROR":',
+    'return failure("CANCELLED", stopped_message if settled else unconfirmed_message(process_settled, io_settled))',
+    'return failure("TOOL_TIMEOUT", stopped_message if settled else unconfirmed_message(process_settled, io_settled))',
+    "return output_limit_failure(settled)",
+    "if settled:",
+    'return failure("CLI_ERROR", "CLI 输入输出未能完成，进程已停止；请先核对已发出的操作。")',
+    "if not settled:",
+    'return failure("CLI_ERROR", unconfirmed_message(process_settled, io_settled))',
 )
 OUTPUT_LIMIT = (
-    "        def output_limit_failure() -> ToolResult:",
-    '            return failure("CLI_OUTPUT_LIMIT", f"CLI 标准输出与错误输出合计超过 {MAX_CLI_OUTPUT_BYTES} 字节，结果不完整，已停止；请先核对已发出的操作，不要自动重试。")',
-    "        if output.overflow.is_set():",
-    "            return output_limit_failure()",
+    "def output_limit_failure(settled: bool = True) -> ToolResult:",
+    'tail = "结果不完整，已停止；" if settled else "结果不完整且收尾未确认；"',
+    'return failure("CLI_OUTPUT_LIMIT", f"CLI 标准输出与错误输出合计超过 {MAX_CLI_OUTPUT_BYTES} 字节，{tail}请先核对已发出的操作，不要自动重试。")',
+    "if output.overflow.is_set():",
+    "if not terminated:",
+    "process_settled = self._terminate(proc, begin_teardown())",
+    "return output_limit_failure(process_settled and output.settled())",
+)
+UNCONFIRMED = (
+    "def unconfirmed_message(process_settled: bool, io_settled: bool) -> str:",
+    "if not process_settled and not io_settled:",
+    '"CLI 进程未在期限内退出，输出管道也仍被后代进程持有"',
+    "elif not process_settled:",
+    '"CLI 进程未在期限内退出"',
+    '"输出管道仍被后代进程持有或 I/O 线程未能在期限内退出"',
+    "CLI 收尾未确认：",
+    '"已发出的操作可能生效，请先核对平台状态，不要直接重试。"',
 )
 DECODE = (
     '            stdout = output.stdout.decode("utf-8")',
@@ -191,22 +286,53 @@ CHILD_ENV = (
     'return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"}',
 )
 TERMINATE = (
-    '                if os.name == "posix":',
-    "                    os.killpg(proc.pid, sig)",
-    "            proc.wait(timeout=0.5)",
-    "        stop(signal.SIGKILL)",
+    "def _terminate(proc: subprocess.Popen, deadline: float | None = None) -> bool:",
+    "timeout = seconds if deadline is None else min(seconds, max(0.0, deadline - time.monotonic()))",
+    "proc.wait(timeout=timeout)",
+    "stop(signal.SIGTERM)",
+    "wait(0.5)",
+    "stop(signal.SIGKILL)",
+    "wait(0.5)",
+    "return proc.poll() is not None",
+)
+FINISH_OUTPUT = (
+    "def _finish_output(output: BoundedProcessOutput, deadline: float) -> bool:",
+    "output.join(deadline=deadline)",
+    "settled = output.settled()",
+    "if settled:",
+    "return True",
+    "output.abort()",
+    "output.join(deadline=time.monotonic() + ABORT_GRACE_SECONDS)",
+    "return False",
+)
+SETTLE = (
+    "def _settle(cls, proc: subprocess.Popen, output: BoundedProcessOutput | None,",
+    "deadline: float) -> tuple[bool, bool]:",
+    "process_settled = cls._terminate(proc, deadline)",
+    "if output is None:",
+    "return process_settled, True",
+    "output.close_unstarted()",
+    "return process_settled, cls._finish_output(output, deadline)",
 )
 PROBES = (
     ("argv", ARGV),
     ("cancel_start", CANCEL_START),
     ("spawn", SPAWN),
     ("supervise", SUPERVISE),
+    ("teardown", TEARDOWN),
+    ("settled_branches", SETTLED_BRANCHES),
     ("output_limit", OUTPUT_LIMIT),
+    ("unconfirmed", UNCONFIRMED),
     ("decode", DECODE),
     ("envelope", ENVELOPE),
     ("command_match", COMMAND_MATCH),
     ("pause", PAUSE),
     ("result", RESULT),
+)
+HELPER_PROBES = (
+    ("terminate", "_terminate", TERMINATE),
+    ("finish_output", "_finish_output", FINISH_OUTPUT),
+    ("settle", "_settle", SETTLE),
 )
 
 
@@ -246,16 +372,42 @@ def _check_structures() -> int:
     tree = _tree(MODULE)
     body = _method(tree, source, "call")
     checked = 0
+    for fragment in TEARDOWN_CONSTANTS:
+        if fragment not in source:
+            raise ValueError(f"boss_cli.py 缺少收尾常量：{fragment}")
+        checked += 1
     for name, fragments in PROBES:
         for fragment in fragments:
             if fragment not in body:
                 raise ValueError(f"BossCliTool.call 的 {name} 分支缺少：{fragment}")
             checked += 1
+    for name, method_name, fragments in HELPER_PROBES:
+        method = _method(tree, source, method_name)
+        for fragment in fragments:
+            if fragment not in method:
+                raise ValueError(f"BossCliTool.{method_name} 的 {name} 分支缺少：{fragment}")
+            checked += 1
+    if "output.join(" in body:
+        raise ValueError("BossCliTool.call 不得直接 join I/O 线程，应收敛到 _finish_output")
+    checked += 1
+    if body.count("TEARDOWN_TIMEOUT_SECONDS") != 1:
+        raise ValueError("BossCliTool.call 必须只设置一条收尾截止时间")
+    checked += 1
+    if "output.abort(" in body:
+        raise ValueError("BossCliTool.call 不得在收尾分支重复 abort I/O 线程")
+    checked += 1
     terminate = _method(tree, source, "_terminate")
-    for fragment in TERMINATE:
-        if fragment not in terminate:
-            raise ValueError(f"BossCliTool._terminate 缺少：{fragment}")
-        checked += 1
+    if "proc.wait(timeout=0.5)" in terminate or "deadline - time.monotonic()" not in terminate:
+        raise ValueError("BossCliTool._terminate 必须使用共享截止时间等待")
+    checked += 1
+    finish = _method(tree, source, "_finish_output")
+    if finish.count("output.abort()") != 1:
+        raise ValueError("BossCliTool._finish_output 必须在未 settled 时中止一次")
+    checked += 1
+    settle = _method(tree, source, "_settle")
+    if settle.count("_terminate(") != 1:
+        raise ValueError("BossCliTool._settle 不得重复 terminate 进程组")
+    checked += 1
     helper = None
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == "_redact_envelope_values":
@@ -292,6 +444,12 @@ class _Probe:
         self.script.chmod(0o755)
         self.marker = self.directory / "marker"
         self.envelope_path = self.directory / "envelope.json"
+        self.descendant_path = self.directory / "descendant.pid"
+        self.cli_pid_path = self.directory / "cli.pid"
+
+    def clear_process_files(self) -> None:
+        self.descendant_path.unlink(missing_ok=True)
+        self.cli_pid_path.unlink(missing_ok=True)
 
     def tool(self, *, data_dir: str | None = None, browser_source: str | None = None) -> BossCliTool:
         env = {} if browser_source is None else {"BOSS_HARNESS_BROWSER_SOURCE": browser_source}
@@ -307,7 +465,13 @@ class _Probe:
              timeout: int = 120, stdin: str | None = None, stderr: str | None = None):
         if envelope is not None:
             self.envelope_path.write_text(json.dumps(envelope), encoding="utf-8")
-        env = {"PROBE_MODE": mode, "PROBE_MARKER": str(self.marker)}
+        self.clear_process_files()
+        env = {
+            "PROBE_MODE": mode,
+            "PROBE_MARKER": str(self.marker),
+            "PROBE_DESCENDANT": str(self.descendant_path),
+            "PROBE_CLI_PID": str(self.cli_pid_path),
+        }
         if envelope is not None:
             env["PROBE_ENVELOPE"] = str(self.envelope_path)
         if exit_code is not None:
@@ -319,6 +483,88 @@ class _Probe:
 
     def started(self) -> bool:
         return self.marker.exists()
+
+
+def _read_pid(path: Path) -> int | None:
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _pid_alive(pid: int | None) -> bool:
+    if pid is None:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _group_alive(pgid: int | None) -> bool:
+    if pgid is None or os.name != "posix":
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_pid_file(path: Path, timeout: float) -> int | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pid = _read_pid(path)
+        if pid is not None:
+            return pid
+        time.sleep(0.02)
+    return _read_pid(path)
+
+
+def _wait_pid_gone(pid: int | None, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while _pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not _pid_alive(pid)
+
+
+def _wait_group_gone(pgid: int | None, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while _group_alive(pgid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not _group_alive(pgid)
+
+
+def _boss_cli_threads() -> list[str]:
+    return sorted(
+        thread.name
+        for thread in threading.enumerate()
+        if thread.name.startswith("boss-cli-") and thread.is_alive()
+    )
+
+
+def _cleanup_probe(probe: _Probe) -> bool:
+    pids = [
+        pid
+        for pid in (_read_pid(probe.descendant_path), _read_pid(probe.cli_pid_path))
+        if pid is not None
+    ]
+    for pid in pids:
+        try:
+            os.kill(pid, _KILL_SIGNAL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            return False
+    deadline = time.monotonic() + 3.0
+    while pids and any(_pid_alive(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not any(_pid_alive(pid) for pid in pids)
 
 
 def _envelope(**overrides) -> dict:
@@ -484,8 +730,12 @@ def _output_checks(probe: _Probe) -> int:
     result = probe.call(tool, "overflow", timeout=30)
     checked += _expect_value((result.ok, result.error["code"]), (False, "CLI_OUTPUT_LIMIT"),
                              "输出上限")
-    checked += _expect_value(result.error["message"].startswith("CLI 标准输出与错误输出合计超过"),
-                             True, "输出上限文案")
+    checked += _expect_value(
+        result.error["message"],
+        f"CLI 标准输出与错误输出合计超过 {boss_cli.MAX_CLI_OUTPUT_BYTES} 字节，"
+        "结果不完整，已停止；请先核对已发出的操作，不要自动重试。",
+        "输出上限文案",
+    )
 
     result = probe.call(tool, "binary")
     checked += _expect_value((result.error["code"], result.error["message"]),
@@ -862,11 +1112,205 @@ def _v2_checks(probe: _Probe) -> int:
     return checked
 
 
-def _daemon_checks(probe: _Probe) -> int:
-    checked = 0
+def _escape_normal_checks(probe: _Probe) -> int:
     tool = probe.tool()
-    result = probe.call(tool, "daemon", timeout=10)
-    checked += _expect_value(result.ok, True, "后代持有管道不误报超时")
+    started = time.monotonic()
+    try:
+        result = probe.call(tool, "escape", timeout=10)
+        elapsed = time.monotonic() - started
+        cli_pid = _read_pid(probe.cli_pid_path)
+        descendant_pid = _read_pid(probe.descendant_path)
+        cli_alive = _pid_alive(cli_pid)
+        group_alive = _group_alive(cli_pid)
+        descendant_alive = _pid_alive(descendant_pid)
+        leaked = _boss_cli_threads()
+    finally:
+        cleaned = _cleanup_probe(probe)
+    message = result.error["message"]
+    checked = _expect_value(
+        (result.ok, result.error["code"]),
+        (False, "CLI_ERROR"),
+        "正常退出遇逃逸后代不冒充成功",
+    )
+    checked += _expect_value(
+        (message.startswith("CLI 收尾未确认："), "输出管道仍被后代进程持有" in message,
+         "结果不可信" in message),
+        (True, True, True),
+        "正常退出遇逃逸后代诊断文案",
+    )
+    checked += _expect_value(
+        (elapsed < 4.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (True, False, False, True, True, []),
+        "正常退出遇逃逸后代及时收尾且无线程或进程组泄漏",
+    )
+    return checked
+
+
+def _escape_cancel_checks(probe: _Probe) -> int:
+    tool = probe.tool()
+    tool.cancel_event = threading.Event()
+    outcome: list = []
+    payload = "x" * (2 * 1024 * 1024)
+
+    def run() -> None:
+        outcome.append(probe.call(tool, "escape_hold", timeout=30, stdin=payload))
+
+    worker = threading.Thread(target=run, daemon=True)
+    probe.clear_process_files()
+    worker.start()
+    try:
+        descendant_pid = _wait_pid_file(probe.descendant_path, 5.0)
+        cli_pid = _wait_pid_file(probe.cli_pid_path, 5.0)
+        if descendant_pid is None or cli_pid is None:
+            raise ValueError("CLI 子进程行为变化 逃逸后代取消：本次 PID 未写入")
+        time.sleep(0.05)
+        cancel_started = time.monotonic()
+        tool.cancel_event.set()
+        worker.join(timeout=5.0)
+        if worker.is_alive() or not outcome:
+            raise ValueError("CLI 子进程行为变化 逃逸后代取消：调用未在 5 秒内返回")
+        elapsed = time.monotonic() - cancel_started
+        result = outcome[0]
+        cli_alive = _pid_alive(cli_pid)
+        group_alive = _group_alive(cli_pid)
+        descendant_alive = _pid_alive(descendant_pid)
+        leaked = _boss_cli_threads()
+    finally:
+        if worker.is_alive():
+            _cleanup_probe(probe)
+            worker.join(timeout=5.0)
+        cleaned = _cleanup_probe(probe)
+    message = result.error["message"]
+    checked = _expect_value(
+        (result.ok, result.error["code"]),
+        (False, "CANCELLED"),
+        "逃逸后代取消返回 CANCELLED",
+    )
+    checked += _expect_value(
+        (message.startswith("CLI 收尾未确认："), "结果不可信" in message,
+         "CLI 已停止" not in message),
+        (True, True, True),
+        "逃逸后代取消不冒充已关闭",
+    )
+    checked += _expect_value(
+        (elapsed < 3.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (True, False, False, True, True, []),
+        "逃逸后代取消共享截止且无线程或进程组泄漏",
+    )
+    return checked
+
+
+def _escape_timeout_checks(probe: _Probe) -> int:
+    tool = probe.tool()
+    started = time.monotonic()
+    try:
+        result = probe.call(
+            tool,
+            "escape_hold",
+            timeout=2,
+            stdin="x" * (2 * 1024 * 1024),
+        )
+        elapsed = time.monotonic() - started
+        cli_pid = _read_pid(probe.cli_pid_path)
+        descendant_pid = _read_pid(probe.descendant_path)
+        cli_alive = _pid_alive(cli_pid)
+        group_alive = _group_alive(cli_pid)
+        descendant_alive = _pid_alive(descendant_pid)
+        leaked = _boss_cli_threads()
+    finally:
+        cleaned = _cleanup_probe(probe)
+    message = result.error["message"]
+    checked = _expect_value(
+        (result.ok, result.error["code"]),
+        (False, "TOOL_TIMEOUT"),
+        "逃逸后代超时返回 TOOL_TIMEOUT",
+    )
+    checked += _expect_value(
+        (message.startswith("CLI 收尾未确认："), "结果不可信" in message,
+         "CLI 已停止" not in message),
+        (True, True, True),
+        "逃逸后代超时不冒充已关闭",
+    )
+    checked += _expect_value(
+        (elapsed < 4.7, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (True, False, False, True, True, []),
+        "逃逸后代超时共享截止且无线程或进程组泄漏",
+    )
+    return checked
+
+
+def _escape_overflow_checks(probe: _Probe) -> int:
+    tool = probe.tool()
+    started = time.monotonic()
+    try:
+        result = probe.call(
+            tool,
+            "escape_overflow",
+            timeout=10,
+            stdin="x" * (2 * 1024 * 1024),
+        )
+        elapsed = time.monotonic() - started
+        cli_pid = _read_pid(probe.cli_pid_path)
+        descendant_pid = _read_pid(probe.descendant_path)
+        cli_alive = _pid_alive(cli_pid)
+        group_alive = _group_alive(cli_pid)
+        descendant_alive = _pid_alive(descendant_pid)
+        leaked = _boss_cli_threads()
+    finally:
+        cleaned = _cleanup_probe(probe)
+    message = result.error["message"]
+    checked = _expect_value(
+        (result.ok, result.error["code"]),
+        (False, "CLI_OUTPUT_LIMIT"),
+        "逃逸后代溢出返回 CLI_OUTPUT_LIMIT",
+    )
+    checked += _expect_value(
+        (message.startswith("CLI 标准输出与错误输出合计超过"), "收尾未确认" in message,
+         "已停止" not in message),
+        (True, True, True),
+        "逃逸后代溢出明确收尾未确认",
+    )
+    checked += _expect_value(
+        (elapsed < 3.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (True, False, False, True, True, []),
+        "逃逸后代溢出共享截止且无线程或进程组泄漏",
+    )
+    return checked
+
+
+def _escape_checks(probe: _Probe) -> int:
+    if os.name != "posix":
+        return 0
+    checked = 0
+    checked += _escape_normal_checks(probe)
+    checked += _escape_cancel_checks(probe)
+    checked += _escape_timeout_checks(probe)
+    checked += _escape_overflow_checks(probe)
+    return checked
+
+
+def _daemon_checks(probe: _Probe) -> int:
+    tool = probe.tool()
+    try:
+        result = probe.call(tool, "daemon", timeout=10)
+        cli_pid = _read_pid(probe.cli_pid_path)
+        descendant_pid = _read_pid(probe.descendant_path)
+        cli_alive = not _wait_pid_gone(cli_pid, 1.0)
+        group_alive = not _wait_group_gone(cli_pid, 1.0)
+        descendant_alive = not _wait_pid_gone(descendant_pid, 1.0)
+        leaked = _boss_cli_threads()
+    finally:
+        cleaned = _cleanup_probe(probe)
+    checked = _expect_value(
+        (result.ok, result.error),
+        (True, None),
+        "后代持有管道不误报超时",
+    )
+    checked += _expect_value(
+        (cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (False, False, False, True, []),
+        "后代持有管道后进程组与 I/O 线程均已收尾",
+    )
     return checked
 
 
@@ -883,6 +1327,7 @@ def _behavior_checks() -> int:
         checked += _pause_checks(probe)
         checked += _redaction_checks(probe)
         checked += _v2_checks(probe)
+        checked += _escape_checks(probe)
         checked += _daemon_checks(probe)
     return checked
 

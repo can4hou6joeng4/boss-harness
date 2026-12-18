@@ -29,6 +29,11 @@ _COMMAND_INDEX = {"1.0": 0, "2.0": 1}
 MAX_CLI_OUTPUT_BYTES = 16 * 1024 * 1024
 # 直接子进程退出后留给读取线程排空管道的窗口；超过它仍无 EOF 就视为后代持有管道。
 CHILD_EXIT_DRAIN_SECONDS = 0.5
+# 收尾阶段（终止进程组、等待 I/O 线程）共享的单调截止时间；避免多个阻塞流或
+# 重复收尾把等待预算线性放大。
+TEARDOWN_TIMEOUT_SECONDS = 1.0
+# 放弃等待管道 EOF 后，留给可中断 I/O 线程退出轮询的短窗口。
+ABORT_GRACE_SECONDS = 0.25
 MAX_ENVELOPE_JSON_DEPTH = 64
 
 # 进程级停止标记：入口收到终止信号后置位。此后不再启动上游 CLI，在途调用按取消
@@ -329,8 +334,19 @@ class BossCliTool:
         if self._stop_requested():
             return failure("CANCELLED", "操作已停止，未启动 CLI")
 
-        def output_limit_failure() -> ToolResult:
-            return failure("CLI_OUTPUT_LIMIT", f"CLI 标准输出与错误输出合计超过 {MAX_CLI_OUTPUT_BYTES} 字节，结果不完整，已停止；请先核对已发出的操作，不要自动重试。")
+        def output_limit_failure(settled: bool = True) -> ToolResult:
+            tail = "结果不完整，已停止；" if settled else "结果不完整且收尾未确认；"
+            return failure("CLI_OUTPUT_LIMIT", f"CLI 标准输出与错误输出合计超过 {MAX_CLI_OUTPUT_BYTES} 字节，{tail}请先核对已发出的操作，不要自动重试。")
+
+        def unconfirmed_message(process_settled: bool, io_settled: bool) -> str:
+            if not process_settled and not io_settled:
+                reason = "CLI 进程未在期限内退出，输出管道也仍被后代进程持有"
+            elif not process_settled:
+                reason = "CLI 进程未在期限内退出"
+            else:
+                reason = "输出管道仍被后代进程持有或 I/O 线程未能在期限内退出"
+            return (f"CLI 收尾未确认：{reason}，结果不可信；"
+                    "已发出的操作可能生效，请先核对平台状态，不要直接重试。")
 
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
@@ -344,6 +360,15 @@ class BossCliTool:
             # 启动，任何对外操作都未发出，不能按「可能已生效」结算。
             return failure("CLI_ARGUMENT_ERROR", "工具参数无法作为命令行参数传递，CLI 未启动；本次操作未发出，请修正参数后重新发起新回合。")
         deadline = time.monotonic() + timeout
+        teardown_deadline: float | None = None
+
+        def begin_teardown() -> float:
+            """所有收尾分支共享同一条单调截止时间。"""
+            nonlocal teardown_deadline
+            if teardown_deadline is None:
+                teardown_deadline = time.monotonic() + TEARDOWN_TIMEOUT_SECONDS
+            return teardown_deadline
+
         output = None
         try:
             output = BoundedProcessOutput(proc, stdin, MAX_CLI_OUTPUT_BYTES)
@@ -351,27 +376,34 @@ class BossCliTool:
         except Exception:
             # Retire the producer before closing pipes: an active reader may
             # hold a buffered I/O lock until the child stops writing.
-            self._terminate(proc)
-            if output is not None:
-                output.close_unstarted()
-                output.join()
-            else:
+            if output is None:
+                process_settled = self._terminate(proc, begin_teardown())
                 for pipe in (proc.stdin, proc.stdout, proc.stderr):
                     if pipe is not None:
                         pipe.close()
-            return failure("CLI_ERROR", "CLI 输入输出未能启动，进程已停止；请先核对已发出的操作。")
+                io_settled = True
+            else:
+                process_settled, io_settled = self._settle(proc, output, begin_teardown())
+            if process_settled and io_settled:
+                return failure("CLI_ERROR", "CLI 输入输出未能启动，进程已停止；请先核对已发出的操作。")
+            return failure("CLI_ERROR", unconfirmed_message(process_settled, io_settled))
         exited_at: float | None = None
+        exit_reason: str | None = None
+        stopped_message = "CLI 已停止；已发出的操作可能生效，请先核对平台状态，不要直接重试。"
         while True:
             cancelled = self._stop_requested()
-            if cancelled or output.overflow.is_set() or output.failed or time.monotonic() >= deadline:
-                self._terminate(proc)
-                output.join()
-                if not cancelled and output.overflow.is_set():
-                    return output_limit_failure()
-                if not cancelled and output.failed:
-                    return failure("CLI_ERROR", "CLI 输入输出未能完成，进程已停止；请先核对已发出的操作。")
-                code = "CANCELLED" if cancelled else "TOOL_TIMEOUT"
-                return failure(code, "CLI 已停止；已发出的操作可能生效，请先核对平台状态，不要直接重试。")
+            if cancelled:
+                exit_reason = "CANCELLED"
+                break
+            if output.overflow.is_set():
+                exit_reason = "CLI_OUTPUT_LIMIT"
+                break
+            if output.failed:
+                exit_reason = "CLI_ERROR"
+                break
+            if time.monotonic() >= deadline:
+                exit_reason = "TOOL_TIMEOUT"
+                break
             # EOF alone is insufficient: a child can close both output pipes
             # while remaining alive, or descendants can keep its pipes open.
             if output.done.is_set() and proc.poll() is not None:
@@ -383,25 +415,40 @@ class BossCliTool:
                 if exited_at is None:
                     exited_at = time.monotonic()
                 elif time.monotonic() - exited_at >= CHILD_EXIT_DRAIN_SECONDS:
-                    self._terminate(proc)
-                    output.join()
+                    exit_reason = "CHILD_EXIT_DRAIN"
                     break
             else:
                 exited_at = None
             output.overflow.wait(min(0.1, max(0.001, deadline - time.monotonic())))
-        settled = output.join()
-        if not settled:
-            self._terminate(proc)
-            settled = output.join()
+        terminated = exit_reason is not None
+        if terminated:
+            process_settled, io_settled = self._settle(proc, output, begin_teardown())
+            settled = process_settled and io_settled
+        else:
+            # Normal completion: only confirm I/O threads stopped; do not
+            # terminate a process group whose CLI already exited cleanly.
+            settled = self._finish_output(output, begin_teardown())
+            process_settled, io_settled = proc.poll() is not None, settled
+        if exit_reason == "CANCELLED":
+            return failure("CANCELLED", stopped_message if settled else unconfirmed_message(process_settled, io_settled))
+        if exit_reason == "TOOL_TIMEOUT":
+            return failure("TOOL_TIMEOUT", stopped_message if settled else unconfirmed_message(process_settled, io_settled))
+        if exit_reason == "CLI_OUTPUT_LIMIT":
+            return output_limit_failure(settled)
+        if exit_reason == "CLI_ERROR":
+            if settled:
+                return failure("CLI_ERROR", "CLI 输入输出未能完成，进程已停止；请先核对已发出的操作。")
+            return failure("CLI_ERROR", unconfirmed_message(process_settled, io_settled))
         if not settled:
             # A descendant escaped the process group, or it refuses to die.
             # Never parse a buffer that is still being written.
-            return failure("CLI_ERROR", "CLI 输入输出线程未能在限定时间内收尾，结果不可信；请先核对平台状态，不要直接重试。")
+            return failure("CLI_ERROR", unconfirmed_message(process_settled, io_settled))
         # A reader can hit the limit between the supervisor's first check and
         # its completion check. Recheck after joining before parsing any bytes.
         if output.overflow.is_set():
-            self._terminate(proc)
-            return output_limit_failure()
+            if not terminated:
+                process_settled = self._terminate(proc, begin_teardown())
+            return output_limit_failure(process_settled and output.settled())
         if output.failed:
             return failure("CLI_ERROR", "CLI 输入输出未能完成")
         try:
@@ -499,7 +546,7 @@ class BossCliTool:
         )
 
     @staticmethod
-    def _terminate(proc: subprocess.Popen) -> None:
+    def _terminate(proc: subprocess.Popen, deadline: float | None = None) -> bool:
         def stop(sig: int) -> None:
             try:
                 if os.name == "posix":
@@ -510,20 +557,47 @@ class BossCliTool:
                 # The group is already gone, or contains a descendant this
                 # process may not signal. Settlement continues either way.
                 pass
+
+        def wait(seconds: float) -> None:
+            timeout = seconds if deadline is None else min(seconds, max(0.0, deadline - time.monotonic()))
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                pass
+
         stop(signal.SIGTERM)
-        try:
-            proc.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            pass
+        wait(0.5)
         # A child can exit before descendants close inherited pipes. The I/O
         # workers finish after the process group has been retired.
         stop(signal.SIGKILL)
-        try:
-            # SIGKILL can stay pending during an uninterruptible kernel wait;
-            # the tool call must not block on it forever.
-            proc.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            pass
+        # SIGKILL can stay pending during an uninterruptible kernel wait;
+        # the tool call must not block on it forever.
+        wait(0.5)
+        return proc.poll() is not None
+
+    @staticmethod
+    def _finish_output(output: BoundedProcessOutput, deadline: float) -> bool:
+        """在共享截止时间前确认 I/O 线程收尾；仅 POSIX 管道能由 abort() 打断。"""
+        output.join(deadline=deadline)
+        settled = output.settled()
+        if settled:
+            return True
+        # Escaped descendants can keep inherited pipes open forever. Ask
+        # interruptible POSIX workers to exit; blocking fallbacks may remain
+        # alive, and abandoning a pipe is never a confirmed complete capture.
+        output.abort()
+        output.join(deadline=time.monotonic() + ABORT_GRACE_SECONDS)
+        return False
+
+    @classmethod
+    def _settle(cls, proc: subprocess.Popen, output: BoundedProcessOutput | None,
+                deadline: float) -> tuple[bool, bool]:
+        """在单一截止时间前终止 POSIX 进程组或直接子进程并收尾 I/O，返回 (进程, I/O) 是否确认。"""
+        process_settled = cls._terminate(proc, deadline)
+        if output is None:
+            return process_settled, True
+        output.close_unstarted()
+        return process_settled, cls._finish_output(output, deadline)
 
     # ---------- 能力发现 ----------
 
