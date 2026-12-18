@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 import sys
 import types
@@ -38,7 +39,7 @@ except ModuleNotFoundError:
 from boss_harness.models import openai_responses  # noqa: E402
 from boss_harness.models import ModelConfig  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
-from boss_harness.models.types import ModelRequest, UserMessage  # noqa: E402
+from boss_harness.models.types import ModelRequest, UserMessage, _TOKEN_COUNT_OVERFLOW  # noqa: E402
 
 IDENTITY = (
     '            raw_item_id = getattr(item, "id", None)',
@@ -471,6 +472,27 @@ def _terminal_checks() -> int:
                    _terminal([message], usage=usage)])
     checked += _expect_value((result[-1].message.usage.input, result[-1].message.usage.output),
                              (5, 2), "终态用量映射")
+
+    huge = "9" * 4301
+    for label, terminal_usage, expected in (
+        ("超长输入用量", SimpleNamespace(input_tokens=huge, output_tokens="1"),
+         (_TOKEN_COUNT_OVERFLOW, 1)),
+        ("超长前导零用量", SimpleNamespace(input_tokens="0" * 4301, output_tokens=huge),
+         (0, _TOKEN_COUNT_OVERFLOW)),
+        ("超长负用量", SimpleNamespace(input_tokens="-" + huge, output_tokens="1"),
+         (-_TOKEN_COUNT_OVERFLOW, 1)),
+    ):
+        result = _run([_added(0, _message("m1")),
+                       SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a"),
+                       _item_done(0, message),
+                       _terminal([message], usage=terminal_usage)])
+        checked += _expect_value(_types(result)[-1], "done", f"{label}仍完成")
+        checked += _expect_value(
+            (result[-1].message.usage.input, result[-1].message.usage.output),
+            expected, f"{label}保留溢出哨兵")
+        checked += _expect_value(
+            json.loads(json.dumps({"input": result[-1].message.usage.input})),
+            {"input": expected[0]}, f"{label}可序列化")
 
     result = _run([_added(0, _message("m1")),
                    SimpleNamespace(type="response.output_text.delta", output_index=0, delta="a")])

@@ -19,6 +19,7 @@ TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.models.types import token_count  # noqa: E402
 from boss_harness.usage import (  # noqa: E402
     CACHE_MISS_FLOOR,
     MAX_MODEL_CHARS,
@@ -247,6 +248,14 @@ def _behavior_checks() -> int:
         ({"promptTokens": 5, "uncachedInputTokens": 0, "outputTokens": 0,
           "cacheReadTokens": 0, "cacheWriteTokens": 5, "reasoningTokens": None}, None),
         "Anthropic 仅缓存写")
+    checked += _expect_value(
+        verify_usage("openai", {"input": token_count("9" * 4301), "output": 1,
+                                "cache_read": 0, "cache_write": 0}),
+        (None, "outOfRange"), "超长正计数归为超范围")
+    checked += _expect_value(
+        verify_usage("anthropic", {"input": token_count("-" + "9" * 4301), "output": 1,
+                                   "cache_read": 0, "cache_write": 0}),
+        (None, "negative"), "超长负计数归为负数")
 
     checked += _expect_value(bounded_identifier(""), None, "空标识")
     checked += _expect_value(bounded_identifier(1), None, "非字符串标识")

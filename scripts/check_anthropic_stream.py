@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import os
 from pathlib import Path
 import sys
@@ -55,6 +56,7 @@ from boss_harness.models.types import (  # noqa: E402
     ToolResultsMessage,
     ToolSpec,
     UserMessage,
+    _TOKEN_COUNT_OVERFLOW,
 )
 
 RESET = (
@@ -568,6 +570,31 @@ def _text_checks() -> int:
                              "空文本块保留")
     checked += _expect_value(_types(result).count("text_end"), 0, "空文本不发完成事件")
     checked += _expect_value(_done(result).message.usage, None, "只上报输入时不产生用量")
+
+    huge = "9" * 4301
+    for label, events, expected in (
+        ("超长输入用量",
+         [_message_start(huge, "1"), _message_delta("end_turn"), _message_stop()],
+         (_TOKEN_COUNT_OVERFLOW, 1)),
+        ("超长前导零用量",
+         [_message_start("0" * 4301, "1"), _message_delta("end_turn"), _message_stop()],
+         (0, 1)),
+        ("超长输出用量",
+         [_message_start("1", None), _message_delta("end_turn", output_tokens=huge),
+          _message_stop()],
+         (1, _TOKEN_COUNT_OVERFLOW)),
+        ("超长负用量",
+         [_message_start("-" + huge, "1"), _message_delta("end_turn"), _message_stop()],
+         (-_TOKEN_COUNT_OVERFLOW, 1)),
+    ):
+        result = _run(events)[1]
+        checked += _expect_value(_types(result)[-1], "done", f"{label}仍完成")
+        checked += _expect_value(
+            (_done(result).message.usage.input, _done(result).message.usage.output),
+            expected, f"{label}保留溢出哨兵")
+        checked += _expect_value(
+            json.loads(json.dumps({"output": _done(result).message.usage.output})),
+            {"output": expected[1]}, f"{label}可序列化")
     return checked
 
 
