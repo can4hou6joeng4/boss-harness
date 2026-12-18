@@ -1,4 +1,4 @@
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
 /**
  * 主窗口界面无法正常显示时的诊断页面。
@@ -26,14 +26,20 @@ export function rendererCrashPage(cause: string): string {
 
 /** 孤立代理项无法被 `encodeURIComponent` 编码；替换为 U+FFFD 保留可读性。 */
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const DETAIL_LIMIT = 300;
 
 function wellFormed(text: string): string {
   return text.replace(LONE_SURROGATE, "�");
 }
 
-/** 只允许内联样式的静态页；所有插入文本先转义，并限制长度（不切开代理对）。 */
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
+/** 只允许内联样式的静态页；所有插入文本先转义，原因按 Unicode 码点截断且不补省略号。 */
 function rendererPage(input: { heading: string; detail: string; hint: string }): string {
-  const detail = wellFormed(safeSlice(input.detail.trim(), 300)) || "未知原因";
+  const text = input.detail.trim();
+  const detail = wellFormed(codePointLength(text) > DETAIL_LIMIT ? sliceCodePoints(text, DETAIL_LIMIT) : text) || "未知原因";
   const escape = (value: string): string => value.replace(/[&<>"']/g, char => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[char] ?? char));
   const html = `<!doctype html>

@@ -181,7 +181,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_renderer_recovery.py`
 
-`scripts/check_renderer_recovery.py` 核对渲染层恢复与诊断页：`rendererRecovery.ts` 的自动重载上限 2、滚动窗口 120 秒；六个已知退出原因只经 `hasOwnProperty` 查表，未知原因保留原文或回退「未知原因」；退出码只接受安全整数；恢复参数分别校验安全整数 / 有限正数 / 有限数，历史重载先过滤到 `(now - windowMs, now]`；`clean-exit` 忽略，预算内重载并记录时间戳，超限报告并给出已重载次数。`rendererLoadFailure.ts` 以 `errno: -3` 或 `ERR_ABORTED` 判定被取代的导航，仅当前加载才报告。`rendererFailure.ts` 的诊断页截断 300 字符、修复孤立代理项、转义五个 HTML 实体、使用 `default-src 'none'; style-src 'unsafe-inline'` 的 CSP，并以 `encodeURIComponent` 生成 data URL；不得含脚本或外链。`window.ts` 的失败显示有一次性标记，崩溃决策顺序、`activeLoad` 竞态守卫与初始加载报告固定。检查是源码字面量与首次出现顺序扫描，不启动渲染进程。
+`scripts/check_renderer_recovery.py` 核对渲染层恢复与诊断页：`rendererRecovery.ts` 的自动重载上限 2、滚动窗口 120 秒；六个已知退出原因只经 `hasOwnProperty` 查表，未知原因保留原文或回退「未知原因」；退出码只接受安全整数；恢复参数分别校验安全整数 / 有限正数 / 有限数，历史重载先过滤到 `(now - windowMs, now]`；`clean-exit` 忽略，预算内重载并记录时间戳，超限报告并给出已重载次数。`rendererLoadFailure.ts` 以 `errno: -3` 或 `ERR_ABORTED` 判定被取代的导航，仅当前加载才报告。`rendererFailure.ts` 的诊断页将详情先 `trim()`，再用共享 `codePointLength()` 判断 300 码点上限、以本地 `sliceCodePoints()` 按 Unicode 码点截断，不补省略号、不切开代理对；同时修复孤立代理项、转义五个 HTML 实体、使用 `default-src 'none'; style-src 'unsafe-inline'` 的 CSP，并以 `encodeURIComponent` 生成 data URL，不得含脚本或外链。`window.ts` 的失败显示有一次性标记，崩溃决策顺序、`activeLoad` 竞态守卫与初始加载报告固定。结构侧反向断言禁止退回 `safeSlice` 或 `.length`，并固定 `codePointLength()`、`sliceCodePoints()`、`DETAIL_LIMIT` 与两种诊断页共用 `rendererPage()`；Node 24 在临时目录加载真实 `rendererFailure.ts` 与共享工具核对 37 项行为，覆盖 300 / 301 码点的 ASCII、emoji、CJK 与混合文本、首尾空白、孤立代理项、HTML 转义与两种页面。检查共 107 项结构、37 项行为；不启动渲染进程。
 
 ### `check_lifecycle.py`
 
