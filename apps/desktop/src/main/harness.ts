@@ -17,6 +17,7 @@ import { readTurnEvent, recordTurnStart, turnNotificationContent } from "./turnN
 import { quitConfirmationContent } from "./quitConfirmation";
 import { normalizeBadgeCount } from "./notificationBadge";
 import { NotificationRegistry } from "./notificationRegistry";
+import { sendToTrustedMainFrame, sendToTrustedMainFrameWhenLoaded } from "./mainFramePush";
 import { ManualStartupCheck, StartupDiagnostics, closeStartupChecks, runStartupCheck, type StartupCheckTarget } from "./startupCheck";
 import { MODEL_ENV_KEYS, modelEnv, validateSettingsInput } from "./modelSettings";
 import { ModelSettingsStore } from "./modelSettingsStore";
@@ -99,9 +100,20 @@ const platformLogin = new PlatformLogin((method, params) => {
   return host.request(method, params);
 }, status => {
   for (const window of windows) {
-    if (!window.isDestroyed()) window.webContents.send("platform-login:status", status);
+    sendChannel(window, "platform-login:status", status);
   }
 });
+
+/** 所有主窗口推送在发送前重新核对当前 main frame，避免导航或重定向后仍送达旧订阅者。 */
+function sendChannel(window: BrowserWindow, channel: string, payload: unknown): void {
+  sendToTrustedMainFrame(
+    window,
+    channel,
+    payload,
+    resolve(__dirname, "../renderer/index.html"),
+    process.env.ELECTRON_RENDERER_URL,
+  );
+}
 
 /** A window, its current main frame and its entry URL must all match. */
 function trustedSender(event: IpcMainInvokeEvent): void {
@@ -115,8 +127,7 @@ function trustedSender(event: IpcMainInvokeEvent): void {
 }
 
 function send(window: BrowserWindow, notification: JsonRpcNotification): void {
-  if (window.isDestroyed() || window.webContents.isDestroyed()) return;
-  try { window.webContents.send("harness:notification", notification); } catch {}
+  sendChannel(window, "harness:notification", notification);
 }
 
 const notifiedApprovals = new Set<string>();
@@ -140,12 +151,13 @@ function revealWindow(): BrowserWindow | null {
 
 /** 新窗口加载完成前发送会丢失；等主 frame 加载后再发，preload 会缓存到渲染层挂载时回放。 */
 function sendWhenLoaded(target: BrowserWindow, channel: string, payload: unknown): void {
-  const deliver = (): void => {
-    if (target.isDestroyed() || target.webContents.isDestroyed()) return;
-    try { target.webContents.send(channel, payload); } catch {}
-  };
-  if (target.webContents.isLoadingMainFrame()) target.webContents.once("did-finish-load", deliver);
-  else deliver();
+  sendToTrustedMainFrameWhenLoaded(
+    target,
+    channel,
+    payload,
+    resolve(__dirname, "../renderer/index.html"),
+    process.env.ELECTRON_RENDERER_URL,
+  );
 }
 
 function sendApprovalFocus(target: BrowserWindow, focus: ApprovalFocusTarget): void {

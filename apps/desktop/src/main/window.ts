@@ -76,6 +76,9 @@ export function createMainWindow(restored?: WindowRestore): BrowserWindow {
   window.webContents.on("will-frame-navigate", (event) => {
     if (!event.isMainFrame || !isTrustedRendererUrl(event.url, entryFile, devUrl)) event.preventDefault();
   });
+  window.webContents.on("will-redirect", (event, url, _isInPlace, isMainFrame) => {
+    if (isMainFrame && !isTrustedRendererUrl(url, entryFile, devUrl)) event.preventDefault();
+  });
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   // 加载失败时 ready-to-show 不会触发，窗口会一直隐藏；这里显式显示窗口并留下原因。
   let failureReported = false;

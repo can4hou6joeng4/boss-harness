@@ -1,3 +1,10 @@
+## 0.2.0-rc.1323 - 2026-12-18
+
+- 主窗口拦截主框架服务端重定向并限制推送对象（[Issue #4841](https://github.com/can4hou6joeng4/boss-harness/issues/4841)）：`window.ts` 新增 `will-redirect` 处理，仅允许主框架重定向到与当前加载入口完全匹配的受信 URL；非受信跨 origin、跨 path 或 `file:` 路径调用 `preventDefault()`，不再让重定向页面加载 preload。`harness:notification`、`platform-login:status`、`harness:focus-approval` 与 `harness:focus-thread` 统一经 `mainFramePush.ts` 发送，每次交付前重新核对窗口未销毁且当前 `mainFrame.url` 受信；延迟推送在 `did-finish-load` 实际交付时再次核对，避免等待期间导航或重定向后仍送达旧订阅者。修复不改变同源精确入口导航、正常加载失败页或生产 `loadFile` 路径。
+- 回归与文档：`scripts/check_desktop_security.py` 增加发送器与通道结构约束，并用 Node 24 加载真实 `security.ts`、`mainFramePush.ts`、`window.ts` 与本地 Electron 替身，核对 43 项行为：跨 origin / 跨 path 302 被阻断、阻断目标不加载 preload、同源精确入口与非主框架不误拦、已重定向主框架收不到四类推送，以及延迟推送在交付前重新核对；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_desktop_security.py`、`scripts/check_platform_login.py`、`scripts/check_docs_links.py`、`scripts/check_versions.py`、`npm run typecheck` 与 `git diff --check`。仅使用本地 Electron 替身、合成事件与临时目录，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1323` 和 Python `0.2.0rc1323`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1322 - 2026-12-18
 
 - CLI 收尾的 abort 宽限纳入共享截止时间（[Issue #4863](https://github.com/can4hou6joeng4/boss-harness/issues/4863)）：`BossCliTool._finish_output()` 此前在共享 1 秒截止时间耗尽后又以 `time.monotonic() + ABORT_GRACE_SECONDS` 另起 0.25 秒等待。现在从 `begin_teardown()` 建立的同一截止时间剩余预算中预留最多 0.25 秒供 `abort()` 后的 I/O 线程退出，两次 `join` 均不越过共享截止时间，`TEARDOWN_TIMEOUT_SECONDS = 1.0` 真正覆盖 `_terminate` 与 I/O 线程收尾。未确认收尾仍返回「CLI 收尾未确认」且不解析未完成缓冲，正常退出、取消、超时、输出溢出与启动失败路径语义不变。

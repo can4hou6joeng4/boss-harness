@@ -18,6 +18,9 @@ PRELOAD_INVOKE = re.compile(r'ipcRenderer\.invoke\(\s*"([^"]+)"')
 PRELOAD_LISTEN = re.compile(r'ipcRenderer\.on\(\s*"([^"]+)"')
 MAIN_HANDLE = re.compile(r'ipcMain\.handle\(\s*"([^"]+)"')
 MAIN_SEND = re.compile(r'\b(?:send|sendWhenLoaded)\(\s*(?:[^,()]+,\s*)?"([^"]+)"')
+MAIN_SEND_CHANNEL = re.compile(
+    r'\bsendChannel\(\s*[^,()]+,\s*"([^"]+)"'
+)
 CHANNEL_CALLS = (
     (re.compile(r'\bipcRenderer\.invoke\(\s*(?!")'), "ipcRenderer.invoke"),
     (re.compile(r'\bipcRenderer\.on\(\s*(?!")'), "ipcRenderer.on"),
@@ -65,6 +68,7 @@ NAVIGATION_HANDLERS: dict[str, dict[str, tuple[str, ...]]] = {
     "window.ts": {
         "will-navigate": ("isTrustedRendererUrl(url", "preventDefault()"),
         "will-frame-navigate": ("event.isMainFrame", "isTrustedRendererUrl(event.url", "preventDefault()"),
+        "will-redirect": ("isMainFrame", "isTrustedRendererUrl(url", "preventDefault()"),
     },
     "platformLogin.ts": {
         "will-navigate": ("isOfficialLoginUrl(url", "preventDefault()"),
@@ -657,6 +661,7 @@ def _check_ipc_channels() -> int:
     for file in sorted(MAIN.rglob("*.ts")):
         source = file.read_text(encoding="utf-8")
         sent.update(MAIN_SEND.findall(source))
+        sent.update(MAIN_SEND_CHANNEL.findall(source))
         for match in MAIN_HANDLE.finditer(source):
             channel = match.group(1)
             if channel in handled:
@@ -726,6 +731,21 @@ TRUSTED_SENDER_FRAGMENTS = (
     "webContents === event.sender",
 )
 
+MAIN_FRAME_PUSH_FRAGMENTS = (
+    "export function sendToTrustedMainFrame(",
+    "export function sendToTrustedMainFrameWhenLoaded(",
+    "window.isDestroyed() || window.webContents.isDestroyed()",
+    "window.webContents.mainFrame.url",
+    "isTrustedRendererUrl(",
+    "window.webContents.send(channel, payload)",
+    "window.webContents.isLoadingMainFrame()",
+    'window.webContents.once("did-finish-load", deliver)',
+)
+
+# 主窗口推送必须先核对当前主框架；只有统一发送器可以直接调用 webContents.send。
+MAIN_PUSH_DIRECT_SEND = re.compile(r"\bwebContents\.send\s*\(")
+MAIN_PUSH_OWNER = "mainFramePush.ts"
+
 
 def _check_origin_policies() -> int:
     text = _main_text("security.ts")
@@ -754,6 +774,412 @@ def _check_trusted_sender() -> int:
             f"{relative} 的 trustedSender 必须分别拒绝非主窗口 / 非主框架与非受信来源"
         )
     return len(TRUSTED_SENDER_FRAGMENTS) + 1
+
+
+def _check_main_frame_push() -> int:
+    text = _main_text("mainFramePush.ts")
+    missing = [fragment for fragment in MAIN_FRAME_PUSH_FRAGMENTS if fragment not in text]
+    if missing:
+        raise ValueError(
+            "apps/desktop/src/main/mainFramePush.ts 的受信主框架推送缺少："
+            + "、".join(missing)
+        )
+    for path in sorted(MAIN.rglob("*.ts")):
+        if path.name == MAIN_PUSH_OWNER:
+            continue
+        if MAIN_PUSH_DIRECT_SEND.search(path.read_text(encoding="utf-8")):
+            raise ValueError(
+                "主进程推送必须经 mainFramePush.sendToTrustedMainFrame，"
+                f"不得直接调用 webContents.send：{path.relative_to(ROOT).as_posix()}"
+            )
+    harness = _main_text("harness.ts")
+    for fragment in (
+        'import { sendToTrustedMainFrame, sendToTrustedMainFrameWhenLoaded } from "./mainFramePush";',
+        "function sendChannel(window: BrowserWindow, channel: string, payload: unknown): void {",
+        "sendToTrustedMainFrame(",
+        "sendToTrustedMainFrameWhenLoaded(",
+    ):
+        if fragment not in harness:
+            raise ValueError(
+                "apps/desktop/src/main/harness.ts 的主窗口推送缺少：" + fragment
+            )
+    for channel in (
+        "harness:notification",
+        "platform-login:status",
+        "harness:focus-approval",
+        "harness:focus-thread",
+    ):
+        if channel not in harness:
+            raise ValueError(f"apps/desktop/src/main/harness.ts 缺少主窗口推送通道 {channel}")
+    for channel in ("platform-login:status", "harness:notification"):
+        if f'sendChannel(window, "{channel}"' not in harness:
+            raise ValueError(
+                f"apps/desktop/src/main/harness.ts 缺少经受信发送器的 {channel} 推送"
+            )
+    send_when_loaded = _named_body(harness, "sendWhenLoaded")
+    if "sendToTrustedMainFrameWhenLoaded(" not in send_when_loaded:
+        raise ValueError("harness.ts 的 sendWhenLoaded 必须经受信延迟发送器校验当前主框架")
+    if "webContents.send" in send_when_loaded or "webContents.once(" in send_when_loaded:
+        raise ValueError("harness.ts 的 sendWhenLoaded 不得绕过统一受信延迟发送器")
+    return len(MAIN_FRAME_PUSH_FRAGMENTS) + 8
+
+
+MAIN_FRAME_PUSH_NODE = r"""
+const { isTrustedRendererUrl } = await import("./security.ts");
+const { sendToTrustedMainFrame, sendToTrustedMainFrameWhenLoaded } = await import("./mainFramePush.ts");
+let passed = 0;
+function expect(label, actual, expected) {
+  if (actual !== expected) {
+    console.error(`FAIL ${label}: expected ${expected}, got ${actual}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+const entry = "/app/out/renderer/index.html";
+const dev = "http://127.0.0.1:5173/";
+expect("file trusted", isTrustedRendererUrl("file:///app/out/renderer/index.html", entry), true);
+expect("file other path", isTrustedRendererUrl("file:///app/out/renderer/other.html", entry), false);
+expect("dev trusted", isTrustedRendererUrl("http://127.0.0.1:5173/", entry, dev), true);
+expect("dev other path", isTrustedRendererUrl("http://127.0.0.1:5173/redirect", entry, dev), false);
+expect("dev other origin", isTrustedRendererUrl("http://127.0.0.1:5174/", entry, dev), false);
+expect("dev https scheme", isTrustedRendererUrl("https://127.0.0.1:5173/", entry, dev), false);
+function windowWith(url, send, destroyed = false) {
+  return {
+    isDestroyed: () => destroyed,
+    webContents: {
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => false,
+      mainFrame: { url },
+      send,
+    },
+  };
+}
+function loadingWindowWith(url, send, finished = []) {
+  const window = {
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => true,
+      mainFrame: { url },
+      once: (event, listener) => {
+        if (event !== "did-finish-load") throw new Error(`unexpected event ${event}`);
+        finished.push(listener);
+      },
+      send,
+    },
+  };
+  return window;
+}
+let sent = [];
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload])), "test:allowed", { ok: true }, entry, dev);
+expect("trusted push", sent.length, 1);
+expect("trusted channel", sent[0][0], "test:allowed");
+sent = [];
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5174/", (channel, payload) => sent.push([channel, payload])), "test:blocked", true, entry, dev);
+expect("blocked cross origin", sent.length, 0);
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/redirect", (channel, payload) => sent.push([channel, payload])), "test:blocked", true, entry, dev);
+expect("blocked cross path", sent.length, 0);
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload]), true), "test:blocked", true, entry, dev);
+expect("blocked destroyed", sent.length, 0);
+sendToTrustedMainFrame(windowWith("http://127.0.0.1:5173/", () => { throw new Error("closed"); }), "test:throws", true, entry, dev);
+expect("send exception swallowed", true, true);
+let finished = [];
+sent = [];
+const loading = loadingWindowWith("http://127.0.0.1:5174/", (channel, payload) => sent.push([channel, payload]), finished);
+sendToTrustedMainFrameWhenLoaded(loading, "test:deferred", { ok: true }, entry, dev);
+expect("deferred waiting for load", sent.length, 0);
+expect("deferred registered once", finished.length, 1);
+loading.webContents.mainFrame.url = "http://127.0.0.1:5173/";
+finished[0]();
+expect("deferred trusted delivered", sent.length, 1);
+expect("deferred trusted channel", sent[0][0], "test:deferred");
+finished = [];
+sent = [];
+const redirected = loadingWindowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload]), finished);
+sendToTrustedMainFrameWhenLoaded(redirected, "test:deferred-blocked", { ok: true }, entry, dev);
+redirected.webContents.mainFrame.url = "http://127.0.0.1:5174/";
+finished[0]();
+expect("deferred redirected blocked", sent.length, 0);
+finished = [];
+sent = [];
+const redirectedPath = loadingWindowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload]), finished);
+sendToTrustedMainFrameWhenLoaded(redirectedPath, "test:deferred-path", { ok: true }, entry, dev);
+redirectedPath.webContents.mainFrame.url = "http://127.0.0.1:5173/landing";
+finished[0]();
+expect("deferred redirected path blocked", sent.length, 0);
+sent = [];
+sendToTrustedMainFrameWhenLoaded(windowWith("http://127.0.0.1:5173/", (channel, payload) => sent.push([channel, payload])), "test:immediate", { ok: true }, entry, dev);
+expect("loaded immediate delivered", sent.length, 1);
+expect("loaded immediate channel", sent[0][0], "test:immediate");
+console.log(`PASS ${passed}`);
+"""
+
+
+def _check_main_frame_push_behavior() -> int:
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(
+            (ROOT / SHARED_INDEX).read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        for name in ("security.ts", "mainFramePush.ts"):
+            source = _main_text(name)
+            source = source.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+            source = source.replace('from "electron"', 'from "./electronStub.ts"')
+            source = source.replace('from "./security"', 'from "./security.ts"')
+            (folder / name).write_text(source, encoding="utf-8")
+        (folder / "electronStub.ts").write_text(
+            "export type BrowserWindow = { isDestroyed(): boolean; webContents: {"
+            " isDestroyed(): boolean; mainFrame: { url: string }; send(...args: unknown[]): void; } };\n",
+            encoding="utf-8",
+        )
+        harness = folder / "mainFramePushProbe.ts"
+        harness.write_text(MAIN_FRAME_PUSH_NODE, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 主框架推送行为试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 主框架推送行为试算失败"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    if "PASS 20" not in result.stdout:
+        raise ValueError(f"主框架推送行为用例数量不符：{result.stdout.strip()}")
+    return 20
+
+
+WINDOW_REDIRECT_NODE = r"""
+globalThis.__dirname = "/app/out/main";
+process.env.ELECTRON_RENDERER_URL = "http://127.0.0.1:5173/";
+const { createMainWindow } = await import("./window.ts");
+const { sendToTrustedMainFrame, sendToTrustedMainFrameWhenLoaded } = await import("./mainFramePush.ts");
+const { createdWindows } = await import("./electronStub.ts");
+let passed = 0;
+function expect(label, actual, expected) {
+  if (actual !== expected) {
+    console.error(`FAIL ${label}: expected ${expected}, got ${actual}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+const entry = "/app/out/renderer/index.html";
+const dev = "http://127.0.0.1:5173/";
+
+function redirect(win, url, isMainFrame = true) {
+  const event = { prevented: false, preventDefault() { this.prevented = true; } };
+  win.webContents.emit("will-redirect", event, url, false, isMainFrame);
+  if (!event.prevented && isMainFrame) {
+    win.webContents.mainFrame.url = url;
+    win.webContents.loadedTargets.push(url);
+    win.webContents.preloadRuns += 1;
+  }
+  return event.prevented;
+}
+
+createdWindows.length = 0;
+const win = createMainWindow();
+const crossOrigin = redirect(win, "http://127.0.0.1:5174/landing");
+expect("cross-origin 302 blocked", crossOrigin, true);
+expect("blocked origin target never mounted", win.webContents.loadedTargets.includes("http://127.0.0.1:5174/landing"), false);
+expect("blocked origin target never ran preload", win.webContents.preloadRuns, 1);
+const crossPath = redirect(win, "http://127.0.0.1:5173/landing");
+expect("cross-path 302 blocked", crossPath, true);
+expect("blocked path target never mounted", win.webContents.loadedTargets.includes("http://127.0.0.1:5173/landing"), false);
+expect("blocked path target never ran preload", win.webContents.preloadRuns, 1);
+const subframe = redirect(win, "http://127.0.0.1:5174/iframe", false);
+expect("subframe redirect left to navigation policy", subframe, false);
+expect("subframe redirect leaves main document untouched", win.webContents.preloadRuns, 1);
+const sameOrigin = redirect(win, "http://127.0.0.1:5173/");
+expect("same-origin redirect allowed", sameOrigin, false);
+expect("allowed target mounts renderer", win.webContents.loadedTargets.at(-1), "http://127.0.0.1:5173/");
+expect("allowed target runs preload", win.webContents.preloadRuns, 2);
+
+win.webContents.emit("did-fail-load", {}, -102, "CONNECTION_FAILED", "http://127.0.0.1:5173/", true);
+expect("failure page uses data URL", win.webContents.loaded, 2);
+expect("failure page still visible", win.isVisible(), true);
+expect("failed page not loaded as trusted renderer", win.webContents.mainFrame.url.startsWith("data:text/html"), true);
+
+delete process.env.ELECTRON_RENDERER_URL;
+const production = createMainWindow();
+const productionEntry = redirect(production, "file:///app/out/renderer/index.html");
+expect("production file entry allowed", productionEntry, false);
+const productionOther = redirect(production, "file:///app/out/renderer/other.html");
+expect("production other file blocked", productionOther, true);
+expect("production blocked file never mounted",
+  production.webContents.loadedTargets.includes("file:///app/out/renderer/other.html"), false);
+expect("production other file never ran preload", production.webContents.preloadRuns, 2);
+
+const received = [];
+win.webContents.send = (channel, payload) => received.push([channel, payload]);
+win.webContents.mainFrame.url = "http://127.0.0.1:5174/landing";
+for (const channel of [
+  "harness:notification",
+  "platform-login:status",
+  "harness:focus-approval",
+  "harness:focus-thread",
+]) {
+  sendToTrustedMainFrame(win, channel, { channel }, entry, dev);
+}
+expect("redirected main frame receives no pushes", received.length, 0);
+
+win.webContents.mainFrame.url = "http://127.0.0.1:5173/";
+win.webContents.isLoadingMainFrame = () => true;
+sendToTrustedMainFrameWhenLoaded(win, "harness:focus-approval", { ok: true }, entry, dev);
+sendToTrustedMainFrameWhenLoaded(win, "harness:focus-thread", { ok: true }, entry, dev);
+expect("deferred focus waits for load", received.length, 0);
+win.webContents.mainFrame.url = "http://127.0.0.1:5174/landing";
+win.webContents.emit("did-finish-load");
+expect("deferred focus rechecks redirected frame", received.length, 0);
+
+win.webContents.mainFrame.url = "http://127.0.0.1:5173/";
+sendToTrustedMainFrameWhenLoaded(win, "harness:focus-thread", { ok: true }, entry, dev);
+win.webContents.emit("did-finish-load");
+expect("trusted deferred focus delivered", received.length, 1);
+expect("trusted deferred channel", received[0][0], "harness:focus-thread");
+console.log(`PASS ${passed}`);
+"""
+
+
+WINDOW_REDIRECT_STUB = """\
+export class Emitter {
+  listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+  on(event: string, listener: (...args: unknown[]) => void) {
+    const list = this.listeners.get(event) ?? [];
+    list.push(listener);
+    this.listeners.set(event, list);
+    return this;
+  }
+  once(event: string, listener: (...args: unknown[]) => void) {
+    const wrapped = (...args: unknown[]) => {
+      this.listeners.set(event, (this.listeners.get(event) ?? []).filter(item => item !== wrapped));
+      listener(...args);
+    };
+    return this.on(event, wrapped);
+  }
+  emit(event: string, ...args: unknown[]) {
+    for (const listener of [...(this.listeners.get(event) ?? [])]) listener(...args);
+    return undefined;
+  }
+}
+
+export class FakeWebContents extends Emitter {
+  destroyed = false;
+  loaded = 0;
+  mainFrame = { url: "" };
+  loadedTargets = [];
+  preloadRuns = 1;
+  isLoadingMainFrameValue = false;
+  isDestroyed() { return this.destroyed; }
+  isLoadingMainFrame() { return this.isLoadingMainFrameValue; }
+  setWindowOpenHandler(_handler: unknown) {}
+  send(_channel: string, _payload: unknown) {}
+}
+
+export class FakeWindow extends Emitter {
+  destroyed = false;
+  visible = false;
+  preloadLoaded = 0;
+  webContents = new FakeWebContents();
+  constructor(options: { webPreferences?: { preload?: string } } = {}) {
+    super();
+    this.preloadLoaded = options.webPreferences?.preload ? 1 : 0;
+  }
+  isDestroyed() { return this.destroyed; }
+  isVisible() { return this.visible; }
+  show() { this.visible = true; }
+  maximize() {}
+  loadURL(url: string) {
+    this.webContents.mainFrame.url = url;
+    this.webContents.loadedTargets.push(url);
+    this.webContents.loaded += 1;
+    return Promise.resolve();
+  }
+  loadFile(file: string) {
+    const url = `file://${file}`;
+    this.webContents.mainFrame.url = url;
+    this.webContents.loadedTargets.push(url);
+    this.webContents.loaded += 1;
+    return Promise.resolve();
+  }
+}
+
+export const createdWindows: FakeWindow[] = [];
+export class BrowserWindow extends FakeWindow {
+  static getFocusedWindow() { return null; }
+  constructor(options: { webPreferences?: { preload?: string } }) {
+    super(options);
+    createdWindows.push(this);
+  }
+}
+
+export const dialog = { showMessageBox: async () => ({ response: 0 }) };
+export const nativeTheme = { shouldUseDarkColors: false };
+export const shell = { openExternal: async () => {} };
+export const session = {
+  defaultSession: {
+    setPermissionRequestHandler(_handler: unknown) {},
+    setPermissionCheckHandler(_handler: unknown) {},
+  },
+};
+"""
+
+
+def _check_window_redirect_behavior() -> int:
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(
+            (ROOT / SHARED_INDEX).read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        for name in (
+            "security.ts",
+            "mainFramePush.ts",
+            "permissionPolicy.ts",
+            "rendererFailure.ts",
+            "rendererLoadFailure.ts",
+            "rendererRecovery.ts",
+            "windowState.ts",
+            "windowChrome.ts",
+            "window.ts",
+        ):
+            source = _main_text(name)
+            source = source.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+            source = source.replace('from "electron"', 'from "./electronStub.ts"')
+            source = source.replace('from "./security"', 'from "./security.ts"')
+            source = source.replace('from "./mainFramePush"', 'from "./mainFramePush.ts"')
+            source = source.replace('from "./permissionPolicy"', 'from "./permissionPolicy.ts"')
+            source = source.replace('from "./rendererFailure"', 'from "./rendererFailure.ts"')
+            source = source.replace('from "./rendererLoadFailure"', 'from "./rendererLoadFailure.ts"')
+            source = source.replace('from "./rendererRecovery"', 'from "./rendererRecovery.ts"')
+            source = source.replace('from "./windowState"', 'from "./windowState.ts"')
+            source = source.replace('from "./windowChrome"', 'from "./windowChrome.ts"')
+            (folder / name).write_text(source, encoding="utf-8")
+        (folder / "electronStub.ts").write_text(WINDOW_REDIRECT_STUB, encoding="utf-8")
+        harness = folder / "windowRedirectProbe.ts"
+        harness.write_text(WINDOW_REDIRECT_NODE, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 主窗口重定向行为试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 主窗口重定向行为试算失败"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    if "PASS 23" not in result.stdout:
+        raise ValueError(f"主窗口重定向行为用例数量不符：{result.stdout.strip()}")
+    return 23
 
 
 STARTUP_CHECK_SIGNATURE = re.compile(
@@ -978,6 +1404,9 @@ def check_desktop_security() -> tuple[int, int, int]:
     bootstrap = _check_renderer_bootstrap()
     embed = _check_renderer_embed()
     trusted = _check_trusted_sender()
+    main_frame_push = _check_main_frame_push()
+    main_frame_push_behavior = _check_main_frame_push_behavior()
+    window_redirect_behavior = _check_window_redirect_behavior()
     origins = _check_origin_policies()
     startup_check = _check_startup_check_target()
     interpreter = _check_python_interpreter()
@@ -987,7 +1416,8 @@ def check_desktop_security() -> tuple[int, int, int]:
             allowlist + handlers + navigation + external + preload + exposure + imports
             + boundaries + spawn + exec_guard + export + ipc + literals + boundary + restore
             + csp + bootstrap + embed + trusted + origins + startup_check + interpreter + provider
-            + model_selection)
+            + model_selection + main_frame_push + main_frame_push_behavior
+            + window_redirect_behavior)
 
 
 def main() -> int:
