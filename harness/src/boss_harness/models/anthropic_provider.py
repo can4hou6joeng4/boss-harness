@@ -89,6 +89,13 @@ def _parse_tool_arguments(raw: str) -> dict[str, object] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _content_block_index(event: object) -> int:
+    index = getattr(event, "index", None)
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        raise ValueError("内容块索引无效")
+    return index
+
+
 def to_sdk_messages(messages: Sequence[ChatMessage], *, system: str | None = None,
                     tools: object = None) -> list[dict[str, object]]:
     """把内部消息翻成 SDK 形状，并原样回放已签名的 thinking blocks。"""
@@ -440,6 +447,7 @@ class AnthropicProvider:
         stop_reason: str | None = None
         stop_name = ""
         stop_error: StreamEvent | None = None
+        saw_message_delta = False
         saw_message_stop = False
         request_has_private = any(
             isinstance(message, AssistantMessage)
@@ -506,6 +514,7 @@ class AnthropicProvider:
                                     usage[field] = value
                                     usage_seen.add(field)
                     elif kind == "message_delta":
+                        saw_message_delta = True
                         delta = getattr(event, "delta", None)
                         stop_reason = getattr(delta, "stop_reason", None)
                         delta_usage = getattr(event, "usage", None)
@@ -518,9 +527,15 @@ class AnthropicProvider:
                     elif kind == "message_stop":
                         saw_message_stop = True
                     elif kind == "content_block_start":
-                        index = int(getattr(event, "index", 0))
+                        if saw_message_delta:
+                            raise ValueError("message_delta 之后收到内容块事件")
+                        index = _content_block_index(event)
                         if index in block_types:
                             raise ValueError("响应重复使用内容块索引")
+                        if index != len(block_types):
+                            raise ValueError("响应内容块索引顺序异常")
+                        if closed_blocks != set(block_types):
+                            raise ValueError("上一个内容块尚未关闭")
                         buffers[index] = []
                         block_type = getattr(getattr(event, "content_block", None), "type", "")
                         block_types[index] = str(block_type)
@@ -587,7 +602,9 @@ class AnthropicProvider:
                             started_tools.add(index)
                             yield StreamEvent(type="toolcall_start", content_index=index)
                     elif kind == "content_block_delta":
-                        index = int(getattr(event, "index", 0))
+                        if saw_message_delta:
+                            raise ValueError("message_delta 之后收到内容块事件")
+                        index = _content_block_index(event)
                         delta = getattr(event, "delta", None)
                         delta_type = getattr(delta, "type", "")
                         if delta_type == "text_delta":
@@ -634,7 +651,11 @@ class AnthropicProvider:
                                 delta=fragment,
                             )
                     elif kind == "content_block_stop":
-                        index = int(getattr(event, "index", 0))
+                        if saw_message_delta:
+                            raise ValueError("message_delta 之后收到内容块事件")
+                        index = _content_block_index(event)
+                        if index not in block_types:
+                            raise ValueError("关闭事件没有对应的活动内容块")
                         if index in closed_blocks:
                             raise ValueError("响应重复关闭内容块")
                         closed_blocks.add(index)
@@ -651,6 +672,12 @@ class AnthropicProvider:
                             closed_tool_blocks.add(index)
                 if not saw_message_stop:
                     raise ValueError("模型流未正常结束")
+                if any(index not in closed_blocks and value != "tool_use"
+                       for index, value in block_types.items()):
+                    raise ValueError("模型流存在未关闭的内容块")
+                if (not saw_message_delta or not isinstance(stop_reason, str)
+                        or not stop_reason or stop_reason != stop_reason.strip()):
+                    raise ValueError("模型流缺少有效的停止原因")
                 stop_name = str(stop_reason or "")
                 if stop_name == "model_context_window_exceeded":
                     error_info = private_error_info(replace(

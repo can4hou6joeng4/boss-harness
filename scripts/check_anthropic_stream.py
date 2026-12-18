@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""核对 Anthropic Messages 流状态机的块索引、增量归属与错误收敛。
+"""核对 Anthropic Messages 流状态机的块索引、顺序、终止前提与错误收敛。
 
 `AnthropicProvider._stream_once` 把官方 SDK 的事件流映射成 StreamEvent：
-内容块索引在起始、增量与关闭之间必须唯一且一致；增量类型必须匹配活动块；
+内容块索引必须是非负整数且按顺序开始，关闭事件只能针对尚未关闭的已开始块，
+`message_stop` 前所有已开始块都必须关闭；`message_delta` 之后不得再出现内容块事件，
+正常完成必须带有效的停止原因；增量类型必须匹配活动块；
 thinking 签名的初始值与增量覆盖共享同一份续接预算；工具调用的 id/名称在落库前
 必须可用，参数分片或初始快照只能二选一；`message_stop` 是终态前提，之后出现
 任何事件都算协议错误；取消、总时限与 SDK 错误一律收敛成 `error` 事件。
@@ -68,6 +70,12 @@ RESET = (
     "        self._last_error_retryable = False",
     "        self._last_error_retry_after = None",
 )
+INDEX = (
+    "def _content_block_index(event: object) -> int:",
+    '    index = getattr(event, "index", None)',
+    "    if isinstance(index, bool) or not isinstance(index, int) or index < 0:",
+    '        raise ValueError("内容块索引无效")',
+)
 PRIVATE = (
     "        request_has_private = any(",
     "        def has_private() -> bool:",
@@ -81,10 +89,26 @@ ABORT = (
 MESSAGE_STOP = (
     "                    if saw_message_stop:",
     '                        raise ValueError("message_stop 之后收到额外模型流事件")',
+    "                    elif kind == \"message_stop\":",
+    "                        saw_message_stop = True",
+)
+MESSAGE_DELTA = (
+    "        saw_message_delta = False",
+    '                    elif kind == "message_delta":',
+    "                        saw_message_delta = True",
+    '                        delta = getattr(event, "delta", None)',
+    '                        stop_reason = getattr(delta, "stop_reason", None)',
 )
 START = (
+    "                        if saw_message_delta:",
+    '                            raise ValueError("message_delta 之后收到内容块事件")',
+    "                        index = _content_block_index(event)",
     "                        if index in block_types:",
     '                            raise ValueError("响应重复使用内容块索引")',
+    "                        if index != len(block_types):",
+    '                            raise ValueError("响应内容块索引顺序异常")',
+    "                        if closed_blocks != set(block_types):",
+    '                            raise ValueError("上一个内容块尚未关闭")',
 )
 SIGNATURE_START = (
     '                            initial_signature = getattr(event.content_block, "signature", None)',
@@ -146,6 +170,11 @@ INPUT_DELTA = (
     '                                type="toolcall_delta",',
 )
 STOP = (
+    "                        if saw_message_delta:",
+    '                            raise ValueError("message_delta 之后收到内容块事件")',
+    "                        index = _content_block_index(event)",
+    "                        if index not in block_types:",
+    '                            raise ValueError("关闭事件没有对应的活动内容块")',
     "                        if index in closed_blocks:",
     '                            raise ValueError("响应重复关闭内容块")',
     '                                yield StreamEvent(type="thinking_end", content_index=index, text=joined)',
@@ -155,6 +184,12 @@ STOP = (
 ENDING = (
     "                if not saw_message_stop:",
     '                    raise ValueError("模型流未正常结束")',
+    '                if any(index not in closed_blocks and value != "tool_use"',
+    "                       for index, value in block_types.items()):",
+    '                    raise ValueError("模型流存在未关闭的内容块")',
+    "                if (not saw_message_delta or not isinstance(stop_reason, str)",
+    "                        or not stop_reason or stop_reason != stop_reason.strip()):",
+    '                    raise ValueError("模型流缺少有效的停止原因")',
     '                stop_name = str(stop_reason or "")',
     '                if stop_name == "model_context_window_exceeded":',
     '                    error_info = private_error_info(replace(',
@@ -224,6 +259,8 @@ EVENT_BRANCHES = (
 )
 FINISH_ORDER = (
     "                if not saw_message_stop:",
+    '                if any(index not in closed_blocks and value != "tool_use"',
+    "                if (not saw_message_delta or not isinstance(stop_reason, str)",
     '                stop_name = str(stop_reason or "")',
     '                if stop_name == "model_context_window_exceeded":',
     "                elif stop_name not in _STOP_REASONS:",
@@ -258,6 +295,7 @@ PROBES = (
     ("private", PRIVATE),
     ("abort", ABORT),
     ("message_stop", MESSAGE_STOP),
+    ("message_delta", MESSAGE_DELTA),
     ("start", START),
     ("signature_start", SIGNATURE_START),
     ("redacted", REDACTED),
@@ -587,6 +625,16 @@ def _check_structures() -> int:
     tree = _tree(MODULE)
     body = _method(tree, source, "_stream_once")
     checked = 0
+    for fragment in INDEX:
+        if fragment not in source:
+            raise ValueError(f"anthropic_provider.py 的内容块索引校验缺少：{fragment}")
+        checked += 1
+    if body.count("index = _content_block_index(event)") != 3:
+        raise ValueError("_stream_once 的三个内容块事件必须统一校验索引")
+    checked += 1
+    if body.count('raise ValueError("message_delta 之后收到内容块事件")') != 3:
+        raise ValueError("_stream_once 的三个内容块事件都必须在 message_delta 之后拒绝")
+    checked += 1
     for name, fragments in PROBES:
         for fragment in fragments:
             if fragment not in body:
@@ -887,9 +935,6 @@ def _unknown_stop_checks() -> int:
         ("未知停止原因",
          [_message_start(1), _message_delta("future_reason"), _message_stop()],
          "模型返回未识别的停止原因：future_reason"),
-        ("缺失停止原因",
-         [_message_start(1), _message_stop()],
-         "模型返回未识别的停止原因：缺失"),
     ):
         provider, result = _run(events)
         error = _last_error(result)
@@ -1089,58 +1134,175 @@ def _protocol_error_checks() -> int:
                              ("模型流处理异常（ValueError）", False), label)
 
     checked += fails("重复内容块索引", [_message_start(1), _block(0, _text()), _block(0, _text()),
-                                        _block_stop(0), _message_stop()])
+                                        _block_stop(0), _message_delta("end_turn"), _message_stop()])
     checked += fails("重复关闭内容块", [_message_start(1), _block(0, _text()),
-                                        _block_stop(0), _block_stop(0), _message_stop()])
+                                        _block_stop(0), _block_stop(0),
+                                        _message_delta("end_turn"), _message_stop()])
     checked += fails("文本增量错置到思考块", [_message_start(1), _block(0, _thinking()),
                                               _delta(0, _text_delta("x")), _block_stop(0),
-                                              _message_stop()])
+                                              _message_delta("end_turn"), _message_stop()])
     checked += fails("无活动文本块", [_message_start(1), _delta(0, _text_delta("x")),
-                                      _message_stop()])
+                                      _message_delta("end_turn"), _message_stop()])
     checked += fails("思考增量错置到文本块", [_message_start(1), _block(0, _text()),
                                               _delta(0, _thinking_delta("x")), _block_stop(0),
-                                              _message_stop()])
+                                              _message_delta("end_turn"), _message_stop()])
     checked += fails("签名增量无活动思考块", [_message_start(1), _block(0, _text()),
                                               _delta(0, _signature_delta("s")), _block_stop(0),
-                                              _message_stop()])
+                                              _message_delta("end_turn"), _message_stop()])
     checked += fails("空签名增量", [_message_start(1), _block(0, _thinking()),
                                     _delta(0, _signature_delta("")), _block_stop(0),
-                                    _message_stop()])
+                                    _message_delta("end_turn"), _message_stop()])
     checked += fails("参数增量无活动工具块", [_message_start(1), _delta(0, _input_delta("x")),
-                                              _message_stop()])
+                                              _message_delta("end_turn"), _message_stop()])
     checked += fails("快照与增量冲突", [_message_start(1), _block(0, _tool(initial={"a": 1})),
                                         _delta(0, _input_delta('{"a": 2}')), _block_stop(0),
-                                        _message_stop()])
+                                        _message_delta("tool_use"), _message_stop()])
     checked += fails("加密思考块为空", [_message_start(1),
                                         _block(0, SimpleNamespace(type="redacted_thinking", data="")),
-                                        _block_stop(0), _message_stop()])
+                                        _block_stop(0), _message_delta("end_turn"), _message_stop()])
     checked += fails("服务端 fallback 块", [_message_start(1),
                                             _block(0, SimpleNamespace(type="fallback")),
-                                            _block_stop(0), _message_stop()])
+                                            _block_stop(0), _message_delta("end_turn"),
+                                            _message_stop()])
     checked += fails("工具标识为空", [_message_start(1), _block(0, _tool(call_id="")),
-                                      _block_stop(0), _message_stop()])
+                                      _block_stop(0), _message_delta("tool_use"), _message_stop()])
     checked += fails("工具标识重复", [_message_start(1), _block(0, _tool(call_id="c1")),
                                       _block_stop(0), _block(1, _tool(call_id="c1")),
-                                      _block_stop(1), _message_stop()])
+                                      _block_stop(1), _message_delta("tool_use"), _message_stop()])
     checked += fails("工具名称为空", [_message_start(1), _block(0, _tool(name="")),
-                                      _block_stop(0), _message_stop()])
+                                      _block_stop(0), _message_delta("tool_use"), _message_stop()])
     checked += fails("初始参数不是对象", [_message_start(1), _block(0, _tool(initial=[1, 2])),
-                                          _block_stop(0), _message_stop()])
+                                          _block_stop(0), _message_delta("tool_use"), _message_stop()])
     checked += fails("初始签名超过预算",
                      [_message_start(1), _block(0, _thinking("", "x" * (16 * 1024 + 1))),
-                      _block_stop(0), _message_stop()])
+                      _block_stop(0), _message_delta("end_turn"), _message_stop()])
     checked += fails("加密思考块超过预算",
                      [_message_start(1), _block(0, SimpleNamespace(type="redacted_thinking",
                                                                    data="x" * (16 * 1024 + 1))),
-                      _block_stop(0), _message_stop()])
-    checked += fails("message_stop 之后仍有事件", [_message_start(1), _message_stop(),
-                                                   _message_stop()])
+                      _block_stop(0), _message_delta("end_turn"), _message_stop()])
+    checked += fails("message_stop 之后仍有事件", [_message_start(1), _message_delta("end_turn"),
+                                                   _message_stop(), _message_stop()])
     checked += fails("缺少 message_stop", [_message_start(1), _block(0, _text()),
-                                            _delta(0, _text_delta("x")), _block_stop(0)])
+                                            _delta(0, _text_delta("x")), _block_stop(0),
+                                            _message_delta("end_turn")])
     checked += fails("工具响应缺少思考签名",
                      [_message_start(1), _block(0, _thinking("想")), _block_stop(0),
                       _block(1, _tool(initial={})), _block_stop(1), _message_delta("tool_use"),
                       _message_stop()])
+    return checked
+
+
+def _termination_checks() -> int:
+    checked = 0
+
+    def fails(label: str, events: list, expected: str = "模型流处理异常（ValueError）") -> int:
+        provider, result = _run(events)
+        error = _last_error(result)
+        return _expect_value(
+            (error.reason, error.error, "done" in _types(result),
+             provider._last_error_retryable, provider._last_error_retry_after),
+            ("error", expected, False, False, None),
+            label,
+        )
+
+    result = _run([
+        _message_start(1),
+        _block(0, _text("a")), _block_stop(0),
+        _block(1, _thinking("b", "s")), _block_stop(1),
+        _block(2, _tool()), _block_stop(2),
+        _message_delta("tool_use"), _message_stop(),
+    ])[1]
+    checked += _expect_value(
+        (_types(result)[-1], [type(block).__name__ for block in _done(result).message.blocks]),
+        ("done", ["TextBlock", "ThinkingBlock", "ToolCallBlock"]),
+        "顺序合法的混合内容块流正常完成",
+    )
+    checked += fails("文本块未关闭", [
+        _message_start(1), _block(0, _text("a")), _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("思考块未关闭", [
+        _message_start(1), _block(0, _thinking("a", "s")), _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("工具块未关闭", [
+        _message_start(1), _block(0, _tool()), _message_delta("tool_use"), _message_stop(),
+    ], "工具调用参数流未完整结束：boss_search")
+    checked += fails("关闭尚未开始的内容块", [
+        _message_start(1), _block_stop(0), _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("关闭另一个尚未开始的内容块", [
+        _message_start(1), _block(0, _text("a")), _block_stop(1),
+        _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("缺少内容块索引", [
+        _message_start(1), SimpleNamespace(type="content_block_start", content_block=_text("a")),
+        _message_delta("end_turn"), _message_stop(),
+    ])
+    for label, index in (("字符串", "0"), ("布尔", True), ("负数", -1), ("浮点", 0.0)):
+        checked += fails(f"{label}内容块索引", [
+            _message_start(1), _block(index, _text("a")), _block_stop(0),
+            _message_delta("end_turn"), _message_stop(),
+        ])
+    checked += fails("增量索引类型无效", [
+        _message_start(1), _block(0, _text()), _delta(True, _text_delta("x")), _block_stop(0),
+        _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("关闭索引类型无效", [
+        _message_start(1), _block(0, _text()), _block_stop("0"),
+        _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("内容块索引跳号", [
+        _message_start(1), _block(1, _text()), _block_stop(1),
+        _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("前一个内容块尚未关闭", [
+        _message_start(1), _block(0, _text()), _block(1, _text()),
+        _block_stop(0), _block_stop(1), _message_delta("end_turn"), _message_stop(),
+    ])
+    checked += fails("message_delta 后开始内容块", [
+        _message_start(1), _message_delta("end_turn"), _block(0, _text()), _block_stop(0),
+        _message_stop(),
+    ])
+    checked += fails("message_delta 后增量", [
+        _message_start(1), _block(0, _text()), _message_delta("end_turn"),
+        _delta(0, _text_delta("x")), _message_stop(),
+    ])
+    checked += fails("message_delta 后关闭内容块", [
+        _message_start(1), _block(0, _text()), _message_delta("end_turn"), _block_stop(0),
+        _message_stop(),
+    ])
+    checked += fails("缺少 message_delta", [_message_start(1), _message_stop()])
+    checked += fails("内容块关闭但缺少 message_delta", [
+        _message_start(1), _block(0, _text()), _block_stop(0), _message_stop(),
+    ])
+    checked += fails("message_delta 停止原因为空", [
+        _message_start(1), _message_delta(None), _message_stop(),
+    ])
+    for label, reason in (("空字符串", ""), ("空白字符串", "  "),
+                          ("带首尾空白", " end_turn "), ("整数", 1),
+                          ("布尔", True), ("列表", ["end_turn"])):
+        checked += fails(f"停止原因{label}", [
+            _message_start(1), _message_delta(reason), _message_stop(),
+        ])
+
+    result = _run([_message_start(1), _message_delta([_SECRET]), _message_stop()])[1]
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.reason, error.error, _SECRET in error.error, "done" in _types(result)),
+        ("error", "模型流处理异常（ValueError）", False, False),
+        "非法停止原因错误不泄露原值",
+    )
+
+    events, requests, budget, waits = _run_stream([
+        [_message_start(1), _message_delta(None), _message_stop()],
+        _success_events(),
+    ])
+    error = events[-1]
+    checked += _expect_value(
+        (_types(events), requests, waits, budget.remaining, budget.reserve_calls,
+         error.type, error.error, "retry_start" in _types(events), "retry_end" in _types(events)),
+        (["start", "error"], 1, [], 3, 0, "error", "模型流处理异常（ValueError）", False, False),
+        "缺失停止原因不自动重试",
+    )
     return checked
 
 
@@ -1240,6 +1402,7 @@ def _behavior_checks() -> int:
     checked += _cache_checks()
     checked += _request_checks()
     checked += _protocol_error_checks()
+    checked += _termination_checks()
     checked += _retry_stream_checks()
     return checked
 
