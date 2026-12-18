@@ -29,7 +29,9 @@ from boss_harness.toolkit import ToolResult  # noqa: E402
 from boss_harness.tools import boss_cli as boss_cli_module  # noqa: E402
 from boss_harness.tools.boss_cli import (  # noqa: E402
     BROWSER_SOURCE_ENV,
+    MCP_LITERAL_ARGV_ENV,
     TOOLS,
+    _child_env,
     _decode_cli_envelope,
     _executable_path,
     approval_required_tools,
@@ -107,6 +109,19 @@ BINARY_FRAGMENTS = (
     'if found:\n        return BinaryChoice(found, "path")',
     'return BinaryChoice("boss", "path")',
     'return _executable_path(binary) if "/" in binary else which(binary) is not None',
+)
+CHILD_ENV_FRAGMENTS = (
+    'MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"',
+    "def _child_env(windows: bool | None = None) -> dict[str, str] | None:",
+    'if windows is None:\n        windows = os.name == "nt"',
+    "if not windows:",
+    'return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"}',
+    "env=_child_env()",
+)
+EMPTY_REQUIRED_FRAGMENTS = (
+    '_EMPTY_ALLOWED_REQUIRED = frozenset({("boss_hr_greet", "lid")})',
+    '"lid": {"type": "string", "description": "推荐卡片 lid（平台可能为空串）"}',
+    "and (name, key) not in _EMPTY_ALLOWED_REQUIRED",
 )
 
 
@@ -248,7 +263,7 @@ def _write_tools_default(path: Path) -> set[str]:
     raise ValueError(f"{path.name} 缺少 write_tools 默认值")
 
 
-def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int]:
+def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, int]:
     tree = ast.parse(
         TOOLS_SOURCE.read_text(encoding="utf-8"), filename=str(TOOLS_SOURCE)
     )
@@ -328,6 +343,12 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int]:
     missing = [fragment for fragment in CLI_OUTPUT_FRAGMENTS if fragment not in tools_source]
     if missing:
         raise ValueError("boss_cli.py 的工具桥输出上限必须固定为 16 MiB 且超限不重试：缺少 " + "、".join(missing))
+    missing = [fragment for fragment in CHILD_ENV_FRAGMENTS if fragment not in tools_source]
+    if missing:
+        raise ValueError("boss_cli.py 的 Windows 字面量参数环境边界不完整：缺少 " + "、".join(missing))
+    missing = [fragment for fragment in EMPTY_REQUIRED_FRAGMENTS if fragment not in tools_source]
+    if missing:
+        raise ValueError("boss_cli.py 的 boss_hr_greet.lid 空串豁免不完整：缺少 " + "、".join(missing))
     process_io_source = PROCESS_IO_SOURCE.read_text(encoding="utf-8")
     missing = [fragment for fragment in PROCESS_IO_FRAGMENTS if fragment not in process_io_source]
     if missing:
@@ -341,6 +362,8 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int]:
         len(DATA_DIR_FRAGMENTS) + 1,
         len(BINARY_FRAGMENTS) + 1,
         len(CLI_OUTPUT_FRAGMENTS) + len(PROCESS_IO_FRAGMENTS),
+        len(CHILD_ENV_FRAGMENTS),
+        len(EMPTY_REQUIRED_FRAGMENTS),
     )
 
 
@@ -475,7 +498,7 @@ def _behavior_checks() -> int:
         os.environ[BROWSER_SOURCE_ENV] = "auto"
         checked += _expect_value(resolve_browser_source_override("Stored-Cookie"),
                                  "stored-cookie", "显式来源覆盖环境变量")
-        for value in ("auto", "existing-browser", "stored-cookie"):
+        for value in ("auto", "existing-browser", "stored-cookie", "httpx-only"):
             checked += _expect_value(resolve_browser_source_override(value), value,
                                      f"来源 {value}")
         for value in ("inherit", " INHERIT "):
@@ -489,13 +512,27 @@ def _behavior_checks() -> int:
                                  "显式 inherit 优先于环境")
         checked += _expect_error(
             lambda: resolve_browser_source_override("cdp"),
-            f"{BROWSER_SOURCE_ENV} 必须是以下值之一：auto, existing-browser, inherit, stored-cookie",
+            f"{BROWSER_SOURCE_ENV} 必须是以下值之一：auto, existing-browser, httpx-only, inherit, stored-cookie",
             "来源非法值")
     finally:
         if previous is None:
             os.environ.pop(BROWSER_SOURCE_ENV, None)
         else:
             os.environ[BROWSER_SOURCE_ENV] = previous
+
+    checked += _expect_value(_child_env(windows=False), None, "非 Windows 子进程不设置字面量环境")
+    with mock.patch.dict(os.environ, {"BOSS_HARNESS_PROBE": "keep", MCP_LITERAL_ARGV_ENV: "0"}):
+        child_env = _child_env(windows=True)
+        copied = child_env if isinstance(child_env, dict) else {}
+        checked += _expect_value(
+            (type(child_env), child_env is not os.environ, copied.get("BOSS_HARNESS_PROBE"),
+             copied.get(MCP_LITERAL_ARGV_ENV)),
+            (dict, True, "keep", "1"), "Windows 子进程复制环境并设置字面量参数标记")
+        if isinstance(child_env, dict):
+            child_env["BOSS_HARNESS_PROBE"] = "changed"
+        checked += _expect_value(
+            (os.environ.get("BOSS_HARNESS_PROBE"), os.environ.get(MCP_LITERAL_ARGV_ENV)),
+            ("keep", "0"), "Windows 子进程环境不修改原环境")
 
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
@@ -585,6 +622,14 @@ def _behavior_checks() -> int:
                                       "experience": ["应届"]})),
         ("空参数工具", ("boss_status", {})),
         ("合法推荐页", ("boss_recommend", {"page": 2})),
+        ("合法打招呼空 lid", ("boss_hr_greet", {
+            "geek_id": "g", "job_id": "j", "expect_id": "e", "lid": "",
+            "security_id": "s", "message": "hello",
+        })),
+        ("合法打招呼空白 lid", ("boss_hr_greet", {
+            "geek_id": "g", "job_id": "j", "expect_id": "e", "lid": "   ",
+            "security_id": "s", "message": "hello",
+        })),
     ):
         checked += _expect_value(validate_arguments(*arguments), None, label)
     for label, arguments, message in (
@@ -609,10 +654,32 @@ def _behavior_checks() -> int:
         ("空工具额外字段", ("boss_status", {"x": 1}),
          "工具参数包含未知字段或不是对象"),
         ("推荐页码为零", ("boss_recommend", {"page": 0}), "参数小于最小值：page"),
+        ("打招呼缺少 lid", ("boss_hr_greet", {
+            "geek_id": "g", "job_id": "j", "expect_id": "e",
+            "security_id": "s", "message": "hello",
+        }), "缺少有效参数：lid"),
+        ("打招呼 geek_id 空白", ("boss_hr_greet", {
+            "geek_id": "   ", "job_id": "j", "expect_id": "e", "lid": "",
+            "security_id": "s", "message": "hello",
+        }), "缺少有效参数：geek_id"),
+        ("打招呼 message 空白", ("boss_hr_greet", {
+            "geek_id": "g", "job_id": "j", "expect_id": "e", "lid": "",
+            "security_id": "s", "message": "   ",
+        }), "缺少有效参数：message"),
+        ("打招呼 lid 类型", ("boss_hr_greet", {
+            "geek_id": "g", "job_id": "j", "expect_id": "e", "lid": 1,
+            "security_id": "s", "message": "hello",
+        }), "参数类型无效：lid"),
     ):
         checked += _expect_error(lambda: validate_arguments(*arguments), message, label)
 
     names = [tool["name"] for tool in TOOLS]
+    greet = next(tool for tool in TOOLS if tool["name"] == "boss_hr_greet")
+    checked += _expect_value(
+        greet["input_schema"]["properties"]["lid"],
+        {"type": "string", "description": "推荐卡片 lid（平台可能为空串）"},
+        "打招呼 lid schema 允许空串",
+    )
     handlers = tool_handlers()
     checked += _expect_value(len(names), 14, "工具数量")
     checked += _expect_value(len(set(names)), len(names), "工具名唯一")
@@ -643,8 +710,10 @@ def _documentation_check(scenarios: int, total: int, read_only: int) -> None:
     fragments = (
         f"实际执行 {scenarios} 个行为场景",
         "`inherit` 不覆盖",
-        "三种上游值",
+        "四种上游值",
         f"工具名必须恰为 {total} 个已登记名称且不重复，其中 {read_only} 个只读",
+        "`boss_hr_greet` 的 `lid` 允许空串",
+        "`BOSS_MCP_LITERAL_ARGV=1`",
     )
     missing = [fragment for fragment in fragments if fragment not in text]
     if missing:
@@ -666,7 +735,8 @@ def _documentation_check(scenarios: int, total: int, read_only: int) -> None:
 
 def main() -> int:
     try:
-        total, read_only, write_sets, bundle, shell, data_dir, binary, output_limits = check_harness_tools()
+        (total, read_only, write_sets, bundle, shell, data_dir, binary, output_limits,
+         child_env, empty_required) = check_harness_tools()
         scenarios = _behavior_checks()
         _documentation_check(scenarios, total, read_only)
     except (OSError, SyntaxError, ValueError) as error:
@@ -678,7 +748,9 @@ def main() -> int:
         f"schema 边界完整、{write_sets} 处写工具集合一致、"
         f"bundle 保留 {bundle} 项审批投影、工具子进程 {shell} 项 shell 边界、"
         f"{data_dir} 项数据目录规范化与 {binary} 项业务 CLI 路径规范化、"
-        f"{output_limits} 项输出上限与有界读取防护完整、{scenarios} 个行为场景"
+        f"{output_limits} 项输出上限与有界读取防护、"
+        f"{child_env} 项 Windows 字面量参数环境边界与 {empty_required} 项空 lid 豁免完整、"
+        f"{scenarios} 个行为场景"
     )
     return 0
 

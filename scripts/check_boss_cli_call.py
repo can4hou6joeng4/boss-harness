@@ -61,6 +61,10 @@ if mode == "argv":
         stdin_text = sys.stdin.read()
     print(json.dumps(envelope(data={"argv": sys.argv[1:], "stdin": stdin_text}),
                      ensure_ascii=False))
+elif mode == "env":
+    print(json.dumps(envelope(data={
+        "literal": os.environ.get("BOSS_MCP_LITERAL_ARGV"),
+    })))
 elif mode == "sleep":
     time.sleep(30)
 elif mode == "overflow":
@@ -101,7 +105,8 @@ CANCEL_START = (
 SPAWN = (
     "            proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,",
     "                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,",
-    '                                    start_new_session=os.name == "posix", shell=False)',
+    '                                    start_new_session=os.name == "posix", shell=False,',
+    "                                    env=_child_env())",
     "        except OSError:",
     '            return failure("CLI_ERROR", "上游 CLI 不可执行，请检查 BOSS_CLI_BIN")',
     "        except ValueError:",
@@ -175,6 +180,15 @@ REDACT_ENVELOPE = (
     "    if isinstance(value, list):",
     "        return [_redact_envelope_values(item) for item in value]",
     "    return value",
+)
+CHILD_ENV = (
+    'MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"',
+    "def _child_env(windows: bool | None = None) -> dict[str, str] | None:",
+    "if windows is None:",
+    'windows = os.name == "nt"',
+    "if not windows:",
+    "return None",
+    'return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"}',
 )
 TERMINATE = (
     '                if os.name == "posix":',
@@ -253,6 +267,20 @@ def _check_structures() -> int:
         if fragment not in helper:
             raise ValueError(f"boss_cli.py 的 _redact_envelope_values 缺少：{fragment}")
         checked += 1
+    child_env = None
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "_child_env":
+            child_env = ast.get_source_segment(source, node)
+            break
+    if child_env is None:
+        raise ValueError("boss_cli.py 缺少 _child_env")
+    if CHILD_ENV[0] not in source:
+        raise ValueError(f"boss_cli.py 缺少：{CHILD_ENV[0]}")
+    checked += 1
+    for fragment in CHILD_ENV[1:]:
+        if fragment not in child_env:
+            raise ValueError(f"boss_cli.py 的 _child_env 缺少：{fragment}")
+        checked += 1
     return checked
 
 
@@ -330,6 +358,37 @@ def _argv_checks(probe: _Probe) -> int:
     result = probe.call(tool, "argv", args=("status", "extra"), stdin="你好")
     checked += _expect_value(result.data["argv"], ["--json", "status", "extra"], "工具参数拼接")
     checked += _expect_value(result.data["stdin"], "你好", "stdin 写入子进程")
+    return checked
+
+
+def _child_env_checks(probe: _Probe) -> int:
+    checked = _expect_value(
+        boss_cli._child_env(windows=False), None, "非 Windows 不设置字面量参数环境")
+    with patch.dict(os.environ, {"BOSS_HARNESS_PROBE": "keep", boss_cli.MCP_LITERAL_ARGV_ENV: "0"}):
+        child_env = boss_cli._child_env(windows=True)
+        copied = child_env if isinstance(child_env, dict) else {}
+        checked += _expect_value(
+            (type(child_env), child_env is not os.environ, copied.get("BOSS_HARNESS_PROBE"),
+             copied.get(boss_cli.MCP_LITERAL_ARGV_ENV)),
+            (dict, True, "keep", "1"), "Windows 字面量参数环境")
+        if isinstance(child_env, dict):
+            child_env["BOSS_HARNESS_PROBE"] = "changed"
+        checked += _expect_value(
+            (os.environ.get("BOSS_HARNESS_PROBE"), os.environ.get(boss_cli.MCP_LITERAL_ARGV_ENV)),
+            ("keep", "0"), "Windows 字面量参数环境不修改原环境")
+
+    tool = probe.tool()
+    with patch.object(
+        boss_cli,
+        "_child_env",
+        side_effect=lambda: {**os.environ, boss_cli.MCP_LITERAL_ARGV_ENV: "1"},
+    ):
+        result = probe.call(tool, "env")
+    checked += _expect_value(
+        (result.ok, result.data),
+        (True, {"literal": "1"}),
+        "Popen 向子进程传递字面量参数环境",
+    )
     return checked
 
 
@@ -804,6 +863,7 @@ def _behavior_checks() -> int:
         probe = _Probe(directory)
         checked = 0
         checked += _argv_checks(probe)
+        checked += _child_env_checks(probe)
         checked += _cancel_checks(probe)
         checked += _process_stop_checks(probe)
         checked += _output_checks(probe)

@@ -10,7 +10,7 @@ const TIME_LIMIT = 64;
 const MODEL_DISABLED_CODE = "MODEL_DISABLED";
 
 const STATES: ReadonlySet<string> = new Set(["unchecked", "checking", "ready", "failed", "blocked", "disabled"]);
-const BROWSER_SOURCES: ReadonlySet<string> = new Set(["inherit", "auto", "existing-browser", "stored-cookie"]);
+const BROWSER_SOURCES: ReadonlySet<string> = new Set(["inherit", "auto", "existing-browser", "stored-cookie", "httpx-only"]);
 /** 内核 `_auth_state()` 的取值集合；设置页把它当普通对象的键查询标签，未知值一律拒绝。 */
 const AUTH_STATES: ReadonlySet<string> = new Set(["complete", "partial", "broken", "missing", "unknown"]);
 const TEXT_FIELDS = ["provider", "model", "binarySource"] as const;

@@ -191,8 +191,10 @@ PAUSE_CODES = frozenset({
 #: 显式指定上游二进制的环境变量（最高优先级）。
 BINARY_ENV = "BOSS_CLI_BIN"
 BROWSER_SOURCE_ENV = "BOSS_HARNESS_BROWSER_SOURCE"
+#: 仅 Windows 子进程需要的上游字面量参数标记。
+MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"
 #: 只传给上游 `--browser-source` 的取值；`inherit` 是本地“不覆盖”别名，不得进入 argv。
-BROWSER_SOURCE_VALUES = frozenset({"auto", "existing-browser", "stored-cookie"})
+BROWSER_SOURCE_VALUES = frozenset({"auto", "existing-browser", "stored-cookie", "httpx-only"})
 BROWSER_SOURCE_INHERIT = "inherit"
 BROWSER_SOURCE_CHOICES = BROWSER_SOURCE_VALUES | {BROWSER_SOURCE_INHERIT}
 
@@ -217,6 +219,16 @@ def resolve_browser_source_override(value: str | None = None) -> str | None:
         choices = ", ".join(sorted(BROWSER_SOURCE_CHOICES))
         raise ValueError(f"{BROWSER_SOURCE_ENV} 必须是以下值之一：{choices}")
     return normalized
+
+
+def _child_env(windows: bool | None = None) -> dict[str, str] | None:
+    """Windows 下告知上游跳过 Click 的控制台参数展开，保持 argv 字面量。"""
+    if windows is None:
+        windows = os.name == "nt"
+    if not windows:
+        return None
+    return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"}
+
 
 _HERE = Path(__file__).resolve()
 #: 仓库根（harness/src/boss_harness/tools/ -> 上溯四级）。
@@ -323,7 +335,8 @@ class BossCliTool:
         try:
             proc = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    start_new_session=os.name == "posix", shell=False)
+                                    start_new_session=os.name == "posix", shell=False,
+                                    env=_child_env())
         except OSError:
             return failure("CLI_ERROR", "上游 CLI 不可执行，请检查 BOSS_CLI_BIN")
         except ValueError:
@@ -739,7 +752,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 "geek_id": _non_blank_string("推荐卡片 encryptGeekId"),
                 "job_id": _non_blank_string("推荐卡片 encryptJobId"),
                 "expect_id": _non_blank_string("推荐卡片 expectId"),
-                "lid": _non_blank_string("推荐卡片 lid"),
+                "lid": {"type": "string", "description": "推荐卡片 lid（平台可能为空串）"},
                 "security_id": _non_blank_string("推荐卡片 securityId"),
                 "message": _non_blank_string("打招呼内容文本"),
             },
@@ -765,6 +778,9 @@ TOOLS: tuple[dict[str, Any], ...] = (
 
 READ_ONLY_TOOLS = tuple(tool for tool in TOOLS if not tool.get("requires_approval"))
 
+#: 上游允许为空的必填字段；`lid` 只作访问上下文，平台可能返回空串。
+_EMPTY_ALLOWED_REQUIRED = frozenset({("boss_hr_greet", "lid")})
+
 
 def validate_arguments(name: str, arguments: dict[str, Any]) -> None:
     """校验允许清单声明的 JSON Schema 子集，拒绝隐式类型转换。"""
@@ -776,7 +792,11 @@ def validate_arguments(name: str, arguments: dict[str, Any]) -> None:
     if not isinstance(arguments, dict) or set(arguments) - set(properties):
         raise ValueError("工具参数包含未知字段或不是对象")
     for key in schema["required"]:
-        if key not in arguments or (isinstance(arguments[key], str) and not arguments[key].strip()):
+        if key not in arguments or (
+            isinstance(arguments[key], str)
+            and not arguments[key].strip()
+            and (name, key) not in _EMPTY_ALLOWED_REQUIRED
+        ):
             raise ValueError(f"缺少有效参数：{key}")
     for key, value in arguments.items():
         _validate_value(key, value, properties[key])
