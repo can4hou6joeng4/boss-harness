@@ -3,7 +3,7 @@
 
 `context/read` 在无运行回合时构造预览请求并返回预算投影；带 `input` / `model` /
 `skillIds` / `attachmentIds` 时标记 `requestSource=preview` 且只影响该次预览。
-`context/instructions/read` 只读有界正文、空工作区返回 `empty`。`thread/export`
+`context/instructions/read` 只读有界正文与原始字节摘要、空工作区返回 `empty`。`thread/export`
 支持 markdown / json / html，默认省略工具结果明文，按凭据、环境变量、路径与个人信息
 四类计数脱敏。这里在临时工作区与状态目录中真实构造 `ApplicationService`
 （`provider=none`），写入说明、回合与带凭据的消息，逐项验证投影、脱敏与拒绝分支；
@@ -291,19 +291,25 @@ def _instructions_checks() -> int:
         try:
             empty = service.on_context_instructions_read(None)
             checked += _expect_value(set(empty), {"path", "pathPreferred", "content", "status",
-                                                  "limitBytes", "bytes"}, "空说明键")
+                                                  "limitBytes", "bytes", "digest"}, "空说明键")
             checked += _expect_value((empty["path"], empty["pathPreferred"], empty["content"],
-                                      empty["status"], empty["limitBytes"], empty["bytes"]),
+                                      empty["status"], empty["limitBytes"], empty["bytes"],
+                                      empty["digest"]),
                                      (".boss-harness/CONTEXT.md", ".boss-harness/CONTEXT.md", "",
-                                      "empty", 8192, None), "空说明投影")
+                                      "empty", 8192, None, None), "空说明投影")
             checked += _expect_error(lambda: service.on_context_instructions_read({"extra": 1}),
                                      "context/instructions/read 不接受参数", "说明读取参数")
-            written = service.on_context_instructions_write({"content": "招聘助手说明"})
+            content = "招聘助手说明"
+            written = service.on_context_instructions_write(
+                {"content": content, "expectedDigest": None})
+            digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
             checked += _expect_value(written, {"path": ".boss-harness/CONTEXT.md", "bytes": 18,
-                                               "status": "loaded", "limitBytes": 8192}, "说明写入")
+                                               "status": "loaded", "limitBytes": 8192,
+                                               "digest": digest}, "说明写入")
             read = service.on_context_instructions_read({})
-            checked += _expect_value((read["content"], read["status"], read["bytes"]),
-                                     ("招聘助手说明", "loaded", 18), "说明回读")
+            checked += _expect_value((read["content"], read["status"], read["bytes"],
+                                      read["digest"]),
+                                     (content, "loaded", 18, digest), "说明回读")
         finally:
             service.close()
 
@@ -322,11 +328,12 @@ def _instructions_checks() -> int:
             read = service.on_context_instructions_read({})
             checked += _expect_value(
                 (read["path"], read["pathPreferred"], read["content"],
-                 read["status"], read["bytes"]),
+                 read["status"], read["bytes"], read["digest"]),
                 (".boss-harness/CONTEXT.md", ".boss-harness/CONTEXT.md", "",
-                 "unreadable", None), "祖先链接说明读取")
+                 "unreadable", None, None), "祖先链接说明读取")
             checked += _expect_rpc(
-                lambda: service.on_context_instructions_write({"content": "篡改"}),
+                lambda: service.on_context_instructions_write(
+                    {"content": "篡改", "expectedDigest": None}),
                 -32004, "工作区说明写入失败：目标目录不是普通目录",
                 {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"},
                 "祖先链接说明写入拒绝")

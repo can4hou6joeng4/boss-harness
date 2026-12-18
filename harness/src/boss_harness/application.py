@@ -68,7 +68,11 @@ from boss_harness.task_ownership import (queue_snapshot, recovery_policy,
                                          turn_snapshot, user_message_refs)
 from boss_harness.turn_limits import model_request_limit, model_request_limit_from_environment
 from boss_harness.workspace_fs import directory_state
-from boss_harness.workspace_instructions import WorkspaceInstruction, WorkspaceInstructions
+from boss_harness.workspace_instructions import (
+    WorkspaceInstruction,
+    WorkspaceInstructions,
+    WorkspaceInstructionsConflict,
+)
 
 DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300.0
 #: 环境变量可被外部改写。``float()`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0
@@ -2132,12 +2136,15 @@ class ApplicationService:
         return self.workspace_instructions.read_text()
 
     def on_context_instructions_write(self, params: dict | None) -> dict:
-        """原子写入首选路径；路径、上限与符号链接约束都在内核执行。"""
+        """原子写入首选路径；摘要前置条件、路径与符号链接约束都在内核执行。"""
         params = params or {}
-        if set(params) != {"content"}:
-            raise ValueError("context/instructions/write 只接受 content")
+        if set(params) != {"content", "expectedDigest"}:
+            raise ValueError("context/instructions/write 只接受 content 与 expectedDigest")
         try:
-            return self.workspace_instructions.write_text(params.get("content"))
+            return self.workspace_instructions.write_text(
+                params.get("content"), params.get("expectedDigest"))
+        except WorkspaceInstructionsConflict as exc:
+            raise RpcError(-32004, str(exc), {"code": "WORKSPACE_INSTRUCTIONS_CONFLICT"}) from None
         except ValueError as exc:
             raise RpcError(-32004, str(exc), {"code": "WORKSPACE_INSTRUCTIONS_INVALID"}) from None
         except OSError as exc:
