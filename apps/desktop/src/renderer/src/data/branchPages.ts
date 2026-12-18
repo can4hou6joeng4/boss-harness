@@ -1,4 +1,5 @@
 import type { ThreadBranchEndpoint, TurnStatus, TurnSummary } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 const TURN_STATUSES: ReadonlySet<string> = new Set<TurnStatus>(["running", "completed", "interrupted", "blocked", "error"]);
 const TURN_ID_LIMIT = 200;
@@ -6,13 +7,15 @@ const TEXT_LIMIT = 4096;
 const MAX_DEPTH = 1_000_000;
 
 function text(value: unknown, limit: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= limit;
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= limit;
 }
 
 /** 可选文本字段：缺省按 `null` 兼容旧内核；非法值返回 `undefined`。 */
 function optionalText(value: unknown, limit: number): string | null | undefined {
   if (value === undefined || value === null) return null;
-  return typeof value === "string" && value.length <= limit ? value : undefined;
+  return typeof value === "string" && codePointLength(value) <= limit ? value : undefined;
 }
 
 /**
@@ -20,7 +23,8 @@ function optionalText(value: unknown, limit: number): string | null | undefined 
  *
  * 分支弹窗直接渲染 `turnId`、`depth`、`isLeaf` 等字段并把 `turnId` 当作切换目标；
  * `null`、缺字段或类型不符的条目会让渲染期抛错，而弹窗位于应用级错误边界内，整个
- * 界面会被替换。锚定字段、布尔标记与深度必须合法，时间与预览字段只要求字符串。
+ * 界面会被替换。锚定字段、布尔标记与深度必须合法，时间与预览字段须为码点有界的
+ * 字符串；所有长度上限均按 Unicode 码点计数，与内核 Python `len()` 一致。
  */
 export function branchEndpointOf(value: unknown): ThreadBranchEndpoint | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -57,14 +61,16 @@ export function branchEndpointOf(value: unknown): ThreadBranchEndpoint | null {
  * 分支视图 `thread/turns/list` 的回合条目校验。
  *
  * 其他会话的回合属于响应归属错误：此前被静默过滤，列表会少于内核声明且没有截断提示；
- * 现在整体拒绝。`updatedAt` 只用于展示，缺省兼容旧内核，出现时必须是字符串。
+ * 现在整体拒绝。`updatedAt` 只用于展示，缺省兼容旧内核，出现时必须是 4096 个 Unicode
+ * 码点以内的字符串。
  */
 export function branchTurnOf(value: unknown, threadId: string): TurnSummary | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (!text(raw.turnId, TURN_ID_LIMIT) || raw.threadId !== threadId) return null;
   if (typeof raw.status !== "string" || !TURN_STATUSES.has(raw.status)) return null;
-  if (raw.updatedAt !== undefined && (typeof raw.updatedAt !== "string" || raw.updatedAt.length > TEXT_LIMIT)) return null;
+  if (raw.updatedAt !== undefined
+    && (typeof raw.updatedAt !== "string" || codePointLength(raw.updatedAt) > TEXT_LIMIT)) return null;
   return raw as unknown as TurnSummary;
 }
 
