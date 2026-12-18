@@ -24,6 +24,7 @@ SETTINGS = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.startup_check import _browser_check  # noqa: E402
 from boss_harness.tools.boss_cli import (  # noqa: E402
     BROWSER_SOURCE_CHOICES,
     BROWSER_SOURCE_ENV,
@@ -219,11 +220,12 @@ def _behavior_checks() -> int:
     return checked
 
 
-def _documentation_check(scenarios: int) -> None:
+def _documentation_check(scenarios: int, startup_scenarios: int) -> None:
     """技术参考登记的浏览器来源行为场景数必须与实际执行数一致。"""
     text = _read(TECHNICAL_REFERENCE)
     fragments = (
         f"`resolve_browser_source_override`（{scenarios} 项）",
+        f"`startup_check._browser_check()`（{startup_scenarios} 项）",
         "启动提示必须列出 `BROWSER_SOURCE_CHOICES` 的全部取值",
         "四种合法值",
         "上游允许值集合恰好四个",
@@ -231,6 +233,23 @@ def _documentation_check(scenarios: int) -> None:
     missing = [fragment for fragment in fragments if fragment not in text]
     if missing:
         raise ValueError("技术参考与浏览器来源检查不一致：" + "、".join(missing))
+
+
+def _startup_behavior_checks() -> int:
+    valid = _with_env("httpx-only", _browser_check)
+    checked = _expect_value(
+        (valid.get("name"), valid.get("status"), valid.get("code")),
+        ("browserSource", "ok", "BROWSER_SOURCE_VALID"),
+        "启动自检接受 httpx-only",
+    )
+    invalid = _with_env("other", _browser_check)
+    checked += _expect_value(
+        (invalid.get("name"), invalid.get("status"), invalid.get("code"),
+         "httpx-only" in invalid.get("hint", "")),
+        ("browserSource", "error", "BROWSER_SOURCE_INVALID", True),
+        "启动自检拒绝非法来源",
+    )
+    return checked
 
 
 def check_browser_source() -> tuple[int, int]:
@@ -268,8 +287,9 @@ def check_browser_source() -> tuple[int, int]:
     checked += _expect(DESKTOP_FRAGMENTS, _read(REPORT) + _read(SETTINGS), "桌面连接报告")
     checked += _expect(SETTINGS_FRAGMENTS, _read(SETTINGS), "桌面连接设置")
     behaviors = _behavior_checks()
-    _documentation_check(behaviors)
-    return 1, checked + behaviors
+    startup_behaviors = _startup_behavior_checks()
+    _documentation_check(behaviors, startup_behaviors)
+    return 1, checked + behaviors + startup_behaviors
 
 
 def main() -> int:

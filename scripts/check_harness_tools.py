@@ -426,6 +426,49 @@ class _StubBridge:
         return self._available
 
 
+class _RecordingBridge:
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple, dict]] = []
+
+    def call(self, *args, **kwargs) -> ToolResult:
+        self.calls.append((args, kwargs))
+        return ToolResult(ok=True, command="boss_hr_greet")
+
+
+def _greet_handler_checks(handlers) -> int:
+    checked = 0
+    base = {
+        "geek_id": "g",
+        "job_id": "j",
+        "expect_id": "e",
+        "security_id": "s",
+        "message": "hello",
+    }
+    for label, lid, expected_lid in (
+        ("空 lid", "", "--lid="),
+        ("空白 lid", "   ", "--lid=   "),
+    ):
+        bridge = _RecordingBridge()
+        result = handlers["boss_hr_greet"](bridge, {**base, "lid": lid})
+        expected = (
+            "hr",
+            "greet",
+            "--geek-id=g",
+            "--job-id=j",
+            "--expect-id=e",
+            expected_lid,
+            "--security-id=s",
+            "--message=hello",
+            "--yes",
+        )
+        checked += _expect_value(
+            (result.ok, bridge.calls),
+            (True, [(expected, {})]),
+            f"boss_hr_greet handler 接收{label}并传递 {expected_lid}",
+        )
+    return checked
+
+
 def _bundle_checks() -> int:
     # 实际组装一次 ToolBundle：定义顺序、schema 快照、审批标记、校验闭包与回调
     # 都必须在组合阶段就固定，而不是只靠 bundle.py 的静态片段。
@@ -686,6 +729,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(set(handlers), set(names), "处理函数覆盖")
     checked += _expect_value(all(callable(handler) for handler in handlers.values()), True,
                              "处理函数可调用")
+    checked += _greet_handler_checks(handlers)
     checked += _expect_value(approval_required_tools(), frozenset({"boss_hr_greet"}),
                              "审批工具集")
 
@@ -713,6 +757,7 @@ def _documentation_check(scenarios: int, total: int, read_only: int) -> None:
         "四种上游值",
         f"工具名必须恰为 {total} 个已登记名称且不重复，其中 {read_only} 个只读",
         "`boss_hr_greet` 的 `lid` 允许空串",
+        "调用真实 `boss_hr_greet` handler 并断言 `--lid=` / `--lid=   `",
         "`BOSS_MCP_LITERAL_ARGV=1`",
     )
     missing = [fragment for fragment in fragments if fragment not in text]

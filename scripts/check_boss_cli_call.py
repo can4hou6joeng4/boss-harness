@@ -354,6 +354,18 @@ def _argv_checks(probe: _Probe) -> int:
     result = probe.call(tool, "argv")
     checked += _expect_value(result.data["argv"], ["--json", "--browser-source", "existing-browser",
                                                    "status"], "浏览器来源参数拼接")
+    tool = probe.tool(browser_source="httpx-only")
+    checked += _expect_value(
+        (tool.browser_source, tool.browser_source_policy),
+        ("httpx-only", "httpx-only"),
+        "httpx-only 浏览器来源策略",
+    )
+    result = probe.call(tool, "argv")
+    checked += _expect_value(
+        result.data["argv"],
+        ["--json", "--browser-source", "httpx-only", "status"],
+        "httpx-only 浏览器来源参数拼接",
+    )
     tool = probe.tool()
     result = probe.call(tool, "argv", args=("status", "extra"), stdin="你好")
     checked += _expect_value(result.data["argv"], ["--json", "status", "extra"], "工具参数拼接")
