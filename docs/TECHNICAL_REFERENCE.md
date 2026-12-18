@@ -343,7 +343,9 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_approval.py`
 
-`scripts/check_approval.py` 核对审批裁决边界：`application.py` 的请求必须只有 `approvalId` 与有界 `approved`，遍历活动 runner 时调用持久回调，并将服务端请求取消与恢复 / 执行中回执分开；`agent.py` 只在未裁决、未取消且未过期时接受决定，并在回合清理时丢弃待决集合；`session.py` 必须校验审批 id 格式、索引唯一性、归档与 owner 状态、重复冲突和到期判定。脚本是源码扫描，不执行工具或验证真实用户裁决。
+`scripts/check_approval.py` 核对审批裁决边界与双向审批请求的登记竞态。结构侧固定 3 个模块的 79 项约束：`application.py` 的请求必须只有 `approvalId` 与有界 `approved`，遍历活动 runner 时调用持久回调，并将服务端请求取消与恢复 / 执行中回执分开；双向 `item/tool/requestApproval` 必须先由 `JsonRpcServer.request` 写出并登记 `_server_approvals`，随后调用 `runner.approval_settled` 复查，已裁决、已过期或失效时立即摘除映射并 `cancel_request` 后返回；反向断言禁止把复查提前到登记之前、禁止在复查分支调用 `resolve_approval` / `decide_approval` 或写入裁决，并保留 `toolCall/completed` 清理与完成回调的无效响应过期路径。`agent.py` 的 `approval_settled` 必须与 `resolve_approval` / `expire_approval` 使用同一 `_approval_lock`，只读判断等待项是否已缺失或已有裁决，不得写入裁决或唤醒等待方；`agent.py` 仍只在未裁决、未取消且未过期时接受决定，并在回合清理时丢弃待决集合；`session.py` 必须校验审批 id 格式、索引唯一性、归档与 owner 状态、重复冲突和到期判定。
+
+行为侧在临时工作区真实构造 `ApplicationService` 与 `TurnRunner`（`provider=none`、合成审批工具，不访问模型、招聘平台或凭据），用事件闸门固定时序：映射登记前在服务端写帧窗口裁决，放行后必须立即取消请求，不得等到工具完成；映射登记后、复查前裁决，映射与待答请求必须立刻消费，复查只做无副作用清理；`Future` 在完成回调注册前收到立即回应时，批准与拒绝分别持久化后再执行或阻止，无效响应与客户端取消一律过期且不授权；另覆盖审批超时、等待中中断、相同 / 相反重复裁决、结果未知与无泄漏。共 79 项结构、68 项行为。
 
 ### `check_approval_item.py`
 
@@ -1842,7 +1844,7 @@ RPC 客户端可通过 `thread/item/result/read`，传入 `threadId`、`itemId`�
 
 注册时只接受根为 object 的受限 JSON Schema 子集：`type`（单类型）、`properties`、`required`、`additionalProperties`（布尔）、`enum`、`anyOf`、数值上下界、`minLength` / `maxLength`、`pattern`（Python `re.search`）、`items`、`minItems` / `maxItems` 与 `uniqueItems`；`description`、`title`、`default` 仅作注释，不参与校验。`$ref`、`oneOf`、`allOf` 等关键字在注册时直接拒绝。规范化 schema 快照上限为 128 KiB，嵌套 schema 不超过 32 层；参数在运行期上限为 1 MiB，JSON 深度不超过 64、节点不超过 32768，非有限浮点、循环引用和非字符串键都会被拒绝。`tool/list` 投影与执行校验使用同一份规范化 schema。运行期只做校验，不填 `default`，也不做隐式标量转换；只有规则要求 `object` 或 `array` 且传入字符串时，才会尝试把该字符串解码为 JSON 结构，解码结果仍须完整通过同一 schema。需要“非空白”语义的必填字符串应显式声明 `minLength: 1` 与 `pattern: \S`；默认招聘工具即按此约定声明，使模型请求、`tool/list` 与执行前校验保持一致。
 
-逐次审批在会话 JSONL 中保存审批 ID、期限、已校验参数摘要与裁决；`approval/list` 只返回未过期的待审批摘要，不返回原始参数，默认最多 100 条（上限 200），并可附可选 `threadCounts` 按会话统计全部待审批数量，不受列表上限影响，旧内核缺省该字段。工具名或条目 id 去空白后为空、超过 200 字符的损坏审批不进入索引、列表或计数，避免持久总数大于通知面板中可处理的条目。桌面渲染真实会话的审批卡时，缺少有效审批 ID 的记录不可提交并提示刷新会话核对，不会退回示例模式的本地裁决；审批结论仍须结合工具结果核对。`approval/respond` 会先持久化裁决，再唤醒仍活动的执行器；相同裁决重试幂等，相反裁决返回冲突。进程退出后，未过期审批仍可读取和裁决，但原回合会保持中断。恢复后的拒绝、过期会以 `not_executed` 收尾；恢复后的批准只记录批准事实，也以 `not_executed` 结束，旧工具不会被重放。若仍需该操作，用户须明确发起新回合并重新审批。归档会使未决审批过期，删除后旧审批 ID 不再有效。
+逐次审批在会话 JSONL 中保存审批 ID、期限、已校验参数摘要与裁决；`approval/list` 只返回未过期的待审批摘要，不返回原始参数，默认最多 100 条（上限 200），并可附可选 `threadCounts` 按会话统计全部待审批数量，不受列表上限影响，旧内核缺省该字段。工具名或条目 id 去空白后为空、超过 200 字符的损坏审批不进入索引、列表或计数，避免持久总数大于通知面板中可处理的条目。桌面渲染真实会话的审批卡时，缺少有效审批 ID 的记录不可提交并提示刷新会话核对，不会退回示例模式的本地裁决；审批结论仍须结合工具结果核对。`approval/respond` 会先持久化裁决，再唤醒仍活动的执行器；相同裁决重试幂等，相反裁决返回冲突。双向连接的 `item/tool/requestApproval` 在登记审批 id 与服务端请求映射后立即复查执行器是否已裁决；若已裁决或已失效，就摘除映射并取消未决请求，避免等待到请求超时。撤销服务端请求只清理待答状态，不代表批准。进程退出后，未过期审批仍可读取和裁决，但原回合会保持中断。恢复后的拒绝、过期会以 `not_executed` 收尾；恢复后的批准只记录批准事实，也以 `not_executed` 结束，旧工具不会被重放。若仍需该操作，用户须明确发起新回合并重新审批。归档会使未决审批过期，删除后旧审批 ID 不再有效。
 
 默认招聘工具组合支持 `ApplicationService(prompt_preamble="...")` 只替换系统提示的身份段，默认工具说明、招聘规则、静态外部上下文边界和只读限制仍由内核组装；工作区说明、技能正文与附件作为非系统用户消息进入模型输入，不进入 `system`。默认路径仍启用平台连接检查及官方登录 host API。身份文本只接受非空、无控制字符且不超过 16 KiB 的 UTF-8 文本，不写入会话或事件。自定义 `ToolBundle` 的完整 `system_prompt` 作为 `tools` 分节整体进入系统提示，没有可推断的身份分段，因此与 `prompt_preamble` 同时传入会明确拒绝；需要完全自定义提示时应自行提供完整 bundle。
 
