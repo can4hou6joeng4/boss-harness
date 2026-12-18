@@ -15,9 +15,9 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
+from queue import SimpleQueue
 from typing import Any
 
 from boss_harness.context import ContextBudgetExceeded, messages_from_items, request_fingerprint
@@ -94,6 +94,96 @@ class ToolCompletionNotificationError(RuntimeError):
 
 class _ParallelUnavailable(RuntimeError):
     """并行批次在任何调用落库或 handler 启动前即无法获得独立工具桥。"""
+
+
+class _ParallelTask:
+    """一次并行工具调用的结果槽。"""
+
+    def __init__(self) -> None:
+        self._done = threading.Event()
+        self._value: Any = None
+        self._error: BaseException | None = None
+
+    def complete(self, value: Any) -> None:
+        self._value = value
+        self._done.set()
+
+    def fail(self, error: BaseException) -> None:
+        self._error = error
+        self._done.set()
+
+    def result(self) -> ToolResult:
+        self._done.wait()
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+class _ParallelExecutor:
+    """只属于单个并行批次的 daemon worker 池。
+
+    不把 worker 交给会在解释器退出时全局 join 的执行器。不可取消的 handler 可以
+    拖住回合 worker，但关闭预算返回后不会把解释器退出一并卡住；线程数始终受
+    max_workers 约束并在批次收尾时停止。
+    """
+
+    def __init__(self, max_workers: int) -> None:
+        self._max_workers = max_workers
+        self._work: SimpleQueue[Any] = SimpleQueue()
+        self._threads: list[threading.Thread] = []
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def __enter__(self) -> "_ParallelExecutor":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.shutdown()
+
+    def _run(self) -> None:
+        while True:
+            item = self._work.get()
+            if item is None:
+                return
+            function, args, task = item
+            try:
+                task.complete(function(*args))
+            except BaseException as error:
+                task.fail(error)
+
+    def submit(self, function: Callable[..., ToolResult], *args: Any) -> _ParallelTask:
+        task = _ParallelTask()
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("并行工具执行器已关闭")
+            if len(self._threads) < self._max_workers:
+                worker = threading.Thread(
+                    target=self._run,
+                    name=f"tool-parallel-{len(self._threads) + 1}",
+                    daemon=True,
+                )
+                self._threads.append(worker)
+                try:
+                    worker.start()
+                except BaseException:
+                    if worker.ident is None:
+                        self._threads.remove(worker)
+                    raise
+            self._work.put((function, args, task))
+        return task
+
+    def shutdown(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            threads = tuple(self._threads)
+        for _ in threads:
+            self._work.put(None)
+        current = threading.current_thread()
+        for worker in threads:
+            if worker is not current and worker.ident is not None:
+                worker.join()
 
 
 def _interrupted_tool_result(name: str) -> ToolResult:
@@ -808,7 +898,8 @@ class TurnRunner:
     ) -> list[ToolResultItem]:
         """按模型顺序 prepare，有界并发 handler，按模型顺序落 finish。
 
-        在途 handler 不超过 worker 上限，工具桥按需创建并在批内复用，每个至多关闭一次。
+        在途 handler 不超过 worker 上限，批内 worker 为 daemon 线程且不参与解释器退出时的
+        全局 join；工具桥按需创建并在批内复用，每个至多关闭一次。
         prepare 惰性进行：仅在有空闲槽位即将派发时才运行钩子并落 start；拒绝、暂停或取消
         后未 prepare 的调用与串行一致只经 `_skip_calls` 收尾；异常时先收尾已 prepare 的调用
         再传播。额外工具桥创建失败后本批不再重试。只有首个工具桥创建失败时抛出
@@ -843,11 +934,11 @@ class TurnRunner:
         try:
             results: list[ToolResultItem] = []
             limit = min(self._parallel_max_workers, len(calls))
-            # 已 prepare 但尚未 finalize 的调用：index -> (prepared, future|None, bridge|None, early outcome|None)
-            pending: dict[int, tuple[_PreparedTool | ToolResultItem, Future[ToolResult] | None, Any, ToolResult | None]] = {}
+            # 已 prepare 但尚未 finalize 的调用：index -> (prepared, task|None, bridge|None, early outcome|None)
+            pending: dict[int, tuple[_PreparedTool | ToolResultItem, _ParallelTask | None, Any, ToolResult | None]] = {}
             next_index = 0
             stopped = False
-            with ThreadPoolExecutor(max_workers=limit) as executor:
+            with _ParallelExecutor(max_workers=limit) as executor:
                 try:
                     for index in range(len(calls)):
                         while (not stopped and next_index < len(calls)

@@ -1,3 +1,10 @@
+## 0.2.0-rc.1342 - 2026-12-18
+
+- 并行工具执行不再阻塞内核关闭（[Issue #4802](https://github.com/can4hou6joeng4/boss-harness/issues/4802)）：`TurnRunner._execute_parallel_batch` 不再依赖解释器退出时全局 join 的 `ThreadPoolExecutor`，改用批内独占、受 `parallel_max_workers` 约束的 daemon worker 池与 `SimpleQueue`。阻塞或不可取消的并行 handler 仍会让对应回合 worker 占用 provider、工具桥与状态目录，但 `close()` 仍按共享两秒期限返回，解释器退出也不会等待这些 worker；批次正常结束、取消或异常收尾后 worker 随批次停止，不跨批次累积线程。正常并行调度、源顺序结果 / 通知 / 落库、取消传播与异常收敛语义保持不变。
+- 回归与文档：`scripts/check_turn_stream.py` 与 `scripts/check_shutdown.py` 扩展结构防护、真实并行 handler 行为与子进程退出探针，覆盖 `close()` 的 `1.5–2.5` 秒严格窗口、子进程启动到退出 `3.5` 秒上界、状态目录所有权、有界 daemon worker、取消 / 普通异常 / `BaseException` 收尾、强杀后重开状态目录并把遗留工具结算为 `outcome_unknown`，以及隔离变异旧 `ThreadPoolExecutor` 与 `close()` 末尾 `sleep(5)` 时的失败；同步 `docs/TECHNICAL_REFERENCE.md` 的关闭与并行工具契约。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_turn_stream.py`（251 项）、`scripts/check_shutdown.py`（107 项中止与等待防护、70 个行为场景）、`scripts/check_harness_tools.py`（14 个工具、106 个行为场景）、`scripts/check_process_io.py`（105 项）、`scripts/check_tool_results.py`（5 个常量、54 项防护、123 项行为对照）、`scripts/check_execution_status.py`（37 项）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；另以 Python 3.10 编译 `agent.py` 与两项检查脚本通过。本机实测并行 `close()` 约 2.01 秒、子进程启动到退出约 2.22 秒；`close()` 末尾注入 `sleep(5)` 后按预期以「超过期限上限（7.02 秒）」失败，回退旧 `ThreadPoolExecutor` 后子进程探针按预期在 4.0 秒超时。仅使用离线 provider、临时目录与合成 handler，未调用真实模型或招聘平台；未执行完整 `npm run check`、`npm run typecheck`、`npm run build` 与真实 Electron 桌面验收。
+- 源码候选更新为 npm `0.2.0-rc.1342` 和 Python `0.2.0rc1342`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1325 - 2026-12-18
 
 - 延迟推送先忽略已销毁窗口（[Issue #4904](https://github.com/can4hou6joeng4/boss-harness/issues/4904)）：`sendToTrustedMainFrameWhenLoaded()` 此前在检查窗口销毁状态前就读取 `window.webContents.isLoadingMainFrame()`。Electron 45.7.0 中窗口销毁后访问 `window.webContents` 会抛出 `TypeError: Object has been destroyed`，与“销毁窗口不会抛出”的文档承诺不符。现在先检查 `window.isDestroyed()`，在 `try/catch` 中获取 `webContents`，再检查其销毁状态，并在注册、加载查询与 `did-finish-load` 交付全程复用同一引用；销毁竞态下静默返回，不注册监听、不发送。

@@ -164,6 +164,21 @@ TOOL_NAME_FRAGMENTS = (
     "return message if blocks == message.blocks else replace(message, blocks=blocks)",
     "assistant = _wire_tool_names(candidate)",
 )
+# 并行批次的 worker 必须由批内独占的 daemon 执行器管理：解释器退出时只 join
+# 非 daemon 线程，不能再把 handler 交给 concurrent.futures 的全局退出等待。
+PARALLEL_FRAGMENTS = (
+    "from queue import SimpleQueue",
+    "class _ParallelTask:",
+    "class _ParallelExecutor:",
+    "self._work: SimpleQueue[Any] = SimpleQueue()",
+    "if len(self._threads) < self._max_workers:",
+    "daemon=True,",
+    "except BaseException as error:\n                task.fail(error)",
+    "for _ in threads:\n            self._work.put(None)",
+    "with _ParallelExecutor(max_workers=limit) as executor:",
+)
+GATE_SECONDS = 5
+SLOTS = ("a", "b", "c")
 
 
 sys.path.insert(0, str(ROOT / "harness/src"))
@@ -180,6 +195,11 @@ from boss_harness.session import SessionStore  # noqa: E402
 from boss_harness.tool_schema import canonical_schema, validated_arguments  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
 from boss_harness.usage import summarize_usage  # noqa: E402
+
+PARALLEL_SCHEMA = canonical_schema({
+    "type": "object", "properties": {"slot": {"type": "string"}},
+    "required": ["slot"], "additionalProperties": False,
+})
 
 
 def _expect_value(actual, expected, label: str) -> int:
@@ -606,6 +626,93 @@ def _attempt_behavior() -> int:
     return checked
 
 
+class _ParallelBridge:
+    def __init__(self) -> None:
+        self.cancel_event = None
+        self.closes = 0
+
+    def close(self) -> None:
+        self.closes += 1
+
+
+class _ParallelProvider:
+    """第一轮返回一批并行工具调用，第二轮以普通文本收尾。"""
+
+    id = "probe"
+
+    def __init__(self, calls: tuple[ToolCallBlock, ...]) -> None:
+        self._calls = calls
+        self.requests = []
+
+    def stream(self, request):
+        self.requests.append(request)
+        yield StreamEvent(type="start")
+        if len(self.requests) == 1:
+            for index, call in enumerate(self._calls):
+                yield StreamEvent(type="toolcall_end", content_index=index, tool_call=call)
+            yield StreamEvent(type="done", reason="tool_use",
+                              message=AssistantMessage(blocks=self._calls, stop_reason="tool_use"))
+            return
+        yield StreamEvent(type="text_delta", content_index=0, delta="done")
+        yield StreamEvent(type="done", reason="stop",
+                          message=AssistantMessage(blocks=(TextBlock(text="done"),), stop_reason="stop"))
+
+
+def _parallel_calls(slots: tuple[str, ...] = SLOTS) -> tuple[ToolCallBlock, ...]:
+    return tuple(ToolCallBlock(id=f"call-{slot}", name=f"probe_{slot}", arguments={"slot": slot})
+                 for slot in slots)
+
+
+def _parallel_specs(slots: tuple[str, ...] = SLOTS) -> tuple[ToolSpec, ...]:
+    return tuple(ToolSpec(name=f"probe_{slot}", description="probe",
+                          input_schema=json.loads(PARALLEL_SCHEMA)) for slot in slots)
+
+
+def _parallel_runner(store: SessionStore, provider: _ParallelProvider, handlers, notices: list,
+                     bridges: list) -> agent.TurnRunner:
+    def bridge_factory() -> _ParallelBridge:
+        bridge = _ParallelBridge()
+        bridges.append(bridge)
+        return bridge
+
+    return agent.TurnRunner(
+        sessions=store, tool_bridge=_ParallelBridge(), handlers=handlers, provider=provider,
+        config=ModelConfig(provider="openai", model="probe"),
+        notify=lambda method, params=None: notices.append((method, params)),
+        tools=_parallel_specs(),
+        validate_arguments=lambda tool, args: validated_arguments(PARALLEL_SCHEMA, args),
+        execution_modes={f"probe_{slot}": "parallel" for slot in SLOTS},
+        parallel_bridge_factory=bridge_factory,
+        parallel_bridge_close=lambda bridge: bridge.close(),
+        parallel_max_workers=2, max_model_requests=4)
+
+
+def _prepare_turn(store: SessionStore, runner: agent.TurnRunner) -> tuple[str, threading.Event]:
+    thread_id = store.create("probe")["id"]
+    runner.turn_id = "turn-probe"
+    store.record_turn(thread_id, "turn-probe", "running")
+    runner.append_user(thread_id, "probe")
+    return thread_id, threading.Event()
+
+
+def _drive_parallel_turn(runner: agent.TurnRunner, thread_id: str, cancel: threading.Event):
+    outcome: dict = {}
+
+    def drive() -> None:
+        try:
+            outcome["status"] = runner.run(thread_id, cancel)
+        except BaseException as error:
+            outcome["error"] = error
+
+    driver = threading.Thread(target=drive, name="parallel-test-driver", daemon=True)
+    driver.start()
+    return driver, outcome
+
+
+def _parallel_tool_items(store: SessionStore, thread_id: str) -> tuple[dict, ...]:
+    return tuple(item for item in store.read_items(thread_id) if item.get("kind") == "toolCall")
+
+
 def _run_turn(tool_name: str):
     schema = canonical_schema({"type": "object", "properties": {"keyword": {"type": "string"}},
                                "required": ["keyword"], "additionalProperties": False})
@@ -963,6 +1070,309 @@ def _prefix_behavior() -> int:
     return checked
 
 
+def _parallel_normal_behavior() -> int:
+    checked = 0
+    calls = _parallel_calls()
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        started = {slot: threading.Event() for slot in SLOTS}
+        release = {slot: threading.Event() for slot in SLOTS}
+        finished = {slot: threading.Event() for slot in SLOTS}
+        calls_made = {slot: 0 for slot in SLOTS}
+        state_lock = threading.Lock()
+        active = 0
+        peak = 0
+        release["c"].set()
+
+        def handler(_bridge, arguments):
+            nonlocal active, peak
+            slot = arguments["slot"]
+            with state_lock:
+                calls_made[slot] += 1
+                active += 1
+                peak = max(peak, active)
+            started[slot].set()
+            release[slot].wait(GATE_SECONDS)
+            with state_lock:
+                active -= 1
+            finished[slot].set()
+            return ToolResult(ok=True, command=f"probe_{slot}", data={"slot": slot})
+
+        provider = _ParallelProvider(calls)
+        notices: list = []
+        bridges: list[_ParallelBridge] = []
+        runner = _parallel_runner(store, provider, {f"probe_{slot}": handler for slot in SLOTS},
+                                  notices, bridges)
+        thread_id, cancel = _prepare_turn(store, runner)
+        driver, outcome = _drive_parallel_turn(runner, thread_id, cancel)
+        try:
+            first = started["a"].wait(GATE_SECONDS) and started["b"].wait(GATE_SECONDS)
+            checked += _expect_value(first, True, "并行批次前两个调用同时启动")
+            with state_lock:
+                first_wave = (started["c"].is_set(), active, peak, dict(calls_made))
+            checked += _expect_value(
+                first_wave, (False, 2, 2, {"a": 1, "b": 1, "c": 0}), "并行上限与后续调用未提前派发")
+            workers = tuple(sorted((thread.name, thread.daemon) for thread in threading.enumerate()
+                                   if thread.name.startswith("tool-parallel-")))
+            checked += _expect_value(
+                workers, (("tool-parallel-1", True), ("tool-parallel-2", True)),
+                "并行 worker 名称、数量与守护属性")
+            release["b"].set()
+            checked += _expect_value(
+                (finished["b"].wait(GATE_SECONDS), started["c"].is_set()), (True, False),
+                "结果等待不越过源顺序屏障")
+            release["a"].set()
+            checked += _expect_value(started["c"].wait(GATE_SECONDS), True, "空闲槽位继续派发")
+            driver.join(GATE_SECONDS)
+            error_name = type(outcome["error"]).__name__ if "error" in outcome else None
+            checked += _expect_value(
+                (driver.is_alive(), outcome.get("status"), error_name),
+                (False, "completed", None), "并行回合正常完成")
+            with state_lock:
+                final_state = (active, peak, dict(calls_made))
+            checked += _expect_value(
+                final_state, (0, 2, {"a": 1, "b": 1, "c": 1}), "并行并发峰值与调用次数")
+            result_ids = None
+            if len(provider.requests) > 1:
+                results_message = next(
+                    (message for message in provider.requests[1].messages
+                     if isinstance(message, ToolResultsMessage)), None)
+                if results_message is not None:
+                    result_ids = tuple(entry.tool_call_id for entry in results_message.results)
+            checked += _expect_value(
+                (len(provider.requests), result_ids),
+                (2, ("call-a", "call-b", "call-c")), "并行结果按源顺序回填")
+            completed = tuple(payload.get("toolName") for method, payload in notices
+                              if method == agent.N_TOOL_CALL_COMPLETED and isinstance(payload, dict))
+            checked += _expect_value(
+                completed, ("probe_a", "probe_b", "probe_c"), "完成通知按源顺序发送")
+            persisted = tuple(
+                (item.get("toolName"), item.get("status"), item.get("executionState"))
+                for item in _parallel_tool_items(store, thread_id))
+            checked += _expect_value(
+                persisted,
+                (("probe_a", "completed", "completed"), ("probe_b", "completed", "completed"),
+                 ("probe_c", "completed", "completed")),
+                "工具条目按源顺序落库")
+            bridge_state = (len(bridges),
+                            tuple((bridge.closes, bridge.cancel_event) for bridge in bridges))
+            checked += _expect_value(
+                bridge_state, (2, ((1, None), (1, None))), "并行工具桥复用且各关闭一次")
+            residual = tuple(thread.name for thread in threading.enumerate()
+                             if thread.name.startswith("tool-parallel-"))
+            checked += _expect_value(residual, (), "批次结束后无残留并行 worker")
+        finally:
+            for event in release.values():
+                event.set()
+            driver.join(GATE_SECONDS)
+    return checked
+
+
+def _parallel_cancel_behavior() -> int:
+    checked = 0
+    calls = _parallel_calls()
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        started = {slot: threading.Event() for slot in SLOTS}
+        calls_made = {slot: 0 for slot in SLOTS}
+        saw_cancel: dict[str, bool] = {}
+        state_lock = threading.Lock()
+
+        def handler(bridge, arguments):
+            slot = arguments["slot"]
+            with state_lock:
+                calls_made[slot] += 1
+            started[slot].set()
+            observed = bridge.cancel_event.wait(GATE_SECONDS)
+            with state_lock:
+                saw_cancel[slot] = observed
+            return ToolResult(ok=True, command=f"probe_{slot}", data={"slot": slot})
+
+        provider = _ParallelProvider(calls)
+        notices: list = []
+        bridges: list[_ParallelBridge] = []
+        runner = _parallel_runner(store, provider, {f"probe_{slot}": handler for slot in SLOTS},
+                                  notices, bridges)
+        thread_id, cancel = _prepare_turn(store, runner)
+        driver, outcome = _drive_parallel_turn(runner, thread_id, cancel)
+        try:
+            started_ok = started["a"].wait(GATE_SECONDS) and started["b"].wait(GATE_SECONDS)
+            checked += _expect_value(started_ok, True, "取消前在途并行调用已启动")
+            cancel.set()
+            driver.join(GATE_SECONDS)
+            error_name = type(outcome["error"]).__name__ if "error" in outcome else None
+            checked += _expect_value(
+                (driver.is_alive(), outcome.get("status"), error_name),
+                (False, "interrupted", None), "取消回合终态")
+            with state_lock:
+                calls_state = (started["c"].is_set(), dict(calls_made),
+                               tuple(sorted(saw_cancel.items())))
+            checked += _expect_value(
+                calls_state,
+                (False, {"a": 1, "b": 1, "c": 0}, (("a", True), ("b", True))),
+                "取消传播到在途 bridge 且不派发未启动项")
+            checked += _expect_value(len(provider.requests), 1, "取消后不再请求模型")
+            persisted = tuple(
+                (item.get("toolName"), item.get("status"), item.get("executionState"),
+                 item.get("errorCode"))
+                for item in _parallel_tool_items(store, thread_id))
+            checked += _expect_value(
+                persisted,
+                (("probe_a", "completed", "completed", None),
+                 ("probe_b", "completed", "completed", None),
+                 ("probe_c", "failed", "not_executed", "NOT_EXECUTED")),
+                "取消后未启动项记为未执行")
+            bridge_state = (len(bridges),
+                            tuple((bridge.closes, bridge.cancel_event) for bridge in bridges))
+            checked += _expect_value(
+                bridge_state, (2, ((1, None), (1, None))), "取消后工具桥正常关闭")
+            residual = tuple(thread.name for thread in threading.enumerate()
+                             if thread.name.startswith("tool-parallel-"))
+            checked += _expect_value(residual, (), "取消批次无残留并行 worker")
+        finally:
+            cancel.set()
+            driver.join(GATE_SECONDS)
+    return checked
+
+
+def _parallel_exception_behavior() -> int:
+    checked = 0
+    calls = _parallel_calls()
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        b_started = threading.Event()
+        calls_made = {slot: 0 for slot in SLOTS}
+        state_lock = threading.Lock()
+
+        def handler(_bridge, arguments):
+            slot = arguments["slot"]
+            with state_lock:
+                calls_made[slot] += 1
+            if slot == "a":
+                b_started.wait(GATE_SECONDS)
+                raise RuntimeError("probe failure")
+            if slot == "b":
+                b_started.set()
+            return ToolResult(ok=True, command=f"probe_{slot}", data={"slot": slot})
+
+        provider = _ParallelProvider(calls)
+        notices: list = []
+        bridges: list[_ParallelBridge] = []
+        runner = _parallel_runner(store, provider, {f"probe_{slot}": handler for slot in SLOTS},
+                                  notices, bridges)
+        thread_id, cancel = _prepare_turn(store, runner)
+        driver, outcome = _drive_parallel_turn(runner, thread_id, cancel)
+        try:
+            driver.join(GATE_SECONDS)
+            error_name = type(outcome["error"]).__name__ if "error" in outcome else None
+            checked += _expect_value(
+                (driver.is_alive(), outcome.get("status"), error_name),
+                (False, "completed", None), "普通异常收敛后回合继续完成")
+            with state_lock:
+                calls_state = dict(calls_made)
+            checked += _expect_value(
+                calls_state, {"a": 1, "b": 1, "c": 1}, "普通异常不阻止后续并行调用")
+            persisted = tuple(
+                (item.get("toolName"), item.get("status"), item.get("executionState"),
+                 item.get("errorCode"))
+                for item in _parallel_tool_items(store, thread_id))
+            checked += _expect_value(
+                persisted,
+                (("probe_a", "failed", "failed", "TOOL_ERROR"),
+                 ("probe_b", "completed", "completed", None),
+                 ("probe_c", "completed", "completed", None)),
+                "普通异常收敛为 TOOL_ERROR")
+            results = None
+            if len(provider.requests) > 1:
+                results_message = next(
+                    (message for message in provider.requests[1].messages
+                     if isinstance(message, ToolResultsMessage)), None)
+                if results_message is not None:
+                    results = tuple((entry.tool_call_id, entry.is_error)
+                                    for entry in results_message.results)
+            checked += _expect_value(
+                (len(provider.requests), results),
+                (2, (("call-a", True), ("call-b", False), ("call-c", False))),
+                "异常结果按源顺序回填")
+            bridge_state = (len(bridges),
+                            tuple((bridge.closes, bridge.cancel_event) for bridge in bridges))
+            checked += _expect_value(
+                bridge_state, (2, ((1, None), (1, None))), "异常批次工具桥正常关闭")
+            residual = tuple(thread.name for thread in threading.enumerate()
+                             if thread.name.startswith("tool-parallel-"))
+            checked += _expect_value(residual, (), "异常批次无残留并行 worker")
+        finally:
+            driver.join(GATE_SECONDS)
+    return checked
+
+
+def _parallel_base_exception_behavior() -> int:
+    checked = 0
+    calls = _parallel_calls()
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        b_started, b_release = threading.Event(), threading.Event()
+        calls_made = {slot: 0 for slot in SLOTS}
+        state_lock = threading.Lock()
+
+        def handler(_bridge, arguments):
+            slot = arguments["slot"]
+            with state_lock:
+                calls_made[slot] += 1
+            if slot == "a":
+                b_started.wait(GATE_SECONDS)
+                b_release.set()
+                raise KeyboardInterrupt()
+            if slot == "b":
+                b_started.set()
+                b_release.wait(GATE_SECONDS)
+            return ToolResult(ok=True, command=f"probe_{slot}", data={"slot": slot})
+
+        provider = _ParallelProvider(calls)
+        notices: list = []
+        bridges: list[_ParallelBridge] = []
+        runner = _parallel_runner(store, provider, {f"probe_{slot}": handler for slot in SLOTS},
+                                  notices, bridges)
+        thread_id, cancel = _prepare_turn(store, runner)
+        driver, outcome = _drive_parallel_turn(runner, thread_id, cancel)
+        try:
+            driver.join(GATE_SECONDS)
+            error_name = type(outcome["error"]).__name__ if "error" in outcome else None
+            checked += _expect_value(
+                (driver.is_alive(), error_name, "status" in outcome),
+                (False, "KeyboardInterrupt", False), "BaseException 原样传播")
+            with state_lock:
+                calls_state = dict(calls_made)
+            checked += _expect_value(
+                calls_state, {"a": 1, "b": 1, "c": 0}, "BaseException 后不再派发后续调用")
+            persisted = tuple(
+                (item.get("toolName"), item.get("status"), item.get("executionState"),
+                 item.get("errorCode"))
+                for item in _parallel_tool_items(store, thread_id))
+            checked += _expect_value(
+                persisted,
+                (("probe_a", "failed", "failed", "TOOL_ERROR"),
+                 ("probe_b", "completed", "completed", None)),
+                "BaseException 后已 prepare 条目完成收尾")
+            checked += _expect_value(len(provider.requests), 1, "BaseException 后不再请求模型")
+            bridge_state = (len(bridges),
+                            tuple((bridge.closes, bridge.cancel_event) for bridge in bridges))
+            checked += _expect_value(
+                bridge_state, (2, ((1, None), (1, None))), "BaseException 批次工具桥正常关闭")
+            residual = tuple(thread.name for thread in threading.enumerate()
+                             if thread.name.startswith("tool-parallel-"))
+            checked += _expect_value(residual, (), "BaseException 批次无残留并行 worker")
+        finally:
+            b_release.set()
+            driver.join(GATE_SECONDS)
+    return checked
+
+
+def _parallel_behavior() -> int:
+    return sum((_parallel_normal_behavior(), _parallel_cancel_behavior(),
+                _parallel_exception_behavior(), _parallel_base_exception_behavior()))
+
+
 def _behavior_checks() -> int:
     checked = 0
     # 成功结果：分页信息位于数据之前，避免截断页掩盖分页事实。
@@ -1079,7 +1489,7 @@ def check_turn_stream() -> int:
     module = _read(MODULE)
     checked = 0
     for fragments in (CONSTANT_FRAGMENTS, RUN_FRAGMENTS, STREAM_FRAGMENTS, SUMMARY_FRAGMENTS,
-                      TOOL_NAME_FRAGMENTS):
+                      TOOL_NAME_FRAGMENTS, PARALLEL_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
     # 批次上限必须先于长度截断与续接处理。
     checked += _ordered(
@@ -1109,8 +1519,10 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
     if "text[-actual_tail:]" not in module or "actual_tail = max(0," not in module:
         raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部并钳制零 / 负尾部预算")
+    if "ThreadPoolExecutor" in module or "concurrent.futures" in module:
+        raise ValueError(f"{MODULE} 的并行工具 worker 不得交给解释器退出时全局 join 的 ThreadPoolExecutor")
     return (checked + 2 + _behavior_checks() + _attempt_behavior() + _tool_name_behavior()
-            + _retry_redaction_behavior() + _prefix_behavior())
+            + _retry_redaction_behavior() + _prefix_behavior() + _parallel_behavior())
 
 
 def main() -> int:
