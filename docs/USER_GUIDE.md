@@ -35,8 +35,9 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1334` / Python `0.2.0rc1334` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1336` / Python `0.2.0rc1336` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
+- 桌面 IPC 安全门禁改用 TypeScript AST / 受限符号级核对：`ipcRenderer` / `ipcMain` 只能直接具名导入并作为已登记方法的直接接收者，import 别名、类型断言、赋给别名、方法引用、动态属性与事件发送均失败；接收处理器须在首条语句调用从 `./trustedIpc` 精确导入的 `trustedSender(event)`，合法前导注释与具名 handler 不会误报。当前源码没有现存事件式 IPC 调用，此候选未新增通道。
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
 - `turn/interrupt` 只有省略 `turnId` 才表示停止当前回合；显式目标必须是非空、非纯空白、最多 128 字符的字符串。非法值在设置取消信号前返回 `-32602`，不会悄悄停止其他目标；有效旧目标仍以 `-32004` 拒绝。

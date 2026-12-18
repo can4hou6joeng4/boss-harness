@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""核对桌面 webPreferences 的静态安全配置。"""
+"""核对桌面主进程、preload 与渲染层的静态安全边界。"""
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 import re
 from pathlib import Path
@@ -12,21 +13,18 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "apps/desktop/src/main"
+PRELOAD = ROOT / "apps/desktop/src/preload"
 RENDERER = ROOT / "apps/desktop/src/renderer/src"
+IPC_GUARD = ROOT / "scripts/desktop_ipc_guard.mjs"
 EXTERNAL_SCHEMES = re.compile(r'EXTERNAL_SCHEMES\s*=\s*\[([^\]]*)\]')
-PRELOAD_INVOKE = re.compile(r'ipcRenderer\.invoke\(\s*"([^"]+)"')
-PRELOAD_LISTEN = re.compile(r'ipcRenderer\.on\(\s*"([^"]+)"')
-MAIN_HANDLE = re.compile(r'ipcMain\.handle\(\s*"([^"]+)"')
-MAIN_SEND = re.compile(r'\b(?:send|sendWhenLoaded)\(\s*(?:[^,()]+,\s*)?"([^"]+)"')
-MAIN_SEND_CHANNEL = re.compile(
-    r'\bsendChannel\(\s*[^,()]+,\s*"([^"]+)"'
-)
-CHANNEL_CALLS = (
-    (re.compile(r'\bipcRenderer\.invoke\(\s*(?!")'), "ipcRenderer.invoke"),
-    (re.compile(r'\bipcRenderer\.on\(\s*(?!")'), "ipcRenderer.on"),
-    (re.compile(r'\bipcRenderer\.removeListener\(\s*(?!")'), "ipcRenderer.removeListener"),
-    (re.compile(r'\bipcMain\.handle\(\s*(?!")'), "ipcMain.handle"),
-)
+IPC_RENDERER_METHODS = frozenset({
+    "invoke", "send", "sendSync", "on", "once", "addListener", "removeListener", "off",
+})
+IPC_MAIN_METHODS = frozenset({
+    "handle", "handleOnce", "on", "once", "addListener",
+    "removeListener", "off", "removeHandler",
+})
+MAIN_PUSH_OWNER = "mainFramePush.ts"
 EXPECTED: dict[str, dict[str, bool]] = {
     "window.ts": {
         "contextIsolation": True,
@@ -161,6 +159,15 @@ def _arrow_body(text: str, start: int) -> str:
         return ""
     end = text.find("\n", index)
     return text[index:] if end == -1 else text[index:end]
+
+
+def _assert_unique_registrations(
+    label: str, calls: list[tuple[str, str, str]],
+) -> None:
+    counts = Counter(channel for _, _, channel in calls)
+    duplicates = sorted(channel for channel, count in counts.items() if count > 1)
+    if duplicates:
+        raise ValueError(f"IPC 通道重复注册（{label}）：" + "、".join(duplicates))
 
 
 def _handler_body(text: str, name: str) -> str:
@@ -676,60 +683,128 @@ def _check_renderer_embed() -> int:
     return 2
 
 
+def _run_ipc_guard(*arguments: str) -> str:
+    if not IPC_GUARD.is_file():
+        raise ValueError("缺少桌面 IPC AST 门禁 scripts/desktop_ipc_guard.mjs")
+    try:
+        result = subprocess.run(
+            ["node", "--no-warnings", str(IPC_GUARD), *arguments],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("桌面 IPC AST 门禁执行超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "桌面 IPC AST 门禁失败" + (f"：{detail[:500]}" if detail else "")
+        ) from None
+    return result.stdout.strip()
+
+
+_IPC_ANALYSIS: dict[str, list[dict[str, str]]] | None = None
+
+
+def _ipc_analysis() -> dict[str, list[dict[str, str]]]:
+    global _IPC_ANALYSIS
+    if _IPC_ANALYSIS is None:
+        try:
+            analysis = json.loads(_run_ipc_guard())
+        except json.JSONDecodeError:
+            raise ValueError("桌面 IPC AST 门禁返回了无效 JSON") from None
+        if not isinstance(analysis, dict):
+            raise ValueError("桌面 IPC AST 门禁返回结构无效")
+        _IPC_ANALYSIS = analysis
+    return _IPC_ANALYSIS
+
+
+def _check_ipc_ast_probes() -> int:
+    output = _run_ipc_guard("--probes")
+    match = re.fullmatch(r"PASS (\d+)", output)
+    if match is None:
+        raise ValueError(f"桌面 IPC AST 探针输出无效：{output[:200]}")
+    count = int(match.group(1))
+    if count < 15:
+        raise ValueError(f"桌面 IPC AST 探针数量不足：{count}")
+    return count
+
+
 def _check_ipc_channels() -> int:
-    relative = "apps/desktop/src/preload/index.ts"
-    text = (ROOT / relative).read_text(encoding="utf-8")
-    invokes = set(PRELOAD_INVOKE.findall(text))
-    listens = set(PRELOAD_LISTEN.findall(text))
-    if not invokes or not listens:
-        raise ValueError(f"{relative} 缺少 ipcRenderer.invoke 或 on 通道")
-    handled: set[str] = set()
-    sent: set[str] = set()
-    for file in sorted(MAIN.rglob("*.ts")):
-        source = file.read_text(encoding="utf-8")
-        sent.update(MAIN_SEND.findall(source))
-        sent.update(MAIN_SEND_CHANNEL.findall(source))
-        for match in MAIN_HANDLE.finditer(source):
-            channel = match.group(1)
-            if channel in handled:
-                raise ValueError(f"IPC 通道重复注册：{channel}")
-            handled.add(channel)
-            body = _arrow_body(source, match.end())
-            if not body:
-                raise ValueError(
-                    f"{file.relative_to(ROOT).as_posix()} 的 {channel} 处理器缺少主体"
-                )
-            if "trustedSender(event)" not in body:
-                raise ValueError(
-                    f"{file.relative_to(ROOT).as_posix()} 的 {channel} 处理器"
-                    "必须在入口调用 trustedSender(event)"
-                )
-            inner = body.strip()
-            if inner.startswith("{") and inner.endswith("}"):
-                inner = inner[1:-1].lstrip()
-            if not inner.startswith("trustedSender(event)"):
-                raise ValueError(
-                    f"{file.relative_to(ROOT).as_posix()} 的 {channel} 处理器"
-                    "必须在任何工作之前先调用 trustedSender(event)"
-                )
-    if invokes != handled:
-        raise ValueError(_channel_diff("preload invoke 与 ipcMain.handle 通道", invokes, handled))
-    if listens != sent:
-        raise ValueError(_channel_diff("preload 订阅与主进程发送通道", listens, sent))
-    return len(handled) * 2 + len(sent) + 2
+    analysis = _ipc_analysis()
+    invokes = [item["channel"] for item in analysis["invokes"]]
+    sends = [item["channel"] for item in analysis["sends"]]
+    subscriptions = [item["channel"] for item in analysis["subscriptions"]]
+    subscription_removals = [
+        item["channel"] for item in analysis["subscriptionRemovals"]
+    ]
+    subscription_calls = [
+        (item["file"], f'ipcRenderer.{item["method"]}', item["channel"])
+        for item in analysis["subscriptions"]
+    ]
+    if not invokes or not subscriptions:
+        raise ValueError("preload 缺少 ipcRenderer.invoke 或事件订阅通道")
+    _assert_unique_registrations("preload 订阅", subscription_calls)
+
+    handlers = [item["channel"] for item in analysis["handlers"]]
+    receivers = [item["channel"] for item in analysis["receivers"]]
+    event_removals = [item["channel"] for item in analysis["eventRemovals"]]
+    handler_removals = [item["channel"] for item in analysis["handlerRemovals"]]
+    registrations = [
+        (item["file"], f'ipcMain.{item["method"]}', item["channel"])
+        for item in (*analysis["handlers"], *analysis["receivers"])
+    ]
+    _assert_unique_registrations("主进程 IPC 注册", registrations)
+
+    sent = [item["channel"] for item in analysis["sentChannels"]]
+    if set(invokes) != set(handlers):
+        raise ValueError(_channel_diff(
+            "preload invoke 与 ipcMain.handle / handleOnce 通道",
+            set(invokes), set(handlers),
+        ))
+    if set(sends) != set(receivers):
+        raise ValueError(_channel_diff(
+            "preload send / sendSync 与 ipcMain 事件接收通道",
+            set(sends), set(receivers),
+        ))
+    sent_channels = set(sent)
+    if set(subscriptions) != sent_channels:
+        raise ValueError(_channel_diff(
+            "preload 事件订阅与主进程发送通道",
+            set(subscriptions), sent_channels,
+        ))
+    unknown_subscription_removals = set(subscription_removals) - set(subscriptions)
+    if unknown_subscription_removals:
+        raise ValueError(
+            "preload 退订通道未注册："
+            + "、".join(sorted(unknown_subscription_removals))
+        )
+    unknown_event_removals = set(event_removals) - set(receivers)
+    if unknown_event_removals:
+        raise ValueError(
+            "ipcMain 事件退订通道未注册："
+            + "、".join(sorted(unknown_event_removals))
+        )
+    unknown_handler_removals = set(handler_removals) - set(handlers)
+    if unknown_handler_removals:
+        raise ValueError(
+            "ipcMain.removeHandler 通道未注册："
+            + "、".join(sorted(unknown_handler_removals))
+        )
+    return (
+        len(handlers) * 2 + len(receivers) * 2
+        + len(subscriptions) + len(sent_channels) + 7
+    )
 
 
 def _check_channel_literals() -> int:
-    for area in (MAIN, ROOT / "apps/desktop/src/preload"):
-        for path in sorted(area.rglob("*.ts")):
-            text = path.read_text(encoding="utf-8")
-            for pattern, name in CHANNEL_CALLS:
-                if pattern.search(text):
-                    raise ValueError(
-                        "IPC 通道必须使用双引号字符串字面量："
-                        f"{path.relative_to(ROOT).as_posix()} 的 {name}"
-                    )
-    return len(CHANNEL_CALLS)
+    _ipc_analysis()
+    probes = _check_ipc_ast_probes()
+    return len(IPC_RENDERER_METHODS) + len(IPC_MAIN_METHODS) + probes + 7
 
 
 ORIGIN_POLICIES: dict[str, tuple[str, ...]] = {
@@ -775,7 +850,6 @@ MAIN_FRAME_PUSH_FRAGMENTS = (
 
 # 主窗口推送必须先核对当前主框架；只有统一发送器可以直接调用 webContents.send。
 MAIN_PUSH_DIRECT_SEND = re.compile(r"\bwebContents\.send\s*\(")
-MAIN_PUSH_OWNER = "mainFramePush.ts"
 
 
 def _check_origin_policies() -> int:
@@ -793,8 +867,37 @@ def _check_origin_policies() -> int:
 
 
 def _check_trusted_sender() -> int:
-    relative = "apps/desktop/src/main/harness.ts"
-    body = _named_body(_main_text("harness.ts"), "trustedSender")
+    relative = "apps/desktop/src/main/trustedIpc.ts"
+    text = _main_text("trustedIpc.ts")
+    for fragment in (
+        'import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from "electron";',
+        'import { isTrustedRendererUrl } from "./security";',
+    ):
+        if fragment not in text:
+            raise ValueError(f"{relative} 缺少受信依赖：{fragment}")
+    signature = re.search(
+        r"export function\s+trustedSender\s*\(\s*event\s*:\s*([^)]+)\)", text,
+    )
+    types = (
+        {item.strip() for item in signature.group(1).split("|")}
+        if signature is not None else set()
+    )
+    if types != {"IpcMainEvent", "IpcMainInvokeEvent"}:
+        raise ValueError(
+            f"{relative} 的 trustedSender 必须同时接受 IpcMainEvent 与 IpcMainInvokeEvent"
+        )
+    harness = _main_text("harness.ts")
+    if 'import { setTrustedIpcWindows, trustedSender } from "./trustedIpc";' not in harness:
+        raise ValueError(
+            "apps/desktop/src/main/harness.ts 必须从 ./trustedIpc 精确导入 trustedSender"
+        )
+    if "setTrustedIpcWindows(windows);" not in harness:
+        raise ValueError(
+            "apps/desktop/src/main/harness.ts 必须把窗口集合同步给受信 IPC 模块"
+        )
+    if re.search(r"\bfunction\s+trustedSender\s*\(", harness):
+        raise ValueError("apps/desktop/src/main/harness.ts 不得本地定义 trustedSender")
+    body = _named_body(text, "trustedSender")
     if not body:
         raise ValueError(f"{relative} 缺少 trustedSender")
     missing = [fragment for fragment in TRUSTED_SENDER_FRAGMENTS if fragment not in body]
@@ -804,7 +907,7 @@ def _check_trusted_sender() -> int:
         raise ValueError(
             f"{relative} 的 trustedSender 必须分别拒绝非主窗口 / 非主框架与非受信来源"
         )
-    return len(TRUSTED_SENDER_FRAGMENTS) + 1
+    return len(TRUSTED_SENDER_FRAGMENTS) + 7
 
 
 def _check_main_frame_push() -> int:
@@ -866,7 +969,15 @@ def _check_main_frame_push() -> int:
         raise ValueError("harness.ts 的 sendWhenLoaded 必须经受信延迟发送器校验当前主框架")
     if "webContents.send" in send_when_loaded or "webContents.once(" in send_when_loaded:
         raise ValueError("harness.ts 的 sendWhenLoaded 不得绕过统一受信延迟发送器")
-    return len(MAIN_FRAME_PUSH_FRAGMENTS) + 9
+    send_channel = _named_body(harness, "sendChannel")
+    if "sendToTrustedMainFrame(" not in send_channel:
+        raise ValueError("harness.ts 的 sendChannel 必须经受信主框架发送器")
+    if any(
+        marker in send_channel
+        for marker in ("webContents.send", "event.reply", "event.sender.send")
+    ):
+        raise ValueError("harness.ts 的 sendChannel 不得绕过统一受信主框架发送器")
+    return len(MAIN_FRAME_PUSH_FRAGMENTS) + 11
 
 
 MAIN_FRAME_PUSH_NODE = r"""
@@ -1574,7 +1685,7 @@ def main() -> int:
     except (OSError, ValueError) as error:
         print(f"桌面安全配置核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"桌面安全配置一致：{blocks} 个 webPreferences 块、{checked} 项布尔值、{guards} 项权限、导航、桥接与渲染层隔离防护")
+    print(f"桌面安全配置一致：{blocks} 个 webPreferences 块、{checked} 项布尔值、{guards} 项权限、导航、桥接、IPC 与渲染层隔离防护")
     return 0
 
 

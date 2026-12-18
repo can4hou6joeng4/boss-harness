@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { app, dialog, ipcMain, Notification, BrowserWindow, safeStorage, shell, type IpcMainInvokeEvent, type MessageBoxReturnValue } from "electron";
+import { app, dialog, ipcMain, Notification, BrowserWindow, safeStorage, shell, type IpcMainEvent, type IpcMainInvokeEvent, type MessageBoxReturnValue } from "electron";
 import { HarnessHostManager, HarnessRpcError, type HarnessConnectionStatus, type HarnessHostConnection } from "@boss-harness/app-client";
 import type { ApprovalFocusTarget, BadgeCountResult, JsonRpcNotification, NotificationTestResult,
   ModelSettingsSaveResult, ModelSettingsView, SessionExportSaveResult, StartupDiagnosis, ThreadFocusTarget } from "@boss-harness/protocol";
@@ -18,6 +18,7 @@ import { quitConfirmationContent } from "./quitConfirmation";
 import { normalizeBadgeCount } from "./notificationBadge";
 import { NotificationRegistry } from "./notificationRegistry";
 import { sendToTrustedMainFrame, sendToTrustedMainFrameWhenLoaded } from "./mainFramePush";
+import { setTrustedIpcWindows, trustedSender } from "./trustedIpc";
 import { ManualStartupCheck, StartupDiagnostics, closeStartupChecks, runStartupCheck, type StartupCheckTarget } from "./startupCheck";
 import { MODEL_ENV_KEYS, modelEnv, validateSettingsInput } from "./modelSettings";
 import { ModelSettingsStore } from "./modelSettingsStore";
@@ -46,6 +47,7 @@ function findRepoRoot(start: string): string {
 
 const manager = new HarnessHostManager();
 const windows = new Set<BrowserWindow>();
+setTrustedIpcWindows(windows);
 // 渲染层上报的设置页未保存状态：关窗与退出前先确认，刚输入的凭据不能随窗口关闭丢失。
 const unsavedDraftWindows = new WeakMap<BrowserWindow, boolean>();
 let host: HarnessHostConnection | null = null;
@@ -114,17 +116,6 @@ function sendChannel(window: BrowserWindow, channel: string, payload: unknown): 
     resolve(__dirname, "../renderer/index.html"),
     process.env.ELECTRON_RENDERER_URL,
   );
-}
-
-/** A window, its current main frame and its entry URL must all match. */
-function trustedSender(event: IpcMainInvokeEvent): void {
-  const window = [...windows].find((candidate) => !candidate.isDestroyed() && candidate.webContents === event.sender);
-  if (!window || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
-    throw new Error("untrusted harness IPC sender");
-  }
-  if (!isTrustedRendererUrl(event.senderFrame.url, resolve(__dirname, "../renderer/index.html"), process.env.ELECTRON_RENDERER_URL)) {
-    throw new Error("untrusted harness IPC origin");
-  }
 }
 
 function send(window: BrowserWindow, notification: JsonRpcNotification): void {
