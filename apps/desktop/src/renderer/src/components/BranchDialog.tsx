@@ -18,6 +18,10 @@ function timeOf(value: string | null | undefined): string {
 function clip(text: string | null | undefined, fallback: string): string {
   return compactTitle(text, 80, fallback);
 }
+/** 目标名必须随按钮一起朗读；端点预览与深度都可能重复，补上列表序号保证可区分。 */
+function endpointName(endpoint: ThreadBranchEndpoint, index: number): string {
+  return `第 ${formatCount(index + 1)} 个分支端点「${clip(endpoint.inputPreview, "无文本输入")}」，第 ${formatCount(endpoint.depth)} 回合`;
+}
 
 /**
  * 会话内分支选择器（交互参考 Pi coding-agent 的 /tree：列出分支端点、选位置、可选摘要被放弃的分支）。
@@ -80,8 +84,8 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
   const inputOf = (turnId: string) => messages.find(message => message.role === "user" && message.turnId === turnId)?.content;
   const turns = state.turns.filter(turn => isSettledTurn(turn.status));
   const leafHidden = state.turnsTruncated && state.leafTurnId !== null && !state.turns.some(turn => turn.turnId === state.leafTurnId);
-  const endpointTarget = (endpoint: ThreadBranchEndpoint): Target => ({ turnId: endpoint.turnId,
-    label: `分支端点「${clip(endpoint.inputPreview, "无文本输入")}」`, abandons: !endpoint.containsLeaf });
+  const endpointTarget = (endpoint: ThreadBranchEndpoint, index: number): Target => ({ turnId: endpoint.turnId,
+    label: endpointName(endpoint, index), abandons: !endpoint.containsLeaf });
   const summaryBlocked = !support.summary ? "当前内核不支持生成被放弃分支摘要。"
     : summaryUnavailable ?? (target && !target.abandons ? "切换到此处不会放弃任何回合，无需摘要。" : null);
   // 失效摘要只列出前 5 条；总数可能大于内核返回条数，也可能只是返回条数超过展示上限。
@@ -116,8 +120,8 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
       <section className="branch-section" aria-label="分支端点">
         <div className="branch-section-heading"><strong>分支端点</strong><span>{state.loading ? "正在读取…" : `${formatCount(state.endpoints.length)} 个${state.endpointsTruncated ? "（仅显示前若干页）" : ""}`}</span>
           <button type="button" className="secondary-button" data-branch-refresh onClick={() => { refreshFocus.current = "wait"; onRefresh(); }} disabled={state.loading}>刷新</button></div>
-        <div className="rewind-points">
-          {state.endpoints.map(endpoint => <div className={`branch-row ${endpoint.isLeaf || endpoint.containsLeaf ? "current" : ""} ${target?.turnId === endpoint.turnId ? "selected" : ""}`} key={endpoint.turnId} data-branch-endpoint={endpoint.turnId}>
+        <div className="rewind-points" role="list">
+          {state.endpoints.map((endpoint, index) => <div className={`branch-row ${endpoint.isLeaf || endpoint.containsLeaf ? "current" : ""} ${target?.turnId === endpoint.turnId ? "selected" : ""}`} key={endpoint.turnId} data-branch-endpoint={endpoint.turnId} role="listitem">
             <span className="branch-row-copy">
               <small>
                 {endpoint.isLeaf ? <b className="branch-badge">当前</b> : endpoint.containsLeaf ? <b className="branch-badge">含当前位置</b> : null}
@@ -127,9 +131,9 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
               <strong title={endpoint.inputPreview ?? undefined}>{clip(endpoint.inputPreview, "（无文本输入）")}</strong>
               {endpoint.branchTurnId !== endpoint.turnId && <small title={endpoint.branchInputPreview ?? undefined}>分支首条输入：{clip(endpoint.branchInputPreview, "（无文本输入）")}</small>}
             </span>
-            <button type="button" className="secondary-button" disabled={endpoint.isLeaf || !endpoint.selectable || Boolean(block)}
+            <button type="button" className="secondary-button" aria-label={`${endpoint.isLeaf ? "当前位置" : !endpoint.selectable ? "不可切换" : block ? "切换暂不可用" : "切换到此分支"}：${endpointName(endpoint, index)}`} aria-pressed={target?.turnId === endpoint.turnId} aria-current={endpoint.isLeaf ? "location" : undefined} disabled={endpoint.isLeaf || !endpoint.selectable || Boolean(block)}
               title={endpoint.isLeaf ? "已在此位置" : !endpoint.selectable ? "该回合尚未结束，不能切换" : block ?? undefined}
-              onClick={() => setTarget(endpointTarget(endpoint))}>{endpoint.isLeaf ? "当前位置" : !endpoint.selectable ? "不可切换" : "切换到此分支"}</button>
+              onClick={() => setTarget(endpointTarget(endpoint, index))}>{endpoint.isLeaf ? "当前位置" : !endpoint.selectable ? "不可切换" : "切换到此分支"}</button>
           </div>)}
           {!state.loading && !state.endpoints.length && <p>当前会话还没有已结束的回合。</p>}
         </div>
@@ -137,16 +141,16 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
       <section className="branch-section" aria-label="当前分支回合">
         <div className="branch-section-heading"><strong>从这里重新开始</strong><span title={state.turnsTruncated ? "当前分支回合过多，界面只读取前面的若干页；更晚的回合未载入。" : undefined}>当前分支 {formatCount(turns.length)} 个已结束回合{state.turnsTruncated ? `（列表仅载入前 ${formatCount(state.turns.length)} 个）` : ""}</span></div>
         {leafHidden && <p className="branch-block" role="status" data-branch-turns-truncated>当前分支的回合过多，界面只载入了最早的前若干页；更晚的回合（含当前位置）未列出。可回到会话开头，或从上方分支端点切换。</p>}
-        <div className="rewind-points">
-          <div className={`branch-row ${target && target.turnId === null ? "selected" : ""}`} data-branch-turn="root">
+        <div className="rewind-points" role="list">
+          <div className={`branch-row ${target && target.turnId === null ? "selected" : ""}`} data-branch-turn="root" role="listitem">
             <span className="branch-row-copy"><small>会话开头</small><strong>回到第一条输入之前</strong></span>
-            <button type="button" className="secondary-button" disabled={state.leafTurnId === null || Boolean(block)} title={block ?? undefined}
+            <button type="button" className="secondary-button" aria-label={state.leafTurnId === null ? "当前位置：会话开头" : block ? "重新开始暂不可用：会话开头" : "从会话开头重新开始"} aria-pressed={target?.turnId === null} aria-current={state.leafTurnId === null ? "location" : undefined} disabled={state.leafTurnId === null || Boolean(block)} title={block ?? undefined}
               onClick={() => setTarget({ turnId: null, label: "会话开头", abandons: true })}>{state.leafTurnId === null ? "当前位置" : "从这里重新开始"}</button>
           </div>
-          {turns.map((turn, index) => <div className={`branch-row ${turn.turnId === state.leafTurnId ? "current" : ""} ${target?.turnId === turn.turnId ? "selected" : ""}`} key={turn.turnId} data-branch-turn={turn.turnId}>
+          {turns.map((turn, index) => <div className={`branch-row ${turn.turnId === state.leafTurnId ? "current" : ""} ${target?.turnId === turn.turnId ? "selected" : ""}`} key={turn.turnId} data-branch-turn={turn.turnId} role="listitem">
             <span className="branch-row-copy"><small>第 {formatCount(index + 1)} 回合之后{timeOf(turn.updatedAt) ? ` · ${timeOf(turn.updatedAt)}` : ""}</small>
               <strong title={inputOf(turn.turnId)}>{clip(inputOf(turn.turnId), "（无文本输入）")}</strong></span>
-            <button type="button" className="secondary-button" disabled={turn.turnId === state.leafTurnId || Boolean(block)} title={block ?? undefined}
+            <button type="button" className="secondary-button" aria-label={`${turn.turnId === state.leafTurnId ? "当前位置" : block ? "重新开始暂不可用" : "从这里重新开始"}：第 ${formatCount(index + 1)} 回合之后「${clip(inputOf(turn.turnId), "（无文本输入）")}」`} aria-pressed={target?.turnId === turn.turnId} aria-current={turn.turnId === state.leafTurnId ? "location" : undefined} disabled={turn.turnId === state.leafTurnId || Boolean(block)} title={block ?? undefined}
               onClick={() => setTarget({ turnId: turn.turnId, label: `第 ${formatCount(index + 1)} 回合之后`, abandons: true })}>{turn.turnId === state.leafTurnId ? "当前位置" : "从这里重新开始"}</button>
           </div>)}
         </div>
