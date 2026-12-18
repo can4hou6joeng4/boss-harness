@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { SkillReadResponse } from "@boss-harness/protocol";
-import { deleteSkill, harnessErrorText } from "../data/harnessBridge";
+import { deleteSkill } from "../data/harnessBridge";
+import { skillMutationFailureNotice } from "../data/commitFailure";
 import { shouldFocusDeleteSkillAction } from "../data/deleteSkillFocus";
 import { ModalSurface } from "./ModalSurface";
 import "../styles/skill-editor.css";
@@ -11,6 +12,8 @@ interface Props {
   root: string | null;
   onClose: () => void;
   onDeleted: (id: string) => void;
+  /** 结果未确认时重读技能目录；技能可能已经删除，不能直接重复提交。 */
+  onUnconfirmed?: () => void;
 }
 
 /**
@@ -45,14 +48,18 @@ export function DeleteSkillDialog(props: Props) {
     try {
       const result = await deleteSkill(props.skill.id, props.skill.digest);
       if (result?.id !== props.skill.id) {
-        setError("内核返回的删除结果与当前技能不匹配；请关闭后刷新目录确认。");
+        // 回执无法核对时不能断言删除失败；重读目录确认技能是否仍然存在。
+        setError("删除结果尚未确认：内核返回的删除结果与当前技能不匹配。正在重新读取技能目录；若技能已消失，无需重复删除。");
+        props.onUnconfirmed?.();
         return;
       }
       // 删除成功会关闭弹窗并沿用既有列表焦点，这里不结算。
       actionFocus.current = null;
       props.onDeleted(props.skill.id);
     } catch (cause) {
-      setError(`删除技能失败：${harnessErrorText(cause)}`);
+      const failure = skillMutationFailureNotice("delete", cause);
+      setError(failure.notice);
+      if (!failure.rejected) props.onUnconfirmed?.();
     } finally {
       setDeleting(false);
     }

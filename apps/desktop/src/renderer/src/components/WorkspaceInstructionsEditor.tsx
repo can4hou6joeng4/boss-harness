@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "@boss-harness/shared";
 import type { WorkspaceInstructionsText } from "@boss-harness/protocol";
 import { harnessErrorText, isHarnessRpcRejection, readWorkspaceInstructions, writeWorkspaceInstructions } from "../data/harnessBridge";
+import { workspaceInstructionsFailureNotice } from "../data/commitFailure";
 import { workspaceInstructionBytesOf, workspaceInstructionDigestOf, workspaceInstructionStatusOf, workspaceInstructionWriteOf } from "../data/workspaceInstructions";
 import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 
@@ -32,6 +33,18 @@ const isInstructionsConflict = (cause: unknown): boolean => {
   return Boolean(data && typeof data === "object"
     && (data as { code?: unknown }).code === "WORKSPACE_INSTRUCTIONS_CONFLICT");
 };
+
+/** 读取回执的展示字段必须整体成立；畸形值不能被当成一份正文写进编辑器。 */
+function instructionsTextOf(value: unknown): WorkspaceInstructionsText | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.content !== "string" || typeof raw.path !== "string" || typeof raw.pathPreferred !== "string") return null;
+  if (workspaceInstructionStatusOf(raw.status) === null || workspaceInstructionBytesOf(raw.bytes) === undefined) return null;
+  if (typeof raw.limitBytes !== "number" || !Number.isSafeInteger(raw.limitBytes) || raw.limitBytes < 0) return null;
+  // 摘要与正文、上限一样是保存判定的唯一依据；缺失或非法时整份回执不可信。
+  if (workspaceInstructionDigestOf(raw.digest) === undefined) return null;
+  return value as WorkspaceInstructionsText;
+}
 
 /**
  * 工作区常驻说明的查看与保存。固定写入内核声明的首选路径；
@@ -207,6 +220,27 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     setConfirmDiscard(false);
     props.onClose();
   };
+  /**
+   * 保存回执未知或无法解析：重读内核正文，按实际内容结算这次尝试。
+   * 旧编辑会话的迟到回执不能改写当前界面。
+   */
+  const reconcileUnconfirmedSave = (payload: string, attempt: number) => {
+    void readWorkspaceInstructions().then(value => {
+      if (!mountedRef.current || !openRef.current || saveAttempt.current !== attempt) return;
+      // 重读回执同样按摘要校验；摘要可信才结算，否则保留「结果尚未确认」提示。
+      const parsed = instructionsTextOf(value);
+      const digest = workspaceInstructionDigestOf(value?.digest);
+      if (!parsed || digest === undefined) return;
+      setInfo({ ...value, digest });
+      setBaselineContent(parsed.content);
+      setBaselineDigest(digest);
+      setError("");
+      setNotice(parsed.content === payload
+        ? "已核对：工作区说明已保存，请勿重复保存。"
+        : "已核对：工作区说明尚未保存，草稿仍保留在编辑框中，可核对后重试。");
+    }).catch(() => { /* 重读也失败时保留「结果尚未确认」提示。 */ });
+    props.onSaved();
+  };
   const save = async () => {
     if (saving || overLimit || !info || !canSave || !props.connected) return;
     const attempt = ++saveAttempt.current;
@@ -220,9 +254,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       if (!mountedRef.current || !openRef.current || saveAttempt.current !== attempt) return;
       const saved = workspaceInstructionWriteOf(response);
       if (!saved) {
-        // 内核已响应，但回执无法核对：不把草稿标记为已保存，提示重新读取确认。
-        setError("内核返回的保存结果无法识别；请重新读取确认后再关闭。");
-        props.onSaved();
+        // 内核已响应，但回执无法核对：不把草稿标记为已保存，重读确认。
+        setError("保存结果尚未确认：内核返回的保存结果无法识别。正在重新读取工作区说明核对，请勿重复保存。");
+        reconcileUnconfirmedSave(payload, attempt);
         return;
       }
       // 保存后草稿就是新基线，未保存提示随之消失；路径、状态与字节数采用内核回执。
@@ -238,9 +272,15 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       props.onSaved();
     } catch (cause) {
       if (!mountedRef.current || !openRef.current || saveAttempt.current !== attempt) return;
+      const failure = workspaceInstructionsFailureNotice(cause);
+      // 摘要冲突是内核在落盘前的明确拒绝：本次未写入、草稿保留，不能当成结果未确认去重读。
+      const conflict = isInstructionsConflict(cause);
       setError(isInstructionsConflict(cause)
         ? `${harnessErrorText(cause)}。本次没有写入，你的草稿仍保留；请重新读取核对后再保存。`
-        : `保存失败：${harnessErrorText(cause)}`);
+        : failure.notice);
+      if (conflict || failure.rejected) return;
+      // 回执丢失但文件可能已经写入：立即重读，按内核里的实际正文结算这次尝试。
+      reconcileUnconfirmedSave(payload, attempt);
     } finally {
       if (saveAttempt.current === attempt) setSaving(false);
     }

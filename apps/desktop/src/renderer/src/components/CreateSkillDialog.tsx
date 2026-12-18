@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "@boss-harness/shared";
 import type { SkillDescriptor } from "@boss-harness/protocol";
-import { createSkill, harnessErrorText } from "../data/harnessBridge";
+import { createSkill } from "../data/harnessBridge";
+import { skillMutationFailureNotice } from "../data/commitFailure";
 import { skillDescriptorOf } from "../data/skillCatalog";
 import { skillDialogCloseIntent } from "../data/skillEditorClose";
 import { shouldFocusSkillSubmit } from "../data/skillSubmitFocus";
@@ -13,6 +14,8 @@ interface Props {
   root: string | null;
   onClose: () => void;
   onCreated: (skill: SkillDescriptor) => void;
+  /** 结果未确认时重读技能目录；技能可能已经创建，不能直接重复提交。 */
+  onUnconfirmed?: () => void;
 }
 
 const LIMIT_BYTES = 64 * 1024;
@@ -86,12 +89,16 @@ export function CreateSkillDialog(props: Props) {
       // 回执来自进程边界：形状与归属都必须成立，错配 id 不能写成「已创建技能 X」。
       const skill = skillDescriptorOf(result?.skill);
       if (!skill || skill.id !== id.trim()) {
-        setError("内核返回的新建结果无法识别；请刷新技能目录确认是否已创建。");
+        // 回执无法核对时不能断言创建失败；重读目录确认技能是否已经落盘。
+        setError("创建结果尚未确认：内核返回的新建结果无法识别。正在重新读取技能目录；若技能已创建，会出现在列表中，请勿重复创建。");
+        props.onUnconfirmed?.();
         return;
       }
       props.onCreated(skill);
     } catch (cause) {
-      setError(`创建技能失败：${harnessErrorText(cause)}`);
+      const failure = skillMutationFailureNotice("create", cause);
+      setError(failure.notice);
+      if (!failure.rejected) props.onUnconfirmed?.();
     } finally {
       setSaving(false);
     }

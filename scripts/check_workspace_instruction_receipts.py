@@ -296,8 +296,12 @@ def _check_structure() -> int:
     if min(keep_draft, manual_reload, baseline_update) < 0 or not keep_draft < manual_reload < baseline_update:
         raise ValueError(f"{EDITOR} 重连保留草稿时不能提前推进摘要基线")
     count += 1
-    if editor.count("setBaselineDigest(digest);") != 2:
-        raise ValueError(f"{EDITOR} 只能在显式重新读取或未保留草稿时更新摘要基线")
+    # 摘要基线只有三条受控更新点：显式重新读取、未保留草稿的重读，以及保存结果未确认后的
+    # 重读结算（`reconcileUnconfirmedSave`）。第三处必须落在该函数之后，避免在别处静默推进。
+    reconcile = editor.find("const reconcileUnconfirmedSave = (payload: string, attempt: number) => {")
+    updates = [index for index in range(len(editor)) if editor.startswith("setBaselineDigest(digest);", index)]
+    if len(updates) != 3 or reconcile < 0 or updates[2] <= reconcile:
+        raise ValueError(f"{EDITOR} 只能在显式重新读取、未保留草稿或保存未确认重读结算时更新摘要基线")
     count += 1
     return count
 
