@@ -135,15 +135,18 @@ CREDENTIAL_FRAGMENTS = (
 )
 REQUEST_FRAGMENTS = (
     "self._last_pump: AsyncStreamPump | None = None",
-    'return with_retry_outcome(self._normalized_stream(request))',
+    "    def stream(self, request: ModelRequest) -> Iterator[StreamEvent]:\n"
+    "        # 在返回惰性流之前初始化取消状态，避免首次 next() 吞掉已到达的取消。\n"
+    "        self._abort_requested = False\n"
+    "        self._abort_event.clear()\n"
+    "        # retry_end 要看到取消归一化之后的终态，所以包在最外层。\n"
+    "        return with_retry_outcome(self._normalized_stream(request))",
     'if event.type == "error" and self._abort_requested:',
     'event = StreamEvent(type="error", reason="aborted", error="请求已取消")',
     "finally:\n            events.close()",
     '"messages": to_sdk_messages(request.messages, system=request.system, tools=tools),',
     'kwargs["thinking"] = dict(request.thinking)',
     'kwargs["output_config"] = {"effort": request.effort}',
-    "self._abort_requested = False",
-    "self._abort_event.clear()",
     "for attempt in range(1, attempts + 1):",
     "if retryable and not emitted and attempt < attempts:",
     "emitted = True",
