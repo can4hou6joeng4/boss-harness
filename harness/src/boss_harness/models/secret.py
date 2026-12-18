@@ -38,19 +38,34 @@ from urllib.parse import quote
 #: 出现空格与转义引号；裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与
 #: `~`）并保留 `%` 编码，避免把普通正文当成凭据，也避免在 base64 凭据的 `+` 处提前截断、
 #: 只抹掉前缀而把其余片段留在日志里。
+#:
+#: RFC 9110 的 auth-scheme 是 token（`1*tchar`），字符集为
+#: ``!#$%&'*+-.^_`|~`` 与 ASCII 字母数字，首字符同样属于该集合；因此 `Custom.Scheme`、
+#: `SigV4+AWS.1` 与数字 / 标点开头的合法 scheme 也必须识别并保留 scheme 本身。嵌套 JSON
+#: 字符串按反斜杠层数线性扫描，只替换敏感键（含 Authorization / Proxy-Authorization）的
+#: 值；不递归解码，普通文本与未命中结构逐字保留。
+_AUTH_TOKEN_CHARS = r"A-Za-z0-9!#$%&'*+\-.^_`|~"
 _PATTERNS = (
     re.compile(
         r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"
-        r"(?!(?i:bearer|basic|digest|token)(?![A-Za-z0-9_-]))"
-        r"([A-Za-z][A-Za-z0-9_-]*)\s+[^\n]{6,}"
+        r"(?!(?i:bearer|basic|digest|token)(?![" + _AUTH_TOKEN_CHARS + r"]))"
+        r"([" + _AUTH_TOKEN_CHARS + r"]+)\s+[^\n]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
         r"(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
         r"(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"
         r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(\")([A-Za-z0-9._\-+/=~]{6,})\""
         r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(')([A-Za-z0-9._\-+/=~]{6,})'"
+        r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(\")"
+        r"(?=[A-Za-z0-9._\-+/=~]{6,})([^\n]+)(?=\n|$)"
+        r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(')"
+        r"(?=[A-Za-z0-9._\-+/=~]{6,})([^\n]+)(?=\n|$)"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)(\")"
+        r"(?=[^\"\n]{6,})([^\n]+)(?=\n|$)"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)(')"
+        r"(?=[^'\n]{6,})([^\n]+)(?=\n|$)"
     ),
     re.compile(
         r"(?i)(?:"
@@ -122,6 +137,24 @@ _PATTERNS = (
 )
 
 _REDACTED = "<redacted>"
+_ASSIGNMENT_KEY = re.compile(
+    r"(?i)(?<![A-Za-z0-9])"
+    r"(?:jsessionid|phpsessid|account[_-]?key|shared[_-]?access[_-]?key"
+    r"|subscription[_-]?key|functions[_-]?key|session[_-]?id"
+    r"|signature(?:[_-]?256)?|sig|connect\.sid"
+    r"|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"
+    r"|api[_-]?secret|app[_-]?secret|consumer[_-]?secret"
+    r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"
+    r"|token|secret|password|passwd|passphrase|credentials?"
+    r"|authorization|proxy-authorization)"
+    r"(?![A-Za-z0-9_])"
+)
+_COOKIE_KEY = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"
+)
+_ESCAPED_KEY_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-"
+)
 
 
 class Secret:
@@ -169,8 +202,17 @@ def _redact_auth_header(match: re.Match[str]) -> str:
     if match.group(16):
         quote = match.group(17)
         return f"{match.group(16)} {quote}{_REDACTED}{quote}"
-    quote = match.group(20)
-    return f"{match.group(19)} {quote}{_REDACTED}{quote}"
+    if match.group(19):
+        quote = match.group(20)
+        return f"{match.group(19)} {quote}{_REDACTED}{quote}"
+    if match.group(22):
+        return f"{match.group(22)} {match.group(23)}{_REDACTED}"
+    if match.group(25):
+        return f"{match.group(25)} {match.group(26)}{_REDACTED}"
+    if match.group(28):
+        return (f"{match.group(28)}{match.group(29)}"
+                f"{match.group(30)}{_REDACTED}")
+    return f"{match.group(32)}{match.group(33)}{match.group(34)}{_REDACTED}"
 
 
 def _redact_assignment(match: re.Match[str]) -> str:
@@ -183,6 +225,146 @@ def _redact_cookie_header(match: re.Match[str]) -> str:
     """按匹配分支替换 Cookie / Set-Cookie 值：引号串保留引号，其余整行替换。"""
     quote = match.group(3) or match.group(5) or ""
     return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"
+
+
+def _json_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
+    """按位置应用互不重叠的替换，保留其余字符与空白。"""
+    if not edits:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement in sorted(edits, key=lambda item: item[0]):
+        if start < cursor:
+            continue
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def _is_sensitive_key(key: str) -> bool:
+    """嵌套 JSON 的键名沿用顶层敏感键判定，覆盖厂商前缀 / 后缀与 Cookie。"""
+    return _ASSIGNMENT_KEY.search(key) is not None or _COOKIE_KEY.search(key) is not None
+
+
+def _escaped_quote_token(text: str, start: int) -> tuple[int, int, str] | None:
+    """读取反斜杠转义引号；返回 (反斜杠层数, 键值起点, 完整 token)。"""
+    if start >= len(text) or text[start] != "\\":
+        return None
+    cursor = start
+    while cursor < len(text) and text[cursor] == "\\":
+        cursor += 1
+    count = cursor - start
+    if cursor < len(text) and text[cursor] == '"':
+        return count, cursor + 1, text[start:cursor + 1]
+    if text.startswith("u0022", cursor):
+        return count, cursor + 5, text[start:cursor + 5]
+    return None
+
+
+def _backslashes_before(text: str, position: int) -> int:
+    count = 0
+    cursor = position - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        count += 1
+        cursor -= 1
+    return count
+
+
+def _escaped_value_end(
+    text: str, start: int, backslashes: int, token: str,
+) -> tuple[int, int] | None:
+    """按当前转义层的层级模数定位闭合引号，保留值内反斜杠与字面量。"""
+    unicode_quote = token.endswith("u0022")
+    modulus = 4 * backslashes if unicode_quote else 2 * (backslashes + 1)
+    cursor = start
+    length = len(text)
+    while cursor < length:
+        char = text[cursor]
+        if char == "\n":
+            return None
+        if unicode_quote:
+            if char != "u" or not text.startswith("u0022", cursor):
+                cursor += 1
+                continue
+            token_end = cursor + 5
+        else:
+            if char != '"':
+                cursor += 1
+                continue
+            token_end = cursor + 1
+        count = _backslashes_before(text, cursor)
+        if count >= backslashes and count % modulus == backslashes:
+            return cursor - backslashes, token_end
+        cursor = token_end
+    return None
+
+
+def _redact_escaped_pairs(text: str) -> tuple[str, int]:
+    """线性扫描任意转义层数的敏感键值对，只替换值本体。"""
+    edits: list[tuple[int, int, str]] = []
+    count = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] != "\\":
+            index += 1
+            continue
+        opening = _escaped_quote_token(text, index)
+        if opening is None:
+            while index < length and text[index] == "\\":
+                index += 1
+            continue
+        backslashes, key_start, key_token = opening
+        key_end = key_start
+        while key_end < length and text[key_end] in _ESCAPED_KEY_CHARS:
+            key_end += 1
+        if key_end == key_start or not text.startswith(key_token, key_end):
+            index = key_start
+            continue
+        key = text[key_start:key_end]
+        if not _is_sensitive_key(key):
+            index = key_start
+            continue
+        position = key_end + len(key_token)
+        while position < length and text[position] in " \t\r\n":
+            position += 1
+        if position >= length or text[position] != ":":
+            index = key_start
+            continue
+        position += 1
+        while position < length and text[position] in " \t\r\n":
+            position += 1
+        value_token = _escaped_quote_token(text, position)
+        if value_token is None or value_token[0] != backslashes:
+            index = key_start
+            continue
+        _, value_start, marker = value_token
+        closing = _escaped_value_end(text, value_start, backslashes, marker)
+        if closing is None:
+            line_end = text.find("\n", value_start)
+            if line_end < 0:
+                line_end = length
+            if line_end - value_start >= 6:
+                edits.append((value_start, line_end, _REDACTED))
+                count += 1
+            index = line_end
+            continue
+        value_end, closing_end = closing
+        if value_end - value_start >= 6:
+            edits.append((value_start, value_end, _REDACTED))
+            count += 1
+        index = closing_end
+    return _json_edits(text, edits), count
+
+
+def _redact_nested_json(text: str) -> str:
+    """脱敏转义 JSON 片段；按输入线性扫描，普通文本逐字保留。"""
+    if not text:
+        return text
+    transformed, _ = _redact_escaped_pairs(text)
+    return transformed
 
 
 def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
@@ -212,4 +394,4 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     out = _PATTERNS[2].sub(_redact_assignment, out)
     out = _PATTERNS[3].sub(_redact_cookie_header, out)
     out = _PATTERNS[4].sub(lambda match: f"{match.group(1)}{_REDACTED}@", out)
-    return out
+    return _redact_nested_json(out)
