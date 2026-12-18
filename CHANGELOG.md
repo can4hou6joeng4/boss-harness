@@ -1,3 +1,10 @@
+## 0.2.0-rc.1327 - 2026-12-18
+
+- 从桌面渲染层白名单移除未使用的附件 RPC（[Issue #4843](https://github.com/can4hou6joeng4/boss-harness/issues/4843)）：`apps/desktop/src/main/security.ts` 的 `RENDERER_METHODS` 不再开放 `attachment/add` 与 `attachment/read`，并删除无用的 `attachment/read` 参数分支；桌面附件继续只经文件选择器、拖入或粘贴的浏览器 `File` 在渲染层读取文本，不提交工作区路径，也不调用这两条内核 RPC。内核协议与附件持久化能力保持不变，主进程或其它非渲染层宿主仍可调用；现有路径、扩展名、隐藏目录 / `.env*`、符号链接、编码与 2 MiB 限制不变。
+- 回归与文档：`scripts/check_protocol.py` 将两条方法登记为非渲染层方法并加入 `FORBIDDEN_RENDERER_METHODS`，负向注入两份白名单确认会拒绝重新暴露，并用 Node 24 加载真实 `validateHarnessRequest()` 确认附件 RPC 以白名单错误拒绝而普通 `config/read` 仍可用；`scripts/check_attachment_read_text.py` 固定输入区文件选择、拖拽、粘贴链路，禁止附件模块与 `Composer.tsx` 引用附件 RPC 或通用请求通道，并扫描渲染层源码禁止引用两条附件 RPC。同步 `docs/DESKTOP_GUIDE.md` 与 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：本轮定向执行 `scripts/check_protocol.py`（70 个方法、60 个渲染层方法）、`scripts/check_desktop_security.py`（2 个 webPreferences 块、17 项布尔值、304 项权限）、`scripts/check_attachment_read_text.py`（47 项结构、37 项行为）、`scripts/check_attachment_add.py`（103 项边界、配额与发布校验、66 个行为场景）、`scripts/check_attachment_read.py`（102 项游标、范围与解码校验、56 个行为场景）、`scripts/check_application_attachments.py`（36 项结构、25 项行为）、`scripts/check_attachments.py`（5 个常量、31 项读取 / 存储 / 删除防护、40 个行为场景）、`scripts/check_attachment_context.py`（73 项）、`scripts/check_client_transport.py`（63 项）、`scripts/check_composer_drafts.py`（68 项结构、84 项行为）、`scripts/check_versions.py`（`0.2.0rc1327`）、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check`，全部通过；完整 `npm run check` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用离线检查与合成数据，未调用真实模型或招聘平台，未执行真实 Electron 桌面交互。
+- 源码候选更新为 npm `0.2.0-rc.1327` 和 Python `0.2.0rc1327`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1326 - 2026-12-18
 
 - 移除渲染层遗留的同步压缩写入口（[Issue #4842](https://github.com/can4hou6joeng4/boss-harness/issues/4842)）：`RENDERER_METHODS` 与 `THREAD_METHODS` 不再暴露 `context/compact`，渲染层保留异步 `plan` -> `start` -> `read` / `abort` 链路与 `context/read`；同步压缩内核方法仅供主进程或其它非渲染层宿主调用，避免被攻破的 renderer 直接提交任意摘要和上下文范围。
