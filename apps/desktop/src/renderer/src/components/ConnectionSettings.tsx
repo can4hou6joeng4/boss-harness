@@ -61,6 +61,7 @@ const BROWSER_SOURCE_LABELS: Record<NonNullable<ConnectionCheck["browserSourcePo
   auto: "auto（允许上游自动选择）",
   "existing-browser": "existing-browser（复用已有浏览器）",
   "stored-cookie": "stored-cookie（仅使用本地凭据和指定 CDP）",
+  "httpx-only": "httpx-only（不打开浏览器，只读走 httpx）",
 };
 
 export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0, modelPendingRestart = false, onModelPendingRestartChange, onModelDraftDirtyChange }: { harnessUp: boolean; onLogin?: () => void; runningThreadCount?: number; modelPendingRestart?: boolean; onModelPendingRestartChange?: (next: boolean, generation?: number) => void; onModelDraftDirtyChange?: (dirty: boolean) => void }): JSX.Element {

@@ -23,7 +23,7 @@ SECURITY = "apps/desktop/src/main/security.ts"
 PROTOCOL_PATH = PROTOCOL
 SHARED = "packages/shared/src/index.ts"
 STATES = frozenset({"unchecked", "checking", "ready", "failed", "blocked", "disabled"})
-BROWSER_SOURCES = frozenset({"inherit", "auto", "existing-browser", "stored-cookie"})
+BROWSER_SOURCES = frozenset({"inherit", "auto", "existing-browser", "stored-cookie", "httpx-only"})
 AUTH_STATES = frozenset({"complete", "partial", "broken", "missing", "unknown"})
 TEXT_FIELDS = frozenset({"provider", "model", "binarySource"})
 OPTIONAL_FIELDS = frozenset({"checkedAt", "code", "requestRejected"})
@@ -37,7 +37,7 @@ REPORT_FRAGMENTS = (
     "const NAME_LIMIT = 200;",
     "const TIME_LIMIT = 64;",
     'new Set(["unchecked", "checking", "ready", "failed", "blocked", "disabled"])',
-    'new Set(["inherit", "auto", "existing-browser", "stored-cookie"])',
+    'new Set(["inherit", "auto", "existing-browser", "stored-cookie", "httpx-only"])',
     'new Set(["complete", "partial", "broken", "missing", "unknown"])',
     'const TEXT_FIELDS = ["provider", "model", "binarySource"] as const;',
     "if (typeof raw.state !== \"string\" || !STATES.has(raw.state)) return null;",

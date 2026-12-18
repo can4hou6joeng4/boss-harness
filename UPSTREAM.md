@@ -1,5 +1,15 @@
 # 上游吸收记录
 
+## 上游招聘 CLI 参数契约对齐（Issue #4743）
+
+对照业务上游 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli) MIT 固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`（4.0.0）的 `src/boss_agent_cli/schema/tool_catalog.py`、`src/boss_agent_cli/commands/recruiter/recommendations.py`、`src/boss_agent_cli/api/browser_source.py`、`src/boss_agent_cli/cli_operation.py`、`src/boss_agent_cli/mcp_server.py` 与 `src/boss_agent_cli/main.py`，复核三项宿主参数契约：
+
+- `boss_hr_greet.lid`：上游 schema 将其列为 required，但 `_EMPTY_ALLOWED_REQUIRED` 跳过 `minLength`；`recommendations.py` 的 `blank_option_names(...)` 也不包含 `lid`，因此空串会原样传给 CLI（上游 Issue #2789）。本项目将 `lid` 属性改为普通字符串、保留 required，并只在必填空白校验中豁免 `("boss_hr_greet", "lid")`；空串仍经现有 handler 作为 `--lid=` 传递，缺失 `lid` 或其它必填字段为空白时继续拒绝。
+- `httpx-only` 来源：上游 `POLICIES` 的四个来源为 `auto`、`stored-cookie`、`httpx-only`、`existing-browser`；`httpx-only` 无浏览器通道、`use_stored_credentials=False`，需要页面通道的能力返回 `BROWSER_DISABLED`。本项目把 `httpx-only` 加入 `BROWSER_SOURCE_VALUES`、启动自检提示、协议联合类型、桌面连接报告白名单与设置页标签。
+- Windows 字面量参数：上游 `cli_operation.py` 定义 `MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"`，`mcp_server.py` 的 `_boss_child_env()` 仅在 `os.name == "nt"` 时返回复制后的环境并设置该变量为 `1`；`main.py` 在该变量为 `1` 时跳过 Windows Click 的 `_expand_args`，避免 `*` / `@` 等字符被二次展开。本项目在 `BossCliTool.call` 的 `Popen` 中传入 `env=_child_env()`，非 Windows 返回 `None`，Windows 返回 `os.environ` 的独立副本并设置 `BOSS_MCP_LITERAL_ARGV=1`。
+
+本地以临时假 CLI 与合成参数离线复核：`validate_arguments` 接受空串 / 纯空白 `lid`，拒绝缺失 `lid` 与非空约束字段的空白；来源解析、错误文案、协议与桌面标签包含 `httpx-only`；`_child_env` 的 Windows / 非 Windows 分支与 `Popen` 环境传递通过检查。未调用真实模型、招聘平台、账号或浏览器；Windows 上的实际 Click 参数展开未在 Windows 主机运行，仅依据固定上游源码与离线探针核对。
+
 ## Retry-After 作为最小等待时间（Issue #4742）
 
 参考 [Open Vetta ADR-0085](https://github.com/openvetta/open-vetta/blob/96d62aed2093bb70540af50ef5c60ddfdc402844/docs/adr/0085-runtime-default-capabilities-and-retry-coordination.md)（`openvetta/open-vetta`，固定提交 `96d62aed2093bb70540af50ef5c60ddfdc402844`，Apache-2.0，核对时状态为 Accepted）：该 ADR 将 `Retry-After` 视为最小等待时间，超过调用方配置的最大延迟时停止自动重试而不是提前请求。该仓库与本项目没有代码或维护关系，链接不代表其维护者背书；本项目只独立采用这一等待边界原则，不复制实现、文档文本或引入依赖。

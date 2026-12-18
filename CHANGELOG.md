@@ -1,3 +1,10 @@
+## 0.2.0-rc.1293 - 2026-12-18
+
+- 对齐上游 `boss-agent-cli` 4.0.0 招聘工具契约（[Issue #4743](https://github.com/can4hou6joeng4/boss-harness/issues/4743)）：`boss_hr_greet` 的必填 `lid` 允许空串与纯空白并仍原样传递 `--lid=`，缺失 `lid` 或其它必填字段空白继续拒绝；浏览器来源白名单、启动自检、协议类型、桌面连接报告与设置页补齐上游 `httpx-only`（不打开浏览器、不读取存储凭据，需要页面通道的能力由上游返回 `BROWSER_DISABLED`）；Windows 子进程环境复制后设置 `BOSS_MCP_LITERAL_ARGV=1`，避免 Click 二次展开 `*` / `@`，非 Windows 不设置该变量且不修改父环境。业务允许清单、审批边界与既有 JSON 信封校验保持不变。
+- 回归与文档：`scripts/check_harness_tools.py` 扩至 98 个行为场景，直接调用 `boss_hr_greet` handler 验证空 / 纯空白 `lid` 的 argv；`scripts/check_browser_source.py` 核对四种上游来源与 `startup_check._browser_check()`；`scripts/check_boss_cli_call.py`（78 项结构、92 项行为）与 `scripts/check_connection_report.py`（73 项防护）覆盖 `httpx-only` 与 Windows 环境传递；同步 `UPSTREAM.md`、`docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：候选分支通过完整 367 项 `npm run check`、`npm run typecheck`、`npm run build`、定向契约检查、`git diff --check` 与隔离变异探针（空 `lid` 省略参数、`httpx-only` 被提前拒绝、未传 `--browser-source` 均被检查拦截）；未在真实 Windows 主机、真实模型、真实招聘 CLI / 平台或 Electron 桌面验证。
+- 源码候选更新为 npm `0.2.0-rc.1293` 和 Python `0.2.0rc1293`。本条不代表已发布。
+
 ## 0.2.0-rc.1292 - 2026-12-18
 
 - 超过本地上限的 `Retry-After` 停止自动重试（[Issue #4742](https://github.com/can4hou6joeng4/boss-harness/issues/4742)）：`models/retry.py` 的 `retry_delay()` 此前把服务端返回的 `Retry-After` 夹到本地 8 秒上限；服务端要求等待 60 秒时，OpenAI Responses 与 Anthropic Messages 仍会在 8 秒后自动重发并认为「8 秒后重试」，即提前请求并浪费共享恢复预算。现在 `Retry-After` 按 HTTP 最小等待时间处理：`0..8.0`（含 `8.0`）保持原值，超过 8 秒返回 `None`；两家 provider 在 `reserve_retry()` 之前停止自动重试，不等待、不发出 `retry_start` / `retry_end`、不消耗恢复预算，错误保持脱敏且 `retryable=False`，并附固定说明「服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试」，不拼接原始头值。无头时的指数退避仍封顶 8 秒，已产出内容、后台清理未确认、取消、`attempts=1` 与预算耗尽语义不变。仅独立采用 [open-vetta ADR-0085](https://github.com/openvetta/open-vetta/blob/96d62aed2093bb70540af50ef5c60ddfdc402844/docs/adr/0085-runtime-default-capabilities-and-retry-coordination.md)（固定提交 `96d62aed2093bb70540af50ef5c60ddfdc402844`，Apache-2.0）的机制，不复制源码或引入依赖，差异记录于 `UPSTREAM.md`。

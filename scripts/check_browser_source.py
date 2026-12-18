@@ -3,7 +3,7 @@
 
 除源码与桌面片段扫描外，脚本直接调用 `resolve_browser_source_override`，
 核对环境读取、去空白与大小写归一、空值与空串回落、显式 `inherit` 不覆盖、
-显式值优先于环境、白名单校验与错误文案；并断言传给上游的集合恰好三个，
+显式值优先于环境、白名单校验与错误文案；并断言传给上游的集合恰好四个，
 `inherit` 只作为本地别名存在，不会进入 argv。
 """
 
@@ -24,6 +24,7 @@ SETTINGS = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.startup_check import _browser_check  # noqa: E402
 from boss_harness.tools.boss_cli import (  # noqa: E402
     BROWSER_SOURCE_CHOICES,
     BROWSER_SOURCE_ENV,
@@ -32,12 +33,12 @@ from boss_harness.tools.boss_cli import (  # noqa: E402
     resolve_browser_source_override,
 )
 
-VALUES = frozenset({"auto", "existing-browser", "stored-cookie"})
+VALUES = frozenset({"auto", "existing-browser", "stored-cookie", "httpx-only"})
 CHOICES = VALUES | {"inherit"}
 ENV = "BOSS_HARNESS_BROWSER_SOURCE"
 TOOLS_FRAGMENTS = (
     f'BROWSER_SOURCE_ENV = "{ENV}"',
-    'BROWSER_SOURCE_VALUES = frozenset({"auto", "existing-browser", "stored-cookie"})',
+    'BROWSER_SOURCE_VALUES = frozenset({"auto", "existing-browser", "stored-cookie", "httpx-only"})',
     'BROWSER_SOURCE_INHERIT = "inherit"',
     "BROWSER_SOURCE_CHOICES = BROWSER_SOURCE_VALUES | {BROWSER_SOURCE_INHERIT}",
     "def resolve_browser_source_override(value: str | None = None) -> str | None:",
@@ -56,7 +57,7 @@ TOOLS_FRAGMENTS = (
 STARTUP_FRAGMENTS = (
     '"browserSource", "error", "BROWSER_SOURCE_INVALID"',
     "BROWSER_SOURCE_VALID",
-    "将 BOSS_HARNESS_BROWSER_SOURCE 设为 inherit、auto、existing-browser、stored-cookie，或取消设置；",
+    "将 BOSS_HARNESS_BROWSER_SOURCE 设为 inherit、auto、existing-browser、stored-cookie、httpx-only，或取消设置；",
     ENV,
 )
 APPLICATION_FRAGMENTS = (
@@ -69,10 +70,13 @@ CONNECTIONS_FRAGMENTS = (
     'self.report["platform"]["browserSourcePolicy"] = browser_source_policy',
 )
 DESKTOP_FRAGMENTS = (
-    'new Set(["inherit", "auto", "existing-browser", "stored-cookie"])',
+    'new Set(["inherit", "auto", "existing-browser", "stored-cookie", "httpx-only"])',
     "browserSourcePolicy",
     "BROWSER_SOURCE_LABELS",
     "招聘 CLI 浏览器来源",
+)
+SETTINGS_FRAGMENTS = (
+    '"httpx-only": "httpx-only（不打开浏览器，只读走 httpx）"',
 )
 
 
@@ -162,6 +166,12 @@ def _behavior_checks() -> int:
         resolve_browser_source_override("stored-cookie"), "stored-cookie",
         "stored-cookie")
     checked += _expect_value(
+        resolve_browser_source_override(" HTTPX-ONLY "), "httpx-only",
+        "httpx-only 大小写与空白")
+    checked += _expect_value(
+        _with_env("httpx-only", resolve_browser_source_override),
+        "httpx-only", "环境 httpx-only")
+    checked += _expect_value(
         _with_env("existing-browser", resolve_browser_source_override),
         "existing-browser", "环境变量")
     checked += _expect_value(
@@ -198,7 +208,7 @@ def _behavior_checks() -> int:
         lambda: _with_env("auto", lambda: resolve_browser_source_override("other")),
         message, "显式非法优先于环境")
     checked += _expect_value(
-        set(BROWSER_SOURCE_VALUES), {"auto", "existing-browser", "stored-cookie"},
+        set(BROWSER_SOURCE_VALUES), {"auto", "existing-browser", "stored-cookie", "httpx-only"},
         "上游允许值集合")
     checked += _expect_value(
         BROWSER_SOURCE_INHERIT, "inherit", "inherit 常量")
@@ -210,16 +220,36 @@ def _behavior_checks() -> int:
     return checked
 
 
-def _documentation_check(scenarios: int) -> None:
+def _documentation_check(scenarios: int, startup_scenarios: int) -> None:
     """技术参考登记的浏览器来源行为场景数必须与实际执行数一致。"""
     text = _read(TECHNICAL_REFERENCE)
     fragments = (
         f"`resolve_browser_source_override`（{scenarios} 项）",
+        f"`startup_check._browser_check()`（{startup_scenarios} 项）",
         "启动提示必须列出 `BROWSER_SOURCE_CHOICES` 的全部取值",
+        "四种合法值",
+        "上游允许值集合恰好四个",
     )
     missing = [fragment for fragment in fragments if fragment not in text]
     if missing:
         raise ValueError("技术参考与浏览器来源检查不一致：" + "、".join(missing))
+
+
+def _startup_behavior_checks() -> int:
+    valid = _with_env("httpx-only", _browser_check)
+    checked = _expect_value(
+        (valid.get("name"), valid.get("status"), valid.get("code")),
+        ("browserSource", "ok", "BROWSER_SOURCE_VALID"),
+        "启动自检接受 httpx-only",
+    )
+    invalid = _with_env("other", _browser_check)
+    checked += _expect_value(
+        (invalid.get("name"), invalid.get("status"), invalid.get("code"),
+         "httpx-only" in invalid.get("hint", "")),
+        ("browserSource", "error", "BROWSER_SOURCE_INVALID", True),
+        "启动自检拒绝非法来源",
+    )
+    return checked
 
 
 def check_browser_source() -> tuple[int, int]:
@@ -255,9 +285,11 @@ def check_browser_source() -> tuple[int, int]:
     checked += _expect(APPLICATION_FRAGMENTS, _read(APPLICATION), "application.py")
     checked += _expect(CONNECTIONS_FRAGMENTS, _read(CONNECTIONS), "connections.py")
     checked += _expect(DESKTOP_FRAGMENTS, _read(REPORT) + _read(SETTINGS), "桌面连接报告")
+    checked += _expect(SETTINGS_FRAGMENTS, _read(SETTINGS), "桌面连接设置")
     behaviors = _behavior_checks()
-    _documentation_check(behaviors)
-    return 1, checked + behaviors
+    startup_behaviors = _startup_behavior_checks()
+    _documentation_check(behaviors, startup_behaviors)
+    return 1, checked + behaviors + startup_behaviors
 
 
 def main() -> int:
