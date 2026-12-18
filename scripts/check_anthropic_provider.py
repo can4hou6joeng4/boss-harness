@@ -55,6 +55,12 @@ from boss_harness.models.types import (  # noqa: E402
     UserMessage,
 )
 
+INDEX_FRAGMENTS = (
+    "def _content_block_index(event: object) -> int:",
+    '    index = getattr(event, "index", None)',
+    "    if isinstance(index, bool) or not isinstance(index, int) or index < 0:",
+    '        raise ValueError("内容块索引无效")',
+)
 CONSTANT_FRAGMENTS = (
     '_FALLBACK_BETA = "server-side-fallback-2026-07-01"',
     "_STOP_REASONS = {",
@@ -167,6 +173,8 @@ STREAM_ONCE_FRAGMENTS = (
     'name="anthropic-message-stream"',
     'if self._abort_requested:\n                    yield StreamEvent(type="error", reason="aborted", error="请求已取消")',
     'raise ValueError("message_stop 之后收到额外模型流事件")',
+    'raise ValueError("响应内容块索引顺序异常")',
+    'raise ValueError("上一个内容块尚未关闭")',
     'raise ValueError("响应重复使用内容块索引")',
     'raise ValueError("思考初始签名无效")',
     'raise ValueError("思考签名超过私有续接预算")',
@@ -182,9 +190,13 @@ STREAM_ONCE_FRAGMENTS = (
     'raise ValueError("思考签名增量没有唯一的活动 thinking block")',
     'raise ValueError("工具参数增量没有对应的活动工具块")',
     'raise ValueError("工具调用初始参数与增量来源冲突")',
+    'raise ValueError("message_delta 之后收到内容块事件")',
+    'raise ValueError("关闭事件没有对应的活动内容块")',
     'raise ValueError("响应重复关闭内容块")',
     'raise ValueError("内容块增量与块类型不一致")',
     'raise ValueError("模型流未正常结束")',
+    'raise ValueError("模型流存在未关闭的内容块")',
+    'raise ValueError("模型流缺少有效的停止原因")',
     'raise ValueError("工具响应缺少完整的 thinking 签名")',
     "self._last_error_retryable = True",
     'message = "模型连接失败" if has_private() else f"连接失败：{exc}"',
@@ -478,7 +490,7 @@ def _cache_checks() -> int:
 def check_anthropic_provider() -> int:
     module = _read(MODULE)
     checked = 0
-    for fragments in (CONSTANT_FRAGMENTS, STATUS_FRAGMENTS, MESSAGE_FRAGMENTS,
+    for fragments in (INDEX_FRAGMENTS, CONSTANT_FRAGMENTS, STATUS_FRAGMENTS, MESSAGE_FRAGMENTS,
                       TRANSFORM_FRAGMENTS, CACHE_FRAGMENTS, CREDENTIAL_FRAGMENTS, REQUEST_FRAGMENTS,
                       STREAM_ONCE_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
@@ -508,6 +520,8 @@ def check_anthropic_provider() -> int:
         raise ValueError(f"{MODULE} 的参数解析必须拒绝非法常量")
     if '_STOP_REASONS.get(str(stop_reason or ""), "stop")' in module:
         raise ValueError(f"{MODULE} 不得把未知停止原因回退为正常完成")
+    if 'int(getattr(event, "index", 0))' in module:
+        raise ValueError(f"{MODULE} 必须严格校验内容块索引")
     # 顶层缓存字段在部分平台被拒；更长的保留时间会提高写入成本，不能悄悄启用。
     if 'kwargs["cache_control"]' in module or 'marked["cache_control"]' in module:
         raise ValueError(f"{MODULE} 不得使用顶层缓存字段")

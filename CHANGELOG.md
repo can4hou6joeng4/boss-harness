@@ -1,3 +1,10 @@
+## 0.2.0-rc.1301 - 2026-12-18
+
+- Anthropic 流终止失败关闭（[Issue #4785](https://github.com/can4hou6joeng4/boss-harness/issues/4785)）：在保留 rc.1299 上下文窗口超限与未知停止原因分类的基础上，`AnthropicProvider._stream_once()` 现在要求内容块索引为非负整数且按顺序开始，关闭事件只能针对尚未关闭的已开始块，开始下一块前必须已关闭前一块，`message_delta` 后不再接受内容块事件，正常完成前所有已开始文本 / 思考块均已关闭且工具块通过收尾校验；`message_stop` 前必须收到 `message_delta` 及非空、无首尾空白的字符串停止原因。缺失或非法停止原因与未关闭内容块、关闭未开始块及索引 / 顺序异常均按既有脱敏 `error` 事件收敛，不产出 `done`、不重试且不消耗恢复预算；已生成内容后的错误语义与合法停止原因保持不变。
+- 回归与文档：`scripts/check_anthropic_provider.py` 扩至 223 项，`scripts/check_anthropic_stream.py` 扩至 180 项结构、192 项行为，使用假 SDK 与合成事件覆盖两套修复的整合语义：上下文窗口超限优先于截断工具参数错误，未知停止原因保持脱敏且不可重试，文本 / thinking / 工具块未关闭、关闭未开始块、缺失 / 非法索引、跳号、前一块未关闭、`message_delta` 后内容块事件、缺少 `message_delta`、停止原因缺失 / 空串 / 空白 / 带首尾空白 / 非字符串均失败关闭；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_anthropic_provider.py`（223 项）、`scripts/check_anthropic_stream.py`（180 项结构、192 项行为）、`scripts/check_versions.py` 与 `git diff --check` 通过；完整 367 项 `npm run check`、`npm run typecheck` 与 `npm run build` 由 GitHub CI 验证。仅使用假 SDK、合成事件与离线检查，未调用真实模型。
+- 源码候选更新为 npm `0.2.0-rc.1301` 和 Python `0.2.0rc1301`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1300 - 2026-12-18
 
 - OpenAI SDK 流内 `APIError` 按结构化瞬时错误重试（[Issue #4784](https://github.com/can4hou6joeng4/boss-harness/issues/4784)）：`OpenAIResponsesProvider._stream_once()` 捕获 HTTP 200 SSE 中 SDK 提前抛出的 `openai.APIError` 后，从 `exc.body` 构造 `stream_error / 200` 的 `error_info`，并复用 `_stream_error_retryable()` 与既有退避、共享恢复预算；已知瞬时错误仅在首个可见内容产出前自动重试，已产出内容、不可重试错误、`CONTEXT_OVERFLOW`、预算耗尽或退避中取消时保持原停止契约，不改变 `Retry-After` 超上限停止逻辑。错误文案、`error_info` 与重试事件字段保持脱敏和有界，不泄露原始响应或凭据。
@@ -18,7 +25,6 @@
 - 回归与文档：`scripts/check_errors.py` 扩展为 261 项，覆盖常见凭据前缀与 Bearer / JSON / `sk-` / GitHub / AWS / JWT / 赋值式形态、脱敏长度阈值与 128 / 129 长度边界、非敏感短代码与分类保留，并让真实 JSON 错误体构造 `ModelErrorInfo` 后经临时 `SessionStore` 与 `TurnRunner` 驱动 `session/error` 与 `model_error`，确认敏感 `provider_code` 不进入通知或日志；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：当前候选分支通过 `scripts/check_errors.py`（261 项）、`scripts/check_versions.py` 与 `git diff --check`；完整 367 项 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 Draft PR 的 GitHub CI 验证。仅使用合成凭据字符串与离线检查，不读取真实 `.env` 或调用模型、招聘 CLI / 平台或 Electron 桌面。
 - 源码候选更新为 npm `0.2.0-rc.1298` 和 Python `0.2.0rc1298`。本条为源码候选准备记录，不代表已发布。
-
 ## 0.2.0-rc.1297 - 2026-12-18
 
 - 同步 [项目状态](docs/STATUS.md) 的 rc.1296 发布记录与复验范围（[Issue #4814](https://github.com/can4hou6joeng4/boss-harness/issues/4814)）：远程 annotated tag（对象 `b5a127c35ff80dda36a8393a70b3d246144ebcb8`）指向发布提交 `621ca745d2917d3e8e1d2d9a4d5a3011b7b9c504`，发布准备见 Issue #4811 / PR #4812，PR 最新 head 八项检查、主干 Build（50299997652）与 Dependency Graph（50300013407）通过。四项资产重新下载后通过 `shasum -a 256 -c SHA256SUMS.txt`；wheel / sdist 各为 66 个条目、61 项内核源码，均无 `__pycache__` / `.pyc`，且 61 项与发布提交归档逐字一致；两种分发包分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1296`，禁用模型自检为 `ok=true`、5 项检查与仅 1 项预期 `MODEL_DISABLED` 警告；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main`、`builtAt: 2026-12-18T13:04:28Z` 与 `pythonVersion: 3.12.13`。验证范围限于远程资产、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或独立安装包验收。
