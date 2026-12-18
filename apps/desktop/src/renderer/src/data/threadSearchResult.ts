@@ -1,3 +1,4 @@
+import { codePointLength } from "@boss-harness/shared";
 import type { ThreadSearchMatch } from "@boss-harness/protocol";
 
 /**
@@ -6,7 +7,8 @@ import type { ThreadSearchMatch } from "@boss-harness/protocol";
  * 命中条目会直接进入搜索弹窗：`threadId` / `itemId` 被拼进选项 key 与定位意图，
  * `snippet` 交给关键词高亮做字符串归一化。非字符串片段会让渲染期抛错，
  * 损坏标识让命中去重与「打开并定位」失效，未知角色把工具命中显示成助手。
- * 无法识别的回执整体拒绝，弹窗沿用既有错误态。
+ * 标识与文本按 Unicode 码点限长，与内核 Python `len()` 一致；无法识别的回执
+ * 整体拒绝，弹窗沿用既有错误态。
  */
 const ID_LIMIT = 200;
 const TITLE_LIMIT = 4096;
@@ -22,7 +24,9 @@ export interface ThreadSearchResult {
 }
 
 function boundedText(value: unknown, limit: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= limit;
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= limit;
 }
 
 export function threadSearchMatchOf(value: unknown): ThreadSearchMatch | null {
@@ -30,10 +34,10 @@ export function threadSearchMatchOf(value: unknown): ThreadSearchMatch | null {
   const raw = value as Record<string, unknown>;
   if (!boundedText(raw.threadId, ID_LIMIT)) return null;
   // 标题与片段允许为空：内核可能返回空标题或命中边界上的空片段，空文本渲染安全。
-  if (typeof raw.threadTitle !== "string" || raw.threadTitle.length > TITLE_LIMIT) return null;
+  if (typeof raw.threadTitle !== "string" || codePointLength(raw.threadTitle) > TITLE_LIMIT) return null;
   if (!boundedText(raw.itemId, ID_LIMIT)) return null;
   if (typeof raw.role !== "string" || !ROLES.has(raw.role)) return null;
-  if (typeof raw.snippet !== "string" || raw.snippet.length > SNIPPET_LIMIT) return null;
+  if (typeof raw.snippet !== "string" || codePointLength(raw.snippet) > SNIPPET_LIMIT) return null;
   if (raw.onBranch !== undefined && typeof raw.onBranch !== "boolean") return null;
   return {
     threadId: raw.threadId,
