@@ -1,26 +1,39 @@
 #!/usr/bin/env python3
-"""核对导出弹窗的目标固定、回执失效、明文确认与默认值记忆。
+"""核对导出弹窗的目标固定、回执失效、明文确认、默认值记忆与内核错误文案。
 
 导出会写出包含会话内容的文件，弹窗必须固定打开时的目标会话；切换目标要让旧回执
 失效，保存期间锁定选项与关闭入口；包含工具结果明文必须二次确认，请求只能携带固定
 字段。这里固定这些顺序与反向条件，避免重构把旧回执写到新目标或绕过确认。
 默认值只能保存视图与格式两个枚举，任一值非法整体回退，且不得夹带会话或路径。
+`rpcError()` 只保留原始消息与内核错误元数据，截断与错误码后缀交给共用错误文案。
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 DIALOG = "apps/desktop/src/renderer/src/components/ExportDialog.tsx"
 DEFAULTS = "apps/desktop/src/renderer/src/data/exportDefaults.ts"
+BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
 HARNESS = "apps/desktop/src/main/harness.ts"
+SHARED = "packages/shared/src/index.ts"
 DOCUMENT = "docs/TECHNICAL_REFERENCE.md"
 
 DIALOG_FRAGMENTS = (
     "export interface ExportTarget { threadId: string; title: string }",
+    'import { formatCount } from "@boss-harness/shared";',
+    "function rpcError(value: unknown): Error | null {",
+    "const rpc = (value as { __harnessRpcError?: { code?: unknown; message?: unknown; data?: unknown } }).__harnessRpcError;",
+    'const message = typeof rpc?.message === "string" && rpc.message.trim() ? rpc.message : "内核拒绝了导出请求";',
+    "const error = new Error(message);",
+    'if (typeof rpc?.code === "number") {',
+    "Object.assign(error, { rpcError: true, code: rpc.code, data: rpc.data });",
+    "return error;",
     "const targetId = target?.threadId ?? null;",
     "const previousTargetId = useRef(targetId);",
     "if (previousTargetId.current === targetId) return;",
@@ -105,6 +118,198 @@ DEFAULTS_FRAGMENTS = (
     "localStorage.setItem(EXPORT_DEFAULTS_KEY, serializeExportDefaults(view, format));",
 )
 
+NODE_SCRIPT = r"""
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+const require = createRequire(process.cwd() + "/");
+const ts = require("typescript");
+const dialogFile = process.argv[1];
+const bridgeFile = process.argv[2];
+const sharedUrl = pathToFileURL(process.argv[3]).href;
+const dialogTree = ts.createSourceFile(dialogFile, readFileSync(dialogFile, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+let rpcSource = null;
+for (const statement of dialogTree.statements) {
+  if (ts.isFunctionDeclaration(statement) && statement.name?.text === "rpcError") {
+    rpcSource = statement.getText(dialogTree);
+  }
+}
+const bridgeTree = ts.createSourceFile(bridgeFile, readFileSync(bridgeFile, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+let limitSource = null;
+let sliceSource = null;
+let errorTextSource = null;
+for (const statement of bridgeTree.statements) {
+  if (ts.isVariableStatement(statement)) {
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.name.text === "HARNESS_ERROR_TEXT_LIMIT"
+          && declaration.initializer && ts.isNumericLiteral(declaration.initializer)) {
+        limitSource = statement.getText(bridgeTree);
+      }
+    }
+  }
+  if (ts.isFunctionDeclaration(statement)) {
+    if (statement.name?.text === "sliceCodePoints") sliceSource = statement.getText(bridgeTree);
+    if (statement.name?.text === "harnessErrorText") errorTextSource = statement.getText(bridgeTree);
+  }
+}
+if (!rpcSource || !limitSource || !sliceSource || !errorTextSource) {
+  process.stdout.write(JSON.stringify({ error: "无法从导出弹窗或内核错误文案提取所需函数" }));
+  process.exit(0);
+}
+const directory = mkdtempSync(join(tmpdir(), "export-dialog-rpc-"));
+try {
+  const modulePath = join(directory, "exportDialogRpc.ts");
+  writeFileSync(modulePath, [
+    `import { codePointLength, stripIpcErrorWrapper } from ${JSON.stringify(sharedUrl)};`,
+    rpcSource,
+    limitSource,
+    sliceSource,
+    errorTextSource,
+    "export { rpcError };",
+  ].join("\n"));
+  const { rpcError, harnessErrorText } = await import(pathToFileURL(modulePath).href);
+  const E = "😀";
+  const C = "中";
+  const fallback = "内核拒绝了导出请求";
+  const suffix = "（内核 -32000 / BAD）";
+  const wrapped = body => `Error invoking remote method 'boss:export': Error: ${body}`;
+  const rpc = value => ({ __harnessRpcError: value });
+  const failure = value => {
+    const error = rpcError(value);
+    return error instanceof Error && error.message ? harnessErrorText(error) : "导出失败";
+  };
+  const rawError = rpcError(rpc({ message: "raw", code: -32000, data: { code: "BAD" } }));
+  const missingError = rpcError(rpc({}));
+  const stringCodeError = rpcError(rpc({ message: "boom", code: "-32000", data: { code: "BAD" } }));
+  const long = E.repeat(301);
+  const longError = rpcError(rpc({ message: long }));
+  const emoji301 = failure(rpc({ message: E.repeat(301) }));
+  const codedEmoji = failure(rpc({ message: E.repeat(300), code: -32000, data: { code: "BAD" } }));
+  const result = {
+    ignored: [
+      rpcError(null),
+      rpcError(undefined),
+      rpcError("boom"),
+      rpcError(42),
+      rpcError({}),
+      rpcError({ saved: true }),
+    ],
+    fallback: [
+      failure(rpc({})),
+      failure(rpc(null)),
+      failure(rpc({ message: 42 })),
+      failure(rpc({ message: "" })),
+      failure(rpc({ message: "   " })),
+      failure(rpc({ code: -32000 })),
+      failure(rpc({ message: "", code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: "  ", code: 0, data: { code: "ZERO" } })),
+    ],
+    plain: [
+      failure(rpc({ message: "boom" })),
+      failure(rpc({ message: "x".repeat(300) })),
+      failure(rpc({ message: "x".repeat(301) })),
+      failure(rpc({ message: E.repeat(300) })),
+      failure(rpc({ message: E.repeat(301) })),
+      failure(rpc({ message: C.repeat(300) })),
+      failure(rpc({ message: C.repeat(301) })),
+      failure(rpc({ message: "a".repeat(299) + E })),
+      failure(rpc({ message: "a".repeat(300) + E })),
+      failure(rpc({ message: "a".repeat(298) + E + "y" })),
+      failure(rpc({ message: "a".repeat(298) + E + "yz" })),
+      failure(rpc({ message: "  " + E.repeat(301) + "  " })),
+      failure(rpc({ message: wrapped("boom") })),
+      failure(rpc({ message: wrapped(E.repeat(301)) })),
+    ],
+    rpc: [
+      failure(rpc({ message: "boom", code: -32000 })),
+      failure(rpc({ message: "boom", code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: "boom", code: 0, data: { code: "ZERO" } })),
+      failure(rpc({ message: "boom", code: -32000, data: { code: 42 } })),
+      failure(rpc({ message: "boom", code: -32000, data: null })),
+      failure(rpc({ message: wrapped("boom"), code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: "x".repeat(300), code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: "x".repeat(301), code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: E.repeat(300), code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: E.repeat(301), code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: "a".repeat(299) + E, code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: "a".repeat(300) + E, code: -32000, data: { code: "BAD" } })),
+      failure(rpc({ message: "boom", code: "-32000", data: { code: "BAD" } })),
+    ],
+    shapes: [
+      [rawError instanceof Error, rawError.message, rawError.rpcError ?? null, rawError.code ?? null, rawError.data?.code ?? null],
+      [missingError instanceof Error, missingError.message, missingError.rpcError ?? null, missingError.code ?? null],
+      [stringCodeError.rpcError ?? null, stringCodeError.code ?? null],
+      [longError.message === long, [...longError.message].length],
+      [emoji301.isWellFormed(), emoji301.length, [...emoji301].length, emoji301.endsWith("…")],
+      [codedEmoji.isWellFormed(), [...codedEmoji].length, codedEmoji.length === 600 + suffix.length,
+        codedEmoji.startsWith(E.repeat(300) + suffix)],
+    ],
+  };
+  process.stdout.write(JSON.stringify(result));
+} finally {
+  rmSync(directory, { recursive: true, force: true });
+}
+"""
+
+EMOJI = "😀"
+EXPORT_RPC_FALLBACK = "内核拒绝了导出请求"
+EXPORT_RPC_SUFFIX = "（内核 -32000 / BAD）"
+
+EXPECTED = {
+    "ignored": (None, None, None, None, None, None),
+    "fallback": (
+        EXPORT_RPC_FALLBACK,
+        EXPORT_RPC_FALLBACK,
+        EXPORT_RPC_FALLBACK,
+        EXPORT_RPC_FALLBACK,
+        EXPORT_RPC_FALLBACK,
+        f"{EXPORT_RPC_FALLBACK}（内核 -32000）",
+        f"{EXPORT_RPC_FALLBACK}{EXPORT_RPC_SUFFIX}",
+        f"{EXPORT_RPC_FALLBACK}（内核 0 / ZERO）",
+    ),
+    "plain": (
+        "boom",
+        "x" * 300,
+        "x" * 300,
+        EMOJI * 300,
+        EMOJI * 300,
+        "中" * 300,
+        "中" * 300,
+        "a" * 299 + EMOJI,
+        "a" * 300,
+        "a" * 298 + EMOJI + "y",
+        "a" * 298 + EMOJI + "y",
+        "  " + EMOJI * 298,
+        "boom",
+        EMOJI * 300,
+    ),
+    "rpc": (
+        "boom（内核 -32000）",
+        f"boom{EXPORT_RPC_SUFFIX}",
+        "boom（内核 0 / ZERO）",
+        "boom（内核 -32000）",
+        "boom（内核 -32000）",
+        f"boom{EXPORT_RPC_SUFFIX}",
+        "x" * 300 + EXPORT_RPC_SUFFIX,
+        "x" * 300 + EXPORT_RPC_SUFFIX,
+        EMOJI * 300 + EXPORT_RPC_SUFFIX,
+        EMOJI * 300 + EXPORT_RPC_SUFFIX,
+        "a" * 299 + EMOJI + EXPORT_RPC_SUFFIX,
+        "a" * 300 + EXPORT_RPC_SUFFIX,
+        "boom",
+    ),
+    "shapes": (
+        [True, "raw", True, -32000, "BAD"],
+        [True, EXPORT_RPC_FALLBACK, None, None],
+        [None, None],
+        [True, 301],
+        [True, 600, 300, False],
+        [True, 300 + len(EXPORT_RPC_SUFFIX), True, True],
+    ),
+}
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -127,7 +332,60 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def check_export_dialog() -> int:
+def _brief(value: object) -> str:
+    text = repr(value)
+    return text if len(text) <= 160 else f"{text[:157]}…"
+
+
+def _run_node() -> dict:
+    try:
+        result = subprocess.run(
+            [
+                "node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT,
+                str(ROOT / DIALOG), str(ROOT / BRIDGE), str(ROOT / SHARED),
+            ],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+        )
+    except FileNotFoundError:
+        raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("Node 导出错误文案试算超时") from None
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+        raise ValueError(
+            "Node 导出错误文案试算失败，请核对 Node.js 24+、typescript 与相关源码"
+            + (f"：{detail[:200]}" if detail else "")
+        ) from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的导出错误文案结果") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Node 未返回导出错误文案矩阵")
+    if payload.get("error"):
+        raise ValueError(str(payload["error"]))
+    return payload
+
+
+def _compare_errors(payload: dict) -> int:
+    total = 0
+    for key, expected in EXPECTED.items():
+        actual = payload.get(key)
+        if not isinstance(actual, list):
+            raise ValueError(f"Node 未返回 {key} 列表")
+        if len(actual) != len(expected):
+            raise ValueError(f"导出错误文案 {key} 用例数量变化：期望 {len(expected)}，实际 {len(actual)}")
+        for index, (got, want) in enumerate(zip(actual, expected)):
+            if got != want:
+                raise ValueError(
+                    f"导出错误文案 {key} 第 {index + 1} 个用例不符："
+                    f"期望 {_brief(want)}，实际 {_brief(got)}"
+                )
+        total += len(expected)
+    return total
+
+
+def _check_export_dialog_structure() -> int:
     dialog = _read(DIALOG)
     defaults = _read(DEFAULTS)
     harness = _read(HARNESS)
@@ -255,11 +513,28 @@ def check_export_dialog() -> int:
         raise ValueError(f"{DIALOG} 的初始视图与格式必须来自 readExportDefaults()")
     if defaults.count("localStorage.setItem(") != 1:
         raise ValueError(f"{DEFAULTS} 只允许一处写入，且必须写入规范序列化结果")
-    return checked + 3
+    # 反向断言：导出错误原因不在组件内截断或拼装内核码，统一交给 harnessErrorText()。
+    if "safeSlice" in dialog:
+        raise ValueError(f"{DIALOG} 的导出失败原因必须由 harnessErrorText() 按 Unicode 码点截断，不能退回 safeSlice")
+    rpc_start = dialog.find("function rpcError(")
+    rpc_end = dialog.find("\n}", rpc_start)
+    if rpc_start < 0 or rpc_end < 0:
+        raise ValueError(f"{DIALOG} 缺少 rpcError() 函数块")
+    rpc_block = dialog[rpc_start:rpc_end + 2]
+    for forbidden in ("（内核", "harnessErrorText", ".slice(", "codePointLength", "300"):
+        if forbidden in rpc_block:
+            raise ValueError(f"{DIALOG} 的 rpcError() 不得包含本地截断或错误码后缀拼装：{forbidden}")
+    if rpc_block.count("Object.assign(error, { rpcError: true, code: rpc.code, data: rpc.data });") != 1:
+        raise ValueError(f"{DIALOG} 的 rpcError() 必须保留 rpcError / code / data 元数据，供共用错误文案处理")
+    if dialog.count("function rpcError(") != 1 or dialog.count("rpcError(response)") != 1:
+        raise ValueError(f"{DIALOG} 只允许定义并调用一次 rpcError()")
+    if dialog.count("harnessErrorText(error)") != 1:
+        raise ValueError(f"{DIALOG} 的导出失败必须只经一次 harnessErrorText() 展示")
+    return checked + 8
 
 
 def _check_documentation() -> None:
-    """技术参考的导出弹窗小节必须写明揭示前的存在性核对与对应反向断言。"""
+    """技术参考的导出弹窗小节必须写明揭示前的存在性核对、错误文案与对应反向断言。"""
     document = _read(DOCUMENT)
     heading = "### `check_export_dialog.py`"
     start = document.find(heading)
@@ -267,19 +542,31 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCUMENT} 缺少 {heading} 小节")
     end = document.find("\n### ", start + len(heading))
     section = document[start:end if end >= 0 else len(document)]
-    for fragment in ("主进程在显示前先核对最近一次导出的文件仍然存在", "不得在核对文件存在前调用显示"):
+    for fragment in (
+        "主进程在显示前先核对最近一次导出的文件仍然存在",
+        "不得在核对文件存在前调用显示",
+        "rpcError()",
+        "harnessErrorText()",
+        "共 128 项结构、47 项行为",
+    ):
         if fragment not in section:
             raise ValueError(f"{DOCUMENT} 的导出弹窗小节缺少：{fragment}")
 
 
+def check_export_dialog() -> tuple[int, int]:
+    structure = _check_export_dialog_structure()
+    behavior = _compare_errors(_run_node())
+    _check_documentation()
+    return structure, behavior
+
+
 def main() -> int:
     try:
-        checked = check_export_dialog()
-        _check_documentation()
+        structure, behavior = check_export_dialog()
     except ValueError as error:
         print(f"导出弹窗核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"导出弹窗一致：{checked} 项目标固定、明文确认、锁定与回执防护")
+    print(f"导出弹窗规则一致：{structure} 项结构、{behavior} 项行为")
     return 0
 
 

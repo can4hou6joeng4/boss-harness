@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionExportSaveRequest, SessionExportSaveResult } from "@boss-harness/protocol";
-import { formatCount, safeSlice } from "@boss-harness/shared";
+import { formatCount } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
 import { harnessErrorText } from "../data/harnessBridge";
 import { useClipboardCopy } from "../data/clipboardCopy";
@@ -25,9 +25,13 @@ const number = formatCount;
 
 function rpcError(value: unknown): Error | null {
   if (!value || typeof value !== "object" || !("__harnessRpcError" in value)) return null;
-  const rpc = (value as { __harnessRpcError?: { code?: unknown; message?: unknown } }).__harnessRpcError;
-  const message = typeof rpc?.message === "string" ? safeSlice(rpc.message, 300) : "内核拒绝了导出请求";
-  return new Error(typeof rpc?.code === "number" ? `${message}（内核 ${rpc.code}）` : message);
+  const rpc = (value as { __harnessRpcError?: { code?: unknown; message?: unknown; data?: unknown } }).__harnessRpcError;
+  const message = typeof rpc?.message === "string" && rpc.message.trim() ? rpc.message : "内核拒绝了导出请求";
+  const error = new Error(message);
+  if (typeof rpc?.code === "number") {
+    Object.assign(error, { rpcError: true, code: rpc.code, data: rpc.data });
+  }
+  return error;
 }
 
 /**
