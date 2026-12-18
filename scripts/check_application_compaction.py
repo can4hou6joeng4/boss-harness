@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 from boss_harness.application import ApplicationService, _CompactionFailure  # noqa: E402
+from boss_harness.models.capabilities import ModelCapabilities, ModelCatalog  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
 from boss_harness.models.types import AssistantMessage, StreamEvent, TextBlock  # noqa: E402
 from boss_harness.rpc import JsonRpcServer, RpcError  # noqa: E402
@@ -89,9 +90,14 @@ COMPACT_START = (
     "            if thread_id in self._compaction_by_thread:",
     '                raise RpcError(-32004, "该会话已经有摘要任务在运行")',
     '            plan = self._compaction_plan(params)',
+    '            through_turn_id = plan["throughTurnId"]',
+    '            if source_digest is not None and source_digest != plan["sourceDigest"]:',
+    '                raise ValueError("压缩来源已变化，请重新读取压缩计划")',
     "            config = self._model_config(self.sessions.get_thread(thread_id), {})",
     "            config = self._compaction_model_config(self.compaction_policy, config,",
     "                                                   model_override=model_override)",
+    "            _, source, projection = self._compaction_material(",
+    '                thread_id, through_turn_id, source_digest or plan["sourceDigest"], config)',
     "            if active_manual >= self.runtimes.capacity:",
     '                raise RpcError(-32005, "已达到后台摘要并发上限",',
     '                               {"code": "COMPACTION_CONCURRENCY_LIMIT", "limit": self.runtimes.capacity})',
@@ -124,6 +130,12 @@ COMPACT_READ = (
     '                    and self._compaction_by_thread.get(job["threadId"]) == job["jobId"]):',
     '                public["status"] = "running"',
     "            return public",
+)
+COMPACTION_MATERIAL = (
+    "def _compaction_material(self, thread_id: str, through_turn_id: str,",
+    "capabilities = self.model_catalog.resolve(config.provider, config.model)",
+    "return self.context.compaction_material_details(",
+    "source_fits=lambda text: summary_source_fits_request_limit(text, config, capabilities))",
 )
 STREAM = (
     '        if assistant.stop_reason != "stop":',
@@ -174,7 +186,7 @@ def _check_structures() -> int:
     methods = (("on_context_compact", COMPACT), ("on_context_compact_plan", COMPACT_PLAN),
                ("on_context_compact_start", COMPACT_START), ("on_context_compact_abort", COMPACT_ABORT),
                ("on_context_compact_read", COMPACT_READ), ("_compaction_plan", COMPACT_GUARD),
-               ("_run_compaction", COMPACT_RUN),
+               ("_run_compaction", COMPACT_RUN), ("_compaction_material", COMPACTION_MATERIAL),
                ("_stream_compaction", STREAM))
     for name, fragments in methods:
         body = _method(tree, source, name)
@@ -185,6 +197,11 @@ def _check_structures() -> int:
                 raise ValueError(f"ApplicationService.{name} 的顺序缺少：{fragment}")
             position = found
             checked += 1
+    if source.count("self._compaction_material(") != 3:
+        raise ValueError("application.py 的手动、后台与自动摘要必须共用投影材料入口")
+    if source.count("**projection}") != 2:
+        raise ValueError("application.py 的后台与自动摘要检查点必须写入投影元数据")
+    checked += 2
     return checked
 
 
@@ -206,11 +223,13 @@ class _Workspace:
         self.workspace.mkdir()
         self.server: JsonRpcServer | None = None
 
-    def service(self, **kwargs) -> ApplicationService:
+    def service(self, *, config: ModelConfig | None = None,
+                provider_factory=None, **kwargs) -> ApplicationService:
         server = JsonRpcServer()
         server._out = io.StringIO()
-        service = ApplicationService(server, self.state, ModelConfig(provider="none", model="none"),
-                                     None, workspace=self.workspace, **kwargs)
+        service = ApplicationService(
+            server, self.state, config or ModelConfig(provider="none", model="none"),
+            None, provider_factory=provider_factory, workspace=self.workspace, **kwargs)
         service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
                                "protocolVersion": "0.2.0"})
         service.on_initialized(None)
@@ -347,6 +366,25 @@ class _SummaryProvider:
 
     def stream(self, request):
         return iter((StreamEvent(type="done", message=self.message),))
+
+
+class _RecordingSummaryProvider(_SummaryProvider):
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.requests = []
+
+    def stream(self, request):
+        self.requests.append(request)
+        return super().stream(request)
+
+
+def _start_and_wait(service: ApplicationService, thread_id: str, through_turn_id: str = "turn-1"):
+    job_id = service.on_context_compact_start(
+        {"threadId": thread_id, "throughTurnId": through_turn_id})["jobId"]
+    worker = service._compaction_jobs[job_id]["worker"]
+    worker.join(10)
+    status = service.on_context_compact_read({"jobId": job_id})
+    return job_id, worker.is_alive(), status
 
 
 def _stream_call(text: str, *, limit: int = 32_000, stop_reason: str = "stop") -> AssistantMessage:
@@ -490,6 +528,152 @@ def _manual_context_checks() -> int:
     return checked
 
 
+def _end_to_end_checks() -> int:
+    summary = "用户已确认岗位，等待候选人回复。"
+    checked = 0
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        providers: list[_RecordingSummaryProvider] = []
+
+        def factory(config):
+            provider = _RecordingSummaryProvider(summary)
+            providers.append(provider)
+            return provider
+
+        with patch("boss_harness.application.has_anthropic_credential", return_value=False):
+            service = workspace.service(
+                config=ModelConfig(provider="openai", model="summary-demo"),
+                provider_factory=factory)
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            service.sessions.record_turn(thread_id, "turn-1", "completed")
+            service.sessions.append(thread_id, Entry(type="item", payload={
+                "kind": "toolCall", "toolName": "boss_job_search",
+                "status": "completed", "executionState": "completed", "turnId": "turn-1",
+                "result": {"ok": True, "data": "小结果"}}))
+            before = json.dumps(service.sessions.read_items(thread_id),
+                                ensure_ascii=False, sort_keys=True)
+            _, alive, status = _start_and_wait(service, thread_id)
+            checkpoint = (status.get("result") or {}).get("checkpoint") or {}
+            payload = (json.loads(providers[0].requests[0].messages[0].text)
+                       if providers and providers[0].requests else {})
+            source_fragment = payload.get("sourceFragment", "")
+            checked += _expect_value(
+                (alive, status["status"], status.get("code"),
+                 any(key.startswith("summaryProjection") for key in checkpoint),
+                 "小结果" in source_fragment, '"resultOmitted":true' in source_fragment,
+                 checkpoint.get("sourceCharacters"), len(source_fragment)),
+                (False, "completed", None, False, True, False,
+                 len(source_fragment), len(source_fragment)),
+                "小会话端到端保留原文且不写入投影元数据")
+            checked += _expect_value(
+                json.dumps(service.sessions.read_items(thread_id),
+                           ensure_ascii=False, sort_keys=True),
+                before, "小会话压缩后原始条目不变")
+        finally:
+            service.close()
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        providers: list[_RecordingSummaryProvider] = []
+
+        def factory(config):
+            provider = _RecordingSummaryProvider(summary)
+            providers.append(provider)
+            return provider
+
+        with patch("boss_harness.application.has_anthropic_credential", return_value=False):
+            service = workspace.service(
+                config=ModelConfig(provider="openai", model="summary-demo"),
+                provider_factory=factory)
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            service.sessions.record_turn(thread_id, "turn-1", "completed")
+            service.sessions.append(thread_id, Entry(type="item", payload={
+                "kind": "toolCall", "toolName": "boss_job_search",
+                "status": "completed", "executionState": "completed", "turnId": "turn-1",
+                "result": {"ok": True, "items": [{
+                    "id": "job-1",
+                    "data": "a" * 500_000 + "MIDDLE_FACT" + "a" * 500_000 + "TAIL_FACT"}]},
+                "modelResult": "m" * 1_000_000,
+                "resultSummary": "结果摘要"}))
+            before = json.dumps(service.sessions.read_items(thread_id),
+                                ensure_ascii=False, sort_keys=True)
+            _, alive, status = _start_and_wait(service, thread_id)
+            checkpoint = (status.get("result") or {}).get("checkpoint") or {}
+            payload = (json.loads(providers[0].requests[0].messages[0].text)
+                       if providers and providers[0].requests else {})
+            source_fragment = payload.get("sourceFragment", "")
+            checked += _expect_value(
+                (alive, status["status"], status.get("code"),
+                 len(source_fragment) <= 1_000_000,
+                 '"resultOmitted":true' in source_fragment,
+                 '"resultRef"' in source_fragment,
+                 '"resultPreview"' in source_fragment,
+                 "MIDDLE_FACT" not in source_fragment,
+                 "TAIL_FACT" in source_fragment,
+                 '"modelResult":"' in source_fragment),
+                (False, "completed", None, True, True, True, True, True, True, False),
+                "超大工具结果端到端只发送确定性投影")
+            after = checkpoint.get("summaryProjectionCharactersAfter")
+            checked += _expect_value(
+                (checkpoint.get("summaryProjectionVersion"),
+                 checkpoint.get("summaryProjectionItemCount"),
+                 (checkpoint.get("summaryProjectionCharactersBefore") or 0) > 1_000_000,
+                 after, checkpoint.get("sourceCharacters"),
+                 isinstance(checkpoint.get("sourceTextDigest"), str)
+                 and len(checkpoint["sourceTextDigest"]) == 64),
+                (1, 1, True, len(source_fragment), len(source_fragment), True),
+                "超大工具结果端到端写入投影元数据")
+            checked += _expect_value(
+                json.dumps(service.sessions.read_items(thread_id),
+                           ensure_ascii=False, sort_keys=True),
+                before, "超大工具结果压缩后原始条目不变")
+        finally:
+            service.close()
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        providers: list[_RecordingSummaryProvider] = []
+
+        def factory(config):
+            provider = _RecordingSummaryProvider(summary)
+            providers.append(provider)
+            return provider
+
+        capabilities = ModelCapabilities(context_window=12_000, max_output_tokens=1_000)
+        catalog = ModelCatalog({("openai", "summary-demo"): capabilities})
+        with patch("boss_harness.application.has_anthropic_credential", return_value=False):
+            service = workspace.service(
+                config=ModelConfig(provider="openai", model="summary-demo", max_tokens=8_000),
+                provider_factory=factory, model_catalog=catalog)
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            service.sessions.record_turn(thread_id, "turn-1", "completed")
+            service.sessions.append(thread_id, Entry(type="item", payload={
+                "kind": "toolCall", "toolName": "boss_job_search",
+                "status": "completed", "executionState": "completed", "turnId": "turn-1",
+                "result": {"ok": True, "data": "b" * 150_000}}))
+            _, alive, status = _start_and_wait(service, thread_id)
+            checkpoint = (status.get("result") or {}).get("checkpoint") or {}
+            payload = (json.loads(providers[0].requests[0].messages[0].text)
+                       if providers and providers[0].requests else {})
+            source_fragment = payload.get("sourceFragment", "")
+            checked += _expect_value(
+                (alive, status["status"], status.get("code"),
+                 checkpoint.get("summaryProjectionVersion"),
+                 (checkpoint.get("summaryProjectionCharactersBefore") or 1_000_000)
+                 < 1_000_000,
+                 checkpoint.get("summaryProjectionCharactersAfter"),
+                 '"resultOmitted":true' in source_fragment),
+                (False, "completed", None, 1, True, len(source_fragment), True),
+                "请求上限触发端到端确定性投影")
+        finally:
+            service.close()
+    return checked
+
+
 def _check_documentation(structures: int, behaviors: int) -> None:
     reference = _read(TECHNICAL_REFERENCE)
     if "scripts/check_application_compaction.py" not in reference:
@@ -502,7 +686,7 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 def main() -> int:
     structures = _check_structures()
     behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks(),
-                     _stream_checks(), _manual_context_checks()))
+                     _stream_checks(), _manual_context_checks(), _end_to_end_checks()))
     _check_documentation(structures, behaviors)
     print(f"上下文压缩入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0

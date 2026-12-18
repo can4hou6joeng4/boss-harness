@@ -1,8 +1,10 @@
 """Budgeted, tool-free text fragments for an atomic conversation summary.
 
 Pi d5b3de22d0e24a3e9c38a9410d3329b099717283 provides the preparation/summary
-separation. This independent adapter sends every source character instead of
-truncating large tool results. Only the application may commit a checkpoint.
+separation. This independent adapter preserves every source character of
+normal-size material; compacted summaries project oversized tool results into
+a deterministic bounded form before this planner splits the source. Only the
+application may commit a checkpoint.
 """
 from __future__ import annotations
 
@@ -138,3 +140,32 @@ class SummaryPlanner:
             budget = describe_request(self._request(start, start + 1, previous, index), self.capabilities)
             raise ContextBudgetExceeded({**budget, "withinBudget": False})
         return SummaryFragment(self._request(start, low, previous, index), start, low, index)
+
+
+def summary_source_fits_request_limit(source: str, config: ModelConfig,
+                                      capabilities: ModelCapabilities) -> bool:
+    """Whether ``source`` finishes within ``SUMMARY_MAX_REQUESTS`` stages.
+
+    The check is deterministic and independent of future model wording.  The first
+    stage has no rolling summary; later stages assume the largest legal rolling
+    summary filled with NUL characters, which ``json.dumps`` expands sixfold, so
+    any real summary can only leave more room for the next source fragment.
+    """
+    try:
+        planner = SummaryPlanner(source, config, capabilities)
+    except ContextBudgetExceeded:
+        return False
+    if not planner.source:
+        return True
+    previous = ""
+    offset = 0
+    for index in range(1, SUMMARY_MAX_REQUESTS + 1):
+        try:
+            fragment = planner.fragment(offset, previous, index)
+        except ContextBudgetExceeded:
+            return False
+        offset = fragment.end
+        if offset >= len(planner.source):
+            return True
+        previous = "\x00" * planner.character_limit
+    return False

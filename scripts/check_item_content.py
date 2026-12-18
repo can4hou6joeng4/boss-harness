@@ -40,7 +40,7 @@ CONSTANT_FRAGMENTS = (
 )
 WIRE_FRAGMENTS = (
     "_REPLACEMENT = \"�\"",
-    'if not any(0xD800 <= ord(char) <= 0xDFFF for char in value):',
+    'value.encode("utf-8")\n        return value\n    except UnicodeEncodeError:',
     "_REPLACEMENT if 0xD800 <= ord(char) <= 0xDFFF else char",
     "if isinstance(value, float) and not math.isfinite(value):",
     "if _depth > _WIRE_MAX_DEPTH:",

@@ -1118,6 +1118,14 @@ export interface ContextReadResponse extends ContextBudget {
     summaryProvider?: string;
     summaryModel?: string;
     summaryEffort?: string | null;
+    /** 摘要材料触发确定性投影时的投影规则版本；普通规模材料不返回。 */
+    summaryProjectionVersion?: number;
+    /** 摘要专用投影改写的条目数；仅实际裁剪时返回。 */
+    summaryProjectionItemCount?: number;
+    /** 投影前摘要材料字符数；仅实际裁剪时返回。 */
+    summaryProjectionCharactersBefore?: number;
+    /** 投影后摘要材料字符数；仅实际裁剪时返回。 */
+    summaryProjectionCharactersAfter?: number;
   }) | null;
   /** 最近一条摘要检查点未生效的原因；此时完整原文已重新进入模型上下文。旧内核不返回。 */
   checkpointIssue?: string;

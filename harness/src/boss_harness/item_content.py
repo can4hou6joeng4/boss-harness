@@ -44,9 +44,11 @@ def wire_text(value: str) -> str:
     JSON-RPC 帧按 `ensure_ascii=False` 编码，孤立代理项会让整次响应变成
     `RESPONSE_INVALID`；这里只替换代理项，其余字符与长度不变，分页 offset 仍按原文计算。
     """
-    if not any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+    try:
+        value.encode("utf-8")
         return value
-    return "".join(_REPLACEMENT if 0xD800 <= ord(char) <= 0xDFFF else char for char in value)
+    except UnicodeEncodeError:
+        return "".join(_REPLACEMENT if 0xD800 <= ord(char) <= 0xDFFF else char for char in value)
 
 
 _WIRE_MAX_DEPTH = 64

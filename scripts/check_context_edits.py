@@ -63,7 +63,11 @@ CONSTANT_FRAGMENTS = (
     "_CONTEXT_EDIT_MAX_CHARS = 32_000",
     "_CONTEXT_EDIT_MAX_BYTES = 128 * 1024",
     '_PUBLIC_CHECKPOINT_TEXT_LIMITS = {\n    "summary": 32_000, "throughTurnId": 128, "sourceDigest": 64,',
-    '_PUBLIC_CHECKPOINT_INT_FIELDS = frozenset({"digestVersion", "modelRequestCount", "sourceCharacters"})',
+    '_PUBLIC_CHECKPOINT_INT_FIELDS = frozenset({\n'
+    '    "digestVersion", "modelRequestCount", "sourceCharacters",\n'
+    '    "summaryProjectionVersion", "summaryProjectionItemCount",\n'
+    '    "summaryProjectionCharactersBefore", "summaryProjectionCharactersAfter",\n'
+    "})",
     "_MAX_PUBLIC_CHECKPOINT_INT = 2 ** 53 - 1",
 )
 PUBLIC_CHECKPOINT_FRAGMENTS = (
@@ -339,6 +343,20 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         _public_checkpoint({"digestVersion": 1.0, "modelRequestCount": "1",
                             "sourceCharacters": None}), {}, "检查点整数类型")
+    projection_fields = (
+        "summaryProjectionVersion", "summaryProjectionItemCount",
+        "summaryProjectionCharactersBefore", "summaryProjectionCharactersAfter",
+    )
+    for field in projection_fields:
+        checked += _expect_value(
+            _public_checkpoint({field: 0}), {field: 0}, f"摘要投影下界 {field}")
+        checked += _expect_value(
+            _public_checkpoint({field: 2 ** 53 - 1}), {field: 2 ** 53 - 1},
+            f"摘要投影上界 {field}")
+        for value in (-1, 2 ** 53, True, 1.0, "1", None):
+            checked += _expect_value(
+                _public_checkpoint({field: value}), {},
+                f"摘要投影拒绝 {field}={value!r}")
     # 类型收窄：集合成员只接受字符串，编辑标注只接受对象。
     checked += _expect_value(_is_one_of("a", frozenset({"a", "b"})), True, "集合成员")
     checked += _expect_value(_is_one_of("c", frozenset({"a", "b"})), False, "集合非成员")

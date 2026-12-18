@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""核对摘要规划器的预算、逐字来源与无工具边界。
+"""核对摘要规划器的预算、逐字来源、请求上限与无工具边界。
 
 summary.py 决定每次摘要请求发送哪些字符、预留多少输出与滚动摘要空间，以及
-预算不足时是否拒绝。检查固定源码结构，并用临时合成配置执行预算、逐字片段与
-拒绝场景。
+预算不足或 32 次请求无法覆盖来源时是否拒绝。检查固定源码结构，并用临时合成
+配置执行预算、逐字片段、请求上限与拒绝场景。
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from boss_harness.summary import (  # noqa: E402
     SUMMARY_SYSTEM,
     SummaryPlanner,
     summary_is_degenerate,
+    summary_source_fits_request_limit,
 )
 
 CONSTANT_FRAGMENTS = (
@@ -39,9 +40,10 @@ CONSTANT_FRAGMENTS = (
     "SUMMARY_PLACEHOLDERS = frozenset({\n",
     "SUMMARY_SYSTEM = (\n",
     "BRANCH_SUMMARY_SYSTEM = SUMMARY_SYSTEM + (",
-    # 适配器逐字发送每个来源字符，不截断大工具结果。
-    "This independent adapter sends every source character instead of",
-    "truncating large tool results.",
+    # 普通规模材料逐字保留；超大材料在分片前已完成确定性投影。
+    "This independent adapter preserves every source character of",
+    "normal-size material; compacted summaries project oversized tool results into",
+    "a deterministic bounded form before this planner splits the source.",
 )
 DEGENERATE_FRAGMENTS = (
     "def _only_placeholders(normalized: str) -> bool:",
@@ -97,6 +99,18 @@ FRAGMENT_FRAGMENTS = (
     'if budget["withinBudget"]:',
     "if low == start:",
     "return SummaryFragment(self._request(start, low, previous, index), start, low, index)",
+)
+LIMIT_ORDER = (
+    "def summary_source_fits_request_limit(source: str, config: ModelConfig,",
+    "planner = SummaryPlanner(source, config, capabilities)",
+    "except ContextBudgetExceeded:",
+    "if not planner.source:",
+    'previous = ""',
+    "for index in range(1, SUMMARY_MAX_REQUESTS + 1):",
+    "fragment = planner.fragment(offset, previous, index)",
+    "offset = fragment.end",
+    "if offset >= len(planner.source):",
+    'previous = "\\x00" * planner.character_limit',
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "摘要仍保留原始历史，不能保证语义无损，也不会执行招聘工具或重复既有审批。"),
@@ -261,6 +275,30 @@ def _behavior_checks() -> int:
     }
     for text, want in degenerate.items():
         checked += _expect_value(summary_is_degenerate(text), want, f"退化摘要判定 {text!r}")
+
+    empty = _planner("", window=8_000, output=800)
+    checked += _expect_value(
+        summary_source_fits_request_limit(empty.source, empty.config, empty.capabilities),
+        True, "空来源直接完成")
+    checked += _expect_value(
+        summary_source_fits_request_limit(
+            "甲" * 10,
+            ModelConfig(provider="openai", model="summary-demo", max_tokens=1_000),
+            ModelCapabilities(context_window=4_200, max_output_tokens=1_000)),
+        False, "预算不足不能完成")
+    single = _planner("x" * 1_000, window=8_000, output=800)
+    checked += _expect_value(
+        summary_source_fits_request_limit(single.source, single.config, single.capabilities),
+        True, "单步完成")
+    at_limit = _planner("x" * 50_000, window=8_000, output=800)
+    checked += _expect_value(
+        summary_source_fits_request_limit(at_limit.source, at_limit.config, at_limit.capabilities),
+        True, "32 步内完成")
+    over_limit = _planner("x" * 51_000, window=8_000, output=800)
+    checked += _expect_value(
+        summary_source_fits_request_limit(
+            over_limit.source, over_limit.config, over_limit.capabilities),
+        False, "超过 32 步拒绝")
     return checked
 
 
@@ -272,6 +310,7 @@ def check_summary() -> int:
     checked += _expect(DEGENERATE_FRAGMENTS, module, MODULE)
     checked += _expect(REQUEST_FRAGMENTS, module, MODULE)
     checked += _expect(FRAGMENT_FRAGMENTS, module, MODULE)
+    checked += _ordered(LIMIT_ORDER, module, MODULE)
     # 先拒绝超长滚动摘要，再做二分切分；顺序变化会让已有摘要被截断。
     checked += _ordered(
         (
@@ -299,7 +338,7 @@ def main() -> int:
     except (ValueError, OSError) as error:
         print(f"摘要规划核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"摘要规划一致：{checked} 项预算、逐字来源与无工具防护、{scenarios} 个行为场景")
+    print(f"摘要规划一致：{checked} 项预算、逐字来源、请求上限与无工具防护、{scenarios} 个行为场景")
     return 0
 
 
