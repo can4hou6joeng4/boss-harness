@@ -870,8 +870,22 @@ class OpenAIResponsesProvider:
                               error_info=error_info)
             return
         except openai.APIError as exc:
-            self._last_error_retryable = False
-            yield StreamEvent(type="error", reason="error", error=self._redact(f"接口异常：{exc}"))
+            body = getattr(exc, "body", None)
+            nested = body.get("error") if isinstance(body, dict) else None
+            payload = nested if isinstance(nested, dict) else (body if isinstance(body, dict) else {})
+            error_type = str(payload.get("type", "") or "")
+            code = str(payload.get("code", "") or error_type or "unknown")
+            message = _error_message(exc)
+            error_info = openai_error_info(body, source="stream_error", status_code=200)
+            self._last_error_retryable = _stream_error_retryable(
+                error_info, code, f"{error_type} {message}"
+            )
+            yield StreamEvent(
+                type="error",
+                reason="error",
+                error=self._redact(f"接口错误 {code}：{message}"),
+                error_info=error_info,
+            )
             return
         except Exception as exc:  # noqa: BLE001
             # 兜底：SDK 的流管理器会用**裸 RuntimeError** 报告协议异常（例如
@@ -975,7 +989,7 @@ def _parse_arguments(raw: str | None) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _error_message(exc: openai.APIStatusError) -> str:
+def _error_message(exc: openai.APIError) -> str:
     body = getattr(exc, "body", None)
     if isinstance(body, dict):
         error = body.get("error")
