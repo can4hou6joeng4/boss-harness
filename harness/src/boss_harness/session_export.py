@@ -11,7 +11,7 @@ export-html/（完整条目 + leaf 渲染为可阅读文档）。本模块独立
   姓名可能无法识别）；调用方显式传入 ``includeToolResults`` 才导出工具参数与结果明文
   （凭据与路径仍脱敏）；
 - 区分用户输入、模型输出（模型判断）、工具调用（平台事实来源）、Harness 失败或阻断提示
-  （非模型输出，不会进入后续模型上下文）与模型生成的摘要；
+  （非模型输出，不会进入后续模型上下文）、模型尝试审计投影（非模型输出）与模型生成的摘要；
 - 附带当前会话的队列状态（尚未形成回合的排队、暂停与已撤回消息）；
 - 输出有字节上限，超限按条目截断并在文末标注。
 """
@@ -482,6 +482,9 @@ def _tokens(bucket: dict) -> str:
 _TURN_STATUS = {"completed": "已完成", "interrupted": "已中断", "blocked": "已阻断", "error": "出错",
                 "running": "进行中（导出时尚未结束）"}
 _APPROVAL_DECISIONS = {"approve": "用户批准", "deny": "用户拒绝", "expired": "审批已失效"}
+_MODEL_ATTEMPT_RESULTS = {"success": "成功", "retry": "失败后重试", "error": "错误",
+                          "aborted": "已中止", "incomplete": "未完整结束"}
+_MODEL_ATTEMPT_STOP_REASONS = frozenset({"stop", "length", "tool_use", "error", "aborted"})
 
 
 def _turn_status_label(value: Any) -> str:
@@ -530,6 +533,8 @@ class _Exporter:
         self.summaries, self.summary_issues = self._summaries(selected)
         self.checkpoints = [entry for entry in selected if entry.get("type") == "context_checkpoint"
                             and isinstance(entry.get("payload"), dict)]
+        self.model_attempts = [entry for entry in selected if entry.get("type") == "model_attempt"
+                               and isinstance(entry.get("payload"), dict)]
         for item in self.items:
             if item.get("kind") == "toolCall":
                 result = item.get("result")
@@ -688,6 +693,40 @@ class _Exporter:
             return self._tool(item)
         return None
 
+    def _model_attempt(self, entry: dict) -> dict:
+        payload = entry["payload"]
+        attempt = payload.get("attempt")
+        result = payload.get("result")
+        stop_reason = payload.get("stopReason")
+        duration = payload.get("durationMs")
+        fingerprint = payload.get("requestFingerprint")
+        usage = None
+        raw_usage = payload.get("usage")
+        if isinstance(raw_usage, dict):
+            bounded = {key: raw_usage[key]
+                       for key in ("input", "output", "cache_read", "cache_write", "reasoning")
+                       if type(raw_usage.get(key)) is int and 0 <= raw_usage[key] <= 2**53 - 1}
+            usage = bounded or None
+        return {
+            "kind": "modelAttempt", "origin": "harness",
+            "entryId": self._identifier(entry.get("id"), 200),
+            "attempt": attempt if type(attempt) is int and 1 <= attempt <= 1000 else None,
+            "result": result if isinstance(result, str) and result in _MODEL_ATTEMPT_RESULTS else "unknown",
+            "provider": self._identifier(payload.get("provider"), 64),
+            "model": self.redactor.text(payload.get("model"), limit=200) or None,
+            "stopReason": stop_reason if isinstance(stop_reason, str)
+            and stop_reason in _MODEL_ATTEMPT_STOP_REASONS else None,
+            "outputObserved": payload.get("outputObserved") is True,
+            "durationMs": duration if type(duration) is int and 0 <= duration <= 2**53 - 1 else None,
+            "requestFingerprint": (self._identifier(fingerprint, 64)
+                                   if isinstance(fingerprint, str)
+                                   and re.fullmatch(r"[a-f0-9]{64}", fingerprint) else None),
+            "assistantItemId": self._identifier(payload.get("assistantItemId"), 200),
+            "eventId": self._identifier(payload.get("eventId"), 128),
+            "errorMessage": self.redactor.text(payload.get("errorMessage"), limit=300) or None,
+            "usage": usage,
+        }
+
     def units(self) -> list[tuple[str, dict]]:
         """Ordered (turnId, unit) list; turn headers precede their items, summaries follow their anchor."""
         by_turn: dict[str, list[dict]] = {}
@@ -702,6 +741,13 @@ class _Exporter:
                 self.orphan_entries += 1
                 continue
             by_turn.setdefault(turn_id, []).append(unit)
+        attempts_by_turn: dict[str, list[dict]] = {}
+        for entry in self.model_attempts:
+            turn_id = entry["payload"].get("turnId")
+            if not isinstance(turn_id, str) or turn_id not in self.positions:
+                self.orphan_entries += 1
+                continue
+            attempts_by_turn.setdefault(turn_id, []).append(self._model_attempt(entry))
         after: dict[str | None, list[dict]] = {}
         for summary in self.summaries:
             after.setdefault(summary["targetTurnId"], []).append({
@@ -748,6 +794,7 @@ class _Exporter:
                       "usageLabel": _usage_line(self.usage_turns.get(turn_id))}
             units.append((turn_id, header))
             units.extend((turn_id, unit) for unit in by_turn.get(turn_id, []))
+            units.extend((turn_id, unit) for unit in attempts_by_turn.get(turn_id, []))
             units.extend((turn_id, unit) for unit in after.get(turn_id, []))
         # 结构性不变量：每个导出单元的所有字符串在渲染前都至少经过一次默认脱敏。
         # 逐字段脱敏继续保留（用于计数、PII 与占位符）；新增字段即使漏接
@@ -893,6 +940,18 @@ def _usage_line(bucket: dict | None) -> str:
     return "无模型请求记录" if bucket is None else _tokens(bucket)
 
 
+def _model_attempt_usage_facts(usage: dict | None) -> list[str]:
+    if not isinstance(usage, dict):
+        return []
+    facts = []
+    for key, label in (("input", "输入"), ("output", "输出"), ("cache_read", "缓存读取"),
+                       ("cache_write", "缓存写入"), ("reasoning", "推理")):
+        value = usage.get(key)
+        if type(value) is int and 0 <= value <= 2**53 - 1:
+            facts.append(f"{label} {value:,} token")
+    return facts
+
+
 MAX_EXPORT_SUMMARY_JOBS = 20
 _JOB_REASON = {"threshold": "触达阈值", "budget": "预算不足", "overflow": "上下文溢出"}
 
@@ -1028,6 +1087,32 @@ def _render_unit(unit: dict, view_log: bool) -> str:
             facts = _result_facts(result)
             lines.append("- 结果（仅结构与状态，明文已省略）：" + _inline_text("；".join(facts)))
         return "\n".join(lines)
+    if kind == "modelAttempt":
+        label = _MODEL_ATTEMPT_RESULTS.get(unit["result"], "状态不明")
+        number = unit["attempt"] if unit["attempt"] is not None else "?"
+        lines = [f"### 模型尝试 {number} · {label}（Harness 审计投影，非模型输出）", ""]
+        facts = []
+        if unit.get("provider") or unit.get("model"):
+            facts.append(f"模型：{_inline_text(unit.get('provider') or '—')} / "
+                         f"{_inline_text(unit.get('model') or '—')}")
+        facts.append("已观测输出：" + ("是" if unit["outputObserved"] else "否"))
+        if unit.get("stopReason"):
+            facts.append(f"停止原因：{_inline_code(unit['stopReason'])}")
+        if unit.get("durationMs") is not None:
+            facts.append(f"耗时：{_duration_text(unit['durationMs'])}（{unit['durationMs']} 毫秒）")
+        if unit.get("assistantItemId"):
+            facts.append(f"助手条目：{_inline_code(unit['assistantItemId'])}")
+        if unit.get("eventId"):
+            facts.append(f"全局事件：{_inline_code(unit['eventId'])}")
+        if unit.get("requestFingerprint"):
+            facts.append(f"请求指纹：{_inline_code(unit['requestFingerprint'])}")
+        if unit.get("errorMessage"):
+            facts.append(f"错误：{_inline_text(unit['errorMessage'])}")
+        usage = _model_attempt_usage_facts(unit.get("usage"))
+        if usage:
+            facts.append("用量：" + _inline_text("；".join(usage)))
+        lines.append("- " + "；".join(facts))
+        return "\n".join(lines)
     if kind in {"branchSummary", "compactionSummary"}:
         extra = ""
         if kind == "branchSummary" and unit.get("abandonedTurnCount"):
@@ -1148,7 +1233,8 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
     if queue["totalItems"]:
         header.append(f"- 消息队列：{queue['totalItems']:,} 个未形成回合的队列项")
     header += ["", "内容来源：「用户输入」为操作者原文；「模型输出」与模型生成的摘要属于模型判断，需核对；"
-               "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；"
+               "「Harness 提示 / 模型尝试审计」为内核生成的失败、阻断说明或模型尝试审计投影，不是模型输出；"
+               "提示不会进入后续模型上下文，审计投影也不进入模型历史或用量计数；"
                "「工具调用」的执行状态与结果来自招聘平台工具，是平台事实的来源。", ""]
     body = [_render_unit(unit, view_log) for _, unit in units]
     queue_block = _render_queue_markdown(queue)
@@ -1204,7 +1290,7 @@ def _render_json(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
                                                  "path": PATH_MARK, "personalInfo": PII_MARK},
                                        "counts": dict(counts)},
                 "origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",
-                            "harness": "Harness 失败或阻断提示（非模型输出）"},
+                            "harness": "Harness 审计投影、失败或阻断提示（非模型输出）"},
                 "beforeFirstTurn": preamble, "turns": turns, "queue": queue,
                 "truncated": len(units) < total_units,
                 "exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}
@@ -1249,6 +1335,7 @@ section.turn > h2 { display: flex; gap: .5rem; align-items: baseline; flex-wrap:
 .entry.user h3 { color: #1d4ed8; }
 .entry.model h3 { color: #7c3aed; }
 .entry.harness h3 { color: #b91c1c; }
+.entry.model-attempt h3 { color: #475569; }
 .entry.tool h3 { color: #047857; }
 .entry.tool.write h3 { color: #b45309; }
 .entry.summary h3 { color: #0369a1; }
@@ -1352,6 +1439,31 @@ def _render_unit_html(unit: dict) -> str:
             parts.append(f'<li>结果（仅结构与状态，明文已省略）：{_h("；".join(_result_facts(result)))}</li>')
         parts.append("</ul></div>")
         return "".join(parts)
+    if kind == "modelAttempt":
+        label = _MODEL_ATTEMPT_RESULTS.get(unit["result"], "状态不明")
+        number = unit["attempt"] if unit["attempt"] is not None else "?"
+        items = []
+        if unit.get("provider") or unit.get("model"):
+            items.append(f"模型：{_h(unit.get('provider') or '—')} / {_h(unit.get('model') or '—')}")
+        items.append("已观测输出：" + ("是" if unit["outputObserved"] else "否"))
+        if unit.get("stopReason"):
+            items.append(f"停止原因：<code>{_h(unit['stopReason'])}</code>")
+        if unit.get("durationMs") is not None:
+            items.append(f"耗时：{_h(_duration_text(unit['durationMs']))}（{unit['durationMs']} 毫秒）")
+        if unit.get("assistantItemId"):
+            items.append(f"助手条目：<code>{_h(unit['assistantItemId'])}</code>")
+        if unit.get("eventId"):
+            items.append(f"全局事件：<code>{_h(unit['eventId'])}</code>")
+        if unit.get("requestFingerprint"):
+            items.append(f"请求指纹：<code>{_h(unit['requestFingerprint'])}</code>")
+        if unit.get("errorMessage"):
+            items.append(f"错误：{_h(unit['errorMessage'])}")
+        usage = _model_attempt_usage_facts(unit.get("usage"))
+        if usage:
+            items.append("用量：" + _h("；".join(usage)))
+        return (f'<div class="entry harness model-attempt"><h3>模型尝试 {_h(number)} · {_h(label)}'
+                f'（Harness 审计投影，非模型输出）</h3><ul>'
+                + "".join(f"<li>{item}</li>" for item in items) + "</ul></div>")
     if kind in {"branchSummary", "compactionSummary"}:
         extra = []
         if kind == "branchSummary" and unit.get("abandonedTurnCount"):
@@ -1427,7 +1539,8 @@ def _render_html(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
              f'<p class="notice">{notice}</p>',
              '<ul class="meta">' + "".join(f"<li>{row}</li>" for row in rows) + "</ul>",
              "<p>内容来源：「用户输入」为操作者原文；「模型输出」与模型生成的摘要属于模型判断，需核对；"
-             "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；"
+             "「Harness 提示 / 模型尝试审计」为内核生成的失败、阻断说明或模型尝试审计投影，不是模型输出；"
+             "提示不会进入后续模型上下文，审计投影也不进入模型历史或用量计数；"
              "「工具调用」的执行状态与结果来自招聘平台工具，是平台事实的来源。</p></header><main>"]
     open_section = False
     for _, unit in units:

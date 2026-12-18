@@ -3482,7 +3482,7 @@ class SessionStore:
                 # Session-level state (uploaded files, title, queue) is shared by
                 # every branch; only content owned by abandoned turns is dropped.
                 return True
-            if kind in {"turn", "task_phase", "tool_batch"}:
+            if kind in {"turn", "task_phase", "tool_batch", "model_attempt"}:
                 return _record_id(payload.get("turnId", payload.get("taskId"))) in included_turns
             if kind == "context_edit":
                 return owners.get(_record_id(payload.get("targetItemId"))) in included_turns
@@ -3526,7 +3526,7 @@ class SessionStore:
                 owner = payload.get("turnId")
             elif kind == "item":
                 owner = owners.get(entry["id"])
-            elif kind in {"task_phase", "tool_batch"}:
+            elif kind in {"task_phase", "tool_batch", "model_attempt"}:
                 owner = payload.get("turnId", payload.get("taskId"))
             else:
                 owner = None
@@ -3869,6 +3869,8 @@ class SessionStore:
             for entry in entries[cutoff + 1:]:
                 if ((entry.get("type") == "item" and owners.get(entry["id"]) in included_turns)
                         or (entry.get("type") == "turn"
+                            and _record_id(entry["payload"].get("turnId")) in included_turns)
+                        or (entry.get("type") == "model_attempt"
                             and _record_id(entry["payload"].get("turnId")) in included_turns)
                         or (entry.get("type") == "context_edit"
                             and owners.get(_record_id(entry["payload"].get("targetItemId"))) in included_turns)

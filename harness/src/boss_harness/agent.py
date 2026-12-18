@@ -35,6 +35,7 @@ from boss_harness.models import (
     UserMessage,
 )
 from boss_harness.models.provider import ModelConfig, Provider
+from boss_harness.models.retry import retry_aborted_before_attempt
 from boss_harness.models.continuation import (
     ANTHROPIC_CONTINUATION_FIELD,
     anthropic_continuation,
@@ -64,6 +65,11 @@ MAX_TOOL_ROUNDS = DEFAULT_MAX_MODEL_REQUESTS
 #: 审批的默认等待上限（秒）。超时按未批准处理：无法安全判定时必须 fail closed。
 DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300.0
 
+#: 模型尝试审计条目中错误说明的最大码点数（先脱敏再截断）。
+MODEL_ATTEMPT_ERROR_CHARS = 300
+#: 单轮模型请求最多保留的已结算尝试条目数；真实 provider 的重试上限远低于此。
+MAX_MODEL_ATTEMPT_RECORDS = 32
+
 #: 协议事件名（与 packages/protocol 的 ServerNotifications 对应）。
 N_TURN_STARTED = "turn/started"
 N_AGENT_MESSAGE_DELTA = "agentMessage/delta"
@@ -79,7 +85,7 @@ N_APPROVAL_REQUESTED = "approval/requested"
 N_THREAD_UPDATED = "thread/updated"
 N_SESSION_ERROR = "session/error"
 
-Notify = Callable[[str, dict[str, Any] | None], None]
+Notify = Callable[[str, dict[str, Any] | None], dict[str, Any] | None]
 
 
 class ToolCompletionNotificationError(RuntimeError):
@@ -1336,6 +1342,24 @@ class TurnRunner:
         self.last_stream_recoverable = False
         self.last_stream_output_observed = False
         output_observed = False
+        explicit_error = False
+        stream_error_reason = ""
+        attempts: list[dict[str, Any]] = []
+        current_attempt: dict[str, Any] | None = None
+        pending_attempt: dict[str, Any] | None = None
+        initial_attempt_started = False
+
+        def start_initial_attempt() -> None:
+            """在首次推进 provider 流前建档；提前取消时不伪造未发起的尝试。"""
+            nonlocal current_attempt, initial_attempt_started
+            if initial_attempt_started or current_attempt is not None or pending_attempt is not None:
+                return
+            initial_attempt_started = True
+            current_attempt = {
+                "attempt": 1, "started": time.monotonic(), "announced": 0.0,
+                "delay": 0.0, "eventId": None, "outputObserved": False,
+                "retryEndReason": None, "terminalError": "",
+            }
 
         def ensure_entry() -> Entry:
             nonlocal entry
@@ -1349,7 +1373,96 @@ class TurnRunner:
         #: 已发 retryStarted、尚未发 retryEnded 的尝试序号；本轮返回前必须收尾，保证成对且早于回合终态。
         retry_pending: int | None = None
 
-        def end_retry(attempt: int, reason: str, final_error: str = "") -> None:
+        def notify_event(method: str, payload: dict[str, Any]) -> str | None:
+            event = self.notify(method, payload)
+            if isinstance(event, Mapping):
+                params = event.get("params")
+                if isinstance(params, Mapping):
+                    event_id = params.get("eventId")
+                    if isinstance(event_id, str) and 0 < len(event_id) <= 128:
+                        return wire_text(event_id)
+            return None
+
+        def attempt_error_text(message: object) -> str:
+            if not message:
+                return ""
+            return wire_text(self.safe_error(message))[:MODEL_ATTEMPT_ERROR_CHARS]
+
+        def elapsed_ms(started: float) -> int:
+            elapsed = max(0.0, time.monotonic() - started)
+            return min(2**53 - 1, int(round(elapsed * 1000)))
+
+        def record_retry(state: dict[str, Any] | None, message: object,
+                         event_id: str | None) -> None:
+            if state is None:
+                return
+            attempts.append({
+                "attempt": state["attempt"],
+                "result": "retry",
+                "stopReason": None,
+                "outputObserved": bool(state["outputObserved"]),
+                "durationMs": elapsed_ms(state["started"]),
+                "eventId": event_id,
+                "errorMessage": attempt_error_text(message),
+            })
+            if len(attempts) > MAX_MODEL_ATTEMPT_RECORDS:
+                del attempts[0]
+
+        def announce_retry(event: Any, event_id: str | None, received_at: float) -> None:
+            nonlocal current_attempt, pending_attempt
+            failed = current_attempt if current_attempt is not None else pending_attempt
+            record_retry(failed, event.error or "模型请求失败", event_id)
+            current_attempt = None
+            pending_attempt = None
+            failed_number = failed["attempt"] if failed is not None else 0
+            attempt_number = failed_number + 1
+            if type(event.attempt) is int and failed_number < event.attempt <= 1000:
+                attempt_number = event.attempt
+            delay_ms = event.delay_ms if type(event.delay_ms) is int else 0
+            delay_ms = max(0, min(delay_ms, 3_600_000))
+            pending_attempt = {
+                "attempt": attempt_number,
+                "providerAttempt": event.attempt,
+                "announced": received_at,
+                "started": received_at,
+                "delay": delay_ms / 1000.0,
+                "eventId": event_id,
+                "outputObserved": False,
+                "retryEndReason": None,
+                "terminalError": "",
+            }
+
+        def promote_pending(now: float | None = None) -> None:
+            nonlocal current_attempt, pending_attempt
+            if pending_attempt is None:
+                return
+            moment = time.monotonic() if now is None else now
+            pending_attempt["started"] = min(moment, pending_attempt["announced"] + pending_attempt["delay"])
+            current_attempt = pending_attempt
+            pending_attempt = None
+
+        def confirm_retry_end(event: Any, event_id: str | None) -> None:
+            nonlocal current_attempt, pending_attempt
+            pending = pending_attempt
+            if pending is None:
+                return
+            if type(event.attempt) is int and event.attempt not in {
+                    pending["attempt"], pending.get("providerAttempt")}:
+                return
+            now = time.monotonic()
+            if retry_aborted_before_attempt(event):
+                # 退避中取消：即将发起的那一次并未发出，不为它生成尝试记录。
+                pending_attempt = None
+                return
+            pending["started"] = min(now, pending["announced"] + pending["delay"])
+            if event_id is not None:
+                pending["eventId"] = event_id
+            pending["retryEndReason"] = event.reason or "error"
+            pending["terminalError"] = event.error or ""
+            current_attempt = pending
+            pending_attempt = None
+
+        def end_retry(attempt: int, reason: str, final_error: str = "") -> str | None:
             nonlocal retry_pending
             if retry_pending is None:
                 return  # 没有可见的 retryStarted 就不发孤立的 retryEnded
@@ -1360,7 +1473,7 @@ class TurnRunner:
                 payload["reason"] = "aborted" if reason == "aborted" else "error"
                 payload["finalError"] = (self.safe_error(final_error) if final_error else "") or (
                     "请求已取消" if reason == "aborted" else "模型请求失败")
-            self.notify(N_MODEL_RETRY_ENDED, payload)
+            return notify_event(N_MODEL_RETRY_ENDED, payload)
 
         stream = self.provider.stream(request)
         try:
@@ -1368,33 +1481,49 @@ class TurnRunner:
                 if self.cancelled():
                     interrupted = True
                     break
+                start_initial_attempt()
 
                 try:
                     event = next(stream)
                 except StopIteration:
                     break
 
+                received_at = time.monotonic()
                 if self.cancelled():
                     interrupted = True
-                    if event.type == "retry_end":
+                    if event.type == "retry_start":
+                        announce_retry(event, None, received_at)
+                        pending_attempt = None
+                    elif event.type == "retry_end":
                         # 退避中停止时 provider 给出的就是这条收尾，照实转出再停。
-                        end_retry(event.attempt, event.reason, event.error)
+                        retry_event_id = end_retry(event.attempt, event.reason, event.error)
+                        confirm_retry_end(event, retry_event_id)
+                    else:
+                        # 已收到重试后的真实事件，说明下一次尝试已经发起。
+                        promote_pending(received_at)
                     break
 
                 if event.type == "retry_start":
-                    # 仅观测：不改变重试判定，也不写入会话条目；旧客户端可忽略或 opt-out。
+                    # 全局重试事件仍是观测源；会话条目是带事件关联 ID 的有界审计投影。
                     retry_pending = event.attempt
-                    self.notify(N_MODEL_RETRY_STARTED, {
+                    retry_event_id = notify_event(N_MODEL_RETRY_STARTED, {
                         "threadId": thread_id, "turnId": self.turn_id, "attempt": event.attempt,
                         "maxAttempts": event.max_attempts, "delayMs": event.delay_ms,
                         "errorMessage": self.safe_error(event.error) if event.error else ""})
+                    announce_retry(event, retry_event_id, received_at)
                     continue
                 if event.type == "retry_end":
-                    end_retry(event.attempt, event.reason, event.error)
+                    retry_event_id = end_retry(event.attempt, event.reason, event.error)
+                    confirm_retry_end(event, retry_event_id)
                     continue
+
+                if pending_attempt is not None:
+                    promote_pending(received_at)
 
                 if event.type.startswith(("text_", "thinking_", "toolcall_")):
                     output_observed = True
+                    if current_attempt is not None:
+                        current_attempt["outputObserved"] = True
 
                 if event.type in ("thinking_start", "thinking_delta", "thinking_end"):
                     if event.delta:
@@ -1402,6 +1531,7 @@ class TurnRunner:
                             output_budget.account(("thinking", event.content_index), event.delta)
                         except OutputBudgetExceeded as exc:
                             error = str(exc)
+                            explicit_error = True
                             break
                         thinking.append(event.delta)
                         thinking_blocks[event.content_index] = (
@@ -1416,6 +1546,7 @@ class TurnRunner:
                             output_budget.reconcile(("thinking", event.content_index), event.text)
                         except OutputBudgetExceeded as exc:
                             error = str(exc)
+                            explicit_error = True
                             break
                         previous = thinking_blocks.get(event.content_index, "")
                         thinking_blocks[event.content_index] = event.text
@@ -1431,6 +1562,7 @@ class TurnRunner:
                         output_budget.account(("text", event.content_index), event.delta)
                     except OutputBudgetExceeded as exc:
                         error = str(exc)
+                        explicit_error = True
                         break
                     chunks.append(event.delta)
                     text_blocks[event.content_index] = text_blocks.get(event.content_index, "") + event.delta
@@ -1443,6 +1575,7 @@ class TurnRunner:
                         output_budget.reconcile(("text", event.content_index), event.text)
                     except OutputBudgetExceeded as exc:
                         error = str(exc)
+                        explicit_error = True
                         break
                     previous = text_blocks.get(event.content_index, "")
                     text_blocks[event.content_index] = event.text
@@ -1468,10 +1601,14 @@ class TurnRunner:
                             output_budget.reconcile_response(final_parts)
                     except OutputBudgetExceeded as exc:
                         error = str(exc)
+                        explicit_error = True
                         break
                     assistant = _wire_tool_names(candidate)
                     assistant = _wire_tool_arguments(assistant)
                     output_observed = output_observed or bool(assistant and assistant.blocks)
+                    if current_attempt is not None:
+                        current_attempt["outputObserved"] = (
+                            current_attempt["outputObserved"] or bool(assistant and assistant.blocks))
                     if assistant is not None:
                         chunks = ([assistant.text()]
                                   if any(isinstance(block, TextBlock) for block in assistant.blocks)
@@ -1483,6 +1620,8 @@ class TurnRunner:
                             ensure_entry()
                     break
                 elif event.type == "error":
+                    explicit_error = True
+                    stream_error_reason = event.reason or ""
                     error = self.safe_error(event.error or "未知错误")
                     info = getattr(event, "error_info", None)
                     if isinstance(info, ModelErrorInfo) and info.provider == self.config.provider:
@@ -1495,7 +1634,10 @@ class TurnRunner:
             if self.cancelled():
                 interrupted = True
             else:
+                if current_attempt is None and pending_attempt is not None:
+                    promote_pending()
                 error = self.safe_error(exc)
+                explicit_error = True
         finally:
             close = getattr(stream, "close", None)
             if callable(close):
@@ -1504,25 +1646,106 @@ class TurnRunner:
                 except Exception as exc:
                     if not self.cancelled():
                         error = self.safe_error(exc)
+                        explicit_error = True
                         self.last_stream_error = None
 
         if retry_pending is not None:
             # provider 没来得及给出 retry_end（提前停止、关闭或异常）：在本轮返回、回合终态之前补发恰好一次。
             stopped = interrupted or self.cancelled()
             try:
-                end_retry(retry_pending, "aborted" if stopped else "error", "" if stopped else (error or ""))
+                completed_event_id = end_retry(
+                    retry_pending, "aborted" if stopped else "error", "" if stopped else (error or ""))
+                if current_attempt is not None and completed_event_id is not None:
+                    current_attempt["eventId"] = completed_event_id
             except Exception:  # noqa: BLE001 - 仅观测通知，不能改变回合结果
                 pass
 
         interrupted = interrupted or self.cancelled() or (assistant is not None and assistant.stop_reason == "aborted")
+        retry_terminal_error = (current_attempt is not None
+                                and current_attempt.get("retryEndReason") not in (None, "success"))
+        missing_done = (not interrupted and error is None and assistant is None
+                        and not retry_terminal_error)
         if not interrupted and error is None and assistant is None:
-            error = "模型流未返回完成事件，请重试"
+            if retry_terminal_error:
+                error = ("请求已取消" if current_attempt.get("retryEndReason") == "aborted"
+                         else current_attempt.get("terminalError") or "模型请求失败")
+            else:
+                error = "模型流未返回完成事件，请重试"
         if assistant is not None and assistant.stop_reason == "error" and error is None:
             error = "模型返回失败状态"
         self.last_stream_recoverable = bool(
             not interrupted and error is not None and not output_observed and assistant is None and
             self.last_stream_error is not None and self.last_stream_error.code == "CONTEXT_OVERFLOW")
         self.last_stream_output_observed = output_observed
+        if pending_attempt is not None:
+            # 没有证据表明它已发起：退避中取消或流提前结束时不为未确认的下一尝试造记录。
+            pending_attempt = None
+        if current_attempt is not None:
+            if interrupted:
+                attempt_result = "aborted"
+            elif assistant is not None:
+                if assistant.stop_reason == "length":
+                    attempt_result = "incomplete"
+                elif assistant.stop_reason == "error" or explicit_error or error is not None:
+                    attempt_result = "error"
+                else:
+                    attempt_result = "success"
+            elif missing_done:
+                attempt_result = "incomplete"
+            elif stream_error_reason == "aborted":
+                attempt_result = "aborted"
+            elif current_attempt.get("retryEndReason") == "aborted" and not explicit_error:
+                attempt_result = "aborted"
+            else:
+                attempt_result = "error"
+            attempt_message = error
+            if attempt_message is None:
+                if attempt_result == "aborted":
+                    attempt_message = "请求已取消"
+                elif current_attempt.get("retryEndReason") == "error":
+                    attempt_message = current_attempt.get("terminalError") or "模型请求失败"
+            stop_reason = (assistant.stop_reason
+                           if assistant is not None and assistant.stop_reason in
+                           {"stop", "length", "tool_use", "error", "aborted"} else None)
+            attempts.append({
+                "attempt": current_attempt["attempt"],
+                "result": attempt_result,
+                "stopReason": stop_reason,
+                "outputObserved": bool(
+                    current_attempt["outputObserved"] or (assistant is not None and bool(assistant.blocks))),
+                "durationMs": elapsed_ms(current_attempt["started"]),
+                "eventId": current_attempt.get("eventId"),
+                "errorMessage": attempt_error_text(attempt_message),
+                "assistantItemId": entry.id if entry is not None else None,
+                "usage": (asdict(assistant.usage)
+                          if assistant is not None and assistant.usage is not None else None),
+            })
+            if len(attempts) > MAX_MODEL_ATTEMPT_RECORDS:
+                del attempts[0]
+        if attempts:
+            request_fp = request_fingerprint(self.config.provider, request)
+            provider_text = wire_text(self.config.provider)[:64]
+            model_text = wire_text(request.model)[:200]
+            turn_id_text = wire_text(self.turn_id) if isinstance(self.turn_id, str) else None
+            for attempt in attempts:
+                attempt_payload: dict[str, Any] = {
+                    "turnId": turn_id_text,
+                    "requestFingerprint": request_fp,
+                    "attempt": attempt["attempt"],
+                    "provider": provider_text,
+                    "model": model_text,
+                    "result": attempt["result"],
+                    "stopReason": attempt["stopReason"],
+                    "outputObserved": bool(attempt["outputObserved"]),
+                    "durationMs": attempt["durationMs"],
+                    "assistantItemId": attempt.get("assistantItemId"),
+                    "eventId": attempt.get("eventId"),
+                }
+                if attempt.get("errorMessage"):
+                    attempt_payload["errorMessage"] = attempt["errorMessage"]
+                if attempt.get("usage") is not None:
+                    attempt_payload["usage"] = attempt["usage"]
+                self.sessions.append(thread_id, Entry(type="model_attempt", payload=attempt_payload))
         if error is not None:
             self.sessions.append(thread_id, Entry(type="model_error", payload={
                 "turnId": self.turn_id, "model": request.model, "provider": self.config.provider,

@@ -72,8 +72,19 @@ EXPORT_FRAGMENTS = (
     'if kind == "harnessNotice":',
     'return "\\n".join(["### Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）", "",',
     '_fence(unit["text"] or "（无文本）")])',
+    'if kind == "modelAttempt":',
+    'lines = [f"### 模型尝试 {number} · {label}（Harness 审计投影，非模型输出）", ""]',
+    "facts.append(f\"模型：{_inline_text(unit.get('provider') or '—')} / \"",
+    'facts.append("已观测输出：" + ("是" if unit["outputObserved"] else "否"))',
+    "facts.append(f\"停止原因：{_inline_code(unit['stopReason'])}\")",
+    "facts.append(f\"耗时：{_duration_text(unit['durationMs'])}（{unit['durationMs']} 毫秒）\")",
+    "facts.append(f\"助手条目：{_inline_code(unit['assistantItemId'])}\")",
+    "facts.append(f\"全局事件：{_inline_code(unit['eventId'])}\")",
+    "facts.append(f\"请求指纹：{_inline_code(unit['requestFingerprint'])}\")",
+    "facts.append(f\"错误：{_inline_text(unit['errorMessage'])}\")",
+    'facts.append("用量：" + _inline_text("；".join(usage)))',
     "模型推理内容 {unit['thinkingCharacters']:,} 字符，未导出。",
-    "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；",
+    "「Harness 提示 / 模型尝试审计」为内核生成的失败、阻断说明或模型尝试审计投影，不是模型输出；",
     # 工具调用：名称、状态、错误码与来源全部经单行中和。
     "_inline_code(unit['toolName'])",
     "_inline_code(execution['state'])",
@@ -191,6 +202,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(_fence("a\nb"), "```text\na\nb\n```", "围栏保留换行")
     checked += _label_checks()
     checked += _notice_checks()
+    checked += _model_attempt_checks()
     checked += _turn_checks()
     return checked
 
@@ -232,8 +244,52 @@ def _notice_checks() -> int:
         "Harness 提示数量")
     checked += _expect_value("\n```text\n（无文本）\n```" in rendered, True, "Harness 提示空正文回退")
     checked += _expect_value(
-        "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；" in rendered,
+        "「Harness 提示 / 模型尝试审计」为内核生成的失败、阻断说明或模型尝试审计投影，不是模型输出；" in rendered,
         True, "来源说明")
+    return checked
+
+
+def _model_attempt_checks() -> int:
+    meta = {
+        "view": "branch", "toolResults": "omitted", "threadId": "thread-1", "title": "会话标题",
+        "exportedAt": "2026-01-01T00:00:00Z", "serverVersion": "0.0.0-check",
+        "protocolVersion": "0.2.0", "turnCount": 1,
+        "usage": {"source": "provider", "totals": {"requests": 0},
+                  "summaryTasks": {"requests": 0}, "summaryJobs": [], "summaryJobCount": 0},
+    }
+    counts = {"secrets": 0, "environment": 0, "paths": 0, "personalInfo": 0}
+    queue = {"totalItems": 0, "items": []}
+    full = {
+        "kind": "modelAttempt", "origin": "harness", "entryId": "attempt-1", "attempt": 2,
+        "result": "error", "provider": "openai", "model": "gpt*model", "stopReason": "error",
+        "outputObserved": True, "durationMs": 1500, "requestFingerprint": "a" * 64,
+        "assistantItemId": "item-1", "eventId": "event-2",
+        "errorMessage": "失败 <tag> *x*",
+        "usage": {"input": 1234, "output": 56, "cache_read": 0, "cache_write": 2},
+    }
+    minimal = {
+        "kind": "modelAttempt", "origin": "harness", "entryId": "attempt-2", "attempt": None,
+        "result": "unknown", "provider": None, "model": None, "stopReason": None,
+        "outputObserved": False, "durationMs": None, "requestFingerprint": None,
+        "assistantItemId": None, "eventId": None, "errorMessage": None, "usage": None,
+    }
+    rendered = _render_markdown(
+        meta, [("turn-1", full), ("turn-1", minimal)], counts, 2, 8192, queue)
+    checked = 0
+    checked += _expect_value(
+        "### 模型尝试 2 · 错误（Harness 审计投影，非模型输出）" in rendered,
+        True, "模型尝试标题")
+    checked += _expect_value(
+        "- 模型：openai / gpt\\*model；已观测输出：是；停止原因：`error`；"
+        "耗时：2 秒（1500 毫秒）；助手条目：`item-1`；全局事件：`event-2`；"
+        "请求指纹：`" + "a" * 64 + "`；错误：失败 \\<tag\\> \\*x\\*；"
+        "用量：输入 1,234 token；输出 56 token；缓存读取 0 token；缓存写入 2 token" in rendered,
+        True, "模型尝试事实与转义")
+    checked += _expect_value(
+        "### 模型尝试 ? · 状态不明（Harness 审计投影，非模型输出）\n\n- 已观测输出：否"
+        in rendered, True, "模型尝试缺省降级")
+    checked += _expect_value(
+        rendered.count("### 模型输出（模型判断，未经平台核实）"), 0, "模型尝试不标模型输出")
     return checked
 
 

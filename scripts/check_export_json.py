@@ -45,7 +45,7 @@ EXPORT_FRAGMENTS = (
     '"path": PATH_MARK, "personalInfo": PII_MARK},',
     '"counts": dict(counts)},',
     '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",',
-    '"harness": "Harness 失败或阻断提示（非模型输出）"},',
+    '"harness": "Harness 审计投影、失败或阻断提示（非模型输出）"},',
     '"beforeFirstTurn": preamble, "turns": turns, "queue": queue,',
     '"truncated": len(units) < total_units,',
     '"exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}',
@@ -139,7 +139,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         document["origins"],
         {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",
-         "harness": "Harness 失败或阻断提示（非模型输出）"}, "来源说明")
+         "harness": "Harness 审计投影、失败或阻断提示（非模型输出）"}, "来源说明")
     checked += _expect_value(raw.endswith("\n"), True, "尾部换行")
     checked += _expect_value("会话标题" in raw, True, "中文不转义")
     checked += _expect_value('\n  "schema"' in raw, True, "两空格缩进")
@@ -190,9 +190,18 @@ def _behavior_checks() -> int:
         (len(document["beforeFirstTurn"]), document["turns"]), (1, []), "无回合分组")
     notice = {"kind": "harnessNotice", "origin": "harness", "itemId": "notice-1",
               "status": "failed", "text": "模型调用失败：超时"}
-    document = json.loads(_render(units=[_unit("turn", "t1"), ("t1", notice)], total_units=2))
+    attempt = {"kind": "modelAttempt", "origin": "harness", "entryId": "attempt-1",
+               "attempt": 2, "result": "retry", "provider": "openai", "model": "probe",
+               "stopReason": None, "outputObserved": False, "durationMs": 12,
+               "requestFingerprint": "a" * 64, "assistantItemId": None, "eventId": "event-2",
+               "errorMessage": "429 rate limited",
+               "usage": {"input": 10, "output": 0, "cache_read": 0, "cache_write": 0}}
+    document = json.loads(_render(
+        units=[_unit("turn", "t1"), ("t1", notice), ("t1", attempt)], total_units=3))
     checked += _expect_value(
         document["turns"][0]["entries"][0], notice, "Harness 提示单元原样保留")
+    checked += _expect_value(
+        document["turns"][0]["entries"][1], attempt, "模型尝试审计单元原样保留")
     document = json.loads(_render(queue={"totalItems": 2, "items": [{"queueId": "q"}]}))
     checked += _expect_value(document["queue"]["totalItems"], 2, "队列快照")
     document = json.loads(_render(_meta(extra=1)))
@@ -259,7 +268,7 @@ def check_export_json() -> int:
             '"path": PATH_MARK, "personalInfo": PII_MARK},',
             '"counts": dict(counts)},',
             '"origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",',
-            '"harness": "Harness 失败或阻断提示（非模型输出）"},',
+            '"harness": "Harness 审计投影、失败或阻断提示（非模型输出）"},',
             '"beforeFirstTurn": preamble, "turns": turns, "queue": queue,',
             '"truncated": len(units) < total_units,',
             '"exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}',

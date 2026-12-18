@@ -4072,9 +4072,9 @@ class ApplicationService:
             notice["done"].set()
         self._close_application_resources_if_idle()
 
-    def _notify_runner(self, job: dict, method: str, params: dict | None = None) -> None:
+    def _notify_runner(self, job: dict, method: str, params: dict | None = None) -> dict | None:
         if method == "thread/updated":
-            return
+            return None
         payload = {**(params or {}), "threadId": job["threadId"], "turnId": job["turnId"]}
         if method == "session/error":
             code = payload.get("code")
@@ -4086,8 +4086,7 @@ class ApplicationService:
             if request_id:
                 self.server.cancel_request(request_id)
         if method != "approval/requested" or not self._bidirectional:
-            self.events.emit(method, payload)
-            return
+            return self.events.emit(method, payload)
         event = self.events.emit(method, payload, publish=False)
         request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)
         approval_id = payload["approvalId"]
@@ -4103,6 +4102,7 @@ class ApplicationService:
             except Exception:
                 job["runner"].expire_approval(approval_id)
         request.future.add_done_callback(completed)
+        return event
 
     def _approval_expiry_loop(self) -> None:
         failures: dict[str, int] = {}

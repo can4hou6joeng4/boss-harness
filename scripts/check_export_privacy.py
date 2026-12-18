@@ -37,6 +37,11 @@ PERSISTED_QUEUE_PERSONAL_FIELDS = (
     '"queueId": self._identifier(queue_id, 120),',
     '"failureCode": failure_code,',
 )
+MODEL_ATTEMPT_PAYLOAD_KEYS = frozenset({
+    "attempt", "result", "stopReason", "durationMs", "requestFingerprint", "usage",
+    "provider", "model", "outputObserved", "assistantItemId", "eventId", "errorMessage",
+})
+MODEL_ATTEMPT_USAGE_KEYS = frozenset({"input", "output", "cache_read", "cache_write", "reasoning"})
 
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.session import Entry, SessionStore  # noqa: E402
@@ -320,6 +325,43 @@ def _check_sensitive_pipeline(tree: ast.Module, source: str) -> int:
     if missing:
         raise ValueError("会话导出脱敏管线缺少：" + "、".join(missing))
     return len(SENSITIVE_PIPELINE) + 2
+
+
+def _check_model_attempt_projection(tree: ast.Module, source: str) -> int:
+    """模型尝试导出必须只读取固定字段，并对标识、错误与 usage 做有界清理。"""
+    body = _method_source(tree, source, "_model_attempt")
+    payload_keys = set(re.findall(r'payload\.get\("([A-Za-z0-9_]+)"\)', body))
+    if payload_keys != set(MODEL_ATTEMPT_PAYLOAD_KEYS):
+        raise ValueError(
+            "模型尝试导出字段白名单变化："
+            f"期望 {sorted(MODEL_ATTEMPT_PAYLOAD_KEYS)}，实际 {sorted(payload_keys)}")
+    if "payload[" in body:
+        raise ValueError("模型尝试导出不得绕过白名单直接索引 payload")
+    entry_keys = set(re.findall(r'entry\.get\("([A-Za-z0-9_]+)"\)', body))
+    if entry_keys != {"id"}:
+        raise ValueError("模型尝试导出只能读取 entry.id 作为条目标识")
+    usage_match = re.search(r"for key in \(([^)]*)\)", body)
+    usage_keys = set(re.findall(r'"([a-z_]+)"', usage_match.group(1))) if usage_match else set()
+    if usage_keys != set(MODEL_ATTEMPT_USAGE_KEYS):
+        raise ValueError(
+            "模型尝试 usage 字段白名单变化："
+            f"期望 {sorted(MODEL_ATTEMPT_USAGE_KEYS)}，实际 {sorted(usage_keys)}")
+    fragments = (
+        '"provider": self._identifier(payload.get("provider"), 64)',
+        '"model": self.redactor.text(payload.get("model"), limit=200) or None',
+        '"assistantItemId": self._identifier(payload.get("assistantItemId"), 200)',
+        '"eventId": self._identifier(payload.get("eventId"), 128)',
+        '"errorMessage": self.redactor.text(payload.get("errorMessage"), limit=300) or None',
+        're.fullmatch(r"[a-f0-9]{64}", fingerprint)',
+        'type(raw_usage.get(key)) is int and 0 <= raw_usage[key] <= 2**53 - 1',
+        'type(duration) is int and 0 <= duration <= 2**53 - 1',
+        'result if isinstance(result, str) and result in _MODEL_ATTEMPT_RESULTS else "unknown"',
+        'stop_reason if isinstance(stop_reason, str)\n            and stop_reason in _MODEL_ATTEMPT_STOP_REASONS else None',
+    )
+    missing = [fragment for fragment in fragments if fragment not in body]
+    if missing:
+        raise ValueError("模型尝试导出缺少隐私防护：" + "、".join(missing))
+    return 1 + 2 + len(fragments) + 2
 
 
 def _expect_value(actual, expected, label: str) -> int:
@@ -1208,7 +1250,7 @@ def _export_thread_checks() -> int:
             "提示分类投影")
         checked += _expect_value(
             notice_document["origins"].get("harness"),
-            "Harness 失败或阻断提示（非模型输出）", "提示来源说明")
+            "Harness 审计投影、失败或阻断提示（非模型输出）", "提示来源说明")
         checked += _expect_value(
             (entries[1]["text"], secret in exports["json"]["content"],
              exports["json"]["redactions"]["secrets"]),
@@ -1292,6 +1334,90 @@ def _export_thread_checks() -> int:
             (len(scrubbed["jobId"]), "PRIVATE KEY" in scrubbed["jobId"], "alice" in scrubbed["turnId"],
              exporter.redactor.counts["secrets"], exporter.redactor.counts["personalInfo"]),
             (128, False, False, 2, 1), "用量标识长度与脱敏计数")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        attempt_id = store.create("模型尝试导出")["id"]
+        store.append(attempt_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        long_error = f"Authorization: Bearer {secret} 13800138000 " + "错" * 400
+        store.append(attempt_id, Entry(
+            type="model_attempt",
+            payload={
+                "turnId": "turn-1", "attempt": 2, "result": "error", "provider": secret,
+                "model": f"gpt-{secret}", "stopReason": "error", "outputObserved": True,
+                "durationMs": 123, "requestFingerprint": "a" * 64,
+                "assistantItemId": f"{secret}-item", "eventId": f"{secret}-event",
+                "errorMessage": long_error,
+                "usage": {"input": 12, "output": 3, "cache_read": -1,
+                          "cache_write": 2**53, "reasoning": True, "extra": secret},
+                "responseBody": f"RAW-BODY-{secret}", "responseHeaders": {"x": secret},
+            }))
+        store.append(attempt_id, Entry(
+            type="model_attempt",
+            payload={
+                "turnId": "turn-1", "attempt": True, "result": f"raw-{secret}",
+                "provider": secret, "model": secret, "stopReason": secret,
+                "outputObserved": "yes", "durationMs": -1,
+                "requestFingerprint": "A" * 64, "assistantItemId": secret,
+                "eventId": secret, "errorMessage": f"raw-{secret}",
+                "usage": {"input": True, "output": -1, "cache_read": 2**53,
+                          "cache_write": "3", "reasoning": [secret]},
+            }))
+        store.append(attempt_id, Entry(
+            type="model_attempt",
+            payload={
+                "turnId": "turn-1", "attempt": 3, "result": "incomplete", "provider": "openai",
+                "model": "probe", "outputObserved": False,
+                "errorMessage": f"失败 {secret} 13800138000 " + "错" * 400,
+            }))
+        exports = {
+            fmt: export_thread(
+                store, attempt_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version, secrets=(secret,))
+            for fmt in ("json", "markdown", "html")
+        }
+        for fmt, exported in exports.items():
+            checked += _expect_value(
+                (secret in exported["content"], "13800138000" in exported["content"],
+                 "RAW-BODY" in exported["content"], "responseHeaders" in exported["content"],
+                 "gpt-" in exported["content"], "错" * 400 in exported["content"],
+                 '"kind": "modelAttempt"' in exported["content"] if fmt == "json"
+                 else "模型尝试 2 · 错误" in exported["content"]),
+                (False, False, False, False, True, False, True),
+                f"模型尝试默认脱敏（{fmt}）")
+        document = json.loads(exports["json"]["content"])
+        attempts = [entry for entry in document["turns"][0]["entries"]
+                    if entry.get("kind") == "modelAttempt"]
+        checked += _expect_value(
+            [(entry["attempt"], entry["result"], entry["stopReason"], entry["outputObserved"],
+              entry["durationMs"], entry["requestFingerprint"], entry["usage"])
+             for entry in attempts],
+            [(2, "error", "error", True, 123, "a" * 64, {"input": 12, "output": 3}),
+             (None, "unknown", None, False, None, None, None),
+             (3, "incomplete", None, False, None, None, None)],
+            "模型尝试字段白名单与数值边界")
+        first_attempt = attempts[0]
+        long_attempt = attempts[2]
+        checked += _expect_value(
+            (first_attempt["provider"], first_attempt["model"],
+             first_attempt["assistantItemId"], first_attempt["eventId"],
+             first_attempt["errorMessage"],
+             long_attempt["errorMessage"].startswith(
+                 f"失败 {SECRET_MARK} {PII_MARK}"),
+             "错" * 400 not in long_attempt["errorMessage"],
+             "本段已截断" in long_attempt["errorMessage"],
+             first_attempt["origin"], first_attempt["entryId"] is not None),
+            (SECRET_MARK, f"gpt-{SECRET_MARK}", f"{SECRET_MARK}-item",
+             f"{SECRET_MARK}-event", "Authorization: [已脱敏:凭据]",
+             True, True, True, "harness", True),
+            "模型尝试字段脱敏与截断")
+        checked += _expect_value(
+            (exports["markdown"]["content"].count(
+                "### 模型尝试 2 · 错误（Harness 审计投影，非模型输出）"),
+             exports["html"]["content"].count(
+                 '<div class="entry harness model-attempt"><h3>模型尝试 2 · 错误'
+                 '（Harness 审计投影，非模型输出）</h3>')),
+            (1, 1), "模型尝试三种格式保留")
     return checked
 
 
@@ -1373,11 +1499,13 @@ def check_export_privacy() -> int:
     pipeline = _check_sensitive_pipeline(tree, export_text)
     tool = _check_tool_projection(tree, export_text)
     identifiers = _check_identifier_personal(tree, export_text)
+    model_attempts = _check_model_attempt_projection(tree, export_text)
     behavior = _behavior_checks()
     thread = _export_thread_checks()
     total = (
         7 + len(PATH_SEGMENT_FRAGMENTS) + len(WIRE_BYTES_FRAGMENTS)
-        + len(EXPORT_THREAD_FRAGMENTS) + pipeline + tool + identifiers + behavior + thread
+        + len(EXPORT_THREAD_FRAGMENTS) + pipeline + tool + identifiers + model_attempts
+        + behavior + thread
     )
     reference = _read(TECHNICAL_REFERENCE)
     if f"总项数 {total}" not in reference:

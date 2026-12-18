@@ -4,7 +4,7 @@
 分支投影决定所有分支读取看到的条目集合：位置由持久 leaf 记录选择，路径按追加时
 的投影尾部推导而不信任写入方 parentId；损坏的叶指针按缺失处理，重复条目编号严格
 拒绝；迟到修订跟随所属回合，附件 / 会话信息 / 队列跨分支保留，回合、阶段、工具
-批次、上下文编辑与摘要检查点按归属回合筛选。这里固定这些规则，避免重构后分支
+批次、模型尝试、上下文编辑与摘要检查点按归属回合筛选。这里固定这些规则，避免重构后分支
 读取、续接预检与 fork 静默拿到错误的条目集合；并用合成条目实际执行分支投影。
 """
 
@@ -38,7 +38,7 @@ PROJECTION_ORDER = (
     'return owner in included_turns if owner is not None else entry["id"] in path',
     'if entry["id"] in path:',
     "if kind in cls._BRANCH_INDEPENDENT_TYPES:",
-    'if kind in {"turn", "task_phase", "tool_batch"}:',
+    'if kind in {"turn", "task_phase", "tool_batch", "model_attempt"}:',
     'if kind == "context_edit":',
     'if kind == "context_checkpoint":',
 )
@@ -126,6 +126,8 @@ def _behavior_checks() -> int:
                                      "phase": "prepare", "status": "running"}),
         _record("tool_batch", "b1", {"turnId": "t1"}),
         _record("tool_batch", "b2", {"turnId": "t2"}),
+        _record("model_attempt", "ma1", {"turnId": "t1", "attempt": 1}),
+        _record("model_attempt", "ma2", {"turnId": "t2", "attempt": 1}),
         _record("context_edit", "e1", {"targetItemId": "a1"}),
         _record("context_edit", "e2", {"targetItemId": "a2"}),
         _record("context_checkpoint", "c1", {"throughTurnId": "t1"}),
@@ -134,8 +136,19 @@ def _behavior_checks() -> int:
         _record("leaf", "l3", {"targetId": "t1"}),
     ]
     checked += _expect_value(_ids(SessionStore._active_entries(extras)),
-                             ["u1", "t1", "a1", "att", "info", "q1", "p1", "b1", "e1", "c1"],
+                             ["u1", "t1", "a1", "att", "info", "q1", "p1", "b1", "ma1", "e1", "c1"],
                              "跨分支保留与归属筛选")
+
+    attempts = [
+        _record("turn", "t1", {"turnId": "t1", "status": "completed"}),
+        _record("model_attempt", "m1", {"turnId": "t1", "attempt": 1}),
+        _record("turn", "t2", {"turnId": "t2", "status": "completed"}),
+        _record("model_attempt", "m2", {"turnId": "t2", "attempt": 1}),
+        _record("leaf", "l-attempt", {"targetId": "t1"}),
+        _record("model_attempt", "m1-late", {"turnId": "t1", "attempt": 2}),
+    ]
+    checked += _expect_value(_ids(SessionStore._active_entries(attempts)),
+                             ["t1", "m1", "m1-late"], "模型尝试随所属回合保留")
 
     revisions = branch + [
         _record("item", "r1", {"kind": "toolCall", "revises": "a1", "result": "结果"}),

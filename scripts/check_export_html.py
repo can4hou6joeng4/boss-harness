@@ -43,8 +43,21 @@ EXPORT_FRAGMENTS = (
     'if kind == "harnessNotice":',
     '<div class="entry harness"><h3>Harness 失败或阻断提示（非模型输出，不会进入后续模型上下文）</h3>',
     '<pre>{_h(unit["text"] or "（无文本）")}</pre></div>',
+    'if kind == "modelAttempt":',
+    'class="entry harness model-attempt"><h3>模型尝试 {_h(number)} · {_h(label)}',
+    '（Harness 审计投影，非模型输出）</h3>',
+    "items.append(f\"模型：{_h(unit.get('provider') or '—')} / {_h(unit.get('model') or '—')}\")",
+    'items.append("已观测输出：" + ("是" if unit["outputObserved"] else "否"))',
+    "items.append(f\"停止原因：<code>{_h(unit['stopReason'])}</code>\")",
+    "items.append(f\"耗时：{_h(_duration_text(unit['durationMs']))}（{unit['durationMs']} 毫秒）\")",
+    "items.append(f\"助手条目：<code>{_h(unit['assistantItemId'])}</code>\")",
+    "items.append(f\"全局事件：<code>{_h(unit['eventId'])}</code>\")",
+    "items.append(f\"请求指纹：<code>{_h(unit['requestFingerprint'])}</code>\")",
+    "items.append(f\"错误：{_h(unit['errorMessage'])}\")",
+    'items.append("用量：" + _h("；".join(usage)))',
     ".entry.harness h3 { color: #b91c1c; }",
-    "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；",
+    ".entry.model-attempt h3 { color: #475569; }",
+    "「Harness 提示 / 模型尝试审计」为内核生成的失败、阻断说明或模型尝试审计投影，不是模型输出；",
     '模型推理内容 {unit["thinkingCharacters"]:,} 字符，未导出。',
     '_h(a["mediaType"] or "未知类型")',
     '_h(a["bytes"] if a["bytes"] is not None else "?")',
@@ -198,7 +211,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         "模型输出（模型判断，未经平台核实）" in harness, False, "Harness 提示不标模型输出")
     checked += _expect_value(
-        "「Harness 提示」为内核生成的失败或阻断说明，不是模型输出，也不会进入后续模型上下文；" in harness,
+        "「Harness 提示 / 模型尝试审计」为内核生成的失败、阻断说明或模型尝试审计投影，不是模型输出；" in harness,
         True, "来源说明")
     empty_harness = _render(units=[
         ("turn-1", {"kind": "harnessNotice", "origin": "harness", "itemId": "notice-2",
@@ -206,6 +219,41 @@ def _behavior_checks() -> int:
     ], total_units=1)
     checked += _expect_value(
         "<pre>（无文本）</pre>" in empty_harness, True, "Harness 提示空正文回退")
+
+    attempt_page = _render(units=[
+        ("turn-1", {
+            "kind": "modelAttempt", "origin": "harness", "entryId": "attempt-1", "attempt": 2,
+            "result": "error", "provider": "<p>", "model": "a&b", "stopReason": "error",
+            "outputObserved": True, "durationMs": 1500, "requestFingerprint": "a" * 64,
+            "assistantItemId": "item-1", "eventId": "event-2",
+            "errorMessage": "<script>alert(1)</script> & 'q'",
+            "usage": {"input": 1234, "output": 56, "cache_read": 0, "cache_write": 2},
+        }),
+        ("turn-1", {
+            "kind": "modelAttempt", "origin": "harness", "entryId": "attempt-2", "attempt": None,
+            "result": "unknown", "provider": None, "model": None, "stopReason": None,
+            "outputObserved": False, "durationMs": None, "requestFingerprint": None,
+            "assistantItemId": None, "eventId": None, "errorMessage": None, "usage": None,
+        }),
+    ], total_units=2)
+    checked += _expect_value(
+        '<div class="entry harness model-attempt"><h3>模型尝试 2 · 错误（Harness 审计投影，非模型输出）</h3><ul>'
+        in attempt_page, True, "模型尝试样式与标题")
+    checked += _expect_value(
+        "<li>模型：&lt;p&gt; / a&amp;b</li><li>已观测输出：是</li>"
+        "<li>停止原因：<code>error</code></li><li>耗时：2 秒（1500 毫秒）</li>"
+        "<li>助手条目：<code>item-1</code></li><li>全局事件：<code>event-2</code></li>"
+        "<li>请求指纹：<code>" + "a" * 64 + "</code></li>"
+        "<li>错误：&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#x27;q&#x27;</li>"
+        "<li>用量：输入 1,234 token；输出 56 token；缓存读取 0 token；缓存写入 2 token</li>"
+        in attempt_page, True, "模型尝试字段转义")
+    checked += _expect_value(
+        "<script" in attempt_page, False, "模型尝试不注入脚本")
+    checked += _expect_value(
+        "<h3>模型尝试 ? · 状态不明（Harness 审计投影，非模型输出）</h3><ul>"
+        "<li>已观测输出：否</li></ul>" in attempt_page, True, "模型尝试缺省降级")
+    checked += _expect_value(
+        ".entry.model-attempt h3 { color: #475569; }" in attempt_page, True, "模型尝试样式")
 
     def turn(index: int) -> tuple[str, dict]:
         turn_id = f"turn-{index}"
