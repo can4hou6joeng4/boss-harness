@@ -209,6 +209,7 @@ class TurnRunner:
         self._tool_result_limits = {tool.name: tool.max_model_result_bytes for tool in tools}
         self._tool_result_limits[MODEL_RESULT_READ_TOOL] = MODEL_RESULT_READ_SPEC.max_model_result_bytes
         self.system_prompt = system_prompt
+        self.external_messages: tuple[ChatMessage, ...] = ()
         self.validate_arguments = validate_arguments
         self.pause_on_result = pause_on_result
         self.approval_timeout = approval_timeout
@@ -968,6 +969,17 @@ class TurnRunner:
 
     # ---------- 运行 ----------
 
+    @staticmethod
+    def _history_messages(request: ModelRequest,
+                          external_messages: tuple[ChatMessage, ...]) -> list[ChatMessage]:
+        """剥离合成外部前缀；前缀被篡改或重复时失败关闭，不能把非系统内容误当历史。"""
+        if tuple(request.messages[:len(external_messages)]) != external_messages:
+            raise ValueError("模型请求外部上下文前缀被修改，拒绝继续")
+        remaining = request.messages[len(external_messages):]
+        if external_messages and tuple(remaining[:len(external_messages)]) == external_messages:
+            raise ValueError("模型请求外部上下文前缀重复，拒绝继续")
+        return list(remaining)
+
     def run(self, thread_id: str, cancel: threading.Event | None = None) -> str:
         """跑一个回合，结束时发 thread/updated。
 
@@ -988,6 +1000,9 @@ class TurnRunner:
 
         try:
             messages = list(self.history(thread_id))
+            external_messages = self.external_messages
+            if not isinstance(external_messages, tuple):
+                raise ValueError("外部上下文消息必须是元组")
             specs = self.tool_specs()
             if type(self.request_offset) is not int or not 0 <= self.request_offset <= max_model_requests:
                 raise ValueError("模型续接请求偏移超出配置上限")
@@ -1010,12 +1025,12 @@ class TurnRunner:
                         loop_guard.reset()
                     messages.extend(steering)
                 if self.context_check is not None:
-                    self.context_check(messages, self.system_prompt)
+                    self.context_check([*external_messages, *messages], self.system_prompt)
 
                 request = ModelRequest(
                     model=self.config.model,
                     system=self.system_prompt,
-                    messages=tuple(messages),
+                    messages=tuple((*external_messages, *messages)),
                     tools=specs,
                     max_tokens=self.config.max_tokens,
                     effort=self.config.effort,
@@ -1029,7 +1044,7 @@ class TurnRunner:
                         before = request
                         self.preparing_request_index = _round
                         request, request_budget = self.request_preparer(request)
-                        messages = list(request.messages)
+                        messages = self._history_messages(request, external_messages)
                         # A summary can take long enough for new steering to arrive.
                         # Catch up once, before consuming either batch or calling a model.
                         commits: list[Callable[[], None]] = []
@@ -1044,9 +1059,9 @@ class TurnRunner:
                                 loop_guard.reset()
                                 steering_batches.append(catch_up)
                                 messages.extend(catch_up)
-                                request = replace(request, messages=tuple(messages))
+                                request = replace(request, messages=tuple((*external_messages, *messages)))
                                 request, request_budget = self.request_preparer(request)
-                                messages = list(request.messages)
+                                messages = self._history_messages(request, external_messages)
                                 commits.append(catch_up_commit)
                     except ContextBudgetExceeded as exc:
                         self._record_preparation(thread_id, request, exc.budget)
@@ -1103,7 +1118,7 @@ class TurnRunner:
                             if self.cancelled():
                                 return "interrupted"
                             if replacement is not None:
-                                messages = list(replacement.messages)
+                                messages = self._history_messages(replacement, external_messages)
                                 continue
                         else:
                             if self.cancelled():

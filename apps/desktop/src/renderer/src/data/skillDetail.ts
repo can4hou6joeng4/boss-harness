@@ -1,5 +1,10 @@
 import type { SkillDescriptor, SkillReadResponse } from "@boss-harness/protocol";
 
+function skillOriginKey(skill: SkillDescriptor | SkillReadResponse): string {
+  const source = skill.source ?? (skill.builtin === true ? "builtin" : skill.user === true ? "user" : "workspace");
+  return `${source}:${(skill.overrides ?? []).join(",")}`;
+}
+
 /**
  * 详情区只展示与当前选中技能同属一个条目的正文快照。
  *
@@ -12,7 +17,8 @@ export function visibleSkillDetail(
   selected: SkillDescriptor | null,
   detail: SkillReadResponse | null,
 ): SkillReadResponse | null {
-  return selected && detail && detail.id === selected.id ? detail : null;
+  return selected && detail && detail.id === selected.id
+    && skillOriginKey(detail) === skillOriginKey(selected) ? detail : null;
 }
 
 /**

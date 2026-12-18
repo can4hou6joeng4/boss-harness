@@ -309,14 +309,18 @@ def _skill_checks() -> int:
             created = service.on_skills_create({"id": "demo", "content": SKILL})
             checked += _expect_value(set(created), {"skill", "root"}, "创建结果键")
             checked += _expect_value(created["root"], ".boss-harness/skills", "技能根")
-            checked += _expect_value({key: created["skill"][key] for key in ("id", "name", "description",
-                                                                           "bytes")},
-                                     {"id": "demo", "name": "Demo", "description": "演示技能",
-                                      "bytes": len(SKILL.encode("utf-8"))}, "技能描述")
+            checked += _expect_value(
+                ({key: created["skill"][key] for key in ("id", "name", "description", "bytes")},
+                 created["skill"].get("source"), created["skill"].get("overrides"),
+                 created["skill"].get("user")),
+                ({"id": "demo", "name": "Demo", "description": "演示技能",
+                  "bytes": len(SKILL.encode("utf-8"))}, "workspace", None, None),
+                "技能描述与来源")
             read = service.on_skills_read({"id": "demo"})
             checked += _expect_value(set(read), {"id", "name", "description", "digest", "bytes",
-                                                 "content", "limitBytes", "root"}, "读取键")
-            checked += _expect_value((read["content"], read["limitBytes"]), (SKILL, 65536), "读取正文")
+                                                 "content", "limitBytes", "root", "source"}, "读取键")
+            checked += _expect_value((read["content"], read["limitBytes"], read["source"]),
+                                     (SKILL, 65536, "workspace"), "读取正文与来源")
             for params, message, label in (
                 ({"id": "Demo", "content": SKILL},
                  "技能 id 只能包含小写字母、数字、下划线与连字符，且不超过 64 字符", "大写 id"),
@@ -347,8 +351,11 @@ def _skill_checks() -> int:
                 -32004, "技能摘要格式无效", {"code": "SKILL_WRITE_INVALID"}, "摘要格式")
             updated = service.on_skills_write({"id": "demo", "content": SKILL + "\n更多",
                                                "expectedDigest": read["digest"]})
-            checked += _expect_value(updated["skill"]["bytes"], len((SKILL + "\n更多").encode("utf-8")),
-                                     "更新字节数")
+            checked += _expect_value(
+                (updated["skill"]["bytes"], updated["skill"].get("source"),
+                 updated["skill"].get("overrides")),
+                (len((SKILL + "\n更多").encode("utf-8")), "workspace", None),
+                "更新字节数与来源")
             checked += _expect_error(
                 lambda: service.on_skills_delete({"id": "demo"}), "skills/delete 只接受 id 与 expectedDigest",
                 "删除参数")
@@ -369,8 +376,11 @@ def _skill_checks() -> int:
             checked += _expect_value(service.on_skills_list({}).get("userRoot"),
                                      str(workspace.root / "skills"), "用户级技能目录路径")
             checked += _expect_value(
-                [(skill["id"], skill.get("user", False)) for skill in service.on_skills_list({})["skills"]],
-                [("demo-user", True), ("skill-authoring", False)], "删除后列表")
+                [(skill["id"], skill.get("source"), skill.get("overrides"),
+                  skill.get("user"), skill.get("builtin"))
+                 for skill in service.on_skills_list({})["skills"]],
+                [("demo-user", "user", None, True, None),
+                 ("skill-authoring", "builtin", None, None, True)], "删除后列表与来源")
             checked += _expect_rpc(
                 lambda: service.on_skills_write({"id": "demo-user", "content": SKILL,
                                                  "expectedDigest": "0" * 64}), -32004,
@@ -383,16 +393,47 @@ def _skill_checks() -> int:
                 lambda: service.on_skills_delete({"id": "skill-authoring", "expectedDigest": "0" * 64}),
                 -32004, "技能来自只读来源，不能删除", {"code": "SKILL_DELETE_INVALID"}, "内置技能不可删除")
             user_read = service.on_skills_read({"id": "demo-user"})
-            checked += _expect_value(user_read["content"], SKILL, "用户级技能可读取")
+            checked += _expect_value((user_read["content"], user_read.get("source"),
+                                      user_read.get("user"), user_read.get("overrides")),
+                                     (SKILL, "user", True, None), "用户级技能可读取")
             shadow = service.on_skills_create({"id": "demo-user", "content": SKILL + "\n工作区"})
-            checked += _expect_value(shadow["skill"].get("user"), None, "工作区覆盖不带来源标记")
             checked += _expect_value(
-                [(skill["id"], skill.get("user", False)) for skill in service.on_skills_list({})["skills"]],
-                [("demo-user", False), ("skill-authoring", False)], "工作区覆盖用户级")
+                (shadow["skill"].get("source"), shadow["skill"].get("overrides"),
+                 shadow["skill"].get("user")),
+                ("workspace", ["user"], None), "工作区覆盖用户级来源标记")
+            checked += _expect_value(
+                [(skill["id"], skill.get("source"), skill.get("overrides"),
+                  skill.get("user"), skill.get("builtin"))
+                 for skill in service.on_skills_list({})["skills"]],
+                [("demo-user", "workspace", ["user"], None, None),
+                 ("skill-authoring", "builtin", None, None, True)],
+                "工作区覆盖用户级列表")
             service.on_skills_delete({"id": "demo-user", "expectedDigest": shadow["skill"]["digest"]})
             checked += _expect_value(
-                [(skill["id"], skill.get("user", False)) for skill in service.on_skills_list({})["skills"]],
-                [("demo-user", True), ("skill-authoring", False)], "删除工作区版本后回到用户级")
+                [(skill["id"], skill.get("source"), skill.get("overrides"), skill.get("user"))
+                 for skill in service.on_skills_list({})["skills"]],
+                [("demo-user", "user", None, True), ("skill-authoring", "builtin", None, None)],
+                "删除工作区版本后回到用户级")
+            builtin_shadow = service.on_skills_create(
+                {"id": "skill-authoring", "content": SKILL + "\n覆盖内置"})
+            checked += _expect_value(
+                (builtin_shadow["skill"].get("source"), builtin_shadow["skill"].get("overrides"),
+                 builtin_shadow["skill"].get("builtin")),
+                ("workspace", ["builtin"], None), "工作区覆盖内置技能来源标记")
+            checked += _expect_value(
+                [(skill["id"], skill.get("source"), skill.get("overrides"),
+                  skill.get("user"), skill.get("builtin"))
+                 for skill in service.on_skills_list({})["skills"]],
+                [("skill-authoring", "workspace", ["builtin"], None, None),
+                 ("demo-user", "user", None, True, None)],
+                "工作区覆盖内置技能列表")
+            service.on_skills_delete({"id": "skill-authoring",
+                                      "expectedDigest": builtin_shadow["skill"]["digest"]})
+            checked += _expect_value(
+                [(skill["id"], skill.get("source"), skill.get("overrides"))
+                 for skill in service.on_skills_list({})["skills"]],
+                [("demo-user", "user", None), ("skill-authoring", "builtin", None)],
+                "删除工作区版本后回到内置技能")
         finally:
             service.close()
     return checked

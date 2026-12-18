@@ -6,7 +6,8 @@ context/compact/abort、context/compact/read。
 「没有新增可压缩内容」拒绝。计划入口返回 18 项投影，拒绝未知回合与越界保留量。后台
 摘要入口校验模型格式（`-32602`）与并发上限，任务读取 / 中止对未知标识返回
 `COMPACTION_JOB_NOT_FOUND`。这里在临时工作区与状态目录中真实构造 `ApplicationService`
-（`provider=none`），验证拒绝分支与同步提交回执；静态部分锁定五个 handler 的校验顺序。
+（`provider=none`），验证拒绝分支、同步提交回执及手动压缩预算中的工作区外部上下文；
+静态部分锁定五个 handler 与压缩方法的顺序。
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +64,12 @@ COMPACT = (
 COMPACT_GUARD = (
     '        if "keepRecentTokens" in params and (type(keep) is not int or not 1 <= keep <= 1_000_000):',
     '            raise ValueError("keepRecentTokens 必须是 1 到 1000000 之间的整数")',
+    "        external_messages = self._external_context_messages(",
+    "            _retention_request=request, _retention_prefix=external_messages,",
+)
+COMPACT_RUN = (
+    "                external_messages = self._external_context_messages(",
+    "                    messages=tuple((*external_messages, *compacted_messages)),",
 )
 COMPACT_PLAN = (
     "        with self.runtimes.lock:",
@@ -166,6 +174,7 @@ def _check_structures() -> int:
     methods = (("on_context_compact", COMPACT), ("on_context_compact_plan", COMPACT_PLAN),
                ("on_context_compact_start", COMPACT_START), ("on_context_compact_abort", COMPACT_ABORT),
                ("on_context_compact_read", COMPACT_READ), ("_compaction_plan", COMPACT_GUARD),
+               ("_run_compaction", COMPACT_RUN),
                ("_stream_compaction", STREAM))
     for name, fragments in methods:
         body = _method(tree, source, name)
@@ -417,6 +426,70 @@ def _compact_checks() -> int:
     return checked
 
 
+def _manual_context_checks() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        context = workspace.workspace / ".boss-harness" / "CONTEXT.md"
+        context.parent.mkdir()
+        context.write_text("工作区说明：后续回复保持中文。", encoding="utf-8")
+        service = workspace.service()
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            _seed(service, thread_id)
+            expected = service._external_context_messages(
+                "", service.workspace_instructions.load())
+            captured_plan: dict = {}
+            original_plan = service.context.compaction_plan
+
+            def capture_plan(*args, **kwargs):
+                captured_plan.update(kwargs)
+                return original_plan(*args, **kwargs)
+
+            service.context.compaction_plan = capture_plan
+            plan = service.on_context_compact_plan(
+                {"threadId": thread_id, "throughTurnId": "turn-1"})
+            retained = captured_plan.get("_retention_request")
+            checked += _expect_value(
+                (captured_plan.get("_retention_prefix"),
+                 retained.messages[:len(expected)] if retained is not None else None,
+                 bool(expected) and expected[0].text in (retained.messages[0].text if retained else ""),
+                 "后续回复保持中文" in (retained.system if retained is not None else "")),
+                (expected, expected, True, False), "手动压缩计划携带工作区外部上下文")
+
+            service.context.compaction_plan = original_plan
+            captured_preview: dict = {}
+            original_prepare = service.context.prepare
+
+            def capture_prepare(request, *args, **kwargs):
+                captured_preview["request"] = request
+                return original_prepare(request, *args, **kwargs)
+
+            service.context.prepare = capture_prepare
+            service._generate_compaction = lambda job, source: (
+                "用户询问并在后续回合继续。",
+                SimpleNamespace(source_digest=plan["sourceDigest"], character_limit=32_000))
+            service._compaction_failed = lambda job, code, exc: (
+                _ for _ in ()).throw(ValueError(f"手动压缩失败 {code}：{exc}"))
+            job = {
+                "jobId": "job-context", "threadId": thread_id, "throughTurnId": "turn-1",
+                "sourceDigest": plan["sourceDigest"],
+                "config": ModelConfig(provider="none", model="none"),
+                "cancel": threading.Event(), "provider": None,
+                "modelRequestCount": 1, "status": "running",
+            }
+            service._run_compaction(job)
+            preview = captured_preview.get("request")
+            checked += _expect_value(
+                (preview.messages[:len(expected)] if preview is not None else None,
+                 "后续回复保持中文" in (preview.system if preview is not None else ""),
+                 job.get("status")),
+                (expected, False, "completed"), "手动压缩提交预览携带工作区外部上下文")
+        finally:
+            service.close()
+    return checked
+
+
 def _check_documentation(structures: int, behaviors: int) -> None:
     reference = _read(TECHNICAL_REFERENCE)
     if "scripts/check_application_compaction.py" not in reference:
@@ -428,7 +501,8 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 
 def main() -> int:
     structures = _check_structures()
-    behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks(), _stream_checks()))
+    behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks(),
+                     _stream_checks(), _manual_context_checks()))
     _check_documentation(structures, behaviors)
     print(f"上下文压缩入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0

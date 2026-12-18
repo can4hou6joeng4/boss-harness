@@ -17,8 +17,17 @@ import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "harness/src"))
+
+from boss_harness.application import ApplicationService  # noqa: E402
+from boss_harness.compaction import CompactionPolicy  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.types import ToolSpec  # noqa: E402
+from boss_harness.workspace_instructions import WorkspaceInstruction  # noqa: E402
+
 APPLICATION = "harness/src/boss_harness/application.py"
 SESSION = "harness/src/boss_harness/session.py"
 REFERENCE = "docs/TECHNICAL_REFERENCE.md"
@@ -66,6 +75,21 @@ CONTINUE_ORDERED = (
     '"deduplicated": True',
     "plan = self._turn_continuation_plan(thread_id, source_turn_id)",
     '{"code": plan.get("reasonCode", "CONTINUATION_REJECTED"),',
+    'runner.system_prompt = plan["systemPrompt"]',
+    'runner.external_messages = plan["externalMessages"]',
+)
+PLAN_EXTERNAL_ORDERED = (
+    "instructions = self.workspace_instructions.load()",
+    "fingerprint = self._continuation_context_fingerprint(",
+    "self._workspace_context_fingerprint(instructions),",
+    '"externalMessages": self._external_context_messages(skill_text, instructions),',
+)
+TURN_START_CONTEXT_ORDERED = (
+    "instructions = self.workspace_instructions.load()",
+    "external_messages = self._external_context_messages(skill_text, instructions)",
+    "runner.external_messages = external_messages",
+    "continuation_fingerprint = self._continuation_context_fingerprint(",
+    "self._workspace_context_fingerprint(instructions),",
 )
 READ_MARK = (
     'if set(params) != {"threadId", "sourceTurnId"}:',
@@ -352,6 +376,7 @@ FORK_ORDERED = (
 RESET_MARK = (
     "def _reset_runner_history(self, runner: TurnRunner) -> None:",
     "runner.history_provider = self.context.history\n",
+    "runner.external_messages = ()\n",
     "self._reset_runner_history(runner)",
 )
 USER_MARK = (
@@ -388,6 +413,12 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
+def _expect_value(actual, expected, label: str) -> int:
+    if actual != expected:
+        raise ValueError(f"续接上下文指纹行为变化 {label}：期望 {expected!r}，实际 {actual!r}")
+    return 1
+
+
 def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     position = -1
     for fragment in fragments:
@@ -407,6 +438,61 @@ def _section(text: str, heading: str) -> str:
 def _brief(value: object) -> str:
     text = repr(value)
     return text if len(text) <= 160 else f"{text[:157]}…"
+
+
+def _context_fingerprint_checks() -> int:
+    checked = 0
+    instruction = WorkspaceInstruction(
+        ".boss-harness/CONTEXT.md", "工作区说明", 12, "b" * 64, None)
+    workspace_instruction = ApplicationService._workspace_context_fingerprint(instruction)
+    checked += _expect_value(
+        (ApplicationService._workspace_context_fingerprint(None), workspace_instruction),
+        (None, {"path": ".boss-harness/CONTEXT.md", "digest": "b" * 64,
+                "byteLength": 12, "issue": None}),
+        "工作区说明指纹字段")
+    config = ModelConfig(provider="none", model="none")
+    tools = (ToolSpec(name="boss_search", description="只读检索",
+                      input_schema={"type": "object"}),)
+    attachments = [{"id": "attachment-1", "digest": "a" * 64, "bytes": 5, "name": "note.txt"}]
+    policy = CompactionPolicy()
+    skills = [{"id": "probe", "digest": "c" * 64, "source": "workspace",
+               "overrides": ["user"]}]
+
+    def fingerprint(*, skill_values=None, workspace_value=workspace_instruction):
+        selected = skills if skill_values is None else skill_values
+        return ApplicationService._continuation_context_fingerprint(
+            config, "system", tools, selected, attachments, workspace_value,
+            "approval", 6, policy, "bundle")
+
+    base = fingerprint()
+    checked += _expect_value(
+        (re.fullmatch(r"[a-f0-9]{64}", base) is not None,
+         fingerprint() == base,
+         fingerprint(workspace_value={**workspace_instruction, "digest": "d" * 64}) != base,
+         fingerprint(workspace_value={**workspace_instruction, "byteLength": 13}) != base,
+         fingerprint(workspace_value={**workspace_instruction, "issue": "too_large"}) != base,
+         fingerprint(workspace_value=None) != base),
+        (True, True, True, True, True, True),
+        "工作区说明变化会改变续接上下文指纹")
+    checked += _expect_value(
+        (fingerprint(skill_values=[{**skills[0], "source": "user"}]) != base,
+         fingerprint(skill_values=[{**skills[0], "source": "builtin"}]) != base,
+         fingerprint(skill_values=[{**skills[0], "overrides": []}]) != base,
+         fingerprint(skill_values=[{**skills[0], "overrides": ["user", "builtin"]}]) != base,
+         fingerprint(skill_values=[{**skills[0], "digest": "e" * 64}]) != base),
+        (True, True, True, True, True),
+        "技能来源与覆盖关系变化会改变续接上下文指纹")
+    return checked
+
+
+def _runner_reset_checks() -> int:
+    history = object()
+    service = SimpleNamespace(context=SimpleNamespace(history=history))
+    runner = SimpleNamespace(history_provider=lambda _thread_id: (), external_messages=(object(),))
+    ApplicationService._reset_runner_history(service, runner)
+    return _expect_value(
+        (runner.history_provider is history, runner.external_messages),
+        (True, ()), "runner 历史复位同时清空外部上下文前缀")
 
 
 def _run_node() -> dict:
@@ -474,6 +560,7 @@ def check_turn_continuation() -> tuple[int, int]:
         raise ValueError(f"{APPLICATION} 的续接原因码应为 {EXPECTED_CODES} 个，实际 {len(reason_codes)} 个")
     checked = 1
     checked += _ordered(PLAN_ORDERED, plan, APPLICATION)
+    checked += _ordered(PLAN_EXTERNAL_ORDERED, plan, APPLICATION)
     # 分支投影不能缺席：缺失时被放弃分支上的最新回合会再次被当成可续接。
     if plan.count("_active_entries(self.sessions.read_entries_snapshot(thread_id))") != 1:
         raise ValueError(f"{APPLICATION} 的续接预检必须按当前分支读取条目")
@@ -517,6 +604,7 @@ def check_turn_continuation() -> tuple[int, int]:
         ("runner = self._runner_for(config)", "self._reset_runner_history(runner)",
          "runner.max_model_requests = max_model_requests"),
         turn_start, APPLICATION)
+    checked += _ordered(TURN_START_CONTEXT_ORDERED, turn_start, APPLICATION)
     if turn_start.count("self._reset_runner_history(runner)") != 1:
         raise ValueError(f"{APPLICATION} 的普通回合启动必须复位一次 runner 历史")
     checked += 1
@@ -564,7 +652,7 @@ def check_turn_continuation() -> tuple[int, int]:
     if "python scripts/check_turn_continuation.py" not in _read(WORKFLOW):
         raise ValueError(f"{WORKFLOW} 缺少 check_turn_continuation.py 步骤")
     checked += 1
-    behaviors = _compare(_run_node())
+    behaviors = _compare(_run_node()) + _context_fingerprint_checks() + _runner_reset_checks()
     expected_counts = f"共 {checked} 项结构、{behaviors} 项行为"
     if expected_counts not in reference:
         raise ValueError(f"{REFERENCE} 需说明 check_turn_continuation.py 检查 {expected_counts}")

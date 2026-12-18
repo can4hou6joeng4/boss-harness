@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""核对技能创建、替换与删除的独占、原子与摘要口径。
+"""核对技能创建、替换与删除的独占、原子、摘要与来源投影口径。
 
 `SkillCatalog` 从 workspace 根逐级打开目录描述符，`create` 在技能根目录描述符
 上独占 `mkdir`，写入经 `workspace_fs.write_atomic_file` 以临时文件、fsync、
 `fchmod`、相对目录描述符 `os.replace` 发布，失败清理空目录与临时文件。
 `replace` / `delete` 只操作已核验的普通目录描述符，摘要一致后才写入或先
 unlink 后 rmdir；祖先、技能目录或 `SKILL.md` 为符号链接时均拒绝且不触达
-外部目标。这里固定静态边界，并用临时目录做行为回归。
+外部目标。`create` 与 `replace` 成功后返回工作区来源，并记录当前实际存在的
+只读覆盖层。这里固定静态边界，并用临时目录做行为回归。
 """
 
 from __future__ import annotations
@@ -84,7 +85,9 @@ CREATE_ORDER = (
     "except OSError as exc:",
     'raise OSError(exc.strerror or str(exc) or "技能创建失败") from None',
     "fields = self._fields(content)",
-    "return self._descriptor(skill_id, fields, hashlib.sha256(data).hexdigest(), len(data))",
+    "return self._descriptor(",
+    "skill_id, fields, hashlib.sha256(data).hexdigest(), len(data),",
+    'source="workspace", overrides=self._readonly_layers(skill_id))',
 )
 REPLACE_ORDER = (
     "def replace(self, skill_id: Any, content: Any, expected_digest: Any) -> dict:",
@@ -119,7 +122,9 @@ REPLACE_ORDER = (
     "except OSError as exc:",
     'raise OSError(exc.strerror or str(exc) or "技能写入失败") from None',
     "fields = self._fields(content)",
-    "return self._descriptor(skill_id, fields, hashlib.sha256(data).hexdigest(), len(data))",
+    "return self._descriptor(",
+    "skill_id, fields, hashlib.sha256(data).hexdigest(), len(data),",
+    'source="workspace", overrides=self._readonly_layers(skill_id))',
 )
 DELETE_ORDER = (
     "def delete(self, skill_id: Any, expected_digest: Any) -> dict:",
@@ -661,6 +666,12 @@ def check_skill_write() -> int:
     if create.count("hashlib.sha256(data).hexdigest()") != 1:
         raise ValueError(f"{RESOURCES} 的新建技能必须返回摘要")
     checked += 1
+    if create.count('source="workspace", overrides=self._readonly_layers(skill_id)') != 1:
+        raise ValueError(f"{RESOURCES} 的新建技能必须返回工作区来源与实际覆盖层")
+    checked += 1
+    if create.index("return self._descriptor(") < create.index("write_atomic_file("):
+        raise ValueError(f"{RESOURCES} 的新建描述必须在原子写入成功后返回")
+    checked += 1
     if create.count('raise OSError(exc.strerror or str(exc) or "技能创建失败") from None') != 1:
         raise ValueError(f"{RESOURCES} 的新建失败必须转 OSError")
     checked += 1
@@ -715,6 +726,12 @@ def check_skill_write() -> int:
     checked += 1
     if replace.count('chain.fd, "SKILL.md", data, 0o644, ".SKILL-",') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换必须经目录描述符原子写入")
+    checked += 1
+    if replace.count('source="workspace", overrides=self._readonly_layers(skill_id)') != 1:
+        raise ValueError(f"{RESOURCES} 的技能替换必须返回工作区来源与实际覆盖层")
+    checked += 1
+    if replace.index("return self._descriptor(") < replace.index("write_atomic_file("):
+        raise ValueError(f"{RESOURCES} 的技能描述必须在原子替换成功后返回")
     checked += 1
     if replace.count('raise OSError(exc.strerror or str(exc) or "技能写入失败") from None') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换失败必须转 OSError")
@@ -783,7 +800,7 @@ def main() -> int:
     except (ValueError, SyntaxError) as error:
         print(f"技能写入核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"技能写入一致：{checked} 项独占、原子与摘要校验")
+    print(f"技能写入一致：{checked} 项独占、原子、摘要与来源校验")
     return 0
 
 

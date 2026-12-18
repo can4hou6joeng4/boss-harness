@@ -1,3 +1,10 @@
+## 0.2.0-rc.1309 - 2026-12-18
+
+- 工作区说明与技能正文不再以系统指令角色注入（[Issue #4771](https://github.com/can4hou6joeng4/boss-harness/issues/4771)）：工作区 `.boss-harness/CONTEXT.md` 与选中技能 `SKILL.md` 正文改用带随机 nonce 边界和来源标记的 `<external-context>` 非系统 `UserMessage` 传递；普通文本、换行与多语言内容保持可读，外部前缀以完整性校验失败关闭，不改变系统提示、工具集合、审批策略或模型供应商协议。
+- 技能覆盖只统计实际可加载的低层候选，符号链接、缺失、非法 UTF-8、超限或非普通文件不计为可回退来源；JSON-RPC 与 UI 同步展示来源，并更新上下文、压缩、续接、技能目录、协议与 UI 回归检查及技术参考、使用指南和桌面指南。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行相关上下文、技能、压缩、续接与回合流检查、`check_docs_links.py`、`check_versions.py` 和 `git diff --check` 全部通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 Draft PR 的 GitHub CI 验收。仅使用合成工作区、离线 provider 与临时目录，未调用真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1309` 和 Python `0.2.0rc1309`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1308 - 2026-12-18
 
 - 冻结快照构建期间保留状态目录所有权（[Issue #4807](https://github.com/can4hou6joeng4/boss-harness/issues/4807)）：此前 `SnapshotStore.close()` 在取得存储锁后直接清除快照缓存并删除临时与已发布文件，不等待在途构建，也不让应用层空闲回收感知活跃构建；构建在关闭期间仍可能写入临时文件或发布到已清理目录，状态目录也可能在快照文件尚未删除前被回收。现在关闭使用独立事件立即标记失效并拒绝新构建，`close(deadline)` 传入应用共享的关闭期限：先失效在途构建并在锁外等待其真正退出，随后才清理临时与已发布文件；`ApplicationService` 挂载 `snapshots.on_idle`，并在空闲判定中纳入关闭状态与活跃构建，清理完成前不释放状态目录、会话存储与工具桥。构建器构造与取消检查在同一把锁内完成，创建临时文件前后及构建入口、提交前都会复查取消，取消运行中的构建只标记失效并等待其自身退出，避免临时文件被清理后抛出 `FileNotFoundError`。

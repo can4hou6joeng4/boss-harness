@@ -136,27 +136,34 @@ PAYLOAD_ORDER = (
 )
 RETAINED_ORDER = (
     "def _retained_usage_estimate(provider: str, request: ModelRequest, entries: list[dict], *,",
-    "messages: list[ChatMessage], owners: list[str | None]",
+    "messages: list[ChatMessage], owners: list[str | None],",
+    "prefix: tuple[ChatMessage, ...] = ()",
     ") -> tuple[dict[int, int], list[tuple[int, int]]]:",
     "fallback = {index: (_message_size([message]) + 1) // 2",
     "if len(owners) != len(messages):",
     "return fallback, []",
+    "offset = len(prefix)",
     'if entry.get("type") != "model_usage":',
     'anchor = entry.get("payload")',
     'if (not isinstance(anchor, dict) or anchor.get("provider") != provider',
     'or anchor.get("model") != request.model or anchor.get("eligible") is not True):',
     'count = anchor.get("messageCount")',
     'fingerprint = anchor.get("requestFingerprint")',
-    "if type(count) is not int or not 0 <= count <= len(messages) or count > len(request.messages) \\",
+    "count < offset or count > len(request.messages)",
+    "count - offset > len(messages)",
     "or not isinstance(fingerprint, str):",
-    "if tuple(request.messages[:count]) != tuple(messages[:count]):",
-    "prefix = replace(request, messages=request.messages[:count])",
-    "if request_fingerprint(provider, prefix) != fingerprint:",
+    "if tuple(request.messages[:offset]) != prefix:",
+    "history_count = count - offset",
+    "if tuple(request.messages[offset:count]) != tuple(messages[:history_count]):",
+    "anchor_request = replace(request, messages=request.messages[:count])",
+    "if request_fingerprint(provider, anchor_request) != fingerprint:",
     'usage = _usage_input_tokens(provider, anchor.get("usage"))',
     "if usage is None:",
-    "if count in anchors and anchors[count] != usage:",
+    "if history_count in anchors and anchors[history_count] != usage:",
     "conflicts = True",
     "break",
+    "anchors[history_count] = usage",
+    "if conflicts:",
     "anchors.clear()",
     "ordered = sorted(anchors.items())",
     "if len(ordered) < 2 or any(right[1] <= left[1] for left, right in zip(ordered, ordered[1:])):",
@@ -259,9 +266,13 @@ def _anchor(provider: str, request: ModelRequest, count, usage, *, eligible=True
         "usage": usage}}
 
 
-def _retained(request: ModelRequest, entries: list[dict], owners: list):
+def _retained(request: ModelRequest, entries: list[dict], owners: list, *,
+              messages: list | None = None, prefix: tuple = ()):
+    retained_messages = (list(request.messages[len(prefix):]) if messages is None
+                         else list(messages))
     return _retained_usage_estimate(
-        "openai", request, entries, messages=list(request.messages), owners=owners)
+        "openai", request, entries, messages=retained_messages, owners=owners,
+        prefix=prefix)
 
 
 def _behavior_checks() -> int:
@@ -462,6 +473,50 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         _retained(request, [{"type": "model_usage", "payload": None}, high],
                   ["t", "t", "t"]), (fallback, []), "空载荷跳过")
+
+    external = (UserMessage("外部上下文"),)
+    prefixed_request = _request([*external, *messages])
+    prefixed_low = _anchor("openai", prefixed_request, 2, {"input": 10})
+    prefixed_high = _anchor("openai", prefixed_request, 4, {"input": 40})
+    checked += _expect_value(
+        _retained(prefixed_request, [prefixed_low, prefixed_high], ["t", "t", "t"],
+                  messages=messages, prefix=external),
+        ({0: 17, 1: 15, 2: 15}, [(1, 3)]), "外部前缀偏移区间校准")
+    wrong_prefix = (UserMessage("另一份外部上下文"),)
+    checked += _expect_value(
+        _retained(prefixed_request, [prefixed_low, prefixed_high], ["t", "t", "t"],
+                  messages=messages, prefix=wrong_prefix),
+        (fallback, []), "外部前缀不符回退")
+    short_anchor = _anchor("openai", prefixed_request, 0, {"input": 5})
+    checked += _expect_value(
+        _retained(prefixed_request, [short_anchor, prefixed_high], ["t", "t", "t"],
+                  messages=messages, prefix=external),
+        (fallback, []), "锚点小于前缀长度跳过")
+    over_request = _anchor("openai", prefixed_request, 5, {"input": 50})
+    checked += _expect_value(
+        _retained(prefixed_request, [prefixed_low, over_request], ["t", "t", "t"],
+                  messages=messages, prefix=external),
+        (fallback, []), "锚点超过完整请求跳过")
+    with_tail = _request([*external, *messages, UserMessage("实时尾部")])
+    low_with_tail = _anchor("openai", with_tail, 2, {"input": 10})
+    past_retained = _anchor("openai", with_tail, 5, {"input": 50})
+    checked += _expect_value(
+        _retained(with_tail, [low_with_tail, past_retained], ["t", "t", "t"],
+                  messages=messages, prefix=external),
+        (fallback, []), "锚点超过保留历史边界跳过")
+    without_prefix = replace(prefixed_request, messages=tuple(messages))
+    prefixless_anchor = _anchor("openai", without_prefix, 3, {"input": 40})
+    checked += _expect_value(
+        prefixed_high["payload"]["requestFingerprint"]
+        != prefixless_anchor["payload"]["requestFingerprint"],
+        True, "外部前缀计入锚点指纹")
+    bad_prefixed_fingerprint = _anchor("openai", prefixed_request, 4, {"input": 40})
+    bad_prefixed_fingerprint["payload"]["requestFingerprint"] = (
+        prefixless_anchor["payload"]["requestFingerprint"])
+    checked += _expect_value(
+        _retained(prefixed_request, [prefixed_low, bad_prefixed_fingerprint],
+                  ["t", "t", "t"], messages=messages, prefix=external),
+        (fallback, []), "锚点指纹未覆盖外部前缀跳过")
 
     user = {"kind": "userMessage", "id": "u1", "text": "你好"}
     agent = {"kind": "agentMessage", "id": "a1", "text": "回复", "status": "completed"}
@@ -736,8 +791,14 @@ def check_context_estimate() -> int:
     if retained.count("not isinstance(owners[index], str) or not owners[index]") != 1:
         raise ValueError(f"{CONTEXT} 的用量校准必须校验消息归属")
     checked += 1
-    if retained.count("if request_fingerprint(provider, prefix) != fingerprint:") != 1:
+    if retained.count("if request_fingerprint(provider, anchor_request) != fingerprint:") != 1:
         raise ValueError(f"{CONTEXT} 的用量校准必须复核前缀指纹")
+    checked += 1
+    if retained.count("count - offset > len(messages)") != 1:
+        raise ValueError(f"{CONTEXT} 的用量校准必须按外部前缀偏移校验保留历史边界")
+    checked += 1
+    if retained.count("if tuple(request.messages[:offset]) != prefix:") != 1:
+        raise ValueError(f"{CONTEXT} 的用量校准必须校验完整外部前缀")
     checked += 1
     # 四舍五入到整条消息，且累计差值不回退。
     if retained.count("(cumulative * total_usage + total_local // 2) // total_local") != 1:

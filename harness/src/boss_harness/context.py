@@ -299,13 +299,15 @@ def _usage_input_tokens(provider: str, usage: Any) -> int | None:
 
 
 def _retained_usage_estimate(provider: str, request: ModelRequest, entries: list[dict], *,
-                             messages: list[ChatMessage], owners: list[str | None]
+                             messages: list[ChatMessage], owners: list[str | None],
+                             prefix: tuple[ChatMessage, ...] = ()
                              ) -> tuple[dict[int, int], list[tuple[int, int]]]:
     """Estimate verified message-prefix deltas from successful request usage."""
     fallback = {index: (_message_size([message]) + 1) // 2
                  for index, message in enumerate(messages)}
     if len(owners) != len(messages):
         return fallback, []
+    offset = len(prefix)
     anchors: dict[int, int] = {}
     conflicts = False
     for entry in entries:
@@ -317,21 +319,25 @@ def _retained_usage_estimate(provider: str, request: ModelRequest, entries: list
             continue
         count = anchor.get("messageCount")
         fingerprint = anchor.get("requestFingerprint")
-        if type(count) is not int or not 0 <= count <= len(messages) or count > len(request.messages) \
+        if type(count) is not int or count < offset or count > len(request.messages) \
+                or count - offset > len(messages) \
                 or not isinstance(fingerprint, str):
             continue
-        if tuple(request.messages[:count]) != tuple(messages[:count]):
+        if tuple(request.messages[:offset]) != prefix:
             continue
-        prefix = replace(request, messages=request.messages[:count])
-        if request_fingerprint(provider, prefix) != fingerprint:
+        history_count = count - offset
+        if tuple(request.messages[offset:count]) != tuple(messages[:history_count]):
+            continue
+        anchor_request = replace(request, messages=request.messages[:count])
+        if request_fingerprint(provider, anchor_request) != fingerprint:
             continue
         usage = _usage_input_tokens(provider, anchor.get("usage"))
         if usage is None:
             continue
-        if count in anchors and anchors[count] != usage:
+        if history_count in anchors and anchors[history_count] != usage:
             conflicts = True
             break
-        anchors[count] = usage
+        anchors[history_count] = usage
     if conflicts:
         anchors.clear()
     ordered = sorted(anchors.items())
@@ -671,6 +677,7 @@ class ContextService:
                              _active_turn_id: str | None = None,
                              _retention_request: ModelRequest | None = None,
                              _retention_provider: str = "",
+                             _retention_prefix: tuple[ChatMessage, ...] = (),
                              _entries: list[dict] | None = None
                              ) -> tuple[dict[str, Any], list[dict], dict | None, list[dict]]:
         if through_turn_id is not None and keep_recent_tokens is not None:
@@ -682,6 +689,8 @@ class ContextService:
             raise ValueError("keepRecentTokens 必须是 1 到 1000000 之间的整数")
         if _active_turn_id is not None and (not isinstance(_active_turn_id, str) or not _active_turn_id):
             raise ValueError("活动回合标识必须是非空字符串")
+        if not isinstance(_retention_prefix, tuple):
+            raise ValueError("保留估算的外部上下文前缀必须是消息元组")
         # Derive items, turn ownership and the previous checkpoint from one read.
         # Pi's findCutPoint/prepareCompaction uses the projected recent tail; this
         # harness only cuts between complete turns, never inside a tool batch.
@@ -743,7 +752,8 @@ class ContextService:
                 and _retention_provider):
             message_estimates, usage_intervals = _retained_usage_estimate(
                 _retention_provider, _retention_request, entries,
-                messages=retained_messages, owners=mapped_owners)
+                messages=retained_messages, owners=mapped_owners,
+                prefix=_retention_prefix)
         per_turn_estimate: dict[str, int] = {turn["turnId"]: 0 for turn in turns}
         # One estimator for both the cut-point scan and the returned estimate:
         # calibrated messages use their own usage delta, uncalibrated messages
@@ -832,11 +842,13 @@ class ContextService:
                         _active_turn_id: str | None = None,
                         _retention_request: ModelRequest | None = None,
                         _retention_provider: str = "",
+                        _retention_prefix: tuple[ChatMessage, ...] = (),
                         _entries: list[dict] | None = None) -> dict[str, Any]:
         return self._compaction_snapshot(thread_id, through_turn_id, keep_recent_tokens,
                                          _active_turn_id=_active_turn_id,
                                          _retention_request=_retention_request,
                                          _retention_provider=_retention_provider,
+                                         _retention_prefix=_retention_prefix,
                                          _entries=_entries)[0]
 
     def _entries(self, thread_id: str, entries: list[dict] | None) -> list[dict]:
@@ -982,10 +994,15 @@ class ContextService:
                                         self._branch_summaries(thread_id, self._entries(thread_id, None)))
 
     def compacted_request(self, request: ModelRequest, summary: str, plan: dict, *,
-                          _active_turn_id: str | None = None) -> ModelRequest:
+                          _active_turn_id: str | None = None,
+                          _history_offset: int = 0) -> ModelRequest:
         """Replace only a verified durable prefix, preserving the live tail verbatim."""
         if not isinstance(request, ModelRequest):
             raise ValueError("压缩预览需要有效模型请求")
+        if type(_history_offset) is not int or _history_offset < 0:
+            raise ValueError("压缩请求历史偏移必须是非负整数")
+        if _history_offset > len(request.messages):
+            raise ValueError("压缩请求历史偏移超出消息数量")
         if not isinstance(summary, str) or not summary.strip() or len(summary) > 32_000:
             raise ValueError("summary 必须是 1 到 32000 字符的会话摘要")
         if (not isinstance(plan, dict) or not isinstance(plan.get("throughTurnId"), str)
@@ -1006,13 +1023,15 @@ class ContextService:
                             if through_index is not None else {item.get("turnId") for item in selected})
         summaries = self._within(self._branch_summaries(plan["threadId"], entries), covered_turn_ids)
         expected = self._history_projection(selected, previous["payload"] if previous else None, summaries)
-        if tuple(request.messages[:len(expected)]) != expected:
+        leading = tuple(request.messages[:_history_offset])
+        history = tuple(request.messages[_history_offset:])
+        if history[:len(expected)] != expected:
             raise ValueError("模型请求前缀与压缩来源不一致，无法安全替换上下文")
         checkpoint = {"summary": summary.strip(), "throughTurnId": current["throughTurnId"],
                       "sourceItemIds": current["sourceItemIds"], "sourceDigest": current["sourceDigest"],
                       "origin": "model"}
         prefix = self._history_projection([], checkpoint, summaries)
-        return replace(request, messages=(*prefix, *request.messages[len(expected):]))
+        return replace(request, messages=(*leading, *prefix, *history[len(expected):]))
 
     def check(self, messages: tuple[ChatMessage, ...] | list[ChatMessage], system: str) -> None:
         if estimate_tokens(messages, system) > self.window - self.reserve - 4096:

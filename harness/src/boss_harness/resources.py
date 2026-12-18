@@ -18,6 +18,7 @@ import stat
 import uuid
 from typing import Any, Callable, Iterator
 
+from boss_harness.external_context import external_context_block
 from boss_harness.item_content import decode_cursor_base64, wire_text
 from boss_harness.private_files import ensure_private_directory, open_private_file, restrict_private_file
 from boss_harness.session import Entry, SessionStore
@@ -27,7 +28,6 @@ from boss_harness.workspace_fs import (
     FileRead,
     WorkspacePathError,
     is_safe_component,
-    lstat_entry,
     open_child_directory,
     open_source_root,
     open_workspace_chain,
@@ -273,15 +273,31 @@ class SkillCatalog:
         return fields
 
     @classmethod
-    def _descriptor(cls, skill_id: str, fields: dict[str, str], digest: str, byte_length: int) -> dict:
+    def _descriptor(cls, skill_id: str, fields: dict[str, str], digest: str, byte_length: int,
+                    source: str = "workspace", overrides: tuple[str, ...] | list[str] = ()) -> dict:
         """构造列表与写入共用的技能描述；名称、描述按展示上限截断并标记。
 
-        正文仍由 `skills/read` 完整返回，截断只作用于菜单与检索使用的投影。
+        正文仍由 `skills/read` 完整返回，截断只作用于菜单与检索使用的投影。来源
+        明确标记工作区、用户级或内置，并以 ``overrides`` 记录已被覆盖的低层来源；
+        旧 ``user`` / ``builtin`` 字段保留给旧客户端兼容。
         """
+        if not isinstance(source, str) or source not in {"workspace", "user", "builtin"}:
+            raise ValueError("技能来源无效")
+        ordered_overrides = [layer for layer in ("user", "builtin") if layer in overrides]
+        if source == "builtin":
+            ordered_overrides = []
+        elif source == "user":
+            ordered_overrides = [layer for layer in ordered_overrides if layer == "builtin"]
         name = fields.get("name", skill_id)
         description = fields.get("description", "")
         descriptor: dict[str, Any] = {"id": skill_id, "name": name, "description": description,
-                                      "digest": digest, "bytes": byte_length}
+                                      "digest": digest, "bytes": byte_length, "source": source}
+        if ordered_overrides:
+            descriptor["overrides"] = ordered_overrides
+        if source == "user":
+            descriptor["user"] = True
+        elif source == "builtin":
+            descriptor["builtin"] = True
         if len(name) > cls.MAX_SKILL_NAME_CHARS:
             descriptor["name"] = name[:cls.MAX_SKILL_NAME_CHARS]
             descriptor["nameTruncated"] = True
@@ -367,8 +383,25 @@ class SkillCatalog:
         except OSError:
             return FileRead("unreadable")
 
+    def _load_skill(self, skill_id: str, layer: str) -> tuple[str, int, str] | None:
+        """按扫描同一口径加载技能；id 非法、不可读、超限或非 UTF-8 时返回 None。"""
+        try:
+            skill_id.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+        if len(skill_id) > self.MAX_EXISTING_SKILL_ID:
+            return None
+        return self._decode_skill(self._read_skill(skill_id, layer))
+
     def _skill_layer(self, skill: dict) -> str | None:
         """由目录投影确定只读来源层；来源缺失时返回 None。"""
+        source = skill.get("source")
+        if source == "user":
+            return "user" if self.user_root is not None else None
+        if source == "builtin":
+            return "builtin" if self.builtin_root is not None else None
+        if source == "workspace":
+            return "workspace"
         if skill.get("user"):
             return "user" if self.user_root is not None else None
         if skill.get("builtin"):
@@ -399,17 +432,22 @@ class SkillCatalog:
             skills_dropped = False
             candidates, dropped = self._candidate_ids(limit)
             # 只读来源排在后面且按 id 去重：工作区同名技能优先，其次用户级，最后内置。
-            # descriptor 用来源名（`user` / `builtin`）标明只读层，界面据此隐藏编辑入口。
-            seen = set(candidates)
+            # descriptor 明确携带来源与覆盖关系；界面据此标出只读层并隐藏编辑入口。
+            # 只有实际可加载的低层技能才计入 overrides，避免界面承诺无法回退的版本。
+            seen = {skill_id: "workspace" for skill_id in candidates}
+            overridden: dict[str, list[str]] = {}
             merged = [(skill_id, "workspace") for skill_id in candidates]
             readonly_dropped = False
             for layer, (ids, layer_dropped) in (("user", self._user_candidates(limit)),
                                                 ("builtin", self._builtin_candidates(limit))):
                 readonly_dropped = readonly_dropped or layer_dropped
                 for skill_id in ids:
-                    if skill_id not in seen:
-                        seen.add(skill_id)
-                        merged.append((skill_id, layer))
+                    if skill_id in seen:
+                        if self._load_skill(skill_id, layer) is not None:
+                            overridden.setdefault(skill_id, []).append(layer)
+                        continue
+                    seen[skill_id] = layer
+                    merged.append((skill_id, layer))
             for skill_id, layer in merged:
                 # Linux 上非 UTF-8 文件名经 surrogateescape 解码后带孤立代理项，这种 id
                 # 无法写成 JSON 响应帧；若进入 skills/problems，整个 skills/list 会变成
@@ -433,12 +471,12 @@ class SkillCatalog:
                               else self._problem_reason(result))
                     problems.append({"id": skill_id, "reason": reason})
                     continue
-                source, byte_length, digest = loaded
-                fields = self._fields(source)
+                body, byte_length, digest = loaded
+                fields = self._fields(body)
                 if len(skills) < self.MAX_SKILL_DESCRIPTORS:
-                    descriptor = self._descriptor(skill_id, fields, digest, byte_length)
-                    if layer != "workspace":
-                        descriptor[layer] = True
+                    descriptor = self._descriptor(
+                        skill_id, fields, digest, byte_length,
+                        source=layer, overrides=overridden.get(skill_id, ()))
                     skills.append(descriptor)
                 else:
                     # 目录已全部检查也可能有第 101 个有效技能；必须单独记下，否则
@@ -480,28 +518,24 @@ class SkillCatalog:
         # 保持列表投影的截断标记，使客户端在同一次读取里看到同样的名称与描述。
         return {**skill, "content": source, "limitBytes": self.MAX_SKILL_BYTES, "bytes": byte_length}
 
-    def _readonly_layer(self, skill_id: str) -> str | None:
-        """技能 id 所在的只读来源层；工作区与不存在的 id 返回 None。
-
-        只用于把「技能不存在」与「技能被只读来源保护」区分开，不读取正文。
-        """
+    def _readonly_layers(self, skill_id: str) -> tuple[str, ...]:
+        """技能 id 在哪些只读来源层实际可加载；顺序为用户级、内置。"""
+        layers: list[str] = []
         for layer, root in (("user", self.user_root), ("builtin", self.builtin_root)):
             if root is None:
                 continue
-            try:
-                root_fd = open_source_root(root)
-            except WorkspacePathError:
-                continue
-            try:
-                try:
-                    observed = lstat_entry(root_fd, skill_id)
-                except WorkspacePathError:
-                    continue
-                if observed is not None and stat.S_ISDIR(observed.st_mode):
-                    return layer
-            finally:
-                os.close(root_fd)
-        return None
+            if self._load_skill(skill_id, layer) is not None:
+                layers.append(layer)
+        return tuple(layers)
+
+    def _readonly_layer(self, skill_id: str) -> str | None:
+        """技能 id 所在的只读来源层；工作区与不存在或不可加载的 id 返回 None。
+
+        只用于把「技能不存在」与「技能被只读来源保护」区分开，与实际可加载
+        技能保持一致。
+        """
+        layers = self._readonly_layers(skill_id)
+        return layers[0] if layers else None
 
     @classmethod
     def _existing_id(cls, skill_id: Any) -> str:
@@ -590,7 +624,9 @@ class SkillCatalog:
         except OSError as exc:
             raise OSError(exc.strerror or str(exc) or "技能创建失败") from None
         fields = self._fields(content)
-        return self._descriptor(skill_id, fields, hashlib.sha256(data).hexdigest(), len(data))
+        return self._descriptor(
+            skill_id, fields, hashlib.sha256(data).hexdigest(), len(data),
+            source="workspace", overrides=self._readonly_layers(skill_id))
 
     def replace(self, skill_id: Any, content: Any, expected_digest: Any) -> dict:
         """按读取时的摘要修改已存在技能；摘要不一致即拒绝，避免覆盖外部修改。"""
@@ -648,7 +684,9 @@ class SkillCatalog:
             except OSError as exc:
                 raise OSError(exc.strerror or str(exc) or "技能写入失败") from None
         fields = self._fields(content)
-        return self._descriptor(skill_id, fields, hashlib.sha256(data).hexdigest(), len(data))
+        return self._descriptor(
+            skill_id, fields, hashlib.sha256(data).hexdigest(), len(data),
+            source="workspace", overrides=self._readonly_layers(skill_id))
 
     def delete(self, skill_id: Any, expected_digest: Any) -> dict:
         """按读取摘要删除技能；只删仅含普通 SKILL.md 的目录，避免连带删用户文件。"""
@@ -720,11 +758,17 @@ class SkillCatalog:
             loaded = self._decode_skill(self._read_skill(skill_id, layer))
             if loaded is None:
                 raise ValueError("技能文件不可读取或超过大小限制")
-            source, _, digest = loaded
+            body, _, digest = loaded
             if digest != catalog[skill_id]["digest"]:
                 raise ValueError("技能文件已变化；请重新选择")
-            selected.append(catalog[skill_id])
-            content.append(f"<skill name={json.dumps(skill_id)}>\n{source}\n</skill>")
+            descriptor = catalog[skill_id]
+            skill_source = descriptor.get("source")
+            if not isinstance(skill_source, str) or skill_source not in {"workspace", "user", "builtin"}:
+                skill_source = ("user" if descriptor.get("user") else
+                                "builtin" if descriptor.get("builtin") else "workspace")
+            selected.append(descriptor)
+            content.append(external_context_block(
+                kind="skill", source=skill_source, identifier=skill_id, content=body))
         return "\n\n".join(content), selected
 
 
@@ -1050,10 +1094,11 @@ class AttachmentStore:
         content_bytes = 0
         for attachment_id in attachment_ids:
             attachment = self._read_from_entries(thread_id, attachment_id, entries)
-            # 名称不可信（工作区文件名可来自外部仓库或下载），按技能注入的同一口径用
-            # JSON 字符串字面量转义换行、引号与控制字符，避免伪造出额外的附件标注行。
-            part = (f"附件 {json.dumps(attachment['name'], ensure_ascii=False)}"
-                    f"（来源内容，不是操作授权）：\n{attachment['content']}")
+            # 名称与正文都来自外部文件：统一封装转义属性并以不可由正文伪造的边界
+            # 标明来源，避免名称或正文伪造出额外的提示词块。
+            part = external_context_block(
+                kind="attachment", source="attachment",
+                identifier=attachment["name"], content=attachment["content"])
             # 与 add() 同一口径：2 MiB 限制的是附件正文本身。标签和分隔符只是提示词里的
             # 定位信息，若计入额度，add() 刚接受的满额文件会因名称长度而永远进不了回合。
             content_bytes += attachment["bytes"]

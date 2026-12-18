@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""核对技能目录枚举、描述符读取与符号链接边界。
+"""核对技能目录枚举、描述符读取、来源合并与符号链接边界。
 
 `SkillCatalog` 从已解析 workspace 根逐级打开 `.boss-harness` / `.boss-cli`、
 `skills` 与技能目录，任何一级符号链接都拒绝；`_candidate_ids` 只做有界枚举，
 读取经 `workspace_fs` 的 `read_regular_file`，失败按稳定状态归类为
-`_problem_reason`。有效技能与问题清单各自封顶，`skillsTruncated` /
-`problemsTruncated` / `candidatesTruncated` 如实说明截断，`list()` 只投影扫描
-结果。脚本同时用临时目录对照祖先链接、技能目录链接、`SKILL.md` 链接及外部
-目标字节 / mtime 不变。不启动模型、网络或招聘平台。
+`_problem_reason`。同名技能按工作区 → 用户级 → 内置优先，被覆盖的只读层按
+顺序进入 `overrides`，descriptor 明确记录生效来源；有效技能与问题清单各自
+封顶，`skillsTruncated` / `problemsTruncated` / `candidatesTruncated` 如实说明
+截断，`list()` 只投影扫描结果。脚本同时用临时目录对照祖先链接、技能目录链接、
+`SKILL.md` 链接及外部目标字节 / mtime 不变。不启动模型、网络或招聘平台。
 """
 
 from __future__ import annotations
@@ -77,15 +78,18 @@ SCAN_ORDER = (
     "problems: list[dict] = []",
     "skills_dropped = False",
     "candidates, dropped = self._candidate_ids(limit)",
-    "seen = set(candidates)",
+    'seen = {skill_id: "workspace" for skill_id in candidates}',
+    "overridden: dict[str, list[str]] = {}",
     'merged = [(skill_id, "workspace") for skill_id in candidates]',
     "readonly_dropped = False",
     'for layer, (ids, layer_dropped) in (("user", self._user_candidates(limit)),',
     '("builtin", self._builtin_candidates(limit))):',
     "readonly_dropped = readonly_dropped or layer_dropped",
     "for skill_id in ids:",
-    "if skill_id not in seen:",
-    "seen.add(skill_id)",
+    "if skill_id in seen:",
+    "overridden.setdefault(skill_id, []).append(layer)",
+    "continue",
+    "seen[skill_id] = layer",
     "merged.append((skill_id, layer))",
     "for skill_id, layer in merged:",
     'skill_id.encode("utf-8")',
@@ -101,12 +105,12 @@ SCAN_ORDER = (
     '"SKILL.md 不是有效的 UTF-8 文本" if result.status == "ok"',
     "else self._problem_reason(result))",
     'problems.append({"id": skill_id, "reason": reason})',
-    "source, byte_length, digest = loaded",
-    "fields = self._fields(source)",
+    "body, byte_length, digest = loaded",
+    "fields = self._fields(body)",
     "if len(skills) < self.MAX_SKILL_DESCRIPTORS:",
-    "descriptor = self._descriptor(skill_id, fields, digest, byte_length)",
-    'if layer != "workspace":',
-    "descriptor[layer] = True",
+    "descriptor = self._descriptor(",
+    "skill_id, fields, digest, byte_length,",
+    "source=layer, overrides=overridden.get(skill_id, ()))",
     "skills.append(descriptor)",
     "else:",
     "skills_dropped = True",
@@ -614,6 +618,19 @@ def check_skill_catalog() -> int:
     if decoder.count('result.data.decode("utf-8")') != 1:
         raise ValueError(f"{RESOURCES} 的技能正文必须按 UTF-8 解码")
     checked += 1
+    # 来源合并：工作区是基线，被覆盖的只读层按用户级、内置顺序记录，不事后改标记。
+    if scan.count('seen = {skill_id: "workspace" for skill_id in candidates}') != 1:
+        raise ValueError(f"{RESOURCES} 的工作区技能必须作为来源合并基线")
+    checked += 1
+    if scan.count("overridden.setdefault(skill_id, []).append(layer)") != 1:
+        raise ValueError(f"{RESOURCES} 的扫描必须按层记录被覆盖的只读来源")
+    checked += 1
+    if scan.count("seen[skill_id] = layer") != 1 or scan.count("seen.add(skill_id)") != 0:
+        raise ValueError(f"{RESOURCES} 的扫描必须按工作区、用户级、内置优先级合并")
+    checked += 1
+    if scan.count("descriptor[layer] = True") != 0:
+        raise ValueError(f"{RESOURCES} 的扫描不得事后改写来源兼容标记")
+    checked += 1
     # 扫描：截断标记只在各自条件出现，窗口严格翻倍且不超总上限。
     if scan.count("exhausted = not dropped") != 1:
         raise ValueError(f"{RESOURCES} 的扫描必须以丢弃标记判定是否枚举完毕")
@@ -655,8 +672,9 @@ def check_skill_catalog() -> int:
     if "self._read_bounded" in scan or "_candidate_paths" in scan:
         raise ValueError(f"{RESOURCES} 的扫描不得回到按路径读取")
     checked += 1
-    if scan.count("self._descriptor(skill_id, fields, digest, byte_length)") != 1:
-        raise ValueError(f"{RESOURCES} 的有效技能必须经描述投影")
+    if (scan.count("descriptor = self._descriptor(") != 1
+            or scan.count("source=layer, overrides=overridden.get(skill_id, ()))") != 1):
+        raise ValueError(f"{RESOURCES} 的有效技能必须按生效来源与覆盖关系投影")
     checked += 1
     if scan.count("problems[:self.MAX_SKILL_DESCRIPTORS]") != 1:
         raise ValueError(f"{RESOURCES} 的问题清单必须截断到上限")

@@ -19,11 +19,15 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
     'import type { SkillDescriptor, SkillReadResponse } from "@boss-harness/protocol";',
+    "function skillOriginKey(skill: SkillDescriptor | SkillReadResponse): string {",
+    'const source = skill.source ?? (skill.builtin === true ? "builtin" : skill.user === true ? "user" : "workspace");',
+    'return `${source}:${(skill.overrides ?? []).join(",")}`;',
     "export function visibleSkillDetail(",
     "selected: SkillDescriptor | null,",
     "detail: SkillReadResponse | null,",
     "): SkillReadResponse | null {",
-    "return selected && detail && detail.id === selected.id ? detail : null;",
+    "return selected && detail && detail.id === selected.id",
+    "&& skillOriginKey(detail) === skillOriginKey(selected) ? detail : null;",
     "export function skillSelectionSurvives(",
     "loading: boolean,",
     "skills: readonly SkillDescriptor[],",
@@ -36,7 +40,9 @@ NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { visibleSkillDetail, skillSelectionSurvives } =
   await import(pathToFileURL(process.argv[1]).href);
-const selected = id => ({ id, name: "名称", description: "说明", digest: `d-${id}`, bytes: 10 });
+const selected = (id, over = {}) => ({
+  id, name: "名称", description: "说明", digest: `d-${id}`, bytes: 10, ...over,
+});
 const detail = (id, over = {}) => ({
   ...selected(id), content: "正文", limitBytes: 4096, ...over,
 });
@@ -53,6 +59,32 @@ const result = {
     visibleSkillDetail(selected("a"), detail("a")),
     visibleSkillDetail(selected("a"), detail("a", { name: "其他", extra: "保留" })),
     visibleSkillDetail(selected(""), detail("")),
+    visibleSkillDetail(selected("a", { source: "user", user: true }), detail("a")),
+    visibleSkillDetail(selected("a", { source: "workspace", overrides: ["user"] }), detail("a")),
+    visibleSkillDetail(
+      selected("a", { source: "workspace", overrides: ["user", "builtin"] }),
+      detail("a", { source: "workspace", overrides: ["user", "builtin"] }),
+    ),
+    visibleSkillDetail(
+      selected("a", { source: "user", user: true }),
+      detail("a", { source: "user", user: true }),
+    ),
+    visibleSkillDetail(
+      selected("a", { user: true }),
+      detail("a", { source: "user", user: true }),
+    ),
+    visibleSkillDetail(
+      selected("a", { source: "builtin", builtin: true }),
+      detail("a", { source: "builtin", builtin: true }),
+    ),
+    visibleSkillDetail(
+      selected("a", { source: "workspace", overrides: ["user"] }),
+      detail("a", { source: "workspace", overrides: ["builtin"] }),
+    ),
+    visibleSkillDetail(
+      selected("a", { source: "builtin", builtin: true }),
+      detail("a", { source: "builtin", builtin: true, overrides: ["builtin"] }),
+    ),
   ],
   identity: [visibleSkillDetail(selected("a"), shared) === shared],
   survives: [
@@ -81,9 +113,14 @@ DETAIL_A = {**SELECT_A, "content": "正文", "limitBytes": 4096}
 DETAIL_B = {**DETAIL_A, "id": "b", "digest": "d-b"}
 DETAIL_A_EXTRA = {**DETAIL_A, "name": "其他", "extra": "保留"}
 DETAIL_EMPTY = {**DETAIL_A, "id": "", "digest": "d-"}
+DETAIL_A_WORKSPACE_OVERRIDES = {**DETAIL_A, "source": "workspace", "overrides": ["user", "builtin"]}
+DETAIL_A_USER = {**DETAIL_A, "source": "user", "user": True}
+DETAIL_A_BUILTIN = {**DETAIL_A, "source": "builtin", "builtin": True}
 
 EXPECTED_DETAILS = (
     None, None, None, None, DETAIL_A, DETAIL_A_EXTRA, DETAIL_EMPTY,
+    None, None, DETAIL_A_WORKSPACE_OVERRIDES, DETAIL_A_USER, DETAIL_A_USER,
+    DETAIL_A_BUILTIN, None, None,
 )
 EXPECTED_IDENTITY = (True,)
 EXPECTED_SURVIVES = (
@@ -152,8 +189,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_skill_detail.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_skill_detail.py")
-    if "共 12 项结构、19 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_skill_detail.py 检查 12 项结构、19 项行为")
+    if "共 16 项结构、27 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_skill_detail.py 检查 16 项结构、27 项行为")
     return 2
 
 
