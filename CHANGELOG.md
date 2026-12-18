@@ -1,3 +1,9 @@
+## 0.2.0-rc.1321 - 2026-12-18
+
+- 高 fd 检查兼容低 `RLIMIT_NOFILE`（[Issue #4864](https://github.com/can4hou6joeng4/boss-harness/issues/4864)）：`scripts/check_process_io.py` 的 `_high_fd_checks()` 在 POSIX 下先读取 `RLIMIT_NOFILE`；soft limit 低于高 fd 测试所需值时，在 hard limit 允许范围内临时提升，并在检查结束（含异常路径）恢复原 soft limit。hard limit 不足以容纳两个 fd ≥ 1104、无法调整限制、非 POSIX 或缺少 `fcntl` / `resource` 时，输出明确跳过原因并以成功状态跳过该子项；原有高编号真实管道端到端读写与 `select.poll` 断言保持不变，不回退为低 fd。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：低 soft `RLIMIT_NOFILE` 隔离探针（soft=1024、hard=unlimited）通过并核对 soft limit 恢复；hard=1100 隔离探针输出明确跳过原因且退出 0；hard=1106 最小可用场景通过。`scripts/check_process_io.py`（105 项）、`scripts/check_boss_cli_call.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过。仅使用本地子进程、真实管道与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1321` 和 Python `0.2.0rc1321`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1320 - 2026-12-18
 
 - 统一入口文档与源码事实（[Issue #4823](https://github.com/can4hou6joeng4/boss-harness/issues/4823)）：`docs/USER_GUIDE.md` 明确未打包桌面仅在 `BOSS_HARNESS_DIR` 与旧变量 `BOSS_CLI_HARNESS_DIR` 去除首尾空白后均为空时使用 `userData/harness-dev`，`BOSS_HARNESS_DEV_DIR` 可替换该开发目录，`BOSS_CLI_DATA_DIR` 不参与开发状态目录判定；`docs/TECHNICAL_REFERENCE.md` 将 `items/list`、`turn/list`、`item/content/read`、`tool/result/read` 统一为协议完整名 `thread/items/list`、`thread/turns/list`、`thread/item/content/read`、`thread/item/result/read`；`README.md` 中英文 FAQ 区分 14 项招聘工具 allowlist（12 项只读与 2 项逐次审批）与模型固定获得的只读内核工具 `read_session_tool_result`（默认审批策略下模型共可见 15 个工具，桌面只读策略下为 12 项招聘只读工具加该内核工具）；`llms.txt` 使 `SETUP.md` 与用户指南入口描述覆盖实际章节。仅同步文档与源码候选号，不改运行时代码、工具清单、审批策略或 JSON-RPC 协议版本；README 不追加版本更新说明。
