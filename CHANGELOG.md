@@ -1,3 +1,10 @@
+## 0.2.0-rc.1364 - 2026-12-19
+
+- 提交后目录 `fsync` 失败不再把已生效摘要判为失败（[Issue #4789](https://github.com/can4hou6joeng4/boss-harness/issues/4789)）：后台手动摘要的 `_run_compaction()` 此前只捕获 `CheckpointCommitUncertain`；`SessionStore.append_checkpoint()` 在 `os.replace` 成功、`on_committed` 前发生 `CheckpointCommittedError` 时会落入通用异常，任务被标为 `failed` / `COMPACTION_FAILED` 并暂停该会话的 follow-up 队列，尽管检查点已经生效。现在单独捕获 `CheckpointCommittedError` 并复用 `_compaction_committed_warning()`：任务保持 `completed`、披露 `COMPACTION_COMMITTED_REFRESH_FAILED`，保留完成 / 压缩通知与容量等待者，不暂停排队请求；真正未知是否落盘的 `CheckpointCommitUncertain` 仍为 `failed` / `COMPACTION_COMMIT_UNCERTAIN`，`_index_thread` 失败仍按已提交刷新失败处理。
+- 回归与文档：`scripts/check_application_compaction.py` 在真实 `ApplicationService` 与 `SessionStore` 上覆盖正常完成、目录 `fsync` 失败、索引刷新失败与提交不确定四条路径，断言检查点可读、任务状态 / 错误码、follow-up 队列、容量等待者与终态通知；结构检查固定 `_run_compaction` 的异常分支顺序。同步 `docs/TECHNICAL_REFERENCE.md` 的提交后故障口径与检查计数（94 项结构、91 项行为）。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_compaction.py`（199 项）、`check_compaction_draft.py`（12 项结构、9 项行为）、`check_compaction_override.py`（25 项）、`check_compaction_preview.py`（148 项）、`check_compaction_save_focus.py`（30 项结构、6 项行为）、`check_application_compaction.py`（94 项结构、91 项行为）、`check_persistence.py`（88 项迁移与 25 个行为场景）、`check_versions.py`（`0.2.0rc1364`）、`check_docs_links.py`（617 个相对链接、476 个页内锚点、367 个检查脚本）与 `git diff --check` 均通过。变异探针移除 `_run_compaction()` 的 `CheckpointCommittedError` 分支后，`fsync` 路径回归按预期报 `COMPACTION_FAILED` 与 `COMPACTION_COMMITTED_REFRESH_FAILED` 不一致；恢复修复后重新通过。未运行完整 `npm run check`、`npm run typecheck`、`npm run build`，未调用真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1364` 和 Python `0.2.0rc1364`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1329 - 2026-12-18
 
 - 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。

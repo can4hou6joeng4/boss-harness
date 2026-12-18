@@ -8,12 +8,14 @@ context/compact/abort、context/compact/read。
 `COMPACTION_JOB_NOT_FOUND`。这里在临时工作区与状态目录中真实构造 `ApplicationService`
 （`provider=none`），验证拒绝分支、同步提交回执及手动压缩预算中的工作区外部上下文；
 静态部分锁定五个 handler 与压缩方法的顺序。
+后台摘要另用真实 `ApplicationService` 与 `SessionStore` 驱动提交后的目录同步、索引刷新
+和提交不确定故障，核对已提交告警、队列与容量等待者不会被误伤。
 """
 
 from __future__ import annotations
 
 import ast
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import io
 import json
 import os
@@ -26,6 +28,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
+
+import boss_harness.session as session_module  # noqa: E402
 
 from boss_harness.application import ApplicationService, _CompactionFailure  # noqa: E402
 from boss_harness.models.capabilities import ModelCapabilities, ModelCatalog  # noqa: E402
@@ -147,6 +151,16 @@ STREAM = (
     '            raise _CompactionFailure("COMPACTION_SUMMARY_DEGENERATE",',
     '"摘要模型返回了过短或占位内容，未写入检查点；请重试或改用其他摘要模型",',
 )
+RUN_COMPACTION = (
+    "        except CheckpointCommittedError as exc:",
+    "            self._compaction_committed_warning(job, exc)",
+    "        except CheckpointCommitUncertain as exc:",
+    "            self._compaction_failed(job, exc.code, exc)",
+    "        except Exception as exc:",
+    '            self._compaction_failed(job, "COMPACTION_FAILED", exc)',
+)
+SUMMARY_TEXT = "用户已确认岗位，等待候选人回复。"
+WORKER_TIMEOUT_SECONDS = 10.0
 PLAN_KEYS = {"threadId", "throughTurnId", "sourceItemIds", "digestVersion", "sourceDigest",
              "sourceItemCount", "firstItemId", "lastItemId", "selection", "keepRecentTokens",
              "retainedItemCount", "retainedTurnIds", "firstKeptItemId", "estimatedRetainedTokens",
@@ -186,8 +200,8 @@ def _check_structures() -> int:
     methods = (("on_context_compact", COMPACT), ("on_context_compact_plan", COMPACT_PLAN),
                ("on_context_compact_start", COMPACT_START), ("on_context_compact_abort", COMPACT_ABORT),
                ("on_context_compact_read", COMPACT_READ), ("_compaction_plan", COMPACT_GUARD),
-               ("_run_compaction", COMPACT_RUN), ("_compaction_material", COMPACTION_MATERIAL),
-               ("_stream_compaction", STREAM))
+               ("_run_compaction", COMPACT_RUN + RUN_COMPACTION),
+               ("_compaction_material", COMPACTION_MATERIAL), ("_stream_compaction", STREAM))
     for name, fragments in methods:
         body = _method(tree, source, name)
         position = -1
@@ -528,6 +542,191 @@ def _manual_context_checks() -> int:
     return checked
 
 
+class _BlockingTurnProvider:
+    """占住非交互会话槽位的真实回合线路替身，不访问网络。"""
+
+    id = "probe-turn"
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def stream(self, request):
+        self.started.set()
+        if not self.release.wait(WORKER_TIMEOUT_SECONDS):
+            raise RuntimeError("阻塞回合门控超时")
+        yield StreamEvent(type="done", message=AssistantMessage(
+            blocks=(TextBlock(text="已处理"),)))
+
+
+class _GatedSummaryProvider:
+    """可停在响应前的摘要线路替身，用于在提交前布置故障与队列。"""
+
+    id = "probe-summary"
+
+    def __init__(self, gate: threading.Event) -> None:
+        self.gate = gate
+        self.started = threading.Event()
+
+    def stream(self, request):
+        self.started.set()
+        if not self.gate.wait(WORKER_TIMEOUT_SECONDS):
+            raise RuntimeError("摘要门控超时")
+        yield StreamEvent(type="done", message=AssistantMessage(
+            blocks=(TextBlock(text=SUMMARY_TEXT),)))
+
+
+def _wait_event(event: threading.Event, label: str) -> int:
+    if not event.wait(WORKER_TIMEOUT_SECONDS):
+        raise ValueError(f"压缩后台行为变化 {label}：{WORKER_TIMEOUT_SECONDS} 秒内没有到达")
+    return 1
+
+
+def _worker_case(fault: str) -> int:
+    checked = 0
+    summary_gate = threading.Event()
+    blocker = _BlockingTurnProvider()
+    summary = _GatedSummaryProvider(summary_gate)
+    factory_calls: list[str] = []
+
+    def provider_factory(config):
+        role = "summary" if factory_calls else "turn"
+        factory_calls.append(role)
+        return summary if role == "summary" else blocker
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        root = Path(directory)
+        (root / "workspace").mkdir()
+        server = JsonRpcServer()
+        server._out = io.StringIO()
+        service = ApplicationService(
+            server, root / "state", ModelConfig(provider="openai", model="m1"),
+            None, provider_factory=provider_factory, workspace=root / "workspace")
+        service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
+                               "protocolVersion": "0.2.0"})
+        service.on_initialized(None)
+        service.runtimes.capacity = 2
+        blocker_worker = None
+        worker = None
+        target_id = ""
+        queue_id = ""
+        try:
+            blocker_id = service.on_thread_start({})["thread"]["id"]
+            target_id = service.on_thread_start({})["thread"]["id"]
+            _seed(service, target_id)
+            service.on_turn_start({"threadId": blocker_id, "input": "阻塞"})
+            checked += _wait_event(blocker.started, f"{fault} 阻塞回合")
+            blocker_worker = service.runtimes.active[blocker_id]["worker"]
+            job_id = service.on_context_compact_start(
+                {"threadId": target_id, "throughTurnId": "turn-1"})["jobId"]
+            checked += _wait_event(summary.started, f"{fault} 摘要请求")
+            job = service._compaction_jobs[job_id]
+            worker = job.get("worker")
+            if worker is None:
+                raise ValueError(f"压缩后台行为变化 {fault}：缺少后台摘要线程")
+            queued = service.on_queue_add({"threadId": target_id, "input": "后续"})
+            queue_id = queued["queueItem"]["id"]
+            checked += _expect_value(service.queue.get(target_id, queue_id)["status"],
+                                     "queued", f"{fault} 初始队列")
+            checked += _expect_value(list(service._capacity_waiters), [target_id],
+                                     f"{fault} 初始等待者")
+            server._out = io.StringIO()
+            guard = nullcontext()
+            failed_index = [False]
+            if fault == "fsync":
+                guard = patch.object(session_module, "_fsync_directory",
+                                     side_effect=OSError("目录同步失败"))
+            elif fault == "index":
+                original_index = service.sessions._index_thread
+
+                def failing_index(thread_id, connection):
+                    if job.get("status") == "completed" and not failed_index[0]:
+                        failed_index[0] = True
+                        raise OSError("索引刷新失败")
+                    return original_index(thread_id, connection)
+
+                guard = patch.object(service.sessions, "_index_thread", new=failing_index)
+            elif fault == "uncertain":
+                def vanishing_replace(source, target):
+                    Path(target).unlink()
+                    raise OSError("替换后消失")
+
+                guard = patch.object(session_module.os, "replace", new=vanishing_replace)
+            with guard as patched:
+                summary_gate.set()
+                worker.join(WORKER_TIMEOUT_SECONDS)
+            if fault == "fsync":
+                checked += _expect_value(patched.call_count, 1, "目录同步故障触发")
+            elif fault == "index":
+                checked += _expect_value(failed_index[0], True, "索引刷新故障触发")
+            elif fault == "uncertain":
+                checked += _expect_value(service.sessions.path_for(target_id).exists(), False,
+                                         "发布故障触发")
+            checked += _expect_value(worker.is_alive(), False, f"{fault} 工作线程退出")
+            terminal = service.on_context_compact_read({"jobId": job_id})
+            expected_terminal = {
+                "normal": ("completed", None),
+                "fsync": ("completed", "COMPACTION_COMMITTED_REFRESH_FAILED"),
+                "index": ("completed", "COMPACTION_COMMITTED_REFRESH_FAILED"),
+                "uncertain": ("failed", "COMPACTION_COMMIT_UNCERTAIN"),
+            }[fault]
+            checked += _expect_value((terminal.get("status"), terminal.get("code")),
+                                     expected_terminal, f"{fault} 任务终态")
+            if fault in {"fsync", "index"}:
+                checked += _expect_value(
+                    str(terminal.get("message", "")).startswith("摘要已提交并生效"),
+                    True, f"{fault} 已提交告警")
+            elif fault == "normal":
+                checked += _expect_value(
+                    terminal.get("message") is None
+                    and isinstance(terminal.get("result"), dict)
+                    and terminal["result"].get("checkpoint", {}).get("summary") == SUMMARY_TEXT,
+                    True, "正常完成结果")
+            elif fault == "uncertain":
+                checked += _expect_value("提交结果无法确认" in str(terminal.get("message", "")),
+                                         True, "提交不确定告警")
+            if fault != "uncertain":
+                checkpoint = service.on_context_read({"threadId": target_id})["checkpoint"]
+                checked += _expect_value(
+                    isinstance(checkpoint, dict) and checkpoint.get("summary") == SUMMARY_TEXT,
+                    True, f"{fault} 检查点落盘")
+                item = service.queue.get(target_id, queue_id)
+                checked += _expect_value((item["status"], item.get("pausedReason")),
+                                         ("queued", None), f"{fault} 队列保持")
+            else:
+                checked += _expect_value(
+                    service.queue._pending_pauses.get(target_id),
+                    {"followUp": "COMPACTION_FAILED"}, "提交不确定仍请求暂停队列")
+            waiters = [entry["threadId"] for entry in
+                       service.on_runtime_resources_read({})["waiters"]]
+            checked += _expect_value(waiters, [] if fault == "uncertain" else [target_id],
+                                     f"{fault} 容量等待者")
+            if fault != "uncertain":
+                events = [json.loads(line) for line in server._out.getvalue().splitlines()
+                          if line.strip()]
+                terminal_events = [event.get("method") for event in events
+                                   if (event.get("params") or {}).get("jobId") == job_id
+                                   and event.get("method") in {"context/compactionCompleted",
+                                                               "context/compacted",
+                                                               "context/compactionFailed"}]
+                checked += _expect_value(terminal_events,
+                                         ["context/compactionCompleted", "context/compacted"],
+                                         f"{fault} 终态通知")
+        finally:
+            if queue_id and target_id:
+                try:
+                    service.on_queue_remove({"threadId": target_id, "queueId": queue_id})
+                except Exception:
+                    pass
+            summary_gate.set()
+            blocker.release.set()
+            for thread in (worker, blocker_worker):
+                if thread is not None:
+                    thread.join(WORKER_TIMEOUT_SECONDS)
+            service.close()
+    return checked
+
+
 def _end_to_end_checks() -> int:
     summary = "用户已确认岗位，等待候选人回复。"
     checked = 0
@@ -674,6 +873,10 @@ def _end_to_end_checks() -> int:
     return checked
 
 
+def _worker_checks() -> int:
+    return sum(_worker_case(fault) for fault in ("normal", "fsync", "index", "uncertain"))
+
+
 def _check_documentation(structures: int, behaviors: int) -> None:
     reference = _read(TECHNICAL_REFERENCE)
     if "scripts/check_application_compaction.py" not in reference:
@@ -686,7 +889,8 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 def main() -> int:
     structures = _check_structures()
     behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks(),
-                     _stream_checks(), _manual_context_checks(), _end_to_end_checks()))
+                     _stream_checks(), _manual_context_checks(), _end_to_end_checks(),
+                     _worker_checks()))
     _check_documentation(structures, behaviors)
     print(f"上下文压缩入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0
