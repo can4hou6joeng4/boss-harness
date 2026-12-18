@@ -1,3 +1,10 @@
+## 0.2.0-rc.1268 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1261`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1261) 以来的候选交付，聚合 rc.1262–rc.1267 的六次源码合入：rc.1262 同步 rc.1261 发布状态与复验记录；rc.1263 剪贴板写入失败原因按 Unicode 码点截断；rc.1264 会话恢复条目 id、重复提示与失败详情按 Unicode 码点校验与截断；rc.1265 用量映射重复标识提示按 Unicode 码点截断；rc.1266 分支摘要读取失败原因按 Unicode 码点截断；rc.1267 导出弹窗内核拒绝原因按 Unicode 码点截断并保留错误码。其中 rc.1263–rc.1267 为 5 项用户可见修复，rc.1262 为发布后状态同步。范围与验收见 [Issue #4701](https://github.com/can4hou6joeng4/boss-harness/issues/4701)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1268`）、`npm run typecheck`、`npm run build`、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1268` 和 Python `0.2.0rc1268`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1267 - 2026-12-18
 
 - 导出弹窗内核拒绝原因按 Unicode 码点截断并保留错误码（[Issue #4699](https://github.com/can4hou6joeng4/boss-harness/issues/4699)）：`apps/desktop/src/renderer/src/components/ExportDialog.tsx` 的 `rpcError()` 此前用共享 `safeSlice(..., 300)` 按 UTF-16 码元截断消息，并在本地拼接 `（内核 code）` 后返回普通 `Error`；`save()` 的 `catch` 再把整段交给 `harnessErrorText()` 二次截断。结果 300 / 301 个 emoji 只剩 150 个，299 个 ASCII 加 1 个 emoji 丢失尾部，300 个 ASCII 加数字错误码时后缀被裁掉，字符串 `data.code` 也从未显示。现在移除 `safeSlice` 与本地截断 / 后缀拼装，`rpcError()` 保留原始未截断消息，并把 `__harnessRpcError` 转为带 `rpcError: true`、数字 `code` 与原始 `data` 的 `Error`；消息缺失、非字符串、空串或仅空白时回退「内核拒绝了导出请求」。`save()` 继续经共用 `harnessErrorText()` 按 Unicode 码点最多保留前 300 个，再追加「（内核 code / data.code）」后缀，后缀不占 300 码点预算。导出权限、脱敏、写盘、原子替换、主进程路径边界与审批范围不变。
