@@ -424,12 +424,18 @@ def _tool_checks() -> int:
                                                  "maxModelResultBytes", "readOnly",
                                                  "requiresApproval", "executionMode"}, "工具条目键")
         names = {tool["name"] for tool in tools}
-        checked += _expect_value("boss_hr_greet" in names, True, "审批工具在列")
-        greet = next(tool for tool in tools if tool["name"] == "boss_hr_greet")
-        checked += _expect_value((greet["readOnly"], greet["requiresApproval"]), (False, True),
-                                 "审批工具标记")
+        checked += _expect_value({"boss_hr_greet", "boss_hr_resume"} <= names, True,
+                                 "审批工具在列")
+        approval_flags = {
+            tool["name"]: (tool["readOnly"], tool["requiresApproval"])
+            for tool in tools if tool["name"] in {"boss_hr_greet", "boss_hr_resume"}
+        }
+        checked += _expect_value(
+            approval_flags,
+            {"boss_hr_greet": (False, True), "boss_hr_resume": (False, True)},
+            "审批工具标记")
         readonly = [tool for tool in tools if tool["readOnly"]]
-        checked += _expect_value(len(readonly), 13, "只读工具数量")
+        checked += _expect_value(len(readonly), 12, "只读工具数量")
     return checked
 
 

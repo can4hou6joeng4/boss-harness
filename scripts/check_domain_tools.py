@@ -72,7 +72,9 @@ RECRUITMENT_FRAGMENTS = (
     'return f"{preamble.strip()}\\n\\n{SYSTEM_INSTRUCTIONS}"',
     "boss_search：按关键词、page 页码及 city、salary 单选标签",
     "boss_hr_chat：查看与候选人的沟通列表及未读消息摘要（只读）",
+    "boss_hr_resume：查看候选人在线简历与项目履历（敏感查看，effect=unknown，可能消耗查看额度且结果未知，需操作者明确批准，不得自动重试）",
     "boss_hr_greet：向指定推荐牛人发起首次打招呼（敏感写操作，需操作者明确批准）",
+    "3. 边界可控：涉及对外写操作（如打招呼 boss_hr_greet）或敏感查看（如查看简历 boss_hr_resume）必须由系统门禁闸门获取用户批准后方可执行；",
     "必须由系统门禁闸门获取用户批准后方可执行",
     "不自动重试或探测",
     "不得从空列表推断已查完，不得把单页结果称为全部结果",
@@ -240,8 +242,9 @@ def _behavior_checks() -> int:
     checked += _expect_value("/search" in _READ_ONLY_COMMANDS, False,
                              "只读表不含 /search")
     checked += _expect_value(
-        any(tool == "boss_hr_greet" for tool, _ in _READ_ONLY_COMMANDS.values()), False,
-        "只读表不含写工具")
+        tuple(any(tool == name for tool, _ in _READ_ONLY_COMMANDS.values())
+              for name in ("boss_hr_greet", "boss_hr_resume")),
+        (False, False), "只读表不含需审批工具")
 
     checked += _expect_value(compose_system_prompt(), SYSTEM_PROMPT, "默认提示")
     checked += _expect_value(SYSTEM_PROMPT.startswith(SYSTEM_PREAMBLE), True,
@@ -251,8 +254,11 @@ def _behavior_checks() -> int:
     checked += _expect_value(SYSTEM_INSTRUCTIONS in custom, True, "自定义仍保留领域规则")
     checked += _expect_value(SYSTEM_PREAMBLE in custom, False, "自定义替换默认身份")
     checked += _expect_value(
-        "boss_hr_greet：向指定推荐牛人发起首次打招呼（敏感写操作，需操作者明确批准）" in custom,
-        True, "写操作审批规则保留")
+        (
+            "boss_hr_greet：向指定推荐牛人发起首次打招呼（敏感写操作，需操作者明确批准）" in custom,
+            "boss_hr_resume：查看候选人在线简历与项目履历（敏感查看，effect=unknown，可能消耗查看额度且结果未知，需操作者明确批准，不得自动重试）" in custom,
+        ),
+        (True, True), "敏感操作审批规则保留")
 
     message = "prompt_preamble 必须是非空且不超过 16 KiB 的文本"
     error_cases = (

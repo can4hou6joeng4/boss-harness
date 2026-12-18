@@ -160,7 +160,7 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
  *
  * 与审批卡共用同一个高风险判定：只有内核明确标为非高风险、审批标识与工具名都是
  * 非空字符串、且该工具已在本会话被记住时才自动批准。标记缺省或畸形时审批卡按
- * 「对外操作需要逐次确认」展示，自动路径不能反过来替用户确认。
+ * 「敏感查看与需审批操作逐次确认」展示，自动路径不能反过来替用户确认。
  */
 export function autoApprovalTarget(
   event: HarnessEvent, remembered: ReadonlySet<string> | undefined,

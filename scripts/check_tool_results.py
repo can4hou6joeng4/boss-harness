@@ -521,11 +521,13 @@ def _projection_checks() -> int:
             {"modelResult": '{"ok":true}', "executionState": "completed"}),
         '{"ok": true, "executionState": "completed"}', "旧投影补状态")
     checked += _expect_value(
-        json.loads(model_result_for_item(
-            {"toolName": "boss_hr_greet", "status": "failed",
-             "executionState": "failed", "modelResult": '{"ok":false}'})),
-        {"ok": False, "executionState": "failed",
-         "disposition": {"delivery": "unknown", "retry": "unknown"}}, "旧写失败处置")
+        [json.loads(model_result_for_item(
+            {"toolName": tool, "status": "failed",
+             "executionState": "failed", "modelResult": '{"ok":false}'}))
+         for tool in ("boss_hr_greet", "boss_hr_resume")],
+        [{"ok": False, "executionState": "failed",
+          "disposition": {"delivery": "unknown", "retry": "unknown"}}] * 2,
+        "旧写失败处置")
     checked += _expect_value(
         json.loads(model_result_for_item(
             {"toolName": "boss_list_jobs", "status": "failed",

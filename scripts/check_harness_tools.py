@@ -9,9 +9,14 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+COMPOSER = ROOT / "apps/desktop/src/renderer/src/shell/Composer.tsx"
+COCKPIT = ROOT / "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
+COCKPIT_DATA = ROOT / "apps/desktop/src/renderer/src/data/cockpitData.ts"
+CONVERSATION = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 TOOLS_SOURCE = ROOT / "harness/src/boss_harness/tools/boss_cli.py"
 PROCESS_IO_SOURCE = ROOT / "harness/src/boss_harness/process_io.py"
 CONTEXT_SOURCE = ROOT / "harness/src/boss_harness/context.py"
@@ -25,11 +30,16 @@ HARNESS_README = ROOT / "harness/README.md"
 UPSTREAM = ROOT / "UPSTREAM.md"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
+from boss_harness.agent import TurnRunner  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.session import SessionStore  # noqa: E402
+from boss_harness.tool_bundle import ToolRegistry  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
 from boss_harness.tools import boss_cli as boss_cli_module  # noqa: E402
 from boss_harness.tools.boss_cli import (  # noqa: E402
     BROWSER_SOURCE_ENV,
     MCP_LITERAL_ARGV_ENV,
+    PAUSE_CODES,
     TOOLS,
     _child_env,
     _decode_cli_envelope,
@@ -89,7 +99,35 @@ EXPECTED_TOOLS = frozenset({
     "boss_hr_greet",
     "boss_list_tools",
 })
-WRITE_TOOLS = frozenset({"boss_hr_greet"})
+WRITE_TOOLS = frozenset({"boss_hr_greet", "boss_hr_resume"})
+UI_ACCESS_FRAGMENTS = (
+    (COMPOSER, (
+        "可查询职位、候选人列表与沟通列表；查看简历、打招呼等操作不可用",
+        "查看简历、对外沟通、投递等操作前由你确认",
+        "敏感查看与对外操作仍需明确授权",
+    )),
+    (COCKPIT, (
+        'if (tool.name === "boss_hr_resume") return "敏感查看";',
+        "当前没有待审批的调用。敏感查看与需审批操作仍会逐次请求批准。",
+        "只读工具无需批准，敏感查看与需审批操作逐次批准。",
+        "{toolAccessLabel(tool)}",
+    )),
+    (COCKPIT_DATA, (
+        '"each-consequential-call": "敏感查看与需审批操作逐次确认",',
+    )),
+    (CONVERSATION, (
+        '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>',
+    )),
+)
+UI_ACCESS_STALE = (
+    "可读取职位与履历",
+    "服务端禁止对外写操作",
+    "写操作仍会逐次请求批准",
+    "写操作逐次批准",
+    "每次对外操作逐次批准",
+    "对外操作需要逐次确认",
+    'tool.readOnly ? "只读" : "写操作"',
+)
 #: 数据目录与自检口径一致：去除首尾空白，空值或仅空白视为未设置。
 DATA_DIR_FRAGMENTS = (
     'raw_dir = data_dir if data_dir is not None else os.environ.get("BOSS_CLI_DATA_DIR")',
@@ -296,7 +334,7 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
         )
     if approval != WRITE_TOOLS:
         raise ValueError(
-            "TOOLS 的需批准工具应恰为 boss_hr_greet，实际为："
+            "TOOLS 的需批准工具应恰为 " + "、".join(sorted(WRITE_TOOLS)) + "，实际为："
             + ("、".join(sorted(approval)) or "无")
         )
     write_sets = (
@@ -310,7 +348,7 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
     for label, values in write_sets:
         if values != WRITE_TOOLS:
             raise ValueError(
-                f"{label} 应恰为 boss_hr_greet，实际为："
+                f"{label} 应恰为 " + "、".join(sorted(WRITE_TOOLS)) + "，实际为："
                 + ("、".join(sorted(values)) or "无")
             )
     bundle_text = BUNDLE_SOURCE.read_text(encoding="utf-8")
@@ -349,6 +387,26 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
     missing = [fragment for fragment in EMPTY_REQUIRED_FRAGMENTS if fragment not in tools_source]
     if missing:
         raise ValueError("boss_cli.py 的 boss_hr_greet.lid 空串豁免不完整：缺少 " + "、".join(missing))
+    resume = next((item for item in TOOLS if item["name"] == "boss_hr_resume"), None)
+    if resume is None or not all(
+        fragment in resume["description"]
+        for fragment in ("effect=unknown", "可能消耗查看额度", "需逐次审批", "不得自动重试")
+    ):
+        raise ValueError(
+            "boss_hr_resume 描述必须声明 effect=unknown、可能消耗查看额度、需逐次审批且不得自动重试"
+        )
+    for path, fragments in UI_ACCESS_FRAGMENTS:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            raise ValueError(f"无法读取 {path.name}") from None
+        missing = [fragment for fragment in fragments if fragment not in text]
+        if missing:
+            raise ValueError(f"{path.name} 的权限文案必须区分只读、敏感查看与需审批操作：缺少 "
+                             + "、".join(missing))
+        stale = [fragment for fragment in UI_ACCESS_STALE if fragment in text]
+        if stale:
+            raise ValueError(f"{path.name} 仍把敏感查看归为只读、写操作或对外操作：" + "、".join(stale))
     process_io_source = PROCESS_IO_SOURCE.read_text(encoding="utf-8")
     missing = [fragment for fragment in PROCESS_IO_FRAGMENTS if fragment not in process_io_source]
     if missing:
@@ -508,6 +566,121 @@ def _bundle_checks() -> int:
     checked += _expect_value(bundle.describe_bridge(_StubBridge(False, "/opt/boss", "path")),
                              {"available": False, "binary": "/opt/boss", "binarySource": "path"},
                              "bridge 不可用投影")
+    return checked
+
+
+def _approval_checks() -> int:
+    bundle = create_boss_bundle()
+    registry = ToolRegistry(bundle.tools)
+    checked = _expect_value(registry.allowed_names(read_only=True) & WRITE_TOOLS, frozenset(),
+                            "只读投影排除逐次审批工具")
+    checked += _expect_value(registry.approval_required, WRITE_TOOLS, "默认注册表审批工具集")
+
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        arguments = {"geek_id": "geek-1", "job_id": "job-1", "security_id": "security-1"}
+
+        def run_case(decision: str | None, *, cancelled: bool = False,
+                     failure_code: str | None = None,
+                     schema_version: str | None = None) -> tuple[list[dict], list[str], dict, ToolResult | None]:
+            thread_id = store.create("审批边界")["id"]
+            calls: list[dict] = []
+            events: list[str] = []
+
+            def handler(_bridge, values):
+                calls.append(dict(values))
+                events.append("handler")
+                return ToolResult(
+                    ok=failure_code is None,
+                    command="boss_hr_resume",
+                    error=None if failure_code is None else {
+                        "code": failure_code, "message": "合成失败"},
+                    cli_schema_version=schema_version,
+                )
+
+            runner = TurnRunner(
+                sessions=store, tool_bridge=object(),
+                handlers={"boss_hr_resume": handler},
+                provider=None, config=ModelConfig(provider="none", model="none"),
+                notify=lambda method, _params: events.append(method),
+                approval_required=registry.approval_required,
+                tools=registry.specs(), system_prompt=bundle.system_prompt,
+                validate_arguments=registry.validate,
+                pause_on_result=bundle.pause_on_result,
+                execution_modes=registry.execution_modes())
+            runner.turn_id = "turn-resume"
+            if cancelled:
+                runner._cancel = threading.Event()
+                runner._cancel.set()
+            else:
+                runner._await_approval = lambda _approval_id: decision
+            runner.execute_tool(thread_id, "boss_hr_resume", arguments, call_id="call-resume")
+            payloads = [
+                entry["payload"] for entry in store.read_entries(thread_id)
+                if entry.get("type") == "item"
+                and (entry.get("payload") or {}).get("kind") == "toolCall"
+            ]
+            return calls, events, payloads[-1], runner._blocked
+
+        calls, events, final, blocked = run_case("approve")
+        checked += _expect_value(
+            (len(calls), "approval/requested" in events,
+             events.index("approval/requested") < events.index("handler"),
+             final.get("executionState"), final.get("disposition"),
+             (final.get("approval") or {}).get("decision"), blocked),
+            (1, True, True, "completed", None, "approve", None), "批准后才派发简历查看")
+
+        calls, _events, final, blocked = run_case("deny")
+        checked += _expect_value(
+            (len(calls), final.get("executionState"), final.get("errorCode"),
+             final.get("disposition"), blocked),
+            (0, "not_approved", "NOT_APPROVED",
+             {"delivery": "not_delivered", "retry": "safe"}, None), "拒绝不派发简历查看")
+
+        calls, _events, final, blocked = run_case("expired")
+        checked += _expect_value(
+            (len(calls), final.get("executionState"), final.get("errorCode"),
+             final.get("disposition"), blocked),
+            (0, "not_executed", "APPROVAL_EXPIRED",
+             {"delivery": "not_delivered", "retry": "safe"}, None), "审批超时不派发简历查看")
+
+        calls, events, final, blocked = run_case(None, cancelled=True)
+        checked += _expect_value(
+            (len(calls), "approval/requested" in events, final.get("executionState"),
+             final.get("errorCode"), final.get("disposition"), blocked),
+            (0, False, "not_executed", "CANCELLED",
+             {"delivery": "not_delivered", "retry": "safe"}, None), "取消不派发简历查看")
+
+        failure_codes = tuple(dict.fromkeys((
+            "CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR", "CLI_ERROR",
+            "CLI_ARGUMENT_ERROR", "CLI_CONTRACT_ERROR", "CLI_OUTPUT_LIMIT",
+            "INVALID_ENVELOPE", "INVALID_PARAM", "GREET_RESULT_UNKNOWN",
+            "ACTION_UNCONFIRMED", "UNREGISTERED_PLATFORM_ERROR",
+            *sorted(PAUSE_CODES),
+        )))
+        failures = []
+        for code in failure_codes:
+            calls, _events, final, blocked = run_case(
+                "approve", failure_code=code, schema_version="2.0")
+            failures.append((
+                len(calls), final.get("executionState"), final.get("disposition"),
+                (blocked.error or {}).get("code") if blocked is not None else None,
+            ))
+        checked += _expect_value(
+            failures,
+            [(1, "outcome_unknown", {"delivery": "delivery_uncertain", "retry": "unsafe"},
+              code if code not in {"CANCELLED", "INVALID_PARAM"} else None)
+             for code in failure_codes],
+            "批准后派发失败按未知结果处理")
+
+        calls, _events, final, blocked = run_case(
+            "approve", failure_code="CLI_ARGUMENT_ERROR")
+        checked += _expect_value(
+            (len(calls), final.get("executionState"), final.get("disposition"),
+             (blocked.error or {}).get("code") if blocked is not None else None),
+            (1, "not_executed", {"delivery": "not_delivered", "retry": "safe"},
+             "CLI_ARGUMENT_ERROR"),
+            "确认 CLI 未启动时按未执行结算")
     return checked
 
 
@@ -730,7 +903,7 @@ def _behavior_checks() -> int:
     checked += _expect_value(all(callable(handler) for handler in handlers.values()), True,
                              "处理函数可调用")
     checked += _greet_handler_checks(handlers)
-    checked += _expect_value(approval_required_tools(), frozenset({"boss_hr_greet"}),
+    checked += _expect_value(approval_required_tools(), WRITE_TOOLS,
                              "审批工具集")
 
     checked += _expect_value(should_pause(_result(True, "RATE_LIMITED")), False,
@@ -742,6 +915,7 @@ def _behavior_checks() -> int:
                              "未知错误不暂停")
     checked += _expect_value(should_pause(_result(False)), False, "无错误码不暂停")
     checked += _bundle_checks()
+    checked += _approval_checks()
     return checked
 
 
@@ -764,8 +938,8 @@ def _documentation_check(scenarios: int, total: int, read_only: int) -> None:
     if missing:
         raise ValueError("技术参考与工具检查不一致：" + "、".join(missing))
     registrations = (
-        (README, f"固定 {total} 项工具 allowlist（{read_only} 项只读，招聘者打招呼需逐次审批）"),
-        (STATUS, f"{total} 个 allowlist 工具（{read_only} 个只读工具与需逐次审批的 `boss_hr_greet`）"),
+        (README, f"固定 {total} 项工具 allowlist（{read_only} 项只读，招聘者打招呼与查看简历需逐次审批）"),
+        (STATUS, f"{total} 个 allowlist 工具（{read_only} 个只读工具与需逐次审批的 `boss_hr_greet`、`boss_hr_resume`）"),
         (HARNESS_README, f"默认 {total} 个工具中 {read_only} 个只读"),
         (UPSTREAM, f"固定 {total} 项工具 allowlist"),
     )

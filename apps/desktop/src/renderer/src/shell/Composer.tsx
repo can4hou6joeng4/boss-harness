@@ -612,10 +612,10 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           <button type="button" className={`permission-button ${menu === "permissions" ? "is-open" : ""}`} aria-label="执行权限" title="查看执行权限" aria-haspopup="menu" aria-expanded={menu === "permissions"} onClick={() => toggleMenu("permissions")}><IconShield size={15} /><span>{readOnly ? "只读会话" : "请求批准"}</span><IconChevronDown size={10} /></button>
           <Popover open={menu === "permissions"} onClose={() => setMenu(null)} above label="执行权限" className="composer-action-menu composer-permission-menu">
             <div className="composer-menu-heading">{readOnly ? "本会话允许哪些操作？" : "如何批准 BOSS Harness 的操作？"}</div>
-            <button type="button" role="menuitemradio" aria-checked="true" onClick={() => { setMenu(null); focusInput(); }}><IconShield /><span>{readOnly ? "只读会话" : "请求批准"}<small>{readOnly ? "可读取职位与履历，服务端禁止对外写操作" : "对外沟通、投递等操作前由你确认"}</small></span><IconCheck className="menu-check" /></button>
+            <button type="button" role="menuitemradio" aria-checked="true" onClick={() => { setMenu(null); focusInput(); }}><IconShield /><span>{readOnly ? "只读会话" : "请求批准"}<small>{readOnly ? "可查询职位、候选人列表与沟通列表；查看简历、打招呼等操作不可用" : "查看简历、对外沟通、投递等操作前由你确认"}</small></span><IconCheck className="menu-check" /></button>
             <button type="button" role="menuitemradio" aria-checked="false" disabled title="当前连接暂不支持自动审批"><IconSparkles /><span>代我批准<small>当前连接暂不支持自动审批</small></span></button>
             <button type="button" role="menuitemradio" aria-checked="false" disabled title="当前运行配置不提供完全访问"><IconLock /><span>完全访问<small>当前运行配置不提供完全访问</small></span></button>
-            <div className="composer-menu-footer">{preview ? "当前为界面预览。权限选择以连接后的运行配置为准。" : readOnly ? "只读限制随会话保存，重启和创建分支后继续生效。" : "权限由运行配置管理；涉及对外操作仍需明确授权。"}</div>
+            <div className="composer-menu-footer">{preview ? "当前为界面预览。权限选择以连接后的运行配置为准。" : readOnly ? "只读限制随会话保存，重启和创建分支后继续生效。" : "权限由运行配置管理；敏感查看与对外操作仍需明确授权。"}</div>
           </Popover>
         </div>
         <div className="popover-anchor">

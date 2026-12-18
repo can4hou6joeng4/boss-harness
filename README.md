@@ -28,8 +28,8 @@
 
 BOSS Harness 不是把招聘平台包成一个聊天接口，而是把「模型想做什么」与「实际允许做什么」分开：
 
-- **执行与扩展**：固定 14 项工具 allowlist（13 项只读，招聘者打招呼需逐次审批），能力发现不会增加权限；招聘动作只以 argv 子进程调用 `boss-agent-cli`。
-- **平台动作**：写操作逐次审批，结果未知时先核对；不自动翻页、不批量沟通、不绕过平台风控。
+- **执行与扩展**：固定 14 项工具 allowlist（12 项只读，招聘者打招呼与查看简历需逐次审批），能力发现不会增加权限；招聘动作只以 argv 子进程调用 `boss-agent-cli`。
+- **平台动作**：写操作与敏感简历查看逐次审批，结果未知时先核对；不自动翻页、不批量沟通、不绕过平台风控。
 - **会话与证据**：append-only JSONL + SQLite 索引，冻结快照、摘要、分支和导出都保留来源与边界。
 - **资源与隐私**：上下文、附件、工具结果、技能和导出都有显式预算；模型与普通 renderer 不接收平台 Cookie；业务 CLI 的浏览器来源可按进程覆盖，`inherit` 表示不覆盖上游配置。
 
@@ -120,7 +120,7 @@ BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/sta
 5. 回合运行中发送新消息，选择转向当前回合，或将它排到当前回合结束后的队列。
 6. 按 `⌘⇧K` 打开「运行状态」，核对内核线路、并发与保留回合、待审批调用、工具与模型目录。更多界面行为见[桌面交互指南](docs/DESKTOP_GUIDE.md)。
 
-桌面新建的会话固定使用只读工具策略：`boss_hr_greet` 不在工具清单中，也不会出现写操作审批卡。逐次审批只出现在以审批策略创建的会话中，创建方式与桌面展示见[桌面会话的执行权限](docs/USER_GUIDE.md#桌面会话的执行权限)。
+桌面新建的会话固定使用只读工具策略：`boss_hr_greet` 与 `boss_hr_resume` 不在工具清单中，也不会出现打招呼或简历查看的审批卡。逐次审批只出现在以审批策略创建的会话中，创建方式与桌面展示见[桌面会话的执行权限](docs/USER_GUIDE.md#桌面会话的执行权限)。
 
 <details>
 <summary>展开：这条搜索请求经过了什么</summary>
@@ -186,8 +186,8 @@ flowchart LR
 
 数据离开本机只经过两条路径：当前配置的模型线路（OpenAI、Anthropic 或你配置的兼容端点）会收到完成回合与摘要所需的上下文，包括系统提示、消息（含附件正文）、工具定义与结果、工作区常驻说明及摘要任务内容，`none` 线路不调用模型；招聘工具经本机 `boss-agent-cli` 按其自身登录状态与浏览器来源访问平台。平台登录使用隔离分区，Cookie 只在登录流程内交给上游 CLI，模型与普通 renderer 不接收。会话记录、附件文件与界面偏好保存在本机状态目录与浏览器存储；本仓库代码不包含遥测、崩溃上报或自动更新检查，也不会向其他服务上传这些内容。
 
-- 读取职位或沟通列表不会自动回复、投递、导出简历或翻页；招聘者打招呼需要逐次审批，桌面新建的只读会话不包含该工具。
-- 超时、断连或持久化异常可能使外部写操作处于结果未知状态；内核会暂停并要求先核对，不自动重放。
+- 读取职位或沟通列表不会自动回复、投递、导出简历或翻页；招聘者打招呼与查看候选人简历需要逐次审批，桌面新建的只读会话不包含这两个工具。简历查看在上游声明为 `effect: unknown`，可能消耗查看额度，中断或结果未知时应先核对平台状态。
+- 超时、断连或持久化异常可能使外部操作处于结果未知状态；内核会暂停并要求先核对，不自动重放。
 - 模型与普通 renderer 不接收平台 Cookie；业务 CLI 的认证、浏览器来源、缓存和网络重试仍由其自身契约决定。
 - `none` 只表示不调用模型，不表示不调用招聘 CLI，也不代表不会访问平台。
 - 代码交付授权不等于招聘平台操作授权；对外沟通、投递和批量操作需要用户明确授权。
@@ -198,19 +198,19 @@ flowchart LR
 
 **这和把模型直接接到招聘网站有什么区别？**
 
-模型只负责提出结构化调用；Harness 负责校验参数、限制工具范围、逐次审批写操作并持久化每一步。模型无法通过能力发现扩大权限，也不能绕过审批直接触达平台。
+模型只负责提出结构化调用；Harness 负责校验参数、限制工具范围、逐次审批需批准操作并持久化每一步。模型无法通过能力发现扩大权限，也不能绕过审批直接触达平台。
 
 **为什么默认只有 14 个工具？**
 
-默认 allowlist 按最小权限固定为 13 个只读工具与 1 个需逐次审批的 `boss_hr_greet`。扩展工具需要显式声明 schema、handler 与审批属性，不会因为上游新增命令自动获得权限。
+默认 allowlist 按最小权限固定为 12 个只读工具与 2 个需逐次审批的 `boss_hr_greet`、`boss_hr_resume`。扩展工具需要显式声明 schema、handler 与审批属性，不会因为上游新增命令自动获得权限。
 
 **会话和附件存在哪里？会离开本机吗？**
 
 会话、附件与界面偏好保存在本机状态目录与浏览器存储。数据只沿两条路径离开本机：当前配置的模型线路接收完成回合与摘要所需的上下文；招聘工具经本机 `boss-agent-cli` 按其登录状态与浏览器来源访问平台。本仓库代码不包含遥测、崩溃上报或自动更新检查。
 
-**写操作超时或断连后会重放吗？**
+**需要审批的调用超时或断连后会重放吗？**
 
-不会。结果未知时内核会暂停并要求先核对，不凭猜测重试；中断回合续接时已完成的工具也不会重跑，新写操作仍需逐次审批。
+不会。结果未知时内核会暂停并要求先核对，不凭猜测重试；中断回合续接时已完成的工具也不会重跑，新的写操作与简历查看仍需逐次审批。
 
 **没有模型 Key 可以做什么？**
 
@@ -301,7 +301,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 - **Architecture**: Electron + React + TypeScript desktop shell, a Python ≥ 3.10 kernel, and a stdio JSON-RPC `0.2.0` process boundary. The shell does not import kernel code.
 - **Requirements**: Node.js 24+ for the desktop source build; on macOS, the current Electron runtime requires macOS 13 or later. This desktop requirement does not apply to the standalone Python kernel wheel.
 - **Execution**: streaming turns, steering / follow-up queues, per-action approvals and stop, append-only JSONL history with SQLite indexing, context budgets and compaction tasks, bounded read-only workspace instructions re-read every turn, durable restore, branch-aware session state, and explicit turn continuation behind a read-only precheck (completed tools are not re-run; new writes still require per-call approval).
-- **Safety boundary**: 14 allowlisted tools (13 read-only plus one greeting action that requires approval on every call); capability discovery never grants permissions; the business CLI browser source can be overridden per process via `BOSS_HARNESS_BROWSER_SOURCE`; neither the model nor the workbench renderer receives platform cookies.
+- **Safety boundary**: 14 allowlisted tools (12 read-only plus two actions—greeting and resume viewing—that require approval on every call); capability discovery never grants permissions; the business CLI browser source can be overridden per process via `BOSS_HARNESS_BROWSER_SOURCE`; neither the model nor the workbench renderer receives platform cookies.
 - **Data flow**: data leaves the machine along only two paths — the configured model route receives the context needed for a turn or summary (system prompt, messages including attachment text, tool definitions and results, workspace instructions, and summary jobs), and recruiting tools reach the platform through the local `boss-agent-cli`, which uses its own login state and browser source. Session records, attachment files, and UI preferences stay in local state directories and browser storage; the repository code contains no telemetry, crash reporting, or update checks.
 - **Model routes**: OpenAI Responses (Codex or an explicit endpoint), Anthropic Messages, or `none`, sharing the same turn and tool contract. `none` disables the model only; recruiting CLI commands can still run.
 - **Desktop**: the renderer reaches the main process only through a single `window.boss` preload bridge over host-validated IPC, under a local-only CSP. The workbench shows the persistent turn queue, workspace skills and auto-compaction settings; platform login runs in an isolated browser partition and session export is sanitized.
@@ -311,8 +311,8 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 
 **Common questions**
 
-- **How is this different from connecting a model directly to a recruiting site?** The model proposes structured calls; the harness validates parameters, limits tool scope, approves each write, and persists every step. Capability discovery cannot widen permissions or bypass approval.
-- **Why only 14 tools?** The default allowlist stays minimal: 13 read-only tools plus one greeting action that requires approval on every call. Extending it needs an explicit schema, handler and approval attribute; new upstream commands do not grant permissions automatically.
+- **How is this different from connecting a model directly to a recruiting site?** The model proposes structured calls; the harness validates parameters, limits tool scope, approves each consequential call, and persists every step. Capability discovery cannot widen permissions or bypass approval.
+- **Why only 14 tools?** The default allowlist stays minimal: 12 read-only tools plus two actions—greeting and resume viewing—that require approval on every call. Extending it needs an explicit schema, handler and approval attribute; new upstream commands do not grant permissions automatically.
 - **Where are sessions and attachments stored?** In local state directories and browser storage. Data leaves the machine only along the model route and the local `boss-agent-cli`; the repository code contains no telemetry, crash reporting, or update checks.
 - **What happens after a write times out or disconnects?** The kernel pauses and asks for verification instead of retrying from a guess. Continuing an interrupted turn does not re-run completed tools, and new writes still require per-call approval.
 - **What can I do without a model key?** With `none` you can run local self-checks, inspect the tool catalog and execute read-only commands. `none` disables the model only; recruiting CLI commands can still run.

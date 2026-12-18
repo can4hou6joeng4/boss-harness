@@ -5,7 +5,7 @@
 四处按这个标记做决定：实时审批卡、快照恢复的审批卡、写入「本次会话记住选择」
 与自动批准。它们必须共用同一个判定：只有明确的布尔 `false` 才算可记住，缺省
 或畸形值一律按必须逐次确认处理。这里固定共享判定与四处的接入，避免某一处
-各自约定默认值，让对外操作被显示成可记住或被自动批准代替确认。
+各自约定默认值，让需要逐次确认的操作被显示成可记住或被自动批准代替确认。
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ APP_FRAGMENTS = (
 CONVERSATION_FRAGMENTS = (
     "const remember = !approval.consequential && (approvalSubmission.remember[msgId] || false);",
     "disabled={Boolean(item.approval.consequential)}",
-    '<span>{item.approval.consequential ? "对外操作需要逐次确认" : "本次会话记住选择"}</span>',
+    '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>',
 )
 
 EVENTS_ORDERED = (

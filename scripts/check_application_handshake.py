@@ -416,11 +416,12 @@ def _result_checks() -> int:
         checked += _expect_value(type(bridge["available"]) is bool, True, "工具桥可用性为布尔")
         checked += _expect_value(bridge["bundleId"], "boss", "工具组合标识")
         checked += _expect_value(len(bridge["tools"]), 14, "工具数量")
-        checked += _expect_value("boss_hr_greet" in bridge["tools"], True, "审批工具在列")
+        checked += _expect_value({"boss_hr_greet", "boss_hr_resume"} <= set(bridge["tools"]),
+                                 True, "审批工具在列")
         checked += _expect_value(result["modelBridge"], {
             "provider": "none", "model": "none", "driven": False, "modelCallsDisabled": False,
             "thinking": None, "serverSideFallback": False}, "模型桥投影")
-        checked += _expect_value(result["approval"], {"requiredTools": ["boss_hr_greet"],
+        checked += _expect_value(result["approval"], {"requiredTools": ["boss_hr_greet", "boss_hr_resume"],
                                                       "timeoutSeconds": 300.0}, "审批投影")
         checked += _expect_value(result["eventCursor"], service.sessions.latest_event_cursor(),
                                  "事件游标")

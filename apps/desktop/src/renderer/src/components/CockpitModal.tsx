@@ -81,6 +81,12 @@ function countText(value: number): string {
   return formatCount(value);
 }
 
+function toolAccessLabel(tool: CockpitTool): string {
+  if (tool.name === "boss_hr_resume") return "敏感查看";
+  if (tool.readOnly) return "只读";
+  return tool.requiresApproval ? "需审批操作" : "写操作";
+}
+
 function Fact({ label, value }: { label: string; value: string }) {
   return <div className="cockpit-fact"><span className="cockpit-fact-label">{label}</span><span className="cockpit-fact-value">{value}</span></div>;
 }
@@ -445,7 +451,7 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
             <SourceError label="待审批列表" error={errors.approvals} />
             {approvals ? (
               approvals.length === 0
-                ? <p className="cockpit-empty">当前没有待审批的调用。写操作仍会逐次请求批准。</p>
+                ? <p className="cockpit-empty">当前没有待审批的调用。敏感查看与需审批操作仍会逐次请求批准。</p>
                 : <>
                   <div className="cockpit-list">{approvals.map(approval => <ApprovalRow key={approval.approvalId} approval={approval} now={now} />)}</div>
                   {approvalsTruncated
@@ -461,7 +467,7 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
             <h3 className="cockpit-subheading">工具（{toolsKnown ? tools.length : "未读取"}）</h3>
             <SourceError label="工具清单" error={errors.tools} />
             <p className="dialog-note">
-              工具来自当前 ToolBundle（{configKnown ? config.toolBundleId ?? "标识未提供" : "配置未读取"}）；只读工具无需批准，写操作逐次批准。
+              工具来自当前 ToolBundle（{configKnown ? config.toolBundleId ?? "标识未提供" : "配置未读取"}）；只读工具无需批准，敏感查看与需审批操作逐次批准。
               当前版本不接入 MCP，本面板不展示不存在的服务器状态。
             </p>
             {tools && tools.length > 0 ? (
@@ -472,7 +478,7 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
                     {tool.description ? <div className="cockpit-row-sub">{tool.description}</div> : null}
                   </div>
                   <div className="cockpit-badges">
-                    <span className={`cockpit-badge ${tool.readOnly ? "" : "cockpit-badge-warn"}`}>{tool.readOnly ? "只读" : "写操作"}</span>
+                    <span className={`cockpit-badge ${tool.readOnly ? "" : "cockpit-badge-warn"}`}>{toolAccessLabel(tool)}</span>
                     {tool.requiresApproval ? <span className="cockpit-badge cockpit-badge-warn">逐次审批</span> : null}
                     {tool.executionMode === "sequential" ? <span className="cockpit-badge">串行</span> : null}
                   </div>

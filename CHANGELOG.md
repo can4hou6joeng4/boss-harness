@@ -1,3 +1,10 @@
+## 0.2.0-rc.1310 - 2026-12-18
+
+- 将 `boss_hr_resume` 纳入逐次审批与只读排除（[Issue #4760](https://github.com/can4hou6joeng4/boss-harness/issues/4760)）：查看简历此前按只读工具暴露，现与 `boss_hr_greet` 共同标记 `requires_approval: True`，从只读会话投影、`_WRITE_TOOLS` 与 `LEGACY_WRITE_TOOLS` 中排除；批准前不派发，拒绝、超时或取消不调用工具，批准后只派发一次。已派发的审批工具失败按 `outcome_unknown` / `delivery_uncertain` 结算且 `retry: unsafe`，不自动重放；确认 CLI 未启动的 `CLI_ARGUMENT_ERROR` 仍按 `not_executed` 结算并暂停回合。权限文案统一为「敏感查看与需审批操作逐次确认」，覆盖桌面权限菜单、运行面板、审批卡与使用指南。
+- 回归与文档：`scripts/check_harness_tools.py` 新增只读投影、逐次审批与已派发失败结算回归，并静态核对敏感查看属于逐次审批而非只读或普通写操作；同步 `UPSTREAM.md`、项目状态、技术参考与用户 / 桌面指南。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`check_harness_tools.py`、`check_approval_remember.py`、`check_tool_arguments.py`、`check_boss_cli_call.py`、`check_application_handshake.py`、`check_application_reads.py`、`check_execution_status.py`、`check_tool_results.py`、`check_versions.py`、`check_docs_links.py` 与 `git diff --check` 通过；本轮未执行完整 `npm run check`、`npm run typecheck` 或 `npm run build`（交由 GitHub CI 验收），未访问真实模型、招聘账号或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1310` 和 Python `0.2.0rc1310`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1309 - 2026-12-18
 
 - 工作区说明与技能正文不再以系统指令角色注入（[Issue #4771](https://github.com/can4hou6joeng4/boss-harness/issues/4771)）：工作区 `.boss-harness/CONTEXT.md` 与选中技能 `SKILL.md` 正文改用带随机 nonce 边界和来源标记的 `<external-context>` 非系统 `UserMessage` 传递；普通文本、换行与多语言内容保持可读，外部前缀以完整性校验失败关闭，不改变系统提示、工具集合、审批策略或模型供应商协议。

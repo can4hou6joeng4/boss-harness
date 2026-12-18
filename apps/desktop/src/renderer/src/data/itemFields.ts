@@ -73,7 +73,7 @@ export function approvalDecision(value: unknown): NonNullable<ApprovalState["dec
  * 「本次会话记住选择」与自动批准都按这个标记放行：只有内核明确给出布尔 `false`
  * 才算可记住；缺省、`null`、数字或字符串等畸形值一律按必须逐次确认处理。
  * 实时卡片、恢复后的卡片、记住写入与自动批准共用这一判定：字段缺失不能把
- * 对外操作显示成可记住，也不能让自动批准代替用户确认。
+ * 需要逐次确认的操作显示成可记住，也不能让自动批准代替用户确认。
  */
 export function approvalConsequential(value: unknown): boolean {
   return value !== false;

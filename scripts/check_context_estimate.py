@@ -80,7 +80,7 @@ MESSAGE_ORDER = (
 )
 MESSAGES_ORDER = (
     "def messages_from_items(items: list[dict],",
-    'write_tools: frozenset[str] = frozenset({"boss_hr_greet"})) -> tuple[ChatMessage, ...]:',
+    'write_tools: frozenset[str] = frozenset({"boss_hr_greet", "boss_hr_resume"})) -> tuple[ChatMessage, ...]:',
     "marker = item.get(ANTHROPIC_CONTINUATION_FIELD)",
     'batch_assistant_id = item.get("toolBatchAssistantItemId")',
     "content=wire_text(model_result_for_item(p, write_tools=write_tools)),",

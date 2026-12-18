@@ -717,18 +717,14 @@ class TurnRunner:
         # CLI_ARGUMENT_ERROR 表示子进程从未启动：既不把结果说成可能已生效（终态按
         # 未执行结算），也要暂停本回合让操作者看到原因，不能由模型自行重试。
         unstarted = (result.error or {}).get("code") == "CLI_ARGUMENT_ERROR" and result.cli_schema_version is None
-        # 仅用输出层的严格布尔未知标记收紧已派发写的处置；从不以 false、
-        # 可重放提示或深层平台诊断覆盖本地未知事实，也不据此放行重试。
-        details = (result.error or {}).get("details")
-        reported_unknown = (result.cli_schema_version is not None and isinstance(details, dict)
-                            and details.get("outcome_unknown") is True)
-        if not result.ok and (pause or unstarted or (name in self.approval_required and reported_unknown)
-                              or (name in self.approval_required and (result.error or {}).get("code") not in {"INVALID_PARAM", "CANCELLED"})):
+        if not result.ok and (pause or unstarted
+                              or (name in self.approval_required
+                                  and (result.error or {}).get("code") not in {"INVALID_PARAM", "CANCELLED"})):
             self._blocked = result
+        # 已批准并派发的审批工具一旦失败，外部状态可能已经改变：不依赖错误码白名单
+        # 或上游自报的未知标记；唯一例外是确认子进程未启动的 CLI_ARGUMENT_ERROR。
         unknown = (dispatched and name in self.approval_required and not result.ok
-                   and not unstarted and (reported_unknown or (result.error or {}).get("code") in {
-                       "CANCELLED", "TOOL_TIMEOUT", "TOOL_ERROR", "CLI_ERROR", "CLI_CONTRACT_ERROR", "CLI_OUTPUT_LIMIT", "INVALID_ENVELOPE",
-                       "GREET_RESULT_UNKNOWN", "ACTION_UNCONFIRMED", "CLI_ARGUMENT_ERROR"}))
+                   and not unstarted)
         execution_state = ("not_executed" if prepared.policy_denied or prepared.dispatch_persistence_failed
                            or prepared.cancelled_before_dispatch or prepared.invalid is not None
                            or prepared.handler is None or unstarted
