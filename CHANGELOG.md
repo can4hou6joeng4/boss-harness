@@ -1,3 +1,10 @@
+## 0.2.0-rc.1384 - 2026-12-21
+
+- 双向审批请求登记后复查已裁决状态（[Issue #4805](https://github.com/can4hou6joeng4/boss-harness/issues/4805)）：`ApplicationService._notify_runner` 在 `item/tool/requestApproval` 写出并登记 `_server_approvals` 后，调用新增的 `TurnRunner.approval_settled` 复查；若执行器已裁决、已过期、已取消或等待项已清理，就立即摘除映射并取消待答服务端请求，避免请求最长滞留到审批超时。复查只在既有 `_approval_lock` 下读取状态，不写裁决、不唤醒等待方，也不把撤销请求当成批准；既有拒绝、超时、取消、结果未知、重复响应和执行中回执语义保持不变。
+- 回归与文档：`scripts/check_approval.py` 扩至 101 项结构、109 项行为，用事件闸门覆盖映射登记前、登记后复查前两个裁决时序，以及完成回调注册前的立即批准 / 拒绝、无效响应、客户端取消、审批超时、等待中中断、相同 / 相反重复裁决、结果未知与 pending 请求 / 映射 / 待审批索引无泄漏；在隔离归档副本移除登记后复查时，行为检查按预期捕获残留服务端请求。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_approval.py`、全部 `scripts/check_approval*.py`、全部 `scripts/check_session*.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`。检查使用临时工作区、合成工具与 `provider=none` 事件闸门，不访问真实模型、招聘 CLI、招聘平台或凭据。
+- 源码候选更新为 npm `0.2.0-rc.1384` 和 Python `0.2.0rc1384`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1379 - 2026-12-21
 
 - 登录选择单选组采用完整的 WAI-ARIA 键盘模型（[Issue #4821](https://github.com/can4hou6joeng4/boss-harness/issues/4821)）：`LoginChoice.tsx` 的 `role="radiogroup"` 现在只有一个 roving Tab 停靠点，方向键与 Home / End 同步移动 DOM 焦点和 `aria-checked`；Enter / 空格提交当前聚焦项而不是旧选择，数字键快捷方式、IME、重复按键、忙碌态与 `dismiss` 例外保持。选择后的 180 ms 过渡态与后续忙碌态把焦点交给可见的 `role="status"` 文案，结算时仅在焦点落到页面根部时回到状态说明；「登录选项」触发器保持挂载并改用动态 `aria-expanded`、`aria-haspopup="dialog"` 与指向实际存在面板的 `aria-controls`，选择面板声明 `role="dialog"`，展开 / 收起、Esc、焦点返回、重复打开与外部指针关闭均有真实组件 DOM 回归。登录状态机、平台调用与网络边界不变。

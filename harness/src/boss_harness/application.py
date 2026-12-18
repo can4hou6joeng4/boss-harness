@@ -4281,6 +4281,10 @@ class ApplicationService:
         request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)
         approval_id = payload["approvalId"]
         self._server_approvals[approval_id] = request.id
+        if job["runner"].approval_settled(approval_id):
+            self._server_approvals.pop(approval_id, None)
+            self.server.cancel_request(request.id)
+            return
         def completed(future: Any) -> None:
             self._server_approvals.pop(approval_id, None)
             try:
