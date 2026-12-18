@@ -2,6 +2,8 @@
 """核对 Anthropic Messages 流状态机的块索引、顺序、终止前提与错误收敛。
 
 `AnthropicProvider._stream_once` 把官方 SDK 的事件流映射成 StreamEvent：
+`message_start` 与 `message_delta` 必须各出现一次，`message_start` 先于内容块与停止事件，
+`message_delta` 先于 `message_stop`；重复、缺失或乱序按协议错误失败关闭；
 内容块索引必须是非负整数且按顺序开始，关闭事件只能针对尚未关闭的已开始块，
 `message_stop` 前所有已开始块都必须关闭；`message_delta` 之后不得再出现内容块事件，
 正常完成必须带有效的停止原因；增量类型必须匹配活动块；
@@ -86,20 +88,43 @@ ABORT = (
     '                    yield StreamEvent(type="error", reason="aborted", error="请求已取消")',
     "                    if self._abort_requested:",
 )
+LIFECYCLE = (
+    "        saw_message_start = False",
+    "        saw_message_delta = False",
+    "        saw_message_stop = False",
+)
+MESSAGE_START = (
+    '                    if kind == "message_start":',
+    "                        if saw_message_start:",
+    '                            raise ValueError("响应重复收到 message_start")',
+    "                        if block_types or saw_message_delta:",
+    '                            raise ValueError("message_start 晚于内容块或停止事件")',
+    "                        saw_message_start = True",
+    '                        message = getattr(event, "message", None)',
+)
 MESSAGE_STOP = (
     "                    if saw_message_stop:",
     '                        raise ValueError("message_stop 之后收到额外模型流事件")',
     "                    elif kind == \"message_stop\":",
+    "                        if not saw_message_start:",
+    '                            raise ValueError("message_stop 早于 message_start")',
+    "                        if not saw_message_delta:",
+    '                            raise ValueError("message_stop 早于 message_delta")',
     "                        saw_message_stop = True",
 )
 MESSAGE_DELTA = (
-    "        saw_message_delta = False",
     '                    elif kind == "message_delta":',
+    "                        if not saw_message_start:",
+    '                            raise ValueError("message_delta 早于 message_start")',
+    "                        if saw_message_delta:",
+    '                            raise ValueError("响应重复收到 message_delta")',
     "                        saw_message_delta = True",
     '                        delta = getattr(event, "delta", None)',
     '                        stop_reason = getattr(delta, "stop_reason", None)',
 )
 START = (
+    "                        if not saw_message_start:",
+    '                            raise ValueError("内容块事件早于 message_start")',
     "                        if saw_message_delta:",
     '                            raise ValueError("message_delta 之后收到内容块事件")',
     "                        index = _content_block_index(event)",
@@ -170,6 +195,8 @@ INPUT_DELTA = (
     '                                type="toolcall_delta",',
 )
 STOP = (
+    "                        if not saw_message_start:",
+    '                            raise ValueError("内容块事件早于 message_start")',
     "                        if saw_message_delta:",
     '                            raise ValueError("message_delta 之后收到内容块事件")',
     "                        index = _content_block_index(event)",
@@ -184,6 +211,8 @@ STOP = (
 ENDING = (
     "                if not saw_message_stop:",
     '                    raise ValueError("模型流未正常结束")',
+    "                if not saw_message_start:",
+    '                    raise ValueError("模型流缺少 message_start")',
     '                if any(index not in closed_blocks and value != "tool_use"',
     "                       for index, value in block_types.items()):",
     '                    raise ValueError("模型流存在未关闭的内容块")',
@@ -259,6 +288,7 @@ EVENT_BRANCHES = (
 )
 FINISH_ORDER = (
     "                if not saw_message_stop:",
+    "                if not saw_message_start:",
     '                if any(index not in closed_blocks and value != "tool_use"',
     "                if (not saw_message_delta or not isinstance(stop_reason, str)",
     '                stop_name = str(stop_reason or "")',
@@ -290,10 +320,45 @@ CACHE_ORDER = (
     '        if self.prompt_cache and task is not None and task.purpose == "turn":',
     "            kwargs = with_cache_breakpoints(kwargs)",
 )
+LIFECYCLE_ORDER = (
+    "        saw_message_start = False",
+    "        saw_message_delta = False",
+    "        saw_message_stop = False",
+    '                    if kind == "message_start":',
+    "                        if saw_message_start:",
+    '                            raise ValueError("响应重复收到 message_start")',
+    "                        if block_types or saw_message_delta:",
+    '                            raise ValueError("message_start 晚于内容块或停止事件")',
+    "                        saw_message_start = True",
+    '                        message = getattr(event, "message", None)',
+    '                    elif kind == "message_delta":',
+    "                        if not saw_message_start:",
+    '                            raise ValueError("message_delta 早于 message_start")',
+    "                        if saw_message_delta:",
+    '                            raise ValueError("响应重复收到 message_delta")',
+    "                        saw_message_delta = True",
+    '                        delta = getattr(event, "delta", None)',
+    '                        stop_reason = getattr(delta, "stop_reason", None)',
+    '                    elif kind == "message_stop":',
+    "                        if not saw_message_start:",
+    '                            raise ValueError("message_stop 早于 message_start")',
+    "                        if not saw_message_delta:",
+    '                            raise ValueError("message_stop 早于 message_delta")',
+    "                        saw_message_stop = True",
+    '                    elif kind == "content_block_start":',
+    "                        if not saw_message_start:",
+    '                            raise ValueError("内容块事件早于 message_start")',
+    '                    elif kind == "content_block_delta":',
+    "                        if not saw_message_start:",
+    '                    elif kind == "content_block_stop":',
+    "                        if not saw_message_start:",
+)
 PROBES = (
     ("reset", RESET),
     ("private", PRIVATE),
     ("abort", ABORT),
+    ("lifecycle", LIFECYCLE),
+    ("message_start", MESSAGE_START),
     ("message_stop", MESSAGE_STOP),
     ("message_delta", MESSAGE_DELTA),
     ("start", START),
@@ -635,12 +700,15 @@ def _check_structures() -> int:
     if body.count('raise ValueError("message_delta 之后收到内容块事件")') != 3:
         raise ValueError("_stream_once 的三个内容块事件都必须在 message_delta 之后拒绝")
     checked += 1
+    if body.count('raise ValueError("内容块事件早于 message_start")') != 3:
+        raise ValueError("_stream_once 的三个内容块事件都必须在 message_start 之后")
+    checked += 1
     for name, fragments in PROBES:
         for fragment in fragments:
             if fragment not in body:
                 raise ValueError(f"_stream_once 的 {name} 分支缺少：{fragment}")
             checked += 1
-    for order in (CACHE_ORDER, EVENT_BRANCHES, FINISH_ORDER, EXCEPTION_ORDER):
+    for order in (CACHE_ORDER, LIFECYCLE_ORDER, EVENT_BRANCHES, FINISH_ORDER, EXCEPTION_ORDER):
         position = -1
         for fragment in order:
             index = body.find(fragment, position + 1)
@@ -1306,6 +1374,71 @@ def _termination_checks() -> int:
     return checked
 
 
+def _lifecycle_checks() -> int:
+    checked = 0
+    cases = (
+        ("重复 message_start",
+         [_message_start(100, 1), _message_start(2, 99),
+          _message_delta("max_tokens", output_tokens=50), _message_stop()]),
+        ("内容块后重复 message_start",
+         [_message_start(100, 1), _block(0, _text("a")), _block_stop(0),
+          _message_start(2, 99), _message_delta("end_turn", output_tokens=5),
+          _message_stop()]),
+        ("重复 message_delta",
+         [_message_start(100, 1), _message_delta("max_tokens", output_tokens=50),
+          _message_delta("end_turn", output_tokens=5), _message_stop()]),
+        ("重复 message_delta 不产生工具终态",
+         [_message_start(100, 1), _block(0, _tool()), _delta(0, _input_delta('{"x":1}')),
+          _block_stop(0), _message_delta("tool_use", output_tokens=50),
+          _message_delta("end_turn", output_tokens=5), _message_stop()]),
+        ("缺失 message_start",
+         [_message_delta("max_tokens", input_tokens=99, output_tokens=50), _message_stop()]),
+        ("迟到 message_delta",
+         [_message_start(100, 1), _message_stop(),
+          _message_delta("end_turn", output_tokens=5)]),
+        ("message_delta 早于 message_start",
+         [_message_delta("max_tokens", output_tokens=50), _message_start(100, 1),
+          _message_stop()]),
+        ("message_stop 早于 message_start",
+         [_message_stop(), _message_start(100, 1),
+          _message_delta("end_turn", output_tokens=5)]),
+        ("message_stop 早于 message_delta",
+         [_message_start(100, 1), _message_stop()]),
+        ("内容块早于 message_start",
+         [_block(0, _text("x")), _block_stop(0), _message_start(100, 1),
+          _message_delta("max_tokens", output_tokens=50), _message_stop()]),
+    )
+    for label, events in cases:
+        provider, result = _run(events)
+        error = _last_error(result)
+        types_seen = _types(result)
+        checked += _expect_value(
+            (error.reason, error.error, error.error_info,
+             "done" in types_seen, "toolcall_end" in types_seen,
+             any(event.message is not None for event in result),
+             any(event.reason in {"stop", "length", "tool_use"} for event in result),
+             provider._last_error_retryable, provider._last_error_retry_after),
+            ("error", "模型流处理异常（ValueError）", None,
+             False, False, False, False, False, None),
+            label,
+        )
+
+    for label, events in cases:
+        stream_events, requests, budget, waits = _run_stream([events, _success_events()])
+        error = stream_events[-1]
+        types_seen = _types(stream_events)
+        checked += _expect_value(
+            (requests, waits, budget.remaining, budget.reserve_calls,
+             error.type, error.reason, error.error, error.error_info,
+             "done" in types_seen, "retry_start" in types_seen, "retry_end" in types_seen,
+             any(event.message is not None for event in stream_events)),
+            (1, [], 3, 0, "error", "error", "模型流处理异常（ValueError）", None,
+             False, False, False, False),
+            f"{label}不自动重试且不耗恢复预算",
+        )
+    return checked
+
+
 def _retry_stream_checks() -> int:
     checked = 0
     for label, headers, raw in (
@@ -1403,6 +1536,7 @@ def _behavior_checks() -> int:
     checked += _request_checks()
     checked += _protocol_error_checks()
     checked += _termination_checks()
+    checked += _lifecycle_checks()
     checked += _retry_stream_checks()
     return checked
 

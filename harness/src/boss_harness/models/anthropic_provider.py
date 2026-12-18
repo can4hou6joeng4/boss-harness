@@ -447,6 +447,7 @@ class AnthropicProvider:
         stop_reason: str | None = None
         stop_name = ""
         stop_error: StreamEvent | None = None
+        saw_message_start = False
         saw_message_delta = False
         saw_message_stop = False
         request_has_private = any(
@@ -505,6 +506,11 @@ class AnthropicProvider:
                         raise ValueError("message_stop 之后收到额外模型流事件")
                     kind = getattr(event, "type", "")
                     if kind == "message_start":
+                        if saw_message_start:
+                            raise ValueError("响应重复收到 message_start")
+                        if block_types or saw_message_delta:
+                            raise ValueError("message_start 晚于内容块或停止事件")
+                        saw_message_start = True
                         message = getattr(event, "message", None)
                         start_usage = getattr(message, "usage", None)
                         if start_usage is not None:
@@ -514,6 +520,10 @@ class AnthropicProvider:
                                     usage[field] = value
                                     usage_seen.add(field)
                     elif kind == "message_delta":
+                        if not saw_message_start:
+                            raise ValueError("message_delta 早于 message_start")
+                        if saw_message_delta:
+                            raise ValueError("响应重复收到 message_delta")
                         saw_message_delta = True
                         delta = getattr(event, "delta", None)
                         stop_reason = getattr(delta, "stop_reason", None)
@@ -525,8 +535,14 @@ class AnthropicProvider:
                                     usage[field] = value
                                     usage_seen.add(field)
                     elif kind == "message_stop":
+                        if not saw_message_start:
+                            raise ValueError("message_stop 早于 message_start")
+                        if not saw_message_delta:
+                            raise ValueError("message_stop 早于 message_delta")
                         saw_message_stop = True
                     elif kind == "content_block_start":
+                        if not saw_message_start:
+                            raise ValueError("内容块事件早于 message_start")
                         if saw_message_delta:
                             raise ValueError("message_delta 之后收到内容块事件")
                         index = _content_block_index(event)
@@ -602,6 +618,8 @@ class AnthropicProvider:
                             started_tools.add(index)
                             yield StreamEvent(type="toolcall_start", content_index=index)
                     elif kind == "content_block_delta":
+                        if not saw_message_start:
+                            raise ValueError("内容块事件早于 message_start")
                         if saw_message_delta:
                             raise ValueError("message_delta 之后收到内容块事件")
                         index = _content_block_index(event)
@@ -651,6 +669,8 @@ class AnthropicProvider:
                                 delta=fragment,
                             )
                     elif kind == "content_block_stop":
+                        if not saw_message_start:
+                            raise ValueError("内容块事件早于 message_start")
                         if saw_message_delta:
                             raise ValueError("message_delta 之后收到内容块事件")
                         index = _content_block_index(event)
@@ -672,6 +692,8 @@ class AnthropicProvider:
                             closed_tool_blocks.add(index)
                 if not saw_message_stop:
                     raise ValueError("模型流未正常结束")
+                if not saw_message_start:
+                    raise ValueError("模型流缺少 message_start")
                 if any(index not in closed_blocks and value != "tool_use"
                        for index, value in block_types.items()):
                     raise ValueError("模型流存在未关闭的内容块")

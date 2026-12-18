@@ -1,3 +1,9 @@
+## 0.2.0-rc.1318 - 2026-12-18
+
+- Anthropic 生命周期事件严格校验（[Issue #4834](https://github.com/can4hou6joeng4/boss-harness/issues/4834)）：`AnthropicProvider._stream_once()` 现在要求 `message_start` 与 `message_delta` 各出现一次且顺序合法：`message_start` 先于内容块与停止事件，`message_delta` 位于 `message_stop` 前；重复、缺失或乱序事件不会覆盖已记录的停止原因与用量，并按既有脱敏 `error` 事件失败关闭，不产出 `done`、`toolcall_end` 或正常终止消息，不触发自动重试，也不消耗共享恢复预算。保留 #4816 的未关闭内容块、停止原因与 `message_stop` 后额外事件校验，合法文本 / thinking / tool_use 流不变。
+- 回归与文档：`scripts/check_anthropic_provider.py` 扩至 232 项，`scripts/check_anthropic_stream.py` 扩至 236 项结构、212 项行为，使用假 SDK 与合成事件覆盖重复 `message_start` / `message_delta`、缺失 `message_start`、迟到 `message_delta` 及内容块 / 停止事件先于 `message_start` 等场景，并断言不覆盖停止原因与用量；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_anthropic_provider.py`（232 项）、`scripts/check_anthropic_stream.py`（236 项结构、212 项行为）、`scripts/check_retry.py`（178 项）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过；未运行完整 367 项 `npm run check`。仅使用假 SDK、合成事件与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+
 ## 0.2.0-rc.1317 - 2026-12-18
 
 - OpenAI 正常完成流结束事件去重（[Issue #4831](https://github.com/can4hou6joeng4/boss-harness/issues/4831)）：`OpenAIResponsesProvider._stream_once()` 此前已在 `response.output_item.done` 为文本 / 思考项发出 `text_end` / `thinking_end`，又会在 `response.completed` / `response.incomplete` 遍历终态输出时对同一 `output_index` 重复发出结束事件，破坏 `start → delta* → end` 的单终态契约。现在终态补齐逻辑仅在输出项尚未关闭时发出结束事件；缺少完成项的兼容路径仍由终态补齐唯一结束事件，已由完成项收尾的块不再重复结束；撤回块、混合输出、工具调用身份与参数、失败 / 取消边界及终态一致性校验保持不变。
