@@ -13,6 +13,7 @@ import re
 import socket
 from typing import Literal
 
+from boss_harness.models.secret import redact_secrets
 from boss_harness.models.types import ModelErrorInfo
 
 
@@ -188,10 +189,14 @@ def _safe_provider_code(error: object) -> str | None:
     payload = _error_payload(error)
     for field in ("code", "type"):
         value = _field(payload, field)
-        if type(value) is str and _PROVIDER_CODE.fullmatch(value):
-            return value
         if field == "code" and type(value) is int and value == 1308:
-            return str(value)
+            value = str(value)
+        if type(value) is not str:
+            continue
+        if redact_secrets(value) != value:
+            return None
+        if _PROVIDER_CODE.fullmatch(value):
+            return value
     return None
 
 
