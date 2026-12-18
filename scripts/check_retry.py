@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.models.retry import (  # noqa: E402
     MAX_RETRY_DELAY_SECONDS,
     _MAX_RETRY_BASE_MS,
+    retry_aborted_before_attempt,
     retry_aborted_before_attempt_event,
     retry_after_seconds,
     retry_delay,
@@ -95,6 +96,10 @@ EVENT_FRAGMENTS = (
     "def retry_aborted_before_attempt_event(attempt: int) -> StreamEvent:",
     'return StreamEvent(type="retry_end", attempt=attempt, reason="aborted",',
     'error=f"已在退避等待中停止，第 {attempt} 次尝试未发起")',
+    "def retry_aborted_before_attempt(event: StreamEvent) -> bool:",
+    'return (event.type == "retry_end" and type(event.attempt) is int and event.attempt > 0',
+    'and event.reason == "aborted"',
+    'and event.error == f"已在退避等待中停止，第 {event.attempt} 次尝试未发起")',
     "def with_retry_outcome(events: Iterator[StreamEvent]) -> Iterator[StreamEvent]:",
     "yield from _retry_outcome(events)",
     'close = getattr(events, "close", None)',
@@ -275,6 +280,22 @@ def _behavior_checks() -> int:
     checked += _expect_value((aborted.type, aborted.attempt, aborted.reason,
                               "第 2 次" in aborted.error), ("retry_end", 2, "aborted", True),
                              "取消事件")
+    checked += _expect_value(retry_aborted_before_attempt(aborted), True, "取消事件识别")
+    for label, event in (
+        ("非 retry_end", StreamEvent(type="error", attempt=2, reason="aborted",
+                                     error=aborted.error)),
+        ("非 aborted", StreamEvent(type="retry_end", attempt=2, reason="error",
+                                   error=aborted.error)),
+        ("说明不符", StreamEvent(type="retry_end", attempt=2, reason="aborted",
+                                 error="已在退避等待中停止，第 2 次尝试已发起")),
+        ("零次", StreamEvent(type="retry_end", attempt=0, reason="aborted",
+                             error="已在退避等待中停止，第 0 次尝试未发起")),
+        ("布尔次数", StreamEvent(type="retry_end", attempt=True, reason="aborted",
+                                 error="已在退避等待中停止，第 True 次尝试未发起")),
+        ("文本次数", StreamEvent(type="retry_end", attempt="2", reason="aborted",
+                                 error="已在退避等待中停止，第 2 次尝试未发起")),
+    ):
+        checked += _expect_value(retry_aborted_before_attempt(event), False, label)
 
     # 补发：成功补 success，错误补失败原因并透传，已有 retry_end 不重复补发。
     success = [retry_start_event(1, 3, 0.5, "boom"), StreamEvent(type="text", text="hi")]

@@ -132,6 +132,7 @@ _PROJECTION_PAYLOAD_KEYS = {
     "task_phase": ("taskId", "turnId", "ownerKind", "phase", "status", "attempt",
                    "restartLimit", "recoveryReason", "resumePolicy"),
     "tool_batch": ("turnId", "taskId"),
+    "model_attempt": ("turnId",),
     "context_edit": ("targetItemId",),
     "context_checkpoint": ("throughTurnId",),
     "leaf": ("targetId",),

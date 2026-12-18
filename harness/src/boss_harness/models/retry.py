@@ -129,6 +129,13 @@ def retry_aborted_before_attempt_event(attempt: int) -> StreamEvent:
                        error=f"已在退避等待中停止，第 {attempt} 次尝试未发起")
 
 
+def retry_aborted_before_attempt(event: StreamEvent) -> bool:
+    """识别「退避中取消、下一次尝试尚未发起」的固定收尾事件。"""
+    return (event.type == "retry_end" and type(event.attempt) is int and event.attempt > 0
+            and event.reason == "aborted"
+            and event.error == f"已在退避等待中停止，第 {event.attempt} 次尝试未发起")
+
+
 def with_retry_outcome(events: Iterator[StreamEvent]) -> Iterator[StreamEvent]:
     """在一段已发过 retry_start 的流里补一条 retry_end。
 

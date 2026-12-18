@@ -24,6 +24,9 @@ MODULE = "harness/src/boss_harness/agent.py"
 CONSTANT_FRAGMENTS = (
     "MAX_TOOL_ROUNDS = DEFAULT_MAX_MODEL_REQUESTS",
     "DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300.0",
+    "MODEL_ATTEMPT_ERROR_CHARS = 300",
+    "MAX_MODEL_ATTEMPT_RECORDS = 32",
+    "Notify = Callable[[str, dict[str, Any] | None], dict[str, Any] | None]",
     'N_TURN_STARTED = "turn/started"',
     'N_AGENT_MESSAGE_DELTA = "agentMessage/delta"',
     'N_AGENT_THINKING_DELTA = "agentThinking/delta"',
@@ -73,13 +76,23 @@ STREAM_FRAGMENTS = (
     "self.last_stream_output_observed = False",
     "def ensure_entry() -> Entry:",
     'self.notify(N_ITEM_STARTED, {"threadId": thread_id, "itemId": entry.id, "kind": "agentMessage"})',
+    'def attempt_error_text(message: object) -> str:',
+    "return wire_text(self.safe_error(message))[:MODEL_ATTEMPT_ERROR_CHARS]",
+    "def record_retry(state: dict[str, Any] | None, message: object,",
+    '"result": "retry",',
+    "def confirm_retry_end(event: Any, event_id: str | None) -> None:",
+    "if retry_aborted_before_attempt(event):",
+    'def end_retry(attempt: int, reason: str, final_error: str = "") -> str | None:',
+    "return notify_event(N_MODEL_RETRY_ENDED, payload)",
     "if retry_pending is None:\n                return",
     'payload = {"threadId": thread_id, "turnId": self.turn_id, "attempt": attempt,',
     'payload["reason"] = "aborted" if reason == "aborted" else "error"',
     "self.safe_error(final_error) if final_error else \"\"",
     "if event.type == \"retry_start\":",
     '"errorMessage": self.safe_error(event.error) if event.error else ""',
+    "if event.type == \"retry_end\":",
     'if event.type.startswith(("text_", "thinking_", "toolcall_")):',
+    "if pending_attempt is not None:\n                    promote_pending(received_at)",
     'output_budget.account(("thinking", event.content_index), event.delta)',
     'output_budget.account(("text", event.content_index), event.delta)',
     'output_budget.reconcile(("thinking", event.content_index), event.text)',
@@ -89,10 +102,17 @@ STREAM_FRAGMENTS = (
     "error = self.safe_error(event.error or \"未知错误\")",
     "if isinstance(info, ModelErrorInfo) and info.provider == self.config.provider:",
     "error = f\"{error}（传输诊断：{diagnostic}）\"",
-    "if self.cancelled():\n                interrupted = True\n            else:\n                error = self.safe_error(exc)",
+    "if self.cancelled():\n                interrupted = True",
+    "if current_attempt is None and pending_attempt is not None:\n                    promote_pending()",
+    "error = self.safe_error(exc)",
     "close = getattr(stream, \"close\", None)",
-    "end_retry(retry_pending, \"aborted\" if stopped else \"error\", \"\" if stopped else (error or \"\"))",
+    "completed_event_id = end_retry(\n                    retry_pending, \"aborted\" if stopped else \"error\", \"\" if stopped else (error or \"\"))",
     "interrupted = interrupted or self.cancelled() or (assistant is not None and assistant.stop_reason == \"aborted\")",
+    "retry_terminal_error = (current_attempt is not None",
+    "missing_done = (not interrupted and error is None and assistant is None",
+    'if current_attempt is not None:',
+    'attempt_result = "incomplete"',
+    'Entry(type="model_attempt", payload=attempt_payload)',
     'error = "模型流未返回完成事件，请重试"',
     'error = "模型返回失败状态"',
     'self.last_stream_error.code == "CONTEXT_OVERFLOW")',
@@ -137,11 +157,13 @@ from boss_harness import agent  # noqa: E402
 from boss_harness.agent import summarize_result, tool_source  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
+from boss_harness.models.retry import retry_aborted_before_attempt_event  # noqa: E402
 from boss_harness.models.types import (  # noqa: E402
-    AssistantMessage, StreamEvent, TextBlock, ToolCallBlock, ToolSpec)
+    AssistantMessage, ModelRequest, StreamEvent, TextBlock, ToolCallBlock, ToolSpec, Usage, UserMessage)
 from boss_harness.session import SessionStore  # noqa: E402
 from boss_harness.tool_schema import canonical_schema, validated_arguments  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
+from boss_harness.usage import summarize_usage  # noqa: E402
 
 
 def _expect_value(actual, expected, label: str) -> int:
@@ -182,6 +204,319 @@ class _TurnProvider:
         yield StreamEvent(type="text_delta", content_index=0, delta="done")
         yield StreamEvent(type="done", reason="stop",
                           message=AssistantMessage(blocks=(TextBlock(text="done"),), stop_reason="stop"))
+
+
+class _RecordingNotifier:
+    """给重试通知返回稳定 eventId，便于核对审计条目的关联关系。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict, str]] = []
+
+    def __call__(self, method: str, params: dict | None = None) -> dict:
+        event_id = f"probe-event-{len(self.calls) + 1}"
+        self.calls.append((method, dict(params or {}), event_id))
+        return {"params": {"eventId": event_id}}
+
+    def retry_calls(self) -> list[tuple[str, dict, str]]:
+        return [call for call in self.calls if call[0].startswith("model/retry")]
+
+
+class _ScriptedProvider:
+    id = "probe"
+
+    def __init__(self, events_factory) -> None:
+        self.events_factory = events_factory
+        self.pulls = 0
+        self.requests: list[ModelRequest] = []
+
+    def stream(self, request: ModelRequest):
+        self.requests.append(request)
+
+        def events():
+            for event in self.events_factory():
+                self.pulls += 1
+                yield event
+
+        return events()
+
+
+def _done(text: str, *, usage: Usage | None = None, stop_reason: str = "stop") -> StreamEvent:
+    return StreamEvent(
+        type="done", reason=stop_reason,
+        message=AssistantMessage(blocks=(TextBlock(text=text),), stop_reason=stop_reason, usage=usage))
+
+
+def _stream_case(events_factory, *, cancel: threading.Event | None = None) -> dict:
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("probe")["id"]
+        store.record_turn(thread_id, "turn-probe", "running")
+        cancel = cancel or threading.Event()
+        provider = _ScriptedProvider(events_factory)
+        notifier = _RecordingNotifier()
+        runner = agent.TurnRunner(
+            sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=cancel),
+            handlers={}, provider=provider,
+            config=ModelConfig(provider="openai", model="probe-model"),
+            notify=notifier, max_model_requests=2)
+        runner.turn_id = "turn-probe"
+        runner._cancel = cancel
+        runner.append_user(thread_id, "probe input")
+        request = ModelRequest(model="probe-model", system="system",
+                               messages=runner.history(thread_id))
+        result = runner._stream_round(thread_id, request, "batch-probe")
+        entries = store.read_entries(thread_id)
+        return {
+            "result": result,
+            "entries": entries,
+            "attempts": [entry["payload"] for entry in entries
+                         if entry.get("type") == "model_attempt"],
+            "model_errors": [entry["payload"] for entry in entries
+                             if entry.get("type") == "model_error"],
+            "model_usage": [entry["payload"] for entry in entries
+                            if entry.get("type") == "model_usage"],
+            "items": store.read_items(thread_id),
+            "history": runner.history(thread_id),
+            "usage": summarize_usage(entries),
+            "notifier": notifier,
+            "provider": provider,
+            "dumped": json.dumps(entries, ensure_ascii=False),
+        }
+
+
+def _attempt_behavior() -> int:
+    checked = 0
+
+    # 普通成功：单条 attempt 关联助手条目与 usage，不入模型历史、不计请求次数。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="text_delta", content_index=0, delta="answer"),
+        _done("answer", usage=Usage(input=12, output=3, cache_read=1, cache_write=2)),
+    ])
+    attempt = out["attempts"][0]
+    checked += _expect_value(
+        (out["result"][0] is not None, out["result"][1], out["result"][2],
+         isinstance(out["result"][3], str)),
+        (True, None, False, True), "普通成功返回")
+    checked += _expect_value(
+        {key for key in attempt if key != "errorMessage"},
+        {"turnId", "requestFingerprint", "attempt", "provider", "model", "result",
+         "stopReason", "outputObserved", "durationMs", "assistantItemId", "eventId", "usage"},
+        "普通成功字段集")
+    checked += _expect_value(
+        (attempt["turnId"], attempt["attempt"], attempt["provider"], attempt["model"],
+         attempt["result"], attempt["stopReason"], attempt["outputObserved"],
+         attempt["eventId"], type(attempt["durationMs"]) is int, attempt["durationMs"] >= 0,
+         len(attempt["requestFingerprint"]) == 64,
+         all(char in "0123456789abcdef" for char in attempt["requestFingerprint"]),
+         attempt["assistantItemId"] == out["result"][3],
+         attempt["usage"]),
+        ("turn-probe", 1, "openai", "probe-model", "success", "stop", True,
+         None, True, True, True, True, True,
+         {"input": 12, "output": 3, "cache_read": 1, "cache_write": 2, "reasoning": None}),
+        "普通成功审计字段")
+    checked += _expect_value(
+        (all("model_attempt" != entry.get("type") for entry in out["items"]),
+         [(type(message).__name__,
+           message.text() if isinstance(message, AssistantMessage) else message.text)
+          for message in out["history"]],
+         out["usage"]["totals"]["requests"], len(out["model_usage"])),
+        (True, [("UserMessage", "probe input"), ("AssistantMessage", "answer")], 1, 1),
+        "尝试不入历史与用量")
+
+    # 重试后成功：失败尝试关联 retryStarted，成功尝试优先关联 retryEnded。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="retry_start", attempt=2, max_attempts=3, delay_ms=0,
+                    error="HTTP 429 Authorization: Bearer retry-secret-token"),
+        StreamEvent(type="retry_end", attempt=2, reason="success"),
+        StreamEvent(type="text_delta", content_index=0, delta="recovered"),
+        _done("recovered", usage=Usage(input=4, output=2)),
+    ])
+    retry_calls = out["notifier"].retry_calls()
+    first, second = out["attempts"]
+    checked += _expect_value(
+        (len(out["attempts"]), [item["attempt"] for item in out["attempts"]],
+         [item["result"] for item in out["attempts"]],
+         [item["eventId"] for item in out["attempts"]]),
+        (2, [1, 2], ["retry", "success"],
+         [retry_calls[0][2], retry_calls[1][2]]), "重试成功审计序列")
+    checked += _expect_value(
+        ([call[0] for call in retry_calls],
+         retry_calls[1][1].get("success"), retry_calls[1][1].get("attempt")),
+        (["model/retryStarted", "model/retryEnded"], True, 2), "重试事件配对")
+    checked += _expect_value(
+        (first["outputObserved"], "retry-secret-token" not in first["errorMessage"],
+         "<redacted>" in first["errorMessage"],
+         second["outputObserved"], second["stopReason"],
+         second["assistantItemId"] == out["result"][3],
+         second["usage"], len(out["model_usage"]), out["usage"]["totals"]["requests"]),
+        (False, True, True, True, "stop", True,
+         {"input": 4, "output": 2, "cache_read": 0, "cache_write": 0, "reasoning": None},
+         1, 1), "重试后成功结算")
+    # 最终重试失败但流没有补 error 事件：仍按 retry_end(error) 结算真实终态。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="retry_start", attempt=2, max_attempts=2, delay_ms=0, error="first failure"),
+        StreamEvent(type="retry_end", attempt=2, reason="error", error="terminal failure"),
+    ])
+    checked += _expect_value(
+        (out["result"], [item["result"] for item in out["attempts"]],
+         [item["errorMessage"] for item in out["attempts"]],
+         [payload["message"] for payload in out["model_errors"]],
+         len(out["model_usage"])),
+        ((None, "terminal failure", False, None), ["retry", "error"],
+         ["first failure", "terminal failure"], ["terminal failure"], 0),
+        "重试耗尽无 error 事件")
+
+    # 退避中取消：已失败的第 1 次保留，即将发起的第 2 次不生成记录。
+    cancel = threading.Event()
+
+    def backoff_cancel():
+        yield StreamEvent(type="start")
+        yield StreamEvent(type="retry_start", attempt=2, max_attempts=2, delay_ms=5000,
+                          error="backoff failed")
+        cancel.set()
+        yield retry_aborted_before_attempt_event(2)
+
+    out = _stream_case(backoff_cancel, cancel=cancel)
+    retry_calls = out["notifier"].retry_calls()
+    checked += _expect_value(
+        (out["result"][2], out["result"][0], out["result"][1],
+         [item["attempt"] for item in out["attempts"]],
+         [item["result"] for item in out["attempts"]],
+         len(out["model_errors"]), len(out["model_usage"]),
+         retry_calls[-1][0], retry_calls[-1][1].get("reason"),
+         retry_calls[-1][1].get("finalError")),
+        (True, None, None, [1], ["retry"], 0, 0,
+         "model/retryEnded", "aborted",
+         "已在退避等待中停止，第 2 次尝试未发起"), "退避中取消不虚构下一次")
+
+    # 重试已实际发出后取消：保留该次 aborted 记录并绑定 retryEnded。
+    cancel = threading.Event()
+
+    def started_cancel():
+        yield StreamEvent(type="start")
+        yield StreamEvent(type="retry_start", attempt=2, max_attempts=2, delay_ms=0,
+                          error="first failed")
+        cancel.set()
+        yield StreamEvent(type="text_delta", content_index=0, delta="late")
+
+    out = _stream_case(started_cancel, cancel=cancel)
+    retry_calls = out["notifier"].retry_calls()
+    checked += _expect_value(
+        (out["result"][2], [item["attempt"] for item in out["attempts"]],
+         [item["result"] for item in out["attempts"]],
+         out["attempts"][-1]["errorMessage"], out["attempts"][-1]["outputObserved"],
+         out["attempts"][-1]["eventId"]),
+        (True, [1, 2], ["retry", "aborted"], "请求已取消", False, retry_calls[-1][2]),
+        "重试发起后取消保留 aborted")
+
+    # 请求前已取消：不生成任何尝试；首次推进后取消才记录一条 aborted。
+    cancel = threading.Event()
+    cancel.set()
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        _done("never", usage=Usage(input=1, output=1)),
+    ], cancel=cancel)
+    checked += _expect_value(
+        (out["result"][2], out["attempts"], out["provider"].pulls,
+         len(out["model_errors"]), len(out["model_usage"])),
+        (True, [], 0, 0, 0), "请求前取消不建档")
+
+    cancel = threading.Event()
+
+    def cancel_after_start():
+        yield StreamEvent(type="start")
+        cancel.set()
+        yield StreamEvent(type="text_delta", content_index=0, delta="late")
+
+    out = _stream_case(cancel_after_start, cancel=cancel)
+    checked += _expect_value(
+        (out["result"][2], len(out["attempts"]), out["attempts"][0]["result"],
+         out["attempts"][0]["errorMessage"], out["attempts"][0]["outputObserved"],
+         out["attempts"][0]["assistantItemId"], out["attempts"][0]["eventId"]),
+        (True, 1, "aborted", "请求已取消", False, None, None), "流开始后取消记录")
+
+    # 流未返回 done：结算为 incomplete，并保留部分输出的助手条目关联。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="text_delta", content_index=0, delta="partial"),
+    ])
+    attempt = out["attempts"][0]
+    checked += _expect_value(
+        (out["result"][1], out["result"][2], attempt["result"], attempt["stopReason"],
+         attempt["outputObserved"], attempt["errorMessage"],
+         attempt["assistantItemId"] == out["result"][3], len(out["model_errors"])),
+        ("模型流未返回完成事件，请重试", False, "incomplete", None, True,
+         "模型流未返回完成事件，请重试", True, 1), "缺少 done 结算")
+
+    # 长度截断：stopReason=length 与 incomplete 明确区分成功。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="done", reason="length",
+                    message=AssistantMessage(blocks=(TextBlock(text="cut"),), stop_reason="length",
+                                             usage=Usage(input=7, output=4))),
+    ])
+    attempt = out["attempts"][0]
+    checked += _expect_value(
+        (attempt["result"], attempt["stopReason"], attempt["outputObserved"],
+         attempt["assistantItemId"] == out["result"][3], attempt["usage"],
+         len(out["model_errors"])),
+        ("incomplete", "length", True, True,
+         {"input": 7, "output": 4, "cache_read": 0, "cache_write": 0, "reasoning": None}, 0),
+        "长度截断结算")
+
+    # 输出后错误：保留 outputObserved，错误脱敏后截到 300 码点，原始响应不落库。
+    long_error = "Authorization: Bearer attempt-secret-token " + "错" * 400
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="text_delta", content_index=0, delta="visible"),
+        StreamEvent(type="error", reason="error", error=long_error),
+    ])
+    attempt = out["attempts"][0]
+    checked += _expect_value(
+        (attempt["result"], attempt["stopReason"], attempt["outputObserved"],
+         len(attempt["errorMessage"]), "attempt-secret-token" not in attempt["errorMessage"],
+         "Bearer <redacted>" in attempt["errorMessage"],
+         attempt["assistantItemId"] == out["result"][3],
+         "attempt-secret-token" not in out["dumped"]),
+        ("error", None, True, 300, True, True, True, True),
+        "输出后错误脱敏与截断")
+
+    # 连续重试与 32 条上限：只保留最近 32 条已结算尝试。
+    def many_retries():
+        yield StreamEvent(type="start")
+        for attempt_number in range(2, 42):
+            yield StreamEvent(type="retry_start", attempt=attempt_number, max_attempts=41,
+                              delay_ms=0, error=f"failure-{attempt_number - 1}")
+        yield StreamEvent(type="retry_end", attempt=41, reason="success")
+        yield StreamEvent(type="text_delta", content_index=0, delta="ok")
+        yield _done("ok", usage=Usage(input=1, output=1))
+
+    out = _stream_case(many_retries)
+    attempts = out["attempts"]
+    checked += _expect_value(
+        (len(attempts), attempts[0]["attempt"], attempts[-1]["attempt"],
+         attempts[-1]["result"], all(item["result"] == "retry" for item in attempts[:-1]),
+         attempts[-1]["eventId"] == out["notifier"].retry_calls()[-1][2],
+         out["usage"]["totals"]["requests"]),
+        (32, 10, 41, "success", True, True, 1), "尝试记录上限与连续性")
+
+    # 纯工具调用没有文本 / 思考助手条目时仍记录尝试，但不伪造 assistantItemId。
+    call = ToolCallBlock(id="call-1", name="probe_search", arguments={"keyword": "x"})
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="done", reason="tool_use",
+                    message=AssistantMessage(blocks=(call,), stop_reason="tool_use",
+                                             usage=Usage(input=2, output=1))),
+    ])
+    attempt = out["attempts"][0]
+    checked += _expect_value(
+        (out["result"][3], attempt["result"], attempt["stopReason"],
+         attempt["outputObserved"], attempt["assistantItemId"]),
+        (None, "success", "tool_use", True, None), "纯工具调用尝试关联")
+    return checked
 
 
 def _run_turn(tool_name: str):
@@ -419,7 +754,8 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
     if "text[-actual_tail:]" not in module or "actual_tail = max(0," not in module:
         raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部并钳制零 / 负尾部预算")
-    return checked + 2 + _behavior_checks() + _tool_name_behavior() + _retry_redaction_behavior()
+    return (checked + 2 + _behavior_checks() + _attempt_behavior() + _tool_name_behavior()
+            + _retry_redaction_behavior())
 
 
 def main() -> int:

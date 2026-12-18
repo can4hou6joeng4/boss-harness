@@ -23,7 +23,7 @@ ENTRY = "harness/src/boss_harness/__main__.py"
 APP_CLIENT_INDEX = "packages/app-client/src/index.ts"
 FRAME_DEFAULT = re.compile(r"maxFrameBytes \?\?\s*(\d+(?:\s*\*\s*\d+)*)")
 QUEUE_DEFAULT = re.compile(r"maxQueuedBytes \?\?\s*(\d+(?:\s*\*\s*\d+)*)")
-EMITTERS = frozenset({"emit", "emit_until", "_emit_committed", "notify"})
+EMITTERS = frozenset({"emit", "emit_until", "_emit_committed", "notify", "notify_event"})
 METHOD_LITERAL = re.compile(r'method\s*(?:[!=]==?|:)\s*"([^"]+/[^"]*)"')
 PROTOCOL_DEFAULT = re.compile(r'protocolVersion\s*\?\?\s*"(\d+\.\d+\.\d+)"')
 WORKSPACE_IMPORT = re.compile(r'(?:from\s+|import\(\s*)"(@boss-harness/[^"]+)"')

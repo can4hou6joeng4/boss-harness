@@ -78,6 +78,12 @@ CLEAN_FRAGMENTS = (
     "del cleaned[field]",
     'del cleaned["approval"]',
 )
+PROJECTION_FRAGMENTS = (
+    "_PROJECTION_PAYLOAD_KEYS = {",
+    '"model_attempt": ("turnId",),',
+    "keys = _PROJECTION_PAYLOAD_KEYS.get(kind, ())",
+    "reduced = {key: payload[key] for key in keys if key in payload}",
+)
 BUILDER_FRAGMENTS = (
     "descriptor = open_private_file(path, os.O_RDWR | os.O_EXCL)",
     "os.close(descriptor)",
@@ -293,6 +299,7 @@ def check_snapshot_store() -> int:
     checked += _expect(LINE_FRAGMENTS, module, MODULE)
     checked += _expect(READ_FRAGMENTS, module, MODULE)
     checked += _expect(CLEAN_FRAGMENTS, module, MODULE)
+    checked += _expect(PROJECTION_FRAGMENTS, module, MODULE)
     checked += _expect(BUILDER_FRAGMENTS, module, MODULE)
     checked += _expect(WRITE_FRAGMENTS, module, MODULE)
     checked += _expect(ENTRY_FRAGMENTS, module, MODULE)
@@ -516,11 +523,14 @@ def _behavior_checks() -> int:
                                                          maximum=1),
                              "会话文件超过冻结快照读取上限", "源读取上限")
 
+    projection_source = _jsonl(
+        first,
+        _record("turn", "r2", {"turnId": "turn-2", "secret": "drop"}, parentId="i1"),
+        _record("model_attempt", "ma1", {"turnId": "turn-2", "attempt": 1,
+                                         "errorMessage": "drop"}),
+    )
     projected = read_projection_entries(
-        _jsonl(first, _record("turn", "r2", {"turnId": "turn-2", "secret": "drop"},
-                             parentId="i1")),
-        len(_jsonl(first, _record("turn", "r2", {"turnId": "turn-2", "secret": "drop"},
-                                  parentId="i1")).getvalue()))
+        projection_source, len(projection_source.getvalue()))
     checked += _expect_value(projected[0], {
         "id": "i1", "type": "item",
         "payload": {"kind": "message"},
@@ -529,6 +539,9 @@ def _behavior_checks() -> int:
                              "回合载荷保留")
     checked += _expect_value((projected[1]["parentId"], projected[1]["timestamp"]),
                              ("i1", "2026-01-01T00:00:00Z"), "回合父链与时间")
+    checked += _expect_value(projected[2], {
+        "id": "ma1", "type": "model_attempt", "payload": {"turnId": "turn-2"},
+    }, "模型尝试投影仅保留归属")
     cleaned = _clean_item_fields({"turnId": 1, "kind": "message", "approval": "x",
                                   "revises": 2, "toolBatchId": "batch-1"})
     checked += _expect_value(cleaned, {"kind": "message", "toolBatchId": "batch-1"},

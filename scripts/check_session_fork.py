@@ -35,6 +35,7 @@ SELECT_MARK = (
     "prefix = [entry for entry in entries[:cutoff + 1]",
     "owners = self._item_owners(entries)",
     'owners.get(entry["id"]) in included_turns',
+    'or (entry.get("type") == "model_attempt"\n                            and _record_id(entry["payload"].get("turnId")) in included_turns)',
     'raise ValueError("回合中仍有未收尾条目或审批，不能创建分支")',
     'raise ValueError("分支边界会拆开工具批次")',
 )
@@ -205,12 +206,16 @@ def _behavior_checks() -> int:
                                          "approval": {"approvalId": "ap-1",
                                                       "decision": "approved",
                                                       "toolName": "boss_hr_greet"}}, 6),
+            _record("model_attempt", "ma1", "i4", {"turnId": "turn-1", "attempt": 1,
+                                                    "result": "success"}, 7),
+            _record("model_attempt", "ma2", "ma1", {"turnId": "turn-2", "attempt": 1,
+                                                     "result": "retry"}, 8),
             _record("queue", "q1", "i4", {"id": "queued-1", "kind": "prompt",
-                                          "input": "继续", "status": "queued"}, 7),
+                                          "input": "继续", "status": "queued"}, 9),
             _record("task_phase", "p1", "q1", {"taskId": "turn-2", "ownerKind": "turn",
                                                "phase": "model_request", "attempt": 4,
-                                               "restartLimit": 1, "status": "completed"}, 8),
-            _record("leaf", "l1", "p1", {"targetId": "t2", "turnId": "turn-2"}, 9),
+                                               "restartLimit": 1, "status": "completed"}, 10),
+            _record("leaf", "l1", "p1", {"targetId": "t2", "turnId": "turn-2"}, 11),
         ], {"projectId": "proj-1", "projectIdTruncated": True, "titleTruncated": True,
             "lastTurn": {"turnId": "陈旧"}, "queueActiveItems": 9,
             "queueCounts": {"queued": 9}, "archived": True})
@@ -237,9 +242,13 @@ def _behavior_checks() -> int:
         checked += _expect_absent(header, ("lastTurn", "queueActiveItems", "queueCounts",
                                            "projectIdTruncated", "titleTruncated"), "派生字段")
         checked += _expect_value([row["id"] for row in body],
-                                 ["t1", "i1", "i2", "t2", "i3", "i4"], "复制前缀")
-        checked += _expect_value(sorted({row["type"] for row in body}), ["item", "turn"],
+                                 ["t1", "i1", "i2", "t2", "i3", "i4", "ma1", "ma2"], "复制前缀")
+        checked += _expect_value(sorted({row["type"] for row in body}),
+                                 ["item", "model_attempt", "turn"],
                                  "记录类型")
+        checked += _expect_value(
+            [row["payload"].get("turnId") for row in body if row["type"] == "model_attempt"],
+            ["turn-1", "turn-2"], "模型尝试按回合保留")
         checked += _expect_value(body[1]["payload"].get("threadId"), fork_id, "线程标识改写")
         checked += _expect_value(body[4]["payload"].get("threadId"), "other-session",
                                  "外部线程标识保留")
@@ -256,7 +265,7 @@ def _behavior_checks() -> int:
         checked += _expect_value(source_path.read_bytes(), source_bytes, "源日志只读")
         checked += _expect_value(source_path.stat().st_mtime_ns, source_mtime, "源日志时间不变")
         text = (sessions / f"{fork_id}.jsonl").read_text(encoding="utf-8")
-        checked += _expect_value(len(rows), 7, "副本记录数")
+        checked += _expect_value(len(rows), 9, "副本记录数")
         checked += _expect_value(text.endswith("\n"), True, "副本以换行结尾")
 
         # 选择较早回合：其后运行中的回合不进入前缀。
@@ -267,9 +276,18 @@ def _behavior_checks() -> int:
             _record("turn", "t2", "i1", {"turnId": "turn-2", "status": "running"}, 3),
             _record("item", "i2", "t2", {"kind": "message", "turnId": "turn-2",
                                          "status": "running"}, 4),
+            _record("model_attempt", "ma1-late", "i2", {"turnId": "turn-1", "attempt": 2,
+                                                         "result": "retry"}, 5),
+            _record("model_attempt", "ma2-late", "ma1-late", {"turnId": "turn-2", "attempt": 1,
+                                                               "result": "success"}, 6),
         ])
         fork, rows = _fork_rows(store, sessions, turn_id="turn-1")
-        checked += _expect_value([row["id"] for row in rows[1:]], ["t1", "i1"], "较早回合前缀")
+        checked += _expect_value([row["id"] for row in rows[1:]],
+                                 ["t1", "i1", "ma1-late"], "较早回合前缀")
+        checked += _expect_value(
+            [row["payload"].get("turnId") for row in rows[1:]
+             if row["type"] == "model_attempt"],
+            ["turn-1"], "较早回合模型尝试归属")
         checked += _expect_value(rows[0].get("forkedFromTurnId"), "turn-1", "较早回合来源")
         checked += _expect_error(lambda: store.fork_thread(_THREAD), missing_turn,
                                  "运行中回合")

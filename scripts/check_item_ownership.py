@@ -3,7 +3,7 @@
 
 两者是分支与历史判定的共同输入：归属决定迟到修订、旧记录工具调用回退、显式
 回合号优先级、无归属条目挂起与活动回合的清空；回合树决定父回合、首次出现顺序
-与条目尾部。分支投影、fork 前缀选择、分支列表与上下文读取都依赖这些结果，这里
+与条目尾部，模型尝试按显式回合号归属。分支投影、fork 前缀选择、分支列表与上下文读取都依赖这些结果，这里
 固定规则，避免重构后静默改变归属或父回合链，并直接调用两个入口核对归属与父回合。
 """
 
@@ -71,7 +71,7 @@ TREE_ORDER = (
     'owner = payload.get("turnId")',
     'elif kind == "item":',
     'owner = owners.get(entry["id"])',
-    'elif kind in {"task_phase", "tool_batch"}:',
+    'elif kind in {"task_phase", "tool_batch", "model_attempt"}:',
     'owner = payload.get("turnId", payload.get("taskId"))',
     "if isinstance(owner, str) and owner in known:",
     "if owner not in parent:",
@@ -188,6 +188,16 @@ def _behavior_checks() -> int:
               {"type": "tool_batch", "id": "b1", "payload": {"taskId": "t1"}},
               _turn("t2")]),
         ({"t1": None, "t2": "t1"}, ["t1", "t2"]), "任务与批次归属")
+    checked += _expect_value(
+        tree([_turn("t1"),
+              {"type": "model_attempt", "id": "m1", "payload": {"turnId": "t1"}},
+              _turn("t2")]),
+        ({"t1": None, "t2": "t1"}, ["t1", "t2"]), "模型尝试归属")
+    checked += _expect_value(
+        tree([_turn("t1"),
+              {"type": "model_attempt", "id": "m2", "payload": {"turnId": "ghost"}},
+              _turn("t2")]),
+        ({"t1": None, "t2": "t1"}, ["t1", "t2"]), "模型尝试未知归属跳过")
     checked += _expect_value(
         tree([_item("i1", kind="message", turnId="ghost"), _turn("t1")]),
         ({"t1": None}, ["t1"]), "未知归属跳过")

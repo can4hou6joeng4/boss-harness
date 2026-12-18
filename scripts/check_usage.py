@@ -324,6 +324,28 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         (skipped["turns"], skipped["totals"]["requests"]), ([], 0), "无效回合跳过")
 
+    attempt_only = summarize_usage(
+        [_entry("model_attempt", turnId="t1", attempt=1, provider="openai", model="m",
+                result="success", usage={"input": 100, "output": 10,
+                                         "cache_read": 0, "cache_write": 0})],
+        active_turn_ids={"t1"})
+    checked += _expect_value(
+        (attempt_only["turns"], attempt_only["summaryTasks"]["requests"],
+         attempt_only["totals"]["requests"], attempt_only["totals"]["outputTokens"]),
+        ([], 0, 0, 0), "模型尝试不生成用量桶")
+    mixed_attempts = summarize_usage([
+        _entry("model_usage", turnId="t1", **_usage()),
+        _entry("model_attempt", turnId="t1", attempt=1, provider="openai", model="model-a",
+               result="retry", usage={"input": 50, "output": 5}),
+        _entry("model_attempt", turnId="t2", attempt=1, provider="openai", model="model-b",
+               result="success", usage={"input": 70, "output": 7}),
+    ])
+    checked += _expect_value(
+        (len(mixed_attempts["turns"]), mixed_attempts["turns"][0]["requests"],
+         mixed_attempts["turns"][0]["outputTokens"], mixed_attempts["totals"]["requests"],
+         mixed_attempts["totals"]["outputTokens"]),
+        (1, 1, 10, 1, 10), "模型尝试不计入请求与用量")
+
     filtered = summarize_usage(
         [_entry("model_usage", turnId="t1", **_usage()),
          _entry("model_usage", turnId="t2", **_usage(output=99))],

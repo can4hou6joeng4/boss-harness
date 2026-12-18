@@ -1,3 +1,10 @@
+## 0.2.0-rc.1306 - 2026-12-18
+
+- 增加不入模型历史的 `model_attempt` 模型尝试审计条目（[Issue #4794](https://github.com/can4hou6joeng4/boss-harness/issues/4794)，[PR #4853](https://github.com/can4hou6joeng4/boss-harness/pull/4853)）：在 `_stream_round` 结算有界审计条目，记录 `turnId`、最终请求指纹、尝试序号、provider / model、`success` / `retry` / `error` / `aborted` / `incomplete`、`stopReason`、`outputObserved`、脱敏错误（300 码点截断）、耗时、可选 usage、`assistantItemId` 与全局事件 `eventId`；单轮最多保留最近 32 条。全局 `model/retryStarted` / `model/retryEnded` 仍为事件源，保留重试错误脱敏、退避中取消不伪造记录与请求前取消不建档；`model_attempt` 不进入模型历史、`read_items()` 或 `model_usage` 请求计数，fork、分支投影、归属与冻结快照按 `turnId` 跟随所属回合，JSON / Markdown / HTML 导出经固定字段白名单重新脱敏与截断。同步 [技术参考](docs/TECHNICAL_REFERENCE.md) 契约与检查说明；README 保持稳定事实与导航，不追加版本更新说明。
+- 协议检查登记：`scripts/check_protocol.py` 的 `EMITTERS` 纳入本地 `notify_event` 包装函数，使 `model/retryStarted` 与 `model/retryEnded` 的发送方静态核对继续生效，未放宽 `DYNAMIC_KERNEL_NOTIFICATIONS` 白名单。
+- 验证：当前分支通过 `python3 -m compileall -q harness/src scripts`、`check_protocol.py`、`check_versions.py`、`check_turn_stream.py`（161 项）、`check_retry.py`（189 项）、`check_usage.py`（165 项）、`check_session_fork.py`、`check_branch_projection.py`、`check_item_ownership.py`、`check_snapshot_store.py`、`check_export_json.py`（79 项）、`check_export_markdown.py`（199 项）、`check_export_html.py`（117 项）、`check_export_privacy.py`（350 项）、`check_context_estimate.py`、`check_errors.py`、`check_anthropic_provider.py`、`check_docs_links.py` 与 `git diff --check`；此前候选分支的完整远程 CI 通过 Python 3.10–3.14、`Source build`、`dependency-review` 与 GitGuardian，最终矩阵由本次 rebase 后的 PR 最新 head 复验。仅使用假 provider、合成事件与临时会话离线验证，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1306` 和 Python `0.2.0rc1306`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1305 - 2026-12-18
 
 - SQLite 损坏、缺列或锁定的索引修复备份不再阻断删除恢复与内核启动（[Issue #4828](https://github.com/can4hou6joeng4/boss-harness/issues/4828)）：`_purge_repair_backups()` 将连接、PRAGMA、schema 读取、事务、`VACUUM`、WAL checkpoint 等阶段的 `sqlite3.DatabaseError` 转换为可重试的固定 `ValueError`，失败时回滚事务并保留损坏或锁定的备份，不泄漏未处理 SQLite 异常；`_recover_deletions()` 捕获 `sqlite3.DatabaseError`，保留失败删除标记并继续启动，其余健康会话仍可正常列出，后续移除或替换损坏备份、执行 `repair_index()` 后可继续完成删除。同步更新 `docs/TECHNICAL_REFERENCE.md`，README 保持稳定事实与导航，不追加版本更新说明。
