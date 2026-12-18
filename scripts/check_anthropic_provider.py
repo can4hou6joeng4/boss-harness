@@ -64,6 +64,7 @@ CONSTANT_FRAGMENTS = (
     '"max_tokens": "length",',
     '"pause_turn": "stop",',
     '"refusal": "error",',
+    '"model_context_window_exceeded": "error",',
     "_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})",
     'raise ValueError(f"非法 JSON 常量: {value}")',
     "parsed = json.loads(raw, parse_constant=_reject_json_constant)",
@@ -196,9 +197,19 @@ STREAM_ONCE_FRAGMENTS = (
     "finally:\n            self._active_stream = None",
     "parsed = {} if raw == \"\" else _parse_tool_arguments(raw)",
     'error=self._redact(f"工具调用参数不是完整 JSON object：{name or \'unknown\'}"),',
-    'mapped_stop_reason = _STOP_REASONS.get(str(stop_reason or ""), "stop")',
+    'stop_name = str(stop_reason or "")',
+    'if stop_name == "model_context_window_exceeded":',
+    'anthropic_error_info(None, source="stream_error", status_code=200,',
+    'code="CONTEXT_OVERFLOW",',
+    "provider_code=stop_name,",
+    'error="模型上下文窗口已超出",',
+    "elif stop_name not in _STOP_REASONS:",
+    'f"模型返回未识别的停止原因：{stop_name or \'缺失\'}"',
+    "if stop_error is not None:",
+    "yield stop_error",
+    "mapped_stop_reason = _STOP_REASONS[stop_name]",
+    'if stop_name == "refusal":',
     'if {"input_tokens", "output_tokens"} <= usage_seen else None),',
-    'if str(stop_reason) == "refusal":',
     'yield StreamEvent(type="error", reason="error", error="模型以安全原因拒绝")',
 )
 
@@ -495,6 +506,8 @@ def check_anthropic_provider() -> int:
         raise ValueError(f"{MODULE} 的中断兜底不得把异常抛给调用方")
     if "json.loads(raw)" in module:
         raise ValueError(f"{MODULE} 的参数解析必须拒绝非法常量")
+    if '_STOP_REASONS.get(str(stop_reason or ""), "stop")' in module:
+        raise ValueError(f"{MODULE} 不得把未知停止原因回退为正常完成")
     # 顶层缓存字段在部分平台被拒；更长的保留时间会提高写入成本，不能悄悄启用。
     if 'kwargs["cache_control"]' in module or 'marked["cache_control"]' in module:
         raise ValueError(f"{MODULE} 不得使用顶层缓存字段")
