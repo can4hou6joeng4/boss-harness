@@ -1037,24 +1037,58 @@ class ContextService:
         keep = None if through_turn_id is not None else (20_000 if keep_recent_tokens is None else keep_recent_tokens)
         message_estimates: dict[int, int] = {}
         usage_intervals: list[tuple[int, int]] = []
+        branch_summaries = self._branch_summaries(thread_id, entries)
         retained_messages = self._history_projection(items, checkpoint["payload"] if checkpoint else None,
-                                                     self._branch_summaries(thread_id, entries))
+                                                     branch_summaries)
         retained_item_ids = set(self._checkpoint_source_item_ids(checkpoint["payload"], items)) if checkpoint else set()
-        retained_items = [item for item in self._visible_items(items)
-                          if item["id"] not in retained_item_ids]
-        owner_by_item = {item["id"]: owners.get(item["id"]) for item in retained_items}
-        mapped_messages: list[ChatMessage] = []
-        mapped_owners: list[str | None] = []
-        if checkpoint is not None:
-            mapped_messages.extend(retained_messages[:1])
-            mapped_owners.append(None)
-        for turn in turns:
-            turn_items = [item for item in retained_items if owner_by_item.get(item["id"]) == turn["turnId"]]
-            turn_messages = list(messages_from_items(turn_items))
-            mapped_messages.extend(turn_messages)
-            mapped_owners.extend([turn["turnId"]] * len(turn_messages))
-        if (tuple(mapped_messages) == tuple(retained_messages) and _retention_request is not None
-                and _retention_provider):
+        visible_retained_items = [item for item in self._visible_items(items)
+                                  if item["id"] not in retained_item_ids]
+        retained_items = visible_retained_items
+        if branch_summaries:
+            # _history_projection() removes checkpoint-covered items before
+            # resolving context-edit visibility when summaries are injected.
+            retained_items = self._visible_items(
+                [item for item in items if item["id"] not in retained_item_ids])
+
+        def build_mapping(include_summaries: bool) -> tuple[list[ChatMessage], list[str | None]]:
+            messages: list[ChatMessage] = []
+            message_owners: list[str | None] = []
+            if checkpoint is not None:
+                messages.extend(retained_messages[:1])
+                message_owners.append(None)
+            pending = list(branch_summaries) if include_summaries else []
+            pool = retained_items if include_summaries else visible_retained_items
+            for turn in turns:
+                turn_items = [item for item in pool
+                              if owners.get(item["id"]) == turn["turnId"]]
+                if not turn_items:
+                    continue
+                if include_summaries:
+                    due = [summary for summary in pending
+                           if turn["turnId"] in summary["later"]]
+                    if due:
+                        # A branch summary is a projection placeholder, not a
+                        # turn message. Intervals spanning it cannot be
+                        # attributed and are skipped; other intervals remain
+                        # calibratable.
+                        messages.extend(summary["message"] for summary in due)
+                        message_owners.extend([None] * len(due))
+                        pending = [summary for summary in pending if summary not in due]
+                turn_messages = list(messages_from_items(turn_items))
+                messages.extend(turn_messages)
+                message_owners.extend([turn["turnId"]] * len(turn_messages))
+            if include_summaries:
+                messages.extend(summary["message"] for summary in pending)
+                message_owners.extend([None] * len(pending))
+            return messages, message_owners
+
+        mapped_messages, mapped_owners = build_mapping(True)
+        mapping_matches = tuple(mapped_messages) == tuple(retained_messages)
+        if not mapping_matches:
+            # Preserve the prior turn-only estimate path if a damaged projection
+            # cannot be attributed exactly; do not misindex usage calibration.
+            mapped_messages, mapped_owners = build_mapping(False)
+        if _retention_request is not None and _retention_provider and mapping_matches:
             message_estimates, usage_intervals = _retained_usage_estimate(
                 _retention_provider, _retention_request, entries,
                 messages=retained_messages, owners=mapped_owners,
