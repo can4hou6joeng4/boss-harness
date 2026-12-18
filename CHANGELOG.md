@@ -1,3 +1,9 @@
+## 0.2.0-rc.1320 - 2026-12-18
+
+- 统一入口文档与源码事实（[Issue #4823](https://github.com/can4hou6joeng4/boss-harness/issues/4823)）：`docs/USER_GUIDE.md` 明确未打包桌面仅在 `BOSS_HARNESS_DIR` 与旧变量 `BOSS_CLI_HARNESS_DIR` 去除首尾空白后均为空时使用 `userData/harness-dev`，`BOSS_HARNESS_DEV_DIR` 可替换该开发目录，`BOSS_CLI_DATA_DIR` 不参与开发状态目录判定；`docs/TECHNICAL_REFERENCE.md` 将 `items/list`、`turn/list`、`item/content/read`、`tool/result/read` 统一为协议完整名 `thread/items/list`、`thread/turns/list`、`thread/item/content/read`、`thread/item/result/read`；`README.md` 中英文 FAQ 区分 14 项招聘工具 allowlist（12 项只读与 2 项逐次审批）与模型固定获得的只读内核工具 `read_session_tool_result`（默认审批策略下模型共可见 15 个工具，桌面只读策略下为 12 项招聘只读工具加该内核工具）；`llms.txt` 使 `SETUP.md` 与用户指南入口描述覆盖实际章节。仅同步文档与源码候选号，不改运行时代码、工具清单、审批策略或 JSON-RPC 协议版本；README 不追加版本更新说明。
+- 验证：在 rebase 到 `4879228d` 后的分支执行 `check_versions.py`、`check_docs_links.py` 与 `git diff --check`，全部通过；未执行完整 `npm run check`、真实 Electron 桌面交互、真实模型或招聘平台验证。
+- 源码候选更新为 npm `0.2.0-rc.1320` 和 Python `0.2.0rc1320`。本条为源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1319 - 2026-12-18
 
 - 摘要前对超大工具结果和超长材料做确定性预算投影（[Issue #4793](https://github.com/can4hou6joeng4/boss-harness/issues/4793)）：`ContextService.compaction_material_details()` 在普通规模材料逐字节保留；仅当材料超过 1,000,000 字符或摘要模型无法在 32 次请求内完成时，才在发送摘要模型前启用版本 1 的白名单投影。`toolCall` 保留有界标识、执行状态、与模型结果同口径的 `disposition`、来源、错误、`resultSummary`、审批摘要与头尾码点预览；超大 `result` 以 `resultOmitted`、`resultRef` / `resultUnavailable` 替代，不复制完整 `modelResult` 或审批 `params`，超长消息、未知 / 损坏条目与上一检查点同样收敛到有界字段，投影预算逐级减半并在结构字段仍超预算时明确失败。原始会话记录与计划 `sourceDigest` 不变；仅实际投影时在检查点写入 `summaryProjectionVersion`、`summaryProjectionItemCount`、`summaryProjectionCharactersBefore` 与 `summaryProjectionCharactersAfter`，并为 `context/compact`、自动压缩与溢出恢复共用同一材料入口。

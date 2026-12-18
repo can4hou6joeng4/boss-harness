@@ -200,9 +200,9 @@ flowchart LR
 
 模型只负责提出结构化调用；Harness 负责校验参数、限制工具范围、逐次审批需批准操作并持久化每一步。模型无法通过能力发现扩大权限，也不能绕过审批直接触达平台。
 
-**为什么默认只有 14 个工具？**
+**为什么招聘工具 allowlist 默认只有 14 项？**
 
-默认 allowlist 按最小权限固定为 12 个只读工具与 2 个需逐次审批的 `boss_hr_greet`、`boss_hr_resume`。扩展工具需要显式声明 schema、handler 与审批属性，不会因为上游新增命令自动获得权限。
+默认招聘工具 allowlist 按最小权限固定为 12 项只读工具与 2 项需逐次审批的 `boss_hr_greet`、`boss_hr_resume`；模型还会固定获得 1 个只读内核工具 `read_session_tool_result`，用于分段读取当前会话已保存的大工具结果，不调用招聘平台，也不增加招聘权限或审批范围（默认审批策略下模型共可见 15 个工具，桌面只读会话下为 12 项招聘只读工具加该内核工具）。扩展招聘工具需要显式声明 schema、handler 与审批属性，不会因为上游新增命令自动获得权限。
 
 **会话和附件存在哪里？会离开本机吗？**
 
@@ -312,7 +312,7 @@ BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that 
 **Common questions**
 
 - **How is this different from connecting a model directly to a recruiting site?** The model proposes structured calls; the harness validates parameters, limits tool scope, approves each consequential call, and persists every step. Capability discovery cannot widen permissions or bypass approval.
-- **Why only 14 tools?** The default allowlist stays minimal: 12 read-only tools plus two actions—greeting and resume viewing—that require approval on every call. Extending it needs an explicit schema, handler and approval attribute; new upstream commands do not grant permissions automatically.
+- **Why does the default recruiting allowlist have only 14 tools?** The default recruiting allowlist stays minimal: 12 read-only tools plus two actions—greeting and resume viewing—that require approval on every call. The model also always receives one read-only kernel tool, `read_session_tool_result`, to page through saved tool results in the current session without calling the recruiting platform; it does not widen recruiting permissions or approval scope, so the model sees 15 tools under the default approval policy, or the 12 recruiting read-only tools plus that kernel tool under the desktop read-only policy. Extending the allowlist needs an explicit schema, handler and approval attribute; new upstream commands do not grant permissions automatically.
 - **Where are sessions and attachments stored?** In local state directories and browser storage. Data leaves the machine only along the model route and the local `boss-agent-cli`; the repository code contains no telemetry, crash reporting, or update checks.
 - **What happens after a write times out or disconnects?** The kernel pauses and asks for verification instead of retrying from a guess. Continuing an interrupted turn does not re-run completed tools, and new writes still require per-call approval.
 - **What can I do without a model key?** With `none` you can run local self-checks, inspect the tool catalog and execute read-only commands. `none` disables the model only; recruiting CLI commands can still run.
