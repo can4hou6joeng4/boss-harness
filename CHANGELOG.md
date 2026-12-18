@@ -1,3 +1,10 @@
+## 0.2.0-rc.1265 - 2026-12-18
+
+- 用量映射的重复标识提示按 Unicode 码点截断（[Issue #4695](https://github.com/can4hou6joeng4/boss-harness/issues/4695)）：`apps/desktop/src/renderer/src/data/usageMapping.ts` 的 `verifyUsageTurns()` 与 `summaryJobsOf()` 此前分别用共享 `safeSlice(turn.turnId, 40)` / `safeSlice(job.jobId, 40)` 生成重复标识错误提示，按 UTF-16 码元预算截断；45 个 emoji 的标识只显示前 20 个，39 个 ASCII 加 1 个 emoji 的合法 40 码点标识反而丢掉尾部 emoji。现在移除 `safeSlice`，新增本地 `sliceCodePoints()` 与 `DUPLICATE_ID_PREVIEW_LIMIT = 40`，两处重复提示均按 Unicode 码点保留前 40 个，不补省略号、不切开代理对；保留既有错误前缀、标识 1–128 码点校验、条目计数与 `formatCount` 文案，不改变内核、协议、工具允许清单、审批或真实招聘平台边界。
+- 扩展 `scripts/check_usage_mapping.py`：固定共享 `codePointLength()` 导入、本地 `sliceCodePoints()`、40 码点预览上限与两处调用，反向断言禁止退回 `safeSlice`，并要求预览上限只定义一次并用于两处提示；行为侧在临时目录加载真实 `usageMapping.ts`，新增 13 组重复标识提示用例，覆盖 39 / 40 / 41 / 45 码点的 ASCII、emoji、CJK 与混合标识，逐项核对回合与摘要任务提示、Unicode 码点数、UTF-16 码元数、原前缀、不补省略号与代理对完整性；结构由 53 项增至 60 项、行为由 40 项增至 53 项。同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md`。
+- 验证：修复前实测真实模块把 `"😀".repeat(45)` 的重复回合 / 摘要任务标识截成 20 个 emoji，把 `"a".repeat(39) + "😀"` 的合法 40 码点标识截成 39 个 ASCII；修复后 40 码点原样保留，41 / 45 个 emoji 与 CJK / 混合文本均保留前 40 个码点、代理对完整且不补省略号。`python3 scripts/check_usage_mapping.py`（60 项结构、53 项行为）与 10 组隔离变异探针（均 exit 2）通过；完整 367 项 `npm run check`（版本输出 `0.2.0rc1265`）、`npm run typecheck`、`npm run build`、版本与文档守卫和 `git diff --check` 通过。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1265` 和 Python `0.2.0rc1265`。本条不代表已发布。
+
 ## 0.2.0-rc.1264 - 2026-12-18
 
 - 会话恢复的条目 id、重复提示与失败原因按 Unicode 码点校验和截断（[Issue #4693](https://github.com/can4hou6joeng4/boss-harness/issues/4693)）：`apps/desktop/src/renderer/src/data/harnessReplica.ts` 的 `threadItemId()` 此前用 `id.length` 对照 200 上限，200 个 emoji（200 码点 / 400 码元）的合法条目 id 被误报「会话条目缺少有效标识」；重复条目提示 `safeSlice(id, 40)` 与恢复失败详情 `safeSlice(..., 300)` 也按 UTF-16 码元截断，45 个 emoji 的重复 id 只显示前 20 个，300 / 301 个 emoji 的失败详情只剩 150 个，299 个 ASCII 加 1 个 emoji 的合法 300 码点原因反而丢掉尾部 emoji。现在改用共享 `codePointLength()` 校验 1–200 个 Unicode 码点，重复提示用本地 `sliceCodePoints()` 保留前 40 个码点，失败详情在剥离 Electron IPC 包装后按 300 个码点截断，不补省略号、不切开代理对；保留 `STALE_CONTENT` 专用核对提示、非 `Error` 回退「响应无效」与既有失败提示格式。

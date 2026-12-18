@@ -7,8 +7,10 @@
 `unreportedRequests` 必须与 `missing` 对账。回合字段限制 providers / models
 条数、标识 1–128 码点、状态与 ISO 时间走白名单，技能 id 去重并最多 10 项，
 压缩策略只保留已记录且合法的字段。分页结束后回合标识不得重复、总数必须与
-声明一致；摘要任务同样校验形状、标识重复与计数，并据此推断截断。这里用 Node
-在临时目录加载真实模块（共享包与 `./timeFormat` 导入改写为文件 URL）逐项核对。
+声明一致；摘要任务同样校验形状、标识重复与计数，并据此推断截断。重复回合 /
+摘要任务标识的提示按 Unicode 码点最多保留前 40 个，不按 UTF-16 码元提前截半。
+这里用 Node 在临时目录加载真实模块（共享包与 `./timeFormat` 导入改写为文件 URL）
+逐项核对。
 """
 
 from __future__ import annotations
@@ -25,9 +27,13 @@ SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 USAGE_FRAGMENTS = (
+    'import { codePointLength, formatCount } from "@boss-harness/shared";',
     'const COUNT_KEYS = ["requests", "verifiedRequests", "unverifiedRequests", "promptTokens",',
     'const NULLABLE_KEYS = ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] as const;',
     "const REASON_LIMIT = 20;",
+    "const DUPLICATE_ID_PREVIEW_LIMIT = 40;",
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
     "export const isCount = (value: unknown): value is number =>",
     "typeof value === \"number\" && Number.isSafeInteger(value) && value >= 0;",
     "export function bucketOf(value: unknown): ThreadUsageBucket | null {",
@@ -71,11 +77,11 @@ USAGE_FRAGMENTS = (
     "const providers = strings(raw.providers, 8), models = strings(raw.models, 8);",
     "if (typeof raw.status === \"string\" && TURN_STATUSES.has(raw.status))",
     "export function verifyUsageTurns(turns: ThreadUsageTurn[], declaredTotal: number | undefined): void {",
-    "throw new Error(`回合用量条目标识重复：${safeSlice(turn.turnId, 40)}`);",
+    "throw new Error(`回合用量条目标识重复：${sliceCodePoints(turn.turnId, DUPLICATE_ID_PREVIEW_LIMIT)}`);",
     "throw new Error(`回合用量条目数不一致：声明 ${formatCount(declaredTotal)} 个，实际读取 ${formatCount(turns.length)} 个`);",
     "export function summaryJobOf(value: unknown): ThreadUsageSummaryJob | null {",
     'throw new Error("内核返回的摘要任务用量格式无法识别");',
-    "throw new Error(`摘要任务用量条目标识重复：${safeSlice(job.jobId, 40)}`);",
+    "throw new Error(`摘要任务用量条目标识重复：${sliceCodePoints(job.jobId, DUPLICATE_ID_PREVIEW_LIMIT)}`);",
     "if (count < page.summaryJobs.length) throw new Error(\"内核返回的摘要任务计数与明细不一致\");",
     "summaryJobsTruncated: page.summaryJobsTruncated === true || count > jobs.length,",
 )
@@ -96,6 +102,13 @@ const summaryBase = () => ({
   providers: ["anthropic"], models: ["m"],
 });
 const thrown = (fn) => { try { fn(); return "ok"; } catch (error) { return error.message; } };
+const preview = (id) => {
+  const turn = thrown(() => verifyUsageTurns([{ turnId: id }, { turnId: id }], 2));
+  const job = thrown(() => summaryJobsOf({
+    summaryJobs: [{ ...summaryBase(), jobId: id }, { ...summaryBase(), jobId: id }],
+  }));
+  return [turn, job, [...turn].length, turn.length, [...job].length, job.length];
+};
 const results = {
   counts: [
     [0, 1, -1, 1.5, "1", null, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1].map(isCount),
@@ -269,6 +282,21 @@ const results = {
       return meta.summaryJobsTruncated;
     })(),
   ],
+  previews: [
+    preview("a".repeat(39)),
+    preview("a".repeat(40)),
+    preview("a".repeat(41)),
+    preview("😀".repeat(39)),
+    preview("😀".repeat(40)),
+    preview("😀".repeat(41)),
+    preview("😀".repeat(45)),
+    preview("中".repeat(40)),
+    preview("中".repeat(41)),
+    preview("a".repeat(39) + "😀"),
+    preview("a".repeat(40) + "😀"),
+    preview("a".repeat(38) + "😀" + "y"),
+    preview("a".repeat(38) + "😀" + "yz"),
+  ],
 };
 process.stdout.write(JSON.stringify(results));
 """
@@ -317,6 +345,35 @@ EXPECTED_JOBS = (
     "内核返回的摘要任务计数与明细不一致",
     True,
 )
+TURN_PREFIX = "回合用量条目标识重复："
+JOB_PREFIX = "摘要任务用量条目标识重复："
+
+
+def _preview(turn_body: str, job_body: str) -> list:
+    turn = TURN_PREFIX + turn_body
+    job = JOB_PREFIX + job_body
+    return [
+        turn, job,
+        len(turn), len(turn.encode("utf-16-le")) // 2,
+        len(job), len(job.encode("utf-16-le")) // 2,
+    ]
+
+
+EXPECTED_PREVIEWS = (
+    _preview("a" * 39, "a" * 39),
+    _preview("a" * 40, "a" * 40),
+    _preview("a" * 40, "a" * 40),
+    _preview("😀" * 39, "😀" * 39),
+    _preview("😀" * 40, "😀" * 40),
+    _preview("😀" * 40, "😀" * 40),
+    _preview("😀" * 40, "😀" * 40),
+    _preview("中" * 40, "中" * 40),
+    _preview("中" * 40, "中" * 40),
+    _preview("a" * 39 + "😀", "a" * 39 + "😀"),
+    _preview("a" * 40, "a" * 40),
+    _preview("a" * 38 + "😀y", "a" * 38 + "😀y"),
+    _preview("a" * 38 + "😀y", "a" * 38 + "😀y"),
+)
 
 
 def _read(relative: str) -> str:
@@ -360,7 +417,7 @@ def _node_matrix() -> dict:
         raise ValueError("Node 未返回有效的用量映射结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回用量映射矩阵")
-    for key in ("counts", "bucket", "reasons", "unreported", "cache", "turns", "skills", "policy", "verify", "summary", "jobs"):
+    for key in ("counts", "bucket", "reasons", "unreported", "cache", "turns", "skills", "policy", "verify", "summary", "jobs", "previews"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     return payload
@@ -389,6 +446,7 @@ def _check_behaviors() -> int:
     checked += _compare(payload["verify"], EXPECTED_VERIFY, "分页校验")
     checked += _compare(payload["summary"], EXPECTED_SUMMARY, "摘要任务")
     checked += _compare(payload["jobs"], EXPECTED_JOBS, "任务列表")
+    checked += _compare(payload["previews"], EXPECTED_PREVIEWS, "重复标识提示")
     return checked
 
 
@@ -396,13 +454,24 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_usage_mapping.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_usage_mapping.py")
-    if "共 53 项结构、40 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_usage_mapping.py 检查 53 项结构、40 项行为")
+    if "共 60 项结构、53 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_usage_mapping.py 检查 60 项结构、53 项行为")
     return 2
 
 
+def _check_structure(source: str) -> int:
+    checked = _expect(USAGE_FRAGMENTS, source, USAGE)
+    if "safeSlice" in source:
+        raise ValueError(f"{USAGE} 的重复标识提示必须按 Unicode 码点截断，不能退回 safeSlice")
+    if source.count("DUPLICATE_ID_PREVIEW_LIMIT") != 3:
+        raise ValueError(f"{USAGE} 的 DUPLICATE_ID_PREVIEW_LIMIT 必须只定义一次并用于两处提示")
+    if source.count("sliceCodePoints(") != 3:
+        raise ValueError(f"{USAGE} 应定义一次 sliceCodePoints 并用于两处重复标识提示")
+    return checked + 3
+
+
 def check_usage_mapping() -> tuple[int, int]:
-    structure = _expect(USAGE_FRAGMENTS, _read(USAGE), USAGE)
+    structure = _check_structure(_read(USAGE))
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior
