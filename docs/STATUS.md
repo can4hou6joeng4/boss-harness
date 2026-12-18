@@ -2,19 +2,19 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1254`; its tag, release notes and downloadable asset hashes were checked on 2026-12-18. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1261`; its tag, release notes and downloadable asset hashes were checked on 2026-12-18. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1254`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1254)。桌面从源码构建，尚无独立安装包或签名发行。
-- 本次聚合 rc.1248–rc.1254 的改动：rc.1248 同步 rc.1247 发布状态与复验范围；rc.1249 输入区技能标签名称与描述按 Unicode 码点截断；rc.1250 渲染异常摘要与详情按 Unicode 码点截断；rc.1251 渲染层内核错误文案按 Unicode 码点截断；rc.1252 审批系统通知标题与正文按 Unicode 码点截断；rc.1253 平台登录失败诊断消息按 Unicode 码点截断；rc.1254 准备本次预发布。远程 annotated tag（对象 `eb3a0318a29fc5e2cd3ac4444254a0aae5789b13`）指向发布提交 `88c6c22c91900fd89989f32f08b4362c853c22a9`；发布准备见 [Issue #4673](https://github.com/can4hou6joeng4/boss-harness/issues/4673) 与 [PR #4674](https://github.com/can4hou6joeng4/boss-harness/pull/4674)，该提交的 8 项远程检查、主干 Build（50184908692）与 Dependency Graph（50184915801）均通过。
+- 最新实际预发布为 [`v0.2.0-rc.1261`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1261)。桌面从源码构建，尚无独立安装包或签名发行。
+- 本次聚合 rc.1255–rc.1261 的改动：rc.1255 同步 rc.1254 发布状态与复验范围；rc.1256 队列刷新原因与撤回预览按 Unicode 码点截断；rc.1257 续接预检回执的提示、原因与原因码按 Unicode 码点截断与校验；rc.1258 界面加载与崩溃诊断页原因按 Unicode 码点截断；rc.1259 上下文编辑回执的身份、原文、当前文本与原因按 Unicode 码点校验与截断；rc.1260 附件读取失败原因按 Unicode 码点截断；rc.1261 准备本次预发布。远程 annotated tag（对象 `3f4b9608e18e0cf990edb072809058efe65c0add`）指向发布提交 `cb7d68294afd3926cb696f5d0bb51ee7a557e0d0`；发布准备见 [Issue #4687](https://github.com/can4hou6joeng4/boss-harness/issues/4687) 与 [PR #4688](https://github.com/can4hou6joeng4/boss-harness/pull/4688)，该提交的 8 项远程检查、主干 Build（50193438892）与 Dependency Graph（50193512780）均通过。
 - 2026-12-18 从 GitHub Release 重新下载四项资产，以下为实测 SHA-256，与 GitHub 资产摘要及发布构建一致：
-  - `boss_harness-0.2.0rc1254-py3-none-any.whl`（426874 字节）：`179910acaaf4925dcce4b74249f34fe31d37a75c147ecc8a2493b886c12f6166`。
-  - `boss_harness-0.2.0rc1254.tar.gz`（387077 字节）：`91a531385ea52a54a0ef228377def7a653293d2ae07b842b47860725d2bd6786`。
-  - `build-info.json`（609 字节）：`6b670b33126dc716de19573759a989aabd545e0b0388fcfa1fde041f6ae6a76b`。
-  - `SHA256SUMS.txt`（288 字节）：`16a40eee514287c789f0e16443f721c6f797142aba055655b50a248f0380df07`。
-- 正式 wheel / sdist 分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1254`，`--check --provider none --format json` 返回 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；两份分发包各 60 项内核源码与发布归档逐字一致。远程四项资产回下载后与本地构建逐字节一致，`shasum -a 256 -c` 全部通过；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main` 与 `builtAt: 2026-12-17T23:40:41Z`；发布提交独立 `git archive` 归档内的 `npm ci`、完整 367 项检查、类型检查与源码构建通过。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收。
+  - `boss_harness-0.2.0rc1261-py3-none-any.whl`（426873 字节）：`ce4ae891cff9e8d2ace49d62956249290efbfe8725363b6091ef65173fe21e40`。
+  - `boss_harness-0.2.0rc1261.tar.gz`（387081 字节）：`072b031c2d529a915d13c012a28128d6735d49e48d141b5a13aeff50d980dc88`。
+  - `build-info.json`（609 字节）：`9685580ece7e2113be8d6e95d7a60a3cae353a603f17f24e043b41153d64db38`。
+  - `SHA256SUMS.txt`（288 字节）：`16e7a9f0bbc7cdc8edbbe3f86cecc50536a86cc060ff5a923b8577ca76763dd7`。
+- 正式 wheel / sdist 分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1261`，`--check --provider none --format json` 返回 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；两份分发包各 60 项内核源码与发布归档逐字一致。远程四项资产回下载后与本地构建逐字节一致，`shasum -a 256 -c` 全部通过；`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main` 与 `builtAt: 2026-12-18T00:34:17Z`；发布提交独立 `git archive` 归档内的 `npm ci`、完整 367 项检查、类型检查与源码构建通过。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收。
 - 本次预发布后重新累计用户可见候选，后续准备见 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
@@ -36,7 +36,7 @@
   - 桌面配置目录隔离：设置 `BOSS_HARNESS_USER_DATA_DIR` 时，窗口状态、应用内模型配置与 Chromium 存储归入同一所选目录，且不读取或迁移旧产品目录；未设置或空白时保持既有启动与旧目录接管。
   - 启动失败与手动配置自检：内核、协议、Python 与 Unicode 版本展示，协议不一致提示，错误与警告分列，结果可复制；手动与自动自检共享单进程额度，自检进程关闭后才释放额度，确认退出时取消排队并最多等待已启动自检关闭 2 秒；本地 CLI 连接检查的成功文案不再固定宣称 v1 JSON 契约，缺失登录态在平台在线验证前先阻断。
   - 驾驶舱恢复上次查看的分区并按秒推进运行时长；运行时长与回合结束通知共用同一文案，半秒及以上进位，无法识别时显示「未知」。搜索面板记住「含已归档」勾选。
-  - 文本上限与内核同源：会话用量说明、驾驶舱工具描述、通知分组标题、本地 Markdown 导出标题与输入区引用片段、输入区技能标签名称与描述、渲染异常摘要与详情、渲染层内核错误文案、审批系统通知标题与正文、平台登录失败诊断消息按 Unicode 码点截断；技能目录回执（标识、名称、描述）与未加载问题清单（标识、原因）按 Unicode 码点校验；队列与回合技能 id 按 1–200 个 Unicode 码点校验；输入区历史调取 20000 字符上限按 Unicode 码点判断，粘贴转附件阈值按 5000 个 Unicode 码点判断；emoji 等补充平面字符不再被按 UTF-16 码元误判。
+  - 文本上限与内核同源：会话用量说明、驾驶舱工具描述、通知分组标题、本地 Markdown 导出标题与输入区引用片段、输入区技能标签名称与描述、渲染异常摘要与详情、渲染层内核错误文案、审批系统通知标题与正文、平台登录失败诊断消息、队列刷新原因与撤回预览、续接预检回执的提示 / 原因 / 原因码、界面加载与崩溃诊断页原因、附件读取失败原因按 Unicode 码点截断；技能目录回执（标识、名称、描述）、未加载问题清单（标识、原因）与上下文编辑回执（身份、原文、当前文本与原因）按 Unicode 码点校验；队列与回合技能 id 按 1–200 个 Unicode 码点校验；输入区历史调取 20000 字符上限按 Unicode 码点判断，粘贴转附件阈值按 5000 个 Unicode 码点判断；emoji 等补充平面字符不再被按 UTF-16 码元误判。
   - 模型与摘要字段按 Unicode 码点统一：桌面模型目录、会话列表、恢复快照、连接报告、连接提示、握手状态、驾驶舱与主进程模型切换按 Unicode 码点校验 200 码点模型；桌面模型配置上限为 200 码点并拒绝空白，与内核一致；自动压缩默认模型、摘要任务回执与 `session/error` 提示正文按 Unicode 码点校验或截断，emoji 等补充平面字符不再被按 UTF-16 码元误判。
   - 计数与字节数使用中文千分位（包括删除聊天确认框的本机清理计数、长会话回合序号、分支目标与用量 / CSV 回合标签）；附件大小不足 1000 字节按字节显示，达到后按十进制 KB 就近取整。上下文构成的读屏占比相加为 100，色条仍按精确比例绘制。
   - 归档能力缺失时本地记录不生效；开关关闭时在状态行说明未包含的已归档聊天，提示经 live region 播报。
