@@ -3,15 +3,18 @@
 
 retry.py 只决定「等多久、最多几次」：环境变量去空白后按 ASCII 十进制解析并在 1–10 与
 0–8000 基数内收敛；网关 Retry-After 是最小等待时间，超过本机 8 秒上限时返回 None 停止
-自动重试，未超限则按该值等待，否则指数退避封顶 8 秒；非 ASCII 数字、非有限值与负数视为
-无效并回退指数退避；观测事件只带次数、毫秒与错误说明，retry_end 在首个
-非错误事件补成功、在错误事件补失败。
+自动重试，未超限则按该值等待；数值头之外也解析标准 HTTP-date（IMF-fixdate、RFC 850 与
+asctime），过去或当前夹到 0，超过 8 秒同样停止；非 ASCII 数字、非有限值与负数视为无效并
+回退指数退避；观测事件只带次数、毫秒与错误说明，retry_end 在首个非错误事件补成功、
+在错误事件补失败。
 任一放宽都会让等待无界或让观测事件与真实尝试次数不符，因此静态固定，并用
 行为对照核对解析、退避与事件补发。不访问网络、模型或招聘平台。
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from email.utils import formatdate
 from pathlib import Path
 import sys
 
@@ -41,6 +44,10 @@ CONSTANT_FRAGMENTS = (
     "_MAX_RETRY_BASE_MS = 8000\n",
     "_ASCII_INT = re.compile(",
     "_ASCII_FLOAT = re.compile(",
+    "_HTTP_DATE_MONTHS = {",
+    "_IMF_FIXDATE = re.compile(",
+    "_RFC850_DATE = re.compile(",
+    "_ASCTIME_DATE = re.compile(",
 )
 ENV_FRAGMENTS = (
     "def retry_settings_from_environment(",
@@ -72,7 +79,7 @@ DELAY_FRAGMENTS = (
     "return min(base_delay * (2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)",
 )
 HEADER_FRAGMENTS = (
-    "def retry_after_seconds(exc: object) -> float | None:",
+    "def retry_after_seconds(exc: object, *, now: float | None = None) -> float | None:",
     'headers = getattr(exc, "response", None)',
     'headers = getattr(headers, "headers", None)',
     "if headers is None:",
@@ -82,11 +89,31 @@ HEADER_FRAGMENTS = (
     "continue",
     "text = str(raw).strip()",
     "if _ASCII_FLOAT.fullmatch(text) is None:",
+    'if name == "retry-after":',
+    "seconds = _http_date_seconds(text, time.time() if now is None else now)",
+    "if seconds is not None:",
+    "return seconds",
     "seconds = float(text) * scale",
     "if not math.isfinite(seconds) or seconds < 0:",
     "return seconds",
     "except ValueError:",
     "return None",
+)
+HTTP_DATE_FRAGMENTS = (
+    "def _http_date_timestamp(text: str, current: datetime) -> datetime | None:",
+    "match = _IMF_FIXDATE.fullmatch(text)",
+    "match = _ASCTIME_DATE.fullmatch(text)",
+    "match = _RFC850_DATE.fullmatch(text)",
+    "if candidate > (current.year + 50, *now_key[1:]):",
+    "year -= 100",
+    "elif candidate < (current.year - 50, *now_key[1:]):",
+    "year += 100",
+    "tzinfo=timezone.utc,",
+    "except (ValueError, OverflowError):",
+    "def _http_date_seconds(text: str, now: float) -> float | None:",
+    "if not math.isfinite(now):",
+    "current = datetime.fromtimestamp(now, timezone.utc)",
+    "return max(0.0, (target - current).total_seconds())",
 )
 EVENT_FRAGMENTS = (
     "def retry_start_event(next_attempt: int, attempts: int, delay: float, message: str) -> StreamEvent:",
@@ -168,6 +195,13 @@ class _Error:
     def __init__(self, headers=None) -> None:
         if headers is not None:
             self.response = _Response(headers)
+
+
+_NOW = datetime(2026, 12, 18, 14, 49, 34, tzinfo=timezone.utc).timestamp()
+
+
+def _http_date(offset: int) -> str:
+    return formatdate(_NOW + offset, usegmt=True)
 
 
 class _Source:
@@ -264,6 +298,92 @@ def _behavior_checks() -> int:
             retry_settings_from_environment({"BOSS_HARNESS_RETRY_BASE_MS": exotic}),
             (3, 0.5, True), f"非 ASCII 基数 {exotic!r}")
 
+    # HTTP-date：严格按 UTC 计算；过去与当前夹到 0，8 秒内精确，超过 8 秒交给 retry_delay 停止。
+    for label, offset, expected_seconds, expected_delay in (
+        ("过去", -1, 0.0, 0.0),
+        ("当前", 0, 0.0, 0.0),
+        ("上限内", 7, 7.0, 7.0),
+        ("8 秒边界", 8, 8.0, 8.0),
+        ("超过上限", 9, 9.0, None),
+        ("远期", 33026, 33026.0, None),
+    ):
+        raw = _http_date(offset)
+        seconds = retry_after_seconds(_Error({"retry-after": raw}), now=_NOW)
+        checked += _expect_value(seconds, expected_seconds, f"HTTP-date {label}")
+        checked += _expect_value(retry_delay(0.5, 1, seconds), expected_delay,
+                                 f"HTTP-date {label} 退避")
+    checked += _expect_value(
+        retry_after_seconds(
+            _Error({"retry-after": "  " + _http_date(8) + "  "}), now=_NOW
+        ),
+        8.0, "HTTP-date 去首尾空白")
+    checked += _expect_value(
+        retry_after_seconds(
+            _Error({"retry-after": "Friday, 18-Dec-26 14:49:42 GMT"}), now=_NOW
+        ),
+        8.0, "RFC 850 日期")
+    checked += _expect_value(
+        retry_after_seconds(
+            _Error({"retry-after": "Saturday, 18-Dec-76 14:49:42 GMT"}), now=_NOW
+        ),
+        0.0, "RFC 850 超过 50 年归入过去")
+    checked += _expect_value(
+        retry_after_seconds(
+            _Error({"retry-after": "Fri Dec 18 14:49:42 2026"}), now=_NOW
+        ),
+        8.0, "asctime 日期")
+    checked += _expect_value(
+        retry_after_seconds(
+            _Error({"retry-after": "Fri Dec  4 14:49:42 2026"}),
+            now=datetime(2026, 12, 4, 14, 49, 34, tzinfo=timezone.utc).timestamp(),
+        ),
+        8.0, "asctime 空格补位日期")
+    checked += _expect_value(
+        retry_after_seconds(
+            _Error({"retry-after-ms": "abc", "retry-after": _http_date(8)}), now=_NOW
+        ),
+        8.0, "非法毫秒头回退 HTTP-date")
+    checked += _expect_value(
+        retry_after_seconds(
+            _Error({"retry-after-ms": "1500", "retry-after": _http_date(9)}), now=_NOW
+        ),
+        1.5, "毫秒头优先于 HTTP-date")
+    for raw in (
+        "Fri, 18 Dec 2026 14:49:42 UTC",
+        "Fri, 18 Dec 2026 14:49:42 +0000",
+        "Fri, 18 Dec 2026 14:49:42",
+        "fri, 18 Dec 2026 14:49:42 GMT",
+        "Fri, 18 dec 2026 14:49:42 GMT",
+        "Fri, 18 Dec 2026 14:49:42 gmt",
+        "Fri,  18 Dec 2026 14:49:42 GMT",
+        "Fri, 31 Feb 2026 14:49:42 GMT",
+        "Fri, 18 Dec 2026 24:00:00 GMT",
+        "Fri, 18 Dec 2026 14:60:00 GMT",
+        "Fri, 18 Dec 2026 14:49:42 GMT extra",
+        "Fri, 18 Dec 0000 14:49:42 GMT",
+        "Fri, １８ Dec 2026 14:49:42 GMT",
+        "Friday, 18-Dec-26 14:49:42 UTC",
+        "Fri Dec 18 14:49:42 2026 GMT",
+    ):
+        checked += _expect_value(
+            retry_after_seconds(_Error({"retry-after": raw}), now=_NOW), None,
+            f"非法 HTTP-date {raw}")
+    checked += _expect_value(
+        retry_delay(
+            0.5, 1,
+            retry_after_seconds(
+                _Error({"retry-after": "Fri, 31 Feb 2026 14:49:42 GMT"}), now=_NOW
+            ),
+        ),
+        0.5, "畸形 HTTP-date 回退指数退避")
+    far_seconds = retry_after_seconds(
+        _Error({"retry-after": "Fri, 31 Dec 9999 23:59:59 GMT"}), now=_NOW
+    )
+    checked += _expect_value(far_seconds is not None and far_seconds > 8, True,
+                             "HTTP-date 远期不溢出")
+    checked += _expect_value(retry_delay(0.5, 1, far_seconds), None,
+                             "HTTP-date 远期停止自动重试")
+
     # 观测事件：次数、毫秒取整与错误说明，取消事件说明未发起的尝试。
     start = retry_start_event(2, 3, 0.75, "")
     checked += _expect_value((start.type, start.attempt, start.max_attempts, start.delay_ms,
@@ -323,6 +443,7 @@ def check_retry() -> int:
     checked += _expect(ENV_FRAGMENTS, module, MODULE)
     checked += _expect(DELAY_FRAGMENTS, module, MODULE)
     checked += _expect(HEADER_FRAGMENTS, module, MODULE)
+    checked += _expect(HTTP_DATE_FRAGMENTS, module, MODULE)
     checked += _expect(EVENT_FRAGMENTS, module, MODULE)
     # 环境解析：空白默认 → 整数 → 范围收敛 → 基数 → 返回生效值。
     checked += _ordered(
@@ -356,7 +477,8 @@ def check_retry() -> int:
         module,
         MODULE,
     )
-    # 响应头：ms 优先于秒 → 跳过空值 → 非 ASCII 文法继续 → 解析失败继续 → 非有限或负数继续 → 无值返回 None。
+    # 响应头：ms 优先于秒 → 跳过空值 → 非 ASCII 数字与 HTTP-date 分流 → 解析失败继续 →
+    # 非有限或负数继续 → 无值返回 None。
     checked += _ordered(
         (
             'for name, scale in (("retry-after-ms", 0.001), ("retry-after", 1.0)):',
@@ -364,10 +486,34 @@ def check_retry() -> int:
             "if not raw:",
             "text = str(raw).strip()",
             "if _ASCII_FLOAT.fullmatch(text) is None:",
+            'if name == "retry-after":',
+            "seconds = _http_date_seconds(text, time.time() if now is None else now)",
+            "                if seconds is not None:\n                    return seconds\n            continue\n        try:",
             "seconds = float(text) * scale",
             "except ValueError:\n            continue",
             "if not math.isfinite(seconds) or seconds < 0:",
             "        return seconds\n    return None",
+        ),
+        module,
+        MODULE,
+    )
+    # HTTP-date：三种标准格式 → UTC 构造 → 两位年份规则 → 过去/当前归零 → 远期保留由 retry_delay 停止。
+    checked += _ordered(
+        (
+            "def _http_date_timestamp(text: str, current: datetime) -> datetime | None:",
+            "match = _IMF_FIXDATE.fullmatch(text)",
+            "match = _ASCTIME_DATE.fullmatch(text)",
+            "match = _RFC850_DATE.fullmatch(text)",
+            "if candidate > (current.year + 50, *now_key[1:]):",
+            "year -= 100",
+            "elif candidate < (current.year - 50, *now_key[1:]):",
+            "year += 100",
+            "tzinfo=timezone.utc,",
+            "except (ValueError, OverflowError):",
+            "def _http_date_seconds(text: str, now: float) -> float | None:",
+            "if not math.isfinite(now):",
+            "current = datetime.fromtimestamp(now, timezone.utc)",
+            "return max(0.0, (target - current).total_seconds())",
         ),
         module,
         MODULE,
@@ -387,6 +533,9 @@ def check_retry() -> int:
     # 非有限网关头依赖 math.isfinite，缺少导入会让 nan / inf 重新进入夹取。
     if "import math\n" not in module:
         raise ValueError(f"{MODULE} 必须导入 math 以拒绝非有限网关头")
+    checked += 1
+    if "from datetime import datetime, timezone\n" not in module:
+        raise ValueError(f"{MODULE} 必须用 UTC datetime 解析 HTTP-date")
     checked += 1
     if "time.sleep(" in module:
         raise ValueError(f"{MODULE} 只计算退避时长，不得在模块内睡眠")

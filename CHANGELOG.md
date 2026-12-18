@@ -1,3 +1,10 @@
+## 0.2.0-rc.1306 - 2026-12-18
+
+- 支持标准 HTTP-date 形式的 `Retry-After`（[Issue #4835](https://github.com/can4hou6joeng4/boss-harness/issues/4835)）：`models/retry.py` 的 `retry_after_seconds()` 此前仅将 `Retry-After` 当作 ASCII 浮点数解析，RFC 9110 允许的 HTTP-date 会被跳过并回退本地指数退避，导致服务端要求等待更久时客户端仍过早重发并消耗恢复预算。现在在数值解析失败后严格解析 IMF-fixdate、RFC 850 与 asctime 三种 HTTP-date（按 UTC 计算，校验大小写、GMT 后缀、内部空白与日历范围，RFC 850 两位年份按 50 年窗口解释），并支持注入当前时间用于确定性测试；过去或当前时间夹到 0 秒，0–8 秒返回精确差值，超过 8 秒仍交由 `retry_delay()` 返回 `None` 停止自动重试且不消耗恢复预算。畸形日期、非法格式、非有限值与负数保持原有回退指数退避行为，不抛异常，也不把原始头值拼入错误文本。
+- 回归与文档：扩展 `scripts/check_retry.py`（255 项）、`scripts/check_openai_responses.py`（304 项）与 `scripts/check_anthropic_stream.py`（180 项结构、236 项行为），在直接解析与假 SDK 流式路径中覆盖 HTTP-date 过去 / 当前 / 7 秒 / 8 秒 / 超过 8 秒 / 远期、畸形日期、非 GMT 日期、非法大小写与数值头对照；同步 `docs/TECHNICAL_REFERENCE.md` 的检查说明与重试语义。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支执行 `scripts/check_retry.py`、`scripts/check_openai_responses.py`、`scripts/check_anthropic_stream.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；未在本地执行完整 `npm run check`、`npm run typecheck` 与 `npm run build`，交由 PR CI 验收。仅使用合成响应头与假 SDK 离线验证，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1306` 和 Python `0.2.0rc1306`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1305 - 2026-12-18
 
 - SQLite 损坏、缺列或锁定的索引修复备份不再阻断删除恢复与内核启动（[Issue #4828](https://github.com/can4hou6joeng4/boss-harness/issues/4828)）：`_purge_repair_backups()` 将连接、PRAGMA、schema 读取、事务、`VACUUM`、WAL checkpoint 等阶段的 `sqlite3.DatabaseError` 转换为可重试的固定 `ValueError`，失败时回滚事务并保留损坏或锁定的备份，不泄漏未处理 SQLite 异常；`_recover_deletions()` 捕获 `sqlite3.DatabaseError`，保留失败删除标记并继续启动，其余健康会话仍可正常列出，后续移除或替换损坏备份、执行 `repair_index()` 后可继续完成删除。同步更新 `docs/TECHNICAL_REFERENCE.md`，README 保持稳定事实与导航，不追加版本更新说明。

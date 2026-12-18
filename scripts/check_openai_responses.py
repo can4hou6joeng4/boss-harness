@@ -11,11 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import redirect_stderr
+from datetime import datetime, timezone
+from email.utils import formatdate
 import io
 from pathlib import Path
 import sys
 import types
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
@@ -59,6 +62,11 @@ from boss_harness.models.types import (  # noqa: E402
 MODULE = "harness/src/boss_harness/models/openai_responses.py"
 _RETRY_AFTER_SUFFIX = "服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试"
 _SECRET = "sk-test-retry-after-secret"
+_NOW = datetime(2026, 12, 18, 14, 49, 34, tzinfo=timezone.utc).timestamp()
+
+
+def _http_date(offset: int) -> str:
+    return formatdate(_NOW + offset, usegmt=True)
 
 CONSTANT_FRAGMENTS = (
     "_STOP_REASONS = {",
@@ -529,6 +537,8 @@ def _retry_behavior_checks() -> int:
         for label, headers, raw in (
             ("60", {"retry-after": "60"}, "60"),
             ("8.001", {"retry-after": "8.001"}, "8.001"),
+            ("HTTP-date +9 秒", {"retry-after": _http_date(9)}, _http_date(9)),
+            ("HTTP-date 远期", {"retry-after": _http_date(33026)}, _http_date(33026)),
         ):
             events, requests, budget, waits = _run_retry_stream(
                 [_rate_limit_error(headers), _completed_events()]
@@ -557,6 +567,10 @@ def _retry_behavior_checks() -> int:
             ("0", {"retry-after": "0"}, 0),
             ("2", {"retry-after": "2"}, 2000),
             ("8.0", {"retry-after": "8.0"}, 8000),
+            ("HTTP-date 过去", {"retry-after": _http_date(-1)}, 0),
+            ("HTTP-date 当前", {"retry-after": _http_date(0)}, 0),
+            ("HTTP-date 7 秒", {"retry-after": _http_date(7)}, 7000),
+            ("HTTP-date 8 秒", {"retry-after": _http_date(8)}, 8000),
         ):
             events, requests, budget, waits = _run_retry_stream(
                 [_rate_limit_error(headers), _completed_events()]
@@ -579,6 +593,9 @@ def _retry_behavior_checks() -> int:
             ("非法文本", {"retry-after": "abc"}),
             ("非有限值", {"retry-after": "NaN"}),
             ("非法毫秒头", {"retry-after-ms": "NaN", "retry-after": "invalid"}),
+            ("畸形日期", {"retry-after": "Fri, 31 Feb 2026 14:49:42 GMT"}),
+            ("日期时区非法", {"retry-after": _http_date(8).replace("GMT", "UTC")}),
+            ("日期大小写非法", {"retry-after": _http_date(8).lower()}),
         ):
             events, requests, budget, waits = _run_retry_stream(
                 [_rate_limit_error(headers), _completed_events()]
@@ -795,7 +812,8 @@ def check_openai_responses() -> int:
         MODULE,
     )
     checked += _behavior_checks()
-    checked += _retry_behavior_checks()
+    with patch("boss_harness.models.retry.time.time", return_value=_NOW):
+        checked += _retry_behavior_checks()
     # 反向断言：流内错误必须先看结构化结论，不得整体吞掉异常。
     if "except Exception:" in module.split("def to_input_items")[0]:
         raise ValueError(f"{MODULE} 的流内错误判定不得吞掉全部异常")
