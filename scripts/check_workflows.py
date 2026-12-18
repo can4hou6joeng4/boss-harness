@@ -41,6 +41,10 @@ DEPENDENCY_REVIEW_WITH_INPUTS = frozenset({
     "license-check",
     "vulnerability-check",
 })
+ACTION_REFERENCE_TEXT = "actions/dependency-review-action@"
+YAML_HEX_ESCAPE = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))"
+)
 
 
 @dataclass(frozen=True)
@@ -95,11 +99,101 @@ def _strip_yaml_comment(line: str) -> str:
     return line
 
 
+_YAML_DOUBLE_ESCAPES = {
+    "0": "\0",
+    "a": "\a",
+    "b": "\b",
+    "t": "\t",
+    "\t": "\t",
+    "n": "\n",
+    "v": "\v",
+    "f": "\f",
+    "r": "\r",
+    "e": "\x1b",
+    " ": " ",
+    '"': '"',
+    "/": "/",
+    "\\": "\\",
+    "N": "\x85",
+    "_": "\xa0",
+    "L": "\u2028",
+    "P": "\u2029",
+}
+
+
+def _decode_double_quoted_yaml(value: str) -> str | None:
+    chars: list[str] = []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char != "\\":
+            chars.append(char)
+            index += 1
+            continue
+        index += 1
+        if index >= len(value):
+            return None
+        escape = value[index]
+        if escape in _YAML_DOUBLE_ESCAPES:
+            chars.append(_YAML_DOUBLE_ESCAPES[escape])
+            index += 1
+            continue
+        if escape in {"x", "u", "U"}:
+            width = {"x": 2, "u": 4, "U": 8}[escape]
+            digits = value[index + 1:index + 1 + width]
+            if len(digits) != width or any(
+                    digit not in "0123456789abcdefABCDEF" for digit in digits):
+                return None
+            codepoint = int(digits, 16)
+            if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+                return None
+            chars.append(chr(codepoint))
+            index += 1 + width
+            continue
+        if escape == "\n":
+            index += 1
+            while index < len(value) and value[index] in " \t":
+                index += 1
+            continue
+        return None
+    return "".join(chars)
+
+
+def _double_quoted_yaml_end(text: str) -> int | None:
+    index = 0
+    escaped = False
+    opened = False
+    while index < len(text):
+        char = text[index]
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            if not opened:
+                opened = True
+            else:
+                return index + 1
+        index += 1
+    return None
+
+
+def _is_double_quoted_yaml(text: str) -> bool:
+    return (
+        len(text) >= 2
+        and text[0] == '"'
+        and _double_quoted_yaml_end(text) == len(text)
+    )
+
+
 def _unquote_yaml(text: str) -> str:
     text = text.strip()
     if len(text) >= 2 and text[0] == text[-1] == "'":
         return text[1:-1].replace("''", "'")
-    if len(text) >= 2 and text[0] == text[-1] == '"':
+    if _is_double_quoted_yaml(text):
+        decoded = _decode_double_quoted_yaml(text[1:-1])
+        if decoded is not None:
+            return decoded
         return text[1:-1].replace('\\"', '"').replace("\\\\", "\\")
     return text
 
@@ -256,6 +350,42 @@ def _read_block_scalar(
     return _normalize_block(body, folded=folded), index
 
 
+def _read_plain_scalar(
+        lines: list[str],
+        start: int,
+        *,
+        first_line: str,
+        owner_indent: int,
+) -> tuple[str, int]:
+    parts = [first_line.strip()]
+    index = start
+    while index < len(lines):
+        raw = lines[index]
+        cleaned = _strip_yaml_comment(raw).rstrip()
+        if not cleaned:
+            following = _next_yaml_line(lines, index + 1)
+            if following is None:
+                break
+            following_index, following_indent, following_content = following
+            if following_indent <= owner_indent:
+                break
+            if _split_mapping_entry(following_content) is not None:
+                break
+            parts.append("")
+            index = following_index
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        if indent <= owner_indent:
+            break
+        content = cleaned[indent:]
+        if _split_mapping_entry(content) is not None:
+            break
+        parts.append(content)
+        index += 1
+    text = " ".join(part.strip() for part in parts if part.strip())
+    return text, index
+
+
 def _yaml_entries(text: str) -> list[_YamlEntry]:
     lines = text.splitlines()
     entries: list[_YamlEntry] = []
@@ -316,6 +446,18 @@ def _yaml_entries(text: str) -> list[_YamlEntry]:
                 next_index,
                 owner_indent=owner_indent,
                 folded=value.startswith(">"),
+            )
+        elif (
+                key is not None
+                and value
+                and value[0] not in "'\"{["
+                and not _is_explicit_yaml_indicator(mapping, "?")
+        ):
+            value, next_index = _read_plain_scalar(
+                lines,
+                next_index,
+                first_line=value,
+                owner_indent=key_indent,
             )
         entries.append(_YamlEntry(indent, key_indent, sequence, key, value, block))
         index = next_index
@@ -526,6 +668,64 @@ def _check_dependency_review_item(
     return _dependency_review_policy_problems(mapping)
 
 
+def _step_direct_fields(item: list[_YamlEntry]) -> list[_YamlEntry]:
+    if item[0].key is not None:
+        direct_indent = item[0].key_indent
+    else:
+        direct_indent = next(
+            (
+                entry.key_indent for entry in item[1:]
+                if not entry.sequence
+            ),
+            item[0].key_indent,
+        )
+    return [
+        entry for entry in item
+        if entry.key is not None and entry.key_indent == direct_indent
+    ]
+
+
+def _relaxed_yaml_scan(value: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        digits = next(
+            group for group in match.groups() if group is not None
+        )
+        codepoint = int(digits, 16)
+        if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
+            return match.group(0)
+        return chr(codepoint)
+
+    return YAML_HEX_ESCAPE.sub(replace, value)
+
+
+def _action_reference_count(value: str) -> int:
+    decoded = _unquote_yaml(value)
+    candidates = (
+        value,
+        decoded,
+        _relaxed_yaml_scan(value),
+        _relaxed_yaml_scan(decoded),
+    )
+    return max(candidate.count(ACTION_REFERENCE_TEXT) for candidate in candidates)
+
+
+def _yaml_reference_count(entries: list[_YamlEntry]) -> int:
+    count = 0
+    for entry in entries:
+        if entry.key == "uses":
+            count += _action_reference_count(entry.value)
+            if entry.block is not None:
+                count += _action_reference_count(entry.block)
+            continue
+        if (
+                entry.sequence
+                and entry.key is None
+                and entry.value.lstrip().startswith(("{", "["))
+        ):
+            count += _action_reference_count(entry.value)
+    return count
+
+
 def _dependency_review_problems(workflows: list[str]) -> list[str]:
     problems: list[str] = []
     found = 0
@@ -537,22 +737,16 @@ def _dependency_review_problems(workflows: list[str]) -> list[str]:
             if (len(parent_path) != 3 or parent_path[0] != "jobs"
                     or parent_path[2] != "steps"):
                 continue
-            for uses_entry in (entry for entry in item if entry.key == "uses"):
+            direct = _step_direct_fields(item)
+            for uses_entry in (entry for entry in direct
+                               if entry.key == "uses"):
                 action = _unquote_yaml(uses_entry.value)
                 if not action.startswith("actions/dependency-review-action@"):
                     continue
                 found += 1
                 parsed_references += 1
                 problems.extend(_check_dependency_review_item(item, uses_entry))
-        references = 0
-        for entry in entries:
-            references += entry.value.count("actions/dependency-review-action@")
-            if entry.key is not None:
-                references += entry.key.count("actions/dependency-review-action@")
-            if entry.key == "uses" and entry.block is not None:
-                references += entry.block.count(
-                    "actions/dependency-review-action@"
-                )
+        references = _yaml_reference_count(entries)
         unparsed += max(0, references - parsed_references)
     if found == 0:
         problems.append("工作流缺少 actions/dependency-review-action 步骤")
@@ -620,6 +814,19 @@ def _dependency_review_self_check() -> int:
     )
     checked += _expect_value(
         len(_dependency_review_problems([flow_step])), 0, "依赖审查 flow 步骤"
+    )
+    escaped_uses = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        '      - uses: "actions/dependency-review-action\\x40v5"\n'
+        "        with:\n"
+        + valid_with
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([escaped_uses])),
+        0,
+        "依赖审查双引号转义 action 引用",
     )
     explicit_keys = (
         f'          ? allow-licenses\n          : "{allowed}"\n'
@@ -886,6 +1093,22 @@ def _dependency_review_self_check() -> int:
         len(_dependency_review_problems([decoy])),
         1,
         "依赖审查非步骤伪配置",
+    )
+    nested_decoy = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@v7\n"
+        "        with:\n"
+        "          uses: actions/dependency-review-action@v5\n"
+        "          with:\n"
+        f'            allow-licenses: "{allowed}"\n'
+        "            fail-on-severity: high\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([nested_decoy])),
+        1,
+        "依赖审查嵌套 uses 伪步骤",
     )
     second_missing = workflow(valid_with) + (
         "      - name: Second review\n"
