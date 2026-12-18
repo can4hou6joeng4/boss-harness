@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { safeSlice } from "@boss-harness/shared";
+import { codePointLength } from "@boss-harness/shared";
 
 /**
  * 剪贴板写入的共享入口：界面只有在真正写入成功后才能显示「已复制」。
@@ -9,6 +9,10 @@ export type CopyResult = { ok: true } | { ok: false; reason: string };
 
 const MAX_REASON_LENGTH = 80;
 
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
 export async function copyText(text: string): Promise<CopyResult> {
   const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
   if (!clipboard || typeof clipboard.writeText !== "function") return { ok: false, reason: "当前环境不支持剪贴板写入" };
@@ -17,7 +21,14 @@ export async function copyText(text: string): Promise<CopyResult> {
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-    return { ok: false, reason: safeSlice(message.trim(), MAX_REASON_LENGTH) || "系统拒绝了剪贴板写入" };
+    const trimmed = message.trim();
+    if (!trimmed) return { ok: false, reason: "系统拒绝了剪贴板写入" };
+    return {
+      ok: false,
+      reason: codePointLength(trimmed) > MAX_REASON_LENGTH
+        ? sliceCodePoints(trimmed, MAX_REASON_LENGTH)
+        : trimmed,
+    };
   }
 }
 

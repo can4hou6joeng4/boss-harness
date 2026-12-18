@@ -667,7 +667,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_clipboard_copy.py`
 
-`scripts/check_clipboard_copy.py` 核对剪贴板写入与反馈：结构侧固定 `copyText` 的环境守卫、写入路径与 80 字符原因截断，`useClipboardCopy` 的版本令牌、计时器清理与重置顺序，并反向断言失败原因不得拼接正文、迟到回执不得恢复提示、版本令牌必须在卸载与重置时推进、清空必须覆盖开始 / 计时器 / 重置。行为侧把真实 `clipboardCopy.ts` 复制到临时目录，`react`、`@boss-harness/shared` 与计时器替换为桩，`navigator.clipboard` 可控制成功 / 失败 / 挂起，由 Node 加载真实模块核对成功与失败结果、字符串与空原因、原因截断、缺失环境、反馈与计时器、迟到回执丢弃、重置与卸载清理。共 64 项结构、23 项行为。
+`scripts/check_clipboard_copy.py` 核对剪贴板写入与反馈：结构侧固定 `copyText` 的环境守卫、写入路径、共享 `codePointLength()`、本地 `sliceCodePoints()` 与 80 个 Unicode 码点原因上限，`useClipboardCopy` 的版本令牌、计时器清理与重置顺序，并反向断言禁止退回 `safeSlice` 或 `.length`、失败原因不得拼接正文、迟到回执不得恢复提示、版本令牌必须在卸载与重置时推进、清空必须覆盖开始 / 计时器 / 重置。行为侧把真实 `clipboardCopy.ts` 复制到临时目录，`react`、`@boss-harness/shared` 与计时器替换为桩，`navigator.clipboard` 可控制成功 / 失败 / 挂起，由 Node 加载真实模块核对成功与失败结果、字符串与空原因、80 / 81 码点的 ASCII / emoji / CJK / 混合与首尾空白原因截断、缺失环境、反馈与计时器、迟到回执丢弃、重置与卸载清理。共 84 项结构、39 项行为。
 
 ### `check_home_draft.py`
 
