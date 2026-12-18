@@ -11,9 +11,12 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLICATION = "harness/src/boss_harness/application.py"
@@ -24,8 +27,10 @@ USER_GUIDE = "docs/USER_GUIDE.md"
 DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
 APP = "apps/desktop/src/renderer/src/App.tsx"
 RECEIPT = "apps/desktop/src/renderer/src/data/continuation.ts"
+SHARED = "packages/shared/src/index.ts"
 CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 WORKFLOW = ".github/workflows/build.yml"
+IMPORT_LINE = 'import { codePointLength } from "@boss-harness/shared";\n'
 
 EXPECTED_CODES = 28
 REASON_CODE = re.compile(r'fail\("([A-Z][A-Z0-9_]+)"')
@@ -84,6 +89,13 @@ APP_MARK = (
     "matchesContinuation(previous, check) ? null : previous",
 )
 RECEIPT_MARK = (
+    IMPORT_LINE.rstrip("\n"),
+    "function sliceCodePoints(text: string, limit: number): string {",
+    'return Array.from(text).slice(0, limit).join("");',
+    "function isId(value: unknown): value is string {",
+    'if (typeof value !== "string") return false;',
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= ID_LIMIT;",
     'const BOUNDARIES: ReadonlySet<string> = new Set(["user_input", "completed_tool_batch"]);',
     "if (!raw || raw.threadId !== expected.threadId || raw.sourceTurnId !== expected.sourceTurnId) {",
     'if (typeof raw.eligible !== "boolean") invalid();',
@@ -92,8 +104,205 @@ RECEIPT_MARK = (
     "if (!isCount(raw.completedToolCalls)) invalid();",
     "Number.isSafeInteger(value) && value >= 0;",
     "const text = field.trim();",
-    "result[key] = safeSlice(text, limit);",
+    "warning: sliceCodePoints(raw.warning, WARNING_LIMIT),",
+    "result[key] = sliceCodePoints(text, limit);",
 )
+NODE_SCRIPT = r"""
+const E = "😀";
+const C = "中";
+const { continuationReadOf } = await import("./continuation.ts");
+const valid = { threadId: "abcdef123456", sourceTurnId: "turn_abcdef" };
+const raw = (overrides = {}) => ({
+  threadId: valid.threadId,
+  sourceTurnId: valid.sourceTurnId,
+  eligible: false,
+  warning: "ok",
+  ...overrides,
+});
+const read = (value, expected = valid) => continuationReadOf(value, expected);
+const fail = fn => {
+  try {
+    fn();
+    return "NO_ERROR";
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+};
+const compact = value => [value.isWellFormed(), Array.from(value).length, value.length, value.endsWith("…")];
+const keys = value => Object.keys(value).sort();
+const clean = read(raw({ boundary: null, completedToolCalls: null, reason: " \t ", reasonCode: "" }));
+const result = {
+  identity: [
+    fail(() => read(null)),
+    fail(() => read([])),
+    fail(() => read(raw({ threadId: "other" }))),
+    fail(() => read(raw({ sourceTurnId: "other" }))),
+    fail(() => read(raw({ threadId: "", sourceTurnId: "" }), { threadId: "", sourceTurnId: "" })),
+  ],
+  eligibility: [
+    fail(() => read(raw({ eligible: "false" }))),
+    fail(() => read(raw({ eligible: 0 }))),
+    fail(() => read(raw({ eligible: null }))),
+    read(raw({ eligible: true })).eligible,
+    read(raw({ eligible: false })).eligible,
+  ],
+  ids: [
+    read(raw({ threadId: "a".repeat(200), sourceTurnId: "b".repeat(200) }),
+      { threadId: "a".repeat(200), sourceTurnId: "b".repeat(200) }).threadId,
+    read(raw({ threadId: E.repeat(200), sourceTurnId: E.repeat(200) }),
+      { threadId: E.repeat(200), sourceTurnId: E.repeat(200) }).sourceTurnId,
+    read(raw({ threadId: "a" + E.repeat(199), sourceTurnId: "b" + E.repeat(199) }),
+      { threadId: "a" + E.repeat(199), sourceTurnId: "b" + E.repeat(199) }).sourceTurnId,
+    fail(() => read(raw({ threadId: E.repeat(201) }),
+      { threadId: E.repeat(201), sourceTurnId: valid.sourceTurnId })),
+    fail(() => read(raw({ sourceTurnId: E.repeat(201) }),
+      { threadId: valid.threadId, sourceTurnId: E.repeat(201) })),
+    fail(() => read(raw({ threadId: "a" + E.repeat(200) }),
+      { threadId: "a" + E.repeat(200), sourceTurnId: valid.sourceTurnId })),
+    fail(() => read(raw({ threadId: "", sourceTurnId: "" }), { threadId: "", sourceTurnId: "" })),
+  ],
+  warning: [
+    read(raw({ warning: "" })).warning,
+    read(raw({ warning: "  x  " })).warning,
+    read(raw({ warning: "a".repeat(2048) })).warning.length,
+    read(raw({ warning: "a".repeat(2049) })).warning.length,
+    fail(() => read(raw({ warning: 1 }))),
+    read(raw({ warning: E.repeat(2048) })).warning,
+    read(raw({ warning: E.repeat(2049) })).warning,
+    compact(read(raw({ warning: E.repeat(2049) })).warning),
+    read(raw({ warning: "a" + E.repeat(2047) })).warning,
+    read(raw({ warning: "ab" + E.repeat(2047) })).warning,
+    read(raw({ warning: "  " + E.repeat(2048) + "  " })).warning,
+    read(raw({ warning: C.repeat(2049) })).warning,
+  ],
+  boundary: [
+    "boundary" in read(raw()),
+    "boundary" in read(raw({ boundary: null })),
+    read(raw({ boundary: "user_input" })).boundary,
+    read(raw({ boundary: "completed_tool_batch" })).boundary,
+    fail(() => read(raw({ boundary: "other" }))),
+    fail(() => read(raw({ boundary: 1 }))),
+  ],
+  counts: [
+    "completedToolCalls" in read(raw()),
+    "completedToolCalls" in read(raw({ completedToolCalls: null })),
+    read(raw({ completedToolCalls: 0 })).completedToolCalls,
+    read(raw({ completedToolCalls: 3 })).completedToolCalls,
+    fail(() => read(raw({ completedToolCalls: -1 }))),
+    fail(() => read(raw({ completedToolCalls: 1.5 }))),
+    fail(() => read(raw({ completedToolCalls: "1" }))),
+    fail(() => read(raw({ completedToolCalls: 9007199254740992 }))),
+  ],
+  reason: [
+    "reason" in read(raw()),
+    "reason" in read(raw({ reason: null })),
+    "reason" in read(raw({ reason: " \t " })),
+    fail(() => read(raw({ reason: 1 }))),
+    read(raw({ reason: "  原因  " })).reason,
+    read(raw({ reason: "a".repeat(2048) })).reason.length,
+    read(raw({ reason: "a".repeat(2049) })).reason.length,
+    read(raw({ reason: E.repeat(2048) })).reason,
+    read(raw({ reason: E.repeat(2049) })).reason,
+    read(raw({ reason: "ab" + E.repeat(2047) })).reason,
+    read(raw({ reason: "a" + E.repeat(2047) })).reason,
+    read(raw({ reason: "  " + E.repeat(2049) + "  " })).reason,
+    read(raw({ reason: C.repeat(2049) })).reason,
+  ],
+  reasonCode: [
+    "reasonCode" in read(raw()),
+    "reasonCode" in read(raw({ reasonCode: null })),
+    "reasonCode" in read(raw({ reasonCode: " \t " })),
+    fail(() => read(raw({ reasonCode: 1 }))),
+    read(raw({ reasonCode: "  R  " })).reasonCode,
+    read(raw({ reasonCode: "a".repeat(120) })).reasonCode.length,
+    read(raw({ reasonCode: "a".repeat(121) })).reasonCode.length,
+    read(raw({ reasonCode: E.repeat(120) })).reasonCode,
+    read(raw({ reasonCode: E.repeat(121) })).reasonCode,
+    read(raw({ reasonCode: "a" + E.repeat(120) })).reasonCode,
+    read(raw({ reasonCode: "ab" + E.repeat(119) })).reasonCode,
+    read(raw({ reasonCode: "  " + E.repeat(121) + "  " })).reasonCode,
+    read(raw({ reasonCode: C.repeat(121) })).reasonCode,
+  ],
+  shape: [
+    keys(read(raw({
+      extra: 1, boundary: "user_input", completedToolCalls: 2,
+      reason: "r", reasonCode: "c", unknown: true,
+    }))),
+    [keys(clean), "boundary" in clean, "completedToolCalls" in clean, "reason" in clean, "reasonCode" in clean],
+    read(raw({ warning: "" })).warning,
+  ],
+};
+process.stdout.write(JSON.stringify(result));
+"""
+EMOJI = "😀"
+CJK = "中"
+INVALID = "续接预检回执无法识别，已停止操作。"
+MISMATCH = "预检结果与来源回合不一致"
+EXPECTED = {
+    "identity": (MISMATCH, MISMATCH, MISMATCH, MISMATCH, INVALID),
+    "eligibility": (INVALID, INVALID, INVALID, True, False),
+    "ids": ("a" * 200, EMOJI * 200, "b" + EMOJI * 199, INVALID, INVALID, INVALID, INVALID),
+    "warning": (
+        "",
+        "  x  ",
+        2048,
+        2048,
+        INVALID,
+        EMOJI * 2048,
+        EMOJI * 2048,
+        [True, 2048, 4096, False],
+        "a" + EMOJI * 2047,
+        "ab" + EMOJI * 2046,
+        "  " + EMOJI * 2046,
+        CJK * 2048,
+    ),
+    "boundary": (False, False, "user_input", "completed_tool_batch", INVALID, INVALID),
+    "counts": (False, False, 0, 3, INVALID, INVALID, INVALID, INVALID),
+    "reason": (
+        False,
+        False,
+        False,
+        INVALID,
+        "原因",
+        2048,
+        2048,
+        EMOJI * 2048,
+        EMOJI * 2048,
+        "ab" + EMOJI * 2046,
+        "a" + EMOJI * 2047,
+        EMOJI * 2048,
+        CJK * 2048,
+    ),
+    "reasonCode": (
+        False,
+        False,
+        False,
+        INVALID,
+        "R",
+        120,
+        120,
+        EMOJI * 120,
+        EMOJI * 120,
+        "a" + EMOJI * 119,
+        "ab" + EMOJI * 118,
+        EMOJI * 120,
+        CJK * 120,
+    ),
+    "shape": (
+        [
+            "boundary",
+            "completedToolCalls",
+            "eligible",
+            "reason",
+            "reasonCode",
+            "sourceTurnId",
+            "threadId",
+            "warning",
+        ],
+        [["eligible", "sourceTurnId", "threadId", "warning"], False, False, False, False],
+        "",
+    ),
+}
 CONVERSATION_MARK = (
     "<strong>此回合已中断</strong>",
     "续接会再次发起模型请求；若上次请求结果未能确认，可能重复调用并产生额外费用。",
@@ -119,6 +328,9 @@ REFERENCE_MARK = (
     "### `check_turn_continuation.py`",
     "[`check_turn_continuation.py`](#check_turn_continuationpy)",
     "原因码集合由 `check_turn_continuation.py` 与技术参考的表格双向核对",
+    "`continuationReadOf()` 对 `warning`、`reason` 与 `reasonCode` 按 Unicode 码点分别最多保留 2048 / 2048 / 120 个码点",
+    "Node 24 在临时目录加载真实 `continuation.ts` 与共享工具核对回执行为",
+    "检查不执行续接，也不调用模型",
 )
 # 边界摘要单点计算：会话存储与分叉重算共用同一实现。
 SESSION_MARK = (
@@ -161,6 +373,7 @@ DESKTOP_MARK = (
     "- **继续中断回合**：",
     "等待核对续接结果",
     "切回来源回合后可以再次续接",
+    "预检回执的警告、原因与原因码按 Unicode 码点分别最多保留 2048 / 2048 / 120 个码点",
 )
 
 
@@ -191,7 +404,67 @@ def _section(text: str, heading: str) -> str:
     return text[start:] if end < 0 else text[start:end]
 
 
-def check_turn_continuation() -> int:
+def _brief(value: object) -> str:
+    text = repr(value)
+    return text if len(text) <= 160 else f"{text[:157]}…"
+
+
+def _run_node() -> dict:
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text(_read(SHARED), encoding="utf-8")
+        source = _read(RECEIPT)
+        if IMPORT_LINE not in source:
+            raise ValueError("目标模块缺少 codePointLength 导入，无法在隔离目录中试算")
+        shared_uri = (folder / "shared.ts").as_uri()
+        copied = source.replace(
+            IMPORT_LINE,
+            f"import {{ codePointLength }} from {json.dumps(shared_uri)};\n",
+            1,
+        )
+        (folder / "continuation.ts").write_text(copied, encoding="utf-8")
+        harness = folder / "harness.mjs"
+        harness.write_text(NODE_SCRIPT, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or error.stdout or "").strip()
+            if len(detail) > 400:
+                detail = detail[:397] + "…"
+            raise ValueError(f"Node 续接回执行为检查失败：{detail or error.returncode}") from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的续接回执结果") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Node 未返回续接回执行为矩阵")
+    return payload
+
+
+def _compare(payload: dict) -> int:
+    total = 0
+    for key, expected in EXPECTED.items():
+        actual = payload.get(key)
+        if not isinstance(actual, list):
+            raise ValueError(f"Node 未返回 {key} 列表")
+        if len(actual) != len(expected):
+            raise ValueError(f"续接回执 {key} 用例数量变化：期望 {len(expected)}，实际 {len(actual)}")
+        for index, (got, want) in enumerate(zip(actual, expected)):
+            if got != want:
+                raise ValueError(
+                    f"续接回执 {key} 第 {index + 1} 个用例不符："
+                    f"期望 {_brief(want)}，实际 {_brief(got)}"
+                )
+        total += len(expected)
+    return total
+
+
+def check_turn_continuation() -> tuple[int, int]:
     application = _read(APPLICATION)
     start = application.index("def _turn_continuation_plan(")
     end = application.index("def on_turn_continuation_read(")
@@ -271,20 +544,40 @@ def check_turn_continuation() -> int:
     if "if (raw.eligible)" in receipt or 'typeof raw.eligible !== "boolean"' not in receipt:
         raise ValueError(f"{RECEIPT} 的 eligible 只能按显式布尔校验")
     checked += 1
+    if "safeSlice" in receipt:
+        raise ValueError(f"{RECEIPT} 的回执文案必须按 Unicode 码点截断，不能退回 safeSlice")
+    checked += 1
+    if ".length" in receipt:
+        raise ValueError(f"{RECEIPT} 不得按 UTF-16 码元长度校验或截断回执")
+    checked += 1
+    if receipt.count("codePointLength(") != 1:
+        raise ValueError(f"{RECEIPT} 必须恰好调用一次 codePointLength")
+    checked += 1
+    if receipt.count("sliceCodePoints(") != 3:
+        raise ValueError(f"{RECEIPT} 应定义一次 sliceCodePoints 并按码点截取两处")
+    checked += 1
+    for name in ("ID_LIMIT", "WARNING_LIMIT", "REASON_LIMIT", "REASON_CODE_LIMIT"):
+        if receipt.count(name) != 2:
+            raise ValueError(f"{RECEIPT} 的 {name} 必须只定义一次并用于一次上限判断或截取")
+        checked += 1
     checked += _expect(CONVERSATION_MARK, _read(CONVERSATION), CONVERSATION)
     if "python scripts/check_turn_continuation.py" not in _read(WORKFLOW):
         raise ValueError(f"{WORKFLOW} 缺少 check_turn_continuation.py 步骤")
     checked += 1
-    return checked
+    behaviors = _compare(_run_node())
+    expected_counts = f"共 {checked} 项结构、{behaviors} 项行为"
+    if expected_counts not in reference:
+        raise ValueError(f"{REFERENCE} 需说明 check_turn_continuation.py 检查 {expected_counts}")
+    return checked, behaviors
 
 
 def main() -> int:
     try:
-        checked = check_turn_continuation()
+        structure, behavior = check_turn_continuation()
     except ValueError as error:
         print(f"续接预检核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"续接预检一致：{checked} 项分支判定、原因码表、分叉重算与桌面入口校验")
+    print(f"续接预检一致：{structure} 项结构、{behavior} 项行为")
     return 0
 
 
