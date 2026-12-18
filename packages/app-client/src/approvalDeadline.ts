@@ -19,12 +19,15 @@ export interface ApprovalExpiryDeps {
  *
  * 字符串只接受带秒与时区的完整 ISO 时间，避免 `Date.parse` 把仅年份、仅日期或
  * 非法日历日期猜成真实时刻；数值沿用既有口径：大于 1e12 按 Unix 毫秒，否则按
- * Unix 秒。无法解析或非有限时返回 undefined，由宿主回退初始化回执的默认期限。
+ * Unix 秒。有限数值的换算结果溢出时饱和到有限边界：极大负值仍是已过期候选，
+ * 极大正毫秒值保持为有限未来值。无法解析或原本非有限时返回 undefined，由宿主
+ * 回退初始化回执的默认期限。
  */
 export function parseApprovalDeadline(value: unknown): number | undefined {
   if (typeof value === "string") return parseIsoDateTime(value)?.getTime();
   if (typeof value === "number" && Number.isFinite(value)) {
-    return value > 1e12 ? value : value * 1_000;
+    const milliseconds = value > 1e12 ? value : value * 1_000;
+    return Number.isFinite(milliseconds) ? milliseconds : value < 0 ? -Number.MAX_VALUE : undefined;
   }
   return undefined;
 }

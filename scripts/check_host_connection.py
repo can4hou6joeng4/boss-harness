@@ -6,11 +6,12 @@
 `packages/app-client/src/approvalDeadline.ts` 按真实截止时间调度审批过期：
 单次计时器上限约 24.85 天，更远期限分段续排，每次触发重新核对剩余时间。
 这里固定：代际归属判定、断开只由失败传输触发、初始化回执的形状校验、
-审批裁决的类型与代际检查、持久审批释放客户端待答槽位、期限默认值与
-损坏值的严格 ISO 解析、重连次数与退避上限、关闭后不再重连；行为侧以可控
-时钟与假计时器驱动真实调度模块，覆盖上限内、跨上限分段、提前唤醒、时钟
-回拨、单次触发与取消，并把真实宿主与假内核组成进程对，核对畸形或过去期限
-分别回退审批、拒绝，以及合法未来时间可以正常展示与批准。
+审批裁决的类型与代际检查、持久审批释放客户端待答槽位、期限默认值、超大有限
+期限的饱和换算与损坏值的严格 ISO 解析、重连次数与退避上限、关闭后不再重连；
+行为侧以可控时钟与假计时器驱动真实调度模块，覆盖上限内、跨上限分段、提前
+唤醒、时钟回拨、单次触发与取消，并把真实宿主与假内核组成进程对，核对畸形或
+过去期限分别回退审批、拒绝，超大有限配置期限不会溢出为立即过期，以及合法未来
+时间可以正常展示与批准。
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ LOCKFILE = "package-lock.json"
 PROTOCOL = "packages/protocol/src/index.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED_BEHAVIORS = 84
+EXPECTED_BEHAVIORS = 90
 
 STATE_FRAGMENTS = (
     'export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";',
@@ -111,7 +112,8 @@ APPROVAL_FRAGMENTS = (
     'client.respondError(request.id, { code: -32602, message: "Invalid approval request" }); return;',
     "const configuredTimeout = this.#initialized?.approval?.timeoutSeconds;",
     "configuredTimeout > 0 ? configuredTimeout : 300;",
-    "let deadline = Date.now() + timeoutSeconds * 1_000;",
+    "const timeoutMilliseconds = Math.min(timeoutSeconds * 1_000, Number.MAX_VALUE);",
+    "let deadline = Date.now() + timeoutMilliseconds;",
     "const requestedDeadline = parseApprovalDeadline(params.deadline);",
     "if (requestedDeadline !== undefined) deadline = requestedDeadline;",
     'client.respondError(request.id, { code: -32001, message: "Approval expired" }); return;',
@@ -141,7 +143,8 @@ DEADLINE_FRAGMENTS = (
     "export function parseApprovalDeadline(value: unknown): number | undefined {",
     'if (typeof value === "string") return parseIsoDateTime(value)?.getTime();',
     'if (typeof value === "number" && Number.isFinite(value)) {',
-    "return value > 1e12 ? value : value * 1_000;",
+    "const milliseconds = value > 1e12 ? value : value * 1_000;",
+    "return Number.isFinite(milliseconds) ? milliseconds : value < 0 ? -Number.MAX_VALUE : undefined;",
     "return undefined;",
     "export interface ApprovalExpiryHandle {",
     "cancel(): void;",
@@ -360,6 +363,8 @@ expect("Unix 秒换算毫秒", parseApprovalDeadline(1_797_566_400) === 1_797_56
 expect("Unix 毫秒原样保留", parseApprovalDeadline(1_700_000_000_000) === 1_700_000_000_000);
 expect("1e12 边界按秒", parseApprovalDeadline(1e12) === 1e15);
 expect("1e12+1 按毫秒", parseApprovalDeadline(1e12 + 1) === 1_000_000_000_001);
+expect("极大正毫秒期限保留为有限未来值", parseApprovalDeadline(Number.MAX_VALUE) === Number.MAX_VALUE);
+expect("极大负秒期限饱和为有限过去值", parseApprovalDeadline(-Number.MAX_VALUE) === -Number.MAX_VALUE);
 expect("零值保留为已过期候选", parseApprovalDeadline(0) === 0);
 expect("负值保留为已过期候选", parseApprovalDeadline(-1) === -1_000);
 
@@ -437,6 +442,7 @@ const approvalScenarios: Array<{ name: string; label: string; config: Record<str
   { name: "future-iso", label: "合法未来 ISO", config: { deadline: "2999-01-01T00:00:00Z" } },
   { name: "future-seconds", label: "合法未来 Unix 秒", config: { deadline: 4_102_444_800 } },
   { name: "missing", label: "缺失期限", config: {} },
+  { name: "huge-timeout", label: "超大有限配置期限", config: { timeoutSeconds: 1e306 } },
 ];
 const hostReports: ScenarioReport[] = [];
 for (const scenario of approvalScenarios) {
@@ -489,7 +495,8 @@ input.on("line", (line) => {
     send({ jsonrpc: "2.0", id: frame.id, result: {
       serverName: "approval-probe",
       protocolVersion: "0.2.0",
-      approval: { timeoutSeconds: 300 },
+      approval: { timeoutSeconds: Object.prototype.hasOwnProperty.call(config, "timeoutSeconds") ?
+        config.timeoutSeconds : 300 },
     } });
     return;
   }
@@ -538,6 +545,8 @@ def _check_structure() -> int:
         raise ValueError(f"{HOST} 不得继续直接清理审批计时器")
     if "2_147_483_647" in source or "Math.min(deadline - Date.now()" in source:
         raise ValueError(f"{HOST} 不得自行截断审批期限，续排归 approvalDeadline.ts")
+    if "Date.now() + timeoutSeconds * 1_000" in source:
+        raise ValueError(f"{HOST} 不得直接相加未饱和的超限毫秒期限")
     if "Date.now()" in deadline_source:
         raise ValueError(f"{APPROVAL_DEADLINE} 必须通过注入时钟核对剩余时间")
     if "Date.parse(" in source or "Date.parse(" in deadline_source:
@@ -549,7 +558,7 @@ def _check_structure() -> int:
     lock_client = lock.get("packages", {}).get("packages/app-client", {})
     if lock_client.get("dependencies", {}).get("@boss-harness/shared") != "*":
         raise ValueError(f"{LOCKFILE} 必须同步 @boss-harness/shared 依赖")
-    return checked + 11
+    return checked + 12
 
 
 def _prepare_client(folder: Path) -> None:

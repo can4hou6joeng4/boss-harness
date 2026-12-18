@@ -1,3 +1,10 @@
+## 0.2.0-rc.1271 - 2026-12-18
+
+- 审批期限换算溢出防护（[Issue #4707](https://github.com/can4hou6joeng4/boss-harness/issues/4707)）：`packages/app-client/src/host.ts` 此前把初始化回执中正的有限 `approval.timeoutSeconds` 直接乘以 1000，`1e306` 等超大值会先溢出为 `Infinity`，使 `deadline` 非有限并被误判为已过期，宿主立即回 `-32001 Approval expired` 且不发出 `approval/requested`。现在换算结果饱和到 `Number.MAX_VALUE`，超大有限配置期限与默认期限一样正常展示并可批准；`packages/app-client/src/approvalDeadline.ts` 的 `parseApprovalDeadline()` 对有限数值的溢出换算同样饱和到有限边界，极大负秒值仍作为已过期候选，极大正毫秒值保留为有限未来值，不再产生 `-Infinity` 内部期限。协议字段、默认 300 秒、正常超时与取消调度、审批权限、工具允许清单与真实招聘平台边界不变。
+- 扩展 `scripts/check_host_connection.py`：固定 `host.ts` 的饱和毫秒换算与 `parseApprovalDeadline()` 的有限边界返回，反向断言禁止直接相加未饱和的超限毫秒期限；新增极大正毫秒与极大负秒两项解析边界，以及 1 组超大有限 `timeoutSeconds`（`1e306`）的真实宿主与假内核进程对，核对审批照常发出并可批准；结构由 131 项增至 134 项，行为由 84 项增至 90 项。同步 `docs/TECHNICAL_REFERENCE.md`。
+- 验证：修复前真实宿主与假内核探针在 `timeoutSeconds = 300` 时发出审批，改为 `1e306` 时发出 0 次并回 `-32001`；修复后 `scripts/check_host_connection.py`（134 项结构、90 项行为）与完整 367 项 `npm run check`（输出 `0.2.0rc1271`）、类型检查、构建、版本与文档守卫、`git diff --check` 通过；两组隔离变异探针分别以「超大有限配置期限仍发出审批请求」和「极大负秒期限饱和为有限过去值」失败。未执行真实 Electron 桌面交互、真实模型、招聘 CLI 或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1271` 和 Python `0.2.0rc1271`。本条不代表已发布。
+
 ## 0.2.0-rc.1270 - 2026-12-18
 
 - 审批截止时间改为严格 ISO 解析（[Issue #4705](https://github.com/can4hou6joeng4/boss-harness/issues/4705)）：`packages/app-client/src/host.ts` 此前对字符串 `deadline` 使用宽松 `Date.parse`，会把 `"1"`、`"2026"`、仅日期、`"2026-02-30T00:00:00Z"` 与本地空格时间猜成具体时刻；这些值落在过去时，宿主立即回 `-32001 Approval expired`，审批从不展示，与「无法解析按缺失处理」的注释相反。现在 `approvalDeadline.ts` 新增 `parseApprovalDeadline()`，复用 `@boss-harness/shared` 的 `parseIsoDateTime()` 只接受带秒与时区且日历字段合法的完整 ISO 时间；无法解析、仅年份 / 仅日期、非法日历日期、非字符串或非有限数字返回缺失并回退初始化回执的 `approval.timeoutSeconds`（无效时为 300 秒），有限数字沿用大于 1e12 按 Unix 毫秒、否则按 Unix 秒的换算，明确合法的过去时间仍以 `-32001` 拒绝。`packages/app-client` 同步声明 `@boss-harness/shared` 依赖，协议字段、审批权限、工具允许清单与真实招聘平台边界不变。
