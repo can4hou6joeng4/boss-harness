@@ -2,19 +2,19 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1296`; its tag, release notes and downloadable asset hashes were checked on 2026-12-18. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1303`; its tag, release notes and downloadable asset hashes were checked on 2026-12-18. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 最新实际预发布为 [`v0.2.0-rc.1296`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1296)。桌面从源码构建，尚无独立安装包或签名发行。
-- 本次聚合 rc.1290–rc.1296 的改动：rc.1290 同步 rc.1289 发布状态与复验范围；rc.1291 会话头未知版本必须失败关闭；rc.1292 超过本地上限的 `Retry-After` 停止自动重试；rc.1293 对齐上游招聘 CLI 4.0.0 参数契约；rc.1294 工作区技能与常驻说明拒绝祖先符号链接越界；rc.1295 平台登录迟到回执不得取消新登录尝试；rc.1296 准备本次预发布。远程 annotated tag（对象 `b5a127c35ff80dda36a8393a70b3d246144ebcb8`）指向发布提交 `621ca745d2917d3e8e1d2d9a4d5a3011b7b9c504`；发布准备见 [Issue #4811](https://github.com/can4hou6joeng4/boss-harness/issues/4811) 与 [PR #4812](https://github.com/can4hou6joeng4/boss-harness/pull/4812)，该提交的 8 项远程检查、主干 Build（50299997652）与 Dependency Graph（50300013407）均通过。
-- 2026-12-18 从 GitHub Release 重新下载四项资产，以下为实测 SHA-256，与 GitHub 资产摘要及发布构建一致：
-  - `boss_harness-0.2.0rc1296-py3-none-any.whl`（434076 字节）：`96425b2c7e8e737a76989fec94be7da284bdc300083ebeb309043a5426d04892`。
-  - `boss_harness-0.2.0rc1296.tar.gz`（393562 字节）：`652b64cf45d8821cd77e1433f5e94181a91384ac2d41899ae68e9d0eea0f1ef2`。
-  - `build-info.json`（609 字节）：`a182d1b82d10cc7a992f8752be20a97de0302eff7951669b376285914adb4a46`。
-  - `SHA256SUMS.txt`（288 字节）：`7cd957ba3b8fa66bfbd46e5ba4560489297012cb961657fd4f21a5248f503415`。
-- 远程四项资产回下载后通过 `shasum -a 256 -c SHA256SUMS.txt`，与 GitHub 资产摘要及本地计算一致；wheel 与 sdist 各为 66 个条目、61 项内核源码，均无 `__pycache__` / `.pyc`，全部 61 项与发布提交归档逐字一致。wheel 与 sdist 分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1296`，`--check --provider none --format json` 返回 `ok=true`、5 项检查与仅 1 项预期 `MODEL_DISABLED` 警告。`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main`、`builtAt: 2026-12-18T13:04:28Z`、`pythonVersion: 3.12.13` 与提交 `621ca745d2917d3e8e1d2d9a4d5a3011b7b9c504`；发布说明记录发布提交独立归档内的 `npm ci`、完整 367 项检查、类型检查与源码构建通过。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收。
+- 最新实际预发布为 [`v0.2.0-rc.1303`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1303)。桌面从源码构建，尚无独立安装包或签名发行。
+- 本次聚合 rc.1297–rc.1303 的改动：rc.1297 同步 rc.1296 发布状态与复验范围；rc.1298 模型错误 `provider_code` 拒绝未脱敏凭据；rc.1299 Anthropic 上下文窗口超限与未知停止原因正确分类；rc.1300 OpenAI SDK 流内 `APIError` 按结构化瞬时错误重试；rc.1301 Anthropic 流终止严格校验与失败关闭；rc.1302 模型重试通知边界统一脱敏；rc.1303 准备本次预发布。远程 annotated tag（对象 `4a6a24d387cbd22be6fa27a7a91957a1f8442582`）指向发布提交 `779ac3295c17ec915d9bfbceda8ab2d255dca374`；发布准备见 [Issue #4820](https://github.com/can4hou6joeng4/boss-harness/issues/4820) 与 [PR #4832](https://github.com/can4hou6joeng4/boss-harness/pull/4832)，该提交的 8 项远程检查、主干 Build（50319572431）与 Configured Graph Update（50319595043）均通过。
+- 2026-12-18 从 GitHub Release 重新下载四项资产，以下为实测 SHA-256，与 GitHub 资产摘要及 Release 记录一致：
+  - `boss_harness-0.2.0rc1303-py3-none-any.whl`（434673 字节）：`470006547075034199d28e3f35c732059684e4f25bb22e385fd8fbde28224f56`。
+  - `boss_harness-0.2.0rc1303.tar.gz`（394135 字节）：`ad2f5f24d0cef7b20f4e977fb28fa11385ae61f56eb4477cb2e597a58256adbd`。
+  - `build-info.json`（609 字节）：`f8ad06191802a210ae37fe31eac0b59e6752b74b7bca1d704763f15f8b53db8e`。
+  - `SHA256SUMS.txt`（288 字节）：`7105922f27cfffd3acaa57aa13860d778e6e069130208b0047fc285b12fc66b5`。
+- 远程四项资产回下载后，SHA-256 与 GitHub 资产摘要及 Release 记录一致，`shasum -a 256 -c SHA256SUMS.txt` 全部通过；wheel 与 sdist 各为 66 个条目、60 项内核源码，均无 `__pycache__` / `.pyc` 与符号链接，全部 60 项与发布提交归档逐字一致。wheel 与 sdist 分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装，均报告 `boss-harness 0.2.0rc1303`，在各自独立临时状态目录执行 `--check --provider none --format json` 返回 `ok=true`、5 项检查与仅 1 项预期 `MODEL_DISABLED` 警告。`build-info.json` 记录 `schemaVersion: 2`、`sourceRef: refs/heads/main`、`builtAt: 2026-12-18T14:52:17Z`、`pythonVersion: 3.12.13` 与 `sourceCommit: 779ac3295c17ec915d9bfbceda8ab2d255dca374`。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收；`--provider none` 不代表禁止招聘 CLI 或平台网络，npm / PyPI 发布与第三方社区发送未执行。
 - 本次预发布后候选阈值重置为 0/5，后续准备见 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
@@ -22,7 +22,7 @@
 
 ## 已具备
 
-- 执行循环：流式回合、steering / follow-up 队列、逐次审批与停止、连续同名同参调用的内存态提醒（仅提示、不阻断、不持久化）、任务读取保留结算失败恢复原因；模型流对超长用量数字串按有限边界收敛，不因十进制位数限制中断；服务端要求等待超过本机 8 秒上限的 `Retry-After` 停止自动重试，不提前重发或消耗共享恢复预算；持久化与恢复。
+- 执行循环：流式回合、steering / follow-up 队列、逐次审批与停止、连续同名同参调用的内存态提醒（仅提示、不阻断、不持久化）、任务读取保留结算失败恢复原因；模型流对超长用量数字串按有限边界收敛，不因十进制位数限制中断；服务端要求等待超过本机 8 秒上限的 `Retry-After` 停止自动重试，不提前重发或消耗共享恢复预算；模型错误 `provider_code` 在脱敏会改写时拒绝该字段；Anthropic 上下文窗口超限显式归类为 `CONTEXT_OVERFLOW`，未知 / 缺失停止原因、未关闭内容块与非法块索引 / 顺序均失败关闭且不重试；OpenAI SDK 流内 `APIError` 按结构化瞬时错误在首个可见内容前重试并共用恢复预算；模型重试起点 / 终点通知在宿主边界统一脱敏；持久化与恢复。
 - 上下文：预算、分段摘要、自动压缩与溢出恢复；摘要任务可查询；模型摘要为空、超长或过短 / 纯占位时按压缩失败处理、不写检查点；超长工具结果与模型可见预览按中间截断保留头尾（失败结果的 `recovery=` 与成功结果的 `total` 不再被切掉），极小预算下摘要长度不越界；工作区常驻说明（有界、只读、每回合重新读取，内容不授予工具权限）；工作区技能与常驻说明拒绝祖先符号链接越界，读写、枚举、创建、替换与删除统一从已解析工作区根逐级检查并 fail-closed。
 - 会话：append-only JSONL、SQLite 索引、冻结快照、会话头未知或畸形版本失败关闭、分支（含被放弃分支摘要与按当前分支的末回合状态，损坏叶指针沿用有效分支）、中断回合续接（只读预检、已完成工具不重跑）、归档与删除、导出脱敏，并在导出与上下文编辑中区分 Harness 失败 / 阻断提示与未完成模型输出（两者都不会进入后续模型上下文）；导出工具参数键名与用量标识先脱敏再截断，默认导出对工具参数键名、工具执行状态、审批时间、默认错误码与队列标识 / 失败码按默认口径打码个人信息，`includeToolResults=true` 保持既有的凭据与路径脱敏口径、不另做个人信息打码；会话导出的 Markdown / HTML 回合标题使用中文千分位，JSON 的 `turns[].index` 保持数值。
 - 工具边界：14 个 allowlist 工具（13 个只读工具与需逐次审批的 `boss_hr_greet`）；桌面新建会话固定使用只读策略；业务 CLI 的浏览器来源可按进程覆盖（`BOSS_HARNESS_BROWSER_SOURCE`），只在启动阶段校验取值，不读取浏览器或 Cookie，支持上游 `httpx-only`；`boss_hr_greet.lid` 允许空串并原样传递 `--lid=`，Windows 子进程设置 `BOSS_MCP_LITERAL_ARGV=1` 避免上游 Click 二次展开参数；CLI 2.0 的 `INVALID_PARAM` 失败回执接受合法祖先命名空间与入口诊断根 `boss`；生命周期 hook 与请求策略的文本预览先对完整文本脱敏再按原上限截断，PEM 私钥规则不跨越下一次 `BEGIN`，空 stdout 的 CLI 错误消息先对完整 stderr 脱敏再截断到 400 字符；CLI 失败回执的 `error` / `data` / `hints` / `pagination` 字符串值先递归脱敏再返回，避免上游回显的凭据进入会话记录或模型上下文。
