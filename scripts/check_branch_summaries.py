@@ -3,7 +3,8 @@
 
 `branchSummaries.ts` 校验 `context/read.branchSummaries`，非法条目丢弃并计数，
 合法条目继续展示。这里静态核对模块契约，并用 Node 直接加载真实模块覆盖非数组
-输入、标识上限与重复、可选引用、废弃回合数组、字符数与顺序保留等边界。
+输入、标识上限与重复、可选引用、废弃回合数组、字符数与顺序保留等边界，以及
+ASCII、emoji 与混合文本按 Unicode 码点计数时的 128 / 200 / 201 码点边界。
 `BranchSummaryNotice.tsx` 的 `readError()` 按 300 个 Unicode 码点截断失败原因并
 保留内核 code / data.code 后缀；这里同时用 TypeScript AST 提取并执行真实函数，
 覆盖 ASCII、emoji、CJK、混合文本与回退格式。
@@ -24,11 +25,14 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
     'import type { ContextBranchSummary } from "@boss-harness/protocol";',
+    'import { codePointLength } from "@boss-harness/shared";',
     "const ENTRY_ID_LIMIT = 200;",
     "const MAX_ABANDONED_TURNS = 1000;",
     "const TURN_ID_LIMIT = 200;",
     "function text(value: unknown, limit: number): value is string {",
-    'return typeof value === "string" && value.length > 0 && value.length <= limit;',
+    'if (typeof value !== "string") return false;',
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= limit;",
     "function optionalRef(value: unknown): string | null | undefined {",
     "if (value === undefined || value === null) return null;",
     "return text(value, TURN_ID_LIMIT) ? value : undefined;",
@@ -108,6 +112,12 @@ const shape = result => ({
   })),
 });
 const valid = { entryId: "e1", targetTurnId: "t1", fromTurnId: "t0", abandonedTurnIds: ["a1", "a2"], summaryJobId: "j1", characters: 10 };
+const emoji = "😀";
+const emoji128 = emoji.repeat(128);
+const emoji200 = emoji.repeat(200);
+const emoji201 = emoji.repeat(201);
+const mixed101 = emoji.repeat(100) + "a";
+const mixedAbandoned = "a".repeat(99) + emoji.repeat(51);
 const copySource = { ...valid, abandonedTurnIds: ["a1", "a2"] };
 const copied = branchSummariesOf([copySource]);
 copySource.abandonedTurnIds.push("a3");
@@ -153,6 +163,20 @@ try {
       shape(branchSummariesOf([{ ...valid, characters: "10" }])),
       shape(branchSummariesOf([{ ...valid, characters: 0 }])),
       shape(branchSummariesOf([valid, { ...valid, entryId: "e2", characters: -1 }, { ...valid, characters: 30 }, { ...valid, entryId: "e3", characters: 0 }])),
+      shape(branchSummariesOf([{ ...valid, entryId: emoji128 }])),
+      shape(branchSummariesOf([{ ...valid, entryId: mixed101 }])),
+      shape(branchSummariesOf([{ ...valid, entryId: emoji200 }])),
+      shape(branchSummariesOf([{ ...valid, entryId: emoji201 }])),
+      shape(branchSummariesOf([{ ...valid, entryId: emoji128 }, { ...valid, entryId: emoji128, characters: 20 }])),
+      shape(branchSummariesOf([{ ...valid, targetTurnId: emoji128 }])),
+      shape(branchSummariesOf([{ ...valid, fromTurnId: mixed101 }])),
+      shape(branchSummariesOf([{ ...valid, summaryJobId: emoji200 }])),
+      shape(branchSummariesOf([{ ...valid, summaryJobId: emoji201 }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: [emoji128] }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: [mixedAbandoned] }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: [emoji200] }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: [emoji201] }])),
+      shape(branchSummariesOf([{ ...valid, abandonedTurnIds: [emoji128, mixedAbandoned] }])),
     ],
     copy: [copied.summaries[0]?.abandonedTurnIds.length ?? null],
     readErrors: [
@@ -203,6 +227,11 @@ def _entry(id_length, characters, *, target="t1", source="t0", job="j1", abandon
 
 EMPTY = {"n": 0, "dropped": 0, "entries": []}
 VALID = {"n": 1, "dropped": 0, "entries": [_entry(2, 10)]}
+EMOJI = "😀"
+EMOJI_128 = EMOJI * 128
+EMOJI_200 = EMOJI * 200
+MIXED_101 = EMOJI * 100 + "a"
+MIXED_ABANDONED = "a" * 99 + EMOJI * 51
 EXPECTED_CASES = (
     EMPTY,
     EMPTY,
@@ -229,6 +258,20 @@ EXPECTED_CASES = (
     {"n": 0, "dropped": 1, "entries": []},
     {"n": 1, "dropped": 0, "entries": [_entry(2, 0)]},
     {"n": 2, "dropped": 2, "entries": [_entry(2, 10), _entry(2, 0, target="t1", source="t0", job="j1")]},
+    {"n": 1, "dropped": 0, "entries": [_entry(256, 10)]},
+    {"n": 1, "dropped": 0, "entries": [_entry(201, 10)]},
+    {"n": 1, "dropped": 0, "entries": [_entry(400, 10)]},
+    {"n": 0, "dropped": 1, "entries": []},
+    {"n": 1, "dropped": 1, "entries": [_entry(256, 10)]},
+    {"n": 1, "dropped": 0, "entries": [_entry(2, 10, target=EMOJI_128)]},
+    {"n": 1, "dropped": 0, "entries": [_entry(2, 10, source=MIXED_101)]},
+    {"n": 1, "dropped": 0, "entries": [_entry(2, 10, job=EMOJI_200)]},
+    {"n": 0, "dropped": 1, "entries": []},
+    {"n": 1, "dropped": 0, "entries": [_entry(2, 10, abandoned=1, first=EMOJI_128)]},
+    {"n": 1, "dropped": 0, "entries": [_entry(2, 10, abandoned=1, first=MIXED_ABANDONED)]},
+    {"n": 1, "dropped": 0, "entries": [_entry(2, 10, abandoned=1, first=EMOJI_200)]},
+    {"n": 0, "dropped": 1, "entries": []},
+    {"n": 1, "dropped": 0, "entries": [_entry(2, 10, first=EMOJI_128)]},
 )
 EXPECTED_COPY = (2,)
 FALLBACK = "无法读取本地内核响应"
@@ -338,13 +381,18 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_branch_summaries.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_branch_summaries.py")
-    if "共 38 项结构、54 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_branch_summaries.py 检查 38 项结构、54 项行为")
+    if "共 43 项结构、68 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_branch_summaries.py 检查 43 项结构、68 项行为")
     return 2
 
 
 def _check_structure() -> int:
     checked = _expect(FRAGMENTS, _read(TARGET), TARGET)
+    target = _read(TARGET)
+    if "value.length" in target:
+        raise ValueError(f"{TARGET} 不得按 UTF-16 码元校验字符串长度")
+    if target.count("codePointLength(") != 1:
+        raise ValueError(f"{TARGET} 的 text() 必须唯一调用 codePointLength()")
     notice = _read(NOTICE)
     checked += _expect(NOTICE_FRAGMENTS, notice, NOTICE)
     if "safeSlice" in notice:
@@ -355,7 +403,7 @@ def _check_structure() -> int:
         raise ValueError(f"{NOTICE} 必须在 readError() 调用一次 codePointLength 与 sliceCodePoints")
     if notice.count("BRANCH_SUMMARY_ERROR_LIMIT") != 3:
         raise ValueError(f"{NOTICE} 的 BRANCH_SUMMARY_ERROR_LIMIT 必须只定义一次并用于判断与截取")
-    return checked + 4
+    return checked + 6
 
 
 def check_branch_summaries() -> tuple[int, int]:
