@@ -12,7 +12,9 @@
 状态必须绑定到当前会话、浏览器实例、登录状态与可用性，不能跨尝试残留。
 主进程行为侧把真实
 `platformLogin.ts` 复制到临时目录，替换 Electron、协议、安全与登录依赖为桩，
-由 Node 加载真实类，覆盖截止警告、成功 / 失败 / 风控终态、未完成回执不覆盖本地失败与启动失败分界。文档侧核对技术参考的计数，
+由 Node 加载真实类，覆盖截止警告、成功 / 失败 / 风控终态、未完成回执不覆盖本地失败与启动失败分界，
+以及迟到 `start` 回执与重开竞态、延迟取消、主框架加载失败 / 视图崩溃清理、旧代际取消
+成功回执隔离、旧父窗口事件与监听器清理、旧代际取消失败隔离与正常取消去重。文档侧核对技术参考的计数，
 以及桌面指南的平台登录入口、安全验证、五分钟等待、保存终态与隔离边界。
 """
 
@@ -33,7 +35,7 @@ SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 PANEL = "apps/desktop/src/renderer/src/shell/LoginBrowserPanel.tsx"
 
 EXPECTED = 48
-MAIN_EXPECTED = 21
+MAIN_EXPECTED = 52
 
 #: 桌面指南必须保留的稳定事实：用户入口、安全验证、等待上限、保存终态与隔离边界。
 GUIDE_FRAGMENTS = (
@@ -58,9 +60,39 @@ DEADLINE_ORDER = (
 #: 平台风控（blocked）同样是终态，不能停留在「保存结果未知」。
 CANCEL_ORDER = (
     "const generation = this.generation;",
+    "if (generation !== this.generation) return;",
     'const settled = this.status.state === "cancelled"',
     "if (!settled) return;",
     'if (result.state === "succeeded" || result.state === "failed" || result.state === "blocked") this.update(result);',
+)
+#: 主进程尝试归属：在途启动、延迟取消、按代际去重与父窗口回调保护。
+MAIN_OWNERSHIP_FRAGMENTS = (
+    "private pendingStart = 0;",
+    "private deferredCancels = new Map<string, number>();",
+    "private cancelClaimed = new Map<string, number>();",
+    'const hide = (): void => { if (generation === this.generation && this.view) this.view.setVisible(false); };',
+    'const cancel = (): void => { if (generation === this.generation) this.cancel(); };',
+    "this.pendingStart = generation;",
+    'if (id && (!attempt || ["opening", "waiting", "saving"].includes(attempt.state)))',
+    "private claimCancel(attempt: string, generation: number): Promise<unknown> | null {",
+    "if (this.attempt === attempt) return null;",
+    "if (claimed !== undefined && claimed >= generation) return null;",
+    "if (this.pendingStart !== 0) {",
+    "private flushDeferredCancels(): void {",
+    "private logFailure(message: string, error: unknown): void {",
+    'if (generation === this.generation && this.status.state === "cancelled" && this.status.summary === base) {',
+    'this.logFailure("platform login cancel request failed", error);',
+)
+#: 主框架加载失败先写入失败态，再释放内核 attempt 与本地视图。
+FAILED_LOAD_ORDER = (
+    'this.update({ state: "failed", code: "LOGIN_PAGE_UNAVAILABLE", summary: "官方登录页未能加载，请检查网络后重新打开" });',
+    "this.cancel();",
+)
+#: 取消先清空当前归属，再按 generation 发送，避免重复取消与旧代际覆盖。
+CANCEL_ATTEMPT_ORDER = (
+    'if (previous !== "succeeded") this.attempt = "";',
+    "const generation = this.generation;",
+    "this.claimCancel(attempt, generation)",
 )
 #: 这些保存未知结果的失败码都允许取消回执带回内核终态。
 TERMINAL_CODES = (
@@ -567,10 +599,106 @@ await run();
 """
 
 ELECTRON_STUB = """\
-export class BrowserWindow {}
-export class WebContentsView {}
-export type Session = unknown;
-export const session = { fromPartition: () => { throw new Error("not used"); } };
+type Handler = (...args: any[]) => void;
+
+class Emitter {
+  private listeners = new Map<string, Handler[]>();
+
+  on(event: string, handler: Handler) {
+    const items = this.listeners.get(event) ?? [];
+    items.push(handler);
+    this.listeners.set(event, items);
+    return this;
+  }
+
+  once(event: string, handler: Handler) {
+    const wrapped = Object.assign((...args: any[]) => {
+      this.removeListener(event, wrapped);
+      handler(...args);
+    }, { listener: handler });
+    return this.on(event, wrapped);
+  }
+
+  removeListener(event: string, handler: Handler) {
+    const items = this.listeners.get(event);
+    if (!items) return this;
+    const index = items.findIndex(item => item === handler
+      || (item as Handler & { listener?: Handler }).listener === handler);
+    if (index >= 0) items.splice(index, 1);
+    return this;
+  }
+
+  removeAllListeners(event?: string) {
+    if (event === undefined) this.listeners.clear();
+    else this.listeners.delete(event);
+    return this;
+  }
+
+  emit(event: string, ...args: any[]) {
+    for (const handler of [...(this.listeners.get(event) ?? [])]) handler(...args);
+  }
+
+  listenersFor(event: string) {
+    return [...(this.listeners.get(event) ?? [])];
+  }
+}
+
+export class FakeWebContents extends Emitter {
+  destroyed = false;
+  isDestroyed() { return this.destroyed; }
+  isLoading() { return false; }
+  canGoBack() { return false; }
+  canGoForward() { return false; }
+  setWindowOpenHandler(_handler: unknown) {}
+  getURL() { return "https://www.zhipin.com/web/user/"; }
+  loadURL(_url: string) { return Promise.resolve(); }
+  stop() {}
+  close(_options?: unknown) { this.destroyed = true; }
+  getUserAgent() { return "check-ua"; }
+  enableDeviceEmulation(_options: unknown) {}
+  goBack() {}
+  goForward() {}
+  reload() {}
+}
+
+export class BrowserWindow extends Emitter {
+  destroyed = false;
+  webContents = new FakeWebContents();
+  contentView = {
+    addChildView: (_view: unknown) => {},
+    removeChildView: (_view: unknown) => {},
+  };
+  isDestroyed() { return this.destroyed; }
+  isVisible() { return true; }
+  getContentBounds() { return { x: 0, y: 0, width: 1200, height: 800 }; }
+  close() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.emit("closed");
+  }
+}
+
+export const createdViews: WebContentsView[] = [];
+export class WebContentsView {
+  webContents = new FakeWebContents();
+  visible = false;
+  constructor(_options: unknown) { createdViews.push(this); }
+  setVisible(value: boolean) { this.visible = value; }
+  setBounds(_bounds: unknown) {}
+}
+
+class FakeSession extends Emitter {
+  cookies = Object.assign(new Emitter(), { get: async () => [] as unknown[] });
+  setPermissionRequestHandler(_handler: unknown) {}
+  setPermissionCheckHandler(_handler: unknown) {}
+  async clearStorageData() {}
+  async closeAllConnections() {}
+}
+
+export const session = {
+  fromPartition: (_partition: string) => new FakeSession(),
+};
+export type Session = FakeSession;
 """
 
 PROTOCOL_STUB = """\
@@ -592,8 +720,16 @@ export const loginViewBounds = () => null;
 """
 
 LOGIN_FAILURE_STUB = """\
-export const loginFailureDetail = (error: any) => ({ message: String(error?.message ?? error) });
-export const loginViewGoneSummary = () => "gone";
+function stripWrapper(text: string) {
+  return text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+}
+export const loginFailureDetail = (error: any) => {
+  const code = error?.data?.code;
+  const raw = typeof error?.message === "string" ? stripWrapper(error.message).trim() : "";
+  const message = raw ? Array.from(raw).slice(0, 200).join("") : "";
+  return { ...(code ? { code } : {}), ...(message ? { message } : {}) };
+};
+export const loginViewGoneSummary = () => "官方登录页已退出";
 """
 
 LOGIN_COOKIES_STUB = """\
@@ -601,19 +737,28 @@ export const selectLoginCookies = () => ({ cookies: {}, superseded: 0 });
 """
 
 LOGIN_ATTEMPT_STUB = """\
-export function attemptIdOf(value: any) { return value && typeof value.id === "string" ? value.id : undefined; }
+const STATES = new Set(["idle", "opening", "waiting", "saving", "succeeded", "failed", "blocked", "cancelled", "disabled"]);
+export function attemptIdOf(value: any) {
+  const id = value && typeof value === "object" && !Array.isArray(value) ? value.id : undefined;
+  return typeof id === "string" && id.length > 0 && id.length <= 200 ? id : undefined;
+}
 export function loginAttemptOf(value: any) {
-  if (!value || typeof value.state !== "string") return null;
-  return { id: value.id, state: value.state, summary: value.summary ?? "", code: value.code, phase: value.phase, identity: value.identity };
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || !STATES.has(value.state) || typeof value.summary !== "string") return null;
+  if (value.id !== undefined && (typeof value.id !== "string" || !value.id || value.id.length > 200)) return null;
+  return { id: value.id, state: value.state, summary: value.summary, code: value.code, phase: value.phase, identity: value.identity };
 }
 """
 
 MAIN_NODE_SCRIPT = """\
+import { BrowserWindow, WebContentsView, createdViews } from "./electronStub.ts";
 import { PlatformLogin } from "./platformLogin.ts";
 
 const timers: Array<() => void> = [];
 (globalThis as { setTimeout?: unknown }).setTimeout = (callback: () => void) => { timers.push(callback); return timers.length; };
 (globalThis as { clearTimeout?: unknown }).clearTimeout = () => {};
+const warnings: string[] = [];
+console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
 
 let passed = 0;
 function expect(label: string, condition: boolean): void {
@@ -642,6 +787,89 @@ async function cancelWith(state: string, code: string | undefined, reply: unknow
   await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   return { login, sent };
 }
+
+const flush = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+type KernelAttempt = { id?: string; state: string; summary: string; code?: string };
+type LoginCall = { method: string; params?: any };
+type PendingRequest = {
+  method: string;
+  params?: any;
+  reply: KernelAttempt;
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+};
+
+function createKernel() {
+  let current: KernelAttempt = { state: "idle", summary: "尚未开始扫码登录" };
+  let sequence = 0;
+  return {
+    get state() { return { ...current }; },
+    begin() {
+      if (current.state === "waiting" || current.state === "saving") return { ...current };
+      sequence += 1;
+      current = { id: `attempt-${sequence}`, state: "waiting", summary: "等待扫码" };
+      return { ...current };
+    },
+    cancel(id: string) {
+      if (current.id === id && (current.state === "waiting" || current.state === "saving")) {
+        current = { ...current, state: "cancelled", summary: "已取消扫码登录" };
+      }
+      return { ...current };
+    },
+    complete(id: string) {
+      if (current.id !== id || current.state !== "waiting") throw new Error("扫码登录已结束，请重新打开官方登录窗口");
+      current = { ...current, state: "saving", summary: "保存中" };
+      return { ...current };
+    },
+  };
+}
+
+function createHarness(manualCancel = false) {
+  const kernel = createKernel();
+  const calls: LoginCall[] = [];
+  const pending: PendingRequest[] = [];
+  const request = (method: string, params?: any): Promise<unknown> => {
+    calls.push({ method, params });
+    if (method === "platform/login/start") {
+      const reply = kernel.begin();
+      return new Promise((resolve, reject) => { pending.push({ method, params, reply, resolve, reject }); });
+    }
+    if (method === "platform/login/cancel") {
+      const reply = kernel.cancel(String(params?.id ?? ""));
+      if (manualCancel) {
+        return new Promise((resolve, reject) => { pending.push({ method, params, reply, resolve, reject }); });
+      }
+      return Promise.resolve(reply);
+    }
+    if (method === "platform/login/complete") {
+      try { return Promise.resolve(kernel.complete(String(params?.id ?? ""))); }
+      catch (error) { return Promise.reject(error); }
+    }
+    if (method === "platform/login/read") return Promise.resolve(kernel.state);
+    return Promise.reject(new Error(`unexpected method: ${method}`));
+  };
+  const login: any = new PlatformLogin(request, () => {});
+  return { login, kernel, calls, pending };
+}
+
+type Harness = ReturnType<typeof createHarness>;
+
+function requestCalls(harness: Harness, method: string): LoginCall[] {
+  return harness.calls.filter(call => call.method === method);
+}
+
+function pendingRequest(harness: Harness, method: string, index = 0): PendingRequest {
+  const item = harness.pending.filter(entry => entry.method === method)[index];
+  if (!item) throw new Error(`missing ${method} request ${index}`);
+  return item;
+}
+
+const cancelCalls = (harness: Harness): LoginCall[] => requestCalls(harness, "platform/login/cancel");
 
 const deadlineCase = instance("saving", undefined);
 deadlineCase.login.generation = 1;
@@ -718,6 +946,391 @@ expect("已取消收到失败回执后转为失败", cancelled.login.status.stat
 
 const mismatch = await cancelWith("failed", "LOGIN_CONNECTION_LOST", { id: "other", state: "succeeded", summary: "不应采用" });
 expect("请求编号不匹配时保持原状态", mismatch.login.status.state === "failed" && mismatch.login.status.code === "LOGIN_CONNECTION_LOST");
+
+async function scenarioLateStartWhileReopenPending() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  first.close();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  firstStart.resolve(firstStart.reply);
+  await flush();
+  expect("旧 start 迟到且新打开在途时不取消新 attempt", cancelCalls(harness).length === 0
+    && harness.kernel.state.state === "waiting" && harness.kernel.state.id === "attempt-1");
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  expect("重开后可安全接管同一 waiting attempt", harness.login.status.state === "waiting"
+    && harness.login.attempt === "attempt-1" && cancelCalls(harness).length === 0
+    && harness.kernel.state.state === "waiting");
+  await firstOpen;
+}
+
+async function scenarioLateStartAfterAdopted() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  first.close();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  firstStart.resolve(firstStart.reply);
+  await flush();
+  await firstOpen;
+  expect("新代际接管后迟到旧 start 不取消它", cancelCalls(harness).length === 0
+    && harness.kernel.state.state === "waiting" && harness.login.status.state === "waiting");
+}
+
+async function scenarioOrphanWhenReopenFails() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  first.close();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  firstStart.resolve(firstStart.reply);
+  await flush();
+  expect("重开失败前暂存旧 waiting attempt 的取消", cancelCalls(harness).length === 0
+    && harness.kernel.state.state === "waiting");
+  secondStart.reject(new Error("host disconnected"));
+  await secondOpen;
+  await flush();
+  await firstOpen;
+  expect("重开失败后补取消旧 waiting attempt", cancelCalls(harness).length === 1
+    && cancelCalls(harness)[0]?.params?.id === "attempt-1"
+    && harness.kernel.state.state === "cancelled"
+    && harness.login.status.state === "failed" && harness.login.status.code === "LOGIN_OPEN_FAILED");
+}
+
+async function scenarioLateStartAfterReopenFailed() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  first.close();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.reject(new Error("host disconnected"));
+  await secondOpen;
+  await flush();
+  firstStart.resolve(firstStart.reply);
+  await flush();
+  await firstOpen;
+  expect("重开先失败后迟到旧 start 仍取消其 attempt", cancelCalls(harness).length === 1
+    && cancelCalls(harness)[0]?.params?.id === "attempt-1"
+    && harness.kernel.state.state === "cancelled");
+}
+
+async function scenarioDistinctAttempts() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  first.close();
+  harness.kernel.cancel("attempt-1");
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  firstStart.resolve(firstStart.reply);
+  await flush();
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  await firstOpen;
+  const cancels = cancelCalls(harness);
+  expect("新代际接管不同 attempt 时只取消旧 attempt", cancels.length === 1
+    && cancels[0]?.params?.id === "attempt-1");
+  expect("旧 attempt 的取消不影响新 attempt 等待态", harness.kernel.state.state === "waiting"
+    && harness.kernel.state.id === "attempt-2" && harness.login.status.state === "waiting"
+    && harness.login.attempt === "attempt-2");
+}
+
+async function scenarioClosedWithoutReopen() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  first.close();
+  firstStart.resolve(firstStart.reply);
+  await firstOpen;
+  await flush();
+  expect("父窗口关闭且无重开时迟到 start 取消自己的 attempt", cancelCalls(harness).length === 1
+    && cancelCalls(harness)[0]?.params?.id === "attempt-1"
+    && harness.kernel.state.state === "cancelled" && harness.login.status.state === "cancelled");
+}
+
+async function scenarioMainFrameFailure() {
+  createdViews.length = 0;
+  warnings.length = 0;
+  const harness = createHarness();
+  const parent = new BrowserWindow();
+  const opening = harness.login.open(parent, "t1");
+  const start = pendingRequest(harness, "platform/login/start", 0);
+  start.resolve(start.reply);
+  await opening;
+  const view = createdViews.at(-1) as WebContentsView | undefined;
+  if (!view) throw new Error("login view missing");
+  const browserId = harness.login.status.browserId;
+  view.webContents.emit("did-fail-load", {}, -6, "ERR", "https://www.zhipin.com/", true);
+  await flush();
+  expect("主框架加载失败会取消内核 waiting attempt", cancelCalls(harness).length === 1
+    && cancelCalls(harness)[0]?.params?.id === "attempt-1"
+    && harness.kernel.state.state === "cancelled");
+  expect("主框架加载失败保留固定失败态", harness.login.status.state === "failed"
+    && harness.login.status.code === "LOGIN_PAGE_UNAVAILABLE");
+  harness.login.control(parent, "cancel", { threadId: "t1", browserId });
+  harness.login.cancel();
+  await flush();
+  expect("主框架失败后的父窗口取消不重发", cancelCalls(harness).length === 1);
+}
+
+async function scenarioMainFrameCancelFailure() {
+  createdViews.length = 0;
+  warnings.length = 0;
+  const harness = createHarness(true);
+  const parent = new BrowserWindow();
+  const opening = harness.login.open(parent, "t1");
+  const start = pendingRequest(harness, "platform/login/start", 0);
+  start.resolve(start.reply);
+  await opening;
+  const view = createdViews.at(-1) as WebContentsView | undefined;
+  if (!view) throw new Error("login view missing");
+  view.webContents.emit("did-fail-load", {}, -6, "ERR", "https://www.zhipin.com/", true);
+  await flush();
+  const cancelling = pendingRequest(harness, "platform/login/cancel", 0);
+  cancelling.reject(new Error("Error invoking remote method 'harness:request': Error: page cancel failed"));
+  await flush();
+  expect("主框架失败时取消失败保留失败态", harness.login.status.state === "failed"
+    && harness.login.status.code === "LOGIN_PAGE_UNAVAILABLE");
+  expect("主框架失败时取消失败输出脱敏诊断", warnings.length === 1
+    && warnings[0]!.includes("page cancel failed")
+    && !warnings[0]!.includes("Error invoking remote method"));
+}
+
+async function scenarioViewCrash() {
+  createdViews.length = 0;
+  warnings.length = 0;
+  const harness = createHarness();
+  const parent = new BrowserWindow();
+  const opening = harness.login.open(parent, "t1");
+  const start = pendingRequest(harness, "platform/login/start", 0);
+  start.resolve(start.reply);
+  await opening;
+  const view = createdViews.at(-1) as WebContentsView | undefined;
+  if (!view) throw new Error("login view missing");
+  view.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  await flush();
+  expect("视图崩溃仍会取消内核 waiting attempt", cancelCalls(harness).length === 1
+    && harness.kernel.state.state === "cancelled");
+  expect("视图崩溃保留崩溃失败态", harness.login.status.state === "failed"
+    && harness.login.status.code === "LOGIN_VIEW_CRASHED");
+}
+
+async function scenarioOldCancelFailure() {
+  warnings.length = 0;
+  const harness = createHarness(true);
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  firstStart.resolve(firstStart.reply);
+  await firstOpen;
+  harness.login.cancel();
+  const oldCancel = pendingRequest(harness, "platform/login/cancel", 0);
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  harness.login.cancel();
+  const newCancel = pendingRequest(harness, "platform/login/cancel", 1);
+  const beforeOldFailure = harness.login.status.summary;
+  oldCancel.reject(new Error("Error invoking remote method 'harness:request': Error: old cancel failed"));
+  await flush();
+  expect("旧代际 cancel 失败不覆盖新代际同文案状态", harness.login.status.state === "cancelled"
+    && harness.login.status.summary === beforeOldFailure);
+  expect("旧代际 cancel 失败保留脱敏诊断", warnings.length === 1
+    && warnings[0]!.includes("old cancel failed")
+    && !warnings[0]!.includes("Error invoking remote method"));
+  newCancel.reject(new Error("Error invoking remote method 'harness:request': Error: new cancel failed"));
+  await flush();
+  expect("当前代际 cancel 失败仍写入脱敏原因",
+    harness.login.status.summary === "已取消扫码登录，但取消请求未能送达本机内核：new cancel failed");
+  harness.login.cancel();
+  await flush();
+  expect("cancel 失败后不自动重发", cancelCalls(harness).length === 2);
+}
+
+async function scenarioStaleCancelSuccess() {
+  const harness = createHarness(true);
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  firstStart.resolve(firstStart.reply);
+  await firstOpen;
+  await flush();
+  harness.login.cancel();
+  const oldCancel = pendingRequest(harness, "platform/login/cancel", 0);
+  await flush();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  harness.login.cancel();
+  const newCancel = pendingRequest(harness, "platform/login/cancel", 1);
+  oldCancel.resolve({ id: "attempt-1", state: "succeeded", summary: "官方账号验证通过，登录态已保存" });
+  await flush();
+  expect("旧代际取消成功回执不覆盖新代际取消状态",
+    harness.login.status.state === "cancelled"
+    && harness.login.status.summary === "已取消扫码登录"
+    && harness.kernel.state.state === "cancelled");
+  newCancel.resolve({ id: "attempt-2", state: "cancelled", summary: "已取消扫码登录" });
+  await flush();
+}
+
+async function scenarioNormalCancel() {
+  warnings.length = 0;
+  const harness = createHarness();
+  const parent = new BrowserWindow();
+  const opening = harness.login.open(parent, "t1");
+  const start = pendingRequest(harness, "platform/login/start", 0);
+  start.resolve(start.reply);
+  await opening;
+  const browserId = harness.login.status.browserId;
+  harness.login.control(parent, "cancel", { threadId: "t1", browserId });
+  harness.login.cancel();
+  harness.login.cancel();
+  parent.close();
+  await flush();
+  expect("正常取消只向内核发送一次", cancelCalls(harness).length === 1
+    && cancelCalls(harness)[0]?.params?.id === "attempt-1");
+  expect("正常取消内核与界面落定且无错误诊断", harness.kernel.state.state === "cancelled"
+    && harness.login.status.state === "cancelled" && warnings.length === 0);
+}
+
+async function scenarioLateReplyAfterCancel() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  first.close();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  firstStart.resolve(firstStart.reply);
+  await flush();
+  second.close();
+  await flush();
+  secondStart.resolve(secondStart.reply);
+  await flush();
+  await secondOpen;
+  await firstOpen;
+  expect("迟到的旧 start 不重复取消已发出的同一 attempt", cancelCalls(harness).length === 1
+    && cancelCalls(harness)[0]?.params?.id === "attempt-1"
+    && harness.kernel.state.state === "cancelled");
+  expect("重复取消后界面保持已取消", harness.login.status.state === "cancelled");
+}
+
+async function scenarioStaleParentCallback() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  first.close();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  first.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  await flush();
+  expect("旧父窗口迟到事件不取消新父窗口登录", cancelCalls(harness).length === 0
+    && harness.kernel.state.state === "waiting" && harness.login.status.state === "waiting");
+  firstStart.resolve(firstStart.reply);
+  await flush();
+  await firstOpen;
+  expect("旧父窗口迟到事件后旧 start 也不取消已接管 attempt", cancelCalls(harness).length === 0
+    && harness.kernel.state.state === "waiting" && harness.login.status.state === "waiting");
+}
+
+async function scenarioOldParentListeners() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  firstStart.resolve(firstStart.reply);
+  await firstOpen;
+  await flush();
+  expect("创建登录视图时注册父窗口事件",
+    first.listenersFor("resize").length === 1
+    && first.listenersFor("hide").length === 1
+    && first.webContents.listenersFor("did-start-loading").length === 1
+    && first.webContents.listenersFor("render-process-gone").length === 1);
+  const oldResize = first.listenersFor("resize")[0];
+  const oldHide = first.listenersFor("hide")[0];
+  const oldLoading = first.webContents.listenersFor("did-start-loading")[0];
+  const oldGone = first.webContents.listenersFor("render-process-gone")[0];
+  if (!oldResize || !oldHide || !oldLoading || !oldGone) throw new Error("parent listeners missing");
+  harness.login.cancel();
+  await flush();
+  expect("取消清理父窗口与页面事件监听器",
+    first.listenersFor("resize").length === 0
+    && first.listenersFor("hide").length === 0
+    && first.listenersFor("closed").length === 0
+    && first.webContents.listenersFor("did-start-loading").length === 0
+    && first.webContents.listenersFor("render-process-gone").length === 0);
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  const secondView = createdViews.at(-1) as WebContentsView | undefined;
+  if (!secondView) throw new Error("second login view missing");
+  secondView.visible = true;
+  first.emit("resize");
+  first.emit("hide");
+  first.webContents.emit("did-start-loading");
+  first.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  expect("旧父窗口事件不会影响新代际视图",
+    harness.login.status.state === "waiting" && secondView.visible === true
+    && cancelCalls(harness).length === 1);
+  oldResize();
+  oldHide();
+  oldLoading();
+  oldGone();
+  expect("已摘除的旧父窗口回调受代际保护",
+    harness.login.status.state === "waiting" && secondView.visible === true
+    && cancelCalls(harness).length === 1);
+}
+
+await scenarioLateStartWhileReopenPending();
+await scenarioLateStartAfterAdopted();
+await scenarioOrphanWhenReopenFails();
+await scenarioLateStartAfterReopenFailed();
+await scenarioDistinctAttempts();
+await scenarioClosedWithoutReopen();
+await scenarioMainFrameFailure();
+await scenarioMainFrameCancelFailure();
+await scenarioViewCrash();
+await scenarioOldCancelFailure();
+await scenarioNormalCancel();
+await scenarioLateReplyAfterCancel();
+await scenarioStaleParentCallback();
+await scenarioStaleCancelSuccess();
+await scenarioOldParentListeners();
 
 console.log(`PASS ${passed}`);
 """
@@ -888,8 +1501,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_platform_login.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_platform_login.py")
-    if "共 64 项结构、48 项面板行为、21 项主进程行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 64 项结构、48 项面板行为、21 项主进程行为")
+    if "共 85 项结构、48 项面板行为、52 项主进程行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 85 项结构、48 项面板行为、52 项主进程行为")
     guide = _read(GUIDE)
     missing = [fragment for fragment in GUIDE_FRAGMENTS if fragment not in guide]
     if missing:
@@ -913,11 +1526,16 @@ def _check_main(main: str) -> int:
     deadline = main.find("private startDeadline")
     cancel = main.find("cancel(): PlatformLoginStatus {")
     end = main.find("private closeBrowser", cancel)
-    if deadline < 0 or cancel < 0 or end < 0:
+    load = main.find('view.webContents.on("did-fail-load"')
+    gone = main.find('view.webContents.on("render-process-gone"', load)
+    if deadline < 0 or cancel < 0 or end < 0 or load < 0 or gone < 0:
         raise ValueError(f"{MAIN} 缺少截止、取消或收尾方法")
     checked = _check_order(DEADLINE_ORDER, main[deadline:cancel], MAIN)
     checked += _check_order(CANCEL_ORDER, main[cancel:end], MAIN)
+    checked += _check_order(CANCEL_ATTEMPT_ORDER, main[cancel:end], MAIN)
+    checked += _check_order(FAILED_LOAD_ORDER, main[load:gone], MAIN)
     checked += _check_terminal_codes(main)
+    checked += _expect(MAIN_OWNERSHIP_FRAGMENTS, main, MAIN)
     return checked
 
 
