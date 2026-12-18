@@ -3,8 +3,9 @@
 
 `composerDraftStorage.ts` 只保存正文、技能 id 与历史调取前的原稿：单条正文按码点
 限制长度，技能 id 过滤、去重后按每回合上限 `MAX_TURN_SKILLS` 保留前几项；解析时
-校验版本、`projectId` 与 `recallDraft`，用无原型对象承接外部会话键；最多保留 20 条
-并稳定排序；未变条目沿用原时间戳；全空时删除存储键；存储不可用或超限时静默回退。
+按 Unicode 码点校验 1–200 个字符的 `projectId`、校验 `recallDraft`，用无原型对象
+承接外部会话键；最多保留 20 条并稳定排序；未变条目沿用原时间戳；全空时删除存储键；
+存储不可用或超限时静默回退。
 `composerDraft.ts` 的 `appendQuote()` 按 Unicode 码点截取引用片段并追加到已有草稿，
 保留正文、附件与技能，空引用与非法上限不改变原草稿。
 `shouldPasteAsAttachment()` 按 Unicode 码点判断粘贴文本是否达到 5000 字符转附件阈值，
@@ -15,7 +16,12 @@
 技能数量上限另有一组对照：内核对超出上限的 `skillIds` 整条拒绝，所以草稿存储、
 输入区技能菜单、技能标签与重试必须是同一个数。结构侧核对它们引用同一常量或
 声明同一数值；行为侧在临时目录构造内核 `SkillCatalog`，确认该上限正是内核接受
-的最大数量、多一项即被拒绝。不启动内核进程、模型或招聘平台。
+的最大数量、多一项即被拒绝。
+
+项目标识上限另有一组对照：内核 `SessionStore.create()` 对 `projectId` 以 Python `len()`
+限 200 个字符，草稿存储必须采用同样的 Unicode 码点口径。行为侧在临时目录构造
+`SessionStore`，确认 128 / 200 码点的 ASCII、emoji 与混合文本 `projectId` 被接受并在
+`list_threads()` 中逐字返回，201 码点被拒绝。不启动内核进程、模型或招聘平台。
 """
 
 from __future__ import annotations
@@ -50,7 +56,7 @@ STORAGE_FRAGMENTS = (
     'if (!record.text.trim() && skillIds.length === 0) return null;',
     'typeof record.updatedAt === "number" && Number.isFinite(record.updatedAt) && record.updatedAt >= 0',
     "record.projectId.trim() === record.projectId",
-    "record.projectId.trim().length > 0 && record.projectId.length <= MAX_PROJECT_ID_LENGTH",
+    "record.projectId.trim().length > 0 && codePointLength(record.projectId) <= MAX_PROJECT_ID_LENGTH",
     "const sessions = Object.entries(store.sessions)",
     ".sort(([idA, a], [idB, b]) => b.updatedAt - a.updatedAt || idA.localeCompare(idB))",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return empty;',
@@ -196,6 +202,30 @@ const results = {
       return bad.map((_, index) => parsed.sessions[`s${index}`].projectId === undefined);
     })(),
     (() => {
+      const cases = [
+        ["ascii128", "a".repeat(128)],
+        ["emoji128", "😀".repeat(128)],
+        ["mixed128", "a😀".repeat(64)],
+        ["ascii200", "a".repeat(200)],
+        ["mixed200", "a😀".repeat(100)],
+        ["emoji200", "😀".repeat(200)],
+        ["ascii201", "a".repeat(201)],
+        ["mixed201", "a😀".repeat(100) + "a"],
+        ["emoji201", "😀".repeat(201)],
+        ["paddedEmoji", "😀".repeat(128) + " "],
+        ["numeric", 7],
+      ];
+      const parsed = parseComposerDraftStore({ version: 1, sessions: Object.fromEntries(
+        cases.map(([key, projectId]) => [key, { text: "项目草稿", skillIds: ["k01"], updatedAt: 2, projectId }]),
+      ) });
+      return cases.map(([key, projectId]) => {
+        const entry = parsed.sessions[key];
+        const kept = entry.projectId !== undefined;
+        return [kept && entry.projectId === projectId, kept ? Array.from(entry.projectId).length : -1,
+          kept ? entry.projectId.length : -1, entry.text, entry.skillIds];
+      });
+    })(),
+    (() => {
       const parsed = parseComposerDraftStore({ version: 1, sessions: {
         a: { text: "t", skillIds: [], updatedAt: -1 },
         b: { text: "t", skillIds: [], updatedAt: "5" },
@@ -281,6 +311,28 @@ const results = {
       return [stored.home.updatedAt, stored.home.projectId];
     })(),
     (() => {
+      const b = box();
+      const emoji = "😀".repeat(128);
+      const mixed = "a😀".repeat(100);
+      const value = draft({ text: "首页草稿", skillIds: ["k01"] });
+      saveComposerDrafts(value, {}, b.storage, 50, emoji);
+      const first = readStore(b);
+      const loaded = loadComposerDraftStore(b.storage);
+      saveComposerDrafts(value, {}, b.storage, 75, emoji);
+      const second = readStore(b);
+      saveComposerDrafts(value, {}, b.storage, 90, mixed);
+      const third = readStore(b);
+      const loadedThird = loadComposerDraftStore(b.storage);
+      const firstKept = first.home.projectId !== undefined;
+      const thirdKept = third.home.projectId !== undefined;
+      return [firstKept && first.home.projectId === emoji, firstKept ? Array.from(first.home.projectId).length : -1,
+        firstKept ? first.home.projectId.length : -1,
+        loaded.home?.projectId === emoji, loaded.home?.text, loaded.home?.skillIds,
+        second.home.updatedAt, third.home.updatedAt, thirdKept && third.home.projectId === mixed,
+        thirdKept ? Array.from(third.home.projectId).length : -1, thirdKept ? third.home.projectId.length : -1,
+        loadedThird.home?.projectId === mixed];
+    })(),
+    (() => {
       const b = box({ version: 1, home: { text: "old", skillIds: [], updatedAt: 1 } });
       saveComposerDrafts(draft(), {}, b.storage, 10, "proj");
       return [b.removed, b.set.length, b.map.size];
@@ -353,6 +405,15 @@ const results = {
       const home = restoreComposerDraft(loaded.home);
       const sessions = restoreSessionDrafts(loaded);
       return [home.skillIds.length, home.skillIds[9], sessions.a.skillIds.length];
+    })(),
+    (() => {
+      const projectId = "😀".repeat(128);
+      const loaded = loadComposerDraftStore(memory(() => JSON.stringify({ version: 1,
+        home: { text: "首页草稿", skillIds: ["k01"], updatedAt: 1, projectId }, sessions: {} })));
+      const restored = restoreComposerDraft(loaded.home);
+      const kept = loaded.home.projectId !== undefined;
+      return [kept && loaded.home.projectId === projectId, kept ? loaded.home.projectId.length : -1,
+        restored.text, restored.skillIds];
     })(),
   ],
   queueClear: [
@@ -455,6 +516,19 @@ EXPECTED_PARSE = (
     [True, ["emoji"], 200000],
     [True, True, "ok"],
     [True, True, True, True],
+    [
+        [True, 128, 128, "项目草稿", ["k01"]],
+        [True, 128, 256, "项目草稿", ["k01"]],
+        [True, 128, 192, "项目草稿", ["k01"]],
+        [True, 200, 200, "项目草稿", ["k01"]],
+        [True, 200, 300, "项目草稿", ["k01"]],
+        [True, 200, 400, "项目草稿", ["k01"]],
+        [False, -1, -1, "项目草稿", ["k01"]],
+        [False, -1, -1, "项目草稿", ["k01"]],
+        [False, -1, -1, "项目草稿", ["k01"]],
+        [False, -1, -1, "项目草稿", ["k01"]],
+        [False, -1, -1, "项目草稿", ["k01"]],
+    ],
     [0, 0, 7],
     ["good"],
     [20, "s21", "s02"],
@@ -476,6 +550,7 @@ EXPECTED_SAVE = (
     ["hi", "proj", ["a"], ["text", "skillIds", "updatedAt", "projectId"], ["s1"], "later", 1],
     [111, 999],
     [999, "p2"],
+    [True, 128, 256, True, "首页草稿", ["k01"], 50, 90, True, 200, 300, True],
     [["boss-harness.ui.composerDrafts"], 0, 0],
     True,
     [True, ["s1"]],
@@ -492,6 +567,7 @@ EXPECTED_RESTORE = (
     ["t", True],
     [["a"], "orig", ["k"]],
     [10, "k09", 10],
+    [True, 256, "首页草稿", ["k01"]],
 )
 EXPECTED_QUEUE_CLEAR = (
     ["", [], ["c"], False, True, 3],
@@ -626,6 +702,13 @@ def _declared_limit(draft_source: str) -> int:
     return int(match.group(1))
 
 
+def _declared_project_limit(storage_source: str) -> int:
+    match = re.search(r"^const MAX_PROJECT_ID_LENGTH = (\d+);$", storage_source, re.MULTILINE)
+    if not match:
+        raise ValueError(f"{STORAGE} 缺少 MAX_PROJECT_ID_LENGTH 的数字声明")
+    return int(match.group(1))
+
+
 def _check_structure(storage: str, draft_source: str, composer: str, siblings: dict[str, str]) -> int:
     checked = _expect(STORAGE_FRAGMENTS, storage, STORAGE)
     checked += _expect(COMPOSER_FRAGMENTS, composer, COMPOSER)
@@ -642,6 +725,12 @@ def _check_structure(storage: str, draft_source: str, composer: str, siblings: d
     if re.search(r"(?:selectedSkillIds|current)\.length\s*>=\s*\d", composer):
         raise ValueError(f"{COMPOSER} 的技能数量必须与 MAX_TURN_SKILLS 比较")
     checked += 3
+    # 反向断言：项目标识按 Unicode 码点计，与内核 Python len() 的 projectId 上限一致。
+    if re.search(r"\bprojectId\.length\b", storage):
+        raise ValueError(f"{STORAGE} 的项目标识上限必须按 Unicode 码点，不能按 UTF-16 码元")
+    if storage.count("codePointLength(") != 5:
+        raise ValueError(f"{STORAGE} 必须在正文、原稿与项目标识校验中恰好调用 5 次 codePointLength")
+    checked += 2
     if "safeSlice" in draft_source:
         raise ValueError(f"{COMPOSER_DRAFT} 的引用片段不得退回 safeSlice")
     if re.search(r"\b(?:body|text)\.length\b", draft_source) or "substring(" in draft_source:
@@ -702,6 +791,41 @@ def _kernel_limit_checks(limit: int) -> int:
     return checked
 
 
+def _kernel_project_checks(limit: int) -> int:
+    # 内核 thread/start.projectId 以 Python len() 限 200 个 Unicode 码点，草稿存储须同口径。
+    kernel = str(ROOT / KERNEL)
+    if kernel not in sys.path:
+        sys.path.insert(0, kernel)
+    try:
+        from boss_harness.session import MAX_PROJECT_ID_CHARS, SessionStore
+    except ImportError as error:
+        raise ValueError(f"无法导入内核模块：{error}") from None
+    checked = 0
+    if MAX_PROJECT_ID_CHARS != limit:
+        raise ValueError(f"内核 MAX_PROJECT_ID_CHARS 为 {MAX_PROJECT_ID_CHARS}，与 MAX_PROJECT_ID_LENGTH {limit} 不一致")
+    checked += 1
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        accepted = ["a" * 128, "a" * 200, "😀" * 128, "😀" * 200, "a😀" * 64, "a😀" * 100]
+        for index, project_id in enumerate(accepted):
+            thread = store.create(title=f"项目 {index}", projectId=project_id)
+            if thread.get("projectId") != project_id:
+                raise ValueError("内核创建会话时未逐字保留合法 projectId")
+        listed = [item.get("projectId") for item in store.list_threads()]
+        if sorted(listed, key=lambda value: value or "") != sorted(accepted):
+            raise ValueError("内核会话列表未逐字返回合法 projectId")
+        checked += 1
+        try:
+            store.create(title="超限项目", projectId="😀" * (limit + 1))
+        except ValueError as error:
+            if "projectId" not in str(error):
+                raise ValueError(f"内核拒绝 {limit + 1} 个码点 projectId 的原因变化：{error}") from None
+        else:
+            raise ValueError(f"内核接受了 {limit + 1} 个码点的 projectId")
+        checked += 1
+    return checked
+
+
 def _check_behaviors() -> int:
     payload = _node_matrix()
     checked = 0
@@ -723,6 +847,7 @@ def _check_behaviors() -> int:
         raise ValueError(f"Node 导出的 MAX_TURN_SKILLS 为 {limit}，与源码声明 {declared} 不一致")
     checked += 1
     checked += _kernel_limit_checks(limit)
+    checked += _kernel_project_checks(_declared_project_limit(_read(STORAGE)))
     return checked
 
 
@@ -730,8 +855,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_composer_drafts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_composer_drafts.py")
-    if "共 66 项结构、78 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 66 项结构、78 项行为")
+    if "共 68 项结构、84 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_composer_drafts.py 检查 68 项结构、84 项行为")
     return 2
 
 
