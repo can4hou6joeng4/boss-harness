@@ -85,7 +85,7 @@ const RENDERER_METHODS = new Set([
   "thread/search",
   "thread/archive", "thread/unarchive", "thread/delete", "thread/name/set", "thread/model/set", "thread/reasoning/read", "thread/reasoning/set", "thread/turns/list", "thread/items/list", "thread/item/result/read", "thread/item/content/read",
   "turn/start", "turn/interrupt", "turn/steer", "turn/read", "turn/continuation/read", "turn/continue", "task/read", "queue/list", "queue/get", "queue/add", "queue/update", "queue/steer", "queue/remove",
-  "event/list", "model/list", "config/read", "config/autoCompaction/set", "skills/list", "skills/read", "skills/create", "skills/write", "skills/delete", "tool/list", "attachment/add", "attachment/read",
+  "event/list", "model/list", "config/read", "config/autoCompaction/set", "skills/list", "skills/read", "skills/create", "skills/write", "skills/delete", "tool/list",
   "context/read", "context/compact/plan", "context/compact/start", "context/compact/abort", "context/compact/read", "context/edit/read", "context/edit", "context/instructions/read", "context/instructions/write", "approval/list", "approval/respond",
   "connection/read", "connection/check",
   "runtime/resources/read",
@@ -94,6 +94,8 @@ const RENDERER_METHODS = new Set([
 // so exported text goes straight from the kernel to the user-chosen file and never reaches the renderer.
 // "context/compact" is deliberately absent too: the renderer uses the asynchronous
 // plan/start/read/abort flow; non-renderer clients may still call the synchronous kernel method.
+// "attachment/add" and "attachment/read" are deliberately absent too: desktop attachments come from
+// user-selected, dropped, or pasted local `File` objects rather than workspace-path RPCs.
 const THREAD_METHODS = new Set([
   "thread/read", "thread/resume", "thread/fork", "thread/leaf/read", "thread/leaf/set", "thread/branches/list",
   "thread/branchSummary/read", "thread/usage/read", "thread/archive", "thread/unarchive", "thread/delete", "thread/name/set", "thread/model/set",
@@ -164,19 +166,6 @@ export function validateHarnessRequest(payload: unknown): { method: string; para
       typeof params.threadId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(params.threadId) ||
       typeof params.entryId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(params.entryId)) {
       throw new Error("invalid branch summary read");
-    }
-    return { method: payload.method, params };
-  }
-  if (payload.method === "attachment/read") {
-    const allowed = new Set(["threadId", "attachmentId", "cursor", "limit", "sha256"]);
-    if (!params || Object.keys(params).some(key => !allowed.has(key)) ||
-      typeof params.threadId !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(params.threadId) ||
-      typeof params.attachmentId !== "string" || !/^[a-f0-9]{32}$/.test(params.attachmentId) ||
-      (params.cursor !== undefined && (typeof params.cursor !== "string" || !params.cursor.startsWith("at1_") || params.cursor.length > 2048)) ||
-      (params.sha256 !== undefined && (typeof params.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(params.sha256))) ||
-      (params.limit !== undefined && (typeof params.limit !== "number" ||
-        !Number.isSafeInteger(params.limit) || params.limit < 1 || params.limit > 32768))) {
-      throw new Error("invalid attachment read");
     }
     return { method: payload.method, params };
   }

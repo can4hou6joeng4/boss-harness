@@ -3,7 +3,9 @@
 
 渲染层 `attachmentRead.ts` 逐个读取文件文本，单个失败不拖累同批其余文件，并生成
 失败提示。这里静态核对模块契约，并在临时目录改写共享包导入后由 Node 加载真实
-模块，覆盖成功顺序、失败隔离、原因归一化与截断、提示计数与重试文案。
+模块，覆盖成功顺序、失败隔离、原因归一化与截断、提示计数与重试文案。同时固定
+`Composer.tsx` 的文件选择、拖拽、粘贴转 `File` 链路，确认附件读取不经过内核
+附件 RPC 或 `window.boss.request`。
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/attachmentRead.ts"
+COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
+RENDERER = "apps/desktop/src/renderer/src"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
@@ -45,6 +49,35 @@ FRAGMENTS = (
     "const kept = addedCount > 0 ? `；其余 ${addedCount} 个文件已添加` : \"\";",
     'const retry = failures.length > 1 ? "这些文件" : "该文件";',
     "return `未能读取 ${listed}${rest}${kept}。请重新选择${retry}。`;",
+)
+
+COMPOSER_FRAGMENTS = (
+    'import { attachmentFailureNotice, readTextAttachments } from "../data/attachmentRead";',
+    "const addFiles = async (files: File[]) => {",
+    "const { added, failures } = await readTextAttachments(files, () => crypto.randomUUID());",
+    'onDrop={event => { if (!event.dataTransfer.types.includes("Files")) return;',
+    "void addFiles([...event.dataTransfer.files]);",
+    "onPaste={event => {",
+    "const files = [...event.clipboardData.files];",
+    'const text = event.clipboardData.getData("text/plain");',
+    'const file = new File([text], "粘贴的文本.txt", { type: "text/plain" });',
+    "void addFiles([file]);",
+    'type="file" accept=".txt,.md,.markdown,.json,.csv" multiple',
+    "const files = [...(event.target.files ?? [])];",
+    "void addFiles(files);",
+)
+FORBIDDEN_RPC_REFERENCES = (
+    '"attachment/add"',
+    '"attachment/read"',
+    "ClientMethods.attachmentAdd",
+    "ClientMethods.attachmentRead",
+    "window.boss.request",
+)
+RENDERER_FORBIDDEN_ATTACHMENT_RPCS = (
+    '"attachment/add"',
+    '"attachment/read"',
+    "ClientMethods.attachmentAdd",
+    "ClientMethods.attachmentRead",
 )
 
 NODE_SCRIPT = r"""
@@ -229,8 +262,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_attachment_read_text.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_attachment_read_text.py")
-    if "共 31 项结构、37 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_attachment_read_text.py 检查 31 项结构、37 项行为")
+    if "共 47 项结构、37 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_attachment_read_text.py 检查 47 项结构、37 项行为")
     return 2
 
 
@@ -253,6 +286,24 @@ def check_attachment_read_text() -> tuple[int, int]:
         if target.count(name) != expected:
             raise ValueError(f"{TARGET} 的 {name} 必须只定义一次并用于一次判断或截取")
         structure += 1
+    composer = _read(COMPOSER)
+    structure += _expect(COMPOSER_FRAGMENTS, composer, COMPOSER)
+    for relative, source in ((TARGET, target), (COMPOSER, composer)):
+        found = [reference for reference in FORBIDDEN_RPC_REFERENCES if reference in source]
+        if found:
+            raise ValueError(f"{relative} 不得引用附件 RPC 或通用请求通道：" + "、".join(found))
+        structure += 1
+    renderer_root = ROOT / RENDERER
+    renderer_files = sorted((*renderer_root.rglob("*.ts"), *renderer_root.rglob("*.tsx")))
+    if not renderer_files:
+        raise ValueError(f"{RENDERER} 下未找到渲染层源码")
+    for path in renderer_files:
+        source = path.read_text(encoding="utf-8")
+        found = [reference for reference in RENDERER_FORBIDDEN_ATTACHMENT_RPCS if reference in source]
+        if found:
+            relative = path.relative_to(ROOT).as_posix()
+            raise ValueError(f"{relative} 不得引用附件 RPC：" + "、".join(found))
+    structure += 1
     behavior = _check_behaviors()
     _check_documentation()
     return structure, behavior

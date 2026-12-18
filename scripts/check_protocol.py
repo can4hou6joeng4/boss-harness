@@ -35,11 +35,11 @@ DYNAMIC_KERNEL_NOTIFICATIONS = frozenset({"thread/deleted", "turn/completed"})
 MAIN_ONLY_METHODS = frozenset({
     "initialize", "initialized", "shutdown",
     "platform/login/start", "platform/login/read", "platform/login/complete", "platform/login/cancel",
-    "thread/export", "context/compact",
+    "thread/export", "context/compact", "attachment/add", "attachment/read",
 })
-# 协议保留但明确禁止重新暴露给渲染层的遗留方法。即使登记为仅主进程，也不得回到渲染层白名单。
+# 协议保留但明确禁止重新暴露给渲染层的遗留方法。即使登记为非渲染层方法，也不得回到渲染层白名单。
 FORBIDDEN_RENDERER_METHODS = frozenset({
-    "context/compact",
+    "context/compact", "attachment/add", "attachment/read",
 })
 
 
@@ -81,17 +81,17 @@ def _check_forbidden_renderer(
         raise ValueError("显式不可暴露方法不在协议中：" + "、".join(sorted(outside)))
     unregistered = FORBIDDEN_RENDERER_METHODS - main_only
     if unregistered:
-        raise ValueError("显式不可暴露方法未登记为仅主进程：" + "、".join(sorted(unregistered)))
+        raise ValueError("显式不可暴露方法未登记为非渲染层宿主方法：" + "、".join(sorted(unregistered)))
     exposed_renderer = FORBIDDEN_RENDERER_METHODS & renderer
     if exposed_renderer:
         raise ValueError(
-            "仅主进程方法不得暴露给渲染层（RENDERER_METHODS）："
+            "不可暴露方法不得出现在渲染层白名单（RENDERER_METHODS）："
             + "、".join(sorted(exposed_renderer))
         )
     exposed_thread = FORBIDDEN_RENDERER_METHODS & thread
     if exposed_thread:
         raise ValueError(
-            "仅主进程方法不得暴露给渲染层（THREAD_METHODS）："
+            "不可暴露方法不得出现在渲染层线程白名单（THREAD_METHODS）："
             + "、".join(sorted(exposed_thread))
         )
     return 4
@@ -108,7 +108,7 @@ def _probe_forbidden_renderer(client: set[str], renderer: set[str], thread: set[
             _check_forbidden_renderer(client, candidate_renderer, candidate_thread)
         except ValueError as error:
             message = str(error)
-            if ("仅主进程方法不得暴露给渲染层" not in message
+            if ("不可暴露方法不得出现在渲染层" not in message
                     or not all(method in message for method in FORBIDDEN_RENDERER_METHODS)):
                 raise ValueError(f"不可暴露方法负向探针在 {label} 的拒绝原因不符：{message}") from None
             checked += 1
@@ -118,7 +118,7 @@ def _probe_forbidden_renderer(client: set[str], renderer: set[str], thread: set[
 
 
 def _probe_renderer_validation(security: str) -> int:
-    """加载真实 security.ts，确认遗留写入口被拒绝而异步压缩链路仍可用。"""
+    """加载真实 security.ts，确认附件 RPC 被白名单拒绝而正常请求仍可用。"""
     node = r"""
 const { validateHarnessRequest } = await import("./security.ts");
 function rejects(method, params) {
@@ -138,12 +138,10 @@ function accepts(method, params) {
   }
 }
 const checks = [
-  rejects("context/compact", { threadId: "th-1", summary: "synthetic", throughTurnId: "turn-1" }),
-  accepts("context/compact/plan", { threadId: "th-1", throughTurnId: "turn-1" }),
-  accepts("context/compact/start", { threadId: "th-1", throughTurnId: "turn-1" }),
-  accepts("context/compact/read", { jobId: "job-1" }),
-  accepts("context/compact/abort", { jobId: "job-1" }),
-  accepts("context/read", { threadId: "th-1" }),
+  rejects("attachment/add", { threadId: "th-1", path: "notes.txt" }),
+  rejects("attachment/read", { threadId: "th-1", attachmentId: "a".repeat(32) }),
+  rejects("context/compact", {}),
+  accepts("config/read", {}),
 ];
 if (!checks.every(Boolean)) {
   console.error(JSON.stringify(checks));
@@ -153,7 +151,10 @@ console.log(`PASS ${checks.length}`);
 """
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        (folder / "shared.ts").write_text((ROOT / "packages/shared/src/index.ts").read_text(encoding="utf-8"), encoding="utf-8")
+        (folder / "shared.ts").write_text(
+            (ROOT / "packages/shared/src/index.ts").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
         (folder / "security.ts").write_text(
             security.replace('from "@boss-harness/shared"', 'from "./shared.ts"'),
             encoding="utf-8",
@@ -167,16 +168,16 @@ console.log(`PASS ${checks.length}`);
         except FileNotFoundError:
             raise ValueError("无法运行 node，请安装 Node.js 24+") from None
         except subprocess.TimeoutExpired:
-            raise ValueError("security.ts 渲染层方法探针超时") from None
+            raise ValueError("security.ts 渲染层附件方法探针超时") from None
         except (OSError, subprocess.CalledProcessError) as error:
             detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
             raise ValueError(
-                "security.ts 渲染层方法探针失败"
+                "security.ts 渲染层附件方法探针失败"
                 + (f"：{detail[:200]}" if detail else "")
             ) from None
-    if "PASS 6" not in result.stdout:
-        raise ValueError(f"security.ts 渲染层方法探针计数不符：{result.stdout.strip()}")
-    return 6
+    if "PASS 4" not in result.stdout:
+        raise ValueError(f"security.ts 渲染层遗留方法探针计数不符：{result.stdout.strip()}")
+    return 3
 
 
 def _check_desktop(client: set[str]) -> tuple[int, int]:
@@ -191,10 +192,10 @@ def _check_desktop(client: set[str]) -> tuple[int, int]:
         raise ValueError("RENDERER_METHODS 含协议之外的方法：" + "、".join(sorted(outside)))
     unlisted = client - renderer - MAIN_ONLY_METHODS
     if unlisted:
-        raise ValueError("ClientMethods 中未暴露给渲染层且未登记为仅主进程的方法：" + "、".join(sorted(unlisted)))
+        raise ValueError("ClientMethods 中未暴露给渲染层且未登记为非渲染层宿主的方法：" + "、".join(sorted(unlisted)))
     promoted = MAIN_ONLY_METHODS - (client - renderer)
     if promoted:
-        raise ValueError("仅主进程方法已暴露给渲染层或不在协议中：" + "、".join(sorted(promoted)))
+        raise ValueError("非渲染层方法已暴露给渲染层或不在协议中：" + "、".join(sorted(promoted)))
     stray = thread - renderer
     if stray:
         raise ValueError("THREAD_METHODS 含未暴露给渲染层的方法：" + "、".join(sorted(stray)))

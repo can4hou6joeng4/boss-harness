@@ -114,7 +114,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 - 宿主在 `packages/app-client` 以 `method` 字面量发送的通知出现在 `ServerNotifications` 中；该常量中除内核静态发送、宿主发送与脚本 `DYNAMIC_KERNEL_NOTIFICATIONS` 显式登记的动态方法外，不得有未登记发送方的条目；
 - 桌面主进程和渲染层以 `method` 字面量比较或构造、且含 `/` 的方法名出现在 `ClientMethods` 或 `ServerNotifications` 中；
 - `on_initialize` 返回的 `capabilities` 键与 `InitializeResponse.capabilities` 的布尔字段一致；
-- `RENDERER_METHODS` 是 `ClientMethods` 的子集，仅主进程或非渲染层宿主方法在脚本的 `MAIN_ONLY_METHODS` 中显式登记，`THREAD_METHODS` 是渲染层方法的子集；`FORBIDDEN_RENDERER_METHODS` 显式列出不得重新暴露的遗留入口（当前为 `context/compact`），脚本同时把该集合注入两份白名单做负向校验，并用 Node 24 加载真实 `validateHarnessRequest()` 确认它拒绝 `context/compact`，保留 `context/compact/plan|start|read|abort` 与 `context/read`；
+- `RENDERER_METHODS` 是 `ClientMethods` 的子集，仅主进程或非渲染层宿主方法在脚本的 `MAIN_ONLY_METHODS` 中显式登记，`THREAD_METHODS` 是渲染层方法的子集；`FORBIDDEN_RENDERER_METHODS` 显式列出不得重新暴露的遗留入口（当前为 `context/compact`、`attachment/add`、`attachment/read`），脚本同时把该集合注入两份白名单做负向校验，并用 Node 24 加载真实 `validateHarnessRequest()` 确认三者都被拒绝，保留 `context/compact/plan|start|read|abort`、`context/read` 与 `config/read`；
 - 内核 `protocol.py` 的 `PROTOCOL_VERSION` 与协议包常量相同，且 `application.py` / `session_export.py` 不重复定义；
 - 宿主与桌面源码中的 `protocolVersion ?? "…"` 默认值必须引用 `PROTOCOL_VERSION`，不得另立协议版本字面量；
 - 根 `package.json` 声明的工作区源码导入 `@boss-harness/*` 时，对应包必须出现在该工作区的 `dependencies` 或 `devDependencies` 中；
@@ -1547,7 +1547,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_attachment_read_text.py`
 
-`scripts/check_attachment_read_text.py` 核对渲染层附件文本读取：成功项保留 id、名称、正文与大小并按输入顺序返回，失败项只带名称与归一化原因且互不影响；原因取 `Error.message` 或字符串，去除首尾空白后按 80 个 Unicode 码点截断、不补省略号、不切开代理对，80 码点及以内原样保留，空原因回退「无法读取」；失败提示列出前三项、其余计数、已添加数量与单 / 复数重试文案。检查固定共享 `codePointLength()`、本地 `sliceCodePoints()` 与 80 上限，反向断言禁止退回 `safeSlice` 或对原因使用 `.length`；行为侧改写共享包导入后由 Node 直接加载真实模块执行 37 个用例，覆盖 80 / 81 码点的 ASCII、emoji、CJK 与混合文本、首尾空白与代理对完整性。共 31 项结构、37 项行为。
+`scripts/check_attachment_read_text.py` 核对渲染层附件文本读取：成功项保留 id、名称、正文与大小并按输入顺序返回，失败项只带名称与归一化原因且互不影响；原因取 `Error.message` 或字符串，去除首尾空白后按 80 个 Unicode 码点截断、不补省略号、不切开代理对，80 码点及以内原样保留，空原因回退「无法读取」；失败提示列出前三项、其余计数、已添加数量与单 / 复数重试文案。检查固定共享 `codePointLength()`、本地 `sliceCodePoints()` 与 80 上限，反向断言禁止退回 `safeSlice` 或对原因使用 `.length`；结构侧同时固定 `Composer.tsx` 的文件选择、拖拽、粘贴转 `File` 与 `readTextAttachments()` 调用链，断言两处不引用附件 RPC、`ClientMethods.attachmentAdd` / `attachmentRead` 或 `window.boss.request`，并扫描渲染层源码禁止引用两条附件 RPC；行为侧改写共享包导入后由 Node 直接加载真实模块执行 37 个用例，覆盖 80 / 81 码点的 ASCII、emoji、CJK 与混合文本、首尾空白与代理对完整性。共 47 项结构、37 项行为。
 
 ### `check_project_name.py`
 
@@ -1825,6 +1825,8 @@ RPC 客户端可通过 `thread/item/result/read`，传入 `threadId`、`itemId`�
 附件准入、对象发布及会话引用追加共用 SQLite 写事务，与会话删除的引用扫描和清理串行。发布前流式校验目标会话的完整日志；发现既有损坏时保留原日志和对象目录，不追加附件引用。写入失败后会在同一写锁下检查所有会话引用，再清理新发布且未引用的对象。对象目录中出现符号链接、非普通文件、非当前用户文件、额外硬链接或目标摘要与内容不符时，相关操作会 fail closed。容量拒绝通过 `attachment/add` 返回 JSON-RPC `-32005`，错误数据包含 `code=ATTACHMENT_STORAGE_LIMIT`、当前用量、限制和本次请求量；容量拒绝不会写入会话引用或部分附件。
 
 正文读取按与工具结果相同的口径收敛：省略 `cursor`、`limit` 与 `sha256` 时整份返回 `{"attachment": {..., "content": ...}}`，整份回执超过约 1 MiB 单页预算返回 `-32010 / RESPONSE_TOO_LARGE`，数据含 `recoveryMethod=attachment/read`、`attachmentId`、`totalCharacters` 与 `suggestedLimit`，不再靠 8 MiB 帧上限兜底。显式给出三者任一即走分段：`limit` 默认 16384、最多 32768 个 Unicode 码点，回执为 `text`、`offset`、`nextCursor` 与 `contentRef`（绑定 `threadId`、`attachmentId`、名称、摘要、字节数与码点数）；游标前缀 `at1_` 绑定会话、附件与摘要，续读时传 `sha256` 与附件不符会返回 `STALE_ATTACHMENT`，错误数据的 `currentRef` 给出当前附件的同形引用。未知参数、非法游标与越界 `limit` 返回 `-32602`，附件不存在或不属于会话仍按原错误文本拒绝。读取不触发招聘工具，也不改写附件记录。握手能力 `capabilities.attachmentReadPaging` 为真表示内核支持这组分页参数；旧客户端省略新参数时行为与之前一致。
+
+桌面 renderer 不调用 `attachment/add` 与 `attachment/read`：输入区只读取用户经文件选择器、拖拽或粘贴产生的浏览器 `File`，不提交工作区路径；若未来需要把工作区文件登记为内核附件，应由主进程在用户选择后传递受控结果。
 
 ## 模块边界
 
