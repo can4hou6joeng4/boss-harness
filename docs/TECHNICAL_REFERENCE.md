@@ -1468,7 +1468,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_branch_summaries.py`
 
-`scripts/check_branch_summaries.py` 核对分支摘要条目的逐项校验与读取失败原因：非数组输入返回空结果且不计数；条目必须是对象，`entryId` 非空、不超过 200 字符且在同一响应内唯一；`targetTurnId` / `fromTurnId` / `summaryJobId` 缺省按 null 兼容，非法值丢弃整条；废弃回合数组最多 1000 项且每项为 1–200 字符；`characters` 必须为非负安全整数。合法条目按原顺序返回，废弃回合数组复制为新数组。`BranchSummaryNotice.tsx` 的 `readError()` 使用共享 `codePointLength()`、本地 `sliceCodePoints()` 与 300 个 Unicode 码点上限，反向断言禁止退回 `safeSlice` 或对消息使用 `.length`，并要求上限只定义一次并用于判断与截取。行为侧用 Node 直接加载真实 `branchSummaries.ts` 核对 26 个条目与数组复制用例，并用 TypeScript AST 提取、执行真实 `readError()` 核对 28 个用例：非法输入与空白、300 / 301 码点的 ASCII / emoji / CJK / 混合文本、不补省略号与代理对完整性、数字 `code` 与字符串 `data.code` 后缀、零值 code 与无 code 回退。共 38 项结构、54 项行为。
+`scripts/check_branch_summaries.py` 核对分支摘要条目的逐项校验与读取失败原因：非数组输入返回空结果且不计数；条目必须是对象，`entryId` 非空、不超过 200 个 Unicode 码点且在同一响应内唯一；`targetTurnId` / `fromTurnId` / `summaryJobId` 缺省按 null 兼容，非法值丢弃整条；废弃回合数组最多 1000 项且每项为 1–200 个 Unicode 码点；`characters` 必须为非负安全整数。合法条目按原顺序返回，废弃回合数组复制为新数组。`branchSummaries.ts` 的字符串上限使用共享 `codePointLength()`，与内核 Python `len()` 一致，反向断言禁止退回 `.length` 并要求唯一调用。`BranchSummaryNotice.tsx` 的 `readError()` 使用共享 `codePointLength()`、本地 `sliceCodePoints()` 与 300 个 Unicode 码点上限，反向断言禁止退回 `safeSlice` 或对消息使用 `.length`，并要求上限只定义一次并用于判断与截取。行为侧用 Node 直接加载真实 `branchSummaries.ts` 核对 40 个条目与数组复制用例（含 128 / 200 / 201 码点的 ASCII、emoji 与混合文本边界，覆盖 `entryId`、可选引用、废弃回合数组与重复检测），并用 TypeScript AST 提取、执行真实 `readError()` 核对 28 个用例：非法输入与空白、300 / 301 码点的 ASCII / emoji / CJK / 混合文本、不补省略号与代理对完整性、数字 `code` 与字符串 `data.code` 后缀、零值 code 与无 code 回退。共 43 项结构、68 项行为。
 
 ### `check_context_breakdown.py`
 

@@ -1,11 +1,14 @@
 import type { ContextBranchSummary } from "@boss-harness/protocol";
+import { codePointLength } from "@boss-harness/shared";
 
 const ENTRY_ID_LIMIT = 200;
 const MAX_ABANDONED_TURNS = 1000;
 const TURN_ID_LIMIT = 200;
 
 function text(value: unknown, limit: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= limit;
+  if (typeof value !== "string") return false;
+  const length = codePointLength(value);
+  return length > 0 && length <= limit;
 }
 
 /** 可选引用字段：缺省按 `null` 兼容旧内核；非法值返回 `undefined`。 */
