@@ -2,12 +2,14 @@
 """对照子进程输出捕获的溢出、失败与收尾口径。
 
 `BoundedProcessOutput` 用三个 daemon 线程读取 stdout / stderr 并向 stdin 写入：
-POSIX 真实管道切换为非阻塞并按 `select` 轮询，所有线程共享同一条单调截止时间；
-内存流在共享上限处停止，真实管道溢出后继续排空到 EOF 且不再保存字节。任一操作
-抛异常设置 `failed`，全部线程结束后设置 `done`；`join` 只做共享截止时间内的
-有界等待，`settled` 区分正常收尾与 `abort()` 放弃等待管道 EOF，`alive` 报告是否
-仍有已启动且存活的线程，`close_unstarted` 只关闭尚未启动线程对应的管道。本脚本
-用本地 Python 子进程、真实管道与自定义流做行为对照，不访问网络、模型或招聘平台。
+POSIX 真实管道切换为非阻塞并按不受 `FD_SETSIZE` 限制的 `select.poll` 轮询，所有
+线程共享同一条单调截止时间；内存流与非 POSIX 回退阻塞访问，`abort()` 只能要求
+POSIX 管道线程停止，不能保证非 POSIX 阻塞线程及时退出；真实管道溢出后继续排空到
+EOF 且不再保存字节。任一操作抛异常设置 `failed`，全部线程结束后设置 `done`；
+`join` 只做共享截止时间内的有界等待，`settled` 区分正常收尾与 `abort()` 放弃等待
+管道 EOF，`alive` 报告是否仍有已启动且存活的线程，`close_unstarted` 只关闭尚未
+启动线程对应的管道。本脚本用本地 Python 子进程、真实管道与自定义流做行为对照，
+不访问网络、模型或招聘平台。
 """
 
 from __future__ import annotations
@@ -34,8 +36,10 @@ READ_ORDER = (
     "if not chunk:",
     "if not self._record(chunk, destination):",
     "os.set_blocking(descriptor, False)",
+    "poller = select.poll()",
+    "poller.register(descriptor, select.POLLIN)",
     "while not self._stop.is_set():",
-    "select.select([descriptor], [], [], self.POLL_SECONDS)",
+    "poller.poll(int(self.POLL_SECONDS * 1000))",
     "chunk = os.read(descriptor, self.CHUNK_BYTES)",
     "except BlockingIOError:",
     "if not chunk:",
@@ -73,8 +77,10 @@ WRITE_ORDER = (
     "stream.flush()",
     "except BrokenPipeError:",
     "os.set_blocking(descriptor, False)",
+    "poller = select.poll()",
+    "poller.register(descriptor, select.POLLOUT)",
     "while offset < len(payload) and not self._stop.is_set():",
-    "select.select([], [descriptor], [], self.POLL_SECONDS)",
+    "poller.poll(int(self.POLL_SECONDS * 1000))",
     "written = os.write(descriptor, payload[offset:offset + self.CHUNK_BYTES])",
     "except BlockingIOError:",
     "offset += written",
@@ -85,6 +91,7 @@ WRITE_ORDER = (
 
 DESCRIPTOR_ORDER = (
     'if os.name != "posix":',
+    "return None",
     "descriptor = stream.fileno()",
     "except (AttributeError, OSError, ValueError):",
     "return descriptor if isinstance(descriptor, int) else None",
@@ -225,10 +232,84 @@ class _FakeProcess:
         self.stdin = stdin
 
 
+def _high_fd_checks() -> int:
+    if os.name != "posix":
+        return 0
+    import fcntl
+
+    minimum_fd = 1104
+    stdout_read, stdout_write = os.pipe()
+    stdin_read, stdin_write = os.pipe()
+    high_stdout = high_stdin = None
+    stdout_stream = stdin_stream = None
+    guard = None
+    checked = 0
+    try:
+        high_stdout = fcntl.fcntl(stdout_read, fcntl.F_DUPFD, minimum_fd)
+        os.close(stdout_read)
+        stdout_read = None
+        high_stdin = fcntl.fcntl(stdin_write, fcntl.F_DUPFD, minimum_fd)
+        os.close(stdin_write)
+        stdin_write = None
+        stdout_stream = os.fdopen(high_stdout, "rb", buffering=0)
+        high_stdout = None
+        stdin_stream = os.fdopen(high_stdin, "wb", buffering=0)
+        high_stdin = None
+        checked += _expect(
+            (stdout_stream.fileno() >= minimum_fd, stdin_stream.fileno() >= minimum_fd),
+            (True, True),
+            "高 fd 真实管道定位",
+        )
+        os.write(stdout_write, b"high-fd-output")
+        os.close(stdout_write)
+        stdout_write = None
+        guard = BoundedProcessOutput(
+            _FakeProcess(stdout_stream, _Recorder(), stdin_stream),
+            "high-fd",
+            1024,
+        )
+        guard.start()
+        checked += _expect(guard.join(2), True, "高 fd 真实管道收尾")
+        checked += _expect(
+            (bytes(guard.stdout), guard.failed, guard.settled(), guard.done.is_set()),
+            (b"high-fd-output", False, True, True),
+            "高 fd 真实管道输出",
+        )
+        with os.fdopen(stdin_read, "rb", buffering=0) as reader:
+            stdin_read = None
+            received = reader.read()
+        checked += _expect(
+            (received, guard.alive()),
+            (b"high-fd", False),
+            "高 fd 真实管道输入",
+        )
+        return checked
+    finally:
+        if guard is not None and guard.alive():
+            guard.abort()
+            guard.join(2)
+        for stream in (stdout_stream, stdin_stream):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        for descriptor in (stdout_read, stdout_write, stdin_read, stdin_write,
+                           high_stdout, high_stdin):
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+
 def check_process_io() -> int:
     source = _read(MODULE)
     tree = ast.parse(source)
     checked = _ordered(READ_ORDER, _method(tree, source, "_read"), "_read")
+    if "select.select(" in source:
+        raise ValueError("进程输出捕获行为变化：仍使用受 FD_SETSIZE 限制的 select.select")
+    checked += 1
     checked += _ordered(RECORD_ORDER, _method(tree, source, "_record"), "_record")
     checked += _ordered(RUN_ORDER, _method(tree, source, "_run"), "_run")
     checked += _ordered(WRITE_ORDER, _method(tree, source, "_write"), "_write")
@@ -284,6 +365,7 @@ def check_process_io() -> int:
         waited = False
     checked += _expect((bytes(guard.stdout), guard.failed, joined, guard.done.is_set(), waited),
                        ("你好".encode("utf-8"), False, True, True, True), "标准输入往返")
+    checked += _high_fd_checks()
     # 行为：跨块累计超过上限时停止读取，不写入超限块。
     guard = BoundedProcessOutput(_FakeProcess(_Recorder(b"x" * 80, chunk=30), _Recorder()), None, 50)
     guard.start()

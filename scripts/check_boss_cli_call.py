@@ -8,10 +8,11 @@
 停止标记与取消事件走同一处判断：不再启动 CLI，在途调用按取消终止进程组。
 
 这里在临时目录写入假 CLI 脚本，驱动真实 `BossCliTool.call`（不联网、不调用
-真实 CLI），逐类验证进程生命周期与信封契约；`start_new_session=True` 的逃逸
-后代持有管道时，覆盖取消、超时、溢出与正常退出的共享截止时间、未确认诊断和
-无线程泄漏。静态部分锁定参数拼接、启动、监督、收尾、解码、信封与暂停投影的
-关键分支。
+真实 CLI），逐类验证进程生命周期与信封契约；仅在 POSIX 上用
+`start_new_session=True` 的逃逸后代持有管道，覆盖取消、超时、溢出与正常退出的
+共享截止时间、未确认诊断和无线程泄漏。非 POSIX 回退为直接子进程终止与阻塞 I/O，
+不保证打断后代持有的管道或及时退出阻塞线程，不在这些断言范围内。静态部分锁定
+参数拼接、启动、监督、收尾、解码、信封与暂停投影的关键分支。
 """
 
 from __future__ import annotations
@@ -446,6 +447,10 @@ class _Probe:
         self.descendant_path = self.directory / "descendant.pid"
         self.cli_pid_path = self.directory / "cli.pid"
 
+    def clear_process_files(self) -> None:
+        self.descendant_path.unlink(missing_ok=True)
+        self.cli_pid_path.unlink(missing_ok=True)
+
     def tool(self, *, data_dir: str | None = None, browser_source: str | None = None) -> BossCliTool:
         env = {} if browser_source is None else {"BOSS_HARNESS_BROWSER_SOURCE": browser_source}
         with patch.dict(os.environ, env, clear=False):
@@ -460,8 +465,7 @@ class _Probe:
              timeout: int = 120, stdin: str | None = None, stderr: str | None = None):
         if envelope is not None:
             self.envelope_path.write_text(json.dumps(envelope), encoding="utf-8")
-        self.descendant_path.unlink(missing_ok=True)
-        self.cli_pid_path.unlink(missing_ok=True)
+        self.clear_process_files()
         env = {
             "PROBE_MODE": mode,
             "PROBE_MARKER": str(self.marker),
@@ -512,13 +516,14 @@ def _group_alive(pgid: int | None) -> bool:
     return True
 
 
-def _wait_for_path(path: Path, timeout: float) -> bool:
+def _wait_pid_file(path: Path, timeout: float) -> int | None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if path.exists():
-            return True
+        pid = _read_pid(path)
+        if pid is not None:
+            return pid
         time.sleep(0.02)
-    return path.exists()
+    return _read_pid(path)
 
 
 def _wait_pid_gone(pid: int | None, timeout: float) -> bool:
@@ -1151,10 +1156,13 @@ def _escape_cancel_checks(probe: _Probe) -> int:
         outcome.append(probe.call(tool, "escape_hold", timeout=30, stdin=payload))
 
     worker = threading.Thread(target=run, daemon=True)
+    probe.clear_process_files()
     worker.start()
     try:
-        if not _wait_for_path(probe.descendant_path, 5.0):
-            raise ValueError("CLI 子进程行为变化 逃逸后代取消：后代未启动")
+        descendant_pid = _wait_pid_file(probe.descendant_path, 5.0)
+        cli_pid = _wait_pid_file(probe.cli_pid_path, 5.0)
+        if descendant_pid is None or cli_pid is None:
+            raise ValueError("CLI 子进程行为变化 逃逸后代取消：本次 PID 未写入")
         time.sleep(0.05)
         cancel_started = time.monotonic()
         tool.cancel_event.set()
@@ -1163,8 +1171,6 @@ def _escape_cancel_checks(probe: _Probe) -> int:
             raise ValueError("CLI 子进程行为变化 逃逸后代取消：调用未在 5 秒内返回")
         elapsed = time.monotonic() - cancel_started
         result = outcome[0]
-        cli_pid = _read_pid(probe.cli_pid_path)
-        descendant_pid = _read_pid(probe.descendant_path)
         cli_alive = _pid_alive(cli_pid)
         group_alive = _group_alive(cli_pid)
         descendant_alive = _pid_alive(descendant_pid)

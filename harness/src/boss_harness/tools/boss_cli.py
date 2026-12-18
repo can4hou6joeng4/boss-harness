@@ -577,14 +577,14 @@ class BossCliTool:
 
     @staticmethod
     def _finish_output(output: BoundedProcessOutput, deadline: float) -> bool:
-        """在共享截止时间前确认 I/O 线程收尾；超时则中止可中断线程。"""
+        """在共享截止时间前确认 I/O 线程收尾；仅 POSIX 管道能由 abort() 打断。"""
         output.join(deadline=deadline)
         settled = output.settled()
         if settled:
             return True
         # Escaped descendants can keep inherited pipes open forever. Ask
-        # interruptible workers to exit instead of leaking blocked threads;
-        # abandoning a pipe is not a confirmed complete capture.
+        # interruptible POSIX workers to exit; blocking fallbacks may remain
+        # alive, and abandoning a pipe is never a confirmed complete capture.
         output.abort()
         output.join(deadline=time.monotonic() + ABORT_GRACE_SECONDS)
         return False
@@ -592,7 +592,7 @@ class BossCliTool:
     @classmethod
     def _settle(cls, proc: subprocess.Popen, output: BoundedProcessOutput | None,
                 deadline: float) -> tuple[bool, bool]:
-        """在单一截止时间前终止进程组并收尾 I/O，返回 (进程, I/O) 是否确认。"""
+        """在单一截止时间前终止 POSIX 进程组或直接子进程并收尾 I/O，返回 (进程, I/O) 是否确认。"""
         process_settled = cls._terminate(proc, deadline)
         if output is None:
             return process_settled, True

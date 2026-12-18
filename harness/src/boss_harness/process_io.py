@@ -67,7 +67,7 @@ class BoundedProcessOutput:
 
     @staticmethod
     def _descriptor(stream: BinaryIO) -> int | None:
-        """POSIX 真实管道可切换为非阻塞并按 `select` 轮询；内存流回退阻塞读取。"""
+        """POSIX 真实管道可切换为非阻塞并按 `select.poll` 轮询；内存流和非 POSIX 回退阻塞访问。"""
         if os.name != "posix":
             return None
         try:
@@ -88,9 +88,10 @@ class BoundedProcessOutput:
                         return
                 return
             os.set_blocking(descriptor, False)
+            poller = select.poll()
+            poller.register(descriptor, select.POLLIN)
             while not self._stop.is_set():
-                readable, _, _ = select.select([descriptor], [], [], self.POLL_SECONDS)
-                if not readable:
+                if not poller.poll(int(self.POLL_SECONDS * 1000)):
                     continue
                 try:
                     chunk = os.read(descriptor, self.CHUNK_BYTES)
@@ -125,10 +126,11 @@ class BoundedProcessOutput:
                         pass
                     return
                 os.set_blocking(descriptor, False)
+                poller = select.poll()
+                poller.register(descriptor, select.POLLOUT)
                 offset = 0
                 while offset < len(payload) and not self._stop.is_set():
-                    _, writable, _ = select.select([], [descriptor], [], self.POLL_SECONDS)
-                    if not writable:
+                    if not poller.poll(int(self.POLL_SECONDS * 1000)):
                         continue
                     try:
                         written = os.write(descriptor, payload[offset:offset + self.CHUNK_BYTES])
@@ -157,7 +159,8 @@ class BoundedProcessOutput:
         所有线程共享同一条单调截止时间，避免多个阻塞流把等待预算线性放大。
         后代进程可能继承并持有管道，线程会一直等待 EOF；这里只做有界等待，
         由调用方决定「仍未停止」或 `settled()` 为假时如何上报，避免把放弃等待
-        当成完成。
+        当成完成。POSIX 管道可由 `abort()` 在轮询窗口内打断；非 POSIX 阻塞流
+        是否退出仍取决于管道是否关闭。
         """
         if deadline is None:
             deadline = time.monotonic() + max(0.0, timeout)
@@ -171,7 +174,7 @@ class BoundedProcessOutput:
         return not self.alive() and not self._abandoned
 
     def abort(self) -> None:
-        """要求可中断的 I/O 线程停止等待管道，不再把结果当作完整输出。"""
+        """要求可中断的 POSIX 管道线程停止等待，不再把结果当作完整输出。"""
         self._abandoned = True
         self._stop.set()
 
