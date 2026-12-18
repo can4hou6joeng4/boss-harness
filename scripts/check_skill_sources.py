@@ -77,12 +77,22 @@ SCAN_FRAGMENTS = (
     "readonly_dropped = readonly_dropped or layer_dropped",
     "for skill_id in ids:",
     "if skill_id in seen:",
+    "if self._load_skill(skill_id, layer) is not None:",
     "overridden.setdefault(skill_id, []).append(layer)",
     "continue",
     "seen[skill_id] = layer",
     "merged.append((skill_id, layer))",
     "for skill_id, layer in merged:",
     "source=layer, overrides=overridden.get(skill_id, ()))",
+)
+LOAD_FRAGMENTS = (
+    "def _load_skill(self, skill_id: str, layer: str) -> tuple[str, int, str] | None:",
+    'skill_id.encode("utf-8")',
+    "except UnicodeEncodeError:",
+    "return None",
+    "if len(skill_id) > self.MAX_EXISTING_SKILL_ID:",
+    "return None",
+    "return self._decode_skill(self._read_skill(skill_id, layer))",
 )
 OPEN_FRAGMENTS = (
     "def _open_skill_directory(self, skill_id: str, layer: str) -> Iterator[int]:",
@@ -103,17 +113,8 @@ LAYER_FRAGMENTS = (
     'for layer, root in (("user", self.user_root), ("builtin", self.builtin_root)):',
     "if root is None:",
     "continue",
-    "root_fd = open_source_root(root)",
-    "except WorkspacePathError:",
-    "continue",
-    "observed = lstat_entry(root_fd, skill_id)",
-    "except WorkspacePathError:",
-    "continue",
-    "if (observed is not None and stat.S_ISDIR(observed.st_mode)",
-    "and not stat.S_ISLNK(observed.st_mode)):",
+    "if self._load_skill(skill_id, layer) is not None:",
     "layers.append(layer)",
-    "finally:",
-    "os.close(root_fd)",
     "return tuple(layers)",
     "def _readonly_layer(self, skill_id: str) -> str | None:",
     "layers = self._readonly_layers(skill_id)",
@@ -350,6 +351,81 @@ def _source_behavior_checks() -> int:
         checked += _expect_error(
             lambda: catalog.delete("user-wins", readonly_digest),
             "技能来自只读来源，不能删除", "只读删除")
+        checked += _override_loadability_checks(base / "overrides")
+    return checked
+
+
+def _override_loadability_checks(base: Path) -> int:
+    """回归：只有实际可加载的低层技能进入 overrides，create / replace 与 scan 一致。"""
+    checked = 0
+    workspace = base / "workspace"
+    user = base / "user"
+    builtin = base / "builtin"
+    external = base / "external"
+    _write_skill(external, "demo", "外部", "外部正文")
+    external_file = external / "demo" / "SKILL.md"
+    external_before = (external_file.read_bytes(), external_file.stat().st_mtime_ns)
+
+    _write_skill(workspace, "demo", "工作区", "工作区正文")
+    _write_skill(workspace, "valid", "工作区", "工作区正文")
+    _write_skill(user, "valid", "用户级", "用户级正文")
+    _write_skill(builtin, "valid", "内置", "内置正文")
+    (user / "demo").symlink_to(external / "demo", target_is_directory=True)
+
+    for skill_id in ("missing-file", "bad-utf8", "too-large", "linked-file"):
+        _write_skill(workspace, skill_id, "工作区", "工作区正文")
+        _write_skill(builtin, skill_id, "内置", "内置正文")
+    (user / "missing-file").mkdir(parents=True)
+    (user / "bad-utf8").mkdir(parents=True)
+    (user / "bad-utf8" / "SKILL.md").write_bytes(b"\xff\xfe")
+    (user / "too-large").mkdir(parents=True)
+    (user / "too-large" / "SKILL.md").write_bytes(
+        b"a" * (SkillCatalog.MAX_SKILL_BYTES + 1))
+    (user / "linked-file").mkdir(parents=True)
+    (user / "linked-file" / "SKILL.md").symlink_to(external_file)
+
+    _write_skill(user, "user-only", "用户级", "用户级正文")
+    (builtin / "user-only").symlink_to(external / "demo", target_is_directory=True)
+
+    (user / "created-broken").mkdir(parents=True)
+    _write_skill(builtin, "created-broken", "内置", "内置正文")
+
+    catalog = SkillCatalog(workspace, builtin_root=builtin, user_root=user)
+    entries = {item["id"]: item for item in catalog.list()}
+    checked += _expect_value(
+        (entries["valid"]["source"], entries["valid"].get("overrides")),
+        ("workspace", ["user", "builtin"]),
+        "合法可加载低层进入工作区覆盖")
+    checked += _expect_value(
+        (entries["demo"]["source"], "overrides" in entries["demo"]),
+        ("workspace", False),
+        "用户级符号链接不计入工作区覆盖")
+    for skill_id in ("missing-file", "bad-utf8", "too-large", "linked-file"):
+        checked += _expect_value(
+            (entries[skill_id]["source"], entries[skill_id].get("overrides")),
+            ("workspace", ["builtin"]),
+            f"不可加载用户级候选不进入覆盖（{skill_id}）")
+    checked += _expect_value(
+        (entries["user-only"]["source"], "overrides" in entries["user-only"]),
+        ("user", False),
+        "内置符号链接不计入用户级覆盖")
+
+    replacement = _skill_content("更新", "更新正文")
+    for skill_id in ("demo", "valid", "missing-file", "bad-utf8", "too-large", "linked-file"):
+        replaced = catalog.replace(skill_id, replacement, entries[skill_id]["digest"])
+        rescanned = {item["id"]: item for item in catalog.list()}[skill_id]
+        checked += _expect_value(replaced, rescanned, f"replace 与扫描覆盖一致（{skill_id}）")
+
+    created = catalog.create("created-broken", _skill_content("新建", "新建正文"))
+    created_entry = {item["id"]: item for item in catalog.list()}["created-broken"]
+    checked += _expect_value(
+        (created["source"], created.get("overrides")),
+        ("workspace", ["builtin"]),
+        "create 只记录实际可加载的只读覆盖")
+    checked += _expect_value(created, created_entry, "create 与扫描覆盖一致")
+    checked += _expect_value(
+        (external_file.read_bytes(), external_file.stat().st_mtime_ns),
+        external_before, "覆盖判定不读取只读符号链接目标")
     return checked
 
 
@@ -465,6 +541,7 @@ def check_skill_sources() -> int:
     checked += _expect(INIT_FRAGMENTS, resources, RESOURCES)
     checked += _expect(CANDIDATE_FRAGMENTS, resources, RESOURCES)
     checked += _expect(SCAN_FRAGMENTS, resources, RESOURCES)
+    checked += _expect(LOAD_FRAGMENTS, resources, RESOURCES)
     checked += _expect(OPEN_FRAGMENTS, resources, RESOURCES)
     checked += _expect(LAYER_FRAGMENTS, resources, RESOURCES)
     checked += _expect(SKILL_LAYER_FRAGMENTS, resources, RESOURCES)
@@ -473,6 +550,9 @@ def check_skill_sources() -> int:
     if (resources.count("descriptor[layer] = True") != 0
             or resources.count("seen.add(skill_id)") != 0):
         raise ValueError(f"{RESOURCES} 不得退回事后改写来源标记的合并方式")
+    checked += 1
+    if "lstat_entry(root_fd, skill_id)" in resources:
+        raise ValueError(f"{RESOURCES} 的只读覆盖判定必须与扫描共用可加载口径")
     checked += 1
     if resources.count('source="workspace", overrides=self._readonly_layers(skill_id))') != 2:
         raise ValueError(f"{RESOURCES} 的 create / replace 必须返回工作区来源与实际覆盖层")

@@ -28,7 +28,6 @@ from boss_harness.workspace_fs import (
     FileRead,
     WorkspacePathError,
     is_safe_component,
-    lstat_entry,
     open_child_directory,
     open_source_root,
     open_workspace_chain,
@@ -384,6 +383,16 @@ class SkillCatalog:
         except OSError:
             return FileRead("unreadable")
 
+    def _load_skill(self, skill_id: str, layer: str) -> tuple[str, int, str] | None:
+        """按扫描同一口径加载技能；id 非法、不可读、超限或非 UTF-8 时返回 None。"""
+        try:
+            skill_id.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+        if len(skill_id) > self.MAX_EXISTING_SKILL_ID:
+            return None
+        return self._decode_skill(self._read_skill(skill_id, layer))
+
     def _skill_layer(self, skill: dict) -> str | None:
         """由目录投影确定只读来源层；来源缺失时返回 None。"""
         source = skill.get("source")
@@ -424,6 +433,7 @@ class SkillCatalog:
             candidates, dropped = self._candidate_ids(limit)
             # 只读来源排在后面且按 id 去重：工作区同名技能优先，其次用户级，最后内置。
             # descriptor 明确携带来源与覆盖关系；界面据此标出只读层并隐藏编辑入口。
+            # 只有实际可加载的低层技能才计入 overrides，避免界面承诺无法回退的版本。
             seen = {skill_id: "workspace" for skill_id in candidates}
             overridden: dict[str, list[str]] = {}
             merged = [(skill_id, "workspace") for skill_id in candidates]
@@ -433,7 +443,8 @@ class SkillCatalog:
                 readonly_dropped = readonly_dropped or layer_dropped
                 for skill_id in ids:
                     if skill_id in seen:
-                        overridden.setdefault(skill_id, []).append(layer)
+                        if self._load_skill(skill_id, layer) is not None:
+                            overridden.setdefault(skill_id, []).append(layer)
                         continue
                     seen[skill_id] = layer
                     merged.append((skill_id, layer))
@@ -508,31 +519,20 @@ class SkillCatalog:
         return {**skill, "content": source, "limitBytes": self.MAX_SKILL_BYTES, "bytes": byte_length}
 
     def _readonly_layers(self, skill_id: str) -> tuple[str, ...]:
-        """技能 id 真实存在于哪些只读来源层；顺序为用户级、内置。"""
+        """技能 id 在哪些只读来源层实际可加载；顺序为用户级、内置。"""
         layers: list[str] = []
         for layer, root in (("user", self.user_root), ("builtin", self.builtin_root)):
             if root is None:
                 continue
-            try:
-                root_fd = open_source_root(root)
-            except WorkspacePathError:
-                continue
-            try:
-                try:
-                    observed = lstat_entry(root_fd, skill_id)
-                except WorkspacePathError:
-                    continue
-                if (observed is not None and stat.S_ISDIR(observed.st_mode)
-                        and not stat.S_ISLNK(observed.st_mode)):
-                    layers.append(layer)
-            finally:
-                os.close(root_fd)
+            if self._load_skill(skill_id, layer) is not None:
+                layers.append(layer)
         return tuple(layers)
 
     def _readonly_layer(self, skill_id: str) -> str | None:
-        """技能 id 所在的只读来源层；工作区与不存在的 id 返回 None。
+        """技能 id 所在的只读来源层；工作区与不存在或不可加载的 id 返回 None。
 
-        只用于把「技能不存在」与「技能被只读来源保护」区分开，不读取正文。
+        只用于把「技能不存在」与「技能被只读来源保护」区分开，与实际可加载
+        技能保持一致。
         """
         layers = self._readonly_layers(skill_id)
         return layers[0] if layers else None
