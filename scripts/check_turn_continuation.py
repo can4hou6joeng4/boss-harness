@@ -64,6 +64,14 @@ PLAN_ORDERED = (
     'if any(turn.get("continuedFromTurnId") == source_turn_id for turn in turns):',
     'return fail("CONTINUATION_ALREADY_EXISTS", "该中断回合已经创建过续接回合。")',
 )
+# 链式续接：没有新增完整工具批次时保留继承边界类型，并把继承计数累计到本回合。
+INHERIT_MARK = (
+    'has_inherited_boundary = source.get("continuedFromTurnId") is not None',
+    "            if has_inherited_boundary:\n"
+    "                if completed_call_count == 0:\n"
+    "                    boundary_kind = inherited_boundary_kind\n"
+    "                completed_call_count += inherited_call_count",
+)
 # `turn/continue`：去重先读整份日志，再走同一预检。
 CONTINUE_ORDERED = (
     "def on_turn_continue(self, params: dict | None) -> dict:",
@@ -345,6 +353,7 @@ REFERENCE_MARK = (
     "返回 `CONTINUATION_ID_CONFLICT`",
     "幂等回执（`deduplicated: true`）只说明编号已被使用",
     "继承的 `continuationBoundaryDigest` 因此按复制后的前缀重算",
+    "累计已完成工具调用数与继承边界类型沿续接链保留",
     "普通回合启动前复位 runner 的历史提供者",
     "`fork_thread` 在 `_write_new` 之前按复制前缀重算继承边界",
     "rc.422 之前创建的分叉会话没有这层重算",
@@ -561,6 +570,22 @@ def check_turn_continuation() -> tuple[int, int]:
     checked = 1
     checked += _ordered(PLAN_ORDERED, plan, APPLICATION)
     checked += _ordered(PLAN_EXTERNAL_ORDERED, plan, APPLICATION)
+    # 继承判定必须由 continuedFromTurnId 派生，并在校验与累计两处复用；否则链式续接会丢失边界类型。
+    checked += _expect((INHERIT_MARK[0],), plan, APPLICATION)
+    if plan.count("if has_inherited_boundary:") != 2 or \
+            plan.index(INHERIT_MARK[0]) > plan.index("if has_inherited_boundary:"):
+        raise ValueError(f"{APPLICATION} 的继承边界判定必须在校验与累计前派生并复用两次")
+    checked += 1
+    # 真实候选边界选出后，无新增完整批次时先保留继承类型再累计计数；两步都不能漏或换序。
+    checked += _ordered(
+        ("boundary_ordinal, boundary_entry_id, boundary_kind = max(candidates, "
+         "key=lambda candidate: candidate[0])",
+         INHERIT_MARK[1]),
+        plan, APPLICATION)
+    if plan.count("boundary_kind = inherited_boundary_kind") != 1 or \
+            plan.count("completed_call_count += inherited_call_count") != 1:
+        raise ValueError(f"{APPLICATION} 的续接预检必须且只保留一处继承边界类型与累计计数合并")
+    checked += 1
     # 分支投影不能缺席：缺失时被放弃分支上的最新回合会再次被当成可续接。
     if plan.count("_active_entries(self.sessions.read_entries_snapshot(thread_id))") != 1:
         raise ValueError(f"{APPLICATION} 的续接预检必须按当前分支读取条目")

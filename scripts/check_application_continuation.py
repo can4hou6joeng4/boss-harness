@@ -5,19 +5,23 @@
 固定的 `reasonCode` 与原因。`queue/list` 返回队列项、总数与按状态计数；`queue/get` 返回
 单项并对超长正文按入队上限截断。`thread/resume` 是 `thread/read` 的只读别名；
 `shutdown` 收敛服务状态并返回 `{"stopped": true}`。这里在临时工作区与状态目录中真实构造
-`ApplicationService`（`provider=none`），写入已完成回合与队列条目，逐项验证投影与拒绝
-分支；静态部分锁定这些 handler 的源码顺序。
+`ApplicationService`：基础入口使用 `provider=none`，链式续接回归使用受控本地 provider
+与工具（不联网），核对无新请求、仅新增请求、新增完整工具批次与 3+ 链时的累计计数、边界
+类型及真实前缀；静态部分锁定这些 handler 的源码顺序。
 """
 
 from __future__ import annotations
 
 import ast
+from collections import deque
 from contextlib import contextmanager
 import io
 import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import threading
+import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,11 +29,15 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 
 from boss_harness.application import ApplicationService  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.models.types import AssistantMessage, StreamEvent, ToolCallBlock  # noqa: E402
 from boss_harness.rpc import JsonRpcServer  # noqa: E402
-from boss_harness.session import Entry  # noqa: E402
+from boss_harness.session import Entry, continuation_entries_digest  # noqa: E402
+from boss_harness.tool_bundle import ToolBundle, ToolDefinition  # noqa: E402
+from boss_harness.toolkit import ToolResult  # noqa: E402
 
 MODULE = "harness/src/boss_harness/application.py"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
+CHAIN_TIMEOUT = 5.0
 ENVIRONMENT_KEYS = (
     "BOSS_HARNESS_COMPACTION", "BOSS_HARNESS_PROVIDER", "BOSS_HARNESS_MODEL",
     "BOSS_HARNESS_EFFORT", "BOSS_HARNESS_MAX_MODEL_REQUESTS", "BOSS_HARNESS_STEERING",
@@ -129,10 +137,11 @@ class _Workspace:
         self.workspace.mkdir()
         self.server: JsonRpcServer | None = None
 
-    def service(self, **kwargs) -> ApplicationService:
+    def service(self, *, config: ModelConfig | None = None, **kwargs) -> ApplicationService:
         server = JsonRpcServer()
         server._out = io.StringIO()
-        service = ApplicationService(server, self.state, ModelConfig(provider="none", model="none"),
+        service = ApplicationService(server, self.state,
+                                     config or ModelConfig(provider="none", model="none"),
                                      None, workspace=self.workspace, **kwargs)
         service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
                                "protocolVersion": "0.2.0"})
@@ -155,6 +164,370 @@ def _expect_error(call, message: str, label: str) -> int:
             raise ValueError(f"续接入口行为变化 {label}：期望 {message!r}，实际 {str(error)!r}") from None
         return 1
     raise ValueError(f"续接入口行为变化 {label}：期望 ValueError，实际未抛出")
+
+
+class _ChainBridge:
+    cancel_event = None
+
+
+def _chain_bundle() -> ToolBundle:
+    def handler(_bridge, arguments: dict) -> ToolResult:
+        return ToolResult(ok=True, command="probe_tool", data={"echo": arguments})
+
+    tool = ToolDefinition(
+        name="probe_tool",
+        description="本地续接探针工具",
+        input_schema={"type": "object", "properties": {"n": {"type": "integer"}},
+                      "additionalProperties": False},
+        handler=handler,
+        requires_approval=False,
+    )
+    return ToolBundle(
+        id="continuation-probe",
+        tools=(tool,),
+        system_prompt="续接探针工具说明",
+        pause_on_result=lambda _result: False,
+        describe_bridge=lambda _bridge: {"available": True},
+    )
+
+
+class _ChainProvider:
+    id = "probe"
+
+    def __init__(self, actions: list[tuple]) -> None:
+        self._actions = deque(actions)
+        self.calls = 0
+        self.request_entered = threading.Event()
+        self.release = threading.Event()
+        self.aborted = threading.Event()
+
+    def request_abort(self) -> None:
+        self.aborted.set()
+        self.release.set()
+
+    def stream(self, _request):
+        self.calls += 1
+        action = self._actions.popleft()
+        if action[0] == "tool_batch":
+            blocks = tuple(
+                ToolCallBlock(id=call_id, name="probe_tool", arguments={"n": number})
+                for call_id, number in action[1]
+            )
+            yield StreamEvent(type="done", message=AssistantMessage(
+                blocks=blocks, stop_reason="tool_use"))
+            return
+        if action[0] == "gate":
+            self.request_entered.set()
+            self.release.wait(CHAIN_TIMEOUT)
+            return
+        raise ValueError("续接探针动作无效")
+
+
+class _ChainFactory:
+    def __init__(self) -> None:
+        self._pending: deque[_ChainProvider] = deque()
+        self.created: list[_ChainProvider] = []
+
+    def add(self, actions: list[tuple]) -> _ChainProvider:
+        provider = _ChainProvider(actions)
+        self._pending.append(provider)
+        self.created.append(provider)
+        return provider
+
+    def __call__(self, _config: ModelConfig) -> _ChainProvider:
+        if not self._pending:
+            raise RuntimeError("续接探针缺少预留 provider")
+        return self._pending.popleft()
+
+
+@contextmanager
+def _chain_runtime():
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        factory = _ChainFactory()
+        service = workspace.service(
+            config=ModelConfig(provider="openai", model="m1"),
+            provider_factory=factory,
+            tool_bundle=_chain_bundle(),
+            bridge_factory=_ChainBridge,
+            max_model_requests=20,
+        )
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            yield service, factory, thread_id
+        finally:
+            for provider in factory.created:
+                provider.release.set()
+            service.close()
+
+
+def _wait_chain_idle(service: ApplicationService, thread_id: str) -> None:
+    deadline = time.monotonic() + CHAIN_TIMEOUT
+    while time.monotonic() < deadline:
+        read = service.on_thread_read({"threadId": thread_id})
+        if read["activeTurnId"] is None and thread_id not in service._turn_finalizers:
+            return
+        time.sleep(0.01)
+    raise ValueError("续接链行为等待回合收尾超时")
+
+
+def _turn_status(service: ApplicationService, thread_id: str, turn_id: str,
+                 expected: str, label: str) -> int:
+    read = service.on_thread_read({"threadId": thread_id})
+    turn = next((turn for turn in read["turns"] if turn["turnId"] == turn_id), None)
+    return _expect_value(turn.get("status") if turn else None, expected, label)
+
+
+def _assert_plan(plan: dict, boundary: str, count: int, label: str) -> int:
+    return _expect_value(
+        (plan.get("eligible"), plan.get("boundary"), plan.get("completedToolCalls")),
+        (True, boundary, count), label)
+
+
+def _turn_entry_count(service: ApplicationService, thread_id: str,
+                      entry_type: str, turn_id: str) -> int:
+    return sum(
+        1 for entry in service.sessions.read_entries_snapshot(thread_id)
+        if entry.get("type") == entry_type
+        and isinstance(entry.get("payload"), dict)
+        and entry["payload"].get("turnId") == turn_id
+    )
+
+
+def _latest_budget_boundary(service: ApplicationService, thread_id: str,
+                            turn_id: str) -> tuple[str, str]:
+    entries = service.sessions.read_entries_snapshot(thread_id)
+    matches = [
+        (index, entry) for index, entry in enumerate(entries)
+        if entry.get("type") == "context_budget"
+        and isinstance(entry.get("payload"), dict)
+        and entry["payload"].get("turnId") == turn_id
+    ]
+    if not matches:
+        raise ValueError("续接链行为缺少预期的模型请求边界")
+    index, entry = matches[-1]
+    return entry["id"], continuation_entries_digest(entries[:index + 1])
+
+
+def _assert_persisted_continuation(service: ApplicationService, thread_id: str,
+                                   turn_id: str, expected_boundary: tuple[str, str],
+                                   plan: dict, label: str) -> int:
+    read = service.on_thread_read({"threadId": thread_id})
+    turn = next((turn for turn in read["turns"] if turn["turnId"] == turn_id), None)
+    if turn is None:
+        raise ValueError(f"续接链行为未找到续接回合（{label}）")
+    checked = _expect_value(
+        (turn.get("continuationBoundaryEntryId"), turn.get("continuationBoundaryDigest")),
+        expected_boundary, label + "真实前缀")
+    checked += _expect_value(
+        (turn.get("continuationBoundaryKind"), turn.get("continuationCompletedToolCalls")),
+        (plan["boundary"], plan["completedToolCalls"]), label + "下一回合字段")
+    return checked
+
+
+def _start_source_turn(service: ApplicationService, factory: _ChainFactory,
+                       thread_id: str, calls: list[tuple]) -> tuple[str, dict]:
+    provider = factory.add([("tool_batch", calls), ("gate",)])
+    turn_id = service.on_turn_start({"threadId": thread_id, "input": "续接链来源"})["turnId"]
+    if not provider.request_entered.wait(CHAIN_TIMEOUT):
+        raise ValueError("续接链行为等待来源回合模型请求超时")
+    try:
+        interrupted = service.on_turn_interrupt({"threadId": thread_id})
+    finally:
+        provider.release.set()
+    _wait_chain_idle(service, thread_id)
+    return turn_id, interrupted
+
+
+def _continue_at_request(service: ApplicationService, factory: _ChainFactory, thread_id: str,
+                         source_turn_id: str, continuation_id: str,
+                         actions: list[tuple]) -> tuple[str, _ChainProvider, dict]:
+    provider = factory.add(actions)
+    result = service.on_turn_continue({
+        "threadId": thread_id, "sourceTurnId": source_turn_id, "continuationId": continuation_id})
+    if not provider.request_entered.wait(CHAIN_TIMEOUT):
+        raise ValueError("续接链行为等待续接回合模型请求超时")
+    try:
+        interrupted = service.on_turn_interrupt({"threadId": thread_id})
+    finally:
+        provider.release.set()
+    _wait_chain_idle(service, thread_id)
+    return result["turnId"], provider, interrupted
+
+
+def _continue_without_request(service: ApplicationService, factory: _ChainFactory,
+                              thread_id: str, source_turn_id: str,
+                              continuation_id: str) -> tuple[str, _ChainProvider, list[dict]]:
+    provider = factory.add([])
+    original = service.events.emit
+    interruptions: list[dict] = []
+
+    def emit(method: str, params: dict | None = None, **kwargs):
+        if (method == "turn/started" and isinstance(params, dict)
+                and params.get("continuedFromTurnId") == source_turn_id):
+            interruptions.append(service.on_turn_interrupt({"threadId": thread_id}))
+        return original(method, params, **kwargs)
+
+    service.events.emit = emit
+    try:
+        result = service.on_turn_continue({
+            "threadId": thread_id, "sourceTurnId": source_turn_id,
+            "continuationId": continuation_id})
+    finally:
+        service.events.emit = original
+    _wait_chain_idle(service, thread_id)
+    return result["turnId"], provider, interruptions
+
+
+def _chain_without_new_request() -> int:
+    checked = 0
+    with _chain_runtime() as (service, factory, thread_id):
+        t0, interrupted = _start_source_turn(service, factory, thread_id, [("t0-call", 1)])
+        checked += _expect_value(interrupted, {"interrupted": True}, "无新请求来源中断")
+        plan0 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t0})
+        checked += _assert_plan(plan0, "completed_tool_batch", 1, "无新请求来源预检")
+        inherited = _latest_budget_boundary(service, thread_id, t0)
+
+        t1, provider1, interrupts = _continue_without_request(
+            service, factory, thread_id, t0, "no-request-1")
+        checked += _expect_value(interrupts, [{"interrupted": True}], "无新请求续接中断")
+        checked += _turn_status(service, thread_id, t1, "interrupted", "无新请求续接状态")
+        checked += _expect_value(_turn_entry_count(service, thread_id, "context_budget", t1), 0,
+                                 "无新请求未记录模型请求")
+        checked += _expect_value(provider1.calls, 0, "无新请求未调用模型")
+        checked += _assert_persisted_continuation(service, thread_id, t1, inherited, plan0,
+                                                  "无新请求首跳")
+
+        plan1 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t1})
+        checked += _assert_plan(plan1, "completed_tool_batch", 1, "无新请求保留继承计数与类型")
+        t2, _provider2, interrupts2 = _continue_without_request(
+            service, factory, thread_id, t1, "no-request-2")
+        checked += _expect_value(interrupts2, [{"interrupted": True}], "无新请求二次续接中断")
+        checked += _assert_persisted_continuation(service, thread_id, t2, inherited, plan1,
+                                                  "无新请求下一回合")
+    return checked
+
+
+def _chain_request_without_tools() -> int:
+    checked = 0
+    with _chain_runtime() as (service, factory, thread_id):
+        t0, interrupted = _start_source_turn(service, factory, thread_id, [("t0-call", 1)])
+        checked += _expect_value(interrupted, {"interrupted": True}, "有请求无工具来源中断")
+        checked += _turn_status(service, thread_id, t0, "interrupted", "有请求无工具来源状态")
+        inherited = _latest_budget_boundary(service, thread_id, t0)
+
+        t1, _provider1, interrupted1 = _continue_at_request(
+            service, factory, thread_id, t0, "request-no-tool-1", [("gate",)])
+        checked += _expect_value(interrupted1, {"interrupted": True}, "有请求无工具续接中断")
+        checked += _turn_status(service, thread_id, t1, "interrupted", "有请求无工具续接状态")
+        checked += _expect_value(_turn_entry_count(service, thread_id, "context_budget", t1), 1,
+                                 "有请求无工具存在模型请求")
+        checked += _expect_value(_turn_entry_count(service, thread_id, "tool_batch", t1), 0,
+                                 "有请求无工具没有新增工具批次")
+        boundary = _latest_budget_boundary(service, thread_id, t1)
+        checked += _expect_value(boundary[0] != inherited[0], True, "有请求无工具推进真实前缀")
+
+        plan1 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t1})
+        checked += _assert_plan(plan1, "completed_tool_batch", 1,
+                                "有请求无工具保留继承边界类型与计数")
+        t2, _provider2, interrupts2 = _continue_without_request(
+            service, factory, thread_id, t1, "request-no-tool-2")
+        checked += _expect_value(interrupts2, [{"interrupted": True}], "有请求无工具二次续接中断")
+        checked += _assert_persisted_continuation(service, thread_id, t2, boundary, plan1,
+                                                  "有请求无工具下一回合")
+    return checked
+
+
+def _chain_new_tool_batch() -> int:
+    checked = 0
+    with _chain_runtime() as (service, factory, thread_id):
+        t0, interrupted = _start_source_turn(service, factory, thread_id, [("t0-call", 1)])
+        checked += _expect_value(interrupted, {"interrupted": True}, "新增工具批次来源中断")
+        plan0 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t0})
+        checked += _assert_plan(plan0, "completed_tool_batch", 1, "新增工具批次来源预检")
+        inherited = _latest_budget_boundary(service, thread_id, t0)
+
+        t1, _provider1, interrupted1 = _continue_at_request(
+            service, factory, thread_id, t0, "new-batch-1",
+            [("tool_batch", [("t1-call-1", 1), ("t1-call-2", 2)]), ("gate",)])
+        checked += _expect_value(interrupted1, {"interrupted": True}, "新增工具批次续接中断")
+        checked += _turn_status(service, thread_id, t1, "interrupted", "新增工具批次续接状态")
+        checked += _expect_value(_turn_entry_count(service, thread_id, "tool_batch", t1), 2,
+                                 "新增工具批次写入开始与完成")
+        checked += _expect_value(_turn_entry_count(service, thread_id, "context_budget", t1), 2,
+                                 "新增工具批次存在两次模型请求")
+        boundary = _latest_budget_boundary(service, thread_id, t1)
+        checked += _expect_value(boundary[0] != inherited[0], True, "新增工具批次推进真实前缀")
+
+        plan1 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t1})
+        checked += _assert_plan(plan1, "completed_tool_batch", 3,
+                                "新增工具批次在继承计数上累计")
+        t2, _provider2, interrupts2 = _continue_without_request(
+            service, factory, thread_id, t1, "new-batch-2")
+        checked += _expect_value(interrupts2, [{"interrupted": True}], "新增工具批次二次续接中断")
+        checked += _assert_persisted_continuation(service, thread_id, t2, boundary, plan1,
+                                                  "新增工具批次下一回合")
+    return checked
+
+
+def _chain_three_plus() -> int:
+    checked = 0
+    with _chain_runtime() as (service, factory, thread_id):
+        t0, interrupted = _start_source_turn(service, factory, thread_id, [("chain-0", 1)])
+        checked += _expect_value(interrupted, {"interrupted": True}, "3+ 链来源中断")
+        plan0 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t0})
+        checked += _assert_plan(plan0, "completed_tool_batch", 1, "3+ 链来源预检")
+        boundary0 = _latest_budget_boundary(service, thread_id, t0)
+
+        t1, _provider1, interrupted1 = _continue_at_request(
+            service, factory, thread_id, t0, "chain-1", [("gate",)])
+        checked += _expect_value(interrupted1, {"interrupted": True}, "3+ 链第 1 次中断")
+        checked += _assert_persisted_continuation(service, thread_id, t1, boundary0, plan0,
+                                                  "3+ 链第 1 跳")
+        plan1 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t1})
+        checked += _assert_plan(plan1, "completed_tool_batch", 1, "3+ 链第 1 次预检")
+        boundary1 = _latest_budget_boundary(service, thread_id, t1)
+
+        t2, _provider2, interrupted2 = _continue_at_request(
+            service, factory, thread_id, t1, "chain-2",
+            [("tool_batch", [("chain-2a", 1), ("chain-2b", 2)]), ("gate",)])
+        checked += _expect_value(interrupted2, {"interrupted": True}, "3+ 链第 2 次中断")
+        checked += _assert_persisted_continuation(service, thread_id, t2, boundary1, plan1,
+                                                  "3+ 链第 2 跳")
+        plan2 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t2})
+        checked += _assert_plan(plan2, "completed_tool_batch", 3, "3+ 链第 2 次预检累计")
+        boundary2 = _latest_budget_boundary(service, thread_id, t2)
+
+        t3, _provider3, interrupted3 = _continue_at_request(
+            service, factory, thread_id, t2, "chain-3", [("gate",)])
+        checked += _expect_value(interrupted3, {"interrupted": True}, "3+ 链第 3 次中断")
+        checked += _assert_persisted_continuation(service, thread_id, t3, boundary2, plan2,
+                                                  "3+ 链第 3 跳")
+        plan3 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t3})
+        checked += _assert_plan(plan3, "completed_tool_batch", 3, "3+ 链第 3 次预检保留")
+        boundary3 = _latest_budget_boundary(service, thread_id, t3)
+
+        t4, _provider4, interrupts4 = _continue_without_request(
+            service, factory, thread_id, t3, "chain-4")
+        checked += _expect_value(interrupts4, [{"interrupted": True}], "3+ 链第 4 次中断")
+        checked += _assert_persisted_continuation(service, thread_id, t4, boundary3, plan3,
+                                                  "3+ 链第 4 跳")
+        checked += _expect_value(_turn_entry_count(service, thread_id, "context_budget", t4), 0,
+                                 "3+ 链第 4 跳无新请求")
+        plan4 = service.on_turn_continuation_read({"threadId": thread_id, "sourceTurnId": t4})
+        checked += _assert_plan(plan4, "completed_tool_batch", 3, "3+ 链第 4 次预检无新请求")
+
+        t5, _provider5, interrupts5 = _continue_without_request(
+            service, factory, thread_id, t4, "chain-5")
+        checked += _expect_value(interrupts5, [{"interrupted": True}], "3+ 链第 5 次中断")
+        checked += _assert_persisted_continuation(service, thread_id, t5, boundary3, plan4,
+                                                  "3+ 链第 5 跳")
+    return checked
+
+
+def _continuation_chain_checks() -> int:
+    return sum((_chain_without_new_request(), _chain_request_without_tools(),
+                _chain_new_tool_batch(), _chain_three_plus()))
 
 
 def _continuation_checks() -> int:
@@ -282,7 +655,8 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 
 def main() -> int:
     structures = _check_structures()
-    behaviors = sum((_continuation_checks(), _queue_checks(), _resume_checks(), _shutdown_checks()))
+    behaviors = sum((_continuation_checks(), _continuation_chain_checks(),
+                     _queue_checks(), _resume_checks(), _shutdown_checks()))
     _check_documentation(structures, behaviors)
     print(f"续接与队列入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0

@@ -1,3 +1,11 @@
+## 0.2.0-rc.1347 - 2026-12-18
+
+- 同会话旧回合终态事件严格先于后续回合（[Issue #4745](https://github.com/can4hou6joeng4/boss-harness/issues/4745)）：回合在释放 active 槽位前登记终态屏障，`turn/completed` 与 `thread/updated` 在 `runtimes.lock` 外逐项 best-effort 发布，随后完成 bridge 清理与 `runtimes.finish`，最后才解除屏障；屏障期间直接 `turn/start`、`turn/continue` 等待，队列 follow-up 保持 `queued`，成功回合先交接队首 follow-up，失败、阻断或中断回合把期间新增项结算为 `paused / TURN_NOT_COMPLETED`。终态持久化或通知失败仍无条件释放运行状态并按序完成交接，不改变协议或工具权限。
+- 链式续接保留累计已完成工具调用与继承边界类型（[Issue #4790](https://github.com/can4hou6joeng4/boss-harness/issues/4790)）：`ApplicationService._turn_continuation_plan()` 从来源回合的 `continuedFromTurnId` 派生继承边界判定；续接回合未新增完整工具批次时，沿用 `continuationBoundaryKind` 与 `continuationCompletedToolCalls`，新增完整批次时在继承计数上累计本回合调用数。`turn/continuation/read` 回执与下一回合持久字段一致，真实边界条目与摘要仍取当前分支最新的可验证前缀，不改变工具执行、审批策略或协议版本。
+- 回归与文档：`scripts/check_application_queue.py`（113 项结构、93 项行为）与 `scripts/check_application_turn.py`（96 项结构、73 项行为）覆盖 #4745 的终态顺序、屏障等待、FIFO 与异常收尾；`scripts/check_application_continuation.py`（19 项结构、78 项行为）与 `scripts/check_turn_continuation.py`（152 项结构、76 项行为）覆盖 #4790 的无新请求、仅新请求无工具、新增完整批次及 5 次续接链；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_continuation.py`、`scripts/check_continuation_focus.py`、`scripts/check_application_continuation.py`、`scripts/check_turn_continuation.py`、`scripts/check_turn_stream.py`、`scripts/check_application_queue.py`、`scripts/check_application_turn.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过。仅使用合成会话、受控本地 provider 与工具，不联网，未调用真实模型、招聘 CLI 或招聘平台；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1347` 和 Python `0.2.0rc1347`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1324 - 2026-12-18
 
 - 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。
