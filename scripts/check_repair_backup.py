@@ -4,6 +4,7 @@
 `_purge_repair_backups` 遍历 `repairs/` 下递归发现的 `state.sqlite3`：目录与
 数据库必须是当前用户拥有的私有形态，数据库版本不得高于 `SCHEMA_VERSION`，
 在事务内删除该会话的 events / turns / threads 行后 `VACUUM` 并截断 WAL；
+数据库损坏、缺列或锁定时，SQLite 异常必须转换为可重试的 `ValueError`。
 `-wal` / `-shm` sidecar 同样按私有普通文件校验并删除；存在清单时重写
 `manifest.json`，过滤两个 sidecar 条目、按实际文件更新数据库条目的 bytes 与
 sha256，以独占临时文件加替换发布并刷新目录。本脚本在临时目录构造
@@ -20,6 +21,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = "harness/src/boss_harness/session.py"
@@ -42,6 +44,7 @@ PURGE_ORDER = (
     "or original.st_nlink != 1):",
     'raise ValueError("修复备份不是私有普通文件，清理已暂停")',
     "restrict_private_file(database_path)",
+    "try:",
     "backup = sqlite3.connect(database_path, timeout=10, isolation_level=None)",
     'backup.execute("PRAGMA busy_timeout=10000")',
     'backup.execute("PRAGMA foreign_keys=ON")',
@@ -66,6 +69,8 @@ PURGE_ORDER = (
     "if result and result[0] != 0:",
     'raise OSError("修复备份 WAL 尚未收敛")',
     "backup.close()",
+    "except sqlite3.DatabaseError:",
+    'raise ValueError("修复备份数据库无法读取或暂时被锁定，清理已暂停，请重试") from None',
     "backup_directory = database_path.parent",
     'for sidecar in (database_path.with_name(database_path.name + "-wal"),',
     'database_path.with_name(database_path.name + "-shm")):',
@@ -110,6 +115,7 @@ REASONS = (
     "修复备份 sidecar 不可信，清理已暂停",
     "修复备份清单损坏，清理已暂停",
     "修复备份清单格式无效，清理已暂停",
+    "修复备份数据库无法读取或暂时被锁定，清理已暂停，请重试",
 )
 TABLES = (("events", "thread_id"), ("turns", "thread_id"), ("threads", "id"))
 
@@ -149,6 +155,8 @@ def _expect_error(action, message: str, label: str) -> None:
         if message not in str(error):
             raise ValueError(f"{label} 错误信息变化：{error}") from None
         return
+    except sqlite3.DatabaseError as error:
+        raise ValueError(f"{label} 泄漏了 SQLite 异常：{error}") from None
     raise ValueError(f"{label} 必须被拒绝")
 
 
@@ -238,6 +246,9 @@ def check_repair_backup() -> int:
     checked += 1
     if purge.count("_fsync_directory(backup_directory)") != 2:
         raise ValueError(f"{SESSION} 的修复备份必须刷新 sidecar 与清单所在目录")
+    checked += 1
+    if purge.count("sqlite3.DatabaseError") != 1:
+        raise ValueError(f"{SESSION} 的修复备份必须恰好一处捕获 SQLite 数据库异常")
     checked += 1
     for fragment in ('database_path.name + "-wal"', 'database_path.name + "-shm"',
                      '"state.sqlite3-wal"', '"state.sqlite3-shm"'):
@@ -466,6 +477,104 @@ def check_repair_backup() -> int:
             store._purge_repair_backups("thread-a")
             if manifest.read_text(encoding="utf-8") != "[]\n":
                 raise ValueError("空清单必须被规范重写")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：损坏的备份数据库转换为明确可重试错误，不泄漏 SQLite 异常。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            directory = _backup(store.root.parent)
+            database = directory / "state.sqlite3"
+            database.write_bytes(b"not a database")
+            database.chmod(0o644)
+            _expect_error(lambda: store._purge_repair_backups("thread-a"),
+                          "修复备份数据库无法读取或暂时被锁定，清理已暂停，请重试",
+                          "损坏的备份数据库")
+            checked += 1
+            if not database.exists():
+                raise ValueError("损坏的修复备份必须保留供后续处理")
+            checked += 1
+            if database.stat().st_mode & 0o077:
+                raise ValueError("损坏修复备份的权限必须被收紧")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：SQLite OperationalError（缺少列）同样转换、回滚且不删除数据。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            directory = _backup(store.root.parent)
+            database = directory / "state.sqlite3"
+            connection = sqlite3.connect(database)
+            try:
+                connection.execute("CREATE TABLE events (other TEXT)")
+                connection.execute("INSERT INTO events (other) VALUES ('thread-a')")
+                connection.commit()
+            finally:
+                connection.close()
+            _expect_error(lambda: store._purge_repair_backups("thread-a"),
+                          "修复备份数据库无法读取或暂时被锁定，清理已暂停，请重试",
+                          "备份数据库缺少列")
+            checked += 1
+            connection = sqlite3.connect(database)
+            try:
+                rows = connection.execute("SELECT other FROM events").fetchall()
+            finally:
+                connection.close()
+            if rows != [("thread-a",)]:
+                raise ValueError("修复备份 SQLite 失败后必须回滚并保留数据")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：有效备份被短暂锁定时等待解锁后完成，不把暂时锁死当致命错误。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            directory = _backup(store.root.parent)
+            database = _database(directory, {
+                "events": ["thread-a", "thread-b"],
+                "turns": ["thread-a", "thread-b"],
+                "threads": ["thread-a", "thread-b"],
+            })
+            holder = sqlite3.connect(database, isolation_level=None)
+            try:
+                holder.execute("BEGIN IMMEDIATE")
+                errors: list[BaseException] = []
+                started = threading.Event()
+                finished = threading.Event()
+
+                def worker() -> None:
+                    started.set()
+                    try:
+                        store._purge_repair_backups("thread-a")
+                    except BaseException as error:
+                        errors.append(error)
+                    finally:
+                        finished.set()
+
+                thread = threading.Thread(target=worker)
+                thread.start()
+                if not started.wait(5):
+                    holder.rollback()
+                    thread.join(10)
+                    raise ValueError("修复备份清理线程未能启动")
+                early_failure = finished.wait(0.25)
+                holder.rollback()
+                thread.join(10)
+                if early_failure:
+                    raise ValueError(f"被锁定备份不得立即失败：{errors!r}")
+            finally:
+                holder.close()
+            if thread.is_alive():
+                raise ValueError("修复备份清理未能等待短暂锁定释放")
+            if errors:
+                raise ValueError(f"短暂锁定释放后修复备份清理仍失败：{errors!r}")
+            checked += 1
+            remaining = _remaining(database)
+            if remaining != {"events": ["thread-b"], "turns": ["thread-b"],
+                             "threads": ["thread-b"]}:
+                raise ValueError(f"解锁后修复备份必须只删除目标会话：{remaining}")
             checked += 1
         finally:
             store.close()

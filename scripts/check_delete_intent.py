@@ -5,6 +5,8 @@
 `_read_delete_intent` 校验文件名、大小、JSON 形状与四个字段；`_write_delete_intent`
 用独占临时文件加硬链接发布，已存在时读回而不覆盖；`_pending_deletion_ids`
 只按名称列出阻塞会话；`_recover_deletions` 在启动时完成合法标记、保留损坏标记。
+修复备份数据库损坏或锁定时，删除恢复必须保留标记、隔离 SQLite 异常并继续启动，
+待备份移除或替换后在下次启动完成删除。
 本脚本在临时目录构造 `SessionStore` 做行为对照，覆盖标记名过滤、大小边界、
 摘要归一、损坏标记不覆盖、重开收紧权限与恢复隔离，并扫描源码固定这条链路；
 它不访问网络、模型、招聘平台或用户状态目录。
@@ -16,6 +18,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -88,9 +91,10 @@ RECOVER_ORDER = (
     "except FileNotFoundError:",
     "except ValueError:",
     "self._finish_deletion(intent)",
-    "except (OSError, ValueError):",
+    "except (OSError, ValueError, sqlite3.DatabaseError):",
 )
 MISSING = "会话删除标记损坏，会话暂不可操作"
+RETRYABLE = "修复备份数据库无法读取或暂时被锁定，清理已暂停，请重试"
 
 
 def _read(relative: str) -> str:
@@ -185,6 +189,9 @@ def check_delete_intent() -> int:
     # 恢复时保留损坏标记，并让单个失败不阻塞启动。
     if recover.count("continue") != 3:
         raise ValueError(f"{SESSION} 的删除恢复必须保留损坏标记并继续")
+    checked += 1
+    if recover.count("sqlite3.DatabaseError") != 1:
+        raise ValueError(f"{SESSION} 的删除恢复必须恰好一处隔离 SQLite 数据库异常")
     checked += 1
     if recover.index("self._finish_deletion(intent)") < recover.index("except ValueError:"):
         raise ValueError(f"{SESSION} 的删除恢复必须先读取再完成")
@@ -416,6 +423,150 @@ def check_delete_intent() -> int:
             checked += 1
         finally:
             restarted.close()
+    # 行为：_recover_deletions 直接隔离 SQLite DatabaseError 并继续处理其他标记。
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "sessions"
+        store = SessionStore(root)
+        blocked = "0123456789b0"
+        cleared = "fedcba987654"
+        try:
+            store._delete_intent_path(blocked).write_bytes(_marker(blocked, event_id="b" * 32))
+            store._delete_intent_path(cleared).write_bytes(_marker(cleared, event_id="c" * 32))
+        finally:
+            store.close()
+
+        class _LockedStore(SessionStore):
+            def _finish_deletion(self, intent, **kwargs):
+                if intent["threadId"] == blocked:
+                    raise sqlite3.OperationalError("database is locked")
+                return super()._finish_deletion(intent, **kwargs)
+
+        restarted = _LockedStore(root)
+        try:
+            if not restarted._delete_intent_path(blocked).exists():
+                raise ValueError("SQLite DatabaseError 必须保留对应删除标记")
+            checked += 1
+            if restarted._delete_intent_path(cleared).exists():
+                raise ValueError("SQLite DatabaseError 不得阻断其他删除标记完成")
+            checked += 1
+        finally:
+            restarted.close()
+    # 行为：损坏修复备份不阻断启动与列表；移除后下次启动完成删除。
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "sessions"
+        store = SessionStore(root)
+        try:
+            healthy = store.create("健康会话")
+            target = store.create("待删除会话")
+            directory = root.parent / "repairs" / "legacy"
+            directory.mkdir(parents=True)
+            corrupt = directory / "state.sqlite3"
+            corrupt.write_bytes(b"not a database")
+            corrupt.chmod(0o600)
+            try:
+                store.delete_thread(target["id"])
+            except ValueError as error:
+                if RETRYABLE not in str(error):
+                    raise ValueError(f"损坏修复备份的删除错误信息变化：{error}") from None
+            except sqlite3.DatabaseError as error:
+                raise ValueError(f"删除会话不得泄漏 SQLite 异常：{error}") from None
+            else:
+                raise ValueError("损坏修复备份存在时删除必须报告可重试错误")
+            checked += 1
+            if not store.has_pending_deletion(target["id"]):
+                raise ValueError("损坏修复备份阻断删除时必须保留标记")
+            checked += 1
+        finally:
+            store.close()
+        restarted = SessionStore(root)
+        try:
+            if not restarted.has_pending_deletion(target["id"]):
+                raise ValueError("重启时损坏修复备份必须继续保留标记")
+            checked += 1
+            listed = [thread["id"] for thread in restarted.list_threads()]
+            if listed != [healthy["id"]]:
+                raise ValueError(f"损坏修复备份不得阻断健康会话列表：{listed}")
+            checked += 1
+            if not (root / f"{healthy['id']}.jsonl").exists():
+                raise ValueError("删除失败不得影响健康会话日志")
+            checked += 1
+        finally:
+            restarted.close()
+        corrupt.unlink()
+        recovered = SessionStore(root)
+        try:
+            if recovered.has_pending_deletion(target["id"]):
+                raise ValueError("移除损坏备份后下次启动必须完成删除")
+            checked += 1
+            listed = [thread["id"] for thread in recovered.list_threads()]
+            if listed != [healthy["id"]]:
+                raise ValueError(f"完成删除后列表必须保留健康会话：{listed}")
+            checked += 1
+            if recovered._delete_intent_path(target["id"]).exists():
+                raise ValueError("完成删除后必须移除删除标记")
+            checked += 1
+        finally:
+            recovered.close()
+    # 行为：损坏备份替换为有效数据库后，下次启动完成删除并清理备份。
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / "sessions"
+        store = SessionStore(root)
+        try:
+            healthy = store.create("健康会话")
+            target = store.create("待删除会话")
+            store._write_delete_intent(target["id"], store.read_entries(target["id"]))
+            directory = root.parent / "repairs" / "legacy"
+            directory.mkdir(parents=True)
+            backup = directory / "state.sqlite3"
+            backup.write_bytes(b"not a database")
+            backup.chmod(0o600)
+        finally:
+            store.close()
+        probing = SessionStore(root)
+        try:
+            if not probing.has_pending_deletion(target["id"]):
+                raise ValueError("损坏备份无法读取时必须保留待删标记")
+            checked += 1
+        finally:
+            probing.close()
+        backup.unlink()
+        connection = sqlite3.connect(backup)
+        try:
+            connection.execute("CREATE TABLE events (thread_id TEXT)")
+            connection.execute("CREATE TABLE turns (thread_id TEXT)")
+            connection.execute("CREATE TABLE threads (id TEXT)")
+            for table, column in (("events", "thread_id"), ("turns", "thread_id"),
+                                  ("threads", "id")):
+                connection.executemany(
+                    f"INSERT INTO {table} ({column}) VALUES (?)",
+                    [(healthy["id"],), (target["id"],)])
+            connection.commit()
+        finally:
+            connection.close()
+        recovered = SessionStore(root)
+        try:
+            if recovered.has_pending_deletion(target["id"]):
+                raise ValueError("替换为有效备份后下次启动必须完成删除")
+            checked += 1
+            listed = [thread["id"] for thread in recovered.list_threads()]
+            if listed != [healthy["id"]]:
+                raise ValueError(f"替换备份恢复后列表必须保留健康会话：{listed}")
+            checked += 1
+        finally:
+            recovered.close()
+        connection = sqlite3.connect(backup)
+        try:
+            events = [row[0] for row in connection.execute(
+                "SELECT thread_id FROM events ORDER BY thread_id")]
+            turns = [row[0] for row in connection.execute(
+                "SELECT thread_id FROM turns ORDER BY thread_id")]
+            threads = [row[0] for row in connection.execute(
+                "SELECT id FROM threads ORDER BY id")]
+        finally:
+            connection.close()
+        if events != [healthy["id"]] or turns != [healthy["id"]] or threads != [healthy["id"]]:
+            raise ValueError("替换后的修复备份必须只保留健康会话")
+        checked += 1
     return checked
 
 

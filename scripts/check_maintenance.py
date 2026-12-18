@@ -12,8 +12,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
+import threading
+import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -252,7 +255,158 @@ def _behavior_checks() -> int:
         _expect_value((skipped_summary["threads"], skipped_summary["skipped"]), (0, ["0123456789ab"]),
                       "跳过损坏会话")
         _expect_value(damaged.read_bytes(), b"{\n", "损坏日志保持不变")
-    return 7
+
+        pending = base / "pending-corrupt-backup"
+        pending_store = SessionStore(pending / "sessions")
+        healthy = pending_store.create("健康会话")
+        target = pending_store.create("待删除会话")
+        pending_store._write_delete_intent(
+            target["id"], pending_store.read_entries(target["id"]))
+        pending_store.close()
+        corrupt_dir = pending / "repairs" / "legacy"
+        corrupt_dir.mkdir(parents=True)
+        corrupt = corrupt_dir / "state.sqlite3"
+        corrupt.write_bytes(b"not a database")
+        corrupt.chmod(0o600)
+        pending_summary = maintenance.repair_index(pending)
+        pending_backup = Path(pending_summary["backupPath"])
+        _expect_value((pending_summary["repaired"], pending_summary["threads"]), (True, 1),
+                      "损坏备份下仍完成索引修复")
+        _expect_value((pending / "state.sqlite3").exists(), True, "损坏备份下仍重建索引")
+        _expect_value((pending / "sessions" / f"{target['id']}.jsonl").exists(), False,
+                      "待删会话日志不得因损坏备份回滚")
+        _expect_value((pending / "sessions" / f".delete-{target['id']}.json").exists(), True,
+                      "损坏备份存在时必须保留删除标记")
+        _expect_value((pending_backup / "failed-candidate").exists(), False,
+                      "损坏备份不得触发索引修复回滚")
+        rebuilt = SessionStore(pending / "sessions")
+        try:
+            _expect_value([thread["id"] for thread in rebuilt.list_threads()], [healthy["id"]],
+                          "损坏备份下修复后的索引可列出健康会话")
+            _expect_value(rebuilt.has_pending_deletion(target["id"]), True,
+                          "损坏备份下仍保留待删状态")
+        finally:
+            rebuilt.close()
+        corrupt.unlink()
+        recovered = SessionStore(pending / "sessions")
+        try:
+            _expect_value(recovered.has_pending_deletion(target["id"]), False,
+                          "移除损坏备份后完成删除")
+            _expect_value([thread["id"] for thread in recovered.list_threads()], [healthy["id"]],
+                          "移除损坏备份后保留健康会话")
+        finally:
+            recovered.close()
+        _expect_value((pending / "sessions" / f".delete-{target['id']}.json").exists(), False,
+                      "移除损坏备份后清理删除标记")
+        connection = sqlite3.connect(pending_backup / "state.sqlite3")
+        try:
+            backup_threads = [row[0] for row in connection.execute(
+                "SELECT id FROM threads ORDER BY id")]
+        finally:
+            connection.close()
+        _expect_value(backup_threads, [healthy["id"]], "恢复后修复备份只保留健康会话")
+
+        damaged_index = base / "pending-damaged-index"
+        damaged_store = SessionStore(damaged_index / "sessions")
+        healthy = damaged_store.create("健康会话")
+        target = damaged_store.create("待删除会话")
+        damaged_store._write_delete_intent(
+            target["id"], damaged_store.read_entries(target["id"]))
+        damaged_store.close()
+        (damaged_index / "state.sqlite3").write_bytes(b"not a database")
+        damaged_summary = maintenance.repair_index(damaged_index)
+        damaged_backup = Path(damaged_summary["backupPath"])
+        _expect_value((damaged_summary["repaired"], damaged_summary["threads"]), (True, 1),
+                      "损坏主索引迁移为备份后仍可修复")
+        _expect_value((damaged_backup / "state.sqlite3").read_bytes(), b"not a database",
+                      "损坏主索引保留在修复备份中")
+        _expect_value((damaged_index / "state.sqlite3").exists(), True,
+                      "损坏主索引修复后生成新索引")
+        restarted = SessionStore(damaged_index / "sessions")
+        try:
+            _expect_value([thread["id"] for thread in restarted.list_threads()], [healthy["id"]],
+                          "损坏主索引修复后可正常构造索引")
+            _expect_value(restarted.has_pending_deletion(target["id"]), True,
+                          "迁移出的损坏备份保留待删标记")
+        finally:
+            restarted.close()
+        (damaged_backup / "state.sqlite3").unlink()
+        recovered = SessionStore(damaged_index / "sessions")
+        try:
+            _expect_value(recovered.has_pending_deletion(target["id"]), False,
+                          "移除损坏主索引备份后完成删除")
+            _expect_value([thread["id"] for thread in recovered.list_threads()], [healthy["id"]],
+                          "移除损坏主索引备份后保留健康会话")
+        finally:
+            recovered.close()
+
+        locked = base / "pending-locked-backup"
+        locked_store = SessionStore(locked / "sessions")
+        healthy = locked_store.create("健康会话")
+        target = locked_store.create("待删除会话")
+        locked_store._write_delete_intent(
+            target["id"], locked_store.read_entries(target["id"]))
+        locked_store.close()
+        legacy = locked / "repairs" / "legacy" / "state.sqlite3"
+        legacy.parent.mkdir(parents=True)
+        connection = sqlite3.connect(legacy)
+        try:
+            connection.execute("CREATE TABLE events (thread_id TEXT)")
+            connection.execute("CREATE TABLE turns (thread_id TEXT)")
+            connection.execute("CREATE TABLE threads (id TEXT)")
+            for table, column in (("events", "thread_id"), ("turns", "thread_id"),
+                                  ("threads", "id")):
+                connection.executemany(
+                    f"INSERT INTO {table} ({column}) VALUES (?)",
+                    [(healthy["id"],), (target["id"],)])
+            connection.commit()
+        finally:
+            connection.close()
+        legacy.chmod(0o600)
+        holder_ready = threading.Event()
+        holder_done = threading.Event()
+
+        def hold_and_release() -> None:
+            holder = sqlite3.connect(legacy, isolation_level=None)
+            try:
+                holder.execute("BEGIN IMMEDIATE")
+                holder_ready.set()
+                time.sleep(0.25)
+                holder.rollback()
+            finally:
+                holder.close()
+                holder_done.set()
+
+        holder_thread = threading.Thread(target=hold_and_release)
+        holder_thread.start()
+        try:
+            if not holder_ready.wait(5):
+                raise ValueError("修复备份锁定线程未能启动")
+            locked_summary = maintenance.repair_index(locked)
+        finally:
+            holder_thread.join(10)
+        if holder_thread.is_alive() or not holder_done.is_set():
+            raise ValueError("修复备份锁定线程未能释放锁")
+        _expect_value((locked_summary["repaired"], locked_summary["threads"]), (True, 1),
+                      "锁定备份释放后仍完成索引修复")
+        _expect_value((Path(locked_summary["backupPath"]) / "failed-candidate").exists(), False,
+                      "锁定备份不得触发索引修复回滚")
+        _expect_value((locked / "sessions" / f".delete-{target['id']}.json").exists(), False,
+                      "锁定备份释放后完成删除并清理标记")
+        recovered = SessionStore(locked / "sessions")
+        try:
+            _expect_value([thread["id"] for thread in recovered.list_threads()], [healthy["id"]],
+                          "锁定备份释放后修复索引只保留健康会话")
+        finally:
+            recovered.close()
+        connection = sqlite3.connect(legacy)
+        try:
+            locked_threads = [row[0] for row in connection.execute(
+                "SELECT id FROM threads ORDER BY id")]
+        finally:
+            connection.close()
+        _expect_value(locked_threads, [healthy["id"]], "锁定修复备份同步清理目标会话")
+    return 10
 
 
 def check_maintenance() -> int:
