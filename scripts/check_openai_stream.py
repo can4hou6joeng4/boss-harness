@@ -39,7 +39,14 @@ except ModuleNotFoundError:
 from boss_harness.models import openai_responses  # noqa: E402
 from boss_harness.models import ModelConfig  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
-from boss_harness.models.types import ModelRequest, UserMessage, _TOKEN_COUNT_OVERFLOW  # noqa: E402
+from boss_harness.models.types import (  # noqa: E402
+    ModelErrorInfo,
+    ModelRequest,
+    UserMessage,
+    _TOKEN_COUNT_OVERFLOW,
+)
+
+_SECRET = "sk-test-stream-secret"
 
 IDENTITY = (
     '            raw_item_id = getattr(item, "id", None)',
@@ -132,6 +139,14 @@ GUARD = (
     "        except Exception as exc:  # noqa: BLE001",
     '                error=f"模型流处理异常（{type(exc).__name__}）",',
 )
+API_ERROR = (
+    "        except openai.APIError as exc:",
+    '            body = getattr(exc, "body", None)',
+    '            error_info = openai_error_info(body, source="stream_error", status_code=200)',
+    "            self._last_error_retryable = _stream_error_retryable(",
+    '                error=self._redact(f"接口错误 {code}：{message}"),',
+    "                error_info=error_info,",
+)
 PROBES = (
     ("function_call_identity", IDENTITY),
     ("require_function_call_identity", REQUIRE_IDENTITY),
@@ -145,6 +160,14 @@ PROBES = (
     ("terminal", TERMINAL),
     ("ending", ENDING),
     ("guard", GUARD),
+    ("api_error", API_ERROR),
+)
+EXCEPTION_ORDER = (
+    "        except openai.APIStatusError as exc:",
+    "        except openai.APIConnectionError as exc:",
+    "        except SDK_TRANSPORT_ERRORS as exc:",
+    "        except openai.APIError as exc:",
+    "        except Exception as exc:  # noqa: BLE001",
 )
 
 
@@ -195,7 +218,10 @@ class _FakeStream:
     async def __anext__(self):
         if not self.events:
             raise StopAsyncIteration
-        return self.events.pop(0)
+        value = self.events.pop(0)
+        if isinstance(value, BaseException):
+            raise value
+        return value
 
 
 class _FakeResponses:
@@ -225,7 +251,18 @@ class _FakeOpenAI:
 
 
 class _APIError(Exception):
-    pass
+    def __init__(self, message: str, *, body: object | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.body = body
+        if isinstance(body, dict):
+            raw_code = body.get("code")
+            self.code = str(raw_code) if raw_code is not None else None
+            raw_type = body.get("type")
+            self.type = raw_type if isinstance(raw_type, str) else None
+        else:
+            self.code = None
+            self.type = None
 
 
 class _APIStatusError(_APIError):
@@ -242,14 +279,18 @@ def _install_fake_sdk() -> None:
         APIStatusError=_APIStatusError, APIConnectionError=_APIConnectionError)
 
 
-def _run(events: list, *, abort: bool = False) -> list:
+def _run_provider(events: list, *, abort: bool = False, secret: str = "k") -> tuple:
     _FakeOpenAI.holder["events"] = events
     provider = openai_responses.OpenAIResponsesProvider(
-        ModelConfig(provider="openai", model="m1", api_key=Secret("k")))
+        ModelConfig(provider="openai", model="m1", api_key=Secret(secret)))
     if abort:
         provider._abort_requested = True
     request = ModelRequest(model="m1", system="sys", messages=(UserMessage("hi"),))
-    return list(provider._stream_once(request))
+    return provider, list(provider._stream_once(request))
+
+
+def _run(events: list, *, abort: bool = False) -> list:
+    return _run_provider(events, abort=abort)[1]
 
 
 def _types(result: list) -> list[str]:
@@ -328,6 +369,13 @@ def _check_structures() -> int:
                 raise ValueError(f"_stream_once 的事件顺序缺少：{fragment}")
             position = index
             checked += 1
+    position = -1
+    for fragment in EXCEPTION_ORDER:
+        index = body.find(fragment, position + 1)
+        if index < 0:
+            raise ValueError(f"_stream_once 的异常分层缺少：{fragment}")
+        position = index
+        checked += 1
     for fragment in ('_TEXT_DELTA_EVENTS = ("response.output_text.delta", "response.refusal.delta")',
                      '_THINKING_DELTA_EVENTS = ("response.reasoning_summary_text.delta", "response.reasoning_text.delta")'):
         if fragment not in source:
@@ -512,6 +560,96 @@ def _terminal_checks() -> int:
     return checked
 
 
+def _stream_api_error(body: object, message: str | None = None) -> _APIError:
+    if message is None:
+        message = (body.get("message") if isinstance(body, dict) else None) or "stream error"
+    return _APIError(message, body=body)
+
+
+def _api_error_checks() -> int:
+    checked = 0
+    provider, result = _run_provider([
+        _stream_api_error({
+            "code": "server_error",
+            "type": "service_unavailable_error",
+            "message": f"temporarily overloaded {_SECRET}",
+        })
+    ], secret=_SECRET)
+    error = _last_error(result)
+    checked += _expect_value(_types(result), ["start", "error"], "流内 APIError 事件序列")
+    checked += _expect_value(
+        (provider._last_error_retryable, provider._last_error_retry_after),
+        (True, None), "流内瞬时 APIError 重试标记")
+    checked += _expect_value(
+        error.error, "接口错误 server_error：temporarily overloaded <redacted>",
+        "流内 APIError 脱敏文案")
+    checked += _expect_value(
+        (error.reason, error.error_info),
+        ("error", ModelErrorInfo(provider="openai", source="stream_error",
+                                 provider_code="server_error", status_code=200,
+                                 retryable=True)),
+        "流内 APIError 结构化诊断")
+
+    provider, result = _run_provider([
+        _stream_api_error({"type": "rate_limit_error", "message": "slow down"})
+    ])
+    error = _last_error(result)
+    checked += _expect_value(
+        (provider._last_error_retryable, error.error, error.error_info.retryable),
+        (True, "接口错误 rate_limit_error：slow down", True),
+        "流内 APIError 以 type 作为错误码")
+
+    provider, result = _run_provider([
+        _stream_api_error({"type": "gateway_error", "message": "Our servers are currently overloaded."})
+    ])
+    error = _last_error(result)
+    checked += _expect_value(
+        (provider._last_error_retryable, error.error_info.retryable,
+         error.error_info.provider_code, error.error),
+        (True, None, "gateway_error", "接口错误 gateway_error：Our servers are currently overloaded."),
+        "流内 APIError 文本标记回退")
+
+    for label, body, expected_info in (
+        ("配额错误", {"code": "insufficient_quota", "message": f"quota exhausted {_SECRET}"},
+         ModelErrorInfo(provider="openai", source="stream_error", provider_code="insufficient_quota",
+                        status_code=200, retryable=False)),
+        ("上下文溢出", {"code": "context_length_exceeded", "message": "context too long"},
+         ModelErrorInfo(provider="openai", source="stream_error", code="CONTEXT_OVERFLOW",
+                        provider_code="context_length_exceeded", status_code=200)),
+        ("无效请求", {"code": "invalid_request_error", "message": f"bad request {_SECRET}"},
+         ModelErrorInfo(provider="openai", source="stream_error",
+                        provider_code="invalid_request_error", status_code=200)),
+    ):
+        provider, result = _run_provider([_stream_api_error(body)], secret=_SECRET)
+        error = _last_error(result)
+        checked += _expect_value(
+            (provider._last_error_retryable, error.error_info),
+            (False, expected_info), f"流内 APIError {label}不可重试")
+        checked += _expect_value(
+            (_SECRET in error.error, "接口错误 " in error.error),
+            (False, True), f"流内 APIError {label}保持脱敏结构")
+
+    provider, result = _run_provider([
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta="部分输出"),
+        _stream_api_error({"code": "server_error", "message": "temporarily unavailable"}),
+    ])
+    checked += _expect_value(
+        _types(result), ["start", "text_delta", "error"], "流内 APIError 保留已产出的前缀")
+    checked += _expect_value(
+        (provider._last_error_retryable, _last_error(result).error_info.source),
+        (True, "stream_error"), "流内 APIError 在已产出内容后仍保留结构化分类")
+
+    provider, result = _run_provider(
+        [_APIError(f"stream failed {_SECRET}", body=None)], secret=_SECRET)
+    error = _last_error(result)
+    checked += _expect_value(
+        (provider._last_error_retryable, error.error_info.provider_code,
+         error.error_info.status_code, error.error),
+        (False, None, 200, "接口错误 unknown：stream failed <redacted>"),
+        "流内 APIError 缺少结构化载荷时仍脱敏收敛")
+    return checked
+
+
 def _protocol_error_checks() -> int:
     checked = 0
 
@@ -570,6 +708,7 @@ def _behavior_checks() -> int:
     checked += _thinking_checks()
     checked += _call_checks()
     checked += _terminal_checks()
+    checked += _api_error_checks()
     checked += _protocol_error_checks()
     return checked
 

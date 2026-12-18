@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import redirect_stderr
 import io
 from pathlib import Path
@@ -26,7 +27,9 @@ except ModuleNotFoundError as error:
         raise
     # Source build 不安装第三方 SDK：解析辅助函数在导入期不使用 SDK 运行时属性。
     stub = types.ModuleType("openai")
+    stub.APIError = type("APIError", (Exception,), {})
     stub.APIStatusError = type("APIStatusError", (Exception,), {})
+    stub.APIConnectionError = type("APIConnectionError", (Exception,), {})
     stub.AsyncOpenAI = type("AsyncOpenAI", (), {})
     sys.modules["openai"] = stub
 
@@ -222,16 +225,25 @@ def _model_error(**kwargs: object) -> ModelErrorInfo:
 
 
 class _FakeAPIError(Exception):
-    pass
+    def __init__(self, message: str, *, body: object | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.body = body
+        if isinstance(body, dict):
+            raw_code = body.get("code")
+            self.code = str(raw_code) if raw_code is not None else None
+            raw_type = body.get("type")
+            self.type = raw_type if isinstance(raw_type, str) else None
+        else:
+            self.code = None
+            self.type = None
 
 
 class _FakeAPIStatusError(_FakeAPIError):
     def __init__(self, message: str, *, status_code: int = 429, body=None,
                  headers: dict[str, str] | None = None) -> None:
-        super().__init__(message)
-        self.message = message
+        super().__init__(message, body=body)
         self.status_code = status_code
-        self.body = body
         self.response = SimpleNamespace(headers=headers) if headers is not None else None
 
 
@@ -321,19 +333,26 @@ def _rate_limit_error(headers: dict[str, str] | None = None) -> _FakeAPIStatusEr
     )
 
 
-def _run_retry_stream(outcomes: list[object], *, retries: int = 3) -> tuple:
+def _stream_api_error(body: object, message: str | None = None) -> _FakeAPIError:
+    if message is None:
+        message = (body.get("message") if isinstance(body, dict) else None) or "stream error"
+    return _FakeAPIError(message, body=body)
+
+
+def _run_retry_stream(outcomes: list[object], *, retries: int = 3, attempts: int = 3,
+                      wait: Callable[[OpenAIResponsesProvider, float | None], bool] | None = None) -> tuple:
     _FakeAsyncOpenAI.holder.clear()
     _FakeAsyncOpenAI.holder.update(outcomes=outcomes, requests=0)
     provider = OpenAIResponsesProvider(
         ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
     )
-    provider._max_attempts = 3
+    provider._max_attempts = attempts
     provider._retry_base_delay = 0.5
     waits: list[float | None] = []
 
     def no_wait(timeout: float | None = None) -> bool:
         waits.append(timeout)
-        return False
+        return False if wait is None else wait(provider, timeout)
 
     provider._abort_event.wait = no_wait
     budget = _TrackingBudget(retries)
@@ -343,6 +362,158 @@ def _run_retry_stream(outcomes: list[object], *, retries: int = 3) -> tuple:
     with redirect_stderr(io.StringIO()):
         events = list(provider.stream(request))
     return events, _FakeAsyncOpenAI.holder["requests"], budget, waits
+
+
+def _stream_api_error_behavior_checks() -> int:
+    checked = 0
+    events, requests, budget, waits = _run_retry_stream([
+        [_stream_api_error({
+            "code": "server_error",
+            "type": "service_unavailable_error",
+            "message": f"temporarily overloaded {_SECRET}",
+        })],
+        _completed_events(),
+    ])
+    starts = [event for event in events if event.type == "retry_start"]
+    ends = [event for event in events if event.type == "retry_end"]
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "done"],
+                  "流内 APIError 自动重试事件序列")
+    _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                  (2, [0.5], 2, 1), "流内 APIError 自动重试与恢复预算")
+    _expect_value(
+        (len(starts), starts[0].attempt if starts else -1,
+         starts[0].max_attempts if starts else -1,
+         starts[0].delay_ms if starts else -1,
+         starts[0].error if starts else "", starts[0].error_info if starts else "missing",
+         len(ends), ends[0].attempt if ends else -1,
+         ends[0].reason if ends else "", ends[0].error if ends else "missing"),
+        (1, 2, 3, 500, "接口错误 server_error：temporarily overloaded <redacted>", None,
+         1, 2, "success", ""),
+        "流内 APIError 重试事件字段与脱敏",
+    )
+    checked += 3
+
+    events, requests, budget, waits = _run_retry_stream([
+        [_stream_api_error({"code": "server_error", "message": f"overloaded {_SECRET}"})],
+        [_stream_api_error({"code": "server_error", "message": f"overloaded {_SECRET}"})],
+    ], attempts=2)
+    error = events[-1]
+    info = error.error_info
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "error"],
+                  "流内 APIError 重试耗尽事件序列")
+    _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                  (2, [0.5], 2, 1), "流内 APIError 重试耗尽仍消耗一次预算")
+    _expect_value(
+        (error.reason, error.error,
+         info.source if info else None, info.status_code if info else None,
+         info.provider_code if info else None,
+         any(_SECRET in event.error for event in events)),
+        ("error", "接口错误 server_error：overloaded <redacted>",
+         "stream_error", 200, "server_error", False),
+        "流内 APIError 重试耗尽终态与脱敏",
+    )
+    checked += 3
+
+    for label, body, expected_code, expected_retryable in (
+        ("无结论错误", {"code": "invalid_request_error", "message": f"bad request {_SECRET}"},
+         None, None),
+        ("配额耗尽", {"code": "insufficient_quota", "message": f"quota exhausted {_SECRET}"},
+         None, False),
+        ("上下文溢出", {"code": "context_length_exceeded", "message": "context too long"},
+         "CONTEXT_OVERFLOW", None),
+    ):
+        events, requests, budget, waits = _run_retry_stream([
+            [_stream_api_error(body)], _completed_events()])
+        error = events[-1]
+        info = error.error_info
+        _expect_value(
+            ([event.type for event in events], requests, waits,
+             budget.remaining, budget.reserve_calls),
+            (["start", "error"], 1, [], 3, 0),
+            f"流内 APIError {label}不重试不耗预算",
+        )
+        _expect_value(
+            (error.reason, info.provider if info else None, info.source if info else None,
+             info.status_code if info else None, info.code if info else None,
+             info.retryable if info is not None else "missing"),
+            ("error", "openai", "stream_error", 200, expected_code, expected_retryable),
+            f"流内 APIError {label}结构化诊断",
+        )
+        _expect_value(
+            (_SECRET in error.error, error.error.startswith("接口错误 ")),
+            (False, True), f"流内 APIError {label}保持脱敏结构",
+        )
+        checked += 3
+
+    events, requests, budget, waits = _run_retry_stream([
+        [SimpleNamespace(type="response.output_text.delta", output_index=0, delta="部分"),
+         _stream_api_error({"code": "server_error", "message": f"overloaded {_SECRET}"})],
+        _completed_events(),
+    ])
+    error = events[-1]
+    info = error.error_info
+    _expect_value([event.type for event in events], ["start", "text_delta", "error"],
+                  "流内 APIError 已产出内容后不再重试")
+    _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                  (1, [], 3, 0), "流内 APIError 已产出内容后不等待不耗预算")
+    _expect_value(
+        (error.reason, info is not None, info.source if info else None,
+         info.retryable if info else None, _SECRET in error.error),
+        ("error", True, "stream_error", True, False),
+        "流内 APIError 已产出内容后保留结构化错误",
+    )
+    checked += 3
+
+    events, requests, budget, waits = _run_retry_stream([
+        [_stream_api_error({"code": "server_error", "message": f"overloaded {_SECRET}"})],
+        _completed_events(),
+    ], retries=0)
+    error = events[-1]
+    info = error.error_info
+    _expect_value([event.type for event in events], ["start", "error"],
+                  "流内 APIError 恢复预算耗尽不发出重试事件")
+    _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                  (1, [], 0, 1), "流内 APIError 恢复预算耗尽停止")
+    _expect_value(
+        (error.error.endswith("共享模型恢复次数已用尽，已停止自动重试"),
+         info.retryable if info else "missing", _SECRET in error.error),
+        (True, False, False), "流内 APIError 恢复预算耗尽终态契约",
+    )
+    checked += 3
+
+    def cancel_during_wait(provider: OpenAIResponsesProvider, timeout: float | None) -> bool:
+        provider.request_abort()
+        return True
+
+    events, requests, budget, waits = _run_retry_stream([
+        [_stream_api_error({"code": "server_error", "message": f"overloaded {_SECRET}"})],
+        _completed_events(),
+    ], wait=cancel_during_wait)
+    starts = [event for event in events if event.type == "retry_start"]
+    ends = [event for event in events if event.type == "retry_end"]
+    error = events[-1]
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "error"],
+                  "流内 APIError 退避期取消事件序列")
+    _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                  (1, [0.5], 3, 1), "流内 APIError 退避期取消退还预算")
+    _expect_value(
+        (starts[0].attempt if starts else -1,
+         starts[0].max_attempts if starts else -1,
+         starts[0].delay_ms if starts else -1,
+         starts[0].error if starts else "",
+         ends[0].attempt if ends else -1,
+         ends[0].reason if ends else "",
+         error.reason, error.error, error.error_info,
+         any(_SECRET in event.error for event in events)),
+        (2, 3, 500, "接口错误 server_error：overloaded <redacted>",
+         2, "aborted", "aborted", "请求已取消", None, False),
+        "流内 APIError 退避期取消字段与脱敏",
+    )
+    checked += 3
+    return checked
 
 
 def _retry_behavior_checks() -> int:
@@ -432,6 +603,7 @@ def _retry_behavior_checks() -> int:
             (False, True), "恢复预算耗尽文案",
         )
         checked += 2
+        checked += _stream_api_error_behavior_checks()
     finally:
         openai_responses.openai = previous
     return checked

@@ -1,3 +1,10 @@
+## 0.2.0-rc.1300 - 2026-12-18
+
+- OpenAI SDK 流内 `APIError` 按结构化瞬时错误重试（[Issue #4784](https://github.com/can4hou6joeng4/boss-harness/issues/4784)）：`OpenAIResponsesProvider._stream_once()` 捕获 HTTP 200 SSE 中 SDK 提前抛出的 `openai.APIError` 后，从 `exc.body` 构造 `stream_error / 200` 的 `error_info`，并复用 `_stream_error_retryable()` 与既有退避、共享恢复预算；已知瞬时错误仅在首个可见内容产出前自动重试，已产出内容、不可重试错误、`CONTEXT_OVERFLOW`、预算耗尽或退避中取消时保持原停止契约，不改变 `Retry-After` 超上限停止逻辑。错误文案、`error_info` 与重试事件字段保持脱敏和有界，不泄露原始响应或凭据。
+- 回归与文档：`scripts/check_openai_responses.py` 扩至 260 项，`scripts/check_openai_stream.py` 扩至 90 项结构、72 项行为，以假 SDK 流覆盖可重试 / 不可重试流内 `APIError`、已产出内容、预算耗尽、取消、诊断与脱敏；同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支通过 `scripts/check_openai_responses.py`（260 项）、`scripts/check_openai_stream.py`（90 项结构、72 项行为）、`scripts/check_versions.py` 与 `git diff --check`；完整 367 项 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 Draft PR 的 GitHub CI 验证。仅使用官方 SDK 类型、假流与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1300` 和 Python `0.2.0rc1300`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1299 - 2026-12-18
 
 - Anthropic 流停止原因正确分类（[Issue #4783](https://github.com/can4hou6joeng4/boss-harness/issues/4783)）：官方 `model_context_window_exceeded` 显式映射为 `CONTEXT_OVERFLOW` 错误并保留 `model_context_window_exceeded` provider code，文本与已关闭 `tool_use` 路径均不产出正常 `done`、`toolcall_end` 或可执行工具终态；未知或缺失停止原因改为脱敏错误失败关闭，不再回退为 `stop`，且上下文窗口超限与未知停止原因均不自动重试。已生成内容后的错误语义、私有续接的 provider code 隐藏与既有合法停止原因保持不变。
