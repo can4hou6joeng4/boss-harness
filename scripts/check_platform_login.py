@@ -14,7 +14,7 @@
 `platformLogin.ts` 复制到临时目录，替换 Electron、协议、安全与登录依赖为桩，
 由 Node 加载真实类，覆盖截止警告、成功 / 失败 / 风控终态、未完成回执不覆盖本地失败与启动失败分界，
 以及迟到 `start` 回执与重开竞态、延迟取消、主框架加载失败 / 视图崩溃清理、旧代际取消
-失败隔离与正常取消去重。文档侧核对技术参考的计数，
+成功回执隔离、旧父窗口事件与监听器清理、旧代际取消失败隔离与正常取消去重。文档侧核对技术参考的计数，
 以及桌面指南的平台登录入口、安全验证、五分钟等待、保存终态与隔离边界。
 """
 
@@ -35,7 +35,7 @@ SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 PANEL = "apps/desktop/src/renderer/src/shell/LoginBrowserPanel.tsx"
 
 EXPECTED = 48
-MAIN_EXPECTED = 47
+MAIN_EXPECTED = 52
 
 #: 桌面指南必须保留的稳定事实：用户入口、安全验证、等待上限、保存终态与隔离边界。
 GUIDE_FRAGMENTS = (
@@ -60,6 +60,7 @@ DEADLINE_ORDER = (
 #: 平台风控（blocked）同样是终态，不能停留在「保存结果未知」。
 CANCEL_ORDER = (
     "const generation = this.generation;",
+    "if (generation !== this.generation) return;",
     'const settled = this.status.state === "cancelled"',
     "if (!settled) return;",
     'if (result.state === "succeeded" || result.state === "failed" || result.state === "blocked") this.update(result);',
@@ -1169,6 +1170,35 @@ async function scenarioOldCancelFailure() {
   expect("cancel 失败后不自动重发", cancelCalls(harness).length === 2);
 }
 
+async function scenarioStaleCancelSuccess() {
+  const harness = createHarness(true);
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  firstStart.resolve(firstStart.reply);
+  await firstOpen;
+  await flush();
+  harness.login.cancel();
+  const oldCancel = pendingRequest(harness, "platform/login/cancel", 0);
+  await flush();
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  harness.login.cancel();
+  const newCancel = pendingRequest(harness, "platform/login/cancel", 1);
+  oldCancel.resolve({ id: "attempt-1", state: "succeeded", summary: "官方账号验证通过，登录态已保存" });
+  await flush();
+  expect("旧代际取消成功回执不覆盖新代际取消状态",
+    harness.login.status.state === "cancelled"
+    && harness.login.status.summary === "已取消扫码登录"
+    && harness.kernel.state.state === "cancelled");
+  newCancel.resolve({ id: "attempt-2", state: "cancelled", summary: "已取消扫码登录" });
+  await flush();
+}
+
 async function scenarioNormalCancel() {
   warnings.length = 0;
   const harness = createHarness();
@@ -1235,6 +1265,57 @@ async function scenarioStaleParentCallback() {
     && harness.kernel.state.state === "waiting" && harness.login.status.state === "waiting");
 }
 
+async function scenarioOldParentListeners() {
+  const harness = createHarness();
+  const first = new BrowserWindow();
+  const firstOpen = harness.login.open(first, "t1");
+  const firstStart = pendingRequest(harness, "platform/login/start", 0);
+  firstStart.resolve(firstStart.reply);
+  await firstOpen;
+  await flush();
+  expect("创建登录视图时注册父窗口事件",
+    first.listenersFor("resize").length === 1
+    && first.listenersFor("hide").length === 1
+    && first.webContents.listenersFor("did-start-loading").length === 1
+    && first.webContents.listenersFor("render-process-gone").length === 1);
+  const oldResize = first.listenersFor("resize")[0];
+  const oldHide = first.listenersFor("hide")[0];
+  const oldLoading = first.webContents.listenersFor("did-start-loading")[0];
+  const oldGone = first.webContents.listenersFor("render-process-gone")[0];
+  if (!oldResize || !oldHide || !oldLoading || !oldGone) throw new Error("parent listeners missing");
+  harness.login.cancel();
+  await flush();
+  expect("取消清理父窗口与页面事件监听器",
+    first.listenersFor("resize").length === 0
+    && first.listenersFor("hide").length === 0
+    && first.listenersFor("closed").length === 0
+    && first.webContents.listenersFor("did-start-loading").length === 0
+    && first.webContents.listenersFor("render-process-gone").length === 0);
+  const second = new BrowserWindow();
+  const secondOpen = harness.login.open(second, "t1");
+  const secondStart = pendingRequest(harness, "platform/login/start", 1);
+  secondStart.resolve(secondStart.reply);
+  await secondOpen;
+  await flush();
+  const secondView = createdViews.at(-1) as WebContentsView | undefined;
+  if (!secondView) throw new Error("second login view missing");
+  secondView.visible = true;
+  first.emit("resize");
+  first.emit("hide");
+  first.webContents.emit("did-start-loading");
+  first.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  expect("旧父窗口事件不会影响新代际视图",
+    harness.login.status.state === "waiting" && secondView.visible === true
+    && cancelCalls(harness).length === 1);
+  oldResize();
+  oldHide();
+  oldLoading();
+  oldGone();
+  expect("已摘除的旧父窗口回调受代际保护",
+    harness.login.status.state === "waiting" && secondView.visible === true
+    && cancelCalls(harness).length === 1);
+}
+
 await scenarioLateStartWhileReopenPending();
 await scenarioLateStartAfterAdopted();
 await scenarioOrphanWhenReopenFails();
@@ -1248,6 +1329,8 @@ await scenarioOldCancelFailure();
 await scenarioNormalCancel();
 await scenarioLateReplyAfterCancel();
 await scenarioStaleParentCallback();
+await scenarioStaleCancelSuccess();
+await scenarioOldParentListeners();
 
 console.log(`PASS ${passed}`);
 """
@@ -1418,8 +1501,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_platform_login.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_platform_login.py")
-    if "共 84 项结构、48 项面板行为、47 项主进程行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 84 项结构、48 项面板行为、47 项主进程行为")
+    if "共 85 项结构、48 项面板行为、52 项主进程行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_platform_login.py 检查 85 项结构、48 项面板行为、52 项主进程行为")
     guide = _read(GUIDE)
     missing = [fragment for fragment in GUIDE_FRAGMENTS if fragment not in guide]
     if missing:
