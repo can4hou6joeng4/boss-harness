@@ -16,7 +16,6 @@ from boss_harness.workspace_fs import (
     WORKSPACE_FS_UNSUPPORTED,
     WorkspacePathError,
     lstat_entry,
-    open_child_directory,
     open_workspace_chain,
     read_regular_file,
     write_atomic_file,
@@ -70,32 +69,25 @@ class WorkspaceInstructions:
         首选目录缺失或首选文件缺失时才回落旧路径；首选目录是符号链接、普通文件或
         不可访问时，必须固定首选并报不可读，不能让旧路径掩盖被拒绝的首选路径。
         """
-        try:
-            with open_workspace_chain(self.workspace, ()) as root:
-                for relative in (_PREFERRED, _LEGACY):
-                    try:
-                        directory, _created = open_child_directory(
-                            root.fd, relative.parent.as_posix())
-                    except WorkspacePathError as error:
-                        if error.reason == "missing":
-                            continue
-                        return relative.as_posix(), None, "unreadable"
-                    try:
-                        result = read_regular_file(
-                            directory, relative.name, MAX_INSTRUCTIONS_BYTES)
-                    finally:
-                        os.close(directory)
-                    if result.status == "missing":
-                        continue
-                    if result.status == "too_large":
-                        return relative.as_posix(), None, "too_large"
-                    if result.status != "ok":
-                        return relative.as_posix(), None, "unreadable"
-                    return relative.as_posix(), result.data, None
-        except WorkspacePathError as error:
-            if error.reason == "missing":
-                return None, None, None
-            return _PREFERRED.as_posix(), None, "unreadable"
+        for relative in (_PREFERRED, _LEGACY):
+            try:
+                with open_workspace_chain(
+                        self.workspace, (relative.parent.as_posix(),)) as chain:
+                    chain.verify()
+                    result = read_regular_file(
+                        chain.fd, relative.name, MAX_INSTRUCTIONS_BYTES)
+                    chain.verify()
+            except WorkspacePathError as error:
+                if error.reason == "missing":
+                    continue
+                return relative.as_posix(), None, "unreadable"
+            if result.status == "missing":
+                continue
+            if result.status == "too_large":
+                return relative.as_posix(), None, "too_large"
+            if result.status != "ok":
+                return relative.as_posix(), None, "unreadable"
+            return relative.as_posix(), result.data, None
         return None, None, None
 
     def load(self) -> WorkspaceInstruction | None:
@@ -179,6 +171,7 @@ class WorkspaceInstructions:
         try:
             with open_workspace_chain(
                     self.workspace, (_PREFERRED.parent.as_posix(),), create=True) as chain:
+                chain.verify()
                 directory = chain.fd
                 existing = lstat_entry(directory, _PREFERRED.name)
                 if existing is not None and not stat.S_ISREG(existing.st_mode):
@@ -186,8 +179,11 @@ class WorkspaceInstructions:
                 mode = stat.S_IMODE(existing.st_mode) if existing is not None else 0o644
                 # 目录项要等 fsync 后才落盘：write_atomic_file 同步说明目录，再同步
                 # 刚创建的首选目录工作区项。
-                write_atomic_file(directory, _PREFERRED.name, data, mode, ".CONTEXT-")
+                write_atomic_file(
+                    directory, _PREFERRED.name, data, mode, ".CONTEXT-",
+                    verify=chain.verify)
                 if chain.created[-1]:
+                    chain.verify()
                     os.fsync(chain.fd_at(0))
         except WorkspacePathError as error:
             if error.reason == "unsupported":

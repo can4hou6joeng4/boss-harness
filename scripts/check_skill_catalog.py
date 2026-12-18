@@ -15,13 +15,19 @@ from __future__ import annotations
 import ast
 import os
 from pathlib import Path
+import shutil
+import stat
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = "harness/src/boss_harness/resources.py"
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness import resources as resources_module  # noqa: E402
 from boss_harness.resources import SkillCatalog  # noqa: E402
+
+_REAL_SCANDIR = os.scandir
 
 CANDIDATE_ORDER = (
     "def _candidate_ids(self, limit: int = MAX_SKILL_DESCRIPTORS) -> tuple[list[str], bool]:",
@@ -33,11 +39,13 @@ CANDIDATE_ORDER = (
     'raise ValueError("技能目录不能是符号链接；请改为工作区内的普通目录")',
     'if error.reason == "unsupported":',
     "raise ValueError(WORKSPACE_FS_UNSUPPORTED) from None",
-    'if error.reason == "not_directory":',
+    'if error.reason in {"not_directory", "changed"}:',
     'raise ValueError("技能目录不是普通目录")',
     'raise ValueError("无法读取技能目录；请检查目录权限后重试") from None',
     "candidates: list[str] = []",
     "dropped = False",
+    "try:",
+    "chain.verify()",
     "with os.scandir(chain.fd) as entries:",
     "if not self._entry_is_candidate(entry):",
     "continue",
@@ -49,7 +57,16 @@ CANDIDATE_ORDER = (
     "key=lambda index: candidates[index])",
     "if entry.name < candidates[largest]:",
     "candidates[largest] = entry.name",
+    "chain.verify()",
+    "except WorkspacePathError as error:",
+    'if error.reason == "symlink":',
+    'raise ValueError("技能目录不能是符号链接；请改为工作区内的普通目录") from None',
+    'if error.reason in {"not_directory", "changed"}:',
+    'raise ValueError("技能目录不是普通目录") from None',
+    "except OSError:",
+    'raise ValueError("无法读取技能目录；请检查目录权限后重试") from None',
     "return sorted(candidates), dropped",
+    "finally:",
     "chain.close()",
 )
 SCAN_ORDER = (
@@ -115,9 +132,17 @@ OPEN_ORDER = (
     'if layer in {"user", "builtin"}:',
     "root = self.user_root if layer == \"user\" else self.builtin_root",
     "root_fd = open_source_root(root)",
+    "directory = -1",
     "directory, _ = open_child_directory(root_fd, skill_id)",
+    "verify_directory_entry(root_fd, skill_id, directory, 1)",
+    "yield directory",
+    "verify_directory_entry(root_fd, skill_id, directory, 1)",
+    'if layer != "workspace":',
+    'raise WorkspacePathError("invalid")',
     "with open_workspace_chain(self.workspace, (*self._root_parts, skill_id)) as chain:",
+    "chain.verify()",
     "yield chain.fd",
+    "chain.verify()",
 )
 READ_ORDER = (
     "def _read_skill(self, skill_id: str, layer: str) -> FileRead:",
@@ -204,6 +229,158 @@ def _make_skill(root: Path, skill_id: str, source: str = SKILL_SOURCE) -> Path:
 
 def _snapshot(path: Path) -> tuple[bytes, int]:
     return path.read_bytes(), os.lstat(path).st_mtime_ns
+
+
+def _tree_snapshot(root: Path) -> tuple[tuple[object, ...], ...]:
+    entries: list[tuple[object, ...]] = []
+
+    def visit(path: Path, relative: str) -> None:
+        observed = os.lstat(path)
+        kind = stat.S_IFMT(observed.st_mode)
+        data = path.read_bytes() if stat.S_ISREG(observed.st_mode) else None
+        entries.append(
+            (relative, kind, observed.st_dev, observed.st_ino,
+             observed.st_mtime_ns, data))
+        if stat.S_ISDIR(observed.st_mode):
+            with _REAL_SCANDIR(path) as scan:
+                for entry in sorted(scan, key=lambda item: item.name):
+                    child_relative = entry.name if relative == "." else f"{relative}/{entry.name}"
+                    visit(Path(entry.path), child_relative)
+
+    visit(root, ".")
+    return tuple(entries)
+
+
+def _replace_ancestor(original: Path, staged: Path, moved: Path,
+                      replacement: str) -> tuple[Path, tuple[tuple[object, ...], ...],
+                                                  tuple[tuple[object, ...], ...],
+                                                  tuple[int, int, int]]:
+    os.rename(original, moved)
+    if replacement == "symlink":
+        os.symlink(staged, original, target_is_directory=True)
+        replacement_root = staged
+    elif replacement == "directory":
+        os.rename(staged, original)
+        replacement_root = original
+    else:
+        raise ValueError(f"未知替换类型：{replacement}")
+    observed = os.lstat(original)
+    return (
+        replacement_root,
+        _tree_snapshot(moved),
+        _tree_snapshot(replacement_root),
+        (observed.st_mode, observed.st_dev, observed.st_ino),
+    )
+
+
+class _SwappingScan:
+    def __init__(self, scan, attack) -> None:
+        self._scan = scan
+        self._attack = attack
+
+    def __enter__(self):
+        return self._scan
+
+    def __exit__(self, *_exc: object) -> None:
+        try:
+            self._scan.close()
+        finally:
+            self._attack()
+
+
+class _OsProxy:
+    def __init__(self, *, scandir) -> None:
+        self.scandir = scandir
+
+    def __getattr__(self, name: str):
+        return getattr(os, name)
+
+
+def _catalog_workspace(case: Path, ancestor: str):
+    workspace = case / "workspace"
+    skills = workspace / ".boss-harness" / "skills"
+    _make_skill(skills, "demo")
+    original = workspace / ".boss-harness" if ancestor == ".boss-harness" else skills
+    staged = case / "staged"
+    moved = case / "moved"
+    shutil.copytree(original, staged)
+    return workspace, skills, original, staged, moved
+
+
+def _toctou_checks(base: Path) -> int:
+    checked = 0
+    for replacement in ("symlink", "directory"):
+        for ancestor in (".boss-harness", "skills"):
+            # 枚举：候选目录扫描结束后换名，必须在返回前复核完整链。
+            case = base / f"list-{ancestor[1:]}-{replacement}"
+            workspace, skills, original, staged, moved = _catalog_workspace(
+                case, ancestor)
+            catalog = SkillCatalog(skills, workspace=workspace)
+            captured_list: list[tuple[Path, tuple[tuple[object, ...], ...],
+                                      tuple[tuple[object, ...], ...],
+                                      tuple[int, int, int]]] = []
+
+            def attack_list(*args, **kwargs):
+                scan = _REAL_SCANDIR(*args, **kwargs)
+
+                def replace_on_exit() -> None:
+                    if not captured_list:
+                        captured_list.append(
+                            _replace_ancestor(original, staged, moved, replacement))
+
+                return _SwappingScan(scan, replace_on_exit)
+
+            with patch.object(
+                    resources_module, "os", _OsProxy(scandir=attack_list)):
+                expected = (
+                    "技能目录不能是符号链接；请改为工作区内的普通目录"
+                    if replacement == "symlink" else "技能目录不是普通目录")
+                error = _expect_error(catalog.list, f"列表 {ancestor} {replacement}")
+                checked += _expect_value(
+                    error, expected, f"列表 {ancestor} {replacement} 换名错误")
+            replacement_root, moved_before, replacement_before, identity = captured_list[0]
+            observed = os.lstat(original)
+            checked += _expect_value(
+                (_tree_snapshot(moved), _tree_snapshot(replacement_root),
+                 (observed.st_mode, observed.st_dev, observed.st_ino)),
+                (moved_before, replacement_before, identity),
+                f"列表 {ancestor} {replacement} 换名后无改动")
+
+            # 读取：SKILL.md 读取结束后换名，链上最后一刻复核必须拒绝结果。
+            case = base / f"scan-{ancestor[1:]}-{replacement}"
+            workspace, skills, original, staged, moved = _catalog_workspace(
+                case, ancestor)
+            catalog = SkillCatalog(skills, workspace=workspace)
+            captured_scan: list[tuple[Path, tuple[tuple[object, ...], ...],
+                                      tuple[tuple[object, ...], ...],
+                                      tuple[int, int, int]]] = []
+            real_read = resources_module.read_regular_file
+
+            def attack_scan(parent_fd, name, max_bytes):
+                result = real_read(parent_fd, name, max_bytes)
+                if not captured_scan:
+                    captured_scan.append(
+                        _replace_ancestor(original, staged, moved, replacement))
+                return result
+
+            with patch.object(
+                    resources_module, "read_regular_file", side_effect=attack_scan):
+                scanned = catalog.scan()
+            expected_problem = (
+                "技能目录不能是符号链接" if replacement == "symlink"
+                else "技能目录不是普通目录")
+            checked += _expect_value(
+                (scanned["skills"],
+                 {item["id"]: item["reason"] for item in scanned["problems"]}.get("demo")),
+                ([], expected_problem), f"扫描 {ancestor} {replacement} 换名拒绝")
+            replacement_root, moved_before, replacement_before, identity = captured_scan[0]
+            observed = os.lstat(original)
+            checked += _expect_value(
+                (_tree_snapshot(moved), _tree_snapshot(replacement_root),
+                 (observed.st_mode, observed.st_dev, observed.st_ino)),
+                (moved_before, replacement_before, identity),
+                f"扫描 {ancestor} {replacement} 换名后无改动")
+    return checked
 
 
 def _expect_value(actual, expected, label: str) -> int:
@@ -355,6 +532,7 @@ def _behavior_checks() -> int:
             "技能目录不能是符号链接", "只读子目录链接归类")
         checked += _expect_value(_snapshot(external_user_skill),
                                  external_user_before, "只读子目录链接不读取外部")
+        checked += _toctou_checks(base)
     return checked
 
 
@@ -387,6 +565,12 @@ def check_skill_catalog() -> int:
     if candidates.count("with os.scandir(chain.fd) as entries:") != 1:
         raise ValueError(f"{RESOURCES} 的候选枚举必须在已打开目录描述符上扫描")
     checked += 1
+    if candidates.count("chain.verify()") != 2:
+        raise ValueError(f"{RESOURCES} 的候选枚举必须在扫描前后复核完整目录链")
+    checked += 1
+    if 'if error.reason in {"not_directory", "changed"}:' not in candidates:
+        raise ValueError(f"{RESOURCES} 的候选枚举必须把目录变化归为普通目录错误")
+    checked += 1
     if candidates.count("if not self._entry_is_candidate(entry):") != 1:
         raise ValueError(f"{RESOURCES} 的候选枚举必须统一过滤目录与符号链接")
     checked += 1
@@ -414,6 +598,15 @@ def check_skill_catalog() -> int:
     checked += 1
     if opener.count("open_child_directory(root_fd, skill_id)") != 1:
         raise ValueError(f"{RESOURCES} 的只读技能目录必须拒绝符号链接子目录")
+    checked += 1
+    if opener.count("verify_directory_entry(") != 2:
+        raise ValueError(f"{RESOURCES} 的只读技能目录必须在读取前后复核目录身份")
+    checked += 1
+    if opener.count("chain.verify()") != 2:
+        raise ValueError(f"{RESOURCES} 的工作区技能目录必须在读取前后复核完整目录链")
+    checked += 1
+    if opener.count("yield directory") != 1 or opener.count("yield chain.fd") != 1:
+        raise ValueError(f"{RESOURCES} 的技能目录必须只在核验后产出描述符")
     checked += 1
     if reader.count('read_regular_file(directory, "SKILL.md", self.MAX_SKILL_BYTES)') != 1:
         raise ValueError(f"{RESOURCES} 的技能正文必须从已打开目录描述符读取")

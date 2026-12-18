@@ -80,8 +80,13 @@ OPEN_FRAGMENTS = (
     'root = self.user_root if layer == "user" else self.builtin_root',
     "root_fd = open_source_root(root)",
     "directory, _ = open_child_directory(root_fd, skill_id)",
+    "verify_directory_entry(root_fd, skill_id, directory, 1)",
+    "yield directory",
+    "verify_directory_entry(root_fd, skill_id, directory, 1)",
     "with open_workspace_chain(self.workspace, (*self._root_parts, skill_id)) as chain:",
+    "chain.verify()",
     "yield chain.fd",
+    "chain.verify()",
 )
 LAYER_FRAGMENTS = (
     "def _readonly_layer(self, skill_id: str) -> str | None:",

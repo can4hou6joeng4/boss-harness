@@ -15,6 +15,7 @@ import ast
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import stat
 import sys
 from tempfile import TemporaryDirectory
@@ -22,10 +23,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness import resources as resources_module  # noqa: E402
 from boss_harness.resources import SkillCatalog  # noqa: E402
 
 RESOURCES = "harness/src/boss_harness/resources.py"
 WORKSPACE_FS = "harness/src/boss_harness/workspace_fs.py"
+_REAL_SCANDIR = os.scandir
 
 CREATE_ORDER = (
     "def create(self, skill_id: Any, content: Any) -> dict:",
@@ -39,6 +42,7 @@ CREATE_ORDER = (
     "if not data.strip():",
     'raise ValueError("技能正文不能为空")',
     "with open_workspace_chain(self.workspace, self._root_parts, create=True) as chain:",
+    "chain.verify()",
     "root_fd = chain.fd",
     "os.mkdir(skill_id, 0o755, dir_fd=root_fd)",
     "except FileExistsError:",
@@ -46,17 +50,30 @@ CREATE_ORDER = (
     "directory_fd = -1",
     "directory_fd, _ = open_child_directory(",
     "root_fd, skill_id, component_index=len(self._root_parts) + 1)",
+    "def verify_target() -> None:",
+    "chain.verify()",
     "verify_directory_entry(",
-    "root_fd, skill_id, directory_fd, len(self._root_parts) + 1)",
-    'write_atomic_file(directory_fd, "SKILL.md", data, 0o644, ".SKILL-")',
+    "root_fd, skill_id, directory_fd,",
+    "len(self._root_parts) + 1)",
+    "verify_target()",
+    "write_atomic_file(",
+    'directory_fd, "SKILL.md", data, 0o644, ".SKILL-",',
+    "verify=verify_target)",
     "except BaseException:",
+    "try:",
+    "chain.verify()",
+    "if directory_fd >= 0:",
+    "verify_directory_entry(",
+    "root_fd, skill_id, directory_fd,",
+    "len(self._root_parts) + 1)",
     "os.rmdir(skill_id, dir_fd=root_fd)",
-    "except OSError:",
+    "except (OSError, WorkspacePathError):",
     "pass",
     "raise",
     "finally:",
     "if directory_fd >= 0:",
     "os.close(directory_fd)",
+    "chain.verify()",
     "os.fsync(root_fd)",
     "for index, created in enumerate(chain.created, start=1):",
     "if created:",
@@ -85,17 +102,20 @@ REPLACE_ORDER = (
     'raise ValueError("技能来自只读来源，不能修改；请在工作区新建同名技能覆盖它") from None',
     'raise ValueError("技能不存在或不可编辑") from None',
     "with chain:",
-    "verify_directory_entry(",
-    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
+    "try:",
+    "chain.verify()",
+    "except WorkspacePathError as error:",
     "loaded = self._decode_skill(",
     'read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES)',
     "if loaded is None:",
     'raise ValueError("技能文件不可读取或超过大小限制")',
     "if loaded[2] != expected_digest:",
     'raise ValueError("技能内容已变化，请刷新后重试")',
-    "verify_directory_entry(",
-    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
-    'write_atomic_file(chain.fd, "SKILL.md", data, 0o644, ".SKILL-")',
+    "try:",
+    "chain.verify()",
+    "write_atomic_file(",
+    'chain.fd, "SKILL.md", data, 0o644, ".SKILL-",',
+    "verify=chain.verify)",
     "except OSError as exc:",
     'raise OSError(exc.strerror or str(exc) or "技能写入失败") from None',
     "fields = self._fields(content)",
@@ -113,8 +133,9 @@ DELETE_ORDER = (
     'raise ValueError("技能来自只读来源，不能删除") from None',
     'raise ValueError("技能不存在或不可删除") from None',
     "with chain:",
-    "verify_directory_entry(",
-    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
+    "try:",
+    "chain.verify()",
+    "except WorkspacePathError as error:",
     "loaded = self._decode_skill(",
     'read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES)',
     "if loaded is None:",
@@ -125,20 +146,34 @@ DELETE_ORDER = (
     "entries = [entry.name for entry in scan]",
     'if entries != ["SKILL.md"]:',
     'raise ValueError("技能目录还包含其他文件，请先手动清理后再删除")',
-    "verify_directory_entry(",
-    "chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)",
+    "try:",
+    "chain.verify()",
     'os.unlink("SKILL.md", dir_fd=chain.fd)',
+    "chain.verify()",
     "os.rmdir(skill_id, dir_fd=chain.parent_fd)",
     "os.fsync(chain.parent_fd)",
     'return {"id": skill_id, "digest": expected_digest}',
 )
 ATOMIC_ORDER = (
     "def write_atomic_file(parent_fd: int, name: str, data: bytes, mode: int,",
-    "prefix: str) -> None:",
+    "prefix: str, *,",
+    "verify: Callable[[], None] | None = None) -> None:",
+    "def verify_chain() -> None:",
+    "if verify is not None:",
+    "verify()",
+    "verify_chain()",
+    "existing = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)",
+    "for _attempt in range(128):",
+    "verify_chain()",
+    'candidate = f"{prefix}{uuid.uuid4().hex}.tmp"',
     "os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW",
     "0o600, dir_fd=parent_fd)",
+    "verify_chain()",
+    'with os.fdopen(descriptor, "wb") as handle:',
     "os.fchmod(handle.fileno(), mode)",
     "os.fsync(handle.fileno())",
+    "if current is not None and not stat.S_ISREG(current.st_mode):",
+    "verify_chain()",
     "os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)",
     "temporary = None",
     "os.fsync(parent_fd)",
@@ -148,13 +183,21 @@ ATOMIC_ORDER = (
     "pass",
 )
 CHAIN_FRAGMENTS = (
+    "class _DirectoryStep:",
+    "def parent_fd(self) -> int:",
+    "return self._descriptors[-2]",
+    "def verify(self) -> None:",
+    "for step in self._steps:",
+    "verify_directory_entry(",
+    "step.parent_fd, step.name, step.directory_fd, step.component_index)",
+    "self._steps = ()",
     "def open_workspace_chain(workspace: Path, parts: Sequence[str], *,",
     "create: bool = False) -> OpenedDirectory:",
     "descriptors = [_open_root(workspace, follow_root_symlink=False)]",
+    "parent_fd = descriptors[-1]",
     "descriptor, made = open_child_directory(",
-    "return OpenedDirectory(tuple(descriptors), tuple(created))",
-    "def parent_fd(self) -> int:",
-    "return self._descriptors[-2]",
+    "steps.append(_DirectoryStep(parent_fd, part, descriptor, index))",
+    "return OpenedDirectory(tuple(descriptors), tuple(created), tuple(steps))",
 )
 VERIFY_ORDER = (
     "def verify_directory_entry(parent_fd: int, name: str, directory_fd: int,",
@@ -241,6 +284,182 @@ def _expect_error(call, error_type: type[BaseException], message: str,
 
 def _snapshot(path: Path) -> tuple[bytes, int]:
     return path.read_bytes(), os.lstat(path).st_mtime_ns
+
+
+def _tree_snapshot(root: Path) -> tuple[tuple[object, ...], ...]:
+    entries: list[tuple[object, ...]] = []
+
+    def visit(path: Path, relative: str) -> None:
+        observed = os.lstat(path)
+        kind = stat.S_IFMT(observed.st_mode)
+        data = path.read_bytes() if stat.S_ISREG(observed.st_mode) else None
+        entries.append(
+            (relative, kind, observed.st_dev, observed.st_ino,
+             observed.st_mtime_ns, data))
+        if stat.S_ISDIR(observed.st_mode):
+            with _REAL_SCANDIR(path) as scan:
+                for entry in sorted(scan, key=lambda item: item.name):
+                    child_relative = entry.name if relative == "." else f"{relative}/{entry.name}"
+                    visit(Path(entry.path), child_relative)
+
+    visit(root, ".")
+    return tuple(entries)
+
+
+def _replace_ancestor(original: Path, staged: Path, moved: Path,
+                      replacement: str) -> tuple[Path, tuple[tuple[object, ...], ...],
+                                                  tuple[tuple[object, ...], ...],
+                                                  tuple[int, int, int]]:
+    os.rename(original, moved)
+    if replacement == "symlink":
+        os.symlink(staged, original, target_is_directory=True)
+        replacement_root = staged
+    elif replacement == "directory":
+        os.rename(staged, original)
+        replacement_root = original
+    else:
+        raise ValueError(f"未知替换类型：{replacement}")
+    observed = os.lstat(original)
+    return (
+        replacement_root,
+        _tree_snapshot(moved),
+        _tree_snapshot(replacement_root),
+        (observed.st_mode, observed.st_dev, observed.st_ino),
+    )
+
+
+class _SwappingScan:
+    def __init__(self, scan, attack) -> None:
+        self._scan = scan
+        self._attack = attack
+
+    def __enter__(self):
+        return self._scan
+
+    def __exit__(self, *_exc: object) -> None:
+        try:
+            self._scan.close()
+        finally:
+            self._attack()
+
+
+class _OsProxy:
+    def __init__(self, *, scandir) -> None:
+        self.scandir = scandir
+
+    def __getattr__(self, name: str):
+        return getattr(os, name)
+
+
+def _skill_workspace(case: Path, ancestor: str):
+    workspace = case / "workspace"
+    skills = workspace / ".boss-harness" / "skills"
+    demo = skills / "demo"
+    demo.mkdir(parents=True)
+    (demo / "SKILL.md").write_text(SKILL_TEXT, encoding="utf-8")
+    original = workspace / ".boss-harness" if ancestor == ".boss-harness" else skills
+    staged = case / "staged"
+    moved = case / "moved"
+    shutil.copytree(original, staged)
+    return workspace, skills, original, staged, moved
+
+
+def _toctou_checks(base: Path) -> int:
+    checked = 0
+    digest = hashlib.sha256(SKILL_TEXT.encode("utf-8")).hexdigest()
+    for replacement in ("symlink", "directory"):
+        for ancestor in (".boss-harness", "skills"):
+            # 创建：目录已打开、技能目录已建立后才换名；原子写入前必须复核完整链。
+            case = base / f"create-{ancestor[1:]}-{replacement}"
+            workspace, skills, original, staged, moved = _skill_workspace(case, ancestor)
+            catalog = SkillCatalog(skills, workspace=workspace)
+            captured_create: list[tuple[Path, tuple[tuple[object, ...], ...],
+                                        tuple[tuple[object, ...], ...],
+                                        tuple[int, int, int]]] = []
+            real_write = resources_module.write_atomic_file
+
+            def attack_create(*args, **kwargs):
+                if not captured_create:
+                    captured_create.append(
+                        _replace_ancestor(original, staged, moved, replacement))
+                return real_write(*args, **kwargs)
+
+            with patch.object(
+                    resources_module, "write_atomic_file", side_effect=attack_create):
+                expected = (
+                    "技能目录不能是符号链接；请改为工作区内的普通目录"
+                    if replacement == "symlink" else "技能目录必须是普通目录")
+                checked += _expect_error(
+                    lambda: catalog.create("new-skill", SKILL_TEXT), OSError, expected,
+                    f"创建 {ancestor} {replacement} 换名拒绝")
+            replacement_root, moved_before, replacement_before, identity = captured_create[0]
+            observed = os.lstat(original)
+            checked += _expect_value(
+                (_tree_snapshot(moved), _tree_snapshot(replacement_root),
+                 (observed.st_mode, observed.st_dev, observed.st_ino)),
+                (moved_before, replacement_before, identity),
+                f"创建 {ancestor} {replacement} 换名后无改动")
+
+            # 替换：读取与摘要核对后、原子写入前换名。
+            case = base / f"replace-{ancestor[1:]}-{replacement}"
+            workspace, skills, original, staged, moved = _skill_workspace(case, ancestor)
+            catalog = SkillCatalog(skills, workspace=workspace)
+            captured_replace: list[tuple[Path, tuple[tuple[object, ...], ...],
+                                         tuple[tuple[object, ...], ...],
+                                         tuple[int, int, int]]] = []
+
+            def attack_replace(*args, **kwargs):
+                if not captured_replace:
+                    captured_replace.append(
+                        _replace_ancestor(original, staged, moved, replacement))
+                return real_write(*args, **kwargs)
+
+            with patch.object(
+                    resources_module, "write_atomic_file", side_effect=attack_replace):
+                checked += _expect_error(
+                    lambda: catalog.replace("demo", UPDATED_SKILL_TEXT, digest),
+                    ValueError, "技能目录必须是普通目录",
+                    f"替换 {ancestor} {replacement} 换名拒绝")
+            replacement_root, moved_before, replacement_before, identity = captured_replace[0]
+            observed = os.lstat(original)
+            checked += _expect_value(
+                (_tree_snapshot(moved), _tree_snapshot(replacement_root),
+                 (observed.st_mode, observed.st_dev, observed.st_ino)),
+                (moved_before, replacement_before, identity),
+                f"替换 {ancestor} {replacement} 换名后无改动")
+
+            # 删除：枚举技能目录后、unlink 前换名。
+            case = base / f"delete-{ancestor[1:]}-{replacement}"
+            workspace, skills, original, staged, moved = _skill_workspace(case, ancestor)
+            catalog = SkillCatalog(skills, workspace=workspace)
+            captured_delete: list[tuple[Path, tuple[tuple[object, ...], ...],
+                                        tuple[tuple[object, ...], ...],
+                                        tuple[int, int, int]]] = []
+
+            def attack_delete(*args, **kwargs):
+                scan = _REAL_SCANDIR(*args, **kwargs)
+
+                def replace_on_exit() -> None:
+                    if not captured_delete:
+                        captured_delete.append(
+                            _replace_ancestor(original, staged, moved, replacement))
+
+                return _SwappingScan(scan, replace_on_exit)
+
+            with patch.object(
+                    resources_module, "os", _OsProxy(scandir=attack_delete)):
+                checked += _expect_error(
+                    lambda: catalog.delete("demo", digest), ValueError,
+                    "技能目录必须是普通目录",
+                    f"删除 {ancestor} {replacement} 换名拒绝")
+            replacement_root, moved_before, replacement_before, identity = captured_delete[0]
+            observed = os.lstat(original)
+            checked += _expect_value(
+                (_tree_snapshot(moved), _tree_snapshot(replacement_root),
+                 (observed.st_mode, observed.st_dev, observed.st_ino)),
+                (moved_before, replacement_before, identity),
+                f"删除 {ancestor} {replacement} 换名后无改动")
+    return checked
 
 
 def _behavior_checks() -> int:
@@ -394,6 +613,7 @@ def _behavior_checks() -> int:
             "技能目录不能是符号链接；请改为工作区内的普通目录", "skills 链接不列出")
         checked += _expect_value(_snapshot(ancestor_file), ancestor_before,
                                  "skills 链接外部文件不变")
+        checked += _toctou_checks(base)
     return checked
 
 
@@ -414,11 +634,14 @@ def check_skill_write() -> int:
     checked += _ordered(ATOMIC_ORDER, atomic, WORKSPACE_FS)
     checked += _ordered(VERIFY_ORDER, verify, WORKSPACE_FS)
     checked += _ordered(EXISTING_ID_ORDER, existing, RESOURCES)
-    missing = [fragment for fragment in CHAIN_FRAGMENTS if fragment not in fs_source]
-    if missing:
-        raise ValueError(f"{WORKSPACE_FS} 的目录链缺少：" + "、".join(missing))
-    checked += len(CHAIN_FRAGMENTS)
+    checked += _ordered(CHAIN_FRAGMENTS, fs_source, WORKSPACE_FS)
     # 新建：id 规则、独占创建、失败回退与目录 fsync 顺序。
+    if create.count("chain.verify()") != 4:
+        raise ValueError(f"{RESOURCES} 的技能新建必须核验完整目录链并保持顺序")
+    checked += 1
+    if create.count("verify_directory_entry(") != 2:
+        raise ValueError(f"{RESOURCES} 的技能新建必须核验技能目录仍位于原路径")
+    checked += 1
     if create.count("self.SKILL_ID.match(skill_id)") != 1:
         raise ValueError(f"{RESOURCES} 的技能新建必须匹配固定 id 规则")
     checked += 1
@@ -442,8 +665,12 @@ def check_skill_write() -> int:
         raise ValueError(f"{RESOURCES} 的新建失败必须转 OSError")
     checked += 1
     # 原子写入：临时名、fsync、权限、替换、目录 fsync 与失败清理。
-    if create.count('write_atomic_file(directory_fd, "SKILL.md", data, 0o644, ".SKILL-")') != 1:
+    if (create.count('directory_fd, "SKILL.md", data, 0o644, ".SKILL-",') != 1
+            or create.count("verify=verify_target)") != 1):
         raise ValueError(f"{RESOURCES} 的新建必须经目录描述符原子写入")
+    checked += 1
+    if atomic.count("verify_chain()") != 5:
+        raise ValueError(f"{WORKSPACE_FS} 的原子写入必须在关键步骤前复核目录链")
     checked += 1
     if atomic.count('candidate = f"{prefix}{uuid.uuid4().hex}.tmp"') != 1:
         raise ValueError(f"{WORKSPACE_FS} 的技能临时文件必须使用固定前缀与独占名称")
@@ -479,13 +706,14 @@ def check_skill_write() -> int:
     if replace.count("open_workspace_chain(self.workspace, (*self._root_parts, skill_id))") != 1:
         raise ValueError(f"{RESOURCES} 的技能替换必须从 workspace 根逐级打开技能目录")
     checked += 1
-    if replace.count("verify_directory_entry(") != 2:
-        raise ValueError(f"{RESOURCES} 的技能替换必须在读写前核验目录仍位于原路径")
+    if (replace.count("chain.verify()") != 2
+            or replace.count("verify=chain.verify)") != 1):
+        raise ValueError(f"{RESOURCES} 的技能替换必须在读写与发布前核验完整目录链")
     checked += 1
     if replace.count('if loaded[2] != expected_digest:') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换必须核对当前摘要")
     checked += 1
-    if replace.count('write_atomic_file(chain.fd, "SKILL.md", data, 0o644, ".SKILL-")') != 1:
+    if replace.count('chain.fd, "SKILL.md", data, 0o644, ".SKILL-",') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换必须经目录描述符原子写入")
     checked += 1
     if replace.count('raise OSError(exc.strerror or str(exc) or "技能写入失败") from None') != 1:
@@ -501,8 +729,8 @@ def check_skill_write() -> int:
     if delete.count("open_workspace_chain(self.workspace, (*self._root_parts, skill_id))") != 1:
         raise ValueError(f"{RESOURCES} 的技能删除必须从 workspace 根逐级打开技能目录")
     checked += 1
-    if delete.count("verify_directory_entry(") != 2:
-        raise ValueError(f"{RESOURCES} 的技能删除必须在读取与删除前核验目录仍位于原路径")
+    if delete.count("chain.verify()") != 3:
+        raise ValueError(f"{RESOURCES} 的技能删除必须在读取、unlink 与 rmdir 前核验完整目录链")
     checked += 1
     if delete.count('if loaded[2] != expected_digest:') != 1:
         raise ValueError(f"{RESOURCES} 的技能删除必须核对当前摘要")

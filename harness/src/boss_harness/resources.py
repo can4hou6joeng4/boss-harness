@@ -158,13 +158,14 @@ class SkillCatalog:
                 raise ValueError("技能目录不能是符号链接；请改为工作区内的普通目录") from None
             if error.reason == "unsupported":
                 raise ValueError(WORKSPACE_FS_UNSUPPORTED) from None
-            if error.reason == "not_directory":
+            if error.reason in {"not_directory", "changed"}:
                 raise ValueError("技能目录不是普通目录") from None
             raise ValueError("无法读取技能目录；请检查目录权限后重试") from None
         try:
             candidates: list[str] = []
             dropped = False
             try:
+                chain.verify()
                 with os.scandir(chain.fd) as entries:
                     for entry in entries:
                         if not self._entry_is_candidate(entry):
@@ -177,6 +178,15 @@ class SkillCatalog:
                                       key=lambda index: candidates[index])
                         if entry.name < candidates[largest]:
                             candidates[largest] = entry.name
+                chain.verify()
+            except WorkspacePathError as error:
+                if error.reason == "symlink":
+                    raise ValueError("技能目录不能是符号链接；请改为工作区内的普通目录") from None
+                if error.reason == "unsupported":
+                    raise ValueError(WORKSPACE_FS_UNSUPPORTED) from None
+                if error.reason in {"not_directory", "changed"}:
+                    raise ValueError("技能目录不是普通目录") from None
+                raise ValueError("无法读取技能目录；请检查目录权限后重试") from None
             except OSError:
                 raise ValueError("无法读取技能目录；请检查目录权限后重试") from None
             return sorted(candidates), dropped
@@ -324,13 +334,18 @@ class SkillCatalog:
             if root is None:
                 raise WorkspacePathError("missing")
             root_fd = open_source_root(root)
+            directory = -1
             try:
                 directory, _ = open_child_directory(root_fd, skill_id)
+                verify_directory_entry(root_fd, skill_id, directory, 1)
             except BaseException:
+                if directory >= 0:
+                    os.close(directory)
                 os.close(root_fd)
                 raise
             try:
                 yield directory
+                verify_directory_entry(root_fd, skill_id, directory, 1)
             finally:
                 os.close(directory)
                 os.close(root_fd)
@@ -338,7 +353,9 @@ class SkillCatalog:
         if layer != "workspace":
             raise WorkspacePathError("invalid")
         with open_workspace_chain(self.workspace, (*self._root_parts, skill_id)) as chain:
+            chain.verify()
             yield chain.fd
+            chain.verify()
 
     def _read_skill(self, skill_id: str, layer: str) -> FileRead:
         """在已逐级打开的目录描述符上读取 SKILL.md，失败由稳定状态表示。"""
@@ -512,6 +529,7 @@ class SkillCatalog:
             raise ValueError("技能正文不能为空")
         try:
             with open_workspace_chain(self.workspace, self._root_parts, create=True) as chain:
+                chain.verify()
                 root_fd = chain.fd
                 try:
                     os.mkdir(skill_id, 0o755, dir_fd=root_fd)
@@ -523,13 +541,26 @@ class SkillCatalog:
                 try:
                     directory_fd, _ = open_child_directory(
                         root_fd, skill_id, component_index=len(self._root_parts) + 1)
-                    verify_directory_entry(
-                        root_fd, skill_id, directory_fd, len(self._root_parts) + 1)
-                    write_atomic_file(directory_fd, "SKILL.md", data, 0o644, ".SKILL-")
+
+                    def verify_target() -> None:
+                        chain.verify()
+                        verify_directory_entry(
+                            root_fd, skill_id, directory_fd,
+                            len(self._root_parts) + 1)
+
+                    verify_target()
+                    write_atomic_file(
+                        directory_fd, "SKILL.md", data, 0o644, ".SKILL-",
+                        verify=verify_target)
                 except BaseException:
                     try:
+                        chain.verify()
+                        if directory_fd >= 0:
+                            verify_directory_entry(
+                                root_fd, skill_id, directory_fd,
+                                len(self._root_parts) + 1)
                         os.rmdir(skill_id, dir_fd=root_fd)
-                    except OSError:
+                    except (OSError, WorkspacePathError):
                         pass
                     raise
                 finally:
@@ -537,6 +568,7 @@ class SkillCatalog:
                         os.close(directory_fd)
                 # 先同步新技能目录（write_atomic_file 内完成），再同步技能根与所有
                 # 本次新建祖先目录的父目录项，保证崩溃时不会留下空壳技能。
+                chain.verify()
                 os.fsync(root_fd)
                 for index, created in enumerate(chain.created, start=1):
                     if created:
@@ -589,9 +621,10 @@ class SkillCatalog:
             raise ValueError("技能目录必须是普通目录") from None
         with chain:
             try:
-                verify_directory_entry(
-                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
-            except WorkspacePathError:
+                chain.verify()
+            except WorkspacePathError as error:
+                if error.reason == "unsupported":
+                    raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
                 raise ValueError("技能目录必须是普通目录") from None
             loaded = self._decode_skill(
                 read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES))
@@ -600,9 +633,10 @@ class SkillCatalog:
             if loaded[2] != expected_digest:
                 raise ValueError("技能内容已变化，请刷新后重试")
             try:
-                verify_directory_entry(
-                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
-                write_atomic_file(chain.fd, "SKILL.md", data, 0o644, ".SKILL-")
+                chain.verify()
+                write_atomic_file(
+                    chain.fd, "SKILL.md", data, 0o644, ".SKILL-",
+                    verify=chain.verify)
             except WorkspacePathError as error:
                 if error.reason == "unsupported":
                     raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
@@ -636,9 +670,10 @@ class SkillCatalog:
             raise ValueError("技能目录必须是普通目录") from None
         with chain:
             try:
-                verify_directory_entry(
-                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
-            except WorkspacePathError:
+                chain.verify()
+            except WorkspacePathError as error:
+                if error.reason == "unsupported":
+                    raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
                 raise ValueError("技能目录必须是普通目录") from None
             loaded = self._decode_skill(
                 read_regular_file(chain.fd, "SKILL.md", self.MAX_SKILL_BYTES))
@@ -654,9 +689,9 @@ class SkillCatalog:
             if entries != ["SKILL.md"]:
                 raise ValueError("技能目录还包含其他文件，请先手动清理后再删除")
             try:
-                verify_directory_entry(
-                    chain.parent_fd, skill_id, chain.fd, len(self._root_parts) + 1)
+                chain.verify()
                 os.unlink("SKILL.md", dir_fd=chain.fd)
+                chain.verify()
                 os.rmdir(skill_id, dir_fd=chain.parent_fd)
                 os.fsync(chain.parent_fd)
             except WorkspacePathError as error:

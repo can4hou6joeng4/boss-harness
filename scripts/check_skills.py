@@ -28,7 +28,9 @@ READ_FRAGMENTS = (
 )
 SCAN_FRAGMENTS = (
     "open_workspace_chain(self.workspace, self._root_parts)",
+    "chain.verify()",
     "with os.scandir(chain.fd) as entries:",
+    'if error.reason in {"not_directory", "changed"}:',
     "entry.is_dir(follow_symlinks=False) or entry.is_symlink()",
     'read_regular_file(directory, "SKILL.md", self.MAX_SKILL_BYTES)',
     "技能目录不能是符号链接；请改为工作区内的普通目录",
@@ -41,6 +43,12 @@ FS_FRAGMENTS = (
     "os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)",
     "os.fchmod(handle.fileno(), mode)",
     "verify_directory_entry(parent_fd: int",
+    "def verify(self) -> None:",
+    "for step in self._steps:",
+    "verify_directory_entry(",
+    "verify: Callable[[], None] | None = None",
+    "verify_chain()",
+    "if (opened.st_dev, opened.st_ino) != (observed.st_dev, observed.st_ino):",
 )
 PROJECTION_FRAGMENTS = (
     'descriptor["name"] = name[:cls.MAX_SKILL_NAME_CHARS]',

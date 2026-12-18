@@ -16,7 +16,7 @@ import errno
 import os
 from pathlib import Path
 import stat
-from typing import Sequence
+from typing import Callable, Sequence
 import uuid
 
 WORKSPACE_FS_UNSUPPORTED = "当前平台不支持安全工作区文件访问"
@@ -38,6 +38,16 @@ class FileRead:
     status: str
     data: bytes = b""
     size: int = 0
+
+
+@dataclass(frozen=True)
+class _DirectoryStep:
+    """目录链中一级已打开目录及其在父目录中的原始名称。"""
+
+    parent_fd: int
+    name: str
+    directory_fd: int
+    component_index: int
 
 
 def secure_access_supported() -> bool:
@@ -176,8 +186,10 @@ def open_child_directory(parent_fd: int, name: str, *, create: bool = False,
 class OpenedDirectory:
     """持有从 workspace 根到目标目录的完整描述符链。"""
 
-    def __init__(self, descriptors: tuple[int, ...], created: tuple[bool, ...]) -> None:
+    def __init__(self, descriptors: tuple[int, ...], created: tuple[bool, ...],
+                 steps: tuple[_DirectoryStep, ...]) -> None:
         self._descriptors = descriptors
+        self._steps = steps
         self.created = created
 
     @property
@@ -191,8 +203,17 @@ class OpenedDirectory:
     def parent_fd(self) -> int:
         return self._descriptors[-2]
 
+    def verify(self) -> None:
+        """复核整条目录链的目录项、类型与 dev/inode，任何一级变化都 fail closed。"""
+        if not self._descriptors:
+            raise WorkspacePathError("unreadable")
+        for step in self._steps:
+            verify_directory_entry(
+                step.parent_fd, step.name, step.directory_fd, step.component_index)
+
     def close(self) -> None:
         descriptors, self._descriptors = self._descriptors, ()
+        self._steps = ()
         for descriptor in reversed(descriptors):
             try:
                 os.close(descriptor)
@@ -214,12 +235,15 @@ def open_workspace_chain(workspace: Path, parts: Sequence[str], *,
         raise WorkspacePathError("invalid")
     descriptors = [_open_root(workspace, follow_root_symlink=False)]
     created: list[bool] = []
+    steps: list[_DirectoryStep] = []
     try:
         for index, part in enumerate(parts, start=1):
+            parent_fd = descriptors[-1]
             descriptor, made = open_child_directory(
-                descriptors[-1], part, create=create, component_index=index)
+                parent_fd, part, create=create, component_index=index)
             descriptors.append(descriptor)
             created.append(made)
+            steps.append(_DirectoryStep(parent_fd, part, descriptor, index))
     except BaseException:
         for descriptor in reversed(descriptors):
             try:
@@ -227,13 +251,14 @@ def open_workspace_chain(workspace: Path, parts: Sequence[str], *,
             except OSError:
                 pass
         raise
-    return OpenedDirectory(tuple(descriptors), tuple(created))
+    return OpenedDirectory(tuple(descriptors), tuple(created), tuple(steps))
 
 
 def directory_state(workspace: Path, parts: Sequence[str]) -> str:
     """返回目录链状态：directory / missing / symlink / not_directory / ...。"""
     try:
-        with open_workspace_chain(workspace, parts):
+        with open_workspace_chain(workspace, parts) as chain:
+            chain.verify()
             return "directory"
     except WorkspacePathError as error:
         return error.reason
@@ -298,10 +323,21 @@ def read_regular_file(parent_fd: int, name: str, max_bytes: int) -> FileRead:
 
 
 def write_atomic_file(parent_fd: int, name: str, data: bytes, mode: int,
-                      prefix: str) -> None:
-    """在已打开目录内独占写临时文件、fsync 后原子替换目标并 fsync 目录。"""
+                      prefix: str, *,
+                      verify: Callable[[], None] | None = None) -> None:
+    """在已打开目录内独占写临时文件、fsync 后原子替换目标并 fsync 目录。
+
+    提供 ``verify`` 时，在检查目标、创建临时文件、写入正文与原子替换前重验
+    完整目录链；目录项或身份变化时抛出 ``WorkspacePathError`` 并清理临时文件。
+    """
     _require_supported()
     _validate_component(name)
+
+    def verify_chain() -> None:
+        if verify is not None:
+            verify()
+
+    verify_chain()
     try:
         existing = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
     except FileNotFoundError:
@@ -314,6 +350,7 @@ def write_atomic_file(parent_fd: int, name: str, data: bytes, mode: int,
     temporary: str | None = None
     try:
         for _attempt in range(128):
+            verify_chain()
             candidate = f"{prefix}{uuid.uuid4().hex}.tmp"
             try:
                 descriptor = os.open(
@@ -327,6 +364,7 @@ def write_atomic_file(parent_fd: int, name: str, data: bytes, mode: int,
                 raise _translate_os_error(error) from None
         if temporary is None:
             raise WorkspacePathError("unreadable")
+        verify_chain()
         with os.fdopen(descriptor, "wb") as handle:
             descriptor = -1
             handle.write(data)
@@ -341,6 +379,7 @@ def write_atomic_file(parent_fd: int, name: str, data: bytes, mode: int,
             raise _translate_os_error(error) from None
         if current is not None and not stat.S_ISREG(current.st_mode):
             raise WorkspacePathError("not_regular")
+        verify_chain()
         os.replace(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
         temporary = None
         os.fsync(parent_fd)
