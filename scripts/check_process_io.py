@@ -234,17 +234,49 @@ class _FakeProcess:
 
 def _high_fd_checks() -> int:
     if os.name != "posix":
+        print("高 fd 真实管道检查跳过：仅 POSIX 支持高编号文件描述符管道")
         return 0
-    import fcntl
+    try:
+        import fcntl
+        import resource
+    except ImportError:
+        print("高 fd 真实管道检查跳过：当前平台缺少 fcntl 或 resource 模块")
+        return 0
 
     minimum_fd = 1104
-    stdout_read, stdout_write = os.pipe()
-    stdin_read, stdin_write = os.pipe()
+    required_limit = minimum_fd + 2
+    original_limits = None
+    stdout_read = stdout_write = stdin_read = stdin_write = None
     high_stdout = high_stdin = None
     stdout_stream = stdin_stream = None
     guard = None
     checked = 0
     try:
+        try:
+            soft_limit, hard_limit = resource.getrlimit(resource.RLIMIT_NOFILE)
+            hard_is_unlimited = hard_limit == resource.RLIM_INFINITY
+            if not hard_is_unlimited and hard_limit < required_limit:
+                print(
+                    f"高 fd 真实管道检查跳过：RLIMIT_NOFILE soft={soft_limit}，"
+                    f"hard={hard_limit}，不足以容纳两个 fd >= {minimum_fd}"
+                )
+                return 0
+            soft_is_unlimited = soft_limit == resource.RLIM_INFINITY
+            if not soft_is_unlimited and soft_limit < required_limit:
+                target_soft_limit = (
+                    minimum_fd + 64
+                    if hard_is_unlimited
+                    else min(hard_limit, minimum_fd + 64)
+                )
+                resource.setrlimit(
+                    resource.RLIMIT_NOFILE, (target_soft_limit, hard_limit)
+                )
+                original_limits = (soft_limit, hard_limit)
+        except (OSError, ValueError) as error:
+            print(f"高 fd 真实管道检查跳过：无法调整 RLIMIT_NOFILE（{error}）")
+            return 0
+        stdout_read, stdout_write = os.pipe()
+        stdin_read, stdin_write = os.pipe()
         high_stdout = fcntl.fcntl(stdout_read, fcntl.F_DUPFD, minimum_fd)
         os.close(stdout_read)
         stdout_read = None
@@ -301,6 +333,11 @@ def _high_fd_checks() -> int:
                     os.close(descriptor)
                 except OSError:
                     pass
+        if original_limits is not None:
+            try:
+                resource.setrlimit(resource.RLIMIT_NOFILE, original_limits)
+            except (OSError, ValueError) as error:
+                raise ValueError(f"无法恢复 RLIMIT_NOFILE soft limit（{error}）") from error
 
 
 def check_process_io() -> int:
