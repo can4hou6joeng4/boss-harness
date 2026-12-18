@@ -1187,6 +1187,31 @@ def _queue_heading(item: dict) -> str:
             f"{_QUEUE_KIND.get(item['kind'], '类型不明')} · {_QUEUE_STATUS.get(item['status'], '状态不明')}")
 
 
+def _bounded_queue(queue: dict, limit: int) -> dict:
+    """在字节预算内保留至多 ``limit`` 个队列项；暂停项优先，输出仍按原顺序。
+
+    未发生投影或预算截断时返回原有三键结构，只有确实截断才附加导出计数。
+    """
+    items = queue["items"]
+    if limit <= 0:
+        selected = []
+    elif limit >= len(items):
+        selected = items
+    else:
+        paused = [index for index, item in enumerate(items) if item["status"] == "paused"]
+        kept = set(paused[-limit:])
+        remaining = limit - len(kept)
+        if remaining:
+            others = [index for index, item in enumerate(items) if item["status"] != "paused"]
+            kept.update(others[-remaining:])
+        selected = [item for index, item in enumerate(items) if index in kept]
+    bounded = {**queue, "items": selected}
+    if len(selected) < queue["totalItems"]:
+        bounded.update({"exportedItems": len(selected), "truncated": True,
+                        "budgetTruncated": len(selected) < len(items)})
+    return bounded
+
+
 def _render_queue_markdown(queue: dict) -> str:
     items = queue["items"]
     if not items:
@@ -1194,7 +1219,8 @@ def _render_queue_markdown(queue: dict) -> str:
     parts = ["## 消息队列（未形成回合）", "",
              "> 当前会话的队列状态，与导出视图无关；以下消息没有对应的已记录回合。", ""]
     if queue["totalItems"] > len(items):
-        parts += [f"- 共 {queue['totalItems']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。", ""]
+        limit = "受导出上限限制仅列出" if queue.get("budgetTruncated") else "最多列出"
+        parts += [f"- 共 {queue['totalItems']:,} 个未形成回合的队列项，{limit} {len(items):,} 个（暂停项优先）。", ""]
     for item in items:
         parts += [f"### {_queue_heading(item)}", ""]
         facts = _queue_facts(item, code=True)
@@ -1246,6 +1272,10 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
     if len(units) < total_units:
         footer.append(f"\n**已截断**：超出导出上限 {max_bytes:,} 字节，仅包含前 {len(units):,} / {total_units:,} 个条目；"
                       "其余回合与条目未导出。")
+    if queue.get("budgetTruncated"):
+        footer.append(f"\n**已截断**：消息队列超出导出上限 {max_bytes:,} 字节，仅列出 "
+                      f"{len(queue['items']):,} / {queue['totalItems']:,} 个未形成回合的队列项（暂停项优先）；"
+                      "未列出的项仍保留在会话队列中。")
     if meta.get("orphanEntries"):
         footer.append(f"\n另有 {meta['orphanEntries']:,} 个条目无法归属到任何回合（记录不完整），未导出。")
     if meta.get("branchSummaryIssueCount"):
@@ -1292,7 +1322,7 @@ def _render_json(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
                 "origins": {"user": "用户输入", "model": "模型判断", "platform": "平台事实（工具结果）",
                             "harness": "Harness 审计投影、失败或阻断提示（非模型输出）"},
                 "beforeFirstTurn": preamble, "turns": turns, "queue": queue,
-                "truncated": len(units) < total_units,
+                "truncated": len(units) < total_units or queue.get("budgetTruncated", False),
                 "exportedEntries": len(units), "totalEntries": total_units, "maxBytes": max_bytes}
     if _export_json_too_deep(document):
         raise ValueError("导出内容嵌套过深，无法编码为 JSON，已停止导出")
@@ -1489,7 +1519,8 @@ def _render_queue_html(queue: dict) -> str:
     parts = ['<section class="queue"><h2>消息队列（未形成回合）</h2>',
              "<p>当前会话的队列状态，与导出视图无关；以下消息没有对应的已记录回合。</p>"]
     if queue["totalItems"] > len(items):
-        parts.append(f"<p>共 {queue['totalItems']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。</p>")
+        limit = "受导出上限限制仅列出" if queue.get("budgetTruncated") else "最多列出"
+        parts.append(f"<p>共 {queue['totalItems']:,} 个未形成回合的队列项，{limit} {len(items):,} 个（暂停项优先）。</p>")
     for item in items:
         kind = _QUEUE_KIND.get(item["kind"], "类型不明")
         status = _QUEUE_STATUS.get(item["status"], "状态不明")
@@ -1565,6 +1596,10 @@ def _render_html(meta: dict, units: list[tuple[str, dict]], counts: dict, total_
     if len(units) < total_units:
         parts.append(f"<p><strong>已截断</strong>：超出导出上限 {max_bytes:,} 字节，仅包含前 "
                      f"{len(units):,} / {total_units:,} 个条目；其余回合与条目未导出。</p>")
+    if queue.get("budgetTruncated"):
+        parts.append(f"<p><strong>已截断</strong>：消息队列超出导出上限 {max_bytes:,} 字节，仅列出 "
+                     f"{len(queue['items']):,} / {queue['totalItems']:,} 个未形成回合的队列项（暂停项优先）；"
+                     "未列出的项仍保留在会话队列中。</p>")
     if meta.get("orphanEntries"):
         parts.append(f"<p>另有 {meta['orphanEntries']:,} 个条目无法归属到任何回合（记录不完整），未导出。</p>")
     if meta.get("branchSummaryIssueCount"):
@@ -1618,24 +1653,74 @@ def export_thread(sessions: SessionStore, thread_id: str, *, branch: bool, fmt: 
     render = {"markdown": _render_markdown, "json": _render_json, "html": _render_html}[fmt]
     counts = dict(redactor.counts)
 
-    def size(count: int) -> int:
+    def queue_at(limit: int) -> dict:
+        return _bounded_queue(queue, limit)
+
+    def size(unit_count: int, queue_count: int) -> int:
         # Budget the escaped transport spelling: it bounds the written file and keeps the
         # response under the single-page RPC limit even for JSON-heavy content.
-        return _wire_bytes(render(meta, units[:count], counts, len(units), max_bytes, queue))
+        return _wire_bytes(render(meta, units[:unit_count], counts, len(units), max_bytes,
+                                  queue_at(queue_count)))
 
-    keep = len(units)
-    if size(keep) > max_bytes:
-        low, high = 0, len(units)
+    def largest(fits, low: int, high: int) -> int:
         while low < high:
             middle = (low + high + 1) // 2
-            if size(middle) <= max_bytes:
+            if fits(middle):
                 low = middle
             else:
                 high = middle - 1
-        keep = low
-    content = wire_text(render(meta, units[:keep], counts, len(units), max_bytes, queue))
-    if _wire_bytes(content) > max_bytes:
+        return low
+
+    queue_total = len(queue["items"])
+    keep, keep_queue = len(units), queue_total
+    base = size(0, 0)
+    if base > max_bytes:
         raise ValueError("会话导出头部超出大小上限")
+    if size(keep, keep_queue) > max_bytes:
+        available = max_bytes - base
+        history_bytes = max(0, size(len(units), 0) - base)
+        queue_bytes = max(0, size(0, queue_total) - base)
+        if history_bytes == 0 and queue_bytes == 0:
+            history_budget = queue_budget = 0
+        elif history_bytes == 0:
+            history_budget, queue_budget = 0, available
+        elif queue_bytes == 0:
+            history_budget, queue_budget = available, 0
+        else:
+            # 两侧按各自完整内容的字节量分预算；任一侧超出都只裁自己，避免
+            # 历史很长时把预算全部吃光、队列只能整块丢弃。
+            history_budget = available * history_bytes // (history_bytes + queue_bytes)
+            queue_budget = available - history_budget
+        keep = largest(lambda count: size(count, 0) - base <= history_budget,
+                       0, len(units))
+        keep_queue = largest(lambda count: size(0, count) - base <= queue_budget,
+                             0, queue_total)
+        if size(keep, keep_queue) > max_bytes:
+            # 两段各自守预算时，固定头部只应计一次；组合仍超限就按同一比例
+            # 同时收缩两类条目，再在剩余空间里逐段补回。
+            scale_limit = 10_000
+            scale = largest(lambda value: size(
+                keep * value // scale_limit,
+                keep_queue * value // scale_limit) <= max_bytes, 0, scale_limit)
+            keep = keep * scale // scale_limit
+            keep_queue = keep_queue * scale // scale_limit
+        for _ in range(4):
+            before = (keep, keep_queue)
+            keep_queue = largest(lambda count: size(keep, count) <= max_bytes,
+                                 keep_queue, queue_total)
+            keep = largest(lambda count: size(count, keep_queue) <= max_bytes,
+                           keep, len(units))
+            if (keep, keep_queue) == before:
+                break
+    content = wire_text(render(meta, units[:keep], counts, len(units), max_bytes,
+                               queue_at(keep_queue)))
+    if _wire_bytes(content) > max_bytes:
+        # 删光回合与队列项后只剩固定头部；只有连它都放不下才允许失败。
+        keep, keep_queue = 0, 0
+        content = wire_text(render(meta, [], counts, len(units), max_bytes, queue_at(0)))
+        if _wire_bytes(content) > max_bytes:
+            raise ValueError("会话导出头部超出大小上限")
+    queue_view = queue_at(keep_queue)
     exported_turns = sum(1 for _, unit in units[:keep] if unit["kind"] == "turn")
     extension = {"markdown": "md", "json": "json", "html": "html"}[fmt]
     return {"threadId": thread_id, "view": meta["view"], "format": fmt,
@@ -1643,5 +1728,6 @@ def export_thread(sessions: SessionStore, thread_id: str, *, branch: bool, fmt: 
                           "html": "text/html"}[fmt],
             "suggestedFileName": _suggested_file_name(thread_id, meta["view"], extension),
             "content": content, "bytes": len(content.encode("utf-8")), "maxBytes": max_bytes,
-            "truncated": keep < len(units), "turnCount": len(exporter.turns), "exportedTurnCount": exported_turns,
+            "truncated": keep < len(units) or queue_view.get("budgetTruncated", False),
+            "turnCount": len(exporter.turns), "exportedTurnCount": exported_turns,
             "toolResults": meta["toolResults"], "redactions": counts}

@@ -11,12 +11,19 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT = "harness/src/boss_harness/session_export.py"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
-from boss_harness.session_export import _h, _render_html  # noqa: E402
+from boss_harness.session import Entry, SessionStore  # noqa: E402
+from boss_harness.session_export import (  # noqa: E402
+    MIN_EXPORT_BYTES,
+    _h,
+    _render_html,
+    export_thread,
+)
 
 EXPORT_FRAGMENTS = (
     "from html import escape",
@@ -277,6 +284,42 @@ def _behavior_checks() -> int:
     return checked
 
 
+def _queue_budget_checks() -> int:
+    checked = 0
+    version = "0.0.0-check"
+    skill = "技能" * 93 + "x"
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        empty_id = store.create("空队列")["id"]
+        empty = export_thread(
+            store, empty_id, branch=False, fmt="html", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        checked += _expect_value(
+            (empty["truncated"], '<section class="queue">' not in empty["content"],
+             empty["content"].endswith("</footer></body></html>\n")),
+            (False, True, True), "空队列 HTML")
+        budget_id = store.create("队列预算")["id"]
+        for index in range(20):
+            store.append(budget_id, Entry(
+                type="queue",
+                payload={"id": f"queue-{index:02d}", "status": "paused",
+                         "kind": "followUp", "input": f"第 {index} 条输入",
+                         "skillIds": [f"{skill}{skill_index}" for skill_index in range(10)]}))
+        budget = export_thread(
+            store, budget_id, branch=False, fmt="html", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        content = budget["content"]
+        checked += _expect_value(
+            (budget["truncated"], budget["bytes"] <= MIN_EXPORT_BYTES,
+             0 < content.count('<div class="entry queue">') < 20,
+             "共 20 个未形成回合的队列项" in content,
+             "受导出上限限制仅列出" in content,
+             "消息队列超出导出上限" in content,
+             content.endswith("</footer></body></html>\n")),
+            (True, True, True, True, True, True, True), "20 项 paused 队列 HTML 预算")
+    return checked
+
+
 def check_export_html() -> int:
     export = _read(EXPORT)
     checked = 0
@@ -307,10 +350,11 @@ def check_export_html() -> int:
     checked += _ordered(
         (
             "def _render_queue_html(queue: dict) -> str:",
-            'parts.append(f"<p>共 {queue[\'totalItems\']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。</p>")',
+            'parts.append(f"<p>共 {queue[\'totalItems\']:,} 个未形成回合的队列项，{limit} {len(items):,} 个（暂停项优先）。</p>")',
             '_h(item["queueId"])',
             "_h(fact)",
             '_h(item["input"] or "（空）")',
+            'parts.append(f"<p><strong>已截断</strong>：消息队列超出导出上限 {max_bytes:,} 字节，仅列出 "',
         ),
         export,
         EXPORT,
@@ -321,7 +365,7 @@ def check_export_html() -> int:
             raise ValueError(f"{EXPORT} 的导出 HTML 不得包含 {forbidden}")
     if '<h2>回合 {unit["index"]} ·' in export:
         raise ValueError(f"{EXPORT} 的回合标题必须使用千分位")
-    return checked + 1 + _behavior_checks()
+    return checked + 1 + _behavior_checks() + _queue_budget_checks()
 
 
 def main() -> int:

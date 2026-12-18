@@ -12,12 +12,15 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT = "harness/src/boss_harness/session_export.py"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.session import Entry, SessionStore  # noqa: E402
 from boss_harness.session_export import (  # noqa: E402
+    MIN_EXPORT_BYTES,
     _approval_label,
     _code_text,
     _compaction_facts,
@@ -28,6 +31,7 @@ from boss_harness.session_export import (  # noqa: E402
     _suggested_file_name,
     _turn_status_label,
     _usage_line,
+    export_thread,
 )
 
 EXPORT_FRAGMENTS = (
@@ -384,6 +388,41 @@ def _label_checks() -> int:
     return checked
 
 
+def _queue_budget_checks() -> int:
+    checked = 0
+    version = "0.0.0-check"
+    skill = "技能" * 93 + "x"
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        empty_id = store.create("空队列")["id"]
+        empty = export_thread(
+            store, empty_id, branch=False, fmt="markdown", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        checked += _expect_value(
+            (empty["truncated"], "## 消息队列" not in empty["content"],
+             empty["bytes"] <= MIN_EXPORT_BYTES),
+            (False, True, True), "空队列 Markdown")
+        budget_id = store.create("队列预算")["id"]
+        for index in range(20):
+            store.append(budget_id, Entry(
+                type="queue",
+                payload={"id": f"queue-{index:02d}", "status": "paused",
+                         "kind": "followUp", "input": f"第 {index} 条输入",
+                         "skillIds": [f"{skill}{skill_index}" for skill_index in range(10)]}))
+        budget = export_thread(
+            store, budget_id, branch=False, fmt="markdown", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        content = budget["content"]
+        checked += _expect_value(
+            (budget["truncated"], budget["bytes"] <= MIN_EXPORT_BYTES,
+             0 < content.count("### 队列项") < 20,
+             "共 20 个未形成回合的队列项" in content,
+             "受导出上限限制仅列出" in content,
+             "消息队列超出导出上限" in content),
+            (True, True, True, True, True, True), "20 项 paused 队列 Markdown 预算")
+    return checked
+
+
 def check_export_markdown() -> int:
     export = _read(EXPORT)
     checked = 0
@@ -450,11 +489,13 @@ def check_export_markdown() -> int:
     checked += _ordered(
         (
             "def _render_queue_markdown(queue: dict) -> str:",
-            'parts += [f"- 共 {queue[\'totalItems\']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。", ""]',
+            'limit = "受导出上限限制仅列出" if queue.get("budgetTruncated") else "最多列出"',
+            'parts += [f"- 共 {queue[\'totalItems\']:,} 个未形成回合的队列项，{limit} {len(items):,} 个（暂停项优先）。", ""]',
             'parts += [f"### {_queue_heading(item)}", ""]',
             "facts = _queue_facts(item, code=True)",
             'parts += ["- " + "；".join(facts), ""]',
             'parts += [_fence(item["input"] or "（空）"), ""]',
+            'footer.append(f"\\n**已截断**：消息队列超出导出上限 {max_bytes:,} 字节，仅列出 "',
         ),
         export,
         EXPORT,
@@ -466,7 +507,7 @@ def check_export_markdown() -> int:
                       "## 回合 {unit['index']} ·"):
         if forbidden in export:
             raise ValueError(f"{EXPORT} 的 Markdown 渲染不得包含 {forbidden}")
-    return checked + 1 + _behavior_checks()
+    return checked + 1 + _behavior_checks() + _queue_budget_checks()
 
 
 def main() -> int:
