@@ -1,3 +1,9 @@
+## 0.2.0-rc.1313 - 2026-12-18
+
+- OpenAI Responses 同类型输出项复用 `output_index` 拒绝（[Issue #4833](https://github.com/can4hou6joeng4/boss-harness/issues/4833)）：`OpenAIResponsesProvider._stream_once()` 在处理 `response.output_item.added` 时此前仅拒绝跨类型索引复用，同类型 `message` / `reasoning` 输出项再次使用同一 `output_index` 会覆盖既有缓冲区并重复发出 `text_start` / `thinking_start`。现在受支持的 `reasoning` / `message` / `function_call` 输出项在对应索引已有活动项或已关闭时均按协议错误收敛为脱敏 `error` 事件，不产出 `done`；不依赖 `item.id` 去重，缺失或变化标识同样拒绝，且索引复用守卫先于缓冲赋值与开始事件。合法多输出项交错流（含不同类型与独立索引的同类型项）逐事件保持不变。
+- 回归与文档：扩展 `scripts/check_openai_stream.py`，以假 SDK 与合成事件覆盖多个 `reasoning` / `message` / `function_call` 输出项交错、同类型跨索引与缺失 `item.id` 隔离，以及同类型消息 / 思考、跨类型和关闭后复用 `output_index` 的协议错误、无重复开始事件、不覆盖已有增量缓冲、不产出 `done`；同步 `docs/TECHNICAL_REFERENCE.md` 的检查说明与计数。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前候选分支通过 `scripts/check_openai_stream.py`（95 项结构、105 项行为）、`scripts/check_openai_responses.py`（260 项）、`scripts/check_retry.py`（178 项）、`scripts/check_versions.py`（`0.2.0rc1313`）、`scripts/check_docs_links.py` 与 `git diff --check`；完整 367 项 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用假 SDK、合成事件与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+
 ## 0.2.0-rc.1310 - 2026-12-18
 
 - 将 `boss_hr_resume` 纳入逐次审批与只读排除（[Issue #4760](https://github.com/can4hou6joeng4/boss-harness/issues/4760)）：查看简历此前按只读工具暴露，现与 `boss_hr_greet` 共同标记 `requires_approval: True`，从只读会话投影、`_WRITE_TOOLS` 与 `LEGACY_WRITE_TOOLS` 中排除；批准前不派发，拒绝、超时或取消不调用工具，批准后只派发一次。已派发的审批工具失败按 `outcome_unknown` / `delivery_uncertain` 结算且 `retry: unsafe`，不自动重放；确认 CLI 未启动的 `CLI_ARGUMENT_ERROR` 仍按 `not_executed` 结算并暂停回合。权限文案统一为「敏感查看与需审批操作逐次确认」，覆盖桌面权限菜单、运行面板、审批卡与使用指南。
