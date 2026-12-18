@@ -55,7 +55,7 @@ from boss_harness.snapshot_store import MAX_SNAPSHOT_BYTES, SnapshotStore, read_
 from boss_harness.tool_results import MAX_PAGE_BYTES, project_item, read_result_chunk, wire_size
 from boss_harness.tool_bundle import ToolBundle
 from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_REQUESTS, SummaryPlanner,
-                                  summary_is_degenerate)
+                                  summary_is_degenerate, summary_source_fits_request_limit)
 from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed
 from boss_harness.settings import load_auto_compaction, save_auto_compaction
 from boss_harness.context import NoCompactionSource
@@ -2662,6 +2662,15 @@ class ApplicationService:
                 effort = route.effort if route.effort in capabilities.reasoning_efforts else None
         return replace(route, model=model, effort=effort)
 
+    def _compaction_material(self, thread_id: str, through_turn_id: str,
+                             source_digest: str | None, config: ModelConfig, *,
+                             _active_turn_id: str | None = None
+                             ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        capabilities = self.model_catalog.resolve(config.provider, config.model)
+        return self.context.compaction_material_details(
+            thread_id, through_turn_id, source_digest, _active_turn_id=_active_turn_id,
+            source_fits=lambda text: summary_source_fits_request_limit(text, config, capabilities))
+
     def _compaction_plan(self, params: dict) -> dict:
         through = _text(params, "throughTurnId") if "throughTurnId" in params else None
         keep = params.get("keepRecentTokens")
@@ -2707,10 +2716,13 @@ class ApplicationService:
                 raise RpcError(-32004, "该会话已经有摘要任务在运行")
             plan = self._compaction_plan(params)
             through_turn_id = plan["throughTurnId"]
-            _, source = self.context.compaction_material(thread_id, through_turn_id, source_digest or plan["sourceDigest"])
+            if source_digest is not None and source_digest != plan["sourceDigest"]:
+                raise ValueError("压缩来源已变化，请重新读取压缩计划")
             config = self._model_config(self.sessions.get_thread(thread_id), {})
             config = self._compaction_model_config(self.compaction_policy, config,
                                                    model_override=model_override)
+            _, source, projection = self._compaction_material(
+                thread_id, through_turn_id, source_digest or plan["sourceDigest"], config)
             # Terminal status may precede worker/abort cleanup. Only the owner
             # index marks which jobs still consume execution capacity.
             active_manual = sum(1 for job_id in self._compaction_by_thread.values()
@@ -2937,8 +2949,9 @@ class ApplicationService:
         thread_id = job["threadId"]
         assistant: AssistantMessage | None = None
         try:
-            plan, source = self.context.compaction_material(thread_id, job["throughTurnId"], job["sourceDigest"])
             config: ModelConfig = job["config"]
+            plan, source, projection = self._compaction_material(
+                thread_id, job["throughTurnId"], job["sourceDigest"], config)
             summary, planner = self._generate_compaction(job, source)
             with self.runtimes.lock:
                 if job["cancel"].is_set():
@@ -2968,7 +2981,8 @@ class ApplicationService:
                     metadata={"summaryJobId": job["jobId"], "summaryProvider": config.provider,
                               "summaryModel": config.model, "summaryEffort": config.effort,
                               "modelRequestCount": job["modelRequestCount"],
-                              "sourceCharacters": len(source), "sourceTextDigest": planner.source_digest},
+                              "sourceCharacters": len(source), "sourceTextDigest": planner.source_digest,
+                              **projection},
                     _on_committed=lambda: job.update(status="completed"))
                 result = self.on_context_read({"threadId": thread_id})
                 job.update(result=result)
@@ -3127,8 +3141,9 @@ class ApplicationService:
                         _retention_request=retention_request or request,
                         _retention_prefix=tuple(runner.external_messages),
                         _retention_provider=runner.config.provider)
-                    _, source = self.context.compaction_material(thread_id, plan["throughTurnId"],
-                        plan["sourceDigest"], _active_turn_id=turn["turnId"])
+                    _, source, projection = self._compaction_material(
+                        thread_id, plan["throughTurnId"], plan["sourceDigest"], config,
+                        _active_turn_id=turn["turnId"])
                 except NoCompactionSource:
                     if required:
                         raise ContextCompactionFailed("CONTEXT_RECOVERY_UNAVAILABLE",
@@ -3187,7 +3202,7 @@ class ApplicationService:
                         "summaryModel": config.model, "summaryEffort": config.effort,
                         "reason": reason, "turnId": turn["turnId"],
                         "modelRequestCount": job["modelRequestCount"], "sourceCharacters": len(source),
-                        "sourceTextDigest": planner.source_digest},
+                        "sourceTextDigest": planner.source_digest, **projection},
                     _active_turn_id=turn["turnId"], _on_committed=lambda: job.update(status="completed"))
             self._emit_compaction_terminal(job, "context/compactionCompleted")
             self._emit_compaction_terminal(job, "context/compacted", {"threadId": thread_id, "jobId": job_id,

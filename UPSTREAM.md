@@ -1,5 +1,13 @@
 # 上游吸收记录
 
+## 摘要前工具结果确定性裁剪（Issue #4793）
+
+参考 [`deepseek-ai/deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/compaction/compaction-tool-result-pruner/src/index.ts` 与 `config.ts`（MIT，固定提交 `9e7a0955611d0ce6ad198b8b750cbb90ee1d120b`）：该实现默认以 8 192 个 Unicode 码点为工具结果阈值，保留头 4 096 / 尾 1 024 码点并替换中段，且保留原始工具结果记录以供回放。该仓库与本项目没有代码或维护关系，链接不代表其维护者背书；本项目采用同一「摘要前按码点有界裁剪、原始历史不动」原则，不复制其源码、提示或标记文本，也不引入依赖。
+
+适配差异：本项目只在 `context/compact` 与自动摘要的材料准备阶段做投影，普通规模材料逐字节不变；仅当材料超过 1 000 000 字符，或无法在 32 次摘要请求内完成时，才启用版本 1 的确定性白名单投影。投影不复制 `result` / `modelResult` / 审批 `params`，保留执行状态、与模型结果投影同口径的 `disposition`、来源、错误与可核对的 `resultRef` / `resultUnavailable` 及按 Unicode 码点裁剪的头尾预览；上一检查点、未知或损坏种类的条目同样收敛到有界字段，裁剪预算逐级减半，结构字段仍超预算时明确失败。原始会话记录与计划 `sourceDigest` 不变；只有实际投影时才在 checkpoint 写入 `summaryProjectionVersion`、`summaryProjectionItemCount`、`summaryProjectionCharactersBefore` 与 `summaryProjectionCharactersAfter`。
+
+本地验证见 `scripts/check_compaction_preview.py`、`scripts/check_summary.py`、`scripts/check_application_compaction.py` 与 `scripts/check_context_edits.py`；使用临时目录与合成 provider，未调用真实模型、招聘平台或外部服务。检查结果见本次交付记录。
+
 ## 上游招聘 CLI 参数契约对齐（Issue #4743）
 
 对照业务上游 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli) MIT 固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`（4.0.0）的 `src/boss_agent_cli/schema/tool_catalog.py`、`src/boss_agent_cli/commands/recruiter/recommendations.py`、`src/boss_agent_cli/api/browser_source.py`、`src/boss_agent_cli/cli_operation.py`、`src/boss_agent_cli/mcp_server.py` 与 `src/boss_agent_cli/main.py`，复核三项宿主参数契约：
