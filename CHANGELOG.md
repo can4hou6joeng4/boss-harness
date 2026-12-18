@@ -1,3 +1,10 @@
+## 0.2.0-rc.1344 - 2026-12-18
+
+- 自动拒答失败时释放待答请求槽位（[Issue #4780](https://github.com/can4hou6joeng4/boss-harness/issues/4780)）：`HarnessClient.#rejectServerRequest()` 捕获 `respondError()` 的帧或队列入队异常后调用 `forgetServerRequest(id)`，不再让一条无法回包的服务器请求永久占用 `#incoming` 槽位；公共 `respond()` / `respondError()` 的局部失败仍保留 id 供调用方重试，`#fail()` 的断连清理、请求超时与关闭流程不变。宿主审批到期与失效两条直接回包路径同样在失败时释放槽位；旧协议审批只有在 `respond()` 被本机接受后才取消期限并撤销路由，局部入队失败时保留同一 approvalId 的重试状态，成功后重复提交不会二次响应。
+- 回归与文档：`scripts/check_client_transport.py`（68 项结构、44 项行为）用真实 `HarnessClient` 与假内核核对小 `maxFrameBytes` 下 257 条未知请求、`maxQueuedBytes` 入队失败、处理器异常叠加回包超限、无监听者与处理器异常两条自动拒答成功路径、公共回包失败重试、错误 request id、取消后迟到响应、请求超时后的迟到响应与 256 个持槽请求耗尽；`scripts/check_host_connection.py`（137 项结构、112 项行为）核对审批到期与失效回包连续 256 次失败后宿主仍 ready、第 257 个服务器请求正常处理，以及旧协议审批连续失败后重试成功、成功后重复提交拒绝、256 次失败后经失效通知显式清理并恢复容量。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`PYTHON=python3 npm run check`（366 个脚本）、`scripts/check_client_transport.py`（68 项结构、44 项行为）、`scripts/check_host_connection.py`（137 项结构、112 项行为）、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck`、`npm run build` 与 `git diff --check` 通过；失败注入确认恢复“先删 route 后 respond”的旧顺序会使宿主行为回归失败。仅使用合成帧、假内核与临时目录，未访问真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1344` 和 Python `0.2.0rc1344`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1334 - 2026-12-18
 
 - 关闭重试退避中的模型流会归还尚未提交的恢复预算（[Issue #4787](https://github.com/can4hou6joeng4/boss-harness/issues/4787)）：`OpenAIResponsesProvider._stream()` 与 `AnthropicProvider._stream()` 此前只在 `_abort_event.wait()` 返回真时释放已预留的模型恢复额度；调用方在收到 `retry_start` 后关闭生成器（`stream.close()` / `GeneratorExit`）、等待中取消或异常退出时，预留会永久停留在 `reserved`，使后续回合共享的恢复预算永久少一次。现在两家 provider 都用 `try/finally` 统一结算：仅释放尚未提交的预留，已 `commit()` 的预留保持消耗；正常重试、`Retry-After` 上限、退避时长、请求协议与 `release()` 幂等语义不变。

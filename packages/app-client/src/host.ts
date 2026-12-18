@@ -196,9 +196,11 @@ export class HarnessHostConnection {
       if (route) {
         if (route.generation !== this.#generation) throw new Error("approval belongs to a previous connection");
         if (this.#initialized?.capabilities?.durableApprovals !== true) {
+          // 本机接受回包后才撤销路由与期限；帧或队列入队失败时保留同一
+          // approvalId 的服务器请求槽位，供调用方显式重试。
+          client.respond(route.requestId, { approved: params.approved });
           route.expiry.cancel();
           this.#approvals.delete(params.approvalId);
-          client.respond(route.requestId, { approved: params.approved });
           return { accepted: true } as T;
         }
         // 持久审批走普通 RPC：内核接受裁决后会静默取消对应的服务器请求
@@ -337,7 +339,8 @@ export class HarnessHostConnection {
       if (route?.generation !== generation) return;
       this.#approvals.delete(approvalId);
       if (this.#isCurrent(client, generation)) {
-        try { client.respondError(request.id, { code: -32001, message: "Approval expired" }); } catch {}
+        try { client.respondError(request.id, { code: -32001, message: "Approval expired" }); }
+        catch { client.forgetServerRequest(request.id); }
       }
     }, {
       setTimer: (callback, delayMs) => {
@@ -378,7 +381,8 @@ export class HarnessHostConnection {
           params.itemId === route.itemId);
       if (!completedTurn && !completedItem && !completedToolCall && !decidedApproval) continue;
       route.expiry.cancel(); this.#approvals.delete(approvalId);
-      try { client.respondError(route.requestId, { code: -32001, message: "Approval no longer active" }); } catch {}
+      try { client.respondError(route.requestId, { code: -32001, message: "Approval no longer active" }); }
+      catch { client.forgetServerRequest(route.requestId); }
     }
   }
 
