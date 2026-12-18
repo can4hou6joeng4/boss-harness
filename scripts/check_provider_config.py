@@ -24,7 +24,9 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/models/provider.py"
 
+sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "harness/src"))
+from model_endpoint_cases import ENDPOINT_CASES, ENDPOINT_SECRETS  # noqa: E402
 from boss_harness.models.config_errors import ModelConfigError  # noqa: E402
 from boss_harness.models.provider import (  # noqa: E402
     DEFAULT_MAX_TOKENS,
@@ -33,12 +35,14 @@ from boss_harness.models.provider import (  # noqa: E402
     MAX_MODEL_REQUEST_TIMEOUT_SECONDS,
     _EXPLICIT_PROVIDERS,
     _FIRST_PARTY_HOST,
+    _MAX_BASE_URL,
     _SWITCH_OFF,
     _SWITCH_ON,
     _configured_model,
     _has_configured_value,
     _is_first_party_base_url,
     _max_tokens,
+    _normalized_base_url,
     _openai_config,
     _prompt_cache,
     _request_timeout_seconds,
@@ -85,6 +89,35 @@ TIMEOUT_FRAGMENTS = (
     'if not 1 <= seconds <= MAX_MODEL_REQUEST_TIMEOUT_SECONDS:\n'
     '        raise ModelConfigError("MODEL_REQUEST_TIMEOUT_INVALID")',
 )
+BASE_URL_FRAGMENTS = (
+    "_MAX_BASE_URL = 2048",
+    "def _normalized_base_url(raw: str) -> str | None:",
+    "def _canonical_ipv6(address: str) -> str | None:",
+    "def _ipv4_like(host: str) -> bool:",
+    "def _normalized_hostname(host: str) -> str | None:",
+    "def _has_dot_segment(path: str) -> bool:",
+    "_SAFE_PATH = re.compile(",
+    "if re.match(r\"^[A-Za-z][A-Za-z0-9+.-]*:\", candidate) is None:",
+    'if scheme not in {"http", "https"}:',
+    'if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:',
+    'if parsed.query or parsed.fragment or "?" in candidate or "#" in candidate:',
+    "parsed = urlsplit(candidate)",
+    "if len(candidate) > _MAX_BASE_URL:",
+    "if any(ord(char) > 0x7F for char in raw):",
+    'raw_anthropic_base_url = (env.get("ANTHROPIC_BASE_URL") or "").strip(" \\t\\n\\r\\v\\f")',
+    'explicit_url = (env.get("BOSS_HARNESS_OPENAI_BASE_URL") or "").strip(" \\t\\n\\r\\v\\f")',
+    "normalized_host = _canonical_ipv6(netloc[1:closing])",
+    'if netloc.count(":") > 1:',
+    "normalized_host = _normalized_hostname(host)",
+    'host.encode("ascii").decode("ascii").lower()',
+    "if not labels or any(not 1 <= len(label) <= 63 for label in labels):",
+    'if ";" in parsed.path or re.search(r"%3b", parsed.path, flags=re.IGNORECASE):',
+    "if _SAFE_PATH.fullmatch(parsed.path) is None:",
+    "if _has_dot_segment(parsed.path):",
+    "if not normalized_host:",
+    'normalized = f"{scheme}://{authority}{path}"',
+    "return normalized if len(normalized) <= _MAX_BASE_URL else None",
+)
 TOKENS_FRAGMENTS = (
     'raw = (env.get("BOSS_HARNESS_MAX_TOKENS") or "").strip()',
     "if not raw:\n        return DEFAULT_MAX_TOKENS",
@@ -116,7 +149,10 @@ OPENAI_FRAGMENTS = (
     "profile = None if all((explicit_model, explicit_url, explicit_key)) "
     "else load_profile(environ=env, strict=True)",
     "if not file_key and profile and profile.env_key:",
-    'if not base_url:\n        raise ModelConfigError("MODEL_ENDPOINT_MISSING")',
+    "raw_base_url = explicit_url or (profile.base_url if profile else None)",
+    "base_url = _normalized_base_url(raw_base_url) if raw_base_url else None",
+    'if not raw_base_url:\n        raise ModelConfigError("MODEL_ENDPOINT_MISSING")',
+    'if base_url is None:\n        raise ModelConfigError("MODEL_ENDPOINT_INVALID")',
     'if not raw_key:\n        raise ModelConfigError("MODEL_CREDENTIAL_MISSING")',
     "api_key=Secret(raw_key)",
 )
@@ -139,13 +175,20 @@ def _expect_value(actual: object, expected: object, label: str) -> int:
     return 1
 
 
-def _expect_code(call, code: str, label: str, *, absent: str | None = None) -> int:
+def _expect_code(
+    call,
+    code: str,
+    label: str,
+    *,
+    absent: str | tuple[str, ...] | None = None,
+) -> int:
     try:
         call()
     except ModelConfigError as error:
         if error.code != code:
             raise ValueError(f"{label}：错误码 {error.code!r}，期望 {code!r}") from None
-        if absent is not None and absent in str(error):
+        absent_values = (absent,) if isinstance(absent, str) else absent
+        if absent_values is not None and any(value in str(error) for value in absent_values):
             raise ValueError(f"{label}：错误文案回显了原始取值") from None
         return 1
     raise ValueError(f"{label}：未抛出 ModelConfigError")
@@ -195,6 +238,65 @@ def _behavior_checks() -> int:
     checked += _expect_value((frozenset(_SWITCH_ON), frozenset(_SWITCH_OFF)),
                              (frozenset({"1", "true", "yes", "on"}),
                               frozenset({"0", "false", "no", "off"})), "开关集合")
+    return checked
+
+
+def _base_url_checks() -> int:
+    checked = _expect_value(_MAX_BASE_URL, 2048, "端点长度上限")
+    anthropic_invalid = {
+        "BOSS_HARNESS_PROVIDER": "anthropic",
+        "ANTHROPIC_API_KEY": "sk-anthropic-fixture",
+    }
+    checked += _expect_value(_normalized_base_url("http://127.0.0.1:8080/v1"),
+                             "http://127.0.0.1:8080/v1", "端点 IPv4 回环")
+    for case in ENDPOINT_CASES:
+        checked += _expect_value(
+            _normalized_base_url(case.raw),
+            case.normalized,
+            f"共享端点用例 {case.label}",
+        )
+        if case.normalized is None:
+            checked += _expect_code(
+                lambda raw=case.raw: resolve_config(
+                    {**anthropic_invalid, "ANTHROPIC_BASE_URL": raw}),
+                "MODEL_ENDPOINT_INVALID",
+                f"Anthropic 共享端点用例 {case.label}",
+                absent=ENDPOINT_SECRETS,
+            )
+        else:
+            checked += _expect_value(
+                resolve_config(
+                    {**anthropic_invalid, "ANTHROPIC_BASE_URL": case.raw}).base_url,
+                case.normalized,
+                f"Anthropic 共享端点用例 {case.label}",
+            )
+    checked += _expect_value(
+        resolve_config({
+            "BOSS_HARNESS_PROVIDER": "none",
+            "ANTHROPIC_BASE_URL": "https://user:fixture-secret@example.com/v1",
+        }).provider,
+        "none", "none 线路忽略无关的不安全端点")
+    openai = {
+        "BOSS_HARNESS_PROVIDER": "openai",
+        "BOSS_HARNESS_MODEL": "gpt-fixture",
+        "BOSS_HARNESS_OPENAI_API_KEY": "sk-openai-fixture",
+    }
+    for case in ENDPOINT_CASES:
+        if case.normalized is None:
+            checked += _expect_code(
+                lambda raw=case.raw: resolve_config(
+                    {**openai, "BOSS_HARNESS_OPENAI_BASE_URL": raw}, "openai"),
+                "MODEL_ENDPOINT_INVALID",
+                f"OpenAI 共享端点用例 {case.label}",
+                absent=ENDPOINT_SECRETS,
+            )
+        else:
+            checked += _expect_value(
+                resolve_config(
+                    {**openai, "BOSS_HARNESS_OPENAI_BASE_URL": case.raw}, "openai").base_url,
+                case.normalized,
+                f"OpenAI 共享端点用例 {case.label}",
+            )
     return checked
 
 
@@ -392,6 +494,49 @@ def _resolve_checks() -> int:
             {**missing, "BOSS_HARNESS_OPENAI_BASE_URL": "https://openai.example/v1",
              "BOSS_HARNESS_OPENAI_API_KEY": "sk-openai-9"}, "openai")
         checked += _expect_value(default_model.model, DEFAULT_MODEL, "OpenAI 模型默认值")
+        if sys.version_info >= (3, 11):
+            codex_file = Path(directory) / "codex.toml"
+            codex_env = {
+                "BOSS_HARNESS_PROVIDER": "openai",
+                "BOSS_HARNESS_CODEX_CONFIG": str(codex_file),
+            }
+            codex_file.write_text(
+                'model = "gpt-codex-fixture"\n'
+                'model_provider = "fixture"\n'
+                "\n"
+                "[model_providers.fixture]\n"
+                'base_url = "  HTTPS://API.Codex.Example:443/v1/  "\n'
+                'experimental_bearer_token = "sk-codex-fixture"\n'
+                'wire_api = "responses"\n',
+                encoding="utf-8",
+            )
+            codex_config = resolve_config(codex_env, "openai")
+            checked += _expect_value(
+                (codex_config.base_url, codex_config.api_key.get()),
+                ("https://api.codex.example/v1/", "sk-codex-fixture"),
+                "Codex profile 合法端点规范化",
+            )
+            for raw, absent in (
+                ("https://user:fixture-secret@example.com/v1", "fixture-secret"),
+                ("https://example.com/v1?api_key=fixture-token", "fixture-token"),
+                ("https://example.com/v1#fixture-fragment", "fixture-fragment"),
+                ("\u00a0https://example.com/v1", "\u00a0https://example.com/v1"),
+            ):
+                codex_file.write_text(
+                    'model = "gpt-codex-fixture"\n'
+                    'model_provider = "fixture"\n'
+                    "\n"
+                    "[model_providers.fixture]\n"
+                    f'base_url = "{raw}"\n'
+                    'experimental_bearer_token = "sk-codex-fixture"\n',
+                    encoding="utf-8",
+                )
+                checked += _expect_code(
+                    lambda: resolve_config(codex_env, "openai"),
+                    "MODEL_ENDPOINT_INVALID",
+                    f"Codex profile 不安全端点 {raw!r}",
+                    absent=(absent, "sk-codex-fixture"),
+                )
     return checked
 
 
@@ -409,7 +554,9 @@ def check_provider_config() -> int:
     checked += _expect(MODEL_HELPER_FRAGMENTS, module, MODULE)
     checked += _expect(PROVIDER_FRAGMENTS, module, MODULE)
     checked += _expect(OPENAI_FRAGMENTS, module, MODULE)
+    checked += _expect(BASE_URL_FRAGMENTS, module, MODULE)
     checked += _behavior_checks()
+    checked += _base_url_checks()
     checked += _cache_checks()
     checked += _model_env_checks()
     checked += _resolve_checks()

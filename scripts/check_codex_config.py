@@ -81,7 +81,7 @@ MAPPING_FRAGMENTS = (
     'providers = data.get("model_providers")',
     "if isinstance(providers, dict) and provider_id:",
     "if isinstance(raw, dict):",
-    'base_url = str(entry.get("base_url") or "").strip()',
+    'base_url = str(entry.get("base_url") or "").strip(" \\t\\n\\r\\v\\f")',
     "if not model or not base_url:",
     'wire_api = entry.get("wire_api", "responses")',
     "if isinstance(wire_api, str):",
@@ -215,6 +215,9 @@ def _behavior_checks() -> int:
         profile_from_mapping({"model": "m", "model_provider": "p",
                               "model_providers": {"p": {"base_url": " "}}}), None,
         "端点空白")
+    checked += _expect_value(
+        profile_from_mapping(_mapping(base_url="\u00a0https://x")).base_url,
+        "\u00a0https://x", "端点保留 Unicode 空白")
     minimal = profile_from_mapping({
         "model": " m ", "model_provider": " p ",
         "model_providers": {"p": {"base_url": " https://x "}}})
@@ -384,7 +387,7 @@ def check_codex_config() -> int:
     checked += _ordered(
         (
             'provider_id = str(data.get("model_provider") or "").strip()',
-            'base_url = str(entry.get("base_url") or "").strip()',
+            'base_url = str(entry.get("base_url") or "").strip(" \\t\\n\\r\\v\\f")',
             'wire_api = wire_api.strip().lower() or "responses"',
             "bearer_token=Secret(str(token).strip()) if token else None,",
         ),

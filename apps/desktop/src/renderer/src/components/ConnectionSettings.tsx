@@ -519,6 +519,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
           {modelView.stored ? (modelPendingRestart ? "应用内已保存模型配置，等待重启生效。" : "当前使用应用内已保存配置。") : "当前使用启动环境中的模型配置。"}
           {!modelView.encryptionAvailable && " 系统凭据加密不可用，无法保存凭据。"}
           {modelView.keyState === "unreadable" && " 已保存的凭据无法解密，请重新输入。"}
+          {modelView.configState === "invalid" && " 已保存的模型配置无效或包含不安全的端点，已拒绝使用；请重新输入端点与凭据后保存。"}
         </p>}
         {modelLoading && !modelDraft && <p className="settings-row-description" role="status" data-model-loading>正在读取模型配置…</p>}
         {modelError && <p className="connection-check-error" role="alert">{modelError}<button type="button" className="settings-button" data-model-action="reload" ref={modelReloadButton} disabled={modelLoading} onClick={reloadModelSettings}>{modelLoading ? "正在读取" : "重新读取"}</button></p>}

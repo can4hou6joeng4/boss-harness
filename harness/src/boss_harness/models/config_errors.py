@@ -11,6 +11,7 @@ ModelConfigErrorCode = Literal[
     "MODEL_SERVER_FALLBACK_INVALID",
     "MODEL_PROMPT_CACHE_INVALID",
     "MODEL_ENDPOINT_MISSING",
+    "MODEL_ENDPOINT_INVALID",
     "MODEL_CREDENTIAL_MISSING",
     "MODEL_CODEX_UNREADABLE",
     "MODEL_CODEX_TOML_UNAVAILABLE",
@@ -43,6 +44,11 @@ _DIAGNOSTICS: dict[ModelConfigErrorCode, tuple[str, str]] = {
     "MODEL_ENDPOINT_MISSING": (
         "OpenAI 线路缺少端点。",
         "设置 BOSS_HARNESS_OPENAI_BASE_URL，或在有效 Codex profile 的 provider 中配置 base_url。",
+    ),
+    "MODEL_ENDPOINT_INVALID": (
+        "模型端点格式不安全或不合法。",
+        "仅使用 http:// 或 https:// 地址，并移除用户名、密码、查询参数、片段、分号路径参数与点段；"
+        "主机使用标准 IPv4、IPv6 或 punycode 域名，凭据请单独配置。",
     ),
     "MODEL_CREDENTIAL_MISSING": (
         "OpenAI 线路缺少凭据。",
