@@ -7,7 +7,7 @@
 事件回调。引用要求 `jobId` 匹配 1–128 位字母数字 / 下划线 / 连字符、状态与
 `active` 合法；回执要求线程与贯穿回合标识有界、来源摘要为 64 位小写十六进制，
 可选原因 / 文本 / 标识 / 计数 / 布尔 / 弃用回合数组逐项校验，文本按 Unicode
-码点上限截断，未知字段不进入结果。这里用 Node 在临时目录加载真实模块
+码点上限截断、标识按 Unicode 码点限长，未知字段不进入结果。这里用 Node 在临时目录加载真实模块
 （共享包导入改写为文件 URL）逐项核对。
 """
 
@@ -38,8 +38,10 @@ JOB_FRAGMENTS = (
     "const MAX_ABANDONED_TURNS = 10_000;",
     "function sliceCodePoints(text: string, limit: number): string {",
     'return Array.from(text).slice(0, limit).join("");',
-    "const isId = (value: unknown): value is string =>",
-    'typeof value === "string" && value.length > 0 && value.length <= ID_LIMIT;',
+    "const isId = (value: unknown): value is string => {",
+    'if (typeof value !== "string") return false;',
+    "const length = codePointLength(value);",
+    "return length > 0 && length <= ID_LIMIT;",
     "const isCount = (value: unknown): value is number =>",
     'typeof value === "number" && Number.isSafeInteger(value) && value >= 0;',
     "const plainRecord = (value: unknown): Record<string, unknown> | null =>",
@@ -179,6 +181,46 @@ const results = {
     [job({ turnId: "" }), job({ firstKeptItemId: "x".repeat(201) }), job({ targetTurnId: 42 }), job({ fromTurnId: "" })]
       .map(value => thrown(() => contextJobOf(value))),
   ],
+  jobIdsCodePoints: [
+    (() => {
+      const emoji128 = "😀".repeat(128);
+      const emoji200 = "😀".repeat(200);
+      const mixed101 = "😀".repeat(100) + "a";
+      const ascii200 = "a".repeat(200);
+      const preserved = contextJobOf(job({
+        threadId: emoji128, throughTurnId: emoji128, turnId: emoji128,
+        firstKeptItemId: emoji128, targetTurnId: emoji128, fromTurnId: emoji128,
+        abandonedTurnIds: [emoji128, mixed101],
+      }));
+      const max = contextJobOf(job({
+        threadId: emoji200, throughTurnId: ascii200, turnId: emoji200,
+        firstKeptItemId: mixed101, targetTurnId: mixed101, fromTurnId: emoji200,
+        abandonedTurnIds: [emoji200, ascii200, mixed101],
+      }));
+      return [
+        preserved?.threadId === emoji128, preserved?.throughTurnId === emoji128,
+        preserved?.turnId === emoji128, preserved?.firstKeptItemId === emoji128,
+        preserved?.targetTurnId === emoji128, preserved?.fromTurnId === emoji128,
+        preserved?.abandonedTurnIds?.[0] === emoji128, preserved?.abandonedTurnIds?.[1] === mixed101,
+        max?.threadId === emoji200, max?.throughTurnId === ascii200, max?.turnId === emoji200,
+        max?.firstKeptItemId === mixed101, max?.targetTurnId === mixed101, max?.fromTurnId === emoji200,
+        max?.abandonedTurnIds?.[1] === ascii200, max?.abandonedTurnIds?.[2] === mixed101,
+      ];
+    })(),
+    (() => {
+      const emoji201 = "😀".repeat(201);
+      const ascii201 = "a".repeat(201);
+      const required = [
+        job({ threadId: emoji201 }), job({ threadId: ascii201 }),
+        job({ throughTurnId: emoji201 }), job({ throughTurnId: ascii201 }),
+      ].map(value => contextJobOf(value) === null ? "null" : "kept");
+      const optional = [
+        job({ turnId: emoji201 }), job({ firstKeptItemId: emoji201 }),
+        job({ targetTurnId: ascii201 }), job({ fromTurnId: emoji201 }),
+      ].map(value => thrown(() => contextJobOf(value)));
+      return [required, optional, thrown(() => contextJobOf(job({ abandonedTurnIds: ["a", emoji201] })))];
+    })(),
+  ],
   jobCounts: [
     (() => {
       const value = contextJobOf(job({ modelRequestCount: 0, estimatedRetainedTokens: 100 }));
@@ -248,6 +290,10 @@ EXPECTED_JOB_TEXT_CODEPOINTS = (
 )
 EXPECTED_JOB_TEXT_INVALID = ([SENTINEL, SENTINEL, SENTINEL], [False, False])
 EXPECTED_JOB_IDS = ([SENTINEL, SENTINEL, SENTINEL, SENTINEL],)
+EXPECTED_JOB_IDS_CODEPOINTS = (
+    [True] * 16,
+    [["null", "null", "null", "null"], [SENTINEL] * 4, SENTINEL],
+)
 EXPECTED_JOB_COUNTS = ([0, 100], [SENTINEL, SENTINEL, SENTINEL, SENTINEL])
 EXPECTED_JOB_FLAG = ([False, False, SENTINEL],)
 EXPECTED_JOB_ABANDONED = (
@@ -296,8 +342,8 @@ def _node_matrix() -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回摘要任务矩阵")
     for key in ("refs", "refFields", "jobFull", "jobMinimal", "jobIdentity", "jobReason", "jobText",
-                "jobTextCodePoints", "jobTextInvalid", "jobIds", "jobCounts", "jobFlag", "jobAbandoned",
-                "manual", "branch"):
+                "jobTextCodePoints", "jobTextInvalid", "jobIds", "jobIdsCodePoints", "jobCounts",
+                "jobFlag", "jobAbandoned", "manual", "branch"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     return payload
@@ -325,6 +371,7 @@ def _check_behaviors() -> int:
     checked += _compare(payload["jobTextCodePoints"], EXPECTED_JOB_TEXT_CODEPOINTS, "文本码点")
     checked += _compare(payload["jobTextInvalid"], EXPECTED_JOB_TEXT_INVALID, "文本非法")
     checked += _compare(payload["jobIds"], EXPECTED_JOB_IDS, "标识")
+    checked += _compare(payload["jobIdsCodePoints"], EXPECTED_JOB_IDS_CODEPOINTS, "标识码点")
     checked += _compare(payload["jobCounts"], EXPECTED_JOB_COUNTS, "计数")
     checked += _compare(payload["jobFlag"], EXPECTED_JOB_FLAG, "布尔")
     checked += _compare(payload["jobAbandoned"], EXPECTED_JOB_ABANDONED, "弃用回合")
@@ -336,10 +383,10 @@ def _check_behaviors() -> int:
 def _check_structure() -> int:
     source = _read(JOB)
     checked = _expect(JOB_FRAGMENTS, source, JOB)
-    if "safeSlice" in source or "field.length" in source:
-        raise ValueError(f"{JOB} 的文本收敛必须按 Unicode 码点，不能按 UTF-16 码元")
-    if source.count("codePointLength(") != 1:
-        raise ValueError(f"{JOB} 必须在文本收敛中恰好调用一次 codePointLength")
+    if "safeSlice" in source or "field.length" in source or "value.length" in source:
+        raise ValueError(f"{JOB} 的文本与标识校验必须按 Unicode 码点，不能按 UTF-16 码元")
+    if source.count("codePointLength(") != 2:
+        raise ValueError(f"{JOB} 必须在文本与标识收敛中恰好调用两次 codePointLength")
     return checked + 2
 
 
@@ -347,8 +394,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_context_job.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_job.py")
-    if "共 48 项结构、28 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_job.py 检查 48 项结构、28 项行为")
+    if "共 50 项结构、30 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_context_job.py 检查 50 项结构、30 项行为")
     return 2
 
 
