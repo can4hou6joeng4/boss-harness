@@ -1,3 +1,10 @@
+## 0.2.0-rc.1282 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1275`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1275) 以来的候选交付，聚合 rc.1276–rc.1281 的六次源码合入：rc.1276 同步 rc.1275 发布状态与复验记录；rc.1277 整理计划标识按 Unicode 码点校验长度；rc.1278 搜索回执标识与文本按 Unicode 码点校验长度；rc.1279 待审批回执字段按 Unicode 码点校验长度；rc.1280 草稿项目标识按 Unicode 码点校验长度；rc.1281 默认会话导出补齐工具与队列字段的个人信息打码。其中 rc.1277–rc.1281 为 5 项用户可见修复，rc.1276 为发布后状态同步。范围与验收见 [Issue #4729](https://github.com/can4hou6joeng4/boss-harness/issues/4729)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1282`）、`npm run typecheck`、`npm run build`、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1282` 和 Python `0.2.0rc1282`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1281 - 2026-12-18
 
 - 默认会话导出补齐工具与队列字段的个人信息打码（[Issue #4727](https://github.com/can4hou6joeng4/boss-harness/issues/4727)）：`harness/src/boss_harness/session_export.py` 此前对工具 `execution.state`、审批 `approval.decidedAt`、默认结果 `error.code` 与队列 `queueId` / `failureCode` 只调用 `sensitive()`（凭据与路径形态），没有调用 `personal()`（工具数据中识别到的个人信息值与手机号 / 邮箱 / 身份证 / 微信号规则）。真实 `SessionStore` / `export_thread` 探针显示：工具结果登记姓名后，将姓名与手机号写入上述持久字段，默认 Markdown / JSON / HTML 导出仍保留 3 处姓名与 2 处手机号原文，`redactions.personalInfo` 为 0。现在 `execution.state`、`decidedAt`、`queueId` 经 `_identifier()`，`error.code` 与 `failureCode` 显式经 `personal(sensitive(...))`；正常值、空错误码、40 / 64 字符标识上限与 120 / 121 字符失败码边界保持不变，三种格式均无原值泄露且计数为 5。协议字段、工具允许清单、审批边界、`includeToolResults=true` 明文口径与招聘平台边界不变。
