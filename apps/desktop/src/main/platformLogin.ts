@@ -22,6 +22,12 @@ export class PlatformLogin {
   private parent: BrowserWindow | null = null;
   private attempt = "";
   private generation = 0;
+  /** 当前 generation 正在等待 `platform/login/start` 回执的编号；0 表示无在途启动。 */
+  private pendingStart = 0;
+  /** 旧 start 回执带回的进行中 attempt，等当前 start 决定接管或放弃后再取消。 */
+  private deferredCancels = new Map<string, number>();
+  /** attempt id 已按哪个 generation 发过取消，阻止迟到回执重发，同时允许新 generation 显式取消。 */
+  private cancelClaimed = new Map<string, number>();
   private captureTimer: ReturnType<typeof setTimeout> | undefined;
   private pollTimer: ReturnType<typeof setTimeout> | undefined;
   private deadlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -55,10 +61,11 @@ export class PlatformLogin {
       if (this.parent) return this.read();
     }
     this.closeBrowser();
-    this.parent = parent;
     this.status = { state: "idle", summary: "", threadId, browserId: randomUUID() };
-    const hide = (): void => { if (this.view) this.view.setVisible(false); };
-    const cancel = (): void => { this.cancel(); };
+    const generation = ++this.generation;
+    this.parent = parent;
+    const hide = (): void => { if (generation === this.generation && this.view) this.view.setVisible(false); };
+    const cancel = (): void => { if (generation === this.generation) this.cancel(); };
     parent.on("resize", hide);
     parent.on("hide", hide);
     parent.once("closed", cancel);
@@ -83,25 +90,26 @@ export class PlatformLogin {
       }
     };
     this.attempt = "";
-    const generation = ++this.generation;
+    this.pendingStart = generation;
     this.update({ state: "opening", phase: "scan", identity: "unknown", summary: "正在准备官方页面，请稍候…" });
     try {
       const raw = await this.request<unknown>(ClientMethods.platformLoginStart);
+      const attempt = loginAttemptOf(raw);
+      const id = attemptIdOf(raw);
       if (generation !== this.generation) {
-        const id = attemptIdOf(raw);
-        if (id) void this.request(ClientMethods.platformLoginCancel, { id }).catch(() => {});
+        if (id && (!attempt || ["opening", "waiting", "saving"].includes(attempt.state)))
+          this.deferOrCancelAttempt(id, generation);
         return this.read();
       }
-      const attempt = loginAttemptOf(raw);
       if (!attempt) {
         // 无法识别的回执不能写入状态机；内核可能已创建 attempt，按合法 id 补发取消。
-        const id = attemptIdOf(raw);
-        if (id) void this.request(ClientMethods.platformLoginCancel, { id }).catch(() => {});
+        if (id) this.deferOrCancelAttempt(id, generation);
         this.update({ state: "failed", code: "LOGIN_OPEN_FAILED",
           summary: "官方登录页回执无法识别，请检查本机连接与内核版本后重试" });
         this.closeBrowser();
         return this.read();
       }
+      if (attempt.id) this.deferredCancels.delete(attempt.id);
       if (attempt.state === "saving" && attempt.id) {
         // 内核在已有保存任务时直接返回该 attempt。接管它并继续轮询，
         // 否则「正在验证」永不收敛；保留父窗口让取消动作仍然可达。
@@ -128,11 +136,20 @@ export class PlatformLogin {
       this.createBrowser(parent, generation);
     } catch (error) {
       if (generation === this.generation) {
-        if (this.attempt) void this.request(ClientMethods.platformLoginCancel, { id: this.attempt }).catch(() => {});
+        const attempt = this.attempt;
+        this.attempt = "";
+        if (attempt) this.deferOrCancelAttempt(attempt, generation);
         const failure = loginFailureDetail(error);
         this.update({ state: "failed", code: failure.code ?? "LOGIN_OPEN_FAILED",
           summary: `无法打开官方页面${failure.message ? `：${failure.message}` : ""}，请确认本机连接后重试` });
         this.closeBrowser();
+      } else {
+        this.logFailure("platform login start request failed after cancellation", error);
+      }
+    } finally {
+      if (this.pendingStart === generation) {
+        this.pendingStart = 0;
+        this.flushDeferredCancels();
       }
     }
     return this.read();
@@ -173,7 +190,8 @@ export class PlatformLogin {
     view.webContents.on("did-fail-load", (_event, errorCode, _description, _url, mainFrame) => {
       if (mainFrame && errorCode !== -3 && generation === this.generation && this.status.state === "waiting") {
         this.update({ state: "failed", code: "LOGIN_PAGE_UNAVAILABLE", summary: "官方登录页未能加载，请检查网络后重新打开" });
-        this.closeBrowser();
+        // 与崩溃路径一致：失败状态先落定，再释放内核 attempt 与本地视图。
+        this.cancel();
       }
     });
     view.webContents.on("render-process-gone", (_event, details) => {
@@ -320,31 +338,76 @@ export class PlatformLogin {
     }, 500);
   }
 
+  private claimCancel(attempt: string, generation: number): Promise<unknown> | null {
+    if (this.attempt === attempt) return null;
+    const claimed = this.cancelClaimed.get(attempt);
+    if (claimed !== undefined && claimed >= generation) return null;
+    this.cancelClaimed.set(attempt, generation);
+    return this.request<unknown>(ClientMethods.platformLoginCancel, { id: attempt });
+  }
+
+  /** 旧回执只释放自己对应的 attempt；当前 start 尚在途时先暂存，避免打断新代际接管。 */
+  private deferOrCancelAttempt(attempt: string, originGeneration: number): void {
+    if (this.pendingStart !== 0) {
+      this.deferredCancels.set(attempt, Math.max(this.deferredCancels.get(attempt) ?? 0, originGeneration));
+      return;
+    }
+    void this.claimCancel(attempt, Math.max(originGeneration, this.generation))
+      ?.catch(error => this.logFailure("platform login cancel request failed", error));
+  }
+
+  private flushDeferredCancels(): void {
+    if (this.pendingStart !== 0 || this.deferredCancels.size === 0) return;
+    const pending = [...this.deferredCancels];
+    this.deferredCancels.clear();
+    for (const [attempt, originGeneration] of pending) {
+      void this.claimCancel(attempt, Math.max(originGeneration, this.generation))
+        ?.catch(error => this.logFailure("platform login cancel request failed", error));
+    }
+  }
+
+  private logFailure(message: string, error: unknown): void {
+    const detail = loginFailureDetail(error);
+    const reason = [detail.code, detail.message].filter(Boolean).join("：") || "未知错误";
+    console.warn(message, reason);
+  }
+
   cancel(): PlatformLoginStatus {
-    const wasSaving = this.status.state === "saving";
+    const previous = this.status.state;
+    const wasSaving = previous === "saving";
     const base = wasSaving ? "保存已停止，登录态可能已更新，请手动检查" : "已取消扫码登录";
-    const active = ["opening", "waiting", "saving"].includes(this.status.state);
+    const active = ["opening", "waiting", "saving"].includes(previous);
+    if (!active && !this.attempt && this.pendingStart === 0 && this.deferredCancels.size === 0
+      && !this.parent && !this.view) return this.read();
+    const attempt = this.attempt;
+    if (previous !== "succeeded") this.attempt = "";
     ++this.generation;
     const generation = this.generation;
-    if (this.attempt && this.status.state !== "succeeded") void this.request(ClientMethods.platformLoginCancel, { id: this.attempt }).then(raw => {
+    this.pendingStart = 0;
+    if (active) this.update({ state: "cancelled", summary: base });
+    if (attempt && previous !== "succeeded") void this.claimCancel(attempt, generation)?.then(raw => {
       // 取消到达内核时保存可能已经结束：终态回执优先，不把已保存的登录显示成未知或已取消。
       if (generation !== this.generation) return;
       const settled = this.status.state === "cancelled"
         || (this.status.state === "failed" && TERMINAL_CANCEL_CODES.has(this.status.code ?? ""));
       if (!settled) return;
       const result = loginAttemptOf(raw);
-      if (!result || result.id !== this.attempt) return;
+      if (!result || result.id !== attempt) return;
       // 内核也可能把保存判成平台风控（blocked）：同样是终态，界面上必须显示原因，
       // 不能继续停留在「保存结果未知」。
       if (result.state === "succeeded" || result.state === "failed" || result.state === "blocked") this.update(result);
     }, error => {
       // 取消请求没送达时内核可能仍持有这次登录：界面若只说「已取消」，再次打开会莫名撞上「登录已被占用」。
-      if (this.status.state !== "cancelled" || this.status.summary !== base) return;
-      const detail = loginFailureDetail(error).message;
-      this.update({ state: "cancelled", summary: `${base}${detail ? `，但取消请求未能送达本机内核：${detail}` : "，但取消请求未能送达本机内核"}` });
+      if (generation === this.generation && this.status.state === "cancelled" && this.status.summary === base) {
+        const detail = loginFailureDetail(error).message;
+        this.update({ state: "cancelled", summary: `${base}${detail
+          ? `，但取消请求未能送达本机内核：${detail}` : "，但取消请求未能送达本机内核"}` });
+        return;
+      }
+      this.logFailure("platform login cancel request failed", error);
     });
-    if (active) this.update({ state: "cancelled", summary: base });
     this.closeBrowser();
+    this.flushDeferredCancels();
     return this.read();
   }
 
