@@ -17,7 +17,7 @@ import { readTurnEvent, recordTurnStart, turnNotificationContent } from "./turnN
 import { quitConfirmationContent } from "./quitConfirmation";
 import { normalizeBadgeCount } from "./notificationBadge";
 import { NotificationRegistry } from "./notificationRegistry";
-import { sendToTrustedMainFrame } from "./mainFramePush";
+import { sendToTrustedMainFrame, sendToTrustedMainFrameWhenLoaded } from "./mainFramePush";
 import { ManualStartupCheck, StartupDiagnostics, closeStartupChecks, runStartupCheck, type StartupCheckTarget } from "./startupCheck";
 import { MODEL_ENV_KEYS, modelEnv, validateSettingsInput } from "./modelSettings";
 import { ModelSettingsStore } from "./modelSettingsStore";
@@ -151,11 +151,13 @@ function revealWindow(): BrowserWindow | null {
 
 /** 新窗口加载完成前发送会丢失；等主 frame 加载后再发，preload 会缓存到渲染层挂载时回放。 */
 function sendWhenLoaded(target: BrowserWindow, channel: string, payload: unknown): void {
-  const deliver = (): void => {
-    sendChannel(target, channel, payload);
-  };
-  if (target.webContents.isLoadingMainFrame()) target.webContents.once("did-finish-load", deliver);
-  else deliver();
+  sendToTrustedMainFrameWhenLoaded(
+    target,
+    channel,
+    payload,
+    resolve(__dirname, "../renderer/index.html"),
+    process.env.ELECTRON_RENDERER_URL,
+  );
 }
 
 function sendApprovalFocus(target: BrowserWindow, focus: ApprovalFocusTarget): void {
