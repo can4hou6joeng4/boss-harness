@@ -1,3 +1,10 @@
+## 0.2.0-rc.1276 - 2026-12-18
+
+- 同步 [项目状态](docs/STATUS.md) 的 rc.1275 发布记录与复验范围（[Issue #4717](https://github.com/can4hou6joeng4/boss-harness/issues/4717)）：远程 annotated tag（对象 `a7971435432e6f7ac55e9d3121e4ef2a3f834538`）指向发布提交 `26b73747dd427462c10f9dbc0f9c5819a24827c4`，发布准备见 Issue #4715 / PR #4716，PR 最新 head 八项检查、主干 Build（50223360483）与 Dependency Graph（50223364550）通过。四项资产回下载后与发布构建逐字节一致，`shasum -a 256 -c` 全部通过；wheel / sdist 各 60 项内核源码与独立 `git archive` 归档逐字一致；正式分发包与远程回下载产物分别在全新 Python 3.12.13 隔离环境以 `--no-deps` 安装后报告 `boss-harness 0.2.0rc1275`，禁用模型自检为 `ok=true`、0 错误与仅 1 项预期 `MODEL_DISABLED` 警告；发布提交独立归档内通过 `npm ci`、完整 367 项检查、类型检查与源码构建。验证范围限于源码归档、分发包与离线检查，不代表真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实招聘平台、Windows / Linux 整机或正式安装包验收。
+- 「已具备」补充本批稳定能力：审批截止时间严格 ISO 解析与期限换算溢出防护；上下文回执、分支摘要标识与摘要任务标识按 Unicode 码点校验。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：当前状态同步分支执行 `check_versions.py`、`check_status_stability.py`、`check_docs_links.py`、`check_readme_stability.py`、`check_release_docs.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1276`）、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过。
+- 源码候选更新为 npm `0.2.0-rc.1276` 和 Python `0.2.0rc1276`。本条为发布后状态同步，不代表另一次发布，也不改变运行时行为或协议。
+
 ## 0.2.0-rc.1275 - 2026-12-18
 
 - 准备自实际预发布 [`v0.2.0-rc.1268`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1268) 以来的候选交付，聚合 rc.1269–rc.1274 的六次源码合入：rc.1269 同步 rc.1268 发布状态与复验记录；rc.1270 审批截止时间改为严格 ISO 解析；rc.1271 审批期限换算溢出防护；rc.1272 上下文回执按 Unicode 码点校验字段长度；rc.1273 分支摘要标识按 Unicode 码点校验长度；rc.1274 摘要任务标识按 Unicode 码点校验长度。其中 rc.1270–rc.1274 为 5 项用户可见修复，rc.1269 为发布后状态同步。范围与验收见 [Issue #4715](https://github.com/can4hou6joeng4/boss-harness/issues/4715)。
