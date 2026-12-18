@@ -28,7 +28,7 @@
 
 BOSS Harness 不是把招聘平台包成一个聊天接口，而是把「模型想做什么」与「实际允许做什么」分开：
 
-- **执行与扩展**：固定 14 项工具 allowlist（12 项只读，招聘者打招呼与查看简历需逐次审批），能力发现不会增加权限；招聘动作只以 argv 子进程调用 `boss-agent-cli`。
+- **执行与扩展**：固定 14 项工具 allowlist（12 项只读，招聘者打招呼与查看简历需逐次审批）；这里的 14 项均为业务工具，模型另固定获得 1 个只读内核工具 `read_session_tool_result`，默认审批策略下模型共见 15 个工具，桌面只读会话为 12 个招聘只读工具加该内核工具。能力发现不会增加权限；招聘动作只以 argv 子进程调用 `boss-agent-cli`。
 - **平台动作**：写操作与敏感简历查看逐次审批，结果未知时先核对；不自动翻页、不批量沟通、不绕过平台风控。
 - **会话与证据**：append-only JSONL + SQLite 索引，冻结快照、摘要、分支和导出都保留来源与边界。
 - **资源与隐私**：上下文、附件、工具结果、技能和导出都有显式预算；模型与普通 renderer 不接收平台 Cookie；业务 CLI 的浏览器来源可按进程覆盖，`inherit` 表示不覆盖上游配置。
@@ -37,18 +37,9 @@ BOSS Harness 不是把招聘平台包成一个聊天接口，而是把「模型�
 
 **不适合**：批量投递、批量打招呼、自动绕过验证码 / 风控，或把未发布源码候选当作生产安装包。
 
-## 界面预览
+## 界面
 
-<p align="center">
-  <img src="docs/images/home.png" alt="首页：从招聘任务模板开始" width="48%">
-  <img src="docs/images/recents.png" alt="最近聊天：从上次停下的地方继续" width="48%">
-</p>
-<p align="center">
-  <img src="docs/images/session-approval.png" alt="会话中的敏感操作审批与文件变更摘要" width="48%">
-  <img src="docs/images/skills.png" alt="技能与工具：工作区技能与招聘任务模板" width="48%">
-</p>
-
-截图来自浏览器预览模式，使用仓库内置示例数据；不含真实候选人、招聘记录、凭据或本机路径。桌面从源码启动后的实际界面与连接状态一致，从源码启动见[快速开始](#快速开始)。
+桌面工作台包含首页、最近聊天、会话、技能与工具等视图；交互与限制见[桌面交互指南](docs/DESKTOP_GUIDE.md)。界面会继续迭代，这里不使用示例数据截图描述当前能力。
 
 ## 先找到你要的入口
 
@@ -57,7 +48,7 @@ BOSS Harness 不是把招聘平台包成一个聊天接口，而是把「模型�
 | 只安装已发布的 Python 内核 | [安装已发布的内核](#安装已发布的内核) |
 | 从源码启动桌面并完成第一次只读查询 | [从源码启动桌面](#从源码启动桌面) → [试跑一条任务](#试跑一条任务) |
 | 了解桌面交互与故障提示 | [桌面交互指南](docs/DESKTOP_GUIDE.md) → [使用指南](docs/USER_GUIDE.md) |
-| 配置 OpenAI、Anthropic 或无模型模式 | [模型与运行时配置](#模型与运行时配置) → [使用指南](docs/USER_GUIDE.md) |
+| 配置 OpenAI Responses、Anthropic Messages 或无模型模式 | [模型与运行时配置](#模型与运行时配置) → [使用指南](docs/USER_GUIDE.md) |
 | 评估查询范围、权限和隐私边界 | [安全边界](#安全边界) → [内核与业务契约参考](docs/TECHNICAL_REFERENCE.md) |
 | 接入自定义工具或参与贡献 | [模块与扩展](#模块与扩展) → [贡献与交付约定](CONTRIBUTING.md) |
 
@@ -88,7 +79,7 @@ uv pip install --python .venv/bin/python './完整文件名.whl'
 
 ### 从源码启动桌面
 
-桌面需要 Node.js 24+ 与本仓库依赖；macOS 上还需要 macOS 13 或更高版本，这是当前 Electron 运行时的最低系统要求，不是独立 Python 内核 wheel 的要求。只验证桌面能否连接本地内核，不需要安装招聘 CLI 或登录；使用招聘工具前再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)配置 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli)（其 README 提供安装命令）。先退出正在运行的桌面实例，再克隆并进入仓库根目录：
+桌面需要 Node.js 24+、Python 3.10+ 与本仓库依赖；macOS 上还需要 macOS 13 或更高版本（Electron 44 起的最低要求，具体版本以桌面包配置与锁文件为准），这不是独立 Python 内核 wheel 的要求。Windows / Linux 的桌面启动与界面尚未在真实系统验收；开发检查只核对平台分支返回值。`npm ci` 不会通过 postinstall 自动下载 Electron 运行时，`npx install-electron --no` 需要联网从官方源下载并校验。只验证桌面能否连接本地内核，不需要安装招聘 CLI 或登录；使用招聘工具前再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)配置 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli)（其 README 提供安装命令）。先退出正在运行的桌面实例，再克隆并进入仓库根目录：
 
 ```sh
 git clone https://github.com/can4hou6joeng4/boss-harness.git
@@ -109,6 +100,8 @@ BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/sta
 
 自检出现 `MODEL_DISABLED` 属于预期结果。确认报告没有错误后再启动桌面，看到已连接本地 Harness 即完成验证。`none` 只禁用模型，招聘 CLI 仍可运行，首次验证到连接成功为止。也可以让编码 Agent 按 [SETUP.md](SETUP.md) 协助安装、自检与首次启动。
 
+招聘 CLI 兼容基线与自检：本项目已对照 `boss-agent-cli` 4.0.0（固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`）核对 argv 调用与七键 JSON 信封（`ok`、`schema_version`、`command`、`data`、`pagination`、`error`、`hints`）。适配只经子进程 argv，不 import 上游模块；当前接受 `schema_version` 1.0 与 2.0 及其退出码。`--check` 只发现可执行文件，不运行 CLI、查询版本或核对登录，所以自检通过不代表上游版本匹配或平台可用。实际调用遇到未知 `schema_version`、操作名或退出码不符时，以 `CLI_CONTRACT_ERROR` 结束该调用并暂停回合，提示核对上游版本；这表示契约不匹配，不代表操作已经执行。更完整的核对记录见 [UPSTREAM.md](UPSTREAM.md)。
+
 ## 试跑一条任务
 
 桌面启动并完成上游 CLI 配置后，可以按下面的顺序从只读入口开始：
@@ -116,11 +109,11 @@ BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/sta
 1. 确保 `boss-agent-cli` 已安装，并按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)确认本项目能找到其可执行文件。
 2. 输入 `/tools`，查看上游当前提供的能力目录；它不是本地授权清单，实际可调用范围仍受 Harness allowlist 限制。
 3. 输入 `/search Python`，确认上游 CLI 和工作区连接正常。
-4. 要试用自然语言搜索，先按[模型配置来源](docs/USER_GUIDE.md#模型配置来源)配置 OpenAI 或 Anthropic，再用对应的 `BOSS_HARNESS_PROVIDER` 重新启动桌面。例如，配置 OpenAI 后运行 `BOSS_HARNESS_PROVIDER=openai npm run dev`，再输入 `上海 Python，20–50K，3–5 年，本科，先看第一页`。
+4. 要试用自然语言搜索，先按[模型配置来源](docs/USER_GUIDE.md#模型配置来源)配置 OpenAI Responses 或 Anthropic Messages 线路，再用对应的 `BOSS_HARNESS_PROVIDER` 重新启动桌面。例如，配置 OpenAI 后运行 `BOSS_HARNESS_PROVIDER=openai npm run dev`，再输入 `上海 Python，20–50K，3–5 年，本科，先看第一页`。
 5. 回合运行中发送新消息，选择转向当前回合，或将它排到当前回合结束后的队列。
 6. 按 `⌘⇧K` 打开「运行状态」，核对内核线路、并发与保留回合、待审批调用、工具与模型目录。更多界面行为见[桌面交互指南](docs/DESKTOP_GUIDE.md)。
 
-桌面新建的会话固定使用只读工具策略：`boss_hr_greet` 与 `boss_hr_resume` 不在工具清单中，也不会出现打招呼或简历查看的审批卡。逐次审批只出现在以审批策略创建的会话中，创建方式与桌面展示见[桌面会话的执行权限](docs/USER_GUIDE.md#桌面会话的执行权限)。
+桌面新建的会话固定使用只读工具策略：`boss_hr_greet` 与 `boss_hr_resume` 不在工具清单中，模型看到 12 个招聘只读工具加 `read_session_tool_result`，也不会出现打招呼或简历查看的审批卡。默认审批策略的会话包含 14 个招聘工具加该内核工具，共 15 个；逐次审批只出现在以审批策略创建的会话中，创建方式与桌面展示见[桌面会话的执行权限](docs/USER_GUIDE.md#桌面会话的执行权限)。
 
 <details>
 <summary>展开：这条搜索请求经过了什么</summary>
@@ -155,7 +148,7 @@ boss-agent-cli 查询指定逻辑页
 | 让每个回合带上项目约定 | 从工作区 `.boss-harness/CONTEXT.md`（兼容 `.boss-cli/CONTEXT.md`）读取有界、只读的常驻说明，每回合重新读取；内容作为上下文，不授予或扩大工具权限。 |
 | 读取较大的附件与工具结果 | 超出响应预算的正文不整份返回，改按游标分段读回；引用绑定内容摘要，内容变化时拒绝混用版本。 |
 | 核对用量与任务归属 | 用量面板按回合、摘要任务与合计展示 provider 上报；`task/read` 只读查询回合、队列或摘要任务的持久状态，不恢复也不重放任务。 |
-| 在不同模型线路间切换 | OpenAI Responses、Anthropic Messages 和 `none` 共享同一套回合与工具契约。 |
+| 在不同模型线路间切换 | OpenAI Responses-compatible、Anthropic Messages-compatible 和 `none` 共享同一套回合与工具契约；不支持 Chat Completions。 |
 | 在桌面里观察与管理 | Electron / React 工作台显示回合、工具、队列和上下文状态，并提供技能选择、会话归档删除与脱敏导出。 |
 | 在桌面里持续工作 | 窗口位置与尺寸跨启动恢复；渲染进程崩溃时有限次自动重载，之后显示无脚本诊断页；窗口不在前台时，待审批请求与较久回合结束会通过系统通知提醒。 |
 
@@ -166,7 +159,7 @@ boss-agent-cli 查询指定逻辑页
 ```mermaid
 flowchart LR
     U[桌面工作台<br/>Electron / React] <-->|stdio JSON-RPC| H[Agent Harness<br/>Python]
-    H --> M[OpenAI / Anthropic / none]
+    H --> M[OpenAI Responses / Anthropic Messages / none]
     H --> G[工具 allowlist<br/>审批与暂停门禁]
     G -->|argv 子进程| B[boss-agent-cli<br/>招聘平台接入]
     H --> S[JSONL + SQLite + 快照]
@@ -184,7 +177,7 @@ flowchart LR
 
 ## 安全边界
 
-数据离开本机只经过两条路径：当前配置的模型线路（OpenAI、Anthropic 或你配置的兼容端点）会收到完成回合与摘要所需的上下文，包括系统提示、消息（含附件正文）、工具定义与结果、工作区常驻说明及摘要任务内容，`none` 线路不调用模型；招聘工具经本机 `boss-agent-cli` 按其自身登录状态与浏览器来源访问平台。平台登录使用隔离分区，Cookie 只在登录流程内交给上游 CLI，模型与普通 renderer 不接收。会话记录、附件文件与界面偏好保存在本机状态目录与浏览器存储；本仓库代码不包含遥测、崩溃上报或自动更新检查，也不会向其他服务上传这些内容。
+数据离开本机只经过两条路径：当前配置的模型线路（OpenAI Responses-compatible 或 Anthropic Messages-compatible 端点；不支持 Chat Completions）会收到完成回合与摘要所需的上下文，包括系统提示、消息（含附件正文）、工具定义与结果、工作区常驻说明及摘要任务内容，`none` 线路不调用模型；招聘工具经本机 `boss-agent-cli` 按其自身登录状态与浏览器来源访问平台。平台登录使用隔离分区，Cookie 只在登录流程内交给上游 CLI，模型与普通 renderer 不接收。会话记录、附件文件与界面偏好保存在本机状态目录与浏览器存储；本仓库代码不包含遥测、崩溃上报或自动更新检查，也不会向其他服务上传这些内容。
 
 - 读取职位或沟通列表不会自动回复、投递、导出简历或翻页；招聘者打招呼与查看候选人简历需要逐次审批，桌面新建的只读会话不包含这两个工具。简历查看在上游声明为 `effect: unknown`，可能消耗查看额度，中断或结果未知时应先核对平台状态。
 - 超时、断连或持久化异常可能使外部操作处于结果未知状态；内核会暂停并要求先核对，不自动重放。
@@ -214,7 +207,7 @@ flowchart LR
 
 **没有模型 Key 可以做什么？**
 
-使用 `none` 可以做本地自检、查看工具目录并执行只读命令；`none` 只禁用模型，不禁止招聘 CLI 或平台网络。自然语言回合需要配置 OpenAI、Anthropic 或其他兼容线路。
+使用 `none` 可以做本地自检、查看工具目录并执行只读命令；`none` 只禁用模型，不禁止招聘 CLI 或平台网络。自然语言回合需要配置 OpenAI Responses-compatible 或 Anthropic Messages-compatible 线路。
 
 **支持哪些招聘平台和账号？**
 
@@ -238,7 +231,9 @@ flowchart LR
 
 ## 模型与运行时配置
 
-桌面默认使用 OpenAI Responses，通过 `BOSS_HARNESS_PROVIDER` 可选择 `openai`、`anthropic` 或 `none`，设为 `auto` 与不设置等价；空值或只有空白时按默认 `openai` 处理。
+桌面默认使用 OpenAI Responses-compatible 线路，通过 `BOSS_HARNESS_PROVIDER` 可选择 `openai`、`anthropic` 或 `none`，设为 `auto` 与不设置等价；空值或只有空白时按默认 `openai` 处理。
+
+真实模型线路只有 OpenAI Responses-compatible 与 Anthropic Messages-compatible 两类，不支持 Chat Completions；Codex profile 的 `wire_api` 不是 `responses` 时会被拒绝，不能只改标识来适配只支持 Chat Completions 的服务。
 
 | 场景 | 配置入口 |
 | --- | --- |
@@ -299,11 +294,12 @@ git diff --check
 BOSS Harness is an agent harness for recruiting tasks: a desktop workbench that connects model turns, recruiting tools, and recoverable sessions into one bounded workflow. Recruiting actions always run through the separately installed `boss-agent-cli` subprocess; this repository owns the execution loop, context, sessions, approvals, and the Electron shell.
 
 - **Architecture**: Electron + React + TypeScript desktop shell, a Python ≥ 3.10 kernel, and a stdio JSON-RPC `0.2.0` process boundary. The shell does not import kernel code.
-- **Requirements**: Node.js 24+ for the desktop source build; on macOS, the current Electron runtime requires macOS 13 or later. This desktop requirement does not apply to the standalone Python kernel wheel.
+- **Requirements**: Node.js 24+ for the desktop source build; on macOS, Electron 44+ requires macOS 13 or later (see the desktop package and lock file for the pinned version). This desktop requirement does not apply to the standalone Python kernel wheel. Windows / Linux desktop startup and rendering have not been validated on real systems.
+- **Source setup**: install Node.js 24+, Python 3.10+ (3.12 recommended), `uv`, and the repository dependencies; `npm ci` does not download the Electron runtime, so `npx install-electron --no` must fetch and verify it over the network. Then run `uv venv --python 3.12 .venv`, `uv pip install --python .venv/bin/python -e ./harness`, and launch with `BOSS_HARNESS_PROVIDER=none npm run dev`. The Chinese [Quick start](#快速开始) has the full first-run commands; this overview is not a complete installation guide.
 - **Execution**: streaming turns, steering / follow-up queues, per-action approvals and stop, append-only JSONL history with SQLite indexing, context budgets and compaction tasks, bounded read-only workspace instructions re-read every turn, durable restore, branch-aware session state, and explicit turn continuation behind a read-only precheck (completed tools are not re-run; new writes still require per-call approval).
-- **Safety boundary**: 14 allowlisted tools (12 read-only plus two actions—greeting and resume viewing—that require approval on every call); capability discovery never grants permissions; the business CLI browser source can be overridden per process via `BOSS_HARNESS_BROWSER_SOURCE`; neither the model nor the workbench renderer receives platform cookies.
+- **Safety boundary**: 14 allowlisted tools (12 read-only plus two actions—greeting and resume viewing—that require approval on every call) form the business allowlist. The model also always receives one read-only kernel tool, `read_session_tool_result`, so it sees 15 tools under the default approval policy; new desktop sessions are read-only and expose the 12 recruiting read-only tools plus that kernel tool. Capability discovery never grants permissions; the business CLI browser source can be overridden per process via `BOSS_HARNESS_BROWSER_SOURCE`; neither the model nor the workbench renderer receives platform cookies.
 - **Data flow**: data leaves the machine along only two paths — the configured model route receives the context needed for a turn or summary (system prompt, messages including attachment text, tool definitions and results, workspace instructions, and summary jobs), and recruiting tools reach the platform through the local `boss-agent-cli`, which uses its own login state and browser source. Session records, attachment files, and UI preferences stay in local state directories and browser storage; the repository code contains no telemetry, crash reporting, or update checks.
-- **Model routes**: OpenAI Responses (Codex or an explicit endpoint), Anthropic Messages, or `none`, sharing the same turn and tool contract. `none` disables the model only; recruiting CLI commands can still run.
+- **Model routes**: OpenAI Responses-compatible endpoints (Codex or an explicit endpoint), Anthropic Messages-compatible endpoints, or `none`, sharing the same turn and tool contract. Chat Completions is not supported. `none` disables the model only; recruiting CLI commands can still run.
 - **Desktop**: the renderer reaches the main process only through a single `window.boss` preload bridge over host-validated IPC, under a local-only CSP. The workbench shows the persistent turn queue, workspace skills and auto-compaction settings; platform login runs in an isolated browser partition and session export is sanitized.
 - **Isolated desktop profile**: set `BOSS_HARNESS_USER_DATA_DIR` to an existing writable absolute directory before launch to place window state, saved model settings and Chromium storage under one chosen `userData` / `sessionData` directory without reading or migrating the normal profile. Leaving it unset or blank keeps normal startup and legacy adoption; invalid paths or conflicts with `--user-data-dir` / `--session-data` exit before the app opens instead of falling back.
 - **Design notes**: the kernel follows Pi's agent-harness / durable design ideas but implements this project's recruiting safety contract independently. A read-only review log of external reference repositories is kept in [UPSTREAM.md](UPSTREAM.md); those projects are not upstreams and their links do not imply endorsement.
