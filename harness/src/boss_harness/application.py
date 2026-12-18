@@ -695,12 +695,12 @@ class ApplicationService:
                 not isinstance(name, str) or len(name) > 200 for name in opt_out):
             raise ValueError("客户端能力声明无效")
         bridge_description = self._bridge_description()
-        self._bidirectional = bidirectional and protocol == PROTOCOL_VERSION
-        self._protocol = protocol
-        self.server.opt_out_notifications = frozenset(opt_out)
-        self._state = "initializing" if protocol == PROTOCOL_VERSION else "ready"
+        event_cursor = self.sessions.latest_event_cursor()
+        opt_out_notifications = frozenset(opt_out)
+        bidirectional_enabled = bidirectional and protocol == PROTOCOL_VERSION
+        next_state = "initializing" if protocol == PROTOCOL_VERSION else "ready"
         anthropic = self.config.provider == "anthropic"
-        return {"serverName": "boss-harness", "serverVersion": __version__, "protocolVersion": protocol,
+        result = {"serverName": "boss-harness", "serverVersion": __version__, "protocolVersion": protocol,
             "capabilities": {"bidirectionalRequests": True, "eventReplay": True,
                              "pagination": True, "parallelThreads": True,
                              "durableApprovals": True, "explicitTurnContinuation": True,
@@ -722,7 +722,12 @@ class ApplicationService:
                 "thinking": dict(self.config.thinking) if anthropic and self.config.thinking else None,
                 "serverSideFallback": anthropic and self.config.server_side_fallback},
             "approval": {"requiredTools": sorted(self.approval_required), "timeoutSeconds": self.approval_timeout},
-            "eventCursor": self.sessions.latest_event_cursor()}
+            "eventCursor": event_cursor}
+        self._bidirectional = bidirectional_enabled
+        self._protocol = protocol
+        self.server.opt_out_notifications = opt_out_notifications
+        self._state = next_state
+        return result
 
     def _bridge_description(self) -> dict:
         try:
