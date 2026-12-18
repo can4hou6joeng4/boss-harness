@@ -1175,7 +1175,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                             checked={approvalSubmission.remember[item.id] || false}
                             onChange={e => approvalSubmission.setRemember(item.id, e.target.checked)}
                           />
-                          <span>{item.approval.consequential ? "对外操作需要逐次确认" : "本次会话记住选择"}</span>
+                          <span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>
                         </label>
 
                         <div className="approval-actions">

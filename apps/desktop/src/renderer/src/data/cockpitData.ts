@@ -364,7 +364,7 @@ export function ownerStateLabel(state: RuntimeResourceOwner["state"]): string {
 
 /** 内核 config/read 的固定策略取值；未知取值原样标注，新内核新增策略时不会显示错标签。 */
 const APPROVAL_POLICY_LABELS: Record<string, string> = {
-  "each-consequential-call": "每次对外操作逐次批准",
+  "each-consequential-call": "敏感查看与需审批操作逐次确认",
 };
 const STEERING_MODE_LABELS: Record<string, string> = {
   all: "全部转向消息一次投递",

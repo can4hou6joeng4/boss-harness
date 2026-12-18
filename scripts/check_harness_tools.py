@@ -15,6 +15,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSER = ROOT / "apps/desktop/src/renderer/src/shell/Composer.tsx"
 COCKPIT = ROOT / "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
+COCKPIT_DATA = ROOT / "apps/desktop/src/renderer/src/data/cockpitData.ts"
+CONVERSATION = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 TOOLS_SOURCE = ROOT / "harness/src/boss_harness/tools/boss_cli.py"
 PROCESS_IO_SOURCE = ROOT / "harness/src/boss_harness/process_io.py"
 CONTEXT_SOURCE = ROOT / "harness/src/boss_harness/context.py"
@@ -110,12 +112,20 @@ UI_ACCESS_FRAGMENTS = (
         "只读工具无需批准，敏感查看与需审批操作逐次批准。",
         "{toolAccessLabel(tool)}",
     )),
+    (COCKPIT_DATA, (
+        '"each-consequential-call": "敏感查看与需审批操作逐次确认",',
+    )),
+    (CONVERSATION, (
+        '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>',
+    )),
 )
 UI_ACCESS_STALE = (
     "可读取职位与履历",
     "服务端禁止对外写操作",
     "写操作仍会逐次请求批准",
     "写操作逐次批准",
+    "每次对外操作逐次批准",
+    "对外操作需要逐次确认",
     'tool.readOnly ? "只读" : "写操作"',
 )
 #: 数据目录与自检口径一致：去除首尾空白，空值或仅空白视为未设置。
@@ -396,7 +406,7 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
                              + "、".join(missing))
         stale = [fragment for fragment in UI_ACCESS_STALE if fragment in text]
         if stale:
-            raise ValueError(f"{path.name} 仍把敏感查看归为只读或写操作：" + "、".join(stale))
+            raise ValueError(f"{path.name} 仍把敏感查看归为只读、写操作或对外操作：" + "、".join(stale))
     process_io_source = PROCESS_IO_SOURCE.read_text(encoding="utf-8")
     missing = [fragment for fragment in PROCESS_IO_FRAGMENTS if fragment not in process_io_source]
     if missing:
