@@ -393,11 +393,12 @@ _INLINE_ESCAPES = str.maketrans({
     "~": "\\~",
     "|": "\\|",
 })
+_SINGLE_LINE_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def _inline_text(value: Any) -> str:
     """Escape inline Markdown delimiters in a single line of platform/user-supplied text."""
-    return _code_text(value).translate(_INLINE_ESCAPES)
+    return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value)).translate(_INLINE_ESCAPES)
 
 
 def _inline_code(value: Any) -> str:
@@ -1022,7 +1023,7 @@ def _render_unit(unit: dict, view_log: bool) -> str:
         if unit["failureCode"]:
             meta.append(f"失败 / 恢复原因：{_inline_code(unit['failureCode'])}")
         if unit["compactionPolicy"]:
-            meta.extend(_compaction_facts(unit["compactionPolicy"]))
+            meta.extend(_inline_text(fact) for fact in _compaction_facts(unit["compactionPolicy"]))
         if unit["skillIds"]:
             meta.append("本回合技能：" + "、".join(_inline_code(item) for item in unit["skillIds"]))
         lines.append("- " + "；".join(meta))
