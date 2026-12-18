@@ -170,17 +170,101 @@ def _normalize_block(lines: list[str], *, folded: bool) -> str:
     return "\n".join(dedented).strip("\n")
 
 
+def _next_yaml_line(
+        lines: list[str], start: int) -> tuple[int, int, str] | None:
+    for index in range(start, len(lines)):
+        cleaned = _strip_yaml_comment(lines[index]).rstrip()
+        if not cleaned:
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        return index, indent, cleaned[indent:]
+    return None
+
+
+def _is_explicit_yaml_indicator(content: str, indicator: str) -> bool:
+    return content == indicator or (
+        content.startswith(indicator) and content[1:2].isspace()
+    )
+
+
+def _parse_explicit_block_entry(
+        lines: list[str],
+        line_index: int,
+        key_indent: int,
+        key_text: str,
+) -> tuple[str | None, str, int]:
+    next_index = line_index + 1
+    if key_text:
+        key: str | None = _unquote_yaml(key_text)
+    else:
+        key_parts: list[str] = []
+        while True:
+            following = _next_yaml_line(lines, next_index)
+            if following is None:
+                next_index = len(lines)
+                break
+            following_index, following_indent, following_content = following
+            if following_indent <= key_indent:
+                next_index = following_index
+                break
+            key_parts.append(_unquote_yaml(following_content))
+            next_index = following_index + 1
+        key = " ".join(key_parts) if key_parts else None
+    if key is None:
+        return None, "", next_index
+    following = _next_yaml_line(lines, next_index)
+    if following is None:
+        return key, "", len(lines)
+    following_index, following_indent, following_content = following
+    if (following_indent != key_indent
+            or not _is_explicit_yaml_indicator(following_content, ":")):
+        return key, "", next_index
+    value = following_content[1:].strip()
+    next_index = following_index + 1
+    if value:
+        return key, value, next_index
+    value_line = _next_yaml_line(lines, next_index)
+    if value_line is None:
+        return key, "", len(lines)
+    value_index, value_indent, value_content = value_line
+    if value_indent <= key_indent:
+        return key, "", next_index
+    if (_is_explicit_yaml_indicator(value_content, "?")
+            or value_content == "-"
+            or value_content.startswith("- ")
+            or _split_mapping_entry(value_content) is not None):
+        return key, "", next_index
+    return key, value_content, value_index + 1
+
+
+def _read_block_scalar(
+        lines: list[str], start: int, *, owner_indent: int, folded: bool
+) -> tuple[str, int]:
+    body: list[str] = []
+    index = start
+    while index < len(lines):
+        raw = lines[index]
+        if not raw.strip():
+            body.append("")
+            index += 1
+            continue
+        body_indent = len(raw) - len(raw.lstrip(" "))
+        if body_indent <= owner_indent:
+            break
+        body.append(raw)
+        index += 1
+    return _normalize_block(body, folded=folded), index
+
+
 def _yaml_entries(text: str) -> list[_YamlEntry]:
     lines = text.splitlines()
     entries: list[_YamlEntry] = []
     index = 0
     while index < len(lines):
-        cleaned = _strip_yaml_comment(lines[index]).rstrip()
-        if not cleaned:
-            index += 1
-            continue
-        indent = len(cleaned) - len(cleaned.lstrip(" "))
-        content = cleaned[indent:]
+        line = _next_yaml_line(lines, index)
+        if line is None:
+            break
+        line_index, indent, content = line
         sequence = content == "-" or content.startswith("- ")
         if sequence:
             remainder = content[1:]
@@ -190,29 +274,49 @@ def _yaml_entries(text: str) -> list[_YamlEntry]:
         else:
             key_indent = indent
             mapping = content
+        next_index = line_index + 1
+        block = None
+        if _is_explicit_yaml_indicator(mapping, "?"):
+            key, value, next_index = _parse_explicit_block_entry(
+                lines, line_index, key_indent, mapping[1:].strip()
+            )
+            if _is_block_scalar(value):
+                block, next_index = _read_block_scalar(
+                    lines,
+                    next_index,
+                    owner_indent=key_indent,
+                    folded=value.startswith(">"),
+                )
+            entries.append(
+                _YamlEntry(indent, key_indent, sequence, key, value, block)
+            )
+            index = next_index
+            continue
+        if sequence and mapping.startswith("{") and mapping.endswith("}"):
+            flow_pairs = _parse_flow_mapping_pairs(mapping)
+            if flow_pairs is not None:
+                entries.append(
+                    _YamlEntry(indent, key_indent, True, None, "", None)
+                )
+                entries.extend(
+                    _YamlEntry(key_indent, key_indent, False, key, value, None)
+                    for key, value in flow_pairs
+                )
+                index = next_index
+                continue
         parsed = _split_mapping_entry(mapping) if mapping else None
         if parsed is None:
             key, value = None, mapping
         else:
             key, value = parsed
-        block = None
-        next_index = index + 1
         if _is_block_scalar(value):
             owner_indent = indent if sequence and parsed is None else key_indent
-            body: list[str] = []
-            folded = value.startswith(">")
-            while next_index < len(lines):
-                raw = lines[next_index]
-                if not raw.strip():
-                    body.append("")
-                    next_index += 1
-                    continue
-                body_indent = len(raw) - len(raw.lstrip(" "))
-                if body_indent <= owner_indent:
-                    break
-                body.append(raw)
-                next_index += 1
-            block = _normalize_block(body, folded=folded)
+            block, next_index = _read_block_scalar(
+                lines,
+                next_index,
+                owner_indent=owner_indent,
+                folded=value.startswith(">"),
+            )
         entries.append(_YamlEntry(indent, key_indent, sequence, key, value, block))
         index = next_index
     return entries
@@ -252,7 +356,7 @@ def _split_flow_items(text: str) -> list[str] | None:
     start = 0
     quote: str | None = None
     escaped = False
-    depth = 0
+    stack: list[str] = []
     index = 0
     while index < len(text):
         char = text[index]
@@ -272,38 +376,57 @@ def _split_flow_items(text: str) -> list[str] | None:
         elif char in {"'", '"'}:
             quote = char
         elif char in "[{":
-            depth += 1
+            stack.append(char)
         elif char in "]}":
-            depth -= 1
-            if depth < 0:
+            expected = "{" if char == "}" else "["
+            if not stack or stack.pop() != expected:
                 return None
-        elif char == "," and depth == 0:
+        elif char == "," and not stack:
             parts.append(text[start:index])
             start = index + 1
         index += 1
-    if quote is not None or depth != 0:
+    if quote is not None or stack:
         return None
     parts.append(text[start:])
     return [part.strip() for part in parts if part.strip()]
 
 
-def _parse_flow_mapping(value: str) -> dict[str, list[str]] | None:
+def _parse_flow_mapping_pairs(
+        value: str) -> list[tuple[str, str]] | None:
     value = value.strip()
     if not (value.startswith("{") and value.endswith("}")):
         return None
     inner = value[1:-1].strip()
     if not inner:
-        return {}
+        return []
     parts = _split_flow_items(inner)
     if parts is None:
         return None
-    mapping: dict[str, list[str]] = {}
+    pairs: list[tuple[str, str]] = []
     for part in parts:
+        explicit = _is_explicit_yaml_indicator(part, "?")
+        if explicit:
+            part = part[1:].strip()
+            if not part:
+                return None
         parsed = _split_mapping_entry(part, flow=True)
         if parsed is None:
+            if explicit:
+                pairs.append((_unquote_yaml(part), ""))
+                continue
             return None
         key, item_value = parsed
-        mapping.setdefault(key, []).append(_unquote_yaml(item_value))
+        pairs.append((key, _unquote_yaml(item_value)))
+    return pairs
+
+
+def _parse_flow_mapping(value: str) -> dict[str, list[str]] | None:
+    pairs = _parse_flow_mapping_pairs(value)
+    if pairs is None:
+        return None
+    mapping: dict[str, list[str]] = {}
+    for key, item_value in pairs:
+        mapping.setdefault(key, []).append(item_value)
     return mapping
 
 
@@ -386,13 +509,15 @@ def _check_dependency_review_item(
                 break
             children.append(entry)
         child_indent = min(
-            (entry.key_indent for entry in children if entry.key is not None),
+            (entry.key_indent for entry in children),
             default=None,
         )
         if child_indent is not None:
             for entry in children:
-                if entry.key is None or entry.key_indent != child_indent:
+                if entry.key_indent != child_indent:
                     continue
+                if entry.key is None:
+                    return ["dependency-review 的 with 含无法解析的映射项"]
                 value = (
                     entry.block if entry.block is not None
                     else _unquote_yaml(entry.value)
@@ -404,8 +529,11 @@ def _check_dependency_review_item(
 def _dependency_review_problems(workflows: list[str]) -> list[str]:
     problems: list[str] = []
     found = 0
+    unparsed = 0
     for text in workflows:
-        for item, parent_path in _sequence_items(_yaml_entries(text)):
+        entries = _yaml_entries(text)
+        parsed_references = 0
+        for item, parent_path in _sequence_items(entries):
             if (len(parent_path) != 3 or parent_path[0] != "jobs"
                     or parent_path[2] != "steps"):
                 continue
@@ -414,9 +542,24 @@ def _dependency_review_problems(workflows: list[str]) -> list[str]:
                 if not action.startswith("actions/dependency-review-action@"):
                     continue
                 found += 1
+                parsed_references += 1
                 problems.extend(_check_dependency_review_item(item, uses_entry))
+        references = 0
+        for entry in entries:
+            references += entry.value.count("actions/dependency-review-action@")
+            if entry.key is not None:
+                references += entry.key.count("actions/dependency-review-action@")
+            if entry.key == "uses" and entry.block is not None:
+                references += entry.block.count(
+                    "actions/dependency-review-action@"
+                )
+        unparsed += max(0, references - parsed_references)
     if found == 0:
         problems.append("工作流缺少 actions/dependency-review-action 步骤")
+    elif unparsed:
+        problems.append(
+            f"dependency-review 存在无法可靠解析的引用：{unparsed} 处"
+        )
     return problems
 
 
@@ -466,6 +609,36 @@ def _dependency_review_self_check() -> int:
     )
     checked += _expect_value(
         len(_dependency_review_problems([flow])), 0, "依赖审查 flow 映射"
+    )
+    flow_step = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - {uses: actions/dependency-review-action@v5, "
+        f'with: {{allow-licenses: "{allowed}", '
+        "fail-on-severity: high}}\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([flow_step])), 0, "依赖审查 flow 步骤"
+    )
+    explicit_keys = (
+        f'          ? allow-licenses\n          : "{allowed}"\n'
+        "          ? fail-on-severity\n          : high\n"
+        "          ? license-check\n          : true\n"
+        "          ? vulnerability-check\n          : true\n"
+    )
+    explicit_key_step = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - uses: actions/dependency-review-action@v5\n"
+        "        with:\n"
+        + explicit_keys
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([explicit_key_step])),
+        0,
+        "依赖审查显式映射键",
     )
     explicit_checks = (
         f"          allow-licenses: {allowed}\n"
@@ -568,6 +741,36 @@ def _dependency_review_self_check() -> int:
         problems(
             f"          allow-licenses: {allowed}\n"
             "          fail-on-severity: high\n"
+            "          ? license-check\n"
+            "          : false\n"
+        ),
+        1,
+        "依赖审查显式键关闭许可证检查",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
+            "          ? vulnerability-check\n"
+            "          : false\n"
+        ),
+        1,
+        "依赖审查显式键关闭漏洞检查",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
+            "          ? warn-only\n"
+            "          : true\n"
+        ),
+        1,
+        "依赖审查显式键绕过开关",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
+            "          fail-on-severity: high\n"
             "          deny-licenses: GPL-3.0\n"
         ),
         1,
@@ -602,6 +805,28 @@ def _dependency_review_self_check() -> int:
         len(_dependency_review_problems([flow_warn_only])),
         1,
         "依赖审查 flow 映射绕过开关",
+    )
+    flow_step_warn_only = workflow(valid_with) + (
+        "      - {uses: actions/dependency-review-action@v5, "
+        f'with: {{allow-licenses: "{allowed}", '
+        "fail-on-severity: high, warn-only: true}}\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([flow_step_warn_only])),
+        1,
+        "依赖审查 flow 步骤绕过开关",
+    )
+    unparsed_flow_reference = workflow(valid_with) + (
+        "      - {uses: actions/dependency-review-action@v5, with: {\n"
+        f'          allow-licenses: "{allowed}",\n'
+        "          fail-on-severity: high,\n"
+        "          warn-only: true\n"
+        "        }}\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([unparsed_flow_reference])),
+        1,
+        "依赖审查未解析 flow 引用失败关闭",
     )
     misplaced_env = (
         "jobs:\n"
