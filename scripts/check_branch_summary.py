@@ -280,6 +280,67 @@ def _active_entries_checks() -> int:
     return checked
 
 
+def _damaged_leaf_tree_checks() -> int:
+    """损坏叶指针必须让回合树沿用上一个有效叶，与分支投影保持一致。"""
+    checked = 0
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            thread_id = store.create("损坏叶回合树")["id"]
+            store.append(thread_id, Entry(
+                type="item", id="u1",
+                payload={"kind": "userMessage", "turnId": "turn-a", "text": "A"}))
+            store.append(thread_id, Entry(
+                type="turn", payload={"turnId": "turn-a", "status": "completed"}))
+            store.append(thread_id, Entry(
+                type="item", id="u2",
+                payload={"kind": "userMessage", "turnId": "turn-b", "text": "B"}))
+            store.append(thread_id, Entry(
+                type="turn", payload={"turnId": "turn-b", "status": "completed"}))
+            for target in ("u1", "missing", 123):
+                store.append(thread_id, Entry(
+                    type="leaf", payload={"targetId": target}))
+            store.append(thread_id, Entry(
+                type="item", id="u3",
+                payload={"kind": "userMessage", "turnId": "turn-c", "text": "C"}))
+            store.append(thread_id, Entry(
+                type="turn", payload={"turnId": "turn-c", "status": "completed"}))
+            entries = store.read_entries(thread_id)
+            if SessionStore._turn_tree(entries) != (
+                    {"turn-a": None, "turn-b": "turn-a", "turn-c": "turn-b"},
+                    ["turn-a", "turn-b", "turn-c"]):
+                raise ValueError("损坏叶记录不得打断旧叶之后的线性回合链")
+            checked += 1
+            branches = store.list_branches(thread_id)
+            if (branches["turnCount"], [item["turnId"] for item in branches["endpoints"]]) != (
+                    3, ["turn-c"]):
+                raise ValueError("损坏叶后分支列表必须只保留真实端点")
+            checked += 1
+            endpoint = branches["endpoints"][0]
+            if ((endpoint["depth"], endpoint["forkTurnId"], endpoint["branchTurnId"],
+                 endpoint["branchInputPreview"], endpoint["inputPreview"],
+                 endpoint["isLeaf"], endpoint["containsLeaf"], endpoint["selectable"])
+                    != (3, None, "turn-a", "A", "C", True, True, True)):
+                raise ValueError("损坏叶后分支端点的深度、首回合或预览与线性链不一致")
+            checked += 1
+            abandoned = store.abandoned_branch(thread_id, "turn-a")
+            if abandoned != {"fromTurnId": "turn-c", "targetTurnId": "turn-a",
+                             "commonTurnId": "turn-a",
+                             "abandonedTurnIds": ["turn-b", "turn-c"]}:
+                raise ValueError("损坏叶后被放弃回合与共同祖先必须沿用有效叶链")
+            checked += 1
+            branch_turns = [turn["turnId"] for turn in store.list_branch_turns(thread_id)["turns"]]
+            leaf = store.read_leaf(thread_id)
+            if (branch_turns, leaf["leafTurnId"], leaf["activeTurnIds"]) != (
+                    ["turn-a", "turn-b", "turn-c"], "turn-c",
+                    ["turn-a", "turn-b", "turn-c"]):
+                raise ValueError("分支列表与被放弃回合必须与当前分支读取使用同一位置")
+            checked += 1
+        finally:
+            store.close()
+    return checked
+
+
 def check_branch_summary() -> int:
     source = _read(SESSION)
     abandoned = _region(source, "def abandoned_branch(")
@@ -311,7 +372,7 @@ def check_branch_summary() -> int:
     if summary.count("MAX_BRANCH_SUMMARY_CHARS") != 1:
         raise ValueError(f"{SESSION} 的摘要长度上限必须唯一")
     checked += 1
-    return checked + _behavior_checks() + _active_entries_checks()
+    return checked + _behavior_checks() + _active_entries_checks() + _damaged_leaf_tree_checks()
 
 
 def main() -> int:

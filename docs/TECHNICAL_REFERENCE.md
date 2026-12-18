@@ -323,7 +323,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_application_branches.py`
 
-`scripts/check_application_branches.py` 在临时工作区与状态目录中真实构造 `ApplicationService`（`provider=none`），用分支指针移动与 `append_branch_summary` 构造真实分叉后核对分支读取入口：`thread/branches/list` 的空投影与分叉后两个端点（`isLeaf` / `containsLeaf` / `forkTurnId` / `branchTurnId` / `selectable` / 输入预览）、`limit=1` 首页与游标续读次页、参数 / 游标 / 上限 / 未知线程拒绝；`thread/branchSummary/read` 的 15 项投影（正文、来源、标签、公共回合、摘要标识与时间）、参数 / 多余键 / 未知线程拒绝，未知条目与日志中的普通条目都返回 -32011 与 `BRANCH_SUMMARY_NOT_FOUND`。结构部分按源码顺序固定两个 handler 的参数校验、扫描与返回路径。共 29 项结构、21 项行为。
+`scripts/check_application_branches.py` 在临时工作区与状态目录中真实构造 `ApplicationService`（`provider=none`），用分支指针移动与 `append_branch_summary` 构造真实分叉后核对分支读取入口：`thread/branches/list` 的空投影与分叉后两个端点（`isLeaf` / `containsLeaf` / `forkTurnId` / `branchTurnId` / `selectable` / 输入预览）、`limit=1` 首页与游标续读次页、参数 / 游标 / 上限 / 未知线程拒绝；`thread/branchSummary/read` 的 15 项投影（正文、来源、标签、公共回合、摘要标识与时间）、参数 / 多余键 / 未知线程拒绝，未知条目与日志中的普通条目都返回 -32011 与 `BRANCH_SUMMARY_NOT_FOUND`。另在真实 `ApplicationService` 的线性链中插入指向普通条目、未知条目与非字符串目标的损坏叶记录，核对 `thread/branches/list` 只保留真实端点，深度 / 分叉点 / 分支首回合 / 预览与 `thread/turns/list?view=branch` 的当前位置一致。结构部分按源码顺序固定两个 handler 的参数校验、扫描与返回路径。共 29 项结构、24 项行为。
 
 ### `check_application_usage.py`
 
@@ -877,11 +877,11 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_branch_projection.py`
 
-`scripts/check_branch_projection.py` 核对分支投影 `_active_entries` 的条目归属规则：没有任何 leaf 记录时原样返回输入，不复制或重排；有 leaf 时逐条记下追加时的投影尾部，路径只由该尾部回溯推导，绝不读取写入方 `parentId`；leaf 目标缺失、不是字符串、未知或不是回合时按缺失处理并沿用上一个有效叶，不整段失败；条目编号重复必须立即拒绝。迟到修订按 owner 跟随所属回合，其余条目按是否在路径上保留；`attachment` / `thread_info` / `queue` 属于会话级状态跨分支保留，回合、阶段与工具批次按 `turnId` / `taskId` 归属筛选，上下文编辑按目标条目 owner、摘要检查点按 `throughTurnId` 筛选，未知类型丢弃。脚本另用合成条目实际执行分支投影（15 项行为场景）：无叶原样返回同一对象、按追加尾部回溯而不使用伪造 `parentId`、被放弃回合的各类型条目与迟到修订按 owner 保留或丢弃、会话级状态跨分支保留、未知类型丢弃、损坏 / 缺失叶目标沿用有效叶或回到空路径，以及重复编号拒绝。检查不读取或写入本机真实状态目录。
+`scripts/check_branch_projection.py` 核对分支投影 `_active_entries` 的条目归属规则：没有任何 leaf 记录时原样返回输入，不复制或重排；有 leaf 时逐条记下追加时的投影尾部，路径只由该尾部回溯推导，绝不读取写入方 `parentId`；leaf 目标缺失、不是字符串、未知或不是回合时按缺失处理并沿用上一个有效叶，不整段失败；条目编号重复必须立即拒绝。迟到修订按 owner 跟随所属回合，其余条目按是否在路径上保留；`attachment` / `thread_info` / `queue` 属于会话级状态跨分支保留，回合、阶段与工具批次按 `turnId` / `taskId` 归属筛选，上下文编辑按目标条目 owner、摘要检查点按 `throughTurnId` 筛选，未知类型丢弃。脚本另用合成条目实际执行分支投影（16 项行为场景）：无叶原样返回同一对象、按追加尾部回溯而不使用伪造 `parentId`、被放弃回合的各类型条目与迟到修订按 owner 保留或丢弃、会话级状态跨分支保留、未知类型丢弃、损坏 / 缺失叶目标沿用有效叶或回到空路径、回合间损坏叶不打断后续回合链，以及重复编号拒绝。检查不读取或写入本机真实状态目录。
 
 ### `check_item_ownership.py`
 
-`scripts/check_item_ownership.py` 核对条目归属 `_item_owners` 与回合树 `_turn_tree` 的推导规则。归属按修订目标优先、仅非 `running` 工具调用回退读取 `parentId`、显式 `turnId` 优先于回退与活动回合推导；重复条目编号保留首个归属，无归属条目挂起到下一个新回合，非法 `turnId` 跳过；`running` 回合设活动归属，终态只在活动回合匹配时清空。回合树先经 `_active_entries` 校验，`known` 只收合法标识符回合，叶记录按目标映射尾部，父回合取追加时尾部且自父回合记为无，非回合条目推进尾部并记录条目尾部后返回父回合表与首次出现顺序。反向断言：归属区域只允许旧版工具调用回退读一次 `entry.get("parentId")`，不得从 `payload` 读取；回合树必须恰好校验一次投影且完全不读 `parentId`。脚本并构造 entries 直接调用两个入口（70 项）：归属覆盖显式回合、`running` 活动回合、挂起收割、跨回合修订继承、非 `running` 工具调用回退、`running` 不回退、重复编号、无归属、终态清空、非法回合号与重复回合；回合树覆盖父回合链、条目推进尾部、任务 / 批次归属、未知归属跳过与重复回合不重复入列。检查不读取会话文件或执行分支投影。
+`scripts/check_item_ownership.py` 核对条目归属 `_item_owners` 与回合树 `_turn_tree` 的推导规则。归属按修订目标优先、仅非 `running` 工具调用回退读取 `parentId`、显式 `turnId` 优先于回退与活动回合推导；重复条目编号保留首个归属，无归属条目挂起到下一个新回合，非法 `turnId` 跳过；`running` 回合设活动归属，终态只在活动回合匹配时清空。回合树先经 `_active_entries` 校验，`known` 只收合法标识符回合，叶目标只能是 `null` 或此前已出现的回合记录：合法叶切换尾部，损坏叶（未知、非字符串或普通条目 id）沿用上一个有效尾，父回合取追加时尾部且自父回合记为无，非回合条目推进尾部并记录条目尾部后返回父回合表与首次出现顺序。反向断言：归属区域只允许旧版工具调用回退读一次 `entry.get("parentId")`，不得从 `payload` 读取；回合树必须恰好校验一次投影且完全不读 `parentId`；损坏叶校验块只能 `continue`，不得重置尾部，且回合记录登记只出现一次。脚本并构造 entries 直接调用两个入口（80 项）：归属覆盖显式回合、`running` 活动回合、挂起收割、跨回合修订继承、非 `running` 工具调用回退、`running` 不回退、重复编号、无归属、终态清空、非法回合号与重复回合；回合树覆盖父回合链、条目推进尾部、任务 / 批次归属、未知归属跳过、重复回合不重复入列、合法叶切换尾部、回合间损坏叶沿用有效尾与空叶目标回到根。检查不读取会话文件或执行分支投影。
 
 ### `check_branch_list.py`
 
@@ -901,11 +901,11 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 ### `check_branch_summary.py`
 
-`scripts/check_branch_summary.py` 核对被放弃分支的推导、摘要写入与当前分支条目读取：`abandoned_branch` 先读条目与回合树，目标回合必须存在（`None` 除外），以目标祖先链为界从旧叶回溯到共同祖先（不含）并反转成时间顺序，返回 `fromTurnId` / `targetTurnId` / `commonTurnId` / `abandonedTurnIds`；`append_branch_summary` 校验摘要为 1–32000 字符且非纯空白，在锁与索引事务内从最后一条叶记录反向扫描并核对请求的 `leafEntryId`，其后不得已有回合或摘要，摘要只追加一次并绑定 `leafEntryId`，先执行提交回调再重建索引。反向断言：叶记录只能反向扫描；摘要只追加一次；长度上限只出现一次。`read_active_entries` 直接投影 `_active_entries`：无叶记录原样返回，损坏叶指针按缺失跳过，重复编号以「会话条目编号重复，无法投影分支」拒绝，按追加顺序而非写入方 `parentId` 回溯 path，条目按归属回合过滤，`attachment` / `thread_info` / `queue` 会话级条目跨分支保留，叶记录自身不返回。脚本构造轻量替身直接调用 `abandoned_branch`，并用临时 `SessionStore` 覆盖当前分支投影：线性链回退、原地目标、目标为空、分叉共同祖先、无叶记录、空树、目标不存在与固定结果字段；无叶时保持原条目顺序，`set_leaf` 后只保留目标分支的回合与条目、被放弃回合条目与叶记录不出现、会话级条目保留、叶后摘要沿 path 保留，损坏叶指针忽略并沿用上一个有效叶，有叶时重复编号拒绝而无叶时同数据原样返回。总项数 72。检查不执行摘要写入。
+`scripts/check_branch_summary.py` 核对被放弃分支的推导、摘要写入与当前分支条目读取：`abandoned_branch` 先读条目与回合树，目标回合必须存在（`None` 除外），以目标祖先链为界从旧叶回溯到共同祖先（不含）并反转成时间顺序，返回 `fromTurnId` / `targetTurnId` / `commonTurnId` / `abandonedTurnIds`；`append_branch_summary` 校验摘要为 1–32000 字符且非纯空白，在锁与索引事务内从最后一条叶记录反向扫描并核对请求的 `leafEntryId`，其后不得已有回合或摘要，摘要只追加一次并绑定 `leafEntryId`，先执行提交回调再重建索引。反向断言：叶记录只能反向扫描；摘要只追加一次；长度上限只出现一次。`read_active_entries` 直接投影 `_active_entries`：无叶记录原样返回，损坏叶指针按缺失跳过，重复编号以「会话条目编号重复，无法投影分支」拒绝，按追加顺序而非写入方 `parentId` 回溯 path，条目按归属回合过滤，`attachment` / `thread_info` / `queue` 会话级条目跨分支保留，叶记录自身不返回。脚本构造轻量替身直接调用 `abandoned_branch`，并用临时 `SessionStore` 覆盖当前分支投影：线性链回退、原地目标、目标为空、分叉共同祖先、无叶记录、空树、目标不存在与固定结果字段；无叶时保持原条目顺序，`set_leaf` 后只保留目标分支的回合与条目、被放弃回合条目与叶记录不出现、会话级条目保留、叶后摘要沿 path 保留，损坏叶指针忽略并沿用上一个有效叶，有叶时重复编号拒绝而无叶时同数据原样返回；另在线性链中途写入指向普通条目、未知条目与非字符串目标的损坏叶记录，核对 `_turn_tree`、`list_branches` 端点深度 / 首回合 / 预览、`abandoned_branch` 共同祖先与放弃列表、`list_branch_turns` 与 `read_leaf` 全部沿用有效叶。总项数 77。检查不执行摘要写入。
 
 ### `check_branch_material.py`
 
-`scripts/check_branch_material.py` 核对被放弃分支摘要材料的冻结规则：`branch_summary_material` 必须基于调用方固定的完整记录（缺省时读全量、不得只取当前分支），用 `abandoned_branch` 推导放弃回合；空放弃列表以「目标回合不会放弃任何回合」拒绝，放弃集合内任何运行中条目以「被放弃分支仍有未收尾条目」拒绝；条目投影剥离供应商续接签名、排除已被上下文编辑剔除的条目，并对工具调用附加只读执行注解；无条目时以「被放弃分支没有可摘要的条目」拒绝；只读头部与 `{"abandonedBranch", "items"}` 固定 JSON 之后，元数据合并分支字段、实际条目数与 SHA-256 来源摘要。反向断言完整记录读取、空放弃 / 未收尾 / 无条目三处拒绝、排除过滤与摘要计算各一次，且不得使用 `_active_entries`。行为对照（21 项）用临时 `SessionStore` 真实切换分支：放弃回合与共同祖先、来源摘要格式 / 计算 / 确定性、只读头部与 JSON 内容、空目标的放弃链、同叶与未知目标拒绝、未收尾条目拒绝、无条目拒绝、排除编辑后仅保留未排除条目、全部排除拒绝、固定旧快照仍拒绝而固定新快照成功、续接签名剥离与工具执行注解。它在 Source build 中运行，只使用临时目录，不调用模型。
+`scripts/check_branch_material.py` 核对被放弃分支摘要材料的冻结规则：`branch_summary_material` 必须基于调用方固定的完整记录（缺省时读全量、不得只取当前分支），用 `abandoned_branch` 推导放弃回合；空放弃列表以「目标回合不会放弃任何回合」拒绝，放弃集合内任何运行中条目以「被放弃分支仍有未收尾条目」拒绝；条目投影剥离供应商续接签名、排除已被上下文编辑剔除的条目，并对工具调用附加只读执行注解；无条目时以「被放弃分支没有可摘要的条目」拒绝；只读头部与 `{"abandonedBranch", "items"}` 固定 JSON 之后，元数据合并分支字段、实际条目数与 SHA-256 来源摘要。反向断言完整记录读取、空放弃 / 未收尾 / 无条目三处拒绝、排除过滤与摘要计算各一次，且不得使用 `_active_entries`。行为对照（23 项）用临时 `SessionStore` 真实切换分支：放弃回合与共同祖先、来源摘要格式 / 计算 / 确定性、只读头部与 JSON 内容、空目标的放弃链、同叶与未知目标拒绝、未收尾条目拒绝、无条目拒绝、排除编辑后仅保留未排除条目、全部排除拒绝、固定旧快照仍拒绝而固定新快照成功、续接签名剥离与工具执行注解，以及回合间损坏叶后仍把线性链上所有被放弃回合（含中间回合）的条目纳入摘要材料。它在 Source build 中运行，只使用临时目录，不调用模型。
 
 ### `check_item_projection.py`
 

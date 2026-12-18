@@ -249,6 +249,22 @@ def _behavior_checks() -> int:
             ("completed", True, True), "工具执行注解")
         checked += _expect_value(
             "summaryExecutionStatus" in none_payload["items"][0], False, "非工具条目无注解")
+
+        damaged = _seed(store, "损坏叶")
+        store.append(damaged, Entry(type="leaf", payload={"targetId": "i1"}))
+        store.append(damaged, Entry(type="leaf", payload={"targetId": "missing"}))
+        store.append(damaged, Entry(type="turn", payload={"turnId": "t3", "status": "running"}))
+        store.append(damaged, Entry(
+            type="item", id="i3", payload={"kind": "userMessage", "text": "第三轮"}))
+        store.record_turn(damaged, "t3", "completed")
+        damaged_meta, damaged_source = service.branch_summary_material(damaged, "t1")
+        _, damaged_payload = _source_payload(damaged_source)
+        checked += _expect_value(
+            (damaged_meta["fromTurnId"], damaged_meta["commonTurnId"],
+             damaged_meta["abandonedTurnIds"], damaged_meta["sourceItemCount"]),
+            ("t3", "t1", ["t2", "t3"], 2), "损坏叶放弃链")
+        checked += _expect_value(
+            [item["id"] for item in damaged_payload["items"]], ["i2", "i3"], "损坏叶摘要条目")
     return checked
 
 
