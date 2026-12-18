@@ -3533,11 +3533,12 @@ class ApplicationService:
                     candidates.append((ordinal, str(entry.get("id", "")),
                                        "completed_tool_batch" if completed_call_count else "user_input"))
 
+            has_inherited_boundary = source.get("continuedFromTurnId") is not None
             inherited_boundary_id = source.get("continuationBoundaryEntryId")
             inherited_boundary_digest = source.get("continuationBoundaryDigest")
             inherited_boundary_kind = source.get("continuationBoundaryKind")
             inherited_call_count = source.get("continuationCompletedToolCalls", 0)
-            if source.get("continuedFromTurnId") is not None:
+            if has_inherited_boundary:
                 if (not isinstance(inherited_boundary_id, str)
                         or not isinstance(inherited_boundary_digest, str)
                         or re.fullmatch(r"[a-f0-9]{64}", inherited_boundary_digest) is None
@@ -3572,6 +3573,10 @@ class ApplicationService:
                 return fail("CONTINUATION_BOUNDARY_INVALID", "没有可验证的模型请求或工具结果边界。")
 
             boundary_ordinal, boundary_entry_id, boundary_kind = max(candidates, key=lambda candidate: candidate[0])
+            if has_inherited_boundary:
+                if completed_call_count == 0:
+                    boundary_kind = inherited_boundary_kind
+                completed_call_count += inherited_call_count
             steering_items = [item for item in source_items if item.get("kind") == "userMessage"
                               and item.get("source") == "steering"]
             orphaned = []
