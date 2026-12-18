@@ -1,3 +1,10 @@
+## 0.2.0-rc.1307 - 2026-12-18
+
+- CLI 收尾共享单一截止时间并加固管道轮询（[Issue #4806](https://github.com/can4hou6joeng4/boss-harness/issues/4806)，[PR #4854](https://github.com/can4hou6joeng4/boss-harness/pull/4854)）：`BoundedProcessOutput` 在 POSIX 真实管道上切换为非阻塞，并以 `select.poll` 轮询替代受 `FD_SETSIZE` 限制的选择接口，支持高编号 fd 并能以 50 ms 可中断窗口响应中止；`BossCliTool` 在取消、超时、输出超限、输入输出异常、子进程退出后后代持有管道及正常退出收尾路径共享同一条单调截止时间，`join` / `settled` / `abort` 区分「线程已停止」与「已确认收尾」，POSIX 上逃逸到新会话的后代继续持有管道时在共享 1 秒收尾期限内中止 I/O 线程并返回「CLI 收尾未确认」或「收尾未确认」，不再解析未完成缓冲或声称已关闭。非 POSIX 回退为直接子进程终止与阻塞 I/O，不保证终止后代或打断阻塞线程，也不在无线程泄漏断言范围内；Windows / 非 POSIX 实际行为未在本机验证。
+- 回归与文档：`scripts/check_process_io.py` 扩至 105 项，覆盖 fd ≥ 1104 高编号真实管道端到端读写、多流共享截止时间、真实管道背压阻塞下 `abort()` 后线程退出且 `settled()` 仍为假等场景；`scripts/check_boss_cli_call.py` 扩至 152 项结构、105 项行为，覆盖同进程组后代持有管道后的进程组收尾，以及 POSIX 逃逸后代在正常退出、取消、超时与溢出四条路径上的及时返回、未确认文案、进程组退出与无线程泄漏。同步收紧 `docs/TECHNICAL_REFERENCE.md` 的轮询、共享截止时间及非 POSIX 回退说明；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_process_io.py`（105 项）、`scripts/check_boss_cli_call.py`（152 项结构、105 项行为）、`scripts/check_harness_tools.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；未在本地执行完整 `npm run check`、`npm run typecheck` 与 `npm run build`，交由 PR CI 验收。未验证 Windows / 非 POSIX 行为，未调用真实招聘 CLI 或真实平台。
+- 源码候选更新为 npm `0.2.0-rc.1307` 和 Python `0.2.0rc1307`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1306 - 2026-12-18
 
 - 增加不入模型历史的 `model_attempt` 模型尝试审计条目（[Issue #4794](https://github.com/can4hou6joeng4/boss-harness/issues/4794)，[PR #4853](https://github.com/can4hou6joeng4/boss-harness/pull/4853)）：在 `_stream_round` 结算有界审计条目，记录 `turnId`、最终请求指纹、尝试序号、provider / model、`success` / `retry` / `error` / `aborted` / `incomplete`、`stopReason`、`outputObserved`、脱敏错误（300 码点截断）、耗时、可选 usage、`assistantItemId` 与全局事件 `eventId`；单轮最多保留最近 32 条。全局 `model/retryStarted` / `model/retryEnded` 仍为事件源，保留重试错误脱敏、退避中取消不伪造记录与请求前取消不建档；`model_attempt` 不进入模型历史、`read_items()` 或 `model_usage` 请求计数，fork、分支投影、归属与冻结快照按 `turnId` 跟随所属回合，JSON / Markdown / HTML 导出经固定字段白名单重新脱敏与截断。同步 [技术参考](docs/TECHNICAL_REFERENCE.md) 契约与检查说明；README 保持稳定事实与导航，不追加版本更新说明。
