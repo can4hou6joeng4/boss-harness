@@ -376,8 +376,8 @@ export function validateHarnessRequest(payload: unknown): { method: string; para
 
 /**
  * Renderer request for the main-process save flow; only these fields reach `thread/export`.
- * Plaintext tool results require `acknowledgePlaintext: true` here as well, so a renderer that skipped
- * its own confirmation step still cannot export plaintext.
+ * `acknowledgePlaintext` is only the renderer checkbox state for UX; the main process always asks
+ * for its own native confirmation before exporting tool-result plaintext.
  */
 export function validateSessionExportRequest(payload: unknown): SessionExportSaveRequest {
   const allowed = new Set(["threadId", "view", "format", "includeToolResults", "acknowledgePlaintext"]);
@@ -387,8 +387,7 @@ export function validateSessionExportRequest(payload: unknown): SessionExportSav
     (payload.view !== "log" && payload.view !== "branch") ||
     (payload.format !== "markdown" && payload.format !== "json" && payload.format !== "html") ||
     typeof payload.includeToolResults !== "boolean" ||
-    (payload.acknowledgePlaintext !== undefined && typeof payload.acknowledgePlaintext !== "boolean") ||
-    (payload.includeToolResults && payload.acknowledgePlaintext !== true)) {
+    (payload.acknowledgePlaintext !== undefined && typeof payload.acknowledgePlaintext !== "boolean")) {
     throw new Error("invalid session export request");
   }
   return { threadId: payload.threadId, view: payload.view, format: payload.format, includeToolResults: payload.includeToolResults,

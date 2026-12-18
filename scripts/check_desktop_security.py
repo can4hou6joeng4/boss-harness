@@ -387,12 +387,23 @@ def _check_preload_imports() -> int:
 SESSION_EXPORT_FRAGMENTS = (
     "trustedSender(event)",
     "validateSessionExportRequest(payload)",
+    "dialog.showMessageBox(parent, sessionExportPlaintextConfirmationContent())",
+    "if (prompt.response !== 1) return { saved: false, canceled: true };",
     "validateThreadExportResponse(response, request)",
     "writeSessionExport(choice.filePath, exported.content)",
     "basename(choice.filePath)",
     "createDirectory",
     "showOverwriteConfirmation",
 )
+SESSION_EXPORT_CONFIRMATION_FRAGMENTS = (
+    'type: "warning"',
+    'message: "确认导出包含工具结果明文？"',
+    'buttons: ["取消", "仍要包含明文"]',
+    "defaultId: 0,",
+    "cancelId: 0,",
+    "noLink: true,",
+)
+SESSION_EXPORT_CONFIRMATION_SOURCE = "apps/desktop/src/main/sessionExportConfirmation.ts"
 
 
 PROCESS_BOUNDARIES = (
@@ -519,7 +530,23 @@ def _check_session_export() -> int:
     missing = [fragment for fragment in SESSION_EXPORT_FRAGMENTS if fragment not in body]
     if missing:
         raise ValueError("session-export:save 处理器缺少：" + "、".join(missing))
-    return len(SESSION_EXPORT_FRAGMENTS)
+    confirmation = _main_text("sessionExportConfirmation.ts")
+    missing = [fragment for fragment in SESSION_EXPORT_CONFIRMATION_FRAGMENTS if fragment not in confirmation]
+    if missing:
+        raise ValueError("sessionExportConfirmation.ts 缺少：" + "、".join(missing))
+    # 原生确认必须在请求内核导出与进入保存流程之前；renderer 的 acknowledgePlaintext 不得挡在确认前。
+    confirmation_at = body.find("dialog.showMessageBox(parent, sessionExportPlaintextConfirmationContent())")
+    export_at = body.find('response = await host.request("thread/export"')
+    save_at = body.find("dialog.showSaveDialog(")
+    if confirmation_at < 0 or export_at < 0 or save_at < 0 or not confirmation_at < export_at < save_at:
+        raise ValueError("session-export:save 必须先完成原生明文确认，再请求内核导出并进入保存流程")
+    before_confirmation = body[:confirmation_at]
+    if re.search(r"\b(?:request|payload)\.acknowledgePlaintext\b", before_confirmation):
+        raise ValueError("session-export:save 不得把 renderer 的 acknowledgePlaintext 当作独立安全边界")
+    security = _main_text("security.ts")
+    if "payload.includeToolResults && payload.acknowledgePlaintext !== true" in security:
+        raise ValueError("validateSessionExportRequest 不得以 acknowledgePlaintext 作为明文导出的独立安全边界")
+    return len(SESSION_EXPORT_FRAGMENTS) + len(SESSION_EXPORT_CONFIRMATION_FRAGMENTS) + 3
 
 
 def _channel_diff(label: str, expected: set[str], actual: set[str]) -> str:

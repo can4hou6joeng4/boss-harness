@@ -21,6 +21,7 @@ import { sendToTrustedMainFrame, sendToTrustedMainFrameWhenLoaded } from "./main
 import { ManualStartupCheck, StartupDiagnostics, closeStartupChecks, runStartupCheck, type StartupCheckTarget } from "./startupCheck";
 import { MODEL_ENV_KEYS, modelEnv, validateSettingsInput } from "./modelSettings";
 import { ModelSettingsStore } from "./modelSettingsStore";
+import { sessionExportPlaintextConfirmationContent } from "./sessionExportConfirmation";
 
 function findRepoRoot(start: string): string {
   let current = resolve(start);
@@ -414,6 +415,16 @@ function registerIPC(): void {
     if (exportInFlight) throw new Error("another session export is in progress");
     exportInFlight = true;
     try {
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      if (!parent || parent.isDestroyed()) throw new Error("export parent was closed");
+      // 包含工具结果明文必须由主进程独立确认：renderer 自报的 acknowledgePlaintext 只是界面状态，
+      // 不能替代这里的原生风险确认。默认按钮与 Esc 都取消；取消时不请求内核导出，也不进入保存流程。
+      if (request.includeToolResults) {
+        const prompt = await dialog.showMessageBox(parent, sessionExportPlaintextConfirmationContent());
+        if (prompt.response !== 1) return { saved: false, canceled: true };
+        if (!host) throw new Error("harness host is not attached");
+        if (parent.isDestroyed()) throw new Error("export parent was closed");
+      }
       let response: unknown;
       try {
         response = await host.request("thread/export", { threadId: request.threadId, view: request.view,
@@ -425,8 +436,6 @@ function registerIPC(): void {
         throw error;
       }
       const exported = validateThreadExportResponse(response, request);
-      const parent = BrowserWindow.fromWebContents(event.sender);
-      if (!parent || parent.isDestroyed()) throw new Error("export parent was closed");
       const filter = request.format === "markdown" ? { name: "Markdown", extensions: ["md"] }
         : request.format === "html" ? { name: "HTML", extensions: ["html"] } : { name: "JSON", extensions: ["json"] };
       const choice = await dialog.showSaveDialog(parent, {
