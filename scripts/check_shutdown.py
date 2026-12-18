@@ -40,6 +40,7 @@ from boss_harness.ownership import StateDirectoryOwner  # noqa: E402
 from boss_harness.rpc import JsonRpcServer, RpcError  # noqa: E402
 from boss_harness.session import Entry  # noqa: E402
 from boss_harness.shutdown import TrackedAbort, join_until  # noqa: E402
+from boss_harness.snapshot_store import SnapshotBuilder  # noqa: E402
 
 ENVIRONMENT_PREFIXES = ("BOSS_HARNESS_", "BOSS_CLI_", "ANTHROPIC_")
 GATE_SECONDS = 10
@@ -110,6 +111,8 @@ APPLICATION_FRAGMENTS = (
     "else min(self._shutdown_deadline, deadline))",
     "self._shutdown_preparing += 1",
     "self.runtimes.cancel_all(interrupt=False)",
+    "self.snapshots.on_idle = self._close_application_resources_if_idle",
+    "or not self.snapshots.closed or self.snapshots.has_active_builds()",
     # 先派发所有取消，再触碰可能阻塞的中止钩子；期间准入保持冻结。
     "self.connections.prepare_close()\n            self.connections.request_stop_aborts()\n"
     "            self._request_compaction_aborts()\n            self.runtimes.request_stop_aborts()",
@@ -121,7 +124,7 @@ APPLICATION_FRAGMENTS = (
     "join_until(follow_up_workers, deadline)",
     'self.events.emit_until("kernel/shutdown", {"state": "stopping"}, deadline=deadline)',
     "self.lifecycle_hooks.close(deadline)",
-    "self.snapshots.close()",
+    "self.snapshots.close(deadline=deadline)",
 )
 TAIL_FRAGMENTS = (
     # 登记在运行时锁内完成：等待方每轮的快照不会与之交错。
@@ -155,6 +158,7 @@ DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "关闭内核时，应用先冻结准入，并为业务回合、摘要任务和连接检查统一置位取消，再异步分发各自的中止。所有 worker 与 abort 共享同一个最多两秒的等待期限"),
     (TECHNICAL_REFERENCE, "`turn/interrupt` 和 `context/compact/abort` 返回的是取消请求确认，不表示 worker 或供应商连接已经退出。"),
     (TECHNICAL_REFERENCE, "摘要任务让出会话之后，终态事件、队列通知与后续唤醒仍由原线程写完：这段收尾不占用会话"),
+    (TECHNICAL_REFERENCE, "冻结快照构建计入同一等待期限；关闭存储会失效并等待在途构建真正退出后再清理文件"),
     (USER_GUIDE, "「停止并退出」会中断运行中的回合"),
 )
 
@@ -454,6 +458,175 @@ def _close_window(outcome: dict) -> str:
     return "按期限返回"
 
 
+def _state_owner_free(state: Path) -> bool:
+    try:
+        owner = StateDirectoryOwner(state)
+    except OSError:
+        return False
+    owner.close()
+    return True
+
+
+@contextmanager
+def _snapshot_kernel(directory: str, entered: threading.Event, release: threading.Event):
+    root = Path(directory)
+    (root / "workspace").mkdir()
+    state = root / "state"
+    server = JsonRpcServer()
+    server._out = io.StringIO()
+    service = ApplicationService(server, state, ModelConfig(provider="none", model="none"), None,
+                                 workspace=root / "workspace")
+    original_build = SnapshotBuilder.build
+
+    def gated_build(self, source, size, live, cancelled, keep_ids=None):
+        entered.set()
+        if not release.wait(GATE_SECONDS):
+            raise ValueError("快照构建闸门超时")
+        return original_build(self, source, size, live, cancelled, keep_ids)
+
+    try:
+        service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
+                               "protocolVersion": "0.2.0"})
+        service.on_initialized(None)
+        thread_id = service.on_thread_start({})["thread"]["id"]
+        service.sessions.append(thread_id, Entry(type="item", payload={
+            "kind": "userMessage", "text": "你好"}))
+        with patch.object(SnapshotBuilder, "build", gated_build):
+            yield service, state, thread_id
+    finally:
+        release.set()
+        service.close()
+
+
+def _snapshot_wait_checks() -> int:
+    """关闭在期限内等到在途快照构建真正退出，再清理并释放状态目录。"""
+    checked = 0
+    with TemporaryDirectory(ignore_cleanup_errors=True) as directory, _clean_environment(directory):
+        entered, release = threading.Event(), threading.Event()
+        with _snapshot_kernel(directory, entered, release) as (service, state, thread_id):
+            outcome: list[object] = []
+            cleanup_entered, cleanup_release = threading.Event(), threading.Event()
+            original_cleanup = service.snapshots._cleanup_closed_locked
+
+            def gated_cleanup() -> bool:
+                cleanup_entered.set()
+                if not cleanup_release.wait(GATE_SECONDS):
+                    raise ValueError("冻结快照清理闸门超时")
+                return original_cleanup()
+
+            service.snapshots._cleanup_closed_locked = gated_cleanup
+
+            def read_snapshot() -> None:
+                try:
+                    outcome.append(service.on_thread_read({"threadId": thread_id, "snapshot": True}))
+                except BaseException as error:
+                    outcome.append(error)
+
+            reader = threading.Thread(target=read_snapshot, name="snapshot-reader", daemon=True)
+            reader.start()
+            _await(entered, "冻结快照构建")
+            close_result: dict = {}
+
+            def close() -> None:
+                started = time.monotonic()
+                service.close()
+                close_result.update(seconds=time.monotonic() - started,
+                                    free=_state_owner_free(state))
+
+            closer = threading.Thread(target=close, name=CLOSER, daemon=True)
+            closer.start()
+            deadline = time.monotonic() + GATE_SECONDS
+            while time.monotonic() < deadline and not service.snapshots.closed:
+                time.sleep(0.005)
+            checked += _expect_value(service.snapshots.closed, True, "关闭进入快照关闭")
+            closer.join(0.1)
+            blocked = closer.is_alive()
+            held = not _state_owner_free(state)
+            release.set()
+            cleanup_arrived = cleanup_entered.wait(GATE_SECONDS)
+            during_cleanup = (
+                (service.snapshots.has_active_builds(), _state_owner_free(state))
+                if cleanup_arrived else None)
+            if cleanup_arrived:
+                service._close_application_resources_if_idle()
+            after_idle_probe = (
+                (service.snapshots.has_active_builds(), _state_owner_free(state))
+                if cleanup_arrived else None)
+            cleanup_release.set()
+            reader.join(GATE_SECONDS)
+            closer.join(GATE_SECONDS)
+            checked += _expect_value(blocked, True, "关闭等待快照构建退出")
+            checked += _expect_value(held, True, "构建活动期间不释放状态目录")
+            checked += _expect_value(cleanup_arrived, True, "关闭进入快照清理")
+            checked += _expect_value(during_cleanup, (True, False),
+                                     "清理期间保留快照与状态目录所有权")
+            checked += _expect_value(after_idle_probe, (True, False),
+                                     "清理期间空闲回调不回收状态目录")
+            checked += _expect_value(reader.is_alive(), False, "快照构建线程退出")
+            checked += _expect_value(closer.is_alive(), False, "关闭线程退出")
+            checked += _expect_value(
+                bool(outcome) and isinstance(outcome[0], ValueError)
+                and str(outcome[0]) == "会话快照已因删除或关闭而取消", True,
+                "关闭取消快照构建")
+            checked += _expect_value(close_result.get("free"), True, "关闭返回时释放状态目录")
+            checked += _expect_value(list(service.snapshots.root.glob(".*.building")), [],
+                                     "关闭无临时残留")
+            checked += _expect_value(list(service.snapshots.root.glob("*.sqlite")), [],
+                                     "关闭无快照残留")
+    return checked
+
+
+def _snapshot_deadline_checks() -> int:
+    """构建超过共享期限：关闭照常返回，所有权留到构建退出后释放。"""
+    checked = 0
+    with TemporaryDirectory(ignore_cleanup_errors=True) as directory, _clean_environment(directory):
+        entered, release = threading.Event(), threading.Event()
+        with _snapshot_kernel(directory, entered, release) as (service, state, thread_id):
+            outcome: list[object] = []
+
+            def read_snapshot() -> None:
+                try:
+                    outcome.append(service.on_thread_read({"threadId": thread_id, "snapshot": True}))
+                except BaseException as error:
+                    outcome.append(error)
+
+            reader = threading.Thread(target=read_snapshot, name="snapshot-reader", daemon=True)
+            reader.start()
+            _await(entered, "冻结快照构建")
+            close_result: dict = {}
+
+            def close() -> None:
+                started = time.monotonic()
+                service.close()
+                close_result.update(seconds=time.monotonic() - started,
+                                    free=_state_owner_free(state))
+
+            closer = threading.Thread(target=close, name=CLOSER, daemon=True)
+            closer.start()
+            closer.join(GATE_SECONDS)
+            checked += _expect_value(_close_window(close_result), "按期限返回", "快照超期关闭")
+            checked += _expect_value(close_result.get("free"), False, "构建未退出仍占用状态目录")
+            checked += _expect_value(service.snapshots.has_active_builds(), True, "超期仍跟踪构建")
+            release.set()
+            reader.join(GATE_SECONDS)
+            checked += _expect_value(reader.is_alive(), False, "超期后构建线程退出")
+            deadline = time.monotonic() + GATE_SECONDS
+            freed = False
+            while time.monotonic() < deadline:
+                if _state_owner_free(state):
+                    freed = True
+                    break
+                time.sleep(0.01)
+            checked += _expect_value(freed, True, "构建退出后释放状态目录")
+            checked += _expect_value(
+                bool(outcome) and isinstance(outcome[0], ValueError)
+                and str(outcome[0]) == "会话快照已因删除或关闭而取消", True,
+                "超期取消以可读错误收尾")
+            checked += _expect_value(list(service.snapshots.root.glob(".*.building")), [],
+                                     "超期后无临时残留")
+    return checked
+
+
 def _tail_wait_checks() -> int:
     """收尾在期限内结束：关闭等到终态事件写完才返回，其间会话不被占用。"""
     checked = 0
@@ -585,7 +758,7 @@ def check_shutdown() -> int:
             "self._shutdown_preparing -= 1",
             "self.connections.wait_for_stop(deadline)",
             "self.runtimes.wait_for_stop(deadline)",
-            "self.lifecycle_hooks.close(deadline)\n        self.snapshots.close()",
+            "self.lifecycle_hooks.close(deadline)\n        self.snapshots.close(deadline=deadline)",
         ),
         application,
         APPLICATION,
@@ -611,7 +784,7 @@ def main() -> int:
     try:
         checked = check_shutdown()
         scenarios = sum((_behavior_checks(), _tail_wait_checks(), _tail_deadline_checks(),
-                         _tail_abort_checks()))
+                         _tail_abort_checks(), _snapshot_wait_checks(), _snapshot_deadline_checks()))
     except (ValueError, OSError) as error:
         print(f"关闭等待预算核对失败，{error}", file=sys.stderr)
         return 2

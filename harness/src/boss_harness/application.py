@@ -448,6 +448,7 @@ class ApplicationService:
                 model_calls_disabled=self.model_calls_disabled)
             self.connections.on_idle = self._close_application_resources_if_idle
             self.runtimes.on_idle = self._close_application_resources_if_idle
+            self.snapshots.on_idle = self._close_application_resources_if_idle
             self.handlers = self.registry.handlers
             self.approval_required = self.registry.approval_required
             self.approval_timeout = _approval_timeout()
@@ -4182,6 +4183,7 @@ class ApplicationService:
                     or (self._approval_expiry_thread.is_alive()
                         and self._approval_expiry_thread is not threading.current_thread())
                     or self._compaction_by_thread or self._compaction_tails
+                    or not self.snapshots.closed or self.snapshots.has_active_builds()
                     or self._follow_up_workers or self._follow_up_dispatches or self._receipt_notices
                     or not self.lifecycle_hooks.closed):
                 return
@@ -4874,7 +4876,7 @@ class ApplicationService:
             except Exception:
                 pass
         self.lifecycle_hooks.close(deadline)
-        self.snapshots.close()
+        self.snapshots.close(deadline=deadline)
         self._close_application_resources_if_idle(deadline)
 
     def serve_forever(self) -> None:

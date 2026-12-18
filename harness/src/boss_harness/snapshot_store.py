@@ -170,12 +170,14 @@ def read_projection_entries(source: BinaryIO, size: int, *,
 
 
 class SnapshotBuild:
-    __slots__ = ("thread_id", "invalidated", "released")
+    __slots__ = ("thread_id", "invalidated", "released", "started", "done")
 
     def __init__(self, thread_id: str) -> None:
         self.thread_id = thread_id
         self.invalidated = False
         self.released = False
+        self.started = False
+        self.done = threading.Event()
 
 
 def _lines(source: BinaryIO, size: int):
@@ -226,12 +228,18 @@ def _clean_item_fields(payload: dict) -> dict:
 
 
 class SnapshotBuilder:
-    def __init__(self, path: Path, thread_id: str, snapshot_id: str) -> None:
+    def __init__(self, path: Path, thread_id: str, snapshot_id: str,
+                 cancelled: Callable[[], bool] | None = None) -> None:
         self.path = path
         self.thread_id = thread_id
         self.snapshot_id = snapshot_id
+        if cancelled is not None and cancelled():
+            raise ValueError("会话快照已因删除或关闭而取消")
         descriptor = open_private_file(path, os.O_RDWR | os.O_EXCL)
         os.close(descriptor)
+        if cancelled is not None and cancelled():
+            _remove_snapshot_files(path)
+            raise ValueError("会话快照已因删除或关闭而取消")
         self.connection = sqlite3.connect(path, isolation_level=None)
         self.connection.execute("PRAGMA journal_mode=OFF")
         self.connection.execute("PRAGMA synchronous=OFF")
@@ -355,6 +363,8 @@ class SnapshotBuilder:
     def build(self, source: BinaryIO, size: int, live: dict[str, dict], cancelled,
               keep_ids: frozenset[str] | None = None) -> int:
         try:
+            if cancelled():
+                raise ValueError("会话快照已因删除或关闭而取消")
             if size > MAX_SNAPSHOT_SOURCE_BYTES:
                 raise ValueError("会话文件超过冻结快照读取上限")
             self.connection.execute("BEGIN IMMEDIATE")
@@ -389,6 +399,8 @@ class SnapshotBuilder:
                 LEFT JOIN items ON items.item_id=edits.item_id WHERE items.item_id IS NULL LIMIT 1""").fetchone()
             if dangling_edit is not None:
                 raise ValueError("会话上下文编辑引用了不存在的条目；已停止生成模型上下文")
+            if cancelled():
+                raise ValueError("会话快照已因删除或关闭而取消")
             self.connection.commit()
             self.connection.close()
             self.connection = None
@@ -439,25 +451,52 @@ class SnapshotStore:
         self._active_builds = 0
         self._builds_by_thread: dict[str, set[SnapshotBuild]] = {}
         self._closed = False
+        self._closed_event = threading.Event()
+        self._active_builds_event = threading.Event()
+        self._builds_drained = threading.Event()
+        self._builds_drained.set()
+        self._lifecycle_lock = threading.Lock()
+        self._close_pending = False
+        self._close_cleaned = False
+        self._cleanup_worker: threading.Thread | None = None
+        self.on_idle: Callable[[], None] | None = None
 
     def begin_build(self, thread_id: str) -> SnapshotBuild:
         with self._lock:
-            if self._closed:
+            if self._closed_event.is_set():
                 raise ValueError("冻结快照存储已关闭")
             if self._active_builds >= 2:
                 raise ValueError("冻结快照构建已达到并发上限，请稍后重试")
             build = SnapshotBuild(thread_id)
             self._builds_by_thread.setdefault(thread_id, set()).add(build)
+            if self._active_builds == 0:
+                self._builds_drained.clear()
             self._active_builds += 1
+            with self._lifecycle_lock:
+                self._active_builds_event.set()
             return build
 
     def cancel_build(self, build: SnapshotBuild) -> None:
         with self._lock:
-            self._release_build_locked(build)
+            if build.started and not build.released:
+                build.invalidated = True
+                return
+            finalized = self._release_build_locked(build)
+        self._complete_build(build, finalized)
 
-    def _release_build_locked(self, build: SnapshotBuild) -> None:
+    def _finish_build(self, build: SnapshotBuild) -> None:
+        with self._lock:
+            finalized = self._release_build_locked(build)
+        self._complete_build(build, finalized)
+
+    def _complete_build(self, build: SnapshotBuild, finalized: bool) -> None:
+        build.done.set()
+        if finalized:
+            self._notify_idle()
+
+    def _release_build_locked(self, build: SnapshotBuild) -> bool:
         if build.released:
-            return
+            return False
         build.released = True
         builds = self._builds_by_thread.get(build.thread_id)
         if builds is not None:
@@ -465,6 +504,44 @@ class SnapshotStore:
             if not builds:
                 self._builds_by_thread.pop(build.thread_id, None)
         self._active_builds -= 1
+        if self._active_builds == 0:
+            self._builds_drained.set()
+            if self._closed_event.is_set():
+                self._cleanup_closed_locked()
+                return True
+            with self._lifecycle_lock:
+                if not self._close_pending:
+                    self._active_builds_event.clear()
+        return False
+
+    def _notify_idle(self) -> None:
+        if self.on_idle is not None:
+            self.on_idle()
+
+    @property
+    def closed(self) -> bool:
+        return self._closed_event.is_set()
+
+    def has_active_builds(self) -> bool:
+        return self._active_builds_event.is_set()
+
+    def _cleanup_closed_locked(self) -> bool:
+        if self._close_cleaned or self._active_builds:
+            return False
+        for _, path, _, _, _ in self._snapshots.values():
+            _remove_snapshot_files(path)
+        self._snapshots.clear()
+        self._bindings.clear()
+        self._stale.clear()
+        for pattern in (".*.building", ".*.building-journal", ".*.building-wal", ".*.building-shm",
+                        "*.sqlite", "*.sqlite-journal", "*.sqlite-wal", "*.sqlite-shm"):
+            for path in self.root.glob(pattern):
+                path.unlink(missing_ok=True)
+        with self._lifecycle_lock:
+            self._close_cleaned = True
+            self._close_pending = False
+            self._active_builds_event.clear()
+        return True
 
     def _prune_locked(self, now: float) -> None:
         for key in [key for key, value in self._stale.items() if value[1] <= now]:
@@ -490,11 +567,16 @@ class SnapshotStore:
         final = self.root / f"{snapshot_id}.sqlite"
         try:
             with self._lock:
-                if self._closed or build.invalidated or build.released:
+                if self._closed_event.is_set() or build.invalidated or build.released:
                     raise ValueError("会话快照已因删除或关闭而取消")
-            builder = SnapshotBuilder(building, thread_id, snapshot_id)
+                build.started = True
+                builder = SnapshotBuilder(building, thread_id, snapshot_id,
+                                          cancelled=lambda: self._build_cancelled(build))
             builder.build(source, size, live, lambda: self._build_cancelled(build), keep_ids)
             count = builder.count
+            with self._lock:
+                if self._closed_event.is_set() or build.invalidated or build.released:
+                    raise ValueError("会话快照已因删除或关闭而取消")
             os.replace(building, final)
             restrict_private_file(final)
             # `os.replace` 只让新名称对运行中进程可见；目录项尚未落盘时，成功回执后
@@ -504,7 +586,7 @@ class SnapshotStore:
             if disk_size > MAX_SNAPSHOT_BYTES:
                 raise ValueError("冻结会话超过快照磁盘预算")
             with self._lock:
-                if self._closed or build.invalidated or build.released:
+                if self._closed_event.is_set() or build.invalidated or build.released:
                     raise ValueError("会话快照已因删除或关闭而取消")
                 if (view == "branch" and thread_id in self._current_leaf
                         and self._current_leaf[thread_id] != leaf_entry_id):
@@ -526,12 +608,12 @@ class SnapshotStore:
             _remove_snapshot_files(final)
             raise
         finally:
-            with self._lock:
-                self._release_build_locked(build)
+            self._finish_build(build)
 
     def _build_cancelled(self, build: SnapshotBuild) -> bool:
         with self._lock:
-            return self._closed or build.invalidated or build.released
+            return (self._closed_event.is_set() or build.invalidated
+                    or build.released)
 
     def metadata(self, snapshot_id: str, thread_id: str) -> tuple[Path, int]:
         with self._lock:
@@ -704,18 +786,73 @@ class SnapshotStore:
                     self._bindings.pop(key, None)
                     _remove_snapshot_files(value[1])
 
-    def close(self) -> None:
-        with self._lock:
-            self._closed = True
-            for builds in self._builds_by_thread.values():
-                for build in builds:
-                    build.invalidated = True
-            for _, path, _, _, _ in self._snapshots.values():
-                _remove_snapshot_files(path)
-            self._snapshots.clear()
-            self._bindings.clear()
-            self._stale.clear()
-            for pattern in (".*.building", ".*.building-journal", ".*.building-wal", ".*.building-shm",
-                            "*.sqlite", "*.sqlite-journal", "*.sqlite-wal", "*.sqlite-shm"):
-                for path in self.root.glob(pattern):
-                    path.unlink(missing_ok=True)
+    def _acquire_lock_until(self, deadline: float | None) -> bool:
+        if deadline is None:
+            self._lock.acquire()
+            return True
+        return self._lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+
+    def _ensure_cleanup_worker(self) -> None:
+        with self._lifecycle_lock:
+            if self._close_cleaned:
+                return
+            worker = self._cleanup_worker
+            if worker is not None and worker.is_alive():
+                return
+            worker = threading.Thread(target=self._run_deferred_cleanup,
+                                      name="snapshot-close-cleanup", daemon=True)
+            self._cleanup_worker = worker
+            try:
+                worker.start()
+            except Exception:
+                if worker.ident is None:
+                    self._cleanup_worker = None
+                    raise
+
+    def _run_deferred_cleanup(self) -> None:
+        cleaned = False
+        try:
+            while True:
+                self._builds_drained.wait()
+                with self._lock:
+                    if self._close_cleaned:
+                        return
+                    if self._active_builds == 0:
+                        cleaned = self._cleanup_closed_locked()
+                        break
+        finally:
+            with self._lifecycle_lock:
+                if self._cleanup_worker is threading.current_thread():
+                    self._cleanup_worker = None
+        if cleaned:
+            self._notify_idle()
+
+    def close(self, *, deadline: float | None = None) -> None:
+        with self._lifecycle_lock:
+            if not self._close_cleaned:
+                self._close_pending = True
+                self._active_builds_event.set()
+            self._closed_event.set()
+        self._closed = True
+        if not self._acquire_lock_until(deadline):
+            self._ensure_cleanup_worker()
+            return
+        try:
+            active = [build for builds in self._builds_by_thread.values() for build in builds]
+            for build in active:
+                build.invalidated = True
+            if not active:
+                self._cleanup_closed_locked()
+                return
+        finally:
+            self._lock.release()
+        for build in active:
+            timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+            build.done.wait(timeout)
+        if not self._acquire_lock_until(deadline):
+            self._ensure_cleanup_worker()
+            return
+        try:
+            self._cleanup_closed_locked()
+        finally:
+            self._lock.release()

@@ -1,3 +1,11 @@
+## 0.2.0-rc.1308 - 2026-12-18
+
+- 冻结快照构建期间保留状态目录所有权（[Issue #4807](https://github.com/can4hou6joeng4/boss-harness/issues/4807)）：此前 `SnapshotStore.close()` 在取得存储锁后直接清除快照缓存并删除临时与已发布文件，不等待在途构建，也不让应用层空闲回收感知活跃构建；构建在关闭期间仍可能写入临时文件或发布到已清理目录，状态目录也可能在快照文件尚未删除前被回收。现在关闭使用独立事件立即标记失效并拒绝新构建，`close(deadline)` 传入应用共享的关闭期限：先失效在途构建并在锁外等待其真正退出，随后才清理临时与已发布文件；`ApplicationService` 挂载 `snapshots.on_idle`，并在空闲判定中纳入关闭状态与活跃构建，清理完成前不释放状态目录、会话存储与工具桥。构建器构造与取消检查在同一把锁内完成，创建临时文件前后及构建入口、提交前都会复查取消，取消运行中的构建只标记失效并等待其自身退出，避免临时文件被清理后抛出 `FileNotFoundError`。
+- 关闭期限超时后的补偿清理（[Issue #4807](https://github.com/can4hou6joeng4/boss-harness/issues/4807)）：当关闭等待存储锁或在途构建超过共享期限时，`close(deadline)` 按期限先行返回，并把清理交给最后退出的构建或单一守护补偿线程；补偿线程等在锁释放且构建排空后完成文件删除与空闲通知，重复关闭与并发超时不会重复启动清理线程。这样关闭流程仍受两秒共享预算约束，同时保证状态目录所有权一直保留到临时与已发布快照文件真正删除完毕。
+- 回归与文档：扩展 `scripts/check_snapshot_store.py` 与 `scripts/check_shutdown.py`，用真实线程、真实 `ApplicationService` 与控件替身覆盖构造器阻塞时关闭按期限返回、阻塞构建与清理期间不删除临时文件、清理阻塞期间保留所有权且空闲回调不提前回收、超期关闭由补偿线程在锁释放后完成清理；同步 `docs/TECHNICAL_REFERENCE.md` 的检查说明与计数。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_snapshot_store.py`（313 项、125 个行为场景）、`scripts/check_shutdown.py`（99 项、52 个行为场景）、`scripts/check_application_lifecycle.py`、`scripts/check_ownership.py`、`scripts/check_snapshot_shape.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。本轮未验证真实 Electron 桌面交互与真实招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1308` 和 Python `0.2.0rc1308`。本条为源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1307 - 2026-12-18
 
 - CLI 收尾共享单一截止时间并加固管道轮询（[Issue #4806](https://github.com/can4hou6joeng4/boss-harness/issues/4806)，[PR #4854](https://github.com/can4hou6joeng4/boss-harness/pull/4854)）：`BoundedProcessOutput` 在 POSIX 真实管道上切换为非阻塞，并以 `select.poll` 轮询替代受 `FD_SETSIZE` 限制的选择接口，支持高编号 fd 并能以 50 ms 可中断窗口响应中止；`BossCliTool` 在取消、超时、输出超限、输入输出异常、子进程退出后后代持有管道及正常退出收尾路径共享同一条单调截止时间，`join` / `settled` / `abort` 区分「线程已停止」与「已确认收尾」，POSIX 上逃逸到新会话的后代继续持有管道时在共享 1 秒收尾期限内中止 I/O 线程并返回「CLI 收尾未确认」或「收尾未确认」，不再解析未完成缓冲或声称已关闭。非 POSIX 回退为直接子进程终止与阻塞 I/O，不保证终止后代或打断阻塞线程，也不在无线程泄漏断言范围内；Windows / 非 POSIX 实际行为未在本机验证。

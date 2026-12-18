@@ -17,7 +17,9 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import threading
 import time
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/snapshot_store.py"
@@ -28,6 +30,7 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.rpc import RpcError  # noqa: E402
 from boss_harness.snapshot_store import (  # noqa: E402
     MAX_SNAPSHOT_RECORD_BYTES,
+    SnapshotBuilder,
     SnapshotStore,
     _clean_item_fields,
     _decode_item,
@@ -85,6 +88,8 @@ PROJECTION_FRAGMENTS = (
     "reduced = {key: payload[key] for key in keys if key in payload}",
 )
 BUILDER_FRAGMENTS = (
+    "cancelled: Callable[[], bool] | None = None",
+    "if cancelled is not None and cancelled():\n            raise ValueError(\"会话快照已因删除或关闭而取消\")",
     "descriptor = open_private_file(path, os.O_RDWR | os.O_EXCL)",
     "os.close(descriptor)",
     'self.connection.execute("PRAGMA journal_mode=OFF")',
@@ -169,20 +174,75 @@ STORE_FRAGMENTS = (
     "self._active_builds = 0",
     "self._builds_by_thread: dict[str, set[SnapshotBuild]] = {}",
     "self._closed = False",
+    "self._closed_event = threading.Event()",
+    "self._active_builds_event = threading.Event()",
+    "self._builds_drained = threading.Event()",
+    "self._builds_drained.set()",
+    "self._lifecycle_lock = threading.Lock()",
+    "self._close_pending = False",
+    "self._close_cleaned = False",
+    "self._cleanup_worker: threading.Thread | None = None",
+    "self.on_idle: Callable[[], None] | None = None",
 )
 BEGIN_FRAGMENTS = (
     'raise ValueError("冻结快照存储已关闭")',
     "if self._active_builds >= 2:",
     'raise ValueError("冻结快照构建已达到并发上限，请稍后重试")',
     "self._builds_by_thread.setdefault(thread_id, set()).add(build)",
+    "if self._active_builds == 0:\n                self._builds_drained.clear()",
     "self._active_builds += 1",
+    "with self._lifecycle_lock:\n                self._active_builds_event.set()",
+)
+BUILD_STATE_FRAGMENTS = (
+    '__slots__ = ("thread_id", "invalidated", "released", "started", "done")',
+    "self.started = False",
+    "self.done = threading.Event()",
+)
+CANCEL_FRAGMENTS = (
+    "def cancel_build(self, build: SnapshotBuild) -> None:",
+    "if build.started and not build.released:\n                build.invalidated = True\n                return",
+    "finalized = self._release_build_locked(build)",
+    "self._complete_build(build, finalized)",
 )
 RELEASE_FRAGMENTS = (
+    "def _finish_build(self, build: SnapshotBuild) -> None:",
+    "finalized = self._release_build_locked(build)",
+    "self._complete_build(build, finalized)",
+    "def _complete_build(self, build: SnapshotBuild, finalized: bool) -> None:",
+    "build.done.set()",
+    "if finalized:\n            self._notify_idle()",
     "if build.released:",
     "build.released = True",
     "builds.discard(build)",
     "self._builds_by_thread.pop(build.thread_id, None)",
     "self._active_builds -= 1",
+    "self._builds_drained.set()",
+    "if self._closed_event.is_set():",
+    "self._cleanup_closed_locked()",
+    "return True",
+    "with self._lifecycle_lock:",
+    "if not self._close_pending:",
+    "self._active_builds_event.clear()",
+)
+IDLE_FRAGMENTS = (
+    "@property\n    def closed(self) -> bool:",
+    "return self._closed_event.is_set()",
+    "def has_active_builds(self) -> bool:",
+    "return self._active_builds_event.is_set()",
+    "def _cleanup_closed_locked(self) -> bool:",
+    "if self._close_cleaned or self._active_builds:",
+    "return False",
+    "for _, path, _, _, _ in self._snapshots.values():",
+    "_remove_snapshot_files(path)",
+    "self._snapshots.clear()",
+    "self._bindings.clear()",
+    "self._stale.clear()",
+    'for pattern in (".*.building", ".*.building-journal", ".*.building-wal", ".*.building-shm",',
+    "path.unlink(missing_ok=True)",
+    "with self._lifecycle_lock:\n            self._close_cleaned = True\n"
+    "            self._close_pending = False\n"
+    "            self._active_builds_event.clear()",
+    "return True",
 )
 PRUNE_FRAGMENTS = (
     "for key in [key for key, value in self._stale.items() if value[1] <= now]:",
@@ -195,8 +255,13 @@ CREATE_FRAGMENTS = (
     'raise ValueError("冻结快照构建已结束")',
     "building = self.root / f\".{snapshot_id}.{uuid.uuid4().hex}.building\"",
     "final = self.root / f\"{snapshot_id}.sqlite\"",
-    "if self._closed or build.invalidated or build.released:",
-    "builder = SnapshotBuilder(building, thread_id, snapshot_id)",
+    "if self._closed_event.is_set() or build.invalidated or build.released:",
+    # 构造必须以同一把锁与取消检查绑定，关闭不能插入两者之间。
+    "with self._lock:\n                if self._closed_event.is_set() or build.invalidated or build.released:\n"
+    "                    raise ValueError(\"会话快照已因删除或关闭而取消\")\n"
+    "                build.started = True\n"
+    "                builder = SnapshotBuilder(building, thread_id, snapshot_id,\n"
+    "                                          cancelled=lambda: self._build_cancelled(build))",
     "builder.build(source, size, live, lambda: self._build_cancelled(build), keep_ids)",
     "os.replace(building, final)",
     "restrict_private_file(final)",
@@ -210,7 +275,7 @@ CREATE_FRAGMENTS = (
     "self._snapshots[snapshot_id] = (thread_id, final, time.monotonic() + SNAPSHOT_TTL_SECONDS,",
     "self._bindings[snapshot_id] = (view, leaf_entry_id)",
     "_remove_snapshot_files(building)\n            _remove_snapshot_files(final)",
-    "finally:\n            with self._lock:\n                self._release_build_locked(build)",
+    "finally:\n            self._finish_build(build)",
 )
 PAGE_FRAGMENTS = (
     'bound_view = self._bindings.get(snapshot_id, ("log", None))[0]',
@@ -255,17 +320,43 @@ INVALIDATE_FRAGMENTS = (
     "while len(self._stale) > MAX_STALE_SNAPSHOTS:",
 )
 CLOSE_FRAGMENTS = (
+    "def close(self, *, deadline: float | None = None) -> None:",
+    "def _acquire_lock_until(self, deadline: float | None) -> bool:",
+    "def _ensure_cleanup_worker(self) -> None:",
+    "def _run_deferred_cleanup(self) -> None:",
+    'name="snapshot-close-cleanup", daemon=True',
+    "if self._close_cleaned:\n                return",
+    "if worker is not None and worker.is_alive():\n                return",
+    "self._lock.acquire(timeout=max(0.0, deadline - time.monotonic()))",
+    "with self._lifecycle_lock:\n            if not self._close_cleaned:\n"
+    "                self._close_pending = True\n"
+    "                self._active_builds_event.set()\n"
+    "            self._closed_event.set()",
     "self._closed = True",
-    "for builds in self._builds_by_thread.values():\n                for build in builds:\n                    build.invalidated = True",
-    "self._snapshots.clear()",
-    "self._bindings.clear()",
-    "self._stale.clear()",
-    'for pattern in (".*.building", ".*.building-journal", ".*.building-wal", ".*.building-shm",',
-    "path.unlink(missing_ok=True)",
+    "if not self._acquire_lock_until(deadline):\n"
+    "            self._ensure_cleanup_worker()\n            return",
+    "active = [build for builds in self._builds_by_thread.values() for build in builds]",
+    "for build in active:\n                build.invalidated = True",
+    "if not active:\n                self._cleanup_closed_locked()\n                return",
+    "timeout = None if deadline is None else max(0.0, deadline - time.monotonic())",
+    "build.done.wait(timeout)",
+    "self._builds_drained.wait()",
+    "if self._close_cleaned:\n                        return",
+    "if self._active_builds == 0:\n                        cleaned = self._cleanup_closed_locked()\n"
+    "                        break",
+    "if self._cleanup_worker is threading.current_thread():\n"
+    "                    self._cleanup_worker = None",
+    "if cleaned:\n            self._notify_idle()",
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "普通读取和冻结快照不会静默省略中间记录，失败时不发布部分快照"),
     (TECHNICAL_REFERENCE, "冻结快照用于读取一致的历史切面，不会让模型重新执行已经完成的工具。"),
+    (TECHNICAL_REFERENCE, "冻结快照构建在存储检查锁内复查取消并构造构建器，取消回调在创建临时文件前再次核对，"
+                          "构建入口及提交前也都会复查取消；冻结快照存储关闭会立即拒绝新构建并使在途构建失效，"
+                          "等待其真正退出后才删除临时与已发布快照文件，关闭期限到达时先行返回，清理留到构建退出"
+                          "或取锁超时后的单一守护补偿线程完成；清理完成前活跃构建与待清理状态都保持所有权，"
+                          "不会在文件尚未删完时回收状态目录。"),
+    (TECHNICAL_REFERENCE, "取消已开始的构建只标记失效并等待其自身退出；未开始的构建才直接释放槽位。"),
     (USER_GUIDE, "`thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。"),
 )
 
@@ -307,7 +398,10 @@ def check_snapshot_store() -> int:
     checked += _expect(REMOVE_FRAGMENTS, module, MODULE)
     checked += _expect(STORE_FRAGMENTS, module, MODULE)
     checked += _expect(BEGIN_FRAGMENTS, module, MODULE)
+    checked += _expect(BUILD_STATE_FRAGMENTS, module, MODULE)
+    checked += _expect(CANCEL_FRAGMENTS, module, MODULE)
     checked += _expect(RELEASE_FRAGMENTS, module, MODULE)
+    checked += _expect(IDLE_FRAGMENTS, module, MODULE)
     checked += _expect(PRUNE_FRAGMENTS, module, MODULE)
     checked += _expect(CREATE_FRAGMENTS, module, MODULE)
     checked += _expect(PAGE_FRAGMENTS, module, MODULE)
@@ -316,13 +410,89 @@ def check_snapshot_store() -> int:
     checked += _expect(METADATA_FRAGMENTS, module, MODULE)
     checked += _expect(INVALIDATE_FRAGMENTS, module, MODULE)
     checked += _expect(CLOSE_FRAGMENTS, module, MODULE)
+    close_failure = ("if not self._acquire_lock_until(deadline):\n"
+                     "            self._ensure_cleanup_worker()\n            return")
+    if module.count(close_failure) != 2:
+        raise ValueError(f"{MODULE} 的两个关闭取锁超时分支都必须启动清理补偿")
+    cleanup_body = module[module.index("    def _cleanup_closed_locked"):
+                         module.index("    def _prune_locked")]
+    checked += _ordered(
+        (
+            "if self._close_cleaned or self._active_builds:",
+            "path.unlink(missing_ok=True)",
+            "self._close_cleaned = True",
+            "self._close_pending = False",
+            "self._active_builds_event.clear()",
+        ),
+        cleanup_body,
+        f"{MODULE} 关闭清理",
+    )
+    release_body = module[module.index("    def _release_build_locked"):
+                          module.index("    def _notify_idle")]
+    checked += _ordered(
+        (
+            "self._active_builds -= 1",
+            "self._builds_drained.set()",
+            "if self._closed_event.is_set():",
+            "self._cleanup_closed_locked()",
+            "return True",
+            "if not self._close_pending:",
+            "self._active_builds_event.clear()",
+        ),
+        release_body,
+        f"{MODULE} 构建释放",
+    )
+    worker_body = module[module.index("    def _run_deferred_cleanup"):
+                         module.index("    def close(")]
+    checked += _ordered(
+        (
+            "self._builds_drained.wait()",
+            "with self._lock:",
+            "if self._close_cleaned:",
+            "if self._active_builds == 0:",
+            "cleaned = self._cleanup_closed_locked()",
+            "self._cleanup_worker = None",
+            "if cleaned:",
+            "self._notify_idle()",
+        ),
+        worker_body,
+        f"{MODULE} 延迟清理",
+    )
+    close_body = module[module.index("    def close("):]
+    checked += _ordered(
+        (
+            "with self._lifecycle_lock:",
+            "self._close_pending = True",
+            "self._active_builds_event.set()",
+            "self._closed_event.set()",
+            "self._closed = True\n        if not self._acquire_lock_until(deadline):\n"
+            "            self._ensure_cleanup_worker()\n            return\n        try:\n"
+            "            active =",
+            "for build in active:\n                build.invalidated = True",
+            "if not active:\n                self._cleanup_closed_locked()\n                return",
+            "build.done.wait(timeout)\n        if not self._acquire_lock_until(deadline):\n"
+            "            self._ensure_cleanup_worker()\n            return\n        try:\n"
+            "            self._cleanup_closed_locked()",
+        ),
+        close_body,
+        f"{MODULE} 关闭顺序",
+    )
     # 构建器：临时文件 → 建库 → 写入 → 提交关闭 → 收紧权限 → 磁盘预算 → 返回。
     checked += _ordered(
         (
+            "if cancelled is not None and cancelled():\n            raise ValueError",
+            "descriptor = open_private_file(path, os.O_RDWR | os.O_EXCL)",
+            "os.close(descriptor)",
+            "if cancelled is not None and cancelled():\n            _remove_snapshot_files(path)",
+            'self.connection.execute("PRAGMA journal_mode=OFF")',
             "max_pages = MAX_SNAPSHOT_BYTES // page_size + 1",
             "CREATE INDEX items_by_id ON items(item_id)",
             "CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, payload TEXT NOT NULL)",
+            "if cancelled():\n                raise ValueError(\"会话快照已因删除或关闭而取消\")\n"
+            "            if size > MAX_SNAPSHOT_SOURCE_BYTES:",
             "self.connection.execute(\"BEGIN IMMEDIATE\")",
+            "if cancelled():\n                raise ValueError(\"会话快照已因删除或关闭而取消\")\n"
+            "            self.connection.commit()",
             "self.connection.commit()",
             "restrict_private_file(self.path)",
             "size_on_disk = self.path.stat().st_size",
@@ -336,8 +506,10 @@ def check_snapshot_store() -> int:
     # 发布：构建 → 原子改名 → 收紧权限 → 目录同步 → 叶校验 → 登记缓存。
     checked += _ordered(
         (
-            "builder = SnapshotBuilder(building, thread_id, snapshot_id)",
-            "os.replace(building, final)",
+            "build.started = True",
+            "builder = SnapshotBuilder(building, thread_id, snapshot_id,\n"
+            "                                          cancelled=lambda: self._build_cancelled(build))",
+            "raise ValueError(\"会话快照已因删除或关闭而取消\")\n            os.replace(building, final)",
             "restrict_private_file(final)",
             "_fsync_directory(self.root)",
             "disk_size = final.stat().st_size",
@@ -345,7 +517,7 @@ def check_snapshot_store() -> int:
             "self._snapshots[snapshot_id] = (thread_id, final, time.monotonic() + SNAPSHOT_TTL_SECONDS,",
             "return count, disk_size",
             "_remove_snapshot_files(building)\n            _remove_snapshot_files(final)",
-            "finally:\n            with self._lock:\n                self._release_build_locked(build)",
+            "finally:\n            self._finish_build(build)",
         ),
         module,
         MODULE,
@@ -464,6 +636,389 @@ def _register(store: SnapshotStore, snapshot_id: str, thread_id: str, path: Path
     deadline = time.monotonic() + 60 if expires is None else expires
     store._snapshots[snapshot_id] = (thread_id, path, deadline, count, 0)
     store._bindings[snapshot_id] = (view, leaf)
+
+
+def _snapshot_source() -> tuple[io.BytesIO, int]:
+    header = {"type": "session", "id": "s1", "timestamp": "", "payload": {}}
+    first = _record("item", "i1", {"id": "i1", "kind": "message"})
+    source = _jsonl(header, first)
+    return source, len(source.getvalue())
+
+
+class _ReadTrackingSource(io.BytesIO):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.read_sizes: list[int] = []
+
+    def read(self, size: int = -1) -> bytes:
+        self.read_sizes.append(size)
+        return super().read(size)
+
+
+def _await_event(event: threading.Event, label: str) -> None:
+    if not event.wait(2):
+        raise ValueError(f"冻结快照行为变化 {label}：2 秒内没有到达预期位置")
+
+
+def _join_thread(thread: threading.Thread, label: str) -> None:
+    thread.join(2)
+    if thread.is_alive():
+        raise ValueError(f"冻结快照行为变化 {label}：后台线程未退出")
+
+
+def _gated_builder(entered: threading.Event, release: threading.Event):
+    original = SnapshotBuilder.build
+
+    def blocked(self, source, size, live, cancelled, keep_ids=None):
+        entered.set()
+        if not release.wait(2):
+            raise ValueError("冻结快照构建闸门超时")
+        return original(self, source, size, live, cancelled, keep_ids)
+
+    return blocked
+
+
+def _build_ownership_checks() -> int:
+    checked = 0
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+
+        normal = SnapshotStore(base / "normal")
+        build = normal.begin_build("thread-1")
+        checked += _expect_value(normal.has_active_builds(), True, "登记构建活跃")
+        source, size = _snapshot_source()
+        count, disk_size = normal.create(build, "a" * 32, source, size, {})
+        checked += _expect_value((count, disk_size > 0), (1, True), "正常构建发布")
+        checked += _expect_value(normal.has_active_builds(), False, "构建完成释放")
+        checked += _expect_value(normal.page("a" * 32, "thread-1", 0, 10)[1], 1, "正常构建分页")
+        normal.close()
+        checked += _expect_value(normal.closed, True, "正常关闭标记")
+        checked += _expect_value(list(normal.root.glob("*.sqlite")), [], "正常关闭清理")
+
+        cancelled = SnapshotStore(base / "cancelled")
+        build = cancelled.begin_build("thread-1")
+        cancelled.close(deadline=time.monotonic())
+        checked += _expect_value((cancelled.closed, cancelled.has_active_builds()), (True, True),
+                                 "超期关闭保留在途构建")
+        source, size = _snapshot_source()
+        checked += _expect_error(lambda: cancelled.create(build, "b" * 32, source, size, {}),
+                                 "会话快照已因删除或关闭而取消", "关闭后拒绝构建")
+        checked += _expect_value(list(cancelled.root.glob(".*.building")), [],
+                                 "已取消构建不创建临时文件")
+        checked += _expect_value(cancelled.has_active_builds(), False, "取消构建释放槽位")
+        cancelled.close()
+
+        waiting = SnapshotStore(base / "waiting")
+        build = waiting.begin_build("thread-1")
+        close_finished = threading.Event()
+
+        def finish_waiting_close() -> None:
+            waiting.close()
+            close_finished.set()
+
+        closer = threading.Thread(target=finish_waiting_close, name="snapshot-close-wait",
+                                  daemon=True)
+        closer.start()
+        checked += _expect_value(close_finished.wait(0.05), False, "关闭等待未结束构建")
+        waiting.cancel_build(build)
+        _join_thread(closer, "等待构建关闭线程")
+        checked += _expect_value(close_finished.is_set(), True, "取消后关闭完成")
+
+        constructor = SnapshotStore(base / "constructor")
+        constructor_idle = threading.Event()
+        constructor.on_idle = constructor_idle.set
+        build = constructor.begin_build("thread-1")
+        in_ctor, release_ctor = threading.Event(), threading.Event()
+        original_init = SnapshotBuilder.__init__
+
+        def gated_init(self, path: Path, thread_id: str, snapshot_id: str, *,
+                       cancelled=None) -> None:
+            in_ctor.set()
+            if not release_ctor.wait(2):
+                raise ValueError("冻结快照构造闸门超时")
+            original_init(self, path, thread_id, snapshot_id, cancelled=cancelled)
+
+        ctor_outcome: list[object] = []
+        source, size = _snapshot_source()
+
+        def run_constructor_create() -> None:
+            try:
+                ctor_outcome.append(constructor.create(build, "c" * 32, source, size, {}))
+            except BaseException as error:
+                ctor_outcome.append(error)
+
+        close_seconds: list[float] = []
+        with patch.object(SnapshotBuilder, "__init__", gated_init):
+            worker = threading.Thread(target=run_constructor_create, name="snapshot-constructor",
+                                      daemon=True)
+            worker.start()
+            _await_event(in_ctor, "构建器构造入口")
+
+            def close_constructor() -> None:
+                started = time.monotonic()
+                constructor.close(deadline=started + 0.05)
+                close_seconds.append(time.monotonic() - started)
+
+            closer = threading.Thread(target=close_constructor, name="snapshot-constructor-close",
+                                      daemon=True)
+            closer.start()
+            closer.join(1.0)
+            returned_before_release = not closer.is_alive()
+            probe: list[object] = []
+
+            def probe_closed_state() -> None:
+                probe.extend((constructor.closed, constructor._closed,
+                              constructor.has_active_builds(), constructor_idle.is_set()))
+
+            probe_thread = threading.Thread(target=probe_closed_state,
+                                            name="snapshot-constructor-probe", daemon=True)
+            probe_thread.start()
+            probe_thread.join(1.0)
+            state_probe_unblocked = not probe_thread.is_alive()
+            release_ctor.set()
+            _join_thread(closer, "构造器关闭线程")
+            _join_thread(worker, "构造器构建线程")
+        checked += _expect_value(returned_before_release, True, "构造阻塞时关闭按期限返回")
+        checked += _expect_value(
+            bool(close_seconds) and 0.03 <= close_seconds[0] < 1.0, True,
+            "构造阻塞时关闭不等待构造释放")
+        checked += _expect_value(
+            (state_probe_unblocked, probe), (True, [True, True, True, False]),
+            "关闭状态与活跃构建查询不被构造锁阻塞")
+        checked += _expect_value(
+            bool(ctor_outcome) and isinstance(ctor_outcome[0], ValueError)
+            and str(ctor_outcome[0]) == "会话快照已因删除或关闭而取消", True,
+            "构造前已关闭以可读错误收尾")
+        checked += _expect_value(constructor_idle.wait(2), True, "构造取消后通知空闲")
+        checked += _expect_value(constructor.has_active_builds(), False, "构造取消释放构建")
+        checked += _expect_value(list(constructor.root.glob(".*.building")), [],
+                                 "关闭后构造无临时残留")
+
+        cleanup_owner = SnapshotStore(base / "cleanup-owner")
+        cleanup_idle = threading.Event()
+        cleanup_owner.on_idle = cleanup_idle.set
+        cleanup_path = cleanup_owner.root / "held.sqlite"
+        cleanup_path.write_bytes(b"held")
+        _register(cleanup_owner, "h" * 32, "thread-1", cleanup_path, 0)
+        build = cleanup_owner.begin_build("thread-1")
+        cleanup_owner.close(deadline=time.monotonic())
+        cleanup_entered, cleanup_release = threading.Event(), threading.Event()
+        original_cleanup = cleanup_owner._cleanup_closed_locked
+
+        def gated_cleanup() -> bool:
+            cleanup_entered.set()
+            if not cleanup_release.wait(2):
+                raise ValueError("冻结快照清理闸门超时")
+            return original_cleanup()
+
+        cleanup_owner._cleanup_closed_locked = gated_cleanup
+        cleanup_outcome: list[object] = []
+
+        def cancel_closed_build() -> None:
+            try:
+                cleanup_owner.cancel_build(build)
+            except BaseException as error:
+                cleanup_outcome.append(error)
+
+        worker = threading.Thread(target=cancel_closed_build, name="snapshot-cleanup-owner",
+                                  daemon=True)
+        worker.start()
+        _await_event(cleanup_entered, "关闭清理入口")
+        during_cleanup = (cleanup_owner.closed, cleanup_owner.has_active_builds(),
+                          cleanup_path.exists(), cleanup_idle.is_set(),
+                          cleanup_owner.closed and not cleanup_owner.has_active_builds())
+        cleanup_release.set()
+        _join_thread(worker, "关闭清理线程")
+        checked += _expect_value(cleanup_outcome, [], "关闭清理异常")
+        checked += _expect_value(
+            during_cleanup, (True, True, True, False, False),
+            "清理完成前保留状态目录所有权")
+        checked += _expect_value(cleanup_idle.wait(2), True, "清理完成后通知空闲")
+        checked += _expect_value(
+            (cleanup_owner.has_active_builds(), cleanup_path.exists()), (False, False),
+            "清理完成释放状态目录所有权")
+
+        delayed_close = SnapshotStore(base / "delayed-close")
+        delayed_idle = threading.Event()
+        delayed_close.on_idle = delayed_idle.set
+        delayed_path = delayed_close.root / "delayed.sqlite"
+        delayed_path.write_bytes(b"delayed")
+        _register(delayed_close, "d" * 32, "thread-1", delayed_path, 0)
+        lock_held, release_lock = threading.Event(), threading.Event()
+
+        def hold_store_lock() -> None:
+            with delayed_close._lock:
+                lock_held.set()
+                release_lock.wait(2)
+
+        holder = threading.Thread(target=hold_store_lock, name="snapshot-lock-holder", daemon=True)
+        holder.start()
+        _await_event(lock_held, "存储锁持有")
+        started = time.monotonic()
+        delayed_close.close(deadline=started + 0.05)
+        close_seconds = time.monotonic() - started
+        during_timeout = (delayed_close.closed, delayed_close.has_active_builds(),
+                          delayed_path.exists(), delayed_idle.is_set())
+        release_lock.set()
+        _join_thread(holder, "存储锁持有线程")
+        checked += _expect_value(
+            bool(0.03 <= close_seconds < 1.0), True, "取锁超时仍按期限返回")
+        checked += _expect_value(
+            during_timeout, (True, True, True, False),
+            "取锁超时后清理前保留所有权")
+        checked += _expect_value(delayed_idle.wait(2), True, "取锁超时后锁释放完成清理")
+        checked += _expect_value(
+            (delayed_close.has_active_builds(), delayed_path.exists()), (False, False),
+            "取锁超时后释放所有权并删除文件")
+
+        blocked_store = SnapshotStore(base / "blocked")
+        build = blocked_store.begin_build("thread-1")
+        entered, release = threading.Event(), threading.Event()
+        source, size = _snapshot_source()
+        blocked_outcome: list[object] = []
+
+        def run_blocked_create() -> None:
+            try:
+                blocked_outcome.append(blocked_store.create(build, "d" * 32, source, size, {}))
+            except BaseException as error:
+                blocked_outcome.append(error)
+
+        with patch.object(SnapshotBuilder, "build", _gated_builder(entered, release)):
+            worker = threading.Thread(target=run_blocked_create, name="snapshot-blocked",
+                                      daemon=True)
+            worker.start()
+            _await_event(entered, "阻塞构建入口")
+            temp_before = [path.name for path in blocked_store.root.glob(".*.building")]
+            checked += _expect_value(len(temp_before), 1, "阻塞构建临时文件")
+            blocked_closed = threading.Event()
+            close_entered = threading.Event()
+
+            def close_blocked() -> None:
+                close_entered.set()
+                blocked_store.close()
+                blocked_closed.set()
+
+            closer = threading.Thread(target=close_blocked, name="snapshot-blocked-close",
+                                      daemon=True)
+            closer.start()
+            _await_event(close_entered, "阻塞构建关闭线程")
+            checked += _expect_value(blocked_closed.wait(0.1), False, "关闭阻塞等待构建退出")
+            checked += _expect_value(
+                [path.name for path in blocked_store.root.glob(".*.building")], temp_before,
+                "关闭不删除活动临时文件")
+            release.set()
+            _join_thread(closer, "阻塞构建关闭线程")
+            _join_thread(worker, "阻塞构建线程")
+        checked += _expect_value(
+            bool(blocked_outcome) and isinstance(blocked_outcome[0], ValueError)
+            and str(blocked_outcome[0]) == "会话快照已因删除或关闭而取消", True,
+            "阻塞取消以可读错误收尾")
+        checked += _expect_value(list(blocked_store.root.glob(".*.building")), [],
+                                 "阻塞关闭清理临时文件")
+        checked += _expect_value(blocked_store.has_active_builds(), False, "阻塞关闭释放构建")
+
+        running = SnapshotStore(base / "running")
+        build = running.begin_build("thread-1")
+        entered, release = threading.Event(), threading.Event()
+        source, size = _snapshot_source()
+        running_outcome: list[object] = []
+
+        def run_running_create() -> None:
+            try:
+                running_outcome.append(running.create(build, "f" * 32, source, size, {}))
+            except BaseException as error:
+                running_outcome.append(error)
+
+        with patch.object(SnapshotBuilder, "build", _gated_builder(entered, release)):
+            worker = threading.Thread(target=run_running_create, name="snapshot-running",
+                                      daemon=True)
+            worker.start()
+            _await_event(entered, "运行中取消场景构建入口")
+            temp_before = [path.name for path in running.root.glob(".*.building")]
+            close_entered, close_finished = threading.Event(), threading.Event()
+
+            def close_running() -> None:
+                close_entered.set()
+                running.close()
+                close_finished.set()
+
+            closer = threading.Thread(target=close_running, name="snapshot-running-close",
+                                      daemon=True)
+            closer.start()
+            _await_event(close_entered, "运行中取消场景关闭入口")
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not running.closed:
+                time.sleep(0.005)
+            running.cancel_build(build)
+            checked += _expect_value(
+                (running.closed, running.has_active_builds(), close_finished.wait(0.1)),
+                (True, True, False), "取消运行中构建不提前结束关闭")
+            checked += _expect_value(
+                [path.name for path in running.root.glob(".*.building")], temp_before,
+                "取消运行中构建保留活动临时文件")
+            release.set()
+            _join_thread(closer, "运行中取消场景关闭线程")
+            _join_thread(worker, "运行中取消场景构建线程")
+        checked += _expect_value(
+            bool(running_outcome) and isinstance(running_outcome[0], ValueError)
+            and str(running_outcome[0]) == "会话快照已因删除或关闭而取消", True,
+            "运行中取消以可读错误收尾")
+        checked += _expect_value(
+            (running.has_active_builds(), list(running.root.glob(".*.building"))),
+            (False, []), "运行中取消退出后关闭清理")
+
+        deadline_store = SnapshotStore(base / "deadline")
+        idle = threading.Event()
+        deadline_store.on_idle = idle.set
+        build = deadline_store.begin_build("thread-1")
+        entered, release = threading.Event(), threading.Event()
+        source, size = _snapshot_source()
+        deadline_outcome: list[object] = []
+
+        def run_deadline_create() -> None:
+            try:
+                deadline_outcome.append(deadline_store.create(build, "e" * 32, source, size, {}))
+            except BaseException as error:
+                deadline_outcome.append(error)
+
+        with patch.object(SnapshotBuilder, "build", _gated_builder(entered, release)):
+            worker = threading.Thread(target=run_deadline_create, name="snapshot-deadline",
+                                      daemon=True)
+            worker.start()
+            _await_event(entered, "超期场景构建入口")
+            temp_before = [path.name for path in deadline_store.root.glob(".*.building")]
+            started = time.monotonic()
+            deadline_store.close(deadline=started + 0.05)
+            elapsed = time.monotonic() - started
+            checked += _expect_value(0.03 <= elapsed < 1.0, True, "超期关闭按期限返回")
+            checked += _expect_value(
+                (deadline_store.closed, deadline_store.has_active_builds(), idle.is_set()),
+                (True, True, False), "超期保留在途构建与清理")
+            checked += _expect_value(
+                [path.name for path in deadline_store.root.glob(".*.building")], temp_before,
+                "超期不清理活动临时文件")
+            release.set()
+            _join_thread(worker, "超期构建线程")
+        checked += _expect_value(
+            bool(deadline_outcome) and isinstance(deadline_outcome[0], ValueError)
+            and str(deadline_outcome[0]) == "会话快照已因删除或关闭而取消", True,
+            "超期取消以可读错误收尾")
+        checked += _expect_value(idle.wait(2), True, "最后构建退出通知空闲")
+        checked += _expect_value(deadline_store.has_active_builds(), False, "超期后构建槽位释放")
+        checked += _expect_value(list(deadline_store.root.glob(".*.building")), [],
+                                 "超期后清理临时文件")
+
+        direct = SnapshotStore(base / "direct")
+        builder = SnapshotBuilder(direct.root / ".entry.building", "thread-1", "f" * 32)
+        source, _ = _snapshot_source()
+        tracked = _ReadTrackingSource(source.getvalue())
+        checked += _expect_error(lambda: builder.build(tracked, len(tracked.getvalue()), {}, lambda: True),
+                                 "会话快照已因删除或关闭而取消", "构建入口复查取消")
+        checked += _expect_value(tracked.read_sizes, [], "入口取消不读取会话源")
+        checked += _expect_value(list(direct.root.glob(".entry*")), [],
+                                 "入口取消清理临时文件")
+        direct.close()
+    return checked
 
 
 def _behavior_checks() -> int:
@@ -670,6 +1225,7 @@ def _behavior_checks() -> int:
         checked += _expect_value(other_path.exists(), False, "删除会话快照文件")
         checked += _expect_value(reopened.metadata("branch-3", "thread-1"),
                                  (same_path, 0), "按会话删除不影响其他会话")
+        reopened.cancel_build(build)
 
         reopened.close()
         checked += _expect_value(same_path.exists(), False, "关闭删除快照文件")
@@ -677,7 +1233,7 @@ def _behavior_checks() -> int:
         reopened.close()
         checked += _expect_error(lambda: reopened.begin_build("thread-1"),
                                  "冻结快照存储已关闭", "关闭后拒绝构建")
-    return checked
+    return checked + _build_ownership_checks()
 
 
 def main() -> int:
