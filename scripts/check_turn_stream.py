@@ -6,21 +6,35 @@
 请求预算与偏移校验、工具批次上限先于长度截断、续接签名失败与截断都
 不执行工具、重试事件成对且早于回合终态、输出预算与用量条目的资格判定、
 错误与中断的归一化，以及摘要与模型结果的有界输出。行为检查直接调用
-`summarize_result` 与 `tool_source`，核对摘要拼写、截断、脱敏与来源字段。
+`summarize_result`、`tool_source` 与 `_tool_batch_completed`，并在临时
+会话上执行真实 `LifecycleHooks` 工具批次，核对取消、hook 拒绝、部分完成、
+全部完成与续接预检的批次终态一致性。
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
+import io
 import json
+import os
 from pathlib import Path
 import sys
 import threading
 from tempfile import TemporaryDirectory
 import types
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/agent.py"
+TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
+ENVIRONMENT_KEYS = (
+    "BOSS_HARNESS_COMPACTION", "BOSS_HARNESS_PROVIDER", "BOSS_HARNESS_MODEL",
+    "BOSS_HARNESS_EFFORT", "BOSS_HARNESS_MAX_MODEL_REQUESTS", "BOSS_HARNESS_STEERING_MODE",
+    "BOSS_HARNESS_APPROVAL_TIMEOUT", "BOSS_HARNESS_ATTACHMENT_MAX_BYTES",
+    "BOSS_HARNESS_ATTACHMENT_MAX_OBJECTS", "BOSS_CLI_BIN", "BOSS_CLI_DATA_DIR",
+    "BOSS_HARNESS_BROWSER_SOURCE", "BOSS_HARNESS_MODEL_CALLS_DISABLED",
+)
 
 CONSTANT_FRAGMENTS = (
     "MAX_TOOL_ROUNDS = DEFAULT_MAX_MODEL_REQUESTS",
@@ -78,11 +92,21 @@ RUN_FRAGMENTS = (
     "except _ParallelUnavailable:",
     "results = []",
     "不要自动重试。",
-    "if len(results) == len(calls):",
     "recovery_budget.consume_retry(self._cancel)",
     "（共享模型恢复次数已用尽，未启动自动上下文恢复）",
     '"outputObserved": self.last_stream_output_observed',
     "details[\"errorInfo\"] = self.last_stream_error.event_payload()",
+)
+BATCH_FRAGMENTS = (
+    "class _SettledToolCall:",
+    "execution_state: str",
+    "def _tool_batch_completed(results: list[_SettledToolCall], call_count: int) -> bool:",
+    "call_count > 0 and len(results) == call_count",
+    'all(result.execution_state in {"completed", "failed"} for result in results)',
+    "def _record_completed_tool_batch(",
+    "if not _tool_batch_completed(results, len(call_ids)):",
+    'thread_id, self.turn_id, batch_id, call_ids, "completed",',
+    "messages.append(ToolResultsMessage(results=tuple(result.item for result in results)))",
 )
 STREAM_FRAGMENTS = (
     "self.last_stream_error = None",
@@ -169,13 +193,16 @@ TOOL_NAME_FRAGMENTS = (
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness import agent  # noqa: E402
 from boss_harness.agent import summarize_result, tool_source  # noqa: E402
+from boss_harness.application import ApplicationService  # noqa: E402
 from boss_harness.context import request_fingerprint  # noqa: E402
+from boss_harness.hooks import HookDecision, LifecycleHooks  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
 from boss_harness.models.retry import retry_aborted_before_attempt_event  # noqa: E402
 from boss_harness.models.types import (  # noqa: E402
     AssistantMessage, ModelErrorInfo, ModelRequest, StreamEvent, TextBlock, ToolCallBlock,
-    ToolResultsMessage, ToolSpec, Usage, UserMessage)
+    ToolResultItem, ToolResultsMessage, ToolSpec, Usage, UserMessage)
+from boss_harness.rpc import JsonRpcServer  # noqa: E402
 from boss_harness.session import SessionStore  # noqa: E402
 from boss_harness.tool_schema import canonical_schema, validated_arguments  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
@@ -632,6 +659,326 @@ def _run_turn(tool_name: str):
         return status, provider.calls, tools
 
 
+_BATCH_SCHEMA = canonical_schema({
+    "type": "object",
+    "properties": {"keyword": {"type": "string"}, "limit": {"type": "integer"}},
+    "required": ["keyword"],
+    "additionalProperties": False,
+})
+
+
+class _BatchProvider:
+    """第一轮返回整批工具调用，第二轮以普通文本收尾；只用构造数据。"""
+
+    id = "probe"
+
+    def __init__(self, arguments: list[dict]) -> None:
+        self.arguments = arguments
+        self.calls = 0
+
+    def stream(self, request):
+        self.calls += 1
+        yield StreamEvent(type="start")
+        if self.calls == 1:
+            blocks = tuple(
+                ToolCallBlock(id=f"c{index}", name="probe_search", arguments=arguments)
+                for index, arguments in enumerate(self.arguments)
+            )
+            for index, block in enumerate(blocks):
+                yield StreamEvent(type="toolcall_end", content_index=index, tool_call=block)
+            yield StreamEvent(type="done", reason="tool_use",
+                              message=AssistantMessage(blocks=blocks, stop_reason="tool_use"))
+            return
+        yield StreamEvent(type="text_delta", content_index=0, delta="done")
+        yield StreamEvent(type="done", reason="stop",
+                          message=AssistantMessage(blocks=(TextBlock(text="done"),), stop_reason="stop"))
+
+
+class _BatchHook:
+    """真实生命周期 hook：记录前后观察，并可触发取消或策略拒绝。"""
+
+    def __init__(self, cancel: threading.Event, *, expected_after: int,
+                 cancel_on_before: int | None = None, cancel_on_after: int | None = None,
+                 deny_on_before: int | None = None) -> None:
+        self.cancel = cancel
+        self.expected_after = expected_after
+        self.cancel_on_before = cancel_on_before
+        self.cancel_on_after = cancel_on_after
+        self.deny_on_before = deny_on_before
+        self.before: list[tuple[str, str]] = []
+        self.after: list[tuple[str, str, str, bool, str | None]] = []
+        self.observed = threading.Event()
+
+    def before_tool_call(self, context):
+        self.before.append((context["toolCallId"], context["toolName"]))
+        if len(self.before) == self.deny_on_before:
+            return HookDecision(False, "PROBE_DENIED", "probe denial")
+        if len(self.before) == self.cancel_on_before:
+            self.cancel.set()
+        return None
+
+    def after_tool_call(self, context):
+        self.after.append((context["toolCallId"], context["status"], context["executionState"],
+                           context["ok"], context.get("errorCode")))
+        if len(self.after) == self.cancel_on_after:
+            self.cancel.set()
+        if len(self.after) == self.expected_after:
+            self.observed.set()
+
+
+@contextmanager
+def _clean_environment():
+    with patch.dict(os.environ, {}, clear=False):
+        for name in ENVIRONMENT_KEYS:
+            os.environ.pop(name, None)
+        yield
+
+
+def _run_batch_turn(
+    service: ApplicationService, arguments: list[dict], *, execution_mode: str = "sequential",
+    cancel_on_before: int | None = None, cancel_on_after: int | None = None,
+    deny_on_before: int | None = None, probe_continuation: bool = False,
+) -> dict:
+    spec = ToolSpec(name="probe_search", description="probe",
+                    input_schema=json.loads(_BATCH_SCHEMA))
+    thread_id = service.on_thread_start({})["thread"]["id"]
+    store = service.sessions
+    provider = _BatchProvider(arguments)
+    cancel = threading.Event()
+    hook = _BatchHook(
+        cancel, expected_after=len(arguments),
+        cancel_on_before=cancel_on_before, cancel_on_after=cancel_on_after,
+        deny_on_before=deny_on_before,
+    )
+    hooks = LifecycleHooks([hook], timeout=1.0)
+    bridges: list[types.SimpleNamespace] = []
+
+    def bridge_factory():
+        bridge = types.SimpleNamespace(cancel_event=None)
+        bridges.append(bridge)
+        return bridge
+
+    try:
+        runner = agent.TurnRunner(
+            sessions=store,
+            tool_bridge=types.SimpleNamespace(cancel_event=None),
+            handlers={"probe_search": lambda bridge, args: ToolResult(
+                ok=True, command="probe_search", data={"echo": args})},
+            provider=provider,
+            config=ModelConfig(provider="openai", model="probe"),
+            notify=lambda method, params=None: None,
+            tools=(spec,),
+            validate_arguments=lambda tool, args: validated_arguments(_BATCH_SCHEMA, args),
+            lifecycle_hooks=hooks,
+            request_preparer=lambda request: (
+                request,
+                {"provider": "openai", "model": request.model,
+                 "requestFingerprint": request_fingerprint("openai", request)},
+            ),
+            execution_modes={"probe_search": execution_mode},
+            parallel_bridge_factory=(bridge_factory if execution_mode == "parallel" else None),
+            max_model_requests=4,
+        )
+        runner.turn_id = "turn-probe"
+        store.record_turn(thread_id, "turn-probe", "running")
+        runner.append_user(thread_id, "probe")
+        status = runner.run(thread_id, cancel)
+        if not hook.observed.wait(2.0):
+            raise ValueError(
+                f"工具批次行为变化：after_tool_call 只观察到 {len(hook.after)}/{len(arguments)} 次终态")
+        entries = store.read_entries(thread_id)
+        tool_items = [item for item in store.read_items(thread_id)
+                      if item.get("kind") == "toolCall"]
+        tool_states = {
+            item.get("toolCallId"): (item.get("status"), item.get("executionState"),
+                                     item.get("errorCode"))
+            for item in tool_items
+        }
+        batch_statuses = [
+            entry["payload"].get("status") for entry in entries
+            if entry.get("type") == "tool_batch"
+            and (entry.get("payload") or {}).get("turnId") == "turn-probe"
+        ]
+        continuation = None
+        if probe_continuation:
+            store.record_turn(thread_id, "turn-probe", status)
+            plan = service._turn_continuation_plan(thread_id, "turn-probe")
+            continuation = (plan.get("eligible"), plan.get("reasonCode"))
+        return {
+            "status": status,
+            "model_calls": provider.calls,
+            "batch_statuses": batch_statuses,
+            "tool_states": tool_states,
+            "before": hook.before,
+            "after": hook.after,
+            "continuation": continuation,
+            "parallel_used": bool(bridges),
+        }
+    finally:
+        hooks.close()
+
+
+def _settled(state: str, index: int = 0) -> agent._SettledToolCall:
+    return agent._SettledToolCall(ToolResultItem(f"c{index}", "{}"), state)
+
+
+def _tool_batch_predicate_behavior() -> int:
+    checked = 0
+    checked += _expect_value(
+        agent._tool_batch_completed([_settled("completed", 0), _settled("failed", 1)], 2),
+        True, "成功与失败均属已执行终态")
+    for state in ("not_executed", "not_approved", "outcome_unknown"):
+        checked += _expect_value(
+            agent._tool_batch_completed([_settled("completed", 0), _settled(state, 1)], 2),
+            False, f"存在 {state} 时批次不得完成")
+    checked += _expect_value(
+        agent._tool_batch_completed([_settled("completed")], 2),
+        False, "结算数量不足时批次不得完成")
+    checked += _expect_value(
+        agent._tool_batch_completed([], 0), False, "空批次不得完成")
+    return checked
+
+
+def _tool_batch_behavior() -> int:
+    valid_arguments = [{"keyword": "x", "limit": 1}, {"keyword": "x", "limit": 2}]
+    before_both = [("c0", "probe_search"), ("c1", "probe_search")]
+    before_first_only = before_both[:1]
+    completed_states = {
+        "c0": ("completed", "completed", None),
+        "c1": ("completed", "completed", None),
+    }
+    completed_after = [
+        ("c0", "completed", "completed", True, None),
+        ("c1", "completed", "completed", True, None),
+    ]
+    cancelled_states = {
+        "c0": ("completed", "completed", None),
+        "c1": ("failed", "not_executed", "CANCELLED"),
+    }
+    cancelled_after = completed_after[:1] + [
+        ("c1", "failed", "not_executed", False, "CANCELLED"),
+    ]
+    denied_states = {
+        "c0": ("completed", "completed", None),
+        "c1": ("failed", "not_executed", "PROBE_DENIED"),
+    }
+    denied_after = completed_after[:1] + [
+        ("c1", "failed", "not_executed", False, "PROBE_DENIED"),
+    ]
+    invalid_states = {
+        "c0": ("completed", "completed", None),
+        "c1": ("failed", "not_executed", "INVALID_PARAM"),
+    }
+    invalid_after = completed_after[:1] + [
+        ("c1", "failed", "not_executed", False, "INVALID_PARAM"),
+    ]
+
+    def expect_case(label: str, result: dict, *, status: str, model_calls: int,
+                    batch_statuses: list[str], tool_states: dict, after: list,
+                    before: list | None = None, continuation=None,
+                    parallel_used: bool = False) -> int:
+        return sum(
+            _expect_value(actual, expected, f"{label}{name}")
+            for name, actual, expected in (
+                (" 回合终态", result["status"], status),
+                (" 模型请求数", result["model_calls"], model_calls),
+                (" 批次状态", result["batch_statuses"], batch_statuses),
+                (" 工具终态", result["tool_states"], tool_states),
+                (" before_tool_call", result["before"],
+                 before_both if before is None else before),
+                (" after_tool_call", result["after"], after),
+                (" 续接预检", result["continuation"], continuation),
+                (" 并行桥使用", result["parallel_used"], parallel_used),
+            )
+        )
+
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = Path(directory) / "workspace"
+        workspace.mkdir()
+        server = JsonRpcServer()
+        server._out = io.StringIO()
+        service = ApplicationService(
+            server, Path(directory) / "state",
+            ModelConfig(provider="none", model="none"), None, workspace=workspace)
+        try:
+            service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
+                                   "protocolVersion": "0.2.0"})
+            service.on_initialized(None)
+            checked = 0
+
+            def run(arguments: list[dict], **options) -> dict:
+                return _run_batch_turn(service, arguments, **options)
+
+            checked += expect_case(
+                "串行 hook 取消第二个调用",
+                run(valid_arguments, cancel_on_before=2, probe_continuation=True),
+                status="interrupted", model_calls=1, batch_statuses=["started"],
+                tool_states=cancelled_states, after=cancelled_after,
+                continuation=(False, "CONTINUATION_TOOL_STATE_UNRESOLVED"),
+            )
+            checked += expect_case(
+                "并行 hook 取消第二个调用",
+                run(valid_arguments, execution_mode="parallel",
+                    cancel_on_before=2, probe_continuation=True),
+                status="interrupted", model_calls=1, batch_statuses=["started"],
+                tool_states=cancelled_states, after=cancelled_after,
+                continuation=(False, "CONTINUATION_TOOL_STATE_UNRESOLVED"),
+                parallel_used=True,
+            )
+            checked += expect_case(
+                "串行末个调用完成后取消",
+                run(valid_arguments, cancel_on_after=2, probe_continuation=True),
+                status="interrupted", model_calls=1, batch_statuses=["started", "completed"],
+                tool_states=completed_states, after=completed_after,
+                continuation=(False, "CONTINUATION_SOURCE_UNVERIFIABLE"),
+            )
+            checked += expect_case(
+                "并行末个调用完成后取消",
+                run(valid_arguments, execution_mode="parallel",
+                    cancel_on_after=2, probe_continuation=True),
+                status="interrupted", model_calls=1, batch_statuses=["started", "completed"],
+                tool_states=completed_states, after=completed_after,
+                continuation=(False, "CONTINUATION_SOURCE_UNVERIFIABLE"),
+                parallel_used=True,
+            )
+            checked += expect_case(
+                "串行 hook 拒绝第二个调用",
+                run(valid_arguments, deny_on_before=2, probe_continuation=True),
+                status="blocked", model_calls=1, batch_statuses=["started"],
+                tool_states=denied_states, after=denied_after,
+                continuation=(False, "CONTINUATION_NOT_INTERRUPTED"),
+            )
+            invalid_arguments = [valid_arguments[0], {"keyword": "x", "limit": "bad"}]
+            checked += expect_case(
+                "串行参数无效导致部分执行",
+                run(invalid_arguments),
+                status="completed", model_calls=2, batch_statuses=["started"],
+                tool_states=invalid_states, after=invalid_after, before=before_first_only,
+            )
+            checked += expect_case(
+                "并行参数无效导致部分执行",
+                run(invalid_arguments, execution_mode="parallel"),
+                status="completed", model_calls=2, batch_statuses=["started"],
+                tool_states=invalid_states, after=invalid_after, before=before_first_only,
+                parallel_used=True,
+            )
+            checked += expect_case(
+                "串行全部调用完成",
+                run(valid_arguments),
+                status="completed", model_calls=2, batch_statuses=["started", "completed"],
+                tool_states=completed_states, after=completed_after,
+            )
+            checked += expect_case(
+                "并行全部调用完成",
+                run(valid_arguments, execution_mode="parallel"),
+                status="completed", model_calls=2, batch_statuses=["started", "completed"],
+                tool_states=completed_states, after=completed_after, parallel_used=True,
+            )
+            return checked
+        finally:
+            service.close()
+
+
 def _tool_name_behavior() -> int:
     checked = 0
     # 工具名含孤立代理项：按传输文本降级并作为未知工具交还模型，回合继续。
@@ -1075,11 +1422,11 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def check_turn_stream() -> int:
+def _structure_checks() -> int:
     module = _read(MODULE)
     checked = 0
-    for fragments in (CONSTANT_FRAGMENTS, RUN_FRAGMENTS, STREAM_FRAGMENTS, SUMMARY_FRAGMENTS,
-                      TOOL_NAME_FRAGMENTS):
+    for fragments in (CONSTANT_FRAGMENTS, RUN_FRAGMENTS, BATCH_FRAGMENTS, STREAM_FRAGMENTS,
+                      SUMMARY_FRAGMENTS, TOOL_NAME_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
     # 批次上限必须先于长度截断与续接处理。
     checked += _ordered(
@@ -1109,17 +1456,51 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
     if "text[-actual_tail:]" not in module or "actual_tail = max(0," not in module:
         raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部并钳制零 / 负尾部预算")
-    return (checked + 2 + _behavior_checks() + _attempt_behavior() + _tool_name_behavior()
-            + _retry_redaction_behavior() + _prefix_behavior())
+    checked += 1
+    # 批次完成只能经统一终态判定写入，覆盖并行取消、串行末个取消与正常收尾三处。
+    if module.count("self._record_completed_tool_batch(") != 3:
+        raise ValueError(f"{MODULE} 的批次完成写入必须恰好覆盖三处收尾路径")
+    checked += 1
+    if module.count("self.sessions.record_tool_batch(") != 2:
+        raise ValueError(f"{MODULE} 只应保留批次开始与统一完成两个持久化入口")
+    checked += 1
+    if "if len(results) == len(calls):" in module:
+        raise ValueError(f"{MODULE} 不得仅凭结果数量判断工具批次完成")
+    checked += 1
+    return checked
+
+
+def _check_documentation(structures: int, behaviors: int) -> int:
+    reference = _read(TECHNICAL_REFERENCE)
+    heading = "### `check_turn_stream.py`"
+    start = reference.find(heading)
+    if start < 0:
+        raise ValueError(f"{TECHNICAL_REFERENCE} 缺少 check_turn_stream.py 的索引")
+    end = reference.find("\n### ", start + len(heading))
+    section = reference[start:] if end < 0 else reference[start:end]
+    summary = f"共 {structures} 项结构、{behaviors} 项行为"
+    if summary not in section:
+        raise ValueError(
+            f"{TECHNICAL_REFERENCE} 的 check_turn_stream.py 小节缺少计数：{summary}")
+    return 1
+
+
+def check_turn_stream() -> tuple[int, int]:
+    structures = _structure_checks()
+    behaviors = (_behavior_checks() + _attempt_behavior() + _tool_name_behavior()
+                 + _retry_redaction_behavior() + _prefix_behavior()
+                 + _tool_batch_predicate_behavior() + _tool_batch_behavior())
+    return structures, behaviors
 
 
 def main() -> int:
     try:
-        checked = check_turn_stream()
+        structures, behaviors = check_turn_stream()
+        _check_documentation(structures, behaviors)
     except ValueError as error:
         print(f"回合循环核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"回合循环一致：{checked} 项回合、流式、终态防护与结果摘要校验")
+    print(f"回合循环一致：共 {structures} 项结构、{behaviors} 项行为")
     return 0
 
 

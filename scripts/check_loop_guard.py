@@ -183,7 +183,8 @@ def check_loop_guard() -> tuple[int, int]:
             raise ValueError(f"agent.py 缺少守卫片段：{fragment}")
         checked += 1
     observe_at = run.index("loop_guard.observe(call.name, call.arguments)")
-    results_at = run.index("messages.append(ToolResultsMessage(results=tuple(results)))")
+    results_at = run.index(
+        "messages.append(ToolResultsMessage(results=tuple(result.item for result in results)))")
     if observe_at <= results_at:
         raise ValueError("agent.py 必须在工具结果之后观察调用")
     guard_resets = run.count("loop_guard.reset()")

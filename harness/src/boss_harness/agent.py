@@ -164,6 +164,20 @@ class _ApprovalWait:
     decision_record: dict[str, Any] | None = None
 
 
+@dataclass(frozen=True)
+class _SettledToolCall:
+    """一次已持久化终态的工具调用及其执行状态事实。"""
+
+    item: ToolResultItem
+    execution_state: str
+
+
+def _tool_batch_completed(results: list[_SettledToolCall], call_count: int) -> bool:
+    """仅当全部预期调用均已真实执行到终态时，批次才能记为完成。"""
+    return (call_count > 0 and len(results) == call_count
+            and all(result.execution_state in {"completed", "failed"} for result in results))
+
+
 class TurnRunner:
     def __init__(
         self,
@@ -522,9 +536,17 @@ class TurnRunner:
         闸门对应 Pi 的 `beforeToolCall`（它可以阻断一次调用）：被拒绝的调用不执行，
         而是以 `is_error` 的工具结果回填给模型，让模型知道没被批准，而不是静默跳过。
         """
+        return self._execute_tool(thread_id, name, arguments, call_id, batch_id,
+                                  provider_continuation, tool_batch_assistant_item_id).item
+
+    def _execute_tool(
+        self, thread_id: str, name: str, arguments: dict[str, Any], call_id: str | None = None,
+        batch_id: str | None = None, provider_continuation: dict[str, Any] | None = None,
+        tool_batch_assistant_item_id: str | None = None,
+    ) -> _SettledToolCall:
         prepared = self._prepare_tool(thread_id, name, arguments, call_id, batch_id, provider_continuation,
                                       tool_batch_assistant_item_id)
-        if isinstance(prepared, ToolResultItem):
+        if isinstance(prepared, _SettledToolCall):
             return prepared
         result = self._begin_dispatch(thread_id, prepared)
         if result is None:
@@ -535,7 +557,7 @@ class TurnRunner:
         self, thread_id: str, name: str, arguments: dict[str, Any], call_id: str | None,
         batch_id: str | None, provider_continuation: dict[str, Any] | None,
         tool_batch_assistant_item_id: str | None = None,
-    ) -> _PreparedTool | ToolResultItem:
+    ) -> _PreparedTool | _SettledToolCall:
         """校验、生命周期策略、审批与 start 持久化；只在回合主线程按模型顺序执行。"""
         approval: dict[str, Any] | None = None
         invalid: ToolResult | None = None
@@ -629,12 +651,15 @@ class TurnRunner:
                 )
                 self.finish_tool_call(thread_id, entry, name, denied, call_id, approval,
                                       execution_state)
-                return ToolResultItem(
-                    tool_call_id=call_id or entry.id,
-                    content=model_result(denied, source=tool_source(thread_id, entry, name),
-                                         item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                         execution_state=execution_state, disposition=disposition),
-                    is_error=True,
+                return _SettledToolCall(
+                    ToolResultItem(
+                        tool_call_id=call_id or entry.id,
+                        content=model_result(denied, source=tool_source(thread_id, entry, name),
+                                             item_id=entry.id, max_bytes=self._tool_result_limit(name),
+                                             execution_state=execution_state, disposition=disposition),
+                        is_error=True,
+                    ),
+                    execution_state,
                 )
 
         handler = self.handlers.get(name)
@@ -694,7 +719,7 @@ class TurnRunner:
             # 并行批次按源顺序收尾，耗时必须停在 handler 真正返回的时刻。
             prepared.finished_monotonic = time.monotonic()
 
-    def _finish_tool(self, thread_id: str, prepared: _PreparedTool, result: ToolResult) -> ToolResultItem:
+    def _finish_tool(self, thread_id: str, prepared: _PreparedTool, result: ToolResult) -> _SettledToolCall:
         """暂停判定、finish 持久化与通知；只在回合主线程按模型顺序执行。"""
         name, call_id, entry, approval = prepared.name, prepared.call_id, prepared.entry, prepared.approval
         dispatched = prepared.dispatched
@@ -746,11 +771,14 @@ class TurnRunner:
                 "message": "工具结果已保存，但完成通知失败；本回合已暂停以便重新读取会话状态。",
                 "recovery_action": "刷新会话并核对已保存结果后，再明确发起下一步。",
             })
-            return ToolResultItem(tool_call_id=call_id or entry.id,
-                content=model_result(result, source=tool_source(thread_id, entry, name),
-                                     item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                     execution_state=final_state, disposition=disposition),
-                is_error=not result.ok)
+            return _SettledToolCall(
+                ToolResultItem(tool_call_id=call_id or entry.id,
+                    content=model_result(result, source=tool_source(thread_id, entry, name),
+                                         item_id=entry.id, max_bytes=self._tool_result_limit(name),
+                                         execution_state=final_state, disposition=disposition),
+                    is_error=not result.ok),
+                final_state,
+            )
         except ToolRevisionPersistenceError as persistence_error:
             # 派发状态不能由异常类型反推：取消或策略拒绝时结果未送达，仍是可安全重试的 not_executed。
             uncertain_state = final_state if not dispatched else "outcome_unknown"
@@ -767,11 +795,14 @@ class TurnRunner:
             if persistence_error.outcome != "absent":
                 if self.persistence_fence is not None:
                     self.persistence_fence(thread_id)
-                return ToolResultItem(tool_call_id=call_id or entry.id,
-                    content=model_result(uncertain, source=tool_source(thread_id, entry, name),
-                                         item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                         execution_state=uncertain_state, disposition=uncertain_disposition),
-                    is_error=True)
+                return _SettledToolCall(
+                    ToolResultItem(tool_call_id=call_id or entry.id,
+                        content=model_result(uncertain, source=tool_source(thread_id, entry, name),
+                                             item_id=entry.id, max_bytes=self._tool_result_limit(name),
+                                             execution_state=uncertain_state, disposition=uncertain_disposition),
+                        is_error=True),
+                    uncertain_state,
+                )
             try:
                 self.finish_tool_call(thread_id, entry, name, uncertain, call_id, approval,
                                       uncertain_state, duration_ms)
@@ -780,17 +811,23 @@ class TurnRunner:
             except ToolRevisionPersistenceError:
                 if self.persistence_fence is not None:
                     self.persistence_fence(thread_id)
-            return ToolResultItem(tool_call_id=call_id or entry.id,
-                content=model_result(uncertain, source=tool_source(thread_id, entry, name),
+            return _SettledToolCall(
+                ToolResultItem(tool_call_id=call_id or entry.id,
+                    content=model_result(uncertain, source=tool_source(thread_id, entry, name),
+                                         item_id=entry.id, max_bytes=self._tool_result_limit(name),
+                                         execution_state=uncertain_state, disposition=uncertain_disposition),
+                    is_error=True),
+                uncertain_state,
+            )
+        return _SettledToolCall(
+            ToolResultItem(
+                tool_call_id=call_id or entry.id,
+                content=model_result(result, source=tool_source(thread_id, entry, name),
                                      item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                     execution_state=uncertain_state, disposition=uncertain_disposition),
-                is_error=True)
-        return ToolResultItem(
-            tool_call_id=call_id or entry.id,
-            content=model_result(result, source=tool_source(thread_id, entry, name),
-                                 item_id=entry.id, max_bytes=self._tool_result_limit(name),
-                                 execution_state=final_state, disposition=disposition),
-            is_error=not result.ok,
+                                     execution_state=final_state, disposition=disposition),
+                is_error=not result.ok,
+            ),
+            final_state,
         )
 
     def _parallel_batch_enabled(self, calls: tuple[ToolCallBlock, ...]) -> bool:
@@ -805,7 +842,7 @@ class TurnRunner:
         self, thread_id: str, calls: tuple[ToolCallBlock, ...], batch_id: str,
         provider_continuation: dict[str, Any] | None,
         assistant_item_id: str | None = None,
-    ) -> list[ToolResultItem]:
+    ) -> list[_SettledToolCall]:
         """按模型顺序 prepare，有界并发 handler，按模型顺序落 finish。
 
         在途 handler 不超过 worker 上限，工具桥按需创建并在批内复用，每个至多关闭一次。
@@ -841,10 +878,13 @@ class TurnRunner:
         free.append(first)
         bridge_failed = False
         try:
-            results: list[ToolResultItem] = []
+            results: list[_SettledToolCall] = []
             limit = min(self._parallel_max_workers, len(calls))
             # 已 prepare 但尚未 finalize 的调用：index -> (prepared, future|None, bridge|None, early outcome|None)
-            pending: dict[int, tuple[_PreparedTool | ToolResultItem, Future[ToolResult] | None, Any, ToolResult | None]] = {}
+            pending: dict[
+                int,
+                tuple[_PreparedTool | _SettledToolCall, Future[ToolResult] | None, Any, ToolResult | None],
+            ] = {}
             next_index = 0
             stopped = False
             with ThreadPoolExecutor(max_workers=limit) as executor:
@@ -874,7 +914,7 @@ class TurnRunner:
                             except BaseException:
                                 free.append(bridge)
                                 raise
-                            if isinstance(item, ToolResultItem):
+                            if isinstance(item, _SettledToolCall):
                                 free.append(bridge)
                                 pending[next_index] = (item, None, None, None)
                             elif item.policy_denied:
@@ -899,7 +939,7 @@ class TurnRunner:
                             break
                         item, future, bridge, outcome = pending.pop(index)
                         try:
-                            if isinstance(item, ToolResultItem):
+                            if isinstance(item, _SettledToolCall):
                                 results.append(item)
                             else:
                                 if future is not None:
@@ -1194,7 +1234,7 @@ class TurnRunner:
                     request_fingerprint=request_fingerprint if isinstance(request_fingerprint, str) else None)
 
                 messages.append(assistant)
-                results: list[ToolResultItem] = []
+                results: list[_SettledToolCall] = []
                 batch_id = tool_batch_id
                 self._record_phase("tool_execution", _round + 1)
                 if self._parallel_batch_enabled(calls):
@@ -1217,12 +1257,10 @@ class TurnRunner:
                                               status="failed")
                             return "blocked"
                         if self.cancelled():
-                            # 仅当整批均已真实执行收尾（无 not_executed）时才记完成，供显式续接复用结果。
-                            if len(results) == len(calls):
-                                self.sessions.record_tool_batch(
-                                    thread_id, self.turn_id, batch_id, [call.id for call in calls], "completed",
-                                    assistant_item_id=assistant_item_id,
-                                    request_fingerprint=request_fingerprint if isinstance(request_fingerprint, str) else None)
+                            self._record_completed_tool_batch(
+                                thread_id, batch_id, [call.id for call in calls], results,
+                                assistant_item_id=assistant_item_id,
+                                request_fingerprint=request_fingerprint)
                             return "interrupted"
                 if not results:
                     for index, call in enumerate(calls):
@@ -1232,8 +1270,8 @@ class TurnRunner:
                                              assistant_item_id=assistant_item_id)
                             return "interrupted"
                         results.append(
-                            self.execute_tool(thread_id, call.name, dict(call.arguments), call.id, batch_id,
-                                              continuation if index == 0 else None, assistant_item_id)
+                            self._execute_tool(thread_id, call.name, dict(call.arguments), call.id, batch_id,
+                                               continuation if index == 0 else None, assistant_item_id)
                         )
                         if self._blocked is not None:
                             self._skip_calls(thread_id, calls[index + 1:], batch_id,
@@ -1249,16 +1287,16 @@ class TurnRunner:
                                 self._skip_calls(thread_id, calls[index + 1:], batch_id,
                                                  assistant_item_id=assistant_item_id)
                                 return "interrupted"
-                            self.sessions.record_tool_batch(
-                                thread_id, self.turn_id, batch_id, [call.id for call in calls], "completed",
+                            self._record_completed_tool_batch(
+                                thread_id, batch_id, [call.id for call in calls], results,
                                 assistant_item_id=assistant_item_id,
-                                request_fingerprint=request_fingerprint if isinstance(request_fingerprint, str) else None)
+                                request_fingerprint=request_fingerprint)
                             return "interrupted"
-                self.sessions.record_tool_batch(
-                    thread_id, self.turn_id, batch_id, [call.id for call in calls], "completed",
+                self._record_completed_tool_batch(
+                    thread_id, batch_id, [call.id for call in calls], results,
                     assistant_item_id=assistant_item_id,
-                    request_fingerprint=request_fingerprint if isinstance(request_fingerprint, str) else None)
-                messages.append(ToolResultsMessage(results=tuple(results)))
+                    request_fingerprint=request_fingerprint)
+                messages.append(ToolResultsMessage(results=tuple(result.item for result in results)))
                 if _round + 1 < max_model_requests:
                     for call in calls:
                         reminder = loop_guard.observe(call.name, call.arguments)
@@ -1329,6 +1367,19 @@ class TurnRunner:
             result = ToolResult(ok=False, command=call.name, error=error or {
                 "code": "NOT_EXECUTED", "message": "回合中断或平台暂停，该工具未执行"})
             self.finish_tool_call(thread_id, entry, call.name, result, call.id, execution_state="not_executed")
+
+    def _record_completed_tool_batch(
+        self, thread_id: str, batch_id: str, call_ids: list[str], results: list[_SettledToolCall],
+        *, assistant_item_id: str | None, request_fingerprint: str | None,
+    ) -> bool:
+        """只有全部调用都已真实执行到终态时才写入 completed 供续接复用。"""
+        if not _tool_batch_completed(results, len(call_ids)):
+            return False
+        self.sessions.record_tool_batch(
+            thread_id, self.turn_id, batch_id, call_ids, "completed",
+            assistant_item_id=assistant_item_id,
+            request_fingerprint=request_fingerprint if isinstance(request_fingerprint, str) else None)
+        return True
 
     def _stream_round(
         self, thread_id: str, request: ModelRequest, tool_batch_id: str
