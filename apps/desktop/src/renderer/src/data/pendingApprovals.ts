@@ -1,3 +1,4 @@
+import { codePointLength } from "@boss-harness/shared";
 import type { PendingApproval } from "@boss-harness/protocol";
 
 const FIELD_LIMIT = 200;
@@ -7,7 +8,7 @@ const DIGEST_LIMIT = 128;
 function text(value: unknown, limit: number): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= limit ? trimmed : null;
+  return trimmed && codePointLength(trimmed) <= limit ? trimmed : null;
 }
 
 function optionalText(value: unknown, limit: number): string | undefined {
