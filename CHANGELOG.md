@@ -1,3 +1,10 @@
+## 0.2.0-rc.1261 - 2026-12-18
+
+- 准备自实际预发布 [`v0.2.0-rc.1254`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1254) 以来的候选交付，聚合 rc.1255–rc.1260 的六次源码合入：rc.1255 同步 rc.1254 发布状态与复验记录；rc.1256 队列刷新原因与撤回预览按 Unicode 码点截断；rc.1257 续接预检回执的提示、原因与原因码按 Unicode 码点截断与校验；rc.1258 界面加载与崩溃诊断页原因按 Unicode 码点截断；rc.1259 上下文编辑回执的身份、原文、当前文本与原因按 Unicode 码点校验与截断；rc.1260 附件读取失败原因按 Unicode 码点截断。其中 rc.1256–rc.1260 为 5 项用户可见修复，rc.1255 为发布后状态同步。范围与验收见 [Issue #4687](https://github.com/can4hou6joeng4/boss-harness/issues/4687)。
+- 本发布准备 PR 只递增源码候选号并追加 CHANGELOG，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑。README 继续只保留稳定事实与导航；版本变化记录在 CHANGELOG 与 GitHub Release。
+- 验证：当前 release 分支执行 `check_versions.py`、完整 367 项 `npm run check`（最终版本行输出 `0.2.0rc1261`）、`npm run typecheck`、`npm run build`、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py`、`check_ci_script_coverage.py` 与 `git diff --check`，全部通过；未调用真实模型、招聘 CLI 或招聘平台，不代表桌面交互、独立安装包或真实平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1261` 和 Python `0.2.0rc1261`。本条是准备记录，不代表已发布；只准备 GitHub 预发布内核资产，无独立桌面安装包。
+
 ## 0.2.0-rc.1260 - 2026-12-18
 
 - 附件读取失败原因按 Unicode 码点截断（[Issue #4685](https://github.com/can4hou6joeng4/boss-harness/issues/4685)）：`apps/desktop/src/renderer/src/data/attachmentRead.ts` 的 `failureReason()` 此前把去除首尾空白后的 `Error.message` 或字符串交给共享 `safeSlice(..., 80)`，按 UTF-16 码元预算截断；80 / 81 / 100 个 emoji 的失败原因只剩 40 个 emoji，79 个 ASCII 加一个 emoji 的合法 80 码点原因反而丢掉尾部 emoji。现在改用共享 `codePointLength()` 判断 80 个 Unicode 码点上限，超限时用本地 `sliceCodePoints()` 保留前 80 个码点，不补省略号、不切开代理对；80 码点及以内原样保留，失败原因归一化、单个失败隔离、成功项顺序与提示文案不变。
