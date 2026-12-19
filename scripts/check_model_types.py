@@ -330,12 +330,14 @@ def _budget_checks() -> int:
     budget = ModelRecoveryBudget(2)
     first = budget.reserve_retry()
     second = budget.reserve_retry()
-    checked += _expect_value((first is not None, second is not None, budget.remaining),
-                             (True, True, 0), "预留扣减额度")
+    checked += _expect_value(
+        (first is not None, second is not None, budget.remaining, budget._reserved),
+        (True, True, 0, 2), "预留扣减额度")
     checked += _expect_value(first.commit(), True, "提交预留")
-    checked += _expect_value((budget.remaining, first.commit()), (0, False), "重复提交不归还")
+    checked += _expect_value((budget.remaining, budget._reserved, first.commit()),
+                             (0, 1, False), "重复提交不归还")
     checked += _expect_value((first.release(), second.release()), (False, True), "释放预留")
-    checked += _expect_value(budget.remaining, 1, "释放归还额度")
+    checked += _expect_value((budget.remaining, budget._reserved), (1, 0), "释放归还额度")
     checked += _expect_value(second.release(), False, "重复释放不归还")
 
     budget = ModelRecoveryBudget(1)
@@ -352,7 +354,7 @@ def _budget_checks() -> int:
     reservation = budget.reserve_retry(cancel)
     cancel.set()
     checked += _expect_value(reservation.release(), True, "取消后退避释放")
-    checked += _expect_value(budget.remaining, 1, "取消释放归还额度")
+    checked += _expect_value((budget.remaining, budget._reserved), (1, 0), "取消释放归还额度")
 
     budget = ModelRecoveryBudget(8)
     reservations: list[object] = []
@@ -370,11 +372,12 @@ def _budget_checks() -> int:
         thread.start()
     for thread in threads:
         thread.join()
-    checked += _expect_value((sum(item is not None for item in reservations), budget.remaining),
-                             (8, 0), "并发预留不超发")
+    checked += _expect_value(
+        (sum(item is not None for item in reservations), budget.remaining, budget._reserved),
+        (8, 0, 8), "并发预留不超发")
     for reservation in reservations:
         reservation.commit()
-    checked += _expect_value(budget.remaining, 0, "并发提交后额度不变")
+    checked += _expect_value((budget.remaining, budget._reserved), (0, 0), "并发提交后额度不变")
 
     budget = ModelRecoveryBudget(8)
     outcomes: list[bool] = []

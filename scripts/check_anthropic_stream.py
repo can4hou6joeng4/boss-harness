@@ -417,6 +417,10 @@ CONTENT_TYPES = (
     '    "signature_delta",',
     '    "input_json_delta",',
 )
+STREAM_RETRY = (
+    "        try:\n            for attempt in range(1, attempts + 1):",
+    "        finally:\n            if reservation is not None:\n                reservation.release()",
+)
 
 
 def _read(relative: str) -> str:
@@ -737,6 +741,7 @@ def _check_structures() -> int:
     source = _read(MODULE)
     tree = _tree(MODULE)
     body = _method(tree, source, "_stream_once")
+    retry_stream = _method(tree, source, "_stream")
     checked = 0
     for fragment in INDEX:
         if fragment not in source:
@@ -771,6 +776,10 @@ def _check_structures() -> int:
     for fragment in CONTENT_TYPES:
         if fragment not in source:
             raise ValueError(f"anthropic_provider.py 的内容块或增量 allowlist 缺少：{fragment}")
+        checked += 1
+    for fragment in STREAM_RETRY:
+        if fragment not in retry_stream:
+            raise ValueError(f"_stream 的退避预算清理缺少：{fragment}")
         checked += 1
     return checked
 
@@ -1766,6 +1775,122 @@ def _lazy_abort_checks() -> int:
     return checked
 
 
+def _retry_budget_checks() -> int:
+    """退避中的关闭、取消、异常与正常提交都必须正确结算预算预留。"""
+    checked = 0
+    with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-api-key"}, clear=False):
+        os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+
+        def fixture(batches: list[list[object]], *, retries: int = 3) -> tuple:
+            _FakeAsyncAnthropic.holder.clear()
+            _FakeAsyncAnthropic.holder.update(batches=batches, requests=0)
+            provider = anthropic_provider.AnthropicProvider(
+                ModelConfig(provider="anthropic", model="m1", api_key=Secret(_SECRET)))
+            provider._max_attempts = 3
+            provider._retry_base_delay = 0.5
+            waits: list[float | None] = []
+
+            def no_wait(timeout: float | None = None) -> bool:
+                waits.append(timeout)
+                return False
+
+            provider._abort_event.wait = no_wait
+            budget = _TrackingBudget(retries)
+            return provider, budget, _request(recovery_budget=budget), waits
+
+        rate_limit = _rate_limit_error({"retry-after": "2"})
+
+        # 1. 退避开始后关闭生成器（GeneratorExit）：未提交的预留必须归还，且不再发起请求。
+        provider, budget, request, waits = fixture([[rate_limit], _success_events()])
+        with redirect_stderr(io.StringIO()):
+            stream = provider.stream(request)
+            seen: list[str] = []
+            for event in stream:
+                seen.append(event.type)
+                if event.type == "retry_start":
+                    break
+            checked += _expect_value((seen, budget.remaining, budget._reserved),
+                                     (["start", "retry_start"], 2, 1), "退避关闭前预算已预留")
+            stream.close()
+        checked += _expect_value((budget.remaining, budget._reserved), (3, 0), "退避关闭归还预算")
+        checked += _expect_value((_FakeAsyncAnthropic.holder["requests"], waits), (1, []),
+                                 "退避关闭不再等待或重试")
+
+        # 2. 退避等待中被取消：归还预留并保留既有取消事件。
+        provider, budget, request, waits = fixture([[rate_limit], _success_events()])
+
+        def aborting_wait(delay: float | None = None) -> bool:
+            waits.append(delay)
+            provider.request_abort()
+            return True
+
+        provider._abort_event.wait = aborting_wait
+        with redirect_stderr(io.StringIO()):
+            events = list(provider.stream(request))
+        checked += _expect_value(
+            (_types(events), events[-1].reason, events[-1].error),
+            (["start", "retry_start", "retry_end", "error"], "aborted", "请求已取消"),
+            "退避取消事件",
+        )
+        checked += _expect_value((budget.remaining, budget._reserved), (3, 0), "退避取消归还预算")
+        checked += _expect_value((_FakeAsyncAnthropic.holder["requests"], waits), (1, [2.0]),
+                                 "退避取消不发起重试")
+
+        # 3. 退避等待抛出异常：异常继续传播，未提交的预留同样归还。
+        provider, budget, request, waits = fixture([[rate_limit], _success_events()])
+
+        def failing_wait(delay: float | None = None) -> bool:
+            waits.append(delay)
+            raise RuntimeError("backoff probe")
+
+        provider._abort_event.wait = failing_wait
+        raised: RuntimeError | None = None
+        with redirect_stderr(io.StringIO()):
+            try:
+                list(provider.stream(request))
+            except RuntimeError as error:
+                raised = error
+        checked += _expect_value(str(raised), "backoff probe", "退避异常继续传播")
+        checked += _expect_value((budget.remaining, budget._reserved), (3, 0), "退避异常归还预算")
+        checked += _expect_value(
+            (_FakeAsyncAnthropic.holder["requests"], waits, provider._active_stream),
+            (1, [2.0], None), "退避异常不重试并清理状态",
+        )
+
+        # 4. 正常提交：下一次尝试发起前提交预留，成功后消耗一次预算且不归还。
+        provider, budget, request, waits = fixture([[rate_limit], _success_events()])
+        with redirect_stderr(io.StringIO()):
+            events = list(provider.stream(request))
+        checked += _expect_value((_types(events), events[-1].reason),
+                                 (["start", "retry_start", "retry_end", "done"], "stop"),
+                                 "正常提交重试终态")
+        checked += _expect_value((budget.remaining, budget._reserved, budget.reserve_calls),
+                                 (2, 0, 1), "正常提交消耗一次预算")
+        checked += _expect_value((_FakeAsyncAnthropic.holder["requests"], waits), (2, [2.0]),
+                                 "正常提交等待后重试一次")
+
+        # 5. 已提交的重试尝试在产出中再次被关闭时，不得归还已消耗的预算。
+        partial = [_message_start(1), _block(0, _text("a")), _delta(0, _text_delta("b")),
+                   _block_stop(0), _message_delta("end_turn"), _message_stop()]
+        provider, budget, request, _ = fixture([[rate_limit], partial])
+        with redirect_stderr(io.StringIO()):
+            stream = provider.stream(request)
+            seen = []
+            for event in stream:
+                seen.append(event.type)
+                if event.type == "text_delta":
+                    break
+            checked += _expect_value(
+                (seen, budget.remaining, budget._reserved),
+                (["start", "retry_start", "retry_end", "text_start", "text_delta"], 2, 0),
+                "提交后的重试已消耗预算",
+            )
+            stream.close()
+        checked += _expect_value((budget.remaining, budget._reserved), (2, 0),
+                                 "关闭已提交试次不归还预算")
+    return checked
+
+
 def _behavior_checks() -> int:
     _install_fake_sdk()
     checked = 0
@@ -1785,6 +1910,7 @@ def _behavior_checks() -> int:
     checked += _lifecycle_checks()
     checked += _retry_stream_checks()
     checked += _lazy_abort_checks()
+    checked += _retry_budget_checks()
     return checked
 
 

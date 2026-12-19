@@ -5,6 +5,13 @@
 - 验证：定向执行全部 `check_skill*.py`、`check_application_*.py`、`check_private_files.py`、`check_ownership.py`、`check_versions.py`、`check_docs_links.py` 与 `git diff --check`；变异探针确认旧 `SkillCatalog` 会读取共享可写父目录中的技能，新实现拒绝，且旧的一级相对推导会映射当前目录 `skills` 而新策略拒绝。仅使用临时目录与合成文件，未读取真实用户目录、调用模型、招聘 CLI 或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1359` 和 Python `0.2.0rc1359`。本条为源码候选准备记录，不代表已发布。
 
+## 0.2.0-rc.1334 - 2026-12-18
+
+- 关闭重试退避中的模型流会归还尚未提交的恢复预算（[Issue #4787](https://github.com/can4hou6joeng4/boss-harness/issues/4787)）：`OpenAIResponsesProvider._stream()` 与 `AnthropicProvider._stream()` 此前只在 `_abort_event.wait()` 返回真时释放已预留的模型恢复额度；调用方在收到 `retry_start` 后关闭生成器（`stream.close()` / `GeneratorExit`）、等待中取消或异常退出时，预留会永久停留在 `reserved`，使后续回合共享的恢复预算永久少一次。现在两家 provider 都用 `try/finally` 统一结算：仅释放尚未提交的预留，已 `commit()` 的预留保持消耗；正常重试、`Retry-After` 上限、退避时长、请求协议与 `release()` 幂等语义不变。
+- 回归与文档：`scripts/check_openai_responses.py` 扩至 299 项，除关闭、取消、异常、正常提交与已提交后再关闭外，另以真实线程与假等待覆盖并发取消、取消与重试竞争、重复关闭 / 取消幂等及关闭后复用同一预算，并合并惰性流首次迭代前取消与关闭后复用断言；`scripts/check_anthropic_stream.py` 扩至 260 项结构、251 项行为，覆盖同一组预算结算路径以及惰性流取消、复用与活动句柄清理，并合并未知内容块 / 增量与零工具 `tool_use` 的协议断言；`scripts/check_model_types.py` 固定 `(remaining, reserved)` 与重复释放。同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_retry.py`、`scripts/check_turn_stream.py`、`scripts/check_openai_responses.py`（299 项）、`scripts/check_anthropic_provider.py`、`scripts/check_anthropic_stream.py`（260 项结构、251 项行为）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用假 provider、合成事件、假等待与临时预算对象，未调用真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1334` 和 Python `0.2.0rc1334`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1333 - 2026-12-18
 
 - Anthropic 未知内容块与增量失败关闭（[Issue #4868](https://github.com/can4hou6joeng4/boss-harness/issues/4868)）：`AnthropicProvider._stream_once()` 为 `content_block_start.type` 与 `content_block_delta.delta.type` 建立显式 allowlist，只接受 `text` / `thinking` / `redacted_thinking` / `tool_use` 及四类已知增量；未知或非字符串类型、原有 `fallback` 块都按既有脱敏 `error` 事件失败关闭，不产出 `done` / `toolcall_end`，不自动重试，也不消耗共享恢复预算。`stop_reason=tool_use` 现在必须至少对应一个已开始工具块，零调用按协议错误收尾；`TurnRunner._stream_round()` 同时拒绝自定义 provider 以 `done` 声称 `tool_use` 却没有 `ToolCallBlock` 的伪完成，助手条目标记 `failed`，不会落成 `completed`。合法 text / thinking / redacted_thinking / tool_use 混合流的事件序列与终态块保持不变。
