@@ -38,19 +38,34 @@ from urllib.parse import quote
 #: 出现空格与转义引号；裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与
 #: `~`）并保留 `%` 编码，避免把普通正文当成凭据，也避免在 base64 凭据的 `+` 处提前截断、
 #: 只抹掉前缀而把其余片段留在日志里。
+#:
+#: RFC 9110 的 auth-scheme 是 token（`1*tchar`），字符集为
+#: ``!#$%&'*+-.^_`|~`` 与 ASCII 字母数字，首字符同样属于该集合；因此 `Custom.Scheme`、
+#: `SigV4+AWS.1` 与数字 / 标点开头的合法 scheme 也必须识别并保留 scheme 本身。嵌套 JSON
+#: 字符串只做有界解码，敏感键（含 Authorization / Proxy-Authorization）的值按原转义层级
+#: 重新编码，既保持外层 JSON 合法，也不会无界展开深层输入。
+_AUTH_TOKEN_CHARS = r"A-Za-z0-9!#$%&'*+\-.^_`|~"
 _PATTERNS = (
     re.compile(
         r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"
-        r"(?!(?i:bearer|basic|digest|token)(?![A-Za-z0-9_-]))"
-        r"([A-Za-z][A-Za-z0-9_-]*)\s+[^\n]{6,}"
+        r"(?!(?i:bearer|basic|digest|token)(?![" + _AUTH_TOKEN_CHARS + r"]))"
+        r"([" + _AUTH_TOKEN_CHARS + r"]+)\s+[^\n]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
         r"(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
         r"(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"
         r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(\")([A-Za-z0-9._\-+/=~]{6,})\""
         r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(')([A-Za-z0-9._\-+/=~]{6,})'"
+        r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(\")"
+        r"(?=[A-Za-z0-9._\-+/=~]{6,})([^\n]+)(?=\n|$)"
+        r"|(?<![A-Za-z0-9_])(?i:(bearer|basic))\s+(')"
+        r"(?=[A-Za-z0-9._\-+/=~]{6,})([^\n]+)(?=\n|$)"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)(\")"
+        r"(?=[^\"\n]{6,})([^\n]+)(?=\n|$)"
+        r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)(')"
+        r"(?=[^'\n]{6,})([^\n]+)(?=\n|$)"
     ),
     re.compile(
         r"(?i)(?:"
@@ -122,6 +137,51 @@ _PATTERNS = (
 )
 
 _REDACTED = "<redacted>"
+_ASSIGNMENT_KEY = re.compile(
+    r"(?i)(?<![A-Za-z0-9])"
+    r"(?:jsessionid|phpsessid|account[_-]?key|shared[_-]?access[_-]?key"
+    r"|subscription[_-]?key|functions[_-]?key|session[_-]?id"
+    r"|signature(?:[_-]?256)?|sig|connect\.sid"
+    r"|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"
+    r"|api[_-]?secret|app[_-]?secret|consumer[_-]?secret"
+    r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"
+    r"|token|secret|password|passwd|passphrase|credentials?"
+    r"|authorization|proxy-authorization)"
+    r"(?![A-Za-z0-9_])"
+)
+_COOKIE_KEY = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(cookie|set-cookie)(?![A-Za-z0-9_])"
+)
+_MAX_JSON_REDACT_DEPTH = 8
+_MAX_JSON_REDACT_LAYERS = 4
+_MAX_JSON_REDACT_NODES = 2048
+_MAX_JSON_REDACT_CHARS = 262144
+
+
+class _RedactLimitError(Exception):
+    """嵌套扫描超出资源边界；调用方必须改用固定占位符失败关闭。"""
+
+
+def _escaped_pair_pattern(layer: int, *, unicode_quote: bool = False) -> re.Pattern[str]:
+    """匹配某一层 JSON 字符串转义里的敏感键值对，只替换值本体。"""
+    if unicode_quote:
+        quoted = re.escape("\\" * (2 ** (layer - 1)) + "u0022")
+    else:
+        quoted = re.escape("\\" * (2 ** layer - 1) + '"')
+    return re.compile(
+        quoted + r"([A-Za-z0-9_.-]+)" + quoted + r"\s*:\s*" + quoted
+        + r"((?:[^\"\\\n]|\\.){6,}?)" + quoted
+    )
+
+
+_ESCAPED_PAIR_PATTERNS = tuple(
+    pattern
+    for layer in range(1, _MAX_JSON_REDACT_LAYERS + 1)
+    for pattern in (
+        _escaped_pair_pattern(layer),
+        _escaped_pair_pattern(layer, unicode_quote=True),
+    )
+)
 
 
 class Secret:
@@ -169,8 +229,17 @@ def _redact_auth_header(match: re.Match[str]) -> str:
     if match.group(16):
         quote = match.group(17)
         return f"{match.group(16)} {quote}{_REDACTED}{quote}"
-    quote = match.group(20)
-    return f"{match.group(19)} {quote}{_REDACTED}{quote}"
+    if match.group(19):
+        quote = match.group(20)
+        return f"{match.group(19)} {quote}{_REDACTED}{quote}"
+    if match.group(22):
+        return f"{match.group(22)} {match.group(23)}{_REDACTED}"
+    if match.group(25):
+        return f"{match.group(25)} {match.group(26)}{_REDACTED}"
+    if match.group(28):
+        return (f"{match.group(28)}{match.group(29)}"
+                f"{match.group(30)}{_REDACTED}")
+    return f"{match.group(32)}{match.group(33)}{match.group(34)}{_REDACTED}"
 
 
 def _redact_assignment(match: re.Match[str]) -> str:
@@ -183,6 +252,172 @@ def _redact_cookie_header(match: re.Match[str]) -> str:
     """按匹配分支替换 Cookie / Set-Cookie 值：引号串保留引号，其余整行替换。"""
     quote = match.group(3) or match.group(5) or ""
     return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"
+
+
+def _json_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
+    """按位置应用互不重叠的替换，保留其余字符与空白。"""
+    if not edits:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement in sorted(edits, key=lambda item: item[0]):
+        if start < cursor:
+            continue
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def _is_sensitive_key(key: str) -> bool:
+    """嵌套 JSON 的键名沿用顶层敏感键判定，覆盖厂商前缀 / 后缀与 Cookie。"""
+    return _ASSIGNMENT_KEY.search(key) is not None or _COOKIE_KEY.search(key) is not None
+
+
+def _redact_json_text(text: str, *, depth: int = 0,
+                      nodes: list[int] | None = None) -> tuple[str, int]:
+    """有界扫描 JSON / 嵌套 JSON 字符串，只替换足够长的敏感键字符串值。"""
+    if not text:
+        return text, 0
+    if depth > _MAX_JSON_REDACT_DEPTH or len(text) > _MAX_JSON_REDACT_CHARS:
+        raise _RedactLimitError
+    if nodes is None:
+        nodes = [0]
+    decoder = json.JSONDecoder()
+    position = 0
+    backslashes = 0
+    edits: list[tuple[int, int, str]] = []
+    count = 0
+    while position < len(text):
+        char = text[position]
+        if char == "\\":
+            backslashes += 1
+            position += 1
+            continue
+        if char == '"' and backslashes % 2 == 0:
+            try:
+                value, string_end = decoder.raw_decode(text, position)
+            except RecursionError:
+                raise _RedactLimitError
+            except ValueError:
+                backslashes = 0
+                position += 1
+                continue
+            if isinstance(value, str):
+                next_position = string_end
+                while next_position < len(text) and text[next_position] in " \t\r\n":
+                    next_position += 1
+                if next_position < len(text) and text[next_position] == ":":
+                    probe = next_position + 1
+                    while probe < len(text) and text[probe] in " \t\r\n":
+                        probe += 1
+                    if probe < len(text) and text[probe] == '"':
+                        try:
+                            secret_value, value_end = decoder.raw_decode(text, probe)
+                        except RecursionError:
+                            raise _RedactLimitError
+                        except ValueError:
+                            secret_value = None
+                            value_end = probe
+                        if (isinstance(secret_value, str)
+                                and _is_sensitive_key(value)
+                                and len(secret_value) >= 6):
+                            edits.append((
+                                probe,
+                                value_end,
+                                json.dumps(_REDACTED, ensure_ascii=False),
+                            ))
+                            count += 1
+                            backslashes = 0
+                            position = value_end
+                            continue
+                if "{" in value or "[" in value:
+                    transformed, nested = _redact_json_text(
+                        value, depth=depth + 1, nodes=nodes)
+                    if nested:
+                        edits.append((
+                            position,
+                            string_end,
+                            json.dumps(transformed, ensure_ascii=False),
+                        ))
+                        count += nested
+                position = string_end
+                backslashes = 0
+                continue
+            backslashes = 0
+            position += 1
+            continue
+        backslashes = 0
+        if char in "{[":
+            nodes[0] += 1
+            if nodes[0] > _MAX_JSON_REDACT_NODES:
+                raise _RedactLimitError
+        position += 1
+    return _json_edits(text, edits), count
+
+
+def _redact_escaped_pairs(text: str) -> tuple[str, int]:
+    """逐层扫描被 JSON 转义的敏感键值对，允许与直接 JSON 片段混合。"""
+    count = 0
+    for pattern in _ESCAPED_PAIR_PATTERNS:
+        def replace(match: re.Match[str]) -> str:
+            nonlocal count
+            if not _is_sensitive_key(match.group(1)):
+                return match.group(0)
+            count += 1
+            whole = match.group(0)
+            start = match.start(2) - match.start(0)
+            end = match.end(2) - match.start(0)
+            return whole[:start] + _REDACTED + whole[end:]
+
+        text = pattern.sub(replace, text)
+    return text, count
+
+
+def _redact_escaped_text(text: str) -> tuple[str, int]:
+    """整段解码被转义的 JSON 文本；超过层数上限时失败关闭。"""
+    if '"' not in text and '\\"' not in text and '\\u0022' not in text.lower():
+        return text, 0
+    decoded = text
+    for layer in range(1, _MAX_JSON_REDACT_LAYERS + 1):
+        try:
+            decoded = json.loads('"' + decoded + '"')
+        except RecursionError:
+            raise _RedactLimitError
+        except ValueError:
+            return text, 0
+        if not isinstance(decoded, str):
+            return text, 0
+        nested, nested_count = _redact_json_text(decoded, depth=layer)
+        if nested_count:
+            for _ in range(layer):
+                nested = json.dumps(nested, ensure_ascii=False)[1:-1]
+            return nested, nested_count
+        if '\\"' not in decoded and '\\u0022' not in decoded.lower():
+            return text, 0
+    raise _RedactLimitError
+
+
+def _redact_nested_json(text: str) -> str:
+    """有界处理 JSON 文本及其被转义在字符串里的嵌套 JSON 凭据。
+
+    任一遍扫描超出字符数、节点、深度或解码层级上限时，整段替换为固定占位符；
+    不允许在部分扫描后把可能仍含凭据的原文返回给调用方。
+    """
+    if not text:
+        return text
+    if len(text) > _MAX_JSON_REDACT_CHARS:
+        # 等长占位符：大段错误文本仍按原长度参与 RPC 帧上限判定，避免把
+        # RESPONSE_TOO_LARGE 降级成普通短消息。
+        return _REDACTED + " " * (len(text) - len(_REDACTED))
+    try:
+        transformed, _ = _redact_json_text(text)
+        transformed, _ = _redact_escaped_pairs(transformed)
+        transformed, _ = _redact_escaped_text(transformed)
+        return transformed
+    except (_RedactLimitError, RecursionError):
+        return _REDACTED
 
 
 def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
@@ -212,4 +447,4 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     out = _PATTERNS[2].sub(_redact_assignment, out)
     out = _PATTERNS[3].sub(_redact_cookie_header, out)
     out = _PATTERNS[4].sub(lambda match: f"{match.group(1)}{_REDACTED}@", out)
-    return out
+    return _redact_nested_json(out)

@@ -35,7 +35,7 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1334` / Python `0.2.0rc1334` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1337` / Python `0.2.0rc1337` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
@@ -202,7 +202,7 @@ OpenAI Responses 与 Anthropic Messages 的单次传输默认最多运行 600 �
 | `BOSS_HARNESS_STEERING_MODE` | 回合运行中排队的转向消息如何进入当前回合：`all` 在每个投递点注入全部排队转向，`one-at-a-time` 每次只注入最早一条。 | `all`；未设置或为空时取默认值，取值区分大小写且不去除空白。 | 启动失败，自检报 `STEERING_MODE_INVALID`。 |
 | `BOSS_HARNESS_MAX_ATTACHMENT_STORAGE_BYTES`、`BOSS_HARNESS_MAX_ATTACHMENT_STORAGE_OBJECTS` | 状态目录中持久附件的总字节数与文件对象数上限；降低上限不影响读取已有附件，只拒绝新增的唯一内容。 | 512 MiB、4096 个对象；去除首尾空白后须为 1 至 `2^63-1` 的十进制整数，空值或只有空白时使用各自默认值。 | 启动失败，自检报 `ATTACHMENT_STORAGE_LIMIT_INVALID`。 |
 
-自动重试的单次等待最长 8 秒。`Retry-After` 是最小等待时间，不是建议值：0–8 秒按该值等待；超过本机 8 秒上限时不再等待或自动重试，也不消耗回合内共享的模型恢复预算，而是经既有错误脱敏路径停止，标记为不可重试并附固定说明「服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试」，不拼接原始头值，也不会发出重试等待通知。没有 `Retry-After` 或该头非法时仍按指数退避并封顶 8 秒。重试只发生在向会话产出首个内容之前，并受回合内共享的模型恢复预算约束，与[单次模型请求期限](#单次模型请求期限)相互独立。退避等待期间关闭流、取消或异常退出会归还尚未提交的预算预留；已经提交给下一次尝试的预留保持消耗。OpenAI 兼容端点在 HTTP 200 流式响应内返回的错误（包括 SDK 提前抛出的 `APIError`）沿用同一结构化分类与脱敏规则：已知瞬时错误在首个可见内容前自动重试；配额耗尽、上下文溢出等不可重试错误不重试；诊断只保留有界结构化字段，不回显原始响应或凭据。实际生效的审批期限可在握手结果的 `approval.timeoutSeconds` 中核对；转向模式与附件存储上限的生效值由 `config/read` 的 `steeringMode`、`maxAttachmentStorageBytes` 与 `maxAttachmentStorageObjects` 返回，附件存储的计量与拒绝行为见[内核与业务契约参考](TECHNICAL_REFERENCE.md#持久附件存储)。
+自动重试的单次等待最长 8 秒。`Retry-After` 是最小等待时间，不是建议值：0–8 秒按该值等待；超过本机 8 秒上限时不再等待或自动重试，也不消耗回合内共享的模型恢复预算，而是经既有错误脱敏路径停止，标记为不可重试并附固定说明「服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试」，不拼接原始头值，也不会发出重试等待通知。没有 `Retry-After` 或该头非法时仍按指数退避并封顶 8 秒。重试只发生在向会话产出首个内容之前，并受回合内共享的模型恢复预算约束，与[单次模型请求期限](#单次模型请求期限)相互独立。OpenAI 兼容端点在 HTTP 200 流式响应内返回的错误（包括 SDK 提前抛出的 `APIError`）沿用同一结构化分类与脱敏规则：已知瞬时错误在首个可见内容前自动重试；配额耗尽、上下文溢出等不可重试错误不重试；诊断只保留有界结构化字段，不回显原始响应或凭据。实际生效的审批期限可在握手结果的 `approval.timeoutSeconds` 中核对；转向模式与附件存储上限的生效值由 `config/read` 的 `steeringMode`、`maxAttachmentStorageBytes` 与 `maxAttachmentStorageObjects` 返回，附件存储的计量与拒绝行为见[内核与业务契约参考](TECHNICAL_REFERENCE.md#持久附件存储)。
 
 桌面根据内核通知显示重试等待与结束状态；兼容路径缺少回合状态时仍保留等待提示，收到明确中断时显示「已停止」，不会把缺省状态当成重试已结束。自动重试策略不变。
 

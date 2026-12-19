@@ -1,3 +1,12 @@
+## 0.2.0-rc.1337 - 2026-12-18
+
+- RFC 认证 scheme 与嵌套转义 JSON 脱敏（[Issue #4838](https://github.com/can4hou6joeng4/boss-harness/issues/4838)）：`Authorization` / `Proxy-Authorization` 的自定义 scheme 改为按 RFC 9110 `token` / `tchar` 完整识别，首字符同样接受数字、`.`、`+`、`~` 等合法字符，保留头名与 scheme，并在值至少 6 字符时替换凭据；`Bearer` / `Basic` / `Digest` / `Token`、引号值与既有长度边界不变。
+- `redact_secrets` 追加有界嵌套 JSON 扫描：对深度、解码层级、节点和字符数设限，只替换敏感键（含 `api_key`、`token`、`password`、`AWS_SECRET_ACCESS_KEY`、`x-api-key`、`OAuth-Token`、`Cookie`、`Authorization`、`Proxy-Authorization`）的至少 6 字符字符串值，支持双层编码与 Unicode 转义引号，并按原层级重新编码以保持外层 JSON 结构。
+- 失败关闭：字符数、节点、深度或解码层级超限时整体替换为固定占位符（超长文本保留原长度，以维持 RPC 帧上限判定），嵌套敏感键与直接 / 转义混合文本都不再原样返回；嵌套键判定与顶层一致，大小写与分隔符不敏感并覆盖厂商前缀 / 后缀；未闭合引号、Proxy 头与自定义 scheme 的截断值按行失败关闭。
+- 回归与文档：`scripts/check_secret.py` 增加超长前缀、节点 / 深度上限、直接 + 转义混合、常见键名、截断引号、Proxy 头与错误信封用例，安全断言统一检查明文不存在；`scripts/check_export_privacy.py` 增加 Markdown / JSON / HTML 三格式端到端用例；同步技术参考。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_secret.py`、`scripts/check_export_privacy.py`、`scripts/check_export_markdown.py`、`scripts/check_export_json.py`、`scripts/check_export_html.py`、`scripts/check_errors.py`、`scripts/check_boss_cli_call.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，并使用合成凭据正例 / 负例与变异探针核对替换结果；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。未调用真实模型、招聘平台或外部服务。
+- 源码候选更新为 npm `0.2.0-rc.1337` 和 Python `0.2.0rc1337`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1334 - 2026-12-18
 
 - 关闭重试退避中的模型流会归还尚未提交的恢复预算（[Issue #4787](https://github.com/can4hou6joeng4/boss-harness/issues/4787)）：`OpenAIResponsesProvider._stream()` 与 `AnthropicProvider._stream()` 此前只在 `_abort_event.wait()` 返回真时释放已预留的模型恢复额度；调用方在收到 `retry_start` 后关闭生成器（`stream.close()` / `GeneratorExit`）、等待中取消或异常退出时，预留会永久停留在 `reserved`，使后续回合共享的恢复预算永久少一次。现在两家 provider 都用 `try/finally` 统一结算：仅释放尚未提交的预留，已 `commit()` 的预留保持消耗；正常重试、`Retry-After` 上限、退避时长、请求协议与 `release()` 幂等语义不变。
