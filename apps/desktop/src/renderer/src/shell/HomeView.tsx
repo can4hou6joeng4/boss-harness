@@ -8,6 +8,7 @@ import type { ModelDescriptor, SkillDescriptor, SkillProblem } from "@boss-harne
 import type { SkillCatalogState } from "../data/harnessBridge";
 import { withDraftText, type ComposerDraft, type UpdateComposerDraft, type ComposerSend } from "../data/composerDraft";
 import { suggestionFillIntent } from "../data/homeSuggestions";
+import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
 interface Props {
   onStartSessionWithPrompt: (prompt: string, domainId: string, provider: string, modelId: string, skillIds?: string[]) => ReturnType<ComposerSend>;
   models?: ModelDescriptor[]; activeModelProvider?: string; activeModelId: string;
@@ -55,6 +56,8 @@ export function HomeView(props: Props) {
   const pendingNewTask = props.pendingNewTaskProject != null;
   const draftBusy = props.draft.pendingReads > 0 || props.draft.submitting;
   const newTaskProject = props.folders.find(folder => folder.id === props.pendingNewTaskProject)?.name;
+  const homeConfirm = pendingSuggestion !== null ? "suggestion" : props.pendingTemplate ? "template" : pendingNewTask ? "new-task" : null;
+  useInlineConfirmFocus(homeConfirm, () => ref.current);
   useEffect(() => {
     if (pendingNewTask || props.pendingTemplate) setPendingSuggestion(null);
   }, [pendingNewTask, props.pendingTemplate]);

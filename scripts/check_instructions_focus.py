@@ -85,7 +85,7 @@ EDITOR_FRAGMENTS = (
     "}, [loading, saving, props.connected, info, props.open]);",
     "data-instructions-save",
     "ref={textareaRef}",
-    '<div className="context-panel-instructions-editor" ref={rootRef}>',
+    '<div className="context-panel-instructions-editor" ref={rootRef} role="group" aria-label="工作区常驻说明编辑器" tabIndex={-1}>',
 )
 
 PANEL_FRAGMENTS = (
