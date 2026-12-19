@@ -1,3 +1,10 @@
+## 0.2.0-rc.1354 - 2026-12-19
+
+- 修复 Markdown 导出中自动压缩模型标识未转义（[Issue #4776](https://github.com/can4hou6joeng4/boss-harness/issues/4776)）：`_render_unit()` 现在对 `_compaction_facts()` 返回的每个事实逐项应用 `_inline_text()`，模型标识中的 Markdown 链接、反引号、换行、C0/C1 控制字符、U+2028/U+2029 与原生 HTML 不再拆行或形成主动内容，普通模型名保持原样；`_compaction_facts()` 继续返回原始事实，队列路径维持自身单次转义，HTML 回合头与 JSON 导出不变，压缩策略与真实配置未改动。`_inline_text()` 同时把剩余控制字符归一为空格，保证单行元数据不因控制字符破坏 Markdown 结构。
+- 回归与文档：`scripts/check_export_markdown.py` 扩至 214 项，直接调用 `_render_unit()` 与 `_queue_facts()` 覆盖含 Markdown 链接、反引号、换行、控制字符和原生 HTML 的模型标识只转义一次与普通模型名不变，并用临时 `SessionStore` 走真实 `export_thread()` 验证异常与普通模型标识的端到端导出；静态守卫固定 `_compaction_facts()` 不自行转义、HTML 自动压缩事实渲染保持原路径。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：运行 `scripts/check_export_markdown.py`（214 项）、`scripts/check_export_privacy.py`、`scripts/check_versions.py`（`0.2.0rc1354`）、`scripts/check_docs_links.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、真实 SQLite 会话存储与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1354` 和 Python `0.2.0rc1354`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1330 - 2026-12-18
 
 - 非 WAL 索引初始化与 sidecar 权限竞态修复（[Issue #4830](https://github.com/can4hou6joeng4/boss-harness/issues/4830)）：`PersistenceIndex` 初始化先读取当前 `journal_mode`，已经为 WAL 时不再执行写模式切换；切换语句必须返回 `wal`，SQLite 返回原模式时以固定 `PersistenceUnavailableError` 失败关闭。非 WAL 模式遇到底层 `database is locked` / `busy` 时按 10 秒单调截止时间和 0.01–0.1 秒退避有界重试，耗尽后转成固定异常；其他 `OperationalError` 不重试，入口将 SQLite `DatabaseError` 收敛为不含原始文本的固定启动失败文案。WAL 切换保持在事务外，schema 迁移仍由单一 `BEGIN IMMEDIATE` 事务原子完成。`restrict_private_file()` 对同一路径在 `lstat()` 与打开之间发生的身份变化按 1 秒单调截止时间有界重试，符号链接、非普通文件与他人所有仍立即拒绝；并发清理使 `-wal` / `-shm` 等路径消失时仍只忽略 `FileNotFoundError`。修复后短暂写锁释放不再阻断索引 / 会话存储启动，sidecar 删除重建不再以未捕获异常终止启动。
