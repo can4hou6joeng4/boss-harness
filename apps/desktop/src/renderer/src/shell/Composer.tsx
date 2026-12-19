@@ -619,7 +619,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           </Popover>
         </div>
         <div className="popover-anchor">
-          <button type="button" className={`composer-mode ${menu === "mode" ? "is-open" : ""}`} aria-label="任务模式" title="选择任务模式" aria-haspopup="menu" aria-expanded={menu === "mode"} onClick={() => toggleMenu("mode")}><mode.icon size={14} /><span>{preview ? mode.name : "Agent"}</span><IconChevronDown size={10} /></button>
+          <button type="button" className={`composer-mode ${menu === "mode" ? "is-open" : ""}`} aria-label={`任务模式：${preview ? mode.name : "Agent"}`} title="选择任务模式" aria-haspopup="menu" aria-expanded={menu === "mode"} onClick={() => toggleMenu("mode")}><mode.icon size={14} /><span>{preview ? mode.name : "Agent"}</span><IconChevronDown size={10} /></button>
           <Popover open={menu === "mode"} onClose={() => setMenu(null)} above label="任务模式" className="composer-action-menu composer-mode-menu">
             <div className="composer-menu-heading">任务模式{preview && <span className="composer-menu-badge">预览</span>}</div>
             {MODES.map(item => <button type="button" role="menuitemradio" aria-checked={(preview ? currentMode : "agent") === item.id} key={item.id} disabled={(!preview && item.id !== "agent") || !onModeChange} onClick={() => { onModeChange?.(item.id); setMenu(null); focusInput(); }}><item.icon /><span>{item.name}<small>{!preview && item.id !== "agent" ? "当前连接暂不支持此模式" : item.detail}</small></span>{(preview ? currentMode : "agent") === item.id && <IconCheck className="menu-check" />}</button>)}
