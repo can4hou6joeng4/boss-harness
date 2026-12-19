@@ -104,8 +104,12 @@ def _redact_header_value(match: re.Match[str], mark: str) -> str:
 # generic long-token rule covers for short keys.
 _KEY_PATTERN = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}")
 _URL_USERINFO = re.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)[^\[\]/\s:@]+:[^\[\]/\s@]+@")
-# Any UPPER_CASE assignment, with or without an underscore, quoted or bare.
-_ENV_ASSIGNMENT = re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,})\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)")
+# Any UPPER_CASE assignment key, with or without an underscore.
+# 引号值内的反斜杠转义（含 `\"` / `\'`）属于同一个值；否则会在转义引号处提前闭合。
+# 赋值只匹配 key 与 =，值由 _redact_env_value() 按引号 / 标记 / 普通 token 显式解析。
+_ENV_ASSIGNMENT = re.compile(
+    r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,})[^\S\r\n]*=[^\S\r\n]*")
+_ENV_MARK_SEPARATORS = frozenset(",;，；")
 _SENSITIVE_ENV = re.compile(r"(?i)(key|token|secret|password|passwd|cookie|auth|credential|session)")
 # 路径段允许括号、方括号与撇号（`/Users/a (机密)/b.pdf`、`O'Brien`、`[2024]`），
 # 否则脱敏会在标点处提前结束，把剩余目录与文件名原样留在导出里。
@@ -120,16 +124,19 @@ _SINGLE_SEGMENT_PATH = re.compile(
     r"(?<![A-Za-z0-9_:/.~-])/(?:" + "|".join(_ROOT_NAMES) + r")(?![A-Za-z0-9_/-])")
 # 中文紧邻路径（`配置见/etc`）也应匹配，因此禁止位只看 ASCII 标识符字符；
 # URL、分数与 `and/or` 这类斜杠词仍由前一位字母或数字挡住。
-_WIN_SEGMENT = r"[^\s\\/:*?\"'<>|]+"
+_WIN_SEGMENT = r"[^\s\\/:*?\"<>|]+"
 _ABSOLUTE_PATH = re.compile(
     rf"file://(?:/{_PATH_SEGMENT})+/?"
     rf"|\\\\{_WIN_SEGMENT}\\{_WIN_SEGMENT}(?:\\{_WIN_SEGMENT})*"
     rf"|(?<![A-Za-z0-9_:/.~-])(?:~|/{_PATH_SEGMENT})(?:/{_PATH_SEGMENT})+/?"
-    r"|(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?:[^\s\\/\"'<>|]+[\\/]?)+")
+    rf"|(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?:{_WIN_SEGMENT}[\\/]?)+")
 # 路径可以包含空格；只要后续 token 仍像同一条路径的延续，就一并脱敏，
 # 避免 `Job Search/resume.pdf` 只遮住 `Job` 而泄漏其余部分。
 _MAX_PATH_CONTINUATIONS = 8
 _PATH_TOKEN_STOP = frozenset("\"`<>|{}\n\r\t，。；：、！？《》“”‘’")
+# 用户可控的路径标记前缀后紧贴文本时不是独立标记，整行收回为单个路径标记。
+_TAMPERED_PATH_MARK = re.compile(
+    rf"{re.escape(PATH_MARK)}(?![,;，；](?: |$))[^\r\n]+")
 _DOTTED_NAME = re.compile(r"[^./\\\s]+\.[A-Za-z0-9]{1,10}")
 
 
@@ -188,6 +195,60 @@ def _path_end(text: str, start: int, end: int) -> int:
         end = token_end
         upper = _ascii_upper_start(_last_path_segment(token))
     return end
+
+
+def _quoted_value_end(value: str, quote: str) -> int | None:
+    """返回含结束引号的值末尾；反斜杠转义后的引号不闭合。"""
+    index = 1
+    while index < len(value):
+        if value[index] == "\\":
+            index += 2
+        elif value[index] == quote:
+            return index + 1
+        else:
+            index += 1
+    return None
+
+
+def _marker_has_external_suffix(suffix: str) -> bool:
+    """完整标记后允许结束、单个非字母数字字符、或逗号 / 分号加空格后接非引号正文。"""
+    if not suffix:
+        return True
+    if suffix[0] not in _ENV_MARK_SEPARATORS:
+        return len(suffix) == 1 and not suffix[0].isalnum()
+    if len(suffix) == 1:
+        return True
+    if suffix[1] != " ":
+        return False
+    following = suffix[2:].lstrip(" ")
+    return not following or following[0] not in "\"'\u2018\u2019\u201c\u201d\u300c\u300d\u300e\u300f"
+
+
+def _redact_env_value(value: str) -> tuple[int, bool]:
+    """解析赋值值：返回消费长度与是否需要替换。
+
+    标记前缀后出现任何未确认文本时消费整行，宁可过度脱敏也不保留尾段。
+    """
+    if not value or value[0].isspace():
+        return 0, False
+    if value.startswith(ENV_MARK):
+        end = len(ENV_MARK)
+        if _marker_has_external_suffix(value[end:]):
+            return end, False
+        return len(value), True
+    if value[0] in "\"'":
+        end = _quoted_value_end(value, value[0])
+        if end is None:
+            return len(value), True
+        if value[1:end - 1] == ENV_MARK:
+            if _marker_has_external_suffix(value[end:]):
+                return end, False
+            return len(value), True
+        return end, True
+    end = 0
+    while end < len(value) and not value[end].isspace():
+        end += 1
+    return end, True
 
 
 def _normalize_key(key: Any) -> str:
@@ -263,6 +324,31 @@ class Redactor:
         self.counts["paths"] += count
         return "".join(parts)
 
+    def _redact_environment(self, text: str) -> str:
+        """按赋值解析环境变量值；完整标记幂等，标记前缀尾段 fail closed。"""
+        parts: list[str] = []
+        cursor = 0
+        count = 0
+        for match in _ENV_ASSIGNMENT.finditer(text):
+            if match.start() < cursor:
+                continue
+            value_start = match.end()
+            value_end = value_start
+            while value_end < len(text) and text[value_end] not in "\r\n":
+                value_end += 1
+            consumed, changed = _redact_env_value(text[value_start:value_end])
+            parts.append(text[cursor:match.start()])
+            if changed:
+                parts.append(match.group(1) + "=" + ENV_MARK)
+                count += 1
+            else:
+                parts.append(match.group(0))
+                parts.append(text[value_start:value_start + consumed])
+            cursor = value_start + consumed
+        parts.append(text[cursor:])
+        self.counts["environment"] += count
+        return "".join(parts)
+
     def sensitive(self, text: str) -> str:
         """Credentials, tokens, environment values and local paths; applied to every exported string."""
         for value in self.secrets:
@@ -279,7 +365,8 @@ class Redactor:
         text = self._sub(_TOKEN_PATTERNS[2], lambda m: m.group(1) + "=" + SECRET_MARK, text, "secrets")
         text = self._sub(_KEY_PATTERN, SECRET_MARK, text, "secrets")
         text = self._sub(_URL_USERINFO, lambda m: m.group(1) + SECRET_MARK + "@", text, "secrets")
-        text = self._sub(_ENV_ASSIGNMENT, lambda m: m.group(1) + "=" + ENV_MARK, text, "environment")
+        text = self._redact_environment(text)
+        text = self._sub(_TAMPERED_PATH_MARK, PATH_MARK, text, "paths")
         for pattern in self.path_patterns:
             text = self._sub_paths(pattern, text)
         text = self._sub_paths(_ABSOLUTE_PATH, text)

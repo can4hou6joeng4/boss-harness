@@ -1,3 +1,9 @@
+## 0.2.0-rc.1338 - 2026-12-18
+
+- 修复默认会话导出的尾段泄漏（[Issue #4880](https://github.com/can4hou6joeng4/boss-harness/issues/4880)、[Issue #4881](https://github.com/can4hou6joeng4/boss-harness/issues/4881)）：Windows 盘符路径与 UNC 路径段允许 ASCII 撇号，`C:\Users\O'Brien\resume.pdf`、`C:/Users/O'Brien/resume.pdf` 与 `\\server\share\O'Brien\resume.pdf` 在 Markdown / JSON / HTML 三种默认导出中整段替换，不再保留 `'Brien...` 尾段；环境变量赋值改为显式解析值，引号串按反斜杠转义确定结束引号，`FOO="a\"correct horse battery"` 及单引号同类赋值整值替换，`ZONE="alpha bravo", keep this` 只替换引号值并保留尾随标点与正文。二次脱敏只把结束、或逗号 / 分号加 ASCII 空格后接非引号正文的环境变量标记视为完整独立标记；`REGION=[已脱敏:环境变量]correct-horse-battery`、紧邻引号 / Unicode 引号、无空格的逗号尾段以及 NBSP / EM SPACE / 全角空格 / Tab 后的文本均整行失败关闭为单一标记。路径标记前缀后接任意紧邻文本同样整行收回为单一标记，普通正文中的 `O'Brien`、JSON / YAML 与既有无引号赋值边界保持不变。
+- 验证：使用真实临时 `SessionStore` 调用 `export_thread` 的三格式端到端探针覆盖上述路径与环境变量，标记前缀异常尾段、引号值尾随标点、Unicode 空白与完整标记在 Markdown / JSON / HTML 中不保留明文，环境变量 / 路径计数与可见标记一致，`ZONE=..., keep this` 保留且完整标记幂等为零重复计数。`scripts/check_export_privacy.py` 扩至 392 项并通过，定向运行 `scripts/check_export_markdown.py`（199 项）、`scripts/check_export_json.py`（79 项）、`scripts/check_export_html.py`（117 项）、`scripts/check_secret.py`（492 项）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 均通过，并完成去掉保护的变异探针。未运行完整 `npm run check`、真实模型 / 招聘平台或 Electron 验证。
+- 源码候选更新为 npm `0.2.0-rc.1338` 和 Python `0.2.0rc1338`。本条为源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1334 - 2026-12-18
 
 - 关闭重试退避中的模型流会归还尚未提交的恢复预算（[Issue #4787](https://github.com/can4hou6joeng4/boss-harness/issues/4787)）：`OpenAIResponsesProvider._stream()` 与 `AnthropicProvider._stream()` 此前只在 `_abort_event.wait()` 返回真时释放已预留的模型恢复额度；调用方在收到 `retry_start` 后关闭生成器（`stream.close()` / `GeneratorExit`）、等待中取消或异常退出时，预留会永久停留在 `reserved`，使后续回合共享的恢复预算永久少一次。现在两家 provider 都用 `try/finally` 统一结算：仅释放尚未提交的预留，已 `commit()` 的预留保持消耗；正常重试、`Retry-After` 上限、退避时长、请求协议与 `release()` 幂等语义不变。
