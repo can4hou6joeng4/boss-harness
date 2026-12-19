@@ -1,3 +1,10 @@
+## 0.2.0-rc.1332 - 2026-12-18
+
+- OpenAI `message` / `reasoning` 输出项标识一致性（[Issue #4865](https://github.com/can4hou6joeng4/boss-harness/issues/4865)）：`OpenAIResponsesProvider._stream_once()` 现在为受支持的 `message` / `reasoning` 建立 `response.output_item.added` → `response.output_item.done` → `response.completed` / `response.incomplete` 的 `item.id` 绑定；同一 `output_index` 换号在覆盖缓冲区、发送 `text_end` / `thinking_end` 或产出 `done` 前按既有脱敏 `error` 事件失败关闭，不触发自动重试，终态同时携带旧、新标识也不会产生重复结束事件或文本块。`item.id` 全程或后续缺失继续按索引兼容，合法多输出项交错流与 `function_call` 的独立身份校验保持不变。
+- 回归与文档：`scripts/check_openai_stream.py` 扩至 116 项结构、155 项行为，使用假 SDK 与合成事件覆盖 `message` / `reasoning` 的 `added(m1) → done(m2)`、`done(m1) → terminal(m2)`、终态旧新标识、全程 / 后续缺失标识与仅终态路径；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_openai_stream.py`（116 项结构、155 项行为）、`scripts/check_openai_responses.py`（269 项）、`scripts/check_retry.py`（189 项）、`scripts/check_turn_stream.py`（211 项）、`scripts/check_versions.py`（`0.2.0rc1332`）、`scripts/check_docs_links.py`（617 个相对链接、2 个自仓库绝对链接、476 个页内锚点）与 `git diff --check`，全部通过；变异探针旁路身份函数后 `check_openai_stream.py` 以缺少错误终态失败（退出码 2），还原后重新通过。未运行完整 `npm run check`、`npm run typecheck` 与 `npm run build`；仅使用假 SDK、合成事件与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1332` 和 Python `0.2.0rc1332`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1331 - 2026-12-18
 
 - 修正 README 的界面示意、平台前置条件与工具 / 模型口径（[Issue #4876](https://github.com/can4hou6joeng4/boss-harness/issues/4876)）：删除四张来自示例数据、却展示 `send_greeting_message`、`DeepSeek-V4`、批量触达与文件变更摘要的界面截图及对应 PNG，并移除只为这些截图服务的检查脚本与 CI 步骤，避免把设计示意当作当前能力；README 桌面段补充 Electron 44 起要求的 macOS 13+、Windows / Linux 尚未真实验收，以及 `npx install-electron --no` 需联网下载并校验运行时；`CONTRIBUTING.md` 同步桌面包实际的 Electron 45.7.0；写明已核对的 `boss-agent-cli` 4.0.0 固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`、argv 与七键 JSON 信封适配范围，以及版本或契约不符时以 `CLI_CONTRACT_ERROR` 结束调用并暂停回合的自检表现；统一 14 个业务工具加 1 个只读内核工具、默认审批会话 15 个与桌面只读会话 12+1 的清单口径；模型线路收窄为 OpenAI Responses-compatible 与 Anthropic Messages-compatible，明确不支持 Chat Completions；同步 `harness/README.md`、`docs/README.md`、`docs/STATUS.md` 与 `llms.txt` 的稳定事实。

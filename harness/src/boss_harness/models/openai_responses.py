@@ -417,6 +417,8 @@ class OpenAIResponsesProvider:
         arguments_done: dict[int, str | None] = {}
         #: output_index -> function_call 的稳定身份；Responses 的 item id 可选
         function_call_identities: dict[int, tuple[str | None, str, str]] = {}
+        #: output_index -> message / reasoning 的稳定 item id；Responses 的 item id 可选
+        content_item_ids: dict[int, str | None] = {}
         item_ids: dict[str, int] = {}
         call_id_indexes: dict[str, int] = {}
         started_function_calls: set[int] = set()
@@ -485,6 +487,28 @@ class OpenAIResponsesProvider:
             item_ids[event_item_id] = index
             function_call_identities[index] = (event_item_id, identity[1], identity[2])
 
+        def require_content_item_identity(
+            index: int, item: object, *, allow_new: bool = True
+        ) -> str | None:
+            raw_item_id = getattr(item, "id", None)
+            actual = str(raw_item_id) if raw_item_id else None
+            if index in content_item_ids:
+                expected = content_item_ids[index]
+            elif allow_new:
+                expected = None
+            else:
+                raise ValueError("响应终态出现未起始的消息或思考输出项")
+            if expected and actual and expected != actual:
+                raise ValueError("消息或思考输出项标识不一致")
+            item_id = expected or actual
+            if item_id:
+                existing_index = item_ids.get(item_id)
+                if existing_index is not None and existing_index != index:
+                    raise ValueError("响应重复使用输出项标识")
+                item_ids[item_id] = index
+            content_item_ids[index] = item_id
+            return item_id
+
         yield StreamEvent(type="start")
 
         try:
@@ -527,6 +551,8 @@ class OpenAIResponsesProvider:
                             if index in output_item_types:
                                 raise ValueError("响应重复使用输出项索引")
                             output_item_types[index] = item_type
+                            if item_type in ("reasoning", "message"):
+                                require_content_item_identity(index, item)
                         if item_type == "reasoning":
                             # 每个 reasoning 项自成一段：不清零的话，上一项遗留的待分隔标记会被
                             # 下一项的首个增量吃掉，凭空插进一个空行。
@@ -643,6 +669,8 @@ class OpenAIResponsesProvider:
                         item_type = str(getattr(item, "type", "") or "")
                         item_id = str(getattr(item, "id", "") or "")
                         item_index = item_ids.get(item_id, index) if item_id else index
+                        if item_type in ("reasoning", "message"):
+                            require_content_item_identity(item_index, item)
                         if item_type in ("reasoning", "message", "function_call"):
                             claimed = output_item_types.get(item_index)
                             if claimed is not None and claimed != item_type:
@@ -719,6 +747,7 @@ class OpenAIResponsesProvider:
                             raise ValueError("响应终态缺少 output 集合")
                         terminal_indexes = set()
                         terminal_ids: set[str] = set()
+                        declared_content_indexes = set(content_item_ids)
                         for output_index, item in enumerate(terminal_output):
                             item_type = str(getattr(item, "type", "") or "")
                             item_id = str(getattr(item, "id", "") or "")
@@ -746,6 +775,10 @@ class OpenAIResponsesProvider:
                                 # 流事件已把该 index 声明成另一种输出项；终态若照常
                                 # 保留 index，早期块会被后续类型静默顶掉。
                                 raise ValueError("响应终态输出项类型与流事件不一致")
+                            if item_type in ("reasoning", "message"):
+                                require_content_item_identity(
+                                    item_index, item, allow_new=not declared_content_indexes
+                                )
                             terminal_indexes.add(item_index)
                             if item_type == "reasoning":
                                 text = _reasoning_text(item, text_budget, item_index)

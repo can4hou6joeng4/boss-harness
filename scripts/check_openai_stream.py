@@ -2,7 +2,8 @@
 """核对 OpenAI Responses 流状态机的工具身份、终态集合与错误收敛。
 
 `OpenAIResponsesProvider._stream_once` 把 SDK 的原始事件流映射成 StreamEvent：
-输出项标识与 `call_id` 必须在起始、参数事件、完成项与终态响应之间保持一致；
+`message` / `reasoning` 的 `item.id` 必须在起始、完成项与终态响应之间保持一致，
+`function_call` 的 `item.id` 与 `call_id` 同样受校验；
 终态响应是权威集合，流中出现但被撤回的块不能进入最终消息；已由完成项收尾的块
 不得在终态重复发送结束事件，缺少完成项时仍由终态补齐唯一结束事件；参数以
 `done` 事件为准且只补发后缀；协议错误必须收敛成 `error` 事件，不能把异常抛给调用方。
@@ -75,6 +76,18 @@ REQUIRE_EVENT_ID = (
     '                raise ValueError("工具参数事件的输出项标识不一致")',
     '                raise ValueError("工具参数事件重复使用输出项标识")',
 )
+CONTENT_IDENTITY = (
+    "        def require_content_item_identity(",
+    "            if index in content_item_ids:",
+    "                expected = content_item_ids[index]",
+    "            elif allow_new:",
+    "                expected = None",
+    '                raise ValueError("响应终态出现未起始的消息或思考输出项")',
+    "            if expected and actual and expected != actual:",
+    '                raise ValueError("消息或思考输出项标识不一致")',
+    "            item_id = expected or actual",
+    "            content_item_ids[index] = item_id",
+)
 ADDED = (
     '                    if kind == "response.output_item.added":',
     "                        if item_id:",
@@ -84,6 +97,8 @@ ADDED = (
     '                                raise ValueError("输出项关闭后仍收到起始事件")',
     "                            if index in output_item_types:",
     '                                raise ValueError("响应重复使用输出项索引")',
+    '                            if item_type in ("reasoning", "message"):',
+    "                                require_content_item_identity(index, item)",
 )
 FUNCTION_ADDED = (
     '                        elif item_type == "function_call":',
@@ -113,6 +128,8 @@ ARGUMENT_DONE = (
     "                                delta=authoritative[len(previous):],",
 )
 ITEM_DONE = (
+    '                        if item_type in ("reasoning", "message"):',
+    "                            require_content_item_identity(item_index, item)",
     '                                raise ValueError("响应输出项类型与起始事件不一致")',
     "                            if item_index in closed_output_indexes:",
     '                                raise ValueError("响应重复关闭输出项")',
@@ -122,9 +139,13 @@ TERMINAL = (
     '                            raise ValueError("响应终态缺少 response 对象")',
     "                        if terminal_output is None:",
     '                            raise ValueError("响应终态缺少 output 集合")',
+    "                        declared_content_indexes = set(content_item_ids)",
     '                                    raise ValueError("响应终态重复使用输出项标识")',
     '                                raise ValueError("响应终态重复使用输出项索引")',
     '                                raise ValueError("响应终态输出项类型与流事件不一致")',
+    '                            if item_type in ("reasoning", "message"):',
+    "                                require_content_item_identity(",
+    "                                    item_index, item, allow_new=not declared_content_indexes",
     '                                raise ValueError("工具调用缺少完整的 output_item.done 事件")',
     '                                    raise ValueError("响应中的工具参数终态来源冲突")',
 )
@@ -158,6 +179,7 @@ PROBES = (
     ("function_call_identity", IDENTITY),
     ("require_function_call_identity", REQUIRE_IDENTITY),
     ("require_event_item_id", REQUIRE_EVENT_ID),
+    ("require_content_item_identity", CONTENT_IDENTITY),
     ("added", ADDED),
     ("function_added", FUNCTION_ADDED),
     ("delta_guards", DELTA_GUARDS),
@@ -374,7 +396,8 @@ def _check_structures() -> int:
                 raise ValueError(f"_stream_once 的 {name} 分支缺少：{fragment}")
             checked += 1
     for order in (
-        ("def function_call_identity(", "def require_function_call_identity(", "def require_event_item_id("),
+        ("def function_call_identity(", "def require_function_call_identity(",
+         "def require_event_item_id(", "def require_content_item_identity("),
         ('kind == "response.output_item.added"', 'kind in _THINKING_DELTA_EVENTS',
          'kind in _TEXT_DELTA_EVENTS', 'kind == "response.function_call_arguments.delta"',
          'kind == "response.function_call_arguments.done"', 'kind == "response.output_item.done"',
@@ -776,6 +799,174 @@ def _repeated_index_checks() -> int:
     return checked
 
 
+def _item_identity_checks() -> int:
+    checked = 0
+
+    def fails_identity(label: str, events: list, *, delta_type: str, end_type: str,
+                       expected_deltas: list[str],
+                       expected_ends: list[tuple[int, str]]) -> int:
+        provider, result = _run_provider(events)
+        types_seen = _types(result)
+        error = _last_error(result)
+        count = _expect_value(
+            (error.reason, error.error),
+            ("error", "模型流处理异常（ValueError）"),
+            f"{label}协议错误事件",
+        )
+        count += _expect_value(
+            ("done" in types_seen, provider._last_error_retryable,
+             provider._last_error_retry_after),
+            (False, False, None),
+            f"{label}不产出 done 且不重试",
+        )
+        count += _expect_value(
+            [event.delta for event in result if event.type == delta_type],
+            expected_deltas,
+            f"{label}不覆盖已有增量缓冲",
+        )
+        count += _expect_value(
+            [(event.content_index, event.text) for event in result if event.type == end_type],
+            expected_ends,
+            f"{label}不重复发送结束事件",
+        )
+        return count
+
+    replacement = _message("m2", "新")
+    checked += fails_identity(
+        "消息完成项换号",
+        [
+            _added(0, _message("m1")),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="旧"),
+            _item_done(0, replacement),
+            _terminal([replacement]),
+        ],
+        delta_type="text_delta", end_type="text_end",
+        expected_deltas=["旧"], expected_ends=[],
+    )
+
+    replacement = _reasoning("r2", ("新想",))
+    checked += fails_identity(
+        "思考完成项换号",
+        [
+            _added(0, _reasoning("r1")),
+            SimpleNamespace(type="response.reasoning_summary_text.delta",
+                            output_index=0, delta="旧想"),
+            _item_done(0, replacement),
+            _terminal([replacement]),
+        ],
+        delta_type="thinking_delta", end_type="thinking_end",
+        expected_deltas=["旧想"], expected_ends=[],
+    )
+
+    old = _message("m1", "旧")
+    replacement = _message("m2", "新")
+    checked += fails_identity(
+        "消息终态换号",
+        [
+            _added(0, _message("m1")),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="旧"),
+            _item_done(0, old),
+            _terminal([replacement]),
+        ],
+        delta_type="text_delta", end_type="text_end",
+        expected_deltas=["旧"], expected_ends=[(0, "旧")],
+    )
+
+    old = _reasoning("r1", ("旧想",))
+    replacement = _reasoning("r2", ("新想",))
+    checked += fails_identity(
+        "思考终态换号",
+        [
+            _added(0, _reasoning("r1")),
+            SimpleNamespace(type="response.reasoning_summary_text.delta",
+                            output_index=0, delta="旧想"),
+            _item_done(0, old),
+            _terminal([replacement]),
+        ],
+        delta_type="thinking_delta", end_type="thinking_end",
+        expected_deltas=["旧想"], expected_ends=[(0, "旧想")],
+    )
+
+    old = _message("m1", "旧")
+    replacement = _message("m2", "新")
+    checked += fails_identity(
+        "消息终态同时携带旧新标识",
+        [
+            _added(0, _message("m1")),
+            SimpleNamespace(type="response.output_text.delta", output_index=0, delta="旧"),
+            _item_done(0, old),
+            _terminal([old, replacement]),
+        ],
+        delta_type="text_delta", end_type="text_end",
+        expected_deltas=["旧"], expected_ends=[(0, "旧")],
+    )
+
+    old = _reasoning("r1", ("旧想",))
+    replacement = _reasoning("r2", ("新想",))
+    checked += fails_identity(
+        "思考终态同时携带旧新标识",
+        [
+            _added(0, _reasoning("r1")),
+            SimpleNamespace(type="response.reasoning_summary_text.delta",
+                            output_index=0, delta="旧想"),
+            _item_done(0, old),
+            _terminal([old, replacement]),
+        ],
+        delta_type="thinking_delta", end_type="thinking_end",
+        expected_deltas=["旧想"], expected_ends=[(0, "旧想")],
+    )
+
+    message = _message("", "文本")
+    reasoning = _reasoning("", ("思考",))
+    result = _run([
+        _added(0, _message("")),
+        _added(1, _reasoning("")),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta="文本"),
+        SimpleNamespace(type="response.reasoning_text.delta", output_index=1, delta="思考"),
+        _item_done(0, message),
+        _item_done(1, reasoning),
+        _terminal([message, reasoning]),
+    ])
+    checked += _expect_value(
+        (_types(result), _blocks(result)),
+        (["start", "text_start", "thinking_start", "text_delta", "thinking_delta",
+          "text_end", "thinking_end", "done"],
+         [("TextBlock", "文本", None, None), ("ThinkingBlock", None, "思考", None)]),
+        "消息与思考全程缺失 item.id 仍兼容",
+    )
+
+    message = _message("", "文本")
+    reasoning = _reasoning("", ("思考",))
+    result = _run([
+        _added(0, _message("m1")),
+        _added(1, _reasoning("r1")),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta="文本"),
+        SimpleNamespace(type="response.reasoning_text.delta", output_index=1, delta="思考"),
+        _item_done(0, message),
+        _item_done(1, reasoning),
+        _terminal([message, reasoning]),
+    ])
+    checked += _expect_value(
+        (_types(result), _blocks(result)),
+        (["start", "text_start", "thinking_start", "text_delta", "thinking_delta",
+          "text_end", "thinking_end", "done"],
+         [("TextBlock", "文本", None, None), ("ThinkingBlock", None, "思考", None)]),
+        "起始后缺失 item.id 仍沿用已绑定身份",
+    )
+
+    message = _message("m_only", "仅终态")
+    reasoning = _reasoning("r_only", ("仅终态思考",))
+    result = _run([_terminal([message, reasoning])])
+    checked += _expect_value(
+        (_types(result), _blocks(result)),
+        (["start", "text_end", "thinking_end", "done"],
+         [("TextBlock", "仅终态", None, None),
+          ("ThinkingBlock", None, "仅终态思考", None)]),
+        "仅终态多输出项保持兼容",
+    )
+    return checked
+
+
 def _mixed_checks() -> int:
     checked = 0
     reasoning = _reasoning("r1", ("先查",))
@@ -1142,6 +1333,7 @@ def _behavior_checks() -> int:
     checked += _multi_item_checks()
     checked += _mixed_checks()
     checked += _repeated_index_checks()
+    checked += _item_identity_checks()
     checked += _terminal_checks()
     checked += _api_error_checks()
     checked += _protocol_error_checks()
