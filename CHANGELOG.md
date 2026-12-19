@@ -1,3 +1,10 @@
+## 0.2.0-rc.1349 - 2026-12-18
+
+- 登录选择单选组采用完整的 WAI-ARIA 键盘模型（[Issue #4821](https://github.com/can4hou6joeng4/boss-harness/issues/4821)）：`LoginChoice.tsx` 的 `role="radiogroup"` 现在只有一个 roving Tab 停靠点，方向键与 Home / End 同步移动 DOM 焦点和 `aria-checked`；Enter / 空格提交当前聚焦项而不是旧选择，数字键快捷方式、IME、重复按键、忙碌态与 `dismiss` 例外保持。选择后的 180 ms 过渡态与后续忙碌态把焦点交给可见的 `role="status"` 文案，结算时仅在焦点落到页面根部时回到状态说明；「登录选项」触发器保持挂载并改用动态 `aria-expanded`、`aria-haspopup="dialog"` 与指向实际存在面板的 `aria-controls`，选择面板声明 `role="dialog"`，展开 / 收起、Esc、焦点返回、重复打开与外部指针关闭均有真实组件 DOM 回归。登录状态机、平台调用与网络边界不变。
+- 回归与文档：新增 `scripts/check_login_choice_radio.py`，以 Node 24 类型剥离加载真实 `loginChoiceKeys.ts`，并用 jsdom + React 19 挂载真实 `LoginChoice` 组件，核对 accessible tree、触发器在面板打开期间仍连接、`aria-controls` 目标存在且为 `role="dialog"`、radiogroup / roving tabindex、方向键与 Home / End、Enter / 空格、180 ms 状态落点、重复打开、Esc 焦点返回、触发器切换与外部指针关闭；接入 Source build 并同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `check_login_choice_radio.py`（110 项结构、21 项纯函数行为、49 项真实组件 DOM 行为）、`check_platform_login.py`（85 项结构、48 项面板行为、52 项主进程行为）、`check_login_security.py`（146 项）、`check_login_action_focus.py`（35 项结构、6 项行为）、`check_desktop_security.py`（2 个 webPreferences 块、17 项布尔值、304 项权限、导航、桥接与渲染层隔离防护）、`check_ci_script_coverage.py`、`check_source_coverage.py`、`check_versions.py`、`check_docs_links.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`，全部通过；未启动真实 Electron、未连接真实 BOSS 直聘账号，真实读屏与独立安装包验收仍由 CI / 后续桌面验收覆盖。
+- 源码候选更新为 npm `0.2.0-rc.1349` 和 Python `0.2.0rc1349`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1334 - 2026-12-18
 
 - 关闭重试退避中的模型流会归还尚未提交的恢复预算（[Issue #4787](https://github.com/can4hou6joeng4/boss-harness/issues/4787)）：`OpenAIResponsesProvider._stream()` 与 `AnthropicProvider._stream()` 此前只在 `_abort_event.wait()` 返回真时释放已预留的模型恢复额度；调用方在收到 `retry_start` 后关闭生成器（`stream.close()` / `GeneratorExit`）、等待中取消或异常退出时，预留会永久停留在 `reserved`，使后续回合共享的恢复预算永久少一次。现在两家 provider 都用 `try/finally` 统一结算：仅释放尚未提交的预留，已 `commit()` 的预留保持消耗；正常重试、`Retry-After` 上限、退避时长、请求协议与 `release()` 幂等语义不变。
