@@ -75,6 +75,20 @@ _STOP_REASONS = {
 }
 #: 可重试的 HTTP 状态：请求超时/冲突/限流/服务端错误，以及 Anthropic 的 529 overloaded。
 _RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504, 529})
+#: 可安全装配为内部消息的内容块；未知类型必须失败关闭，不能静默丢弃。
+_CONTENT_BLOCK_TYPES = frozenset({
+    "text",
+    "thinking",
+    "redacted_thinking",
+    "tool_use",
+})
+#: 可消费的增量类型；未知 delta 同样不能静默跳过。
+_CONTENT_DELTA_TYPES = frozenset({
+    "text_delta",
+    "thinking_delta",
+    "signature_delta",
+    "input_json_delta",
+})
 
 
 def _reject_json_constant(value: str) -> None:
@@ -555,7 +569,12 @@ class AnthropicProvider:
                             raise ValueError("上一个内容块尚未关闭")
                         buffers[index] = []
                         block_type = getattr(getattr(event, "content_block", None), "type", "")
-                        block_types[index] = str(block_type)
+                        if (not isinstance(block_type, str)
+                                or block_type not in _CONTENT_BLOCK_TYPES):
+                            if block_type == "fallback":
+                                raise ValueError("当前内核不支持服务端 fallback 续接块")
+                            raise ValueError("模型流包含不支持的内容块类型")
+                        block_types[index] = block_type
                         if block_type == "text":
                             yield StreamEvent(type="text_start", content_index=index)
                             initial_text = str(getattr(event.content_block, "text", "") or "")
@@ -591,8 +610,6 @@ class AnthropicProvider:
                                 raise ValueError("加密思考块超过私有续接预算")
                             signature_bytes += size
                             redacted_data[index] = data
-                        elif block_type == "fallback":
-                            raise ValueError("当前内核不支持服务端 fallback 续接块")
                         elif block_type == "tool_use":
                             block = event.content_block
                             call_id = getattr(block, "id", None)
@@ -626,6 +643,9 @@ class AnthropicProvider:
                         index = _content_block_index(event)
                         delta = getattr(event, "delta", None)
                         delta_type = getattr(delta, "type", "")
+                        if (not isinstance(delta_type, str)
+                                or delta_type not in _CONTENT_DELTA_TYPES):
+                            raise ValueError("模型流包含不支持的增量类型")
                         if delta_type == "text_delta":
                             # 增量类型必须与活动块类型一致：错置文本会被写入助手消息，
                             # 却不进入续接描述符，恢复时让整个分支永久失败。
@@ -702,6 +722,8 @@ class AnthropicProvider:
                         or not stop_reason or stop_reason != stop_reason.strip()):
                     raise ValueError("模型流缺少有效的停止原因")
                 stop_name = str(stop_reason or "")
+                if stop_name == "tool_use" and not started_tools:
+                    raise ValueError("工具调用停止原因没有对应的工具调用块")
                 if stop_name == "model_context_window_exceeded":
                     error_info = private_error_info(replace(
                         anthropic_error_info(None, source="stream_error", status_code=200,

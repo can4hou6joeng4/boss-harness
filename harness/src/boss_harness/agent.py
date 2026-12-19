@@ -1598,6 +1598,16 @@ class TurnRunner:
                             })
                 elif event.type == "done":
                     candidate = event.message
+                    tool_use_claimed = (
+                        event.reason == "tool_use"
+                        or (candidate is not None and candidate.stop_reason == "tool_use")
+                    )
+                    if tool_use_claimed and (
+                            candidate is None
+                            or not any(isinstance(block, ToolCallBlock) for block in candidate.blocks)):
+                        error = "模型返回工具调用停止原因，但响应中没有工具调用；本回合未执行任何工具。"
+                        explicit_error = True
+                        break
                     try:
                         if candidate is not None:
                             final_parts = [

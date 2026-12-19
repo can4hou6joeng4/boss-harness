@@ -153,8 +153,21 @@ REDACTED = (
     '                                raise ValueError("加密思考块超过私有续接预算")',
 )
 FALLBACK_BLOCK = (
-    '                        elif block_type == "fallback":',
+    '                            if block_type == "fallback":',
     '                            raise ValueError("当前内核不支持服务端 fallback 续接块")',
+)
+BLOCK_ALLOWLIST = (
+    '                        block_type = getattr(getattr(event, "content_block", None), "type", "")',
+    "                        if (not isinstance(block_type, str)",
+    "                                or block_type not in _CONTENT_BLOCK_TYPES):",
+    '                            raise ValueError("模型流包含不支持的内容块类型")',
+    "                        block_types[index] = block_type",
+)
+DELTA_ALLOWLIST = (
+    '                        delta_type = getattr(delta, "type", "")',
+    "                        if (not isinstance(delta_type, str)",
+    "                                or delta_type not in _CONTENT_DELTA_TYPES):",
+    '                            raise ValueError("模型流包含不支持的增量类型")',
 )
 TOOL_START = (
     "                            if (not isinstance(call_id, str) or not call_id",
@@ -220,6 +233,8 @@ ENDING = (
     "                        or not stop_reason or stop_reason != stop_reason.strip()):",
     '                    raise ValueError("模型流缺少有效的停止原因")',
     '                stop_name = str(stop_reason or "")',
+    '                if stop_name == "tool_use" and not started_tools:',
+    '                    raise ValueError("工具调用停止原因没有对应的工具调用块")',
     '                if stop_name == "model_context_window_exceeded":',
     '                    error_info = private_error_info(replace(',
     '                        anthropic_error_info(None, source="stream_error", status_code=200,',
@@ -292,6 +307,7 @@ FINISH_ORDER = (
     '                if any(index not in closed_blocks and value != "tool_use"',
     "                if (not saw_message_delta or not isinstance(stop_reason, str)",
     '                stop_name = str(stop_reason or "")',
+    '                if stop_name == "tool_use" and not started_tools:',
     '                if stop_name == "model_context_window_exceeded":',
     "                elif stop_name not in _STOP_REASONS:",
     "                elif started_tools and any(",
@@ -364,11 +380,13 @@ PROBES = (
     ("start", START),
     ("signature_start", SIGNATURE_START),
     ("redacted", REDACTED),
+    ("block_allowlist", BLOCK_ALLOWLIST),
     ("fallback_block", FALLBACK_BLOCK),
     ("tool_start", TOOL_START),
     ("text_delta", TEXT_DELTA),
     ("thinking_delta", THINKING_DELTA),
     ("signature_delta", SIGNATURE_DELTA),
+    ("delta_allowlist", DELTA_ALLOWLIST),
     ("input_delta", INPUT_DELTA),
     ("stop", STOP),
     ("ending", ENDING),
@@ -386,6 +404,18 @@ STOP_REASONS = (
     '    "pause_turn": "stop",',
     '    "refusal": "error",',
     '    "model_context_window_exceeded": "error",',
+)
+CONTENT_TYPES = (
+    "_CONTENT_BLOCK_TYPES = frozenset({",
+    '    "text",',
+    '    "thinking",',
+    '    "redacted_thinking",',
+    '    "tool_use",',
+    "_CONTENT_DELTA_TYPES = frozenset({",
+    '    "text_delta",',
+    '    "thinking_delta",',
+    '    "signature_delta",',
+    '    "input_json_delta",',
 )
 
 
@@ -737,6 +767,10 @@ def _check_structures() -> int:
     for fragment in STOP_REASONS:
         if fragment not in source:
             raise ValueError(f"anthropic_provider.py 的停止原因映射缺少：{fragment}")
+        checked += 1
+    for fragment in CONTENT_TYPES:
+        if fragment not in source:
+            raise ValueError(f"anthropic_provider.py 的内容块或增量 allowlist 缺少：{fragment}")
         checked += 1
     return checked
 
@@ -1278,6 +1312,91 @@ def _protocol_error_checks() -> int:
     return checked
 
 
+def _unknown_content_checks() -> int:
+    checked = 0
+
+    legal = _run([
+        _message_start(1),
+        _block(0, _text("a")), _delta(0, _text_delta("b")), _block_stop(0),
+        _block(1, _thinking("t", "s1")), _delta(1, _thinking_delta("u")), _block_stop(1),
+        _block(2, SimpleNamespace(type="redacted_thinking", data="cmVk")), _block_stop(2),
+        _block(3, _tool(initial={"q": 1})), _block_stop(3),
+        _message_delta("tool_use"), _message_stop(),
+    ])[1]
+    checked += _expect_value(
+        _types(legal),
+        ["start", "text_start", "text_delta", "text_delta", "text_end",
+         "thinking_start", "thinking_delta", "thinking_delta", "thinking_end",
+         "toolcall_start", "toolcall_end", "done"],
+        "合法内容块逐事件不变",
+    )
+    checked += _expect_value(
+        [block[0] for block in _blocks(legal)],
+        ["TextBlock", "ThinkingBlock", "ThinkingBlock", "ToolCallBlock"],
+        "合法内容块终态不变",
+    )
+
+    unknown_type = "future_" + _SECRET
+    unknown_delta = SimpleNamespace(type="future_delta_" + _SECRET, text=_SECRET)
+    cases = (
+        ("未知工具块仅带初始 input", [
+            _message_start(1),
+            _block(0, SimpleNamespace(type=unknown_type, id="call-1", name="boss_search",
+                                      input={"query": _SECRET})),
+            _block_stop(0), _message_delta("tool_use"), _message_stop(),
+        ]),
+        ("未知块带未知 delta", [
+            _message_start(1), _block(0, SimpleNamespace(type=unknown_type)),
+            _delta(0, unknown_delta), _block_stop(0),
+            _message_delta("tool_use"), _message_stop(),
+        ]),
+        ("未知块带 input_json_delta", [
+            _message_start(1), _block(0, SimpleNamespace(type=unknown_type)),
+            _delta(0, _input_delta('{"query": "' + _SECRET + '"}')),
+            _block_stop(0), _message_delta("tool_use"), _message_stop(),
+        ]),
+        ("已知文本块带未知 delta", [
+            _message_start(1), _block(0, _text("a")), _delta(0, unknown_delta),
+            _block_stop(0), _message_delta("end_turn"), _message_stop(),
+        ]),
+        ("零内容块加 tool_use", [
+            _message_start(1), _message_delta("tool_use"), _message_stop(),
+        ]),
+        ("文本加未知工具块加 tool_use", [
+            _message_start(1), _block(0, _text("a")), _delta(0, _text_delta("b")),
+            _block_stop(0),
+            _block(1, SimpleNamespace(type=unknown_type, id="call-1", name="boss_search",
+                                      input={"query": _SECRET})),
+            _block_stop(1), _message_delta("tool_use"), _message_stop(),
+        ]),
+    )
+    for label, events in cases:
+        provider, result = _run(events)
+        error = _last_error(result)
+        types_seen = _types(result)
+        checked += _expect_value(
+            (error.reason, error.error, error.error_info,
+             provider._last_error_retryable, provider._last_error_retry_after,
+             "done" in types_seen, "toolcall_end" in types_seen,
+             any(event.message is not None for event in result),
+             _SECRET in error.error),
+            ("error", "模型流处理异常（ValueError）", None, False, None,
+             False, False, False, False),
+            label + "错误终态",
+        )
+
+        stream_events, requests, budget, waits = _run_stream([events, _success_events()])
+        stream_types = _types(stream_events)
+        checked += _expect_value(
+            (requests, waits, budget.remaining, budget.reserve_calls,
+             "retry_start" in stream_types, "retry_end" in stream_types,
+             "done" in stream_types, "toolcall_end" in stream_types),
+            (1, [], 3, 0, False, False, False, False),
+            label + "不重试且不耗恢复预算",
+        )
+    return checked
+
+
 def _termination_checks() -> int:
     checked = 0
 
@@ -1661,6 +1780,7 @@ def _behavior_checks() -> int:
     checked += _cache_checks()
     checked += _request_checks()
     checked += _protocol_error_checks()
+    checked += _unknown_content_checks()
     checked += _termination_checks()
     checked += _lifecycle_checks()
     checked += _retry_stream_checks()

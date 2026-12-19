@@ -112,6 +112,11 @@ STREAM_FRAGMENTS = (
     'output_budget.reconcile(("thinking", event.content_index), event.text)',
     'output_budget.reconcile(("text", event.content_index), event.text)',
     "output_budget.reconcile_response(final_parts)",
+    "tool_use_claimed = (",
+    'event.reason == "tool_use"',
+    'or (candidate is not None and candidate.stop_reason == "tool_use")',
+    "if tool_use_claimed and (",
+    'error = "模型返回工具调用停止原因，但响应中没有工具调用；本回合未执行任何工具。"',
     "output_observed = output_observed or bool(assistant and assistant.blocks)",
     "error = self.safe_error(event.error or \"未知错误\")",
     "if isinstance(info, ModelErrorInfo) and info.provider == self.config.provider:",
@@ -603,6 +608,26 @@ def _attempt_behavior() -> int:
         (out["result"][3], attempt["result"], attempt["stopReason"],
          attempt["outputObserved"], attempt["assistantItemId"]),
         (None, "success", "tool_use", True, None), "纯工具调用尝试关联")
+
+    # 自定义 provider 声称 tool_use 却只返回文本：不得标记成功或完成。
+    message = "模型返回工具调用停止原因，但响应中没有工具调用；本回合未执行任何工具。"
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="text_delta", content_index=0, delta="claimed"),
+        StreamEvent(type="done", reason="tool_use",
+                    message=AssistantMessage(blocks=(TextBlock(text="claimed"),),
+                                             stop_reason="tool_use")),
+    ])
+    item = next((entry for entry in out["items"] if entry.get("kind") == "agentMessage"), {})
+    checked += _expect_value(
+        (out["result"][0], out["result"][1], out["result"][2],
+         out["attempts"][0]["result"], out["attempts"][0]["stopReason"],
+         item.get("status"), item.get("text"), len(out["model_errors"]),
+         out["model_errors"][0].get("message") if out["model_errors"] else None,
+         len(out["model_usage"]), out["usage"]["totals"]["requests"]),
+        (None, message, False, "error", None, "failed", "claimed", 1, message, 0, 0),
+        "tool_use 无工具调用失败关闭",
+    )
     return checked
 
 
