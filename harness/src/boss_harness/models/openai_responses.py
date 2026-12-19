@@ -299,7 +299,7 @@ class OpenAIResponsesProvider:
 
         `start` 只发一次；每次退避前产出不含内容的 `retry_start`，结束时补 `retry_end`
         （见 `with_retry_outcome`），调用方可忽略二者。`Retry-After` 超过本机 8 秒上限时
-        不再等待或自动重试。
+        不再等待或自动重试。退避期间关闭流、取消或异常退出会归还尚未提交的预算预留。
         """
         yield StreamEvent(type="start")
 
@@ -395,6 +395,8 @@ class OpenAIResponsesProvider:
                 type="error", reason="error", error=retry_message or "模型请求失败"
             )
         finally:
+            if reservation is not None:
+                reservation.release()
             self._active_stream = None
 
     def _retry_delay(self, attempt: int, retry_after: float | None) -> float | None:

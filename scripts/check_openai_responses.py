@@ -14,6 +14,8 @@ from contextlib import redirect_stderr
 import io
 from pathlib import Path
 import sys
+import threading
+import time
 import types
 from types import SimpleNamespace
 
@@ -149,7 +151,7 @@ REQUEST_FRAGMENTS = (
     "yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or \"\"))",
     "if self._abort_event.wait(delay):",
     "yield retry_aborted_before_attempt_event(attempt + 1)",
-    "finally:\n            self._active_stream = None",
+    "finally:\n            if reservation is not None:\n                reservation.release()\n            self._active_stream = None",
     "def _retry_delay(self, attempt: int, retry_after: float | None) -> float | None:",
     "async with openai.AsyncOpenAI(api_key=self._secret, base_url=self.base_url,",
     "timeout=30.0, max_retries=0",
@@ -672,6 +674,266 @@ def _lazy_abort_behavior_checks() -> int:
     return checked
 
 
+def _retry_budget_fixture(outcomes: list[object], *, retries: int = 3,
+                          intercept_wait: bool = True) -> tuple:
+    _FakeAsyncOpenAI.holder.clear()
+    _FakeAsyncOpenAI.holder.update(outcomes=outcomes, requests=0)
+    provider = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
+    )
+    provider._max_attempts = 3
+    provider._retry_base_delay = 0.5
+    waits: list[float | None] = []
+
+    def no_wait(timeout: float | None = None) -> bool:
+        waits.append(timeout)
+        return False
+
+    if intercept_wait:
+        provider._abort_event.wait = no_wait
+    budget = _TrackingBudget(retries)
+    request = ModelRequest(
+        model="m1", system="sys", messages=(UserMessage("hi"),), recovery_budget=budget
+    )
+    return provider, budget, request, waits
+
+
+def _retry_budget_checks() -> int:
+    """退避中的关闭、取消、异常与正常提交都必须正确结算预算预留。"""
+    checked = 0
+    rate_limit = _rate_limit_error({"retry-after": "2"})
+
+    # 1. 退避开始后关闭生成器（GeneratorExit）：未提交的预留必须归还，且不再发起请求。
+    provider, budget, request, waits = _retry_budget_fixture([rate_limit, _completed_events()])
+    with redirect_stderr(io.StringIO()):
+        stream = provider.stream(request)
+        seen: list[str] = []
+        for event in stream:
+            seen.append(event.type)
+            if event.type == "retry_start":
+                break
+        _expect_value((seen, budget.remaining, budget._reserved),
+                      (["start", "retry_start"], 2, 1), "退避关闭前预算已预留")
+        stream.close()
+    _expect_value((budget.remaining, budget._reserved), (3, 0), "退避关闭归还预算")
+    _expect_value((_FakeAsyncOpenAI.holder["requests"], waits), (1, []),
+                  "退避关闭不再等待或重试")
+    checked += 3
+
+    # 2. 退避等待中被取消：归还预留并保留既有取消事件。
+    provider, budget, request, waits = _retry_budget_fixture([rate_limit, _completed_events()])
+
+    def aborting_wait(delay: float | None = None) -> bool:
+        waits.append(delay)
+        provider.request_abort()
+        return True
+
+    provider._abort_event.wait = aborting_wait
+    with redirect_stderr(io.StringIO()):
+        events = list(provider.stream(request))
+    _expect_value(
+        ([event.type for event in events], events[-1].reason, events[-1].error),
+        (["start", "retry_start", "retry_end", "error"], "aborted", "请求已取消"),
+        "退避取消事件",
+    )
+    _expect_value((budget.remaining, budget._reserved), (3, 0), "退避取消归还预算")
+    _expect_value((_FakeAsyncOpenAI.holder["requests"], waits), (1, [2.0]),
+                  "退避取消不发起重试")
+    checked += 3
+
+    # 3. 退避等待抛出异常：异常继续传播，未提交的预留同样归还。
+    provider, budget, request, waits = _retry_budget_fixture([rate_limit, _completed_events()])
+
+    def failing_wait(delay: float | None = None) -> bool:
+        waits.append(delay)
+        raise RuntimeError("backoff probe")
+
+    provider._abort_event.wait = failing_wait
+    raised: RuntimeError | None = None
+    with redirect_stderr(io.StringIO()):
+        try:
+            list(provider.stream(request))
+        except RuntimeError as error:
+            raised = error
+    _expect_value(str(raised), "backoff probe", "退避异常继续传播")
+    _expect_value((budget.remaining, budget._reserved), (3, 0), "退避异常归还预算")
+    _expect_value((_FakeAsyncOpenAI.holder["requests"], waits, provider._active_stream),
+                  (1, [2.0], None), "退避异常不重试并清理状态")
+    checked += 3
+
+    # 4. 正常提交：下一次尝试发起前提交预留，成功后消耗一次预算且不归还。
+    provider, budget, request, waits = _retry_budget_fixture([rate_limit, _completed_events()])
+    with redirect_stderr(io.StringIO()):
+        events = list(provider.stream(request))
+    _expect_value(([event.type for event in events], events[-1].reason),
+                  (["start", "retry_start", "retry_end", "done"], "stop"), "正常提交重试终态")
+    _expect_value((budget.remaining, budget._reserved, budget.reserve_calls), (2, 0, 1),
+                  "正常提交消耗一次预算")
+    _expect_value((_FakeAsyncOpenAI.holder["requests"], waits), (2, [2.0]),
+                  "正常提交等待后重试一次")
+    checked += 3
+
+    # 5. 已提交的重试尝试在产出中再次被关闭时，不得归还已消耗的预算。
+    delta = [SimpleNamespace(type="response.output_text.delta", output_index=0, delta="x")]
+    provider, budget, request, _ = _retry_budget_fixture([rate_limit, delta])
+    with redirect_stderr(io.StringIO()):
+        stream = provider.stream(request)
+        seen = []
+        for event in stream:
+            seen.append(event.type)
+            if event.type == "text_delta":
+                break
+        _expect_value((seen, budget.remaining, budget._reserved),
+                      (["start", "retry_start", "retry_end", "text_delta"], 2, 0),
+                      "提交后的重试已消耗预算")
+        stream.close()
+    _expect_value((budget.remaining, budget._reserved), (2, 0),
+                  "关闭已提交试次不归还预算")
+    checked += 2
+
+    # 6. 真实并发取消：后台线程阻塞在 Event.wait()，主线程 request_abort() 立即唤醒并退出。
+    provider, budget, request, _ = _retry_budget_fixture(
+        [_rate_limit_error({"retry-after": "3"}), _completed_events()],
+        intercept_wait=False,
+    )
+    entered_wait = threading.Event()
+    original_wait = provider._abort_event.wait
+    events: list[object] = []
+    errors: list[BaseException] = []
+
+    def observed_wait(timeout: float | None = None) -> bool:
+        entered_wait.set()
+        return original_wait(timeout)
+
+    provider._abort_event.wait = observed_wait
+
+    def run_stream() -> None:
+        try:
+            events.extend(provider.stream(request))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    worker = threading.Thread(target=run_stream, name="check-openai-backoff-abort", daemon=True)
+    with redirect_stderr(io.StringIO()):
+        worker.start()
+        try:
+            if not entered_wait.wait(2.0):
+                raise ValueError("OpenAI 退避并发取消未进入等待")
+            time.sleep(0.02)
+            _expect_value((worker.is_alive(), budget.remaining, budget._reserved),
+                          (True, 2, 1), "OpenAI 退避并发取消等待前状态")
+            provider.request_abort()
+            worker.join(1.5)
+        finally:
+            if worker.is_alive():
+                provider.request_abort()
+            worker.join(2.0)
+    _expect_value((worker.is_alive(), errors), (False, []), "OpenAI 退避并发取消线程退出")
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "error"],
+                  "OpenAI 退避并发取消事件序列")
+    _expect_value((budget.remaining, budget._reserved), (3, 0),
+                  "OpenAI 退避并发取消归还预算")
+    _expect_value(
+        (_FakeAsyncOpenAI.holder["requests"],
+         [event.attempt for event in events if event.type == "retry_end"],
+         [event.reason for event in events if event.type == "retry_end"],
+         events[-1].reason, events[-1].error, provider._active_stream),
+        (1, [2], ["aborted"], "aborted", "请求已取消", None),
+        "OpenAI 退避并发取消状态与终态",
+    )
+    checked += 5
+
+    # 7. 取消与重试竞争：wait 返回 False，但取消标记已置位，不得提交预算或发起下一轮。
+    provider, budget, request, waits = _retry_budget_fixture(
+        [_rate_limit_error({"retry-after": "2"}), _completed_events()]
+    )
+
+    def cancel_but_report_timeout(delay: float | None = None) -> bool:
+        waits.append(delay)
+        provider.request_abort()
+        return False
+
+    provider._abort_event.wait = cancel_but_report_timeout
+    with redirect_stderr(io.StringIO()):
+        events = list(provider.stream(request))
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "error"],
+                  "OpenAI 取消与重试竞争事件序列")
+    _expect_value((_FakeAsyncOpenAI.holder["requests"], budget.remaining,
+                   budget._reserved, budget.reserve_calls, waits),
+                  (1, 3, 0, 1, [2.0]),
+                  "OpenAI 取消与重试竞争不提交不重试")
+    _expect_value(
+        (events[2].attempt, events[2].reason, events[3].reason,
+         events[3].error, provider._active_stream),
+        (2, "aborted", "aborted", "请求已取消", None),
+        "OpenAI 取消与重试竞争收尾",
+    )
+    checked += 3
+
+    # 8. 关闭后再次 request_abort / close：预算不重复变化，流保持终止且不发起请求。
+    provider, budget, request, waits = _retry_budget_fixture(
+        [_rate_limit_error({"retry-after": "2"}), _completed_events()]
+    )
+    with redirect_stderr(io.StringIO()):
+        stream = provider.stream(request)
+        seen = []
+        for event in stream:
+            seen.append(event.type)
+            if event.type == "retry_start":
+                break
+        _expect_value((seen, budget.remaining, budget._reserved),
+                      (["start", "retry_start"], 2, 1), "OpenAI 关闭前预算已预留")
+        stream.close()
+        stopped = False
+        try:
+            next(stream)
+        except StopIteration:
+            stopped = True
+        _expect_value((stopped, budget.remaining, budget._reserved),
+                      (True, 3, 0), "OpenAI 首次关闭归还预算且不可恢复")
+        provider.request_abort()
+        stream.close()
+        stream.close()
+    _expect_value((budget.remaining, budget._reserved,
+                   _FakeAsyncOpenAI.holder["requests"], waits,
+                   provider._active_stream),
+                  (3, 0, 1, [], None), "OpenAI 迟到取消与重复关闭幂等")
+    checked += 3
+
+    # 9. 关闭退避流后复用同一恢复预算：剩余额度可完成一次正常重试并被消耗。
+    provider, budget, request, waits = _retry_budget_fixture(
+        [_rate_limit_error({"retry-after": "2"}), _completed_events()], retries=1
+    )
+    with redirect_stderr(io.StringIO()):
+        stream = provider.stream(request)
+        for event in stream:
+            if event.type == "retry_start":
+                break
+        stream.close()
+    _expect_value((budget.remaining, budget._reserved), (1, 0),
+                  "OpenAI 关闭后额度已归还")
+    _FakeAsyncOpenAI.holder.clear()
+    _FakeAsyncOpenAI.holder.update(
+        outcomes=[_rate_limit_error({"retry-after": "2"}), _completed_events()], requests=0
+    )
+    with redirect_stderr(io.StringIO()):
+        events = list(provider.stream(request))
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "done"],
+                  "OpenAI 复用预算完成正常重试")
+    _expect_value((_FakeAsyncOpenAI.holder["requests"], waits,
+                   budget.remaining, budget._reserved, budget.reserve_calls),
+                  (2, [2.0], 0, 0, 2),
+                  "OpenAI 复用预算只消耗剩余一次")
+    _expect_value(any(thread.is_alive() and thread.name == "openai-response-stream"
+                      for thread in threading.enumerate()),
+                  False, "OpenAI 退避关闭无残留流线程")
+    checked += 4
+    return checked
+
+
 def _retry_behavior_checks() -> int:
     previous = openai_responses.openai
     openai_responses.openai = types.SimpleNamespace(
@@ -761,6 +1023,7 @@ def _retry_behavior_checks() -> int:
         checked += 2
         checked += _stream_api_error_behavior_checks()
         checked += _lazy_abort_behavior_checks()
+        checked += _retry_budget_checks()
     finally:
         openai_responses.openai = previous
     return checked
@@ -947,6 +1210,7 @@ def check_openai_responses() -> int:
             "request.recovery_budget.reserve_retry(self._abort_event)",
             "；共享模型恢复次数已用尽，已停止自动重试",
             "yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or \"\"))",
+            "finally:\n            if reservation is not None:\n                reservation.release()\n            self._active_stream = None",
         ),
         module,
         MODULE,

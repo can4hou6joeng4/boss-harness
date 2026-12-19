@@ -340,7 +340,7 @@ class AnthropicProvider:
         只在**尚未向调用方产出任何内容**、失败可重试（连接失败、HTTP 408/409/429/5xx/529、
         流内 overloaded 等瞬时错误）且未取消时重试；硬用量上限、上下文溢出、参数/鉴权错误照实上报。
         每次重试先向回合共享的模型恢复预算预留一次，预算耗尽即停止；等待尊重 Retry-After，
-        超过本机 8 秒上限时停止自动重试。
+        超过本机 8 秒上限时停止自动重试。退避期间关闭流、取消或异常退出会归还尚未提交的预算预留。
         `start` 只发一次；每次退避前产出不含内容的 `retry_start`，结束时补 `retry_end`。
         """
         yield StreamEvent(type="start")
@@ -348,82 +348,88 @@ class AnthropicProvider:
         attempts = self._max_attempts
         reservation = None
         retry_message: str | None = None
-        for attempt in range(1, attempts + 1):
-            if self._abort_requested or self._abort_event.is_set():
-                if reservation is not None:
-                    reservation.release()
-                if attempt > 1:
-                    yield retry_aborted_before_attempt_event(attempt)
-                yield StreamEvent(type="error", reason="aborted", error="请求已取消")
-                return
-            if reservation is not None:
-                reservation.commit()
-                reservation = None
-            emitted = False
-            retry_message = None
-            retry_after: float | None = None
-            retry_event: StreamEvent | None = None
-            self._last_pump = None
-            attempt_stream = self._stream_once(request)
-            try:
-                for event in attempt_stream:
-                    if event.type == "start":
-                        continue  # 外层已经发过
-                    if event.type == "error":
-                        retryable = self._last_error_retryable and not self._abort_requested
-                        retry_after = self._last_error_retry_after
-                        if retryable and not emitted and attempt < attempts:
-                            retry_message = event.error
-                            retry_event = event
-                            break
-                        yield event
-                        return
-                    emitted = True
-                    yield event
-            finally:
-                attempt_stream.close()
-
-            if retry_message is None:
-                return
-            assert retry_event is not None
-            pump = self._last_pump
-            if pump is not None and not pump.worker_done:
-                self._last_error_retryable = False
-                yield self._final_retry_error(retry_event, "；后台清理未确认，已停止自动重试")
-                return
-            delay = retry_delay(self._retry_base_delay, attempt, retry_after)
-            if delay is None:
-                self._last_error_retryable = False
-                self._last_error_retry_after = None
-                yield self._final_retry_error(
-                    retry_event,
-                    "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试",
-                )
-                return
-            budget = request.recovery_budget
-            reservation = budget.reserve_retry(self._abort_event) if budget is not None else None
-            if budget is not None and reservation is None:
-                if self._abort_requested:
+        try:
+            for attempt in range(1, attempts + 1):
+                if self._abort_requested or self._abort_event.is_set():
+                    if reservation is not None:
+                        reservation.release()
+                        reservation = None
+                    if attempt > 1:
+                        yield retry_aborted_before_attempt_event(attempt)
                     yield StreamEvent(type="error", reason="aborted", error="请求已取消")
                     return
-                self._last_error_retryable = False
-                self._last_error_retry_after = None
-                yield self._final_retry_error(retry_event, "；共享模型恢复次数已用尽，已停止自动重试")
-                return
-            print(
-                f"[harness] 模型请求第 {attempt}/{attempts} 次尝试失败，{delay:.1f}s 后重试：{retry_message}",
-                file=sys.stderr,
-            )
-            yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or ""))
-            if self._abort_event.wait(delay):
                 if reservation is not None:
-                    reservation.release()
-                yield retry_aborted_before_attempt_event(attempt + 1)
-                yield StreamEvent(type="error", reason="aborted", error="请求已取消")
-                return
+                    reservation.commit()
+                    reservation = None
+                emitted = False
+                retry_message = None
+                retry_after: float | None = None
+                retry_event: StreamEvent | None = None
+                self._last_pump = None
+                attempt_stream = self._stream_once(request)
+                try:
+                    for event in attempt_stream:
+                        if event.type == "start":
+                            continue  # 外层已经发过
+                        if event.type == "error":
+                            retryable = self._last_error_retryable and not self._abort_requested
+                            retry_after = self._last_error_retry_after
+                            if retryable and not emitted and attempt < attempts:
+                                retry_message = event.error
+                                retry_event = event
+                                break
+                            yield event
+                            return
+                        emitted = True
+                        yield event
+                finally:
+                    attempt_stream.close()
 
-        # 走到这里说明最后一次尝试也是可重试失败（上面每次都会 return），保险起见报出去。
-        yield StreamEvent(type="error", reason="error", error=retry_message or "模型请求失败")
+                if retry_message is None:
+                    return
+                assert retry_event is not None
+                pump = self._last_pump
+                if pump is not None and not pump.worker_done:
+                    self._last_error_retryable = False
+                    yield self._final_retry_error(retry_event, "；后台清理未确认，已停止自动重试")
+                    return
+                delay = retry_delay(self._retry_base_delay, attempt, retry_after)
+                if delay is None:
+                    self._last_error_retryable = False
+                    self._last_error_retry_after = None
+                    yield self._final_retry_error(
+                        retry_event,
+                        "；服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试",
+                    )
+                    return
+                budget = request.recovery_budget
+                reservation = budget.reserve_retry(self._abort_event) if budget is not None else None
+                if budget is not None and reservation is None:
+                    if self._abort_requested:
+                        yield StreamEvent(type="error", reason="aborted", error="请求已取消")
+                        return
+                    self._last_error_retryable = False
+                    self._last_error_retry_after = None
+                    yield self._final_retry_error(retry_event, "；共享模型恢复次数已用尽，已停止自动重试")
+                    return
+                print(
+                    f"[harness] 模型请求第 {attempt}/{attempts} 次尝试失败，{delay:.1f}s 后重试：{retry_message}",
+                    file=sys.stderr,
+                )
+                yield retry_start_event(attempt + 1, attempts, delay, self._redact(retry_message or ""))
+                if self._abort_event.wait(delay):
+                    if reservation is not None:
+                        reservation.release()
+                        reservation = None
+                    yield retry_aborted_before_attempt_event(attempt + 1)
+                    yield StreamEvent(type="error", reason="aborted", error="请求已取消")
+                    return
+
+            # 走到这里说明最后一次尝试也是可重试失败（上面每次都会 return），保险起见报出去。
+            yield StreamEvent(type="error", reason="error", error=retry_message or "模型请求失败")
+        finally:
+            if reservation is not None:
+                reservation.release()
 
     def _final_retry_error(self, event: StreamEvent, suffix: str) -> StreamEvent:
         info = replace(event.error_info, retryable=False) if event.error_info is not None else None
