@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """核对上下文回执的必填字段与可选展示收敛。
 
-`contextRead.ts` 直接决定上下文面板能否渲染：会话归属必须与请求一致，预算计数
-必须是非负安全整数，方法 / 来源 / 模型 / 供应商与三个布尔标记必须齐全；`usage`
-与 `checkpoint` 只接受记录或 `null`。可选字段缺失时省略，`null` 语义保留；
-摘要任务的记录字段复制后透传，引用沿用 `contextJob.ts` 的严格校验；分支摘要
-只保留数组形状。系统提示词按 64 节上限、逐项过滤非法分节；问题清单逐项过滤并
-截断 20 条，总数不能少于可见条数，否则两者都丢弃；工作区说明严格校验路径、
-状态、字节与上限。字符串上限按 Unicode 码点计数，与内核 Python `len()` 一致。
-这里在临时目录复制 `contextRead.ts` / `contextJob.ts` 并改写导入，用 Node 逐项
-核对 ASCII、emoji 与混合文本的码点边界。
+`contextRead.ts` 直接决定上下文面板能否渲染：会话归属必须与请求一致，其余预算
+计数必须是非负安全整数，`inputBudget` 接受任意安全整数（含 0 与负数，小窗口扣除
+输出预留与安全余量后容量不足时内核会返回非正预算），方法 / 来源 / 模型 / 供应商
+与三个布尔标记必须齐全；`usage` 与 `checkpoint` 只接受记录或 `null`。可选字段
+缺失时省略，`null` 语义保留；摘要任务的记录字段复制后透传，引用沿用
+`contextJob.ts` 的严格校验；分支摘要只保留数组形状。系统提示词按 64 节上限、
+逐项过滤非法分节；问题清单逐项过滤并截断 20 条，总数不能少于可见条数，否则两者
+都丢弃；工作区说明严格校验路径、状态、字节与上限。字符串上限按 Unicode 码点
+计数，与内核 Python `len()` 一致。这里在临时目录复制 `contextRead.ts` /
+`contextJob.ts` 并改写导入，用 Node 逐项核对 ASCII、emoji 与混合文本的码点边界，
+以及负 / 零 / 安全整数边界 `inputBudget` 与畸形输入的拒绝。
 """
 
 from __future__ import annotations
@@ -35,12 +37,13 @@ READ_FRAGMENTS = (
     'const REQUEST_SOURCES: ReadonlySet<string> = new Set(["active", "preview", "default"]);',
     'const INSTRUCTION_STATUSES: ReadonlySet<string> = new Set(["loaded", "empty", "too_large", "unreadable"]);',
     "const CORE_COUNTS = [",
-    '"estimatedInputTokens", "contextWindow", "outputReserve", "inputBudget",',
+    '"estimatedInputTokens", "contextWindow", "outputReserve",',
     '"messageCount", "requestedOutputTokens", "modelMaxOutputTokens",',
     'const CORE_TEXTS = ["estimateMethod", "capabilitySource", "model", "provider"] as const;',
     'const CORE_FLAGS = ["capacityIsEstimate", "withinBudget", "usageApplied"] as const;',
-    "const isCount = (value: unknown): value is number =>",
-    'typeof value === "number" && Number.isSafeInteger(value) && value >= 0;',
+    "const isSafeInteger = (value: unknown): value is number =>",
+    'typeof value === "number" && Number.isSafeInteger(value);',
+    "const isCount = (value: unknown): value is number => isSafeInteger(value) && value >= 0;",
     "const isText = (value: unknown, limit: number): value is string =>",
     'typeof value === "string" && codePointLength(value) <= limit;',
     "const plainRecord = (value: unknown): Record<string, unknown> | null =>",
@@ -82,6 +85,7 @@ READ_FRAGMENTS = (
     "if (threadIdLength === 0 || threadIdLength > ID_LIMIT) invalid();",
     'if (typeof raw.requestSource !== "string" || !REQUEST_SOURCES.has(raw.requestSource)) invalid();',
     "for (const key of CORE_COUNTS) if (!isCount(raw[key])) invalid();",
+    "if (!isSafeInteger(raw.inputBudget)) invalid();",
     "if (raw.usage !== null && !plainRecord(raw.usage)) invalid();",
     "if (raw.checkpoint !== null && !plainRecord(raw.checkpoint)) invalid();",
     "if (raw.summaryUsage === null) result.summaryUsage = null;",
@@ -122,6 +126,7 @@ const core = {
 };
 const read = (over = {}, expected = "t1") => contextReadOf({ ...core, ...over }, expected);
 const thrown = (fn) => { try { fn(); return "ok"; } catch (error) { return error.message; } };
+const attempted = (fn) => { try { return fn(); } catch (error) { return error.message; } };
 const shape = (value) => value === undefined ? "missing" : [[...value].length, value.length];
 const fieldShape = (value, key) => key in value ? shape(value[key]) : "missing";
 const results = {
@@ -138,6 +143,11 @@ const results = {
       thrown(() => contextReadOf([], "t1")),
       thrown(() => read({ requestSource: "other" })),
       thrown(() => read({ estimatedInputTokens: -1 })),
+      thrown(() => read({ contextWindow: -1 })),
+      thrown(() => read({ outputReserve: -1 })),
+      thrown(() => read({ messageCount: -1 })),
+      thrown(() => read({ requestedOutputTokens: -1 })),
+      thrown(() => read({ modelMaxOutputTokens: -1 })),
       thrown(() => read({ contextWindow: 1.5 })),
       thrown(() => read({ messageCount: "5" })),
       thrown(() => read({ provider: 42 })),
@@ -145,6 +155,34 @@ const results = {
       thrown(() => read({ usage: "x" })),
       thrown(() => read({ checkpoint: [] })),
     ],
+  ],
+  inputBudget: [
+    (() => {
+      const smallWindow = attempted(() => {
+        const value = read({
+          contextWindow: 8192, outputReserve: 8192, inputBudget: -4096,
+          requestedOutputTokens: 8192, modelMaxOutputTokens: 8192, withinBudget: false,
+        });
+        return [value.contextWindow, value.outputReserve, value.inputBudget, value.withinBudget];
+      });
+      return [
+        [Number.MIN_SAFE_INTEGER, -4096, -1, 0, 1, Number.MAX_SAFE_INTEGER]
+          .map(inputBudget => [inputBudget, attempted(() => read({ inputBudget }).inputBudget)]),
+        smallWindow,
+      ];
+    })(),
+    [
+      ["float", 1.5], ["negative-float", -1.5], ["tiny-positive", Number.MIN_VALUE],
+      ["unsafe-positive", Number.MAX_SAFE_INTEGER + 1],
+      ["unsafe-negative", Number.MIN_SAFE_INTEGER - 1],
+      ["nan", Number.NaN], ["infinity", Number.POSITIVE_INFINITY], ["negative-infinity", Number.NEGATIVE_INFINITY],
+      ["string", "0"], ["negative-string", "-4096"],
+      ["null", null], ["boolean", true], ["array", []], ["object", {}], ["bigint", 0n],
+    ].map(([label, inputBudget]) => [label, thrown(() => read({ inputBudget }))]),
+    (() => {
+      const { inputBudget: _ignored, ...withoutBudget } = core;
+      return thrown(() => contextReadOf(withoutBudget, "t1"));
+    })(),
   ],
   optional: [
     (() => { const value = read({ turnId: "u1" }); return [value.turnId, "turnId" in read()]; })(),
@@ -329,7 +367,38 @@ process.stdout.write(JSON.stringify(results));
 SENTINEL = "上下文预算回执无法识别"
 EXPECTED_CORE = (
     [18, "t1", "active", None, None],
-    [SENTINEL] * 13,
+    [SENTINEL] * 18,
+)
+EXPECTED_INPUT_BUDGET = (
+    [
+        [
+            [-9007199254740991, -9007199254740991],
+            [-4096, -4096],
+            [-1, -1],
+            [0, 0],
+            [1, 1],
+            [9007199254740991, 9007199254740991],
+        ],
+        [8192, 8192, -4096, False],
+    ],
+    [
+        ["float", SENTINEL],
+        ["negative-float", SENTINEL],
+        ["tiny-positive", SENTINEL],
+        ["unsafe-positive", SENTINEL],
+        ["unsafe-negative", SENTINEL],
+        ["nan", SENTINEL],
+        ["infinity", SENTINEL],
+        ["negative-infinity", SENTINEL],
+        ["string", SENTINEL],
+        ["negative-string", SENTINEL],
+        ["null", SENTINEL],
+        ["boolean", SENTINEL],
+        ["array", SENTINEL],
+        ["object", SENTINEL],
+        ["bigint", SENTINEL],
+    ],
+    SENTINEL,
 )
 EXPECTED_OPTIONAL = (
     ["u1", False],
@@ -414,7 +483,7 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
     return len(fragments)
 
 
-def _node_matrix() -> dict:
+def _node_matrix_for(context_read_source: str) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         shared = (ROOT / SHARED).as_uri()
@@ -424,7 +493,7 @@ def _node_matrix() -> dict:
         )
         target = base / "contextRead.ts"
         target.write_text(
-            _read(READ)
+            context_read_source
             .replace('from "@boss-harness/shared"', f'from "{shared}"')
             .replace('from "./contextJob"', 'from "./contextJob.ts"'),
             encoding="utf-8",
@@ -448,12 +517,16 @@ def _node_matrix() -> dict:
         raise ValueError("Node 未返回有效的上下文回执结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回上下文回执矩阵")
-    for key in ("core", "optional", "flags", "issueText", "records", "nullable", "job",
+    for key in ("core", "inputBudget", "optional", "flags", "issueText", "records", "nullable", "job",
                 "branchSummaries", "issues", "instructions", "prompt", "usageCheckpoint",
                 "unicodeCore", "unicodeOptional", "unicodeIssues", "unicodeInstructions", "unicodePrompt"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     return payload
+
+
+def _node_matrix() -> dict:
+    return _node_matrix_for(_read(READ))
 
 
 def _compare(actual: list, expected: tuple, label: str) -> int:
@@ -469,6 +542,7 @@ def _check_behaviors() -> int:
     payload = _node_matrix()
     checked = 0
     checked += _compare(payload["core"], EXPECTED_CORE, "核心")
+    checked += _compare(payload["inputBudget"], EXPECTED_INPUT_BUDGET, "输入预算")
     checked += _compare(payload["optional"], EXPECTED_OPTIONAL, "可选标识")
     checked += _compare(payload["flags"], EXPECTED_FLAGS, "布尔")
     checked += _compare(payload["issueText"], EXPECTED_ISSUE_TEXT, "诊断文本")
@@ -488,13 +562,82 @@ def _check_behaviors() -> int:
     return checked
 
 
-def _check_documentation() -> int:
+MUTATIONS = (
+    (
+        "退回非负校验",
+        "if (!isSafeInteger(raw.inputBudget)) invalid();",
+        "if (!isSafeInteger(raw.inputBudget)) invalid();\n"
+        "if (!isCount(raw.inputBudget)) invalid();",
+    ),
+    (
+        "把负预算钳为 0",
+        "inputBudget: raw.inputBudget as number,",
+        "inputBudget: Math.max(0, raw.inputBudget as number),",
+    ),
+    (
+        "放行浮点预算",
+        "if (!isSafeInteger(raw.inputBudget)) invalid();",
+        "// if (!isSafeInteger(raw.inputBudget)) invalid();\n"
+        'if (typeof raw.inputBudget !== "number" || !Number.isFinite(raw.inputBudget)) invalid();',
+    ),
+)
+
+
+def _check_mutations() -> int:
+    source = _read(READ)
+    checker = Path(__file__).read_text(encoding="utf-8")
+    lines = checker.splitlines(keepends=True)
+    guard_line = '    if "inputBudget" in counts_block or "isCount(raw.inputBudget)" in source:\n'
+    call_line = "    _check_mutations()\n"
+    guard_indexes = [index for index, line in enumerate(lines) if line == guard_line]
+    call_indexes = [index for index, line in enumerate(lines) if line == call_line]
+    if len(guard_indexes) != 1 or len(call_indexes) != 1:
+        raise ValueError("无法构造隔离变异验证：检查脚本缺少预期守卫或调用点")
+    lines[guard_indexes[0]] = "    if False:\n"
+    lines[call_indexes[0]] = "    pass\n"
+    isolated_checker = "".join(lines)
+    checked = 0
+    for label, old, new in MUTATIONS:
+        if source.count(old) != 1:
+            raise ValueError(f"无法构造隔离变异「{label}」：目标片段数量不为 1")
+        mutated = source.replace(old, new, 1)
+        if any(fragment not in mutated for fragment in READ_FRAGMENTS):
+            raise ValueError(f"隔离变异「{label}」未能保留全部结构片段")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = {
+                "scripts/check_context_read.py": isolated_checker,
+                READ: mutated,
+                JOB: _read(JOB),
+                SHARED: _read(SHARED),
+                DOCS: _read(DOCS),
+            }
+            for relative, content in files.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(root / "scripts/check_context_read.py")],
+                cwd=root, capture_output=True, text=True,
+            )
+        if result.returncode != 2 or "上下文回执输入预算" not in result.stderr:
+            raise ValueError(
+                f"隔离变异「{label}」未被行为用例拒绝：exit={result.returncode} "
+                f"stderr={(result.stderr or result.stdout).strip()[:240]}"
+            )
+        checked += 1
+    return checked
+
+
+def _check_documentation(structures: int, behaviors: int) -> None:
     docs = _read(DOCS)
     if "`check_context_read.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_read.py")
-    if "共 77 项结构、49 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_read.py 检查 77 项结构、49 项行为")
-    return 2
+    if "`inputBudget` 接受任意安全整数" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_context_read.py 对非正输入预算的校验")
+    summary = f"共 {structures} 项结构、{behaviors} 项行为"
+    if summary not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_context_read.py 检查：{summary}")
 
 
 def check_context_read() -> tuple[int, int]:
@@ -505,8 +648,13 @@ def check_context_read() -> tuple[int, int]:
     if any(fragment in source for fragment in UTF16_BOUND_FRAGMENTS):
         raise ValueError(f"{READ} 不得按 UTF-16 码元校验字符串上限")
     structure += len(UTF16_BOUND_FRAGMENTS) + 1
+    counts_block = source.split("const CORE_COUNTS = [", 1)[1].split("] as const;", 1)[0]
+    if "inputBudget" in counts_block or "isCount(raw.inputBudget)" in source:
+        raise ValueError(f"{READ} 的 inputBudget 不得退回非负计数校验")
+    structure += 1
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_mutations()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 
@@ -516,7 +664,7 @@ def main() -> int:
     except (OSError, ValueError) as error:
         print(f"上下文回执规则核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"上下文回执规则一致：{structure} 项结构、{behavior} 项行为")
+    print(f"上下文回执规则一致：{structure} 项结构、{behavior} 项行为、{len(MUTATIONS)} 项隔离变异验证")
     return 0
 
 
