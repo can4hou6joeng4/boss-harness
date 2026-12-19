@@ -150,6 +150,10 @@ class _CompactionCancelled(Exception):
     pass
 
 
+class _TurnFinalizing(Exception):
+    pass
+
+
 class _ThreadAdmission:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -409,6 +413,8 @@ class ApplicationService:
             self._follow_up_dispatches: dict[str, dict[str, Any]] = {}
             self._receipt_notices: dict[str, dict[str, Any]] = {}
             self._follow_up_admission_lock = threading.RLock()
+            self._turn_admission_condition = threading.Condition(self._follow_up_admission_lock)
+            self._turn_finalizers: dict[str, dict[str, Any]] = {}
             self._capacity_waiters: deque[str] = deque()
             self._capacity_waiter_ids: set[str] = set()
             self._capacity_waiter_since: dict[str, float] = {}
@@ -1478,6 +1484,8 @@ class ApplicationService:
         return {"thread": thread}
 
     def _idle(self, thread_id: str) -> None:
+        if thread_id in self._turn_finalizers:
+            raise RpcError(-32004, "该会话正在完成回合收尾，请等待完成")
         if thread_id in self.runtimes.active:
             raise RpcError(-32004, "请先中断该会话的运行回合")
         if thread_id in self._compaction_by_thread:
@@ -1510,6 +1518,8 @@ class ApplicationService:
             if thread_id in self.runtimes.active:
                 reason = "turn"
             elif any(job.get("threadId") == thread_id for job in self.runtimes.jobs.values()):
+                reason = "cleanup"
+            elif thread_id in self._turn_finalizers:
                 reason = "cleanup"
             elif thread_id in self._compaction_by_thread:
                 reason = "compaction"
@@ -3360,7 +3370,8 @@ class ApplicationService:
                 return fail("THREAD_ARCHIVED", "请先恢复会话，再检查中断回合。")
             if self.runtimes.closed:
                 return fail("KERNEL_SHUTTING_DOWN", "内核正在关闭，当前不能续接。")
-            if thread_id in self.runtimes.active or thread_id in self._compaction_by_thread:
+            if (thread_id in self.runtimes.active or thread_id in self._turn_finalizers
+                    or thread_id in self._compaction_by_thread):
                 return fail("THREAD_BUSY", "会话仍有运行或收尾任务。")
             if thread_id in self._tool_persistence_fences:
                 return fail("THREAD_REQUIRES_REVIEW", "工具结果持久化状态需要人工核对。")
@@ -3375,7 +3386,8 @@ class ApplicationService:
                 queue_items = self.queue.list(thread_id)
             if any(item.get("status") == "delivering" for item in queue_items):
                 return fail("QUEUE_REQUIRES_REVIEW", "队列中仍有投递状态未核对的请求。")
-            if self._capacity_waiters and self.runtimes.has_capacity(interactive=False):
+            if (thread_id in self._capacity_waiters
+                    or (self._capacity_waiters and self.runtimes.has_capacity(interactive=False))):
                 return fail("TURN_ADMISSION_WAITING", "已有更早排队的任务等待并发槽位。")
         except Exception:
             return fail("CONTINUATION_STATE_UNAVAILABLE", "会话运行状态无法安全核对。")
@@ -3521,11 +3533,12 @@ class ApplicationService:
                     candidates.append((ordinal, str(entry.get("id", "")),
                                        "completed_tool_batch" if completed_call_count else "user_input"))
 
+            has_inherited_boundary = source.get("continuedFromTurnId") is not None
             inherited_boundary_id = source.get("continuationBoundaryEntryId")
             inherited_boundary_digest = source.get("continuationBoundaryDigest")
             inherited_boundary_kind = source.get("continuationBoundaryKind")
             inherited_call_count = source.get("continuationCompletedToolCalls", 0)
-            if source.get("continuedFromTurnId") is not None:
+            if has_inherited_boundary:
                 if (not isinstance(inherited_boundary_id, str)
                         or not isinstance(inherited_boundary_digest, str)
                         or re.fullmatch(r"[a-f0-9]{64}", inherited_boundary_digest) is None
@@ -3560,6 +3573,10 @@ class ApplicationService:
                 return fail("CONTINUATION_BOUNDARY_INVALID", "没有可验证的模型请求或工具结果边界。")
 
             boundary_ordinal, boundary_entry_id, boundary_kind = max(candidates, key=lambda candidate: candidate[0])
+            if has_inherited_boundary:
+                if completed_call_count == 0:
+                    boundary_kind = inherited_boundary_kind
+                completed_call_count += inherited_call_count
             steering_items = [item for item in source_items if item.get("kind") == "userMessage"
                               and item.get("source") == "steering"]
             orphaned = []
@@ -3691,6 +3708,16 @@ class ApplicationService:
                 result[key] = plan[key]
         return result
 
+    def _wait_for_turn_finalizer(self, thread_id: str) -> None:
+        """Wait outside runtimes.lock until this thread's terminal tail is gone."""
+        while True:
+            with self.runtimes.lock:
+                if self.runtimes.closed:
+                    raise RpcError(-32003, "内核正在关闭", {"code": "KERNEL_SHUTTING_DOWN"})
+                if thread_id not in self._turn_finalizers:
+                    return
+            self._turn_admission_condition.wait()
+
     def on_turn_continue(self, params: dict | None) -> dict:
         params = params or {}
         if set(params) != {"threadId", "sourceTurnId", "continuationId"}:
@@ -3705,142 +3732,148 @@ class ApplicationService:
 
         runner = None
         job = None
-        with self._follow_up_admission_lock, self.runtimes.lock:
-            with self.queue.lock, self.sessions._lock:
-                # Missing/deleted sessions get the stable public error, never a raw path.
-                self.sessions.require_thread(thread_id)
-                if self.sessions.path_for(thread_id).stat().st_size > MAX_CONTINUATION_HISTORY_BYTES:
-                    raise RpcError(-32004, "会话历史超过续接读取上限。",
-                                   {"code": "CONTINUATION_HISTORY_LIMIT",
-                                    "threadId": thread_id, "sourceTurnId": source_turn_id})
-                try:
-                    self.queue.settle_pauses(thread_id, maximum_session_bytes=MAX_CONTINUATION_HISTORY_BYTES)
-                except SessionSizeLimitExceeded:
-                    raise RpcError(-32004, "会话历史超过续接读取上限。",
-                                   {"code": "CONTINUATION_HISTORY_LIMIT",
-                                    "threadId": thread_id, "sourceTurnId": source_turn_id}) from None
-                if self.sessions.path_for(thread_id).stat().st_size > MAX_CONTINUATION_HISTORY_BYTES:
-                    raise RpcError(-32004, "会话历史超过续接读取上限。",
-                                   {"code": "CONTINUATION_HISTORY_LIMIT",
-                                    "threadId": thread_id, "sourceTurnId": source_turn_id})
-                entries = self.sessions.read_entries_snapshot(thread_id)
-            turns = self.sessions._turns(entries, thread_id)
-            matches = [turn for turn in turns if turn.get("continuationId") == continuation_id]
-            if matches:
-                if (len(matches) != 1 or matches[0].get("continuedFromTurnId") != source_turn_id):
-                    raise RpcError(-32004, "续接编号与来源回合不一致。",
-                                   {"code": "CONTINUATION_ID_CONFLICT"})
-                return {"turnId": matches[0]["turnId"], "continuedFromTurnId": source_turn_id,
-                        "continuationId": continuation_id, "deduplicated": True}
-
-            plan = self._turn_continuation_plan(thread_id, source_turn_id)
-            if not plan["eligible"]:
-                raise RpcError(-32004, plan.get("reason", "中断回合当前不能续接。"),
-                               {"code": plan.get("reasonCode", "CONTINUATION_REJECTED"),
-                                "threadId": thread_id, "sourceTurnId": source_turn_id})
-            self.runtimes.check_admission(thread_id, interactive=True)
-            source = plan["source"]
-            config = plan["config"]
-            policy = plan["compactionPolicy"]
-            request_digest = source.get("requestInputDigest")
-            if not isinstance(request_digest, str) or re.fullmatch(r"[a-f0-9]{64}", request_digest) is None:
-                raise RpcError(-32004, "来源输入摘要无法核验。",
-                               {"code": "CONTINUATION_SOURCE_UNVERIFIABLE"})
-            try:
-                runner = self._runner_for(config)
-                runner.max_model_requests = plan["maxModelRequests"]
-                runner.request_offset = plan["requestOffset"]
-                runner.last_preparation = None
-                read_only = plan["toolPolicy"] == "readOnly"
-                allowed = self.registry.allowed_names(read_only=read_only)
-                runner._tools = self.registry.specs(read_only=read_only)
-
-                def validate(name: str, arguments: dict) -> dict | None:
-                    if name == MODEL_RESULT_READ_TOOL:
-                        return None
-                    if read_only and name not in allowed:
-                        raise ValueError("只读会话禁止此工具；请新建需要逐次审批的会话")
-                    return self.registry.validate(name, arguments)
-
-                runner.validate_arguments = validate
-                job = self.runtimes.reserve(thread_id, "continue:" + source_turn_id, runner)
-                job["compactionPolicy"] = policy
-                job["continuedFromTurnId"] = source_turn_id
-                job["continuationId"] = continuation_id
-                job["requestInputDigest"] = request_digest
-                job["_input_persisted"] = True
-                runner.phase_recorder = lambda phase, attempt: self._record_turn_phase(
-                    job, phase, "running", attempt)
-                runner.request_preparer = lambda request: self._prepare_turn_request(job, request)
-                runner.recover_context = (lambda request: self._compact_during_turn(
-                    job, request, "overflow", required=True)) if policy.enabled else None
-                runner.turn_id = job["turnId"]
-                runner._cancel = job["cancel"]
-                runner.system_prompt = plan["systemPrompt"]
-                runner.external_messages = plan["externalMessages"]
-                boundary_entries = plan["entries"]
-                runner.history_provider = lambda _thread_id: self.context.history(
-                    thread_id, entries=boundary_entries)
-                runner.notify = lambda method, payload=None: self._notify_runner(job, method, payload)
-                runner.stage_steering = lambda: self._stage_steering(job)
-                runner.steering_mode = self.steering_mode
-                job["requestInputDigest"] = request_digest
-                job["queueId"] = None
-                try:
-                    self.sessions.record_turn(thread_id, job["turnId"], "running",
-                        model=source["model"], provider=source["provider"],
-                        reasoningEffort=source.get("reasoningEffort"),
-                        maxModelRequests=plan["maxModelRequests"],
-                        maxTokens=source["maxTokens"], thinking=source.get("thinking"),
-                        compactionPolicy=policy.describe(), attachmentIds=plan["attachmentIds"],
-                        continuationContextFingerprint=source["continuationContextFingerprint"],
-                        skillIds=plan["skillIds"], toolPolicy=plan["toolPolicy"],
-                        requestInputDigest=request_digest,
-                        continuedFromTurnId=source_turn_id, continuationId=continuation_id,
-                        continuationBoundaryEntryId=plan["boundaryEntryId"],
-                        continuationBoundaryDigest=plan["boundaryDigest"],
-                        continuationBoundaryKind=plan["boundary"],
-                        continuationCompletedToolCalls=plan["completedToolCalls"],
-                        continuationRequestOffset=plan["requestOffset"])
-                    self._record_turn_phase(job, "admission", "running", 1)
-                    self.events.emit("turn/started", {"threadId": thread_id, "turnId": job["turnId"],
-                        "continuedFromTurnId": source_turn_id, "continuationId": continuation_id})
-                    worker = threading.Thread(target=self._run_turn, args=(job,),
-                                              name=f"turn-{job['turnId'][:8]}", daemon=True)
-                    job["worker"] = worker
-                    try:
-                        worker.start()
-                    except Exception:
-                        if worker.ident is None:
-                            raise
-                except Exception:
-                    self._settle_unstarted_turn_locked(job)
-                    raise
-            except Exception:
-                try:
-                    if job is not None and job.get("_start_failed"):
-                        self._notify_start_failure(job)
-                finally:
-                    try:
-                        if runner is not None and runner is not self.runner:
-                            self.bridge_lifecycle.close(runner.tool_bridge)
-                    except Exception:
-                        pass
-                    finally:
-                        if job is not None and job.get("_start_failed"):
-                            try:
-                                self.runtimes.finish(job)
-                            except Exception:
-                                pass
-                            try:
-                                self._drain_capacity_waiters()
-                            except Exception:
-                                pass
+        try:
+            with self._follow_up_admission_lock:
+                self._wait_for_turn_finalizer(thread_id)
+                with self.runtimes.lock:
+                    with self.queue.lock, self.sessions._lock:
+                        # Missing/deleted sessions get the stable public error, never a raw path.
+                        self.sessions.require_thread(thread_id)
+                        if self.sessions.path_for(thread_id).stat().st_size > MAX_CONTINUATION_HISTORY_BYTES:
+                            raise RpcError(-32004, "会话历史超过续接读取上限。",
+                                           {"code": "CONTINUATION_HISTORY_LIMIT",
+                                            "threadId": thread_id, "sourceTurnId": source_turn_id})
                         try:
-                            self._close_application_resources_if_idle()
+                            self.queue.settle_pauses(thread_id, maximum_session_bytes=MAX_CONTINUATION_HISTORY_BYTES)
+                        except SessionSizeLimitExceeded:
+                            raise RpcError(-32004, "会话历史超过续接读取上限。",
+                                           {"code": "CONTINUATION_HISTORY_LIMIT",
+                                            "threadId": thread_id, "sourceTurnId": source_turn_id}) from None
+                        if self.sessions.path_for(thread_id).stat().st_size > MAX_CONTINUATION_HISTORY_BYTES:
+                            raise RpcError(-32004, "会话历史超过续接读取上限。",
+                                           {"code": "CONTINUATION_HISTORY_LIMIT",
+                                            "threadId": thread_id, "sourceTurnId": source_turn_id})
+                        entries = self.sessions.read_entries_snapshot(thread_id)
+                    turns = self.sessions._turns(entries, thread_id)
+                    matches = [turn for turn in turns if turn.get("continuationId") == continuation_id]
+                    if matches:
+                        if (len(matches) != 1 or matches[0].get("continuedFromTurnId") != source_turn_id):
+                            raise RpcError(-32004, "续接编号与来源回合不一致。",
+                                           {"code": "CONTINUATION_ID_CONFLICT"})
+                        return {"turnId": matches[0]["turnId"], "continuedFromTurnId": source_turn_id,
+                                "continuationId": continuation_id, "deduplicated": True}
+
+                    plan = self._turn_continuation_plan(thread_id, source_turn_id)
+                    if not plan["eligible"]:
+                        raise RpcError(-32004, plan.get("reason", "中断回合当前不能续接。"),
+                                       {"code": plan.get("reasonCode", "CONTINUATION_REJECTED"),
+                                        "threadId": thread_id, "sourceTurnId": source_turn_id})
+                    self.runtimes.check_admission(thread_id, interactive=True)
+                    source = plan["source"]
+                    config = plan["config"]
+                    policy = plan["compactionPolicy"]
+                    request_digest = source.get("requestInputDigest")
+                    if not isinstance(request_digest, str) or re.fullmatch(r"[a-f0-9]{64}", request_digest) is None:
+                        raise RpcError(-32004, "来源输入摘要无法核验。",
+                                       {"code": "CONTINUATION_SOURCE_UNVERIFIABLE"})
+                    runner = self._runner_for(config)
+                    runner.max_model_requests = plan["maxModelRequests"]
+                    runner.request_offset = plan["requestOffset"]
+                    runner.last_preparation = None
+                    read_only = plan["toolPolicy"] == "readOnly"
+                    allowed = self.registry.allowed_names(read_only=read_only)
+                    runner._tools = self.registry.specs(read_only=read_only)
+
+                    def validate(name: str, arguments: dict) -> dict | None:
+                        if name == MODEL_RESULT_READ_TOOL:
+                            return None
+                        if read_only and name not in allowed:
+                            raise ValueError("只读会话禁止此工具；请新建需要逐次审批的会话")
+                        return self.registry.validate(name, arguments)
+
+                    runner.validate_arguments = validate
+                    job = self.runtimes.reserve(thread_id, "continue:" + source_turn_id, runner)
+                    job["compactionPolicy"] = policy
+                    job["continuedFromTurnId"] = source_turn_id
+                    job["continuationId"] = continuation_id
+                    job["requestInputDigest"] = request_digest
+                    job["_input_persisted"] = True
+                    runner.phase_recorder = lambda phase, attempt: self._record_turn_phase(
+                        job, phase, "running", attempt)
+                    runner.request_preparer = lambda request: self._prepare_turn_request(job, request)
+                    runner.recover_context = (lambda request: self._compact_during_turn(
+                        job, request, "overflow", required=True)) if policy.enabled else None
+                    runner.turn_id = job["turnId"]
+                    runner._cancel = job["cancel"]
+                    runner.system_prompt = plan["systemPrompt"]
+                    runner.external_messages = plan["externalMessages"]
+                    boundary_entries = plan["entries"]
+                    runner.history_provider = lambda _thread_id: self.context.history(
+                        thread_id, entries=boundary_entries)
+                    runner.notify = lambda method, payload=None: self._notify_runner(job, method, payload)
+                    runner.stage_steering = lambda: self._stage_steering(job)
+                    runner.steering_mode = self.steering_mode
+                    job["requestInputDigest"] = request_digest
+                    job["queueId"] = None
+                    try:
+                        self.sessions.record_turn(thread_id, job["turnId"], "running",
+                            model=source["model"], provider=source["provider"],
+                            reasoningEffort=source.get("reasoningEffort"),
+                            maxModelRequests=plan["maxModelRequests"],
+                            maxTokens=source["maxTokens"], thinking=source.get("thinking"),
+                            compactionPolicy=policy.describe(), attachmentIds=plan["attachmentIds"],
+                            continuationContextFingerprint=source["continuationContextFingerprint"],
+                            skillIds=plan["skillIds"], toolPolicy=plan["toolPolicy"],
+                            requestInputDigest=request_digest,
+                            continuedFromTurnId=source_turn_id, continuationId=continuation_id,
+                            continuationBoundaryEntryId=plan["boundaryEntryId"],
+                            continuationBoundaryDigest=plan["boundaryDigest"],
+                            continuationBoundaryKind=plan["boundary"],
+                            continuationCompletedToolCalls=plan["completedToolCalls"],
+                            continuationRequestOffset=plan["requestOffset"])
+                        self._record_turn_phase(job, "admission", "running", 1)
+                        self.events.emit("turn/started", {"threadId": thread_id, "turnId": job["turnId"],
+                            "continuedFromTurnId": source_turn_id, "continuationId": continuation_id})
+                        worker = threading.Thread(target=self._run_turn, args=(job,),
+                                                  name=f"turn-{job['turnId'][:8]}", daemon=True)
+                        job["worker"] = worker
+                        try:
+                            worker.start()
+                        except Exception:
+                            if worker.ident is None:
+                                raise
+                    except Exception:
+                        self._settle_unstarted_turn_locked(job)
+                        raise
+        except Exception:
+            # Terminal notifications and bridge cleanup run after both admission
+            # locks are released; the per-thread finalizer barrier keeps later
+            # starts out until those observers and finish() are done.
+            try:
+                if job is not None and job.get("_start_failed"):
+                    self._notify_start_failure(job)
+            finally:
+                try:
+                    if runner is not None and runner is not self.runner:
+                        self.bridge_lifecycle.close(runner.tool_bridge)
+                except Exception:
+                    pass
+                finally:
+                    if job is not None and job.get("_start_failed"):
+                        try:
+                            self.runtimes.finish(job)
                         except Exception:
                             pass
-                raise
+                        finally:
+                            try:
+                                self._finish_failed_start(job)
+                            except Exception:
+                                pass
+                    try:
+                        self._close_application_resources_if_idle()
+                    except Exception:
+                        pass
+            raise
         return {"turnId": job["turnId"], "continuedFromTurnId": source_turn_id,
                 "continuationId": continuation_id}
 
@@ -3852,31 +3885,77 @@ class ApplicationService:
             if client_id is not None and (not isinstance(client_id, str)
                     or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", client_id)):
                 raise ValueError("clientUserMessageId 格式无效")
-        with self._follow_up_admission_lock, self.runtimes.lock:
-            if queue_item is None and self._capacity_waiters and self.runtimes.has_capacity(interactive=False):
-                thread = self.sessions.get_thread(thread_id)
-                if thread.get("archived"):
-                    raise ValueError("请先恢复归档会话")
-                if thread_id in self.runtimes.active:
-                    raise RpcError(-32004, "该会话已有回合运行",
-                                   {"turnId": self.runtimes.active[thread_id]["turnId"]})
-                if thread_id in self._compaction_by_thread:
-                    raise RpcError(-32004, "该会话正在生成摘要，请等待完成或先取消摘要")
-                if thread_id in self._tool_persistence_fences:
-                    raise RpcError(-32004, "该会话的工具结果尚未完成持久化核对，请重启内核后重新读取状态",
-                                   {"code": "THREAD_REQUIRES_REVIEW"})
-                identity = resolve_request(self.sessions, thread_id, client_id, text)
-                if identity.turn is None and identity.queue is None:
-                    raise RpcError(-32005, "已有更早排队的后续回合等待并发槽位",
-                                   {"code": "TURN_ADMISSION_WAITING", "limit": self.runtimes.capacity})
-            return self._on_turn_start(params, queue_item=queue_item)
+        state: dict[str, Any] = {}
+        try:
+            with self._follow_up_admission_lock:
+                while True:
+                    if queue_item is None:
+                        self._wait_for_turn_finalizer(thread_id)
+                    with self.runtimes.lock:
+                        if queue_item is None and thread_id in self._turn_finalizers:
+                            continue
+                        if queue_item is None and (
+                                (self._capacity_waiters and self.runtimes.has_capacity(interactive=False))
+                                or thread_id in self._capacity_waiters):
+                            thread = self.sessions.get_thread(thread_id)
+                            if thread.get("archived"):
+                                raise ValueError("请先恢复归档会话")
+                            if thread_id in self.runtimes.active:
+                                raise RpcError(-32004, "该会话已有回合运行",
+                                               {"turnId": self.runtimes.active[thread_id]["turnId"]})
+                            if thread_id in self._compaction_by_thread:
+                                raise RpcError(-32004, "该会话正在生成摘要，请等待完成或先取消摘要")
+                            if thread_id in self._tool_persistence_fences:
+                                raise RpcError(-32004, "该会话的工具结果尚未完成持久化核对，请重启内核后重新读取状态",
+                                               {"code": "THREAD_REQUIRES_REVIEW"})
+                            identity = resolve_request(self.sessions, thread_id, client_id, text)
+                            if identity.turn is None and identity.queue is None:
+                                raise RpcError(-32005, "已有更早排队的后续回合等待并发槽位",
+                                               {"code": "TURN_ADMISSION_WAITING", "limit": self.runtimes.capacity})
+                    try:
+                        return self._on_turn_start(params, queue_item=queue_item, state=state)
+                    except _TurnFinalizing:
+                        if queue_item is not None:
+                            raise
+        except Exception:
+            job = state.get("job")
+            runner = state.get("runner")
+            # Keep jobs/provider/storage ownership through failure observers and
+            # bridge cleanup. A failed observer must not replace the start error.
+            try:
+                if job is not None and job.get("_start_failed"):
+                    self._notify_start_failure(job)
+            finally:
+                try:
+                    if runner is not None and runner is not self.runner:
+                        self.bridge_lifecycle.close(runner.tool_bridge)
+                except Exception:
+                    pass
+                finally:
+                    if job is not None and job.get("_start_failed"):
+                        try:
+                            self.runtimes.finish(job)
+                        except Exception:
+                            pass
+                        finally:
+                            try:
+                                self._finish_failed_start(job)
+                            except Exception:
+                                pass
+                    try:
+                        self._close_application_resources_if_idle()
+                    except Exception:
+                        pass
+            raise
 
-    def _on_turn_start(self, params: dict | None, *, queue_item: dict | None = None) -> dict:
+    def _on_turn_start(self, params: dict | None, *, queue_item: dict | None = None,
+                       state: dict[str, Any] | None = None) -> dict:
         params = params or {}
         thread_id, text = _text(params, "threadId"), _text(params, "input")
         client_id = params.get("clientUserMessageId")
         if client_id is not None and (not isinstance(client_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", client_id)):
             raise ValueError("clientUserMessageId 格式无效")
+        state = state if state is not None else {}
         runner = None
         job = None
         receipt_notice = None
@@ -3885,6 +3964,8 @@ class ApplicationService:
             with self.runtimes.lock:
                 if self.runtimes.closed:
                     raise RpcError(-32003, "内核正在关闭", {"code": "KERNEL_SHUTTING_DOWN"})
+                if queue_item is None and thread_id in self._turn_finalizers:
+                    raise _TurnFinalizing()
                 thread = self.sessions.get_thread(thread_id)
                 if thread.get("archived"):
                     raise ValueError("请先恢复归档会话")
@@ -3932,6 +4013,7 @@ class ApplicationService:
                 interactive = queue_item is None
                 self.runtimes.check_admission(thread_id, interactive=interactive)
                 runner = self._runner_for(config)
+                state["runner"] = runner
                 self._reset_runner_history(runner)
                 runner.max_model_requests = max_model_requests
                 if any(compaction["status"] == "running" and compaction.get("provider") is runner.provider
@@ -3952,6 +4034,7 @@ class ApplicationService:
 
                 runner.validate_arguments = validate
                 job = self.runtimes.reserve(thread_id, text, runner, interactive=interactive)
+                state["job"] = job
                 job["compactionPolicy"] = policy
                 def record_phase(phase: str, attempt: int) -> None:
                     self._record_turn_phase(job, phase, "running", attempt)
@@ -4010,33 +4093,6 @@ class ApplicationService:
                     self._settle_unstarted_turn_locked(job)
                     raise
             return {"turnId": job["turnId"], "clientUserMessageId": client_id}
-        except Exception:
-            # Keep jobs/provider/storage ownership through failure observers and
-            # bridge cleanup. A failed observer must not replace the start error.
-            try:
-                if job is not None and job.get("_start_failed"):
-                    self._notify_start_failure(job)
-            finally:
-                try:
-                    if runner is not None and runner is not self.runner:
-                        self.bridge_lifecycle.close(runner.tool_bridge)
-                except Exception:
-                    pass
-                finally:
-                    if job is not None and job.get("_start_failed"):
-                        try:
-                            self.runtimes.finish(job)
-                        except Exception:
-                            pass
-                        try:
-                            self._drain_capacity_waiters()
-                        except Exception:
-                            pass
-                    try:
-                        self._close_application_resources_if_idle()
-                    except Exception:
-                        pass
-            raise
         finally:
             if receipt_notice is not None:
                 self._publish_receipt_notice(receipt_notice)
@@ -4084,7 +4140,19 @@ class ApplicationService:
         except Exception:
             pass
         finally:
+            self._turn_finalizers[job["threadId"]] = job
             self.runtimes.release(job)
+
+    def _finish_failed_start(self, job: dict) -> None:
+        thread_id = job["threadId"]
+        with self._follow_up_admission_lock:
+            with self.runtimes.lock:
+                if self._turn_finalizers.get(thread_id) is job:
+                    self._turn_finalizers.pop(thread_id, None)
+            try:
+                self._drain_capacity_waiters_locked()
+            finally:
+                self._turn_admission_condition.notify_all()
 
     def _notify_start_failure(self, job: dict) -> None:
         payload = {"threadId": job["threadId"], "turnId": job["turnId"]}
@@ -4221,20 +4289,49 @@ class ApplicationService:
                     if job["runner"] is not self.runner:
                         self.bridge_lifecycle.close(job["runner"].tool_bridge)
                 finally:
-                    self.runtimes.finish(job)
                     try:
-                        self._drain_capacity_waiters()
-                    except Exception:
-                        pass
-            if status == "completed":
-                # A serial provider can pass to the next turn after the old
-                # notifications and bridge cleanup; the tail still owns storage.
-                self._start_follow_up(job["threadId"])
+                        self.runtimes.finish(job)
+                    finally:
+                        # The terminal barrier spans the old terminal events,
+                        # bridge cleanup and finish(). Release it only while
+                        # admission is serialized so a queued follow-up starts
+                        # before a waiting direct turn is woken.
+                        try:
+                            self._finish_turn_finalizer(job, status)
+                        except Exception:
+                            pass
         finally:
             with self.runtimes.lock:
                 self._follow_up_workers.pop(job["turnId"], None)
                 self._follow_up_worker_threads.pop(job["turnId"], None)
             self._close_application_resources_if_idle()
+
+    def _finish_turn_finalizer(self, job: dict, status: str | None) -> None:
+        thread_id = job["threadId"]
+        with self._follow_up_admission_lock:
+            if status != "completed":
+                with self.runtimes.lock:
+                    try:
+                        # A follow-up can arrive while the old terminal events
+                        # are still blocked. Pause it before clearing the
+                        # barrier so a failed turn never hands off to it.
+                        self.queue.pause(thread_id, reason=PAUSE_REASON_TURN_NOT_COMPLETED)
+                    except Exception:
+                        pass
+                    self._forget_capacity_waiter_locked(thread_id)
+            with self.runtimes.lock:
+                if self._turn_finalizers.get(thread_id) is job:
+                    self._turn_finalizers.pop(thread_id, None)
+            try:
+                if status == "completed":
+                    # A serial provider can pass to the next turn after the
+                    # old notifications, cleanup and finish(); the tail still
+                    # owns storage.
+                    self._start_follow_up(thread_id)
+                else:
+                    self._drain_capacity_waiters_locked()
+            finally:
+                self._turn_admission_condition.notify_all()
 
     def _close_application_resources_if_idle(self, deadline: float | None = None) -> None:
         # Startup failure may notify idle while an outer runtime lock is held.
@@ -4254,6 +4351,7 @@ class ApplicationService:
                         and self._approval_expiry_thread is not threading.current_thread())
                     or self._compaction_by_thread or self._compaction_tails
                     or not self.snapshots.closed or self.snapshots.has_active_builds()
+                    or self._turn_finalizers
                     or self._follow_up_workers or self._follow_up_dispatches or self._receipt_notices
                     or not self.lifecycle_hooks.closed):
                 return
@@ -4366,6 +4464,7 @@ class ApplicationService:
                     # OSError nor ValueError. Releasing the active slot must not
                     # depend on settlement succeeding: leaving it behind rejects
                     # every later turn for this thread until the kernel restarts.
+                    self._turn_finalizers[thread_id] = job
                     self.runtimes.release(job)
             for method in ("turn/completed", "thread/updated"):
                 try:
@@ -4685,22 +4784,30 @@ class ApplicationService:
 
     def _drain_capacity_waiters_locked(self) -> None:
         attempts = len(self._capacity_waiters)
+        deferred: list[tuple[str, float]] = []
         while attempts:
             attempts -= 1
             with self.runtimes.lock:
-                if not self.runtimes.has_capacity(interactive=False):
-                    return
+                if self.runtimes.closed or not self.runtimes.has_capacity(interactive=False):
+                    break
                 thread_id = self._capacity_waiters.popleft()
                 self._capacity_waiter_ids.discard(thread_id)
                 waiting_since = self._capacity_waiter_since.pop(thread_id, time.monotonic())
             outcome = self._dispatch_follow_up(thread_id)
             if outcome == "capacity":
-                with self.runtimes.lock:
-                    if not self.runtimes.closed and thread_id not in self._capacity_waiter_ids:
+                deferred.append((thread_id, waiting_since))
+                break
+            if outcome == "deferred":
+                deferred.append((thread_id, waiting_since))
+        if deferred:
+            with self.runtimes.lock:
+                if not self.runtimes.closed:
+                    for thread_id, waiting_since in reversed(deferred):
+                        if thread_id in self._capacity_waiter_ids:
+                            continue
                         self._capacity_waiters.appendleft(thread_id)
                         self._capacity_waiter_ids.add(thread_id)
                         self._capacity_waiter_since[thread_id] = waiting_since
-                return
 
     def _forget_capacity_waiter_locked(self, thread_id: str) -> None:
         self._capacity_waiter_ids.discard(thread_id)
@@ -4763,10 +4870,13 @@ class ApplicationService:
 
     def _dispatch_follow_up(self, thread_id: str) -> str:
         with self.runtimes.lock:
-            if self.runtimes.closed or thread_id in self.runtimes.active:
+            if self.runtimes.closed:
                 return "idle"
+            if (thread_id in self._turn_finalizers or thread_id in self.runtimes.active
+                    or thread_id in self._compaction_by_thread):
+                return "deferred"
             # Compaction owns session admission until its checkpoint settles.
-            if thread_id in self._compaction_by_thread or thread_id in self._tool_persistence_fences:
+            if thread_id in self._tool_persistence_fences:
                 return "idle"
             if thread_id in self._follow_up_dispatches:
                 self._follow_up_dispatches[thread_id]["again"] = True
@@ -4918,6 +5028,7 @@ class ApplicationService:
             self._capacity_waiters.clear()
             self._capacity_waiter_ids.clear()
             self._capacity_waiter_since.clear()
+            self._turn_admission_condition.notify_all()
         try:
             # Do not invert begin_login's connections -> runtime lock order.
             # Dispatch every cancel before any potentially blocking abort hook.
