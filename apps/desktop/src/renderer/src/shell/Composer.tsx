@@ -15,7 +15,7 @@ import { skillSourceSummary } from "../data/skillCatalog";
 import { attachmentFailureNotice, readTextAttachments } from "../data/attachmentRead";
 import { attachmentSizeText } from "../data/attachmentSize";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
-import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft, composerSendResult, composedMessageText, draftQueueIntent, shouldPasteAsAttachment, withQueueIntent, MAX_MESSAGE_TEXT_LENGTH, MAX_TURN_SKILLS, type ComposerDraft, type UpdateComposerDraft, type ComposerSend, type ComposerSendOutcome, type ComposerQueue, type QueueIntent, type QueueSubmission, type CheckQueueSubmission } from "../data/composerDraft";
+import { createComposerDraft, clearFoundQueueDraft, clearTransferredDraft, composerSendResult, composedMessageText, draftQueueIntent, settleRejectedComposerSubmit, shouldPasteAsAttachment, withQueueIntent, MAX_MESSAGE_TEXT_LENGTH, MAX_TURN_SKILLS, type ComposerDraft, type UpdateComposerDraft, type ComposerSend, type ComposerSendOutcome, type ComposerQueue, type QueueIntent, type QueueSubmission, type CheckQueueSubmission } from "../data/composerDraft";
 import { queueSkillNotice } from "../data/queueSkillNotice";
 import { queueStatusLabel } from "../data/queueStatus";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
@@ -369,15 +369,11 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         }
         return;
       }
-      // 回调异常不能证明消息未转交；保留内容和提交锁，避免直接重复发送。
+      // 回调异常不能证明消息未转交；保留内容并解除提交锁，核对后允许人工重试。
+      updateDraft(previous => settleRejectedComposerSubmit(previous, submitted.id, queueing, queueRequest));
       if (alive.current && draftRef.current.id === submitted.id) setNotice(queueing
         ? "队列提交结果尚未确认；恢复原消息后再次提交会使用同一请求编号。"
-        : "提交结果尚未确认，请先核对聊天记录；不会自动重复提交。");
-      if (queueing && queueRequest) {
-        updateDraft(previous => previous.id === submitted.id
-          ? { ...previous, submitting: false, queueSubmission: { ...queueRequest!, uncertain: true } }
-          : previous);
-      }
+        : "提交结果尚未确认；内容已保留在输入框，请先核对聊天记录再决定是否重发。");
     } finally { sendingRef.current = false; }
   };
   const applyQueueRestore = (expected: ComposerDraft, confirmation?: typeof pendingQueueRestore) => {

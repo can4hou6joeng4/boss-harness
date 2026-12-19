@@ -69,6 +69,20 @@ export function composerSendResult(transferred: ComposerSendOutcome): ComposerSe
   if (transferred === "uncertain") return "uncertain";
   return "sent";
 }
+/**
+ * 发送回调抛出异常时无法确认消息是否转交：普通发送解除提交锁并保留草稿；
+ * 队列发送保留原请求编号并标记待核对。两种情况都不清空正文、附件与技能。
+ */
+export function settleRejectedComposerSubmit(
+  current: ComposerDraft,
+  submittedId: string,
+  queueing: boolean,
+  queueRequest?: QueueSubmission,
+): ComposerDraft {
+  if (current.id !== submittedId) return current;
+  if (!queueing || !queueRequest) return { ...current, submitting: false };
+  return { ...current, submitting: false, queueSubmission: { ...queueRequest, uncertain: true } };
+}
 export type QueueIntent = "steering" | "followUp";
 export type ComposerQueue = (text: string, intent: QueueIntent, clientUserMessageId: string, skillIds?: string[]) => void | boolean | Promise<void | boolean>;
 export type CheckQueueSubmission = (clientUserMessageId: string) => Promise<QueueSubmissionCheck>;
