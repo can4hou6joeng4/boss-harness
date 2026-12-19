@@ -1,3 +1,11 @@
+## 0.2.0-rc.1336 - 2026-12-18
+
+- 补齐桌面事件式 IPC 的 AST 安全门禁（[Issue #4879](https://github.com/can4hou6joeng4/boss-harness/issues/4879)）：新增 `scripts/desktop_ipc_guard.mjs`，使用 TypeScript AST 做受限符号级核对。`ipcRenderer` / `ipcMain` 只能从 `electron` 直接具名导入且同名绑定；默认导入、命名空间导入、import 别名、本地同名定义或遮蔽、赋值 / 传参别名、类型断言、可选调用、方法引用、动态属性、`event["reply"]` 等元素访问调用与 `webContents.send` / `event.senderFrame.send` 绕过均失败。接收型处理器的首参必须命名为 `event`，首条 AST 语句必须是 `trustedSender(event)`；具名本地 handler 会解析到唯一函数后再核对，合法前导注释不受影响。`trustedSender` 移至 `trustedIpc.ts` 并作为唯一导出，`harness.ts` 只能从 `./trustedIpc` 精确导入，不得 import 别名或本地同名定义；实时窗口集合经 `setTrustedIpcWindows` 同步。
+- 发送与通道约束：`mainFramePush.ts` 只允许一次精确的 `window.webContents.send(channel, payload)`，其余 `send`、`sendSync`、`reply`、`postMessage`、`sendToFrame`、`emit` 属性引用或动态发送调用失败；`sendChannel` / `sendWhenLoaded` 只能从 `./mainFramePush` 精确导入对应受信发送器，第二个通道实参必须为字面量。invoke 与 handle / handleOnce、send / sendSync 与主进程事件接收、受信发送与 preload 订阅仍按三个方向核对集合，重复注册与未知退订继续失败。当前源码没有事件式 IPC 调用，生产逻辑只增强门禁，不新增通道。
+- 回归与文档：`desktop_ipc_guard.mjs --probes` 用 15 项可执行用例覆盖上述 import 别名、类型断言、`ipcMain` 赋值 / 传参、`webContents.send`、动态 `sendChannel`、`event["reply"]`、`event.senderFrame.send`、本地 / 错误来源的假 `trustedSender`、方法引用与动态属性，并保留前导注释和具名 handler 合法对照；`check_desktop_security.py` 接入该 AST 门禁并输出实际 `355` 项防护。Source build 将 `npm ci` 提前到桌面安全门禁之前，确保门禁能加载锁定版本的 TypeScript。同步 `docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `check_desktop_security.py`（含 15 项 IPC AST 探针）、`check_protocol.py`、`check_platform_login.py`、`check_versions.py`、`check_docs_links.py`、`npm run typecheck` 与 `git diff --check`。未执行真实 Electron 窗口交互、真实 IPC、真实模型或招聘平台验证；完整 `npm run check` 与 `npm run build` 交由 Draft PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1336` 和 Python `0.2.0rc1336`。本条为源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1334 - 2026-12-18
 
 - 关闭重试退避中的模型流会归还尚未提交的恢复预算（[Issue #4787](https://github.com/can4hou6joeng4/boss-harness/issues/4787)）：`OpenAIResponsesProvider._stream()` 与 `AnthropicProvider._stream()` 此前只在 `_abort_event.wait()` 返回真时释放已预留的模型恢复额度；调用方在收到 `retry_start` 后关闭生成器（`stream.close()` / `GeneratorExit`）、等待中取消或异常退出时，预留会永久停留在 `reserved`，使后续回合共享的恢复预算永久少一次。现在两家 provider 都用 `try/finally` 统一结算：仅释放尚未提交的预留，已 `commit()` 的预留保持消耗；正常重试、`Retry-After` 上限、退避时长、请求协议与 `release()` 幂等语义不变。
@@ -45,6 +53,7 @@
 - 回归与文档：`scripts/check_approval.py` 扩至 69 项字段与归属防护、41 项并发与投影行为，`scripts/check_thread_meta.py` 扩至 145 项字段、上限与归档校验；用两个 `SessionStore` 实例的真实 SQLite `BEGIN IMMEDIATE` 锁覆盖 `live_owner=True` / `False` 下相反 / 相同裁决、双实例归档、归档先提交与批准先提交顺序，并断言 JSONL 与 `approvals` 索引各只保留一条结论；另覆盖陈旧投影 `item_id` 的同步恢复与同步后重复审批的 `APPROVAL_AMBIGUOUS`，以及 20,000 条记录、256 条待审批的批量归档只调用两次索引同步且仅触发一次全量重建；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：运行 `scripts/check_approval.py`（69 项防护、41 项并发与投影行为）、`scripts/check_thread_meta.py`（145 项；20,000 条记录 + 256 条待审批归档约 0.2 秒）、全部 `check_approval*.py` 与 `check_session_*.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`git diff --check` 及独立两实例并发探针通过；仓库无 `check_session_store.py`。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、真实 SQLite 文件锁与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1328` 和 Python `0.2.0rc1328`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1327 - 2026-12-18
 
 - 从桌面渲染层白名单移除未使用的附件 RPC（[Issue #4843](https://github.com/can4hou6joeng4/boss-harness/issues/4843)）：`apps/desktop/src/main/security.ts` 的 `RENDERER_METHODS` 不再开放 `attachment/add` 与 `attachment/read`，并删除无用的 `attachment/read` 参数分支；桌面附件继续只经文件选择器、拖入或粘贴的浏览器 `File` 在渲染层读取文本，不提交工作区路径，也不调用这两条内核 RPC。内核协议与附件持久化能力保持不变，主进程或其它非渲染层宿主仍可调用；现有路径、扩展名、隐藏目录 / `.env*`、符号链接、编码与 2 MiB 限制不变。
