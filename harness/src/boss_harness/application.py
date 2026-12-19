@@ -38,6 +38,7 @@ from boss_harness.models.capabilities import ModelCatalog
 from boss_harness.models.types import AssistantMessage, ModelRecoveryBudget, ModelRequest, UserMessage
 from boss_harness.model_tools import MODEL_RESULT_READ_TOOL, model_tool_specs
 from boss_harness.ownership import StateDirectoryOwner
+from boss_harness.private_files import resolve_private_path
 from boss_harness.resources import AttachmentQuotaExceeded, AttachmentStore, SkillCatalog, ToolRegistry
 from boss_harness.queue_view import queue_view_record
 from boss_harness.request_identity import resolve_request, valid_client_id
@@ -109,6 +110,36 @@ def _skill_catalog_root(workspace: Path) -> Path:
     if legacy_state in {"symlink", "unreadable", "changed", "unsupported"}:
         return legacy
     return preferred
+
+
+def _user_skills_root(state_dir: Path, *, requested_state_dir: Path | None = None) -> Path:
+    """用户级技能根：先规范状态目录，再取上级目录的 ``skills``。
+
+    状态目录参数可能相对当前工作目录或经过符号链接。先解析为真实绝对路径，避免
+    直接在未规范化的 ``state_dir.parent`` 上拼接而落到启动目录的 ``skills``；若
+    规范化后技能根与状态目录重合，则拒绝这组参数。调用方传入已规范路径时仍应
+    保留原始参数，以便识别只含一个目录分量的相对状态目录。
+    """
+    requested = Path(state_dir if requested_state_dir is None else requested_state_dir)
+    try:
+        canonical = resolve_private_path(Path(state_dir))
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("状态目录路径无法解析；请改用可解析的绝对路径后重试") from None
+    if not canonical.parts[1:]:
+        raise ValueError("状态目录不能是文件系统根目录")
+    if not requested.is_absolute():
+        try:
+            current = Path.cwd().resolve()
+        except (OSError, RuntimeError):
+            raise ValueError("无法确认相对状态目录的启动位置；请改用绝对路径") from None
+        if canonical.parent == current:
+            raise ValueError(
+                "相对状态目录会让用户级技能根映射到当前目录；"
+                "请改用绝对 --state-dir、默认状态目录，或把状态目录放到私有子目录中")
+    user_root = canonical.parent / "skills"
+    if user_root == canonical:
+        raise ValueError("用户级技能目录不能与状态目录重合；请改用独立的状态目录")
+    return user_root
 
 
 def _relative_workspace_path(path: Path, workspace: Path) -> str:
@@ -389,9 +420,13 @@ class ApplicationService:
         self._shutdown_deadline: float | None = None
         self._thread_admission = _ThreadAdmission()
         self._owner = StateDirectoryOwner(state_dir)
+        # 状态目录可能在启动时以相对路径或符号链接传入。后续会话存储、设置和
+        # 用户级技能根统一使用同一真实绝对路径，避免工作目录变化造成分叉。
+        self.state_dir = self._owner.root
         try:
-            self.sessions = SessionStore(state_dir / "sessions", attachments_root=state_dir / "attachments")
-            self.snapshots = SnapshotStore(state_dir)
+            self.sessions = SessionStore(self.state_dir / "sessions",
+                                         attachments_root=self.state_dir / "attachments")
+            self.snapshots = SnapshotStore(self.state_dir)
             self.events = EventHub(server, self.sessions, self.lifecycle_hooks)
             self.lifecycle_hooks.set_error_sink(self._record_hook_failure)
             # 启动时刻是恢复的时间分界：此前写入的记录才属于上一个进程。
@@ -431,11 +466,13 @@ class ApplicationService:
             # `~/.boss-harness/skills`），随包内置最低；工作区同名技能覆盖两者。
             self.skills = SkillCatalog(skills_root,
                                        builtin_root=Path(__file__).resolve().parent / "builtin_skills",
-                                       user_root=state_dir.parent / "skills",
+                                       user_root=_user_skills_root(
+                                           self.state_dir, requested_state_dir=state_dir),
                                        workspace=self.workspace)
             self.skills_root = _relative_workspace_path(skills_root, self.workspace)
             self.workspace_instructions = WorkspaceInstructions(self.workspace)
-            self.attachments = AttachmentStore(self.sessions, state_dir / "attachments", self.workspace,
+            self.attachments = AttachmentStore(self.sessions, self.state_dir / "attachments",
+                                               self.workspace,
                                                limits=attachment_limits)
             self.tools = self._new_bridge()
             self.connections = ConnectionChecks(config, request_preparer=lambda request: self.context.prepare(

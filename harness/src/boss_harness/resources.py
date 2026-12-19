@@ -20,7 +20,12 @@ from typing import Any, Callable, Iterator
 
 from boss_harness.external_context import external_context_block
 from boss_harness.item_content import decode_cursor_base64, wire_text
-from boss_harness.private_files import ensure_private_directory, open_private_file, restrict_private_file
+from boss_harness.private_files import (
+    ensure_private_directory,
+    open_private_file,
+    resolve_trusted_user_skill_root,
+    restrict_private_file,
+)
 from boss_harness.session import Entry, SessionStore
 from boss_harness.tool_bundle import ToolDefinition, ToolRegistry as _ToolRegistry
 from boss_harness.workspace_fs import (
@@ -129,7 +134,7 @@ class SkillCatalog:
         # 只读来源按优先级排列：用户级高于随包内置，工作区高于两者。同名技能只取
         # 优先级最高的一层，写入与删除永远只落工作区。目录缺失或不可读时视为该层
         # 没有技能，不让一层的问题连累其他层的列出与读取。
-        self.user_root = None if user_root is None else Path(os.path.abspath(user_root))
+        self.user_root = None if user_root is None else resolve_trusted_user_skill_root(user_root)
         self.builtin_root = None if builtin_root is None else Path(os.path.abspath(builtin_root))
 
     @staticmethod

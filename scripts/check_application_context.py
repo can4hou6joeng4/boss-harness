@@ -27,11 +27,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
 
-from boss_harness.application import ApplicationService  # noqa: E402
+from boss_harness.application import ApplicationService, _user_skills_root  # noqa: E402
 from boss_harness.external_context import EXTERNAL_CONTEXT_POLICY  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
 from boss_harness.models.types import UserMessage  # noqa: E402
+from boss_harness.private_files import USER_SKILL_ROOT_UNTRUSTED  # noqa: E402
 from boss_harness.rpc import JsonRpcServer  # noqa: E402
 from boss_harness.session import Entry  # noqa: E402
 
@@ -91,6 +92,12 @@ EXPORT = (
     "                                   paths=(self.workspace, self.sessions.root.parent),",
     "        self._check_response_budget(result)",
 )
+USER_SKILLS_ROOT = (
+    "self._owner = StateDirectoryOwner(state_dir)",
+    "self.state_dir = self._owner.root",
+    "user_root=_user_skills_root(",
+    "self.state_dir, requested_state_dir=state_dir),",
+)
 
 
 def _read(relative: str) -> str:
@@ -122,6 +129,14 @@ def _check_structures() -> int:
     source = _read(MODULE)
     tree = _tree(MODULE)
     checked = 0
+    body = _method(tree, source, "__init__")
+    position = -1
+    for fragment in USER_SKILLS_ROOT:
+        found = body.find(fragment, position + 1)
+        if found < 0:
+            raise ValueError(f"ApplicationService.__init__ 的用户级技能根顺序缺少：{fragment}")
+        position = found
+        checked += 1
     for name, fragments in (("on_context_read", CONTEXT_READ),
                             ("on_context_instructions_read", INSTRUCTIONS_READ),
                             ("on_thread_export", EXPORT)):
@@ -281,6 +296,94 @@ def _seed(service: ApplicationService, thread_id: str) -> None:
     service.sessions.append(thread_id, Entry(type="item", payload={"kind": "toolCall", "name": "boss_hr_greet",
                                                                    "status": "completed", "input": {"greeting": "x"},
                                                                    "result": {"ok": True}, "turnId": "turn-1"}))
+
+
+def _user_skill_root_checks() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        base = Path(directory)
+        private = base / "private"
+        private.mkdir()
+        os.chmod(private, 0o700)
+        checked += _expect_value(
+            _user_skills_root(private / "state"),
+            (private / "skills").resolve(),
+            "私有状态目录的技能根")
+        checked += _expect_value((private / "skills").exists(), False,
+                                 "技能根推导不创建目录")
+
+        original_cwd = Path.cwd()
+        try:
+            os.chdir(base)
+            checked += _expect_value(
+                _user_skills_root(Path("private/state")),
+                (base / "private" / "skills").resolve(),
+                "相对状态目录先规范化")
+            checked += _expect_error(
+                lambda: _user_skills_root(Path("state")),
+                "相对状态目录会让用户级技能根映射到当前目录；"
+                "请改用绝对 --state-dir、默认状态目录，或把状态目录放到私有子目录中",
+                "一级相对状态目录拒绝")
+            checked += _expect_value(
+                _user_skills_root(Path(".")),
+                base.resolve().parent / "skills",
+                "点目录不映射到当前目录 skills")
+        finally:
+            os.chdir(original_cwd)
+
+        alias = base / "state-alias"
+        alias.symlink_to(private, target_is_directory=True)
+        checked += _expect_value(
+            _user_skills_root(alias / "state"),
+            (private / "skills").resolve(),
+            "状态目录符号链接解析后推导")
+        checked += _expect_error(
+            lambda: _user_skills_root(private / "skills"),
+            "用户级技能目录不能与状态目录重合；请改用独立的状态目录",
+            "状态目录与用户级技能根重合")
+
+        shared = base / "shared"
+        shared.mkdir()
+        os.chmod(shared, 0o1777)
+        workspace = base / "workspace"
+        workspace.mkdir()
+        server = JsonRpcServer()
+        server._out = io.StringIO()
+        try:
+            try:
+                ApplicationService(server, shared / "state",
+                                   ModelConfig(provider="none", model="none"), None,
+                                   workspace=workspace)
+            except ValueError as error:
+                checked += _expect_value(
+                    (str(error), str(base) in str(error)),
+                    (USER_SKILL_ROOT_UNTRUSTED, False),
+                    "不可信共享父目录拒绝且不泄露路径")
+            else:
+                raise ValueError("不可信用户级技能根未被拒绝")
+        finally:
+            os.chmod(shared, 0o700)
+
+        original_cwd = Path.cwd()
+        server = JsonRpcServer()
+        server._out = io.StringIO()
+        try:
+            os.chdir(base)
+            try:
+                ApplicationService(server, Path("state"),
+                                   ModelConfig(provider="none", model="none"), None,
+                                   workspace=workspace)
+            except ValueError as error:
+                checked += _expect_value(
+                    str(error),
+                    "相对状态目录会让用户级技能根映射到当前目录；"
+                    "请改用绝对 --state-dir、默认状态目录，或把状态目录放到私有子目录中",
+                    "应用层拒绝一级相对状态目录")
+            else:
+                raise ValueError("应用层未拒绝一级相对状态目录")
+        finally:
+            os.chdir(original_cwd)
+    return checked
 
 
 def _instructions_checks() -> int:
@@ -606,7 +709,7 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 
 def main() -> int:
     structures = _check_structures()
-    behaviors = sum((_instructions_checks(), _context_checks(),
+    behaviors = sum((_user_skill_root_checks(), _instructions_checks(), _context_checks(),
                      _external_context_checks(), _export_checks()))
     _check_documentation(structures, behaviors)
     print(f"上下文与导出入口检查通过：{structures} 项结构、{behaviors} 项行为")

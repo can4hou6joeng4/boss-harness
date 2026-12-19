@@ -9,23 +9,30 @@
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 import os
 import re
 import stat
 import sys
 import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = "harness/src/boss_harness"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.private_files import (  # noqa: E402
+    USER_SKILL_ROOT_UNSUPPORTED,
+    USER_SKILL_ROOT_UNTRUSTED,
+    _owned_private_directory,
     check_private_directory,
     ensure_private_directory,
     ensure_private_file_support,
     open_private_file,
     resolve_private_path,
+    resolve_trusted_user_skill_root,
     restrict_private_file,
 )
 
@@ -49,6 +56,13 @@ PRIVATE_FRAGMENTS = (
     "return resolved.resolve(strict=True)",
     "状态目录不能是文件系统根目录",
     "if opened.st_mode & 0o022:",
+    "def resolve_trusted_user_skill_root(path: Path) -> Path:",
+    "resolved = _resolve_private_target(Path(os.path.abspath(path)))",
+    "if parent == parent.parent:",
+    "parent_descriptor = _open_trusted_directory(parent, uid)",
+    "os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)",
+    "not _owned_private_directory(observed, uid)",
+    "raise ValueError(USER_SKILL_ROOT_UNTRUSTED)",
 )
 CALL_SITES = (
     ("ownership.py", "ensure_private_directory(self.root)"),
@@ -66,6 +80,7 @@ CALL_SITES = (
     ("maintenance.py", "restrict_private_file(path)"),
     ("maintenance.py", 'open_private_file(backup / "manifest.json"'),
     ("startup_check.py", "check_private_directory(state_dir.resolve())"),
+    ("resources.py", "resolve_trusted_user_skill_root(user_root)"),
 )
 PROTECTED_MODULES = (
     "ownership.py",
@@ -102,6 +117,17 @@ def _expect_error(call, error: type[BaseException], label: str) -> int:
     except error:
         return 1
     raise ValueError(f"私有状态边界行为变化 {label}：未抛出 {error.__name__}")
+
+
+def _expect_message_error(call, expected: str, label: str) -> int:
+    try:
+        call()
+    except ValueError as error:
+        if str(error) != expected:
+            raise ValueError(
+                f"私有状态边界行为变化 {label}：期望 {expected!r}，实际 {str(error)!r}") from None
+        return 1
+    raise ValueError(f"私有状态边界行为变化 {label}：未抛出 ValueError")
 
 
 def _behavior_checks() -> int:
@@ -151,6 +177,68 @@ def _behavior_checks() -> int:
         checked += _expect_error(lambda: ensure_private_directory(opened / "child"), ValueError,
                                  "父目录可写拒绝")
         os.chmod(opened, 0o700)
+
+        # 用户级技能根：缺失时只核对父目录且不创建；已有目录和父目录都须由当前用户
+        # 拥有且不允许组 / 其他用户写入，符号链接按解析后的真实目标核对。
+        user_skills = base / "user-skills"
+        checked += _expect_value(resolve_trusted_user_skill_root(user_skills),
+                                 user_skills.resolve(), "用户技能根解析")
+        checked += _expect_value(user_skills.exists(), False, "用户技能根不创建")
+        user_skills.mkdir()
+        os.chmod(user_skills, 0o755)
+        checked += _expect_value(resolve_trusted_user_skill_root(user_skills),
+                                 user_skills.resolve(), "用户技能根普通私有目录")
+        os.chmod(user_skills, 0o775)
+        checked += _expect_message_error(
+            lambda: resolve_trusted_user_skill_root(user_skills),
+            USER_SKILL_ROOT_UNTRUSTED, "用户技能根组可写拒绝")
+        os.chmod(user_skills, 0o755)
+
+        shared_parent = base / "shared-parent"
+        shared_parent.mkdir()
+        os.chmod(shared_parent, stat.S_ISVTX | 0o777)
+        checked += _expect_message_error(
+            lambda: resolve_trusted_user_skill_root(shared_parent / "skills"),
+            USER_SKILL_ROOT_UNTRUSTED, "共享 sticky 父目录拒绝")
+        os.chmod(shared_parent, 0o700)
+
+        real_skills = base / "real-skills"
+        real_skills.mkdir()
+        os.chmod(real_skills, 0o700)
+        skills_link = base / "linked-skills"
+        skills_link.symlink_to(real_skills, target_is_directory=True)
+        checked += _expect_value(resolve_trusted_user_skill_root(skills_link),
+                                 real_skills.resolve(), "用户技能根安全符号链接")
+
+        shared_target = shared_parent / "shared-skills"
+        shared_target.mkdir()
+        os.chmod(shared_target, 0o755)
+        os.chmod(shared_parent, stat.S_ISVTX | 0o777)
+        unsafe_link = base / "unsafe-linked-skills"
+        unsafe_link.symlink_to(shared_target, target_is_directory=True)
+        checked += _expect_message_error(
+            lambda: resolve_trusted_user_skill_root(unsafe_link),
+            USER_SKILL_ROOT_UNTRUSTED, "用户技能根共享链接目标拒绝")
+        os.chmod(shared_parent, 0o700)
+
+        checked += _expect_value(
+            _owned_private_directory(
+                SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=os.getuid()),
+                os.getuid()),
+            True, "所有者元数据接受")
+        checked += _expect_value(
+            _owned_private_directory(
+                SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=os.getuid() + 1),
+                os.getuid()),
+            False, "他人目录元数据拒绝")
+        checked += _expect_value(
+            _owned_private_directory(SimpleNamespace(st_mode=stat.S_IFDIR | 0o700), os.getuid()),
+            False, "所有者未知拒绝")
+        with patch("boss_harness.private_files.ensure_private_file_support",
+                   side_effect=OSError(errno.ENOTSUP, "unsupported")):
+            checked += _expect_message_error(
+                lambda: resolve_trusted_user_skill_root(base / "unsupported-skills"),
+                USER_SKILL_ROOT_UNSUPPORTED, "平台能力缺失拒绝")
 
         # 文件：写打开创建 0o600；读打开收紧已有 0o644；只读打开不创建缺失文件。
         target = base / "state.bin"

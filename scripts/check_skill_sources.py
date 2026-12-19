@@ -47,7 +47,7 @@ INIT_FRAGMENTS = (
     "user_root: Path | None = None, *, workspace: Path | None = None) -> None:",
     "self.workspace, self._root_parts = _skill_catalog_location(root, workspace)",
     "self.root = self.workspace.joinpath(*self._root_parts)",
-    "self.user_root = None if user_root is None else Path(os.path.abspath(user_root))",
+    "self.user_root = None if user_root is None else resolve_trusted_user_skill_root(user_root)",
     "self.builtin_root = None if builtin_root is None else Path(os.path.abspath(builtin_root))",
 )
 CANDIDATE_FRAGMENTS = (
@@ -152,7 +152,9 @@ READ_FRAGMENTS = (
 APPLICATION_FRAGMENTS = (
     "skills_root = _skill_catalog_root(self.workspace)",
     'builtin_root=Path(__file__).resolve().parent / "builtin_skills",',
-    "user_root=state_dir.parent / \"skills\",",
+    "self.state_dir = self._owner.root",
+    "user_root=_user_skills_root(",
+    "self.state_dir, requested_state_dir=state_dir),",
     "workspace=self.workspace)",
     'user_root = self.skills.readonly_root("user")',
 )

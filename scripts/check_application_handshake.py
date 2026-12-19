@@ -221,11 +221,11 @@ def _clean_environment(overrides: dict[str, str] | None = None):
 def _service(*, settings: dict | None = None, environment: dict[str, str] | None = None,
              config: ModelConfig | None = None, **kwargs):
     with TemporaryDirectory() as directory, _clean_environment(environment):
-        root = Path(directory)
+        state = Path(directory) / "state"
         if settings is not None:
-            save_auto_compaction(root, settings)
+            save_auto_compaction(state, settings)
         server = JsonRpcServer()
-        service = ApplicationService(server, root, config or ModelConfig(provider="none", model="none"),
+        service = ApplicationService(server, state, config or ModelConfig(provider="none", model="none"),
                                      None, **kwargs)
         try:
             yield server, service
