@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { formatCount } from "@boss-harness/shared";
-import { IconCopy, IconThumbsUp, IconThumbsDown, IconRewind, IconSparkles, IconCheck, IconQuote, IconEdit, IconChevronDown, IconTerminal, IconHelp, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
+import { IconCopy, IconThumbsUp, IconThumbsDown, IconRewind, IconSparkles, IconCheck, IconQuote, IconEdit, IconChevronDown, IconTerminal, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
 import { DiffCard } from "./DiffCard";
 import { Composer } from "./Composer";
 import { RichMarkdown } from "../components/RichMarkdown";
@@ -10,11 +10,12 @@ import { QueuePanel } from "./QueuePanel";
 import { ApprovalDeadline } from "../components/ApprovalDeadline";
 import { ModelRetryNotice } from "../components/ModelRetryNotice";
 import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/BranchSummaryNotice";
+import { QuestionCard } from "../components/QuestionCard";
 import type { ModelRetryStatus } from "../data/modelRetry";
 import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
 import { type MessageItem, type ConversationMode } from "../data/mockData";
-import type { SkillCatalogState, ApprovalDelivery, ApprovalOutcome } from "../data/harnessBridge";
+import { harnessErrorText, type SkillCatalogState, type ApprovalDelivery, type ApprovalOutcome } from "../data/harnessBridge";
 import { archivedNoticeCopy, archivedRestoreAnnouncement } from "../data/archivedNotice";
 import { approvalBlockReason } from "../data/approvalFailure";
 import { useApprovalSubmission } from "../data/approvalSubmission";
@@ -44,6 +45,14 @@ import { mergeLocalMessageState } from "../data/messageMerge";
 import { retryBlockReason, retryRequestForMessage } from "../data/messageRetry";
 import { turnSkillIdsFor } from "../data/turnSkills";
 import { messageCopyText } from "../data/messageCopy";
+import {
+  IDLE_QUESTION_SUBMISSION,
+  questionCanSubmit,
+  questionSelectionFor,
+  runQuestionSubmission,
+  toggleQuestionPick,
+  type QuestionSubmissionState,
+} from "../data/questionCard";
 import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from "../data/findHighlight";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
@@ -179,6 +188,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   const currentContinuationCheck = continuationCheck?.threadId === threadId ? continuationCheck : null;
   const currentModelRetry = !simulateLocal && modelRetry?.threadId === threadId ? modelRetry : undefined;
   const [questionPicks, setQuestionPicks] = useState<Record<string, string[]>>({});
+  const [questionSubmissions, setQuestionSubmissions] = useState<Record<string, QuestionSubmissionState>>({});
+  const questionSubmitting = useRef(new Set<string>());
   const [planEditing, setPlanEditing] = useState<Record<string, boolean>>({});
   const [planDrafts, setPlanDrafts] = useState<Record<string, string>>({});
   const [showScrollBottom, setShowScrollBottom] = useState(false);
@@ -762,40 +773,38 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
   // 处理提问卡选项点击
   const handleQuestionToggle = (msgId: string, option: string, allowMultiple = false) => {
+    if (questionSubmitting.current.has(msgId)) return;
+    if (messages.find(message => message.id === msgId)?.question?.answered === true) return;
     setQuestionPicks((prev) => {
-      const current = prev[msgId] || [];
-      if (!allowMultiple) {
-        return { ...prev, [msgId]: [option] };
-      }
-      return {
-        ...prev,
-        [msgId]: current.includes(option)
-          ? current.filter((o) => o !== option)
-          : [...current, option],
-      };
+      const selected = messages.find(message => message.id === msgId)?.question?.selected;
+      const current = questionSelectionFor(prev[msgId], selected);
+      return { ...prev, [msgId]: toggleQuestionPick(current, option, allowMultiple) };
     });
   };
 
-  const handleQuestionSubmit = (msgId: string) => {
-    const picked = questionPicks[msgId] || [];
-    if (picked.length === 0) return;
-    setMessages((prev) =>
-      prev.map((m) => {
-        if (m.id === msgId && m.question) {
-          return {
-            ...m,
-            question: {
-              ...m.question,
-              selected: picked,
-              answered: true,
-            },
-          };
-        }
-        return m;
-      })
-    );
-    // 模拟回传给 Agent
-    onSendMessage(`回答：${picked.join("、")}`);
+  const handleQuestionSubmit = async (msgId: string) => {
+    if (questionSubmitting.current.has(msgId)) return;
+    const question = messages.find(message => message.id === msgId)?.question;
+    if (!question) return;
+    const picked = questionSelectionFor(questionPicks[msgId], question.selected);
+    const current = questionSubmissions[msgId] ?? IDLE_QUESTION_SUBMISSION;
+    if (!questionCanSubmit(question.answered === true, picked, current.status)) return;
+    questionSubmitting.current.add(msgId);
+    setQuestionSubmissions(prev => ({ ...prev, [msgId]: { status: "submitting", notice: "" } }));
+    try {
+      const outcome = await runQuestionSubmission(() => onSendMessage(`回答：${picked.join("、")}`));
+      if (outcome.status === "sent") {
+        setMessages(prev => prev.map(message => message.id === msgId && message.question
+          ? { ...message, question: { ...message.question, selected: picked, answered: true } }
+          : message));
+        setQuestionSubmissions(prev => ({ ...prev, [msgId]: { status: "sent", notice: "" } }));
+      } else {
+        const notice = outcome.error === undefined ? "" : harnessErrorText(outcome.error);
+        setQuestionSubmissions(prev => ({ ...prev, [msgId]: { status: outcome.status, notice } }));
+      }
+    } finally {
+      questionSubmitting.current.delete(msgId);
+    }
   };
 
   // 被放弃分支摘要锚定在目标回合之后；目标为会话开头或不在当前列表时显示在最前。
@@ -1055,54 +1064,14 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 结构化提问卡 QuestionCard */}
                 {item.question && (
-                  <div className="question-card">
-                    <div className="question-prompt">
-                      <IconHelp size={14} />
-                      <span>{item.question.prompt}</span>
-                    </div>
-
-                    <div className="question-options-row">
-                      {item.question.options.map((opt) => {
-                        const isPicked =
-                          (questionPicks[item.id] || item.question?.selected || []).includes(
-                            opt
-                          );
-                        return (
-                          <button
-                            key={opt}
-                            className={`question-opt-btn ${isPicked ? "picked" : ""}`}
-                            disabled={item.question?.answered}
-                            onClick={() =>
-                              handleQuestionToggle(
-                                item.id,
-                                opt,
-                                item.question?.allowMultiple
-                              )
-                            }
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {!item.question.answered ? (
-                      <div className="approval-actions">
-                        <button
-                          className="approval-btn approve"
-                          onClick={() => handleQuestionSubmit(item.id)}
-                          disabled={(questionPicks[item.id]?.length ?? 0) === 0}
-                        >
-                          提交
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ fontSize: 11, color: "var(--accent-green)", display: "flex", alignItems: "center", gap: 4 }}>
-                        <IconCheck size={12} />
-                        <span>已提交</span>
-                      </div>
-                    )}
-                  </div>
+                  <QuestionCard
+                    messageId={item.id}
+                    question={item.question}
+                    picked={questionSelectionFor(questionPicks[item.id], item.question.selected)}
+                    submission={questionSubmissions[item.id] ?? IDLE_QUESTION_SUBMISSION}
+                    onToggle={(option, allowMultiple) => handleQuestionToggle(item.id, option, allowMultiple)}
+                    onSubmit={() => { void handleQuestionSubmit(item.id); }}
+                  />
                 )}
 
                 {/* 智能体文本段落（富文本与代码高亮排版） */}
