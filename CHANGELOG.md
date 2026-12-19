@@ -1,3 +1,10 @@
+## 0.2.0-rc.1339 - 2026-12-18
+
+- 会话导出的队列块纳入 `maxBytes` 预算（[Issue #4882](https://github.com/can4hou6joeng4/boss-harness/issues/4882)）：此前队列在 Markdown / JSON / HTML 三种格式中都无条件全量写入，`size()` 只按会话 `units` 二分，队列状态本身超过上限时 `keep=0` 仍超限并报「会话导出头部超出大小上限」。现在固定头部、历史条目与队列项共用同一传输字节预算：先按两侧完整内容的字节量分配，再按同一比例收缩并在剩余空间补回；`_bounded_queue()` 优先保留最近暂停项、其次最近的其它项，输出仍按原顺序，`totalItems` 保持真实未形成回合总数；选择按项索引而不是脱敏后的 `queueId`，避免多个原始标识脱敏相同时多选。JSON `queue` 未截断时保持原 `items` / `totalItems` / `maxItems` 三键，仅在投影或预算确实裁剪时增加向后兼容的 `exportedItems` / `truncated` / `budgetTruncated`，预算裁剪时顶层 `truncated` 也为真；Markdown / HTML 在队列块和页脚明确标注截断。只有删光全部历史与队列项后固定头部仍超限才失败。
+- 回归与文档：`check_export_privacy.py` 直接覆盖 `_bounded_queue()` 的暂停优先、零项、完整三键结构与投影截断边界，并验证脱敏后相同 `queueId` 不突破选择上限；Markdown / JSON / HTML 三个导出检查端到端覆盖 20 个 paused 队列项（每项 10 个 187 字符技能 id）在 `MIN_EXPORT_BYTES` 下成功且不超限、默认预算不回归、空队列不截断、历史 + 队列混合时两侧同时裁剪。`check_export_json.py` 另以固定合成历史覆盖 `maxBytes=514288`（33/33 条目、514,205 传输字节）与默认 `524288`（34/34 条目、524,213 传输字节）两个近上限场景，末尾 8,000 / 1,770 字符条目均完整保留。同步 `docs/TECHNICAL_REFERENCE.md` 的检查计数与队列预算说明。README 不追加版本更新说明。
+- 验证：定向运行 `scripts/check_export_privacy.py`、`scripts/check_export_markdown.py`、`scripts/check_export_json.py`、`scripts/check_export_html.py`、`scripts/check_export_write.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；另以临时合成会话做裁剪比例、暂停优先、完整队列近上限与空队列变异探针。仅使用临时目录与合成记录，未访问真实会话、模型、招聘平台或网络。
+- 源码候选更新为 npm `0.2.0-rc.1339` 和 Python `0.2.0rc1339`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1333 - 2026-12-18
 
 - Anthropic 未知内容块与增量失败关闭（[Issue #4868](https://github.com/can4hou6joeng4/boss-harness/issues/4868)）：`AnthropicProvider._stream_once()` 为 `content_block_start.type` 与 `content_block_delta.delta.type` 建立显式 allowlist，只接受 `text` / `thinking` / `redacted_thinking` / `tool_use` 及四类已知增量；未知或非字符串类型、原有 `fallback` 块都按既有脱敏 `error` 事件失败关闭，不产出 `done` / `toolcall_end`，不自动重试，也不消耗共享恢复预算。`stop_reason=tool_use` 现在必须至少对应一个已开始工具块，零调用按协议错误收尾；`TurnRunner._stream_round()` 同时拒绝自定义 provider 以 `done` 声称 `tool_use` 却没有 `ToolCallBlock` 的伪完成，助手条目标记 `failed`，不会落成 `completed`。合法 text / thinking / redacted_thinking / tool_use 混合流的事件序列与终态块保持不变。
