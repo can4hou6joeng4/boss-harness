@@ -5,6 +5,11 @@
  * 是否已设置。这里保持纯函数，不访问 Electron 与文件系统，便于在 Node 里直接
  * 加载核对；加解密与原子写盘由主进程接线完成。
  *
+ * 端点只允许 `http:` / `https:`，不允许 userinfo、query 或 fragment；原始端点只能
+ * 包含 ASCII，主机只接受 ASCII/Punycode，路径只接受 ASCII 安全字符或 `%HH`。
+ * 规范化后只持久化 origin 与 pathname。凭据只能保存在加密的 `apiKey` 字段，旧配置
+ * 若带有端点内凭据，整体拒绝加载并要求重新输入，不回显原值。
+ *
  * 注入规则：应用内保存的字段覆盖启动环境中的同名变量，未保存或已清除的字段
  * 继续继承 `process.env`。线路选择为 inherit 时注入桌面默认线路（openai），
  * 与既有的 `chooseProviderOverride` 行为一致。
@@ -36,9 +41,117 @@ export const MODEL_EFFORTS: readonly ModelEffortChoice[] = ["", "minimal", "low"
 const MAX_BASE_URL = 2048;
 const MAX_MODEL = 200;
 const MAX_KEY = 8192;
-const BASE_URL = /^https?:\/\/\S+$/i;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const MODEL_WHITESPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+const NON_ASCII = /[^\x00-\x7f]/;
+const SAFE_PATH = /^(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/]|%[0-9A-Fa-f]{2})*$/;
+const HOST_NAME = /^[a-z0-9._-]+$/;
+
+function hasDotSegment(path: string): boolean {
+  return path.split("/").some(segment => {
+    const decoded = segment.replace(/%2e/gi, ".");
+    return decoded === "." || decoded === "..";
+  });
+}
+
+function ambiguousIpv4Host(host: string): boolean {
+  const withoutTrailingDot = host.endsWith(".") ? host.slice(0, -1) : host;
+  const last = withoutTrailingDot.split(".").at(-1) ?? "";
+  if (!/^(?:[0-9]+|0x[0-9a-f]+)$/i.test(last)) return false;
+  if (host.endsWith(".")) return true;
+  const parts = host.split(".");
+  if (parts.length !== 4) return true;
+  return parts.some(part => !/^(?:0|[1-9][0-9]{0,2})$/.test(part) || Number(part) > 255);
+}
+
+function validHostLabels(host: string): boolean {
+  const labels = host.split(".");
+  if (labels.length > 1 && labels.at(-1) === "") labels.pop();
+  return labels.length > 0 && labels.every(label => label.length >= 1 && label.length <= 63);
+}
+
+function normalizedHostname(host: string): string | null {
+  if (NON_ASCII.test(host)) return null;
+  const normalized = host.toLowerCase();
+  if (!validHostLabels(normalized)) return null;
+  if (!HOST_NAME.test(normalized) || ambiguousIpv4Host(normalized)) return null;
+  return normalized;
+}
+
+/** 仅允许 http(s)、不含 userinfo / query / fragment 的端点；返回规范化结果或固定原因。 */
+export function normalizeBaseUrl(raw: string): { ok: true; value: string } | { ok: false; message: string } {
+  if (NON_ASCII.test(raw)) {
+    return {
+      ok: false,
+      message: "端点只能包含 ASCII 字符；Unicode 主机请改用 punycode，路径请改用 UTF-8 百分号编码",
+    };
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, value: "" };
+  if (codePointLength(trimmed) > MAX_BASE_URL) {
+    return { ok: false, message: `端点超过 ${MAX_BASE_URL} 个字符` };
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return { ok: false, message: "端点必须以 http:// 或 https:// 开头" };
+  }
+  if (/\s/.test(trimmed) || CONTROL.test(trimmed)) return { ok: false, message: "端点不能包含空白或控制字符" };
+  if (trimmed.includes("\\")) return { ok: false, message: "端点不能包含反斜杠" };
+  const afterScheme = trimmed.slice(trimmed.indexOf("://") + 3);
+  const authorityEnd = afterScheme.search(/[\/?#]/);
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  const rawPath = authorityEnd === -1 ? "" : afterScheme.slice(authorityEnd).split(/[?#]/, 1)[0] ?? "";
+  if (authority === "") {
+    return { ok: false, message: "端点必须包含主机名" };
+  }
+  if (authority.includes("@")) {
+    return { ok: false, message: "端点不能包含用户名或密码；请把凭据填入凭据字段" };
+  }
+  if (rawPath.includes(";") || /%3b/i.test(rawPath)) {
+    return { ok: false, message: "端点路径不能包含分号参数；凭据请填入凭据字段" };
+  }
+  if (!SAFE_PATH.test(rawPath)) {
+    return { ok: false, message: "端点路径只能包含 ASCII 字符与合法的百分号编码" };
+  }
+  if (hasDotSegment(rawPath)) {
+    return { ok: false, message: "端点路径不能包含点段（. 或 ..）" };
+  }
+  let expectedHost: string | null = null;
+  if (!authority.startsWith("[")) {
+    const host = authority.includes(":") ? authority.slice(0, authority.lastIndexOf(":")) : authority;
+    if (/%/.test(host)) return { ok: false, message: "端点主机不能包含百分号编码" };
+    expectedHost = normalizedHostname(host);
+    if (expectedHost === null) {
+      return { ok: false, message: "端点主机名不符合安全要求" };
+    }
+    if (ambiguousIpv4Host(expectedHost)) {
+      return { ok: false, message: "端点不能使用缩写、前导零或超范围的 IPv4 地址" };
+    }
+  }
+  let parsed: URL;
+  try { parsed = new URL(trimmed); }
+  catch { return { ok: false, message: "端点必须是合法的 http:// 或 https:// URL" }; }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, message: "端点必须以 http:// 或 https:// 开头" };
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return { ok: false, message: "端点不能包含用户名或密码；请把凭据填入凭据字段" };
+  }
+  // 空 `?` / `#` 在 WHATWG URL 的 search / hash 中为空串，但仍残留在原始输入中，
+  // 直接拒绝以免把无意义分隔符写入持久化或转发给 SDK。
+  if (parsed.search !== "" || parsed.hash !== "" || /[?#]/.test(trimmed)) {
+    return { ok: false, message: "端点不能包含查询参数或片段；业务参数请由网关或模型配置处理" };
+  }
+  if (expectedHost !== null && parsed.hostname !== expectedHost) {
+    return { ok: false, message: "端点主机名不符合安全要求" };
+  }
+  // 路径先经过 ASCII / 百分号编码白名单；再核对 WHATWG 没有改写转义或标点。
+  if (parsed.pathname !== (rawPath || "/")) {
+    return { ok: false, message: "端点路径无法安全规范化" };
+  }
+  const value = `${parsed.origin}${parsed.pathname}`;
+  if (codePointLength(value) > MAX_BASE_URL) return { ok: false, message: `端点超过 ${MAX_BASE_URL} 个字符` };
+  return { ok: true, value };
+}
 
 /** 解密后的内存形状；明文凭据只存在主进程内存与子进程环境。 */
 export interface ModelRoutePlain { baseUrl: string; model: string; apiKey: string }
@@ -71,7 +184,6 @@ function routeInput(value: unknown, label: string): { ok: true; value: { baseUrl
     field: unknown,
     name: string,
     limit: number,
-    pattern?: RegExp,
     count: (value: string) => number = value => value.length,
   ): { ok: true; value: string } | { ok: false; message: string } => {
     if (field === undefined || field === null) return { ok: true, value: "" };
@@ -79,12 +191,15 @@ function routeInput(value: unknown, label: string): { ok: true; value: { baseUrl
     const trimmed = field.trim();
     if (count(trimmed) > limit) return { ok: false, message: `${label}的${name}超过 ${limit} 个字符` };
     if (CONTROL.test(trimmed)) return { ok: false, message: `${label}的${name}包含控制字符` };
-    if (pattern && trimmed !== "" && !pattern.test(trimmed)) return { ok: false, message: `${label}的${name}必须以 http:// 或 https:// 开头` };
     return { ok: true, value: trimmed };
   };
-  const baseUrl = text(route.baseUrl, "端点", MAX_BASE_URL, BASE_URL);
-  if (!baseUrl.ok) return baseUrl;
-  const model = text(route.model, "模型", MAX_MODEL, undefined, codePointLength);
+  if (route.baseUrl !== undefined && route.baseUrl !== null && typeof route.baseUrl !== "string") {
+    return { ok: false, message: `${label}的端点必须是字符串` };
+  }
+  const rawBaseUrl = typeof route.baseUrl === "string" ? route.baseUrl : "";
+  const baseUrl = normalizeBaseUrl(rawBaseUrl);
+  if (!baseUrl.ok) return { ok: false, message: `${label}的${baseUrl.message}` };
+  const model = text(route.model, "模型", MAX_MODEL, codePointLength);
   if (!model.ok) return model;
   if (MODEL_WHITESPACE.test(model.value)) return { ok: false, message: `${label}的模型不能包含空白字符` };
   if (route.apiKey === undefined) return { ok: true, value: { baseUrl: baseUrl.value, model: model.value } };
@@ -146,12 +261,14 @@ export function modelEnv(settings: ModelSettingsPlain | null, fallbackProvider: 
   const provider = requested === "codex" ? "openai" : requested;
   const env: Record<string, string> = { BOSS_HARNESS_PROVIDER: provider };
   if (settings !== null && provider === "openai") {
-    if (settings.openai.baseUrl) env.BOSS_HARNESS_OPENAI_BASE_URL = settings.openai.baseUrl;
+    const baseUrl = normalizeBaseUrl(settings.openai.baseUrl);
+    if (baseUrl.ok && baseUrl.value) env.BOSS_HARNESS_OPENAI_BASE_URL = baseUrl.value;
     if (settings.openai.model) env.BOSS_HARNESS_OPENAI_MODEL = settings.openai.model;
     if (settings.openai.apiKey) env.BOSS_HARNESS_OPENAI_API_KEY = settings.openai.apiKey;
   }
   if (settings !== null && provider === "anthropic") {
-    if (settings.anthropic.baseUrl) env.ANTHROPIC_BASE_URL = settings.anthropic.baseUrl;
+    const baseUrl = normalizeBaseUrl(settings.anthropic.baseUrl);
+    if (baseUrl.ok && baseUrl.value) env.ANTHROPIC_BASE_URL = baseUrl.value;
     if (settings.anthropic.model) env.BOSS_HARNESS_ANTHROPIC_MODEL = settings.anthropic.model;
     if (settings.anthropic.apiKey) env.ANTHROPIC_API_KEY = settings.anthropic.apiKey;
   }
@@ -167,11 +284,16 @@ export function settingsView(
   stored: boolean,
   encryptionAvailable: boolean,
   keyState: "none" | "stored" | "unreadable",
+  configState: "none" | "loaded" | "invalid",
 ): ModelSettingsView {
-  const route = (value: ModelRoutePlain): ModelSettingsView["openai"] => ({
-    baseUrl: value.baseUrl, model: value.model,
-    apiKeySet: keyState !== "unreadable" && value.apiKey !== "",
-  });
+  const route = (value: ModelRoutePlain): ModelSettingsView["openai"] => {
+    const safeBaseUrl = normalizeBaseUrl(value.baseUrl);
+    return {
+      baseUrl: safeBaseUrl.ok ? safeBaseUrl.value : "",
+      model: value.model,
+      apiKeySet: keyState !== "unreadable" && value.apiKey !== "",
+    };
+  };
   return {
     provider: settings?.provider ?? "inherit",
     openai: route(settings?.openai ?? emptyRoute()),
@@ -180,6 +302,7 @@ export function settingsView(
     stored,
     encryptionAvailable,
     keyState,
+    configState,
   };
 }
 
@@ -189,22 +312,39 @@ function isRouteStored(value: unknown): value is ModelRouteStored {
   return typeof route.baseUrl === "string" && typeof route.model === "string" && typeof route.apiKeyEncrypted === "string";
 }
 
-/** 解析持久化文件；版本、形状或枚举不符时整体视为无效，不猜测字段。 */
 export function parseStoredSettings(text: string): ModelSettingsStored | null {
+  const result = parseStoredSettingsDetailed(text);
+  return result.kind === "ok" ? result.settings : null;
+}
+
+export type StoredSettingsParse =
+  | { kind: "ok"; settings: ModelSettingsStored }
+  | { kind: "invalid" };
+
+/** 解析持久化文件；版本、形状或枚举不符时整体视为无效，不猜测字段。 */
+export function parseStoredSettingsDetailed(text: string): StoredSettingsParse {
   let value: unknown;
-  try { value = JSON.parse(text); } catch { return null; }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  try { value = JSON.parse(text); } catch { return { kind: "invalid" }; }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return { kind: "invalid" };
   const settings = value as Record<string, unknown>;
-  if (settings.version !== 1) return null;
-  if (typeof settings.provider !== "string" || !(MODEL_PROVIDERS as readonly string[]).includes(settings.provider)) return null;
-  if (typeof settings.effort !== "string" || !(MODEL_EFFORTS as readonly string[]).includes(settings.effort)) return null;
-  if (!isRouteStored(settings.openai) || !isRouteStored(settings.anthropic)) return null;
+  if (settings.version !== 1) return { kind: "invalid" };
+  if (typeof settings.provider !== "string" || !(MODEL_PROVIDERS as readonly string[]).includes(settings.provider)) return { kind: "invalid" };
+  if (typeof settings.effort !== "string" || !(MODEL_EFFORTS as readonly string[]).includes(settings.effort)) return { kind: "invalid" };
+  if (!isRouteStored(settings.openai) || !isRouteStored(settings.anthropic)) return { kind: "invalid" };
+  const openai = normalizeBaseUrl(settings.openai.baseUrl);
+  const anthropic = normalizeBaseUrl(settings.anthropic.baseUrl);
+  // 历史文件中的 userinfo / query / fragment 端点不得进入内存、环境变量或视图；
+  // 归一后写回，避免旧值继续以原样落盘或回显。
+  if (!openai.ok || !anthropic.ok) return { kind: "invalid" };
   return {
-    version: 1,
-    provider: settings.provider as ModelProviderChoice,
-    openai: settings.openai,
-    anthropic: settings.anthropic,
-    effort: settings.effort as ModelEffortChoice,
+    kind: "ok",
+    settings: {
+      version: 1,
+      provider: settings.provider as ModelProviderChoice,
+      openai: { ...settings.openai, baseUrl: openai.value },
+      anthropic: { ...settings.anthropic, baseUrl: anthropic.value },
+      effort: settings.effort as ModelEffortChoice,
+    },
   };
 }
 

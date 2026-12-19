@@ -1,0 +1,135 @@
+"""桌面端与 Python 内核共用的模型端点测试清单。
+
+标签、原始输入与规范化结果必须由两端逐项对照。`normalized is None` 表示该写法
+必须在两端都被拒绝；拒绝错误不得回显原始输入。
+"""
+from __future__ import annotations
+
+from typing import NamedTuple
+
+
+class EndpointCase(NamedTuple):
+    label: str
+    raw: str
+    normalized: str | None
+
+
+ENDPOINT_CASES = (
+    EndpointCase("root", "https://example.com", "https://example.com/"),
+    EndpointCase(
+        "host-case-default-port",
+        "  https://API.Example.COM:443/v1/  ",
+        "https://api.example.com/v1/",
+    ),
+    EndpointCase(
+        "leading-zero-default-port",
+        "https://API.Example.COM:0443/v1",
+        "https://api.example.com/v1",
+    ),
+    EndpointCase("http-default-port", "http://example.com:80/v1", "http://example.com/v1"),
+    EndpointCase("nondefault-port", "https://example.com:8443/v1", "https://example.com:8443/v1"),
+    EndpointCase("ipv4", "https://1.2.3.4/v1", "https://1.2.3.4/v1"),
+    EndpointCase("domain-trailing-dot", "https://example.com./v1", "https://example.com./v1"),
+    EndpointCase("ipv6-port", "https://[2001:db8::1]:8443/v1/", "https://[2001:db8::1]:8443/v1/"),
+    EndpointCase("ipv6-default-port", "https://[2001:db8::1]:443/v1", "https://[2001:db8::1]/v1"),
+    EndpointCase(
+        "ipv6-mapped",
+        "https://[::ffff:127.0.0.1]/v1",
+        "https://[::ffff:7f00:1]/v1",
+    ),
+    EndpointCase(
+        "idn-cjk",
+        "https://例子.测试/v1",
+        None,
+    ),
+    EndpointCase(
+        "idn-latin",
+        "https://mañana.com/v1",
+        None,
+    ),
+    EndpointCase("idn-punycode", "https://xn--fa-hia.de/v1", "https://xn--fa-hia.de/v1"),
+    EndpointCase("bom-leading", "\ufeffhttps://example.com/v1", None),
+    EndpointCase("unicode-space-nel-path", "https://example.com/a\u0085b", None),
+    EndpointCase("unicode-space-nbsp-path", "https://example.com/a\u00a0b", None),
+    EndpointCase("unicode-space-nbsp-leading", "\u00a0https://example.com/v1", None),
+    EndpointCase("idn-arabic-indic-ipv4", "https://١.٢.٣.٤/v1", None),
+    EndpointCase("idn-circled-in-label", "https://example①.com/v1", None),
+    EndpointCase("idn-fullwidth-dot", "https://example．com/v1", None),
+    EndpointCase("unicode-cjk-path", "https://example.com/模型", None),
+    EndpointCase("unicode-emoji-path", "https://example.com/😀", None),
+    EndpointCase("ascii-quote-path", 'https://example.com/"quoted"/v1', None),
+    EndpointCase("unicode-quote-path", "https://example.com/“quoted”/v1", None),
+    EndpointCase("unicode-semicolon-path", "https://example.com/v1；x", None),
+    EndpointCase("percent-path-uppercase",
+                 "https://example.com/%E6%A8%A1%E5%9E%8B",
+                 "https://example.com/%E6%A8%A1%E5%9E%8B"),
+    EndpointCase("percent-path-lowercase",
+                 "https://example.com/%e6%a8%a1%e5%9e%8b",
+                 "https://example.com/%e6%a8%a1%e5%9e%8b"),
+    EndpointCase("percent-path-invalid", "https://example.com/%zz", None),
+    EndpointCase("idn-circled-digit", "https://①.com/v1", None),
+    EndpointCase("idn-fullwidth-ipv4", "https://１.２.３.４/v1", None),
+    EndpointCase("idn-circled-ipv4-tail", "https://1.2.3.④/v1", None),
+    EndpointCase("idn-fullwidth-integer", "https://429496７295/v1", None),
+    EndpointCase("host-ascii-semicolon", "https://example.com;foo/v1", None),
+    EndpointCase("host-fullwidth-semicolon", "https://example.com；foo/v1", None),
+    EndpointCase("host-leading-dot", "https://.example.com/v1", None),
+    EndpointCase("host-double-dot", "https://example..com/v1", None),
+    EndpointCase("host-trailing-double-dot", "https://example.com../v1", None),
+    EndpointCase("length-2048", "https://example.com/" + "a" * 2028,
+                 "https://example.com/" + "a" * 2028),
+    EndpointCase("length-2049", "https://example.com/" + "a" * 2029, None),
+    EndpointCase("length-2048-percent",
+                 "https://example.com/" + "%E6%A8%A1" * 225 + "a" * 3,
+                 "https://example.com/" + "%E6%A8%A1" * 225 + "a" * 3),
+    EndpointCase("length-2049-percent",
+                 "https://example.com/" + "%E6%A8%A1" * 225 + "a" * 4, None),
+    EndpointCase("length-2048-unicode",
+                 "https://example.com/" + "模" * 2028, None),
+    EndpointCase("length-2049-unicode",
+                 "https://example.com/" + "模" * 2029, None),
+    EndpointCase("length-2048-emoji",
+                 "https://example.com/" + "😀" * 2028, None),
+    EndpointCase("length-2049-emoji",
+                 "https://example.com/" + "😀" * 2029, None),
+    EndpointCase("bracket-domain", "https://[v1.foo]/v1", None),
+    EndpointCase("bracket-ipv4", "https://[127.0.0.1]/v1", None),
+    EndpointCase("ipv6-zone", "https://[fe80::1%25eth0]/v1", None),
+    EndpointCase("ipv4-extra", "https://1.2.3.4.5/v1", None),
+    EndpointCase("ipv4-octet", "https://1.2.3.999/v1", None),
+    EndpointCase("ipv4-short", "https://127.1/v1", None),
+    EndpointCase("ipv4-leading-zero", "https://01.2.3.4/v1", None),
+    EndpointCase("ipv4-trailing-dot", "https://1.2.3.4./v1", None),
+    EndpointCase("numeric-tail", "https://example.123/v1", None),
+    EndpointCase("matrix-credential", "https://host/v1;api_key=fixture-matrix", None),
+    EndpointCase("matrix-benign", "https://host/v1;foo=bar", None),
+    EndpointCase("matrix-encoded", "https://host/v1%3Bapi_key=fixture-matrix", None),
+    EndpointCase("path-current-dot", "https://host/v1/.", None),
+    EndpointCase("path-parent-dot", "https://host/v1/..", None),
+    EndpointCase("path-parent-middle", "https://host/v1/../v2", None),
+    EndpointCase("path-encoded-parent", "https://host/%2e%2e/v2", None),
+    EndpointCase("path-mixed-encoded-dot", "https://host/v1/%2e./v2", None),
+    EndpointCase("idn-sharp-s", "https://faß.de/v1", None),
+    EndpointCase("userinfo", "https://user:fixture-secret@example.com/v1", None),
+    EndpointCase("empty-userinfo", "https://@example.com/v1", None),
+    EndpointCase("encoded-userinfo", "https://user%3Afixture-secret@example.com/v1", None),
+    EndpointCase("query-token", "https://example.com/v1?api_key=fixture-token", None),
+    EndpointCase("empty-query", "https://example.com/v1?", None),
+    EndpointCase("fragment", "https://example.com/v1#fixture-fragment", None),
+    EndpointCase("empty-fragment", "https://example.com/v1#", None),
+    EndpointCase("backslash", "https://example.com\\@evil.example/v1", None),
+    EndpointCase("whitespace", "https://example.com/a b", None),
+    EndpointCase("newline", "https://example.com/a\nb", None),
+    EndpointCase("bad-port", "https://example.com:99999/v1", None),
+    EndpointCase("encoded-host", "https://exa%6dple.com/v1", None),
+    EndpointCase("ftp", "ftp://example.com/v1", None),
+    EndpointCase("missing-scheme", "//example.com/v1", None),
+    EndpointCase("empty-host", "https:///v1", None),
+)
+
+ENDPOINT_SECRETS = (
+    "fixture-secret",
+    "fixture-token",
+    "fixture-fragment",
+    "fixture-matrix",
+)

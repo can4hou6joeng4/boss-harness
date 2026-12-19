@@ -1256,6 +1256,8 @@ export interface ModelSettingsView {
   encryptionAvailable: boolean;
   /** 持久化凭据状态：unreadable 表示存在但当前无法解密（如钥匙串重置）。 */
   keyState: "none" | "stored" | "unreadable";
+  /** 应用内配置的读取状态；invalid 表示磁盘配置不符合当前安全策略，需要重新输入。 */
+  configState: "none" | "loaded" | "invalid";
 }
 export type ModelSettingsErrorCode = "invalid-input" | "read-failed" | "encryption-unavailable" | "write-failed";
 export type ModelSettingsSaveResult =
