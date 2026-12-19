@@ -28,6 +28,7 @@ import { createSingleFlightReload } from "../data/singleFlightReload";
 import { shouldRefreshOnVisibility } from "../data/visibilityRefresh";
 import { readThreadFocus } from "../data/threadFocus";
 import { focusResolution } from "../data/focusIntent";
+import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
 import { approvalSoundEnabled, playApprovalChime } from "../data/approvalChime";
 import { archivedSessions } from "../data/sidebarVisibility";
 import { isCommandChord, isNotificationsShortcut } from "../data/shortcuts";
@@ -160,6 +161,10 @@ export function AppShell(props: AppShellProps) {
   /** 用户确认丢弃后重放原导航意图时临时放行，重放结束立即恢复保护。 */
   const workspaceLeaveBypass = useRef(false);
   const [pendingWorkspaceLeave, setPendingWorkspaceLeave] = useState<WorkspaceLeaveIntent | null>(null);
+  useInlineConfirmFocus(pendingWorkspaceLeave !== null && page === "skills" ? pendingWorkspaceLeave.kind : null, () =>
+    document.querySelector<HTMLElement>("#workspace-instructions-text:not(:disabled)")
+    ?? document.querySelector<HTMLElement>(".context-panel-instructions-editor")
+    ?? sidebarMainHeadingRef.current);
   const reportWorkspaceInstructionsDirty = useCallback((dirty: boolean) => {
     workspaceInstructionsDirty.current = dirty;
     // 保存或确认丢弃后旧意图失效；编辑器随导航卸载时也会走到这里。

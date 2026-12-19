@@ -7,6 +7,7 @@ import { compactTitle } from "../data/sessionTitle";
 import { formatIsoDateTime } from "../data/timeFormat";
 import { shouldFocusBranchRefresh } from "../data/branchRefreshFocus";
 import { shouldFocusBranchSwitch } from "../data/branchSwitchFocus";
+import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
 import type { ThreadBranchEndpoint } from "@boss-harness/protocol";
 
 type Target = BranchTarget;
@@ -39,6 +40,10 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
   /** 确认切换回执：切换期间动作按钮禁用，失败后弹窗保留时把焦点交回动作区。 */
   const switchFocus = useRef<"wait" | "loading" | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const refreshButtonRef = useRef<HTMLButtonElement>(null);
+  useInlineConfirmFocus(target === null ? null : target.turnId ?? "root",
+    () => refreshButtonRef.current,
+    trigger => rootRef.current?.contains(trigger) === true && trigger.closest(".branch-confirm") === null);
   useEffect(() => { setTarget(isOpen ? initialTarget ?? null : null); setSummarize(false); }, [isOpen, initialTarget]);
   useEffect(() => { setSummarize(false); }, [target?.turnId]);
   useLayoutEffect(() => {
@@ -115,7 +120,7 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
       {state.summaryPollError && <p className="branch-block" role="status">{state.summaryPollError}</p>}
       <section className="branch-section" aria-label="分支端点">
         <div className="branch-section-heading"><strong>分支端点</strong><span>{state.loading ? "正在读取…" : `${formatCount(state.endpoints.length)} 个${state.endpointsTruncated ? "（仅显示前若干页）" : ""}`}</span>
-          <button type="button" className="secondary-button" data-branch-refresh onClick={() => { refreshFocus.current = "wait"; onRefresh(); }} disabled={state.loading}>刷新</button></div>
+          <button ref={refreshButtonRef} type="button" className="secondary-button" data-branch-refresh onClick={() => { refreshFocus.current = "wait"; onRefresh(); }} disabled={state.loading}>刷新</button></div>
         <div className="rewind-points">
           {state.endpoints.map(endpoint => <div className={`branch-row ${endpoint.isLeaf || endpoint.containsLeaf ? "current" : ""} ${target?.turnId === endpoint.turnId ? "selected" : ""}`} key={endpoint.turnId} data-branch-endpoint={endpoint.turnId}>
             <span className="branch-row-copy">

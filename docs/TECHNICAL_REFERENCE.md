@@ -63,6 +63,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 
 | 领域 | 脚本 |
 | --- | --- |
+| 桌面焦点回退 | [`check_inline_confirm_focus.py`](#check_inline_confirm_focuspy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
 | 共享工具 | [`check_shared_utils.py`](#check_shared_utilspy)、[`check_duration_parity.py`](#check_duration_paritypy)、[`check_format_count.py`](#check_format_countpy) |
@@ -1272,6 +1273,10 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 ### `check_usage_refresh_focus.py`
 
 `scripts/check_usage_refresh_focus.py` 核对会话用量弹窗刷新结束后的键盘焦点：点击工具栏「刷新」后按钮禁用并显示「正在读取…」，读取期间焦点从按钮退回页面根部，读取进入终态、按钮恢复后焦点也不会回来。`UsageDialog.tsx` 在点击时记录回执，等读取真正进入加载态、再回到终态（成功或失败）后结算：焦点仍在页面根部或该按钮时才把焦点交回，用户已把焦点移到别处时不抢占；关闭弹窗后旧回执作废。`usageRefreshFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、按钮本身、用户已移开、按钮不存在与组合。共 24 项结构、6 项行为。
+
+### `check_inline_confirm_focus.py`
+
+`scripts/check_inline_confirm_focus.py` 核对分支、首页与工作区离开三类内联确认条的焦点回退：共用 `useInlineConfirmFocus()` 在确认条打开时记录 `document.activeElement`（排除 body，并允许 BranchDialog 限定在当前弹窗内），关闭时只有焦点落到 body、已断开或仍在已卸载确认条内才结算；可用触发控件优先，导航导致其卸载时 BranchDialog 回到弹窗内刷新入口，HomeView 回到输入框，AppShell 回到技能编辑区文本域 / 编辑器 / 侧栏主标题，用户已移到其它有效控件时不抢占。结构侧固定钩子、三处接线、`tabIndex` 兜底与取消按钮仍只清理待确认状态，不改草稿、分支或离开保护；行为侧 Node 直接加载真实纯函数核对触发控件排除 body、焦点未丢失不抢占、触发控件优先、回退目标与两者都不可用，共 59 项结构、9 项行为。
 
 ### `check_branch_refresh_focus.py`
 
