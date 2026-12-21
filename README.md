@@ -98,7 +98,7 @@ BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/sta
 
 在同一终端执行自检与启动，首次验证使用同一个临时内核状态目录。`BOSS_HARNESS_DIR` 只作用于内核会话和附件等状态；`BOSS_HARNESS_USER_DATA_DIR` 必须指向已存在、可读写的绝对目录，本示例使用新建的空桌面配置目录，使窗口状态、模型配置与 Chromium 存储都只写入该目录，不读取或迁移日常配置。未设置或为空时仍使用正常桌面配置。退出桌面后，后续启动可省略这两个目录覆盖，恢复平时的状态路径；复用非空验证目录时会沿用其中已有的模型与界面设置。
 
-自检出现 `MODEL_DISABLED` 属于预期结果。确认报告没有错误后再启动桌面，看到已连接本地 Harness 即完成验证。`none` 只禁用模型，招聘 CLI 仍可运行，首次验证到连接成功为止。也可以让编码 Agent 按 [SETUP.md](SETUP.md) 协助安装、自检与首次启动。
+自检出现 `MODEL_DISABLED` 属于预期结果；未安装招聘 CLI 时出现的 `BOSS_CLI_UNAVAILABLE` 同属预期警告，两者都不改变退出码 0。确认报告没有错误后再启动桌面，看到已连接本地 Harness 即完成验证。`none` 只禁用模型，招聘 CLI 仍可运行，首次验证到连接成功为止。也可以让编码 Agent 按 [SETUP.md](SETUP.md) 协助安装、自检与首次启动。
 
 招聘 CLI 兼容基线与自检：本项目已对照 `boss-agent-cli` 4.0.0（固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`）核对 argv 调用与七键 JSON 信封（`ok`、`schema_version`、`command`、`data`、`pagination`、`error`、`hints`）。适配只经子进程 argv，不 import 上游模块；当前接受 `schema_version` 1.0 与 2.0 及其退出码。`--check` 只发现可执行文件，不运行 CLI、查询版本或核对登录，所以自检通过不代表上游版本匹配或平台可用。实际调用遇到未知 `schema_version`、操作名或退出码不符时，以 `CLI_CONTRACT_ERROR` 结束该调用并暂停回合，提示核对上游版本；这表示契约不匹配，不代表操作已经执行。更完整的核对记录见 [UPSTREAM.md](UPSTREAM.md)。
 
@@ -233,7 +233,7 @@ flowchart LR
 
 桌面默认在「设置 → 模型与连接 → 模型配置」内直接保存线路、端点、模型与凭据，已保存字段覆盖启动环境中的同名变量，保存后点「重启内核」生效（细节见[模型配置来源](docs/USER_GUIDE.md#模型配置来源)）；下表的环境变量是脚本化与高级入口，未保存或已清除的字段继续继承环境。
 
-桌面默认使用 OpenAI Responses-compatible 线路，通过 `BOSS_HARNESS_PROVIDER` 可选择 `openai`、`anthropic` 或 `none`，设为 `auto` 与不设置等价；空值或只有空白时按默认 `openai` 处理。
+桌面默认使用 OpenAI Responses-compatible 线路，通过 `BOSS_HARNESS_PROVIDER` 可选择 `openai`、`anthropic` 或 `none`：未设置或只有空白时按默认 `openai` 处理，只有显式设为 `auto` 才交给内核按凭据自动选择；内核 CLI 取消设置、留空或设为 `auto` 时都按凭据自动选择。
 
 真实模型线路只有 OpenAI Responses-compatible 与 Anthropic Messages-compatible 两类，不支持 Chat Completions；Codex profile 的 `wire_api` 不是 `responses` 时会被拒绝，不能只改标识来适配只支持 Chat Completions 的服务。
 
