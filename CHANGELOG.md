@@ -1,3 +1,10 @@
+## 0.2.0-rc.1372 - 2026-12-21
+
+- 依赖审查启用许可证策略阻断（[Issue #4773](https://github.com/can4hou6joeng4/boss-harness/issues/4773)）：`.github/workflows/dependency-review.yml` 为此前只配置 `fail-on-severity: high` 的 `actions/dependency-review-action@v5` 步骤补充显式 `allow-licenses: 0BSD, Apache-2.0, BlueOak-1.0.0, BSD-3-Clause, CC-BY-4.0, ISC, MIT, MPL-2.0`，仅放行当前盘点确认、与 MIT 分发兼容且可满足归属或源码提供义务的许可证；保留高危漏洞阻断，名单外许可证默认拒绝，不引入付费服务、遥测、额外外部网络请求或运行时依赖变更。
+- 结构守卫与文档：`scripts/check_workflows.py` 按缩进与注释感知解析 `steps:` 下依赖审查步骤的实际 `with:` 映射与块标量，支持显式映射键、内联 flow 步骤与双引号转义，忽略注释、`env:` / `run:` 等正文及其他步骤；缺少 `allow-licenses` / `fail-on-severity`、允许集合不全或含未批准许可证、`license-check` / `vulnerability-check` 被关闭、`deny-licenses` / `warn-only` / `config-file` 等未登记输入、重复键、嵌套 `uses` 伪步骤与无法可靠解析的引用均失败关闭。`CONTRIBUTING.md` 与 `docs/TECHNICAL_REFERENCE.md` 同步依赖升级核对与允许集合；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_workflows.py`（2 个工作流、3 个 checkout、9 个 action、370 个检查脚本全覆盖、矩阵自检 4 项、发布工具链自检 137 项，依赖审查步骤合成用例覆盖缺失策略失败与合法配置通过）、`scripts/check_versions.py`（`0.2.0rc1372`）、`scripts/check_release_assets.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过；未执行完整 `npm run check`、`npm run typecheck`、`npm run build` 与真实 GitHub Actions 依赖审查运行，交由本 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1372` 和 Python `0.2.0rc1372`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1371 - 2026-12-21
 
 - 固定 Python 发布工具链并记录实际解析环境（[Issue #4772](https://github.com/can4hou6joeng4/boss-harness/issues/4772)）：仓库根目录新增 `requirements-release.txt`，为 Python 3.12 发布构建固定 `build`、`pip`、`packaging`、`pyproject-hooks`、`hatchling` 与 `anthropic` / `openai` 的完整依赖闭包；`harness/pyproject.toml` 继续只声明库使用者的兼容范围。CI 的 Source build 与发布文档统一使用 `--no-deps` 安装锁定文件、`python -m pip check` 核对环境并以 `--no-isolation` 构建，避免隔离环境重新解析未固定的构建后端。
