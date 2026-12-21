@@ -1,3 +1,10 @@
+## 0.2.0-rc.1341 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1334`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1334)（提交 `091e74bbe33803066b826051e2f3937732ebf0b5`）以来的候选交付（[Issue #4925](https://github.com/can4hou6joeng4/boss-harness/issues/4925)），聚合 rc.1335–rc.1340 的用户可见修复。逐项主题：rc.1335 禁止模型端点 URL 携带并回传明文凭据；rc.1337 自动拒答失败时释放待答服务器请求槽位；rc.1338 上下文读取接受合法的非正输入预算；rc.1339 凭据脱敏覆盖 RFC `tchar` 自定义认证 scheme 与任意反斜杠层级的转义嵌套 JSON；rc.1340 修复默认会话导出的尾段泄漏。rc.1336 为 `v0.2.0-rc.1334` 发布状态同步，不计入用户可见阈值。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 发布记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支通过 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py`、`scripts/check_readme_stability.py`、`scripts/check_status_stability.py` 与 `git diff --check`；完整检查、类型检查与构建交由此 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1341` 和 Python `0.2.0rc1341`。本条是发布准备记录，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1340 - 2026-12-21
 
 - 修复默认会话导出的尾段泄漏（[Issue #4880](https://github.com/can4hou6joeng4/boss-harness/issues/4880)、[Issue #4881](https://github.com/can4hou6joeng4/boss-harness/issues/4881)）：Windows 盘符与 UNC 路径段允许内部 ASCII 撇号，`C:\Users\O'Brien\resume.pdf`、`C:/Users/O'Brien/resume.pdf` 与 `\\server\share\O'Brien\resume.pdf` 在 Markdown / JSON / HTML 默认导出中整段替换；单双引号包裹的路径保留闭合引号。环境变量赋值改为显式解析：双引号按反斜杠转义，单引号按双写单引号转义且反斜杠保持字面量；恢复 `FOO=\ncorrect-horse-battery`、`FOO=\n"correct horse battery"` 与 `ZONE\n="alpha bravo"` 换行赋值。未闭合引号只消费当前段落，单引号末尾反斜杠不吞后续正文；跨行引号闭合行上的紧贴文本首轮一次失败关闭且只计数一次。标记后的普通标点、`;keep this`、`,keep this`、`. Keep this`、中文标点、Markdown 行内代码与引号尾段保留且二次脱敏幂等，异常尾段继续整行失败关闭为单一标记。已序列化并逐字段脱敏的工具结果 JSON 不再按自由文本二次扫描，`includeToolResults=true` 时内层 JSON 仍可解析；普通正文中的 `O'Brien`、JSON / YAML 与既有无引号赋值边界保持不变。
