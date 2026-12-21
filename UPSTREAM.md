@@ -14,9 +14,17 @@
 
 - `boss_hr_greet.lid`：上游 schema 将其列为 required，但 `_EMPTY_ALLOWED_REQUIRED` 跳过 `minLength`；`recommendations.py` 的 `blank_option_names(...)` 也不包含 `lid`，因此空串会原样传给 CLI（上游 Issue #2789）。本项目将 `lid` 属性改为普通字符串、保留 required，并只在必填空白校验中豁免 `("boss_hr_greet", "lid")`；空串仍经现有 handler 作为 `--lid=` 传递，缺失 `lid` 或其它必填字段为空白时继续拒绝。
 - `httpx-only` 来源：上游 `POLICIES` 的四个来源为 `auto`、`stored-cookie`、`httpx-only`、`existing-browser`；`httpx-only` 无浏览器通道、`use_stored_credentials=False`，需要页面通道的能力返回 `BROWSER_DISABLED`。本项目把 `httpx-only` 加入 `BROWSER_SOURCE_VALUES`、启动自检提示、协议联合类型、桌面连接报告白名单与设置页标签。
-- Windows 字面量参数：上游 `cli_operation.py` 定义 `MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"`，`mcp_server.py` 的 `_boss_child_env()` 仅在 `os.name == "nt"` 时返回复制后的环境并设置该变量为 `1`；`main.py` 在该变量为 `1` 时跳过 Windows Click 的 `_expand_args`，避免 `*` / `@` 等字符被二次展开。本项目在 `BossCliTool.call` 的 `Popen` 中传入 `env=_child_env()`，非 Windows 返回 `None`，Windows 返回 `os.environ` 的独立副本并设置 `BOSS_MCP_LITERAL_ARGV=1`。
+- Windows 字面量参数：上游 `cli_operation.py` 定义 `MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"`，`mcp_server.py` 的 `_boss_child_env()` 仅在 `os.name == "nt"` 时返回复制后的环境并设置该变量为 `1`；`main.py` 在该变量为 `1` 时跳过 Windows Click 的 `_expand_args`，避免 `*` / `@` 等字符被二次展开。本项目在 `BossCliTool.call` 的 `Popen` 中传入 `env=_child_env()`；`_child_env()` 复制环境并固定 `PYTHONIOENCODING=utf-8`，Windows 另设置 `BOSS_MCP_LITERAL_ARGV=1`，见下文 Issue #4782。
 
 本地以临时假 CLI 与合成参数离线复核：`validate_arguments` 接受空串 / 纯空白 `lid`，拒绝缺失 `lid` 与非空约束字段的空白；来源解析、错误文案、协议与桌面标签包含 `httpx-only`；`_child_env` 的 Windows / 非 Windows 分支与 `Popen` 环境传递通过检查。未调用真实模型、招聘平台、账号或浏览器；Windows 上的实际 Click 参数展开未在 Windows 主机运行，仅依据固定上游源码与离线探针核对。
+
+## 中文 Windows 上游 CLI 的 UTF-8 输出（Issue #4782）
+
+对照业务上游 [`boss-agent-cli`](https://github.com/can4hou6joeng4/boss-agent-cli) MIT 固定提交 `79135a94fc7737c6fae5c13d92bab160f7f6fd55`（4.0.0）的 `src/boss_agent_cli/output.py`：`_dumps_strict_envelope()` 先按 `sys.stdout.encoding` 检查序列化后的 JSON 能否编码，只有编码失败（如 emoji）时才退回 `ensure_ascii=True`。中文 Windows 的 cp936 标准输出能编码中文，因此 JSON 信封仍以 cp936 字节写出；中文信封锁按 cp936 写出后，宿主按 UTF-8 解码会失败或出现乱码。宿主不复制上游序列化逻辑，也不放宽 UTF-8 解码边界；在 `_child_env()` 复制环境时固定 `PYTHONIOENCODING=utf-8`，让上游以 UTF-8 写标准输出，同时保留调用方的 `PYTHONUTF8` 与其他变量，不修改 `os.environ`。
+
+桌面端正式内核连接环境此前没有 `PYTHONIOENCODING`，只有启动自检设置了它；父进程若带 `cp936`，`app-client` 先展开 `process.env` 再由桌面 `env` 覆盖，故本次在正式连接环境同样固定 `PYTHONIOENCODING=utf-8`。`_child_env()` 原先仅在 Windows 返回副本并设置 `BOSS_MCP_LITERAL_ARGV=1`，其余平台返回 `None`；现在所有平台都返回固定 UTF-8 的副本，Windows 仍额外设置 `BOSS_MCP_LITERAL_ARGV=1`，保持 Issue #4743 的 Click 字面量参数行为不变。
+
+离线验证使用假上游 CLI 与合成 `cp936` / 未设置编码环境，确认 `Popen` 子进程的 `stdout_encoding` 为 UTF-8、中文输出可严格解码、`PYTHONUTF8` 与其他变量均保留，并以 `patch.object` 验证 `windows=True` 时同时设置 `BOSS_MCP_LITERAL_ARGV=1`。未在真实 Windows 主机上运行上游 CLI 或桌面端，cp936 控制台与实际 Windows 子进程环境仅由合成探针覆盖。
 
 ## Retry-After 作为最小等待时间（Issue #4742）
 
@@ -421,7 +429,7 @@ rc.394（Issue #2913）在同一组清理上补齐两处：删除前发出的队
 
 同时沿用 #1166 的 `--check` 入口与 #1166 的上游核对（Pi 的 model-registry 边界、DeepSeek Harness 的结构化启动诊断），不新增复制或依赖。
 
-适配约定：宿主连接状态新增 `startupFailed`（最近一次连接在握手完成前结束）、`wasReady`（至少完成过一次握手）与 `willRetry`（仍在自动重试预算内），不改变自动重连次数与退避。握手前失败时，主进程以与内核相同的解释器、工作目录与环境（只多 `PYTHONIOENCODING=utf-8`）运行一次 `python -m boss_harness --check`，每个失败周期一次，就绪或显式重新连接后作废；只解析 `schemaVersion: 1` 报告中有界的固定字段，无法运行时映射为固定原因（`spawn` / `exit` / `timeout` / `invalid`）。结论只经既有连接状态与通知传递，不新增 RPC，界面不展示 stderr、异常原文、端点、凭据或本机路径。自动重试预算沿用宿主既有策略，重连不重置解释器与环境变量的来源。协议与内核仍为 `0.2.0`。
+适配约定：宿主连接状态新增 `startupFailed`（最近一次连接在握手完成前结束）、`wasReady`（至少完成过一次握手）与 `willRetry`（仍在自动重试预算内），不改变自动重连次数与退避。握手前失败时，主进程以与内核相同的解释器、工作目录与环境（两者均固定 `PYTHONIOENCODING=utf-8`）运行一次 `python -m boss_harness --check`，每个失败周期一次，就绪或显式重新连接后作废；只解析 `schemaVersion: 1` 报告中有界的固定字段，无法运行时映射为固定原因（`spawn` / `exit` / `timeout` / `invalid`）。结论只经既有连接状态与通知传递，不新增 RPC，界面不展示 stderr、异常原文、端点、凭据或本机路径。自动重试预算沿用宿主既有策略，重连不重置解释器与环境变量的来源。协议与内核仍为 `0.2.0`。
 
 ## 首次安装的本地只读配置自检（Issue #1166）
 

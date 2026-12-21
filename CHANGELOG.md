@@ -1,3 +1,10 @@
+## 0.2.0-rc.1349 - 2026-12-21
+
+- 修复中文 Windows 下上游 CLI 输出编码不一致（[Issue #4782](https://github.com/can4hou6joeng4/boss-harness/issues/4782)）：`_child_env()` 现在在所有平台返回 `os.environ` 的副本并固定 `PYTHONIOENCODING=utf-8`，Windows 仍额外设置 `BOSS_MCP_LITERAL_ARGV=1`；桌面正式内核连接环境同步固定 `PYTHONIOENCODING=utf-8`，与 `startupEnv()` 一致；不修改 `os.environ`，保留调用方的 `PYTHONUTF8` 与其他变量。上游 `boss-agent-cli` 的 `_dumps_strict_envelope()` 在 cp936 下能编码中文，因此中文信封仍以 cp936 字节写出；宿主按 UTF-8 严格解码会失败或出现乱码，固定编码后上游以 UTF-8 写标准输出。
+- 回归与文档：`scripts/check_boss_cli_call.py` 扩至 156 项结构 / 121 项行为，`scripts/check_harness_tools.py` 扩至 107 个行为场景，`scripts/check_dev_state_dir.py` 扩至 17 项结构，均覆盖父环境 cp936、未设置编码、保留 `PYTHONUTF8`、不写回父环境、真实 `Popen` 严格 UTF-8 解码中文与 Windows 标记；同步 `docs/TECHNICAL_REFERENCE.md` 与 `UPSTREAM.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_boss_cli_call.py`（156 项结构 / 121 项行为）、`scripts/check_harness_tools.py`（107 个行为场景）、`scripts/check_dev_state_dir.py`（17 项结构）、`scripts/check_docs_links.py`、`scripts/check_versions.py`（`0.2.0rc1349`）与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用合成 `cp936` / 未设置编码环境与离线探针，未在真实 Windows 主机上运行上游 CLI 或桌面端。
+- 源码候选更新为 npm `0.2.0-rc.1349` 和 Python `0.2.0rc1349`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1348 - 2026-12-21
 
 - 修复启动恢复遇到非字符串回合状态时中断整个恢复流程（[Issue #4796](https://github.com/can4hou6joeng4/boss-harness/issues/4796)）：恢复循环不再把列表、对象、数字、布尔、`null` 或缺失状态直接用于 `_TERMINAL` 集合判断；原记录保留在只追加日志中供诊断，并追加 `status="error"` / `failureCode="TURN_STATUS_INVALID"` 终态，阶段按 `error` / `terminalStateRecovered` / `closed` 收尾。畸形状态不会落入可续接的 `interrupted`，遗留运行中条目与审批仍按既有规则失效结算，排序靠后的健康会话继续恢复。

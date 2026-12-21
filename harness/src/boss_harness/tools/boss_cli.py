@@ -227,13 +227,14 @@ def resolve_browser_source_override(value: str | None = None) -> str | None:
     return normalized
 
 
-def _child_env(windows: bool | None = None) -> dict[str, str] | None:
-    """Windows 下告知上游跳过 Click 的控制台参数展开，保持 argv 字面量。"""
+def _child_env(windows: bool | None = None) -> dict[str, str]:
+    """复制环境并固定上游输出为 UTF-8；Windows 另保持 Click 参数字面量。"""
     if windows is None:
         windows = os.name == "nt"
-    if not windows:
-        return None
-    return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"}
+    child_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    if windows:
+        child_env[MCP_LITERAL_ARGV_ENV] = "1"
+    return child_env
 
 
 _HERE = Path(__file__).resolve()

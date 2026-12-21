@@ -150,10 +150,12 @@ BINARY_FRAGMENTS = (
 )
 CHILD_ENV_FRAGMENTS = (
     'MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"',
-    "def _child_env(windows: bool | None = None) -> dict[str, str] | None:",
+    "def _child_env(windows: bool | None = None) -> dict[str, str]:",
     'if windows is None:\n        windows = os.name == "nt"',
-    "if not windows:",
-    'return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"}',
+    'child_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}',
+    "if windows:",
+    'child_env[MCP_LITERAL_ARGV_ENV] = "1"',
+    "return child_env",
     "env=_child_env()",
 )
 EMPTY_REQUIRED_FRAGMENTS = (
@@ -736,19 +738,42 @@ def _behavior_checks() -> int:
         else:
             os.environ[BROWSER_SOURCE_ENV] = previous
 
-    checked += _expect_value(_child_env(windows=False), None, "非 Windows 子进程不设置字面量环境")
-    with mock.patch.dict(os.environ, {"BOSS_HARNESS_PROBE": "keep", MCP_LITERAL_ARGV_ENV: "0"}):
-        child_env = _child_env(windows=True)
-        copied = child_env if isinstance(child_env, dict) else {}
+    with mock.patch.dict(os.environ, {
+        "PYTHONIOENCODING": "cp936", "PYTHONUTF8": "0",
+        "BOSS_HARNESS_PROBE": "keep", MCP_LITERAL_ARGV_ENV: "0",
+    }):
+        posix_env = _child_env(windows=False)
+        windows_env = _child_env(windows=True)
         checked += _expect_value(
-            (type(child_env), child_env is not os.environ, copied.get("BOSS_HARNESS_PROBE"),
-             copied.get(MCP_LITERAL_ARGV_ENV)),
-            (dict, True, "keep", "1"), "Windows 子进程复制环境并设置字面量参数标记")
-        if isinstance(child_env, dict):
-            child_env["BOSS_HARNESS_PROBE"] = "changed"
+            (type(posix_env), posix_env is not os.environ,
+             posix_env.get("PYTHONIOENCODING"), posix_env.get("PYTHONUTF8"),
+             posix_env.get("BOSS_HARNESS_PROBE"), posix_env.get(MCP_LITERAL_ARGV_ENV)),
+            (dict, True, "utf-8", "0", "keep", "0"),
+            "非 Windows 子进程复制环境并固定 UTF-8 编码")
         checked += _expect_value(
-            (os.environ.get("BOSS_HARNESS_PROBE"), os.environ.get(MCP_LITERAL_ARGV_ENV)),
-            ("keep", "0"), "Windows 子进程环境不修改原环境")
+            (type(windows_env), windows_env is not os.environ,
+             windows_env.get("PYTHONIOENCODING"), windows_env.get("PYTHONUTF8"),
+             windows_env.get("BOSS_HARNESS_PROBE"), windows_env.get(MCP_LITERAL_ARGV_ENV)),
+            (dict, True, "utf-8", "0", "keep", "1"),
+            "Windows 子进程复制环境、固定 UTF-8 并设置字面量参数标记")
+        posix_env["BOSS_HARNESS_PROBE"] = "changed"
+        windows_env["BOSS_HARNESS_PROBE"] = "changed"
+        checked += _expect_value(
+            (os.environ.get("PYTHONIOENCODING"), os.environ.get("PYTHONUTF8"),
+             os.environ.get("BOSS_HARNESS_PROBE"), os.environ.get(MCP_LITERAL_ARGV_ENV)),
+            ("cp936", "0", "keep", "0"), "子进程环境副本不修改原环境")
+    with mock.patch.dict(os.environ, {"BOSS_HARNESS_PROBE": "keep"}):
+        for name in ("PYTHONIOENCODING", "PYTHONUTF8", MCP_LITERAL_ARGV_ENV):
+            os.environ.pop(name, None)
+        unset_posix = _child_env(windows=False)
+        unset_windows = _child_env(windows=True)
+        checked += _expect_value(
+            (unset_posix.get("PYTHONIOENCODING"), unset_posix.get("PYTHONUTF8"),
+             unset_posix.get(MCP_LITERAL_ARGV_ENV),
+             unset_windows.get("PYTHONIOENCODING"), unset_windows.get("PYTHONUTF8"),
+             unset_windows.get(MCP_LITERAL_ARGV_ENV), "PYTHONIOENCODING" in os.environ),
+            ("utf-8", None, None, "utf-8", None, "1", False),
+            "未设置编码环境时子进程仍固定 UTF-8")
 
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
@@ -968,7 +993,7 @@ def main() -> int:
         f"bundle 保留 {bundle} 项审批投影、工具子进程 {shell} 项 shell 边界、"
         f"{data_dir} 项数据目录规范化与 {binary} 项业务 CLI 路径规范化、"
         f"{output_limits} 项输出上限与有界读取防护、"
-        f"{child_env} 项 Windows 字面量参数环境边界与 {empty_required} 项空 lid 豁免完整、"
+        f"{child_env} 项 Windows 字面量参数与 UTF-8 编码环境边界与 {empty_required} 项空 lid 豁免完整、"
         f"{scenarios} 个行为场景"
     )
     return 0
