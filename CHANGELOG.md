@@ -1,3 +1,9 @@
+## 0.2.0-rc.1421 - 2026-12-21
+
+- 同步 [`v0.2.0-rc.1417`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1417) 实际预发布状态（发布准备 [PR #4973](https://github.com/can4hou6joeng4/boss-harness/pull/4973)，滚动记录 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1410` 聚合的 5 次用户可见候选（`rc.1412`–`rc.1416`：补充 Electron 运行时安装失败的重试与停止条件、流式模型请求区分停顿超时与总时限、会话导出脱敏 JSON 形式的平台凭据、忽略本地测试材料目录、澄清供应商配置错误提示的自动选择口径；rc.1411 为发布后状态同步不计入）、annotated tag 对象 `393f8420f9a3e68c70ebeec051f3e9b181f0cf46` 与发布提交 `71364a161bf8d3a531f19ef8f5119f8d7a2448ae`、wheel 477337 字节 SHA-256 `fda64002…fd0a` 与 sdist 435392 字节 SHA-256 `4d240738…cd914` 的回下载校验（`shasum -a 256 -c SHA256SUMS.txt` 全部通过）、隔离 HOME 安装后 `--check --provider none --format json` 返回 `ok=true`，以及发布提交主干 Build 与 update-pip-graph 的成功状态。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_versions.py`、`scripts/check_status_stability.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未重新执行真实 Electron、真实模型、真实招聘 CLI / 平台、Windows / Linux 整机或独立安装包验收；npm / PyPI 与第三方社区发送未执行。
+- 源码候选更新为 npm `0.2.0-rc.1421` 和 Python `0.2.0rc1421`。本条为发布后状态同步记录，不代表新的预发布；不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1420 - 2026-12-21
 
 - 工具定义支持逐工具协作期限与结构化超时结算（[Issue #4851](https://github.com/can4hou6joeng4/boss-harness/issues/4851)）：此前 `ToolDefinition`（`harness/src/boss_harness/tool_bundle.py`）没有任何期限字段，`tools/boss_cli.py` 只在适配器内部用固定 120 秒兜底，嵌入方自行注册的工具 handler 没有统一的逐工具期限、取消信号与超时终态，慢工具只能各实现各的，模型也拿不到一致的可诊断结果。现在 `ToolDefinition` 增加可选、经校验的 `cooperation_deadline_seconds`（正秒数、含小数、上限 86400，非法取值抛 `ValueError`），未声明的工具保持无期限、不设全局默认，招聘工具与现有调用方兼容；该字段不进入 `ToolSpec` / schema，对模型不可见，`ToolRegistry.tool_deadlines()` 以与 `execution_modes()` 同款的显式映射注入执行器。
