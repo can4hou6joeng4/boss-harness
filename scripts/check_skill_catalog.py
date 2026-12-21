@@ -518,8 +518,8 @@ def _behavior_checks() -> int:
         user_catalog = SkillCatalog(root, user_root=user_link, workspace=workspace)
         user_ids = [item["id"] for item in user_catalog.list() if item.get("user")]
         checked += _expect_value("user-skill" in user_ids, True, "只读根符号链接可读")
-        checked += _expect_value(user_catalog.readonly_root("user"), user_link,
-                                 "只读根回报")
+        checked += _expect_value(user_catalog.readonly_root("user"), real_user.resolve(),
+                                 "只读根回报解析后的真实目录")
 
         # 只读来源根允许符号链接，但其技能目录仍拒绝符号链接且不读取外部目标。
         external_user_skill = _make_skill(

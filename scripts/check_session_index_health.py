@@ -257,7 +257,8 @@ def _kernel_checks() -> tuple[int, dict]:
     with tempfile.TemporaryDirectory() as directory, _clean_environment():
         server = JsonRpcServer()
         server._out = io.StringIO()
-        service = ApplicationService(server, Path(directory), ModelConfig(provider="none", model="none"), None)
+        state = Path(directory) / "state"
+        service = ApplicationService(server, state, ModelConfig(provider="none", model="none"), None)
         try:
             service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
                                    "protocolVersion": "0.2.0"})

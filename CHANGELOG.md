@@ -1,3 +1,9 @@
+## 0.2.0-rc.1365 - 2026-12-21
+
+- 用户级技能根必须位于可信私有目录（[Issue #4770](https://github.com/can4hou6joeng4/boss-harness/issues/4770)）：`ApplicationService` 在 `StateDirectoryOwner` 规范化并锁定状态目录后，以真实绝对路径的上级目录推导 `skills`；会话、快照、附件、设置与技能扫描共用同一真实路径。只含一个目录分量的相对状态目录会映射到当前目录 `skills`，现在以固定说明拒绝；带私有父目录的相对路径、显式 `--state-dir .` 与默认目录按规范化父目录处理；状态目录名为 `skills` 或与技能根重合时拒绝。`SkillCatalog` 在保存 `user_root` 前经 `resolve_trusted_user_skill_root()` 解析符号链接并核对真实父目录与已存在根目录：两者必须由当前用户拥有、不能允许组或其他用户写入，且不能带可检测的扩展 ACL；共享 sticky 目录、他人所有、所有者不可确认、平台能力缺失、根目录为普通文件或不安全链接目标均 fail closed，错误文案不含外部绝对路径或目录名，并提示改用私有状态目录或修复所有权、权限与 ACL。
+- 验证：定向执行 `scripts/check_versions.py`（`0.2.0rc1365`）、`scripts/check_private_files.py`（87 项）、`scripts/check_skills.py`、`scripts/check_skill_sources.py`、`scripts/check_application_context.py`、`scripts/check_application_writes.py`、`scripts/check_docs_links.py` 与 `git diff origin/main --check`。
+- 源码候选更新为 npm `0.2.0-rc.1365` 和 Python `0.2.0rc1365`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1364 - 2026-12-21
 
 - 内联确认取消后保持可预测键盘焦点（[Issue #4824](https://github.com/can4hou6joeng4/boss-harness/issues/4824)）：`BranchDialog` 分支确认的「取消」、`HomeView` 建议替换 / 模板确认的「取消」与 `AppShell` 工作区离开确认的「继续编辑」「知道了」此前只清空待确认状态，按钮随确认条卸载后焦点落到 `body`。现在共用 `useInlineConfirmFocus()` 在确认条打开（含待确认类型切换）时记录原触发控件，仅在焦点落回 `body`、已断开或仍在已卸载确认条内时结算：可用触发控件优先；触发控件已随导航卸载时，分支弹窗回到刷新入口、首页回到输入框、技能页回到工作区说明编辑区；用户已把焦点移到其它有效控件时不抢占。不改离开保护、草稿替换、分支切换或确认后的业务状态。

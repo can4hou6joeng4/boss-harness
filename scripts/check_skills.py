@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RESOURCES = "harness/src/boss_harness/resources.py"
 WORKSPACE_FS = "harness/src/boss_harness/workspace_fs.py"
 RPC = "harness/src/boss_harness/rpc.py"
+APPLICATION = "harness/src/boss_harness/application.py"
+PRIVATE_FILES = "harness/src/boss_harness/private_files.py"
 CONSTANTS = (
     "MAX_SKILL_BYTES",
     "MAX_SKILL_DESCRIPTORS",
@@ -54,6 +56,15 @@ PROJECTION_FRAGMENTS = (
     'descriptor["name"] = name[:cls.MAX_SKILL_NAME_CHARS]',
     'descriptor["description"] = description[:cls.MAX_SKILL_DESCRIPTION_CHARS]',
     "problems[:self.MAX_SKILL_DESCRIPTORS]",
+)
+USER_ROOT_FRAGMENTS = (
+    "self.state_dir = self._owner.root",
+    "user_root=_user_skills_root(",
+    "self.state_dir, requested_state_dir=state_dir)",
+    "resolve_trusted_user_skill_root(user_root)",
+    "not metadata.st_mode & 0o022",
+    "USER_SKILL_ROOT_UNTRUSTED",
+    "USER_SKILL_ROOT_UNSUPPORTED",
 )
 FORBIDDEN_ENUMERATION = re.compile(r"\.(?:glob|rglob|iterdir)\(")
 
@@ -102,6 +113,8 @@ def _int_expression(node: ast.expr, values: dict[str, ast.expr],
 def check_skills() -> tuple[int, int, int]:
     text = _read(RESOURCES)
     filesystem = _read(WORKSPACE_FS)
+    application = _read(APPLICATION)
+    private_files = _read(PRIVATE_FILES)
     values = _assigned(_parse(RESOURCES))
     constants: dict[str, int] = {}
     for name in CONSTANTS:
@@ -131,6 +144,11 @@ def check_skills() -> tuple[int, int, int]:
     for fragment in PROJECTION_FRAGMENTS:
         if fragment not in text:
             raise ValueError(f"resources.py 的技能投影缺少：{fragment}")
+    for fragment in USER_ROOT_FRAGMENTS:
+        if fragment not in application and fragment not in private_files and fragment not in text:
+            raise ValueError(f"用户级技能根信任边界缺少：{fragment}")
+    if re.search(r"\bstate_dir\s*\.parent\s*/", application):
+        raise ValueError("ApplicationService 不得从未规范化的状态目录推导用户级技能根")
     start = text.find("class SkillCatalog:")
     if start < 0:
         raise ValueError("resources.py 缺少 SkillCatalog")
@@ -142,7 +160,7 @@ def check_skills() -> tuple[int, int, int]:
     for fragment in ("self.root /", "_read_bounded", "os.path.islink", "os.islink"):
         if fragment in catalog:
             raise ValueError(f"SkillCatalog 不得按路径读取：{fragment}")
-    return (len(constants), len(READ_FRAGMENTS) + len(SCAN_FRAGMENTS),
+    return (len(constants), len(READ_FRAGMENTS) + len(SCAN_FRAGMENTS) + len(USER_ROOT_FRAGMENTS),
             len(PROJECTION_FRAGMENTS) + len(FS_FRAGMENTS))
 
 
@@ -152,7 +170,7 @@ def main() -> int:
     except ValueError as error:
         print(f"工作区技能边界核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"工作区技能边界一致：{constants} 个常量、{guards} 项读取 / 枚举防护、"
+    print(f"工作区技能边界一致：{constants} 个常量、{guards} 项读取 / 枚举 / 根信任防护、"
           f"{projections} 项投影上限")
     return 0
 
