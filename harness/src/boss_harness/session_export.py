@@ -107,17 +107,14 @@ _URL_USERINFO = re.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)[^\[\]/\
 # Any UPPER_CASE assignment key, with or without an underscore.
 # 引号值内的反斜杠转义（含 `\"` / `\'`）属于同一个值；否则会在转义引号处提前闭合。
 # 赋值只匹配 key 与 =，值由 _redact_env_value() 按引号 / 标记 / 普通 token 显式解析。
-_HSPACE = r"[^\S\r\n]*"
-_NEWLINE = r"(?:\r\n|\n|\r)"
 _ENV_ASSIGNMENT = re.compile(
-    rf"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{{2,}}){_HSPACE}"
-    rf"(?:{_NEWLINE}{_HSPACE})?={_HSPACE}(?:{_NEWLINE}{_HSPACE})?")
+    r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,})\s*=\s*")
 _SENSITIVE_ENV = re.compile(r"(?i)(key|token|secret|password|passwd|cookie|auth|credential|session)")
 # 路径段允许括号、方括号与撇号（`/Users/a (机密)/b.pdf`、`O'Brien`、`[2024]`），
 # 否则脱敏会在标点处提前结束，把剩余目录与文件名原样留在导出里。
 # 撇号与括号只会让匹配更长（脱敏更保守），不会让既有匹配变短。
-_PATH_CHAR = r"[^\s/\\\"`<>|{}，。；：、！？《》“”‘’,;.:!?']"
-_PATH_SEGMENT = rf"(?:{_PATH_CHAR}|'(?={_PATH_CHAR})|\.(?={_PATH_CHAR}))+"
+_PATH_CHAR = r"[^\s/\\\"`<>|{}，。；：、！？《》“”‘’']"
+_PATH_SEGMENT = rf"(?:{_PATH_CHAR}|'+{_PATH_CHAR})+"
 # 常见单段系统根路径。通用分支要求至少两段，避免把正文中的 `/help` 当成路径；
 # 单段根目录（如 `/etc`）单独识别。
 _ROOT_NAMES = ("Applications", "Library", "System", "Users", "Volumes", "bin", "boot",
@@ -127,8 +124,8 @@ _SINGLE_SEGMENT_PATH = re.compile(
     r"(?<![A-Za-z0-9_:/.~-])/(?:" + "|".join(_ROOT_NAMES) + r")(?![A-Za-z0-9_/-])")
 # 中文紧邻路径（`配置见/etc`）也应匹配，因此禁止位只看 ASCII 标识符字符；
 # URL、分数与 `and/or` 这类斜杠词仍由前一位字母或数字挡住。
-_WIN_CHAR = r"[^\s\\/:*?\"<>|',;.!]"
-_WIN_SEGMENT = rf"(?:{_WIN_CHAR}|'(?={_WIN_CHAR})|\.(?={_WIN_CHAR}))+"
+_WIN_CHAR = r"[^\s\\/:*?\"<>|']"
+_WIN_SEGMENT = rf"(?:{_WIN_CHAR}|'+{_WIN_CHAR})+"
 _ABSOLUTE_PATH = re.compile(
     rf"file://(?:/{_PATH_SEGMENT})+/?"
     rf"|\\\\{_WIN_SEGMENT}\\{_WIN_SEGMENT}(?:\\{_WIN_SEGMENT})*"

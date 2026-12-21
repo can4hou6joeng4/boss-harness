@@ -1,3 +1,10 @@
+## 0.2.0-rc.1341 - 2026-12-21
+
+- 修复 rc.1340 引入的导出脱敏回归（[Issue #4927](https://github.com/can4hou6joeng4/boss-harness/issues/4927)）：路径段字符集此前收窄为排除 `, ; : ! ? '` 与点号，`/Users/alice/My,Secret/resume.pdf`、`/Users/alice/../secret/resume.pdf`、`C:\Users\alice\My,Secret\resume.pdf`、`/Users/alice/O''Brien/resume.pdf` 等会在标点或上级目录处提前截断，尾段原样进入 Markdown / JSON / HTML 默认导出；环境变量赋值只允许 `=` 前后各一个换行，`FOO=\n\nSENTINEL_ENV` 与 `FOO\n\n=SENTINEL_ENV` 不再被脱敏。现在路径段恢复 `, ; : ! ?`、点号与连续撇号（撇号后仍须紧跟路径字符，闭合引号不被吞），环境变量赋值恢复 `=` 两侧任意空白与换行；Windows / UNC 撇号路径与转义引号赋值修复保持不变。对“路径后接 ASCII 标点与普通正文”无法与路径内部标点可靠区分的情况采用保守口径，整段到空白处一并替换（中文标点、Markdown 反引号与已有脱敏标记的尾段保留不变），二次脱敏仍幂等。
+- 回归与文档：`scripts/check_export_privacy.py` 扩至 445 项，新增路径内部 `, ; : ! ?`、`..`、`O''Brien`、Windows 对应样例与多换行环境变量赋值的单测及三格式端到端对齐；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_export_privacy.py`（445 项）、`scripts/check_export_markdown.py`（199 项）、`scripts/check_export_json.py`（79 项）、`scripts/check_export_html.py`（117 项）、`scripts/check_secret.py`（565 项）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用合成路径、环境变量文本与临时目录，未访问真实模型、招聘平台或真实用户会话。
+- 源码候选更新为 npm `0.2.0-rc.1341` 和 Python `0.2.0rc1341`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1340 - 2026-12-21
 
 - 修复默认会话导出的尾段泄漏（[Issue #4880](https://github.com/can4hou6joeng4/boss-harness/issues/4880)、[Issue #4881](https://github.com/can4hou6joeng4/boss-harness/issues/4881)）：Windows 盘符与 UNC 路径段允许内部 ASCII 撇号，`C:\Users\O'Brien\resume.pdf`、`C:/Users/O'Brien/resume.pdf` 与 `\\server\share\O'Brien\resume.pdf` 在 Markdown / JSON / HTML 默认导出中整段替换；单双引号包裹的路径保留闭合引号。环境变量赋值改为显式解析：双引号按反斜杠转义，单引号按双写单引号转义且反斜杠保持字面量；恢复 `FOO=\ncorrect-horse-battery`、`FOO=\n"correct horse battery"` 与 `ZONE\n="alpha bravo"` 换行赋值。未闭合引号只消费当前段落，单引号末尾反斜杠不吞后续正文；跨行引号闭合行上的紧贴文本首轮一次失败关闭且只计数一次。标记后的普通标点、`;keep this`、`,keep this`、`. Keep this`、中文标点、Markdown 行内代码与引号尾段保留且二次脱敏幂等，异常尾段继续整行失败关闭为单一标记。已序列化并逐字段脱敏的工具结果 JSON 不再按自由文本二次扫描，`includeToolResults=true` 时内层 JSON 仍可解析；普通正文中的 `O'Brien`、JSON / YAML 与既有无引号赋值边界保持不变。
