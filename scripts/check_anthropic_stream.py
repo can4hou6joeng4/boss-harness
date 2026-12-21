@@ -289,6 +289,17 @@ DEADLINE = (
     "        except StreamAborted:",
     "        except StreamPumpCapacityExceeded:",
 )
+STALL = (
+    "        except StreamStalled as exc:",
+    "                retryable = pump.worker_done",
+    "                self._last_error_retryable = retryable",
+    '                    anthropic_error_info(None, source="transport_error", retryable=retryable,',
+    "                                         transport_error=exc))",
+    '                detail = "" if retryable else "；后台清理未确认，已保留传输额度"',
+    '                                  error=f"模型请求连续 {self._stream_stall_timeout} 秒无输出，判定为停滞{detail}",',
+    "                                  error_info=error_info)",
+    "            return",
+)
 ERRORS = (
     "        except anthropic.APIConnectionError as exc:",
     "        except SDK_TRANSPORT_ERRORS as exc:",
@@ -338,6 +349,7 @@ FINISH_ORDER = (
     '        yield StreamEvent(type="done", reason=mapped_stop_reason, message=message)',
 )
 EXCEPTION_ORDER = (
+    "        except StreamStalled as exc:",
     "        except StreamDeadlineExceeded:",
     "        except StreamAborted:",
     "        except StreamPumpCapacityExceeded:",
@@ -412,6 +424,7 @@ PROBES = (
     ("tool_finish", TOOL_FINISH),
     ("usage", USAGE),
     ("deadline", DEADLINE),
+    ("stall", STALL),
     ("errors", ERRORS),
     ("request_path", REQUEST_PATH),
 )
@@ -603,7 +616,7 @@ def _request(**overrides) -> ModelRequest:
 
 
 def _run(events: list, *, fallback: bool = False, abort: bool = False,
-         gate=None, gate_after: int = 0, timeout: int = 120,
+         gate=None, gate_after: int = 0, timeout: int = 120, stall: int = 120,
          request: ModelRequest | None = None, cache: bool | None = None) -> tuple:
     _FakeAsyncAnthropic.holder.clear()
     _FakeAsyncAnthropic.holder.update(events=events, gate=gate, gate_after=gate_after)
@@ -613,7 +626,8 @@ def _run(events: list, *, fallback: bool = False, abort: bool = False,
         options = {} if cache is None else {"prompt_cache": cache}
         provider = anthropic_provider.AnthropicProvider(
             ModelConfig(provider="anthropic", model="m1", api_key=Secret("k"),
-                        server_side_fallback=fallback, request_timeout_seconds=timeout, **options))
+                        server_side_fallback=fallback, request_timeout_seconds=timeout,
+                        stream_stall_timeout=stall, **options))
         if abort:
             provider._abort_requested = True
         result = list(provider._stream_once(request or _request()))
@@ -1031,7 +1045,29 @@ def _terminal_checks() -> int:
     checked += _expect_value(_last_error(result).reason, "error", "总时限错误原因")
     checked += _expect_value(_last_error(result).error.startswith("模型请求超过 1 秒总时限"), True,
                              "总时限错误文案")
-
+    # 停滞与总时限分开：停滞先到报「连续 N 秒无输出」，诊断按传输错误保留 provider。
+    stalled_provider, result = _run([_message_start(1)], gate=asyncio.Event(), gate_after=0,
+                                    timeout=60, stall=1)
+    checked += _expect_value(_last_error(result).reason, "error", "停滞错误原因")
+    stalled_message = _last_error(result).error
+    checked += _expect_value(stalled_message, "模型请求连续 1 秒无输出，判定为停滞", "停滞错误文案")
+    checked += _expect_value(
+        (stalled_provider._last_error_retryable, _last_error(result).error_info.provider,
+         _last_error(result).error_info.source, _last_error(result).error_info.retryable),
+        (True, "anthropic", "transport_error", True), "停滞诊断与重试标记")
+    stalled_pump = stalled_provider._last_pump
+    checked += _expect_value(stalled_pump is not None and stalled_pump.worker_done, True,
+                             "停滞错误路径泵收尾")
+    # 停滞先到但已请求取消：仍收敛为取消终态，不带停滞诊断。
+    aborted_provider, result = _run([_message_start(1)], gate=asyncio.Event(), gate_after=0,
+                                    timeout=60, stall=1, abort=True)
+    checked += _expect_value(
+        (_last_error(result).reason, _last_error(result).error),
+        ("aborted", "请求已取消"), "停滞与取消竞争")
+    checked += _expect_value(aborted_provider._last_error_retryable, False, "停滞取消不重试")
+    aborted_pump = aborted_provider._last_pump
+    checked += _expect_value(aborted_pump is not None and aborted_pump.worker_done, True,
+                             "停滞取消错误路径泵收尾")
     provider, _ = _run([_ApiStatusError("过载", status_code=529,
                                         body={"type": "error", "error": {"type": "overloaded_error",
                                                                           "message": "过载"}})])
@@ -1716,6 +1752,44 @@ def _lifecycle_checks() -> int:
 
 def _retry_stream_checks() -> int:
     checked = 0
+    # 停滞与总时限在 `_stream` 的对外口径：后台清理未确认时保留传输额度并停止自动重试，
+    # 只发一次请求、不等待、不耗共享恢复预算。
+    for stall, timeout, label, message in (
+            (1, 60, "停滞", "模型请求连续 1 秒无输出，判定为停滞"),
+            (120, 2, "总时限", "模型请求超过 2 秒总时限")):
+        _FakeAsyncAnthropic.holder.clear()
+        # 每次尝试都在首个事件后停滞：假流在发出 gate_after 个事件后等待 gate。
+        _FakeAsyncAnthropic.holder.update(events=[_message_start(1)],
+                                          gate=asyncio.Event(), gate_after=0, requests=0)
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-api-key"}, clear=False):
+            os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
+            provider = anthropic_provider.AnthropicProvider(
+                ModelConfig(provider="anthropic", model="m1", api_key=Secret("k"),
+                            request_timeout_seconds=timeout,
+                            stream_stall_timeout=stall))
+            waits: list[float | None] = []
+
+            def no_wait(timeout: float | None = None) -> bool:
+                waits.append(timeout)
+                return False
+
+            provider._abort_event.wait = no_wait
+            budget = _TrackingBudget(3)
+            with redirect_stderr(io.StringIO()):
+                events = list(provider.stream(_request(recovery_budget=budget)))
+        checked += _expect_value(
+            (_types(events), _FakeAsyncAnthropic.holder["requests"], len(waits)),
+            (["start", "retry_start", "retry_end", "error"], 2, 1), label + "首个输出前重试一次")
+        checked += _expect_value(_types(events)[:2], ["start", "retry_start"],
+                                 label + "重试事件顺序")
+        retry_start = next(event for event in events if event.type == "retry_start")
+        checked += _expect_value(retry_start.error, message, label + "重试说明文案")
+        final_error = _last_error(events)
+        checked += _expect_value(
+            (final_error.reason,
+             final_error.error_info.retryable if final_error.error_info else None,
+             budget.remaining, budget.reserve_calls),
+            ("error", None, 2, 1), label + "重试消耗一次恢复预算")
     for label, headers, raw in (
         ("60", {"retry-after": "60"}, "60"),
         ("8.001", {"retry-after": "8.001"}, "8.001"),

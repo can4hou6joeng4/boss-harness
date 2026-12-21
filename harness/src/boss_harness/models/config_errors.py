@@ -8,6 +8,7 @@ ModelConfigErrorCode = Literal[
     "MODEL_PROVIDER_UNKNOWN",
     "MODEL_MAX_TOKENS_INVALID",
     "MODEL_REQUEST_TIMEOUT_INVALID",
+    "MODEL_STREAM_STALL_TIMEOUT_INVALID",
     "MODEL_SERVER_FALLBACK_INVALID",
     "MODEL_PROMPT_CACHE_INVALID",
     "MODEL_ENDPOINT_MISSING",
@@ -32,6 +33,10 @@ _DIAGNOSTICS: dict[ModelConfigErrorCode, tuple[str, str]] = {
     "MODEL_REQUEST_TIMEOUT_INVALID": (
         "模型请求总时限必须是 1 到 3600 的整数秒。",
         "将 BOSS_HARNESS_MODEL_REQUEST_TIMEOUT_SECONDS 设为 1 到 3600 的整数，或取消设置以使用默认值。",
+    ),
+    "MODEL_STREAM_STALL_TIMEOUT_INVALID": (
+        "模型流式请求的停滞时限必须是 1 到 3600 的整数秒。",
+        "将 BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS 设为 1 到 3600 的整数，或取消设置以使用默认值。",
     ),
     "MODEL_SERVER_FALLBACK_INVALID": (
         "服务端回退开关的取值无法识别。",

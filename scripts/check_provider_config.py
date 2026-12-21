@@ -32,7 +32,9 @@ from boss_harness.models.provider import (  # noqa: E402
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
     DEFAULT_MODEL_REQUEST_TIMEOUT_SECONDS,
+    DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS,
     MAX_MODEL_REQUEST_TIMEOUT_SECONDS,
+    MAX_MODEL_STREAM_STALL_TIMEOUT_SECONDS,
     _EXPLICIT_PROVIDERS,
     _FIRST_PARTY_HOST,
     _MAX_BASE_URL,
@@ -47,6 +49,7 @@ from boss_harness.models.provider import (  # noqa: E402
     _prompt_cache,
     _request_timeout_seconds,
     _server_side_fallback,
+    _stream_stall_timeout,
     has_anthropic_credential,
     resolve_config,
 )
@@ -88,6 +91,20 @@ TIMEOUT_FRAGMENTS = (
     'except ValueError:\n        raise ModelConfigError("MODEL_REQUEST_TIMEOUT_INVALID") from None',
     'if not 1 <= seconds <= MAX_MODEL_REQUEST_TIMEOUT_SECONDS:\n'
     '        raise ModelConfigError("MODEL_REQUEST_TIMEOUT_INVALID")',
+)
+STALL_TIMEOUT_FRAGMENTS = (
+    "DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS = 120",
+    "MAX_MODEL_STREAM_STALL_TIMEOUT_SECONDS = 3600",
+    'raw = (env.get("BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS") or "").strip()',
+    "if not raw:\n        return DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS",
+    'if _ASCII_INT.fullmatch(raw) is None:\n'
+    '        raise ModelConfigError("MODEL_STREAM_STALL_TIMEOUT_INVALID")',
+    'except ValueError:\n'
+    '        raise ModelConfigError("MODEL_STREAM_STALL_TIMEOUT_INVALID") from None',
+    'if not 1 <= seconds <= MAX_MODEL_STREAM_STALL_TIMEOUT_SECONDS:\n'
+    '        raise ModelConfigError("MODEL_STREAM_STALL_TIMEOUT_INVALID")',
+    "stream_stall_timeout: int = DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS",
+    "stream_stall_timeout=_stream_stall_timeout(env),",
 )
 BASE_URL_FRAGMENTS = (
     "_MAX_BASE_URL = 2048",
@@ -363,6 +380,26 @@ def _model_env_checks() -> int:
         checked += _expect_code(
             lambda raw=raw: _request_timeout_seconds({timeout_name: raw}),
             "MODEL_REQUEST_TIMEOUT_INVALID", f"时限非法 {raw!r}", absent=absent)
+    # 停滞时限：未设置与纯空白取默认 120，1 与 3600 在界内，越界与非法写法不回显原文。
+    checked += _expect_value(
+        (DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS, MAX_MODEL_STREAM_STALL_TIMEOUT_SECONDS),
+        (120, 3600), "停滞时限默认常量")
+    stall_name = "BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS"
+    checked += _expect_value(_stream_stall_timeout({}),
+                             DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS, "停滞时限缺省")
+    for raw in ("", "   "):
+        checked += _expect_value(_stream_stall_timeout({stall_name: raw}),
+                                 DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS,
+                                 f"停滞时限空白 {raw!r}")
+    checked += _expect_value((_stream_stall_timeout({stall_name: " 1 "}),
+                              _stream_stall_timeout({stall_name: "120"}),
+                              _stream_stall_timeout({stall_name: "3600"})),
+                             (1, 120, 3600), "停滞时限取值")
+    for raw, absent in (("0", None), ("3601", "3601"), ("-5", "-5"), ("later", "later"),
+                        ("\U00010D44", None), ("４", None)):
+        checked += _expect_code(
+            lambda raw=raw: _stream_stall_timeout({stall_name: raw}),
+            "MODEL_STREAM_STALL_TIMEOUT_INVALID", f"停滞时限非法 {raw!r}", absent=absent)
     # 输出上限：未设置与纯空白取默认，去掉首尾空白后按正整数解析，错误不回显原文。
     tokens_name = "BOSS_HARNESS_MAX_TOKENS"
     checked += _expect_value(_max_tokens({}), DEFAULT_MAX_TOKENS, "上限缺省")
@@ -398,6 +435,13 @@ def _model_env_checks() -> int:
     checked += _expect_value(has_anthropic_credential(
         {"ANTHROPIC_API_KEY": "  ", "ANTHROPIC_AUTH_TOKEN": " "}), False, "Anthropic 全空白")
     return checked
+
+
+def _default_model_env(openai_env: dict[str, str], directory: str) -> dict[str, str]:
+    """缺省模型解析用的 OpenAI 环境：指向不存在的 Codex 文件，走默认模型。"""
+    return {**openai_env,
+            "BOSS_HARNESS_CODEX_CONFIG": str(Path(directory) / "missing.toml"),
+            "BOSS_HARNESS_MODEL": "", "BOSS_HARNESS_OPENAI_MODEL": ""}
 
 
 def _resolve_checks() -> int:
@@ -468,6 +512,16 @@ def _resolve_checks() -> int:
     checked += _expect_value(
         _resolved_cache({"BOSS_HARNESS_PROVIDER": "none", "BOSS_HARNESS_PROMPT_CACHE": "mystery"}),
         True, "none 线路不因缓存开关失败")
+    # 停滞时限走两条真实配置路径：缺省取默认，显式值生效，非法值抛出固定码。
+    checked += _expect_value(
+        (resolve_config(anthropic_env).stream_stall_timeout,
+         resolve_config({**anthropic_env, "BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS": " 45 "})
+         .stream_stall_timeout),
+        (DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS, 45), "anthropic 线路停滞时限")
+    checked += _expect_code(
+        lambda: resolve_config({**anthropic_env,
+                                "BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS": "mystery"}),
+        "MODEL_STREAM_STALL_TIMEOUT_INVALID", "anthropic 线路停滞时限非法", absent="mystery")
     checked += _expect_code(
         lambda: resolve_config({**anthropic_env, "BOSS_HARNESS_PROMPT_CACHE": "mystery-value-9"}),
         "MODEL_PROMPT_CACHE_INVALID", "anthropic 线路缓存开关严格失败", absent="mystery-value-9")
@@ -494,6 +548,11 @@ def _resolve_checks() -> int:
             {**missing, "BOSS_HARNESS_OPENAI_BASE_URL": "https://openai.example/v1",
              "BOSS_HARNESS_OPENAI_API_KEY": "sk-openai-9"}, "openai")
         checked += _expect_value(default_model.model, DEFAULT_MODEL, "OpenAI 模型默认值")
+        checked += _expect_value(
+            resolve_config({**_default_model_env(openai_env, directory),
+                            "BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS": " 90 "},
+                           "openai").stream_stall_timeout,
+            90, "openai 线路停滞时限")
         if sys.version_info >= (3, 11):
             codex_file = Path(directory) / "codex.toml"
             codex_env = {
@@ -546,6 +605,7 @@ def check_provider_config() -> int:
     checked += _expect(SWITCH_FRAGMENTS, module, MODULE)
     checked += _expect(CACHE_FRAGMENTS, module, MODULE)
     checked += _expect(TIMEOUT_FRAGMENTS, module, MODULE)
+    checked += _expect(STALL_TIMEOUT_FRAGMENTS, module, MODULE)
     checked += _expect(TOKENS_FRAGMENTS, module, MODULE)
     # 环境变量先过 ASCII 数字文法，避免 3.14 的 Unicode 16 新增数字改变接受集合。
     if "_ASCII_INT = re.compile(" not in module:

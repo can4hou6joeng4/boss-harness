@@ -100,6 +100,14 @@ class StreamDeadlineExceeded(TimeoutError):
     pass
 
 
+class StreamStalled(TimeoutError):
+    """停滞时限到期：连续一段时间没有任何流事件，但总时限尚未到达。"""
+
+    def __init__(self, stall_seconds: float) -> None:
+        self.stall_seconds = stall_seconds
+        super().__init__()
+
+
 class StreamAborted(Exception):
     pass
 
@@ -112,9 +120,10 @@ class AsyncStreamPump(Generic[T], Iterator[T]):
     """Run one async transport attempt while preserving the synchronous event API."""
 
     def __init__(self, producer: Callable[[Callable[[T], Awaitable[None]]], Awaitable[None]],
-                 *, timeout: float, name: str) -> None:
+                 *, timeout: float, stall_timeout: float | None = None, name: str) -> None:
         self._producer = producer
         self._timeout = timeout
+        self._stall_timeout = stall_timeout
         self._events: queue.Queue[object] = queue.Queue(maxsize=_MAX_BUFFERED_EVENTS + 1)
         self._buffered_bytes = 0
         self._lock = threading.Lock()
@@ -124,6 +133,7 @@ class AsyncStreamPump(Generic[T], Iterator[T]):
         self._task_cancel_sent = False
         self._deadline_expired = False
         self._finished = False
+        self._stall_timer: asyncio.TimerHandle | None = None
         self._done = threading.Event()
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
         if not _ACTIVE_PUMPS.acquire(blocking=False):
@@ -147,10 +157,21 @@ class AsyncStreamPump(Generic[T], Iterator[T]):
                     try:
                         self._events.put_nowait(_QueuedEvent(event, size))
                         self._buffered_bytes += size
+                        self._arm_stall_timer_locked()
                         return
                     except queue.Full:
                         pass
             await asyncio.sleep(0.001)
+
+    def _arm_stall_timer_locked(self) -> None:
+        """成功入队后重置停滞计时；只在持有 `self._lock` 时调用。"""
+        timer = self._stall_timer
+        if timer is not None:
+            timer.cancel()
+        if self._stall_timeout is not None and self._loop is not None:
+            self._stall_timer = self._loop.call_later(self._stall_timeout, self._expire_stall)
+        else:
+            self._stall_timer = None
 
     def _expire_deadline(self) -> None:
         with self._lock:
@@ -161,6 +182,24 @@ class AsyncStreamPump(Generic[T], Iterator[T]):
             self._finished = True
             self._discard_pending_events()
             self._events.put_nowait(StreamAborted() if aborted else StreamDeadlineExceeded())
+            task = self._task
+            cancel_task = task is not None and not task.done() and not self._task_cancel_sent
+            if cancel_task:
+                self._task_cancel_sent = True
+        if cancel_task and task is not None:
+            task.cancel()
+
+    def _expire_stall(self) -> None:
+        """停滞时限到期：与总时限共用清理路径，只交付一个停滞终止事件。"""
+        with self._lock:
+            if self._finished:
+                return
+            aborted = self._cancel_requested
+            self._deadline_expired = not aborted
+            self._finished = True
+            self._discard_pending_events()
+            self._events.put_nowait(
+                StreamAborted() if aborted else StreamStalled(self._stall_timeout or 0.0))
             task = self._task
             cancel_task = task is not None and not task.done() and not self._task_cancel_sent
             if cancel_task:
@@ -185,6 +224,9 @@ class AsyncStreamPump(Generic[T], Iterator[T]):
 
     async def _execute(self) -> None:
         loop = asyncio.get_running_loop()
+        if self._stall_timeout is not None:
+            # 停滞计时从流开始起算：连接建立后一直没有事件同样算停滞。
+            self._stall_timer = loop.call_later(self._stall_timeout, self._expire_stall)
         deadline = loop.call_later(self._timeout, self._expire_deadline)
         try:
             await self._producer(self._publish)

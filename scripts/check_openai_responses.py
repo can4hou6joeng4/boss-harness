@@ -166,6 +166,7 @@ REQUEST_FRAGMENTS = (
     "timeout=30.0, max_retries=0",
     "stream = await client.responses.create(**kwargs, stream=True)",
     "pump = AsyncStreamPump(produce, timeout=self._request_timeout_seconds,",
+    "stall_timeout=self._stream_stall_timeout,",
     'name="openai-response-stream"',
     "if not all(identity[1:]):",
     'raise ValueError("工具调用缺少 call_id 或工具名")',
