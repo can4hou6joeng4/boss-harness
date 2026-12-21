@@ -1,3 +1,10 @@
+## 0.2.0-rc.1434 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1426`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1426)（发布提交 `31aa1cc802494871706fcf9f52373a4faf09cd89`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1428–rc.1433 共 6 次用户可见源码合入；rc.1427 为 `v0.2.0-rc.1426` 发布后状态同步，不计入。逐项主题：rc.1428 门面事实漂移与贡献入口（[Issue #4941](https://github.com/can4hou6joeng4/boss-harness/issues/4941)、[PR #4979](https://github.com/can4hou6joeng4/boss-harness/pull/4979)）；rc.1429 循环提醒逐工具策略（[Issue #4744](https://github.com/can4hou6joeng4/boss-harness/issues/4744)、[PR #4980](https://github.com/can4hou6joeng4/boss-harness/pull/4980)）；rc.1430 源码覆盖扫描提速（[Issue #4779](https://github.com/can4hou6joeng4/boss-harness/issues/4779)、[PR #4981](https://github.com/can4hou6joeng4/boss-harness/pull/4981)）；rc.1431 导出路径归并脱敏（[Issue #4775](https://github.com/can4hou6joeng4/boss-harness/issues/4775)、[PR #4983](https://github.com/can4hou6joeng4/boss-harness/pull/4983)）；rc.1432 推理设置双错误槽与摘要退避轮询（[Issue #4764](https://github.com/can4hou6joeng4/boss-harness/issues/4764)、[PR #4986](https://github.com/can4hou6joeng4/boss-harness/pull/4986)）；rc.1433 版本工具正式版支持（[Issue #4749](https://github.com/can4hou6joeng4/boss-harness/issues/4749)、[PR #4985](https://github.com/can4hou6joeng4/boss-harness/pull/4985)）。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py`、`scripts/check_workflows.py` 与 `git diff origin/main --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1434` 和 Python `0.2.0rc1434`。本条为聚合预发布准备记录，实际发布以 GitHub Release 为准，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1433 - 2026-12-21
 
 - 发布工具链支持正式版与跨基线候选（[Issue #4749](https://github.com/can4hou6joeng4/boss-harness/issues/4749)）：此前 `scripts/check_versions.py` 的 `_candidate_key()` 只接受 `MAJOR.MINOR.PATCH-rc.N`，对正式版 `0.2.0` 抛出 `ValueError`，`STATUS_RELEASE_TAG` 也无法识别正式版 `releases/tag/v0.2.0`；`scripts/bump_version.py` 只比较 rc 数字并硬编码 `-rc.N` 归一，`0.3.0-rc.1`、`1.0.0-rc.1` 与正式版都会因旧候选号较大而被拒绝；`scripts/check_status_stability.py` 的已发布 tag 正则硬编码 `v0.2.0-rc.N`，正式版状态页无法通过检查。现在三个脚本的版本排序统一按完整 SemVer：先比较 `MAJOR.MINOR.PATCH`，再比较候选号，同基线正式版高于其 rc 候选（rc 条目与正式版条目可在同一 CHANGELOG 链上共存且严格递减）；`bump_version.py` 接受纯候选号（同基线递增，行为与既往逐字一致）、带 `-rc.N` 的完整版本（跨基线候选）与正式版 `MAJOR.MINOR.PATCH` 三类目标，拒绝降级、同版本、正式版退回同基线 rc 与不兼容预发布格式（如 `-beta.N`）；同步仍只更新根包、工作区包、锁文件与成对的 npm / Python 版本文本及 `CHANGELOG.md` 首条标题，不误改 `docs/USER_GUIDE.md` 与文档中的 JSON-RPC `0.2.0` 协议版本。
@@ -19,7 +26,6 @@
 - 回归与文档：`scripts/check_export_privacy.py` 新增切分路径行为对照（POSIX 空格 / 中文 / 花括号、Windows 空格、带前后文变体、不泄漏尾段）与无证据正文反例，并用临时 `SessionStore` 在 Markdown / JSON / HTML 三种默认导出端到端核对完整脱敏与普通正文保留；`docs/TECHNICAL_REFERENCE.md` 同步小节说明与检查计数（总项数 518）。README 保持稳定事实，不追加版本更新说明。
 - 验证：`scripts/check_export_privacy.py`（518 项）、`check_export_write.py`、`check_export_html.py`、`check_export_markdown.py`、`check_export_json.py`、`check_export_timestamps.py`、`check_export_defaults.py`、`check_export_receipt.py`、`check_export_save_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_offline_checks.py` 与 `git diff origin/main --check` 全部通过；隔离变异探针确认移除归并调用后新用例转红。纯导出脱敏改动，未调用真实模型、招聘 CLI 或招聘平台，未执行 npm / PyPI 发布、tag、GitHub Release 或第三方社区发送。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。
 - 源码候选更新为 npm `0.2.0-rc.1431` 和 Python `0.2.0rc1431`。合入时候选号按当时 main 顺延。本条是源码候选准备记录，不代表已发布。
-
 
 ## 0.2.0-rc.1430 - 2026-12-21
 
@@ -135,7 +141,6 @@
 - 验证：定向运行 `scripts/check_stream_pump.py`、`scripts/check_anthropic_stream.py`、`scripts/check_openai_stream.py`、`scripts/check_provider_config.py`、`scripts/check_errors.py`、`scripts/check_model_retry.py`、`scripts/check_turn_stream.py`、`scripts/check_docs_links.py`、`scripts/check_offline_checks.py`、`scripts/check_startup_diagnostics.py`、`scripts/check_model_settings.py`、`scripts/check_versions.py` 与 `git diff origin/main --check`，全部通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用假 SDK、合成事件与临时目录，未调用真实模型、招聘 CLI 或招聘平台，未执行 npm / PyPI 发布、tag、GitHub Release 或第三方社区发送。
 - 源码候选更新为 npm `0.2.0-rc.1413` 和 Python `0.2.0rc1413`。本条是源码候选准备记录，不代表已发布。
 
-
 ## 0.2.0-rc.1412 - 2026-12-21
 
 - 补充 Electron 运行时安装失败的重试与停止条件（[Issue #4759](https://github.com/can4hou6joeng4/boss-harness/issues/4759)）：此前 `SETUP.md` 的 `npx install-electron --no` 步骤只有一句「失败时按 CONTRIBUTING 的本地验证与构建重试」，而该小节没有任何失败分类、重试次数与停止条件，编码 Agent 遇到安装失败只能自行猜测，可能反复重试瞬时错误，也可能用跳过下载或关闭校验的方式「修复」。现在 `CONTRIBUTING.md`「本地验证与构建」新增「Electron 运行时安装失败的处理」小节，用失败分类表固定口径：仅瞬时网络错误（超时、DNS 解析失败、连接中断）在网络恢复后重试同一命令一次；校验和不匹配、平台或架构不支持、权限或磁盘不足、重试后仍失败或无法归类时停止并把原始错误交给用户；明确禁止用跳过下载、关闭校验或改用非官方来源的方式绕过失败；安装成功后以 `npx electron --version` 做最低验证，输出必须与锁文件锁定的版本（当前 45.7.0）一致。
@@ -196,13 +201,11 @@
 - 验证：定向运行 `scripts/check_turn_stream.py`、`scripts/check_execution_status.py`、`scripts/check_tool_results.py`、`scripts/check_harness_tools.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；隔离变异探针仅把 `_tool_batch_completed` 替换为旧的 `len(results) == call_count`，回归在“串行 hook 取消第二个调用”的批次状态处按预期失败。仅使用假 provider、真实生命周期 hook 与临时会话，未调用真实模型、招聘 CLI 或招聘平台。
 - 源码候选更新为 npm `0.2.0-rc.1403` 和 Python `0.2.0rc1403`。本条是源码候选准备记录，不代表已发布。
 
-
 ## 0.2.0-rc.1402 - 2026-12-21
 
 - 同步 [`v0.2.0-rc.1401`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1401) 实际预发布状态（发布准备 [PR #4960](https://github.com/can4hou6joeng4/boss-harness/pull/4960)，滚动记录 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1374` 聚合的 6 次用户可见候选（`rc.1384`–`rc.1400`：双向审批请求登记后复查已裁决状态、退出等待期间禁止重建主窗口或登记新宿主、任务模式 / 资料库筛选 / 工具目录读屏状态、桌面事件式 IPC 的 AST 安全门禁、Anthropic 529 公开诊断与自动重试对齐、清理 / 删除 / 失败回退后按实际对象维护附件配额）、annotated tag 对象 `5169fba359b69e0e3f1f710b10377c0abeb7a138` 与发布提交 `35243d29d3e010eb1e225050ba4b0988c1e1756e`、wheel 472129 字节 SHA-256 `d505157f…55229` 与 sdist 430182 字节 SHA-256 `014da2c2…7e3786` 的回下载校验（`shasum -a 256 -c SHA256SUMS.txt` 全部通过）、隔离 HOME 安装后 `--check --provider none --format json` 返回 `ok=true`，以及发布提交主干 Build 与 update-pip-graph 的成功状态。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：`scripts/check_versions.py`、`scripts/check_status_stability.py`、`scripts/check_docs_links.py`、`scripts/check_readme_stability.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未重新执行真实 Electron、真实模型、真实招聘 CLI / 平台、Windows / Linux 整机或独立安装包验收；npm / PyPI 与第三方社区发送未执行。
 - 源码候选更新为 npm `0.2.0-rc.1402` 和 Python `0.2.0rc1402`。本条为发布后状态同步记录，不代表新的预发布；不准备 tag、GitHub Release、资产或独立桌面安装包。
-
 
 ## 0.2.0-rc.1401 - 2026-12-21
 
@@ -9973,7 +9976,6 @@ rc.94 源码候选加入构建前版本检查。公开下载仍对应最新预�
 - 参考 Pi Durable [Issue #11026](https://github.com/earendil-works/pi/issues/11026)：新增宿主 JSON-RPC `thread/delete`，可恢复地清理会话 JSONL、共享事件、SQLite 投影、索引修复备份及无引用附件；活动或收尾中的会话拒绝删除，父会话分支保持独立。
 - [Issue #152](https://github.com/can4hou6joeng4/boss-cli/issues/152)：`ApplicationService(prompt_preamble=...)` 只覆盖默认招聘提示的身份段，保留工具说明、招聘规则、技能与只读后缀；默认工具组合和平台检查/登录 host 能力继续启用。自定义 `ToolBundle` 不猜测提示分段，不能同时传入该参数。
 - [Issue #138](https://github.com/can4hou6joeng4/boss-cli/issues/138)：增加同步 `after_tool_call` 宿主回调，覆盖已持久化的成功、失败、拒绝、未执行和结果未知工具终态；结果内容默认隐藏，需嵌入端显式 opt-in，回调只读且不能改写执行事实。
-
 
 ### 修复
 
