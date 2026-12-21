@@ -1,3 +1,9 @@
+## 0.2.0-rc.1352 - 2026-12-21
+
+- 修复压缩 checkpoint 提交后目录同步失败被误判为未提交（[Issue #4913](https://github.com/can4hou6joeng4/boss-harness/issues/4913)）：`_run_compaction()` 在 `CheckpointCommitUncertain` 之外新增 `CheckpointCommittedError` 分支，复用 `_compaction_committed_warning()` 把任务保持为 `completed` 并给出 `COMPACTION_COMMITTED_REFRESH_FAILED` 警告；`CheckpointCommitUncertain` 仍按既有逻辑收敛为 `failed` + `COMPACTION_COMMIT_UNCERTAIN`，不自动重复生成。`scripts/check_application_compaction.py` 扩至 94 项结构 / 91 项行为，新增 4 组后台提交回归（正常完成、目录 `_fsync_directory` 失败、索引 `_index_thread` 失败、`CheckpointCommitUncertain`），核对已提交告警、队列状态、容量等待者不被误伤与终态通知；同步 `docs/TECHNICAL_REFERENCE.md` 压缩段落。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1352`）、`scripts/check_application_compaction.py`（94 项结构 / 91 项行为）、`scripts/check_compaction.py`、`scripts/check_persistence.py`、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1352` 和 Python `0.2.0rc1352`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1351 - 2026-12-21
 
 - 同步 `v0.2.0-rc.1350` 实际预发布状态（[Issue #4946](https://github.com/can4hou6joeng4/boss-harness/issues/4946)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1343` 聚合的 5 次用户可见候选（rc.1345–rc.1349）、annotated tag 对象 `75d0eb364af81ac4875173308a5e497ee5fb1223` 与发布提交 `b5b92d8e35de771994b6357884dc03889d34b419`、发布准备 Issue #4944 / PR #4945、PR head `c0d5335a6a6f7c6f02d8af0e2a24e38e41c06ca3` 的 8 项远程检查、发布提交主干 Build `50748019548` 与 Dependency Graph `50748080891`；记录四件资产的字节数、SHA-256、回下载校验与隔离安装。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新历史。
