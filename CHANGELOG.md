@@ -1,3 +1,10 @@
+## 0.2.0-rc.1401 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1374`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1374)（发布提交 `9c84e1d0527d63c4ef34aa850e82dbf592ab823f`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1384–rc.1400 共 6 次用户可见源码合入；rc.1387 为 `v0.2.0-rc.1374` 发布后状态同步，不计入。逐项主题：rc.1384 双向审批请求登记后复查已裁决状态；rc.1389 退出等待期间禁止重建主窗口或登记新宿主；rc.1393 补齐任务模式、资料库筛选与工具目录的无障碍状态；rc.1396 补齐事件式 IPC 安全门禁；rc.1399 统一 Anthropic 529 诊断与重试策略；rc.1400 清理、删除与失败回退后正确维护附件配额。主题集中在审批竞态复查、桌面退出重入与 IPC 安全、无障碍语义、模型过载诊断与附件配额一致性。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1401` 和 Python `0.2.0rc1401`。本条为聚合预发布准备记录，实际发布以 GitHub Release 为准，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1400 - 2026-12-21
 
 - 清理、删除与失败回退后按实际对象维护附件配额（[Issue #4767](https://github.com/can4hou6joeng4/boss-harness/issues/4767)）：`AttachmentStore` 启动时先在同一共享写事务内清理 `tmp-` 中断残留，再全量校验并统计实际保留对象，临时文件不再先计入配额；附件目录按规范化真实路径共享增量账本与删除观察者，根创建后按父目录实际条目名合并相对路径、尾分隔符、符号链接、大小写及 Unicode NFC/NFD 规范等价别名，且不依赖会在临时目录删除后复用的 inode，跨实例新增、拒绝与删除即时同步，避免旧基线突破上限。构造时进一步核对附件根与所属 `SessionStore.attachments_root` 一致，并通过进程级强引用注册表禁止同一附件目录归属不同会话根或同一会话根切换附件目录；单个 `AttachmentStore` 被 GC 回收后绑定仍保留，NFC/NFD 别名不能绕过根绑定或拆分配额账本。会话删除与发布失败回退只在对象实际 `unlink` 后按原文件逻辑长度释放配额；仍有共享引用、对象缺失或清理失败时保持占用；JSONL 已追加而索引刷新失败时继续保留真实占用，重启后按清理临时文件后的全量扫描重新校准。附件大小上限、保留目录规则与真实平台行为不变。
