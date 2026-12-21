@@ -1,3 +1,10 @@
+## 0.2.0-rc.1337 - 2026-12-21
+
+- 自动拒答失败时释放待答请求槽位（[Issue #4780](https://github.com/can4hou6joeng4/boss-harness/issues/4780)）：`HarnessClient.#rejectServerRequest()` 捕获 `respondError()` 的帧或队列入队异常后调用 `forgetServerRequest(id)`，不再让一条无法回包的服务器请求永久占用 `#incoming` 槽位；公共 `respond()` / `respondError()` 的局部失败仍保留 id 供调用方重试，`#fail()` 的断连清理、请求超时与关闭流程不变。宿主审批到期与失效两条直接回包路径同样在失败时释放槽位；旧协议审批只有在 `respond()` 被本机接受后才取消期限并撤销路由，局部入队失败时保留同一 approvalId 的重试状态，成功后重复提交不会二次响应。
+- 回归与文档：`scripts/check_client_transport.py`（68 项结构、44 项行为）用真实 `HarnessClient` 与假内核核对小 `maxFrameBytes` 下 257 条未知请求、`maxQueuedBytes` 入队失败、处理器异常叠加回包超限、无监听者与处理器异常两条自动拒答成功路径、公共回包失败重试、错误 request id、取消后迟到响应、请求超时后的迟到响应与 256 个持槽请求耗尽；`scripts/check_host_connection.py`（137 项结构、112 项行为）核对审批到期与失效回包连续 256 次失败后宿主仍 ready、第 257 个服务器请求正常处理，以及旧协议审批连续失败后重试成功、成功后重复提交拒绝、256 次失败后经失效通知显式清理并恢复容量。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `check_client_transport.py`、`check_host_connection.py`、`check_client_close.py`、`check_quit_close.py`、`check_protocol.py`、`check_desktop_security.py`、`check_versions.py`、`check_docs_links.py`、`npm run typecheck`、`npm run build` 与 `git diff --check` 均通过；完整 `npm run check` 交由 PR 最新 head 的 GitHub CI 验收。仅使用合成帧、假内核与临时目录，未访问真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1337` 和 Python `0.2.0rc1337`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1336 - 2026-12-21
 
 - 同步 `v0.2.0-rc.1334` 发布状态与复验范围（[Issue #4923](https://github.com/can4hou6joeng4/boss-harness/issues/4923)、[Release](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1334)）：`docs/STATUS.md` 更新最新实际预发布、自 `v0.2.0-rc.1325` 聚合的 rc.1326–rc.1334 变化、annotated tag 对象 `d19bef41edfdfcff13fc49a7dc4e66788ee26f33` 与发布提交 `091e74bbe33803066b826051e2f3937732ebf0b5`、四项资产字节数与 SHA-256、回下载校验、隔离安装、主干 Build `50710976058` 以及真实 Electron / 模型 / 招聘平台 / 签名安装包仍未验收的边界；补充已发布的审批归档事务、SQLite 启动重试、模型流终止 / 取消 / 预算归还与渲染层白名单能力事实。README 保持稳定事实与导航，不追加版本更新历史。

@@ -197,9 +197,12 @@ export class HarnessClient {
   /** 错误回包是尽力而为：内核帧的 id 没有长度上限，带同样 id 的回包可能超限。 */
   #rejectServerRequest(id: JsonRpcId, error: JsonRpcError): void {
     // #enqueue 抛错时不能让异常从 stdout 数据回调逃逸，否则一帧坏请求就能
-    // 终止主进程。回包失败只记录诊断；连接状态仍由既有传输故障路径管理。
+    // 终止主进程。回包失败只记录诊断并释放槽位；连接状态仍由既有传输故障路径管理。
     try { this.respondError(id, error); }
-    catch { this.#diagnostic("failed to answer server request"); }
+    catch {
+      this.forgetServerRequest(id);
+      this.#diagnostic("failed to answer server request");
+    }
   }
 
   #enqueue(payload: JsonRpcMessage, id?: JsonRpcId): void {
