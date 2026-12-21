@@ -903,7 +903,8 @@ class TurnRunner:
         prepare 惰性进行：仅在有空闲槽位即将派发时才运行钩子并落 start；拒绝、暂停或取消
         后未 prepare 的调用与串行一致只经 `_skip_calls` 收尾；异常时先收尾已 prepare 的调用
         再传播。额外工具桥创建失败后本批不再重试。只有首个工具桥创建失败时抛出
-        `_ParallelUnavailable`，此时尚无任何调用落库或启动。
+        `_ParallelUnavailable`，此时尚无任何调用落库或启动；正常返回（含空结果）
+        表示并行路径已接管整批，调用方不得再回退串行。
         """
         bridges: list[Any] = []
         free: list[Any] = []
@@ -1288,6 +1289,8 @@ class TurnRunner:
                 results: list[ToolResultItem] = []
                 batch_id = tool_batch_id
                 self._record_phase("tool_execution", _round + 1)
+                # 正常返回（含空结果）表示并行路径已接管；只有 _ParallelUnavailable 才回退串行。
+                parallel_handled = False
                 if self._parallel_batch_enabled(calls):
                     if self.cancelled():
                         self._skip_calls(thread_id, calls, batch_id, provider_continuation=continuation,
@@ -1296,10 +1299,11 @@ class TurnRunner:
                     try:
                         results = self._execute_parallel_batch(thread_id, calls, batch_id, continuation,
                                                                assistant_item_id)
+                        parallel_handled = True
                     except _ParallelUnavailable:
                         # 首个独立工具桥不可用：尚无调用落库或启动，回到串行路径。
                         results = []
-                    if results:
+                    if parallel_handled:
                         if self._blocked is not None:
                             result = self._blocked
                             code = (result.error or {}).get("code", "UNKNOWN")
@@ -1315,7 +1319,7 @@ class TurnRunner:
                                     assistant_item_id=assistant_item_id,
                                     request_fingerprint=request_fingerprint if isinstance(request_fingerprint, str) else None)
                             return "interrupted"
-                if not results:
+                if not parallel_handled:
                     for index, call in enumerate(calls):
                         if self.cancelled():
                             self._skip_calls(thread_id, calls[index:], batch_id,

@@ -21,6 +21,7 @@ import types
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/agent.py"
+TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 
 CONSTANT_FRAGMENTS = (
     "MAX_TOOL_ROUNDS = DEFAULT_MAX_MODEL_REQUESTS",
@@ -75,14 +76,26 @@ RUN_FRAGMENTS = (
     "请检查请求并调整输出上限后，明确发起新回合；不会自动重试。",
     "if self.stage_steering is not None and _round + 1 < max_model_requests:",
     "self.sessions.record_tool_batch(\n                    thread_id, self.turn_id, tool_batch_id, [call.id for call in calls], \"started\",",
+    "parallel_handled = False",
+    "parallel_handled = True",
     "except _ParallelUnavailable:",
     "results = []",
+    "if parallel_handled:",
+    "if not parallel_handled:",
     "不要自动重试。",
     "if len(results) == len(calls):",
     "recovery_budget.consume_retry(self._cancel)",
     "（共享模型恢复次数已用尽，未启动自动上下文恢复）",
     '"outputObserved": self.last_stream_output_observed',
     "details[\"errorInfo\"] = self.last_stream_error.event_payload()",
+)
+PARALLEL_ORDER = (
+    "parallel_handled = False",
+    "results = self._execute_parallel_batch(",
+    "parallel_handled = True",
+    "except _ParallelUnavailable:",
+    "if parallel_handled:",
+    "if not parallel_handled:",
 )
 STREAM_FRAGMENTS = (
     "self.last_stream_error = None",
@@ -782,6 +795,481 @@ def _tool_name_behavior() -> int:
     status, calls, tools = _run_turn("probe_search")
     checked += _expect_value((status, calls, tools[-1].get("status") if tools else None),
                              ("completed", 2, "completed"), "合法工具名照常执行")
+    return checked
+
+
+_PARALLEL_TOOLS = ("probe_read", "probe_stat")
+
+
+class _pb_ParallelProvider:
+    """首轮返回整批工具调用，次轮以普通文本收尾；只用构造数据。"""
+
+    id = "probe-parallel"
+
+    def __init__(self, calls: tuple[tuple[str, str], ...]) -> None:
+        self.batch = calls
+        self.streams = 0
+
+    def stream(self, request):
+        self.streams += 1
+        yield StreamEvent(type="start")
+        if self.streams == 1:
+            blocks = tuple(
+                ToolCallBlock(id=call_id, name=name, arguments={"slot": call_id})
+                for call_id, name in self.batch
+            )
+            yield StreamEvent(type="done", reason="tool_use",
+                              message=AssistantMessage(blocks=blocks, stop_reason="tool_use"))
+            return
+        yield StreamEvent(type="text_delta", content_index=0, delta="done")
+        yield StreamEvent(type="done", reason="stop",
+                          message=AssistantMessage(blocks=(TextBlock(text="done"),), stop_reason="stop"))
+
+
+class _ProbeBridge:
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self.cancel_event = None
+        self.close_count = 0
+        self.close_cancel_event = "unset"
+
+    def close(self) -> None:
+        self.close_count += 1
+        self.close_cancel_event = self.cancel_event
+
+
+def _pb_parallel_runner(
+    store: SessionStore, thread_id: str, provider: _pb_ParallelProvider,
+    notified: list[tuple[str, dict]], handlers: dict, factory,
+    *, max_workers: int = 2, main_bridge=None,
+) -> agent.TurnRunner:
+    specs = tuple(
+        ToolSpec(name=name, description="probe", input_schema={
+            "type": "object", "properties": {"slot": {"type": "string"}}})
+        for name in _PARALLEL_TOOLS
+    )
+    runner = agent.TurnRunner(
+        sessions=store,
+        tool_bridge=(main_bridge if main_bridge is not None else
+                     types.SimpleNamespace(cancel_event=None, label="main")),
+        handlers=handlers,
+        provider=provider,
+        config=ModelConfig(provider="openai", model="probe"),
+        notify=lambda method, params=None: notified.append((method, params)),
+        tools=specs,
+        execution_modes={name: "parallel" for name in _PARALLEL_TOOLS},
+        parallel_bridge_factory=factory,
+        parallel_bridge_close=lambda bridge: bridge.close(),
+        parallel_max_workers=max_workers,
+        max_model_requests=4,
+    )
+    runner.turn_id = "turn-parallel"
+    store.record_turn(thread_id, "turn-parallel", "running")
+    runner.append_user(thread_id, "probe")
+    return runner
+
+
+def _parallel_observation(
+    store: SessionStore, thread_id: str, notified: list[tuple[str, dict]],
+    call_ids: tuple[str, ...],
+) -> dict:
+    entries = store.read_entries(thread_id)
+    tool_entries = [
+        (entry.get("id"), entry.get("payload") or {})
+        for entry in entries
+        if entry.get("type") == "item"
+        and (entry.get("payload") or {}).get("kind") == "toolCall"
+    ]
+    starts = [(entry_id, payload) for entry_id, payload in tool_entries
+              if not payload.get("revises")]
+    phases = [(entry_id, payload) for entry_id, payload in tool_entries
+              if payload.get("revises") and payload.get("status") == "running"]
+    finals = [(entry_id, payload) for entry_id, payload in tool_entries
+              if payload.get("revises") and payload.get("status") in {"completed", "failed"}]
+    item_to_call = {entry_id: payload.get("toolCallId") for entry_id, payload in starts}
+
+    def count(group) -> dict:
+        result = {call_id: 0 for call_id in call_ids}
+        for _, payload in group:
+            call_id = payload.get("toolCallId")
+            result[call_id] = result.get(call_id, 0) + 1
+        return result
+
+    def values(group, field: str) -> dict:
+        return {payload.get("toolCallId"): payload.get(field) for _, payload in group}
+
+    def events(method: str, *, tool_call_only: bool = False) -> list:
+        result = []
+        for name, params in notified:
+            if name != method or not isinstance(params, dict):
+                continue
+            if tool_call_only and params.get("kind") != "toolCall":
+                continue
+            result.append(item_to_call.get(params.get("itemId")))
+        return result
+
+    return {
+        "start_calls": [payload.get("toolCallId") for _, payload in starts],
+        "executing_calls": [payload.get("toolCallId") for _, payload in phases],
+        "final_calls": [payload.get("toolCallId") for _, payload in finals],
+        "start_counts": count(starts),
+        "executing_counts": count(phases),
+        "final_counts": count(finals),
+        "item_start_events": events("item/started", tool_call_only=True),
+        "start_events": events("toolCall/started"),
+        "executing_events": events("toolCall/executing"),
+        "final_events": events("toolCall/completed"),
+        "terminal_states": values(finals, "executionState"),
+        "error_codes": values(finals, "errorCode"),
+        "statuses": values(finals, "status"),
+        "batches": [
+            (payload.get("status"), tuple(payload.get("callIds") or ()))
+            for entry in entries
+            if entry.get("type") == "tool_batch"
+            for payload in (entry.get("payload") or {},)
+        ],
+    }
+
+
+def _run_blocked_first_bridge(directory: str, *, provide_bridge: bool):
+    calls = (("c1", "probe_read"), ("c2", "probe_stat"))
+    store = SessionStore(Path(directory) / "sessions")
+    thread_id = store.create("blocked")["id"]
+    provider = _pb_ParallelProvider(calls)
+    notified: list[tuple[str, dict]] = []
+    factory_entered = threading.Event()
+    factory_release = threading.Event()
+    factory_calls = 0
+    bridges: list[_ProbeBridge] = []
+    handler_calls: list[str] = []
+
+    def factory():
+        nonlocal factory_calls
+        factory_calls += 1
+        factory_entered.set()
+        if not factory_release.wait(5):
+            raise TimeoutError("首桥工厂等待超时")
+        if not provide_bridge:
+            return None
+        bridge = _ProbeBridge("parallel-1")
+        bridges.append(bridge)
+        return bridge
+
+    def handler(bridge, arguments):
+        handler_calls.append(arguments["slot"])
+        return ToolResult(ok=True, command="probe")
+
+    runner = _pb_parallel_runner(
+        store, thread_id, provider, notified,
+        {name: handler for name in _PARALLEL_TOOLS}, factory)
+    cancel = threading.Event()
+    outcome: dict[str, object] = {}
+
+    def target():
+        try:
+            outcome["status"] = runner.run(thread_id, cancel)
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=target, daemon=True)
+    worker.start()
+    entered = False
+    try:
+        entered = factory_entered.wait(5)
+        if entered:
+            cancel.set()
+    finally:
+        factory_release.set()
+        worker.join(5)
+    if worker.is_alive():
+        raise ValueError("首桥取消场景未结束")
+    if not entered:
+        raise ValueError("首桥工厂未进入阻塞等待")
+    if "error" in outcome:
+        raise ValueError(f"首桥取消场景异常：{type(outcome['error']).__name__}")
+    return (outcome.get("status"), provider.streams, factory_calls, handler_calls, bridges,
+            _parallel_observation(store, thread_id, notified, ("c1", "c2")))
+
+
+def _parallel_behavior_checks() -> int:
+    checked = 0
+    pair = (("c1", "probe_read"), ("c2", "probe_stat"))
+
+    # 正常并行：屏障证明确实并发，事件和持久化仍按模型顺序落盘。
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("normal")["id"]
+        provider = _pb_ParallelProvider(pair)
+        notified: list[tuple[str, dict]] = []
+        bridges: list[_ProbeBridge] = []
+        barrier = threading.Barrier(2, timeout=5)
+        seen: list[tuple[str, str]] = []
+        seen_lock = threading.Lock()
+
+        def factory():
+            bridge = _ProbeBridge(f"parallel-{len(bridges) + 1}")
+            bridges.append(bridge)
+            return bridge
+
+        def handler(bridge, arguments):
+            with seen_lock:
+                seen.append((arguments["slot"], bridge.label))
+            barrier.wait()
+            return ToolResult(ok=True, command="probe", data={"bridge": bridge.label})
+
+        runner = _pb_parallel_runner(
+            store, thread_id, provider, notified,
+            {name: handler for name in _PARALLEL_TOOLS}, factory)
+        status = runner.run(thread_id, threading.Event())
+        observed = _parallel_observation(store, thread_id, notified, ("c1", "c2"))
+        checked += _expect_value(
+            (status, provider.streams, sorted(seen)),
+            ("completed", 2, [("c1", "parallel-1"), ("c2", "parallel-2")]),
+            "正常并行真实并发")
+        checked += _expect_value(
+            (observed["start_calls"], observed["final_calls"],
+             observed["item_start_events"], observed["start_events"],
+             observed["executing_events"], observed["final_events"]),
+            (["c1", "c2"], ["c1", "c2"],
+             ["c1", "c2"], ["c1", "c2"], ["c1", "c2"], ["c1", "c2"]),
+            "正常并行事件顺序")
+        checked += _expect_value(
+            (observed["start_counts"], observed["executing_counts"], observed["final_counts"]),
+            ({"c1": 1, "c2": 1}, {"c1": 1, "c2": 1}, {"c1": 1, "c2": 1}),
+            "正常并行单次生命周期")
+        checked += _expect_value(
+            (observed["terminal_states"], observed["statuses"], observed["batches"]),
+            ({"c1": "completed", "c2": "completed"},
+             {"c1": "completed", "c2": "completed"},
+             [("started", ("c1", "c2")), ("completed", ("c1", "c2"))]),
+            "正常并行终态与批次")
+        checked += _expect_value(
+            (len(bridges), [bridge.close_count for bridge in bridges],
+             [bridge.close_cancel_event for bridge in bridges]),
+            (2, [1, 1], [None, None]), "正常并行工具桥单次关闭")
+
+    # 首桥不可用：_ParallelUnavailable 尚未接管，必须完整回退主桥串行。
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("fallback")["id"]
+        provider = _pb_ParallelProvider(pair)
+        notified: list[tuple[str, dict]] = []
+        factory_calls = 0
+        seen: list[tuple[str, str]] = []
+        main_bridge = types.SimpleNamespace(cancel_event=None, label="main")
+
+        def unavailable():
+            nonlocal factory_calls
+            factory_calls += 1
+            return None
+
+        def handler(bridge, arguments):
+            seen.append((arguments["slot"], getattr(bridge, "label", None)))
+            return ToolResult(ok=True, command="probe")
+
+        runner = _pb_parallel_runner(
+            store, thread_id, provider, notified,
+            {name: handler for name in _PARALLEL_TOOLS}, unavailable,
+            main_bridge=main_bridge)
+        status = runner.run(thread_id, threading.Event())
+        observed = _parallel_observation(store, thread_id, notified, ("c1", "c2"))
+        checked += _expect_value(
+            (status, provider.streams, factory_calls, seen),
+            ("completed", 2, 1, [("c1", "main"), ("c2", "main")]),
+            "首桥不可用完整回退串行")
+        checked += _expect_value(
+            (observed["start_calls"], observed["final_calls"],
+             observed["start_counts"], observed["executing_counts"], observed["final_counts"],
+             observed["start_events"], observed["final_events"],
+             observed["terminal_states"], observed["batches"]),
+            (["c1", "c2"], ["c1", "c2"],
+             {"c1": 1, "c2": 1}, {"c1": 1, "c2": 1}, {"c1": 1, "c2": 1},
+             ["c1", "c2"], ["c1", "c2"],
+             {"c1": "completed", "c2": "completed"},
+             [("started", ("c1", "c2")), ("completed", ("c1", "c2"))]),
+            "回退串行顺序与幂等")
+
+    # 首桥阻塞期间取消：成功返回桥时并行路径已接管，即使结果为空也不得串行补跑。
+    for provide_bridge, label in (
+        (True, "首桥取消后接管空结果"),
+        (False, "首桥不可用回退取消"),
+    ):
+        with TemporaryDirectory() as directory:
+            (status, streams, factory_calls, handler_calls, bridges, observed) = (
+                _run_blocked_first_bridge(directory, provide_bridge=provide_bridge))
+            checked += _expect_value(
+                (status, streams, factory_calls, handler_calls,
+                 observed["start_calls"], observed["final_calls"],
+                 observed["start_counts"], observed["final_counts"],
+                 observed["terminal_states"], observed["error_codes"], observed["statuses"]),
+                ("interrupted", 1, 1, [],
+                 ["c1", "c2"], ["c1", "c2"],
+                 {"c1": 1, "c2": 1}, {"c1": 1, "c2": 1},
+                 {"c1": "not_executed", "c2": "not_executed"},
+                 {"c1": "NOT_EXECUTED", "c2": "NOT_EXECUTED"},
+                 {"c1": "failed", "c2": "failed"}),
+                label + "单次收尾")
+            checked += _expect_value(
+                (observed["item_start_events"], observed["start_events"],
+                 observed["executing_events"], observed["final_events"], observed["batches"]),
+                (["c1", "c2"], ["c1", "c2"], [], ["c1", "c2"],
+                 [("started", ("c1", "c2"))]),
+                label + "事件与批次")
+            if provide_bridge:
+                checked += _expect_value(
+                    (len(bridges), [bridge.close_count for bridge in bridges],
+                     [bridge.close_cancel_event for bridge in bridges]),
+                    (1, [1], [None]), label + "工具桥单次关闭")
+            else:
+                checked += _expect_value(bridges, [], label + "不创建工具桥")
+
+    # 部分 prepare 后取消：已派发的按序收尾，未准备的仅经 _skip_calls 收尾一次。
+    calls = (("c1", "probe_read"), ("c2", "probe_read"), ("c3", "probe_stat"))
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("partial-cancel")["id"]
+        provider = _pb_ParallelProvider(calls)
+        notified: list[tuple[str, dict]] = []
+        bridges: list[_ProbeBridge] = []
+        two_started = threading.Barrier(2, timeout=5)
+        first_waiting = threading.Event()
+        release_first = threading.Event()
+        seen: list[str] = []
+        seen_lock = threading.Lock()
+
+        def factory():
+            bridge = _ProbeBridge(f"parallel-{len(bridges) + 1}")
+            bridges.append(bridge)
+            return bridge
+
+        def handler(bridge, arguments):
+            slot = arguments["slot"]
+            with seen_lock:
+                seen.append(slot)
+            if slot in {"c1", "c2"}:
+                two_started.wait()
+            if slot == "c1":
+                first_waiting.set()
+                if not release_first.wait(5):
+                    raise TimeoutError("部分取消等待超时")
+            return ToolResult(ok=True, command="probe")
+
+        runner = _pb_parallel_runner(
+            store, thread_id, provider, notified,
+            {name: handler for name in _PARALLEL_TOOLS}, factory)
+        cancel = threading.Event()
+        outcome: dict[str, object] = {}
+
+        def target():
+            try:
+                outcome["status"] = runner.run(thread_id, cancel)
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=target, daemon=True)
+        worker.start()
+        waiting = False
+        try:
+            waiting = first_waiting.wait(5)
+            if waiting:
+                cancel.set()
+        finally:
+            release_first.set()
+            worker.join(5)
+        if worker.is_alive():
+            raise ValueError("部分取消场景未结束")
+        if not waiting:
+            raise ValueError("部分取消场景未进入首个 handler")
+        if "error" in outcome:
+            raise ValueError(f"部分取消场景异常：{type(outcome['error']).__name__}")
+        observed = _parallel_observation(store, thread_id, notified, ("c1", "c2", "c3"))
+        checked += _expect_value(
+            (outcome.get("status"), provider.streams, sorted(seen)),
+            ("interrupted", 1, ["c1", "c2"]), "部分 prepare 后取消未启动后续")
+        checked += _expect_value(
+            (observed["start_calls"], observed["final_calls"],
+             observed["start_counts"], observed["executing_counts"], observed["final_counts"],
+             observed["terminal_states"], observed["error_codes"], observed["statuses"]),
+            (["c1", "c2", "c3"], ["c1", "c2", "c3"],
+             {"c1": 1, "c2": 1, "c3": 1},
+             {"c1": 1, "c2": 1, "c3": 0},
+             {"c1": 1, "c2": 1, "c3": 1},
+             {"c1": "completed", "c2": "completed", "c3": "not_executed"},
+             {"c1": None, "c2": None, "c3": "NOT_EXECUTED"},
+             {"c1": "completed", "c2": "completed", "c3": "failed"}),
+            "部分 prepare 后取消有序收尾")
+        checked += _expect_value(
+            (observed["item_start_events"], observed["start_events"],
+             observed["executing_events"], observed["final_events"], observed["batches"]),
+            (["c1", "c2", "c3"], ["c1", "c2", "c3"], ["c1", "c2"],
+             ["c1", "c2", "c3"], [("started", ("c1", "c2", "c3"))]),
+            "部分 prepare 后取消事件与批次")
+        checked += _expect_value(
+            (len(bridges), [bridge.close_count for bridge in bridges],
+             [bridge.close_cancel_event for bridge in bridges]),
+            (2, [1, 1], [None, None]), "部分 prepare 后取消工具桥关闭")
+
+    # 部分 prepare 后异常：已 prepare 的调用全部按序收尾后才原样传播异常。
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("partial-error")["id"]
+        provider = _pb_ParallelProvider(calls)
+        notified: list[tuple[str, dict]] = []
+        bridges: list[_ProbeBridge] = []
+        two_started = threading.Barrier(2, timeout=5)
+        seen: list[str] = []
+        seen_lock = threading.Lock()
+
+        def factory():
+            bridge = _ProbeBridge(f"parallel-{len(bridges) + 1}")
+            bridges.append(bridge)
+            return bridge
+
+        def handler(bridge, arguments):
+            slot = arguments["slot"]
+            with seen_lock:
+                seen.append(slot)
+            if slot in {"c1", "c2"}:
+                two_started.wait()
+            if slot == "c1":
+                raise KeyboardInterrupt
+            return ToolResult(ok=True, command="probe")
+
+        runner = _pb_parallel_runner(
+            store, thread_id, provider, notified,
+            {name: handler for name in _PARALLEL_TOOLS}, factory)
+        raised = None
+        try:
+            runner.run(thread_id, threading.Event())
+        except KeyboardInterrupt:
+            raised = "KeyboardInterrupt"
+        except BaseException as exc:
+            raise ValueError(f"部分准备异常路径意外传播：{type(exc).__name__}") from exc
+        checked += _expect_value(raised, "KeyboardInterrupt", "部分 prepare 后异常原样传播")
+        observed = _parallel_observation(store, thread_id, notified, ("c1", "c2", "c3"))
+        checked += _expect_value(
+            (sorted(seen), observed["start_calls"], observed["final_calls"],
+             observed["start_counts"], observed["executing_counts"], observed["final_counts"],
+             observed["terminal_states"], observed["error_codes"], observed["statuses"]),
+            (["c1", "c2"], ["c1", "c2"], ["c1", "c2"],
+             {"c1": 1, "c2": 1, "c3": 0},
+             {"c1": 1, "c2": 1, "c3": 0},
+             {"c1": 1, "c2": 1, "c3": 0},
+             {"c1": "failed", "c2": "completed"},
+             {"c1": "TOOL_ERROR", "c2": None},
+             {"c1": "failed", "c2": "completed"}),
+            "部分 prepare 后异常有序收尾")
+        checked += _expect_value(
+            (observed["item_start_events"], observed["start_events"],
+             observed["executing_events"], observed["final_events"], observed["batches"]),
+            (["c1", "c2"], ["c1", "c2"], ["c1", "c2"], ["c1", "c2"],
+             [("started", ("c1", "c2", "c3"))]),
+            "部分 prepare 后异常事件与批次")
+        checked += _expect_value(
+            (len(bridges), [bridge.close_count for bridge in bridges],
+             [bridge.close_cancel_event for bridge in bridges]),
+            (2, [1, 1], [None, None]), "部分 prepare 后异常工具桥关闭")
+
     return checked
 
 
@@ -1526,6 +2014,8 @@ def check_turn_stream() -> int:
         module,
         MODULE,
     )
+    # 并行路径正常返回即已接管本批；只有首桥不可用的 _ParallelUnavailable 才允许回退串行。
+    checked += _ordered(PARALLEL_ORDER, module, MODULE)
     # 反向断言：不得把未确认结果标成完成、不得让截断响应执行工具、不得回显原始异常。
     if '"status": "completed" if interrupted' in module:
         raise ValueError(f"{MODULE} 的终态必须在中断 / 错误 / 截断时为 failed")
@@ -1539,6 +2029,9 @@ def check_turn_stream() -> int:
     if "messages = list(replacement.messages)" in module:
         raise ValueError(f"{MODULE} 溢出恢复历史必须剥离外部上下文前缀")
     checked += 1
+    if "                if not results:\n                    for index, call in enumerate(calls):" in module:
+        raise ValueError(f"{MODULE} 不得把已接管但为空的结果误判为并行未接管")
+    checked += 1
     # 反向断言：摘要不得退回只截头部的写法（会丢掉 recovery 与 total）。
     if 'data={body}"[:limit]' in module or 'recovery={recovery}")[:limit]' in module:
         raise ValueError(f"{MODULE} 的摘要单独截头部会丢掉尾部 recovery 与 total")
@@ -1546,8 +2039,17 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部并钳制零 / 负尾部预算")
     if "ThreadPoolExecutor" in module or "concurrent.futures" in module:
         raise ValueError(f"{MODULE} 的并行工具 worker 不得交给解释器退出时全局 join 的 ThreadPoolExecutor")
-    return (checked + 2 + _behavior_checks() + _attempt_behavior() + _tool_name_behavior()
-            + _retry_redaction_behavior() + _prefix_behavior() + _parallel_behavior())
+    total = (checked + 2 + _behavior_checks() + _attempt_behavior() + _tool_name_behavior()
+             + _retry_redaction_behavior() + _prefix_behavior() + _parallel_behavior()
+             + _parallel_behavior_checks())
+    reference = _read(TECHNICAL_REFERENCE)
+    start = reference.index("### `check_turn_stream.py`")
+    end = reference.find("\n### ", start + 1)
+    section = reference[start:] if end < 0 else reference[start:end]
+    if f"合计 {total} 项" not in section:
+        raise ValueError(
+            f"{TECHNICAL_REFERENCE} 需在 check_turn_stream.py 一节写明合计 {total} 项")
+    return total
 
 
 def main() -> int:
