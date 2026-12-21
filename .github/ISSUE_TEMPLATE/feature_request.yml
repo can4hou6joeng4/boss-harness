@@ -20,6 +20,13 @@ body:
       description: 说明期望的交互或接口、不能自动执行的动作，以及对审批、停止与恢复的要求。
     validations:
       required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      description: 用可核对的条目说明怎样算完成：可观察的行为、边界与不能触碰的范围；避免只给实现方案。
+    validations:
+      required: true
   - type: dropdown
     id: area
     attributes:

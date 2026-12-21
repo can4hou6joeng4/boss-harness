@@ -215,9 +215,13 @@ def _check_metadata(root: dict, manifests: list[str]) -> None:
         "Repository": "https://github.com/can4hou6joeng4/boss-harness",
         "Issues": "https://github.com/can4hou6joeng4/boss-harness/issues",
         "Changelog": "https://github.com/can4hou6joeng4/boss-harness/blob/main/CHANGELOG.md",
+        "Documentation": "https://github.com/can4hou6joeng4/boss-harness/blob/main/README.md",
+        "Releases": "https://github.com/can4hou6joeng4/boss-harness/releases",
+        "Security": "https://github.com/can4hou6joeng4/boss-harness/blob/main/SECURITY.md",
+        "Support": "https://github.com/can4hou6joeng4/boss-harness/blob/main/SUPPORT.md",
     }
     if not isinstance(urls, dict) or any(urls.get(key) != value for key, value in expected_urls.items()):
-        raise ValueError("harness/pyproject.toml 的 project.urls 必须指向项目主页 / 仓库 / issues / 变更记录")
+        raise ValueError("harness/pyproject.toml 的 project.urls 必须指向项目主页 / 仓库 / issues / 变更记录 / 文档 / 发布 / 安全 / 支持")
     scripts = project.get("scripts")
     if not isinstance(scripts, dict) or scripts.get("boss-harness") != "boss_harness.__main__:main":
         raise ValueError("harness/pyproject.toml 的 boss-harness 入口必须是 boss_harness.__main__:main")

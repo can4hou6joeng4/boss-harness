@@ -1042,7 +1042,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_issue_forms.py`
 
-`scripts/check_issue_forms.py` 核对 `.github` 的公开入口保持可用：两张 Issue 表单必须有 `name` / `description` / `body`，`body` 条目必须可解析，控件类型限定为 markdown / input / textarea / dropdown / checkboxes，非 markdown 控件必须有 `id` 与 `attributes`，且至少一项 `required: true`；`config.yml` 必须有布尔 `blank_issues_enabled` 与非空的 `contact_links`，每个联系入口必须有 `name` / `about` 与 `https://` URL，指向本仓库 `blob/main/<path>` 的链接必须能在本地找到对应文件；PR 模板必须保留 `Closes #` 与 `type(scope): 中文描述`。行为侧用合成 YAML / Markdown 核对每条规则都会检出、干净样本不误报。共 20 项结构、16 项行为。
+`scripts/check_issue_forms.py` 核对 `.github` 的公开入口保持可用：两张 Issue 表单必须有 `name` / `description` / `body`，`body` 条目必须可解析，控件类型限定为 markdown / input / textarea / dropdown / checkboxes，非 markdown 控件必须有 `id` 与 `attributes`，且至少一项 `required: true`；功能建议表单还必须含 `id` 为 `acceptance`、标签「验收条件」且 `required: true` 的控件，落实贡献文档要求的「验收条件」必填项；`config.yml` 必须有布尔 `blank_issues_enabled` 与非空的 `contact_links`，每个联系入口必须有 `name` / `about` 与 `https://` URL，指向本仓库 `blob/main/<path>` 的链接必须能在本地找到对应文件；PR 模板必须保留 `Closes #` 与 `type(scope): 中文描述`。行为侧用合成 YAML / Markdown 核对每条规则都会检出、干净样本不误报。共 21 项结构、20 项行为。
 
 ### `check_status_stability.py`
 
