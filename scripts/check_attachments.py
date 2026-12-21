@@ -68,6 +68,25 @@ PURGE_ORDER = (
     "def _purge_unreferenced_attachments(",
     'self.root.glob("*.jsonl")',
     "for digest in candidates - referenced:",
+    "path.unlink()",
+    "state = self._sync_attachment_observer_state()",
+    "with state.lock:",
+    "observers = tuple(state.observers)",
+    "for observer in observers:",
+    "observer(original.st_size)",
+)
+INIT_STORAGE_ORDER = (
+    "def initialize_attachment_storage(self, prepare: Callable[[], _T]) -> _T:",
+    "with self._lock, self._index.transaction():",
+    "self._cleanup_attachment_temporaries_locked()",
+    "return prepare()",
+)
+OBSERVE_ORDER = (
+    "def observe_attachment_deletions(self, observer: Callable[[int], None]) -> None:",
+    "state = self._sync_attachment_observer_state()",
+    "with self._lock, state.lock:",
+    "if observer not in state.observers:",
+    "state.observers.append(observer)",
 )
 
 
@@ -164,12 +183,19 @@ def check_attachments() -> tuple[int, int]:
         raise ValueError("session.py 的附件清理边界缺少：" + "、".join(missing))
     finish = _section(session, "def _finish_deletion(")
     purge = _section(session, "def _purge_unreferenced_attachments(")
+    initialize = _section(session, "def initialize_attachment_storage(")
+    observe = _section(session, "def observe_attachment_deletions(")
     guards = (len(RESOURCE_FRAGMENTS) + len(APPLICATION_FRAGMENTS)
               + len(SESSION_FRAGMENTS) + _ordered(FINISH_ORDER, finish, SESSION)
-              + _ordered(PURGE_ORDER, purge, SESSION))
+              + _ordered(PURGE_ORDER, purge, SESSION)
+              + _ordered(INIT_STORAGE_ORDER, initialize, SESSION)
+              + _ordered(OBSERVE_ORDER, observe, SESSION))
     # 删除集合只能是「候选减引用」：整份 candidates 删除会破坏共享附件的其他会话。
     if "for digest in candidates:" in purge:
         raise ValueError("session.py 的附件清理不得删除全部候选")
+    if purge.index("observer(original.st_size)") < purge.index("path.unlink()"):
+        raise ValueError("session.py 的配额释放必须在对象实际删除之后通知")
+    guards += 1
     if "if not candidates:" not in purge or "return" not in purge.split("if not candidates:", 1)[1][:80]:
         raise ValueError("session.py 的附件清理必须在候选为空时提前返回")
     # 会话文件与附件文件都必须拒绝硬链接：清理函数内两处单链接检查各出现一次。
@@ -178,6 +204,9 @@ def check_attachments() -> tuple[int, int]:
     guards += 3
     if "except _SessionHeaderVersionError:\n                raise\n            except ValueError:" not in purge:
         raise ValueError("session.py 的附件清理必须先重抛会话版本错误，再收敛损坏错误")
+    guards += 1
+    if "self.cleanup_attachment_temporaries()" in initialize:
+        raise ValueError("session.py 的附件初始化不得在写锁内嵌套临时清理事务")
     guards += 1
     return len(EXPECTED_CONSTANTS), guards
 
@@ -510,6 +539,46 @@ def _behavior_checks() -> int:
         checked += _expect_error(
             lambda: store.cleanup_unreferenced_attachments([_digest("x")]),
             untrusted_root, "公开清理错误传播")
+
+        # 实际删除对象后按字节数通知配额账本；引用仍在、缺失与拒绝路径不通知。
+        store, sessions, attachments = _build(base, "quota-notify")
+        kept_digest, deleted_digest = _digest("quota-kept"), _digest("quota-deleted")
+        _write_session(sessions, _THREAD, [_attachment("a1", kept_digest)])
+        kept_path = _object(attachments, kept_digest)
+        deleted_path = _object(attachments, deleted_digest)
+        observed: list[int] = []
+        store.observe_attachment_deletions(observed.append)
+        store.cleanup_unreferenced_attachments(
+            [kept_digest, deleted_digest, _digest("quota-missing")])
+        checked += _expect_value((kept_path.exists(), deleted_path.exists()), (True, False),
+                                 "配额通知候选按引用删除")
+        checked += _expect_value(observed, [7], "配额释放只针对实际删除对象")
+        store.observe_attachment_deletions(observed.append)
+        checked += _expect_value(len(store._attachment_storage_observers), 1, "观察者去重登记")
+        checked += _expect_value(
+            store.initialize_attachment_storage(lambda: "initialized"), "initialized",
+            "初始化回调在写锁内返回")
+
+        store, sessions, attachments = _build(base, "quota-notify-reject")
+        _write_session(sessions, _THREAD, [])
+        observed = []
+        store.observe_attachment_deletions(observed.append)
+        untrusted_digest = _digest("quota-untrusted")
+        os.symlink(attachments / "target", attachments / untrusted_digest)
+        checked += _expect_error(
+            lambda: store.cleanup_unreferenced_attachments([untrusted_digest]),
+            untrusted_object, "不可信对象不释放配额")
+        checked += _expect_value(observed, [], "删除失败不通知配额释放")
+
+        # 同一附件根的两个 SessionStore 共享删除观察者登记。
+        store, sessions, attachments = _build(base, "shared-observer")
+        other = SessionStore(sessions, attachments_root=attachments)
+        _write_session(sessions, _THREAD, [])
+        deleted = _object(attachments, _digest("cross-instance-observer"))
+        observed = []
+        store.observe_attachment_deletions(observed.append)
+        other.cleanup_unreferenced_attachments([deleted.name])
+        checked += _expect_value(observed, [7], "跨实例共享删除观察者")
     return checked
 
 

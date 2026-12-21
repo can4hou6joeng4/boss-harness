@@ -115,6 +115,10 @@ CLEANUP_ORDER = (
 TEMP_ORDER = (
     "def cleanup_attachment_temporaries(self) -> None:",
     "with self._lock, self._index.transaction():",
+    "self._cleanup_attachment_temporaries_locked()",
+)
+TEMP_HELPER_ORDER = (
+    "def _cleanup_attachment_temporaries_locked(self) -> None:",
     "if _ATTACHMENT_TEMP.fullmatch(entry.name) is None:",
     "restrict_private_file(path)",
     "path.unlink()",
@@ -161,12 +165,14 @@ def check_session_batch() -> int:
     attach = _method(tree, source, "append_attachment")
     cleanup = _method(tree, source, "cleanup_unreferenced_attachments")
     temporary = _method(tree, source, "cleanup_attachment_temporaries")
+    temporary_helper = _method(tree, source, "_cleanup_attachment_temporaries_locked")
     checked = _ordered(BATCH_ORDER, batch, SESSION)
     checked += _ordered(APPEND_ORDER, append, SESSION)
     checked += _ordered(NEW_ORDER, new, SESSION)
     checked += _ordered(ATTACH_ORDER, attach, SESSION)
     checked += _ordered(CLEANUP_ORDER, cleanup, SESSION)
     checked += _ordered(TEMP_ORDER, temporary, SESSION)
+    checked += _ordered(TEMP_HELPER_ORDER, temporary_helper, SESSION)
     # 批量追加：整批只编码一次，逐行直写，不得回退到单条事务。
     if batch.count("_encode_session_line(") != 1:
         raise ValueError(f"{SESSION} 的批量追加必须每批只编码一次")
@@ -242,11 +248,14 @@ def check_session_batch() -> int:
         raise ValueError(f"{SESSION} 的附件清理不得绕过引用扫描直接删除")
     checked += 1
     # 临时清理只匹配受限临时名，删除后 fsync 目录。
-    if temporary.count("_ATTACHMENT_TEMP.fullmatch(entry.name) is None") != 1:
+    if temporary_helper.count("_ATTACHMENT_TEMP.fullmatch(entry.name) is None") != 1:
         raise ValueError(f"{SESSION} 的临时清理必须只匹配受限临时名")
     checked += 1
-    if temporary.count("path.unlink()") != 1 or temporary.count("_fsync_directory(") != 1:
+    if temporary_helper.count("path.unlink()") != 1 or temporary_helper.count("_fsync_directory(") != 1:
         raise ValueError(f"{SESSION} 的临时清理必须落盘删除结果")
+    checked += 1
+    if "with self._lock" in temporary_helper or "transaction()" in temporary_helper:
+        raise ValueError(f"{SESSION} 的临时清理 helper 不得嵌套实例锁或索引事务")
     checked += 1
     return checked
 

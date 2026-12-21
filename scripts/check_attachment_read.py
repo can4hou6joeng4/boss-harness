@@ -269,13 +269,18 @@ def check_attachment_read() -> int:
 
 
 class _Sessions:
-    def __init__(self, entries: list[dict]) -> None:
+    def __init__(self, entries: list[dict], root: Path) -> None:
         self.entries = entries
+        self.root = root
+        self.attachments_root = root
 
     def read_entries(self, thread_id: str) -> list[dict]:
         return self.entries
 
-    def cleanup_attachment_temporaries(self) -> None:
+    def initialize_attachment_storage(self, prepare):
+        return prepare()
+
+    def observe_attachment_deletions(self, observer) -> None:
         return None
 
 
@@ -291,7 +296,7 @@ def _store(root: Path, payload: dict, object_data: bytes | None = None) -> Attac
     if object_data is not None:
         root.mkdir(parents=True, exist_ok=True)
         (root / payload["digest"]).write_bytes(object_data)
-    sessions = _Sessions([{"type": "attachment", "payload": payload}])
+    sessions = _Sessions([{"type": "attachment", "payload": payload}], root)
     return AttachmentStore(sessions, root, root, limits=AttachmentStorageLimits())
 
 
