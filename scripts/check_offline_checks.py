@@ -2,11 +2,12 @@
 """核对构建前检查的离线边界：脚本不得导入或动态加载网络客户端。
 
 `docs/TECHNICAL_REFERENCE.md` 承诺这组检查无需网络、模型凭据或招聘平台账号。
-这里用 AST 扫描全部 `scripts/check_*.py`：禁止网络客户端模块（含 `urllib.request`、
-`http.client`、`requests`、`httpx`、`aiohttp` 等）、禁止套接字连接调用与
-`from socket import socket`，也禁止用 `__import__` / `importlib.import_module`
-绕过导入检查；`socket.gaierror` 等错误类型与 `urllib.parse` 保持允许。行为侧用合成
-源码逐条核对禁令会检出、允许项不误报。不访问网络、模型或招聘平台。
+这里用 AST 扫描全部 `scripts/check_*.py` 与共享检查辅助 `scripts/style_contrast.py`：
+禁止网络客户端模块（含 `urllib.request`、`http.client`、`requests`、`httpx`、
+`aiohttp` 等）、禁止套接字连接调用与 `from socket import socket`，也禁止用
+`__import__` / `importlib.import_module` 绕过导入检查；`socket.gaierror` 等错误类型
+与 `urllib.parse` 保持允许。行为侧用合成源码逐条核对禁令会检出、允许项不误报。
+不访问网络、模型或招聘平台。
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = "scripts"
+SHARED_HELPERS = ("scripts/style_contrast.py",)
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 FORBIDDEN_MODULES = (
     "urllib.request", "urllib.error", "http", "http.client", "requests", "httpx", "aiohttp",
@@ -102,6 +104,12 @@ def _check_structures() -> int:
     scripts = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / SCRIPTS).glob("check_*.py"))
     if not scripts:
         raise ValueError("scripts 下没有 check_*.py")
+    missing_helpers = [
+        relative for relative in SHARED_HELPERS if not (ROOT / relative).is_file()
+    ]
+    if missing_helpers:
+        raise ValueError("共享检查辅助缺失：" + "、".join(missing_helpers))
+    scripts.extend(SHARED_HELPERS)
     violations: list[str] = []
     for relative in scripts:
         violations.extend(_violations(_read(relative), relative))

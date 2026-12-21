@@ -39,7 +39,7 @@
   -webkit-app-region: no-drag;
 }
 
-.settings-dialog :is(button, select, a):focus-visible {
+.settings-dialog :is(button, select, a, input):focus-visible {
   outline: 2px solid var(--text-main);
   outline-offset: 3px;
 }
@@ -265,7 +265,6 @@
 
 .settings-number-input:focus-visible {
   border-color: var(--border-active, var(--border-color));
-  outline: none;
 }
 
 .settings-number-input:disabled {
@@ -306,7 +305,6 @@
 
 .settings-model-input:focus-visible {
   border-color: var(--border-active, var(--border-color));
-  outline: none;
 }
 
 .settings-model-check {
