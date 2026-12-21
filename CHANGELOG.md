@@ -1,3 +1,10 @@
+## 0.2.0-rc.1350 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1343`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1343)（提交 `c4178a068f751572797d88b37fed15ca85cab21f`）以来的候选交付（[Issue #4944](https://github.com/can4hou6joeng4/boss-harness/issues/4944)），聚合 rc.1345–rc.1349 共 5 次用户可见源码合入；rc.1344 仅为 `v0.2.0-rc.1343` 发布后状态同步，不计入。逐项主题：rc.1345 转义 Markdown 自动压缩模型标识；rc.1346 加固 Markdown 单行转义边界；rc.1347 支持标准日期 `Retry-After` 响应头；rc.1348 启动恢复容忍非字符串回合状态并收敛为错误终态；rc.1349 中文 Windows 强制上游 CLI 输出 UTF-8。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py`、`scripts/check_readme_stability.py`、`scripts/check_status_stability.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1350` 和 Python `0.2.0rc1350`。本条是发布准备记录，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1349 - 2026-12-21
 
 - 修复中文 Windows 下上游 CLI 输出编码不一致（[Issue #4782](https://github.com/can4hou6joeng4/boss-harness/issues/4782)）：`_child_env()` 现在在所有平台返回 `os.environ` 的副本并固定 `PYTHONIOENCODING=utf-8`，Windows 仍额外设置 `BOSS_MCP_LITERAL_ARGV=1`；桌面正式内核连接环境同步固定 `PYTHONIOENCODING=utf-8`，与 `startupEnv()` 一致；不修改 `os.environ`，保留调用方的 `PYTHONUTF8` 与其他变量。上游 `boss-agent-cli` 的 `_dumps_strict_envelope()` 在 cp936 下能编码中文，因此中文信封仍以 cp936 字节写出；宿主按 UTF-8 严格解码会失败或出现乱码，固定编码后上游以 UTF-8 写标准输出。
