@@ -467,17 +467,10 @@ jobs:
         env:
           SOURCE_VERSION: ${{ steps.versions.outputs.python }}
         run: |
-          STATE_DIR="$(mktemp -d "$RUNNER_TEMP/boss-harness-state.XXXXXX")"
-          for artifact in dist/python/*.whl dist/python/*.tar.gz; do
-            venv="$RUNNER_TEMP/venv-$(basename "$artifact" | tr -c 'A-Za-z0-9' '-')"
-            python -m venv "$venv"
-            "$venv/bin/pip" install --quiet --disable-pip-version-check "$artifact"
-            installed="$("$venv/bin/python" -c 'from importlib.metadata import version; print(version("boss-harness"))')"
-            test "$installed" = "$SOURCE_VERSION"
-            reported="$("$venv/bin/boss-harness" --version)"
-            test "$reported" = "boss-harness $SOURCE_VERSION"
-            "$venv/bin/boss-harness" --check --provider none --state-dir "$STATE_DIR" > /dev/null
-          done
+          python scripts/verify_distributions.py \
+            --dist-dir dist/python \
+            --version "$SOURCE_VERSION" \
+            --workdir "$RUNNER_TEMP"
       - name: Upload Python distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

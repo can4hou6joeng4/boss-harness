@@ -63,7 +63,33 @@ LEGACY_RELEASE_COMMANDS = (
 )
 ARTIFACT_VERIFY_STEP = "Verify distributions install and start"
 ARTIFACT_VERIFY_COMMAND = (
-    '"$venv/bin/pip" install --quiet --disable-pip-version-check "$artifact"'
+    "python scripts/verify_distributions.py "
+    "--dist-dir dist/python --version \"$SOURCE_VERSION\" --workdir \"$RUNNER_TEMP\""
+)
+ARTIFACT_VERIFY_SCRIPT = "scripts/verify_distributions.py"
+ARTIFACT_VERIFY_FORBIDDEN_FRAGMENTS = (
+    "STATE_DIR=",
+    "--state-dir \"$STATE_DIR\"",
+    "--state-dir $STATE_DIR",
+    "for artifact in dist/python/",
+)
+ARTIFACT_VERIFY_SCRIPT_MARKERS = (
+    '("--no-index", "--find-links")',
+    'offline_flags',
+    '"PIP_NO_INDEX": "1"',
+    '"PIP_FIND_LINKS"',
+    "--state-dir",
+    "--check",
+    "--provider",
+    "'none'",
+    "--format",
+    "'json'",
+    "payload.get('ok') is not True",
+    "importlib.import_module",
+    "run_imports.py",
+    "IMPORT_SNIPPET",
+    "shutil.rmtree",
+    "ignore_errors=True",
 )
 BLOCK_HEADER = re.compile(
     r"^(?P<style>[|>])(?P<mods>(?:[1-9][+-]?|[+-][1-9]?)?)"
@@ -2775,9 +2801,58 @@ def _unfixed_command_problems(
     return list(dict.fromkeys(problems))
 
 
-def _release_toolchain_problems(workflow: str) -> list[str]:
+def _artifact_verify_problems(workflow: str,
+                              build_jobs: list[_WorkflowJob] | None = None
+) -> list[str]:
+    jobs = build_jobs if build_jobs is not None else [
+        job for job in _workflow_jobs(workflow) if job.name == "build"
+    ]
+    if len(jobs) != 1:
+        return []
+    job = jobs[0]
+    matches = [
+        step for step in job.steps if step.name == ARTIFACT_VERIFY_STEP
+    ]
+    if not matches:
+        # 缺少验证步骤不在此报错（合成工具链工作流允许没有该步骤）；
+        # 真实 build.yml 的缺失由 check_workflows 的主流程核对。
+        return []
+    if len(matches) != 1:
+        return [f"{ARTIFACT_VERIFY_STEP} 步骤必须恰好出现一次"]
+    problems: list[str] = []
+    step = matches[0]
+    label = f"{ARTIFACT_VERIFY_STEP} 步骤"
+    expected = _artifact_command_tokens()
+    if not any(tuple(command) == expected for command in step.commands):
+        problems.append(
+            f"{label} 必须调用固定命令 {ARTIFACT_VERIFY_COMMAND}")
+    for script in step.scripts:
+        for fragment in ARTIFACT_VERIFY_FORBIDDEN_FRAGMENTS:
+            if fragment in script:
+                problems.append(f"{label} 不得回退共享状态目录或内联安装：{fragment}")
+    return problems
+
+
+def _artifact_script_problems() -> list[str]:
+    path = ROOT / ARTIFACT_VERIFY_SCRIPT
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError:
+        return [f"缺少分发安装验证脚本 {ARTIFACT_VERIFY_SCRIPT}"]
+    missing = [marker for marker in ARTIFACT_VERIFY_SCRIPT_MARKERS
+               if marker not in source]
+    return [
+        f"{ARTIFACT_VERIFY_SCRIPT} 缺少隔离安装验证要素：{marker}"
+        for marker in missing
+    ]
+
+
+def _release_toolchain_problems(workflow: str,
+                                build_jobs: list[_WorkflowJob] | None = None
+) -> list[str]:
     problems, allowed = _toolchain_requirements(workflow)
     problems.extend(_unfixed_command_problems(workflow, allowed))
+    problems.extend(_artifact_verify_problems(workflow, build_jobs))
     return list(dict.fromkeys(problems))
 
 
@@ -2819,7 +2894,10 @@ def _release_toolchain_self_check() -> int:
         return header + "    steps:\n" + "".join(steps)
 
     def expect_clean(workflow: str, label: str) -> int:
-        problems = _release_toolchain_problems(workflow)
+        jobs = [
+            job for job in _workflow_jobs(workflow) if job.name == "build"
+        ]
+        problems = _release_toolchain_problems(workflow, jobs)
         if problems:
             raise ValueError(
                 f"发布工具链自检未通过 {label}：" + "；".join(problems)
@@ -2885,14 +2963,41 @@ def _release_toolchain_self_check() -> int:
     checked += expect_clean(compose(folded_block), "折叠块标量固定命令")
     artifact_step = (
         f"      - name: {ARTIFACT_VERIFY_STEP}\n"
+        "        shell: bash\n"
+        "        env:\n"
+        "          SOURCE_VERSION: ${{ steps.versions.outputs.python }}\n"
         "        run: |\n"
-        "          for artifact in dist/python/*.whl dist/python/*.tar.gz; do\n"
-        f"            {ARTIFACT_VERIFY_COMMAND}\n"
-        "          done\n"
+        f"          {ARTIFACT_VERIFY_COMMAND}\n"
     )
     checked += expect_clean(
         compose(*[step(command) for command in fixed], artifact_step),
         "分发安装验证固定命令",
+    )
+    for fragment, label in (
+        ('STATE_DIR="$(mktemp -d "$RUNNER_TEMP/boss-harness-state.XXXXXX")"',
+         "共享状态目录回潮"),
+        ('"$venv/bin/boss-harness" --check --provider none '
+         '--state-dir "$STATE_DIR" > /dev/null',
+         "共享状态目录的 --check"),
+        ('"$venv/bin/pip" install --quiet --disable-pip-version-check "$artifact"',
+         "内联在线安装回潮"),
+    ):
+        regressed = (
+            f"      - name: {ARTIFACT_VERIFY_STEP}\n"
+            "        run: |\n"
+            f"          {ARTIFACT_VERIFY_COMMAND}\n"
+            f"          {fragment}\n"
+        )
+        checked += expect_rejected(
+            compose(*[step(command) for command in fixed], regressed), label)
+    duplicated_verify = (
+        f"      - name: {ARTIFACT_VERIFY_STEP}\n"
+        f"        run: {ARTIFACT_VERIFY_COMMAND}\n"
+    )
+    checked += expect_rejected(
+        compose(*[step(command) for command in fixed],
+                duplicated_verify, duplicated_verify),
+        "分发安装验证步骤重复",
     )
     checked += expect_clean(
         compose(*[step(command) for command in fixed], step("git commit -m build")),
@@ -3326,9 +3431,13 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
         raise ValueError("工作流矩阵必需检查缺失：" + "；".join(matrix_required))
     if not any(path.name == "build.yml" for path in paths):
         raise ValueError("缺少 .github/workflows/build.yml")
+    script_problems = _artifact_script_problems()
+    if script_problems:
+        raise ValueError("；".join(script_problems))
     for path, text in workflow_texts:
         if path.name == "build.yml":
-            problems = _release_toolchain_problems(text)
+            jobs = [job for job in _workflow_jobs(text) if job.name == "build"]
+            problems = _release_toolchain_problems(text, jobs)
         else:
             problems = _unfixed_command_problems(text)
         if problems:
@@ -3342,6 +3451,9 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
         reference = (ROOT / TECHNICAL_REFERENCE).read_text(encoding="utf-8")
     except OSError:
         raise ValueError(f"无法读取 {TECHNICAL_REFERENCE}") from None
+    if ARTIFACT_VERIFY_SCRIPT not in reference:
+        raise ValueError(
+            f"{TECHNICAL_REFERENCE} 缺少 {ARTIFACT_VERIFY_SCRIPT} 的说明")
     marker = f"矩阵 {matrix_checks} 项、发布工具链 {release_checks} 项"
     if marker not in reference:
         raise ValueError(f"{TECHNICAL_REFERENCE} 缺少工作流自检计数：{marker}")
