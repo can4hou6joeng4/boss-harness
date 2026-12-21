@@ -11,6 +11,7 @@ SessionStore 调用 export_thread，核对三种格式的投影、文件名、�
 from __future__ import annotations
 
 import ast
+from html import unescape
 import json
 import os
 from pathlib import Path
@@ -145,7 +146,12 @@ SENSITIVE_PIPELINE = (
     "text = self._sub(_TOKEN_PATTERNS[2],",
     "text = self._sub(_KEY_PATTERN, SECRET_MARK, text, \"secrets\")",
     "text = self._sub(_URL_USERINFO,",
-    "text = self._sub(_ENV_ASSIGNMENT,",
+    "text = self._redact_environment(text)",
+    "def _redact_env_value(text: str, start: int, line_end: int) -> tuple[int, bool]:",
+    "if _marker_tail_is_safe(tail):",
+    "return _paragraph_end(text, start) - start, True",
+    'self.counts["environment"] += count',
+    'text = self._redact_path_marker_tails(text)',
     "for pattern in self.path_patterns:",
     "text = self._sub_paths(_ABSOLUTE_PATH, text)",
     "text = self._sub_paths(_SINGLE_SEGMENT_PATH, text)",
@@ -310,7 +316,8 @@ def _check_sensitive_pipeline(tree: ast.Module, source: str) -> int:
         "if value in text:",
         "scrubbed = redact_secrets(text, extra=tuple(self.secrets))",
         "text = self._sub(_TOKEN_PATTERNS[0],",
-        "text = self._sub(_ENV_ASSIGNMENT,",
+        "text = self._redact_environment(text)",
+        "text = self._redact_path_marker_tails(text)",
         "for pattern in self.path_patterns:",
         "text = self._sub_paths(_ABSOLUTE_PATH, text)",
         "return self._sub(_TOKEN_PATTERNS[3],",
@@ -634,6 +641,213 @@ def _behavior_checks() -> int:
     checked += _expect_value(redactor.counts["environment"], 1, "环境变量计数")
     checked += _expect_value(redactor.counts["secrets"], 0, "环境变量不计凭据")
 
+    redactor = Redactor(secrets=[], paths=[])
+    escaped_double = 'FOO="a\\"correct horse battery"'
+    escaped_single = "FOO='a\\'correct horse battery'"
+    checked += _expect_value(
+        (redactor.sensitive(escaped_double), redactor.sensitive(escaped_single)),
+        (f"FOO={ENV_MARK}", f"FOO={ENV_MARK}"), "环境变量转义引号")
+    checked += _expect_value(redactor.counts["environment"], 2, "环境变量转义引号计数")
+    checked += _expect_value(
+        redactor.sensitive(f"FOO={ENV_MARK}"), f"FOO={ENV_MARK}", "环境变量二次脱敏幂等")
+    checked += _expect_value(redactor.counts["environment"], 2, "环境变量二次脱敏不重复计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    newline_assignments = (
+        redactor.sensitive("FOO=\ncorrect-horse-battery"),
+        redactor.sensitive('FOO=\n"correct horse battery"'),
+        redactor.sensitive('ZONE\n="alpha bravo"'),
+    )
+    checked += _expect_value(
+        newline_assignments,
+        (f"FOO={ENV_MARK}", f"FOO={ENV_MARK}", f"ZONE={ENV_MARK}"),
+        "环境变量换行赋值")
+    checked += _expect_value(
+        redactor.counts["environment"], 3, "环境变量换行赋值计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in newline_assignments),
+        newline_assignments, "环境变量换行赋值二次脱敏幂等")
+    checked += _expect_value(
+        redactor.counts["environment"], 3, "环境变量换行赋值不重复计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        (redactor.sensitive(f"REGION={ENV_MARK}correct-horse-battery"),
+         redactor.sensitive(f"REGION={ENV_MARK}"),
+         redactor.sensitive(f"REGION={ENV_MARK}, keep this"),
+         redactor.sensitive("普通 REGION 环境变量说明")),
+        (f"REGION={ENV_MARK}", f"REGION={ENV_MARK}", f"REGION={ENV_MARK}, keep this",
+         "普通 REGION 环境变量说明"),
+        "环境变量标记前缀与完整标记")
+    checked += _expect_value(redactor.counts["environment"], 1, "环境变量标记前缀计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    marker_tails = (
+        f"REGION={ENV_MARK}\"correct horse battery\"",
+        f"REGION={ENV_MARK}'correct horse battery'",
+        f"REGION={ENV_MARK}, \"correct horse battery\"",
+        f"REGION={ENV_MARK}; 'correct horse battery'",
+        f"REGION={ENV_MARK}，“correct horse battery”",
+        f"REGION={ENV_MARK},\u00a0correct horse battery",
+        f"REGION={ENV_MARK};\tcorrect horse battery",
+        f"REGION={ENV_MARK}\u00a0correct horse battery",
+        f"REGION={ENV_MARK}\u2003correct horse battery",
+        f"REGION={ENV_MARK}\u3000correct horse battery",
+        f"REGION={ENV_MARK}\tcorrect horse battery",
+        f"REGION={ENV_MARK}x",
+    )
+    marker_outputs = tuple(redactor.sensitive(text) for text in marker_tails)
+    checked += _expect_value(
+        marker_outputs, (f"REGION={ENV_MARK}",) * len(marker_tails),
+        "环境变量标记前缀尾段失败关闭")
+    checked += _expect_value(
+        redactor.counts["environment"], len(marker_tails), "环境变量标记前缀尾段计数")
+    checked += _expect_value(
+        any("correct horse battery" in output or "correct-horse-battery" in output
+            for output in marker_outputs),
+        False, "环境变量标记前缀不泄漏明文")
+
+    redactor = Redactor(secrets=[], paths=[])
+    safe_marker_tails = (
+        f"REGION={ENV_MARK},correct horse battery",
+        f"REGION={ENV_MARK},keep this",
+        f"REGION={ENV_MARK};keep this",
+        f"REGION={ENV_MARK}. Keep this",
+        f"REGION={ENV_MARK}，继续说明",
+        f"REGION={ENV_MARK}。请查收",
+        f"REGION={ENV_MARK}`",
+    )
+    safe_marker_outputs = tuple(redactor.sensitive(text) for text in safe_marker_tails)
+    checked += _expect_value(
+        safe_marker_outputs, safe_marker_tails, "环境变量标记普通尾段保留")
+    checked += _expect_value(
+        redactor.counts["environment"], 0, "环境变量标记普通尾段不计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in safe_marker_outputs),
+        safe_marker_outputs, "环境变量标记普通尾段二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    multiline = (
+        redactor.sensitive('API_KEY="line1\nline2secret"'),
+        redactor.sensitive("API_KEY='line1\nline2secret'"),
+    )
+    checked += _expect_value(
+        multiline, (f"API_KEY={ENV_MARK}", f"API_KEY={ENV_MARK}"),
+        "环境变量跨行引号值失败关闭")
+    checked += _expect_value(redactor.counts["environment"], 2, "环境变量跨行引号值计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    single_backslash = "DIR='C:\\Users\\bob\\'\n后续正文第一行\n后续正文第二行"
+    single_backslash_output = redactor.sensitive(single_backslash)
+    checked += _expect_value(
+        single_backslash_output,
+        f"DIR={ENV_MARK}\n后续正文第一行\n后续正文第二行",
+        "单引号末尾反斜杠不吞后续正文")
+    checked += _expect_value(
+        redactor.sensitive(single_backslash_output), single_backslash_output,
+        "单引号末尾反斜杠二次脱敏幂等")
+    checked += _expect_value(
+        redactor.counts["environment"], 1, "单引号末尾反斜杠计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    unclosed = redactor.sensitive('FOO="unterminated\nnext\n\n后续正文')
+    checked += _expect_value(
+        unclosed, f"FOO={ENV_MARK}\n\n后续正文", "未闭合引号只消费当前段落")
+    checked += _expect_value(
+        redactor.sensitive(unclosed), unclosed, "未闭合引号段落边界二次脱敏幂等")
+    checked += _expect_value(
+        redactor.counts["environment"], 1, "未闭合引号段落边界计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    attached_multiline = redactor.sensitive('FOO="a\nb"xxx\nnext')
+    checked += _expect_value(
+        attached_multiline, f"FOO={ENV_MARK}\nnext", "跨行引号闭合行粘连文本")
+    checked += _expect_value(
+        redactor.sensitive(attached_multiline), attached_multiline,
+        "跨行引号闭合行粘连文本二次脱敏幂等")
+    checked += _expect_value(
+        redactor.counts["environment"], 1, "跨行引号闭合行粘连文本计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    separator_tails = (
+        f"REGION={ENV_MARK}, \u00a0correct-horse-battery",
+        f"REGION={ENV_MARK}, \u2003correct-horse-battery",
+        f"REGION={ENV_MARK}; \u3000correct-horse-battery",
+        f'REGION={ENV_MARK}, "correct-horse-battery"',
+        f'REGION={ENV_MARK}, \\"correct-horse-battery\\"',
+        f"REGION={ENV_MARK}, \\u00a0correct-horse-battery",
+    )
+    separator_outputs = tuple(redactor.sensitive(text) for text in separator_tails)
+    checked += _expect_value(
+        separator_outputs, (f"REGION={ENV_MARK}",) * len(separator_tails),
+        "环境变量分隔符后 Unicode 空白与转义引号失败关闭")
+    checked += _expect_value(
+        redactor.counts["environment"], len(separator_tails), "环境变量分隔符尾段计数")
+    checked += _expect_value(
+        any("correct-horse-battery" in output for output in separator_outputs),
+        False, "环境变量分隔符尾段不泄漏明文")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        (redactor.sensitive(f"REGION={ENV_MARK}  "),
+         redactor.sensitive(f"REGION={ENV_MARK} is set"),
+         redactor.sensitive(f"REGION={ENV_MARK}, keep this"),
+         redactor.sensitive(f"REGION={ENV_MARK};keep this")),
+        (f"REGION={ENV_MARK}  ", f"REGION={ENV_MARK} is set",
+         f"REGION={ENV_MARK}, keep this", f"REGION={ENV_MARK};keep this"),
+        "环境变量完整标记尾随空格与普通正文幂等")
+    checked += _expect_value(redactor.counts["environment"], 0, "环境变量完整标记普通正文不计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    long_line = " ".join(f"K{i}=value{i}" for i in range(3000))
+    long_output = redactor.sensitive(long_line)
+    checked += _expect_value(
+        (long_output.count(ENV_MARK), "value2999" in long_output),
+        (2990, False), "环境变量多字段长行线性扫描")
+    checked += _expect_value(
+        (redactor.counts["environment"], redactor.sensitive(long_output) == long_output,
+         redactor.counts["environment"]),
+        (2990, True, 2990), "环境变量多字段长行二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    quoted_outputs = (
+        redactor.sensitive('ZONE_DOUBLE="alpha bravo", keep this'),
+        redactor.sensitive("ZONE_SINGLE='charlie delta';keep this"),
+        redactor.sensitive("ZONE_COMMA='echo foxtrot',keep this"),
+        redactor.sensitive("ZONE_DOT='golf hotel'. Keep this"),
+        redactor.sensitive("ZONE_CN='india juliet'，继续说明"),
+    )
+    checked += _expect_value(
+        quoted_outputs,
+        (f"ZONE_DOUBLE={ENV_MARK}, keep this", f"ZONE_SINGLE={ENV_MARK};keep this",
+         f"ZONE_COMMA={ENV_MARK},keep this", f"ZONE_DOT={ENV_MARK}. Keep this",
+         f"ZONE_CN={ENV_MARK}，继续说明"),
+        "环境变量引号值保留尾随标点")
+    checked += _expect_value(redactor.counts["environment"], 5, "环境变量引号值尾随标点计数")
+    checked += _expect_value(
+        any(token in output for output in quoted_outputs for token in (
+            "alpha bravo", "charlie delta", "echo foxtrot", "golf hotel", "india juliet")),
+        False, "环境变量引号值不泄漏明文")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in quoted_outputs), quoted_outputs,
+        "环境变量引号值尾随标点二次脱敏幂等")
+    checked += _expect_value(
+        redactor.counts["environment"], 5, "环境变量引号值尾随标点不重复计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    quoted = redactor.sensitive('ZONE_DOUBLE="alpha bravo", keep this')
+    checked += _expect_value(
+        redactor.sensitive(quoted), quoted, "环境变量引号值二次脱敏幂等")
+    checked += _expect_value(redactor.counts["environment"], 1, "环境变量引号值不重复计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        (redactor.sensitive('{"FOO": "alpha bravo charlie"}'),
+         redactor.sensitive("FOO: alpha bravo charlie")),
+        ('{"FOO": "alpha bravo charlie"}', "FOO: alpha bravo charlie"),
+        "JSON/YAML 不按环境变量赋值")
+    checked += _expect_value(redactor.counts["environment"], 0, "JSON/YAML 环境变量不计数")
+
     redactor = Redactor(secrets=[], paths=["/Users/alice/secret"])
     checked += _expect_value(
         redactor.sensitive("见 /Users/alice/secret/resume.pdf 完"),
@@ -697,12 +911,115 @@ def _behavior_checks() -> int:
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
-        redactor.sensitive("file:///Users/bob/x.txt"), PATH_MARK, "file URL")
+        (redactor.sensitive(f"{PATH_MARK}correct-horse-battery"),
+         redactor.sensitive(f"{PATH_MARK}/Users/alice/marker-tail.pdf")),
+        (PATH_MARK, PATH_MARK), "路径标记前缀不跳过紧邻文本")
+    checked += _expect_value(redactor.counts["paths"], 2, "路径标记前缀紧邻文本计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    path_marker_tails = (
+        f"{PATH_MARK}\u00a0correct-horse-battery",
+        f"{PATH_MARK}\u2003correct-horse-battery",
+        f"{PATH_MARK}\u3000correct-horse-battery",
+        f"{PATH_MARK}\tcorrect-horse-battery",
+        f"{PATH_MARK},\u00a0correct-horse-battery",
+        f"{PATH_MARK};\tcorrect-horse-battery",
+        f"{PATH_MARK}x",
+    )
+    path_marker_outputs = tuple(redactor.sensitive(text) for text in path_marker_tails)
+    checked += _expect_value(
+        path_marker_outputs, (PATH_MARK,) * len(path_marker_tails),
+        "路径标记前缀 Unicode 空白尾段失败关闭")
+    checked += _expect_value(
+        redactor.counts["paths"], len(path_marker_tails), "路径标记前缀 Unicode 空白计数")
+    checked += _expect_value(
+        any("correct-horse-battery" in output for output in path_marker_outputs),
+        False, "路径标记前缀 Unicode 空白不泄漏明文")
+
+    redactor = Redactor(secrets=[], paths=[])
+    safe_path_marker_tails = (
+        f"{PATH_MARK}。correct-horse-battery",
+        f"{PATH_MARK},keep this",
+        f"{PATH_MARK};keep this",
+        f"{PATH_MARK}. Keep this",
+        f"{PATH_MARK}，继续说明",
+        f"{PATH_MARK}。请查收",
+        f"`{PATH_MARK}`",
+        f"'{PATH_MARK}'",
+        f'"{PATH_MARK}"',
+    )
+    safe_path_marker_outputs = tuple(redactor.sensitive(text) for text in safe_path_marker_tails)
+    checked += _expect_value(
+        safe_path_marker_outputs, safe_path_marker_tails, "路径标记普通尾段保留")
+    checked += _expect_value(redactor.counts["paths"], 0, "路径标记普通尾段不计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in safe_path_marker_outputs),
+        safe_path_marker_outputs, "路径标记普通尾段二次脱敏幂等")
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
+        (redactor.sensitive(f"{PATH_MARK}, keep this"), redactor.sensitive(PATH_MARK)),
+        (f"{PATH_MARK}, keep this", PATH_MARK), "路径完整标记保留尾随正文")
+    checked += _expect_value(redactor.counts["paths"], 0, "路径完整标记不计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        (redactor.sensitive(f"见 {PATH_MARK} 后的普通正文"),
+         redactor.sensitive(f"见 {PATH_MARK}, 后的普通正文"),
+         redactor.sensitive(f"见 {PATH_MARK}。后的普通正文")),
+        (f"见 {PATH_MARK} 后的普通正文", f"见 {PATH_MARK}, 后的普通正文",
+         f"见 {PATH_MARK}。后的普通正文"),
+        "路径完整标记后的普通正文不吞并")
+    checked += _expect_value(redactor.counts["paths"], 0, "路径普通正文不计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        (redactor.sensitive(r"C:\Users\O'Brien\resume.pdf"),
+         redactor.sensitive("C:/Users/O'Brien/resume.pdf"),
+         redactor.sensitive(r"\\server\share\O'Brien\resume.pdf"),
+         redactor.sensitive("O'Brien 不是路径")),
+        (PATH_MARK, PATH_MARK, PATH_MARK, "O'Brien 不是路径"),
+        "Windows / UNC 撇号路径")
+    checked += _expect_value(redactor.counts["paths"], 3, "Windows / UNC 撇号路径计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    quoted_paths = (
+        redactor.sensitive("'C:\\Users\\bob'"),
+        redactor.sensitive('"C:\\Users\\bob"'),
+        redactor.sensitive("'C:\\Users\\O'Brien\\resume.pdf'"),
+    )
+    checked += _expect_value(
+        quoted_paths,
+        (f"'{PATH_MARK}'", f'"{PATH_MARK}"', f"'{PATH_MARK}'"),
+        "单引号与双引号包裹的 Windows 路径")
+    checked += _expect_value(redactor.counts["paths"], 3, "引号包裹路径计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in quoted_paths), quoted_paths,
+        "引号包裹路径二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive("file:///Users/bob/x.txt"), PATH_MARK, "file URL")
+
+    redactor = Redactor(secrets=[], paths=[])
+    path_tails = (
         redactor.sensitive("/Users/x/report.pdf。请查收"),
-        f"{PATH_MARK}。请查收", "路径后接正文")
+        redactor.sensitive("/Users/x/report.pdf;keep this"),
+        redactor.sensitive("/Users/x/report.pdf,keep this"),
+        redactor.sensitive("/Users/x/report.pdf. Keep this"),
+        redactor.sensitive("/Users/x/report.pdf，继续说明"),
+        redactor.sensitive("`/Users/x/report.pdf`"),
+    )
+    checked += _expect_value(
+        path_tails,
+        (f"{PATH_MARK}。请查收", f"{PATH_MARK};keep this", f"{PATH_MARK},keep this",
+         f"{PATH_MARK}. Keep this", f"{PATH_MARK}，继续说明", f"`{PATH_MARK}`"),
+        "路径后接普通正文与 Markdown 行内代码")
+    checked += _expect_value(redactor.counts["paths"], 6, "路径后接普通正文计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in path_tails), path_tails,
+        "路径后接普通正文二次脱敏幂等")
+    checked += _expect_value(redactor.counts["paths"], 6, "路径后接普通正文不重复计数")
 
     redactor = Redactor(secrets=[], paths=[])
     redactor.collect_personal({"data": {
@@ -961,6 +1278,170 @@ def _export_thread_checks() -> int:
         checked += _expect_value(
             page["content"].startswith("<!doctype html>"), True, "HTML 声明")
         checked += _expect_value(_tree_snapshot(root), before, "导出只读")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        tail_id = store.create("尾段脱敏")["id"]
+        tail_text = "\n".join([
+            r"path_control: C:\Users\bob-control\resume-control.pdf",
+            r"path_backslash: C:\Users\O'Brien\resume.pdf",
+            r"path_forward: C:/Users/O'Brien/resume.pdf",
+            r"path_unc: \\server\share\O'Brien\resume.pdf",
+            'env_control: BAR="alpha bravo charlie"',
+            'env_double: FOO="a\\"correct horse battery"',
+            "env_single: BAZ='a\\'correct horse battery'",
+            'env_quoted_comma: ZONE_DOUBLE="zulu yankee xray", keep this',
+            "env_quoted_semicolon: ZONE_SINGLE='zulu yankee xray';keep this",
+            "env_quoted_dot: ZONE_DOT='zulu yankee xray'. Keep this",
+            "env_quoted_chinese: ZONE_CN='zulu yankee xray'，继续说明",
+            'env_multiline: API_KEY="line1\nline2secret"',
+            "path_chinese_tail: /Users/alice/report.pdf，继续说明",
+            "path_semicolon_tail: /Users/alice/report.pdf;keep this",
+            "path_dot_tail: /Users/alice/report.pdf. Keep this",
+            "path_chinese_period_tail: /Users/alice/report.pdf。请查收",
+            "path_markdown: `/Users/alice/report.pdf`",
+            "plain: O'Brien still appears",
+            'json: {"FOO": "alpha bravo charlie"}',
+            "yaml: FOO: alpha bravo charlie",
+        ])
+        store.append(tail_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(tail_id, Entry(
+            type="item", id="item-tail",
+            payload={"kind": "userMessage", "turnId": "turn-1", "text": tail_text}))
+        tail_exports = {
+            fmt: export_thread(
+                store, tail_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+            for fmt in ("markdown", "json", "html")
+        }
+        expected_tail_counts = {"secrets": 0, "environment": 8, "paths": 9, "personalInfo": 0}
+        for fmt, exported in tail_exports.items():
+            if fmt == "json":
+                tail_document = json.loads(exported["content"])
+                visible = tail_document["turns"][0]["entries"][0]["text"]
+                counted = tail_document["redaction"]["counts"]
+            else:
+                visible = unescape(exported["content"]) if fmt == "html" else exported["content"]
+                counted = exported["redactions"]
+            checked += _expect_value(counted, expected_tail_counts, f"尾段脱敏计数（{fmt}）")
+            checked += _expect_value(
+                (counted["paths"], counted["environment"]),
+                (visible.count(PATH_MARK), visible.count(ENV_MARK)),
+                f"尾段脱敏计数与可见标记一致（{fmt}）")
+            checked += _expect_value(
+                any(token in visible for token in (
+                    "bob-control", "resume-control.pdf", "Brien\\resume.pdf",
+                    "Brien/resume.pdf", "correct horse battery", "zulu yankee xray",
+                    "line2secret", "/Users/alice/report.pdf")),
+                False, f"尾段不泄漏（{fmt}）")
+            checked += _expect_value(
+                all(token in visible for token in (
+                    "plain: O'Brien still appears",
+                    f"env_quoted_comma: ZONE_DOUBLE={ENV_MARK}, keep this",
+                    f"env_quoted_semicolon: ZONE_SINGLE={ENV_MARK};keep this",
+                    f"env_quoted_dot: ZONE_DOT={ENV_MARK}. Keep this",
+                    f"env_quoted_chinese: ZONE_CN={ENV_MARK}，继续说明",
+                    f"path_chinese_tail: {PATH_MARK}，继续说明",
+                    f"path_semicolon_tail: {PATH_MARK};keep this",
+                    f"path_dot_tail: {PATH_MARK}. Keep this",
+                    f"path_chinese_period_tail: {PATH_MARK}。请查收",
+                    f"path_markdown: `{PATH_MARK}`",
+                    'json: {"FOO": "alpha bravo charlie"}',
+                    "yaml: FOO: alpha bravo charlie")),
+                True, f"非路径与非赋值正文保留（{fmt}）")
+        marker_id = store.create("既有标记尾段")["id"]
+        marker_text = "\n".join([
+            f"env_marker_prefix: REGION={ENV_MARK}correct-horse-battery",
+            f"env_marker_only: REGION={ENV_MARK}",
+            f"env_marker_comma_keep: REGION2={ENV_MARK}, keep this",
+            f"env_marker_comma_join: REGION3={ENV_MARK},keep this",
+            f"env_marker_semicolon_join: REGION4={ENV_MARK};keep this",
+            f"env_marker_dot_keep: REGION5={ENV_MARK}. Keep this",
+            f'env_marker_quote: REGION6={ENV_MARK}"correct horse battery"',
+            f'env_marker_comma_quote: REGION7={ENV_MARK}, "correct horse battery"',
+            f"env_marker_unicode_quote: REGION8={ENV_MARK}，“correct horse battery”",
+            f"env_marker_nbsp: REGION9={ENV_MARK}\u00a0correct horse battery",
+            f"env_marker_em_space: REGION10={ENV_MARK}\u2003correct horse battery",
+            f"env_marker_ideographic_space: REGION11={ENV_MARK}\u3000correct horse battery",
+            f"env_marker_tab: REGION12={ENV_MARK}\tcorrect horse battery",
+            f"env_marker_sep_nbsp: REGION13={ENV_MARK}, \u00a0correct horse battery",
+            f"path_marker_prefix: {PATH_MARK}correct-horse-battery",
+            f"path_marker_absolute: {PATH_MARK}/Users/alice/marker-tail.pdf",
+            f"path_marker_nbsp: {PATH_MARK}\u00a0correct-horse-battery",
+            f"path_marker_em_space: {PATH_MARK}\u2003correct-horse-battery",
+            f"path_marker_ideographic_space: {PATH_MARK}\u3000correct-horse-battery",
+            f"path_marker_tab: {PATH_MARK}\tcorrect-horse-battery",
+            f"path_marker_period_keep: {PATH_MARK}。请查收",
+            f"path_marker_comma_keep: {PATH_MARK}, keep this",
+            f"path_marker_semicolon_join: {PATH_MARK};keep this",
+            f"path_marker_markdown: `{PATH_MARK}`",
+        ])
+        store.append(marker_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(marker_id, Entry(
+            type="item", id="item-marker",
+            payload={"kind": "userMessage", "turnId": "turn-1", "text": marker_text}))
+        marker_export = export_thread(
+            store, marker_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+        marker_document = json.loads(marker_export["content"])
+        marker_visible = marker_document["turns"][0]["entries"][0]["text"]
+        marker_counts = marker_document["redaction"]["counts"]
+        checked += _expect_value(
+            marker_counts, {"secrets": 0, "environment": 9, "paths": 6, "personalInfo": 0},
+            "既有标记仅对失败关闭尾段计数")
+        checked += _expect_value(
+            (marker_visible.count(ENV_MARK), marker_visible.count(PATH_MARK)),
+            (14, 10), "既有标记全部保留")
+        checked += _expect_value(
+            all(token in marker_visible for token in (
+                f"env_marker_only: REGION={ENV_MARK}",
+                f"env_marker_comma_keep: REGION2={ENV_MARK}, keep this",
+                f"env_marker_comma_join: REGION3={ENV_MARK},keep this",
+                f"env_marker_semicolon_join: REGION4={ENV_MARK};keep this",
+                f"env_marker_dot_keep: REGION5={ENV_MARK}. Keep this",
+                f"path_marker_period_keep: {PATH_MARK}。请查收",
+                f"path_marker_comma_keep: {PATH_MARK}, keep this",
+                f"path_marker_semicolon_join: {PATH_MARK};keep this",
+                f"path_marker_markdown: `{PATH_MARK}`")),
+            True, "既有标记普通尾段保留")
+        checked += _expect_value(
+            any(token in marker_visible for token in (
+                "correct-horse-battery", "correct horse battery", "marker-tail.pdf")),
+            False, "既有标记失败关闭尾段不泄漏")
+        marker_idempotent = Redactor(secrets=[], paths=[])
+        checked += _expect_value(
+            (marker_idempotent.sensitive(marker_visible), marker_idempotent.counts),
+            (marker_visible, {"secrets": 0, "environment": 0, "paths": 0, "personalInfo": 0}),
+            "既有标记导出二次脱敏幂等")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        tool_id = store.create("工具结果 JSON 尾段")["id"]
+        store.append(tool_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(tool_id, Entry(
+            type="item", id="tool-json",
+            payload={"kind": "toolCall", "turnId": "turn-1", "toolName": "boss_geek",
+                     "status": "completed", "toolArguments": {"query": "x"},
+                     "result": {"ok": True, "data": {
+                         "summary": '配置见/Users/alice/secret"引号后文',
+                         "tail": 'ZONE="alpha bravo";keep this',
+                     }}}))
+        exported = export_thread(
+            store, tool_id, branch=False, fmt="json", include_tool_results=True,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        document = json.loads(exported["content"])
+        inner_text = document["turns"][0]["entries"][0]["result"]["text"]
+        inner = json.loads(inner_text)
+        checked += _expect_value(
+            inner["data"],
+            {"summary": f'配置见{PATH_MARK}"引号后文',
+             "tail": f"ZONE={ENV_MARK};keep this"},
+            "工具结果内层 JSON 尾段脱敏后仍可解析")
+        checked += _expect_value(
+            ("/Users/alice/secret" in exported["content"],
+             "alpha bravo" in exported["content"]),
+            (False, False), "工具结果内层 JSON 不泄漏明文")
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         empty_id = store.create("空会话")["id"]
