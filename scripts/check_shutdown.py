@@ -18,6 +18,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
@@ -29,22 +30,36 @@ MODULE = "harness/src/boss_harness/shutdown.py"
 RUNTIME = "harness/src/boss_harness/runtime.py"
 APPLICATION = "harness/src/boss_harness/application.py"
 CONNECTIONS = "harness/src/boss_harness/connections.py"
+PARALLEL = "harness/src/boss_harness/agent.py"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 from boss_harness.application import ApplicationService  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
-from boss_harness.models.types import AssistantMessage, StreamEvent, TextBlock  # noqa: E402
+from boss_harness.models.types import (  # noqa: E402
+    AssistantMessage, StreamEvent, TextBlock, ToolCallBlock)
 from boss_harness.ownership import StateDirectoryOwner  # noqa: E402
 from boss_harness.rpc import JsonRpcServer, RpcError  # noqa: E402
 from boss_harness.session import Entry  # noqa: E402
 from boss_harness.shutdown import TrackedAbort, join_until  # noqa: E402
 from boss_harness.snapshot_store import SnapshotBuilder  # noqa: E402
+from boss_harness.tool_bundle import ToolBundle, ToolDefinition  # noqa: E402
+from boss_harness.toolkit import ToolResult  # noqa: E402
 
 ENVIRONMENT_PREFIXES = ("BOSS_HARNESS_", "BOSS_CLI_", "ANTHROPIC_")
+SUBPROCESS_DROP_KEYS = frozenset({
+    "CODEX_HOME", "OPENAI_API_KEY", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP",
+})
 GATE_SECONDS = 10
+CHILD_EXIT_SECONDS = 4.0
+CHILD_END_TO_END_SECONDS = 3.5
+CLOSE_MIN_SECONDS = 1.5
+CLOSE_MAX_SECONDS = 2.5
 CLOSER = "probe-close"
+PARALLEL_CLOSER = "parallel-probe-close"
+PARALLEL_SLOT_NAMES = ("a", "b")
+PARALLEL_KILL_READY = "PARALLEL_KILL_READY "
 
 CONSTANT_FRAGMENTS = (
     # 两秒预算属于内核关闭策略，不得下沉到 provider 传输层。
@@ -95,6 +110,15 @@ JOIN_FRAGMENTS = (
     "or id(worker) in seen):",
     "seen.add(id(worker))",
     "worker.join(max(0, deadline - time.monotonic()))",
+)
+PARALLEL_FRAGMENTS = (
+    "from queue import SimpleQueue",
+    "class _ParallelExecutor:",
+    "self._work: SimpleQueue[Any] = SimpleQueue()",
+    "if len(self._threads) < self._max_workers:",
+    "daemon=True,",
+    "for _ in threads:\n            self._work.put(None)",
+    "with _ParallelExecutor(max_workers=limit) as executor:",
 )
 RUNTIME_FRAGMENTS = (
     "from boss_harness.shutdown import TrackedAbort, join_until",
@@ -159,6 +183,7 @@ DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "`turn/interrupt` 和 `context/compact/abort` 返回的是取消请求确认，不表示 worker 或供应商连接已经退出。"),
     (TECHNICAL_REFERENCE, "摘要任务让出会话之后，终态事件、队列通知与后续唤醒仍由原线程写完：这段收尾不占用会话"),
     (TECHNICAL_REFERENCE, "冻结快照构建计入同一等待期限；关闭存储会失效并等待在途构建真正退出后再清理文件"),
+    (TECHNICAL_REFERENCE, "并行工具批次只使用批内最多 `parallel_max_workers`（1–8）个 daemon worker 执行 handler，不交给解释器退出时全局 join 的 `ThreadPoolExecutor`"),
     (USER_GUIDE, "「停止并退出」会中断运行中的回合"),
 )
 
@@ -203,6 +228,15 @@ def _expect_value(actual, expected, label: str) -> int:
 def _await(event: threading.Event, label: str) -> None:
     if not event.wait(GATE_SECONDS):
         raise ValueError(f"关闭等待预算行为变化 {label}：{GATE_SECONDS} 秒内没有到达预期位置")
+
+
+def _child_environment() -> dict[str, str]:
+    environment = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith(ENVIRONMENT_PREFIXES) and key not in SUBPROCESS_DROP_KEYS
+    }
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    return environment
 
 
 class _Provider:
@@ -453,8 +487,10 @@ def _close_window(outcome: dict) -> str:
     seconds = outcome.get("seconds")
     if seconds is None:
         return "期限后仍未返回"
-    if seconds < 1.5:
+    if seconds < CLOSE_MIN_SECONDS:
         return f"提前返回（{seconds:.2f} 秒）"
+    if seconds > CLOSE_MAX_SECONDS:
+        return f"超过期限上限（{seconds:.2f} 秒）"
     return "按期限返回"
 
 
@@ -701,6 +737,513 @@ def _tail_abort_checks() -> int:
     return checked
 
 
+class _ParallelBridge:
+    def __init__(self) -> None:
+        self.cancel_event = None
+        self.closes = 0
+
+    def close(self) -> None:
+        self.closes += 1
+
+
+class _ParallelProvider:
+    """第一轮返回两个并行工具调用；不会联网。"""
+
+    id = "probe"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def stream(self, request):
+        self.calls += 1
+        yield StreamEvent(type="start")
+        if self.calls == 1:
+            calls = tuple(
+                ToolCallBlock(id=f"call-{slot}", name=f"probe_{slot}", arguments={"slot": slot})
+                for slot in PARALLEL_SLOT_NAMES)
+            for index, call in enumerate(calls):
+                yield StreamEvent(type="toolcall_end", content_index=index, tool_call=call)
+            yield StreamEvent(type="done", reason="tool_use",
+                              message=AssistantMessage(blocks=calls, stop_reason="tool_use"))
+            return
+        yield StreamEvent(type="text_delta", content_index=0, delta="done")
+        yield StreamEvent(type="done", reason="stop",
+                          message=AssistantMessage(blocks=(TextBlock(text="done"),), stop_reason="stop"))
+
+
+class _ParallelKernel:
+    """临时状态目录里的真实 ApplicationService，并行 handler 全部阻塞。"""
+
+    def __init__(self, directory: str) -> None:
+        root = Path(directory)
+        self.state = root / "state"
+        (root / "workspace").mkdir()
+        self.provider = _ParallelProvider()
+        self.started = {slot: threading.Event() for slot in PARALLEL_SLOT_NAMES}
+        self.release = threading.Event()
+        self.bridges: list[_ParallelBridge] = []
+        self.worker: threading.Thread | None = None
+        self.closer: threading.Thread | None = None
+
+        def handler(_bridge, arguments):
+            self.started[arguments["slot"]].set()
+            self.release.wait()
+            return ToolResult(ok=True, command=f"probe_{arguments['slot']}",
+                              data={"slot": arguments["slot"]})
+
+        schema = {
+            "type": "object", "properties": {"slot": {"type": "string"}},
+            "required": ["slot"], "additionalProperties": False,
+        }
+        bundle = ToolBundle(
+            id="parallel-probe",
+            tools=tuple(
+                ToolDefinition(name=f"probe_{slot}", description="probe", input_schema=schema,
+                               handler=handler, requires_approval=False, execution_mode="parallel")
+                for slot in PARALLEL_SLOT_NAMES),
+            system_prompt="probe", pause_on_result=lambda result: False,
+            describe_bridge=lambda bridge: {"available": False})
+        server = JsonRpcServer()
+        server._out = io.StringIO()
+
+        def bridge_factory() -> _ParallelBridge:
+            bridge = _ParallelBridge()
+            self.bridges.append(bridge)
+            return bridge
+
+        self.service = ApplicationService(
+            server, self.state, ModelConfig(provider="openai", model="m1"), None,
+            provider_factory=lambda config: self.provider, workspace=root / "workspace",
+            tool_bundle=bundle, bridge_factory=bridge_factory)
+
+    def start(self) -> None:
+        service = self.service
+        service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
+                               "protocolVersion": "0.2.0"})
+        service.on_initialized(None)
+        self.thread_id = service.on_thread_start({})["thread"]["id"]
+        turn_id = service.on_turn_start({"threadId": self.thread_id, "input": "probe"})["turnId"]
+        with service.runtimes.lock:
+            job = service.runtimes.jobs.get(turn_id)
+            self.worker = job.get("worker") if job is not None else None
+        deadline = time.monotonic() + GATE_SECONDS
+        for slot, event in self.started.items():
+            if not event.wait(max(0.0, deadline - time.monotonic())):
+                raise ValueError(f"关闭等待预算行为变化 并行工具：{slot} 的阻塞 handler 未启动")
+
+    def owner_free(self) -> bool:
+        try:
+            owner = StateDirectoryOwner(self.state)
+        except OSError:
+            return False
+        owner.close()
+        return True
+
+    def await_free(self) -> bool:
+        deadline = time.monotonic() + GATE_SECONDS
+        while time.monotonic() < deadline:
+            if self.owner_free():
+                return True
+            time.sleep(0.01)
+        return False
+
+    def close(self) -> tuple[threading.Thread, dict]:
+        outcome: dict = {}
+
+        def run() -> None:
+            started = time.monotonic()
+            self.service.close()
+            seconds = time.monotonic() - started
+            workers = sorted((thread.name, thread.daemon) for thread in threading.enumerate()
+                             if thread.name.startswith("tool-parallel-"))
+            outcome.update(seconds=seconds, free=self.owner_free(), workers=workers)
+
+        closer = threading.Thread(target=run, name=PARALLEL_CLOSER, daemon=True)
+        self.closer = closer
+        closer.start()
+        return closer, outcome
+
+    def shutdown(self) -> None:
+        self.release.set()
+        if self.worker is not None:
+            self.worker.join(GATE_SECONDS)
+        if self.closer is not None:
+            self.closer.join(GATE_SECONDS)
+        if self.closer is None or not self.closer.is_alive():
+            try:
+                self.service.close()
+            except Exception:
+                pass
+        for thread in tuple(threading.enumerate()):
+            if thread.name.startswith("tool-parallel-") and thread is not threading.current_thread():
+                thread.join(GATE_SECONDS)
+        if self.closer is not None:
+            self.closer.join(GATE_SECONDS)
+
+
+_PARALLEL_CHILD = r'''
+import io
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, sys.argv[1])
+
+from boss_harness.application import ApplicationService
+from boss_harness.models.provider import ModelConfig
+from boss_harness.models.types import AssistantMessage, StreamEvent, ToolCallBlock
+from boss_harness.ownership import StateDirectoryOwner
+from boss_harness.rpc import JsonRpcServer
+from boss_harness.tool_bundle import ToolBundle, ToolDefinition
+from boss_harness.toolkit import ToolResult
+
+
+class Bridge:
+    def __init__(self):
+        self.cancel_event = None
+
+    def close(self):
+        pass
+
+
+class Provider:
+    id = "probe"
+
+    def stream(self, request):
+        calls = tuple(
+            ToolCallBlock(id=f"call-{slot}", name=f"probe_{slot}", arguments={"slot": slot})
+            for slot in ("a", "b"))
+        yield StreamEvent(type="start")
+        for index, call in enumerate(calls):
+            yield StreamEvent(type="toolcall_end", content_index=index, tool_call=call)
+        yield StreamEvent(type="done", reason="tool_use",
+                          message=AssistantMessage(blocks=calls, stop_reason="tool_use"))
+
+
+started = {"a": threading.Event(), "b": threading.Event()}
+release = threading.Event()
+
+
+def handler(bridge, arguments):
+    started[arguments["slot"]].set()
+    release.wait()
+    return ToolResult(ok=True, command="probe", data={"slot": arguments["slot"]})
+
+
+schema = {
+    "type": "object", "properties": {"slot": {"type": "string"}},
+    "required": ["slot"], "additionalProperties": False,
+}
+bundle = ToolBundle(
+    id="parallel-probe",
+    tools=tuple(
+        ToolDefinition(name=f"probe_{slot}", description="probe", input_schema=schema,
+                       handler=handler, requires_approval=False, execution_mode="parallel")
+        for slot in ("a", "b")),
+    system_prompt="probe", pause_on_result=lambda result: False,
+    describe_bridge=lambda bridge: {"available": False})
+
+with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+    root = Path(directory)
+    state = root / "state"
+    (root / "workspace").mkdir()
+    server = JsonRpcServer()
+    server._out = io.StringIO()
+    service = ApplicationService(
+        server, state, ModelConfig(provider="openai", model="probe"), None,
+        provider_factory=lambda config: Provider(), workspace=root / "workspace",
+        tool_bundle=bundle, bridge_factory=Bridge)
+    service.on_initialize({"clientInfo": {"name": "probe", "version": "1"},
+                           "protocolVersion": "0.2.0"})
+    service.on_initialized(None)
+    thread_id = service.on_thread_start({})["thread"]["id"]
+    service.on_turn_start({"threadId": thread_id, "input": "probe"})
+    if not (started["a"].wait(10) and started["b"].wait(10)):
+        raise SystemExit("parallel handlers did not start")
+    before = time.monotonic()
+    service.close()
+    seconds = time.monotonic() - before
+    try:
+        owner = StateDirectoryOwner(state)
+    except OSError:
+        owner_free = False
+    else:
+        owner.close()
+        owner_free = True
+    workers = sorted([thread.name, bool(thread.daemon)] for thread in threading.enumerate()
+                     if thread.name.startswith("tool-parallel-"))
+    print("PARALLEL_SHUTDOWN_PROBE " + json.dumps({
+        "seconds": seconds,
+        "ownerFree": owner_free,
+        "workers": workers,
+    }), flush=True)
+'''
+
+
+_PARALLEL_KILLED_CHILD = r'''
+import io
+import json
+import sys
+import threading
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+state = Path(sys.argv[2])
+workspace = Path(sys.argv[3])
+
+from boss_harness.application import ApplicationService
+from boss_harness.models.provider import ModelConfig
+from boss_harness.models.types import AssistantMessage, StreamEvent, ToolCallBlock
+from boss_harness.rpc import JsonRpcServer
+from boss_harness.tool_bundle import ToolBundle, ToolDefinition
+from boss_harness.toolkit import ToolResult
+
+
+class Bridge:
+    def __init__(self):
+        self.cancel_event = None
+
+    def close(self):
+        pass
+
+
+class Provider:
+    id = "probe"
+
+    def stream(self, request):
+        calls = tuple(
+            ToolCallBlock(id=f"call-{slot}", name=f"probe_{slot}", arguments={"slot": slot})
+            for slot in ("a", "b"))
+        yield StreamEvent(type="start")
+        for index, call in enumerate(calls):
+            yield StreamEvent(type="toolcall_end", content_index=index, tool_call=call)
+        yield StreamEvent(type="done", reason="tool_use",
+                          message=AssistantMessage(blocks=calls, stop_reason="tool_use"))
+
+
+started = {"a": threading.Event(), "b": threading.Event()}
+block = threading.Event()
+
+
+def handler(bridge, arguments):
+    started[arguments["slot"]].set()
+    block.wait()
+    return ToolResult(ok=True, command="probe", data={"slot": arguments["slot"]})
+
+
+schema = {
+    "type": "object", "properties": {"slot": {"type": "string"}},
+    "required": ["slot"], "additionalProperties": False,
+}
+bundle = ToolBundle(
+    id="parallel-kill-probe",
+    tools=tuple(
+        ToolDefinition(name=f"probe_{slot}", description="probe", input_schema=schema,
+                       handler=handler, requires_approval=False, execution_mode="parallel")
+        for slot in ("a", "b")),
+    system_prompt="probe", pause_on_result=lambda result: False,
+    describe_bridge=lambda bridge: {"available": False})
+server = JsonRpcServer()
+server._out = io.StringIO()
+service = ApplicationService(
+    server, state, ModelConfig(provider="openai", model="probe"), None,
+    provider_factory=lambda config: Provider(), workspace=workspace,
+    tool_bundle=bundle, bridge_factory=Bridge)
+service.on_initialize({"clientInfo": {"name": "probe", "version": "1"},
+                       "protocolVersion": "0.2.0"})
+service.on_initialized(None)
+thread_id = service.on_thread_start({})["thread"]["id"]
+service.on_turn_start({"threadId": thread_id, "input": "probe"})
+if not (started["a"].wait(10) and started["b"].wait(10)):
+    raise SystemExit("parallel handlers did not start")
+print("PARALLEL_KILL_READY " + json.dumps({"threadId": thread_id}), flush=True)
+block.wait()
+'''
+
+
+def _parallel_deadline_checks() -> int:
+    """并行 handler 阻塞时，close() 按期限返回，状态目录留到收尾结束再释放。"""
+    checked = 0
+    with TemporaryDirectory(ignore_cleanup_errors=True) as directory, _clean_environment(directory):
+        kernel = _ParallelKernel(directory)
+        try:
+            kernel.start()
+            closer, outcome = kernel.close()
+            closer.join(GATE_SECONDS)
+            checked += _expect_value(
+                _close_window(outcome), "按期限返回", "并行工具阻塞关闭期限")
+            checked += _expect_value(
+                kernel.worker is not None and kernel.worker.is_alive(), True,
+                "关闭期限返回后在途回合 worker 仍存活")
+            checked += _expect_value(outcome.get("free"), False, "并行关闭返回时状态目录仍被持有")
+            workers = tuple(sorted(outcome.get("workers") or []))
+            checked += _expect_value(
+                workers,
+                (("tool-parallel-1", True), ("tool-parallel-2", True)),
+                "阻塞期间并行 worker 有界且为守护线程")
+            checked += _expect_value(kernel.provider.calls, 1, "关闭期间不重复请求模型")
+            checked += _expect_value(kernel.owner_free(), False, "handler 返回前状态目录保持占用")
+            kernel.release.set()
+            checked += _expect_value(kernel.await_free(), True, "阻塞 handler 返回后释放状态目录")
+            if kernel.worker is not None:
+                kernel.worker.join(GATE_SECONDS)
+            checked += _expect_value(
+                kernel.worker is not None and not kernel.worker.is_alive(), True,
+                "阻塞 handler 返回后回合 worker 退出")
+            residual = tuple(thread.name for thread in threading.enumerate()
+                             if thread.name.startswith("tool-parallel-"))
+            checked += _expect_value(residual, (), "关闭完成后无残留并行 worker")
+            bridge_state = (len(kernel.bridges),
+                            tuple((bridge.closes, bridge.cancel_event) for bridge in kernel.bridges))
+            checked += _expect_value(
+                bridge_state,
+                (4, ((1, None), (1, None), (1, None), (1, None))),
+                "回合与并行工具桥各关闭一次")
+        finally:
+            kernel.shutdown()
+    return checked
+
+
+def _parallel_child_checks() -> int:
+    """子进程在并行 handler 仍阻塞时正常退出，不等待解释器 atexit 的全局 join。"""
+    checked = 0
+    started = time.monotonic()
+    process = subprocess.Popen(
+        [sys.executable, "-c", _PARALLEL_CHILD, str(ROOT / "harness/src")],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_child_environment())
+    try:
+        stdout, stderr = process.communicate(timeout=CHILD_EXIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.communicate()
+        raise ValueError(
+            "关闭等待预算行为变化 并行子进程：close() 返回后被阻塞 handler 卡住，"
+            f"未在 {CHILD_EXIT_SECONDS:.1f} 秒内退出"
+        ) from None
+    elapsed = time.monotonic() - started
+    marker = "PARALLEL_SHUTDOWN_PROBE "
+    line = next((candidate for candidate in stdout.splitlines()
+                 if candidate.startswith(marker)), None)
+    if process.returncode != 0 or line is None:
+        detail = (stderr.strip().splitlines() or ["无 stderr"])[-1]
+        raise ValueError(
+            f"关闭等待预算行为变化 并行子进程退出：returncode={process.returncode}，{detail[:240]}")
+    try:
+        payload = json.loads(line[len(marker):])
+    except ValueError:
+        raise ValueError("关闭等待预算行为变化 并行子进程输出：探针回执无法解析") from None
+    checked += _expect_value(process.returncode, 0, "并行子进程退出码")
+    checked += _expect_value(
+        elapsed <= CHILD_END_TO_END_SECONDS, True,
+        f"并行子进程启动到退出不超过 {CHILD_END_TO_END_SECONDS:.1f} 秒（实际 {elapsed:.2f} 秒）")
+    checked += _expect_value(
+        _close_window(payload), "按期限返回", "并行子进程关闭期限")
+    checked += _expect_value(
+        payload.get("ownerFree"), False, "并行子进程关闭返回时状态目录仍被持有")
+    workers = tuple(sorted((str(name), flag is True)
+                           for name, flag in (payload.get("workers") or [])))
+    checked += _expect_value(
+        workers,
+        (("tool-parallel-1", True), ("tool-parallel-2", True)),
+        "并行子进程阻塞期间 worker 有界且为守护线程")
+    return checked
+
+
+def _parallel_killed_checks() -> int:
+    """强杀仍阻塞的并行回合后，重开状态目录应把遗留工具结算为结果未知。"""
+    checked = 0
+    with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+        root = Path(directory)
+        state = root / "state"
+        workspace = root / "workspace"
+        workspace.mkdir()
+        process = subprocess.Popen(
+            [sys.executable, "-c", _PARALLEL_KILLED_CHILD,
+             str(ROOT / "harness/src"), str(state), str(workspace)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_child_environment())
+        ready: dict[str, str] = {}
+
+        def read_ready() -> None:
+            if process.stdout is not None:
+                ready["line"] = process.stdout.readline()
+
+        reader = threading.Thread(target=read_ready, name="parallel-kill-ready", daemon=True)
+        reader.start()
+        reader.join(GATE_SECONDS)
+        line = ready.get("line", "")
+        if not line.startswith(PARALLEL_KILL_READY):
+            process.kill()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+            reader.join(5)
+            stderr = process.stderr.read() if process.stderr is not None else ""
+            detail = (stderr.strip().splitlines() or ["无 stderr"])[-1]
+            raise ValueError(
+                "关闭等待预算行为变化 强杀恢复探针：并行 handler 未在期限内启动，"
+                f"{detail[:240]}")
+        try:
+            thread_id = json.loads(line[len(PARALLEL_KILL_READY):])["threadId"]
+        except (KeyError, TypeError, ValueError):
+            process.kill()
+            process.communicate()
+            raise ValueError("关闭等待预算行为变化 强杀恢复探针：就绪回执无法解析") from None
+        process.kill()
+        try:
+            process.wait(5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise ValueError("关闭等待预算行为变化 强杀恢复探针：子进程未在强杀后退出") from None
+        checked += _expect_value(
+            process.returncode is not None and process.returncode != 0, True,
+            "强杀后子进程已退出")
+
+        server = JsonRpcServer()
+        server._out = io.StringIO()
+        deadline = time.monotonic() + GATE_SECONDS
+        while True:
+            try:
+                reopened = ApplicationService(
+                    server, state, ModelConfig(provider="none", model="none"), None,
+                    workspace=workspace,
+                    tool_bundle=ToolBundle(
+                        id="parallel-kill-reopen", tools=(), system_prompt="probe",
+                        pause_on_result=lambda result: False,
+                        describe_bridge=lambda bridge: {"available": False}),
+                    bridge_factory=_ParallelBridge)
+                break
+            except OSError as error:
+                if time.monotonic() >= deadline:
+                    raise ValueError(
+                        f"关闭等待预算行为变化 强杀恢复探针：状态目录无法重新打开，{error}"
+                    ) from None
+                time.sleep(0.05)
+        try:
+            items = tuple(
+                (item.get("toolName"), item.get("status"), item.get("executionState"),
+                 item.get("errorCode"))
+                for item in reopened.sessions.read_items(thread_id)
+                if item.get("kind") == "toolCall")
+            checked += _expect_value(
+                items,
+                (("probe_a", "failed", "outcome_unknown", "SESSION_INTERRUPTED"),
+                 ("probe_b", "failed", "outcome_unknown", "SESSION_INTERRUPTED")),
+                "强杀后遗留工具结算为 outcome_unknown")
+            turns = tuple(
+                (turn.get("status"), turn.get("recoveryReason"))
+                for turn in reopened.sessions.list_turns(thread_id)["turns"])
+            checked += _expect_value(
+                turns, (("interrupted", "processExit"),), "强杀后回合按进程退出恢复")
+        finally:
+            reopened.close()
+    return checked
+
+
 def check_shutdown() -> int:
     module = _read(MODULE)
     checked = _expect(CONSTANT_FRAGMENTS, module, MODULE)
@@ -768,6 +1311,8 @@ def check_shutdown() -> int:
         checked += _ordered(TAIL_ORDER, _method(application, name), f"{APPLICATION} 的 {name}")
     connections = _read(CONNECTIONS)
     checked += _expect(CONNECTIONS_FRAGMENTS, connections, CONNECTIONS)
+    parallel = _read(PARALLEL)
+    checked += _expect(PARALLEL_FRAGMENTS, parallel, PARALLEL)
     # 启动失败不得同步执行中止钩子，join 不得无期限。
     if "self._run()" in module:
         raise ValueError(f"{MODULE} 禁止在启动失败时内联执行中止")
@@ -775,6 +1320,9 @@ def check_shutdown() -> int:
         raise ValueError(f"{MODULE} 的 join 必须受共享期限约束")
     if "daemon=False" in module:
         raise ValueError(f"{MODULE} 的中止线程必须为守护线程")
+    if "ThreadPoolExecutor" in parallel or "concurrent.futures" in parallel:
+        raise ValueError(
+            f"{PARALLEL} 的并行工具 worker 不得交给解释器退出时全局 join 的 ThreadPoolExecutor")
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
     return checked + 1
@@ -784,7 +1332,9 @@ def main() -> int:
     try:
         checked = check_shutdown()
         scenarios = sum((_behavior_checks(), _tail_wait_checks(), _tail_deadline_checks(),
-                         _tail_abort_checks(), _snapshot_wait_checks(), _snapshot_deadline_checks()))
+                         _tail_abort_checks(), _snapshot_wait_checks(), _snapshot_deadline_checks(),
+                         _parallel_deadline_checks(), _parallel_child_checks(),
+                         _parallel_killed_checks()))
     except (ValueError, OSError) as error:
         print(f"关闭等待预算核对失败，{error}", file=sys.stderr)
         return 2

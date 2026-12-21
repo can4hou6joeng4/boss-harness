@@ -1,3 +1,8 @@
+## 0.2.0-rc.1355 - 2026-12-21
+
+- 修复并行工具执行阻塞内核关闭（[Issue #4902](https://github.com/can4hou6joeng4/boss-harness/issues/4902)）：`TurnRunner._execute_parallel_batch` 从 `ThreadPoolExecutor` 改为批内独占、受 `parallel_max_workers` 约束的 daemon worker 池 + `SimpleQueue`，解释器退出不再被全局 `join()` 阻塞；正常调度、源顺序、取消、异常与 `BaseException` 语义不变。`scripts/check_shutdown.py` 扩至 107 项中止与等待防护 / 70 个行为场景，`scripts/check_turn_stream.py` 257 项回合循环校验；同步 `docs/TECHNICAL_REFERENCE.md`。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1355`）、`scripts/check_shutdown.py`（107 项防护 / 70 行为）、`scripts/check_turn_stream.py`（257 项）、`scripts/check_harness_tools.py`（107 个行为场景）、`scripts/check_process_io.py`（105 项）、`scripts/check_tool_results.py`（54 项分页 / 123 项行为）、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1355` 和 Python `0.2.0rc1355`。本条是源码候选准备记录，不代表已发布。
 ## 0.2.0-rc.1354 - 2026-12-21
 
 - 搜索关键词高亮与设置焦点环的对比度无障碍核对（[Issue #4915](https://github.com/can4hou6joeng4/boss-harness/issues/4915)）：`replica.css` 的 `.search-match` 背景改用新主题令牌 `--highlight-search-match-bg`（`tokens.css` 中为 28% 暖黄叠层）、前景改用 `--text-main`，不再写死 `inherit` / 半透明色，深浅主题及选中 / 悬停行状态均达 4.5:1；`settings.css` 把设置弹窗共享焦点环 `.settings-dialog :is(button, select, a):focus-visible` 扩展到 `input`，并移除 `.settings-number-input:focus-visible` 与 `.settings-model-input:focus-visible` 上的 `outline: none`，让数字 / 模型输入沿用共享焦点环。新增 `scripts/style_contrast.py` 离线 WCAG 对比度辅助，`scripts/check_find_highlight.py`（60 项结构 / 10 项行为）与 `scripts/check_focus_visibility.py`（43 项结构 / 12 项行为）接入该辅助核对搜索高亮与焦点环对比度；`scripts/check_offline_checks.py` 把 `style_contrast.py` 纳入离线边界扫描（28 项结构 / 11 项行为）。同步 `docs/TECHNICAL_REFERENCE.md`。
