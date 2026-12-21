@@ -41,6 +41,7 @@ DEFINITION_FRAGMENTS = (
     'or (execution_mode == "parallel" and requires_approval)',
     "or not MIN_MODEL_TOOL_RESULT_BYTES <= max_model_result_bytes <= MAX_MODEL_TOOL_RESULT_BYTES",
     "(validate_arguments is not None and not callable(validate_arguments))",
+    'or type(loop_policy) is not str or loop_policy not in {"count", "ignore"}',
     "schema_json = canonical_schema(input_schema)",
     "return json.loads(self._schema_json)",
     "callback_copy = json.loads(json.dumps(copied, ensure_ascii=False))",
@@ -63,6 +64,8 @@ REGISTRY_FRAGMENTS = (
     'raise ValueError("只读工具投影标记无效")',
     '"readOnly": not tool.requires_approval,',
     '"executionMode": tool.execution_mode}',
+    "def loop_policies(self) -> Mapping[str, str]:",
+    "return MappingProxyType({tool.name: tool.loop_policy for tool in self.definitions})",
     "if not isinstance(name, str) or name not in self._by_name:",
     'raise ValueError("工具不在注册表中")',
 )
@@ -125,6 +128,17 @@ def _behavior_checks() -> int:
     checked += 1
     _expect_value(basic.requires_approval, False, "默认只读")
     checked += 1
+    _expect_value(basic.loop_policy, "count", "默认循环策略")
+    checked += 1
+    _expect_value(definition(loop_policy="ignore").loop_policy, "ignore", "ignore 策略")
+    checked += 1
+    for value in (1, True, "COUNT", "skip", ""):
+        _expect_error(
+            lambda value=value: definition(loop_policy=value),
+            _DEFINITION_ERROR,
+            f"循环策略非法 {value!r}",
+        )
+        checked += 1
     schema_copy = basic.input_schema
     schema_copy["extra"] = 1
     _expect_value(basic.input_schema, {"type": "object"}, "schema 每次新副本")
@@ -332,6 +346,20 @@ def _behavior_checks() -> int:
     checked += 1
     _expect_value(registry.execution_modes(), {"write": "sequential", "read": "parallel"}, "执行模式映射")
     checked += 1
+    _expect_value(dict(registry.loop_policies()), {"write": "count", "read": "count"},
+                  "循环策略映射")
+    checked += 1
+    _expect_value(isinstance(registry.loop_policies(), MappingProxyType), True, "循环策略只读映射")
+    checked += 1
+    _expect_value(
+        dict(ToolRegistry((definition(name="quiet", loop_policy="ignore"),
+                           definition(name="watch"))).loop_policies()),
+        {"quiet": "ignore", "watch": "count"}, "逐工具循环策略映射")
+    checked += 1
+    _expect_value("loopPolicy" in registry.describe()[0], False, "描述不含循环策略")
+    checked += 1
+    _expect_value(hasattr(registry.specs()[0], "loop_policy"), False, "spec 不含循环策略")
+    checked += 1
     _expect_error(lambda: registry.validate("missing", {}), "工具不在注册表中", "未知工具")
     checked += 1
     _expect_error(lambda: registry.validate(1, {}), "工具不在注册表中", "非字符串工具名")
@@ -340,6 +368,34 @@ def _behavior_checks() -> int:
     checked += 1
     _expect_value(ToolRegistry(()).allowed_names(), frozenset(), "空注册表")
     checked += 1
+    # 执行器注入的策略映射校验：非法策略或键在构造期显式拒绝。
+    from boss_harness.agent import TurnRunner  # noqa: E402
+    from boss_harness.models.provider import ModelConfig  # noqa: E402
+
+    def runner_with(policies):
+        return TurnRunner(
+            sessions=None, tool_bridge=object(), handlers={}, provider=None,
+            config=ModelConfig(provider="none", model="none"),
+            notify=lambda method, _params: None, approval_required=frozenset(),
+            tools=(), system_prompt="", loop_policies=policies)
+
+    runner_with(None)
+    runner_with({"read": "count", "quiet": "ignore"})
+    checked += 1
+    for label, policies in (
+            ("未知策略", {"read": "skip"}),
+            ("非字符串值", {"read": 1}),
+            ("布尔值", {"read": True}),
+            ("非字符串键", {1: "count"}),
+            ("非映射", ["count"]),
+            ("空串策略", {"read": ""})):
+        try:
+            runner_with(policies)
+        except ValueError as error:
+            _expect_value(str(error), "循环提醒策略映射无效", f"策略映射拒绝 {label}")
+            checked += 1
+        else:
+            raise ValueError(f"策略映射 {label} 未拒绝")
     return checked
 
 

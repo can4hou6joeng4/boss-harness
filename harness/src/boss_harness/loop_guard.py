@@ -17,6 +17,9 @@ LOOP_REMINDER_THRESHOLDS = (3, 5)
 MAX_REMINDER_CHARS = 512
 #: 超过此长度的规范参数不参与哈希，避免巨大 arguments 拖慢回路。
 MAX_ARGUMENT_BYTES = 64 * 1024
+#: 逐工具循环提醒策略：`count` 计入连续计数，`ignore` 完全跳过观察。
+LOOP_POLICIES = ("count", "ignore")
+_POLICY_ERROR = "循环提醒策略无效"
 
 
 def _argument_digest(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
@@ -48,8 +51,17 @@ class LoopGuard:
         self._key: str | None = None
         self._count = 0
 
-    def observe(self, tool_name: str, arguments: Mapping[str, Any]) -> str | None:
-        """记录一次已执行的调用；命中阈值时返回一条合成用户提醒。"""
+    def observe(self, tool_name: str, arguments: Mapping[str, Any],
+                policy: str = "count") -> str | None:
+        """记录一次已执行的调用；命中阈值时返回一条合成用户提醒。
+
+        `policy` 为 `ignore` 时直接跳过：不计算摘要、不改 `_key` / `_count`、
+        不重置也不返回提醒；非法策略显式报错且不改状态。
+        """
+        if type(policy) is not str or policy not in LOOP_POLICIES:
+            raise ValueError(_POLICY_ERROR)
+        if policy == "ignore":
+            return None
         digest = _argument_digest(tool_name, arguments)
         if digest is None:
             self.reset()

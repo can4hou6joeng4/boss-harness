@@ -31,6 +31,7 @@ _ARGUMENT_ERROR = "工具参数不符合已注册的 schema"
 MIN_COOPERATION_DEADLINE_SECONDS = 0.0
 MAX_COOPERATION_DEADLINE_SECONDS = 86_400.0
 _DEADLINE_ERROR = "工具协作期限无效"
+_LOOP_POLICY_ERROR = "循环提醒策略无效"
 
 
 @dataclass(frozen=True, init=False)
@@ -46,13 +47,18 @@ class ToolDefinition:
     #: 可选的逐工具协作期限（秒）；None 表示无期限、不设全局默认。仅供执行器
     #: 计时与取消传播使用，不进入 ToolSpec / schema，对模型不可见。
     cooperation_deadline_seconds: float | None = field(default=None)
+    #: 循环提醒策略：`count` 计入连续重复计数，`ignore` 完全跳过观察。内部
+    #: 策略，不从 readOnly / requires_approval / 执行模式推断，不进入 ToolSpec
+    #: / schema / describe()，对模型不可见。
+    loop_policy: Literal["count", "ignore"] = field(default="count")
 
     def __init__(self, name: str, description: str, input_schema: Mapping[str, Any],
                  handler: ToolHandler, requires_approval: bool,
                  validate_arguments: ArgumentValidator | None = None,
                  max_model_result_bytes: int = DEFAULT_MODEL_TOOL_RESULT_BYTES,
                  execution_mode: ExecutionMode = "sequential",
-                 cooperation_deadline_seconds: float | None = None) -> None:
+                 cooperation_deadline_seconds: float | None = None,
+                 loop_policy: Literal["count", "ignore"] = "count") -> None:
         if (not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) is None
                 or not isinstance(description, str) or not description.strip()
                 or not callable(handler) or type(requires_approval) is not bool
@@ -60,7 +66,8 @@ class ToolDefinition:
                 or (execution_mode == "parallel" and requires_approval)
                 or type(max_model_result_bytes) is not int
                 or not MIN_MODEL_TOOL_RESULT_BYTES <= max_model_result_bytes <= MAX_MODEL_TOOL_RESULT_BYTES
-                or (validate_arguments is not None and not callable(validate_arguments))):
+                or (validate_arguments is not None and not callable(validate_arguments))
+                or type(loop_policy) is not str or loop_policy not in {"count", "ignore"}):
             raise ValueError(_DEFINITION_ERROR)
         if cooperation_deadline_seconds is not None:
             if (type(cooperation_deadline_seconds) not in (int, float)
@@ -77,7 +84,8 @@ class ToolDefinition:
                            ("_schema_json", schema_json),
                            ("cooperation_deadline_seconds",
                             None if cooperation_deadline_seconds is None
-                            else float(cooperation_deadline_seconds))):
+                            else float(cooperation_deadline_seconds)),
+                           ("loop_policy", loop_policy)):
             object.__setattr__(self, key, value)
 
     @property
@@ -169,6 +177,14 @@ class ToolRegistry:
         return MappingProxyType({tool.name: tool.cooperation_deadline_seconds
                                  for tool in self.definitions
                                  if tool.cooperation_deadline_seconds is not None})
+
+    def loop_policies(self) -> Mapping[str, str]:
+        """逐工具循环提醒策略映射；与 `execution_modes()` 同款的显式注入路径。
+
+        内部策略，不进入 `ToolSpec` / `describe()` / 协议；执行器只按声明观察，
+        不从 readOnly、requires_approval 或执行模式推断。
+        """
+        return MappingProxyType({tool.name: tool.loop_policy for tool in self.definitions})
 
     def validate(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(name, str) or name not in self._by_name:

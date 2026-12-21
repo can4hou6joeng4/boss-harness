@@ -314,6 +314,7 @@ class TurnRunner:
         dispatch_lock: Any | None = None,
         execution_modes: Mapping[str, str] | None = None,
         tool_deadlines: Mapping[str, float] | None = None,
+        loop_policies: Mapping[str, str] | None = None,
         parallel_bridge_factory: Callable[[], Any] | None = None,
         parallel_bridge_close: Callable[[Any], None] | None = None,
         parallel_max_workers: int = 4,
@@ -371,10 +372,16 @@ class TurnRunner:
                        or isinstance(value, bool) or value <= 0
                        for key, value in tool_deadlines.items())):
             raise ValueError("工具协作期限映射无效")
+        if loop_policies is not None and (
+                not isinstance(loop_policies, Mapping)
+                or any(type(key) is not str or type(value) is not str or value not in {"count", "ignore"}
+                       for key, value in loop_policies.items())):
+            raise ValueError("循环提醒策略映射无效")
         if type(parallel_max_workers) is not int or not 1 <= parallel_max_workers <= 8:
             raise ValueError("并行工具 worker 上限必须是 1 到 8")
         self._execution_modes = dict(execution_modes or {})
         self._tool_deadlines = dict(tool_deadlines or {})
+        self._loop_policies = dict(loop_policies or {})
         self._parallel_bridge_factory = parallel_bridge_factory
         self._parallel_bridge_close = parallel_bridge_close or (lambda bridge: None)
         self._parallel_max_workers = parallel_max_workers
@@ -1557,7 +1564,8 @@ class TurnRunner:
                 messages.append(ToolResultsMessage(results=tuple(result.item for result in results)))
                 if _round + 1 < max_model_requests:
                     for call in calls:
-                        reminder = loop_guard.observe(call.name, call.arguments)
+                        reminder = loop_guard.observe(
+                            call.name, call.arguments, self._loop_policies.get(call.name, "count"))
                         if reminder is not None:
                             messages.append(UserMessage(text=reminder))
 

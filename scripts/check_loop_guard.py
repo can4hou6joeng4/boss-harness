@@ -12,7 +12,9 @@ GUARD = "harness/src/boss_harness/loop_guard.py"
 AGENT = "harness/src/boss_harness/agent.py"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
-from boss_harness.loop_guard import LoopGuard, _argument_digest  # noqa: E402
+from boss_harness.loop_guard import (  # noqa: E402
+    LOOP_POLICIES, LoopGuard, _argument_digest, _POLICY_ERROR,
+)
 EXPECTED_CONSTANTS = {
     "LOOP_REMINDER_THRESHOLDS": (3, 5),
     "MAX_REMINDER_CHARS": 512,
@@ -22,6 +24,8 @@ MODULE_FRAGMENTS = (
     "from collections.abc import Mapping",
     "import hashlib",
     "import json",
+    'LOOP_POLICIES = ("count", "ignore")',
+    '_POLICY_ERROR = "循环提醒策略无效"',
 )
 GUARD_FRAGMENTS = (
     "canonical = json.dumps(",
@@ -32,6 +36,11 @@ GUARD_FRAGMENTS = (
     "payload = json.dumps(",
     '{"tool": tool_name, "arguments": canonical}, sort_keys=True,',
     'return hashlib.sha256(payload.encode("utf-8")).hexdigest()',
+    "def observe(self, tool_name: str, arguments: Mapping[str, Any],",
+    'policy: str = "count") -> str | None:',
+    "if type(policy) is not str or policy not in LOOP_POLICIES:",
+    "raise ValueError(_POLICY_ERROR)",
+    'if policy == "ignore":',
     "if digest is None:",
     "self.reset()",
     "if self._key != digest:",
@@ -58,7 +67,8 @@ AGENT_BEFORE = (
     "loop_guard = LoopGuard()",
     "staged = pending_steering if pending_steering is not None else self.stage_steering()",
     "loop_guard.reset()",
-    "loop_guard.observe(call.name, call.arguments)",
+    "reminder = loop_guard.observe(",
+    'call.name, call.arguments, self._loop_policies.get(call.name, "count"))',
     "messages.append(UserMessage(text=reminder))",
 )
 
@@ -182,7 +192,7 @@ def check_loop_guard() -> tuple[int, int]:
         if fragment not in run:
             raise ValueError(f"agent.py 缺少守卫片段：{fragment}")
         checked += 1
-    observe_at = run.index("loop_guard.observe(call.name, call.arguments)")
+    observe_at = run.index("reminder = loop_guard.observe(")
     results_at = run.index(
         "messages.append(ToolResultsMessage(results=tuple(result.item for result in results)))")
     if observe_at <= results_at:
@@ -269,6 +279,50 @@ def check_loop_guard() -> tuple[int, int]:
                        and "secret" not in reminder, True, "提醒不含参数")
     checked += _expect(len(reminder) <= EXPECTED_CONSTANTS["MAX_REMINDER_CHARS"], True,
                        "提醒长度上限")
+    # 行为：逐工具策略。显式 count 与默认一致；ignore 直接跳过且不触碰状态；
+    # 非法策略显式报错且不改状态。
+    checked += _expect(tuple(LOOP_POLICIES), ("count", "ignore"), "策略集合")
+    guard = LoopGuard()
+    guard.observe("tool-a", {"a": 1}, policy="count")
+    checked += _expect(guard.observe("tool-a", {"a": 1}, policy="count") is None, True,
+                       "显式 count 计数")
+    checked += _expect(guard.observe("tool-a", {"a": 1}, policy="count") is not None, True,
+                       "显式 count 提醒")
+    for label, policy in (("非字符串", 1), ("布尔", True), ("未知", "skip"), ("空串", "")):
+        guard = LoopGuard()
+        guard.observe("tool-a", {"a": 1})
+        try:
+            guard.observe("tool-a", {"a": 1}, policy=policy)
+        except ValueError as error:
+            checked += _expect(str(error), _POLICY_ERROR, f"非法策略报错 {label}")
+        else:
+            raise ValueError(f"非法策略 {label} 未抛出 ValueError")
+        guard.observe("tool-a", {"a": 1})
+        checked += _expect(guard.observe("tool-a", {"a": 1}) is not None, True,
+                           f"非法策略不改状态 {label}")
+    # 回归：Issue #4744 场景——两次相同业务调用之间夹杂 ignore 工具（含不可安全
+    # 序列化参数），第 3 次相同调用仍在阈值提醒；ignore 不重置也不打断连续计数，
+    # 也不返回提醒。
+    guard = LoopGuard()
+    checked += _expect(guard.observe("boss_hr_jobs", {"page": 1}) is None, True,
+                       "第 1 次业务调用静默")
+    checked += _expect(guard.observe("boss_hr_jobs", {"page": 1}) is None, True,
+                       "第 2 次业务调用静默")
+    loop: list = []
+    loop.append(loop)
+    for arguments in ({"a": 1}, {"a": 2}, {"x": float("nan")}, {"x": loop}, None):
+        checked += _expect(guard.observe("boss_status", arguments, policy="ignore") is None, True,
+                           "ignore 不提醒")
+    checked += _expect(guard.observe("boss_hr_jobs", {"page": 1}) is not None, True,
+                       "第 3 次业务调用仍提醒")
+    guard = LoopGuard()
+    guard.observe("boss_hr_jobs", {"page": 1})
+    checked += _expect(guard.observe("boss_hr_jobs", {"page": 1}, policy="ignore") is None, True,
+                       "ignore 重置前静默")
+    checked += _expect(guard.observe("boss_hr_jobs", {"page": 1}) is None, True,
+                       "ignore 不推进计数")
+    checked += _expect(guard.observe("boss_hr_jobs", {"page": 1}) is not None, True,
+                       "ignore 后 count 正常计数")
     guard = LoopGuard()
     reminder = None
     for _ in range(3):
