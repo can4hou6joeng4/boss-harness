@@ -8,6 +8,11 @@ from __future__ import annotations
 import base64
 import binascii
 from contextlib import contextmanager
+import errno
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - workspace_fs 在不支持 dir_fd 的平台失败关闭
+    fcntl = None
 import hashlib
 import json
 import os
@@ -33,12 +38,15 @@ from boss_harness.tool_bundle import ToolDefinition, ToolRegistry as _ToolRegist
 from boss_harness.workspace_fs import (
     WORKSPACE_FS_UNSUPPORTED,
     FileRead,
+    OpenedDirectory,
     WorkspacePathError,
     is_safe_component,
+    lstat_entry,
     open_child_directory,
     open_source_root,
     open_workspace_chain,
     read_regular_file,
+    rename_noreplace,
     verify_directory_entry,
     write_atomic_file,
 )
@@ -126,6 +134,13 @@ class SkillCatalog:
     # workspace full of broken dirs must not turn one list into unbounded file I/O.
     MAX_SKILL_SCAN_ENTRIES = 8 * MAX_SKILL_DESCRIPTORS
     SKILL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+    # 暂存区与技能根同级，避免被技能扫描看到；创建完成后以不覆盖原子重命名
+    # 发布。仅回收同时满足属主、权限、名称、文件集合与活跃锁条件的暂存目录。
+    STAGING_ROOT_NAME = ".skill-staging"
+    STAGING_NAME = re.compile(r"[0-9a-f]{32}\Z")
+    SKILL_TEMP = re.compile(r"\.SKILL-[0-9a-f]{32}\.tmp\Z")
+    MAX_STAGING_FILES = 4
+    MAX_STAGING_CLEANUP_ENTRIES = 64
 
     def __init__(self, root: Path, builtin_root: Path | None = None,
                  user_root: Path | None = None, *, workspace: Path | None = None) -> None:
@@ -554,10 +569,228 @@ class SkillCatalog:
             raise ValueError("技能 id 不能包含路径分隔符或控制字符")
         return skill_id
 
+    @staticmethod
+    def _current_uid() -> int:
+        getter = getattr(os, "geteuid", getattr(os, "getuid", None))
+        return -1 if getter is None else getter()
+
+    @staticmethod
+    def _same_inode(left: os.stat_result, right: os.stat_result) -> bool:
+        return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+
+    @classmethod
+    def _staging_root_safe(cls, observed: os.stat_result) -> bool:
+        uid = cls._current_uid()
+        return (stat.S_ISDIR(observed.st_mode)
+                and (observed.st_mode & 0o077) == 0
+                and (uid == -1 or observed.st_uid == uid))
+
+    @classmethod
+    def _staging_directory_safe(cls, observed: os.stat_result) -> bool:
+        uid = cls._current_uid()
+        return (stat.S_ISDIR(observed.st_mode)
+                and (observed.st_mode & 0o022) == 0
+                and (uid == -1 or observed.st_uid == uid))
+
+    @classmethod
+    def _staging_file_safe(cls, observed: os.stat_result) -> bool:
+        uid = cls._current_uid()
+        return (stat.S_ISREG(observed.st_mode)
+                and observed.st_nlink == 1
+                and observed.st_size <= cls.MAX_SKILL_BYTES
+                and (observed.st_mode & 0o022) == 0
+                and (uid == -1 or observed.st_uid == uid))
+
+    @staticmethod
+    def _lock_directory(directory_fd: int, *, blocking: bool = True) -> bool:
+        if fcntl is None:
+            return False
+        operation = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
+        while True:
+            try:
+                fcntl.flock(directory_fd, operation)
+                return True
+            except InterruptedError:
+                continue
+            except OSError:
+                return False
+
+    def _verify_staging_root(self, chain: OpenedDirectory, staging_root_fd: int) -> None:
+        if not self._staging_root_safe(os.fstat(staging_root_fd)):
+            raise OSError(errno.EPERM, "技能暂存目录不安全")
+        verify_directory_entry(
+            chain.parent_fd, self.STAGING_ROOT_NAME, staging_root_fd,
+            len(self._root_parts))
+
+    def _open_staging_root(self, chain: OpenedDirectory) -> tuple[int, bool]:
+        staging_root_fd, created = open_child_directory(
+            chain.parent_fd, self.STAGING_ROOT_NAME, create=True, mode=0o700,
+            component_index=len(self._root_parts))
+        try:
+            self._verify_staging_root(chain, staging_root_fd)
+            return staging_root_fd, created
+        except BaseException:
+            os.close(staging_root_fd)
+            raise
+
+    def _staging_children(self, directory_fd: int) -> list[str] | None:
+        names: list[str] = []
+        try:
+            with os.scandir(directory_fd) as children:
+                for child in children:
+                    if len(names) >= self.MAX_STAGING_FILES:
+                        return None
+                    if (child.name != "SKILL.md"
+                            and self.SKILL_TEMP.fullmatch(child.name) is None):
+                        return None
+                    try:
+                        observed = os.stat(
+                            child.name, dir_fd=directory_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        return None
+                    if not self._staging_file_safe(observed):
+                        return None
+                    names.append(child.name)
+        except OSError:
+            return None
+        return names
+
+    def _new_staging_directory(self, staging_root_fd: int) -> tuple[str, int]:
+        locked_root = self._lock_directory(staging_root_fd) if fcntl is not None else False
+        if fcntl is not None and not locked_root:
+            raise OSError(errno.EPERM, "无法锁定技能暂存目录")
+        try:
+            for _ in range(8):
+                name = uuid.uuid4().hex
+                child_fd, created = open_child_directory(
+                    staging_root_fd, name, create=True, mode=0o755,
+                    component_index=len(self._root_parts) + 1)
+                if not created:
+                    os.close(child_fd)
+                    continue
+                try:
+                    if not self._staging_directory_safe(os.fstat(child_fd)):
+                        raise OSError(errno.EPERM, "技能暂存目录不安全")
+                    if fcntl is not None:
+                        while True:
+                            try:
+                                fcntl.flock(child_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                break
+                            except InterruptedError:
+                                continue
+                    verify_directory_entry(
+                        staging_root_fd, name, child_fd,
+                        len(self._root_parts) + 1)
+                    return name, child_fd
+                except BaseException:
+                    os.close(child_fd)
+                    raise
+            raise OSError(errno.EEXIST, "无法创建技能暂存目录")
+        finally:
+            if locked_root and fcntl is not None:
+                try:
+                    fcntl.flock(staging_root_fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+
+    def _cleanup_staging_entry(self, staging_root_fd: int, name: str) -> bool:
+        if fcntl is None:
+            return False
+        child_fd = -1
+        try:
+            entry = os.stat(name, dir_fd=staging_root_fd, follow_symlinks=False)
+            if not self._staging_directory_safe(entry):
+                return False
+            child_fd, _ = open_child_directory(
+                staging_root_fd, name, component_index=len(self._root_parts) + 1)
+            observed = os.fstat(child_fd)
+            current = os.stat(name, dir_fd=staging_root_fd, follow_symlinks=False)
+            if (not self._same_inode(observed, current)
+                    or not self._same_inode(entry, current)
+                    or not self._staging_directory_safe(observed)):
+                return False
+            if not self._lock_directory(child_fd, blocking=False):
+                return False
+            names = self._staging_children(child_fd)
+            if names is None:
+                return False
+            for child in names:
+                os.unlink(child, dir_fd=child_fd)
+            current = os.stat(name, dir_fd=staging_root_fd, follow_symlinks=False)
+            if not self._same_inode(observed, current):
+                return False
+            os.rmdir(name, dir_fd=staging_root_fd)
+            return True
+        except (OSError, WorkspacePathError):
+            return False
+        finally:
+            if child_fd >= 0:
+                os.close(child_fd)
+
+    def _cleanup_staging(self, staging_root_fd: int) -> None:
+        if fcntl is None or not self._lock_directory(staging_root_fd, blocking=False):
+            return
+        changed = False
+        try:
+            try:
+                with os.scandir(staging_root_fd) as entries:
+                    seen = 0
+                    for entry in entries:
+                        seen += 1
+                        if seen > self.MAX_STAGING_CLEANUP_ENTRIES:
+                            break
+                        if self.STAGING_NAME.fullmatch(entry.name) is None:
+                            continue
+                        if self._cleanup_staging_entry(staging_root_fd, entry.name):
+                            changed = True
+            except OSError:
+                pass
+            if changed:
+                try:
+                    os.fsync(staging_root_fd)
+                except OSError:
+                    pass
+        finally:
+            try:
+                fcntl.flock(staging_root_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+
+    def _discard_staging(self, chain: OpenedDirectory, staging_root_fd: int,
+                         staging_name: str, staging_fd: int) -> None:
+        if staging_fd < 0 or staging_root_fd < 0:
+            return
+        try:
+            chain.verify()
+            self._verify_staging_root(chain, staging_root_fd)
+            verify_directory_entry(
+                staging_root_fd, staging_name, staging_fd,
+                len(self._root_parts) + 1)
+            observed = os.fstat(staging_fd)
+            current = os.stat(
+                staging_name, dir_fd=staging_root_fd, follow_symlinks=False)
+            if not self._same_inode(observed, current):
+                return
+            names = self._staging_children(staging_fd)
+            if names is None:
+                return
+            for child in names:
+                os.unlink(child, dir_fd=staging_fd)
+            current = os.stat(
+                staging_name, dir_fd=staging_root_fd, follow_symlinks=False)
+            if self._same_inode(observed, current):
+                os.rmdir(staging_name, dir_fd=staging_root_fd)
+        except (OSError, WorkspacePathError):
+            pass
+
     def create(self, skill_id: Any, content: Any) -> dict:
         """新建技能文件：只创建不覆盖，写入当前生效目录。
 
-        目录缺失时按需创建；同名目录已存在即拒绝，避免覆盖用户手写内容。
+        目录缺失时按需创建；先在技能根同级的私有暂存区写满并 fsync，再以不覆盖
+        的原子重命名发布。已有目标（包括空目录与半成品）始终拒绝覆盖，崩溃或失败
+        不会在目标位置留下阻塞同 id 操作的空目录。
         """
         if not isinstance(skill_id, str) or not self.SKILL_ID.match(skill_id):
             raise ValueError("技能 id 只能包含小写字母、数字、下划线与连字符，且不超过 64 字符")
@@ -570,50 +803,66 @@ class SkillCatalog:
             raise ValueError("技能正文不能为空")
         try:
             with open_workspace_chain(self.workspace, self._root_parts, create=True) as chain:
-                chain.verify()
-                root_fd = chain.fd
+                staging_root_fd = -1
+                staging_fd = -1
+                staging_name: str | None = None
+                staging_root_created = False
+                published = False
                 try:
-                    os.mkdir(skill_id, 0o755, dir_fd=root_fd)
-                except FileExistsError:
-                    raise ValueError("同名技能已存在，不会覆盖") from None
-                except OSError as exc:
-                    raise OSError(exc.strerror or "技能创建失败") from None
-                directory_fd = -1
-                try:
-                    directory_fd, _ = open_child_directory(
-                        root_fd, skill_id, component_index=len(self._root_parts) + 1)
+                    chain.verify()
+                    root_fd = chain.fd
+                    if lstat_entry(root_fd, skill_id, len(self._root_parts) + 1) is not None:
+                        raise ValueError("同名技能已存在，不会覆盖") from None
+                    staging_root_fd, staging_root_created = self._open_staging_root(chain)
+                    if os.fstat(root_fd).st_dev != os.fstat(staging_root_fd).st_dev:
+                        raise OSError(errno.EXDEV, "技能暂存目录必须与技能目录位于同一文件系统")
+                    self._cleanup_staging(staging_root_fd)
+                    staging_name, staging_fd = self._new_staging_directory(staging_root_fd)
 
-                    def verify_target() -> None:
+                    def verify_staging() -> None:
                         chain.verify()
+                        self._verify_staging_root(chain, staging_root_fd)
                         verify_directory_entry(
-                            root_fd, skill_id, directory_fd,
+                            staging_root_fd, staging_name, staging_fd,
                             len(self._root_parts) + 1)
+                        if lstat_entry(
+                                root_fd, skill_id, len(self._root_parts) + 1) is not None:
+                            raise ValueError("同名技能已存在，不会覆盖")
 
-                    verify_target()
+                    verify_staging()
                     write_atomic_file(
-                        directory_fd, "SKILL.md", data, 0o644, ".SKILL-",
-                        verify=verify_target)
-                except BaseException:
+                        staging_fd, "SKILL.md", data, 0o644, ".SKILL-",
+                        verify=verify_staging)
+                    os.fsync(staging_fd)
+                    verify_staging()
                     try:
-                        chain.verify()
-                        if directory_fd >= 0:
-                            verify_directory_entry(
-                                root_fd, skill_id, directory_fd,
-                                len(self._root_parts) + 1)
-                        os.rmdir(skill_id, dir_fd=root_fd)
-                    except (OSError, WorkspacePathError):
-                        pass
-                    raise
+                        rename_noreplace(
+                            staging_root_fd, staging_name, root_fd, skill_id)
+                    except OSError as exc:
+                        if exc.errno in {errno.EEXIST, errno.ENOTEMPTY}:
+                            raise ValueError("同名技能已存在，不会覆盖") from None
+                        raise
+                    published = True
+                    verify_directory_entry(
+                        root_fd, skill_id, staging_fd,
+                        len(self._root_parts) + 1)
+                    # 发布后直接刷新已打开的目录描述符，不经路径重新打开。
+                    os.fsync(root_fd)
+                    os.fsync(staging_root_fd)
+                    chain.verify()
+                    for index, created in enumerate(chain.created, start=1):
+                        if created:
+                            os.fsync(chain.fd_at(index - 1))
+                    if staging_root_created:
+                        os.fsync(chain.parent_fd)
                 finally:
-                    if directory_fd >= 0:
-                        os.close(directory_fd)
-                # 先同步新技能目录（write_atomic_file 内完成），再同步技能根与所有
-                # 本次新建祖先目录的父目录项，保证崩溃时不会留下空壳技能。
-                chain.verify()
-                os.fsync(root_fd)
-                for index, created in enumerate(chain.created, start=1):
-                    if created:
-                        os.fsync(chain.fd_at(index - 1))
+                    if staging_name is not None and not published:
+                        self._discard_staging(
+                            chain, staging_root_fd, staging_name, staging_fd)
+                    if staging_fd >= 0:
+                        os.close(staging_fd)
+                    if staging_root_fd >= 0:
+                        os.close(staging_root_fd)
         except ValueError:
             raise
         except WorkspacePathError as error:
