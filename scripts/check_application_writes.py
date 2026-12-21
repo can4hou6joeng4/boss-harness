@@ -383,7 +383,8 @@ def _skill_checks() -> int:
                                                 "expectedDigest": updated["skill"]["digest"]})
             checked += _expect_value(deleted, {"id": "demo", "root": ".boss-harness/skills"}, "删除结果")
             checked += _expect_value(service.on_skills_list({}).get("userRoot"),
-                                     str(workspace.root / "skills"), "用户级技能目录路径")
+                                     str((workspace.root / "skills").resolve()),
+                                     "用户级技能目录路径")
             checked += _expect_value(
                 [(skill["id"], skill.get("source"), skill.get("overrides"),
                   skill.get("user"), skill.get("builtin"))
@@ -449,7 +450,7 @@ def _skill_checks() -> int:
 
 
 def _skill_user_root_readability_checks() -> int:
-    """userRoot 必须反映内核实际可读的层：符号链接根可枚举时照样回报。"""
+    """userRoot 必须回报实际扫描的真实目录：安全符号链接先解析再核对。"""
     checked = 0
     with TemporaryDirectory() as directory, _clean_environment():
         workspace = _Workspace(directory)
@@ -460,8 +461,8 @@ def _skill_user_root_readability_checks() -> int:
         service = workspace.service()
         try:
             listing = service.on_skills_list({})
-            checked += _expect_value(listing.get("userRoot"), str(workspace.root / "skills"),
-                                     "符号链接用户根可读时回报路径")
+            checked += _expect_value(listing.get("userRoot"), str(real_root.resolve()),
+                                     "符号链接用户根回报解析后的真实路径")
             checked += _expect_value([skill["id"] for skill in listing["skills"] if skill.get("user")],
                                      ["demo-user"], "符号链接用户根仍被扫描")
         finally:

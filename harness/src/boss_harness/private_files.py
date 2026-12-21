@@ -26,6 +26,14 @@ _ACL_DIRECTORY_PERMISSIONS = (0x00000002, 0x00000004, 0x00000008, 0x00000010,
 _IDENTITY_RETRY_SECONDS = 1.0
 _IDENTITY_RETRY_INITIAL_SECONDS = 0.01
 _IDENTITY_RETRY_MAX_SECONDS = 0.1
+USER_SKILL_ROOT_UNTRUSTED = (
+    "用户级技能目录（含符号链接目标）及其父目录必须由当前用户拥有，且不能允许组或其他用户写入；"
+    "请将状态目录放到私有用户目录下，或修复相关目录的所有权、权限与 ACL 后重试。"
+)
+USER_SKILL_ROOT_UNSUPPORTED = (
+    "当前平台无法确认用户级技能目录的所有者与私有权限；请使用支持该检查的系统，"
+    "并将状态目录放到当前用户拥有的私有目录下。"
+)
 
 
 class _PrivateFileIdentityChanged(Exception):
@@ -192,6 +200,82 @@ def ensure_private_directory(path: Path, mode: int = 0o700) -> None:
 def check_private_directory(path: Path) -> None:
     """只读核对目录规则与基本访问条件，不创建路径或修改权限。"""
     _walk_private_directory(path, 0o700, create=False)
+
+
+def _owned_private_directory(metadata: os.stat_result, uid: int) -> bool:
+    """目录必须属于当前用户且不给组或其他用户写权限。"""
+    return (
+        stat.S_ISDIR(metadata.st_mode)
+        and getattr(metadata, "st_uid", None) == uid
+        and not metadata.st_mode & 0o022
+    )
+
+
+def _open_trusted_directory(path: Path, uid: int) -> int:
+    """打开已解析目录并核对身份、所有者、写权限与可检测的 ACL。"""
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(descriptor)
+        current = path.lstat()
+        if ((opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)
+                or not _owned_private_directory(opened, uid)
+                or _has_directory_allow_acl(descriptor)):
+            raise ValueError(USER_SKILL_ROOT_UNTRUSTED)
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def resolve_trusted_user_skill_root(path: Path) -> Path:
+    """解析用户级技能根并只接受当前用户所有的私有边界。
+
+    返回解析后的绝对路径，后续扫描不再经过可能被替换的符号链接别名。技能根可以
+    尚不存在，但其父目录必须存在、属于当前用户且不能允许组或其他用户写入。技能根
+    已存在时也必须是当前用户的普通目录，且不能带可检测的扩展 ACL；无法读取所有
+    者或执行平台能力核对时 fail closed。
+    """
+    try:
+        uid = ensure_private_file_support()
+    except OSError:
+        raise ValueError(USER_SKILL_ROOT_UNSUPPORTED) from None
+    try:
+        resolved = _resolve_private_target(Path(os.path.abspath(path)))
+        parent = resolved.parent
+        if parent == parent.parent:
+            raise ValueError(USER_SKILL_ROOT_UNTRUSTED)
+        name = resolved.name
+        separators = {separator for separator in (os.sep, os.altsep) if separator}
+        if (not name or name in {".", ".."} or "\x00" in name
+                or any(separator in name for separator in separators)):
+            raise ValueError(USER_SKILL_ROOT_UNTRUSTED)
+        parent_descriptor = _open_trusted_directory(parent, uid)
+        try:
+            try:
+                observed = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
+            except FileNotFoundError:
+                return resolved
+            if not _owned_private_directory(observed, uid):
+                raise ValueError(USER_SKILL_ROOT_UNTRUSTED)
+            descriptor = os.open(
+                name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_descriptor)
+            try:
+                opened = os.fstat(descriptor)
+                if ((opened.st_dev, opened.st_ino) != (observed.st_dev, observed.st_ino)
+                        or not _owned_private_directory(opened, uid)
+                        or _has_directory_allow_acl(descriptor)):
+                    raise ValueError(USER_SKILL_ROOT_UNTRUSTED)
+            finally:
+                os.close(descriptor)
+            return resolved
+        finally:
+            os.close(parent_descriptor)
+    except ValueError as error:
+        if str(error) == USER_SKILL_ROOT_UNTRUSTED:
+            raise
+        raise ValueError(USER_SKILL_ROOT_UNTRUSTED) from None
+    except (OSError, RuntimeError):
+        raise ValueError(USER_SKILL_ROOT_UNTRUSTED) from None
 
 
 def _walk_private_directory(path: Path, mode: int, *, create: bool) -> None:
