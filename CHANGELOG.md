@@ -1,3 +1,10 @@
+## 0.2.0-rc.1374 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1366`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1366)（发布提交 `87c8e00e73443b52de156d1ae9bd0b479a871a0e`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1369–rc.1373 共 5 次用户可见源码合入；rc.1367 为 `v0.2.0-rc.1366` 发布后状态同步、rc.1368 未使用，均不计入。逐项主题：rc.1369 握手失败不再提前提交连接状态，被拒绝握手保持 `cold` 且同一连接可修正后重试；rc.1370 变更审阅与分支目标补齐程序化选中态与可区分可访问名称；rc.1371 发布 CI 固定 Python 发布工具链并在 `build-info.json` 记录解析版本防漂移；rc.1372 依赖审查启用许可证策略阻断，名单外许可证默认拒绝；rc.1373 首桥创建期间取消不再重复写入工具事件，并行批次接管判定改以独立 `parallel_handled` 标记。主题集中在握手失败恢复语义、桌面选择态无障碍、发布工具链固定与依赖审查加固、执行循环并行取消收尾。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1374` 和 Python `0.2.0rc1374`。本条为聚合预发布准备记录，实际发布以 GitHub Release 为准，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1373 - 2026-12-21
 
 - 首桥创建期间取消不再重复写入工具事件（[Issue #4803](https://github.com/can4hou6joeng4/boss-harness/issues/4803)）：`TurnRunner` 此前只以 `results` 是否为空判断并行批次是否接管；首个并行工具桥工厂阻塞期间取消后，`_execute_parallel_batch()` 已通过 `_skip_calls` 为整批写入 start / final 并返回空结果，调用方却再次进入串行路径补跑。现在以独立的 `parallel_handled` 标记区分「并行路径已接管（含空结果）」与「首桥不可用的 `_ParallelUnavailable` 回退」，一旦已 prepare 或 skip 任一调用就不再串行补跑；正常并行、回退串行、部分 prepare 后取消或异常均保持按模型顺序收尾且每调用至多一次 start / final。
