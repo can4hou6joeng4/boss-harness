@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import binascii
 from contextlib import redirect_stderr
+import copy
 import importlib.util
 import io
 from pathlib import Path
@@ -20,6 +21,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = "scripts/release_assets.py"
 WORKFLOW = ".github/workflows/build.yml"
+RELEASE_REQUIREMENTS = "requirements-release.txt"
 PROJECT_NAME = "boss-harness"
 PROJECT_VERSION = "0.2.0rc1"
 WHEEL_NAME = f"boss_harness-{PROJECT_VERSION}-py3-none-any.whl"
@@ -36,14 +38,38 @@ PYPROJECT_BYTES = (
 )
 CONSTANTS = {
     "CHUNK_BYTES": 1024 * 1024,
-    "MANIFEST_SCHEMA_VERSION": 2,
+    "MANIFEST_SCHEMA_VERSION": 3,
 }
 FRAGMENTS = (
     'BUILD_INFO_NAME = "build-info.json"',
     'SUMS_NAME = "SHA256SUMS.txt"',
     'RESERVED_NAMES = {BUILD_INFO_NAME, SUMS_NAME}',
+    'RELEASE_REQUIREMENTS = "requirements-release.txt"',
     'COMMIT_PATTERN = re.compile(r"[0-9a-fA-F]{40}\\Z")',
     'BUILT_AT_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\Z")',
+    "from packaging.requirements import InvalidRequirement, Requirement",
+    "def _require_packaging(",
+    "def _validate_version(",
+    "def _parse_requirement(",
+    "def _installed_requirements(",
+    "def _check_dependency_closure(",
+    "def load_release_requirements(",
+    "def collect_build_environment(",
+    "def detect_runner(",
+    "if backend_package not in pins:",
+    "if tool not in pins:",
+    "if package not in pins:",
+    "if dependency not in pins:",
+    "satisfies = requirement.specifier.contains(version)",
+    "if actual != expected:",
+    'fail(f"构建环境包 {package} 固定为 {expected}，实际为 {actual}")',
+    'fail(f"构建环境缺少 {RELEASE_REQUIREMENTS} 中锁定的包：{package}")',
+    'fail(f"{label} {name}=={version} 不满足约束 {requirement}")',
+    'f"{requirements_name} 缺少 {package} 的依赖 "',
+    '"buildBackend": {',
+    '"buildTools": {tool: resolved[tool] for tool in BUILD_TOOL_NAMES}',
+    '"runtimeDependencies": {',
+    '"resolvedPackages": resolved',
     "parse_wheel_filename(",
     "parse_sdist_filename(",
     "canonicalize_name(actual_name, validate=True)",
@@ -73,6 +99,13 @@ FRAGMENTS = (
     "if type(build_info[\"schemaVersion\"]) is not int",
     "if not COMMIT_PATTERN.fullmatch(str(build_info[\"sourceCommit\"])):",
     're.fullmatch(r"[0-9a-f]{64}", record["sha256"])',
+    "def _verify_build_environment(",
+    "if python_version != top_python_version:",
+    '_manifest_version(build_info["version"], "version")',
+    "if packages.get(backend_package) != backend_version:",
+    "if packages.get(name) != version:",
+    "buildBackend.package 与 module 顶层包不一致",
+    '"buildEnvironment": build_environment,',
     "BUILD_INFO_NAME: build_info_bytes.decode(\"utf-8\")",
     "hashlib.sha256(build_info_bytes).hexdigest()",
     "stage_outputs(out_dir, contents)",
@@ -115,6 +148,9 @@ FRAGMENTS = (
     "_validate_sdist_members(members, name, expected_root)",
 )
 WORKFLOW_FRAGMENTS = (
+    "python -m pip install --disable-pip-version-check --no-deps --requirement requirements-release.txt",
+    "python -m pip check",
+    "python -m build --no-isolation ./harness --outdir dist/python",
     "python scripts/release_assets.py \\",
     '--version "$SOURCE_VERSION" \\',
     '--commit "$GITHUB_SHA" \\',
@@ -126,6 +162,10 @@ WORKFLOW_FRAGMENTS = (
 
 
 class _FallbackInvalidVersion(ValueError):
+    pass
+
+
+class _FallbackInvalidRequirement(ValueError):
     pass
 
 
@@ -142,6 +182,111 @@ class _FallbackVersion:
 
     def __str__(self) -> str:
         return self.value
+
+
+def _fallback_version_key(value: str) -> tuple[tuple[int, ...], int, int]:
+    version = _FallbackVersion(value)
+    match = re.fullmatch(
+        r"([0-9]+(?:\.[0-9]+)*)(?:(a|b|rc)([0-9]+))?", version.value
+    )
+    if match is None:
+        raise _FallbackInvalidVersion(value)
+    release = tuple(int(part) for part in match.group(1).split("."))
+    pre_rank = {"a": 0, "b": 1, "rc": 2, None: 3}[match.group(2)]
+    return release, pre_rank, int(match.group(3) or 0)
+
+
+def _compare_fallback_versions(left: str, right: str) -> int:
+    left_release, left_rank, left_number = _fallback_version_key(left)
+    right_release, right_rank, right_number = _fallback_version_key(right)
+    width = max(len(left_release), len(right_release))
+    left_key = (
+        left_release + (0,) * (width - len(left_release)),
+        left_rank,
+        left_number,
+    )
+    right_key = (
+        right_release + (0,) * (width - len(right_release)),
+        right_rank,
+        right_number,
+    )
+    return (left_key > right_key) - (left_key < right_key)
+
+
+class _FallbackSpecifier:
+    def __init__(self, value: str) -> None:
+        self.clauses: list[tuple[str, str]] = []
+        for raw in value.split(","):
+            part = raw.strip()
+            if not part:
+                continue
+            match = re.fullmatch(
+                r"(===|==|!=|~=|<=|>=|<|>)"
+                r"\s*([0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?)",
+                part,
+            )
+            if match is None:
+                raise _FallbackInvalidRequirement(value)
+            self.clauses.append((match.group(1), match.group(2)))
+
+    def contains(self, version: str, prereleases=None) -> bool:
+        _FallbackVersion(version)
+        for operator, target in self.clauses:
+            if operator == "===":
+                if version != target:
+                    return False
+                continue
+            comparison = _compare_fallback_versions(version, target)
+            if operator == "==" and comparison != 0:
+                return False
+            if operator == "!=" and comparison == 0:
+                return False
+            if operator == ">=" and comparison < 0:
+                return False
+            if operator == "<=" and comparison > 0:
+                return False
+            if operator == ">" and comparison <= 0:
+                return False
+            if operator == "<" and comparison >= 0:
+                return False
+            if operator == "~=":
+                if comparison < 0:
+                    return False
+                prefix = ".".join(target.split(".")[:-1]) + "."
+                if not version.startswith(prefix):
+                    return False
+        return True
+
+    def __str__(self) -> str:
+        return ",".join(f"{operator}{version}" for operator, version in self.clauses)
+
+
+class _FallbackMarker:
+    def evaluate(self, environment=None) -> bool:
+        return True
+
+
+class _FallbackRequirement:
+    def __init__(self, value: str) -> None:
+        if not isinstance(value, str) or not value.strip():
+            raise _FallbackInvalidRequirement(value)
+        base, separator, marker = value.partition(";")
+        match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", base)
+        if match is None:
+            raise _FallbackInvalidRequirement(value)
+        self.name = match.group(1)
+        rest = base[match.end():].strip()
+        if rest.startswith("["):
+            end = rest.find("]")
+            if end < 0:
+                raise _FallbackInvalidRequirement(value)
+            rest = rest[end + 1:].strip()
+        self.specifier = _FallbackSpecifier(rest)
+        self.marker = _FallbackMarker() if separator and marker.strip() else None
+        self.text = value
+
+    def __str__(self) -> str:
+        return self.text
 
 
 def _fallback_canonicalize_name(value: str, validate: bool = False) -> str:
@@ -220,6 +365,9 @@ def _load_release_assets():
     if module.Version is None:
         module.InvalidVersion = _FallbackInvalidVersion
         module.Version = _FallbackVersion
+    if module.Requirement is None:
+        module.InvalidRequirement = _FallbackInvalidRequirement
+        module.Requirement = _FallbackRequirement
     if module.canonicalize_name is None:
         module.canonicalize_name = _fallback_canonicalize_name
     if module.parse_wheel_filename is None:
@@ -426,6 +574,449 @@ def _expect_archive(
     if forbidden and forbidden in detail:
         raise ValueError(f"{name} 未在读取元数据前拒绝成员：{detail}")
     return 1
+
+
+def _manifest_fixture() -> tuple[dict[str, object], list[dict[str, object]]]:
+    records: list[dict[str, object]] = [
+        {"name": WHEEL_NAME, "bytes": 1, "sha256": "a" * 64},
+    ]
+    packages = {
+        "anthropic": "1.15.0",
+        "build": "1.6.1",
+        "hatchling": "1.33.0",
+        "openai": "3.35.1",
+        "packaging": "26.3",
+        "pip": "26.3.1",
+        "pyproject-hooks": "1.3.3",
+    }
+    manifest: dict[str, object] = {
+        "schemaVersion": 3,
+        "name": PROJECT_NAME,
+        "version": PROJECT_VERSION,
+        "sourceCommit": "a" * 40,
+        "builtAt": "2026-12-18T00:00:00Z",
+        "pythonVersion": "3.12.13",
+        "buildEnvironment": {
+            "pythonVersion": "3.12.13",
+            "pythonImplementation": "CPython",
+            "os": "Linux",
+            "machine": "x86_64",
+            "runner": "github-actions:ubuntu24:x64",
+            "buildBackend": {
+                "module": "hatchling.build",
+                "package": "hatchling",
+                "version": "1.33.0",
+            },
+            "buildTools": {
+                "build": "1.6.1",
+                "pip": "26.3.1",
+                "packaging": "26.3",
+                "pyproject-hooks": "1.3.3",
+            },
+            "runtimeDependencies": {
+                "anthropic": "1.15.0",
+                "openai": "3.35.1",
+            },
+            "resolvedPackages": packages,
+        },
+        "artifacts": records,
+    }
+    return manifest, records
+
+
+def _expect_manifest(
+    module,
+    manifest: dict[str, object],
+    records: list[dict[str, object]],
+    *,
+    accepted: bool,
+    contains: str = "",
+) -> int:
+    error = io.StringIO()
+    try:
+        with redirect_stderr(error):
+            module.verify_manifest(manifest, records)
+    except SystemExit as exc:
+        if accepted:
+            raise ValueError(
+                f"构建清单应通过校验，实际失败：exit={exc.code}: "
+                f"{error.getvalue().strip()}"
+            )
+        if exc.code != 2:
+            raise ValueError(f"构建清单被拒绝时退出码必须为 2，实际为 {exc.code!r}")
+        if contains and contains not in error.getvalue():
+            raise ValueError(
+                f"构建清单拒绝原因未包含 {contains!r}：{error.getvalue().strip()}"
+            )
+        return 1
+    if not accepted:
+        raise ValueError("构建清单应拒绝，实际通过")
+    return 1
+
+
+def _check_manifest_behaviors(module) -> int:
+    manifest, records = _manifest_fixture()
+    checked = _expect_manifest(module, manifest, records, accepted=True)
+
+    bad = copy.deepcopy(manifest)
+    bad["schemaVersion"] = 2
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="schemaVersion"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["version"] = "not-a-version"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="版本无效"
+    )
+
+    bad = copy.deepcopy(manifest)
+    del bad["buildEnvironment"]
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="顶层字段不完整"
+    )
+
+    bad = copy.deepcopy(manifest)
+    del bad["buildEnvironment"]["pythonVersion"]
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="buildEnvironment 字段不完整"
+    )
+
+    bad = copy.deepcopy(manifest)
+    del bad["buildEnvironment"]["buildBackend"]["version"]
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="buildBackend 字段不完整"
+    )
+
+    bad = copy.deepcopy(manifest)
+    del bad["buildEnvironment"]["buildTools"]["pip"]
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="buildTools 字段不完整"
+    )
+
+    bad = copy.deepcopy(manifest)
+    del bad["buildEnvironment"]["runtimeDependencies"]
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="buildEnvironment 字段不完整"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["buildEnvironment"]["runtimeDependencies"] = {}
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="runtimeDependencies"
+    )
+
+    bad = copy.deepcopy(manifest)
+    del bad["buildEnvironment"]["resolvedPackages"]["hatchling"]
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="resolvedPackages"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["buildEnvironment"]["buildTools"]["build"] = ""
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="buildTools.build"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["buildEnvironment"]["buildTools"]["build"] = "not-a-version"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="版本无效"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["buildEnvironment"]["resolvedPackages"]["hatchling"] = "1.32.0"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="buildBackend 与 resolvedPackages"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["buildEnvironment"]["resolvedPackages"]["openai"] = "3.34.0"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="运行时依赖 openai"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["pythonVersion"] = "3.12.14"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="pythonVersion 与 pythonVersion"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["pythonVersion"] = "not-a-version"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="版本无效"
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["buildEnvironment"]["buildBackend"]["package"] = "openai"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False,
+        contains="buildBackend.package 与 module 顶层包不一致",
+    )
+
+    bad = copy.deepcopy(manifest)
+    bad["buildEnvironment"]["runner"] = "bad runner!"
+    checked += _expect_manifest(
+        module, bad, records, accepted=False, contains="runner"
+    )
+    return checked
+
+
+def _expect_environment_failure(
+    module,
+    document: dict[str, object],
+    requirements_path: Path,
+    lookup,
+    *,
+    requirement_lookup,
+    contains: str,
+) -> int:
+    error = io.StringIO()
+    try:
+        with redirect_stderr(error):
+            module.collect_build_environment(
+                document,
+                requirements_path,
+                version_lookup=lookup,
+                requirement_lookup=requirement_lookup,
+                environ={},
+            )
+    except SystemExit as exc:
+        if exc.code != 2:
+            raise ValueError(f"构建环境拒绝时退出码必须为 2，实际为 {exc.code!r}")
+        if contains not in error.getvalue():
+            raise ValueError(
+                f"构建环境拒绝原因未包含 {contains!r}：{error.getvalue().strip()}"
+            )
+        return 1
+    raise ValueError(f"构建环境应拒绝，实际通过：{contains}")
+
+
+def _check_environment_behaviors(module, folder: Path) -> int:
+    pins = {
+        "anthropic": "1.15.0",
+        "build": "1.6.1",
+        "hatchling": "1.33.0",
+        "openai": "3.35.1",
+        "packaging": "26.3",
+        "pip": "26.3.1",
+        "pyproject-hooks": "1.3.3",
+        "sniffio": "1.3.1",
+    }
+    document: dict[str, object] = {
+        "project": {
+            "name": PROJECT_NAME,
+            "version": PROJECT_VERSION,
+            "dependencies": ["anthropic>=1.15", "openai>=3.35"],
+        },
+        "build-system": {
+            "requires": ["hatchling>=1.27"],
+            "build-backend": "hatchling.build",
+        },
+    }
+    requirements_text = (
+        "# synthetic release environment\n"
+        + "".join(f"{name}=={version}\n" for name, version in sorted(pins.items()))
+    )
+    requirements_path = folder / "requirements-release.txt"
+    requirements_path.write_text(requirements_text, encoding="utf-8")
+
+    def lookup(name: str) -> str:
+        if name not in pins:
+            raise module.importlib_metadata.PackageNotFoundError(name)
+        return pins[name]
+
+    metadata_requires = {
+        "anthropic": ["sniffio>=1.3"],
+        "build": ["packaging>=24.0", "pyproject-hooks"],
+        "hatchling": ["packaging>=24.2"],
+    }
+
+    def requires_lookup(name: str) -> list[str]:
+        return metadata_requires.get(name, [])
+
+    environment = module.collect_build_environment(
+        document,
+        requirements_path,
+        version_lookup=lookup,
+        requirement_lookup=requires_lookup,
+        environ={},
+    )
+    if environment["buildBackend"] != {
+        "module": "hatchling.build",
+        "package": "hatchling",
+        "version": "1.33.0",
+    }:
+        raise ValueError("构建环境未记录实际解析的构建后端")
+    if environment["buildTools"] != {
+        "build": "1.6.1",
+        "pip": "26.3.1",
+        "packaging": "26.3",
+        "pyproject-hooks": "1.3.3",
+    }:
+        raise ValueError("构建环境未记录锁定的构建工具版本")
+    if environment["runtimeDependencies"] != {
+        "anthropic": "1.15.0",
+        "openai": "3.35.1",
+    }:
+        raise ValueError("构建环境未记录直接运行时依赖版本")
+    if environment["resolvedPackages"] != pins:
+        raise ValueError("构建环境未记录完整解析包版本")
+    if "runner" in environment:
+        raise ValueError("非 GitHub Actions 环境不应记录 runner")
+    checked = 1
+
+    ci_environment = module.collect_build_environment(
+        document,
+        requirements_path,
+        version_lookup=lookup,
+        requirement_lookup=requires_lookup,
+        environ={
+            "GITHUB_ACTIONS": "true",
+            "ImageOS": "ubuntu24",
+            "RUNNER_ARCH": "X64",
+        },
+    )
+    if ci_environment.get("runner") != "github-actions:ubuntu24:x64":
+        raise ValueError("GitHub Actions runner 未被规范记录")
+    checked += 1
+
+    actual_pins = module.load_release_requirements(ROOT / RELEASE_REQUIREMENTS)
+    required_packages = {
+        "build", "pip", "packaging", "pyproject-hooks",
+        "hatchling", "anthropic", "openai",
+    }
+    missing = sorted(required_packages - set(actual_pins))
+    if missing:
+        raise ValueError(f"{RELEASE_REQUIREMENTS} 缺少固定版本：{'、'.join(missing)}")
+    checked += 1
+
+    unpinned = folder / "unpinned.txt"
+    unpinned.write_text("build>=1.6.1\n", encoding="utf-8")
+    checked += _expect_environment_failure(
+        module, document, unpinned, lookup,
+        requirement_lookup=requires_lookup, contains="精确",
+    )
+
+    duplicate = folder / "duplicate.txt"
+    duplicate.write_text(requirements_text + "build==1.6.1\n", encoding="utf-8")
+    checked += _expect_environment_failure(
+        module, document, duplicate, lookup,
+        requirement_lookup=requires_lookup, contains="重复",
+    )
+
+    invalid_version = folder / "invalid-version.txt"
+    invalid_version.write_text(
+        requirements_text.replace("build==1.6.1\n", "build==not-a-version\n"),
+        encoding="utf-8",
+    )
+    checked += _expect_environment_failure(
+        module, document, invalid_version, lookup,
+        requirement_lookup=requires_lookup, contains="版本无效",
+    )
+
+    missing_backend = folder / "missing-backend.txt"
+    missing_backend.write_text(
+        requirements_text.replace("hatchling==1.33.0\n", ""), encoding="utf-8"
+    )
+    checked += _expect_environment_failure(
+        module, document, missing_backend, lookup,
+        requirement_lookup=requires_lookup, contains="缺少构建后端 hatchling",
+    )
+
+    missing_tool = folder / "missing-tool.txt"
+    missing_tool.write_text(
+        requirements_text.replace("pip==26.3.1\n", ""), encoding="utf-8"
+    )
+    checked += _expect_environment_failure(
+        module, document, missing_tool, lookup,
+        requirement_lookup=requires_lookup, contains="缺少构建工具 pip",
+    )
+
+    missing_dependency = folder / "missing-dependency.txt"
+    missing_dependency.write_text(
+        requirements_text.replace("anthropic==1.15.0\n", ""), encoding="utf-8"
+    )
+    checked += _expect_environment_failure(
+        module, document, missing_dependency, lookup,
+        requirement_lookup=requires_lookup, contains="缺少运行时依赖 anthropic",
+    )
+
+    invalid_requirement = copy.deepcopy(document)
+    invalid_requirement["project"]["dependencies"] = ["anthropic=>=1.15"]
+    checked += _expect_environment_failure(
+        module, invalid_requirement, requirements_path, lookup,
+        requirement_lookup=requires_lookup, contains="无法解析",
+    )
+
+    build_constraint = copy.deepcopy(document)
+    build_constraint["build-system"]["requires"] = ["hatchling>=999"]
+    checked += _expect_environment_failure(
+        module, build_constraint, requirements_path, lookup,
+        requirement_lookup=requires_lookup, contains="构建依赖 hatchling==1.33.0 不满足约束",
+    )
+
+    runtime_constraint = copy.deepcopy(document)
+    runtime_constraint["project"]["dependencies"] = [
+        "anthropic>=999", "openai>=3.35",
+    ]
+    checked += _expect_environment_failure(
+        module, runtime_constraint, requirements_path, lookup,
+        requirement_lookup=requires_lookup, contains="运行时依赖 anthropic==1.15.0 不满足约束",
+    )
+
+    missing_build_dependency = copy.deepcopy(document)
+    missing_build_dependency["build-system"]["requires"] = [
+        "hatchling>=1.27", "wheel>=0.45",
+    ]
+    checked += _expect_environment_failure(
+        module, missing_build_dependency, requirements_path, lookup,
+        requirement_lookup=requires_lookup, contains="缺少构建依赖 wheel",
+    )
+
+    missing_transitive = folder / "missing-transitive.txt"
+    missing_transitive.write_text(
+        requirements_text.replace("sniffio==1.3.1\n", ""), encoding="utf-8"
+    )
+    checked += _expect_environment_failure(
+        module, document, missing_transitive, lookup,
+        requirement_lookup=requires_lookup,
+        contains="缺少 anthropic 的依赖 sniffio 的固定版本",
+    )
+
+    def drifted_requires_lookup(name: str) -> list[str]:
+        if name == "anthropic":
+            return ["sniffio>=999"]
+        return requires_lookup(name)
+
+    checked += _expect_environment_failure(
+        module, document, requirements_path, lookup,
+        requirement_lookup=drifted_requires_lookup,
+        contains="anthropic 的依赖 sniffio==1.3.1 不满足约束",
+    )
+
+    def missing_lookup(name: str) -> str:
+        if name == "pip":
+            raise module.importlib_metadata.PackageNotFoundError(name)
+        return pins[name]
+
+    checked += _expect_environment_failure(
+        module, document, requirements_path, missing_lookup,
+        requirement_lookup=requires_lookup, contains="缺少",
+    )
+
+    def drifted_lookup(name: str) -> str:
+        if name == "build":
+            return "1.6.0"
+        return pins[name]
+
+    checked += _expect_environment_failure(
+        module, document, requirements_path, drifted_lookup,
+        requirement_lookup=requires_lookup,
+        contains="固定为 1.6.1",
+    )
+    return checked
 
 
 def _check_behaviors() -> int:
@@ -866,6 +1457,8 @@ def _check_behaviors() -> int:
         checked += _expect_archive(
             module, sdist, SDIST_NAME, accepted=False, contains="未包含根目录 PKG-INFO"
         )
+        checked += _check_manifest_behaviors(module)
+        checked += _check_environment_behaviors(module, folder)
     return checked
 
 
@@ -900,7 +1493,7 @@ def main() -> int:
         return 2
     print(
         f"发布资产边界一致：{constants} 个常量、{guards} 项清单与工作流防护、"
-        f"{behaviors} 项归档行为"
+        f"{behaviors} 项归档、清单与环境行为"
     )
     return 0
 

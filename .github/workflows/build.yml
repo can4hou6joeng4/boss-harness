@@ -437,8 +437,12 @@ jobs:
       - run: npm audit --audit-level=critical
       - run: npm run typecheck
       - run: npm run build
-      - run: python -m pip install build packaging
-      - run: python -m build ./harness --outdir dist/python
+      - name: Install pinned Python release toolchain
+        run: python -m pip install --disable-pip-version-check --no-deps --requirement requirements-release.txt
+      - name: Verify pinned Python release environment
+        run: python -m pip check
+      - name: Build Python distributions
+        run: python -m build --no-isolation ./harness --outdir dist/python
       - name: Generate release asset manifest
         env:
           SOURCE_VERSION: ${{ steps.versions.outputs.python }}
