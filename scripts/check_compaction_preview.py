@@ -36,7 +36,9 @@ from boss_harness.context import (  # noqa: E402
     _canonical_json_text,
     _summary_approval,
     _summary_tool_result,
+    request_fingerprint,
 )
+from boss_harness.models.types import ModelRequest  # noqa: E402
 from boss_harness.session import Entry, SessionStore  # noqa: E402
 from boss_harness.tool_results import canonical_result_text, read_result_chunk, result_reference  # noqa: E402
 
@@ -730,6 +732,45 @@ def _projection_checks() -> int:
     return checked
 
 
+def _branch_summary_usage_checks() -> int:
+    checked = 0
+    with TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        service = ContextService(store, window=200_000, reserve=64_000)
+        thread = store.create("分支摘要用量")["id"]
+        for index in (1, 2, 3):
+            store.append(thread, Entry(type="turn", payload={
+                "turnId": f"turn-{index}", "status": "running"}))
+            store.append(thread, _entry(f"u{index}", kind="userMessage", text=f"问{index}"))
+            store.append(thread, _entry(
+                f"a{index}", kind="agentMessage", text=f"答{index}", status="completed"))
+            store.record_turn(thread, f"turn-{index}", "completed")
+        store.append(thread, Entry(type="branch_summary", payload={
+            "summary": "被放弃分支摘要", "targetTurnId": "turn-1",
+            "abandonedTurnIds": ["turn-abandoned"], "sourceTextDigest": "a" * 64}))
+        history = service.history(thread)
+        checked += _expect_value(
+            (len(history), getattr(history[2], "text", "").startswith("被放弃分支摘要")),
+            (7, True), "分支摘要插入位置")
+        request = ModelRequest(model="gpt-5", system="系统", messages=history, max_tokens=1000)
+        for count, usage in ((2, 200), (3, 300), (5, 500), (7, 700)):
+            anchor = ModelRequest(
+                model=request.model, system=request.system,
+                messages=request.messages[:count], max_tokens=request.max_tokens)
+            store.append(thread, Entry(type="model_usage", payload={
+                "provider": "openai", "model": request.model, "eligible": True,
+                "messageCount": count,
+                "requestFingerprint": request_fingerprint("openai", anchor),
+                "usage": {"input": usage}}))
+        plan = service.compaction_plan(
+            thread, "turn-1", _retention_request=request, _retention_provider="openai")
+        checked += _expect_value(
+            (plan["retentionUsageApplied"], plan["retentionUsageAnchorCount"],
+             plan["estimatedRetainedTokens"]),
+            (True, 3, 400), "分支摘要区间校准")
+    return checked
+
+
 def check_compaction_preview() -> int:
     source = _read(MODULE)
     tree = ast.parse(source)
@@ -777,7 +818,7 @@ def check_compaction_preview() -> int:
     if details.count('raise NoCompactionSource("没有新增可压缩内容")') != 1:
         raise ValueError(f"{MODULE} 的压缩材料必须拒绝已覆盖切点")
     checked += 1
-    return checked + _behavior_checks() + _projection_checks()
+    return checked + _behavior_checks() + _projection_checks() + _branch_summary_usage_checks()
 
 
 def main() -> int:
