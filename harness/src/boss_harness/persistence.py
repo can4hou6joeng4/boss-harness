@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,6 +18,11 @@ from boss_harness.private_files import ensure_private_directory, open_private_fi
 
 
 SCHEMA_VERSION = 2
+# POSIX 记录锁属于进程：关闭任意指向同一 inode 的描述符都会释放本进程在该文件上的
+# 全部 fcntl 锁。SQLite 的 WAL 写锁位于 state.sqlite3-shm，因此只要本进程还有索引
+# 连接，就不得 open/close sidecar 来收紧权限。
+_CONNECTION_STATE = threading.Lock()
+_LIVE_CONNECTIONS = 0
 _JOURNAL_MODE_RETRY_SECONDS = 10.0
 _JOURNAL_MODE_RETRY_INITIAL_SECONDS = 0.01
 _JOURNAL_MODE_RETRY_MAX_SECONDS = 0.1
@@ -86,7 +92,6 @@ class PersistenceIndex:
         with self.connection() as connection:
             self._ensure_wal(connection)
             connection.execute("BEGIN IMMEDIATE")
-            self._restrict_sidecars()
             try:
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
                 if version > SCHEMA_VERSION:
@@ -147,30 +152,44 @@ class PersistenceIndex:
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-        connection.row_factory = sqlite3.Row
-        connection.text_factory = _decode_text
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("PRAGMA busy_timeout=10000")
-        connection.execute("PRAGMA synchronous=FULL")
+        global _LIVE_CONNECTIONS
+        with _CONNECTION_STATE:
+            _LIVE_CONNECTIONS += 1
+        connection: sqlite3.Connection | None = None
         try:
+            connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            connection.row_factory = sqlite3.Row
+            connection.text_factory = _decode_text
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA busy_timeout=10000")
+            connection.execute("PRAGMA synchronous=FULL")
             yield connection
         finally:
-            connection.close()
+            try:
+                if connection is not None:
+                    connection.close()
+            finally:
+                with _CONNECTION_STATE:
+                    _LIVE_CONNECTIONS -= 1
 
     def _restrict_sidecars(self) -> None:
-        for path in (self.path.with_name(self.path.name + "-wal"),
-                     self.path.with_name(self.path.name + "-shm")):
-            try:
-                restrict_private_file(path)
-            except FileNotFoundError:
-                pass
+        # 只在进程内没有活跃索引连接时收紧遗留 sidecar；事务内关闭 sidecar
+        # 描述符会释放 SQLite 的 POSIX WAL 锁。新建的 WAL/SHM 由 SQLite 继承
+        # 数据库的 0600 权限，无需在事务内再次打开。
+        with _CONNECTION_STATE:
+            if _LIVE_CONNECTIONS:
+                return
+            for path in (self.path.with_name(self.path.name + "-wal"),
+                         self.path.with_name(self.path.name + "-shm")):
+                try:
+                    restrict_private_file(path)
+                except FileNotFoundError:
+                    pass
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         with self.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            self._restrict_sidecars()
             try:
                 yield connection
                 connection.commit()
