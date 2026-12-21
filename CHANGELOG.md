@@ -1,3 +1,10 @@
+## 0.2.0-rc.1366 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1350`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1350)（提交 `b5b92d8e35de771994b6357884dc03889d34b419`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1352–rc.1365 共 14 次用户可见源码合入；rc.1351 仅为 `v0.2.0-rc.1350` 发布后状态同步，不计入。逐项主题：rc.1352 修复压缩 checkpoint 提交后目录同步失败被误判为未提交；rc.1353 分支摘要存在时用量锚点按插入位置校准；rc.1354 搜索高亮与设置焦点环对比度无障碍；rc.1355 修复并行工具执行阻塞内核关闭；rc.1356 补齐 Tooltip 描述关联与共享图标隐藏；rc.1357 启动清理 checkpoint 遗留候选并收紧 sidecar 锁边界；rc.1358 链式续接保留累计已完成工具调用与同会话旧回合终态屏障；rc.1359 会话导出队列块纳入 `maxBytes` 预算；rc.1360 工作区说明写入增加摘要前置条件与冲突拒绝；rc.1361 保留提交型 RPC 错误语义并避免误报未生效；rc.1362 解除 Composer 发送回调异常后的提交锁；rc.1363 结构化提问卡不再在发送回调返回前写回「已提交」；rc.1364 内联确认取消后保持可预测键盘焦点；rc.1365 用户级技能根必须位于可信私有目录。主题集中在执行循环与续接修复、导出预算、工作区说明摘要冲突保护、桌面 RPC 错误语义、Composer 与提问卡提交锁、焦点管理、无障碍对比度与技能根信任。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1366` 和 Python `0.2.0rc1366`。本条为聚合预发布准备记录，实际发布以 GitHub Release 为准，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1365 - 2026-12-21
 
 - 用户级技能根必须位于可信私有目录（[Issue #4770](https://github.com/can4hou6joeng4/boss-harness/issues/4770)）：`ApplicationService` 在 `StateDirectoryOwner` 规范化并锁定状态目录后，以真实绝对路径的上级目录推导 `skills`；会话、快照、附件、设置与技能扫描共用同一真实路径。只含一个目录分量的相对状态目录会映射到当前目录 `skills`，现在以固定说明拒绝；带私有父目录的相对路径、显式 `--state-dir .` 与默认目录按规范化父目录处理；状态目录名为 `skills` 或与技能根重合时拒绝。`SkillCatalog` 在保存 `user_root` 前经 `resolve_trusted_user_skill_root()` 解析符号链接并核对真实父目录与已存在根目录：两者必须由当前用户拥有、不能允许组或其他用户写入，且不能带可检测的扩展 ACL；共享 sticky 目录、他人所有、所有者不可确认、平台能力缺失、根目录为普通文件或不安全链接目标均 fail closed，错误文案不含外部绝对路径或目录名，并提示改用私有状态目录或修复所有权、权限与 ACL。
