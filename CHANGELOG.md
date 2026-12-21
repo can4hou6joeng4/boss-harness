@@ -1,3 +1,10 @@
+## 0.2.0-rc.1343 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1334`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1334)（提交 `091e74bbe33803066b826051e2f3937732ebf0b5`）以来的候选交付（[Issue #4933](https://github.com/can4hou6joeng4/boss-harness/issues/4933)），聚合 rc.1335、rc.1337–rc.1342 共 7 次用户可见源码合入；rc.1336 仅为 `v0.2.0-rc.1334` 发布后状态同步，不计入。逐项主题：rc.1335 禁止模型端点 URL 携带并回传明文凭据；rc.1337 自动拒答失败时释放待答请求槽位；rc.1338 上下文读取接受合法的非正输入预算；rc.1339 完整脱敏 RFC 认证 scheme 与嵌套转义 JSON 凭据；rc.1340–rc.1342 修复默认会话导出的路径、环境变量、Windows 特殊字符、撇号与引号边界。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py`、`scripts/check_readme_stability.py`、`scripts/check_status_stability.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1343` 和 Python `0.2.0rc1343`。本条是发布准备记录，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1342 - 2026-12-21
 
 - 修复 rc.1341 第二轮独立复核发现的导出脱敏边界（[Issue #4931](https://github.com/can4hou6joeng4/boss-harness/issues/4931)）：恢复 Windows 盘符与 UNC 路径内部的 `:`、`?`、`*`，避免 `C:\Users\alice\file.txt:SENTINEL`、`a:b`、`secret-?.pdf`、`*.pdf` 在标点处截断；恢复 `/Users/alice/O'Brien'/SENTINEL.pdf`、`O' Secret/resume.pdf` 等段尾撇号紧邻分隔符或空白路径延续的完整脱敏；单引号包裹路径在 `, ; .` 等标点及普通正文前保留闭合引号，后续若仍含敏感路径延续则安全优先一并脱敏。撇号改为直接纳入路径字符集，并在替换阶段用 `_quoted_path_end()` 与 `_path_end()` 判定闭合边界和跨引号延续，不引入无界前瞻或平方级扫描；延续 token 先剥离两端结束标点再判定路径形态，覆盖 `SENTINEL.pdf,`、`SENTINEL.pdf.`、`(SENTINEL.pdf)` 与小写撇号文件名；`includeToolResults=true` 的工具结果 JSON 单次序列化脱敏仍可解析且不残留路径尾段。
