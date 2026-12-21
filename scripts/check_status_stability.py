@@ -5,7 +5,8 @@
 状态页很容易被追加「当前候选 rc.N」或临时进展，变成第二份 CHANGELOG；发布状态、
 待验收范围与联系入口也可能在整理时被移走。这里扫描状态页：禁止出现当前候选
 版本号（含 npm / Python 两种写法与 `rc.N`）、本机绝对路径；要求保留五个固定章节、
-根文档与 Issue 滚动记录的稳定链接、已发布 tag 链接，以及开发分支、候选不等于发布、
+根文档与 Issue 滚动记录的稳定链接、已发布 tag 链接（正式版 `vMAJOR.MINOR.PATCH`
+与预发布 `vMAJOR.MINOR.PATCH-rc.N` 都算），以及开发分支、候选不等于发布、
 npm / PyPI 尚未发布的稳定表述。行为侧用合成 Markdown 核对每条规则。
 """
 
@@ -41,7 +42,9 @@ REQUIRED_PHRASES = ("`main` 是开发分支", "不等同于已发布", "尚未�
 ROLLING_RELEASE_ENTRY = "https://github.com/can4hou6joeng4/boss-harness/issues/2351"
 NEXT_RELEASE_MARKER = "下一次实际预发布"
 RELEASE_TAG = re.compile(
-    r"https://github\.com/can4hou6joeng4/boss-harness/releases/tag/v0\.2\.0-rc\.\d+")
+    r"https://github\.com/can4hou6joeng4/boss-harness/releases/tag/"
+    r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:-rc\.(?:0|[1-9][0-9]*))?")
 LOCAL_PATH = re.compile(r"/Users/|/home/|[A-Za-z]:\\\\Users")
 
 
@@ -130,6 +133,21 @@ def _check_behaviors() -> int:
     version = "0.2.0-rc.9"
     checked = 0
     checked += _expect_count(_clean_sample(version), version, 0, "干净状态页")
+    checked += _expect_count(
+        _clean_sample(version).replace(
+            "https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.15",
+            "https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0"),
+        version, 0, "正式版 tag")
+    checked += _expect_count(
+        _clean_sample(version).replace(
+            "https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.15",
+            "https://github.com/can4hou6joeng4/boss-harness/releases/tag/v1.0.0-rc.1"),
+        version, 0, "跨基线候选 tag")
+    checked += _expect_count(
+        _clean_sample(version).replace(
+            "https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.15",
+            "https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-alpha"),
+        version, 0, "非 rc 预发布 tag 不判违规")
     checked += _expect_count(_clean_sample(version).replace("# 状态", "# 状态 0.2.0-rc.9"),
                              version, 1, "当前候选版本号")
     checked += _expect_count(_clean_sample(version).replace("# 状态", "# 状态 0.2.0rc9"),

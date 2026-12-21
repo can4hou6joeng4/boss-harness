@@ -9,8 +9,14 @@
 - `docs/USER_GUIDE.md` 的当前候选行
 - `CHANGELOG.md` 首条标题
 
-只支持预发布候选号（`0.2.0-rc.N` / `0.2.0rcN`），与既有版本约定一致。
-用法：`python scripts/bump_version.py 1000`，默认只报告改动，加 `--write` 落盘。
+版本按完整 SemVer 排序：先比较 `MAJOR.MINOR.PATCH`，再比较候选号；同基线的
+正式版高于其 rc 候选。目标可以是纯候选号（同基线递增，如 `1000`）、带 `-rc.N`
+后缀的完整版本（跨基线候选，如 `0.3.0-rc.1`）或正式版（如 `0.2.0`、`1.0.0`）。
+拒绝降级、同版本、正式版退回同基线 rc，以及不兼容的预发布格式（其他预发布
+标签或 `a` / `b` 拼写）。
+用法：`python scripts/bump_version.py 1000` 或
+`python scripts/bump_version.py 0.3.0-rc.1` / `python scripts/bump_version.py 1.0.0`，
+默认只报告改动，加 `--write` 落盘。
 """
 
 from __future__ import annotations
@@ -21,8 +27,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 NUMBER = r"(?:0|[1-9][0-9]*)"
+RELEASE_VERSION = re.compile(rf"({NUMBER}\.{NUMBER}\.{NUMBER})(?:-rc\.({NUMBER}))?")
 CHANGELOG_HEADING = re.compile(
-    rf"^## ({NUMBER}\.{NUMBER}\.{NUMBER}-rc\.{NUMBER}) - (\d{{4}}-\d{{2}}-\d{{2}})$",
+    rf"^## ({NUMBER}\.{NUMBER}\.{NUMBER}(?:-rc\.{NUMBER})?) - (\d{{4}}-\d{{2}}-\d{{2}})$",
     re.MULTILINE,
 )
 
@@ -47,23 +54,37 @@ def _read(relative: str) -> str:
 def _current_npm() -> str:
     """从根 package.json 读当前 npm 版本，作为本次要替换的旧值。"""
     text = _read("package.json")
-    match = re.search(r'"version": "(\d+\.\d+\.\d+-rc\.\d+)"', text)
+    match = re.search(rf'"version": "({NUMBER}\.{NUMBER}\.{NUMBER}(?:-rc\.{NUMBER})?)"', text)
     if match is None:
-        raise ValueError("package.json 缺少预发布版本号")
+        raise ValueError("package.json 缺少 MAJOR.MINOR.PATCH 或 MAJOR.MINOR.PATCH-rc.N 版本号")
     return match.group(1)
 
 
+def _version_key(version: str) -> tuple[int, int, int, int, int]:
+    """把版本号归一成完整 SemVer 排序键；rc 记 0、正式版记 1。"""
+    match = RELEASE_VERSION.fullmatch(version)
+    if match is None:
+        raise ValueError(f"不支持的版本格式：{version}")
+    major, minor, patch = (int(part) for part in match.group(1).split("."))
+    candidate = match.group(2)
+    return major, minor, patch, 0 if candidate is not None else 1, int(candidate or 0)
+
+
 def _candidate_inputs(argument: str) -> tuple[str, str, str]:
-    """把 `1000` 或 `0.2.0-rc.1000` 归一成 (npm, python, 候选号)。"""
+    """把 `1000`、`0.2.0-rc.1000`、`0.3.0-rc.1` 或 `1.0.0` 归一成 (npm, python, 描述)。"""
     raw = argument.strip()
-    match = re.fullmatch(rf"({NUMBER}\.{NUMBER}\.{NUMBER})-rc\.({NUMBER})", raw)
+    match = RELEASE_VERSION.fullmatch(raw)
     if match is not None:
         base, candidate = match.group(1), match.group(2)
+        if candidate is None:
+            return raw, base, "正式版"
     elif re.fullmatch(NUMBER, raw):
         candidate = raw
         base = _current_npm().split("-")[0]
     else:
-        raise ValueError(f"不支持的版本参数：{argument}（请输入候选号，如 1000）")
+        raise ValueError(
+            f"不支持的版本参数：{argument}（请输入候选号如 1000、"
+            "MAJOR.MINOR.PATCH-rc.N 如 0.3.0-rc.1，或正式版 MAJOR.MINOR.PATCH 如 1.0.0）")
     return f"{base}-rc.{candidate}", f"{base}rc{candidate}", candidate
 
 
@@ -109,22 +130,22 @@ def bump(argument: str, write: bool) -> str:
     new_npm, new_py, candidate = _candidate_inputs(argument)
     if new_npm == old_npm:
         raise ValueError(f"目标版本与当前版本相同：{new_npm}")
-    current_candidate = int(old_npm.rsplit(".", 1)[1])
-    if int(candidate) <= current_candidate:
-        raise ValueError(f"候选号必须递增：{old_npm} → {new_npm}")
+    if _version_key(new_npm) <= _version_key(old_npm):
+        raise ValueError(f"目标版本必须按 SemVer 递增：{old_npm} → {new_npm}")
 
     planned = _plan(old_npm, new_npm, new_py)
     if write:
         for relative, content in planned:
             (ROOT / relative).write_text(content, encoding="utf-8")
-        return f"已更新 {len(planned)} 个文件：{old_npm} → {new_npm}（Python {new_py}）"
-    return f"将更新 {len(planned)} 个文件：{old_npm} → {new_npm}（Python {new_py}）；加 --write 落盘"
+        return f"已更新 {len(planned)} 个文件：{old_npm} → {new_npm}（Python {new_py}，{candidate}）"
+    return f"将更新 {len(planned)} 个文件：{old_npm} → {new_npm}（Python {new_py}，{candidate}）；加 --write 落盘"
 
 
 def main(argv: list[str]) -> int:
     arguments = [item for item in argv if item != "--write"]
     if len(arguments) != 1:
-        print("用法：scripts/bump_version.py <候选号> [--write]", file=sys.stderr)
+        print("用法：scripts/bump_version.py <候选号|MAJOR.MINOR.PATCH-rc.N|MAJOR.MINOR.PATCH> [--write]",
+              file=sys.stderr)
         return 2
     try:
         print(bump(arguments[0], "--write" in argv))
