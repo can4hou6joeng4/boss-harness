@@ -80,6 +80,15 @@ SOURCE_VERSION="$(.venv/bin/python scripts/check_versions.py)"
 
 需要固定构建时间以便复核时，追加 `--built-at 2026-11-16T04:30:00Z`。脚本只处理输出目录内显式列出的普通文件，拒绝符号链接、目录、重复文件名与保留输出名；保留名和重复名按大小写不敏感比较。读取 wheel / sdist 元数据前，脚本先校验归档内的全部成员：拒绝绝对路径、Windows 盘符前缀、反斜杠、NUL / 控制字符、空成员路径、空路径分量及 `.` / `..` 分量，拒绝去除目录尾斜杠并按 NFC 规范化后大小写不敏感比较重复的成员路径；wheel 校验中央目录与本地文件头中的 filename、UTF-8 标志以及每个成员的 `0x7075` Unicode Path 扩展，要求 CRC、UTF-8、目录标记与归一别名一致，拒绝符号链接、非常规文件 / 目录成员与多个顶层 `.dist-info` 目录；sdist 只接受普通文件与目录，拒绝符号链接、硬链接、GNU / PAX sparse 及设备 / FIFO 等特殊成员，且每个成员必须位于文件名确定的唯一根目录内。包名与版本按 `pyproject.toml` 和 PEP 440 归一后，与 wheel / sdist 文件名、sdist 根目录、wheel `METADATA`、sdist `PKG-INFO` 及 sdist 根 `pyproject.toml` 逐一核对，源 `harness/pyproject.toml` 的版本也必须与 `--version` 一致，不一致即失败。摘要按块流式计算，两个清单先写临时文件再原子替换。`build-info.json` 的 `schemaVersion` 为 `3`，保留项目名、Python 版本、源码提交（仓库内运行时仅接受可解析提交）、可选 `sourceRef`、`builtAt` 与资产的 `name` / `bytes` / `sha256`，并新增 `buildEnvironment`：记录实际解析的 Python 版本与实现、操作系统与机器架构、适用时的 CI runner、`buildBackend`（模块、包与版本，包名必须与模块顶层一致）、`buildTools`（`build` / `pip` / `packaging` / `pyproject-hooks`）、`runtimeDependencies` 与完整的 `resolvedPackages`。生成前脚本逐项核对实际安装的包版本与 `requirements-release.txt` 完全一致，验证 `harness/pyproject.toml` 约束与已安装包元数据依赖闭包，缺失、漂移、版本不兼容或未固定传递依赖直接失败，不写入清单；相同源码、锁定环境和固定 `--built-at` 下重复构建应得到相同哈希。schema 版本按整数递增，v1 / v2 历史清单保持各自字段布局，解析时必须按 schemaVersion 分流；`sourceRef` 只描述触发来源，不能替代提交。CI 的 `pull_request` 构建把临时 merge commit 记为 `sourceCommit`，同时用 `sourceRef: refs/pull/N/merge` 标明其可复现范围；该类产物不能当作已合并的稳定发布输入，实际发布须从最终 tag 提交重新构建。已发布 rc.15 的 `schemaVersion: 1` 使用 `release`、`source`（含 `commit` / `tree`）、`versions`（npm / python / protocol）、`build`、`assets[]`（`name` / `size` / `sha256`）、`license`、`verification`；`schemaVersion: 2` 为 `name`、`version`、`sourceCommit`、`builtAt`、`pythonVersion`、可选 `sourceRef` 与 `artifacts`，不含 `buildEnvironment`，三者结构不同，解析时必须按 schemaVersion 分流。`SHA256SUMS.txt` 覆盖 wheel、sdist 与最终 `build-info.json` 的摘要，不包含自身；生成后应执行 `sha256sum -c SHA256SUMS.txt`（macOS 可用 `shasum -a 256 -c SHA256SUMS.txt`）复核。工作流产物用于审阅与核对，不等于 GitHub Release 资产；实际发布仍须从 tag 提交重新构建、复核哈希后上传。
 
+Source build 的 `Verify distributions install and start` 步骤调用 `scripts/verify_distributions.py`：wheel 与 sdist 各自获得全新虚拟环境、独立临时状态目录与干净 HOME，安装与运行全程离线（`--no-index` 与本地 wheelhouse，sdist 的 PEP 517 构建子进程同样离线；wheelhouse 按 `requirements-release.txt` 锁定闭包构建，带 ABI 的 `jiter` / `pydantic-core` 等 wheel 必须在运行机上现取以匹配平台与 Python 版本），并在隔离环境中导入真实 `openai` / `anthropic` SDK 与本地 provider 模块、核对关键公开符号；不读取真实凭据、不发起真实模型请求，结束后清理工作目录。本地复现使用同一入口：
+
+```sh
+python scripts/verify_distributions.py \
+  --dist-dir dist/python \
+  --version "$(python scripts/check_versions.py)" \
+  --workdir "$TMPDIR"
+```
+
 按本次变更补充适用的真实 Electron 离线验收；使用临时 HOME、userData、工作区与内核目录，隔离凭据和真实会话。`none` 仅表示不调用模型，部分命令仍可调用招聘 CLI，不能把它当成平台网络隔离；验收应独立阻断并核对模型、真实回合、招聘工具与平台网络尝试。
 
 逐项记录验证来源与范围：
