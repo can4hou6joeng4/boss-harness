@@ -8,6 +8,8 @@
 
 改动保持聚焦，通过独立分支和 PR 交付。不得直接把外部流程、自动采集或批量沟通固化进通用执行器。读取上游能力目录不扩大本地工具允许清单。
 
+依赖升级或新增依赖须先核对许可证与漏洞：`.github/workflows/dependency-review.yml` 通过显式 `allow-licenses` 仅在 PR 放行当前盘点确认的 `0BSD`、`Apache-2.0`、`BlueOak-1.0.0`、`BSD-3-Clause`、`CC-BY-4.0`、`ISC`、`MIT`、`MPL-2.0`，并保留 `fail-on-severity: high`。集合之外的许可证、需要修改上游 MPL 文件或无法满足归属 / 源码提供义务时，先单独审查并同步工作流、`scripts/check_workflows.py` 与技术参考，不得用注释、重命名、关闭 `license-check` 或改用 `deny-licenses` 绕过。
+
 ## 本地验证与构建
 
 使用 Node.js 24+ 与 `uv`；Python 内核声明支持 3.10+，完整显式模型配置可独立运行，读取 Codex TOML 配置需要 3.11+，开发建议 3.12。配置来源与优先级见[使用指南](docs/USER_GUIDE.md#模型配置来源)。让编码 Agent 协作完成环境安装与首次自检的流程见 [SETUP.md](SETUP.md)，其中同样不包含真实模型或平台操作。
