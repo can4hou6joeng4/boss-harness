@@ -112,9 +112,10 @@ _ENV_ASSIGNMENT = re.compile(
 _SENSITIVE_ENV = re.compile(r"(?i)(key|token|secret|password|passwd|cookie|auth|credential|session)")
 # 路径段允许括号、方括号与撇号（`/Users/a (机密)/b.pdf`、`O'Brien`、`[2024]`），
 # 否则脱敏会在标点处提前结束，把剩余目录与文件名原样留在导出里。
-# 撇号与括号只会让匹配更长（脱敏更保守），不会让既有匹配变短。
-_PATH_CHAR = r"[^\s/\\\"`<>|{}，。；：、！？《》“”‘’']"
-_PATH_SEGMENT = rf"(?:{_PATH_CHAR}|'+{_PATH_CHAR})+"
+# 撇号先纳入匹配，再由 `_quoted_path_end()` 在单引号包裹路径中裁掉闭合引号；
+# 这样既不会在 `O'Brien'/file` 处截断，也不会用无界前瞻引入平方级扫描。
+_PATH_CHAR = r"[^\s/\\\"`<>|{}，。；：、！？《》“”‘’]"
+_PATH_SEGMENT = rf"{_PATH_CHAR}+"
 # 常见单段系统根路径。通用分支要求至少两段，避免把正文中的 `/help` 当成路径；
 # 单段根目录（如 `/etc`）单独识别。
 _ROOT_NAMES = ("Applications", "Library", "System", "Users", "Volumes", "bin", "boot",
@@ -124,8 +125,8 @@ _SINGLE_SEGMENT_PATH = re.compile(
     r"(?<![A-Za-z0-9_:/.~-])/(?:" + "|".join(_ROOT_NAMES) + r")(?![A-Za-z0-9_/-])")
 # 中文紧邻路径（`配置见/etc`）也应匹配，因此禁止位只看 ASCII 标识符字符；
 # URL、分数与 `and/or` 这类斜杠词仍由前一位字母或数字挡住。
-_WIN_CHAR = r"[^\s\\/:*?\"<>|']"
-_WIN_SEGMENT = rf"(?:{_WIN_CHAR}|'+{_WIN_CHAR})+"
+_WIN_CHAR = r"[^\s\\/\"<>|]"
+_WIN_SEGMENT = rf"{_WIN_CHAR}+"
 _ABSOLUTE_PATH = re.compile(
     rf"file://(?:/{_PATH_SEGMENT})+/?"
     rf"|\\\\{_WIN_SEGMENT}\\{_WIN_SEGMENT}(?:\\{_WIN_SEGMENT})*"
@@ -135,6 +136,8 @@ _ABSOLUTE_PATH = re.compile(
 # 避免 `Job Search/resume.pdf` 只遮住 `Job` 而泄漏其余部分。
 _MAX_PATH_CONTINUATIONS = 8
 _PATH_TOKEN_STOP = frozenset("\"`<>|{}\n\r\t，。；：、！？《》“”‘’")
+_PATH_BRIDGE_CHARS = "\"'`()[]{}<>,;.:!?，。；：、！？《》“”‘’…"
+_PATH_BRIDGE = frozenset(_PATH_BRIDGE_CHARS)
 # 用户可控的路径标记后紧跟的尾段；由 _redact_path_marker_tails() 判定能否保留。
 _PATH_MARK_TAIL = re.compile(rf"{re.escape(PATH_MARK)}([^\r\n]*)")
 _MARKER_QUOTES = "\"'\u2018\u2019\u201c\u201d\u300c\u300d\u300e\u300f\u00ab\u00bb\u201e\u201a\u2039\u203a"
@@ -163,9 +166,12 @@ def _continues_path(token: str, *, previous_upper: bool) -> bool:
     开头的目录名同级。纯中文正文（`/etc 只是单段根`）不构成延续证据——
     无条件吞并会把正文误脱敏。
     """
-    if "/" in token or "\\" in token:
+    core = token.strip(_PATH_BRIDGE_CHARS)
+    if not core:
+        return False
+    if "/" in core or "\\" in core:
         return True
-    if _DOTTED_NAME.fullmatch(token) is not None:
+    if _DOTTED_NAME.fullmatch(core) is not None:
         return True
     # `/Users/x/Job Search`：与已匹配末段同为 ASCII 大写开头的目录名。
     return previous_upper and _ascii_upper_start(token)
@@ -184,11 +190,12 @@ def _status_text(value: Any, *, default: str) -> str:
 
 
 def _path_end(text: str, start: int, end: int) -> int:
-    """把已匹配路径延伸到包含空格的后续 token；无法确认是路径时保留原空白。"""
+    """把已匹配路径延伸到包含空格或闭合引号的后续 token；否则保留原分隔符。"""
     upper = _ascii_upper_start(_last_path_segment(text[start:end]))
     for _ in range(_MAX_PATH_CONTINUATIONS):
         token_start = end
-        while token_start < len(text) and text[token_start] in " \t":
+        while (token_start < len(text)
+               and (text[token_start] in " \t" or text[token_start] in _PATH_BRIDGE)):
             token_start += 1
         if token_start == end:
             break
@@ -202,6 +209,19 @@ def _path_end(text: str, start: int, end: int) -> int:
         end = token_end
         upper = _ascii_upper_start(_last_path_segment(token))
     return end
+
+
+def _quoted_path_end(text: str, start: int, end: int) -> int:
+    """单引号包裹路径保留闭合引号；只裁掉其后没有实质内容的尾随引号。"""
+    if start == 0 or text[start - 1] != "'":
+        return end
+    quote = text.rfind("'", start, end)
+    if quote < start:
+        return end
+    suffix = text[quote + 1:end]
+    if any(char not in _PATH_BRIDGE for char in suffix):
+        return end
+    return quote
 
 
 def _quoted_value_end(value: str, quote: str) -> int | None:
@@ -376,7 +396,14 @@ class Redactor:
         for match in pattern.finditer(text):
             if match.start() < cursor:
                 continue
-            end = _path_end(text, match.start(), match.end())
+            match_end = _quoted_path_end(text, match.start(), match.end())
+            end = _path_end(text, match.start(), match_end)
+            if (match_end < match.end() and end < len(text)
+                    and text[end] in _MARKER_QUOTES):
+                line_end = _line_end_at(text, end)
+                if not _marker_tail_is_safe(text[end:line_end]):
+                    while end < line_end and text[end] not in " \t":
+                        end += 1
             parts.append(text[cursor:match.start()])
             parts.append(PATH_MARK)
             cursor = end

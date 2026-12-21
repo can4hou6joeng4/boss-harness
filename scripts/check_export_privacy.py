@@ -1031,14 +1031,111 @@ def _behavior_checks() -> int:
         redactor.sensitive("/Users/alice/O''Brien/resume.pdf"),
         redactor.sensitive(r"C:\Users\alice\My,Secret\resume.pdf"),
         redactor.sensitive(r"C:\Users\alice\..\secret\resume.pdf"),
+        redactor.sensitive("/Users/alice/My!Secret/resume.pdf"),
+        redactor.sensitive("/Users/alice/My?Secret/resume.pdf"),
+        redactor.sensitive(r"C:\Users\alice\file.txt:SENTINEL"),
+        redactor.sensitive(r"C:\Users\alice\secret-?.pdf"),
+        redactor.sensitive(r"C:\Users\alice\*.pdf"),
+        redactor.sensitive(r"C:\Users\alice\a:b\c.pdf"),
+        redactor.sensitive(r"\\server\share\a:b\c.pdf"),
     )
     checked += _expect_value(
-        punctuation_paths, (PATH_MARK,) * 8, "路径内部标点与上级目录不截断")
+        punctuation_paths, (PATH_MARK,) * 15, "路径内部标点与上级目录不截断")
     checked += _expect_value(
-        redactor.counts["paths"], 8, "路径内部标点与上级目录计数")
+        redactor.counts["paths"], 15, "路径内部标点与上级目录计数")
     checked += _expect_value(
         tuple(redactor.sensitive(output) for output in punctuation_paths),
         punctuation_paths, "路径内部标点与上级目录二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    apostrophe_tail_paths = (
+        redactor.sensitive("/Users/alice/O'Brien'/SENTINEL.pdf"),
+        redactor.sensitive(r"C:\Users\alice\O'Brien'\SENTINEL.pdf"),
+        redactor.sensitive("/Users/alice/O' Secret/resume.pdf"),
+        redactor.sensitive("/Users/alice/O'Brien' SENTINEL.pdf"),
+        redactor.sensitive(r"C:\Users\alice\O' Secret\resume.pdf"),
+        redactor.sensitive(r"C:\Users\alice\O'Brien' SENTINEL.pdf"),
+    )
+    checked += _expect_value(
+        apostrophe_tail_paths, (PATH_MARK,) * 6,
+        "路径段尾撇号完整脱敏")
+    checked += _expect_value(
+        redactor.counts["paths"], 6, "路径段尾撇号计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in apostrophe_tail_paths),
+        apostrophe_tail_paths, "路径段尾撇号二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    quoted_path_punctuation = (
+        redactor.sensitive("'C:\\Users\\bob', next"),
+        redactor.sensitive("'C:\\Users\\bob'; next"),
+        redactor.sensitive("'C:\\Users\\bob'. next"),
+        redactor.sensitive("'/Users/alice/report.pdf', next"),
+    )
+    quoted_path_expected = (
+        f"'{PATH_MARK}', next",
+        f"'{PATH_MARK}'; next",
+        f"'{PATH_MARK}'. next",
+        f"'{PATH_MARK}', next",
+    )
+    checked += _expect_value(
+        quoted_path_punctuation, quoted_path_expected,
+        "引号包裹路径保留闭合引号与后续 ASCII 标点")
+    checked += _expect_value(
+        redactor.counts["paths"], 4, "引号包裹路径标点计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in quoted_path_punctuation),
+        quoted_path_expected, "引号包裹路径标点二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    quoted_continuations = (
+        redactor.sensitive("'C:\\Users\\bob', SENTINEL.pdf"),
+        redactor.sensitive("'/Users/alice/report.pdf', SENTINEL.pdf"),
+    )
+    checked += _expect_value(
+        quoted_continuations, (f"'{PATH_MARK}",) * 2,
+        "引号包裹路径后的敏感延续 token 一并脱敏")
+    checked += _expect_value(
+        (redactor.counts["paths"],
+         any("SENTINEL" in output for output in quoted_continuations)),
+        (2, False), "引号包裹路径延续 token 不泄漏")
+
+    redactor = Redactor(secrets=[], paths=[])
+    punctuated_continuations = (
+        redactor.sensitive("'C:\\Users\\bob', SENTINEL.pdf, next"),
+        redactor.sensitive("'C:\\Users\\bob', SENTINEL.pdf."),
+        redactor.sensitive("'C:\\Users\\bob', (SENTINEL.pdf)"),
+        redactor.sensitive("'/Users/alice/report.pdf', SENTINEL.pdf;"),
+        redactor.sensitive(r"C:\Users\alice\bob SENTINEL.pdf, next"),
+        redactor.sensitive("'/Users/alice/O' secret.pdf'"),
+        redactor.sensitive("'/Users/alice/O'/ sentinel.pdf'"),
+    )
+    punctuated_expected = (
+        f"'{PATH_MARK} next",
+        f"'{PATH_MARK}",
+        f"'{PATH_MARK}",
+        f"'{PATH_MARK}",
+        f"{PATH_MARK} next",
+        f"'{PATH_MARK}",
+        f"'{PATH_MARK}",
+    )
+    checked += _expect_value(
+        punctuated_continuations, punctuated_expected,
+        "带尾部标点与撇号的小写路径延续一并脱敏")
+    checked += _expect_value(
+        (redactor.counts["paths"],
+         any(any(token in output for token in (
+             "SENTINEL", "secret.pdf", "sentinel.pdf"))
+             for output in punctuated_continuations)),
+        (7, False), "带标点路径延续计数且不泄漏")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in punctuated_continuations),
+        punctuated_expected, "带标点路径延续二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive("/Users/alice/" + "'" * 40_000 + "a"),
+        PATH_MARK, "长撇号串路径完整脱敏")
 
     redactor = Redactor(secrets=[], paths=[])
     multiline_env = (
@@ -1337,6 +1434,25 @@ def _export_thread_checks() -> int:
             "regression_parent: /Users/alice/../secret/resume.pdf",
             r"regression_win_comma: C:\Users\alice\My,Secret\resume.pdf",
             "regression_env_multiline: FOO=\n\nSENTINEL_ENV",
+            "regression_posix_bang: /Users/alice/My!Secret/resume.pdf",
+            "regression_posix_question: /Users/alice/My?Secret/resume.pdf",
+            r"regression_win_colon: C:\Users\alice\file.txt:SENTINEL",
+            r"regression_win_question: C:\Users\alice\secret-?.pdf",
+            r"regression_win_wildcard: C:\Users\alice\*.pdf",
+            r"regression_win_colon_segment: C:\Users\alice\a:b\c.pdf",
+            r"regression_unc_colon: \\server\share\a:b\c.pdf",
+            "regression_apostrophe_tail: /Users/alice/O'Brien'/SENTINEL.pdf",
+            r"regression_win_apostrophe_tail: C:\Users\alice\O'Brien'\SENTINEL.pdf",
+            "regression_apostrophe_space: /Users/alice/O' Secret/resume.pdf",
+            "regression_apostrophe_literal: /Users/alice/O'Brien' SENTINEL.pdf",
+            r"regression_win_apostrophe_space: C:\Users\alice\O' Secret\resume.pdf",
+            "regression_quoted_comma: 'C:\\Users\\bob', next",
+            "regression_quoted_semicolon: 'C:\\Users\\bob'; next",
+            "regression_quoted_dot: 'C:\\Users\\bob'. next",
+            "regression_quoted_continuation: 'C:\\Users\\bob', /SENTINEL.pdf",
+            "regression_quoted_continuation_punct: 'C:\\Users\\bob', SENTINEL.pdf, next",
+            "regression_apostrophe_lowercase: '/Users/alice/O' secret.pdf'",
+            r"regression_unquoted_continuation_punct: C:\Users\alice\bob SENTINEL.pdf, next",
         ])
         store.append(tail_id, Entry(
             type="turn", payload={"turnId": "turn-1", "status": "completed"}))
@@ -1349,7 +1465,7 @@ def _export_thread_checks() -> int:
                 max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
             for fmt in ("markdown", "json", "html")
         }
-        expected_tail_counts = {"secrets": 0, "environment": 9, "paths": 13, "personalInfo": 0}
+        expected_tail_counts = {"secrets": 0, "environment": 9, "paths": 32, "personalInfo": 0}
         for fmt, exported in tail_exports.items():
             if fmt == "json":
                 tail_document = json.loads(exported["content"])
@@ -1368,7 +1484,9 @@ def _export_thread_checks() -> int:
                     "bob-control", "resume-control.pdf", "Brien\\resume.pdf",
                     "Brien/resume.pdf", "correct horse battery", "zulu yankee xray",
                     "line2secret", "/Users/alice/report.pdf", "My,Secret", "My;Secret",
-                    "secret/resume.pdf", "..\\secret\\resume.pdf", "SENTINEL_ENV")),
+                    "secret/resume.pdf", "..\\secret\\resume.pdf", "SENTINEL_ENV",
+                    "SENTINEL", "My!Secret", "My?Secret", "secret-?", "*.pdf",
+                    "file.txt:SENTINEL", "a:b", "bob", "secret.pdf", "sentinel.pdf")),
                 False, f"尾段不泄漏（{fmt}）")
             checked += _expect_value(
                 all(token in visible for token in (
@@ -1383,7 +1501,26 @@ def _export_thread_checks() -> int:
                     f"path_chinese_period_tail: {PATH_MARK}。请查收",
                     f"path_markdown: `{PATH_MARK}`",
                     'json: {"FOO": "alpha bravo charlie"}',
-                    "yaml: FOO: alpha bravo charlie")),
+                    "yaml: FOO: alpha bravo charlie",
+                    f"regression_posix_bang: {PATH_MARK}",
+                    f"regression_posix_question: {PATH_MARK}",
+                    f"regression_win_colon: {PATH_MARK}",
+                    f"regression_win_question: {PATH_MARK}",
+                    f"regression_win_wildcard: {PATH_MARK}",
+                    f"regression_win_colon_segment: {PATH_MARK}",
+                    f"regression_unc_colon: {PATH_MARK}",
+                    f"regression_apostrophe_tail: {PATH_MARK}",
+                    f"regression_win_apostrophe_tail: {PATH_MARK}",
+                    f"regression_apostrophe_space: {PATH_MARK}",
+                    f"regression_apostrophe_literal: {PATH_MARK}",
+                    f"regression_win_apostrophe_space: {PATH_MARK}",
+                    f"regression_quoted_comma: '{PATH_MARK}', next",
+                    f"regression_quoted_semicolon: '{PATH_MARK}'; next",
+                    f"regression_quoted_dot: '{PATH_MARK}'. next",
+                    f"regression_quoted_continuation: '{PATH_MARK}",
+                    f"regression_quoted_continuation_punct: '{PATH_MARK} next",
+                    f"regression_apostrophe_lowercase: '{PATH_MARK}",
+                    f"regression_unquoted_continuation_punct: {PATH_MARK} next")),
                 True, f"非路径与非赋值正文保留（{fmt}）")
         marker_id = store.create("既有标记尾段")["id"]
         marker_text = "\n".join([
@@ -1462,6 +1599,17 @@ def _export_thread_checks() -> int:
                      "result": {"ok": True, "data": {
                          "summary": '配置见/Users/alice/secret"引号后文',
                          "tail": 'ZONE="alpha bravo";keep this',
+                         "posix_apostrophe": "/Users/alice/O'Brien'/SENTINEL.pdf",
+                         "posix_apostrophe_space": "/Users/alice/O' Secret/resume.pdf",
+                         "windows_apostrophe": r"C:\Users\alice\O'Brien'\SENTINEL.pdf",
+                         "windows_question": r"C:\Users\alice\secret-?.pdf",
+                         "windows_wildcard": r"C:\Users\alice\*.pdf",
+                         "windows_colon": r"C:\Users\alice\a:b\c.pdf",
+                         "unc_colon": r"\\server\share\a:b\c.pdf",
+                         "quoted_windows": "'C:\\Users\\bob', next",
+                         "quoted_continuation": "'C:\\Users\\bob', /SENTINEL.pdf",
+                         "punctuated_continuation":
+                             "'C:\\Users\\bob', SENTINEL.pdf, next",
                      }}}))
         exported = export_thread(
             store, tool_id, branch=False, fmt="json", include_tool_results=True,
@@ -1472,12 +1620,26 @@ def _export_thread_checks() -> int:
         checked += _expect_value(
             inner["data"],
             {"summary": f'配置见{PATH_MARK}"引号后文',
-             "tail": f"ZONE={ENV_MARK};keep this"},
+             "tail": f"ZONE={ENV_MARK};keep this",
+             "posix_apostrophe": PATH_MARK,
+             "posix_apostrophe_space": PATH_MARK,
+             "windows_apostrophe": PATH_MARK,
+             "windows_question": PATH_MARK,
+             "windows_wildcard": PATH_MARK,
+             "windows_colon": PATH_MARK,
+             "unc_colon": PATH_MARK,
+             "quoted_windows": f"'{PATH_MARK}', next",
+             "quoted_continuation": f"'{PATH_MARK}",
+             "punctuated_continuation": f"'{PATH_MARK} next"},
             "工具结果内层 JSON 尾段脱敏后仍可解析")
         checked += _expect_value(
-            ("/Users/alice/secret" in exported["content"],
-             "alpha bravo" in exported["content"]),
-            (False, False), "工具结果内层 JSON 不泄漏明文")
+            any(token in exported["content"] for token in (
+                "/Users/alice/secret", "alpha bravo", "SENTINEL", "secret-?",
+                "*.pdf", "a:b", "bob", "O' Secret")),
+            False, "工具结果内层 JSON 不泄漏明文")
+        checked += _expect_value(
+            (exported["redactions"]["paths"], inner_text.count(PATH_MARK)),
+            (11, 11), "工具结果单次脱敏覆盖尾段撇号与 Windows 路径字符")
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         empty_id = store.create("空会话")["id"]
