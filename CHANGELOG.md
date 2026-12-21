@@ -1,3 +1,10 @@
+## 0.2.0-rc.1416 - 2026-12-21
+
+- 澄清 `MODEL_PROVIDER_UNKNOWN` 固定建议的自动选择口径（[Issue #4761](https://github.com/can4hou6joeng4/boss-harness/issues/4761)）：内核 `config_errors.py` 的建议文案此前只列 `none`、`anthropic`、`codex`、`openai` 并写「取消设置以自动选择」，未列出合法的 `auto`，且未区分内核 CLI 与桌面端对未设置的两种口径——内核 CLI `resolve_config` 把未设置与 `auto` 都按凭据自动选择，而桌面 `chooseProviderOverride` 会把未设置或空白回落为 `openai`，只有显式 `auto` 才交给内核自动选择。旧文案会误导桌面用户以为「取消设置」即可自动切换线路。现在改为列出 `none`、`anthropic`、`openai`、`codex` 与 `auto`，并明确「内核 CLI 取消设置或 auto 时自动选择；桌面端未设置或空白按 openai，须显式 auto 才自动选择」；错误码 `MODEL_PROVIDER_UNKNOWN` 与退出码 2、不回显原始取值的边界不变，模型配置解析、线路选择与协议不变。
+- `scripts/check_provider_config.py` 新增 `PROVIDER_HINT_FRAGMENTS` 断言，直接读取内核 `config_errors.py` 源码字面，检查固定建议列出全部五个取值并区分内核 CLI 与桌面端口径；旧文案会被拦截，检查计数从 462 项增至 466 项（行为对照从 378 项增至 382 项，Python 3.10 跳过后从 430 项增至 434 项）。`docs/USER_GUIDE.md` 的 `MODEL_PROVIDER_UNKNOWN` 行同步列出 `auto` 并区分两种口径；`docs/TECHNICAL_REFERENCE.md` 的检查计数同步。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_provider_config.py`、`scripts/check_startup_diagnostics.py`、`scripts/check_model_settings.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_offline_checks.py` 与 `git diff origin/main --check` 全部通过。桌面端无 TS 改动，无需跑 `npm run typecheck`。未执行真实模型、招聘平台或 npm / PyPI 发布。
+- 源码候选更新为 npm `0.2.0-rc.1416` 与 Python `0.2.0rc1416`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1415 - 2026-12-21
 
 - `.gitignore` 在「本地状态与日志」段忽略 `.local-tests/`（[Issue #4765](https://github.com/can4hou6joeng4/boss-harness/issues/4765)），与 `AGENTS.md`、`UPSTREAM.md`、`CONTRIBUTING.md` 关于临时探针与测试材料只留在 `.local-tests/`、不进入 Git 的约定对齐，使干净克隆中放入该目录的夹具与离线探针默认不出现在 `git status` 中，不再依赖本机 `.git/info/exclude`；不改变任何受跟踪文件、生产源码或发布行为。
