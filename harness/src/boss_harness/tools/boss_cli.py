@@ -310,13 +310,16 @@ class BossCliTool:
         self.browser_source = resolve_browser_source_override()
         self.browser_source_policy = self.browser_source or "inherit"
         self.cancel_event: threading.Event | None = None
+        # 逐工具协作期限到时由执行器置位的取消信号；与回合级 cancel_event 并列，
+        # 只是多一个停止来源，不改动 #4806 的 I/O join 与收尾逻辑。
+        self.cooperation_event: threading.Event | None = None
 
     def available(self) -> bool:
         return binary_available(self.binary)
 
     def _stop_requested(self) -> bool:
         # 进程级标记优先：没有绑定取消事件的调用同样要在内核停止时收尾。
-        return _process_stop_requested or (self.cancel_event is not None and self.cancel_event.is_set())
+        return _process_stop_requested or (self.cancel_event is not None and self.cancel_event.is_set()) or (self.cooperation_event is not None and self.cooperation_event.is_set())
 
     def call(self, *args: str, timeout: int = DEFAULT_TIMEOUT_SECONDS, stdin: str | None = None) -> ToolResult:
         argv = [self.binary, "--json"]
