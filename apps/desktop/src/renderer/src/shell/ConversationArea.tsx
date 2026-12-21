@@ -955,6 +955,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                       className="user-msg-action-btn"
                       type="button"
                       title="编辑消息"
+                      aria-label="编辑消息"
                       onClick={() => requestMessageEdit(item.content || "")}
                     >
                       <IconEdit size={12} />
@@ -978,6 +979,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                       className="user-msg-action-btn"
                       type="button"
                       title="从此节点回溯 (Rewind)"
+                      aria-label="从此节点回溯 (Rewind)"
                       onClick={onOpenRewind}
                     >
                       <IconRewind size={12} />
@@ -1221,6 +1223,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     <button
                       className="msg-action-btn"
                       title={clipboard.feedback?.key === item.id && !clipboard.feedback.ok ? `复制失败：${clipboard.feedback.reason}` : "复制"}
+                      aria-label="复制"
                       type="button"
                       onClick={() => {
                         void clipboard.copy(copyText, item.id);
@@ -1243,6 +1246,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                   {copyText && <button
                     className="msg-action-btn"
                     title="引用"
+                    aria-label="引用"
                     type="button"
                     onClick={() => {
                       updateDraft(previous => appendQuote(previous, copyText));
@@ -1254,6 +1258,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                   {!archived && <button
                     className="msg-action-btn"
                     title={retryTitle}
+                    aria-label={retryTitle}
                     type="button"
                     disabled={retryBlocked !== null}
                     onClick={() => handleRetry(item)}
@@ -1328,6 +1333,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
           className={unseenBelow > 0 ? "scroll-to-bottom-btn has-unseen" : "scroll-to-bottom-btn"}
           type="button"
           title={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
+          aria-label={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
           onClick={scrollToBottom}
         >
           <IconChevronDown size={14} />

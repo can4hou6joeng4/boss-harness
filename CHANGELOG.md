@@ -1,3 +1,8 @@
+## 0.2.0-rc.1356 - 2026-12-21
+
+- 补齐 Tooltip 描述关联与共享图标隐藏（[Issue #4827](https://github.com/can4hou6joeng4/boss-harness/issues/4827)）：`Tooltip` 改用 `useId` 生成稳定描述 id 并合并进触发控件已有的 `aria-describedby`，新增常驻的视觉隐藏 `role="tooltip"` 节点供读屏即时读取，视觉浮层本身标记 `aria-hidden`；`Icons.tsx` 的 46 个共享图标默认 `aria-hidden="true"`（可被 props 覆盖）；`ConversationArea.tsx` 为 6 个此前缺少名称的纯图标按钮补 `aria-label`（编辑消息、从此节点回溯、复制、引用、重试、回到底部）。新增 `scripts/check_tooltip_accessibility.py`（34 项结构 / 25 项行为）并接入 CI（`.github/workflows/build.yml`）；同步 `docs/TECHNICAL_REFERENCE.md`。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1356`）、`scripts/check_tooltip_accessibility.py`（34 项结构 / 25 项行为）、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1356` 和 Python `0.2.0rc1356`。本条是源码候选准备记录，不代表已发布。
 ## 0.2.0-rc.1355 - 2026-12-21
 
 - 修复并行工具执行阻塞内核关闭（[Issue #4902](https://github.com/can4hou6joeng4/boss-harness/issues/4902)）：`TurnRunner._execute_parallel_batch` 从 `ThreadPoolExecutor` 改为批内独占、受 `parallel_max_workers` 约束的 daemon worker 池 + `SimpleQueue`，解释器退出不再被全局 `join()` 阻塞；正常调度、源顺序、取消、异常与 `BaseException` 语义不变。`scripts/check_shutdown.py` 扩至 107 项中止与等待防护 / 70 个行为场景，`scripts/check_turn_stream.py` 257 项回合循环校验；同步 `docs/TECHNICAL_REFERENCE.md`。
