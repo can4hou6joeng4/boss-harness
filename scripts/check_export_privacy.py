@@ -1012,14 +1012,44 @@ def _behavior_checks() -> int:
     )
     checked += _expect_value(
         path_tails,
-        (f"{PATH_MARK}。请查收", f"{PATH_MARK};keep this", f"{PATH_MARK},keep this",
-         f"{PATH_MARK}. Keep this", f"{PATH_MARK}，继续说明", f"`{PATH_MARK}`"),
-        "路径后接普通正文与 Markdown 行内代码")
+        (f"{PATH_MARK}。请查收", f"{PATH_MARK} this", f"{PATH_MARK} this",
+         f"{PATH_MARK} Keep this", f"{PATH_MARK}，继续说明", f"`{PATH_MARK}`"),
+        "路径后接普通正文与 Markdown 行内代码（ASCII 标点后续词按路径一并脱敏）")
     checked += _expect_value(redactor.counts["paths"], 6, "路径后接普通正文计数")
     checked += _expect_value(
         tuple(redactor.sensitive(output) for output in path_tails), path_tails,
         "路径后接普通正文二次脱敏幂等")
     checked += _expect_value(redactor.counts["paths"], 6, "路径后接普通正文不重复计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    punctuation_paths = (
+        redactor.sensitive("/Users/alice/My,Secret/resume.pdf"),
+        redactor.sensitive("/Users/alice/My;Secret/resume.pdf"),
+        redactor.sensitive("/Users/alice/My:Secret/resume.pdf"),
+        redactor.sensitive("/Users/alice/../secret/resume.pdf"),
+        redactor.sensitive("/Users/alice/My,Secret"),
+        redactor.sensitive("/Users/alice/O''Brien/resume.pdf"),
+        redactor.sensitive(r"C:\Users\alice\My,Secret\resume.pdf"),
+        redactor.sensitive(r"C:\Users\alice\..\secret\resume.pdf"),
+    )
+    checked += _expect_value(
+        punctuation_paths, (PATH_MARK,) * 8, "路径内部标点与上级目录不截断")
+    checked += _expect_value(
+        redactor.counts["paths"], 8, "路径内部标点与上级目录计数")
+    checked += _expect_value(
+        tuple(redactor.sensitive(output) for output in punctuation_paths),
+        punctuation_paths, "路径内部标点与上级目录二次脱敏幂等")
+
+    redactor = Redactor(secrets=[], paths=[])
+    multiline_env = (
+        redactor.sensitive("FOO=\n\nSENTINEL_ENV"),
+        redactor.sensitive("FOO\n\n=SENTINEL_ENV"),
+    )
+    checked += _expect_value(
+        multiline_env, (f"FOO={ENV_MARK}", f"FOO={ENV_MARK}"),
+        "多换行环境变量赋值")
+    checked += _expect_value(
+        redactor.counts["environment"], 2, "多换行环境变量赋值计数")
 
     redactor = Redactor(secrets=[], paths=[])
     redactor.collect_personal({"data": {
@@ -1302,6 +1332,11 @@ def _export_thread_checks() -> int:
             "plain: O'Brien still appears",
             'json: {"FOO": "alpha bravo charlie"}',
             "yaml: FOO: alpha bravo charlie",
+            "regression_comma: /Users/alice/My,Secret/resume.pdf",
+            "regression_semicolon: /Users/alice/My;Secret/resume.pdf",
+            "regression_parent: /Users/alice/../secret/resume.pdf",
+            r"regression_win_comma: C:\Users\alice\My,Secret\resume.pdf",
+            "regression_env_multiline: FOO=\n\nSENTINEL_ENV",
         ])
         store.append(tail_id, Entry(
             type="turn", payload={"turnId": "turn-1", "status": "completed"}))
@@ -1314,7 +1349,7 @@ def _export_thread_checks() -> int:
                 max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
             for fmt in ("markdown", "json", "html")
         }
-        expected_tail_counts = {"secrets": 0, "environment": 8, "paths": 9, "personalInfo": 0}
+        expected_tail_counts = {"secrets": 0, "environment": 9, "paths": 13, "personalInfo": 0}
         for fmt, exported in tail_exports.items():
             if fmt == "json":
                 tail_document = json.loads(exported["content"])
@@ -1332,7 +1367,8 @@ def _export_thread_checks() -> int:
                 any(token in visible for token in (
                     "bob-control", "resume-control.pdf", "Brien\\resume.pdf",
                     "Brien/resume.pdf", "correct horse battery", "zulu yankee xray",
-                    "line2secret", "/Users/alice/report.pdf")),
+                    "line2secret", "/Users/alice/report.pdf", "My,Secret", "My;Secret",
+                    "secret/resume.pdf", "..\\secret\\resume.pdf", "SENTINEL_ENV")),
                 False, f"尾段不泄漏（{fmt}）")
             checked += _expect_value(
                 all(token in visible for token in (
@@ -1342,8 +1378,8 @@ def _export_thread_checks() -> int:
                     f"env_quoted_dot: ZONE_DOT={ENV_MARK}. Keep this",
                     f"env_quoted_chinese: ZONE_CN={ENV_MARK}，继续说明",
                     f"path_chinese_tail: {PATH_MARK}，继续说明",
-                    f"path_semicolon_tail: {PATH_MARK};keep this",
-                    f"path_dot_tail: {PATH_MARK}. Keep this",
+                    f"path_semicolon_tail: {PATH_MARK} this",
+                    f"path_dot_tail: {PATH_MARK} Keep this",
                     f"path_chinese_period_tail: {PATH_MARK}。请查收",
                     f"path_markdown: `{PATH_MARK}`",
                     'json: {"FOO": "alpha bravo charlie"}',
