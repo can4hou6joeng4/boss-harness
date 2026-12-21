@@ -104,13 +104,20 @@ def _redact_header_value(match: re.Match[str], mark: str) -> str:
 # generic long-token rule covers for short keys.
 _KEY_PATTERN = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}")
 _URL_USERINFO = re.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)[^\[\]/\s:@]+:[^\[\]/\s@]+@")
-# Any UPPER_CASE assignment, with or without an underscore, quoted or bare.
-_ENV_ASSIGNMENT = re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{2,})\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)")
+# Any UPPER_CASE assignment key, with or without an underscore.
+# 引号值内的反斜杠转义（含 `\"` / `\'`）属于同一个值；否则会在转义引号处提前闭合。
+# 赋值只匹配 key 与 =，值由 _redact_env_value() 按引号 / 标记 / 普通 token 显式解析。
+_HSPACE = r"[^\S\r\n]*"
+_NEWLINE = r"(?:\r\n|\n|\r)"
+_ENV_ASSIGNMENT = re.compile(
+    rf"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{{2,}}){_HSPACE}"
+    rf"(?:{_NEWLINE}{_HSPACE})?={_HSPACE}(?:{_NEWLINE}{_HSPACE})?")
 _SENSITIVE_ENV = re.compile(r"(?i)(key|token|secret|password|passwd|cookie|auth|credential|session)")
 # 路径段允许括号、方括号与撇号（`/Users/a (机密)/b.pdf`、`O'Brien`、`[2024]`），
 # 否则脱敏会在标点处提前结束，把剩余目录与文件名原样留在导出里。
 # 撇号与括号只会让匹配更长（脱敏更保守），不会让既有匹配变短。
-_PATH_SEGMENT = r"[^\s/\\\"`<>|{}，。；：、！？《》“”‘’]+"
+_PATH_CHAR = r"[^\s/\\\"`<>|{}，。；：、！？《》“”‘’,;.:!?']"
+_PATH_SEGMENT = rf"(?:{_PATH_CHAR}|'(?={_PATH_CHAR})|\.(?={_PATH_CHAR}))+"
 # 常见单段系统根路径。通用分支要求至少两段，避免把正文中的 `/help` 当成路径；
 # 单段根目录（如 `/etc`）单独识别。
 _ROOT_NAMES = ("Applications", "Library", "System", "Users", "Volumes", "bin", "boot",
@@ -120,17 +127,27 @@ _SINGLE_SEGMENT_PATH = re.compile(
     r"(?<![A-Za-z0-9_:/.~-])/(?:" + "|".join(_ROOT_NAMES) + r")(?![A-Za-z0-9_/-])")
 # 中文紧邻路径（`配置见/etc`）也应匹配，因此禁止位只看 ASCII 标识符字符；
 # URL、分数与 `and/or` 这类斜杠词仍由前一位字母或数字挡住。
-_WIN_SEGMENT = r"[^\s\\/:*?\"'<>|]+"
+_WIN_CHAR = r"[^\s\\/:*?\"<>|',;.!]"
+_WIN_SEGMENT = rf"(?:{_WIN_CHAR}|'(?={_WIN_CHAR})|\.(?={_WIN_CHAR}))+"
 _ABSOLUTE_PATH = re.compile(
     rf"file://(?:/{_PATH_SEGMENT})+/?"
     rf"|\\\\{_WIN_SEGMENT}\\{_WIN_SEGMENT}(?:\\{_WIN_SEGMENT})*"
     rf"|(?<![A-Za-z0-9_:/.~-])(?:~|/{_PATH_SEGMENT})(?:/{_PATH_SEGMENT})+/?"
-    r"|(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?:[^\s\\/\"'<>|]+[\\/]?)+")
+    rf"|(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?:{_WIN_SEGMENT}[\\/]?)+")
 # 路径可以包含空格；只要后续 token 仍像同一条路径的延续，就一并脱敏，
 # 避免 `Job Search/resume.pdf` 只遮住 `Job` 而泄漏其余部分。
 _MAX_PATH_CONTINUATIONS = 8
 _PATH_TOKEN_STOP = frozenset("\"`<>|{}\n\r\t，。；：、！？《》“”‘’")
+# 用户可控的路径标记后紧跟的尾段；由 _redact_path_marker_tails() 判定能否保留。
+_PATH_MARK_TAIL = re.compile(rf"{re.escape(PATH_MARK)}([^\r\n]*)")
+_MARKER_QUOTES = "\"'\u2018\u2019\u201c\u201d\u300c\u300d\u300e\u300f\u00ab\u00bb\u201e\u201a\u2039\u203a"
+_MARKER_TAIL_PUNCTUATION = frozenset(",;，；.。:：!?！？、)]}）］｝》`…")
 _DOTTED_NAME = re.compile(r"[^./\\\s]+\.[A-Za-z0-9]{1,10}")
+_ENV_AFTER_QUOTE = frozenset(" \t\r\n,;，；.。:：!?！？、)]}」』”’）］｝》…")
+
+
+class _ScrubbedJsonText(str):
+    """已逐字段脱敏的序列化 JSON，不再按自由文本二次改写转义与结构。"""
 
 
 def _last_path_segment(value: str) -> str:
@@ -190,6 +207,116 @@ def _path_end(text: str, start: int, end: int) -> int:
     return end
 
 
+def _quoted_value_end(value: str, quote: str) -> int | None:
+    """返回含结束引号的值末尾；双引号按反斜杠转义，单引号按双写转义。"""
+    index = 1
+    while index < len(value):
+        char = value[index]
+        if quote == "'":
+            if char == "'":
+                if index + 1 < len(value) and value[index + 1] == "'":
+                    index += 2
+                    continue
+                return index + 1
+            index += 1
+            continue
+        if char == "\\":
+            index += 2
+        elif char == quote:
+            return index + 1
+        else:
+            index += 1
+    return None
+
+
+def _line_end_at(text: str, start: int) -> int:
+    newline = text.find("\n", start)
+    carriage = text.find("\r", start)
+    ends = [position for position in (newline, carriage) if position != -1]
+    return min(ends) if ends else len(text)
+
+
+def _paragraph_end(text: str, start: int) -> int:
+    match = re.search(r"(?:\r\n|\n|\r)[ \t]*(?:\r\n|\n|\r)", text[start:])
+    return start + match.start() if match else len(text)
+
+
+def _marker_tail_is_safe(tail: str) -> bool:
+    """完整脱敏标记后的尾段是否可原样保留（幂等，不吞普通正文）。
+
+    允许：结束、ASCII 空格、普通标点 / 单个结束引号 / 反引号作为分隔，以及这些
+    分隔后接普通正文。标记后直接贴字母数字或路径、反斜杠、Unicode 空白、起始引号
+    后接正文，以及分隔后仍接引号或 Unicode 空白，继续失败关闭。
+    """
+    if not tail:
+        return True
+    if all(char == " " for char in tail):
+        return True
+    index = 0
+    consumed_delimiter = False
+    while index < len(tail):
+        char = tail[index]
+        if char == " " or char in _MARKER_TAIL_PUNCTUATION:
+            consumed_delimiter = True
+            index += 1
+            continue
+        if char in _MARKER_QUOTES:
+            if index == len(tail) - 1:
+                return True
+            next_char = tail[index + 1]
+            if next_char == " " or next_char in _MARKER_TAIL_PUNCTUATION:
+                consumed_delimiter = True
+                index += 1
+                continue
+            return False
+        break
+    if index == len(tail):
+        return True
+    if not consumed_delimiter:
+        return False
+    rest = tail[index:]
+    if rest[0] in _MARKER_QUOTES or rest[0] == "\\":
+        return False
+    if rest[0].isspace():
+        return False
+    return True
+
+
+def _redact_env_value(text: str, start: int, line_end: int) -> tuple[int, bool]:
+    """解析赋值值：返回消费长度与是否需要替换。
+
+    引号值按全文本扫描，可以跨行；未闭合引号消费到当前段落结束，避免吞掉后续
+    段落。完整标记后若紧跟普通正文，只消费标记本身并保持幂等；直接粘连、Unicode
+    空白、反斜杠或引号后接正文等可疑尾段与闭合引号后直接粘连的文本失败关闭。
+    """
+    if start >= line_end:
+        return 0, False
+    first = text[start]
+    if first in " \t":
+        return 0, False
+    if first in "\"'":
+        end = _quoted_value_end(text[start:], first)
+        if end is None:
+            return _paragraph_end(text, start) - start, True
+        after = start + end
+        after_char = text[after] if after < len(text) else ""
+        attached = bool(after_char) and after_char not in _ENV_AFTER_QUOTE
+        if text[start + 1:after - 1] == ENV_MARK and not attached:
+            return end, False
+        if attached:
+            return _line_end_at(text, after) - start, True
+        return end, True
+    if text.startswith(ENV_MARK, start):
+        tail = text[start + len(ENV_MARK):line_end]
+        if _marker_tail_is_safe(tail):
+            return len(ENV_MARK), False
+        return line_end - start, True
+    end = start
+    while end < len(text) and text[end] not in " \t\r\n":
+        end += 1
+    return end - start, True
+
+
 def _normalize_key(key: Any) -> str:
     return re.sub(r"[\s_-]", "", str(key)).lower()
 
@@ -205,7 +332,7 @@ class Redactor:
         # A known path prefix swallows the rest of that path so no trailing segment survives.
         # 尾段与通用路径段使用同一套排除字符：括号、方括号与撇号都是合法路径字符，
         # 否则前缀会在 `/Users/x/[2024]/` 处提前截断，把文件名留在导出里。
-        tail = "(?:[/\\\\][^\\s/\\\\\"`<>|{}，。；：、！？《》“”‘’]+)*"
+        tail = rf"(?:[/\\\\]{_PATH_SEGMENT})*"
         self.path_patterns = [re.compile(re.escape(value) + f"(?:{tail})?") for value in self.paths]
         self.pii_values: list[str] = []
         self.counts = {"secrets": 0, "environment": 0, "paths": 0, "personalInfo": 0}
@@ -263,6 +390,59 @@ class Redactor:
         self.counts["paths"] += count
         return "".join(parts)
 
+    def _redact_environment(self, text: str) -> str:
+        """按赋值解析环境变量值；引号值可跨行，完整标记幂等，可疑尾段 fail closed。"""
+        parts: list[str] = []
+        cursor = 0
+        count = 0
+        line_end = -1
+        while True:
+            match = _ENV_ASSIGNMENT.search(text, cursor)
+            if match is None:
+                break
+            value_start = match.end()
+            if line_end < value_start:
+                newline = text.find("\n", value_start)
+                carriage = text.find("\r", value_start)
+                ends = [position for position in (newline, carriage) if position != -1]
+                line_end = min(ends) if ends else len(text)
+            consumed, changed = _redact_env_value(text, value_start, line_end)
+            parts.append(text[cursor:match.start()])
+            if changed:
+                parts.append(match.group(1) + "=" + ENV_MARK)
+                count += 1
+            else:
+                parts.append(match.group(0))
+                parts.append(text[value_start:value_start + consumed])
+            cursor = value_start + consumed
+        parts.append(text[cursor:])
+        self.counts["environment"] += count
+        return "".join(parts)
+
+    def _redact_path_marker_tails(self, text: str) -> str:
+        """完整路径标记后只保留可确认的普通正文尾段，其余失败关闭。"""
+        parts: list[str] = []
+        cursor = 0
+        emit = 0
+        count = 0
+        while True:
+            match = _PATH_MARK_TAIL.search(text, cursor)
+            if match is None:
+                break
+            if _marker_tail_is_safe(match.group(1)):
+                cursor = match.start() + len(PATH_MARK)
+                continue
+            parts.append(text[emit:match.start()])
+            parts.append(PATH_MARK)
+            emit = match.end()
+            cursor = match.end()
+            count += 1
+        if not count:
+            return text
+        parts.append(text[emit:])
+        self.counts["paths"] += count
+        return "".join(parts)
+
     def sensitive(self, text: str) -> str:
         """Credentials, tokens, environment values and local paths; applied to every exported string."""
         for value in self.secrets:
@@ -279,7 +459,8 @@ class Redactor:
         text = self._sub(_TOKEN_PATTERNS[2], lambda m: m.group(1) + "=" + SECRET_MARK, text, "secrets")
         text = self._sub(_KEY_PATTERN, SECRET_MARK, text, "secrets")
         text = self._sub(_URL_USERINFO, lambda m: m.group(1) + SECRET_MARK + "@", text, "secrets")
-        text = self._sub(_ENV_ASSIGNMENT, lambda m: m.group(1) + "=" + ENV_MARK, text, "environment")
+        text = self._redact_environment(text)
+        text = self._redact_path_marker_tails(text)
         for pattern in self.path_patterns:
             text = self._sub_paths(pattern, text)
         text = self._sub_paths(_ABSOLUTE_PATH, text)
@@ -590,6 +771,8 @@ class _Exporter:
     def _scrub_json(self, value: Any, *, personal: bool, _depth: int = 0) -> Any:
         if _depth > MAX_SCRUB_DEPTH:
             return DEPTH_MARK
+        if isinstance(value, _ScrubbedJsonText):
+            return str(value)
         if isinstance(value, str):
             text = self.redactor.sensitive(value)
             return self.redactor.personal(text) if personal else text
@@ -651,6 +834,7 @@ class _Exporter:
             text = json.dumps(self._scrub_json(body, personal=False), ensure_ascii=False, indent=2,
                               default=str)
             unit["result"] = {"included": True, "text": _clip(text, MAX_RESULT_CHARS)}
+            unit["result"]["text"] = _ScrubbedJsonText(unit["result"]["text"])
         else:
             error = result.get("error") if isinstance(result.get("error"), dict) else None
             error_code = (self.redactor.personal(self.redactor.sensitive(error.get("code")))

@@ -1,3 +1,9 @@
+## 0.2.0-rc.1340 - 2026-12-21
+
+- 修复默认会话导出的尾段泄漏（[Issue #4880](https://github.com/can4hou6joeng4/boss-harness/issues/4880)、[Issue #4881](https://github.com/can4hou6joeng4/boss-harness/issues/4881)）：Windows 盘符与 UNC 路径段允许内部 ASCII 撇号，`C:\Users\O'Brien\resume.pdf`、`C:/Users/O'Brien/resume.pdf` 与 `\\server\share\O'Brien\resume.pdf` 在 Markdown / JSON / HTML 默认导出中整段替换；单双引号包裹的路径保留闭合引号。环境变量赋值改为显式解析：双引号按反斜杠转义，单引号按双写单引号转义且反斜杠保持字面量；恢复 `FOO=\ncorrect-horse-battery`、`FOO=\n"correct horse battery"` 与 `ZONE\n="alpha bravo"` 换行赋值。未闭合引号只消费当前段落，单引号末尾反斜杠不吞后续正文；跨行引号闭合行上的紧贴文本首轮一次失败关闭且只计数一次。标记后的普通标点、`;keep this`、`,keep this`、`. Keep this`、中文标点、Markdown 行内代码与引号尾段保留且二次脱敏幂等，异常尾段继续整行失败关闭为单一标记。已序列化并逐字段脱敏的工具结果 JSON 不再按自由文本二次扫描，`includeToolResults=true` 时内层 JSON 仍可解析；普通正文中的 `O'Brien`、JSON / YAML 与既有无引号赋值边界保持不变。
+- 验证：使用真实临时 `SessionStore` 调用 `export_thread` 的三格式端到端探针覆盖上述路径与环境变量；普通语料的环境变量 / 路径计数与可见标记一致（8 / 9），既有标记语料仅对失败关闭尾段计数（9 / 6）且二次脱敏为零计数；`scripts/check_export_privacy.py` 扩至 440 项并通过，定向运行 `scripts/check_export_markdown.py`（199 项）、`scripts/check_export_json.py`（79 项）、`scripts/check_export_html.py`（117 项）、`scripts/check_secret.py`（565 项）、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check` 均通过。未运行完整 `npm run check`、真实模型 / 招聘平台或 Electron 验证。
+- 源码候选更新为 npm `0.2.0-rc.1340` 和 Python `0.2.0rc1340`。本条为源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1339 - 2026-12-21
 
 - RFC 认证 scheme 与嵌套转义 JSON 脱敏（[Issue #4838](https://github.com/can4hou6joeng4/boss-harness/issues/4838)）：`Authorization` / `Proxy-Authorization` 的自定义 scheme 按 RFC 9110 `token` / `tchar` 完整识别，首字符同样接受数字、`.`、`+`、`~` 等合法字符，保留头名与 scheme，并在值至少 6 字符时替换凭据；`Bearer` / `Basic` / `Digest` / `Token`、引号值与既有长度边界不变，未闭合的 Bearer / Basic / Authorization / Proxy-Authorization 引号值按行失败关闭。
