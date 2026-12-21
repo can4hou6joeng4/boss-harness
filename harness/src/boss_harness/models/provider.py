@@ -35,7 +35,7 @@ _FIRST_PARTY_HOST = "api.anthropic.com"
 #: 新增 Garay 等十进制数字），同一文本不能在版本间得出不同结论；先固定 ASCII 文法。
 _ASCII_INT = re.compile(r"[+-]?[0-9]+\Z")
 _CANONICAL_IPV4 = re.compile(r"(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}\Z")
-_IPV4_LIKE_LABEL = re.compile(r"(?:[0-9]+|0[xX][0-9a-fA-F]+)\Z")
+_IPV4_LIKE_LABEL = re.compile(r"(?:[0-9]+|0[xX][0-9a-fA-F]*)\Z")
 _HOST_NAME = re.compile(r"[a-z0-9._-]+\Z")
 _SAFE_PATH = re.compile(
     r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/]|%[0-9A-Fa-f]{2})*\Z"
@@ -147,7 +147,9 @@ def _normalized_base_url(raw: str) -> str | None:
     """
     if any(ord(char) > 0x7F for char in raw):
         return None
-    candidate = raw.strip()
+    # 只裁剪 ASCII 空白；U+001C–U+001F 等控制字符必须留给下面的检查拒绝，
+    # 不能被 `str.strip()` 静默抹掉后接受。
+    candidate = raw.strip(" \t\n\r\v\f")
     if not candidate:
         return None
     if len(candidate) > _MAX_BASE_URL:

@@ -104,6 +104,9 @@ STORE_FRAGMENTS = (
     "if (!openai.ok || !anthropic.ok) {\n      return { ok: false, code: \"invalid-input\", message: \"模型端点不符合安全要求，未保存任何更改。\" };\n    }",
     "this.#configState = \"invalid\";",
     "this.#configState = \"loaded\";",
+    "#preservedEncrypted: { openai: string; anthropic: string } | null = null;",
+    "this.#preservedEncrypted = this.#extractPreservedEncrypted(text);",
+    "openai: this.#stored?.openai.apiKeyEncrypted ?? this.#preservedEncrypted?.openai ?? \"\",",
     "return { ok: false, code: \"encryption-unavailable\", message: \"系统凭据加密不可用，无法保存凭据；可只保存端点与模型。\" };",
     "return { ok: false, code: \"read-failed\", message: \"模型配置读取失败，未保存更改；请稍后重试。\" };",
     "return { ok: false, code: \"write-failed\", message: \"模型配置写入失败，当前运行配置未改变。\" };",
@@ -504,6 +507,17 @@ const legacyStore = new ModelSettingsStore(legacyFile, codec);
 result.legacyUrlView = legacyStore.view();
 result.legacyUrlPlain = legacyStore.plain();
 result.legacyUrlPreserved = readIfPresent(legacyFile)?.includes("fixture-token") === true;
+// 整体拒绝的历史配置在修复保存时不得抹掉另一条线路的密文。
+result.legacyUrlSave = legacyStore.save({
+  provider: "openai",
+  openai: { baseUrl: "https://api.example.com/v1", model: "gpt-5", apiKey: undefined },
+  anthropic: { baseUrl: "https://anthropic.example.com/", model: "claude-sonnet-5-5" },
+  effort: "",
+});
+const legacySaved = JSON.parse(readFileSync(legacyFile, "utf8"));
+result.legacyUrlCipherPreserved = legacySaved.openai.apiKeyEncrypted === codec.encrypt("sk-legacy-secret");
+result.legacyUrlKeyRestored = legacyStore.plain()?.openai.apiKey === "sk-legacy-secret";
+result.legacyUrlViewAfterSave = legacyStore.view();
 
 process.stdout.write(JSON.stringify(result));
 """
@@ -931,9 +945,17 @@ def _check_store_behaviors() -> int:
         raise ValueError(f"历史含凭据配置不得进入内存：{payload.get('legacyUrlPlain')!r}")
     if payload.get("legacyUrlPreserved") is not True:
         raise ValueError("拒绝加载时不得擅自改写历史配置文件")
+    if payload.get("legacyUrlCipherPreserved") is not True:
+        raise ValueError("修复历史配置不得抹掉已保存的凭据密文")
+    if payload.get("legacyUrlKeyRestored") is not True:
+        raise ValueError("修复历史配置后已保存凭据应重新进入内存")
+    legacy_after = payload.get("legacyUrlViewAfterSave") or {}
+    if (legacy_after.get("configState") != "loaded"
+            or legacy_after.get("openai", {}).get("apiKeySet") is not True):
+        raise ValueError(f"修复历史配置后视图应恢复 loaded 并保留凭据状态：{legacy_after!r}")
     if payload.get("urlInitialView") is None or "fixture-" in json.dumps(legacy_view):
         raise ValueError("历史含凭据配置的视图回显了原始输入")
-    return 48
+    return 51
 
 
 def _check_documentation(structure: int, behavior: int) -> None:

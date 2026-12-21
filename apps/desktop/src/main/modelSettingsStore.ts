@@ -50,6 +50,8 @@ export class ModelSettingsStore {
   #plain: ModelSettingsPlain | null = null;
   #keyState: KeyState = "none";
   #configState: "none" | "loaded" | "invalid" = "none";
+  //: 配置整体无效时仍保留磁盘上的密文字段：只修复一条线路的保存不得抹掉另一条线路的凭据。
+  #preservedEncrypted: { openai: string; anthropic: string } | null = null;
   #loaded = false;
   // 文件存在但这次没读到：不能当成「未保存」，否则保存会用空密文覆盖已有凭据。
   #readFailed = false;
@@ -78,8 +80,8 @@ export class ModelSettingsStore {
       return { ok: false, code: "read-failed", message: "模型配置读取失败，未保存更改；请稍后重试。" };
     }
     const encrypted: Record<"openai" | "anthropic", string> = {
-      openai: this.#stored?.openai.apiKeyEncrypted ?? "",
-      anthropic: this.#stored?.anthropic.apiKeyEncrypted ?? "",
+      openai: this.#stored?.openai.apiKeyEncrypted ?? this.#preservedEncrypted?.openai ?? "",
+      anthropic: this.#stored?.anthropic.apiKeyEncrypted ?? this.#preservedEncrypted?.anthropic ?? "",
     };
     const openai = normalizeBaseUrl(input.openai.baseUrl);
     const anthropic = normalizeBaseUrl(input.anthropic.baseUrl);
@@ -120,6 +122,7 @@ export class ModelSettingsStore {
     this.#plain = plainFromStored(stored, keys);
     this.#keyState = this.#keyStateOf(stored);
     this.#configState = "loaded";
+    this.#preservedEncrypted = null;
     return { ok: true, view: this.view() };
   }
 
@@ -148,6 +151,7 @@ export class ModelSettingsStore {
       this.#plain = null;
       this.#keyState = "none";
       this.#configState = "invalid";
+      this.#preservedEncrypted = this.#extractPreservedEncrypted(text);
       return;
     }
     const stored = parsed.settings;
@@ -159,6 +163,21 @@ export class ModelSettingsStore {
     this.#plain = plainFromStored(stored, keys);
     this.#keyState = this.#keyStateOf(stored);
     this.#configState = "loaded";
+    this.#preservedEncrypted = null;
+  }
+
+  #extractPreservedEncrypted(text: string): { openai: string; anthropic: string } | null {
+    try {
+      const value = JSON.parse(text) as Record<string, unknown>;
+      const routeField = (route: unknown): string => {
+        if (typeof route !== "object" || route === null) return "";
+        const encrypted = (route as Record<string, unknown>).apiKeyEncrypted;
+        return typeof encrypted === "string" ? encrypted : "";
+      };
+      return { openai: routeField(value?.openai), anthropic: routeField(value?.anthropic) };
+    } catch {
+      return null;
+    }
   }
 
   #decrypt(value: string): string | null {
