@@ -152,6 +152,8 @@ export const ClientMethods = {
   turnRead: "turn/read",
   turnContinuationRead: "turn/continuation/read",
   turnContinue: "turn/continue",
+  /** 只读列出因上次进程退出中断、待用户显式确认的会话；不自动续跑。 */
+  recoveryList: "recovery/list",
   taskRead: "task/read",
   approvalList: "approval/list",
   approvalRespond: "approval/respond",
@@ -664,6 +666,31 @@ export interface TurnContinueResponse {
   continuedFromTurnId: string;
   continuationId: string;
   deduplicated?: boolean;
+}
+
+export interface RecoveryCandidate {
+  threadId: string;
+  sourceTurnId: string;
+  eligible: boolean;
+  /** 恒为 false：清单永不自动续跑，续接只能由用户经 turn/continue 显式发起。 */
+  autoResumeAllowed: boolean;
+  title?: string;
+  interruptedAt?: string;
+  boundary?: TurnContinuationBoundary;
+  completedToolCalls?: number;
+  reasonCode?: string;
+  reason?: string;
+}
+export interface RecoveryListResponse {
+  bootId?: string;
+  unstable: boolean;
+  autoResumeAllowed: false;
+  warning: string;
+  candidates: RecoveryCandidate[];
+  truncated: boolean;
+  truncatedCount: number;
+  decisions: Array<{ bootId: string; threadId: string; sourceTurnId: string;
+    decision: "continued" | "rejected"; decidedAt: number; reasonCode?: string }>;
 }
 
 export type TurnStatus = "running" | "completed" | "interrupted" | "blocked" | "error";
