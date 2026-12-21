@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "@boss-harness/shared";
 import type { WorkspaceInstructionsText } from "@boss-harness/protocol";
-import { harnessErrorText, readWorkspaceInstructions, writeWorkspaceInstructions } from "../data/harnessBridge";
-import { workspaceInstructionBytesOf, workspaceInstructionStatusOf, workspaceInstructionWriteOf } from "../data/workspaceInstructions";
+import { harnessErrorText, isHarnessRpcRejection, readWorkspaceInstructions, writeWorkspaceInstructions } from "../data/harnessBridge";
+import { workspaceInstructionBytesOf, workspaceInstructionDigestOf, workspaceInstructionStatusOf, workspaceInstructionWriteOf } from "../data/workspaceInstructions";
 import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 
 export interface WorkspaceInstructionsEditorProps {
@@ -23,8 +23,14 @@ const byteLength = (value: string) => new TextEncoder().encode(value).length;
 const STATUS_TEXT: Record<WorkspaceInstructionsText["status"], string> = {
   loaded: "已加载",
   empty: "空文件，未注入",
-  too_large: "超过上限，已忽略；保存会以新内容替换",
-  unreadable: "无法读取（需普通 UTF-8 文件且不是符号链接）；保存会以新内容替换",
+  too_large: "超过上限，已忽略",
+  unreadable: "无法读取（需普通 UTF-8 文件且不是符号链接）",
+};
+const isInstructionsConflict = (cause: unknown): boolean => {
+  if (!isHarnessRpcRejection(cause)) return false;
+  const data = (cause as { data?: unknown }).data;
+  return Boolean(data && typeof data === "object"
+    && (data as { code?: unknown }).code === "WORKSPACE_INSTRUCTIONS_CONFLICT");
 };
 
 /**
@@ -36,6 +42,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
   const [content, setContent] = useState("");
   // 最后一次有效读取或保存的正文独立保留，读取中或读取失败不会把草稿标记为已保存。
   const [baselineContent, setBaselineContent] = useState("");
+  // 摘要同样只在有效读取或保存后更新；空文件、超限与不可读各有不同来源，不能按状态推断。
+  const [baselineDigest, setBaselineDigest] = useState<string | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -43,9 +52,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const dirty = content !== baselineContent;
   const reportDirty = props.onDirtyChange;
-  // 重连会触发重读：读取开始时已有未保存修改，则回执只更新内核事实，不覆盖输入框。
+  // 重连会触发重读：保留未保存草稿及其摘要基线；外部更新须经显式重新读取核对后才能覆盖。
   const dirtyRef = useRef(dirty);
-  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
+  useLayoutEffect(() => { dirtyRef.current = dirty; }, [dirty]);
   // 保存回执必须绑定发起它的那次编辑会话：关闭或重新打开后，旧回执不能再改写状态。
   const openRef = useRef(props.open);
   openRef.current = props.open;
@@ -53,6 +62,8 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
   const saveAttempt = useRef(0);
   /** 保存回执：按钮在保存期间禁用，结束（含失败）后恢复时把焦点交回该按钮。 */
   const saveFocus = useRef(false);
+  /** 重新读取回执：按钮在读取期间禁用，结束（含失败）后恢复时把焦点交回该按钮。 */
+  const reloadFocus = useRef(false);
   /** 打开回执：只在父级显式传入 autoFocus 时生效，等待正文读取完成。 */
   const focusOnOpen = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -69,40 +80,63 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       // 显式关闭（含确认丢弃）后重新打开要从内核重新读取，不能恢复旧草稿。
       // 让仍在途的保存失去身份，避免迟到回执把已清空的状态当成新基线。
       saveAttempt.current += 1;
-      setInfo(null); setContent(""); setBaselineContent(""); setLoading(false); setSaving(false);
+      reloadFocus.current = false;
+      setInfo(null); setContent(""); setBaselineContent(""); setBaselineDigest(null);
+      setLoading(false); setSaving(false);
       setError(""); setNotice(""); setConfirmDiscard(false);
       return;
     }
-    // 断连会取消在途读取；这里必须同时复位读取态，否则页头会一直停在「正在读取…」。
-    if (!props.connected) { setLoading(false); return; }
+    // 断连会取消在途读取；普通读取需复位，手动重新读取则保留等待态直到重连后的读取真正结束。
+    if (!props.connected) {
+      if (!reloadFocus.current) setLoading(false);
+      return;
+    }
     let active = true;
     const keepDraft = dirtyRef.current;
     const previousContent = baselineContent;
+    const previousDigest = baselineDigest;
+    const manualReload = reloadFocus.current;
     setLoading(true); setError(""); setNotice(""); setInfo(null); setConfirmDiscard(false);
     readWorkspaceInstructions().then(value => {
       if (!active) return;
       // 内核返回的正文与上限是保存判定的唯一依据；不在这里补默认值。
+      const digest = workspaceInstructionDigestOf(value?.digest);
       if (!value || typeof value.content !== "string" || typeof value.path !== "string"
         || typeof value.pathPreferred !== "string" || workspaceInstructionStatusOf(value.status) === null
         || workspaceInstructionBytesOf(value.bytes) === undefined
-        || typeof value.limitBytes !== "number" || !Number.isSafeInteger(value.limitBytes) || value.limitBytes < 0) {
+        || typeof value.limitBytes !== "number" || !Number.isSafeInteger(value.limitBytes) || value.limitBytes < 0
+        || digest === undefined) {
         setError("内核返回的工作区说明无法识别。");
         return;
       }
-      setInfo(value);
-      setBaselineContent(value.content);
+      setInfo({ ...value, digest });
+      const changed = value.content !== previousContent || digest !== previousDigest;
       if (keepDraft) {
-        // 保留用户草稿；内核正文确有变化时明确提示，不静默替换。
-        setNotice(value.content !== previousContent
-          ? "内核中的工作区说明已在重新连接后更新；已保留你尚未保存的修改。"
-          : "已重新连接并读取内核中的工作区说明；你的未保存修改已保留。");
+        if (manualReload) {
+          setBaselineContent(value.content);
+          setBaselineDigest(digest);
+          setNotice(changed
+            ? (digest !== null
+              ? "内核中的工作区说明已更新；已保留你尚未保存的修改，可按最新摘要重新保存。"
+              : value.status === "empty"
+                ? "内核中的工作区说明已删除；已保留你尚未保存的修改，保存将重新创建文件。"
+                : "内核中的工作区说明已变化，但当前无法核对摘要；已保留你尚未保存的修改，请先处理该文件后再保存。")
+            : "已重新读取内核中的工作区说明；你的未保存修改已保留。");
+        } else {
+          setNotice(changed
+            ? "内核中的工作区说明已在重新连接后更新；已保留你尚未保存的修改，请重新读取核对后再保存。"
+            : "已重新连接并读取内核中的工作区说明；你的未保存修改已保留。");
+        }
         return;
       }
+      setBaselineContent(value.content);
+      setBaselineDigest(digest);
       setContent(value.content);
+      if (manualReload) setNotice("已重新读取内核中的工作区说明。");
     }).catch(cause => { if (active) setError(`读取工作区说明失败：${harnessErrorText(cause)}`); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [props.open, props.connected]);
+  }, [props.open, props.connected, reloadVersion]);
   useEffect(() => {
     if (!props.open) { focusOnOpen.current = false; return; }
     if (props.autoFocus) focusOnOpen.current = true;
@@ -119,6 +153,17 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     button?.focus();
   }, [saving, info, loading]);
   useLayoutEffect(() => {
+    if (!reloadFocus.current || loading || saving || !props.connected) return;
+    reloadFocus.current = false;
+    const active = document.activeElement;
+    const onTrigger = active instanceof HTMLElement && active.dataset.instructionsReload !== undefined;
+    const button = rootRef.current?.querySelector<HTMLButtonElement>("[data-instructions-reload]") ?? null;
+    // 读取结束（含失败）且按钮恢复可用后接管；用户已移到别处时不抢占。
+    if (!shouldFocusInstructionsEntry(button !== null && !button.disabled,
+      active === null || active === document.body, onTrigger)) return;
+    button?.focus();
+  }, [loading, saving, props.connected]);
+  useLayoutEffect(() => {
     if (!focusOnOpen.current || !props.open) return;
     // 读取失败不把焦点放进空正文；读取期间用户已点到别处时不抢占。
     if (loading || saving || !props.connected || info === null) return;
@@ -131,6 +176,25 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
   const bytes = byteLength(content);
   const limit = info?.limitBytes ?? 8 * 1024;
   const overLimit = bytes > limit;
+  const baselineMatches = info !== null && baselineDigest === info.digest;
+  const canSave = info !== null && baselineMatches
+    && (info.digest !== null || (info.status === "empty" && baselineDigest === null));
+  const saveBlockedReason = info === null || canSave ? "" : !baselineMatches
+    ? "内核中的工作区说明已更新；请重新读取核对后再保存。"
+    : info.status === "too_large"
+      ? "当前文件超过可核对范围，无法确认摘要；为避免覆盖外部修改，保存已禁用。请先在文件系统中处理该文件后重新读取。"
+      : info.status === "unreadable"
+        ? "当前文件无法读取或核对摘要（可能是符号链接、非普通文件、权限不足或超过核对上限）；为避免覆盖外部修改，保存已禁用。请先在文件系统中处理该文件后重新读取。"
+        : "内核未提供可核对的摘要，无法安全覆盖；请重新读取或先在文件系统中处理该文件。";
+  const statusText = info === null ? "尚未读取"
+    : info.status === "empty" && info.digest === null ? "未找到文件，尚未创建"
+      : STATUS_TEXT[info.status];
+  const reload = () => {
+    if (loading || saving || !props.connected) return;
+    reloadFocus.current = true;
+    setLoading(true);
+    setReloadVersion(previous => previous + 1);
+  };
   // 第一次点击只提示，第二次才真正关闭，避免把刚写的说明误丢掉。
   // 保存在途时写入已经发出，此时允许关闭会让「丢弃」与随后落盘互相矛盾。
   const close = () => {
@@ -144,13 +208,14 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
     props.onClose();
   };
   const save = async () => {
-    if (saving || overLimit || !info || !props.connected) return;
+    if (saving || overLimit || !info || !canSave || !props.connected) return;
     const attempt = ++saveAttempt.current;
     const payload = content;
+    const expectedDigest = baselineDigest;
     saveFocus.current = true;
     setSaving(true); setError(""); setNotice("");
     try {
-      const response = await writeWorkspaceInstructions(payload);
+      const response = await writeWorkspaceInstructions(payload, expectedDigest);
       // 已关闭、已卸载或已开始新编辑会话：回执不得落回当前界面。
       if (!mountedRef.current || !openRef.current || saveAttempt.current !== attempt) return;
       const saved = workspaceInstructionWriteOf(response);
@@ -162,8 +227,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       }
       // 保存后草稿就是新基线，未保存提示随之消失；路径、状态与字节数采用内核回执。
       setInfo(previous => previous ? { ...previous, content: payload, bytes: saved.bytes, status: saved.status,
-        path: saved.path, pathPreferred: saved.path, limitBytes: saved.limitBytes } : previous);
+        path: saved.path, pathPreferred: saved.path, limitBytes: saved.limitBytes, digest: saved.digest } : previous);
       setBaselineContent(payload);
+      setBaselineDigest(saved.digest);
       setConfirmDiscard(false);
       // 文件确实已写入，但空正文不会注入下一回合：回执按实际生效情况区分，不笼统说「下一回合生效」。
       setNotice(saved.status === "loaded"
@@ -172,7 +238,9 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       props.onSaved();
     } catch (cause) {
       if (!mountedRef.current || !openRef.current || saveAttempt.current !== attempt) return;
-      setError(`保存失败：${harnessErrorText(cause)}`);
+      setError(isInstructionsConflict(cause)
+        ? `${harnessErrorText(cause)}。本次没有写入，你的草稿仍保留；请重新读取核对后再保存。`
+        : `保存失败：${harnessErrorText(cause)}`);
     } finally {
       if (saveAttempt.current === attempt) setSaving(false);
     }
@@ -180,15 +248,21 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
   return <div className="context-panel-instructions-editor" ref={rootRef}>
     <div className="context-panel-instructions-editor-head">
       <strong>工作区常驻说明</strong>
-      <span>{loading ? "正在读取…" : info ? `${info.path} · ${STATUS_TEXT[info.status]}` : "尚未读取"}{dirty ? " · 未保存" : ""}</span>
+      <span>{loading ? "正在读取…" : info ? `${info.path} · ${statusText}` : statusText}{dirty ? " · 未保存" : ""}</span>
     </div>
     {!props.connected && <p className="context-panel-warning" role="status">本地内核未连接，无法读取或保存工作区说明。</p>}
-    {info && info.path !== info.pathPreferred && <p className="context-panel-note">当前读取的是旧位置；保存会写入 {info.pathPreferred}，此后旧文件不再被读取。</p>}
+    {info && (info.status === "too_large" || info.status === "unreadable") && canSave
+      && <p className="context-panel-note">已核对当前文件摘要；保存会以新内容替换。</p>}
+    {saveBlockedReason && <p className="context-panel-warning" role="status">{saveBlockedReason}</p>}
+    {info && info.path !== info.pathPreferred && <p className="context-panel-note">当前读取的是旧位置；{canSave
+      ? `保存会写入 ${info.pathPreferred}，此后旧文件不再被读取。`
+      : `首选写入路径为 ${info.pathPreferred}。`}</p>}
     <label className="context-panel-instructions-editor-field" htmlFor="workspace-instructions-text">正文（UTF-8，最多 {formatCount(limit)} 字节）<textarea ref={textareaRef} id="workspace-instructions-text" rows={8} value={content} disabled={loading || saving || !props.connected} onChange={event => { setContent(event.target.value); setNotice(""); setConfirmDiscard(false); }} /></label>
     <div className="context-panel-instructions-editor-actions">
       <span className={overLimit ? "context-panel-warning" : "context-panel-note"} role={overLimit ? "alert" : undefined}>{formatCount(bytes)} / {formatCount(limit)} 字节{overLimit ? "，超出上限，无法保存" : ""}</span>
+      <button type="button" className="secondary-button" data-instructions-reload onClick={reload} disabled={loading || saving || !props.connected}>{loading ? "正在读取…" : "重新读取"}</button>
       <button type="button" className="secondary-button" onClick={close} disabled={saving}>{confirmDiscard ? "确认丢弃修改" : "关闭"}</button>
-      <button type="button" className="solid-button" data-instructions-save onClick={() => { void save(); }} disabled={!info || loading || saving || overLimit || !props.connected}>{saving ? "正在保存…" : "保存"}</button>
+      <button type="button" className="solid-button" data-instructions-save onClick={() => { void save(); }} disabled={!canSave || loading || saving || overLimit || !props.connected}>{saving ? "正在保存…" : "保存"}</button>
     </div>
     {saving && <p className="context-panel-note" role="status">正在保存，完成前不能关闭。</p>}
     {notice && <p className="context-panel-note" role="status">{notice}</p>}

@@ -225,8 +225,8 @@ export const writeContextEdit = (params: { threadId: string; itemId: string; sou
 /** 工作区常驻说明：仅在内核声明 workspaceInstructionsEdit 后调用；保存固定写入首选路径。 */
 export const readWorkspaceInstructions = (): Promise<WorkspaceInstructionsText> =>
   contextRequest(ClientMethods.contextInstructionsRead, {});
-export const writeWorkspaceInstructions = (content: string): Promise<WorkspaceInstructionsWriteResponse> =>
-  contextRequest(ClientMethods.contextInstructionsWrite, { content });
+export const writeWorkspaceInstructions = (content: string, expectedDigest: string | null): Promise<WorkspaceInstructionsWriteResponse> =>
+  contextRequest(ClientMethods.contextInstructionsWrite, { content, expectedDigest });
 
 /** 会话内分支：仅在内核声明 sessionLeaf / sessionBranchTree / sessionBranchViews 后调用；错误保留内核错误码。 */
 export const listThreadBranches = (threadId: string, cursor?: string | null): Promise<ThreadBranchesListResponse> =>

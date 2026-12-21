@@ -1473,6 +1473,90 @@ def _check_model_selection_codepoints() -> int:
     return 9
 
 
+WORKSPACE_INSTRUCTIONS_WRITE_NODE = r"""
+const { validateHarnessRequest } = await import("./security.ts");
+let passed = 0;
+function expect(label, actual, expected) {
+  if (actual !== expected) {
+    console.error(`FAIL ${label}: expected ${expected}, got ${actual}`);
+    process.exit(1);
+  }
+  passed += 1;
+}
+const accepts = params => {
+  try {
+    validateHarnessRequest({ method: "context/instructions/write", params });
+    return true;
+  } catch { return false; }
+};
+const digest = "0123456789abcdef".repeat(4);
+expect("合法创建", accepts({ content: "", expectedDigest: null }), true);
+expect("合法覆盖", accepts({ content: "更新", expectedDigest: digest }), true);
+expect("8192 ASCII", accepts({ content: "a".repeat(8192), expectedDigest: digest }), true);
+expect("8192 UTF-8", accepts({ content: "é".repeat(4096), expectedDigest: digest }), true);
+expect("空原型对象", accepts(Object.assign(Object.create(null), { content: "x", expectedDigest: null })), true);
+expect("缺 content", accepts({ expectedDigest: null }), false);
+expect("缺 expectedDigest", accepts({ content: "x" }), false);
+expect("额外键", accepts({ content: "x", expectedDigest: null, extra: true }), false);
+expect("额外 symbol 键", accepts({ [Symbol("extra")]: true, content: "x", expectedDigest: null }), false);
+expect("数组 params", accepts(["x", null]), false);
+expect("null params", accepts(null), false);
+expect("字符串 params", accepts("x"), false);
+expect("content 非字符串", accepts({ content: 42, expectedDigest: null }), false);
+expect("content null", accepts({ content: null, expectedDigest: null }), false);
+expect("8193 ASCII", accepts({ content: "a".repeat(8193), expectedDigest: digest }), false);
+expect("8193 UTF-8", accepts({ content: "é".repeat(4096) + "a", expectedDigest: digest }), false);
+expect("expectedDigest 数字", accepts({ content: "x", expectedDigest: 0 }), false);
+expect("expectedDigest 字符串 null", accepts({ content: "x", expectedDigest: "null" }), false);
+expect("expectedDigest 大写", accepts({ content: "x", expectedDigest: "A".repeat(64) }), false);
+expect("expectedDigest 63 位", accepts({ content: "x", expectedDigest: "a".repeat(63) }), false);
+expect("expectedDigest 65 位", accepts({ content: "x", expectedDigest: "a".repeat(65) }), false);
+expect("expectedDigest 非 hex", accepts({ content: "x", expectedDigest: "g".repeat(64) }), false);
+expect("expectedDigest undefined", accepts({ content: "x", expectedDigest: undefined }), false);
+expect("继承属性", accepts(Object.create({ content: "x", expectedDigest: null })), false);
+expect("混合继承", accepts(Object.assign(Object.create({ expectedDigest: null }), { content: "x" })), false);
+expect("自定义原型", accepts(Object.assign(Object.create({ inherited: true }), { content: "x", expectedDigest: null })), false);
+console.log(`PASS ${passed}`);
+"""
+
+
+def _check_workspace_instructions_write() -> int:
+    source = _main_text("security.ts")
+    required = (
+        "const keys = Reflect.ownKeys(params);",
+        'Object.hasOwn(params, "content") && Object.hasOwn(params, "expectedDigest")',
+    )
+    missing = [fragment for fragment in required if fragment not in source]
+    if missing:
+        raise ValueError("apps/desktop/src/main/security.ts 的工作区说明写入白名单缺少：" + "、".join(missing))
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        (folder / "shared.ts").write_text((ROOT / SHARED_INDEX).read_text(encoding="utf-8"), encoding="utf-8")
+        security = source.replace('from "@boss-harness/shared"', 'from "./shared.ts"')
+        (folder / "security.ts").write_text(security, encoding="utf-8")
+        harness = folder / "harness.ts"
+        harness.write_text(WORKSPACE_INSTRUCTIONS_WRITE_NODE, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--no-warnings", str(harness)],
+                cwd=folder, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 工作区说明写入白名单试算超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 工作区说明写入白名单试算失败，请核对 Node.js 24+ 与 security.ts"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    cases = 26
+    if f"PASS {cases}" not in result.stdout:
+        raise ValueError(f"工作区说明写入白名单行为用例数量不符：{result.stdout.strip()}")
+    return cases + len(required)
+
+
 def _check_python_interpreter() -> int:
     """空白变量按未设置，自动选择的虚拟环境解释器须为可执行的普通文件。"""
     shared = (ROOT / SHARED_INDEX).read_text(encoding="utf-8")
@@ -1560,12 +1644,13 @@ def check_desktop_security() -> tuple[int, int, int]:
     interpreter = _check_python_interpreter()
     provider = _check_provider_override()
     model_selection = _check_model_selection_codepoints()
+    workspace_instructions = _check_workspace_instructions_write()
     return (len(EXPECTED), checked,
             allowlist + handlers + navigation + external + preload + exposure + imports
             + boundaries + spawn + exec_guard + export + ipc + literals + boundary + restore
             + csp + bootstrap + embed + trusted + origins + startup_check + interpreter + provider
             + model_selection + main_frame_push + main_frame_push_behavior
-            + window_redirect_behavior)
+            + window_redirect_behavior + workspace_instructions)
 
 
 def main() -> int:

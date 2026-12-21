@@ -1177,14 +1177,26 @@ export interface WorkspaceInstructionsText {
   limitBytes: number;
   /** 文件实际字节数；空文件、超限或不可读时为 `null`。 */
   bytes: number | null;
+  /** 原始文件字节的 SHA-256（64 位小写十六进制）；无文件、无法读取原始字节或超过摘要核对上限时为 `null`。 */
+  digest: string | null;
 }
-export interface WorkspaceInstructionsWriteParams { content: string }
+/**
+ * `context/instructions/write`：内容不超过 8 KiB。
+ * `expectedDigest` 必须与当前原始文件摘要（64 位小写十六进制）一致；仅无候选文件时允许传 `null` 创建。
+ * 摘要不一致时内核以 -32004 / `WORKSPACE_INSTRUCTIONS_CONFLICT` 拒绝，不覆盖文件。
+ */
+export interface WorkspaceInstructionsWriteParams {
+  content: string;
+  expectedDigest: string | null;
+}
 /** `context/instructions/write` 的结果：只描述保存后的文件，不返回正文。 */
 export interface WorkspaceInstructionsWriteResponse {
   path: string;
   bytes: number;
   status: "loaded" | "empty";
   limitBytes: number;
+  /** 写入后原始文件字节的 SHA-256（64 位小写十六进制）。 */
+  digest: string;
 }
 export interface ContextBranchSummary {
   entryId: string;

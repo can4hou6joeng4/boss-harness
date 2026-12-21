@@ -4,7 +4,8 @@
 `config/autoCompaction/set` 只允许在 default / stored 来源下写盘，环境或显式
 来源以带 `code` 的 `-32004` 拒绝；`skills/create|write|delete` 校验参数集合、
 id 规则、正文上限与读取摘要，摘要不一致时不覆盖外部修改；`context/instructions/write`
-只写首选路径，并把内容错误与系统错误映射成不同的 `WORKSPACE_INSTRUCTIONS_*`。
+只写首选路径，核对读取摘要并在冲突时返回 `WORKSPACE_INSTRUCTIONS_CONFLICT`，
+把内容错误与系统错误映射成不同的 `WORKSPACE_INSTRUCTIONS_*`。
 这里在临时工作区与状态目录中真实构造 `ApplicationService`（`provider=none`），
 逐项验证拒绝分支与落盘结果；静态部分锁定这些分支的源码顺序。
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import ast
 from contextlib import contextmanager
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -90,9 +92,12 @@ SKILLS = (
     )),
 )
 INSTRUCTIONS = (
-    '        if set(params) != {"content"}:',
-    '            raise ValueError("context/instructions/write 只接受 content")',
-    '            return self.workspace_instructions.write_text(params.get("content"))',
+    '        if set(params) != {"content", "expectedDigest"}:',
+    '            raise ValueError("context/instructions/write 只接受 content 与 expectedDigest")',
+    "            return self.workspace_instructions.write_text(",
+    '                params.get("content"), params.get("expectedDigest"))',
+    "        except WorkspaceInstructionsConflict as exc:",
+    '            raise RpcError(-32004, str(exc), {"code": "WORKSPACE_INSTRUCTIONS_CONFLICT"}) from None',
     "        except ValueError as exc:",
     '            raise RpcError(-32004, str(exc), {"code": "WORKSPACE_INSTRUCTIONS_INVALID"}) from None',
     "        except OSError as exc:",
@@ -217,6 +222,10 @@ def _expect_rpc(call, code: int, message: str, data: dict, label: str) -> int:
 
 def _snapshot(path: Path) -> tuple[bytes, int]:
     return path.read_bytes(), os.lstat(path).st_mtime_ns
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 SETTINGS = {"enabled": False, "triggerPercent": 60, "keepRecentTokens": 12_000}
@@ -529,7 +538,8 @@ def _skill_ancestor_symlink_checks() -> int:
                 (".boss-harness/CONTEXT.md", "", "unreadable", None),
                 "祖先链接说明读取状态")
             checked += _expect_rpc(
-                lambda: service.on_context_instructions_write({"content": "篡改"}),
+                lambda: service.on_context_instructions_write(
+                    {"content": "篡改", "expectedDigest": None}),
                 -32004, "工作区说明写入失败：目标目录不是普通目录",
                 {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"},
                 "祖先链接说明写入拒绝")
@@ -629,25 +639,81 @@ def _instructions_checks() -> int:
         workspace = _Workspace(directory)
         service = workspace.service()
         try:
-            checked += _expect_error(
-                lambda: service.on_context_instructions_write({"text": "x"}),
-                "context/instructions/write 只接受 content", "写入参数")
+            for payload, label in (
+                ({"text": "x"}, "写入参数"),
+                ({"content": "x"}, "缺少摘要"),
+                ({"content": "x", "extra": 1}, "缺少摘要与多余字段"),
+                ({"content": "x", "expectedDigest": None, "extra": 1}, "多余字段"),
+            ):
+                checked += _expect_error(
+                    lambda value=payload: service.on_context_instructions_write(value),
+                    "context/instructions/write 只接受 content 与 expectedDigest", label)
             checked += _expect_rpc(
-                lambda: service.on_context_instructions_write({"content": 1}), -32004,
+                lambda: service.on_context_instructions_write(
+                    {"content": 1, "expectedDigest": None}), -32004,
                 "工作区说明必须是字符串", {"code": "WORKSPACE_INSTRUCTIONS_INVALID"}, "内容类型")
             checked += _expect_rpc(
-                lambda: service.on_context_instructions_write({"content": "x" * (8 * 1024 + 1)}), -32004,
+                lambda: service.on_context_instructions_write(
+                    {"content": "x" * (8 * 1024 + 1), "expectedDigest": None}), -32004,
                 "工作区说明超过 8192 字节上限", {"code": "WORKSPACE_INSTRUCTIONS_INVALID"}, "内容上限")
-            written = service.on_context_instructions_write({"content": "工作区说明"})
+            for digest, label in (("A" * 64, "摘要大写"), ("a" * 63, "摘要过短"),
+                                  ("g" * 64, "摘要非 hex")):
+                checked += _expect_rpc(
+                    lambda value=digest: service.on_context_instructions_write(
+                        {"content": "x", "expectedDigest": value}),
+                    -32004, "工作区说明摘要格式无效",
+                    {"code": "WORKSPACE_INSTRUCTIONS_INVALID"}, label)
+            checked += _expect_rpc(
+                lambda: service.on_context_instructions_write(
+                    {"content": "工作区说明", "expectedDigest": _sha256(b"missing")}),
+                -32004, "工作区说明内容已变化，请刷新后重试",
+                {"code": "WORKSPACE_INSTRUCTIONS_CONFLICT"}, "空工作区摘要冲突")
+            checked += _expect_value(
+                (workspace.workspace / ".boss-harness").exists(), False,
+                "非空摘要冲突不创建目录")
+            content = "工作区说明"
+            written = service.on_context_instructions_write(
+                {"content": content, "expectedDigest": None})
             checked += _expect_value(written, {"path": ".boss-harness/CONTEXT.md", "bytes": 15,
-                                               "status": "loaded", "limitBytes": 8192}, "写入结果")
+                                               "status": "loaded", "limitBytes": 8192,
+                                               "digest": _sha256(content.encode("utf-8"))},
+                                     "写入结果")
             read = service.on_context_instructions_read({})
-            checked += _expect_value((read["content"], read["status"], read["pathPreferred"]),
-                                     ("工作区说明", "loaded", ".boss-harness/CONTEXT.md"), "读回")
+            checked += _expect_value(
+                (read["content"], read["status"], read["pathPreferred"], read["digest"]),
+                (content, "loaded", ".boss-harness/CONTEXT.md",
+                 _sha256(content.encode("utf-8"))), "读回摘要")
+            checked += _expect_rpc(
+                lambda: service.on_context_instructions_write(
+                    {"content": "缺摘要覆盖", "expectedDigest": None}),
+                -32004, "工作区说明内容已变化，请刷新后重试",
+                {"code": "WORKSPACE_INSTRUCTIONS_CONFLICT"}, "已有文件空摘要冲突")
+            target = workspace.workspace / ".boss-harness" / "CONTEXT.md"
+            checked += _expect_value(
+                target.read_text(encoding="utf-8"), content, "空摘要冲突不改文件")
+            external = "外部修改"
+            target.write_text(external, encoding="utf-8")
+            checked += _expect_rpc(
+                lambda: service.on_context_instructions_write(
+                    {"content": "覆盖外部修改", "expectedDigest": written["digest"]}),
+                -32004, "工作区说明内容已变化，请刷新后重试",
+                {"code": "WORKSPACE_INSTRUCTIONS_CONFLICT"}, "外部修改冲突")
+            checked += _expect_value(
+                (target.read_text(encoding="utf-8"),
+                 sorted(entry.name for entry in target.parent.iterdir())),
+                (external, ["CONTEXT.md"]), "外部修改冲突不落盘")
+            refreshed = service.on_context_instructions_read({})
+            updated = service.on_context_instructions_write(
+                {"content": "覆盖外部修改", "expectedDigest": refreshed["digest"]})
+            checked += _expect_value(
+                (updated["digest"], target.read_text(encoding="utf-8")),
+                (_sha256("覆盖外部修改".encode("utf-8")), "覆盖外部修改"),
+                "刷新摘要后写入成功")
             with patch.object(service.workspace_instructions, "write_text",
                               side_effect=OSError("disk full")):
                 checked += _expect_rpc(
-                    lambda: service.on_context_instructions_write({"content": "x"}), -32004,
+                    lambda: service.on_context_instructions_write(
+                        {"content": "x", "expectedDigest": updated["digest"]}), -32004,
                     "工作区说明写入失败：disk full",
                     {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"}, "写入失败")
         finally:
