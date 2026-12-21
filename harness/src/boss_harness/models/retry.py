@@ -8,7 +8,9 @@ from __future__ import annotations
 import math
 import os
 import re
+import time
 from collections.abc import Iterator, Mapping
+from datetime import datetime, timezone
 
 from boss_harness.models.types import StreamEvent
 
@@ -27,6 +29,28 @@ _MAX_RETRY_BASE_MS = 8000
 #: 同一文本不能在版本间得出不同结论；先按 ASCII 文法固定，再做范围与有限性检查。
 _ASCII_INT = re.compile(r"[+-]?[0-9]+\Z")
 _ASCII_FLOAT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
+_HTTP_DATE_MONTHS = {
+    "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+    "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+}
+_DAYS_PATTERN = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+_LONG_DAYS_PATTERN = r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+_MONTHS_PATTERN = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+_IMF_FIXDATE = re.compile(
+    rf"{_DAYS_PATTERN}, (?P<day>[0-9]{{2}}) (?P<month>{_MONTHS_PATTERN}) "
+    r"(?P<year>[0-9]{4}) (?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):"
+    r"(?P<second>[0-9]{2}) GMT"
+)
+_RFC850_DATE = re.compile(
+    rf"{_LONG_DAYS_PATTERN}, (?P<day>[0-9]{{2}})-(?P<month>{_MONTHS_PATTERN})-"
+    r"(?P<year>[0-9]{2}) (?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):"
+    r"(?P<second>[0-9]{2}) GMT"
+)
+_ASCTIME_DATE = re.compile(
+    rf"{_DAYS_PATTERN} (?P<month>{_MONTHS_PATTERN}) (?P<day> [0-9]|[0-9]{{2}}) "
+    r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2}) "
+    r"(?P<year>[0-9]{4})"
+)
 
 
 def retry_settings_from_environment(
@@ -91,8 +115,55 @@ def retry_delay(base_delay: float, attempt: int, retry_after: float | None) -> f
     return min(base_delay * (2 ** (attempt - 1)), MAX_RETRY_DELAY_SECONDS)
 
 
-def retry_after_seconds(exc: object) -> float | None:
-    """读 SDK 状态错误上的 Retry-After / Retry-After-Ms 头；网关没给就返回 None 走指数退避。"""
+def _http_date_timestamp(text: str, current: datetime) -> datetime | None:
+    rfc850 = False
+    match = _IMF_FIXDATE.fullmatch(text)
+    if match is None:
+        match = _ASCTIME_DATE.fullmatch(text)
+    if match is None:
+        match = _RFC850_DATE.fullmatch(text)
+        rfc850 = match is not None
+    if match is None:
+        return None
+    if rfc850:
+        year = current.year - current.year % 100 + int(match["year"])
+        candidate = (year, _HTTP_DATE_MONTHS[match["month"]], int(match["day"]),
+                     int(match["hour"]), int(match["minute"]), int(match["second"]))
+        now_key = (current.year, current.month, current.day, current.hour,
+                   current.minute, current.second)
+        if candidate > (current.year + 50, *now_key[1:]):
+            year -= 100
+    else:
+        year = int(match["year"])
+    try:
+        return datetime(
+            year,
+            _HTTP_DATE_MONTHS[match["month"]],
+            int(match["day"]),
+            int(match["hour"]),
+            int(match["minute"]),
+            int(match["second"]),
+            tzinfo=timezone.utc,
+        )
+    except (ValueError, OverflowError):
+        return None
+
+
+def _http_date_seconds(text: str, now: float) -> float | None:
+    try:
+        if not math.isfinite(now):
+            return None
+        current = datetime.fromtimestamp(now, timezone.utc)
+    except (OverflowError, OSError, TypeError, ValueError):
+        return None
+    target = _http_date_timestamp(text, current)
+    if target is None:
+        return None
+    return max(0.0, (target - current).total_seconds())
+
+
+def retry_after_seconds(exc: object, *, now: float | None = None) -> float | None:
+    """读 SDK 状态错误上的 Retry-After / Retry-After-Ms 头；支持非负秒数与 HTTP-date。"""
     headers = getattr(exc, "response", None)
     headers = getattr(headers, "headers", None)
     if headers is None:
@@ -103,6 +174,10 @@ def retry_after_seconds(exc: object) -> float | None:
             continue
         text = str(raw).strip()
         if _ASCII_FLOAT.fullmatch(text) is None:
+            if name == "retry-after":
+                seconds = _http_date_seconds(text, time.time() if now is None else now)
+                if seconds is not None:
+                    return seconds
             continue
         try:
             seconds = float(text) * scale
