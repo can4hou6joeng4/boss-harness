@@ -1624,7 +1624,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_source_coverage.py`
 
-`scripts/check_source_coverage.py` 固化源码覆盖不变量：扫描 `apps/desktop/src`、`packages/{shared,protocol,app-client}/src` 下的 `.ts` 模块与 `harness/src/boss_harness` 下的 `.py` 模块（排除 `.test.ts`、`.d.ts` 与 `__init__.py`），要求每个模块被至少一个 `scripts/check_*.py` 引用；Python 模块允许以模块名引用，TS 模块按文件名匹配。豁免清单当前为空（渲染层模块都已能在 Node 中以桩驱动）；豁免机制仍保留，列入项必须真实存在，避免名单陈旧。命名匹配带前后边界，前缀与后缀相近的名字不算覆盖。共 12 项结构、14 项行为。
+`scripts/check_source_coverage.py` 固化源码覆盖不变量：扫描 `apps/desktop/src`、`packages/{shared,protocol,app-client}/src` 下的 `.ts` 模块与 `harness/src/boss_harness` 下的 `.py` 模块（排除 `.test.ts`、`.d.ts` 与 `__init__.py`），要求每个模块被至少一个 `scripts/check_*.py` 引用；Python 模块允许以模块名引用，TS 模块按文件名匹配。豁免清单当前为空（渲染层模块都已能在 Node 中以桩驱动）；豁免机制仍保留，列入项必须真实存在，避免名单陈旧。命名匹配带前后边界，前缀与后缀相近的名字不算覆盖；边界匹配用 `str.find` 循环加前后字符集合判定实现（与原 `(?<![...])name(?![...])` 正则等价，但避免为每个模块名整段扫描 corpus）。共 14 项结构、15 项行为。
 
 ### `check_bump_version.py`
 

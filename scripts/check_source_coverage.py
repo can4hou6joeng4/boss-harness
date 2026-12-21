@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 import sys
 import tempfile
@@ -48,9 +47,31 @@ def scan_modules(root: Path) -> list[str]:
     return found
 
 
+_BEFORE_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+_AFTER_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+def _bounded_find(name: str, corpus: str, before: frozenset[str], after: frozenset[str]) -> bool:
+    """在 corpus 中查找 name，要求其前后字符分别不在 before / after 集合中。
+
+    等价于正则 `(?<![...before...])name(?![...after...])`，但用 str.find 循环
+    实现，避免为每个模块名编译并扫描一次整段 corpus（O(n*m) 次回溯）。
+    """
+    length = len(name)
+    end_of_corpus = len(corpus)
+    start = corpus.find(name)
+    while start != -1:
+        end = start + length
+        if (start == 0 or corpus[start - 1] not in before) and (
+            end == end_of_corpus or corpus[end] not in after
+        ):
+            return True
+        start = corpus.find(name, start + 1)
+    return False
+
+
 def _mentioned(name: str, corpus: str) -> bool:
-    pattern = rf"(?<![A-Za-z0-9_.-]){re.escape(name)}(?![A-Za-z0-9_])"
-    return re.search(pattern, corpus) is not None
+    return _bounded_find(name, corpus, _BEFORE_CHARS, _AFTER_CHARS)
 
 
 def uncovered_modules(files: list[str], corpus: str, exempt: frozenset[str]) -> list[str]:
@@ -69,6 +90,11 @@ def scan_python_modules(root: Path) -> list[str]:
     return found
 
 
+# Python 模块名的前边界允许 `.`（点分路径如 `boss_harness.search_unicode`），
+# 因此 Python 的前边界集合比通用 `_BEFORE_CHARS` 少了 `.`。
+_PY_BEFORE_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
 def _python_mentioned(path: str, corpus: str) -> bool:
     if _mentioned(Path(path).name, corpus):
         return True
@@ -76,8 +102,7 @@ def _python_mentioned(path: str, corpus: str) -> bool:
     # 模块名允许出现在点分路径中（`boss_harness.search_unicode`），短名不做宽松匹配。
     if len(stem) < 3:
         return False
-    pattern = rf"(?<![A-Za-z0-9_-]){re.escape(stem)}(?![A-Za-z0-9_])"
-    return re.search(pattern, corpus) is not None
+    return _bounded_find(stem, corpus, _PY_BEFORE_CHARS, _AFTER_CHARS)
 
 
 def uncovered_python(files: list[str], corpus: str, exempt: frozenset[str]) -> list[str]:
@@ -155,15 +180,15 @@ def _check_behaviors() -> int:
         raise ValueError("未引用的内核模块应被列出")
     if uncovered_python(["x/q.py"], "q", frozenset()) != ["x/q.py"]:
         raise ValueError("短模块名不应做宽松匹配")
-    return 14
+    return 15
 
 
 def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_source_coverage.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_source_coverage.py")
-    if "共 12 项结构、14 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_source_coverage.py 检查 12 项结构、14 项行为")
+    if "共 14 项结构、15 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_source_coverage.py 检查 14 项结构、15 项行为")
     return 2
 
 
@@ -173,6 +198,8 @@ FRAGMENTS = (
     'MODULE_GLOB = "*.ts"',
     'EXCLUDED_SUFFIXES = (".test.ts", ".d.ts")',
     "def scan_modules(root: Path) -> list[str]:",
+    "def _bounded_find(name: str, corpus: str, before: frozenset[str], after: frozenset[str]) -> bool:",
+    "def _mentioned(name: str, corpus: str) -> bool:",
     "def uncovered_modules(files: list[str], corpus: str, exempt: frozenset[str]) -> list[str]:",
     'PY_ROOT = "harness/src/boss_harness"',
     'PYTHON_GLOB = "*.py"',
