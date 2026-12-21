@@ -144,7 +144,8 @@ REQUEST_FRAGMENTS = (
     "        # retry_end 要看到取消归一化之后的终态，所以包在最外层。\n"
     "        return with_retry_outcome(self._normalized_stream(request))",
     'if event.type == "error" and self._abort_requested:',
-    'event = StreamEvent(type="error", reason="aborted", error="请求已取消")',
+    "event = replace(",
+    'event, reason="aborted", error="请求已取消", error_info=None',
     "finally:\n            events.close()",
     "for attempt in range(1, attempts + 1):",
     "if retryable and not emitted and attempt < attempts:",

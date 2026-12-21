@@ -339,7 +339,9 @@ class AnthropicProvider:
                 if event.type == "error" and self._abort_requested:
                     self._last_error_retryable = False
                     self._last_error_retry_after = None
-                    event = StreamEvent(type="error", reason="aborted", error="请求已取消")
+                    event = replace(
+                        event, reason="aborted", error="请求已取消", error_info=None
+                    )
                 yield event
         finally:
             events.close()
@@ -475,6 +477,7 @@ class AnthropicProvider:
                  "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
         # 实际收到过的 usage 字段；input 或 output 计数缺失时视为 provider 未上报，不伪造 0。
         usage_seen: set[str] = set()
+        terminal_usage: Usage | None = None
         stop_reason: str | None = None
         stop_name = ""
         stop_error: StreamEvent | None = None
@@ -740,6 +743,12 @@ class AnthropicProvider:
                 stop_name = str(stop_reason or "")
                 if stop_name == "tool_use" and not started_tools:
                     raise ValueError("工具调用停止原因没有对应的工具调用块")
+                terminal_usage = (
+                    Usage(input=usage["input_tokens"], output=usage["output_tokens"],
+                          cache_read=usage["cache_read_input_tokens"],
+                          cache_write=usage["cache_creation_input_tokens"])
+                    if {"input_tokens", "output_tokens"} <= usage_seen else None
+                )
                 if stop_name == "model_context_window_exceeded":
                     error_info = private_error_info(replace(
                         anthropic_error_info(None, source="stream_error", status_code=200,
@@ -841,8 +850,10 @@ class AnthropicProvider:
         finally:
             self._active_stream = None
 
+        terminal_error_message = AssistantMessage(
+            blocks=(), stop_reason="error", usage=terminal_usage)
         if stop_error is not None:
-            yield stop_error
+            yield replace(stop_error, message=terminal_error_message)
             return
 
         tool_arguments: dict[int, dict[str, object]] = {}
@@ -852,6 +863,7 @@ class AnthropicProvider:
                     type="error",
                     reason="error",
                     error=self._redact(f"工具调用参数流未完整结束：{tool_names.get(index) or 'unknown'}"),
+                    message=terminal_error_message,
                 )
                 return
             raw = "".join(tool_argument_buffers.get(index, []))
@@ -862,6 +874,7 @@ class AnthropicProvider:
                     type="error",
                     reason="error",
                     error=self._redact(f"工具调用参数不是完整 JSON object：{name or 'unknown'}"),
+                    message=terminal_error_message,
                 )
                 return
             tool_arguments[index] = parsed
@@ -889,13 +902,15 @@ class AnthropicProvider:
         message = AssistantMessage(
             blocks=tuple(blocks),  # type: ignore[arg-type]
             stop_reason=mapped_stop_reason,  # type: ignore[arg-type]
-            usage=(Usage(input=usage["input_tokens"], output=usage["output_tokens"],
-                         cache_read=usage["cache_read_input_tokens"],
-                         cache_write=usage["cache_creation_input_tokens"])
-                   if {"input_tokens", "output_tokens"} <= usage_seen else None),
+            usage=terminal_usage,
         )
         if stop_name == "refusal":
-            yield StreamEvent(type="error", reason="error", error="模型以安全原因拒绝")
+            yield StreamEvent(
+                type="error",
+                reason="error",
+                error="模型以安全原因拒绝",
+                message=terminal_error_message,
+            )
             return
         yield StreamEvent(type="done", reason=mapped_stop_reason, message=message)
 

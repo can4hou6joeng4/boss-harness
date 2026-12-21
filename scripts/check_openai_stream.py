@@ -175,6 +175,12 @@ API_ERROR = (
     '                error=self._redact(f"接口错误 {code}：{message}"),',
     "                error_info=error_info,",
 )
+ERROR_USAGE = (
+    "terminal_usage = _usage_from_response(terminal)",
+    "blocks=(), stop_reason=\"error\", usage=_usage_from_response(response))",
+    "message=(AssistantMessage(blocks=(), stop_reason=\"error\", usage=terminal_usage)",
+    "usage=terminal_usage,",
+)
 PROBES = (
     ("function_call_identity", IDENTITY),
     ("require_function_call_identity", REQUIRE_IDENTITY),
@@ -191,6 +197,7 @@ PROBES = (
     ("ending", ENDING),
     ("guard", GUARD),
     ("api_error", API_ERROR),
+    ("error_usage", ERROR_USAGE),
 )
 EXCEPTION_ORDER = (
     "        except openai.APIStatusError as exc:",
@@ -596,7 +603,24 @@ def _call_checks() -> int:
                                    item_id="fc1", delta="{bad"),
                    _item_done(0, broken),
                    _terminal([broken])])
-    checked += _expect_value(_last_error(result).error, "工具调用参数不完整：n", "坏参数不产生终态消息")
+    error = _last_error(result)
+    checked += _expect_value(error.error, "工具调用参数不完整：n", "坏参数不产生终态消息")
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks, error.message.usage),
+        ("error", (), None), "坏参数错误终态缺用量时不伪造",
+    )
+
+    result = _run([_added(0, _call("fc1", "c1", "n")),
+                   SimpleNamespace(type="response.function_call_arguments.delta", output_index=0,
+                                   item_id="fc1", delta="{bad"),
+                   _item_done(0, broken),
+                   _terminal([broken], usage=SimpleNamespace(input_tokens=100, output_tokens=20))])
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("error", (), 100, 20), "坏参数错误终态保留用量",
+    )
 
     conflict = _call("fc1", "c1", "n", '{"b": 2}')
     result = _run([_added(0, _call("fc1", "c1", "n")),
@@ -604,7 +628,12 @@ def _call_checks() -> int:
                                    item_id="fc1", arguments='{"a": 1}'),
                    _item_done(0, conflict),
                    _terminal([conflict])])
-    checked += _expect_value(_last_error(result).error, "工具调用参数不完整：n", "参数来源冲突不产生终态消息")
+    error = _last_error(result)
+    checked += _expect_value(error.error, "工具调用参数不完整：n", "参数来源冲突不产生终态消息")
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks, error.message.usage),
+        ("error", (), None), "参数来源冲突错误终态缺用量时不伪造",
+    )
     return checked
 
 
@@ -1059,7 +1088,90 @@ def _terminal_checks() -> int:
 
     result = _run([SimpleNamespace(type="response.failed", response=SimpleNamespace(
         error=SimpleNamespace(code="server_error", type="service_unavailable_error", message="过载了")))])
-    checked += _expect_value(_last_error(result).error, "接口错误 server_error：过载了", "流内失败事件")
+    error = _last_error(result)
+    checked += _expect_value(error.error, "接口错误 server_error：过载了", "流内失败事件")
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks, error.message.usage),
+        ("error", (), None), "流内失败缺用量时不伪造",
+    )
+
+    result = _run([SimpleNamespace(type="response.failed", response=None)])
+    checked += _expect_value(_last_error(result).message, None, "流内失败无终态对象不写用量")
+
+    failed_response = SimpleNamespace(
+        error=SimpleNamespace(code="server_error", type="service_unavailable_error", message="过载了"),
+        usage=SimpleNamespace(input_tokens=100, output_tokens=20),
+    )
+    result = _run([SimpleNamespace(type="response.failed", response=failed_response)])
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.error, error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("接口错误 server_error：过载了", "error", (), 100, 20),
+        "流内失败错误终态保留用量",
+    )
+
+    result = _run([
+        _added(0, _message("m1")),
+        SimpleNamespace(type="response.output_text.delta", output_index=0, delta="部分"),
+        _terminal([message], kind="response.incomplete", status="incomplete",
+                  incomplete_details=SimpleNamespace(reason="content_filter"),
+                  usage=SimpleNamespace(input_tokens=100, output_tokens=20)),
+    ])
+    error = _last_error(result)
+    checked += _expect_value("done" in _types(result), False, "内容过滤错误不产生 done")
+    checked += _expect_value(
+        (error.error, error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("响应未完成（content_filter）", "error", (), 100, 20),
+        "内容过滤错误终态保留用量",
+    )
+
+    result = _run([
+        _added(0, _message("m1")),
+        _terminal([message], kind="response.incomplete", status="incomplete",
+                  incomplete_details=SimpleNamespace(reason="content_filter")),
+    ])
+    checked += _expect_value(
+        (_last_error(result).message.stop_reason, _last_error(result).message.blocks,
+         _last_error(result).message.usage),
+        ("error", (), None), "内容过滤缺用量时不伪造",
+    )
+
+    result = _run([
+        _added(0, _message("m1")),
+        _terminal([message], kind="response.incomplete", status="incomplete",
+                  incomplete_details=SimpleNamespace(reason="content_filter"),
+                  usage=SimpleNamespace(input_tokens=100)),
+    ])
+    checked += _expect_value(
+        (_last_error(result).message.stop_reason, _last_error(result).message.usage),
+        ("error", None), "内容过滤只上报输入时不产生用量",
+    )
+
+    result = _run([
+        _added(0, _message("m1")),
+        _terminal([message], kind="response.incomplete", status="incomplete",
+                  incomplete_details=SimpleNamespace(reason="content_filter"),
+                  usage=SimpleNamespace(input_tokens=0, output_tokens=0)),
+    ])
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.usage.input, error.message.usage.output),
+        (0, 0), "错误终态显式零用量保留",
+    )
+
+    result = _run([
+        _added(0, _message("m1")),
+        _terminal([message], kind="response.incomplete", status="incomplete",
+                  incomplete_details=SimpleNamespace(reason="content_filter"),
+                  usage=SimpleNamespace(input_tokens="-" + huge, output_tokens="1")),
+    ])
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.usage.input, error.message.usage.output),
+        (-_TOKEN_COUNT_OVERFLOW, 1), "错误终态保留异常用量哨兵",
+    )
 
     result = _run([
         _added(0, _message("m1")),
@@ -1101,6 +1213,7 @@ def _terminal_checks() -> int:
     result = _run([SimpleNamespace(type="error", code="server_error", message="temporarily unavailable")])
     checked += _expect_value(_last_error(result).error, "接口错误 server_error：temporarily unavailable",
                              "流内错误事件")
+    checked += _expect_value(_last_error(result).message, None, "流内错误事件无终态消息")
     return checked
 
 
@@ -1320,6 +1433,38 @@ def _lazy_abort_checks() -> int:
         (_types(after_partial_close), _FakeOpenAI.holder.get("requests", 0)),
         (["start", "text_start", "text_delta", "text_end", "done"], 2),
         "部分关闭后新流正常完成",
+    )
+
+    _FakeOpenAI.holder.update(events=[
+        SimpleNamespace(type="response.failed", response=SimpleNamespace(
+            error=SimpleNamespace(code="server_error", type="service_unavailable_error",
+                                  message="过载了"),
+            usage=SimpleNamespace(input_tokens=100, output_tokens=20)))
+    ], requests=0)
+    normalized = openai_responses.OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret("k"))
+    )
+    original_once = normalized._stream_once
+
+    def abort_on_error(request):
+        for event in original_once(request):
+            if event.type == "error":
+                normalized.request_abort()
+            yield event
+
+    normalized._stream_once = abort_on_error
+    cancelled_error = list(normalized.stream(request))
+    error = _last_error(cancelled_error)
+    checked += _expect_value(
+        (_types(cancelled_error), error.reason, error.error, error.error_info,
+         normalized._last_error_retryable, normalized._last_error_retry_after,
+         error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output,
+         any(event.type == "done" or event.type.startswith(("text_", "thinking_", "toolcall_"))
+             for event in cancelled_error)),
+        (["start", "error"], "aborted", "请求已取消", None, False, None,
+         "error", (), 100, 20, False),
+        "取消归一化保留错误终态用量并清理错误分类",
     )
     return checked
 

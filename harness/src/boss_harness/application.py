@@ -2900,6 +2900,9 @@ class ApplicationService:
                 if event.type in {"toolcall_start", "toolcall_delta", "toolcall_end"}:
                     tool_event = True
                 if event.type == "error":
+                    if isinstance(event.message, AssistantMessage):
+                        assistant = AssistantMessage(
+                            blocks=(), stop_reason="error", usage=event.message.usage)
                     error = event.error or "模型摘要请求失败"
                     break
         except Exception:

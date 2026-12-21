@@ -111,6 +111,7 @@ STREAM_FRAGMENTS = (
     "self.last_stream_error = None",
     "self.last_stream_recoverable = False",
     "self.last_stream_output_observed = False",
+    "terminal_message: AssistantMessage | None = None",
     "def ensure_entry() -> Entry:",
     'self.notify(N_ITEM_STARTED, {"threadId": thread_id, "itemId": entry.id, "kind": "agentMessage"})',
     'def attempt_error_text(message: object) -> str:',
@@ -142,6 +143,9 @@ STREAM_FRAGMENTS = (
     'error = "模型返回工具调用停止原因，但响应中没有工具调用；本回合未执行任何工具。"',
     "output_observed = output_observed or bool(assistant and assistant.blocks)",
     "error = self.safe_error(event.error or \"未知错误\")",
+    "if isinstance(event.message, AssistantMessage):",
+    "terminal_message = AssistantMessage(",
+    'blocks=(), stop_reason="error", usage=event.message.usage)',
     "if isinstance(info, ModelErrorInfo) and info.provider == self.config.provider:",
     "error = f\"{error}（传输诊断：{diagnostic}）\"",
     "if self.cancelled():\n                interrupted = True",
@@ -152,6 +156,7 @@ STREAM_FRAGMENTS = (
     "interrupted = interrupted or self.cancelled() or (assistant is not None and assistant.stop_reason == \"aborted\")",
     "retry_terminal_error = (current_attempt is not None",
     "missing_done = (not interrupted and error is None and assistant is None",
+    "usage_source = assistant or terminal_message",
     'if current_attempt is not None:',
     'attempt_result = "incomplete"',
     'Entry(type="model_attempt", payload=attempt_payload)',
@@ -160,7 +165,16 @@ STREAM_FRAGMENTS = (
     'self.last_stream_error.code == "CONTEXT_OVERFLOW")',
     '"outputObserved": output_observed, "contextRecoveryEligible": self.last_stream_recoverable',
     'and assistant.stop_reason not in {"aborted", "error"}',
+    "if stop_reason is None and terminal_message is not None:",
+    "stop_reason = terminal_message.stop_reason",
+    '"usage": (asdict(usage_source.usage)',
+    "if usage_source is not None and usage_source.usage is not None else None),",
     'usage_entry["messageCount"] = len(request.messages)',
+    "if usage_source is not None:",
+    '"stopReason": assistant.stop_reason if assistant is not None else "error",',
+    '"usage": asdict(usage_source.usage) if usage_source.usage is not None else None,',
+    '"eligible": (assistant is not None and not interrupted and error is None',
+    "and usage_source.usage is not None)}",
     '"status": "failed" if interrupted or error or truncated else "completed",',
     'payload["toolBatchId"] = tool_batch_id',
     'self.notify(N_ITEM_COMPLETED, {"threadId": thread_id, "itemId": entry.id, **payload})',
@@ -340,13 +354,13 @@ TRUSTED_SYSTEM = "受信任的系统规则：写操作必须逐次审批，外�
 
 
 def _runner(directory: str, provider, *, handlers=None, tools=(), notify=None,
-            approval_required=frozenset(), **options):
+            approval_required=frozenset(), provider_name: str = "openai", **options):
     store = SessionStore(Path(directory) / "sessions")
     thread_id = store.create("probe")["id"]
     runner = agent.TurnRunner(
         sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=None),
         handlers=handlers or {}, provider=provider,
-        config=ModelConfig(provider="openai", model="probe"),
+        config=ModelConfig(provider=provider_name, model="probe"),
         notify=notify or (lambda method, params=None: None), tools=tools,
         approval_required=approval_required, max_model_requests=4, **options)
     runner.turn_id = "turn-probe"
@@ -395,7 +409,8 @@ def _done(text: str, *, usage: Usage | None = None, stop_reason: str = "stop") -
         message=AssistantMessage(blocks=(TextBlock(text=text),), stop_reason=stop_reason, usage=usage))
 
 
-def _stream_case(events_factory, *, cancel: threading.Event | None = None) -> dict:
+def _stream_case(events_factory, *, cancel: threading.Event | None = None,
+                 provider_name: str = "openai") -> dict:
     with TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         thread_id = store.create("probe")["id"]
@@ -406,7 +421,7 @@ def _stream_case(events_factory, *, cancel: threading.Event | None = None) -> di
         runner = agent.TurnRunner(
             sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=cancel),
             handlers={}, provider=provider,
-            config=ModelConfig(provider="openai", model="probe-model"),
+            config=ModelConfig(provider=provider_name, model="probe-model"),
             notify=notifier, max_model_requests=2)
         runner.turn_id = "turn-probe"
         runner._cancel = cancel
@@ -773,6 +788,230 @@ def _drive_parallel_turn(runner: agent.TurnRunner, thread_id: str, cancel: threa
 
 def _parallel_tool_items(store: SessionStore, thread_id: str) -> tuple[dict, ...]:
     return tuple(item for item in store.read_items(thread_id) if item.get("kind") == "toolCall")
+
+
+
+def _error_terminal_behavior() -> int:
+    checked = 0
+    usage = Usage(input=100, output=20, cache_read=3, cache_write=4)
+    usage_dict = {"input": 100, "output": 20, "cache_read": 3, "cache_write": 4,
+                  "reasoning": None}
+    call = ToolCallBlock(id="call-error", name="probe_search", arguments={"keyword": "x"})
+
+    # 错误终态中的消息只用于携带 usage：响应内容与工具块必须被丢弃，不写历史、不执行工具。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="toolcall_end", content_index=0, tool_call=call),
+        StreamEvent(
+            type="error", reason="error", error="模型以安全原因拒绝",
+            message=AssistantMessage(
+                blocks=(call, TextBlock(text="不应写入")), stop_reason="error", usage=usage),
+        ),
+    ])
+    attempt = out["attempts"][0]
+    usage_record = out["model_usage"][0]
+    error_record = out["model_errors"][0]
+    tool_items = [item for item in out["items"] if item.get("kind") == "toolCall"]
+    agent_items = [item for item in out["items"] if item.get("kind") == "agentMessage"]
+    totals = out["usage"]["totals"]
+    checked += _expect_value(
+        (out["result"], attempt["result"], attempt["stopReason"], attempt["outputObserved"],
+         attempt["assistantItemId"], attempt["eventId"], attempt["usage"], tool_items,
+         agent_items, out["history"], error_record["message"], error_record["outputObserved"],
+         error_record["contextRecoveryEligible"]),
+        ((None, "模型以安全原因拒绝", False, None), "error", "error", True, None, None,
+         usage_dict, [], [], (UserMessage("probe input"),), "模型以安全原因拒绝", True, False),
+        "错误终态不产生助手或工具且保留用量",
+    )
+    checked += _expect_value(
+        (len(out["model_errors"]), len(out["model_usage"]), usage_record["provider"],
+         usage_record["model"], usage_record["stopReason"], usage_record["usage"],
+         usage_record["eligible"], totals["requests"], totals["verifiedRequests"],
+         totals["promptTokens"], totals["uncachedInputTokens"], totals["outputTokens"],
+         totals["cacheReadTokens"], totals["cacheWriteTokens"]),
+        (1, 1, "openai", "probe-model", "error", usage_dict, False,
+         1, 1, 100, 97, 20, 3, None),
+        "错误终态用量进入持久化与汇总",
+    )
+    checked += _expect_value(
+        ("probe_search" not in out["dumped"], "call-error" not in out["dumped"],
+         "不应写入" not in out["dumped"]),
+        (True, True, True), "错误终态不持久化响应内容",
+    )
+
+    # 终态存在但 provider 未上报 usage：写一条 usage=null 的 model_usage，不伪造为 0。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="error", reason="error", error="模型以安全原因拒绝",
+                    message=AssistantMessage(stop_reason="error")),
+    ], provider_name="anthropic")
+    attempt = out["attempts"][0]
+    usage_record = out["model_usage"][0]
+    totals = out["usage"]["totals"]
+    checked += _expect_value(
+        (attempt["provider"], attempt["result"], attempt["stopReason"], "usage" in attempt,
+         usage_record["provider"], usage_record["stopReason"], usage_record["usage"],
+         usage_record["eligible"], len(out["model_usage"]), totals["requests"],
+         totals["verifiedRequests"], totals["unverifiedRequests"],
+         totals["unreportedRequests"], totals["unverifiedReasons"]),
+        ("anthropic", "error", "error", False, "anthropic", "error", None, False,
+         1, 1, 0, 1, 1, {"missing": 1}),
+        "错误终态缺失用量保持 None 并记未上报",
+    )
+
+    for label, value, raw, reason in (
+        ("显式零", Usage(), {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+                             "reasoning": None}, "zero"),
+        ("负数", Usage(input=-1, output=2),
+         {"input": -1, "output": 2, "cache_read": 0, "cache_write": 0, "reasoning": None},
+         "negative"),
+    ):
+        out = _stream_case(lambda value=value: [
+            StreamEvent(type="start"),
+            StreamEvent(type="error", reason="error", error="错误终态",
+                        message=AssistantMessage(stop_reason="error", usage=value)),
+        ])
+        record = out["model_usage"][0]
+        totals = out["usage"]["totals"]
+        checked += _expect_value(
+            (record["usage"], record["eligible"], totals["unverifiedRequests"],
+             totals["unreportedRequests"], totals["unverifiedReasons"]),
+            (raw, False, 1, 0, {reason: 1}), f"错误终态{label}用量保留原值",
+        )
+
+    # 纯裸错误没有 provider 终态：不写 model_usage。
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="error", reason="error", error="传输失败"),
+    ])
+    attempt = out["attempts"][0]
+    checked += _expect_value(
+        (attempt["result"], attempt["stopReason"], "usage" in attempt, len(out["model_usage"]),
+         out["usage"]["totals"]["requests"], len(out["model_errors"])),
+        ("error", None, False, 0, 0, 1), "裸错误不伪造用量",
+    )
+
+    # 已输出文本后收到错误终态：助手条目保持 failed，usage 仍进入 model_usage。
+    visible_usage = Usage(input=11, output=2)
+    visible_dict = {"input": 11, "output": 2, "cache_read": 0, "cache_write": 0,
+                    "reasoning": None}
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="text_delta", content_index=0, delta="visible"),
+        StreamEvent(type="error", reason="error", error="输出后失败",
+                    message=AssistantMessage(blocks=(TextBlock(text="visible"),),
+                                             stop_reason="error", usage=visible_usage)),
+    ])
+    item = next(entry for entry in out["items"] if entry.get("kind") == "agentMessage")
+    attempt = out["attempts"][0]
+    usage_record = out["model_usage"][0]
+    checked += _expect_value(
+        (out["result"][1], attempt["result"], attempt["stopReason"], attempt["outputObserved"],
+         attempt["assistantItemId"] == out["result"][3], item.get("status"), item.get("text"),
+         usage_record["usage"], usage_record["eligible"],
+         out["model_errors"][0]["outputObserved"]),
+        ("输出后失败", "error", "error", True, True, "failed", "visible",
+         visible_dict, False, True),
+        "输出后错误终态保留失败条目与用量",
+    )
+
+    # 自动重试后最终错误：两次尝试都保留，只有最终错误终态的 usage 进入 model_usage。
+    retry_usage = Usage(input=9, output=2)
+    retry_dict = {"input": 9, "output": 2, "cache_read": 0, "cache_write": 0, "reasoning": None}
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="retry_start", attempt=2, max_attempts=2, delay_ms=0,
+                    error="first failure"),
+        StreamEvent(type="retry_end", attempt=2, reason="error", error="terminal failure"),
+        StreamEvent(type="error", reason="error", error="terminal failure",
+                    message=AssistantMessage(stop_reason="error", usage=retry_usage)),
+    ])
+    checked += _expect_value(
+        (len(out["attempts"]), [item["result"] for item in out["attempts"]],
+         "usage" in out["attempts"][0], out["attempts"][1]["usage"],
+         len(out["model_usage"]), out["model_usage"][0]["usage"],
+         out["usage"]["totals"]["requests"]),
+        (2, ["retry", "error"], False, retry_dict, 1, retry_dict, 1),
+        "重试后的错误终态仍写入用量",
+    )
+
+    # 上下文超限错误终态仍保留恢复资格，不因终态消息被误判为已有助手输出。
+    overflow_usage = Usage(input=50, output=1)
+    overflow_dict = {"input": 50, "output": 1, "cache_read": 0, "cache_write": 0,
+                     "reasoning": None}
+    out = _stream_case(lambda: [
+        StreamEvent(type="start"),
+        StreamEvent(type="error", reason="error", error="模型上下文窗口已超出",
+                    error_info=ModelErrorInfo(provider="openai", source="stream_error",
+                                              code="CONTEXT_OVERFLOW", retryable=False),
+                    message=AssistantMessage(stop_reason="error", usage=overflow_usage)),
+    ])
+    error_record = out["model_errors"][0]
+    checked += _expect_value(
+        (error_record["contextRecoveryEligible"], error_record["errorInfo"]["code"],
+         out["model_usage"][0]["eligible"], out["model_usage"][0]["usage"], out["result"][1]),
+        (True, "CONTEXT_OVERFLOW", False, overflow_dict, "模型上下文窗口已超出"),
+        "错误终态不改变上下文恢复资格",
+    )
+
+    # 完整回合：两家 provider 的错误终态都不得生成工具批次或执行 handler。
+    schema = canonical_schema({
+        "type": "object", "properties": {"keyword": {"type": "string"}},
+        "required": ["keyword"], "additionalProperties": False})
+    spec = ToolSpec(name="probe_search", description="probe", input_schema=json.loads(schema))
+    for provider_name in ("openai", "anthropic"):
+        handler_calls = []
+        run_usage = Usage(input=100, output=20)
+        run_dict = {"input": 100, "output": 20, "cache_read": 0, "cache_write": 0,
+                    "reasoning": None}
+        run_call = ToolCallBlock(id="run-error-call", name="probe_search",
+                                 arguments={"keyword": "x"})
+        provider = _ScriptedProvider(lambda run_call=run_call, run_usage=run_usage: [
+            StreamEvent(type="start"),
+            StreamEvent(type="toolcall_end", content_index=0, tool_call=run_call),
+            StreamEvent(type="error", reason="error", error="provider refused",
+                        message=AssistantMessage(blocks=(run_call, TextBlock(text="不应执行")),
+                                                 stop_reason="error", usage=run_usage)),
+        ])
+
+        def handler(bridge, arguments):
+            handler_calls.append(dict(arguments))
+            return ToolResult(ok=True, command="probe_search", data={"echo": arguments})
+
+        with TemporaryDirectory() as directory:
+            store, thread_id, runner = _runner(
+                directory, provider, handlers={"probe_search": handler}, tools=(spec,),
+                provider_name=provider_name)
+            try:
+                status = runner.run(thread_id, threading.Event())
+                entries = store.read_entries(thread_id)
+                items = store.read_items(thread_id)
+                history = runner.history(thread_id)
+            finally:
+                store.close()
+        model_attempts = [entry["payload"] for entry in entries
+                          if entry.get("type") == "model_attempt"]
+        model_usage = [entry["payload"] for entry in entries
+                       if entry.get("type") == "model_usage"]
+        model_errors = [entry["payload"] for entry in entries
+                        if entry.get("type") == "model_error"]
+        tool_batches = [entry for entry in entries if entry.get("type") == "tool_batch"]
+        tool_items = [item for item in items if item.get("kind") == "toolCall"]
+        checked += _expect_value(
+            (status, len(provider.requests), handler_calls, tool_batches, tool_items,
+             any(isinstance(message, AssistantMessage) and message.tool_calls()
+                 for message in history),
+             len(model_attempts), model_attempts[0]["provider"],
+             model_attempts[0]["result"], model_attempts[0]["stopReason"],
+             model_attempts[0]["usage"], len(model_errors), model_errors[0]["message"],
+             len(model_usage), model_usage[0]["provider"], model_usage[0]["stopReason"],
+             model_usage[0]["usage"], model_usage[0]["eligible"],
+             summarize_usage(entries)["totals"]["requests"]),
+            ("error", 1, [], [], [], False, 1, provider_name, "error", "error", run_dict,
+             1, "provider refused", 1, provider_name, "error", run_dict, False, 1),
+            f"完整回合{provider_name}错误终态不执行工具",
+        )
+    return checked
 
 
 def _run_turn(tool_name: str):
@@ -2359,6 +2598,13 @@ def check_turn_stream() -> int:
     )
     # 并行路径正常返回即已接管本批；只有首桥不可用的 _ParallelUnavailable 才允许回退串行。
     checked += _ordered(PARALLEL_ORDER, module, MODULE)
+
+    # 错误终态消息只能进入 terminal_message；不得赋给 assistant 而触发工具执行或历史写入。
+    error_start = module.index('elif event.type == "error":')
+    error_branch = module[error_start:module.index("break", error_start)]
+    if "assistant =" in error_branch or "terminal_message = AssistantMessage(" not in error_branch:
+        raise ValueError(f"{MODULE} 的错误终态消息必须与 assistant 隔离并保留为 terminal_message")
+    checked += 1
     # 反向断言：不得把未确认结果标成完成、不得让截断响应执行工具、不得回显原始异常。
     if '"status": "completed" if interrupted' in module:
         raise ValueError(f"{MODULE} 的终态必须在中断 / 错误 / 截断时为 failed")
@@ -2392,7 +2638,7 @@ def check_turn_stream() -> int:
         raise ValueError(f"{MODULE} 的摘要裁剪必须保留尾部并钳制零 / 负尾部预算")
     if "ThreadPoolExecutor" in module or "concurrent.futures" in module:
         raise ValueError(f"{MODULE} 的并行工具 worker 不得交给解释器退出时全局 join 的 ThreadPoolExecutor")
-    total = (checked + 2 + _behavior_checks() + _attempt_behavior() + _tool_name_behavior()
+    total = (checked + 2 + _behavior_checks() + _attempt_behavior() + _error_terminal_behavior() + _tool_name_behavior()
              + _retry_redaction_behavior() + _prefix_behavior() + _parallel_behavior()
              + _parallel_behavior_checks() + _tool_batch_predicate_behavior()
              + _tool_batch_behavior())

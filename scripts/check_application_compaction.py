@@ -34,7 +34,7 @@ import boss_harness.session as session_module  # noqa: E402
 from boss_harness.application import ApplicationService, _CompactionFailure  # noqa: E402
 from boss_harness.models.capabilities import ModelCapabilities, ModelCatalog  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
-from boss_harness.models.types import AssistantMessage, StreamEvent, TextBlock  # noqa: E402
+from boss_harness.models.types import AssistantMessage, StreamEvent, TextBlock, Usage  # noqa: E402
 from boss_harness.rpc import JsonRpcServer, RpcError  # noqa: E402
 from boss_harness.session import Entry  # noqa: E402
 
@@ -142,6 +142,9 @@ COMPACTION_MATERIAL = (
     "source_fits=lambda text: summary_source_fits_request_limit(text, config, capabilities))",
 )
 STREAM = (
+    "if isinstance(event.message, AssistantMessage):",
+    "assistant = AssistantMessage(",
+    'blocks=(), stop_reason="error", usage=event.message.usage)',
     '        if assistant.stop_reason != "stop":',
     "        if tool_event or assistant.tool_calls():",
     "        summary = assistant.text().strip()",
@@ -382,6 +385,17 @@ class _SummaryProvider:
         return iter((StreamEvent(type="done", message=self.message),))
 
 
+class _ErrorSummaryProvider:
+    """只发布一条 error 事件的最小 provider；终态消息仅用于携带 usage。"""
+
+    def __init__(self, message: AssistantMessage | None) -> None:
+        self.message = message
+
+    def stream(self, request):
+        return iter((StreamEvent(type="error", reason="error", error="摘要模型失败",
+                                 message=self.message),))
+
+
 class _RecordingSummaryProvider(_SummaryProvider):
     def __init__(self, text: str) -> None:
         super().__init__(text)
@@ -405,6 +419,15 @@ def _stream_call(text: str, *, limit: int = 32_000, stop_reason: str = "stop") -
     # _stream_compaction 不读取实例状态：用占位 self 直接驱动真实校验路径。
     return ApplicationService._stream_compaction(
         object(), _SummaryProvider(text, stop_reason), None, threading.Event(), character_limit=limit)
+
+
+def _stream_error_call(message: AssistantMessage | None) -> _CompactionFailure:
+    try:
+        ApplicationService._stream_compaction(
+            object(), _ErrorSummaryProvider(message), None, threading.Event(), character_limit=32_000)
+    except _CompactionFailure as error:
+        return error
+    raise ValueError("压缩摘要流行为变化 错误终态：期望 COMPACTION_PROVIDER_ERROR，实际未抛出")
 
 
 def _expect_stream_failure(call, code: str, label: str) -> int:
@@ -435,6 +458,32 @@ def _stream_checks() -> int:
                                       "COMPACTION_TOO_LARGE", "超长拒绝")
     checked += _expect_stream_failure(lambda: _stream_call("用户已确认岗位。", stop_reason="length"),
                                       "COMPACTION_INVALID_STOP_REASON", "非正常停止拒绝")
+    usage_error = _stream_error_call(AssistantMessage(
+        blocks=(TextBlock(text="不应提交"),), stop_reason="error",
+        usage=Usage(input=100, output=20, cache_read=3, cache_write=4)))
+    checked += _expect_value(
+        (usage_error.code, usage_error.assistant.stop_reason, usage_error.assistant.blocks,
+         usage_error.assistant.usage),
+        ("COMPACTION_PROVIDER_ERROR", "error", (),
+         Usage(input=100, output=20, cache_read=3, cache_write=4)),
+        "摘要错误终态保留用量并清空内容",
+    )
+    zero_error = _stream_error_call(AssistantMessage(
+        blocks=(TextBlock(text="不应提交"),), stop_reason="error", usage=Usage()))
+    checked += _expect_value(
+        (zero_error.code, zero_error.assistant.blocks, zero_error.assistant.usage),
+        ("COMPACTION_PROVIDER_ERROR", (), Usage()),
+        "摘要错误终态显式零用量不当作缺失",
+    )
+    no_usage_error = _stream_error_call(AssistantMessage(stop_reason="error"))
+    checked += _expect_value(
+        (no_usage_error.code, no_usage_error.assistant.stop_reason,
+         no_usage_error.assistant.blocks, no_usage_error.assistant.usage),
+        ("COMPACTION_PROVIDER_ERROR", "error", (), None), "摘要错误终态缺用量时不伪造",
+    )
+    bare_error = _stream_error_call(None)
+    checked += _expect_value((bare_error.code, bare_error.assistant),
+                             ("COMPACTION_PROVIDER_ERROR", None), "摘要错误无终态消息不写用量")
     return checked
 
 
@@ -870,6 +919,76 @@ def _end_to_end_checks() -> int:
                 "请求上限触发端到端确定性投影")
         finally:
             service.close()
+
+    for label, message, raw_usage in (
+        ("带用量", AssistantMessage(
+            blocks=(TextBlock(text="不应提交"),), stop_reason="error",
+            usage=Usage(input=100, output=20, cache_read=3)),
+         {"input": 100, "output": 20, "cache_read": 3, "cache_write": 0, "reasoning": None}),
+        ("缺用量", AssistantMessage(stop_reason="error"), None),
+        ("无终态", None, None),
+    ):
+        with TemporaryDirectory() as directory, _clean_environment():
+            workspace = _Workspace(directory)
+
+            def factory(config, message=message):
+                return _ErrorSummaryProvider(message)
+
+            with patch("boss_harness.application.has_anthropic_credential", return_value=False):
+                service = workspace.service(
+                    config=ModelConfig(provider="openai", model="summary-demo"),
+                    provider_factory=factory)
+            try:
+                thread_id = service.on_thread_start({})["thread"]["id"]
+                service.sessions.record_turn(thread_id, "turn-1", "completed")
+                service.sessions.append(thread_id, Entry(type="item", payload={
+                    "kind": "toolCall", "toolName": "boss_job_search",
+                    "status": "completed", "executionState": "completed", "turnId": "turn-1",
+                    "result": {"ok": True, "data": "待摘要材料"}}))
+                job_id, alive, status = _start_and_wait(service, thread_id)
+                entries = service.sessions.read_entries(thread_id)
+                usage_view = service.on_thread_usage_read({"threadId": thread_id})
+            finally:
+                service.close()
+            summary_usage = [entry["payload"] for entry in entries
+                             if entry.get("type") == "context_summary_usage"]
+            checkpoints = [entry for entry in entries
+                           if entry.get("type") == "context_checkpoint"]
+            summary_tasks = usage_view["summaryTasks"]
+            if message is None:
+                checked += _expect_value(
+                    (alive, status.get("status"), status.get("code"), summary_usage,
+                     checkpoints, summary_tasks["requests"], usage_view["totals"]["requests"]),
+                    (False, "failed", "COMPACTION_PROVIDER_ERROR", [], [], 0, 0),
+                    f"摘要错误终态 {label} 不写用量")
+                continue
+            record = summary_usage[0] if summary_usage else {}
+            checked += _expect_value(
+                (alive, status.get("status"), status.get("code"), len(summary_usage),
+                 len(checkpoints), record.get("jobId") == job_id, record.get("usage"),
+                 record.get("stopReason"), record.get("eligible"), record.get("rejectedCode"),
+                 isinstance(record.get("requestFingerprint"), str)
+                 and len(record["requestFingerprint"]) == 64, record.get("fragmentIndex")),
+                (False, "failed", "COMPACTION_PROVIDER_ERROR", 1, 0, True, raw_usage,
+                 "error", False, "COMPACTION_PROVIDER_ERROR", True, 1),
+                f"摘要错误终态 {label} 持久化")
+            if raw_usage is None:
+                checked += _expect_value(
+                    (summary_tasks["requests"], summary_tasks["verifiedRequests"],
+                     summary_tasks["unverifiedRequests"], summary_tasks["unreportedRequests"],
+                     summary_tasks["unverifiedReasons"], usage_view["totals"]["requests"],
+                     usage_view["totals"]["unreportedRequests"]),
+                    (1, 0, 1, 1, {"missing": 1}, 1, 1),
+                    f"摘要错误终态 {label} 汇总未上报")
+            else:
+                checked += _expect_value(
+                    (summary_tasks["requests"], summary_tasks["verifiedRequests"],
+                     summary_tasks["unverifiedRequests"], summary_tasks["promptTokens"],
+                     summary_tasks["outputTokens"], summary_tasks["cacheReadTokens"],
+                     summary_tasks["cacheWriteTokens"], usage_view["totals"]["requests"],
+                     usage_view["totals"]["promptTokens"], usage_view["totals"]["outputTokens"]),
+                    (1, 1, 0, 100, 20, 3, None, 1, 100, 20),
+                    f"摘要错误终态 {label} 计入汇总")
     return checked
 
 
