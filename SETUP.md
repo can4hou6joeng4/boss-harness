@@ -33,7 +33,7 @@ npm ci
 npx install-electron --no
 ```
 
-`npx install-electron --no` 会联网下载并校验 Electron 运行时；失败时按[本地验证与构建](CONTRIBUTING.md#本地验证与构建)的说明重试，不要跳过这一步。
+`npx install-electron --no` 会联网下载并校验 Electron 运行时，不要跳过这一步。失败时只允许一种重试：瞬时网络错误（超时、DNS 解析失败、连接中断）在网络恢复后重试同一命令一次；校验和不匹配、平台或架构不支持、权限或磁盘不足、重试后仍失败时停止，把原始错误交给用户，不要跳过下载、关闭校验或改用非官方来源。安装成功后运行 `npx electron --version` 最低验证，输出必须与锁文件锁定的 Electron 版本一致（当前 45.7.0）。完整分类与停止条件见[本地验证与构建](CONTRIBUTING.md#本地验证与构建)。
 
 ## 3. 运行本地配置自检
 

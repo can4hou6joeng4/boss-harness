@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""核对安装指南：工具链、安装、自检与启动命令，以及最低版本要求。
+"""核对安装指南：工具链、安装、自检与启动命令、最低版本要求与 Electron 安装失败口径。
 
 SETUP.md 会被直接交给编码 Agent 执行。这里锁定命令与版本要求：工具链核对、内核与
 桌面依赖安装、`--check` 自检与禁用模型的桌面启动命令必须原样保留；最低版本要求从
 `package.json` 的 engines.node 与 `harness/pyproject.toml` 的 requires-python 推导，
 文档中的「需要 X 或更高」必须与元数据一致；安全约定（不碰凭据、不执行平台写操作）
-与 macOS 最低版本也必须保留；文件不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则。
+与 macOS 最低版本也必须保留；Electron 运行时安装失败的重试与停止口径（仅瞬时网络错误
+重试一次、其余类别与再失败即停止、禁止跳过下载 / 关闭校验 / 改用非官方来源、安装成功后
+`npx electron --version` 最低验证）同样锁定；文件不得含本机绝对路径。行为侧用合成
+Markdown 核对每条规则。
 """
 
 from __future__ import annotations
@@ -39,6 +42,11 @@ SETUP_PHRASES = (
     "不执行招聘平台写操作",
     "不读取、不回显、不写入任何凭据",
 )
+ELECTRON_RETRY = "瞬时网络错误（超时、DNS 解析失败、连接中断）在网络恢复后重试同一命令一次"
+ELECTRON_STOP = "校验和不匹配、平台或架构不支持、权限或磁盘不足、重试后仍失败时停止，把原始错误交给用户"
+ELECTRON_NO_BYPASS = "不要跳过下载、关闭校验或改用非官方来源"
+ELECTRON_VERIFY = ("`npx electron --version` 最低验证",
+                   "输出必须与锁文件锁定的 Electron 版本一致")
 MACOS_MINIMUM = "桌面最低要求 macOS 13"
 
 
@@ -83,6 +91,8 @@ def _setup_problems(text: str, node: str, python: str) -> list[str]:
     found += _missing(text, SETUP_PHRASES, "安全约定")
     found += _missing(text, (f"需要 {node} 或更高", f"需要 {python} 或更高"), "版本要求")
     found += _missing(text, (MACOS_MINIMUM,), "平台要求")
+    found += _missing(text, (ELECTRON_RETRY, ELECTRON_STOP, ELECTRON_NO_BYPASS), "Electron 失败口径")
+    found += _missing(text, ELECTRON_VERIFY, "Electron 最低验证")
     return found
 
 
@@ -97,14 +107,15 @@ def _check_structures() -> int:
     problems = _setup_problems(_read(SETUP, lambda value: value), node, python)
     if problems:
         raise ValueError("安装指南变化：" + "；".join(problems))
-    return (1 + len(SETUP_COMMANDS) + len(SETUP_PHRASES) + 2 + 1)
+    return (1 + len(SETUP_COMMANDS) + len(SETUP_PHRASES) + 2 + 1 + 3 + 2)
 
 
 def _clean_setup() -> str:
     commands = "\n".join(f"    {command}" for command in SETUP_COMMANDS)
     phrases = "\n".join(f"- {phrase}" for phrase in SETUP_PHRASES)
+    electron = " ".join((ELECTRON_RETRY, ELECTRON_STOP, ELECTRON_NO_BYPASS, *ELECTRON_VERIFY))
     return (f"# 安装\n\n```sh\n{commands}\n```\n\n{phrases}\n\n"
-            f"需要 24 或更高\n需要 3.10 或更高\n{MACOS_MINIMUM}\n")
+            f"{electron}\n\n需要 24 或更高\n需要 3.10 或更高\n{MACOS_MINIMUM}\n")
 
 
 def _expect_count(found: int, expected: int, label: str) -> int:
@@ -131,6 +142,10 @@ def _check_behaviors() -> int:
         checked += _expect_count(
             len(_setup_problems(_clean_setup().replace(phrase, ""), "24", "3.10")),
             1, f"缺少安全约定 {phrase}")
+    for phrase in (ELECTRON_RETRY, ELECTRON_STOP, ELECTRON_NO_BYPASS, *ELECTRON_VERIFY):
+        checked += _expect_count(
+            len(_setup_problems(_clean_setup().replace(phrase, ""), "24", "3.10")),
+            1, f"缺少 Electron 失败口径 {phrase}")
     checked += _expect_count(
         len(_setup_problems(_clean_setup().replace(MACOS_MINIMUM, ""), "24", "3.10")),
         1, "缺少平台要求")
