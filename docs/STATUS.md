@@ -2,19 +2,19 @@
 
 本页说明 BOSS Harness 当前可核实的能力、尚未完成的范围与不承诺的事项。版本号以根 [package.json](../package.json) 和 [CHANGELOG](../CHANGELOG.md) 为准；实际发布以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。
 
-> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1374`; its tag, release notes and downloadable asset hashes were checked on 2026-12-21. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
+> **English summary**: `main` is the development branch. The latest published prerelease is `v0.2.0-rc.1401`; its tag, release notes and downloadable asset hashes were checked on 2026-12-21. Later source candidates on `main` have not been published. The desktop is built from source and has no standalone installer. npm / PyPI publishing, real-model and real-platform acceptance, and signed installers remain pending. See the [English overview](../README.md#english-overview) for architecture and setup.
 
 ## 发布状态
 
 - `main` 是开发分支，源码候选号随合并推进，不等同于已发布版本。
-- 截至 2026-12-21，最新实际预发布为 [`v0.2.0-rc.1374`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1374)。桌面从源码构建，尚无独立安装包或签名发行。
-- 本次自上一实际预发布 [`v0.2.0-rc.1366`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1366)（提交 `87c8e00e73443b52de156d1ae9bd0b479a871a0e`）聚合 `rc.1369`–`rc.1373` 共 5 次用户可见源码合入：`rc.1369` 握手失败不再提前提交连接状态，被拒绝握手保持 `cold` 且同一连接可修正后重试；`rc.1370` 变更审阅与分支目标补齐程序化选中态与可区分可访问名称；`rc.1371` 发布 CI 固定 Python 发布工具链并在 `build-info.json` 记录解析版本防漂移；`rc.1372` 依赖审查启用许可证策略阻断，名单外许可证默认拒绝；`rc.1373` 首桥创建期间取消不再重复写入工具事件，并行批次接管判定改以独立 `parallel_handled` 标记。`rc.1367` 为上一发布状态同步、`rc.1368` 未使用，均不计入。远程 annotated tag（对象 `8109e7c494b840667c9f5b224b06e8e93319a2c5`）指向发布提交 `9c84e1d0527d63c4ef34aa850e82dbf592ab823f`；发布准备见 [PR #4958](https://github.com/can4hou6joeng4/boss-harness/pull/4958)，发布提交主干 Build 与 update-pip-graph 均成功。
+- 截至 2026-12-21，最新实际预发布为 [`v0.2.0-rc.1401`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1401)。桌面从源码构建，尚无独立安装包或签名发行。
+- 本次自上一实际预发布 [`v0.2.0-rc.1374`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1374)（提交 `9c84e1d0527d63c4ef34aa850e82dbf592ab823f`）聚合 `rc.1384`–`rc.1400` 共 6 次用户可见源码合入：`rc.1384` 双向审批请求登记后复查已裁决状态（[Issue #4805](https://github.com/can4hou6joeng4/boss-harness/issues/4805)）；`rc.1389` 退出等待期间禁止重建主窗口或登记新宿主（[Issue #4801](https://github.com/can4hou6joeng4/boss-harness/issues/4801)）；`rc.1393` 补齐任务模式、资料库筛选与工具目录的读屏状态（[Issue #4778](https://github.com/can4hou6joeng4/boss-harness/issues/4778)）；`rc.1396` 补齐桌面事件式 IPC 的 AST 安全门禁（[Issue #4879](https://github.com/can4hou6joeng4/boss-harness/issues/4879)）；`rc.1399` 统一 Anthropic 529 公开诊断与自动重试（[Issue #4839](https://github.com/can4hou6joeng4/boss-harness/issues/4839)）；`rc.1400` 清理、删除与失败回退后按实际对象维护附件配额（[Issue #4767](https://github.com/can4hou6joeng4/boss-harness/issues/4767)）。`rc.1387` 为上一发布状态同步，不计入。远程 annotated tag（对象 `5169fba359b69e0e3f1f710b10377c0abeb7a138`）指向发布提交 `35243d29d3e010eb1e225050ba4b0988c1e1756e`；发布准备见 [PR #4960](https://github.com/can4hou6joeng4/boss-harness/pull/4960)，发布提交主干 Build 与 update-pip-graph 均成功。
 - 2026-12-21 从 GitHub Release 重新下载四项资产，以下为实测 SHA-256，与 GitHub 预发布资产摘要及 Release 记录一致（`isDraft=false`、`isPrerelease=true`、`isLatest=false`）：
-  - `boss_harness-0.2.0rc1374-py3-none-any.whl`（469409 字节）：`f829360e799499606f8fd5e620a0c56c501df03cc61975699c5085fd3ccede74`。
-  - `boss_harness-0.2.0rc1374.tar.gz`（427552 字节）：`51fffccc61a62fcb730a90d02a827841bc6a16b7977cc3a9c7633608f41c4136`。
-  - `build-info.json`：记录 `schemaVersion: 2`、`sourceCommit: 9c84e1d0527d63c4ef34aa850e82dbf592ab823f` 与发布工具链固定解析出的 `pythonVersion`（防漂移，由发布 CI 写入）。
+  - `boss_harness-0.2.0rc1401-py3-none-any.whl`（472129 字节）：`d505157f929aa55caab6aa8b61ad88383194695f195a12f322111fe8ef055229`。
+  - `boss_harness-0.2.0rc1401.tar.gz`（430182 字节）：`014da2c28b5e3f35289deea4f76de600d19dd1f546e287b45e70c32dc27e3786`。
+  - `build-info.json`：记录 `schemaVersion: 2`、`sourceCommit: 35243d29d3e010eb1e225050ba4b0988c1e1756e` 与发布工具链固定解析出的 `pythonVersion`（防漂移，由发布 CI 写入）。
   - `SHA256SUMS.txt`：与前两项资产的官方摘要一并上传。
-- 远程四项资产回下载后，`shasum -a 256 -c SHA256SUMS.txt` 全部通过；wheel 与 sdist 分别在全新 Python 3.12 隔离环境安装，均报告 `boss-harness 0.2.0rc1374`，执行 `--check --provider none --format json` 返回 `ok=true`。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收；`--provider none` 不代表禁止招聘 CLI 或平台网络，npm / PyPI 发布与第三方社区发送未执行。
+- 远程四项资产回下载后，`shasum -a 256 -c SHA256SUMS.txt` 全部通过；wheel 与 sdist 分别在全新 Python 3.12 隔离 HOME 安装，均报告 `boss-harness 0.2.0rc1401`，执行 `--check --provider none --format json` 返回 `ok=true`。本次未重新执行真实 Electron 桌面交互、真实模型、真实招聘 CLI、真实平台、Windows / Linux 整机或独立安装包验收；`--provider none` 不代表禁止招聘 CLI 或平台网络，npm / PyPI 发布与第三方社区发送未执行。
 - 本次预发布后候选阈值重置为 0/5，后续准备见 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)。
 - Python wheel / sdist 可构建并隔离安装，但尚未发布到 npm 或 PyPI。
 - 社区介绍草稿保存在 [Issue #2312](https://github.com/can4hou6joeng4/boss-harness/issues/2312)，尚未向外部渠道发送；发送目标与正文按[对外介绍](../RELEASING.md#对外介绍)的规则单独确认。
