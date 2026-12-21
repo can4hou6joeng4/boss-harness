@@ -90,7 +90,12 @@ if mode == "argv":
 elif mode == "env":
     print(json.dumps(envelope(data={
         "literal": os.environ.get("BOSS_MCP_LITERAL_ARGV"),
-    })))
+        "pythonioencoding": os.environ.get("PYTHONIOENCODING"),
+        "pythonutf8": os.environ.get("PYTHONUTF8"),
+        "stdout_encoding": sys.stdout.encoding,
+        "probe": os.environ.get("BOSS_HARNESS_PROBE"),
+        "note": "中文",
+    }), ensure_ascii=False))
 elif mode == "sleep":
     time.sleep(30)
 elif mode == "overflow":
@@ -285,12 +290,13 @@ REDACT_ENVELOPE = (
 )
 CHILD_ENV = (
     'MCP_LITERAL_ARGV_ENV = "BOSS_MCP_LITERAL_ARGV"',
-    "def _child_env(windows: bool | None = None) -> dict[str, str] | None:",
+    "def _child_env(windows: bool | None = None) -> dict[str, str]:",
     "if windows is None:",
     'windows = os.name == "nt"',
-    "if not windows:",
-    "return None",
-    'return {**os.environ, MCP_LITERAL_ARGV_ENV: "1"}',
+    'child_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}',
+    "if windows:",
+    'child_env[MCP_LITERAL_ARGV_ENV] = "1"',
+    "return child_env",
 )
 TERMINATE = (
     "def _terminate(proc: subprocess.Popen, deadline: float | None = None) -> bool:",
@@ -650,33 +656,81 @@ def _argv_checks(probe: _Probe) -> int:
 
 
 def _child_env_checks(probe: _Probe) -> int:
-    checked = _expect_value(
-        boss_cli._child_env(windows=False), None, "非 Windows 不设置字面量参数环境")
-    with patch.dict(os.environ, {"BOSS_HARNESS_PROBE": "keep", boss_cli.MCP_LITERAL_ARGV_ENV: "0"}):
-        child_env = boss_cli._child_env(windows=True)
-        copied = child_env if isinstance(child_env, dict) else {}
+    checked = 0
+    with patch.dict(os.environ, {
+        "PYTHONIOENCODING": "cp936", "PYTHONUTF8": "0",
+        "BOSS_HARNESS_PROBE": "keep", boss_cli.MCP_LITERAL_ARGV_ENV: "0",
+    }):
+        posix_env = boss_cli._child_env(windows=False)
+        win_env = boss_cli._child_env(windows=True)
         checked += _expect_value(
-            (type(child_env), child_env is not os.environ, copied.get("BOSS_HARNESS_PROBE"),
-             copied.get(boss_cli.MCP_LITERAL_ARGV_ENV)),
-            (dict, True, "keep", "1"), "Windows 字面量参数环境")
-        if isinstance(child_env, dict):
-            child_env["BOSS_HARNESS_PROBE"] = "changed"
+            (type(posix_env), posix_env is not os.environ,
+             posix_env.get("PYTHONIOENCODING"), posix_env.get("PYTHONUTF8"),
+             posix_env.get("BOSS_HARNESS_PROBE"), posix_env.get(boss_cli.MCP_LITERAL_ARGV_ENV)),
+            (dict, True, "utf-8", "0", "keep", "0"),
+            "非 Windows 复制环境并只覆盖 UTF-8 编码设置",
+        )
         checked += _expect_value(
-            (os.environ.get("BOSS_HARNESS_PROBE"), os.environ.get(boss_cli.MCP_LITERAL_ARGV_ENV)),
-            ("keep", "0"), "Windows 字面量参数环境不修改原环境")
+            (type(win_env), win_env is not os.environ,
+             win_env.get("PYTHONIOENCODING"), win_env.get("PYTHONUTF8"),
+             win_env.get("BOSS_HARNESS_PROBE"), win_env.get(boss_cli.MCP_LITERAL_ARGV_ENV)),
+            (dict, True, "utf-8", "0", "keep", "1"),
+            "Windows 覆盖 cp936 并保留其他环境与字面量标记",
+        )
+        posix_env["BOSS_HARNESS_PROBE"] = "changed"
+        win_env["BOSS_HARNESS_PROBE"] = "changed"
+        checked += _expect_value(
+            (os.environ.get("PYTHONIOENCODING"), os.environ.get("PYTHONUTF8"),
+             os.environ.get("BOSS_HARNESS_PROBE"), os.environ.get(boss_cli.MCP_LITERAL_ARGV_ENV)),
+            ("cp936", "0", "keep", "0"), "子进程环境副本不修改原环境")
 
-    tool = probe.tool()
-    with patch.object(
-        boss_cli,
-        "_child_env",
-        side_effect=lambda: {**os.environ, boss_cli.MCP_LITERAL_ARGV_ENV: "1"},
-    ):
-        result = probe.call(tool, "env")
-    checked += _expect_value(
-        (result.ok, result.data),
-        (True, {"literal": "1"}),
-        "Popen 向子进程传递字面量参数环境",
-    )
+        result = probe.call(probe.tool(), "env")
+        data = result.data if isinstance(result.data, dict) else {}
+        expected_literal = "1" if os.name == "nt" else "0"
+        checked += _expect_value(
+            (result.ok, data.get("pythonioencoding"), (data.get("stdout_encoding") or "").lower(),
+             data.get("pythonutf8"), data.get("probe"), data.get("literal"), data.get("note")),
+            (True, "utf-8", "utf-8", "0", "keep", expected_literal, "中文"),
+            "cp936 父环境下 Popen 子进程以 UTF-8 输出中文并保留其他环境",
+        )
+        checked += _expect_value(
+            (os.environ.get("PYTHONIOENCODING"), os.environ.get("BOSS_HARNESS_PROBE")),
+            ("cp936", "keep"), "Popen 编码覆盖不泄漏到父环境")
+
+    with patch.dict(os.environ, {"BOSS_HARNESS_PROBE": "keep"}):
+        for name in ("PYTHONIOENCODING", "PYTHONUTF8", boss_cli.MCP_LITERAL_ARGV_ENV):
+            os.environ.pop(name, None)
+        unset_posix = boss_cli._child_env(windows=False)
+        unset_windows = boss_cli._child_env(windows=True)
+        checked += _expect_value(
+            (unset_posix.get("PYTHONIOENCODING"), unset_posix.get("PYTHONUTF8"),
+             unset_posix.get(boss_cli.MCP_LITERAL_ARGV_ENV),
+             unset_windows.get("PYTHONIOENCODING"), unset_windows.get("PYTHONUTF8"),
+             unset_windows.get(boss_cli.MCP_LITERAL_ARGV_ENV), "PYTHONIOENCODING" in os.environ),
+            ("utf-8", None, None, "utf-8", None, "1", False),
+            "未设置编码环境时仍为子进程固定 UTF-8",
+        )
+        result = probe.call(probe.tool(), "env")
+        data = result.data if isinstance(result.data, dict) else {}
+        checked += _expect_value(
+            (result.ok, data.get("pythonioencoding"), (data.get("stdout_encoding") or "").lower(),
+             data.get("probe"), data.get("note"), "PYTHONIOENCODING" in os.environ,
+             "PYTHONUTF8" in os.environ),
+            (True, "utf-8", "utf-8", "keep", "中文", False, False),
+            "未设置编码环境时 Popen 输出 UTF-8 且不写回父环境",
+        )
+
+    original_child_env = boss_cli._child_env
+    with patch.dict(os.environ, {"PYTHONIOENCODING": "cp936"}):
+        with patch.object(boss_cli, "_child_env", side_effect=lambda: original_child_env(windows=True)):
+            result = probe.call(probe.tool(), "env")
+        data = result.data if isinstance(result.data, dict) else {}
+        checked += _expect_value(
+            (result.ok, data.get("literal"), data.get("pythonioencoding"),
+             (data.get("stdout_encoding") or "").lower()),
+            (True, "1", "utf-8", "utf-8"),
+            "Popen 向子进程传递 Windows 字面量参数与 UTF-8 环境",
+        )
     return checked
 
 

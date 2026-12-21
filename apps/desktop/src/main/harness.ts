@@ -83,7 +83,7 @@ function devStateDirEnv(): Record<string, string> {
   return { BOSS_HARNESS_DIR: explicit || join(app.getPath("userData"), "harness-dev") };
 }
 
-/** 自检使用与内核相同的解释器与环境；模型配置变化后同步刷新，结论才对应同一份启动配置。 */
+/** 自检与正式内核使用同一份环境；两处都固定 UTF-8 标准流，模型配置变化后同步刷新。 */
 function startupEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
@@ -268,8 +268,12 @@ function createHost(): HarnessHostConnection {
   const python = choosePythonInterpreter(process.env.BOSS_HARNESS_PYTHON, venvPython, isExecutableFile(venvPython));
   refreshModelEnv();
   // 重连会重新 spawn 并展开这份 env；模型键用 getter 读取当前配置，保存设置后下一次
-  // 重连即生效，不需要重建宿主。未设置的键回退启动环境中的同名变量。
-  const env: NodeJS.ProcessEnv = { ...devStateDirEnv(), PYTHONPATH: resolve(repoRoot, "harness", "src"), PYTHONUNBUFFERED: "1" };
+  // 重连即生效，不需要重建宿主。未设置的键回退启动环境中的同名变量；与启动自检一样
+  // 固定 PYTHONIOENCODING，父进程的 cp936 不会覆盖内核的标准流编码。
+  const env: NodeJS.ProcessEnv = {
+    ...devStateDirEnv(), PYTHONPATH: resolve(repoRoot, "harness", "src"),
+    PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8",
+  };
   for (const key of MODEL_ENV_KEYS) {
     Object.defineProperty(env, key, { enumerable: true, configurable: true, get: () => modelEnvTarget[key] ?? process.env[key] });
   }
@@ -281,7 +285,7 @@ function createHost(): HarnessHostConnection {
     autoReconnect: { maxAttempts: 3, initialDelayMs: 500, maxDelayMs: 5_000 },
     client: { command: python, args: ["-m", "boss_harness", "--listen", "stdio://"], cwd: repoRoot, env },
   });
-  // 自检与内核共用解释器、工作目录和环境，结论才对应同一份启动配置；只额外固定输出编码。
+  // 自检与内核共用解释器、工作目录和环境，结论才对应同一份启动配置；两处都固定 UTF-8。
   const checkTarget: StartupCheckTarget = {
     command: python, args: ["-m", "boss_harness", "--check"], cwd: repoRoot,
     env: startupEnv(),
