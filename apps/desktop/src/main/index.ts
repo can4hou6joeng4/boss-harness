@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { app, BrowserWindow, screen } from "electron";
 import { createMainWindow } from "./window";
-import { attachHarness, setHarnessWindowFactory } from "./harness";
+import { attachHarness, isQuitting, setHarnessWindowFactory } from "./harness";
 import { adoptLegacyUserData, resolveUserDataProfile, USER_DATA_DIR_ENV } from "./profile";
 import { readWindowState, restoreWindowState, trackWindowState } from "./windowState";
 
@@ -27,6 +27,7 @@ if (profile.kind === "error") {
 let mainWindow: BrowserWindow | null = null;
 
 function showMainWindow(): BrowserWindow | null {
+  if (isQuitting()) return null;
   const existing = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
   if (existing) {
     if (existing.isMinimized()) existing.restore();

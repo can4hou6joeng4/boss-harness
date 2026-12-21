@@ -1,3 +1,10 @@
+## 0.2.0-rc.1389 - 2026-12-21
+
+- 退出等待期间禁止重建主窗口或登记新宿主（[Issue #4801](https://github.com/can4hou6joeng4/boss-harness/issues/4801)）：`before-quit` 在确认退出后设置不可逆的退出中状态，`showMainWindow()`、`revealWindow()`、`second-instance`、`activate` 与 `attachHarness()` 在关闭等待期间不再读取窗口状态、重建窗口或登记新宿主；重复退出请求只保留最终退出，不提前放行。`HarnessHostManager.close()` 在首个调用时同步标记关闭中并拒绝此后的 `add()`，并发或重复 `close()` 复用同一关闭 Promise，已登记宿主仍按原流程关闭与等待。正常启动、单实例激活、窗口恢复与既有退出确认不变。
+- 回归与文档：`scripts/check_quit_close.py` 增加关闭中 `add()`、并发 `close()`、退出等待期间 `second-instance` / `activate` / 通知点击 / 直接 `attachHarness()` 的行为回归，确认没有新窗口、新宿主或额外内核，旧宿主完成后才真正退出；同步 `docs/TECHNICAL_REFERENCE.md`、`docs/DESKTOP_GUIDE.md` 与 `docs/USER_GUIDE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_quit_close.py`（23 项结构、34 项行为结果）、`scripts/check_client_close.py`（7 项结构、7 项真实进程结果）、`scripts/check_desktop_security.py`（2 个 `webPreferences` 块、17 项布尔值、304 项防护）与 `npm run typecheck` 通过；仅使用本地 Electron、宿主与子进程替身以及临时目录，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1389` 和 Python `0.2.0rc1389`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1387 - 2026-12-21
 
 - 同步 `v0.2.0-rc.1374` 实际预发布状态（发布准备 [PR #4958](https://github.com/can4hou6joeng4/boss-harness/pull/4958)，滚动记录 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1366` 聚合的 5 次用户可见候选（`rc.1369`–`rc.1373`：握手失败保持 `cold` 不提前提交连接状态、变更审阅与分支目标程序化选中态、发布工具链固定并记录解析版本、依赖审查许可证策略阻断、首桥取消不重复写入工具事件）、annotated tag 对象 `8109e7c494b840667c9f5b224b06e8e93319a2c5` 与发布提交 `9c84e1d0527d63c4ef34aa850e82dbf592ab823f`、wheel 469409 字节 SHA-256 `f829360e…cede74` 与 sdist 427552 字节 SHA-256 `51fffccc…4136` 的回下载校验（`shasum -a 256 -c SHA256SUMS.txt` 全部通过）、隔离 HOME 安装后 `--check --provider none --format json` 返回 `ok=true`，以及发布提交主干 Build 与 update-pip-graph 的成功状态。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新说明。
