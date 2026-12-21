@@ -1,3 +1,10 @@
+## 0.2.0-rc.1430 - 2026-12-21
+
+- 加速源码覆盖扫描（[Issue #4779](https://github.com/can4hou6joeng4/boss-harness/issues/4779)）：`scripts/check_source_coverage.py` 此前对约 6.5MB 的检查脚本语料为每个模块名各执行一次整段正则搜索（约 300 次全量扫描），本机全量耗时中位数约 13 秒，是 Source build 中最重的单个检查之一。新增 `_bounded_find`：用 `str.find` 循环加前后字符集合判定，等价替代 `(?<![A-Za-z0-9_.-])name(?![A-Za-z0-9_])` 与 Python stem 的 `(?<![A-Za-z0-9_-])stem(?![A-Za-z0-9_])` 两类正则；保留 `_mentioned` 与 `_python_mentioned` 的全部边界语义（点分模块路径、短名不宽松匹配、前后缀相近不算覆盖），不引入缓存文件、外部服务或网络请求，不改覆盖判定语义。
+- 回归与文档：`FRAGMENTS` 自检新增 `_bounded_find` 与 `_mentioned` 两条（14 项结构），行为用例新增 `_bounded_find` 边界直测（15 项行为），`docs/TECHNICAL_REFERENCE.md` 计数与实现说明同步；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：对拍脚本在当前仓库全量语料上逐项比较新旧实现——249 个 TS 模块与 60 个 Python 模块的覆盖判定、两份未覆盖清单全部一致；同一主机同一快照全量耗时由中位数 13.06s 降至 0.38s；`scripts/check_source_coverage.py`、`check_versions.py`、`check_docs_links.py`、`check_offline_checks.py` 与 `git diff origin/main --check` 全部通过。完整 `npm run check` 交由 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1430` 和 Python `0.2.0rc1430`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1429 - 2026-12-21
 
 - 状态与发现类工具不打断重复调用提醒计数（[Issue #4744](https://github.com/can4hou6joeng4/boss-harness/issues/4744)）：此前 `LoopGuard`（`harness/src/boss_harness/loop_guard.py`）对全部工具共用一个摘要计数槽，两次相同业务调用之间只要插入一次 `boss_status`、`boss_stats` 或 `boss_list_tools`，`TurnRunner` 无条件 `observe()` 就会改变摘要并清零计数，第 3 次相同业务调用不再出现「连续以相同参数执行 3 次」的提醒；模型若在重复业务调用间反复查询状态或发现工具，循环提醒持续失效，重复无效调用继续消耗模型请求与工具调用额度。
