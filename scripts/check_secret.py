@@ -26,8 +26,9 @@ PATTERN_FRAGMENTS = (
     r'''r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"''',
     r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"''',
     r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"''',
-    r'''r"(?!(?i:bearer|basic|digest|token)(?![A-Za-z0-9_-]))"''',
-    r'''r"([A-Za-z][A-Za-z0-9_-]*)\s+[^\n]{6,}"''',
+    '_AUTH_TOKEN_CHARS = r"A-Za-z0-9!#$%&\'*+\\-.^_`|~"',
+    r'''r"(?!(?i:bearer|basic|digest|token)(?![" + _AUTH_TOKEN_CHARS + r"]))"''',
+    r'''r"([" + _AUTH_TOKEN_CHARS + r"]+)\s+[^\n]{6,}"''',
     r'''r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"''',
     r'''r"(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
     r'''r"(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"''',
@@ -94,6 +95,17 @@ PATTERN_FRAGMENTS = (
     r're.compile(r"(?i)(?<![A-Za-z0-9_])([a-z][a-z0-9+.-]*://)"',
     r'r"[^\[\]/\s:@]+:[^\[\]/\s@]+@"',
     '_REDACTED = "<redacted>"',
+    "_ASSIGNMENT_KEY = re.compile(",
+    r'''r"|authorization|proxy-authorization)"''',
+    '_ESCAPED_KEY_CHARS = frozenset(',
+    'def _escaped_quote_token(text: str, start: int)',
+    'def _escaped_value_end(',
+    'def _redact_escaped_pairs(text: str) -> tuple[str, int]:',
+    'def _redact_nested_json(text: str) -> str:',
+    '_COOKIE_KEY = re.compile(',
+    'text.startswith("u0022", cursor)',
+    'return _json_edits(text, edits), count',
+    'transformed, _ = _redact_escaped_pairs(text)',
 )
 SECRET_FRAGMENTS = (
     "class Secret:",
@@ -148,11 +160,12 @@ REDACT_FRAGMENTS = (
     '    return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"',
     "out = _PATTERNS[3].sub(_redact_cookie_header, out)",
     'out = _PATTERNS[4].sub(lambda match: f"{match.group(1)}{_REDACTED}@", out)',
-    "return out",
+    "return _redact_nested_json(out)",
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "凭据以 `Secret` 包装：`repr` / `str` 固定输出 `<redacted>`"),
-    (TECHNICAL_REFERENCE, "`redact_secrets` 先按调用方给出的原值替换（长度至少 6），再依次抹掉 Bearer / Basic / Digest / Token 及其他 token68 scheme 认证头（Digest / Token 与自定义 scheme 保留头名与 scheme，引号包裹的值整段替换并保留引号）、厂商密钥（AWS / Google / GitHub / GitLab（PAT / runner / trigger / deploy / SCIM / feed）/ npm / PyPI / HuggingFace / Groq / xAI / Perplexity / Replicate / Fireworks / Anyscale / Slack（含 app token）/ Docker / SendGrid / Terraform Cloud / Stripe（含 webhook signing secret）/ Google OAuth / DigitalOcean / Supabase / Notion / Shopify / Figma / Linear / Mailgun / Postman / PlanetScale / Doppler / Twilio / RubyGems 与 `sk-` 前缀）、独立 JWT 与 PEM 私钥块、key/token/secret/password/passphrase 赋值形式（引号值整段替换并保留引号，裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与 `~`）并保留 `%` 编码，`sha1=` / `sha256=` / `sha512=` 前缀的十六进制签名整值替换；支持下划线 / 连字符与驼峰复合键名，起始边界只排除 ASCII 字母数字）、Cookie / Set-Cookie 头（头部值以引号开头且闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号，否则整行替换到行尾）与 URL userinfo"),
+    (TECHNICAL_REFERENCE, "自定义 scheme 另外接受数字或标点首字符"),
+    (TECHNICAL_REFERENCE, "嵌套 JSON 扫描还覆盖 Authorization / Proxy-Authorization 与 Cookie 键，并按反斜杠层数线性处理任意转义层级"),
 )
 
 
@@ -300,6 +313,30 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets("Authorization: Foo short"), "Authorization: Foo short",
         "自定义 scheme 参数长度下限")
+    checked += _expect_value(
+        redact_secrets("Authorization: Custom.Scheme abcdef123456"),
+        f"Authorization: Custom.Scheme {mark}", "RFC tchar scheme 点号")
+    checked += _expect_value(
+        redact_secrets("Proxy-Authorization: SigV4+AWS.1 abcdef123456"),
+        f"Proxy-Authorization: SigV4+AWS.1 {mark}", "RFC tchar scheme 加号")
+    checked += _expect_value(
+        redact_secrets(
+            "Authorization: X~Y!Z#W$A%B&C'D*E+F.G^H_I`J|K abcdefgh"),
+        f"Authorization: X~Y!Z#W$A%B&C'D*E+F.G^H_I`J|K {mark}",
+        "RFC tchar scheme 完整字符集")
+    for scheme in ("9Scheme", "~Scheme", "-Scheme"):
+        checked += _expect_value(
+            redact_secrets(f"Authorization: {scheme} abcdefgh"),
+            f"Authorization: {scheme} {mark}", f"RFC tchar scheme 首字符 {scheme[0]}")
+    checked += _expect_value(
+        redact_secrets("Authorization: BearerExtra abcdefgh"),
+        f"Authorization: BearerExtra {mark}", "RFC tchar scheme 保留字前缀")
+    checked += _expect_value(
+        redact_secrets("Authorization: Custom/Scheme abcdefgh"),
+        "Authorization: Custom/Scheme abcdefgh", "RFC tchar scheme 拒绝分隔符")
+    checked += _expect_value(
+        redact_secrets("Authorization: Custom.Scheme"),
+        "Authorization: Custom.Scheme", "RFC tchar scheme 无值")
     checked += _expect_value(
         redact_secrets("Authorization: Bearer abcdefgh recovery=稍后重试"),
         f"Authorization: Bearer {mark} recovery=稍后重试", "保留头后诊断字段")
@@ -533,6 +570,254 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         redact_secrets(f"Bearer {value} sk-{value} {token_key}={value}"),
         f"Bearer {mark} {mark} {token_key}={mark}", "组合文本")
+    nested = f'{{"outer":"{{\\"{api_key}\\": \\"{value}\\"}}"}}'
+    nested_expected = f'{{"outer":"{{\\"{api_key}\\": \\"{mark}\\"}}"}}'
+    checked += _expect_value(
+        redact_secrets(nested), nested_expected, "嵌套转义 JSON api_key")
+    checked += _expect_value(
+        json.loads(redact_secrets(nested)),
+        {"outer": f'{{"{api_key}": "{mark}"}}'},
+        "嵌套转义 JSON 外层结构")
+    double_encoded = json.dumps(nested)
+    double_expected = json.dumps(nested_expected)
+    checked += _expect_value(
+        redact_secrets(double_encoded), double_expected, "双层编码嵌套 JSON")
+    checked += _expect_value(
+        json.loads(redact_secrets(double_encoded)), json.loads(double_expected),
+        "双层编码嵌套 JSON 外层结构")
+    checked += _expect_value(
+        value in redact_secrets(double_encoded), False, "双层编码嵌套 JSON 不留明文")
+    unicode_quoted = (
+        f'{{"outer":"{{\\u0022{api_key}\\u0022: \\u0022{value}\\u0022}}"}}')
+    unicode_expected = (
+        f'{{"outer":"{{\\u0022{api_key}\\u0022: \\u0022{mark}\\u0022}}"}}')
+    checked += _expect_value(
+        redact_secrets(unicode_quoted), unicode_expected,
+        "嵌套转义 JSON Unicode 引号")
+    trailing_slash_secret = "slash" + "secret\\"
+    trailing_slash_nested = json.dumps(
+        {"outer": json.dumps({"api_key": trailing_slash_secret})})
+    trailing_slash_expected = json.dumps(
+        {"outer": json.dumps({"api_key": mark})})
+    trailing_slash_out = redact_secrets(trailing_slash_nested)
+    checked += _expect_value(
+        (trailing_slash_out, json.loads(trailing_slash_out)),
+        (trailing_slash_expected,
+         {"outer": f'{{"api_key": "{mark}"}}'}),
+        "嵌套转义 JSON 值尾反斜杠仍保持外层合法")
+    unicode_literal_secret = "literal" + "u0022suffix"
+    unicode_literal = (
+        f'{{"outer":"{{\\u0022{api_key}\\u0022: '
+        f'\\u0022{unicode_literal_secret}\\u0022}}"}}')
+    unicode_literal_expected = (
+        f'{{"outer":"{{\\u0022{api_key}\\u0022: '
+        f'\\u0022{mark}\\u0022}}"}}')
+    checked += _expect_value(
+        redact_secrets(unicode_literal), unicode_literal_expected,
+        "Unicode 转义值内字面量 u0022 不截断敏感值")
+    for escaped_secret in (
+        "slash" + "secret\\tail",
+        "slash" + 'secret"tail',
+    ):
+        escaped_nested = json.dumps(
+            {"outer": json.dumps({token_key: escaped_secret})})
+        escaped_out = redact_secrets(escaped_nested)
+        checked += _expect_value(
+            (escaped_secret in escaped_out,
+             json.loads(escaped_out)),
+            (False, {"outer": f'{{"{token_key}": "{mark}"}}'}),
+            f"嵌套转义 JSON 特殊字符完整脱敏 {escaped_secret!r}")
+    for header in ("Authorization", "Proxy-Authorization"):
+        nested_auth = json.dumps(
+            {"outer": json.dumps({header: "Custom.Scheme abcdefgh"})})
+        nested_auth_expected = json.dumps({"outer": json.dumps({header: mark})})
+        checked += _expect_value(
+            redact_secrets(nested_auth), nested_auth_expected,
+            f"嵌套转义 JSON {header}")
+    nested_auth_short = json.dumps(
+        {"outer": json.dumps({"Authorization": "abcde"})})
+    checked += _expect_value(
+        redact_secrets(nested_auth_short), nested_auth_short,
+        "嵌套转义 JSON Authorization 长度下限")
+    nested_key_suffix = json.dumps(
+        {"outer": json.dumps({f"{api_key}_suffix": value})})
+    checked += _expect_value(
+        redact_secrets(nested_key_suffix), nested_key_suffix,
+        "嵌套转义 JSON 敏感键后缀边界")
+    nested_status = json.dumps({"outer": json.dumps({"status": value})})
+    checked += _expect_value(
+        redact_secrets(nested_status), nested_status,
+        "双层编码嵌套 JSON 非敏感键保留")
+    nested_multi = (
+        f'{{"outer":"{{\\"{token_key}\\": \\"{value}\\", '
+        f'\\"ok\\": 1, \\"{password_key}\\": \\"{value}\\"}}","tail":"keep"}}'
+    )
+    nested_multi_expected = (
+        f'{{"outer":"{{\\"{token_key}\\": \\"{mark}\\", '
+        f'\\"ok\\": 1, \\"{password_key}\\": \\"{mark}\\"}}","tail":"keep"}}'
+    )
+    checked += _expect_value(
+        redact_secrets(nested_multi), nested_multi_expected,
+        "嵌套转义 JSON 多敏感键")
+    for nested_key, nested_value in (
+        ("AWS_SECRET_ACCESS_KEY", "aws" + "secretvalue"),
+        ("x-api-key", "xapi" + "secretvalue"),
+        ("OAuth-Token", "oauth" + "secretvalue"),
+        ("Cookie", "sid=" + "cookiesecret"),
+    ):
+        nested_key_json = json.dumps(
+            {"outer": json.dumps({nested_key: nested_value})})
+        nested_key_out = redact_secrets(nested_key_json)
+        checked += _expect_value(
+            (nested_value in nested_key_out, mark in nested_key_out),
+            (False, True), f"嵌套转义 JSON 敏感键 {nested_key} 不留明文")
+    mixed_direct = "mixed" + "directvalue"
+    mixed_escaped = "mixed" + "escapedvalue"
+    mixed = (
+        f'{{"{api_key}": "{mixed_direct}"}} 与 '
+        f'{{\\"{token_key}\\": \\"{mixed_escaped}\\"}}')
+    mixed_out = redact_secrets(mixed)
+    checked += _expect_value(
+        (mixed_direct in mixed_out, mixed_escaped in mixed_out),
+        (False, False), "直接与转义 JSON 混合文本不留明文")
+    checked += _expect_value(
+        mixed_out,
+        f'{{"{api_key}": "{mark}"}} 与 {{\\"{token_key}\\": \\"{mark}\\"}}',
+        "直接与转义 JSON 混合文本保留结构")
+    bare_mixed = (
+        f'{{"{api_key}": "{mixed_direct}"}} tail '
+        f'\\"{token_key}\\": \\"{mixed_escaped}\\"')
+    bare_out = redact_secrets(bare_mixed)
+    checked += _expect_value(
+        (mixed_direct in bare_out, mixed_escaped in bare_out),
+        (False, False), "裸转义片段与直接 JSON 混合不留明文")
+    unicode_mixed = (
+        f'{{"{api_key}": "{mixed_direct}"}} 与 '
+        f'{{\\u0022{token_key}\\u0022: \\u0022{mixed_escaped}\\u0022}}')
+    unicode_mixed_out = redact_secrets(unicode_mixed)
+    checked += _expect_value(
+        (mixed_direct in unicode_mixed_out, mixed_escaped in unicode_mixed_out),
+        (False, False), "Unicode 引号转义片段与直接 JSON 混合不留明文")
+    checked += _expect_value(
+        redact_secrets(f'{{"outer":"{{\\"{api_key}\\": \\"abcde\\"}}"}}',),
+        f'{{"outer":"{{\\"{api_key}\\": \\"abcde\\"}}"}}',
+        "嵌套转义 JSON 长度下限")
+    checked += _expect_value(
+        redact_secrets(f'{{"outer":"{{\\"{api_key}\\": \\"{value}\\"}}"'),
+        f'{{"outer":"{{\\"{api_key}\\": \\"{mark}\\"}}"',
+        "嵌套转义 JSON 畸形输入仍脱敏")
+    checked += _expect_value(
+        redact_secrets(f'{{"outer":"not json \\"{api_key}\\"={value}"}}'),
+        f'{{"outer":"not json \\"{api_key}\\"={value}"}}',
+        "无结构转义文本不误伤")
+    checked += _expect_value(
+        redact_secrets(f'{{"outer":"{{\\"not_key\\": \\"{value}\\"}}"}}'),
+        f'{{"outer":"{{\\"not_key\\": \\"{value}\\"}}"}}',
+        "嵌套转义 JSON 非敏感键保留")
+    checked += _expect_value(
+        redact_secrets(f'{{"outer":"{{\\"{api_key}\\": \\"{value}\\"}}'),
+        f'{{"outer":"{{\\"{api_key}\\": \\"{mark}\\"}}',
+        "嵌套转义 JSON 截断输入不抛异常")
+    checked += _expect_value(
+        redact_secrets(r'{\"api_key\": \"abcdefgh\"}'),
+        r'{\"api_key\": \"<redacted>\"}', "整段转义 JSON 脱敏")
+    checked += _expect_value(
+        redact_secrets(r'prefix {\"api_key\": \"abcdefgh\"} suffix'),
+        r'prefix {\"api_key\": \"<redacted>\"} suffix', "转义 JSON 周边文本保留")
+    checked += _expect_value(
+        redact_secrets(r'{\"api_key\": \"abcde\"}'),
+        r'{\"api_key\": \"abcde\"}', "整段转义 JSON 长度下限")
+    checked += _expect_value(
+        redact_secrets(nested_expected), nested_expected, "嵌套转义 JSON 幂等")
+    deep_nested = "{" * 60 + f'\\"{api_key}\\": \\"{value}\\"' + "}" * 60
+    checked += _expect_value(
+        redact_secrets(deep_nested),
+        "{" * 60 + f'\\"{api_key}\\": \\"{mark}\\"' + "}" * 60,
+        "嵌套转义 JSON 深层输入仍脱敏")
+    bounded_nodes = (
+        "{" * 3000 + f'\\"{api_key}\\": \\"{value}\\"' + "}" * 3000)
+    checked += _expect_value(
+        redact_secrets(bounded_nodes),
+        "{" * 3000 + f'\\"{api_key}\\": \\"{mark}\\"' + "}" * 3000,
+        "深层括号文本仅替换敏感值并保留结构")
+    trimmed_nested = redact_secrets(nested)
+    checked += _expect_value(
+        "abcdef" in trimmed_nested, False, "嵌套转义 JSON 不留明文")
+    oversized_nested = "x" * 270000 + f'{{"outer":"{{\\"{api_key}\\": \\"{value}\\"}}"}}'
+    checked += _expect_value(
+        redact_secrets(oversized_nested),
+        "x" * 270000 + nested_expected,
+        "超长普通前缀逐字保留并脱敏嵌套敏感值")
+    deep_secret = "deep" + "secretvalue"
+    deep_payload = f'{{"{api_key}": "{deep_secret}"}}'
+    for _ in range(10):
+        deep_payload = json.dumps({"outer": deep_payload})
+    deep_out = redact_secrets(deep_payload)
+    checked += _expect_value(
+        (deep_secret in deep_out, mark in deep_out,
+         isinstance(json.loads(deep_out), dict),
+         redact_secrets(deep_out) == deep_out),
+        (False, True, True, True), "十层嵌套 JSON 脱敏且外层合法幂等")
+    layered_secret = "layer" + "deepsecret"
+    layered = f'{{\\"{api_key}\\": \\"{layered_secret}\\"}}'
+    for _ in range(5):
+        layered = json.dumps(layered)[1:-1]
+    layered_out = redact_secrets(layered)
+    checked += _expect_value(
+        (layered_secret in layered_out, mark in layered_out,
+         redact_secrets(layered_out) == layered_out),
+        (False, True, True), "五层转义片段脱敏并保持幂等")
+    unterminated_nested = (
+        f'{{"outer":"{{\\"{api_key}\\": \\"{value}')
+    unterminated_out = redact_secrets(unterminated_nested)
+    checked += _expect_value(
+        (value in unterminated_out, mark in unterminated_out),
+        (False, True), "未闭合嵌套敏感值按行失败关闭")
+    for truncated in (
+        f'Bearer "{value}',
+        f'Basic "{value}',
+        f'Proxy-Authorization: Basic "{value}',
+        f'"Authorization": "Custom.Scheme {value}',
+        f'"Proxy-Authorization": "Custom.Scheme {value}',
+    ):
+        truncated_out = redact_secrets(truncated)
+        checked += _expect_value(
+            (value in truncated_out, mark in truncated_out),
+            (False, True), f"截断引号认证失败关闭 {truncated[:40]}")
+    late_secret = "late" + "secretvalue"
+    late_text = "x" * 262000 + f'{{"{api_key}": "{late_secret}"}}'
+    started = time.monotonic()
+    late_out = redact_secrets(late_text)
+    checked += _expect_value(
+        (late_secret in late_out, time.monotonic() - started < 3.0),
+        (False, True), "262k 文本无回溯退化且不留明文")
+    million = "x" * 1_000_000
+    started = time.monotonic()
+    million_out = redact_secrets(million)
+    checked += _expect_value(
+        (million_out == million,
+         time.monotonic() - started < 3.0),
+        (True, True), "1M 普通文本逐字保留且无回溯退化")
+    plain_oversized = "x" * 270000
+    checked += _expect_value(
+        redact_secrets(plain_oversized), plain_oversized,
+        "270k 普通文本逐字保留")
+    brace_heavy = "{" * 2100 + "}" * 2100
+    checked += _expect_value(
+        redact_secrets(brace_heavy), brace_heavy,
+        "2100 组括号普通文本逐字保留")
+    backslash_heavy = "\\" * 300000
+    checked += _expect_value(
+        redact_secrets(backslash_heavy), backslash_heavy,
+        "300k 反斜杠普通文本逐字保留")
+    both_ends = (
+        f'{{"{api_key}": "{value}"}}' + "x" * 270000
+        + f'{{"{token_key}": "{value}"}}')
+    checked += _expect_value(
+        redact_secrets(both_ends),
+        f'{{"{api_key}": "{mark}"}}' + "x" * 270000
+        + f'{{"{token_key}": "{mark}"}}',
+        "超大文本前后凭据均脱敏且中段逐字保留")
     # 词边界固定 ASCII：Unicode 16.0 新增数字（如 U+10D44）在 3.14 属于 \w，
     # 中文也属于 \w；两者都按非词字符处理，凭据形态在新旧解释器上一致脱敏。
     for prefix in ("\U00010D44", "中文"):
@@ -588,7 +873,7 @@ def check_secret() -> int:
             "out = _PATTERNS[2].sub(_redact_assignment, out)",
             "out = _PATTERNS[3].sub(_redact_cookie_header, out)",
             "out = _PATTERNS[4].sub(lambda match:",
-            "return out",
+            "return _redact_nested_json(out)",
         ),
         module,
         MODULE,
@@ -596,7 +881,8 @@ def check_secret() -> int:
     # 结构性保证：非 dataclass、仅一个槽位、repr 与 str 共用占位符。
     if "@dataclass" in module:
         raise ValueError(f"{MODULE} 的 Secret 不得使用 dataclass")
-    if module.count("re.compile(") != 5:
+    patterns = module.split("_PATTERNS = (", 1)[1].split("\n)\n", 1)[0]
+    if patterns.count("re.compile(") != 5:
         raise ValueError(f"{MODULE} 的凭据形态必须恰为五种")
     if 'return self._value' in module.split("def __repr__", 1)[1]:
         raise ValueError(f"{MODULE} 的 repr 不得返回明文")

@@ -1,3 +1,12 @@
+## 0.2.0-rc.1339 - 2026-12-21
+
+- RFC 认证 scheme 与嵌套转义 JSON 脱敏（[Issue #4838](https://github.com/can4hou6joeng4/boss-harness/issues/4838)）：`Authorization` / `Proxy-Authorization` 的自定义 scheme 按 RFC 9110 `token` / `tchar` 完整识别，首字符同样接受数字、`.`、`+`、`~` 等合法字符，保留头名与 scheme，并在值至少 6 字符时替换凭据；`Bearer` / `Basic` / `Digest` / `Token`、引号值与既有长度边界不变，未闭合的 Bearer / Basic / Authorization / Proxy-Authorization 引号值按行失败关闭。
+- `redact_secrets` 以线性扫描处理任意反斜杠层级的转义嵌套 JSON 敏感键值，不递归解码；覆盖 `\"` 与 `\u0022`、`Authorization` / `Proxy-Authorization` / `Cookie` 及 `AWS_SECRET_ACCESS_KEY`、`x-api-key`、`OAuth-Token` 等厂商前缀 / 后缀，键名判定与顶层一致，大小写与分隔符不敏感，直接 JSON 与转义片段混合时均只替换至少 6 字符的敏感字符串值。
+- 普通文本、括号结构、超长前缀与深层层级逐字保留，不再因字符数、节点数、深度或解码层级而整段替换；超大文本前后命中的敏感值仍会脱敏，1M / 270k 普通文本、300k 反斜杠与 2100 组括号保持原样。仅未闭合的转义敏感值按当前行失败关闭，保留前后普通文本并替换到行尾。
+- 回归与文档：`scripts/check_secret.py` 扩至 565 项，增加 10 层嵌套合法 JSON 与幂等、5 层转义片段、值尾反斜杠与嵌入引号仍保持外层合法、Unicode 转义值内字面量 `u0022` 不截断、未闭合敏感值按行失败关闭、270k / 1M / 300k 普通文本、2100 组括号、超大文本前后凭据及结构保留用例；`scripts/check_export_privacy.py` 增加 Markdown / JSON / HTML 端到端脱敏回归，`scripts/check_boss_cli_call.py` 增加截断引号认证 stderr 回归；同步技术参考。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_secret.py`（565 项）、`scripts/check_export_privacy.py`（353 项）、`scripts/check_export_markdown.py`（199 项）、`scripts/check_export_json.py`（79 项）、`scripts/check_export_html.py`（117 项）、`scripts/check_rpc.py`、`scripts/check_errors.py`、`scripts/check_boss_cli_call.py`、`scripts/check_session_log.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用合成凭据与离线检查，未调用真实模型、招聘平台或外部服务。
+- 源码候选更新为 npm `0.2.0-rc.1339` 和 Python `0.2.0rc1339`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1338 - 2026-12-21
 
 - 上下文读取接受合法的非正输入预算（[Issue #4797](https://github.com/can4hou6joeng4/boss-harness/issues/4797)）：当模型窗口扣除输出预留与 4096 安全余量后返回 `inputBudget <= 0` 时，内核按既有预算算法返回真实值；桌面端 `contextRead.ts` 此前把它放在只允许非负值的核心计数中，导致合法回执被整体拒绝为「上下文预算回执无法识别」。现在其余核心计数仍要求非负安全整数，`inputBudget` 单独接受任意安全整数（含 `0`、负数与极小正整数），浮点（含 `Number.MIN_VALUE`）、非安全整数、字符串、布尔、数组、对象、`NaN`、无穷、`bigint` 与字段缺失仍整体拒绝；上下文面板保留「无可用输入预算」路径，不改预算算法、协议或依赖。
