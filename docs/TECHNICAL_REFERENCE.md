@@ -78,6 +78,7 @@ CI 的 Source build 在安装项目依赖前运行一组检查；Python 3.10–3
 | 关闭与中止 | [`check_shutdown.py`](#check_shutdownpy)、[`check_termination.py`](#check_terminationpy)、[`check_client_close.py`](#check_client_closepy)、[`check_approval_stop.py`](#check_approval_stoppy)、[`check_quit_close.py`](#check_quit_closepy)、[`check_runtime_capacity.py`](#check_runtime_capacitypy)、[`check_bridge_lifecycle.py`](#check_bridge_lifecyclepy) |
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy) |
+| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy) |
 
 ### `check_versions.py`
 
@@ -1614,6 +1615,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_handler_coverage.py`
 
 `scripts/check_handler_coverage.py` 把「方法表与检查覆盖」变成 CI 不变量：静态解析 `ApplicationService._register` 的方法表，核对方法数量 70、handler 数量 64 与六个内联路由（connection/read、connection/check 与 platform/login/*）；双向核对每个注册的 `self.on_*` 都已声明、每个声明的 `on_*` 都已注册，并要求除本脚本外每个 handler 名都在 `scripts/check_*.py` 中以 `.<name>(` 形式被真实调用。行为部分构造真实服务，核对 `server._methods` 键集合与静态表逐项一致、全部可调用，并验证握手与空线程 / 模型列表。它只解析方法表字面量，不解析受控 lambda 的内部实现。共 13 项结构、6 项行为。
+
+### `check_tooltip_accessibility.py`
+
+`scripts/check_tooltip_accessibility.py` 核对 Tooltip 描述关联、共享图标隐藏与会话区纯图标按钮标签：`Tooltip.tsx` 用 `useId` 生成稳定描述 id，克隆实际触发控件并经 `tooltipDescribedBy` 把描述 id 合并进已有的 `aria-describedby`，`content` 为空时沿用原值且不生成悬空引用；描述以常驻视觉隐藏的 `role="tooltip"` 节点提供，视觉浮层标记 `aria-hidden="true"`，避免 400ms 延迟挂载前缺少关联与提示出现后重复播报，同时保持既有延迟、滚动关闭、定位与视口平移，且不改写触发控件的 `aria-label` / `aria-labelledby`。`Icons.tsx` 的 46 个导出图标全部默认 `aria-hidden="true"` 且位于 `{...props}` 之前，调用方可用 props 显式覆盖。`ConversationArea.tsx` 的 11 个纯图标操作按钮全部显式提供 `aria-label`，保留既有 `title` 悬停提示。结构侧核对源码约束、46 个图标与 11 个按钮标签；行为侧用 Node 24 直接加载从真实 `Tooltip.tsx` 提取的纯函数，覆盖 `aria-describedby` 合并（无已有描述 / 已有描述 / 空内容 / 空字符串 / 多 token）、四方向锚点与浮层边界、视口钳制与窄窗口回退，并模拟 46 个图标的默认隐藏与显式覆盖，另用合成 JSX 核对按钮扫描器能检出缺少标签的纯图标按钮、接受 `aria-labelledby` 与模板字符串 `className`、忽略非纯图标按钮以及多行属性中的 `>`。共 34 项结构、25 项行为。
 
 ## 业务 CLI 请求与认证边界
 
