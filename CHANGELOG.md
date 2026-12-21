@@ -1,3 +1,10 @@
+## 0.2.0-rc.1370 - 2026-12-21
+
+- 为变更审阅与分支目标补齐程序化选中态与可区分名称（[Issue #4825](https://github.com/can4hou6joeng4/boss-harness/issues/4825)）：`UnifiedDiffModal` 的「统一差异 / 并排对比」与文件列表按钮在保留 `.selected` 视觉类的同时同步 `aria-pressed`，两个按钮组分别补 `role="group"` 与 `aria-label`；`BranchDialog` 的分支端点、会话开头与当前分支回合按钮用 `aria-pressed` 表达待切换目标，用 `aria-current="location"`、原有「当前位置」文案与禁用状态只标出精确的当前位置，`containsLeaf` 端点继续以「含当前位置」徽标和行类表达，不再与已选目标混用。每个目标按钮另有完整 `aria-label`：端点包含列表序号、输入预览与深度，回合包含回合序号与输入预览，重复预览 / 深度的端点仍因列表序号不同而可区分；两个目标列表补 `role="list"` / `listitem`，目标行内不新增动态播报区。选择变化只更新属性与类名，按钮 `key`、点击回调、确认区条件、差异渲染与分支计算保持不变，键盘焦点不会因选中态更新重挂载。
+- 回归与文档：新增 `scripts/check_dialog_selection_a11y.py`，用 TypeScript AST 读取真实 JSX，核对 `aria-pressed` 与 `.selected` 同源、`aria-current` 只引用 `isLeaf` / `leafTurnId`、分组标签与 `type="button"` 完整，并通过 Node 执行真实条件表达式覆盖差异模式、文件、分支端点、会话开头、当前回合与确认区状态矩阵；另做 21 项变异测试。另新增 `scripts/branch_target_a11y.mjs` 与 `scripts/check_branch_target_a11y.py`，用 esbuild 打包真实 `BranchDialog`，在 jsdom 中挂载 React 组件，用 `dom-accessibility-api` 计算可访问名称，并用 `@testing-library/user-event` 驱动真实 Tab / Enter / Space；覆盖目标名称唯一、选择 / 当前位置 / 确认区同步、焦点与按钮节点稳定、重复预览与阻断状态，共 103 项断言、5 个真实 DOM 用例。两个脚本都已接入 Source build 的 `npm ci` 后检查，并同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_dialog_selection_a11y.py`（84 项结构、52 项行为）、`scripts/check_branch_target_a11y.py`（103 项断言、5 个真实 DOM 用例）、`scripts/check_diff_review_target.py`、`scripts/check_branch_switch*.py`、`scripts/check_desktop_security.py`、`scripts/check_export_dialog.py`、`scripts/check_ci_script_coverage.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`npm run typecheck` 与 `git diff --check`；完整检查、类型检查与构建交由 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 桌面读屏交互；未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1370` 和 Python `0.2.0rc1370`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1369 - 2026-12-21
 
 - 握手失败不再提前提交连接状态（[Issue #4781](https://github.com/can4hou6joeng4/boss-harness/issues/4781)）：`ApplicationService.on_initialize()` 此前在构造完整回执前写入 `_bidirectional` / `_protocol` / `server.opt_out_notifications` / `_state`，随后 `sessions.latest_event_cursor()` 因损坏事件游标或存储异常失败时，RPC 返回错误但连接已被标记为已初始化或已就绪，同一连接无法按契约重试。现在先完成工具桥、能力与审批投影并读取事件游标，全部成功后再一次性提交四项连接状态；被拒绝的握手保持 `cold`，协议、双向能力与退订集均为初值，修复事件日志后同一连接可在 `0.1.0` / `0.2.0` 下重试成功。正常回执字段、版本协商与初始化后状态机不变。
@@ -297,6 +304,7 @@
 - 同时修复 [Issue #4867](https://github.com/can4hou6joeng4/boss-harness/issues/4867)：将 rc.1317 条目末尾的陈旧 npm / Python 候选号改为 rc.1317，并补齐该条与 rc.1313 之间的空行；该条其他行为与验证记录不变。
 - 验证：release 分支 rebase 到含 #4906 的 rc.1325 基线后，完整 `npm run check`（367 个脚本）、`npm run typecheck`、`npm run build` 与 `git diff --check` 均通过，`npm run check` 最终版本行输出 `0.2.0rc1325`；隔离 wheel / sdist 预演结果记录于 PR。未执行真实 Electron 交互、真实模型或招聘平台验收。
 - 源码候选更新为 npm `0.2.0-rc.1325` 和 Python `0.2.0rc1325`。本条是发布准备记录，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1324 - 2026-12-18
 
 - 明文导出须由主进程独立确认（[Issue #4846](https://github.com/can4hou6joeng4/boss-harness/issues/4846)）：包含工具结果明文时，主进程在请求内核导出和打开保存框之前，使用 `dialog.showMessageBox` 弹出独立的原生风险确认，默认按钮与取消按钮均落在「取消」侧；取消、Esc、窗口关闭或确认框异常时不请求内核导出、不打开保存框且不写盘。renderer 的 `acknowledgePlaintext` 仅保留为界面勾选状态，自报 `true` 或省略该字段都不能绕过原生确认；默认导出仍不包含工具结果明文。
