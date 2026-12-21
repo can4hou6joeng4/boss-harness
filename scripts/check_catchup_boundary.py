@@ -18,15 +18,24 @@ RUN_FRAGMENTS = (
     "steering_batches.append(catch_up)",
     "commits.append(catch_up_commit)",
     "for commit in commits:",
-    "if steering_batches and self.request_preparer is not None:",
 )
 FAILURE_FRAGMENTS = (
     "except ContextBudgetExceeded as exc:",
-    "self._record_preparation(thread_id, request, exc.budget)",
+    'self._record_preparation(thread_id, request, exc.budget,\n                                                fingerprint_stage="prepared")',
     "except ContextCompactionFailed as exc:",
     "return self._context_failed(thread_id, exc)",
     "except ModelRequestRejected as exc:",
     "return self._request_rejected(thread_id, exc)",
+)
+# 最终指纹在 check_model_request 之后统一计算；提交边界用 steering_applied 标记，
+# 不再有单独的 steering 重提交入口。
+FINAL_FINGERPRINT_FRAGMENTS = (
+    "request, transform_facts = check_model_request(self.lifecycle_hooks, self.config, request, request_budget,",
+    "steering_applied = bool(steering_batches)",
+    "self._record_preparation(thread_id, request, request_budget,",
+    "transform_facts=transform_facts,",
+    'fingerprint_stage="final",',
+    "steering_applied=steering_applied)",
 )
 APPLICATION_FRAGMENTS = (
     'entry.get("type") == "context_budget" and isinstance(payload, dict)',
@@ -70,8 +79,10 @@ def check_catchup_boundary() -> tuple[int, int]:
         raise ValueError("补领转向不能再按首批结果单独决定是否提交边界")
     checked += 1
     checked += _expect(FAILURE_FRAGMENTS, run, "请求准备失败路径")
+    checked += _expect(FINAL_FINGERPRINT_FRAGMENTS, run, "最终指纹与边界提交")
     checked += _expect(APPLICATION_FRAGMENTS, plan, "续接边界预检")
-    checked += _expect(('snapshot["requestFingerprint"] = request_fingerprint(self.config.provider, request)',
+    checked += _expect(('"requestFingerprint": request_fingerprint(self.config.provider, request)}',
+                        '"fingerprintStage": fingerprint_stage',
                         'snapshot["steeringApplied"] = True'), preparation, "_record_preparation")
     return 2, checked
 

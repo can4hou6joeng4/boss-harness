@@ -208,25 +208,28 @@ def check_request_policy() -> int:
     else:
         raise ValueError("变换拒绝必须抛出 ModelRequestRejected")
     # 行为：请求检查总是重写归属，取消时短路，只有回合请求先变换。
-    result = check_model_request(None, config, request, {"tokens": 1}, purpose="turn",
-                                 request_index=3, thread_id="thread-1", turn_id="turn-1")
+    result, facts = check_model_request(None, config, request, {"tokens": 1}, purpose="turn",
+                                        request_index=3, thread_id="thread-1", turn_id="turn-1")
     task = result.task_context
     checked += _expect_value(
         (getattr(task, "purpose", None), getattr(task, "request_index", None),
          getattr(task, "thread_id", None), getattr(task, "turn_id", None)),
         ("turn", 3, "thread-1", "turn-1"), "归属重写")
     checked += _expect_value(result is request, False, "归属新请求")
+    checked += _expect_value((facts["droppedUnits"], facts["beforeRequestChanged"]),
+                             ((), False), "无钩子无变换事实")
     hooks = _FakeHooks(decision=None)
-    result = check_model_request(hooks, config, request, {}, purpose="turn", request_index=0,
-                                 cancel_event=cancel)
+    result, _ = check_model_request(hooks, config, request, {}, purpose="turn", request_index=0,
+                                    cancel_event=cancel)
     checked += _expect_value((getattr(result.task_context, "purpose", None),
                               hooks.before_calls), ("turn", []), "请求取消短路")
     hooks = _FakeHooks(transform=lambda context, unit_count: (0,))
     check_model_request(hooks, config, request, {}, purpose="compaction", request_index=1)
     checked += _expect_value(hooks.transform_calls, [], "非回合不变换")
     hooks = _FakeHooks(transform=lambda context, unit_count: (0,))
-    result = check_model_request(hooks, config, request, {}, purpose="turn", request_index=2)
+    result, facts = check_model_request(hooks, config, request, {}, purpose="turn", request_index=2)
     checked += _expect_value(result.messages, (second,), "回合变换")
+    checked += _expect_value(facts["droppedUnits"], (0,), "丢弃单元事实")
     checked += _expect_value(hooks.before_calls[0]["messageCount"], 1, "变换后消息数")
     # 行为：before_request 拒绝抛出脱敏拒绝，上下文只含已知身份。
     hooks = _FakeHooks(decision=HookDecision(False, "HOOK_DENIED", "含 sk-secret123456"))
@@ -243,8 +246,9 @@ def check_request_policy() -> int:
     else:
         raise ValueError("before_request 拒绝必须抛出 ModelRequestRejected")
     hooks = _FakeHooks(decision=HookDecision(True))
-    result = check_model_request(hooks, config, request, {}, purpose="turn", request_index=0)
+    result, facts = check_model_request(hooks, config, request, {}, purpose="turn", request_index=0)
     checked += _expect_value(getattr(result.task_context, "request_index", None), 0, "允许请求")
+    checked += _expect_value(facts["beforeRequestChanged"], False, "默认无改动事实")
     hooks = _FakeHooks(decision=None)
     check_model_request(hooks, config, request, {"tokens": 2}, purpose="compaction",
                         request_index=4)

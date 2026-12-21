@@ -83,15 +83,20 @@ def check_model_request(hooks: LifecycleHooks | None, config: ModelConfig, reque
                         budget: dict[str, Any], *, purpose: RequestPurpose, request_index: int,
                         cancel_event: threading.Event | None = None, thread_id: str | None = None,
                         turn_id: str | None = None, job_id: str | None = None,
-                        max_model_requests: int | None = None) -> ModelRequest:
-    """Bind local ownership to the final request and check the same identity."""
+                        max_model_requests: int | None = None) -> tuple[ModelRequest, dict[str, Any]]:
+    """Bind local ownership to the final request and check the same identity.
+
+    返回 ``(最终请求, 变换事实)``：``变换事实`` 记录 ``transform_context`` 丢弃的历史
+    单元与 ``before_request`` 是否改动请求，供请求快照说明模型实际看到了什么。
+    """
+    facts: dict[str, Any] = {"droppedUnits": (), "beforeRequestChanged": False}
     task = ModelTaskContext(purpose=purpose, request_index=request_index,
                             thread_id=thread_id, turn_id=turn_id, job_id=job_id)
     # Preparers may rebuild the request. The execution owner always supplies
     # the final identity, even without policy hooks; never infer a current run.
     request = replace(request, task_context=task)
     if hooks is None or (cancel_event is not None and cancel_event.is_set()):
-        return request
+        return request, facts
     context = {"purpose": task.purpose, "provider": config.provider, "model": request.model,
                "requestIndex": task.request_index, "messageCount": len(request.messages),
                "toolCount": len(request.tools), "budget": budget}
@@ -100,17 +105,25 @@ def check_model_request(hooks: LifecycleHooks | None, config: ModelConfig, reque
         if value is not None or (task.purpose == "turn" and key in {"threadId", "turnId"}):
             context[key] = value
     if task.purpose == "turn" and hooks.transforms_context:
+        before = request.messages
         request = transform_request_context(hooks, config, request, context, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
-            return request
+            return request, facts
         context["messageCount"] = len(request.messages)
+        if request.messages is not before:
+            kept = {id(message) for message in request.messages}
+            facts["droppedUnits"] = tuple(index for index, (start, end)
+                                          in enumerate(history_units(before))
+                                          if any(id(message) not in kept
+                                                 for message in before[start:end]))
     decision = hooks.before_request(context, cancel_event=cancel_event)
     if cancel_event is not None and cancel_event.is_set():
-        return request
+        return request, facts
     if decision is not None and not decision.allow:
         secret = config.api_key.get() if config.api_key else ""
         raise ModelRequestRejected(decision.code, redact_secrets(decision.message, extra=(secret,)), context)
-    return request
+    facts["beforeRequestChanged"] = bool(decision is not None and getattr(decision, "changed", False))
+    return request, facts
 
 
 def record_model_rejection(sessions: SessionStore, thread_id: str, error: ModelRequestRejected) -> None:

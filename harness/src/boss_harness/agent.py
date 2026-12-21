@@ -26,6 +26,9 @@ from boss_harness.hooks import LifecycleHooks
 from boss_harness.item_content import wire_text, wire_value
 from boss_harness.loop_guard import LoopGuard
 from boss_harness.request_policy import ModelRequestRejected, check_model_request, record_model_rejection
+from boss_harness.request_snapshot import (
+    RequestSnapshotError, RequestSnapshotStore, build_public_summary, request_body,
+)
 from boss_harness.models import (
     AssistantMessage,
     ToolCallBlock,
@@ -304,6 +307,8 @@ class TurnRunner:
         request_preparer: Callable[[ModelRequest], tuple[ModelRequest, dict[str, Any]]] | None = None,
         recover_context: Callable[[ModelRequest], ModelRequest | None] | None = None,
         lifecycle_hooks: LifecycleHooks | None = None,
+        request_snapshot_store: RequestSnapshotStore | None = None,
+        system_prompt_sections: Callable[[], list[dict[str, str]]] | None = None,
         persistence_fence: Callable[[str], None] | None = None,
         phase_recorder: Callable[[str, int], None] | None = None,
         dispatch_lock: Any | None = None,
@@ -345,6 +350,10 @@ class TurnRunner:
         self.steering_mode = "all"
         self.request_preparer = request_preparer
         self.last_preparation: tuple[ModelRequest, dict[str, Any]] | None = None
+        #: 实际发出请求的私有正文快照目录；None 时只落公开摘要、不写正文快照。
+        self.request_snapshot_store = request_snapshot_store
+        #: 返回系统提示各节（id/text）的回调，供快照记录各节字节数；None 时整体一节。
+        self.system_prompt_sections = system_prompt_sections
         self.recover_context = recover_context
         self.lifecycle_hooks = lifecycle_hooks
         self.persistence_fence = persistence_fence
@@ -1313,6 +1322,7 @@ class TurnRunner:
                 )
                 steering_batches = [staged[0]] if staged is not None and staged[0] else []
                 request_budget: dict[str, Any] = {}
+                commits: list[Callable[[], None]] = []
                 if self.request_preparer is not None:
                     try:
                         before = request
@@ -1321,7 +1331,6 @@ class TurnRunner:
                         messages = self._history_messages(request, external_messages)
                         # A summary can take long enough for new steering to arrive.
                         # Catch up once, before consuming either batch or calling a model.
-                        commits: list[Callable[[], None]] = []
                         if staged is not None:
                             commits.append(staged[1])
                         prepared_history = request.messages != before.messages
@@ -1338,7 +1347,8 @@ class TurnRunner:
                                 messages = self._history_messages(request, external_messages)
                                 commits.append(catch_up_commit)
                     except ContextBudgetExceeded as exc:
-                        self._record_preparation(thread_id, request, exc.budget)
+                        self._record_preparation(thread_id, request, exc.budget,
+                                                fingerprint_stage="prepared")
                         if self.cancelled():
                             return "interrupted"
                         message = str(exc)
@@ -1350,27 +1360,34 @@ class TurnRunner:
                         return self._context_failed(thread_id, exc)
                     except ModelRequestRejected as exc:
                         return self._request_rejected(thread_id, exc)
-                    self._record_preparation(thread_id, request, request_budget)
                 try:
-                    request = check_model_request(self.lifecycle_hooks, self.config, request, request_budget,
+                    request, transform_facts = check_model_request(self.lifecycle_hooks, self.config, request, request_budget,
                         purpose="turn", request_index=_round, cancel_event=self._cancel,
                         thread_id=thread_id, turn_id=self.turn_id, max_model_requests=max_model_requests)
                 except ModelRequestRejected as exc:
                     return self._request_rejected(thread_id, exc)
                 if self.cancelled():
                     return "interrupted"
+                # 指纹在变换与任务身份之后、调用 provider 之前统一计算，
+                # 让 context_budget / model_usage / 工具批次 / 续接校验共用最终口径。
+                # 提交过的转向批次属于实际发送请求的一部分，用 steeringApplied 标记。
+                steering_applied = bool(steering_batches)
+                self._record_preparation(thread_id, request, request_budget,
+                                        transform_facts=transform_facts,
+                                        fingerprint_stage="final",
+                                        steering_applied=steering_applied)
                 if self.request_preparer is not None:
                     for commit in commits:
                         commit()
                 elif staged is not None:
                     staged[1]()
-                if steering_batches and self.request_preparer is not None:
-                    # Committed steering is part of the request actually sent.
-                    # Persist its boundary before a stream error can interrupt
-                    # the turn; continuation selects the latest budget cutoff.
-                    self._record_preparation(thread_id, request, request_budget, steering=True)
                 self._record_phase("model_request", _round + 1)
                 tool_batch_id = uuid.uuid4().hex[:12]
+                # 实际发出的请求先落私有正文快照并公开有界摘要；写入失败即不发请求。
+                if not self._record_request_snapshot(thread_id, request, _round,
+                                                    transform_facts=transform_facts,
+                                                    steering_applied=steering_applied):
+                    return "blocked"
                 assistant, error, interrupted, assistant_item_id = self._stream_round(
                     thread_id, request, tool_batch_id)
 
@@ -1585,13 +1602,68 @@ class TurnRunner:
         return "error"
 
     def _record_preparation(self, thread_id: str, request: ModelRequest, budget: dict[str, Any],
-                            *, steering: bool = False) -> None:
-        snapshot = {**budget, "provider": self.config.provider, "turnId": self.turn_id}
-        if steering:
-            snapshot["requestFingerprint"] = request_fingerprint(self.config.provider, request)
+                            *, fingerprint_stage: str = "final",
+                            transform_facts: dict[str, Any] | None = None,
+                            steering_applied: bool = False) -> None:
+        """落 ``context_budget`` 条目并把最终请求与指纹记为 ``last_preparation``。
+
+        ``fingerprint_stage`` 标记指纹口径：``final`` 表示已完成 transform / before_request /
+        任务身份写入后重算的最终指纹（与 model_attempt / model_usage 一致）；``prepared``
+        表示上下文预算超限、尚未进入变换前的口径（沿用旧行为，用于超限记录）。
+        """
+        snapshot = {**budget, "provider": self.config.provider, "turnId": self.turn_id,
+                    "fingerprintStage": fingerprint_stage,
+                    "requestFingerprint": request_fingerprint(self.config.provider, request)}
+        if steering_applied:
             snapshot["steeringApplied"] = True
         self.sessions.append(thread_id, Entry(type="context_budget", payload=snapshot))
         self.last_preparation = (request, snapshot)
+
+    def _system_prompt_digests(self, prompt: str) -> dict[str, Any]:
+        """按注入回调给出系统提示各节字节数；只取实际出现在提示里的节。"""
+        sections = self.system_prompt_sections() if self.system_prompt_sections is not None else None
+        result: list[dict[str, Any]] = []
+        if sections:
+            for section in sections:
+                text = section.get("text", "")
+                if text and text in prompt:
+                    result.append({"id": section.get("id", ""), "bytes": len(text.encode("utf-8"))})
+        if not result:
+            result = [{"id": "system", "bytes": len(prompt.encode("utf-8"))}]
+        return {"bytes": len(prompt.encode("utf-8")), "sections": result}
+
+    def _record_request_snapshot(self, thread_id: str, request: ModelRequest, request_index: int,
+                                 *, transform_facts: dict[str, Any] | None = None,
+                                 steering_applied: bool = False) -> bool:
+        """持久化实际发出请求的快照：私有正文 + 公开有界摘要。
+
+        返回 False 表示私有正文快照写入失败——按「未记录即不发送」处理：不落摘要、
+        不发请求，由调用方转成固定 ``REQUEST_SNAPSHOT_FAILED``。未配置快照目录时
+        不发请求也不写条目（保持无快照内核可用）。
+        """
+        facts = transform_facts or {}
+        fingerprint = request_fingerprint(self.config.provider, request)
+        if self.request_snapshot_store is None:
+            return True
+        try:
+            body = request_body(request)
+            snapshot_id = self.request_snapshot_store.write(body)
+        except RequestSnapshotError as error:
+            self.append_agent(thread_id, f"模型请求快照写入失败，本回合未发送请求：{self.safe_error(error)}",
+                              status="failed")
+            self.notify(N_SESSION_ERROR, {"threadId": thread_id, "code": error.code,
+                                          "message": self.safe_error(error), "requestRejected": False})
+            return False
+        summary = build_public_summary(
+            self.config.provider, request, fingerprint=fingerprint, thread_id=thread_id,
+            turn_id=self.turn_id, request_index=request_index,
+            dropped_units=tuple(facts.get("droppedUnits", ())),
+            before_request_changed=bool(facts.get("beforeRequestChanged", False)),
+            steering_applied=steering_applied,
+            snapshot_id=snapshot_id, snapshot_bytes=len(body))
+        summary["systemPrompt"] = self._system_prompt_digests(request.system)
+        self.sessions.append(thread_id, Entry(type="model_request_snapshot", payload=summary))
+        return True
 
     def _skip_calls(self, thread_id: str, calls: tuple[ToolCallBlock, ...], batch_id: str,
                     *, error: dict[str, Any] | None = None,

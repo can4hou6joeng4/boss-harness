@@ -407,6 +407,8 @@ jobs:
         run: python scripts/check_catchup_boundary.py
       - name: Verify request identity boundaries
         run: python scripts/check_request_identity.py
+      - name: Verify request snapshot persistence
+        run: python scripts/check_request_snapshot.py
       - name: Verify task ownership boundaries
         run: python scripts/check_task_ownership.py
       - name: Verify task relation
