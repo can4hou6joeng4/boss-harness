@@ -650,6 +650,7 @@ class ApplicationService:
             dispatch_lock=self.runtimes.lock,
             execution_modes=self.registry.execution_modes(),
             tool_deadlines=self.registry.tool_deadlines(),
+            loop_policies=self.registry.loop_policies(),
             parallel_bridge_factory=self._new_bridge,
             parallel_bridge_close=self.bridge_lifecycle.close,
             max_model_requests=self.max_model_requests,

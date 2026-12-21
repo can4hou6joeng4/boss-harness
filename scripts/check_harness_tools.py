@@ -53,6 +53,7 @@ from boss_harness.tools.boss_cli import (  # noqa: E402
     validate_arguments,
 )
 from boss_harness.tools.bundle import create_boss_bundle  # noqa: E402
+from boss_harness.tools.bundle import IGNORE_LOOP_TOOLS  # noqa: E402
 from boss_harness.tools.commands import offline_reply  # noqa: E402
 from boss_harness.tools.recruitment import compose_system_prompt  # noqa: E402
 SHELL_APIS = (
@@ -81,6 +82,7 @@ BUNDLE_FRAGMENTS = (
     'description=spec["description"]',
     'input_schema=spec["input_schema"]',
     'requires_approval=spec["name"] in approval_required',
+    'loop_policy="ignore" if spec["name"] in IGNORE_LOOP_TOOLS else "count"',
     "for spec in TOOLS",
 )
 EXPECTED_TOOLS = frozenset({
@@ -547,6 +549,21 @@ def _bundle_checks() -> int:
                              [spec["name"] for spec in TOOLS], "参数校验绑定")
     checked += _expect_value(all(tool.handler is handlers[spec["name"]]
                                  for tool, spec in zip(bundle.tools, TOOLS)), True, "处理函数绑定")
+    # 循环提醒逐工具策略：只有状态整理与工具发现工具显式 ignore，其余保持 count；
+    # ignore 集合恰为三个只读的状态 / 发现工具，不从 readOnly 或审批标记推断。
+    checked += _expect_value(IGNORE_LOOP_TOOLS,
+                             frozenset({"boss_list_tools", "boss_status", "boss_stats"}),
+                             "ignore 循环策略工具集合")
+    checked += _expect_value(
+        [tool.name for tool in bundle.tools if tool.loop_policy == "ignore"],
+        ["boss_status", "boss_stats", "boss_list_tools"], "bundle ignore 策略工具")
+    checked += _expect_value(
+        [tool.name for tool in bundle.tools if tool.loop_policy == "count"],
+        [spec["name"] for spec in TOOLS if spec["name"] not in IGNORE_LOOP_TOOLS],
+        "bundle count 策略工具")
+    checked += _expect_value(
+        all((tool.loop_policy == "ignore") == (tool.name in IGNORE_LOOP_TOOLS)
+            for tool in bundle.tools), True, "循环策略与 ignore 集合一致")
     # 校验闭包必须绑定自身工具名：空参数工具接受空对象，检索工具接受合法关键词并拒绝错类型。
     status = next(tool for tool in bundle.tools if tool.name == "boss_status")
     checked += _expect_value(status.validate({}), {}, "空参数工具校验")
