@@ -1,3 +1,10 @@
+## 0.2.0-rc.1432 - 2026-12-21
+
+- 收敛会话推理设置与用量弹窗的陈旧状态（[Issue #4764](https://github.com/can4hou6joeng4/boss-harness/issues/4764)）：此前 `useSessionReasoning.ts` 把推理设置的读取失败与写入待核对共用一个 `error`，自动读取会清除写入核对提示、读取失败又覆盖「设置未确认 / 结果待核对」；摘要模型仍激活时轮询只用一次 `setTimeout(..., 1000)`，临时读取失败后旧数据不变、effect 不再重新调度，轮询就此停止。现在状态分为 `readError` 与 `writeError` 两槽：成功读取只清除 `readError`，读取失败只写 `readError`、绝不覆盖 `writeError`，保存后只有回读到目标档位或成功保存才结算 `writeError`，界面按 `writeError || readError` 合并展示；摘要轮询改为串行退避，新增 `summaryPolling.ts` 的 `summaryPollDelayMs` 规定成功回到 1 秒、失败按 2 / 4 / 8 / 10 秒退避并停在 10 秒，按会话保留的 `pollFailures` 计数跨重挂载与断连累加、只有成功读取归零，同一时间只有一个在途读取，摘要结束、删除、断连与卸载时停止并忽略迟到回执。用量弹窗的固定目标与视图隔离已在此前候选落地，本候选补齐其回归检查。
+- 回归与文档：新增 `scripts/check_session_reasoning.py`（51 项结构、14 项行为）与 `scripts/check_thread_usage.py`（15 项结构、9 项行为），用 `react` 桩与可控 promise / 定时器加载真实 hook，覆盖双错误槽分槽与结算、摘要串行退避与停止、用量弹窗目标固定 / 视图切换 / 断连 / 迟到回执隔离；接入 `.github/workflows/build.yml`，`docs/TECHNICAL_REFERENCE.md` 同步索引与小节。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`check_session_reasoning`、`check_thread_usage`、`check_reasoning_control`、`check_notification_dispatch`、`check_source_coverage`、`check_ci_script_coverage`、`check_versions`、`check_docs_links`、`check_offline_checks` 与 `git diff origin/main --check`；隔离变异探针分别回退双错误槽、改回单次定时器与打乱退避后，新检查按预期转红，恢复后重新通过。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1432` 与 Python `0.2.0rc1432`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1431 - 2026-12-21
 
 - 默认导出对含空格、中文与花括号切分的本机路径做有界归并脱敏（[Issue #4775](https://github.com/can4hou6joeng4/boss-harness/issues/4775)）：此前路径匹配在空格、花括号等位置截断后，只有自带分隔符、形似文件名或 ASCII 大写开头的后续 token 才会并入脱敏，`/Users/x/my secret folder/candidates.csv`、`/Users/x/我的 私密 文件夹/secret.txt`、`/Users/x/project{secret}/resume.pdf` 与 Windows 对应形式都会把尾段目录与文件名留在导出里，而脱敏计数仍记 1 处，与导出承诺不一致。
