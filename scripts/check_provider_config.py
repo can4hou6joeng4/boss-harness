@@ -23,6 +23,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/models/provider.py"
+CONFIG_ERRORS = "harness/src/boss_harness/models/config_errors.py"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "harness/src"))
@@ -160,6 +161,16 @@ PROVIDER_FRAGMENTS = (
     'model=_configured_model(env, "BOSS_HARNESS_MODEL", "BOSS_HARNESS_ANTHROPIC_MODEL") '
     "or DEFAULT_MODEL",
     "return _openai_config(env)",
+)
+# `MODEL_PROVIDER_UNKNOWN` 的固定建议必须列全五个合法取值（含 `auto`），并区分内核 CLI
+# 与桌面端的自动选择口径：内核取消设置或 `auto` 都按凭据自动选择；桌面端未设置或空白
+# 时使用 `openai`，只有显式 `auto` 才交给内核自动选择。缺任一片段都会误导桌面用户以为
+# 「取消设置」即可自动选择其他线路。
+PROVIDER_HINT_FRAGMENTS = (
+    "none、anthropic、openai、codex 或 auto",
+    "内核 CLI 取消设置或 auto 时自动选择",
+    "桌面端未设置或空白按 openai",
+    "须显式 auto 才自动选择",
 )
 OPENAI_FRAGMENTS = (
     'explicit_model = _configured_model(env, "BOSS_HARNESS_MODEL", "BOSS_HARNESS_OPENAI_MODEL")',
@@ -615,6 +626,9 @@ def check_provider_config() -> int:
     checked += _expect(PROVIDER_FRAGMENTS, module, MODULE)
     checked += _expect(OPENAI_FRAGMENTS, module, MODULE)
     checked += _expect(BASE_URL_FRAGMENTS, module, MODULE)
+    # 固定建议文案必须区分内核 CLI 与桌面端的自动选择口径，避免把「取消设置」
+    # 当成通用建议误导桌面用户以为会自动切换到其他线路。
+    checked += _expect(PROVIDER_HINT_FRAGMENTS, _read(CONFIG_ERRORS), CONFIG_ERRORS)
     checked += _behavior_checks()
     checked += _base_url_checks()
     checked += _cache_checks()

@@ -24,7 +24,9 @@ ModelConfigErrorCode = Literal[
 _DIAGNOSTICS: dict[ModelConfigErrorCode, tuple[str, str]] = {
     "MODEL_PROVIDER_UNKNOWN": (
         "模型供应商取值无法识别。",
-        "将 BOSS_HARNESS_PROVIDER 设为 none、anthropic、openai 或 codex，或取消设置以自动选择。",
+        "将 BOSS_HARNESS_PROVIDER 设为 none、anthropic、openai、codex 或 auto。"
+        "内核 CLI 取消设置或 auto 时自动选择；桌面端未设置或空白按 openai，"
+        "须显式 auto 才自动选择。",
     ),
     "MODEL_MAX_TOKENS_INVALID": (
         "模型输出上限必须是正整数。",
