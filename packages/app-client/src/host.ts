@@ -411,8 +411,11 @@ export class HarnessHostConnection {
 /** Registry keeps host ownership out of individual windows. */
 export class HarnessHostManager {
   #hosts = new Map<string, HarnessHostConnection>();
+  #closing = false;
+  #closingPromise: Promise<void> | null = null;
 
   add(options: HarnessHostOptions): HarnessHostConnection {
+    if (this.#closing) throw new Error("harness host manager is closing");
     if (this.#hosts.has(options.hostId)) throw new Error("harness host already registered");
     const host = new HarnessHostConnection(options);
     this.#hosts.set(options.hostId, host);
@@ -433,11 +436,29 @@ export class HarnessHostManager {
    *
    * 主进程退出前必须用这个入口而不是只调用 `dispose()`：关闭升级的计时器挂在
    * 事件循环上，主进程一退出就不再运行，卡住的内核会成为孤儿进程。
+   * 关闭开始后不再接受新宿主，并发的重复调用共用同一轮关闭。
    */
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    if (this.#closingPromise) return this.#closingPromise;
+    this.#closing = true;
     const hosts = [...this.#hosts.values()];
-    for (const host of hosts) host.dispose();
     this.#hosts.clear();
-    await Promise.all(hosts.map((host) => host.waitForClose()));
+    let resolve!: () => void;
+    let reject!: (reason: unknown) => void;
+    const closing = new Promise<void>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    this.#closingPromise = closing;
+    void (async () => {
+      try {
+        for (const host of hosts) host.dispose();
+        await Promise.all(hosts.map((host) => host.waitForClose()));
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
+    })();
+    return closing;
   }
 }
