@@ -1,3 +1,10 @@
+## 0.2.0-rc.1369 - 2026-12-21
+
+- 首桥创建期间取消不再重复写入工具事件（[Issue #4803](https://github.com/can4hou6joeng4/boss-harness/issues/4803)）：`TurnRunner` 此前只以 `results` 是否为空判断并行批次是否接管；首个并行工具桥工厂阻塞期间取消后，`_execute_parallel_batch()` 已通过 `_skip_calls` 为整批写入 start / final 并返回空结果，调用方却再次进入串行路径补跑。现在以独立的 `parallel_handled` 标记区分「并行路径已接管（含空结果）」与「首桥不可用的 `_ParallelUnavailable` 回退」，一旦已 prepare 或 skip 任一调用就不再串行补跑；正常并行、回退串行、部分 prepare 后取消或异常均保持按模型顺序收尾且每调用至多一次 start / final。
+- 回归与文档：`scripts/check_turn_stream.py` 增加真实并行行为回归（21 项断言），用屏障核对正常并发，用阻塞工具桥工厂覆盖首桥取消后返回桥 / 返回 `None`，并覆盖部分 prepare 后取消、`KeyboardInterrupt` 原样传播、批次状态与工具桥关闭；增加结构顺序与反向断言，校验 `docs/TECHNICAL_REFERENCE.md` 的合计计数。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：追平 `origin/main`（含 #4903 续接与 #4902 并行 worker 池改动）后定向执行 `scripts/check_turn_stream.py`（合流主干 worker 池并行回归与首桥取消回归，共 289 项）、`check_shutdown.py`（107 项中止与等待防护、70 个行为场景）、`check_harness_tools.py`（14 个工具、107 个行为场景）、`check_loop_guard.py`、`check_versions.py`（`0.2.0rc1369`）、`check_docs_links.py`、`check_offline_checks.py` 与 `git diff origin/main --check`，全部通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实模型、真实招聘平台或 Electron 桌面验收。
+- 源码候选更新为 npm `0.2.0-rc.1369` 和 Python `0.2.0rc1369`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1358 - 2026-12-21
 
 - 链式续接保留累计已完成工具调用与继承边界类型（[Issue #4790](https://github.com/can4hou6joeng4/boss-harness/issues/4790)）：`ApplicationService._turn_continuation_plan()` 从来源回合的 `continuedFromTurnId` 派生继承边界判定；续接回合未新增完整工具批次时，沿用 `continuationBoundaryKind` 与 `continuationCompletedToolCalls`，新增完整批次时在继承计数上累计本回合调用数。`turn/continuation/read` 回执与下一回合持久字段一致，真实边界条目与摘要仍取当前分支最新的可验证前缀，不改变工具执行、审批策略或协议版本。续接回合执行失败或预算耗尽时保留继承字段；真实自动压缩写入检查点也不会重置累计计数。升级前已丢失累计计数的历史回合没有可追溯的恢复来源。
