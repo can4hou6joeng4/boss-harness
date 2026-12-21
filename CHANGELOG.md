@@ -1,3 +1,10 @@
+## 0.2.0-rc.1347 - 2026-12-21
+
+- 修复模型重试未识别标准 HTTP-date `Retry-After`（[Issue #4835](https://github.com/can4hou6joeng4/boss-harness/issues/4835)）：`retry_after_seconds()` 在既有非负秒数与 `Retry-After-Ms` 优先规则之后，严格解析 RFC 9110 的 IMF-fixdate、RFC 850 与 asctime 三种日期格式；日期按 UTC 计算，拒绝非 GMT、大小写错误、非法空白、畸形或越界日历值并回退指数退避，过去或当前时间归零，未来时间原样交给 `retry_delay()` 在超过 8 秒时停止自动重试。RFC 850 两位年份按当前世纪解释，未来超过 50 年时回拨一个世纪，已过去年份不得被推入未来；结果不包含原始响应头或异常文本。
+- 回归与文档：`scripts/check_retry.py` 扩至 263 项；`scripts/check_openai_responses.py` 扩至 343 项；`scripts/check_anthropic_stream.py` 扩至 260 项结构 / 295 项行为，覆盖三种日期文法、秒数边界、50 年回拨、非法日期与突变，以及 OpenAI / Anthropic 假 SDK 流在 HTTP-date 后重试、停止和预算不变的行为。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_retry.py`（263 项）、`scripts/check_openai_responses.py`（343 项）、`scripts/check_anthropic_stream.py`（260 项结构 / 295 项行为）、`scripts/check_anthropic_provider.py`（251 项）、`scripts/check_provider_config.py`（462 项）、`scripts/check_model_types.py`（78 项结构 / 52 项行为）、`scripts/check_docs_links.py`、`scripts/check_versions.py`（`0.2.0rc1347`）与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用合成响应头、假 SDK、注入时间与离线检查，未调用真实模型、网络或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1347` 和 Python `0.2.0rc1347`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1346 - 2026-12-21
 
 - 修复 rc.1345 后独立复核发现的 Markdown 导出转义边界（[Issue #4937](https://github.com/can4hou6joeng4/boss-harness/issues/4937)）：`_inline_text()` 现在把 `&`、`<`、`>` 单次编码为 HTML 实体 `&amp;`、`&lt;`、`&gt;`，避免反斜杠保护的尖括号在部分 GFM 自动链接组合中被重新解释为标签定界符；Markdown 行内代码改走共享 `_single_line_text()`，把 C0/C1 控制字符与 U+2028/U+2029 一并归一为空格；多字段行与分支摘要问题列表在字段间加入实际空白，避免裸 URL 的 GFM 自动链接吞掉后续行内代码起始定界符；工具参数不再按 `[已省略]` 内容前缀跳过转义，省略说明与真实字符串统一按 JSON 字符串表示后再经 Markdown / HTML 各自转义。HTML / JSON 字段结构、业务权限与普通文本可见语义不变。

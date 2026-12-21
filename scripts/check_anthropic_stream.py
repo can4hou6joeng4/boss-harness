@@ -23,6 +23,8 @@ from __future__ import annotations
 import ast
 import asyncio
 from contextlib import redirect_stderr
+from datetime import datetime, timezone
+from email.utils import formatdate
 import io
 import json
 import os
@@ -36,6 +38,13 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/models/anthropic_provider.py"
 _RETRY_AFTER_SUFFIX = "服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试"
 _SECRET = "sk-test-retry-after-secret"
+_NOW = datetime(2026, 12, 18, 14, 49, 34, tzinfo=timezone.utc).timestamp()
+
+
+def _http_date(offset: int) -> str:
+    return formatdate(_NOW + offset, usegmt=True)
+
+
 sys.path.insert(0, str(ROOT / "harness/src"))
 
 # Source build 在安装依赖前运行本脚本：模块级导入 SDK，这里注入最小占位模块
@@ -1590,6 +1599,8 @@ def _retry_stream_checks() -> int:
     for label, headers, raw in (
         ("60", {"retry-after": "60"}, "60"),
         ("8.001", {"retry-after": "8.001"}, "8.001"),
+        ("HTTP-date +9 秒", {"retry-after": _http_date(9)}, _http_date(9)),
+        ("HTTP-date 远期", {"retry-after": _http_date(33026)}, _http_date(33026)),
     ):
         events, requests, budget, waits = _run_stream([
             [_rate_limit_error(headers)],
@@ -1619,6 +1630,10 @@ def _retry_stream_checks() -> int:
         ("0", {"retry-after": "0"}, 0),
         ("2", {"retry-after": "2"}, 2000),
         ("8.0", {"retry-after": "8.0"}, 8000),
+        ("HTTP-date 过去", {"retry-after": _http_date(-1)}, 0),
+        ("HTTP-date 当前", {"retry-after": _http_date(0)}, 0),
+        ("HTTP-date 7 秒", {"retry-after": _http_date(7)}, 7000),
+        ("HTTP-date 8 秒", {"retry-after": _http_date(8)}, 8000),
     ):
         events, requests, budget, waits = _run_stream([
             [_rate_limit_error(headers)],
@@ -1641,6 +1656,9 @@ def _retry_stream_checks() -> int:
         ("非法文本", {"retry-after": "abc"}),
         ("非有限值", {"retry-after": "NaN"}),
         ("非法毫秒头", {"retry-after-ms": "NaN", "retry-after": "invalid"}),
+        ("畸形日期", {"retry-after": "Fri, 31 Feb 2026 14:49:42 GMT"}),
+        ("日期时区非法", {"retry-after": _http_date(8).replace("GMT", "UTC")}),
+        ("日期大小写非法", {"retry-after": _http_date(8).lower()}),
     ):
         events, requests, budget, waits = _run_stream([
             [_rate_limit_error(headers)],
@@ -1908,7 +1926,8 @@ def _behavior_checks() -> int:
     checked += _unknown_content_checks()
     checked += _termination_checks()
     checked += _lifecycle_checks()
-    checked += _retry_stream_checks()
+    with patch("boss_harness.models.retry.time.time", return_value=_NOW):
+        checked += _retry_stream_checks()
     checked += _lazy_abort_checks()
     checked += _retry_budget_checks()
     return checked
