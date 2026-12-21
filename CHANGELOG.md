@@ -1,3 +1,9 @@
+## 0.2.0-rc.1344 - 2026-12-21
+
+- 同步 `v0.2.0-rc.1343` 实际预发布状态（[Issue #4935](https://github.com/can4hou6joeng4/boss-harness/issues/4935)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1334` 聚合的 7 次用户可见候选、annotated tag 对象 `5689c0bd7f4aaf31e33f7121e7df6c11550f4769` 与发布提交 `c4178a068f751572797d88b37fed15ca85cab21f`、发布准备 Issue #4933 / PR #4934、PR head `5c51b972a728c15690387fe63e506c2ffc5ba994` 的 8/8 必需检查与 `CLEAN`、发布提交主干 Build `50728292362` 和 Dependency Graph `50728297153`；记录四件资产的字节数、SHA-256、远端 digest、回下载校验与隔离安装。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新历史。
+- 验证：`scripts/check_versions.py`、`scripts/check_status_stability.py`、`scripts/check_readme_stability.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未重新执行真实 Electron、真实模型、真实招聘 CLI / 平台、Windows / Linux 整机或独立安装包验收；npm / PyPI 与第三方社区发送未执行。
+- 源码候选更新为 npm `0.2.0-rc.1344` 和 Python `0.2.0rc1344`。本条为发布后状态同步记录，不代表新的预发布；不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1343 - 2026-12-21
 
 - 准备自实际预发布 [`v0.2.0-rc.1334`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1334)（提交 `091e74bbe33803066b826051e2f3937732ebf0b5`）以来的候选交付（[Issue #4933](https://github.com/can4hou6joeng4/boss-harness/issues/4933)），聚合 rc.1335、rc.1337–rc.1342 共 7 次用户可见源码合入；rc.1336 仅为 `v0.2.0-rc.1334` 发布后状态同步，不计入。逐项主题：rc.1335 禁止模型端点 URL 携带并回传明文凭据；rc.1337 自动拒答失败时释放待答请求槽位；rc.1338 上下文读取接受合法的非正输入预算；rc.1339 完整脱敏 RFC 认证 scheme 与嵌套转义 JSON 凭据；rc.1340–rc.1342 修复默认会话导出的路径、环境变量、Windows 特殊字符、撇号与引号边界。
