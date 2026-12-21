@@ -27,6 +27,10 @@ ExecutionMode = Literal["sequential", "parallel"]
 _DEFINITION_ERROR = "工具定义无效"
 _BUNDLE_ERROR = "工具组合定义无效"
 _ARGUMENT_ERROR = "工具参数不符合已注册的 schema"
+#: 逐工具协作期限的取值范围：正秒数（含小数），上限 86400 秒（一天）。
+MIN_COOPERATION_DEADLINE_SECONDS = 0.0
+MAX_COOPERATION_DEADLINE_SECONDS = 86_400.0
+_DEADLINE_ERROR = "工具协作期限无效"
 
 
 @dataclass(frozen=True, init=False)
@@ -39,12 +43,16 @@ class ToolDefinition:
     max_model_result_bytes: int
     validate_arguments: ArgumentValidator | None = field(default=None, repr=False)
     _schema_json: str = field(default="", repr=False)
+    #: 可选的逐工具协作期限（秒）；None 表示无期限、不设全局默认。仅供执行器
+    #: 计时与取消传播使用，不进入 ToolSpec / schema，对模型不可见。
+    cooperation_deadline_seconds: float | None = field(default=None)
 
     def __init__(self, name: str, description: str, input_schema: Mapping[str, Any],
                  handler: ToolHandler, requires_approval: bool,
                  validate_arguments: ArgumentValidator | None = None,
                  max_model_result_bytes: int = DEFAULT_MODEL_TOOL_RESULT_BYTES,
-                 execution_mode: ExecutionMode = "sequential") -> None:
+                 execution_mode: ExecutionMode = "sequential",
+                 cooperation_deadline_seconds: float | None = None) -> None:
         if (not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) is None
                 or not isinstance(description, str) or not description.strip()
                 or not callable(handler) or type(requires_approval) is not bool
@@ -54,13 +62,22 @@ class ToolDefinition:
                 or not MIN_MODEL_TOOL_RESULT_BYTES <= max_model_result_bytes <= MAX_MODEL_TOOL_RESULT_BYTES
                 or (validate_arguments is not None and not callable(validate_arguments))):
             raise ValueError(_DEFINITION_ERROR)
+        if cooperation_deadline_seconds is not None:
+            if (type(cooperation_deadline_seconds) not in (int, float)
+                    or isinstance(cooperation_deadline_seconds, bool)
+                    or not MIN_COOPERATION_DEADLINE_SECONDS < cooperation_deadline_seconds
+                    <= MAX_COOPERATION_DEADLINE_SECONDS):
+                raise ValueError(_DEADLINE_ERROR)
         schema_json = canonical_schema(input_schema)
         for key, value in (("name", name), ("description", description), ("handler", handler),
                            ("requires_approval", requires_approval),
                            ("execution_mode", execution_mode),
                            ("max_model_result_bytes", max_model_result_bytes),
                            ("validate_arguments", validate_arguments),
-                           ("_schema_json", schema_json)):
+                           ("_schema_json", schema_json),
+                           ("cooperation_deadline_seconds",
+                            None if cooperation_deadline_seconds is None
+                            else float(cooperation_deadline_seconds))):
             object.__setattr__(self, key, value)
 
     @property
@@ -142,6 +159,16 @@ class ToolRegistry:
 
     def execution_modes(self) -> Mapping[str, ExecutionMode]:
         return MappingProxyType({tool.name: tool.execution_mode for tool in self.definitions})
+
+    def tool_deadlines(self) -> Mapping[str, float]:
+        """逐工具协作期限（秒）映射；未声明期限的工具不出现在映射中。
+
+        与 `execution_modes()` 同款的显式注入路径：执行器只按声明计时，未声明
+        的工具保持无期限，不引入全局默认。
+        """
+        return MappingProxyType({tool.name: tool.cooperation_deadline_seconds
+                                 for tool in self.definitions
+                                 if tool.cooperation_deadline_seconds is not None})
 
     def validate(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(name, str) or name not in self._by_name:

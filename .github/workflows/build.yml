@@ -79,6 +79,8 @@ jobs:
         run: python scripts/check_harness_tools.py
       - name: Verify tool bundle boundaries
         run: python scripts/check_tool_bundle.py
+      - name: Verify per-tool cooperation deadline
+        run: python scripts/check_tool_deadline.py
       - name: Verify process io
         run: python scripts/check_process_io.py
       - name: Verify session export privacy

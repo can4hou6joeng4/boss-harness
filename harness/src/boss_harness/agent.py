@@ -65,6 +65,10 @@ MAX_TOOL_ROUNDS = DEFAULT_MAX_MODEL_REQUESTS
 #: 审批的默认等待上限（秒）。超时按未批准处理：无法安全判定时必须 fail closed。
 DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300.0
 
+#: 逐工具协作期限到时用于通知 handler 的错误码；只覆盖已派发后的执行，
+#: 不硬杀线程，handler 真正收尾后才结算为该结构化终态。
+TOOL_TIMEOUT_CODE = "TOOL_TIMEOUT"
+
 #: 模型尝试审计条目中错误说明的最大码点数（先脱敏再截断）。
 MODEL_ATTEMPT_ERROR_CHARS = 300
 #: 单轮模型请求最多保留的已结算尝试条目数；真实 provider 的重试上限远低于此。
@@ -242,6 +246,15 @@ class _PreparedTool:
     started_monotonic: float | None = None
     # handler 返回（含异常）时的单调时钟；并行批次按真实返回时间计，而不是按源顺序收尾时间。
     finished_monotonic: float | None = None
+    # 声明的协作期限（秒）；None 表示该工具无期限，执行器不为其计时或取消。
+    deadline_seconds: float | None = None
+    # 确认派发时登记的协作截止单调时刻；无期限为 None。审批与排队时间不计入。
+    deadline_monotonic: float | None = None
+    # 逐工具的协作取消信号：期限到点由执行器置位，经工具桥传给 handler。
+    # 只通知、不强杀；与回合级 self._cancel 并存，按先到先得裁定终态。
+    tool_cancel: threading.Event | None = None
+    # 期限到点通知 handler 的守护定时器；派发时创建，收尾时撤销，不参与关闭 join。
+    _deadline_timer: Any = None
 
 
 @dataclass
@@ -295,6 +308,7 @@ class TurnRunner:
         phase_recorder: Callable[[str, int], None] | None = None,
         dispatch_lock: Any | None = None,
         execution_modes: Mapping[str, str] | None = None,
+        tool_deadlines: Mapping[str, float] | None = None,
         parallel_bridge_factory: Callable[[], Any] | None = None,
         parallel_bridge_close: Callable[[Any], None] | None = None,
         parallel_max_workers: int = 4,
@@ -342,9 +356,16 @@ class TurnRunner:
                 or any(type(key) is not str or type(mode) is not str or mode not in {"sequential", "parallel"}
                        for key, mode in execution_modes.items())):
             raise ValueError("工具执行模式映射无效")
+        if tool_deadlines is not None and (
+                not isinstance(tool_deadlines, Mapping)
+                or any(type(key) is not str or type(value) not in (int, float)
+                       or isinstance(value, bool) or value <= 0
+                       for key, value in tool_deadlines.items())):
+            raise ValueError("工具协作期限映射无效")
         if type(parallel_max_workers) is not int or not 1 <= parallel_max_workers <= 8:
             raise ValueError("并行工具 worker 上限必须是 1 到 8")
         self._execution_modes = dict(execution_modes or {})
+        self._tool_deadlines = dict(tool_deadlines or {})
         self._parallel_bridge_factory = parallel_bridge_factory
         self._parallel_bridge_close = parallel_bridge_close or (lambda bridge: None)
         self._parallel_max_workers = parallel_max_workers
@@ -645,7 +666,7 @@ class TurnRunner:
             return prepared
         result = self._begin_dispatch(thread_id, prepared)
         if result is None:
-            result = self._call_handler(prepared, self.tool_bridge)
+            result = self._run_with_deadline(prepared, self._call_handler(prepared, self.tool_bridge))
         return self._finish_tool(thread_id, prepared, result)
 
     def _prepare_tool(
@@ -774,14 +795,24 @@ class TurnRunner:
             return prepared.invalid
         if prepared.handler is None:
             return ToolResult(ok=False, command=name, error={"code": "NOT_SUPPORTED", "message": f"未知工具 {name}"})
+        prepared.deadline_seconds = self._tool_deadline_seconds(name)
         try:
             self._tool_phase(thread_id, prepared.entry, "executing", prepared.approval)
             with self._dispatch_lock:
                 prepared.cancelled_before_dispatch = self.cancelled()
                 prepared.dispatched = not prepared.cancelled_before_dispatch
+                cancel = self._cancel
+                if cancel is not None and not hasattr(cancel, "cancel_monotonic"):
+                    # 与逐工具取消同款的先到先得裁定：记录取消置位的单调时刻。
+                    cancel.cancel_monotonic = time.monotonic()
                 # 计时从确认派发开始，审批等待与排队时间不计入工具执行耗时。
                 if prepared.dispatched:
                     prepared.started_monotonic = time.monotonic()
+                    # 协作期限同样从确认派发点起算；审批与排队时间不计入。
+                    if prepared.deadline_seconds is not None:
+                        prepared.deadline_monotonic = prepared.started_monotonic + prepared.deadline_seconds
+                    # 在派发锁内先备好取消信号，使 worker 能立即读取；定时器在派发后安排。
+                    prepared.tool_cancel = threading.Event()
         except Exception:
             prepared.dispatch_persistence_failed = True
             result = ToolResult(ok=False, command=name, error={
@@ -793,6 +824,8 @@ class TurnRunner:
         if prepared.cancelled_before_dispatch:
             return ToolResult(ok=False, command=name, error={"code": "CANCELLED", "message": "操作已取消，未执行工具"})
         if prepared.dispatched:
+            # 已确认可派发后再安排期限看门狗：只 set 事件、不强杀、不 join、不阻塞关闭。
+            self._arm_deadline(prepared)
             # 执行状态已由 _tool_phase 持久化；通知失败只影响实时徽标，完成事件仍会给出终态。
             try:
                 self.notify(N_TOOL_CALL_EXECUTING, {
@@ -805,6 +838,7 @@ class TurnRunner:
 
     def _call_handler(self, prepared: _PreparedTool, bridge: Any) -> ToolResult:
         """只调用 handler；可在并行 worker 中运行，不触碰会话持久化或回合状态。"""
+        self._cooperation_event(prepared, bridge)
         try:
             return snapshot_result(prepared.handler(bridge, prepared.arguments))
         except Exception as exc:
@@ -813,6 +847,104 @@ class TurnRunner:
         finally:
             # 并行批次按源顺序收尾，耗时必须停在 handler 真正返回的时刻。
             prepared.finished_monotonic = time.monotonic()
+
+    def _cooperation_event(self, prepared: _PreparedTool, bridge: Any) -> None:
+        """把逐工具协作取消信号挂到工具桥上，供 handler 经统一属性读取；无期限则跳过。
+
+        只新增事件源，不改动 #4806 的 CLI I/O join 与收尾逻辑：桥不支持该属性时
+        （如自定义桥）保持原状，期限看门狗仍会置位 tool_cancel，终态裁定不依赖桥。
+        """
+        tool_cancel = prepared.tool_cancel
+        if tool_cancel is None:
+            return
+        try:
+            bridge.cooperation_event = tool_cancel
+        except Exception:
+            return
+
+    def _tool_deadline_seconds(self, name: str) -> float | None:
+        value = self._tool_deadlines.get(name)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    def _arm_deadline(self, prepared: _PreparedTool) -> None:
+        """确认派发后登记逐工具协作截止并置位取消信号；无期限的工具直接跳过。
+
+        截止时刻从确认派发（started_monotonic）起算，审批与排队时间不计入。
+        到期只置位 tool_cancel 通知 handler，不强杀线程、不提前返回，也不谎报仍在
+        运行的 handler 已超时。看门狗是守护线程，只 set 事件、不 join、不阻塞关闭。
+        """
+        seconds = prepared.deadline_seconds
+        if seconds is None or prepared.deadline_monotonic is None:
+            return
+        delay = prepared.deadline_monotonic - time.monotonic()
+        timer = threading.Timer(max(0.0, delay), prepared.tool_cancel.set)
+        timer.daemon = True
+        timer.name = f"tool-deadline-{prepared.name}"
+        try:
+            timer.start()
+        except BaseException:
+            # 无法安排看门狗时不阻断派发：期限退化为「不主动取消」，由 handler 自行收尾。
+            return
+        prepared._deadline_timer = timer
+
+    def _disarm_deadline(self, prepared: _PreparedTool) -> None:
+        timer = getattr(prepared, "_deadline_timer", None)
+        if timer is not None:
+            try:
+                timer.cancel()
+            except BaseException:
+                pass
+            prepared._deadline_timer = None
+
+    def _run_with_deadline(self, prepared: _PreparedTool, result: ToolResult) -> ToolResult:
+        """在 handler 真正返回后裁定终态：期限取消、外部取消或正常结果，先到先得。
+
+        不重复结算、不把已发生的写操作标成未执行：只有 handler 已经收尾（result 已是
+        其真实返回值）才在此改写为 TOOL_TIMEOUT / CANCELLED；协作取消与外部取消同时
+        或先后发生时，用单调时间戳裁定确定性的单一胜出者。
+        """
+        self._disarm_deadline(prepared)
+        if prepared.deadline_seconds is None:
+            # 未声明期限的工具保持既有取消 / 收尾语义，本机制不介入。
+            return result
+        tool_cancel = prepared.tool_cancel
+        if tool_cancel is None:
+            return result
+        turn_cancel = self._cancel
+        tool_cancelled = tool_cancel.is_set()
+        turn_cancelled = turn_cancel is not None and turn_cancel.is_set()
+        if not tool_cancelled and not turn_cancelled:
+            return result
+        timeout_at = prepared.deadline_monotonic if tool_cancelled else float("inf")
+        cancel_at = float("inf")
+        if turn_cancelled and turn_cancel is not None:
+            stamp = getattr(turn_cancel, "cancel_monotonic", None)
+            cancel_at = stamp() if callable(stamp) else float("inf")
+        timeout_wins = tool_cancelled and (not turn_cancelled or timeout_at <= cancel_at)
+        if timeout_wins:
+            return self._timeout_result(prepared, result)
+        return self._cancelled_dispatch_result(prepared, result)
+
+    def _deadline_seconds_text(self, seconds: float) -> str:
+        text = f"{seconds:g}"
+        return text if "." in text or "e" in text or "E" in text else text + ".0"
+
+    def _timeout_result(self, prepared: _PreparedTool, handler_result: ToolResult) -> ToolResult:
+        seconds = prepared.deadline_seconds
+        deadline_text = self._deadline_seconds_text(seconds) if seconds is not None else "未知"
+        message = (f"工具 {wire_text(prepared.name)} 超过声明的 {deadline_text} 秒协作期限；"
+                   "已通知收尾，请核对已发出的操作与平台状态，不要自动重试。")
+        return ToolResult(
+            ok=False, command=prepared.name,
+            error={"code": TOOL_TIMEOUT_CODE, "message": message,
+                   "recovery_action": "核对平台状态后再明确发起下一步；不要自动重试。"})
+
+    def _cancelled_dispatch_result(self, prepared: _PreparedTool, handler_result: ToolResult) -> ToolResult:
+        message = "操作已取消，已派发但未确认完成；请先核对平台状态，不要自动重试。"
+        return ToolResult(
+            ok=False, command=prepared.name,
+            error={"code": "CANCELLED", "message": message,
+                   "recovery_action": "核对平台状态后再明确发起下一步；不要自动重试。"})
 
     def _finish_tool(self, thread_id: str, prepared: _PreparedTool, result: ToolResult) -> _SettledToolCall:
         """暂停判定、finish 持久化与通知；只在回合主线程按模型顺序执行。"""
@@ -925,6 +1057,14 @@ class TurnRunner:
             final_state,
         )
 
+    def _call_handler_settled(self, prepared: _PreparedTool, bridge: Any) -> ToolResult:
+        """并行 worker 调用 handler 后按同一规则裁定协作期限终态，再交主线程收尾。
+
+        与串行路径共用 `_run_with_deadline`，保证逐工具独立计时与确定性的取消 / 超时
+        裁定；只读取本工具的 `prepared` 与不可变映射，不触碰会话持久化或回合状态。
+        """
+        return self._run_with_deadline(prepared, self._call_handler(prepared, bridge))
+
     def _parallel_batch_enabled(self, calls: tuple[ToolCallBlock, ...]) -> bool:
         """整批显式 parallel、均无审批且宿主能提供独立工具桥时才并发（任一 sequential 即整批串行）。"""
         if len(calls) < 2 or self._parallel_bridge_factory is None or self._parallel_max_workers < 2:
@@ -1024,7 +1164,8 @@ class TurnRunner:
                                 pending[next_index] = (item, None, None, None)
                                 outcome = self._begin_dispatch(thread_id, item)
                                 if outcome is None:
-                                    pending[next_index] = (item, executor.submit(self._call_handler, item, bridge),
+                                    pending[next_index] = (item,
+                                                           executor.submit(self._call_handler_settled, item, bridge),
                                                            bridge, None)
                                 else:
                                     free.append(bridge)
