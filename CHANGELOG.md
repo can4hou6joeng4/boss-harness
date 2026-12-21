@@ -1,3 +1,10 @@
+## 0.2.0-rc.1410 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1401`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1401)（发布提交 `35243d29d3e010eb1e225050ba4b0988c1e1756e`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1403–rc.1409 共 5 次用户可见源码合入；rc.1402 为 `v0.2.0-rc.1401` 发布后状态同步，不计入，rc.1404 与 rc.1407 未用（跳号合法）。逐项主题：rc.1403 存在未执行工具时批次状态不得标为完成（[Issue #4804](https://github.com/can4hou6joeng4/boss-harness/issues/4804)）；rc.1405 错误终态保留 provider 已上报用量（[Issue #4836](https://github.com/can4hou6joeng4/boss-harness/issues/4836)）；rc.1406 附件保留路径与环境文件过滤忽略大小写（[Issue #4766](https://github.com/can4hou6joeng4/boss-harness/issues/4766)）；rc.1408 技能创建失败不得留下阻塞目录（[Issue #4769](https://github.com/can4hou6joeng4/boss-harness/issues/4769)）；rc.1409 限制小预算 JSON 导出的摘要任务明细（[Issue #4799](https://github.com/can4hou6joeng4/boss-harness/issues/4799)）。主题集中在工具批次完成判定、错误终态用量归属、附件路径大小写归一、技能目录失败清理与导出预算裁剪。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1410` 和 Python `0.2.0rc1410`。本条为聚合预发布准备记录，实际发布以 GitHub Release 为准，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1409 - 2026-12-21
 
 - 小 `maxBytes` 下 JSON 导出必须裁剪摘要用量明细（[Issue #4799](https://github.com/can4hou6joeng4/boss-harness/issues/4799)）：`thread/export` 的 JSON 文档会把 `meta.usage.summaryJobs` 全量写入固定头部，50 个摘要任务、每项 8 个 200 码点模型名时元数据骨架即可超过 `MIN_EXPORT_BYTES`（64 KiB），此前只能在 `export_thread()` 的 `base = size(0, 0)` 处抛「会话导出头部超出大小上限」，用户没有任何可导出的正文。现在仅当 `fmt == "json"` 时，先以「空条目 + 空队列的元数据文档也放不下」为谓词调用新增的 `_fit_json_summary_jobs()`，用二分保留能装下的最近任务后缀，把 `meta.usage.summaryJobsTruncated` 置为真，`summaryJobCount` 与 `summaryTasks` / `totals` 聚合用量原样保留；腾出的字节直接并入既有条目 / 队列双边预算，Markdown 与 HTML 的渲染路径和 20 个任务、80 字符模型名的既有截断口径不变。
