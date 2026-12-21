@@ -1,3 +1,9 @@
+## 0.2.0-rc.1367 - 2026-12-21
+
+- 同步 `v0.2.0-rc.1366` 实际预发布状态（发布准备 [PR #4956](https://github.com/can4hou6joeng4/boss-harness/pull/4956)，本波无独立发布准备 Issue）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1350` 聚合的 14 次用户可见候选（`rc.1352`–`rc.1365`，含发布准备 PR #4956）、annotated tag 对象 `b82cf29ca65c2354d6a145d597a97df9fb30af43` 与发布提交 `87c8e00e73443b52de156d1ae9bd0b479a871a0e`、四件资产的字节数、SHA-256、回下载校验与隔离安装，以及发布提交主干 Build 与 Dependency Graph 的成功状态；记录本波稳定能力（工作区说明摘要冲突保护、用户级技能根信任校验、会话导出字节预算、提交型 RPC 错误语义）。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新历史。
+- 验证：`scripts/check_versions.py`、`scripts/check_status_stability.py`、`scripts/check_docs_links.py`、`scripts/check_readme_stability.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未重新执行真实 Electron、真实模型、真实招聘 CLI / 平台、Windows / Linux 整机或独立安装包验收；npm / PyPI 与第三方社区发送未执行。
+- 源码候选更新为 npm `0.2.0-rc.1367` 和 Python `0.2.0rc1367`。本条为发布后状态同步记录，不代表新的预发布；不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1366 - 2026-12-21
 
 - 准备自实际预发布 [`v0.2.0-rc.1350`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1350)（提交 `b5b92d8e35de771994b6357884dc03889d34b419`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1352–rc.1365 共 14 次用户可见源码合入；rc.1351 仅为 `v0.2.0-rc.1350` 发布后状态同步，不计入。逐项主题：rc.1352 修复压缩 checkpoint 提交后目录同步失败被误判为未提交；rc.1353 分支摘要存在时用量锚点按插入位置校准；rc.1354 搜索高亮与设置焦点环对比度无障碍；rc.1355 修复并行工具执行阻塞内核关闭；rc.1356 补齐 Tooltip 描述关联与共享图标隐藏；rc.1357 启动清理 checkpoint 遗留候选并收紧 sidecar 锁边界；rc.1358 链式续接保留累计已完成工具调用与同会话旧回合终态屏障；rc.1359 会话导出队列块纳入 `maxBytes` 预算；rc.1360 工作区说明写入增加摘要前置条件与冲突拒绝；rc.1361 保留提交型 RPC 错误语义并避免误报未生效；rc.1362 解除 Composer 发送回调异常后的提交锁；rc.1363 结构化提问卡不再在发送回调返回前写回「已提交」；rc.1364 内联确认取消后保持可预测键盘焦点；rc.1365 用户级技能根必须位于可信私有目录。主题集中在执行循环与续接修复、导出预算、工作区说明摘要冲突保护、桌面 RPC 错误语义、Composer 与提问卡提交锁、焦点管理、无障碍对比度与技能根信任。
