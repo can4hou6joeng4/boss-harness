@@ -1,3 +1,9 @@
+## 0.2.0-rc.1353 - 2026-12-21
+
+- 分支摘要存在时用量锚点按插入位置校准（[Issue #4912](https://github.com/can4hou6joeng4/boss-harness/issues/4912)）：`_compaction_snapshot()` 的 `mapped_messages` / `mapped_owners` 改为按 `_history_projection()` 的实际插入位置重建，占位归属为空，跨摘要区间跳过校准，无法归属时回退回合估算，避免分支摘要打乱历史投影后用量锚点错配。`scripts/check_compaction_preview.py` 扩至 150 项并新增分支摘要回归；同步 `docs/TECHNICAL_REFERENCE.md`。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1353`）、`scripts/check_compaction_preview.py`（150 项）、`scripts/check_application_context.py`、`scripts/check_usage_mapping.py`、`scripts/check_usage.py`、`scripts/check_context_estimate.py`、`scripts/check_compaction.py`、`scripts/check_docs_links.py` 与 `git diff origin/main --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1353` 和 Python `0.2.0rc1353`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1352 - 2026-12-21
 
 - 修复压缩 checkpoint 提交后目录同步失败被误判为未提交（[Issue #4913](https://github.com/can4hou6joeng4/boss-harness/issues/4913)）：`_run_compaction()` 在 `CheckpointCommitUncertain` 之外新增 `CheckpointCommittedError` 分支，复用 `_compaction_committed_warning()` 把任务保持为 `completed` 并给出 `COMPACTION_COMMITTED_REFRESH_FAILED` 警告；`CheckpointCommitUncertain` 仍按既有逻辑收敛为 `failed` + `COMPACTION_COMMIT_UNCERTAIN`，不自动重复生成。`scripts/check_application_compaction.py` 扩至 94 项结构 / 91 项行为，新增 4 组后台提交回归（正常完成、目录 `_fsync_directory` 失败、索引 `_index_thread` 失败、`CheckpointCommitUncertain`），核对已提交告警、队列状态、容量等待者不被误伤与终态通知；同步 `docs/TECHNICAL_REFERENCE.md` 压缩段落。
