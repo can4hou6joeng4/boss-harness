@@ -1,3 +1,10 @@
+## 0.2.0-rc.1417 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1410`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1410)（发布提交 `358a1211bb1ce2099c85e12b6e6417ce4219a22f`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1412–rc.1416 共 5 次用户可见源码合入；rc.1411 为 `v0.2.0-rc.1410` 发布后状态同步，不计入。逐项主题：rc.1412 补充 Electron 运行时安装失败的重试与停止条件（[Issue #4759](https://github.com/can4hou6joeng4/boss-harness/issues/4759)）；rc.1413 流式模型请求区分停顿超时与总时限（[Issue #4852](https://github.com/can4hou6joeng4/boss-harness/issues/4852)）；rc.1414 会话导出脱敏 JSON 形式的平台凭据（[Issue #4748](https://github.com/can4hou6joeng4/boss-harness/issues/4748)）；rc.1415 忽略本地测试材料目录（[Issue #4765](https://github.com/can4hou6joeng4/boss-harness/issues/4765)）；rc.1416 澄清供应商配置错误提示的自动选择口径（[Issue #4761](https://github.com/can4hou6joeng4/boss-harness/issues/4761)）。主题集中在安装失败处置口径、流式停滞诊断、导出凭据脱敏、仓库测试材料边界与配置错误文案准确性。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1417` 和 Python `0.2.0rc1417`。本条为聚合预发布准备记录，实际发布以 GitHub Release 为准，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1416 - 2026-12-21
 
 - 澄清 `MODEL_PROVIDER_UNKNOWN` 固定建议的自动选择口径（[Issue #4761](https://github.com/can4hou6joeng4/boss-harness/issues/4761)）：内核 `config_errors.py` 的建议文案此前只列 `none`、`anthropic`、`codex`、`openai` 并写「取消设置以自动选择」，未列出合法的 `auto`，且未区分内核 CLI 与桌面端对未设置的两种口径——内核 CLI `resolve_config` 把未设置与 `auto` 都按凭据自动选择，而桌面 `chooseProviderOverride` 会把未设置或空白回落为 `openai`，只有显式 `auto` 才交给内核自动选择。旧文案会误导桌面用户以为「取消设置」即可自动切换线路。现在改为列出 `none`、`anthropic`、`openai`、`codex` 与 `auto`，并明确「内核 CLI 取消设置或 auto 时自动选择；桌面端未设置或空白按 openai，须显式 auto 才自动选择」；错误码 `MODEL_PROVIDER_UNKNOWN` 与退出码 2、不回显原始取值的边界不变，模型配置解析、线路选择与协议不变。
