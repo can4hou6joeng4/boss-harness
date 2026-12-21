@@ -285,7 +285,7 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       if (saveAttempt.current === attempt) setSaving(false);
     }
   };
-  return <div className="context-panel-instructions-editor" ref={rootRef}>
+  return <div className="context-panel-instructions-editor" ref={rootRef} role="group" aria-label="工作区常驻说明编辑器" tabIndex={-1}>
     <div className="context-panel-instructions-editor-head">
       <strong>工作区常驻说明</strong>
       <span>{loading ? "正在读取…" : info ? `${info.path} · ${statusText}` : statusText}{dirty ? " · 未保存" : ""}</span>

@@ -1,3 +1,9 @@
+## 0.2.0-rc.1364 - 2026-12-21
+
+- 内联确认取消后保持可预测键盘焦点（[Issue #4824](https://github.com/can4hou6joeng4/boss-harness/issues/4824)）：`BranchDialog` 分支确认的「取消」、`HomeView` 建议替换 / 模板确认的「取消」与 `AppShell` 工作区离开确认的「继续编辑」「知道了」此前只清空待确认状态，按钮随确认条卸载后焦点落到 `body`。现在共用 `useInlineConfirmFocus()` 在确认条打开（含待确认类型切换）时记录原触发控件，仅在焦点落回 `body`、已断开或仍在已卸载确认条内时结算：可用触发控件优先；触发控件已随导航卸载时，分支弹窗回到刷新入口、首页回到输入框、技能页回到工作区说明编辑区；用户已把焦点移到其它有效控件时不抢占。不改离开保护、草稿替换、分支切换或确认后的业务状态。
+- 回归与文档：新增 `scripts/check_inline_confirm_focus.py`（59 项结构、9 项行为），静态固定共用钩子与三处接线，Node 直接加载真实纯函数覆盖取消时交还触发控件、确认时使用上下文兜底、用户已移动焦点不抢占及无可用目标；脚本接入 `.github/workflows/build.yml`，同步 `docs/TECHNICAL_REFERENCE.md` 的索引与说明。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1364`）、`scripts/check_inline_confirm_focus.py`（59 项结构、9 项行为）、`scripts/check_docs_links.py` 与 `git diff origin/main --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。仅使用离线检查、临时纯函数探针、合成输入与构建产物，未启动真实 Electron 窗口、未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1364` 和 Python `0.2.0rc1364`。本条是源码候选准备记录，不代表已发布。
 ## 0.2.0-rc.1363 - 2026-12-21
 
 - 结构化提问卡不再在发送回调返回前写回“已提交”（[Issue #4822](https://github.com/can4hou6joeng4/boss-harness/issues/4822)）：`ConversationArea.tsx` 现在先把单条提问置为 `submitting`，以同步 ref 防止连点重复调用，只等待一次 `onSendMessage`；`true` / `undefined` 才进入 `sent` 并写回 `answered: true`，`false` 记为 `rejected`，`"uncertain"`、同步抛错与 Promise rejection 统一记为 `uncertain`。失败与待核对分支保留选择和卡片，经 `harnessErrorText` 给出可读原因并保留“重试提交”，不会自动重试或重复发送。
@@ -228,7 +234,6 @@
 - 回归与文档：扩展 `scripts/check_persistence.py` 至 119 项结构核对、75 个行为场景，在真实临时目录中使用 SQLite 写锁持有连接、线程、`vfs=unix-none` 与真实 `lstat` / open 时序覆盖：DELETE 模式写锁期间确认发生 `locked` / `busy` 退避，释放后在 5 秒内完成构造与 WAL 切换；16 轮 8 线程同时首次构造同一状态目录均成功；既有 WAL sidecar 迁移后仍按 inode 收紧为 `0600`；已为 WAL 时不执行写模式切换；v1 → v2 迁移失败完整回滚，解除阻塞后可继续迁移；WAL 返回非 `wal`、锁等待耗尽、非锁错误不重试与入口 SQLite 固定文案均按各自边界验证；sidecar 删除重建后收紧成功，符号链接替换仍被拒绝且不重试改写。同步 `docs/TECHNICAL_REFERENCE.md` 的初始化、重试、固定错误与 sidecar 处理口径；README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：`npm ci` 后定向执行 `scripts/check_persistence.py`（119 项结构、75 个行为场景）、`check_private_files.py`、`check_ownership.py`、`check_item_ownership.py`、`check_task_ownership.py`、`check_session_log.py`、`check_session_batch.py`、`check_session_index_health.py`、`check_session_state.py`、`check_session_start.py`、`check_session_fork.py`、`check_session_title.py`、`check_session_error_notice.py`、`check_versions.py`（`0.2.0rc1330`）、`check_docs_links.py`、`check_release_docs.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_source_coverage.py` 与 `check_ci_script_coverage.py` 全部通过；完整 `PYTHON=python3 npm run check`（367 个检查脚本）与 `git diff --check` 通过。验证仅使用临时目录、真实 SQLite 连接、线程与离线检查，未调用真实模型、招聘 CLI 或招聘平台，未执行 Electron 桌面交互。
 - 源码候选更新为 npm `0.2.0-rc.1330` 和 Python `0.2.0rc1330`。本条是源码候选准备记录，不代表已发布，不准备 tag、GitHub Release、资产或独立桌面安装包。
-
 ## 0.2.0-rc.1329 - 2026-12-18
 
 - 惰性流首次迭代前取消丢失修复（[Issue #4837](https://github.com/can4hou6joeng4/boss-harness/issues/4837)）：`AnthropicProvider.stream()` 与 `OpenAIResponsesProvider.stream()` 此前把取消状态重置放在 `_stream()` 生成器体内，调用方拿到惰性迭代器后、首次 `next()` 前到达的 `request_abort()` 会被首次迭代清除，随后仍会发起底层 SDK 请求。现在两家 provider 都在返回惰性迭代器前初始化取消状态；首次迭代看到已取消时不调用 SDK、不产出正文或 `done`，以 `error / aborted` 的“请求已取消”收尾，同一 provider 的新流会重新初始化取消状态并保持可复用。

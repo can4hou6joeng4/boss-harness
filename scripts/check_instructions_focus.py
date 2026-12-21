@@ -97,7 +97,7 @@ EDITOR_FRAGMENTS = (
     "data-instructions-save",
     'data-instructions-reload onClick={reload} disabled={loading || saving || !props.connected}>{loading ? "正在读取…" : "重新读取"}</button>',
     "ref={textareaRef}",
-    '<div className="context-panel-instructions-editor" ref={rootRef}>',
+    '<div className="context-panel-instructions-editor" ref={rootRef} role="group" aria-label="工作区常驻说明编辑器" tabIndex={-1}>',
 )
 
 PANEL_FRAGMENTS = (
