@@ -1,3 +1,9 @@
+## 0.2.0-rc.1387 - 2026-12-21
+
+- 同步 `v0.2.0-rc.1374` 实际预发布状态（发布准备 [PR #4958](https://github.com/can4hou6joeng4/boss-harness/pull/4958)，滚动记录 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1366` 聚合的 5 次用户可见候选（`rc.1369`–`rc.1373`：握手失败保持 `cold` 不提前提交连接状态、变更审阅与分支目标程序化选中态、发布工具链固定并记录解析版本、依赖审查许可证策略阻断、首桥取消不重复写入工具事件）、annotated tag 对象 `8109e7c494b840667c9f5b224b06e8e93319a2c5` 与发布提交 `9c84e1d0527d63c4ef34aa850e82dbf592ab823f`、wheel 469409 字节 SHA-256 `f829360e…cede74` 与 sdist 427552 字节 SHA-256 `51fffccc…4136` 的回下载校验（`shasum -a 256 -c SHA256SUMS.txt` 全部通过）、隔离 HOME 安装后 `--check --provider none --format json` 返回 `ok=true`，以及发布提交主干 Build 与 update-pip-graph 的成功状态。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_versions.py`、`scripts/check_status_stability.py`、`scripts/check_docs_links.py`、`scripts/check_readme_stability.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未重新执行真实 Electron、真实模型、真实招聘 CLI / 平台、Windows / Linux 整机或独立安装包验收；npm / PyPI 与第三方社区发送未执行。
+- 源码候选更新为 npm `0.2.0-rc.1387` 和 Python `0.2.0rc1387`。本条为发布后状态同步记录，不代表新的预发布；不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1384 - 2026-12-21
 
 - 双向审批请求登记后复查已裁决状态（[Issue #4805](https://github.com/can4hou6joeng4/boss-harness/issues/4805)）：`ApplicationService._notify_runner` 在 `item/tool/requestApproval` 写出并登记 `_server_approvals` 后，调用新增的 `TurnRunner.approval_settled` 复查；若执行器已裁决、已过期、已取消或等待项已清理，就立即摘除映射并取消待答服务端请求，避免请求最长滞留到审批超时。复查只在既有 `_approval_lock` 下读取状态，不写裁决、不唤醒等待方，也不把撤销请求当成批准；既有拒绝、超时、取消、结果未知、重复响应和执行中回执语义保持不变。
