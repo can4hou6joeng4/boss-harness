@@ -1,3 +1,9 @@
+## 0.2.0-rc.1357 - 2026-12-21
+
+- 启动清理 checkpoint 遗留候选并收紧 sidecar 锁边界（[Issue #4768](https://github.com/can4hou6joeng4/boss-harness/issues/4768)）：`SessionStore` 启动在恢复未完成删除之后、比对投影版本之前调用 `_cleanup_checkpoint_temporaries()`，清理进程在 `os.replace` 前退出遗留的精确命名 `.checkpoint.tmp` 候选。清理只扫描当前会话状态目录的一层子项，在共享 writer 事务内只删除精确匹配 `.jsonl.<32 位十六进制>.checkpoint.tmp`、由当前用户拥有的普通单链接文件，并在删除后同步会话目录；非精确名称、目录、符号链接、额外硬链接、外部所有者或身份已变化的候选保持原样，不在身份核对前收紧权限，通用私有文件收紧也跳过检查点候选，记录不含路径或异常原文的固定诊断后继续启动，不阻断启动、不改写源会话 JSONL；活跃 `append_checkpoint` 持有同一事务，其他进程的启动清理等待该跨进程 writer 锁，不并发删除候选。`persistence.py` 的 sidecar 权限收紧改为进程内没有活跃索引连接时才执行：因关闭任意指向同一 inode 的描述符都会释放本进程的 POSIX 记录锁，`BEGIN IMMEDIATE` 与事务内不再打开或关闭 sidecar，新建 WAL / SHM 由 SQLite 继承数据库 `0600` 权限。同步 `docs/TECHNICAL_REFERENCE.md` 的 `check_persistence.py`、`check_checkpoint_publish.py` 段落与 checkpoint 机制描述。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1357`）、`scripts/check_checkpoint_publish.py`（84 个行为场景）、`scripts/check_persistence.py`（125 项结构核对、79 个行为场景）、`scripts/check_recovery.py`、`scripts/check_docs_links.py` 与 `git diff <origin/main> --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。仅使用离线子进程、临时目录与合成 `SessionStore`，未访问真实用户会话、网络、模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1357` 和 Python `0.2.0rc1357`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1356 - 2026-12-21
 
 - 补齐 Tooltip 描述关联与共享图标隐藏（[Issue #4827](https://github.com/can4hou6joeng4/boss-harness/issues/4827)）：`Tooltip` 改用 `useId` 生成稳定描述 id 并合并进触发控件已有的 `aria-describedby`，新增常驻的视觉隐藏 `role="tooltip"` 节点供读屏即时读取，视觉浮层本身标记 `aria-hidden`；`Icons.tsx` 的 46 个共享图标默认 `aria-hidden="true"`（可被 props 覆盖）；`ConversationArea.tsx` 为 6 个此前缺少名称的纯图标按钮补 `aria-label`（编辑消息、从此节点回溯、复制、引用、重试、回到底部）。新增 `scripts/check_tooltip_accessibility.py`（34 项结构 / 25 项行为）并接入 CI（`.github/workflows/build.yml`）；同步 `docs/TECHNICAL_REFERENCE.md`。

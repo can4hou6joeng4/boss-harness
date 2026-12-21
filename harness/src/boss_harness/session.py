@@ -12,6 +12,7 @@ import binascii
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -37,6 +38,7 @@ from boss_harness.search_unicode import (GRAPHEME_V_EXTRA, extra_combining_class
                                           needs_extra, search_normalize)
 from boss_harness.models.capabilities import REASONING_EFFORTS
 
+_LOG = logging.getLogger(__name__)
 _T = TypeVar("_T")
 _THREAD_ID = re.compile(r"[a-f0-9]{12}\Z")
 APPROVAL_PARAM_MAX_DEPTH = 64
@@ -47,6 +49,7 @@ _EVENT_ID = re.compile(r"[a-f0-9]{32}\Z")
 _ATTACHMENT_DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 _ATTACHMENT_TEMP = re.compile(r"tmp-[a-f0-9]{32}\Z")
 _DELETE_INTENT = re.compile(r"\.delete-([a-f0-9]{12})\.json\Z")
+_CHECKPOINT_TEMP = re.compile(r"\.[a-f0-9]{12}\.jsonl\.[a-f0-9]{32}\.checkpoint\.tmp\Z")
 #: 时间戳文法跨版本固定：``fromisoformat`` 的接受集合随版本扩大（3.11+ 基本格式、
 #: 逗号小数与不补零的小数/偏移，3.14 还接受 ``24:00``），持久记录可被外部改写，
 #: 同一输入不能在一个版本上参与耗时、在另一个版本上被丢弃。先按固定文法取字段，
@@ -870,11 +873,12 @@ class SessionStore:
         self._entries_cache: dict[str, tuple[tuple[int, int, int], int, list[dict]]] = {}
         self.database_path = self.root.parent / "state.sqlite3"
         self.events_path = self.root.parent / "events.jsonl"
-        for path in (self.database_path.with_name(self.database_path.name + "-wal"),
-                     self.database_path.with_name(self.database_path.name + "-shm"), self.events_path,
+        for path in (self.events_path,
                      *self.root.glob("*.jsonl"), *self.root.glob(".*.tmp"),
                      *self.root.glob(".delete-*.json"),
                      *self.root.parent.glob(".events.jsonl.delete-*.tmp")):
+            if _CHECKPOINT_TEMP.fullmatch(path.name) is not None:
+                continue
             try:
                 path.lstat()
             except FileNotFoundError:
@@ -885,6 +889,7 @@ class SessionStore:
                 continue
         self._index = PersistenceIndex(self.database_path)
         self._recover_deletions()
+        self._cleanup_checkpoint_temporaries()
         # Unindexed logs that could not be projected on the last refresh; repair
         # reports them so a skipped session does not disappear silently.
         self.unreadable_threads: set[str] = set()
@@ -990,6 +995,72 @@ class SessionStore:
                 # marker and retry on the next start; one stuck deletion must not
                 # stop the kernel.
                 continue
+
+    def _cleanup_checkpoint_temporaries(self) -> None:
+        """Remove exact checkpoint copies abandoned before atomic replacement.
+
+        Holding the shared writer transaction prevents a concurrent
+        ``append_checkpoint`` candidate from being removed. Files that cannot
+        be confirmed as current-user regular single-link files are retained with
+        a fixed diagnostic instead of blocking startup.
+        """
+        try:
+            getuid = getattr(os, "getuid", None)
+            if getuid is None:
+                _LOG.warning(
+                    "checkpoint temporary cleanup skipped (unsupported platform)")
+                return
+            current_uid = getuid()
+            with self._lock, self._index.transaction():
+                changed = False
+                with os.scandir(self.root) as entries:
+                    for entry in entries:
+                        if _CHECKPOINT_TEMP.fullmatch(entry.name) is None:
+                            continue
+                        path = self.root / entry.name
+                        try:
+                            original = path.lstat()
+                        except FileNotFoundError:
+                            continue
+                        except OSError as exc:
+                            _LOG.warning("checkpoint temporary file retained (%s)",
+                                         type(exc).__name__)
+                            continue
+                        if not stat.S_ISREG(original.st_mode):
+                            _LOG.warning(
+                                "checkpoint temporary file retained (not_regular)")
+                            continue
+                        if original.st_uid != current_uid:
+                            _LOG.warning(
+                                "checkpoint temporary file retained (foreign_owner)")
+                            continue
+                        if original.st_nlink != 1:
+                            _LOG.warning(
+                                "checkpoint temporary file retained (multiple_links)")
+                            continue
+                        try:
+                            visible = path.lstat()
+                            if ((visible.st_dev, visible.st_ino)
+                                    != (original.st_dev, original.st_ino)
+                                    or not stat.S_ISREG(visible.st_mode)
+                                    or visible.st_uid != current_uid
+                                    or visible.st_nlink != 1):
+                                _LOG.warning(
+                                    "checkpoint temporary file retained (changed)")
+                                continue
+                            path.unlink()
+                        except FileNotFoundError:
+                            continue
+                        except (OSError, ValueError) as exc:
+                            _LOG.warning("checkpoint temporary file retained (%s)",
+                                         type(exc).__name__)
+                            continue
+                        changed = True
+                if changed:
+                    _fsync_directory(self.root)
+        except Exception as exc:
+            _LOG.warning("checkpoint temporary cleanup failed (%s)",
+                         type(exc).__name__)
 
     def require_thread(self, thread_id: str) -> dict:
         path = self.path_for(thread_id)

@@ -10,12 +10,14 @@ sidecar 权限、宽容解码与逐操作连接任一被删改都不会触发构
 
 from __future__ import annotations
 
+import ast
 from contextlib import redirect_stderr
 import io
 import os
 from pathlib import Path
 import sqlite3
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -111,10 +113,25 @@ SIDECAR_FRAGMENTS = (
 )
 TRANSACTION_FRAGMENTS = (
     'connection.execute("BEGIN IMMEDIATE")',
-    "self._restrict_sidecars()",
     "connection.commit()",
     "connection.rollback()",
 )
+LOCK_PROBE = """
+import sqlite3
+import sys
+
+connection = sqlite3.connect(sys.argv[1], timeout=0, isolation_level=None)
+connection.execute("PRAGMA busy_timeout=250")
+try:
+    connection.execute("BEGIN IMMEDIATE")
+except sqlite3.OperationalError as error:
+    print("locked" if "locked" in str(error) else f"error:{error}")
+else:
+    connection.execute("ROLLBACK")
+    print("acquired")
+finally:
+    connection.close()
+"""
 # 投影内容版本：先比对记录，只让含位置记录的已索引会话失效，最后写回版本；同一事务。
 PROJECTION_FRAGMENTS = (
     "def _expire_outdated_projections(self) -> None:",
@@ -153,6 +170,7 @@ SCAN_FRAGMENTS = (
 STARTUP_ORDER = (
     "self._index = PersistenceIndex(self.database_path)",
     "self._recover_deletions()",
+    "self._cleanup_checkpoint_temporaries()",
     "self._expire_outdated_projections()",
     "self._refresh_threads()",
     "self._sync_events()",
@@ -162,7 +180,8 @@ DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "日志是事实源，SQLite 是可重建索引"),
     (TECHNICAL_REFERENCE, "会话和事件 JSONL 的冷读、事件索引重建及删除清理对无效 UTF-8、JSON、重复对象键、非有限浮点、孤立 Unicode 代理项及无效记录结构严格失败"),
     (TECHNICAL_REFERENCE, "历史错计数可退出应用后运行 `boss-harness --repair-state` 从日志重建"),
-    (TECHNICAL_REFERENCE, "`PersistenceIndex` 在初始化与每个写事务开始时收紧"),
+    (TECHNICAL_REFERENCE, "遗留 WAL / SHM 只在进程内没有活跃索引连接时收紧"),
+    (TECHNICAL_REFERENCE, "`BEGIN IMMEDIATE` 与事务内都不得再打开或关闭 sidecar"),
     (TECHNICAL_REFERENCE, "身份变化只按 1 秒单调截止时间有界重试"),
     (USER_GUIDE, "自检不创建状态目录、不修改权限、不读取会话、不写入索引，与 `--repair-state` 互斥。"),
 )
@@ -170,6 +189,17 @@ DOC_FRAGMENTS = (
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def _method(tree: ast.Module, source: str, name: str) -> str:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "PersistenceIndex":
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name == name:
+                    segment = ast.get_source_segment(source, child)
+                    if segment is not None:
+                        return segment
+    raise ValueError(f"{MODULE} 缺少方法 PersistenceIndex.{name}")
 
 
 def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
@@ -400,6 +430,27 @@ def _behavior_checks() -> int:
         os.chmod(path, 0o600)
         checked += _expect_error(lambda: PersistenceIndex(path),
                                  "会话索引版本较新，请使用兼容的应用版本", "未来版本拒绝")
+
+    with TemporaryDirectory() as temporary:
+        path = _database(temporary)
+        index = PersistenceIndex(path)
+        with index.transaction() as connection:
+            connection.execute("INSERT INTO checkpoints(name,value) VALUES('wal','1')")
+            for suffix in ("-wal", "-shm"):
+                sidecar = path.with_name(path.name + suffix)
+                checked += _expect_value(stat.S_IMODE(sidecar.lstat().st_mode), 0o600,
+                                         f"sidecar 权限 {suffix}")
+            probe = subprocess.run(
+                [sys.executable, "-c", LOCK_PROBE, str(path)],
+                capture_output=True, text=True, timeout=30,
+            )
+            checked += _expect_value(
+                (probe.returncode, probe.stdout.strip()), (0, "locked"),
+                "跨进程 writer 锁")
+        with index.connection() as connection:
+            checked += _expect_value(connection.execute(
+                "SELECT value FROM checkpoints WHERE name='wal'").fetchone()[0], "1",
+                "跨进程锁测试后提交")
 
     # DELETE 模式持写锁期间创建索引：锁释放后应在有界重试内完成 WAL 切换，
     # 且旧模式下的建表与 v1 -> v2 迁移仍由单一事务原子完成。
@@ -818,7 +869,44 @@ def check_persistence() -> int:
     checked += _expect(SCHEMA_FRAGMENTS, module, MODULE)
     checked += _expect(CONNECTION_FRAGMENTS, module, MODULE)
     checked += _expect(SIDECAR_FRAGMENTS, module, MODULE)
-    checked += _expect(TRANSACTION_FRAGMENTS, module, MODULE)
+    tree = ast.parse(module)
+    transaction = _method(tree, module, "transaction")
+    checked += _expect(TRANSACTION_FRAGMENTS, transaction, MODULE)
+    if "_restrict_sidecars" in transaction:
+        raise ValueError(f"{MODULE} 的事务不得在 BEGIN IMMEDIATE 后打开或关闭 sidecar")
+    checked += 1
+    sidecars = _method(tree, module, "_restrict_sidecars")
+    checked += _ordered(
+        (
+            "with _CONNECTION_STATE:",
+            "if _LIVE_CONNECTIONS:",
+            "return",
+            'self.path.with_name(self.path.name + "-wal")',
+            'self.path.with_name(self.path.name + "-shm")',
+            "except FileNotFoundError:",
+        ),
+        sidecars,
+        MODULE,
+    )
+    connections = _method(tree, module, "connection")
+    checked += _sequence(
+        (
+            "with _CONNECTION_STATE:",
+            "_LIVE_CONNECTIONS += 1",
+            "yield connection",
+            "connection.close()",
+            "with _CONNECTION_STATE:",
+            "_LIVE_CONNECTIONS -= 1",
+        ),
+        connections,
+        MODULE,
+    )
+    init = _method(tree, module, "__init__")
+    if (module.count("self._restrict_sidecars()") != 1
+            or init.count("self._restrict_sidecars()") != 1
+            or init.index("self._restrict_sidecars()") > init.index("with self.connection()")):
+        raise ValueError(f"{MODULE} 的 sidecar 权限收紧只能在打开连接前执行一次")
+    checked += 1
     checked += _expect(WAL_RETRY_FRAGMENTS, module, MODULE)
     checked += _expect(FIXED_ERROR_FRAGMENTS, module, MODULE)
     start = module.find("def _ensure_wal")
