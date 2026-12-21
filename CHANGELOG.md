@@ -1,8 +1,17 @@
+## 0.2.0-rc.1403 - 2026-12-21
+
+- 存在未执行工具时批次状态不得标为完成（[Issue #4804](https://github.com/can4hou6joeng4/boss-harness/issues/4804)）：`TurnRunner` 此前仅用结果数量判断整批工具已收尾；生命周期 hook 在第二个调用前触发取消时，第二个条目虽已持久化为 `not_executed`，批次仍会写入 `completed`。现在串行与并行收尾都以 `_SettledToolCall` 同时携带模型结果与持久化的实际 `executionState`，`_tool_batch_completed` 仅在预期调用全部为 `completed` / `failed` 时返回真，`_record_completed_tool_batch` 是唯一写入完成状态的入口；任一 `not_executed`、`not_approved`、`outcome_unknown` 或缺失结果都保留 `started`，与续接预检的终态门槛一致。
+- 回归与文档：`scripts/check_turn_stream.py` 新增 9 个真实工具批次场景，覆盖串行 / 并行 hook 取消第二个调用、串行 / 并行末个调用完成后取消、hook 策略拒绝、串行 / 并行参数无效导致部分执行、串行 / 并行全部完成；逐项核对持久 `tool_batch`、工具条目的 `status` / `executionState` / `errorCode`、`before_tool_call` 与 `after_tool_call` 观察及真实 `_turn_continuation_plan`，并以 6 项判定矩阵固定 `_tool_batch_completed`。同步 `scripts/check_loop_guard.py` 的结果消息结构断言与 `docs/TECHNICAL_REFERENCE.md`，`scripts/check_turn_stream.py` 当前共 378 项回合、流式、终态防护与结果摘要校验。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向运行 `scripts/check_turn_stream.py`、`scripts/check_execution_status.py`、`scripts/check_tool_results.py`、`scripts/check_harness_tools.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`；隔离变异探针仅把 `_tool_batch_completed` 替换为旧的 `len(results) == call_count`，回归在“串行 hook 取消第二个调用”的批次状态处按预期失败。仅使用假 provider、真实生命周期 hook 与临时会话，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1403` 和 Python `0.2.0rc1403`。本条是源码候选准备记录，不代表已发布。
+
+
 ## 0.2.0-rc.1402 - 2026-12-21
 
 - 同步 [`v0.2.0-rc.1401`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1401) 实际预发布状态（发布准备 [PR #4960](https://github.com/can4hou6joeng4/boss-harness/pull/4960)，滚动记录 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1374` 聚合的 6 次用户可见候选（`rc.1384`–`rc.1400`：双向审批请求登记后复查已裁决状态、退出等待期间禁止重建主窗口或登记新宿主、任务模式 / 资料库筛选 / 工具目录读屏状态、桌面事件式 IPC 的 AST 安全门禁、Anthropic 529 公开诊断与自动重试对齐、清理 / 删除 / 失败回退后按实际对象维护附件配额）、annotated tag 对象 `5169fba359b69e0e3f1f710b10377c0abeb7a138` 与发布提交 `35243d29d3e010eb1e225050ba4b0988c1e1756e`、wheel 472129 字节 SHA-256 `d505157f…55229` 与 sdist 430182 字节 SHA-256 `014da2c2…7e3786` 的回下载校验（`shasum -a 256 -c SHA256SUMS.txt` 全部通过）、隔离 HOME 安装后 `--check --provider none --format json` 返回 `ok=true`，以及发布提交主干 Build 与 update-pip-graph 的成功状态。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新说明。
 - 验证：`scripts/check_versions.py`、`scripts/check_status_stability.py`、`scripts/check_docs_links.py`、`scripts/check_readme_stability.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未重新执行真实 Electron、真实模型、真实招聘 CLI / 平台、Windows / Linux 整机或独立安装包验收；npm / PyPI 与第三方社区发送未执行。
 - 源码候选更新为 npm `0.2.0-rc.1402` 和 Python `0.2.0rc1402`。本条为发布后状态同步记录，不代表新的预发布；不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 
 ## 0.2.0-rc.1401 - 2026-12-21
 
