@@ -1,3 +1,9 @@
+## 0.2.0-rc.1415 - 2026-12-21
+
+- `.gitignore` 在「本地状态与日志」段忽略 `.local-tests/`（[Issue #4765](https://github.com/can4hou6joeng4/boss-harness/issues/4765)），与 `AGENTS.md`、`UPSTREAM.md`、`CONTRIBUTING.md` 关于临时探针与测试材料只留在 `.local-tests/`、不进入 Git 的约定对齐，使干净克隆中放入该目录的夹具与离线探针默认不出现在 `git status` 中，不再依赖本机 `.git/info/exclude`；不改变任何受跟踪文件、生产源码或发布行为。
+- 验证：`git check-ignore -v .local-tests/probe.py` 命中 `.gitignore` 新增规则；`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff origin/main --check` 通过。README 保持稳定事实与导航，不追加版本更新说明。
+- 源码候选为 npm `0.2.0-rc.1415` 和 Python `0.2.0rc1415`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1414 - 2026-12-21
 
 - 会话只读导出对 JSON 形式的平台凭据脱敏（[Issue #4748](https://github.com/can4hou6joeng4/boss-harness/issues/4748)）：`session_export.py` 的平台 Cookie 规则此前只认等号形式（`wt2=…`、`__zp_stoken__=…`），工具参数 / 结果、错误信息与聊天正文中的 JSON 键值写法（`{"wt2":"…","__zp_stoken__":"…"}`，含双 / 单引号、冒号分隔、可选空白与转义引号值）会绕过脱敏，原值原样进入 Markdown / JSON / HTML 导出且计数为 0。现在 `_TOKEN_PATTERNS` 的平台凭据分支扩展为带引号 / 空白 / 冒号形式（键名可被单 / 双引号包裹，分隔符允许 `=` 或 `:` 与可选空白，值可为引号串——闭合引号后只剩 JSON 结构符或行尾时按引号串替换并保留引号——或裸 token），沿用 `_redact_header_value` 的引号保留写法新增 `_redact_platform_credential()`；等号形式行为逐字不变，`includeToolResults` 口径、写盘边界与其他脱敏管线顺序不变，普通 JSON 字段名与正文关键词不误伤。
