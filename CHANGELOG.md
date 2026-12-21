@@ -1,3 +1,10 @@
+## 0.2.0-rc.1361 - 2026-12-21
+
+- 保留提交型 RPC 错误语义并避免误报未生效（[Issue #4844](https://github.com/can4hou6joeng4/boss-harness/issues/4844)）：主进程 `rpcErrors.ts` 为 `thread/archive`、`thread/unarchive`、`thread/fork`、`queue/update`、`skills/create`、`skills/write`、`skills/delete` 与 `context/instructions/write` 保留结构化 `HarnessRpcError`；渲染层归档 / 恢复、分叉与队列改写改经 `contextRequest()` 解包 `__harnessRpcError`，不再把错误封装当作畸形成功回执。
+- 失败提示只在 `rpcError === true` 的明确拒绝时断言未生效（未归档 / 仍未恢复 / 名称保持不变 / 创建失败）；断连、超时、IPC 失败、提交后响应丢失或回执无法解析时统一显示「结果尚未确认」，并重读会话列表、队列、技能目录或工作区说明；归档 / 恢复、重命名、分叉、队列编辑、技能新建 / 修改 / 删除与畸形回执均接入重读，避免诱导重复提交。
+- 回归与文档：新增 `scripts/check_commit_rpc_failure.py`（47 项结构、103 项行为），用 Node 24 与可切换假宿主覆盖 9 个提交型方法的成功、明确拒绝、提交后响应丢失、断连 / 超时与畸形回执，并核对 9 组失败文案；`scripts/check_queue_edit_drafts.py` 扩至 22 项结构、28 项行为，覆盖明确拒绝、未确认文案与重读回调。同步 `docs/DESKTOP_GUIDE.md`、`docs/TECHNICAL_REFERENCE.md` 与 CI 工作流；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_versions.py`（`0.2.0rc1361`）、`scripts/check_commit_rpc_failure.py`（47 项结构、103 项行为）、`scripts/check_queue_edit_drafts.py`（22 项结构、28 项行为）、`scripts/check_source_coverage.py`（12 项结构、14 项行为）、`scripts/check_ci_script_coverage.py`（12 项结构、20 项行为）、`scripts/check_workflows.py`（2 个工作流、3 个 checkout、9 个 action、368 个检查脚本全覆盖）、`scripts/check_docs_links.py`（620 个相对链接、2 个自仓库绝对链接、477 个页内锚点）与 `git diff origin/main --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。仅使用本地假宿主、合成会话与临时目录，未启动真实 Electron 窗口、未连接真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1361` 和 Python `0.2.0rc1361`。本条是源码候选准备记录，不代表已发布。
 ## 0.2.0-rc.1360 - 2026-12-21
 
 - 工作区说明写入增加摘要前置条件与冲突拒绝（[Issue #4795](https://github.com/can4hou6joeng4/boss-harness/issues/4795)）：`context/instructions/read` 返回当前生效候选原始字节的 SHA-256 `digest`；`context/instructions/write` 必须携带读取时的 `expectedDigest`（64 位小写十六进制），仅当前首选与旧候选都不存在时允许传 `null` 创建。内核在进程内锁与非阻塞目录锁内重读当前候选，并在临时文件 fsync 后、原子替换前再次核对摘要；外部修改、并发创建、删除后的旧摘要或已有文件上的空摘要均返回 `WORKSPACE_INSTRUCTIONS_CONFLICT` 且不落盘，成功回执返回新摘要。保留 8 KiB 正文上限、UTF-8、符号链接 / 目录边界、原子替换与权限保留；摘要核对上限为 1 MiB，超过时读取返回空摘要并禁用界面保存，不退回无校验覆盖。

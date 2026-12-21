@@ -4,8 +4,9 @@
 `queueEditDrafts.ts` 里的编辑正文与保存回执共用生命周期：同一会话同一时间
 只允许一次保存，保存中切换草稿或重复提交都不能绕过同步锁，成功回执清空
 草稿，失败保留正文并给出可读提示。这里把真实模块复制到临时目录，把
-`react` 与 `./harnessBridge` 替换为桩，由 Node 直接加载真实模块并驱动
-`useQueueEditor`，核对匿名实例隔离、按会话缓存、持锁、回执与订阅语义。
+`react`、`./harnessBridge` 与 `./commitFailure` 共用真实实现或最小桩，由 Node
+直接加载真实模块并驱动 `useQueueEditor`，核对匿名实例隔离、按会话缓存、持锁、
+明确拒绝 / 结果未确认的回执、重读回调与订阅语义。
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SOURCE = "apps/desktop/src/renderer/src/data/queueEditDrafts.ts"
 
-EXPECTED = 24
+EXPECTED = 28
 
 REACT_STUB = """\
 export const storeHooks: Array<{ subscribe: (cb: () => void) => () => void; getSnapshot: () => unknown }> = [];
@@ -41,6 +42,10 @@ export function useSyncExternalStore<T>(
 BRIDGE_STUB = """\
 export function harnessErrorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export function isHarnessRpcRejection(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { rpcError?: unknown }).rpcError === true);
 }
 """
 
@@ -94,28 +99,50 @@ expect("保存成功解除锁定", view("thread-1").saving === false && view("th
 
 const failing = view("thread-3");
 failing.setEditing(draft("q3", "失败草稿"));
-await view("thread-3").saveEditing(async () => { throw new Error("boom"); });
+let unconfirmed = 0;
+await view("thread-3").saveEditing(
+  async () => { throw new Error("boom"); },
+  { onUnconfirmed: () => { unconfirmed += 1; } },
+);
 const failed = view("thread-3");
 expect("失败保留草稿", failed.editing?.draft === "失败草稿");
 expect("失败解除锁定", failed.saving === false);
 expect(
-  "失败文案可读",
-  failed.editError.startsWith("保存失败：boom") && failed.editError.includes("草稿仍保留在编辑框中"),
+  "未确认文案可读",
+  failed.editError.startsWith("保存结果尚未确认：boom") && failed.editError.includes("正在重新读取队列")
+    && failed.editError.includes("草稿仍保留在编辑框中"),
 );
+expect("未确认触发重读", unconfirmed === 1);
+
+const rejected = view("thread-8");
+rejected.setEditing(draft("q8", "拒绝草稿"));
+await view("thread-8").saveEditing(
+  async () => {
+    throw Object.assign(new Error("内核拒绝"), { rpcError: true, code: -32004, data: { code: "QUEUE_UPDATE_INVALID" } });
+  },
+  { onUnconfirmed: () => { unconfirmed += 1; } },
+);
+expect("明确拒绝保留草稿", view("thread-8").editing?.draft === "拒绝草稿");
+expect(
+  "明确拒绝文案",
+  view("thread-8").editError.startsWith("保存失败：内核拒绝")
+    && view("thread-8").editError.includes("草稿仍保留在编辑框中"),
+);
+expect("明确拒绝不触发重读", unconfirmed === 1);
 
 const entry = storeHooks.at(-1)!;
 let notified = 0;
 const unsubscribe = entry.subscribe(() => { notified += 1; });
-view("thread-3").setEditError("另一个错误");
+view("thread-8").setEditError("另一个错误");
 expect("订阅者收到通知", notified === 1);
 const before = notified;
 unsubscribe();
-view("thread-3").setEditError("退订后的错误");
+view("thread-8").setEditError("退订后的错误");
 expect("退订后不再通知", notified === before);
 const snapA = entry.getSnapshot();
-view("thread-3").setEditError("相同错误");
+view("thread-8").setEditError("相同错误");
 const snapB = entry.getSnapshot();
-view("thread-3").setEditError("相同错误");
+view("thread-8").setEditError("相同错误");
 expect("状态变化产生新快照", snapA !== snapB);
 expect("相同状态复用快照", snapB === entry.getSnapshot());
 
@@ -157,10 +184,15 @@ FRAGMENTS = (
     "originalInput: string;",
     "function createEditor() {",
     "if (next === state) return;",
-    "saveEditing: async (write: (draft: QueueEditDraft) => Promise<unknown>) => {",
+    "saveEditing: async (",
+    "write: (draft: QueueEditDraft) => Promise<unknown>,",
+    "options?: { onUnconfirmed?: () => void },",
     "if (!submitted || state.saving) return;",
     'update({ ...state, saving: true, editError: "" });',
     'update({ editing: null, saving: false, editError: "" });',
+    "const failure = queueUpdateFailureNotice(cause);",
+    "update({ ...state, saving: false, editError: failure.notice });",
+    "if (!failure.rejected) options?.onUnconfirmed?.();",
     "const editors = new Map<string, ReturnType<typeof createEditor>>();",
     "export function useQueueEditor(threadId?: string) {",
     "const [localEditor] = useState(createEditor);",
@@ -181,8 +213,8 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 
 def _rewrite(source: str) -> str:
     rewritten = source.replace('from "react"', 'from "./reactStub.ts"')
-    rewritten = rewritten.replace('from "./harnessBridge"', 'from "./harnessBridge.ts"')
-    if 'from "./reactStub.ts"' not in rewritten or 'from "./harnessBridge.ts"' not in rewritten:
+    rewritten = rewritten.replace('from "./commitFailure"', 'from "./commitFailure.ts"')
+    if 'from "./reactStub.ts"' not in rewritten or 'from "./commitFailure.ts"' not in rewritten:
         raise ValueError(f"{SOURCE} 的导入结构已变化，需要更新桩")
     return rewritten
 
@@ -209,6 +241,10 @@ def _check_behaviors() -> int:
         (folder / "queueEditDrafts.ts").write_text(_rewrite(source), encoding="utf-8")
         (folder / "reactStub.ts").write_text(REACT_STUB, encoding="utf-8")
         (folder / "harnessBridge.ts").write_text(BRIDGE_STUB, encoding="utf-8")
+        commit = (ROOT / "apps/desktop/src/renderer/src/data/commitFailure.ts").read_text(encoding="utf-8")
+        (folder / "commitFailure.ts").write_text(
+            commit.replace('from "./harnessBridge"', 'from "./harnessBridge.ts"'), encoding="utf-8"
+        )
         harness = folder / "harness.ts"
         harness.write_text(NODE_SCRIPT, encoding="utf-8")
         result = subprocess.run(
@@ -226,8 +262,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_queue_edit_drafts.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_queue_edit_drafts.py")
-    if "共 17 项结构、24 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_edit_drafts.py 检查 17 项结构、24 项行为")
+    if "共 22 项结构、28 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_edit_drafts.py 检查 22 项结构、28 项行为")
     return 2
 
 

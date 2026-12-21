@@ -366,7 +366,11 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     }
     if (!editChanged) { setEditing(null); setEditError(""); return; }
     setConfirmEditClose(false);
-    await saveEditing(submitted => updateInput(submitted.item, submitted.draft));
+    // 回执丢失时正文可能已经改写：保存失败文案由编辑器区分拒绝 / 未确认，未确认时重读队列。
+    await saveEditing(
+      submitted => updateInput(submitted.item, submitted.draft),
+      { onUnconfirmed: () => { void refresh(); } },
+    );
   };
   /** 分开返回新项受理事实与停止原因：旧项撤回未确认时仍须计入已受理数量。 */
   const retry = async (item: QueueItem, handoff = false): Promise<{ accepted: boolean; notice: string | null }> => {

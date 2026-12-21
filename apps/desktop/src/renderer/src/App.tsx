@@ -28,6 +28,7 @@ import { forgetDeletedThread } from "./data/deletedThreadState";
 import { detachedTarget } from "./data/deletedDialogTarget";
 import { diffReviewVisible } from "./data/diffReviewVisit";
 import { deleteThreadFailure } from "./data/deleteThreadError";
+import { archiveFailureNotice, forkFailureNotice, renameFailureNotice } from "./data/commitFailure";
 import { resolveQuickAskRoute } from "./data/quickAsk";
 import { sessionTitleFromPrompt } from "./data/sessionTitle";
 import { matchesContinuation, resumedSession } from "./data/sessionState";
@@ -191,6 +192,8 @@ export function App(): JSX.Element {
   // 受理停止后等待回合结束通知；超时兜底允许重试，避免通知丢失时按钮永久禁用。
   const interruptReleaseTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const replicaRef = useRef<HarnessReplica | null>(null);
+  /** 提交型操作回执未知时重读会话列表；单飞与连接状态仍由主刷新流程统一处理。 */
+  const refreshRef = useRef<(() => Promise<void>) | null>(null);
   const turnIds = useRef(new Map<string, string>());
   // 队列读取只允许最新一次写入面板；本地已提交的变更会让此前发出的读取失效。
   const queueReads = useRef(createQueueReadGuard());
@@ -632,6 +635,7 @@ export function App(): JSX.Element {
       })().finally(() => { refreshing = null; if (refreshAgain && !cancelled) { refreshAgain = false; void refresh(); } });
       return refreshing;
     }
+    refreshRef.current = refresh;
     const unsubscribe = window.boss.onNotification(raw => {
       const event = raw as HarnessEvent;
       if (event.method === "harness/connectionStatus") {
@@ -799,7 +803,13 @@ export function App(): JSX.Element {
       threadListVersion.current += 1;
       return true;
     } catch (cause) {
-      showError(`${archived ? "归档" : "恢复"}聊天失败：${harnessErrorText(cause)}。${archived ? "聊天未归档" : "聊天仍未恢复"}，列表保持不变。`);
+      const failure = archiveFailureNotice(archived, cause);
+      showError(failure.notice);
+      if (!failure.rejected) {
+        // 内核可能已经归档 / 恢复；重读列表，不能只凭丢失的回执断言操作未生效。
+        threadListVersion.current += 1;
+        void refreshRef.current?.();
+      }
       return false;
     }
   }, []);
@@ -816,7 +826,15 @@ export function App(): JSX.Element {
     try {
       title = (await renameThread(session.id, name)).title;
     } catch (cause) {
-      if (!options?.silent) showError(`重命名失败：${harnessErrorText(cause)}。聊天名称保持不变。`);
+      const failure = renameFailureNotice(cause);
+      if (!options?.silent) {
+        showError(failure.notice);
+        if (!failure.rejected) {
+          // 回执丢失时名称可能已经写入；重读列表让用户以实际标题为准。
+          threadListVersion.current += 1;
+          void refreshRef.current?.();
+        }
+      }
       return false;
     }
     threadListVersion.current += 1;
@@ -1422,7 +1440,15 @@ export function App(): JSX.Element {
       if (!turnId) { showError("所选消息没有完整回合信息，请刷新原会话后再试。"); return; }
       void forkThread(target.threadId, turnId).then(session => {
         insertSession(session); handleSelectSession(session);
-      }).catch(cause => showError(`创建分支失败：${harnessErrorText(cause)}`));
+      }).catch(cause => {
+        const failure = forkFailureNotice(cause);
+        showError(failure.notice);
+        if (!failure.rejected) {
+          // 分叉可能已经创建；重读列表，避免用户重复创建同一分支。
+          threadListVersion.current += 1;
+          void refreshRef.current?.();
+        }
+      });
     }} />
     <UnifiedDiffModal messages={messages} preview={preview} isOpen={diffVisible} onClose={() => { setIsDiffModalOpen(false); setDiffThreadId(null); }} onRevertChanges={() => { setIsDiffModalOpen(false); setDiffThreadId(null); setIsRevertModalOpen(true); }} />
     <RevertConfirmModal isOpen={isRevertModalOpen} onClose={() => setIsRevertModalOpen(false)} fileCount={[...messages].reverse().find(message => message.diffSummary)?.diffSummary?.fileCount ?? 0} onConfirm={() => {
