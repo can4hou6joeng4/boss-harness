@@ -397,6 +397,11 @@ class TurnRunner:
                 wait.decision = "expired"
                 wait.event.set()
 
+    def approval_settled(self, approval_id: str) -> bool:
+        with self._approval_lock:
+            wait = self._pending_approvals.get(approval_id)
+            return wait is None or wait.decision is not None
+
     def _await_approval(self, approval_id: str) -> str:
         """等一次审批；超时或回合被取消都返回未批准。"""
         wait = self._pending_approvals[approval_id]
