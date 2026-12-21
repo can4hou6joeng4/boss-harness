@@ -10,24 +10,34 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+import os
 from pathlib import Path
 import sys
+import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT = "harness/src/boss_harness/session_export.py"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.session import Entry, SessionStore  # noqa: E402
 from boss_harness.session_export import (  # noqa: E402
+    MIN_EXPORT_BYTES,
     _approval_label,
     _code_text,
     _compaction_facts,
     _fence,
     _inline_code,
     _inline_text,
+    _queue_facts,
     _render_markdown,
+    _render_queue_markdown,
+    _render_unit,
     _suggested_file_name,
     _turn_status_label,
     _usage_line,
+    export_thread,
 )
 
 EXPORT_FRAGMENTS = (
@@ -44,9 +54,10 @@ EXPORT_FRAGMENTS = (
     r'    "_": "\\_",',
     r'    "~": "\\~",',
     r'    "|": "\\|",',
+    '_SINGLE_LINE_CONTROLS = re.compile(r"[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]")',
     "def _inline_text(value: Any) -> str:",
     '"""Escape inline Markdown delimiters in a single line of platform/user-supplied text."""',
-    "return _code_text(value).translate(_INLINE_ESCAPES)",
+    'return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value)).translate(_INLINE_ESCAPES)',
     "def _inline_code(value: Any) -> str:",
     '"""A code span that cannot be broken by backticks or line breaks in platform-supplied text."""',
     'return "`" + _code_text(value) + "`"',
@@ -184,6 +195,9 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         _inline_text("a`b\r\nc[*]_~|<>"),
         "a'b  c\\[\\*\\]\\_\\~\\|\\<\\>", "行内组合")
+    checked += _expect_value(
+        _inline_text("a\x00b\x07c\x1bd\x7fd\x85e\u2028f\u2029g\t"),
+        "a b c d d e f g ", "行内控制字符归一")
     checked += _expect_value(_inline_text(None), "None", "行内空值")
     checked += _expect_value(_inline_text("plain"), "plain", "行内安全文本")
 
@@ -204,6 +218,8 @@ def _behavior_checks() -> int:
     checked += _notice_checks()
     checked += _model_attempt_checks()
     checked += _turn_checks()
+    checked += _compaction_markdown_checks()
+    checked += _export_compaction_markdown_checks()
     return checked
 
 
@@ -327,6 +343,112 @@ def _turn_checks() -> int:
     return checked
 
 
+def _compaction_markdown_checks() -> int:
+    checked = 0
+    policy = {
+        "enabled": True,
+        "provider": "openai",
+        "model": '<img/src=x/onerror=alert(1)>[x](https://e.test)`id`\nnext\x00',
+        "effort": "high",
+    }
+    unit = {
+        "kind": "turn", "index": 1, "turnId": "turn-1", "status": "completed",
+        "startedAt": "2026-01-01T00:00:00Z", "completedAt": "2026-01-01T00:00:01Z",
+        "provider": "openai", "model": "gpt-5.2", "onCurrentBranch": True, "failureCode": None,
+        "compactionPolicy": policy, "skillIds": [], "usageLabel": "无模型请求记录",
+    }
+    rendered = _render_unit(unit, False)
+    meta_line = next((line for line in rendered.splitlines() if line.startswith("- 开始：")), "")
+    expected = "摘要线路：openai / \\<img/src=x/onerror=alert(1)\\>\\[x\\](https://e.test)'id' next "
+    checked += _expect_value(expected in meta_line, True, "自动压缩模型标识单行转义")
+    checked += _expect_value(
+        ("\x00" in rendered, "`id`" in rendered, "[x](" in rendered,
+         rendered.count("<") != rendered.count("\\<"),
+         rendered.count(">") != rendered.count("\\>")),
+        (False, False, False, False, False), "自动压缩模型标识不含主动内容")
+    checked += _expect_value(
+        len(rendered.splitlines()), 4, "自动压缩模型标识不拆行")
+    normal = {**unit, "compactionPolicy": {"provider": "openai", "model": "gpt-5.2"}}
+    checked += _expect_value(
+        "摘要线路：openai / gpt-5.2" in _render_unit(normal, False),
+        True, "普通模型名保持原样")
+    checked += _expect_value(
+        _compaction_facts(policy)[-1], "摘要线路：openai / " + policy["model"] + " · high",
+        "压缩事实内部不转义")
+    queue_item = {
+        "inputPersisted": None, "status": "queued", "failureCode": None, "pausedReason": None,
+        "deduplicated": False, "skillIds": [], "skillCount": 0,
+        "autoCompaction": {"model": "<img>[x]"},
+    }
+    checked += _expect_value(
+        _queue_facts(queue_item, code=True)[-1], "摘要线路：— / \\<img\\>\\[x\\]",
+        "队列路径只转义一次")
+    queue = {
+        "totalItems": 2,
+        "items": [{
+            **queue_item, "queueId": "queue-1", "kind": "followUp", "status": "paused",
+            "failureCode": "TURN_START_FAILED", "skillIds": ["skill_a"], "skillCount": 1,
+            "autoCompaction": {"provider": "openai", "model": "<img>[x]`id`"},
+            "input": "queued body",
+        }],
+    }
+    queue_text = _render_queue_markdown(queue)
+    expected_queue = (
+        "- 失败码：`TURN_START_FAILED`；技能：`skill_a`；"
+        "摘要线路：openai / \\<img\\>\\[x\\]'id'")
+    checked += _expect_value(expected_queue in queue_text, True, "队列完整渲染只转义一次")
+    checked += _expect_value(
+        ("失败码：'TURN_START_FAILED'" in queue_text, "技能：'skill_a'" in queue_text,
+         "摘要线路：openai / \\\\<img\\>" in queue_text, "queued body" in queue_text),
+        (False, False, False, True), "队列完整渲染不二次转义且保留输入")
+    unit_before, policy_before, queue_before = deepcopy(unit), deepcopy(policy), deepcopy(queue)
+    checked += _expect_value(
+        (_render_unit(unit, False), unit == unit_before, policy == policy_before),
+        (rendered, True, True), "Markdown 回合渲染稳定且不修改输入")
+    checked += _expect_value(
+        (_render_queue_markdown(queue), queue == queue_before),
+        (queue_text, True), "队列渲染稳定且不修改输入")
+    return checked
+
+
+def _export_compaction_markdown_checks() -> int:
+    checked = 0
+    hostile = '<img/src=x/onerror=alert(1)>[x](https://e.test)`id`\x07'
+    with tempfile.TemporaryDirectory() as directory, patch.dict(
+        os.environ, {"HOME": directory}, clear=True
+    ):
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("压缩元数据导出")["id"]
+        store.append(thread_id, Entry(type="turn", payload={
+            "turnId": "turn-1", "status": "completed", "provider": "openai", "model": "gpt-5.2",
+            "compactionPolicy": {
+                "enabled": True, "triggerPercent": 80, "keepRecentTokens": 1000,
+                "provider": "openai", "model": hostile, "effort": "high",
+            },
+        }))
+        store.append(thread_id, Entry(type="turn", payload={
+            "turnId": "turn-2", "status": "completed", "provider": "openai", "model": "gpt-5.2",
+            "compactionPolicy": {"provider": "openai", "model": "gpt-5.2-mini"},
+        }))
+        document = export_thread(
+            store, thread_id, branch=False, fmt="markdown", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version="0.0.0-check")
+        content = document["content"]
+        expected = "摘要线路：openai / \\<img/src=x/onerror=alert(1)\\>\\[x\\](https://e.test)'id' "
+        turn_meta = "\n".join(
+            line for line in content.splitlines() if line.startswith("- 开始："))
+        checked += _expect_value(expected in content, True, "真实导出压缩模型转义")
+        checked += _expect_value(
+            ("\x07" in content, "[x](https://e.test)" in content,
+             turn_meta.count("<") != turn_meta.count("\\<"),
+             turn_meta.count(">") != turn_meta.count("\\>")),
+            (False, False, False, False), "真实导出压缩模型无主动内容")
+        checked += _expect_value(
+            "摘要线路：openai / gpt-5.2-mini" in content, True, "真实导出普通模型保持原样")
+        checked += _expect_value(content.count("\n## 回合 "), 2, "真实导出回合结构保持")
+    return checked
+
+
 def _label_checks() -> int:
     # 标签降级：已知取值写固定文案，未知字符串与非字符串一律「状态不明」。
     checked = 0
@@ -396,8 +518,9 @@ def check_export_markdown() -> int:
             'return str(value).replace("`", "\'").replace("\\r", " ").replace("\\n", " ")',
             "_INLINE_ESCAPES = str.maketrans({",
             r'    "|": "\\|",',
+            r'_SINGLE_LINE_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")',
             "def _inline_text(value: Any) -> str:",
-            "return _code_text(value).translate(_INLINE_ESCAPES)",
+            'return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value)).translate(_INLINE_ESCAPES)',
             "def _inline_code(value: Any) -> str:",
             'return "`" + _code_text(value) + "`"',
             "def _fence(text: str, language: str = \"text\") -> str:",
@@ -466,7 +589,7 @@ def check_export_markdown() -> int:
                       "## 回合 {unit['index']} ·"):
         if forbidden in export:
             raise ValueError(f"{EXPORT} 的 Markdown 渲染不得包含 {forbidden}")
-    return checked + 1 + _behavior_checks()
+    return checked + _behavior_checks()
 
 
 def main() -> int:

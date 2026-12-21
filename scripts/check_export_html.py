@@ -274,6 +274,37 @@ def _behavior_checks() -> int:
         True, "四位回合标题")
     checked += _expect_value(
         "<h2>回合 1001 ·" in turn_page, False, "四位回合标题不再裸写")
+    hostile = '<img src=x onerror=alert(1)>[x](https://e.test)`id`'
+    compaction_turn = turn(1)[1]
+    compaction_turn["compactionPolicy"] = {
+        "enabled": True, "provider": "openai", "model": hostile, "effort": "high",
+    }
+    compaction_page = _render(units=[("turn-1", compaction_turn)], total_units=1)
+    expected_compaction = (
+        "摘要线路：openai / &lt;img src=x onerror=alert(1)&gt;[x](https://e.test)`id` · high")
+    checked += _expect_value(
+        expected_compaction in compaction_page, True, "自动压缩模型标识只转义一次")
+    checked += _expect_value(
+        ("<img src=x" in compaction_page, "&amp;lt;" in compaction_page),
+        (False, False), "自动压缩模型标识无裸标签或二次转义")
+    queue = {
+        "totalItems": 1,
+        "items": [{
+            "queueId": "queue-1", "kind": "followUp", "status": "paused",
+            "inputPersisted": None, "failureCode": None, "pausedReason": None,
+            "deduplicated": False, "skillIds": [], "skillCount": 0,
+            "autoCompaction": {"provider": "openai", "model": hostile},
+            "input": "queued body",
+        }],
+    }
+    queue_page = _render(queue=queue)
+    checked += _expect_value(
+        "<li>摘要线路：openai / &lt;img src=x onerror=alert(1)&gt;"
+        "[x](https://e.test)`id`</li>" in queue_page,
+        True, "队列自动压缩事实只转义一次")
+    checked += _expect_value(
+        ("<img src=x" in queue_page, "&amp;lt;" in queue_page),
+        (False, False), "队列自动压缩事实无裸标签或二次转义")
     return checked
 
 
