@@ -68,6 +68,7 @@ from boss_harness.session_export import (  # noqa: E402
     _path_end,
     _short_text,
     _status_text,
+    _bounded_queue,
     _wire_bytes,
     export_thread,
 )
@@ -106,13 +107,27 @@ EXPORT_THREAD_FRAGMENTS = (
     "if type(max_bytes) is not int or not MIN_EXPORT_BYTES <= max_bytes <= MAX_EXPORT_BYTES:",
     # 已知凭据与路径必须在构造脱敏器时归一化后接入，不能空着传给渲染。
     "redactor = Redactor(secrets=_known_secrets(secrets), paths=_known_paths(paths))",
-    # 预算按传输拼写二分收窄，导出的回合数只统计保留的单位。
-    "if size(keep) > max_bytes:",
-    "keep = low",
-    "content = wire_text(render(meta, units[:keep], counts, len(units), max_bytes, queue))",
+    # 预算按传输拼写同时收窄回合与队列，导出的回合数只统计保留的单位。
+    "def queue_at(limit: int) -> dict:",
+    "return _bounded_queue(queue, limit)",
+    "def size(unit_count: int, queue_count: int) -> int:",
+    "queue_total = len(queue[\"items\"])",
+    "keep, keep_queue = len(units), queue_total",
+    "base = size(0, 0)",
+    "if base > max_bytes:",
+    "if size(keep, keep_queue) > max_bytes:",
+    "history_budget = available * history_bytes // (history_bytes + queue_bytes)",
+    "keep = largest(lambda count: size(count, keep_queue) <= max_bytes,",
+    "content = wire_text(render(meta, units[:keep], counts, len(units), max_bytes,",
+    "def _bounded_queue(queue: dict, limit: int) -> dict:",
+    'bounded = {**queue, "items": selected}',
+    'if len(selected) < queue["totalItems"]:',
+    '"truncated": True,',
+    '"budgetTruncated": len(selected) < len(items)})',
     'exported_turns = sum(1 for _, unit in units[:keep] if unit["kind"] == "turn")',
     # 返回值：截断标注、字节数按 UTF-8、视图与文件名同源。
-    '"truncated": keep < len(units), "turnCount": len(exporter.turns), "exportedTurnCount": exported_turns,',
+    '"truncated": keep < len(units) or queue_view.get("budgetTruncated", False),',
+    '"turnCount": len(exporter.turns), "exportedTurnCount": exported_turns,',
     '"content": content, "bytes": len(content.encode("utf-8")), "maxBytes": max_bytes,',
     '"suggestedFileName": _suggested_file_name(thread_id, meta["view"], extension),',
     '"createdAt": self._identifier(self.thread.get("createdAt"), 64), "view": "branch" if self.branch else "log",',
@@ -231,9 +246,9 @@ TOOL_PROJECTION = (
     '"data": _structure(result.get("data"), self.redactor),',
     '"pagination": _pagination(result.get("pagination"), self.redactor),',
     '"hintCount": len(result["hints"]) if isinstance(result.get("hints"), list) else 0,',
-    "return _wire_bytes(render(meta, units[:count], counts, len(units), max_bytes, queue))",
-    "if size(keep) > max_bytes:",
-    "if size(middle) <= max_bytes:",
+    "return _wire_bytes(render(meta, units[:unit_count], counts, len(units), max_bytes,",
+    "if size(keep, keep_queue) > max_bytes:",
+    "if fits(middle):",
     'raise ValueError("会话导出头部超出大小上限")',
     'extension = {"markdown": "md", "json": "json", "html": "html"}[fmt]',
 )
@@ -404,6 +419,52 @@ def _known_paths_check() -> int:
     checked = _expect_value("/tmp/session-export-probe" in values, True, "显式路径保留")
     checked += _expect_value("" in values, False, "空路径忽略")
     checked += _expect_value(str(Path.home()) in values, True, "主目录路径收集")
+    return checked
+
+
+def _bounded_queue_checks() -> int:
+    items = [{
+        "queueId": f"q{index}",
+        "status": "paused" if index in (1, 4, 5) else "queued",
+        "kind": "followUp", "input": "", "skillCount": 0, "skillIds": [],
+        "failureCode": None, "pausedReason": None, "inputPersisted": True,
+        "deduplicated": False, "autoCompaction": None,
+    } for index in range(6)]
+    full = {"items": items, "totalItems": 6, "maxItems": 20}
+    limited = _bounded_queue(full, 4)
+    checked = _expect_value(
+        ([item["queueId"] for item in limited["items"]], limited["totalItems"],
+         limited["exportedItems"], limited["truncated"], limited["budgetTruncated"]),
+        (["q1", "q3", "q4", "q5"], 6, 4, True, True), "队列预算裁剪暂停优先")
+    limited = _bounded_queue(full, 0)
+    checked += _expect_value(
+        (limited["items"], limited["totalItems"], limited["exportedItems"],
+         limited["truncated"], limited["budgetTruncated"]),
+        ([], 6, 0, True, True), "队列预算裁剪到零")
+    limited = _bounded_queue(full, 6)
+    checked += _expect_value(
+        (list(limited), [item["queueId"] for item in limited["items"]],
+         "exportedItems" in limited, "truncated" in limited, "budgetTruncated" in limited),
+        (["items", "totalItems", "maxItems"],
+         ["q0", "q1", "q2", "q3", "q4", "q5"], False, False, False),
+        "完整队列保持旧三键结构")
+    empty = _bounded_queue({"items": [], "totalItems": 0, "maxItems": 20}, 0)
+    checked += _expect_value(
+        (list(empty), empty["items"], "exportedItems" in empty, "truncated" in empty),
+        (["items", "totalItems", "maxItems"], [], False, False), "空队列保持旧三键结构")
+    projected = _bounded_queue({"items": items[:3], "totalItems": 6, "maxItems": 20}, 3)
+    checked += _expect_value(
+        (projected["exportedItems"], projected["truncated"], projected["budgetTruncated"]),
+        (3, True, False), "队列投影截断不算预算截断")
+    colliding = {
+        "items": [{**items[0], "queueId": "same"}, {**items[1], "queueId": "same"}],
+        "totalItems": 2, "maxItems": 20}
+    collided = _bounded_queue(colliding, 1)
+    checked += _expect_value(
+        (len(collided["items"]), collided["items"][0] is colliding["items"][1],
+         collided.get("exportedItems"), collided.get("truncated"),
+         collided.get("budgetTruncated")),
+        (1, True, 1, True, True), "脱敏后相同 queueId 不扩大选择")
     return checked
 
 
@@ -1309,6 +1370,7 @@ def _behavior_checks() -> int:
 
     checked += _known_secrets_check()
     checked += _known_paths_check()
+    checked += _bounded_queue_checks()
     return checked
 
 
@@ -1643,14 +1705,108 @@ def _export_thread_checks() -> int:
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         empty_id = store.create("空会话")["id"]
-        empty = export_thread(
-            store, empty_id, branch=False, fmt="json", include_tool_results=False,
-            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        empty_exports = {
+            fmt: export_thread(
+                store, empty_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            for fmt in ("markdown", "json", "html")
+        }
+        empty = empty_exports["json"]
         checked += _expect_value(
             (empty["turnCount"], empty["exportedTurnCount"], empty["truncated"],
              empty["redactions"]),
             (0, 0, False,
              {"secrets": 0, "environment": 0, "paths": 0, "personalInfo": 0}), "空会话")
+        checked += _expect_value(
+            tuple(document["truncated"] for document in empty_exports.values()),
+            (False, False, False), "空队列三种格式未截断")
+        empty_document = json.loads(empty["content"])
+        checked += _expect_value(
+            (empty_document["queue"]["totalItems"], empty_document["queue"]["items"],
+             "exportedItems" in empty_document["queue"],
+             "truncated" in empty_document["queue"],
+             "budgetTruncated" in empty_document["queue"]),
+            (0, [], False, False, False), "空队列保持旧三键快照")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        budget_id = store.create("队列预算")["id"]
+        skill = "技能" * 93 + "x"
+        for index in range(20):
+            store.append(budget_id, Entry(
+                type="queue",
+                payload={"id": f"queue-{index:02d}", "status": "paused",
+                         "kind": "followUp", "input": f"第 {index} 条输入",
+                         "skillIds": [f"{skill}{skill_index}" for skill_index in range(10)]}))
+        queue_exports = {
+            fmt: export_thread(
+                store, budget_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            for fmt in ("markdown", "json", "html")
+        }
+        checked += _expect_value(
+            tuple((document["bytes"] <= MIN_EXPORT_BYTES, document["truncated"])
+                  for document in queue_exports.values()),
+            ((True, True), (True, True), (True, True)), "队列预算三种格式均截断且不超限")
+        queue_document = json.loads(queue_exports["json"]["content"])
+        queue = queue_document["queue"]
+        checked += _expect_value(
+            (queue["totalItems"], 0 < len(queue["items"]) < 20,
+             queue["truncated"], queue["budgetTruncated"],
+             queue_document["truncated"], queue_document["exportedEntries"]),
+            (20, True, True, True, True, 0), "队列预算 JSON 截断标记")
+        checked += _expect_value(
+            {item["status"] for item in queue["items"]}, {"paused"}, "队列预算保留暂停状态")
+        checked += _expect_value(
+            ("消息队列超出导出上限" in queue_exports["markdown"]["content"],
+             "受导出上限限制仅列出" in queue_exports["markdown"]["content"],
+             "消息队列超出导出上限" in queue_exports["html"]["content"],
+             queue_exports["html"]["content"].endswith("</footer></body></html>\n")),
+            (True, True, True, True), "队列预算 Markdown / HTML 标记")
+        queue_default = {
+            fmt: export_thread(
+                store, budget_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+            for fmt in ("markdown", "json", "html")
+        }
+        checked += _expect_value(
+            tuple((document["truncated"], document["bytes"] > MIN_EXPORT_BYTES)
+                  for document in queue_default.values()),
+            ((False, True), (False, True), (False, True)), "队列默认预算不回归")
+        default_document = json.loads(queue_default["json"]["content"])
+        checked += _expect_value(
+            (len(default_document["queue"]["items"]),
+             "exportedItems" in default_document["queue"],
+             "truncated" in default_document["queue"],
+             "budgetTruncated" in default_document["queue"]),
+            (20, False, False, False), "队列默认预算保持旧三键快照")
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        mixed_id = store.create("历史与队列")["id"]
+        store.append(mixed_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        for index in range(60):
+            store.append(mixed_id, Entry(
+                type="item", id=f"item-{index}",
+                payload={"kind": "agentMessage", "turnId": "turn-1",
+                         "status": "completed", "text": f"{index:03d} " + "x" * 900}))
+        for index in range(20):
+            store.append(mixed_id, Entry(
+                type="queue",
+                payload={"id": f"mixed-{index:02d}",
+                         "status": "paused" if index < 8 else "queued",
+                         "kind": "followUp", "input": f"第 {index} 条输入",
+                         "skillIds": [f"{skill}{skill_index}" for skill_index in range(10)]}))
+        mixed = export_thread(
+            store, mixed_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        mixed_document = json.loads(mixed["content"])
+        checked += _expect_value(
+            (mixed["bytes"] <= MIN_EXPORT_BYTES, mixed["truncated"],
+             mixed_document["exportedEntries"] < mixed_document["totalEntries"],
+             len(mixed_document["queue"]["items"]) < mixed_document["queue"]["totalItems"],
+             mixed_document["queue"]["budgetTruncated"],
+             any(item["status"] == "paused" for item in mixed_document["queue"]["items"])),
+            (True, True, True, True, True, True), "历史与队列混合时两侧同时裁剪")
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         long_id = store.create("长会话")["id"]
