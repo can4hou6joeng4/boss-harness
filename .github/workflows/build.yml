@@ -42,6 +42,7 @@ jobs:
         run: python scripts/check_malformed_frames.py
       - name: Verify server request boundaries
         run: python scripts/check_rpc_pending.py
+      - run: npm ci
       - name: Verify desktop security settings
         run: python scripts/check_desktop_security.py
       - name: Verify platform login security
@@ -424,7 +425,6 @@ jobs:
         run: python scripts/check_docs_links.py
       - name: Verify tooltip and shared icon accessibility
         run: python scripts/check_tooltip_accessibility.py
-      - run: npm ci
       - name: Verify export dialog
         run: python scripts/check_export_dialog.py
       - name: Verify dialog selection accessibility
