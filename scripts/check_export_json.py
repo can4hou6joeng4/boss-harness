@@ -5,7 +5,8 @@ JSON 导出供下游脚本读取：回合前的条目必须留在 `beforeFirstTu
 最近回合的 `entries`；文档要带 `schema` 标识、脱敏标记、来源说明、截断与字节预算。
 编码必须拒绝非有限数值与过深嵌套，并降级为可读的 `ValueError`，而不是让内部错误
 逃逸。这里固定这些结构、顺序、schema 形式与降级文案，并直接调用 `_render_json`
-核对分组、计数快照与编码结果，避免新增字段悄悄破坏导出契约。
+核对分组、计数快照与编码结果，同时用临时会话核对小预算下摘要任务明细的确定性裁剪，
+避免新增字段悄悄破坏导出契约。
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from boss_harness.session_export import (  # noqa: E402
     PATH_MARK,
     PII_MARK,
     SECRET_MARK,
+    _fit_json_summary_jobs,
     _render_json,
     _wire_bytes,
     export_thread,
@@ -66,6 +68,11 @@ EXPORT_FRAGMENTS = (
     'raise ValueError("导出内容嵌套过深，无法编码为 JSON，已停止导出") from None',
     "except ValueError:\n        # 非有限数值会让严格 JSON 解析器拒绝整份文档",
     'raise ValueError("导出内容包含无法编码的非有限数值，已停止导出") from None',
+    # JSON 头部超限时只裁剪摘要任务明细，保留最近任务后缀与原始汇总。
+    "def _fit_json_summary_jobs(meta: dict, fits: Callable[[dict], bool]) -> dict:",
+    'if not isinstance(jobs, list) or not jobs or fits(meta):',
+    'return {**meta, "usage": {**usage, "summaryJobs": jobs[-low:] if low else [],',
+    '"summaryJobsTruncated": True}}',
     # 三种格式共用同一分发入口。
     'render = {"markdown": _render_markdown, "json": _render_json, "html": _render_html}[fmt]',
 )
@@ -300,6 +307,115 @@ def _queue_budget_checks() -> int:
     return checked
 
 
+def _summary_job_budget_checks() -> int:
+    checked = 0
+    version = "0.0.0-summary-budget"
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("摘要导出预算")["id"]
+        entries = [
+            Entry(type="turn", payload={"turnId": "turn-1", "status": "completed"}),
+            Entry(type="item", id="item-1", payload={
+                "kind": "userMessage", "turnId": "turn-1", "text": "保留的会话正文",
+            }),
+        ]
+        for job in range(50):
+            for model in range(8):
+                entries.append(Entry(
+                    type="context_summary_usage",
+                    payload={
+                        "jobId": f"job-{job:02d}",
+                        "provider": "openai",
+                        "model": chr(0x1F600 + model) + ("模" * 198) + str(model),
+                        "usage": {"input": 1000 + job, "output": 100,
+                                  "cache_read": 0, "cache_write": 0, "reasoning": 0},
+                    },
+                ))
+        store.append_many(thread_id, entries)
+        small = export_thread(
+            store, thread_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        full = export_thread(
+            store, thread_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+        small_document = json.loads(small["content"])
+        full_document = json.loads(full["content"])
+        small_jobs = small_document["usage"]["summaryJobs"]
+        full_jobs = full_document["usage"]["summaryJobs"]
+        checked += _expect_value(
+            (small["bytes"] <= MIN_EXPORT_BYTES,
+             small["bytes"] == len(small["content"].encode("utf-8"))),
+            (True, True), "小预算传输字节")
+        checked += _expect_value(
+            (0 < len(small_jobs) < 50, len(full_jobs),
+             full_document["usage"]["summaryJobsTruncated"]),
+            (True, 50, False), "默认预算保留全部任务")
+        checked += _expect_value(
+            (small_document["schema"], small_document["usage"]["summaryJobCount"],
+             small_document["usage"]["summaryJobsTruncated"]),
+            (EXPORT_SCHEMA, 50, True), "任务明细截断标记")
+        checked += _expect_value(
+            small_jobs, full_jobs[-len(small_jobs):], "保留最近任务后缀")
+        checked += _expect_value(
+            [job["jobId"] for job in small_jobs],
+            [f"job-{index:02d}" for index in range(50 - len(small_jobs), 50)],
+            "任务顺序与最新项")
+        checked += _expect_value(
+            (small_document["usage"]["summaryTasks"], small_document["usage"]["totals"]),
+            (full_document["usage"]["summaryTasks"], full_document["usage"]["totals"]),
+            "聚合用量保持")
+        checked += _expect_value(
+            (small_document["usage"]["totals"]["requests"],
+             small_document["usage"]["summaryTasks"]["requests"],
+             small_document["usage"]["totals"]["verifiedRequests"],
+             small_document["usage"]["summaryTasks"]["verifiedRequests"]),
+            (400, 400, 400, 400), "原始请求计数")
+        checked += _expect_value(
+            (small_document["truncated"], small["truncated"],
+             small_document["exportedEntries"], small_document["totalEntries"],
+             small["turnCount"], small["exportedTurnCount"]),
+            (False, False, 2, 2, 1, 1), "条目截断口径独立")
+        checked += _expect_value(
+            small_document["turns"][0]["entries"][0]["text"], "保留的会话正文",
+            "摘要裁剪不丢条目")
+        checked += _expect_value(
+            any("\U0001F600" <= character <= "\U0001F607"
+                for job in small_jobs for model in job["models"] for character in model),
+            True, "Unicode 模型名保留")
+        repeated = export_thread(
+            store, thread_id, branch=False, fmt="json", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        checked += _expect_value(
+            json.loads(repeated["content"])["usage"]["summaryJobs"], small_jobs,
+            "确定性裁剪")
+        marker = "摘要任务明细：最近 20 / 50 个任务"
+        markdown = export_thread(
+            store, thread_id, branch=False, fmt="markdown", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        checked += _expect_value(
+            (markdown["bytes"] <= MIN_EXPORT_BYTES, marker in markdown["content"]),
+            (True, True), "Markdown 非回归")
+        html = export_thread(
+            store, thread_id, branch=False, fmt="html", include_tool_results=False,
+            max_bytes=MIN_EXPORT_BYTES, server_version=version)
+        checked += _expect_value(
+            (html["bytes"] <= MIN_EXPORT_BYTES, marker in html["content"]),
+            (True, True), "HTML 非回归")
+    edge_meta = {"usage": {
+        "summaryJobs": [{"jobId": "older"}, {"jobId": "newer"}],
+        "summaryJobCount": 2,
+        "summaryJobsTruncated": False,
+    }}
+    edge = _fit_json_summary_jobs(
+        edge_meta,
+        lambda candidate: candidate["usage"]["summaryJobsTruncated"]
+        and len(candidate["usage"]["summaryJobs"]) <= 2)
+    checked += _expect_value(
+        [job["jobId"] for job in edge["usage"]["summaryJobs"]], ["newer"],
+        "裁剪分支至少移除一个任务")
+    return checked
+
+
 def _near_limit_entries(messages: list[str]) -> list[dict]:
     timestamp = "2026-01-01T00:00:00+00:00"
     entries = [{
@@ -405,11 +521,24 @@ def check_export_json() -> int:
         raise ValueError(f"{EXPORT} 的 EXPORT_SCHEMA 必须是「名称/整数版本」形式")
     if '"schema": "boss-harness-session-export' in export:
         raise ValueError(f"{EXPORT} 的 meta 必须引用 EXPORT_SCHEMA，不得另写 schema 字面量")
+    # JSON 预算裁剪必须发生在条目 / 队列二分收窄和最终头部检查之前。
+    checked += _ordered(
+        (
+            'if fmt == "json":',
+            "meta = _fit_json_summary_jobs(",
+            "def size(unit_count: int, queue_count: int) -> int:",
+            "base = size(0, 0)",
+            "if base > max_bytes:",
+            'raise ValueError("会话导出头部超出大小上限")',
+        ),
+        export,
+        EXPORT,
+    )
     # 反向断言：不得重新允许 NaN / Infinity 或 ASCII 转义，也不得绕过参数直接编码。
     for forbidden in ("allow_nan=True", "ensure_ascii=True", "json.dumps(document)", "default=repr"):
         if forbidden in export:
             raise ValueError(f"{EXPORT} 的 JSON 导出不得包含 {forbidden}")
-    return checked + 3 + _behavior_checks() + _queue_budget_checks()
+    return checked + 3 + _behavior_checks() + _queue_budget_checks() + _summary_job_budget_checks()
 
 
 def _documentation_check(checked: int) -> None:

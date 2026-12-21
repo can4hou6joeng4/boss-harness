@@ -13,7 +13,8 @@ export-html/（完整条目 + leaf 渲染为可阅读文档）。本模块独立
 - 区分用户输入、模型输出（模型判断）、工具调用（平台事实来源）、Harness 失败或阻断提示
   （非模型输出，不会进入后续模型上下文）、模型尝试审计投影（非模型输出）与模型生成的摘要；
 - 附带当前会话的队列状态（尚未形成回合的排队、暂停与已撤回消息）；
-- 输出有字节上限，超限按条目截断并在文末标注。
+- 输出有字节上限，超限按条目截断并在文末标注；JSON 元数据自身超限时先有界裁剪
+  摘要任务明细并标注 ``summaryJobsTruncated``。
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import re
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from boss_harness.compaction import verified_policy
 from boss_harness.context import harness_notice as _harness_notice, tool_execution_status
@@ -1840,6 +1841,32 @@ def _wire_bytes(text: str) -> int:
     return len(json.dumps(wire_text(text), ensure_ascii=False).encode("utf-8"))
 
 
+def _fit_json_summary_jobs(meta: dict, fits: Callable[[dict], bool]) -> dict:
+    """Keep the newest summary jobs that fit a JSON metadata budget.
+
+    Only trims when the metadata-only document with all jobs is already over
+    budget. The original count and aggregate usage buckets stay intact, and
+    omitting jobs sets ``summaryJobsTruncated`` so readers can tell the detail
+    list is incomplete. If even an empty job list does not fit, callers still
+    fail with the existing header-size error.
+    """
+    usage = meta.get("usage")
+    jobs = usage.get("summaryJobs") if isinstance(usage, dict) else None
+    if not isinstance(jobs, list) or not jobs or fits(meta):
+        return meta
+    low, high = 0, len(jobs) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        candidate = {**meta, "usage": {**usage, "summaryJobs": jobs[-middle:],
+                                       "summaryJobsTruncated": True}}
+        if fits(candidate):
+            low = middle
+        else:
+            high = middle - 1
+    return {**meta, "usage": {**usage, "summaryJobs": jobs[-low:] if low else [],
+                               "summaryJobsTruncated": True}}
+
+
 def export_thread(sessions: SessionStore, thread_id: str, *, branch: bool, fmt: str,
                   include_tool_results: bool, max_bytes: int, server_version: str,
                   secrets: Iterable[str] = (), paths: Iterable[Path | str] = (),
@@ -1871,11 +1898,20 @@ def export_thread(sessions: SessionStore, thread_id: str, *, branch: bool, fmt: 
     def queue_at(limit: int) -> dict:
         return _bounded_queue(queue, limit)
 
+    def render_meta(meta_value: dict, unit_count: int, queue_count: int) -> str:
+        return render(meta_value, units[:unit_count], counts, len(units), max_bytes,
+                      queue_at(queue_count))
+
+    if fmt == "json":
+        # 元数据自身就超限时先裁剪摘要任务明细：腾出的字节直接并入条目预算，
+        # 否则只能整份导出失败。裁剪只动明细列表，任务计数与聚合用量不变。
+        meta = _fit_json_summary_jobs(
+            meta, lambda candidate: _wire_bytes(render_meta(candidate, 0, 0)) <= max_bytes)
+
     def size(unit_count: int, queue_count: int) -> int:
         # Budget the escaped transport spelling: it bounds the written file and keeps the
         # response under the single-page RPC limit even for JSON-heavy content.
-        return _wire_bytes(render(meta, units[:unit_count], counts, len(units), max_bytes,
-                                  queue_at(queue_count)))
+        return _wire_bytes(render_meta(meta, unit_count, queue_count))
 
     def largest(fits, low: int, high: int) -> int:
         while low < high:
@@ -1927,12 +1963,11 @@ def export_thread(sessions: SessionStore, thread_id: str, *, branch: bool, fmt: 
                            keep, len(units))
             if (keep, keep_queue) == before:
                 break
-    content = wire_text(render(meta, units[:keep], counts, len(units), max_bytes,
-                               queue_at(keep_queue)))
+    content = wire_text(render_meta(meta, keep, keep_queue))
     if _wire_bytes(content) > max_bytes:
         # 删光回合与队列项后只剩固定头部；只有连它都放不下才允许失败。
         keep, keep_queue = 0, 0
-        content = wire_text(render(meta, [], counts, len(units), max_bytes, queue_at(0)))
+        content = wire_text(render_meta(meta, 0, 0))
         if _wire_bytes(content) > max_bytes:
             raise ValueError("会话导出头部超出大小上限")
     queue_view = queue_at(keep_queue)
