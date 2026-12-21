@@ -231,6 +231,8 @@ flowchart LR
 
 ## 模型与运行时配置
 
+桌面默认在「设置 → 模型与连接 → 模型配置」内直接保存线路、端点、模型与凭据，已保存字段覆盖启动环境中的同名变量，保存后点「重启内核」生效（细节见[模型配置来源](docs/USER_GUIDE.md#模型配置来源)）；下表的环境变量是脚本化与高级入口，未保存或已清除的字段继续继承环境。
+
 桌面默认使用 OpenAI Responses-compatible 线路，通过 `BOSS_HARNESS_PROVIDER` 可选择 `openai`、`anthropic` 或 `none`，设为 `auto` 与不设置等价；空值或只有空白时按默认 `openai` 处理。
 
 真实模型线路只有 OpenAI Responses-compatible 与 Anthropic Messages-compatible 两类，不支持 Chat Completions；Codex profile 的 `wire_api` 不是 `responses` 时会被拒绝，不能只改标识来适配只支持 Chat Completions 的服务。

@@ -7,7 +7,7 @@
 | [使用指南](USER_GUIDE.md) | 模型配置来源、运行参数、自检、职位搜索、沟通列表、技能、队列、归档删除与上游 CLI 设置。 |
 | [桌面交互指南](DESKTOP_GUIDE.md) | 搜索回执、审批与通知、会话查找、分支与长会话、界面偏好、导出和资料库等桌面行为。 |
 | [内核与业务契约参考](TECHNICAL_REFERENCE.md) | JSON-RPC 帧完整性、请求边界、失败恢复、上下文预算、结果状态、持久限制、模块接口与[构建前检查](TECHNICAL_REFERENCE.md#构建前检查)。 |
-| [Python 内核说明](../harness/README.md) | 内核的源码安装、stdio 运行边界与包结构；不包含桌面安装包或发布元数据。 |
+| [Python 内核说明](../harness/README.md) | 内核的 wheel 校验安装、源码安装与 stdio 运行边界；不包含桌面安装包或发布元数据。 |
 | [项目状态与待验收范围](STATUS.md) | 源码候选与实际发布的区别、已具备能力、待完成事项与非目标。 |
 
 仓库根目录还有 [编码 Agent 仓库约定](../AGENTS.md)、[贡献与交付约定](../CONTRIBUTING.md)、[版本交付与项目介绍](../RELEASING.md)、[让编码 Agent 协助安装](../SETUP.md)、[安全政策](../SECURITY.md)、[支持与问题分流](../SUPPORT.md)、[行为准则](../CODE_OF_CONDUCT.md)、[上游吸收记录](../UPSTREAM.md) 和[版本变化](../CHANGELOG.md)。实际已发布 tag 与资产以 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases) 为准。

@@ -1,6 +1,6 @@
 [project]
 name = "boss-harness"
-version = "0.2.0rc1427"
+version = "0.2.0rc1428"
 description = "BOSS Harness 的 Agent Harness 内核：以 stdio JSON-RPC 服务端形式运行"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,6 +26,10 @@ Homepage = "https://github.com/can4hou6joeng4/boss-harness"
 Repository = "https://github.com/can4hou6joeng4/boss-harness"
 Issues = "https://github.com/can4hou6joeng4/boss-harness/issues"
 Changelog = "https://github.com/can4hou6joeng4/boss-harness/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/can4hou6joeng4/boss-harness/blob/main/README.md"
+Releases = "https://github.com/can4hou6joeng4/boss-harness/releases"
+Security = "https://github.com/can4hou6joeng4/boss-harness/blob/main/SECURITY.md"
+Support = "https://github.com/can4hou6joeng4/boss-harness/blob/main/SUPPORT.md"
 
 [project.scripts]
 boss-harness = "boss_harness.__main__:main"

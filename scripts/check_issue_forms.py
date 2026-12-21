@@ -22,6 +22,9 @@ CONFIG = f"{TEMPLATES}/config.yml"
 PR_TEMPLATE = ".github/PULL_REQUEST_TEMPLATE.md"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 ALLOWED_TYPES = frozenset({"markdown", "input", "textarea", "dropdown", "checkboxes"})
+# 贡献文档要求每轮写明验收条件；功能建议表单必须有对应的必填控件。
+ACCEPTANCE_ID = "acceptance"
+ACCEPTANCE_LABEL = "验收条件"
 BLOB_PREFIX = "https://github.com/can4hou6joeng4/boss-harness/blob/main/"
 PR_REQUIRED = ("Closes #", "type(scope): 中文描述")
 BODY_ITEM = re.compile(r"^  - type:[ \t]*(\S+)[ \t]*$")
@@ -143,15 +146,33 @@ def _expect_value(actual, expected, label: str) -> int:
     return 1
 
 
+def _acceptance_problem(relative: str, text: str) -> str | None:
+    """功能建议表单必须含 id=acceptance、标签「验收条件」且必填的控件。"""
+    for block_match in re.finditer(r"(?ms)^  - type:[ \t]*\S+[ \t]*$.*?(?=^  - type:|\Z)", text):
+        block = block_match.group(0)
+        if re.search(rf"(?m)^    id:[ \t]*{ACCEPTANCE_ID}[ \t]*$", block) is None:
+            continue
+        if re.search(rf"(?m)^      label:[ \t]*{re.escape(ACCEPTANCE_LABEL)}[ \t]*$", block) is None:
+            return f"{relative} 的验收条件控件缺少标签「{ACCEPTANCE_LABEL}」"
+        if re.search(r"(?m)^      required:[ \t]*true[ \t]*$", block) is None:
+            return f"{relative} 的验收条件控件不是必填"
+        return None
+    return f"{relative} 缺少 id 为 {ACCEPTANCE_ID} 的验收条件控件"
+
+
 def _check_structures() -> int:
     problems: list[str] = []
     for relative in FORMS:
         problems.extend(_form_problems(_read(relative), relative))
+    feature = f"{TEMPLATES}/feature_request.yml"
+    acceptance_problem = _acceptance_problem(feature, _read(feature))
+    if acceptance_problem is not None:
+        problems.append(acceptance_problem)
     problems.extend(_contact_problems(_read(CONFIG), CONFIG))
     problems.extend(_pr_problems(_read(PR_TEMPLATE), PR_TEMPLATE))
     if problems:
         raise ValueError("Issue 表单边界变化：" + "；".join(problems))
-    return len(FORMS) * 6 + 6 + len(PR_REQUIRED)
+    return len(FORMS) * 6 + 6 + len(PR_REQUIRED) + 1
 
 
 def _clean_form() -> str:
@@ -219,7 +240,35 @@ def _check_behaviors() -> int:
                              "无法解析的控件条目")
     checked += _expect_count(_contact_problems(config.replace("  - name: 支持", "  - label: 支持")), 2,
                              "无法解析的联系入口")
+    feature = _feature_form()
+    checked += _expect_value(_acceptance_problem("feature_request.yml", feature), None, "干净验收条件")
+    checked += _expect_value(
+        _acceptance_problem("feature_request.yml", feature.replace("    id: acceptance\n", "")),
+        "feature_request.yml 缺少 id 为 acceptance 的验收条件控件", "缺少验收条件控件")
+    checked += _expect_value(
+        _acceptance_problem("feature_request.yml",
+                            feature.replace("      label: 验收条件\n", "      label: 期望\n")),
+        "feature_request.yml 的验收条件控件缺少标签「验收条件」", "验收条件标签错误")
+    checked += _expect_value(
+        _acceptance_problem("feature_request.yml",
+                            feature.replace("      required: true\n", "      required: false\n", 1)),
+        "feature_request.yml 的验收条件控件不是必填", "验收条件非必填")
     return checked
+
+
+def _feature_form() -> str:
+    """构造含验收条件控件的最小功能建议表单，供行为用例做变异。"""
+    return (
+        "name: 功能建议\n"
+        "description: 示例\n"
+        "body:\n"
+        "  - type: textarea\n"
+        "    id: acceptance\n"
+        "    attributes:\n"
+        "      label: 验收条件\n"
+        "    validations:\n"
+        "      required: true\n"
+    )
 
 
 def _check_documentation(structures: int, behaviors: int) -> None:
