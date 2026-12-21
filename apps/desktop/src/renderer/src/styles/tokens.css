@@ -35,7 +35,8 @@
   --scrollbar-thumb: #ece7df2a; --scrollbar-thumb-hover: #ece7df4a;
   /* 查找高亮：当前命中用强调色做底、窗口底色做前景，亮色主题下前景随令牌反色才能保持可读。 */
   /* 全部匹配叠在暗色画布上时，45% 暖黄与正文只有 4.22:1；降到 40% 约 4.9:1，色相不变。 */
-  --highlight-find-match: rgba(255,214,102,.4); --highlight-find-current-bg: var(--accent-cyan); --highlight-find-current-text: var(--bg-window); --highlight-search-hit: rgba(45,212,191,.42);
+  /* 搜索结果关键词保持 28% 暖黄叠层，文字改用正文令牌；深浅主题及选中 / 悬停行均达到 4.5:1。 */
+  --highlight-find-match: rgba(255,214,102,.4); --highlight-find-current-bg: var(--accent-cyan); --highlight-find-current-text: var(--bg-window); --highlight-search-hit: rgba(45,212,191,.42); --highlight-search-match-bg: rgba(255,214,102,.28);
 }
 html:not(.dark) {
   color-scheme: light;

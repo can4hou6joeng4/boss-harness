@@ -1,3 +1,9 @@
+## 0.2.0-rc.1354 - 2026-12-21
+
+- 搜索关键词高亮与设置焦点环的对比度无障碍核对（[Issue #4915](https://github.com/can4hou6joeng4/boss-harness/issues/4915)）：`replica.css` 的 `.search-match` 背景改用新主题令牌 `--highlight-search-match-bg`（`tokens.css` 中为 28% 暖黄叠层）、前景改用 `--text-main`，不再写死 `inherit` / 半透明色，深浅主题及选中 / 悬停行状态均达 4.5:1；`settings.css` 把设置弹窗共享焦点环 `.settings-dialog :is(button, select, a):focus-visible` 扩展到 `input`，并移除 `.settings-number-input:focus-visible` 与 `.settings-model-input:focus-visible` 上的 `outline: none`，让数字 / 模型输入沿用共享焦点环。新增 `scripts/style_contrast.py` 离线 WCAG 对比度辅助，`scripts/check_find_highlight.py`（60 项结构 / 10 项行为）与 `scripts/check_focus_visibility.py`（43 项结构 / 12 项行为）接入该辅助核对搜索高亮与焦点环对比度；`scripts/check_offline_checks.py` 把 `style_contrast.py` 纳入离线边界扫描（28 项结构 / 11 项行为）。同步 `docs/TECHNICAL_REFERENCE.md`。
+- 验证：`scripts/style_contrast.py`、`scripts/check_find_highlight.py`（60 项结构 / 10 项行为）、`scripts/check_focus_visibility.py`（43 项结构 / 12 项行为）、`scripts/check_settings_focus.py`（9 项结构 / 10 项行为）、`scripts/check_offline_checks.py`、`scripts/check_versions.py`（`0.2.0rc1354`）、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1354` 和 Python `0.2.0rc1354`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1353 - 2026-12-21
 
 - 分支摘要存在时用量锚点按插入位置校准（[Issue #4912](https://github.com/can4hou6joeng4/boss-harness/issues/4912)）：`_compaction_snapshot()` 的 `mapped_messages` / `mapped_owners` 改为按 `_history_projection()` 的实际插入位置重建，占位归属为空，跨摘要区间跳过校准，无法归属时回退回合估算，避免分支摘要打乱历史投影后用量锚点错配。`scripts/check_compaction_preview.py` 扩至 150 项并新增分支摘要回归；同步 `docs/TECHNICAL_REFERENCE.md`。
