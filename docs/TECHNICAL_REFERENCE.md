@@ -84,7 +84,7 @@ CI 的 Source build 先运行一组不依赖 npm 包的基础检查，安装项�
 
 ### `check_versions.py`
 
-`scripts/check_versions.py` 核对版本一致性：npm 根包 / 工作区 / 锁文件、Python 包版本、`CHANGELOG.md` 首条、全部版本条目严格递减与日期合法非递增、`docs/STATUS.md` 记录的最近实际预发布 tag 之后各候选条目的 Issue / PR 链接（已发布及更早条目豁免）、使用指南版本行以及 npm 实际发现的工作区列表。同一脚本还核对许可证与包元数据：根包与全部 npm 工作区的 `license` 必须为 `MIT`，`harness/pyproject.toml` 的 `project.license` 为 `MIT` 且 `license-files` 恰为 `["LICENSE"]`，`LICENSE` 以 `MIT License` 开头并包含 MIT 许可正文；根包的 description / private / repository / homepage / bugs / engines.node，全部工作区的 private 与非空 description，以及 Python 的 readme / requires-python / keywords / project.urls / boss-harness 入口 / hatchling 构建与 wheel 包路径也必须保持。`harness/pyproject.toml` 的 Python classifiers 还必须与 `.github/workflows/build.yml` 的 Python 版本矩阵完全一致，PyPI 页面展示的支持版本不会与 CI 实际运行的版本漂移。它需要 Node.js 24+ 与 Python 3.11+；成功时向 stdout 输出 Python 版本，Source build 复用该结果生成资产清单并核对隔离安装。
+`scripts/check_versions.py` 核对版本一致性：npm 根包 / 工作区 / 锁文件、Python 包版本、`CHANGELOG.md` 首条、全部版本条目按完整 SemVer 排序严格递减（先比较 `MAJOR.MINOR.PATCH`，再比较候选号；同基线正式版高于其 rc 候选，正式版条目与 rc 条目可同链共存）与日期合法非递增、`docs/STATUS.md` 记录的最近实际发布 tag（正式版 `vMAJOR.MINOR.PATCH` 与预发布 `vMAJOR.MINOR.PATCH-rc.N` 都可识别）之后各候选条目的 Issue / PR 链接（已发布及更早条目与正式版条目豁免）、使用指南版本行以及 npm 实际发现的工作区列表。同一脚本还核对许可证与包元数据：根包与全部 npm 工作区的 `license` 必须为 `MIT`，`harness/pyproject.toml` 的 `project.license` 为 `MIT` 且 `license-files` 恰为 `["LICENSE"]`，`LICENSE` 以 `MIT License` 开头并包含 MIT 许可正文；根包的 description / private / repository / homepage / bugs / engines.node，全部工作区的 private 与非空 description，以及 Python 的 readme / requires-python / keywords / project.urls / boss-harness 入口 / hatchling 构建与 wheel 包路径也必须保持。`harness/pyproject.toml` 的 Python classifiers 还必须与 `.github/workflows/build.yml` 的 Python 版本矩阵完全一致，PyPI 页面展示的支持版本不会与 CI 实际运行的版本漂移。它需要 Node.js 24+ 与 Python 3.11+；成功时向 stdout 输出 Python 版本，Source build 复用该结果生成资产清单并核对隔离安装。
 
 ### `check_release_assets.py`
 
@@ -1046,7 +1046,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_status_stability.py`
 
-`scripts/check_status_stability.py` 核对项目状态页只写稳定事实：读取 `package.json` 当前版本，禁止 `docs/STATUS.md` 出现该版本号（npm / Python 两种写法与 `rc.N`）或本机绝对路径；要求保留发布状态、已具备、待完成与待验收、非目标、参与方式五个章节；要求保留 README、`package.json`、CHANGELOG、发布约定、支持、安全、贡献与技术参考的相对链接，Issue #2351 / #2312 与 Releases 入口，以及已发布 tag 链接；要求保留「`main` 是开发分支」「不等同于已发布」「尚未发布到 npm 或 PyPI」「内核、协议、Python 与 Unicode 版本展示」四条稳定表述；任何「下一次实际预发布」行都必须同时指向 Issue #2351 的滚动记录。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 24 项结构、12 项行为。
+`scripts/check_status_stability.py` 核对项目状态页只写稳定事实：读取 `package.json` 当前版本，禁止 `docs/STATUS.md` 出现该版本号（npm / Python 两种写法与 `rc.N`）或本机绝对路径；要求保留发布状态、已具备、待完成与待验收、非目标、参与方式五个章节；要求保留 README、`package.json`、CHANGELOG、发布约定、支持、安全、贡献与技术参考的相对链接，Issue #2351 / #2312 与 Releases 入口，以及已发布 tag 链接（正式版 `vMAJOR.MINOR.PATCH` 与预发布 `vMAJOR.MINOR.PATCH-rc.N` 都算，非 rc 预发布写法不判违规）；要求保留「`main` 是开发分支」「不等同于已发布」「尚未发布到 npm 或 PyPI」「内核、协议、Python 与 Unicode 版本展示」四条稳定表述；任何「下一次实际预发布」行都必须同时指向 Issue #2351 的滚动记录。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报，并核对正式版与跨基线候选 tag 不误报。共 24 项结构、15 项行为。
 
 ### `check_community_files.py`
 
@@ -1636,7 +1636,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_bump_version.py`
 
-`scripts/check_bump_version.py` 核对版本同步脚本 `scripts/bump_version.py`：它把每次候选要改的十处版本号（npm 六个包文件、Python 两个文件、`docs/USER_GUIDE.md` 当前候选行、`CHANGELOG.md` 首条标题）收进一个命令。结构侧固定文件清单、候选号归一与递增拒绝、首条标题的两种可接受形态；行为侧在临时目录复制一份最小仓库，把脚本放进 `scripts/` 后真实执行——干跑只报告不落盘、`--write` 把十处一起改到位且不覆盖变更记录正文、候选号未递增与非法参数都拒绝且不落盘、首条标题既不是当前版本也不是目标版本时拒绝。共 17 项结构、11 项行为。
+`scripts/check_bump_version.py` 核对版本同步脚本 `scripts/bump_version.py`：它把每次候选要改的十处版本号（npm 六个包文件、Python 两个文件、`docs/USER_GUIDE.md` 当前候选行、`CHANGELOG.md` 首条标题）收进一个命令。目标可以是纯候选号（同基线递增，如 `1000`）、带 `-rc.N` 后缀的完整版本（跨基线候选，如 `0.3.0-rc.1`）或正式版（如 `1.0.0`）；排序按完整 SemVer：先比较 `MAJOR.MINOR.PATCH`，再比较候选号，同基线正式版高于其 rc 候选。结构侧固定文件清单、版本归一、SemVer 递增拒绝（同时挡住降级、同版本与正式版退回同基线 rc）与首条标题的两种可接受形态；行为侧在临时目录复制一份最小仓库，把脚本放进 `scripts/` 后真实执行——干跑只报告不落盘、`--write` 把十处一起改到位且不覆盖变更记录正文、跨基线候选与正式版目标都完整落盘且不误改使用指南里的 JSON-RPC `0.2.0` 协议版本、候选号未递增 / 同版本 / 非法参数 / 不兼容预发布格式都拒绝且不落盘、首条标题既不是当前版本也不是目标版本时拒绝、正式版之后可继续更高基线的 rc 候选链。共 18 项结构、24 项行为。
 
 ### `check_ci_script_coverage.py`
 

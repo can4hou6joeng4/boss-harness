@@ -17,7 +17,9 @@ NUMBER = r"(?:0|[1-9][0-9]*)"
 NPM_VERSION = re.compile(rf"({NUMBER}\.{NUMBER}\.{NUMBER})(?:-rc\.({NUMBER}))?")
 CHANGELOG_HEADING = re.compile(r"^## (\S+) - (\d{4}-\d{2}-\d{2})$", re.MULTILINE)
 CANDIDATE_VERSION = re.compile(rf"({NUMBER})\.({NUMBER})\.({NUMBER})-rc\.({NUMBER})")
-STATUS_RELEASE_TAG = re.compile(r"releases/tag/v(\d+\.\d+\.\d+-rc\.\d+)")
+RELEASE_VERSION = re.compile(rf"({NUMBER}\.{NUMBER}\.{NUMBER})(?:-rc\.({NUMBER}))?")
+STATUS_RELEASE_TAG = re.compile(
+    r"releases/tag/v(\d+\.\d+\.\d+(?:-rc\.\d+)?)")
 CHANGELOG_LINK = re.compile(
     r"https://github\.com/can4hou6joeng4/boss-harness/(?:issues|pull)/[0-9]+")
 
@@ -76,11 +78,21 @@ def _check_guide(npm_version: str, python_version: str) -> None:
         raise ValueError(f"{path} 的源码版本行不是 {expected}")
 
 
-def _candidate_key(version: str) -> tuple[int, ...]:
+def _candidate_key(version: str) -> tuple[int, int, int, int, int]:
+    """把 MAJOR.MINOR.PATCH 或 MAJOR.MINOR.PATCH-rc.N 归一成完整 SemVer 排序键。
+
+    按 SemVer 预发布规则，同基线的正式版高于其 rc 候选：rc 记 0，正式版记 1；
+    候选号只在同为 rc 时参与比较。既有 rc 条目的键值逐字不变。
+    """
     match = CANDIDATE_VERSION.fullmatch(version)
-    if match is None:
-        raise ValueError(f"CHANGELOG.md 的版本条目 {version} 不是 MAJOR.MINOR.PATCH-rc.N 形式")
-    return tuple(int(part) for part in match.groups())
+    if match is not None:
+        major, minor, patch, candidate = (int(part) for part in match.groups())
+        return major, minor, patch, 0, candidate
+    match = NPM_VERSION.fullmatch(version)
+    if match is not None and match.group(2) is None:
+        major, minor, patch = (int(part) for part in match.group(1).split("."))
+        return major, minor, patch, 1, 0
+    raise ValueError(f"版本 {version} 不是 MAJOR.MINOR.PATCH 或 MAJOR.MINOR.PATCH-rc.N 形式")
 
 
 def _published_version() -> str:
@@ -102,7 +114,9 @@ def _check_candidate_links(text: str, published: str) -> None:
     missing = [
         version
         for version, body in _entry_bodies(text)
-        if _candidate_key(version) > boundary and not CHANGELOG_LINK.search(body)
+        if _candidate_key(version) > boundary
+        and "-rc." in version
+        and not CHANGELOG_LINK.search(body)
     ]
     if missing:
         raise ValueError(

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""核对版本同步脚本同步齐全、拒绝降级、且不写坏半棵树。
+"""核对版本同步脚本同步齐全、按完整 SemVer 递增、且不写坏半棵树。
 
 `scripts/bump_version.py` 是每次候选都要跑的写盘工具，写错一半会留下版本漂移的
 源码树。这里除了固定它的常量与分支，还在临时目录里复制一份最小仓库，真实执行
-脚本：干跑只报告不落盘、`--write` 把九处版本与变更记录标题一起改到位、候选号
-不递增或不支持时拒绝、首条标题与当前版本无关时拒绝。
+脚本：干跑只报告不落盘、`--write` 把九处版本与变更记录标题一起改到位、按完整
+SemVer 排序拒绝降级 / 同版本 / 正式版退回同基线 rc、不支持的版本参数与正式版
+参数拒绝、首条标题与当前版本无关时拒绝；正式版目标把 npm 与 Python 两处都写成
+无后缀形式，且不误改使用指南里的 JSON-RPC `0.2.0` 协议版本。
 """
 
 from __future__ import annotations
@@ -31,8 +33,9 @@ FRAGMENTS = (
     'PY_FILES = ("harness/pyproject.toml", "harness/src/boss_harness/__init__.py")',
     "def _candidate_inputs(argument: str) -> tuple[str, str, str]:",
     'base = _current_npm().split("-")[0]',
-    "if int(candidate) <= current_candidate:",
-    'raise ValueError(f"候选号必须递增：{old_npm} → {new_npm}")',
+    "def _version_key(version: str) -> tuple[int, int, int, int, int]:",
+    "if _version_key(new_npm) <= _version_key(old_npm):",
+    'raise ValueError(f"目标版本必须按 SemVer 递增：{old_npm} → {new_npm}")',
     "if heading.group(1) not in (old_npm, new_npm):",
     "if write:",
     'return f"将更新 {len(planned)} 个文件',
@@ -140,13 +143,59 @@ def _check_behaviors() -> int:
             raise ValueError("落盘后变更记录正文被覆盖")
         passed += 3
 
+        # 跨基线候选：完整 `-rc.N` 参数改写十处，且 JSON-RPC 协议版本不被误改。
+        result = _run(dry, "0.3.0-rc.1", "--write")
+        if result.returncode != 0:
+            raise ValueError(f"跨基线候选落盘失败：{(result.stderr or result.stdout).strip()[:300]}")
+        for relative in TOUCHED:
+            text = (dry / relative).read_text(encoding="utf-8")
+            if "0.3.0-rc.1" not in text and "0.3.0rc1" not in text:
+                raise ValueError(f"跨基线候选落盘后 {relative} 未包含新版本")
+        guide = (dry / "docs/USER_GUIDE.md").read_text(encoding="utf-8")
+        if "JSON-RPC `0.2.0`" not in guide:
+            raise ValueError("跨基线候选落盘后 JSON-RPC 协议版本被误改")
+        changelog = (dry / "CHANGELOG.md").read_text(encoding="utf-8")
+        if not changelog.startswith("## 0.3.0-rc.1 - 2026-12-01"):
+            raise ValueError(f"跨基线候选落盘后变更记录标题未更新：{changelog.splitlines()[0]!r}")
+        passed += 3
+
+        # 正式版目标：npm 与 Python 两处都写成无后缀形式。
+        result = _run(dry, "1.0.0", "--write")
+        if result.returncode != 0:
+            raise ValueError(f"正式版落盘失败：{(result.stderr or result.stdout).strip()[:300]}")
+        for relative in TOUCHED:
+            text = (dry / relative).read_text(encoding="utf-8")
+            if "1.0.0" not in text:
+                raise ValueError(f"正式版落盘后 {relative} 未包含新版本")
+        package = (dry / "package.json").read_text(encoding="utf-8")
+        if '"version": "1.0.0"' not in package:
+            raise ValueError(f"正式版落盘后 npm 版本不是无后缀形式：{package!r}")
+        pyproject = (dry / "harness/pyproject.toml").read_text(encoding="utf-8")
+        if 'version = "1.0.0"' not in pyproject:
+            raise ValueError(f"正式版落盘后 Python 版本不是无后缀形式：{pyproject!r}")
+        if "1.0.0rc" in package or "1.0.0rc" in pyproject:
+            raise ValueError("正式版目标不应产生 rc 后缀")
+        changelog = (dry / "CHANGELOG.md").read_text(encoding="utf-8")
+        if not changelog.startswith("## 1.0.0 - 2026-12-01"):
+            raise ValueError(f"正式版落盘后变更记录标题未更新：{changelog.splitlines()[0]!r}")
+        passed += 4
+
         # 候选号未递增：拒绝且不落盘。
         before = (dry / "package.json").read_text(encoding="utf-8")
-        result = _run(dry, "999", "--write")
-        if result.returncode != 2 or "必须递增" not in result.stderr:
+        result = _run(dry, "0", "--write")
+        if result.returncode != 2 or "必须按 SemVer 递增" not in result.stderr:
             raise ValueError(f"未拒绝降级：exit={result.returncode} {result.stderr.strip()[:200]}")
         if (dry / "package.json").read_text(encoding="utf-8") != before:
             raise ValueError("拒绝降级时不应改写 package.json")
+        passed += 2
+
+        # 同版本：拒绝且不落盘。
+        before = (dry / "package.json").read_text(encoding="utf-8")
+        result = _run(dry, "1.0.0", "--write")
+        if result.returncode != 2 or "目标版本与当前版本相同" not in result.stderr:
+            raise ValueError(f"未拒绝同版本：exit={result.returncode} {result.stderr.strip()[:200]}")
+        if (dry / "package.json").read_text(encoding="utf-8") != before:
+            raise ValueError("拒绝同版本时不应改写 package.json")
         passed += 2
 
         # 非法参数：拒绝。
@@ -154,8 +203,44 @@ def _check_behaviors() -> int:
         if result.returncode != 2 or "不支持的版本参数" not in result.stderr:
             raise ValueError(f"未拒绝非法参数：exit={result.returncode} {result.stderr.strip()[:200]}")
         passed += 1
+        result = _run(dry, "1.0.0-beta.1")
+        if result.returncode != 2 or "不支持的版本参数" not in result.stderr:
+            raise ValueError(f"未拒绝不兼容预发布格式：exit={result.returncode} {result.stderr.strip()[:200]}")
+        passed += 1
+
+        # 正式版之后的新候选链：更高基线的 rc 候选可继续递增。
+        result = _run(dry, "1.0.1-rc.1")
+        if result.returncode != 0:
+            raise ValueError(f"正式版后的新候选被拒绝：{(result.stderr or result.stdout).strip()[:200]}")
+        passed += 1
 
     with tempfile.TemporaryDirectory() as temporary:
+        # 正式版退回同基线 rc：拒绝且不落盘。
+        rollback = Path(temporary) / "rollback"
+        rollback.mkdir()
+        _fixture(rollback, changelog_heading="0.2.0")
+        for relative in FILES:
+            path = rollback / relative
+            path.write_text(path.read_text(encoding="utf-8").replace(OLD_NPM, "0.2.0"),
+                            encoding="utf-8")
+        (rollback / "package-lock.json").write_text(
+            json.dumps({"name": "fixture", "version": "0.2.0",
+                        "packages": {"": {"version": "0.2.0"}}}, indent=2) + "\n",
+            encoding="utf-8")
+        (rollback / "harness/pyproject.toml").write_text(
+            '[project]\nname = "fixture"\nversion = "0.2.0"\n', encoding="utf-8")
+        (rollback / "harness/src/boss_harness/__init__.py").write_text(
+            '__version__ = "0.2.0"\n', encoding="utf-8")
+        (rollback / "docs/USER_GUIDE.md").write_text(
+            "当前源码使用 npm `0.2.0` / Python `0.2.0` 与 JSON-RPC `0.2.0`。\n", encoding="utf-8")
+        before = (rollback / "package.json").read_text(encoding="utf-8")
+        result = _run(rollback, "0.2.0-rc.1000", "--write")
+        if result.returncode != 2 or "必须按 SemVer 递增" not in result.stderr:
+            raise ValueError(f"未拒绝正式版退回 rc：exit={result.returncode} {result.stderr.strip()[:200]}")
+        if (rollback / "package.json").read_text(encoding="utf-8") != before:
+            raise ValueError("拒绝正式版退回 rc 时不应改写 package.json")
+        passed += 2
+
         # 首条标题既不是当前版本也不是目标版本：拒绝且不落盘。
         stray = Path(temporary) / "stray"
         stray.mkdir()
@@ -186,8 +271,8 @@ def check_bump_version() -> tuple[int, int]:
     # 反向断言：不得退回只改 package.json 或不做递增校验的旧形态。
     if '"package-lock.json",' not in text:
         raise ValueError(f"{SCRIPT} 必须同步 lockfile 版本")
-    if "if int(candidate) <= current_candidate:" not in text:
-        raise ValueError(f"{SCRIPT} 必须拒绝候选号未递增")
+    if "if _version_key(new_npm) <= _version_key(old_npm):" not in text:
+        raise ValueError(f"{SCRIPT} 必须按完整 SemVer 拒绝目标版本未递增")
     structure += 2
     behavior = _check_behaviors()
     _check_documentation(structure, behavior)
