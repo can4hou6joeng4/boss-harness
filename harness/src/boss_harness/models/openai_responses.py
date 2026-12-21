@@ -282,7 +282,9 @@ class OpenAIResponsesProvider:
                 if event.type == "error" and self._abort_requested:
                     self._last_error_retryable = False
                     self._last_error_retry_after = None
-                    event = StreamEvent(type="error", reason="aborted", error="请求已取消")
+                    event = replace(
+                        event, reason="aborted", error="请求已取消", error_info=None
+                    )
                 yield event
         finally:
             events.close()
@@ -832,6 +834,9 @@ class OpenAIResponsesProvider:
                         yield StreamEvent(
                             type="error", reason="error", error=self._redact(f"接口错误 {code}：{message}"),
                             error_info=error_info,
+                            message=(AssistantMessage(
+                                blocks=(), stop_reason="error", usage=_usage_from_response(response))
+                                if response is not None else None),
                         )
                         return
 
@@ -955,15 +960,22 @@ class OpenAIResponsesProvider:
         )
         if not error_message and unfinished:
             error_message = f"工具调用参数不完整：{'、'.join(unfinished)}"
+        terminal_usage = _usage_from_response(terminal)
 
         if error_message:
-            yield StreamEvent(type="error", reason="error", error=self._redact(error_message))
+            yield StreamEvent(
+                type="error",
+                reason="error",
+                error=self._redact(error_message),
+                message=(AssistantMessage(blocks=(), stop_reason="error", usage=terminal_usage)
+                         if terminal is not None else None),
+            )
             return
 
         message = AssistantMessage(
             blocks=tuple(ordered),  # type: ignore[arg-type]
             stop_reason=stop_reason,  # type: ignore[arg-type]
-            usage=_usage_from_response(terminal),
+            usage=terminal_usage,
         )
         yield StreamEvent(type="done", reason=stop_reason, message=message)
 

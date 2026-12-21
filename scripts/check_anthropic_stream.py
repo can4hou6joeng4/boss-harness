@@ -244,6 +244,8 @@ ENDING = (
     '                stop_name = str(stop_reason or "")',
     '                if stop_name == "tool_use" and not started_tools:',
     '                    raise ValueError("工具调用停止原因没有对应的工具调用块")',
+    "                terminal_usage = (",
+    '                    if {"input_tokens", "output_tokens"} <= usage_seen else None',
     '                if stop_name == "model_context_window_exceeded":',
     '                    error_info = private_error_info(replace(',
     '                        anthropic_error_info(None, source="stream_error", status_code=200,',
@@ -260,18 +262,24 @@ ENDING = (
 )
 TOOL_FINISH = (
     "            if index not in closed_tool_blocks:",
-    '                    error=self._redact(f"工具调用参数流未完整结束：{tool_names.get(index) or \'unknown\'}"),',
+    '                    error=self._redact(f"工具调用参数流未完整结束：{tool_names.get(index) or \'unknown\'}"),\n'
+    "                    message=terminal_error_message,",
     '            parsed = {} if raw == "" else _parse_tool_arguments(raw)',
     "            if parsed is None:",
     '                name = tool_names.get(index, "")',
-    '                    error=self._redact(f"工具调用参数不是完整 JSON object：{name or \'unknown\'}"),',
+    '                    error=self._redact(f"工具调用参数不是完整 JSON object：{name or \'unknown\'}"),\n'
+    "                    message=terminal_error_message,",
 )
 USAGE = (
-    '            usage=(Usage(input=usage["input_tokens"], output=usage["output_tokens"],',
-    '                   if {"input_tokens", "output_tokens"} <= usage_seen else None),',
+    "        terminal_usage: Usage | None = None",
+    "        terminal_error_message = AssistantMessage(",
+    '            blocks=(), stop_reason="error", usage=terminal_usage)',
+    "        if stop_error is not None:",
+    "            yield replace(stop_error, message=terminal_error_message)",
     "        mapped_stop_reason = _STOP_REASONS[stop_name]",
+    "            usage=terminal_usage,",
     '        if stop_name == "refusal":',
-    '            yield StreamEvent(type="error", reason="error", error="模型以安全原因拒绝")',
+    "                message=terminal_error_message,",
     '        yield StreamEvent(type="done", reason=mapped_stop_reason, message=message)',
 )
 DEADLINE = (
@@ -317,9 +325,11 @@ FINISH_ORDER = (
     "                if (not saw_message_delta or not isinstance(stop_reason, str)",
     '                stop_name = str(stop_reason or "")',
     '                if stop_name == "tool_use" and not started_tools:',
+    "                terminal_usage = (",
     '                if stop_name == "model_context_window_exceeded":',
     "                elif stop_name not in _STOP_REASONS:",
     "                elif started_tools and any(",
+    "        terminal_error_message = AssistantMessage(",
     "        if stop_error is not None:",
     "        tool_arguments: dict[int, dict[str, object]] = {}",
     "        blocks: list[object] = []",
@@ -924,13 +934,41 @@ def _call_checks() -> int:
 
     result = _run([_message_start(1), _block(0, _tool()), _delta(0, _input_delta("{bad")),
                    _block_stop(0), _message_delta("tool_use"), _message_stop()])[1]
-    checked += _expect_value(_last_error(result).error, "工具调用参数不是完整 JSON object：boss_search",
+    error = _last_error(result)
+    checked += _expect_value(error.error, "工具调用参数不是完整 JSON object：boss_search",
                              "坏参数不产生终态消息")
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks, error.message.usage),
+        ("error", (), None), "坏参数错误终态缺用量时不伪造",
+    )
+
+    result = _run([_message_start(100), _block(0, _tool()), _delta(0, _input_delta("{bad")),
+                   _block_stop(0), _message_delta("tool_use", output_tokens=20), _message_stop()])[1]
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("error", (), 100, 20), "坏参数错误终态保留用量",
+    )
 
     result = _run([_message_start(1), _block(0, _tool()), _message_delta("tool_use"),
                    _message_stop()])[1]
-    checked += _expect_value(_last_error(result).error, "工具调用参数流未完整结束：boss_search",
+    error = _last_error(result)
+    checked += _expect_value(error.error, "工具调用参数流未完整结束：boss_search",
                              "未关闭的工具不产生终态消息")
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks, error.message.usage),
+        ("error", (), None), "未关闭工具错误终态缺用量时不伪造",
+    )
+
+    result = _run([_message_start(100), _block(0, _tool()), _delta(0, _input_delta('{"x":1}')),
+                   _message_delta("tool_use", output_tokens=20), _message_stop()])[1]
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("error", (), 100, 20), "未关闭工具错误终态保留用量",
+    )
     return checked
 
 
@@ -940,6 +978,29 @@ def _terminal_checks() -> int:
     checked += _expect_value((_last_error(result).reason, _last_error(result).error),
                              ("error", "模型以安全原因拒绝"), "安全拒绝收敛为错误")
     checked += _expect_value("done" in _types(result), False, "安全拒绝不产生终态消息")
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks, error.message.usage),
+        ("error", (), None), "安全拒绝缺用量时不伪造用量",
+    )
+
+    result = _run([_message_start(100), _message_delta("refusal", output_tokens=20),
+                   _message_stop()])[1]
+    error = _last_error(result)
+    checked += _expect_value("done" in _types(result), False, "拒答带用量仍不产生 done")
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("error", (), 100, 20), "拒答错误终态保留用量",
+    )
+
+    result = _run([_message_start(0), _message_delta("refusal", output_tokens=0),
+                   _message_stop()])[1]
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.usage.input, error.message.usage.output),
+        (0, 0), "拒答显式零用量不当作缺失",
+    )
 
     result = _run([_message_start(1)], abort=True)[1]
     checked += _expect_value((_last_error(result).reason, _last_error(result).error),
@@ -1007,6 +1068,23 @@ def _context_window_checks() -> int:
         (provider._last_error_retryable, provider._last_error_retry_after),
         (False, None),
         "上下文窗口超限文本路径不可重试",
+    )
+    checked += _expect_value(
+        (error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("error", (), 1, 2), "上下文窗口超限错误终态保留用量",
+    )
+
+    huge = "9" * 4301
+    result = _run([
+        _message_start("-" + huge),
+        _message_delta("model_context_window_exceeded", output_tokens="1"),
+        _message_stop(),
+    ])[1]
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.message.usage.input, error.message.usage.output),
+        (-_TOKEN_COUNT_OVERFLOW, 1), "上下文窗口超限保留异常用量哨兵",
     )
 
     provider, result = _run([
@@ -1084,6 +1162,21 @@ def _unknown_stop_checks() -> int:
             ("error", message, None, False, False, False, None),
             label,
         )
+        checked += _expect_value(
+            (error.message.stop_reason, error.message.blocks, error.message.usage),
+            ("error", (), None), f"{label}错误终态缺用量时不伪造",
+        )
+
+    provider, result = _run([
+        _message_start(100), _message_delta("future_reason", output_tokens=20), _message_stop(),
+    ])
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.error, error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output),
+        ("模型返回未识别的停止原因：future_reason", "error", (), 100, 20),
+        "未知停止原因错误终态保留用量",
+    )
 
     provider, result = _run([
         _message_start(1), _block(0, _tool()), _delta(0, _input_delta('{"x":1}')),
@@ -1911,6 +2004,35 @@ def _lazy_abort_checks() -> int:
         (_types(after_error), _FakeAsyncAnthropic.holder["requests"]),
         (["start", "text_start", "text_delta", "text_end", "done"], 2),
         "SDK 异常后新流正常完成",
+    )
+
+    _FakeAsyncAnthropic.holder.clear()
+    _FakeAsyncAnthropic.holder.update(batches=[[
+        _message_start(100), _message_delta("model_context_window_exceeded", output_tokens=20),
+        _message_stop(),
+    ]], requests=0)
+    normalized = _new_provider()
+    original_once = normalized._stream_once
+
+    def abort_on_error(request):
+        for event in original_once(request):
+            if event.type == "error":
+                normalized.request_abort()
+            yield event
+
+    normalized._stream_once = abort_on_error
+    cancelled_error = list(normalized.stream(request))
+    error = _last_error(cancelled_error)
+    checked += _expect_value(
+        (_types(cancelled_error), error.reason, error.error, error.error_info,
+         normalized._last_error_retryable, normalized._last_error_retry_after,
+         error.message.stop_reason, error.message.blocks,
+         error.message.usage.input, error.message.usage.output,
+         any(event.type == "done" or event.type.startswith(("text_", "thinking_", "toolcall_"))
+             for event in cancelled_error)),
+        (["start", "error"], "aborted", "请求已取消", None, False, None,
+         "error", (), 100, 20, False),
+        "取消归一化保留错误终态用量并清理错误分类",
     )
     return checked
 

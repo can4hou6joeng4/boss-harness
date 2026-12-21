@@ -155,7 +155,8 @@ REQUEST_FRAGMENTS = (
     "        # retry_end 要看到取消归一化之后的终态，所以包在最外层。\n"
     "        return with_retry_outcome(self._normalized_stream(request))",
     'if event.type == "error" and self._abort_requested:',
-    'event = StreamEvent(type="error", reason="aborted", error="请求已取消")',
+    "event = replace(",
+    'event, reason="aborted", error="请求已取消", error_info=None',
     "finally:\n            events.close()",
     '"messages": to_sdk_messages(request.messages, system=request.system, tools=tools),',
     'kwargs["thinking"] = dict(request.thinking)',
@@ -251,12 +252,17 @@ STREAM_ONCE_FRAGMENTS = (
     'error="模型上下文窗口已超出",',
     "elif stop_name not in _STOP_REASONS:",
     'f"模型返回未识别的停止原因：{stop_name or \'缺失\'}"',
+    "terminal_usage: Usage | None = None",
+    "terminal_usage = (",
+    'if {"input_tokens", "output_tokens"} <= usage_seen else None',
+    "terminal_error_message = AssistantMessage(",
+    'blocks=(), stop_reason="error", usage=terminal_usage)',
     "if stop_error is not None:",
-    "yield stop_error",
+    "yield replace(stop_error, message=terminal_error_message)",
     "mapped_stop_reason = _STOP_REASONS[stop_name]",
+    "usage=terminal_usage,",
     'if stop_name == "refusal":',
-    'if {"input_tokens", "output_tokens"} <= usage_seen else None),',
-    'yield StreamEvent(type="error", reason="error", error="模型以安全原因拒绝")',
+    "message=terminal_error_message,",
 )
 
 

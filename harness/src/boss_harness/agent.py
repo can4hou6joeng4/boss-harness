@@ -1498,6 +1498,7 @@ class TurnRunner:
         thinking_blocks: dict[int, str] = {}
         output_budget = ResponseTextBudget()
         assistant: AssistantMessage | None = None
+        terminal_message: AssistantMessage | None = None
         interrupted = False
         error: str | None = None
         self.last_stream_error = None
@@ -1795,6 +1796,9 @@ class TurnRunner:
                     explicit_error = True
                     stream_error_reason = event.reason or ""
                     error = self.safe_error(event.error or "未知错误")
+                    if isinstance(event.message, AssistantMessage):
+                        terminal_message = AssistantMessage(
+                            blocks=(), stop_reason="error", usage=event.message.usage)
                     info = getattr(event, "error_info", None)
                     if isinstance(info, ModelErrorInfo) and info.provider == self.config.provider:
                         self.last_stream_error = info
@@ -1852,6 +1856,7 @@ class TurnRunner:
         if pending_attempt is not None:
             # 没有证据表明它已发起：退避中取消或流提前结束时不为未确认的下一尝试造记录。
             pending_attempt = None
+        usage_source = assistant or terminal_message
         if current_attempt is not None:
             if interrupted:
                 attempt_result = "aborted"
@@ -1879,6 +1884,8 @@ class TurnRunner:
             stop_reason = (assistant.stop_reason
                            if assistant is not None and assistant.stop_reason in
                            {"stop", "length", "tool_use", "error", "aborted"} else None)
+            if stop_reason is None and terminal_message is not None:
+                stop_reason = terminal_message.stop_reason
             attempts.append({
                 "attempt": current_attempt["attempt"],
                 "result": attempt_result,
@@ -1889,8 +1896,8 @@ class TurnRunner:
                 "eventId": current_attempt.get("eventId"),
                 "errorMessage": attempt_error_text(attempt_message),
                 "assistantItemId": entry.id if entry is not None else None,
-                "usage": (asdict(assistant.usage)
-                          if assistant is not None and assistant.usage is not None else None),
+                "usage": (asdict(usage_source.usage)
+                          if usage_source is not None and usage_source.usage is not None else None),
             })
             if len(attempts) > MAX_MODEL_ATTEMPT_RECORDS:
                 del attempts[0]
@@ -1923,13 +1930,14 @@ class TurnRunner:
                 "turnId": self.turn_id, "model": request.model, "provider": self.config.provider,
                 "message": error, "errorInfo": asdict(self.last_stream_error) if self.last_stream_error else None,
                 "outputObserved": output_observed, "contextRecoveryEligible": self.last_stream_recoverable}))
-        if assistant is not None:
+        if usage_source is not None:
             usage_entry = {
                 "turnId": self.turn_id, "model": request.model, "provider": self.config.provider,
-                "stopReason": assistant.stop_reason,
-                "usage": asdict(assistant.usage) if assistant.usage is not None else None,
-                "eligible": (not interrupted and error is None and assistant.stop_reason not in {"aborted", "error"}
-                             and assistant.usage is not None)}
+                "stopReason": assistant.stop_reason if assistant is not None else "error",
+                "usage": asdict(usage_source.usage) if usage_source.usage is not None else None,
+                "eligible": (assistant is not None and not interrupted and error is None
+                             and assistant.stop_reason not in {"aborted", "error"}
+                             and usage_source.usage is not None)}
             if self.last_preparation is not None:
                 fingerprint = self.last_preparation[1].get("requestFingerprint")
                 if isinstance(fingerprint, str):
