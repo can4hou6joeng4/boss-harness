@@ -13,6 +13,8 @@ import { compactionReferenceOf } from "./contextJob";
  * 分支展示。任一字段畸形都可能让面板渲染抛错并落入应用级错误边界；无法识别
  * 的必填字段整体拒绝，展示型可选字段逐项收敛为缺失，不展示部分可疑数据。
  * 字符串上限按 Unicode 码点计数，与内核 Python `len()` 的口径一致。
+ * `inputBudget` 可为 0 或负数（小窗口扣除输出预留与安全余量后容量不足），
+ * 仍按合法回执接受，由面板展示「无可用输入预算」；其余预算计数必须非负。
  */
 const ID_LIMIT = 200;
 const TEXT_LIMIT = 4096;
@@ -21,14 +23,15 @@ const MAX_ISSUES = 20;
 const REQUEST_SOURCES: ReadonlySet<string> = new Set(["active", "preview", "default"]);
 const INSTRUCTION_STATUSES: ReadonlySet<string> = new Set(["loaded", "empty", "too_large", "unreadable"]);
 const CORE_COUNTS = [
-  "estimatedInputTokens", "contextWindow", "outputReserve", "inputBudget",
+  "estimatedInputTokens", "contextWindow", "outputReserve",
   "messageCount", "requestedOutputTokens", "modelMaxOutputTokens",
 ] as const;
 const CORE_TEXTS = ["estimateMethod", "capabilitySource", "model", "provider"] as const;
 const CORE_FLAGS = ["capacityIsEstimate", "withinBudget", "usageApplied"] as const;
 
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isSafeInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value);
+const isCount = (value: unknown): value is number => isSafeInteger(value) && value >= 0;
 const isText = (value: unknown, limit: number): value is string =>
   typeof value === "string" && codePointLength(value) <= limit;
 const plainRecord = (value: unknown): Record<string, unknown> | null =>
@@ -120,6 +123,7 @@ export function contextReadOf(value: unknown, expectedThreadId: string): Context
   if (threadIdLength === 0 || threadIdLength > ID_LIMIT) invalid();
   if (typeof raw.requestSource !== "string" || !REQUEST_SOURCES.has(raw.requestSource)) invalid();
   for (const key of CORE_COUNTS) if (!isCount(raw[key])) invalid();
+  if (!isSafeInteger(raw.inputBudget)) invalid();
   for (const key of CORE_TEXTS) if (!isText(raw[key], TEXT_LIMIT)) invalid();
   for (const key of CORE_FLAGS) if (typeof raw[key] !== "boolean") invalid();
   if (raw.usage !== null && !plainRecord(raw.usage)) invalid();

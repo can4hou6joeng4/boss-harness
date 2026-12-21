@@ -1,3 +1,10 @@
+## 0.2.0-rc.1338 - 2026-12-21
+
+- 上下文读取接受合法的非正输入预算（[Issue #4797](https://github.com/can4hou6joeng4/boss-harness/issues/4797)）：当模型窗口扣除输出预留与 4096 安全余量后返回 `inputBudget <= 0` 时，内核按既有预算算法返回真实值；桌面端 `contextRead.ts` 此前把它放在只允许非负值的核心计数中，导致合法回执被整体拒绝为「上下文预算回执无法识别」。现在其余核心计数仍要求非负安全整数，`inputBudget` 单独接受任意安全整数（含 `0`、负数与极小正整数），浮点（含 `Number.MIN_VALUE`）、非安全整数、字符串、布尔、数组、对象、`NaN`、无穷、`bigint` 与字段缺失仍整体拒绝；上下文面板保留「无可用输入预算」路径，不改预算算法、协议或依赖。
+- 回归与文档：扩展 `scripts/check_context_read.py`（80 项结构、52 项行为、3 项隔离变异验证），覆盖 `-4096` / `-1` / `0` / `1` / 安全整数上下界、`Number.MIN_VALUE` 极小正浮点、8192 窗口配 8192 输出的小窗口回执、其余核心计数拒绝负数，以及全部畸形类型与字段缺失；同步 `docs/TECHNICAL_REFERENCE.md` 的校验说明与计数。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：13 个 `scripts/check_context*.py`、`scripts/check_protocol.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py`、`git diff --check` 与 `npm run typecheck` 全部通过。仅使用本地 Node / Python 检查与临时目录，未启动真实 Electron 窗口，未连接真实模型或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1338` 和 Python `0.2.0rc1338`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1337 - 2026-12-21
 
 - 自动拒答失败时释放待答请求槽位（[Issue #4780](https://github.com/can4hou6joeng4/boss-harness/issues/4780)）：`HarnessClient.#rejectServerRequest()` 捕获 `respondError()` 的帧或队列入队异常后调用 `forgetServerRequest(id)`，不再让一条无法回包的服务器请求永久占用 `#incoming` 槽位；公共 `respond()` / `respondError()` 的局部失败仍保留 id 供调用方重试，`#fail()` 的断连清理、请求超时与关闭流程不变。宿主审批到期与失效两条直接回包路径同样在失败时释放槽位；旧协议审批只有在 `respond()` 被本机接受后才取消期限并撤销路由，局部入队失败时保留同一 approvalId 的重试状态，成功后重复提交不会二次响应。
