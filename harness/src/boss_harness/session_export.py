@@ -231,6 +231,53 @@ def _path_end(text: str, start: int, end: int) -> int:
     return end
 
 
+def _rewound_path_end(text: str, start: int, end: int) -> int:
+    """空格、引号或花括号切开的整段路径以分隔符或文件名收尾时，把切分点纳入脱敏。
+
+    初始匹配在空格处截断后，向前看有界的尾窗；若窗口内存在以路径分隔符或形似
+    `name.ext` 的最终文件名收尾的证据 token，说明切分点之间都是同一条路径的
+    目录词：从匹配末尾继续有界吞并空白后的 token，直到抵达证据处。普通正文
+    （`/Users/unknown/Job search notes`）之后没有路径证据，不触发吞并，不被
+    过度脱敏。
+    """
+    # 证据窗口限制在本行内：换行后的内容属于另一条路径或正文，
+    # 跨行匹配会把下一行的路径证据误当成本行的延续。
+    line_end = text.find("\n", end)
+    if line_end < 0:
+        line_end = len(text)
+    window = text[end:min(line_end, end + _MAX_PATH_CONTINUATIONS * 16)]
+    if not window:
+        return end
+    # 窗口内最后一个以分隔符或形似 `name.ext` 收尾的 token 即整段路径证据；
+    # 中文正文（`。请查收`、` 里`）不构成证据，不会掩盖文件名。
+    evidence_end = -1
+    for token in re.finditer(r"[^\s\"`<>|{}，。；：、！？《》“”‘’]+", window):
+        core = token.group(0).strip(_PATH_BRIDGE_CHARS)
+        if core and ("/" in core or "\\" in core
+                     or _DOTTED_NAME.fullmatch(core) is not None):
+            evidence_end = token.end()
+    if evidence_end < 0:
+        return end
+    # 从匹配末尾继续吞并空白后的 token，直到抵达证据窗口末尾或无 token 可吞。
+    limit = end + evidence_end
+    position = end
+    while position < len(text) and position < limit:
+        token_start = position
+        while (token_start < len(text)
+               and (text[token_start] in " \t" or text[token_start] in _PATH_BRIDGE)):
+            token_start += 1
+        if token_start == position or token_start >= limit:
+            break
+        token_end = token_start
+        while (token_end < len(text) and text[token_end] not in _PATH_TOKEN_STOP
+               and not text[token_end].isspace()):
+            token_end += 1
+        if token_end == token_start:
+            break
+        position = token_end
+    return position if position > end else end
+
+
 def _quoted_path_end(text: str, start: int, end: int) -> int:
     """单引号包裹路径保留闭合引号；只裁掉其后没有实质内容的尾随引号。"""
     if start == 0 or text[start - 1] != "'":
@@ -418,6 +465,8 @@ class Redactor:
                 continue
             match_end = _quoted_path_end(text, match.start(), match.end())
             end = _path_end(text, match.start(), match_end)
+            if pattern is _ABSOLUTE_PATH:
+                end = _rewound_path_end(text, match.start(), end)
             if (match_end < match.end() and end < len(text)
                     and text[end] in _MARKER_QUOTES):
                 line_end = _line_end_at(text, end)
