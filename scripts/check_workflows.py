@@ -13,10 +13,9 @@ WORKFLOWS = ROOT / ".github/workflows"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 CHECKOUT = "actions/checkout@"
 STEP = re.compile(r"^ {6}- ")
-USES = re.compile(r"(?m)^\s*(?:-\s*)?uses:\s*(\S+)\s*$")
+USES = re.compile(r"(?m)^\s*(?:-\s*)?[{[]?\s*uses:\s*(\S+?)\s*(?:#.*)?$")
 PERMISSIONS = re.compile(r"(?m)^( *)permissions:\s*(.*)$")
 CHECK_SCRIPT = re.compile(r"scripts/(check_[A-Za-z0-9_]+\.py)")
-ACTION_REF = re.compile(r"^actions/[A-Za-z0-9_-]+@v\d+$")
 FORBIDDEN_TRIGGERS = ("pull_request_target", "workflow_run")
 JOB = re.compile(r"(?m)^  ([A-Za-z0-9_-]+):\s*$")
 TIMEOUT = re.compile(r"(?m)^    timeout-minutes:\s*([1-9]\d*)\s*$")
@@ -2401,10 +2400,109 @@ def _check_workflow(path: Path) -> tuple[int, int]:
     outside = sorted(action for action in actions if not action.startswith("actions/"))
     if outside:
         raise ValueError(f"{name} 使用了未登记的 action：" + "、".join(outside))
-    mutable = sorted(action for action in actions if not ACTION_REF.match(action))
-    if mutable:
-        raise ValueError(f"{name} 的 action 必须固定到 v<主版本>：" + "、".join(mutable))
+    pin_problems = _action_pin_problems(text)
+    if pin_problems:
+        raise ValueError(f"{name} 的 action 引用未固定到完整提交 SHA：" + "；".join(pin_problems))
     return checkouts, len(actions)
+
+
+USES_LINE = re.compile(
+    r"(?m)^[ \t]*(?:-[ \t]+)?[{[]?[ \t]*uses:[ \t]*(?P<ref>[^\n]+?)"
+    r"[ \t]*(?:#[ \t]*(?P<comment>[^\n]*))?[ \t]*$"
+)
+USES_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@"
+    r"(?P<version>[^\s#,}\]]+)"
+)
+
+
+def _action_pin_problems(text: str) -> list[str]:
+    """核对每个 action 引用固定到完整 40 位 SHA，并带行尾版本注释。"""
+    problems: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for match in USES_LINE.finditer(text):
+        number = text.count("\n", 0, match.start()) + 1
+        ref = _unquote_yaml(match.group("ref").strip())
+        comment = match.group("comment") or ""
+        for token in USES_TOKEN.finditer(ref):
+            action = token.group("action")
+            if not action.startswith("actions/"):
+                continue
+            version = token.group("version")
+            key = (action, version)
+            duplicate = key in seen
+            seen.add(key)
+            if not re.fullmatch(r"[0-9a-f]{40}", version):
+                if not duplicate:
+                    problems.append(
+                        f"第 {number} 行的 {action}@{version} 未固定到完整 40 位 SHA"
+                    )
+            elif not duplicate and not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){0,3}", comment.strip()):
+                problems.append(
+                    f"第 {number} 行的 {action}@{version} 缺少行尾版本注释"
+                )
+    return problems
+
+
+def _action_pin_self_check() -> int:
+    """核对 SHA 固定守卫：合法、可变标签回潮、缺少注释、重复冲突都被检出。"""
+    checkout_sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+    setup_node_sha = "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+
+    def problems(workflow: str) -> int:
+        return len(_action_pin_problems(workflow))
+
+    checked = 0
+    good = (
+        "jobs:\n  build:\n    steps:\n"
+        f"      - uses: actions/checkout@{checkout_sha} # v7\n"
+        f"        with:\n          persist-credentials: false\n"
+        f"      - uses: actions/setup-node@{setup_node_sha} # v7\n"
+    )
+    checked += _expect_value(problems(good), 0, "SHA 固定合法引用")
+    mutable = (
+        "jobs:\n  build:\n    steps:\n"
+        "      - uses: actions/checkout@v7\n"
+        "        with:\n          persist-credentials: false\n"
+    )
+    checked += _expect_value(
+        problems(mutable), 1, "可变主版本标签回潮"
+    )
+    main_ref = (
+        "jobs:\n  build:\n    steps:\n"
+        "      - uses: actions/checkout@main\n"
+        "        with:\n          persist-credentials: false\n"
+    )
+    checked += _expect_value(problems(main_ref), 1, "可变 main 引用回潮")
+    short_sha = (
+        "jobs:\n  build:\n    steps:\n"
+        "      - uses: actions/checkout@3d3c42e # v7\n"
+        "        with:\n          persist-credentials: false\n"
+    )
+    checked += _expect_value(
+        problems(short_sha), 1, "短 SHA 不是完整 40 位"
+    )
+    missing_comment = (
+        "jobs:\n  build:\n    steps:\n"
+        f"      - uses: actions/checkout@{checkout_sha}\n"
+        "        with:\n          persist-credentials: false\n"
+    )
+    checked += _expect_value(
+        problems(missing_comment), 1, "缺少行尾版本注释"
+    )
+    flow_step = (
+        "jobs:\n  build:\n    steps:\n"
+        f"      - {{uses: actions/setup-node@{setup_node_sha}, with: {{a: 1}}}}\n"
+    )
+    checked += _expect_value(
+        problems(flow_step), 1, "flow 步骤缺少版本注释"
+    )
+    flow_good = (
+        "jobs:\n  build:\n    steps:\n"
+        f"      - {{uses: actions/setup-node@{setup_node_sha}, with: {{a: 1}}}} # v7\n"
+    )
+    checked += _expect_value(problems(flow_good), 0, "flow 步骤带版本注释")
+    return checked
 
 
 def _matrix_problems(workflows: list[str], sources: dict[str, str]) -> list[str]:
@@ -3166,6 +3264,7 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
             raise ValueError(f"{relative} 发布工具链边界不一致：" + "；".join(problems))
     matrix_checks = _matrix_self_check()
     _dependency_review_self_check()
+    _action_pin_self_check()
     release_checks = _release_toolchain_self_check()
     try:
         reference = (ROOT / TECHNICAL_REFERENCE).read_text(encoding="utf-8")

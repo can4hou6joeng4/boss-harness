@@ -10,6 +10,8 @@
 
 依赖升级或新增依赖须先核对许可证与漏洞：`.github/workflows/dependency-review.yml` 通过显式 `allow-licenses` 仅在 PR 放行当前盘点确认的 `0BSD`、`Apache-2.0`、`BlueOak-1.0.0`、`BSD-3-Clause`、`CC-BY-4.0`、`ISC`、`MIT`、`MPL-2.0`，并保留 `fail-on-severity: high`。集合之外的许可证、需要修改上游 MPL 文件或无法满足归属 / 源码提供义务时，先单独审查并同步工作流、`scripts/check_workflows.py` 与技术参考，不得用注释、重命名、关闭 `license-check` 或改用 `deny-licenses` 绕过。
 
+工作流引用的第三方 Actions 必须固定到完整 40 位 commit SHA，并在行尾用 `# v<主版本>` 之类注释记录对应上游版本，以免上游移动可变标签后 CI 执行与审计不同的代码。`scripts/check_workflows.py` 拒绝 `@vN`、`@main` 等可变引用、短 SHA 与缺少版本注释的写法；新增或升级 Action 时先用 `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`（或 `commits/<tag>`）解析标签当前的完整提交 SHA，解析不到就停下记录阻断，不虚构哈希。仓库级 `sha_pinning_required` 分支保护属远端管理员设置，需另行授权。
+
 ## 本地验证与构建
 
 使用 Node.js 24+ 与 `uv`；Python 内核声明支持 3.10+，完整显式模型配置可独立运行，读取 Codex TOML 配置需要 3.11+，开发建议 3.12。配置来源与优先级见[使用指南](docs/USER_GUIDE.md#模型配置来源)。让编码 Agent 协作完成环境安装与首次自检的流程见 [SETUP.md](SETUP.md)，其中同样不包含真实模型或平台操作。
