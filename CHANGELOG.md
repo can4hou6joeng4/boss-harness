@@ -1,3 +1,10 @@
+## 0.2.0-rc.1426 - 2026-12-21
+
+- 准备自实际预发布 [`v0.2.0-rc.1417`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1417)（发布提交 `71364a161bf8d3a531f19ef8f5119f8d7a2448ae`）以来的候选交付（[Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)），聚合 rc.1422–rc.1425 共 4 次用户可见源码合入（5 个候选号）；rc.1421 为 `v0.2.0-rc.1417` 发布后状态同步，不计入，rc.1422 与 rc.1425 之间没有跳号。逐项主题：rc.1422 启动恢复待确认清单与反复崩溃保护（[Issue #4849](https://github.com/can4hou6joeng4/boss-harness/issues/4849)、[PR #4975](https://github.com/can4hou6joeng4/boss-harness/pull/4975)）；rc.1423 模型请求快照与变换后指纹口径（[Issue #4792](https://github.com/can4hou6joeng4/boss-harness/issues/4792)、[PR #4974](https://github.com/can4hou6joeng4/boss-harness/pull/4974)）；rc.1424 GitHub Actions 固定完整提交 SHA（[Issue #4774](https://github.com/can4hou6joeng4/boss-harness/issues/4774)、[PR #4977](https://github.com/can4hou6joeng4/boss-harness/pull/4977)）；rc.1425 模型与用量核心检查纳入 Python 跨版本矩阵（[Issue #4750](https://github.com/can4hou6joeng4/boss-harness/issues/4750)、[PR #4976](https://github.com/can4hou6joeng4/boss-harness/pull/4976)）。主题集中在启动恢复可见性与崩溃保护、请求可核验持久化、工作流供应链固定与跨版本回归覆盖。
+- 本发布准备 PR 只同步版本来源与 CHANGELOG 聚合记录，不改运行时行为、协议、工具允许清单、审批或招聘平台逻辑；README 保持稳定事实与导航，不追加版本更新说明；`docs/STATUS.md` 留待实际发布完成后单独同步。
+- 验证：发布准备分支执行 `scripts/check_versions.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py`、`scripts/check_workflows.py` 与 `git diff --check`；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron 交互、真实模型或招聘平台验收。
+- 源码候选为 npm `0.2.0-rc.1426` 和 Python `0.2.0rc1426`。本条为聚合预发布准备记录，实际发布以 GitHub Release 为准，不代表已发布，不准备 tag、GitHub Release、注册表发布或独立桌面安装包。
+
 ## 0.2.0-rc.1425 - 2026-12-21
 
 - 将模型与用量核心检查纳入 Python 跨版本矩阵（[Issue #4750](https://github.com/can4hou6joeng4/boss-harness/issues/4750)）：`.github/workflows/build.yml` 的 `python-matrix` 作业新增 `check_model_types.py`、`check_usage.py`、`check_errors.py`、`check_capabilities.py` 四个步骤，使超长十进制用量、模型错误分类与容量配置回归能在 3.10–3.14 全版本暴露。`scripts/check_workflows.py` 新增矩阵必需检查守卫：解析矩阵作业的检查步骤清单，断言四个脚本都在且未被注释掉，缺失任一项时失败；合成工作流自检从 4 项增至 7 项。四个脚本不依赖 3.12 特有语法或 `tomllib`，已在本机 Python 3.12 跑通；跨版本行为由 PR 的 GitHub CI 矩阵验收。`docs/TECHNICAL_REFERENCE.md` 同步自检计数与守卫说明。
