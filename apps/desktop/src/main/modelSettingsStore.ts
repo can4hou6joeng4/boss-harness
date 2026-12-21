@@ -6,6 +6,8 @@
  * - 写盘成功后才更新内存，保存失败不改变当前运行配置。
  * - 读取时解密失败不当作「未设置」：视图标记 unreadable，保存时保留原密文，
  *   等待用户重新输入，而不是静默丢弃凭据。
+ * - 磁盘上的旧端点若带 userinfo / query / fragment，按无效配置拒绝使用并在视图
+ *   标记 invalid，不把原值回传或注入子进程；保存后以严格规范化结果覆盖。
  * - 只有确认文件不存在才按「未保存」处理；其它读取失败下次访问重试，期间保存
  *   返回 read-failed，避免用空配置覆盖磁盘上尚未读到的已有凭据。
  */
@@ -13,8 +15,9 @@
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import type { ModelSettingsInput, ModelSettingsSaveResult, ModelSettingsView } from "@boss-harness/protocol";
 import {
-  keyPlan, parseStoredSettings, plainFromStored, serializeStoredSettings, settingsView,
-  type ModelSettingsPlain, type ModelRouteStored, type ModelSettingsStored,
+  keyPlan, normalizeBaseUrl, parseStoredSettingsDetailed, plainFromStored, serializeStoredSettings,
+  settingsView,
+  type ModelSettingsPlain, type ModelSettingsStored,
 } from "./modelSettings";
 
 /** 由主进程接线的加密能力；Node 测试可注入假实现。 */
@@ -46,6 +49,9 @@ export class ModelSettingsStore {
   #stored: ModelSettingsStored | null = null;
   #plain: ModelSettingsPlain | null = null;
   #keyState: KeyState = "none";
+  #configState: "none" | "loaded" | "invalid" = "none";
+  //: 配置整体无效时仍保留磁盘上的密文字段：只修复一条线路的保存不得抹掉另一条线路的凭据。
+  #preservedEncrypted: { openai: string; anthropic: string } | null = null;
   #loaded = false;
   // 文件存在但这次没读到：不能当成「未保存」，否则保存会用空密文覆盖已有凭据。
   #readFailed = false;
@@ -58,7 +64,7 @@ export class ModelSettingsStore {
   /** 脱敏视图；首次调用时读取磁盘。 */
   view(): ModelSettingsView {
     this.#ensureLoaded();
-    return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState);
+    return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState, this.#configState);
   }
 
   /** 当前生效的明文配置；只供主进程映射子进程环境，不进入视图或 IPC 回执。 */
@@ -74,9 +80,14 @@ export class ModelSettingsStore {
       return { ok: false, code: "read-failed", message: "模型配置读取失败，未保存更改；请稍后重试。" };
     }
     const encrypted: Record<"openai" | "anthropic", string> = {
-      openai: this.#stored?.openai.apiKeyEncrypted ?? "",
-      anthropic: this.#stored?.anthropic.apiKeyEncrypted ?? "",
+      openai: this.#stored?.openai.apiKeyEncrypted ?? this.#preservedEncrypted?.openai ?? "",
+      anthropic: this.#stored?.anthropic.apiKeyEncrypted ?? this.#preservedEncrypted?.anthropic ?? "",
     };
+    const openai = normalizeBaseUrl(input.openai.baseUrl);
+    const anthropic = normalizeBaseUrl(input.anthropic.baseUrl);
+    if (!openai.ok || !anthropic.ok) {
+      return { ok: false, code: "invalid-input", message: "模型端点不符合安全要求，未保存任何更改。" };
+    }
     for (const action of keyPlan(input)) {
       if (action.action === "keep") continue;
       if (action.action === "clear") { encrypted[action.route] = ""; continue; }
@@ -92,8 +103,8 @@ export class ModelSettingsStore {
     const stored: ModelSettingsStored = {
       version: 1,
       provider: input.provider,
-      openai: { baseUrl: input.openai.baseUrl, model: input.openai.model, apiKeyEncrypted: encrypted.openai },
-      anthropic: { baseUrl: input.anthropic.baseUrl, model: input.anthropic.model, apiKeyEncrypted: encrypted.anthropic },
+      openai: { baseUrl: openai.value, model: input.openai.model, apiKeyEncrypted: encrypted.openai },
+      anthropic: { baseUrl: anthropic.value, model: input.anthropic.model, apiKeyEncrypted: encrypted.anthropic },
       effort: input.effort,
     };
     try {
@@ -110,6 +121,8 @@ export class ModelSettingsStore {
     this.#stored = stored;
     this.#plain = plainFromStored(stored, keys);
     this.#keyState = this.#keyStateOf(stored);
+    this.#configState = "loaded";
+    this.#preservedEncrypted = null;
     return { ok: true, view: this.view() };
   }
 
@@ -130,8 +143,18 @@ export class ModelSettingsStore {
     }
     this.#loaded = true;
     this.#readFailed = false;
-    const stored = parseStoredSettings(text);
-    if (stored === null) return;
+    const parsed = parseStoredSettingsDetailed(text);
+    if (parsed.kind === "invalid") {
+      // 文件存在但无法按当前策略解析；不让旧配置中的值进入视图或子进程环境，
+      // 同时提示用户重新输入，而不是伪装成从未保存过。
+      this.#stored = null;
+      this.#plain = null;
+      this.#keyState = "none";
+      this.#configState = "invalid";
+      this.#preservedEncrypted = this.#extractPreservedEncrypted(text);
+      return;
+    }
+    const stored = parsed.settings;
     this.#stored = stored;
     const keys = {
       openai: this.#decrypt(stored.openai.apiKeyEncrypted),
@@ -139,6 +162,22 @@ export class ModelSettingsStore {
     };
     this.#plain = plainFromStored(stored, keys);
     this.#keyState = this.#keyStateOf(stored);
+    this.#configState = "loaded";
+    this.#preservedEncrypted = null;
+  }
+
+  #extractPreservedEncrypted(text: string): { openai: string; anthropic: string } | null {
+    try {
+      const value = JSON.parse(text) as Record<string, unknown>;
+      const routeField = (route: unknown): string => {
+        if (typeof route !== "object" || route === null) return "";
+        const encrypted = (route as Record<string, unknown>).apiKeyEncrypted;
+        return typeof encrypted === "string" ? encrypted : "";
+      };
+      return { openai: routeField(value?.openai), anthropic: routeField(value?.anthropic) };
+    } catch {
+      return null;
+    }
   }
 
   #decrypt(value: string): string | null {

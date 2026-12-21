@@ -35,7 +35,7 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1334` / Python `0.2.0rc1334` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1335` / Python `0.2.0rc1335` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
@@ -56,7 +56,7 @@
 
 ## 模型配置来源
 
-桌面可以在「设置 → 模型与连接 → 模型配置」内直接保存线路、端点、模型、凭据与推理强度，不需要先改环境变量：已保存的字段覆盖启动环境中的同名变量，未保存或已清除的字段继续继承环境；保存后点「重启内核」生效；有回合正在进行时会先要求确认，重启会中断进行中的回合。重新连接同样会重建内核；保存、重启与重新连接在请求在途期间互相禁用。重启成功后提示会报告内核实际线路：线路不可用、未被内核报告或目录读取失败时都会说明，可在驾驶舱核对完整模型目录。保存成功到重启内核或重新连接之前，模型配置行会提示已保存的配置尚未生效，关闭设置再打开提示仍在；模型服务测试仍由运行中的内核执行，结果旁会说明它来自尚未生效的旧配置。凭据只交给主进程，经系统凭据加密后保存在本机用户数据目录，界面与回执只显示是否已设置；系统凭据加密不可用时拒绝保存凭据并说明原因。表单有未保存的修改时，关闭设置、切换分区、打开快捷键或登录前会先确认，再次触发才丢弃；保存请求在途期间表单暂不可编辑，避免保存回执覆盖刚输入的内容。
+桌面可以在「设置 → 模型与连接 → 模型配置」内直接保存线路、端点、模型、凭据与推理强度，不需要先改环境变量：已保存的字段覆盖启动环境中的同名变量，未保存或已清除的字段继续继承环境；保存后点「重启内核」生效；有回合正在进行时会先要求确认，重启会中断进行中的回合。重新连接同样会重建内核；保存、重启与重新连接在请求在途期间互相禁用。重启成功后提示会报告内核实际线路：线路不可用、未被内核报告或目录读取失败时都会说明，可在驾驶舱核对完整模型目录。保存成功到重启内核或重新连接之前，模型配置行会提示已保存的配置尚未生效，关闭设置再打开提示仍在；模型服务测试仍由运行中的内核执行，结果旁会说明它来自尚未生效的旧配置。端点只接受 `http://` 或 `https://`，原始输入必须全部为 ASCII；保存时规范化主机大小写、默认端口、根路径与 IPv6。Unicode 主机须先写成 `xn--` punycode，Unicode 路径须先做 UTF-8 百分号编码（例如 `/模型` 写作 `/%E6%A8%A1%E5%9E%8B`）；`faß.de` 等 Unicode 写法会直接拒绝，BOM 与 Unicode 空白也不算可裁剪的首尾空白。不得包含 `user:pass@`、查询参数、片段、分号路径参数或 `.` / `..` 点段，主机不得使用方括号包裹非 IPv6、缩写或前导零 IPv4；凭据只能填在单独的凭据字段。历史配置若含非 ASCII 或这类不安全端点，界面标记配置无效并要求重新输入，读取视图、错误回执与日志都不回显原值。凭据只交给主进程，经系统凭据加密后保存在本机用户数据目录，界面与回执只显示是否已设置；系统凭据加密不可用时拒绝保存凭据并说明原因。表单有未保存的修改时，关闭设置、切换分区、打开快捷键或登录前会先确认，再次触发才丢弃；保存请求在途期间表单暂不可编辑，避免保存回执覆盖刚输入的内容。
 
 OpenAI Responses 的完整显式配置由以下三项组成，去除首尾空白后均须非空：
 
@@ -66,7 +66,7 @@ OpenAI Responses 的完整显式配置由以下三项组成，去除首尾空白
 | 凭据 | `BOSS_HARNESS_OPENAI_API_KEY` |
 | 模型 | 命令行 `--model`，其次为 `BOSS_HARNESS_MODEL`、`BOSS_HARNESS_OPENAI_MODEL` |
 
-三项齐备时不访问 Codex 配置文件，Python 3.10 也可使用这一路线；可选推理强度只取 `BOSS_HARNESS_EFFORT`，未指定则由模型服务决定，不再继承文件中的值。`BOSS_HARNESS_MODEL` 覆盖进程默认 provider 的模型；`BOSS_HARNESS_OPENAI_MODEL` 可为 OpenAI 线路提供模型，Anthropic 线路对应 `BOSS_HARNESS_ANTHROPIC_MODEL`。`--model` 和模型变量为空或只有空白时视为未设置，继续按顺序取下一项。`BOSS_HARNESS_PROVIDER=auto` 与省略该变量等价，字母大小写与首尾空白不影响判定；其他拼错的值仍以 `MODEL_PROVIDER_UNKNOWN` 失败。自动线路判断同样只认去除首尾空白后非空的 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`：两项均为空或只有空白时按未配置处理并回退 `none`，与自检的凭据规则一致。启动 Anthropic 线路时，凭据也先去除首尾空白再交给 SDK；`ANTHROPIC_API_KEY` 只有空白时不会遮蔽真实可用的 `ANTHROPIC_AUTH_TOKEN`。模型目录发现与摘要线路解析同样沿用这条规则：两项凭据都只有空白时，目录不列出 anthropic 线路，摘要请求直接以 `COMPACTION_MODEL_UNAVAILABLE` 拒绝，而不是等构造供应商时才失败。显式端点写成 `http://` 且主机不是 `localhost`、`127.*` 或 `::1` 时，自检的模型检查会警告 `MODEL_ENDPOINT_INSECURE`，提示凭据可能以明文传输；自检不输出端点，也不会发起请求。显式推理强度不属于 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 时，自检警告 `MODEL_EFFORT_UNSUPPORTED`，说明模型请求可能失败；若 `BOSS_HARNESS_MODEL_LIMITS` 为该模型声明了非空 `reasoningEfforts`，而显式强度不在其中，同样警告该码并提示与容量声明不符。Anthropic 线路下 `BOSS_HARNESS_THINKING` 仅识别 `summarized`，其他非空取值被忽略时自检警告 `MODEL_THINKING_IGNORED`，OpenAI 与 none 线路不受该开关影响。
+三项齐备时不访问 Codex 配置文件，Python 3.10 也可使用这一路线；可选推理强度只取 `BOSS_HARNESS_EFFORT`，未指定则由模型服务决定，不再继承文件中的值。`BOSS_HARNESS_MODEL` 覆盖进程默认 provider 的模型；`BOSS_HARNESS_OPENAI_MODEL` 可为 OpenAI 线路提供模型，Anthropic 线路对应 `BOSS_HARNESS_ANTHROPIC_MODEL`。`--model` 和模型变量为空或只有空白时视为未设置，继续按顺序取下一项。`BOSS_HARNESS_PROVIDER=auto` 与省略该变量等价，字母大小写与首尾空白不影响判定；其他拼错的值仍以 `MODEL_PROVIDER_UNKNOWN` 失败。自动线路判断同样只认去除首尾空白后非空的 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`：两项均为空或只有空白时按未配置处理并回退 `none`，与自检的凭据规则一致。启动 Anthropic 线路时，凭据也先去除首尾空白再交给 SDK；`ANTHROPIC_API_KEY` 只有空白时不会遮蔽真实可用的 `ANTHROPIC_AUTH_TOKEN`。模型目录发现与摘要线路解析同样沿用这条规则：两项凭据都只有空白时，目录不列出 anthropic 线路，摘要请求直接以 `COMPACTION_MODEL_UNAVAILABLE` 拒绝，而不是等构造供应商时才失败。OpenAI、Anthropic 与 Codex profile 中的端点都只接受 `http://` / `https://`，原始端点必须全部为 ASCII；主机只接受 ASCII/Punycode 域名、标准 IPv4 或 IPv6，路径只接受 ASCII 安全字符或合法 `%HH`，且不允许 userinfo、查询参数、片段、分号路径参数、`.` / `..` 点段、方括号非 IPv6 主机与歧义 IPv4。Unicode 主机须改用 punycode（例如 `faß.de` 写作 `xn--fa-hia.de`），Unicode 路径须改用 UTF-8 百分号编码；BOM、Unicode 空白、Unicode 主机或路径原样出现都以 `MODEL_ENDPOINT_INVALID` 拒绝，错误与自检只给固定说明，不输出端点原值。合法端点会规范化主机大小写、IPv4-mapped IPv6、默认端口与根路径，ASCII punycode 与合法百分号编码保持可用。显式端点写成 `http://` 且主机不是 `localhost`、`127.*` 或 `::1` 时，自检的模型检查会警告 `MODEL_ENDPOINT_INSECURE`，提示凭据可能以明文传输；自检不输出端点，也不会发起请求。显式推理强度不属于 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 时，自检警告 `MODEL_EFFORT_UNSUPPORTED`，说明模型请求可能失败；若 `BOSS_HARNESS_MODEL_LIMITS` 为该模型声明了非空 `reasoningEfforts`，而显式强度不在其中，同样警告该码并提示与容量声明不符。Anthropic 线路下 `BOSS_HARNESS_THINKING` 仅识别 `summarized`，其他非空取值被忽略时自检警告 `MODEL_THINKING_IGNORED`，OpenAI 与 none 线路不受该开关影响。
 
 模型名称与内核线路校验保持同一规则：去除首尾空白后最多 200 个 Unicode 码点，且不能包含普通空格、制表符或其他 Unicode 空白字符。桌面会在保存模型配置时拒绝超长或含内部空白的模型；应用内只去除首尾空白，不会改写模型名称中间的内容。
 
@@ -102,7 +102,7 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 
 | 检查项 | 固定检查码 | 检查范围与限制 |
 | --- | --- | --- |
-| 模型配置 | `MODEL_CONFIG_VALID` / `MODEL_DISABLED` / `MODEL_NOT_CONFIGURED` / `MODEL_CONFIG_INVALID` / `MODEL_CONFIG_INCOMPLETE` / `MODEL_SDK_UNAVAILABLE` / `MODEL_ENDPOINT_INSECURE` / `MODEL_EFFORT_UNSUPPORTED` / `MODEL_THINKING_IGNORED`，以及下表的具体错误码 | 只复用本地解析，不构造 SDK 或发起请求；缺少必需配置、文件损坏、非正输出上限或默认线路缺少模型 SDK 记为错误，显式 `none` 与自动回退分别记为禁用模型、未配置模型警告。显式 `http://` 且非本机回环的模型端点记为警告，说明凭据可能明文传输，不输出端点；显式推理强度不在内核支持的七档内、或与 `BOSS_HARNESS_MODEL_LIMITS` 为该模型声明的非空 `reasoningEfforts` 不符，或 Anthropic 线路的思考模式取值会被忽略时同样记为警告，不输出原值或声明内容。缺失 SDK 的检查只发现包，不导入或核对版本。禁用模型的处理建议是改用具体 provider 重新启动；自动回退只影响默认线路，不阻止其他已配置线路在会话内选用。 |
+| 模型配置 | `MODEL_CONFIG_VALID` / `MODEL_DISABLED` / `MODEL_NOT_CONFIGURED` / `MODEL_CONFIG_INVALID` / `MODEL_CONFIG_INCOMPLETE` / `MODEL_SDK_UNAVAILABLE` / `MODEL_ENDPOINT_INSECURE` / `MODEL_EFFORT_UNSUPPORTED` / `MODEL_THINKING_IGNORED`，以及下表的具体错误码 | 只复用本地解析，不构造 SDK 或发起请求；缺少必需配置、文件损坏、非正输出上限或默认线路缺少模型 SDK 记为错误，显式 `none` 与自动回退分别记为禁用模型、未配置模型警告。端点含 userinfo、查询参数、片段或其他不合法结构时以 `MODEL_ENDPOINT_INVALID` 失败，只给固定说明，不输出原值。显式 `http://` 且非本机回环的模型端点记为警告，说明凭据可能明文传输，不输出端点；显式推理强度不在内核支持的七档内、或与 `BOSS_HARNESS_MODEL_LIMITS` 为该模型声明的非空 `reasoningEfforts` 不符，或 Anthropic 线路的思考模式取值会被忽略时同样记为警告，不输出原值或声明内容。缺失 SDK 的检查只发现包，不导入或核对版本。禁用模型的处理建议是改用具体 provider 重新启动；自动回退只影响默认线路，不阻止其他已配置线路在会话内选用。 |
 | 业务 CLI | `BOSS_CLI_FOUND` / `BOSS_CLI_UNAVAILABLE` / `BOSS_CLI_BIN_IGNORED` / `BOSS_CLI_DATA_DIR_OVERLAP` / `BOSS_CLI_DATA_DIR_IN_REPO` | 只发现可执行文件，不执行 `boss schema`、版本查询、登录或任何工具；未发现可执行文件记为警告，文件存在不证明 CLI 能正常运行。`BOSS_CLI_BIN` 显式设置但不可执行、回退到其他来源时也记为警告，只说明改用其他来源，不输出实际路径。设置了 `BOSS_CLI_DATA_DIR` 且与内核状态目录解析后相同或互相包含时同样记为警告，只读核对路径、不创建目录；两者应分别配置。数据目录解析后等于或位于当前 git 工作区内时也记为警告，建议移到仓库外，避免登录态与平台缓存被提交；以 `~` 开头的值不展开、不参与该判断。 |
 | 浏览器来源 | `BROWSER_SOURCE_VALID` / `BROWSER_SOURCE_INVALID` | 只校验 `BOSS_HARNESS_BROWSER_SOURCE` 的取值，不读取浏览器或 Cookie，也不验证上游是否支持该选项。 |
 | 状态目录 | `STATE_DIRECTORY_VALID` / `STATE_DIRECTORY_IN_REPO` / `STATE_DIRECTORY_TILDE` / `STATE_DIRECTORY_LOW_SPACE` / `LEGACY_STATE_ENV_PRESENT` 及下文的目录错误码 | 只读核对实际状态路径的目录类型、所有权、父目录与 ACL 安全规则，以及基本访问条件；缺失路径只核对已有父目录，不创建或试写。实际使用的状态路径以 `~` 开头时（来自 `--state-dir` 或环境变量）记为警告，说明不会展开并建议改用绝对路径；旧变量 `BOSS_CLI_HARNESS_DIR` 显式非空时，在路径条件通过的前提下记为警告并建议迁移。路径与旧变量检查都通过后，还会读取状态目录或最近存在祖先所在文件系统的剩余空间，低于 512 MiB 时记为警告并建议释放空间，不输出本机路径或确切字节，也不阻止启动。 |
@@ -125,6 +125,7 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 | 固定检查码 | 含义与处理 |
 | --- | --- |
 | `MODEL_ENDPOINT_MISSING` | OpenAI 线路缺少端点；设置 `BOSS_HARNESS_OPENAI_BASE_URL`，或在有效 Codex profile 的 provider 中配置 `base_url`。 |
+| `MODEL_ENDPOINT_INVALID` | 模型端点格式不安全或不合法；仅使用 `http://` 或 `https://` 地址，原始值须为 ASCII，移除用户名、密码、查询参数、片段、分号路径参数与点段，主机使用标准 IPv4、IPv6 或 punycode 域名，Unicode 路径改用 UTF-8 百分号编码，并把凭据填入单独的凭据字段。 |
 | `MODEL_CREDENTIAL_MISSING` | OpenAI 线路缺少凭据；设置 `BOSS_HARNESS_OPENAI_API_KEY`，或在有效 Codex profile 的 provider 中配置 `experimental_bearer_token` 或 `env_key` 指向的环境变量。 |
 | `MODEL_CODEX_UNREADABLE` | 无法读取 Codex 配置文件；核对配置路径与读取权限。 |
 | `MODEL_CODEX_TOML_UNAVAILABLE` | 当前解释器缺少 Codex TOML 解析能力；改用 Python 3.11+，或显式设置 OpenAI 模型、端点与凭据以跳过该文件。 |
@@ -137,7 +138,7 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 | `MODEL_SERVER_FALLBACK_INVALID` | Anthropic 线路的 `BOSS_HARNESS_SERVER_FALLBACK` 不是可识别的开关写法；设为 `1` / `true` / `yes` / `on` 或 `0` / `false` / `no` / `off`，或取消设置以按端点取默认值。 |
 | `MODEL_PROMPT_CACHE_INVALID` | Anthropic 线路的 `BOSS_HARNESS_PROMPT_CACHE` 不是可识别的开关写法；设为 `0` / `false` / `no` / `off` 以关闭，或 `1` / `true` / `yes` / `on` 以开启，或取消设置以使用默认的开启。 |
 
-一次自检只报告解析时遇到的第一个模型配置错误，修复后应再次运行；业务 CLI、浏览器来源与状态目录仍独立检查。配置来源与覆盖顺序不变：完整显式模型、端点和凭据会跳过 Codex 文件；需要补全时，损坏或不可读的已有文件以及可用 profile 中不支持的 `wire_api` 会明确失败，文件缺失则继续核对必需字段。正常启动对已登记的模型配置错误在 stderr 输出同一固定码与静态说明，退出码为 `2`。供应商拼写、输出上限、请求期限、服务端回退开关与提示缓存开关错误使用上表的专用码；其余未细分的错误继续返回 `MODEL_CONFIG_INVALID`；Anthropic 缺少必需字段仍为 `MODEL_CONFIG_INCOMPLETE`，提示只列该线路的模型 id 与 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`，OpenAI 线路才提及端点与有效 Codex profile。报告结构与 `schemaVersion: 1` 不变，按检查码处理的调用方应保留未知码的通用错误展示。
+一次自检只报告解析时遇到的第一个模型配置错误，修复后应再次运行；业务 CLI、浏览器来源与状态目录仍独立检查。配置来源与覆盖顺序不变：完整显式模型、端点和凭据会跳过 Codex 文件；需要补全时，损坏或不可读的已有文件以及可用 profile 中不支持的 `wire_api` 会明确失败，文件缺失则继续核对必需字段。正常启动对已登记的模型配置错误在 stderr 输出同一固定码与静态说明，退出码为 `2`。供应商拼写、端点结构、输出上限、请求期限、服务端回退开关与提示缓存开关错误使用上表的专用码；其余未细分的错误继续返回 `MODEL_CONFIG_INVALID`；Anthropic 缺少必需字段仍为 `MODEL_CONFIG_INCOMPLETE`，提示只列该线路的模型 id 与 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`，OpenAI 线路才提及端点与有效 Codex profile。报告结构与 `schemaVersion: 1` 不变，按检查码处理的调用方应保留未知码的通用错误展示。
 
 状态目录检查使用正常启动实际选择的路径：`--state-dir` 优先于 `BOSS_HARNESS_DIR`，其次为旧变量 `BOSS_CLI_HARNESS_DIR`；两个环境变量为空或只有空白时都视为未设置并继续回退，均未设置或均为空白时，新默认目录不存在而旧默认目录存在才沿用旧目录。相对路径按启动工作目录解析，内核不展开 `~`（未加引号时由 shell 展开后才传入），符号链接沿用正常启动的真实路径解析方式。本次检查使用的路径以字面 `~` 开头时，无论来自 `--state-dir` 还是环境变量，自检在路径条件通过的前提下报 `STATE_DIRECTORY_TILDE` 警告并建议改用绝对路径；此时正常启动会在工作目录下创建名为 `~` 的目录。显式 `--state-dir` 指向其他路径时不因残留环境变量报警。自检从状态目录自身向上查找 Git 仓库，解析后位于任一仓库内时报告 `STATE_DIRECTORY_IN_REPO` 警告并建议移到仓库外，工作目录在哪里不影响结论：会话记录、工具结果与附件不应进入可能被提交的目录。多个状态目录警告同时成立时只报一个，顺序为 `STATE_DIRECTORY_IN_REPO`、`STATE_DIRECTORY_TILDE`、`LEGACY_STATE_ENV_PRESENT`、`STATE_DIRECTORY_LOW_SPACE`；处理后重新运行可看到下一项。旧变量显式非空时，自检在路径条件通过的前提下报 `LEGACY_STATE_ENV_PRESENT` 警告；两者同时设置时以 `BOSS_HARNESS_DIR` 为准，路径条件失败时仍优先报告目录错误码。路径条件、`~` 提示与旧变量提示都通过后，自检还会读取状态目录或最近存在祖先所在文件系统的剩余空间；低于 512 MiB 时报 `STATE_DIRECTORY_LOW_SPACE` 警告，不输出本机路径或确切字节。无法读取文件系统信息时保持 `STATE_DIRECTORY_VALID`，不新增失败。
 

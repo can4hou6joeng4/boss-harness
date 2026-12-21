@@ -10,12 +10,13 @@
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from boss_harness.models.config_errors import ModelConfigError
 from boss_harness.models.secret import Secret
@@ -26,12 +27,19 @@ DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_MAX_TOKENS = 64000
 DEFAULT_MODEL_REQUEST_TIMEOUT_SECONDS = 600
 MAX_MODEL_REQUEST_TIMEOUT_SECONDS = 3600
+_MAX_BASE_URL = 2048
 
 _FIRST_PARTY_HOST = "api.anthropic.com"
 
 #: 环境变量可被外部改写。``int()`` 的接受集合随 Unicode 版本扩大（3.14 的 Unicode 16.0
 #: 新增 Garay 等十进制数字），同一文本不能在版本间得出不同结论；先固定 ASCII 文法。
 _ASCII_INT = re.compile(r"[+-]?[0-9]+\Z")
+_CANONICAL_IPV4 = re.compile(r"(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}\Z")
+_IPV4_LIKE_LABEL = re.compile(r"(?:[0-9]+|0[xX][0-9a-fA-F]*)\Z")
+_HOST_NAME = re.compile(r"[a-z0-9._-]+\Z")
+_SAFE_PATH = re.compile(
+    r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/]|%[0-9A-Fa-f]{2})*\Z"
+)
 
 
 def _is_first_party_base_url(base_url: str | None) -> bool:
@@ -56,6 +64,161 @@ def _is_first_party_base_url(base_url: str | None) -> bool:
         # 判定本身不能因此让配置解析崩溃。
         return False
     return host == _FIRST_PARTY_HOST
+
+
+def _canonical_ipv6(address: str) -> str | None:
+    """把 IPv6 字面量写成 WHATWG URL 使用的压缩十六进制形式。"""
+    if "%" in address:
+        return None
+    try:
+        parsed = ipaddress.IPv6Address(address)
+    except ValueError:
+        return None
+    groups = [int.from_bytes(parsed.packed[index:index + 2], "big") for index in range(0, 16, 2)]
+    best_start = -1
+    best_length = 0
+    index = 0
+    while index < len(groups):
+        if groups[index] != 0:
+            index += 1
+            continue
+        end = index
+        while end < len(groups) and groups[end] == 0:
+            end += 1
+        if end - index > best_length:
+            best_start, best_length = index, end - index
+        index = end
+    rendered = [f"{group:x}" for group in groups]
+    if best_length < 2:
+        return ":".join(rendered)
+    before = ":".join(rendered[:best_start])
+    after = ":".join(rendered[best_start + best_length:])
+    return f"{before}::{after}"
+
+
+def _ipv4_like(host: str) -> bool:
+    """主机末段像 IPv4 数字时，WHATWG 会按 IPv4 而不是域名解析。"""
+    candidate = host[:-1] if host.endswith(".") else host
+    return bool(candidate and _IPV4_LIKE_LABEL.fullmatch(candidate.rsplit(".", 1)[-1]))
+
+
+def _normalized_hostname(host: str) -> str | None:
+    """规范化 ASCII/Punycode 域名或点分十进制 IPv4；非 ASCII 一律拒绝。"""
+    try:
+        normalized = host.encode("ascii").decode("ascii").lower()
+    except UnicodeEncodeError:
+        return None
+    labels = normalized.split(".")
+    if labels and labels[-1] == "":
+        labels.pop()
+    if not labels or any(not 1 <= len(label) <= 63 for label in labels):
+        return None
+    if _ipv4_like(normalized):
+        if normalized.endswith(".") or _CANONICAL_IPV4.fullmatch(normalized) is None:
+            # `1.2.3.4.5`、`127.1`、前导零与十六进制写法在 WHATWG 中会被改写
+            # 或拒绝；内核不猜测歧义 IPv4。
+            return None
+        try:
+            if any(int(part) > 255 for part in normalized.split(".")):
+                return None
+        except ValueError:
+            return None
+    if _HOST_NAME.fullmatch(normalized) is None:
+        return None
+    return normalized
+
+
+def _has_dot_segment(path: str) -> bool:
+    """路径中是否含原始或百分号编码的点段；不完整解码其余转义。"""
+    for segment in path.split("/"):
+        if re.sub(r"%2e", ".", segment, flags=re.IGNORECASE) in {".", ".."}:
+            return True
+    return False
+
+
+def _normalized_base_url(raw: str) -> str | None:
+    """同桌面端同口径校验并规范化模型端点；不合法或含凭据时返回 None。
+
+    只接受 http/https，拒绝 userinfo、query、fragment、控制字符、空白、反斜杠、
+    分号矩阵参数、点段、方括号非 IPv6 主机与歧义 IPv4；原始端点只能包含 ASCII，
+    主机名只接受 ASCII/Punycode 并小写，路径只接受 ASCII 安全字符或 `%HH`；
+    IP 字面量压缩为规范写法；省略协议默认端口，补全根路径 `/`，保留路径尾部斜杠。
+    不发起网络请求，也不回显原始值。
+    """
+    if any(ord(char) > 0x7F for char in raw):
+        return None
+    # 只裁剪 ASCII 空白；U+001C–U+001F 等控制字符必须留给下面的检查拒绝，
+    # 不能被 `str.strip()` 静默抹掉后接受。
+    candidate = raw.strip(" \t\n\r\v\f")
+    if not candidate:
+        return None
+    if len(candidate) > _MAX_BASE_URL:
+        return None
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in candidate):
+        return None
+    if any(char.isspace() for char in candidate):
+        return None
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", candidate) is None:
+        return None
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        return None
+    if not parsed.netloc or parsed.netloc.startswith("/") or "\\" in parsed.netloc:
+        return None
+    if "\\" in candidate:
+        # WHATWG URL 会把反斜杠当作路径分隔符；内核不接受这种歧义写法。
+        return None
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return None
+    if parsed.query or parsed.fragment or "?" in candidate or "#" in candidate:
+        return None
+    netloc = parsed.netloc
+    if netloc.startswith("["):
+        closing = netloc.find("]")
+        if closing == -1:
+            return None
+        remainder = netloc[closing + 1:]
+        if remainder and not remainder.startswith(":"):
+            return None
+        normalized_host = _canonical_ipv6(netloc[1:closing])
+        if normalized_host is None:
+            return None
+    else:
+        if "[" in netloc or "]" in netloc:
+            return None
+        if netloc.count(":") > 1:
+            return None
+        host = netloc.rsplit(":", 1)[0] if ":" in netloc else netloc
+        if "%" in host:
+            return None
+        normalized_host = _normalized_hostname(host)
+        if normalized_host is None:
+            return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if not normalized_host:
+        return None
+    if port is not None and not 0 <= port <= 65535:
+        return None
+    authority = f"[{normalized_host}]" if netloc.startswith("[") else normalized_host
+    if port is not None and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        authority = f"{authority}:{port}"
+    if ";" in parsed.path or re.search(r"%3b", parsed.path, flags=re.IGNORECASE):
+        return None
+    if _SAFE_PATH.fullmatch(parsed.path) is None:
+        return None
+    if _has_dot_segment(parsed.path):
+        return None
+    path = parsed.path or "/"
+    normalized = f"{scheme}://{authority}{path}"
+    return normalized if len(normalized) <= _MAX_BASE_URL else None
+
 
 ProviderName = Literal["anthropic", "openai", "none"]
 
@@ -160,7 +323,14 @@ def resolve_config(
     if resolved == "openai":
         return _openai_config(env)
 
-    base_url = (env.get("ANTHROPIC_BASE_URL") or "").strip() or None
+    # 端点预处理只裁剪 ASCII 空白；Unicode 空白与 BOM 必须留给规范化器拒绝，
+    # 不能在配置层被 `str.strip()` 静默抹掉。
+    raw_anthropic_base_url = (env.get("ANTHROPIC_BASE_URL") or "").strip(" \t\n\r\v\f")
+    base_url = raw_anthropic_base_url or None
+    if resolved == "anthropic" and raw_anthropic_base_url:
+        base_url = _normalized_base_url(raw_anthropic_base_url)
+        if base_url is None:
+            raise ModelConfigError("MODEL_ENDPOINT_INVALID")
 
     thinking: Mapping[str, object] | None = None
     if (env.get("BOSS_HARNESS_THINKING") or "").strip() == "summarized":
@@ -191,13 +361,14 @@ def _openai_config(env: Mapping[str, str]) -> ModelConfig:
     from boss_harness.models.codex_config import load_profile
 
     explicit_model = _configured_model(env, "BOSS_HARNESS_MODEL", "BOSS_HARNESS_OPENAI_MODEL")
-    explicit_url = (env.get("BOSS_HARNESS_OPENAI_BASE_URL") or "").strip()
+    explicit_url = (env.get("BOSS_HARNESS_OPENAI_BASE_URL") or "").strip(" \t\n\r\v\f")
     explicit_key = (env.get("BOSS_HARNESS_OPENAI_API_KEY") or "").strip()
     # Optional file settings must not make a fully specified route depend on
     # unrelated local files or an interpreter's TOML parser availability.
     profile = None if all((explicit_model, explicit_url, explicit_key)) else load_profile(environ=env, strict=True)
     model = explicit_model or (profile.model if profile else "") or DEFAULT_MODEL
-    base_url = explicit_url or (profile.base_url if profile else None)
+    raw_base_url = explicit_url or (profile.base_url if profile else None)
+    base_url = _normalized_base_url(raw_base_url) if raw_base_url else None
     file_key = profile.bearer_token.get() if profile and profile.bearer_token else ""
     # Codex 官方推荐把 provider 密钥放在环境变量中；显式文件令牌保持优先以兼容既有配置。
     if not file_key and profile and profile.env_key:
@@ -205,8 +376,10 @@ def _openai_config(env: Mapping[str, str]) -> ModelConfig:
     raw_key = explicit_key or file_key
     effort = (env.get("BOSS_HARNESS_EFFORT") or "").strip() or (profile.effort if profile else None)
 
-    if not base_url:
+    if not raw_base_url:
         raise ModelConfigError("MODEL_ENDPOINT_MISSING")
+    if base_url is None:
+        raise ModelConfigError("MODEL_ENDPOINT_INVALID")
     if not raw_key:
         raise ModelConfigError("MODEL_CREDENTIAL_MISSING")
 

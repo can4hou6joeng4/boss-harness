@@ -118,7 +118,8 @@ def profile_from_mapping(data: dict[str, Any]) -> CodexModelProfile | None:
         if isinstance(raw, dict):
             entry = raw
 
-    base_url = str(entry.get("base_url") or "").strip()
+    # 只裁剪 ASCII 空白，保留 Unicode 空白 / BOM 供端点校验统一拒绝。
+    base_url = str(entry.get("base_url") or "").strip(" \t\n\r\v\f")
     if not model or not base_url:
         return None
 

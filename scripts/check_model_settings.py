@@ -17,9 +17,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "harness/src"))
 
+from model_endpoint_cases import ENDPOINT_CASES, ENDPOINT_SECRETS  # noqa: E402
 from boss_harness.application import ApplicationService  # noqa: E402
+from boss_harness.models.config_errors import ModelConfigError  # noqa: E402
+from boss_harness.models.provider import resolve_config  # noqa: E402
 
 SETTINGS = "apps/desktop/src/main/modelSettings.ts"
 STORE = "apps/desktop/src/main/modelSettingsStore.ts"
@@ -49,20 +53,45 @@ SETTINGS_FRAGMENTS = (
     "export function modelEnv(settings: ModelSettingsPlain | null, fallbackProvider: string): Record<string, string> {",
     "export function settingsView(",
     "export function parseStoredSettings(text: string): ModelSettingsStored | null {",
+    "export function parseStoredSettingsDetailed(text: string): StoredSettingsParse {",
     "export function serializeStoredSettings(settings: ModelSettingsStored): string {",
     "export function plainFromStored(",
     "const MAX_MODEL = 200;",
-    "const BASE_URL = /^https?:\\/\\/\\S+$/i;",
     "const CONTROL = /[\\u0000-\\u001f\\u007f]/;",
     r"const MODEL_WHITESPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;",
+    "export function normalizeBaseUrl(raw: string): { ok: true; value: string } | { ok: false; message: string } {",
+    r"const NON_ASCII = /[^\x00-\x7f]/;",
+    r"const SAFE_PATH = /^(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/]|%[0-9A-Fa-f]{2})*$/;",
+    "const HOST_NAME = /^[a-z0-9._-]+$/;",
+    "function validHostLabels(host: string): boolean {",
+    'if (labels.length > 1 && labels.at(-1) === "") labels.pop();',
+    "function normalizedHostname(host: string): string | null {",
+    "if (NON_ASCII.test(host)) return null;",
+    "if (!HOST_NAME.test(normalized) || ambiguousIpv4Host(normalized)) return null;",
+    "if (NON_ASCII.test(raw)) {",
+    "端点只能包含 ASCII 字符；Unicode 主机请改用 punycode，路径请改用 UTF-8 百分号编码",
+    "if (codePointLength(trimmed) > MAX_BASE_URL) {",
+    "端点主机名不符合安全要求",
+    "if (expectedHost !== null && parsed.hostname !== expectedHost) {",
+    "function hasDotSegment(path: string): boolean {",
+    "function ambiguousIpv4Host(host: string): boolean {",
+    "端点路径不能包含分号参数；凭据请填入凭据字段",
+    "if (!SAFE_PATH.test(rawPath)) {",
+    "端点路径不能包含点段（. 或 ..）",
+    "端点不能使用缩写、前导零或超范围的 IPv4 地址",
+    "if (parsed.username !== \"\" || parsed.password !== \"\") {",
+    "if (parsed.search !== \"\" || parsed.hash !== \"\" || /[?#]/.test(trimmed)) {",
+    "if (parsed.pathname !== (rawPath || \"/\")) {",
     'if (/\\s/.test(apiKey)) return { ok: false, message: `${label}的凭据不能包含空白字符` };',
-    "const model = text(route.model, \"模型\", MAX_MODEL, undefined, codePointLength);",
+    "const baseUrl = normalizeBaseUrl(rawBaseUrl);",
+    "const model = text(route.model, \"模型\", MAX_MODEL, codePointLength);",
     'if (MODEL_WHITESPACE.test(model.value)) return { ok: false, message: `${label}的模型不能包含空白字符` };',
     "const requested = (settings === null || settings.provider === \"inherit\" ? fallbackProvider : settings.provider)",
     ".trim().toLowerCase();",
     "const provider = requested === \"codex\" ? \"openai\" : requested;",
     "apiKeySet: keyState !== \"unreadable\" && value.apiKey !== \"\",",
-    "if (settings.version !== 1) return null;",
+    "if (settings.version !== 1) return { kind: \"invalid\" };",
+    "if (!openai.ok || !anthropic.ok) return { kind: \"invalid\" };",
 )
 
 STORE_FRAGMENTS = (
@@ -71,7 +100,13 @@ STORE_FRAGMENTS = (
     "decrypt(value: string): string;",
     "export class ModelSettingsStore {",
     "view(): ModelSettingsView {",
-    "return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState);",
+    "return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState, this.#configState);",
+    "if (!openai.ok || !anthropic.ok) {\n      return { ok: false, code: \"invalid-input\", message: \"模型端点不符合安全要求，未保存任何更改。\" };\n    }",
+    "this.#configState = \"invalid\";",
+    "this.#configState = \"loaded\";",
+    "#preservedEncrypted: { openai: string; anthropic: string } | null = null;",
+    "this.#preservedEncrypted = this.#extractPreservedEncrypted(text);",
+    "openai: this.#stored?.openai.apiKeyEncrypted ?? this.#preservedEncrypted?.openai ?? \"\",",
     "return { ok: false, code: \"encryption-unavailable\", message: \"系统凭据加密不可用，无法保存凭据；可只保存端点与模型。\" };",
     "return { ok: false, code: \"read-failed\", message: \"模型配置读取失败，未保存更改；请稍后重试。\" };",
     "return { ok: false, code: \"write-failed\", message: \"模型配置写入失败，当前运行配置未改变。\" };",
@@ -161,13 +196,28 @@ FORM_FRAGMENTS = (
 
 NODE_SETTINGS_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { modelEnv, validateSettingsInput, keyPlan, settingsView, parseStoredSettings } = await import(pathToFileURL(process.argv[2]).href);
+const {
+  modelEnv, validateSettingsInput, keyPlan, settingsView, normalizeBaseUrl,
+  parseStoredSettings, parseStoredSettingsDetailed,
+} = await import(pathToFileURL(process.argv[2]).href);
 
 const route = (value = {}) => ({ baseUrl: "", model: "", apiKey: "", ...value });
 const settings = (provider, openai = {}, anthropic = {}, effort = "") => ({
   provider, openai: route(openai), anthropic: route(anthropic), effort,
 });
 const summarize = value => value.ok ? { ok: true, value: value.value } : { ok: false };
+const baseUrlCases = JSON.parse(process.argv[3]).map(([label, input, normalized]) => {
+  const result = normalizeBaseUrl(input);
+  const validated = validateSettingsInput({
+    provider: "openai", openai: { baseUrl: input }, anthropic: {}, effort: "",
+  });
+  return {
+    label, ok: result.ok, value: result.ok ? result.value : "",
+    message: result.ok ? "" : result.message,
+    validated: validated.ok, validatedMessage: validated.ok ? "" : validated.message,
+    expectedAccepted: normalized !== null, expectedValue: normalized ?? "",
+  };
+});
 const modelBounds = [
   ["ascii-200", "openai", "m".repeat(200)],
   ["ascii-201", "openai", "m".repeat(201)],
@@ -225,17 +275,43 @@ process.stdout.write(JSON.stringify({
     summarize(validateSettingsInput({ provider: "openai", effort: "extreme" })),
     summarize(validateSettingsInput({ provider: "openai", openai: { model: "gpt-5" } })),
   ],
+  baseUrlCases,
   modelBounds,
   keyPlan: keyPlan({ provider: "openai", openai: { baseUrl: "", model: "" }, anthropic: { baseUrl: "", model: "m", apiKey: "" }, effort: "" })
     .map(action => ({ route: action.route, action: action.action })),
-  view: settingsView(settings("openai", { model: "gpt-5", apiKey: "sk-secret" }, { model: "claude", apiKey: "sk-ant" }, "high"), true, true, "stored"),
-  viewUnreadable: settingsView(settings("openai", { model: "gpt-5", apiKey: "" }), true, true, "unreadable"),
+  view: settingsView(settings("openai", { model: "gpt-5", apiKey: "sk-secret" }, { model: "claude", apiKey: "sk-ant" }, "high"), true, true, "stored", "loaded"),
+  viewUnreadable: settingsView(settings("openai", { model: "gpt-5", apiKey: "" }), true, true, "unreadable", "loaded"),
+  viewUnsafe: settingsView(settings("openai", {
+    baseUrl: "https://user:fixture-secret@example.com/v1?api_key=fixture-token",
+    model: "gpt-5", apiKey: "sk-secret",
+  }), true, true, "stored", "invalid"),
   parse: [
     parseStoredSettings(JSON.stringify({ version: 1, provider: "openai", openai: { baseUrl: "", model: "", apiKeyEncrypted: "" }, anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" })) !== null,
     parseStoredSettings("not json") === null,
     parseStoredSettings(JSON.stringify({ version: 2 })) === null,
     parseStoredSettings(JSON.stringify({ version: 1, provider: "openai", openai: {}, anthropic: {} })) === null,
   ],
+  parseDetailed: [
+    ["valid", { version: 1, provider: "openai",
+      openai: { baseUrl: " HTTPS://API.EXAMPLE.COM:443/v1/ ", model: "gpt-5", apiKeyEncrypted: "enc" },
+      anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }],
+    ["userinfo", { version: 1, provider: "openai",
+      openai: { baseUrl: "https://user:fixture-secret@example.com/v1", model: "gpt-5", apiKeyEncrypted: "enc" },
+      anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }],
+    ["query", { version: 1, provider: "openai",
+      openai: { baseUrl: "https://example.com/v1?api_key=fixture-token", model: "gpt-5", apiKeyEncrypted: "enc" },
+      anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }],
+    ["fragment", { version: 1, provider: "openai",
+      openai: { baseUrl: "https://example.com/v1#fixture-fragment", model: "gpt-5", apiKeyEncrypted: "enc" },
+      anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }],
+  ].map(([label, value]) => {
+    const result = parseStoredSettingsDetailed(JSON.stringify(value));
+    return {
+      label, kind: result.kind,
+      openaiBaseUrl: result.kind === "ok" ? result.settings.openai.baseUrl : "",
+      anthropicBaseUrl: result.kind === "ok" ? result.settings.anthropic.baseUrl : "",
+    };
+  }),
 }));
 """
 
@@ -401,6 +477,48 @@ result.finalReload = new ModelSettingsStore(file, codec);
 result.finalView = result.finalReload.view();
 result.finalPlain = result.finalReload.plain();
 
+// 端点只持久化规范化结果；拒绝含 userinfo / query 的保存且不改动磁盘。
+const urlFile = join(directory, "url-settings.json");
+const urlStore = new ModelSettingsStore(urlFile, codec);
+result.urlInitialView = urlStore.view();
+result.urlSave = urlStore.save(input({ baseUrl: "  HTTPS://API.Example.COM:443/v1/  " }));
+result.urlSavedValue = JSON.parse(readFileSync(urlFile, "utf8")).openai.baseUrl;
+const beforeInvalidUrl = readFileSync(urlFile, "utf8");
+result.invalidUrlSave = urlStore.save(input({
+  baseUrl: "https://user:fixture-secret@example.com/v1?api_key=fixture-token",
+}));
+result.invalidUrlUnchanged = readFileSync(urlFile, "utf8") === beforeInvalidUrl;
+result.urlViewAfterInvalid = urlStore.view();
+
+// 历史文件含 userinfo / query 时整体拒绝使用；视图与 plain() 均不返回原值。
+const legacyFile = join(directory, "legacy-url-settings.json");
+writeFileSync(legacyFile, JSON.stringify({
+  version: 1,
+  provider: "openai",
+  openai: {
+    baseUrl: "https://user:fixture-secret@example.com/v1?api_key=fixture-token",
+    model: "gpt-5",
+    apiKeyEncrypted: codec.encrypt("sk-legacy-secret"),
+  },
+  anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" },
+  effort: "",
+}), { encoding: "utf8", mode: 0o600 });
+const legacyStore = new ModelSettingsStore(legacyFile, codec);
+result.legacyUrlView = legacyStore.view();
+result.legacyUrlPlain = legacyStore.plain();
+result.legacyUrlPreserved = readIfPresent(legacyFile)?.includes("fixture-token") === true;
+// 整体拒绝的历史配置在修复保存时不得抹掉另一条线路的密文。
+result.legacyUrlSave = legacyStore.save({
+  provider: "openai",
+  openai: { baseUrl: "https://api.example.com/v1", model: "gpt-5", apiKey: undefined },
+  anthropic: { baseUrl: "https://anthropic.example.com/", model: "claude-sonnet-5-5" },
+  effort: "",
+});
+const legacySaved = JSON.parse(readFileSync(legacyFile, "utf8"));
+result.legacyUrlCipherPreserved = legacySaved.openai.apiKeyEncrypted === codec.encrypt("sk-legacy-secret");
+result.legacyUrlKeyRestored = legacyStore.plain()?.openai.apiKey === "sk-legacy-secret";
+result.legacyUrlViewAfterSave = legacyStore.view();
+
 process.stdout.write(JSON.stringify(result));
 """
 
@@ -478,7 +596,15 @@ def _check_structure() -> int:
         raise ValueError(f"{SETTINGS} 的模型上限不得保留旧的 256 字符")
     if "trimmed.length > limit" in settings:
         raise ValueError(f"{SETTINGS} 的模型上限不得退回 UTF-16 长度比较")
-    structure += 2
+    if "const BASE_URL =" in settings:
+        raise ValueError(f"{SETTINGS} 不得保留只做正则前缀匹配的端点校验")
+    if "baseUrl: value.baseUrl," in settings:
+        raise ValueError(f"{SETTINGS} 的脱敏视图不得原样回传端点")
+    if "const openai = normalizeBaseUrl(settings.openai.baseUrl);" not in settings:
+        raise ValueError(f"{SETTINGS} 读取历史配置时必须规范化端点")
+    if "const openai = normalizeBaseUrl(input.openai.baseUrl);" not in store:
+        raise ValueError(f"{STORE} 保存前必须独立复核端点")
+    structure += 6
     return structure
 
 
@@ -502,13 +628,24 @@ MODEL_BOUND_EXPECTATIONS = (
     ("anthropic-space", "gpt 5", False, None, "Anthropic 线路的模型不能包含空白字符"),
 )
 
-
 def _kernel_model_accepts(value: str) -> bool:
     try:
         ApplicationService._validate_model_id(value)
         return True
     except ValueError:
         return False
+
+
+def _kernel_base_url(value: str) -> str | None:
+    try:
+        return resolve_config({
+            "BOSS_HARNESS_PROVIDER": "openai",
+            "BOSS_HARNESS_MODEL": "gpt-fixture",
+            "BOSS_HARNESS_OPENAI_API_KEY": "sk-fixture",
+            "BOSS_HARNESS_OPENAI_BASE_URL": value,
+        }).base_url
+    except ModelConfigError:
+        return None
 
 
 def _copy_settings_module(folder: Path) -> Path:
@@ -524,7 +661,10 @@ def _copy_settings_module(folder: Path) -> Path:
 def _check_settings_behaviors() -> int:
     with tempfile.TemporaryDirectory() as directory:
         target = _copy_settings_module(Path(directory))
-        payload = _run_node(NODE_SETTINGS_SCRIPT, [str(target)])
+        payload = _run_node(
+            NODE_SETTINGS_SCRIPT,
+            [str(target), json.dumps([list(case) for case in ENDPOINT_CASES], ensure_ascii=False)],
+        )
     if not isinstance(payload, dict):
         raise ValueError("模型配置纯函数结果不是对象")
     expected_env = [
@@ -534,19 +674,19 @@ def _check_settings_behaviors() -> int:
         {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://api.example.com/v1",
          "BOSS_HARNESS_OPENAI_MODEL": "gpt-5", "BOSS_HARNESS_OPENAI_API_KEY": "sk-x", "BOSS_HARNESS_EFFORT": "high"},
         {"BOSS_HARNESS_PROVIDER": "openai"},
-        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://anthropic.example.com",
+        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://anthropic.example.com/",
          "BOSS_HARNESS_ANTHROPIC_MODEL": "claude-sonnet-5-5", "ANTHROPIC_API_KEY": "sk-a"},
         {"BOSS_HARNESS_PROVIDER": "none", "BOSS_HARNESS_EFFORT": "low"},
         {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_MODEL": "gpt-5"},
         {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://saved.example.com/v1",
          "BOSS_HARNESS_OPENAI_MODEL": "saved", "BOSS_HARNESS_OPENAI_API_KEY": "sk-saved"},
-        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://saved-anthropic.example.com",
+        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://saved-anthropic.example.com/",
          "BOSS_HARNESS_ANTHROPIC_MODEL": "saved-claude", "ANTHROPIC_API_KEY": "sk-saved-a"},
         {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://alias.example.com/v1",
          "BOSS_HARNESS_OPENAI_MODEL": "alias", "BOSS_HARNESS_OPENAI_API_KEY": "sk-alias"},
         {"BOSS_HARNESS_PROVIDER": "openai", "BOSS_HARNESS_OPENAI_BASE_URL": "https://case.example.com/v1",
          "BOSS_HARNESS_OPENAI_MODEL": "case", "BOSS_HARNESS_OPENAI_API_KEY": "sk-case"},
-        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://alias-anthropic.example.com",
+        {"BOSS_HARNESS_PROVIDER": "anthropic", "ANTHROPIC_BASE_URL": "https://alias-anthropic.example.com/",
          "BOSS_HARNESS_ANTHROPIC_MODEL": "alias-claude", "ANTHROPIC_API_KEY": "sk-alias-a"},
     ]
     if payload.get("env") != expected_env:
@@ -569,6 +709,37 @@ def _check_settings_behaviors() -> int:
                "anthropic": {"baseUrl": "", "model": ""}, "effort": ""}
     if valid[7] != {"ok": True, "value": minimal}:
         raise ValueError(f"只填模型的合法输入结果不符：{valid[7]!r}")
+    base_urls = payload.get("baseUrlCases", [])
+    if not isinstance(base_urls, list) or len(base_urls) != len(ENDPOINT_CASES):
+        raise ValueError(f"模型端点用例数量变化：{len(base_urls) if isinstance(base_urls, list) else base_urls!r}")
+    chained = 0
+    for index, (item, case) in enumerate(zip(base_urls, ENDPOINT_CASES)):
+        label = case.label
+        accepted = case.normalized is not None
+        normalized = case.normalized or ""
+        if not isinstance(item, dict) or item.get("label") != label:
+            raise ValueError(f"模型端点第 {index + 1} 个用例不符：{item!r}")
+        if (item.get("expectedAccepted") is not accepted or item.get("expectedValue") != normalized):
+            raise ValueError(f"模型端点用例 {label} 的测试常量被改写：{item!r}")
+        if item.get("ok") is not accepted or item.get("value") != normalized:
+            raise ValueError(f"模型端点用例 {label} 规范化结果不符：{item!r}")
+        if item.get("validated") is not accepted:
+            raise ValueError(f"模型端点用例 {label} 的保存校验结论不一致：{item!r}")
+        message = item.get("message")
+        validated_message = item.get("validatedMessage")
+        if accepted and (message != "" or validated_message != ""):
+            raise ValueError(f"模型端点用例 {label} 不应产生错误：{item!r}")
+        if accepted:
+            # 桌面保存成功只是第一步：内核必须无条件接受同一规范化结果。
+            if _kernel_base_url(item["value"]) != normalized:
+                raise ValueError(f"模型端点用例 {label} 的桌面保存结果未被内核接受：{item['value']!r}")
+            chained += 1
+        if not accepted:
+            if not isinstance(message, str) or not message or not isinstance(validated_message, str) or not validated_message:
+                raise ValueError(f"模型端点用例 {label} 缺少固定错误：{item!r}")
+            for secret in ENDPOINT_SECRETS:
+                if secret in message or secret in validated_message:
+                    raise ValueError(f"模型端点用例 {label} 的错误回显了原始输入")
     bounds = payload.get("modelBounds", [])
     if not isinstance(bounds, list) or len(bounds) != len(MODEL_BOUND_EXPECTATIONS):
         raise ValueError(f"模型码点边界用例数量变化：{len(bounds) if isinstance(bounds, list) else bounds!r}")
@@ -589,14 +760,39 @@ def _check_settings_behaviors() -> int:
     view = payload.get("view") or {}
     if view.get("openai", {}).get("apiKeySet") is not True or view.get("anthropic", {}).get("apiKeySet") is not True:
         raise ValueError(f"脱敏视图未标记已设置凭据：{view!r}")
+    if view.get("configState") != "loaded":
+        raise ValueError(f"合法脱敏视图状态不符：{view!r}")
     if "sk-secret" in json.dumps(view) or "sk-ant" in json.dumps(view):
         raise ValueError("脱敏视图泄露了明文凭据")
     unreadable = payload.get("viewUnreadable") or {}
     if unreadable.get("openai", {}).get("apiKeySet") is not False:
         raise ValueError(f"凭据不可解密时视图仍标记为已设置：{unreadable!r}")
+    unsafe_view = payload.get("viewUnsafe") or {}
+    if (unsafe_view.get("configState") != "invalid"
+            or unsafe_view.get("openai", {}).get("baseUrl") != ""
+            or unsafe_view.get("openai", {}).get("apiKeySet") is not True):
+        raise ValueError(f"不安全端点的脱敏视图不符：{unsafe_view!r}")
+    if any(secret in json.dumps(unsafe_view) for secret in ("fixture-secret", "fixture-token")):
+        raise ValueError("不安全端点的脱敏视图回显了原始输入")
     if payload.get("parse") != [True, True, True, True]:
         raise ValueError(f"持久化解析用例不符：{payload.get('parse')!r}")
-    return len(expected_env) + len(valid) + len(bounds) + 1 + 2 + 4
+    parse_detailed = payload.get("parseDetailed", [])
+    expected_detailed = (
+        ("valid", "ok", "https://api.example.com/v1/", ""),
+        ("userinfo", "invalid", "", ""),
+        ("query", "invalid", "", ""),
+        ("fragment", "invalid", "", ""),
+    )
+    if not isinstance(parse_detailed, list) or len(parse_detailed) != len(expected_detailed):
+        raise ValueError(f"持久化详细解析用例数量变化：{parse_detailed!r}")
+    for item, expected in zip(parse_detailed, expected_detailed):
+        label, kind, openai_base_url, anthropic_base_url = expected
+        if not isinstance(item, dict) or (
+            item.get("label"), item.get("kind"), item.get("openaiBaseUrl"), item.get("anthropicBaseUrl")
+        ) != (label, kind, openai_base_url, anthropic_base_url):
+            raise ValueError(f"持久化详细解析用例 {label} 不符：{item!r}")
+    return (len(expected_env) + len(valid) + len(base_urls) + len(bounds)
+            + 1 + 3 + 4 + len(parse_detailed) + chained)
 
 
 NODE_MODEL_FOCUS_SCRIPT = r"""
@@ -631,7 +827,8 @@ def _check_store_behaviors() -> int:
         raise ValueError("模型配置存储结果不是对象")
     label = "初始视图"
     initial = payload.get("initialView") or {}
-    if initial.get("stored") is not False or initial.get("keyState") != "none":
+    if (initial.get("stored") is not False or initial.get("keyState") != "none"
+            or initial.get("configState") != "none"):
         raise ValueError(f"{label}不符：{initial!r}")
     if initial.get("provider") != "inherit":
         raise ValueError(f"{label}的默认线路不符：{initial.get('provider')!r}")
@@ -646,7 +843,8 @@ def _check_store_behaviors() -> int:
     if shape.get("version") != 1 or not shape.get("openai", {}).get("apiKeyEncrypted"):
         raise ValueError(f"持久化形状不符：{shape!r}")
     after = payload.get("viewAfterSave") or {}
-    if after.get("stored") is not True or after.get("keyState") != "stored" or after.get("openai", {}).get("apiKeySet") is not True:
+    if (after.get("stored") is not True or after.get("keyState") != "stored"
+            or after.get("configState") != "loaded" or after.get("openai", {}).get("apiKeySet") is not True):
         raise ValueError(f"保存后的视图不符：{after!r}")
     if (payload.get("plainAfterSave") or {}).get("openai", {}).get("apiKey") != "sk-secret":
         raise ValueError("保存后内存配置未持有凭据")
@@ -723,7 +921,41 @@ def _check_store_behaviors() -> int:
         raise ValueError(f"改名失败应返回 write-failed：{rename_fail!r}")
     if payload.get("renameLeftovers") != []:
         raise ValueError("改名失败后不得残留本次临时文件")
-    return 34
+    url_initial = payload.get("urlInitialView") or {}
+    if url_initial.get("stored") is not False or url_initial.get("configState") != "none":
+        raise ValueError(f"端点保存前视图不符：{url_initial!r}")
+    url_save = payload.get("urlSave") or {}
+    if url_save.get("ok") is not True or payload.get("urlSavedValue") != "https://api.example.com/v1/":
+        raise ValueError(f"端点保存未写入规范化结果：{url_save!r}")
+    invalid_url_save = payload.get("invalidUrlSave") or {}
+    if invalid_url_save.get("ok") is not False or invalid_url_save.get("code") != "invalid-input":
+        raise ValueError(f"含凭据端点保存应返回 invalid-input：{invalid_url_save!r}")
+    if payload.get("invalidUrlUnchanged") is not True:
+        raise ValueError("含凭据端点被拒绝后不得改动磁盘配置")
+    url_view = payload.get("urlViewAfterInvalid") or {}
+    if url_view.get("configState") != "loaded":
+        raise ValueError(f"被拒绝的端点保存不得破坏当前配置：{url_view!r}")
+    legacy_view = payload.get("legacyUrlView") or {}
+    if (legacy_view.get("stored") is not False or legacy_view.get("configState") != "invalid"
+            or legacy_view.get("keyState") != "none"
+            or legacy_view.get("openai", {}).get("baseUrl") != ""
+            or legacy_view.get("openai", {}).get("model") != ""):
+        raise ValueError(f"历史含凭据配置必须整体拒绝且不回显：{legacy_view!r}")
+    if payload.get("legacyUrlPlain") is not None:
+        raise ValueError(f"历史含凭据配置不得进入内存：{payload.get('legacyUrlPlain')!r}")
+    if payload.get("legacyUrlPreserved") is not True:
+        raise ValueError("拒绝加载时不得擅自改写历史配置文件")
+    if payload.get("legacyUrlCipherPreserved") is not True:
+        raise ValueError("修复历史配置不得抹掉已保存的凭据密文")
+    if payload.get("legacyUrlKeyRestored") is not True:
+        raise ValueError("修复历史配置后已保存凭据应重新进入内存")
+    legacy_after = payload.get("legacyUrlViewAfterSave") or {}
+    if (legacy_after.get("configState") != "loaded"
+            or legacy_after.get("openai", {}).get("apiKeySet") is not True):
+        raise ValueError(f"修复历史配置后视图应恢复 loaded 并保留凭据状态：{legacy_after!r}")
+    if payload.get("urlInitialView") is None or "fixture-" in json.dumps(legacy_view):
+        raise ValueError("历史含凭据配置的视图回显了原始输入")
+    return 51
 
 
 def _check_documentation(structure: int, behavior: int) -> None:

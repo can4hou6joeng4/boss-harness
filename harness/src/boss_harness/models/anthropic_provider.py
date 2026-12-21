@@ -234,8 +234,13 @@ class AnthropicProvider:
         elif env_auth_token:
             credential_options["auth_token"] = env_auth_token
         # Resolve SDK credential precedence once, as the previous sync client did.
-        # A later environment change must not silently reroute an existing provider.
-        snapshot = anthropic.Anthropic(timeout=30.0, max_retries=0, **credential_options)
+        # A later environment change must not silently reroute an existing provider:
+        # pass the already-validated endpoint explicitly instead of letting the SDK
+        # re-read ANTHROPIC_BASE_URL after resolve_config() has run.
+        snapshot_options: dict[str, Any] = dict(credential_options)
+        if config.base_url:
+            snapshot_options["base_url"] = config.base_url
+        snapshot = anthropic.Anthropic(timeout=30.0, max_retries=0, **snapshot_options)
         close_snapshot = True
         try:
             self._client_options: dict[str, Any] = {"base_url": str(snapshot.base_url)}
