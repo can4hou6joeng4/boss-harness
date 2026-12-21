@@ -1,3 +1,10 @@
+## 0.2.0-rc.1399 - 2026-12-21
+
+- Anthropic 529 公开诊断与自动重试对齐（[Issue #4839](https://github.com/can4hou6joeng4/boss-harness/issues/4839)）：`errors.py` 新增 Anthropic 专属诊断集合与自动重试集合，`anthropic_error_info()` 对未带明确不可重试覆盖的裸 529 返回 `retryable=True`，与 `AnthropicProvider._status_retryable()` 及实际重试行为一致；OpenAI 的裸 529 仍为未知，Anthropic 裸 429 诊断保持未知而自动重试不变，配额错误及 400/401/403 仍为不可重试。`anthropic_provider._RETRYABLE_STATUS` 改为复用 `errors.py` 导出的集合，消除两套状态表漂移；实际重试次数、恢复预算、退避、`Retry-After` 上限、错误脱敏与 `errorInfo` 私有内容过滤均不变。
+- 回归与文档：`scripts/check_errors.py`、`scripts/check_anthropic_provider.py` 与 `scripts/check_anthropic_stream.py` 增加裸 529 在 `attempts=2` 实际重试、`attempts=1` 不重试、已输出后不重试、配额覆盖、429 未知诊断与 500 一致性的假 SDK 场景，并断言 OpenAI 529 与 400/401/403 分类不回归；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：定向执行 `scripts/check_errors.py`、`scripts/check_anthropic_provider.py`、`scripts/check_anthropic_stream.py`、`scripts/check_retry.py`、`scripts/check_model_retry.py`、`scripts/check_message_retry.py`、`scripts/check_versions.py`、`scripts/check_docs_links.py` 与 `git diff --check`，全部通过。仅使用纯函数、假 SDK 与离线检查，未调用真实模型或招聘平台；未执行完整 `npm run check` 与 `npm run typecheck`，交由 PR 最新 head 的 CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1399` 和 Python `0.2.0rc1399`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1396 - 2026-12-21
 
 - 补齐桌面事件式 IPC 的 AST 安全门禁（[Issue #4879](https://github.com/can4hou6joeng4/boss-harness/issues/4879)）：新增 `scripts/desktop_ipc_guard.mjs`，使用 TypeScript AST 做受限符号级核对。`ipcRenderer` / `ipcMain` 只能从 `electron` 直接具名导入且同名绑定；默认导入、命名空间导入、import 别名、本地同名定义或遮蔽、赋值 / 传参别名、类型断言、可选调用、方法引用、动态属性、`event["reply"]` 等元素访问调用与 `webContents.send` / `event.senderFrame.send` 绕过均失败。接收型处理器的首参必须命名为 `event`，首条 AST 语句必须是 `trustedSender(event)`；具名本地 handler 会解析到唯一函数后再核对，合法前导注释不受影响。`trustedSender` 移至 `trustedIpc.ts` 并作为唯一导出，`harness.ts` 只能从 `./trustedIpc` 精确导入，不得 import 别名或本地同名定义；实时窗口集合经 `setTrustedIpcWindows` 同步。

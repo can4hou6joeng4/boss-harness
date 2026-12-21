@@ -610,14 +610,15 @@ def _run(events: list, *, fallback: bool = False, abort: bool = False,
     return provider, result
 
 
-def _run_stream(batches: list[list[object]], *, retries: int = 3) -> tuple:
+def _run_stream(batches: list[list[object]], *, retries: int = 3,
+                attempts: int = 3) -> tuple:
     _FakeAsyncAnthropic.holder.clear()
     _FakeAsyncAnthropic.holder.update(batches=batches, requests=0)
     with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-api-key"}, clear=False):
         os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
         provider = anthropic_provider.AnthropicProvider(
             ModelConfig(provider="anthropic", model="m1", api_key=Secret(_SECRET)))
-        provider._max_attempts = 3
+        provider._max_attempts = attempts
         provider._retry_base_delay = 0.5
         waits: list[float | None] = []
 
@@ -1123,16 +1124,42 @@ def _error_checks() -> int:
                              ("overloaded_error", True), "529 诊断信息")
     checked += _expect_value(_types(result), ["start", "error"], "状态错误终止流")
 
-    result = _run([_ApiStatusError("坏了", status_code=400,
-                                   body={"type": "error", "error": {"type": "invalid_request_error",
-                                                                     "message": "坏了"}})])[1]
-    checked += _expect_value(_last_error(result).error_info.retryable, False, "400 不可重试")
+    provider, result = _run([_ApiStatusError("过载", status_code=529, body={})])
+    error = _last_error(result)
+    checked += _expect_value(
+        (provider._last_error_retryable, error.error_info.provider, error.error_info.source,
+         error.error_info.status_code, error.error_info.provider_code,
+         error.error_info.retryable),
+        (True, "anthropic", "http_error", 529, None, True),
+        "裸 529 公开诊断可重试",
+    )
+
+    for status in (400, 401, 403):
+        provider, result = _run([_ApiStatusError("拒绝", status_code=status, body={})])
+        error = _last_error(result)
+        checked += _expect_value(
+            (provider._last_error_retryable, error.error_info.status_code,
+             error.error_info.retryable),
+            (False, status, False), f"{status} 不可重试",
+        )
+
+    provider, result = _run([_ApiStatusError("服务错误", status_code=500, body={})])
+    checked += _expect_value(
+        (provider._last_error_retryable, _last_error(result).error_info.retryable),
+        (True, True), "500 诊断与重试一致",
+    )
 
     result = _run([_RateLimitError("慢点", body={"type": "error",
                                                  "error": {"type": "rate_limit_error",
                                                            "message": "慢点"}})])[1]
     checked += _expect_value(_last_error(result).error, "被限流：慢点", "限流错误文案")
     checked += _expect_value(_last_error(result).error_info.retryable, True, "限流可重试")
+
+    provider, result = _run([_RateLimitError("慢点", body={})])
+    checked += _expect_value(
+        (provider._last_error_retryable, _last_error(result).error_info.retryable),
+        (True, None), "裸 429 诊断保持未知且仍沿用自动重试",
+    )
 
     result = _run([_ApiConnectionError("断线")])[1]
     checked += _expect_value(_last_error(result).error, "连接失败：断线", "连接错误文案")
@@ -1685,6 +1712,101 @@ def _retry_stream_checks() -> int:
     return checked
 
 
+# Status retry diagnostics for HTTP 529 and related cases.
+def _status_retry_stream_checks() -> int:
+    checked = 0
+    overloaded = _ApiStatusError("过载", status_code=529, body={})
+    events, requests, budget, waits = _run_stream([[overloaded]], attempts=2)
+    error = _last_error(events)
+    checked += _expect_value(
+        (requests, waits, budget.remaining, budget.reserve_calls,
+         error.error_info.status_code, error.error_info.retryable,
+         "retry_start" in _types(events), "retry_end" in _types(events)),
+        (2, [0.5], 2, 1, 529, True, True, True),
+        "裸 529 可重试配置实际重试且诊断一致",
+    )
+
+    events, requests, budget, waits = _run_stream([[overloaded]], attempts=1)
+    error = _last_error(events)
+    checked += _expect_value(
+        (requests, waits, budget.remaining, budget.reserve_calls,
+         error.error_info.status_code, error.error_info.retryable,
+         "retry_start" in _types(events), "retry_end" in _types(events)),
+        (1, [], 3, 0, 529, True, False, False),
+        "裸 529 attempts=1 不发起重试但诊断仍可重试",
+    )
+
+    events, requests, budget, waits = _run_stream(
+        [[overloaded], _success_events()], attempts=2)
+    checked += _expect_value(
+        (requests, waits, budget.remaining, budget.reserve_calls,
+         _types(events),
+         next((event.reason for event in events if event.type == "retry_end"), None)),
+        (2, [0.5], 2, 1, ["start", "retry_start", "retry_end", "done"], "success"),
+        "裸 529 恢复后按原策略结束重试",
+    )
+
+    events, requests, budget, waits = _run_stream([
+        [_message_start(1), _block(0, _text(" partial ")), _delta(0, _text_delta("text")),
+         _block_stop(0), overloaded],
+        _success_events(),
+    ], attempts=2)
+    error = _last_error(events)
+    checked += _expect_value(
+        (requests, waits, budget.remaining, budget.reserve_calls,
+         _types(events), error.error_info.status_code, error.error_info.retryable,
+         error.error),
+        (1, [], 3, 0, ["start", "text_start", "text_delta", "text_delta", "text_end", "error"],
+         529, True, "接口错误 529：过载"),
+        "529 已输出后不重试且诊断仍为可重试",
+    )
+
+    quota_529 = _ApiStatusError(
+        "配额用尽", status_code=529,
+        body={"type": "error", "error": {"code": "insufficient_quota", "message": "配额用尽"}})
+    events, requests, budget, waits = _run_stream([[quota_529]], attempts=2)
+    error = _last_error(events)
+    checked += _expect_value(
+        (requests, waits, budget.remaining, budget.reserve_calls,
+         error.error_info.retryable, "retry_start" in _types(events)),
+        (1, [], 3, 0, False, False),
+        "529 配额错误不重试且诊断不可重试",
+    )
+
+    for status in (400, 401, 403):
+        events, requests, budget, waits = _run_stream(
+            [[_ApiStatusError("拒绝", status_code=status, body={})]], attempts=3)
+        error = _last_error(events)
+        checked += _expect_value(
+            (requests, waits, budget.remaining, budget.reserve_calls,
+             error.error_info.status_code, error.error_info.retryable,
+             "retry_start" in _types(events)),
+            (1, [], 3, 0, status, False, False),
+            f"{status} 不自动重试且公开诊断不可重试",
+        )
+
+    events, requests, budget, waits = _run_stream(
+        [[_RateLimitError("限流", body={})]], attempts=2)
+    error = _last_error(events)
+    checked += _expect_value(
+        (requests, waits, budget.remaining, error.error_info.status_code,
+         error.error_info.retryable),
+        (2, [0.5], 2, 429, None),
+        "裸 429 诊断保持未知且实际重试不变",
+    )
+
+    events, requests, budget, waits = _run_stream(
+        [[_ApiStatusError("服务错误", status_code=500, body={})]], attempts=2)
+    error = _last_error(events)
+    checked += _expect_value(
+        (requests, waits, budget.remaining, error.error_info.status_code,
+         error.error_info.retryable),
+        (2, [0.5], 2, 500, True),
+        "500 公开诊断与实际重试一致",
+    )
+    return checked
+
+
 def _lazy_abort_checks() -> int:
     checked = 0
     request = _request()
@@ -1928,6 +2050,7 @@ def _behavior_checks() -> int:
     checked += _lifecycle_checks()
     with patch("boss_harness.models.retry.time.time", return_value=_NOW):
         checked += _retry_stream_checks()
+    checked += _status_retry_stream_checks()
     checked += _lazy_abort_checks()
     checked += _retry_budget_checks()
     return checked
