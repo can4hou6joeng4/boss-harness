@@ -5,23 +5,31 @@
 `task_phase` 为已终态回合补 `terminalStateRecovered` / `closed` 收尾、为未终态
 回合写 `processExit` / `manual` 中断；随后把仍为 `running` 的条目或失效审批结算
 为失败修订，并把受影响回合改为 `interrupted`（已终态回合只结算条目，不改写状态）。
-被恢复回合的 `completedAt` 取属于该回合、且在本次进程启动前写入的最后一条记录。进程异常退出后这是唯一把遗留
-`running` 状态收敛到终态的路径。本脚本在临时目录构造 `SessionStore` 做行为对照，
-不访问网络、模型或招聘平台。
+非字符串回合状态不能参与集合判断，也不能误归为可续接的 `interrupted`：追加
+`failureCode=TURN_STATUS_INVALID` 的错误终态收尾，原记录保留在只追加日志中。
+被恢复回合的 `completedAt` 取属于该回合、且在本次进程启动前写入的最后一条记录。
+进程异常退出后这是唯一把遗留 `running` 状态收敛到终态的路径。本脚本在临时目录
+构造 `SessionStore` 与 `ApplicationService` 做行为对照，不访问网络、模型或招聘平台。
 """
 
 from __future__ import annotations
 
 import ast
 from datetime import datetime, timezone
+import io
+import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = "harness/src/boss_harness/session.py"
 
 sys.path.insert(0, str(ROOT / "harness/src"))
+from boss_harness.application import ApplicationService  # noqa: E402
+from boss_harness.models.provider import ModelConfig  # noqa: E402
+from boss_harness.rpc import JsonRpcServer  # noqa: E402
 from boss_harness.session import Entry, SessionStore  # noqa: E402
 
 RECOVERY_ORDER = (
@@ -43,10 +51,16 @@ RECOVERY_ORDER = (
     "for task_id, phase in latest_phases.items():",
     "turn = turns_by_id.get(task_id)",
     "if turn is None:",
-    'if isinstance(turn.get("status"), str) and turn.get("status") in _TERMINAL:',
-    'status = turn["status"]',
+    'turn_status = turn.get("status")',
+    "if not isinstance(turn_status, str):",
+    'status = "error"',
     'reason = "terminalStateRecovered"',
     'policy = "closed"',
+    "elif turn_status in _TERMINAL:",
+    "status = turn_status",
+    'reason = "terminalStateRecovered"',
+    'policy = "closed"',
+    "else:",
     'status = "interrupted"',
     'reason = "processExit"',
     'policy = "manual"',
@@ -75,10 +89,20 @@ RECOVERY_ORDER = (
     "self.append(thread_id, Entry(type=\"item\", parent_id=self.last_entry_id(thread_id), payload=payload))",
     "recovered_turns.add(affected_turn)",
     "for turn in turns:",
-    'if turn.get("status") in _TERMINAL:',
+    'status = turn.get("status")',
+    'activity = activities.get(turn["turnId"])',
+    "if not isinstance(status, str):",
+    'fields: dict[str, Any] = {"failureCode": "TURN_STATUS_INVALID"}',
+    "if activity is not None:",
+    'fields["completedAt"] = activity',
+    'self.record_turn(thread_id, turn["turnId"], "error", **fields)',
     "continue",
-    'if turn.get("status") == "running" or turn["turnId"] in recovered_turns:',
+    "if status in _TERMINAL:",
+    "continue",
+    'if status == "running" or turn["turnId"] in recovered_turns:',
     'fields: dict[str, Any] = {"recoveryReason": "processExit"}',
+    "if activity is not None:",
+    'fields["completedAt"] = activity',
     'self.record_turn(thread_id, turn["turnId"], "interrupted", **fields)',
 )
 
@@ -118,9 +142,13 @@ def _add_item(store: SessionStore, thread_id: str, *, timestamp: str | None = No
     store.append(thread_id, Entry(**fields))
 
 
-def _add_turn(store: SessionStore, thread_id: str, turn_id: str, status: str, timestamp: str) -> None:
-    store.append(thread_id, Entry(type="turn", parent_id=store.last_entry_id(thread_id),
-                                  timestamp=timestamp, payload={"turnId": turn_id, "status": status}))
+def _add_turn(store: SessionStore, thread_id: str, turn_id: str, status: object,
+              timestamp: str | None = None) -> None:
+    fields: dict = {"type": "turn", "parent_id": store.last_entry_id(thread_id),
+                    "payload": {"turnId": turn_id, "status": status}}
+    if timestamp is not None:
+        fields["timestamp"] = timestamp
+    store.append(thread_id, Entry(**fields))
 
 
 def _entries(store: SessionStore, thread_id: str) -> list[dict]:
@@ -167,14 +195,20 @@ def check_recovery() -> int:
     if recover.count("latest_phases") != 3:
         raise ValueError(f"{SESSION} 的启动恢复必须按最新阶段归并")
     checked += 1
-    if recover.count('"terminalStateRecovered"') != 1 or recover.count('"processExit"') != 2:
+    if recover.count('"terminalStateRecovered"') != 2 or recover.count('"processExit"') != 2:
         raise ValueError(f"{SESSION} 的启动恢复原因必须各按其位")
     checked += 1
     if recover.count("self.record_task_phase(") != 2:
         raise ValueError(f"{SESSION} 的启动恢复必须最多补两条阶段记录")
     checked += 1
-    if recover.count("self.record_turn(") != 1 or recover.count("self.append(") != 1:
-        raise ValueError(f"{SESSION} 的启动恢复必须各写一条回合与条目记录")
+    if recover.count("self.record_turn(") != 2 or recover.count("self.append(") != 1:
+        raise ValueError(f"{SESSION} 的启动恢复必须按分支各写一条回合记录，并写一条条目记录")
+    checked += 1
+    if recover.count('if not isinstance(status, str):') != 1:
+        raise ValueError(f"{SESSION} 的启动恢复必须显式隔离非字符串回合状态")
+    checked += 1
+    if recover.count("TURN_STATUS_INVALID") != 1:
+        raise ValueError(f"{SESSION} 的启动恢复必须使用固定错误终态码")
     checked += 1
     if "entries[-1]" in recover:
         raise ValueError(f"{SESSION} 的完成时间必须按回合归属，不能用整条线程的最后一条记录")
@@ -339,6 +373,130 @@ def check_recovery() -> int:
             checked += 1
         finally:
             store.close()
+    # 行为：非字符串状态按错误终态收尾、保留原记录，且不阻断排序靠后的健康会话。
+    invalid_statuses = (
+        ("列表", ["running"]),
+        ("对象", {"state": "running"}),
+        ("已完成对象", {"state": "completed"}),
+        ("数字", 7),
+        ("小数", 1.5),
+        ("布尔", True),
+        ("空值", None),
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            healthy = store.create("健康会话")["id"]
+            store.record_turn(healthy, "turn-healthy", "running")
+            invalid: list[tuple[str, str, str, dict]] = []
+            for index, (label, status) in enumerate(invalid_statuses):
+                thread_id = store.create(f"非字符串-{label}")["id"]
+                turn_id = f"turn-bad-{index}"
+                payload = {"turnId": turn_id, "status": status}
+                store.append(thread_id, Entry(type="turn", parent_id=store.last_entry_id(thread_id),
+                                              payload=payload))
+                invalid.append((label, thread_id, turn_id, payload))
+            missing = store.create("缺少状态")["id"]
+            missing_payload = {"turnId": "turn-missing"}
+            store.append(missing, Entry(type="turn", parent_id=store.last_entry_id(missing),
+                                        payload=missing_payload))
+            invalid.append(("缺失", missing, "turn-missing", missing_payload))
+            # 畸形回合遗留的运行中条目必须先结算，所属回合也不能因此被误改为 interrupted。
+            _, item_thread, item_turn, _ = invalid[1]
+            _add_item(store, item_thread, kind="toolCall", turnId=item_turn, status="running",
+                      executionState="queued", toolName="boss_hr_greet", toolArguments={})
+            _, phase_thread, phase_turn, _ = invalid[0]
+            store.record_task_phase(phase_thread, phase_turn, "model_request", "running")
+            # 固定排序：所有非字符串会话都排在健康会话之前。
+            for _, thread_id, _, _ in invalid:
+                os.utime(store.path_for(thread_id), (1_700_000_100, 1_700_000_100))
+            os.utime(store.path_for(healthy), (1_700_000_000, 1_700_000_000))
+            order = [thread["id"] for thread in store.list_threads(include_archived=True)]
+            _expect(order[-1], healthy, "畸形会话排序在健康会话之前")
+            checked += 1
+            store.recover()
+            for label, thread_id, turn_id, original_payload in invalid:
+                entries = _entries(store, thread_id)
+                records = [entry["payload"] for entry in entries
+                           if entry.get("type") == "turn"
+                           and entry["payload"].get("turnId") == turn_id]
+                if len(records) != 2 or records[0] != original_payload:
+                    raise ValueError(f"{label}状态原记录未保留：{records!r}")
+                checked += 1
+                _expect((records[-1].get("status"), records[-1].get("failureCode")),
+                        ("error", "TURN_STATUS_INVALID"), f"{label}状态错误终态")
+                checked += 1
+            _expect(_turns(_entries(store, item_thread))[-1],
+                    (item_turn, "error", None), "遗留条目所属回合不回写为中断")
+            checked += 1
+            _expect(_items(_entries(store, item_thread))[-1],
+                    ("failed", "not_executed", "SESSION_INTERRUPTED"), "非字符串回合条目结算")
+            checked += 1
+            _expect(_phases(_entries(store, phase_thread))[-1],
+                    ("finish", "error", "terminalStateRecovered", "closed"),
+                    "非字符串状态阶段收尾")
+            checked += 1
+            _expect(_turns(_entries(store, healthy))[-1],
+                    ("turn-healthy", "interrupted", "processExit"), "排序靠后的健康会话恢复")
+            checked += 1
+            _expect([turn["status"] for turn in store.list_turns(item_thread)["turns"]],
+                    ["error"], "非字符串状态索引投影")
+            checked += 1
+            before = {thread_id: len(_entries(store, thread_id))
+                      for _, thread_id, _, _ in invalid}
+            before[healthy] = len(_entries(store, healthy))
+            store.recover()
+            after = {thread_id: len(_entries(store, thread_id)) for thread_id in before}
+            _expect(after, before, "非字符串状态恢复幂等")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：ApplicationService 启动恢复容忍非字符串状态，且该回合不会被当作续接来源。
+    with tempfile.TemporaryDirectory() as temporary:
+        state = Path(temporary) / "state"
+        workspace = Path(temporary) / "workspace"
+        workspace.mkdir()
+        seed = SessionStore(state / "sessions")
+        try:
+            healthy = seed.create("服务健康会话")["id"]
+            seed.record_turn(healthy, "turn-healthy", "running")
+            broken = seed.create("服务畸形会话")["id"]
+            _add_turn(seed, broken, "turn-broken", {"state": "running"})
+            _add_item(seed, broken, kind="toolCall", turnId="turn-broken", status="running",
+                      executionState="queued", toolName="boss_hr_greet", toolArguments={})
+            os.utime(seed.path_for(healthy), (1_700_000_000, 1_700_000_000))
+            os.utime(seed.path_for(broken), (1_700_000_100, 1_700_000_100))
+        finally:
+            seed.close()
+        with patch.dict(os.environ, {}, clear=False):
+            for key in [key for key in os.environ
+                        if key.startswith(("BOSS_HARNESS_", "BOSS_CLI_"))]:
+                os.environ.pop(key, None)
+            server = JsonRpcServer()
+            server._out = io.StringIO()
+            service = ApplicationService(server, state, ModelConfig(provider="none", model="none"),
+                                         None, workspace=workspace)
+            try:
+                service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
+                                       "protocolVersion": "0.2.0"})
+                service.on_initialized(None)
+                _expect(len(service.on_thread_list({})["threads"]), 2,
+                        "ApplicationService 启动后列出两个会话")
+                checked += 1
+                _expect(_turns(_entries(service.sessions, broken))[-1],
+                        ("turn-broken", "error", None), "ApplicationService 非字符串状态")
+                checked += 1
+                _expect(_turns(_entries(service.sessions, healthy))[-1],
+                        ("turn-healthy", "interrupted", "processExit"),
+                        "ApplicationService 后续健康会话")
+                checked += 1
+                continuation = service.on_turn_continuation_read({
+                    "threadId": broken, "sourceTurnId": "turn-broken"})
+                _expect((continuation.get("eligible"), continuation.get("reasonCode")),
+                        (False, "CONTINUATION_NOT_INTERRUPTED"), "非字符串状态不可续接")
+                checked += 1
+            finally:
+                service.close()
     return checked
 
 
@@ -348,7 +506,7 @@ def main() -> int:
     except (ValueError, SyntaxError) as error:
         print(f"启动恢复核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"启动恢复一致：{checked} 项阶段收尾、条目结算与回合中断校验")
+    print(f"启动恢复一致：{checked} 项阶段收尾、条目结算、非字符串状态与回合中断校验")
     return 0
 
 

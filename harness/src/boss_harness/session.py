@@ -4036,8 +4036,15 @@ class SessionStore:
                 turn = turns_by_id.get(task_id)
                 if turn is None:
                     continue
-                if isinstance(turn.get("status"), str) and turn.get("status") in _TERMINAL:
-                    status = turn["status"]
+                turn_status = turn.get("status")
+                if not isinstance(turn_status, str):
+                    # 非字符串状态无法证明回合曾进入终态；与随后追加的错误终态一致，
+                    # 阶段按已恢复的终态错误关闭，不能呈现为可人工续接的中断。
+                    status = "error"
+                    reason = "terminalStateRecovered"
+                    policy = "closed"
+                elif turn_status in _TERMINAL:
+                    status = turn_status
                     reason = "terminalStateRecovered"
                     policy = "closed"
                 else:
@@ -4091,14 +4098,24 @@ class SessionStore:
                 if affected_turn:
                     recovered_turns.add(affected_turn)
             for turn in turns:
+                status = turn.get("status")
+                activity = activities.get(turn["turnId"])
+                if not isinstance(status, str):
+                    # 损坏或旧版写入的非字符串状态不能回退为 interrupted，否则会被
+                    # 续接预检当成可续接来源；原记录保留在只追加日志中供诊断，
+                    # 这里追加明确且不可续接的错误终态。
+                    fields: dict[str, Any] = {"failureCode": "TURN_STATUS_INVALID"}
+                    if activity is not None:
+                        fields["completedAt"] = activity
+                    self.record_turn(thread_id, turn["turnId"], "error", **fields)
+                    continue
                 # 已终态回合只结算遗留条目，不能改写状态：interrupted 是续接预检
                 # 唯一放行的状态，把 error / blocked / completed 改成它会让失败
                 # 回合看起来还可以续接，并丢掉原有的完成时间。
-                if turn.get("status") in _TERMINAL:
+                if status in _TERMINAL:
                     continue
-                if turn.get("status") == "running" or turn["turnId"] in recovered_turns:
+                if status == "running" or turn["turnId"] in recovered_turns:
                     fields: dict[str, Any] = {"recoveryReason": "processExit"}
-                    activity = activities.get(turn["turnId"])
                     if activity is not None:
                         fields["completedAt"] = activity
                     self.record_turn(thread_id, turn["turnId"], "interrupted", **fields)

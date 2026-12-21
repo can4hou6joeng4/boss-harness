@@ -1,3 +1,10 @@
+## 0.2.0-rc.1348 - 2026-12-21
+
+- 修复启动恢复遇到非字符串回合状态时中断整个恢复流程（[Issue #4796](https://github.com/can4hou6joeng4/boss-harness/issues/4796)）：恢复循环不再把列表、对象、数字、布尔、`null` 或缺失状态直接用于 `_TERMINAL` 集合判断；原记录保留在只追加日志中供诊断，并追加 `status="error"` / `failureCode="TURN_STATUS_INVALID"` 终态，阶段按 `error` / `terminalStateRecovered` / `closed` 收尾。畸形状态不会落入可续接的 `interrupted`，遗留运行中条目与审批仍按既有规则失效结算，排序靠后的健康会话继续恢复。
+- 回归与文档：`scripts/check_recovery.py` 扩至 122 项，加入全部非字符串类型、缺失状态、畸形会话排在健康会话之前、原记录保留、错误终态、阶段与条目收尾、索引投影、幂等，以及真实 `ApplicationService` 启动和 `turn/continuation/read` 拒绝续接的端到端回归；同步 `docs/TECHNICAL_REFERENCE.md`。README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_recovery.py`（122 项）、`scripts/check_application_continuation.py`（19 项结构 / 22 项行为）、`scripts/check_continuation.py`（189 项）、`scripts/check_application_turn.py`（34 项结构 / 22 项行为）、`scripts/check_turn_phase.py`（147 项）、`scripts/check_thread_page.py`（126 项）、`scripts/check_turn_page.py`（115 项）、`scripts/check_docs_links.py`、`scripts/check_versions.py`（`0.2.0rc1348`）与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时会话、合成损坏记录与离线服务实例，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1348` 和 Python `0.2.0rc1348`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1347 - 2026-12-21
 
 - 修复模型重试未识别标准 HTTP-date `Retry-After`（[Issue #4835](https://github.com/can4hou6joeng4/boss-harness/issues/4835)）：`retry_after_seconds()` 在既有非负秒数与 `Retry-After-Ms` 优先规则之后，严格解析 RFC 9110 的 IMF-fixdate、RFC 850 与 asctime 三种日期格式；日期按 UTC 计算，拒绝非 GMT、大小写错误、非法空白、畸形或越界日历值并回退指数退避，过去或当前时间归零，未来时间原样交给 `retry_delay()` 在超过 8 秒时停止自动重试。RFC 850 两位年份按当前世纪解释，未来超过 50 年时回拨一个世纪，已过去年份不得被推入未来；结果不包含原始响应头或异常文本。
