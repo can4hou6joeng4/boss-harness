@@ -1,3 +1,10 @@
+## 0.2.0-rc.1424 - 2026-12-21
+
+- 工作流引用的第三方 Actions 固定到完整 40 位 commit SHA（[Issue #4774](https://github.com/can4hou6joeng4/boss-harness/issues/4774)）：`.github/workflows/build.yml` 与 `.github/workflows/dependency-review.yml` 中的 `actions/checkout`、`actions/setup-node`、`actions/setup-python`、`actions/upload-artifact` 与 `actions/dependency-review-action` 此前使用可变主版本标签（如 `@v7`、`@v5`），上游移动标签后 CI 可能执行与审计不同的代码，缺少供应链可复现性。现在每个引用改用对应标签当前解析出的完整提交 SHA，并在行尾用 `# v<主版本>` 注释记录上游版本：`checkout@v7`→`3d3c42e`、`setup-node@v7`→`8fccf15`、`setup-python@v7`→`6d4fd22`、`upload-artifact@v7`→`cf430e0`、`dependency-review-action@v5`→`bbc44d1`（对应标签 `v5.0.1`）。仅替换引用，不改 Action 行为或步骤内容。
+- `scripts/check_workflows.py` 把原先要求 `@vN` 形式的断言改为要求 `@<40 位小写十六进制 SHA>` 加行尾版本注释：拒绝 `@vN`、`@main` / `@master` / `@HEAD` / `@refs/...` 等可变引用、短 SHA 与缺少版本注释的写法，同一工作流内重复 `action@引用` 只报一次，并覆盖 flow 步骤与带 / 不带注释的引用；新增合成工作流自检核对合法引用、可变标签 / `main` 回潮、短 SHA、缺少注释与 flow 步骤场景。`docs/TECHNICAL_REFERENCE.md`、`CONTRIBUTING.md` 与 `RELEASING.md` 同步描述 SHA 固定要求与解析方法；仓库级 `sha_pinning_required` 分支保护属远端管理员设置，不在本次改动范围。
+- 验证：`scripts/check_versions.py`、`scripts/check_workflows.py`、`scripts/check_ci_script_coverage.py`、`scripts/check_release_docs.py`、`scripts/check_docs_links.py`、`scripts/check_offline_checks.py` 与 `git diff origin/main --check` 通过；隔离变异探针临时把 `checkout` 改回 `@v7` 与删除版本注释后守卫按预期失败，恢复后重新通过。未执行 npm / PyPI 发布、tag、GitHub Release 或第三方社区发送。
+- 源码候选更新为 npm `0.2.0-rc.1424` 与 Python `0.2.0rc1424`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1423 - 2026-12-21
 
 - 持久化实际发出的模型请求快照并修正变换后指纹（[Issue #4792](https://github.com/can4hou6joeng4/boss-harness/issues/4792)）：此前 `ContextService.prepare()` 在 `context.py` 计算 `requestFingerprint`，而 `TurnRunner.run()` 先持久化 `context_budget`，之后 `request_policy.py` 的 `transform_context` 才裁剪历史单元、`check_model_request` 才写入任务身份；实测钩子丢弃首个历史单元后 provider 实际收到裁剪后的请求，但 `context_budget` 与 `model_usage` 仍记录变换前指纹，工具批次与续接校验继续复用旧指纹，且没有任何条目持久化实际发出的请求，排查钩子裁剪或技能/工作区说明变化时无法从日志重建现场。

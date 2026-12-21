@@ -63,6 +63,8 @@ rm -rf dist/python
 
 `requirements-release.txt` 固定 `build`、`pip`、`packaging`、`pyproject-hooks`、`hatchling` 以及 `anthropic` / `openai` 的完整解析闭包。必须使用 `--no-deps` 安装，避免 pip 自行解析未登记的传递依赖，再由 `pip check` 核对已安装发行版的依赖全部满足；`scripts/release_assets.py` 还会逐项验证固定版本满足 `harness/pyproject.toml` 的构建与运行时兼容范围，并遍历已安装包元数据确认所有适用依赖均已固定且版本兼容。构建必须配合 `--no-isolation`：否则 `build` 会在隔离环境中重新解析未固定的构建后端。CI 的 Source build 使用同一文件与命令，避免本地和远端各自解析出不同版本。
 
+发布链路上的第三方 Actions 同样固定到完整 40 位 commit SHA 并在行尾记录上游版本标签，避免上游移动可变标签后构建与审计执行不同代码；`scripts/check_workflows.py` 会拒绝可变引用与缺少版本注释的写法。仓库级 `sha_pinning_required` 分支保护与不可变 Release 属远端管理员设置，需另行授权。
+
 `git archive` 只包含提交中的已跟踪文件；不要直接从普通工作树构建发布资产，也不要给构建后端传入额外文件或目录。Source build 在 wheel / sdist 之后运行 `scripts/release_assets.py`，生成 `build-info.json` 与 `SHA256SUMS.txt`，并把整个目录作为 `python-dist` 工作流产物上传。本地复现使用同一入口，`--commit "$COMMIT"` 必须是构建输入的完整提交；在包含 `.git` 的 Git 仓库中脚本会用 `git rev-parse --verify` 确认该提交可解析，隔离归档目录则只校验格式。需要标明触发来源时传 `--source-ref`（例如 CI 的 `$GITHUB_REF`），否则清单不包含该字段：
 
 ```sh
