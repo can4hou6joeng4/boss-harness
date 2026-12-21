@@ -37,8 +37,8 @@ ENVIRONMENT_KEYS = (
     "BOSS_HARNESS_ATTACHMENT_MAX_OBJECTS", "BOSS_CLI_BIN", "BOSS_CLI_DATA_DIR",
     "BOSS_HARNESS_BROWSER_SOURCE", "BOSS_HARNESS_MODEL_CALLS_DISABLED",
 )
-EXPECTED_METHODS = 70
-EXPECTED_HANDLERS = 64
+EXPECTED_METHODS = 71
+EXPECTED_HANDLERS = 65
 INLINE_ROUTES = {"connection/read", "connection/check", "platform/login/start",
                  "platform/login/read", "platform/login/complete", "platform/login/cancel"}
 

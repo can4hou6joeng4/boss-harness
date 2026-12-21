@@ -36,6 +36,7 @@ MAIN_ONLY_METHODS = frozenset({
     "initialize", "initialized", "shutdown",
     "platform/login/start", "platform/login/read", "platform/login/complete", "platform/login/cancel",
     "thread/export", "context/compact", "attachment/add", "attachment/read",
+    "recovery/list",
 })
 # 协议保留但明确禁止重新暴露给渲染层的遗留方法。即使登记为非渲染层方法，也不得回到渲染层白名单。
 FORBIDDEN_RENDERER_METHODS = frozenset({

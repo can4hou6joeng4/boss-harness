@@ -42,6 +42,8 @@ from boss_harness.private_files import resolve_private_path
 from boss_harness.resources import AttachmentQuotaExceeded, AttachmentStore, SkillCatalog, ToolRegistry
 from boss_harness.queue_view import queue_view_record
 from boss_harness.request_identity import resolve_request, valid_client_id
+from boss_harness.recovery import (MAX_RECOVERY_CANDIDATES, begin_boot, mark_clean_exit,
+                                   read_decisions, record_decision)
 from boss_harness.request_policy import ModelRequestRejected, check_model_request, record_model_rejection
 from boss_harness.rpc import JsonRpcServer, RpcError
 from boss_harness.runtime import (MAX_QUEUE_INPUT_CHARS, PAUSE_REASON_COMPACTION_FAILED,
@@ -440,6 +442,11 @@ class ApplicationService:
             # 启动时刻是恢复的时间分界：此前写入的记录才属于上一个进程。
             started_at = time.time()
             self._restore_partial_streams()
+            # 启动恢复先登记本次启动为 dirty：紧接着的再次退出会被下次启动识别为
+            # 不稳定，用于崩溃—续跑循环保护。稳定标记只是提示，不改 recover() 收尾。
+            self._recovery_boot_id = uuid.uuid4().hex
+            self._recovery_boot = begin_boot(self.state_dir, boot_id=self._recovery_boot_id,
+                                             now=started_at)
             self.sessions.recover(started_at)
             self.queue = TurnQueue(self.sessions)
             self.queue.recover()
@@ -660,6 +667,7 @@ class ApplicationService:
             "thread/item/content/read": self.on_item_content_read,
             "turn/start": self.on_turn_start, "turn/continue": self.on_turn_continue,
             "turn/continuation/read": self.on_turn_continuation_read,
+            "recovery/list": self.on_recovery_list,
             "turn/interrupt": self.on_turn_interrupt,
             "turn/steer": self.on_turn_steer, "turn/read": self.on_turn_read,
             "task/read": self.on_task_read,
@@ -3763,6 +3771,93 @@ class ApplicationService:
                 result[key] = plan[key]
         return result
 
+    def _recovery_latest_interrupted_turn(self, thread_id: str) -> dict | None:
+        """返回当前分支末回合若为进程退出中断则给出其标识，否则 None。
+
+        只读取当前分支投影的最新回合：损坏会话、已归档、末回合非中断都没有候选，
+        读取失败按「无候选」处理，不让单个损坏会话阻断整份清单。
+        """
+        try:
+            with self.sessions._lock:
+                entries = self.sessions._active_entries(
+                    self.sessions.read_entries_snapshot(thread_id))
+            turns = self.sessions._turns(entries, thread_id)
+        except (OSError, ValueError):
+            return None
+        if not turns:
+            return None
+        latest = turns[-1]
+        if (latest.get("status") == "interrupted"
+                and latest.get("recoveryReason") == "processExit"
+                and isinstance(latest.get("turnId"), str)):
+            return {"turnId": latest["turnId"],
+                    "completedAt": latest.get("completedAt") if isinstance(latest.get("completedAt"), str) else None}
+        return None
+
+    def _record_recovery_decision(self, thread_id: str, source_turn_id: str, decision: str,
+                                   reason_code: str | None = None) -> None:
+        """把用户对某候选的确认 / 拒绝结果写进有界审计环；失败不影响主流程。"""
+        boot_id = getattr(self, "_recovery_boot_id", None)
+        if not isinstance(boot_id, str) or not boot_id:
+            return
+        try:
+            record_decision(self.state_dir,
+                            {"threadId": thread_id, "sourceTurnId": source_turn_id,
+                             "decision": decision, "reasonCode": reason_code},
+                            boot_id=boot_id, decided_at=time.time())
+        except (OSError, ValueError):
+            pass
+
+    def on_recovery_list(self, params: dict | None) -> dict:
+        """有界的「待确认恢复」清单：只读，不发起任何模型请求或工具。
+
+        候选只纳入上次进程退出导致 `interrupted` 的会话；每项复用既有
+        `turn/continuation/read` 的全部前置条件得到 eligible 与固定原因码。稳定
+        标记判定本次启动是否处于崩溃—续跑风险中；无论是否不稳定，`autoResumeAllowed`
+        恒为 False，续接仍只能由用户经 `turn/continue` 显式发起。回执只含会话标识、
+        标题、摘要状态与固定错误码，不含消息正文、工具参数、凭据或本机路径。
+        """
+        params = params or {}
+        if params:
+            raise ValueError("recovery/list 不接受参数")
+        boot = getattr(self, "_recovery_boot", None) or {}
+        unstable = bool(boot.get("unstableRestart"))
+        candidates: list[dict[str, Any]] = []
+        skipped = 0
+        for thread in self.sessions.list_threads(include_archived=False):
+            thread_id = thread.get("id")
+            if not isinstance(thread_id, str):
+                continue
+            latest = self._recovery_latest_interrupted_turn(thread_id)
+            if latest is None:
+                continue
+            if len(candidates) >= MAX_RECOVERY_CANDIDATES:
+                skipped += 1
+                continue
+            source_turn_id = latest["turnId"]
+            plan = self._turn_continuation_plan(thread_id, source_turn_id)
+            candidate: dict[str, Any] = {
+                "threadId": thread_id, "sourceTurnId": source_turn_id,
+                "eligible": bool(plan["eligible"]), "autoResumeAllowed": False,
+                "interruptedAt": latest["completedAt"]}
+            title = thread.get("title")
+            if isinstance(title, str) and title:
+                candidate["title"] = title
+            if plan["eligible"]:
+                candidate["boundary"] = plan.get("boundary")
+                candidate["completedToolCalls"] = plan.get("completedToolCalls")
+            else:
+                candidate["reasonCode"] = plan.get("reasonCode", "CONTINUATION_REJECTED")
+                candidate["reason"] = plan.get("reason", "中断回合当前不能续接。")
+            candidates.append(candidate)
+        decisions = read_decisions(self.state_dir)
+        boot_id = getattr(self, "_recovery_boot_id", None)
+        return {"bootId": boot_id if isinstance(boot_id, str) else None,
+                "unstable": unstable, "autoResumeAllowed": False,
+                "warning": CONTINUATION_WARNING,
+                "candidates": candidates, "truncated": skipped > 0,
+                "truncatedCount": skipped, "decisions": decisions}
+
     def _wait_for_turn_finalizer(self, thread_id: str) -> None:
         """Wait outside runtimes.lock until this thread's terminal tail is gone."""
         while True:
@@ -3815,11 +3910,15 @@ class ApplicationService:
                         if (len(matches) != 1 or matches[0].get("continuedFromTurnId") != source_turn_id):
                             raise RpcError(-32004, "续接编号与来源回合不一致。",
                                            {"code": "CONTINUATION_ID_CONFLICT"})
+                        self._record_recovery_decision(thread_id, source_turn_id, "continued")
                         return {"turnId": matches[0]["turnId"], "continuedFromTurnId": source_turn_id,
                                 "continuationId": continuation_id, "deduplicated": True}
 
                     plan = self._turn_continuation_plan(thread_id, source_turn_id)
                     if not plan["eligible"]:
+                        self._record_recovery_decision(
+                            thread_id, source_turn_id, "rejected",
+                            plan.get("reasonCode", "CONTINUATION_REJECTED"))
                         raise RpcError(-32004, plan.get("reason", "中断回合当前不能续接。"),
                                        {"code": plan.get("reasonCode", "CONTINUATION_REJECTED"),
                                         "threadId": thread_id, "sourceTurnId": source_turn_id})
@@ -3929,6 +4028,7 @@ class ApplicationService:
                     except Exception:
                         pass
             raise
+        self._record_recovery_decision(thread_id, source_turn_id, "continued")
         return {"turnId": job["turnId"], "continuedFromTurnId": source_turn_id,
                 "continuationId": continuation_id}
 
@@ -5118,6 +5218,12 @@ class ApplicationService:
         self.lifecycle_hooks.close(deadline)
         self.snapshots.close(deadline=deadline)
         self._close_application_resources_if_idle(deadline)
+        # 干净收尾后清除稳定标记：下次启动据此判断上次进程是否稳定运行过。
+        # best-effort：写失败不影响已完成的关闭，最坏情况是下次启动多判一次不稳定。
+        try:
+            mark_clean_exit(self.state_dir)
+        except (OSError, ValueError):
+            pass
 
     def serve_forever(self) -> None:
         try:
