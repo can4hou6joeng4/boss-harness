@@ -46,9 +46,12 @@ ADD_ORDER = (
     "if not isinstance(path, str) or not path:",
     'raise ValueError("path 必须是工作区内的文本文件")',
     "source = _resolved_or_absolute(self.allowed_root / path)",
-    "if (not source.is_relative_to(self.allowed_root) or source.suffix.lower() not in self.EXTENSIONS",
-    'or any(p in {".git", "node_modules", ".venv", ".boss-cli", ".boss-harness"} or p.startswith(".env")',
-    "for p in source.relative_to(self.allowed_root).parts)):",
+    "relative = (source.relative_to(self.allowed_root)",
+    "if source.is_relative_to(self.allowed_root) else None)",
+    "if (relative is None or source.suffix.casefold() not in self.EXTENSIONS",
+    'or any(p in {".git", "node_modules", ".venv", ".boss-cli", ".boss-harness"}',
+    'or p.startswith(".env")',
+    "for p in (part.casefold() for part in relative.parts))):",
     'raise ValueError("附件必须是工作区内支持的文本文件")',
     'descriptor = os.open(source, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))',
     'raise ValueError("附件必须是工作区内可读取的普通文本文件") from None',
@@ -207,11 +210,14 @@ def check_attachment_add() -> int:
     if add.count("source.is_relative_to(self.allowed_root)") != 1:
         raise ValueError(f"{RESOURCES} 的附件路径必须限定在允许根下")
     checked += 1
-    if add.count("source.suffix.lower() not in self.EXTENSIONS") != 1:
+    if add.count("source.suffix.casefold() not in self.EXTENSIONS") != 1:
         raise ValueError(f"{RESOURCES} 的附件后缀必须匹配固定扩展名集合")
     checked += 1
     if add.count('p.startswith(".env")') != 1:
         raise ValueError(f"{RESOURCES} 的附件路径必须拒绝环境文件")
+    checked += 1
+    if add.count("part.casefold() for part in relative.parts") != 1:
+        raise ValueError(f"{RESOURCES} 的保留路径段必须按 casefold 归一后比较")
     checked += 1
     if "O_NOFOLLOW" not in add or "O_NONBLOCK" not in add:
         raise ValueError(f"{RESOURCES} 的附件必须非阻塞且不跟随符号链接打开")
@@ -507,6 +513,36 @@ def _behavior_checks() -> int:
         (workspace / ".env.txt").write_text("SECRET=1", encoding="utf-8")
         checked += _expect_error(lambda: store.add("thread-1", ".env.txt"),
                                  message_workspace, ".env 前缀")
+        # 保留目录、环境文件与后缀的大小写无关变体必须同样拒绝（casefold 归一）。
+        # 本地磁盘可能大小写不敏感，无法并存 .git/.GIT 等真实目录；这里为每个
+        # 保留段建唯一真实目录，再用各种大小写变体路径断言拒绝，直接验证
+        # 字符串层 casefold 归一而非文件系统行为，判定与磁盘大小写策略无关。
+        casefold_reserve_cases = (
+            (".git", (".GIT", ".Git", ".gIt")),
+            ("node_modules", ("NODE_MODULES", "Node_Modules", "nODE_modules")),
+            (".venv", (".VENV", ".Venv", ".vEnv")),
+            (".boss-cli", (".BOSS-CLI", ".Boss-Cli", ".BOSS-cli")),
+            (".boss-harness", (".BOSS-HARNESS", ".Boss-Harness", ".BOSS-harness")),
+        )
+        for reserved, variants in casefold_reserve_cases:
+            directory = "casefold-" + reserved.strip(".")
+            (workspace / directory).mkdir()
+            (workspace / directory / "sample.txt").write_text("x", encoding="utf-8")
+            for variant in variants:
+                checked += _expect_error(
+                    lambda variant=variant, directory=directory: store.add(
+                        "thread-1", f"{variant}/{directory}/sample.txt"),
+                    message_workspace, f"{reserved} 大小写变体 {variant}")
+        env_case_variants = (".ENV", ".Env.TXT", ".env.LOCAL", ".eNv.md", ".ENV.LOCAL")
+        for name in env_case_variants:
+            if not (workspace / name).exists():
+                (workspace / name).write_text("SECRET=1", encoding="utf-8")
+            checked += _expect_error(lambda name=name: store.add("thread-1", name),
+                                     message_workspace, f".env 大小写变体 {name}")
+        # 大写扩展名与保留段无关，按 casefold 归一后仍应正常读取。
+        (workspace / "UPPER.TXT").write_text("hello", encoding="utf-8")
+        checked += _expect_value(store.add("thread-1", "UPPER.TXT")["bytes"], 5,
+                                 "大写后缀可读取")
         checked += _expect_error(lambda: store.add("thread-1", "missing.txt"),
                                  message_readable, "缺失文件")
         (workspace / "folder.txt").mkdir()

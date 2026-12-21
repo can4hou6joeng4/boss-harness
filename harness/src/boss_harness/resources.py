@@ -1088,9 +1088,12 @@ class AttachmentStore:
         if not isinstance(path, str) or not path:
             raise ValueError("path 必须是工作区内的文本文件")
         source = _resolved_or_absolute(self.allowed_root / path)
-        if (not source.is_relative_to(self.allowed_root) or source.suffix.lower() not in self.EXTENSIONS
-                or any(p in {".git", "node_modules", ".venv", ".boss-cli", ".boss-harness"} or p.startswith(".env")
-                       for p in source.relative_to(self.allowed_root).parts)):
+        relative = (source.relative_to(self.allowed_root)
+                    if source.is_relative_to(self.allowed_root) else None)
+        if (relative is None or source.suffix.casefold() not in self.EXTENSIONS
+                or any(p in {".git", "node_modules", ".venv", ".boss-cli", ".boss-harness"}
+                       or p.startswith(".env")
+                       for p in (part.casefold() for part in relative.parts))):
             raise ValueError("附件必须是工作区内支持的文本文件")
         # 工作区文件可能来自外部仓库：目录、FIFO 与设备文件同样能匹配扩展名。
         # 非阻塞打开避免 FIFO 卡住单线程派发，再按描述符确认是普通文件。

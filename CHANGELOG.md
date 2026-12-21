@@ -1,3 +1,10 @@
+## 0.2.0-rc.1406 - 2026-12-21
+
+- 附件保留目录与 `.env` 过滤改为大小写无关（[Issue #4766](https://github.com/can4hou6joeng4/boss-harness/issues/4766)）：`AttachmentStore.add` 此前用原始路径段与字面保留集合比较、`.env` 前缀用大小写敏感的 `startswith`，`.GIT`、`NODE_MODULES`、`.VENV`、`.BOSS-CLI`、`.BOSS-HARNESS` 及 `.ENV`、`.Env` 等大小写变体可绕过边界写入附件存储。现在先算出相对允许根的路径（越界即 `None` 直接拒绝），保留路径段逐个按 `casefold` 归一后再比较，`.env` 前缀判定同样作用于归一后的段，后缀匹配由 `.lower()` 改为同等口径的 `.casefold()`；判定为纯字符串归一，不依赖文件系统大小写策略，macOS / Linux 结果一致，拒绝文案保持不变。
+- 回归与文档：`scripts/check_attachment_add.py` 的 `ADD_ORDER` 与静态守卫同步为 casefold 新口径，并新增保留目录、`.env` 前缀与后缀的大小写无关变体拒绝用例及大写扩展名正向用例；`docs/TECHNICAL_REFERENCE.md` 的 `check_attachment_add.py` 段落改述为「后缀按大小写无关匹配、路径段按 casefold 归一」并按实际运行更新行为场景计数。
+- 验证：`scripts/check_versions.py`、`scripts/check_attachment_add.py`、`scripts/check_attachments.py`、`scripts/check_attachment_read.py`、`scripts/check_docs_links.py`、`scripts/check_offline_checks.py` 与 `git diff origin/main --check` 全部通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时工作区与合成会话，未调用真实模型、招聘 CLI 或招聘平台，未执行 npm / PyPI 发布、tag、GitHub Release 或第三方社区发送。
+- 源码候选更新为 npm `0.2.0-rc.1406` 和 Python `0.2.0rc1406`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1405 - 2026-12-21
 
 - 修复错误终态丢失 provider 已上报用量（[Issue #4836](https://github.com/can4hou6joeng4/boss-harness/issues/4836)）：两家模型 provider 在拒答、上下文窗口超限、`content_filter`、未知停止原因、坏工具参数、未关闭工具参数、`response.failed` 等错误终态上，统一通过 `StreamEvent.message` 携带空块、`stop_reason="error"` 的终态消息与已上报 `Usage`；正常 `done` 路径复用同一用量映射，缺失用量保持 `None`，不伪造为 `0`，显式零、负数与溢出哨兵等既有异常值语义保持原样。`TurnRunner._stream_round` 只将错误终态消息作为用量来源，绝不赋给 `assistant`，因此响应块不落历史、不生成工具批次、不调用 handler；同时写入 `model_error` 与 `model_usage`，错误终态 `eligible=false`、`stopReason="error"`，裸错误不新增 `model_usage`，`CONTEXT_OVERFLOW` 恢复资格与中断 / 输出后失败语义保持不变；上下文压缩摘要流同步保存错误终态 usage 到 `context_summary_usage`。
