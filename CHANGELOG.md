@@ -1,3 +1,10 @@
+## 0.2.0-rc.1346 - 2026-12-21
+
+- 修复 rc.1345 后独立复核发现的 Markdown 导出转义边界（[Issue #4937](https://github.com/can4hou6joeng4/boss-harness/issues/4937)）：`_inline_text()` 现在把 `&`、`<`、`>` 单次编码为 HTML 实体 `&amp;`、`&lt;`、`&gt;`，避免反斜杠保护的尖括号在部分 GFM 自动链接组合中被重新解释为标签定界符；Markdown 行内代码改走共享 `_single_line_text()`，把 C0/C1 控制字符与 U+2028/U+2029 一并归一为空格；多字段行与分支摘要问题列表在字段间加入实际空白，避免裸 URL 的 GFM 自动链接吞掉后续行内代码起始定界符；工具参数不再按 `[已省略]` 内容前缀跳过转义，省略说明与真实字符串统一按 JSON 字符串表示后再经 Markdown / HTML 各自转义。HTML / JSON 字段结构、业务权限与普通文本可见语义不变。
+- 回归与文档：`scripts/check_export_markdown.py` 扩至 236 项，加入实体单次编码、字面实体保留、URL 与控制字符组合、`_inline_code` 控制字符归一、URL 后接行内代码的空白边界、默认与明文工具参数的真实 `export_thread()` 端到端回归，以及压缩摘要单测和模型标识、线程标题的端到端回归；同步模型尝试、队列与端到端期望。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_export_markdown.py`（236 项）、`scripts/check_export_html.py`（121 项）、`scripts/check_export_json.py`（79 项）、`scripts/check_export_privacy.py`（458 项）、`scripts/check_export_write.py`（64 项）、`scripts/check_export_timestamps.py`（80 项）、`scripts/check_versions.py`（`0.2.0rc1346`）、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用合成文本、临时目录、真实 SQLite 会话存储与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1346` 和 Python `0.2.0rc1346`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1345 - 2026-12-21
 
 - 修复 Markdown 导出中自动压缩模型标识未转义（[Issue #4776](https://github.com/can4hou6joeng4/boss-harness/issues/4776)）：`_render_unit()` 现在对 `_compaction_facts()` 返回的每个事实逐项应用 `_inline_text()`，模型标识中的 Markdown 链接、反引号、换行、C0/C1 控制字符、U+2028/U+2029 与原生 HTML 不再拆行或形成主动内容，普通模型名保持原样；`_compaction_facts()` 继续返回原始事实，队列路径维持自身单次转义，HTML 回合头与 JSON 导出不变，压缩策略与真实配置未改动。`_inline_text()` 同时把剩余控制字符归一为空格，保证单行元数据不因控制字符破坏 Markdown 结构。

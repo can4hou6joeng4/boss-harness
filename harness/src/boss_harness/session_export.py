@@ -587,12 +587,14 @@ def _code_text(value: Any) -> str:
 
 
 # 正文里的行内 Markdown 定界符：链接、图片、原生 HTML、强调、删除线与表格单元。
+# 尖括号与 & 使用 HTML 实体，避免 GFM 自动链接吞掉反斜杠后重新解释标签。
 _INLINE_ESCAPES = str.maketrans({
     "\\": "\\\\",
     "[": "\\[",
     "]": "\\]",
-    "<": "\\<",
-    ">": "\\>",
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
     "*": "\\*",
     "_": "\\_",
     "~": "\\~",
@@ -603,12 +605,17 @@ _SINGLE_LINE_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 def _inline_text(value: Any) -> str:
     """Escape inline Markdown delimiters in a single line of platform/user-supplied text."""
-    return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value)).translate(_INLINE_ESCAPES)
+    return _single_line_text(value).translate(_INLINE_ESCAPES)
+
+
+def _single_line_text(value: Any) -> str:
+    """Normalise code text to one printable line shared by Markdown inline forms."""
+    return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value))
 
 
 def _inline_code(value: Any) -> str:
-    """A code span that cannot be broken by backticks or line breaks in platform-supplied text."""
-    return "`" + _code_text(value) + "`"
+    """A code span that cannot be broken by backticks, line breaks or control separators."""
+    return "`" + _single_line_text(value) + "`"
 
 
 def _duration_text(ms: int) -> str:
@@ -1234,7 +1241,7 @@ def _render_unit(unit: dict, view_log: bool) -> str:
             meta.extend(_inline_text(fact) for fact in _compaction_facts(unit["compactionPolicy"]))
         if unit["skillIds"]:
             meta.append("本回合技能：" + "、".join(_inline_code(item) for item in unit["skillIds"]))
-        lines.append("- " + "；".join(meta))
+        lines.append("- " + "； ".join(meta))
         lines.append(f"- 用量（provider 上报，不估算、不计价）：{unit['usageLabel']}")
         return "\n".join(lines)
     if kind == "userInput":
@@ -1281,10 +1288,9 @@ def _render_unit(unit: dict, view_log: bool) -> str:
             lines.append("- 来源：" + "；".join(f"{key}={_inline_text(value)}"
                                               for key, value in unit["source"].items()))
         if unit["arguments"]:
-            lines.append("- 参数：" + "，".join(f"{_inline_text(key)}={_inline_text(json.dumps(value, ensure_ascii=False))}"
-                                              if not (isinstance(value, str) and value.startswith(OMITTED))
-                                              else f"{_inline_text(key)}={value}"
-                                              for key, value in unit["arguments"].items()))
+            lines.append("- 参数：" + "，".join(
+                f"{_inline_text(key)}={_inline_text(json.dumps(value, ensure_ascii=False))}"
+                for key, value in unit["arguments"].items()))
         result = unit["result"]
         if result is None:
             lines.append("- 结果：无（未执行或尚未返回）")
@@ -1320,7 +1326,7 @@ def _render_unit(unit: dict, view_log: bool) -> str:
         usage = _model_attempt_usage_facts(unit.get("usage"))
         if usage:
             facts.append("用量：" + _inline_text("；".join(usage)))
-        lines.append("- " + "；".join(facts))
+        lines.append("- " + "； ".join(facts))
         return "\n".join(lines)
     if kind in {"branchSummary", "compactionSummary"}:
         extra = ""
@@ -1409,7 +1415,7 @@ def _render_queue_markdown(queue: dict) -> str:
         facts = _queue_facts(item, code=True)
         if facts:
             # 各项已在 _queue_facts 中中和；整行再中和会把行内代码的反引号替换掉。
-            parts += ["- " + "；".join(facts), ""]
+            parts += ["- " + "； ".join(facts), ""]
         parts += [_fence(item["input"] or "（空）"), ""]
     return "\n".join(parts).rstrip()
 
@@ -1458,7 +1464,7 @@ def _render_markdown(meta: dict, units: list[tuple[str, dict]], counts: dict, to
     if meta.get("orphanEntries"):
         footer.append(f"\n另有 {meta['orphanEntries']:,} 个条目无法归属到任何回合（记录不完整），未导出。")
     if meta.get("branchSummaryIssueCount"):
-        listed = "；".join(
+        listed = "； ".join(
             (_inline_code(issue["entryId"]) if issue["entryId"] else "缺少条目 id")
             + f"（{_inline_text(issue['reason'])}）"
             for issue in meta.get("branchSummaryIssues") or [])
@@ -1633,8 +1639,8 @@ def _render_unit_html(unit: dict) -> str:
             parts.append("<li>来源：" + "；".join(f"{_h(key)}={_h(value)}" for key, value in unit["source"].items())
                          + "</li>")
         if unit["arguments"]:
-            shown = "，".join(f"{_h(key)}={_h(json.dumps(value, ensure_ascii=False))}" if not (
-                isinstance(value, str) and value.startswith(OMITTED)) else f"{_h(key)}={_h(value)}"
+            shown = "，".join(
+                f"{_h(key)}={_h(json.dumps(value, ensure_ascii=False))}"
                 for key, value in unit["arguments"].items())
             parts.append(f"<li>参数：{shown}</li>")
         result = unit["result"]
