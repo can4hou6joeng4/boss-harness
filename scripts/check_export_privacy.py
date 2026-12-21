@@ -685,6 +685,49 @@ def _behavior_checks() -> int:
         f"__zp_token={SECRET_MARK}; x=1", "招聘 Cookie")
     checked += _expect_value(redactor.counts["secrets"], 2, "招聘 Cookie 计数")
 
+    # JSON 键值形式的平台凭据（#4748）：双引号、单引号、冒号分隔与可选空白都要脱敏。
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('{"wt2":"S3CRETVALUE12345","__zp_stoken__":"ZPTOKEN12345"}'),
+        f'{{"wt2":"{SECRET_MARK}","__zp_stoken__":"{SECRET_MARK}"}}', "招聘凭据 JSON 双引号")
+    checked += _expect_value(redactor.counts["secrets"], 2, "招聘凭据 JSON 双引号计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive("{'wt2':'SQVAL1234567'}"),
+        f"{{'wt2':'{SECRET_MARK}'}}", "招聘凭据 JSON 单引号")
+    checked += _expect_value(redactor.counts["secrets"], 1, "招聘凭据 JSON 单引号计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('{"wbg": "SPACEDVAL123", "bst":"Y"}'),
+        f'{{"wbg": "{SECRET_MARK}", "bst":"{SECRET_MARK}"}}', "招聘凭据 冒号与空白")
+    checked += _expect_value(redactor.counts["secrets"], 2, "招聘凭据 冒号与空白计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('{"wt2":"a\\"b"}'),
+        f'{{"wt2":"{SECRET_MARK}"}}', "招聘凭据 转义引号值")
+    checked += _expect_value(redactor.counts["secrets"], 1, "招聘凭据 转义引号值计数")
+
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('{"wbg":"w"} 后记'),
+        f'{{"wbg":"{SECRET_MARK}"}} 后记', "招聘凭据 引号值后正文保留")
+    checked += _expect_value(redactor.counts["secrets"], 1, "招聘凭据 引号值后正文保留计数")
+
+    # 反例：普通 JSON 字段名不得被平台凭据规则误伤，正文里的关键词不带分隔符也不脱敏。
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive('{"note":"hello world","keyword":"python"}'),
+        '{"note":"hello world","keyword":"python"}', "普通 JSON 不误伤")
+    checked += _expect_value(redactor.counts["secrets"], 0, "普通 JSON 不计数")
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.sensitive("the wbg is not a credential here"),
+        "the wbg is not a credential here", "正文关键词不误伤")
+    checked += _expect_value(redactor.counts["secrets"], 0, "正文关键词不计数")
+
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
         redactor.sensitive("value " + "A1" * 20 + " end"),
@@ -1468,6 +1511,39 @@ def _export_thread_checks() -> int:
         checked += _expect_value(
             page["content"].startswith("<!doctype html>"), True, "HTML 声明")
         checked += _expect_value(_tree_snapshot(root), before, "导出只读")
+    # JSON 形式的平台凭据（#4748）在三种默认导出格式中都不落原值、计数递增。
+    with tempfile.TemporaryDirectory() as directory:
+        json_cred_id = "S3CRETVALUE12345"
+        zp_token_value = "ZPTOKEN12345"
+        store = SessionStore(Path(directory) / "sessions")
+        json_cred_thread = store.create("JSON 凭据探针")["id"]
+        json_cred_text = (
+            f'请求头 {{\"wt2\":\"{json_cred_id}\",\"__zp_stoken__\":\"{zp_token_value}\"}} 已发出'
+        )
+        store.append(json_cred_thread, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(json_cred_thread, Entry(
+            type="item", id="item-cred",
+            payload={"kind": "userMessage", "turnId": "turn-1", "text": json_cred_text}))
+        before_cred = _tree_snapshot(Path(directory))
+        for fmt in ("markdown", "json", "html"):
+            exported = export_thread(
+                store, json_cred_thread, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=MIN_EXPORT_BYTES, server_version=version)
+            visible = (unescape(exported["content"]) if fmt == "html"
+                       else exported["content"])
+            counted = (json.loads(exported["content"])["redaction"]["counts"]
+                       if fmt == "json" else exported["redactions"])
+            checked += _expect_value(
+                (json_cred_id in visible, zp_token_value in visible,
+                 visible.count(SECRET_MARK)),
+                (False, False, 2 if fmt != "json" else 3),
+                f"JSON 凭据不落原值（{fmt}）")
+            # 条目正文与渲染前的元数据兜底各脱敏一次，两个凭据各计 2 处。
+            checked += _expect_value(
+                counted["secrets"], 4, f"JSON 凭据计数（{fmt}）")
+        checked += _expect_value(_tree_snapshot(Path(directory)), before_cred,
+                                 "JSON 凭据导出只读")
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         tail_id = store.create("尾段脱敏")["id"]

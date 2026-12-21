@@ -90,7 +90,18 @@ _TOKEN_PATTERNS = (
         r"|(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]\)]|$|\n))"
         r"|([^\n]+))"
     ),
-    re.compile(r"(?i)(?<![A-Za-z0-9_])(__zp_[a-z_]*|wt2|zp_token|bst|wbg)=[^;\s]+"),
+    # 平台 Cookie 凭据（wt2 / __zp_* / zp_token / bst / wbg）。等号形式与 JSON 键值形式都要覆盖：
+    # 键名可被单 / 双引号包裹（`"wt2": "…"`、`'wt2': '…'`），分隔符允许 `=` 或 `:` 与可选空白；
+    # 值可为双 / 单引号串（闭合引号后只剩 JSON 结构符或行尾时按引号串替换、保留引号）
+    # 或裸 token（到分号或空白为止）。引号 / 冒号分支沿用 _TOKEN_PATTERNS[1] 的写法。
+    re.compile(
+        r"(?i)(?<![A-Za-z0-9_])"
+        r"(__zp_[a-z_]*|wt2|zp_token|bst|wbg)(?![A-Za-z0-9_])"
+        r"([\"']?\s*[=:]\s*)"
+        r"(?:(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]]|$|\n))"
+        r"|(')((?:[^'\\\n]|\\.)*)'(?=[ \t]*(?:[,}\]]|$|\n))"
+        r"|([^;\s]+))"
+    ),
     re.compile(r"(?<![A-Za-z0-9_])(?=[A-Za-z0-9_+=/-]*[0-9])(?=[A-Za-z0-9_+=/-]*[A-Za-z])[A-Za-z0-9_+=/-]{40,}"),
 )
 
@@ -99,6 +110,14 @@ def _redact_header_value(match: re.Match[str], mark: str) -> str:
     """按匹配分支替换头部值：引号串保留引号，其余整行替换。"""
     quote = match.group(3) or match.group(5) or ""
     return f"{match.group(1)}{match.group(2)}{quote}{mark}{quote}"
+
+
+def _redact_platform_credential(match: re.Match[str], mark: str) -> str:
+    """按匹配分支替换平台 Cookie 凭据：引号值保留引号，等号 / 冒号形式保留分隔符。"""
+    quote = match.group(3) or match.group(5) or ""
+    if quote:
+        return f"{match.group(1)}{match.group(2)}{quote}{mark}{quote}"
+    return f"{match.group(1)}={mark}"
 
 
 # Vendor key prefixes (case-insensitive) and RFC 3986 userinfo, neither of which the
@@ -481,7 +500,8 @@ class Redactor:
         text = self._sub(_TOKEN_PATTERNS[0], SECRET_MARK, text, "secrets")
         text = self._sub(_TOKEN_PATTERNS[1],
                          lambda m: _redact_header_value(m, SECRET_MARK), text, "secrets")
-        text = self._sub(_TOKEN_PATTERNS[2], lambda m: m.group(1) + "=" + SECRET_MARK, text, "secrets")
+        text = self._sub(_TOKEN_PATTERNS[2],
+                         lambda m: _redact_platform_credential(m, SECRET_MARK), text, "secrets")
         text = self._sub(_KEY_PATTERN, SECRET_MARK, text, "secrets")
         text = self._sub(_URL_USERINFO, lambda m: m.group(1) + SECRET_MARK + "@", text, "secrets")
         text = self._redact_environment(text)
