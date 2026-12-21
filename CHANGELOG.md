@@ -1,3 +1,12 @@
+## 0.2.0-rc.1431 - 2026-12-21
+
+- 默认导出对含空格、中文与花括号切分的本机路径做有界归并脱敏（[Issue #4775](https://github.com/can4hou6joeng4/boss-harness/issues/4775)）：此前路径匹配在空格、花括号等位置截断后，只有自带分隔符、形似文件名或 ASCII 大写开头的后续 token 才会并入脱敏，`/Users/x/my secret folder/candidates.csv`、`/Users/x/我的 私密 文件夹/secret.txt`、`/Users/x/project{secret}/resume.pdf` 与 Windows 对应形式都会把尾段目录与文件名留在导出里，而脱敏计数仍记 1 处，与导出承诺不一致。
+- 归并语义：初始匹配在空白处截断后，向前看本行有界尾窗；若窗口内存在以路径分隔符或形似 `name.ext` 的最终文件名收尾的证据 token，说明切分点之间都是同一条路径的目录词，从匹配末尾继续有界吞并空白后的 token 直到抵达证据处；换行后的内容属于另一条路径或正文，不参与本行归并。普通正文（`/Users/unknown/Job search notes`）、无路径证据的 `{secret}` 模板与 `/help`、`1/2`、`and/or` 类斜杠词不被吞并；既有 `_continues_path` 三证据、引号路径、撇号边界、标记尾段失败关闭与计数口径不变，凭据规则、`includeToolResults` 口径与导出写盘边界不变。
+- 回归与文档：`scripts/check_export_privacy.py` 新增切分路径行为对照（POSIX 空格 / 中文 / 花括号、Windows 空格、带前后文变体、不泄漏尾段）与无证据正文反例，并用临时 `SessionStore` 在 Markdown / JSON / HTML 三种默认导出端到端核对完整脱敏与普通正文保留；`docs/TECHNICAL_REFERENCE.md` 同步小节说明与检查计数（总项数 518）。README 保持稳定事实，不追加版本更新说明。
+- 验证：`scripts/check_export_privacy.py`（518 项）、`check_export_write.py`、`check_export_html.py`、`check_export_markdown.py`、`check_export_json.py`、`check_export_timestamps.py`、`check_export_defaults.py`、`check_export_receipt.py`、`check_export_save_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_offline_checks.py` 与 `git diff origin/main --check` 全部通过；隔离变异探针确认移除归并调用后新用例转红。纯导出脱敏改动，未调用真实模型、招聘 CLI 或招聘平台，未执行 npm / PyPI 发布、tag、GitHub Release 或第三方社区发送。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。
+- 源码候选更新为 npm `0.2.0-rc.1431` 和 Python `0.2.0rc1431`。合入时候选号按当时 main 顺延。本条是源码候选准备记录，不代表已发布。
+
+
 ## 0.2.0-rc.1430 - 2026-12-21
 
 - 加速源码覆盖扫描（[Issue #4779](https://github.com/can4hou6joeng4/boss-harness/issues/4779)）：`scripts/check_source_coverage.py` 此前对约 6.5MB 的检查脚本语料为每个模块名各执行一次整段正则搜索（约 300 次全量扫描），本机全量耗时中位数约 13 秒，是 Source build 中最重的单个检查之一。新增 `_bounded_find`：用 `str.find` 循环加前后字符集合判定，等价替代 `(?<![A-Za-z0-9_.-])name(?![A-Za-z0-9_])` 与 Python stem 的 `(?<![A-Za-z0-9_-])stem(?![A-Za-z0-9_])` 两类正则；保留 `_mentioned` 与 `_python_mentioned` 的全部边界语义（点分模块路径、短名不宽松匹配、前后缀相近不算覆盖），不引入缓存文件、外部服务或网络请求，不改覆盖判定语义。

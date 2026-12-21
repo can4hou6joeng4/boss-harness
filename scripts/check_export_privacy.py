@@ -999,6 +999,39 @@ def _behavior_checks() -> int:
         redactor.sensitive("/Users/unknown/Job search notes"),
         f"{PATH_MARK} search notes", "正文不吞并")
 
+    # #4775：含空格、中文与花括号切分的整段路径以文件名收尾时完整脱敏。
+    rewound_paths = (
+        "/Users/x/my secret folder/candidates.csv",
+        "/Users/x/我的 私密 文件夹/secret.txt",
+        "/Users/x/project{secret}/resume.pdf",
+        "C:\\Users\\x\\my secret folder\\candidates.csv",
+        "附件在 /Users/x/my secret folder/candidates.csv 里",
+        "/Users/x/我的 私密 文件夹/secret.txt 附件",
+    )
+    rewound_outputs = tuple(
+        (lambda r: r.sensitive(text))(Redactor(secrets=[], paths=[]))
+        for text in rewound_paths)
+    checked += _expect_value(
+        rewound_outputs,
+        (PATH_MARK, PATH_MARK, PATH_MARK, PATH_MARK,
+         f"附件在 {PATH_MARK} 里", f"{PATH_MARK} 附件"),
+        "切分路径整段脱敏")
+    checked += _expect_value(
+        any("secret folder" in output or "私密" in output or "secret}" in output
+            for output in rewound_outputs),
+        False, "切分路径不泄漏尾段")
+
+    # #4775 反例：无路径收尾证据的普通正文不被过度吞并。
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        (redactor.sensitive("见 /Users/x/my 的说明"),
+         redactor.sensitive("/Users/x/my secret 已确认"),
+         redactor.sensitive("目录 /tmp/a 里的文件"),
+         redactor.sensitive("使用 {secret} 变量保存配置")),
+        (f"见 {PATH_MARK} 的说明", f"{PATH_MARK} secret 已确认",
+         f"目录 {PATH_MARK} 里的文件", "使用 {secret} 变量保存配置"),
+        "无证据正文不吞并")
+
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
         redactor.sensitive("配置见/etc。"), f"配置见{PATH_MARK}。", "单段根路径")
@@ -2364,6 +2397,51 @@ def _export_thread_checks() -> int:
                 (any(plaintext in exported["content"] for plaintext in nested_plaintexts),
                  SECRET_MARK in exported["content"]),
                 (False, True), f"嵌套敏感键三格式导出不留明文（{fmt}）")
+    # #4775：含空格、中文与花括号切分的整段路径在三种默认导出中完整脱敏。
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        rewound_id = store.create("切分路径导出")["id"]
+        rewound_lines = [
+            "posix_space: /Users/x/my secret folder/candidates.csv",
+            "posix_chinese: /Users/x/我的 私密 文件夹/secret.txt",
+            "posix_brace: /Users/x/project{secret}/resume.pdf",
+            "win_space: C:\\Users\\x\\my secret folder\\candidates.csv",
+            "context_posix: 附件在 /Users/x/my secret folder/candidates.csv 里",
+            "context_chinese: /Users/x/我的 私密 文件夹/secret.txt 附件",
+            "plain_counter: /Users/unknown/Job search notes",
+        ]
+        store.append(rewound_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(rewound_id, Entry(
+            type="item", id="item-rewound",
+            payload={"kind": "userMessage", "turnId": "turn-1",
+                     "text": "\n".join(rewound_lines)}))
+        rewound_exports = {
+            fmt: export_thread(
+                store, rewound_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+            for fmt in ("markdown", "json", "html")
+        }
+        rewound_leaks = ("my secret folder", "candidates.csv", "私密 文件夹",
+                         "secret.txt", "project{secret}", "resume.pdf",
+                         "my secret folder\\candidates.csv")
+        for fmt, exported in rewound_exports.items():
+            visible = (unescape(exported["content"]) if fmt == "html"
+                       else exported["content"])
+            if fmt == "json":
+                visible = json.loads(exported["content"])["turns"][0]["entries"][0]["text"]
+            checked += _expect_value(
+                any(leak in visible for leak in rewound_leaks),
+                False, f"切分路径三格式不泄漏尾段（{fmt}）")
+            checked += _expect_value(
+                (f"posix_space: {PATH_MARK}" in visible,
+                 f"posix_chinese: {PATH_MARK}" in visible,
+                 f"posix_brace: {PATH_MARK}" in visible,
+                 f"win_space: {PATH_MARK}" in visible,
+                 f"context_posix: 附件在 {PATH_MARK} 里" in visible,
+                 f"context_chinese: {PATH_MARK} 附件" in visible,
+                 f"plain_counter: {PATH_MARK} search notes" in visible),
+                (True,) * 7, f"切分路径三格式完整脱敏（{fmt}）")
     return checked
 
 
