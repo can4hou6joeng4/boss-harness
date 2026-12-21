@@ -48,8 +48,9 @@ EXPORT_FRAGMENTS = (
     r'    "\\": "\\\\",',
     r'    "[": "\\[",',
     r'    "]": "\\]",',
-    r'    "<": "\\<",',
-    r'    ">": "\\>",',
+    r'    "&": "&amp;",',
+    r'    "<": "&lt;",',
+    r'    ">": "&gt;",',
     r'    "*": "\\*",',
     r'    "_": "\\_",',
     r'    "~": "\\~",',
@@ -57,10 +58,13 @@ EXPORT_FRAGMENTS = (
     '_SINGLE_LINE_CONTROLS = re.compile(r"[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]")',
     "def _inline_text(value: Any) -> str:",
     '"""Escape inline Markdown delimiters in a single line of platform/user-supplied text."""',
-    'return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value)).translate(_INLINE_ESCAPES)',
+    'return _single_line_text(value).translate(_INLINE_ESCAPES)',
+    "def _single_line_text(value: Any) -> str:",
+    '"""Normalise code text to one printable line shared by Markdown inline forms."""',
+    'return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value))',
     "def _inline_code(value: Any) -> str:",
-    '"""A code span that cannot be broken by backticks or line breaks in platform-supplied text."""',
-    'return "`" + _code_text(value) + "`"',
+    '"""A code span that cannot be broken by backticks, line breaks or control separators."""',
+    'return "`" + _single_line_text(value) + "`"',
     "def _fence(text: str, language: str = \"text\") -> str:",
     'longest = max((len(run) for run in re.findall(r"`+|~+", text)), default=0)',
     'marker = "`" * max(3, longest + 1)',
@@ -124,6 +128,8 @@ EXPORT_FRAGMENTS = (
     'facts.append("失败码：" + (_inline_code(item["failureCode"]) if code else str(item["failureCode"])))',
     'values = [_inline_code(value) if code else value for value in item["skillIds"]]',
     "facts.extend(_inline_text(fact) if code else fact",
+    '"； ".join(meta)',
+    '"； ".join(facts)',
     'parts += [_fence(item["input"] or "（空）"), ""]',
 )
 LABEL_FRAGMENTS = (
@@ -191,10 +197,13 @@ def _behavior_checks() -> int:
     checked += _expect_value(_inline_text("a`b\nc"), "a'b c", "行内先归一")
     checked += _expect_value(_inline_text("\\"), "\\\\", "反斜杠转义")
     checked += _expect_value(
-        _inline_text("[]<>*_~|"), "\\[\\]\\<\\>\\*\\_\\~\\|", "行内定界符")
+        _inline_text("[]<>*_~|"), "\\[\\]&lt;&gt;\\*\\_\\~\\|", "行内定界符")
     checked += _expect_value(
         _inline_text("a`b\r\nc[*]_~|<>"),
-        "a'b  c\\[\\*\\]\\_\\~\\|\\<\\>", "行内组合")
+        "a'b  c\\[\\*\\]\\_\\~\\|&lt;&gt;", "行内组合")
+    checked += _expect_value(
+        _inline_text("& < > &lt;script&gt;"),
+        "&amp; &lt; &gt; &amp;lt;script&amp;gt;", "实体字符只编码一次")
     checked += _expect_value(
         _inline_text("a\x00b\x07c\x1bd\x7fd\x85e\u2028f\u2029g\t"),
         "a b c d d e f g ", "行内控制字符归一")
@@ -203,6 +212,11 @@ def _behavior_checks() -> int:
 
     checked += _expect_value(_inline_code("a`b\nc"), "`a'b c`", "行内代码归一")
     checked += _expect_value(_inline_code("a*b"), "`a*b`", "行内代码不转义")
+    checked += _expect_value(
+        _inline_code("a\x00b\x07c\x1bd\x7fd\x85e\u2028f\u2029g\t"),
+        "`a b c d d e f g `", "行内代码控制字符归一")
+    checked += _expect_value(
+        _inline_code("a*b[]\\<tag>&"), "`a*b[]\\<tag>&`", "行内代码不套用正文转义")
     checked += _expect_value(_inline_code(None), "`None`", "行内代码空值")
 
     checked += _expect_value(_fence("abc"), "```text\nabc\n```", "默认围栏")
@@ -214,6 +228,8 @@ def _behavior_checks() -> int:
         _fence("````\n~~~~"), "`````text\n````\n~~~~\n`````", "混合围栏取最长")
     checked += _expect_value(_fence(""), "```text\n\n```", "空正文围栏")
     checked += _expect_value(_fence("a\nb"), "```text\na\nb\n```", "围栏保留换行")
+    checked += _export_tool_argument_markdown_checks()
+    checked += _branch_summary_issue_markdown_checks()
     checked += _label_checks()
     checked += _notice_checks()
     checked += _model_attempt_checks()
@@ -296,9 +312,9 @@ def _model_attempt_checks() -> int:
         "### 模型尝试 2 · 错误（Harness 审计投影，非模型输出）" in rendered,
         True, "模型尝试标题")
     checked += _expect_value(
-        "- 模型：openai / gpt\\*model；已观测输出：是；停止原因：`error`；"
-        "耗时：2 秒（1500 毫秒）；助手条目：`item-1`；全局事件：`event-2`；"
-        "请求指纹：`" + "a" * 64 + "`；错误：失败 \\<tag\\> \\*x\\*；"
+        "- 模型：openai / gpt\\*model； 已观测输出：是； 停止原因：`error`；"
+        " 耗时：2 秒（1500 毫秒）； 助手条目：`item-1`； 全局事件：`event-2`； "
+        "请求指纹：`" + "a" * 64 + "`； 错误：失败 &lt;tag&gt; \\*x\\*； "
         "用量：输入 1,234 token；输出 56 token；缓存读取 0 token；缓存写入 2 token" in rendered,
         True, "模型尝试事实与转义")
     checked += _expect_value(
@@ -340,6 +356,25 @@ def _turn_checks() -> int:
         "## 回合 1,001 · `turn-1001` · 已完成" in rendered, True, "四位回合标题")
     checked += _expect_value(
         "## 回合 1001 ·" in rendered, False, "四位回合标题不再裸写")
+    hostile = {**turn(7)[1], "turnId": "turn-7\x00\u2028## 伪造"}
+    hostile_rendered = _render_unit(hostile, False)
+    hostile_lines = hostile_rendered.splitlines()
+    checked += _expect_value(
+        (hostile_lines[0], len(hostile_lines), "\x00" in hostile_rendered,
+         "\u2028" in hostile_rendered),
+        ("## 回合 7 · `turn-7  ## 伪造` · 已完成", 4, False, False),
+        "行内代码控制字符不破坏回合标题")
+    url_turn = {
+        **turn(8)[1], "model": "https://x.test/",
+        "skillIds": ["<img src=x onerror=alert(1)>"],
+    }
+    url_rendered = _render_unit(url_turn, True)
+    url_meta = next(
+        (line for line in url_rendered.splitlines() if line.startswith("- 开始：")), "")
+    checked += _expect_value(
+        "https://x.test/； 在当前分支：是； 本回合技能：`<img src=x onerror=alert(1)>`"
+        in url_meta,
+        True, "自动链接前的实际空白保护后续行内代码")
     return checked
 
 
@@ -359,13 +394,14 @@ def _compaction_markdown_checks() -> int:
     }
     rendered = _render_unit(unit, False)
     meta_line = next((line for line in rendered.splitlines() if line.startswith("- 开始：")), "")
-    expected = "摘要线路：openai / \\<img/src=x/onerror=alert(1)\\>\\[x\\](https://e.test)'id' next "
+    expected = (
+        "摘要线路：openai / &lt;img/src=x/onerror=alert(1)&gt;"
+        "\\[x\\](https://e.test)'id' next ")
     checked += _expect_value(expected in meta_line, True, "自动压缩模型标识单行转义")
     checked += _expect_value(
         ("\x00" in rendered, "`id`" in rendered, "[x](" in rendered,
-         rendered.count("<") != rendered.count("\\<"),
-         rendered.count(">") != rendered.count("\\>")),
-        (False, False, False, False, False), "自动压缩模型标识不含主动内容")
+         "<" in meta_line, ">" in meta_line, "&amp;" in meta_line),
+        (False, False, False, False, False, False), "自动压缩模型标识不含主动内容")
     checked += _expect_value(
         len(rendered.splitlines()), 4, "自动压缩模型标识不拆行")
     normal = {**unit, "compactionPolicy": {"provider": "openai", "model": "gpt-5.2"}}
@@ -381,7 +417,7 @@ def _compaction_markdown_checks() -> int:
         "autoCompaction": {"model": "<img>[x]"},
     }
     checked += _expect_value(
-        _queue_facts(queue_item, code=True)[-1], "摘要线路：— / \\<img\\>\\[x\\]",
+        _queue_facts(queue_item, code=True)[-1], "摘要线路：— / &lt;img&gt;\\[x\\]",
         "队列路径只转义一次")
     queue = {
         "totalItems": 2,
@@ -394,13 +430,24 @@ def _compaction_markdown_checks() -> int:
     }
     queue_text = _render_queue_markdown(queue)
     expected_queue = (
-        "- 失败码：`TURN_START_FAILED`；技能：`skill_a`；"
-        "摘要线路：openai / \\<img\\>\\[x\\]'id'")
+        "- 失败码：`TURN_START_FAILED`； 技能：`skill_a`； "
+        "摘要线路：openai / &lt;img&gt;\\[x\\]'id'")
     checked += _expect_value(expected_queue in queue_text, True, "队列完整渲染只转义一次")
     checked += _expect_value(
         ("失败码：'TURN_START_FAILED'" in queue_text, "技能：'skill_a'" in queue_text,
-         "摘要线路：openai / \\\\<img\\>" in queue_text, "queued body" in queue_text),
-        (False, False, False, True), "队列完整渲染不二次转义且保留输入")
+         "&amp;lt;" in queue_text, "&amp;gt;" in queue_text, "queued body" in queue_text),
+        (False, False, False, False, True), "队列完整渲染不二次转义且保留输入")
+    url_unit = {**unit, "compactionPolicy": {
+        "provider": "openai",
+        "model": "https://x.test/<img\x07src=x\x07onerror=alert(1)\x07alt=x>",
+    }}
+    url_rendered = _render_unit(url_unit, False)
+    url_meta = next(
+        (line for line in url_rendered.splitlines() if line.startswith("- 开始：")), "")
+    checked += _expect_value(
+        ("摘要线路：openai / https://x.test/&lt;img src=x onerror=alert(1) alt=x&gt;"
+         in url_meta, "<" in url_meta, ">" in url_meta, "&amp;" in url_meta),
+        (True, False, False, False), "URL 前缀与控制字符归一后仍为实体文本")
     unit_before, policy_before, queue_before = deepcopy(unit), deepcopy(policy), deepcopy(queue)
     checked += _expect_value(
         (_render_unit(unit, False), unit == unit_before, policy == policy_before),
@@ -414,11 +461,12 @@ def _compaction_markdown_checks() -> int:
 def _export_compaction_markdown_checks() -> int:
     checked = 0
     hostile = '<img/src=x/onerror=alert(1)>[x](https://e.test)`id`\x07'
+    hostile_title = "https://x.test/<img\x07src=x\x07onerror=alert(1)\x07alt=x>"
     with tempfile.TemporaryDirectory() as directory, patch.dict(
         os.environ, {"HOME": directory}, clear=True
     ):
         store = SessionStore(Path(directory) / "sessions")
-        thread_id = store.create("压缩元数据导出")["id"]
+        thread_id = store.create(hostile_title)["id"]
         store.append(thread_id, Entry(type="turn", payload={
             "turnId": "turn-1", "status": "completed", "provider": "openai", "model": "gpt-5.2",
             "compactionPolicy": {
@@ -434,19 +482,86 @@ def _export_compaction_markdown_checks() -> int:
             store, thread_id, branch=False, fmt="markdown", include_tool_results=False,
             max_bytes=MIN_EXPORT_BYTES, server_version="0.0.0-check")
         content = document["content"]
-        expected = "摘要线路：openai / \\<img/src=x/onerror=alert(1)\\>\\[x\\](https://e.test)'id' "
+        expected = (
+            "摘要线路：openai / &lt;img/src=x/onerror=alert(1)&gt;"
+            "\\[x\\](https://e.test)'id' ")
         turn_meta = "\n".join(
             line for line in content.splitlines() if line.startswith("- 开始："))
         checked += _expect_value(expected in content, True, "真实导出压缩模型转义")
         checked += _expect_value(
             ("\x07" in content, "[x](https://e.test)" in content,
-             turn_meta.count("<") != turn_meta.count("\\<"),
-             turn_meta.count(">") != turn_meta.count("\\>")),
-            (False, False, False, False), "真实导出压缩模型无主动内容")
+             "<" in turn_meta, ">" in turn_meta, "&amp;" in turn_meta),
+            (False, False, False, False, False), "真实导出压缩模型无主动内容")
         checked += _expect_value(
             "摘要线路：openai / gpt-5.2-mini" in content, True, "真实导出普通模型保持原样")
+        title_line = next(
+            (line for line in content.splitlines() if line.startswith("- 会话：")), "")
+        checked += _expect_value(
+            ("标题：https://x.test/&lt;img src=x onerror=alert(1) alt=x&gt;" in title_line,
+             "<" in title_line, ">" in title_line, "&amp;" in title_line),
+            (True, False, False, False), "真实导出标题实体编码")
         checked += _expect_value(content.count("\n## 回合 "), 2, "真实导出回合结构保持")
     return checked
+
+
+def _export_tool_argument_markdown_checks() -> int:
+    checked = 0
+    hostile_value = "[已省略]\n## 回合 77 <img src=x onerror=alert(1)>"
+    arguments = {
+        "query": "normal",
+        "note": hostile_value,
+        "unsafe": {
+            "<img src=x onerror=alert(1)>": "v",
+            "line\n## 回合 77": "x",
+        },
+    }
+    with tempfile.TemporaryDirectory() as directory, patch.dict(
+        os.environ, {"HOME": directory}, clear=True
+    ):
+        store = SessionStore(Path(directory) / "sessions")
+        thread_id = store.create("参数导出")["id"]
+        store.append(thread_id, Entry(type="turn", payload={
+            "turnId": "turn-1", "status": "completed", "provider": "openai", "model": "gpt-5.2",
+        }))
+        store.append(thread_id, Entry(type="item", id="tool-1", payload={
+            "kind": "toolCall", "turnId": "turn-1", "toolName": "boss_status",
+            "status": "completed", "toolArguments": arguments,
+        }))
+        for include in (False, True):
+            document = export_thread(
+                store, thread_id, branch=False, fmt="markdown", include_tool_results=include,
+                max_bytes=MIN_EXPORT_BYTES, server_version="0.0.0-check")
+            content = document["content"]
+            checked += _expect_value(
+                ("<img" in content, "\n## 回合 77" in content,
+                 content.count("\n## 回合 ") == 1, "参数：" in content,
+                 "&lt;img src=x onerror=alert(1)&gt;" in content, 'query="normal"' in content,
+                 "\\[已省略\\]（文本 " in content,
+                 "\\[已省略\\]（对象（字段：" in content),
+                (False, False, True, True, True, True, not include, not include),
+                f"真实导出工具参数安全（include={include}）")
+    return checked
+
+
+def _branch_summary_issue_markdown_checks() -> int:
+    meta = {
+        "view": "branch", "toolResults": "omitted", "threadId": "thread-1", "title": "会话标题",
+        "exportedAt": "2026-01-01T00:00:00Z", "serverVersion": "0.0.0-check",
+        "protocolVersion": "0.2.0", "turnCount": 0,
+        "usage": {"source": "provider", "totals": {"requests": 0},
+                  "summaryTasks": {"requests": 0}, "summaryJobs": [], "summaryJobCount": 0},
+        "branchSummaryIssueCount": 2,
+        "branchSummaryIssues": [
+            {"entryId": "first", "reason": "https://x.test/"},
+            {"entryId": "<img src=x onerror=alert(1)>", "reason": "second"},
+        ],
+    }
+    rendered = _render_markdown(
+        meta, [], {"secrets": 0, "environment": 0, "paths": 0, "personalInfo": 0},
+        0, 4096, {"totalItems": 0, "items": []})
+    return _expect_value(
+        "（https://x.test/）； `<img src=x onerror=alert(1)>`（second）" in rendered,
+        True, "分支摘要问题列表保持自动链接与行内代码边界")
 
 
 def _label_checks() -> int:
@@ -517,12 +632,17 @@ def check_export_markdown() -> int:
             "def _code_text(value: Any) -> str:",
             'return str(value).replace("`", "\'").replace("\\r", " ").replace("\\n", " ")',
             "_INLINE_ESCAPES = str.maketrans({",
+            r'    "&": "&amp;",',
+            r'    "<": "&lt;",',
+            r'    ">": "&gt;",',
             r'    "|": "\\|",',
             r'_SINGLE_LINE_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")',
             "def _inline_text(value: Any) -> str:",
-            'return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value)).translate(_INLINE_ESCAPES)',
+            'return _single_line_text(value).translate(_INLINE_ESCAPES)',
+            "def _single_line_text(value: Any) -> str:",
+            'return _SINGLE_LINE_CONTROLS.sub(" ", _code_text(value))',
             "def _inline_code(value: Any) -> str:",
-            'return "`" + _code_text(value) + "`"',
+            'return "`" + _single_line_text(value) + "`"',
             "def _fence(text: str, language: str = \"text\") -> str:",
             'longest = max((len(run) for run in re.findall(r"`+|~+", text)), default=0)',
             'marker = "`" * max(3, longest + 1)',
@@ -576,7 +696,7 @@ def check_export_markdown() -> int:
             'parts += [f"- 共 {queue[\'totalItems\']:,} 个未形成回合的队列项，最多列出 {len(items):,} 个（暂停项优先）。", ""]',
             'parts += [f"### {_queue_heading(item)}", ""]',
             "facts = _queue_facts(item, code=True)",
-            'parts += ["- " + "；".join(facts), ""]',
+            'parts += ["- " + "； ".join(facts), ""]',
             'parts += [_fence(item["input"] or "（空）"), ""]',
         ),
         export,
@@ -586,7 +706,7 @@ def check_export_markdown() -> int:
     # 行内代码不得改用会插入反斜杠的正文转义。
     for forbidden in ('marker = "```"', 'marker = "~~~"', 'return "```" +', "_inline_text(_fence",
                       '_inline_text(unit["text"]', 'return "`" + _inline_text(value) + "`"',
-                      "## 回合 {unit['index']} ·"):
+                      "## 回合 {unit['index']} ·", "startswith(OMITTED)"):
         if forbidden in export:
             raise ValueError(f"{EXPORT} 的 Markdown 渲染不得包含 {forbidden}")
     return checked + _behavior_checks()
