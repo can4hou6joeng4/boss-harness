@@ -1,3 +1,9 @@
+## 0.2.0-rc.1425 - 2026-12-21
+
+- 将模型与用量核心检查纳入 Python 跨版本矩阵（[Issue #4750](https://github.com/can4hou6joeng4/boss-harness/issues/4750)）：`.github/workflows/build.yml` 的 `python-matrix` 作业新增 `check_model_types.py`、`check_usage.py`、`check_errors.py`、`check_capabilities.py` 四个步骤，使超长十进制用量、模型错误分类与容量配置回归能在 3.10–3.14 全版本暴露。`scripts/check_workflows.py` 新增矩阵必需检查守卫：解析矩阵作业的检查步骤清单，断言四个脚本都在且未被注释掉，缺失任一项时失败；合成工作流自检从 4 项增至 7 项。四个脚本不依赖 3.12 特有语法或 `tomllib`，已在本机 Python 3.12 跑通；跨版本行为由 PR 的 GitHub CI 矩阵验收。`docs/TECHNICAL_REFERENCE.md` 同步自检计数与守卫说明。
+- 验证：`check_workflows`（矩阵 7 项、发布工具链 137 项）、`check_ci_script_coverage`、`check_docs_links`、`check_offline_checks`、`check_model_types`、`check_usage`、`check_errors`、`check_capabilities` 全部通过；变异探针临时注释掉 `check_errors.py` 后守卫按预期报错，恢复后重新通过。
+- 源码候选更新为 npm `0.2.0-rc.1425` 与 Python `0.2.0rc1425`。本条为源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1424 - 2026-12-21
 
 - 工作流引用的第三方 Actions 固定到完整 40 位 commit SHA（[Issue #4774](https://github.com/can4hou6joeng4/boss-harness/issues/4774)）：`.github/workflows/build.yml` 与 `.github/workflows/dependency-review.yml` 中的 `actions/checkout`、`actions/setup-node`、`actions/setup-python`、`actions/upload-artifact` 与 `actions/dependency-review-action` 此前使用可变主版本标签（如 `@v7`、`@v5`），上游移动标签后 CI 可能执行与审计不同的代码，缺少供应链可复现性。现在每个引用改用对应标签当前解析出的完整提交 SHA，并在行尾用 `# v<主版本>` 注释记录上游版本：`checkout@v7`→`3d3c42e`、`setup-node@v7`→`8fccf15`、`setup-python@v7`→`6d4fd22`、`upload-artifact@v7`→`cf430e0`、`dependency-review-action@v5`→`bbc44d1`（对应标签 `v5.0.1`）。仅替换引用，不改 Action 行为或步骤内容。

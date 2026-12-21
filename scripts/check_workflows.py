@@ -21,6 +21,12 @@ JOB = re.compile(r"(?m)^  ([A-Za-z0-9_-]+):\s*$")
 TIMEOUT = re.compile(r"(?m)^    timeout-minutes:\s*([1-9]\d*)\s*$")
 MATRIX_JOB = "python-matrix"
 TOMLIB_IMPORT = re.compile(r"(?m)^(?:from tomllib import|import tomllib)\b")
+MATRIX_REQUIRED_CHECKS: tuple[str, ...] = (
+    "check_model_types.py",
+    "check_usage.py",
+    "check_errors.py",
+    "check_capabilities.py",
+)
 AUDIT_COMMANDS = (
     "npm audit --audit-level=moderate --omit=dev",
     "npm audit --audit-level=critical",
@@ -2526,6 +2532,36 @@ def _matrix_problems(workflows: list[str], sources: dict[str, str]) -> list[str]
     return found
 
 
+
+
+def _matrix_required_problems(workflows: list[str]) -> list[str]:
+    """矩阵作业必须包含 MATRIX_REQUIRED_CHECKS 列出的全部检查脚本。"""
+    found: list[str] = []
+    for text in workflows:
+        heading = re.search(r"(?m)^jobs:\s*$", text)
+        if heading is None:
+            continue
+        jobs_text = text[heading.end():]
+        jobs = list(JOB.finditer(jobs_text))
+        for index, job in enumerate(jobs):
+            if job.group(1) != MATRIX_JOB:
+                continue
+            end = jobs[index + 1].start() if index + 1 < len(jobs) else len(jobs_text)
+            matrix_text = jobs_text[job.end():end]
+            referenced: set[str] = set()
+            for line in matrix_text.splitlines():
+                stripped = line.lstrip()
+                if stripped.startswith("#"):
+                    continue
+                referenced.update(CHECK_SCRIPT.findall(line))
+            for script in MATRIX_REQUIRED_CHECKS:
+                if script not in referenced:
+                    found.append(
+                        f"{MATRIX_JOB} 缺少必需检查 {script}"
+                    )
+    return found
+
+
 def _expect_value(actual, expected, label: str) -> int:
     if actual != expected:
         raise ValueError(f"CI 工作流安全配置变化 {label}：期望 {expected!r}，实际 {actual!r}")
@@ -2558,7 +2594,40 @@ def _matrix_self_check() -> int:
     checked += _expect_value(len(_matrix_problems([ghost], sources)), 1, "矩阵内未知脚本")
     outside = workflow.replace("scripts/check_versions.py", "scripts/check_ghost.py")
     checked += _expect_value(len(_matrix_problems([outside], sources)), 0, "矩阵外未知脚本")
+    # 矩阵必需检查守卫自检
+    required_workflow = (
+        "jobs:\n"
+        "  build:\n"
+        "    steps:\n"
+        "      - name: Verify versions\n"
+        "        run: python scripts/check_versions.py\n"
+        "  python-matrix:\n"
+        "    steps:\n"
+        "      - name: Verify model types\n"
+        "        run: python scripts/check_model_types.py\n"
+        "      - name: Verify usage\n"
+        "        run: python scripts/check_usage.py\n"
+        "      - name: Verify errors\n"
+        "        run: python scripts/check_errors.py\n"
+        "      - name: Verify capabilities\n"
+        "        run: python scripts/check_capabilities.py\n"
+    )
+    checked += _expect_value(len(_matrix_required_problems([required_workflow])), 0, "矩阵必需检查齐全")
+    incomplete = required_workflow.replace(
+        "      - name: Verify errors\n"
+        "        run: python scripts/check_errors.py\n",
+        "",
+    )
+    checked += _expect_value(len(_matrix_required_problems([incomplete])), 1, "矩阵必需检查缺失一项")
+    commented_out = required_workflow.replace(
+        "      - name: Verify capabilities\n"
+        "        run: python scripts/check_capabilities.py\n",
+        "      # - name: Verify capabilities\n"
+        "      #   run: python scripts/check_capabilities.py\n",
+    )
+    checked += _expect_value(len(_matrix_required_problems([commented_out])), 1, "矩阵必需检查被注释")
     return checked
+
 
 
 def _truthy_flag(value: str | None) -> bool:
@@ -3252,6 +3321,9 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
     matrix = _matrix_problems(combined, sources)
     if matrix:
         raise ValueError("工作流矩阵兼容不一致：" + "；".join(matrix))
+    matrix_required = _matrix_required_problems(combined)
+    if matrix_required:
+        raise ValueError("工作流矩阵必需检查缺失：" + "；".join(matrix_required))
     if not any(path.name == "build.yml" for path in paths):
         raise ValueError("缺少 .github/workflows/build.yml")
     for path, text in workflow_texts:

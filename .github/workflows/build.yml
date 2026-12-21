@@ -912,5 +912,13 @@ jobs:
         run: python scripts/check_issue_forms.py
       - name: Verify status page stability
         run: python scripts/check_status_stability.py
+      - name: Verify model type contracts
+        run: python scripts/check_model_types.py
+      - name: Verify usage boundaries
+        run: python scripts/check_usage.py
+      - name: Verify model error classification
+        run: python scripts/check_errors.py
+      - name: Verify model capability catalog
+        run: python scripts/check_capabilities.py
       - name: Compile kernel and scripts
         run: python -m compileall -q harness/src scripts
