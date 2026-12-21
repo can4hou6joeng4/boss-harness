@@ -27,6 +27,8 @@ DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_MAX_TOKENS = 64000
 DEFAULT_MODEL_REQUEST_TIMEOUT_SECONDS = 600
 MAX_MODEL_REQUEST_TIMEOUT_SECONDS = 3600
+DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS = 120
+MAX_MODEL_STREAM_STALL_TIMEOUT_SECONDS = 3600
 _MAX_BASE_URL = 2048
 
 _FIRST_PARTY_HOST = "api.anthropic.com"
@@ -239,6 +241,8 @@ class ModelConfig:
     #: openai 线路的 bearer 凭据，用 Secret 包装：repr 脱敏，且不可 JSON 序列化。
     api_key: Secret | None = None
     request_timeout_seconds: int = DEFAULT_MODEL_REQUEST_TIMEOUT_SECONDS
+    #: 流式请求的停滞时限：连续这段时间没有任何流事件即判停滞，与总时限分开。
+    stream_stall_timeout: int = DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS
     #: Anthropic 线路是否为回合请求设置提示缓存断点；其他线路不读取。
     prompt_cache: bool = True
 
@@ -345,6 +349,7 @@ def resolve_config(
         model=_configured_model(env, "BOSS_HARNESS_MODEL", "BOSS_HARNESS_ANTHROPIC_MODEL") or DEFAULT_MODEL,
         max_tokens=_max_tokens(env),
         request_timeout_seconds=_request_timeout_seconds(env),
+        stream_stall_timeout=_stream_stall_timeout(env),
         effort=(env.get("BOSS_HARNESS_EFFORT") or "").strip() or None,
         thinking=thinking,
         base_url=base_url,
@@ -388,6 +393,7 @@ def _openai_config(env: Mapping[str, str]) -> ModelConfig:
         model=model,
         max_tokens=_max_tokens(env),
         request_timeout_seconds=_request_timeout_seconds(env),
+        stream_stall_timeout=_stream_stall_timeout(env),
         effort=effort,
         base_url=base_url,
         api_key=Secret(raw_key),
@@ -446,6 +452,22 @@ def _request_timeout_seconds(env: Mapping[str, str]) -> int:
         raise ModelConfigError("MODEL_REQUEST_TIMEOUT_INVALID") from None
     if not 1 <= seconds <= MAX_MODEL_REQUEST_TIMEOUT_SECONDS:
         raise ModelConfigError("MODEL_REQUEST_TIMEOUT_INVALID")
+    return seconds
+
+
+def _stream_stall_timeout(env: Mapping[str, str]) -> int:
+    """停滞时限：未设置或纯空白取默认；其余须为 1–3600 的 ASCII 十进制整数，错误不回显原文。"""
+    raw = (env.get("BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS") or "").strip()
+    if not raw:
+        return DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS
+    if _ASCII_INT.fullmatch(raw) is None:
+        raise ModelConfigError("MODEL_STREAM_STALL_TIMEOUT_INVALID")
+    try:
+        seconds = int(raw)
+    except ValueError:
+        raise ModelConfigError("MODEL_STREAM_STALL_TIMEOUT_INVALID") from None
+    if not 1 <= seconds <= MAX_MODEL_STREAM_STALL_TIMEOUT_SECONDS:
+        raise ModelConfigError("MODEL_STREAM_STALL_TIMEOUT_INVALID")
     return seconds
 
 

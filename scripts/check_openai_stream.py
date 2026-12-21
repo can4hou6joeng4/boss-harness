@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 from pathlib import Path
 import sys
@@ -39,7 +40,10 @@ except ModuleNotFoundError:
     sys.modules["openai"] = _sdk_stub
 
 from boss_harness.models import openai_responses  # noqa: E402
-from boss_harness.models import ModelConfig  # noqa: E402
+from boss_harness.models.provider import (  # noqa: E402
+    DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS,
+    ModelConfig,
+)
 from boss_harness.models.secret import Secret  # noqa: E402
 from boss_harness.models.types import (  # noqa: E402
     ModelErrorInfo,
@@ -181,6 +185,26 @@ ERROR_USAGE = (
     "message=(AssistantMessage(blocks=(), stop_reason=\"error\", usage=terminal_usage)",
     "usage=terminal_usage,",
 )
+STALL = (
+    "        except StreamStalled as exc:",
+    "            retryable = not self._abort_requested and pump.worker_done",
+    "            self._last_error_retryable = retryable",
+    '            error_info = openai_error_info(None, source="transport_error", retryable=retryable,',
+    "                                           transport_error=exc)",
+    '                detail = "" if retryable else "；后台清理未确认，已停止自动重试"',
+    '                                  error=f"模型请求连续 {self._stream_stall_timeout} 秒无输出，判定为停滞{detail}",',
+    "                                  error_info=error_info)",
+    "            return",
+    "        except StreamDeadlineExceeded:",
+)
+STALL_ORDER = (
+    "        except StreamStalled as exc:",
+    "        except StreamDeadlineExceeded:",
+    "        except StreamAborted:",
+    "        except StreamPumpCapacityExceeded:",
+    "        except OutputBudgetExceeded as exc:",
+)
+
 PROBES = (
     ("function_call_identity", IDENTITY),
     ("require_function_call_identity", REQUIRE_IDENTITY),
@@ -198,8 +222,10 @@ PROBES = (
     ("guard", GUARD),
     ("api_error", API_ERROR),
     ("error_usage", ERROR_USAGE),
+    ("stall", STALL),
 )
 EXCEPTION_ORDER = (
+    "        except StreamStalled as exc:",
     "        except openai.APIStatusError as exc:",
     "        except openai.APIConnectionError as exc:",
     "        except SDK_TRANSPORT_ERRORS as exc:",
@@ -240,8 +266,11 @@ def _expect_value(actual, expected, label: str) -> int:
 
 
 class _FakeStream:
-    def __init__(self, events: list) -> None:
+    def __init__(self, events: list, gate=None, gate_after: int = 0) -> None:
         self.events = list(events)
+        self.gate = gate
+        self.gate_after = gate_after
+        self.sent = 0
 
     async def __aenter__(self):
         return self
@@ -253,9 +282,12 @@ class _FakeStream:
         return self
 
     async def __anext__(self):
+        if self.gate is not None and self.sent >= self.gate_after:
+            await self.gate.wait()
         if not self.events:
             raise StopAsyncIteration
         value = self.events.pop(0)
+        self.sent += 1
         if isinstance(value, BaseException):
             raise value
         return value
@@ -267,7 +299,8 @@ class _FakeResponses:
 
     async def create(self, **kwargs):
         self.holder["requests"] = self.holder.get("requests", 0) + 1
-        return _FakeStream(self.holder["events"])
+        return _FakeStream(self.holder["events"], self.holder.get("gate"),
+                           int(self.holder.get("gate_after", 0)))
 
 
 class _FakeClient:
@@ -317,10 +350,13 @@ def _install_fake_sdk() -> None:
         APIStatusError=_APIStatusError, APIConnectionError=_APIConnectionError)
 
 
-def _run_provider(events: list, *, abort: bool = False, secret: str = "k") -> tuple:
+def _run_provider(events: list, *, abort: bool = False, secret: str = "k",
+                  timeout: int = 120,
+                  stall: int = DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS) -> tuple:
     _FakeOpenAI.holder["events"] = events
     provider = openai_responses.OpenAIResponsesProvider(
-        ModelConfig(provider="openai", model="m1", api_key=Secret(secret)))
+        ModelConfig(provider="openai", model="m1", api_key=Secret(secret),
+                    request_timeout_seconds=timeout, stream_stall_timeout=stall))
     if abort:
         provider._abort_requested = True
     request = ModelRequest(model="m1", system="sys", messages=(UserMessage("hi"),))
@@ -403,6 +439,7 @@ def _check_structures() -> int:
                 raise ValueError(f"_stream_once 的 {name} 分支缺少：{fragment}")
             checked += 1
     for order in (
+        STALL_ORDER,
         ("def function_call_identity(", "def require_function_call_identity(",
          "def require_event_item_id(", "def require_content_item_identity("),
         ('kind == "response.output_item.added"', 'kind in _THINKING_DELTA_EVENTS',
@@ -1469,6 +1506,40 @@ def _lazy_abort_checks() -> int:
     return checked
 
 
+def _stall_checks() -> int:
+    checked = 0
+    # 停滞先到：报「连续 N 秒无输出」，诊断按传输错误保留 provider 与可重试标记。
+    _FakeOpenAI.holder["gate"] = asyncio.Event()
+    _FakeOpenAI.holder["gate_after"] = 0
+    provider, result = _run_provider([], timeout=60, stall=1)
+    error = _last_error(result)
+    checked += _expect_value(error.reason, "error", "停滞错误原因")
+    checked += _expect_value(error.error, "模型请求连续 1 秒无输出，判定为停滞", "停滞错误文案")
+    checked += _expect_value(
+        (provider._last_error_retryable, error.error_info.provider, error.error_info.source,
+         error.error_info.retryable),
+        (True, "openai", "transport_error", True), "停滞诊断与重试标记")
+    # `_stream_once` 结束不清理 `_active_stream`（由 `_stream` 的 finally 负责），
+    # 但泵线程必须已经收尾，重试判定才可信。
+    pump = provider._active_stream
+    checked += _expect_value(pump is not None and pump.worker_done, True, "停滞错误路径泵收尾")
+    # 停滞到期前已请求取消：仍收敛为取消终态，不带停滞诊断。
+    _FakeOpenAI.holder["gate"] = asyncio.Event()
+    _FakeOpenAI.holder["gate_after"] = 0
+    provider, result = _run_provider([], timeout=60, stall=1, abort=True)
+    checked += _expect_value((_last_error(result).reason, _last_error(result).error),
+                             ("aborted", "请求已取消"), "停滞与取消竞争")
+    checked += _expect_value(provider._last_error_retryable, False, "停滞取消不重试")
+    # 总时限先到：仍报总时限文案，停滞不抢先。
+    _FakeOpenAI.holder["gate"] = asyncio.Event()
+    _FakeOpenAI.holder["gate_after"] = 0
+    provider, result = _run_provider([], timeout=1, stall=60)
+    checked += _expect_value(_last_error(result).error, "模型请求超过 1 秒总时限", "总时限错误文案")
+    _FakeOpenAI.holder.pop("gate", None)
+    _FakeOpenAI.holder.pop("gate_after", None)
+    return checked
+
+
 def _behavior_checks() -> int:
     _install_fake_sdk()
     checked = 0
@@ -1483,6 +1554,7 @@ def _behavior_checks() -> int:
     checked += _api_error_checks()
     checked += _protocol_error_checks()
     checked += _lazy_abort_checks()
+    checked += _stall_checks()
     return checked
 
 

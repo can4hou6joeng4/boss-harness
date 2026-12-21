@@ -9,7 +9,7 @@
 - [本地配置自检](#本地配置自检)
 - [桌面启动失败时的自检](#桌面启动失败时的自检)
 - [桌面配置目录](#桌面配置目录)
-- [模型请求期限](#单次模型请求期限)
+- [模型请求期限](#单次模型请求期限与停滞时限)
 - [其他运行参数](#其他运行参数)
 - [停止内核](#停止内核)
 - [职位搜索](#明确条件搜索)
@@ -35,7 +35,7 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1412` / Python `0.2.0rc1412` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1413` / Python `0.2.0rc1413` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
@@ -135,6 +135,7 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 | `MODEL_PROVIDER_UNKNOWN` | `BOSS_HARNESS_PROVIDER` 的取值无法识别；设为 `none`、`anthropic`、`openai` 或 `codex`，或取消设置以自动选择。`auto` 与取消设置等价，不视为未知取值。 |
 | `MODEL_MAX_TOKENS_INVALID` | `BOSS_HARNESS_MAX_TOKENS` 不是 ASCII 十进制正整数；设为正整数，或取消设置以使用默认值。 |
 | `MODEL_REQUEST_TIMEOUT_INVALID` | `BOSS_HARNESS_MODEL_REQUEST_TIMEOUT_SECONDS` 不是 1 到 3600 的 ASCII 十进制整数；修正取值，或取消设置以使用默认值。 |
+| `MODEL_STREAM_STALL_TIMEOUT_INVALID` | `BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS` 不是 1 到 3600 的 ASCII 十进制整数；修正取值，或取消设置以使用默认值。 |
 | `MODEL_SERVER_FALLBACK_INVALID` | Anthropic 线路的 `BOSS_HARNESS_SERVER_FALLBACK` 不是可识别的开关写法；设为 `1` / `true` / `yes` / `on` 或 `0` / `false` / `no` / `off`，或取消设置以按端点取默认值。 |
 | `MODEL_PROMPT_CACHE_INVALID` | Anthropic 线路的 `BOSS_HARNESS_PROMPT_CACHE` 不是可识别的开关写法；设为 `0` / `false` / `no` / `off` 以关闭，或 `1` / `true` / `yes` / `on` 以开启，或取消设置以使用默认的开启。 |
 
@@ -180,11 +181,13 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 - 单实例锁按所选目录隔离：同一目录仍只允许一个桌面实例，不同目录可同时运行各自的实例。
 - 复用非空目录会沿用其中的界面、模型与登录状态；需要禁用模型时仍须显式设置 `BOSS_HARNESS_PROVIDER=none`。该变量只隔离桌面本地存储，不是网络或凭据沙箱，也不改变内核状态目录 `BOSS_HARNESS_DIR` 或业务 CLI 数据目录 `BOSS_CLI_DATA_DIR`。
 
-## 单次模型请求期限
+## 单次模型请求期限与停滞时限
 
 OpenAI Responses 与 Anthropic Messages 的单次传输默认最多运行 600 秒，可用 `BOSS_HARNESS_MODEL_REQUEST_TIMEOUT_SECONDS` 设置为 1–3600 的 ASCII 十进制整数秒。该 wall-clock 总时限覆盖连接建立和流式响应；SDK 原有的 30 秒连接/读取空闲时限仍然生效，周期性 SSE 心跳不会延长总时限。
 
-超时不会标记为用户取消，也不进入上下文溢出恢复。后台清理在期限内确认完成时，它作为可重试传输错误结束；若清理仍未完成，内核停止自动重试并保留该传输的资源额度。OpenAI 仅在尚无可见输出且清理已确认时遵循既有重试策略，每次 attempt 各自重新计时；Anthropic 不新增自动重试。这不是跨重试或 Agent 自动恢复的共享总预算。
+流式请求另设停滞时限：默认连续 120 秒没有任何流事件即判定为停滞，可用 `BOSS_HARNESS_MODEL_STREAM_STALL_TIMEOUT_SECONDS` 设置为 1–3600 的 ASCII 十进制整数秒。计时从流开始起算，每收到一个流事件就重置；连接建立后一直没有事件同样计入。停滞时限独立于总时限，两者先到哪个就按哪个收尾；停滞错误文案为「模型请求连续 N 秒无输出，判定为停滞」，总时限错误文案为「模型请求超过 M 秒总时限」，两者都是可区分的传输错误，不标记为用户取消，也不进入上下文溢出恢复。
+
+超时或停滞都不会标记为用户取消，也不进入上下文溢出恢复。后台清理在期限内确认完成时，它作为可重试传输错误结束；若清理仍未完成，内核停止自动重试并保留该传输的资源额度。OpenAI 仅在尚无可见输出且清理已确认时遵循既有重试策略，每次 attempt 各自重新计时；Anthropic 不新增自动重试。这不是跨重试或 Agent 自动恢复的共享总预算。
 
 每个内核进程最多保留 8 个模型传输，业务回合、摘要与连接检查共同使用；未完成后台清理的传输也占用额度，满额时新请求在发出前失败。流事件队列最多保留 64 项、估算共 4 MiB，单事件最多 2 MiB。该预算针对 SDK 已解码对象，不能限制 SDK 解码单帧时的临时内存或整个进程 RSS。
 
@@ -203,11 +206,11 @@ OpenAI Responses 与 Anthropic Messages 的单次传输默认最多运行 600 �
 | `BOSS_HARNESS_STEERING_MODE` | 回合运行中排队的转向消息如何进入当前回合：`all` 在每个投递点注入全部排队转向，`one-at-a-time` 每次只注入最早一条。 | `all`；未设置或为空时取默认值，取值区分大小写且不去除空白。 | 启动失败，自检报 `STEERING_MODE_INVALID`。 |
 | `BOSS_HARNESS_MAX_ATTACHMENT_STORAGE_BYTES`、`BOSS_HARNESS_MAX_ATTACHMENT_STORAGE_OBJECTS` | 状态目录中持久附件的总字节数与文件对象数上限；降低上限不影响读取已有附件，只拒绝新增的唯一内容。 | 512 MiB、4096 个对象；去除首尾空白后须为 1 至 `2^63-1` 的十进制整数，空值或只有空白时使用各自默认值。 | 启动失败，自检报 `ATTACHMENT_STORAGE_LIMIT_INVALID`。 |
 
-自动重试的单次等待最长 8 秒。`Retry-After` 是最小等待时间，不是建议值：0–8 秒按该值等待；超过本机 8 秒上限时不再等待或自动重试，也不消耗回合内共享的模型恢复预算，而是经既有错误脱敏路径停止，标记为不可重试并附固定说明「服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试」，不拼接原始头值，也不会发出重试等待通知。没有 `Retry-After` 或该头非法时仍按指数退避并封顶 8 秒。重试只发生在向会话产出首个内容之前，并受回合内共享的模型恢复预算约束，与[单次模型请求期限](#单次模型请求期限)相互独立。退避等待期间关闭流、取消或异常退出会归还尚未提交的预算预留；已经提交给下一次尝试的预留保持消耗。OpenAI 兼容端点在 HTTP 200 流式响应内返回的错误（包括 SDK 提前抛出的 `APIError`）沿用同一结构化分类与脱敏规则：已知瞬时错误在首个可见内容前自动重试；配额耗尽、上下文溢出等不可重试错误不重试；诊断只保留有界结构化字段，不回显原始响应或凭据。实际生效的审批期限可在握手结果的 `approval.timeoutSeconds` 中核对；转向模式与附件存储上限的生效值由 `config/read` 的 `steeringMode`、`maxAttachmentStorageBytes` 与 `maxAttachmentStorageObjects` 返回，附件存储的计量与拒绝行为见[内核与业务契约参考](TECHNICAL_REFERENCE.md#持久附件存储)。
+自动重试的单次等待最长 8 秒。`Retry-After` 是最小等待时间，不是建议值：0–8 秒按该值等待；超过本机 8 秒上限时不再等待或自动重试，也不消耗回合内共享的模型恢复预算，而是经既有错误脱敏路径停止，标记为不可重试并附固定说明「服务端要求等待超过本机自动重试上限 8 秒，已停止自动重试」，不拼接原始头值，也不会发出重试等待通知。没有 `Retry-After` 或该头非法时仍按指数退避并封顶 8 秒。重试只发生在向会话产出首个内容之前，并受回合内共享的模型恢复预算约束，与[单次模型请求期限](#单次模型请求期限与停滞时限)相互独立。退避等待期间关闭流、取消或异常退出会归还尚未提交的预算预留；已经提交给下一次尝试的预留保持消耗。OpenAI 兼容端点在 HTTP 200 流式响应内返回的错误（包括 SDK 提前抛出的 `APIError`）沿用同一结构化分类与脱敏规则：已知瞬时错误在首个可见内容前自动重试；配额耗尽、上下文溢出等不可重试错误不重试；诊断只保留有界结构化字段，不回显原始响应或凭据。实际生效的审批期限可在握手结果的 `approval.timeoutSeconds` 中核对；转向模式与附件存储上限的生效值由 `config/read` 的 `steeringMode`、`maxAttachmentStorageBytes` 与 `maxAttachmentStorageObjects` 返回，附件存储的计量与拒绝行为见[内核与业务契约参考](TECHNICAL_REFERENCE.md#持久附件存储)。
 
 桌面根据内核通知显示重试等待与结束状态；兼容路径缺少回合状态时仍保留等待提示，收到明确中断时显示「已停止」，不会把缺省状态当成重试已结束。自动重试策略不变。
 
-审批期限与两项重试配置的无效取值不会让启动失败，自检以 `APPROVAL_TIMEOUT_DEFAULTED` 或 `RETRY_CONFIG_DEFAULTED` 警告说明已回退或收敛；配置看似未生效时，请先核对取值是否符合上表。模型线路与凭据见[模型配置来源](#模型配置来源)，请求期限见[单次模型请求期限](#单次模型请求期限)，浏览器来源与两类状态目录见[上游 CLI 设置](#上游-cli-设置)；模型容量 `BOSS_HARNESS_MODEL_LIMITS` 与自动压缩 `BOSS_HARNESS_COMPACTION` 的 JSON 格式分别见技术参考的[模型容量与请求预算](TECHNICAL_REFERENCE.md#模型容量与请求预算)和[自动压缩与溢出恢复](TECHNICAL_REFERENCE.md#自动压缩与溢出恢复)。
+审批期限与两项重试配置的无效取值不会让启动失败，自检以 `APPROVAL_TIMEOUT_DEFAULTED` 或 `RETRY_CONFIG_DEFAULTED` 警告说明已回退或收敛；配置看似未生效时，请先核对取值是否符合上表。模型线路与凭据见[模型配置来源](#模型配置来源)，请求期限见[单次模型请求期限](#单次模型请求期限与停滞时限)，浏览器来源与两类状态目录见[上游 CLI 设置](#上游-cli-设置)；模型容量 `BOSS_HARNESS_MODEL_LIMITS` 与自动压缩 `BOSS_HARNESS_COMPACTION` 的 JSON 格式分别见技术参考的[模型容量与请求预算](TECHNICAL_REFERENCE.md#模型容量与请求预算)和[自动压缩与溢出恢复](TECHNICAL_REFERENCE.md#自动压缩与溢出恢复)。
 
 ## 停止内核
 

@@ -27,6 +27,7 @@ from boss_harness.models.stream_pump import (  # noqa: E402
     StreamAborted,
     StreamDeadlineExceeded,
     StreamPumpCapacityExceeded,
+    StreamStalled,
     _event_size,
     _text_size,
 )
@@ -94,6 +95,8 @@ FINISH_FRAGMENTS = (
     "self._events.put_nowait(value)",
 )
 EXECUTE_FRAGMENTS = (
+    "if self._stall_timeout is not None:",
+    "self._stall_timer = loop.call_later(self._stall_timeout, self._expire_stall)",
     "loop.call_later(self._timeout, self._expire_deadline)",
     "except asyncio.CancelledError:",
     "terminal = StreamDeadlineExceeded() if self._deadline_expired else StreamAborted()",
@@ -137,9 +140,36 @@ NEXT_FRAGMENTS = (
     'raise RuntimeError("模型流队列中出现无效事件")',
     "self._buffered_bytes = max(0, self._buffered_bytes - value.size)",
 )
+STALL_INIT_FRAGMENTS = (
+    "stall_timeout: float | None = None",
+    "self._stall_timeout = stall_timeout",
+    "self._stall_timer: asyncio.TimerHandle | None = None",
+)
+STALL_ARM_FRAGMENTS = (
+    "def _arm_stall_timer_locked(self) -> None:",
+    "self._events.put_nowait(_QueuedEvent(event, size))",
+    "self._buffered_bytes += size",
+    "self._arm_stall_timer_locked()",
+    "timer = self._stall_timer",
+    "if timer is not None:",
+    "timer.cancel()",
+    "if self._stall_timeout is not None and self._loop is not None:",
+    "self._stall_timer = self._loop.call_later(self._stall_timeout, self._expire_stall)",
+)
+STALL_EXPIRE_FRAGMENTS = (
+    "def _expire_stall(self) -> None:",
+    "aborted = self._cancel_requested",
+    "self._deadline_expired = not aborted",
+    "self._discard_pending_events()",
+    "StreamAborted() if aborted else StreamStalled(self._stall_timeout or 0.0)",
+    "cancel_task = task is not None and not task.done() and not self._task_cancel_sent",
+    "task.cancel()",
+)
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "同步 provider 通过每个请求一个后台线程桥接异步 SDK 流：队列最多 64 个事件、缓冲合计最多 4 MiB、单事件最多 2 MiB，同一进程最多 8 个在途泵"),
     (TECHNICAL_REFERENCE, "取消、超时与失败先丢弃排队事件并只交付一个终止事件，清理等待最多 1 秒"),
+    (TECHNICAL_REFERENCE, "停滞计时器只在泵线程的事件循环上创建，成功入队后先取消旧句柄再排新句柄，每次入队都重置"),
+    (TECHNICAL_REFERENCE, "停滞到期与总时限、取消共用同一把锁下的清理路径，只投递一个终止事件"),
 )
 
 
@@ -286,6 +316,54 @@ def _behavior_checks() -> int:
                                  "单事件上限", "模型流事件超过本地缓冲字节上限")
     finally:
         oversized.close()
+
+    # 停滞计时：停滞先到只投递一个停滞终态；总时限先到仍按总时限收尾。
+    stalled = AsyncStreamPump(stall, timeout=10.0, stall_timeout=0.05, name="check-stall")
+    try:
+        checked += _expect_error(lambda: next(stalled), StreamStalled, "停滞终态")
+    finally:
+        stalled.close()
+    checked += _expect_value(stalled.worker_done, True, "停滞后台收尾")
+    deadline_first = AsyncStreamPump(stall, timeout=0.05, stall_timeout=30.0,
+                                     name="check-stall-deadline")
+    try:
+        checked += _expect_error(lambda: next(deadline_first), StreamDeadlineExceeded,
+                                 "总时限先到")
+    finally:
+        deadline_first.close()
+    # 每次成功入队都重置停滞计时：间隔小于停滞时长的多个事件可以安全交付。
+    async def dribble(publish):
+        for index in range(3):
+            await publish(index)
+            await asyncio.sleep(0.02)
+
+    reset = AsyncStreamPump(dribble, timeout=10.0, stall_timeout=0.5, name="check-stall-reset")
+    try:
+        checked += _expect_value([next(reset), next(reset), next(reset)], [0, 1, 2], "停滞重置")
+        checked += _expect_error(lambda: next(reset), StopIteration, "停滞重置后完成")
+    finally:
+        reset.close()
+    # 停滞到期前恢复并完成：后续消费按正常完成收尾，不误报停滞。
+    async def recover(publish):
+        await publish("slow")
+        await asyncio.sleep(0.05)
+        await publish("done")
+
+    recovered = AsyncStreamPump(recover, timeout=10.0, stall_timeout=1.0, name="check-stall-recover")
+    try:
+        checked += _expect_value([next(recovered), next(recovered)], ["slow", "done"], "停滞恢复")
+        checked += _expect_error(lambda: next(recovered), StopIteration, "停滞恢复后完成")
+    finally:
+        recovered.close()
+    # 取消与停滞竞争：先取消只投递一个取消终态，停滞到期不重复投递。
+    raced = AsyncStreamPump(stall, timeout=10.0, stall_timeout=0.05, name="check-stall-cancel")
+    try:
+        raced.cancel()
+        checked += _expect_error(lambda: next(raced), StreamAborted, "停滞取消竞争")
+    finally:
+        raced.close()
+    checked += _expect_value(raced.worker_done, True, "停滞取消竞争收尾")
+
     acquired = [_ACTIVE_PUMPS.acquire(blocking=False) for _ in range(_MAX_ACTIVE_PUMPS)]
     try:
         checked += _expect_value(all(acquired), True, "容量名额")
@@ -305,6 +383,9 @@ def check_stream_pump() -> int:
     checked += _expect(TEXT_SIZE_FRAGMENTS, module, MODULE)
     checked += _expect(EVENT_SIZE_FRAGMENTS, module, MODULE)
     checked += _expect(PUBLISH_FRAGMENTS, module, MODULE)
+    checked += _expect(STALL_INIT_FRAGMENTS, module, MODULE)
+    checked += _expect(STALL_ARM_FRAGMENTS, module, MODULE)
+    checked += _expect(STALL_EXPIRE_FRAGMENTS, module, MODULE)
     checked += _expect(DEADLINE_FRAGMENTS, module, MODULE)
     checked += _expect(FINISH_FRAGMENTS, module, MODULE)
     checked += _expect(EXECUTE_FRAGMENTS, module, MODULE)
@@ -372,6 +453,16 @@ def check_stream_pump() -> int:
         module,
         MODULE,
     )
+    # 停滞：成功入队与记账之后才重置计时；停滞到期复用取消/总时限的清理判据。
+    checked += _ordered(
+        (
+            "self._events.put_nowait(_QueuedEvent(event, size))",
+            "self._buffered_bytes += size",
+            "self._arm_stall_timer_locked()",
+        ),
+        module,
+        MODULE,
+    )
     # 字典与列表各自计入固定开销与逐项开销。
     if module.count("total = 64") != 2:
         raise ValueError(f"{MODULE} 的字典与列表必须各自计入固定开销")
@@ -382,11 +473,11 @@ def check_stream_pump() -> int:
     # 超时与取消两处都必须检查任务状态与已发标记；三处取消发送都必须置位。
     if module.count(
             "cancel_task = task is not None and not task.done() and not self._task_cancel_sent"
-    ) != 2:
-        raise ValueError(f"{MODULE} 的超时与取消都必须检查任务与已发标记")
+    ) != 3:
+        raise ValueError(f"{MODULE} 的总时限、停滞与取消都必须检查任务与已发标记")
     checked += 1
-    if module.count("self._task_cancel_sent = True") != 3:
-        raise ValueError(f"{MODULE} 的三处取消发送都必须置位已发标记")
+    if module.count("self._task_cancel_sent = True") != 4:
+        raise ValueError(f"{MODULE} 的四处取消发送都必须置位已发标记")
     checked += 1
     if module.count("self._finish(exc)") != 2:
         raise ValueError(f"{MODULE} 的执行与线程兜底都必须交付异常")

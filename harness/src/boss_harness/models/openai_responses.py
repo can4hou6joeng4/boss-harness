@@ -46,6 +46,7 @@ from boss_harness.models.stream_pump import (
     StreamAborted,
     StreamDeadlineExceeded,
     StreamPumpCapacityExceeded,
+    StreamStalled,
 )
 from boss_harness.models.types import (
     AssistantMessage,
@@ -202,6 +203,7 @@ class OpenAIResponsesProvider:
         self.base_url = config.base_url
         self._secret = config.api_key.get()
         self._request_timeout_seconds = config.request_timeout_seconds
+        self._stream_stall_timeout = config.stream_stall_timeout
         self._max_attempts, self._retry_base_delay = retry_settings()
         #: 当前正在读的流；`request_abort()` 从别的线程关掉它，用来打断卡住的连接。
         self._active_stream: object | None = None
@@ -525,6 +527,7 @@ class OpenAIResponsesProvider:
                             await send(event)
 
             pump = AsyncStreamPump(produce, timeout=self._request_timeout_seconds,
+                                   stall_timeout=self._stream_stall_timeout,
                                    name="openai-response-stream")
             self._active_stream = pump
             # Keep raw Responses events so gateway errors inside HTTP 200 streams
@@ -856,6 +859,19 @@ class OpenAIResponsesProvider:
                 if started_function_calls != final_items_seen:
                     raise ValueError("工具调用缺少完整的 output_item.done 事件")
 
+        except StreamStalled as exc:
+            retryable = not self._abort_requested and pump.worker_done
+            self._last_error_retryable = retryable
+            error_info = openai_error_info(None, source="transport_error", retryable=retryable,
+                                           transport_error=exc)
+            if self._abort_requested:
+                yield StreamEvent(type="error", reason="aborted", error="请求已取消")
+            else:
+                detail = "" if retryable else "；后台清理未确认，已停止自动重试"
+                yield StreamEvent(type="error", reason="error",
+                                  error=f"模型请求连续 {self._stream_stall_timeout} 秒无输出，判定为停滞{detail}",
+                                  error_info=error_info)
+            return
         except StreamDeadlineExceeded:
             retryable = not self._abort_requested and pump.worker_done
             self._last_error_retryable = retryable

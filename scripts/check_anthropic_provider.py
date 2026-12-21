@@ -188,6 +188,7 @@ STREAM_ONCE_FRAGMENTS = (
     'betas=[_FALLBACK_BETA],',
     'fallbacks="default",',
     'pump = AsyncStreamPump(produce, timeout=self._request_timeout_seconds,',
+    'stall_timeout=self._stream_stall_timeout,',
     'name="anthropic-message-stream"',
     'if self._abort_requested:\n                    yield StreamEvent(type="error", reason="aborted", error="请求已取消")',
     'raise ValueError("message_stop 之后收到额外模型流事件")',

@@ -52,6 +52,7 @@ from boss_harness.models.stream_pump import (
     StreamAborted,
     StreamDeadlineExceeded,
     StreamPumpCapacityExceeded,
+    StreamStalled,
 )
 from boss_harness.models.types import (
     AssistantMessage,
@@ -272,6 +273,7 @@ class AnthropicProvider:
             if close_snapshot:
                 snapshot.close()
         self._request_timeout_seconds = config.request_timeout_seconds
+        self._stream_stall_timeout = config.stream_stall_timeout
         self._max_attempts, self._retry_base_delay = retry_settings()
         self._active_stream: object | None = None
         #: 最近一次尝试的流泵；重试前确认它的后台线程已经收尾。
@@ -525,6 +527,7 @@ class AnthropicProvider:
                             await send(event)
 
             pump = AsyncStreamPump(produce, timeout=self._request_timeout_seconds,
+                                   stall_timeout=self._stream_stall_timeout,
                                    name="anthropic-message-stream")
             self._active_stream = pump
             self._last_pump = pump
@@ -774,6 +777,20 @@ class AnthropicProvider:
                         index not in signatures or index not in closed_blocks
                         for index, value in block_types.items() if value == "thinking"):
                     raise ValueError("工具响应缺少完整的 thinking 签名")
+        except StreamStalled as exc:
+            if self._abort_requested:
+                yield StreamEvent(type="error", reason="aborted", error="请求已取消")
+            else:
+                retryable = pump.worker_done
+                self._last_error_retryable = retryable
+                error_info = private_error_info(
+                    anthropic_error_info(None, source="transport_error", retryable=retryable,
+                                         transport_error=exc))
+                detail = "" if retryable else "；后台清理未确认，已保留传输额度"
+                yield StreamEvent(type="error", reason="error",
+                                  error=f"模型请求连续 {self._stream_stall_timeout} 秒无输出，判定为停滞{detail}",
+                                  error_info=error_info)
+            return
         except StreamDeadlineExceeded:
             if self._abort_requested:
                 yield StreamEvent(type="error", reason="aborted", error="请求已取消")
