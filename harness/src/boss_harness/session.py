@@ -22,6 +22,7 @@ import threading
 import time
 import unicodedata
 import uuid
+import weakref
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -863,13 +864,89 @@ def _validate_session_header_version(version: object) -> None:
     raise _SessionHeaderVersionError("会话头第 1 行格式无效")
 
 
+def _path_component_key(name: str) -> str:
+    """按规范 Unicode 等价和大小写比较路径组件。"""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _existing_path_case(path: Path) -> Path:
+    """按父目录中的实际条目名规范化大小写与 Unicode 规范等价形式。"""
+    resolved = Path(os.path.realpath(os.path.abspath(os.fspath(path))))
+    current = Path(resolved.anchor)
+    for part in resolved.parts[1:]:
+        candidate = current / part
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            return resolved
+        selected: str | None = None
+        folded: str | None = None
+        with entries:
+            part_key = _path_component_key(part)
+            for entry in entries:
+                if entry.name == part:
+                    selected = entry.name
+                    break
+                if (folded is not None
+                        or _path_component_key(entry.name) != part_key):
+                    continue
+                try:
+                    if os.path.samefile(candidate, current / entry.name):
+                        folded = entry.name
+                except OSError:
+                    continue
+        if selected is None:
+            selected = folded
+        if selected is None:
+            return resolved
+        current = current / selected
+    return current
+
+
+def _attachment_storage_key(root: Path) -> tuple[object, ...]:
+    """按规范化真实路径标识附件根，不依赖会被文件系统复用的 inode。"""
+    path = Path(os.path.abspath(os.fspath(root)))
+    try:
+        path.stat()
+    except OSError:
+        return ("path", os.path.normcase(os.path.realpath(path)))
+    return ("path", os.path.normcase(os.path.realpath(_existing_path_case(path))))
+
+
+class _AttachmentObserverState:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.observers: list[Callable[[int], None]] = []
+
+
+_ATTACHMENT_OBSERVERS: weakref.WeakValueDictionary[
+    tuple[object, ...], _AttachmentObserverState
+] = (
+    weakref.WeakValueDictionary()
+)
+_ATTACHMENT_OBSERVERS_LOCK = threading.RLock()
+
+
+def _attachment_observer_state(root: Path) -> _AttachmentObserverState:
+    key = _attachment_storage_key(root)
+    with _ATTACHMENT_OBSERVERS_LOCK:
+        state = _ATTACHMENT_OBSERVERS.get(key)
+        if state is None:
+            state = _AttachmentObserverState()
+            _ATTACHMENT_OBSERVERS[key] = state
+        return state
+
+
 class SessionStore:
     def __init__(self, root: Path, *, attachments_root: Path | None = None) -> None:
         self.root = Path(root).resolve()
         ensure_private_directory(self.root.parent)
         ensure_private_directory(self.root)
-        self.attachments_root = Path(attachments_root or self.root.parent / "attachments").absolute()
+        self.attachments_root = Path(
+            attachments_root or self.root.parent / "attachments").resolve()
         self._lock = threading.RLock()
+        self._attachment_observer_state = _attachment_observer_state(self.attachments_root)
+        self._attachment_storage_observers = self._attachment_observer_state.observers
         self._entries_cache: dict[str, tuple[tuple[int, int, int], int, list[dict]]] = {}
         self.database_path = self.root.parent / "state.sqlite3"
         self.events_path = self.root.parent / "events.jsonl"
@@ -1243,38 +1320,69 @@ class SessionStore:
         with self._lock, self._index.transaction():
             self._purge_unreferenced_attachments(digests)
 
+    def _cleanup_attachment_temporaries_locked(self) -> None:
+        """清理中断残留的私有临时文件；调用方必须持有本实例锁与共享写事务。"""
+        try:
+            directory_stat = self.attachments_root.lstat()
+        except FileNotFoundError:
+            return
+        current_uid = getattr(os, "getuid", lambda: -1)()
+        if not stat.S_ISDIR(directory_stat.st_mode) or directory_stat.st_uid != current_uid:
+            raise ValueError("附件目录不可信，临时文件清理已暂停")
+        changed = False
+        try:
+            entries = os.scandir(self.attachments_root)
+        except OSError:
+            raise ValueError("附件目录不可读取，临时文件清理已暂停") from None
+        with entries:
+            for entry in entries:
+                if _ATTACHMENT_TEMP.fullmatch(entry.name) is None:
+                    continue
+                path = self.attachments_root / entry.name
+                try:
+                    original = path.lstat()
+                except OSError:
+                    raise ValueError("附件临时文件发生变化，清理已暂停") from None
+                if (not stat.S_ISREG(original.st_mode) or original.st_uid != current_uid
+                        or original.st_nlink != 1):
+                    raise ValueError("附件临时文件不可信，清理已暂停")
+                restrict_private_file(path)
+                path.unlink()
+                changed = True
+        if changed:
+            _fsync_directory(self.attachments_root)
+
     def cleanup_attachment_temporaries(self) -> None:
         """Remove only private temp names left by interrupted attachment publication."""
         with self._lock, self._index.transaction():
-            try:
-                directory_stat = self.attachments_root.lstat()
-            except FileNotFoundError:
-                return
-            current_uid = getattr(os, "getuid", lambda: -1)()
-            if not stat.S_ISDIR(directory_stat.st_mode) or directory_stat.st_uid != current_uid:
-                raise ValueError("附件目录不可信，临时文件清理已暂停")
-            changed = False
-            try:
-                entries = os.scandir(self.attachments_root)
-            except OSError:
-                raise ValueError("附件目录不可读取，临时文件清理已暂停") from None
-            with entries:
-                for entry in entries:
-                    if _ATTACHMENT_TEMP.fullmatch(entry.name) is None:
-                        continue
-                    path = self.attachments_root / entry.name
-                    try:
-                        original = path.lstat()
-                    except OSError:
-                        raise ValueError("附件临时文件发生变化，清理已暂停") from None
-                    if (not stat.S_ISREG(original.st_mode) or original.st_uid != current_uid
-                            or original.st_nlink != 1):
-                        raise ValueError("附件临时文件不可信，清理已暂停")
-                    restrict_private_file(path)
-                    path.unlink()
-                    changed = True
-            if changed:
-                _fsync_directory(self.attachments_root)
+            self._cleanup_attachment_temporaries_locked()
+
+    def initialize_attachment_storage(self, prepare: Callable[[], _T]) -> _T:
+        """在同一共享写事务内清理临时文件并执行附件配额初始化。"""
+        with self._lock, self._index.transaction():
+            self._cleanup_attachment_temporaries_locked()
+            return prepare()
+
+    def observe_attachment_deletions(self, observer: Callable[[int], None]) -> None:
+        """登记实际删除附件对象时的字节数回调，用于同步配额账本。"""
+        state = self._sync_attachment_observer_state()
+        with self._lock, state.lock:
+            if observer not in state.observers:
+                state.observers.append(observer)
+
+    def _sync_attachment_observer_state(self) -> _AttachmentObserverState:
+        """附件根创建后改用目录身份查找观察者，合并大小写等路径别名。"""
+        state = _attachment_observer_state(self.attachments_root)
+        with self._lock:
+            if state is self._attachment_observer_state:
+                return state
+            with state.lock:
+                for observer in self._attachment_storage_observers:
+                    if observer not in state.observers:
+                        state.observers.append(observer)
+            self._attachment_observer_state = state
+            self._attachment_storage_observers = state.observers
+            return state
 
     def append_tool_revision(self, thread_id: str, entry: Entry) -> tuple[Entry, bool]:
         """Append a terminal tool revision, reconciling one ambiguous failure.
@@ -2960,6 +3068,12 @@ class SessionStore:
             restrict_private_file(path)
             path.unlink()
             changed = True
+            # 实际删除后才释放配额；引用仍在或对象缺失时不通知。
+            state = self._sync_attachment_observer_state()
+            with state.lock:
+                observers = tuple(state.observers)
+            for observer in observers:
+                observer(original.st_size)
         if changed:
             _fsync_directory(self.attachments_root)
 
