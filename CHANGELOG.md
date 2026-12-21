@@ -1,3 +1,10 @@
+## 0.2.0-rc.1345 - 2026-12-21
+
+- 修复 Markdown 导出中自动压缩模型标识未转义（[Issue #4776](https://github.com/can4hou6joeng4/boss-harness/issues/4776)）：`_render_unit()` 现在对 `_compaction_facts()` 返回的每个事实逐项应用 `_inline_text()`，模型标识中的 Markdown 链接、反引号、换行、C0/C1 控制字符、U+2028/U+2029 与原生 HTML 不再拆行或形成主动内容，普通模型名保持原样；`_compaction_facts()` 继续返回原始事实，队列路径维持自身单次转义，HTML 回合头与 JSON 导出不变，压缩策略与真实配置未改动。`_inline_text()` 同时把剩余控制字符归一为空格，保证单行元数据不因控制字符破坏 Markdown 结构。
+- 回归与文档：`scripts/check_export_markdown.py` 扩至 215 项，直接调用 `_render_unit()`、`_queue_facts()` 与 `_render_queue_markdown()` 覆盖含 Markdown 链接、反引号、换行、控制字符和原生 HTML 的模型标识只转义一次、队列行内代码保留、重复渲染与输入不变，并用清空环境变量且替换 `HOME` 的临时 `SessionStore` 走真实 `export_thread()` 验证异常与普通模型标识的端到端导出。`scripts/check_export_html.py` 扩至 121 项，补回合与队列中的自动压缩模型标识恰好转义一次、无裸标签或二次转义的行为回归。同步 `docs/TECHNICAL_REFERENCE.md`；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_export_markdown.py`（215 项）、`scripts/check_export_html.py`（121 项）、`scripts/check_export_json.py`（79 项）、`scripts/check_export_privacy.py`（458 项）、`scripts/check_versions.py`（`0.2.0rc1345`）、`scripts/check_docs_links.py` 与 `git diff --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由 PR 最新 head 的 GitHub CI 验收。仅使用临时目录、真实 SQLite 会话存储与离线检查，未调用真实模型、招聘 CLI 或招聘平台。
+- 源码候选更新为 npm `0.2.0-rc.1345` 和 Python `0.2.0rc1345`。本条是源码候选准备记录，不代表已发布。
+
 ## 0.2.0-rc.1344 - 2026-12-21
 
 - 同步 `v0.2.0-rc.1343` 实际预发布状态（[Issue #4935](https://github.com/can4hou6joeng4/boss-harness/issues/4935)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1334` 聚合的 7 次用户可见候选、annotated tag 对象 `5689c0bd7f4aaf31e33f7121e7df6c11550f4769` 与发布提交 `c4178a068f751572797d88b37fed15ca85cab21f`、发布准备 Issue #4933 / PR #4934、PR head `5c51b972a728c15690387fe63e506c2ffc5ba994` 的 8/8 必需检查与 `CLEAN`、发布提交主干 Build `50728292362` 和 Dependency Graph `50728297153`；记录四件资产的字节数、SHA-256、远端 digest、回下载校验与隔离安装。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新历史。
