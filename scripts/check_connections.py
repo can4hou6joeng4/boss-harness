@@ -107,7 +107,7 @@ MODEL_SUCCESS = (
 MODEL_ORDER = (
     "                    request = self.request_preparer(request)",
     "                budget = self.request_budget(request) if self.request_budget is not None else {}",
-    "                request = check_model_request(self.lifecycle_hooks, config, request, budget,",
+    "                request, _ = check_model_request(self.lifecycle_hooks, config, request, budget,",
     '                    purpose="connection_check", request_index=0, cancel_event=cancel)',
 )
 LOCAL_SCHEMA = (

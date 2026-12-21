@@ -55,6 +55,7 @@ from boss_harness.session import (BRANCH_SUMMARY_ENTRY_TYPE, CheckpointCommitted
                                   ToolRevisionPersistenceError, continuation_entries_digest,
                                   MAX_TOOL_BATCH_CALLS)
 from boss_harness.snapshot_store import MAX_SNAPSHOT_BYTES, SnapshotStore, read_projection_entries
+from boss_harness.request_snapshot import RequestSnapshotStore
 from boss_harness.tool_results import MAX_PAGE_BYTES, project_item, read_result_chunk, wire_size
 from boss_harness.tool_bundle import ToolBundle
 from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_REQUESTS, SummaryPlanner,
@@ -437,6 +438,8 @@ class ApplicationService:
             self.sessions = SessionStore(self.state_dir / "sessions",
                                          attachments_root=self.state_dir / "attachments")
             self.snapshots = SnapshotStore(self.state_dir)
+            # 实际发出请求的私有正文快照目录；与冻结快照分离，内容寻址、有界、私有权限。
+            self.request_snapshots = RequestSnapshotStore(self.state_dir / "request-snapshots")
             self.events = EventHub(server, self.sessions, self.lifecycle_hooks)
             self.lifecycle_hooks.set_error_sink(self._record_hook_failure)
             # 启动时刻是恢复的时间分界：此前写入的记录才属于上一个进程。
@@ -629,12 +632,20 @@ class ApplicationService:
             return bridge
 
     def _new_runner(self, bridge: Any, provider: Provider | None, config: ModelConfig) -> TurnRunner:
+        # 系统提示各节按当前工具策略动态取，保证快照记录的分节与实际发送的一致。
+        tool_policy = getattr(self, "tool_policy", None)
+
+        def system_prompt_sections():
+            read_only = tool_policy() if callable(tool_policy) else False
+            return self._system_prompt_sections(read_only)
         return TurnRunner(sessions=self.sessions, tool_bridge=bridge, handlers=self.handlers,
             provider=provider, config=config, notify=lambda m, p=None: self.events.emit(m, p),
             approval_required=self.approval_required, approval_timeout=self.approval_timeout,
             tools=self.registry.specs(), system_prompt=self.tool_bundle.system_prompt,
             validate_arguments=self.registry.validate, pause_on_result=self.tool_bundle.pause_on_result,
             lifecycle_hooks=self.lifecycle_hooks,
+            request_snapshot_store=self.request_snapshots,
+            system_prompt_sections=system_prompt_sections,
             persistence_fence=self._fence_tool_persistence,
             dispatch_lock=self.runtimes.lock,
             execution_modes=self.registry.execution_modes(),
@@ -2982,7 +2993,7 @@ class ApplicationService:
             summary_request = replace(fragment.request, recovery_budget=job["recoveryBudget"])
             prepared, budget = self.context.prepare(summary_request, capabilities, provider=config.provider)
             try:
-                prepared = check_model_request(self.lifecycle_hooks, config, prepared, budget,
+                prepared, _ = check_model_request(self.lifecycle_hooks, config, prepared, budget,
                     purpose="compaction", request_index=index - 1, cancel_event=job["cancel"],
                     thread_id=thread_id, turn_id=job.get("turnId"), job_id=job["jobId"])
             except ModelRequestRejected as exc:
