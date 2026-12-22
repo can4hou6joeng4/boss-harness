@@ -7,7 +7,8 @@
 Python 包写法 `X.Y.ZrcN` 候选号、版本号或更新说明类标题、本机绝对路径；要求保留
 CHANGELOG / 项目状态 / 发布约定 / 许可证 / 安全 / 支持 / 贡献 / 安装 / 用户与桌面指南
 等稳定链接，以及「`main` 是开发分支」「桌面从源码构建」「MIT License」与 Releases 链接。
-行为侧用合成 Markdown 核对每条规则。
+标题扫描按 CommonMark 规则跳过 ``` / ~~~ 围栏代码块：围栏内的 `#` 行不是标题，
+不得误报为版本或更新说明标题。行为侧用合成 Markdown 核对每条规则。
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 RC_PATTERN = re.compile(
     r"\brc\.\d+\b|\d+\.\d+\.\d+-rc|\d+\.\d+\.\d+rc\d+", re.IGNORECASE)
 HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+CODE_FENCE = re.compile(r"^(?P<fence>`{3,}|~{3,})[ \t]*(?P<info>.*)$")
 VERSION_HEADING = re.compile(
     r"\d+\.\d+\.\d+|rc\.\d+|更新日志|更新说明|版本更新|近期进展|发布说明|What's new|Release notes",
     re.IGNORECASE,
@@ -39,9 +41,20 @@ REQUIRED_PHRASES = (
     "空态会说明「所有聊天都已归档」",
     "当前内核无法纳入归档",
     "「已归档」分组是本地显示偏好，默认关闭",
+    "未设置或只有空白时按默认 `openai` 处理，只有显式设为 `auto` 才交给内核按凭据自动选择",
+    "内核 CLI 取消设置、留空或设为 `auto` 时都按凭据自动选择",
+    "`BOSS_CLI_UNAVAILABLE` 同属预期警告，两者都不改变退出码 0",
 )
 REQUIRED_URL = "https://github.com/can4hou6joeng4/boss-harness/releases"
 ENGLISH_HEADING = "## English overview"
+QUICK_START_HEADING = "## 快速开始"
+QUICK_START_PHRASES = (
+    "shasum -a 256",
+    "--version",
+    "--help",
+    "BOSS_HARNESS_PROVIDER=none npm run dev",
+    "`BOSS_HARNESS_USER_DATA_DIR` 必须指向已存在、可读写的绝对目录",
+)
 ENGLISH_PHRASES = (
     "The shell does not import kernel code.",
     "`main` is the development branch and source candidates are not releases",
@@ -52,11 +65,42 @@ ENGLISH_PHRASES = (
     "The model proposes structured calls; the harness validates parameters, limits tool scope, approves each consequential call, and persists every step.",
     "Tool results are omitted by default; the export keeps structure and execution status.",
     "The export uses four fixed markers for credentials, environment values, local paths and candidate details; replacement counts per category appear in the closing summary for Markdown and HTML and in the top-level `redaction.counts` for JSON, so a file can be checked before sharing, and the markers never contain the original text.",
+    "The Chinese [Quick start](#快速开始) has the full first-run commands",
     "a note below the status line reports how many archived chats match the query but are not included",
     "the empty state says all chats are archived and points to the toggle",
     "archived chats cannot be included until the kernel is upgraded",
     "the Archived group is a local display preference and is off by default",
 )
+
+
+def _mask_code_fences(text: str) -> str:
+    """按 CommonMark 围栏规则把代码块内容替换为等长换行，保留其余文本与行号。
+
+    围栏内的 `#` 行不是标题；直接全文正则扫描标题会误报。开围栏允许
+    最多三个前导空格与 info string，闭围栏须用同种字符且不短于开围栏、只带空白；
+    未闭合的围栏吞到文本结尾。
+    """
+    lines = text.split("\n")
+    output: list[str] = []
+    fence: str | None = None
+    for line in lines:
+        if fence is None:
+            match = CODE_FENCE.match(line.lstrip(" "))
+            if match and len(match.group("fence")) >= 3:
+                fence = match.group("fence")[0] * 3
+                output.append("")
+                continue
+            output.append(line)
+            continue
+        stripped = line.strip()
+        closing = CODE_FENCE.match(stripped)
+        if (closing and closing.group("fence")[0] == fence[0]
+                and len(closing.group("fence")) >= 3 and not closing.group("info").strip()):
+            fence = None
+            output.append("")
+            continue
+        output.append("")
+    return "\n".join(output)
 
 
 def _read(relative: str) -> str:
@@ -68,10 +112,11 @@ def _read(relative: str) -> str:
 
 def _violations(text: str, label: str = "README.md") -> list[str]:
     found: list[str] = []
+    prose = _mask_code_fences(text)
     for match in RC_PATTERN.finditer(text):
         line = text.count("\n", 0, match.start()) + 1
         found.append(f"{label}:{line} 含候选版本号 {match.group(0)}")
-    for match in HEADING.finditer(text):
+    for match in HEADING.finditer(prose):
         if VERSION_HEADING.search(match.group(1)):
             line = text.count("\n", 0, match.start()) + 1
             found.append(f"{label}:{line} 标题含版本或更新说明：{match.group(1)}")
@@ -86,6 +131,16 @@ def _violations(text: str, label: str = "README.md") -> list[str]:
             found.append(f"{label} 缺少稳定表述 {phrase}")
     if REQUIRED_URL not in text:
         found.append(f"{label} 缺少 Releases 链接")
+    start = text.find(QUICK_START_HEADING)
+    if start < 0:
+        found.append(f"{label} 缺少快速开始章节")
+    else:
+        section = text[start + len(QUICK_START_HEADING):]
+        end = section.find("\n## ")
+        quick = section if end < 0 else section[:end]
+        for phrase in QUICK_START_PHRASES:
+            if phrase not in quick:
+                found.append(f"{label} 快速开始缺少稳定表述 {phrase}")
     start = text.find(ENGLISH_HEADING)
     if start < 0:
         found.append(f"{label} 缺少英文概览章节")
@@ -116,9 +171,10 @@ def _check_structures() -> int:
 def _clean_sample() -> str:
     links = " ".join(f"[{link}]({link})" for link in REQUIRED_LINKS)
     phrases = " ".join(REQUIRED_PHRASES)
+    quick = " ".join(f"`{phrase}`" for phrase in QUICK_START_PHRASES)
     english = "\n".join(f"- **要点**：{phrase}" for phrase in ENGLISH_PHRASES)
     return (f"# 项目\n\n{phrases}\n\n{links}\n\n已发布版本以 [Releases]({REQUIRED_URL}) 为准。\n"
-            f"\n{ENGLISH_HEADING}\n\n{english}\n")
+            f"\n{QUICK_START_HEADING}\n\n{quick}\n\n{ENGLISH_HEADING}\n\n{english}\n")
 
 
 def _expect_count(source: str, expected: int, label: str) -> int:
@@ -142,6 +198,15 @@ def _check_behaviors() -> int:
                              "缺少英文概览章节")
     checked += _expect_count(_clean_sample().replace(ENGLISH_PHRASES[0], ""), 1,
                              "英文概览缺少稳定表述")
+    fenced = "```sh\n# 更新日志\n```\n"
+    checked += _expect_count(_clean_sample() + fenced, 0, "围栏内标题")
+    checked += _expect_count(_clean_sample() + fenced.replace("```sh\n", "").replace("\n```", ""),
+                             1, "围栏回退后检出标题")
+    checked += _expect_count(_clean_sample() + "~~~\n# 近期进展\n~~~\n", 0, "波浪线围栏内标题")
+    checked += _expect_count(_clean_sample().replace(QUICK_START_HEADING, "## Getting started"),
+                             1, "缺少快速开始章节")
+    checked += _expect_count(_clean_sample().replace("shasum -a 256", ""), 1,
+                             "快速开始缺少稳定表述")
     return checked
 
 

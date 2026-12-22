@@ -38,6 +38,10 @@ Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScri
 
 **测试材料仅保留本地**：测试用例、夹具、模拟工具、离线 provider、测试脚本和测试专用配置均不得提交，包括放在业务目录里的测试内容。本地工作区可能有额外的测试命令；Git 源码中的构建流程不依赖这些材料。PR 记录本地验证命令、结果及限制，不能把未随仓库交付的测试描述为远程 CI 已运行。
 
+**契约检查随源码交付**：仓库内 `scripts/check_*.py` 是随源码交付的契约检查，不是本地测试夹具，不得删除、弱化或改作临时探针；`npm run check` 按文件名遍历执行全部脚本，CI 在 Source build 与 Python 版本矩阵中联合覆盖。新增脚本必须同步 `.github/workflows/build.yml` 的执行步骤、`scripts/check_ci_script_coverage.py` 的覆盖清单与 `docs/TECHNICAL_REFERENCE.md` 的「构建前检查」小节，并在脚本内保持结构断言、行为断言与所写计数一致；不得用注释、跳过开关或改名让检查静默失效。
+
+**候选版本同步顺序**：交付 PR 递增源码候选号时先用 `scripts/bump_version.py` 不带 `--write` 干跑，核对报告逐处列出根包、工作区包、锁文件、Python 包、使用指南版本行与 CHANGELOG 首条标题的目标改动；确认无误后加 `--write` 落盘，再在 CHANGELOG 顶部补写本候选的条目（严格递减，不覆盖既有条目），最后运行 `scripts/check_versions.py` 复核版本一致性。
+
 桌面 Electron 版本以[桌面包配置](apps/desktop/package.json)与[锁文件](package-lock.json)为准，当前为 Electron 45.7.0；Electron 44 起要求 macOS 13+，因此当前桌面最低 macOS 为 13，该要求不适用于独立 Python 内核 wheel。Windows / Linux 的桌面启动与界面尚未在真实系统验收。Electron 42 起不再通过 postinstall 自动下载运行时；`npx install-electron --no` 执行官方下载与校验，需要网络。源码构建 CI 不启动 Electron，执行运行验证前须确认本机二进制安装成功。
 
 ### Electron 运行时安装失败的处理
