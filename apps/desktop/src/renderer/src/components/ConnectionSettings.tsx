@@ -7,6 +7,7 @@ import { shouldFocusConnectionAction, type ConnectionAction } from "../data/conn
 import { shouldFocusModelAction } from "../data/modelActionFocus";
 import { modelDraftDirty } from "../data/modelDraftGuard";
 import { modelRestartConfirmLabel, modelRestartNeedsConfirm, modelRestartRunningCount } from "../data/modelRestartGuard";
+import { modelRecoveryPendingRestart } from "../data/modelRecoveryNotice";
 import { modelRouteCheck } from "../data/modelRouteCheck";
 import { MODEL_TEST_PENDING_RESTART_NOTE, modelTestNotice } from "../data/modelTestNotice";
 import { connectionNoticeParts, connectionViewOf, mergeConnectionView, startupCheckRows, startupConclusion,
@@ -89,6 +90,12 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   // 重启后的线路核对结论不是普通成功提示：不可用、未报告与读取失败需要警示样式。
   const [modelNoticeWarn, setModelNoticeWarn] = useState(false);
   const [modelError, setModelError] = useState("");
+  // 本次会话最近一次已知的读取状态：从无效 / 读不到恢复为有效时据此判定待重启提示。
+  const [modelLoadState, setModelLoadState] = useState<ModelSettingsView["loadState"] | null>(null);
+  const [modelRecoveryPending, setModelRecoveryPending] = useState(false);
+  // 重置需要二次确认：第一次点击只进入确认态，确认按钮再次点击才写盘。
+  const [modelResetArmed, setModelResetArmed] = useState(false);
+  const [modelResetting, setModelResetting] = useState(false);
   // 读取在途：表单建立前给出读取状态，重试入口据此禁用并显示忙碌文案。
   const [modelLoading, setModelLoading] = useState(false);
   // 未保存的模型修改：设置页关闭或切换分区前据此确认，避免草稿与刚输入的凭据静默丢失。
@@ -100,6 +107,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   const modelRestartButton = useRef<HTMLButtonElement>(null);
   const modelProviderSelect = useRef<HTMLSelectElement>(null);
   const modelReloadButton = useRef<HTMLButtonElement>(null);
+  const modelResetButton = useRef<HTMLButtonElement>(null);
   // 用户触发的重新读取：读取期间按钮禁用，结算后按结果交还焦点。
   const modelReloadFocus = useRef<{ phase: "wait" | "loading" } | null>(null);
   const modelFocus = useRef<{ trigger: "save" | "restart"; phase: "wait" | "loading" } | null>(null);
@@ -216,6 +224,14 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
     void window.boss.modelSettings()
       .then(view => {
         if (!mounted.current || current !== modelLoadVersion.current) return;
+        // 从无效 / 读不到恢复为有效且内核在运行：内核仍用旧环境，提示待重启 / 重连；
+        // 首次启动即有效（previous 为 null / valid / missing）不误报。
+        if (modelRecoveryPendingRestart(modelLoadState, view.loadState, harnessUp)) {
+          setModelRecoveryPending(true);
+          setModelNotice("已恢复读取到有效的模型配置；内核仍以旧配置运行，重启内核或重新连接后新配置才生效。");
+          setModelNoticeWarn(false);
+        }
+        setModelLoadState(view.loadState);
         setModelView(view);
         setModelDraft(modelDraftOf(view));
         setModelError("");
@@ -231,6 +247,48 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   const reloadModelSettings = (): void => {
     modelReloadFocus.current = { phase: "wait" };
     loadModelSettings();
+  };
+  // 重置模型配置：第一次点击只进入确认态；确认按钮再次点击才调用主进程写入
+  // 不含旧凭据的默认 v1。主进程在磁盘已被外部修复时拒绝覆盖。
+  const resetModelSettings = (): void => {
+    if (!window.boss?.resetModelSettings || modelResetting || modelSaving || modelRestarting || reconnecting) return;
+    if (!modelResetArmed) {
+      setModelResetArmed(true); setModelNotice(""); setModelNoticeWarn(false);
+      return;
+    }
+    setModelResetArmed(false);
+    setModelResetting(true); setModelNotice(""); setModelNoticeWarn(false);
+    invalidateAttempts(routeAttempt.current);
+    void window.boss.resetModelSettings()
+      .then(result => {
+        if (!mounted.current) return;
+        setModelResetting(false);
+        if (!result.ok) {
+          setModelNoticeWarn(true);
+          setModelNotice(result.message);
+          return;
+        }
+        // 重置成功同样进入待重启：内核仍以旧配置运行。
+        if (harnessUp) setModelRecoveryPending(true);
+        setModelLoadState(result.view.loadState);
+        setModelView(result.view);
+        setModelDraft(modelDraftOf(result.view));
+        setModelKeys({ openai: "", anthropic: "" });
+        setModelClear({ openai: false, anthropic: false });
+        setModelRestartArmed(false);
+        setModelNotice("模型配置已重置为默认值（不含旧凭据）；重启内核或重新连接后生效。");
+      })
+      .catch(cause => {
+        if (!mounted.current) return;
+        setModelResetting(false);
+        setModelNoticeWarn(true);
+        setModelNotice(`重置模型配置失败：${harnessErrorText(cause)}。`);
+      });
+  };
+  const cancelModelReset = (): void => {
+    setModelResetArmed(false);
+    // 取消按钮随确认态卸载；焦点直接回到同一个「重置模型配置」按钮。
+    modelResetButton.current?.focus();
   };
   useEffect(() => {
     loadModelSettings();
@@ -287,6 +345,12 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
           setModelNotice(result.message);
           return;
         }
+        // 读取在途 / 尚未读取过时无本地状态可依：重读磁盘刷新状态行与重置入口，
+        // 让「读取失败，请稍后重试」「更高版本写入」等说明与磁盘现状一致。
+        if (modelLoadState === null) loadModelSettings();
+        // 保存成功即恢复为有效配置：清除旧的无效提示与恢复待重启横幅。
+        setModelLoadState(result.view.loadState);
+        setModelRecoveryPending(false);
         setModelView(result.view);
         setModelDraft(modelDraftOf(result.view));
         setModelKeys({ openai: "", anthropic: "" });
@@ -366,6 +430,10 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
     // 取消按钮随确认态卸载；焦点直接回到同一个「重启内核」按钮。
     modelRestartButton.current?.focus();
   };
+  // 内核重建（重启、重连或自动恢复）后恢复提示不再成立：待重启横幅随之消失。
+  useEffect(() => {
+    if (modelPendingRestart) setModelRecoveryPending(false);
+  }, [modelPendingRestart]);
   // 回合全部结束后确认态彻底清除：之后开始的新回合需要重新确认，不复用旧回执。
   useLayoutEffect(() => {
     if (!modelRestartNeedsConfirm(runningThreadCount)) setModelRestartArmed(false);
@@ -515,12 +583,16 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       <div className="settings-row-copy">
         <div className="settings-row-title">模型配置</div>
         <p className="settings-row-description">在应用内选择线路并保存端点、模型与凭据。已保存的字段覆盖启动环境中的同名变量；保存后点「重启内核」生效，重启会中断进行中的回合。</p>
-        {modelView && <p className="settings-row-description" role="status">
+        {modelView && modelView.loadState === "valid" && <p className="settings-row-description" role="status">
           {modelView.stored ? (modelPendingRestart ? "应用内已保存模型配置，等待重启生效。" : "当前使用应用内已保存配置。") : "当前使用启动环境中的模型配置。"}
           {!modelView.encryptionAvailable && " 系统凭据加密不可用，无法保存凭据。"}
           {modelView.keyState === "unreadable" && " 已保存的凭据无法解密，请重新输入。"}
-          {modelView.configState === "invalid" && " 已保存的模型配置无效或包含不安全的端点，已拒绝使用；请重新输入端点与凭据后保存。"}
         </p>}
+        {/* 读取失败不显示启动环境 / 凭据状态，也不提供会静默覆盖的保存表单：只说明现状与出路。 */}
+        {modelView?.loadState === "unreadable" && <p className="settings-row-description connection-startup-warning" role="status" data-model-load-unreadable>模型配置读取失败，磁盘状态未知；已暂停使用与保存，不会覆盖原文件。请稍后重试或重新读取。</p>}
+        {modelView?.loadState === "malformed" && <p className="settings-row-description connection-startup-warning" role="status" data-model-load-malformed>已保存的模型配置无效或包含不安全的端点，已拒绝使用且普通保存不会覆盖原文件；请重新输入端点与凭据后保存，或重置为默认配置。</p>}
+        {modelView?.loadState === "future-version" && <p className="settings-row-description connection-startup-warning" role="status" data-model-load-future>模型配置由更高版本的应用写入，已拒绝使用且不会被普通保存覆盖；请升级应用，或重置为默认配置（会丢弃该文件，不含旧凭据）。</p>}
+        {modelRecoveryPending && modelView?.loadState === "valid" && <p className="settings-row-description connection-startup-warning" role="status" data-model-recovery-pending>已恢复读取到有效的模型配置；内核仍以旧配置运行，重启内核或重新连接后新配置才生效。</p>}
         {modelLoading && !modelDraft && <p className="settings-row-description" role="status" data-model-loading>正在读取模型配置…</p>}
         {modelError && <p className="connection-check-error" role="alert">{modelError}<button type="button" className="settings-button" data-model-action="reload" ref={modelReloadButton} disabled={modelLoading} onClick={reloadModelSettings}>{modelLoading ? "正在读取" : "重新读取"}</button></p>}
         {modelNotice && <p className={`settings-policy-status${modelNoticeWarn ? " is-error" : ""}`} role="status">{modelNotice}</p>}
@@ -529,6 +601,8 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <p className="settings-row-description connection-startup-warning" role="status" data-model-restart-guard>有 {modelRestartRunningCount(runningThreadCount)} 个回合正在进行；确认重启会立即中断这些回合。</p>}
       </div>
       <div className="connection-check-controls">
+        {(modelView?.loadState === "malformed" || modelView?.loadState === "future-version") && <button type="button" className={`settings-button${modelResetArmed ? " is-armed" : ""}`} data-model-action="reset" ref={modelResetButton} disabled={modelSaving || modelResetting || modelRestarting || reconnecting} onClick={resetModelSettings}>{modelResetting ? "正在重置" : modelResetArmed ? "确认重置模型配置？" : "重置模型配置"}</button>}
+        {modelResetArmed && <button type="button" className="settings-button" data-model-reset-cancel onClick={cancelModelReset}>取消</button>}
         <button type="button" className={`settings-button${modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? " is-armed" : ""}`} data-model-action="restart" ref={modelRestartButton} disabled={modelRestarting || modelSaving || reconnecting || !window.boss?.saveModelSettings} onClick={restartModelKernel}>{modelRestarting ? "正在重启内核" : modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) ? modelRestartConfirmLabel(runningThreadCount) : "重启内核"}</button>
         {modelRestartArmed && modelRestartNeedsConfirm(runningThreadCount) && <button type="button" className="settings-button" data-model-restart-cancel onClick={cancelModelRestart}>取消</button>}
       </div>

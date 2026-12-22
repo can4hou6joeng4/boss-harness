@@ -522,6 +522,17 @@ function registerIPC(): void {
     }
     return result;
   });
+  // 显式重置模型配置：只写不含旧凭据的默认 v1（0600 原子写）；成功同样刷新
+  // 模型环境与自检环境，下次显式重连生效。渲染层先在界面里二次确认再调用。
+  ipcMain.handle("model-settings:reset", (event): ModelSettingsSaveResult => {
+    trustedSender(event);
+    const result = modelSettingsStore().reset();
+    if (result.ok) {
+      refreshModelEnv();
+      refreshStartupCheckEnv();
+    }
+    return result;
+  });
   // 设置页有未保存修改：关窗与退出前先确认，避免刚输入的凭据随窗口关闭丢失。
   ipcMain.handle("app:unsaved-draft", (event, value: unknown): void => {
     trustedSender(event);
