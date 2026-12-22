@@ -15,6 +15,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 TARGET = "apps/desktop/src/renderer/src/data/contextPanelState.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
@@ -252,19 +256,17 @@ def _check_behaviors() -> int:
     return checked
 
 
-def _check_documentation() -> int:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_context_panel_state.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_panel_state.py")
-    if "共 54 项结构、36 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_panel_state.py 检查 54 项结构、36 项行为")
-    return 2
+    require_documented_counts(docs, DOCS, "check_context_panel_state.py", structure, behavior)
 
 
 def check_context_panel_state() -> tuple[int, int]:
     structure = _expect(FRAGMENTS, _read(TARGET), TARGET)
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 

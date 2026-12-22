@@ -20,6 +20,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 JOB = "apps/desktop/src/renderer/src/data/contextJob.ts"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -390,19 +394,17 @@ def _check_structure() -> int:
     return checked + 2
 
 
-def _check_documentation() -> int:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_context_job.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_context_job.py")
-    if "共 50 项结构、30 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_context_job.py 检查 50 项结构、30 项行为")
-    return 2
+    require_documented_counts(docs, DOCS, "check_context_job.py", structure, behavior)
 
 
 def check_context_job() -> tuple[int, int]:
     structure = _check_structure()
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 

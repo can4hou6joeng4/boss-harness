@@ -17,6 +17,10 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 WORKFLOW = ".github/workflows/build.yml"
 SCRIPT_DIR = "scripts"
@@ -240,13 +244,11 @@ def _check_behaviors() -> int:
     return 20
 
 
-def _check_documentation() -> int:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_ci_script_coverage.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_ci_script_coverage.py")
-    if "共 12 项结构、20 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_ci_script_coverage.py 检查 12 项结构、20 项行为")
-    return 2
+    require_documented_counts(docs, DOCS, "check_ci_script_coverage.py", structure, behavior)
 
 
 FRAGMENTS = (
@@ -275,7 +277,7 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 def check_ci_script_coverage() -> tuple[int, int]:
     structure = _expect(FRAGMENTS, Path(__file__).read_text(encoding="utf-8"), __file__)
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 
