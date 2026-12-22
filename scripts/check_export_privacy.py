@@ -1032,6 +1032,26 @@ def _behavior_checks() -> int:
          f"目录 {PATH_MARK} 里的文件", "使用 {secret} 变量保存配置"),
         "无证据正文不吞并")
 
+    # #4990：目录词总跨度超过旧 128 字符窗口时，证据 token 仍须落在行内窗口内，
+    # 文件名与目录词不得残留，counts['paths'] 与实际脱敏范围一致。
+    overflow_dirs = " ".join(["a"] * 60)
+    overflow_path = f"/Users/me/b {overflow_dirs} secretfile.pdf"
+    redactor = Redactor(secrets=[], paths=[])
+    overflow_out = redactor.sensitive(overflow_path)
+    checked += _expect_value(overflow_out, PATH_MARK, "超长空格路径整段脱敏")
+    checked += _expect_value(
+        ("secretfile.pdf" in overflow_out, "a a a" in overflow_out),
+        (False, False), "超长空格路径不泄漏文件名与目录词")
+    checked += _expect_value(redactor.counts["paths"], 1, "超长空格路径计数一致")
+    # 临界点：17 段 6 字符目录词（folder）使文件名距匹配末 ≥ 120 字符，
+    # 旧窗口下会残留；行内窗口下仍完整脱敏。
+    boundary_dirs = " ".join(["folder"] * 17)
+    boundary_path = f"/Users/me/b {boundary_dirs} secretfile.pdf"
+    redactor = Redactor(secrets=[], paths=[])
+    boundary_out = redactor.sensitive(boundary_path)
+    checked += _expect_value(boundary_out, PATH_MARK, "临界超长空格路径整段脱敏")
+    checked += _expect_value(redactor.counts["paths"], 1, "临界超长空格路径计数一致")
+
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(
         redactor.sensitive("配置见/etc。"), f"配置见{PATH_MARK}。", "单段根路径")
@@ -2442,6 +2462,46 @@ def _export_thread_checks() -> int:
                  f"context_chinese: {PATH_MARK} 附件" in visible,
                  f"plain_counter: {PATH_MARK} search notes" in visible),
                 (True,) * 7, f"切分路径三格式完整脱敏（{fmt}）")
+    # #4990：目录词总跨度超过旧 128 字符窗口的超长空格路径在三种默认导出中
+    # 完整脱敏，文件名与目录词不残留，counts['paths'] 与实际一致。
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        overflow_id = store.create("超长路径导出")["id"]
+        overflow_dirs = " ".join(["a"] * 60)
+        overflow_path = f"/Users/me/b {overflow_dirs} secretfile.pdf"
+        boundary_dirs = " ".join(["folder"] * 17)
+        boundary_path = f"/Users/me/b {boundary_dirs} secretfile.pdf"
+        overflow_lines = [
+            f"overflow_posix: {overflow_path}",
+            f"boundary_posix: {boundary_path}",
+            f"context_overflow: 附件在 {overflow_path} 里",
+        ]
+        store.append(overflow_id, Entry(
+            type="turn", payload={"turnId": "turn-1", "status": "completed"}))
+        store.append(overflow_id, Entry(
+            type="item", id="item-overflow",
+            payload={"kind": "userMessage", "turnId": "turn-1",
+                     "text": "\n".join(overflow_lines)}))
+        overflow_exports = {
+            fmt: export_thread(
+                store, overflow_id, branch=False, fmt=fmt, include_tool_results=False,
+                max_bytes=DEFAULT_EXPORT_BYTES, server_version=version)
+            for fmt in ("markdown", "json", "html")
+        }
+        overflow_leaks = ("secretfile.pdf", "folder folder", overflow_dirs)
+        for fmt, exported in overflow_exports.items():
+            visible = (unescape(exported["content"]) if fmt == "html"
+                       else exported["content"])
+            if fmt == "json":
+                visible = json.loads(exported["content"])["turns"][0]["entries"][0]["text"]
+            checked += _expect_value(
+                any(leak in visible for leak in overflow_leaks),
+                False, f"超长路径三格式不泄漏文件名与目录词（{fmt}）")
+            checked += _expect_value(
+                (f"overflow_posix: {PATH_MARK}" in visible,
+                 f"boundary_posix: {PATH_MARK}" in visible,
+                 f"context_overflow: 附件在 {PATH_MARK} 里" in visible),
+                (True,) * 3, f"超长路径三格式完整脱敏（{fmt}）")
     return checked
 
 
