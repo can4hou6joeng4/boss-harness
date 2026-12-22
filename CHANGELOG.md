@@ -1,3 +1,10 @@
+## 0.2.0-rc.1438 - 2026-12-21
+
+- 修复导出脱敏对超长空格路径的证据窗口溢出导致文件名残留（[Issue #4990](https://github.com/can4hou6joeng4/boss-harness/issues/4990)）：`session_export.py` 的 `_rewound_path_end()`（rc.1431 #4775 引入）用 `_MAX_PATH_CONTINUATIONS * 16 = 128` 字符的有界尾窗寻找路径证据 token，当路径在空格处被初始匹配截断后，若后续目录词总跨度超过 128 字符（如 `/Users/me/b ` + 60 个 `a` + ` secretfile.pdf`，约 146 字符），文件名落在窗口外，吞并逻辑不触发，文件名与全部中间目录词原样留在导出正文里，而 `counts['paths']` 仍只记初始匹配的 1 处，与「脱敏计数与实际一致」的导出承诺不符。现在证据窗口覆盖到本行行尾（`text[end:line_end]`）而非固定 128 字符，单行边界与停止集语义不变；目录词总跨度超过旧窗口的超长空格路径仍完整脱敏，文件名与目录词不残留，`counts['paths']` 与实际一致；普通正文（`见 /Users/x/my 的说明`、`/Users/unknown/Job search notes`）之后无路径证据，仍不触发吞并，不被过度脱敏。
+- 回归与文档：`scripts/check_export_privacy.py` 新增 6 项行为断言（超长空格路径整段脱敏、文件名与目录词不泄漏、计数一致、临界 17 段 6 字符目录词路径同样覆盖）与 6 项三格式端到端断言（JSON / Markdown / HTML 对超长路径与临界路径均不泄漏文件名与目录词、完整脱敏、普通正文保留），总项数 518 → 529；`docs/TECHNICAL_REFERENCE.md` 同步导出检查计数与超长路径窗口口径。隔离变异探针把窗口改回 128 字符后新用例转红，恢复后重新通过。
+- 验证：`scripts/check_export_privacy.py`（529 项）、`check_versions.py`、`check_docs_links.py`、`check_offline_checks.py` 与 `git diff origin/main --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未执行真实 Electron、真实模型、真实招聘 CLI / 平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1438` 和 Python `0.2.0rc1438`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1437 - 2026-12-21
 
 - 修正首页 provider 配置口径并强化首页稳定事实守卫（[Issue #4758](https://github.com/can4hou6joeng4/boss-harness/issues/4758)）：此前 README「模型与运行时配置」把「设为 `auto` 与不设置等价」写成全部入口通用，与桌面实际行为矛盾——桌面（`packages/shared` 的 `chooseProviderOverride`）在未设置或只有空白时按默认 `openai` 线路启动，只有显式 `auto` 才交给内核按凭据自动选择；内核 CLI（`models/provider.py` 的 `resolve_config`）才是取消设置、留空或 `auto` 共用自动选择。首次使用路径的自检说明同时补齐：未安装招聘 CLI 时 `--check` 报 `BOSS_CLI_UNAVAILABLE` 警告，与 `--provider none` 的 `MODEL_DISABLED` 同属预期结果且都不改变退出码 0。README 现按入口分别写明两种口径，与使用指南 `MODEL_PROVIDER_UNKNOWN` 条目及代码行为一致。

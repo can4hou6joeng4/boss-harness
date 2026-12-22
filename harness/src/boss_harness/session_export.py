@@ -234,18 +234,19 @@ def _path_end(text: str, start: int, end: int) -> int:
 def _rewound_path_end(text: str, start: int, end: int) -> int:
     """空格、引号或花括号切开的整段路径以分隔符或文件名收尾时，把切分点纳入脱敏。
 
-    初始匹配在空格处截断后，向前看有界的尾窗；若窗口内存在以路径分隔符或形似
-    `name.ext` 的最终文件名收尾的证据 token，说明切分点之间都是同一条路径的
-    目录词：从匹配末尾继续有界吞并空白后的 token，直到抵达证据处。普通正文
-    （`/Users/unknown/Job search notes`）之后没有路径证据，不触发吞并，不被
-    过度脱敏。
+    初始匹配在空格处截断后，向前看本行内从匹配末尾到行尾的窗口；若窗口内存在
+    以路径分隔符或形似 `name.ext` 的最终文件名收尾的证据 token，说明切分点之间
+    都是同一条路径的目录词：从匹配末尾继续有界吞并空白后的 token，直到抵达证据
+    处。普通正文（`/Users/unknown/Job search notes`、`见 /Users/x/my 的说明`）
+    之后没有路径证据，不触发吞并，不被过度脱敏。窗口覆盖到行尾而非固定 128
+    字符，避免目录词总跨度超过旧窗口时证据落在窗外导致文件名残留（#4990）。
     """
     # 证据窗口限制在本行内：换行后的内容属于另一条路径或正文，
     # 跨行匹配会把下一行的路径证据误当成本行的延续。
     line_end = text.find("\n", end)
     if line_end < 0:
         line_end = len(text)
-    window = text[end:min(line_end, end + _MAX_PATH_CONTINUATIONS * 16)]
+    window = text[end:line_end]
     if not window:
         return end
     # 窗口内最后一个以分隔符或形似 `name.ext` 收尾的 token 即整段路径证据；
