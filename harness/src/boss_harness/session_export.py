@@ -78,6 +78,10 @@ _PII_PATTERNS = (
     re.compile(r"(?<![0-9A-Za-z])[0-9]{17}[0-9Xx](?![0-9A-Za-z])"),
     re.compile(r"(?i)(微信号?|wechat|weixin|vx|wx)(\s*[:：]?\s*)[A-Za-z][-_A-Za-z0-9]{5,19}"),
 )
+#: 邮箱本地部所在的极大非空白、非 ``@`` 段。``[^\s@]+`` 只可能在本段末尾的 ``@``
+#: 处结束，因此同一段内所有起点得到同一个域名结果，最左命中必然是段的起点；逐个
+#: 起点重试同一段会让超长无空白串呈平方级回溯，这里每段只判定一次。
+_EMAIL_RUN = re.compile(r"[^\s@]+")
 _TOKEN_PATTERNS = (
     re.compile(r"(?<![A-Za-z0-9_])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}"),
     # Header values may be JSON-quoted (`"Authorization": "Basic …"`) or plain `Cookie: …`.
@@ -456,6 +460,37 @@ class Redactor:
         self.counts[counter] += count
         return result
 
+    def _sub_emails(self, text: str) -> str:
+        """与 ``_PII_PATTERNS[0].subn`` 逐字等价，但按跑段推进避免平方级回溯。"""
+        pattern = _PII_PATTERNS[0]
+        pieces: list[str] = []
+        copied = 0
+        count = 0
+        position = 0
+        length = len(text)
+        while position < length:
+            local = _EMAIL_RUN.match(text, position)
+            if local is None:
+                position += 1
+                continue
+            end = local.end()
+            if end == length or text[end] != "@":
+                position = end
+                continue
+            match = pattern.match(text, position)
+            if match is None:
+                position = end
+                continue
+            pieces.append(text[copied:match.start()])
+            pieces.append(PII_MARK)
+            copied = position = match.end()
+            count += 1
+        if count == 0:
+            return text
+        pieces.append(text[copied:])
+        self.counts["personalInfo"] += count
+        return "".join(pieces)
+
     def _sub_paths(self, pattern: re.Pattern, text: str) -> str:
         """Replace each path match, extending it over space-separated path tokens."""
         parts: list[str] = []
@@ -567,7 +602,7 @@ class Redactor:
             if value in text:
                 self.counts["personalInfo"] += text.count(value)
                 text = text.replace(value, PII_MARK)
-        text = self._sub(_PII_PATTERNS[0], PII_MARK, text, "personalInfo")
+        text = self._sub_emails(text)
         text = self._sub(_PII_PATTERNS[1], PII_MARK, text, "personalInfo")
         text = self._sub(_PII_PATTERNS[2], PII_MARK, text, "personalInfo")
         return self._sub(_PII_PATTERNS[3], lambda m: m.group(1) + m.group(2) + PII_MARK, text, "personalInfo")
