@@ -1,3 +1,8 @@
+## 0.2.0-rc.1439 - 2026-12-21
+
+- `scripts/check_compaction_override.py` 从源码字面量扫描升级为真实 hook 运行时回归（[Issue #4752](https://github.com/can4hou6joeng4/boss-harness/issues/4752)）：把真实 `useAutoCompaction.ts` 与 `compactionDraft.ts` 复制到临时目录、把 `react` / 协议 / 内核桥替换为桩，由 Node 直接加载真实模块并驱动竞态矩阵——读取竞态（读取在途时的新编辑不被旧快照覆盖、会话切换与断连作废在途回执）、迟到回执（覆盖对象不匹配、戳不匹配、重复恢复被拒）、apply / clear / take / 删除通知的戳单调性、按会话隔离与正常接受路径；脚本内置 6 项变异探针，临时把守卫改坏（去掉编辑版本比较、去掉改动标记判定、去掉覆盖对象比较、戳不登记新值、取出不复位表单、读取不作废在途回执）时运行时用例必须转红，全部失败才认为守卫有效。共 27 项结构、43 项行为、6 项变异探针。`docs/TECHNICAL_REFERENCE.md` 同步小节描述与计数。
+- 源码候选更新为 npm `0.2.0-rc.1439` 和 Python `0.2.0rc1439`。本条是源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1438 - 2026-12-21
 
 - 修复导出脱敏对超长空格路径的证据窗口溢出导致文件名残留（[Issue #4990](https://github.com/can4hou6joeng4/boss-harness/issues/4990)）：`session_export.py` 的 `_rewound_path_end()`（rc.1431 #4775 引入）用 `_MAX_PATH_CONTINUATIONS * 16 = 128` 字符的有界尾窗寻找路径证据 token，当路径在空格处被初始匹配截断后，若后续目录词总跨度超过 128 字符（如 `/Users/me/b ` + 60 个 `a` + ` secretfile.pdf`，约 146 字符），文件名落在窗口外，吞并逻辑不触发，文件名与全部中间目录词原样留在导出正文里，而 `counts['paths']` 仍只记初始匹配的 1 处，与「脱敏计数与实际一致」的导出承诺不符。现在证据窗口覆盖到本行行尾（`text[end:line_end]`）而非固定 128 字符，单行边界与停止集语义不变；目录词总跨度超过旧窗口的超长空格路径仍完整脱敏，文件名与目录词不残留，`counts['paths']` 与实际一致；普通正文（`见 /Users/x/my 的说明`、`/Users/unknown/Job search notes`）之后无路径证据，仍不触发吞并，不被过度脱敏。
