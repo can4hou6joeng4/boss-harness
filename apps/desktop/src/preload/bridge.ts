@@ -35,6 +35,8 @@ export interface BossBridge {
   modelSettings(): Promise<ModelSettingsView>;
   /** 保存模型配置；成功写盘后才在主进程生效，重启内核后内核才读取新环境。 */
   saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult>;
+  /** 显式重置模型配置为不含旧凭据的默认值；渲染层先二次确认，主进程拒绝覆盖已修复文件。 */
+  resetModelSettings(): Promise<ModelSettingsSaveResult>;
   /** 设置页未保存状态上报：关窗与退出前据此确认，只传布尔值，不携带设置内容。 */
   reportUnsavedDraft(dirty: boolean): Promise<void>;
   exportSession(request: SessionExportSaveRequest): Promise<SessionExportSaveResult>;

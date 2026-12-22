@@ -32,6 +32,8 @@ BRIDGE = "apps/desktop/src/preload/bridge.ts"
 PRELOAD = "apps/desktop/src/preload/index.ts"
 FORM = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
 MODEL_FOCUS = "apps/desktop/src/renderer/src/data/modelActionFocus.ts"
+RECOVERY = "apps/desktop/src/renderer/src/data/modelRecoveryNotice.ts"
+PROTOCOL = "packages/protocol/src/index.ts"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
@@ -90,7 +92,17 @@ SETTINGS_FRAGMENTS = (
     ".trim().toLowerCase();",
     "const provider = requested === \"codex\" ? \"openai\" : requested;",
     "apiKeySet: keyState !== \"unreadable\" && value.apiKey !== \"\",",
-    "if (settings.version !== 1) return { kind: \"invalid\" };",
+    "if (settings.version !== MODEL_SETTINGS_VERSION) {",
+    # 未来版本细分：只有无符号整数字面量写法、无溢出的严格更大版本才归类
+    # future-version；浮点、指数、负数等畸形版本落入 invalid 失败关闭。
+    "export const MODEL_SETTINGS_VERSION = 1;",
+    'const FUTURE_VERSION = /^(?:0|[1-9][0-9]*)$/;',
+    "if (typeof settings.version === \"number\" && Number.isSafeInteger(settings.version)",
+    "&& settings.version > MODEL_SETTINGS_VERSION",
+    "&& FUTURE_VERSION.test(String(settings.version))) {",
+    "return { kind: \"future-version\", version: settings.version };",
+    "export type ModelSettingsLoadState = \"missing\" | \"valid\" | \"unreadable\" | \"malformed\" | \"future-version\";",
+    "  loadState: ModelSettingsLoadState,",
     "if (!openai.ok || !anthropic.ok) return { kind: \"invalid\" };",
 )
 
@@ -100,10 +112,31 @@ STORE_FRAGMENTS = (
     "decrypt(value: string): string;",
     "export class ModelSettingsStore {",
     "view(): ModelSettingsView {",
-    "return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState, this.#configState);",
+    "return settingsView(this.#plain, this.#stored !== null, this.#crypto.available(), this.#keyState, this.#loadState);",
     "if (!openai.ok || !anthropic.ok) {\n      return { ok: false, code: \"invalid-input\", message: \"模型端点不符合安全要求，未保存任何更改。\" };\n    }",
-    "this.#configState = \"invalid\";",
-    "this.#configState = \"loaded\";",
+    # 五态 loadState：确认缺失 / 已加载 / 读不到 / 畸形 / 未来版本。
+    "#loadState: ModelSettingsLoadState = \"missing\";",
+    "this.#loadState = \"valid\";",
+    "this.#loadState = \"malformed\";",
+    "this.#loadState = \"future-version\";",
+    "this.#loadState = \"unreadable\";",
+    "this.#loadState = \"missing\";",
+    # 读不到拒绝保存；畸形状态修复保存前重读磁盘提取密文；未来版本一律拒绝。
+    "if (this.#loadState === \"unreadable\") {",
+    "if (this.#loadState === \"malformed\") {",
+    "const preserved = this.#diskPreservedEncrypted();",
+    "if (this.#loadState === \"future-version\") {",
+    "模型配置无法解析，未保存更改；请重新输入或重置模型配置。",
+    "模型配置由更高版本的应用写入，未保存更改；请升级应用或重置模型配置。",
+    # 显式重置：默认 v1、不含旧凭据，重置前重读磁盘核对，不覆盖已修复文件。
+    "export function defaultModelSettingsStored(): ModelSettingsStored {",
+    "  reset(): ModelSettingsSaveResult {",
+    "模型配置读取失败，未重置；请稍后重试。",
+    "当前模型配置有效，无需重置。",
+    "磁盘上的模型配置已被修改，未重置；请重新读取后再试。",
+    "#diskParseStillStale(): boolean {",
+    "#diskPreservedEncrypted(): { openai: string; anthropic: string } | null {",
+    "#writeDefault(): ModelSettingsSaveResult {",
     "#preservedEncrypted: { openai: string; anthropic: string } | null = null;",
     "this.#preservedEncrypted = this.#extractPreservedEncrypted(text);",
     "openai: this.#stored?.openai.apiKeyEncrypted ?? this.#preservedEncrypted?.openai ?? \"\",",
@@ -116,7 +149,6 @@ STORE_FRAGMENTS = (
     "this.#plain = plainFromStored(stored, keys);",
     "this.#keyState = this.#keyStateOf(stored);",
     "if ((error as { code?: unknown }).code !== \"ENOENT\") {",
-    "this.#readFailed = true;",
     "let tempSequence = 0;",
     "export function modelSettingsTempPath(file: string): string {",
     "tempSequence = (tempSequence + 1) % 1_000_000;",
@@ -141,6 +173,9 @@ HARNESS_FRAGMENTS = (
     "...modelEnvTarget, PYTHONIOENCODING: \"utf-8\",",
     'ipcMain.handle("model-settings:read", (event): ModelSettingsView => {',
     'ipcMain.handle("model-settings:save", (event, payload: unknown): ModelSettingsSaveResult => {',
+    # 显式重置入口：只写默认 v1，成功后同样刷新模型与自检环境。
+    'ipcMain.handle("model-settings:reset", (event): ModelSettingsSaveResult => {',
+    "const result = modelSettingsStore().reset();",
     "const validated = validateSettingsInput(payload);",
     "const result = modelSettingsStore().save(validated.value);",
     "refreshModelEnv();",
@@ -150,19 +185,32 @@ HARNESS_FRAGMENTS = (
 BRIDGE_FRAGMENTS = (
     "modelSettings(): Promise<ModelSettingsView>;",
     "saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult>;",
+    "resetModelSettings(): Promise<ModelSettingsSaveResult>;",
 )
 
 PRELOAD_FRAGMENTS = (
     "modelSettings(): Promise<ModelSettingsView> {",
     "saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult> {",
+    "resetModelSettings(): Promise<ModelSettingsSaveResult> {",
     'return ipcRenderer.invoke("model-settings:read") as Promise<ModelSettingsView>;',
     'return ipcRenderer.invoke("model-settings:save", input) as Promise<ModelSettingsSaveResult>;',
+    'return ipcRenderer.invoke("model-settings:reset") as Promise<ModelSettingsSaveResult>;',
 )
 
 MODEL_FOCUS_FRAGMENTS = (
     " * 模型配置动作（保存模型配置、重启内核）结束后的焦点接管。",
     "export function shouldFocusModelAction(",
     "return present && (idle || onTrigger);",
+)
+
+# 恢复待重启判定保持纯函数：只有「此前无效或读不到 → 现在有效」且内核在运行时
+# 才提示；首次启动即有效不误报。
+RECOVERY_FRAGMENTS = (
+    " * 模型配置从无效恢复后的待重启判定。",
+    "export function modelRecoveryPendingRestart(",
+    '  if (!harnessUp) return false;',
+    '  if (next !== "valid") return false;',
+    '  return previous === "malformed" || previous === "future-version" || previous === "unreadable";',
 )
 
 FORM_FRAGMENTS = (
@@ -182,6 +230,37 @@ FORM_FRAGMENTS = (
     "const target = modelDraft !== null ? modelProviderSelect.current : modelReloadButton.current;",
     "void window.boss.saveModelSettings(input)",
     "setModelKeys({ openai: \"\", anthropic: \"\" });",
+    # 五态状态行：只有 valid 才描述启动环境 / 凭据现状；unreadable / malformed /
+    # future-version 各自给出现状说明与安全出路，不暴露误导性的环境状态。
+    'import { modelRecoveryPendingRestart } from "../data/modelRecoveryNotice";',
+    "const [modelLoadState, setModelLoadState] = useState<ModelSettingsView[\"loadState\"] | null>(null);",
+    "const [modelRecoveryPending, setModelRecoveryPending] = useState(false);",
+    "if (modelRecoveryPendingRestart(modelLoadState, view.loadState, harnessUp)) {",
+    "{modelView && modelView.loadState === \"valid\" && <p className=\"settings-row-description\" role=\"status\">",
+    "已暂停使用与保存，不会覆盖原文件",
+    'data-model-load-unreadable',
+    'data-model-load-malformed',
+    "普通保存不会覆盖原文件；请重新输入端点与凭据后保存，或重置为默认配置。",
+    'data-model-load-future',
+    "请升级应用，或重置为默认配置（会丢弃该文件，不含旧凭据）。",
+    'data-model-recovery-pending',
+    "已恢复读取到有效的模型配置；内核仍以旧配置运行，重启内核或重新连接后新配置才生效。",
+    # 重置二次确认：第一次点击只进入确认态，确认按钮再次点击才调用主进程；
+    # 取消回焦重置按钮；只有 malformed / future-version 状态显示重置入口。
+    "const [modelResetArmed, setModelResetArmed] = useState(false);",
+    "const [modelResetting, setModelResetting] = useState(false);",
+    "const resetModelSettings = (): void => {",
+    "if (!modelResetArmed) {",
+    "void window.boss.resetModelSettings()",
+    'data-model-action="reset"',
+    "确认重置模型配置？",
+    "const cancelModelReset = (): void => {",
+    'data-model-reset-cancel',
+    "(modelView?.loadState === \"malformed\" || modelView?.loadState === \"future-version\")",
+    # 保存被拒绝且本地尚无读取状态时重读磁盘，状态行与磁盘现状保持一致。
+    "if (modelLoadState === null) loadModelSettings();",
+    # 内核重建后恢复提示不再成立。
+    "if (modelPendingRestart) setModelRecoveryPending(false);",
     # inherit 提示与实际注入一致：默认线路按启动环境解析，保存过的同线路字段仍覆盖环境。
     '线路按启动环境的默认线路解析；保存过的同线路端点、模型与凭据仍会覆盖环境中的同名配置，推理强度也以这里保存的值为准。如需让环境变量完全生效，请切到对应线路清空已保存字段或勾选清除凭据。',
     "if (!shouldFocusModelAction(target !== null, active === null || active === document.body, onTrigger)) return;",
@@ -279,18 +358,41 @@ process.stdout.write(JSON.stringify({
   modelBounds,
   keyPlan: keyPlan({ provider: "openai", openai: { baseUrl: "", model: "" }, anthropic: { baseUrl: "", model: "m", apiKey: "" }, effort: "" })
     .map(action => ({ route: action.route, action: action.action })),
-  view: settingsView(settings("openai", { model: "gpt-5", apiKey: "sk-secret" }, { model: "claude", apiKey: "sk-ant" }, "high"), true, true, "stored", "loaded"),
-  viewUnreadable: settingsView(settings("openai", { model: "gpt-5", apiKey: "" }), true, true, "unreadable", "loaded"),
+  view: settingsView(settings("openai", { model: "gpt-5", apiKey: "sk-secret" }, { model: "claude", apiKey: "sk-ant" }, "high"), true, true, "stored", "valid"),
+  viewUnreadable: settingsView(settings("openai", { model: "gpt-5", apiKey: "" }), true, true, "unreadable", "valid"),
   viewUnsafe: settingsView(settings("openai", {
     baseUrl: "https://user:fixture-secret@example.com/v1?api_key=fixture-token",
     model: "gpt-5", apiKey: "sk-secret",
-  }), true, true, "stored", "invalid"),
+  }), true, true, "stored", "malformed"),
+  // 五态 loadState 的视图透传与未来版本解析细分。
+  viewFuture: settingsView(null, false, true, "none", "future-version"),
+  viewUnreadableLoad: settingsView(null, false, true, "none", "unreadable"),
+  viewMissing: settingsView(null, false, true, "none", "missing"),
   parse: [
     parseStoredSettings(JSON.stringify({ version: 1, provider: "openai", openai: { baseUrl: "", model: "", apiKeyEncrypted: "" }, anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" })) !== null,
     parseStoredSettings("not json") === null,
     parseStoredSettings(JSON.stringify({ version: 2 })) === null,
     parseStoredSettings(JSON.stringify({ version: 1, provider: "openai", openai: {}, anthropic: {} })) === null,
   ],
+  // 未来版本只认严格合法的整数字面量：2、42 归类 future-version；
+  // 浮点、指数、负数、零、布尔、字符串版本一律 malformed。
+  futureVersions: [
+    ["v2", 2, "future-version", 2],
+    ["v42", 42, "future-version", 42],
+    ["float", 1.5, "invalid", null],
+    ["exponent", 2e-1, "invalid", null],
+    ["negative", -1, "invalid", null],
+    ["zero", 0, "invalid", null],
+    ["bool", true, "invalid", null],
+    ["string", "2", "invalid", null],
+  ].map(([label, version, kind, futureVersion]) => {
+    const result = parseStoredSettingsDetailed(JSON.stringify({ version }));
+    return {
+      label, kind: result.kind,
+      futureVersion: result.kind === "future-version" ? result.version : null,
+      expectedKind: kind, expectedFutureVersion: futureVersion,
+    };
+  }),
   parseDetailed: [
     ["valid", { version: 1, provider: "openai",
       openai: { baseUrl: " HTTPS://API.EXAMPLE.COM:443/v1/ ", model: "gpt-5", apiKeyEncrypted: "enc" },
@@ -303,6 +405,9 @@ process.stdout.write(JSON.stringify({
       anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }],
     ["fragment", { version: 1, provider: "openai",
       openai: { baseUrl: "https://example.com/v1#fixture-fragment", model: "gpt-5", apiKeyEncrypted: "enc" },
+      anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }],
+    ["future-v2", { version: 2, provider: "openai",
+      openai: { baseUrl: "https://api.example.com/v1", model: "gpt-5", apiKeyEncrypted: "enc" },
       anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }],
   ].map(([label, value]) => {
     const result = parseStoredSettingsDetailed(JSON.stringify(value));
@@ -348,6 +453,7 @@ const input = (overrides = {}) => ({
 const store = new ModelSettingsStore(file, codec);
 const result = {};
 result.initialView = store.view();
+if (result.initialView.loadState !== "missing") result.initialLoadStateMismatch = true;
 
 result.save = store.save(input());
 result.mode = (statSync(file).mode & 0o777).toString(8);
@@ -405,6 +511,85 @@ rmSync(blockedPath, { recursive: true, force: true });
 result.recoveredSave = blockedRead.save(input());
 result.recoveredPlainKey = blockedRead.plain().openai.apiKey;
 result.recoveredFile = JSON.parse(readFileSync(blockedPath, "utf8")).openai.apiKeyEncrypted !== "";
+
+// 读取失败（路径是目录）时视图标记 unreadable，不伪装成从未保存过。
+if (result.readFailView.loadState !== "unreadable") result.readFailLoadMismatch = true;
+
+// 未来版本文件：只报告状态，不读取内容、不进入内存；普通保存拒绝且不落盘；
+// 重置写默认 v1（0600、不含旧凭据），保存与重置都不回显未来版本内容。
+const futureFile = join(directory, "future-settings.json");
+const futureText = JSON.stringify({
+  version: 2,
+  provider: "openai",
+  openai: { baseUrl: "https://api.future.example.com/v1", model: "gpt-future", apiKeyEncrypted: "enc:sk-future-secret" },
+  anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" },
+  effort: "high",
+});
+writeFileSync(futureFile, futureText, { encoding: "utf8", mode: 0o600 });
+const futureStore = new ModelSettingsStore(futureFile, codec);
+result.futureView = futureStore.view();
+result.futurePlain = futureStore.plain();
+result.futureSave = futureStore.save(input({ model: "gpt-5" }));
+result.futureFileUnchanged = readFileSync(futureFile, "utf8") === futureText;
+result.futureReset = futureStore.reset();
+result.futureResetMode = (statSync(futureFile).mode & 0o777).toString(8);
+const futureResetText = readFileSync(futureFile, "utf8");
+result.futureResetShape = JSON.parse(futureResetText);
+result.futureResetLeaks = futureResetText.includes("sk-future-secret") || futureResetText.includes("future.example.com") || futureResetText.includes("gpt-future");
+result.futureResetView = futureStore.view();
+result.futureResetPlain = futureStore.plain();
+// 重置后已是有效默认配置：普通保存恢复正常，重置再次调用被拒绝。
+result.futureAfterSave = futureStore.save(input());
+result.futureResetAgain = futureStore.reset();
+
+// 畸形版本（浮点）按 malformed 失败关闭：普通保存拒绝，重置只写默认 v1。
+const malformedFile = join(directory, "malformed-version.json");
+writeFileSync(malformedFile, JSON.stringify({ version: 1.5, provider: "openai",
+  openai: { baseUrl: "", model: "", apiKeyEncrypted: "" }, anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }),
+  { encoding: "utf8", mode: 0o600 });
+const malformedStore = new ModelSettingsStore(malformedFile, codec);
+result.malformedVersionView = malformedStore.view();
+result.malformedVersionSave = malformedStore.save(input());
+result.malformedVersionReset = malformedStore.reset();
+result.malformedVersionResetShape = JSON.parse(readFileSync(malformedFile, "utf8"));
+
+// 无效配置查看后文件被外部修复为合法当前版本：重置不得覆盖已修复文件。
+const repairedFile = join(directory, "repaired-settings.json");
+writeFileSync(repairedFile, "{ not json", { encoding: "utf8", mode: 0o600 });
+const repairedStore = new ModelSettingsStore(repairedFile, codec);
+result.repairedInitialView = repairedStore.view();
+const repairedText = JSON.stringify({ version: 1, provider: "openai",
+  openai: { baseUrl: "https://api.fixed.example.com/v1", model: "gpt-fixed", apiKeyEncrypted: codec.encrypt("sk-fixed") },
+  anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" });
+writeFileSync(repairedFile, repairedText, { encoding: "utf8", mode: 0o600 });
+result.repairedReset = repairedStore.reset();
+result.repairedUnchanged = readFileSync(repairedFile, "utf8") === repairedText;
+
+// 无效配置查看后文件被换成另一种未来版本：重置同样拒绝覆盖。
+const swappedFile = join(directory, "swapped-future.json");
+writeFileSync(swappedFile, "{ broken", { encoding: "utf8", mode: 0o600 });
+const swappedStore = new ModelSettingsStore(swappedFile, codec);
+result.swappedInitialView = swappedStore.view();
+writeFileSync(swappedFile, JSON.stringify({ version: 3, provider: "openai",
+  openai: { baseUrl: "", model: "", apiKeyEncrypted: "" }, anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }),
+  { encoding: "utf8", mode: 0o600 });
+result.swappedReset = swappedStore.reset();
+result.swappedView = swappedStore.view();
+
+// 未来版本文件在查看后被外部修复：重置拒绝覆盖，普通保存也不重读伪装成功。
+const futureRepairedFile = join(directory, "future-repaired.json");
+writeFileSync(futureRepairedFile, JSON.stringify({ version: 2, provider: "openai",
+  openai: { baseUrl: "", model: "", apiKeyEncrypted: "" }, anthropic: { baseUrl: "", model: "", apiKeyEncrypted: "" }, effort: "" }),
+  { encoding: "utf8", mode: 0o600 });
+const futureRepairedStore = new ModelSettingsStore(futureRepairedFile, codec);
+result.futureRepairedInitialView = futureRepairedStore.view();
+writeFileSync(futureRepairedFile, repairedText, { encoding: "utf8", mode: 0o600 });
+result.futureRepairedReset = futureRepairedStore.reset();
+result.futureRepairedUnchanged = readFileSync(futureRepairedFile, "utf8") === repairedText;
+// 外部修复后点「重新读取」：视图恢复 valid，普通保存随即成功。
+const futureReload = new ModelSettingsStore(futureRepairedFile, codec);
+result.futureReloadView = futureReload.view();
+result.futureReloadSave = futureReload.save(input({ apiKey: undefined }));
 
 // 加载时加密不可用、保存时恢复：保留的旧凭据必须按当前可用的解密重新进入内存，
 // 视图的 keyState 与 plain() 不能一个说 stored、一个没有凭据。
@@ -565,8 +750,16 @@ def _check_structure() -> int:
     structure += _expect(PRELOAD_FRAGMENTS, _read(PRELOAD), PRELOAD)
     structure += _expect(MODEL_FOCUS_FRAGMENTS, _read(MODEL_FOCUS), MODEL_FOCUS)
     structure += _expect(FORM_FRAGMENTS, _read(FORM), FORM)
-    if _read(FORM).count("disabled={modelSaving}") != 10:
-        raise ValueError(f"{FORM} 保存期间必须禁用全部 10 个模型表单控件（当前 {_read(FORM).count('disabled={modelSaving}')} 处）")
+    # 表单控件保持 10 处 `disabled={modelSaving}` 的精确计数；模型区动作按钮
+    # （保存 / 重启 / 重置）在复合禁用表达式里同样包含保存互斥。
+    form = _read(FORM)
+    if form.count("disabled={modelSaving}") != 10:
+        raise ValueError(f"{FORM} 保存期间必须禁用全部 10 个模型表单控件（当前 {form.count('disabled={modelSaving}')} 处）")
+    for action in ("save", "restart", "reset"):
+        if f'data-model-action="{action}"' not in form or "|| modelSaving ||" not in form:
+            raise ValueError(f"{FORM} 模型动作按钮 {action} 必须在保存期间禁用")
+    if form.count("|| modelSaving ||") != 6:
+        raise ValueError(f"{FORM} 保存互斥必须覆盖保存 / 重启 / 重置按钮、重新连接与两个动作守卫（当前 {form.count('|| modelSaving ||')} 处）")
     structure += 1
     # 反向断言：主进程不得把明文凭据写进日志或回执；设置页保存后必须清空输入。
     harness = _read(HARNESS)
@@ -591,6 +784,27 @@ def _check_structure() -> int:
     if 'code !== "EEXIST"' not in store:
         raise ValueError(f"{STORE} 不得清理 EEXIST 路径")
     structure += 3
+    # 反向断言：旧的三态 configState 与 #readFailed 不得残留；普通保存路径不得
+    # 触发重置或未来版本覆盖；恢复判定不得依赖 DOM。
+    protocol = _read(PROTOCOL)
+    for text, label, banned in (
+        (protocol, PROTOCOL, "configState"),
+        (_read(SETTINGS), SETTINGS, "configState"),
+        (store, STORE, "configState"),
+        (store, STORE, "#readFailed"),
+        (_read(FORM), FORM, "configState"),
+    ):
+        if banned in text:
+            raise ValueError(f"{label} 不得残留三态 configState / #readFailed（发现 {banned}）")
+    reset_body = store.split("  reset(): ModelSettingsSaveResult {", 1)[1].split("#ensureLoaded", 1)[0]
+    if "this.#write(stored)" in reset_body or "keyPlan(" in reset_body:
+        raise ValueError(f"{STORE} 的重置不得复用普通保存的写盘或凭据规划路径")
+    if "this.#reset(" in _read(HARNESS).split('ipcMain.handle("model-settings:reset"', 1)[0]:
+        raise ValueError(f"{HARNESS} 不得在重置入口之前暴露 reset")
+    recovery = _read(RECOVERY)
+    if recovery.count("document.") or recovery.count("window.") or recovery.count(".focus("):
+        raise ValueError(f"{RECOVERY} 不应依赖 DOM：判定必须保持纯函数")
+    structure += 4
     settings = _read(SETTINGS)
     if "const MAX_MODEL = 256;" in settings:
         raise ValueError(f"{SETTINGS} 的模型上限不得保留旧的 256 字符")
@@ -760,7 +974,7 @@ def _check_settings_behaviors() -> int:
     view = payload.get("view") or {}
     if view.get("openai", {}).get("apiKeySet") is not True or view.get("anthropic", {}).get("apiKeySet") is not True:
         raise ValueError(f"脱敏视图未标记已设置凭据：{view!r}")
-    if view.get("configState") != "loaded":
+    if view.get("loadState") != "valid":
         raise ValueError(f"合法脱敏视图状态不符：{view!r}")
     if "sk-secret" in json.dumps(view) or "sk-ant" in json.dumps(view):
         raise ValueError("脱敏视图泄露了明文凭据")
@@ -768,20 +982,38 @@ def _check_settings_behaviors() -> int:
     if unreadable.get("openai", {}).get("apiKeySet") is not False:
         raise ValueError(f"凭据不可解密时视图仍标记为已设置：{unreadable!r}")
     unsafe_view = payload.get("viewUnsafe") or {}
-    if (unsafe_view.get("configState") != "invalid"
+    if (unsafe_view.get("loadState") != "malformed"
             or unsafe_view.get("openai", {}).get("baseUrl") != ""
             or unsafe_view.get("openai", {}).get("apiKeySet") is not True):
         raise ValueError(f"不安全端点的脱敏视图不符：{unsafe_view!r}")
     if any(secret in json.dumps(unsafe_view) for secret in ("fixture-secret", "fixture-token")):
         raise ValueError("不安全端点的脱敏视图回显了原始输入")
+    # 五态 loadState 视图透传：future-version / unreadable / missing 原样进入视图。
+    for key, expected in (("viewFuture", "future-version"), ("viewUnreadableLoad", "unreadable"), ("viewMissing", "missing")):
+        item = payload.get(key) or {}
+        if item.get("loadState") != expected or item.get("stored") is not False:
+            raise ValueError(f"{key} 的 loadState 视图不符：{item!r}")
     if payload.get("parse") != [True, True, True, True]:
         raise ValueError(f"持久化解析用例不符：{payload.get('parse')!r}")
+    # 未来版本细分：严格合法的未来整数归类 future-version 并携带版本号；
+    # 浮点、指数、负数、零、布尔、字符串版本一律 malformed 失败关闭。
+    future_versions = payload.get("futureVersions", [])
+    if not isinstance(future_versions, list) or len(future_versions) != 8:
+        raise ValueError(f"未来版本细分用例数量变化：{future_versions!r}")
+    for item in future_versions:
+        if not isinstance(item, dict):
+            raise ValueError(f"未来版本细分用例不符：{item!r}")
+        if item.get("kind") != item.get("expectedKind") or item.get("futureVersion") != item.get("expectedFutureVersion"):
+            raise ValueError(f"未来版本细分用例 {item.get('label')} 不符：{item!r}")
+        if item.get("kind") == "future-version" and item.get("futureVersion") is None:
+            raise ValueError(f"未来版本细分用例 {item.get('label')} 未携带版本号")
     parse_detailed = payload.get("parseDetailed", [])
     expected_detailed = (
         ("valid", "ok", "https://api.example.com/v1/", ""),
         ("userinfo", "invalid", "", ""),
         ("query", "invalid", "", ""),
         ("fragment", "invalid", "", ""),
+        ("future-v2", "future-version", "", ""),
     )
     if not isinstance(parse_detailed, list) or len(parse_detailed) != len(expected_detailed):
         raise ValueError(f"持久化详细解析用例数量变化：{parse_detailed!r}")
@@ -792,7 +1024,7 @@ def _check_settings_behaviors() -> int:
         ) != (label, kind, openai_base_url, anthropic_base_url):
             raise ValueError(f"持久化详细解析用例 {label} 不符：{item!r}")
     return (len(expected_env) + len(valid) + len(base_urls) + len(bounds)
-            + 1 + 3 + 4 + len(parse_detailed) + chained)
+            + 1 + 3 + 4 + len(future_versions) + len(parse_detailed) + chained)
 
 
 NODE_MODEL_FOCUS_SCRIPT = r"""
@@ -828,7 +1060,7 @@ def _check_store_behaviors() -> int:
     label = "初始视图"
     initial = payload.get("initialView") or {}
     if (initial.get("stored") is not False or initial.get("keyState") != "none"
-            or initial.get("configState") != "none"):
+            or initial.get("loadState") != "missing"):
         raise ValueError(f"{label}不符：{initial!r}")
     if initial.get("provider") != "inherit":
         raise ValueError(f"{label}的默认线路不符：{initial.get('provider')!r}")
@@ -844,7 +1076,7 @@ def _check_store_behaviors() -> int:
         raise ValueError(f"持久化形状不符：{shape!r}")
     after = payload.get("viewAfterSave") or {}
     if (after.get("stored") is not True or after.get("keyState") != "stored"
-            or after.get("configState") != "loaded" or after.get("openai", {}).get("apiKeySet") is not True):
+            or after.get("loadState") != "valid" or after.get("openai", {}).get("apiKeySet") is not True):
         raise ValueError(f"保存后的视图不符：{after!r}")
     if (payload.get("plainAfterSave") or {}).get("openai", {}).get("apiKey") != "sk-secret":
         raise ValueError("保存后内存配置未持有凭据")
@@ -879,6 +1111,10 @@ def _check_store_behaviors() -> int:
     read_view = payload.get("readFailView") or {}
     if read_view.get("stored") is not False or read_view.get("keyState") != "none":
         raise ValueError(f"读取失败时视图应保持默认且不声称已保存：{read_view!r}")
+    if read_view.get("loadState") != "unreadable":
+        raise ValueError(f"读取失败时视图应标记 unreadable：{read_view!r}")
+    if payload.get("initialLoadStateMismatch") is True:
+        raise ValueError("确认文件缺失时视图应标记 missing")
     for key in ("readFailSave", "readFailSaveAgain"):
         rejected = payload.get(key) or {}
         if rejected.get("ok") is not False or rejected.get("code") != "read-failed":
@@ -922,7 +1158,7 @@ def _check_store_behaviors() -> int:
     if payload.get("renameLeftovers") != []:
         raise ValueError("改名失败后不得残留本次临时文件")
     url_initial = payload.get("urlInitialView") or {}
-    if url_initial.get("stored") is not False or url_initial.get("configState") != "none":
+    if url_initial.get("stored") is not False or url_initial.get("loadState") != "missing":
         raise ValueError(f"端点保存前视图不符：{url_initial!r}")
     url_save = payload.get("urlSave") or {}
     if url_save.get("ok") is not True or payload.get("urlSavedValue") != "https://api.example.com/v1/":
@@ -933,10 +1169,10 @@ def _check_store_behaviors() -> int:
     if payload.get("invalidUrlUnchanged") is not True:
         raise ValueError("含凭据端点被拒绝后不得改动磁盘配置")
     url_view = payload.get("urlViewAfterInvalid") or {}
-    if url_view.get("configState") != "loaded":
+    if url_view.get("loadState") != "valid":
         raise ValueError(f"被拒绝的端点保存不得破坏当前配置：{url_view!r}")
     legacy_view = payload.get("legacyUrlView") or {}
-    if (legacy_view.get("stored") is not False or legacy_view.get("configState") != "invalid"
+    if (legacy_view.get("stored") is not False or legacy_view.get("loadState") != "malformed"
             or legacy_view.get("keyState") != "none"
             or legacy_view.get("openai", {}).get("baseUrl") != ""
             or legacy_view.get("openai", {}).get("model") != ""):
@@ -950,12 +1186,131 @@ def _check_store_behaviors() -> int:
     if payload.get("legacyUrlKeyRestored") is not True:
         raise ValueError("修复历史配置后已保存凭据应重新进入内存")
     legacy_after = payload.get("legacyUrlViewAfterSave") or {}
-    if (legacy_after.get("configState") != "loaded"
+    if (legacy_after.get("loadState") != "valid"
             or legacy_after.get("openai", {}).get("apiKeySet") is not True):
         raise ValueError(f"修复历史配置后视图应恢复 loaded 并保留凭据状态：{legacy_after!r}")
     if payload.get("urlInitialView") is None or "fixture-" in json.dumps(legacy_view):
         raise ValueError("历史含凭据配置的视图回显了原始输入")
-    return 51
+    # 未来版本：只报告状态，不读取内容、不进入内存；普通保存拒绝且不改磁盘；
+    # 重置写默认 v1（0600、不含旧凭据与未来版本内容），之后保存恢复、重置拒绝。
+    future_view = payload.get("futureView") or {}
+    if (future_view.get("loadState") != "future-version" or future_view.get("stored") is not False
+            or future_view.get("keyState") != "none" or future_view.get("openai", {}).get("model") != ""):
+        raise ValueError(f"未来版本配置必须只报告状态、不读取内容：{future_view!r}")
+    if payload.get("futurePlain") is not None:
+        raise ValueError(f"未来版本配置不得进入内存：{payload.get('futurePlain')!r}")
+    future_save = payload.get("futureSave") or {}
+    if future_save.get("ok") is not False or future_save.get("code") != "read-failed":
+        raise ValueError(f"未来版本配置的普通保存应被拒绝：{future_save!r}")
+    if payload.get("futureFileUnchanged") is not True:
+        raise ValueError("未来版本配置被拒绝的保存改动或重写了磁盘文件")
+    future_reset = payload.get("futureReset") or {}
+    if future_reset.get("ok") is not True:
+        raise ValueError(f"未来版本配置的显式重置应写默认 v1：{future_reset!r}")
+    if payload.get("futureResetMode") != "600":
+        raise ValueError(f"重置后的配置文件权限应为 600，实际 {payload.get('futureResetMode')!r}")
+    future_shape = payload.get("futureResetShape") or {}
+    if (future_shape.get("version") != 1 or future_shape.get("provider") != "inherit"
+            or future_shape.get("openai", {}).get("apiKeyEncrypted") != ""
+            or future_shape.get("anthropic", {}).get("apiKeyEncrypted") != ""
+            or future_shape.get("openai", {}).get("baseUrl") != ""
+            or future_shape.get("openai", {}).get("model") != ""):
+        raise ValueError(f"重置必须写不含旧凭据与旧字段的默认 v1：{future_shape!r}")
+    if payload.get("futureResetLeaks") is True:
+        raise ValueError("重置后的文件不得残留未来版本凭据、端点或模型")
+    future_after = payload.get("futureResetView") or {}
+    if future_after.get("loadState") != "valid" or future_after.get("stored") is not True:
+        raise ValueError(f"重置后视图应恢复 valid：{future_after!r}")
+    if (payload.get("futureResetPlain") or {}).get("openai", {}).get("apiKey") != "":
+        raise ValueError("重置后内存配置不得持有旧凭据")
+    if (payload.get("futureAfterSave") or {}).get("ok") is not True:
+        raise ValueError("重置后普通保存应恢复正常")
+    future_reset_again = payload.get("futureResetAgain") or {}
+    if future_reset_again.get("ok") is not False or future_reset_again.get("code") != "invalid-input":
+        raise ValueError(f"有效配置上的重置应被拒绝：{future_reset_again!r}")
+    # 畸形版本（浮点）失败关闭：普通保存拒绝，重置只写默认 v1。
+    malformed_view = payload.get("malformedVersionView") or {}
+    if malformed_view.get("loadState") != "malformed":
+        raise ValueError(f"浮点版本应归类 malformed：{malformed_view!r}")
+    # 畸形形状但磁盘密文可提取：修复保存允许成功（端点以本次提交为准）。
+    malformed_save = payload.get("malformedVersionSave") or {}
+    if malformed_save.get("ok") is not True or (malformed_save.get("view") or {}).get("loadState") != "valid":
+        raise ValueError(f"畸形形状配置的修复保存应成功：{malformed_save!r}")
+    # 修复保存后已是有效配置：重置被拒绝（重置只针对无效 / 未来版本）。
+    malformed_reset = payload.get("malformedVersionReset") or {}
+    if malformed_reset.get("ok") is not False or malformed_reset.get("code") != "invalid-input":
+        raise ValueError(f"有效配置上的重置应被拒绝：{malformed_reset!r}")
+    # 查看无效配置后文件被外部修复：重置不得覆盖已修复文件。
+    repaired_initial = payload.get("repairedInitialView") or {}
+    if repaired_initial.get("loadState") != "malformed":
+        raise ValueError(f"外部修复前的视图应标记 malformed：{repaired_initial!r}")
+    repaired_reset = payload.get("repairedReset") or {}
+    if repaired_reset.get("ok") is not False or repaired_reset.get("code") != "invalid-input":
+        raise ValueError(f"已修复文件上的重置应被拒绝：{repaired_reset!r}")
+    if payload.get("repairedUnchanged") is not True:
+        raise ValueError("重置覆盖了已被外部修复的配置文件")
+    # 查看无效配置后文件被换成另一种未来版本：重置同样拒绝覆盖。
+    swapped_initial = payload.get("swappedInitialView") or {}
+    if swapped_initial.get("loadState") != "malformed":
+        raise ValueError(f"换版本前的视图应标记 malformed：{swapped_initial!r}")
+    swapped_reset = payload.get("swappedReset") or {}
+    if swapped_reset.get("ok") is not False or swapped_reset.get("code") != "invalid-input":
+        raise ValueError(f"换成未来版本后的重置应被拒绝：{swapped_reset!r}")
+    if (payload.get("swappedView") or {}).get("loadState") != "malformed":
+        raise ValueError("重置被拒绝后视图不得改口")
+    # 未来版本文件被外部修复：重置拒绝覆盖，普通保存也不重读伪装成功。
+    future_repaired_initial = payload.get("futureRepairedInitialView") or {}
+    if future_repaired_initial.get("loadState") != "future-version":
+        raise ValueError(f"外部修复前的视图应标记 future-version：{future_repaired_initial!r}")
+    future_repaired_reset = payload.get("futureRepairedReset") or {}
+    if future_repaired_reset.get("ok") is not False or future_repaired_reset.get("code") != "invalid-input":
+        raise ValueError(f"已修复的未来版本文件上的重置应被拒绝：{future_repaired_reset!r}")
+    if payload.get("futureRepairedUnchanged") is not True:
+        raise ValueError("未来版本状态下的重置改动了已修复文件")
+    # 外部修复后「重新读取」恢复 valid；此后普通保存成功。
+    future_reload_view = payload.get("futureReloadView") or {}
+    if future_reload_view.get("loadState") != "valid":
+        raise ValueError(f"外部修复后重新读取应恢复 valid：{future_reload_view!r}")
+    future_reload_save = payload.get("futureReloadSave") or {}
+    if future_reload_save.get("ok") is not True:
+        raise ValueError(f"外部修复后的普通保存应成功：{future_reload_save!r}")
+    return 88
+
+
+NODE_RECOVERY_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const { modelRecoveryPendingRestart } = await import(pathToFileURL(process.argv[2]).href);
+process.stdout.write(JSON.stringify({
+  malformedRecovered: modelRecoveryPendingRestart("malformed", "valid", true),
+  futureRecovered: modelRecoveryPendingRestart("future-version", "valid", true),
+  unreadableRecovered: modelRecoveryPendingRestart("unreadable", "valid", true),
+  firstLaunchValid: modelRecoveryPendingRestart(null, "valid", true),
+  missingToValid: modelRecoveryPendingRestart("missing", "valid", true),
+  validToValid: modelRecoveryPendingRestart("valid", "valid", true),
+  recoveredButDown: modelRecoveryPendingRestart("malformed", "valid", false),
+  stillInvalid: modelRecoveryPendingRestart("malformed", "malformed", true),
+  toFuture: modelRecoveryPendingRestart("valid", "future-version", true),
+  toUnreadable: modelRecoveryPendingRestart("malformed", "unreadable", true),
+}));
+"""
+
+
+def _check_recovery_behavior() -> int:
+    payload = _run_node(NODE_RECOVERY_SCRIPT, [str(ROOT / RECOVERY)], timeout=60)
+    if payload != {
+        "malformedRecovered": True,
+        "futureRecovered": True,
+        "unreadableRecovered": True,
+        "firstLaunchValid": False,
+        "missingToValid": False,
+        "validToValid": False,
+        "recoveredButDown": False,
+        "stillInvalid": False,
+        "toFuture": False,
+        "toUnreadable": False,
+    }:
+        raise ValueError(f"恢复待重启判定不符：{payload!r}")
+    return 10
 
 
 def _check_documentation(structure: int, behavior: int) -> None:
@@ -977,6 +1332,7 @@ def check_model_settings() -> tuple[int, int]:
     behavior = _check_settings_behaviors()
     behavior += _check_model_focus_behavior()
     behavior += _check_store_behaviors()
+    behavior += _check_recovery_behavior()
     _check_documentation(structure, behavior)
     return structure, behavior
 

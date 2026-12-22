@@ -284,7 +284,7 @@ export function settingsView(
   stored: boolean,
   encryptionAvailable: boolean,
   keyState: "none" | "stored" | "unreadable",
-  configState: "none" | "loaded" | "invalid",
+  loadState: ModelSettingsLoadState,
 ): ModelSettingsView {
   const route = (value: ModelRoutePlain): ModelSettingsView["openai"] => {
     const safeBaseUrl = normalizeBaseUrl(value.baseUrl);
@@ -302,9 +302,12 @@ export function settingsView(
     stored,
     encryptionAvailable,
     keyState,
-    configState,
+    loadState,
   };
 }
+
+/** 应用内配置的读取状态：确认缺失 / 已加载 / 读不到 / 畸形 / 未来版本。 */
+export type ModelSettingsLoadState = "missing" | "valid" | "unreadable" | "malformed" | "future-version";
 
 function isRouteStored(value: unknown): value is ModelRouteStored {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -317,9 +320,15 @@ export function parseStoredSettings(text: string): ModelSettingsStored | null {
   return result.kind === "ok" ? result.settings : null;
 }
 
+/** 持久化文件版本；只有严格更大的合法整数版本才归类为未来版本。 */
+export const MODEL_SETTINGS_VERSION = 1;
+const FUTURE_VERSION = /^(?:0|[1-9][0-9]*)$/;
+
 export type StoredSettingsParse =
   | { kind: "ok"; settings: ModelSettingsStored }
-  | { kind: "invalid" };
+  | { kind: "invalid" }
+  /** 版本字段是严格合法（无符号整数字面量、无溢出）但大于当前版本的未来版本。 */
+  | { kind: "future-version"; version: number };
 
 /** 解析持久化文件；版本、形状或枚举不符时整体视为无效，不猜测字段。 */
 export function parseStoredSettingsDetailed(text: string): StoredSettingsParse {
@@ -327,7 +336,16 @@ export function parseStoredSettingsDetailed(text: string): StoredSettingsParse {
   try { value = JSON.parse(text); } catch { return { kind: "invalid" }; }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { kind: "invalid" };
   const settings = value as Record<string, unknown>;
-  if (settings.version !== 1) return { kind: "invalid" };
+  if (settings.version !== MODEL_SETTINGS_VERSION) {
+    // 只有无符号整数字面量写法、无溢出的未来版本才归类为 future-version；
+    // 浮点、指数、负数、布尔等畸形版本一律按 invalid 失败关闭，不猜测语义。
+    if (typeof settings.version === "number" && Number.isSafeInteger(settings.version)
+        && settings.version > MODEL_SETTINGS_VERSION
+        && FUTURE_VERSION.test(String(settings.version))) {
+      return { kind: "future-version", version: settings.version };
+    }
+    return { kind: "invalid" };
+  }
   if (typeof settings.provider !== "string" || !(MODEL_PROVIDERS as readonly string[]).includes(settings.provider)) return { kind: "invalid" };
   if (typeof settings.effort !== "string" || !(MODEL_EFFORTS as readonly string[]).includes(settings.effort)) return { kind: "invalid" };
   if (!isRouteStored(settings.openai) || !isRouteStored(settings.anthropic)) return { kind: "invalid" };

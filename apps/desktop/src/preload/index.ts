@@ -46,6 +46,10 @@ const api: BossBridge = {
   saveModelSettings(input: ModelSettingsInput): Promise<ModelSettingsSaveResult> {
     return ipcRenderer.invoke("model-settings:save", input) as Promise<ModelSettingsSaveResult>;
   },
+  /** 显式重置模型配置为默认 v1；不含旧凭据，主进程拒绝覆盖已修复文件。 */
+  resetModelSettings(): Promise<ModelSettingsSaveResult> {
+    return ipcRenderer.invoke("model-settings:reset") as Promise<ModelSettingsSaveResult>;
+  },
   /** 设置页未保存状态上报：只传布尔值，关窗与退出前据此确认。 */
   reportUnsavedDraft(dirty: boolean): Promise<void> {
     return ipcRenderer.invoke("app:unsaved-draft", dirty) as Promise<void>;

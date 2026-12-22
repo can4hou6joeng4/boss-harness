@@ -1295,8 +1295,13 @@ export interface ModelSettingsView {
   encryptionAvailable: boolean;
   /** 持久化凭据状态：unreadable 表示存在但当前无法解密（如钥匙串重置）。 */
   keyState: "none" | "stored" | "unreadable";
-  /** 应用内配置的读取状态；invalid 表示磁盘配置不符合当前安全策略，需要重新输入。 */
-  configState: "none" | "loaded" | "invalid";
+  /**
+   * 应用内配置的读取状态（五态）：
+   * missing 确认文件不存在；valid 已按当前策略加载；unreadable 文件存在但这次读不到，
+   * 下次访问重试；malformed 内容或版本字段畸形（含浮点、溢出等非法版本），失败关闭；
+   * future-version 严格合法的未来整数版本，不迁移、不覆盖，只提示升级或显式重置。
+   */
+  loadState: "missing" | "valid" | "unreadable" | "malformed" | "future-version";
 }
 export type ModelSettingsErrorCode = "invalid-input" | "read-failed" | "encryption-unavailable" | "write-failed";
 export type ModelSettingsSaveResult =
