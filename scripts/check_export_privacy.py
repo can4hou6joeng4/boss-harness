@@ -15,9 +15,11 @@ from html import unescape
 import json
 import os
 from pathlib import Path
+import random
 import re
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT_MODULE = "harness/src/boss_harness/session_export.py"
@@ -175,13 +177,18 @@ SENSITIVE_PIPELINE = (
     "for value in self.pii_values:",
     'self.counts["personalInfo"] += text.count(value)',
     "text = text.replace(value, PII_MARK)",
-    "text = self._sub(_PII_PATTERNS[0], PII_MARK, text, \"personalInfo\")",
+    "text = self._sub_emails(text)",
     "text = self._sub(_PII_PATTERNS[1], PII_MARK, text, \"personalInfo\")",
     "text = self._sub(_PII_PATTERNS[2], PII_MARK, text, \"personalInfo\")",
     "return self._sub(_PII_PATTERNS[3],",
     "return _clip(self.personal(self.sensitive(value)), limit)",
     "_PII_KEYS = frozenset({",
     "_PII_PATTERNS = (",
+    "_EMAIL_RUN = re.compile(r\"[^\\s@]+\")",
+    "def _sub_emails(self, text: str) -> str:",
+    "local = _EMAIL_RUN.match(text, position)",
+    "if end == length or text[end] != \"@\":",
+    "match = pattern.match(text, position)",
     "_TOKEN_PATTERNS = (",
     '_SENSITIVE_ENV = re.compile(r"(?i)(key|token|secret|password|passwd|cookie|auth|credential|session)")',
 )
@@ -341,7 +348,7 @@ def _check_sensitive_pipeline(tree: ast.Module, source: str) -> int:
     _ordered_steps(_method_source(tree, source, "personal"), (
         "for value in self.pii_values:",
         "text = text.replace(value, PII_MARK)",
-        "text = self._sub(_PII_PATTERNS[0],",
+        "text = self._sub_emails(text)",
         "return self._sub(_PII_PATTERNS[3],",
     ), "personal()")
     missing = [fragment for fragment in SENSITIVE_PIPELINE if fragment not in source]
@@ -466,6 +473,65 @@ def _bounded_queue_checks() -> int:
          collided.get("exportedItems"), collided.get("truncated"),
          collided.get("budgetTruncated")),
         (1, True, 1, True, True), "脱敏后相同 queueId 不扩大选择")
+    return checked
+
+
+LEGACY_EMAIL = re.compile(r"[^\s@]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+EMAIL_CORPUS = (
+    "a.b@ex.com",
+    "user+tag@sub.example.co.uk",
+    "中文 foo@bar.com",
+    "联系 a.b+c@example.co 谢谢",
+    '"quoted" <x@y.com>',
+    "a@b@c.d",
+    "a@b.c@d.e",
+    "a@b.co+foo@ex.com",
+    "x" * 64 + "@ex.com",
+    "x" * 65 + "@ex.com",
+    "x" * 300 + "@ex.com",
+    "a@" + "b" * 200,
+    "a@" + "b" * 200 + ".c",
+    "a@b.",
+    "@a.b",
+    "a.b@c",
+    "混合@例子.中国",
+    "  spaced@ex.com  ",
+    "a@b.com a@b.com a@b.com",
+    "1@2.3",
+    "no-at-sign " * 20,
+)
+
+
+def _email_linear_checks() -> int:
+    """邮箱脱敏必须与旧 ``subn`` 逐字等价，且对长无空白串保持线性。"""
+    corpus = list(EMAIL_CORPUS)
+    rng = random.Random(20251222)
+    alphabet = "abz-_+:@. \t\"'<>中（），"
+    corpus.extend(
+        "".join(rng.choice(alphabet) for _ in range(rng.randrange(0, 60)))
+        for _ in range(300)
+    )
+    for text in corpus:
+        redactor = Redactor(secrets=[], paths=[])
+        expected, count = LEGACY_EMAIL.subn(PII_MARK, text)
+        actual = redactor.personal(text)
+        if actual != expected or redactor.counts["personalInfo"] != count:
+            raise ValueError(
+                f"邮箱脱敏与旧实现不一致：{text!r} 期望 {expected!r}/{count}，"
+                f"实际 {actual!r}/{redactor.counts['personalInfo']}"
+            )
+    checked = 1
+    redactor = Redactor(secrets=[], paths=[])
+    checked += _expect_value(
+        redactor.personal("x" * 300 + "@ex.com"), PII_MARK, "超长邮箱本地部完整打码")
+    payload = "x" * 64_000
+    redactor = Redactor(secrets=[], paths=[])
+    started = time.perf_counter()
+    scrubbed = redactor.personal(payload)
+    elapsed = time.perf_counter() - started
+    checked += _expect_value(
+        (scrubbed == payload, redactor.counts["personalInfo"], elapsed < 0.5),
+        (True, 0, True), "64KB 无空白串线性打码")
     return checked
 
 
@@ -2584,12 +2650,13 @@ def check_export_privacy() -> int:
     tool = _check_tool_projection(tree, export_text)
     identifiers = _check_identifier_personal(tree, export_text)
     model_attempts = _check_model_attempt_projection(tree, export_text)
+    email = _email_linear_checks()
     behavior = _behavior_checks()
     thread = _export_thread_checks()
     total = (
         7 + len(PATH_SEGMENT_FRAGMENTS) + len(WIRE_BYTES_FRAGMENTS)
         + len(EXPORT_THREAD_FRAGMENTS) + pipeline + tool + identifiers + model_attempts
-        + behavior + thread
+        + email + behavior + thread
     )
     reference = _read(TECHNICAL_REFERENCE)
     if f"总项数 {total}" not in reference:
