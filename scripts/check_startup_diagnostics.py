@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -129,6 +131,12 @@ DESKTOP_FRAGMENTS = (
     "if (!plainText(message) || !plainText(hint)) return null;",
     "report.schemaVersion !== 1 || typeof report.ok !== \"boolean\" || !Array.isArray(report.checks)",
     "report.ok !== checks.every((entry) => entry.status !== \"error\")",
+    # kill 后 close 可能因孙进程持管道而不触发：限时强制释放队列槽位的结构守卫。
+    "const CHECK_SHUTDOWN_TIMEOUT_MS = 2_000;",
+    "let cancelReclaim: (() => void) | null = null;",
+    "const reclaim = setTimeout(() => { child = null; release(); }, CHECK_SHUTDOWN_TIMEOUT_MS);",
+    "cancelReclaim = () => clearTimeout(reclaim);",
+    "cancelReclaim?.();",
 )
 PROTOCOL_FRAGMENTS = (
     "export interface StartupCheckEntry {",
@@ -854,6 +862,141 @@ def _blank_numeric_limits(turn_limits: str, resources: str) -> int:
     return checked + 1
 
 
+# 孙进程持管道时 close 不触发的回收行为驱动：把真实 startupCheck.ts 的 spawn
+# 替换为可控假进程，close 被无限期阻断，验证 kill 后限时强制释放队列槽位。
+_SLOT_RECLAIM_DRIVER = r"""
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { runStartupCheck, __setSpawn, __probe } from "./startupCheck.ts";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class FakeChild extends EventEmitter {
+  stdout = new PassThrough();
+  exitCode: number | null = null;
+  signalCode: string | null = null;
+  killed = false;
+  private closeEmitted = false;
+  killBlockClose: boolean;
+  constructor(killBlockClose: boolean) { super(); this.killBlockClose = killBlockClose; }
+  kill(_sig?: string): boolean {
+    this.killed = true; this.signalCode = "SIGKILL";
+    if (!this.killBlockClose) this.emitClose();
+    return true;
+  }
+  emitClose(): void {
+    if (this.closeEmitted) return;
+    this.closeEmitted = true; this.stdout.end(); this.emit("close", this.exitCode);
+  }
+}
+
+let nextBlockClose = true;
+const made: FakeChild[] = [];
+__setSpawn(() => { const child = new FakeChild(nextBlockClose); made.push(child); return child as never; });
+
+const REPORT = JSON.stringify({
+  schemaVersion: 1, ok: true,
+  checks: [{ name: "x", status: "ok", code: "X_OK", message: "m", hint: "h" }],
+});
+
+async function main() {
+  const out: Record<string, unknown> = {};
+
+  // 场景一：close 被孙进程无限期阻断。finish 触发 kill 后限时强制释放，
+  // 后续排队的自检必须在有限时间内启动并完成，不能因 close 缺失而永久卡死。
+  nextBlockClose = true;
+  const ac = new AbortController();
+  const first = runStartupCheck({ command: "x", args: [], env: {} } as never, ac.signal);
+  await sleep(20);
+  ac.abort();
+  const firstResult = await first;
+  out.firstDiagnosis = firstResult;
+  out.firstKilled = made[0]?.killed === true;
+  const startedAt = Date.now();
+  const second = runStartupCheck({ command: "x", args: [], env: {} } as never);
+  const deadline = Date.now() + 4000;
+  while (made.length < 2 && Date.now() < deadline) await sleep(20);
+  out.secondStartedAfterMs = made.length >= 2 ? Date.now() - startedAt : -1;
+  made[1].stdout.write(REPORT);
+  made[1].emitClose();
+  const secondResult = await second;
+  out.secondOk = (secondResult as { ok?: boolean }).ok === true;
+  out.probeAfterSecond = __probe();
+
+  // 场景二：正常 close 路径（未阻断）仍按现有逻辑释放，且无重复释放。
+  nextBlockClose = false;
+  const third = runStartupCheck({ command: "x", args: [], env: {} } as never);
+  made[2].stdout.write(REPORT);
+  made[2].emitClose();
+  const thirdResult = await third;
+  out.thirdOk = (thirdResult as { ok?: boolean }).ok === true;
+  out.probeAfterThird = __probe();
+
+  console.log(JSON.stringify(out));
+}
+
+main().then(() => process.exit(0)).catch((error) => { console.error(error); process.exit(1); });
+"""
+
+
+def _slot_reclaim_guard() -> int:
+    """用真实桌面模块驱动 close 缺失场景：限时强制释放队列槽位，正常路径不受影响。"""
+    node = shutil.which("node")
+    if node is None:
+        raise ValueError("未找到 node，无法核对 close 缺失时的槽位回收行为")
+    desktop = _read(DESKTOP)
+    # 仅改写类型与 spawn 注入点，保留 finish / close / release 的真实回收逻辑。
+    module = desktop.replace(
+        'import type { StartupCheckEntry, StartupDiagnosis } from "@boss-harness/protocol";',
+        "type StartupCheckEntry = any; type StartupDiagnosis = any;",
+    )
+    module = module.replace(
+        'import { spawn, type ChildProcess } from "node:child_process";',
+        'import type { ChildProcess } from "node:child_process";\n'
+        "let spawnImpl: ((...a: unknown[]) => ChildProcess) | null = null;\n"
+        "export function __setSpawn(fn: (...a: unknown[]) => ChildProcess) { spawnImpl = fn; }\n"
+        "const spawn = ((...a: unknown[]) => (spawnImpl as any)(...a)) as any;",
+    )
+    module += (
+        "\nexport function __probe(): { pending: number; active: boolean } "
+        "{ return { pending: pendingStartupChecks.length, active: activeStartupCheck !== null }; }\n"
+    )
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+        folder = Path(directory)
+        (folder / "startupCheck.ts").write_text(module, encoding="utf-8")
+        (folder / "driver.ts").write_text(_SLOT_RECLAIM_DRIVER, encoding="utf-8")
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(folder)}
+        try:
+            result = subprocess.run(
+                [node, str(folder / "driver.ts")], capture_output=True, text=True,
+                timeout=30, env=env, cwd=str(folder),
+            )
+        except subprocess.TimeoutExpired:
+            raise ValueError("close 缺失回收驱动超时") from None
+    if result.returncode != 0:
+        raise ValueError(f"close 缺失回收驱动失败：{(result.stderr or result.stdout).strip()[:400]}")
+    lines = [line for line in result.stdout.splitlines() if line.startswith("{")]
+    if not lines:
+        raise ValueError(f"close 缺失回收驱动没有输出结果：{result.stdout.strip()[:200]}")
+    outcome = json.loads(lines[-1])
+    if outcome.get("firstDiagnosis", {}).get("kind") != "unavailable":
+        raise ValueError(f"close 阻断场景的首个自检诊断不符：{outcome.get('firstDiagnosis')!r}")
+    if outcome.get("firstKilled") is not True:
+        raise ValueError("close 阻断场景下首进程未被 kill")
+    started_after = outcome.get("secondStartedAfterMs")
+    if not isinstance(started_after, int) or not (0 < started_after <= 4000):
+        raise ValueError(f"close 缺失时队列槽位未在有限时间内释放：{started_after!r} 毫秒")
+    if outcome.get("secondOk") is not True:
+        raise ValueError(f"强制释放后的后续自检未完成：{outcome!r}")
+    if outcome.get("thirdOk") is not True:
+        raise ValueError(f"正常 close 路径的自检未完成：{outcome!r}")
+    for key in ("probeAfterSecond", "probeAfterThird"):
+        probe = outcome.get(key)
+        if not isinstance(probe, dict) or probe.get("pending") != 0 or probe.get("active") is not False:
+            raise ValueError(f"自检队列未随结论清空，存在重复或泄漏：{key}={probe!r}")
+    return 6
+
+
 def check_startup_diagnostics() -> tuple[int, int]:
     desktop = _read(DESKTOP)
     guards = _expect(DESKTOP_FRAGMENTS, desktop, "startupCheck.ts")
@@ -897,6 +1040,7 @@ def check_startup_diagnostics() -> tuple[int, int]:
     checked += _conclusion_parity(startup_tree, _read(CONNECTION_NOTICE), _read(CONNECTION_SETTINGS))
     checked += _unicode_version_parity(desktop, _read(CONNECTION_NOTICE), _read(PROTOCOL))
     checked += _version_line_order(_read(CONNECTION_NOTICE))
+    checked += _slot_reclaim_guard()
     return 9, guards + checked
 
 

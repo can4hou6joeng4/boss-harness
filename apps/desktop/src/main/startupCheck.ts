@@ -120,6 +120,7 @@ export function runStartupCheck(target: StartupCheckTarget, signal?: AbortSignal
     let child: ChildProcess | null = null;
     let done = false;
     let released = false;
+    let cancelReclaim: (() => void) | null = null;
     let resolveClosed!: () => void;
     const closed = new Promise<void>((resolve) => { resolveClosed = resolve; });
     const release = (): void => {
@@ -141,6 +142,10 @@ export function runStartupCheck(target: StartupCheckTarget, signal?: AbortSignal
           try { child.kill("SIGKILL"); } catch {}
         }
         child.stdout?.destroy();
+        // kill 后孙进程仍持管道会让 close 一直不触发，队列槽位随之卡死；
+        // 限时强制释放，正常 close 路径触发时撤销该计时器，released 守卫防重复释放。
+        const reclaim = setTimeout(() => { child = null; release(); }, CHECK_SHUTDOWN_TIMEOUT_MS);
+        cancelReclaim = () => clearTimeout(reclaim);
       }
       resolve(result);
       if (!child) release();
@@ -169,6 +174,7 @@ export function runStartupCheck(target: StartupCheckTarget, signal?: AbortSignal
       });
       child.once("close", (code) => {
         child = null;
+        cancelReclaim?.();
         if (done) { release(); return; }
         let report: StartupDiagnosis | null = null;
         try {
