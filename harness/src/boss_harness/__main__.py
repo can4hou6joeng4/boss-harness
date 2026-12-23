@@ -294,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         config = _build_config(args)
         provider = build_provider(config)
     except ModelConfigError as exc:
-        print(f"[harness] 模型配置不可用（{exc.code}）：{exc}", file=sys.stderr)
+        print(f"[harness] 模型配置不可用（{exc.code}）：{_failure_text(exc)}", file=sys.stderr)
         return 2
     except ModuleNotFoundError as exc:
         # 模型 SDK 是内核依赖：缺包不是配置错误，直接给出仓库已有的安装命令。
