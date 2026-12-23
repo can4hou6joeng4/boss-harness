@@ -15,8 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = "packages/protocol/src/index.ts"
 PROTOCOL_PY = "harness/src/boss_harness/protocol.py"
 APPLICATION = "harness/src/boss_harness/application.py"
+CAPABILITIES = "harness/src/boss_harness/models/capabilities.py"
 EXPORT = "harness/src/boss_harness/session_export.py"
 SECURITY = "apps/desktop/src/main/security.ts"
+DESKTOP_SETTINGS = "apps/desktop/src/main/modelSettings.ts"
 SOURCE_ROOT = "harness/src/boss_harness"
 APP_CLIENT = "packages/app-client/src"
 DESKTOP_ROOT = "apps/desktop/src"
@@ -570,7 +572,46 @@ def _check_error_redaction() -> int:
     return len(required) + len(reasons) + 2 + len(outputs)
 
 
-def check_protocol() -> tuple[str, int, int, int, int, int, int, int, int]:
+def _check_reasoning_efforts(protocol: str) -> int:
+    """协议档位枚举与内核 REASONING_EFFORTS 必须同源，防止枚举漂移。"""
+    match = re.search(r'export type ModelEffortChoice = ((?:"[^"]*"|\s|\|)+);', protocol)
+    if match is None:
+        raise ValueError(f"{PROTOCOL} 缺少 ModelEffortChoice")
+    choice = set(re.findall(r'"([^"]*)"', match.group(1)))
+    match = re.search(r'export const MODEL_EFFORT_LEVELS = \[(.*?)\] as const;', protocol, re.DOTALL)
+    if match is None:
+        raise ValueError(f"{PROTOCOL} 缺少 MODEL_EFFORT_LEVELS")
+    levels = re.findall(r'"([^"]*)"', match.group(1))
+    if not levels:
+        raise ValueError(f"{PROTOCOL} 的 MODEL_EFFORT_LEVELS 没有档位")
+    kernel = _read(CAPABILITIES)
+    match = re.search(r'^REASONING_EFFORTS = \((.*)\)$', kernel, re.MULTILINE)
+    if match is None:
+        raise ValueError(f"{CAPABILITIES} 缺少 REASONING_EFFORTS")
+    kernel_levels = set(re.findall(r'"([^"]*)"', match.group(1)))
+    if not kernel_levels:
+        raise ValueError(f"{CAPABILITIES} 的 REASONING_EFFORTS 没有档位")
+    if set(levels) != kernel_levels:
+        raise ValueError("MODEL_EFFORT_LEVELS 与内核 REASONING_EFFORTS 不一致：" + _describe(
+            kernel_levels - set(levels), set(levels) - kernel_levels))
+    # 空串只存在于配置选择枚举，语义是「由模型服务决定」，不属于内核档位。
+    if choice - (kernel_levels | {""}) or kernel_levels - choice:
+        raise ValueError("ModelEffortChoice 与 MODEL_EFFORT_LEVELS 不一致：" + _describe(
+            (kernel_levels | {""}) - choice, choice - kernel_levels))
+    if "" in levels:
+        raise ValueError("MODEL_EFFORT_LEVELS 不得包含「由模型服务决定」的空串")
+    settings = _read(DESKTOP_SETTINGS)
+    match = re.search(r'export const MODEL_EFFORTS: readonly ModelEffortChoice\[\] = \[(.*?)\];', settings)
+    if match is None:
+        raise ValueError(f"{DESKTOP_SETTINGS} 缺少 MODEL_EFFORTS")
+    desktop_levels = set(re.findall(r'"([^"]*)"', match.group(1)))
+    if desktop_levels != kernel_levels | {""}:
+        raise ValueError("桌面 MODEL_EFFORTS 与内核档位（含空串）不一致：" + _describe(
+            (kernel_levels | {""}) - desktop_levels, desktop_levels - kernel_levels))
+    return len(choice) + len(levels)
+
+
+def check_protocol() -> tuple[str, int, int, int, int, int, int, int, int, int]:
     protocol = _read(PROTOCOL)
     python_protocol = _python_protocol_version()
     typescript_protocol = _typescript_protocol_version(protocol)
@@ -614,19 +655,20 @@ def check_protocol() -> tuple[str, int, int, int, int, int, int, int, int]:
     capabilities = _check_capabilities(protocol)
     limits = _check_transport_limits()
     redaction = _check_error_redaction()
+    efforts = _check_reasoning_efforts(protocol)
     return (python_protocol, len(client), len(notifications), len(requests),
-            capabilities, renderer, thread, limits, redaction)
+            capabilities, renderer, thread, limits, redaction, efforts)
 
 
 def main() -> int:
     try:
-        version, methods, notifications, requests, capabilities, renderer, thread, limits, redaction = check_protocol()
+        version, methods, notifications, requests, capabilities, renderer, thread, limits, redaction, efforts = check_protocol()
     except ValueError as error:
         print(f"协议常量核对失败，{error}", file=sys.stderr)
         return 2
     print(f"协议 {version}、{methods} 个方法、{notifications} 个通知、{requests} 个服务端请求、"
           f"{capabilities} 个能力、{renderer} 个渲染层方法、{thread} 个线程方法、"
-          f"{limits} 项传输上限一致性、{redaction} 项错误脱敏防护")
+          f"{limits} 项传输上限一致性、{redaction} 项错误脱敏防护、{efforts} 项推理档位对齐")
     return 0
 
 

@@ -110,7 +110,7 @@ CI 的 Source build 先运行一组不依赖 npm 包的基础检查，安装项�
 
 ### `check_protocol.py`
 
-`scripts/check_protocol.py` 在安装依赖前运行，失败时退出码 2。它核对十一类静态不变量：
+`scripts/check_protocol.py` 在安装依赖前运行，失败时退出码 2。它核对十二类静态不变量：
 
 - `ApplicationService._register()` 注册的方法集合与 `ClientMethods` 双向一致；
 - 内核以字面量或模块常量发送的通知、`self.server.request` 字面量请求分别出现在 `ServerNotifications`、`ServerRequests` 中；
@@ -123,6 +123,9 @@ CI 的 Source build 先运行一组不依赖 npm 包的基础检查，安装项�
 - 根 `package.json` 声明的工作区源码导入 `@boss-harness/*` 时，对应包必须出现在该工作区的 `dependencies` 或 `devDependencies` 中；
 - 内核 `rpc.py` 的 `MAX_FRAME_BYTES` 是正整数常量表达式，app-client 的 `maxFrameBytes` 默认值与它相等且全部默认字面量唯一，`maxQueuedBytes` 默认值不小于帧上限；
 - 内核 `rpc.py` 的错误分发必须先用 `describe_failure` 处理未捕获异常再脱敏：保留 `OSError` 与文件名判定、`errno.errorcode` 与通用说明、`操作未完成` 文案，登记 `ENOSPC`、`EDQUOT`、`EACCES`、`EPERM`、`EROFS`、`EMFILE`、`ENFILE`、`ENOTDIR`、`ENOENT` 九种 errno，且不得再直接使用 `redact_secrets(str(exc))`；入口 `__main__.py` 的索引修复失败、启动失败、模型线路构造兜底与浏览器来源配置失败四处输出必须经过 `_failure_text`（先 `describe_failure` 再 `redact_secrets`），且不得再有把异常原文直接写到 stderr 的行；具名 `ModelConfigError` 的固定说明除外。
+- 协议 `ModelEffortChoice` 与 `MODEL_EFFORT_LEVELS` 常量、内核 `capabilities.py` 的 `REASONING_EFFORTS` 与桌面 `modelSettings.ts` 的 `MODEL_EFFORTS` 对同一取值集合判定一致（Issue #5032）：协议档位常量必须等于内核元组且不含「由模型服务决定」的空串；`ModelEffortChoice` 恰好覆盖内核档位加空串；桌面 `MODEL_EFFORTS` 等于内核档位加空串，任一侧增删档位而另一侧未同步即失败。
+
+推理档位的枚举与内核 `REASONING_EFFORTS`、桌面档位列表由 `check_protocol.py` 静态对照（`""` 空串仅表示「由模型服务决定」，`none` 表示模型不支持推理，二者语义不同）；内核 `compaction.py` 与 `startup_check.py` 复用同一 `REASONING_EFFORTS` 判定合法档位，两条配置路径（设置页 / 环境变量）对 `none` 的接受或拒绝行为一致。
 
 检查是静态扫描：通过变量拼接的方法名、运行时注册或动态生成的字段不在覆盖范围；新增此类路径时仍需人工核对协议常量。
 
