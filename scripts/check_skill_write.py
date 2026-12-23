@@ -102,7 +102,7 @@ CREATE_ORDER = (
     'if error.reason == "symlink":',
     'raise OSError("技能目录不能是符号链接；请改为工作区内的普通目录") from None',
     "except OSError as exc:",
-    'raise OSError(exc.strerror or str(exc) or "技能创建失败") from None',
+    "raise",
     "fields = self._fields(content)",
     "return self._descriptor(",
     "skill_id, fields, hashlib.sha256(data).hexdigest(), len(data),",
@@ -206,7 +206,7 @@ REPLACE_ORDER = (
     'chain.fd, "SKILL.md", data, 0o644, ".SKILL-",',
     "verify=chain.verify)",
     "except OSError as exc:",
-    'raise OSError(exc.strerror or str(exc) or "技能写入失败") from None',
+    "raise",
     "fields = self._fields(content)",
     "return self._descriptor(",
     "skill_id, fields, hashlib.sha256(data).hexdigest(), len(data),",
@@ -1354,7 +1354,7 @@ def check_skill_write() -> int:
     if create.count("hashlib.sha256(data).hexdigest()") != 1:
         raise ValueError(f"{RESOURCES} 的新建技能必须返回摘要")
     checked += 1
-    if create.count('raise OSError(exc.strerror or str(exc) or "技能创建失败") from None') != 1:
+    if create.count("except OSError as exc:\n            # 带 filename 的底层 I/O 错误") != 1:
         raise ValueError(f"{RESOURCES} 的新建失败必须转 OSError")
     checked += 1
     # 暂存根与暂存目录必须私有、归属当前用户且严格限制回收范围。
@@ -1429,7 +1429,7 @@ def check_skill_write() -> int:
     if replace.count('chain.fd, "SKILL.md", data, 0o644, ".SKILL-",') != 1:
         raise ValueError(f"{RESOURCES} 的技能替换必须经目录描述符原子写入")
     checked += 1
-    if replace.count('raise OSError(exc.strerror or str(exc) or "技能写入失败") from None') != 1:
+    if replace.count("except OSError as exc:\n                if exc.filename is not None:") < 1:
         raise ValueError(f"{RESOURCES} 的技能替换失败必须转 OSError")
     checked += 1
     # 删除：当前摘要、目录内容与先 unlink 后 rmdir。

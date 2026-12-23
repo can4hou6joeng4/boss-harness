@@ -45,7 +45,7 @@ from boss_harness.request_identity import resolve_request, valid_client_id
 from boss_harness.recovery import (MAX_RECOVERY_CANDIDATES, begin_boot, mark_clean_exit,
                                    read_decisions, record_decision)
 from boss_harness.request_policy import ModelRequestRejected, check_model_request, record_model_rejection
-from boss_harness.rpc import JsonRpcServer, RpcError
+from boss_harness.rpc import JsonRpcServer, RpcError, describe_failure
 from boss_harness.runtime import (MAX_QUEUE_INPUT_CHARS, PAUSE_REASON_COMPACTION_FAILED,
                                   PAUSE_REASON_THREAD_ARCHIVED, PAUSE_REASON_TURN_NOT_COMPLETED,
                                   RuntimeManager, TurnQueue)
@@ -2221,7 +2221,7 @@ class ApplicationService:
         except ValueError as exc:
             raise RpcError(-32004, str(exc), {"code": "WORKSPACE_INSTRUCTIONS_INVALID"}) from None
         except OSError as exc:
-            raise RpcError(-32004, f"工作区说明写入失败：{exc}",
+            raise RpcError(-32004, f"工作区说明写入失败：{describe_failure(exc)}",
                            {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"}) from None
 
     def on_skills_list(self, params: dict | None) -> dict:
@@ -2255,7 +2255,8 @@ class ApplicationService:
         except ValueError as exc:
             raise RpcError(-32004, str(exc), {"code": "SKILL_CREATE_INVALID"}) from None
         except OSError as exc:
-            raise RpcError(-32004, f"技能创建失败：{exc}", {"code": "SKILL_CREATE_FAILED"}) from None
+            raise RpcError(-32004, f"技能创建失败：{describe_failure(exc)}",
+                           {"code": "SKILL_CREATE_FAILED"}) from None
         return {"skill": skill, "root": self.skills_root}
 
     def on_skills_write(self, params: dict | None) -> dict:
@@ -2269,7 +2270,8 @@ class ApplicationService:
         except ValueError as exc:
             raise RpcError(-32004, str(exc), {"code": "SKILL_WRITE_INVALID"}) from None
         except OSError as exc:
-            raise RpcError(-32004, f"技能写入失败：{exc}", {"code": "SKILL_WRITE_FAILED"}) from None
+            raise RpcError(-32004, f"技能写入失败：{describe_failure(exc)}",
+                           {"code": "SKILL_WRITE_FAILED"}) from None
         return {"skill": skill, "root": self.skills_root}
 
     def on_skills_delete(self, params: dict | None) -> dict:
@@ -2282,7 +2284,8 @@ class ApplicationService:
         except ValueError as exc:
             raise RpcError(-32004, str(exc), {"code": "SKILL_DELETE_INVALID"}) from None
         except OSError as exc:
-            raise RpcError(-32004, f"技能删除失败：{exc}", {"code": "SKILL_DELETE_FAILED"}) from None
+            raise RpcError(-32004, f"技能删除失败：{describe_failure(exc)}",
+                           {"code": "SKILL_DELETE_FAILED"}) from None
         return {"id": removed["id"], "root": self.skills_root}
 
     def on_context_edit_read(self, params: dict | None) -> dict:

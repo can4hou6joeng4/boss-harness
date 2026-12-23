@@ -878,6 +878,11 @@ class SkillCatalog:
                 raise OSError("目标不是普通文件（拒绝符号链接）") from None
             raise OSError("无法访问技能目录") from None
         except OSError as exc:
+            # 带 filename 的底层 I/O 错误：保留原始异常（含 errno 与 filename），
+            # application.py 的 describe_failure 对带 filename 的异常返回固定中文原因，不含路径。
+            # 无 filename 的固定文案安全拒绝（如暂存目录不安全）：保持原行为，提取 strerror。
+            if exc.filename is not None:
+                raise
             raise OSError(exc.strerror or str(exc) or "技能创建失败") from None
         fields = self._fields(content)
         return self._descriptor(
@@ -938,6 +943,8 @@ class SkillCatalog:
                     raise ValueError("技能路径越界") from None
                 raise ValueError("技能目录必须是普通目录") from None
             except OSError as exc:
+                if exc.filename is not None:
+                    raise
                 raise OSError(exc.strerror or str(exc) or "技能写入失败") from None
         fields = self._fields(content)
         return self._descriptor(
@@ -979,6 +986,8 @@ class SkillCatalog:
                 with os.scandir(chain.fd) as scan:
                     entries = [entry.name for entry in scan]
             except OSError as exc:
+                if exc.filename is not None:
+                    raise
                 raise OSError(exc.strerror or str(exc) or "技能删除失败") from None
             if entries != ["SKILL.md"]:
                 raise ValueError("技能目录还包含其他文件，请先手动清理后再删除")
@@ -993,6 +1002,8 @@ class SkillCatalog:
                     raise OSError(WORKSPACE_FS_UNSUPPORTED) from None
                 raise ValueError("技能目录必须是普通目录") from None
             except OSError as exc:
+                if exc.filename is not None:
+                    raise
                 raise OSError(exc.strerror or str(exc) or "技能删除失败") from None
         return {"id": skill_id, "digest": expected_digest}
 
