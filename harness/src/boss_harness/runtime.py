@@ -333,6 +333,9 @@ class TurnQueue:
         skill_ids = list(dict.fromkeys(skill_ids))
         if kind == "steering" and skill_ids:
             raise ValueError("转向消息不支持技能")
+        normalized_auto = None
+        if auto_compaction is not None:
+            normalized_auto = dict(sorted(auto_compaction.items()))
         with self.lock:
             self.settle_pauses(thread_id)
             items = self.list(thread_id)
@@ -344,6 +347,17 @@ class TurnQueue:
                     if auto_compaction is not None and item.get("autoCompaction") != auto_compaction:
                         raise ValueError("clientUserMessageId 已用于不同自动压缩覆盖")
                     return item
+            # 相同 (kind, input, skillIds, autoCompaction) 的排队 / 投递中项不重复入队：
+            # 并发暂停项各自以新 UUID 重试同一份输入时，内核按内容匹配返回既有项。
+            for item in items:
+                if item["status"] not in {"queued", "delivering"}:
+                    continue
+                if (item["kind"] == kind and item["input"] == text
+                        and (item.get("skillIds") or []) == skill_ids):
+                    existing_auto = item.get("autoCompaction")
+                    existing_normalized = dict(sorted(existing_auto.items())) if isinstance(existing_auto, dict) else None
+                    if existing_normalized == normalized_auto:
+                        return item
             pending_items, pending_bytes = self._pending_usage(items)
             input_bytes = len(text.encode("utf-8"))
             if (pending_items >= MAX_PENDING_QUEUE_ITEMS

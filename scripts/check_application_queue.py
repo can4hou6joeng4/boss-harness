@@ -511,6 +511,41 @@ def _add_checks() -> int:
     return checked
 
 
+def _content_dedup_checks() -> int:
+    """并发暂停项重复投递回归：相同输入+技能组合按内容去重，不重复入队。"""
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        skill_dir = workspace.workspace / ".boss-harness" / "skills" / "demo"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: 演示技能\ndescription: 队列去重检查\n---\n正文\n", encoding="utf-8")
+        service = workspace.service()
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            from boss_harness.session import Entry
+            service.sessions.append(thread_id, Entry(type="queue", payload={
+                "id": "item-a", "kind": "followUp", "status": "queued",
+                "input": "相同文本", "clientUserMessageId": "uuid-a", "skillIds": []
+            }))
+            service.sessions.append(thread_id, Entry(type="queue", payload={
+                "id": "item-b", "kind": "followUp", "status": "queued",
+                "input": "相同文本", "clientUserMessageId": "uuid-b", "skillIds": []
+            }))
+            result = service.queue.add(thread_id, "相同文本",
+                                       client_id="uuid-c", skill_ids=[])
+            checked += _expect_value(result["id"], "item-a", "内容去重匹配第一个queued项")
+            result2 = service.queue.add(thread_id, "不同文本",
+                                        client_id="uuid-d", skill_ids=[])
+            checked += _expect_value(result2["id"] != "item-a", True, "不同文本生成新队列项")
+            result3 = service.queue.add(thread_id, "相同文本",
+                                        client_id="uuid-e", skill_ids=["demo"])
+            checked += _expect_value(result3["id"] != "item-a", True, "不同技能组合生成新队列项")
+        finally:
+            service.close()
+    return checked
+
+
 def _update_checks() -> int:
     checked = 0
     with TemporaryDirectory() as directory, _clean_environment():
@@ -895,7 +930,7 @@ def _check_documentation(structures: int, behaviors: int) -> None:
 
 def main() -> int:
     structures = _check_structures()
-    behaviors = sum((_add_checks(), _update_checks(), _remove_checks(),
+    behaviors = sum((_add_checks(), _content_dedup_checks(), _update_checks(), _remove_checks(),
                      _steer_interrupt_checks(), _approval_checks(),
                      _terminal_handoff_checks(), _unfinished_terminal_checks(),
                      _queued_fairness_checks()))
