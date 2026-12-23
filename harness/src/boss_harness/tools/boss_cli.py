@@ -555,6 +555,17 @@ class BossCliTool:
         def stop(sig: int) -> None:
             try:
                 if os.name == "posix":
+                    # SIGKILL 阶段先做存活守卫（Issue #5009）：两阶段终止把 PID
+                    # 复用竞态窗口放大到 0.5s+，直接子进程若已在 SIGTERM 阶段
+                    # 退出并被 reap，该 PID 可能已复用给无关进程组，再 killpg
+                    # 会误杀。SIGTERM 阶段不加守卫：子进程已退出时 killpg 最坏
+                    # 抛 ProcessLookupError（下方 OSError 兜住），不存在误杀新
+                    # 进程组的现实路径，且必须保留清理同组残留后代的语义。
+                    # 残余 TOCTOU：poll() 与 killpg 之间的微秒级窗口依旧存在，
+                    # 但 PID 在被 reap 前不会被系统回收复用，属 OS 层面无解的
+                    # 残余风险。
+                    if sig == signal.SIGKILL and proc.poll() is not None:
+                        return
                     os.killpg(proc.pid, sig)
                 elif proc.poll() is None:
                     proc.kill()

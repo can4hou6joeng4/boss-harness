@@ -21,6 +21,7 @@ import ast
 import json
 from pathlib import Path
 import os
+import subprocess
 import signal
 import sys
 import tempfile
@@ -300,6 +301,9 @@ CHILD_ENV = (
 )
 TERMINATE = (
     "def _terminate(proc: subprocess.Popen, deadline: float | None = None) -> bool:",
+    "if sig == signal.SIGKILL and proc.poll() is not None:",
+    "return",
+    "os.killpg(proc.pid, sig)",
     "timeout = seconds if deadline is None else min(seconds, max(0.0, deadline - time.monotonic()))",
     "proc.wait(timeout=timeout)",
     "stop(signal.SIGTERM)",
@@ -415,6 +419,12 @@ def _check_structures() -> int:
     terminate = _method(tree, source, "_terminate")
     if "proc.wait(timeout=0.5)" in terminate or "deadline - time.monotonic()" not in terminate:
         raise ValueError("BossCliTool._terminate 必须使用共享截止时间等待")
+    checked += 1
+    # SIGKILL 阶段的存活守卫：恰好一处「sig == SIGKILL 且 poll 非 None 即 return」，
+    # 防止对已 reap、可能被复用的 PID 再次 killpg（Issue #5009）。
+    guards = terminate.count("if sig == signal.SIGKILL and proc.poll() is not None:")
+    if guards != 1 or "return\n                    os.killpg(proc.pid, sig)" not in terminate:
+        raise ValueError("BossCliTool._terminate 的 SIGKILL 阶段必须有一处 poll() 存活守卫")
     checked += 1
     finish = _method(tree, source, "_finish_output")
     if finish.count("output.abort()") != 1:
@@ -1469,6 +1479,64 @@ def _escape_checks(probe: _Probe) -> int:
     return checked
 
 
+def _terminate_guard_checks() -> int:
+    """SIGKILL 阶段存活守卫（Issue #5009）：直接子进程已在 SIGTERM 阶段退出并被
+    reap 时，第二阶段不得再对已释放的 PID 调 killpg；子进程仍存活时两阶段照常。"""
+    if os.name != "posix":
+        return 0
+    checked = 0
+    killpg_records: list = []
+    real_killpg = boss_cli.os.killpg
+
+    class _ReapedProc:
+        """pid/poll/wait 与真实 Popen 同形；wait 首次调用即模拟子进程已退出。"""
+        pid = 4242
+
+        def __init__(self) -> None:
+            self._returncode = None
+            self._waits = 0
+
+        def poll(self):
+            return self._returncode
+
+        def wait(self, timeout=None):
+            self._waits += 1
+            if self._waits == 1:
+                self._returncode = 0
+            return self._returncode
+
+    boss_cli.os.killpg = lambda pgid, sig: killpg_records.append((pgid, sig))
+    try:
+        reaped = BossCliTool._terminate(_ReapedProc(), deadline=None)
+    finally:
+        boss_cli.os.killpg = real_killpg
+    checked += _expect_value(
+        (reaped, killpg_records),
+        (True, [(4242, signal.SIGTERM)]),
+        "已 reap 的直接子进程不再触发 SIGKILL 阶段的 killpg",
+    )
+    alive_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                                  start_new_session=True)
+    killpg_records.clear()
+    boss_cli.os.killpg = lambda pgid, sig: killpg_records.append((pgid, sig))
+    try:
+        alive_settled = BossCliTool._terminate(alive_proc, deadline=None)
+    finally:
+        boss_cli.os.killpg = real_killpg
+        # killpg 被替身截获，真实进程组要手动收尾，避免残留替身子进程。
+        try:
+            os.killpg(alive_proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        alive_proc.wait(timeout=5)
+    checked += _expect_value(
+        (alive_settled, [call[1] for call in killpg_records]),
+        (False, [signal.SIGTERM, signal.SIGKILL]),
+        "存活子进程两阶段终止信号照常发出",
+    )
+    return checked
+
+
 def _finish_output_budget_checks() -> int:
     output = _DeadlineOnlyOutput()
     started = time.monotonic()
@@ -1531,6 +1599,7 @@ def _behavior_checks() -> int:
         checked += _redaction_checks(probe)
         checked += _v2_checks(probe)
         checked += _escape_checks(probe)
+        checked += _terminate_guard_checks()
         checked += _finish_output_budget_checks()
         checked += _daemon_checks(probe)
     return checked
