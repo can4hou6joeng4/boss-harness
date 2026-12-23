@@ -368,6 +368,11 @@ class WorkspaceInstructions:
         except WorkspacePathError as error:
             raise _write_path_error(error) from None
         except OSError as exc:
+            # 带 filename 的底层 I/O 错误：保留原始异常（含 errno 与 filename），
+            # application.py 的 describe_failure 对带 filename 的异常返回固定中文原因，不含路径。
+            # 无 filename 的固定文案安全拒绝：保持原行为，提取 strerror。
+            if exc.filename is not None:
+                raise
             raise OSError(exc.strerror or str(exc) or "写入失败") from None
         digest = hashlib.sha256(data).hexdigest()
         return {"path": _PREFERRED.as_posix(), "bytes": len(data),

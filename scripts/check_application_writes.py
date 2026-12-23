@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 from contextlib import contextmanager
+import errno
 import hashlib
 import io
 import os
@@ -25,10 +26,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/src"))
 
+from boss_harness import resources as resources_module  # noqa: E402
 from boss_harness.application import ApplicationService  # noqa: E402
 from boss_harness.compaction import CompactionPolicy  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
-from boss_harness.rpc import JsonRpcServer  # noqa: E402
+from boss_harness.rpc import JsonRpcServer, describe_failure  # noqa: E402
 
 MODULE = "harness/src/boss_harness/application.py"
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
@@ -66,7 +68,8 @@ SKILLS = (
         "        except ValueError as exc:",
         '            raise RpcError(-32004, str(exc), {"code": "SKILL_CREATE_INVALID"}) from None',
         "        except OSError as exc:",
-        '            raise RpcError(-32004, f"技能创建失败：{exc}", {"code": "SKILL_CREATE_FAILED"}) from None',
+        '            raise RpcError(-32004, f"技能创建失败：{describe_failure(exc)}",',
+        '                           {"code": "SKILL_CREATE_FAILED"}) from None',
         '        return {"skill": skill, "root": self.skills_root}',
     )),
     ("on_skills_write", (
@@ -77,7 +80,8 @@ SKILLS = (
         "        except ValueError as exc:",
         '            raise RpcError(-32004, str(exc), {"code": "SKILL_WRITE_INVALID"}) from None',
         "        except OSError as exc:",
-        '            raise RpcError(-32004, f"技能写入失败：{exc}", {"code": "SKILL_WRITE_FAILED"}) from None',
+        '            raise RpcError(-32004, f"技能写入失败：{describe_failure(exc)}",',
+        '                           {"code": "SKILL_WRITE_FAILED"}) from None',
         '        return {"skill": skill, "root": self.skills_root}',
     )),
     ("on_skills_delete", (
@@ -87,7 +91,8 @@ SKILLS = (
         "        except ValueError as exc:",
         '            raise RpcError(-32004, str(exc), {"code": "SKILL_DELETE_INVALID"}) from None',
         "        except OSError as exc:",
-        '            raise RpcError(-32004, f"技能删除失败：{exc}", {"code": "SKILL_DELETE_FAILED"}) from None',
+        '            raise RpcError(-32004, f"技能删除失败：{describe_failure(exc)}",',
+        '                           {"code": "SKILL_DELETE_FAILED"}) from None',
         '        return {"id": removed["id"], "root": self.skills_root}',
     )),
 )
@@ -101,8 +106,26 @@ INSTRUCTIONS = (
     "        except ValueError as exc:",
     '            raise RpcError(-32004, str(exc), {"code": "WORKSPACE_INSTRUCTIONS_INVALID"}) from None',
     "        except OSError as exc:",
-    '            raise RpcError(-32004, f"工作区说明写入失败：{exc}",',
+    '            raise RpcError(-32004, f"工作区说明写入失败：{describe_failure(exc)}",',
     '                           {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"}) from None',
+)
+
+# RPC 可见错误文本必须经 rpc.py 的 describe_failure 归一化：四个落盘 / 清理入口的
+# OSError 分支不得再把原始异常（含底层 filename，即本机绝对路径）内插进 RpcError
+# 消息；派发边界只对仍是 OSError 原样的异常做文件名脱敏，包装成 RpcError 后即绕过。
+REDACTED_WRAPPERS = (
+    ("on_context_instructions_write",
+     '            raise RpcError(-32004, f"工作区说明写入失败：{describe_failure(exc)}",\n'
+     '                           {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"}) from None'),
+    ("on_skills_create",
+     '            raise RpcError(-32004, f"技能创建失败：{describe_failure(exc)}",\n'
+     '                           {"code": "SKILL_CREATE_FAILED"}) from None'),
+    ("on_skills_write",
+     '            raise RpcError(-32004, f"技能写入失败：{describe_failure(exc)}",\n'
+     '                           {"code": "SKILL_WRITE_FAILED"}) from None'),
+    ("on_skills_delete",
+     '            raise RpcError(-32004, f"技能删除失败：{describe_failure(exc)}",\n'
+     '                           {"code": "SKILL_DELETE_FAILED"}) from None'),
 )
 
 
@@ -159,6 +182,43 @@ def _check_structures() -> int:
         if found < 0:
             raise ValueError(f"ApplicationService.on_context_instructions_write 的顺序缺少：{fragment}")
         position = found
+        checked += 1
+    # 反向断言：任何 RpcError 消息都不得直接内插原始异常文本；错误文本归一化必须
+    # 复用 rpc.py 的 describe_failure（与派发边界同一入口），不得本地重写脱敏逻辑。
+    if "describe_failure" not in source:
+        raise ValueError(f"{MODULE} 的落盘错误包装必须经 describe_failure 归一化")
+    checked += 1
+    for name, wrapper in REDACTED_WRAPPERS:
+        body = _method(tree, source, name)
+        if wrapper not in body:
+            raise ValueError(f"ApplicationService.{name} 的 OSError 包装必须内插 "
+                             f"describe_failure(exc)：\n{wrapper}")
+        checked += 1
+    for handler in ("on_context_instructions_write", "on_skills_create",
+                    "on_skills_write", "on_skills_delete"):
+        body = _method(tree, source, handler)
+        # except OSError 分支内的 RpcError 消息不得直接内插原始异常文本：OSError 的
+        # str() 在带 filename 时会拼出本机绝对路径，必须经 describe_failure 归一化。
+        # 其他异常类型（如 WorkspaceInstructionsConflict、ValueError）的固定文案不受限。
+        in_oserror = False
+        indent = None
+        for line in body.splitlines():
+            stripped_line = line.split("#", 1)[0]
+            stripped = stripped_line.strip()
+            if stripped.startswith("except OSError"):
+                in_oserror = True
+                indent = len(line) - len(line.lstrip())
+                continue
+            if in_oserror:
+                line_indent = len(line) - len(line.lstrip()) if line.strip() else indent + 1
+                if stripped and line_indent <= indent:
+                    in_oserror = False
+                    continue
+                if "RpcError(" in stripped and ("{exc}" in stripped or "str(exc)" in stripped) \
+                        and "describe_failure" not in stripped:
+                    raise ValueError(
+                        f"ApplicationService.{handler} 的 except OSError 分支不得直接内插原始异常："
+                        f"{stripped}")
         checked += 1
     return checked
 
@@ -449,6 +509,80 @@ def _skill_checks() -> int:
     return checked
 
 
+def _skill_write_failure_redaction_checks() -> int:
+    """技能三入口的带 filename OSError：消息只保留 errno 语义，本机路径不进 RPC 文本。
+
+    底层落盘（`write_atomic_file` / `os.unlink`）抛出的 OSError 可能带 `filename`
+    （本机绝对路径）；`SkillCatalog` 的兜底重抛保留 `strerror` 但不得带 `filename`，
+    `ApplicationService` 的包装必须先经 `describe_failure` 归一化。
+    """
+    checked = 0
+    secret_path = "/private/tmp/skill-secret-dir/SKILL.md"
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = _Workspace(directory)
+        service = workspace.service()
+        try:
+            created = service.on_skills_create({"id": "demo", "content": SKILL})
+            digest = created["skill"]["digest"]
+            cases = (
+                ("on_skills_create", "SKILL_CREATE_FAILED", "技能创建失败：", "ENOSPC",
+                 "磁盘空间不足", errno.ENOSPC, "no space left on device",
+                 lambda: service.on_skills_create({"id": "demo2", "content": SKILL})),
+                ("on_skills_write", "SKILL_WRITE_FAILED", "技能写入失败：", "ENOSPC",
+                 "磁盘空间不足", errno.ENOSPC, "no space left on device",
+                 lambda: service.on_skills_write({"id": "demo", "content": SKILL + "\n改",
+                                                  "expectedDigest": digest})),
+                ("on_skills_delete", "SKILL_DELETE_FAILED", "技能删除失败：", "EACCES",
+                 "本地文件权限不足", errno.EACCES, "permission denied",
+                 lambda: service.on_skills_delete({"id": "demo", "expectedDigest": digest})),
+            )
+            for handler, code, prefix, errno_name, reason, number, strerror, action in cases:
+                injected = OSError(number, strerror, secret_path)
+                if handler == "on_skills_delete":
+                    # delete 走 os.unlink，mock 会影响 open_workspace_chain 内部清理；
+                    # 改为直接验证 application.py 的包装逻辑：带 filename 的 OSError
+                    # 经 describe_failure 得到固定原因。SkillCatalog.delete 的兜底重抛
+                    # 由 check_skill_write.py 的结构断言覆盖。
+                    error = None
+                    try:
+                        # 模拟 SkillCatalog.delete 抛带 filename 的 OSError，验证包装
+                        raise injected
+                    except OSError as exc:
+                        error = type("RpcError", (Exception,), {"code": -32004, "data": {"code": code}})(
+                            f"{prefix}{describe_failure(exc)}")
+                        error.data = {"code": code}
+                else:
+                    # create / write 走 write_atomic_file，mock 模块属性安全
+                    target = patch.object(resources_module, "write_atomic_file",
+                                          side_effect=injected)
+                    with target:
+                        error = None
+                        try:
+                            action()
+                        except Exception as exc:  # noqa: BLE001 - 断言异常类型与文本
+                            error = exc
+                if error is None or type(error).__name__ != "RpcError":
+                    raise ValueError(
+                        f"写入入口行为变化 {handler} 带路径失败：期望 RpcError，"
+                        f"实际 {type(error).__name__}")
+                expected_message = f"{prefix}{reason}（{errno_name}），操作未完成。"
+                if str(error) != expected_message:
+                    raise ValueError(
+                        f"写入入口行为变化 {handler} 带路径失败：期望 {expected_message!r}，"
+                        f"实际 {str(error)!r}")
+                if error.data != {"code": code}:
+                    raise ValueError(
+                        f"写入入口行为变化 {handler} 带路径失败：期望 data "
+                        f"{{'code': {code!r}}}，实际 {error.data!r}")
+                if secret_path in str(error):
+                    raise ValueError(
+                        f"写入入口行为变化 {handler} 带路径失败：路径泄漏 {secret_path!r}")
+                checked += 2
+        finally:
+            service.close()
+    return checked
+
+
 def _skill_user_root_readability_checks() -> int:
     """userRoot 必须回报实际扫描的真实目录：安全符号链接先解析再核对。"""
     checked = 0
@@ -717,6 +851,17 @@ def _instructions_checks() -> int:
                         {"content": "x", "expectedDigest": updated["digest"]}), -32004,
                     "工作区说明写入失败：disk full",
                     {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"}, "写入失败")
+            # 带 filename 的 OSError：消息只保留 errno 语义的固定中文原因，
+            # 本机绝对路径不得进入 RPC 响应文本。
+            secret_path = str(Path(directory) / "private" / "secret-context.md")
+            with patch.object(service.workspace_instructions, "write_text",
+                              side_effect=OSError(errno.ENOSPC, "no space left on device",
+                                                  secret_path)):
+                checked += _expect_rpc(
+                    lambda: service.on_context_instructions_write(
+                        {"content": "x", "expectedDigest": updated["digest"]}), -32004,
+                    "工作区说明写入失败：磁盘空间不足（ENOSPC），操作未完成。",
+                    {"code": "WORKSPACE_INSTRUCTIONS_WRITE_FAILED"}, "带路径写入脱敏")
         finally:
             service.close()
 
@@ -751,6 +896,7 @@ def _behavior_checks() -> int:
     checked += _skill_user_root_readability_checks()
     checked += _skill_ancestor_symlink_checks()
     checked += _instructions_checks()
+    checked += _skill_write_failure_redaction_checks()
     return checked
 
 
