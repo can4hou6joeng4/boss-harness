@@ -1662,6 +1662,8 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 `scripts/check_docs_links.py` 扫描根目录、`docs/`、`harness/` 与 `.github/` 下的全部 Markdown（含 `harness/README.md` 与 PR 模板）：跳过代码围栏、行内代码与 HTML 注释中的示例、其余外链，核对相对文件路径存在；指向本仓库 `blob/main/<path>` 的绝对链接同样按仓库内路径核对存在性与页内锚点。带 `#片段` 的链接同时按 ATX 标题生成 GitHub 风格锚点（小写、去标点、空格转连字符、重复标题全局追加 `-1`、`-2`），并解码百分号编码后校验同文件与跨 Markdown 文件的页内锚点。代码围栏识别 ``` 与 ~~~，最多允许 3 个前导空格，关闭标记不得短于开启标记且不得带信息串；未闭合时以文件名失败。它还要求 `docs/README.md` 索引 `docs/` 下其余 Markdown 文件与 `harness/README.md`（内核包说明，wheel 元数据正文），并要求上述目录中的 Markdown 全部登记在检查清单内，未登记或登记后移出约定位置都会失败。根目录引导文档（当前为 `SETUP.md`）还必须能从 README 的「项目导航」章节与 `docs/README.md` 的根文件列表到达，导航章节缺失或入口被移除都会失败。它不检查远程 URL 是否可访问，也不处理 setext 标题或运行时生成的页面锚点。它还要求 `scripts/` 下每个 `check_*.py` 在本文档恰有一个以脚本名为标题的三级小节，小节对应的脚本也必须存在；代码围栏与 HTML 注释中的标题不计入。它同时核对「构建前检查」章节的索引表：表内脚本集合必须与 `scripts/check_*.py` 完全一致，缺项、列出不存在的脚本与重复条目分别失败并列出具体脚本名，表外正文里的脚本链接不计入；合成表格的行为用例覆盖缺项 / 未知 / 重复 / 完整四种情形，确保规则不空转。
 
+它还核对带「快速导航」小节的文档（`docs/USER_GUIDE.md`、`docs/DESKTOP_GUIDE.md`、`docs/TECHNICAL_REFERENCE.md`）的导航完整性：快速导航里的同页锚点必须覆盖该文档除「快速导航」自身之外的全部 H2 章节，漏列章节或指向不存在章节的锚点都会失败；主题式摘选导航（当前仅 `docs/TECHNICAL_REFERENCE.md`）按显式豁免白名单放行，豁免章节须真实存在于文档且确实未被收录，白名单列出不存在或已被收录的章节同样失败。合成用例覆盖完整 / 漏列 / 越界锚点 / 豁免 / 陈旧豁免五种情形，与索引表自检一并确保导航规则不空转。
+
 ### `check_handler_coverage.py`
 
 `scripts/check_handler_coverage.py` 把「方法表与检查覆盖」变成 CI 不变量：静态解析 `ApplicationService._register` 的方法表，核对方法数量 71、handler 数量 65 与六个内联路由（connection/read、connection/check 与 platform/login/*）；双向核对每个注册的 `self.on_*` 都已声明、每个声明的 `on_*` 都已注册，并要求除本脚本外每个 handler 名都在 `scripts/check_*.py` 中以 `.<name>(` 形式被真实调用。行为部分构造真实服务，核对 `server._methods` 键集合与静态表逐项一致、全部可调用，并验证握手与空线程 / 模型列表。它只解析方法表字面量，不解析受控 lambda 的内部实现。共 13 项结构、6 项行为。
