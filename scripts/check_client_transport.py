@@ -10,8 +10,11 @@ id 供调用方重试。任一放宽都会让外壳对坏帧、超限或崩溃�
 
 静态核对之外，脚本把真实 `HarnessClient` 复制到临时目录并用 Node 24 类型
 剥离运行，与假内核进程核对小 maxFrameBytes 下 257 条未知请求、maxQueuedBytes
-入队失败、公共 `respond()` 局部失败后的重试语义，以及错误 id、取消、
-超时后迟到响应、重复注销和 256 个持槽请求耗尽的生命周期。
+入队失败、公共 `respond()` 局部失败后的重试语义、错误 id、取消、超时后
+迟到响应、重复注销、256 个持槽请求耗尽的生命周期，以及 error 帧 `code`
+必须为安全整数（`1e999` 解析出的 Infinity、小数与超出安全整数范围的值都
+被拒并按 `-32603` 结算，合法整数 code 原样进入 `HarnessRpcError`；NaN 与
+Infinity 字面量本身会被 JSON.parse 拒绝，不在此列）。
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = "packages/app-client/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
-EXPECTED_BEHAVIORS = 44
+EXPECTED_BEHAVIORS = 50
 
 SPAWN_FRAGMENTS = (
     "const GRACEFUL_CLOSE_TIMEOUT_MS = 2_500;",
@@ -95,7 +98,7 @@ LINE_FRAGMENTS = (
     'if ("id" in message && validId(message.id) && !("method" in message)) {',
     'if (("result" in message) === ("error" in message)) {',
     'pending.reject(new HarnessRpcError({ code: -32603, message: "invalid harness response frame" }));',
-    'typeof (message.error as JsonRpcError).code !== "number"',
+    '!Number.isSafeInteger((message.error as JsonRpcError).code)',
     'pending.reject(new HarnessRpcError({ code: -32603, message: "invalid harness error frame" }));',
     "if (message.error) pending.reject(new HarnessRpcError(message.error as JsonRpcError));",
     "else pending.resolve(message.result);",
@@ -110,7 +113,7 @@ NODE_SCRIPT = """\
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HarnessClient, type HarnessClientOptions } from "./index.ts";
+import { HarnessClient, HarnessRpcError, type HarnessClientOptions } from "./index.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const kernel = join(here, "kernel.mjs");
@@ -442,6 +445,69 @@ async function runHeldSlotExhaustion(): Promise<void> {
   }
 }
 
+async function runErrorCodeValidation(): Promise<void> {
+  const transcript = join(here, "error-code.jsonl");
+  const diagnostics: string[] = [];
+  const disconnected: string[] = [];
+  const client = new HarnessClient({
+    command: process.execPath,
+    args: [kernel, "errorcode", transcript],
+    cwd: here,
+    onDiagnostic: (message) => { diagnostics.push(message); },
+  });
+  client.on("harness/disconnected", (params) => {
+    const message = (params as { message?: unknown } | null)?.message;
+    disconnected.push(typeof message === "string" ? message : "");
+  });
+  try {
+    client.start();
+    await waitFor(() => readFrames(transcript).some((frame) => frame.method === "ready"));
+    // 坏帧不得透传帧内非安全整数 code（含 1e999 解析出的 Infinity 与 NaN），
+    // 必须按协议错误结算；默认 30 秒超时兜底「误放行则退化为等超时」。
+    const settle = (method: string): Promise<unknown> =>
+      client.request(method).then(
+        (value) => ({ ok: true, value }),
+        (error: Error) => ({ ok: false, error }),
+      );
+    const [overflow, fractional, maxSafePlusOne] = await Promise.all([
+      settle("overflow"), settle("fractional"), settle("max-safe-plus-one"),
+    ]);
+    const isProtocolError = (item: unknown) => {
+      const settled = item as { ok: boolean; error?: Error };
+      return settled.ok === false && settled.error instanceof HarnessRpcError &&
+        settled.error.code === -32603 && settled.error.message === "invalid harness error frame";
+    };
+
+    expect("errorcode：1e999（解析为 Infinity）code 帧按协议错误结算", isProtocolError(overflow));
+    expect("errorcode：小数 code 帧按协议错误结算", isProtocolError(fractional));
+    expect("errorcode：超出安全整数范围的 code 帧按协议错误结算", isProtocolError(maxSafePlusOne));
+    expect("errorcode：坏帧处理后连接保持存活且无诊断",
+      !client.exited && disconnected.length === 0 && diagnostics.length === 0 &&
+      client.pendingRequestCount === 0);
+
+    const integer = await client.request("integer").then(
+      (value) => ({ ok: true, value }),
+      (error: Error) => ({ ok: false, error }),
+    );
+    const negativeInteger = await client.request("negative-integer").then(
+      (value) => ({ ok: true, value }),
+      (error: Error) => ({ ok: false, error }),
+    );
+    expect("errorcode：合法整数 code 原样进入 HarnessRpcError",
+      integer.ok === false && integer.error.name === "HarnessRpcError" &&
+      (integer as { error: HarnessRpcError }).error.code === -32001 &&
+      (integer as { error: HarnessRpcError }).error.message === "denied" &&
+      negativeInteger.ok === false && negativeInteger.error.name === "HarnessRpcError" &&
+      (negativeInteger as { error: HarnessRpcError }).error.code === -32011 &&
+      (negativeInteger as { error: HarnessRpcError }).error.message === "paused");
+    expect("errorcode：全程无断连与额外诊断",
+      !client.exited && disconnected.length === 0 && diagnostics.length === 0 &&
+      client.pendingRequestCount === 0);
+  } finally {
+    await close(client);
+  }
+}
+
 await runRejectScenario(
   "frame",
   { maxFrameBytes: 64 },
@@ -474,6 +540,7 @@ await runRespondRetry();
 await runRequestLifecycle();
 await runRequestTimeoutLateResponse();
 await runHeldSlotExhaustion();
+await runErrorCodeValidation();
 console.log(`PASS ${passed}`);
 """
 
@@ -498,6 +565,8 @@ if (mode === "reject") {
   for (let id = 0; id < 257; id += 1) {
     send({ jsonrpc: "2.0", id, method: "held" });
   }
+} else if (mode === "errorcode") {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "ready" })}\n`);
 }
 
 let slowId = null;
@@ -508,6 +577,19 @@ input.on("line", (line) => {
   if (transcript) appendFileSync(transcript, `${JSON.stringify(frame)}\\n`);
   if (frame.method === "ping" && "id" in frame) {
     send({ jsonrpc: "2.0", id: frame.id, result: "pong" });
+  }
+  if (mode === "errorcode" && "id" in frame) {
+    // 直写数字字面量：1e999 被 JSON.parse 解析为 Infinity；NaN / Infinity 字面量
+    // 本身会被 JSON.parse 拒绝（走 invalid protocol frame），不在本场景覆盖。
+    const errorFrames = {
+      overflow: '{"jsonrpc":"2.0","id":ID,"error":{"code":1e999,"message":"bad"}}',
+      fractional: '{"jsonrpc":"2.0","id":ID,"error":{"code":1.5,"message":"bad"}}',
+      "max-safe-plus-one": '{"jsonrpc":"2.0","id":ID,"error":{"code":9007199254740992,"message":"bad"}}',
+      integer: '{"jsonrpc":"2.0","id":ID,"error":{"code":-32001,"message":"denied"}}',
+      "negative-integer": '{"jsonrpc":"2.0","id":ID,"error":{"code":-32011,"message":"paused"}}',
+    };
+    const template = errorFrames[frame.method];
+    if (template) process.stdout.write(`${template.replace("ID", JSON.stringify(frame.id))}\\n`);
   }
   if (mode === "timeout" && frame.method === "slow" && "id" in frame) {
     slowId = frame.id;
@@ -582,6 +664,8 @@ def _check_structure() -> int:
         raise ValueError(f"{CLIENT} 的坏帧诊断必须是不带内容的固定文本")
     if "harness request timed out" not in source or "do not retry automatically" not in source:
         raise ValueError(f"{CLIENT} 的超时必须提示结果未知且不自动重试")
+    if 'typeof (message.error as JsonRpcError).code !== "number"' in source:
+        raise ValueError(f"{CLIENT} 的 error 帧 code 必须用 Number.isSafeInteger 收口，不得退回 typeof 检查")
     return checked + 1
 
 

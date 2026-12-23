@@ -302,7 +302,7 @@ export class HarnessClient {
       }
       if ("error" in message && (!message.error || typeof message.error !== "object" ||
         typeof (message.error as JsonRpcError).message !== "string" ||
-        typeof (message.error as JsonRpcError).code !== "number")) {
+        !Number.isSafeInteger((message.error as JsonRpcError).code))) {
         this.#pending.delete(message.id); clearTimeout(pending.timer);
         pending.reject(new HarnessRpcError({ code: -32603, message: "invalid harness error frame" }));
         return;
