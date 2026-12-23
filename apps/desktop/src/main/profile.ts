@@ -2,6 +2,7 @@ import {
   accessSync,
   constants,
   existsSync,
+  mkdirSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -120,8 +121,24 @@ export function adoptLegacyUserData(current: string, legacy: string): string {
   }
   try {
     renameSync(legacy, current);
-  } catch {
+  } catch (error) {
     // 旧目录保留在原处：用户可见的代价是一次重新设置，而不是启动失败。
+    // 但 current 已被 rmdir 删除，不重建会让本次会话对 userData 的写入全部
+    // ENOENT（窗口位置、模型配置静默丢失）。按 getPath 行为重建空目录，并留下
+    // 可诊断日志（旧目录路径与失败原因，不含敏感内容）。
+    console.error(
+      "BOSS Harness 旧数据目录接管失败，保留旧目录并重建空目录：",
+      { legacy, reason: (error as NodeJS.ErrnoException)?.message ?? String(error) },
+    );
+    try {
+      mkdirSync(current, { recursive: true });
+    } catch (mkdirError) {
+      // 重建仍失败（父目录权限等）时不掩盖启动，仅记录；下次启动 getPath 会再试。
+      console.error(
+        "BOSS Harness 重建 userData 目录失败：",
+        { userData: current, reason: (mkdirError as NodeJS.ErrnoException)?.message ?? String(mkdirError) },
+      );
+    }
   }
   return current;
 }

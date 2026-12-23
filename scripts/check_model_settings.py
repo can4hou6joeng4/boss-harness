@@ -154,7 +154,10 @@ STORE_FRAGMENTS = (
     "tempSequence = (tempSequence + 1) % 1_000_000;",
     "return `${file}.${process.pid}.${Date.now().toString(36)}.${tempSequence.toString(36)}.tmp`;",
     "const temporary = modelSettingsTempPath(this.#file);",
-    "writeFileSync(temporary, serializeStoredSettings(stored), { encoding: \"utf8\", mode: 0o600, flag: \"wx\" });",
+    "const handle = openSync(temporary, \"wx\", 0o600);",
+    "writeSync(handle, serializeStoredSettings(stored), 0, \"utf8\");",
+    "fsyncSync(handle);",
+    "closeSync(handle);",
     "renameSync(temporary, this.#file);",
     "if ((error as NodeJS.ErrnoException)?.code !== \"EEXIST\") {",
     "try { return this.#crypto.decrypt(value); } catch { return null; }",
@@ -779,11 +782,19 @@ def _check_structure() -> int:
     structure += 5
     if "`${this.#file}.tmp`" in store:
         raise ValueError(f"{STORE} 不得使用固定 .tmp 临时路径")
-    if 'flag: "wx"' not in store:
+    if 'openSync(temporary, "wx"' not in store:
         raise ValueError(f"{STORE} 必须以排他方式创建临时文件")
     if 'code !== "EEXIST"' not in store:
         raise ValueError(f"{STORE} 不得清理 EEXIST 路径")
-    structure += 3
+    # rename 前必须 fsync：断电时 rename 元数据可能先落盘而数据页仍在缓存，
+    # 凭据文件会损坏成空或半截。固定 openSync(wx) → writeSync → fsyncSync →
+    # closeSync 的顺序，并保留排他创建与 EEXIST 清理语义。
+    if "fsyncSync(handle)" not in store:
+        raise ValueError(f"{STORE} rename 前必须 fsync 临时文件，避免断电丢凭据")
+    for fragment in ('openSync(temporary, "wx", 0o600)', "writeSync(handle", "fsyncSync(handle)", "closeSync(handle)"):
+        if fragment not in store:
+            raise ValueError(f"{STORE} 写入路径缺少 {fragment}：须按 open→write→fsync→close 顺序刷盘")
+    structure += 5
     # 反向断言：旧的三态 configState 与 #readFailed 不得残留；普通保存路径不得
     # 触发重置或未来版本覆盖；恢复判定不得依赖 DOM。
     protocol = _read(PROTOCOL)
