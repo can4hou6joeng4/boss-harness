@@ -26,6 +26,18 @@ MATRIX_REQUIRED_CHECKS: tuple[str, ...] = (
     "check_usage.py",
     "check_errors.py",
     "check_capabilities.py",
+    "check_session_log.py",
+    "check_rpc.py",
+    "check_stream_pump.py",
+    "check_turn_stream.py",
+    "check_anthropic_stream.py",
+    "check_openai_stream.py",
+    "check_persistence.py",
+    "check_session_fork.py",
+    "check_export_privacy.py",
+    "check_shutdown.py",
+    "check_snapshot_store.py",
+    "check_skill_catalog.py",
 )
 AUDIT_COMMANDS = (
     "npm audit --audit-level=moderate --omit=dev",
@@ -2621,6 +2633,13 @@ def _matrix_self_check() -> int:
     outside = workflow.replace("scripts/check_versions.py", "scripts/check_ghost.py")
     checked += _expect_value(len(_matrix_problems([outside], sources)), 0, "矩阵外未知脚本")
     # 矩阵必需检查守卫自检
+    # 从 MATRIX_REQUIRED_CHECKS 动态生成矩阵步骤，新增脚本自动被回归覆盖，
+    # 避免自检脚本与名单脱节；缺失 / 注释探针基于名单末项构造。
+    matrix_steps = "".join(
+        f"      - name: Verify {script[:-3].replace('_', ' ')}\n"
+        f"        run: python scripts/{script}\n"
+        for script in MATRIX_REQUIRED_CHECKS
+    )
     required_workflow = (
         "jobs:\n"
         "  build:\n"
@@ -2629,27 +2648,21 @@ def _matrix_self_check() -> int:
         "        run: python scripts/check_versions.py\n"
         "  python-matrix:\n"
         "    steps:\n"
-        "      - name: Verify model types\n"
-        "        run: python scripts/check_model_types.py\n"
-        "      - name: Verify usage\n"
-        "        run: python scripts/check_usage.py\n"
-        "      - name: Verify errors\n"
-        "        run: python scripts/check_errors.py\n"
-        "      - name: Verify capabilities\n"
-        "        run: python scripts/check_capabilities.py\n"
+        f"{matrix_steps}"
     )
     checked += _expect_value(len(_matrix_required_problems([required_workflow])), 0, "矩阵必需检查齐全")
+    last = MATRIX_REQUIRED_CHECKS[-1]
     incomplete = required_workflow.replace(
-        "      - name: Verify errors\n"
-        "        run: python scripts/check_errors.py\n",
+        f"      - name: Verify {last[:-3].replace('_', ' ')}\n"
+        f"        run: python scripts/{last}\n",
         "",
     )
     checked += _expect_value(len(_matrix_required_problems([incomplete])), 1, "矩阵必需检查缺失一项")
     commented_out = required_workflow.replace(
-        "      - name: Verify capabilities\n"
-        "        run: python scripts/check_capabilities.py\n",
-        "      # - name: Verify capabilities\n"
-        "      #   run: python scripts/check_capabilities.py\n",
+        f"      - name: Verify {last[:-3].replace('_', ' ')}\n"
+        f"        run: python scripts/{last}\n",
+        f"      # - name: Verify {last[:-3].replace('_', ' ')}\n"
+        f"      #   run: python scripts/{last}\n",
     )
     checked += _expect_value(len(_matrix_required_problems([commented_out])), 1, "矩阵必需检查被注释")
     return checked
