@@ -2,7 +2,8 @@
 """核对构建前检查的离线边界：脚本不得导入或动态加载网络客户端。
 
 `docs/TECHNICAL_REFERENCE.md` 承诺这组检查无需网络、模型凭据或招聘平台账号。
-这里用 AST 扫描全部 `scripts/check_*.py` 与共享检查辅助 `scripts/style_contrast.py`：
+这里用 AST 扫描全部 `scripts/check_*.py` 与共享检查辅助
+`scripts/style_contrast.py`、`scripts/doc_counts.py`：
 禁止网络客户端模块（含 `urllib.request`、`http.client`、`requests`、`httpx`、
 `aiohttp` 等）、禁止套接字连接调用与 `from socket import socket`，也禁止用
 `__import__` / `importlib.import_module` 绕过导入检查；`socket.gaierror` 等错误类型
@@ -18,7 +19,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = "scripts"
-SHARED_HELPERS = ("scripts/style_contrast.py",)
+SHARED_HELPERS = ("scripts/style_contrast.py", "scripts/doc_counts.py")
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 FORBIDDEN_MODULES = (
     "urllib.request", "urllib.error", "http", "http.client", "requests", "httpx", "aiohttp",

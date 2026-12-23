@@ -17,6 +17,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 APPROVAL = "apps/desktop/src/renderer/src/data/approvalSubmission.ts"
 
@@ -259,20 +263,18 @@ def _check_behaviors() -> int:
     return EXPECTED
 
 
-def _check_documentation() -> int:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_approval_submission.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_approval_submission.py")
-    if "共 46 项结构、27 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_approval_submission.py 检查 46 项结构、27 项行为")
-    return 2
+    require_documented_counts(docs, DOCS, "check_approval_submission.py", structure, behavior)
 
 
 def check_approval_submission() -> tuple[int, int]:
     source = _read(APPROVAL)
     structure = _check_structure(source)
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 

@@ -15,6 +15,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 TARGET = "apps/desktop/src/renderer/src/data/aboutInfo.ts"
 DIALOG = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -218,13 +222,11 @@ def _check_behaviors() -> int:
     return _compare_all(_node_matrix())
 
 
-def _check_documentation() -> int:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_about_info.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_about_info.py")
-    if "共 41 项结构、25 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_about_info.py 检查 41 项结构、25 项行为")
-    return 2
+    require_documented_counts(docs, DOCS, "check_about_info.py", structure, behavior)
 
 
 def check_about_info() -> tuple[int, int]:
@@ -235,7 +237,7 @@ def check_about_info() -> tuple[int, int]:
     if re.search(r'if \(!isOpen \|\| section !== "about" \|\| !harnessUp\)', dialog):
         raise ValueError(f"{DIALOG} 的内核版本刷新不得依赖 harnessUp，否则重连与断开不会重新读取")
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure + 1, behavior)
     return structure + 1, behavior
 
 

@@ -15,6 +15,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 COPY = "apps/desktop/src/renderer/src/data/approvalCopy.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
@@ -162,19 +166,17 @@ def _check_behaviors() -> int:
     return checked
 
 
-def _check_documentation() -> int:
+def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_approval_copy.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_approval_copy.py")
-    if "共 24 项结构、18 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_approval_copy.py 检查 24 项结构、18 项行为")
-    return 2
+    require_documented_counts(docs, DOCS, "check_approval_copy.py", structure, behavior)
 
 
 def check_approval_copy() -> tuple[int, int]:
     structure = _expect(COPY_FRAGMENTS, _read(COPY), COPY)
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure, behavior)
     return structure, behavior
 
 
