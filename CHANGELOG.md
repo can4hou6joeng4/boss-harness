@@ -1,3 +1,9 @@
+## 0.2.0-rc.1444 - 2026-12-23
+
+- 同步 [`v0.2.0-rc.1441`](https://github.com/can4hou6joeng4/boss-harness/releases/tag/v0.2.0-rc.1441) 实际预发布状态（发布准备 [PR #4998](https://github.com/can4hou6joeng4/boss-harness/pull/4998)，滚动记录 [Issue #2351](https://github.com/can4hou6joeng4/boss-harness/issues/2351)）：更新 `docs/STATUS.md` 的最新实际预发布、自 `v0.2.0-rc.1434` 聚合的 5 次用户可见候选（`rc.1436`–`rc.1440`：发布产物离线安装验证、README provider 口径修正与稳定性守卫增强、导出脱敏超长空格路径证据窗口修复、压缩覆盖守卫升级为真实 hook 运行时回归、模型设置加载状态细分与恢复提示；rc.1435 为发布后状态同步不计入）、annotated tag 对象 `578fcafed6a1dc3f79d2c08af2e53f202f693e1c` 与发布提交 `593e987c3afb25c89c6d25626659962c629f9bef`、wheel 495635 字节 SHA-256 `f37066b7…eb54` 与 sdist 451032 字节 SHA-256 `8953a1bb…c9c9`、`build-info.json` 1925 字节 SHA-256 `a375aba2…e75c`（`schemaVersion: 3`、`sourceCommit: 593e987c3…`）与 `SHA256SUMS.txt` 288 字节 SHA-256 `906124c0…2c0` 的回下载校验（`shasum -a 256 -c SHA256SUMS.txt` 全部通过）、隔离 HOME 安装后 `--check --provider none --format json` 返回 `ok=true`（version `0.2.0rc1441`），以及发布提交主干 Source build 与 Python 3.10–3.14 矩阵的成功状态。发布后候选阈值重置为 `0/5`，本状态同步不计入下一批；README 保持稳定事实与导航，不追加版本更新说明。
+- 验证：`scripts/check_versions.py`、`scripts/check_status_stability.py`、`scripts/check_docs_links.py`、`scripts/check_release_docs.py`、`scripts/check_offline_checks.py`、`scripts/check_ci_script_coverage.py`、`scripts/check_workflows.py` 与 `git diff origin/main --check` 通过；完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。未重新执行真实 Electron、真实模型、真实招聘 CLI / 平台、Windows / Linux 整机或独立安装包验收；npm / PyPI 与第三方社区发送未执行。
+- 源码候选更新为 npm `0.2.0-rc.1444` 和 Python `0.2.0rc1444`。本条为发布后状态同步记录，不代表新的预发布；不准备 tag、GitHub Release、资产或独立桌面安装包。
+
 ## 0.2.0-rc.1443 - 2026-12-23
 
 - 补全使用指南快速导航并加导航覆盖守卫（[Issue #4995](https://github.com/can4hou6joeng4/boss-harness/issues/4995)）：`docs/USER_GUIDE.md` 的「快速导航」此前漏列 4 个后加 H2 章节——`桌面会话的执行权限`、`启动后确认待恢复会话`、`工作区常驻说明` 与 `消息的后续模型上下文`，其中后两者在全仓库任何导航里都没有入口，只能靠滚动发现。现将四项按文内顺序补入快速导航，锚点均有效。
