@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""核对面向用户与贡献者的 Markdown 相对链接、页内锚点与检查脚本说明覆盖。"""
+"""核对面向用户与贡献者的 Markdown 相对链接、页内锚点、快速导航覆盖与检查脚本说明覆盖。"""
 
 from __future__ import annotations
 
@@ -35,6 +35,24 @@ CLOSING_HASHES = re.compile(r"[ \t]+#+$")
 HTML_TAG = re.compile(r"<[^>]+>")
 LINK_TEXT = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+# 带「快速导航」小节的文档默认应列出全部 H2 章节；主题式摘选导航按文档登记豁免。
+# 豁免表只列确有意省略、不随骨架漂移的章节；新增或删除章节仍会被检出。
+NAV_HEADING = "## 快速导航"
+NAV_EXEMPT: dict[str, tuple[str, ...]] = {
+    "docs/TECHNICAL_REFERENCE.md": (
+        "模型截断与回合上限",
+        "启动恢复待确认清单",
+        "中断回合续接",
+        "自动压缩与溢出恢复",
+        "桌面上下文与手动摘要",
+        "大结果与会话恢复",
+        "显式工具组合",
+        "模型运行所有权",
+        "上下文 usage",
+    ),
+}
+HEADING_WITH_LEVEL = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", re.MULTILINE)
 
 
 def _strip_fences(text: str, name: str) -> str:
@@ -281,7 +299,114 @@ def _check_script_reference() -> int:
     return len(scripts)
 
 
-def check_docs_links() -> tuple[int, int, int, int, int, int, int]:
+NAV_DOCUMENTS = ("docs/USER_GUIDE.md", "docs/DESKTOP_GUIDE.md", "docs/TECHNICAL_REFERENCE.md")
+
+
+def _heading_slugs(text: str, name: str) -> list[tuple[int, str, str]]:
+    """按出现顺序返回 (级别, 原标题, slug)；重复标题按 GitHub 规则追加 -1、-2。"""
+    body = COMMENT.sub("", _strip_fences(text, name))
+    seen: set[str] = set()
+    result: list[tuple[int, str, str]] = []
+    for match in HEADING_WITH_LEVEL.finditer(body):
+        base = _slug(match.group(2))
+        if not base:
+            continue
+        slug = base
+        suffix = 0
+        while slug in seen:
+            suffix += 1
+            slug = f"{base}-{suffix}"
+        seen.add(slug)
+        result.append((len(match.group(1)), match.group(2), slug))
+    return result
+
+
+def _nav_section_anchors(text: str, name: str) -> tuple[set[str], list[str]]:
+    """返回「快速导航」小节里的同页锚点集合与跨文件链接列表。"""
+    section = _section(COMMENT.sub("", _strip_fences(text, name)), NAV_HEADING, name)
+    same: set[str] = set()
+    cross: list[str] = []
+    for raw in LINK.findall(section):
+        if raw.startswith(EXTERNAL):
+            continue
+        path_part, _, fragment = unquote(raw).partition("#")
+        if path_part:
+            cross.append(raw)
+        elif fragment:
+            same.add(fragment)
+    return same, cross
+
+
+def _nav_problems(text: str, name: str, exempt: tuple[str, ...]) -> list[str]:
+    """「快速导航」应覆盖全部 H2，主题式摘选按豁免白名单放行。"""
+    if NAV_HEADING not in COMMENT.sub("", _strip_fences(text, name)):
+        return [f"{name} 缺少快速导航小节"]
+    headings = _heading_slugs(text, name)
+    h2 = [(title, slug) for level, title, slug in headings if level == 2]
+    same, _ = _nav_section_anchors(text, name)
+    exempt_slugs = {_slug(title) for title in exempt}
+    problems: list[str] = []
+    uncovered: list[str] = []
+    for title, slug in h2:
+        if title == "快速导航" or slug in same:
+            continue
+        if slug in exempt_slugs:
+            continue
+        uncovered.append(title)
+    if uncovered:
+        problems.append("快速导航未收录章节：" + "、".join(uncovered))
+    h2_slugs = {slug for _, slug in h2}
+    orphan = sorted(anchor for anchor in same if anchor not in h2_slugs)
+    if orphan:
+        problems.append("快速导航指向不存在的本页章节：" + "、".join(orphan))
+    stale = sorted(slug for slug in exempt_slugs if slug not in h2_slugs)
+    if stale:
+        problems.append("豁免白名单列出不存在的章节：" + "、".join(stale))
+    covered_exempt = sorted(slug for slug in exempt_slugs
+                            if slug in h2_slugs and slug in same)
+    if covered_exempt:
+        problems.append("豁免白名单章节已被导航收录，应移除豁免：" + "、".join(covered_exempt))
+    return problems
+
+
+def _nav_self_check() -> int:
+    """用合成文档核对完整 / 漏列 / 越界 / 豁免 / 陈旧豁免五种情形。"""
+    def doc(h2_titles: tuple[str, ...], toc: tuple[tuple[str, str], ...]) -> str:
+        text = "# 标题\n\n## 快速导航\n\n"
+        text += "".join(f"- [{title}](#{slug})\n" for title, slug in toc)
+        text += "\n"
+        text += "".join(f"## {title}\n\n正文\n\n" for title in h2_titles)
+        return text
+
+    cases = (
+        (doc(("甲", "乙"), (("甲", "甲"), ("乙", "乙"))), (), 0),
+        (doc(("甲", "乙"), (("甲", "甲"),)), (), 1),
+        (doc(("甲",), (("甲", "甲"), ("丙", "丙"))), (), 1),
+        (doc(("甲", "乙"), (("甲", "甲"),)), ("乙",), 0),
+        (doc(("甲",), (("甲", "甲"),)), ("乙",), 1),
+        (doc(("甲", "乙"), (("甲", "甲"), ("乙", "乙"))), ("乙",), 1),
+    )
+    for text, exempt, expected in cases:
+        problems = _nav_problems(text, "合成.md", exempt)
+        if len(problems) != expected:
+            raise ValueError(f"快速导航自检未按预期工作：得到 {problems!r}，期望 {expected} 条")
+    return len(cases)
+
+
+def _check_navigation() -> int:
+    """带「快速导航」小节的文档必须收录全部 H2，主题式摘选按白名单豁免。"""
+    for relative in NAV_DOCUMENTS:
+        path = ROOT / relative
+        if not path.is_file():
+            raise ValueError(f"缺少文档 {relative}")
+        problems = _nav_problems(_read(relative), relative, NAV_EXEMPT.get(relative, ()))
+        if problems:
+            raise ValueError(f"{relative} 的快速导航不完整：" + "；".join(problems))
+    _nav_self_check()
+    return len(NAV_DOCUMENTS)
+
+
+def check_docs_links() -> tuple[int, int, int, int, int, int, int, int, int]:
     broken: list[str] = []
     bad_anchors: list[str] = []
     checked = 0
@@ -329,13 +454,13 @@ def check_docs_links() -> tuple[int, int, int, int, int, int, int]:
         raise ValueError("页内锚点不存在：" + "；".join(sorted(bad_anchors)))
     return (checked, self_links, anchors, _check_index(), _check_coverage(),
             _check_script_reference(), _check_root_navigation(),
-            _check_reference_index())
+            _check_reference_index(), _check_navigation())
 
 
 def main() -> int:
     try:
         (checked, self_links, anchors, indexed, covered, scripts, root_entries,
-         table_scripts) = check_docs_links()
+         table_scripts, nav_documents) = check_docs_links()
     except ValueError as error:
         print(f"文档链接核对失败，{error}", file=sys.stderr)
         return 2
@@ -344,7 +469,7 @@ def main() -> int:
         f"{anchors} 个页内锚点；"
         f"索引覆盖 {indexed} 篇文档，根文档入口 {root_entries} 处，"
         f"检查覆盖 {covered} 篇 Markdown，{scripts} 个检查脚本均有说明小节，"
-        f"索引表覆盖 {table_scripts} 个脚本"
+        f"索引表覆盖 {table_scripts} 个脚本，{nav_documents} 篇文档快速导航覆盖全部 H2"
     )
     return 0
 

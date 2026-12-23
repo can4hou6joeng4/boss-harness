@@ -1,3 +1,10 @@
+## 0.2.0-rc.1443 - 2026-12-23
+
+- 补全使用指南快速导航并加导航覆盖守卫（[Issue #4995](https://github.com/can4hou6joeng4/boss-harness/issues/4995)）：`docs/USER_GUIDE.md` 的「快速导航」此前漏列 4 个后加 H2 章节——`桌面会话的执行权限`、`启动后确认待恢复会话`、`工作区常驻说明` 与 `消息的后续模型上下文`，其中后两者在全仓库任何导航里都没有入口，只能靠滚动发现。现将四项按文内顺序补入快速导航，锚点均有效。
+- 守卫与自检：`scripts/check_docs_links.py` 新增「快速导航覆盖全部 H2」一致性断言——对带 `## 快速导航` 小节的 `docs/USER_GUIDE.md`、`docs/DESKTOP_GUIDE.md`、`docs/TECHNICAL_REFERENCE.md`，要求快速导航的同页锚点覆盖除「快速导航」自身外的全部 H2，漏列章节、指向不存在章节的锚点、白名单列出不存在或已被收录的章节均失败；主题式摘选的 `docs/TECHNICAL_REFERENCE.md` 用显式豁免白名单（9 个章节）放行，白名单漂移同样被检出。新增 6 组合成自检覆盖完整 / 漏列 / 越界锚点 / 豁免 / 陈旧豁免五种情形；失败信息沿用脚本既有 `ValueError` 出口、退出码 2。`docs/TECHNICAL_REFERENCE.md` 的 `check_docs_links.py` 小节同步导航覆盖口径。
+- 验证：`check_docs_links.py`、`check_readme_stability.py`、`check_llms_txt.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py` 与 `git diff origin/main --check` 通过。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收；未执行真实 Electron、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1443` 与 Python `0.2.0rc1443`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1442 - 2026-12-22
 
 - 消除导出脱敏邮箱正则的平方级回溯（[Issue #4996](https://github.com/can4hou6joeng4/boss-harness/issues/4996)）：`session_export.py` 的 `_PII_PATTERNS[0]` 用无界 `[^\s@]+` 寻找邮箱本地部，在超长无空白、无 `@` 的串上先吞掉整段再逐字符回溯，单次 `subn` 在 2000 / 4000 / 8000 / 16000 字符上分别耗时 12 / 49 / 191 / 777ms（平方级）；`scripts/check_export_json.py` 的 `["x" * 16_000] * 30` 近上限夹具正好命中，脚本单次 54–59s。现在 `personal()` 改经 `_sub_emails()`：以 `[^\s@]+` 的极大跑段为扫描单位，每段只在段末为 `@` 时用原正则判定一次；同一段内所有起点必然得到相同域名结果、最左命中必为段起点，因此匹配集合、替换结果与计数与旧 `subn` 逐字等价，而每段只判定一次后恢复线性。未采用 `{1,64}` 有界化，因为它会截断超过 64 字符的本地部（对拍实测 3 处差异），不再是等价修复。
