@@ -31,6 +31,9 @@ PAUSE_REASON_COMPACTION_FAILED = "COMPACTION_FAILED"
 PAUSE_REASON_THREAD_ARCHIVED = "THREAD_ARCHIVED"
 # 回合未完成时剩余项从未被领取，输入不会写入会话；界面可据来源提供重新排队入口。
 PAUSE_REASON_TURN_NOT_COMPLETED = "TURN_NOT_COMPLETED"
+# 转向项已被领取（delivering）但提交未确认时逐项暂停；来源是提交失败而非回合未完成，
+# 界面据此单独解释并给出重新排队入口，避免与「回合未完成」混为一谈。
+PAUSE_REASON_STEERING_COMMIT_FAILED = "STEERING_COMMIT_FAILED"
 
 
 class RuntimeManager:
