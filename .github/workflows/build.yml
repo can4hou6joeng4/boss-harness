@@ -917,5 +917,29 @@ jobs:
         run: python scripts/check_errors.py
       - name: Verify model capability catalog
         run: python scripts/check_capabilities.py
+      - name: Verify session log
+        run: python scripts/check_session_log.py
+      - name: Verify JSON-RPC transport
+        run: python scripts/check_rpc.py
+      - name: Verify model stream pump
+        run: python scripts/check_stream_pump.py
+      - name: Verify turn stream loop
+        run: python scripts/check_turn_stream.py
+      - name: Verify Anthropic stream state machine
+        run: python scripts/check_anthropic_stream.py
+      - name: Verify OpenAI stream state machine
+        run: python scripts/check_openai_stream.py
+      - name: Verify index persistence
+        run: python scripts/check_persistence.py
+      - name: Verify session fork
+        run: python scripts/check_session_fork.py
+      - name: Verify export privacy
+        run: python scripts/check_export_privacy.py
+      - name: Verify shutdown wait budget
+        run: python scripts/check_shutdown.py
+      - name: Verify snapshot store
+        run: python scripts/check_snapshot_store.py
+      - name: Verify skill catalog
+        run: python scripts/check_skill_catalog.py
       - name: Compile kernel and scripts
         run: python -m compileall -q harness/src scripts
