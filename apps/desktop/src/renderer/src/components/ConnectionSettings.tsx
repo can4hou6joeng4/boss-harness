@@ -27,6 +27,7 @@ const MODEL_PROVIDERS: ReadonlyArray<{ value: ModelProviderChoice; label: string
 ];
 const MODEL_EFFORTS: ReadonlyArray<{ value: ModelEffortChoice; label: string }> = [
   { value: "", label: "由模型服务决定" },
+  { value: "none", label: "none（不支持推理）" },
   { value: "minimal", label: "minimal" },
   { value: "low", label: "low" },
   { value: "medium", label: "medium" },

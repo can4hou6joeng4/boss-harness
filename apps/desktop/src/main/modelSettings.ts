@@ -36,7 +36,7 @@ export const MODEL_ENV_KEYS = [
 ] as const;
 
 export const MODEL_PROVIDERS: readonly ModelProviderChoice[] = ["inherit", "openai", "anthropic", "none"];
-export const MODEL_EFFORTS: readonly ModelEffortChoice[] = ["", "minimal", "low", "medium", "high", "xhigh", "max"];
+export const MODEL_EFFORTS: readonly ModelEffortChoice[] = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 const MAX_BASE_URL = 2048;
 const MAX_MODEL = 200;

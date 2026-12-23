@@ -1272,8 +1272,13 @@ export interface ConnectionCheck {
 export interface ConnectionReport { cli: ConnectionCheck; model: ConnectionCheck; platform: ConnectionCheck }
 /** 桌面应用内模型配置的线路选择；inherit 表示沿用启动环境里的配置。 */
 export type ModelProviderChoice = "inherit" | "openai" | "anthropic" | "none";
-/** 推理强度档位；空串表示由模型服务决定。 */
-export type ModelEffortChoice = "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+/**
+ * 推理强度档位；空串表示由模型服务决定，`none` 表示模型不支持推理，二者语义不同。
+ * 与内核 `capabilities.py` 的 `REASONING_EFFORTS` 同源，`check_protocol.py` 对照防漂移。
+ */
+export type ModelEffortChoice = "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+/** 内核 `REASONING_EFFORTS` 的协议侧运行时对照，不含「由服务决定」的空串。 */
+export const MODEL_EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 /** 单条线路的明文输入；apiKey 省略表示保留已存凭据，空串表示清除。 */
 export interface ModelRouteInput { baseUrl: string; model: string; apiKey?: string }
 export interface ModelSettingsInput {
