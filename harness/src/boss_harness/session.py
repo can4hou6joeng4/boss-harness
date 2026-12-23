@@ -4201,109 +4201,115 @@ class SessionStore:
                 # Reads of a damaged thread keep reporting the damaged line;
                 # startup recovery still has to finalize every other session.
                 continue
-            turns = self._turns(entries, thread_id)
-            # 每个回合取属于自己的最后一条记录（启动前写入）作为完成时间：整条线程的
-            # 最后一条可能属于后续回合或本次启动恢复的流式条目，会把停机时间和别的
-            # 回合时间算进这个回合。
-            activities = _turn_activities(entries, cutoff)
-            turns_by_id = {turn["turnId"]: turn for turn in turns}
-            latest_phases: dict[str, dict[str, Any]] = {}
-            for entry in entries:
-                if entry.get("type") != "task_phase" or not isinstance(entry.get("payload"), dict):
-                    continue
-                payload = entry["payload"]
-                task_id, phase = payload.get("taskId"), payload.get("phase")
-                if (payload.get("ownerKind") == "turn" and isinstance(task_id, str)
-                        and _IDENTIFIER.fullmatch(task_id)
-                        and isinstance(phase, str) and phase in _TASK_PHASES):
-                    latest_phases[task_id] = payload
-            for task_id, phase in latest_phases.items():
-                turn = turns_by_id.get(task_id)
-                if turn is None:
-                    continue
-                turn_status = turn.get("status")
-                if not isinstance(turn_status, str):
-                    # 非字符串状态无法证明回合曾进入终态；与随后追加的错误终态一致，
-                    # 阶段按已恢复的终态错误关闭，不能呈现为可人工续接的中断。
-                    status = "error"
-                    reason = "terminalStateRecovered"
-                    policy = "closed"
-                elif turn_status in _TERMINAL:
-                    status = turn_status
-                    reason = "terminalStateRecovered"
-                    policy = "closed"
-                else:
-                    status = "interrupted"
-                    reason = "processExit"
-                    policy = "manual"
-                if (phase.get("phase") == "finish" and phase.get("status") == status
-                        and (phase.get("resumePolicy") == policy or policy == "closed")):
-                    continue
-                attempt = phase.get("attempt", 1)
-                if type(attempt) is not int or not 1 <= attempt <= 1_000:
-                    attempt = 1
-                restart_limit = phase.get("restartLimit", 0)
-                if type(restart_limit) is not int or not 0 <= restart_limit <= 32:
-                    restart_limit = 0
-                phase_was_running = phase.get("status") == "running"
-                if phase_was_running:
-                    self.record_task_phase(
-                        thread_id, task_id, phase["phase"], status,
-                        attempt=attempt, restart_limit=restart_limit,
-                        recovery_reason=reason, resume_policy=policy,
-                    )
-                if phase.get("phase") != "finish" or not phase_was_running:
-                    self.record_task_phase(thread_id, task_id, "finish", status,
-                                           attempt=attempt, restart_limit=restart_limit,
-                                           recovery_reason=reason, resume_policy=policy)
-            turn_by_item = self._item_owners(entries)
-            items = self._project_items(thread_id, entries)
-            recovered_turns: set[str] = set()
-            for item in items:
-                approval = item.get("approval")
-                pending_approval = isinstance(approval, dict) and not approval.get("decision")
-                if item.get("status") != "running" and not pending_approval:
-                    continue
-                affected_turn = item.get("turnId") or turn_by_item.get(item["id"])
-                owner_status = turns_by_id.get(affected_turn, {}).get("status") if affected_turn else None
-                # 只有仍可恢复的回合才保留待决审批：approval/list 也只对 running /
-                # interrupted 回合开放。所属回合已终态却留下待决审批，说明收尾中途
-                # 失败，再等 deadline 只会让它继续不可见。损坏的状态无法证明回合
-                # 仍可恢复，同样按失效处理，且不能让启动恢复因不可哈希值中断。
-                if (pending_approval and isinstance(owner_status, str)
-                        and owner_status in {"running", "interrupted"}
-                        and self._valid_approval_item(item, pending_only=True)
-                        and approval["deadline"] > time.time()):
-                    continue
-                payload = self._abandoned_item_payload(
-                    item, error_code="SESSION_INTERRUPTED",
-                    unknown_summary="上次进程在操作收尾前退出，结果不确定；先核对平台状态，不要直接重试。",
-                    not_executed_summary="上次进程在工具执行前退出，该操作未执行；旧审批已经失效。")
-                self.append(thread_id, Entry(type="item", parent_id=self.last_entry_id(thread_id), payload=payload))
-                if affected_turn:
-                    recovered_turns.add(affected_turn)
-            for turn in turns:
-                status = turn.get("status")
-                activity = activities.get(turn["turnId"])
-                if not isinstance(status, str):
-                    # 损坏或旧版写入的非字符串状态不能回退为 interrupted，否则会被
-                    # 续接预检当成可续接来源；原记录保留在只追加日志中供诊断，
-                    # 这里追加明确且不可续接的错误终态。
-                    fields: dict[str, Any] = {"failureCode": "TURN_STATUS_INVALID"}
-                    if activity is not None:
-                        fields["completedAt"] = activity
-                    self.record_turn(thread_id, turn["turnId"], "error", **fields)
-                    continue
-                # 已终态回合只结算遗留条目，不能改写状态：interrupted 是续接预检
-                # 唯一放行的状态，把 error / blocked / completed 改成它会让失败
-                # 回合看起来还可以续接，并丢掉原有的完成时间。
-                if status in _TERMINAL:
-                    continue
-                if status == "running" or turn["turnId"] in recovered_turns:
-                    fields: dict[str, Any] = {"recoveryReason": "processExit"}
-                    if activity is not None:
-                        fields["completedAt"] = activity
-                    self.record_turn(thread_id, turn["turnId"], "interrupted", **fields)
+            try:
+                turns = self._turns(entries, thread_id)
+                # 每个回合取属于自己的最后一条记录（启动前写入）作为完成时间：整条线程的
+                # 最后一条可能属于后续回合或本次启动恢复的流式条目，会把停机时间和别的
+                # 回合时间算进这个回合。
+                activities = _turn_activities(entries, cutoff)
+                turns_by_id = {turn["turnId"]: turn for turn in turns}
+                latest_phases: dict[str, dict[str, Any]] = {}
+                for entry in entries:
+                    if entry.get("type") != "task_phase" or not isinstance(entry.get("payload"), dict):
+                        continue
+                    payload = entry["payload"]
+                    task_id, phase = payload.get("taskId"), payload.get("phase")
+                    if (payload.get("ownerKind") == "turn" and isinstance(task_id, str)
+                            and _IDENTIFIER.fullmatch(task_id)
+                            and isinstance(phase, str) and phase in _TASK_PHASES):
+                        latest_phases[task_id] = payload
+                for task_id, phase in latest_phases.items():
+                    turn = turns_by_id.get(task_id)
+                    if turn is None:
+                        continue
+                    turn_status = turn.get("status")
+                    if not isinstance(turn_status, str):
+                        # 非字符串状态无法证明回合曾进入终态；与随后追加的错误终态一致，
+                        # 阶段按已恢复的终态错误关闭，不能呈现为可人工续接的中断。
+                        status = "error"
+                        reason = "terminalStateRecovered"
+                        policy = "closed"
+                    elif turn_status in _TERMINAL:
+                        status = turn_status
+                        reason = "terminalStateRecovered"
+                        policy = "closed"
+                    else:
+                        status = "interrupted"
+                        reason = "processExit"
+                        policy = "manual"
+                    if (phase.get("phase") == "finish" and phase.get("status") == status
+                            and (phase.get("resumePolicy") == policy or policy == "closed")):
+                        continue
+                    attempt = phase.get("attempt", 1)
+                    if type(attempt) is not int or not 1 <= attempt <= 1_000:
+                        attempt = 1
+                    restart_limit = phase.get("restartLimit", 0)
+                    if type(restart_limit) is not int or not 0 <= restart_limit <= 32:
+                        restart_limit = 0
+                    phase_was_running = phase.get("status") == "running"
+                    if phase_was_running:
+                        self.record_task_phase(
+                            thread_id, task_id, phase["phase"], status,
+                            attempt=attempt, restart_limit=restart_limit,
+                            recovery_reason=reason, resume_policy=policy,
+                        )
+                    if phase.get("phase") != "finish" or not phase_was_running:
+                        self.record_task_phase(thread_id, task_id, "finish", status,
+                                               attempt=attempt, restart_limit=restart_limit,
+                                               recovery_reason=reason, resume_policy=policy)
+                turn_by_item = self._item_owners(entries)
+                items = self._project_items(thread_id, entries)
+                recovered_turns: set[str] = set()
+                for item in items:
+                    approval = item.get("approval")
+                    pending_approval = isinstance(approval, dict) and not approval.get("decision")
+                    if item.get("status") != "running" and not pending_approval:
+                        continue
+                    affected_turn = item.get("turnId") or turn_by_item.get(item["id"])
+                    owner_status = turns_by_id.get(affected_turn, {}).get("status") if affected_turn else None
+                    # 只有仍可恢复的回合才保留待决审批：approval/list 也只对 running /
+                    # interrupted 回合开放。所属回合已终态却留下待决审批，说明收尾中途
+                    # 失败，再等 deadline 只会让它继续不可见。损坏的状态无法证明回合
+                    # 仍可恢复，同样按失效处理，且不能让启动恢复因不可哈希值中断。
+                    if (pending_approval and isinstance(owner_status, str)
+                            and owner_status in {"running", "interrupted"}
+                            and self._valid_approval_item(item, pending_only=True)
+                            and approval["deadline"] > time.time()):
+                        continue
+                    payload = self._abandoned_item_payload(
+                        item, error_code="SESSION_INTERRUPTED",
+                        unknown_summary="上次进程在操作收尾前退出，结果不确定；先核对平台状态，不要直接重试。",
+                        not_executed_summary="上次进程在工具执行前退出，该操作未执行；旧审批已经失效。")
+                    self.append(thread_id, Entry(type="item", parent_id=self.last_entry_id(thread_id), payload=payload))
+                    if affected_turn:
+                        recovered_turns.add(affected_turn)
+                for turn in turns:
+                    status = turn.get("status")
+                    activity = activities.get(turn["turnId"])
+                    if not isinstance(status, str):
+                        # 损坏或旧版写入的非字符串状态不能回退为 interrupted，否则会被
+                        # 续接预检当成可续接来源；原记录保留在只追加日志中供诊断，
+                        # 这里追加明确且不可续接的错误终态。
+                        fields: dict[str, Any] = {"failureCode": "TURN_STATUS_INVALID"}
+                        if activity is not None:
+                            fields["completedAt"] = activity
+                        self.record_turn(thread_id, turn["turnId"], "error", **fields)
+                        continue
+                    # 已终态回合只结算遗留条目，不能改写状态：interrupted 是续接预检
+                    # 唯一放行的状态，把 error / blocked / completed 改成它会让失败
+                    # 回合看起来还可以续接，并丢掉原有的完成时间。
+                    if status in _TERMINAL:
+                        continue
+                    if status == "running" or turn["turnId"] in recovered_turns:
+                        fields: dict[str, Any] = {"recoveryReason": "processExit"}
+                        if activity is not None:
+                            fields["completedAt"] = activity
+                        self.record_turn(thread_id, turn["turnId"], "interrupted", **fields)
+            except (OSError, ValueError):
+                # 写回同样可能失败：磁盘满、只读文件系统或权限变更。恢复必须
+                # best-effort——已写回的状态保留，该会话余下项目留待下次启动
+                # 继续，其它会话照常恢复。
+                _LOG.warning("session %s recovery write failed", thread_id)
 
     @staticmethod
     def _abandoned_item_payload(item: dict, *, error_code: str, unknown_summary: str,

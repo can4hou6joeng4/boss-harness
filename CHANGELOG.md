@@ -1,3 +1,10 @@
+## 0.2.0-rc.1456 - 2026-12-23
+
+- 会话恢复写操作逐项隔离（[Issue #5014](https://github.com/can4hou6joeng4/boss-harness/issues/5014)、[PR #5047](https://github.com/can4hou6joeng4/boss-harness/pull/5047)）：`SessionStore.recover()` 的循环体内、`read_entries` 之后的全部写逻辑（`record_task_phase`、`append`、`record_turn`）包入独立的 `try/except (OSError, ValueError)`，与 `TurnQueue.recover()` / `_restore_partial_streams()` 的容错模式对齐；单线程写失败（磁盘满、只读文件系统、权限变更）仅跳过该会话剩余写回并通过 `_LOG.warning` 记录可诊断信息，其余会话照常恢复。
+- 守卫与文档：`scripts/check_recovery.py` 新增结构断言（写操作 `except` 隔离与 `_LOG.warning` 存在）与行为断言（模拟首个会话 `append` 抛 `OSError` 后验证第二个会话仍被正常结算），总项数 122 → 125；`docs/TECHNICAL_REFERENCE.md` 同步检查口径与总项数。
+- 验证：`check_recovery.py`（125 项）、`check_session_log.py`、`check_maintenance.py`、`check_session_state.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 全绿，`git diff --check` 干净。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收；未执行真实 Electron、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1456` 与 Python `0.2.0rc1456`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1455 - 2026-12-23
 
 - 放宽检查脚本墙钟断言余量并改事件驱动等待，消除 CI 假阳性抖动（[Issue #5023](https://github.com/can4hou6joeng4/boss-harness/issues/5023)、[PR #5048](https://github.com/can4hou6joeng4/boss-harness/pull/5048)）：内核关闭预算 2 秒是设计目标，但检查脚本的断言上界只留约 0.5 秒余量，共享 CI 节点上 200–500 毫秒的调度抖动即可让断言假阳性失败。现按 Issue 验收条件放宽上界：`scripts/check_shutdown.py` 的 `CLOSE_MAX_SECONDS` 2.5 → 3.0、`CHILD_END_TO_END_SECONDS` 3.5 → 4.5、`CHILD_EXIT_SECONDS` 4.0 → 6.0，下界 1.5 保留「不提前返回」语义不动；`scripts/check_boss_cli_call.py` 逃逸后代清理四条上界各放宽约 1.5 倍取整（2.2 → 3.5、1.5 → 2.5、3.4 → 5.0、1.6 → 2.5），未收尾 / 泄漏 / 后代未清理仍由断言元组各分量检出。纯时间上界冗余且正确性已由其它断言完全覆盖的两处直接删除：`scripts/check_process_io.py` 多流共享截止的 `elapsed < 0.55`（`joined == False` 已覆盖超时语义）与 `scripts/check_export_privacy.py` 64KB 线性打码的 `elapsed < 0.5`（打码结果与计数断言保留）。事件驱动替代固定等待：`scripts/check_boss_cli_call.py` 中途取消场景的 `time.sleep(0.5)` 改为轮询假 CLI 写出的启动 marker，取消时机不再依赖固定睡眠。检查脚本计数不变（check_boss_cli_call 160/123、check_process_io 105、check_export_privacy 540）。未引入 CI retry-once：上界放宽与事件驱动已覆盖 Issue 验收条件，暂不叠加。
