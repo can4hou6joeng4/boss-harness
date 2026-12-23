@@ -15,6 +15,7 @@ import stat
 import sys
 from tempfile import TemporaryDirectory
 import time
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/ownership.py"
@@ -22,15 +23,30 @@ TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
+from boss_harness import ownership as ownership_module  # noqa: E402
 from boss_harness.ownership import StateDirectoryOwner  # noqa: E402
+
+# Windows 无 fcntl：顶层导入必须降级为 None，使用点以与 private_files 相同的
+# ENOTSUP 文案 fail closed，而不是导入期崩溃或 NoneType 属性错误。
+UNSUPPORTED_MESSAGE = "当前平台不支持安全限制状态文件"
 
 CONSTANT_FRAGMENTS = (
     "Exclusive runtime ownership precedes recovery or index maintenance.",
     "class StateDirectoryOwner:",
 )
+IMPORT_FRAGMENTS = (
+    # fcntl 只在 POSIX 存在：缺失时降级为 None，绝不在导入期硬失败。
+    "try:",
+    "import fcntl",
+    "except ImportError:  # pragma: no cover - Windows",
+    "fcntl = None  # type: ignore[assignment]",
+)
 INIT_FRAGMENTS = (
     "self.root = resolve_private_path(root)",
     "ensure_private_directory(self.root)",
+    # 平台无 fcntl 时先以稳定 ENOTSUP 拒绝，再打开或加锁，保持 fail-closed。
+    "if fcntl is None:",
+    'raise OSError(errno.ENOTSUP, "当前平台不支持安全限制状态文件")',
     "self._fd: int | None = None",
     'open_private_file(self.root / ".owner.lock", os.O_RDWR)',
     # 非阻塞独占锁：第二个内核必须立刻被拒绝，而不是挂起等待。
@@ -127,6 +143,19 @@ def _behavior_checks() -> int:
         bare.close()
         checked += _expect_value(getattr(bare, "_fd", None), None, "未初始化关闭安全")
 
+        # 平台无 fcntl（Windows）：构造必须 fail-closed 抛稳定 ENOTSUP，不打开锁文件、不崩在锁获取。
+        unsupported_root = Path(temporary) / "no-fcntl-state"
+        with patch.object(ownership_module, "fcntl", None):
+            try:
+                StateDirectoryOwner(unsupported_root)
+            except OSError as error:
+                checked += _expect_value(error.errno, errno.ENOTSUP, "无 fcntl 错误码")
+                checked += _expect_value(error.strerror, UNSUPPORTED_MESSAGE, "无 fcntl 文案")
+            else:
+                raise ValueError("状态目录占用行为变化 无 fcntl：期望 ENOTSUP OSError，实际获取成功")
+        checked += _expect_value((unsupported_root / ".owner.lock").exists(), False,
+                                 "无 fcntl 不创建锁文件")
+
         doomed = StateDirectoryOwner(root)
         del doomed
         gc.collect()
@@ -139,8 +168,22 @@ def _behavior_checks() -> int:
 def check_ownership() -> int:
     module = _read(MODULE)
     checked = _expect(CONSTANT_FRAGMENTS, module, MODULE)
+    checked += _expect(IMPORT_FRAGMENTS, module, MODULE)
     checked += _expect(INIT_FRAGMENTS, module, MODULE)
     checked += _expect(CLOSE_FRAGMENTS, module, MODULE)
+    # 保护写法必须先于任何加锁使用点，且降级判断在打开锁文件之前，避免 Windows 上崩在锁获取。
+    checked += _ordered(
+        (
+            "import fcntl",
+            "fcntl = None",
+            "if fcntl is None:",
+            'raise OSError(errno.ENOTSUP, "当前平台不支持安全限制状态文件")',
+            'open_private_file(self.root / ".owner.lock", os.O_RDWR)',
+            "fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+        ),
+        module,
+        MODULE,
+    )
     # 两种失败分支都必须先释放描述符再上报，不能泄漏已打开的锁文件。
     checked += _ordered(
         (
