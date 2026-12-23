@@ -96,6 +96,10 @@ export class HarnessReplica {
   private readonly branchViews: () => boolean;
   /** 内核另声明 sessionBranchSnapshots 时为真：分支视图也用冻结快照分页，条目与事件游标同一切点。 */
   private readonly branchSnapshots: () => boolean;
+  /** 全部回执消费统一先解包 PRESERVED 方法的 __harnessRpcError 封装，再进入形状校验。 */
+  private request<T>(method: string, params?: unknown): Promise<T> {
+    return this.api.request<T>(method, params).then(throwIfHarnessRpcError);
+  }
   constructor(api: Api, onEvent: (event: HarnessEvent) => void, onSnapshot: (snapshot: ThreadReadResponse) => void,
     branchViews: () => boolean = () => false, branchSnapshots: () => boolean = () => false) {
     this.api = api; this.onEvent = onEvent; this.onSnapshot = onSnapshot; this.branchViews = branchViews;
@@ -117,7 +121,7 @@ export class HarnessReplica {
     budget: ContentReadBudget = { pages: 0 }): Promise<ThreadReadResponse> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const snapshot = await this.api.request<ThreadReadResponse>("thread/resume", { threadId, excludeTurns: true, snapshot: true, view: "branch" });
+        const snapshot = await this.request<ThreadReadResponse>("thread/resume", { threadId, excludeTurns: true, snapshot: true, view: "branch" });
         current();
         if (snapshot.view !== "branch" || !snapshot.branch || snapshot.branch.threadId !== threadId || snapshot.thread?.id !== threadId ||
             typeof snapshot.snapshotId !== "string" || !/^[a-f0-9]{32}$/.test(snapshot.snapshotId)) throw new Error("分支快照响应无效");
@@ -146,13 +150,13 @@ export class HarnessReplica {
     budget: ContentReadBudget = { pages: 0 }): Promise<ThreadReadResponse | null> {
     if (!this.branchViews()) return null;
     if (this.branchSnapshots()) return this.frozenBranchSnapshot(threadId, current, budget);
-    const probe = await this.api.request<ThreadReadResponse>("thread/read", { threadId, excludeTurns: true, view: "branch" });
+    const probe = await this.request<ThreadReadResponse>("thread/read", { threadId, excludeTurns: true, view: "branch" });
     current();
     if (probe.view !== "branch" || !probe.branch || probe.branch.threadId !== threadId) throw new Error("分支视图响应无效");
     if (!probe.branch.branched) return null;
     let snapshot: ThreadReadResponse;
     try {
-      snapshot = await this.api.request<ThreadReadResponse>("thread/read", { threadId, view: "branch" });
+      snapshot = await this.request<ThreadReadResponse>("thread/read", { threadId, view: "branch" });
     } catch (error) {
       if (!(error instanceof Error) || !/RESPONSE_TOO_LARGE|会话响应过大/.test(error.message)) throw error;
       current();
@@ -249,7 +253,7 @@ export class HarnessReplica {
       // 普通路径没有分支投影的 view/branch 字段可核对；回执必须属于请求的会话，
       // 否则消息与线路会被写到另一个会话。
       const snapshot = branched ?? threadSnapshotOf(
-        await this.api.request<ThreadReadResponse>("thread/resume", { threadId, excludeTurns: true, snapshot: true }), threadId);
+        await this.request<ThreadReadResponse>("thread/resume", { threadId, excludeTurns: true, snapshot: true }), threadId);
       current();
       if (branched) {
         // Items were read together with the branch projection above.
@@ -263,7 +267,7 @@ export class HarnessReplica {
         snapshot.items = hydrated;
       } else {
         // Compatibility with 0.1 servers that do not expose stable snapshot pages.
-        const full = threadSnapshotOf(await this.api.request<ThreadReadResponse>("thread/read", { threadId }), threadId);
+        const full = threadSnapshotOf(await this.request<ThreadReadResponse>("thread/read", { threadId }), threadId);
         current();
         const hydrated: ThreadItem[] = [];
         for (const item of full.items) { current(); hydrated.push(await this.resolveItemContent(item, threadId, undefined, current, contentBudget)); }
@@ -307,7 +311,7 @@ export class HarnessReplica {
     let cursor: string | null = null;
     for (let pages = 0; ; pages += 1) {
       if (pages >= MAX_PAGE_COUNT) throw new Error("会话条目分页过多，未能完整读取");
-      const page: ItemListResponse = await this.api.request("thread/items/list", params(cursor));
+      const page: ItemListResponse = await this.request("thread/items/list", params(cursor));
       current();
       if (!page || !Array.isArray(page.items)) throw new Error("会话条目分页响应无效");
       const next: string | null = page.nextCursor ?? null;
@@ -340,7 +344,7 @@ export class HarnessReplica {
     const seen = new Set<string>([start]);
     for (let pages = 0; ; pages += 1) {
       if (pages >= MAX_PAGE_COUNT) throw new Error("会话事件分页过多，未能完整重放");
-      const page: EventListResponse = await this.api.request("event/list", { threadId, cursor, limit: 200 });
+      const page: EventListResponse = await this.request("event/list", { threadId, cursor, limit: 200 });
       current();
       if (!page || !Array.isArray(page.events)) throw new Error("会话事件分页响应无效");
       const next = page.nextCursor;
@@ -393,10 +397,10 @@ export class HarnessReplica {
         budget.pages += 1;
       }
       pages += 1;
-      const response = throwIfHarnessRpcError(await this.api.request<ItemContentReadResponse>("thread/item/content/read", {
+      const response = await this.request<ItemContentReadResponse>("thread/item/content/read", {
         threadId: reference.threadId, itemId: reference.itemId, part: reference.part,
         sha256: reference.sha256, snapshotId: reference.snapshotId, cursor, limit: 16384,
-      }));
+      });
       current();
       const actual = response.contentRef;
       if (!actual || (["threadId", "itemId", "part", "encoding", "sha256", "byteLength", "characterLength", "snapshotId"] as const)

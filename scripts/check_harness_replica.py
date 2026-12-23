@@ -40,6 +40,7 @@ REPLICA_FRAGMENTS = (
 
 UNICODE_FRAGMENTS = (
     'import { codePointLength, formatCount, stripIpcErrorWrapper } from "@boss-harness/shared";',
+    'import { throwIfHarnessRpcError } from "./harnessRpcErrors";',
     "const ITEM_ID_LIMIT = 200;",
     "const DUPLICATE_ID_PREVIEW_LIMIT = 40;",
     "const FAILURE_DETAIL_LIMIT = 300;",
@@ -54,6 +55,29 @@ UNICODE_FRAGMENTS = (
     "? sliceCodePoints(stripIpcErrorWrapper(error.message), FAILURE_DETAIL_LIMIT)",
     ': "响应无效");',
     "const message = `读取会话内容失败：${detail}。已保留当前内容，请重新打开会话重试。`;",
+)
+
+# 全部回执消费必须经统一 request() 包装先解包 __harnessRpcError 再进形状校验：
+# PRESERVED 方法（含未来把 thread/read、thread/resume、分页读加入清单）不得把
+# 封装错误对象当成功回执误报为「快照响应无效」。
+RPC_FRAGMENTS = (
+    "private request<T>(method: string, params?: unknown): Promise<T> {",
+    "return this.api.request<T>(method, params).then(throwIfHarnessRpcError);",
+    'await this.request<ThreadReadResponse>("thread/resume", { threadId, excludeTurns: true, snapshot: true, view: "branch" });',
+    'await this.request<ThreadReadResponse>("thread/read", { threadId, excludeTurns: true, view: "branch" });',
+    'await this.request<ThreadReadResponse>("thread/read", { threadId, view: "branch" });',
+    'await this.request<ThreadReadResponse>("thread/resume", { threadId, excludeTurns: true, snapshot: true }), threadId);',
+    'await this.request<ThreadReadResponse>("thread/read", { threadId }), threadId);',
+    'await this.request("thread/items/list", params(cursor));',
+    'await this.request("event/list", { threadId, cursor, limit: 200 });',
+    'await this.request<ItemContentReadResponse>("thread/item/content/read", {',
+)
+RPC_METHODS = (
+    "thread/resume",
+    "thread/read",
+    "thread/items/list",
+    "event/list",
+    "thread/item/content/read",
 )
 
 REPORT_ORDERED = (
@@ -80,7 +104,7 @@ function makeError(message, extra = {}) {
   return Object.assign(new Error(message), extra);
 }
 
-async function attempt({ pages = [{ items: [], nextCursor: null }], resumeError = undefined, itemsError = undefined } = {}) {
+async function attempt({ pages = [{ items: [], nextCursor: null }], resumeError = undefined, itemsError = undefined, resumeEnvelope = undefined } = {}) {
   const events = [];
   const snapshots = [];
   let calls = 0;
@@ -88,6 +112,7 @@ async function attempt({ pages = [{ items: [], nextCursor: null }], resumeError 
     async request(method) {
       if (method === "thread/resume") {
         if (resumeError !== undefined) throw resumeError;
+        if (resumeEnvelope !== undefined) return structuredClone(resumeEnvelope);
         return { thread: { id: "t1" }, items: [], snapshotId: SNAPSHOT_ID, eventCursor: "0" };
       }
       if (method === "thread/items/list") {
@@ -228,7 +253,41 @@ const stale = [
   })),
 ];
 
-process.stdout.write(JSON.stringify({ ids, duplicates, failures, stale }));
+// PRESERVED 封装回执：__harnessRpcError 必须先解包再进形状校验，恢复提示报真实内核
+// 原因而不是「快照响应无效」类误归因；解包后的 -32011 仍按 message 触发既有重试判定。
+const KERNEL_MESSAGE = "会话分支指针已变化，该分支快照已失效；请重新 thread/resume snapshot=true view=branch";
+const envelope = (code, message, data) => ({ __harnessRpcError: { code, message, data } });
+const leafChanged = (message = KERNEL_MESSAGE, data = { code: "SNAPSHOT_LEAF_CHANGED" }) =>
+  envelope(-32011, message, data);
+const rpcFailures = [];
+rpcFailures.push(failure(await attempt({ resumeEnvelope: leafChanged() })));
+rpcFailures.push(failure(await attempt({ resumeEnvelope: envelope(-32004, E.repeat(301), { code: "RATE_LIMITED" }) })));
+rpcFailures.push(failure(await attempt({ resumeEnvelope: envelope(-32004, "denied", null) })));
+// 封装错误对象的 code / data.code / rpcError 必须随 Error 一起带出：解包路径与抛错路径形状一致。
+const envelopeShape = { code: null, dataCode: null, rpcError: null };
+try {
+  (await import("./harnessRpcErrors.ts")).throwIfHarnessRpcError(leafChanged("boom", { code: "SNAPSHOT_LEAF_CHANGED" }));
+} catch (error) {
+  envelopeShape.code = error.code === -32011 ? "rpc" : error.code;
+  envelopeShape.dataCode = error.data?.code === "SNAPSHOT_LEAF_CHANGED" ? "kept" : null;
+  envelopeShape.rpcError = error.rpcError === true ? "flag" : null;
+}
+// 解包路径下 KernelError 的 data.code 保留：走统一包装的失败提示与直接抛错路径同构。
+let unwrapKept = null;
+{
+  const replica = new HarnessReplica({
+    async request(method) {
+      if (method === "thread/resume") return structuredClone(leafChanged());
+      throw new Error(`unexpected ${method}`);
+    },
+  }, () => {}, () => {});
+  await replica.resume("t1");
+  const detail = replica.lastFailure("t1") ?? "";
+  unwrapKept = detail.includes(KERNEL_MESSAGE) ? "kept" : null;
+}
+
+process.stdout.write(JSON.stringify({ ids, duplicates, failures, stale, rpcFailures,
+  envelope: { ...envelopeShape, unwrapKept } }));
 """
 
 EMOJI = "😀"
@@ -331,11 +390,22 @@ EXPECTED_STALE = (
     _failure(STALE_CONTENT_NOTICE),
 )
 
+KERNEL_MESSAGE = "会话分支指针已变化，该分支快照已失效；请重新 thread/resume snapshot=true view=branch"
+
+EXPECTED_RPC_FAILURES = (
+    _failure(KERNEL_MESSAGE),
+    _failure(EMOJI * 300),
+    _failure("denied"),
+)
+
+EXPECTED_ENVELOPE = {"code": "rpc", "dataCode": "kept", "rpcError": "flag", "unwrapKept": "kept"}
+
 EXPECTED_GROUPS = (
     ("ids", EXPECTED_IDS, "条目 id"),
     ("duplicates", EXPECTED_DUPLICATES, "重复提示"),
     ("failures", EXPECTED_FAILURES, "失败详情"),
     ("stale", EXPECTED_STALE, "过期引用提示"),
+    ("rpcFailures", EXPECTED_RPC_FAILURES, "RPC 解包提示"),
 )
 
 
@@ -420,8 +490,7 @@ def _compare(payload: dict, key: str, expected: tuple, label: str) -> int:
     return len(expected)
 
 
-def _check_behaviors() -> int:
-    payload = _node_matrix()
+def _check_behaviors(payload: dict) -> int:
     total = 0
     for key, expected, label in EXPECTED_GROUPS:
         total += _compare(payload, key, expected, label)
@@ -502,6 +571,28 @@ def _check_deletion_structure(replica: str) -> int:
     return checked
 
 
+def _check_rpc_unwrap_structure(replica: str) -> int:
+    checked = _expect(RPC_FRAGMENTS, replica, REPLICA)
+    # 反向断言：除统一 request() 包装外不得再直接消费 api.request，杜绝遗漏点。
+    wrapper_body = "return this.api.request<T>(method, params).then(throwIfHarnessRpcError);"
+    if "private request<T>(method: string, params?: unknown): Promise<T> {" not in replica or wrapper_body not in replica:
+        raise ValueError(f"{REPLICA} 缺少统一 request() 包装")
+    checked += 1
+    for line in replica.splitlines():
+        if "this.api.request" in line and line.strip() != wrapper_body:
+            raise ValueError(f"{REPLICA} 只允许统一 request() 包装内直接调用 api.request")
+    checked += 1
+    # 反向断言：类内其余位置不得再各自包一层 throwIfHarnessRpcError(await ...)。
+    if "throwIfHarnessRpcError(await" in replica:
+        raise ValueError(f"{REPLICA} 的回执解包必须收敛到统一 request() 包装")
+    checked += 1
+    for method in RPC_METHODS:
+        if f'"{method}"' not in replica:
+            raise ValueError(f"{REPLICA} 缺少方法引用：{method}")
+        checked += 1
+    return checked
+
+
 def _check_documentation(structure: int, behavior: int) -> None:
     docs = _read(DOCS)
     if "`check_harness_replica.py`" not in docs:
@@ -510,10 +601,18 @@ def _check_documentation(structure: int, behavior: int) -> None:
         raise ValueError(f"{DOCS} 需说明 check_harness_replica.py 检查 {structure} 项结构、{behavior} 项行为")
 
 
+def _check_rpc_envelope_behavior(payload: dict) -> int:
+    actual = payload.get("envelope")
+    if actual != EXPECTED_ENVELOPE:
+        raise ValueError(f"RPC 解包形状不符：期望 {_brief(EXPECTED_ENVELOPE)}，实际 {_brief(actual)}")
+    return len(EXPECTED_ENVELOPE)
+
+
 def check_harness_replica() -> tuple[int, int]:
     replica = _read(REPLICA)
-    structure = _check_deletion_structure(replica) + _check_unicode_structure(replica)
-    behavior = _check_behaviors()
+    structure = _check_deletion_structure(replica) + _check_unicode_structure(replica) + _check_rpc_unwrap_structure(replica)
+    payload = _node_matrix()
+    behavior = _check_behaviors(payload) + _check_rpc_envelope_behavior(payload)
     _check_documentation(structure, behavior)
     return structure, behavior
 
