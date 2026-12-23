@@ -188,9 +188,15 @@ def check_recovery() -> int:
     checked += 1
     handler_at = recover.find("except (OSError, ValueError):")
     resume_at = recover.find("turns = self._turns(", handler_at)
-    if (recover.count("except (OSError, ValueError):") != 1 or handler_at < 0
+    if (handler_at < 0
             or resume_at < 0 or "continue" not in recover[handler_at:resume_at]):
         raise ValueError(f"{SESSION} 的启动恢复必须跳过损坏会话")
+    checked += 1
+    # 写操作隔离：read_entries 之后的写逻辑包在独立的 try/except 中
+    write_handler_at = recover.find("except (OSError, ValueError):", resume_at)
+    if (recover.count("except (OSError, ValueError):") != 2 or write_handler_at < 0
+            or "_LOG.warning" not in recover[write_handler_at:]):
+        raise ValueError(f"{SESSION} 的启动恢复必须隔离写操作失败")
     checked += 1
     if recover.count("latest_phases") != 3:
         raise ValueError(f"{SESSION} 的启动恢复必须按最新阶段归并")
@@ -357,6 +363,40 @@ def check_recovery() -> int:
             store.recover()
             entries = _entries(store, healthy)
             _expect(_turns(entries)[-1], ("turn-a", "interrupted", "processExit"), "跳过损坏会话")
+            checked += 1
+        finally:
+            store.close()
+    # 行为：单线程写失败不影响其余会话恢复。
+    with tempfile.TemporaryDirectory() as temporary:
+        store = SessionStore(Path(temporary) / "sessions")
+        try:
+            thread_a = store.create("写失败会话")["id"]
+            store.record_turn(thread_a, "turn-a", "running")
+            thread_b = store.create("写成功后会话")["id"]
+            store.record_turn(thread_b, "turn-b", "running")
+            # 确定实际排序：按 list_threads 返回顺序，第一个写失败、第二个正常
+            threads_order = [t["id"] for t in store.list_threads(include_archived=True)]
+            fail_thread, ok_thread = threads_order[0], threads_order[1]
+            fail_turn = "turn-a" if fail_thread == thread_a else "turn-b"
+            ok_turn = "turn-a" if ok_thread == thread_a else "turn-b"
+            original_append = store.append
+            def _fail_one(thread_id, entry, _orig=original_append, _fail=fail_thread):
+                if thread_id == _fail:
+                    raise OSError("模拟磁盘满")
+                return _orig(thread_id, entry)
+            with patch.object(store, "append", side_effect=_fail_one):
+                store.recover()
+            # 写失败会话的回合仍为 running（写回被跳过）
+            fail_entries = _entries(store, fail_thread)
+            fail_records = [e["payload"] for e in fail_entries
+                           if e.get("type") == "turn" and e["payload"].get("turnId") == fail_turn]
+            _expect(fail_records[-1].get("status"), "running",
+                    "写失败会话回合保持原状")
+            checked += 1
+            # 第二个会话仍被正常恢复
+            ok_entries = _entries(store, ok_thread)
+            _expect(_turns(ok_entries)[-1], (ok_turn, "interrupted", "processExit"),
+                    "写失败不阻断后续会话")
             checked += 1
         finally:
             store.close()
