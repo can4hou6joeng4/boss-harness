@@ -14,11 +14,12 @@
 
 ## 本地验证与构建
 
-使用 Node.js 24+ 与 `uv`；Python 内核声明支持 3.10+，完整显式模型配置可独立运行，读取 Codex TOML 配置需要 3.11+，开发建议 3.12。配置来源与优先级见[使用指南](docs/USER_GUIDE.md#模型配置来源)。让编码 Agent 协作完成环境安装与首次自检的流程见 [SETUP.md](SETUP.md)，其中同样不包含真实模型或平台操作。
+使用 Node.js 24+ 与 `uv`；Python 内核声明支持 3.10+，完整显式模型配置可独立运行，读取 Codex TOML 配置需要 3.11+，开发建议 3.12；运行 `npm run check` 的全部检查脚本还需 Python 3.11+（脚本含 `check_versions.py` 等，依赖 3.11 才有的 `tomllib`，见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)）。配置来源与优先级见[使用指南](docs/USER_GUIDE.md#模型配置来源)。让编码 Agent 协作完成环境安装与首次自检的流程见 [SETUP.md](SETUP.md)，其中同样不包含真实模型或平台操作。
 
 ```sh
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ./harness build packaging
+uv pip install --python .venv/bin/python -e ./harness
+uv pip install --python .venv/bin/python build packaging
 npm ci
 npx install-electron --no
 npm run check
@@ -30,7 +31,7 @@ git diff --check
 
 以上命令用于开发检查，允许使用工作树中的未提交改动；发布构建必须按 [RELEASING.md](RELEASING.md) 从指定提交的 `git archive` 隔离目录执行，避免未跟踪文件进入资产。
 
-`npm run check` 在本地运行全部 `scripts/check_*.py`，须先准备上面的 Python 环境并执行 `npm ci`；这些脚本不启动 Electron，无需下载其运行时。CI 把这些检查分布在 Source build 与 Python 版本矩阵中，两类任务联合覆盖全量脚本；单个 Source build 通过不能代替最新提交的整套 CI 检查通过。新增脚本的接入方式、解释器选择与各项覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
+`npm run check` 在本地运行全部 `scripts/check_*.py`，须先准备上面的 Python 环境（检查脚本需 3.11+，见上文）并执行 `npm ci`；绝大多数脚本不启动 Electron，但 `check_workspace_empty_states.py` 在已安装 Electron 运行时且有图形会话时会真实启动 Chromium 探针（无图形会话的 macOS 可能超时失败而非跳过），因此执行该脚本前仍建议完成 `npx install-electron --no`。CI 把这些检查分布在 Source build 与 Python 版本矩阵中，两类任务联合覆盖全量脚本；单个 Source build 通过不能代替最新提交的整套 CI 检查通过。新增脚本的接入方式、解释器选择与各项覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
 
 Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScript 检查和 Electron 源码构建。Python 构建生成 wheel、sdist、构建清单和 SHA-256 摘要，分别隔离安装两种分发包并运行 `boss-harness --check --provider none`，最后上传 `python-dist` 工作流产物。Python 3.10–3.14 的矩阵先安装 npm 依赖，再运行另一组检查和源码编译；两组检查有部分重叠。
 
@@ -40,7 +41,7 @@ Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScri
 
 **契约检查随源码交付**：仓库内 `scripts/check_*.py` 是随源码交付的契约检查，不是本地测试夹具，不得删除、弱化或改作临时探针；`npm run check` 按文件名遍历执行全部脚本，CI 在 Source build 与 Python 版本矩阵中联合覆盖。新增脚本必须同步 `.github/workflows/build.yml` 的执行步骤、`scripts/check_ci_script_coverage.py` 的覆盖清单与 `docs/TECHNICAL_REFERENCE.md` 的「构建前检查」小节，并在脚本内保持结构断言、行为断言与所写计数一致；不得用注释、跳过开关或改名让检查静默失效。
 
-**候选版本同步顺序**：交付 PR 递增源码候选号时先用 `scripts/bump_version.py` 不带 `--write` 干跑，核对报告逐处列出根包、工作区包、锁文件、Python 包、使用指南版本行与 CHANGELOG 首条标题的目标改动；确认无误后加 `--write` 落盘，再在 CHANGELOG 顶部补写本候选的条目（严格递减，不覆盖既有条目），最后运行 `scripts/check_versions.py` 复核版本一致性。
+**候选版本同步顺序**：交付 PR 递增源码候选号时先用 `scripts/bump_version.py` 不带 `--write` 干跑，干跑只输出一行汇总（待更新文件数量与首尾版本），核对其符合预期后加 `--write` 落盘，再用 `git diff` 逐处核对根包、工作区包、锁文件、Python 包、使用指南版本行与 CHANGELOG 首条标题的目标改动；随后在 CHANGELOG 顶部补写本候选的条目（严格递减，不覆盖既有条目），最后运行 `scripts/check_versions.py` 复核版本一致性。
 
 桌面 Electron 版本以[桌面包配置](apps/desktop/package.json)与[锁文件](package-lock.json)为准，当前为 Electron 45.7.0；Electron 44 起要求 macOS 13+，因此当前桌面最低 macOS 为 13，该要求不适用于独立 Python 内核 wheel。Windows / Linux 的桌面启动与界面尚未在真实系统验收。Electron 42 起不再通过 postinstall 自动下载运行时；`npx install-electron --no` 执行官方下载与校验，需要网络。源码构建 CI 不启动 Electron，执行运行验证前须确认本机二进制安装成功。
 
