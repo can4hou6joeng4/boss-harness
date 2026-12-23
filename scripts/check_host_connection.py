@@ -35,7 +35,7 @@ LOCKFILE = "package-lock.json"
 PROTOCOL = "packages/protocol/src/index.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED_BEHAVIORS = 122
+EXPECTED_BEHAVIORS = 139
 
 STATE_FRAGMENTS = (
     'export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";',
@@ -73,6 +73,21 @@ READY_FRAGMENTS = (
     'this.#setState("ready");',
     '"harness initialization failed"',
     "if (this.#state === \"disconnected\") this.#scheduleReconnect();",
+)
+VERSION_FRAGMENTS = (
+    "PROTOCOL_VERSION_MISMATCH_CODE,",
+    "SUPPORTED_PROTOCOL_VERSIONS,",
+    'import { HarnessClient, HarnessRpcError, type HarnessClientOptions } from "./index";',
+    "function protocolMismatch(claimed: string, server: string): HarnessRpcError | null {",
+    "if (SUPPORTED_PROTOCOL_VERSIONS.includes(claimed) && SUPPORTED_PROTOCOL_VERSIONS.includes(server)) return null;",
+    "code: PROTOCOL_VERSION_MISMATCH_CODE,",
+    "message: `harness protocol version mismatch (client ${claimed}, server ${server})`,",
+    "data: { claimedProtocolVersion: claimed, serverProtocolVersion: server,",
+    "supported: [...SUPPORTED_PROTOCOL_VERSIONS] },",
+    "const claimedVersion = this.options.protocolVersion ?? PROTOCOL_VERSION;",
+    "protocolVersion: claimedVersion,",
+    "const mismatch = protocolMismatch(claimedVersion, response.protocolVersion);",
+    "if (mismatch) throw mismatch;",
 )
 REQUEST_FRAGMENTS = (
     "const generation = this.#generation;",
@@ -197,7 +212,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_TIMER_DELAY_MS, parseApprovalDeadline, scheduleApprovalExpiry } from "./approvalDeadline.ts";
 import { HarnessHostConnection } from "./host.ts";
-import { HarnessClient } from "./index.ts";
+import { HarnessClient, HarnessRpcError } from "./index.ts";
 
 let passed = 0;
 function expect(label: string, condition: boolean): void {
@@ -715,6 +730,145 @@ expect("合法过去时间回 -32001",
   expired.response?.error?.code === -32001 && expired.response?.error?.message === "Approval expired");
 expect("所有探针宿主均已关闭", hostReports.every((report) => report.closed === true));
 
+const versionKernelPath = join(here, "version-kernel.mjs");
+
+type VersionScenarioReport = {
+  state: string;
+  error: string;
+  code: number;
+  data: Record<string, unknown>;
+  statusError: string;
+  statusProtocolVersion?: string;
+  startupFailed: boolean;
+  wasReady: boolean;
+  initialized: boolean;
+  closed: boolean;
+};
+
+async function runVersionScenario(name: string, config: Record<string, unknown>): Promise<VersionScenarioReport> {
+  const host = new HarnessHostConnection({
+    hostId: `version-${name}`,
+    client: {
+      command: process.execPath,
+      args: [versionKernelPath],
+      env: { VERSION_PROBE: JSON.stringify(config), VERSION_RESULT: join(here, `version-${name}.result.json`) },
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "version-probe", version: "1.0" },
+    supportsReconnect: false,
+  });
+  const report: VersionScenarioReport = {
+    state: "", error: "", code: 0, data: {}, statusError: "", startupFailed: false,
+    wasReady: false, initialized: false, closed: false,
+  };
+  host.onStatus((notification) => {
+    const params = notification.params;
+    if (params && typeof params === "object" && !Array.isArray(params)) {
+      const record = params as Record<string, unknown>;
+      if (typeof record.error === "string") report.statusError = record.error;
+      if (typeof record.protocolVersion === "string") report.statusProtocolVersion = record.protocolVersion;
+    }
+  });
+  try {
+    const initialized = await host.ensureReady();
+    report.initialized = Boolean(initialized);
+  } catch (error) {
+    report.error = String((error as Error)?.message ?? error);
+    if (error instanceof HarnessRpcError) {
+      report.code = error.code;
+      if (error.data && typeof error.data === "object" && !Array.isArray(error.data)) {
+        report.data = error.data as Record<string, unknown>;
+      }
+    }
+  }
+  const status = host.status();
+  report.state = status.state;
+  report.startupFailed = status.startupFailed;
+  report.wasReady = status.wasReady;
+  host.dispose();
+  await Promise.race([host.waitForClose(), sleep(3_000)]);
+  report.closed = host.status().state === "stopped";
+  return report;
+}
+
+const mismatchServer = await runVersionScenario("mismatch-server", {
+  protocolVersion: "9.9.9", initializedNotified: false,
+});
+expect("服务端版本不在兼容集合时握手失败", mismatchServer.error !== "" && !mismatchServer.initialized);
+expect("服务端版本不匹配用结构化错误码 -32020", mismatchServer.code === -32020);
+expect("服务端版本不匹配错误保留两端版本号",
+  mismatchServer.data.claimedProtocolVersion === "0.2.0" &&
+  mismatchServer.data.serverProtocolVersion === "9.9.9");
+expect("服务端版本不匹配错误携带兼容集合",
+  Array.isArray(mismatchServer.data.supported) &&
+  (mismatchServer.data.supported as unknown[]).join(",") === "0.1.0,0.2.0");
+expect("服务端版本不匹配不进入 ready", mismatchServer.state === "disconnected" && !mismatchServer.wasReady);
+expect("服务端版本不匹配标记启动失败", mismatchServer.startupFailed === true);
+expect("服务端版本不匹配状态保留错误文本",
+  mismatchServer.statusError.includes("harness protocol version mismatch") &&
+  mismatchServer.statusError.includes("client 0.2.0") &&
+  mismatchServer.statusError.includes("server 9.9.9"));
+expect("服务端版本不匹配不置 ready 展示版本", mismatchServer.statusProtocolVersion === undefined);
+expect("服务端版本不匹配场景正常关闭", mismatchServer.closed === true);
+
+const mismatchClient = new HarnessHostConnection({
+  hostId: "version-mismatch-client",
+  client: {
+    command: process.execPath,
+    args: [versionKernelPath],
+    env: { VERSION_PROBE: JSON.stringify({ protocolVersion: "0.2.0" }) },
+    onDiagnostic: () => {},
+  },
+  clientInfo: { name: "version-probe", version: "1.0" },
+  protocolVersion: "0.9.9",
+  supportsReconnect: false,
+});
+const mismatchClientReport: VersionScenarioReport = {
+  state: "", error: "", code: 0, data: {}, statusError: "", startupFailed: false,
+  wasReady: false, initialized: false, closed: false,
+};
+try {
+  const initialized = await mismatchClient.ensureReady();
+  mismatchClientReport.initialized = Boolean(initialized);
+} catch (error) {
+  mismatchClientReport.error = String((error as Error)?.message ?? error);
+  if (error instanceof HarnessRpcError) {
+    mismatchClientReport.code = error.code;
+    if (error.data && typeof error.data === "object" && !Array.isArray(error.data)) {
+      mismatchClientReport.data = error.data as Record<string, unknown>;
+    }
+  }
+}
+{
+  const status = mismatchClient.status();
+  mismatchClientReport.state = status.state;
+  mismatchClientReport.startupFailed = status.startupFailed;
+  mismatchClientReport.wasReady = status.wasReady;
+  mismatchClientReport.statusError = status.error ?? "";
+}
+expect("客户端显式声明不兼容版本时握手失败",
+  mismatchClientReport.error !== "" && !mismatchClientReport.initialized);
+expect("客户端版本不匹配同样用 -32020", mismatchClientReport.code === -32020);
+expect("客户端版本不匹配错误保留两端版本号",
+  mismatchClientReport.data.claimedProtocolVersion === "0.9.9" &&
+  mismatchClientReport.data.serverProtocolVersion === "0.2.0");
+expect("客户端版本不匹配不进入 ready",
+  mismatchClientReport.state === "disconnected" && mismatchClientReport.startupFailed === true &&
+  !mismatchClientReport.wasReady);
+mismatchClient.dispose();
+await Promise.race([mismatchClient.waitForClose(), sleep(3_000)]);
+mismatchClientReport.closed = mismatchClient.status().state === "stopped";
+expect("客户端版本不匹配场景正常关闭", mismatchClientReport.closed === true);
+
+const legacyKernel = await runVersionScenario("legacy-server", {
+  protocolVersion: "0.1.0",
+});
+expect("服务端回 0.1.0 属兼容集合握手成功",
+  legacyKernel.state === "ready" && legacyKernel.error === "" && legacyKernel.initialized === true);
+expect("兼容握手保留服务端协议版本展示",
+  legacyKernel.statusProtocolVersion === "0.1.0" && legacyKernel.statusError === "");
+expect("兼容握手场景正常关闭", legacyKernel.closed === true);
+
 for (const scenario of [
   { label: "审批到期", mode: "expire" as const },
   { label: "审批失效", mode: "invalidate" as const },
@@ -1042,6 +1196,27 @@ input.on("line", (line) => {
 """
 
 
+VERSION_KERNEL_SCRIPT = """\
+import { createInterface } from "node:readline";
+
+const config = JSON.parse(process.env.VERSION_PROBE ?? "{}");
+const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  let frame;
+  try { frame = JSON.parse(line); } catch { return; }
+  if (frame.method === "initialize" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: frame.id, result: {
+      serverName: "version-probe",
+      protocolVersion: Object.prototype.hasOwnProperty.call(config, "protocolVersion") ?
+        config.protocolVersion : "0.2.0",
+    } });
+    return;
+  }
+});
+"""
+
+
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
@@ -1070,7 +1245,7 @@ def _check_structure() -> int:
     deadline_source = _read(APPROVAL_DEADLINE)
     checked = 0
     for fragments in (STATE_FRAGMENTS, READY_FRAGMENTS, REQUEST_FRAGMENTS,
-                      LIFECYCLE_FRAGMENTS, RECONNECT_FRAGMENTS, APPROVAL_FRAGMENTS,
+                      VERSION_FRAGMENTS, LIFECYCLE_FRAGMENTS, RECONNECT_FRAGMENTS, APPROVAL_FRAGMENTS,
                       EXPIRY_WIRING_FRAGMENTS, MANAGER_FRAGMENTS):
         checked += _expect(fragments, source, HOST)
     checked += _expect(DEADLINE_FRAGMENTS, deadline_source, APPROVAL_DEADLINE)
@@ -1103,6 +1278,16 @@ def _check_structure() -> int:
         raise ValueError(f"{HOST} 的审批失效回包失败必须经 catch 调用 forgetServerRequest(route.requestId)")
     if source.count("client.forgetServerRequest(") != 3:
         raise ValueError(f"{HOST} 的持久审批成功、到期回包失败与失效回包失败三处都必须释放待答槽位")
+    protocol_source = _read(PROTOCOL)
+    checked += _expect((
+        'export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[] = ["0.1.0", PROTOCOL_VERSION];',
+        "export const PROTOCOL_VERSION_MISMATCH_CODE = -32020;",
+    ), protocol_source, PROTOCOL)
+    mismatch_position = source.find("const mismatch = protocolMismatch(claimedVersion, response.protocolVersion);")
+    notify_position = source.find('connection.notify("initialized");')
+    ready_position = source.find('this.#setState("ready");')
+    if not (0 <= mismatch_position < notify_position < ready_position):
+        raise ValueError(f"{HOST} 的版本比对必须位于类型校验之后、initialized 与 ready 之前")
     if "clearTimeout(route.timer)" in source:
         raise ValueError(f"{HOST} 不得继续直接清理审批计时器")
     if "2_147_483_647" in source or "Math.min(deadline - Date.now()" in source:
@@ -1155,6 +1340,7 @@ def _check_behaviors() -> int:
         (folder / "approval-failure-kernel.mjs").write_text(FAILURE_KERNEL_SCRIPT, encoding="utf-8")
         (folder / "approval-legacy-kernel.mjs").write_text(LEGACY_APPROVAL_KERNEL_SCRIPT, encoding="utf-8")
         (folder / "race-kernel.mjs").write_text(RACE_KERNEL_SCRIPT, encoding="utf-8")
+        (folder / "version-kernel.mjs").write_text(VERSION_KERNEL_SCRIPT, encoding="utf-8")
         result = subprocess.run(
             ["node", str(harness)], capture_output=True, text=True, timeout=120
         )

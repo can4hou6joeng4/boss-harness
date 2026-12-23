@@ -1,3 +1,10 @@
+## 0.2.0-rc.1480 - 2026-12-23
+
+- 握手校验服务端协议版本（[Issue #5020](https://github.com/can4hou6joeng4/boss-harness/issues/5020)、[PR #5097](https://github.com/can4hou6joeng4/boss-harness/pull/5097)）：`packages/app-client/src/host.ts` 的 `ensureReady` 握手此前只校验回执 `protocolVersion` 是字符串，从不与客户端版本比对，版本不匹配被推迟到首个具体请求才以模糊错误暴露（如 legacy 审批分支只对 `0.1.0` 豁免）。现在类型校验之后、发送 `initialized` 与进入 `ready` 之前，用 `packages/protocol` 新增的 `SUPPORTED_PROTOCOL_VERSIONS`（`0.1.0` 与 `PROTOCOL_VERSION`，与内核 `on_initialize` 接受集合逐项一致）比对客户端本次声明的版本与服务端回执：任一越界即抛出 `HarnessRpcError`，携带结构化错误码 `-32020`（`PROTOCOL_VERSION_MISMATCH_CODE`），`data` 含 `claimedProtocolVersion`、`serverProtocolVersion` 与 `supported` 兼容集合，错误消息同时给出两端版本号；错误经既有 `#disconnected` 路径落态（不进入 `ready`、标记 `startupFailed`、状态 `error` 保留两端版本号），不静默降级。兼容版本（`0.1.0` / `0.2.0`）握手行为不变，`status()` 的 `protocolVersion` 展示逻辑不变。
+- 守卫与文档：`scripts/check_host_connection.py` 新增版本比对结构片段（协议包常量导出、`protocolMismatch()` 形态、比对位于 `initialized` 与 `ready` 之前的顺序断言）与 3 组真实宿主对假内核行为（服务端回执 `9.9.9` 以 `-32020` 失败且 `data` 保留两端版本与兼容集合、客户端显式声明 `0.9.9` 同样失败、服务端回 `0.1.0` 兼容成功并保留版本展示），总项数 137/112 → 152/129；`docs/TECHNICAL_REFERENCE.md` 同步检查口径与总项数。
+- 验证：`check_host_connection.py`（152 项结构、129 项行为）、`check_protocol.py`、`check_client_transport.py`、`check_client_close.py`、`check_quit_close.py`、`check_application_handshake.py`、`npm ci` 后 `npm run typecheck`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `git diff --check` 全绿；完整 `npm run check` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收；未执行真实 Electron、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1480` 与 Python `0.2.0rc1480`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1479 - 2026-12-23
 
 - 修复重新排队按 `clientUserMessageId` 的幂等性缺失（[Issue #5022](https://github.com/can4hou6joeng4/boss-harness/issues/5022)）：同一线程内对文本、技能组合与自动压缩覆盖一致且仍处于 `queued` / `delivering` 的既有队列项再次 `queue/add` 时，内核不再追加重复记录而是返回既有项；桌面重试路径优先复用旧项持久化的 `clientUserMessageId`，仅旧项缺失时才生成新 UUID。新增并发暂停项重复投递回归用例。
