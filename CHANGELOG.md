@@ -1,3 +1,10 @@
+## 0.2.0-rc.1449 - 2026-12-23
+
+- boss CLI 终止前检查进程存活，防止 PID 复用误杀（[Issue #5009](https://github.com/can4hou6joeng4/boss-harness/issues/5009)、[PR #5038](https://github.com/can4hou6joeng4/boss-harness/pull/5038)）：`harness/src/boss_harness/tools/boss_cli.py` 的 `_terminate` 采用两阶段终止（SIGTERM → 0.5s → SIGKILL），POSIX 分支的 `os.killpg(proc.pid, sig)` 前没有存活检查；直接子进程若已在第一阶段退出并被 reap，PID 可能已被系统复用，第二阶段 `killpg` 会命中无关进程组。现在 SIGKILL 阶段先做 `poll()` 存活守卫，直接子进程已退出时不再发信号；SIGTERM 阶段刻意保留无条件 `killpg`——对已退出的组最坏抛 `ProcessLookupError` 被 `except OSError` 吞掉，不存在误杀现实路径，且该信号承担清理同组残留后代的语义（无条件守卫会让持有管道的后代不被清理，daemon 场景实测变红）。残余 TOCTOU：`poll()` 与 `killpg` 之间的微秒级窗口依旧存在，但 PID 在被 reap 前不会被系统回收复用，属 OS 层面无解的残余风险，已在代码注释记录。
+- 守卫与文档：`scripts/check_boss_cli_call.py` 新增结构断言（SIGKILL 存活守卫恰好一处、位于 `killpg` 之前）与行为断言 `_terminate_guard_checks`——模拟「SIGTERM 阶段退出并 reap」时序，断言 SIGKILL 阶段跳过、不再对已释放 PID 调 `killpg`，存活子进程两阶段信号照常发出；总项数 156/121 → 160/123。`docs/TECHNICAL_REFERENCE.md` 同步守卫口径与检查计数。
+- 验证：`check_boss_cli_call.py` 连跑 8 次全绿，`check_termination.py`、`check_approval_stop.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `git diff origin/main --check` 通过。完整 `npm run check`、`npm run typecheck` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收；未执行真实 Electron、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1449` 与 Python `0.2.0rc1449`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1448 - 2026-12-23
 
 - 断连或内核重启时清空已通知审批集合，避免审批通知丢失卡死回合（[Issue #5011](https://github.com/can4hou6joeng4/boss-harness/issues/5011)）：`apps/desktop/src/main/harness.ts` 的 `notifiedApprovals` 去重集合在进程存活期间一直保留，而 `forgetTurnsOnDisconnect` 断连清理只覆盖 `turnStartedAt`。宿主断连 / 重启时通知卡片路由已被批量撤销（`harness/disconnected` → `dismissPrefix("approval:")`），去重集合却继续保留旧 `approvalId`；若新连接周期再次出现同一 `approvalId`，`rememberApproval` 返回 `false`，系统通知被抑制，窗口不在前台的用户错过审批导致回合卡死。现在连接状态变为非 `ready` 时与 `turnStartedAt` 同一时机清空 `notifiedApprovals`，两者与已撤销的卡片路由保持一致；同一连接周期内同一 `approvalId` 仍只提醒一次，去重语义不回归，`turnStartedAt` 既有清理行为不变。重连后的提醒依赖新连接周期内再次送达的 `approval/requested`：当前内核对重启前的在途审批不做自动重放（断开事件固定 `automaticReplay: false`），恢复路径经 `approval/decided` 结算，因此清空不会引发通知风暴。
