@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import errno
-import fcntl
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 import os
 from pathlib import Path
 
@@ -13,6 +16,8 @@ class StateDirectoryOwner:
     def __init__(self, root: Path) -> None:
         self.root = resolve_private_path(root)
         ensure_private_directory(self.root)
+        if fcntl is None:
+            raise OSError(errno.ENOTSUP, "当前平台不支持安全限制状态文件")
         self._fd: int | None = None
         self._fd = open_private_file(self.root / ".owner.lock", os.O_RDWR)
         try:
