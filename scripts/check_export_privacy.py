@@ -1452,7 +1452,13 @@ def _behavior_checks() -> int:
     checked += _expect_value(unicode_redactor.counts["secrets"], 2, "新增字符凭据计数")
     checked += _expect_value(
         redactor.personal("微信号：abc_12345"), f"微信号：{PII_MARK}", "微信号")
-    checked += _expect_value(redactor.counts["personalInfo"], 5, "个人信息计数")
+    checked += _expect_value(
+        redactor.personal("微信号 12345678"), f"微信号 {PII_MARK}", "数字开头微信号")
+    checked += _expect_value(
+        redactor.personal("wx: 1234567"), f"wx: {PII_MARK}", "数字开头微信短号")
+    checked += _expect_value(
+        redactor.personal("订单号 2026122312345"), "订单号 2026122312345", "无前缀数字串不打码")
+    checked += _expect_value(redactor.counts["personalInfo"], 7, "个人信息计数")
 
     redactor = Redactor(secrets=[], paths=[])
     checked += _expect_value(redactor.text(None), "", "空值文本")
