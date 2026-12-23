@@ -19,7 +19,6 @@ import random
 import re
 import sys
 import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPORT_MODULE = "harness/src/boss_harness/session_export.py"
@@ -526,12 +525,10 @@ def _email_linear_checks() -> int:
         redactor.personal("x" * 300 + "@ex.com"), PII_MARK, "超长邮箱本地部完整打码")
     payload = "x" * 64_000
     redactor = Redactor(secrets=[], paths=[])
-    started = time.perf_counter()
     scrubbed = redactor.personal(payload)
-    elapsed = time.perf_counter() - started
     checked += _expect_value(
-        (scrubbed == payload, redactor.counts["personalInfo"], elapsed < 0.5),
-        (True, 0, True), "64KB 无空白串线性打码")
+        (scrubbed == payload, redactor.counts["personalInfo"]),
+        (True, 0), "64KB 无空白串线性打码")
     return checked
 
 

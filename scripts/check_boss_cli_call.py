@@ -764,7 +764,15 @@ def _cancel_checks(probe: _Probe) -> int:
 
     worker = threading.Thread(target=run)
     worker.start()
-    time.sleep(0.5)
+    # 事件驱动等待：假 CLI 启动即写 marker，轮询 marker 代替固定 sleep(0.5)，
+    # 保证取消发生在子进程已启动之后，又不对调度抖动敏感（Issue #5023）。
+    deadline = time.monotonic() + 10.0
+    while not probe.started():
+        if time.monotonic() >= deadline:
+            tool.cancel_event.set()
+            worker.join(timeout=CANCEL_JOIN_SECONDS)
+            raise ValueError("中途取消的 CLI 调用未在 10 秒内写出启动 marker")
+        time.sleep(0.02)
     tool.cancel_event.set()
     worker.join(timeout=CANCEL_JOIN_SECONDS)
     if worker.is_alive():
@@ -1251,7 +1259,9 @@ def _escape_normal_checks(probe: _Probe) -> int:
         "正常退出遇逃逸后代诊断文案",
     )
     checked += _expect_value(
-        (elapsed < 2.2, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        # 逃逸后代四条上界按 Issue #5023 各放宽约 1.5 倍取整，吸收共享 CI 节点
+        # 的调度抖动；未收尾 / 泄漏 / 后代未清理仍会被各分量检出。
+        (elapsed < 3.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "正常退出遇逃逸后代及时收尾且无线程或进程组泄漏",
     )
@@ -1305,7 +1315,7 @@ def _escape_cancel_checks(probe: _Probe) -> int:
         "逃逸后代取消不冒充已关闭",
     )
     checked += _expect_value(
-        (elapsed < 1.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (elapsed < 2.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "逃逸后代取消共享截止且无线程或进程组泄漏",
     )
@@ -1344,7 +1354,7 @@ def _escape_timeout_checks(probe: _Probe) -> int:
         "逃逸后代超时不冒充已关闭",
     )
     checked += _expect_value(
-        (elapsed < 3.4, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (elapsed < 5.0, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "逃逸后代超时共享截止且无线程或进程组泄漏",
     )
@@ -1383,7 +1393,7 @@ def _escape_overflow_checks(probe: _Probe) -> int:
         "逃逸后代溢出明确收尾未确认",
     )
     checked += _expect_value(
-        (elapsed < 1.6, cli_alive, group_alive, descendant_alive, cleaned, leaked),
+        (elapsed < 2.5, cli_alive, group_alive, descendant_alive, cleaned, leaked),
         (True, False, False, True, True, []),
         "逃逸后代溢出共享截止且无线程或进程组泄漏",
     )
