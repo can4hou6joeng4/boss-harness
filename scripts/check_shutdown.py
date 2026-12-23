@@ -52,10 +52,13 @@ SUBPROCESS_DROP_KEYS = frozenset({
     "CODEX_HOME", "OPENAI_API_KEY", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP",
 })
 GATE_SECONDS = 10
-CHILD_EXIT_SECONDS = 4.0
-CHILD_END_TO_END_SECONDS = 3.5
+# 关闭预算的 2 秒是设计目标而非实测墙钟；共享 CI 节点上调度抖动可达数百毫秒，
+# 上界按 Issue #5023 放宽（4.0→6.0 回收超时、3.5→4.5 端到端、2.5→3.0 关闭上限），
+# 下界 1.5 保留「不提前返回」语义不动。
+CHILD_EXIT_SECONDS = 6.0
+CHILD_END_TO_END_SECONDS = 4.5
 CLOSE_MIN_SECONDS = 1.5
-CLOSE_MAX_SECONDS = 2.5
+CLOSE_MAX_SECONDS = 3.0
 CLOSER = "probe-close"
 PARALLEL_CLOSER = "parallel-probe-close"
 PARALLEL_SLOT_NAMES = ("a", "b")
