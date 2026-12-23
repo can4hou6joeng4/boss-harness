@@ -630,7 +630,12 @@ export function attachHarness(window: BrowserWindow): void {
       closeApproved = true;
       unsavedDraftWindows.set(window, false);
       window.close();
-      if (quitAfterClose) setImmediate(() => app.quit());
+      // 关窗确认已经承载了用户放弃意图，紧随其后的退出不再重复弹窗；
+      // 保留 before-quit 的宿主清理路径。
+      if (quitAfterClose) {
+        quitConfirmed = true;
+        setImmediate(() => app.quit());
+      }
     }, () => {
       // 确认框无法显示时按用户明确的关闭意图继续，避免窗口无法关闭。
       quitPromptOpen = false;
@@ -639,7 +644,10 @@ export function attachHarness(window: BrowserWindow): void {
       closeApproved = true;
       unsavedDraftWindows.set(window, false);
       window.close();
-      if (quitAfterClose) setImmediate(() => app.quit());
+      if (quitAfterClose) {
+        quitConfirmed = true;
+        setImmediate(() => app.quit());
+      }
     });
   });
   window.webContents.on("did-finish-load", () => {
