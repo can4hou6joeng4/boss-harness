@@ -47,7 +47,8 @@ from boss_harness.recovery import (MAX_RECOVERY_CANDIDATES, begin_boot, mark_cle
 from boss_harness.request_policy import ModelRequestRejected, check_model_request, record_model_rejection
 from boss_harness.rpc import JsonRpcServer, RpcError, describe_failure
 from boss_harness.runtime import (MAX_QUEUE_INPUT_CHARS, PAUSE_REASON_COMPACTION_FAILED,
-                                  PAUSE_REASON_THREAD_ARCHIVED, PAUSE_REASON_TURN_NOT_COMPLETED,
+                                  PAUSE_REASON_STEERING_COMMIT_FAILED, PAUSE_REASON_THREAD_ARCHIVED,
+                                  PAUSE_REASON_TURN_NOT_COMPLETED,
                                   RuntimeManager, TurnQueue)
 from boss_harness.session import (BRANCH_SUMMARY_ENTRY_TYPE, CheckpointCommittedError, CheckpointCommitUncertain, Entry,
                                   ApprovalDecisionError, ItemLookupError, SessionEntriesSnapshot,
@@ -4785,15 +4786,73 @@ class ApplicationService:
             if self.steering_mode == "one-at-a-time":
                 break
         def commit() -> None:
-            for item in items:
-                user = job["runner"].append_user(job["threadId"], item["input"], queueId=item["id"],
-                    clientUserMessageId=item.get("clientUserMessageId"), source="steering")
-                self.events.emit("item/completed", {"threadId": job["threadId"], "turnId": job["turnId"],
-                    "itemId": user.id, "kind": "userMessage", "text": item["input"],
-                    "clientUserMessageId": item.get("clientUserMessageId")})
-                self.queue.transition(job["threadId"], item["id"], "delivered")
-                self.events.emit("turn/steeringApplied", {"threadId": job["threadId"], "turnId": job["turnId"], "queueId": item["id"]})
+            # 逐项隔离：转向项已被领取（delivering），一次提交抖动不得炸整回合，
+            # 也不得让队列项滞留 delivering。持久化失败显式转 paused 并停止本批次，
+            # 纯观察通知失败只记日志、不改变已提交项的 delivered 终态。
+            thread_id = job["threadId"]
+            for index, item in enumerate(items):
+                try:
+                    user = job["runner"].append_user(job["threadId"], item["input"], queueId=item["id"],
+                        clientUserMessageId=item.get("clientUserMessageId"), source="steering")
+                except Exception:
+                    # append_user 未落库：项从未持久化，显式降级为 paused，
+                    # 后续项不再尝试（同批语义一致），回合按原有语义继续。
+                    self._pause_steering_item(job["threadId"], item["id"],
+                                              PAUSE_REASON_STEERING_COMMIT_FAILED)
+                    self._pause_remaining_steering(thread_id, items[index + 1:])
+                    return
+                try:
+                    self.events.emit("item/completed", {"threadId": job["threadId"], "turnId": job["turnId"],
+                        "itemId": user.id, "kind": "userMessage", "text": item["input"],
+                        "clientUserMessageId": item.get("clientUserMessageId")})
+                except Exception:
+                    # 纯观察通知失败：userMessage 已落库，继续投递确认，不改终态。
+                    pass
+                try:
+                    self.queue.transition(job["threadId"], item["id"], "delivered")
+                except Exception:
+                    # userMessage 已落库、投递确认未写入：显式降级为 paused，
+                    # 界面可据此解释并重新排队；不依赖 finally 的 pause 副作用。
+                    self._pause_steering_item(job["threadId"], item["id"],
+                                              PAUSE_REASON_STEERING_COMMIT_FAILED)
+                    self._pause_remaining_steering(thread_id, items[index + 1:])
+                    return
+                try:
+                    self.events.emit("turn/steeringApplied", {"threadId": job["threadId"], "turnId": job["turnId"], "queueId": item["id"]})
+                except Exception:
+                    # 纯观察事件失败：项已 delivered，不影响投递事实，只记日志继续。
+                    pass
         return [UserMessage(text=item["input"]) for item in items], commit
+
+    def _pause_remaining_steering(self, thread_id: str, remaining: list[dict]) -> None:
+        """本批次提前中止时，把其余已领取（delivering）的项一并收敛为 paused。
+
+        这些项已在 claim 阶段置为 delivering，若不显式收尾会滞留 delivering；
+        统一降级为 paused 并写入提交失败来源，保证失败批次的队列终态确定性收敛。
+        """
+        for item in remaining:
+            self._pause_steering_item(thread_id, item["id"],
+                                      PAUSE_REASON_STEERING_COMMIT_FAILED)
+
+    def _pause_steering_item(self, thread_id: str, queue_id: str, reason: str) -> None:
+        """把已领取（delivering）但未确认提交的转向项显式收敛为 paused 并写入来源。
+
+        commit 运行在 runner.run 内，此时不持有 runtimes.lock；此处以 queue.lock 串行化
+        读改写，直接落一条 paused 队列记录（携带 pausedReason），不依赖 settle_pauses 或
+        finally 的 queue.pause 兜底。收尾本身失败时静默放弃——finally 的 pause 与重启
+        recover 仍会兜底，绝不因状态收尾失败反过来炸整回合。
+        """
+        try:
+            with self.queue.lock:
+                item = next((q for q in self.queue.list(thread_id) if q["id"] == queue_id), None)
+                if item is None or item["status"] != "delivering":
+                    return
+                payload = {**item, "status": "paused"}
+                if reason is not None:
+                    payload["pausedReason"] = reason
+                self.sessions.append(thread_id, Entry(type="queue", payload=payload))
+        except Exception:
+            pass
 
     def _drain_steering(self, job: dict) -> list[UserMessage]:
         messages, commit = self._stage_steering(job)

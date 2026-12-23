@@ -34,7 +34,7 @@ CONSTANT_FRAGMENTS = (
     "_MAX_QUEUE_VIEW_STRING_CHARS = 200\n",
     "_MAX_SAFE_INTEGER = 2 ** 53 - 1\n",
     'QUEUE_KINDS = frozenset({"steering", "followUp"})\n',
-    '_QUEUE_PAUSE_REASONS = frozenset({"COMPACTION_FAILED", "THREAD_ARCHIVED", "TURN_NOT_COMPLETED"})\n',
+    '_QUEUE_PAUSE_REASONS = frozenset({"COMPACTION_FAILED", "THREAD_ARCHIVED", "TURN_NOT_COMPLETED", "STEERING_COMMIT_FAILED"})\n',
     "_QUEUE_VIEW_FIELDS = frozenset({",
     # 白名单必须逐个声明：整份透传会让未知字段进入响应并放大读取体积。
     '"id", "kind", "input", "status", "expectedTurnId", "clientUserMessageId",',
@@ -204,6 +204,10 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         queue_view_record(_record(status="paused", pausedReason="THREAD_ARCHIVED"))["pausedReason"],
         "THREAD_ARCHIVED", "暂停来源保留",
+    )
+    checked += _expect_value(
+        queue_view_record(_record(status="paused", pausedReason="STEERING_COMMIT_FAILED"))["pausedReason"],
+        "STEERING_COMMIT_FAILED", "转向提交失败来源保留",
     )
     checked += _expect_value(
         "pausedReason" in queue_view_record(_record(pausedReason="THREAD_ARCHIVED")), False, "非暂停来源丢弃"

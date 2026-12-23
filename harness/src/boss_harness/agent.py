@@ -1384,10 +1384,19 @@ class TurnRunner:
                                         fingerprint_stage="final",
                                         steering_applied=steering_applied)
                 if self.request_preparer is not None:
+                    # 逐项隔离：转向项的提交是观察面之外的持久化步骤，任一批次抖动
+                    # 都不得把整回合炸成 error。commit 实现内部已对单项做降级收尾
+                    # （转 paused），此处再兜一层，保证回合按原有语义继续。
                     for commit in commits:
-                        commit()
+                        try:
+                            commit()
+                        except Exception:
+                            pass
                 elif staged is not None:
-                    staged[1]()
+                    try:
+                        staged[1]()
+                    except Exception:
+                        pass
                 self._record_phase("model_request", _round + 1)
                 tool_batch_id = uuid.uuid4().hex[:12]
                 # 实际发出的请求先落私有正文快照并公开有界摘要；写入失败即不发请求。

@@ -78,7 +78,9 @@ RUN_FRAGMENTS = (
     "recovery_budget=recovery_budget,",
     'code": "CONTEXT_BUDGET_EXCEEDED"',
     'purpose="turn", request_index=_round, cancel_event=self._cancel,',
-    "if self.request_preparer is not None:\n                    for commit in commits:\n                        commit()",
+    "for commit in commits:\n"
+          "                        try:\n                            commit()\n"
+          "                        except Exception:\n                            pass",
     "if len(calls) > MAX_TOOL_BATCH_CALLS:",
     'code": "TOOL_BATCH_LIMIT"',
     'message = "Anthropic 工具续接签名超过内核保存预算；本响应中的工具未执行。"',
