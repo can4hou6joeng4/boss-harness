@@ -1,3 +1,9 @@
+## 0.2.0-rc.1472 - 2026-12-23
+
+- llms.txt 补齐行为准则入口并同步契约覆盖（[Issue #5029](https://github.com/can4hou6joeng4/boss-harness/issues/5029)）：`llms.txt` 作为 LLM / 编码 Agent 的首选入口，「安全与支持」节此前收录 SECURITY、SUPPORT、LICENSE 与 UPSTREAM 而缺 `CODE_OF_CONDUCT.md`，`scripts/check_llms_txt.py` 的 `REQUIRED_TARGETS` 也未纳入，入口遗漏无法被 CI 拦截，而 README、docs/README.md 与 CONTRIBUTING.md 均已链接行为准则。现于该节补入 `- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): 参与社区的预期与私下反馈渠道`，`REQUIRED_TARGETS` 同步加入 `CODE_OF_CONDUCT.md`；`docs/TECHNICAL_REFERENCE.md` 的 `check_llms_txt.py` 小节同步覆盖范围描述（结构 11 项、行为 9 项计数不变）。
+- 验证：`check_llms_txt.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py`、`check_readme_stability.py`、`check_community_files.py` 与 `git diff --check` 全绿；完整 `npm run check` 交由本 PR 最新 head 的 GitHub CI 验收；纯文档与检查脚本改动，未涉及运行时代码。
+- 源码候选更新为 npm `0.2.0-rc.1472` 与 Python `0.2.0rc1472`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1461 - 2026-12-23
 
 - 平台登录 IPC 移除 `fromWebContents` 非空断言（[Issue #5037](https://github.com/can4hou6joeng4/boss-harness/issues/5037)、[PR #5052](https://github.com/can4hou6joeng4/boss-harness/pull/5052)）：`apps/desktop/src/main/harness.ts` 的 `platform-login:action` 处理器此前用 `BrowserWindow.fromWebContents(event.sender)!` 非空断言取父窗口，与 `trustedSender(event)` 之间不是原子的；受信窗口在断言前被销毁或解绑时，`layout`/`back`/`forward`/`reload`/`cancel` 分支会以 `TypeError` 形式失败，与同文件 `session-export:save` 的可空范本不一致。现改为 `const parent = BrowserWindow.fromWebContents(event.sender); if (!parent || parent.isDestroyed()) throw new Error("login parent was closed");` 早退，全部 action 分支在解引用 `parent` 前都经过该判定；`open` 分支保留预检 `thread/read` 后的 `isDestroyed()` 复查，覆盖等待期间窗口销毁的竞态。`apps/desktop/src/main/` 下 `fromWebContents` 非空断言清零。
