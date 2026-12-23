@@ -164,13 +164,19 @@ function sendThreadFocus(target: BrowserWindow, focus: ThreadFocusTarget): void 
 const turnStartedAt = new Map<string, number>();
 
 /**
- * 连接断开或重连时清空运行中回合：上一代内核进程的回合无法继续，
- * 也不应让退出确认基于残留状态反复拦截。
+ * 连接断开或重连时清空运行中回合与已提醒审批：上一代内核进程的回合无法继续，
+ * 也不应让退出确认基于残留状态反复拦截；断连时通知卡片路由已被撤销（`harness/disconnected`
+ * 批量关闭 `approval:` 卡片），去重集合若继续保留，重发同一 `approvalId` 时系统通知
+ * 被抑制，审批可能长期无人处理。清空后重连周期内首次出现的审批重新提醒一次，
+ * 同一连接周期内的去重语义不变。
  */
 function forgetTurnsOnDisconnect(notification: JsonRpcNotification): void {
   if (notification.method !== "harness/connectionStatus") return;
   const params = notification.params as { state?: unknown } | undefined;
-  if (params?.state !== "ready") turnStartedAt.clear();
+  if (params?.state !== "ready") {
+    turnStartedAt.clear();
+    notifiedApprovals.clear();
+  }
 }
 
 /**
