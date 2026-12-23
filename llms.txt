@@ -26,5 +26,6 @@ BOSS Harness 是开发中的开源项目；`main` 是开发分支，源码候选
 
 - [SECURITY.md](SECURITY.md): 漏洞报告方式与支持范围
 - [SUPPORT.md](SUPPORT.md): 使用问题与反馈渠道
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): 参与社区的预期与私下反馈渠道
 - [许可证](LICENSE): MIT License
 - [上游参考](UPSTREAM.md): 外部参考仓库的只读阅读记录，不构成背书或上游依赖

@@ -46,6 +46,7 @@ REQUIRED_TARGETS = (
     "docs/DESKTOP_GUIDE.md",
     "SECURITY.md",
     "SUPPORT.md",
+    "CODE_OF_CONDUCT.md",
     "LICENSE",
     "UPSTREAM.md",
 )
