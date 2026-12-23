@@ -384,7 +384,8 @@ function registerIPC(): void {
     trustedSender(event);
     if (action === "status") return platformLogin.read();
     const context = validateLoginContext(payload);
-    const parent = BrowserWindow.fromWebContents(event.sender)!;
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    if (!parent || parent.isDestroyed()) throw new Error("login parent was closed");
     if (action === "open") {
       if (!host) throw new Error("harness host is not attached");
       // 只确认会话存在：读取全部条目与回合会让长会话撞上内核 1 MiB 响应预算，

@@ -412,6 +412,12 @@ SESSION_EXPORT_CONFIRMATION_FRAGMENTS = (
 )
 SESSION_EXPORT_CONFIRMATION_SOURCE = "apps/desktop/src/main/sessionExportConfirmation.ts"
 
+# 平台登录动作：入口统一判空/判销毁后再解引用父窗口；主进程禁止 fromWebContents 非空断言。
+PLATFORM_LOGIN_PARENT_LOOKUP = "const parent = BrowserWindow.fromWebContents(event.sender);"
+PLATFORM_LOGIN_PARENT_GUARD = 'if (!parent || parent.isDestroyed()) throw new Error("login parent was closed");'
+PLATFORM_LOGIN_PARENT_RECHECK = 'if (parent.isDestroyed()) throw new Error("login parent was closed");'
+FROM_WEB_CONTENTS_ASSERTION = re.compile(r"BrowserWindow\.fromWebContents\([^()]*\)\s*!")
+
 
 PROCESS_BOUNDARIES = (
     ("apps/desktop/src/main", "../renderer", "主进程不得导入渲染层源码"),
@@ -524,6 +530,32 @@ def _check_process_exec() -> int:
                         f"{relative}（{name}）"
                     )
     return len(PROCESS_EXEC_AREAS) * (len(PROCESS_EXEC_NAMES) + 1)
+
+
+def _check_platform_login_parent() -> int:
+    """platform-login:action 入口必须判空/判销毁；主进程源码禁止 fromWebContents 非空断言。"""
+    text = _main_text("harness.ts")
+    match = re.search(r'ipcMain\.handle\(\s*"platform-login:action"', text)
+    if match is None:
+        raise ValueError("apps/desktop/src/main/harness.ts 缺少 platform-login:action 处理器")
+    body = _arrow_body(text, match.end())
+    if not body:
+        raise ValueError("platform-login:action 处理器缺少主体")
+    if PLATFORM_LOGIN_PARENT_GUARD not in body:
+        raise ValueError("platform-login:action 处理器缺少父窗口判空/判销毁早退")
+    if PLATFORM_LOGIN_PARENT_LOOKUP not in body:
+        raise ValueError("platform-login:action 处理器缺少 fromWebContents 可空查询")
+    if body.index(PLATFORM_LOGIN_PARENT_LOOKUP) > body.index(PLATFORM_LOGIN_PARENT_GUARD):
+        raise ValueError("platform-login:action 必须在解引用父窗口前完成判空/判销毁")
+    # open 分支在 await 之后仍须复查销毁状态，避免等待期间窗口被销毁。
+    precheck = 'await host.request("thread/read"'
+    if precheck in body:
+        if body.find(PLATFORM_LOGIN_PARENT_RECHECK, body.index(precheck)) < 0:
+            raise ValueError("platform-login:action 的 open 分支在预检后必须复查父窗口销毁状态")
+    for path in sorted(MAIN.glob("*.ts")):
+        if FROM_WEB_CONTENTS_ASSERTION.search(path.read_text(encoding="utf-8")):
+            raise ValueError(f"{path.relative_to(ROOT)} 不得对 fromWebContents 结果做非空断言")
+    return 4
 
 
 def _check_session_export() -> int:
@@ -1739,6 +1771,7 @@ def check_desktop_security() -> tuple[int, int, int]:
     spawn = _check_process_spawn()
     exec_guard = _check_process_exec()
     export = _check_session_export()
+    login_parent = _check_platform_login_parent()
     ipc = _check_ipc_channels()
     literals = _check_channel_literals()
     boundary = _check_renderer_boundary()
@@ -1760,7 +1793,7 @@ def check_desktop_security() -> tuple[int, int, int]:
             allowlist + handlers + navigation + external + preload + exposure + imports
             + boundaries + spawn + exec_guard + export + ipc + literals + boundary + restore
             + csp + bootstrap + embed + trusted + origins + startup_check + interpreter + provider
-            + model_selection + main_frame_push + main_frame_push_behavior
+            + model_selection + main_frame_push + main_frame_push_behavior + login_parent
             + window_redirect_behavior + workspace_instructions)
 
 
