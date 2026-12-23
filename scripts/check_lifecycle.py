@@ -107,6 +107,7 @@ PROFILE_FRAGMENTS = (
     "rmdirSync(current);\n    } catch {\n      return current;\n    }",
     "renameSync(legacy, current);",
     "// 旧目录保留在原处：用户可见的代价是一次重新设置，而不是启动失败。",
+    "mkdirSync(current, { recursive: true });",
 )
 INDEX_FRAGMENTS = (
     'app.setName("BOSS Harness");',
@@ -151,7 +152,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { resolveUserDataProfile } = await import(pathToFileURL(process.argv[2]).href);
+const { resolveUserDataProfile, adoptLegacyUserData } = await import(pathToFileURL(process.argv[2]).href);
 const root = mkdtempSync(join(tmpdir(), "boss-harness-profile-"));
 let passed = 0;
 function expect(label, condition) {
@@ -207,6 +208,58 @@ try {
   }
   expect("相似原生参数不误判", resolveUserDataProfile(empty, ["electron", "--user-data-dir-extra"]).kind === "isolated");
   expect("未启用时不因原生参数报冲突", resolveUserDataProfile("  ", ["electron", "--user-data-dir=/tmp/native"]).kind === "default");
+
+  // adoptLegacyUserData：改名失败时重建空 userData 目录并保留旧目录（验收 E）。
+  {
+    const base = join(root, "adopt");
+    mkdirSync(base);
+    const legacyDir = join(base, "legacy");
+    const currentDir = join(base, "current");
+    mkdirSync(legacyDir);
+    writeFileSync(join(legacyDir, "window-state.json"), '{"x":1}', "utf8");
+    mkdirSync(currentDir); // getPath 先建的空壳目录
+
+    // 成功路径：空 current 被删除后改名接管，旧数据落到 current，返回 current。
+    const adoptedOk = adoptLegacyUserData(currentDir, legacyDir);
+    expect("成功接管返回 current", adoptedOk === currentDir);
+    expect("成功接管旧数据落在 current", existsSync(join(currentDir, "window-state.json")));
+    expect("成功接管后 legacy 已消失", !existsSync(legacyDir));
+
+    // 失败路径：把 current 放进 legacy 内部（current 是 legacy 的子目录）。directoryEntryCount
+    // 计到 0（空壳），rmdir 删除后 renameSync(legacy, legacy/child) 触发 ENOTDIR / EPERM
+    // 而失败：旧目录（连同其内容）保留在原处，current 被重建为空目录，本次会话写入不再 ENOENT。
+    const legacyFail = join(base, "legacy-fail");
+    mkdirSync(legacyFail);
+    writeFileSync(join(legacyFail, "model-settings.json"), '{"keep":true}', "utf8");
+    const currentFail = join(legacyFail, "current-fail");
+    mkdirSync(currentFail);
+    const logged = [];
+    const originalError = console.error;
+    console.error = (...args) => { logged.push(args); };
+    let threw = false;
+    let returned;
+    try {
+      returned = adoptLegacyUserData(currentFail, legacyFail);
+    } catch {
+      threw = true;
+    } finally {
+      console.error = originalError;
+    }
+    expect("改名失败不抛出", !threw);
+    expect("改名失败返回 current", returned === currentFail);
+    expect("改名失败旧目录保留", existsSync(join(legacyFail, "model-settings.json")));
+    expect("改名失败 current 被重建为目录", existsSync(currentFail) && lstatSync(currentFail).isDirectory());
+    expect("改名失败 current 为空目录", existsSync(currentFail) && readdirSync(currentFail).length === 0);
+    expect("改名失败可写入不再 ENOENT", (() => {
+      try { writeFileSync(join(currentFail, "window-state.json"), '{"y":2}', "utf8"); return true; } catch { return false; }
+    })());
+    expect("改名失败输出可诊断日志", logged.length >= 1);
+    expect("改名失败日志含旧目录路径", logged.some(args => args.some(arg =>
+      (typeof arg === "string" && arg.includes("legacy-fail"))
+      || (arg && typeof arg === "object" && typeof arg.legacy === "string" && arg.legacy.includes("legacy-fail")))));
+    expect("改名失败日志不泄漏目录内容", logged.every(args => !args.some(arg =>
+      typeof arg === "string" && arg.includes("model-settings.json"))));
+  }
 
   console.log(JSON.stringify({ passed }));
 } finally {
@@ -295,9 +348,9 @@ def _check_quit_behaviors() -> int:
 
 def _check_profile_behaviors() -> int:
     payload = _run_node(NODE_PROFILE_SCRIPT, [str(ROOT / PROFILE)], timeout=60)
-    if not isinstance(payload, dict) or payload.get("passed") != 23:
+    if not isinstance(payload, dict) or payload.get("passed") != 35:
         raise ValueError(f"Node 配置目录用例数量不符：{payload!r}")
-    return 23
+    return 35
 
 
 def check_lifecycle() -> int:
@@ -418,9 +471,11 @@ def check_lifecycle() -> int:
         INDEX,
     )
     # 反向断言：确认框不得把默认 / 取消按钮放到「停止并退出」，旧目录接管不得递归删除或复制。
+    # rename 失败后重建空 userData 目录（`mkdirSync(current, { recursive: true })`）是
+    # 验收要求，不在禁止之列；禁止的是 rmSync / cpSync 与 rmdirSync 递归清空整棵目录树。
     if "defaultId: 1" in quit_ or "cancelId: 1" in quit_:
         raise ValueError(f"{QUIT} 的默认与取消按钮必须落在继续侧")
-    for forbidden in ("rmSync(", "cpSync(", "recursive: true"):
+    for forbidden in ("rmSync(", "cpSync(", "rmdirSync(current, { recursive"):
         if forbidden in profile:
             raise ValueError(f"{PROFILE} 接管旧目录不得递归删除或复制：{forbidden}")
     # 显式配置目录：先校验再设置 userData / sessionData，默认分支才接管旧目录。

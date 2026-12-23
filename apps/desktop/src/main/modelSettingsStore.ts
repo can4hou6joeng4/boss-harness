@@ -15,7 +15,16 @@
  *   普通保存同样拒绝覆盖；只有显式重置（渲染层二次确认后经独立入口）才重写默认 v1。
  */
 
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import type { ModelSettingsInput, ModelSettingsSaveResult, ModelSettingsView } from "@boss-harness/protocol";
 import {
   keyPlan, MODEL_SETTINGS_VERSION, normalizeBaseUrl, parseStoredSettingsDetailed, plainFromStored,
@@ -299,7 +308,16 @@ export class ModelSettingsStore {
   #write(stored: ModelSettingsStored): void {
     const temporary = modelSettingsTempPath(this.#file);
     try {
-      writeFileSync(temporary, serializeStoredSettings(stored), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      // 先写临时文件再 fsync，最后 rename：断电 / 内核崩溃时 rename 元数据可能
+      // 先落盘而数据页仍在缓存，凭据文件会损坏成空或半截。sync 保证 rename 前内容
+      // 已刷盘（与 sessionExportWrite.ts 的既定做法一致）。
+      const handle = openSync(temporary, "wx", 0o600);
+      try {
+        writeSync(handle, serializeStoredSettings(stored), 0, "utf8");
+        fsyncSync(handle);
+      } finally {
+        closeSync(handle);
+      }
     } catch (error) {
       // `wx` 遇已有路径（含预植符号链接）直接 EEXIST；只有本次尝试创建的文件才清理。
       if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
