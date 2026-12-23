@@ -187,9 +187,13 @@ export class HarnessHostConnection {
   }
 
   async request<T>(method: string, params?: unknown): Promise<T> {
+    const generation = this.#generation;
+    const started = this.#client;
     await this.ensureReady();
     const client = this.#client;
-    if (!client || this.#state !== "ready") throw new Error("harness connection changed before request");
+    if (!client || this.#state !== "ready" || client !== started || this.#generation !== generation) {
+      throw new Error("harness connection changed before request");
+    }
     if (method === "approval/respond" && object(params) && typeof params.approvalId === "string") {
       if (typeof params.approved !== "boolean") throw new Error("approval decision must be a boolean");
       const route = this.#approvals.get(params.approvalId);

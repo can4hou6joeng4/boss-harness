@@ -1,3 +1,10 @@
+## 0.2.0-rc.1477 - 2026-12-23
+
+- 修复 app-client 请求代际竞态（[Issue #5021](https://github.com/can4hou6joeng4/boss-harness/issues/5021)）：`packages/app-client/src/host.ts` 的 `request()` 此前在 `await this.ensureReady()` 之后才读取 `this.#client`，两者之间没有代际复校；重连或断开窗口内，`await` 续体在微任务里可能读到已被 `reconnect()` / `#disconnected` 替换的新客户端（或已退役的旧客户端），把请求静默发往错误的连接代际，调用方的 promise 悬挂或串连接，破坏「断开后不重放、结果未知」的既有承诺。现在 `request()` 在 `await` 前捕获发起时的 `generation` 与 `client`，发送前复校 `this.#client === client && this.#generation === generation && this.#state === "ready"`（对齐 `#isCurrent` 与审批分支 `route.generation !== this.#generation` 的语义），不满足则抛出明确的 `harness connection changed before request`，不向任何连接发送；重连窗口内并发发起的请求要么明确失败，要么绑定在发起时的连接代际上结算。
+- 守卫与文档：`scripts/check_host_connection.py` 的 `REQUEST_FRAGMENTS` 固定 `request()` 的代际捕获与三条件复校结构，结构断言要求 `await this.ensureReady()` 之后捕获当前客户端、通用发送点唯一且经复校；行为侧新增竞态探针——冻结 `HarnessClient.start` 记录每代真实客户端，配合握手后沉默的竞态假内核，核对「重连窗口内并发 request 明确失败而非静默改道」「重连后新请求正常结算且不占用待答槽位」「断开窗口内并发 request 明确失败」「dispose 后 request 继续明确拒绝」与探针宿主正常关闭，总项数 137 项结构 → 142 项、112 项行为 → 122 项；`docs/TECHNICAL_REFERENCE.md` 同步检查口径与总项数。
+- 验证：`check_host_connection.py`（142 项结构、122 项行为）、`check_client_transport.py`、`check_client_close.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `git diff --check` 全绿；`npm ci` 后 `npm run typecheck` 通过。完整 `npm run check` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收；未执行真实 Electron、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1477` 与 Python `0.2.0rc1477`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1476 - 2026-12-23
 
 - 会话头 v2-only 决策补正式决策记录（[Issue #5031](https://github.com/can4hou6joeng4/boss-harness/issues/5031)）：新增 [docs/DECISIONS.md](docs/DECISIONS.md) 并把「会话 JSONL 首行必须恰为整数 `version: 2`、历史非 v2 格式拒绝且不提供迁移」整理为正式决策记录，说明动机（`version` 字段自引入即恒为 `2`，首个发布 tag `v0.2.0-rc.1` 已含 v2 写入器，正式渠道无旧格式存量）、影响面（仅文档与守卫登记，不改校验行为）与行为口径（失败关闭、源 JSONL 保留不改写），并记录已评估不提供的 v1 自动升级与诊断分类 / 导出入口（沿用 #4746 失败关闭边界）。`docs/README.md` 导航登记新文档；`docs/USER_GUIDE.md` 的会话头约束条目与 `docs/TECHNICAL_REFERENCE.md` 的持久化口径同步声明「仅接受 v2、无迁移」为有意决策并链接决策记录。

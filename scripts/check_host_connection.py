@@ -35,7 +35,7 @@ LOCKFILE = "package-lock.json"
 PROTOCOL = "packages/protocol/src/index.ts"
 SHARED = "packages/shared/src/index.ts"
 
-EXPECTED_BEHAVIORS = 112
+EXPECTED_BEHAVIORS = 122
 
 STATE_FRAGMENTS = (
     'export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";',
@@ -75,7 +75,12 @@ READY_FRAGMENTS = (
     "if (this.#state === \"disconnected\") this.#scheduleReconnect();",
 )
 REQUEST_FRAGMENTS = (
-    "if (!client || this.#state !== \"ready\") throw new Error(\"harness connection changed before request\");",
+    "const generation = this.#generation;",
+    "const started = this.#client;",
+    "await this.ensureReady();",
+    "if (!client || this.#state !== \"ready\" || client !== started || this.#generation !== generation) {",
+    "throw new Error(\"harness connection changed before request\");",
+    "}",
     'if (method === "approval/respond" && object(params) && typeof params.approvalId === "string") {',
     'if (typeof params.approved !== "boolean") throw new Error("approval decision must be a boolean");',
     'if (route.generation !== this.#generation) throw new Error("approval belongs to a previous connection");',
@@ -762,6 +767,76 @@ expect("旧协议审批清理场景正常关闭", legacyCleanup.closed === true 
 HarnessClient.prototype.respondError = originalRespondError;
 HarnessClient.prototype.respond = originalRespond;
 
+{
+  // 竞态回归：断开 + 重连窗口内并发 request 不得静默发往新代际。
+  // race 假内核握手后保持沉默（probe/race 永不回包），race 探针只记录
+  // 每一代真实创建的客户端，用于核对错误路径没有向任何连接写帧。
+  const raceKernelPath = join(here, "race-kernel.mjs");
+  const raceStarts: HarnessClient[] = [];
+  const realRaceStart = HarnessClient.prototype.start;
+  HarnessClient.prototype.start = function (this: HarnessClient): this {
+    const args = (this as unknown as { options: { args: string[] } }).options.args;
+    if (args[0] === raceKernelPath) raceStarts.push(this);
+    return realRaceStart.call(this);
+  };
+  const host = new HarnessHostConnection({
+    hostId: "race-probe",
+    client: {
+      command: process.execPath, args: [raceKernelPath],
+      onDiagnostic: () => {},
+    },
+    clientInfo: { name: "race-probe", version: "1.0" },
+    supportsReconnect: false,
+  });
+  await host.ensureReady();
+  expect("竞态探针：初始握手成功", host.status().state === "ready" && host.status().generation === 1);
+  expect("竞态探针：初始握手只建一代客户端", raceStarts.length === 1);
+  const firstClient = raceStarts[0];
+
+  // 场景 1：重连窗口内并发 request。request() 捕获发起时代际后在
+  // await ensureReady() 处挂起（共享同一初始化 flight），reconnect()
+  // 同步段递增代际、替换 #client 并开启第二代 flight；await 续体复校
+  // 发起时代际失败，请求明确抛错，不向任何连接发送。
+  const flight = host.ensureReady();
+  const raced = host.request<string>("probe/race").then(
+    (value) => ({ error: "", value }),
+    (error: unknown) => ({ error: String((error as Error)?.message ?? error), value: "" }),
+  );
+  void host.reconnect().catch(() => {});
+  await flight.catch(() => {});
+  const race1 = await raced;
+  expect("重连窗口内并发 request 明确失败而非静默改道",
+    race1.error === "harness connection changed before request" && race1.value === "");
+
+  // 恢复：重连 flight 结束后宿主回到 ready，新请求在当前代际上正常结算。
+  await waitFor(() => host.status().state === "ready");
+  const generationAfterReconnect = host.status().generation;
+  expect("重连窗口结束后恢复 ready", host.status().state === "ready");
+  expect("重连推进了连接代际", generationAfterReconnect > 1);
+  const healthy = await host.request<string>("probe/ping");
+  expect("重连后正常请求正常结算", healthy === "pong");
+  expect("被拒请求不占用当前连接的待答槽位",
+    raceStarts[raceStarts.length - 1].pendingRequestCount === 0);
+
+  // 场景 2：断开竞态。request() 挂起期间连接被 dispose 退役，续体读到
+  // 已清空的客户端，同样明确失败，不得悬挂到超时。
+  const racing = host.request<string>("probe/race");
+  host.dispose();
+  const race2 = await racing.then(
+    (value) => ({ error: "", value }),
+    (error: unknown) => ({ error: String((error as Error)?.message ?? error), value: "" }),
+  );
+  expect("断开窗口内并发 request 明确失败",
+    race2.error === "harness connection changed before request" && race2.value === "");
+  expect("dispose 之后 request 继续明确拒绝",
+    (await host.request("probe/after-dispose").then(
+      () => "", (error: unknown) => String((error as Error)?.message ?? error),
+    )) === "harness host has stopped");
+
+  await Promise.race([host.waitForClose(), sleep(3_000)]);
+  expect("竞态探针宿主正常关闭", host.status().state === "stopped");
+}
+
 console.log(`PASS ${passed}`);
 """
 
@@ -940,6 +1015,32 @@ input.on("line", (line) => {
 });
 """
 
+RACE_KERNEL_SCRIPT = """\
+import { createInterface } from "node:readline";
+
+// 竞态探针专用假内核：完成握手后保持沉默，probe/race 永不回包；
+// probe/ping 立即回包，用于核对重连后的新代际可以正常结算。
+const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\\n`);
+let initialized = false;
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  let frame;
+  try { frame = JSON.parse(line); } catch { return; }
+  if (frame.method === "initialize" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: frame.id, result: {
+      serverName: "race-probe",
+      protocolVersion: "0.2.0",
+    } });
+    return;
+  }
+  if (frame.method === "initialized") { initialized = true; return; }
+  if (!initialized) return;
+  if (frame.method === "probe/ping" && "id" in frame) {
+    send({ jsonrpc: "2.0", id: frame.id, result: "pong" });
+  }
+});
+"""
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -980,6 +1081,10 @@ def _check_structure() -> int:
         raise ValueError(f"{HOST} 不得自动重放未确认的请求")
     if "this.#approvals.clear();" not in source:
         raise ValueError(f"{HOST} 必须清理审批路由")
+    if "await this.ensureReady();\n    const client = this.#client;" not in source:
+        raise ValueError(f"{HOST} 的 request() 必须在 await ensureReady() 之后捕获当前客户端")
+    if source.count("client.request<T>(method, params)") != 2:
+        raise ValueError(f"{HOST} 的两处发送点都必须经 request() 的代际复校")
     if source.count("route.expiry.cancel();") != 4:
         raise ValueError(f"{HOST} 的四处审批清理都必须取消期限调度")
     server_body = _method_body(
@@ -1049,6 +1154,7 @@ def _check_behaviors() -> int:
         (folder / "approval-kernel.mjs").write_text(KERNEL_SCRIPT, encoding="utf-8")
         (folder / "approval-failure-kernel.mjs").write_text(FAILURE_KERNEL_SCRIPT, encoding="utf-8")
         (folder / "approval-legacy-kernel.mjs").write_text(LEGACY_APPROVAL_KERNEL_SCRIPT, encoding="utf-8")
+        (folder / "race-kernel.mjs").write_text(RACE_KERNEL_SCRIPT, encoding="utf-8")
         result = subprocess.run(
             ["node", str(harness)], capture_output=True, text=True, timeout=120
         )
