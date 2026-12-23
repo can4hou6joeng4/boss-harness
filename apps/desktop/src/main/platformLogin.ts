@@ -156,7 +156,9 @@ export class PlatformLogin {
   }
 
   private createBrowser(parent: BrowserWindow, generation: number): void {
-    const isolated = session.fromPartition(`boss-platform-login:${randomUUID()}`);
+    // `inMemory:` 前缀让 Electron 只在内存中持有该分区，认证 cookie（`wt2`、`__zp_stoken__`）
+    // 不落盘，进程退出即清；保留唯一后缀是为了每次登录互不共享存储。
+    const isolated = session.fromPartition(`inMemory:boss-platform-login:${randomUUID()}`);
     this.browserSession = isolated;
     isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     isolated.setPermissionCheckHandler(() => false);
@@ -421,6 +423,8 @@ export class PlatformLogin {
     if (view && !view.webContents.isDestroyed()) { view.webContents.stop(); view.webContents.close({ waitForBeforeUnload: false }); }
     if (isolated) {
       isolated.cookies.removeAllListeners("changed");
+      // 内存分区本不写盘；仍尽力清空存储并关闭连接作为双保险，
+      // allSettled 吸收两者失败，收尾不因此抛出或阻塞。
       void Promise.allSettled([isolated.clearStorageData(), isolated.closeAllConnections()]);
     }
     this.publish(this.read());
