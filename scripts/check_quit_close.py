@@ -758,6 +758,29 @@ def _check_structure() -> int:
     if show_guard > show_body.find("readWindowState(statePath)") or show_guard > show_body.find("createMainWindow(restored)"):
         raise ValueError(f"{INDEX} 的 showMainWindow() 不得在退出中读取窗口状态或创建窗口")
     checked += 1
+    # 关窗确认后的退出：两处 quitAfterClose 分支必须先置 quitConfirmed=true 再排 app.quit()，
+    # 避免 before-quit 再走 confirmQuit 生成第二次确认框。
+    quit_after_close_count = attach_body.count("if (quitAfterClose) {")
+    if quit_after_close_count != 2:
+        raise ValueError(f"{MAIN} 的 close 处理器应有 2 处 quitAfterClose 分支，实际 {quit_after_close_count}")
+    checked += 1
+    branch_positions: list[int] = []
+    cursor = 0
+    while True:
+        found = attach_body.find("if (quitAfterClose) {", cursor)
+        if found < 0:
+            break
+        branch_positions.append(found)
+        cursor = found + 1
+    if len(branch_positions) != 2:
+        raise ValueError(f"{MAIN} 未找到 2 处 quitAfterClose 分支")
+    for pos in branch_positions:
+        block = attach_body[pos:pos + 400]
+        flag_at = block.find("quitConfirmed = true;")
+        quit_at = block.find("setImmediate(() => app.quit());")
+        if flag_at < 0 or quit_at < 0 or flag_at > quit_at:
+            raise ValueError(f"{MAIN} 的 quitAfterClose 分支必须先置 quitConfirmed=true 再排 app.quit()")
+        checked += 2
     return checked
 
 

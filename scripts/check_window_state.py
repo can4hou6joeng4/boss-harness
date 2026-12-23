@@ -63,6 +63,15 @@ STATE_FRAGMENTS = (
     "window.on(\"resize\", schedule);",
     "window.on(\"move\", schedule);",
     "window.on(\"close\", () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; save(); });",
+    "import { screen } from \"electron\";",
+    "let frozen = false;",
+    "let unfreezeTimer: ReturnType<typeof setTimeout> | undefined;",
+    "if (frozen) return;",
+    "const onDisplayChange = (): void => {",
+    "frozen = true;",
+    "unfreezeTimer = setTimeout(() => { unfreezeTimer = undefined; frozen = false; }, 1000);",
+    "screen.on(\"display-metrics-changed\", onDisplayChange);",
+    "screen.on(\"display-removed\", onDisplayChange);",
 )
 INDEX_FRAGMENTS = (
     "const statePath = join(app.getPath(\"userData\"), \"window-state.json\");",
@@ -144,6 +153,27 @@ def check_window_state() -> int:
         state,
         STATE,
     )
+    # 拓扑变化保护：display-metrics-changed / display-removed 回调保存旧布局并冻结防抖。
+    checked += _ordered(
+        (
+            "let frozen = false;",
+            "let unfreezeTimer: ReturnType<typeof setTimeout> | undefined;",
+            "const onDisplayChange = (): void => {",
+            "frozen = true;",
+            "unfreezeTimer = setTimeout(() => { unfreezeTimer = undefined; frozen = false; }, 1000);",
+            "screen.on(\"display-metrics-changed\", onDisplayChange);",
+            "screen.on(\"display-removed\", onDisplayChange);",
+        ),
+        state,
+        STATE,
+    )
+    # schedule() 在 frozen 时不得触发防抖保存。
+    schedule_at = state.find("const schedule = (): void => {")
+    frozen_guard_at = state.find("if (frozen) return;", schedule_at)
+    timer_set_at = state.find("timer = setTimeout", frozen_guard_at)
+    if schedule_at < 0 or frozen_guard_at < 0 or timer_set_at < 0 or not (schedule_at < frozen_guard_at < timer_set_at):
+        raise ValueError(f"{STATE} 的 schedule() 必须在防抖之前先判 frozen")
+    checked += 1
     # 反向断言：保存必须走临时文件，最大化时不得保存当前全屏边界。
     if "writeFileSync(path, text)" in state:
         raise ValueError(f"{STATE} 不得直接写目标文件")

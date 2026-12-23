@@ -343,6 +343,8 @@ def check_lifecycle() -> int:
         f"{HARNESS} 的关窗确认",
     )
     # 关窗结算：先记录退出意图再关闭窗口；放弃关闭后重新发起退出，继续编辑则丢弃。
+    # 关窗确认已经承载了用户放弃意图，紧随其后的退出不再重复弹窗，先置 quitConfirmed
+    # 再排 app.quit()，避免 before-quit 再次进入 confirmQuit 生成第二个确认框。
     checked += _ordered(
         (
             "void prompt.then(({ response }) => {\n"
@@ -354,7 +356,12 @@ def check_lifecycle() -> int:
             "      closeApproved = true;\n"
             "      unsavedDraftWindows.set(window, false);\n"
             "      window.close();\n"
-            "      if (quitAfterClose) setImmediate(() => app.quit());\n"
+            "      // 关窗确认已经承载了用户放弃意图，紧随其后的退出不再重复弹窗；\n"
+            "      // 保留 before-quit 的宿主清理路径。\n"
+            "      if (quitAfterClose) {\n"
+            "        quitConfirmed = true;\n"
+            "        setImmediate(() => app.quit());\n"
+            "      }\n"
             "    }, () => {\n"
             "      // 确认框无法显示时按用户明确的关闭意图继续，避免窗口无法关闭。\n"
             "      quitPromptOpen = false;\n"
@@ -363,7 +370,10 @@ def check_lifecycle() -> int:
             "      closeApproved = true;\n"
             "      unsavedDraftWindows.set(window, false);\n"
             "      window.close();\n"
-            "      if (quitAfterClose) setImmediate(() => app.quit());\n"
+            "      if (quitAfterClose) {\n"
+            "        quitConfirmed = true;\n"
+            "        setImmediate(() => app.quit());\n"
+            "      }\n"
             "    });",
         ),
         harness[close_start:close_end],

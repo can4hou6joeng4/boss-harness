@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { screen } from "electron";
 import type { BrowserWindow, Rectangle } from "electron";
 
 /** 与主窗口的最小尺寸一致；恢复时低于它的值视为不可信，回退到默认窗口。 */
@@ -146,6 +147,10 @@ export function writeWindowState(path: string, state: WindowState,
 /** 移动、缩放后防抖保存，关闭前再保存一次；最大化时保存的是还原后的位置。 */
 export function trackWindowState(window: BrowserWindow, path: string): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // 拔插显示器时 macOS 会把窗口重定位到剩余屏幕，连续触发 move；冻结防抖，
+  // 保留拓扑变化前保存的旧布局，避免下次启动时窗口只剩单屏位置。
+  let frozen = false;
+  let unfreezeTimer: ReturnType<typeof setTimeout> | undefined;
   const save = (): void => {
     try {
       if (window.isDestroyed()) return;
@@ -153,10 +158,20 @@ export function trackWindowState(window: BrowserWindow, path: string): void {
     } catch { /* 窗口正在销毁时读取边界可能失败，忽略即可。 */ }
   };
   const schedule = (): void => {
+    if (frozen) return;
     if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(() => { timer = undefined; save(); }, 500);
+  };
+  const onDisplayChange = (): void => {
+    if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+    save();
+    frozen = true;
+    if (unfreezeTimer !== undefined) clearTimeout(unfreezeTimer);
+    unfreezeTimer = setTimeout(() => { unfreezeTimer = undefined; frozen = false; }, 1000);
   };
   window.on("resize", schedule);
   window.on("move", schedule);
   window.on("close", () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; save(); });
+  screen.on("display-metrics-changed", onDisplayChange);
+  screen.on("display-removed", onDisplayChange);
 }
