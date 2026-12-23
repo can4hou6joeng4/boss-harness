@@ -1,12 +1,14 @@
 import {
   PROTOCOL_VERSION,
+  PROTOCOL_VERSION_MISMATCH_CODE,
+  SUPPORTED_PROTOCOL_VERSIONS,
   type InitializeResponse,
   type JsonRpcId,
   type JsonRpcNotification,
   type JsonRpcRequest,
 } from "@boss-harness/protocol";
 import { parseApprovalDeadline, scheduleApprovalExpiry, type ApprovalExpiryHandle } from "./approvalDeadline";
-import { HarnessClient, type HarnessClientOptions } from "./index";
+import { HarnessClient, HarnessRpcError, type HarnessClientOptions } from "./index";
 
 export type HarnessConnectionState = "cold" | "starting" | "initializing" | "ready" | "disconnected" | "stopped";
 
@@ -52,6 +54,21 @@ type ApprovalRoute = {
 
 function object(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * 握手版本比对：客户端本次声明的版本与服务端回执都必须落在显式兼容集合内。
+ * 内核 `on_initialize` 已按同一集合回绝其它版本，这里守住回执被伪造或内核
+ * 行为漂移的情况；集合比对而非 semver 区间，避免把「大致相近」误当兼容。
+ */
+function protocolMismatch(claimed: string, server: string): HarnessRpcError | null {
+  if (SUPPORTED_PROTOCOL_VERSIONS.includes(claimed) && SUPPORTED_PROTOCOL_VERSIONS.includes(server)) return null;
+  return new HarnessRpcError({
+    code: PROTOCOL_VERSION_MISMATCH_CODE,
+    message: `harness protocol version mismatch (client ${claimed}, server ${server})`,
+    data: { claimedProtocolVersion: claimed, serverProtocolVersion: server,
+      supported: [...SUPPORTED_PROTOCOL_VERSIONS] },
+  });
 }
 
 /**
@@ -153,8 +170,9 @@ export class HarnessHostConnection {
       this.#setState("starting");
       connection.start();
       this.#setState("initializing");
+      const claimedVersion = this.options.protocolVersion ?? PROTOCOL_VERSION;
       const response = await connection.request<InitializeResponse>("initialize", {
-        protocolVersion: this.options.protocolVersion ?? PROTOCOL_VERSION,
+        protocolVersion: claimedVersion,
         clientInfo: this.options.clientInfo,
         capabilities: { experimentalApi: false, bidirectionalRequests: true },
       });
@@ -162,6 +180,10 @@ export class HarnessHostConnection {
       if (!object(response) || typeof response.serverName !== "string" || typeof response.protocolVersion !== "string") {
         throw new Error("invalid harness initialize response");
       }
+      // 版本不匹配必须在进入 ready 之前失败：放行会让不匹配推迟到首个具体
+      // 请求才以模糊错误暴露。错误走 #disconnected 路径，状态保留两端版本号。
+      const mismatch = protocolMismatch(claimedVersion, response.protocolVersion);
+      if (mismatch) throw mismatch;
       connection.notify("initialized");
       this.#initialized = response;
       this.#error = undefined;

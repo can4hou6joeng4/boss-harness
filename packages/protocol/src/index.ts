@@ -8,6 +8,12 @@
 
 export const PROTOCOL_VERSION = "0.2.0";
 
+/** 客户端接受的握手协议版本集合；与内核 `on_initialize` 的接受集合逐项一致。 */
+export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[] = ["0.1.0", PROTOCOL_VERSION];
+
+/** 握手协议版本不兼容的结构化错误码，与内核的 `-32000` 同义。 */
+export const PROTOCOL_VERSION_MISMATCH_CODE = -32020;
+
 /* ---------- JSON-RPC 2.0 帧 ---------- */
 
 export type JsonRpcId = string | number;
