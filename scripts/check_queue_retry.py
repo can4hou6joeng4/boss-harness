@@ -120,7 +120,7 @@ FRAGMENTS = (
 APP_FRAGMENTS = (
     "const retryRequestIds = useRef(new Map<string, string>());",
     "const retryKey = `${session.id}:${item.id}`;",
-    "const retryId = retryRequestIds.current.get(retryKey) ?? crypto.randomUUID();",
+    "const retryId = retryRequestIds.current.get(retryKey)",
     "retryRequestIds.current.set(retryKey, retryId);",
     "clientUserMessageId: retryId, skillIds: full.skillIds ?? [],",
     "if (removed) retryRequestIds.current.delete(retryKey);",

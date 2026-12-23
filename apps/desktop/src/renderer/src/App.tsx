@@ -1112,7 +1112,8 @@ export function App(): JSX.Element {
     // 超时或回执丢失时内核可能已经入队：同一队列项的重试必须复用请求编号，
     // 让 queue/add 按编号幂等返回已有项，而不是再入一条同文消息。
     const retryKey = `${session.id}:${item.id}`;
-    const retryId = retryRequestIds.current.get(retryKey) ?? crypto.randomUUID();
+    const retryId = retryRequestIds.current.get(retryKey)
+      ?? (typeof full.clientUserMessageId === "string" && full.clientUserMessageId ? full.clientUserMessageId : crypto.randomUUID());
     retryRequestIds.current.set(retryKey, retryId);
     let created: QueueItem;
     try {

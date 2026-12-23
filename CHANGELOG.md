@@ -1,3 +1,8 @@
+## 0.2.0-rc.1479 - 2026-12-23
+
+- 修复重新排队按 `clientUserMessageId` 的幂等性缺失（[Issue #5022](https://github.com/can4hou6joeng4/boss-harness/issues/5022)）：同一线程内对文本、技能组合与自动压缩覆盖一致且仍处于 `queued` / `delivering` 的既有队列项再次 `queue/add` 时，内核不再追加重复记录而是返回既有项；桌面重试路径优先复用旧项持久化的 `clientUserMessageId`，仅旧项缺失时才生成新 UUID。新增并发暂停项重复投递回归用例。
+- 源码候选更新为 npm `0.2.0-rc.1479` 和 Python `0.2.0rc1479`。
+
 ## 0.2.0-rc.1478 - 2026-12-23
 
 - 显示器拓扑变化前保存窗口位置，且关窗确认后的退出不再二次弹窗（[Issue #5025](https://github.com/can4hou6joeng4/boss-harness/issues/5025)、[PR #5099](https://github.com/can4hou6joeng4/boss-harness/pull/5099)）：`apps/desktop/src/main/windowState.ts` 的 `trackWindowState` 此前只监听 `resize` / `move` 并防抖保存，macOS 拔出外接显示器时系统会把窗口重定位到剩余屏幕并连续触发 `move`，500 毫秒防抖后写盘的坐标是拔插后的单屏位置，原始双屏布局被覆盖，下次接回双屏启动时窗口只能出现在单屏位置。现在增加对 `screen.on("display-metrics-changed")` 与 `screen.on("display-removed")` 的监听，回调里同步补存一次旧布局并冻结防抖 1 秒（`frozen` 标志），使拓扑变化落定期间的 `move` 事件不再写盘；`schedule()` 在 `frozen` 时直接返回，`unfreezeTimer` 兜底复位，避免拔插风暴污染状态文件。`apps/desktop/src/main/harness.ts` 的 `attachHarness` close 处理器在关窗确认对话框返回「放弃并关闭」时，若期间累积了 `quitPendingAfterClose`（`before-quit` → `confirmQuit` 记录的续行退出意图），此前会 `setImmediate(() => app.quit())` 但从未置位 `quitConfirmed`，导致 `before-quit` 再次进入 `confirmQuit` 并按 `turnStartedAt.size ≥ 1` 弹出第二个确认框；用户已经通过关窗框表达放弃意图，二次弹窗属冗余交互。现改为两处 `quitAfterClose` 分支在 `app.quit()` 前先置 `quitConfirmed = true`，`before-quit` 走 `confirmQuit` 早退路径继续 `quitReady` 放行与宿主清理，`app.exit(0)` 跳过清理的路径不采用。
