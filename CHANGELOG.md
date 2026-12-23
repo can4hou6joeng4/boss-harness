@@ -1,3 +1,10 @@
+## 0.2.0-rc.1476 - 2026-12-23
+
+- 会话头 v2-only 决策补正式决策记录（[Issue #5031](https://github.com/can4hou6joeng4/boss-harness/issues/5031)）：新增 [docs/DECISIONS.md](docs/DECISIONS.md) 并把「会话 JSONL 首行必须恰为整数 `version: 2`、历史非 v2 格式拒绝且不提供迁移」整理为正式决策记录，说明动机（`version` 字段自引入即恒为 `2`，首个发布 tag `v0.2.0-rc.1` 已含 v2 写入器，正式渠道无旧格式存量）、影响面（仅文档与守卫登记，不改校验行为）与行为口径（失败关闭、源 JSONL 保留不改写），并记录已评估不提供的 v1 自动升级与诊断分类 / 导出入口（沿用 #4746 失败关闭边界）。`docs/README.md` 导航登记新文档；`docs/USER_GUIDE.md` 的会话头约束条目与 `docs/TECHNICAL_REFERENCE.md` 的持久化口径同步声明「仅接受 v2、无迁移」为有意决策并链接决策记录。
+- 守卫与文档：`scripts/check_docs_links.py` 的 `SOURCES` 登记 `docs/DECISIONS.md`，与 `docs/README.md` 索引构成双重约束（漏登记或漏索引即失败）；`docs/TECHNICAL_REFERENCE.md` 的 `check_docs_links.py` 小节同步该口径。会话头校验行为本身不变，继续由既有检查脚本锁定。
+- 验证：`check_docs_links.py`、`check_readme_stability.py`、`check_status_stability.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py` 与 `git diff --check` 全绿。完整 `npm run check` 交由本 PR 最新 head 的 GitHub CI 验收；未执行真实 Electron、真实模型或招聘平台验收。
+- 源码候选更新为 npm `0.2.0-rc.1476` 与 Python `0.2.0rc1476`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1475 - 2026-12-23
 
 - steering 提交失败逐项隔离（[Issue #5013](https://github.com/can4hou6joeng4/boss-harness/issues/5013)）：回合主流程对已暂存 steering 的提交此前是裸调用——`harness/src/boss_harness/agent.py` 对 `commits` / `staged[1]` 直接 `commit()`，`harness/src/boss_harness/application.py` 的 `commit` 实现对每个队列项依次执行 `append_user` → `events.emit("item/completed")` → `queue.transition(delivered)` → `events.emit("turn/steeringApplied")` 且全程无逐项 `try`。任一步抛错（如 `append_many` 字节上限、磁盘故障 `OSError`）都直接穿出 `run()`，`_execute_turn` 遂把状态记为 `error` 并发 `session/error`：一条转向消息的存储/通知抖动被放大成整回合失败；同时队列项在 `claim` 时已置 `delivering`，提交中途抛错使其滞留 `delivering`（进程不重启时只能靠 `_execute_turn` finally 的 `queue.pause` 兜底），重启恢复的裁定也取决于异常落在三步中的哪一步。现按「逐项隔离 + 状态收尾」两层收口：`agent.py` 对每个 `commit()` 与 `staged[1]()` 单独 `try/except` 兜底，提交失败不再炸整回合；`application.py` 的 `commit` 对 `append_user`、`item/completed` 通知、`transition(delivered)`、`turn/steeringApplied` 通知逐步隔离——持久化失败（`append_user` / `transition`）显式把该项及其后已领取项转 `paused` 并写入新来源 `STEERING_COMMIT_FAILED`，纯观察通知失败只吞异常、不改变已落库项的 `delivered` 终态；失败批次确定性收敛，不再依赖 finally 副作用或重启巧合。
