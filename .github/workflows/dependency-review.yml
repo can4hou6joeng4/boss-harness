@@ -24,7 +24,8 @@ jobs:
       - name: Review dependency changes
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
         with:
-          # 仅放行已盘点、与 MIT 分发兼容且可满足归属或源代码提供义务的许可证；
-          # 预发布依赖与 workspace 包不走 lockfile 差异。
-          allow-licenses: 0BSD, Apache-2.0, BlueOak-1.0.0, BSD-3-Clause, CC-BY-4.0, ISC, MIT, MPL-2.0
+          # 新增 SPDX 许可须随源码或发行物保留其原始许可文本。
+          allow-licenses: 0BSD, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, BSD-3-Clause, CC0-1.0, CC-BY-4.0, ISC, MIT, MPL-2.0, Unicode-3.0, Zlib
+          # 仅豁免仓库自有 workspace 的许可证检查；漏洞审查仍覆盖全部依赖。
+          allow-dependencies-licenses: pkg:npm/boss-harness-desktop, pkg:npm/@boss-harness/app-client, pkg:npm/@boss-harness/protocol, pkg:npm/@boss-harness/shared
           fail-on-severity: high

@@ -1,3 +1,8 @@
+## 0.2.0-rc.1493 - 2026-12-24
+
+- CPUI 原生桌面迁移第一阶段（[Issue #5121](https://github.com/can4hou6joeng4/boss-harness/issues/5121)）：新增 `native/desktop` Rust/CPUI 宿主，以无 shell 的 Python 子进程接入现有 JSON-RPC stdio 协议；首屏展示只读会话标题并支持刷新前 30 条，Electron 仍是默认桌面入口。帧大小、帧队列与 stderr 读取均有界；握手拒绝不匹配协议帧并声明 `bidirectionalRequests: false`，服务端请求路由、审批与平台登录尚未迁移，登录继续由 Electron 隔离浏览器承载。新增原生开发、检查与构建命令，并加入 Rust 单元测试 CI。
+- 版本候选为 npm `0.2.0-rc.1493`、Python `0.2.0rc1493`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1492 - 2026-12-24
 
 - 导出写入错误按 errno 白名单过滤（[Issue #5084](https://github.com/can4hou6joeng4/boss-harness/issues/5084)）：`apps/desktop/src/main/exportErrors.ts` 的 `sessionExportWriteError` 此前对任意非空字符串 `code` 原样插值进 UI，与文件头注释「主进程不回显路径；只保留 errno」承诺的边界不一致；当前 `code` 通常来自 Node fs 错误 errno，暂无实际泄漏，但若上游（内核 RPC 消息、其他写入路径）传入非预期字符串会不经检查直接进 UI。现新增 `EXPORT_ERROR_CODES` 集合（`ENOSPC`、`EDQUOT`、`EACCES`、`EPERM`、`EROFS`、`EMFILE`、`ENFILE`、`ENOTDIR`、`ENOENT`，与内核 `harness/src/boss_harness/rpc.py` 的 `_OS_ERROR_REASONS` 口径对齐并覆盖 Node fs 常见写入 errno），分支改为仅当 `code` 属于白名单时才插值，白名单外 `code`（含自定义字符串、小写、非字符串）一律走通用文案「无法写入所选文件，请换一个位置重试」；`symlink` / `targetChanged` / 通用兜底分支保持不变。

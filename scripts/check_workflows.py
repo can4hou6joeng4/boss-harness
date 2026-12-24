@@ -47,13 +47,42 @@ DEPENDENCY_REVIEW_ALLOWED_LICENSES = (
     "0BSD",
     "Apache-2.0",
     "BlueOak-1.0.0",
+    "BSD-2-Clause",
     "BSD-3-Clause",
+    "CC0-1.0",
     "CC-BY-4.0",
     "ISC",
     "MIT",
     "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+)
+DEPENDENCY_REVIEW_FIRST_PARTY_PURL_EXCLUSIONS = (
+    "pkg:npm/boss-harness-desktop",
+    "pkg:npm/@boss-harness/app-client",
+    "pkg:npm/@boss-harness/protocol",
+    "pkg:npm/@boss-harness/shared",
+)
+THIRD_PARTY_NOTICES_PATH = "native/desktop/THIRD_PARTY_NOTICES.md"
+THIRD_PARTY_NOTICES_REQUIRED_TEXT = (
+    "## arrayref 0.3.9 — BSD-2-Clause",
+    "Copyright (c) 2015 David Roundy",
+    "Redistribution and use in source and binary forms",
+    "## foldhash 0.2.0 — Zlib",
+    "Copyright (c) 2024 Orson Peters",
+    "The origin of this software must not be misrepresented",
+    "This notice may not be removed or altered from any source distribution.",
+    "## ICU4X 2.4.0 — Unicode-3.0",
+    "UNICODE LICENSE V3",
+    "Copyright © 2020-2024 Unicode, Inc.",
+    "this copyright and permission notice appear with all copies",
+    "SPDX-License-Identifier: Unicode-3.0",
+    "## tiny-keccak 2.0.2 — CC0-1.0",
+    "CC0 1.0 Universal",
+    "CC0 imposes no notice-retention requirement",
 )
 DEPENDENCY_REVIEW_WITH_INPUTS = frozenset({
+    "allow-dependencies-licenses",
     "allow-licenses",
     "fail-on-severity",
     "license-check",
@@ -1884,6 +1913,22 @@ def _dependency_review_policy_problems(
                 )
             if len(tokens) != len(allowed):
                 problems.append("dependency-review 的 allow-licenses 含重复许可证")
+    dependency_values = mapping.get("allow-dependencies-licenses")
+    expected_dependencies = set(DEPENDENCY_REVIEW_FIRST_PARTY_PURL_EXCLUSIONS)
+    if not dependency_values:
+        problems.append("dependency-review 缺少第一方 workspace PURL 许可证排除清单")
+    elif len(dependency_values) != 1:
+        problems.append("dependency-review 的 allow-dependencies-licenses 重复")
+    else:
+        dependencies = [token.strip() for token in dependency_values[0].split(",")]
+        if any(not token for token in dependencies):
+            problems.append("dependency-review 的第一方 PURL 清单格式无效")
+        else:
+            actual_dependencies = set(dependencies)
+            if actual_dependencies != expected_dependencies:
+                problems.append("dependency-review 的第一方 workspace PURL 清单必须精确匹配")
+            if len(dependencies) != len(actual_dependencies):
+                problems.append("dependency-review 的第一方 workspace PURL 清单含重复项")
     severity = mapping.get("fail-on-severity")
     if not severity or _unquote_yaml(severity[0]).strip().lower() != "high":
         problems.append("dependency-review 必须保留 fail-on-severity: high")
@@ -1895,6 +1940,29 @@ def _dependency_review_policy_problems(
             and _unquote_yaml(vulnerability_check[0]).strip().lower() != "true"):
         problems.append("dependency-review 不得关闭 vulnerability-check")
     return problems
+
+
+def _third_party_notices_problems(text: str) -> list[str]:
+    missing = [
+        marker for marker in THIRD_PARTY_NOTICES_REQUIRED_TEXT
+        if marker not in text
+    ]
+    if not missing:
+        return []
+    return [
+        f"{THIRD_PARTY_NOTICES_PATH} 缺少必需许可文本："
+        + "、".join(missing)
+    ]
+
+
+def _third_party_notices_self_check() -> None:
+    valid = "\n".join(THIRD_PARTY_NOTICES_REQUIRED_TEXT)
+    if _third_party_notices_problems(valid):
+        raise ValueError("第三方许可 notice 合成正例失败")
+    missing_marker = THIRD_PARTY_NOTICES_REQUIRED_TEXT[-1]
+    incomplete = valid.replace(missing_marker, "")
+    if not _third_party_notices_problems(incomplete):
+        raise ValueError("第三方许可 notice 合成缺失项未检出")
 
 
 def _check_dependency_review_item(
@@ -2032,13 +2100,21 @@ def _dependency_review_problems(workflows: list[str]) -> list[str]:
 
 def _dependency_review_self_check() -> int:
     allowed = ", ".join(DEPENDENCY_REVIEW_ALLOWED_LICENSES)
+    first_party = ", ".join(DEPENDENCY_REVIEW_FIRST_PARTY_PURL_EXCLUSIONS)
     valid_with = (
         f"          allow-licenses: {allowed}\n"
+        f"          allow-dependencies-licenses: {first_party}\n"
         "          fail-on-severity: high\n"
     )
 
     def workflow(with_block: str, *,
-                 uses: str = "actions/dependency-review-action@v5") -> str:
+                 uses: str = "actions/dependency-review-action@v5",
+                 include_first_party: bool = True) -> str:
+        if include_first_party and "allow-dependencies-licenses:" not in with_block:
+            with_block = (
+                with_block
+                + f"          allow-dependencies-licenses: {first_party}\n"
+            )
         return (
             "jobs:\n"
             "  review:\n"
@@ -2054,6 +2130,44 @@ def _dependency_review_self_check() -> int:
 
     checked = 0
     checked += _expect_value(problems(valid_with), 0, "依赖审查合法配置")
+    missing_purl_workflow = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - name: Review\n"
+        "        uses: actions/dependency-review-action@v5\n"
+        "        with:\n"
+        f"          allow-licenses: {allowed}\n"
+        "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([missing_purl_workflow])),
+        1,
+        "依赖审查要求第一方 PURL 排除",
+    )
+    wrong_purl = (
+        "          allow-licenses: " + allowed + "\n"
+        f"          allow-dependencies-licenses: {first_party}, pkg:npm/other\n"
+        "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(problems(wrong_purl), 1, "依赖审查拒绝额外 PURL 排除")
+    duplicate_purl = (
+        "jobs:\n"
+        "  review:\n"
+        "    steps:\n"
+        "      - name: Review\n"
+        "        uses: actions/dependency-review-action@v5\n"
+        "        with:\n"
+        + "          allow-licenses: " + allowed + "\n"
+        + f"          allow-dependencies-licenses: {first_party}\n"
+        + f"          allow-dependencies-licenses: {first_party}\n"
+        + "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([duplicate_purl])),
+        2,
+        "依赖审查拒绝重复 PURL 排除",
+    )
     quoted_with = (
         f'          allow-licenses: "{allowed}" # 已审查\n'
         "          fail-on-severity: high # 保留高危阻断\n"
@@ -2072,7 +2186,7 @@ def _dependency_review_self_check() -> int:
         "  review:\n"
         "    steps:\n"
         "      - uses: actions/dependency-review-action@v5\n"
-        f'        with: {{allow-licenses: "{allowed}", fail-on-severity: high}}\n'
+        f'        with: {{allow-licenses: "{allowed}", allow-dependencies-licenses: "{first_party}", fail-on-severity: high}}\n'
     )
     checked += _expect_value(
         len(_dependency_review_problems([flow])), 0, "依赖审查 flow 映射"
@@ -2083,6 +2197,7 @@ def _dependency_review_self_check() -> int:
         "    steps:\n"
         "      - {uses: actions/dependency-review-action@v5, "
         f'with: {{allow-licenses: "{allowed}", '
+        f'allow-dependencies-licenses: "{first_party}", '
         "fail-on-severity: high}}\n"
     )
     checked += _expect_value(
@@ -2103,6 +2218,7 @@ def _dependency_review_self_check() -> int:
     )
     explicit_keys = (
         f'          ? allow-licenses\n          : "{allowed}"\n'
+        f"          ? allow-dependencies-licenses\n          : {first_party}\n"
         "          ? fail-on-severity\n          : high\n"
         "          ? license-check\n          : true\n"
         "          ? vulnerability-check\n          : true\n"
@@ -2122,12 +2238,23 @@ def _dependency_review_self_check() -> int:
     )
     explicit_checks = (
         f"          allow-licenses: {allowed}\n"
+        f"          allow-dependencies-licenses: {first_party}\n"
         "          fail-on-severity: high\n"
         "          license-check: true\n"
         "          vulnerability-check: true\n"
     )
     checked += _expect_value(
         problems(explicit_checks), 0, "依赖审查显式启用检查"
+    )
+    explicit_purl = (
+        "          allow-licenses: " + allowed + "\n"
+        "          ? allow-dependencies-licenses\n          : " + first_party + "\n"
+        "          fail-on-severity: high\n"
+    )
+    checked += _expect_value(
+        len(_dependency_review_problems([workflow(explicit_purl, include_first_party=False)])),
+        0,
+        "依赖审查显式映射 PURL 清单",
     )
     checked += _expect_value(
         problems("          fail-on-severity: high\n"),
@@ -2240,6 +2367,17 @@ def _dependency_review_self_check() -> int:
     checked += _expect_value(
         problems(
             f"          allow-licenses: {allowed}\n"
+            f"          ? allow-dependencies-licenses\n          : {first_party}\n"
+            "          fail-on-severity: high\n"
+            "          ? allow-dependencies-licenses\n"
+            "          : pkg:npm/other\n"
+        ),
+        2,
+        "依赖审查显式键错误 PURL 清单",
+    )
+    checked += _expect_value(
+        problems(
+            f"          allow-licenses: {allowed}\n"
             "          fail-on-severity: high\n"
             "          ? warn-only\n"
             "          : true\n"
@@ -2278,7 +2416,7 @@ def _dependency_review_self_check() -> int:
         "  review:\n"
         "    steps:\n"
         "      - uses: actions/dependency-review-action@v5\n"
-        f'        with: {{allow-licenses: "{allowed}", '
+        f'        with: {{allow-licenses: "{allowed}", allow-dependencies-licenses: "{first_party}", '
         "fail-on-severity: high, warn-only: true}\n"
     )
     checked += _expect_value(
@@ -2288,7 +2426,7 @@ def _dependency_review_self_check() -> int:
     )
     flow_step_warn_only = workflow(valid_with) + (
         "      - {uses: actions/dependency-review-action@v5, "
-        f'with: {{allow-licenses: "{allowed}", '
+        f'with: {{allow-licenses: "{allowed}", allow-dependencies-licenses: "{first_party}", '
         "fail-on-severity: high, warn-only: true}}\n"
     )
     checked += _expect_value(
@@ -2317,6 +2455,7 @@ def _dependency_review_self_check() -> int:
         "        env:\n"
         f"          allow-licenses: {allowed}\n"
         "        with:\n"
+        f"          allow-dependencies-licenses: {first_party}\n"
         "          fail-on-severity: high\n"
     )
     checked += _expect_value(
@@ -2333,6 +2472,7 @@ def _dependency_review_self_check() -> int:
         "        run: |\n"
         f"          allow-licenses: {allowed}\n"
         "        with:\n"
+        f"          allow-dependencies-licenses: {first_party}\n"
         "          fail-on-severity: high\n"
     )
     checked += _expect_value(
@@ -2387,6 +2527,7 @@ def _dependency_review_self_check() -> int:
         "      - name: Second review\n"
         "        uses: actions/dependency-review-action@v5\n"
         "        with:\n"
+        f"          allow-dependencies-licenses: {first_party}\n"
         "          fail-on-severity: high\n"
     )
     checked += _expect_value(
@@ -3493,6 +3634,13 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
     licenses = _dependency_review_problems(combined)
     if licenses:
         raise ValueError("依赖审查许可证策略不一致：" + "；".join(licenses))
+    try:
+        notices = (ROOT / THIRD_PARTY_NOTICES_PATH).read_text(encoding="utf-8")
+    except OSError:
+        raise ValueError(f"缺少 {THIRD_PARTY_NOTICES_PATH}") from None
+    notice_problems = _third_party_notices_problems(notices)
+    if notice_problems:
+        raise ValueError("第三方许可 notice 不完整：" + "；".join(notice_problems))
     sources: dict[str, str] = {}
     for name in sorted(scripts):
         try:
@@ -3521,6 +3669,7 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
             raise ValueError(f"{relative} 发布工具链边界不一致：" + "；".join(problems))
     matrix_checks = _matrix_self_check()
     _dependency_review_self_check()
+    _third_party_notices_self_check()
     _action_pin_self_check()
     release_checks = _release_toolchain_self_check()
     try:
