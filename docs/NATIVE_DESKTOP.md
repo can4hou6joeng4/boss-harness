@@ -6,6 +6,8 @@ The native desktop migration is an incremental preview. Stage 1 provides the CPU
 
 In `native/desktop/src`, `queue.rs` owns the read-only queue projection and notification validation. The `turn.rs` module parses turn notifications, checks the connection generation and session, preserves terminal states, and coalesces pending events in a bounded queue. Each module includes its domain tests. The host in `main.rs` coordinates the child process, forwards events, and connects UI state to the views.
 
+When a turn starts and finishes before the UI consumes either notification, the queue retains the first terminal status and records that it saw the matching start. This lets the UI display the result immediately. A late error from a different turn cannot displace a pending start. A startup error can still appear without a start notification when no turn is running.
+
 `native/desktop` is the CPUI-based Rust host introduced for the native desktop migration in Issue #5121. It starts the existing Python Harness as a child process and uses the existing JSON-RPC 0.2.0 stdio protocol.
 
 The host launches `python3 -m boss_harness --listen stdio:// --provider none` with `harness/src` on `PYTHONPATH`. Set `BOSS_HARNESS_PYTHON` to select an interpreter, `BOSS_HARNESS_PYTHONPATH` to select an installed package or development source path, and `BOSS_HARNESS_WORKSPACE` to select the workspace passed to the kernel. Relative path overrides resolve from the directory where the desktop process starts. Workspace paths are resolved before process launch and must exist.
