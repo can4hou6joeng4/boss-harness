@@ -1,3 +1,8 @@
+## 0.2.0-rc.1502 - 2026-12-25
+
+- [Issue #5143](https://github.com/can4hou6joeng4/boss-harness/issues/5143) 将 CPUI 回合状态类型、通知解析、事件筛选、状态更新和有界事件合并移至 `native/desktop/src/turn.rs`。原有五项单测随模块迁移，覆盖异常通知、连接代际与会话归属、终态保护、启动失败和事件合并。JSON-RPC 协议、界面文案和运行行为不变。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1502`、Python `0.2.0rc1502`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1501 - 2026-12-24
 
 - CPUI 原生工作台第八阶段（[Issue #5141](https://github.com/can4hou6joeng4/boss-harness/issues/5141)）：新增只读“运行能力”页，手动调用 `config/read` 与 `tool/list`，仅投影线路/模型、受限容量与压缩/审批摘要，以及工具名称、清理后的说明、只读/批准标记和执行模式。丢弃工作区路径、会话标识、凭据、原始响应与 `inputSchema`；结果绑定连接代际和请求 token，旧内核能力缺失显示为不支持，刷新失败保留旧快照并显示错误。不开启设置写入、工具执行、自动轮询或 Electron 默认入口切换。
