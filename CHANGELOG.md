@@ -1,4 +1,7 @@
-## 0.2.0-rc.1500 - 2026-12-24
+## 0.2.0-rc.1501 - 2026-12-24
+
+- CPUI 原生工作台第八阶段（[Issue #5141](https://github.com/can4hou6joeng4/boss-harness/issues/5141)）：新增只读“运行能力”页，手动调用 `config/read` 与 `tool/list`，仅投影线路/模型、受限容量与压缩/审批摘要，以及工具名称、清理后的说明、只读/批准标记和执行模式。丢弃工作区路径、会话标识、凭据、原始响应与 `inputSchema`；结果绑定连接代际和请求 token，旧内核能力缺失显示为不支持，刷新失败保留旧快照并显示错误。不开启设置写入、工具执行、自动轮询或 Electron 默认入口切换。
+- 源码候选为 npm `0.2.0-rc.1501`、Python `0.2.0rc1501`。候选记录不代表已发布。
 
 - CPUI Rust 宿主队列领域模块拆分（[Issue #5137](https://github.com/can4hou6joeng4/boss-harness/issues/5137)）：将队列类型、只读投影与计数校验、通知解析和对应单测从 `main.rs` 移至 `native/desktop/src/queue.rs`；`main.rs` 保留宿主、状态和 UI 接线。RPC wire contract、运行行为、字段白名单和上限不变；本次为源码结构整理，不代表已发布。
 - 源码候选为 npm `0.2.0-rc.1500`、Python `0.2.0rc1500`。候选记录不代表已发布。

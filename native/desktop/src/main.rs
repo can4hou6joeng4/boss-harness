@@ -12,8 +12,12 @@ use std::time::{Duration, Instant};
 use cpui::{App, AppControl, Options, Style, Ui, Waker, Window};
 use serde_json::{Value, json};
 
+mod capability;
 mod queue;
 
+use capability::{
+    CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
+};
 use queue::{
     QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
 };
@@ -102,6 +106,37 @@ enum QueueState {
 enum QueueView {
     History,
     Queue,
+    Capabilities,
+}
+
+fn capability_snapshot(
+    config: Result<ConfigSummary, CapabilityRpcError>,
+    tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
+) -> Result<CapabilitySnapshot, String> {
+    let (config, tools) = match (config, tools) {
+        (Err(CapabilityRpcError::Failed(_)), Err(CapabilityRpcError::Failed(_))) => {
+            return Err("配置与工具读取失败".into());
+        }
+        (Err(CapabilityRpcError::Failed(_)), _) => return Err("配置读取失败".into()),
+        (_, Err(CapabilityRpcError::Failed(_))) => return Err("工具清单读取失败".into()),
+        (config, tools) => (config, tools),
+    };
+    let (config, config_unsupported) = match config {
+        Ok(config) => (Some(config), false),
+        Err(CapabilityRpcError::Unsupported) => (None, true),
+        Err(CapabilityRpcError::Failed(_)) => unreachable!("failed config handled above"),
+    };
+    let (tools, tools_unsupported) = match tools {
+        Ok(tools) => (Some(tools), false),
+        Err(CapabilityRpcError::Unsupported) => (None, true),
+        Err(CapabilityRpcError::Failed(_)) => unreachable!("failed tools handled above"),
+    };
+    Ok(CapabilitySnapshot {
+        config,
+        config_unsupported,
+        tools,
+        tools_unsupported,
+    })
 }
 
 fn parse_turn_status_notification(frame: &Value) -> Option<TurnStatusEvent> {
@@ -329,6 +364,9 @@ enum WorkerCommand {
     UnwatchQueue {
         request_id: u64,
     },
+    ReadCapabilities {
+        request_id: u64,
+    },
     Shutdown,
 }
 
@@ -360,6 +398,26 @@ enum UiEvent {
         request_id: u64,
         result: Result<QueueSnapshot, String>,
     },
+    Capabilities {
+        generation: u64,
+        request_id: u64,
+        config: Result<ConfigSummary, CapabilityRpcError>,
+        tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CapabilityRpcError {
+    Unsupported,
+    Failed(String),
+}
+
+fn capability_request_error(error: String) -> CapabilityRpcError {
+    if error.contains("-32601") {
+        CapabilityRpcError::Unsupported
+    } else {
+        CapabilityRpcError::Failed(error)
+    }
 }
 
 struct HarnessProcess {
@@ -868,7 +926,9 @@ impl HarnessProcess {
             }
         };
         response_result(frame, id).map_err(|error| {
-            if error == "rpc error" {
+            if error.starts_with("rpc error: -32601") {
+                format!("Harness {method} 请求失败（-32601）")
+            } else if error.starts_with("rpc error:") {
                 format!("Harness {method} 请求失败")
             } else {
                 error.to_owned()
@@ -904,6 +964,23 @@ impl HarnessProcess {
     fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
         let response = self.request("queue/list", json!({"threadId":thread_id}))?;
         parse_queue_snapshot(&response)
+    }
+
+    fn read_capabilities(
+        &mut self,
+    ) -> (
+        Result<ConfigSummary, CapabilityRpcError>,
+        Result<Vec<ToolSummary>, CapabilityRpcError>,
+    ) {
+        let config = self
+            .request("config/read", json!({}))
+            .map_err(capability_request_error)
+            .and_then(|response| parse_config(&response).map_err(CapabilityRpcError::Failed));
+        let tools = self
+            .request("tool/list", json!({}))
+            .map_err(capability_request_error)
+            .and_then(|response| parse_tools(&response).map_err(CapabilityRpcError::Failed));
+        (config, tools)
     }
 
     fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
@@ -1350,7 +1427,14 @@ fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
     }
     match (frame.get("result"), frame.get("error")) {
         (Some(result), None) => Ok(result.clone()),
-        (None, Some(_)) => Err("rpc error"),
+        (None, Some(error)) => {
+            let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
+            if code == -32601 {
+                Err("rpc error: -32601 method not found")
+            } else {
+                Err("rpc error")
+            }
+        }
         _ => Err("Harness 返回无效 JSON-RPC 响应"),
     }
 }
@@ -1776,6 +1860,20 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadCapabilities { request_id } => {
+                if let Some(child) = process.as_mut() {
+                    let (config, tools) = child.read_capabilities();
+                    let _ = events.send(UiEvent::Capabilities {
+                        generation,
+                        request_id,
+                        config,
+                        tools,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::UnwatchQueue { request_id } => {
                 if let Some(child) = process.as_mut() {
                     child.watch_queue(None, request_id);
@@ -1887,6 +1985,178 @@ fn render_queue_panel(ui: &mut Ui<'_>, queue_state: &QueueState, retry: &mut boo
     }
 }
 
+fn render_capabilities_panel(ui: &mut Ui<'_>, state: &CapabilityState, refresh: &mut bool) {
+    let refreshing = matches!(
+        state,
+        CapabilityState::Loaded {
+            refreshing: true,
+            ..
+        }
+    );
+    if ui
+        .button("刷新运行能力")
+        .aria_label("刷新运行能力")
+        .loading(refreshing)
+        .clicked()
+        && !refreshing
+    {
+        *refresh = true;
+    }
+    match state {
+        CapabilityState::Idle => {
+            ui.text("读取本机配置与工具清单");
+        }
+        CapabilityState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取运行能力…");
+            });
+        }
+        CapabilityState::Failed(message) => {
+            ui.alert(message).danger().title("读取运行能力失败");
+            if ui.button("重试").aria_label("重试读取运行能力").clicked() {
+                *refresh = true;
+            }
+        }
+        CapabilityState::Loaded {
+            snapshot,
+            refreshing,
+            error,
+        } => {
+            if *refreshing {
+                ui.text("正在更新运行能力…");
+            }
+            if let Some(message) = error {
+                ui.alert(message).danger().title("更新失败，显示上次读取");
+            }
+            ui.scroll().w_fill().h_fill().gap(10).children(|ui| {
+                match (&snapshot.config, snapshot.config_unsupported) {
+                    (Some(config), _) => {
+                        render_config_summary(ui, config);
+                    }
+                    (None, true) => {
+                        ui.text("当前内核不支持配置读取");
+                    }
+                    (None, false) => {
+                        ui.text("配置读取不可用");
+                    }
+                }
+                ui.separator();
+                match (&snapshot.tools, snapshot.tools_unsupported) {
+                    (Some(tools), _) if tools.is_empty() => {
+                        ui.text("内核未声明可用工具");
+                    }
+                    (Some(tools), _) => {
+                        for tool in tools {
+                            ui.key(tool.name.clone(), |ui| {
+                                ui.text(format!("{} · {}", tool.name, tool.access_label()));
+                                if !tool.description.is_empty() {
+                                    ui.text(&tool.description);
+                                }
+                                if let Some(mode) = &tool.execution_mode {
+                                    ui.text(if mode == "sequential" {
+                                        "串行"
+                                    } else {
+                                        "并行"
+                                    });
+                                }
+                            });
+                        }
+                    }
+                    (None, true) => {
+                        ui.text("当前内核不支持工具清单");
+                    }
+                    (None, false) => {
+                        ui.text("工具清单读取不可用");
+                    }
+                }
+            });
+        }
+    }
+}
+
+impl ToolSummary {
+    fn access_label(&self) -> &'static str {
+        if self.requires_approval {
+            "需要批准"
+        } else if self.read_only {
+            "只读"
+        } else {
+            "无需批准"
+        }
+    }
+}
+
+fn render_config_summary(ui: &mut Ui<'_>, config: &ConfigSummary) {
+    if let Some(provider) = &config.provider {
+        ui.text(format!("线路：{provider}"));
+    }
+    if let Some(model) = &config.model {
+        ui.text(format!("模型：{model}"));
+    }
+    if let Some(disabled) = config.model_calls_disabled {
+        ui.text(if disabled {
+            "模型调用：进程已禁用"
+        } else {
+            "模型调用：未由进程禁用"
+        });
+    }
+    if let Some(value) = config.parallel_threads {
+        ui.text(format!("并发会话：{value}"));
+    }
+    if let Some(value) = config.max_retained_turns {
+        ui.text(format!("保留回合：{value}"));
+    }
+    if let Some(value) = config.max_model_requests {
+        ui.text(format!("并发模型请求：{value}"));
+    }
+    if let Some(value) = config.context_window {
+        ui.text(format!("上下文窗口：{value}"));
+    }
+    if let Some(value) = config.max_output_tokens {
+        ui.text(format!("最大输出 token：{value}"));
+    }
+    if config.capacity_is_estimate == Some(true) {
+        ui.text("模型容量为估算值");
+    }
+    if !config.reasoning_efforts.is_empty() {
+        ui.text(format!("推理档位：{}", config.reasoning_efforts.join("、")));
+    }
+    if let Some(enabled) = config.compaction_enabled {
+        let label = if enabled { "启用" } else { "关闭" };
+        let trigger = config
+            .compaction_trigger_percent
+            .map(|value| format!(" · 触发 {value}%"))
+            .unwrap_or_default();
+        let keep = config
+            .compaction_keep_recent_tokens
+            .map(|value| format!(" · 保留 {value} token"))
+            .unwrap_or_default();
+        ui.text(format!("自动压缩：{label}{trigger}{keep}"));
+    }
+    if let Some(source) = &config.compaction_source {
+        let label = match source.as_str() {
+            "environment" => "环境",
+            "stored" => "已保存",
+            "default" => "默认",
+            _ => "显式配置",
+        };
+        ui.text(format!("压缩策略来源：{label}"));
+    }
+    if let Some(policy) = &config.approval_policy {
+        let label = if policy == "each-consequential-call" {
+            "每次重要调用"
+        } else {
+            "其他策略"
+        };
+        let timeout = config
+            .approval_timeout_seconds
+            .map(|value| format!(" · {value} 秒超时"))
+            .unwrap_or_default();
+        ui.text(format!("审批策略：{label}{timeout}"));
+    }
+}
+
 fn item_preview(input: &str) -> String {
     const PREVIEW_CHARS: usize = 160;
     let mut preview: String = input.chars().take(PREVIEW_CHARS).collect();
@@ -1973,6 +2243,8 @@ struct NativeApp {
     queue_state: QueueState,
     queue_view: QueueView,
     queue_request_id: u64,
+    capability_state: CapabilityState,
+    capability_request_id: u64,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -1997,6 +2269,8 @@ impl NativeApp {
             queue_state: QueueState::Idle,
             queue_view: QueueView::History,
             queue_request_id: 0,
+            capability_state: CapabilityState::Idle,
+            capability_request_id: 0,
             worker: Some(worker),
         }
     }
@@ -2024,9 +2298,11 @@ impl App for NativeApp {
                     ) {
                         self.request_id = self.request_id.wrapping_add(1);
                         self.queue_request_id = self.queue_request_id.wrapping_add(1);
+                        self.capability_request_id = self.capability_request_id.wrapping_add(1);
                         self.selected_thread = None;
                         self.detail = DetailState::Idle;
                         self.queue_state = QueueState::Idle;
+                        self.capability_state = CapabilityState::Idle;
                         self.turn_states.clear();
                         let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
                             request_id: self.queue_request_id,
@@ -2046,9 +2322,11 @@ impl App for NativeApp {
                     if selection_missing {
                         self.request_id = self.request_id.wrapping_add(1);
                         self.queue_request_id = self.queue_request_id.wrapping_add(1);
+                        self.capability_request_id = self.capability_request_id.wrapping_add(1);
                         self.selected_thread = None;
                         self.detail = DetailState::Idle;
                         self.queue_state = QueueState::Idle;
+                        self.capability_state = CapabilityState::Idle;
                         let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
                             request_id: self.queue_request_id,
                         });
@@ -2158,6 +2436,45 @@ impl App for NativeApp {
                         }
                     };
                 }
+                UiEvent::Capabilities {
+                    generation,
+                    request_id,
+                    config,
+                    tools,
+                } => {
+                    if !accepts_event(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.capability_request_id,
+                    ) {
+                        continue;
+                    }
+                    match capability_snapshot(config, tools) {
+                        Ok(snapshot) => {
+                            self.capability_state = CapabilityState::Loaded {
+                                snapshot,
+                                refreshing: false,
+                                error: None,
+                            };
+                        }
+                        Err(error) => {
+                            self.capability_state = match std::mem::replace(
+                                &mut self.capability_state,
+                                CapabilityState::Idle,
+                            ) {
+                                CapabilityState::Loaded { snapshot, .. } => {
+                                    CapabilityState::Loaded {
+                                        snapshot,
+                                        refreshing: false,
+                                        error: Some(error),
+                                    }
+                                }
+                                _ => CapabilityState::Failed(error),
+                            };
+                        }
+                    }
+                }
             }
         }
         if self
@@ -2173,6 +2490,7 @@ impl App for NativeApp {
         let mut selected = None;
         let mut load_more = None;
         let mut retry_queue = false;
+        let mut refresh_capabilities = false;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -2209,6 +2527,7 @@ impl App for NativeApp {
                                     let tabs = [
                                         (QueueView::History, "会话历史"),
                                         (QueueView::Queue, "待处理队列"),
+                                        (QueueView::Capabilities, "运行能力"),
                                     ];
                                     ui.tabs(&mut self.queue_view, &tabs).line();
                                     match self.queue_view {
@@ -2224,6 +2543,11 @@ impl App for NativeApp {
                                             ui,
                                             &self.queue_state,
                                             &mut retry_queue,
+                                        ),
+                                        QueueView::Capabilities => render_capabilities_panel(
+                                            ui,
+                                            &self.capability_state,
+                                            &mut refresh_capabilities,
                                         ),
                                     }
                                 });
@@ -2244,6 +2568,7 @@ impl App for NativeApp {
                                 let tabs = [
                                     (QueueView::History, "会话历史"),
                                     (QueueView::Queue, "待处理队列"),
+                                    (QueueView::Capabilities, "运行能力"),
                                 ];
                                 ui.tabs(&mut self.queue_view, &tabs).line();
                                 match self.queue_view {
@@ -2258,6 +2583,11 @@ impl App for NativeApp {
                                     QueueView::Queue => {
                                         render_queue_panel(ui, &self.queue_state, &mut retry_queue)
                                     }
+                                    QueueView::Capabilities => render_capabilities_panel(
+                                        ui,
+                                        &self.capability_state,
+                                        &mut refresh_capabilities,
+                                    ),
                                 }
                             });
                         }
@@ -2267,6 +2597,7 @@ impl App for NativeApp {
                             let tabs = [
                                 (QueueView::History, "会话历史"),
                                 (QueueView::Queue, "待处理队列"),
+                                (QueueView::Capabilities, "运行能力"),
                             ];
                             ui.tabs(&mut self.queue_view, &tabs).line();
                             match self.queue_view {
@@ -2281,6 +2612,11 @@ impl App for NativeApp {
                                 QueueView::Queue => {
                                     render_queue_panel(ui, &self.queue_state, &mut retry_queue)
                                 }
+                                QueueView::Capabilities => render_capabilities_panel(
+                                    ui,
+                                    &self.capability_state,
+                                    &mut refresh_capabilities,
+                                ),
                             }
                         });
                     }
@@ -2303,6 +2639,11 @@ impl App for NativeApp {
             }
         });
         let selection_changed = selected.is_some();
+        if matches!(self.queue_view, QueueView::Capabilities)
+            && matches!(self.capability_state, CapabilityState::Idle)
+        {
+            refresh_capabilities = true;
+        }
         if let Some(thread_id) = selected {
             self.request_id = self.request_id.wrapping_add(1);
             self.queue_request_id = self.queue_request_id.wrapping_add(1);
@@ -2344,6 +2685,36 @@ impl App for NativeApp {
                 {
                     self.queue_state = QueueState::Failed;
                 }
+            }
+        }
+        if refresh_capabilities {
+            self.capability_request_id = self.capability_request_id.wrapping_add(1);
+            let request_id = self.capability_request_id;
+            let previous = std::mem::replace(&mut self.capability_state, CapabilityState::Loading);
+            self.capability_state = match previous {
+                CapabilityState::Loaded {
+                    snapshot, error, ..
+                } => CapabilityState::Loaded {
+                    snapshot,
+                    refreshing: true,
+                    error,
+                },
+                _ => CapabilityState::Loading,
+            };
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadCapabilities { request_id })
+                .is_err()
+            {
+                self.capability_state =
+                    match std::mem::replace(&mut self.capability_state, CapabilityState::Idle) {
+                        CapabilityState::Loaded { snapshot, .. } => CapabilityState::Loaded {
+                            snapshot,
+                            refreshing: false,
+                            error: Some("能力读取繁忙，请稍后重试".into()),
+                        },
+                        _ => CapabilityState::Failed("能力读取繁忙，请稍后重试".into()),
+                    };
             }
         }
         if let Some((thread_id, snapshot_id, cursor)) = load_more {
@@ -2390,6 +2761,79 @@ fn main() -> Result<(), cpui::Error> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    fn test_config_summary() -> ConfigSummary {
+        ConfigSummary {
+            provider: None,
+            model: None,
+            model_calls_disabled: None,
+            parallel_threads: None,
+            max_retained_turns: None,
+            max_model_requests: None,
+            max_output_tokens: None,
+            context_window: None,
+            capacity_is_estimate: None,
+            reasoning_efforts: Vec::new(),
+            compaction_enabled: None,
+            compaction_trigger_percent: None,
+            compaction_keep_recent_tokens: None,
+            compaction_source: None,
+            approval_policy: None,
+            approval_timeout_seconds: None,
+        }
+    }
+
+    #[test]
+    fn capability_snapshot_accepts_supported_and_unsupported_reads() {
+        let snapshot = capability_snapshot(Err(CapabilityRpcError::Unsupported), Ok(Vec::new()))
+            .expect("unsupported config is representable");
+        assert!(snapshot.config.is_none());
+        assert!(snapshot.config_unsupported);
+        assert_eq!(snapshot.tools, Some(Vec::new()));
+        assert!(!snapshot.tools_unsupported);
+
+        let snapshot = capability_snapshot(
+            Ok(test_config_summary()),
+            Err(CapabilityRpcError::Unsupported),
+        )
+        .expect("unsupported tools are representable");
+        assert!(snapshot.config.is_some());
+        assert!(!snapshot.config_unsupported);
+        assert!(snapshot.tools.is_none());
+        assert!(snapshot.tools_unsupported);
+
+        let snapshot = capability_snapshot(Ok(test_config_summary()), Ok(Vec::new()))
+            .expect("supported reads are representable");
+        assert!(snapshot.config.is_some());
+        assert_eq!(snapshot.tools, Some(Vec::new()));
+    }
+
+    #[test]
+    fn capability_snapshot_rejects_failed_reads_without_echoing_rpc_errors() {
+        let secret = "rpc error payload with a private path";
+        let cases = [
+            (
+                Err(CapabilityRpcError::Failed(secret.into())),
+                Ok(Vec::new()),
+                "配置读取失败",
+            ),
+            (
+                Ok(test_config_summary()),
+                Err(CapabilityRpcError::Failed(secret.into())),
+                "工具清单读取失败",
+            ),
+            (
+                Err(CapabilityRpcError::Failed(secret.into())),
+                Err(CapabilityRpcError::Failed(secret.into())),
+                "配置与工具读取失败",
+            ),
+        ];
+        for (config, tools, expected) in cases {
+            let error = capability_snapshot(config, tools).expect_err("failed read rejected");
+            assert_eq!(error, expected);
+            assert!(!error.contains(secret));
+        }
+    }
 
     fn launch_env(entries: &[(&str, &str)]) -> HashMap<OsString, OsString> {
         entries
