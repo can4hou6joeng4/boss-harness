@@ -1,4 +1,7 @@
-## 0.2.0-rc.1499 - 2026-12-24
+## 0.2.0-rc.1500 - 2026-12-24
+
+- CPUI Rust 宿主队列领域模块拆分（[Issue #5137](https://github.com/can4hou6joeng4/boss-harness/issues/5137)）：将队列类型、只读投影与计数校验、通知解析和对应单测从 `main.rs` 移至 `native/desktop/src/queue.rs`；`main.rs` 保留宿主、状态和 UI 接线。RPC wire contract、运行行为、字段白名单和上限不变；本次为源码结构整理，不代表已发布。
+- 源码候选为 npm `0.2.0-rc.1500`、Python `0.2.0rc1500`。候选记录不代表已发布。
 
 - CPUI Harness 子进程环境隔离（[Issue #5134](https://github.com/can4hou6joeng4/boss-harness/issues/5134)）：Rust 宿主启动前快照并校验 `BOSS_HARNESS_PYTHON`、`BOSS_HARNESS_PYTHONPATH`、`BOSS_HARNESS_WORKSPACE`，相对目录按桌面进程启动目录解析；以 `env_clear()` 清除继承环境后，仅传递 Python 必需设置、经过滤的平台运行变量、有效 CA bundle 覆盖，以及明确保留的 Harness 状态目录和业务 CLI 路径配置。PATH 只保留现存绝对目录，排除启动目录、项目/工作区路径和 Unix 上组/其他用户可写目录；裸 Python 命令先解析为绝对可执行路径，Windows 默认兼容 `python.exe` / `python3.exe`。Provider/API 凭据、代理、Codex 与 Python 注入变量不传给子进程；错误文案不包含环境变量值或路径。当前预览仍使用 `--provider none`，该选项不禁止招聘 CLI 被调用。Electron 环境行为不变。
 - 源码候选为 npm `0.2.0-rc.1499`、Python `0.2.0rc1499`。候选记录不代表已发布。
