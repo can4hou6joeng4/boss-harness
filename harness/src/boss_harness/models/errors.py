@@ -28,6 +28,10 @@ _TRANSIENT_STATUSES = frozenset({408, 409, 500, 502, 503, 504})
 #: 诊断保持未知，但自动重试沿用包含 429 的既有状态集合。
 _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES = _TRANSIENT_STATUSES | {529}
 ANTHROPIC_RETRYABLE_STATUSES = _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES | {429}
+#: 两条线路自动重试共用的唯一权威状态集合（408/409/429/500/502/503/504/529）。
+#: 529 overloaded 对 OpenAI 兼容网关同样按瞬时处理；公开诊断口径不变——OpenAI 侧
+#: 529 与裸 429 仍返回 retryable=None（可能只是限流或额度耗尽），仅自动重试按可重试。
+RETRYABLE_STATUSES = ANTHROPIC_RETRYABLE_STATUSES
 _ANTHROPIC_PROMPT_LIMIT = re.compile(
     r"prompt is too long:\s*([0-9]+) tokens\s*>\s*([0-9]+) maximum\.?",
     re.IGNORECASE,
