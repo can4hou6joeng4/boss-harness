@@ -1,3 +1,10 @@
+## 0.2.0-rc.1492 - 2026-12-24
+
+- 导出写入错误按 errno 白名单过滤（[Issue #5084](https://github.com/can4hou6joeng4/boss-harness/issues/5084)）：`apps/desktop/src/main/exportErrors.ts` 的 `sessionExportWriteError` 此前对任意非空字符串 `code` 原样插值进 UI，与文件头注释「主进程不回显路径；只保留 errno」承诺的边界不一致；当前 `code` 通常来自 Node fs 错误 errno，暂无实际泄漏，但若上游（内核 RPC 消息、其他写入路径）传入非预期字符串会不经检查直接进 UI。现新增 `EXPORT_ERROR_CODES` 集合（`ENOSPC`、`EDQUOT`、`EACCES`、`EPERM`、`EROFS`、`EMFILE`、`ENFILE`、`ENOTDIR`、`ENOENT`，与内核 `harness/src/boss_harness/rpc.py` 的 `_OS_ERROR_REASONS` 口径对齐并覆盖 Node fs 常见写入 errno），分支改为仅当 `code` 属于白名单时才插值，白名单外 `code`（含自定义字符串、小写、非字符串）一律走通用文案「无法写入所选文件，请换一个位置重试」；`symlink` / `targetChanged` / 通用兜底分支保持不变。
+- 守卫：`scripts/check_export_write.py` 的 `ERROR_FRAGMENTS` 固定 `EXPORT_ERROR_CODES` 集合定义（含九个 errno 名与 `Set` 构造）、白名单条件分支与通用兜底文案，新增 `ERRORS_DRIVER` 行为检查覆盖 18 种场景（九个白名单 errno 正确插值、未知 `EVIL`、小写 `eacces`、空串、非字符串 `42`、`symlink` / `targetChanged` 消息、`null`、字符串 error、无 `code`），反向断言白名单外 `code` 不得回显到 UI，总项数 62 → 95；`npx tsc --noEmit -p apps/desktop/tsconfig.json` 通过。
+- 验证：`check_export_write.py`（95 项）、`check_export_dialog.py`、`check_quit_close.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `npm ci` 后 `npm run typecheck`；完整 `npm run check`、`npm run build` 与真实 Electron / 招聘平台验收交由本 PR 最新 head 的 GitHub CI 与人工验收。
+- 源码候选更新为 npm `0.2.0-rc.1492` 与 Python `0.2.0rc1492`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1490 - 2026-12-24
 
 - 可重试状态集合归一权威定义（[Issue #5082](https://github.com/can4hou6joeng4/boss-harness/issues/5082)）：`harness/src/boss_harness/models/openai_responses.py` 此前本地定义 `_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})`，与 `errors.py` 的共享集合重复且已漂移（缺 529，历史上 529 只补了 Anthropic 一侧，见 #4839）。现在 `errors.py` 在既有 `ANTHROPIC_RETRYABLE_STATUSES` 基础上新增两条线路自动重试共用的唯一权威导出 `RETRYABLE_STATUSES`（408/409/429/500/502/503/504/529），OpenAI Responses 线路删除本地集合改为导入复用；OpenAI 兼容网关返回的 529 overloaded 与 Anthropic 侧一致按瞬时自动重试，公开诊断口径不变——OpenAI 侧 529 与裸 429 的 `errorInfo.retryable` 仍为未知（可能只是限流或额度耗尽），「诊断未知 + 自动重试按可重试」的差异已在 `errors.py` 注释显式说明。Anthropic 线路、退避与预算逻辑不变。
