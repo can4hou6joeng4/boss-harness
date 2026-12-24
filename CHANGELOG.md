@@ -1,3 +1,10 @@
+## 0.2.0-rc.1492 - 2026-12-24
+
+- 导出写入错误按 errno 白名单过滤（[Issue #5084](https://github.com/can4hou6joeng4/boss-harness/issues/5084)）：`apps/desktop/src/main/exportErrors.ts` 的 `sessionExportWriteError` 此前对任意非空字符串 `code` 原样插值进 UI，与文件头注释「主进程不回显路径；只保留 errno」承诺的边界不一致；当前 `code` 通常来自 Node fs 错误 errno，暂无实际泄漏，但若上游（内核 RPC 消息、其他写入路径）传入非预期字符串会不经检查直接进 UI。现新增 `EXPORT_ERROR_CODES` 集合（`ENOSPC`、`EDQUOT`、`EACCES`、`EPERM`、`EROFS`、`EMFILE`、`ENFILE`、`ENOTDIR`、`ENOENT`，与内核 `harness/src/boss_harness/rpc.py` 的 `_OS_ERROR_REASONS` 口径对齐并覆盖 Node fs 常见写入 errno），分支改为仅当 `code` 属于白名单时才插值，白名单外 `code`（含自定义字符串、小写、非字符串）一律走通用文案「无法写入所选文件，请换一个位置重试」；`symlink` / `targetChanged` / 通用兜底分支保持不变。
+- 守卫：`scripts/check_export_write.py` 的 `ERROR_FRAGMENTS` 固定 `EXPORT_ERROR_CODES` 集合定义（含九个 errno 名与 `Set` 构造）、白名单条件分支与通用兜底文案，新增 `ERRORS_DRIVER` 行为检查覆盖 18 种场景（九个白名单 errno 正确插值、未知 `EVIL`、小写 `eacces`、空串、非字符串 `42`、`symlink` / `targetChanged` 消息、`null`、字符串 error、无 `code`），反向断言白名单外 `code` 不得回显到 UI，总项数 62 → 95；`npx tsc --noEmit -p apps/desktop/tsconfig.json` 通过。
+- 验证：`check_export_write.py`（95 项）、`check_export_dialog.py`、`check_quit_close.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `npm ci` 后 `npm run typecheck`；完整 `npm run check`、`npm run build` 与真实 Electron / 招聘平台验收交由本 PR 最新 head 的 GitHub CI 与人工验收。
+- 源码候选更新为 npm `0.2.0-rc.1492` 与 Python `0.2.0rc1492`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1491 - 2026-12-24
 
 - 检查脚本并行化执行（[Issue #5024](https://github.com/can4hou6joeng4/boss-harness/issues/5024)）：`.github/workflows/build.yml` 的 build 作业（202 个脚本步骤）与 python-matrix 每腿（209 个脚本步骤）不再逐条串行 `run: python scripts/check_X.py`，改由新增的 `scripts/run_checks_parallel.py` 按新清单 `scripts/check_manifest.txt`（377 行，逐行保留原 `Verify <步骤名>` 前缀）以 4 路并发调度；每脚本独立进程、stdout/stderr 实时透传，GitHub Actions 下用 `::group::<步骤名>` 折叠分组。元检查（`check_versions.py`、`check_protocol.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`）与矩阵 16 个 `MATRIX_REQUIRED_CHECKS` 保留串行前置；runner 步骤统一设 `PYTHONDONTWRITEBYTECODE=1` 消除并发 import 写 `__pycache__` 的共享点。

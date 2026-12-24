@@ -54,7 +54,20 @@ WRITE_FRAGMENTS = (
     "await temporary.handle.close().catch(() => {});",
 )
 ERROR_FRAGMENTS = (
-    'if (typeof value?.code === "string" && value.code) return `无法写入所选文件（${value.code}），请换一个位置重试`;',
+    "const EXPORT_ERROR_CODES = new Set([",
+    '  "ENOSPC",',
+    '  "EDQUOT",',
+    '  "EACCES",',
+    '  "EPERM",',
+    '  "EROFS",',
+    '  "EMFILE",',
+    '  "ENFILE",',
+    '  "ENOTDIR",',
+    '  "ENOENT",',
+    "]);",
+    'if (typeof value?.code === "string" && EXPORT_ERROR_CODES.has(value.code)) {',
+    "return `无法写入所选文件（${value.code}），请换一个位置重试`;",
+    "}",
     'if (value?.message === "symlink") return "所选路径是符号链接，请换一个普通文件位置重试";',
     'if (value?.message === "targetChanged") return "所选文件在保存期间发生变化，请确认后重试";',
     'return "无法写入所选文件，请换一个位置重试";',
@@ -128,6 +141,33 @@ for (const [scenario, failAt, failCleanup] of scenarios) {
 console.log(JSON.stringify(results));
 """
 
+ERRORS_DRIVER = """\
+import { sessionExportWriteError } from "./exportErrors.ts";
+
+const cases = [
+  ["ENOSPC", { code: "ENOSPC" }],
+  ["EDQUOT", { code: "EDQUOT" }],
+  ["EACCES", { code: "EACCES" }],
+  ["EPERM", { code: "EPERM" }],
+  ["EROFS", { code: "EROFS" }],
+  ["EMFILE", { code: "EMFILE" }],
+  ["ENFILE", { code: "ENFILE" }],
+  ["ENOTDIR", { code: "ENOTDIR" }],
+  ["ENOENT", { code: "ENOENT" }],
+  ["unknownCode", { code: "EVIL" }],
+  ["lowercaseCode", { code: "eacces" }],
+  ["emptyCode", { code: "" }],
+  ["nonStringCode", { code: 42 }],
+  ["symlinkMessage", { message: "symlink" }],
+  ["targetChangedMessage", { message: "targetChanged" }],
+  ["null", null],
+  ["stringError", "raw string"],
+  ["noCode", {}],
+];
+const results = cases.map(([label, value]) => [label, sessionExportWriteError(value)]);
+console.log(JSON.stringify(results));
+"""
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -148,6 +188,48 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
             raise ValueError(f"{label} 缺少或首次出现顺序变化：{fragment}")
         position = index
     return len(fragments)
+
+
+def _check_error_behaviors() -> int:
+    with tempfile.TemporaryDirectory(prefix="boss-export-errors-") as folder:
+        base = Path(folder)
+        (base / "exportErrors.ts").write_text(_read(ERRORS), encoding="utf-8")
+        (base / "errors-driver.ts").write_text(ERRORS_DRIVER, encoding="utf-8")
+        completed = subprocess.run(
+            ["node", "errors-driver.ts"], cwd=base, capture_output=True, text=True, timeout=30, check=False
+        )
+    if completed.returncode != 0:
+        raise ValueError(f"导出提示文案行为检查失败：{completed.stderr.strip()}")
+    try:
+        actual = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError("导出提示文案行为检查输出格式错误") from error
+    generic = "无法写入所选文件，请换一个位置重试"
+    expected: dict[str, str] = {}
+    for code in ("ENOSPC", "EDQUOT", "EACCES", "EPERM", "EROFS", "EMFILE", "ENFILE", "ENOTDIR", "ENOENT"):
+        expected[code] = f"无法写入所选文件（{code}），请换一个位置重试"
+    expected["unknownCode"] = generic
+    expected["lowercaseCode"] = generic
+    expected["emptyCode"] = generic
+    expected["nonStringCode"] = generic
+    expected["symlinkMessage"] = "所选路径是符号链接，请换一个普通文件位置重试"
+    expected["targetChangedMessage"] = "所选文件在保存期间发生变化，请确认后重试"
+    expected["null"] = generic
+    expected["stringError"] = generic
+    expected["noCode"] = generic
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        raise ValueError("导出提示文案行为检查场景数量不符")
+    for label, message in actual:
+        if label not in expected:
+            raise ValueError(f"导出提示文案行为出现未知场景：{label}")
+        if message != expected[label]:
+            raise ValueError(f"导出提示文案行为不符 {label}：期望 {expected[label]!r}，实际 {message!r}")
+    # 白名单外任何 code 都不得回显到 UI 文案。
+    for label, message in actual:
+        if label in ("unknownCode", "lowercaseCode", "emptyCode", "nonStringCode"):
+            if "EVIL" in message or "eacces" in message or "42" in message:
+                raise ValueError(f"导出提示文案行为 {label} 把非白名单 code 回显到 UI：{message!r}")
+    return len(expected)
 
 
 def _check_behaviors() -> int:
@@ -222,7 +304,7 @@ def check_export_write() -> int:
         raise ValueError(f"{WRITE} 的原子替换不得声称沿用旧权限")
     if "fileName: choice.filePath" in harness:
         raise ValueError(f"{HARNESS} 的导出回执不得回显完整路径")
-    return checked + _check_behaviors() + 1
+    return checked + _check_behaviors() + _check_error_behaviors() + 1
 
 
 def main() -> int:
