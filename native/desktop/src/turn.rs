@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde_json::Value;
 
-use crate::{ThreadRow, valid_display_text};
+use crate::valid_display_text;
 
 const TURN_EVENT_QUEUE_CAPACITY: usize = 32;
 
@@ -126,20 +126,35 @@ pub(super) fn apply_turn_status(states: &mut HashMap<String, TurnState>, event: 
     }
 }
 
-pub(super) fn accepts_turn_event(
+pub(super) fn accepts_turn_event_where(
     event_generation: u64,
     current_generation: u64,
-    threads: &[ThreadRow],
+    known_thread: impl FnOnce(&str) -> bool,
     current: Option<&TurnState>,
     event: &TurnStatusEvent,
 ) -> bool {
-    if event_generation != current_generation
-        || !threads.iter().any(|thread| thread.id == event.thread_id)
-    {
+    if event_generation != current_generation || !known_thread(&event.thread_id) {
         return false;
     }
     current.is_some_and(|state| state.turn_id == event.turn_id)
         || event.can_start_turn(current.map(|state| state.status))
+}
+
+#[cfg(test)]
+pub(super) fn accepts_turn_event(
+    event_generation: u64,
+    current_generation: u64,
+    threads: &[crate::ThreadRow],
+    current: Option<&TurnState>,
+    event: &TurnStatusEvent,
+) -> bool {
+    accepts_turn_event_where(
+        event_generation,
+        current_generation,
+        |thread_id| threads.iter().any(|thread| thread.id == thread_id),
+        current,
+        event,
+    )
 }
 
 pub(super) fn enqueue_turn_event(events: &mut VecDeque<TurnStatusEvent>, event: TurnStatusEvent) {
@@ -169,6 +184,7 @@ pub(super) fn enqueue_turn_event(events: &mut VecDeque<TurnStatusEvent>, event: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ThreadRow;
     use serde_json::json;
 
     #[test]

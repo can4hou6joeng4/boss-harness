@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 #[cfg(windows)]
@@ -24,7 +24,7 @@ use queue::{
     QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
 };
 use turn::{
-    TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event, apply_turn_status,
+    TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event_where, apply_turn_status,
     enqueue_turn_event, parse_turn_status_notification,
 };
 
@@ -42,11 +42,13 @@ const DETAIL_PAGE_SIZE: usize = 20;
 const MAX_SNAPSHOT_ITEMS: usize = 1_000_000;
 const MAX_CURSOR_CHARS: usize = 2_048;
 const MAX_SNAPSHOT_ID_CHARS: usize = 32;
+const THREAD_PAGE_LIMIT: usize = 30;
+const MAX_LOADED_THREADS: usize = 300;
 
 #[derive(Clone, Debug)]
 enum ConnectionState {
     Starting,
-    Ready { threads: Vec<ThreadRow> },
+    Ready,
     Failed(String),
     Stopped,
 }
@@ -144,6 +146,127 @@ struct ThreadRow {
     title: String,
 }
 
+#[derive(Clone, Debug)]
+struct ThreadPageRows {
+    rows: Vec<ThreadRow>,
+    next_cursor: Option<String>,
+    raw_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ThreadListError {
+    Connection(String),
+    InvalidPage(String),
+}
+
+impl ThreadListError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Connection(message) | Self::InvalidPage(message) => message,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ThreadList {
+    archived: bool,
+    rows: Vec<ThreadRow>,
+    next_cursor: Option<String>,
+    seen_cursors: HashSet<String>,
+    loading_first: bool,
+    refreshing: bool,
+    loading_more: bool,
+    loaded_more: bool,
+    pending_cursor: Option<String>,
+    error: Option<String>,
+    loaded: bool,
+}
+
+impl ThreadList {
+    fn new(archived: bool) -> Self {
+        Self {
+            archived,
+            rows: Vec::new(),
+            next_cursor: None,
+            seen_cursors: HashSet::new(),
+            loading_first: false,
+            refreshing: false,
+            loading_more: false,
+            loaded_more: false,
+            pending_cursor: None,
+            error: None,
+            loaded: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ThreadLists {
+    show_archived: bool,
+    normal: ThreadList,
+    archived: ThreadList,
+}
+
+impl ThreadLists {
+    fn new() -> Self {
+        let mut normal = ThreadList::new(false);
+        normal.loading_first = true;
+        Self {
+            show_archived: false,
+            normal,
+            archived: ThreadList::new(true),
+        }
+    }
+
+    fn reset(&mut self, show_archived: bool) {
+        self.show_archived = show_archived;
+        self.normal = ThreadList::new(false);
+        self.archived = ThreadList::new(true);
+        if show_archived {
+            self.archived.loading_first = true;
+        } else {
+            self.normal.loading_first = true;
+        }
+    }
+
+    fn active(&self) -> &ThreadList {
+        if self.show_archived {
+            &self.archived
+        } else {
+            &self.normal
+        }
+    }
+
+    fn active_mut(&mut self) -> &mut ThreadList {
+        if self.show_archived {
+            &mut self.archived
+        } else {
+            &mut self.normal
+        }
+    }
+
+    fn get_mut(&mut self, archived: bool) -> &mut ThreadList {
+        if archived {
+            &mut self.archived
+        } else {
+            &mut self.normal
+        }
+    }
+
+    fn cancel_page_loads(&mut self) {
+        for list in [&mut self.normal, &mut self.archived] {
+            list.loading_more = false;
+            list.pending_cursor = None;
+            list.refreshing = false;
+        }
+    }
+
+    fn contains_thread(&self, thread_id: &str) -> bool {
+        self.normal.rows.iter().any(|row| row.id == thread_id)
+            || self.archived.rows.iter().any(|row| row.id == thread_id)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DetailItem {
     id: String,
@@ -186,8 +309,22 @@ enum DetailState {
 
 enum WorkerCommand {
     SetWaker(Waker),
-    Reconnect,
-    RefreshThreads,
+    Reconnect {
+        archived: bool,
+        request_id: u64,
+    },
+    RefreshThreads {
+        archived: bool,
+        request_id: u64,
+    },
+    SetThreadsFilter {
+        archived: bool,
+    },
+    LoadThreadsPage {
+        archived: bool,
+        cursor: String,
+        request_id: u64,
+    },
     ReadThread {
         thread_id: String,
         request_id: u64,
@@ -219,6 +356,19 @@ enum UiEvent {
     State {
         generation: u64,
         state: ConnectionState,
+    },
+    ThreadsFirstPage {
+        generation: u64,
+        archived: bool,
+        request_id: u64,
+        result: Result<ThreadPageRows, String>,
+    },
+    ThreadsPage {
+        generation: u64,
+        archived: bool,
+        cursor: String,
+        request_id: u64,
+        result: Result<ThreadPageRows, String>,
     },
     ThreadDetail {
         generation: u64,
@@ -796,25 +946,40 @@ impl HarnessProcess {
         self.send(&json!({"jsonrpc":"2.0", "method":method, "params":params}))
     }
 
-    fn connect(&mut self) -> Result<Vec<ThreadRow>, String> {
-        let initialize = self.request(
-            "initialize",
-            json!({
-                "protocolVersion":"0.2.0",
-                "clientInfo":{"name":"boss-harness-native","version":env!("CARGO_PKG_VERSION")},
-                "capabilities":{"experimentalApi":false,"bidirectionalRequests":false}
-            }),
-        )?;
+    fn connect(&mut self, archived: bool) -> Result<ThreadPageRows, ThreadListError> {
+        let initialize = self
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion":"0.2.0",
+                    "clientInfo":{"name":"boss-harness-native","version":env!("CARGO_PKG_VERSION")},
+                    "capabilities":{"experimentalApi":false,"bidirectionalRequests":false}
+                }),
+            )
+            .map_err(ThreadListError::Connection)?;
         if initialize["serverName"] != "boss-harness" || initialize["protocolVersion"] != "0.2.0" {
-            return Err("Harness 身份或协议版本不匹配".into());
+            return Err(ThreadListError::Connection(
+                "Harness 身份或协议版本不匹配".into(),
+            ));
         }
-        self.notify("initialized", json!({}))?;
-        self.list_threads()
+        self.notify("initialized", json!({}))
+            .map_err(ThreadListError::Connection)?;
+        self.list_threads_page(archived, None)
     }
 
-    fn list_threads(&mut self) -> Result<Vec<ThreadRow>, String> {
-        let response = self.request("thread/list", json!({"limit":30,"archived":false}))?;
-        parse_thread_rows(&response)
+    fn list_threads_page(
+        &mut self,
+        archived: bool,
+        cursor: Option<&str>,
+    ) -> Result<ThreadPageRows, ThreadListError> {
+        let mut params = json!({"limit":THREAD_PAGE_LIMIT, "archived":archived});
+        if let Some(cursor) = cursor {
+            params["cursor"] = Value::String(cursor.to_owned());
+        }
+        let response = self
+            .request("thread/list", params)
+            .map_err(ThreadListError::Connection)?;
+        parse_thread_list_page(&response).map_err(ThreadListError::InvalidPage)
     }
 
     fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
@@ -969,35 +1134,169 @@ impl Drop for HarnessProcess {
     }
 }
 
-fn parse_thread_rows(response: &Value) -> Result<Vec<ThreadRow>, String> {
-    let rows = response["threads"]
-        .as_array()
+fn parse_thread_list_page(response: &Value) -> Result<ThreadPageRows, String> {
+    let rows = response
+        .get("threads")
+        .and_then(Value::as_array)
         .ok_or_else(|| "Harness thread/list 响应缺少会话列表".to_owned())?;
-    if rows.len() > 30 {
+    if rows.len() > THREAD_PAGE_LIMIT {
         return Err("Harness thread/list 响应超过请求数量".into());
     }
-    let mut ids = std::collections::HashSet::new();
-    rows.iter()
-        .map(|row| {
-            let id = row
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|value| valid_display_text(value, 200, false))
-                .ok_or_else(|| "Harness thread/list 返回无效会话标识".to_owned())?;
-            if !ids.insert(id.to_owned()) {
-                return Err("Harness thread/list 返回重复会话标识".to_owned());
-            }
-            let title = row
-                .get("title")
-                .and_then(Value::as_str)
-                .filter(|value| valid_display_text(value, 500, true))
-                .ok_or_else(|| "Harness thread/list 返回无效会话标题".to_owned())?;
-            Ok(ThreadRow {
-                id: id.to_owned(),
-                title: title.to_owned(),
-            })
-        })
-        .collect()
+    let next_cursor = match response.get("nextCursor") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(cursor))
+            if !cursor.is_empty() && cursor.chars().count() <= MAX_CURSOR_CHARS =>
+        {
+            Some(cursor.to_owned())
+        }
+        _ => return Err("Harness thread/list 返回无效分页游标".into()),
+    };
+    if rows.is_empty() && next_cursor.is_some() {
+        return Err("Harness thread/list 返回空页但仍有分页游标".into());
+    }
+    let mut ids = HashSet::new();
+    let mut projected = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| valid_display_text(value, 200, false))
+            .ok_or_else(|| "Harness thread/list 返回无效会话标识".to_owned())?;
+        if !ids.insert(id.to_owned()) {
+            return Err("Harness thread/list 返回重复会话标识".to_owned());
+        }
+        let title = row
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|value| valid_display_text(value, 500, true))
+            .ok_or_else(|| "Harness thread/list 返回无效会话标题".to_owned())?;
+        projected.push(ThreadRow {
+            id: id.to_owned(),
+            title: title.to_owned(),
+        });
+    }
+    Ok(ThreadPageRows {
+        raw_count: projected.len(),
+        rows: projected,
+        next_cursor,
+    })
+}
+
+fn replace_thread_rows(list: &mut ThreadList, page: ThreadPageRows) -> Result<(), String> {
+    if page.raw_count == 0 && page.next_cursor.is_some() {
+        return Err("Harness thread/list 返回空页但仍有分页游标".into());
+    }
+    if page.raw_count > MAX_LOADED_THREADS {
+        return Err("Harness thread/list 超过会话加载上限".into());
+    }
+    let mut ids = HashSet::new();
+    for row in &page.rows {
+        if !ids.insert(row.id.as_str()) {
+            return Err("Harness thread/list 返回重复会话标识".into());
+        }
+    }
+    list.rows = page.rows;
+    list.seen_cursors.clear();
+    if let Some(cursor) = &page.next_cursor {
+        list.seen_cursors.insert(cursor.clone());
+    }
+    list.next_cursor = page.next_cursor;
+    list.loading_first = false;
+    list.refreshing = false;
+    list.loading_more = false;
+    list.loaded_more = false;
+    list.pending_cursor = None;
+    list.error = None;
+    list.loaded = true;
+    Ok(())
+}
+
+fn begin_load_more(list: &mut ThreadList, archived: bool, cursor: &str) -> bool {
+    if list.archived != archived || list.loading_first || list.refreshing || list.loading_more {
+        return false;
+    }
+    if list.rows.len() >= MAX_LOADED_THREADS {
+        return false;
+    }
+    if list.next_cursor.as_deref() != Some(cursor) {
+        return false;
+    }
+    list.loading_more = true;
+    list.pending_cursor = Some(cursor.to_owned());
+    list.error = None;
+    true
+}
+
+fn apply_threads_first_page(list: &mut ThreadList, page: ThreadPageRows) -> Result<(), String> {
+    if list.loaded_more {
+        list.loading_first = false;
+        list.refreshing = false;
+        list.loading_more = false;
+        list.pending_cursor = None;
+        list.error = None;
+        return Ok(());
+    }
+    replace_thread_rows(list, page)
+}
+
+fn append_thread_rows(
+    list: &mut ThreadList,
+    archived: bool,
+    cursor: &str,
+    page: ThreadPageRows,
+) -> Result<(), String> {
+    if list.archived != archived {
+        return Err("Harness thread/list 分页筛选不匹配".into());
+    }
+    if list.pending_cursor.as_deref() != Some(cursor) {
+        return Err("Harness thread/list 分页游标不匹配".into());
+    }
+    if page.raw_count == 0 && page.next_cursor.is_some() {
+        return Err("Harness thread/list 返回空页但仍有分页游标".into());
+    }
+    if list.rows.len() + page.raw_count > MAX_LOADED_THREADS {
+        return Err("Harness thread/list 超过会话加载上限".into());
+    }
+    let mut ids: HashSet<&str> = list.rows.iter().map(|row| row.id.as_str()).collect();
+    for row in &page.rows {
+        if !ids.insert(row.id.as_str()) {
+            return Err("Harness thread/list 返回重复会话标识".into());
+        }
+    }
+    if let Some(next_cursor) = &page.next_cursor {
+        if list.seen_cursors.contains(next_cursor) {
+            return Err("Harness thread/list 返回重复分页游标".into());
+        }
+    }
+    if page.raw_count > 0 {
+        list.loaded_more = true;
+    }
+    list.rows.extend(page.rows);
+    if let Some(next_cursor) = page.next_cursor {
+        list.seen_cursors.insert(next_cursor.clone());
+        list.next_cursor = Some(next_cursor);
+    } else {
+        list.next_cursor = None;
+    }
+    list.loading_more = false;
+    list.pending_cursor = None;
+    list.error = None;
+    Ok(())
+}
+
+fn fail_threads_page(list: &mut ThreadList, message: String) {
+    list.loading_first = false;
+    list.refreshing = false;
+    list.loading_more = false;
+    list.pending_cursor = None;
+    list.error = Some(message);
+}
+
+fn selection_in_list(selected: Option<&str>, list: &ThreadList) -> bool {
+    match selected {
+        Some(id) => list.rows.iter().any(|row| row.id == id),
+        None => true,
+    }
 }
 
 fn parse_thread_header(response: &Value, requested_id: &str) -> Result<String, String> {
@@ -1441,6 +1740,8 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut process: Option<HarnessProcess> = None;
     let mut waker: Option<Waker> = None;
     let mut generation = 0_u64;
+    let mut archived_filter = false;
+    let mut list_request_id = 0_u64;
     let mut pending_skills = None;
     loop {
         if let Some(event) = pending_skills.take() {
@@ -1461,15 +1762,25 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     let watched_thread = child.watched_queue_thread.clone();
                     let watched_request_id = child.watched_queue_request_id;
                     match child.drain_notifications() {
-                        Ok(true) => match child.list_threads() {
-                            Ok(threads) => {
-                                let _ = events.send(UiEvent::State {
+                        Ok(true) => match child.list_threads_page(archived_filter, None) {
+                            Ok(page) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
                                     generation,
-                                    state: ConnectionState::Ready { threads },
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Ok(page),
                                 });
                             }
-                            Err(error) => {
-                                connection_error = Some(error);
+                            Err(ThreadListError::InvalidPage(message)) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
+                                    generation,
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Err(message),
+                                });
+                            }
+                            Err(ThreadListError::Connection(message)) => {
+                                connection_error = Some(message);
                             }
                         },
                         Ok(false) => {}
@@ -1527,9 +1838,14 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
         };
         match command {
             WorkerCommand::SetWaker(value) => waker = Some(value),
-            WorkerCommand::Reconnect => {
+            WorkerCommand::Reconnect {
+                archived,
+                request_id,
+            } => {
                 pending_skills = None;
                 generation = generation.wrapping_add(1);
+                archived_filter = archived;
+                list_request_id = request_id;
                 if let Some(mut old) = process.take() {
                     old.stop();
                 }
@@ -1544,19 +1860,22 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     .map(|child| {
                         process = Some(child);
                     })
-                    .and_then(|()| process.as_mut().expect("created process").connect());
+                    .map_err(ThreadListError::Connection)
+                    .and_then(|()| process.as_mut().expect("created process").connect(archived));
                 match result {
-                    Ok(threads) => {
-                        let _ = events.send(UiEvent::State {
+                    Ok(page) => {
+                        let _ = events.send(UiEvent::ThreadsFirstPage {
                             generation,
-                            state: ConnectionState::Ready { threads },
+                            archived,
+                            request_id,
+                            result: Ok(page),
                         });
                     }
                     Err(error) => {
                         process.take();
                         let _ = events.send(UiEvent::State {
                             generation,
-                            state: ConnectionState::Failed(error),
+                            state: ConnectionState::Failed(error.message().to_owned()),
                         });
                     }
                 }
@@ -1597,23 +1916,76 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 });
                 break;
             }
-            WorkerCommand::RefreshThreads => {
+            WorkerCommand::RefreshThreads {
+                archived,
+                request_id,
+            } => {
+                archived_filter = archived;
+                list_request_id = request_id;
                 if let Some(child) = process.as_mut() {
-                    match child.list_threads() {
-                        Ok(threads) => {
-                            let _ = events.send(UiEvent::State {
+                    match child.list_threads_page(archived, None) {
+                        Ok(page) => {
+                            let _ = events.send(UiEvent::ThreadsFirstPage {
                                 generation,
-                                state: ConnectionState::Ready { threads },
+                                archived,
+                                request_id,
+                                result: Ok(page),
                             });
                         }
-                        Err(error) => {
+                        Err(ThreadListError::InvalidPage(message)) => {
+                            let _ = events.send(UiEvent::ThreadsFirstPage {
+                                generation,
+                                archived,
+                                request_id,
+                                result: Err(message),
+                            });
+                        }
+                        Err(ThreadListError::Connection(message)) => {
                             process.take();
                             let _ = events.send(UiEvent::State {
                                 generation,
-                                state: ConnectionState::Failed(error),
+                                state: ConnectionState::Failed(message),
                             });
                         }
                     }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::SetThreadsFilter { archived } => {
+                archived_filter = archived;
+            }
+            WorkerCommand::LoadThreadsPage {
+                archived,
+                cursor,
+                request_id,
+            } => {
+                archived_filter = archived;
+                list_request_id = request_id;
+                if let Some(child) = process.as_mut() {
+                    let result = match child.list_threads_page(archived, Some(&cursor)) {
+                        Ok(page) => Ok(page),
+                        Err(ThreadListError::InvalidPage(message)) => Err(message),
+                        Err(ThreadListError::Connection(message)) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(message),
+                            });
+                            if let Some(waker) = &waker {
+                                waker.wake();
+                            }
+                            continue;
+                        }
+                    };
+                    let _ = events.send(UiEvent::ThreadsPage {
+                        generation,
+                        archived,
+                        cursor,
+                        request_id,
+                        result,
+                    });
                     if let Some(waker) = &waker {
                         waker.wake();
                     }
@@ -1631,27 +2003,40 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         request_id,
                         result,
                     });
-                    let notification_result = child.drain_notifications();
-                    let refresh_result = match notification_result {
-                        Ok(true) => process.as_mut().map(HarnessProcess::list_threads),
-                        Ok(false) => None,
-                        Err(error) => Some(Err(error)),
-                    };
-                    match refresh_result {
-                        Some(Ok(threads)) => {
-                            let _ = events.send(UiEvent::State {
-                                generation,
-                                state: ConnectionState::Ready { threads },
-                            });
-                        }
-                        Some(Err(error)) => {
+                    match child.drain_notifications() {
+                        Ok(true) => match child.list_threads_page(archived_filter, None) {
+                            Ok(page) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
+                                    generation,
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Ok(page),
+                                });
+                            }
+                            Err(ThreadListError::InvalidPage(message)) => {
+                                let _ = events.send(UiEvent::ThreadsFirstPage {
+                                    generation,
+                                    archived: archived_filter,
+                                    request_id: list_request_id,
+                                    result: Err(message),
+                                });
+                            }
+                            Err(ThreadListError::Connection(message)) => {
+                                process.take();
+                                let _ = events.send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Failed(message),
+                                });
+                            }
+                        },
+                        Ok(false) => {}
+                        Err(error) => {
                             process.take();
                             let _ = events.send(UiEvent::State {
                                 generation,
                                 state: ConnectionState::Failed(error),
                             });
                         }
-                        None => {}
                     }
                     if let Some(child) = process.as_mut() {
                         if let Err(error) =
@@ -1779,41 +2164,76 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
 
 fn render_thread_list(
     ui: &mut Ui<'_>,
-    threads: &[ThreadRow],
+    list: &ThreadList,
     selected_thread: Option<&str>,
     turn_states: &HashMap<String, TurnState>,
     selected: &mut Option<String>,
+    load_more: &mut Option<(bool, String)>,
     compact: bool,
 ) {
-    ui.list(threads.len())
-        .h_fill()
-        .row_key(|row| threads[row].id.clone())
-        .show(|ui, row| {
-            let thread = &threads[row];
-            ui.key(thread.id.clone(), |ui| {
-                let status = turn_states
-                    .get(&thread.id)
-                    .map(|state| format!(" · {}", state.status.label()))
-                    .unwrap_or_default();
-                let label = if compact && !thread.title.is_empty() {
-                    format!("{}{}", thread.title, status)
-                } else {
-                    format!("{}  ·  {}{}", thread.title, thread.id, status)
-                };
-                let button = ui.button(label);
-                let button = if selected_thread == Some(thread.id.as_str()) {
-                    button.primary()
-                } else {
-                    button
-                };
-                if button
-                    .aria_label(format!("打开会话 {}", thread.title))
-                    .clicked()
-                {
-                    *selected = Some(thread.id.clone());
-                }
-            });
+    if list.loading_first {
+        ui.row().gap(8).children(|ui| {
+            ui.spinner();
+            ui.text("正在读取会话…");
         });
+        return;
+    }
+    if list.rows.is_empty() && list.error.is_none() {
+        ui.text(if list.archived {
+            "暂无已归档会话"
+        } else {
+            "暂无会话"
+        });
+    }
+    if !list.rows.is_empty() {
+        ui.list(list.rows.len())
+            .h_fill()
+            .row_key(|row| list.rows[row].id.clone())
+            .show(|ui, row| {
+                let thread = &list.rows[row];
+                ui.key(thread.id.clone(), |ui| {
+                    let status = turn_states
+                        .get(&thread.id)
+                        .map(|state| format!(" · {}", state.status.label()))
+                        .unwrap_or_default();
+                    let label = if compact && !thread.title.is_empty() {
+                        format!("{}{}", thread.title, status)
+                    } else {
+                        format!("{}  ·  {}{}", thread.title, thread.id, status)
+                    };
+                    let button = ui.button(label);
+                    let button = if selected_thread == Some(thread.id.as_str()) {
+                        button.primary()
+                    } else {
+                        button
+                    };
+                    if button
+                        .aria_label(format!("打开会话 {}", thread.title))
+                        .clicked()
+                    {
+                        *selected = Some(thread.id.clone());
+                    }
+                });
+            });
+    }
+    if let Some(message) = &list.error {
+        ui.alert(message).danger().title("读取会话列表失败");
+    }
+    if let Some(cursor) = &list.next_cursor {
+        if list.rows.len() >= MAX_LOADED_THREADS {
+            ui.text("已达到会话加载上限");
+        } else if ui
+            .button("加载更多")
+            .aria_label("加载更多会话")
+            .loading(list.loading_more)
+            .disabled(list.loading_more || list.refreshing)
+            .clicked()
+            && !list.loading_more
+            && !list.refreshing
+        {
+            *load_more = Some((list.archived, cursor.clone()));
+        }
+    }
 }
 
 fn render_queue_panel(ui: &mut Ui<'_>, queue_state: &QueueState, retry: &mut bool) {
@@ -2126,6 +2546,7 @@ fn render_detail(
 
 struct NativeApp {
     state: ConnectionState,
+    lists: ThreadLists,
     commands: SyncSender<WorkerCommand>,
     events: Receiver<UiEvent>,
     initialized: bool,
@@ -2133,6 +2554,7 @@ struct NativeApp {
     detail: DetailState,
     generation: u64,
     request_id: u64,
+    list_request_id: u64,
     turn_states: HashMap<String, TurnState>,
     queue_state: QueueState,
     view: WorkbenchView,
@@ -2153,6 +2575,7 @@ impl NativeApp {
             .expect("启动 Harness 宿主线程");
         Self {
             state: ConnectionState::Starting,
+            lists: ThreadLists::new(),
             commands: command_tx,
             events: event_rx,
             initialized: false,
@@ -2160,6 +2583,7 @@ impl NativeApp {
             detail: DetailState::Idle,
             generation: 0,
             request_id: 0,
+            list_request_id: 0,
             turn_states: HashMap::new(),
             queue_state: QueueState::Idle,
             view: WorkbenchView::History,
@@ -2170,6 +2594,19 @@ impl NativeApp {
             worker: Some(worker),
         }
     }
+
+    fn clear_selection(&mut self) {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.queue_request_id = self.queue_request_id.wrapping_add(1);
+        self.capability_request_id = self.capability_request_id.wrapping_add(1);
+        self.selected_thread = None;
+        self.detail = DetailState::Idle;
+        self.queue_state = QueueState::Idle;
+        self.capability_state = CapabilityState::Idle;
+        let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
+            request_id: self.queue_request_id,
+        });
+    }
 }
 
 impl App for NativeApp {
@@ -2177,7 +2614,13 @@ impl App for NativeApp {
         if !self.initialized {
             self.initialized = true;
             let _ = self.commands.try_send(WorkerCommand::SetWaker(app.waker()));
-            let _ = self.commands.try_send(WorkerCommand::Reconnect);
+            self.list_request_id = self.list_request_id.wrapping_add(1);
+            let request_id = self.list_request_id;
+            let archived = self.lists.show_archived;
+            let _ = self.commands.try_send(WorkerCommand::Reconnect {
+                archived,
+                request_id,
+            });
         }
         while let Ok(event) = self.events.try_recv() {
             match event {
@@ -2185,9 +2628,7 @@ impl App for NativeApp {
                     if generation < self.generation {
                         continue;
                     }
-                    if generation != self.generation
-                        || !matches!(state, ConnectionState::Ready { .. })
-                    {
+                    if generation != self.generation || !matches!(state, ConnectionState::Ready) {
                         self.skills.reset();
                     }
                     self.generation = generation;
@@ -2197,42 +2638,76 @@ impl App for NativeApp {
                             | ConnectionState::Failed(_)
                             | ConnectionState::Stopped
                     ) {
-                        self.request_id = self.request_id.wrapping_add(1);
-                        self.queue_request_id = self.queue_request_id.wrapping_add(1);
-                        self.capability_request_id = self.capability_request_id.wrapping_add(1);
-                        self.selected_thread = None;
-                        self.detail = DetailState::Idle;
-                        self.queue_state = QueueState::Idle;
-                        self.capability_state = CapabilityState::Idle;
                         self.turn_states.clear();
-                        let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
-                            request_id: self.queue_request_id,
-                        });
-                    }
-                    let selection_missing = match (&self.selected_thread, &state) {
-                        (Some(selected), ConnectionState::Ready { threads }) => {
-                            !threads.iter().any(|thread| &thread.id == selected)
-                        }
-                        _ => false,
-                    };
-                    if let ConnectionState::Ready { threads } = &state {
-                        self.turn_states.retain(|thread_id, _| {
-                            threads.iter().any(|thread| &thread.id == thread_id)
-                        });
-                    }
-                    if selection_missing {
-                        self.request_id = self.request_id.wrapping_add(1);
-                        self.queue_request_id = self.queue_request_id.wrapping_add(1);
-                        self.capability_request_id = self.capability_request_id.wrapping_add(1);
-                        self.selected_thread = None;
-                        self.detail = DetailState::Idle;
-                        self.queue_state = QueueState::Idle;
-                        self.capability_state = CapabilityState::Idle;
-                        let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
-                            request_id: self.queue_request_id,
-                        });
+                        self.clear_selection();
+                        let show_archived = self.lists.show_archived;
+                        self.lists.reset(show_archived);
                     }
                     self.state = state;
+                }
+                UiEvent::ThreadsFirstPage {
+                    generation,
+                    archived,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation || request_id != self.list_request_id {
+                        continue;
+                    }
+                    match result {
+                        Ok(page) => {
+                            let list = self.lists.get_mut(archived);
+                            if let Err(message) = apply_threads_first_page(list, page) {
+                                fail_threads_page(list, message.clone());
+                                if matches!(self.state, ConnectionState::Starting) {
+                                    self.state = ConnectionState::Failed(message);
+                                }
+                                continue;
+                            }
+                            self.state = ConnectionState::Ready;
+                            self.turn_states
+                                .retain(|thread_id, _| self.lists.contains_thread(thread_id));
+                            if archived == self.lists.show_archived
+                                && !selection_in_list(
+                                    self.selected_thread.as_deref(),
+                                    self.lists.active(),
+                                )
+                            {
+                                self.clear_selection();
+                            }
+                        }
+                        Err(message) => {
+                            if matches!(self.state, ConnectionState::Starting) {
+                                self.state = ConnectionState::Failed(message);
+                            } else {
+                                fail_threads_page(self.lists.get_mut(archived), message);
+                            }
+                        }
+                    }
+                }
+                UiEvent::ThreadsPage {
+                    generation,
+                    archived,
+                    cursor,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation || request_id != self.list_request_id {
+                        continue;
+                    }
+                    let list = self.lists.get_mut(archived);
+                    if list.pending_cursor.as_deref() != Some(cursor.as_str()) {
+                        continue;
+                    }
+                    match result {
+                        Ok(page) => {
+                            if let Err(message) = append_thread_rows(list, archived, &cursor, page)
+                            {
+                                fail_threads_page(list, message);
+                            }
+                        }
+                        Err(message) => fail_threads_page(list, message),
+                    }
                 }
                 UiEvent::ThreadDetail {
                     generation,
@@ -2288,14 +2763,13 @@ impl App for NativeApp {
                     }
                 }
                 UiEvent::TurnStatus { generation, event } => {
-                    let threads = match &self.state {
-                        ConnectionState::Ready { threads } => threads,
-                        _ => continue,
-                    };
-                    if !accepts_turn_event(
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if !accepts_turn_event_where(
                         generation,
                         self.generation,
-                        threads,
+                        |thread_id| self.lists.contains_thread(thread_id),
                         self.turn_states.get(&event.thread_id),
                         &event,
                     ) {
@@ -2397,7 +2871,11 @@ impl App for NativeApp {
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let mut selected = None;
-        let mut load_more = None;
+        let mut load_more_detail = None;
+        let mut load_more_threads = None;
+        let mut switch_filter = None;
+        let mut refresh_threads = false;
+        let mut reconnect = false;
         let mut retry_queue = false;
         let mut refresh_capabilities = false;
         let mut refresh_skills = false;
@@ -2413,11 +2891,38 @@ impl App for NativeApp {
                         ui.text("正在连接 Python Harness…");
                     });
                 }
-                ConnectionState::Ready { threads } => {
-                    ui.text(format!("Harness 已连接 · {} 个会话", threads.len()));
-                    if ui.button("刷新会话").aria_label("刷新会话列表").clicked() {
-                        let _ = self.commands.try_send(WorkerCommand::RefreshThreads);
-                    }
+                ConnectionState::Ready => {
+                    let list = self.lists.active();
+                    ui.text(format!("Harness 已连接 · {} 个会话", list.rows.len()));
+                    ui.row().gap(6).children(|ui| {
+                        if ui
+                            .button("刷新会话")
+                            .aria_label("刷新会话列表")
+                            .loading(list.refreshing)
+                            .clicked()
+                        {
+                            refresh_threads = true;
+                        }
+                        let normal = ui.button("会话");
+                        let normal = if self.lists.show_archived {
+                            normal
+                        } else {
+                            normal.primary()
+                        };
+                        if normal.aria_label("查看未归档会话").clicked() {
+                            switch_filter = Some(false);
+                        }
+                        let archived = ui.button("已归档");
+                        let archived = if self.lists.show_archived {
+                            archived.primary()
+                        } else {
+                            archived
+                        };
+                        if archived.aria_label("查看已归档会话").clicked() {
+                            switch_filter = Some(true);
+                        }
+                    });
+                    let mut workbench_load_more_threads = None;
                     let mut render_workbench = |ui: &mut Ui<'_>, selection: &mut Option<String>| {
                         let tabs = [
                             (WorkbenchView::History, "会话历史"),
@@ -2426,22 +2931,21 @@ impl App for NativeApp {
                             (WorkbenchView::Skills, "技能目录"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
-                        if matches!(self.view, WorkbenchView::History | WorkbenchView::Queue) {
-                            if threads.is_empty() {
-                                ui.text("暂无会话");
-                            } else if !wide {
-                                ui.container(Style::column().w_fill().h(120))
-                                    .children(|ui| {
-                                        render_thread_list(
-                                            ui,
-                                            threads,
-                                            self.selected_thread.as_deref(),
-                                            &self.turn_states,
-                                            selection,
-                                            true,
-                                        );
-                                    });
-                            }
+                        if !wide
+                            && matches!(self.view, WorkbenchView::History | WorkbenchView::Queue)
+                        {
+                            ui.container(Style::column().w_fill().h(190))
+                                .children(|ui| {
+                                    render_thread_list(
+                                        ui,
+                                        list,
+                                        self.selected_thread.as_deref(),
+                                        &self.turn_states,
+                                        selection,
+                                        &mut workbench_load_more_threads,
+                                        true,
+                                    );
+                                });
                         }
                         match self.view {
                             WorkbenchView::History => render_detail(
@@ -2450,7 +2954,7 @@ impl App for NativeApp {
                                 self.selected_thread
                                     .as_ref()
                                     .and_then(|id| self.turn_states.get(id)),
-                                &mut load_more,
+                                &mut load_more_detail,
                             ),
                             WorkbenchView::Queue => {
                                 render_queue_panel(ui, &self.queue_state, &mut retry_queue)
@@ -2463,15 +2967,16 @@ impl App for NativeApp {
                             WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
                         }
                     };
-                    if wide && !threads.is_empty() {
+                    if wide {
                         ui.row().w_fill().h_fill().gap(12).children(|ui| {
                             ui.column().w(260).h_fill().gap(6).children(|ui| {
                                 render_thread_list(
                                     ui,
-                                    threads,
+                                    list,
                                     self.selected_thread.as_deref(),
                                     &self.turn_states,
                                     &mut selected,
+                                    &mut load_more_threads,
                                     false,
                                 );
                             });
@@ -2488,6 +2993,9 @@ impl App for NativeApp {
                             .gap(8)
                             .children(|ui| render_workbench(ui, &mut selected));
                     }
+                    if workbench_load_more_threads.is_some() {
+                        load_more_threads = workbench_load_more_threads;
+                    }
                 }
                 ConnectionState::Failed(message) => {
                     ui.alert(message).danger().title("Harness 连接失败");
@@ -2496,16 +3004,96 @@ impl App for NativeApp {
                     ui.text("Harness 已停止");
                 }
             }
-            if !matches!(self.state, ConnectionState::Ready { .. }) {
+            if !matches!(self.state, ConnectionState::Ready) {
                 if ui
                     .button("重新连接")
                     .aria_label("重新连接 Harness")
                     .clicked()
                 {
-                    let _ = self.commands.try_send(WorkerCommand::Reconnect);
+                    reconnect = true;
                 }
             }
         });
+        if let Some(archived) = switch_filter {
+            if archived != self.lists.show_archived {
+                self.lists.show_archived = archived;
+                if !self.lists.active().loaded {
+                    self.list_request_id = self.list_request_id.wrapping_add(1);
+                    self.lists.cancel_page_loads();
+                    let request_id = self.list_request_id;
+                    let sent = self
+                        .commands
+                        .try_send(WorkerCommand::RefreshThreads {
+                            archived,
+                            request_id,
+                        })
+                        .is_ok();
+                    let list = self.lists.active_mut();
+                    list.loading_first = true;
+                    list.refreshing = sent;
+                    list.error = None;
+                    if !sent {
+                        fail_threads_page(list, "读取队列繁忙，请稍后重试".into());
+                    }
+                } else {
+                    let _ = self
+                        .commands
+                        .try_send(WorkerCommand::SetThreadsFilter { archived });
+                }
+                if !selection_in_list(self.selected_thread.as_deref(), self.lists.active()) {
+                    self.clear_selection();
+                }
+            }
+        }
+        if refresh_threads && !self.lists.active().refreshing {
+            self.list_request_id = self.list_request_id.wrapping_add(1);
+            self.lists.cancel_page_loads();
+            let request_id = self.list_request_id;
+            let archived = self.lists.show_archived;
+            let sent = self
+                .commands
+                .try_send(WorkerCommand::RefreshThreads {
+                    archived,
+                    request_id,
+                })
+                .is_ok();
+            let list = self.lists.active_mut();
+            if sent {
+                list.refreshing = true;
+                if list.rows.is_empty() {
+                    list.loading_first = true;
+                }
+                list.error = None;
+            } else {
+                list.error = Some("刷新队列繁忙，请稍后重试".into());
+            }
+        }
+        if let Some((archived, cursor)) = load_more_threads {
+            let request_id = self.list_request_id;
+            let list = self.lists.active_mut();
+            if begin_load_more(list, archived, &cursor)
+                && self
+                    .commands
+                    .try_send(WorkerCommand::LoadThreadsPage {
+                        archived,
+                        cursor,
+                        request_id,
+                    })
+                    .is_err()
+            {
+                fail_threads_page(list, "分页队列繁忙，请稍后重试".into());
+            }
+        }
+        if reconnect {
+            self.list_request_id = self.list_request_id.wrapping_add(1);
+            self.lists.cancel_page_loads();
+            let request_id = self.list_request_id;
+            let archived = self.lists.show_archived;
+            let _ = self.commands.try_send(WorkerCommand::Reconnect {
+                archived,
+                request_id,
+            });
+        }
         let selection_changed = selected.is_some();
         if refresh_skills {
             let request_id = self.skills.begin();
@@ -2527,7 +3115,7 @@ impl App for NativeApp {
             }
         }
         if matches!(self.view, WorkbenchView::Capabilities)
-            && matches!(self.state, ConnectionState::Ready { .. })
+            && matches!(self.state, ConnectionState::Ready)
             && matches!(self.capability_state, CapabilityState::Idle)
         {
             refresh_capabilities = true;
@@ -2605,7 +3193,7 @@ impl App for NativeApp {
                     };
             }
         }
-        if let Some((thread_id, snapshot_id, cursor)) = load_more {
+        if let Some((thread_id, snapshot_id, cursor)) = load_more_detail {
             let request_id = self.request_id;
             if let DetailState::Loaded { loading_more, .. } = &mut self.detail {
                 *loading_more = match self.commands.try_send(WorkerCommand::LoadThreadPage {
@@ -3232,45 +3820,304 @@ mod tests {
 
     #[test]
     fn thread_list_projection_keeps_only_bounded_display_fields() {
-        let response =
-            json!({"threads":[{"id":"thread-1","title":"Backend role","cwd":"/private/path"}]});
-        let rows = parse_thread_rows(&response).expect("valid thread list");
+        let response = json!({
+            "threads":[{"id":"thread-1","title":"Backend role","cwd":"/private/path"}],
+            "nextCursor":"cursor-1"
+        });
+        let page = parse_thread_list_page(&response).expect("valid thread list");
         assert_eq!(
-            rows,
+            page.rows,
             vec![ThreadRow {
                 id: "thread-1".into(),
                 title: "Backend role".into()
             }]
         );
+        assert_eq!(page.raw_count, 1);
+        assert_eq!(page.next_cursor.as_deref(), Some("cursor-1"));
     }
 
     #[test]
     fn thread_list_projection_rejects_missing_or_oversized_fields() {
-        assert!(parse_thread_rows(&json!({})).is_err());
-        assert!(parse_thread_rows(&json!({"threads":[{"id":"","title":"title"}]})).is_err());
+        assert!(parse_thread_list_page(&json!({})).is_err());
+        assert!(parse_thread_list_page(&json!({"threads":[{"id":"","title":"title"}]})).is_err());
         assert!(
-            parse_thread_rows(&json!({"threads":[{"id":"thread-1","title":"x".repeat(501)}]}))
-                .is_err()
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"x".repeat(501)}]
+            }))
+            .is_err()
         );
         assert!(
-            parse_thread_rows(
+            parse_thread_list_page(
                 &json!({"threads":vec![json!({"id":"thread-1","title":"title"}); 31]})
             )
             .is_err()
         );
         assert!(
-            parse_thread_rows(&json!({"threads":[
+            parse_thread_list_page(&json!({"threads":[
                 {"id":"thread-1","title":"one"}, {"id":"thread-1","title":"duplicate"}
             ]}))
             .is_err()
         );
         assert!(
-            parse_thread_rows(&json!({"threads":[{"id":"thread\n1","title":"title"}]})).is_err()
-        );
-        assert!(
-            parse_thread_rows(&json!({"threads":[{"id":"thread-1","title":"bad\u{202e}title"}]}))
+            parse_thread_list_page(&json!({"threads":[{"id":"thread\n1","title":"title"}]}))
                 .is_err()
         );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"bad\u{202e}title"}]
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn thread_list_rejects_invalid_cursor_and_empty_page_with_cursor() {
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"title"}],
+                "nextCursor":""
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"title"}],
+                "nextCursor":7
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[{"id":"thread-1","title":"title"}],
+                "nextCursor":"x".repeat(MAX_CURSOR_CHARS + 1)
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_thread_list_page(&json!({
+                "threads":[],
+                "nextCursor":"cursor-1"
+            }))
+            .is_err()
+        );
+        let empty = parse_thread_list_page(&json!({"threads":[],"nextCursor":null}))
+            .expect("empty final page");
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.next_cursor, None);
+    }
+
+    fn thread_list_with_first_page() -> ThreadList {
+        let mut list = ThreadList::new(false);
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-1","title":"one"}],
+            "nextCursor":"cursor-1"
+        }))
+        .expect("first page");
+        replace_thread_rows(&mut list, page).expect("replace first page");
+        list
+    }
+
+    #[test]
+    fn thread_list_load_more_rejects_rapid_repeat_and_stale_cursor() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        assert!(!begin_load_more(&mut list, false, "cursor-1"));
+        assert!(list.loading_more);
+        assert_eq!(list.pending_cursor.as_deref(), Some("cursor-1"));
+        let mut other = thread_list_with_first_page();
+        assert!(!begin_load_more(&mut other, true, "cursor-1"));
+        assert!(!begin_load_more(&mut other, false, "cursor-2"));
+        assert!(!other.loading_more);
+        assert_eq!(other.pending_cursor, None);
+    }
+
+    #[test]
+    fn thread_list_refresh_in_flight_rejects_load_more() {
+        let mut list = thread_list_with_first_page();
+        list.refreshing = true;
+        assert!(!begin_load_more(&mut list, false, "cursor-1"));
+        assert!(!list.loading_more);
+        assert_eq!(list.pending_cursor, None);
+        list.refreshing = false;
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+    }
+
+    #[test]
+    fn thread_list_append_rejects_duplicate_ids_cursor_loop_and_bad_empty_page() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-2","title":"two"}],
+            "nextCursor":"cursor-2"
+        }))
+        .expect("second page");
+        append_thread_rows(&mut list, false, "cursor-1", page).expect("append second page");
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-2"));
+        assert!(!list.loading_more);
+        assert!(list.loaded_more);
+        assert_eq!(list.pending_cursor, None);
+        assert!(list.seen_cursors.contains("cursor-1"));
+        assert!(list.seen_cursors.contains("cursor-2"));
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let duplicate = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-1","title":"duplicate"}],
+            "nextCursor":"cursor-3"
+        }))
+        .expect("duplicate page");
+        assert!(append_thread_rows(&mut list, false, "cursor-2", duplicate).is_err());
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-2"));
+        fail_threads_page(&mut list, "duplicate".into());
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let looped = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-3","title":"three"}],
+            "nextCursor":"cursor-1"
+        }))
+        .expect("looped page");
+        assert!(append_thread_rows(&mut list, false, "cursor-2", looped).is_err());
+        assert_eq!(list.rows.len(), 2);
+        fail_threads_page(&mut list, "loop".into());
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let bad_empty = ThreadPageRows {
+            rows: Vec::new(),
+            next_cursor: Some("cursor-3".into()),
+            raw_count: 0,
+        };
+        assert!(append_thread_rows(&mut list, false, "cursor-2", bad_empty).is_err());
+        assert_eq!(list.rows.len(), 2);
+        fail_threads_page(&mut list, "empty".into());
+
+        assert!(begin_load_more(&mut list, false, "cursor-2"));
+        let final_page = ThreadPageRows {
+            rows: Vec::new(),
+            next_cursor: None,
+            raw_count: 0,
+        };
+        append_thread_rows(&mut list, false, "cursor-2", final_page).expect("empty final page");
+        assert_eq!(list.next_cursor, None);
+        assert_eq!(list.rows.len(), 2);
+    }
+
+    #[test]
+    fn thread_list_page_identity_mismatch_and_loaded_cap_are_rejected() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-2","title":"two"}],
+            "nextCursor":null
+        }))
+        .expect("next page");
+        assert!(append_thread_rows(&mut list, true, "cursor-1", page.clone()).is_err());
+        assert!(append_thread_rows(&mut list, false, "cursor-other", page).is_err());
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-1"));
+        fail_threads_page(&mut list, "mismatch".into());
+
+        let mut capped = ThreadList::new(false);
+        capped.rows = (0..MAX_LOADED_THREADS)
+            .map(|index| ThreadRow {
+                id: format!("thread-{index}"),
+                title: "title".into(),
+            })
+            .collect();
+        capped.next_cursor = Some("cursor-1".into());
+        assert!(!begin_load_more(&mut capped, false, "cursor-1"));
+        capped.loading_more = true;
+        capped.pending_cursor = Some("cursor-1".into());
+        let overflow = ThreadPageRows {
+            rows: vec![ThreadRow {
+                id: "thread-overflow".into(),
+                title: "overflow".into(),
+            }],
+            next_cursor: None,
+            raw_count: 1,
+        };
+        assert!(append_thread_rows(&mut capped, false, "cursor-1", overflow).is_err());
+        assert_eq!(capped.rows.len(), MAX_LOADED_THREADS);
+    }
+
+    #[test]
+    fn thread_list_first_page_replace_resets_pagination_and_preserves_selection_by_id() {
+        let mut list = thread_list_with_first_page();
+        assert!(selection_in_list(Some("thread-1"), &list));
+        assert!(!selection_in_list(Some("missing"), &list));
+        assert!(selection_in_list(None, &list));
+        let page = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-9","title":"nine"}],
+            "nextCursor":null
+        }))
+        .expect("refresh page");
+        apply_threads_first_page(&mut list, page).expect("replace page");
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(list.rows[0].id, "thread-9");
+        assert_eq!(list.next_cursor, None);
+        assert!(list.seen_cursors.is_empty());
+        assert!(!list.loaded_more);
+        assert!(selection_in_list(Some("thread-9"), &list));
+        assert!(!selection_in_list(Some("thread-1"), &list));
+    }
+
+    #[test]
+    fn thread_list_first_page_refresh_preserves_loaded_pages_and_selection() {
+        let mut list = thread_list_with_first_page();
+        assert!(begin_load_more(&mut list, false, "cursor-1"));
+        let second = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-2","title":"two"}],
+            "nextCursor":"cursor-2"
+        }))
+        .expect("second page");
+        append_thread_rows(&mut list, false, "cursor-1", second).expect("append second page");
+        assert!(selection_in_list(Some("thread-2"), &list));
+        list.refreshing = true;
+        let refresh = parse_thread_list_page(&json!({
+            "threads":[{"id":"thread-1","title":"one refreshed"}],
+            "nextCursor":"cursor-fresh"
+        }))
+        .expect("refresh page");
+        apply_threads_first_page(&mut list, refresh).expect("refresh preserves loaded pages");
+        assert_eq!(list.rows.len(), 2);
+        assert_eq!(list.rows[1].id, "thread-2");
+        assert_eq!(list.next_cursor.as_deref(), Some("cursor-2"));
+        assert!(list.seen_cursors.contains("cursor-1"));
+        assert!(list.loaded_more);
+        assert!(!list.refreshing);
+        assert!(selection_in_list(Some("thread-2"), &list));
+        assert!(list.error.is_none());
+    }
+
+    #[test]
+    fn thread_lists_keep_normal_and_archived_separate_and_cancel_stale_loads() {
+        let mut lists = ThreadLists::new();
+        let normal = parse_thread_list_page(&json!({
+            "threads":[{"id":"normal-1","title":"normal"}],
+            "nextCursor":"cursor-n"
+        }))
+        .expect("normal page");
+        replace_thread_rows(lists.active_mut(), normal).expect("normal replace");
+        lists.show_archived = true;
+        assert!(lists.active().rows.is_empty());
+        let archived = parse_thread_list_page(&json!({
+            "threads":[{"id":"archived-1","title":"archived"}],
+            "nextCursor":"cursor-a"
+        }))
+        .expect("archived page");
+        replace_thread_rows(lists.active_mut(), archived).expect("archived replace");
+        assert_eq!(lists.normal.rows[0].id, "normal-1");
+        assert_eq!(lists.archived.rows[0].id, "archived-1");
+        assert!(begin_load_more(lists.active_mut(), true, "cursor-a"));
+        lists.active_mut().refreshing = true;
+        lists.cancel_page_loads();
+        assert!(!lists.archived.loading_more);
+        assert!(!lists.archived.refreshing);
+        assert_eq!(lists.archived.pending_cursor, None);
+        assert_eq!(lists.archived.next_cursor.as_deref(), Some("cursor-a"));
+        assert!(lists.contains_thread("normal-1"));
+        assert!(lists.contains_thread("archived-1"));
+        assert!(!lists.contains_thread("missing"));
     }
 
     #[test]
