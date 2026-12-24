@@ -29,6 +29,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `apps/desktop` | Electron 主进程、preload、React 工作台（electron-vite） |
+| `native/desktop` | CPUI 原生 Rust 桌面迁移，承载现有 Python Harness 的 JSON-RPC 子进程连接 |
 | `packages/protocol` | JSON-RPC、会话条目及通知契约 |
 | `packages/app-client` | 进程连接、双向请求、握手、超时及重连 |
 | `packages/shared` | 共享小工具 |
@@ -36,9 +37,9 @@
 | `harness/src/boss_harness/tools` | 招聘提示、工具契约、CLI 适配及平台暂停规则 |
 | `docs/` | 使用、桌面、内核、状态与发布文档，入口见 [docs/README.md](docs/README.md) |
 
-要求：Node.js 24+；Python 内核声明 ≥ 3.10（读 Codex TOML 需 3.11+，开发建议 3.12）；桌面最低 macOS 13。
+要求：Node.js 24+；Python 内核声明 ≥ 3.10（读 Codex TOML 需 3.11+，开发建议 3.12）；桌面最低 macOS 13；CPUI 原生桌面另需 Rust 1.89+。
 
-常用命令见 [README.md](README.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)：`npm ci`、`npx install-electron --no`、`npm run check`、`npm run typecheck`、`npm run build`、`BOSS_HARNESS_PROVIDER=none npm run dev`。测试脚本与夹具按约定不进入 Git。
+常用命令见 [README.md](README.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)：`npm ci`、`npx install-electron --no`、`npm run check`、`npm run typecheck`、`npm run build`、`BOSS_HARNESS_PROVIDER=none npm run dev`、`npm run dev:native`、`npm run check:native`。测试脚本与夹具按约定不进入 Git。
 
 ## 架构与设计原则
 

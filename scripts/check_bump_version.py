@@ -3,7 +3,7 @@
 
 `scripts/bump_version.py` 是每次候选都要跑的写盘工具，写错一半会留下版本漂移的
 源码树。这里除了固定它的常量与分支，还在临时目录里复制一份最小仓库，真实执行
-脚本：干跑只报告不落盘、`--write` 把九处版本与变更记录标题一起改到位、按完整
+脚本：干跑只报告不落盘、`--write` 把十二处版本来源与变更记录标题一起改到位、按完整
 SemVer 排序拒绝降级 / 同版本 / 正式版退回同基线 rc、不支持的版本参数与正式版
 参数拒绝、首条标题与当前版本无关时拒绝；正式版目标把 npm 与 Python 两处都写成
 无后缀形式，且不误改使用指南里的 JSON-RPC `0.2.0` 协议版本。
@@ -31,6 +31,8 @@ FRAGMENTS = (
     '"packages/shared/package.json",',
     '"package-lock.json",',
     'PY_FILES = ("harness/pyproject.toml", "harness/src/boss_harness/__init__.py")',
+    'CARGO_FILE = "native/desktop/Cargo.toml"',
+    'for relative in (CARGO_FILE, "native/desktop/Cargo.lock"):',
     "def _candidate_inputs(argument: str) -> tuple[str, str, str]:",
     'base = _current_npm().split("-")[0]',
     "def _version_key(version: str) -> tuple[int, int, int, int, int]:",
@@ -67,6 +69,8 @@ TOUCHED = (
     "CHANGELOG.md",
 )
 
+CARGO_FILES = ("native/desktop/Cargo.toml", "native/desktop/Cargo.lock")
+
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -91,6 +95,11 @@ def _fixture(directory: Path, changelog_heading: str = OLD_NPM) -> None:
         f'[project]\nname = "fixture"\nversion = "{OLD_PY}"\n', encoding="utf-8")
     (directory / "harness/src/boss_harness/__init__.py").write_text(
         f'__version__ = "{OLD_PY}"\n', encoding="utf-8")
+    (directory / CARGO_FILES[0]).parent.mkdir(parents=True, exist_ok=True)
+    (directory / CARGO_FILES[0]).write_text(
+        f'[package]\nname = "boss-harness-native"\nversion = "{OLD_NPM}"\n', encoding="utf-8")
+    (directory / CARGO_FILES[1]).write_text(
+        f'[[package]]\nname = "boss-harness-native"\nversion = "{OLD_NPM}"\n', encoding="utf-8")
     (directory / "docs").mkdir(exist_ok=True)
     (directory / "docs/USER_GUIDE.md").write_text(
         f"当前源码使用 npm `{OLD_NPM}` / Python `{OLD_PY}` 与 JSON-RPC `0.2.0`。\n", encoding="utf-8")
@@ -128,11 +137,11 @@ def _check_behaviors() -> int:
             raise ValueError("干跑不应改写 package.json")
         passed += 3
 
-        # 落盘：十处一起改到位，变更记录正文不被覆盖。
+        # 落盘：同步所有版本来源，变更记录正文不被覆盖。
         result = _run(dry, "1000", "--write")
         if result.returncode != 0:
             raise ValueError(f"落盘失败：{(result.stderr or result.stdout).strip()[:300]}")
-        for relative in TOUCHED:
+        for relative in (*TOUCHED, *CARGO_FILES):
             text = (dry / relative).read_text(encoding="utf-8")
             if NEW_NPM not in text and NEW_PY not in text:
                 raise ValueError(f"落盘后 {relative} 未包含新版本")
@@ -143,11 +152,11 @@ def _check_behaviors() -> int:
             raise ValueError("落盘后变更记录正文被覆盖")
         passed += 3
 
-        # 跨基线候选：完整 `-rc.N` 参数改写十处，且 JSON-RPC 协议版本不被误改。
+        # 跨基线候选：完整 `-rc.N` 参数改写版本文件，且 JSON-RPC 协议版本不被误改。
         result = _run(dry, "0.3.0-rc.1", "--write")
         if result.returncode != 0:
             raise ValueError(f"跨基线候选落盘失败：{(result.stderr or result.stdout).strip()[:300]}")
-        for relative in TOUCHED:
+        for relative in (*TOUCHED, *CARGO_FILES):
             text = (dry / relative).read_text(encoding="utf-8")
             if "0.3.0-rc.1" not in text and "0.3.0rc1" not in text:
                 raise ValueError(f"跨基线候选落盘后 {relative} 未包含新版本")
@@ -163,7 +172,7 @@ def _check_behaviors() -> int:
         result = _run(dry, "1.0.0", "--write")
         if result.returncode != 0:
             raise ValueError(f"正式版落盘失败：{(result.stderr or result.stdout).strip()[:300]}")
-        for relative in TOUCHED:
+        for relative in (*TOUCHED, *CARGO_FILES):
             text = (dry / relative).read_text(encoding="utf-8")
             if "1.0.0" not in text:
                 raise ValueError(f"正式版落盘后 {relative} 未包含新版本")

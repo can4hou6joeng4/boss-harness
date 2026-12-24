@@ -1,7 +1,7 @@
 {
   "name": "boss-harness",
   "private": true,
-  "version": "0.2.0-rc.1492",
+  "version": "0.2.0-rc.1493",
   "license": "MIT",
   "description": "BOSS Harness：面向招聘任务的 Agent Harness（Python 内核与 Electron 桌面）",
   "engines": {
@@ -13,6 +13,9 @@
   ],
   "scripts": {
     "dev": "npm run dev --workspace boss-harness-desktop",
+    "dev:native": "cargo run --manifest-path native/desktop/Cargo.toml",
+    "check:native": "cargo test --locked --manifest-path native/desktop/Cargo.toml",
+    "build:native": "cargo build --release --locked --manifest-path native/desktop/Cargo.toml",
     "build": "npm run build --workspace boss-harness-desktop",
     "typecheck": "tsc --noEmit -p apps/desktop/tsconfig.json",
     "check": "python scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt",

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """把源码树里的候选版本号一次性同步到目标版本。
 
-每次候选都要改九处版本号与 `CHANGELOG.md` 首条标题；手工同步容易漏改，而
+每次候选都要同步八处 npm / Python 版本号、两处 Cargo 版本、`docs/USER_GUIDE.md` 当前候选行与 `CHANGELOG.md` 首条标题；手工同步容易漏改，而
 `check_versions.py` 只在事后报错。这里把同一批改动收进一个命令：
 
 - 六个 npm 包文件（根、desktop、三个 workspace 包与 lockfile）
 - Python 内核的 `pyproject.toml` 与 `__init__.py`
+- 原生桌面的 `Cargo.toml` 与 `Cargo.lock`
 - `docs/USER_GUIDE.md` 的当前候选行
 - `CHANGELOG.md` 首条标题
 
@@ -43,6 +44,7 @@ NPM_FILES = (
     "package-lock.json",
 )
 PY_FILES = ("harness/pyproject.toml", "harness/src/boss_harness/__init__.py")
+CARGO_FILE = "native/desktop/Cargo.toml"
 USER_GUIDE = "docs/USER_GUIDE.md"
 CHANGELOG = "CHANGELOG.md"
 
@@ -104,6 +106,13 @@ def _plan(old_npm: str, new_npm: str, new_py: str) -> list[tuple[str, str]]:
         if old_py not in text:
             raise ValueError(f"{relative} 中找不到当前版本 {old_py}")
         planned.append((relative, text.replace(old_py, new_py)))
+
+    for relative in (CARGO_FILE, "native/desktop/Cargo.lock"):
+        cargo = _read(relative)
+        old_cargo_version = f'version = "{old_npm}"'
+        if old_cargo_version not in cargo:
+            raise ValueError(f"{relative} 中找不到当前版本 {old_npm}")
+        planned.append((relative, cargo.replace(old_cargo_version, f'version = "{new_npm}"', 1)))
 
     guide = _read(USER_GUIDE)
     if old_npm not in guide or old_py not in guide:

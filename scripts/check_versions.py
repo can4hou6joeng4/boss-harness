@@ -318,6 +318,18 @@ def check_versions() -> str:
     _check_version(project.get("version") if isinstance(project, dict) else None,
                    python_version, "harness/pyproject.toml 的 project.version")
     _check_version(_runtime_version(), python_version, "harness/src/boss_harness/__init__.py 的 __version__")
+    cargo = _read("native/desktop/Cargo.toml", tomllib.loads)
+    cargo_package = cargo.get("package")
+    _check_version(cargo_package.get("version") if isinstance(cargo_package, dict) else None,
+                   npm_version, "native/desktop/Cargo.toml 的 package.version")
+    cargo_lock = _read("native/desktop/Cargo.lock", tomllib.loads)
+    lock_packages = cargo_lock.get("package")
+    if not isinstance(lock_packages, list) or any(not isinstance(entry, dict) for entry in lock_packages):
+        raise ValueError("native/desktop/Cargo.lock 缺少有效 package 列表")
+    native_packages = [entry for entry in lock_packages if entry.get("name") == "boss-harness-native"]
+    if len(native_packages) != 1:
+        raise ValueError("native/desktop/Cargo.lock 必须包含唯一的 boss-harness-native 包记录")
+    _check_version(native_packages[0].get("version"), npm_version, "native/desktop/Cargo.lock 的 native 包记录")
     _check_changelog(npm_version)
     _check_guide(npm_version, python_version)
     return python_version
