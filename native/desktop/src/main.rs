@@ -18,6 +18,10 @@ const STDERR_CHUNK_BYTES: usize = 8192;
 const MAX_DETAIL_ITEMS: usize = 80;
 const MAX_DETAIL_ITEM_CHARS: usize = 1200;
 const MAX_DETAIL_TOTAL_CHARS: usize = 32_000;
+const DETAIL_PAGE_SIZE: usize = 20;
+const MAX_SNAPSHOT_ITEMS: usize = 1_000_000;
+const MAX_CURSOR_CHARS: usize = 2_048;
+const MAX_SNAPSHOT_ID_CHARS: usize = 32;
 
 #[derive(Clone, Debug)]
 enum ConnectionState {
@@ -35,6 +39,7 @@ struct ThreadRow {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DetailItem {
+    id: String,
     label: String,
     text: String,
 }
@@ -45,13 +50,30 @@ struct ThreadDetail {
     title: String,
     items: Vec<DetailItem>,
     truncated: bool,
+    snapshot_id: String,
+    item_count: usize,
+    loaded_item_count: usize,
+    next_cursor: Option<String>,
+    seen_item_ids: std::collections::HashSet<String>,
+    seen_cursors: std::collections::HashSet<String>,
+}
+
+#[derive(Clone, Debug)]
+struct ThreadPage {
+    items: Vec<DetailItem>,
+    next_cursor: Option<String>,
+    raw_count: usize,
 }
 
 #[derive(Clone, Debug)]
 enum DetailState {
     Idle,
     Loading,
-    Loaded(ThreadDetail),
+    Loaded {
+        detail: ThreadDetail,
+        loading_more: bool,
+        error: Option<String>,
+    },
     Failed(String),
 }
 
@@ -60,6 +82,11 @@ enum WorkerCommand {
     Reconnect,
     RefreshThreads,
     ReadThread(String),
+    LoadThreadPage {
+        thread_id: String,
+        snapshot_id: String,
+        cursor: String,
+    },
     Shutdown,
 }
 
@@ -68,6 +95,11 @@ enum UiEvent {
     ThreadDetail {
         thread_id: String,
         result: Result<ThreadDetail, String>,
+    },
+    ThreadPage {
+        thread_id: String,
+        snapshot_id: String,
+        result: Result<ThreadPage, String>,
     },
 }
 
@@ -257,9 +289,42 @@ impl HarnessProcess {
     fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
         let response = self.request(
             "thread/read",
-            json!({"threadId":thread_id,"excludeTurns":true}),
+            json!({"threadId":thread_id,"excludeTurns":true,"snapshot":true}),
         )?;
-        parse_thread_detail(&response, thread_id)
+        let (title, snapshot_id, item_count) = parse_snapshot_header(&response, thread_id)?;
+        let page = self.read_thread_page(thread_id, &snapshot_id, None)?;
+        let mut detail = ThreadDetail {
+            id: thread_id.to_owned(),
+            title,
+            items: Vec::new(),
+            truncated: false,
+            snapshot_id,
+            item_count,
+            loaded_item_count: 0,
+            next_cursor: None,
+            seen_item_ids: std::collections::HashSet::new(),
+            seen_cursors: std::collections::HashSet::new(),
+        };
+        append_thread_page(&mut detail, page)?;
+        Ok(detail)
+    }
+
+    fn read_thread_page(
+        &mut self,
+        thread_id: &str,
+        snapshot_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<ThreadPage, String> {
+        let mut params = json!({
+            "threadId":thread_id,
+            "snapshotId":snapshot_id,
+            "limit":DETAIL_PAGE_SIZE,
+        });
+        if let Some(cursor) = cursor {
+            params["cursor"] = Value::String(cursor.to_owned());
+        }
+        let response = self.request("thread/items/list", params)?;
+        parse_thread_page(&response, thread_id)
     }
 
     fn collect_notifications(&mut self) -> Result<(), String> {
@@ -348,12 +413,7 @@ fn parse_thread_rows(response: &Value) -> Result<Vec<ThreadRow>, String> {
         .collect()
 }
 
-fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDetail, String> {
-    let encoded =
-        serde_json::to_vec(response).map_err(|_| "Harness thread/read 响应无法编码".to_owned())?;
-    if encoded.len() > 1024 * 1024 {
-        return Err("Harness thread/read 响应超过 1 MiB 展示上限".into());
-    }
+fn parse_thread_header(response: &Value, requested_id: &str) -> Result<String, String> {
     let thread = response
         .get("thread")
         .and_then(Value::as_object)
@@ -368,6 +428,160 @@ fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDet
         .and_then(Value::as_str)
         .filter(|value| value.chars().count() <= 500)
         .ok_or_else(|| "Harness thread/read 返回无效会话标题".to_owned())?;
+    let _ = id;
+    Ok(title.to_owned())
+}
+
+fn parse_snapshot_header(
+    response: &Value,
+    requested_id: &str,
+) -> Result<(String, String, usize), String> {
+    let encoded =
+        serde_json::to_vec(response).map_err(|_| "Harness thread/read 响应无法编码".to_owned())?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Harness thread/read 响应超过 1 MiB 展示上限".into());
+    }
+    let title = parse_thread_header(response, requested_id)?;
+    let items = response
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness thread/read 响应缺少快照条目数组".to_owned())?;
+    if !items.is_empty() {
+        return Err("Harness snapshot thread/read 不应返回完整条目".into());
+    }
+    let snapshot_id = response
+        .get("snapshotId")
+        .and_then(Value::as_str)
+        .filter(|value| {
+            value.len() == MAX_SNAPSHOT_ID_CHARS
+                && value
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || ('a'..='f').contains(&character))
+        })
+        .ok_or_else(|| "Harness thread/read 返回无效快照标识".to_owned())?;
+    let item_count = response
+        .get("itemCount")
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .filter(|value| *value <= MAX_SNAPSHOT_ITEMS)
+        .ok_or_else(|| "Harness thread/read 返回无效条目数量".to_owned())?;
+    Ok((title, snapshot_id.to_owned(), item_count))
+}
+
+fn parse_thread_page(response: &Value, requested_id: &str) -> Result<ThreadPage, String> {
+    let encoded = serde_json::to_vec(response)
+        .map_err(|_| "Harness thread/items/list 响应无法编码".to_owned())?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Harness thread/items/list 响应超过 1 MiB 展示上限".into());
+    }
+    let items = response
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness thread/items/list 响应缺少条目".to_owned())?;
+    if items.len() > 200 {
+        return Err("Harness thread/items/list 返回条目超过单页上限".into());
+    }
+    let next_cursor = match response.get("nextCursor") {
+        Some(Value::Null) | None => None,
+        Some(Value::String(cursor))
+            if !cursor.is_empty() && cursor.chars().count() <= MAX_CURSOR_CHARS =>
+        {
+            Some(cursor.to_owned())
+        }
+        _ => return Err("Harness thread/items/list 返回无效分页游标".into()),
+    };
+    let mut ids = std::collections::HashSet::new();
+    let mut projected = Vec::with_capacity(items.len());
+    for item in items {
+        if item.get("threadId").and_then(Value::as_str) != Some(requested_id) {
+            return Err("Harness thread/items/list 条目会话标识不匹配".into());
+        }
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.chars().count() <= 200)
+            .ok_or_else(|| "Harness thread/items/list 返回无效条目标识".to_owned())?;
+        if !ids.insert(id.to_owned()) {
+            return Err("Harness thread/items/list 返回重复条目".into());
+        }
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        let (label, text) = match kind {
+            "userMessage" => ("用户", item_text(item)),
+            "agentMessage" => ("助手", item_text(item)),
+            "system" => ("系统", item_text(item)),
+            "toolCall" => ("工具", "工具调用记录"),
+            _ => return Err("Harness thread/items/list 返回未知条目类型".into()),
+        };
+        projected.push(DetailItem {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            text: text.to_owned(),
+        });
+    }
+    Ok(ThreadPage {
+        raw_count: projected.len(),
+        items: projected,
+        next_cursor,
+    })
+}
+
+fn append_thread_page(detail: &mut ThreadDetail, page: ThreadPage) -> Result<(), String> {
+    if page.raw_count == 0 && page.next_cursor.is_some() {
+        return Err("Harness 分页返回空条目但仍有游标".into());
+    }
+    if let Some(cursor) = &page.next_cursor {
+        if !detail.seen_cursors.insert(cursor.clone()) {
+            return Err("Harness 分页返回重复游标".into());
+        }
+    }
+    if detail.loaded_item_count + page.raw_count > detail.item_count {
+        return Err("Harness 分页条目数量超过快照总数".into());
+    }
+    for mut item in page.items {
+        if !detail.seen_item_ids.insert(item.id.clone()) {
+            return Err("Harness 分页返回重复条目".into());
+        }
+        let available = MAX_DETAIL_TOTAL_CHARS.saturating_sub(
+            detail
+                .items
+                .iter()
+                .map(|item| item.text.chars().count())
+                .sum(),
+        );
+        if item.text.chars().count() > MAX_DETAIL_ITEM_CHARS {
+            detail.truncated = true;
+            item.text = item.text.chars().take(MAX_DETAIL_ITEM_CHARS).collect();
+        }
+        if available == 0 || detail.items.len() >= MAX_DETAIL_ITEMS {
+            detail.truncated = true;
+            continue;
+        }
+        if item.text.chars().count() > available {
+            item.text = item.text.chars().take(available).collect();
+            detail.truncated = true;
+        }
+        detail.items.push(item);
+    }
+    detail.loaded_item_count += page.raw_count;
+    if detail.loaded_item_count == detail.item_count && page.next_cursor.is_some() {
+        return Err("Harness 分页在条目总数完成后仍返回游标".into());
+    }
+    if detail.loaded_item_count < detail.item_count && page.next_cursor.is_none() {
+        return Err("Harness 分页在条目总数完成前结束".into());
+    }
+    detail.next_cursor = page.next_cursor;
+    Ok(())
+}
+
+#[cfg(test)]
+fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDetail, String> {
+    let encoded =
+        serde_json::to_vec(response).map_err(|_| "Harness thread/read 响应无法编码".to_owned())?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Harness thread/read 响应超过 1 MiB 展示上限".into());
+    }
+    let title = parse_thread_header(response, requested_id)?;
+    let id = requested_id;
     let items = response
         .get("items")
         .and_then(Value::as_array)
@@ -405,15 +619,28 @@ fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDet
             truncated = true;
         }
         projected.push(DetailItem {
+            id: item
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
             label: label.to_owned(),
             text: bounded,
         });
     }
+    let projected_count = projected.len();
+    let seen_item_ids = projected.iter().map(|item| item.id.clone()).collect();
     Ok(ThreadDetail {
         id: id.to_owned(),
-        title: title.to_owned(),
+        title,
         items: projected,
         truncated,
+        snapshot_id: String::new(),
+        item_count: projected_count,
+        loaded_item_count: projected_count,
+        next_cursor: None,
+        seen_item_ids,
+        seen_cursors: std::collections::HashSet::new(),
     })
 }
 
@@ -663,6 +890,23 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::LoadThreadPage {
+                thread_id,
+                snapshot_id,
+                cursor,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.read_thread_page(&thread_id, &snapshot_id, Some(&cursor));
+                    let _ = events.send(UiEvent::ThreadPage {
+                        thread_id,
+                        snapshot_id,
+                        result,
+                    });
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
         }
     }
 }
@@ -722,9 +966,43 @@ impl App for NativeApp {
                 UiEvent::ThreadDetail { thread_id, result } => {
                     if self.selected_thread.as_deref() == Some(&thread_id) {
                         self.detail = match result {
-                            Ok(detail) => DetailState::Loaded(detail),
+                            Ok(detail) => DetailState::Loaded {
+                                detail,
+                                loading_more: false,
+                                error: None,
+                            },
                             Err(error) => DetailState::Failed(error),
                         };
+                    }
+                }
+                UiEvent::ThreadPage {
+                    thread_id,
+                    snapshot_id,
+                    result,
+                } => {
+                    if self.selected_thread.as_deref() != Some(&thread_id) {
+                        continue;
+                    }
+                    if let DetailState::Loaded {
+                        detail,
+                        loading_more,
+                        error,
+                    } = &mut self.detail
+                    {
+                        if detail.snapshot_id != snapshot_id {
+                            continue;
+                        }
+                        *loading_more = false;
+                        match result {
+                            Ok(page) => {
+                                if let Err(message) = append_thread_page(detail, page) {
+                                    *error = Some(message);
+                                } else {
+                                    *error = None;
+                                }
+                            }
+                            Err(message) => *error = Some(message),
+                        }
                     }
                 }
             }
@@ -733,6 +1011,7 @@ impl App for NativeApp {
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let mut selected = None;
+        let mut load_more = None;
         ui.column().p(28).gap(12).children(|ui| {
             ui.heading("BOSS Harness");
             ui.text("CPUI 原生桌面工作台");
@@ -772,7 +1051,11 @@ impl App for NativeApp {
                             DetailState::Failed(message) => {
                                 ui.text(message);
                             }
-                            DetailState::Loaded(detail) => {
+                            DetailState::Loaded {
+                                detail,
+                                loading_more,
+                                error,
+                            } => {
                                 ui.heading(&detail.title);
                                 if detail.items.is_empty() {
                                     ui.text("此会话暂无可显示条目");
@@ -783,6 +1066,26 @@ impl App for NativeApp {
                                 }
                                 if detail.truncated {
                                     ui.text("较早或较长的内容已省略");
+                                }
+                                if let Some(message) = error {
+                                    ui.text(message);
+                                }
+                                if let Some(cursor) = &detail.next_cursor {
+                                    if ui
+                                        .button(if *loading_more {
+                                            "正在加载…"
+                                        } else {
+                                            "加载更多"
+                                        })
+                                        .clicked()
+                                        && !*loading_more
+                                    {
+                                        load_more = Some((
+                                            detail.id.clone(),
+                                            detail.snapshot_id.clone(),
+                                            cursor.clone(),
+                                        ));
+                                    }
                                 }
                             }
                         });
@@ -809,6 +1112,18 @@ impl App for NativeApp {
                     DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
                 }
             };
+        }
+        if let Some((thread_id, snapshot_id, cursor)) = load_more {
+            if let DetailState::Loaded { loading_more, .. } = &mut self.detail {
+                *loading_more = match self.commands.try_send(WorkerCommand::LoadThreadPage {
+                    thread_id,
+                    snapshot_id,
+                    cursor,
+                }) {
+                    Ok(()) => true,
+                    Err(_) => false,
+                };
+            }
         }
     }
 
@@ -1051,6 +1366,95 @@ mod tests {
         let detail = parse_thread_detail(&long_item, "thread-1").expect("truncated detail");
         assert!(detail.truncated);
         assert_eq!(detail.items[0].text.chars().count(), MAX_DETAIL_ITEM_CHARS);
+    }
+
+    #[test]
+    fn snapshot_header_requires_empty_items_and_bounded_metadata() {
+        let response = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [],
+            "snapshotId":"0123456789abcdef0123456789abcdef",
+            "itemCount":2
+        });
+        let header = parse_snapshot_header(&response, "thread-1").expect("valid snapshot header");
+        assert_eq!(header.1, "0123456789abcdef0123456789abcdef");
+        assert_eq!(header.2, 2);
+        assert!(
+            parse_snapshot_header(
+                &json!({
+                    "thread":{"id":"thread-1","title":"title"}, "items":[],
+                    "snapshotId":"bad", "itemCount":2
+                }),
+                "thread-1"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_snapshot_header(
+                &json!({
+                    "thread":{"id":"thread-1","title":"title"}, "items":[{"id":"x"}],
+                    "snapshotId":"0123456789abcdef0123456789abcdef", "itemCount":2
+                }),
+                "thread-1"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn paged_items_require_identity_and_preserve_cursor() {
+        let response = json!({
+            "items":[{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"hello"}],
+            "nextCursor":"cursor-1"
+        });
+        let page = parse_thread_page(&response, "thread-1").expect("valid page");
+        assert_eq!(page.items[0].id, "item-1");
+        assert_eq!(page.next_cursor.as_deref(), Some("cursor-1"));
+        assert!(parse_thread_page(&json!({
+            "items":[{"id":"item-1","threadId":"thread-2","kind":"userMessage","text":"bad"}],
+            "nextCursor":null
+        }), "thread-1").is_err());
+        assert!(parse_thread_page(&json!({
+            "items":[{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"a"},
+                      {"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"b"}],
+            "nextCursor":null
+        }), "thread-1").is_err());
+    }
+
+    #[test]
+    fn page_append_rejects_count_mismatch_and_duplicate_ids() {
+        let mut detail = ThreadDetail {
+            id: "thread-1".into(),
+            title: "title".into(),
+            items: vec![],
+            truncated: false,
+            snapshot_id: "0123456789abcdef0123456789abcdef".into(),
+            item_count: 2,
+            loaded_item_count: 0,
+            next_cursor: None,
+            seen_item_ids: std::collections::HashSet::new(),
+            seen_cursors: std::collections::HashSet::new(),
+        };
+        let page = parse_thread_page(
+            &json!({
+                "items":[{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"a"}],
+                "nextCursor":"cursor-1"
+            }),
+            "thread-1",
+        )
+        .expect("first page");
+        append_thread_page(&mut detail, page).expect("append first page");
+        assert_eq!(detail.loaded_item_count, 1);
+        let duplicate = ThreadPage {
+            items: vec![DetailItem {
+                id: "item-1".into(),
+                label: "用户".into(),
+                text: "a".into(),
+            }],
+            next_cursor: None,
+            raw_count: 1,
+        };
+        assert!(append_thread_page(&mut detail, duplicate).is_err());
     }
 
     #[test]
