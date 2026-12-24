@@ -36,6 +36,15 @@ pub(super) struct TurnStatusEvent {
     pub(super) thread_id: String,
     turn_id: String,
     status: TurnStatus,
+    coalesced_start: bool,
+}
+
+impl TurnStatusEvent {
+    fn can_start_turn(&self, previous: Option<TurnStatus>) -> bool {
+        self.status == TurnStatus::Running
+            || self.coalesced_start
+            || (self.status == TurnStatus::Error && previous.is_none_or(TurnStatus::is_terminal))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +96,7 @@ pub(super) fn parse_turn_status_notification(frame: &Value) -> Option<TurnStatus
         thread_id: thread_id.to_owned(),
         turn_id: turn_id.to_owned(),
         status,
+        coalesced_start: false,
     })
 }
 
@@ -97,13 +107,7 @@ pub(super) fn apply_turn_status(states: &mut HashMap<String, TurnState>, event: 
                 current.status = event.status;
             }
         }
-        Some(current) if event.status == TurnStatus::Running => {
-            *current = TurnState {
-                turn_id: event.turn_id,
-                status: event.status,
-            };
-        }
-        Some(current) if event.status == TurnStatus::Error && current.status.is_terminal() => {
+        Some(current) if event.can_start_turn(Some(current.status)) => {
             *current = TurnState {
                 turn_id: event.turn_id,
                 status: event.status,
@@ -134,14 +138,8 @@ pub(super) fn accepts_turn_event(
     {
         return false;
     }
-    match current {
-        Some(state) if state.turn_id == event.turn_id => true,
-        Some(state) => {
-            event.status == TurnStatus::Running
-                || (event.status == TurnStatus::Error && state.status.is_terminal())
-        }
-        None => event.status == TurnStatus::Running || event.status == TurnStatus::Error,
-    }
+    current.is_some_and(|state| state.turn_id == event.turn_id)
+        || event.can_start_turn(current.map(|state| state.status))
 }
 
 pub(super) fn enqueue_turn_event(events: &mut VecDeque<TurnStatusEvent>, event: TurnStatusEvent) {
@@ -149,19 +147,18 @@ pub(super) fn enqueue_turn_event(events: &mut VecDeque<TurnStatusEvent>, event: 
         .iter()
         .position(|queued| queued.thread_id == event.thread_id)
     {
-        let current = &events[index];
+        let current = &mut events[index];
         if current.turn_id == event.turn_id {
-            if current.status.is_terminal() {
-                return;
+            if current.status == TurnStatus::Running && event.status.is_terminal() {
+                current.status = event.status;
+                current.coalesced_start = true;
             }
-            events[index] = event;
             return;
         }
-        if event.status == TurnStatus::Running || event.status == TurnStatus::Error {
-            events.remove(index);
-        } else {
+        if !event.can_start_turn(Some(current.status)) {
             return;
         }
+        events.remove(index);
     }
     if events.len() == TURN_EVENT_QUEUE_CAPACITY {
         events.pop_front();
@@ -232,6 +229,7 @@ mod tests {
             thread_id: "thread-1".into(),
             turn_id: "turn-1".into(),
             status: TurnStatus::Completed,
+            coalesced_start: false,
         };
         apply_turn_status(&mut states, event.clone());
         apply_turn_status(
@@ -248,6 +246,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-1".into(),
                 status: TurnStatus::Error,
+                coalesced_start: false,
             },
         );
         assert_eq!(states["thread-1"].status, TurnStatus::Completed);
@@ -265,6 +264,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-2".into(),
                 status: TurnStatus::Error,
+                coalesced_start: false,
             },
         );
         assert_eq!(states["thread-1"].turn_id, "turn-2");
@@ -275,6 +275,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-2".into(),
                 status: TurnStatus::Running,
+                coalesced_start: false,
             },
         );
         assert_eq!(states["thread-1"].turn_id, "turn-2");
@@ -291,6 +292,7 @@ mod tests {
             thread_id: "thread-1".into(),
             turn_id: "turn-1".into(),
             status: TurnStatus::Running,
+            coalesced_start: false,
         };
         let current = None;
         assert!(accepts_turn_event(4, 4, &threads, current, &event));
@@ -326,6 +328,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-1".into(),
                 status: TurnStatus::Error,
+                coalesced_start: false,
             }
         ));
         assert!(!accepts_turn_event(
@@ -337,6 +340,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-3".into(),
                 status: TurnStatus::Completed,
+                coalesced_start: false,
             }
         ));
         assert!(accepts_turn_event(
@@ -351,6 +355,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-2".into(),
                 status: TurnStatus::Error,
+                coalesced_start: false,
             }
         ));
     }
@@ -364,6 +369,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-start-failed".into(),
                 status: TurnStatus::Error,
+                coalesced_start: false,
             },
         );
         assert_eq!(states["thread-1"].status, TurnStatus::Error);
@@ -378,6 +384,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-1".into(),
                 status: TurnStatus::Running,
+                coalesced_start: false,
             },
         );
         enqueue_turn_event(
@@ -386,6 +393,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-1".into(),
                 status: TurnStatus::Completed,
+                coalesced_start: false,
             },
         );
         enqueue_turn_event(
@@ -394,6 +402,7 @@ mod tests {
                 thread_id: "thread-1".into(),
                 turn_id: "turn-2".into(),
                 status: TurnStatus::Running,
+                coalesced_start: false,
             },
         );
         assert_eq!(events.len(), 1);
