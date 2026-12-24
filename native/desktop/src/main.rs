@@ -1,3 +1,4 @@
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -13,6 +14,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 const FRAME_QUEUE_CAPACITY: usize = 1;
 const NOTIFICATION_QUEUE_CAPACITY: usize = 32;
+const TURN_EVENT_QUEUE_CAPACITY: usize = 32;
 const WORKER_COMMAND_CAPACITY: usize = 8;
 const STDERR_CHUNK_BYTES: usize = 8192;
 const MAX_DETAIL_ITEMS: usize = 80;
@@ -35,6 +37,90 @@ enum ConnectionState {
 enum LayoutMode {
     Narrow,
     Wide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TurnStatus {
+    Running,
+    Completed,
+    Interrupted,
+    Blocked,
+    Error,
+}
+
+impl TurnStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Running => "运行中",
+            Self::Completed => "已完成",
+            Self::Interrupted => "已中断",
+            Self::Blocked => "已阻塞",
+            Self::Error => "异常",
+        }
+    }
+
+    fn is_terminal(self) -> bool {
+        !matches!(self, Self::Running)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TurnStatusEvent {
+    thread_id: String,
+    turn_id: String,
+    status: TurnStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TurnState {
+    turn_id: String,
+    status: TurnStatus,
+}
+
+fn parse_turn_status_notification(frame: &Value) -> Option<TurnStatusEvent> {
+    if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0") || frame.get("id").is_some() {
+        return None;
+    }
+    let method = match frame.get("method").and_then(Value::as_str) {
+        Some(method)
+            if matches!(
+                method,
+                "turn/started" | "turn/completed" | "thread/updated" | "session/error"
+            ) =>
+        {
+            method
+        }
+        _ => return None,
+    };
+    let params = match frame.get("params").and_then(Value::as_object) {
+        Some(params) => params,
+        None => return None,
+    };
+    let thread_id = params
+        .get("threadId")
+        .and_then(Value::as_str)
+        .filter(|value| valid_display_text(value, 200, false))?;
+    let turn_id = params
+        .get("turnId")
+        .and_then(Value::as_str)
+        .filter(|value| valid_display_text(value, 200, false))?;
+    let status = match method {
+        "turn/started" => TurnStatus::Running,
+        "session/error" => TurnStatus::Error,
+        "turn/completed" | "thread/updated" => match params.get("status").and_then(Value::as_str) {
+            Some("completed") => TurnStatus::Completed,
+            Some("interrupted") => TurnStatus::Interrupted,
+            Some("blocked") => TurnStatus::Blocked,
+            Some("error") => TurnStatus::Error,
+            _ => return None,
+        },
+        _ => unreachable!(),
+    };
+    Some(TurnStatusEvent {
+        thread_id: thread_id.to_owned(),
+        turn_id: turn_id.to_owned(),
+        status,
+    })
 }
 
 fn layout_mode(width: f32) -> LayoutMode {
@@ -62,6 +148,85 @@ fn accepts_event(
     current_request: u64,
 ) -> bool {
     event_generation == current_generation && event_request == current_request
+}
+
+fn apply_turn_status(states: &mut HashMap<String, TurnState>, event: TurnStatusEvent) {
+    match states.get_mut(&event.thread_id) {
+        Some(current) if current.turn_id == event.turn_id => {
+            if !current.status.is_terminal() {
+                current.status = event.status;
+            }
+        }
+        Some(current) if event.status == TurnStatus::Running => {
+            *current = TurnState {
+                turn_id: event.turn_id,
+                status: event.status,
+            };
+        }
+        Some(current) if event.status == TurnStatus::Error && current.status.is_terminal() => {
+            *current = TurnState {
+                turn_id: event.turn_id,
+                status: event.status,
+            };
+        }
+        Some(_) => {}
+        None => {
+            states.insert(
+                event.thread_id,
+                TurnState {
+                    turn_id: event.turn_id,
+                    status: event.status,
+                },
+            );
+        }
+    }
+}
+
+fn accepts_turn_event(
+    event_generation: u64,
+    current_generation: u64,
+    threads: &[ThreadRow],
+    current: Option<&TurnState>,
+    event: &TurnStatusEvent,
+) -> bool {
+    if event_generation != current_generation
+        || !threads.iter().any(|thread| thread.id == event.thread_id)
+    {
+        return false;
+    }
+    match current {
+        Some(state) if state.turn_id == event.turn_id => true,
+        Some(state) => {
+            event.status == TurnStatus::Running
+                || (event.status == TurnStatus::Error && state.status.is_terminal())
+        }
+        None => event.status == TurnStatus::Running || event.status == TurnStatus::Error,
+    }
+}
+
+fn enqueue_turn_event(events: &mut VecDeque<TurnStatusEvent>, event: TurnStatusEvent) {
+    if let Some(index) = events
+        .iter()
+        .position(|queued| queued.thread_id == event.thread_id)
+    {
+        let current = &events[index];
+        if current.turn_id == event.turn_id {
+            if current.status.is_terminal() {
+                return;
+            }
+            events[index] = event;
+            return;
+        }
+        if event.status == TurnStatus::Running || event.status == TurnStatus::Error {
+            events.remove(index);
+        } else {
+            return;
+        }
+    }
+    if events.len() == TURN_EVENT_QUEUE_CAPACITY {
+        events.pop_front();
+    }
+    events.push_back(event);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,6 +310,10 @@ enum UiEvent {
         request_id: u64,
         result: Result<ThreadPage, String>,
     },
+    TurnStatus {
+        generation: u64,
+        event: TurnStatusEvent,
+    },
 }
 
 struct HarnessProcess {
@@ -154,6 +323,7 @@ struct HarnessProcess {
     notifications: Receiver<Value>,
     next_id: u64,
     pending_thread_refresh: bool,
+    turn_events: VecDeque<TurnStatusEvent>,
 }
 
 impl HarnessProcess {
@@ -215,6 +385,7 @@ impl HarnessProcess {
             notifications: notification_receiver,
             next_id: 1,
             pending_thread_refresh: false,
+            turn_events: VecDeque::new(),
         };
         let stdin = process
             .child
@@ -388,6 +559,16 @@ impl HarnessProcess {
                         )
                     ) {
                         self.pending_thread_refresh = true;
+                    }
+                    if matches!(
+                        method,
+                        Some(
+                            "turn/started" | "turn/completed" | "thread/updated" | "session/error"
+                        )
+                    ) {
+                        if let Some(event) = parse_turn_status_notification(&frame) {
+                            enqueue_turn_event(&mut self.turn_events, event);
+                        }
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => return Ok(()),
@@ -720,15 +901,23 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
             | "thread/archived"
             | "thread/deleted"
             | "thread/unarchived"
+            | "turn/started"
+            | "turn/completed"
+            | "session/error"
+    );
+    let turn_notification = matches!(
+        method,
+        "turn/started" | "turn/completed" | "thread/updated" | "session/error"
     );
     if recognized
         && frame
             .get("params")
             .is_some_and(|params| !params.is_object())
+        && !turn_notification
     {
         return Err("Harness 返回无效 JSON-RPC 通知参数".into());
     }
-    Ok(recognized)
+    Ok(recognized && (!turn_notification || frame.get("params").is_some_and(Value::is_object)))
 }
 
 fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
@@ -773,6 +962,16 @@ fn read_frames(
                     }
                 };
                 buffer.clear();
+                let notification_method = frame.get("method").and_then(Value::as_str);
+                if matches!(
+                    notification_method,
+                    Some("turn/started" | "turn/completed" | "thread/updated" | "session/error")
+                ) && (frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+                    || frame.get("id").is_some()
+                    || !frame.get("params").is_some_and(Value::is_object))
+                {
+                    continue;
+                }
                 match (frame.get("id"), frame.get("method").and_then(Value::as_str)) {
                     (Some(_), None)
                         if frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0") =>
@@ -828,6 +1027,38 @@ fn drain_stderr(mut stderr: impl Read) {
     }
 }
 
+fn forward_turn_events(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.turn_events.len();
+    for _ in 0..pending {
+        let Some(event) = process.turn_events.pop_front() else {
+            break;
+        };
+        match events.try_send(UiEvent::TurnStatus { generation, event }) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::TurnStatus { event, .. })) => {
+                process.turn_events.push_front(event);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
 fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut process: Option<HarnessProcess> = None;
     let mut waker: Option<Waker> = None;
@@ -857,6 +1088,17 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         Err(error) => {
                             process.take();
                             let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                    }
+                    if let Some(child) = process.as_mut() {
+                        if let Err(error) =
+                            forward_turn_events(child, generation, &events, waker.as_ref())
+                        {
+                            process.take();
+                            let _ = events.try_send(UiEvent::State {
                                 generation,
                                 state: ConnectionState::Failed(error),
                             });
@@ -899,6 +1141,29 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     Err(error) => {
                         process.take();
                         let _ = events.send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                }
+                if let Some(child) = process.as_mut() {
+                    match child.collect_notifications() {
+                        Ok(()) => {}
+                        Err(error) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                    }
+                }
+                if let Some(child) = process.as_mut() {
+                    if let Err(error) =
+                        forward_turn_events(child, generation, &events, waker.as_ref())
+                    {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
                             generation,
                             state: ConnectionState::Failed(error),
                         });
@@ -952,26 +1217,34 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         request_id,
                         result,
                     });
-                    match child.drain_notifications() {
-                        Ok(true) => match child.list_threads() {
-                            Ok(threads) => {
-                                let _ = events.send(UiEvent::State {
-                                    generation,
-                                    state: ConnectionState::Ready { threads },
-                                });
-                            }
-                            Err(error) => {
-                                process.take();
-                                let _ = events.send(UiEvent::State {
-                                    generation,
-                                    state: ConnectionState::Failed(error),
-                                });
-                            }
-                        },
-                        Ok(false) => {}
-                        Err(error) => {
+                    let notification_result = child.drain_notifications();
+                    let refresh_result = match notification_result {
+                        Ok(true) => process.as_mut().map(HarnessProcess::list_threads),
+                        Ok(false) => None,
+                        Err(error) => Some(Err(error)),
+                    };
+                    match refresh_result {
+                        Some(Ok(threads)) => {
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Ready { threads },
+                            });
+                        }
+                        Some(Err(error)) => {
                             process.take();
                             let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                        None => {}
+                    }
+                    if let Some(child) = process.as_mut() {
+                        if let Err(error) =
+                            forward_turn_events(child, generation, &events, waker.as_ref())
+                        {
+                            process.take();
+                            let _ = events.try_send(UiEvent::State {
                                 generation,
                                 state: ConnectionState::Failed(error),
                             });
@@ -997,6 +1270,26 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         request_id,
                         result,
                     });
+                    match child.collect_notifications() {
+                        Ok(()) => {
+                            if let Err(error) =
+                                forward_turn_events(child, generation, &events, waker.as_ref())
+                            {
+                                process.take();
+                                let _ = events.try_send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Failed(error),
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            process.take();
+                            let _ = events.try_send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
+                        }
+                    }
                     if let Some(waker) = &waker {
                         waker.wake();
                     }
@@ -1010,7 +1303,9 @@ fn render_thread_list(
     ui: &mut Ui<'_>,
     threads: &[ThreadRow],
     selected_thread: Option<&str>,
+    turn_states: &HashMap<String, TurnState>,
     selected: &mut Option<String>,
+    compact: bool,
 ) {
     ui.list(threads.len())
         .h_fill()
@@ -1018,7 +1313,15 @@ fn render_thread_list(
         .show(|ui, row| {
             let thread = &threads[row];
             ui.key(thread.id.clone(), |ui| {
-                let label = format!("{}  ·  {}", thread.title, thread.id);
+                let status = turn_states
+                    .get(&thread.id)
+                    .map(|state| format!(" · {}", state.status.label()))
+                    .unwrap_or_default();
+                let label = if compact && !thread.title.is_empty() {
+                    format!("{}{}", thread.title, status)
+                } else {
+                    format!("{}  ·  {}{}", thread.title, thread.id, status)
+                };
                 let button = ui.button(label);
                 let button = if selected_thread == Some(thread.id.as_str()) {
                     button.primary()
@@ -1038,6 +1341,7 @@ fn render_thread_list(
 fn render_detail(
     ui: &mut Ui<'_>,
     detail_state: &DetailState,
+    turn_state: Option<&TurnState>,
     load_more: &mut Option<(String, String, String)>,
 ) {
     match detail_state {
@@ -1059,6 +1363,9 @@ fn render_detail(
             error,
         } => {
             ui.heading(&detail.title);
+            if let Some(turn) = turn_state {
+                ui.text(format!("回合状态：{}", turn.status.label()));
+            }
             ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
                 if detail.items.is_empty() {
                     ui.text("此会话暂无可显示条目");
@@ -1104,6 +1411,7 @@ struct NativeApp {
     detail: DetailState,
     generation: u64,
     request_id: u64,
+    turn_states: HashMap<String, TurnState>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -1124,6 +1432,7 @@ impl NativeApp {
             detail: DetailState::Idle,
             generation: 0,
             request_id: 0,
+            turn_states: HashMap::new(),
             worker: Some(worker),
         }
     }
@@ -1152,6 +1461,7 @@ impl App for NativeApp {
                         self.request_id = self.request_id.wrapping_add(1);
                         self.selected_thread = None;
                         self.detail = DetailState::Idle;
+                        self.turn_states.clear();
                     }
                     let selection_missing = match (&self.selected_thread, &state) {
                         (Some(selected), ConnectionState::Ready { threads }) => {
@@ -1159,6 +1469,11 @@ impl App for NativeApp {
                         }
                         _ => false,
                     };
+                    if let ConnectionState::Ready { threads } = &state {
+                        self.turn_states.retain(|thread_id, _| {
+                            threads.iter().any(|thread| &thread.id == thread_id)
+                        });
+                    }
                     if selection_missing {
                         self.request_id = self.request_id.wrapping_add(1);
                         self.selected_thread = None;
@@ -1219,7 +1534,30 @@ impl App for NativeApp {
                         }
                     }
                 }
+                UiEvent::TurnStatus { generation, event } => {
+                    let threads = match &self.state {
+                        ConnectionState::Ready { threads } => threads,
+                        _ => continue,
+                    };
+                    if !accepts_turn_event(
+                        generation,
+                        self.generation,
+                        threads,
+                        self.turn_states.get(&event.thread_id),
+                        &event,
+                    ) {
+                        continue;
+                    }
+                    apply_turn_status(&mut self.turn_states, event);
+                }
             }
+        }
+        if self
+            .turn_states
+            .values()
+            .any(|state| state.status == TurnStatus::Running)
+        {
+            app.waker().wake();
         }
     }
 
@@ -1253,31 +1591,56 @@ impl App for NativeApp {
                                         ui,
                                         threads,
                                         self.selected_thread.as_deref(),
+                                        &self.turn_states,
                                         &mut selected,
+                                        false,
                                     );
                                 });
                                 ui.column().w_fill().h_fill().gap(8).children(|ui| {
-                                    render_detail(ui, &self.detail, &mut load_more);
+                                    render_detail(
+                                        ui,
+                                        &self.detail,
+                                        self.selected_thread
+                                            .as_ref()
+                                            .and_then(|id| self.turn_states.get(id)),
+                                        &mut load_more,
+                                    );
                                 });
                             });
                         } else {
                             ui.column().w_fill().h_fill().gap(8).children(|ui| {
-                                ui.container(Style::column().w_fill().h(150))
+                                ui.container(Style::column().w_fill().h(120))
                                     .children(|ui| {
                                         render_thread_list(
                                             ui,
                                             threads,
                                             self.selected_thread.as_deref(),
+                                            &self.turn_states,
                                             &mut selected,
+                                            true,
                                         );
                                     });
-                                render_detail(ui, &self.detail, &mut load_more);
+                                render_detail(
+                                    ui,
+                                    &self.detail,
+                                    self.selected_thread
+                                        .as_ref()
+                                        .and_then(|id| self.turn_states.get(id)),
+                                    &mut load_more,
+                                );
                             });
                         }
                     }
                     if threads.is_empty() {
                         ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
-                            render_detail(ui, &self.detail, &mut load_more);
+                            render_detail(
+                                ui,
+                                &self.detail,
+                                self.selected_thread
+                                    .as_ref()
+                                    .and_then(|id| self.turn_states.get(id)),
+                                &mut load_more,
+                            );
                         });
                     }
                 }
@@ -1288,12 +1651,14 @@ impl App for NativeApp {
                     ui.text("Harness 已停止");
                 }
             }
-            if ui
-                .button("重新连接")
-                .aria_label("重新连接 Harness")
-                .clicked()
-            {
-                let _ = self.commands.try_send(WorkerCommand::Reconnect);
+            if !matches!(self.state, ConnectionState::Ready { .. }) {
+                if ui
+                    .button("重新连接")
+                    .aria_label("重新连接 Harness")
+                    .clicked()
+                {
+                    let _ = self.commands.try_send(WorkerCommand::Reconnect);
+                }
             }
         });
         if let Some(thread_id) = selected {
@@ -1712,5 +2077,232 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn turn_status_parser_validates_shape_and_whitelists_status() {
+        let started = parse_turn_status_notification(&json!({
+            "jsonrpc":"2.0", "method":"turn/started",
+            "params":{"threadId":"thread-1","turnId":"turn-1"}
+        }))
+        .expect("event");
+        assert_eq!(started.status, TurnStatus::Running);
+        let completed = parse_turn_status_notification(&json!({
+            "jsonrpc":"2.0", "method":"turn/completed",
+            "params":{"threadId":"thread-1","turnId":"turn-1","status":"completed"}
+        }))
+        .expect("event");
+        assert_eq!(completed.status, TurnStatus::Completed);
+        let session_error = parse_turn_status_notification(&json!({
+            "jsonrpc":"2.0", "method":"session/error",
+            "params":{"threadId":"thread-1","turnId":"turn-failed","message":"private raw detail","code":"INTERNAL"}
+        })).expect("session error projection");
+        assert_eq!(session_error.status, TurnStatus::Error);
+        assert_eq!(session_error.thread_id, "thread-1");
+        assert_eq!(session_error.turn_id, "turn-failed");
+        assert!(parse_turn_status_notification(&json!({
+            "method":"turn/completed", "params":{"threadId":"thread-1","turnId":"turn-1","status":"unknown"}
+        })).is_none());
+        assert!(
+            parse_turn_status_notification(&json!({
+                "method":"turn/started", "params":{"threadId":"thread\n1","turnId":"turn-1"}
+            }))
+            .is_none()
+        );
+        assert!(
+            parse_turn_status_notification(&json!({
+                "jsonrpc":"2.0", "id":7, "method":"turn/started",
+                "params":{"threadId":"thread-1","turnId":"turn-1"}
+            }))
+            .is_none()
+        );
+        assert!(
+            parse_turn_status_notification(&json!({
+                "jsonrpc":"2.0", "method":"unknown/notification", "params":[1,2]
+            }))
+            .is_none()
+        );
+        assert!(
+            parse_turn_status_notification(&json!({
+                "jsonrpc":"2.0", "method":"turn/completed", "params":{"threadId":"thread-1"}
+            }))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn terminal_turn_state_ignores_late_running_for_same_turn() {
+        let mut states = HashMap::new();
+        let event = TurnStatusEvent {
+            thread_id: "thread-1".into(),
+            turn_id: "turn-1".into(),
+            status: TurnStatus::Completed,
+        };
+        apply_turn_status(&mut states, event.clone());
+        apply_turn_status(
+            &mut states,
+            TurnStatusEvent {
+                status: TurnStatus::Running,
+                ..event.clone()
+            },
+        );
+        assert_eq!(states["thread-1"].status, TurnStatus::Completed);
+        apply_turn_status(
+            &mut states,
+            TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-1".into(),
+                status: TurnStatus::Error,
+            },
+        );
+        assert_eq!(states["thread-1"].status, TurnStatus::Completed);
+        apply_turn_status(
+            &mut states,
+            TurnStatusEvent {
+                status: TurnStatus::Error,
+                ..event.clone()
+            },
+        );
+        assert_eq!(states["thread-1"].status, TurnStatus::Completed);
+        apply_turn_status(
+            &mut states,
+            TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-2".into(),
+                status: TurnStatus::Error,
+            },
+        );
+        assert_eq!(states["thread-1"].turn_id, "turn-2");
+        assert_eq!(states["thread-1"].status, TurnStatus::Error);
+        apply_turn_status(
+            &mut states,
+            TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-2".into(),
+                status: TurnStatus::Running,
+            },
+        );
+        assert_eq!(states["thread-1"].turn_id, "turn-2");
+        assert_eq!(states["thread-1"].status, TurnStatus::Error);
+    }
+
+    #[test]
+    fn turn_event_requires_current_generation_and_known_thread() {
+        let threads = vec![ThreadRow {
+            id: "thread-1".into(),
+            title: "title".into(),
+        }];
+        let event = TurnStatusEvent {
+            thread_id: "thread-1".into(),
+            turn_id: "turn-1".into(),
+            status: TurnStatus::Running,
+        };
+        let current = None;
+        assert!(accepts_turn_event(4, 4, &threads, current, &event));
+        let current_generation = 4;
+        assert!(!accepts_turn_event(
+            3,
+            current_generation,
+            &threads,
+            current,
+            &event
+        ));
+        let unknown_thread = TurnStatusEvent {
+            thread_id: "thread-2".into(),
+            ..event
+        };
+        assert!(!accepts_turn_event(
+            4,
+            4,
+            &threads,
+            current,
+            &unknown_thread
+        ));
+        let active = TurnState {
+            turn_id: "turn-2".into(),
+            status: TurnStatus::Running,
+        };
+        assert!(!accepts_turn_event(
+            4,
+            4,
+            &threads,
+            Some(&active),
+            &TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-1".into(),
+                status: TurnStatus::Error,
+            }
+        ));
+        assert!(!accepts_turn_event(
+            4,
+            4,
+            &threads,
+            Some(&active),
+            &TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-3".into(),
+                status: TurnStatus::Completed,
+            }
+        ));
+        assert!(accepts_turn_event(
+            4,
+            4,
+            &threads,
+            Some(&TurnState {
+                turn_id: "turn-1".into(),
+                status: TurnStatus::Completed,
+            }),
+            &TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-2".into(),
+                status: TurnStatus::Error,
+            }
+        ));
+    }
+
+    #[test]
+    fn terminal_error_can_create_state_without_started_notification() {
+        let mut states = HashMap::new();
+        apply_turn_status(
+            &mut states,
+            TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-start-failed".into(),
+                status: TurnStatus::Error,
+            },
+        );
+        assert_eq!(states["thread-1"].status, TurnStatus::Error);
+    }
+
+    #[test]
+    fn turn_event_queue_coalesces_status_and_keeps_latest_turn() {
+        let mut events = VecDeque::new();
+        enqueue_turn_event(
+            &mut events,
+            TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-1".into(),
+                status: TurnStatus::Running,
+            },
+        );
+        enqueue_turn_event(
+            &mut events,
+            TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-1".into(),
+                status: TurnStatus::Completed,
+            },
+        );
+        enqueue_turn_event(
+            &mut events,
+            TurnStatusEvent {
+                thread_id: "thread-1".into(),
+                turn_id: "turn-2".into(),
+                status: TurnStatus::Running,
+            },
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].turn_id, "turn-2");
+        assert_eq!(events[0].status, TurnStatus::Running);
     }
 }

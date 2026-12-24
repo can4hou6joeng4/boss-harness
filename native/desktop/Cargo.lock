@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "boss-harness-native"
-version = "0.2.0-rc.1496"
+version = "0.2.0-rc.1497"
 dependencies = [
  "cpui",
  "serde_json",
