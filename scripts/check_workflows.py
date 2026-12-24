@@ -2572,6 +2572,56 @@ def _matrix_problems(workflows: list[str], sources: dict[str, str]) -> list[str]
 
 
 
+MANIFEST = "scripts/check_manifest.txt"
+MANIFEST_LINE = re.compile(
+    r"^(Verify [^\s].*?)  (scripts/check_[a-z0-9_]+\.py)(?:\|\d+\.\d+\+)?$"
+)
+RUNNER_WIRING = re.compile(
+    r"run_checks_parallel\.py\b"
+    r"(?:(?!run_checks_parallel\.py).)*?--manifest\s+" + re.escape(MANIFEST)
+)
+
+
+def _manifest_problems(workflow_texts: list[str], scripts: set[str]) -> list[str]:
+    """核对并行执行器的清单接线：工作流引用、清单文件与脚本集合三方一致。
+
+    build.yml 的脚本段改为 `scripts/run_checks_parallel.py --manifest` 并行调度后，
+    「每个检查脚本都被 CI 执行」的完整双向核对由 `check_ci_script_coverage.py`
+    负责（它以工作流的 `run:` 字面量并上清单条目核对全量脚本）。这里只做轻量守卫：
+    工作流必须实际引用该清单防止其沦为摆设，清单每行保留原 `Verify <步骤名>` 前缀
+    与脚本路径（可带 `|<主版本>.<次版本>+` 版本约束后缀，运行时由并行执行器
+    按解释器版本跳过），且不重复、不登记不存在的脚本。串行元检查（如
+    `check_versions.py`）仍走独立 `run:` 步骤，不要求进清单。
+    """
+    problems: list[str] = []
+    wiring = [text for text in workflow_texts if RUNNER_WIRING.search(text)]
+    if not wiring:
+        problems.append(f"工作流未通过 run_checks_parallel.py --manifest {MANIFEST} 接线")
+    manifest_path = ROOT / MANIFEST
+    if not manifest_path.is_file():
+        problems.append(f"缺少并行清单 {MANIFEST}")
+        return problems
+    known = {f"scripts/{name}" for name in scripts}
+    listed: set[str] = set()
+    for number, line in enumerate(manifest_path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = MANIFEST_LINE.match(line)
+        if match is None:
+            problems.append(f"{MANIFEST} 第 {number} 行不是 Verify 步骤名加脚本路径形态")
+            continue
+        name, script = match.group(1), match.group(2)
+        if script in listed:
+            problems.append(f"{MANIFEST} 重复登记 {script}")
+        listed.add(script)
+        if name.removeprefix("Verify ").strip() == "":
+            problems.append(f"{MANIFEST} 第 {number} 行缺少步骤名")
+    unknown = sorted(listed - known)
+    if unknown:
+        problems.append("清单登记了不存在的脚本 " + "、".join(unknown))
+    return problems
+
+
 def _matrix_required_problems(workflows: list[str]) -> list[str]:
     """矩阵作业必须包含 MATRIX_REQUIRED_CHECKS 列出的全部检查脚本。"""
     found: list[str] = []
@@ -3417,8 +3467,18 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
         combined.append(text)
         workflow_texts.append((path, text))
         referenced.update(CHECK_SCRIPT.findall(text))
-    missing = sorted(scripts - referenced)
-    unknown = sorted(referenced - scripts)
+    listed = {
+        match.group(2).removeprefix("scripts/")
+        for match in (
+            MANIFEST_LINE.match(line)
+            for line in (ROOT / MANIFEST).read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        )
+        if match is not None
+    }
+    covered = referenced | listed
+    missing = sorted(scripts - covered)
+    unknown = sorted(covered - scripts)
     if missing or unknown:
         raise ValueError(
             "CI 检查脚本覆盖不一致：未接入 " + ("、".join(missing) or "无")
@@ -3427,6 +3487,9 @@ def check_workflows() -> tuple[int, int, int, int, int, int]:
     absent = [command for command in AUDIT_COMMANDS if command not in "\n".join(combined)]
     if absent:
         raise ValueError("工作流缺少依赖审计命令：" + "、".join(absent))
+    manifest_problems = _manifest_problems(combined, scripts)
+    if manifest_problems:
+        raise ValueError("检查脚本并行清单不一致：" + "；".join(manifest_problems))
     licenses = _dependency_review_problems(combined)
     if licenses:
         raise ValueError("依赖审查许可证策略不一致：" + "；".join(licenses))
