@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 mod capability;
 mod queue;
+mod skills;
 mod turn;
 
 use capability::{
@@ -69,10 +70,11 @@ enum QueueState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum QueueView {
+enum WorkbenchView {
     History,
     Queue,
     Capabilities,
+    Skills,
 }
 
 fn capability_snapshot(
@@ -116,17 +118,15 @@ fn layout_mode(width: f32) -> LayoutMode {
 fn valid_display_text(value: &str, max_chars: usize, allow_empty: bool) -> bool {
     (allow_empty || !value.is_empty())
         && value.chars().count() <= max_chars
-        && value.chars().all(|character| {
-            !character.is_control()
-                && !matches!(
-                    character,
-                    '\u{061c}'
-                        | '\u{200e}'
-                        | '\u{200f}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2066}'..='\u{206f}'
-                )
-        })
+        && value.chars().all(valid_display_char)
+}
+
+fn valid_display_char(character: char) -> bool {
+    !character.is_control()
+        && !matches!(
+            character,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}'
+        )
 }
 
 fn accepts_event(
@@ -208,6 +208,10 @@ enum WorkerCommand {
     ReadCapabilities {
         request_id: u64,
     },
+    ReadSkills {
+        generation: u64,
+        request_id: u64,
+    },
     Shutdown,
 }
 
@@ -244,6 +248,11 @@ enum UiEvent {
         request_id: u64,
         config: Result<ConfigSummary, CapabilityRpcError>,
         tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
+    },
+    Skills {
+        generation: u64,
+        request_id: u64,
+        result: Result<skills::Catalog, skills::ReadError>,
     },
 }
 
@@ -739,6 +748,16 @@ impl HarnessProcess {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.optional_request(method, params, timeout)?
+            .ok_or_else(|| format!("Harness {method} 请求失败（-32601）"))
+    }
+
+    fn optional_request(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Option<Value>, String> {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))?;
@@ -766,15 +785,11 @@ impl HarnessProcess {
                 }
             }
         };
-        response_result(frame, id).map_err(|error| {
-            if error.starts_with("rpc error: -32601") {
-                format!("Harness {method} 请求失败（-32601）")
-            } else if error.starts_with("rpc error:") {
-                format!("Harness {method} 请求失败")
-            } else {
-                error.to_owned()
-            }
-        })
+        match response_result(frame, id) {
+            Ok(result) => Ok(Some(result)),
+            Err(METHOD_NOT_FOUND) => Ok(None),
+            Err(error) => Err(error.to_owned()),
+        }
     }
 
     fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
@@ -805,6 +820,14 @@ impl HarnessProcess {
     fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
         let response = self.request("queue/list", json!({"threadId":thread_id}))?;
         parse_queue_snapshot(&response)
+    }
+
+    fn read_skills(&mut self) -> Result<skills::Catalog, skills::ReadError> {
+        let response = self
+            .optional_request("skills/list", json!({}), REQUEST_TIMEOUT)
+            .map_err(|_| skills::ReadError::Failed)?
+            .ok_or(skills::ReadError::Unsupported)?;
+        skills::parse_catalog(&response).ok_or(skills::ReadError::Failed)
     }
 
     fn read_capabilities(
@@ -1260,6 +1283,8 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
             || frame.get("params").is_some_and(Value::is_object)))
 }
 
+const METHOD_NOT_FOUND: &str = "rpc error: -32601 method not found";
+
 fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
     if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
         || frame.get("id").and_then(Value::as_u64) != Some(id)
@@ -1271,7 +1296,7 @@ fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
         (None, Some(error)) => {
             let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
             if code == -32601 {
-                Err("rpc error: -32601 method not found")
+                Err(METHOD_NOT_FOUND)
             } else {
                 Err("rpc error")
             }
@@ -1416,7 +1441,18 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut process: Option<HarnessProcess> = None;
     let mut waker: Option<Waker> = None;
     let mut generation = 0_u64;
+    let mut pending_skills = None;
     loop {
+        if let Some(event) = pending_skills.take() {
+            match events.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::TrySendError::Full(event)) => pending_skills = Some(event),
+                Err(mpsc::TrySendError::Disconnected(_)) => break,
+            }
+            if let Some(waker) = &waker {
+                waker.wake();
+            }
+        }
         let command = match commands.recv_timeout(Duration::from_millis(100)) {
             Ok(command) => command,
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -1492,6 +1528,7 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
         match command {
             WorkerCommand::SetWaker(value) => waker = Some(value),
             WorkerCommand::Reconnect => {
+                pending_skills = None;
                 generation = generation.wrapping_add(1);
                 if let Some(mut old) = process.take() {
                     old.stop();
@@ -1699,6 +1736,22 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     if let Some(waker) = &waker {
                         waker.wake();
                     }
+                }
+            }
+            WorkerCommand::ReadSkills {
+                generation: requested,
+                request_id,
+            } => {
+                if requested == generation {
+                    let result = process
+                        .as_mut()
+                        .ok_or(skills::ReadError::Failed)
+                        .and_then(HarnessProcess::read_skills);
+                    pending_skills = Some(UiEvent::Skills {
+                        generation,
+                        request_id,
+                        result,
+                    });
                 }
             }
             WorkerCommand::ReadCapabilities { request_id } => {
@@ -2082,7 +2135,8 @@ struct NativeApp {
     request_id: u64,
     turn_states: HashMap<String, TurnState>,
     queue_state: QueueState,
-    queue_view: QueueView,
+    view: WorkbenchView,
+    skills: skills::Panel,
     queue_request_id: u64,
     capability_state: CapabilityState,
     capability_request_id: u64,
@@ -2108,7 +2162,8 @@ impl NativeApp {
             request_id: 0,
             turn_states: HashMap::new(),
             queue_state: QueueState::Idle,
-            queue_view: QueueView::History,
+            view: WorkbenchView::History,
+            skills: skills::Panel::default(),
             queue_request_id: 0,
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
@@ -2129,6 +2184,11 @@ impl App for NativeApp {
                 UiEvent::State { generation, state } => {
                     if generation < self.generation {
                         continue;
+                    }
+                    if generation != self.generation
+                        || !matches!(state, ConnectionState::Ready { .. })
+                    {
+                        self.skills.reset();
                     }
                     self.generation = generation;
                     if matches!(
@@ -2277,6 +2337,14 @@ impl App for NativeApp {
                         }
                     };
                 }
+                UiEvent::Skills {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    self.skills
+                        .finish(generation, self.generation, request_id, result);
+                }
                 UiEvent::Capabilities {
                     generation,
                     request_id,
@@ -2332,6 +2400,7 @@ impl App for NativeApp {
         let mut load_more = None;
         let mut retry_queue = false;
         let mut refresh_capabilities = false;
+        let mut refresh_skills = false;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -2349,52 +2418,18 @@ impl App for NativeApp {
                     if ui.button("刷新会话").aria_label("刷新会话列表").clicked() {
                         let _ = self.commands.try_send(WorkerCommand::RefreshThreads);
                     }
-                    if threads.is_empty() {
-                        ui.text("暂无会话");
-                    } else {
-                        if wide {
-                            ui.row().w_fill().h_fill().gap(12).children(|ui| {
-                                ui.column().w(260).h_fill().gap(6).children(|ui| {
-                                    render_thread_list(
-                                        ui,
-                                        threads,
-                                        self.selected_thread.as_deref(),
-                                        &self.turn_states,
-                                        &mut selected,
-                                        false,
-                                    );
-                                });
-                                ui.column().w_fill().h_fill().gap(8).children(|ui| {
-                                    let tabs = [
-                                        (QueueView::History, "会话历史"),
-                                        (QueueView::Queue, "待处理队列"),
-                                        (QueueView::Capabilities, "运行能力"),
-                                    ];
-                                    ui.tabs(&mut self.queue_view, &tabs).line();
-                                    match self.queue_view {
-                                        QueueView::History => render_detail(
-                                            ui,
-                                            &self.detail,
-                                            self.selected_thread
-                                                .as_ref()
-                                                .and_then(|id| self.turn_states.get(id)),
-                                            &mut load_more,
-                                        ),
-                                        QueueView::Queue => render_queue_panel(
-                                            ui,
-                                            &self.queue_state,
-                                            &mut retry_queue,
-                                        ),
-                                        QueueView::Capabilities => render_capabilities_panel(
-                                            ui,
-                                            &self.capability_state,
-                                            &mut refresh_capabilities,
-                                        ),
-                                    }
-                                });
-                            });
-                        } else {
-                            ui.column().w_fill().h_fill().gap(8).children(|ui| {
+                    let mut render_workbench = |ui: &mut Ui<'_>, selection: &mut Option<String>| {
+                        let tabs = [
+                            (WorkbenchView::History, "会话历史"),
+                            (WorkbenchView::Queue, "待处理队列"),
+                            (WorkbenchView::Capabilities, "运行能力"),
+                            (WorkbenchView::Skills, "技能目录"),
+                        ];
+                        ui.tabs(&mut self.view, &tabs).line();
+                        if matches!(self.view, WorkbenchView::History | WorkbenchView::Queue) {
+                            if threads.is_empty() {
+                                ui.text("暂无会话");
+                            } else if !wide {
                                 ui.container(Style::column().w_fill().h(120))
                                     .children(|ui| {
                                         render_thread_list(
@@ -2402,64 +2437,56 @@ impl App for NativeApp {
                                             threads,
                                             self.selected_thread.as_deref(),
                                             &self.turn_states,
-                                            &mut selected,
+                                            selection,
                                             true,
                                         );
                                     });
-                                let tabs = [
-                                    (QueueView::History, "会话历史"),
-                                    (QueueView::Queue, "待处理队列"),
-                                    (QueueView::Capabilities, "运行能力"),
-                                ];
-                                ui.tabs(&mut self.queue_view, &tabs).line();
-                                match self.queue_view {
-                                    QueueView::History => render_detail(
-                                        ui,
-                                        &self.detail,
-                                        self.selected_thread
-                                            .as_ref()
-                                            .and_then(|id| self.turn_states.get(id)),
-                                        &mut load_more,
-                                    ),
-                                    QueueView::Queue => {
-                                        render_queue_panel(ui, &self.queue_state, &mut retry_queue)
-                                    }
-                                    QueueView::Capabilities => render_capabilities_panel(
-                                        ui,
-                                        &self.capability_state,
-                                        &mut refresh_capabilities,
-                                    ),
-                                }
-                            });
-                        }
-                    }
-                    if threads.is_empty() {
-                        ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
-                            let tabs = [
-                                (QueueView::History, "会话历史"),
-                                (QueueView::Queue, "待处理队列"),
-                                (QueueView::Capabilities, "运行能力"),
-                            ];
-                            ui.tabs(&mut self.queue_view, &tabs).line();
-                            match self.queue_view {
-                                QueueView::History => render_detail(
-                                    ui,
-                                    &self.detail,
-                                    self.selected_thread
-                                        .as_ref()
-                                        .and_then(|id| self.turn_states.get(id)),
-                                    &mut load_more,
-                                ),
-                                QueueView::Queue => {
-                                    render_queue_panel(ui, &self.queue_state, &mut retry_queue)
-                                }
-                                QueueView::Capabilities => render_capabilities_panel(
-                                    ui,
-                                    &self.capability_state,
-                                    &mut refresh_capabilities,
-                                ),
                             }
+                        }
+                        match self.view {
+                            WorkbenchView::History => render_detail(
+                                ui,
+                                &self.detail,
+                                self.selected_thread
+                                    .as_ref()
+                                    .and_then(|id| self.turn_states.get(id)),
+                                &mut load_more,
+                            ),
+                            WorkbenchView::Queue => {
+                                render_queue_panel(ui, &self.queue_state, &mut retry_queue)
+                            }
+                            WorkbenchView::Capabilities => render_capabilities_panel(
+                                ui,
+                                &self.capability_state,
+                                &mut refresh_capabilities,
+                            ),
+                            WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
+                        }
+                    };
+                    if wide && !threads.is_empty() {
+                        ui.row().w_fill().h_fill().gap(12).children(|ui| {
+                            ui.column().w(260).h_fill().gap(6).children(|ui| {
+                                render_thread_list(
+                                    ui,
+                                    threads,
+                                    self.selected_thread.as_deref(),
+                                    &self.turn_states,
+                                    &mut selected,
+                                    false,
+                                );
+                            });
+                            ui.column()
+                                .w_fill()
+                                .h_fill()
+                                .gap(8)
+                                .children(|ui| render_workbench(ui, &mut selected));
                         });
+                    } else {
+                        ui.column()
+                            .w_fill()
+                            .h_fill()
+                            .gap(8)
+                            .children(|ui| render_workbench(ui, &mut selected));
                     }
                 }
                 ConnectionState::Failed(message) => {
@@ -2480,7 +2507,27 @@ impl App for NativeApp {
             }
         });
         let selection_changed = selected.is_some();
-        if matches!(self.queue_view, QueueView::Capabilities)
+        if refresh_skills {
+            let request_id = self.skills.begin();
+            let generation = self.generation;
+            if self
+                .commands
+                .try_send(WorkerCommand::ReadSkills {
+                    generation,
+                    request_id,
+                })
+                .is_err()
+            {
+                self.skills.finish(
+                    generation,
+                    generation,
+                    request_id,
+                    Err(skills::ReadError::Busy),
+                );
+            }
+        }
+        if matches!(self.view, WorkbenchView::Capabilities)
+            && matches!(self.state, ConnectionState::Ready { .. })
             && matches!(self.capability_state, CapabilityState::Idle)
         {
             refresh_capabilities = true;
