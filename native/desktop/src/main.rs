@@ -24,6 +24,8 @@ const DETAIL_PAGE_SIZE: usize = 20;
 const MAX_SNAPSHOT_ITEMS: usize = 1_000_000;
 const MAX_CURSOR_CHARS: usize = 2_048;
 const MAX_SNAPSHOT_ID_CHARS: usize = 32;
+const MAX_QUEUE_ITEMS: usize = 200;
+const MAX_QUEUE_INPUT_CHARS: usize = 600;
 
 #[derive(Clone, Debug)]
 enum ConnectionState {
@@ -75,6 +77,277 @@ struct TurnStatusEvent {
 struct TurnState {
     turn_id: String,
     status: TurnStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueueKind {
+    Steering,
+    FollowUp,
+}
+
+impl QueueKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Steering => "转向",
+            Self::FollowUp => "后续",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueueStatus {
+    Queued,
+    Delivering,
+    Delivered,
+    Paused,
+    Cancelled,
+}
+
+impl QueueStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Queued => "排队中",
+            Self::Delivering => "投递中",
+            Self::Delivered => "已投递",
+            Self::Paused => "已暂停",
+            Self::Cancelled => "已撤回",
+        }
+    }
+
+    fn is_active(self) -> bool {
+        matches!(self, Self::Queued | Self::Delivering | Self::Paused)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct QueueItem {
+    id: String,
+    kind: QueueKind,
+    status: QueueStatus,
+    input: String,
+    input_truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct QueueCounts {
+    queued: usize,
+    delivering: usize,
+    paused: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct QueueSnapshot {
+    items: Vec<QueueItem>,
+    total_items: usize,
+    active_items: usize,
+    counts: QueueCounts,
+    truncated: bool,
+}
+
+#[derive(Clone, Debug)]
+enum QueueState {
+    Idle,
+    Loading,
+    Loaded {
+        snapshot: QueueSnapshot,
+        refreshing: bool,
+        error: Option<String>,
+    },
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QueueView {
+    History,
+    Queue,
+}
+
+fn safe_queue_text(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| {
+            *character == '\n'
+                || *character == '\t'
+                || (!character.is_control()
+                    && !matches!(
+                    *character,
+                    '\u{061c}' | '\u{200e}' | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{206f}'
+                    ))
+        })
+        .take(MAX_QUEUE_INPUT_CHARS)
+        .collect()
+}
+
+fn parse_queue_snapshot(response: &Value) -> Result<QueueSnapshot, String> {
+    let rows = response
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness queue/list 响应缺少队列条目".to_owned())?;
+    if rows.len() > MAX_QUEUE_ITEMS {
+        return Err("Harness queue/list 响应超过展示上限".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut items = Vec::with_capacity(rows.len());
+    let mut active_items = 0_usize;
+    let mut derived_counts = QueueCounts {
+        queued: 0,
+        delivering: 0,
+        paused: 0,
+    };
+    for row in rows {
+        let id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|value| valid_display_text(value, 200, false))
+            .ok_or_else(|| "Harness queue/list 返回无效队列标识".to_owned())?;
+        if !ids.insert(id.to_owned()) {
+            return Err("Harness queue/list 返回重复队列标识".into());
+        }
+        let kind = match row.get("kind").and_then(Value::as_str) {
+            Some("steering") => QueueKind::Steering,
+            Some("followUp") => QueueKind::FollowUp,
+            _ => return Err("Harness queue/list 返回未知队列类型".into()),
+        };
+        let status = match row.get("status").and_then(Value::as_str) {
+            Some("queued") => QueueStatus::Queued,
+            Some("delivering") => QueueStatus::Delivering,
+            Some("delivered") => QueueStatus::Delivered,
+            Some("paused") => QueueStatus::Paused,
+            Some("cancelled") => QueueStatus::Cancelled,
+            _ => return Err("Harness queue/list 返回未知队列状态".into()),
+        };
+        let input = row
+            .get("input")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Harness queue/list 返回无效队列正文".to_owned())?;
+        let raw_truncated = row.get("inputTruncated");
+        let input_truncated = match raw_truncated {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("Harness queue/list 返回无效截断标记".into()),
+        } || input.chars().count() > MAX_QUEUE_INPUT_CHARS;
+        let safe_input = safe_queue_text(input);
+        let input_truncated = input_truncated || input.chars().count() > MAX_QUEUE_INPUT_CHARS;
+        if status.is_active() {
+            active_items = active_items.saturating_add(1);
+        }
+        match status {
+            QueueStatus::Queued => derived_counts.queued = derived_counts.queued.saturating_add(1),
+            QueueStatus::Delivering => {
+                derived_counts.delivering = derived_counts.delivering.saturating_add(1)
+            }
+            QueueStatus::Paused => derived_counts.paused = derived_counts.paused.saturating_add(1),
+            QueueStatus::Delivered | QueueStatus::Cancelled => {}
+        }
+        items.push(QueueItem {
+            id: id.to_owned(),
+            kind,
+            status,
+            input: safe_input,
+            input_truncated,
+        });
+    }
+    let total_items = optional_count(response, "totalItems")?.unwrap_or(items.len());
+    if total_items < items.len() {
+        return Err("Harness queue/list 总数小于已返回条目".into());
+    }
+    let active_items = optional_count(response, "activeItems")?.unwrap_or(active_items);
+    if active_items > total_items {
+        return Err("Harness queue/list 活动总数超出队列总数".into());
+    }
+    let counts = match response.get("counts") {
+        None => derived_counts,
+        Some(value) => {
+            let counts = value
+                .as_object()
+                .ok_or_else(|| "Harness queue/list 返回无效状态计数".to_owned())?;
+            let queued = count_field(counts, "queued")?;
+            let delivering = count_field(counts, "delivering")?;
+            let paused = count_field(counts, "paused")?;
+            if active_count_sum(&QueueCounts {
+                queued,
+                delivering,
+                paused,
+            }) != Some(active_items)
+            {
+                return Err("Harness queue/list 活动计数与分类计数不一致".into());
+            }
+            QueueCounts {
+                queued,
+                delivering,
+                paused,
+            }
+        }
+    };
+    if active_count_sum(&counts) != Some(active_items) {
+        return Err("Harness queue/list 活动计数与分类计数不一致".into());
+    }
+    let truncated = match response.get("truncated") {
+        None => items.len() < total_items,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err("Harness queue/list 返回无效截断标记".into()),
+    };
+    if truncated != (items.len() < total_items) {
+        return Err("Harness queue/list 截断标记与总数不一致".into());
+    }
+    Ok(QueueSnapshot {
+        items,
+        total_items,
+        active_items,
+        counts,
+        truncated,
+    })
+}
+
+fn count_field(counts: &serde_json::Map<String, Value>, key: &str) -> Result<usize, String> {
+    let value = counts
+        .get(key)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "Harness queue/list 返回无效状态计数".to_owned())?;
+    usize::try_from(value).map_err(|_| "Harness queue/list 状态计数超出范围".to_owned())
+}
+
+fn optional_count(response: &Value, key: &str) -> Result<Option<usize>, String> {
+    match response.get(key) {
+        None => Ok(None),
+        Some(value) => {
+            let count = value
+                .as_u64()
+                .ok_or_else(|| "Harness queue/list 返回无效队列计数".to_owned())?;
+            usize::try_from(count)
+                .map(Some)
+                .map_err(|_| "Harness queue/list 返回无效队列计数".to_owned())
+        }
+    }
+}
+
+fn active_count_sum(counts: &QueueCounts) -> Option<usize> {
+    counts
+        .queued
+        .checked_add(counts.delivering)?
+        .checked_add(counts.paused)
+}
+
+fn parse_queue_updated_notification(frame: &Value) -> Option<String> {
+    if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || frame.get("id").is_some()
+        || frame.get("method").and_then(Value::as_str) != Some("queue/updated")
+    {
+        return None;
+    }
+    let params = frame.get("params").and_then(Value::as_object)?;
+    let thread_id = params
+        .get("threadId")
+        .and_then(Value::as_str)
+        .filter(|value| valid_display_text(value, 200, false))?;
+    let queue_id = params
+        .get("queueId")
+        .and_then(Value::as_str)
+        .filter(|value| valid_display_text(value, 200, false))?;
+    let _ = queue_id;
+    Some(thread_id.to_owned())
 }
 
 fn parse_turn_status_notification(frame: &Value) -> Option<TurnStatusEvent> {
@@ -136,8 +409,14 @@ fn valid_display_text(value: &str, max_chars: usize, allow_empty: bool) -> bool 
         && value.chars().count() <= max_chars
         && value.chars().all(|character| {
             !character.is_control()
-                && !(('\u{202a}'..='\u{202e}').contains(&character)
-                    || ('\u{2066}'..='\u{2069}').contains(&character))
+                && !matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{206f}'
+                )
         })
 }
 
@@ -148,6 +427,22 @@ fn accepts_event(
     current_request: u64,
 ) -> bool {
     event_generation == current_generation && event_request == current_request
+}
+
+fn accepts_queue_event(
+    event_generation: u64,
+    current_generation: u64,
+    event_request: u64,
+    current_request: u64,
+    event_thread: &str,
+    selected_thread: Option<&str>,
+) -> bool {
+    accepts_event(
+        event_generation,
+        current_generation,
+        event_request,
+        current_request,
+    ) && selected_thread == Some(event_thread)
 }
 
 fn apply_turn_status(states: &mut HashMap<String, TurnState>, event: TurnStatusEvent) {
@@ -289,6 +584,13 @@ enum WorkerCommand {
         cursor: String,
         request_id: u64,
     },
+    ReadQueue {
+        thread_id: String,
+        request_id: u64,
+    },
+    UnwatchQueue {
+        request_id: u64,
+    },
     Shutdown,
 }
 
@@ -314,6 +616,12 @@ enum UiEvent {
         generation: u64,
         event: TurnStatusEvent,
     },
+    QueueList {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<QueueSnapshot, String>,
+    },
 }
 
 struct HarnessProcess {
@@ -324,6 +632,10 @@ struct HarnessProcess {
     next_id: u64,
     pending_thread_refresh: bool,
     turn_events: VecDeque<TurnStatusEvent>,
+    watched_queue_thread: Option<String>,
+    queue_refresh_pending: bool,
+    watched_queue_request_id: u64,
+    pending_queue_event: Option<UiEvent>,
 }
 
 impl HarnessProcess {
@@ -386,6 +698,10 @@ impl HarnessProcess {
             next_id: 1,
             pending_thread_refresh: false,
             turn_events: VecDeque::new(),
+            watched_queue_thread: None,
+            queue_refresh_pending: false,
+            watched_queue_request_id: 0,
+            pending_queue_event: None,
         };
         let stdin = process
             .child
@@ -501,6 +817,11 @@ impl HarnessProcess {
         parse_thread_rows(&response)
     }
 
+    fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
+        let response = self.request("queue/list", json!({"threadId":thread_id}))?;
+        parse_queue_snapshot(&response)
+    }
+
     fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
         let response = self.request(
             "thread/read",
@@ -560,6 +881,11 @@ impl HarnessProcess {
                     ) {
                         self.pending_thread_refresh = true;
                     }
+                    if let Some(thread_id) = parse_queue_updated_notification(&frame) {
+                        if self.watched_queue_thread.as_deref() == Some(thread_id.as_str()) {
+                            self.queue_refresh_pending = true;
+                        }
+                    }
                     if matches!(
                         method,
                         Some(
@@ -584,6 +910,13 @@ impl HarnessProcess {
         let refresh_threads = self.pending_thread_refresh;
         self.pending_thread_refresh = false;
         Ok(refresh_threads)
+    }
+
+    fn watch_queue(&mut self, thread_id: Option<String>, request_id: u64) {
+        self.watched_queue_thread = thread_id;
+        self.watched_queue_request_id = request_id;
+        self.queue_refresh_pending = false;
+        self.pending_queue_event = None;
     }
 
     fn stop(&mut self) {
@@ -904,20 +1237,25 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
             | "turn/started"
             | "turn/completed"
             | "session/error"
+            | "queue/updated"
     );
     let turn_notification = matches!(
         method,
         "turn/started" | "turn/completed" | "thread/updated" | "session/error"
     );
+    let queue_notification = method == "queue/updated";
     if recognized
         && frame
             .get("params")
             .is_some_and(|params| !params.is_object())
         && !turn_notification
+        && !queue_notification
     {
         return Err("Harness 返回无效 JSON-RPC 通知参数".into());
     }
-    Ok(recognized && (!turn_notification || frame.get("params").is_some_and(Value::is_object)))
+    Ok(recognized
+        && ((!turn_notification && !queue_notification)
+            || frame.get("params").is_some_and(Value::is_object)))
 }
 
 fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
@@ -965,7 +1303,13 @@ fn read_frames(
                 let notification_method = frame.get("method").and_then(Value::as_str);
                 if matches!(
                     notification_method,
-                    Some("turn/started" | "turn/completed" | "thread/updated" | "session/error")
+                    Some(
+                        "turn/started"
+                            | "turn/completed"
+                            | "thread/updated"
+                            | "session/error"
+                            | "queue/updated"
+                    )
                 ) && (frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
                     || frame.get("id").is_some()
                     || !frame.get("params").is_some_and(Value::is_object))
@@ -1067,7 +1411,10 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
         let command = match commands.recv_timeout(Duration::from_millis(100)) {
             Ok(command) => command,
             Err(mpsc::RecvTimeoutError::Timeout) => {
+                let mut connection_error = None;
                 if let Some(child) = process.as_mut() {
+                    let watched_thread = child.watched_queue_thread.clone();
+                    let watched_request_id = child.watched_queue_request_id;
                     match child.drain_notifications() {
                         Ok(true) => match child.list_threads() {
                             Ok(threads) => {
@@ -1077,36 +1424,57 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                                 });
                             }
                             Err(error) => {
-                                process.take();
-                                let _ = events.send(UiEvent::State {
-                                    generation,
-                                    state: ConnectionState::Failed(error),
-                                });
+                                connection_error = Some(error);
                             }
                         },
                         Ok(false) => {}
                         Err(error) => {
-                            process.take();
-                            let _ = events.send(UiEvent::State {
-                                generation,
-                                state: ConnectionState::Failed(error),
-                            });
+                            connection_error = Some(error);
                         }
                     }
-                    if let Some(child) = process.as_mut() {
-                        if let Err(error) =
-                            forward_turn_events(child, generation, &events, waker.as_ref())
-                        {
-                            process.take();
-                            let _ = events.try_send(UiEvent::State {
-                                generation,
-                                state: ConnectionState::Failed(error),
-                            });
+                    let mut queue_event_blocked = false;
+                    if let Some(event) = child.pending_queue_event.take() {
+                        match events.try_send(event) {
+                            Ok(()) => {}
+                            Err(mpsc::TrySendError::Full(event)) => {
+                                child.pending_queue_event = Some(event);
+                                queue_event_blocked = true;
+                            }
+                            Err(mpsc::TrySendError::Disconnected(_)) => {
+                                connection_error = Some("原生 UI 事件通道已关闭".into());
+                            }
                         }
+                    }
+                    if let Some(thread_id) = watched_thread {
+                        if child.queue_refresh_pending && !queue_event_blocked {
+                            child.queue_refresh_pending = false;
+                            let result = child.read_queue(&thread_id);
+                            let event = UiEvent::QueueList {
+                                generation,
+                                thread_id,
+                                request_id: watched_request_id,
+                                result,
+                            };
+                            if let Err(mpsc::TrySendError::Full(event)) = events.try_send(event) {
+                                child.pending_queue_event = Some(event);
+                            }
+                        }
+                    }
+                    if let Err(error) =
+                        forward_turn_events(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
                     }
                     if let Some(waker) = &waker {
                         waker.wake();
                     }
+                }
+                if let Some(error) = connection_error {
+                    process.take();
+                    let _ = events.try_send(UiEvent::State {
+                        generation,
+                        state: ConnectionState::Failed(error),
+                    });
                 }
                 continue;
             }
@@ -1295,6 +1663,40 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadQueue {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    child.watch_queue(Some(thread_id.clone()), request_id);
+                    let result = child.read_queue(&thread_id);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::QueueList {
+                            generation,
+                            thread_id,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::UnwatchQueue { request_id } => {
+                if let Some(child) = process.as_mut() {
+                    child.watch_queue(None, request_id);
+                }
+            }
         }
     }
 }
@@ -1336,6 +1738,78 @@ fn render_thread_list(
                 }
             });
         });
+}
+
+fn render_queue_panel(ui: &mut Ui<'_>, queue_state: &QueueState, retry: &mut bool) {
+    match queue_state {
+        QueueState::Idle => {
+            ui.text("选择会话查看队列");
+        }
+        QueueState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取队列…");
+            });
+        }
+        QueueState::Failed => {
+            ui.alert("队列读取失败").danger();
+            if ui.button("重试").aria_label("重试读取队列").clicked() {
+                *retry = true;
+            }
+        }
+        QueueState::Loaded {
+            snapshot,
+            refreshing,
+            error,
+        } => {
+            ui.text(format!(
+                "{} 项待处理 · 共 {} 项",
+                snapshot.active_items, snapshot.total_items
+            ));
+            ui.text(format!(
+                "排队中 {} · 投递中 {} · 已暂停 {}",
+                snapshot.counts.queued, snapshot.counts.delivering, snapshot.counts.paused
+            ));
+            if snapshot.truncated {
+                ui.text("仅显示部分队列记录");
+            }
+            if *refreshing {
+                ui.text("正在更新队列…");
+            }
+            if error.is_some() {
+                ui.text("更新失败，显示上次读取");
+            }
+            if snapshot.items.is_empty() {
+                ui.text("队列为空");
+            } else {
+                ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                    for item in &snapshot.items {
+                        ui.key(item.id.clone(), |ui| {
+                            ui.text(format!(
+                                "{} · {} · {}",
+                                item.id,
+                                item.kind.label(),
+                                item.status.label()
+                            ));
+                            ui.text(item_preview(&item.input));
+                            if item.input_truncated {
+                                ui.text("正文已截断");
+                            }
+                        });
+                    }
+                });
+            }
+        }
+    }
+}
+
+fn item_preview(input: &str) -> String {
+    const PREVIEW_CHARS: usize = 160;
+    let mut preview: String = input.chars().take(PREVIEW_CHARS).collect();
+    if input.chars().count() > PREVIEW_CHARS {
+        preview.push('…');
+    }
+    preview
 }
 
 fn render_detail(
@@ -1412,6 +1886,9 @@ struct NativeApp {
     generation: u64,
     request_id: u64,
     turn_states: HashMap<String, TurnState>,
+    queue_state: QueueState,
+    queue_view: QueueView,
+    queue_request_id: u64,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -1433,6 +1910,9 @@ impl NativeApp {
             generation: 0,
             request_id: 0,
             turn_states: HashMap::new(),
+            queue_state: QueueState::Idle,
+            queue_view: QueueView::History,
+            queue_request_id: 0,
             worker: Some(worker),
         }
     }
@@ -1459,9 +1939,14 @@ impl App for NativeApp {
                             | ConnectionState::Stopped
                     ) {
                         self.request_id = self.request_id.wrapping_add(1);
+                        self.queue_request_id = self.queue_request_id.wrapping_add(1);
                         self.selected_thread = None;
                         self.detail = DetailState::Idle;
+                        self.queue_state = QueueState::Idle;
                         self.turn_states.clear();
+                        let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
+                            request_id: self.queue_request_id,
+                        });
                     }
                     let selection_missing = match (&self.selected_thread, &state) {
                         (Some(selected), ConnectionState::Ready { threads }) => {
@@ -1476,8 +1961,13 @@ impl App for NativeApp {
                     }
                     if selection_missing {
                         self.request_id = self.request_id.wrapping_add(1);
+                        self.queue_request_id = self.queue_request_id.wrapping_add(1);
                         self.selected_thread = None;
                         self.detail = DetailState::Idle;
+                        self.queue_state = QueueState::Idle;
+                        let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
+                            request_id: self.queue_request_id,
+                        });
                     }
                     self.state = state;
                 }
@@ -1550,6 +2040,40 @@ impl App for NativeApp {
                     }
                     apply_turn_status(&mut self.turn_states, event);
                 }
+                UiEvent::QueueList {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_queue_event(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.queue_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.queue_state = match result {
+                        Ok(snapshot) => QueueState::Loaded {
+                            snapshot,
+                            refreshing: false,
+                            error: None,
+                        },
+                        Err(error) => {
+                            match std::mem::replace(&mut self.queue_state, QueueState::Idle) {
+                                QueueState::Loaded { snapshot, .. } => QueueState::Loaded {
+                                    snapshot,
+                                    refreshing: false,
+                                    error: Some(error),
+                                },
+                                _ => QueueState::Failed,
+                            }
+                        }
+                    };
+                }
             }
         }
         if self
@@ -1564,6 +2088,7 @@ impl App for NativeApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let mut selected = None;
         let mut load_more = None;
+        let mut retry_queue = false;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -1597,14 +2122,26 @@ impl App for NativeApp {
                                     );
                                 });
                                 ui.column().w_fill().h_fill().gap(8).children(|ui| {
-                                    render_detail(
-                                        ui,
-                                        &self.detail,
-                                        self.selected_thread
-                                            .as_ref()
-                                            .and_then(|id| self.turn_states.get(id)),
-                                        &mut load_more,
-                                    );
+                                    let tabs = [
+                                        (QueueView::History, "会话历史"),
+                                        (QueueView::Queue, "待处理队列"),
+                                    ];
+                                    ui.tabs(&mut self.queue_view, &tabs).line();
+                                    match self.queue_view {
+                                        QueueView::History => render_detail(
+                                            ui,
+                                            &self.detail,
+                                            self.selected_thread
+                                                .as_ref()
+                                                .and_then(|id| self.turn_states.get(id)),
+                                            &mut load_more,
+                                        ),
+                                        QueueView::Queue => render_queue_panel(
+                                            ui,
+                                            &self.queue_state,
+                                            &mut retry_queue,
+                                        ),
+                                    }
                                 });
                             });
                         } else {
@@ -1620,27 +2157,47 @@ impl App for NativeApp {
                                             true,
                                         );
                                     });
-                                render_detail(
+                                let tabs = [
+                                    (QueueView::History, "会话历史"),
+                                    (QueueView::Queue, "待处理队列"),
+                                ];
+                                ui.tabs(&mut self.queue_view, &tabs).line();
+                                match self.queue_view {
+                                    QueueView::History => render_detail(
+                                        ui,
+                                        &self.detail,
+                                        self.selected_thread
+                                            .as_ref()
+                                            .and_then(|id| self.turn_states.get(id)),
+                                        &mut load_more,
+                                    ),
+                                    QueueView::Queue => {
+                                        render_queue_panel(ui, &self.queue_state, &mut retry_queue)
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    if threads.is_empty() {
+                        ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                            let tabs = [
+                                (QueueView::History, "会话历史"),
+                                (QueueView::Queue, "待处理队列"),
+                            ];
+                            ui.tabs(&mut self.queue_view, &tabs).line();
+                            match self.queue_view {
+                                QueueView::History => render_detail(
                                     ui,
                                     &self.detail,
                                     self.selected_thread
                                         .as_ref()
                                         .and_then(|id| self.turn_states.get(id)),
                                     &mut load_more,
-                                );
-                            });
-                        }
-                    }
-                    if threads.is_empty() {
-                        ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
-                            render_detail(
-                                ui,
-                                &self.detail,
-                                self.selected_thread
-                                    .as_ref()
-                                    .and_then(|id| self.turn_states.get(id)),
-                                &mut load_more,
-                            );
+                                ),
+                                QueueView::Queue => {
+                                    render_queue_panel(ui, &self.queue_state, &mut retry_queue)
+                                }
+                            }
                         });
                     }
                 }
@@ -1661,22 +2218,49 @@ impl App for NativeApp {
                 }
             }
         });
+        let selection_changed = selected.is_some();
         if let Some(thread_id) = selected {
             self.request_id = self.request_id.wrapping_add(1);
+            self.queue_request_id = self.queue_request_id.wrapping_add(1);
             let request_id = self.request_id;
+            let queue_request_id = self.queue_request_id;
             self.selected_thread = Some(thread_id.clone());
+            self.queue_state = QueueState::Loading;
             self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
-                thread_id,
+                thread_id: thread_id.clone(),
                 request_id,
             }) {
                 Ok(()) => DetailState::Loading,
                 Err(mpsc::TrySendError::Full(_)) => {
-                    DetailState::Failed("读取队列繁忙，请稍后重试".into())
+                    DetailState::Failed("会话读取繁忙，请稍后重试".into())
                 }
                 Err(mpsc::TrySendError::Disconnected(_)) => {
                     DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
                 }
             };
+            let queue_result = self.commands.try_send(WorkerCommand::ReadQueue {
+                thread_id,
+                request_id: queue_request_id,
+            });
+            if queue_result.is_err() {
+                self.queue_state = QueueState::Failed;
+            }
+        }
+        if retry_queue && !selection_changed {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.queue_request_id = self.queue_request_id.wrapping_add(1);
+                self.queue_state = QueueState::Loading;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadQueue {
+                        thread_id,
+                        request_id: self.queue_request_id,
+                    })
+                    .is_err()
+                {
+                    self.queue_state = QueueState::Failed;
+                }
+            }
         }
         if let Some((thread_id, snapshot_id, cursor)) = load_more {
             let request_id = self.request_id;
@@ -1721,6 +2305,94 @@ fn main() -> Result<(), cpui::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn queue_response(items: Value) -> Value {
+        json!({"items":items})
+    }
+
+    fn queue_item(id: &str, status: &str, input: &str) -> Value {
+        json!({"id":id,"kind":"followUp","status":status,"input":input})
+    }
+
+    #[test]
+    fn queue_snapshot_projects_counts_and_filters_bidi_controls() {
+        let response = queue_response(json!([
+            queue_item("q1", "queued", "hello\u{061c}\u{200e}\u{200f}\u{206a}world"),
+            queue_item("q2", "delivering", "delivery"),
+            queue_item("q3", "paused", "pause"),
+            queue_item("q4", "delivered", "done"),
+            queue_item("q5", "cancelled", "cancelled")
+        ]));
+        let snapshot = parse_queue_snapshot(&response).expect("queue snapshot");
+        assert_eq!(snapshot.active_items, 3);
+        assert_eq!(active_count_sum(&snapshot.counts), Some(3));
+        assert_eq!(snapshot.items[0].input, "helloworld");
+        assert!(!snapshot.items[0].input_truncated);
+    }
+
+    #[test]
+    fn queue_snapshot_rejects_bad_counts_and_overflow_without_panicking() {
+        for key in ["totalItems", "activeItems"] {
+            let mut response = queue_response(json!([]));
+            response[key] = json!("bad");
+            assert!(parse_queue_snapshot(&response).is_err());
+        }
+        let response = json!({
+            "items":[], "activeItems":u64::MAX, "totalItems":u64::MAX,
+            "counts":{"queued":u64::MAX,"delivering":1,"paused":0}
+        });
+        assert!(parse_queue_snapshot(&response).is_err());
+    }
+
+    #[test]
+    fn queue_snapshot_rejects_malformed_rows_and_inconsistent_truncation() {
+        let duplicate = queue_response(json!([
+            queue_item("q1", "queued", "one"),
+            queue_item("q1", "paused", "two")
+        ]));
+        assert!(parse_queue_snapshot(&duplicate).is_err());
+        let malformed = json!({"items":[{"id":"q1","kind":"other","status":"queued","input":"x"}]});
+        assert!(parse_queue_snapshot(&malformed).is_err());
+        let inconsistent = json!({"items":[],"totalItems":1,"truncated":false});
+        assert!(parse_queue_snapshot(&inconsistent).is_err());
+    }
+
+    #[test]
+    fn queue_updated_requires_well_formed_notification_and_matches_watcher() {
+        let valid = json!({"jsonrpc":"2.0","method":"queue/updated","params":{"threadId":"thread-1","queueId":"queue-1"}});
+        assert_eq!(
+            parse_queue_updated_notification(&valid).as_deref(),
+            Some("thread-1")
+        );
+        let malformed =
+            json!({"jsonrpc":"2.0","method":"queue/updated","params":{"threadId":"thread-1"}});
+        assert!(parse_queue_updated_notification(&malformed).is_none());
+        assert!(accepts_queue_event(
+            2,
+            2,
+            8,
+            8,
+            "thread-1",
+            Some("thread-1")
+        ));
+        assert!(!accepts_queue_event(
+            1,
+            2,
+            8,
+            8,
+            "thread-1",
+            Some("thread-1")
+        ));
+        assert!(!accepts_queue_event(
+            2,
+            2,
+            7,
+            8,
+            "thread-1",
+            Some("thread-1")
+        ));
+        assert!(!accepts_queue_event(2, 2, 8, 8, "thread-1", None));
+    }
 
     #[test]
     fn frame_reader_accepts_fragmented_json_lines() {
@@ -1832,7 +2504,16 @@ mod tests {
     fn display_text_rejects_controls_and_direction_overrides() {
         assert!(valid_display_text("Backend", 200, false));
         assert!(!valid_display_text("Backend\nRole", 200, false));
-        assert!(!valid_display_text("Backend\u{202a}Role", 200, false));
+        for control in [
+            '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}',
+            '\u{206a}', '\u{206f}',
+        ] {
+            assert!(!valid_display_text(
+                &format!("Backend{control}Role"),
+                200,
+                false
+            ));
+        }
         assert!(!valid_display_text("", 200, false));
         assert!(valid_display_text("", 200, true));
     }
