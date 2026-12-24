@@ -1,4 +1,7 @@
-## 0.2.0-rc.1498 - 2026-12-24
+## 0.2.0-rc.1499 - 2026-12-24
+
+- CPUI Harness 子进程环境隔离（[Issue #5134](https://github.com/can4hou6joeng4/boss-harness/issues/5134)）：Rust 宿主启动前快照并校验 `BOSS_HARNESS_PYTHON`、`BOSS_HARNESS_PYTHONPATH`、`BOSS_HARNESS_WORKSPACE`，相对目录按桌面进程启动目录解析；以 `env_clear()` 清除继承环境后，仅传递 Python 必需设置、经过滤的平台运行变量、有效 CA bundle 覆盖，以及明确保留的 Harness 状态目录和业务 CLI 路径配置。PATH 只保留现存绝对目录，排除启动目录、项目/工作区路径和 Unix 上组/其他用户可写目录；裸 Python 命令先解析为绝对可执行路径，Windows 默认兼容 `python.exe` / `python3.exe`。Provider/API 凭据、代理、Codex 与 Python 注入变量不传给子进程；错误文案不包含环境变量值或路径。当前预览仍使用 `--provider none`，该选项不禁止招聘 CLI 被调用。Electron 环境行为不变。
+- 源码候选为 npm `0.2.0-rc.1499`、Python `0.2.0rc1499`。候选记录不代表已发布。
 
 - CPUI 原生工作台第六阶段（[Issue #5135](https://github.com/can4hou6joeng4/boss-harness/issues/5135)）：加入当前会话的只读队列面板，通过 `queue/list` 展示受限条目、状态与计数；只投影条目 ID、类型、状态、受限正文和截断标记。`queue/updated` 仅触发当前会话的合并刷新，结果按连接代际、会话和请求标记过滤，切换会话或重连时清理旧状态。队列内容不提供编辑、重试、撤回、steering 或发送操作；Electron 仍是默认完整桌面入口，审批、队列写操作和平台登录继续留在 Electron。
 - CPUI 原生工作台第五阶段（[Issue #5133](https://github.com/can4hou6joeng4/boss-harness/issues/5133)）：接入 `turn/started`、`turn/completed`、`session/error` 与 `thread/updated` 的只读状态投影。只接受 JSON-RPC 2.0 notification envelope 和受限 thread/turn 标识；错误通知只投影固定状态，不读取或回显服务端 message/code。事件按连接代际、线程与回合过滤，同回合终态粘滞，队列按线程合并并有界；`thread/updated` 仍触发列表刷新。CPUI 在会话列表与详情标题显示固定状态标签；重连清空旧状态，会话列表刷新清理已删除线程。窄窗列表缩短并精简标题，Ready 状态隐藏不适用的重连按钮。Electron 仍是默认完整桌面入口，不迁移发送、审批、steering、interrupt、队列写操作或平台登录。
