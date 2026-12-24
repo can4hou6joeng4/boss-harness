@@ -28,8 +28,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+TOOLS = "apps/desktop/src/renderer/src/components/ConnectedToolsSection.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+CONNECTED_STYLES = "apps/desktop/src/renderer/src/styles/connected-tools.css"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
 RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
@@ -46,34 +48,48 @@ EMPTY_STATES = (
     ("library-no-file-match", "资料库文件无匹配", ("没有匹配的文件", "清空筛选", "onClick={clearLibraryFilter}")),
     ("library-no-source-match", "资料库来源无匹配", ("没有匹配的来源", "清空筛选", "onClick={clearLibraryFilter}")),
 )
-TOOL_HEADING = '<h2 className="page-section-title" ref={toolHeading} tabIndex={-1}>已连接工具 '
-TOOL_BUTTON = (
-    '<button type="button" className="subtle-button" ref={toolRefresh} data-tool-catalog-refresh '
-    'onClick={() => { toolFocus.current = "wait"; onRefreshTools?.(); }}>重新读取</button>'
-)
-TOOL_ERROR_BUTTON = '{toolCatalogState === "error" && onRefreshTools && !preview && ' + TOOL_BUTTON + '}'
-TOOL_EMPTY_BUTTON = '{toolCatalogState === "empty" && onRefreshTools && !preview && ' + TOOL_BUTTON + '}'
-TOOL_STATUS = (
-    '<span aria-live="polite" aria-atomic="true">'
-    '{toolCatalogState === "loading" ? "正在读取工具清单…" : toolCatalogState === "empty" ? "内核当前没有声明可用工具。" : null}'
-    '</span>'
-)
-TOOL_ALERT = (
-    '<span role="alert">'
-    '{toolCatalogState === "error" ? <>工具清单读取失败{toolCatalogError ? `：${toolCatalogError}` : ""}。'
-    '这只表示读取没有完成，不代表内核没有可用工具；请稍后重试。</> : null}'
-    '</span>'
-)
-TOOL_FALLBACK = (
-    '{toolCatalogState !== "loading" && toolCatalogState !== "error" && toolCatalogState !== "empty" && '
-    '<span>{preview ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。" : "连接尚未就绪，暂时无法读取工具清单。"}</span>}'
+TOOL_COMPONENT_FRAGMENTS = (
+    'import { shouldFocusToolCatalogTarget } from "../data/toolCatalogFocus";',
+    'import "../styles/connected-tools.css";',
+    'export function ConnectedToolsSection({ tools, state, error = "", preview = false, onRefresh, headingRef }: ConnectedToolsSectionProps) {',
+    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
+    "{refreshAvailable && <button",
+    'aria-label="重新读取工具清单"',
+    "data-tool-catalog-refresh",
+    "ref={refresh}",
+    'onClick={() => { restoreFocus.current = "wait"; onRefresh?.(); }}',
+    "重新读取",
+    'return <section aria-labelledby="connected-tools-heading" data-connected-tools-section>',
+    'id="connected-tools-heading"',
+    "ref={setHeading}",
+    "tabIndex={-1}",
+    '已连接工具 <span>{state === "ready" || state === "empty" ? tools.length : "—"}</span>',
 )
 TOOL_LIVE_FRAGMENTS = (
-    TOOL_STATUS,
-    TOOL_ALERT,
-    TOOL_FALLBACK,
-    TOOL_ERROR_BUTTON,
-    TOOL_EMPTY_BUTTON,
+    "{status && <p",
+    'role={state === "error" ? "alert" : "status"}',
+    'aria-live={state === "error" ? "assertive" : "polite"}',
+    'aria-atomic="true"',
+    "data-tool-catalog-state={state}",
+    ">{status}</p>}",
+    '? "正在读取工具清单…"',
+    '? `工具清单读取失败${error ? `：${error}` : ""}。读取没有完成，不代表内核没有可用工具。`',
+    '? "内核当前没有声明可用工具。"',
+    '? preview ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。" : "连接尚未就绪，暂时无法读取工具清单。"',
+    ': hasTools ? "" : "工具清单为空。";',
+)
+TOOL_WIRING_FRAGMENTS = (
+    'import { ConnectedToolsSection } from "../components/ConnectedToolsSection";',
+    "<ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} />",
+)
+TOOL_STYLE_FRAGMENTS = (
+    ".page-section-title.connected-tools-heading {",
+    ".connected-tools-heading:focus-visible {",
+    "outline: 2px solid var(--accent-cyan);",
+    '.connected-tools-status[data-tool-catalog-state="error"] {',
+    "color: var(--accent-error);",
+    ".connected-tools-card {",
+    "min-width: 0;",
 )
 SHELL_FRAGMENTS = (
     "const [toolRefresh, setToolRefresh] = useState(0);",
@@ -385,20 +401,21 @@ def _problems(text: str) -> list[str]:
     return found
 
 
-def _tool_section(text: str) -> str:
-    start = text.find(TOOL_HEADING)
-    return text[start:] if start >= 0 else ""
-
-
 def _tool_problems(text: str) -> list[str]:
     found: list[str] = []
-    section = _tool_section(text)
-    if TOOL_ERROR_BUTTON not in section:
-        found.append("工具清单读取失败态缺少重新读取按钮或状态条件")
-    if TOOL_EMPTY_BUTTON not in section:
-        found.append("工具清单空态缺少重新读取按钮或状态条件")
-    if not found and section.count("data-tool-catalog-refresh") != 2:
-        found.append("工具清单错误态与空态必须各提供一个重新读取入口")
+    condition = 'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));'
+    if condition not in text:
+        found.append("工具清单重新读取必须只在错误态与空态且非预览时提供")
+    if "{refreshAvailable && <button" not in text:
+        found.append("工具清单重新读取按钮必须受 refreshAvailable 控制")
+    if text.count("data-tool-catalog-refresh") != 1:
+        found.append("工具清单只能提供一个带读取标记的重新读取按钮")
+    if 'aria-label="重新读取工具清单"' not in text:
+        found.append("工具清单重新读取按钮缺少明确可访问名称")
+    if 'onClick={() => { restoreFocus.current = "wait"; onRefresh?.(); }}' not in text:
+        found.append("工具清单重新读取必须先记录焦点回执再调用 onRefresh")
+    if text.count("onRefresh?.();") != 1:
+        found.append("工具清单重新读取回调只能调用一次")
     return found
 
 
@@ -412,95 +429,76 @@ def _opening_tag_bounds(text: str, attribute_position: int) -> tuple[int, int] |
 
 def _tool_live_problems(text: str) -> list[str]:
     found: list[str] = []
-    section = _tool_section(text)
-    wrapper = '<div className="page-tool-empty"'
-    if section.count(wrapper) != 1:
-        return ["工具清单必须使用唯一常驻空态容器"]
-    wrapper_pos = section.find(wrapper)
-    opening = _opening_tag_bounds(section, wrapper_pos + 1)
+    marker = "data-tool-catalog-state={state}"
+    if text.count(marker) != 1:
+        return ["工具清单状态区必须且只能挂一个 data-tool-catalog-state"]
+    marker_pos = text.find(marker)
+    opening = _opening_tag_bounds(text, marker_pos)
     if opening is None:
-        return ["工具清单空态容器缺少开始标签"]
-    body_start = opening[1]
-    body_end = section.find("</div>", body_start)
-    if body_end < 0:
-        return ["工具清单空态容器缺少结束标签"]
-    body = section[body_start:body_end]
-
-    live = re.findall(r'aria-live="[^"]*"', section)
-    roles = re.findall(r'role="(?:alert|status)"', section)
-    if live != ['aria-live="polite"']:
-        found.append("工具清单只能声明一次常驻 polite aria-live，错误态不得叠加 aria-live")
-    if roles != ['role="alert"']:
-        found.append("工具清单错误必须且只能使用一个 role=alert，加载与空态不得叠加 role")
-
-    status_pos = body.find("<span")
-    after_status = body
-    if status_pos < 0 or body[:status_pos].strip():
-        found.append("工具清单常驻 polite live region 必须无条件位于空态区首部")
-    else:
-        status_end = body.find(">", status_pos)
-        status_close = body.find("</span>", status_end + 1) if status_end >= 0 else -1
-        if status_end < 0 or status_close < 0:
-            found.append("工具清单常驻 polite live region 缺少完整标签")
-        else:
-            status_open = body[status_pos:status_end + 1]
-            if live == ['aria-live="polite"'] and 'aria-live="polite"' not in status_open:
-                found.append('工具清单常驻状态区自身必须声明 aria-live="polite"')
-            if 'aria-atomic="true"' not in status_open:
-                found.append('工具清单常驻状态区必须声明 aria-atomic="true"')
-            content = re.sub(r"\s+", " ", body[status_end + 1:status_close]).strip()
-            expected = (
-                r'^\{toolCatalogState === "loading" \? "正在读取工具清单…" : '
-                r'toolCatalogState === "empty" \? "内核当前没有声明可用工具。" : (?:null|"")\}$'
-            )
-            if re.fullmatch(expected, content) is None:
-                found.append("工具清单常驻状态区必须互斥播报加载与空态文案，其他状态保持为空")
-            after_status = body[status_close + len("</span>"):]
-
-    alert_pos = after_status.find("<span")
-    rest = after_status
-    if alert_pos < 0 or after_status[:alert_pos].strip():
-        found.append("工具清单错误必须使用无条件常驻的 role=alert 文案节点")
-    else:
-        alert_end = after_status.find(">", alert_pos)
-        alert_close = after_status.find("</span>", alert_end + 1) if alert_end >= 0 else -1
-        if alert_end < 0 or alert_close < 0:
-            found.append("工具清单错误文案节点缺少完整标签")
-        else:
-            alert_open = after_status[alert_pos:alert_end + 1]
-            if roles == ['role="alert"'] and 'role="alert"' not in alert_open:
-                found.append('工具清单错误文案自身必须声明 role="alert"')
-            content = re.sub(r"\s+", " ", after_status[alert_end + 1:alert_close]).strip()
-            if (
-                'toolCatalogState === "error" ?' not in content
-                or "工具清单读取失败" not in content
-                or "toolCatalogError" not in content
-                or "不代表内核没有可用工具" not in content
-                or re.search(r': (?:null|"")\}$', content) is None
-            ):
-                found.append("工具清单错误文案节点必须仅在错误态填入可读错误说明")
-            if 'toolCatalogState === "loading"' in content or 'toolCatalogState === "empty"' in content:
-                found.append("工具清单错误文案节点不得混合加载或空态文案")
-            rest = after_status[alert_close + len("</span>"):]
-
-    if TOOL_FALLBACK not in rest:
-        found.append("工具清单未连接提示必须位于常驻播报区之外")
-    if TOOL_ERROR_BUTTON not in rest or TOOL_EMPTY_BUTTON not in rest:
-        found.append("工具清单重新读取按钮必须位于播报区外，且只在错误态与空态显示")
-    if rest.count("<button") != 2:
-        found.append("工具清单播报区外只能保留错误态与空态两个重新读取按钮")
-    for phrase in ("正在读取工具清单", "内核当前没有声明可用工具", "工具清单读取失败"):
-        if section.count(phrase) > 1:
-            found.append("工具清单的加载、空态或错误文案不得在播报区外重复出现")
-            break
-    wrapper_open = section[opening[0]:opening[1]]
-    if (
-        "key=" in wrapper_open
-        or "key=" in body
-        or re.search(r'\bkey="tool-', section) is not None
-        or re.search(r"\bkey=\{[^}]*toolCatalogState", section) is not None
+        return ["工具清单状态区缺少开始标签"]
+    tag = text[opening[0]:opening[1]]
+    if "key=" in tag:
+        found.append("工具清单状态区不得按状态重建")
+    if '{status && <p' not in text:
+        found.append("工具清单状态区必须由 status 条件渲染")
+    for fragment, message in (
+        ('role={state === "error" ? "alert" : "status"}', "工具清单状态区必须按错误态动态切换 role"),
+        ('aria-live={state === "error" ? "assertive" : "polite"}', "工具清单状态区必须按错误态动态切换 aria-live"),
+        ('aria-atomic="true"', "工具清单状态区缺少原子播报"),
     ):
-        found.append("工具清单播报区必须常驻，不得按状态重建 live region")
+        if fragment not in tag:
+            found.append(message)
+    if text.count("aria-live=") != 1:
+        found.append("工具清单只能声明一个 aria-live 状态区")
+    if text.count('aria-atomic="true"') != 1:
+        found.append("工具清单只能声明一个 aria-atomic 状态区")
+    if 'role="alert"' in text or 'role="status"' in text:
+        found.append("工具清单状态区不得写死 role，必须按错误态切换")
+    if 'aria-live="polite"' in text or 'aria-live="assertive"' in text:
+        found.append("工具清单状态区不得写死 aria-live，必须按错误态切换")
+    if text.count("const status = state === \"loading\"") != 1:
+        found.append("工具清单状态文案必须集中计算一次")
+    if text[opening[1]:opening[1] + len("{status}</p>}")] != "{status}</p>}":
+        found.append("工具清单状态区必须直接渲染 status 文案")
+    status_end = text.find("</p>", opening[1])
+    if status_end < 0:
+        found.append("工具清单状态区缺少结束标签")
+    else:
+        status_block = text[opening[0]:status_end + len("</p>")]
+        if "data-tool-catalog-refresh" in status_block or "onRefresh" in status_block:
+            found.append("工具清单重新读取按钮必须留在状态播报区之外")
+    for phrase in (
+        "正在读取工具清单",
+        "工具清单读取失败",
+        "内核当前没有声明可用工具",
+        "浏览器预览未连接工具",
+        "连接尚未就绪，暂时无法读取工具清单",
+        "工具清单为空。",
+    ):
+        if text.count(phrase) != 1:
+            found.append(f"工具清单文案必须且只能出现一次：{phrase}")
+    if "读取没有完成，不代表内核没有可用工具。" not in text:
+        found.append("工具清单错误文案必须说明读取失败不代表内核没有可用工具")
+    return found
+
+
+def _tool_list_problems(text: str) -> list[str]:
+    found: list[str] = []
+    if "dangerouslySetInnerHTML" in text:
+        found.append("工具清单不得使用原始 HTML 注入")
+    for fragment, message in (
+        ('{hasTools && <div role="list" aria-label="已连接工具"', "工具清单列表缺少列表语义或可访问名称"),
+        ('role="listitem"', "工具条目必须声明 listitem"),
+        ("key={tool.name}", "工具条目必须以名称为稳定 key"),
+        ("data-tool-name={tool.name}", "工具条目缺少名称标记"),
+        ('{tool.readOnly ? "只读" : tool.requiresApproval ? "逐次授权" : "可写"}', "工具权限徽标必须区分只读、逐次授权与可写"),
+        ('{tool.executionMode === "sequential" ? "串行" : "并行"}', "工具执行模式必须区分串行与并行"),
+        ("{tool.description}", "工具描述必须以文本渲染"),
+    ):
+        if fragment not in text:
+            found.append(message)
+    if text.count('role="listitem"') != 1:
+        found.append("工具条目模板必须且只能声明一次 listitem")
     return found
 
 
@@ -559,6 +557,12 @@ def _expect_value(actual, expected, label: str) -> int:
     return 1
 
 
+def _expect_detected(problems: list[str], label: str) -> int:
+    if not problems:
+        raise ValueError(f"工作区空状态变化 {label}：未检出")
+    return 1
+
+
 def _check_behaviors() -> int:
     sample = (
         '<div className="page-empty-note page-empty-action" data-recents-empty="no-match">'
@@ -580,15 +584,36 @@ def _check_behaviors() -> int:
         '<button type="button" onClick={clearLibraryFilter}>清空筛选</button></div>\n'
     )
     tool_sample = (
-        TOOL_HEADING
-        + '<span>{toolCatalogState === "ready" ? tools.length : "—"}</span></h2>'
-        + '<div className="page-tool-empty">'
-        + TOOL_STATUS
-        + TOOL_ALERT
-        + TOOL_FALLBACK
-        + TOOL_ERROR_BUTTON
-        + TOOL_EMPTY_BUTTON
-        + "</div>"
+        'import { shouldFocusToolCatalogTarget } from "../data/toolCatalogFocus";\n'
+        'import "../styles/connected-tools.css";\n'
+        'export function ConnectedToolsSection({ tools, state, error = "", preview = false, onRefresh, headingRef }: ConnectedToolsSectionProps) {\n'
+        'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));\n'
+        "const hasTools = tools.length > 0;\n"
+        'const status = state === "loading"\n'
+        '  ? "正在读取工具清单…"\n'
+        '  : state === "error"\n'
+        '    ? `工具清单读取失败${error ? `：${error}` : ""}。读取没有完成，不代表内核没有可用工具。`\n'
+        '    : state === "empty"\n'
+        '      ? "内核当前没有声明可用工具。"\n'
+        '      : state === "unavailable"\n'
+        '        ? preview ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。" : "连接尚未就绪，暂时无法读取工具清单。"\n'
+        '        : hasTools ? "" : "工具清单为空。";\n'
+        'return <section aria-labelledby="connected-tools-heading" data-connected-tools-section>\n'
+        '<div className="connected-tools-head">\n'
+        '<h2 id="connected-tools-heading" className="page-section-title connected-tools-heading" ref={setHeading} tabIndex={-1}>已连接工具 <span>{state === "ready" || state === "empty" ? tools.length : "—"}</span></h2>\n'
+        '{refreshAvailable && <button type="button" className="subtle-button" aria-label="重新读取工具清单" data-tool-catalog-refresh ref={refresh} onClick={() => { restoreFocus.current = "wait"; onRefresh?.(); }}>重新读取</button>}\n'
+        '</div>\n'
+        '{status && <p role={state === "error" ? "alert" : "status"} aria-live={state === "error" ? "assertive" : "polite"} aria-atomic="true" data-tool-catalog-state={state} className={`connected-tools-status${hasTools ? " connected-tools-status--with-tools" : ""}`}>{status}</p>}\n'
+        '{hasTools && <div role="list" aria-label="已连接工具" className="connected-tools-list">\n'
+        '{tools.map(tool => <article role="listitem" key={tool.name} data-tool-name={tool.name} className="connected-tools-card">\n'
+        '<div className="connected-tools-card-head"><strong className="connected-tools-name">{tool.name}</strong>'
+        '<span className={`connected-tools-badge ${tool.readOnly ? "connected-tools-badge--readonly" : "connected-tools-badge--guarded"}`}>{tool.readOnly ? "只读" : tool.requiresApproval ? "逐次授权" : "可写"}</span></div>\n'
+        '{tool.description && <p className="connected-tools-description">{tool.description}</p>}\n'
+        '{tool.executionMode && <div className="connected-tools-mode"><span className="connected-tools-badge">{tool.executionMode === "sequential" ? "串行" : "并行"}</span></div>}\n'
+        '</article>)}\n'
+        '</div>}\n'
+        '</section>;\n'
+        '}\n'
     )
     checked = 0
     checked += _expect_value(len(_problems(sample)), 0, "干净样本")
@@ -622,98 +647,79 @@ def _check_behaviors() -> int:
     checked += _expect_value(
         len(_problems(sample.replace('onClick={clearLibraryFilter}', 'onClick={() => setLibraryQuery("")}'))),
         3, "资料库空态清空入口绕过焦点恢复处理器")
-    checked += _expect_value(len(_tool_problems(tool_sample)), 0, "干净工具样本")
-    checked += _expect_value(
-        len(_tool_problems(tool_sample.replace(TOOL_ERROR_BUTTON, ""))),
-        1, "工具清单读取失败缺少重新读取")
-    checked += _expect_value(
-        len(_tool_problems(tool_sample.replace(TOOL_EMPTY_BUTTON, ""))),
-        1, "工具清单空态缺少重新读取")
-    checked += _expect_value(
-        len(_tool_problems(tool_sample.replace(TOOL_ERROR_BUTTON, TOOL_ERROR_BUTTON + TOOL_ERROR_BUTTON))),
-        1, "工具清单错误态重复重新读取")
-    checked += _expect_value(
-        len(_tool_problems(tool_sample.replace(
-            TOOL_ERROR_BUTTON, TOOL_ERROR_BUTTON.replace("!preview && ", "")))),
-        1, "工具清单错误态重试绕过预览判断")
-    checked += _expect_value(len(_tool_live_problems(tool_sample)), 0, "干净工具 live region")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace('aria-live="polite" ', ""))),
-        1, "工具清单缺少常驻 polite 播报")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace('aria-live="polite"', 'aria-live="assertive"'))),
-        1, "工具清单状态区使用错误播报级别")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '<span role="alert">', '<span role="alert" aria-live="polite">'))),
-        1, "工具清单错误态叠加 aria-live 重复播报")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '<div className="page-tool-empty">', '<div className="page-tool-empty" aria-live="polite">'))),
-        1, "工具清单常驻容器重复声明 aria-live")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(' aria-atomic="true"', ""))),
-        1, "工具清单状态区缺少原子播报")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '<div className="page-tool-empty">', '<div className="page-tool-empty" aria-live="polite">')
-            .replace('aria-live="polite" aria-atomic="true"', 'aria-atomic="true"'))),
-        1, "工具清单 aria-live 未挂在常驻状态区上")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace('<span role="alert">', '<span>'))),
-        1, "工具清单错误态缺少 alert")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace('<span role="alert">', '<span role="status">'))),
-        1, "工具清单错误态误用 status")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '<span aria-live="polite"', '<span role="status" aria-live="polite"'))),
-        1, "工具清单加载与空态叠加 status 角色")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '<div className="page-tool-empty">', '<div className="page-tool-empty" role="alert">')
-            .replace('<span role="alert">', '<span>'))),
-        1, "工具清单 role=alert 未挂在错误文案上")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '{toolCatalogState === "loading" ? "正在读取工具清单…" : toolCatalogState === "empty" ? "内核当前没有声明可用工具。" : null}',
-            '{toolCatalogState === "loading" ? "正在读取工具清单…" : null}'))),
-        1, "工具清单状态区缺少空态播报")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            TOOL_ALERT + TOOL_FALLBACK + TOOL_ERROR_BUTTON,
-            TOOL_ALERT.replace("</span>", TOOL_ERROR_BUTTON + "</span>") + TOOL_FALLBACK))),
-        3, "工具清单把按钮包进 alert")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            TOOL_STATUS + TOOL_ALERT + TOOL_FALLBACK + TOOL_ERROR_BUTTON,
-            TOOL_STATUS.replace("</span>", TOOL_ERROR_BUTTON + "</span>") + TOOL_ALERT + TOOL_FALLBACK))),
-        3, "工具清单把按钮包进 live region")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '{toolCatalogState === "error" ? <>工具清单读取失败{toolCatalogError ? `：${toolCatalogError}` : ""}。这只表示读取没有完成，不代表内核没有可用工具；请稍后重试。</> : null}',
-            '<>工具清单读取失败{toolCatalogError ? `：${toolCatalogError}` : ""}。这只表示读取没有完成，不代表内核没有可用工具；请稍后重试。</>'))),
-        1, "工具清单错误文案无条件渲染")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            "工具清单读取失败{toolCatalogError",
-            '工具清单读取失败{toolCatalogState === "loading" ? "" : toolCatalogError'))),
-        1, "工具清单错误文案混入加载分支")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            TOOL_FALLBACK, TOOL_FALLBACK + "<span>工具清单读取失败</span>"))),
-        1, "工具清单错误文案在播报区外重复")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(TOOL_FALLBACK, ""))),
-        1, "工具清单缺少未连接提示")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '<span aria-live="polite"', '<span key="tool-loading" aria-live="polite"'))),
-        1, "工具清单按状态重建 live region")
-    checked += _expect_value(
-        len(_tool_live_problems(tool_sample.replace(
-            '<div className="page-tool-empty">', '<div className="page-tool-empty" key={toolCatalogState}>'))),
-        1, "工具清单按状态重建常驻容器")
+    checked += _expect_value(len(_tool_problems(tool_sample)), 0, "干净工具重试")
+    checked += _expect_value(len(_tool_live_problems(tool_sample)), 0, "干净工具状态播报")
+    checked += _expect_value(len(_tool_list_problems(tool_sample)), 0, "干净工具列表")
+    checked += _expect_detected(
+        _tool_problems(tool_sample.replace("{refreshAvailable && <button", "{false && <button")),
+        "工具重试按钮消失")
+    checked += _expect_detected(
+        _tool_problems(tool_sample.replace("onRefresh && !preview && ", "onRefresh && ")),
+        "工具重试绕过预览判断")
+    checked += _expect_detected(
+        _tool_problems(tool_sample.replace(' || state === "empty"', "")),
+        "工具重试缺少空态入口")
+    checked += _expect_detected(
+        _tool_problems(tool_sample.replace("data-tool-catalog-refresh ", "")),
+        "工具重试缺少读取标记")
+    checked += _expect_detected(
+        _tool_problems(tool_sample.replace(
+            'onClick={() => { restoreFocus.current = "wait"; onRefresh?.(); }}',
+            "onClick={() => { onRefresh?.(); }}")),
+        "工具重试未记录焦点回执")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace('role={state === "error" ? "alert" : "status"}', 'role="status"')),
+        "工具错误态丢失 alert")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace(
+            'aria-live={state === "error" ? "assertive" : "polite"}', 'aria-live="polite"')),
+        "工具错误态播报级别不随状态变化")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace(' aria-atomic="true"', "")),
+        "工具状态区缺少原子播报")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace(" data-tool-catalog-state={state}", "")),
+        "工具状态区缺少状态标记")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace(
+            "读取没有完成，不代表内核没有可用工具。", "内核没有可用工具。")),
+        "工具错误文案误称没有工具")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace('? "正在读取工具清单…"', '? ""')),
+        "工具状态区缺少加载播报")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace('? "内核当前没有声明可用工具。"', '? ""')),
+        "工具状态区缺少空态播报")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace(
+            ">{status}</p>}", ">{status}<span>工具清单读取失败</span></p>}")),
+        "工具错误文案在状态区外重复")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace(
+            "data-tool-catalog-state={state}", 'data-tool-catalog-state={state} key="tool-status"')),
+        "工具状态区按状态重建")
+    checked += _expect_detected(
+        _tool_live_problems(tool_sample.replace(
+            ">{status}</p>}", ">{status}<button data-tool-catalog-refresh>重新读取</button></p>}")),
+        "工具重试按钮进入播报区")
+    checked += _expect_detected(
+        _tool_list_problems(tool_sample.replace(
+            '{tool.readOnly ? "只读" : tool.requiresApproval ? "逐次授权" : "可写"}',
+            '{tool.readOnly ? "只读" : "需要授权"}')),
+        "工具权限徽标未区分逐次授权")
+    checked += _expect_detected(
+        _tool_list_problems(tool_sample.replace(' role="list" aria-label="已连接工具"', ' role="list"')),
+        "工具列表缺少可访问名称")
+    checked += _expect_detected(
+        _tool_list_problems(tool_sample.replace(" data-tool-name={tool.name}", "")),
+        "工具条目缺少名称标记")
+    checked += _expect_detected(
+        _tool_list_problems(tool_sample.replace(
+            "{tool.description}", "<span dangerouslySetInnerHTML={{ __html: tool.description }} />")),
+        "工具描述使用原始 HTML")
+    checked += _expect_detected(
+        _tool_list_problems(tool_sample.replace(' role="listitem"', "")),
+        "工具条目缺少 listitem 语义")
     archive_sample = (
         'import { archivedRecentsNotice } from "../data/recentsArchivedNotice";\n'
         "const archivedCount = folders.flatMap(folder => folder.sessions)"
@@ -967,17 +973,22 @@ def _check_documentation(structure: int, behavior: int) -> int:
 
 def check_workspace_empty_states() -> tuple[int, int]:
     pages = _read(PAGES)
+    tools = _read(TOOLS)
     shell = _read(SHELL)
     composer = _read(COMPOSER)
     styles = _read(STYLES)
-    problems = _problems(pages) + _tool_problems(pages) + _tool_live_problems(pages)
+    connected_styles = _read(CONNECTED_STYLES)
+    problems = _problems(pages) + _tool_problems(tools) + _tool_live_problems(tools) + _tool_list_problems(tools)
     problems += _task_mode_menu_problems(composer)
     problems += _fragment_problems(pages, RECENTS_ARCHIVE_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, ARCHIVED_REVEAL_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, SEARCH_CLEAR_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, RECENTS_CLEAR_FOCUS_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, LIBRARY_CLEAR_FOCUS_FRAGMENTS, PAGES)
-    problems += _fragment_problems(pages, TOOL_LIVE_FRAGMENTS, PAGES)
+    problems += _fragment_problems(tools, TOOL_COMPONENT_FRAGMENTS, TOOLS)
+    problems += _fragment_problems(tools, TOOL_LIVE_FRAGMENTS, TOOLS)
+    problems += _fragment_problems(pages, TOOL_WIRING_FRAGMENTS, PAGES)
+    problems += _fragment_problems(connected_styles, TOOL_STYLE_FRAGMENTS, CONNECTED_STYLES)
     problems += _fragment_problems(composer, MODE_MENU_FRAGMENTS, COMPOSER)
     problems += _fragment_problems(shell, SHELL_FRAGMENTS, SHELL)
     problems += _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
@@ -1002,9 +1013,11 @@ def check_workspace_empty_states() -> tuple[int, int]:
         raise ValueError(f"{PAGES} 资料库搜索框只能挂一个焦点恢复引用")
     if 'onClick={() => setLibraryQuery("")}' in pages:
         raise ValueError(f"{PAGES} 资料库清除入口不得绕过焦点恢复处理器")
+    if "data-tool-catalog-refresh" in pages or "toolCatalogState === \"error\"" in pages or "toolHeading" in pages:
+        raise ValueError(f"{PAGES} 不得保留已抽出的工具清单渲染逻辑")
     if problems:
         raise ValueError("工作区无障碍状态不一致：" + "；".join(problems))
-    structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_LIVE_FRAGMENTS) + len(SHELL_FRAGMENTS)
+    structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_COMPONENT_FRAGMENTS) + len(TOOL_LIVE_FRAGMENTS) + len(TOOL_WIRING_FRAGMENTS) + len(TOOL_STYLE_FRAGMENTS) + len(SHELL_FRAGMENTS)
     structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
     structure += len(RECENTS_CLEAR_FOCUS_FRAGMENTS) + len(LIBRARY_CLEAR_FOCUS_FRAGMENTS) + len(MODE_MENU_FRAGMENTS) + len(RECENTS_NOTICE_FRAGMENTS) + 4
     behavior = _check_behaviors() + _check_recents_notice_behaviors()

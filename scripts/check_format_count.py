@@ -11,9 +11,11 @@
 字节的文件显示成「201 KB」，看起来超过了「不超过 200 KB」的上限。两者都要接到
 同一口径：驾驶舱计数走 `formatCount`，附件大小按十进制 KB 就近取整。
 
-驾驶舱的工具描述上限为 600 个 Unicode 码点；此前按 UTF-16 码元判断并用
-`safeSlice` 截断，500 / 600 个 emoji 会提前截成 300 个加省略号。这里同时用
-Node 执行真实 `readCockpitTools()`，核对 ASCII、emoji、混合码点与代理对边界。
+驾驶舱不再自带工具描述截断：`readCockpitTools()` 委托 `toolCatalog.ts` 的
+`toolSummaryOf()`，由后者按 600 个 Unicode 码点安全截断、清洗控制符并去掉
+`inputSchema` / `maxModelResultBytes` 等内部字段，同时拒绝重名与超过 256 项的
+清单。这里用 Node 执行真实 `readCockpitTools()`，核对 ASCII、emoji、混合码点、
+代理对边界、控制符清洗、内部字段不泄露与重名 / 超量拒绝。
 驾驶舱的模型目录与文本助手也按 Unicode 码点计数：保留 300 码点模型上限与
 100 码点线路上限，避免合法 emoji 模型被按 UTF-16 码元丢弃。
 """
@@ -30,6 +32,7 @@ SHARED = "packages/shared/src/index.ts"
 RENDERER = "apps/desktop/src/renderer/src"
 COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
 COCKPIT_DATA = "apps/desktop/src/renderer/src/data/cockpitData.ts"
+TOOL_CATALOG = "apps/desktop/src/renderer/src/data/toolCatalog.ts"
 QUEUE_PANEL = "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 QUEUE_LIVE = "apps/desktop/src/renderer/src/data/queueLiveStatus.ts"
 RESULT_DETAILS = "apps/desktop/src/renderer/src/components/ToolResultDetails.tsx"
@@ -71,16 +74,15 @@ COCKPIT_FRAGMENTS = (
 
 COCKPIT_DATA_FRAGMENTS = (
     'import { codePointLength, formatCount, formatDurationMs } from "@boss-harness/shared";',
-    "const TOOL_DESCRIPTION_LIMIT = 600;",
-    "function sliceCodePoints(text: string, limit: number): string {",
-    'return Array.from(text).slice(0, limit).join("");',
+    'import { toolListWithinLimit, toolSummaryOf, uniqueToolNames, type ToolSummary } from "./toolCatalog";',
+    "export type CockpitTool = ToolSummary;",
     "return trimmed && codePointLength(trimmed) <= limit ? trimmed : undefined;",
     "const length = codePointLength(item);",
     "return length > 0 && length <= MAX_TEXT;",
-    'const rawDescription = typeof value.description === "string" ? value.description : "";',
-    "const description = codePointLength(rawDescription) > TOOL_DESCRIPTION_LIMIT",
-    '`${sliceCodePoints(rawDescription, TOOL_DESCRIPTION_LIMIT)}…`',
-    ": rawDescription;",
+    'if (!toolListWithinLimit(values)) throw new Error("内核工具清单无法识别");',
+    'const description = typeof value.description === "string" ? value.description : "";',
+    "const tool = toolSummaryOf({ ...value, description });",
+    'if (!uniqueToolNames(tools)) throw new Error("内核工具清单包含重复工具");',
     '`保留 ${formatCount(policy.keepRecentTokens)} token`',
     '`待处理 ${formatCount(queue.active)} 项`',
     '`可见待处理 ${formatCount(visible)} 项（旧内核未提供总数）`',
@@ -338,6 +340,20 @@ function expect(label: string, actual: unknown, expected: unknown): void {
   }
   passed += 1;
 }
+function expectThrows(label: string, action: () => unknown, message: string): void {
+  try {
+    action();
+  } catch (error) {
+    if (String((error as Error)?.message).includes(message)) {
+      passed += 1;
+      return;
+    }
+    console.error(`FAIL ${label}: ${String(error)}`);
+    process.exit(1);
+  }
+  console.error(`FAIL ${label}: 未抛出异常`);
+  process.exit(1);
+}
 
 const emoji = "\\u{1F600}";
 function descriptionOf(value: unknown): string {
@@ -370,15 +386,48 @@ expect(
 );
 expect("非字符串描述为空串", descriptionOf(42), "");
 expect("缺失描述为空串", descriptionOf(undefined), "");
+expect("控制符与双向控制符替换为空格", descriptionOf("a\\u0000b\\u202Ec"), "a b c");
+expect("空白折叠并修剪", descriptionOf("  多  空格\\n换行  "), "多 空格 换行");
 
 const parsed = readCockpitTools([
   { name: "", description: "无效", readOnly: true, requiresApproval: false },
-  { name: "demo", description: "规则", readOnly: true, requiresApproval: false, executionMode: "parallel" },
+  {
+    name: "demo",
+    description: "规则",
+    readOnly: true,
+    requiresApproval: false,
+    executionMode: "parallel",
+    inputSchema: { type: "object" },
+    maxModelResultBytes: 100,
+  },
 ]);
 expect("非法条目仍丢弃", parsed.length, 1);
 expect("只读标记保持不变", parsed[0]?.readOnly, true);
 expect("审批标记保持不变", parsed[0]?.requiresApproval, false);
 expect("已知执行模式保持不变", parsed[0]?.executionMode, "parallel");
+expect("输入模式不进入摘要", "inputSchema" in (parsed[0] ?? {}), false);
+expect("结果预算不进入摘要", "maxModelResultBytes" in (parsed[0] ?? {}), false);
+expect("描述已规范化", parsed[0]?.description, "规则");
+expect("协议兼容名称保留", readCockpitTools([
+  { name: "bad name", description: "d", readOnly: true, requiresApproval: false },
+]).length, 1);
+expect("256 项清单允许", readCockpitTools(Array.from({ length: 256 }, (_, index) => ({
+  name: `tool_${index}`,
+  description: "d",
+  readOnly: true,
+  requiresApproval: false,
+}))).length, 256);
+expectThrows("重复工具名拒绝", () => readCockpitTools([
+  { name: "demo", description: "a", readOnly: true, requiresApproval: false },
+  { name: "demo", description: "b", readOnly: true, requiresApproval: false },
+]), "内核工具清单包含重复工具");
+expectThrows("超量工具拒绝", () => readCockpitTools(Array.from({ length: 257 }, (_, index) => ({
+  name: `tool_${index}`,
+  description: "d",
+  readOnly: true,
+  requiresApproval: false,
+}))), "内核工具清单无法识别");
+expectThrows("非数组拒绝", () => readCockpitTools("tools"), "内核工具清单无法识别");
 
 console.log(`PASS ${passed}`);
 """
@@ -417,7 +466,7 @@ console.log(`PASS ${passed}`);
 
 EXPECTED = 13
 SIZE_EXPECTED = 18
-TOOL_EXPECTED = 15
+TOOL_EXPECTED = 25
 MODEL_EXPECTED = 10
 
 
@@ -471,8 +520,8 @@ def _structure() -> int:
         raise ValueError(f"{COCKPIT_DATA} 的工具描述必须按 Unicode 码点截断，不得按 UTF-16 长度或偏移")
     if "trimmed.length <= limit" in cockpit_data or "item.length > 0 && item.length <= MAX_TEXT" in cockpit_data:
         raise ValueError(f"{COCKPIT_DATA} 的驾驶舱文本与模型目录必须按 Unicode 码点计数")
-    if cockpit_data.count("TOOL_DESCRIPTION_LIMIT") != 3:
-        raise ValueError(f"{COCKPIT_DATA} 的 TOOL_DESCRIPTION_LIMIT 只能声明一次，并同时用于判断与截断")
+    if "TOOL_DESCRIPTION_LIMIT" in cockpit_data or "sliceCodePoints" in cockpit_data:
+        raise ValueError(f"{COCKPIT_DATA} 不得保留自带的工具描述截断，必须委托 toolCatalog.ts")
     composer = _read(COMPOSER)
     if "file.size / 1000" in composer or "Math.ceil(file.size" in composer:
         raise ValueError(f"{COMPOSER} 仍按字节除以 1000 向上取整展示附件大小")
@@ -515,8 +564,11 @@ def _behavior() -> tuple[int, int, int, int]:
         (folder / "attachmentSize.ts").write_text(_read(ATTACHMENT_SIZE), encoding="utf-8")
         cockpit_data = _read(COCKPIT_DATA).replace(
             'from "@boss-harness/shared"', 'from "./index.ts"'
-        ).replace('from "./taskCheck"', 'from "./taskCheck.ts"')
+        ).replace('from "./taskCheck"', 'from "./taskCheck.ts"').replace(
+            'from "./toolCatalog"', 'from "./toolCatalog.ts"'
+        )
         (folder / "cockpitData.ts").write_text(cockpit_data, encoding="utf-8")
+        (folder / "toolCatalog.ts").write_text(_read(TOOL_CATALOG), encoding="utf-8")
         (folder / "taskCheck.ts").write_text(
             "export function labeledValue(_labels: Record<string, string>, value: string): string { return value; }\n",
             encoding="utf-8",

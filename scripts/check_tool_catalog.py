@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""核对工具目录条目与重名校验。
+"""核对工具目录摘要与重名校验。
 
-`toolCatalog.ts` 校验 `tool/list` 的条目，并检查同一清单内的工具名是否唯一。
-这里静态核对模块契约，并用 Node 直接加载真实模块，覆盖对象形状、名称上限、
-描述与布尔标记、输入模式浅拷贝、可选字节预算与执行模式、多余字段忽略及重名判定。
+`toolCatalog.ts` 校验 `tool/list` 的条目并收敛为 `ToolSummary`，同时检查同一清单内的
+工具名是否唯一与条目数上限。这里静态核对模块契约，并用 Node 直接加载真实模块，
+覆盖对象形状、名称非空与长度、描述清洗与码点截断、布尔标记、可选输入模式与
+结果预算、执行模式、多余字段忽略、重名判定与清单条数上限。
 """
 
 from __future__ import annotations
@@ -18,24 +19,30 @@ TARGET = "apps/desktop/src/renderer/src/data/toolCatalog.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
-    'import type { ToolDescriptor } from "@boss-harness/protocol";',
-    "const ID_LIMIT = 200;",
-    "function text(value: unknown, limit: number): value is string {",
-    'return typeof value === "string" && value.length > 0 && value.length <= limit;',
-    " * 「技能与工具」页直接渲染 `name`、`description` 与 `readOnly`，并以 `name`",
-    " * 抛错并落入应用级错误边界，缺名或重名让清单行共用 key、操作指错工具。",
-    "export function toolDescriptorOf(value: unknown): ToolDescriptor | null {",
+    "export interface ToolSummary {",
+    "const MAX_TOOL_COUNT = 256;",
+    "const DESCRIPTION_LIMIT = 600;",
+    r"const UNSAFE_DESCRIPTION = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;",
+    "function safeDescription(value: unknown): string | null {",
+    'if (typeof value !== "string") return null;',
+    r'const cleaned = value.replace(UNSAFE_DESCRIPTION, " ").replace(/\s+/g, " ").trim();',
+    "const points = Array.from(cleaned);",
+    'return points.length > DESCRIPTION_LIMIT ? `${points.slice(0, DESCRIPTION_LIMIT).join("")}…` : cleaned;',
+    "export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolSummary | null {",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
-    "if (!text(raw.name, ID_LIMIT)) return null;",
-    'if (typeof raw.description !== "string") return null;',
+    'if (typeof raw.name !== "string" || raw.name.length === 0 || Array.from(raw.name).length > 200) return null;',
+    "const description = safeDescription(raw.description);",
+    "if (description === null) return null;",
     'if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;',
-    'if (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema)) return null;',
-    "if (!Number.isSafeInteger(raw.maxModelResultBytes) || (raw.maxModelResultBytes as number) < 0) return null;",
+    'const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");',
+    "if (requireInputSchema && !hasInputSchema) return null;",
+    'if (hasInputSchema && (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema))) return null;',
+    'if (raw.maxModelResultBytes !== undefined && (!Number.isSafeInteger(raw.maxModelResultBytes) || (raw.maxModelResultBytes as number) < 0)) return null;',
     'const executionMode = raw.executionMode === "sequential" || raw.executionMode === "parallel" ? raw.executionMode : undefined;',
     "if (raw.executionMode !== undefined && executionMode === undefined) return null;",
-    "inputSchema: { ...(raw.inputSchema as Record<string, unknown>) },",
-    "...(maxModelResultBytes !== undefined ? { maxModelResultBytes } : {}),",
     "...(executionMode ? { executionMode } : {}),",
+    "export function toolListWithinLimit(value: unknown): value is unknown[] {",
+    "return Array.isArray(value) && value.length <= MAX_TOOL_COUNT;",
     "/** 同一清单内的重复工具名会让 React key 冲突，行与权限标记无法区分。 */",
     "export function uniqueToolNames(items: { name: string }[]): boolean {",
     "return new Set(items.map(item => item.name)).size === items.length;",
@@ -43,24 +50,24 @@ FRAGMENTS = (
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { toolDescriptorOf, uniqueToolNames } = await import(pathToFileURL(process.argv[1]).href);
-const shape = descriptor => descriptor === null ? null : {
-  name: descriptor.name,
-  descriptionLength: descriptor.description.length,
-  readOnly: descriptor.readOnly,
-  requiresApproval: descriptor.requiresApproval,
-  schemaKeys: Object.keys(descriptor.inputSchema),
-  hasMax: "maxModelResultBytes" in descriptor,
-  max: descriptor.maxModelResultBytes ?? null,
-  executionMode: descriptor.executionMode ?? null,
-  keys: Object.keys(descriptor).sort(),
+const { toolSummaryOf, toolListWithinLimit, uniqueToolNames } = await import(pathToFileURL(process.argv[1]).href);
+const shape = tool => tool === null ? null : {
+  name: tool.name,
+  description: tool.description,
+  readOnly: tool.readOnly,
+  requiresApproval: tool.requiresApproval,
+  hasSchema: "inputSchema" in tool,
+  hasMax: "maxModelResultBytes" in tool,
+  executionMode: tool.executionMode ?? null,
+  keys: Object.keys(tool).sort(),
 };
-const schema = { type: "object" };
-const valid = { name: "boss_hr_greet", description: "打招呼", readOnly: false, requiresApproval: true, inputSchema: schema };
-const copied = toolDescriptorOf(valid);
-const attempt = value => shape(toolDescriptorOf(value));
+const valid = { name: "boss_hr_greet", description: "打招呼", readOnly: false, requiresApproval: true, inputSchema: { type: "object" } };
+const bare = { name: "x", description: "d", readOnly: true, requiresApproval: false };
+const attempt = (value, requireInputSchema = false) => shape(toolSummaryOf(value, requireInputSchema));
+const emoji = "\u{1F600}";
+const many = count => Array.from({ length: count }, (_, index) => ({ name: `t${index}` }));
 const result = {
-  descriptors: [
+  summaries: [
     attempt(null),
     attempt([]),
     attempt("tool"),
@@ -68,13 +75,23 @@ const result = {
     attempt({ ...valid, name: "" }),
     attempt({ ...valid, name: "x".repeat(200) }),
     attempt({ ...valid, name: "x".repeat(201) }),
+    attempt({ ...valid, name: "bad name" }),
+    attempt({ ...valid, name: "工具" }),
     attempt({ ...valid, name: 42 }),
     attempt({ ...valid, description: 42 }),
     attempt({ ...valid, description: "" }),
+    attempt({ ...valid, description: "  打招呼\u0000\u0007\n世界  " }),
+    attempt({ ...valid, description: "a".repeat(600) }),
+    attempt({ ...valid, description: "a".repeat(601) }),
+    attempt({ ...valid, description: emoji.repeat(600) }),
+    attempt({ ...valid, description: emoji.repeat(601) }),
     attempt({ ...valid, readOnly: undefined }),
     attempt({ ...valid, requiresApproval: "yes" }),
     attempt({ ...valid, inputSchema: undefined }),
+    attempt({ ...valid, inputSchema: null }),
     attempt({ ...valid, inputSchema: [] }),
+    attempt({ ...valid, inputSchema: "object" }),
+    attempt(bare),
     attempt({ ...valid, maxModelResultBytes: undefined }),
     attempt({ ...valid, maxModelResultBytes: 0 }),
     attempt({ ...valid, maxModelResultBytes: -1 }),
@@ -85,10 +102,22 @@ const result = {
     attempt({ ...valid, executionMode: "batch" }),
     attempt({ ...valid, executionMode: undefined }),
     attempt({ ...valid, extra: true }),
+    attempt({ ...valid, inputSchema: { type: "object", properties: { x: { type: "string" } } } }),
   ],
-  copy: [
-    copied !== null && copied.inputSchema !== schema,
-    copied !== null && copied.inputSchema !== schema && copied.inputSchema.type === "object",
+  required: [
+    attempt(valid, true),
+    attempt(bare, true),
+    attempt({ ...valid, inputSchema: undefined }, true),
+    attempt({ ...valid, inputSchema: null }, true),
+    attempt({ ...valid, inputSchema: [] }, true),
+  ],
+  limit: [
+    toolListWithinLimit([]),
+    toolListWithinLimit(many(256)),
+    toolListWithinLimit(many(257)),
+    toolListWithinLimit(null),
+    toolListWithinLimit({}),
+    toolListWithinLimit("tools"),
   ],
   unique: [
     uniqueToolNames([]),
@@ -103,10 +132,12 @@ process.stdout.write(JSON.stringify(result));
 """
 
 BASE = {
-    "name": "boss_hr_greet", "descriptionLength": 3, "readOnly": False, "requiresApproval": True,
-    "schemaKeys": ["type"], "hasMax": False, "max": None, "executionMode": None,
-    "keys": ["description", "inputSchema", "name", "readOnly", "requiresApproval"],
+    "name": "boss_hr_greet", "description": "打招呼", "readOnly": False, "requiresApproval": True,
+    "hasSchema": False, "hasMax": False, "executionMode": None,
+    "keys": ["description", "name", "readOnly", "requiresApproval"],
 }
+MODE_KEYS = ["description", "executionMode", "name", "readOnly", "requiresApproval"]
+EMOJI = "\U0001F600"
 
 
 def _base(**overrides):
@@ -115,7 +146,7 @@ def _base(**overrides):
     return merged
 
 
-EXPECTED_DESCRIPTORS = (
+EXPECTED_SUMMARIES = (
     None,
     None,
     None,
@@ -123,27 +154,39 @@ EXPECTED_DESCRIPTORS = (
     None,
     _base(name="x" * 200),
     None,
+    _base(name="bad name"),
+    _base(name="工具"),
     None,
     None,
-    _base(descriptionLength=0),
+    _base(description=""),
+    _base(description="打招呼 世界"),
+    _base(description="a" * 600),
+    _base(description="a" * 600 + "…"),
+    _base(description=EMOJI * 600),
+    _base(description=EMOJI * 600 + "…"),
     None,
     None,
     None,
+    None,
+    None,
+    None,
+    _base(name="x", description="d", readOnly=True, requiresApproval=False),
+    _base(),
+    _base(),
+    None,
+    None,
+    None,
+    _base(executionMode="sequential", keys=MODE_KEYS),
+    _base(executionMode="parallel", keys=MODE_KEYS),
     None,
     _base(),
-    _base(hasMax=True, max=0, keys=["description", "inputSchema", "maxModelResultBytes", "name", "readOnly", "requiresApproval"]),
-    None,
-    None,
-    None,
-    _base(executionMode="sequential", keys=["description", "executionMode", "inputSchema", "name", "readOnly", "requiresApproval"]),
-    _base(executionMode="parallel", keys=["description", "executionMode", "inputSchema", "name", "readOnly", "requiresApproval"]),
-    None,
     _base(),
     _base(),
 )
-EXPECTED_COPY = (True, True)
+EXPECTED_REQUIRED = (_base(), None, None, None, None)
+EXPECTED_LIMIT = (True, True, False, False, False, False)
 EXPECTED_UNIQUE = (True, True, False, False, True, False)
-LABELS = {"descriptors": "条目", "copy": "模式副本", "unique": "重名"}
+LABELS = {"summaries": "摘要", "required": "必填输入模式", "limit": "清单条数上限", "unique": "重名"}
 
 
 def _read(relative: str) -> str:
@@ -193,8 +236,9 @@ def _compare(actual: list, expected: tuple, label: str) -> int:
 
 
 def _compare_all(payload: dict) -> int:
-    return (_compare(payload["descriptors"], EXPECTED_DESCRIPTORS, LABELS["descriptors"])
-            + _compare(payload["copy"], EXPECTED_COPY, LABELS["copy"])
+    return (_compare(payload["summaries"], EXPECTED_SUMMARIES, LABELS["summaries"])
+            + _compare(payload["required"], EXPECTED_REQUIRED, LABELS["required"])
+            + _compare(payload["limit"], EXPECTED_LIMIT, LABELS["limit"])
             + _compare(payload["unique"], EXPECTED_UNIQUE, LABELS["unique"]))
 
 
@@ -206,8 +250,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_tool_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog.py")
-    if "共 21 项结构、32 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 21 项结构、32 项行为")
+    if "共 28 项结构、52 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 28 项结构、52 项行为")
     return 2
 
 

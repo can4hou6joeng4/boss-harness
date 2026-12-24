@@ -1,41 +1,47 @@
-import type { ToolDescriptor } from "@boss-harness/protocol";
-
-const ID_LIMIT = 200;
-
-function text(value: unknown, limit: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= limit;
+export interface ToolSummary {
+  name: string;
+  description: string;
+  readOnly: boolean;
+  requiresApproval: boolean;
+  executionMode?: "sequential" | "parallel";
 }
 
-/**
- * `tool/list` 的条目校验。
- *
- * 「技能与工具」页直接渲染 `name`、`description` 与 `readOnly`，并以 `name`
- * 作为 React key；驾驶舱也读取同一份清单。`null` 条目会让渲染期读 `name`
- * 抛错并落入应用级错误边界，缺名或重名让清单行共用 key、操作指错工具。
- */
-export function toolDescriptorOf(value: unknown): ToolDescriptor | null {
+const MAX_TOOL_COUNT = 256;
+const DESCRIPTION_LIMIT = 600;
+const UNSAFE_DESCRIPTION = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+function safeDescription(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(UNSAFE_DESCRIPTION, " ").replace(/\s+/g, " ").trim();
+  const points = Array.from(cleaned);
+  return points.length > DESCRIPTION_LIMIT ? `${points.slice(0, DESCRIPTION_LIMIT).join("")}…` : cleaned;
+}
+
+/** Validate protocol records and remove schema/internal fields before UI rendering. */
+export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolSummary | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (!text(raw.name, ID_LIMIT)) return null;
-  if (typeof raw.description !== "string") return null;
+  if (typeof raw.name !== "string" || raw.name.length === 0 || Array.from(raw.name).length > 200) return null;
+  const description = safeDescription(raw.description);
+  if (description === null) return null;
   if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;
-  if (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema)) return null;
-  let maxModelResultBytes: number | undefined;
-  if (raw.maxModelResultBytes !== undefined) {
-    if (!Number.isSafeInteger(raw.maxModelResultBytes) || (raw.maxModelResultBytes as number) < 0) return null;
-    maxModelResultBytes = raw.maxModelResultBytes as number;
-  }
+  const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");
+  if (requireInputSchema && !hasInputSchema) return null;
+  if (hasInputSchema && (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema))) return null;
+  if (raw.maxModelResultBytes !== undefined && (!Number.isSafeInteger(raw.maxModelResultBytes) || (raw.maxModelResultBytes as number) < 0)) return null;
   const executionMode = raw.executionMode === "sequential" || raw.executionMode === "parallel" ? raw.executionMode : undefined;
   if (raw.executionMode !== undefined && executionMode === undefined) return null;
   return {
     name: raw.name,
-    description: raw.description,
+    description,
     readOnly: raw.readOnly,
     requiresApproval: raw.requiresApproval,
-    inputSchema: { ...(raw.inputSchema as Record<string, unknown>) },
-    ...(maxModelResultBytes !== undefined ? { maxModelResultBytes } : {}),
     ...(executionMode ? { executionMode } : {}),
   };
+}
+
+export function toolListWithinLimit(value: unknown): value is unknown[] {
+  return Array.isArray(value) && value.length <= MAX_TOOL_COUNT;
 }
 
 /** 同一清单内的重复工具名会让 React key 冲突，行与权限标记无法区分。 */
