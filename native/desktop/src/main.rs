@@ -1,5 +1,8 @@
 use std::collections::{HashMap, VecDeque};
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
+#[cfg(windows)]
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -638,38 +641,383 @@ struct HarnessProcess {
     pending_queue_event: Option<UiEvent>,
 }
 
+#[derive(Debug)]
+struct HarnessLaunch {
+    python: OsString,
+    workspace: PathBuf,
+    env: HashMap<OsString, OsString>,
+}
+
+fn env_value<'a>(env: &'a HashMap<OsString, OsString>, key: &str) -> Option<&'a OsStr> {
+    env.iter()
+        .find(|(candidate, _)| env_key_matches(candidate, key))
+        .map(|(_, value)| value.as_os_str())
+}
+
+fn env_key_matches(candidate: &OsStr, expected: &str) -> bool {
+    #[cfg(windows)]
+    {
+        candidate.to_string_lossy().eq_ignore_ascii_case(expected)
+    }
+    #[cfg(not(windows))]
+    {
+        candidate == expected
+    }
+}
+
+fn insert_env(env: &mut HashMap<OsString, OsString>, key: &str, value: impl Into<OsString>) {
+    env.insert(key.into(), value.into());
+}
+
+fn trusted_path_value(value: &OsStr) -> bool {
+    let path = PathBuf::from(value);
+    !path.as_os_str().is_empty()
+        && !path.to_string_lossy().chars().any(char::is_control)
+        && path.to_string_lossy().len() <= 32_768
+}
+
+fn resolved_search_path(
+    value: &OsStr,
+    working_directory: &std::path::Path,
+    protected_directories: &[&std::path::Path],
+) -> Result<OsString, String> {
+    if !trusted_path_value(value) {
+        return Err("Harness 启动环境不可用".into());
+    }
+    let working_directory = working_directory
+        .canonicalize()
+        .map_err(|_| "Harness 启动环境不可用".to_owned())?;
+    let protected_directories = protected_directories
+        .iter()
+        .filter_map(|directory| directory.canonicalize().ok())
+        .collect::<Vec<_>>();
+    let mut directories = Vec::new();
+    for candidate in std::env::split_paths(value) {
+        if candidate.as_os_str().is_empty() || !candidate.is_absolute() {
+            continue;
+        }
+        let Ok(resolved) = candidate.canonicalize() else {
+            continue;
+        };
+        if !resolved.is_dir()
+            || resolved == working_directory
+            || protected_directories
+                .iter()
+                .any(|directory| resolved.starts_with(directory))
+        {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if resolved
+                .metadata()
+                .map(|metadata| metadata.permissions().mode() & 0o022 != 0)
+                .unwrap_or(true)
+            {
+                continue;
+            }
+        }
+        directories.push(resolved);
+    }
+    if directories.is_empty() {
+        return Err("Harness 启动环境不可用".into());
+    }
+    std::env::join_paths(directories).map_err(|_| "Harness 启动环境不可用".to_owned())
+}
+
+fn valid_interpreter_file(path: &std::path::Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn resolved_certificate_path(
+    value: &OsStr,
+    key: &str,
+    working_directory: &std::path::Path,
+) -> Option<OsString> {
+    if !trusted_path_value(value) {
+        return None;
+    }
+    let resolve = |path: PathBuf| {
+        if path.is_absolute() {
+            path
+        } else {
+            working_directory.join(path)
+        }
+    };
+    if key == "SSL_CERT_DIR" {
+        let mut directories = Vec::new();
+        for path in std::env::split_paths(value) {
+            if path.as_os_str().is_empty() {
+                return None;
+            }
+            let path = resolve(path);
+            if !path.is_dir() {
+                return None;
+            }
+            directories.push(path);
+        }
+        return std::env::join_paths(directories).ok();
+    }
+    let path = resolve(PathBuf::from(value));
+    let valid = if key == "REQUESTS_CA_BUNDLE" {
+        path.is_file() || path.is_dir()
+    } else {
+        path.is_file()
+    };
+    valid.then(|| path.into_os_string())
+}
+
+fn resolved_directory(
+    value: Option<&OsStr>,
+    fallback: PathBuf,
+    working_directory: &std::path::Path,
+    error: &'static str,
+) -> Result<PathBuf, String> {
+    let path = match value {
+        Some(value) if !value.to_string_lossy().trim().is_empty() => PathBuf::from(value),
+        Some(_) => return Err(error.into()),
+        None => fallback,
+    };
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        working_directory.join(path)
+    };
+    if !resolved.is_dir() {
+        return Err(error.into());
+    }
+    Ok(resolved)
+}
+
+fn resolve_configured_path(
+    value: &OsStr,
+    working_directory: &std::path::Path,
+    allow_bare_command: bool,
+) -> OsString {
+    let path = PathBuf::from(value);
+    if allow_bare_command && path.components().count() == 1 && !path.is_absolute() {
+        return value.to_os_string();
+    }
+    if path.is_absolute() {
+        path.into_os_string()
+    } else {
+        working_directory.join(path).into_os_string()
+    }
+}
+
+fn resolved_python_path(
+    value: Option<&OsStr>,
+    project_root: &std::path::Path,
+    working_directory: &std::path::Path,
+) -> Result<OsString, String> {
+    let raw = match value {
+        Some(value) if !value.to_string_lossy().trim().is_empty() => PathBuf::from(value),
+        Some(_) => return Err("Harness 模块目录不可用".into()),
+        None => project_root.join("harness/src"),
+    };
+    let mut resolved = Vec::new();
+    for path in std::env::split_paths(&raw) {
+        if path.as_os_str().is_empty() {
+            return Err("Harness 模块目录不可用".into());
+        }
+        let path = if path.is_absolute() {
+            path
+        } else {
+            working_directory.join(path)
+        };
+        if !path.is_dir() {
+            return Err("Harness 模块目录不可用".into());
+        }
+        resolved.push(path);
+    }
+    std::env::join_paths(resolved).map_err(|_| "Harness 模块目录不可用".to_owned())
+}
+
+fn resolved_interpreter(
+    value: Option<&OsStr>,
+    working_directory: &std::path::Path,
+    search_path: &OsStr,
+) -> Result<OsString, String> {
+    let value = match value {
+        Some(value)
+            if !value.to_string_lossy().trim().is_empty()
+                && value.to_string_lossy().len() <= 1024
+                && !value.to_string_lossy().chars().any(char::is_control) =>
+        {
+            value
+        }
+        Some(_) => return Err("Harness Python 解释器配置无效".into()),
+        None => OsStr::new("python3"),
+    };
+    let path = PathBuf::from(value);
+    if path.components().count() == 1 && !path.is_absolute() {
+        for directory in std::env::split_paths(search_path) {
+            let candidates = vec![directory.join(value)];
+            #[cfg(windows)]
+            if Path::new(value).extension().is_none() {
+                if value.eq_ignore_ascii_case(OsStr::new("python3")) {
+                    candidates.push(directory.join("python.exe"));
+                }
+                candidates.push(directory.join(format!("{}.exe", value.to_string_lossy())));
+            }
+            for candidate in candidates {
+                if valid_interpreter_file(&candidate) {
+                    return candidate
+                        .canonicalize()
+                        .map(PathBuf::into_os_string)
+                        .map_err(|_| "Harness Python 解释器不可用".to_owned());
+                }
+            }
+        }
+        return Err("Harness Python 解释器不可用".into());
+    }
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        working_directory.join(path)
+    };
+    if !valid_interpreter_file(&resolved) {
+        return Err("Harness Python 解释器不可用".into());
+    }
+    resolved
+        .canonicalize()
+        .map(PathBuf::into_os_string)
+        .map_err(|_| "Harness Python 解释器不可用".to_owned())
+}
+
+fn build_harness_launch(
+    source_env: &HashMap<OsString, OsString>,
+    project_root: PathBuf,
+    working_directory: PathBuf,
+) -> Result<HarnessLaunch, String> {
+    let workspace = resolved_directory(
+        env_value(source_env, "BOSS_HARNESS_WORKSPACE"),
+        project_root.clone(),
+        &working_directory,
+        "Harness 工作目录不可用",
+    )?;
+    let source_path =
+        env_value(source_env, "PATH").ok_or_else(|| "Harness 启动环境不可用".to_owned())?;
+    let path = resolved_search_path(
+        source_path,
+        &working_directory,
+        &[&project_root, &workspace],
+    )?;
+
+    let python = resolved_interpreter(
+        env_value(source_env, "BOSS_HARNESS_PYTHON"),
+        &working_directory,
+        &path,
+    )?;
+    let python_path = resolved_python_path(
+        env_value(source_env, "BOSS_HARNESS_PYTHONPATH"),
+        &project_root,
+        &working_directory,
+    )?;
+    let python_path_value = python_path;
+    if !trusted_path_value(&python_path_value) {
+        return Err("Harness 模块目录不可用".into());
+    }
+    let mut child_env = HashMap::new();
+    insert_env(&mut child_env, "PATH", path);
+    insert_env(&mut child_env, "PYTHONPATH", python_path_value);
+    insert_env(&mut child_env, "PYTHONUNBUFFERED", "1");
+    insert_env(&mut child_env, "PYTHONIOENCODING", "utf-8");
+
+    #[cfg(unix)]
+    for key in [
+        "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE",
+    ] {
+        if let Some(value) = env_value(source_env, key).filter(|value| trusted_path_value(value)) {
+            insert_env(&mut child_env, key, value.to_os_string());
+        }
+    }
+    #[cfg(windows)]
+    {
+        let system_root = env_value(source_env, "SYSTEMROOT")
+            .filter(|value| trusted_path_value(value) && Path::new(value).is_dir())
+            .ok_or_else(|| "Harness 启动环境不可用".to_owned())?;
+        insert_env(&mut child_env, "SYSTEMROOT", system_root.to_os_string());
+    }
+    #[cfg(windows)]
+    for key in [
+        "WINDIR",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+    ] {
+        if let Some(value) = env_value(source_env, key).filter(|value| trusted_path_value(value)) {
+            insert_env(&mut child_env, key, value.to_os_string());
+        }
+    }
+    for key in [
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+    ] {
+        if let Some(value) = env_value(source_env, key)
+            .and_then(|value| resolved_certificate_path(value, key, &working_directory))
+        {
+            insert_env(&mut child_env, key, value);
+        }
+    }
+    for key in [
+        "BOSS_HARNESS_DIR",
+        "BOSS_CLI_HARNESS_DIR",
+        "BOSS_CLI_BIN",
+        "BOSS_CLI_DATA_DIR",
+    ] {
+        if let Some(value) = env_value(source_env, key)
+            .filter(|value| !value.to_string_lossy().trim().is_empty() && trusted_path_value(value))
+        {
+            insert_env(
+                &mut child_env,
+                key,
+                resolve_configured_path(value, &working_directory, key == "BOSS_CLI_BIN"),
+            );
+        }
+    }
+
+    Ok(HarnessLaunch {
+        python,
+        workspace,
+        env: child_env,
+    })
+}
+
 impl HarnessProcess {
     fn spawn() -> Result<Self, String> {
-        let python = std::env::var_os("BOSS_HARNESS_PYTHON").unwrap_or_else(|| "python3".into());
         let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)
             .ok_or_else(|| "无法定位项目目录".to_owned())?
             .to_path_buf();
-        let python_path = std::env::var_os("BOSS_HARNESS_PYTHONPATH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| project_root.join("harness/src"));
-        let python_path = if python_path.is_absolute() {
-            python_path
-        } else {
-            std::env::current_dir()
-                .map_err(|_| "无法解析 Harness 模块路径".to_owned())?
-                .join(python_path)
-        };
-        let workspace = std::env::var_os("BOSS_HARNESS_WORKSPACE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| project_root.clone());
-        let workspace = if workspace.is_absolute() {
-            workspace
-        } else {
-            std::env::current_dir()
-                .map_err(|_| "无法解析 Harness 工作目录".to_owned())?
-                .join(workspace)
-        };
-        if !workspace.is_dir() {
-            return Err("Harness 工作目录不可用".into());
-        }
-        let mut command = Command::new(python);
+        let working_directory =
+            std::env::current_dir().map_err(|_| "Harness 启动环境不可用".to_owned())?;
+        let source_env = std::env::vars_os().collect::<HashMap<_, _>>();
+        let launch = build_harness_launch(&source_env, project_root, working_directory)?;
+        let mut command = Command::new(launch.python);
         command
             .args([
                 "-m",
@@ -682,11 +1030,12 @@ impl HarnessProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .current_dir(workspace);
-        command.env("PYTHONPATH", python_path);
+            .current_dir(launch.workspace)
+            .env_clear()
+            .envs(launch.env);
         let child = command
             .spawn()
-            .map_err(|error| format!("启动 Harness 失败：{error}"))?;
+            .map_err(|_| "启动 Harness 失败".to_owned())?;
         let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
         let (notification_sender, notification_receiver) =
             mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
@@ -2305,6 +2654,7 @@ fn main() -> Result<(), cpui::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn queue_response(items: Value) -> Value {
         json!({"items":items})
@@ -2392,6 +2742,458 @@ mod tests {
             Some("thread-1")
         ));
         assert!(!accepts_queue_event(2, 2, 8, 8, "thread-1", None));
+    }
+
+    fn launch_env(entries: &[(&str, &str)]) -> HashMap<OsString, OsString> {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).into(), (*value).into()))
+            .collect()
+    }
+
+    #[test]
+    fn harness_launch_keeps_only_allowlisted_environment() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let host_path = std::env::var("PATH").expect("host PATH");
+        let source_path = if cfg!(windows) {
+            let system_root = std::env::var("SystemRoot").expect("Windows system root");
+            std::env::join_paths([
+                PathBuf::from(&system_root).join("System32"),
+                PathBuf::from(&system_root),
+            ])
+            .expect("Windows PATH")
+            .to_string_lossy()
+            .into_owned()
+        } else {
+            host_path
+        };
+        let mut source = launch_env(&[
+            ("PATH", source_path.as_str()),
+            ("HOME", "/home/test"),
+            ("TMPDIR", "/tmp"),
+            ("LANG", "en_US.UTF-8"),
+            ("LC_CTYPE", "en_US.UTF-8"),
+            ("BOSS_HARNESS_WORKSPACE", "harness"),
+            ("BOSS_HARNESS_PYTHONPATH", "harness/src"),
+            ("BOSS_HARNESS_DIR", "state/harness"),
+            ("BOSS_CLI_HARNESS_DIR", "state/legacy"),
+            ("BOSS_CLI_BIN", "tools/boss"),
+            ("BOSS_CLI_DATA_DIR", "state/boss-data"),
+            ("SSL_CERT_FILE", "native/desktop/Cargo.toml"),
+            ("SSL_CERT_DIR", "."),
+            ("REQUESTS_CA_BUNDLE", "native/desktop/Cargo.toml"),
+            ("CURL_CA_BUNDLE", "native/desktop/Cargo.toml"),
+            ("OPENAI_API_KEY", "fake-openai-secret"),
+            ("ANTHROPIC_API_KEY", "fake-anthropic-secret"),
+            ("BOSS_CLI_TOKEN", "fake-boss-token"),
+            ("HTTPS_PROXY", "https://user:password@example.invalid"),
+            ("ALL_PROXY", "socks5://user:password@example.invalid"),
+            ("PYTHONHOME", "/private/python"),
+            ("PYTHONSTARTUP", "/private/startup.py"),
+            ("CODEX_HOME", "/private/codex"),
+            ("BOSS_HARNESS_PROVIDER", "openai"),
+        ]);
+        let interpreter = std::env::current_exe().expect("test executable");
+        source.insert(
+            "BOSS_HARNESS_PYTHON".into(),
+            interpreter.clone().into_os_string(),
+        );
+        #[cfg(windows)]
+        {
+            let system_root = std::env::var_os("SystemRoot").expect("Windows system root");
+            source.insert("SYSTEMROOT".into(), system_root.clone());
+            source.insert(
+                "USERPROFILE".into(),
+                std::env::var_os("USERPROFILE").unwrap_or_else(|| {
+                    PathBuf::from(&system_root)
+                        .join("..\\Users\\Default")
+                        .into_os_string()
+                }),
+            );
+            let temporary_directory = PathBuf::from(&system_root).join("Temp").into_os_string();
+            source.insert(
+                "TEMP".into(),
+                std::env::var_os("TEMP").unwrap_or_else(|| temporary_directory.clone()),
+            );
+            source.insert(
+                "TMP".into(),
+                std::env::var_os("TMP").unwrap_or(temporary_directory),
+            );
+        }
+        let launch = build_harness_launch(&source, project_root.clone(), project_root.clone())
+            .expect("valid launch configuration");
+        assert_eq!(
+            launch.python,
+            interpreter
+                .canonicalize()
+                .expect("canonical test executable")
+                .into_os_string()
+        );
+        assert_eq!(launch.workspace, project_root.join("harness"));
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_HARNESS_DIR")),
+            Some(&project_root.join("state/harness").into_os_string())
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_CLI_HARNESS_DIR")),
+            Some(&project_root.join("state/legacy").into_os_string())
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("PYTHONUNBUFFERED")),
+            Some(&OsString::from("1"))
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("PYTHONIOENCODING")),
+            Some(&OsString::from("utf-8"))
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_CLI_BIN")),
+            Some(&project_root.join("tools/boss").into_os_string())
+        );
+        assert_eq!(
+            launch.env.get(OsStr::new("BOSS_CLI_DATA_DIR")),
+            Some(&project_root.join("state/boss-data").into_os_string())
+        );
+        for key in [
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+        ] {
+            let source_value = source.get(OsStr::new(key)).expect("CA override");
+            let expected = resolved_certificate_path(source_value, key, &project_root)
+                .expect("existing CA path");
+            assert_eq!(launch.env.get(OsStr::new(key)), Some(&expected));
+        }
+        for key in [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "BOSS_CLI_TOKEN",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "PYTHONHOME",
+            "PYTHONSTARTUP",
+            "CODEX_HOME",
+            "BOSS_HARNESS_PROVIDER",
+        ] {
+            assert!(
+                !launch.env.contains_key(OsStr::new(key)),
+                "unexpected child env key: {key}"
+            );
+        }
+        #[cfg(unix)]
+        for key in ["PATH", "HOME", "TMPDIR", "LANG", "LC_CTYPE"] {
+            assert!(
+                launch.env.contains_key(OsStr::new(key)),
+                "missing child env key: {key}"
+            );
+        }
+        #[cfg(windows)]
+        for key in ["PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP"] {
+            assert!(
+                launch.env.contains_key(OsStr::new(key)),
+                "missing child env key: {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn harness_launch_rejects_empty_or_unavailable_overrides_without_echoing_values() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let working_directory = project_root.clone();
+        let host_path = OsString::from(std::env::var("PATH").expect("host PATH"));
+        let host_path_text = host_path.to_string_lossy();
+        let empty_python = launch_env(&[
+            ("PATH", host_path_text.as_ref()),
+            ("BOSS_HARNESS_PYTHON", " "),
+        ]);
+        let error = build_harness_launch(
+            &empty_python,
+            project_root.clone(),
+            working_directory.clone(),
+        )
+        .expect_err("empty interpreter override");
+        assert_eq!(error, "Harness Python 解释器配置无效");
+        assert!(!error.contains("BOSS_HARNESS_PYTHON"));
+
+        let invalid_path = launch_env(&[
+            ("PATH", host_path_text.as_ref()),
+            ("BOSS_HARNESS_PYTHONPATH", "/path/that/does/not/exist"),
+        ]);
+        assert_eq!(
+            build_harness_launch(
+                &invalid_path,
+                project_root.clone(),
+                working_directory.clone()
+            )
+            .expect_err("missing module directory"),
+            "Harness 模块目录不可用"
+        );
+
+        let invalid_interpreter = project_root.join("missing-python-interpreter");
+        assert_eq!(
+            resolved_interpreter(
+                Some(invalid_interpreter.as_os_str()),
+                &working_directory,
+                &host_path
+            )
+            .expect_err("missing interpreter is rejected"),
+            "Harness Python 解释器不可用"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            resolved_interpreter(
+                Some(project_root.join("Cargo.toml").as_os_str()),
+                &working_directory,
+                &OsString::new()
+            )
+            .expect_err("non-executable interpreter is rejected"),
+            "Harness Python 解释器不可用"
+        );
+
+        let missing_path = launch_env(&[]);
+        assert_eq!(
+            build_harness_launch(&missing_path, project_root, working_directory)
+                .expect_err("missing PATH"),
+            "Harness 启动环境不可用"
+        );
+    }
+
+    #[test]
+    fn harness_launch_resolves_relative_overrides_from_working_directory() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let host_path = std::env::var("PATH").expect("host PATH");
+        let source = launch_env(&[
+            ("PATH", host_path.as_str()),
+            ("BOSS_HARNESS_WORKSPACE", "harness"),
+            ("BOSS_HARNESS_PYTHONPATH", "harness/src"),
+        ]);
+        let launch = build_harness_launch(&source, project_root.clone(), project_root.clone())
+            .expect("relative overrides resolve");
+        assert_eq!(launch.workspace, project_root.join("harness"));
+        assert_eq!(
+            launch.env.get(OsStr::new("PYTHONPATH")),
+            Some(&OsString::from(project_root.join("harness/src")))
+        );
+    }
+
+    #[test]
+    fn bare_cli_binary_remains_a_path_command() {
+        let working_directory = PathBuf::from("workspace");
+        assert_eq!(
+            resolve_configured_path(OsStr::new("boss"), &working_directory, true),
+            OsString::from("boss")
+        );
+        assert_eq!(
+            resolve_configured_path(OsStr::new("tools/boss"), &working_directory, true),
+            working_directory.join("tools/boss").into_os_string()
+        );
+    }
+
+    #[test]
+    fn python_path_supports_multiple_existing_entries_and_rejects_missing_entries() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let second_path = project_root.join("packages/protocol/src");
+        let raw = std::env::join_paths([project_root.join("harness/src"), second_path.clone()])
+            .expect("valid path list");
+        let resolved = resolved_python_path(Some(&raw), &project_root, &project_root)
+            .expect("all entries exist");
+        let entries = std::env::split_paths(&resolved).collect::<Vec<_>>();
+        assert_eq!(entries, vec![project_root.join("harness/src"), second_path]);
+
+        let missing = std::env::join_paths([
+            project_root.join("harness/src"),
+            project_root.join("missing"),
+        ])
+        .expect("valid path list");
+        assert_eq!(
+            resolved_python_path(Some(&missing), &project_root, &project_root)
+                .expect_err("missing entry is rejected"),
+            "Harness 模块目录不可用"
+        );
+    }
+
+    #[test]
+    fn search_path_drops_empty_relative_and_working_directory_entries() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        #[cfg(unix)]
+        let safe_path = PathBuf::from("/usr/bin");
+        #[cfg(windows)]
+        let safe_path = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
+            .join("System32");
+        let source = std::env::join_paths([
+            PathBuf::new(),
+            PathBuf::from("relative-bin"),
+            project_root.clone(),
+            safe_path,
+        ])
+        .expect("search path fixture");
+        let resolved = resolved_search_path(&source, &project_root, &[&project_root])
+            .expect("valid absolute path");
+        let entries = std::env::split_paths(&resolved).collect::<Vec<_>>();
+        assert!(entries.iter().all(|entry| entry.is_absolute()));
+        assert!(entries.iter().all(|entry| entry != &project_root));
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry == Path::new("relative-bin"))
+        );
+        assert!(!entries.iter().any(|entry| entry.as_os_str().is_empty()));
+    }
+
+    #[test]
+    fn search_path_drops_project_workspace_and_descendants() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        let workspace = project_root.join("harness");
+        #[cfg(unix)]
+        let safe_path = PathBuf::from("/usr/bin");
+        #[cfg(windows)]
+        let safe_path = PathBuf::from(std::env::var_os("SystemRoot").expect("Windows system root"))
+            .join("System32");
+        let source = std::env::join_paths([
+            project_root.clone(),
+            workspace.clone(),
+            workspace.join("bin"),
+            safe_path.clone(),
+        ])
+        .expect("search path fixture");
+        let resolved = resolved_search_path(&source, &project_root, &[&project_root, &workspace])
+            .expect("safe path remains");
+        assert_eq!(
+            std::env::split_paths(&resolved).collect::<Vec<_>>(),
+            vec![safe_path.canonicalize().expect("canonical safe path")]
+        );
+    }
+
+    #[test]
+    fn bare_interpreter_is_resolved_inside_sanitized_search_path() {
+        let root =
+            std::env::temp_dir().join(format!("boss-harness-path-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary bin directory");
+        let name = if cfg!(windows) {
+            "python3.exe"
+        } else {
+            "python3"
+        };
+        let interpreter = root.join(name);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&interpreter, "#!/bin/sh\nexit 0\n").expect("interpreter fixture");
+            std::fs::set_permissions(&interpreter, std::fs::Permissions::from_mode(0o700))
+                .expect("executable fixture");
+        }
+        #[cfg(windows)]
+        std::fs::write(&interpreter, b"MZ").expect("interpreter fixture");
+        let found = resolved_interpreter(Some(OsStr::new("python3")), &root, root.as_os_str())
+            .expect("bare interpreter resolves in sanitized PATH");
+        assert_eq!(
+            found,
+            interpreter
+                .canonicalize()
+                .expect("canonical interpreter")
+                .into_os_string()
+        );
+        std::fs::remove_dir_all(root).expect("remove temporary bin directory");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bare_interpreter_supports_python_exe_and_python3_exe() {
+        let root =
+            std::env::temp_dir().join(format!("boss-harness-path-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary bin directory");
+        for executable_name in ["python.exe", "python3.exe"] {
+            let interpreter = root.join(executable_name);
+            std::fs::write(&interpreter, b"MZ").expect("interpreter fixture");
+            let found = resolved_interpreter(Some(OsStr::new("python3")), &root, root.as_os_str())
+                .expect("Windows interpreter resolves");
+            assert_eq!(
+                found,
+                interpreter
+                    .canonicalize()
+                    .expect("canonical interpreter")
+                    .into_os_string()
+            );
+            std::fs::remove_file(interpreter).expect("remove interpreter fixture");
+        }
+        std::fs::remove_dir_all(root).expect("remove temporary bin directory");
+    }
+
+    #[test]
+    fn certificate_overrides_require_an_existing_file_or_directory() {
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("project root")
+            .to_path_buf();
+        for key in ["SSL_CERT_FILE", "CURL_CA_BUNDLE"] {
+            assert!(
+                resolved_certificate_path(OsStr::new("missing-ca-bundle.pem"), key, &project_root)
+                    .is_none()
+            );
+            assert!(resolved_certificate_path(OsStr::new("."), key, &project_root).is_none());
+        }
+        assert!(
+            resolved_certificate_path(
+                OsStr::new("missing-ca-directory"),
+                "SSL_CERT_DIR",
+                &project_root
+            )
+            .is_none()
+        );
+        assert!(
+            resolved_certificate_path(OsStr::new("Cargo.toml"), "SSL_CERT_DIR", &project_root)
+                .is_none()
+        );
+        assert!(
+            resolved_certificate_path(
+                OsStr::new("native/desktop"),
+                "REQUESTS_CA_BUNDLE",
+                &project_root
+            )
+            .is_some()
+        );
+        let dirs = std::env::join_paths([
+            project_root.join("native/desktop"),
+            project_root.join("harness"),
+        ])
+        .expect("multiple CA directories");
+        let resolved = resolved_certificate_path(&dirs, "SSL_CERT_DIR", &project_root)
+            .expect("multiple CA directories resolve");
+        assert_eq!(
+            std::env::split_paths(&resolved).collect::<Vec<_>>(),
+            vec![
+                project_root.join("native/desktop"),
+                project_root.join("harness")
+            ]
+        );
     }
 
     #[test]
