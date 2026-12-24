@@ -1,3 +1,8 @@
+## 0.2.0-rc.1494 - 2026-12-24
+
+- 侧栏性能：`apps/desktop/src/renderer/src/shell/AppShell.tsx` 的 `baseFolders`、`sessions`、`allFolders` 此前在每次渲染时无条件重算（[Issue #5063](https://github.com/can4hou6joeng4/boss-harness/issues/5063)），`allFolders` 对每个 folder 以 `sessions.filter(… baseFolders.some(…))` 归组，复杂度 O(文件夹 × 会话 × baseFolders)，会话/文件夹较多时任何无关状态变化（流式 flush、弹窗开关等）都会重建全新数组，并进一步触发 `ProjectSidebar` 内 `dedupe/sort/filter` 连锁重算。现三处均以 `useMemo` 包裹：`baseFolders` 依赖 `props.folders / groups`，`sessions` 依赖 `baseFolders`，`allFolders` 依赖 `baseFolders / sessions / projectAliases / threadGroups / aliases`；引用在依赖不变时保持稳定，下游以 `allFolders` 为 `useEffect` 依赖的副作用（草稿项目回退核对、审批与会话焦点跳转）不再因无关重渲染误触发。流式 delta 渲染路径不变。
+- 验证：`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `npm run typecheck` 全绿；完整 `npm run check` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收。
+
 ## 0.2.0-rc.1490 - 2026-12-24
 
 - 可重试状态集合归一权威定义（[Issue #5082](https://github.com/can4hou6joeng4/boss-harness/issues/5082)）：`harness/src/boss_harness/models/openai_responses.py` 此前本地定义 `_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})`，与 `errors.py` 的共享集合重复且已漂移（缺 529，历史上 529 只补了 Anthropic 一侧，见 #4839）。现在 `errors.py` 在既有 `ANTHROPIC_RETRYABLE_STATUSES` 基础上新增两条线路自动重试共用的唯一权威导出 `RETRYABLE_STATUSES`（408/409/429/500/502/503/504/529），OpenAI Responses 线路删除本地集合改为导入复用；OpenAI 兼容网关返回的 529 overloaded 与 Anthropic 侧一致按瞬时自动重试，公开诊断口径不变——OpenAI 侧 529 与裸 429 的 `errorInfo.retryable` 仍为未知（可能只是限流或额度耗尽），「诊断未知 + 自动重试按可重试」的差异已在 `errors.py` 注释显式说明。Anthropic 线路、退避与预算逻辑不变。
