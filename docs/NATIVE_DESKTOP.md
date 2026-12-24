@@ -1,6 +1,8 @@
 # CPUI Native Desktop
 
-## Stage 1
+## Current preview capabilities
+
+The native desktop migration is an incremental preview. Stage 1 provides the CPUI host, a bounded session list, and reconnect. Stage 2 adds focused selection and a bounded, read-only `thread/read` history projection. Electron remains the default desktop entry point.
 
 `native/desktop` is the CPUI-based Rust host introduced for the native desktop migration in Issue #5121. It starts the existing Python Harness as a child process and uses the existing JSON-RPC 0.2.0 stdio protocol.
 
@@ -16,9 +18,11 @@ npm run build:native
 
 The preview validates process startup, bounded LF-delimited JSON-RPC frames, the `initialize` / `initialized` handshake, `thread/list`, `thread/read`, reconnect, and bounded shutdown. It displays the first 30 sessions, lets users select one, and renders a read-only history projection. JSON-RPC responses are matched by request id; known thread notifications use a separate bounded queue and refresh the list. A detail response is limited to 1 MiB, 80 items, 1,200 characters per item, and 32,000 displayed characters in total. The status view does not display raw process stderr. The implementation does not support server-initiated requests, approvals, session resume, message sending, or tool execution. It declares `bidirectionalRequests: false`, so the kernel does not advertise the native host as an approval-capable desktop client.
 
+Stage 3 will address snapshot-backed pagination and live read-only turn status as separate slices. The native preview does not replace the Electron composer, queue, skills, settings, context editing, approvals, exports, or platform login.
+
 Install Rust 1.89 or later and ensure `cargo` is available on `PATH`. `npm run dev:native` starts the source preview; `npm run check:native` runs its unit tests; `npm run build:native` creates an optimized local binary.
 
-The dependency is pinned to CPUI 0.4.3. The upstream source reviewed for this evaluation was `DEEIX-AI/cpui` at commit `19c602dc654202816065bfb40c6338cb064e9786`; the crate's Apache-2.0 license is compatible with this repository's MIT license. Required notices for transitive dependencies are included in [`native/desktop/THIRD_PARTY_NOTICES.md`](../native/desktop/THIRD_PARTY_NOTICES.md). The host uses the published crate API and does not copy CPUI source.
+The dependency is pinned to CPUI 0.4.3. The upstream source reviewed for this evaluation was `DEEIX-AI/cpui` at commit `19c602dc654202816065bfb40c6338cb064e9786`; the crate's Apache-2.0 license is compatible with this repository's MIT license. The CPUI NOTICE and Apache-2.0 license, including the Winc rendering-layer attribution and CPUI name/logo restriction, are retained with the other dependency notices in [`native/desktop/THIRD_PARTY_NOTICES.md`](../native/desktop/THIRD_PARTY_NOTICES.md). The host uses the published crate API and does not copy CPUI source.
 
 ## Migration boundaries
 
