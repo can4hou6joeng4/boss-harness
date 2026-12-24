@@ -28,9 +28,11 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+PRIMITIVES = "apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx"
 TOOLS = "apps/desktop/src/renderer/src/components/ConnectedToolsSection.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+PRIMITIVE_STYLES = "apps/desktop/src/renderer/src/styles/workspace-primitives.css"
 CONNECTED_STYLES = "apps/desktop/src/renderer/src/styles/connected-tools.css"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
@@ -82,6 +84,35 @@ TOOL_WIRING_FRAGMENTS = (
     'import { ConnectedToolsSection } from "../components/ConnectedToolsSection";',
     "<ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} />",
 )
+PRIMITIVE_COMPONENT_FRAGMENTS = (
+    'import type { ReactNode, Ref } from "react";',
+    'import { formatRelativeTime } from "@boss-harness/shared";',
+    'import "../styles/workspace-primitives.css";',
+    "export function PageHeader({ title, description, action }: PageHeaderProps) {",
+    '<div className="page-heading">',
+    "<div><h1>{title}</h1><p>{description}</p></div>",
+    "{action}",
+    "export function EmptyState({",
+    "data-recents-empty={recentsEmpty}",
+    "data-library-empty={libraryEmpty}",
+    "{title !== undefined && <h2 ref={headingRef} tabIndex={headingTabIndex}>{title}</h2>}",
+    "<p>{description}</p>",
+    "{children}",
+    "export function RecentSessionRow({ session, project, now, onSelect }: RecentSessionRowProps) {",
+    '<button className="recent-row" onClick={() => onSelect(session)}>',
+    '<span className="recent-row-icon"><IconHistory size={18} /></span>',
+    "<span><strong>{session.title}</strong><small>{project}</small></span>",
+    "<time dateTime={session.updatedAt}>{session.updatedAt ? formatRelativeTime(session.updatedAt, now) : session.timeAgo}</time>",
+    "<IconChevronRight size={14} />",
+)
+PAGES_PRIMITIVE_WIRING_FRAGMENTS = (
+    'import { EmptyState, PageHeader, RecentSessionRow } from "../components/WorkspacePrimitives";',
+    '<PageHeader title="最近聊天" description="从上次停下的地方继续。"',
+    '<PageHeader title="资料库"',
+    '<PageHeader title="技能与工具" description="组合基础能力，推进你的招聘任务。" />',
+    '<RecentSessionRow key={session.id} session={session} project={project} now={now} onSelect={onSelect} />',
+    "headingRef={archivedHeading} headingTabIndex={-1}",
+)
 TOOL_STYLE_FRAGMENTS = (
     ".page-section-title.connected-tools-heading {",
     ".connected-tools-heading:focus-visible {",
@@ -90,6 +121,37 @@ TOOL_STYLE_FRAGMENTS = (
     "color: var(--accent-error);",
     ".connected-tools-card {",
     "min-width: 0;",
+)
+PRIMITIVE_STYLE_FRAGMENTS = (
+    ".page-heading {",
+    "justify-content: space-between;",
+    ".page-heading h1 {",
+    "font-family: var(--font-display);",
+    ".page-heading p {",
+    ".recent-row {",
+    "border-bottom: 1px solid var(--border-color);",
+    ".recent-row:hover {",
+    "background: var(--btn-ghost-hover);",
+    ".recent-row-icon {",
+    ".recent-row>span:nth-child(2) {",
+    ".recent-row strong {",
+    ".recent-row small {",
+    ".recent-row time {",
+    ".recent-row>svg {",
+    ".page-empty {",
+    "min-height: 380px;",
+    ".page-empty h2 {",
+    ".page-empty h2:focus-visible {",
+    "outline: 2px solid var(--accent-cyan);",
+    ".page-empty p {",
+    ".page-empty.recent-empty {",
+    "min-height: 280px;",
+    ".page-empty-action {",
+    "flex-direction: column;",
+    "align-items: flex-start;",
+    ".page-empty-action p {",
+    "@media (max-width: 899px) {",
+    "@media (max-width: 899px) {\n  .page-heading {\n    align-items: flex-start;\n  }\n}",
 )
 SHELL_FRAGMENTS = (
     "const [toolRefresh, setToolRefresh] = useState(0);",
@@ -133,7 +195,7 @@ ARCHIVED_REVEAL_FRAGMENTS = (
     "{archivedSidebarVisible && archivedVisibleCount === 0 ? <button",
     "hiddenReveal.current = true; onShowHidden();",
     ">显示已隐藏的聊天</button>",
-    "ref={archivedHeading} tabIndex={-1}",
+    "headingRef={archivedHeading} headingTabIndex={-1}",
     "archivedHeading.current?.focus();",
     "}, [archivedVisibleCount]);",
 )
@@ -165,10 +227,8 @@ MODE_MENU_FRAGMENTS = (
     'onClick={() => { onModeChange?.(item.id); setMenu(null); focusInput(); }}',
 )
 STYLE_FRAGMENTS = (
-    ".page-empty.recent-empty { min-height: 280px; }",
-    ".page-empty-action { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }",
     ".page-tool-empty .subtle-button { margin-top: 10px; display: flex; width: fit-content; }",
-    ".page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }",
+    ".page-tool-empty, .page-empty-note { color: var(--text-faint); font-size: 12px; padding: 24px 0; line-height: 1.8; }",
 )
 SEGMENT_LIMIT = 900
 EXPECTED_RECENTS_NOTICE = 10
@@ -398,6 +458,27 @@ def _problems(text: str) -> list[str]:
         missing = [fragment for fragment in fragments if fragment not in segment]
         if missing:
             found.append(f"{label}缺少：" + "、".join(missing))
+    return found
+
+
+def _primitive_problems(text: str) -> list[str]:
+    found: list[str] = []
+    if re.search(r"\buse[A-Z][A-Za-z0-9_]*\(", text):
+        found.append("工作区基础组件不得调用 React hook")
+    for token, message in (
+        ("setInterval", "不得创建定时器"),
+        ("setTimeout", "不得创建延时任务"),
+        ("requestAnimationFrame", "不得创建动画帧任务"),
+        ("fetch(", "不得发起网络请求"),
+        ("localStorage", "不得读写本地存储"),
+        ("sessionStorage", "不得读写会话存储"),
+        ("indexedDB", "不得读写 IndexedDB"),
+        ("document.", "不得直接操作 DOM"),
+        ("window.", "不得直接访问 window"),
+        ("Date.now", "不得自行读取当前时间"),
+    ):
+        if token in text:
+            found.append(f"工作区基础组件{message}")
     return found
 
 
@@ -733,15 +814,31 @@ def _check_behaviors() -> int:
         len(_fragment_problems(archive_sample.replace("sidebarVisible: archivedSidebarVisible, filtered: false", "sidebarVisible: true, filtered: false"),
                               RECENTS_ARCHIVE_FRAGMENTS, "归档提示")),
         1, "归档提示绕开显示状态")
+    primitive_sample = 'import type { ReactNode, Ref } from "react";\nexport function Sample() { return <div />; }'
+    checked += _expect_value(len(_primitive_problems(primitive_sample)), 0, "干净工作区基础组件")
+    checked += _expect_detected(
+        _primitive_problems(primitive_sample + "\nconst [value] = useState(0);"),
+        "工作区基础组件引入状态 hook")
+    checked += _expect_detected(
+        _primitive_problems(primitive_sample + "\nsetInterval(() => {}, 1_000);"),
+        "工作区基础组件创建定时器")
+    checked += _expect_detected(
+        _primitive_problems(primitive_sample + '\nfetch("/api");'),
+        "工作区基础组件发起网络请求")
+    checked += _expect_detected(
+        _primitive_problems(primitive_sample + '\nlocalStorage.getItem("key");'),
+        "工作区基础组件读写存储")
     reveal_sample = (
         "const archivedReveal = useRef(false);\n"
         "const hiddenReveal = useRef(false);\n"
-        '<h2 ref={archivedHeading} tabIndex={-1}>所有聊天都已归档</h2>'
-        '<p>{archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })}</p>'
+        '<EmptyState className="page-empty recent-empty" data-recents-empty="archived" title="所有聊天都已归档" '
+        'headingRef={archivedHeading} headingTabIndex={-1} '
+        'description={archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })}>'
         '{archivedSidebarVisible ? null : <button type="button" className="subtle-button" '
         'onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}'
         '{archivedSidebarVisible && archivedVisibleCount === 0 ? <button type="button" className="subtle-button" '
         'onClick={() => { hiddenReveal.current = true; onShowHidden(); }}>显示已隐藏的聊天</button> : null}\n'
+        '</EmptyState>\n'
         "archivedHeading.current?.focus();\n"
         "}, [archivedVisibleCount]);"
     )
@@ -760,7 +857,7 @@ def _check_behaviors() -> int:
                               ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
         1, "隐藏入口缺少焦点恢复")
     checked += _expect_value(
-        len(_fragment_problems(reveal_sample.replace("ref={archivedHeading} tabIndex={-1}", "tabIndex={-1}"),
+        len(_fragment_problems(reveal_sample.replace("headingRef={archivedHeading} headingTabIndex={-1}", "headingTabIndex={-1}"),
                               ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
         1, "归档分组入口缺少焦点落点")
     checked += _expect_value(
@@ -973,12 +1070,18 @@ def _check_documentation(structure: int, behavior: int) -> int:
 
 def check_workspace_empty_states() -> tuple[int, int]:
     pages = _read(PAGES)
+    primitives = _read(PRIMITIVES)
     tools = _read(TOOLS)
     shell = _read(SHELL)
     composer = _read(COMPOSER)
     styles = _read(STYLES)
+    primitive_styles = _read(PRIMITIVE_STYLES)
     connected_styles = _read(CONNECTED_STYLES)
     problems = _problems(pages) + _tool_problems(tools) + _tool_live_problems(tools) + _tool_list_problems(tools)
+    problems += _primitive_problems(primitives)
+    problems += _fragment_problems(primitives, PRIMITIVE_COMPONENT_FRAGMENTS, PRIMITIVES)
+    problems += _fragment_problems(pages, PAGES_PRIMITIVE_WIRING_FRAGMENTS, PAGES)
+    problems += _fragment_problems(primitive_styles, PRIMITIVE_STYLE_FRAGMENTS, PRIMITIVE_STYLES)
     problems += _task_mode_menu_problems(composer)
     problems += _fragment_problems(pages, RECENTS_ARCHIVE_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, ARCHIVED_REVEAL_FRAGMENTS, PAGES)
@@ -1015,9 +1118,17 @@ def check_workspace_empty_states() -> tuple[int, int]:
         raise ValueError(f"{PAGES} 资料库清除入口不得绕过焦点恢复处理器")
     if "data-tool-catalog-refresh" in pages or "toolCatalogState === \"error\"" in pages or "toolHeading" in pages:
         raise ValueError(f"{PAGES} 不得保留已抽出的工具清单渲染逻辑")
+    if pages.count("<EmptyState") != 7:
+        raise ValueError(f"{PAGES} 的七处空态必须统一经 EmptyState 渲染")
+    if '<div className="page-heading"' in pages or '<button className="recent-row"' in pages or '<div className="page-empty' in pages:
+        raise ValueError(f"{PAGES} 不得保留已抽出的页头、空态或最近聊天行标记")
+    for selector in (".page-heading {", ".recent-row {", ".page-empty {", ".page-empty.recent-empty {", ".page-empty-action {"):
+        if selector in styles:
+            raise ValueError(f"{STYLES} 不得保留已迁出的样式：{selector}")
     if problems:
         raise ValueError("工作区无障碍状态不一致：" + "；".join(problems))
     structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_COMPONENT_FRAGMENTS) + len(TOOL_LIVE_FRAGMENTS) + len(TOOL_WIRING_FRAGMENTS) + len(TOOL_STYLE_FRAGMENTS) + len(SHELL_FRAGMENTS)
+    structure += len(PRIMITIVE_COMPONENT_FRAGMENTS) + len(PAGES_PRIMITIVE_WIRING_FRAGMENTS) + len(PRIMITIVE_STYLE_FRAGMENTS)
     structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
     structure += len(RECENTS_CLEAR_FOCUS_FRAGMENTS) + len(LIBRARY_CLEAR_FOCUS_FRAGMENTS) + len(MODE_MENU_FRAGMENTS) + len(RECENTS_NOTICE_FRAGMENTS) + 4
     behavior = _check_behaviors() + _check_recents_notice_behaviors()

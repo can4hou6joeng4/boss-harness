@@ -28,6 +28,7 @@ DEADLINE = "apps/desktop/src/renderer/src/components/ApprovalDeadline.tsx"
 COCKPIT = "apps/desktop/src/renderer/src/components/CockpitModal.tsx"
 SEARCH = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 RECENTS = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+RECENTS_ROW = "apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx"
 TOOL_TIMING = "apps/desktop/src/renderer/src/components/ToolTiming.tsx"
 RETRY_NOTICE = "apps/desktop/src/renderer/src/components/ModelRetryNotice.tsx"
 
@@ -184,6 +185,12 @@ SEARCH_FRAGMENTS = (
 RECENTS_FRAGMENTS = (
     'import { useLocalNow } from "../data/useLocalNow";',
     'const now = useLocalNow(page === "recents");',
+    '<RecentSessionRow key={session.id} session={session} project={project} now={now} onSelect={onSelect} />',
+)
+
+RECENTS_ROW_FRAGMENTS = (
+    "export function RecentSessionRow({ session, project, now, onSelect }: RecentSessionRowProps) {",
+    "formatRelativeTime(session.updatedAt, now)",
 )
 
 TOOL_TIMING_FRAGMENTS = (
@@ -251,12 +258,12 @@ def _check_behaviors() -> int:
     return EXPECTED
 
 
-def _check_documentation() -> int:
+def _check_documentation(structure: int) -> int:
     docs = _read(DOCS)
     if "`check_local_now.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_local_now.py")
-    if "共 44 项结构、22 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 44 项结构、22 项行为")
+    if f"共 {structure} 项结构、22 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_local_now.py 检查 {structure} 项结构、22 项行为")
     return 2
 
 
@@ -265,12 +272,14 @@ def _check_consumers() -> int:
     cockpit = _read(COCKPIT)
     search = _read(SEARCH)
     recents = _read(RECENTS)
+    recents_row = _read(RECENTS_ROW)
     tool_timing = _read(TOOL_TIMING)
     retry_notice = _read(RETRY_NOTICE)
     checked = _expect(DEADLINE_FRAGMENTS, deadline, DEADLINE)
     checked += _expect(COCKPIT_FRAGMENTS, cockpit, COCKPIT)
     checked += _expect(SEARCH_FRAGMENTS, search, SEARCH)
     checked += _expect(RECENTS_FRAGMENTS, recents, RECENTS)
+    checked += _expect(RECENTS_ROW_FRAGMENTS, recents_row, RECENTS_ROW)
     checked += _expect(TOOL_TIMING_FRAGMENTS, tool_timing, TOOL_TIMING)
     checked += _expect(RETRY_NOTICE_FRAGMENTS, retry_notice, RETRY_NOTICE)
     consumers = (
@@ -286,6 +295,13 @@ def _check_consumers() -> int:
             if banned in text:
                 raise ValueError(f"{name} {reason}，必须复用本机时间 hook")
             checked += 1
+    if recents.count("useLocalNow(") != 1:
+        raise ValueError(f"{RECENTS} 最近聊天只能保留一个 useLocalNow 调用")
+    checked += 1
+    for banned, reason in (("useLocalNow", "不得自行调用本机时间 hook"), ("Date.now", "不得自行读取当前时间")):
+        if banned in recents_row:
+            raise ValueError(f"{RECENTS_ROW} 的最近聊天行{reason}，时间必须由 WorkspacePages 传入")
+        checked += 1
     return checked
 
 
@@ -293,7 +309,7 @@ def check_local_now() -> tuple[int, int]:
     source = _read(SOURCE)
     structure = _check_source(source) + _check_consumers()
     behavior = _check_behaviors()
-    _check_documentation()
+    _check_documentation(structure)
     return structure, behavior
 
 
