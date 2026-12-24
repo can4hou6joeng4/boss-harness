@@ -18,7 +18,7 @@ The first slice validates process startup, bounded LF-delimited JSON-RPC frames,
 
 Install Rust 1.89 or later and ensure `cargo` is available on `PATH`. `npm run dev:native` starts the source preview; `npm run check:native` runs its unit tests; `npm run build:native` creates an optimized local binary.
 
-The dependency is pinned to CPUI 0.4.3. The upstream source reviewed for this evaluation was `DEEIX-AI/cpui` at commit `19c602dc654202816065bfb40c6338cb064e9786`; the crate's Apache-2.0 license is compatible with this repository's MIT license. The host uses the published crate API and does not copy CPUI source.
+The dependency is pinned to CPUI 0.4.3. The upstream source reviewed for this evaluation was `DEEIX-AI/cpui` at commit `19c602dc654202816065bfb40c6338cb064e9786`; the crate's Apache-2.0 license is compatible with this repository's MIT license. Required notices for transitive dependencies are included in [`native/desktop/THIRD_PARTY_NOTICES.md`](../native/desktop/THIRD_PARTY_NOTICES.md). The host uses the published crate API and does not copy CPUI source.
 
 ## Migration boundaries
 

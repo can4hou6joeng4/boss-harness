@@ -8,7 +8,7 @@
 
 改动保持聚焦，通过独立分支和 PR 交付。不得直接把外部流程、自动采集或批量沟通固化进通用执行器。读取上游能力目录不扩大本地工具允许清单。
 
-依赖升级或新增依赖须先核对许可证与漏洞：`.github/workflows/dependency-review.yml` 通过显式 `allow-licenses` 仅在 PR 放行当前盘点确认的 `0BSD`、`Apache-2.0`、`BlueOak-1.0.0`、`BSD-3-Clause`、`CC-BY-4.0`、`ISC`、`MIT`、`MPL-2.0`，并保留 `fail-on-severity: high`。集合之外的许可证、需要修改上游 MPL 文件或无法满足归属 / 源码提供义务时，先单独审查并同步工作流、`scripts/check_workflows.py` 与技术参考，不得用注释、重命名、关闭 `license-check` 或改用 `deny-licenses` 绕过。
+依赖升级或新增依赖须先核对许可证与漏洞：`.github/workflows/dependency-review.yml` 通过显式 `allow-licenses` 仅在 PR 放行当前盘点确认的 `0BSD`、`Apache-2.0`、`BlueOak-1.0.0`、`BSD-2-Clause`、`BSD-3-Clause`、`CC0-1.0`、`CC-BY-4.0`、`ISC`、`MIT`、`MPL-2.0`、`Unicode-3.0`、`Zlib`，并保留 `fail-on-severity: high`；这组许可对所有被审查依赖生效。`allow-dependencies-licenses` 只豁免四个仓库自有 npm workspace 包的许可证检查：`pkg:npm/boss-harness-desktop`、`pkg:npm/@boss-harness/app-client`、`pkg:npm/@boss-harness/protocol` 与 `pkg:npm/@boss-harness/shared`；漏洞检查仍覆盖它们。新增许可证或扩大 PURL 豁免前须先单独审查，并同步工作流、`scripts/check_workflows.py` 与技术参考；不得用注释、重命名、关闭 `license-check` 或改用 `deny-licenses` 绕过。原生桌面依赖的必需许可文本见 [`native/desktop/THIRD_PARTY_NOTICES.md`](native/desktop/THIRD_PARTY_NOTICES.md)。
 
 工作流引用的第三方 Actions 必须固定到完整 40 位 commit SHA，并在行尾用 `# v<主版本>` 之类注释记录对应上游版本，以免上游移动可变标签后 CI 执行与审计不同的代码。`scripts/check_workflows.py` 拒绝 `@vN`、`@main` 等可变引用、短 SHA 与缺少版本注释的写法；新增或升级 Action 时先用 `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`（或 `commits/<tag>`）解析标签当前的完整提交 SHA，解析不到就停下记录阻断，不虚构哈希。仓库级 `sha_pinning_required` 分支保护属远端管理员设置，需另行授权。
 
