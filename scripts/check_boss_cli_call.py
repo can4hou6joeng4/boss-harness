@@ -257,11 +257,10 @@ ENVELOPE = (
     '            return failure("CLI_CONTRACT_ERROR", "上游输出不符合受支持版本的七键信封或退出码契约，请核对上游版本")',
 )
 COMMAND_MATCH = (
-    '        risk = not ok and error["code"] in {"ACCOUNT_RISK", "ENVIRONMENT_RISK"}',
     "        command_matches = (",
     '            or (version == "2.0" and _v2_failure_command_matches(',
     '                envelope["command"], expected, ok=ok, error=error))',
-    '        if not command_matches and (version == "2.0" or risk):',
+    '        if not command_matches:',
 )
 PAUSE = (
     '        if ok and args[:2] == ("hr", "chat"):',
@@ -953,7 +952,9 @@ def _pause_checks(probe: _Probe) -> int:
 
     result = probe.call(tool, "envelope", args=("hr", "search"),
                         envelope=_envelope(command="recruiter-chat", hints=hints))
-    checked += _expect_value(result.ok, True, "工具不匹配不投影")
+    checked += _expect_value(
+        (result.ok, result.error["code"], result.data, result.hints),
+        (False, "CLI_CONTRACT_ERROR", None, None), "v1 未识别路由错配拒绝")
     return checked
 
 
@@ -1184,18 +1185,18 @@ def _v2_checks(probe: _Probe) -> int:
     checked += _expect_value(
         (result.ok, result.command, result.error, result.hints, result.data, result.cli_schema_version),
         (False, "hr.jobs.list",
-         {"code": "ACCOUNT_RISK", "message": "回执操作无法与本次请求关联，已暂停。",
+         {"code": "CLI_CONTRACT_ERROR", "message": "回执操作无法与本次请求关联，已暂停。",
           "recovery_action": "请手动核对平台状态，不要按该回执继续或重试。",
           "details": {"outcome_unknown": True}},
-         None, None, "2.0"), "v2 风控码错配仅保留停止信号")
+         None, None, "2.0"), "v2 风控码错配统一为 CLI_CONTRACT_ERROR")
     ancestor_risk = _v2_envelope(command="hr", code="ENVIRONMENT_RISK", details=risk_details,
                                  hints={"operator_actions": ["stale"]})
     result = probe.call(tool, "envelope", args=("hr", "jobs", "list"), envelope=ancestor_risk,
                         exit_code=1)
     checked += _expect_value(
         (result.ok, result.command, result.error["code"], result.error["details"], result.hints),
-        (False, "hr.jobs.list", "ENVIRONMENT_RISK", {"outcome_unknown": True}, None),
-        "v2 祖先风控码仍按错配阻断")
+        (False, "hr.jobs.list", "CLI_CONTRACT_ERROR", {"outcome_unknown": True}, None),
+        "v2 祖先风控码错配统一为 CLI_CONTRACT_ERROR")
     exact_risk = _v2_envelope(command="hr.jobs.list", code="ACCOUNT_RISK", details=risk_details,
                               hints={"operator_actions": ["按官方页面核对"]})
     result = probe.call(tool, "envelope", args=("hr", "jobs", "list"), envelope=exact_risk,
@@ -1210,8 +1211,28 @@ def _v2_checks(probe: _Probe) -> int:
     checked += _expect_value(
         (result.ok, result.command, result.error["code"], result.error["details"],
          result.cli_schema_version),
-        (False, "status", "ACCOUNT_RISK", {"outcome_unknown": True}, "1.0"),
-        "v1 风控码错配保持既有口径")
+        (False, "status", "CLI_CONTRACT_ERROR", {"outcome_unknown": True}, "1.0"),
+        "v1 风控码错配统一为 CLI_CONTRACT_ERROR")
+
+    # 1.0 非风险码错配同样拒绝，不投影 data/hints/error。（Issue #5008）
+    for label, args, command, expected_cmd, code in (
+        ("v1 非风险码错配拒绝", ("status",), "detail", "status", "TOOL_ERROR"),
+        ("v1 暂停码错配拒绝", ("hr", "jobs", "list"), "recruiter-jobs-detail",
+         "recruiter-jobs-list", "RATE_LIMITED"),
+        ("v1 AUTH_REQUIRED 错配拒绝", ("hr", "chat"), "status",
+         "recruiter-chat", "AUTH_REQUIRED"),
+        ("v1 成功错配拒绝", ("status",), "detail", "status", None),
+    ):
+        ok = (code is None)
+        error = None if ok else {"code": code, "message": "合成", "details": {"outcome_unknown": True}}
+        env = _envelope(ok=ok, command=command, data={"stale": True},
+                        error=error, hints={"next": ["retry"]})
+        result = probe.call(tool, "envelope", args=args, envelope=env, exit_code=0 if ok else 1)
+        checked += _expect_value(
+            (result.ok, result.command, result.error["code"], result.error["details"],
+             result.data, result.hints, result.cli_schema_version),
+            (False, expected_cmd, "CLI_CONTRACT_ERROR",
+             {"outcome_unknown": True}, None, None, "1.0"), label)
 
     # v2 hr chat 摘要补取的暂停码投影与操作身份校验。
     hints = {"summary_sources": {"last_messages_error_code": "RATE_LIMITED"}}

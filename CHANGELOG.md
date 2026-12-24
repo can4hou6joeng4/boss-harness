@@ -1,9 +1,6 @@
-## 0.2.0-rc.1484 - 2026-12-23
+## 0.2.0-rc.1486 - 2026-12-24
 
-- 文档一致性修正（[Issue #5028](https://github.com/can4hou6joeng4/boss-harness/issues/5028)）：`CONTRIBUTING.md` 注明 `npm run check` 的检查脚本需 Python 3.11+（含依赖 `tomllib` 的 `check_versions.py` 等，与内核声明的 3.10+ 不同）；`bump_version.py` 干跑口径改为实际行为（只输出一行汇总，落盘后用 `git diff` 逐处核对）；「这些脚本不启动 Electron」改为准确表述（`check_workspace_empty_states.py` 在已装 Electron 运行时且有图形会话时真实启动 Chromium 探针，无图形会话的 macOS 可能超时失败而非跳过）。
-- 开发安装命令拆分：`README.md` 与 `CONTRIBUTING.md` 的 `uv pip install --python .venv/bin/python -e ./harness build packaging` 拆为内核可编辑安装与 `build packaging` 两个独立构建依赖各一行，不再占用 uv 的 extras 位置（`harness/pyproject.toml` 未定义 optional-dependencies），与 CI 的 `python -m pip install build packaging` 语义一致。
-- 计数自洽守卫：`scripts/check_desktop_security.py` 新增 `_check_documentation`，实跑核对 `docs/TECHNICAL_REFERENCE.md` 的「当前共 N 项防护」计数（当前 389），漂移时以退出码 2 失败，与 `check_window_chrome.py` 同类机制对齐。
-- 源码候选更新为 npm `0.2.0-rc.1484` 与 Python `0.2.0rc1484`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+- 1.0 信封 command 错配时拒绝并暂停（[Issue #5008](https://github.com/can4hou6joeng4/boss-harness/issues/5008)、[PR #5096](https://github.com/can4hou6joeng4/boss-harness/pull/5096)）：`harness/src/boss_harness/tools/boss_cli.py` 的 `call()` 此前仅在 `schema_version == "2.0"` 或错误码属于 `ACCOUNT_RISK`/`ENVIRONMENT_RISK` 时对 `command_matches == False` 拒绝回执；1.0 非风险码错配会透传错配信封的 `data`/`error`/`hints` 为本次结果，造成数据污染、暂停规则绕过与审计错配。现移除 `risk` 变量与版本条件，改为「所有版本错配即拒绝」：条件简化为 `if not command_matches:`，错误码统一为 `CLI_CONTRACT_ERROR`（已在 `should_pause` 的 `terminal_codes` 中），保证暂停命中且 `data`/`hints` 不投影。`scripts/check_boss_cli_call.py` 新增 1.0 非风险码错配拒绝测试 4 项，同步修正 v2 风控码错配与 v1 风控码错配的期望值与注释。
 
 ## 0.2.0-rc.1482 - 2026-12-23
 
