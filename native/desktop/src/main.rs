@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,12 @@ const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 const FRAME_QUEUE_CAPACITY: usize = 1;
+const NOTIFICATION_QUEUE_CAPACITY: usize = 32;
+const WORKER_COMMAND_CAPACITY: usize = 8;
 const STDERR_CHUNK_BYTES: usize = 8192;
+const MAX_DETAIL_ITEMS: usize = 80;
+const MAX_DETAIL_ITEM_CHARS: usize = 1200;
+const MAX_DETAIL_TOTAL_CHARS: usize = 32_000;
 
 #[derive(Clone, Debug)]
 enum ConnectionState {
@@ -28,22 +33,51 @@ struct ThreadRow {
     title: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DetailItem {
+    label: String,
+    text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ThreadDetail {
+    id: String,
+    title: String,
+    items: Vec<DetailItem>,
+    truncated: bool,
+}
+
+#[derive(Clone, Debug)]
+enum DetailState {
+    Idle,
+    Loading,
+    Loaded(ThreadDetail),
+    Failed(String),
+}
+
 enum WorkerCommand {
     SetWaker(Waker),
     Reconnect,
     RefreshThreads,
+    ReadThread(String),
     Shutdown,
 }
 
 enum UiEvent {
     State(ConnectionState),
+    ThreadDetail {
+        thread_id: String,
+        result: Result<ThreadDetail, String>,
+    },
 }
 
 struct HarnessProcess {
     child: Child,
     stdin: Option<ChildStdin>,
     stdout: Receiver<Result<Value, String>>,
+    notifications: Receiver<Value>,
     next_id: u64,
+    pending_thread_refresh: bool,
 }
 
 impl HarnessProcess {
@@ -96,11 +130,15 @@ impl HarnessProcess {
             .spawn()
             .map_err(|error| format!("启动 Harness 失败：{error}"))?;
         let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notification_receiver) =
+            mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
         let mut process = Self {
             child,
             stdin: None,
             stdout: receiver,
+            notifications: notification_receiver,
             next_id: 1,
+            pending_thread_refresh: false,
         };
         let stdin = process
             .child
@@ -120,7 +158,7 @@ impl HarnessProcess {
         process.stdin = Some(stdin);
         thread::Builder::new()
             .name("harness-rpc-reader".into())
-            .spawn(move || read_frames(stdout, sender))
+            .spawn(move || read_frames(stdout, sender, notification_sender))
             .map_err(|error| format!("启动 RPC 读取线程失败：{error}"))?;
         thread::Builder::new()
             .name("harness-stderr-drain".into())
@@ -158,10 +196,30 @@ impl HarnessProcess {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))?;
-        let frame = self
-            .stdout
-            .recv_timeout(timeout)
-            .map_err(|_| format!("等待 Harness {method} 响应超时"))??;
+        let deadline = Instant::now() + timeout;
+        let frame = loop {
+            self.collect_notifications()?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!("等待 Harness {method} 响应超时"));
+            }
+            match self
+                .stdout
+                .recv_timeout(remaining.min(Duration::from_millis(10)))
+            {
+                Ok(Ok(frame)) if frame.get("id").and_then(Value::as_u64) == Some(id) => {
+                    break frame;
+                }
+                Ok(Ok(_)) => {
+                    return Err("Harness 返回与当前请求不匹配的 JSON-RPC 帧".into());
+                }
+                Ok(Err(error)) => return Err(error),
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Harness RPC 响应通道已关闭".into());
+                }
+            }
+        };
         response_result(frame, id).map_err(|error| {
             if error == "rpc error" {
                 format!("Harness {method} 请求失败")
@@ -194,6 +252,48 @@ impl HarnessProcess {
     fn list_threads(&mut self) -> Result<Vec<ThreadRow>, String> {
         let response = self.request("thread/list", json!({"limit":30,"archived":false}))?;
         parse_thread_rows(&response)
+    }
+
+    fn read_thread(&mut self, thread_id: &str) -> Result<ThreadDetail, String> {
+        let response = self.request(
+            "thread/read",
+            json!({"threadId":thread_id,"excludeTurns":true}),
+        )?;
+        parse_thread_detail(&response, thread_id)
+    }
+
+    fn collect_notifications(&mut self) -> Result<(), String> {
+        loop {
+            match self.notifications.try_recv() {
+                Ok(frame) => {
+                    let method = frame.get("method").and_then(Value::as_str);
+                    if matches!(
+                        method,
+                        Some(
+                            "thread/created"
+                                | "thread/updated"
+                                | "thread/renamed"
+                                | "thread/archived"
+                                | "thread/deleted"
+                                | "thread/unarchived"
+                        )
+                    ) {
+                        self.pending_thread_refresh = true;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err("Harness RPC 通知通道已关闭".into());
+                }
+            }
+        }
+    }
+
+    fn drain_notifications(&mut self) -> Result<bool, String> {
+        self.collect_notifications()?;
+        let refresh_threads = self.pending_thread_refresh;
+        self.pending_thread_refresh = false;
+        Ok(refresh_threads)
     }
 
     fn stop(&mut self) {
@@ -248,6 +348,114 @@ fn parse_thread_rows(response: &Value) -> Result<Vec<ThreadRow>, String> {
         .collect()
 }
 
+fn parse_thread_detail(response: &Value, requested_id: &str) -> Result<ThreadDetail, String> {
+    let encoded =
+        serde_json::to_vec(response).map_err(|_| "Harness thread/read 响应无法编码".to_owned())?;
+    if encoded.len() > 1024 * 1024 {
+        return Err("Harness thread/read 响应超过 1 MiB 展示上限".into());
+    }
+    let thread = response
+        .get("thread")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "Harness thread/read 响应缺少会话".to_owned())?;
+    let id = thread
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|value| *value == requested_id && value.len() <= 200)
+        .ok_or_else(|| "Harness thread/read 返回的会话标识不匹配".to_owned())?;
+    let title = thread
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|value| value.chars().count() <= 500)
+        .ok_or_else(|| "Harness thread/read 返回无效会话标题".to_owned())?;
+    let items = response
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "Harness thread/read 响应缺少条目".to_owned())?;
+    if items
+        .iter()
+        .any(|item| item.get("threadId").and_then(Value::as_str) != Some(requested_id))
+    {
+        return Err("Harness thread/read 条目会话标识不匹配".into());
+    }
+    let mut total_chars = 0;
+    let mut projected = Vec::new();
+    let mut truncated = items.len() > MAX_DETAIL_ITEMS;
+    for item in items.iter().take(MAX_DETAIL_ITEMS) {
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+        let (label, text) = match kind {
+            "userMessage" => ("用户", item_text(item)),
+            "agentMessage" => ("助手", item_text(item)),
+            "system" => ("系统", item_text(item)),
+            "toolCall" => ("工具", "工具调用记录"),
+            _ => return Err("Harness thread/read 返回未知条目类型".into()),
+        };
+        if text.chars().count() > MAX_DETAIL_ITEM_CHARS {
+            truncated = true;
+        }
+        let available = MAX_DETAIL_TOTAL_CHARS.saturating_sub(total_chars);
+        if available == 0 {
+            truncated = true;
+            break;
+        }
+        let item_limit = MAX_DETAIL_ITEM_CHARS.min(available);
+        let bounded = text.chars().take(item_limit).collect::<String>();
+        total_chars += bounded.chars().count();
+        if bounded.chars().count() < text.chars().count() {
+            truncated = true;
+        }
+        projected.push(DetailItem {
+            label: label.to_owned(),
+            text: bounded,
+        });
+    }
+    Ok(ThreadDetail {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        items: projected,
+        truncated,
+    })
+}
+
+fn item_text(item: &Value) -> &str {
+    item.get("text")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            item.get("textOmitted")
+                .and_then(Value::as_bool)
+                .filter(|omitted| *omitted)
+                .map(|_| "内容省略")
+        })
+        .unwrap_or("")
+}
+
+fn is_thread_notification(frame: &Value) -> Result<bool, String> {
+    if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0") || frame.get("id").is_some() {
+        return Err("Harness 返回无效 JSON-RPC 通知".into());
+    }
+    let method = frame
+        .get("method")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Harness 返回无效 JSON-RPC 通知方法".to_owned())?;
+    let recognized = matches!(
+        method,
+        "thread/created"
+            | "thread/updated"
+            | "thread/renamed"
+            | "thread/archived"
+            | "thread/deleted"
+            | "thread/unarchived"
+    );
+    if recognized
+        && frame
+            .get("params")
+            .is_some_and(|params| !params.is_object())
+    {
+        return Err("Harness 返回无效 JSON-RPC 通知参数".into());
+    }
+    Ok(recognized)
+}
+
 fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
     if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
         || frame.get("id").and_then(Value::as_u64) != Some(id)
@@ -261,7 +469,11 @@ fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
     }
 }
 
-fn read_frames(mut stdout: impl Read, sender: SyncSender<Result<Value, String>>) {
+fn read_frames(
+    mut stdout: impl Read,
+    sender: SyncSender<Result<Value, String>>,
+    notification_sender: SyncSender<Value>,
+) {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 8192];
     loop {
@@ -286,8 +498,33 @@ fn read_frames(mut stdout: impl Read, sender: SyncSender<Result<Value, String>>)
                     }
                 };
                 buffer.clear();
-                if sender.send(Ok(frame)).is_err() {
-                    return;
+                match (frame.get("id"), frame.get("method").and_then(Value::as_str)) {
+                    (Some(_), None)
+                        if frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0") =>
+                    {
+                        if sender.send(Ok(frame)).is_err() {
+                            return;
+                        }
+                    }
+                    (None, Some(_)) => {
+                        let recognized = match is_thread_notification(&frame) {
+                            Ok(recognized) => recognized,
+                            Err(error) => {
+                                let _ = sender.send(Err(error));
+                                return;
+                            }
+                        };
+                        if !recognized {
+                            continue;
+                        }
+                        if notification_sender.send(frame).is_err() {
+                            return;
+                        }
+                    }
+                    _ => {
+                        let _ = sender.send(Err("Harness 返回无效 JSON-RPC 响应帧".into()));
+                        return;
+                    }
                 }
             } else {
                 if buffer.len() >= MAX_FRAME_BYTES - 1 {
@@ -316,13 +553,38 @@ fn drain_stderr(mut stderr: impl Read) {
     }
 }
 
-fn worker(commands: Receiver<WorkerCommand>, events: Sender<UiEvent>) {
+fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut process: Option<HarnessProcess> = None;
-    let mut waker = None;
+    let mut waker: Option<Waker> = None;
     loop {
-        let command = match commands.recv() {
+        let command = match commands.recv_timeout(Duration::from_millis(100)) {
             Ok(command) => command,
-            Err(_) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(child) = process.as_mut() {
+                    match child.drain_notifications() {
+                        Ok(true) => match child.list_threads() {
+                            Ok(threads) => {
+                                let _ =
+                                    events.send(UiEvent::State(ConnectionState::Ready { threads }));
+                            }
+                            Err(error) => {
+                                process.take();
+                                let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                            }
+                        },
+                        Ok(false) => {}
+                        Err(error) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                        }
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         match command {
             WorkerCommand::SetWaker(value) => waker = Some(value),
@@ -375,22 +637,50 @@ fn worker(commands: Receiver<WorkerCommand>, events: Sender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadThread(thread_id) => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.read_thread(&thread_id);
+                    let _ = events.send(UiEvent::ThreadDetail { thread_id, result });
+                    match child.drain_notifications() {
+                        Ok(true) => match child.list_threads() {
+                            Ok(threads) => {
+                                let _ =
+                                    events.send(UiEvent::State(ConnectionState::Ready { threads }));
+                            }
+                            Err(error) => {
+                                process.take();
+                                let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                            }
+                        },
+                        Ok(false) => {}
+                        Err(error) => {
+                            process.take();
+                            let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                        }
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
         }
     }
 }
 
 struct NativeApp {
     state: ConnectionState,
-    commands: Sender<WorkerCommand>,
+    commands: SyncSender<WorkerCommand>,
     events: Receiver<UiEvent>,
     initialized: bool,
+    selected_thread: Option<String>,
+    detail: DetailState,
     worker: Option<JoinHandle<()>>,
 }
 
 impl NativeApp {
     fn new() -> Self {
-        let (command_tx, command_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::sync_channel(WORKER_COMMAND_CAPACITY);
+        let (event_tx, event_rx) = mpsc::sync_channel(WORKER_COMMAND_CAPACITY);
         let worker = thread::Builder::new()
             .name("harness-host".into())
             .spawn(move || worker(command_rx, event_tx))
@@ -400,6 +690,8 @@ impl NativeApp {
             commands: command_tx,
             events: event_rx,
             initialized: false,
+            selected_thread: None,
+            detail: DetailState::Idle,
             worker: Some(worker),
         }
     }
@@ -409,17 +701,38 @@ impl App for NativeApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !self.initialized {
             self.initialized = true;
-            let _ = self.commands.send(WorkerCommand::SetWaker(app.waker()));
-            let _ = self.commands.send(WorkerCommand::Reconnect);
+            let _ = self.commands.try_send(WorkerCommand::SetWaker(app.waker()));
+            let _ = self.commands.try_send(WorkerCommand::Reconnect);
         }
         while let Ok(event) = self.events.try_recv() {
             match event {
-                UiEvent::State(state) => self.state = state,
+                UiEvent::State(state) => {
+                    let selection_missing = match (&self.selected_thread, &state) {
+                        (Some(selected), ConnectionState::Ready { threads }) => {
+                            !threads.iter().any(|thread| &thread.id == selected)
+                        }
+                        _ => false,
+                    };
+                    if selection_missing {
+                        self.selected_thread = None;
+                        self.detail = DetailState::Idle;
+                    }
+                    self.state = state;
+                }
+                UiEvent::ThreadDetail { thread_id, result } => {
+                    if self.selected_thread.as_deref() == Some(&thread_id) {
+                        self.detail = match result {
+                            Ok(detail) => DetailState::Loaded(detail),
+                            Err(error) => DetailState::Failed(error),
+                        };
+                    }
+                }
             }
         }
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        let mut selected = None;
         ui.column().p(28).gap(12).children(|ui| {
             ui.heading("BOSS Harness");
             ui.text("CPUI 原生桌面工作台");
@@ -431,15 +744,48 @@ impl App for NativeApp {
                 ConnectionState::Ready { threads } => {
                     ui.text(format!("Harness 已连接 · {} 个会话", threads.len()));
                     if ui.button("刷新会话").clicked() {
-                        let _ = self.commands.send(WorkerCommand::RefreshThreads);
+                        let _ = self.commands.try_send(WorkerCommand::RefreshThreads);
                     }
                     if threads.is_empty() {
                         ui.text("暂无会话");
                     } else {
-                        for thread in threads {
-                            ui.text(&thread.title);
-                        }
+                        ui.scroll().w_fill().h(130).gap(4).children(|ui| {
+                            for thread in threads {
+                                let label = format!("{}  ·  {}", thread.title, thread.id);
+                                if ui.button(label).clicked() {
+                                    selected = Some(thread.id.clone());
+                                }
+                            }
+                        });
                     }
+                    ui.scroll()
+                        .w_fill()
+                        .h(180)
+                        .gap(8)
+                        .children(|ui| match &self.detail {
+                            DetailState::Idle => {
+                                ui.text("选择会话查看只读历史");
+                            }
+                            DetailState::Loading => {
+                                ui.text("正在读取会话…");
+                            }
+                            DetailState::Failed(message) => {
+                                ui.text(message);
+                            }
+                            DetailState::Loaded(detail) => {
+                                ui.heading(&detail.title);
+                                if detail.items.is_empty() {
+                                    ui.text("此会话暂无可显示条目");
+                                }
+                                for item in &detail.items {
+                                    ui.text(&item.label);
+                                    ui.text(&item.text);
+                                }
+                                if detail.truncated {
+                                    ui.text("较早或较长的内容已省略");
+                                }
+                            }
+                        });
                 }
                 ConnectionState::Failed(message) => {
                     ui.text(message);
@@ -449,20 +795,32 @@ impl App for NativeApp {
                 }
             }
             if ui.button("重新连接").clicked() {
-                let _ = self.commands.send(WorkerCommand::Reconnect);
+                let _ = self.commands.try_send(WorkerCommand::Reconnect);
             }
         });
+        if let Some(thread_id) = selected {
+            self.selected_thread = Some(thread_id.clone());
+            self.detail = match self.commands.try_send(WorkerCommand::ReadThread(thread_id)) {
+                Ok(()) => DetailState::Loading,
+                Err(mpsc::TrySendError::Full(_)) => {
+                    DetailState::Failed("读取队列繁忙，请稍后重试".into())
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
+                }
+            };
+        }
     }
 
     fn close_requested(&mut self, _window: Window) -> bool {
-        let _ = self.commands.send(WorkerCommand::Shutdown);
+        let _ = self.commands.try_send(WorkerCommand::Shutdown);
         true
     }
 }
 
 impl Drop for NativeApp {
     fn drop(&mut self) {
-        let _ = self.commands.send(WorkerCommand::Shutdown);
+        let _ = self.commands.try_send(WorkerCommand::Shutdown);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -487,7 +845,9 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
         let input = b"{\"jsonrpc\":\"2.0\",\"id\":1}\n";
         let fragments = input.chunks(4).collect::<Vec<_>>().concat();
-        let reader = thread::spawn(move || read_frames(&fragments[..], sender));
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        let reader =
+            thread::spawn(move || read_frames(&fragments[..], sender, notification_sender));
         let frame = receiver.recv().expect("frame").expect("valid JSON");
         assert_eq!(frame["id"], 1);
         assert!(receiver.recv().expect("EOF event").is_err());
@@ -498,7 +858,8 @@ mod tests {
     fn frame_reader_rejects_oversized_input() {
         let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
         let input = vec![b'x'; MAX_FRAME_BYTES + 1];
-        read_frames(&input[..], sender);
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(&input[..], sender, notification_sender);
         let failure = receiver
             .recv()
             .expect("bounded-frame error")
@@ -509,7 +870,8 @@ mod tests {
     #[test]
     fn frame_reader_rejects_invalid_json() {
         let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
-        read_frames(&b"not-json\n"[..], sender);
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(&b"not-json\n"[..], sender, notification_sender);
         let failure = receiver
             .recv()
             .expect("JSON error")
@@ -520,7 +882,12 @@ mod tests {
     #[test]
     fn frame_reader_rejects_truncated_final_frame() {
         let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
-        read_frames(&b"{\"jsonrpc\":\"2.0\",\"id\":1}"[..], sender);
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(
+            &b"{\"jsonrpc\":\"2.0\",\"id\":1}"[..],
+            sender,
+            notification_sender,
+        );
         let failure = receiver
             .recv()
             .expect("truncation error")
@@ -570,6 +937,135 @@ mod tests {
             response_result(
                 json!({"jsonrpc":"2.0","id":1,"result":null,"error":{"code":-1}}),
                 1
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn frame_reader_routes_interleaved_notifications_without_consuming_response() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/renamed\",\"params\":{\"threadId\":\"t1\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/archived\",\"params\":{\"threadId\":\"t2\"}}\n"
+        );
+        let reader =
+            thread::spawn(move || read_frames(input.as_bytes(), sender, notification_sender));
+        let response = receiver.recv().expect("response").expect("valid response");
+        assert_eq!(
+            response_result(response, 1).expect("matched response")["ok"],
+            true
+        );
+        assert_eq!(
+            notifications.recv().expect("notification")["method"],
+            "thread/renamed"
+        );
+        assert_eq!(
+            notifications.recv().expect("notification")["method"],
+            "thread/archived"
+        );
+        assert!(receiver.recv().expect("EOF").is_err());
+        reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn frame_reader_applies_backpressure_to_bounded_notification_queue() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notifications) = mpsc::sync_channel(1);
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/renamed\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/archived\",\"params\":{}}\n"
+        );
+        let reader =
+            thread::spawn(move || read_frames(input.as_bytes(), sender, notification_sender));
+        assert_eq!(
+            notifications.recv().expect("first notification")["method"],
+            "thread/renamed"
+        );
+        assert_eq!(
+            notifications.recv().expect("second notification")["method"],
+            "thread/archived"
+        );
+        assert!(receiver.recv().expect("EOF").is_err());
+        reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn thread_read_projection_is_bounded_and_ignores_sensitive_fields() {
+        let response = json!({
+            "thread": {"id":"thread-1","title":"Backend role","cwd":"/private"},
+            "items": [{"id":"item-1","threadId":"thread-1","kind":"userMessage","text":"hello","toolArguments":{"secret":"hidden"}}]
+        });
+        let detail = parse_thread_detail(&response, "thread-1").expect("valid detail");
+        assert_eq!(detail.title, "Backend role");
+        assert_eq!(detail.items[0].text, "hello");
+        assert!(parse_thread_detail(&response, "thread-2").is_err());
+        let wrong_item = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [{"threadId":"thread-2","kind":"userMessage","text":"wrong"}]
+        });
+        assert!(parse_thread_detail(&wrong_item, "thread-1").is_err());
+        let wrong_tail = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [
+                {"threadId":"thread-1","kind":"userMessage","text":"first"},
+                {"threadId":"thread-2","kind":"userMessage","text":"wrong tail"}
+            ]
+        });
+        assert!(parse_thread_detail(&wrong_tail, "thread-1").is_err());
+        let oversized = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [{"threadId":"thread-1","kind":"userMessage","text":"x".repeat(1024 * 1024)}]
+        });
+        assert!(parse_thread_detail(&oversized, "thread-1").is_err());
+    }
+
+    #[test]
+    fn thread_read_projection_limits_item_count_and_text() {
+        let items = (0..MAX_DETAIL_ITEMS + 1)
+            .map(|index| {
+                json!({
+                    "threadId":"thread-1","kind":"agentMessage","text":format!("message {index}")
+                })
+            })
+            .collect::<Vec<_>>();
+        let response = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": items
+        });
+        let detail = parse_thread_detail(&response, "thread-1").expect("bounded detail");
+        assert!(detail.truncated);
+        assert_eq!(detail.items.len(), MAX_DETAIL_ITEMS);
+        assert!(
+            detail
+                .items
+                .iter()
+                .all(|item| item.text.chars().count() <= MAX_DETAIL_ITEM_CHARS)
+        );
+        let long_item = json!({
+            "thread": {"id":"thread-1","title":"title"},
+            "items": [{"threadId":"thread-1","kind":"agentMessage","text":"x".repeat(MAX_DETAIL_ITEM_CHARS + 10)}]
+        });
+        let detail = parse_thread_detail(&long_item, "thread-1").expect("truncated detail");
+        assert!(detail.truncated);
+        assert_eq!(detail.items[0].text.chars().count(), MAX_DETAIL_ITEM_CHARS);
+    }
+
+    #[test]
+    fn notification_parser_accepts_only_known_thread_notifications() {
+        assert!(
+            is_thread_notification(&json!({"jsonrpc":"2.0","method":"thread/created","params":{}}))
+                .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({"jsonrpc":"2.0","method":"item/created","params":{}}))
+                .unwrap()
+        );
+        assert!(
+            is_thread_notification(
+                &json!({"jsonrpc":"2.0","id":1,"method":"thread/created","params":{}})
             )
             .is_err()
         );

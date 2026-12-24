@@ -14,7 +14,7 @@ npm run check:native
 npm run build:native
 ```
 
-The first slice validates process startup, bounded LF-delimited JSON-RPC frames, the `initialize` / `initialized` handshake, `thread/list`, reconnect, and bounded shutdown. It displays session titles and supports refreshing the first 30 sessions. The status view does not display raw process stderr. The implementation currently does not support server-initiated RPC or approvals. It declares `bidirectionalRequests: false` until those paths are implemented, so the kernel does not advertise the native host as an approval-capable desktop client.
+The preview validates process startup, bounded LF-delimited JSON-RPC frames, the `initialize` / `initialized` handshake, `thread/list`, `thread/read`, reconnect, and bounded shutdown. It displays the first 30 sessions, lets users select one, and renders a read-only history projection. JSON-RPC responses are matched by request id; known thread notifications use a separate bounded queue and refresh the list. A detail response is limited to 1 MiB, 80 items, 1,200 characters per item, and 32,000 displayed characters in total. The status view does not display raw process stderr. The implementation does not support server-initiated requests, approvals, session resume, message sending, or tool execution. It declares `bidirectionalRequests: false`, so the kernel does not advertise the native host as an approval-capable desktop client.
 
 Install Rust 1.89 or later and ensure `cargo` is available on `PATH`. `npm run dev:native` starts the source preview; `npm run check:native` runs its unit tests; `npm run build:native` creates an optimized local binary.
 
