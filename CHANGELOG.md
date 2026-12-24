@@ -1,3 +1,8 @@
+## 0.2.0-rc.1503 - 2026-12-25
+
+- [Issue #5144](https://github.com/can4hou6joeng4/boss-harness/issues/5144) 在 CPUI 原生工作台加入只读「技能目录」。首次打开或手动刷新时通过 `skills/list` 获取名称、说明、来源和覆盖关系，提示截断及未加载数量。刷新失败保留上次结果，重连清空旧目录。只显示受限文本，不读取正文、不写入或执行技能。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1503`、Python `0.2.0rc1503`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1502 - 2026-12-25
 
 - [Issue #5143](https://github.com/can4hou6joeng4/boss-harness/issues/5143) 将 CPUI 回合状态类型、通知解析、事件筛选、状态更新和有界事件合并移至 `native/desktop/src/turn.rs`。原有五项单测随模块迁移，覆盖异常通知、连接代际与会话归属、终态保护、启动失败和事件合并。JSON-RPC 协议、界面文案和运行行为不变。
