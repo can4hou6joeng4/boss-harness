@@ -61,29 +61,96 @@ fn origin(row: &Value) -> Option<&'static str> {
     }
 }
 
+fn redact_paths(text: &str) -> String {
+    const BOUNDARIES: &[char] = &[
+        '，', '。', '；', '：', '、', '“', '”', '「', '」', '"', '（', '）',
+    ];
+    let mut output = String::new();
+    for part in text.split_inclusive(BOUNDARIES) {
+        let clause = part.strip_suffix(BOUNDARIES).unwrap_or(part);
+        let tokens: Vec<&str> = clause.split_inclusive(char::is_whitespace).collect();
+        let is_path_word = |word: &str| {
+            word.contains('\\')
+                || word.contains("/.")
+                || word
+                    .rsplit_once('/')
+                    .is_some_and(|(_, file)| file.contains('.'))
+                || word.match_indices('/').any(|(index, _)| {
+                    word.len() > 1
+                        && word[..index]
+                            .chars()
+                            .next_back()
+                            .is_none_or(|previous| !previous.is_alphanumeric())
+                })
+        };
+        let mut index = 0;
+        while index < tokens.len() {
+            let word = tokens[index].trim_end();
+            if is_path_word(word) {
+                let mut end = index;
+                let absolute_path = word.starts_with(['/', '\\', '~'])
+                    || word.get(1..3).is_some_and(|drive| {
+                        drive.starts_with(':') && drive.ends_with(['/', '\\'])
+                    });
+                let lookahead_limit = (index + 3).min(tokens.len().saturating_sub(1));
+                if absolute_path {
+                    for candidate in (index + 1)..=lookahead_limit {
+                        let candidate_word = tokens[candidate].trim_end();
+                        if candidate_word.contains(['/', '\\']) {
+                            end = candidate;
+                            break;
+                        }
+                    }
+                }
+                if end == index && is_path_word(word) {
+                    for candidate in (index + 1)..=lookahead_limit {
+                        if is_path_word(tokens[candidate].trim_end()) {
+                            end = candidate;
+                            break;
+                        }
+                    }
+                }
+                if end > index {
+                    let final_token = tokens[end];
+                    let final_word = final_token.trim_end();
+                    output.push_str("已隐藏路径");
+                    output.push_str(&final_token[final_word.len()..]);
+                    index = end + 1;
+                } else {
+                    let trailing = &tokens[index][word.len()..];
+                    output.push_str("已隐藏路径");
+                    output.push_str(trailing);
+                    index += 1;
+                }
+            } else {
+                output.push_str(tokens[index]);
+                index += 1;
+            }
+        }
+        output.push_str(&part[clause.len()..]);
+    }
+    output
+}
+
 fn display_text(row: &Value, key: &str, limit: usize, truncated: bool) -> Option<String> {
     let value = row.get(key)?.as_str()?;
     if value.chars().count() > limit {
         return None;
     }
-    let mut text: String = value
+    let cleaned: String = value
         .chars()
         .filter(|character| {
             valid_display_char(*character) && !matches!(character, '\u{2028}' | '\u{2029}')
         })
         .collect();
-    if text.contains('\\')
-        || text.matches('/').count() > 1
-        || text.match_indices('/').any(|(index, _)| {
-            text[..index]
-                .chars()
-                .next_back()
-                .is_none_or(|previous| !previous.is_alphanumeric())
-        })
-    {
-        return Some("已隐藏路径".into());
+    if key == "name" && cleaned.trim().is_empty() {
+        return Some("未命名技能".into());
     }
-    if truncated {
+    let mut text = redact_paths(&cleaned);
+    if let Some((end, _)) = text.char_indices().nth(limit) {
+        text.truncate(end);
+        text.push('…');
+    } else if truncated {
         text.push('…');
     }
     Some(text)
@@ -133,12 +200,8 @@ pub(super) fn parse_catalog(response: &Value) -> Option<Catalog> {
         {
             return None;
         }
-        let name = display_text(row, "name", 200, flag(row, "nameTruncated")?)?;
-        if name.trim().is_empty() {
-            return None;
-        }
         skills.push(Skill {
-            name,
+            name: display_text(row, "name", 200, flag(row, "nameTruncated")?)?,
             description: display_text(row, "description", 500, flag(row, "descriptionTruncated")?)?,
             origin: origin(row)?,
         });
