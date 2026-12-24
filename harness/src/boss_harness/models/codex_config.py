@@ -30,6 +30,9 @@ except ModuleNotFoundError:  # pragma: no cover - 仅在 3.10 上触发
     tomllib = None  # type: ignore[assignment]
 
 DEFAULT_CONFIG_PATH = Path.home() / ".codex" / "config.toml"
+#: 配置文件字节上限。Codex 配置只承载少量键值，1 MiB 已远超合理体积；
+#: 超限按 MODEL_CODEX_TOO_LARGE 明确失败，不把整份文件交给解析器。
+MAX_CONFIG_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,15 @@ def load_profile(
         if strict:
             raise ModelConfigError("MODEL_CODEX_UNREADABLE") from None
         return None
+    try:
+        if target.stat().st_size > MAX_CONFIG_BYTES:
+            if strict:
+                raise ModelConfigError("MODEL_CODEX_TOO_LARGE")
+            return None
+    except OSError:
+        if strict:
+            raise ModelConfigError("MODEL_CODEX_UNREADABLE") from None
+        return None
     if tomllib is None:  # 仅在 Python 3.10 上触发
         # 按模型配置错误上报，让调用方能跳过不可用的可选线路。
         raise ModelConfigError("MODEL_CODEX_TOML_UNAVAILABLE")
@@ -97,7 +109,7 @@ def load_profile(
         if strict:
             raise ModelConfigError("MODEL_CODEX_UNREADABLE") from None
         return None
-    except tomllib.TOMLDecodeError:
+    except (tomllib.TOMLDecodeError, UnicodeError, RecursionError):
         if strict:
             # Parser diagnostics may quote configuration content. Keep secrets
             # out of startup errors, stderr and RPC diagnostics.
@@ -130,6 +142,8 @@ def profile_from_mapping(data: dict[str, Any]) -> CodexModelProfile | None:
         raise ModelConfigError("MODEL_CODEX_WIRE_API_UNSUPPORTED")
 
     token = entry.get("experimental_bearer_token")
+    if token is not None and not isinstance(token, str):
+        raise ModelConfigError("MODEL_CODEX_TOKEN_INVALID")
     env_key = str(entry.get("env_key") or "").strip() or None
     effort = str(data.get("model_reasoning_effort") or "").strip() or None
     return CodexModelProfile(
@@ -138,6 +152,6 @@ def profile_from_mapping(data: dict[str, Any]) -> CodexModelProfile | None:
         wire_api=wire_api,
         provider_id=provider_id or str(entry.get("name") or ""),
         effort=effort,
-        bearer_token=Secret(str(token).strip()) if token else None,
+        bearer_token=Secret(token.strip()) if token else None,
         env_key=env_key,
     )
