@@ -2,7 +2,7 @@
 
 ## Current preview capabilities
 
-The native desktop migration is an incremental preview. Stage 1 provides the CPUI host, a bounded session list, and reconnect. Stage 2 adds focused selection and a bounded, read-only `thread/read` history projection. Electron remains the default desktop entry point.
+The native desktop migration is an incremental preview. Stage 1 provides the CPUI host, a bounded session list, and reconnect. Stage 2 adds focused selection and a bounded, read-only history projection. Stage 3 adds snapshot-backed pagination for long read-only sessions. Electron remains the default desktop entry point.
 
 `native/desktop` is the CPUI-based Rust host introduced for the native desktop migration in Issue #5121. It starts the existing Python Harness as a child process and uses the existing JSON-RPC 0.2.0 stdio protocol.
 
@@ -16,9 +16,9 @@ npm run check:native
 npm run build:native
 ```
 
-The preview validates process startup, bounded LF-delimited JSON-RPC frames, the `initialize` / `initialized` handshake, `thread/list`, `thread/read`, reconnect, and bounded shutdown. It displays the first 30 sessions, lets users select one, and renders a read-only history projection. JSON-RPC responses are matched by request id; known thread notifications use a separate bounded queue and refresh the list. A detail response is limited to 1 MiB, 80 items, 1,200 characters per item, and 32,000 displayed characters in total. The status view does not display raw process stderr. The implementation does not support server-initiated requests, approvals, session resume, message sending, or tool execution. It declares `bidirectionalRequests: false`, so the kernel does not advertise the native host as an approval-capable desktop client.
+The preview validates process startup, bounded LF-delimited JSON-RPC frames, the `initialize` / `initialized` handshake, `thread/list`, snapshot-backed `thread/read`, `thread/items/list`, reconnect, and bounded shutdown. It displays the first 30 sessions, lets users select one, and renders a read-only history projection. Long sessions first create a frozen snapshot and return only `snapshotId` and `itemCount`; the host then sends the server cursor unchanged while loading bounded pages. Snapshot expiry, cursor errors, and count mismatches remain visible and are not automatically replayed. JSON-RPC responses are matched by request id; known thread notifications use a separate bounded queue and refresh the list. A detail response or page is limited to 1 MiB, 80 displayed items, 1,200 characters per item, and 32,000 displayed characters in total. The status view does not display raw process stderr. The implementation does not support server-initiated requests, approvals, session resume, message sending, or tool execution. It declares `bidirectionalRequests: false`, so the kernel does not advertise the native host as an approval-capable desktop client.
 
-Stage 3 will address snapshot-backed pagination and live read-only turn status as separate slices. The native preview does not replace the Electron composer, queue, skills, settings, context editing, approvals, exports, or platform login.
+Live read-only turn status remains a separate slice. The native preview does not replace the Electron composer, queue, skills, settings, context editing, approvals, exports, or platform login.
 
 Install Rust 1.89 or later and ensure `cargo` is available on `PATH`. `npm run dev:native` starts the source preview; `npm run check:native` runs its unit tests; `npm run build:native` creates an optimized local binary.
 
