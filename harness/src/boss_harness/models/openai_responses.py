@@ -23,7 +23,7 @@ from typing import Any
 
 import openai
 
-from boss_harness.models.errors import SDK_TRANSPORT_ERRORS, openai_error_info
+from boss_harness.models.errors import RETRYABLE_STATUSES, SDK_TRANSPORT_ERRORS, openai_error_info
 from boss_harness.models.output_budget import (
     MAX_RESPONSE_TEXT_BYTES,
     OutputBudgetExceeded,
@@ -77,8 +77,9 @@ _TEXT_DELTA_EVENTS = ("response.output_text.delta", "response.refusal.delta")
 #: 会把思考增量推给调用方的两个事件。
 _THINKING_DELTA_EVENTS = ("response.reasoning_summary_text.delta", "response.reasoning_text.delta")
 
-#: 可重试的 HTTP 状态：请求超时/冲突/限流/服务端错误。
-_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})
+#: 可重试的 HTTP 状态由错误分类模块统一提供：请求超时/冲突/限流/服务端错误，
+#: 以及兼容网关的 529 overloaded；不再本地另建集合（见 errors.py RETRYABLE_STATUSES）。
+_RETRYABLE_STATUS = RETRYABLE_STATUSES
 
 #: 网关把失败写在流里时用的标记。这是对当前网关的启发式识别，不是协议保证；
 #: 只在 `errors.py` 没有给出结构化结论时兜底，见 `_stream_error_retryable`。

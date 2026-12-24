@@ -151,6 +151,7 @@ OPENAI_FRAGMENTS = (
 ANTHROPIC_FRAGMENTS = (
     "_ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES = _TRANSIENT_STATUSES | {529}",
     "ANTHROPIC_RETRYABLE_STATUSES = _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES | {429}",
+    "RETRYABLE_STATUSES = ANTHROPIC_RETRYABLE_STATUSES",
     "def anthropic_error_info(error: object, *, source: ErrorSource,",
     'and _field(payload, "type") == "invalid_request_error"',
     "and type(message) is str and len(message) <= 512):",

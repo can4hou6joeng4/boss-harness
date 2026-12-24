@@ -80,7 +80,8 @@ CONSTANT_FRAGMENTS = (
     '"cancelled": "error",',
     '_TEXT_DELTA_EVENTS = ("response.output_text.delta", "response.refusal.delta")',
     '_THINKING_DELTA_EVENTS = ("response.reasoning_summary_text.delta", "response.reasoning_text.delta")',
-    "_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})",
+    "from boss_harness.models.errors import RETRYABLE_STATUSES, SDK_TRANSPORT_ERRORS, openai_error_info",
+    "_RETRYABLE_STATUS = RETRYABLE_STATUSES",
     '_TRANSIENT_ERROR_MARKERS = ("service_unavailable", "server_error", "overloaded", "temporarily")',
     'raise ValueError(f"非法 JSON 常量: {value}")',
     'haystack = f"{code} {detail}".lower()',
@@ -422,6 +423,38 @@ def _stream_api_error_behavior_checks() -> int:
         (1, 2, 3, 500, "接口错误 server_error：temporarily overloaded <redacted>", None,
          1, 2, "success", ""),
         "流内 APIError 重试事件字段与脱敏",
+    )
+    checked += 3
+
+    # HTTP 529 与 Anthropic 侧一致按瞬时重试；公开诊断仍保持 retryable=None。
+    events, requests, budget, waits = _run_retry_stream([
+        [_FakeAPIStatusError("overloaded", status_code=529, body={}), ],
+        _completed_events(),
+    ])
+    error = events[-1]
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "done"],
+                  "HTTP 529 自动重试事件序列")
+    _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                  (2, [0.5], 2, 1), "HTTP 529 自动重试与恢复预算")
+    checked += 2
+
+    events, requests, budget, waits = _run_retry_stream([
+        [_FakeAPIStatusError("overloaded", status_code=529, body={}), ],
+        [_FakeAPIStatusError("overloaded", status_code=529, body={}), ],
+    ], attempts=2)
+    error = events[-1]
+    info = error.error_info
+    _expect_value([event.type for event in events],
+                  ["start", "retry_start", "retry_end", "error"],
+                  "HTTP 529 重试耗尽事件序列")
+    _expect_value((requests, waits, budget.remaining, budget.reserve_calls),
+                  (2, [0.5], 2, 1), "HTTP 529 重试耗尽仍消耗一次预算")
+    _expect_value(
+        (error.reason, error.error, error.error_info.status_code if info else None,
+         info.retryable if info is not None else "missing"),
+        ("error", "接口错误 529：overloaded", 529, None),
+        "HTTP 529 重试耗尽终态且诊断保持未知",
     )
     checked += 3
 
