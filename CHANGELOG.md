@@ -1,9 +1,9 @@
-## 0.2.0-rc.1490 - 2026-12-24
+## 0.2.0-rc.1495 - 2026-12-24
 
-- 可重试状态集合归一权威定义（[Issue #5082](https://github.com/can4hou6joeng4/boss-harness/issues/5082)）：`harness/src/boss_harness/models/openai_responses.py` 此前本地定义 `_RETRYABLE_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})`，与 `errors.py` 的共享集合重复且已漂移（缺 529，历史上 529 只补了 Anthropic 一侧，见 #4839）。现在 `errors.py` 在既有 `ANTHROPIC_RETRYABLE_STATUSES` 基础上新增两条线路自动重试共用的唯一权威导出 `RETRYABLE_STATUSES`（408/409/429/500/502/503/504/529），OpenAI Responses 线路删除本地集合改为导入复用；OpenAI 兼容网关返回的 529 overloaded 与 Anthropic 侧一致按瞬时自动重试，公开诊断口径不变——OpenAI 侧 529 与裸 429 的 `errorInfo.retryable` 仍为未知（可能只是限流或额度耗尽），「诊断未知 + 自动重试按可重试」的差异已在 `errors.py` 注释显式说明。Anthropic 线路、退避与预算逻辑不变。
-- 守卫与文档：`scripts/check_errors.py` 固定 `RETRYABLE_STATUSES = ANTHROPIC_RETRYABLE_STATUSES` 权威导出片段，总项数 286 → 287；`scripts/check_openai_responses.py` 的可重试状态结构片段改为断言导入 `RETRYABLE_STATUSES` 并复用（不再允许本地字面量集合），新增 HTTP 529 行为对照（自动重试事件序列与恢复预算、重试耗尽终态且诊断保持 `retryable=None`），总项数 343 → 351；`docs/TECHNICAL_REFERENCE.md` 同步两处检查口径与项数，`docs/USER_GUIDE.md` 无涉及该集合的表述、不变。
-- 验证：`check_errors.py`（287 项）、`check_openai_responses.py`（351 项）、`check_openai_stream.py`、`check_anthropic_provider.py`、`check_anthropic_stream.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `git diff --check` 全绿；完整 `npm run check` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收，本机未执行。
-- 源码候选更新为 npm `0.2.0-rc.1490` 与 Python `0.2.0rc1490`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+- 索引修复回滚防覆盖与异常保真（[Issue #5065](https://github.com/can4hou6joeng4/boss-harness/issues/5065)）：`harness/src/boss_harness/maintenance.py` 的 `repair_index` 失败回滚路径存在两个问题。其一，`rebuilding=True` 后根目录可能已被外部写入器生成新的 `state.sqlite3-wal` / `state.sqlite3-shm`，原回滚循环无条件 `os.replace(backup / name, root / name)` 会静默覆盖并丢失新数据；现改为回滚前先 `target.lstat()` 核对根目录是否已有同名文件，存在则先改名为 `.conflict-<uuid8>-<name>` 保留为冲突副本，再从备份搬入原始文件，避免覆盖丢数据。其二，原回滚逻辑无 try/except 隔离，任一步失败即替换原始异常并中断剩余文件回滚，用户既看不到原始失败原因，也不知道哪些文件仍滞留在备份目录；现改为逐文件收集回滚失败清单（`rollback_errors` 与 `stranded`），单步失败不中断其余回滚，结束后聚合上报 `RuntimeError` 并经 `__cause__` 链保留原始异常，错误消息列出原始错误、回滚失败详情与滞留文件位置，便于定位残留状态。
+- 守卫与文档：`scripts/check_maintenance.py` 的 `RECOVERY_FRAGMENTS` 新增冲突副本改名、单步失败收集与聚合上报片段，总项数 87 → 99；`_behavior_checks()` 新增 2 个验收场景（F2 冲突副本保留、F3 异常链与滞留文件上报），场景数 10 → 12；`docs/TECHNICAL_REFERENCE.md` 与 `docs/USER_GUIDE.md` 的修复口径表述不变。
+- 验证：`check_maintenance.py`（99 项结构、12 个场景）、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `git diff --check` 全绿；完整 `npm run check` 与 `npm run build` 交由本 PR 最新 head 的 GitHub CI 验收，本机未执行。
+- 源码候选更新为 npm `0.2.0-rc.1495` 与 Python `0.2.0rc1495`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
 
 ## 0.2.0-rc.1488 - 2026-12-24
 
