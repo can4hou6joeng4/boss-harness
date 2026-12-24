@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useLayoutEffect } from "react";
+import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
 import { TitleBar } from "./TitleBar";
 import { NavigationRail, type WorkspacePage } from "./NavigationRail";
 import { ProjectSidebar, type SidebarPreferences } from "./ProjectSidebar";
@@ -429,14 +429,23 @@ export function AppShell(props: AppShellProps) {
   const loginThreadId = props.activeSession?.id ?? "";
   const browserOpen = hasConversation && login.panelThreadId === loginThreadId;
   const loginStatus = login.status.threadId === loginThreadId ? login.status : undefined;
-  const baseFolders = [...props.folders, ...groups.filter(group => !props.folders.some(folder => folder.id === group.id))];
-  const sessions = [...new Map(baseFolders.flatMap(folder => folder.sessions).map(session => [session.id, session])).values()];
+  const baseFolders = useMemo(
+    () => [...props.folders, ...groups.filter(group => !props.folders.some(folder => folder.id === group.id))],
+    [props.folders, groups],
+  );
+  const sessions = useMemo(
+    () => [...new Map(baseFolders.flatMap(folder => folder.sessions).map(session => [session.id, session])).values()],
+    [baseFolders],
+  );
   // 最近聊天空态要区分归档分组是否存在可查看的会话；被本地隐藏的归档聊天不能算作可查看。
   const archivedVisibleCount = archivedSessions(sessions, new Set(hidden), sidebarPreferences.showHidden).length;
-  const allFolders = baseFolders.map(folder => ({ ...folder, name: projectAliases[folder.id] || folder.name,
-    sessions: sessions.filter(session => (baseFolders.some(item => item.id === threadGroups[session.id]) ? threadGroups[session.id] : session.projectId) === folder.id)
-      .map(session => ({ ...session, title: aliases[session.id] || session.title })),
-  }));
+  const allFolders = useMemo(
+    () => baseFolders.map(folder => ({ ...folder, name: projectAliases[folder.id] || folder.name,
+      sessions: sessions.filter(session => (baseFolders.some(item => item.id === threadGroups[session.id]) ? threadGroups[session.id] : session.projectId) === folder.id)
+        .map(session => ({ ...session, title: aliases[session.id] || session.title })),
+    })),
+    [baseFolders, sessions, projectAliases, threadGroups, aliases],
+  );
   const currentProject = allFolders.find(folder => folder.sessions.some(session => session.id === props.activeSession?.id));
   // 恢复的首页项目只在项目仍存在时生效：本地分组会随偏好同步加载，内核项目列表到达后同样核对；
   // 项目已移除或 id 无效时回到「不指定项目」，不阻断正文与技能的恢复。
