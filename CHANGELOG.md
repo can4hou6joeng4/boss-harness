@@ -1,3 +1,10 @@
+## 0.2.0-rc.1484 - 2026-12-23
+
+- 文档一致性修正（[Issue #5028](https://github.com/can4hou6joeng4/boss-harness/issues/5028)）：`CONTRIBUTING.md` 注明 `npm run check` 的检查脚本需 Python 3.11+（含依赖 `tomllib` 的 `check_versions.py` 等，与内核声明的 3.10+ 不同）；`bump_version.py` 干跑口径改为实际行为（只输出一行汇总，落盘后用 `git diff` 逐处核对）；「这些脚本不启动 Electron」改为准确表述（`check_workspace_empty_states.py` 在已装 Electron 运行时且有图形会话时真实启动 Chromium 探针，无图形会话的 macOS 可能超时失败而非跳过）。
+- 开发安装命令拆分：`README.md` 与 `CONTRIBUTING.md` 的 `uv pip install --python .venv/bin/python -e ./harness build packaging` 拆为内核可编辑安装与 `build packaging` 两个独立构建依赖各一行，不再占用 uv 的 extras 位置（`harness/pyproject.toml` 未定义 optional-dependencies），与 CI 的 `python -m pip install build packaging` 语义一致。
+- 计数自洽守卫：`scripts/check_desktop_security.py` 新增 `_check_documentation`，实跑核对 `docs/TECHNICAL_REFERENCE.md` 的「当前共 N 项防护」计数（当前 389），漂移时以退出码 2 失败，与 `check_window_chrome.py` 同类机制对齐。
+- 源码候选更新为 npm `0.2.0-rc.1484` 与 Python `0.2.0rc1484`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
 ## 0.2.0-rc.1482 - 2026-12-23
 
 - 凭据写入补 fsync、旧目录接管失败重建 userData（[Issue #5027](https://github.com/can4hou6joeng4/boss-harness/issues/5027)）：`apps/desktop/src/main/modelSettingsStore.ts` 的 `#write()` 此前 `writeFileSync(temporary, …, { flag: "wx" })` 后直接 `renameSync`，中间无 fsync，断电 / 内核崩溃时 rename 元数据可能先落盘而数据页仍在缓存，`model-settings.json` 会损坏成空或半截，下次启动按 malformed 处理导致用户保存的模型凭据丢失。现改为 `openSync(temporary, "wx", 0o600)` → `writeSync` → `fsyncSync(handle)` → `closeSync` 后再 `renameSync`（与同目录 `sessionExportWrite.ts` 的 `write → sync → rename` 既定做法一致），保留 `wx` 排他创建、0600 权限与 EEXIST / 失败清理临时文件的语义不变。`apps/desktop/src/main/profile.ts` 的 `adoptLegacyUserData` 在 `rmdirSync(current)` 成功删除空壳目录后若 `renameSync(legacy, current)` 失败（跨卷、权限、目录被占用），此前静默吞掉且 `current` 既未重建也不存在，本次会话对 userData 的写入（窗口位置、模型配置）全部 ENOENT 静默丢失。现改为改名失败时以 `console.error` 记录旧目录路径与失败原因（不含敏感内容），并 `mkdirSync(current, { recursive: true })` 按 `getPath` 行为重建空目录，使本次会话写入不再 ENOENT；旧目录数据保留在原处，重建仍失败时只记录不掩盖启动。

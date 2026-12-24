@@ -259,7 +259,8 @@ flowchart LR
 
 ```sh
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ./harness build packaging
+uv pip install --python .venv/bin/python -e ./harness
+uv pip install --python .venv/bin/python build packaging
 npm ci
 npx install-electron --no
 npm run check

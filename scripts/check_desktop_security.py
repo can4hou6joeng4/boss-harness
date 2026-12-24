@@ -12,6 +12,10 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import section  # noqa: E402
+
 MAIN = ROOT / "apps/desktop/src/main"
 PRELOAD = ROOT / "apps/desktop/src/preload"
 RENDERER = ROOT / "apps/desktop/src/renderer/src"
@@ -1797,9 +1801,21 @@ def check_desktop_security() -> tuple[int, int, int]:
             + window_redirect_behavior + workspace_instructions)
 
 
+def _check_documentation(guards: int) -> None:
+    """技术参考必须写出与实跑一致的防护计数，避免描述停在旧版本。"""
+    docs = (ROOT / "docs/TECHNICAL_REFERENCE.md").read_text(encoding="utf-8")
+    body = section(docs, "check_desktop_security.py", "docs/TECHNICAL_REFERENCE.md")
+    summary = f"当前共 {guards} 项防护"
+    if summary not in body:
+        raise ValueError(
+            f"docs/TECHNICAL_REFERENCE.md 的 check_desktop_security.py 小节需写出 {summary}"
+        )
+
+
 def main() -> int:
     try:
         blocks, checked, guards = check_desktop_security()
+        _check_documentation(guards)
     except (OSError, ValueError) as error:
         print(f"桌面安全配置核对失败，{error}", file=sys.stderr)
         return 2
