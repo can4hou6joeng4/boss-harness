@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
 """固化 CI 接线不变量：每个检查脚本都在工作流里被命名步骤执行。
 
-`npm run check` 在本地遍历 `scripts/check_*.py` 全量执行；CI 则在
-`.github/workflows/build.yml` 中为脚本维护独立的 `- name: Verify ...` /
-`run: python scripts/check_*.py` 步骤。新增脚本漏接工作流时回归保护只在本地
-生效，删除脚本后残留步骤会让 CI 直接失败。这里解析工作流中的脚本引用，与
-`scripts/check_*.py` 的实际文件双向核对，并要求每个检查脚本都由 `run:` 命令
-真正执行、所在步骤带 Verify 名称。单行 `run:` 与 `run: |` 多行块都计入；
-仅出现在 `env:`、注释或文档文本中的路径不算接线。
+`npm run check` 在本地通过 `scripts/run_checks_parallel.py` 按
+`scripts/check_manifest.txt` 并行遍历全部检查脚本；CI 的元检查（版本、协议、
+工作流安全、本脚本与离线边界）保留为 `.github/workflows/build.yml` 中独立的
+`- name: Verify ...` / `run: python scripts/check_*.py` 步骤，其余脚本由工作流
+调用同一个并行执行器按清单调度。新增脚本漏接 CI 时回归保护只在本地生效，
+删除脚本后残留清单行会让 CI 直接失败。这里解析工作流中的脚本引用与清单条目，
+与 `scripts/check_*.py` 的实际文件双向核对：每个脚本要么由 `run:` 命令真正
+执行且所在步骤带 Verify 名称，要么在清单中占一行且该行保留原 Verify 步骤名。
+单行 `run:` 与 `run: |` 多行块都计入；仅出现在 `env:`、注释或文档文本中的
+路径不算接线。清单脚本路径允许追加 `|<主版本>.<次版本>+` 版本约束后缀（如
+`scripts/check_codex_config.py|3.11+`），运行时由 `run_checks_parallel.py`
+按解释器版本跳过；接线核对只看约束前的脚本路径。
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import re
 from pathlib import Path
 import sys
@@ -23,6 +29,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 WORKFLOW = ".github/workflows/build.yml"
+MANIFEST = "scripts/check_manifest.txt"
 SCRIPT_DIR = "scripts"
 SCRIPT_GLOB = "check_*.py"
 RUN_PATTERN = re.compile(r"^\s*-?\s*run:\s*(.*)$")
@@ -30,6 +37,9 @@ REFERENCE_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_.-])(scripts/check_[a-z0-9_]+\.py)(?![A-Za-z0-9_.])"
 )
 INVOCATION_PATTERN = re.compile(r"\bpython\s+(scripts/check_[a-z0-9_]+\.py)\b")
+MANIFEST_LINE = re.compile(
+    r"^(Verify [^\s].*?)  (scripts/check_[a-z0-9_]+\.py)(?:\|\d+\.\d+\+)?$"
+)
 STEP_NAME_LINE = re.compile(r"^\s*-\s+name:\s*(.*?)\s*$")
 STEP_START = re.compile(r"^\s+-\s")
 BLOCK_SCALARS = {"|", "|-", "|+", ">", ">-", ">+"}
@@ -40,11 +50,44 @@ def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
+@dataclass(frozen=True)
+class ManifestEntry:
+    """清单里的一行：原 Verify 步骤名与脚本的仓库相对路径。"""
+
+    step_name: str
+    script: str
+
+
 def scan_scripts() -> list[str]:
     return [
         f"{SCRIPT_DIR}/{path.name}"
         for path in sorted((ROOT / SCRIPT_DIR).glob(SCRIPT_GLOB))
     ]
+
+
+def manifest_line(line: str) -> tuple[str, str] | None:
+    """解析一行清单；空行、注释与不合规行分别跳过或报格式错误。
+
+    返回的脚本路径不含 `|<主版本>.<次版本>+` 版本约束后缀。
+    """
+    if not line.strip() or line.lstrip().startswith("#"):
+        return None
+    match = MANIFEST_LINE.match(line)
+    if match is None:
+        raise ValueError(f"清单项不是 `Verify <步骤名>  <脚本路径>` 形态：{line}")
+    return match.group(1), match.group(2)
+
+
+def scan_manifest_text(text: str) -> list[ManifestEntry]:
+    return [
+        ManifestEntry(*parsed)
+        for line in text.splitlines()
+        if (parsed := manifest_line(line)) is not None
+    ]
+
+
+def scan_manifest() -> list[ManifestEntry]:
+    return scan_manifest_text(_read(MANIFEST))
 
 
 def referenced_scripts(workflow: str) -> list[str]:
@@ -116,6 +159,23 @@ def unexecuted_scripts(workflow: str, files: list[str]) -> list[str]:
     return sorted(path for path in files if path not in invoked)
 
 
+def unnamed_manifest_entries(entries: list[ManifestEntry]) -> list[str]:
+    return sorted(
+        entry.script for entry in entries
+        if not entry.step_name.startswith(STEP_NAME_PREFIX)
+    )
+
+
+def duplicate_manifest_entries(entries: list[ManifestEntry]) -> list[str]:
+    seen: set[str] = set()
+    duplicated: set[str] = set()
+    for entry in entries:
+        if entry.script in seen:
+            duplicated.add(entry.script)
+        seen.add(entry.script)
+    return sorted(duplicated)
+
+
 def unnamed_steps(workflow: str) -> list[str]:
     return sorted(
         {script for script, name in script_invocations(workflow)
@@ -126,19 +186,30 @@ def unnamed_steps(workflow: str) -> list[str]:
 def _check_real_workflow() -> None:
     files = scan_scripts()
     workflow = _read(WORKFLOW)
+    entries = scan_manifest()
     referenced = referenced_scripts(workflow)
     if not referenced:
         raise ValueError(f"{WORKFLOW} 未找到检查脚本引用")
-    missing = missing_from_workflow(files, referenced)
+    cited = set(referenced) | {entry.script for entry in entries}
+    missing = sorted(path for path in files if path not in cited)
     if missing:
         raise ValueError("以下检查脚本未接入 CI：" + "、".join(missing))
-    unknown = unknown_references(referenced, files)
+    unknown = unknown_references(sorted(cited), files)
     if unknown:
         raise ValueError("工作流引用了不存在的检查脚本：" + "、".join(unknown))
     unnamed = unnamed_steps(workflow)
     if unnamed:
         raise ValueError("以下 CI 步骤缺少 Verify 名称：" + "、".join(unnamed))
-    unexecuted = unexecuted_scripts(workflow, files)
+    unlisted = unnamed_manifest_entries(entries)
+    if unlisted:
+        raise ValueError("以下清单项缺少 Verify 名称：" + "、".join(unlisted))
+    duplicated = duplicate_manifest_entries(entries)
+    if duplicated:
+        raise ValueError("以下清单项重复：" + "、".join(duplicated))
+    unexecuted = sorted(
+        path for path in unexecuted_scripts(workflow, files)
+        if path not in {entry.script for entry in entries}
+    )
     if unexecuted:
         raise ValueError("以下检查脚本没有 run 命令执行：" + "、".join(unexecuted))
 
@@ -241,7 +312,67 @@ def _check_behaviors() -> int:
         raise ValueError("仅被 env 引用的脚本应判为未执行")
     if unexecuted_scripts(sample, ["scripts/check_alpha.py", "scripts/check_beta.py"]) != []:
         raise ValueError("已执行的脚本不应列入未执行")
-    return 20
+    if manifest_line("") is not None:
+        raise ValueError("空行应被跳过")
+    if manifest_line("# Verify alpha  scripts/check_alpha.py") is not None:
+        raise ValueError("注释行应被跳过")
+    if manifest_line("Verify alpha  scripts/check_alpha.py") != (
+        "Verify alpha", "scripts/check_alpha.py"
+    ):
+        raise ValueError("清单行解析内容不符")
+    if manifest_line("Verify alpha  scripts/check_alpha.py|3.11+") != (
+        "Verify alpha", "scripts/check_alpha.py"
+    ):
+        raise ValueError("版本约束后缀应被剥离")
+    for bad in ("Verify alpha  scripts/check_alpha.py|3.11",
+                "Verify alpha  scripts/check_alpha.py|3+",
+                "Verify alpha  scripts/check_alpha.py|x+"):
+        try:
+            manifest_line(bad)
+        except ValueError:
+            continue
+        raise ValueError(f"非法版本约束应报格式错误：{bad}")
+    try:
+        manifest_line("Verify alpha scripts/check_alpha.py")
+    except ValueError:
+        pass
+    else:
+        raise ValueError("单空格分隔应报格式错误")
+    for bad in ("Run alpha  scripts/check_alpha.py",
+                "verify alpha  scripts/check_alpha.py",
+                "Verify alpha  scripts/check_alpha.txt"):
+        try:
+            manifest_line(bad)
+        except ValueError:
+            continue
+        raise ValueError(f"不合规清单行应报格式错误：{bad}")
+    manifest_entries = scan_manifest_text(
+        "Verify alpha  scripts/check_alpha.py\n"
+        "\n"
+        "# 注释不计\n"
+        "Verify beta  scripts/check_beta.py\n"
+    )
+    if manifest_entries != [
+        ManifestEntry("Verify alpha", "scripts/check_alpha.py"),
+        ManifestEntry("Verify beta", "scripts/check_beta.py"),
+    ]:
+        raise ValueError("清单扫描应跳过空行与注释并保持顺序")
+    if unnamed_manifest_entries(manifest_entries) != []:
+        raise ValueError("已命名清单项不应被列出")
+    unnamed_entries = [ManifestEntry("Run alpha", "scripts/check_alpha.py")]
+    if unnamed_manifest_entries(unnamed_entries) != ["scripts/check_alpha.py"]:
+        raise ValueError("非 Verify 名称的清单项应被列出")
+    if unnamed_manifest_entries([]) != []:
+        raise ValueError("空清单应无无名条目")
+    repeated = [
+        ManifestEntry("Verify alpha", "scripts/check_alpha.py"),
+        ManifestEntry("Verify alpha again", "scripts/check_alpha.py"),
+    ]
+    if duplicate_manifest_entries(repeated) != ["scripts/check_alpha.py"]:
+        raise ValueError("重复清单项应被列出")
+    if duplicate_manifest_entries(manifest_entries) != []:
+        raise ValueError("不重复清单不应报重复")
+    return 28
 
 
 def _check_documentation(structure: int, behavior: int) -> None:
@@ -253,16 +384,23 @@ def _check_documentation(structure: int, behavior: int) -> None:
 
 FRAGMENTS = (
     'WORKFLOW = ".github/workflows/build.yml"',
+    'MANIFEST = "scripts/check_manifest.txt"',
     'SCRIPT_GLOB = "check_*.py"',
     "RUN_PATTERN = re.compile(",
     "REFERENCE_PATTERN = re.compile(",
     "INVOCATION_PATTERN = re.compile(",
+    "MANIFEST_LINE = re.compile(",
     "def scan_scripts() -> list[str]:",
+    "def manifest_line(line: str) -> tuple[str, str] | None:",
+    "def scan_manifest_text(text: str) -> list[ManifestEntry]:",
+    "def scan_manifest() -> list[ManifestEntry]:",
     "def referenced_scripts(workflow: str) -> list[str]:",
     "def missing_from_workflow(files: list[str], referenced: list[str]) -> list[str]:",
     "def unknown_references(referenced: list[str], files: list[str]) -> list[str]:",
     "def script_invocations(workflow: str) -> list[tuple[str, str]]:",
     "def unexecuted_scripts(workflow: str, files: list[str]) -> list[str]:",
+    "def unnamed_manifest_entries(entries: list[ManifestEntry]) -> list[str]:",
+    "def duplicate_manifest_entries(entries: list[ManifestEntry]) -> list[str]:",
     "def unnamed_steps(workflow: str) -> list[str]:",
 )
 

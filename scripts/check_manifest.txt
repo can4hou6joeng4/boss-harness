@@ -1,0 +1,377 @@
+Verify protocol constants  scripts/check_protocol.py
+Verify JSON-RPC boundaries  scripts/check_rpc.py
+Verify malformed frame survival  scripts/check_malformed_frames.py
+Verify server request boundaries  scripts/check_rpc_pending.py
+Verify desktop security settings  scripts/check_desktop_security.py
+Verify platform login security  scripts/check_login_security.py
+Verify kernel login flow  scripts/check_login_flow.py
+Verify desktop notifications  scripts/check_notifications.py
+Verify notification dialog refresh  scripts/check_notifications_dialog.py
+Verify window state boundaries  scripts/check_window_state.py
+Verify window chrome platform branches  scripts/check_window_chrome.py
+Verify renderer recovery  scripts/check_renderer_recovery.py
+Verify desktop lifecycle  scripts/check_lifecycle.py
+Verify shared utilities  scripts/check_shared_utils.py
+Verify duration text parity  scripts/check_duration_parity.py
+Verify count formatting  scripts/check_format_count.py
+Verify provider routing boundaries  scripts/check_provider_config.py
+Verify desktop client transport  scripts/check_client_transport.py
+Verify host connection boundaries  scripts/check_host_connection.py
+Verify workflow security settings  scripts/check_workflows.py
+Verify harness tool allowlist  scripts/check_harness_tools.py
+Verify tool bundle boundaries  scripts/check_tool_bundle.py
+Verify per-tool cooperation deadline  scripts/check_tool_deadline.py
+Verify process io  scripts/check_process_io.py
+Verify session export privacy  scripts/check_export_privacy.py
+Verify session export write  scripts/check_export_write.py
+Verify session export HTML  scripts/check_export_html.py
+Verify session export Markdown  scripts/check_export_markdown.py
+Verify session export JSON  scripts/check_export_json.py
+Verify session export timestamps  scripts/check_export_timestamps.py
+Verify local Markdown export  scripts/check_local_export.py
+Verify export defaults  scripts/check_export_defaults.py
+Verify usage CSV export  scripts/check_usage_report.py
+Verify recent search history  scripts/check_recent_search.py
+Verify session titles  scripts/check_session_title.py
+Verify session search rows  scripts/check_search_rows.py
+Verify message search batches  scripts/check_message_search.py
+Verify find highlight ranges  scripts/check_find_highlight.py
+Verify search status copy  scripts/check_search_status.py
+Verify search result options  scripts/check_search_options.py
+Verify find cursor steps  scripts/check_find_step.py
+Verify find status copy  scripts/check_find_status.py
+Verify find selection seed  scripts/check_find_seed.py
+Verify thread search receipts  scripts/check_thread_search_result.py
+Verify model switch locks  scripts/check_model_switch.py
+Verify session index health  scripts/check_session_index_health.py
+Verify queue status copy  scripts/check_queue_status.py
+Verify notification labels  scripts/check_notification_labels.py
+Verify sidebar notices  scripts/check_sidebar_notice.py
+Verify usage view keys  scripts/check_usage_view_keys.py
+Verify send failure wording  scripts/check_send_failure.py
+Verify last session restore  scripts/check_last_session.py
+Verify UI storage migration  scripts/check_ui_storage.py
+Verify dev state directory separation  scripts/check_dev_state_dir.py
+Verify skill sources  scripts/check_skill_sources.py
+Verify thread list receipts  scripts/check_thread_list.py
+Verify session start outcomes  scripts/check_session_start.py
+Verify time formatting  scripts/check_time_format.py
+Verify preferences file  scripts/check_preferences_file.py
+Verify theme preference  scripts/check_theme_preference.py
+Verify single flight refresh  scripts/check_single_flight.py
+Verify queue read guard  scripts/check_queue_read_guard.py
+Verify attempt token  scripts/check_attempt_token.py
+Verify delete thread error  scripts/check_delete_thread_error.py
+Verify deleted thread state  scripts/check_deleted_thread_state.py
+Verify compaction override restore  scripts/check_compaction_override.py
+Verify branch switch notices  scripts/check_branch_switch.py
+Verify branch switch block  scripts/check_branch_switch_block.py
+Verify branch pagination drift  scripts/check_branch_pagination.py
+Verify session fork copy boundaries  scripts/check_session_fork.py
+Verify fork checkpoints  scripts/check_fork_checkpoints.py
+Verify recovery  scripts/check_recovery.py
+Verify recovery pending list  scripts/check_recovery_pending.py
+Verify branch projection rules  scripts/check_branch_projection.py
+Verify item ownership and turn tree  scripts/check_item_ownership.py
+Verify branch list derivation  scripts/check_branch_list.py
+Verify turn record assembly  scripts/check_turn_records.py
+Verify turn item append and tool settlement  scripts/check_turn_append.py
+Verify branch pointer writes  scripts/check_set_leaf.py
+Verify abandoned branch summaries  scripts/check_branch_summary.py
+Verify abandoned branch material  scripts/check_branch_material.py
+Verify item projection rules  scripts/check_item_projection.py
+Verify single item reads  scripts/check_read_item.py
+Verify page cursor codec  scripts/check_page_cursor.py
+Verify entries snapshot lifecycle  scripts/check_entries_snapshot.py
+Verify harness events  scripts/check_harness_events.py
+Verify harness replica  scripts/check_harness_replica.py
+Verify session error notice  scripts/check_session_error_notice.py
+Verify alias migration  scripts/check_alias_migration.py
+Verify queue retry rules  scripts/check_queue_retry.py
+Verify clipboard copy  scripts/check_clipboard_copy.py
+Verify home draft  scripts/check_home_draft.py
+Verify queue badge  scripts/check_queue_badge.py
+Verify private state boundaries  scripts/check_private_files.py
+Verify credential redaction  scripts/check_secret.py
+Verify lifecycle hook boundaries  scripts/check_hooks.py
+Verify persistence index boundaries  scripts/check_persistence.py
+Verify session log boundaries  scripts/check_session_log.py
+Verify exact read  scripts/check_exact_read.py
+Verify delete intent  scripts/check_delete_intent.py
+Verify delete cleanup  scripts/check_delete_cleanup.py
+Verify repair backup  scripts/check_repair_backup.py
+Verify event page  scripts/check_event_page.py
+Verify event rewrite  scripts/check_event_rewrite.py
+Verify event hub  scripts/check_event_hub.py
+Verify thread meta  scripts/check_thread_meta.py
+Verify thread page  scripts/check_thread_page.py
+Verify turn phase  scripts/check_turn_phase.py
+Verify turn page  scripts/check_turn_page.py
+Verify session write ordering  scripts/check_session_batch.py
+Verify checkpoint publication  scripts/check_checkpoint_publish.py
+Verify entries cache boundaries  scripts/check_entries_cache.py
+Verify settings persistence boundaries  scripts/check_settings.py
+Verify shutdown wait boundaries  scripts/check_shutdown.py
+Verify termination signal handling  scripts/check_termination.py
+Verify desktop client close escalation  scripts/check_client_close.py
+Verify approval stop paths  scripts/check_approval_stop.py
+Verify quit waits for harness close  scripts/check_quit_close.py
+Verify runtime capacity admission  scripts/check_runtime_capacity.py
+Verify tool bridge cleanup  scripts/check_bridge_lifecycle.py
+Verify index repair boundaries  scripts/check_maintenance.py
+Verify snapshot store boundaries  scripts/check_snapshot_store.py
+Verify state directory ownership  scripts/check_ownership.py
+Verify workspace skill boundaries  scripts/check_skills.py
+Verify workspace instruction boundaries  scripts/check_workspace_instructions.py
+Verify attachment boundaries  scripts/check_attachments.py
+Verify attachment publication  scripts/check_attachment_add.py
+Verify attachment paging  scripts/check_attachment_read.py
+Verify attachment context  scripts/check_attachment_context.py
+Verify skill context  scripts/check_skill_context.py
+Verify skill catalog  scripts/check_skill_catalog.py
+Verify skill write  scripts/check_skill_write.py
+Verify skill descriptor  scripts/check_skill_descriptor.py
+Verify tool result boundaries  scripts/check_tool_results.py
+Verify tool revision recovery  scripts/check_tool_revision.py
+Verify tool envelope boundaries  scripts/check_toolkit.py
+Verify item content boundaries  scripts/check_item_content.py
+Verify tool argument boundaries  scripts/check_tool_schema.py
+Verify tool argument characters  scripts/check_tool_arguments.py
+Verify model result read tool  scripts/check_model_tools.py
+Verify domain tool instructions  scripts/check_domain_tools.py
+Verify queue steering boundaries  scripts/check_queue_steer.py
+Verify queue state transitions  scripts/check_queue_state.py
+Verify turn stream boundaries  scripts/check_turn_stream.py
+Verify queue view boundaries  scripts/check_queue_view.py
+Verify queue count metadata  scripts/check_queue_counts.py
+Verify loop guard boundaries  scripts/check_loop_guard.py
+Verify browser source boundaries  scripts/check_browser_source.py
+Verify connection checks  scripts/check_connections.py
+Verify connection lifecycle boundaries  scripts/check_connection_lifecycle.py
+Verify connection report boundaries  scripts/check_connection_report.py
+Verify approval decision boundaries  scripts/check_approval.py
+Verify approval item visibility  scripts/check_approval_item.py
+Verify approval parameter digests  scripts/check_approval_digest.py
+Verify pending approval pages  scripts/check_pending_approvals.py
+Verify approval remember gating  scripts/check_approval_remember.py
+Verify approval submission state  scripts/check_approval_submission.py
+Verify model disable boundaries  scripts/check_model_disable.py
+Verify request policy boundaries  scripts/check_request_policy.py
+Verify usage boundaries  scripts/check_usage.py
+Verify startup diagnostics boundaries  scripts/check_startup_diagnostics.py
+Verify summary planning boundaries  scripts/check_summary.py
+Verify summary issue  scripts/check_summary_issue.py
+Verify compaction policy boundaries  scripts/check_compaction.py
+Verify compaction preview  scripts/check_compaction_preview.py
+Verify compacted preview  scripts/check_compacted_preview.py
+Verify turn request limits  scripts/check_turn_limits.py
+Verify model output budgets  scripts/check_output_budget.py
+Verify model stream buffering  scripts/check_stream_pump.py
+Verify model error classification  scripts/check_errors.py
+Verify Anthropic continuation metadata  scripts/check_continuation.py
+Verify turn continuation precheck  scripts/check_turn_continuation.py
+Verify model capability catalog  scripts/check_capabilities.py
+Verify Codex profile loading  scripts/check_codex_config.py|3.11+
+Verify retry backoff limits  scripts/check_retry.py
+Verify model type contracts  scripts/check_model_types.py
+Verify OpenAI Responses adapter  scripts/check_openai_responses.py
+Verify OpenAI stream state machine  scripts/check_openai_stream.py
+Verify Anthropic adapter  scripts/check_anthropic_provider.py
+Verify Anthropic stream state machine  scripts/check_anthropic_stream.py
+Verify context retention hint boundaries  scripts/check_context_keep.py
+Verify context edit boundaries  scripts/check_context_edits.py
+Verify context size estimates  scripts/check_context_estimate.py
+Verify tool execution status labels  scripts/check_execution_status.py
+Verify catch-up steering boundary  scripts/check_catchup_boundary.py
+Verify request identity boundaries  scripts/check_request_identity.py
+Verify request snapshot persistence  scripts/check_request_snapshot.py
+Verify task ownership boundaries  scripts/check_task_ownership.py
+Verify task relation  scripts/check_task_relation.py
+Verify application input boundaries  scripts/check_application_helpers.py
+Verify search snippet boundaries  scripts/check_search_snippet.py
+Verify release asset boundaries  scripts/check_release_assets.py|3.11+
+Verify search normalization  scripts/check_search_unicode.py
+Verify search clusters  scripts/check_search_clusters.py
+Verify search index  scripts/check_search_index.py
+Verify search scan  scripts/check_search_scan.py
+Verify documentation links  scripts/check_docs_links.py
+Verify tooltip and shared icon accessibility  scripts/check_tooltip_accessibility.py
+Verify export dialog  scripts/check_export_dialog.py
+Verify dialog selection accessibility  scripts/check_dialog_selection_a11y.py
+Verify branch target accessible names  scripts/check_branch_target_a11y.py
+Verify CLI subprocess boundary  scripts/check_boss_cli_call.py
+Verify application handshake  scripts/check_application_handshake.py
+Verify application reads  scripts/check_application_reads.py
+Verify application writes  scripts/check_application_writes.py
+Verify application lifecycle  scripts/check_application_lifecycle.py
+Verify application details  scripts/check_application_details.py
+Verify application context  scripts/check_application_context.py
+Verify application attachments  scripts/check_application_attachments.py
+Verify application continuation  scripts/check_application_continuation.py
+Verify application queue  scripts/check_application_queue.py
+Verify application turn  scripts/check_application_turn.py
+Verify application compaction  scripts/check_application_compaction.py
+Verify application edit  scripts/check_application_edit.py
+Verify application leaf  scripts/check_application_leaf.py
+Verify application branches  scripts/check_application_branches.py
+Verify handler coverage  scripts/check_handler_coverage.py
+Verify application usage  scripts/check_application_usage.py
+Verify application search and export  scripts/check_application_search_export.py
+Verify application item read  scripts/check_application_item_read.py
+Verify notification dispatch  scripts/check_notification_dispatch.py
+Verify offline checks  scripts/check_offline_checks.py
+Verify README stability  scripts/check_readme_stability.py
+Verify community files  scripts/check_community_files.py
+Verify release docs  scripts/check_release_docs.py
+Verify motion preferences  scripts/check_motion_preferences.py
+Verify setup guide  scripts/check_setup_guide.py
+Verify workspace empty states  scripts/check_workspace_empty_states.py
+Verify archived composer notice  scripts/check_archived_notice.py
+Verify focus visibility  scripts/check_focus_visibility.py
+Verify shortcuts  scripts/check_shortcuts.py
+Verify message merge  scripts/check_message_merge.py
+Verify composer history  scripts/check_composer_history.py
+Verify quick ask route  scripts/check_quick_ask.py
+Verify message retry  scripts/check_message_retry.py
+Verify skill filter  scripts/check_skill_filter.py
+Verify message feedback  scripts/check_message_feedback.py
+Verify composer drafts  scripts/check_composer_drafts.py
+Verify model catalog  scripts/check_model_catalog.py
+Verify approval copy  scripts/check_approval_copy.py
+Verify approval chime  scripts/check_approval_chime.py
+Verify route history  scripts/check_route_history.py
+Verify approval badge  scripts/check_approval_badge.py
+Verify error report  scripts/check_error_report.py
+Verify kernel error text  scripts/check_harness_error_text.py
+Verify commit RPC failure semantics  scripts/check_commit_rpc_failure.py
+Verify usage mapping  scripts/check_usage_mapping.py
+Verify context job  scripts/check_context_job.py
+Verify tool timing  scripts/check_tool_timing.py
+Verify context read  scripts/check_context_read.py
+Verify queue mapping  scripts/check_queue_mapping.py
+Verify markdown blocks  scripts/check_markdown_blocks.py
+Verify approval failure  scripts/check_approval_failure.py
+Verify approval focus  scripts/check_approval_focus.py
+Verify approval notification focus  scripts/check_approval_notification_focus.py
+Verify question card semantics  scripts/check_question_card.py
+Verify context plan  scripts/check_context_plan.py
+Verify result reads  scripts/check_result_reads.py
+Verify task check  scripts/check_task_check.py
+Verify context panel state  scripts/check_context_panel_state.py
+Verify queue action  scripts/check_queue_action.py
+Verify reasoning control  scripts/check_reasoning_control.py
+Verify session reasoning  scripts/check_session_reasoning.py
+Verify thread usage  scripts/check_thread_usage.py
+Verify library files  scripts/check_library_files.py
+Verify library visit  scripts/check_library_visit.py
+Verify summary panel visit  scripts/check_summary_panel_visit.py
+Verify diff review target  scripts/check_diff_review_target.py
+Verify llms.txt  scripts/check_llms_txt.py
+Verify workspace instruction receipts  scripts/check_workspace_instruction_receipts.py
+Verify snapshot shape  scripts/check_snapshot_shape.py
+Verify skill catalog receipts  scripts/check_skill_catalog_receipts.py
+Verify skill detail  scripts/check_skill_detail.py
+Verify queue refresh  scripts/check_queue_refresh.py
+Verify queue remove focus  scripts/check_queue_remove_focus.py
+Verify queue view focus  scripts/check_queue_view_focus.py
+Verify queue retry focus  scripts/check_queue_retry_focus.py
+Verify queue steer focus  scripts/check_queue_steer_focus.py
+Verify queue batch focus  scripts/check_queue_batch_focus.py
+Verify queue edit focus  scripts/check_queue_edit_focus.py
+Verify queue read focus  scripts/check_queue_read_focus.py
+Verify find close focus  scripts/check_find_close_focus.py
+Verify skill delete focus  scripts/check_skill_delete_focus.py
+Verify delete skill action focus  scripts/check_delete_skill_focus.py
+Verify stop task focus  scripts/check_stop_task_focus.py
+Verify rename session focus  scripts/check_rename_session_focus.py
+Verify title copy focus  scripts/check_title_copy_focus.py
+Verify delete chat focus  scripts/check_delete_chat_focus.py
+Verify continuation focus  scripts/check_continuation_focus.py
+Verify tool catalog focus  scripts/check_tool_catalog_focus.py
+Verify retry dismiss focus  scripts/check_retry_dismiss_focus.py
+Verify branch summary focus  scripts/check_branch_summary_focus.py
+Verify focus miss dismiss focus  scripts/check_focus_miss_dismiss_focus.py
+Verify background poll refresh  scripts/check_background_poll_refresh.py
+Verify skill create focus  scripts/check_skill_create_focus.py
+Verify skill save focus  scripts/check_skill_save_focus.py
+Verify skill reload focus  scripts/check_skill_reload_focus.py
+Verify skill refresh focus  scripts/check_skill_refresh_focus.py
+Verify instructions focus  scripts/check_instructions_focus.py
+Verify usage refresh focus  scripts/check_usage_refresh_focus.py
+Verify inline confirm focus  scripts/check_inline_confirm_focus.py
+Verify branch refresh focus  scripts/check_branch_refresh_focus.py
+Verify branch switch focus  scripts/check_branch_switch_focus.py
+Verify tool page focus  scripts/check_tool_page_focus.py
+Verify tool copy focus  scripts/check_tool_copy_focus.py
+Verify cockpit refresh focus  scripts/check_cockpit_refresh_focus.py
+Verify task check focus  scripts/check_task_check_focus.py
+Verify context panel focus  scripts/check_context_panel_focus.py
+Verify login action focus  scripts/check_login_action_focus.py
+Verify login choice radio  scripts/check_login_choice_radio.py
+Verify side chat send focus  scripts/check_side_chat_send_focus.py
+Verify context edit focus  scripts/check_context_edit_focus.py
+Verify export save focus  scripts/check_export_save_focus.py
+Verify skill submit focus  scripts/check_skill_submit_focus.py
+Verify compaction save focus  scripts/check_compaction_save_focus.py
+Verify connection action focus  scripts/check_connection_action_focus.py
+Verify notification test focus  scripts/check_notification_test_focus.py
+Verify skill editor close  scripts/check_skill_editor_close.py
+Verify skill chips  scripts/check_skill_chips.py
+Verify modal focus  scripts/check_modal_focus.py
+Verify modal stack  scripts/check_modal_stack.py
+Verify model settings  scripts/check_model_settings.py
+Verify model restart guard  scripts/check_model_restart_guard.py
+Verify model route check  scripts/check_model_route_check.py
+Verify model test pending  scripts/check_model_test_pending.py
+Verify model pending lifecycle  scripts/check_model_pending_lifecycle.py
+Verify model draft guard  scripts/check_model_draft_guard.py
+Verify settings focus  scripts/check_settings_focus.py
+Verify version bump script  scripts/check_bump_version.py
+Verify remove project focus  scripts/check_remove_project_focus.py
+Verify sidebar dialog focus  scripts/check_sidebar_dialog_focus.py
+Verify skill focus  scripts/check_skill_focus.py
+Verify queue skill notice  scripts/check_queue_skill_notice.py
+Verify queue live region  scripts/check_queue_live_region.py
+Verify queue skill labels  scripts/check_queue_skill_labels.py
+Verify queue dialogs  scripts/check_queue_dialogs.py
+Verify queue selection  scripts/check_queue_selection.py
+Verify session state  scripts/check_session_state.py
+Verify sidebar visibility  scripts/check_sidebar_visibility.py
+Verify sidebar archive focus  scripts/check_sidebar_archive_focus.py
+Verify sidebar session focus  scripts/check_sidebar_session_focus.py
+Verify notification focus  scripts/check_notification_focus.py
+Verify model retry  scripts/check_model_retry.py
+Verify branch summaries  scripts/check_branch_summaries.py
+Verify context breakdown  scripts/check_context_breakdown.py
+Verify context edit  scripts/check_context_edit.py
+Verify about info  scripts/check_about_info.py
+Verify export receipt  scripts/check_export_receipt.py
+Verify context edit state  scripts/check_context_edit_state.py
+Verify context edit drafts  scripts/check_context_edit_drafts.py
+Verify cockpit tabs  scripts/check_cockpit_tabs.py
+Verify cockpit tab preference  scripts/check_cockpit_tab_preference.py
+Verify compaction draft  scripts/check_compaction_draft.py
+Verify cursor chain  scripts/check_cursor_chain.py
+Verify tool outcome  scripts/check_tool_outcome.py
+Verify preference shapes  scripts/check_preference_shapes.py
+Verify scroll motion  scripts/check_scroll_motion.py
+Verify tool catalog  scripts/check_tool_catalog.py
+Verify notification test  scripts/check_notification_test.py
+Verify attachment read text  scripts/check_attachment_read_text.py
+Verify project name  scripts/check_project_name.py
+Verify home suggestions  scripts/check_home_suggestions.py
+Verify mock data  scripts/check_mock_data.py
+Verify queue compaction  scripts/check_queue_compaction.py
+Verify stop failure  scripts/check_stop_failure.py
+Verify confirmation failure  scripts/check_confirmation_failure.py
+Verify delete cleanup summary  scripts/check_delete_cleanup_summary.py
+Verify tool source  scripts/check_tool_source.py
+Verify message copy  scripts/check_message_copy.py
+Verify source coverage  scripts/check_source_coverage.py
+Verify CI script coverage  scripts/check_ci_script_coverage.py
+Verify queue edit drafts  scripts/check_queue_edit_drafts.py
+Verify local now hook  scripts/check_local_now.py
+Verify search preferences  scripts/check_search_preferences.py
+Verify platform login panel  scripts/check_platform_login.py
+Verify issue forms  scripts/check_issue_forms.py
+Verify status page stability  scripts/check_status_stability.py

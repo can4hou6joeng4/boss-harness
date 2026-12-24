@@ -23,7 +23,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 import unicodedata
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
@@ -48,6 +47,11 @@ except ImportError:  # pragma: no cover - packaging 来自构建环境
     InvalidVersion = None  # type: ignore[assignment]
     Version = None  # type: ignore[assignment]
 
+try:  # tomllib 自 Python 3.11 起进入标准库
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - 仅在 3.10 上触发
+    tomllib = None  # type: ignore[assignment]
+
 CHUNK_BYTES = 1024 * 1024
 COMMIT_PATTERN = re.compile(r"[0-9a-fA-F]{40}\Z")
 BUILT_AT_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
@@ -68,6 +72,11 @@ BUILD_TOOL_NAMES = ("build", "pip", "packaging", "pyproject-hooks")
 def fail(message: str) -> None:
     print(f"release-assets: {message}", file=sys.stderr)
     raise SystemExit(2)
+
+
+def _require_tomllib() -> None:
+    if tomllib is None:
+        fail("缺少 tomllib；请改用 Python 3.11 或更高版本运行发布资产工具")
 
 
 def _require_packaging() -> None:
@@ -173,6 +182,7 @@ def _verify_identity(actual_name: str, actual_version: str, name: str,
 
 
 def _load_pyproject(data: bytes, name: str) -> dict[str, object]:
+    _require_tomllib()
     try:
         document = tomllib.loads(data.decode("utf-8"))
     except (UnicodeError, tomllib.TOMLDecodeError) as exc:
@@ -948,6 +958,7 @@ def main() -> int:
     parser.add_argument("artifacts", nargs="+", help="参与清单的 wheel / sdist 等普通文件")
     args = parser.parse_args()
 
+    _require_tomllib()
     _require_packaging()
     try:
         version = Version(args.version)

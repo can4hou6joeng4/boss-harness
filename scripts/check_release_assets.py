@@ -48,6 +48,14 @@ FRAGMENTS = (
     'COMMIT_PATTERN = re.compile(r"[0-9a-fA-F]{40}\\Z")',
     'BUILT_AT_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\Z")',
     "from packaging.requirements import InvalidRequirement, Requirement",
+    "try:  # tomllib 自 Python 3.11 起进入标准库",
+    "import tomllib",
+    "except ModuleNotFoundError:",
+    "    tomllib = None  # type: ignore[assignment]",
+    "def _require_tomllib(",
+    '        fail("缺少 tomllib；请改用 Python 3.11 或更高版本运行发布资产工具")',
+    "def _load_pyproject(data: bytes, name: str) -> dict[str, object]:",
+    "    _require_tomllib()",
     "def _require_packaging(",
     "def _validate_version(",
     "def _parse_requirement(",
@@ -1459,7 +1467,70 @@ def _check_behaviors() -> int:
         )
         checked += _check_manifest_behaviors(module)
         checked += _check_environment_behaviors(module, folder)
+        checked += _check_tomllib_fallback(module)
+        checked += _check_tomllib_main_failure(module)
     return checked
+
+
+def _check_tomllib_fallback(module) -> int:
+    """tomllib 探测型导入：3.10 上模块仍可加载，用到时报结构化错误而非裸异常。
+
+    矩阵的 3.10 腿经 `check_release_assets.py` 用 importlib 加载本模块；若这里
+    裸 `import tomllib` 会在加载时抛 ModuleNotFoundError 逃逸出 main() 的异常
+    捕获。因此加载后把 `tomllib` 置 None 模拟 3.10 环境，核对两个消费路径
+    （`_load_pyproject` 与 `main`）都先经 `_require_tomllib()` 给出 exit=2 的
+    结构化错误，随后恢复原值不影响后续行为。
+    """
+    checked = 0
+    original = module.tomllib
+    module.tomllib = None
+    try:
+        checked += _expect_tomllib_failure(
+            module, lambda: module._load_pyproject(PYPROJECT_BYTES, "x/pyproject.toml"),
+            "_load_pyproject",
+        )
+    finally:
+        module.tomllib = original
+    return checked
+
+
+def _check_tomllib_main_failure(module) -> int:
+    """main() 的 3.10 探针：缺 tomllib 时在 _require_tomllib 即 exit=2。"""
+    checked = 0
+    original = module.tomllib
+    module.tomllib = None
+    try:
+        argv = sys.argv
+        sys.argv = [
+            "release_assets.py", "--version", PROJECT_VERSION,
+            "--commit", "a" * 40, "--out-dir", str(ROOT / "dist"), WHEEL_NAME,
+        ]
+        try:
+            checked += _expect_tomllib_failure(module, module.main, "main")
+        finally:
+            sys.argv = argv
+    finally:
+        module.tomllib = original
+    return checked
+
+
+def _expect_tomllib_failure(module, call, label: str) -> int:
+    error = io.StringIO()
+    try:
+        with redirect_stderr(error):
+            call()
+    except SystemExit as exc:
+        if exc.code != 2:
+            raise ValueError(
+                f"{label} 在缺少 tomllib 时退出码必须为 2，实际为 {exc.code!r}："
+                f"{error.getvalue().strip()}"
+            ) from None
+    else:
+        raise ValueError(f"{label} 在缺少 tomllib 时应以退出码 2 失败")
+    detail = error.getvalue()
+    if "缺少 tomllib" not in detail or "Python 3.11" not in detail:
+        raise ValueError(f"{label} 的缺少 tomllib 错误未给出结构化说明：{detail.strip()}")
+    return 1
 
 
 def check_release_assets() -> tuple[int, int, int]:
