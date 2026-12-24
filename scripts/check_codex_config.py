@@ -2,9 +2,11 @@
 """核对 Codex 配置文件路径、严格错误与 profile 解析边界。
 
 codex_config.py 只读本地 `~/.codex/config.toml`：路径按显式入参、环境覆盖与
-CODEX_HOME 依次选择，strict 只让实际需要的文件错误明确失败，TOML 诊断不夹带
-配置原文；profile 只接受 Responses 协议，凭据用 Secret 包装且只记录 env_key 名称。
-任一放宽都会让凭据或配置原文进入诊断，或让不支持的协议静默上线，因此既静态
+CODEX_HOME 依次选择，读取前按 1 MiB 上限拒绝超限文件，strict 只让实际需要的
+文件错误明确失败，TOML 语法、编码与解析器递归错误统一归入固定码，诊断不夹带
+配置原文；profile 只接受 Responses 协议，bearer 凭据只接受字符串且用 Secret
+包装，env_key 只记录变量名。任一放宽都会让凭据或配置原文进入诊断、让非字符串
+笔误静默转成凭据，或让不支持的协议静默上线，因此既静态
 固定关键片段，也直接调用路径、映射与读取函数核对结果和错误码。不访问网络、
 模型或招聘平台。
 """
@@ -35,6 +37,7 @@ from boss_harness.models.config_errors import ModelConfigError  # noqa: E402
 
 CONSTANT_FRAGMENTS = (
     'DEFAULT_CONFIG_PATH = Path.home() / ".codex" / "config.toml"\n',
+    "MAX_CONFIG_BYTES = 1024 * 1024",
     "try:  # tomllib 自 Python 3.11 起进入标准库",
     "tomllib = None",
 )
@@ -66,11 +69,13 @@ LOAD_FRAGMENTS = (
     "return None",
     "except OSError:",
     'raise ModelConfigError("MODEL_CODEX_UNREADABLE") from None',
+    "if target.stat().st_size > MAX_CONFIG_BYTES:",
+    'raise ModelConfigError("MODEL_CODEX_TOO_LARGE")',
     "if tomllib is None:  # 仅在 Python 3.10 上触发",
     'raise ModelConfigError("MODEL_CODEX_TOML_UNAVAILABLE")',
     'with target.open("rb") as handle:',
     "data = tomllib.load(handle)",
-    "except tomllib.TOMLDecodeError:",
+    "except (tomllib.TOMLDecodeError, UnicodeError, RecursionError):",
     'raise ModelConfigError("MODEL_CODEX_INVALID_TOML") from None',
     "return profile_from_mapping(data)",
 )
@@ -89,10 +94,12 @@ MAPPING_FRAGMENTS = (
     'if wire_api != "responses":',
     'raise ModelConfigError("MODEL_CODEX_WIRE_API_UNSUPPORTED")',
     'token = entry.get("experimental_bearer_token")',
+    "if token is not None and not isinstance(token, str):",
+    'raise ModelConfigError("MODEL_CODEX_TOKEN_INVALID")',
     'env_key = str(entry.get("env_key") or "").strip() or None',
     'effort = str(data.get("model_reasoning_effort") or "").strip() or None',
     'provider_id=provider_id or str(entry.get("name") or ""),',
-    "bearer_token=Secret(str(token).strip()) if token else None,",
+    "bearer_token=Secret(token.strip()) if token else None,",
 )
 DOC_FRAGMENTS = (
     (USER_GUIDE, "按此顺序选择文件，显式字段仍优先"),
@@ -260,14 +267,14 @@ def _behavior_checks() -> int:
         (secured.bearer_token.get(), repr(secured.bearer_token), str(secured.bearer_token),
          bool(secured.bearer_token)),
         ("tok", "<redacted>", "<redacted>", True), "凭据包装")
-    checked += _expect_value(
-        profile_from_mapping(
-            _mapping(base_url="https://x", experimental_bearer_token=123)).bearer_token.get(),
-        "123", "凭据转字符串")
-    checked += _expect_value(
-        profile_from_mapping(_mapping(base_url="https://x",
-                                      experimental_bearer_token=0)).bearer_token,
-        None, "空凭据省略")
+    checked += _expect_error(
+        lambda: profile_from_mapping(
+            _mapping(base_url="https://x", experimental_bearer_token=123)),
+        "MODEL_CODEX_TOKEN_INVALID", "凭据非字符串")
+    checked += _expect_error(
+        lambda: profile_from_mapping(
+            _mapping(base_url="https://x", experimental_bearer_token=True)),
+        "MODEL_CODEX_TOKEN_INVALID", "凭据布尔")
     checked += _expect_raises(lambda: json.dumps(asdict(secured)), TypeError, "凭据不可序列化")
 
     valid_toml = (
@@ -309,6 +316,28 @@ def _behavior_checks() -> int:
         checked += _expect_value(
             "broken" in _error_text(lambda: load_profile(invalid, {}, strict=True)), False,
             "错误不回显原文")
+        undecodable = root / "undecodable.toml"
+        undecodable.write_bytes(b'model = "x\xffi"\n')
+        checked += _expect_value(
+            load_profile(undecodable, {}, strict=False), None, "非 UTF-8 非严格")
+        checked += _expect_error(
+            lambda: load_profile(undecodable, {}, strict=True), "MODEL_CODEX_INVALID_TOML",
+            "非 UTF-8 严格")
+        checked += _expect_value(
+            "\\xff" in _error_text(lambda: load_profile(undecodable, {}, strict=True)),
+            False, "编码错误不回显字节")
+        oversized = root / "oversized.toml"
+        oversized.write_bytes(b"# " + b"x" * (1024 * 1024 + 10))
+        checked += _expect_value(
+            load_profile(oversized, {}, strict=False), None, "超限文件非严格")
+        checked += _expect_error(
+            lambda: load_profile(oversized, {}, strict=True), "MODEL_CODEX_TOO_LARGE",
+            "超限文件严格")
+        at_limit = root / "at_limit.toml"
+        at_limit.write_bytes(b"# pad" + b" " * (1024 * 1024 - 5))
+        checked += _expect_value(len(at_limit.read_bytes()), 1024 * 1024, "上限边界夹具")
+        checked += _expect_value(
+            load_profile(at_limit, {}, strict=False), None, "上限边界非严格")
         valid = root / "valid.toml"
         valid.write_text(valid_toml, encoding="utf-8")
         profile = load_profile(valid, {}, strict=True)
@@ -370,26 +399,29 @@ def check_codex_config() -> int:
         module,
         MODULE,
     )
-    # 读取：普通文件判定 → 严格错误 → 解析器可用 → 二进制读取 → 解码错误 → profile。
+    # 读取：普通文件判定 → 严格错误 → 大小上限 → 解析器可用 → 二进制读取 → 解码错误 → profile。
     checked += _ordered(
         (
             "if not target.is_file():",
             'raise ModelConfigError("MODEL_CODEX_UNREADABLE") from None',
+            "if target.stat().st_size > MAX_CONFIG_BYTES:",
+            'raise ModelConfigError("MODEL_CODEX_TOO_LARGE")',
             "if tomllib is None:",
             'with target.open("rb") as handle:',
-            "except tomllib.TOMLDecodeError:",
+            "except (tomllib.TOMLDecodeError, UnicodeError, RecursionError):",
             "return profile_from_mapping(data)",
         ),
         module,
         MODULE,
     )
-    # profile：模型与 provider → 端点 → 协议归一化 → 凭据与档位。
+    # profile：模型与 provider → 端点 → 协议归一化 → 凭据类型 → 凭据与档位。
     checked += _ordered(
         (
             'provider_id = str(data.get("model_provider") or "").strip()',
             'base_url = str(entry.get("base_url") or "").strip(" \\t\\n\\r\\v\\f")',
             'wire_api = wire_api.strip().lower() or "responses"',
-            "bearer_token=Secret(str(token).strip()) if token else None,",
+            'raise ModelConfigError("MODEL_CODEX_TOKEN_INVALID")',
+            "bearer_token=Secret(token.strip()) if token else None,",
         ),
         module,
         MODULE,
