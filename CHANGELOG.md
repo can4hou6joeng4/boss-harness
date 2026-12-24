@@ -1,7 +1,8 @@
-## 0.2.0-rc.1497 - 2026-12-24
+## 0.2.0-rc.1498 - 2026-12-24
 
+- CPUI 原生工作台第六阶段（[Issue #5135](https://github.com/can4hou6joeng4/boss-harness/issues/5135)）：加入当前会话的只读队列面板，通过 `queue/list` 展示受限条目、状态与计数；只投影条目 ID、类型、状态、受限正文和截断标记。`queue/updated` 仅触发当前会话的合并刷新，结果按连接代际、会话和请求标记过滤，切换会话或重连时清理旧状态。队列内容不提供编辑、重试、撤回、steering 或发送操作；Electron 仍是默认完整桌面入口，审批、队列写操作和平台登录继续留在 Electron。
 - CPUI 原生工作台第五阶段（[Issue #5133](https://github.com/can4hou6joeng4/boss-harness/issues/5133)）：接入 `turn/started`、`turn/completed`、`session/error` 与 `thread/updated` 的只读状态投影。只接受 JSON-RPC 2.0 notification envelope 和受限 thread/turn 标识；错误通知只投影固定状态，不读取或回显服务端 message/code。事件按连接代际、线程与回合过滤，同回合终态粘滞，队列按线程合并并有界；`thread/updated` 仍触发列表刷新。CPUI 在会话列表与详情标题显示固定状态标签；重连清空旧状态，会话列表刷新清理已删除线程。窄窗列表缩短并精简标题，Ready 状态隐藏不适用的重连按钮。Electron 仍是默认完整桌面入口，不迁移发送、审批、steering、interrupt、队列写操作或平台登录。
-- 源码候选为 npm `0.2.0-rc.1497`、Python `0.2.0rc1497`。候选记录不代表已发布。
+- 源码候选为 npm `0.2.0-rc.1498`、Python `0.2.0rc1498`。候选记录不代表已发布。
 
 - CPUI 原生桌面迁移第一阶段（[Issue #5121](https://github.com/can4hou6joeng4/boss-harness/issues/5121)）：新增 `native/desktop` Rust/CPUI 宿主，以无 shell 的 Python 子进程接入现有 JSON-RPC stdio 协议；首屏展示只读会话标题并支持刷新前 30 条，Electron 仍是默认桌面入口。帧大小、帧队列与 stderr 读取均有界；握手拒绝不匹配协议帧并声明 `bidirectionalRequests: false`，服务端请求路由、审批与平台登录尚未迁移，登录继续由 Electron 隔离浏览器承载。新增原生开发、检查与构建命令，并加入 Rust 单元测试 CI。
 - 原生工作台第二阶段垂直切片（[Issue #5124](https://github.com/can4hou6joeng4/boss-harness/issues/5124)）：CPUI 会话列表现在可聚焦选择，读取并展示 `thread/read` 的受限只读历史，不调用恢复、消息发送、工具或审批方法。stdout reader 分流 JSON-RPC 响应与已知 thread 通知；请求响应仍按 id 严格匹配，未知通知忽略，通知与 worker 命令队列有界，等待 RPC 响应时持续排空通知。会话摘要只投影 id、标题和条目类型 / 短文本，不带 cwd、工具参数、结果引用或审批字段；读响应限制 1 MiB、80 条、每条 1,200 字符、总计 32,000 字符，超出时明确标注省略。
