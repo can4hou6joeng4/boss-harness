@@ -96,7 +96,7 @@ BOSS_HARNESS_DIR="$trial_dir/state" .venv/bin/boss-harness --check --provider no
 BOSS_HARNESS_USER_DATA_DIR="$trial_dir/desktop" BOSS_HARNESS_DIR="$trial_dir/state" BOSS_HARNESS_PROVIDER=none npm run dev
 ```
 
-CPUI 原生桌面目前处于迁移第一阶段，仅作为开发预览，尚未替代 Electron 默认入口。安装 Rust 1.89+ 后，可在仓库根目录运行 `npm run dev:native` 查看原生窗口与只读会话列表；能力与边界见[迁移说明](docs/NATIVE_DESKTOP.md)。
+CPUI 原生桌面目前处于分阶段迁移预览，尚未替代 Electron 默认入口。安装 Rust 1.89+ 后，可在仓库根目录运行 `npm run dev:native` 查看原生窗口、会话列表与只读详情；能力与边界见[迁移说明](docs/NATIVE_DESKTOP.md)。
 
 在同一终端执行自检与启动，首次验证使用同一个临时内核状态目录。`BOSS_HARNESS_DIR` 只作用于内核会话和附件等状态；`BOSS_HARNESS_USER_DATA_DIR` 必须指向已存在、可读写的绝对目录，本示例使用新建的空桌面配置目录，使窗口状态、模型配置与 Chromium 存储都只写入该目录，不读取或迁移日常配置。未设置或为空时仍使用正常桌面配置。退出桌面后，后续启动可省略这两个目录覆盖，恢复平时的状态路径；复用非空验证目录时会沿用其中已有的模型与界面设置。
 

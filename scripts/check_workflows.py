@@ -65,6 +65,17 @@ DEPENDENCY_REVIEW_FIRST_PARTY_PURL_EXCLUSIONS = (
 )
 THIRD_PARTY_NOTICES_PATH = "native/desktop/THIRD_PARTY_NOTICES.md"
 THIRD_PARTY_NOTICES_REQUIRED_TEXT = (
+    "## CPUI 0.4.3 — Apache-2.0",
+    "Copyright 2026 Chenyme and DEEIX AI",
+    "The rendering layer (crates/cpui-render) is derived from",
+    "The license does not grant permission to use the CPUI name or logo",
+    "## CPUI 0.4.3 — Apache-2.0 license text",
+    "Apache License",
+    "Version 2.0, January 2004",
+    "You must cause any modified files to carry prominent notices",
+    "If the Work includes a \"NOTICE\" text file",
+    "Copyright 2026 Chenyme and DEEIX AI",
+    "http://www.apache.org/licenses/LICENSE-2.0",
     "## arrayref 0.3.9 — BSD-2-Clause",
     "Copyright (c) 2015 David Roundy",
     "Redistribution and use in source and binary forms",
