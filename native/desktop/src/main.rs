@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use cpui::{App, AppControl, Options, Ui, Waker, Window};
+use cpui::{App, AppControl, Options, Style, Ui, Waker, Window};
 use serde_json::{Value, json};
 
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -29,6 +29,39 @@ enum ConnectionState {
     Ready { threads: Vec<ThreadRow> },
     Failed(String),
     Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayoutMode {
+    Narrow,
+    Wide,
+}
+
+fn layout_mode(width: f32) -> LayoutMode {
+    if width >= 700.0 {
+        LayoutMode::Wide
+    } else {
+        LayoutMode::Narrow
+    }
+}
+
+fn valid_display_text(value: &str, max_chars: usize, allow_empty: bool) -> bool {
+    (allow_empty || !value.is_empty())
+        && value.chars().count() <= max_chars
+        && value.chars().all(|character| {
+            !character.is_control()
+                && !(('\u{202a}'..='\u{202e}').contains(&character)
+                    || ('\u{2066}'..='\u{2069}').contains(&character))
+        })
+}
+
+fn accepts_event(
+    event_generation: u64,
+    current_generation: u64,
+    event_request: u64,
+    current_request: u64,
+) -> bool {
+    event_generation == current_generation && event_request == current_request
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,24 +114,35 @@ enum WorkerCommand {
     SetWaker(Waker),
     Reconnect,
     RefreshThreads,
-    ReadThread(String),
+    ReadThread {
+        thread_id: String,
+        request_id: u64,
+    },
     LoadThreadPage {
         thread_id: String,
         snapshot_id: String,
         cursor: String,
+        request_id: u64,
     },
     Shutdown,
 }
 
 enum UiEvent {
-    State(ConnectionState),
+    State {
+        generation: u64,
+        state: ConnectionState,
+    },
     ThreadDetail {
+        generation: u64,
         thread_id: String,
+        request_id: u64,
         result: Result<ThreadDetail, String>,
     },
     ThreadPage {
+        generation: u64,
         thread_id: String,
         snapshot_id: String,
+        request_id: u64,
         result: Result<ThreadPage, String>,
     },
 }
@@ -393,17 +437,21 @@ fn parse_thread_rows(response: &Value) -> Result<Vec<ThreadRow>, String> {
     if rows.len() > 30 {
         return Err("Harness thread/list 响应超过请求数量".into());
     }
+    let mut ids = std::collections::HashSet::new();
     rows.iter()
         .map(|row| {
             let id = row
                 .get("id")
                 .and_then(Value::as_str)
-                .filter(|value| !value.is_empty() && value.len() <= 200)
+                .filter(|value| valid_display_text(value, 200, false))
                 .ok_or_else(|| "Harness thread/list 返回无效会话标识".to_owned())?;
+            if !ids.insert(id.to_owned()) {
+                return Err("Harness thread/list 返回重复会话标识".to_owned());
+            }
             let title = row
                 .get("title")
                 .and_then(Value::as_str)
-                .filter(|value| value.chars().count() <= 500)
+                .filter(|value| valid_display_text(value, 500, true))
                 .ok_or_else(|| "Harness thread/list 返回无效会话标题".to_owned())?;
             Ok(ThreadRow {
                 id: id.to_owned(),
@@ -421,12 +469,12 @@ fn parse_thread_header(response: &Value, requested_id: &str) -> Result<String, S
     let id = thread
         .get("id")
         .and_then(Value::as_str)
-        .filter(|value| *value == requested_id && value.len() <= 200)
+        .filter(|value| *value == requested_id && valid_display_text(value, 200, false))
         .ok_or_else(|| "Harness thread/read 返回的会话标识不匹配".to_owned())?;
     let title = thread
         .get("title")
         .and_then(Value::as_str)
-        .filter(|value| value.chars().count() <= 500)
+        .filter(|value| valid_display_text(value, 500, true))
         .ok_or_else(|| "Harness thread/read 返回无效会话标题".to_owned())?;
     let _ = id;
     Ok(title.to_owned())
@@ -499,7 +547,7 @@ fn parse_thread_page(response: &Value, requested_id: &str) -> Result<ThreadPage,
         let id = item
             .get("id")
             .and_then(Value::as_str)
-            .filter(|value| !value.is_empty() && value.chars().count() <= 200)
+            .filter(|value| valid_display_text(value, 200, false))
             .ok_or_else(|| "Harness thread/items/list 返回无效条目标识".to_owned())?;
         if !ids.insert(id.to_owned()) {
             return Err("Harness thread/items/list 返回重复条目".into());
@@ -783,6 +831,7 @@ fn drain_stderr(mut stderr: impl Read) {
 fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut process: Option<HarnessProcess> = None;
     let mut waker: Option<Waker> = None;
+    let mut generation = 0_u64;
     loop {
         let command = match commands.recv_timeout(Duration::from_millis(100)) {
             Ok(command) => command,
@@ -791,18 +840,26 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     match child.drain_notifications() {
                         Ok(true) => match child.list_threads() {
                             Ok(threads) => {
-                                let _ =
-                                    events.send(UiEvent::State(ConnectionState::Ready { threads }));
+                                let _ = events.send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Ready { threads },
+                                });
                             }
                             Err(error) => {
                                 process.take();
-                                let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                                let _ = events.send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Failed(error),
+                                });
                             }
                         },
                         Ok(false) => {}
                         Err(error) => {
                             process.take();
-                            let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
                         }
                     }
                     if let Some(waker) = &waker {
@@ -816,10 +873,14 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
         match command {
             WorkerCommand::SetWaker(value) => waker = Some(value),
             WorkerCommand::Reconnect => {
+                generation = generation.wrapping_add(1);
                 if let Some(mut old) = process.take() {
                     old.stop();
                 }
-                let _ = events.send(UiEvent::State(ConnectionState::Starting));
+                let _ = events.send(UiEvent::State {
+                    generation,
+                    state: ConnectionState::Starting,
+                });
                 if let Some(waker) = &waker {
                     waker.wake();
                 }
@@ -830,11 +891,17 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     .and_then(|()| process.as_mut().expect("created process").connect());
                 match result {
                     Ok(threads) => {
-                        let _ = events.send(UiEvent::State(ConnectionState::Ready { threads }));
+                        let _ = events.send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Ready { threads },
+                        });
                     }
                     Err(error) => {
                         process.take();
-                        let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                        let _ = events.send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
                     }
                 }
                 if let Some(waker) = &waker {
@@ -845,18 +912,27 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 if let Some(mut child) = process.take() {
                     child.stop();
                 }
-                let _ = events.send(UiEvent::State(ConnectionState::Stopped));
+                let _ = events.send(UiEvent::State {
+                    generation,
+                    state: ConnectionState::Stopped,
+                });
                 break;
             }
             WorkerCommand::RefreshThreads => {
                 if let Some(child) = process.as_mut() {
                     match child.list_threads() {
                         Ok(threads) => {
-                            let _ = events.send(UiEvent::State(ConnectionState::Ready { threads }));
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Ready { threads },
+                            });
                         }
                         Err(error) => {
                             process.take();
-                            let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
                         }
                     }
                     if let Some(waker) = &waker {
@@ -864,25 +940,41 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
-            WorkerCommand::ReadThread(thread_id) => {
+            WorkerCommand::ReadThread {
+                thread_id,
+                request_id,
+            } => {
                 if let Some(child) = process.as_mut() {
                     let result = child.read_thread(&thread_id);
-                    let _ = events.send(UiEvent::ThreadDetail { thread_id, result });
+                    let _ = events.send(UiEvent::ThreadDetail {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
                     match child.drain_notifications() {
                         Ok(true) => match child.list_threads() {
                             Ok(threads) => {
-                                let _ =
-                                    events.send(UiEvent::State(ConnectionState::Ready { threads }));
+                                let _ = events.send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Ready { threads },
+                                });
                             }
                             Err(error) => {
                                 process.take();
-                                let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                                let _ = events.send(UiEvent::State {
+                                    generation,
+                                    state: ConnectionState::Failed(error),
+                                });
                             }
                         },
                         Ok(false) => {}
                         Err(error) => {
                             process.take();
-                            let _ = events.send(UiEvent::State(ConnectionState::Failed(error)));
+                            let _ = events.send(UiEvent::State {
+                                generation,
+                                state: ConnectionState::Failed(error),
+                            });
                         }
                     }
                     if let Some(waker) = &waker {
@@ -894,12 +986,15 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 thread_id,
                 snapshot_id,
                 cursor,
+                request_id,
             } => {
                 if let Some(child) = process.as_mut() {
                     let result = child.read_thread_page(&thread_id, &snapshot_id, Some(&cursor));
                     let _ = events.send(UiEvent::ThreadPage {
+                        generation,
                         thread_id,
                         snapshot_id,
+                        request_id,
                         result,
                     });
                     if let Some(waker) = &waker {
@@ -911,6 +1006,95 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     }
 }
 
+fn render_thread_list(
+    ui: &mut Ui<'_>,
+    threads: &[ThreadRow],
+    selected_thread: Option<&str>,
+    selected: &mut Option<String>,
+) {
+    ui.list(threads.len())
+        .h_fill()
+        .row_key(|row| threads[row].id.clone())
+        .show(|ui, row| {
+            let thread = &threads[row];
+            ui.key(thread.id.clone(), |ui| {
+                let label = format!("{}  ·  {}", thread.title, thread.id);
+                let button = ui.button(label);
+                let button = if selected_thread == Some(thread.id.as_str()) {
+                    button.primary()
+                } else {
+                    button
+                };
+                if button
+                    .aria_label(format!("打开会话 {}", thread.title))
+                    .clicked()
+                {
+                    *selected = Some(thread.id.clone());
+                }
+            });
+        });
+}
+
+fn render_detail(
+    ui: &mut Ui<'_>,
+    detail_state: &DetailState,
+    load_more: &mut Option<(String, String, String)>,
+) {
+    match detail_state {
+        DetailState::Idle => {
+            ui.text("选择会话查看只读历史");
+        }
+        DetailState::Loading => {
+            ui.row().gap(8).children(|ui| {
+                ui.spinner();
+                ui.text("正在读取会话…");
+            });
+        }
+        DetailState::Failed(message) => {
+            ui.alert(message).danger().title("读取会话失败");
+        }
+        DetailState::Loaded {
+            detail,
+            loading_more,
+            error,
+        } => {
+            ui.heading(&detail.title);
+            ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                if detail.items.is_empty() {
+                    ui.text("此会话暂无可显示条目");
+                }
+                for item in &detail.items {
+                    ui.key(item.id.clone(), |ui| {
+                        ui.text(&item.label);
+                        ui.text(&item.text);
+                    });
+                }
+                if detail.truncated {
+                    ui.text("较早或较长的内容已省略");
+                }
+                if let Some(message) = error {
+                    ui.alert(message).danger().title("读取部分历史失败");
+                }
+                if let Some(cursor) = &detail.next_cursor {
+                    if ui
+                        .button("加载更多")
+                        .aria_label("加载更多会话历史")
+                        .loading(*loading_more)
+                        .clicked()
+                        && !*loading_more
+                    {
+                        *load_more = Some((
+                            detail.id.clone(),
+                            detail.snapshot_id.clone(),
+                            cursor.clone(),
+                        ));
+                    }
+                }
+            });
+        }
+    }
+}
+
 struct NativeApp {
     state: ConnectionState,
     commands: SyncSender<WorkerCommand>,
@@ -918,6 +1102,8 @@ struct NativeApp {
     initialized: bool,
     selected_thread: Option<String>,
     detail: DetailState,
+    generation: u64,
+    request_id: u64,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -936,6 +1122,8 @@ impl NativeApp {
             initialized: false,
             selected_thread: None,
             detail: DetailState::Idle,
+            generation: 0,
+            request_id: 0,
             worker: Some(worker),
         }
     }
@@ -950,7 +1138,21 @@ impl App for NativeApp {
         }
         while let Ok(event) = self.events.try_recv() {
             match event {
-                UiEvent::State(state) => {
+                UiEvent::State { generation, state } => {
+                    if generation < self.generation {
+                        continue;
+                    }
+                    self.generation = generation;
+                    if matches!(
+                        state,
+                        ConnectionState::Starting
+                            | ConnectionState::Failed(_)
+                            | ConnectionState::Stopped
+                    ) {
+                        self.request_id = self.request_id.wrapping_add(1);
+                        self.selected_thread = None;
+                        self.detail = DetailState::Idle;
+                    }
                     let selection_missing = match (&self.selected_thread, &state) {
                         (Some(selected), ConnectionState::Ready { threads }) => {
                             !threads.iter().any(|thread| &thread.id == selected)
@@ -958,13 +1160,21 @@ impl App for NativeApp {
                         _ => false,
                     };
                     if selection_missing {
+                        self.request_id = self.request_id.wrapping_add(1);
                         self.selected_thread = None;
                         self.detail = DetailState::Idle;
                     }
                     self.state = state;
                 }
-                UiEvent::ThreadDetail { thread_id, result } => {
-                    if self.selected_thread.as_deref() == Some(&thread_id) {
+                UiEvent::ThreadDetail {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if accepts_event(generation, self.generation, request_id, self.request_id)
+                        && self.selected_thread.as_deref() == Some(&thread_id)
+                    {
                         self.detail = match result {
                             Ok(detail) => DetailState::Loaded {
                                 detail,
@@ -976,11 +1186,15 @@ impl App for NativeApp {
                     }
                 }
                 UiEvent::ThreadPage {
+                    generation,
                     thread_id,
                     snapshot_id,
+                    request_id,
                     result,
                 } => {
-                    if self.selected_thread.as_deref() != Some(&thread_id) {
+                    if !accepts_event(generation, self.generation, request_id, self.request_id)
+                        || self.selected_thread.as_deref() != Some(&thread_id)
+                    {
                         continue;
                     }
                     if let DetailState::Loaded {
@@ -1012,98 +1226,84 @@ impl App for NativeApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let mut selected = None;
         let mut load_more = None;
-        ui.column().p(28).gap(12).children(|ui| {
+        let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
+        ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
             ui.text("CPUI 原生桌面工作台");
             ui.separator();
             match &self.state {
                 ConnectionState::Starting => {
-                    ui.text("正在连接 Python Harness…");
+                    ui.row().gap(8).children(|ui| {
+                        ui.spinner();
+                        ui.text("正在连接 Python Harness…");
+                    });
                 }
                 ConnectionState::Ready { threads } => {
                     ui.text(format!("Harness 已连接 · {} 个会话", threads.len()));
-                    if ui.button("刷新会话").clicked() {
+                    if ui.button("刷新会话").aria_label("刷新会话列表").clicked() {
                         let _ = self.commands.try_send(WorkerCommand::RefreshThreads);
                     }
                     if threads.is_empty() {
                         ui.text("暂无会话");
                     } else {
-                        ui.scroll().w_fill().h(130).gap(4).children(|ui| {
-                            for thread in threads {
-                                let label = format!("{}  ·  {}", thread.title, thread.id);
-                                if ui.button(label).clicked() {
-                                    selected = Some(thread.id.clone());
-                                }
-                            }
+                        if wide {
+                            ui.row().w_fill().h_fill().gap(12).children(|ui| {
+                                ui.column().w(260).h_fill().gap(6).children(|ui| {
+                                    render_thread_list(
+                                        ui,
+                                        threads,
+                                        self.selected_thread.as_deref(),
+                                        &mut selected,
+                                    );
+                                });
+                                ui.column().w_fill().h_fill().gap(8).children(|ui| {
+                                    render_detail(ui, &self.detail, &mut load_more);
+                                });
+                            });
+                        } else {
+                            ui.column().w_fill().h_fill().gap(8).children(|ui| {
+                                ui.container(Style::column().w_fill().h(150))
+                                    .children(|ui| {
+                                        render_thread_list(
+                                            ui,
+                                            threads,
+                                            self.selected_thread.as_deref(),
+                                            &mut selected,
+                                        );
+                                    });
+                                render_detail(ui, &self.detail, &mut load_more);
+                            });
+                        }
+                    }
+                    if threads.is_empty() {
+                        ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                            render_detail(ui, &self.detail, &mut load_more);
                         });
                     }
-                    ui.scroll()
-                        .w_fill()
-                        .h(180)
-                        .gap(8)
-                        .children(|ui| match &self.detail {
-                            DetailState::Idle => {
-                                ui.text("选择会话查看只读历史");
-                            }
-                            DetailState::Loading => {
-                                ui.text("正在读取会话…");
-                            }
-                            DetailState::Failed(message) => {
-                                ui.text(message);
-                            }
-                            DetailState::Loaded {
-                                detail,
-                                loading_more,
-                                error,
-                            } => {
-                                ui.heading(&detail.title);
-                                if detail.items.is_empty() {
-                                    ui.text("此会话暂无可显示条目");
-                                }
-                                for item in &detail.items {
-                                    ui.text(&item.label);
-                                    ui.text(&item.text);
-                                }
-                                if detail.truncated {
-                                    ui.text("较早或较长的内容已省略");
-                                }
-                                if let Some(message) = error {
-                                    ui.text(message);
-                                }
-                                if let Some(cursor) = &detail.next_cursor {
-                                    if ui
-                                        .button(if *loading_more {
-                                            "正在加载…"
-                                        } else {
-                                            "加载更多"
-                                        })
-                                        .clicked()
-                                        && !*loading_more
-                                    {
-                                        load_more = Some((
-                                            detail.id.clone(),
-                                            detail.snapshot_id.clone(),
-                                            cursor.clone(),
-                                        ));
-                                    }
-                                }
-                            }
-                        });
                 }
                 ConnectionState::Failed(message) => {
-                    ui.text(message);
+                    ui.alert(message).danger().title("Harness 连接失败");
                 }
                 ConnectionState::Stopped => {
                     ui.text("Harness 已停止");
                 }
             }
-            if ui.button("重新连接").clicked() {
+            if ui
+                .button("重新连接")
+                .aria_label("重新连接 Harness")
+                .clicked()
+            {
                 let _ = self.commands.try_send(WorkerCommand::Reconnect);
             }
         });
         if let Some(thread_id) = selected {
+            self.request_id = self.request_id.wrapping_add(1);
+            let request_id = self.request_id;
             self.selected_thread = Some(thread_id.clone());
-            self.detail = match self.commands.try_send(WorkerCommand::ReadThread(thread_id)) {
+            self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
+                thread_id,
+                request_id,
+            }) {
                 Ok(()) => DetailState::Loading,
                 Err(mpsc::TrySendError::Full(_)) => {
                     DetailState::Failed("读取队列繁忙，请稍后重试".into())
@@ -1114,11 +1314,13 @@ impl App for NativeApp {
             };
         }
         if let Some((thread_id, snapshot_id, cursor)) = load_more {
+            let request_id = self.request_id;
             if let DetailState::Loaded { loading_more, .. } = &mut self.detail {
                 *loading_more = match self.commands.try_send(WorkerCommand::LoadThreadPage {
                     thread_id,
                     snapshot_id,
                     cursor,
+                    request_id,
                 }) {
                     Ok(()) => true,
                     Err(_) => false,
@@ -1238,6 +1440,43 @@ mod tests {
             )
             .is_err()
         );
+        assert!(
+            parse_thread_rows(&json!({"threads":[
+                {"id":"thread-1","title":"one"}, {"id":"thread-1","title":"duplicate"}
+            ]}))
+            .is_err()
+        );
+        assert!(
+            parse_thread_rows(&json!({"threads":[{"id":"thread\n1","title":"title"}]})).is_err()
+        );
+        assert!(
+            parse_thread_rows(&json!({"threads":[{"id":"thread-1","title":"bad\u{202e}title"}]}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn layout_mode_switches_at_wide_breakpoint() {
+        assert_eq!(layout_mode(560.0), LayoutMode::Narrow);
+        assert_eq!(layout_mode(699.9), LayoutMode::Narrow);
+        assert_eq!(layout_mode(700.0), LayoutMode::Wide);
+        assert_eq!(layout_mode(920.0), LayoutMode::Wide);
+    }
+
+    #[test]
+    fn display_text_rejects_controls_and_direction_overrides() {
+        assert!(valid_display_text("Backend", 200, false));
+        assert!(!valid_display_text("Backend\nRole", 200, false));
+        assert!(!valid_display_text("Backend\u{202a}Role", 200, false));
+        assert!(!valid_display_text("", 200, false));
+        assert!(valid_display_text("", 200, true));
+    }
+
+    #[test]
+    fn stale_connection_or_request_events_are_rejected() {
+        assert!(accepts_event(4, 4, 9, 9));
+        assert!(!accepts_event(3, 4, 9, 9));
+        assert!(!accepts_event(4, 4, 8, 9));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 ## Current preview capabilities
 
-The native desktop migration is an incremental preview. Stage 1 provides the CPUI host, a bounded session list, and reconnect. Stage 2 adds focused selection and a bounded, read-only history projection. Stage 3 adds snapshot-backed pagination for long read-only sessions. Electron remains the default desktop entry point.
+The native desktop migration is an incremental preview. Stage 1 provides the CPUI host, a bounded session list, and reconnect. Stage 2 adds focused selection and a bounded, read-only history projection. Stage 3 adds snapshot-backed pagination for long read-only sessions. Stage 4 adds responsive layout, stable session focus, and connection-generation guards. Electron remains the default desktop entry point.
 
 `native/desktop` is the CPUI-based Rust host introduced for the native desktop migration in Issue #5121. It starts the existing Python Harness as a child process and uses the existing JSON-RPC 0.2.0 stdio protocol.
 
