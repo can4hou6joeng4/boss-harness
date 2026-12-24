@@ -95,6 +95,8 @@ REPAIR_FRAGMENTS = (
 )
 RECOVERY_FRAGMENTS = (
     "moved_failed = False",
+    "rollback_errors: list[str] = []",
+    "stranded: list[str] = []",
     "if rebuilding:",
     'failed = backup / "failed-candidate"',
     "ensure_private_directory(failed)",
@@ -102,10 +104,22 @@ RECOVERY_FRAGMENTS = (
     "os.replace(source, failed / name)",
     "moved_failed = True",
     "for name in moved:",
-    "os.replace(backup / name, root / name)",
+    "target = root / name",
+    # 回滚先核对根目录是否已有同名新文件，存在则改名为冲突副本，避免静默覆盖。
+    "target.lstat()",
+    'os.replace(target, root / (".conflict-" + uuid.uuid4().hex[:8] + "-" + name))',
+    "os.replace(backup / name, target)",
+    # 单步失败不中断其余回滚：记录错误与滞留文件，结束后聚合上报。
+    "except Exception as rollback_exc:",
+    'rollback_errors.append(name + ": " + str(rollback_exc))',
+    "stranded.append(name)",
     # 失败路径同样先同步新候选目录与备份，最后同步状态根目录，再沿原异常上报。
     "if moved_failed:\n            _fsync_directory(failed)\n        _fsync_directory(backup)\n"
-    "        _fsync_directory(root)\n        raise",
+    "        _fsync_directory(root)\n        if rollback_errors:",
+    "raise RuntimeError(",
+    '"；滞留备份目录: " + ", ".join(stranded)',
+    ") from original",
+    "raise",
     "finally:\n        owner.close()",
 )
 DOC_FRAGMENTS = (
@@ -246,6 +260,82 @@ def _behavior_checks() -> int:
                       "重建后失败日志保持不变")
         _expect_value(sorted(path.name for path in (late_backup / "failed-candidate").iterdir()),
                       ["state.sqlite3"], "重建后失败保留新候选")
+
+        # F2：回滚时根目录已被外部写入器生成新 -wal/-shm，验证不静默覆盖。
+        class _ConflictOnRollback(SessionStore):
+            """模拟回滚阶段外部写入器在根目录生成新 -wal/-shm。"""
+            def latest_event_cursor(self) -> str:
+                raise RuntimeError("模拟重建后失败")
+
+        conflict = base / "conflict"
+        conflict_thread, conflict_log, conflict_before, _ = _seed_state(conflict)
+        
+        # 追踪回滚阶段：从 backup 搬回第一个文件时注入冲突文件
+        original_replace = os.replace
+        rollback_started = []
+        def _inject_conflict_replace(src, dst):
+            src_str = str(src)
+            # 检测回滚阶段：从 repairs/backup 到根目录
+            if "/repairs/" in src_str and not rollback_started:
+                rollback_started.append(True)
+                # 在回滚开始前注入冲突文件
+                root_dir = Path(dst).parent
+                (root_dir / "state.sqlite3-wal").write_bytes(b"new-wal-data")
+                (root_dir / "state.sqlite3-shm").write_bytes(b"new-shm-data")
+            original_replace(src, dst)
+
+        with patch.object(maintenance, "SessionStore", _ConflictOnRollback):
+            with patch("os.replace", _inject_conflict_replace):
+                _expect_failure(lambda: maintenance.repair_index(conflict),
+                                "模拟重建后失败", "重建后失败（带冲突回滚）")
+
+        conflict_backup = next((conflict / "repairs").iterdir())
+        # 根目录现在应该有冲突副本（.conflict-*）和原始备份文件
+        root_entries = sorted(entry.name for entry in conflict.iterdir()
+                              if entry.name.startswith(".conflict-"))
+        _expect_value(len(root_entries), 2, "根目录保留两个冲突副本（-wal 和 -shm）")
+        # 验证冲突副本内容是新数据（不丢失）
+        all_conflict_data = {(conflict / name).read_bytes() for name in root_entries}
+        _expect_value(all_conflict_data, {b"new-wal-data", b"new-shm-data"},
+                      "冲突副本包含重建期间新写入的数据")
+        # 根目录的 state.sqlite3-wal/shm 应该是原始备份恢复回来的
+        _expect_value({name: (conflict / name).read_bytes() for name in INDEX_FILES},
+                      conflict_before, "F2 回滚后根目录恢复原始备份文件")
+        _expect_value((conflict / "sessions" / f"{conflict_thread}.jsonl").read_bytes(), conflict_log,
+                      "F2 回滚后会话日志保持不变")
+
+        # F3：回滚单步失败时保留原始异常链并列出滞留文件。
+        stranded = base / "stranded"
+        stranded_thread, stranded_log, stranded_before, _ = _seed_state(stranded)
+        original_replace = os.replace
+        rollback_replace_count = [0]
+
+        def _failing_replace(src, dst):
+            # 识别回滚阶段：src 在 repairs backup 里
+            if "/repairs/" in str(src):
+                rollback_replace_count[0] += 1
+                # 让第一个回滚 replace 失败
+                if rollback_replace_count[0] == 1:
+                    raise OSError("模拟回滚失败")
+            original_replace(src, dst)
+
+        with patch.object(maintenance, "SessionStore", _LateFailure):
+            with patch("os.replace", _failing_replace):
+                try:
+                    maintenance.repair_index(stranded)
+                    raise ValueError("F3 测试应该失败但成功了")
+                except RuntimeError as error:
+                    # 验证原始异常链保留（__cause__ 指向原始 RuntimeError）
+                    _expect_value(isinstance(error.__cause__, RuntimeError), True,
+                                  "F3 原始异常经 __cause__ 保留")
+                    error_msg = str(error)
+                    # 验证错误消息包含原始错误、回滚失败和滞留文件
+                    _expect_value("模拟重建后失败" in error_msg, True,
+                                  "F3 错误消息包含原始失败原因")
+                    _expect_value("回滚失败" in error_msg, True,
+                                  "F3 错误消息包含回滚失败标记")
+                    _expect_value("滞留备份目录" in error_msg, True,
+                                  "F3 错误消息列出滞留文件")
 
         skipped = base / "skipped"
         (skipped / "sessions").mkdir(parents=True)
@@ -406,7 +496,7 @@ def _behavior_checks() -> int:
         finally:
             connection.close()
         _expect_value(locked_threads, [healthy["id"]], "锁定修复备份同步清理目标会话")
-    return 10
+    return 12  # 10 原有场景 + 2 新增（F2 冲突副本、F3 回滚失败聚合）
 
 
 def check_maintenance() -> int:

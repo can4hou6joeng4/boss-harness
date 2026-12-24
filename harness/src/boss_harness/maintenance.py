@@ -106,9 +106,11 @@ def repair_index(root: Path) -> dict:
         if skipped:
             summary["skipped"] = skipped
         return summary
-    except Exception:
+    except Exception as original:
         # Keep the failed candidate as well as the original database set.
         moved_failed = False
+        rollback_errors: list[str] = []
+        stranded: list[str] = []
         if rebuilding:
             failed = backup / "failed-candidate"
             ensure_private_directory(failed)
@@ -122,7 +124,23 @@ def repair_index(root: Path) -> dict:
                 os.replace(source, failed / name)
                 moved_failed = True
         for name in moved:
-            os.replace(backup / name, root / name)
+            target = root / name
+            try:
+                # 回滚前先核对根目录是否已有同名新文件：rebuilding 期间外部写入器
+                # 可能生成新的 -wal / -shm，无条件 os.replace 会静默覆盖并丢失新数据。
+                # 已存在则先改名为冲突副本保留，再从备份搬入原始文件（不删除原始记录）。
+                try:
+                    target.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    os.replace(target, root / (".conflict-" + uuid.uuid4().hex[:8] + "-" + name))
+                os.replace(backup / name, target)
+            except Exception as rollback_exc:
+                # 单步回滚失败不中断其余文件回滚：记录后继续，结束后聚合上报，避免
+                # 半途失败让用户只看到回滚异常而丢失原始失败线索与滞留文件位置。
+                rollback_errors.append(name + ": " + str(rollback_exc))
+                stranded.append(name)
         # 回滚也改变了目录项：先同步新候选目录与备份目录，最后同步状态根目录。
         # 与成功路径相同的顺序保证崩溃时最多留下重复副本，不会让根目录先看见
         # 已删除的库文件；同步失败继续沿用原异常路径上报。
@@ -130,6 +148,14 @@ def repair_index(root: Path) -> dict:
             _fsync_directory(failed)
         _fsync_directory(backup)
         _fsync_directory(root)
+        if rollback_errors:
+            # 回滚自身失败时保留原始失败原因（__cause__ 链），并列出仍滞留备份目录
+            # 的文件名，便于定位残留状态；正常回滚（无冲突或无失败）仍走裸 raise。
+            raise RuntimeError(
+                "索引修复失败且回滚不完整；原始错误: " + str(original)
+                + "；回滚失败: " + "; ".join(rollback_errors)
+                + "；滞留备份目录: " + ", ".join(stranded)
+            ) from original
         raise
     finally:
         owner.close()
