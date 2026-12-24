@@ -447,11 +447,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .workspace-skill-hint { font-size: 11px; color: var(--text-faint); }
 @media (max-width: 760px) { .workspace-skill-layout { grid-template-columns: minmax(0,1fr); } }
 .page-tool-empty, .page-empty-note { color: var(--text-faint); font-size: 12px; padding: 24px 0; line-height: 1.8; }
-.tool-list>div { padding: 13px 0; display: flex; align-items: flex-start; gap: 10px; border-bottom: 1px solid var(--border-color); }
-.tool-list>div>span { flex: 1; min-width: 0; }
-.tool-list strong { font: 12px var(--font-mono); overflow-wrap: anywhere; }
-.tool-list p { font-size: 11px; color: var(--text-faint); line-height: 1.7; margin-top: 4px; }
-.tool-list small { font-size: 10px; padding: 3px 7px; background: var(--panel-bg); border-radius: 5px; color: var(--text-muted); white-space: nowrap; }
 .notification-empty, .file-reference-detail { display: flex; flex-direction: column; align-items: center; gap: 15px; padding: 45px 25px 55px; color: var(--text-faint); text-align: center; }
 .notification-empty h3 { font-size: 15px; color: var(--text-main); font-weight: 500; }
 .notification-empty p, .file-reference-detail p { font-size: 12px; line-height: 1.8; }

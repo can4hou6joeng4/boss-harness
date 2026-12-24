@@ -4,11 +4,12 @@
 「技能与工具」页的「已连接工具」区域在读取失败或内核未声明工具时提供
 「重新读取」按钮。点击后状态进入「正在读取工具清单…」，按钮随错误 / 空
 列表提示一起移除，焦点从按钮退回页面根部；读取成功加载出工具时按钮不再
-出现，仍然失败或仍为空时按钮恢复可点击，焦点都不会回来。`WorkspacePages.tsx`
-在点击时记录回执，等 `toolCatalogState` 真正进入 `loading`、再回到终态后
-结算：按钮恢复可用时把焦点交回「重新读取」；成功加载出工具时把焦点交给
-「已连接工具」标题，便于继续浏览刷新后的列表；用户已移到别处时不抢占。
-`toolCatalogFocus.ts` 只表达判定本身；这里静态核对模块与接线，并用 Node
+出现，仍然失败或仍为空时按钮恢复可点击，焦点都不会回来。
+`ConnectedToolsSection.tsx` 在点击时记录回执，等 `state` 真正进入
+`loading`、再回到终态后结算：按钮恢复可用时把焦点交回「重新读取」；成功
+加载出工具时把焦点交给「已连接工具」标题，便于继续浏览刷新后的列表；用户
+已移到别处时不抢占。`toolCatalogFocus.ts` 只表达判定本身；`WorkspacePages.tsx`
+只负责传入 `onRefreshTools` 与工具清单。这里静态核对模块与接线，并用 Node
 加载真实纯函数试算。
 """
 
@@ -21,7 +22,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/toolCatalogFocus.ts"
-COMPONENT = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+COMPONENT = "apps/desktop/src/renderer/src/components/ConnectedToolsSection.tsx"
+PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 DATA_FRAGMENTS = (
@@ -35,24 +37,38 @@ DATA_FRAGMENTS = (
 
 COMPONENT_FRAGMENTS = (
     'import { shouldFocusToolCatalogTarget } from "../data/toolCatalogFocus";',
-    "/** 工具目录回执：读取期间按钮随提示移除，结束后把焦点交回按钮或区域标题。 */",
-    'const toolFocus = useRef<"wait" | "loading" | null>(null);',
-    "const toolRefresh = useRef<HTMLButtonElement>(null);",
-    "const toolHeading = useRef<HTMLHeadingElement>(null);",
-    'if (toolCatalogState === "loading") { toolFocus.current = "loading"; return; }',
+    'export function ConnectedToolsSection({ tools, state, error = "", preview = false, onRefresh, headingRef }: ConnectedToolsSectionProps) {',
+    "const heading = useRef<HTMLHeadingElement>(null);",
+    "const refresh = useRef<HTMLButtonElement>(null);",
+    'const restoreFocus = useRef<"wait" | "loading" | null>(null);',
+    "const pending = restoreFocus.current;",
+    'if (state === "loading") { restoreFocus.current = "loading"; return; }',
     'if (pending !== "loading") return;',
-    "toolFocus.current = null;",
-    "const onTrigger = active === toolRefresh.current || (active instanceof HTMLElement && active.dataset.toolCatalogRefresh !== undefined);",
+    "restoreFocus.current = null;",
+    "const active = document.activeElement;",
+    "const onTrigger = active === refresh.current || (active instanceof HTMLElement && active.dataset.toolCatalogRefresh !== undefined);",
+    "const button = refresh.current;",
+    "if (button !== null && !button.disabled) {",
     "if (!shouldFocusToolCatalogTarget(true, idle, onTrigger)) return;",
     "button.focus();",
     "if (tools.length === 0) return;",
-    "if (!shouldFocusToolCatalogTarget(heading !== null, idle, onTrigger)) return;",
-    "heading?.focus();",
-    "}, [toolCatalogState, tools.length, preview, page]);",
-    'toolFocus.current = "wait";',
+    "if (!shouldFocusToolCatalogTarget(heading.current !== null, idle, onTrigger)) return;",
+    "heading.current?.focus();",
+    "}, [state, tools.length]);",
+    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
+    "{refreshAvailable && <button",
     "data-tool-catalog-refresh",
-    "onRefreshTools?.();",
-    "ref={toolHeading} tabIndex={-1}",
+    "ref={refresh}",
+    'onClick={() => { restoreFocus.current = "wait"; onRefresh?.(); }}',
+    "ref={setHeading}",
+    "tabIndex={-1}",
+    'id="connected-tools-heading"',
+    'aria-labelledby="connected-tools-heading"',
+)
+
+PAGES_FRAGMENTS = (
+    'import { ConnectedToolsSection } from "../components/ConnectedToolsSection";',
+    "<ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} />",
 )
 
 NODE_SCRIPT = r"""
@@ -100,24 +116,26 @@ def _reject(condition: bool, message: str) -> None:
 
 def _check_structure() -> int:
     component = _read(COMPONENT)
+    pages = _read(PAGES)
     count = _expect(DATA_FRAGMENTS, _read(TARGET), TARGET)
     count += _expect(COMPONENT_FRAGMENTS, component, COMPONENT)
+    count += _expect(PAGES_FRAGMENTS, pages, PAGES)
 
     count += _expect_order(
         component,
-        'toolFocus.current = "wait";',
-        "onRefreshTools?.();",
+        'restoreFocus.current = "wait";',
+        "onRefresh?.();",
         "重试时必须先记录回执，再发起读取",
     )
     count += _expect_order(
         component,
-        'if (toolCatalogState === "loading") { toolFocus.current = "loading"; return; }',
-        'if (pending !== "loading") return;\n    toolFocus.current = null;',
+        'if (state === "loading") { restoreFocus.current = "loading"; return; }',
+        'if (pending !== "loading") return;\n    restoreFocus.current = null;',
         "工具清单尚未真正进入读取态前必须等待，不能提前消费回执",
     )
     count += _expect_order(
         component,
-        "toolFocus.current = null;\n    const active = document.activeElement;",
+        "restoreFocus.current = null;\n    const active = document.activeElement;",
         "if (!shouldFocusToolCatalogTarget(true, idle, onTrigger)) return;",
         "回到终态后必须先判定再交还焦点",
     )
@@ -127,18 +145,19 @@ def _check_structure() -> int:
 def _check_reverse() -> None:
     data = _read(TARGET)
     component = _read(COMPONENT)
+    pages = _read(PAGES)
     for banned in ("document.", "window.", "Date.now", ".focus("):
         _reject(banned in data, f"{TARGET} 不应依赖 DOM 或时间：出现 {banned}")
     _reject(
-        component.count("data-tool-catalog-refresh") != 2,
-        "读取失败与空列表两个分支的「重新读取」都应带读取标记",
+        component.count("data-tool-catalog-refresh") != 1,
+        "「重新读取」按钮只能有一处读取标记",
     )
     _reject(
         component.count("shouldFocusToolCatalogTarget(") != 2,
         "按钮与区域标题两条路径各只能经由纯函数试算一次",
     )
     _reject(
-        component.count("toolFocus.current = null;") != 1,
+        component.count("restoreFocus.current = null;") != 1,
         "回执只能在终态结算时清除",
     )
     _reject(
@@ -152,6 +171,10 @@ def _check_reverse() -> None:
     _reject(
         "tabIndex={-1}" not in component,
         "工具清单加载成功后必须有可编程聚焦的区域标题",
+    )
+    _reject(
+        "shouldFocusToolCatalogTarget" in pages or "toolFocus" in pages or "data-tool-catalog-refresh" in pages,
+        "焦点回执必须留在 ConnectedToolsSection，不得在 WorkspacePages 重复实现",
     )
 
 
@@ -196,8 +219,8 @@ def _check_documentation() -> None:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog_focus.py")
     if "(#check_tool_catalog_focuspy)" not in docs:
         raise ValueError(f"{DOCS} 索引缺少 check_tool_catalog_focus.py 链接")
-    if "共 28 项结构、6 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog_focus.py 检查 28 项结构、6 项行为")
+    if "共 39 项结构、6 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog_focus.py 检查 39 项结构、6 项行为")
 
 
 def check_tool_catalog_focus() -> tuple[int, int]:

@@ -1,0 +1,107 @@
+.connected-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.page-section-title.connected-tools-heading {
+  margin-bottom: 0;
+}
+
+.connected-tools-heading:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 3px;
+}
+
+.connected-tools-status {
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 0 0 4px;
+  padding: 18px 0;
+}
+
+.connected-tools-status--with-tools {
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.connected-tools-status[data-tool-catalog-state="error"] {
+  color: var(--accent-error);
+}
+
+.connected-tools-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 10px;
+}
+
+.connected-tools-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--panel-bg);
+}
+
+.connected-tools-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.connected-tools-name {
+  min-width: 0;
+  color: var(--text-main);
+  font: 12px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.connected-tools-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.connected-tools-card-head .connected-tools-badge {
+  flex-shrink: 0;
+}
+
+.connected-tools-badge--readonly {
+  color: var(--accent-green);
+  border-color: color-mix(in srgb, var(--accent-green) 38%, var(--border-color));
+}
+
+.connected-tools-badge--guarded {
+  color: var(--accent-warning);
+  border-color: color-mix(in srgb, var(--accent-warning) 38%, var(--border-color));
+}
+
+.connected-tools-description {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.65;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.connected-tools-mode {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+@media (max-width: 699px) {
+  .connected-tools-head {
+    flex-wrap: wrap;
+  }
+}

@@ -42,7 +42,6 @@ import {
   type SkillDeleteResponse,
   type SkillWriteResponse,
   type SkillReadResponse,
-  type ToolDescriptor,
   type ToolListResponse,
   type ConnectionReport,
   type ConnectionTarget,
@@ -80,7 +79,7 @@ import { trackCursor } from "./cursorChain";
 import { summaryTurnOf, threadSummaryOf, uniqueThreadIds } from "./threadList";
 import { skillDescriptorOf, uniqueSkillIds } from "./skillCatalog";
 import { modelDescriptorOf, uniqueModelKeys } from "./modelCatalog";
-import { toolDescriptorOf, uniqueToolNames } from "./toolCatalog";
+import { toolListWithinLimit, toolSummaryOf, uniqueToolNames, type ToolSummary } from "./toolCatalog";
 import { connectionReportOf } from "./connectionReport";
 import { toolDurationMs } from "./toolTiming";
 import { toolOutcomeBadge } from "./toolOutcome";
@@ -662,14 +661,14 @@ export const deleteSkill = (id: string, expectedDigest: string): Promise<SkillDe
   contextRequest(ClientMethods.skillsDelete, { id, expectedDigest });
 
 /** 内核声明的工具清单。读取失败不吞掉：调用方要区分「没有工具」与「读取失败」。 */
-export async function listTools(): Promise<ToolDescriptor[]> {
+export async function listTools(): Promise<ToolSummary[]> {
   const api = bridge();
   if (!api) throw new Error("本地 Harness 未连接");
   const response = await api.request<ToolListResponse>(ClientMethods.toolList);
-  if (!response || !Array.isArray(response.tools)) throw new Error("工具清单响应无法识别");
-  const tools = response.tools.map(toolDescriptorOf);
+  if (!response || !toolListWithinLimit(response.tools)) throw new Error("工具清单响应无法识别");
+  const tools = response.tools.map(tool => toolSummaryOf(tool, true));
   if (tools.some(tool => tool === null)) throw new Error("工具清单包含无法识别的条目");
-  const known = tools as ToolDescriptor[];
+  const known = tools as ToolSummary[];
   if (!uniqueToolNames(known)) throw new Error("工具清单包含重复工具");
   return known;
 }
