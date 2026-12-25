@@ -54,6 +54,7 @@ import {
   type QuestionSubmissionState,
 } from "../data/questionCard";
 import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from "../data/findHighlight";
+import "../styles/user-bubble.css";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
 
@@ -944,7 +945,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             if (item.role === "user") {
               return (
                 <div className={"msg-row-user" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
-                  <div className="user-bubble">{item.content}</div>
+                  <div className="user-bubble user-bubble-surface">{item.content}</div>
                   {(() => {
                     const ids = turnSkillIdsFor(turnSkillIds, item.turnId);
                     if (!ids.length) return null;
