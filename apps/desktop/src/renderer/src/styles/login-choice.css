@@ -1,0 +1,114 @@
+.login-choice-surface {
+  border: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 4%, var(--cpui-background));
+  color: var(--cpui-foreground);
+}
+.login-choice-surface .login-choice-heading h3 {
+  color: var(--cpui-foreground);
+}
+.login-choice-surface .login-choice-close {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-choice-close:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+.login-choice-surface .login-choice-option {
+  color: var(--cpui-foreground);
+}
+.login-choice-surface .login-choice-option:is(.is-highlighted, :hover, :focus-visible) {
+  background: color-mix(in srgb, var(--cpui-foreground) 5%, transparent);
+}
+.login-choice-surface .login-option-number {
+  border: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 5%, transparent);
+  color: var(--cpui-muted);
+}
+.login-choice-surface .is-advancing .login-option-number {
+  background: var(--cpui-accent);
+  border-color: var(--cpui-accent);
+  color: var(--cpui-background);
+}
+.login-choice-surface .login-option-description {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-choice-recommendation {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-option-enter {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-choice-progress {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-choice-error {
+  color: var(--cpui-danger);
+}
+.login-choice-surface .login-choice-description {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-choice-capability {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-choice-details {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-status-symbol {
+  color: var(--cpui-muted);
+}
+.login-choice-surface.is-connected .login-status-symbol {
+  color: var(--cpui-success);
+}
+.login-choice-surface .login-options-trigger {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-options-trigger:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+.login-choice-surface :is(button, input):focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.login-choice-surface.is-status {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 4%, var(--cpui-background));
+}
+.login-choice-surface.is-error {
+  border-color: color-mix(in srgb, var(--cpui-danger) 35%, var(--cpui-border));
+}
+.login-choice-surface .login-choice-secondary {
+  color: var(--cpui-muted);
+}
+.login-choice-surface .login-choice-secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+.login-choice-surface .login-choice-submit {
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+}
+.login-choice-surface .login-choice-submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cpui-accent) 85%, var(--cpui-foreground));
+}
+.login-choice-surface .login-choice-submit:disabled {
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);
+  color: var(--cpui-muted);
+}
+@media (max-width: 640px) {
+  .login-choice-surface .login-choice-heading {
+    padding: var(--cpui-space-3) var(--cpui-space-2) var(--cpui-space-1) var(--cpui-space-3);
+  }
+  .login-choice-surface .login-choice-actions {
+    padding: var(--cpui-space-2) var(--cpui-space-3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-choice-surface,
+  .login-choice-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
