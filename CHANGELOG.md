@@ -1,3 +1,7 @@
+## 0.2.0-rc.1507 - 2026-12-25
+
+- CockpitModal（运行状态弹窗）CPUI 视觉（[Issue #5224](https://github.com/can4hou6joeng4/boss-harness/issues/5225)）：为运行状态弹窗增加限定作用域的 `cockpit.css`，使用 CPUI surface、border、focus 与 motion 令牌统一分区标签、刷新按钮、事实卡片与运行行；保留刷新与任务核对焦点回执、分区键盘导航、忙碌禁用与读取状态播报，不新增 IPC、RPC、网络、存储、凭据、审批或任务写操作逻辑。新增 `scripts/check_cockpit_visual.py`，覆盖 17 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_cockpit_visual.py`、`check_cockpit_refresh_focus.py`、`check_cockpit_tab_preference.py`、`check_task_check_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1506 - 2026-12-25
 
 - QueueDialogs（排队消息编辑、撤回与批量撤回弹窗）CPUI 视觉（[Issue #5217](https://github.com/can4hou6joeng4/boss-harness/issues/5218)）：为三个排队弹窗增加限定作用域的 `queue-dialogs.css`，使用 CPUI surface、border、focus 与 motion 令牌统一编辑表单、撤回预览、批量列表与操作按钮；保留保存与未保存关闭确认、单条与批量撤回回调、正文预览标记、忙碌禁用及危险按钮语义，不新增 IPC、RPC、网络、存储、凭据、审批或队列写操作逻辑。新增 `scripts/check_queue_dialogs_visual.py`，覆盖 23 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_queue_dialogs_visual.py`、`check_queue_edit_focus.py`、`check_queue_remove_focus.py`、`check_queue_batch_focus.py`、`check_queue_input_dialog_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
