@@ -1,3 +1,8 @@
+## 0.2.0-rc.1510 - 2026-12-25
+
+- 抽取资料库文件卡片与工具来源列表（[Issue #5162](https://github.com/can4hou6joeng4/boss-harness/issues/5162)）：新增纯展示 `WorkspaceLibrary.tsx`（`WorkspaceLibraryFiles`、`WorkspaceLibrarySources`）与 `workspace-library.css`；`WorkspacePages.tsx` 继续独占查询、筛选、空态、文件详情、`libraryVisit`、`useClipboardCopy` 与复制回调，保留文件打开、来源复制与来源作用域回执语义。文件卡片保留路径 key、类型 / 目录 / 增删行数 / 出现次数与 `onOpenFile`；来源列表保留 ref key、查询时间、回合短标识、复制回调与 `copyNote?.key` 按 `source:${source.ref}` 匹配的回执条件。资料库专属样式迁出 `replica.css`，宽窗双列、699px 及以下单列。新增 `check_workspace_library.py`（68 项结构、36 项行为）并接入检查清单与 `docs/TECHNICAL_REFERENCE.md`；`check_workspace_template_grid.py` 结构 47 → 45，`check_format_count.py` 结构 138 → 139。
+- 验证：`npm run typecheck`、`npm run build`、`check_workspace_library.py`（68/36）、`check_workspace_template_grid.py`（45/20）、`check_format_count.py`（139 项结构）、`check_workspace_empty_states.py`（174/72）、`check_library_files.py`（45/45）、`check_library_visit.py`（15/10）、`check_docs_links.py`、`check_source_coverage.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`check_versions.py` 与 `git diff --check` 通过；候选版本为 `0.2.0-rc.1510` / `0.2.0rc1510`，不代表已发布。
+
 ## 0.2.0-rc.1509 - 2026-12-25
 
 - 收紧工具摘要文本与权限展示（[Issue #5158](https://github.com/can4hou6joeng4/boss-harness/issues/5158)）：工具名称、描述和共用内核错误文案清理 Unicode 控制符与双向格式字符；`readOnly` 与 `requiresApproval` 冲突的条目 fail closed，驾驶舱与工具卡片优先显示逐次审批状态；新增回归守卫覆盖冲突标记、文本清洗、错误导出临时提取器与三态权限徽标。

@@ -75,9 +75,7 @@ STYLE_FRAGMENTS = (
     "@media (max-width: 699px) {\n  .skill-grid {\n    grid-template-columns: 1fr;\n  }\n}",
 )
 REPLICA_KEEP_FRAGMENTS = (
-    ".library-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; }",
     ".workspace-skill-row .skill-icon { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 10px; background: var(--panel-bg); margin-bottom: 0; color: var(--text-muted); }",
-    ".library-grid { grid-template-columns: 1fr; }",
 )
 SKILL_ROW_FRAGMENTS = (
     '<span className="skill-icon"><IconSparkles size={18} /></span>',
