@@ -47,11 +47,11 @@
   font-family: var(--font-mono);
   font-size: 11px;
 }
-.codex-diff-stat--add {
+.codex-diff-card .codex-diff-stat--add {
   color: var(--cpui-success);
   font-weight: 600;
 }
-.codex-diff-stat--del {
+.codex-diff-card .codex-diff-stat--del {
   color: var(--cpui-danger);
   font-weight: 600;
 }

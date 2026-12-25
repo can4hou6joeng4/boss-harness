@@ -48,7 +48,9 @@ def _check_structures(component: str, style: str) -> int:
         'transform: expanded ? "rotate(180deg)" : "none"',
     )
     count = sum(_expect(fragment in component, f"DiffCard 缺少 {fragment}") for fragment in fragments)
-    count += _expect(style.count(".codex-diff-card") >= 18, "DiffCard CSS 未保持完整作用域")
+    count += _expect(style.count(".codex-diff-card") >= 20, "DiffCard CSS 未保持完整作用域")
+    count += _expect(".codex-diff-card .codex-diff-stat--add" in style, "新增统计样式未限定 DiffCard 作用域")
+    count += _expect(".codex-diff-card .codex-diff-stat--del" in style, "删除统计样式未限定 DiffCard 作用域")
     count += _expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-focus-ring-width", "--cpui-focus-ring-color")), "CSS 未使用 CPUI surface/border/foreground/focus token")
     count += _expect("@media (max-width: 640px)" in style, "缺少窄窗布局")
     count += _expect("@media (prefers-reduced-motion: reduce)" in style, "缺少减少动效规则")
