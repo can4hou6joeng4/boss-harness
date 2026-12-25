@@ -45,7 +45,7 @@ DIALOG_FRAGMENTS = (
     "button?.focus();",
     "}, [isOpen, state.loading]);",
     'data-branch-refresh onClick={() => { refreshFocus.current = "wait"; onRefresh(); }}',
-    '<div className="dialog-form" ref={rootRef}>',
+    '<div className="dialog-form branch-dialog-form" ref={rootRef}>',
 )
 
 NODE_SCRIPT = r"""

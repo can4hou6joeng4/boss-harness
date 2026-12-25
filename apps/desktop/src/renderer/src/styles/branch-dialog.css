@@ -1,0 +1,169 @@
+.branch-dialog-surface .context-panel-owner {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.branch-dialog-surface .context-panel-owner code {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.branch-dialog-surface .context-panel-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.branch-dialog-surface .branch-block {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  color: var(--cpui-foreground);
+  background: color-mix(in srgb, var(--cpui-background) 12%, transparent);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.branch-dialog-surface .branch-error {
+  color: var(--cpui-danger);
+}
+.branch-dialog-surface .branch-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+}
+.branch-dialog-surface .branch-section-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+}
+.branch-dialog-surface .branch-section-heading span {
+  flex: 1;
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.branch-dialog-surface .branch-section-heading .secondary-button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  font-size: 11px;
+}
+.branch-dialog-surface .branch-section .rewind-points {
+  max-height: 28vh;
+}
+.branch-dialog-surface .branch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.branch-dialog-surface .branch-row.current {
+  border-color: var(--cpui-focus-ring-color);
+}
+.branch-dialog-surface .branch-row.selected {
+  background: var(--btn-ghost-hover);
+  border-color: var(--cpui-focus-ring-color);
+}
+.branch-dialog-surface .branch-row-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+}
+.branch-dialog-surface .branch-row-copy small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  overflow-wrap: anywhere;
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.branch-dialog-surface .branch-row-copy strong {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.branch-dialog-surface .branch-row .secondary-button {
+  flex: none;
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  font-size: 11px;
+}
+.branch-dialog-surface .branch-row .secondary-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.branch-dialog-surface .branch-row .secondary-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.branch-dialog-surface .branch-badge {
+  padding: 1px var(--cpui-space-2);
+  border: 1px solid color-mix(in srgb, var(--cpui-success) 40%, var(--cpui-border));
+  border-radius: var(--radius-sm);
+  color: var(--cpui-success);
+  font-size: 10px;
+  font-weight: 500;
+}
+.branch-dialog-surface .branch-badge.muted {
+  color: var(--cpui-muted);
+  border-color: var(--cpui-border);
+}
+.branch-dialog-surface .branch-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-focus-ring-color);
+  border-radius: var(--radius-md);
+}
+.branch-dialog-surface .branch-confirm-target {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+}
+.branch-dialog-surface .branch-summary-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+}
+.branch-dialog-surface .branch-summary-option input {
+  width: auto;
+}
+.branch-dialog-surface .branch-summary-cost {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.branch-dialog-surface .branch-confirm .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .branch-dialog-surface .branch-section-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .branch-dialog-surface .branch-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .branch-dialog-surface,
+  .branch-dialog-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

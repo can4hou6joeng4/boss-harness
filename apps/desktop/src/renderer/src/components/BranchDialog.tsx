@@ -9,6 +9,7 @@ import { shouldFocusBranchRefresh } from "../data/branchRefreshFocus";
 import { shouldFocusBranchSwitch } from "../data/branchSwitchFocus";
 import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
 import type { ThreadBranchEndpoint } from "@boss-harness/protocol";
+import "../styles/branch-dialog.css";
 
 type Target = BranchTarget;
 
@@ -104,8 +105,8 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
     const ok = await onSwitch(target.turnId, summarize && !summaryBlocked);
     if (ok) { switchFocus.current = null; onClose(); }
   };
-  return <ModalSurface title="会话分支" onClose={onClose} className="rewind-dialog branch-dialog" closeDisabled={state.switching}>
-    <div className="dialog-form" ref={rootRef}>
+  return <ModalSurface title="会话分支" onClose={onClose} className="rewind-dialog branch-dialog branch-dialog-surface" closeDisabled={state.switching}>
+    <div className="dialog-form branch-dialog-form" ref={rootRef}>
       <div className="context-panel-owner" data-branch-owner={owner.threadId}><strong>{owner.title || "当前会话"}</strong><code>{owner.threadId}</code></div>
       <p className="context-panel-note">分支目标在打开此窗口时确定；即使其他会话的通知切换了背景会话，这里仍从上面这条会话切换位置或重新开始。</p>
       <p>切换只移动当前位置：原有回合全部保留，可随时切回；之后的输入从所选位置继续，模型只会看到所选分支的历史。已发生的招聘平台操作不会撤销。</p>
