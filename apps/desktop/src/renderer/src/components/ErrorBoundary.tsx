@@ -1,6 +1,7 @@
 import React from "react";
 import { describeThrown, errorDetailText, errorSummary, type ErrorReport } from "../data/errorReport";
 import "../styles/error-boundary.css";
+import "../styles/error-boundary-surface.css";
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -91,7 +92,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
     const compact = this.props.compact === true;
     return (
-      <div className={`error-boundary ${compact ? "error-boundary--compact" : ""}`} role="alert">
+      <div className={`error-boundary error-boundary-surface ${compact ? "error-boundary--compact" : ""}`} role="alert">
         <div className="error-boundary__card">
           <div className="error-boundary__title">界面出现异常</div>
           <div className="error-boundary__summary" style={{ userSelect: "text" }}>
