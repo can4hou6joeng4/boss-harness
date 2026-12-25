@@ -229,6 +229,7 @@ Verify workspace empty states  scripts/check_workspace_empty_states.py
 Verify workspace template grid  scripts/check_workspace_template_grid.py
 Verify settings primitives  scripts/check_settings_primitives.py
 Verify workspace skills visual  scripts/check_workspace_skills_visual.py
+Verify home starter prompts visual  scripts/check_home_starter_prompts_visual.py
 Verify archived composer notice  scripts/check_archived_notice.py
 Verify focus visibility  scripts/check_focus_visibility.py
 Verify shortcuts  scripts/check_shortcuts.py
