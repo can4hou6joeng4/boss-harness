@@ -390,3 +390,4 @@ Verify SideChatModal visual contract  scripts/check_sidechat_visual.py
 Verify ContextEditDialog visual contract  scripts/check_context_edit_dialog_visual.py
 Verify QueueDialogs visual contract  scripts/check_queue_dialogs_visual.py
 Verify CockpitModal visual contract  scripts/check_cockpit_visual.py
+Verify FileDetail visual contract  scripts/check_file_detail_visual.py

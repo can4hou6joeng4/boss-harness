@@ -5,6 +5,7 @@ import { STRATEGY_DOMAINS, type ProjectFolder, type SessionItem, type MessageIte
 import { sessionRows } from "../data/sessionRows";
 import { useLocalNow } from "../data/useLocalNow";
 import { useClipboardCopy } from "../data/clipboardCopy";
+import "../styles/file-detail.css";
 import type { SkillDescriptor, SkillProblem, ToolDescriptor } from "@boss-harness/protocol";
 import type { SkillCatalogState, ToolCatalogState } from "../data/harnessBridge";
 import { WorkspaceSkills } from "../components/WorkspaceSkills";
@@ -115,7 +116,7 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
             </li>)}</ul> : <div className="page-empty-note page-empty-action" data-library-empty="no-source-match"><p>没有匹配的来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
           </>}
         </>}
-      {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)}><div className="file-reference-detail">
+      {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)} className="file-detail-surface"><div className="file-reference-detail file-reference-detail-surface">
         <IconFolder size={32} /><code>{selected.path}</code>
         <p>所在目录：{selected.directory || "会话根目录"}</p>
         <p>本会话累计新增 {formatCount(selected.additions)} 行、删除 {formatCount(selected.deletions)} 行，出现 {formatCount(selected.occurrences)} 次。</p>
