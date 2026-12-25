@@ -1,0 +1,18 @@
+/* 弹出菜单 CPUI 视觉层：统一浮层表面、边框与前景，不改写定位、层级与指针行为。 */
+.ui-popover.ui-popover-portal.popover-surface {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  border: 1px solid var(--cpui-border);
+  box-shadow: var(--shadow-popup);
+}
+@media (max-width: 640px) {
+  .ui-popover.ui-popover-portal.popover-surface {
+    max-width: calc(100vw - 12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-popover.ui-popover-portal.popover-surface {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

@@ -1,6 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type PointerEventHandler, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "../styles/popover.css";
+import "../styles/popover-surface.css";
 
 type Side = "bottom" | "top" | "left" | "right";
 type CloseReason = "outside" | "escape" | "tab" | "selection" | "switch";
@@ -296,7 +297,7 @@ export function Popover({ open, onClose, children, align = "left", above = false
     <span ref={markerRef} hidden aria-hidden="true" />
     {open && portalHost && createPortal(<div ref={setMenuRef} id={id} role="menu" tabIndex={-1} aria-label={label}
       data-popover="" data-side={position?.side ?? side ?? (above ? "top" : "bottom")}
-      className={`ui-popover ui-popover-portal ${align === "right" ? "align-right" : ""} ${above ? "above" : ""} ${className}`}
+      className={`ui-popover ui-popover-portal popover-surface ${align === "right" ? "align-right" : ""} ${above ? "above" : ""} ${className}`}
       style={{ left: position?.left ?? 0, top: position?.top ?? 0, maxHeight: position?.maxHeight ?? "calc(100dvh - 16px)", visibility: position ? "visible" : "hidden" }}
       onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}
       onClick={event => {
