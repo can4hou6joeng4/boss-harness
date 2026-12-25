@@ -8,6 +8,7 @@ import { skillDialogCloseIntent } from "../data/skillEditorClose";
 import { shouldFocusSkillSubmit } from "../data/skillSubmitFocus";
 import { ModalSurface } from "./ModalSurface";
 import "../styles/skill-editor.css";
+import "../styles/skill-dialogs.css";
 
 interface Props {
   /** 当前生效的技能目录；旧内核不返回时按首选目录预览。 */
@@ -104,7 +105,7 @@ export function CreateSkillDialog(props: Props) {
     }
   };
 
-  return <ModalSurface title="新建工作区技能" onClose={requestClose} closeDisabled={saving} className="compact-dialog">
+  return <ModalSurface title="新建工作区技能" onClose={requestClose} closeDisabled={saving} className="compact-dialog skill-dialog-surface">
     <div className="dialog-form skill-editor-form" ref={rootRef}>
       <p className="dialog-note">只会新建，不会覆盖已有技能。创建后仍需在输入区选择，才会作为上下文注入。</p>
       <p className="skill-editor-path">写入：<code>{root}/{id.trim() || "<id>"}/SKILL.md</code></p>

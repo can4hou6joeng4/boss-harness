@@ -384,3 +384,4 @@ Verify NavigationRail dialogs visual contract  scripts/check_navigation_dialogs_
 Verify ToolResultDetails visual contract  scripts/check_tool_result_details_visual.py
 Verify BranchDialog visual contract  scripts/check_branch_dialog_visual.py
 Verify DiffReview visual contract  scripts/check_diff_review_visual.py
+Verify SkillDialogs visual contract  scripts/check_skill_dialogs_visual.py
