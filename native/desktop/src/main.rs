@@ -21,9 +21,15 @@ mod stream;
 mod turn;
 
 mod approval;
+mod approval_desk;
 mod approval_notify;
 
 use approval::{ApprovalList, approval_list_params, deadline_label, parse_approval_list};
+use approval_desk::{
+    ApprovalDesk, ApprovalRequest, ApprovalRespondError, ApprovalResponse, ApprovalRpcRejection,
+    approval_respond_params, approval_response_text, classify_respond_result,
+    parse_approval_request, parse_approval_timeout,
+};
 use approval_notify::{
     ApprovalNotice, ApprovalNoticeBook, notice_text, parse_approval_decided,
     parse_approval_requested,
@@ -427,6 +433,10 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    RespondApproval {
+        approval_id: String,
+        approved: bool,
+    },
     UnwatchQueue {
         request_id: u64,
     },
@@ -511,6 +521,15 @@ enum UiEvent {
         generation: u64,
         event: ApprovalNotifyEvent,
     },
+    ApprovalRequested {
+        generation: u64,
+        request: ApprovalRequest,
+    },
+    ApprovalResponded {
+        generation: u64,
+        approval_id: String,
+        result: Result<ApprovalResponse, ApprovalRespondError>,
+    },
     Capabilities {
         generation: u64,
         request_id: u64,
@@ -556,6 +575,8 @@ struct HarnessProcess {
     stream_reconcile_pending: bool,
     pending_stream_event: Option<UiEvent>,
     approval_notice_events: VecDeque<ApprovalNotifyEvent>,
+    approval_requests: VecDeque<ApprovalRequest>,
+    approval_timeout_seconds: f64,
 }
 
 #[derive(Debug)]
@@ -974,6 +995,8 @@ impl HarnessProcess {
             stream_reconcile_pending: false,
             pending_stream_event: None,
             approval_notice_events: VecDeque::new(),
+            approval_requests: VecDeque::new(),
+            approval_timeout_seconds: approval_desk::DEFAULT_APPROVAL_TIMEOUT_SECONDS,
         };
         let stdin = process
             .child
@@ -1067,9 +1090,49 @@ impl HarnessProcess {
         };
         match response_result(frame, id) {
             Ok(result) => Ok(Some(result)),
-            Err(METHOD_NOT_FOUND) => Ok(None),
-            Err(error) => Err(error.to_owned()),
+            Err(error) if error.is_method_not_found() => Ok(None),
+            Err(error) => Err(error.message),
         }
+    }
+
+    fn request_with_error(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))?;
+        let deadline = Instant::now() + timeout;
+        let frame = loop {
+            self.collect_notifications()?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(RpcError::message(&format!(
+                    "等待 Harness {method} 响应超时"
+                )));
+            }
+            match self
+                .stdout
+                .recv_timeout(remaining.min(Duration::from_millis(10)))
+            {
+                Ok(Ok(frame)) if frame.get("id").and_then(Value::as_u64) == Some(id) => {
+                    break frame;
+                }
+                Ok(Ok(_)) => {
+                    return Err(RpcError::message(
+                        "Harness 返回与当前请求不匹配的 JSON-RPC 帧",
+                    ));
+                }
+                Ok(Err(error)) => return Err(RpcError::message(&error)),
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(RpcError::message("Harness RPC 响应通道已关闭"));
+                }
+            }
+        };
+        response_result(frame, id)
     }
 
     fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
@@ -1083,7 +1146,7 @@ impl HarnessProcess {
                 json!({
                     "protocolVersion":"0.2.0",
                     "clientInfo":{"name":"boss-harness-native","version":env!("CARGO_PKG_VERSION")},
-                    "capabilities":{"experimentalApi":false,"bidirectionalRequests":false}
+                    "capabilities":{"experimentalApi":false,"bidirectionalRequests":true}
                 }),
             )
             .map_err(ThreadListError::Connection)?;
@@ -1092,9 +1155,18 @@ impl HarnessProcess {
                 "Harness 身份或协议版本不匹配".into(),
             ));
         }
+        self.approval_timeout_seconds = parse_approval_timeout(&initialize);
         self.notify("initialized", json!({}))
             .map_err(ThreadListError::Connection)?;
         self.list_threads_page(archived, None)
+    }
+
+    fn respond_approval(&mut self, approval_id: &str, approved: bool) -> Result<Value, RpcError> {
+        self.request_with_error(
+            "approval/respond",
+            approval_respond_params(approval_id, approved),
+            Duration::from_secs_f64(self.approval_timeout_seconds),
+        )
     }
 
     fn list_threads_page(
@@ -1198,7 +1270,12 @@ impl HarnessProcess {
         loop {
             match self.notifications.try_recv() {
                 Ok(frame) if is_server_request(&frame) => {
-                    if let Some(reply) = server_request_not_found_reply(&frame) {
+                    let method = frame.get("method").and_then(Value::as_str);
+                    if method == Some("item/tool/requestApproval") {
+                        if let Some(request) = parse_approval_request(&frame) {
+                            self.approval_requests.push_back(request);
+                        }
+                    } else if let Some(reply) = server_request_not_found_reply(&frame) {
                         self.send(&reply)?;
                     }
                 }
@@ -1802,25 +1879,82 @@ fn server_request_not_found_reply(frame: &Value) -> Option<Value> {
     }))
 }
 
-const METHOD_NOT_FOUND: &str = "rpc error: -32601 method not found";
-
-fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
+fn response_result(frame: Value, id: u64) -> Result<Value, RpcError> {
     if frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
         || frame.get("id").and_then(Value::as_u64) != Some(id)
     {
-        return Err("Harness 返回与当前请求不匹配的 JSON-RPC 帧");
+        return Err(RpcError::message(
+            "Harness 返回与当前请求不匹配的 JSON-RPC 帧",
+        ));
     }
     match (frame.get("result"), frame.get("error")) {
         (Some(result), None) => Ok(result.clone()),
-        (None, Some(error)) => {
-            let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
-            if code == -32601 {
-                Err(METHOD_NOT_FOUND)
-            } else {
-                Err("rpc error")
-            }
+        (None, Some(error)) => Err(RpcError::from_error(error)),
+        _ => Err(RpcError::message("Harness 返回无效 JSON-RPC 响应")),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RpcError {
+    message: String,
+    pub code: Option<i64>,
+    pub data: Option<Value>,
+}
+
+impl RpcError {
+    fn message(message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            code: None,
+            data: None,
         }
-        _ => Err("Harness 返回无效 JSON-RPC 响应"),
+    }
+
+    fn from_error(error: &Value) -> Self {
+        let code = error.get("code").and_then(Value::as_i64);
+        Self {
+            message: format!("rpc error: {}", code.unwrap_or(0)),
+            code,
+            data: error.get("data").cloned(),
+        }
+    }
+
+    pub fn is_method_not_found(&self) -> bool {
+        self.code == Some(-32601)
+    }
+
+    pub fn rejection(&self) -> Option<ApprovalRpcRejection> {
+        let code = self.code?;
+        Some(match code {
+            -32001 => ApprovalRpcRejection::Expired,
+            -32002 => ApprovalRpcRejection::NoLongerActive,
+            -32004 => ApprovalRpcRejection::Decision(
+                self.data
+                    .as_ref()
+                    .and_then(|data| data.get("code"))
+                    .and_then(Value::as_str)
+                    .filter(|text| valid_display_text(text, 64, false))
+                    .unwrap_or("决策无效")
+                    .to_owned(),
+            ),
+            _ => return None,
+        })
+    }
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for RpcError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            code: None,
+            data: None,
+        }
     }
 }
 
@@ -2043,6 +2177,42 @@ fn forward_approval_notice_events(
     Ok(())
 }
 
+fn forward_approval_requests(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.approval_requests.len();
+    for _ in 0..pending {
+        let Some(request) = process.approval_requests.pop_front() else {
+            break;
+        };
+        let ui_event = UiEvent::ApprovalRequested {
+            generation,
+            request: request.clone(),
+        };
+        match events.try_send(ui_event) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::ApprovalRequested { request, .. })) => {
+                process.approval_requests.push_front(request);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
 fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut process: Option<HarnessProcess> = None;
     let mut waker: Option<Waker> = None;
@@ -2161,6 +2331,11 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     {
                         connection_error = Some(error);
                     }
+                    if let Err(error) =
+                        forward_approval_requests(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
                     if let Some(event) = child.pending_stream_event.take() {
                         match events.try_send(event) {
                             Ok(()) => {}
@@ -2250,7 +2425,13 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     let notice_error =
                         forward_approval_notice_events(child, generation, &events, waker.as_ref())
                             .err();
-                    if let Some(error) = turn_error.or(stream_error).or(notice_error) {
+                    let request_error =
+                        forward_approval_requests(child, generation, &events, waker.as_ref()).err();
+                    if let Some(error) = turn_error
+                        .or(stream_error)
+                        .or(notice_error)
+                        .or(request_error)
+                    {
                         process.take();
                         let _ = events.try_send(UiEvent::State {
                             generation,
@@ -2511,7 +2692,18 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                                 waker.as_ref(),
                             )
                             .err();
-                            if let Some(error) = turn_error.or(stream_error).or(notice_error) {
+                            let request_error = forward_approval_requests(
+                                child,
+                                generation,
+                                &events,
+                                waker.as_ref(),
+                            )
+                            .err();
+                            if let Some(error) = turn_error
+                                .or(stream_error)
+                                .or(notice_error)
+                                .or(request_error)
+                            {
                                 process.take();
                                 let _ = events.try_send(UiEvent::State {
                                     generation,
@@ -2571,6 +2763,33 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         generation,
                         thread_id,
                         request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::RespondApproval {
+                approval_id,
+                approved,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = classify_respond_result(
+                        child
+                            .respond_approval(&approval_id, approved)
+                            .map_err(|error| (error.code, error.data)),
+                    );
+                    let _ = events.send(UiEvent::ApprovalResponded {
+                        generation,
+                        approval_id,
                         result,
                     });
                     if let Err(error) = child.collect_notifications() {
@@ -2951,6 +3170,8 @@ fn render_detail(
     approvals: Option<&ApprovalState>,
     refresh_approvals: &mut bool,
     now: i64,
+    desk: Option<(&mut ApprovalDesk, &Option<String>, &Option<String>)>,
+    respond: &mut Option<(String, bool)>,
     composer: Option<&mut ComposerState>,
 ) {
     match detail_state {
@@ -3018,6 +3239,44 @@ fn render_detail(
                     }
                 }
             });
+            if let Some((desk_state, desk_message, in_flight)) = desk {
+                desk_state.expire(now);
+                if let Some(message) = desk_message {
+                    ui.alert(message).title("审批裁决");
+                }
+                for request in desk_state.pending() {
+                    let locked = in_flight.is_some();
+                    let busy = in_flight.as_deref() == Some(request.approval_id.as_str());
+                    ui.key(format!("desk-{}", request.approval_id), |ui| {
+                        ui.text(&request.tool_name);
+                        if !request.summary.is_empty() {
+                            ui.text(&request.summary);
+                        }
+                        ui.text(deadline_label(request.deadline, now));
+                        if request.consequential {
+                            ui.badge("重要").warning();
+                        }
+                        let approved_clicked = ui
+                            .button("批准")
+                            .aria_label("批准该操作")
+                            .disabled(locked && !busy)
+                            .loading(busy)
+                            .clicked();
+                        let rejected_clicked = ui
+                            .button("拒绝")
+                            .aria_label("拒绝该操作")
+                            .disabled(locked && !busy)
+                            .loading(busy)
+                            .clicked();
+                        if approved_clicked && !locked {
+                            *respond = Some((request.approval_id.clone(), true));
+                        }
+                        if rejected_clicked && !locked {
+                            *respond = Some((request.approval_id.clone(), false));
+                        }
+                    });
+                }
+            }
             if let Some(approval_state) = approvals {
                 match approval_state {
                     ApprovalState::Idle => {}
@@ -3031,22 +3290,8 @@ fn render_detail(
                                     ui.text("暂无待审批操作");
                                 }
                             }
-                        } else {
-                            if list.truncated {
-                                ui.badge("已截断").warning();
-                            }
-                            for approval in &list.approvals {
-                                ui.key(format!("approval-{}", approval.approval_id), |ui| {
-                                    ui.text(&approval.tool_name);
-                                    if !approval.summary.is_empty() {
-                                        ui.text(&approval.summary);
-                                    }
-                                    ui.text(deadline_label(approval.deadline, now));
-                                    if approval.consequential {
-                                        ui.badge("重要").warning();
-                                    }
-                                });
-                            }
+                        } else if list.truncated {
+                            ui.badge("已截断").warning();
                         }
                     }
                 }
@@ -3123,6 +3368,9 @@ struct NativeApp {
     notifications: Option<Notifications>,
     notice_book: ApprovalNoticeBook,
     pending_notice_thread: Option<String>,
+    approval_desk: ApprovalDesk,
+    approval_respond_in_flight: Option<String>,
+    approval_desk_message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3177,6 +3425,9 @@ impl NativeApp {
             notifications: None,
             notice_book: ApprovalNoticeBook::default(),
             pending_notice_thread: None,
+            approval_desk: ApprovalDesk::default(),
+            approval_respond_in_flight: None,
+            approval_desk_message: None,
         }
     }
 
@@ -3193,6 +3444,9 @@ impl NativeApp {
         self.capability_state = CapabilityState::Idle;
         self.stream_drafts.clear();
         self.notice_book.clear();
+        self.approval_desk.clear();
+        self.approval_respond_in_flight = None;
+        self.approval_desk_message = None;
         if let Some(notifications) = &self.notifications {
             notifications.clear();
         }
@@ -3586,11 +3840,71 @@ impl App for NativeApp {
                         }
                         ApprovalNotifyEvent::Decided(approval_id) => {
                             self.notice_book.decide(&approval_id);
+                            self.approval_desk.decide(&approval_id);
+                            if self.approval_respond_in_flight.as_deref()
+                                == Some(approval_id.as_str())
+                            {
+                                self.approval_respond_in_flight = None;
+                            }
                             if let Some(notifications) = &self.notifications {
                                 notifications.remove(&approval_id);
                             }
                         }
                     }
+                }
+                UiEvent::ApprovalRequested {
+                    generation,
+                    request,
+                } => {
+                    if generation != self.generation
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    if self.approval_desk.insert(request.clone()) {
+                        if self
+                            .notice_book
+                            .should_notify(&request.approval_id, &request.thread_id)
+                        {
+                            if let Some(notifications) = &self.notifications {
+                                let (title, body) = notice_text(&ApprovalNotice {
+                                    approval_id: request.approval_id.clone(),
+                                    thread_id: request.thread_id.clone(),
+                                    tool_name: request.tool_name.clone(),
+                                    summary: request.summary.clone(),
+                                    deadline: request.deadline,
+                                    consequential: request.consequential,
+                                });
+                                let _ = notifications.send(
+                                    request.approval_id.clone(),
+                                    Notification::new(title).body(body).show_in_front(true),
+                                );
+                            }
+                        }
+                    }
+                }
+                UiEvent::ApprovalResponded {
+                    generation,
+                    approval_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || !matches!(self.state, ConnectionState::Ready)
+                        || self.approval_respond_in_flight.as_deref() != Some(approval_id.as_str())
+                    {
+                        continue;
+                    }
+                    self.approval_respond_in_flight = None;
+                    self.approval_desk_message = Some(match result {
+                        Ok(response) => approval_response_text(&response),
+                        Err(error) => error.text(),
+                    });
+                    self.approval_desk.decide(&approval_id);
+                    self.notice_book.decide(&approval_id);
+                    if let Some(notifications) = &self.notifications {
+                        notifications.remove(&approval_id);
+                    }
+                    self.approval_refresh = true;
                 }
                 UiEvent::Skills {
                     generation,
@@ -3708,6 +4022,7 @@ impl App for NativeApp {
         let mut reconnect = false;
         let mut retry_queue = false;
         let mut refresh_approvals = false;
+        let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_skills = false;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
@@ -3819,6 +4134,19 @@ impl App for NativeApp {
                                 },
                                 &mut refresh_approvals,
                                 now_unix_seconds(),
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some((
+                                            &mut self.approval_desk,
+                                            &self.approval_desk_message,
+                                            &self.approval_respond_in_flight,
+                                        ))
+                                    }
+                                    _ => None,
+                                },
+                                &mut respond_approval,
                                 match self.detail {
                                     DetailState::Loaded { .. }
                                         if self.selected_thread.is_some() =>
@@ -4075,6 +4403,27 @@ impl App for NativeApp {
                         },
                         error: Some("审批读取繁忙，请稍后重试".into()),
                     };
+                }
+            }
+        }
+        if let Some((approval_id, approved)) = respond_approval {
+            if self.approval_respond_in_flight.is_none()
+                && self.approval_desk.begin_respond(&approval_id)
+            {
+                self.approval_respond_in_flight = Some(approval_id.clone());
+                self.approval_desk_message = None;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::RespondApproval {
+                        approval_id: approval_id.clone(),
+                        approved,
+                    })
+                    .is_err()
+                {
+                    self.approval_respond_in_flight = None;
+                    self.approval_desk.finish_respond(&approval_id);
+                    self.approval_desk_message =
+                        Some("审批裁决失败：Harness 宿主已关闭，请重新连接".into());
                 }
             }
         }
