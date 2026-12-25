@@ -1,3 +1,7 @@
+## 0.2.0-rc.1507 - 2026-12-25
+
+- ContextPanel（会话上下文面板）CPUI 视觉（[Issue #5236](https://github.com/can4hou6joeng4/boss-harness/issues/5236)）：为会话上下文面板增加限定作用域的 `context-panel-surface.css`，使用 CPUI surface、border、focus 与 motion 令牌统一分区标题、预算 Meter、构成条、事实表与压缩计划卡片；保留五个 `data-context-panel-action` 回执标记与出现次数、动作焦点结算、预算 `role="meter"` 语义、状态与告警播报、自动压缩表单绑定及计划与任务详情，不新增 IPC、RPC、网络、存储、凭据、审批或压缩写操作逻辑。新增 `scripts/check_context_panel_surface_visual.py`，覆盖 18 项结构、13 项行为与危险 DOM/资源反向检查。验证：`check_context_panel_surface_visual.py`、`check_context_panel_focus.py`、`check_context_keep.py`、`check_instructions_focus.py`、`check_usage_report.py`、`check_workspace_instructions.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1506 - 2026-12-25
 
 - ExportDialog（导出会话弹窗）CPUI 视觉（[Issue #5221](https://github.com/can4hou6joeng4/boss-harness/issues/5221)）：为导出会话弹窗增加限定作用域的 `export-dialog.css`，使用 CPUI surface、border、focus 与 motion 令牌统一导出范围与格式选项组、风险提示、状态播报与操作按钮；保留导出保存焦点回执、明文包含与风险确认链路、`data-export-*` 回执标记、脱敏说明、内核拒绝兜底与关闭锁定，不新增 IPC、RPC、网络、存储、凭据、审批或导出写操作逻辑，组件 JSX 仅新增一个样式导入。新增 `scripts/check_export_dialog_visual.py`，覆盖 17 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_export_dialog_visual.py`、`check_export_dialog.py`、`check_export_save_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

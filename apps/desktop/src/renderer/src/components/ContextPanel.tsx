@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
+import "../styles/context-panel-surface.css";
 import { WorkspaceInstructionsEditor } from "./WorkspaceInstructionsEditor";
 import type { ContextPanelState } from "../data/useContextPanel";
 import type { AutoCompactionController } from "../data/useAutoCompaction";
@@ -127,7 +128,7 @@ export function ContextPanel(props: ContextPanelProps) {
     if (editingInstructions && instructionsDirty && !confirmClose) { setConfirmClose(true); return; }
     props.onClose();
   };
-  return <ModalSurface title="会话上下文" onClose={requestClose} className="context-panel">
+  return <ModalSurface title="会话上下文" onClose={requestClose} className="context-panel context-panel-surface">
     <div className="context-panel-body">
       <div className="context-panel-owner"><strong>{props.title || "当前会话"}</strong><code>{props.threadId ?? "请选择本机内核会话"}</code></div>
       <p className="context-panel-note">预算来自打开此面板时的目标会话；不包含尚未发送的草稿。查看和生成计划不会调用模型或执行工具。</p>
