@@ -54,7 +54,8 @@ use queue::{
 use queue_remove::{
     QueueFocusPending, QueueRemoval, QueueRemoveTarget, accepts_queue_removal,
     parse_queue_remove_response, queue_focus_after_removal, queue_item_removable,
-    queue_remove_error_text, queue_remove_params, queue_remove_target_for, removable_queue_order,
+    queue_remove_error_text, queue_remove_params, queue_remove_should_refresh,
+    queue_remove_target_for, removable_queue_order,
 };
 use stream::{StreamDelta, StreamState};
 use thread_archive::{
@@ -3045,11 +3046,7 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
             } => {
                 if let Some(child) = process.as_mut() {
                     let result = child.remove_queue(&thread_id, &queue_id);
-                    let refresh_after = match &result {
-                        Ok(_) => true,
-                        Err(error) => !error.is_method_not_found(),
-                    };
-                    if refresh_after
+                    if queue_remove_should_refresh(&result)
                         && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
                     {
                         child.queue_refresh_pending = true;

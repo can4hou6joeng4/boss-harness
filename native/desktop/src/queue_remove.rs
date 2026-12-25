@@ -72,6 +72,13 @@ pub(super) fn queue_remove_error_text(error: &RpcError) -> &'static str {
     }
 }
 
+pub(super) fn queue_remove_should_refresh(result: &Result<QueueRemoval, RpcError>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(error) => error.code == Some(-32602),
+    }
+}
+
 pub(super) fn parse_queue_remove_response(
     response: &Value,
     expected_queue_id: &str,
@@ -272,6 +279,17 @@ mod tests {
             assert!(!text.contains("private"));
             assert!(!text.contains("rpc error"));
         }
+    }
+
+    #[test]
+    fn refreshes_only_after_success_or_explicit_rejection() {
+        assert!(queue_remove_should_refresh(&Ok(QueueRemoval {
+            id: "queue-1".to_owned()
+        })));
+        assert!(queue_remove_should_refresh(&Err(rpc_error(Some(-32602)))));
+        assert!(!queue_remove_should_refresh(&Err(rpc_error(Some(-32601)))));
+        assert!(!queue_remove_should_refresh(&Err(rpc_error(Some(-32004)))));
+        assert!(!queue_remove_should_refresh(&Err(rpc_error(None))));
     }
 
     #[test]
