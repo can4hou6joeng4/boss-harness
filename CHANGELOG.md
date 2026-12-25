@@ -1,4 +1,4 @@
-## 0.2.0-rc.1511 - 2026-12-25
+## 0.2.0-rc.1512 - 2026-12-25
 
 - 收紧工具摘要文本与权限展示（[Issue #5158](https://github.com/can4hou6joeng4/boss-harness/issues/5158)）：工具名称、描述和共用内核错误文案清理 Unicode 控制符与双向格式字符；`readOnly` 与 `requiresApproval` 冲突的条目 fail closed，驾驶舱与工具卡片优先显示逐次审批状态；新增回归守卫覆盖冲突标记、文本清洗、错误导出临时提取器与三态权限徽标。
 - 验证：`npm run typecheck`、`npm run build`、`check_tool_catalog.py`（32 项结构、56 项行为）、`check_harness_error_text.py`（19/47）、`check_export_dialog.py`（145/76）、`check_harness_tools.py`、`check_workspace_empty_states.py`、`check_tool_catalog_focus.py`、`check_format_count.py`（26 项工具描述截断行为）、`check_versions.py`、`check_docs_links.py` 与 `git diff --check` 通过；候选版本为 `0.2.0-rc.1509` / `0.2.0rc1509`，不代表已发布。
