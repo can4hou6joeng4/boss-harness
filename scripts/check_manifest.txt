@@ -227,6 +227,7 @@ Verify motion preferences  scripts/check_motion_preferences.py
 Verify setup guide  scripts/check_setup_guide.py
 Verify workspace empty states  scripts/check_workspace_empty_states.py
 Verify workspace template grid  scripts/check_workspace_template_grid.py
+Verify workspace library  scripts/check_workspace_library.py
 Verify archived composer notice  scripts/check_archived_notice.py
 Verify focus visibility  scripts/check_focus_visibility.py
 Verify shortcuts  scripts/check_shortcuts.py

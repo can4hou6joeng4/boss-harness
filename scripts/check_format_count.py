@@ -55,6 +55,7 @@ DIFF_REVIEW = "apps/desktop/src/renderer/src/components/UnifiedDiffModal.tsx"
 RIGHT_PANEL = "apps/desktop/src/renderer/src/shell/RightPanel.tsx"
 WORKSPACE_PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 WORKSPACE_PRIMITIVES = "apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx"
+WORKSPACE_LIBRARY = "apps/desktop/src/renderer/src/components/WorkspaceLibrary.tsx"
 APP = "apps/desktop/src/renderer/src/App.tsx"
 HARNESS_REPLICA = "apps/desktop/src/renderer/src/data/harnessReplica.ts"
 CONVERSATION_AREA = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
@@ -216,10 +217,13 @@ RIGHT_PANEL_FRAGMENTS = (
 )
 WORKSPACE_PAGES_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
-    '· +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}',
     '本会话累计新增 {formatCount(selected.additions)} 行、删除 {formatCount(selected.deletions)} 行，出现 {formatCount(selected.occurrences)} 次。',
     '文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span>',
     '工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span>',
+)
+WORKSPACE_LIBRARY_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    '· +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}',
 )
 WORKSPACE_PRIMITIVES_FRAGMENTS = (
     'import { formatRelativeTime } from "@boss-harness/shared";',
@@ -515,6 +519,7 @@ def _structure() -> int:
     checked += _require(RIGHT_PANEL, RIGHT_PANEL_FRAGMENTS)
     checked += _require(WORKSPACE_PAGES, WORKSPACE_PAGES_FRAGMENTS)
     checked += _require(WORKSPACE_PRIMITIVES, WORKSPACE_PRIMITIVES_FRAGMENTS)
+    checked += _require(WORKSPACE_LIBRARY, WORKSPACE_LIBRARY_FRAGMENTS)
     checked += _require(APP, APP_FRAGMENTS)
     checked += _require(HARNESS_REPLICA, HARNESS_REPLICA_FRAGMENTS)
     checked += _require(CONVERSATION_AREA, CONVERSATION_AREA_FRAGMENTS)

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { IconHistory, IconFolder, IconSearch, IconPlus, IconTerminal, IconClose } from "../components/Icons";
+import { IconHistory, IconFolder, IconSearch, IconPlus, IconClose } from "../components/Icons";
 import { ModalSurface } from "../components/ModalSurface";
 import { STRATEGY_DOMAINS, type ProjectFolder, type SessionItem, type MessageItem } from "../data/mockData";
 import { sessionRows } from "../data/sessionRows";
@@ -13,8 +13,9 @@ import type { WorkspaceSkillDialog } from "../components/WorkspaceSkillDialogs";
 import { WorkspaceInstructionsSection } from "../components/WorkspaceInstructionsSection";
 import { ConnectedToolsSection } from "../components/ConnectedToolsSection";
 import { WorkspaceTemplateGrid } from "../components/WorkspaceTemplateGrid";
+import { WorkspaceLibraryFiles, WorkspaceLibrarySources } from "../components/WorkspaceLibrary";
 import { EmptyState, PageHeader, RecentSessionRow } from "../components/WorkspacePrimitives";
-import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, formatSourceQueriedAt, shortLibraryId } from "../data/libraryFiles";
+import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, shortLibraryId } from "../data/libraryFiles";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
 import { archivedRecentsNotice } from "../data/recentsArchivedNotice";
 import { formatCount } from "@boss-harness/shared";
@@ -80,19 +81,10 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
         : noMatch ? <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-match" description="没有匹配的文件或来源。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>
         : <>
           {files.length > 0 && <><h2 className="page-section-title">文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span></h2>
-            {visibleFiles.length ? <div className="library-grid">{visibleFiles.map(item => <button key={item.path} onClick={() => setFile(item.path)}>
-              <div className="library-file-preview"><IconFolder size={32} /><span>{item.kind}</span></div>
-              <strong>{item.name}</strong>
-              <small>{item.directory || "会话根目录"} · +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}</small>
-            </button>)}</div> : <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-file-match" description="没有匹配的文件。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>}
+            {visibleFiles.length ? <WorkspaceLibraryFiles files={visibleFiles} onOpenFile={setFile} /> : <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-file-match" description="没有匹配的文件。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>}
           </>}
           {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span></h2>
-            {visibleSources.length ? <ul className="library-source-list">{visibleSources.map(source => <li key={source.ref}>
-              <IconTerminal size={16} />
-              <span><code>{source.ref}</code><small>{source.tool} · {formatSourceQueriedAt(source.queriedAt)}{source.turnId ? ` · 回合 ${shortLibraryId(source.turnId)}` : ""}</small></span>
-              <button type="button" className="subtle-button" onClick={() => { void copyLibraryText(source.ref, `source:${source.ref}`); }} aria-label={`复制来源 ${source.ref}`}>复制</button>
-              {copyNote?.key === `source:${source.ref}` && <em className="library-copy-note" role="status">{copyNoteText}</em>}
-            </li>)}</ul> : <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-source-match" description="没有匹配的来源。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>}
+            {visibleSources.length ? <WorkspaceLibrarySources sources={visibleSources} copyNote={copyNote ? { key: copyNote.key, text: copyNoteText } : null} onCopySource={ref => { void copyLibraryText(ref, `source:${ref}`); }} /> : <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-source-match" description="没有匹配的来源。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>}
           </>}
         </>}
       {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)}><div className="file-reference-detail">
