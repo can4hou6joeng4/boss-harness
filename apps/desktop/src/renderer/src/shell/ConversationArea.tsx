@@ -55,6 +55,7 @@ import {
 } from "../data/questionCard";
 import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from "../data/findHighlight";
 import "../styles/user-bubble.css";
+import "../styles/approval-card.css";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
 
@@ -1092,7 +1093,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具审批卡 ApprovalCard */}
                 {item.approval && (
-                  <div className="approval-card" tabIndex={-1}>
+                  <div className="approval-card approval-card-surface" tabIndex={-1}>
                     <div className="approval-head">
                       <IconShield size={14} />
                       <span>

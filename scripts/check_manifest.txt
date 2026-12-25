@@ -395,3 +395,4 @@ Verify InstructionsEditor visual contract  scripts/check_instructions_editor_vis
 Verify LoginBrowserPanel visual contract  scripts/check_login_browser_visual.py
 Verify LoginChoice visual contract  scripts/check_login_choice_visual.py
 Verify UserBubble visual contract  scripts/check_user_bubble_visual.py
+Verify ApprovalCard visual contract  scripts/check_approval_card_visual.py
