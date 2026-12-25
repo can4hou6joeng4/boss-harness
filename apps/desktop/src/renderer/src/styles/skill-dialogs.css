@@ -1,0 +1,126 @@
+.skill-dialog-surface {
+  color: var(--cpui-foreground);
+}
+.skill-dialog-surface .dialog-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.skill-dialog-surface .skill-editor-path {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.skill-dialog-surface .skill-editor-path code {
+  color: var(--cpui-foreground);
+  font-size: 11px;
+}
+.skill-dialog-surface .skill-editor-hint {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.skill-dialog-surface label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+}
+.skill-dialog-surface label input {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font: inherit;
+  font-size: 12px;
+  transition: border-color var(--cpui-motion-fast);
+}
+.skill-dialog-surface label input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-focus-ring-color);
+}
+.skill-dialog-surface label input:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.skill-dialog-surface .skill-editor-form textarea {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast);
+}
+.skill-dialog-surface .skill-editor-form textarea:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-focus-ring-color);
+}
+.skill-dialog-surface .skill-editor-form textarea:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.skill-dialog-surface .skill-editor-count {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.skill-dialog-surface .skill-editor-count.is-over {
+  color: var(--cpui-danger);
+}
+.skill-dialog-surface .skill-editor-warning {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 40%, var(--cpui-border));
+  border-radius: var(--radius-sm);
+  color: var(--cpui-warning);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.skill-dialog-surface .skill-editor-error {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-danger) 40%, var(--cpui-border));
+  border-radius: var(--radius-sm);
+  color: var(--cpui-danger);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.skill-dialog-surface .dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--cpui-space-2);
+}
+.skill-dialog-surface .dialog-actions button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+}
+.skill-dialog-surface .dialog-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.skill-dialog-surface .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .skill-dialog-surface .dialog-actions {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skill-dialog-surface,
+  .skill-dialog-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
