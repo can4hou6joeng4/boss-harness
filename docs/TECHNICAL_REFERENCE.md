@@ -71,6 +71,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 首页建议卡 | [`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy) |
 | 壳层组件 | [`check_shell_chrome_visual.py`](#check_shell_chrome_visualpy) |
 | 搜索弹窗 | [`check_search_dialog_visual.py`](#check_search_dialog_visualpy) |
+| 会话用量弹窗 | [`check_usage_dialog_visual.py`](#check_usage_dialog_visualpy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
 | 共享工具 | [`check_shared_utils.py`](#check_shared_utilspy)、[`check_duration_parity.py`](#check_duration_paritypy)、[`check_format_count.py`](#check_format_countpy) |
@@ -190,6 +191,10 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 ### `check_notifications_dialog_visual.py`
 
 `scripts/check_notifications_dialog_visual.py` 核对通知弹窗的 CPUI 纯视觉边界：`NotificationsDialog.tsx` 只新增一次独立样式导入与 `notifications-dialog` 作用域 className，读取、15 秒轮询、后台失败保留列表、重试、键盘方向键 / Home / End、焦点恢复、ARIA、审批定位与关闭回调保持不变。`notifications-dialog.css` 只使用语义主题令牌，覆盖标题栏、加载 / 错误 / 空态、过期提示、工具栏、分组、行表面、到期徽标、滚动区域、699px 窄窗和减少动态效果；选择器必须限定在 `.surface-dialog.notifications-dialog` 或 `.notifications-dialog`，旧 `replica.css` 规则保留作回退，不引入外部资源、硬编码主题色、危险 DOM、隐藏必要状态或 `!important`。反向变异覆盖缺少导入 / 作用域 className、轮询节奏、审批定位和方向键行为变化、未限定选择器、硬编码颜色、伪元素文案、旧样式表越界。共 50 项结构、12 项行为。
+
+### `check_usage_dialog_visual.py`
+
+`scripts/check_usage_dialog_visual.py` 核对会话用量弹窗的 CPUI 纯视觉边界：`UsageDialog.tsx` 只新增独立样式导入，保留 `context-panel usage-dialog` class、用量读取、CSV 复制、刷新焦点、视图切换键盘、ARIA、目标线程和所有 `data-usage-*` 字段；`usage-dialog.css` 使用语义主题令牌覆盖标题、目标会话、固定工具栏、事实卡、摘要任务 / 回合表格、加载 / 断开 / 错误 / 无数据状态、横向滚动、699px 窄窗和减少动态效果。选择器必须限定在 `.surface-dialog.context-panel.usage-dialog` 或 `.usage-dialog`，旧 `context-panel.css` 与 `replica.css` 规则保留作回退，不引入外部资源、硬编码颜色、危险 DOM、隐藏必要状态或 `!important`。反向变异覆盖缺少导入、刷新焦点标记、视图键盘行为、重复键保护、未限定选择器、硬编码颜色、伪元素文案和旧样式表越界。共 41 项结构、11 项行为。
 
 ### `check_window_chrome.py`
 

@@ -1,0 +1,176 @@
+.surface-dialog.context-panel.usage-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  border-color: color-mix(in srgb, var(--border-active) 58%, var(--border-color));
+  box-shadow: 0 24px 70px color-mix(in srgb, var(--bg-app) 54%, transparent);
+}
+
+.usage-dialog > .surface-heading {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--panel-bg) 82%, transparent);
+}
+
+.usage-dialog > .surface-heading h2 {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.usage-dialog > .surface-heading .titlebar-btn:focus-visible,
+.usage-dialog button:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.usage-dialog .context-panel-body {
+  padding: 10px 20px 22px;
+  background: color-mix(in srgb, var(--panel-bg) 32%, transparent);
+}
+
+.usage-dialog .context-panel-owner {
+  padding: 8px 10px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel-bg) 58%, transparent);
+}
+
+.usage-dialog .context-panel-owner strong {
+  font-family: var(--font-display);
+}
+
+.usage-dialog .context-panel-source {
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent-cyan);
+  background: color-mix(in srgb, var(--accent-cyan) 7%, transparent);
+}
+
+.usage-dialog .usage-toolbar {
+  position: sticky;
+  top: -10px;
+  z-index: 1;
+  margin: 14px -6px 12px;
+  padding: 8px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel-bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.usage-dialog .usage-view {
+  gap: 4px;
+}
+
+.usage-dialog .usage-view .secondary-button.active {
+  border-color: var(--border-active);
+  background: var(--btn-ghost-hover);
+  color: var(--text-main);
+}
+
+.usage-dialog .usage-actions {
+  gap: 8px;
+}
+
+.usage-dialog .usage-copy-feedback {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.usage-dialog .context-panel-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top-color: var(--border-color);
+}
+
+.usage-dialog .context-panel-section h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.usage-dialog .usage-facts {
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel-bg) 46%, transparent);
+}
+
+.usage-dialog .usage-count {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-dialog .usage-active-badge {
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+  background: color-mix(in srgb, var(--accent-cyan) 7%, transparent);
+}
+
+.usage-dialog .usage-table-wrap {
+  overflow: auto;
+  max-width: 100%;
+  border-color: var(--border-color);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel-bg) 38%, transparent);
+}
+
+.usage-dialog .usage-table {
+  min-width: 640px;
+}
+
+.usage-dialog .usage-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-bg);
+  color: var(--text-muted);
+}
+
+.usage-dialog .usage-table th,
+.usage-dialog .usage-table td {
+  border-bottom-color: var(--border-color);
+}
+
+.usage-dialog .usage-table tbody tr:hover {
+  background: var(--btn-ghost-hover);
+}
+
+.usage-dialog .context-panel-warning {
+  border: 1px solid color-mix(in srgb, var(--accent-warning) 42%, var(--border-color));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent-warning) 8%, transparent);
+}
+
+.usage-dialog .context-panel-note {
+  line-height: 1.6;
+}
+
+@media (max-width: 699px) {
+  .surface-dialog.context-panel.usage-dialog {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+
+  .usage-dialog > .surface-heading {
+    padding-inline: 14px;
+  }
+
+  .usage-dialog .context-panel-body {
+    padding-inline: 14px;
+  }
+
+  .usage-dialog .usage-toolbar {
+    position: static;
+    flex-wrap: wrap;
+  }
+
+  .usage-dialog .usage-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-dialog * {
+    scroll-behavior: auto;
+    transition: none;
+  }
+}

@@ -11,6 +11,7 @@ import { compactionLabel, compactionTitle } from "../shell/queueCompaction";
 import { turnTimingLabel } from "../data/turnTiming";
 import { shouldFocusUsageRefresh } from "../data/usageRefreshFocus";
 import "../styles/context-panel.css";
+import "../styles/usage-dialog.css";
 
 const DASH = "—";
 const number = formatCount;
