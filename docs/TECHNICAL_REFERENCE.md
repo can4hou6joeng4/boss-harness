@@ -80,7 +80,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 关闭与中止 | [`check_shutdown.py`](#check_shutdownpy)、[`check_termination.py`](#check_terminationpy)、[`check_client_close.py`](#check_client_closepy)、[`check_approval_stop.py`](#check_approval_stoppy)、[`check_quit_close.py`](#check_quit_closepy)、[`check_runtime_capacity.py`](#check_runtime_capacitypy)、[`check_bridge_lifecycle.py`](#check_bridge_lifecyclepy) |
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
-| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_queue_input_dialog_visual.py`](#check_queue_input_dialog_visualpy)、[`check_navigation_dialogs_visual.py`](#check_navigation_dialogs_visualpy)、[`check_tool_result_details_visual.py`](#check_tool_result_details_visualpy) |
+| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_queue_input_dialog_visual.py`](#check_queue_input_dialog_visualpy)、[`check_navigation_dialogs_visual.py`](#check_navigation_dialogs_visualpy)、[`check_tool_result_details_visual.py`](#check_tool_result_details_visualpy)、[`check_branch_dialog_visual.py`](#check_branch_dialog_visualpy) |
 
 ### `check_versions.py`
 
@@ -1089,6 +1089,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_tool_result_details_visual.py`
 
 `scripts/check_tool_result_details_visual.py` 核对聊天工具结果详情区的 CPUI 作用域样式与既有读取、复制和焦点契约：保留 inline 结构化结果与分段读取两种 `details/summary` 展开路径、分页与整体复制按钮、`data-tool-page` / `data-tool-copy`、读取与复制禁用条件、`role="status"` / `role="alert"` 播报、`harnessErrorText` 脱敏和焦点回执；样式限定 `.tool-result-details`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、IPC/RPC/网络调用与把结果引用写入新属性。共 20 项结构、11 项行为。
+
+### `check_branch_dialog_visual.py`
+
+`scripts/check_branch_dialog_visual.py` 核对会话分支弹窗的 CPUI 作用域样式与既有切换、刷新和焦点契约：保留 `ModalSurface` 标题与关闭禁用、`data-branch-owner` / `data-branch-refresh` / `data-branch-switch` 回执标记、刷新与切换焦点结算、行内确认焦点、摘要选项与坏时间兜底；样式限定 `.branch-dialog-surface`，使用 CPUI border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、IPC/RPC/网络调用与把分支数据写入新属性。共 22 项结构、11 项行为。
 
 `scripts/check_motion_preferences.py` 核对桌面动效偏好：`tokens.css` 必须保留 `prefers-reduced-motion: reduce` 全局块，块内把 `--transition-fast` / `--transition-normal` 降为近零，并包含 `animation-duration: 0.01ms`、`animation-iteration-count: 1`、`transition-duration: 0.01ms` 与 `scroll-behavior: auto`；popover、登录侧栏与 tooltip 三处局部媒体查询必须保留。近零时长而不是 `none`，依赖 `transitionend` / `animationend` 的逻辑不受影响。行为侧用合成 CSS 核对每条规则都会检出、干净样本不误报。共 10 项结构、11 项行为。
 
