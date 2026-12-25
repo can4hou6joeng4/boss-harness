@@ -5,9 +5,10 @@ import type {
   RuntimeResourceWaiter,
   RuntimeResourcesReadResponse,
 } from "@boss-harness/protocol";
-import { codePointLength, formatCount, formatDurationMs } from "@boss-harness/shared";
+import { formatCount, formatDurationMs } from "@boss-harness/shared";
 import type { QueuePage } from "./queueMapping";
 import { labeledValue } from "./taskCheck";
+import { toolListWithinLimit, toolSummaryOf, uniqueToolNames } from "./toolCatalog";
 
 /** 驾驶舱只展示内核已声明或有持久记录的事实；字段缺失时保留为 undefined，由界面显示「未提供」。 */
 export interface CockpitConfig {
@@ -72,7 +73,6 @@ export interface CockpitQueue {
 }
 
 const MAX_TEXT = 400;
-const TOOL_DESCRIPTION_LIMIT = 600;
 const REFRESH_METHODS = new Set([
   "turn/started",
   "turn/completed",
@@ -97,7 +97,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function text(value: unknown, limit = MAX_TEXT): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  return trimmed && codePointLength(trimmed) <= limit ? trimmed : undefined;
+  return trimmed && trimmed.length <= limit ? trimmed : undefined;
 }
 
 function integer(value: unknown, minimum = 0): number | undefined {
@@ -112,22 +112,13 @@ function boolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
-/** 按 Unicode 码点截断，不切开代理对。 */
-function sliceCodePoints(text: string, limit: number): string {
-  return Array.from(text).slice(0, limit).join("");
-}
-
 function compactionSource(value: unknown): AutoCompactionSource | undefined {
   return value === "environment" || value === "stored" || value === "default" || value === "explicit" ? value : undefined;
 }
 
 function textList(value: unknown, limit = 32): string[] | undefined {
   if (!Array.isArray(value) || value.length > limit) return undefined;
-  const items = value.filter((item): item is string => {
-    if (typeof item !== "string") return false;
-    const length = codePointLength(item);
-    return length > 0 && length <= MAX_TEXT;
-  });
+  const items = value.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= MAX_TEXT);
   return items.length === value.length ? items : undefined;
 }
 
@@ -274,21 +265,13 @@ export function readCockpitResources(value: unknown): RuntimeResourcesReadRespon
 
 /** 工具清单逐项校验；非法条目丢弃并保留其余可展示项。 */
 export function readCockpitTools(values: unknown): CockpitTool[] {
-  if (!Array.isArray(values)) throw new Error("内核工具清单无法识别");
-  return values.flatMap(value => {
-    if (!isObject(value)) return [];
-    const name = text(value.name, 200);
-    // 描述超长时截断并标记省略，避免把半句话当成完整规则；预算内原样保留。
-    const rawDescription = typeof value.description === "string" ? value.description : "";
-    const description = codePointLength(rawDescription) > TOOL_DESCRIPTION_LIMIT
-      ? `${sliceCodePoints(rawDescription, TOOL_DESCRIPTION_LIMIT)}…`
-      : rawDescription;
-    const readOnly = boolean(value.readOnly);
-    const requiresApproval = boolean(value.requiresApproval);
-    const executionMode = value.executionMode === "sequential" || value.executionMode === "parallel" ? value.executionMode : undefined;
-    if (!name || readOnly === undefined || requiresApproval === undefined) return [];
-    return [{ name, description, readOnly, requiresApproval, ...(executionMode ? { executionMode } : {}) }];
+  if (!toolListWithinLimit(values)) throw new Error("内核工具清单无法识别");
+  const tools = values.flatMap(value => {
+    const tool = toolSummaryOf(value);
+    return tool ? [tool] : [];
   });
+  if (!uniqueToolNames(tools)) throw new Error("内核工具清单包含重复工具");
+  return tools;
 }
 
 /** 模型目录逐项校验；非法条目丢弃，不在界面展示无法核对的线路。 */
