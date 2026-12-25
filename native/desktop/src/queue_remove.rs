@@ -66,8 +66,9 @@ pub(super) fn queue_remove_target_for(
 pub(super) fn queue_remove_error_text(error: &RpcError) -> &'static str {
     match error.code {
         Some(-32601) => QUEUE_REMOVE_UNSUPPORTED,
-        Some(_) => QUEUE_REMOVE_REJECTED,
+        Some(-32602) => QUEUE_REMOVE_REJECTED,
         None => QUEUE_REMOVE_UNCONFIRMED,
+        Some(_) => QUEUE_REMOVE_UNCONFIRMED,
     }
 }
 
@@ -260,13 +261,13 @@ mod tests {
         );
         assert_eq!(
             queue_remove_error_text(&rpc_error(Some(-32004))),
-            "撤回被拒绝，请刷新队列后再试"
+            "撤回结果未确认，请刷新队列后再试，不会自动重试"
         );
         assert_eq!(
             queue_remove_error_text(&rpc_error(None)),
             "撤回结果未确认，请刷新队列后再试，不会自动重试"
         );
-        for code in [Some(-32601), Some(-32602), None] {
+        for code in [Some(-32601), Some(-32602), Some(-32004), None] {
             let text = queue_remove_error_text(&rpc_error(code));
             assert!(!text.contains("private"));
             assert!(!text.contains("rpc error"));
