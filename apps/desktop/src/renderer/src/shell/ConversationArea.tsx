@@ -56,6 +56,7 @@ import {
 import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from "../data/findHighlight";
 import "../styles/user-bubble.css";
 import "../styles/approval-card.css";
+import "../styles/plan-card.css";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
 
@@ -1016,7 +1017,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 )}
 
                 {item.plan && (
-                  <div className="plan-card">
+                  <div className="plan-card plan-card-surface">
                     <div className="plan-head"><div className="plan-title"><IconPanel size={14} /><span>{item.plan.title}</span></div><span className="plan-status-badge">{item.plan.status === "approved" ? "已批准" : item.plan.status === "rejected" ? "已驳回" : "待确认"}{simulateLocal ? " · 示例" : ""}</span></div>
                     <details open={planEditing[item.id] || undefined}>
                       <summary className="plan-disclosure">查看执行计划</summary>
