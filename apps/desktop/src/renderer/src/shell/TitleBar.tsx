@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { IconPanel, IconPanelRight, IconMore, IconFolder, IconPlus, IconChevronRight, IconCopy, IconHistory, IconSettings, IconEdit, IconPin, IconBranch, IconSliders, IconTrash } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { currentShortcutLabel } from "../data/shortcutLabels";
@@ -7,6 +7,8 @@ import { showsTrafficLightDots } from "../data/titleBarChrome";
 import { currentCommandPlatform } from "../data/shortcuts";
 interface Props {
   title: string; hasConversation: boolean; summaryAvailable: boolean; isSidebarOpen: boolean; isSummaryOpen: boolean; canGoBack: boolean; canGoForward: boolean;
+  /** 窄窗抽屉关闭后把焦点交回侧栏切换按钮。 */
+  sidebarToggleRef?: RefObject<HTMLButtonElement | null>;
   onBack: () => void; onForward: () => void; onToggleSidebar: () => void; onToggleSummary: () => void;
   onNewTask: () => void; onOpenSettings: () => void; onOpenRewind: () => void; onExport: () => void;
   onRename: () => void; onPin: () => void; isPinned: boolean;
@@ -59,7 +61,7 @@ export function TitleBar(props: Props) {
     <div className="titlebar-navigation">
       <button className="titlebar-btn" title={`后退 · ${currentShortcutLabel("⌘[")}`} aria-label="后退" disabled={!props.canGoBack} onClick={props.onBack}><IconChevronRight size={16} className="rotate-back" /></button>
       <button className="titlebar-btn" title={`前进 · ${currentShortcutLabel("⌘]")}`} aria-label="前进" disabled={!props.canGoForward} onClick={props.onForward}><IconChevronRight size={16} /></button>
-      <button className="titlebar-btn" title={`切换侧边栏 · ${currentShortcutLabel("⌘B")}`} aria-label="切换侧边栏" aria-pressed={props.isSidebarOpen} onClick={props.onToggleSidebar}><IconPanel size={16} /></button>
+      <button ref={props.sidebarToggleRef} className="titlebar-btn" title={`切换侧边栏 · ${currentShortcutLabel("⌘B")}`} aria-label="切换侧边栏" aria-pressed={props.isSidebarOpen} onClick={props.onToggleSidebar}><IconPanel size={16} /></button>
     </div>
     <div className="titlebar-thread"><IconFolder size={15} /><span>{props.title}</span></div>
     <div className="titlebar-right">
