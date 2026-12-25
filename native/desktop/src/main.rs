@@ -10,6 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cpui::{App, AppControl, Options, Style, Ui, Waker, Window};
+use cpui_notify::{Notification, Notifications, Permission};
 use serde_json::{Value, json};
 
 mod capability;
@@ -20,8 +21,13 @@ mod stream;
 mod turn;
 
 mod approval;
+mod approval_notify;
 
 use approval::{ApprovalList, approval_list_params, deadline_label, parse_approval_list};
+use approval_notify::{
+    ApprovalNotice, ApprovalNoticeBook, notice_text, parse_approval_decided,
+    parse_approval_requested,
+};
 use capability::{
     CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
 };
@@ -339,6 +345,12 @@ struct ThreadPage {
     raw_count: usize,
 }
 
+#[derive(Clone, Debug)]
+enum ApprovalNotifyEvent {
+    Requested(Box<ApprovalNotice>),
+    Decided(String),
+}
+
 #[derive(Clone, Debug, Default)]
 enum ApprovalState {
     #[default]
@@ -495,6 +507,10 @@ enum UiEvent {
         request_id: u64,
         result: Result<ApprovalList, String>,
     },
+    ApprovalNotice {
+        generation: u64,
+        event: ApprovalNotifyEvent,
+    },
     Capabilities {
         generation: u64,
         request_id: u64,
@@ -539,6 +555,7 @@ struct HarnessProcess {
     watched_stream_thread: Option<String>,
     stream_reconcile_pending: bool,
     pending_stream_event: Option<UiEvent>,
+    approval_notice_events: VecDeque<ApprovalNotifyEvent>,
 }
 
 #[derive(Debug)]
@@ -956,6 +973,7 @@ impl HarnessProcess {
             watched_stream_thread: None,
             stream_reconcile_pending: false,
             pending_stream_event: None,
+            approval_notice_events: VecDeque::new(),
         };
         let stdin = process
             .child
@@ -1215,6 +1233,18 @@ impl HarnessProcess {
                                 self.stream_reconcile_pending = true;
                             }
                             enqueue_turn_event(&mut self.turn_events, event);
+                        }
+                    }
+                    if method == Some("approval/requested") {
+                        if let Some(notice) = parse_approval_requested(&frame) {
+                            self.approval_notice_events
+                                .push_back(ApprovalNotifyEvent::Requested(Box::new(notice)));
+                        }
+                    }
+                    if method == Some("approval/decided") {
+                        if let Some(approval_id) = parse_approval_decided(&frame) {
+                            self.approval_notice_events
+                                .push_back(ApprovalNotifyEvent::Decided(approval_id));
                         }
                     }
                     if matches!(method, Some("agentMessage/delta" | "item/completed")) {
@@ -1720,7 +1750,10 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
             | "item/started"
             | "agentMessage/delta"
             | "item/completed"
+            | "approval/requested"
+            | "approval/decided"
     );
+    let approval_notification = matches!(method, "approval/requested" | "approval/decided");
     let turn_notification = matches!(
         method,
         "turn/started" | "turn/completed" | "thread/updated" | "session/error"
@@ -1737,11 +1770,15 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
         && !turn_notification
         && !queue_notification
         && !stream_notification
+        && !approval_notification
     {
         return Err("Harness 返回无效 JSON-RPC 通知参数".into());
     }
     Ok(recognized
-        && ((!turn_notification && !queue_notification && !stream_notification)
+        && ((!turn_notification
+            && !queue_notification
+            && !stream_notification
+            && !approval_notification)
             || frame.get("params").is_some_and(Value::is_object)))
 }
 
@@ -1808,6 +1845,8 @@ fn read_frames(
                             | "item/started"
                             | "agentMessage/delta"
                             | "item/completed"
+                            | "approval/requested"
+                            | "approval/decided"
                     )
                 ) && (frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
                     || frame.get("id").is_some()
@@ -1941,6 +1980,42 @@ fn forward_stream_events(
     Ok(())
 }
 
+fn forward_approval_notice_events(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.approval_notice_events.len();
+    for _ in 0..pending {
+        let Some(event) = process.approval_notice_events.pop_front() else {
+            break;
+        };
+        let ui_event = UiEvent::ApprovalNotice {
+            generation,
+            event: event.clone(),
+        };
+        match events.try_send(ui_event) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::ApprovalNotice { event, .. })) => {
+                process.approval_notice_events.push_front(event);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
 fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
     let mut process: Option<HarnessProcess> = None;
     let mut waker: Option<Waker> = None;
@@ -2054,6 +2129,11 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     {
                         connection_error = Some(error);
                     }
+                    if let Err(error) =
+                        forward_approval_notice_events(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
                     if let Some(event) = child.pending_stream_event.take() {
                         match events.try_send(event) {
                             Ok(()) => {}
@@ -2140,7 +2220,10 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         forward_turn_events(child, generation, &events, waker.as_ref()).err();
                     let stream_error =
                         forward_stream_events(child, generation, &events, waker.as_ref()).err();
-                    if let Some(error) = turn_error.or(stream_error) {
+                    let notice_error =
+                        forward_approval_notice_events(child, generation, &events, waker.as_ref())
+                            .err();
+                    if let Some(error) = turn_error.or(stream_error).or(notice_error) {
                         process.take();
                         let _ = events.try_send(UiEvent::State {
                             generation,
@@ -2394,7 +2477,14 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                             let stream_error =
                                 forward_stream_events(child, generation, &events, waker.as_ref())
                                     .err();
-                            if let Some(error) = turn_error.or(stream_error) {
+                            let notice_error = forward_approval_notice_events(
+                                child,
+                                generation,
+                                &events,
+                                waker.as_ref(),
+                            )
+                            .err();
+                            if let Some(error) = turn_error.or(stream_error).or(notice_error) {
                                 process.take();
                                 let _ = events.try_send(UiEvent::State {
                                     generation,
@@ -3003,6 +3093,9 @@ struct NativeApp {
     worker: Option<JoinHandle<()>>,
     stream_drafts: HashMap<String, HashMap<String, StreamDraft>>,
     composer: ComposerState,
+    notifications: Option<Notifications>,
+    notice_book: ApprovalNoticeBook,
+    pending_notice_thread: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3054,6 +3147,9 @@ impl NativeApp {
             worker: Some(worker),
             stream_drafts: HashMap::new(),
             composer: ComposerState::default(),
+            notifications: None,
+            notice_book: ApprovalNoticeBook::default(),
+            pending_notice_thread: None,
         }
     }
 
@@ -3069,6 +3165,10 @@ impl NativeApp {
         self.approval_refresh = false;
         self.capability_state = CapabilityState::Idle;
         self.stream_drafts.clear();
+        self.notice_book.clear();
+        if let Some(notifications) = &self.notifications {
+            notifications.clear();
+        }
         let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
             request_id: self.queue_request_id,
         });
@@ -3079,6 +3179,10 @@ impl App for NativeApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !self.initialized {
             self.initialized = true;
+            self.notifications = match Notifications::new("BOSS Harness", app.waker()) {
+                Ok(notifications) => Some(notifications),
+                Err(_) => None,
+            };
             let _ = self.commands.try_send(WorkerCommand::SetWaker(app.waker()));
             self.list_request_id = self.list_request_id.wrapping_add(1);
             let request_id = self.list_request_id;
@@ -3432,6 +3536,35 @@ impl App for NativeApp {
                         },
                     };
                 }
+                UiEvent::ApprovalNotice { generation, event } => {
+                    if generation != self.generation
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    match event {
+                        ApprovalNotifyEvent::Requested(notice) => {
+                            if self
+                                .notice_book
+                                .should_notify(&notice.approval_id, &notice.thread_id)
+                            {
+                                if let Some(notifications) = &self.notifications {
+                                    let (title, body) = notice_text(&notice);
+                                    let _ = notifications.send(
+                                        notice.approval_id.clone(),
+                                        Notification::new(title).body(body).show_in_front(true),
+                                    );
+                                }
+                            }
+                        }
+                        ApprovalNotifyEvent::Decided(approval_id) => {
+                            self.notice_book.decide(&approval_id);
+                            if let Some(notifications) = &self.notifications {
+                                notifications.remove(&approval_id);
+                            }
+                        }
+                    }
+                }
                 UiEvent::Skills {
                     generation,
                     request_id,
@@ -3526,7 +3659,21 @@ impl App for NativeApp {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
-        let mut selected = None;
+        if let Some(notifications) = &self.notifications {
+            for approval_id in notifications.clicked() {
+                if let Some(thread_id) =
+                    self.notice_book.thread_for(&approval_id).map(str::to_owned)
+                {
+                    if self.lists.contains_thread(&thread_id) {
+                        self.pending_notice_thread = Some(thread_id);
+                    }
+                }
+            }
+        }
+        let mut selected = self.pending_notice_thread.take();
+        if selected.is_some() {
+            ui.focus_window();
+        }
         let mut load_more_detail = None;
         let mut load_more_threads = None;
         let mut switch_filter = None;
@@ -3551,6 +3698,26 @@ impl App for NativeApp {
                 ConnectionState::Ready => {
                     let list = self.lists.active();
                     ui.text(format!("Harness 已连接 · {} 个会话", list.rows.len()));
+                    if let Some(notifications) = &self.notifications {
+                        match notifications.permission() {
+                            Permission::Undetermined => {
+                                if ui
+                                    .button("审批提醒我")
+                                    .aria_label("请求系统通知权限")
+                                    .clicked()
+                                {
+                                    notifications.request_permission();
+                                }
+                            }
+                            Permission::Denied => {
+                                ui.text("系统通知已关闭，审批提醒不可用");
+                            }
+                            Permission::Granted => {}
+                            _ => {}
+                        }
+                    } else if !self.notice_book.is_empty() {
+                        ui.text("系统通知不可用，请在审批面板查看");
+                    }
                     ui.row().gap(6).children(|ui| {
                         if ui
                             .button("刷新会话")
@@ -3938,6 +4105,9 @@ impl App for NativeApp {
 
 impl Drop for NativeApp {
     fn drop(&mut self) {
+        if let Some(notifications) = &self.notifications {
+            notifications.clear();
+        }
         let _ = self.commands.try_send(WorkerCommand::Shutdown);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -5341,6 +5511,38 @@ mod tests {
                 &json!({"jsonrpc":"2.0","id":1,"method":"thread/created","params":{}})
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn approval_notifications_require_object_params() {
+        assert!(
+            is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"approval/requested",
+                "params":{"approvalId":"a1"}
+            }))
+            .unwrap()
+        );
+        assert!(
+            is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"approval/decided",
+                "params":{"approval":{"approvalId":"a1"}}
+            }))
+            .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({"jsonrpc":"2.0","method":"approval/requested"}))
+                .unwrap()
+        );
+        assert!(
+            !is_thread_notification(&json!({
+                "jsonrpc":"2.0",
+                "method":"approval/requested",
+                "params":"nope"
+            }))
+            .unwrap()
         );
     }
 }
