@@ -167,6 +167,7 @@ try {
     .replace(/require\("\.\/composerDraft"\)/g, 'require("./composer-draft.cjs")')
     .replace(/require\("\.\.\/data\/questionCard"\)/g, 'require("./question-logic.cjs")')
     .replace(/require\("\.\/Icons"\)/g, 'require("./icons-stub.cjs")')
+    .replace(/require\("\.\.\/styles\/question-card\.css"\)/g, "")
     .replace(/require\("react"\)/g, 'require("react")');
 
   const composerSource = readFileSync(

@@ -1,0 +1,90 @@
+.question-card-surface {
+  color: var(--cpui-foreground);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+}
+.question-card-surface .question-prompt {
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+}
+.question-card-surface .question-options-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+}
+.question-card-surface .question-opt-btn {
+  padding: 6px var(--cpui-space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--cpui-border);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.question-card-surface .question-opt-btn:hover {
+  background: var(--btn-ghost-hover);
+  color: var(--cpui-foreground);
+}
+.question-card-surface .question-opt-btn.picked {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  font-weight: 600;
+  border-color: var(--btn-primary-bg);
+}
+.question-card-surface .question-opt-btn:disabled {
+  cursor: not-allowed;
+  opacity: .65;
+}
+.question-card-surface .question-opt-btn:disabled:hover {
+  background: transparent;
+  color: var(--cpui-muted);
+}
+.question-card-surface .question-opt-btn.picked:disabled:hover {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+}
+.question-card-surface .question-opt-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.question-card-surface .question-actions {
+  display: flex;
+  gap: var(--cpui-space-2);
+}
+.question-card-surface .question-actions:empty {
+  display: none;
+}
+.question-card-surface .question-status {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.question-card-surface .question-status.is-submitted {
+  color: var(--cpui-success);
+}
+.question-card-surface .question-status.is-error {
+  color: var(--cpui-danger);
+}
+.question-card-surface .question-status:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .question-card-surface .question-options-row {
+    gap: var(--cpui-space-1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .question-card-surface,
+  .question-card-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
