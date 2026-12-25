@@ -1,0 +1,158 @@
+.revert-confirm-surface .revert-confirm-form {
+  align-items: flex-start;
+  color: var(--cpui-foreground);
+}
+.revert-confirm-surface .revert-confirm-form > svg {
+  color: var(--cpui-muted);
+}
+.revert-confirm-surface .revert-confirm-form p {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.revert-confirm-surface .dialog-actions button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+}
+.revert-confirm-surface .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.shortcuts-surface .shortcuts-content-surface {
+  padding: var(--cpui-space-1) var(--cpui-space-5) var(--cpui-space-5);
+  overflow: auto;
+}
+.shortcuts-surface .shortcuts-content-surface section {
+  margin-bottom: var(--cpui-space-4);
+}
+.shortcuts-surface .shortcuts-content-surface h3 {
+  margin: var(--cpui-space-2) 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.shortcuts-surface .shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  align-items: center;
+  padding: var(--cpui-space-2) 0;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+}
+.shortcuts-surface .shortcut-row kbd {
+  padding: 3px 7px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+  font: 10px var(--font-sans);
+  white-space: nowrap;
+}
+.shortcuts-surface .dialog-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.rewind-overlay-surface .rewind-overlay-form {
+  color: var(--cpui-foreground);
+}
+.rewind-overlay-surface .context-panel-owner {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.rewind-overlay-surface .context-panel-owner code {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.rewind-overlay-surface .context-panel-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.rewind-overlay-surface .rewind-points-surface {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  max-height: 42vh;
+  overflow: auto;
+}
+.rewind-overlay-surface .rewind-point {
+  display: flex;
+  flex-direction: row;
+  gap: var(--cpui-space-3);
+  align-items: center;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.rewind-overlay-surface .rewind-point.selected {
+  background: var(--btn-ghost-hover);
+  border-color: var(--cpui-focus-ring-color);
+}
+.rewind-overlay-surface .rewind-point input {
+  flex: none;
+}
+.rewind-overlay-surface .rewind-point input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.rewind-overlay-surface .rewind-point span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+}
+.rewind-overlay-surface .rewind-point strong {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.rewind-overlay-surface .rewind-point small {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.rewind-overlay-surface .dialog-actions button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+}
+.rewind-overlay-surface .dialog-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.rewind-overlay-surface .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .shortcuts-surface .shortcuts-content-surface {
+    padding: var(--cpui-space-1) var(--cpui-space-3) var(--cpui-space-4);
+  }
+  .rewind-overlay-surface .rewind-points-surface {
+    max-height: 32vh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .revert-confirm-surface,
+  .shortcuts-surface,
+  .rewind-overlay-surface,
+  .revert-confirm-surface *,
+  .shortcuts-surface *,
+  .rewind-overlay-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

@@ -385,3 +385,4 @@ Verify ToolResultDetails visual contract  scripts/check_tool_result_details_visu
 Verify BranchDialog visual contract  scripts/check_branch_dialog_visual.py
 Verify DiffReview visual contract  scripts/check_diff_review_visual.py
 Verify SkillDialogs visual contract  scripts/check_skill_dialogs_visual.py
+Verify SmallDialogs visual contract  scripts/check_small_dialogs_visual.py
