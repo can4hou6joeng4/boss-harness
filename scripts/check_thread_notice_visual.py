@@ -34,6 +34,7 @@ def _check_structures(component: str, style: str) -> int:
         '<label className="thread-find-details"',
         '<span className="thread-find-count" role="status"',
         'className="thread-find-close"',
+        '<div className="message-edit-confirm thread-notice-surface" role="alert" data-message-edit-confirm>',
     )
     count = sum(_expect(fragment in component, f"ConversationArea 缺少 {fragment}") for fragment in fragments)
     count += _expect(".turn-continuation-surface" in style and ".thread-find-surface" in style, "CSS 未限定两个作用域根 class")
@@ -57,6 +58,7 @@ def _check_behaviors(component: str, style: str) -> int:
         ("保留匹配计数播报", '<span className="thread-find-count" role="status"' in component),
         ("保留错误与状态告警", '<p className="turn-continuation-error" role="alert">' in component),
         ("保留查找关闭焦点回执", "findCloseFocusPlan" in component and "findReturnFocus" in component),
+        ("保留消息编辑确认回执", component.count('data-message-edit-confirm') == 1 and 'className="message-edit-confirm thread-notice-surface"' in component),
         ("不新增危险 DOM", all(value not in component for value in ("dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML"))),
         ("不新增外部样式资源", "@import" not in style and "url(" not in style),
         ("不硬编码颜色", not re.search(r"#[0-9a-fA-F]{3,8}", style)),

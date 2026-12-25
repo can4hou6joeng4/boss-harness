@@ -1327,7 +1327,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
           <span className="visually-hidden" role="status">{restoreAnnouncement}</span>
           {loginGuide}
           {approvalSubmission.error && <div className="composer-notice" role="alert">{approvalSubmission.error}</div>}
-          {currentMessageEdit && <div className="message-edit-confirm" role="alert" data-message-edit-confirm>
+          {currentMessageEdit && <div className="message-edit-confirm thread-notice-surface" role="alert" data-message-edit-confirm>
             <span>编辑此消息将替换当前未发送的正文；附件与已选技能保留。</span>
             <button type="button" disabled={messageEditBusy} onClick={() => resolveMessageEdit(true)}>替换</button>
             <button type="button" onClick={() => resolveMessageEdit(false)}>取消</button>

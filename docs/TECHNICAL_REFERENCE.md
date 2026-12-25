@@ -1098,7 +1098,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_thread_notice_visual.py`
 
-`scripts/check_thread_notice_visual.py` 核对会话区续接提示与查找栏的 CPUI 作用域样式与既有播报、焦点契约：保留续接提示根标记与 `data-continuation-action="continue"` 回执、续接焦点结算、查找栏 `role="search"` 语义、匹配计数 `role="status"` 播报、错误 `role="alert"` 与查找关闭焦点回执；样式限定 `.turn-continuation-surface` 与 `.thread-find-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、IPC/RPC/网络调用与把会话数据写入新属性。共 15 项结构、13 项行为。
+`scripts/check_thread_notice_visual.py` 核对会话区续接提示、查找栏与消息编辑确认的 CPUI 作用域样式与既有播报、焦点契约：保留续接提示根标记与 `data-continuation-action="continue"` 回执、续接焦点结算、查找栏 `role="search"` 语义、匹配计数 `role="status"` 播报、错误 `role="alert"`、查找关闭焦点回执与 `data-message-edit-confirm` 确认回执；样式限定 `.turn-continuation-surface`、`.thread-find-surface` 与 `.message-edit-confirm` 上的 `.thread-notice-surface` 作用域，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、IPC/RPC/网络调用与把会话数据写入新属性。共 16 项结构、14 项行为。
 
 ### `check_motion_preferences.py`
 
