@@ -18,6 +18,7 @@ mod composer;
 mod queue;
 mod skills;
 mod stream;
+mod thread_start;
 mod turn;
 
 mod approval;
@@ -46,6 +47,10 @@ use queue::{
     QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
 };
 use stream::{StreamDelta, StreamState};
+use thread_start::{
+    NEW_THREAD_TITLE, insert_created_thread, parse_thread_start_response, thread_start_error_text,
+    thread_start_params,
+};
 use turn::{
     TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event_where, apply_turn_status,
     enqueue_turn_event, parse_turn_status_notification,
@@ -408,6 +413,9 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    CreateThread {
+        request_id: u64,
+    },
     StartTurn {
         thread_id: String,
         input: String,
@@ -473,6 +481,11 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<ThreadDetail, String>,
+    },
+    ThreadCreated {
+        generation: u64,
+        request_id: u64,
+        result: Result<ThreadRow, RpcError>,
     },
     TurnStarted {
         generation: u64,
@@ -1182,6 +1195,15 @@ impl HarnessProcess {
             .request("thread/list", params)
             .map_err(ThreadListError::Connection)?;
         parse_thread_list_page(&response).map_err(ThreadListError::InvalidPage)
+    }
+
+    fn create_thread(&mut self) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/start",
+            thread_start_params(NEW_THREAD_TITLE),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_start_response(&response).map_err(RpcError::from)
     }
 
     fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
@@ -2597,6 +2619,30 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::CreateThread { request_id } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.create_thread();
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadCreated {
+                            generation,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::StartTurn {
                 thread_id,
                 input,
@@ -3371,6 +3417,9 @@ struct NativeApp {
     approval_desk: ApprovalDesk,
     approval_respond_in_flight: Option<String>,
     approval_desk_message: Option<String>,
+    creating_thread: bool,
+    create_request_id: u64,
+    create_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3428,6 +3477,9 @@ impl NativeApp {
             approval_desk: ApprovalDesk::default(),
             approval_respond_in_flight: None,
             approval_desk_message: None,
+            creating_thread: false,
+            create_request_id: 0,
+            create_error: None,
         }
     }
 
@@ -3447,12 +3499,61 @@ impl NativeApp {
         self.approval_desk.clear();
         self.approval_respond_in_flight = None;
         self.approval_desk_message = None;
+        self.creating_thread = false;
+        self.create_error = None;
         if let Some(notifications) = &self.notifications {
             notifications.clear();
         }
         let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
             request_id: self.queue_request_id,
         });
+    }
+
+    fn select_thread(&mut self, thread_id: String) {
+        self.request_id = self.request_id.wrapping_add(1);
+        self.queue_request_id = self.queue_request_id.wrapping_add(1);
+        self.approval_request_id = self.approval_request_id.wrapping_add(1);
+        let request_id = self.request_id;
+        let queue_request_id = self.queue_request_id;
+        let approval_request_id = self.approval_request_id;
+        self.selected_thread = Some(thread_id.clone());
+        self.queue_state = QueueState::Loading;
+        self.approval_state = ApprovalState::Idle;
+        self.approval_refresh = false;
+        self.stream_drafts.remove(&thread_id);
+        self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
+            thread_id: thread_id.clone(),
+            request_id,
+        }) {
+            Ok(()) => DetailState::Loading,
+            Err(mpsc::TrySendError::Full(_)) => {
+                DetailState::Failed("会话读取繁忙，请稍后重试".into())
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
+            }
+        };
+        let queue_result = self.commands.try_send(WorkerCommand::ReadQueue {
+            thread_id: thread_id.clone(),
+            request_id: queue_request_id,
+        });
+        if queue_result.is_err() {
+            self.queue_state = QueueState::Failed;
+        }
+        let approvals_result = self.commands.try_send(WorkerCommand::ReadApprovals {
+            thread_id: thread_id.clone(),
+            request_id: approval_request_id,
+        });
+        if approvals_result.is_err() {
+            self.approval_state = ApprovalState::Loaded {
+                list: ApprovalList {
+                    approvals: Vec::new(),
+                    truncated: false,
+                    thread_counts: Vec::new(),
+                },
+                error: Some("审批读取繁忙，请稍后重试".into()),
+            };
+        }
     }
 }
 
@@ -3577,6 +3678,45 @@ impl App for NativeApp {
                             },
                             Err(error) => DetailState::Failed(error),
                         };
+                    }
+                }
+                UiEvent::ThreadCreated {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.create_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.creating_thread = false;
+                    match result {
+                        Ok(created) => {
+                            self.create_error = None;
+                            if self.lists.show_archived {
+                                self.create_error =
+                                    Some("已归档筛选下不显示新建会话，请切回会话列表".into());
+                                continue;
+                            }
+                            let inserted = {
+                                let list = self.lists.get_mut(false);
+                                insert_created_thread(
+                                    &mut list.rows,
+                                    created.clone(),
+                                    MAX_LOADED_THREADS,
+                                )
+                            };
+                            if inserted {
+                                self.clear_selection();
+                                self.turn_states.clear();
+                                self.select_thread(created.id);
+                            }
+                        }
+                        Err(error) => {
+                            self.create_error = Some(thread_start_error_text(&error).to_owned());
+                        }
                     }
                 }
                 UiEvent::ThreadPage {
@@ -4019,6 +4159,7 @@ impl App for NativeApp {
         let mut load_more_threads = None;
         let mut switch_filter = None;
         let mut refresh_threads = false;
+        let mut create_thread = false;
         let mut reconnect = false;
         let mut retry_queue = false;
         let mut refresh_approvals = false;
@@ -4040,6 +4181,9 @@ impl App for NativeApp {
                 ConnectionState::Ready => {
                     let list = self.lists.active();
                     ui.text(format!("Harness 已连接 · {} 个会话", list.rows.len()));
+                    if let Some(message) = &self.create_error {
+                        ui.alert(message).title("新建会话");
+                    }
                     if let Some(notifications) = &self.notifications {
                         match notifications.permission() {
                             Permission::Undetermined => {
@@ -4061,6 +4205,15 @@ impl App for NativeApp {
                         ui.text("系统通知不可用，请在审批面板查看");
                     }
                     ui.row().gap(6).children(|ui| {
+                        if ui
+                            .button("新建会话")
+                            .aria_label("新建会话")
+                            .loading(self.creating_thread)
+                            .disabled(self.creating_thread || self.lists.show_archived)
+                            .clicked()
+                        {
+                            create_thread = true;
+                        }
                         if ui
                             .button("刷新会话")
                             .aria_label("刷新会话列表")
@@ -4268,6 +4421,20 @@ impl App for NativeApp {
                 list.error = Some("刷新队列繁忙，请稍后重试".into());
             }
         }
+        if create_thread && !self.creating_thread && matches!(self.state, ConnectionState::Ready) {
+            self.create_request_id = self.create_request_id.wrapping_add(1);
+            let request_id = self.create_request_id;
+            self.creating_thread = true;
+            self.create_error = None;
+            if self
+                .commands
+                .try_send(WorkerCommand::CreateThread { request_id })
+                .is_err()
+            {
+                self.creating_thread = false;
+                self.create_error = Some("新建失败：Harness 宿主已关闭，请重新连接".into());
+            }
+        }
         if let Some((archived, cursor)) = load_more_threads {
             let request_id = self.list_request_id;
             let list = self.lists.active_mut();
@@ -4321,50 +4488,7 @@ impl App for NativeApp {
             refresh_capabilities = true;
         }
         if let Some(thread_id) = selected {
-            self.request_id = self.request_id.wrapping_add(1);
-            self.queue_request_id = self.queue_request_id.wrapping_add(1);
-            self.approval_request_id = self.approval_request_id.wrapping_add(1);
-            let request_id = self.request_id;
-            let queue_request_id = self.queue_request_id;
-            let approval_request_id = self.approval_request_id;
-            self.selected_thread = Some(thread_id.clone());
-            self.queue_state = QueueState::Loading;
-            self.approval_state = ApprovalState::Idle;
-            self.approval_refresh = false;
-            self.stream_drafts.remove(&thread_id);
-            self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
-                thread_id: thread_id.clone(),
-                request_id,
-            }) {
-                Ok(()) => DetailState::Loading,
-                Err(mpsc::TrySendError::Full(_)) => {
-                    DetailState::Failed("会话读取繁忙，请稍后重试".into())
-                }
-                Err(mpsc::TrySendError::Disconnected(_)) => {
-                    DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
-                }
-            };
-            let queue_result = self.commands.try_send(WorkerCommand::ReadQueue {
-                thread_id: thread_id.clone(),
-                request_id: queue_request_id,
-            });
-            if queue_result.is_err() {
-                self.queue_state = QueueState::Failed;
-            }
-            let approvals_result = self.commands.try_send(WorkerCommand::ReadApprovals {
-                thread_id: thread_id.clone(),
-                request_id: approval_request_id,
-            });
-            if approvals_result.is_err() {
-                self.approval_state = ApprovalState::Loaded {
-                    list: ApprovalList {
-                        approvals: Vec::new(),
-                        truncated: false,
-                        thread_counts: Vec::new(),
-                    },
-                    error: Some("审批读取繁忙，请稍后重试".into()),
-                };
-            }
+            self.select_thread(thread_id);
         }
         if retry_queue && !selection_changed {
             if let Some(thread_id) = self.selected_thread.clone() {
