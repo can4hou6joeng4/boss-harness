@@ -1,0 +1,27 @@
+.msg-toolbar-surface {
+  color: var(--cpui-muted);
+}
+.msg-toolbar-surface .msg-action-btn {
+  color: var(--cpui-muted);
+}
+.msg-toolbar-surface .msg-action-btn:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+.msg-toolbar-surface .msg-action-btn:disabled {
+  color: color-mix(in srgb, var(--cpui-muted) 55%, transparent);
+}
+.msg-toolbar-surface .msg-action-btn:disabled:hover {
+  background: transparent;
+}
+.msg-toolbar-surface .msg-action-btn.active {
+  color: var(--cpui-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-toolbar-surface,
+  .msg-toolbar-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
