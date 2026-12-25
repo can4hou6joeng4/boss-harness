@@ -377,3 +377,4 @@ Verify issue forms  scripts/check_issue_forms.py
 Verify status page stability  scripts/check_status_stability.py
 Verify CPUI compatibility tokens  scripts/check_cpui_tokens.py
 Verify RightPanel visual contract  scripts/check_right_panel_visual.py
+Verify DiffCard visual contract  scripts/check_diff_card_visual.py

@@ -1,0 +1,152 @@
+.codex-diff-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  margin: var(--cpui-space-2) 0;
+  overflow: hidden;
+  color: var(--cpui-foreground);
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--cpui-background) 18%, transparent);
+}
+.codex-diff-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-3) var(--cpui-space-4);
+  background: color-mix(in srgb, var(--cpui-background) 18%, transparent);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.codex-diff-card__header-left {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+}
+.codex-diff-card__title-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+.codex-diff-card__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.codex-diff-card__stats-row,
+.codex-diff-card__file-stats {
+  display: flex;
+  flex: none;
+  gap: var(--cpui-space-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.codex-diff-card .codex-diff-stat--add {
+  color: var(--cpui-success);
+  font-weight: 600;
+}
+.codex-diff-card .codex-diff-stat--del {
+  color: var(--cpui-danger);
+  font-weight: 600;
+}
+.codex-diff-card__header-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--cpui-space-2);
+}
+.codex-diff-card__btn,
+.codex-diff-card__more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cpui-control-height-sm);
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
+}
+.codex-diff-card__btn {
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  background: transparent;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+}
+.codex-diff-card__more-btn {
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+.codex-diff-card__btn:hover,
+.codex-diff-card__more-btn:hover {
+  color: var(--cpui-foreground);
+  background: var(--btn-ghost-hover);
+}
+.codex-diff-card__btn:active,
+.codex-diff-card__more-btn:active {
+  transform: scale(.98);
+}
+.codex-diff-card__file-list {
+  display: flex;
+  flex-direction: column;
+}
+.codex-diff-card__file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-2) var(--cpui-space-4);
+  border-bottom: 1px solid var(--cpui-border);
+  transition: background var(--cpui-motion-fast);
+}
+.codex-diff-card__file-row:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 5%, transparent);
+}
+.codex-diff-card__file-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cpui-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.codex-diff-card__footer {
+  display: flex;
+  justify-content: center;
+  padding: var(--cpui-space-2) var(--cpui-space-4);
+  background: color-mix(in srgb, var(--cpui-background) 10%, transparent);
+}
+.codex-diff-card :is(.codex-diff-card__btn, .codex-diff-card__more-btn):focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .codex-diff-card__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .codex-diff-card__header-right {
+    width: 100%;
+  }
+  .codex-diff-card__btn {
+    flex: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .codex-diff-card,
+  .codex-diff-card * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
