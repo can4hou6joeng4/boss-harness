@@ -7,6 +7,7 @@ import { shouldFocusContextEditAction } from "../data/contextEditFocus";
 import { CONTEXT_EDIT_MAX_TEXT_LENGTH, CONTEXT_EDIT_STALE_NOTICE, contextEditSubmitBlocked, contextEditTextTooLong } from "../data/contextEditState";
 import { clearContextEditDraft, readContextEditDraft, writeContextEditDraft } from "../data/contextEditDrafts";
 import { ModalSurface } from "./ModalSurface";
+import "../styles/context-edit-dialog.css";
 import "../styles/context-edit.css";
 
 interface Props {
@@ -207,7 +208,7 @@ export function ContextEditDialog({ threadId, itemId, title, threadTitle, onClos
   };
   const updateDraft = (value: string) => { setDraft(value); setNotice(""); setConfirmClose(false); };
 
-  return <ModalSurface title={title} onClose={close} closeDisabled={saving} className="context-edit-dialog">
+  return <ModalSurface title={title} onClose={close} closeDisabled={saving} className="context-edit-dialog context-edit-surface">
     <div className="context-edit-body" ref={bodyRef}>
       <p className="context-edit-note context-edit-owner">目标会话：<strong>{threadTitle || threadId}</strong> · <code>{threadId}</code>；消息 <code>{itemId}</code></p>
       <p className="context-edit-note">这里只调整未来模型请求中的上下文。原始会话记录和已发生的操作保持不变。</p>
