@@ -1,3 +1,8 @@
+## 0.2.0-rc.1510 - 2026-12-25
+
+- [Issue #5325](https://github.com/can4hou6joeng4/boss-harness/issues/5325) CPUI 原生工作台接入消息发送演示路径（M2a）：会话历史已加载且选中会话时，历史尾部渲染单行输入框（placeholder「输入消息，Enter 发送」）与发送按钮；该会话回合运行中或输入为空时按钮禁用。新增 `WorkerCommand::StartTurn` 与 `UiEvent::TurnStarted`，worker 经既有请求机制发 `turn/start` 并校验响应 `turnId` 为非空字符串；`clientUserMessageId` 用 `SystemTime` unix_nanos 加进程内原子计数器组合（满足内核 `[A-Za-z0-9_-]{1,128}`，不新增依赖）。成功：清空输入、记录回合、自增 `request_id` 后主动重读展示用户消息，`deduplicated` 时提示「已并入现有回合」；失败二分对齐 Electron——内核明确拒绝（-32003/-32004/-32005/参数无效）显示固定拒绝文案并保留输入，结果未知（超时/帧不匹配/响应无法识别）显示「发送结果未确认，请核对会话后再试」且不自动重发（幂等键由内核侧防重）；错误文案固定映射，不回显原始错误内容。原生宿主固定 `--provider none`，回合走内核确定性路径（固定回复，不调模型、不走工具、不触发审批）；不声明 `bidirectionalRequests:true`，审批与写操作边界不变。Rust 单测 66 → 73 项，覆盖幂等键格式与唯一性、turn/start 参数构造、空输入拒绝、响应 turnId 校验、错误分类不泄漏原始消息、deduplicated 分支、代际/请求绑定、Running 守卫。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1510`、Python `0.2.0rc1510`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1509 - 2026-12-25
 
 - [Issue #5323](https://github.com/can4hou6joeng4/boss-harness/issues/5323) CPUI 原生工作台流式终稿收敛与会话重读补偿（M1b）：`item/completed` 终稿收敛或回合终态（`turn/completed`、带终态 status 的 `thread/updated`、`session/error`）到达当前观察会话时，worker 侧置重读标志并经新增 `UiEvent::StreamReconcile` 通知 UI；UI 侧按连接代际与选中会话过滤，清空该会话草稿卡片、自增 `request_id` 后复用 `ReadThread` 路径重读，重读响应整体替换历史条目，草稿与历史天然去重；重读在途时不重复触发（标志位复位，UI 通道满时挂起待下次循环重发），重读失败保留现有 detail 并沿用既有错误语义。不新增 RPC 方法，`bidirectionalRequests:false`、审批与写操作边界不变。Rust 单测 65 → 66 项，新增 `wants_reconcile` 决策纯函数测试（仅观察会话的终态或 completed 触发）。
