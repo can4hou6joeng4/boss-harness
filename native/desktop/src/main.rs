@@ -19,6 +19,7 @@ mod queue;
 mod skills;
 mod stream;
 mod thread_archive;
+mod thread_rename;
 mod thread_search;
 mod thread_start;
 mod turn;
@@ -52,6 +53,10 @@ use stream::{StreamDelta, StreamState};
 use thread_archive::{
     archive_error_text, parse_thread_archive_response, parse_thread_unarchive_response,
     remove_thread_row, thread_archive_params, unarchive_error_text,
+};
+use thread_rename::{
+    parse_thread_rename_response, rename_error_text, rename_name_valid, thread_rename_params,
+    update_thread_title,
 };
 use thread_search::{
     SearchResults, parse_thread_search, search_error_text, search_query_valid, thread_search_params,
@@ -445,6 +450,11 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    RenameThread {
+        thread_id: String,
+        name: String,
+        request_id: u64,
+    },
     SearchThreads {
         query: String,
         include_archived: bool,
@@ -524,6 +534,11 @@ enum UiEvent {
     ThreadArchived {
         generation: u64,
         archived: bool,
+        request_id: u64,
+        result: Result<ThreadRow, RpcError>,
+    },
+    ThreadRenamed {
+        generation: u64,
         request_id: u64,
         result: Result<ThreadRow, RpcError>,
     },
@@ -1267,6 +1282,15 @@ impl HarnessProcess {
             REQUEST_TIMEOUT,
         )?;
         parse_thread_unarchive_response(&response, false)
+    }
+
+    fn rename_thread(&mut self, thread_id: &str, name: &str) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/name/set",
+            thread_rename_params(thread_id, name),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_rename_response(&response)
     }
 
     fn search_threads(
@@ -2775,6 +2799,34 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::RenameThread {
+                thread_id,
+                name,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.rename_thread(&thread_id, &name);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadRenamed {
+                            generation,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::SearchThreads {
                 query,
                 include_archived,
@@ -3465,6 +3517,12 @@ fn render_detail(
     respond: &mut Option<(String, bool)>,
     composer: Option<&mut ComposerState>,
     archive: Option<(&mut Option<String>, bool)>,
+    rename: Option<(
+        &mut Option<String>,
+        &mut Option<String>,
+        &mut String,
+        &mut Option<String>,
+    )>,
 ) {
     match detail_state {
         DetailState::Idle => {
@@ -3647,6 +3705,46 @@ fn render_detail(
                     *pending_archive = Some(label.to_owned());
                 }
             }
+            if let Some((pending_rename, editing, input, error)) = rename {
+                if editing.is_none() {
+                    if ui
+                        .button("重命名会话")
+                        .aria_label("重命名会话")
+                        .loading(pending_rename.is_some())
+                        .disabled(pending_rename.is_some())
+                        .clicked()
+                        && pending_rename.is_none()
+                    {
+                        *editing = Some(String::new());
+                        *input = detail.title.clone();
+                        *error = None;
+                    }
+                } else {
+                    ui.text_input(input).placeholder("输入会话名称");
+                    let save = ui
+                        .button("保存")
+                        .aria_label("保存会话名称")
+                        .loading(pending_rename.is_some())
+                        .disabled(pending_rename.is_some() || !rename_name_valid(input))
+                        .clicked();
+                    let cancel = ui
+                        .button("取消")
+                        .aria_label("取消重命名")
+                        .disabled(pending_rename.is_some())
+                        .clicked();
+                    if save && rename_name_valid(input) && pending_rename.is_none() {
+                        *pending_rename = Some(input.trim().to_owned());
+                    }
+                    if cancel && pending_rename.is_none() {
+                        *editing = None;
+                        input.clear();
+                        *error = None;
+                    }
+                }
+                if let Some(message) = error {
+                    ui.alert(message).title("重命名会话");
+                }
+            }
         }
     }
 }
@@ -3687,6 +3785,11 @@ struct NativeApp {
     archiving: Option<String>,
     archive_request_id: u64,
     archive_error: Option<String>,
+    renaming: Option<String>,
+    rename_request_id: u64,
+    rename_error: Option<String>,
+    rename_editing: Option<String>,
+    rename_input: String,
     search: SearchState,
     search_request_id: u64,
 }
@@ -3752,6 +3855,11 @@ impl NativeApp {
             archiving: None,
             archive_request_id: 0,
             archive_error: None,
+            renaming: None,
+            rename_request_id: 0,
+            rename_error: None,
+            rename_editing: None,
+            rename_input: String::new(),
             search: SearchState::default(),
             search_request_id: 0,
         }
@@ -3777,6 +3885,10 @@ impl NativeApp {
         self.create_error = None;
         self.archiving = None;
         self.archive_error = None;
+        self.renaming = None;
+        self.rename_error = None;
+        self.rename_editing = None;
+        self.rename_input.clear();
         self.search.searching = false;
         if let Some(notifications) = &self.notifications {
             notifications.clear();
@@ -4046,6 +4158,58 @@ impl App for NativeApp {
                                 unarchive_error_text(&error)
                             };
                             self.archive_error = Some(text.to_owned());
+                        }
+                    }
+                }
+                UiEvent::ThreadRenamed {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.rename_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.renaming = None;
+                    match result {
+                        Ok(row) => {
+                            self.rename_error = None;
+                            self.rename_editing = None;
+                            self.rename_input.clear();
+                            let updated = {
+                                let list = self.lists.get_mut(self.lists.show_archived);
+                                update_thread_title(&mut list.rows, &row.id, &row.title)
+                            };
+                            if !updated {
+                                self.rename_error = Some("会话不在当前列表，已为你刷新".into());
+                            }
+                            if let DetailState::Loaded { detail, .. } = &mut self.detail {
+                                if detail.id == row.id {
+                                    detail.title = row.title.clone();
+                                }
+                            }
+                            self.list_request_id = self.list_request_id.wrapping_add(1);
+                            let list_request_id = self.list_request_id;
+                            let archived = self.lists.show_archived;
+                            let sent = self
+                                .commands
+                                .try_send(WorkerCommand::RefreshThreads {
+                                    archived,
+                                    request_id: list_request_id,
+                                })
+                                .is_ok();
+                            let list = self.lists.get_mut(archived);
+                            if sent {
+                                list.refreshing = true;
+                                list.error = None;
+                            } else {
+                                list.error = Some("刷新队列繁忙，请稍后重试".into());
+                            }
+                        }
+                        Err(error) => {
+                            self.rename_error = Some(rename_error_text(&error).to_owned());
                         }
                     }
                 }
@@ -4513,6 +4677,8 @@ impl App for NativeApp {
         let mut refresh_threads = false;
         let mut create_thread = false;
         let mut archive_action: Option<String> = None;
+        let mut rename_save: Option<String> = None;
+        let mut pending_rename: Option<String> = None;
         let mut reconnect = false;
         let mut retry_queue = false;
         let mut refresh_approvals = false;
@@ -4674,6 +4840,19 @@ impl App for NativeApp {
                                     }
                                     _ => None,
                                 },
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some((
+                                            &mut pending_rename,
+                                            &mut self.rename_editing,
+                                            &mut self.rename_input,
+                                            &mut self.rename_error,
+                                        ))
+                                    }
+                                    _ => None,
+                                },
                             ),
                             WorkbenchView::Queue => {
                                 render_queue_panel(ui, &self.queue_state, &mut retry_queue)
@@ -4830,6 +5009,29 @@ impl App for NativeApp {
                 }
             } else {
                 self.archiving = None;
+            }
+        }
+        if pending_rename.is_some() {
+            rename_save = pending_rename.take();
+            self.renaming = rename_save.clone();
+        }
+        if let Some(name) = rename_save {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.rename_request_id = self.rename_request_id.wrapping_add(1);
+                let request_id = self.rename_request_id;
+                self.renaming = Some(name.clone());
+                self.rename_error = None;
+                let command = WorkerCommand::RenameThread {
+                    thread_id,
+                    name,
+                    request_id,
+                };
+                if self.commands.try_send(command).is_err() {
+                    self.renaming = None;
+                    self.rename_error = Some("重命名失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            } else {
+                self.renaming = None;
             }
         }
         if let Some((archived, cursor)) = load_more_threads {
