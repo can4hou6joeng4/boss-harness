@@ -1,0 +1,132 @@
+.retry-notice-surface {
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  border-color: color-mix(in srgb, var(--cpui-warning) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+}
+.retry-notice-surface .model-retry-icon {
+  color: var(--cpui-warning);
+}
+.retry-notice-surface.recovered {
+  border-color: color-mix(in srgb, var(--cpui-success) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-success) 6%, transparent);
+}
+.retry-notice-surface.recovered .model-retry-icon {
+  color: var(--cpui-success);
+}
+.retry-notice-surface.failed {
+  border-color: color-mix(in srgb, var(--cpui-danger) 40%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-danger) 6%, transparent);
+}
+.retry-notice-surface.failed .model-retry-icon {
+  color: var(--cpui-danger);
+}
+.retry-notice-surface.aborted {
+  border-color: var(--cpui-border);
+  background: transparent;
+}
+.retry-notice-surface.aborted .model-retry-icon {
+  color: var(--cpui-muted);
+}
+.retry-notice-surface .model-retry-title {
+  color: var(--cpui-foreground);
+  font-weight: 500;
+}
+.retry-notice-surface .model-retry-countdown {
+  color: var(--cpui-warning);
+  font-variant-numeric: tabular-nums;
+}
+.retry-notice-surface .model-retry-detail {
+  color: var(--cpui-muted);
+}
+.retry-notice-surface .model-retry-hint {
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.retry-notice-surface .model-retry-dismiss {
+  color: var(--cpui-muted);
+  border-radius: var(--radius-sm);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.retry-notice-surface .model-retry-dismiss:hover {
+  color: var(--cpui-foreground);
+  background: var(--btn-ghost-hover);
+}
+.retry-notice-surface .model-retry-dismiss:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.retry-notice-surface .secondary-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.summary-marker-surface {
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.summary-marker-surface .branch-summary-icon {
+  color: var(--cpui-success);
+}
+.summary-marker-surface .branch-summary-title {
+  color: var(--cpui-foreground);
+  font-weight: 500;
+}
+.summary-marker-surface .branch-summary-detail {
+  color: var(--cpui-muted);
+  line-height: 1.6;
+}
+.summary-marker-surface .branch-summary-toggle {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.summary-marker-surface .branch-summary-toggle:hover {
+  background: var(--btn-ghost-hover);
+  border-color: var(--cpui-accent);
+}
+.summary-marker-surface .branch-summary-toggle:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.summary-marker-surface .branch-summary-body {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+}
+.summary-marker-surface .branch-summary-label {
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.summary-marker-surface .branch-summary-text {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.summary-marker-surface .branch-summary-error {
+  color: var(--cpui-danger);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .retry-notice-surface,
+  .summary-marker-surface {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .retry-notice-surface,
+  .summary-marker-surface,
+  .retry-notice-surface *,
+  .summary-marker-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
