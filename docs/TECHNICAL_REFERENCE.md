@@ -80,7 +80,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 关闭与中止 | [`check_shutdown.py`](#check_shutdownpy)、[`check_termination.py`](#check_terminationpy)、[`check_client_close.py`](#check_client_closepy)、[`check_approval_stop.py`](#check_approval_stoppy)、[`check_quit_close.py`](#check_quit_closepy)、[`check_runtime_capacity.py`](#check_runtime_capacitypy)、[`check_bridge_lifecycle.py`](#check_bridge_lifecyclepy) |
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
-| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy) |
+| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy) |
 
 ### `check_versions.py`
 
@@ -1065,6 +1065,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_cpui_tokens.py`
 
 `scripts/check_cpui_tokens.py` 核对 Electron/React 样式中的 CPUI 兼容令牌：暗色 `:root` 与亮色 `html:not(.dark)` 都提供 `--cpui-*` 语义 alias，alias 只引用既有 CSS 变量；space、control、row、focus ring 与 motion 令牌在基础主题定义，`html[data-density="compact"]` 提供紧凑密度覆盖。行为侧用临时文本变异确认删除角色令牌、删除 compact 覆盖、改为硬编码颜色、加入外部 URL 或 `!important` 均会失败；既有 reduced-motion 区块不受影响。共 69 项结构、8 项行为。
+
+### `check_right_panel_visual.py`
+
+`scripts/check_right_panel_visual.py` 核对 RightPanel 的 CPUI 作用域样式与既有摘要投影契约：保留 `summaryPanelVisit`、最后一个 `diffSummary`、工具名去重、Popover、ARIA 控制关联、回调和无摘要时的 disabled 状态；样式限定 `.summary-panel.right-panel`，使用 CPUI tokens 并保留 1800/1399/1199/899 断点。反向检查拒绝原始工具输入/结果、审批参数、危险 DOM、外部资源、硬编码颜色与 `!important`。共 30 项结构、11 项行为。
 
 `scripts/check_motion_preferences.py` 核对桌面动效偏好：`tokens.css` 必须保留 `prefers-reduced-motion: reduce` 全局块，块内把 `--transition-fast` / `--transition-normal` 降为近零，并包含 `animation-duration: 0.01ms`、`animation-iteration-count: 1`、`transition-duration: 0.01ms` 与 `scroll-behavior: auto`；popover、登录侧栏与 tooltip 三处局部媒体查询必须保留。近零时长而不是 `none`，依赖 `transitionend` / `animationend` 的逻辑不受影响。行为侧用合成 CSS 核对每条规则都会检出、干净样本不误报。共 10 项结构、11 项行为。
 
