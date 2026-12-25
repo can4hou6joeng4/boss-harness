@@ -59,6 +59,7 @@ import "../styles/approval-card.css";
 import "../styles/plan-card.css";
 import "../styles/msg-toolbar.css";
 import "../styles/scroll-bottom.css";
+import "../styles/thread-empty.css";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
 
@@ -1295,8 +1296,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             }}>知道了</button>
           </div>}
           {!messages.length && !running && (loadingHistory
-            ? <div className="conversation-empty conversation-loading"><IconSparkles size={25} /><p>正在加载会话历史</p><span>读取完成前不会把会话显示为空。</span></div>
-            : <div className="conversation-empty"><IconSparkles size={25} /><p>开始这个聊天</p><span>在下方输入你的招聘任务。</span></div>)}
+            ? <div className="conversation-empty conversation-loading thread-empty-surface"><IconSparkles size={25} /><p>正在加载会话历史</p><span>读取完成前不会把会话显示为空。</span></div>
+            : <div className="conversation-empty thread-empty-surface"><IconSparkles size={25} /><p>开始这个聊天</p><span>在下方输入你的招聘任务。</span></div>)}
           <div ref={messagesEndRef} />
         </div>
       </div>
