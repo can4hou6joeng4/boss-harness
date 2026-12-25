@@ -148,7 +148,8 @@ def _expect_detected(problems: list[str], label: str) -> int:
 
 def _expect_clean(problems: list[str], label: str) -> int:
     if problems:
-        raise ValueError(f"通知弹窗视觉守卫变化 {label}：{"；".join(problems)}")
+        details = "；".join(problems)
+        raise ValueError(f"通知弹窗视觉守卫变化 {label}：{details}")
     return 1
 
 
