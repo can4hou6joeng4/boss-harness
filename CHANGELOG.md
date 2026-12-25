@@ -1,3 +1,8 @@
+## 0.2.0-rc.1513 - 2026-12-25
+
+- 抽取设置页基础展示组件（[Issue #5164](https://github.com/can4hou6joeng4/boss-harness/issues/5164)）：新增纯展示 `apps/desktop/src/renderer/src/components/SettingsPrimitives.tsx`，导出 `SettingRow` 与 `SettingsSwitch`；`SettingsDialog.tsx` 移除局部定义并改为导入，21 个设置行与 4 个开关保留原有 DOM、class、ARIA、`disabled` 与 `type="button"` 行为。`.settings-row*`、`.settings-row-theme`、`.settings-switch*` 与 620px 响应式规则迁入独立 `settings-primitives.css`，`settings.css` 不再保留这些选择器；`ConnectionSettings.tsx` 继续通过全局样式链使用 `.settings-row*`。新增 `check_settings_primitives.py` 并接入 `scripts/check_manifest.txt` 与 `docs/TECHNICAL_REFERENCE.md`，固定组件接口、纯度、接线与样式迁移边界。
+- 验证：`npm run typecheck`、`npm run build`、`check_settings_primitives.py`（59 项结构、27 项行为）、`check_settings_focus.py`、`check_model_settings.py`、`check_workspace_empty_states.py`、`check_workspace_template_grid.py`、`check_source_coverage.py`、`check_ci_script_coverage.py`、`check_docs_links.py`、`check_versions.py` 与 `git diff --check` 通过；候选版本为 `0.2.0-rc.1513` / `0.2.0rc1513`，不代表已发布。
+
 ## 0.2.0-rc.1512 - 2026-12-25
 
 - 收紧工具摘要文本与权限展示（[Issue #5158](https://github.com/can4hou6joeng4/boss-harness/issues/5158)）：工具名称、描述和共用内核错误文案清理 Unicode 控制符与双向格式字符；`readOnly` 与 `requiresApproval` 冲突的条目 fail closed，驾驶舱与工具卡片优先显示逐次审批状态；新增回归守卫覆盖冲突标记、文本清洗、错误导出临时提取器与三态权限徽标。

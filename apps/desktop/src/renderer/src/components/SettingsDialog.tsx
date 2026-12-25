@@ -43,6 +43,7 @@ import { shouldFocusCompactionSave } from "../data/settingsCompactionSaveFocus";
 import { shouldFocusNotificationTest } from "../data/settingsNotificationTestFocus";
 import "../styles/settings.css";
 import { ConnectionSettings } from "./ConnectionSettings";
+import { SettingRow, SettingsSwitch } from "./SettingsPrimitives";
 
 export interface SettingsDialogProps {
   isOpen: boolean;
@@ -136,27 +137,6 @@ function applyPreferences(preferences: UIPreferences): void {
   root.dataset.density = preferences.density;
   root.dataset.motion = preferences.motion;
   root.style.setProperty("--ui-font-size", `${preferences.fontSize}px`);
-}
-
-function SettingRow({ title, description, children, className = "" }: {
-  title: string;
-  description?: string;
-  children: ReactNode;
-  className?: string;
-}): JSX.Element {
-  return (
-    <div className={`settings-row ${className}`}>
-      <div className="settings-row-copy">
-        <div className="settings-row-title">{title}</div>
-        {description && <p className="settings-row-description">{description}</p>}
-      </div>
-      <div className="settings-row-control">{children}</div>
-    </div>
-  );
-}
-
-function Switch({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: () => void; label: string; disabled?: boolean }): JSX.Element {
-  return <button type="button" role="switch" aria-checked={checked} aria-label={label} className="settings-switch" disabled={disabled} onClick={onChange} />;
 }
 
 /** Keep mounted with isOpen=false so saved interface preferences apply at startup. */
@@ -675,8 +655,8 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                 </SettingRow>
                 {themeSaveFailed && <p className="settings-policy-status is-error" role="alert">本机存储不可用，主题选择只在本次运行中生效。</p>}
                 <SettingRow title="字体大小" description="调整会话和界面的文字大小"><select className="settings-select" aria-label="字体大小" value={preferences.fontSize} onChange={(event) => updatePreference("fontSize", Number(event.target.value))}>{PREFERENCE_FONT_SIZES.map((size) => <option key={size} value={size}>{size} px{size === 13 ? "（默认）" : ""}</option>)}</select></SettingRow>
-                <SettingRow title="紧凑会话" description="缩小消息与侧栏条目的间距"><Switch label="紧凑会话" checked={preferences.density === "compact"} onChange={() => updatePreference("density", preferences.density === "compact" ? "comfortable" : "compact")} /></SettingRow>
-                <SettingRow title="减少动态效果" description="减少过渡动画与平滑滚动"><Switch label="减少动态效果" checked={preferences.motion === "reduced"} onChange={() => updatePreference("motion", preferences.motion === "reduced" ? "full" : "reduced")} /></SettingRow>
+                <SettingRow title="紧凑会话" description="缩小消息与侧栏条目的间距"><SettingsSwitch label="紧凑会话" checked={preferences.density === "compact"} onChange={() => updatePreference("density", preferences.density === "compact" ? "comfortable" : "compact")} /></SettingRow>
+                <SettingRow title="减少动态效果" description="减少过渡动画与平滑滚动"><SettingsSwitch label="减少动态效果" checked={preferences.motion === "reduced"} onChange={() => updatePreference("motion", preferences.motion === "reduced" ? "full" : "reduced")} /></SettingRow>
                 <div className="settings-preview"><span className="settings-preview-label">文字预览</span><p>让每一次招聘任务，都有清晰的下一步。</p><span>基于事实、保留判断依据，在你的参与下推进。</span></div>
               </>
             )}
@@ -693,7 +673,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                     {/* 读取和保存期间锁住表单；断连时仍展示尚未保存的输入。 */}
                     <SettingRow title="自动压缩" description="接近上下文预算上限时自动生成摘要；关闭后只保留手动压缩">
                       {showCompactionInputs
-                        ? <Switch label="自动压缩" checked={compaction.enabled} disabled={compactionFieldsDisabled} onChange={() => editCompaction({ enabled: !compaction.enabled })} />
+                        ? <SettingsSwitch label="自动压缩" checked={compaction.enabled} disabled={compactionFieldsDisabled} onChange={() => editCompaction({ enabled: !compaction.enabled })} />
                         : <span className="settings-static-value">{compaction.enabled ? "已启用" : "已关闭"}</span>}
                     </SettingRow>
                     <SettingRow title="触发阈值" description="输入预算使用达到该百分比时开始自动压缩">
@@ -742,7 +722,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                 <p className="settings-intro">管理任务结束或需要你参与时的提醒方式。</p>
                 <SettingRow title="桌面通知" description="窗口不在前台时，审批请求与运行超过 20 秒的回合结束会弹出系统通知，点击回到工作台"><span className="settings-static-value">自动</span></SettingRow>
                 <SettingRow title="应用图标徽标" description="待审批数量显示在应用图标上（系统支持时）"><span className="settings-static-value">自动</span></SettingRow>
-                <SettingRow title="审批提示音" description="新的审批请求到达时播放两声短提示音；默认关闭"><Switch label="审批提示音" checked={preferences.approvalSound} onChange={() => { const next = !preferences.approvalSound; if (next) primeApprovalChime(); updatePreference("approvalSound", next); }} /></SettingRow>
+                <SettingRow title="审批提示音" description="新的审批请求到达时播放两声短提示音；默认关闭"><SettingsSwitch label="审批提示音" checked={preferences.approvalSound} onChange={() => { const next = !preferences.approvalSound; if (next) primeApprovalChime(); updatePreference("approvalSound", next); }} /></SettingRow>
                 <SettingRow title="通知权限" description="系统通知由操作系统授权并展示，工作台不单独申请"><span className="settings-static-value">跟随系统</span></SettingRow>
                 <SettingRow title="测试通知" description="发送一条测试系统通知，确认当前系统允许工作台提醒"><button type="button" className="settings-button" data-settings-notification-test onClick={() => void sendTestNotification()} disabled={testBusy}>{testBusy ? "正在发送…" : "发送测试通知"}</button></SettingRow>
               </>
