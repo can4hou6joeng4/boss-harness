@@ -54,7 +54,7 @@ HELPER_FRAGMENTS = (
 PANEL_FRAGMENTS = (
     'import { queueLiveStatus } from "../data/queueLiveStatus";',
     'const liveStatus = queueLiveStatus({ pending: pendingCount, visible: visibleItems.length, truncated: hiddenNote !== "" });',
-    '<section className="turn-queue" aria-label="任务队列">',
+    '<section className="turn-queue turn-queue-surface" aria-label="任务队列">',
     '<span className="visually-hidden" role="status">{liveStatus}</span>',
     '<p className="turn-queue-stale" role="status">',
     '<p className="turn-queue-note" role="status">',
@@ -78,7 +78,7 @@ def _check_structure(helper: str, panel: str) -> int:
     checked += _expect(HELPER_FRAGMENTS, helper, HELPER)
     checked += _expect(PANEL_FRAGMENTS, panel, PANEL)
     # 反向断言：section 不再整体作为 live region，摘要节点内不得出现操作按钮。
-    start = panel.find('<section className="turn-queue"')
+    start = panel.find('<section className="turn-queue turn-queue-surface"')
     if start < 0:
         raise ValueError(f"{PANEL} 找不到任务队列 section")
     open_tag = panel[start:panel.find(">", start) + 1]
