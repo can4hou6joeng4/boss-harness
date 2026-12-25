@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cpui::{App, AppControl, Options, Style, Ui, Waker, Window};
 use serde_json::{Value, json};
@@ -19,6 +19,9 @@ mod skills;
 mod stream;
 mod turn;
 
+mod approval;
+
+use approval::{ApprovalList, approval_list_params, deadline_label, parse_approval_list};
 use capability::{
     CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
 };
@@ -336,6 +339,23 @@ struct ThreadPage {
     raw_count: usize,
 }
 
+#[derive(Clone, Debug, Default)]
+enum ApprovalState {
+    #[default]
+    Idle,
+    Loaded {
+        list: ApprovalList,
+        error: Option<String>,
+    },
+}
+
+fn now_unix_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or_default()
+}
+
 #[derive(Clone, Debug)]
 enum DetailState {
     Idle,
@@ -388,6 +408,10 @@ enum WorkerCommand {
         request_id: u64,
     },
     ReadQueue {
+        thread_id: String,
+        request_id: u64,
+    },
+    ReadApprovals {
         thread_id: String,
         request_id: u64,
     },
@@ -464,6 +488,12 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<QueueSnapshot, String>,
+    },
+    Approvals {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<ApprovalList, String>,
     },
     Capabilities {
         generation: u64,
@@ -1067,6 +1097,17 @@ impl HarnessProcess {
     fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
         let response = self.request("queue/list", json!({"threadId":thread_id}))?;
         parse_queue_snapshot(&response)
+    }
+
+    fn read_approvals(&mut self, thread_id: &str) -> Result<ApprovalList, String> {
+        match self.optional_request(
+            "approval/list",
+            approval_list_params(thread_id),
+            REQUEST_TIMEOUT,
+        )? {
+            Some(response) => parse_approval_list(&response),
+            None => Err("当前内核不支持审批列表".to_owned()),
+        }
     }
 
     fn read_skills(&mut self) -> Result<skills::Catalog, skills::ReadError> {
@@ -2403,6 +2444,30 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ReadApprovals {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.read_approvals(&thread_id);
+                    let _ = events.send(UiEvent::Approvals {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadSkills {
                 generation: requested,
                 request_id,
@@ -2766,6 +2831,9 @@ fn render_detail(
     turn_state: Option<&TurnState>,
     load_more: &mut Option<(String, String, String)>,
     stream_drafts: Option<&HashMap<String, StreamDraft>>,
+    approvals: Option<&ApprovalState>,
+    refresh_approvals: &mut bool,
+    now: i64,
     composer: Option<&mut ComposerState>,
 ) {
     match detail_state {
@@ -2833,6 +2901,42 @@ fn render_detail(
                     }
                 }
             });
+            if let Some(approval_state) = approvals {
+                match approval_state {
+                    ApprovalState::Idle => {}
+                    ApprovalState::Loaded { list, error, .. } => {
+                        if list.approvals.is_empty() {
+                            match error {
+                                Some(message) => {
+                                    ui.alert(message).danger().title("待审批读取失败");
+                                }
+                                None => {
+                                    ui.text("暂无待审批操作");
+                                }
+                            }
+                        } else {
+                            if list.truncated {
+                                ui.badge("已截断").warning();
+                            }
+                            for approval in &list.approvals {
+                                ui.key(format!("approval-{}", approval.approval_id), |ui| {
+                                    ui.text(&approval.tool_name);
+                                    if !approval.summary.is_empty() {
+                                        ui.text(&approval.summary);
+                                    }
+                                    ui.text(deadline_label(approval.deadline, now));
+                                    if approval.consequential {
+                                        ui.badge("重要").warning();
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+                if ui.button("刷新审批").aria_label("刷新待审批列表").clicked() {
+                    *refresh_approvals = true;
+                }
+            }
             if let Some(composer) = composer {
                 let running = turn_state.is_some_and(|turn| turn.status == TurnStatus::Running);
                 let can_send = !running && !composer.input.trim().is_empty() && !composer.sending;
@@ -2888,6 +2992,9 @@ struct NativeApp {
     list_request_id: u64,
     turn_states: HashMap<String, TurnState>,
     queue_state: QueueState,
+    approval_state: ApprovalState,
+    approval_request_id: u64,
+    approval_refresh: bool,
     view: WorkbenchView,
     skills: skills::Panel,
     queue_request_id: u64,
@@ -2936,6 +3043,9 @@ impl NativeApp {
             list_request_id: 0,
             turn_states: HashMap::new(),
             queue_state: QueueState::Idle,
+            approval_state: ApprovalState::Idle,
+            approval_request_id: 0,
+            approval_refresh: false,
             view: WorkbenchView::History,
             skills: skills::Panel::default(),
             queue_request_id: 0,
@@ -2951,9 +3061,12 @@ impl NativeApp {
         self.request_id = self.request_id.wrapping_add(1);
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
+        self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.selected_thread = None;
         self.detail = DetailState::Idle;
         self.queue_state = QueueState::Idle;
+        self.approval_state = ApprovalState::Idle;
+        self.approval_refresh = false;
         self.capability_state = CapabilityState::Idle;
         self.stream_drafts.clear();
         let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
@@ -3292,6 +3405,33 @@ impl App for NativeApp {
                         }
                     };
                 }
+                UiEvent::Approvals {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !accepts_event(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.approval_request_id,
+                    ) || self.selected_thread.as_deref() != Some(thread_id.as_str())
+                    {
+                        continue;
+                    }
+                    self.approval_state = match result {
+                        Ok(list) => ApprovalState::Loaded { list, error: None },
+                        Err(message) => ApprovalState::Loaded {
+                            list: ApprovalList {
+                                approvals: Vec::new(),
+                                truncated: false,
+                                thread_counts: Vec::new(),
+                            },
+                            error: Some(message),
+                        },
+                    };
+                }
                 UiEvent::Skills {
                     generation,
                     request_id,
@@ -3393,6 +3533,7 @@ impl App for NativeApp {
         let mut refresh_threads = false;
         let mut reconnect = false;
         let mut retry_queue = false;
+        let mut refresh_approvals = false;
         let mut refresh_capabilities = false;
         let mut refresh_skills = false;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
@@ -3474,6 +3615,16 @@ impl App for NativeApp {
                                 self.selected_thread
                                     .as_ref()
                                     .and_then(|id| self.stream_drafts.get(id)),
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some(&self.approval_state)
+                                    }
+                                    _ => None,
+                                },
+                                &mut refresh_approvals,
+                                now_unix_seconds(),
                                 match self.detail {
                                     DetailState::Loaded { .. }
                                         if self.selected_thread.is_some() =>
@@ -3650,10 +3801,14 @@ impl App for NativeApp {
         if let Some(thread_id) = selected {
             self.request_id = self.request_id.wrapping_add(1);
             self.queue_request_id = self.queue_request_id.wrapping_add(1);
+            self.approval_request_id = self.approval_request_id.wrapping_add(1);
             let request_id = self.request_id;
             let queue_request_id = self.queue_request_id;
+            let approval_request_id = self.approval_request_id;
             self.selected_thread = Some(thread_id.clone());
             self.queue_state = QueueState::Loading;
+            self.approval_state = ApprovalState::Idle;
+            self.approval_refresh = false;
             self.stream_drafts.remove(&thread_id);
             self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
                 thread_id: thread_id.clone(),
@@ -3668,11 +3823,25 @@ impl App for NativeApp {
                 }
             };
             let queue_result = self.commands.try_send(WorkerCommand::ReadQueue {
-                thread_id,
+                thread_id: thread_id.clone(),
                 request_id: queue_request_id,
             });
             if queue_result.is_err() {
                 self.queue_state = QueueState::Failed;
+            }
+            let approvals_result = self.commands.try_send(WorkerCommand::ReadApprovals {
+                thread_id: thread_id.clone(),
+                request_id: approval_request_id,
+            });
+            if approvals_result.is_err() {
+                self.approval_state = ApprovalState::Loaded {
+                    list: ApprovalList {
+                        approvals: Vec::new(),
+                        truncated: false,
+                        thread_counts: Vec::new(),
+                    },
+                    error: Some("审批读取繁忙，请稍后重试".into()),
+                };
             }
         }
         if retry_queue && !selection_changed {
@@ -3688,6 +3857,30 @@ impl App for NativeApp {
                     .is_err()
                 {
                     self.queue_state = QueueState::Failed;
+                }
+            }
+        }
+        if (refresh_approvals || self.approval_refresh) && !selection_changed {
+            self.approval_refresh = false;
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.approval_request_id = self.approval_request_id.wrapping_add(1);
+                let request_id = self.approval_request_id;
+                if self
+                    .commands
+                    .try_send(WorkerCommand::ReadApprovals {
+                        thread_id,
+                        request_id,
+                    })
+                    .is_err()
+                {
+                    self.approval_state = ApprovalState::Loaded {
+                        list: ApprovalList {
+                            approvals: Vec::new(),
+                            truncated: false,
+                            thread_counts: Vec::new(),
+                        },
+                        error: Some("审批读取繁忙，请稍后重试".into()),
+                    };
                 }
             }
         }
