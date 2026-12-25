@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 mod capability;
 mod composer;
 mod queue;
+mod queue_add;
 mod queue_remove;
 mod skills;
 mod stream;
@@ -50,6 +51,10 @@ use composer::{
 use queue::{
     QueueSnapshot, QueueStatus, accepts_queue_event, parse_queue_snapshot,
     parse_queue_updated_notification,
+};
+use queue_add::{
+    QueueAddition, accepts_queue_add, parse_queue_add_response, queue_add_error_text,
+    queue_add_params, queue_add_should_refresh,
 };
 use queue_remove::{
     QueueFocusPending, QueueRemoval, QueueRemoveTarget, accepts_queue_removal,
@@ -494,6 +499,12 @@ enum WorkerCommand {
         queue_id: String,
         request_id: u64,
     },
+    AddQueue {
+        thread_id: String,
+        input: String,
+        client_user_message_id: String,
+        request_id: u64,
+    },
     ReadApprovals {
         thread_id: String,
         request_id: u64,
@@ -602,6 +613,12 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<QueueRemoval, RpcError>,
+    },
+    QueueAdded {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<QueueAddition, RpcError>,
     },
     Approvals {
         generation: u64,
@@ -1337,6 +1354,20 @@ impl HarnessProcess {
             REQUEST_TIMEOUT,
         )?;
         parse_queue_remove_response(&response, queue_id)
+    }
+
+    fn add_queue(
+        &mut self,
+        thread_id: &str,
+        input: &str,
+        client_user_message_id: &str,
+    ) -> Result<QueueAddition, RpcError> {
+        let response = self.request_with_error(
+            "queue/add",
+            queue_add_params(thread_id, input, client_user_message_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_add_response(&response, input, client_user_message_id)
     }
 
     fn read_approvals(&mut self, thread_id: &str) -> Result<ApprovalList, String> {
@@ -3069,6 +3100,37 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::AddQueue {
+                thread_id,
+                input,
+                client_user_message_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.add_queue(&thread_id, &input, &client_user_message_id);
+                    if queue_add_should_refresh(&result)
+                        && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
+                    {
+                        child.queue_refresh_pending = true;
+                    }
+                    let _ = events.send(UiEvent::QueueAdded {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadApprovals {
                 thread_id,
                 request_id,
@@ -3843,23 +3905,26 @@ fn render_detail(
             }
             if let Some(composer) = composer {
                 let running = turn_state.is_some_and(|turn| turn.status == TurnStatus::Running);
-                let can_send = !running && !composer.input.trim().is_empty() && !composer.sending;
-                let submitted = if running {
-                    false
-                } else {
-                    ui.text_input(&mut composer.input)
-                        .placeholder("输入消息，Enter 发送")
-                        .submitted()
-                };
-                let send_clicked = if running {
-                    false
-                } else {
-                    ui.button("发送")
-                        .aria_label("发送消息")
-                        .disabled(!can_send)
-                        .loading(composer.sending)
-                        .clicked()
-                };
+                let can_send = !composer.input.trim().is_empty() && !composer.sending;
+                let submitted = ui
+                    .text_input(&mut composer.input)
+                    .placeholder(if running {
+                        "输入消息，Enter 排队"
+                    } else {
+                        "输入消息，Enter 发送"
+                    })
+                    .submitted();
+                let send_label = if running { "排队" } else { "发送" };
+                let send_clicked = ui
+                    .button(send_label)
+                    .aria_label(if running {
+                        "排队发送消息"
+                    } else {
+                        "发送消息"
+                    })
+                    .disabled(!can_send)
+                    .loading(composer.sending)
+                    .clicked();
                 let stop_clicked = if running {
                     ui.button("停止")
                         .aria_label("停止当前回合")
@@ -3966,6 +4031,7 @@ struct NativeApp {
     queue_remove_order: Vec<String>,
     queue_remove_request_id: u64,
     queue_focus_pending: Option<QueueFocusPending>,
+    queue_add_request_id: u64,
     capability_state: CapabilityState,
     capability_request_id: u64,
     worker: Option<JoinHandle<()>>,
@@ -4004,6 +4070,7 @@ struct ComposerState {
     sending: bool,
     error: Option<String>,
     pending_send: Option<String>,
+    client_user_message_id: Option<String>,
     interrupting: bool,
     pending_interrupt: bool,
     turn_id: Option<String>,
@@ -4042,6 +4109,7 @@ impl NativeApp {
             queue_remove_order: Vec::new(),
             queue_remove_request_id: 0,
             queue_focus_pending: None,
+            queue_add_request_id: 0,
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
             worker: Some(worker),
@@ -4073,6 +4141,10 @@ impl NativeApp {
         self.request_id = self.request_id.wrapping_add(1);
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
         self.reset_queue_remove();
+        self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
+        self.composer.sending = false;
+        self.composer.pending_send = None;
+        self.composer.client_user_message_id = None;
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.selected_thread = None;
@@ -4107,6 +4179,10 @@ impl NativeApp {
         self.request_id = self.request_id.wrapping_add(1);
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
         self.reset_queue_remove();
+        self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
+        self.composer.sending = false;
+        self.composer.pending_send = None;
+        self.composer.client_user_message_id = None;
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         let request_id = self.request_id;
         let queue_request_id = self.queue_request_id;
@@ -4575,6 +4651,7 @@ impl App for NativeApp {
                             self.composer.error = None;
                             self.composer.input.clear();
                             self.composer.pending_send = None;
+                            self.composer.client_user_message_id = None;
                             self.composer.turn_id = Some(turn_id);
                             if deduplicated {
                                 self.composer.error = Some("已并入现有回合".into());
@@ -4624,6 +4701,47 @@ impl App for NativeApp {
                         Err(message) => {
                             let kind = classify_turn_interrupt_error(&message);
                             self.composer.error = Some(turn_interrupt_error_text(kind).to_owned());
+                        }
+                    }
+                }
+                UiEvent::QueueAdded {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready)
+                        || !accepts_queue_add(
+                            generation,
+                            self.generation,
+                            request_id,
+                            self.queue_add_request_id,
+                            &thread_id,
+                            self.selected_thread.as_deref(),
+                        )
+                    {
+                        continue;
+                    }
+                    self.composer.sending = false;
+                    match result {
+                        Ok(addition) => {
+                            self.composer.error = if addition.deduplicated {
+                                Some("已复用现有排队消息".into())
+                            } else {
+                                None
+                            };
+                            self.composer.input.clear();
+                            self.composer.pending_send = None;
+                            self.composer.client_user_message_id = None;
+                        }
+                        Err(error) => {
+                            self.composer.error = Some(queue_add_error_text(&error).to_owned());
+                            if matches!(
+                                error.code,
+                                Some(-32601 | -32602 | -32003 | -32004 | -32005)
+                            ) {
+                                self.composer.client_user_message_id = None;
+                            }
                         }
                     }
                 }
@@ -4854,19 +4972,35 @@ impl App for NativeApp {
                     .turn_states
                     .get(&thread_id)
                     .is_some_and(|state| state.status == TurnStatus::Running);
-                if !running && !input.trim().is_empty() && !self.composer.sending {
-                    self.request_id = self.request_id.wrapping_add(1);
-                    let request_id = self.request_id;
+                if !input.trim().is_empty() && !self.composer.sending {
+                    self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
+                    let request_id = self.queue_add_request_id;
                     self.composer.sending = true;
                     self.composer.error = None;
-                    let command = WorkerCommand::StartTurn {
-                        thread_id: thread_id.clone(),
-                        input: input.clone(),
-                        client_user_message_id: next_client_user_message_id(),
-                        request_id,
+                    let client_user_message_id = self
+                        .composer
+                        .client_user_message_id
+                        .get_or_insert_with(next_client_user_message_id)
+                        .clone();
+                    let command = if running {
+                        WorkerCommand::AddQueue {
+                            thread_id: thread_id.clone(),
+                            input: input.clone(),
+                            client_user_message_id,
+                            request_id,
+                        }
+                    } else {
+                        self.request_id = self.request_id.wrapping_add(1);
+                        WorkerCommand::StartTurn {
+                            thread_id: thread_id.clone(),
+                            input: input.clone(),
+                            client_user_message_id,
+                            request_id: self.request_id,
+                        }
                     };
                     if self.commands.try_send(command).is_err() {
                         self.composer.sending = false;
+                        self.composer.pending_send = Some(input);
                         self.composer.error =
                             Some("发送失败：Harness 宿主已关闭，请重新连接".into());
                     }

@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "boss-harness-native"
-version = "0.2.0-rc.1520"
+version = "0.2.0-rc.1521"
 dependencies = [
  "cpui",
  "cpui-notify",
