@@ -1118,7 +1118,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_tool_catalog_visual.py`
 
-`scripts/check_tool_catalog_visual.py` 核对「技能与工具」页已连接工具区的 CPUI 作用域样式与既有工具目录焦点契约：保留工具标题焦点锚点、读取状态播报、失败警示角色、刷新按钮回执属性、只读 / 授权与执行模式标注；工具列表限定 `.tool-list-surface`、空态容器限定 `.tool-empty-surface`，使用 CPUI border、foreground、muted 令牌并覆盖窄窗和减少动效；空态容器的常驻播报结构由 `check_workspace_empty_states.py` 继续把关。反向检查拒绝危险 DOM、外部样式资源、硬编码颜色、`!important` 与新增 IPC/RPC/网络调用；目录焦点仍由 `check_tool_catalog_focus.py` 把关。共 7 项结构、11 项行为。
+`scripts/check_tool_catalog_visual.py` 核对「技能与工具」页已连接工具区的 CPUI 作用域样式与既有工具目录焦点契约：保留工具标题焦点锚点、读取状态播报、失败警示角色、刷新按钮回执属性、只读 / 授权与执行模式标注；工具列表限定 `.tool-list-surface`、空态容器限定 `.tool-empty-surface`，使用 CPUI border、foreground、muted 令牌并覆盖窄窗和减少动效；空态容器的常驻播报结构由 `check_workspace_empty_states.py` 继续把关。反向检查拒绝危险 DOM、外部样式资源、硬编码颜色、`!important` 与新增 IPC/RPC/网络调用；目录焦点仍由 `check_tool_catalog_focus.py` 把关。共 8 项结构、11 项行为。
 
 ### `check_msg_toolbar_visual.py`
 
