@@ -167,6 +167,7 @@ try {
     .replace(/require\("\.\/composerDraft"\)/g, 'require("./composer-draft.cjs")')
     .replace(/require\("\.\.\/data\/questionCard"\)/g, 'require("./question-logic.cjs")')
     .replace(/require\("\.\/Icons"\)/g, 'require("./icons-stub.cjs")')
+    .replace(/require\("\.\.\/styles\/question-card\.css"\)/g, 'require("./question-card-css-stub.cjs")')
     .replace(/require\("react"\)/g, 'require("react")');
 
   const composerSource = readFileSync(
@@ -186,6 +187,8 @@ try {
 
   writeFileSync(join(directory, "icons-stub.cjs"),
     "module.exports = { IconCheck: () => null, IconHelp: () => null };\n");
+  writeFileSync(join(directory, "question-card-css-stub.cjs"),
+    "module.exports = {};\n");
   const componentOutput = join(directory, "question-card-component.cjs");
   writeFileSync(componentOutput, compile(cardSource, "QuestionCard.tsx", true));
   const componentText = readFileSync(componentOutput, "utf8");

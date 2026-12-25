@@ -1,3 +1,7 @@
+## 0.2.0-rc.1507 - 2026-12-25
+
+- QuestionCard（结构化提问卡）CPUI 视觉（[Issue #5223](https://github.com/can4hou6joeng4/boss-harness/issues/5223)）：为结构化提问卡增加限定作用域的 `question-card.css`，使用 CPUI surface、border、focus 与 motion 令牌统一题干、选项按钮、提交操作与状态播报视觉；保留 radiogroup / radio 与 roving tabindex、多选 `aria-pressed`、提交回执标记、`role="status"` / `role="alert"` 播报与焦点接管，`check_question_card.py` 同步补充样式导入 stub，不新增 IPC、RPC、网络、存储、凭据、审批或提问写操作逻辑。新增 `scripts/check_question_card_visual.py`，覆盖 15 项结构、12 项行为与危险 DOM/资源反向检查。验证：`check_question_card_visual.py`、`check_question_card.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1505 - 2026-12-25
 
 - ContextEditDialog（上下文编辑弹窗）CPUI 视觉（[Issue #5215](https://github.com/can4hou6joeng4/boss-harness/issues/5215)）：为上下文编辑弹窗增加限定作用域的 `context-edit-dialog.css`，使用 CPUI surface、border、focus 与 motion 令牌统一状态区、原文对照、替换文本与操作按钮；保留动作焦点回执、乐观并发摘要、未保存关闭确认、草稿码点计数、状态与错误播报及忙碌禁用，不新增 IPC、RPC、网络、存储、凭据、审批或上下文写操作逻辑。新增 `scripts/check_context_edit_dialog_visual.py`，覆盖 20 项结构、12 项行为与危险 DOM/资源反向检查。验证：`check_context_edit_dialog_visual.py`、`check_context_edit_focus.py`、`check_format_count.py`、`check_context_edit_state.py`、`check_context_edit_drafts.py`、`check_context_edit.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
