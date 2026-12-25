@@ -200,13 +200,16 @@ SUMMARY_FRAGMENTS = (
     "def tool_source(thread_id: str, entry: Entry, name: str) -> dict:",
     '"queriedAt": entry.timestamp}',
 )
-# 工具名没有输出预算与参数校验；孤立代理项必须在进入执行循环前降级，
-# 否则落库与协议帧编码都会抛 UnicodeEncodeError。
-TOOL_NAME_FRAGMENTS = (
+# 工具名与参数由模型生成，没有输出预算的非法 Unicode 检查；必须在进入执行循环前
+# 降级，否则落库、下一轮请求的序列化与协议帧编码都会抛 UnicodeEncodeError。
+TOOL_CALL_FRAGMENTS = (
     "def _wire_tool_names(message: AssistantMessage) -> AssistantMessage:",
     "replace(block, name=wire_text(block.name)) if isinstance(block, ToolCallBlock) else block",
     "return message if blocks == message.blocks else replace(message, blocks=blocks)",
     "assistant = _wire_tool_names(candidate)",
+    "def _wire_tool_arguments(message: AssistantMessage) -> AssistantMessage:",
+    "replace(block, arguments=wire_value(dict(block.arguments)))",
+    "assistant = _wire_tool_arguments(assistant)",
 )
 # 并行批次的 worker 必须由批内独占的 daemon 执行器管理：解释器退出时只 join
 # 非 daemon 线程，不能再把 handler 交给 concurrent.futures 的全局退出等待。
@@ -282,10 +285,14 @@ class _TurnProvider:
 
     id = "probe"
 
-    def __init__(self, name: str, *, usage: Usage | None = None) -> None:
+    def __init__(self, name: str, call_id: str = "call-1",
+                 arguments: dict | None = None, *, usage: Usage | None = None) -> None:
         self.name = name
+        self.call_id = call_id
+        self.arguments = {"keyword": "x"} if arguments is None else arguments
         self.calls = 0
-        self.requests = []
+        # 每次请求的模型可见消息，供回放断言使用。
+        self.requests: list[tuple] = []
         self.usage = usage
 
     def stream(self, request):
@@ -293,7 +300,7 @@ class _TurnProvider:
         self.requests.append(request)
         yield StreamEvent(type="start")
         if self.calls == 1:
-            call = ToolCallBlock(id="call-1", name=self.name, arguments={"keyword": "x"})
+            call = ToolCallBlock(id=self.call_id, name=self.name, arguments=self.arguments)
             yield StreamEvent(type="toolcall_end", content_index=0, tool_call=call)
             yield StreamEvent(type="done", reason="tool_use",
                               message=AssistantMessage(blocks=(call,), stop_reason="tool_use",
@@ -1016,14 +1023,14 @@ def _error_terminal_behavior() -> int:
     return checked
 
 
-def _run_turn(tool_name: str):
+def _run_turn(tool_name: str, call_id: str = "call-1", arguments: dict | None = None):
     schema = canonical_schema({"type": "object", "properties": {"keyword": {"type": "string"}},
                                "required": ["keyword"], "additionalProperties": False})
     spec = ToolSpec(name="probe_search", description="probe", input_schema=json.loads(schema))
     with TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
         thread_id = store.create("probe")["id"]
-        provider = _TurnProvider(tool_name)
+        provider = _TurnProvider(tool_name, call_id, arguments)
         runner = agent.TurnRunner(
             sessions=store, tool_bridge=types.SimpleNamespace(cancel_event=None),
             handlers={"probe_search": lambda bridge, args: ToolResult(
@@ -1039,7 +1046,7 @@ def _run_turn(tool_name: str):
         items = [entry["payload"] for entry in store.read_entries(thread_id)
                  if entry.get("type") == "item"]
         tools = [payload for payload in items if payload.get("kind") == "toolCall"]
-        return status, provider.calls, tools
+        return status, provider.calls, tools, provider.requests
 
 
 _BATCH_SCHEMA = canonical_schema({
@@ -1364,7 +1371,7 @@ def _tool_batch_behavior() -> int:
 def _tool_name_behavior() -> int:
     checked = 0
     # 工具名含孤立代理项：按传输文本降级并作为未知工具交还模型，回合继续。
-    status, calls, tools = _run_turn("probe_" + chr(0xD800))
+    status, calls, tools, _ = _run_turn("probe_" + chr(0xD800))
     checked += _expect_value((status, calls), ("completed", 2), "孤立代理项回合终态")
     checked += _expect_value(
         (bool(tools), tools[-1].get("status") if tools else None,
@@ -1376,9 +1383,28 @@ def _tool_name_behavior() -> int:
          all(chr(0xFFFD) in name for name in names)),
         (False, True), "工具名净化后可落库")
     # 对照：合法工具名不受净化影响，照常执行。
-    status, calls, tools = _run_turn("probe_search")
+    status, calls, tools, _ = _run_turn("probe_search")
     checked += _expect_value((status, calls, tools[-1].get("status") if tools else None),
                              ("completed", 2, "completed"), "合法工具名照常执行")
+    # 参数含孤立代理项：执行、落库与下一轮回放使用同一份净化文本。
+    status, calls, tools, requests = _run_turn(
+        "probe_search", arguments={"keyword": "招聘" + chr(0xD800)})
+    replayed = next(
+        (block.arguments for message in requests[-1].messages if isinstance(message, AssistantMessage)
+         for block in message.blocks if isinstance(block, ToolCallBlock)), None)
+    checked += _expect_value(
+        (status, calls, tools[-1].get("status") if tools else None, replayed,
+         chr(0xD800) in json.dumps(tools, ensure_ascii=False)),
+        ("completed", 2, "completed", {"keyword": "招聘�"}, False), "孤立代理项参数回放")
+    # 非有限浮点：回放降级为 None，参数校验按 INVALID_PARAM 交还模型自纠。
+    status, calls, tools, requests = _run_turn("probe_search", arguments={"keyword": float("inf")})
+    replayed = next(
+        (block.arguments for message in requests[-1].messages if isinstance(message, AssistantMessage)
+         for block in message.blocks if isinstance(block, ToolCallBlock)), None)
+    checked += _expect_value(
+        (status, calls, tools[-1].get("status") if tools else None,
+         tools[-1].get("errorCode") if tools else None, replayed),
+        ("completed", 2, "failed", "INVALID_PARAM", {"keyword": None}), "非有限参数回放")
     return checked
 
 
@@ -2586,7 +2612,7 @@ def check_turn_stream() -> int:
     module = _read(MODULE)
     checked = 0
     for fragments in (CONSTANT_FRAGMENTS, RUN_FRAGMENTS, BATCH_FRAGMENTS, STREAM_FRAGMENTS,
-                      SUMMARY_FRAGMENTS, TOOL_NAME_FRAGMENTS, PARALLEL_FRAGMENTS):
+                      SUMMARY_FRAGMENTS, TOOL_CALL_FRAGMENTS, PARALLEL_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
     # 批次上限必须先于长度截断与续接处理。
     checked += _ordered(

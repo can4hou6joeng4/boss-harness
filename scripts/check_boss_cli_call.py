@@ -903,9 +903,24 @@ def _envelope_checks(probe: _Probe) -> int:
                              "成功信封")
     checked += _expect_value(result.raw.startswith('{"ok": true'), True, "保留原始输出")
 
-    failure = _envelope(ok=False, error={"code": "TOOL_ERROR", "message": "失败"})
-    result = probe.call(tool, "envelope", envelope=failure, exit_code=1)
-    checked += _expect_value((result.ok, result.error), (False, failure["error"]), "失败信封")
+    # boss-agent-cli #809: v1 preserves all three historical command styles.
+    # Each wire command must be paired with a matching CLI route so the
+    # envelope command matches the expected route target.
+    for wire_command, wire_args in (
+        ("config", ("config",)),
+        ("agent.history", ("agent", "history")),
+        ("recruiter-jobs-list", ("hr", "jobs", "list")),
+    ):
+        result = probe.call(tool, "envelope", envelope=_envelope(command=wire_command), args=wire_args)
+        checked += _expect_value((result.ok, result.command), (True, wire_command),
+                                 f"保留 v1 command 字面值：{wire_command}")
+
+    failure = _envelope(ok=False, command="agent.history",
+                        error={"code": "TOOL_ERROR", "message": "失败"})
+    result = probe.call(tool, "envelope", envelope=failure, exit_code=1,
+                        args=("agent", "history"))
+    checked += _expect_value((result.ok, result.error, result.command),
+                             (False, failure["error"], "agent.history"), "失败信封保留 v1 command")
 
     contracts = (
         ("缺少信封键", _envelope(), None),
