@@ -1,0 +1,324 @@
+/*
+ * CPUI-inspired compact surfaces for the recent chats page and sidebar session rows.
+ * Data, DOM structure, and interaction semantics remain owned by React; this sheet
+ * only overrides presentation.
+ */
+.workspace-page[data-screen-label="最近聊天"] .page-heading {
+  margin-bottom: 22px;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .page-search {
+  min-height: 38px;
+  margin-bottom: 14px;
+  padding: 0 9px 0 12px;
+  border-color: var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--panel-bg);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-main) 4%, transparent);
+  transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .page-search:focus-within {
+  border-color: var(--border-active);
+  background: var(--panel-bg-hover);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-cyan) 16%, transparent);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .page-search input {
+  font-size: 13px;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .page-search .search-clear {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-table {
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background: var(--panel-bg);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-main) 5%, transparent), 0 12px 30px #0000000d;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-table:empty {
+  display: none;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row {
+  position: relative;
+  min-height: 64px;
+  gap: 14px;
+  padding: 11px 14px 11px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-main);
+  transition: background var(--transition-fast);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  bottom: 0;
+  left: 58px;
+  height: 1px;
+  background: var(--border-color);
+  pointer-events: none;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row:hover {
+  background: var(--btn-ghost-hover);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row:active {
+  background: color-mix(in srgb, var(--text-main) 9%, transparent);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row:focus-visible {
+  outline: none;
+  background: var(--btn-ghost-hover);
+  box-shadow: inset 0 0 0 2px var(--accent-cyan);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row-icon {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+  color: var(--text-muted);
+  transition: border-color var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row:hover .recent-row-icon,
+.workspace-page[data-screen-label="最近聊天"] .recent-row:focus-visible .recent-row-icon {
+  border-color: color-mix(in srgb, var(--accent-cyan) 26%, transparent);
+  background: color-mix(in srgb, var(--accent-cyan) 12%, transparent);
+  color: var(--accent-cyan);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row > span:nth-child(2) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row strong {
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+  letter-spacing: .005em;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row small {
+  margin-top: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row time {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row > svg {
+  color: var(--text-faint);
+  opacity: .55;
+  transition: color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.workspace-page[data-screen-label="最近聊天"] .recent-row:hover > svg,
+.workspace-page[data-screen-label="最近聊天"] .recent-row:focus-visible > svg {
+  color: var(--text-main);
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.workspace-page[data-screen-label="最近聊天"] :is(.page-empty.recent-empty, .page-empty-note.page-empty-action) {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background: var(--panel-bg);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-main) 5%, transparent), 0 12px 30px #0000000d;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .page-empty.recent-empty {
+  padding: 28px 24px;
+}
+
+.workspace-page[data-screen-label="最近聊天"] .page-empty-note.page-empty-action {
+  align-items: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.sidebar-session {
+  position: relative;
+  min-height: 34px;
+  margin-bottom: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.sidebar-session:hover {
+  border-color: var(--border-subtle);
+  background: var(--btn-ghost-hover);
+}
+
+.sidebar-session.selected {
+  border-color: color-mix(in srgb, var(--accent-cyan) 28%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-cyan) 12%, transparent);
+  color: var(--text-main);
+}
+
+.sidebar-session.selected:hover {
+  background: color-mix(in srgb, var(--accent-cyan) 16%, transparent);
+}
+
+.sidebar-session.selected::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 3px;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--accent-cyan);
+  pointer-events: none;
+}
+
+.sidebar-session:has(:focus-visible) {
+  border-color: var(--accent-cyan);
+  background: var(--btn-ghost-hover);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-cyan) 28%, transparent);
+}
+
+.sidebar-session :is(.session-select, .session-overflow):focus-visible {
+  outline: none;
+}
+
+.sidebar-session .session-select {
+  gap: 8px;
+  padding: 7px 4px 7px 10px;
+}
+
+.sidebar-session .session-title {
+  line-height: 1.45;
+}
+
+.session-state {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--text-faint);
+  background: transparent;
+  opacity: .55;
+  box-shadow: none;
+}
+
+.session-state.running {
+  border-color: var(--accent-cyan);
+  background: var(--accent-cyan);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-cyan) 16%, transparent);
+}
+
+.session-state.interrupted {
+  border-color: var(--accent-warning);
+  background: var(--accent-warning);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-warning) 14%, transparent);
+}
+
+.session-state.failed {
+  border-color: var(--accent-error);
+  background: var(--accent-error);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-error) 14%, transparent);
+}
+
+.sidebar-session :is(.session-hidden-badge, .session-archived-badge, .session-failure-badge, .session-queue-badge, .session-approval-badge, .session-completed-badge) {
+  max-width: 72px;
+  margin-left: 4px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-session :is(.session-hidden-badge, .session-archived-badge) {
+  background: color-mix(in srgb, var(--text-faint) 12%, transparent);
+  color: var(--text-faint);
+}
+
+.sidebar-session .session-archived-badge {
+  border-color: color-mix(in srgb, var(--accent-warning) 34%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 10%, transparent);
+  color: var(--accent-warning);
+}
+
+.sidebar-session .session-failure-badge {
+  border-color: color-mix(in srgb, var(--accent-error) 34%, transparent);
+  background: color-mix(in srgb, var(--accent-error) 10%, transparent);
+  color: var(--accent-error);
+}
+
+.sidebar-session .session-queue-badge {
+  border-color: color-mix(in srgb, var(--accent-cyan) 34%, transparent);
+  background: color-mix(in srgb, var(--accent-cyan) 10%, transparent);
+  color: var(--accent-cyan);
+}
+
+.sidebar-session .session-queue-badge.has-paused {
+  border-color: color-mix(in srgb, var(--accent-warning) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 10%, transparent);
+  color: var(--accent-warning);
+}
+
+.sidebar-session .session-approval-badge {
+  border-color: color-mix(in srgb, var(--accent-warning) 38%, transparent);
+  background: color-mix(in srgb, var(--accent-warning) 10%, transparent);
+  color: var(--accent-warning);
+}
+
+.sidebar-session .session-completed-badge {
+  border-color: color-mix(in srgb, var(--accent-green) 36%, transparent);
+  background: color-mix(in srgb, var(--accent-green) 10%, transparent);
+  color: var(--accent-green);
+}
+
+.sidebar-session .session-overflow {
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  border-radius: 7px;
+  color: var(--text-faint);
+}
+
+.sidebar-session .session-overflow:hover,
+.sidebar-session .session-overflow[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--text-main) 9%, transparent);
+  color: var(--text-main);
+}
