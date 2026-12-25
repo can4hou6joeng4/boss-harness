@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 mod capability;
 mod composer;
 mod queue;
+mod queue_remove;
 mod skills;
 mod stream;
 mod thread_archive;
@@ -47,7 +48,13 @@ use composer::{
     turn_interrupt_error_text, turn_interrupt_params, turn_start_error_text, turn_start_params,
 };
 use queue::{
-    QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
+    QueueSnapshot, QueueStatus, accepts_queue_event, parse_queue_snapshot,
+    parse_queue_updated_notification,
+};
+use queue_remove::{
+    QueueFocusPending, QueueRemoval, QueueRemoveTarget, accepts_queue_removal,
+    parse_queue_remove_response, queue_focus_after_removal, queue_item_removable,
+    queue_remove_error_text, queue_remove_params, queue_remove_target_for, removable_queue_order,
 };
 use stream::{StreamDelta, StreamState};
 use thread_archive::{
@@ -481,6 +488,11 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    RemoveQueue {
+        thread_id: String,
+        queue_id: String,
+        request_id: u64,
+    },
     ReadApprovals {
         thread_id: String,
         request_id: u64,
@@ -583,6 +595,12 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<QueueSnapshot, String>,
+    },
+    QueueRemoved {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<QueueRemoval, RpcError>,
     },
     Approvals {
         generation: u64,
@@ -1309,6 +1327,15 @@ impl HarnessProcess {
     fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
         let response = self.request("queue/list", json!({"threadId":thread_id}))?;
         parse_queue_snapshot(&response)
+    }
+
+    fn remove_queue(&mut self, thread_id: &str, queue_id: &str) -> Result<QueueRemoval, RpcError> {
+        let response = self.request_with_error(
+            "queue/remove",
+            queue_remove_params(thread_id, queue_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_queue_remove_response(&response, queue_id)
     }
 
     fn read_approvals(&mut self, thread_id: &str) -> Result<ApprovalList, String> {
@@ -3011,6 +3038,40 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::RemoveQueue {
+                thread_id,
+                queue_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.remove_queue(&thread_id, &queue_id);
+                    let refresh_after = match &result {
+                        Ok(_) => true,
+                        Err(error) => !error.is_method_not_found(),
+                    };
+                    if refresh_after
+                        && child.watched_queue_thread.as_deref() == Some(thread_id.as_str())
+                    {
+                        child.queue_refresh_pending = true;
+                    }
+                    let _ = events.send(UiEvent::QueueRemoved {
+                        generation,
+                        thread_id,
+                        request_id,
+                        result,
+                    });
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::ReadApprovals {
                 thread_id,
                 request_id,
@@ -3175,7 +3236,30 @@ fn render_thread_list(
     }
 }
 
-fn render_queue_panel(ui: &mut Ui<'_>, queue_state: &QueueState, retry: &mut bool) {
+fn live_queue_status(queue_state: &QueueState, queue_id: &str) -> Option<QueueStatus> {
+    match queue_state {
+        QueueState::Loaded { snapshot, .. } => snapshot
+            .items
+            .iter()
+            .find(|item| item.id == queue_id)
+            .map(|item| item.status),
+        _ => None,
+    }
+}
+
+fn render_queue_panel(
+    ui: &mut Ui<'_>,
+    queue_state: &QueueState,
+    remove_busy: bool,
+    panel_message: Option<&str>,
+    focus_pending: &mut Option<QueueFocusPending>,
+    retry: &mut bool,
+    refresh: &mut bool,
+    start_remove: &mut Option<QueueRemoveTarget>,
+) {
+    if let Some(message) = panel_message {
+        ui.alert(message).danger().title("撤回队列消息");
+    }
     match queue_state {
         QueueState::Idle => {
             ui.text("选择会话查看队列");
@@ -3214,6 +3298,16 @@ fn render_queue_panel(ui: &mut Ui<'_>, queue_state: &QueueState, retry: &mut boo
             if error.is_some() {
                 ui.text("更新失败，显示上次读取");
             }
+            let refresh_response = ui
+                .button("刷新队列")
+                .aria_label("刷新队列")
+                .loading(*refreshing)
+                .disabled(*refreshing)
+                .response();
+            if refresh_response.clicked() && !*refreshing {
+                *refresh = true;
+            }
+            let mut remove_buttons: Vec<(String, cpui::Response)> = Vec::new();
             if snapshot.items.is_empty() {
                 ui.text("队列为空");
             } else {
@@ -3230,11 +3324,112 @@ fn render_queue_panel(ui: &mut Ui<'_>, queue_state: &QueueState, retry: &mut boo
                             if item.input_truncated {
                                 ui.text("正文已截断");
                             }
+                            if queue_item_removable(item.status) {
+                                let response = ui
+                                    .button("撤回")
+                                    .aria_label(format!("撤回排队消息 {}", item.id))
+                                    .disabled(remove_busy)
+                                    .response();
+                                if response.clicked() && !remove_busy {
+                                    *start_remove = queue_remove_target_for(snapshot, &item.id);
+                                }
+                                remove_buttons.push((item.id.clone(), response));
+                            }
                         });
                     }
                 });
             }
+            if let Some(pending) = focus_pending.take() {
+                let current_ids: Vec<String> =
+                    remove_buttons.iter().map(|(id, _)| id.clone()).collect();
+                let removed_still_present = current_ids.iter().any(|id| id == &pending.removed_id);
+                if let Some(target_id) = queue_focus_after_removal(
+                    &pending.previous_order,
+                    &current_ids,
+                    &pending.removed_id,
+                ) {
+                    if let Some((_, response)) =
+                        remove_buttons.iter().find(|(id, _)| *id == target_id)
+                    {
+                        ui.focus(response);
+                    } else {
+                        *focus_pending = Some(pending);
+                    }
+                } else if !removed_still_present {
+                    ui.focus(&refresh_response);
+                } else {
+                    *focus_pending = Some(pending);
+                }
+            }
         }
+    }
+}
+
+fn render_queue_remove_dialog(
+    ui: &mut Ui<'_>,
+    target: &QueueRemoveTarget,
+    live_status: Option<QueueStatus>,
+    busy: bool,
+    message: Option<&str>,
+) -> Option<bool> {
+    let live_available = live_status.is_some_and(queue_item_removable);
+    let mut confirm = false;
+    let mut cancelled = false;
+    let shown = ui
+        .dialog("queue-remove")
+        .title("撤回排队消息")
+        .children(|ui| {
+            let status_text = live_status
+                .map(QueueStatus::label)
+                .unwrap_or("已不在当前列表");
+            ui.text(format!("{} · {}", target.kind.label(), status_text));
+            ui.text("撤回后这条消息不会再投递，正文也不会自动恢复。");
+            ui.text(target.input.clone());
+            if target.input_truncated {
+                ui.text("列表只显示前 600 字符；撤回的是内核保存的完整消息。");
+            }
+            if live_status.is_none() {
+                ui.text("这条消息已不在队列中；可能已被投递或撤回。");
+            } else if !live_available {
+                ui.text(format!(
+                    "这条消息{}，已无法撤回。",
+                    live_status.expect("checked above").label()
+                ));
+            }
+            if let Some(message) = message {
+                ui.alert(message).danger();
+            }
+            ui.row().gap(8).justify_end().children(|ui| {
+                let cancel_button = ui.button("取消").disabled(busy).response();
+                let confirm_button = ui
+                    .button(if busy {
+                        "正在撤回…"
+                    } else {
+                        "确认撤回"
+                    })
+                    .danger()
+                    .loading(busy)
+                    .disabled(busy || !live_available)
+                    .response();
+                ui.focus_on_open(&cancel_button);
+                if cancel_button.clicked() && !busy {
+                    ui.close_dialog("queue-remove");
+                    cancelled = true;
+                }
+                if confirm_button.clicked() && !busy && live_available {
+                    confirm = true;
+                }
+            });
+        });
+    if shown.is_none() && ui.dialog_dismissed("queue-remove") {
+        cancelled = true;
+    }
+    if cancelled {
+        Some(false)
+    } else if confirm {
+        Some(true)
+    } else {
+        None
     }
 }
 
@@ -3768,6 +3963,12 @@ struct NativeApp {
     view: WorkbenchView,
     skills: skills::Panel,
     queue_request_id: u64,
+    queue_remove_target: Option<QueueRemoveTarget>,
+    queue_remove_busy: bool,
+    queue_remove_message: Option<String>,
+    queue_remove_order: Vec<String>,
+    queue_remove_request_id: u64,
+    queue_focus_pending: Option<QueueFocusPending>,
     capability_state: CapabilityState,
     capability_request_id: u64,
     worker: Option<JoinHandle<()>>,
@@ -3838,6 +4039,12 @@ impl NativeApp {
             view: WorkbenchView::History,
             skills: skills::Panel::default(),
             queue_request_id: 0,
+            queue_remove_target: None,
+            queue_remove_busy: false,
+            queue_remove_message: None,
+            queue_remove_order: Vec::new(),
+            queue_remove_request_id: 0,
+            queue_focus_pending: None,
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
             worker: Some(worker),
@@ -3868,6 +4075,7 @@ impl NativeApp {
     fn clear_selection(&mut self) {
         self.request_id = self.request_id.wrapping_add(1);
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
+        self.reset_queue_remove();
         self.capability_request_id = self.capability_request_id.wrapping_add(1);
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         self.selected_thread = None;
@@ -3901,6 +4109,7 @@ impl NativeApp {
     fn select_thread(&mut self, thread_id: String) {
         self.request_id = self.request_id.wrapping_add(1);
         self.queue_request_id = self.queue_request_id.wrapping_add(1);
+        self.reset_queue_remove();
         self.approval_request_id = self.approval_request_id.wrapping_add(1);
         let request_id = self.request_id;
         let queue_request_id = self.queue_request_id;
@@ -3943,6 +4152,15 @@ impl NativeApp {
                 error: Some("审批读取繁忙，请稍后重试".into()),
             };
         }
+    }
+
+    fn reset_queue_remove(&mut self) {
+        self.queue_remove_request_id = self.queue_remove_request_id.wrapping_add(1);
+        self.queue_remove_target = None;
+        self.queue_remove_busy = false;
+        self.queue_remove_message = None;
+        self.queue_remove_order.clear();
+        self.queue_focus_pending = None;
     }
 }
 
@@ -4446,6 +4664,42 @@ impl App for NativeApp {
                         }
                     };
                 }
+                UiEvent::QueueRemoved {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if !accepts_queue_removal(
+                        generation,
+                        self.generation,
+                        request_id,
+                        self.queue_remove_request_id,
+                        &thread_id,
+                        self.selected_thread.as_deref(),
+                    ) {
+                        continue;
+                    }
+                    self.queue_remove_busy = false;
+                    match result {
+                        Ok(removal) => {
+                            let previous_order = std::mem::take(&mut self.queue_remove_order);
+                            self.queue_remove_message = None;
+                            self.queue_remove_target = None;
+                            self.queue_focus_pending = Some(QueueFocusPending {
+                                removed_id: removal.id,
+                                previous_order,
+                            });
+                        }
+                        Err(error) => {
+                            self.queue_remove_message =
+                                Some(queue_remove_error_text(&error).to_owned());
+                        }
+                    }
+                }
                 UiEvent::Approvals {
                     generation,
                     thread_id,
@@ -4681,12 +4935,17 @@ impl App for NativeApp {
         let mut pending_rename: Option<String> = None;
         let mut reconnect = false;
         let mut retry_queue = false;
+        let mut refresh_queue = false;
+        let mut start_queue_remove: Option<QueueRemoveTarget> = None;
         let mut refresh_approvals = false;
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_skills = false;
         let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
+        if self.queue_remove_target.is_none() && ui.is_dialog_open("queue-remove") {
+            ui.close_dialog("queue-remove");
+        }
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
             ui.text("CPUI 原生桌面工作台");
@@ -4855,7 +5114,21 @@ impl App for NativeApp {
                                 },
                             ),
                             WorkbenchView::Queue => {
-                                render_queue_panel(ui, &self.queue_state, &mut retry_queue)
+                                let panel_message = if self.queue_remove_target.is_none() {
+                                    self.queue_remove_message.as_deref()
+                                } else {
+                                    None
+                                };
+                                render_queue_panel(
+                                    ui,
+                                    &self.queue_state,
+                                    self.queue_remove_busy,
+                                    panel_message,
+                                    &mut self.queue_focus_pending,
+                                    &mut retry_queue,
+                                    &mut refresh_queue,
+                                    &mut start_queue_remove,
+                                );
                             }
                             WorkbenchView::Capabilities => render_capabilities_panel(
                                 ui,
@@ -4918,6 +5191,66 @@ impl App for NativeApp {
                 }
             }
         });
+        if let Some(target) = start_queue_remove.take() {
+            self.queue_remove_message = None;
+            self.queue_focus_pending = None;
+            self.queue_remove_target = Some(target);
+            ui.open_dialog("queue-remove");
+        }
+        let dialog_action = if let Some(target) = self.queue_remove_target.clone() {
+            let live_status = live_queue_status(&self.queue_state, &target.id);
+            render_queue_remove_dialog(
+                ui,
+                &target,
+                live_status,
+                self.queue_remove_busy,
+                self.queue_remove_message.as_deref(),
+            )
+        } else {
+            None
+        };
+        match dialog_action {
+            Some(false) => {
+                self.queue_remove_target = None;
+                if !self.queue_remove_busy {
+                    self.queue_remove_message = None;
+                }
+            }
+            Some(true) => {
+                if !self.queue_remove_busy
+                    && let (Some(thread_id), Some(target)) = (
+                        self.selected_thread.clone(),
+                        self.queue_remove_target.clone(),
+                    )
+                    && live_queue_status(&self.queue_state, &target.id)
+                        .is_some_and(queue_item_removable)
+                {
+                    self.queue_remove_request_id = self.queue_remove_request_id.wrapping_add(1);
+                    let request_id = self.queue_remove_request_id;
+                    if let QueueState::Loaded { snapshot, .. } = &self.queue_state {
+                        self.queue_remove_order = removable_queue_order(snapshot);
+                    } else {
+                        self.queue_remove_order.clear();
+                    }
+                    self.queue_remove_busy = true;
+                    self.queue_remove_message = None;
+                    if self
+                        .commands
+                        .try_send(WorkerCommand::RemoveQueue {
+                            thread_id,
+                            queue_id: target.id,
+                            request_id,
+                        })
+                        .is_err()
+                    {
+                        self.queue_remove_busy = false;
+                        self.queue_remove_message =
+                            Some("撤回请求未发出：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
+            None => {}
+        }
         if let Some(archived) = switch_filter {
             if archived != self.lists.show_archived {
                 self.lists.show_archived = archived;
@@ -5112,10 +5445,19 @@ impl App for NativeApp {
         if let Some(thread_id) = selected {
             self.select_thread(thread_id);
         }
-        if retry_queue && !selection_changed {
+        if (retry_queue || refresh_queue) && !selection_changed {
             if let Some(thread_id) = self.selected_thread.clone() {
                 self.queue_request_id = self.queue_request_id.wrapping_add(1);
-                self.queue_state = QueueState::Loading;
+                if refresh_queue
+                    && let QueueState::Loaded {
+                        refreshing, error, ..
+                    } = &mut self.queue_state
+                {
+                    *refreshing = true;
+                    *error = None;
+                } else {
+                    self.queue_state = QueueState::Loading;
+                }
                 if self
                     .commands
                     .try_send(WorkerCommand::ReadQueue {
@@ -5124,7 +5466,15 @@ impl App for NativeApp {
                     })
                     .is_err()
                 {
-                    self.queue_state = QueueState::Failed;
+                    if let QueueState::Loaded {
+                        refreshing, error, ..
+                    } = &mut self.queue_state
+                    {
+                        *refreshing = false;
+                        *error = Some("刷新队列失败：Harness 宿主已关闭，请重新连接".into());
+                    } else {
+                        self.queue_state = QueueState::Failed;
+                    }
                 }
             }
         }
