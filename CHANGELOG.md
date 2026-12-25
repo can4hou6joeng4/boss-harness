@@ -1,3 +1,8 @@
+## 0.2.0-rc.1511 - 2026-12-25
+
+- [Issue #5327](https://github.com/can4hou6joeng4/boss-harness/issues/5327) CPUI 原生工作台接入停止按钮与 `turn/interrupt` 中断（M2b）：选中会话回合运行中时，输入区改为渲染「停止」按钮（发送输入框在运行中隐藏，避免误解为可继续发送）；点击后经新增 `WorkerCommand::InterruptTurn` 与 `UiEvent::TurnInterrupted` 发 `turn/interrupt`，worker 校验响应 `interrupted` 为布尔，事件按代际 + request_id 双绑定。结果三态对齐 Electron 语义：`interrupted: true` →「已请求停止」、`false` →「没有正在运行的回合」、内核 -32004（回合已结束或已被替代）→「该回合已结束或已被替代」——区分「没中断任何回合」与「回执未确认」；超时/帧不匹配/响应无法识别 →「停止结果未确认，请核对会话后再试」，不自动重试。携带 M2a 记录的 turnId（显式空值被内核拒绝，worker 侧仅在有非空记录时携带该字段）。错误文案固定映射（`composer.rs` 纯函数），不回显原始错误内容。固定 `--provider none` 演示路径下回合极快、中断生效窗口小，但契约完整、为真实模型回合预备；不声明 `bidirectionalRequests:true`，审批与写操作边界不变。Rust 单测 73 → 77 项，覆盖中断参数构造（带/不带/空 turnId）、interrupted 三态、错误分类不泄漏原始消息、代际/请求绑定。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1511`、Python `0.2.0rc1511`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1510 - 2026-12-25
 
 - [Issue #5325](https://github.com/can4hou6joeng4/boss-harness/issues/5325) CPUI 原生工作台接入消息发送演示路径（M2a）：会话历史已加载且选中会话时，历史尾部渲染单行输入框（placeholder「输入消息，Enter 发送」）与发送按钮；该会话回合运行中或输入为空时按钮禁用。新增 `WorkerCommand::StartTurn` 与 `UiEvent::TurnStarted`，worker 经既有请求机制发 `turn/start` 并校验响应 `turnId` 为非空字符串；`clientUserMessageId` 用 `SystemTime` unix_nanos 加进程内原子计数器组合（满足内核 `[A-Za-z0-9_-]{1,128}`，不新增依赖）。成功：清空输入、记录回合、自增 `request_id` 后主动重读展示用户消息，`deduplicated` 时提示「已并入现有回合」；失败二分对齐 Electron——内核明确拒绝（-32003/-32004/-32005/参数无效）显示固定拒绝文案并保留输入，结果未知（超时/帧不匹配/响应无法识别）显示「发送结果未确认，请核对会话后再试」且不自动重发（幂等键由内核侧防重）；错误文案固定映射，不回显原始错误内容。原生宿主固定 `--provider none`，回合走内核确定性路径（固定回复，不调模型、不走工具、不触发审批）；不声明 `bidirectionalRequests:true`，审批与写操作边界不变。Rust 单测 66 → 73 项，覆盖幂等键格式与唯一性、turn/start 参数构造、空输入拒绝、响应 turnId 校验、错误分类不泄漏原始消息、deduplicated 分支、代际/请求绑定、Running 守卫。
