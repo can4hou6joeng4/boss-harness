@@ -1,5 +1,6 @@
 import React, { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import "../styles/tooltip.css";
+import "../styles/tooltip-surface.css";
 
 type TooltipPosition = "top" | "bottom" | "left" | "right";
 
@@ -160,6 +161,7 @@ export const Tooltip: React.FC<TooltipProps> = ({ content, children, position = 
   return (
     <div
       ref={triggerRef}
+      className="tooltip-anchor"
       onMouseEnter={showTooltip}
       onMouseLeave={hideTooltip}
       onFocus={showTooltip}

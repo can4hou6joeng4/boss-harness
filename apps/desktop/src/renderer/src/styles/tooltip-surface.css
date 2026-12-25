@@ -1,0 +1,16 @@
+/* 提示浮层 CPUI 视觉层：只覆盖后代 .ui-tooltip 的配色与节奏，不改变定位与指针行为。 */
+.tooltip-anchor .ui-tooltip {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  border: 1px solid var(--cpui-border);
+}
+@media (max-width: 640px) {
+  .tooltip-anchor .ui-tooltip {
+    max-width: min(220px, calc(100vw - 12px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tooltip-anchor .ui-tooltip {
+    animation-duration: 0s;
+  }
+}

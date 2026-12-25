@@ -1,4 +1,6 @@
-## 0.2.0-rc.1509 - 2026-12-25
+## 0.2.0-rc.1510 - 2026-12-25
+
+- Tooltip（提示浮层）CPUI 视觉（[Issue #5243](https://github.com/can4hou6joeng4/boss-harness/issues/5243)）：为悬停与键盘聚焦提示浮层增加限定作用域的 `tooltip-surface.css`，触发包裹层追加 `tooltip-anchor` 根标记，以 `.tooltip-anchor .ui-tooltip` 后代选择器使用 CPUI surface、border 与 foreground 令牌统一浮层配色；保留 `useId` 描述关联、常驻 `role="tooltip"` 节点、浮层 `aria-hidden` 契约、定位纯函数与延迟、滚动关闭行为，旧 `tooltip.css` 保留为 fallback。新增 `scripts/check_tooltip_visual.py`，覆盖 12 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_tooltip_visual.py`、`check_tooltip_accessibility.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
 - NewProject（新建项目弹窗）CPUI 视觉（[Issue #5227](https://github.com/can4hou6joeng4/boss-harness/issues/5233)）：为新建项目弹窗增加限定作用域的 `new-project.css`，使用 CPUI surface、border、focus 与 motion 令牌统一名称输入、说明与创建按钮；保留名称长度校验、超限播报、空名称禁用与创建回调，不新增 IPC、RPC、网络、存储、凭据、审批或项目写操作逻辑。新增 `scripts/check_new_project_visual.py`，覆盖 15 项结构、9 项行为与危险 DOM/资源反向检查。验证：`check_new_project_visual.py`、`check_sidebar_dialog_focus.py`、`check_remove_project_focus.py`、`check_rename_session_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
