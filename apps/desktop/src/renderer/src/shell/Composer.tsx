@@ -21,6 +21,7 @@ import { queueStatusLabel } from "../data/queueStatus";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
 import { shouldFocusStopTaskTarget } from "../data/stopTaskFocus";
 import "../styles/composer-menus.css";
+import "../styles/composer-surface-visual.css";
 
 export interface ComposerProps {
   /** 所属会话；模型切换的在途锁与失败原因按会话保留。 */
@@ -485,7 +486,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     return current.length >= MAX_TURN_SKILLS ? previous : { ...previous, skillIds: [...current, id] };
   });
 
-  return <div className={`composer-surface ${home ? "home-composer" : ""} ${dragging ? "composer-drop-active" : ""}`}
+  return <div className={`composer-surface composer-cpui-surface ${home ? "home-composer" : ""} ${dragging ? "composer-drop-active" : ""}`}
     onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current += 1; setDragging(true); } }}
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
     onDragLeave={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); } }}

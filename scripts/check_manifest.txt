@@ -391,3 +391,4 @@ Verify ContextEditDialog visual contract  scripts/check_context_edit_dialog_visu
 Verify ExportDialog visual contract  scripts/check_export_dialog_visual.py
 Verify ContextPanel visual contract  scripts/check_context_panel_surface_visual.py
 Verify QueuePanel visual contract  scripts/check_queue_panel_visual.py
+Verify Composer visual contract  scripts/check_composer_surface_visual.py
