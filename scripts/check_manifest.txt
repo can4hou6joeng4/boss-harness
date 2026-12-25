@@ -7,6 +7,7 @@ Verify platform login security  scripts/check_login_security.py
 Verify kernel login flow  scripts/check_login_flow.py
 Verify desktop notifications  scripts/check_notifications.py
 Verify notification dialog refresh  scripts/check_notifications_dialog.py
+Verify notification dialog visual  scripts/check_notifications_dialog_visual.py
 Verify window state boundaries  scripts/check_window_state.py
 Verify window chrome platform branches  scripts/check_window_chrome.py
 Verify renderer recovery  scripts/check_renderer_recovery.py
