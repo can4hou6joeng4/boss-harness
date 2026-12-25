@@ -13,6 +13,7 @@ use cpui::{App, AppControl, Options, Style, Ui, Waker, Window};
 use serde_json::{Value, json};
 
 mod capability;
+mod composer;
 mod queue;
 mod skills;
 mod stream;
@@ -20,6 +21,10 @@ mod turn;
 
 use capability::{
     CapabilitySnapshot, CapabilityState, ConfigSummary, ToolSummary, parse_config, parse_tools,
+};
+use composer::{
+    classify_turn_start_error, next_client_user_message_id, parse_turn_start_response,
+    turn_start_error_text, turn_start_params,
 };
 use queue::{
     QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
@@ -364,6 +369,12 @@ enum WorkerCommand {
         thread_id: String,
         request_id: u64,
     },
+    StartTurn {
+        thread_id: String,
+        input: String,
+        client_user_message_id: String,
+        request_id: u64,
+    },
     LoadThreadPage {
         thread_id: String,
         snapshot_id: String,
@@ -410,6 +421,12 @@ enum UiEvent {
         thread_id: String,
         request_id: u64,
         result: Result<ThreadDetail, String>,
+    },
+    TurnStarted {
+        generation: u64,
+        thread_id: String,
+        request_id: u64,
+        result: Result<(String, bool), String>,
     },
     ThreadPage {
         generation: u64,
@@ -2236,6 +2253,39 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::StartTurn {
+                thread_id,
+                input,
+                client_user_message_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let params = turn_start_params(&thread_id, &input, &client_user_message_id);
+                    let result = child
+                        .request("turn/start", params)
+                        .and_then(|response| parse_turn_start_response(&response));
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::TurnStarted {
+                            generation,
+                            thread_id,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::LoadThreadPage {
                 thread_id,
                 snapshot_id,
@@ -2672,6 +2722,7 @@ fn render_detail(
     turn_state: Option<&TurnState>,
     load_more: &mut Option<(String, String, String)>,
     stream_drafts: Option<&HashMap<String, StreamDraft>>,
+    composer: Option<&mut ComposerState>,
 ) {
     match detail_state {
         DetailState::Idle => {
@@ -2738,6 +2789,26 @@ fn render_detail(
                     }
                 }
             });
+            if let Some(composer) = composer {
+                let running = turn_state.is_some_and(|turn| turn.status == TurnStatus::Running);
+                let can_send = !running && !composer.input.trim().is_empty() && !composer.sending;
+                let submitted = ui
+                    .text_input(&mut composer.input)
+                    .placeholder("输入消息，Enter 发送")
+                    .submitted();
+                let send_clicked = ui
+                    .button(if running { "回合运行中" } else { "发送" })
+                    .aria_label("发送消息")
+                    .disabled(!can_send)
+                    .loading(composer.sending)
+                    .clicked();
+                if (submitted || send_clicked) && can_send {
+                    composer.pending_send = Some(composer.input.trim().to_owned());
+                }
+                if let Some(message) = &composer.error {
+                    ui.alert(message).title("发送提示");
+                }
+            }
         }
     }
 }
@@ -2762,12 +2833,21 @@ struct NativeApp {
     capability_request_id: u64,
     worker: Option<JoinHandle<()>>,
     stream_drafts: HashMap<String, HashMap<String, StreamDraft>>,
+    composer: ComposerState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StreamDraft {
     text: String,
     truncated: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ComposerState {
+    input: String,
+    sending: bool,
+    error: Option<String>,
+    pending_send: Option<String>,
 }
 
 impl NativeApp {
@@ -2798,6 +2878,7 @@ impl NativeApp {
             capability_request_id: 0,
             worker: Some(worker),
             stream_drafts: HashMap::new(),
+            composer: ComposerState::default(),
         }
     }
 
@@ -3039,6 +3120,52 @@ impl App for NativeApp {
                         }
                     };
                 }
+                UiEvent::TurnStarted {
+                    generation,
+                    thread_id,
+                    request_id,
+                    result,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if !accepts_event(generation, self.generation, request_id, self.request_id) {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() != Some(thread_id.as_str()) {
+                        continue;
+                    }
+                    self.composer.sending = false;
+                    match result {
+                        Ok((turn_id, deduplicated)) => {
+                            self.composer.error = None;
+                            self.composer.input.clear();
+                            self.composer.pending_send = None;
+                            let _ = turn_id;
+                            if deduplicated {
+                                self.composer.error = Some("已并入现有回合".into());
+                            }
+                            self.request_id = self.request_id.wrapping_add(1);
+                            let request_id = self.request_id;
+                            self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
+                                thread_id: thread_id.clone(),
+                                request_id,
+                            }) {
+                                Ok(()) => DetailState::Loading,
+                                Err(mpsc::TrySendError::Full(_)) => {
+                                    DetailState::Failed("会话读取繁忙，请稍后重试".into())
+                                }
+                                Err(mpsc::TrySendError::Disconnected(_)) => {
+                                    DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
+                                }
+                            };
+                        }
+                        Err(message) => {
+                            let kind = classify_turn_start_error(&message);
+                            self.composer.error = Some(turn_start_error_text(kind).to_owned());
+                        }
+                    }
+                }
                 UiEvent::QueueList {
                     generation,
                     thread_id,
@@ -3107,6 +3234,31 @@ impl App for NativeApp {
             .any(|state| state.status == TurnStatus::Running)
         {
             app.waker().wake();
+        }
+        if let Some(input) = self.composer.pending_send.take() {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                let running = self
+                    .turn_states
+                    .get(&thread_id)
+                    .is_some_and(|state| state.status == TurnStatus::Running);
+                if !running && !input.trim().is_empty() && !self.composer.sending {
+                    self.request_id = self.request_id.wrapping_add(1);
+                    let request_id = self.request_id;
+                    self.composer.sending = true;
+                    self.composer.error = None;
+                    let command = WorkerCommand::StartTurn {
+                        thread_id: thread_id.clone(),
+                        input: input.clone(),
+                        client_user_message_id: next_client_user_message_id(),
+                        request_id,
+                    };
+                    if self.commands.try_send(command).is_err() {
+                        self.composer.sending = false;
+                        self.composer.error =
+                            Some("发送失败：Harness 宿主已关闭，请重新连接".into());
+                    }
+                }
+            }
         }
     }
 
@@ -3199,6 +3351,14 @@ impl App for NativeApp {
                                 self.selected_thread
                                     .as_ref()
                                     .and_then(|id| self.stream_drafts.get(id)),
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some(&mut self.composer)
+                                    }
+                                    _ => None,
+                                },
                             ),
                             WorkbenchView::Queue => {
                                 render_queue_panel(ui, &self.queue_state, &mut retry_queue)
@@ -4582,6 +4742,41 @@ mod tests {
         }
         assert!(!valid_display_text("", 200, false));
         assert!(valid_display_text("", 200, true));
+    }
+
+    #[test]
+    fn turn_start_events_are_bound_to_generation_and_request() {
+        assert!(accepts_event(3, 3, 7, 7));
+        assert!(!accepts_event(2, 3, 7, 7));
+        assert!(!accepts_event(3, 3, 6, 7));
+    }
+
+    #[test]
+    fn running_turn_blocks_composer_send() {
+        let mut turn_states = HashMap::new();
+        let running_event = parse_turn_status_notification(&json!({
+            "jsonrpc":"2.0",
+            "method":"turn/started",
+            "params":{"threadId":"t1","turnId":"r1"}
+        }))
+        .expect("valid turn/started notification");
+        apply_turn_status(&mut turn_states, running_event);
+        let running = turn_states
+            .get("t1")
+            .is_some_and(|state| state.status == TurnStatus::Running);
+        assert!(running);
+        let completed_event = parse_turn_status_notification(&json!({
+            "jsonrpc":"2.0",
+            "method":"turn/completed",
+            "params":{"threadId":"t1","turnId":"r1","status":"completed"}
+        }))
+        .expect("valid turn/completed notification");
+        apply_turn_status(&mut turn_states, completed_event);
+        assert!(
+            !turn_states
+                .get("t1")
+                .is_some_and(|state| state.status == TurnStatus::Running)
+        );
     }
 
     #[test]
