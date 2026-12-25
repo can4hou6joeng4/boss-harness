@@ -1,0 +1,54 @@
+/* 资料库页 CPUI 视觉层：以页面属性前缀限定作用域，统一标题、筛选、卡片、来源行与空态；不改写筛选与复制行为。 */
+.workspace-page[data-screen-label="资料库"] .page-heading h1 {
+  color: var(--cpui-foreground);
+}
+.workspace-page[data-screen-label="资料库"] .page-heading p {
+  color: var(--cpui-muted);
+}
+.workspace-page[data-screen-label="资料库"] .page-search {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.workspace-page[data-screen-label="资料库"] .page-search:focus-within {
+  border-color: var(--cpui-accent);
+}
+.workspace-page[data-screen-label="资料库"] .library-grid > button {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.workspace-page[data-screen-label="资料库"] .library-grid > button:hover {
+  border-color: var(--cpui-accent);
+}
+.workspace-page[data-screen-label="资料库"] .library-grid > button small {
+  color: var(--cpui-muted);
+}
+.workspace-page[data-screen-label="资料库"] .library-file-preview {
+  color: var(--cpui-muted);
+}
+.workspace-page[data-screen-label="资料库"] .library-source-list > li {
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-foreground);
+}
+.workspace-page[data-screen-label="资料库"] .library-source-list > li small {
+  color: var(--cpui-muted);
+}
+.workspace-page[data-screen-label="资料库"] .library-copy-note {
+  color: var(--cpui-success);
+}
+.workspace-page[data-screen-label="资料库"] .page-empty {
+  color: var(--cpui-muted);
+}
+.workspace-page[data-screen-label="资料库"] .page-empty h2 {
+  color: var(--cpui-foreground);
+}
+@media (max-width: 640px) {
+  .workspace-page[data-screen-label="资料库"] .page-search {
+    padding: var(--cpui-space-1) var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-page[data-screen-label="资料库"] .library-grid > button {
+    transition-duration: 0s;
+  }
+}

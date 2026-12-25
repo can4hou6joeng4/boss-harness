@@ -1,4 +1,6 @@
-## 0.2.0-rc.1509 - 2026-12-25
+## 0.2.0-rc.1510 - 2026-12-25
+
+- LibraryPage（资料库页）CPUI 视觉（[Issue #5274](https://github.com/can4hou6joeng4/boss-harness/issues/5274)）：以 `.workspace-page[data-screen-label="资料库"]` 属性前缀限定作用域新增 `library-page.css`，统一页标题、筛选框（含 focus-within）、文件卡片、工具来源行、复制回执与空态配色；保留筛选与清除、空态分支标记、复制回执语义与 `data-*` 属性集合，不改写筛选与复制行为、不移除筛选输入焦点环，不新增 IPC、RPC、网络、存储或写操作逻辑。新增 `scripts/check_library_page_visual.py`，覆盖 15 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_library_page_visual.py`、`check_workspace_empty_states.py`、`check_focus_visibility.py`、`check_library_visit.py`、`check_format_count.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
 - NewProject（新建项目弹窗）CPUI 视觉（[Issue #5227](https://github.com/can4hou6joeng4/boss-harness/issues/5233)）：为新建项目弹窗增加限定作用域的 `new-project.css`，使用 CPUI surface、border、focus 与 motion 令牌统一名称输入、说明与创建按钮；保留名称长度校验、超限播报、空名称禁用与创建回调，不新增 IPC、RPC、网络、存储、凭据、审批或项目写操作逻辑。新增 `scripts/check_new_project_visual.py`，覆盖 15 项结构、9 项行为与危险 DOM/资源反向检查。验证：`check_new_project_visual.py`、`check_sidebar_dialog_focus.py`、`check_remove_project_focus.py`、`check_rename_session_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
