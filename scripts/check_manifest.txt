@@ -391,3 +391,4 @@ Verify ContextEditDialog visual contract  scripts/check_context_edit_dialog_visu
 Verify QuestionCard visual contract  scripts/check_question_card_visual.py
 Verify Cockpit visual contract  scripts/check_cockpit_visual.py
 Verify Timing visual contract  scripts/check_timing_visual.py
+Verify InstructionsEditor visual contract  scripts/check_instructions_editor_visual.py

@@ -5,6 +5,7 @@ import { harnessErrorText, isHarnessRpcRejection, readWorkspaceInstructions, wri
 import { workspaceInstructionsFailureNotice } from "../data/commitFailure";
 import { workspaceInstructionBytesOf, workspaceInstructionDigestOf, workspaceInstructionStatusOf, workspaceInstructionWriteOf } from "../data/workspaceInstructions";
 import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";
+import "../styles/instructions-editor.css";
 
 export interface WorkspaceInstructionsEditorProps {
   open: boolean;

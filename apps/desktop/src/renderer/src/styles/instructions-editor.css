@@ -1,0 +1,106 @@
+.context-panel-instructions-editor {
+  margin-top: var(--cpui-space-2);
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-surface);
+}
+.context-panel-instructions-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--cpui-space-1) var(--cpui-space-3);
+}
+.context-panel-instructions-editor-head strong {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.context-panel-instructions-editor-head span {
+  color: var(--cpui-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.context-panel-instructions-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  margin-top: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.context-panel-instructions-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 120px;
+  resize: vertical;
+  color: var(--cpui-foreground);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-background);
+  padding: var(--cpui-space-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  transition: border-color var(--cpui-motion-fast);
+}
+.context-panel-instructions-editor textarea:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-focus-ring-color);
+}
+.context-panel-instructions-editor textarea:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.context-panel-instructions-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-2) var(--cpui-space-3);
+  margin-top: var(--cpui-space-2);
+}
+.context-panel-instructions-editor-actions > span {
+  flex: 1;
+  min-width: 140px;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.context-panel-instructions-editor-actions button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+}
+.context-panel-instructions-editor-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.context-panel-instructions-editor-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.context-panel-instructions-editor .context-panel-warning {
+  border-left: 3px solid var(--cpui-danger);
+  background: color-mix(in srgb, var(--cpui-danger) 8%, transparent);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.context-panel-instructions-editor .context-panel-note {
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .context-panel-instructions-editor-actions > span {
+    min-width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .context-panel-instructions-editor,
+  .context-panel-instructions-editor * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

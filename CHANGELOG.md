@@ -1,3 +1,7 @@
+## 0.2.0-rc.1510 - 2026-12-25
+
+- InstructionsEditor（工作区说明内联编辑器）CPUI 视觉（[Issue #5250](https://github.com/can4hou6joeng4/boss-harness/issues/5250)）：为工作区常驻说明内联编辑器增加限定作用域的 `instructions-editor.css`，使用 CPUI surface、border、focus 与 motion 令牌统一头部、正文字段、字节计数、操作按钮与警告/说明文案视觉；组件仅新增 CSS 导入，根 div 的 className 与全部 data-*、ARIA、焦点、键盘语义保持原样，保留保存/重新读取焦点回执、字节上限播报、未保存与丢弃确认、断连与保存中锁定、错误与状态播报、安全边界文案，不新增 IPC、RPC、网络、存储、凭据、审批或工具权限逻辑。新增 `scripts/check_instructions_editor_visual.py`，覆盖 12 项结构、12 项行为与危险 DOM/资源反向检查。验证：`check_instructions_editor_visual.py`、`check_instructions_focus.py`、`check_inline_confirm_focus.py`、`check_workspace_instructions.py`、`check_workspace_instructions_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1509 - 2026-12-25
 
 - Timing（审批倒计时与工具耗时标签）CPUI 视觉（[Issue #5239](https://github.com/can4hou6joeng4/boss-harness/issues/5239)）：为审批卡到期倒计时与工具卡耗时标签增加限定作用域的 `timing.css`，使用 CPUI muted、warning、danger 令牌统一紧迫度分级与等宽数字视觉；保留未知到期不显示、运行中每秒刷新、完成后定格为内核测量耗时，复用 `useLocalNow` 不自建定时器，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_timing_visual.py`，覆盖 13 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_timing_visual.py`、`check_local_now.py`、`check_tool_timing.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
