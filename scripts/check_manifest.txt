@@ -392,3 +392,4 @@ Verify Notices visual contract  scripts/check_notices_visual.py
 Verify QuestionCard visual contract  scripts/check_question_card_visual.py
 Verify SlashMenu visual contract  scripts/check_slash_menu_visual.py
 Verify MarkdownSurface visual contract  scripts/check_markdown_surface_visual.py
+Verify ModalSurface visual contract  scripts/check_modal_surface_visual.py
