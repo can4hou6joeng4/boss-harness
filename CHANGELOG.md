@@ -1,3 +1,7 @@
+## 0.2.0-rc.1520 - 2026-12-25
+
+- SessionRow（侧栏会话行）CPUI 视觉（[Issue #5306](https://github.com/can4hou6joeng4/boss-harness/issues/5306)）：为侧栏会话行增加限定作用域的 `session-row.css`，使用 CPUI foreground、muted、accent、warning、danger、success 令牌统一状态点、隐藏 / 归档 / 新完成 / 待审批 / 队列 / 异常徽标视觉；组件仅新增 CSS 导入并在会话按钮追加作用域类，当前会话标记、状态点分支、徽标千分位、暂停分支与焦点恢复选择器全部保持原样，徽标类名匹配面不扩大，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_session_row_visual.py`，覆盖 6 项结构、12 项行为与危险 DOM/资源/IPC 增量反向检查；侧栏焦点仍由 `check_sidebar_session_focus.py`、队列徽标仍由 `check_queue_badge.py` 把关。验证：`check_session_row_visual.py`、`check_sidebar_session_focus.py`、`check_queue_badge.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1519 - 2026-12-25
 
 - ThreadEmpty（会话空态与加载态）CPUI 视觉（[Issue #5304](https://github.com/can4hou6joeng4/boss-harness/issues/5304)）：为会话区空态与加载态增加限定作用域的 `thread-empty.css`，使用 CPUI muted、foreground、accent 令牌统一图标、标题与说明文案视觉；组件仅新增 CSS 导入并在两个空态容器节点追加作用域类，加载态优先分支、「读取完成前不会把会话显示为空」文案、空态引导文案与运行中不显示空态全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_thread_empty_visual.py`，覆盖 8 项结构、9 项行为与危险 DOM/资源/IPC 增量反向检查。验证：`check_thread_empty_visual.py`、`check_deleted_thread_state.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

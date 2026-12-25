@@ -401,3 +401,4 @@ Verify ToolCatalog visual contract  scripts/check_tool_catalog_visual.py
 Verify MsgToolbar visual contract  scripts/check_msg_toolbar_visual.py
 Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py
 Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py
+Verify SessionRow visual contract  scripts/check_session_row_visual.py
