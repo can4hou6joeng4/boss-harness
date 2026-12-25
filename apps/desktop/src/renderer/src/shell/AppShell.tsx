@@ -58,6 +58,7 @@ import type { ThemePreference } from "../data/themePreference";
 import { dropSessionHistory, nextReachableIndex } from "../data/routeHistory";
 import type { QueueActionOutcome, QueueRetryOutcome } from "../data/queueAction";
 import "../styles/login-sidebar.css";
+import "../styles/shell-chrome.css";
 
 export interface AppShellProps {
   isDark: boolean; theme: ThemePreference; /** 主题偏好写入本机存储失败；设置页据此不再宣称已保存。 */ themeSaveFailed?: boolean; onToggleTheme: () => void; onThemeChange: (next: ThemePreference) => void; isSidebarOpen: boolean; isNarrowViewport: boolean; onToggleSidebar: () => void;
