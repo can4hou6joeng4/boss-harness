@@ -1,3 +1,7 @@
+## 0.2.0-rc.1524 - 2026-12-25
+
+- ToolResultInline（会话区工具结果内联块）CPUI 视觉（[Issue #5316](https://github.com/can4hou6joeng4/boss-harness/issues/5316)）：为会话区工具调用块的结果内层展示增加限定作用域的 `tool-result-inline.css`，使用 CPUI muted、surface 与 spacing 令牌统一结果区内边距、底色、圆角与文字视觉，底色改由令牌混色表达，消除渲染层最后一处硬编码 rgba 色值；组件仅新增 CSS 导入、在工具块根节点追加作用域类并把结果节点的内联样式替换为作用域类，`toolUse.result` 条件挂载与文本原样输出、工具块折叠状态记忆全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_tool_result_inline_visual.py`，覆盖 8 项结构、9 项行为与危险 DOM/资源/IPC 增量反向检查。验证：`check_tool_result_inline_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1523 - 2026-12-25
 
 - PageChrome（工作区页面壳层）CPUI 视觉（[Issue #5314](https://github.com/can4hou6joeng4/boss-harness/issues/5312)）：为「最近聊天」「技能与工具」工作区页面壳层增加限定作用域的 `page-chrome.css`，使用 CPUI foreground、muted、border、accent 令牌统一页头、搜索框、清除筛选按钮、章节标题与空态视觉；组件仅新增 CSS 导入并在两个页面根节点追加作用域类，最近聊天筛选输入语义、筛选清除回执属性、归档空态焦点锚点、空态数据属性与会话行打开回调全部保持原样，资料库页仍由既有 `[data-screen-label]` 作用域覆盖，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_page_chrome_visual.py`，覆盖 8 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查；焦点可见性仍由 `check_focus_visibility.py`、空态结构仍由 `check_workspace_empty_states.py` 把关。验证：`check_page_chrome_visual.py`、`check_focus_visibility.py`、`check_workspace_empty_states.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
