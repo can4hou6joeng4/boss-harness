@@ -3441,8 +3441,8 @@ fn render_queue_panel(
                                 ui.text("正文已截断");
                                 let viewing = get_target_id == Some(item.id.as_str());
                                 let response = ui
-                                    .button("查看完整输入")
-                                    .aria_label(format!("查看队列消息 {} 的完整输入", item.id))
+                                    .button("查看正文")
+                                    .aria_label(format!("查看队列消息 {} 的正文", item.id))
                                     .loading(get_busy && viewing)
                                     .disabled(get_busy)
                                     .response();
@@ -3575,40 +3575,52 @@ fn render_queue_get_dialog(
     error: Option<&str>,
 ) -> bool {
     let mut closed = false;
-    let shown = ui.dialog("queue-get").title("查看完整输入").children(|ui| {
-        let (kind, status) = detail
-            .map(|detail| (detail.kind, detail.status))
-            .unwrap_or((target.kind, target.status));
-        ui.text(format!("{} · {}", kind.label(), status.label()));
-        match detail {
-            Some(detail) => {
-                ui.text(detail.input.as_str()).selectable();
-                if detail.input_truncated {
-                    ui.text("内核返回的正文仍超过上限，已截断。");
-                }
-            }
-            None => {
-                ui.text(target.preview.as_str()).selectable();
-                if busy {
-                    ui.row().gap(8).children(|ui| {
-                        ui.spinner();
-                        ui.text("正在读取完整输入…");
+    let shown = ui
+        .dialog("queue-get")
+        .title("查看队列消息正文")
+        .children(|ui| {
+            let (kind, status) = detail
+                .map(|detail| (detail.kind, detail.status))
+                .unwrap_or((target.kind, target.status));
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_between()
+                .gap(12)
+                .children(|ui| {
+                    ui.text(format!("{} · {}", kind.label(), status.label()));
+                    let close_button = ui.button("关闭").aria_label("关闭正文").response();
+                    ui.focus_on_open(&close_button);
+                    if close_button.clicked() {
+                        ui.close_dialog("queue-get");
+                        closed = true;
+                    }
+                });
+            match detail {
+                Some(detail) => {
+                    ui.scroll().w_fill().max_h(420).children(|ui| {
+                        ui.text(detail.input.as_str()).selectable();
                     });
+                    if detail.input_truncated {
+                        ui.text("内核返回的正文仍超过上限，已截断。");
+                    }
+                }
+                None => {
+                    ui.scroll().w_fill().max_h(420).children(|ui| {
+                        ui.text(target.preview.as_str()).selectable();
+                    });
+                    if busy {
+                        ui.row().gap(8).children(|ui| {
+                            ui.spinner();
+                            ui.text("正在读取正文…");
+                        });
+                    }
                 }
             }
-        }
-        if let Some(message) = error {
-            ui.alert(message).danger();
-        }
-        ui.row().gap(8).justify_end().children(|ui| {
-            let close_button = ui.button("关闭").aria_label("关闭完整输入").response();
-            ui.focus_on_open(&close_button);
-            if close_button.clicked() {
-                ui.close_dialog("queue-get");
-                closed = true;
+            if let Some(message) = error {
+                ui.alert(message).danger();
             }
         });
-    });
     if shown.is_none() && ui.dialog_dismissed("queue-get") {
         closed = true;
     }

@@ -6,17 +6,30 @@ use crate::{RpcError, valid_display_text};
 const MAX_QUEUE_ID_CHARS: usize = 200;
 const MAX_QUEUE_INPUT_CHARS: usize = 100_000;
 
-pub(super) const QUEUE_GET_UNSUPPORTED: &str = "当前内核不支持读取队列完整输入";
+pub(super) const QUEUE_GET_UNSUPPORTED: &str = "当前内核不支持读取队列消息正文";
 pub(super) const QUEUE_GET_REJECTED: &str = "队列消息不存在或已变更，请刷新队列后再试";
 pub(super) const QUEUE_GET_UNCONFIRMED: &str = "读取结果未确认，请关闭后重试，不会自动重试";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct QueueGetTarget {
     pub(super) id: String,
     pub(super) kind: QueueKind,
     pub(super) status: QueueStatus,
     pub(super) preview: String,
     pub(super) input_truncated: bool,
+}
+
+impl std::fmt::Debug for QueueGetTarget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("QueueGetTarget")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("status", &self.status)
+            .field("preview", &"[redacted]")
+            .field("input_truncated", &self.input_truncated)
+            .finish()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -321,6 +334,46 @@ mod tests {
         assert!(target.input_truncated);
         assert!(queue_get_target_for(&snapshot, "q1").is_none());
         assert!(queue_get_target_for(&snapshot, "missing").is_none());
+    }
+
+    #[test]
+    fn target_debug_redacts_preview() {
+        let snapshot = snapshot(vec![item("q1", "private preview", true)]);
+        let target = queue_get_target_for(&snapshot, "q1").expect("truncated target");
+        let rendered = format!("{target:?}");
+        assert!(!rendered.contains("private preview"));
+        assert!(rendered.contains("[redacted]"));
+    }
+
+    #[test]
+    fn accepts_input_at_the_limit_and_empty_input() {
+        for input in ["x".repeat(MAX_QUEUE_INPUT_CHARS), String::new()] {
+            let response = json!({
+                "queueItem": {
+                    "id": "q1",
+                    "kind": "followUp",
+                    "status": "queued",
+                    "input": input
+                }
+            });
+            let detail = parse_queue_get_response(&response, "q1").expect("valid boundary input");
+            assert_eq!(detail.input.chars().count(), input.chars().count());
+        }
+    }
+
+    #[test]
+    fn sanitizes_controls_and_bidi_but_preserves_newline_and_tab() {
+        let input = format!("one{}two{}three\n\tfour", '\0', '\u{202e}');
+        let response = json!({
+            "queueItem": {
+                "id": "q1",
+                "kind": "followUp",
+                "status": "queued",
+                "input": input
+            }
+        });
+        let detail = parse_queue_get_response(&response, "q1").expect("valid response");
+        assert_eq!(detail.input, "onetwothree\n\tfour");
     }
 
     #[test]
