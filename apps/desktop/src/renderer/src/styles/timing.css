@@ -1,0 +1,33 @@
+.deadline-surface {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.deadline-surface svg {
+  flex: none;
+}
+.deadline-surface.is-soon {
+  color: var(--cpui-warning);
+}
+.deadline-surface.is-expired {
+  color: var(--cpui-danger);
+}
+.timing-surface {
+  margin-left: auto;
+  color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .deadline-surface,
+  .timing-surface,
+  .deadline-surface *,
+  .timing-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
