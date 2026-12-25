@@ -1,0 +1,37 @@
+/* 会话区只读子表面 CPUI 视觉层：统一顶栏、续接提示与查找栏的边框与配色，不改写布局与键盘链。 */
+.thread-sub-surface .thread-header-bar {
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-foreground);
+}
+.thread-sub-surface .mode-segment-btn {
+  transition: color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.thread-sub-surface .mode-segment-btn.active {
+  color: var(--cpui-accent);
+}
+.thread-sub-surface .continuation-surface {
+  border-bottom: 1px solid color-mix(in srgb, var(--cpui-warning) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+  color: var(--cpui-muted);
+}
+.thread-sub-surface .continuation-surface .turn-continuation-error {
+  color: var(--cpui-danger);
+}
+.thread-sub-surface .find-surface {
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.thread-sub-surface .find-surface input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .thread-sub-surface .find-surface {
+    padding: var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-sub-surface .mode-segment-btn {
+    transition-duration: 0s;
+  }
+}
