@@ -6,6 +6,7 @@ import { sessionRows } from "../data/sessionRows";
 import { useLocalNow } from "../data/useLocalNow";
 import { useClipboardCopy } from "../data/clipboardCopy";
 import "../styles/file-detail.css";
+import "../styles/library-page.css";
 import type { SkillDescriptor, SkillProblem, ToolDescriptor } from "@boss-harness/protocol";
 import type { SkillCatalogState, ToolCatalogState } from "../data/harnessBridge";
 import { WorkspaceSkills } from "../components/WorkspaceSkills";
