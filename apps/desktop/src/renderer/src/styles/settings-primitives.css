@@ -1,0 +1,81 @@
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  min-height: 74px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border-subtle, var(--border-color));
+}
+
+.settings-row-copy {
+  min-width: 0;
+}
+
+.settings-row-title {
+  color: var(--text-main);
+  font-size: var(--ui-font-size, 13px);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.settings-row-description {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.6;
+}
+
+.settings-row-control {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  max-width: 48%;
+}
+
+.settings-switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-active, var(--border-color));
+  border-radius: 999px;
+  background: var(--panel-bg-hover);
+  cursor: pointer;
+  transition: background 140ms;
+}
+
+.settings-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  content: "";
+  transition: transform 140ms, background 140ms;
+}
+
+.settings-switch[aria-checked="true"] {
+  border-color: var(--btn-primary-bg);
+  background: var(--btn-primary-bg);
+}
+
+.settings-switch[aria-checked="true"]::after {
+  background: var(--btn-primary-text);
+  transform: translateX(14px);
+}
+
+.settings-switch:hover {
+  filter: brightness(.9);
+}
+
+.settings-row-theme {
+  min-height: 132px;
+}
+
+@media (max-width: 620px) {
+  .settings-row { flex-wrap: wrap; gap: 12px; }
+  .settings-row-control { max-width: 100%; }
+}

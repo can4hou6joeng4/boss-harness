@@ -65,6 +65,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | --- | --- |
 | 桌面焦点回退 | [`check_inline_confirm_focus.py`](#check_inline_confirm_focuspy) |
 | 工作区组件 | [`check_workspace_template_grid.py`](#check_workspace_template_gridpy) |
+| 设置页组件 | [`check_settings_primitives.py`](#check_settings_primitivespy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
 | 共享工具 | [`check_shared_utils.py`](#check_shared_utilspy)、[`check_duration_parity.py`](#check_duration_paritypy)、[`check_format_count.py`](#check_format_countpy) |
@@ -1080,6 +1081,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_workspace_template_grid.py`
 
 `scripts/check_workspace_template_grid.py` 核对「招聘任务模板」卡片组件与样式抽离：`apps/desktop/src/renderer/src/components/WorkspaceTemplateGrid.tsx` 接收 `templates: StrategyDomain[]` 与 `onDraft: (text: string) => void`，只做展示，不得调用 React hook、创建定时器、发起 `fetch`、读写本地存储、直接操作 DOM / `window`、读取当前时间或接入内核桥与 RPC；`WorkspacePages.tsx` 继续持有 `STRATEGY_DOMAINS`、`onDraft` 与草稿状态，只导入组件并传入 `templates={STRATEGY_DOMAINS}` 与 `onDraft={onDraft}`，不得保留内联模板网格、`defaultPrompt` 映射或已迁出的模板图标。四张卡片必须保留 `key={template.id}`、`template.name`、`template.desc`、`IconSparkles`（`size={23}`）、「在新聊天中使用」与 `onClick={() => onDraft(template.defaultPrompt)}`，并保留 `.skill-grid` / `.skill-icon` / `.skill-action` 类名。`apps/desktop/src/renderer/src/styles/workspace-template-grid.css` 承载 `.skill-grid` 的宽窗双列 `grid-template-columns: repeat(2, minmax(0, 1fr))`、卡片悬浮态、图标与操作提示样式，并在 `@media (max-width: 699px)` 收敛为单列；`replica.css` 不得保留 `.skill-grid`、独立的 `.skill-icon` 或 `.skill-action` 模板规则，只保留资料库网格与 `.workspace-skill-row .skill-icon` 的技能行独立图标样式（`WorkspaceSkills.tsx` 仍使用 `skill-icon`）。行为侧用合成源码核对缺少 `key`、改用其他字段替代 `defaultPrompt`、模板组件引入状态 hook / 定时器 / 网络 / 存储 / RPC、`WorkspacePages` 恢复内联网格或保留图标、模板样式缺少宽窗双列 / 窄窗单列、`replica.css` 残留模板网格 / 独立图标 / 操作提示选择器都会检出、干净样本不误报。共 47 项结构、20 项行为。
+
+### `check_settings_primitives.py`
+
+`scripts/check_settings_primitives.py` 核对设置页行与开关 primitives 的抽离：`apps/desktop/src/renderer/src/components/SettingsPrimitives.tsx` 导出 `SettingRow` 与 `SettingsSwitch`，只做展示，不得调用 React hook、创建定时器、发起 `fetch`、读写本地存储、直接操作 DOM / `window`、读取当前时间、创建 portal 或接入内核桥与 RPC。`SettingRow` 接收 `title`、可选 `description`、`children` 与 `className`，保留 `settings-row` / `settings-row-copy` / `settings-row-title` / `settings-row-description` / `settings-row-control` 类名与 `className` 合并，`description` 仅在真值时渲染；`SettingsSwitch` 保留 `<button type="button" role="switch" aria-checked={checked} aria-label={label} className="settings-switch" disabled={disabled} onClick={onChange} />`。`SettingsDialog.tsx` 必须导入这两个组件，不得保留局部 `SettingRow` / `Switch` / `SettingsSwitch` 定义，并保留 21 处 `SettingRow` 与 4 处 `SettingsSwitch` 接线及原有标签（紧凑会话、减少动态效果、自动压缩、审批提示音）。`apps/desktop/src/renderer/src/styles/settings-primitives.css` 承载 `.settings-row*`、`.settings-row-theme`、`.settings-switch*` 与 `@media (max-width: 620px)` 下的行换行和控制区宽度规则；`settings.css` 不得残留这些选择器，保留 `.connection-check-row` 与主题选择器规则，`ConnectionSettings.tsx` 继续通过全局样式链使用 `.settings-row*`。行为侧用合成源码核对缺少 `type="button"`、`aria-checked`、`aria-label`、`disabled` 或 `onClick`、描述常驻渲染、丢失 `className` 合并、primitives 引入 hook / 定时器 / 网络 / 存储 / RPC、弹窗恢复局部定义、缺少导入或接线、样式缺少 620px 规则 / 宽窗控制区上限 / 开关选中态、旧样式表残留设置行或开关、丢失连接检查行规则都会检出、干净样本不误报。共 59 项结构、27 项行为。
 
 ### `check_focus_visibility.py`
 
