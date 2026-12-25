@@ -1,0 +1,122 @@
+.navigation-customize-dialog,
+.workspace-help-dialog {
+  color: var(--cpui-foreground);
+}
+.navigation-customize-dialog .navigation-storage-warning {
+  padding: var(--cpui-space-2) var(--cpui-space-4);
+  font-size: 11px;
+  color: var(--cpui-warning);
+}
+.navigation-customize-dialog .navigation-customize-content {
+  padding: var(--cpui-space-1) var(--cpui-space-5) var(--cpui-space-4);
+}
+.navigation-customize-dialog .navigation-customize-content > p {
+  margin-bottom: var(--cpui-space-4);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.navigation-customize-dialog .navigation-reorder-hint {
+  display: block;
+  margin-top: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  line-height: 1.6;
+}
+.navigation-customize-dialog .navigation-customize-fixed,
+.navigation-customize-dialog .navigation-customize-row {
+  min-height: var(--cpui-row-height);
+  gap: var(--cpui-space-3);
+  font-size: 12px;
+}
+.navigation-customize-dialog .navigation-customize-fixed {
+  padding-bottom: var(--cpui-space-3);
+  margin-bottom: var(--cpui-space-3);
+  color: var(--cpui-muted);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.navigation-customize-dialog .navigation-customize-fixed small {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.navigation-customize-dialog .navigation-customize-content h3 {
+  margin: var(--cpui-space-4) 0 var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+.navigation-customize-dialog .navigation-customize-row.is-keyboard-dragging {
+  background: var(--btn-ghost-hover);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--cpui-focus-ring-color);
+}
+.navigation-customize-dialog .navigation-visibility-toggle {
+  flex: none;
+  transition: background var(--cpui-motion-fast);
+}
+.navigation-customize-dialog .navigation-visibility-toggle:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.navigation-customize-dialog .navigation-drag-handle {
+  color: var(--cpui-muted);
+}
+.navigation-customize-dialog .navigation-drag-handle:hover,
+.navigation-customize-dialog .navigation-drag-handle:focus-visible,
+.navigation-customize-dialog .navigation-drag-handle[aria-pressed="true"] {
+  color: var(--cpui-foreground);
+}
+.navigation-customize-dialog .navigation-drag-handle:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.navigation-customize-dialog .navigation-reorder-status {
+  padding: 0 var(--cpui-space-5) var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+.navigation-customize-dialog .navigation-customize-footer {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--cpui-space-4) var(--cpui-space-5);
+  border-top: 1px solid var(--cpui-border);
+}
+.navigation-customize-dialog .navigation-customize-footer .subtle-button:focus-visible,
+.navigation-customize-dialog .navigation-customize-footer .solid-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.workspace-help-dialog .workspace-help-content {
+  padding: 0 var(--cpui-space-5) var(--cpui-space-5);
+}
+.workspace-help-dialog .workspace-help-content h3 {
+  margin: var(--cpui-space-4) 0 var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+.workspace-help-dialog .workspace-help-content p {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.9;
+}
+.workspace-help-dialog .workspace-help-content > button {
+  margin-top: var(--cpui-space-5);
+}
+.workspace-help-dialog .workspace-help-content > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .navigation-customize-dialog .navigation-customize-footer {
+    flex-direction: column;
+    gap: var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .navigation-customize-dialog *,
+  .workspace-help-dialog * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

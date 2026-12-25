@@ -1,4 +1,6 @@
-## 0.2.0-rc.1497 - 2026-12-25
+## 0.2.0-rc.1498 - 2026-12-25
+
+- NavigationRail 弹窗 CPUI 视觉（[Issue #5201](https://github.com/can4hou6joeng4/boss-harness/issues/5201)）：为「自定导航栏」与「使用说明」弹窗增加限定作用域的 `navigation-dialogs.css`，使用 CPUI border、focus、motion 令牌；保留拖放与键盘排序、`pickReorder` / `moveGrabbed` / `finishReorder`、固定开关 `aria-checked`、排序柄 `aria-pressed` / `aria-describedby`、`role="status"` 播报、恢复默认、完成与快捷键入口，不新增 IPC、RPC、网络、存储、凭据、审批或导航写操作逻辑。新增 `scripts/check_navigation_dialogs_visual.py`，覆盖 27 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_navigation_dialogs_visual.py`、`check_sidebar_dialog_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
 - QueueInputDialog CPUI 视觉（[Issue #5199](https://github.com/can4hou6joeng4/boss-harness/issues/5199)）：为队列项完整输入弹窗的只读内容增加限定作用域的 `queue-input-dialog.css`，使用 CPUI surface、border、focus 和 motion 令牌；保留 `ModalSurface` 标题、关闭与 `returnFocus` 焦点回执、状态与暂停说明、技能与自动压缩事实、`<pre>` 纯文本正文、`role="status"` 复制回执、`disabled={!input}` 与复制回调，不新增 IPC、RPC、网络、存储、凭据、审批或队列写操作逻辑。新增 `scripts/check_queue_input_dialog_visual.py`，覆盖 22 项结构、12 项行为与危险 DOM/资源/属性反向检查。验证：`check_queue_input_dialog_visual.py`、`check_queue_view_focus.py`、`check_queue_read_focus.py`、`check_clipboard_copy.py`、`check_queue_dialogs.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
