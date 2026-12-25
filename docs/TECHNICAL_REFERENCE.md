@@ -63,6 +63,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 | 领域 | 脚本 |
 | --- | --- |
+| 窄窗侧栏抽屉 | [`check_narrow_sidebar.py`](#check_narrow_sidebarpy) |
 | 桌面焦点回退 | [`check_inline_confirm_focus.py`](#check_inline_confirm_focuspy) |
 | 工作区组件 | [`check_workspace_template_grid.py`](#check_workspace_template_gridpy) |
 | 设置页组件 | [`check_settings_primitives.py`](#check_settings_primitivespy) |
@@ -1510,6 +1511,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_sidebar_session_focus.py`
 
 `scripts/check_sidebar_session_focus.py` 核对侧栏隐藏 / 移动聊天后的键盘焦点交接：「在侧栏隐藏」在隐藏开关关闭时移除会话行，「移至项目」让行换组或随折叠项目消失，菜单触发按钮卸载后焦点落到页面根部。`sidebarSessionFocus.ts` 的 `sidebarSessionFocusSettled(receipt, hidden, currentFolderId)` 判断列表是否已反映隐藏状态或新项目归属，`sidebarSessionFocusTarget(rowVisible)` 选择移动后的会话行或主分组标题。`ProjectSidebar.tsx` 在菜单动作前记录回执，列表结算且焦点确实丢失时才交接；5 秒未更新或用户已移到别处则放弃。行为侧用 Node 直接加载真实模块核对 9 个用例。共 36 项结构、9 项行为。
+
+### `check_narrow_sidebar.py`
+
+`scripts/check_narrow_sidebar.py` 核对窄窗侧栏抽屉的断点、遮罩、`inert` 与焦点交接：`sidebarDrawer.ts` 统一 `(max-width: 699px)` 查询、`699px` 上限、视口切换规则（进入窄窗关闭，窄窗内保持，扩宽不覆盖用户状态）、关闭意图与焦点落点（导航交给主区输入区 / 主地标，其余交给切换按钮）、侧栏锚定浮层的识别（`isSidebarAnchoredOverlay`）与待补焦点规则（`shouldRestorePendingSidebarFocus`，弹窗仍打开时不抢焦点），以及仅在焦点仍位于页面根部、抽屉内、切换按钮或侧栏锚定浮层时才接管恢复。`App.tsx` 以 `matchMedia` 监听并保留无 `matchMedia` 时的 `resize` 兜底，窄窗抽屉 Esc 位于双击回溯之前并重置计时，菜单 / 弹窗仍由捕获阶段优先消费；`AppShell.tsx` 在抽屉打开时渲染遮罩、把 `<main>` 设为 `inert`，打开时聚焦抽屉首个可用控件，关闭时按意图交还焦点：导航优先聚焦主区输入区、没有输入区时退回主地标，且延后到 passive effect 执行，子组件已把焦点交给待审批卡或消息时不抢占；待审批目标仍在加载时只聚焦 `<main>` 主地标，历史到达后审批卡仍能接管焦点；Esc / 遮罩 / 切换按钮同步回到切换按钮；锚定在侧栏的菜单随抽屉关闭一并收起，弹窗仍打开时用 `MutationObserver` 等它关闭后再补焦点；两处工作区离开确认分支与其余导航入口统一先关闭抽屉，已有关闭中的待补焦点会随新的导航意图更新目标，确认离开后的导航重放仍保留抽屉导航来源并在新页面渲染后补焦点；`TitleBar.tsx` 暴露切换按钮 ref，`ProjectSidebar.tsx` 保留 `aria-hidden={!props.isOpen}` 且不伪装 `aria-modal`。`replica.css` 固定 699px 侧栏顶部对齐、`min(235px, calc(100vw - var(--rail-width) - 4px))` 宽度、遮罩层级低于侧栏、主区焦点描边，并在 699px 下覆盖 `.with-browser .project-sidebar` 的隐藏规则，使会话浏览器打开时抽屉仍可用。行为侧用 Node 直接加载真实模块核对 39 个用例，覆盖 699 / 700 断点、240 / 320 / 900 宽度、窄窗进入 / 保持 / 扩宽、两类关闭意图、焦点恢复条件组合、侧栏浮层识别与弹窗待补焦点判定。共 165 项结构、39 项行为。
 
 ### `check_notification_focus.py`
 

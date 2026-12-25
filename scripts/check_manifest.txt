@@ -341,6 +341,7 @@ Verify session state  scripts/check_session_state.py
 Verify sidebar visibility  scripts/check_sidebar_visibility.py
 Verify sidebar archive focus  scripts/check_sidebar_archive_focus.py
 Verify sidebar session focus  scripts/check_sidebar_session_focus.py
+Verify narrow sidebar drawer  scripts/check_narrow_sidebar.py
 Verify notification focus  scripts/check_notification_focus.py
 Verify model retry  scripts/check_model_retry.py
 Verify branch summaries  scripts/check_branch_summaries.py

@@ -34,6 +34,7 @@ import { sessionTitleFromPrompt } from "./data/sessionTitle";
 import { matchesContinuation, resumedSession } from "./data/sessionState";
 import { continuationReadOf } from "./data/continuation";
 import { isCommandChord } from "./data/shortcuts";
+import { isNarrowSidebarViewport, NARROW_SIDEBAR_QUERY, sidebarOpenAfterViewportChange } from "./data/sidebarDrawer";
 import { reduceHarnessEvent, autoApprovalFallback, autoApprovalTarget, hasApprovalDecision, type HarnessEvent } from "./data/harnessEvents";
 import { approvalConsequential, turnIdOf } from "./data/itemFields";
 import { unconfirmedFailure } from "./data/confirmationFailure";
@@ -102,7 +103,10 @@ export function App(): JSX.Element {
   const branchTargetId = branchTarget?.threadId ?? null;
   const [branchInitialTarget, setBranchInitialTarget] = useState<BranchTarget | null>(null);
   const [isHomeView, setIsHomeView] = useState(true);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(() => window.innerWidth >= 700);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
+    window.matchMedia?.(NARROW_SIDEBAR_QUERY)?.matches ?? isNarrowSidebarViewport(window.innerWidth));
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !isNarrowViewport);
+  const narrowViewportRef = useRef(isNarrowViewport);
   const [folders, setFolders] = useState<ProjectFolder[]>(() => window.boss ? [] : MOCK_PROJECT_FOLDERS.map(folder => ({ ...folder, sessions: folder.sessions.map(session => ({ ...session, status: "completed" })) })));
   // 通知处理是长生命周期闭包：会话标题经 ref 读取最新列表，后台失败提示才能指向正确的会话。
   const foldersRef = useRef<ProjectFolder[]>(folders);
@@ -382,6 +386,30 @@ export function App(): JSX.Element {
     const query = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (!query) return;
     const onChange = (event: MediaQueryListEvent): void => setSystemPrefersDark(event.matches);
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    }
+    query.addListener(onChange);
+    return () => query.removeListener(onChange);
+  }, []);
+  // 与 CSS 的 699px 断点一致：进入窄窗自动收起侧栏，扩宽不覆盖用户已经关闭的状态。
+  useEffect(() => {
+    const update = (narrow: boolean): void => {
+      const wasNarrow = narrowViewportRef.current;
+      setIsSidebarOpen(open => sidebarOpenAfterViewportChange(open, wasNarrow, narrow));
+      narrowViewportRef.current = narrow;
+      setIsNarrowViewport(narrow);
+    };
+    const query = window.matchMedia?.(NARROW_SIDEBAR_QUERY);
+    if (!query) {
+      update(isNarrowSidebarViewport(window.innerWidth));
+      const onResize = (): void => update(isNarrowSidebarViewport(window.innerWidth));
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }
+    update(query.matches);
+    const onChange = (event: MediaQueryListEvent): void => update(event.matches);
     if (typeof query.addEventListener === "function") {
       query.addEventListener("change", onChange);
       return () => query.removeEventListener("change", onChange);
@@ -690,7 +718,7 @@ export function App(): JSX.Element {
     // 技能映射属于当前会话：回合 id 不保证跨会话唯一，旧映射不能留给新会话命中。
     setTurnSkillIds({});
     void readContinuationCheck(session);
-    if (window.innerWidth < 700) setIsSidebarOpen(false);
+    if (isNarrowViewport) setIsSidebarOpen(false);
     if (session.projectId !== HARNESS_PROJECT_ID) {
       const sample = cache.current.get(session.id) ?? (session.id === "s-algo" ? MOCK_CONVERSATION_THREAD : [
         { id: "sample-user-" + session.id, role: "user" as const, content: session.title },
@@ -723,7 +751,7 @@ export function App(): JSX.Element {
       if (needsRoute) showError(LEGACY_ROUTE_HINT);
       setActiveModelProvider(provider); setActiveModelId(model); setConfiguredModelLabel(needsRoute ? `需选择线路 · ${model}` : `${provider} · ${model}`);
     });
-  }, [activeModelId, activeModelProvider, defaultModel, modelOptions, readContinuationCheck]);
+  }, [activeModelId, activeModelProvider, defaultModel, isNarrowViewport, modelOptions, readContinuationCheck]);
   useEffect(() => {
     // 启动后恢复上次会话：等会话列表成功加载，记录里的会话已删除或不再列出时清除记录、留在首页。
     if (lastSessionRestore.current !== "pending" || !sessionsLoaded) return;
@@ -1342,6 +1370,13 @@ export function App(): JSX.Element {
     const handle = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (document.querySelector('[aria-modal="true"]')) return;
+      // 窄窗抽屉先消费 Esc，且不进入双击回溯计时；已有菜单或弹窗会在捕获阶段先处理。
+      if (event.key === "Escape" && isNarrowViewport && isSidebarOpen) {
+        event.preventDefault();
+        lastEsc.current = 0;
+        setIsSidebarOpen(false);
+        return;
+      }
       const command = event.metaKey || event.ctrlKey;
       if (event.key === "Escape") { const now = Date.now(); if (now - lastEsc.current < 450) { openRewind(); lastEsc.current = 0; } else lastEsc.current = now; return; }
       if (!command) return;
@@ -1351,7 +1386,7 @@ export function App(): JSX.Element {
       if (isCommandChord(event, "/")) { event.preventDefault(); setIsShortcutsOpen(previous => !previous); }
     };
     window.addEventListener("keydown", handle); return () => window.removeEventListener("keydown", handle);
-  }, [handleNewTask, openRewind]);
+  }, [handleNewTask, isNarrowViewport, isSidebarOpen, openRewind]);
   const preview = !window.boss && activeSession?.projectId !== HARNESS_PROJECT_ID;
   // 目标仍在前台时使用实时消息；通知切走后使用打开时缓存的同会话消息做回合标签。
   const usageMessages = usageTarget && activeSession?.id !== usageTarget.threadId ? cache.current.get(usageTarget.threadId) ?? [] : messages;
@@ -1388,7 +1423,7 @@ export function App(): JSX.Element {
     if (isBranchesOpen && branchTarget && !branchDialogVisible) { setIsBranchesOpen(false); setBranchTarget(null); }
   }, [isBranchesOpen, branchTarget, branchDialogVisible]);
   return <>
-    <AppShell isDark={isDark} theme={theme} themeSaveFailed={themeSaveFailed} onToggleTheme={() => setTheme(isDark ? "light" : "dark")} onThemeChange={setTheme} isSidebarOpen={isSidebarOpen} onToggleSidebar={() => setIsSidebarOpen(previous => !previous)}
+    <AppShell isDark={isDark} theme={theme} themeSaveFailed={themeSaveFailed} onToggleTheme={() => setTheme(isDark ? "light" : "dark")} onThemeChange={setTheme} isSidebarOpen={isSidebarOpen} isNarrowViewport={isNarrowViewport} onToggleSidebar={() => setIsSidebarOpen(previous => !previous)}
       folders={folders} activeSession={activeSession} isHomeView={isHomeView} messages={messages} turnSkillIds={turnSkillIds} currentMode={currentMode} onModeChange={setCurrentMode} completedUnread={completedUnread} loadingHistory={activeSession !== null && loadingHistory === activeSession.id}
       onSelectSession={handleSelectSession} onNewTask={handleNewTask} onDeleteSession={handleDeleteSession} onArchiveSession={handleArchiveSession} onRenameSession={window.boss ? handleRenameSession : undefined} onSendMessage={handleSendMessage} onQueueMessage={handleQueueMessage} onCheckQueueSubmission={handleCheckQueueSubmission} queueItems={queueItems} queueTotalItems={queueMeta.totalItems} queueActiveItems={queueMeta.activeItems} queueTruncated={queueMeta.truncated} onRemoveQueueItem={handleRemoveQueueItem} onRetryQueueItem={handleRetryQueueItem} onReadQueueItem={handleReadQueueItem} onUpdateQueueItem={capabilities?.queueUpdate === true ? handleUpdateQueueItem : undefined} onSteerQueueItem={capabilities?.queueSteer === true ? handleSteerQueueItem : undefined} steerAvailable={Boolean(activeSession && runningThreadIds.has(activeSession.id))} onRefreshQueue={handleRefreshQueue} autoCompactionConfig={capabilities?.autoCompactionConfig === true} simulateLocal={preview} harnessUp={harnessUp} sessionsLoaded={sessionsLoaded}
       onCreateConnectionSession={createConnectionSession}

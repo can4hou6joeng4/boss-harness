@@ -31,6 +31,7 @@ import { focusResolution } from "../data/focusIntent";
 import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
 import { approvalSoundEnabled, playApprovalChime } from "../data/approvalChime";
 import { archivedSessions } from "../data/sidebarVisibility";
+import { isSidebarAnchoredOverlay, shouldRestorePendingSidebarFocus, shouldRestoreSidebarDrawerFocus, sidebarDrawerFocusTarget, type SidebarDrawerCloseIntent, type SidebarDrawerFocusTarget } from "../data/sidebarDrawer";
 import { isCommandChord, isNotificationsShortcut } from "../data/shortcuts";
 import { booleanPreference, projectFolders, stringList, stringRecord } from "../data/preferenceShapes";
 import { codePointLength } from "@boss-harness/shared";
@@ -59,7 +60,7 @@ import type { QueueActionOutcome, QueueRetryOutcome } from "../data/queueAction"
 import "../styles/login-sidebar.css";
 
 export interface AppShellProps {
-  isDark: boolean; theme: ThemePreference; /** 主题偏好写入本机存储失败；设置页据此不再宣称已保存。 */ themeSaveFailed?: boolean; onToggleTheme: () => void; onThemeChange: (next: ThemePreference) => void; isSidebarOpen: boolean; onToggleSidebar: () => void;
+  isDark: boolean; theme: ThemePreference; /** 主题偏好写入本机存储失败；设置页据此不再宣称已保存。 */ themeSaveFailed?: boolean; onToggleTheme: () => void; onThemeChange: (next: ThemePreference) => void; isSidebarOpen: boolean; isNarrowViewport: boolean; onToggleSidebar: () => void;
   folders: ProjectFolder[]; activeSession: SessionItem | null; isHomeView: boolean; messages: MessageItem[];
   /** turnId → 该回合实际注入的技能 id；旧内核不返回时为空。 */
   turnSkillIds?: Record<string, string[]>;
@@ -135,6 +136,7 @@ type WorkspaceLeaveIntent =
 export function AppShell(props: AppShellProps) {
   const login = usePlatformLogin();
   const loginEntryFlight = useRef(false);
+  const [page, setPage] = useState<WorkspacePage>("home");
   // 切换会话会重建对话区；滚动位置按会话保留在应用生命周期内。
   const sessionScrollPositions = useRef(new Map<string, number>());
   // 工具块与思考块的展开状态同样按会话保留，切回时恢复。
@@ -143,9 +145,126 @@ export function AppShell(props: AppShellProps) {
   const sessionUnseenBelow = useRef(new Map<string, number>());
   // 移除本地分组会卸载项目菜单触发按钮；确认弹窗关闭后把焦点交给侧栏主分组标题。
   const sidebarMainHeadingRef = useRef<HTMLHeadingElement>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const mainCanvasRef = useRef<HTMLElement>(null);
+  const drawerCloseIntent = useRef<SidebarDrawerCloseIntent>("dismiss");
+  const drawerWasOpen = useRef(false);
+  const wasNarrowViewport = useRef(props.isNarrowViewport);
+  const wasSidebarOpen = useRef(props.isSidebarOpen);
+  const pendingDrawerFocus = useRef<SidebarDrawerFocusTarget | null>(null);
+  const pendingDrawerObserver = useRef<MutationObserver | null>(null);
+  const deferredDrawerFocus = useRef<SidebarDrawerFocusTarget | null>(null);
+  const approvalFocusPendingRef = useRef(false);
+  const drawerNavigationPending = useRef(false);
+  const isSidebarDrawer = props.isSidebarOpen && props.isNarrowViewport;
+  const focusMainCanvas = (): void => {
+    const main = mainCanvasRef.current;
+    if (!main) return;
+    const input = approvalFocusPendingRef.current ? null : main.querySelector<HTMLElement>(".composer-surface > textarea");
+    if (input !== null && input.getClientRects().length > 0 && !input.matches(":disabled, [aria-disabled='true']")) {
+      input.focus({ preventScroll: true });
+      return;
+    }
+    main.focus({ preventScroll: true });
+  };
+  const focusSidebarDrawerTarget = (target: SidebarDrawerFocusTarget): void => {
+    if (target === "main") focusMainCanvas();
+    else sidebarToggleRef.current?.focus({ preventScroll: true });
+  };
+  const stopDrawerFocusRepair = (): void => {
+    pendingDrawerObserver.current?.disconnect();
+    pendingDrawerObserver.current = null;
+    pendingDrawerFocus.current = null;
+  };
+  const scheduleDrawerFocusRepair = (target: SidebarDrawerFocusTarget): void => {
+    pendingDrawerFocus.current = target;
+    if (pendingDrawerObserver.current !== null) return;
+    const observer = new MutationObserver(() => {
+      requestAnimationFrame(() => {
+        const pending = pendingDrawerFocus.current;
+        if (pending === null) return;
+        const modalOpen = document.querySelector('[aria-modal="true"]') !== null;
+        const active = document.activeElement;
+        const activeConnected = active !== null && active.isConnected;
+        const activeIsBody = active === null || active === document.body;
+        const activeVisible = active instanceof HTMLElement && active.getClientRects().length > 0;
+        if (shouldRestorePendingSidebarFocus(activeConnected, activeIsBody, activeVisible, modalOpen)) {
+          stopDrawerFocusRepair();
+          focusSidebarDrawerTarget(pending);
+        } else if (!modalOpen) {
+          stopDrawerFocusRepair();
+        }
+      });
+    });
+    pendingDrawerObserver.current = observer;
+    observer.observe(document.body, { childList: true });
+  };
+  useEffect(() => () => { pendingDrawerObserver.current?.disconnect(); }, []);
+  useLayoutEffect(() => {
+    const isDrawerOpen = props.isNarrowViewport && props.isSidebarOpen;
+    const wasDrawerOpen = drawerWasOpen.current;
+    const becameNarrow = props.isNarrowViewport && !wasNarrowViewport.current;
+    drawerWasOpen.current = isDrawerOpen;
+    wasNarrowViewport.current = props.isNarrowViewport;
+    const sidebar = document.querySelector<HTMLElement>(".project-sidebar");
+    const active = document.activeElement;
+    const activeIsBody = active === null || active === document.body;
+    const activeInSidebar = active instanceof HTMLElement && sidebar?.contains(active) === true;
+    const activeIsToggle = active === sidebarToggleRef.current;
+    const activePopover = active instanceof HTMLElement ? active.closest<HTMLElement>("[data-popover]") : null;
+    const popoverTrigger = activePopover?.id ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(activePopover.id)}"]`) : null;
+    const activeInSidebarOverlay = isSidebarAnchoredOverlay(activePopover !== null, popoverTrigger !== null && sidebar?.contains(popoverTrigger) === true);
+    const modalOpen = document.querySelector('[aria-modal="true"]') !== null;
+    if (isDrawerOpen && !wasDrawerOpen) {
+      stopDrawerFocusRepair();
+      deferredDrawerFocus.current = null;
+      drawerCloseIntent.current = "dismiss";
+      const firstFocusable = [...(sidebar?.querySelectorAll<HTMLElement>("button, a[href], input, textarea, select, [tabindex]") ?? [])]
+        .find(element => element.tabIndex >= 0
+          && !element.matches(":disabled, [aria-disabled='true']")
+          && !element.closest("[inert]")
+          && element.getClientRects().length > 0);
+      firstFocusable?.focus({ preventScroll: true });
+      wasSidebarOpen.current = props.isSidebarOpen;
+      return;
+    }
+    if (!isDrawerOpen && wasDrawerOpen && props.isNarrowViewport) {
+      const intent = drawerCloseIntent.current;
+      drawerCloseIntent.current = "dismiss";
+      if (modalOpen) {
+        scheduleDrawerFocusRepair(sidebarDrawerFocusTarget(intent));
+      } else if (shouldRestoreSidebarDrawerFocus(activeIsBody, activeInSidebar, activeIsToggle, activeInSidebarOverlay)) {
+        const target = sidebarDrawerFocusTarget(intent);
+        if (target === "toggle") focusSidebarDrawerTarget(target);
+        else deferredDrawerFocus.current = target;
+      }
+      wasSidebarOpen.current = props.isSidebarOpen;
+      return;
+    }
+    // 从宽窗进入窄窗时侧栏由 App 自动收起；只有焦点原本在侧栏或已丢失时才交给切换按钮。
+    if (becameNarrow && wasSidebarOpen.current && !props.isSidebarOpen) {
+      if (modalOpen) scheduleDrawerFocusRepair("toggle");
+      else if (activeInSidebar || activeIsBody || activeInSidebarOverlay) sidebarToggleRef.current?.focus({ preventScroll: true });
+    }
+    wasSidebarOpen.current = props.isSidebarOpen;
+  }, [props.isNarrowViewport, props.isSidebarOpen]);
+  // 导航关闭的焦点补位放在 passive effect：子组件的 passive effect 先运行，
+  // 待审批卡或消息定位已经拿到焦点时不抢占。
+  useEffect(() => {
+    const target = deferredDrawerFocus.current;
+    if (target === null) return;
+    deferredDrawerFocus.current = null;
+    const modalOpen = document.querySelector('[aria-modal="true"]') !== null;
+    const active = document.activeElement;
+    const activeConnected = active !== null && active.isConnected;
+    const activeIsBody = active === null || active === document.body;
+    const activeVisible = active instanceof HTMLElement && active.getClientRects().length > 0;
+    if (shouldRestorePendingSidebarFocus(activeConnected, activeIsBody, activeVisible, modalOpen)) {
+      focusSidebarDrawerTarget(target);
+    }
+  }, [page, props.isNarrowViewport, props.isSidebarOpen]);
   // 聊天内查找的关键词、命中位置与详情开关同样按会话保留，切回后 ⌘F 继续上次查找。
   const sessionFindStates = useRef(new Map<string, FindMemoryState>());
-  const [page, setPage] = useState<WorkspacePage>("home");
   // 消息上下文编辑跨背景会话保持挂载，保留写入、权威回读与失败核对状态。
   const [contextEditTarget, setContextEditTarget] = useState<{ threadId: string; itemId: string; title: string } | null>(null);
   const openContextEdit = (itemId: string) => {
@@ -169,14 +288,15 @@ export function AppShell(props: AppShellProps) {
   const reportWorkspaceInstructionsDirty = useCallback((dirty: boolean) => {
     workspaceInstructionsDirty.current = dirty;
     // 保存或确认丢弃后旧意图失效；编辑器随导航卸载时也会走到这里。
-    if (!dirty) setPendingWorkspaceLeave(null);
+    if (!dirty) { drawerNavigationPending.current = false; setPendingWorkspaceLeave(null); }
   }, []);
   const reportWorkspaceInstructionsSaving = useCallback((saving: boolean) => {
     workspaceInstructionsSaving.current = saving;
     setWorkspaceInstructionsSavingState(saving);
-    if (!saving) setPendingWorkspaceLeave(null);
+    if (!saving) { drawerNavigationPending.current = false; setPendingWorkspaceLeave(null); }
   }, []);
   const [messageFocus, setMessageFocus] = useState<{ threadId: string; itemId: string; revealToolBlock?: boolean; offBranch?: boolean; focusApproval?: boolean } | null>(null);
+  approvalFocusPendingRef.current = messageFocus?.focusApproval === true;
   /** 跨会话搜索落地后留在目标消息里的关键词；离开会话、再次搜索或点击后清除。 */
   const [searchHighlight, setSearchHighlight] = useState<{ threadId: string; itemId: string; query: string } | null>(null);
   const [settings, setSettings] = useState(false), [search, setSearch] = useState(false), [notifications, setNotifications] = useState(false);
@@ -504,13 +624,30 @@ export function AppShell(props: AppShellProps) {
   /** 技能页的工作区说明草稿只存在于编辑器内；离开页面前必须先由用户确认。 */
   const workspaceLeaveBlocked = (): boolean =>
     page === "skills" && (workspaceInstructionsDirty.current || workspaceInstructionsSaving.current) && !workspaceLeaveBypass.current;
+  const closeSidebarDrawer = (intent: SidebarDrawerCloseIntent): void => {
+    if (pendingDrawerFocus.current !== null) pendingDrawerFocus.current = sidebarDrawerFocusTarget(intent);
+    if (!props.isNarrowViewport || !props.isSidebarOpen) return;
+    if (intent === "navigation") drawerNavigationPending.current = true;
+    drawerCloseIntent.current = intent;
+    props.onToggleSidebar();
+  };
+  const toggleSidebar = (): void => {
+    if (props.isNarrowViewport && props.isSidebarOpen) drawerCloseIntent.current = "dismiss";
+    props.onToggleSidebar();
+  };
   const openRoute = (route: Route, record = true, keepFocus = false): boolean => {
     // 历史栈里可能残留已删除会话的路由：保持当前视图，不记录、也不拿它去开新任务。
-    if (!routeReachable(route)) return false;
+    if (!routeReachable(route)) { drawerNavigationPending.current = false; return false; }
     // 技能页整块内容会随页面卸载；先保留导航意图，等用户确认后再离开。
     if (route.page !== "skills" && workspaceLeaveBlocked()) {
+      closeSidebarDrawer("navigation");
       setPendingWorkspaceLeave({ kind: "route", route, record, keepFocus });
       return false;
+    }
+    closeSidebarDrawer("navigation");
+    if (drawerNavigationPending.current) {
+      drawerNavigationPending.current = false;
+      deferredDrawerFocus.current = "main";
     }
     // 离开首页草稿或进入会话时作废待确认操作，避免返回后继续执行旧的替换或丢弃。
     if (route.page !== "home" || route.sessionId) { setPendingTemplate(null); setPendingNewTask(null); }
@@ -532,7 +669,11 @@ export function AppShell(props: AppShellProps) {
     resetDraft(); setDraftProjectId(projectId); openRoute({ page: "home" });
   };
   const requestNewTask = (projectId = "") => {
-    if (workspaceLeaveBlocked()) { setPendingWorkspaceLeave({ kind: "new-task", projectId }); return; }
+    if (workspaceLeaveBlocked()) {
+      closeSidebarDrawer("navigation");
+      setPendingWorkspaceLeave({ kind: "new-task", projectId });
+      return;
+    }
     setPendingTemplate(null);
     if (homeDraftHasContent(draftRef.current)) {
       setPendingNewTask({ projectId, draft: draftRef.current });
@@ -545,7 +686,11 @@ export function AppShell(props: AppShellProps) {
   // 工作区模板入口：草稿非空时不能直接 reset，否则正文、附件与技能会被静默清空。
   // 回到首页交给首页确认条处理，确认后才替换；取消则原样保留。
   const useTemplate = (template: string) => {
-    if (workspaceLeaveBlocked()) { setPendingWorkspaceLeave({ kind: "template", template }); return; }
+    if (workspaceLeaveBlocked()) {
+      closeSidebarDrawer("navigation");
+      setPendingWorkspaceLeave({ kind: "template", template });
+      return;
+    }
     setPendingNewTask(null);
     if (templateFillIntent(draftRef.current, template) === "confirm") {
       setPendingTemplate(template);
@@ -561,7 +706,11 @@ export function AppShell(props: AppShellProps) {
   // 从工作区页进入时切回首页；已在首页时原地并入，不再重置草稿。
   const useSkillInNewChat = (skillId: string) => {
     // 确认前不能把技能并入首页草稿：取消离开时首页应保持原样。
-    if (page !== "home" && workspaceLeaveBlocked()) { setPendingWorkspaceLeave({ kind: "skill", skillId }); return; }
+    if (page !== "home" && workspaceLeaveBlocked()) {
+      closeSidebarDrawer("navigation");
+      setPendingWorkspaceLeave({ kind: "skill", skillId });
+      return;
+    }
     if (page !== "home") openRoute({ page: "home" });
     updateHomeDraft(previous => withHomeDraftSkill(previous, skillId));
   };
@@ -734,6 +883,7 @@ export function AppShell(props: AppShellProps) {
       // 确认前不创建登录会话、不打开扫码面板；设置弹窗会遮住页内确认条，先收起设置。
       if (!confirmedLeave && workspaceLeaveBlocked()) {
         setSettings(false);
+        closeSidebarDrawer("navigation");
         setPendingWorkspaceLeave({ kind: "login", direct });
         return;
       }
@@ -746,21 +896,25 @@ export function AppShell(props: AppShellProps) {
         await login.cancel(login.status.threadId);
       }
       const target = owner ?? (!props.isHomeView ? props.activeSession : null) ?? await props.onCreateConnectionSession();
-      if (!target) return;
+      if (!target) { drawerNavigationPending.current = false; return; }
       setSettings(false); setPage("home");
       pushRoute({ page: "home", sessionId: target.id });
       // 直接切换会话同样作废待处理的定位意图。
       setMessageFocus(null);
       props.onSelectSession(target);
+      if (drawerNavigationPending.current) {
+        drawerNavigationPending.current = false;
+        deferredDrawerFocus.current = "main";
+      }
       if (direct) void login.open(target.id); else login.show(target.id);
     } finally { loginEntryFlight.current = false; }
   };
   const go = (delta: number) => {
     // 跳过已删除会话留下的失效路由，落到最近一个仍可打开的位置。
     const next = nextReachableIndex(historyRef.current, cursorRef.current, delta, routeReachable);
-    if (next < 0) return false;
+    if (next < 0) { drawerNavigationPending.current = false; return false; }
     const route = historyRef.current[next]!;
-    if (route.page !== "skills" && workspaceLeaveBlocked()) { setPendingWorkspaceLeave({ kind: "history", delta }); return false; }
+    if (route.page !== "skills" && workspaceLeaveBlocked()) { closeSidebarDrawer("navigation"); setPendingWorkspaceLeave({ kind: "history", delta }); return false; }
     const applied = openRoute(route, false);
     // 未实际导航时不移动历史光标，避免返回 / 前进按钮与当前视图错位。
     if (applied) { cursorRef.current = next; setCursor(next); }
@@ -771,7 +925,7 @@ export function AppShell(props: AppShellProps) {
     if (workspaceInstructionsSaving.current) return;
     const pending = pendingWorkspaceLeave;
     setPendingWorkspaceLeave(null);
-    if (!discard || !pending) return;
+    if (!discard || !pending) { drawerNavigationPending.current = false; return; }
     // 登录入口可能等待创建会话，不能沿用同步放行；由登录流程自己带确认标记。
     if (pending.kind === "login") { void loginEntry(pending.direct, true); return; }
     // 其余意图都在同一次事件里同步完成导航；只在重放期间放行，失败时保留草稿保护。
@@ -895,7 +1049,7 @@ export function AppShell(props: AppShellProps) {
   const folderNameTooLongInput = projectNameTooLong(folderName.trim());
   return <>
     <div className={`app-container ${window.boss ? "native-window" : "browser-window"} ${browserOpen ? `with-browser${login.expanded ? " browser-expanded" : ""}` : summaryOpen && hasConversation ? "with-summary" : ""}`}>
-      <TitleBar summaryAvailable={summaryAvailable && !browserOpen} hasConversation={hasConversation} title={title} isSidebarOpen={props.isSidebarOpen} isSummaryOpen={summaryOpen && !browserOpen} canGoBack={nextReachableIndex(history, cursor, -1, routeReachable) >= 0} canGoForward={nextReachableIndex(history, cursor, 1, routeReachable) >= 0} onBack={() => go(-1)} onForward={() => go(1)} onToggleSidebar={props.onToggleSidebar} onToggleSummary={() => setSummaryOpen(!summaryOpen)} onNewTask={newTask} onOpenSettings={() => openSettings()} onOpenRewind={props.onOpenRewind} onOpenContext={props.onOpenContext} onOpenUsage={props.onOpenUsage} onOpenExport={props.onOpenExport} onOpenBranches={props.sessionBranches ? () => props.sessionBranches?.onOpen() : undefined} onRename={() => { if (props.activeSession) { setRename(props.activeSession); setName(title); } }} onPin={() => { const id = props.activeSession?.id; if (id) setPinned(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]); }} isPinned={pinned.includes(props.activeSession?.id ?? "")} onDelete={() => { if (props.activeSession) setDeleteSession(props.activeSession); }} onExport={exportChat} browserOpen={browserOpen} onOpenBrowser={window.boss ? () => { if (browserOpen) login.closePanel(); else void loginEntry(); } : undefined} />
+      <TitleBar summaryAvailable={summaryAvailable && !browserOpen} hasConversation={hasConversation} title={title} isSidebarOpen={props.isSidebarOpen} isSummaryOpen={summaryOpen && !browserOpen} canGoBack={nextReachableIndex(history, cursor, -1, routeReachable) >= 0} canGoForward={nextReachableIndex(history, cursor, 1, routeReachable) >= 0} onBack={() => go(-1)} onForward={() => go(1)} onToggleSidebar={toggleSidebar} sidebarToggleRef={sidebarToggleRef} onToggleSummary={() => setSummaryOpen(!summaryOpen)} onNewTask={newTask} onOpenSettings={() => openSettings()} onOpenRewind={props.onOpenRewind} onOpenContext={props.onOpenContext} onOpenUsage={props.onOpenUsage} onOpenExport={props.onOpenExport} onOpenBranches={props.sessionBranches ? () => props.sessionBranches?.onOpen() : undefined} onRename={() => { if (props.activeSession) { setRename(props.activeSession); setName(title); } }} onPin={() => { const id = props.activeSession?.id; if (id) setPinned(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]); }} isPinned={pinned.includes(props.activeSession?.id ?? "")} onDelete={() => { if (props.activeSession) setDeleteSession(props.activeSession); }} onExport={exportChat} browserOpen={browserOpen} onOpenBrowser={window.boss ? () => { if (browserOpen) login.closePanel(); else void loginEntry(); } : undefined} />
       <div className="workspace-layout">
         <NavigationRail page={page} isDark={props.isDark} harnessUp={props.harnessUp ?? false} onToggleTheme={props.onToggleTheme} onOpenShortcuts={props.onOpenShortcuts} onNavigate={next => openRoute({ page: next })} onOpenSettings={openSettings} onOpenCockpit={props.onOpenCockpit} onOpenSideChat={props.onOpenSideChat} />
         <div className="workspace-surface">
@@ -905,7 +1059,7 @@ export function AppShell(props: AppShellProps) {
             onRename={session => { setRename(session); setName(session.title); }} onPin={id => setPinned(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id])} onHide={id => setHidden(prev => [...prev.filter(item => item !== id), id])} onDelete={setDeleteSession}
             onArchive={session => { void props.onArchiveSession?.(session, true); }} onUnarchive={session => { void props.onArchiveSession?.(session, false); }}
             onMoveSession={(id, folderId) => setThreadGroups(prev => ({ ...prev, [id]: folderId }))} onRenameProject={folder => { setRenameProject(folder); setFolderName(folder.name); }} onRemoveProject={setRemoveProject} mainHeadingRef={sidebarMainHeadingRef} />
-          <main className="main-canvas">
+          <main ref={mainCanvasRef} className="main-canvas" tabIndex={-1} inert={isSidebarDrawer}>
             {pendingWorkspaceLeave && page === "skills" && <div className="home-suggestion-confirm workspace-leave-confirm" role="alert" data-workspace-leave-confirm>
               {workspaceInstructionsSavingState ? <>
                 <span>工作区常驻说明正在保存；完成前不能离开「技能与工具」页。</span>
@@ -930,6 +1084,7 @@ export function AppShell(props: AppShellProps) {
             </>}
           </main>
         </div>
+        {isSidebarDrawer && <div className="sidebar-drawer-backdrop" aria-hidden="true" data-sidebar-backdrop onMouseDown={event => { event.preventDefault(); closeSidebarDrawer("dismiss"); }} />}
       </div>
     </div>
     {contextEditTarget && <ContextEditDialog key={`${contextEditTarget.threadId}:${contextEditTarget.itemId}`}
