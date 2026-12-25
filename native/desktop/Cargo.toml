@@ -1,6 +1,6 @@
 [package]
 name = "boss-harness-native"
-version = "0.2.0-rc.1512"
+version = "0.2.0-rc.1513"
 edition = "2024"
 rust-version = "1.89"
 publish = false
@@ -9,4 +9,5 @@ description = "Native CPUI desktop host for BOSS Harness"
 
 [dependencies]
 cpui = "=0.4.3"
+cpui-notify = "=0.4.3"
 serde_json = "1.0"
