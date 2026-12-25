@@ -80,7 +80,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 关闭与中止 | [`check_shutdown.py`](#check_shutdownpy)、[`check_termination.py`](#check_terminationpy)、[`check_client_close.py`](#check_client_closepy)、[`check_approval_stop.py`](#check_approval_stoppy)、[`check_quit_close.py`](#check_quit_closepy)、[`check_runtime_capacity.py`](#check_runtime_capacitypy)、[`check_bridge_lifecycle.py`](#check_bridge_lifecyclepy) |
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
-| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_queue_input_dialog_visual.py`](#check_queue_input_dialog_visualpy)、[`check_navigation_dialogs_visual.py`](#check_navigation_dialogs_visualpy)、[`check_tool_result_details_visual.py`](#check_tool_result_details_visualpy)、[`check_branch_dialog_visual.py`](#check_branch_dialog_visualpy) |
+| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_queue_input_dialog_visual.py`](#check_queue_input_dialog_visualpy)、[`check_navigation_dialogs_visual.py`](#check_navigation_dialogs_visualpy)、[`check_tool_result_details_visual.py`](#check_tool_result_details_visualpy)、[`check_branch_dialog_visual.py`](#check_branch_dialog_visualpy)、[`check_diff_review_visual.py`](#check_diff_review_visualpy) |
 
 ### `check_versions.py`
 
@@ -1059,6 +1059,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_release_docs.py`
 
 `scripts/check_release_docs.py` 核对发布文档的稳定事实：`RELEASING.md` 必须保留「发布仍需要对应授权」、完整的四项需单独授权动作（推送 annotated tag / 创建候选预发布 GitHub Release / 上传已核对资产 / 向 npm、PyPI 等注册表发布）、「完整 40 位 head SHA」绑定、PEP 440 候选拼写说明、「尚未执行的检查写为待执行」与「工作流产物不等于 GitHub Release 资产」、`--no-deps` 固定工具链安装命令、`python -m pip check`、`--no-isolation` 构建命令、`schemaVersion` 为 `3` 与 `buildEnvironment` 字段说明，以及「源码 PR 的推送 / 合并授权，不自动覆盖 tag、Release、注册表或第三方社区发送」的边界；`UPSTREAM.md` 必须保留 Pi 固定提交 `b4899f59ef0fba6507c2e619fd804dcde51920ba`；两个文件都不得含本机绝对路径。行为侧用合成 Markdown 核对每条规则都会检出、干净样本不误报。共 22 项结构、24 项行为。
+
+### `check_diff_review_visual.py`
+
+`scripts/check_diff_review_visual.py` 核对变更审阅弹窗的 CPUI 作用域样式与既有审阅、复制和复位契约：保留 `ModalSurface` 预览标题、渲染期 `syncDiffReviewVisit` / `withDiffReviewFile` / `withDiffReviewMode` 派生、差异模式与文件列表 `aria-pressed` 选中态、复制文件路径回执与失败播报、示例数据标注、重置示例与完成审阅回调，以及内核差异不可用与会话无变更两种状态区分；样式限定 `.diff-review-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、IPC/RPC/网络调用与把变更数据写入新属性。共 23 项结构、14 项行为。
 
 ### `check_motion_preferences.py`
 

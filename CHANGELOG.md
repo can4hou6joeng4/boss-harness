@@ -1,4 +1,4 @@
-## 0.2.0-rc.1500 - 2026-12-25
+## 0.2.0-rc.1501 - 2026-12-25
 
 - BranchDialog CPUI 视觉（[Issue #5205](https://github.com/can4hou6joeng4/boss-harness/issues/5205)）：为会话分支弹窗增加限定作用域的 `branch-dialog.css`，使用 CPUI border、focus、motion 令牌；保留 `ModalSurface` 标题与关闭禁用、`data-branch-owner` / `data-branch-refresh` / `data-branch-switch` 回执标记、刷新与切换焦点结算、行内确认焦点、摘要选项与坏时间兜底，不新增 IPC、RPC、网络、存储、凭据、审批或分支写操作逻辑。新增 `scripts/check_branch_dialog_visual.py`，覆盖 22 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_branch_dialog_visual.py`、`check_branch_projection.py`、`check_branch_list.py`、`check_branch_switch.py`、`check_branch_switch_block.py`、`check_branch_pagination.py`、`check_branch_summaries.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
@@ -10601,3 +10601,6 @@ rc.94 源码候选加入构建前版本检查。公开下载仍对应最新预�
 - 运行验收环境为 macOS arm64、Node.js 24、Python 3.12。未完成真实招聘平台的全面验收、独立桌面安装包、签名或公证。
 - Python SDK 依赖当前使用版本下界约束，尚未提供完整依赖锁；候选发布不等于所有安装环境已验证。
 - 仓库保持私有；公开开源许可尚未确定。当前 GitHub 套餐不支持私有仓库服务端分支保护，合并采用核对最新 head 检查及 commit 匹配的流程门禁。
+## 0.2.0-rc.1501 - 2026-12-25
+
+- DiffReview（变更审阅弹窗）CPUI 视觉（[Issue #5207](https://github.com/can4hou6joeng4/boss-harness/issues/5207)）：为变更审阅弹窗增加限定作用域的 `diff-review.css`，使用 CPUI surface、border、focus 与 motion 令牌统一工具栏、差异模式分段控件、变更文件列表、逐行差异与页脚操作；保留 `ModalSurface` 预览标题、渲染期 `syncDiffReviewVisit` / `withDiffReviewFile` / `withDiffReviewMode` 派生、目标会话固定绑定、`aria-pressed` 选中态、复制文件路径回执与失败播报、示例数据标注、重置示例与完成审阅回调，不新增 IPC、RPC、网络、存储、凭据、审批或变更写操作逻辑。新增 `scripts/check_diff_review_visual.py`，覆盖 23 项结构、14 项行为与危险 DOM/资源反向检查。验证：`check_diff_review_visual.py`、`check_diff_review_target.py`、`check_dialog_selection_a11y.py`、`check_format_count.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
