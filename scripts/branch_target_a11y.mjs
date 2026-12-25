@@ -167,6 +167,8 @@ export { React, act, createRoot, BranchDialog };`,
     target: "node24",
     jsx: "automatic",
     define: { "process.env.NODE_ENV": '"test"' },
+    // 视觉切片会引入 scoped CSS；打包环境只核对 DOM 结构，样式导入置空即可。
+    loader: { ".css": "empty" },
     alias: {
       "@boss-harness/shared": join(ROOT, "packages/shared/src/index.ts"),
       "@boss-harness/protocol": join(ROOT, "packages/protocol/src/index.ts"),
