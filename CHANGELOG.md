@@ -1,3 +1,8 @@
+## 0.2.0-rc.1526 - 2026-12-26
+
+- [Issue #5353](https://github.com/can4hou6joeng4/boss-harness/issues/5353) CPUI 原生工作台接入队列完整输入查看与 `queue/get`（M6）：`queue/list` 中 `inputTruncated` 为真的条目新增「查看完整输入」按钮，点击后打开模态并经新增 `WorkerCommand::GetQueue` 仅发送 `threadId` + `queueId`（不新增 `queue/update`、`queue/steer`，不改变 `queue/remove`、`queue/add` 语义）。新增 `queue_get.rs` 纯函数模块——`queue_get_params` 参数构造、`queue_get_target_for` 仅对截断项生成查看目标、`queue_get_error_text` 固定文案映射（-32601「当前内核不支持读取队列完整输入」、-32602「队列消息不存在或已变更，请刷新队列后再试」、超时/断连/畸形回执/其他错误码「读取结果未确认，请关闭后重试，不会自动重试」，不回显原始内核错误）、独立 `parse_queue_get_response` 严格校验 `queueItem.id`（与请求一致）、`kind`、`status`、`input`（字符串且不超过 100000 字符）与可选 `inputTruncated`（布尔），`accepts_queue_get` 绑定连接代际 / 选中会话 / 请求令牌 / 队列项 id，`QueueItemDetail` 的 `Debug` 输出对完整正文脱敏。完整正文仅在模态打开期间短暂保留，显示时过滤控制符与双向控制符并保留换行与制表符；关闭模态、切换会话、断连、条目被撤回或 `queue/list` 刷新不再包含该条目时立即清空正文。读取期间模态显示原预览并禁用按钮；失败保留原预览并显示固定提示，不自动重试也不自动触发 `queue/list`；迟到回执按请求令牌与队列 id 丢弃。关闭后焦点回到对应「查看完整输入」按钮，条目已离开列表时回到「刷新队列」按钮；内核返回仍截断（`inputTruncated: true`）时明确提示，不宣称完整。Rust 单测 164 → 171 项，覆盖参数构造、严格响应投影、Debug 脱敏、固定错误文案、仅截断项可查看与代际/会话/请求/队列绑定；候选不代表已发布。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1526`、Python `0.2.0rc1526`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1521 - 2026-12-26
 
 - [Issue #5348](https://github.com/can4hou6joeng4/boss-harness/issues/5348) CPUI 原生工作台接入运行中会话的后续消息排队（M5b）：Composer 在回合运行时保留输入区并显示「排队」动作，经新增 `WorkerCommand::AddQueue` 发 `queue/add`，参数仅包含 `threadId`、`input` 与稳定的 `clientUserMessageId`；空闲会话仍沿用 `turn/start`，两条请求使用独立 request token。新增 `queue_add.rs` 负责参数构造、`followUp` 队列项响应投影、固定错误文案、刷新门控与连接代际 / 会话 / 请求绑定；回执校验队列 ID、类型、非终态状态、正文字符串类型及幂等 ID，正文整体丢弃。成功清除草稿；明确拒绝（-32602、-32003、-32004、-32005）保留草稿并清除 ID，允许修改后重新生成；超时、断连、未知错误码和畸形回执标记为未确认，保留草稿与原 ID，不自动重试或刷新。未扩展 `queue/update`、`queue/steer`、技能选择或自动压缩 UI。Rust 单测 159 → 164 项；候选不代表已发布。
