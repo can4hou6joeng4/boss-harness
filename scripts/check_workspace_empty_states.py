@@ -413,7 +413,7 @@ def _opening_tag_bounds(text: str, attribute_position: int) -> tuple[int, int] |
 def _tool_live_problems(text: str) -> list[str]:
     found: list[str] = []
     section = _tool_section(text)
-    wrapper = '<div className="page-tool-empty"'
+    wrapper = '<div className="page-tool-empty'
     if section.count(wrapper) != 1:
         return ["工具清单必须使用唯一常驻空态容器"]
     wrapper_pos = section.find(wrapper)

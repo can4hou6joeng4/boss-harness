@@ -1,3 +1,7 @@
+## 0.2.0-rc.1516 - 2026-12-25
+
+- ToolCatalog（已连接工具区）CPUI 视觉（[Issue #5298](https://github.com/can4hou6joeng4/boss-harness/issues/5298)）：为「技能与工具」页已连接工具区增加限定作用域的 `tool-catalog.css`，使用 CPUI border、foreground 与 muted 令牌统一工具行分隔、名称、描述、只读 / 授权徽标与空态说明视觉；组件仅新增 CSS 导入并在工具列表与空态节点追加作用域类，工具标题焦点锚点、读取状态播报、失败警示角色、刷新按钮回执属性与执行模式标注全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_tool_catalog_visual.py`，覆盖 8 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查；目录焦点仍由 `check_tool_catalog_focus.py` 把关。验证：`check_tool_catalog_visual.py`、`check_tool_catalog_focus.py`、`check_tool_page_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1515 - 2026-12-25
 
 - PlanCard（执行计划卡）CPUI 视觉（[Issue #5296](https://github.com/can4hou6joeng4/boss-harness/issues/5296)）：为会话内执行计划卡增加限定作用域的 `plan-card.css`，使用 CPUI border、surface、foreground、muted 与 accent 令牌统一卡片、状态徽标、展开摘要、选项单选、示例编辑文本域与说明文案视觉；组件仅新增 CSS 导入并在卡片节点追加作用域类，状态徽标分支、展开语义、示例编辑草稿绑定、选项单选组、示例限定说明与 Markdown 渲染路径全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_plan_card_visual.py`，覆盖 7 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查。验证：`check_plan_card_visual.py`、`check_approval_card_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
