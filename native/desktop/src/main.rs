@@ -3716,7 +3716,7 @@ fn render_detail(
                         && pending_rename.is_none()
                     {
                         *editing = Some(String::new());
-                        input.clear();
+                        *input = detail.title.clone();
                         *error = None;
                     }
                 } else {
