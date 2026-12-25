@@ -1,3 +1,8 @@
+## 0.2.0-rc.1509 - 2026-12-25
+
+- [Issue #5323](https://github.com/can4hou6joeng4/boss-harness/issues/5323) CPUI 原生工作台流式终稿收敛与会话重读补偿（M1b）：`item/completed` 终稿收敛或回合终态（`turn/completed`、带终态 status 的 `thread/updated`、`session/error`）到达当前观察会话时，worker 侧置重读标志并经新增 `UiEvent::StreamReconcile` 通知 UI；UI 侧按连接代际与选中会话过滤，清空该会话草稿卡片、自增 `request_id` 后复用 `ReadThread` 路径重读，重读响应整体替换历史条目，草稿与历史天然去重；重读在途时不重复触发（标志位复位，UI 通道满时挂起待下次循环重发），重读失败保留现有 detail 并沿用既有错误语义。不新增 RPC 方法，`bidirectionalRequests:false`、审批与写操作边界不变。Rust 单测 65 → 66 项，新增 `wants_reconcile` 决策纯函数测试（仅观察会话的终态或 completed 触发）。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1509`、Python `0.2.0rc1509`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1508 - 2026-12-25
 
 - [Issue #5320](https://github.com/can4hou6joeng4/boss-harness/issues/5320) CPUI 原生工作台接入流式只读回合（M1a）：帧线程通知白名单扩展 `item/started`、`agentMessage/delta`、`item/completed`（`agentThinking/delta` 本片不接），新增 `native/desktop/src/stream.rs` 解析器与有界聚合状态机——`itemId`/`threadId` 经显示文本校验、只接受当前选中会话、单条目草稿码点上限 8000（超限截断但保留完成语义）、每会话并发流式条目上限 4（按插入序淘汰最旧）、`item/completed` 用终稿文本覆盖草稿（缺省回退累积草稿、`textOmitted` 显示「内容省略」）、completed 后迟到 delta 丢弃、会话删除/归档与重新选择时清空对应草稿；worker 侧新增有界流式事件队列（32，满则淘汰最旧）经 `UiEvent::StreamDelta` 按连接代际转发，UI 侧在会话历史尾部渲染「助手（正在生成）」草稿卡片。不新增 RPC 方法，`bidirectionalRequests:false`、审批与写操作边界不变；终稿重读联动与草稿/历史去重留待 M1b。Rust 单测 53 → 65 项，覆盖增量累积与插入序、多字节字符跨块、畸形标识丢弃、非当前会话丢弃、终稿覆盖/缺省回退/省略占位、迟到 delta 丢弃、超限截断、并发条目上限淘汰、回合终态清空、解析器容忍/拒绝与清空边界。

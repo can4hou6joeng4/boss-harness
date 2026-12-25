@@ -426,6 +426,10 @@ enum UiEvent {
         generation: u64,
         delta: StreamDelta,
     },
+    StreamReconcile {
+        generation: u64,
+        thread_id: String,
+    },
     QueueList {
         generation: u64,
         thread_id: String,
@@ -473,6 +477,9 @@ struct HarnessProcess {
     pending_queue_event: Option<UiEvent>,
     stream_state: StreamState,
     stream_events: VecDeque<StreamDelta>,
+    watched_stream_thread: Option<String>,
+    stream_reconcile_pending: bool,
+    pending_stream_event: Option<UiEvent>,
 }
 
 #[derive(Debug)]
@@ -887,6 +894,9 @@ impl HarnessProcess {
             pending_queue_event: None,
             stream_state: StreamState::default(),
             stream_events: VecDeque::new(),
+            watched_stream_thread: None,
+            stream_reconcile_pending: false,
+            pending_stream_event: None,
         };
         let stdin = process
             .child
@@ -1126,11 +1136,27 @@ impl HarnessProcess {
                         )
                     ) {
                         if let Some(event) = parse_turn_status_notification(&frame) {
+                            if self.stream_state.wants_reconcile(
+                                self.watched_stream_thread.as_deref(),
+                                &event.thread_id,
+                                !matches!(event.status, TurnStatus::Running),
+                                false,
+                            ) {
+                                self.stream_reconcile_pending = true;
+                            }
                             enqueue_turn_event(&mut self.turn_events, event);
                         }
                     }
                     if matches!(method, Some("agentMessage/delta" | "item/completed")) {
                         if let Some(delta) = self.stream_state.apply_notification(&frame) {
+                            if self.stream_state.wants_reconcile(
+                                self.watched_stream_thread.as_deref(),
+                                &delta.thread_id,
+                                false,
+                                delta.completed,
+                            ) {
+                                self.stream_reconcile_pending = true;
+                            }
                             enqueue_stream_delta(&mut self.stream_events, delta);
                         }
                     }
@@ -1870,6 +1896,8 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 if let Some(child) = process.as_mut() {
                     let watched_thread = child.watched_queue_thread.clone();
                     let watched_request_id = child.watched_queue_request_id;
+                    let stream_thread = child.watched_stream_thread.clone();
+                    let reconcile_pending = child.stream_reconcile_pending;
                     match child.drain_notifications() {
                         Ok(true) => match child.list_threads_page(archived_filter, None) {
                             Ok(page) => {
@@ -1925,6 +1953,27 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                             }
                         }
                     }
+                    if reconcile_pending {
+                        if let Some(thread_id) = stream_thread.as_deref() {
+                            child.stream_state.reset_thread_for_turn_end(thread_id);
+                            child.stream_events.clear();
+                            child.stream_reconcile_pending = false;
+                            let reconcile_event = UiEvent::StreamReconcile {
+                                generation,
+                                thread_id: thread_id.to_owned(),
+                            };
+                            match events.try_send(reconcile_event) {
+                                Ok(()) => {}
+                                Err(mpsc::TrySendError::Full(event)) => {
+                                    child.stream_reconcile_pending = true;
+                                    child.pending_stream_event = Some(event);
+                                }
+                                Err(mpsc::TrySendError::Disconnected(_)) => {
+                                    connection_error = Some("原生 UI 事件通道已关闭".into());
+                                }
+                            }
+                        }
+                    }
                     if let Err(error) =
                         forward_turn_events(child, generation, &events, waker.as_ref())
                     {
@@ -1934,6 +1983,17 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         forward_stream_events(child, generation, &events, waker.as_ref())
                     {
                         connection_error = Some(error);
+                    }
+                    if let Some(event) = child.pending_stream_event.take() {
+                        match events.try_send(event) {
+                            Ok(()) => {}
+                            Err(mpsc::TrySendError::Full(event)) => {
+                                child.pending_stream_event = Some(event);
+                            }
+                            Err(mpsc::TrySendError::Disconnected(_)) => {
+                                connection_error = Some("原生 UI 事件通道已关闭".into());
+                            }
+                        }
                     }
                     if let Some(waker) = &waker {
                         waker.wake();
@@ -2112,6 +2172,8 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 request_id,
             } => {
                 if let Some(child) = process.as_mut() {
+                    child.watched_stream_thread = Some(thread_id.clone());
+                    child.stream_reconcile_pending = false;
                     child.stream_state.reset_thread_for_turn_end(&thread_id);
                     child.stream_events.clear();
                     let result = child.read_thread(&thread_id);
@@ -2947,6 +3009,35 @@ impl App for NativeApp {
                             },
                         );
                     }
+                }
+                UiEvent::StreamReconcile {
+                    generation,
+                    thread_id,
+                } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if generation != self.generation {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() != Some(thread_id.as_str()) {
+                        continue;
+                    }
+                    self.stream_drafts.remove(&thread_id);
+                    self.request_id = self.request_id.wrapping_add(1);
+                    let request_id = self.request_id;
+                    self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
+                        thread_id: thread_id.clone(),
+                        request_id,
+                    }) {
+                        Ok(()) => DetailState::Loading,
+                        Err(mpsc::TrySendError::Full(_)) => {
+                            DetailState::Failed("会话读取繁忙，请稍后重试".into())
+                        }
+                        Err(mpsc::TrySendError::Disconnected(_)) => {
+                            DetailState::Failed("Harness 宿主已关闭，请重新连接".into())
+                        }
+                    };
                 }
                 UiEvent::QueueList {
                     generation,
