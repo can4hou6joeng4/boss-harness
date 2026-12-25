@@ -1,0 +1,78 @@
+/* 会话区续接提示与查找栏 CPUI scoped 视觉：全部规则限定在两个作用域根 class 内，
+   只消费 --cpui-* 与共享圆角令牌，不改写 role/焦点契约。 */
+.turn-continuation-surface {
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.turn-continuation-surface .turn-continuation-heading {
+  color: var(--cpui-foreground);
+}
+.turn-continuation-surface .turn-continuation-heading span,
+.turn-continuation-surface .turn-continuation-boundary {
+  color: var(--cpui-muted);
+}
+.turn-continuation-surface .turn-continuation-warning {
+  color: var(--cpui-warning);
+}
+.turn-continuation-surface .turn-continuation-error {
+  color: var(--cpui-danger);
+}
+.turn-continuation-surface .turn-continuation-action {
+  justify-self: start;
+  min-height: var(--cpui-control-height-md);
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.turn-continuation-surface .turn-continuation-action:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.thread-find-surface {
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.thread-find-surface input {
+  color: var(--cpui-foreground);
+}
+.thread-find-surface input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.thread-find-surface .thread-find-details {
+  color: var(--cpui-muted);
+}
+.thread-find-surface .thread-find-details input {
+  accent-color: var(--cpui-accent);
+}
+.thread-find-surface .thread-find-count {
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.thread-find-surface button {
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.thread-find-surface button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cpui-accent) 10%, transparent);
+  color: var(--cpui-foreground);
+}
+.thread-find-surface button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .thread-find-surface {
+    padding: var(--cpui-space-3) var(--cpui-space-5);
+  }
+  .turn-continuation-surface .turn-continuation-heading {
+    flex-direction: column;
+    gap: var(--cpui-space-1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-continuation-surface .turn-continuation-action,
+  .thread-find-surface button {
+    transition: none;
+  }
+}

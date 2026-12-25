@@ -56,6 +56,7 @@ import {
 import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from "../data/findHighlight";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
+import "../styles/thread-notice-surface.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -880,7 +881,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
         </div>
       </div>
 
-      {currentContinuationCheck && <section className="turn-continuation-notice" aria-label="中断回合续接状态">
+      {currentContinuationCheck && <section className="turn-continuation-notice turn-continuation-surface" aria-label="中断回合续接状态">
         <div className="turn-continuation-heading"><strong>此回合已中断</strong><span>来源回合 {currentContinuationCheck.sourceTurnId}</span></div>
         <p className="turn-continuation-warning">续接会再次发起模型请求；若上次请求结果未能确认，可能重复调用并产生额外费用。</p>
         {currentContinuationCheck.response?.warning && <p>{currentContinuationCheck.response.warning}</p>}
@@ -902,7 +903,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
         </button>}
       </section>}
 
-      {findOpen && <div className="thread-find-bar" role="search" aria-label="在当前聊天中查找">
+      {findOpen && <div className="thread-find-bar thread-find-surface" role="search" aria-label="在当前聊天中查找">
         <IconSearch size={15} />
         <input ref={findInputRef} aria-label="在当前聊天中查找" placeholder="在当前聊天中查找…" value={findQuery}
           onChange={event => { setFindQuery(event.target.value); resetFindCursor(); }}
