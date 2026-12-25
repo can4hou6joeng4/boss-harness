@@ -70,7 +70,7 @@ pub(super) struct QueueSnapshot {
     pub(super) truncated: bool,
 }
 
-fn safe_queue_text(value: &str) -> String {
+pub(super) fn safe_queue_text_with_limit(value: &str, max_chars: usize) -> String {
     value
         .chars()
         .filter(|character| {
@@ -84,8 +84,12 @@ fn safe_queue_text(value: &str) -> String {
                             | '\u{2066}'..='\u{206f}'
                     ))
         })
-        .take(MAX_QUEUE_INPUT_CHARS)
+        .take(max_chars)
         .collect()
+}
+
+fn safe_queue_text(value: &str) -> String {
+    safe_queue_text_with_limit(value, MAX_QUEUE_INPUT_CHARS)
 }
 
 pub(super) fn parse_queue_snapshot(response: &Value) -> Result<QueueSnapshot, String> {
