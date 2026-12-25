@@ -13,6 +13,7 @@ import { shouldFocusCreatedSkill } from "../data/skillFocusAfterCreate";
 import { shouldFocusSavedSkill } from "../data/skillFocusAfterSave";
 import { shouldFocusReloadedSkill } from "../data/skillFocusAfterReload";
 import { shouldFocusRefreshedSkill } from "../data/skillFocusAfterRefresh";
+import "../styles/workspace-skills.css";
 
 export interface WorkspaceSkillsProps {
   skills: SkillDescriptor[];
@@ -262,7 +263,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       .finally(() => { if (active) setDetailLoading(false); });
     return () => { active = false; };
   }, [selectedId, props.readable, reload, selectedDigest, selectedOrigin, props.mutationRevision]);
-  return <section aria-labelledby="workspace-skills-heading" ref={sectionRef}>
+  return <section aria-labelledby="workspace-skills-heading" ref={sectionRef} className="workspace-skills" data-skill-state={props.state}>
     <div className="page-section-head">
       <h2 className="page-section-title" id="workspace-skills-heading">技能 <span>{props.skills.length || (props.state === "ready" || props.state === "empty" ? 0 : "—")}{props.skillsTruncated ? "+" : ""}</span></h2>
       <span className="workspace-skill-tools">
@@ -270,16 +271,16 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
         <button type="button" className="subtle-button" data-skill-refresh onClick={() => { refreshFocus.current = { phase: "wait" }; props.onRefresh(); }} disabled={props.state === "loading" || props.state === "unavailable"}>{props.state === "loading" ? "正在读取…" : "刷新技能目录"}</button>
       </span>
     </div>
-    {(notice || props.mutationNotice) && <p className="workspace-skill-source" role="status">{notice || props.mutationNotice}</p>}
-    {props.state === "loading" && props.skills.length === 0 && <div className="page-tool-empty">正在读取技能目录…</div>}
-    {props.state === "error" && <div className="page-tool-empty">技能目录读取失败{props.error ? `：${props.error}` : ""}。这只表示读取没有完成，不代表没有技能。</div>}
-    {props.state === "unavailable" && <div className="page-tool-empty">{props.preview ? "浏览器预览未连接技能目录。启动桌面端后显示技能。" : "连接本地 Harness 后可读取技能目录。"}</div>}
-    {props.state === "empty" && props.problems.length === 0 && <div className="page-tool-empty">当前没有可加载的技能。可在工作区 <code>{props.root ?? ".boss-harness/skills"}/&lt;id&gt;/SKILL.md</code> 添加。</div>}
-    {props.root && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source">工作区技能目录：<code>{props.root}</code>{props.root === ".boss-cli/skills" ? "（旧目录；新建 .boss-harness/skills 并重启内核后将改用新目录）" : ""}；内置技能随内核分发，不在此目录。</p>}
-    {props.userRoot && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source">用户级技能目录：<code>{props.userRoot}</code>（只读；在工作区新建同名技能即可覆盖）。</p>}
+    {(notice || props.mutationNotice) && <p className="workspace-skill-source workspace-skill-notice" role="status">{notice || props.mutationNotice}</p>}
+    {props.state === "loading" && props.skills.length === 0 && <div className="page-tool-empty workspace-skill-empty">正在读取技能目录…</div>}
+    {props.state === "error" && <div className="page-tool-empty workspace-skill-empty">技能目录读取失败{props.error ? `：${props.error}` : ""}。这只表示读取没有完成，不代表没有技能。</div>}
+    {props.state === "unavailable" && <div className="page-tool-empty workspace-skill-empty">{props.preview ? "浏览器预览未连接技能目录。启动桌面端后显示技能。" : "连接本地 Harness 后可读取技能目录。"}</div>}
+    {props.state === "empty" && props.problems.length === 0 && <div className="page-tool-empty workspace-skill-empty">当前没有可加载的技能。可在工作区 <code>{props.root ?? ".boss-harness/skills"}/&lt;id&gt;/SKILL.md</code> 添加。</div>}
+    {props.root && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source workspace-skill-root">工作区技能目录：<code>{props.root}</code>{props.root === ".boss-cli/skills" ? "（旧目录；新建 .boss-harness/skills 并重启内核后将改用新目录）" : ""}；内置技能随内核分发，不在此目录。</p>}
+    {props.userRoot && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source workspace-skill-root">用户级技能目录：<code>{props.userRoot}</code>（只读；在工作区新建同名技能即可覆盖）。</p>}
     {(props.state === "ready" || props.state === "empty") && (props.skills.length > 0 || props.problems.length > 0) && <div className="page-search workspace-skill-search"><IconSearch size={16} /><input aria-label="筛选技能" placeholder="搜索技能名称、描述或未加载原因…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="search-clear" aria-label="清除技能筛选" onClick={() => setQuery("")}><IconClose size={14} /></button>}</div>}
-    {props.skillsTruncated && <p className="workspace-skill-source" role="status">可加载技能超过展示上限，以上只是字典序前 {props.skills.length} 个；其余技能不会出现在列表，也无法按 id 读取或选择。整理或移走部分技能后可刷新重试。</p>}
-    {filtering && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source" role="status">匹配 {formatCount(filteredSkills.length)} / {formatCount(props.skills.length)} 个可加载技能{props.problems.length > 0 ? `，${formatCount(filteredProblems.length)} / ${formatCount(props.problems.length)} 个未加载项` : ""}。</p>}
+    {props.skillsTruncated && <p className="workspace-skill-source workspace-skill-truncation" role="status">可加载技能超过展示上限，以上只是字典序前 {props.skills.length} 个；其余技能不会出现在列表，也无法按 id 读取或选择。整理或移走部分技能后可刷新重试。</p>}
+    {filtering && (props.state === "ready" || props.state === "empty") && <p className="workspace-skill-source workspace-skill-filter-count" role="status">匹配 {formatCount(filteredSkills.length)} / {formatCount(props.skills.length)} 个可加载技能{props.problems.length > 0 ? `，${formatCount(filteredProblems.length)} / ${formatCount(props.problems.length)} 个未加载项` : ""}。</p>}
     {filteredProblems.length > 0 && (props.state === "ready" || props.state === "empty") && <div className="workspace-skill-problems" role="status">
       <strong>{filtering ? `${formatCount(filteredProblems.length)} 个未加载项匹配筛选` : `${formatCount(props.problems.length)} 个技能未能加载`}</strong>
       <ul>{filteredProblems.slice(0, 5).map(problem => <li key={problem.id}><code>{problem.id}</code>：{problem.reason}</li>)}</ul>
@@ -290,7 +291,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       {props.problemsTruncated && <p>未能加载的目录超过展示上限，清单只含前 {props.problems.length} 项。</p>}
       {props.candidatesTruncated && <p>技能目录数量超过内核枚举上限，可能还有目录未被检查；整理目录后可刷新重试。</p>}
     </div>}
-    {filtering && filteredSkills.length === 0 && (props.state === "ready" || props.state === "empty") && <div className="page-tool-empty">没有匹配的可加载技能{filteredProblems.length > 0 ? "；匹配的未加载项见上方。" : "。"}</div>}
+    {filtering && filteredSkills.length === 0 && (props.state === "ready" || props.state === "empty") && <div className="page-tool-empty workspace-skill-empty">没有匹配的可加载技能{filteredProblems.length > 0 ? "；匹配的未加载项见上方。" : "。"}</div>}
     {filteredSkills.length > 0 && <div className="workspace-skill-layout">
       <div className="workspace-skill-list" ref={listRef}>
         {filteredSkills.map(skill => <button type="button" key={skill.id} data-skill-id={skill.id} aria-pressed={skill.id === selectedId} className={"workspace-skill-row" + (skill.id === selectedId ? " is-selected" : "")} onClick={() => { setSelectedId(skill.id); setReload(0); }}>
