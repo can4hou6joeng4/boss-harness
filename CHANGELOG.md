@@ -1,4 +1,6 @@
-## 0.2.0-rc.1495 - 2026-12-24
+## 0.2.0-rc.1496 - 2026-12-24
+
+- WorkspaceInstructionsSection CPUI 视觉（[Issue #5196](https://github.com/can4hou6joeng4/boss-harness/issues/5196)）：为技能与工具页的工作区常驻说明增加限定作用域的 surface/status 样式，使用 CPUI surface、border、focus 和 motion 令牌；保留 editable/connected/preview 状态、读取与刷新、路径/状态/字节上限校验、编辑器草稿、dirty/saving、焦点回执、错误和只读安全边界，不新增 IPC、RPC、网络、存储、凭据、审批或工具权限逻辑。新增 `scripts/check_workspace_instructions_visual.py`，覆盖 18 项结构、12 项行为与危险 DOM/资源/路径反向检查。验证：`check_workspace_instructions_visual.py`、`check_workspace_instructions.py`、`check_instructions_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
 - DiffCard CPUI 变更统计卡片（[Issue #5195](https://github.com/can4hou6joeng4/boss-harness/issues/5195)）：为聊天中的文件变更统计卡片引入限定作用域的 `diff-card.css`，使用 CPUI surface、card、list、focus 和 motion 令牌；保留文件数、增删统计、文件名列表、手动展开/收起、Tooltip、ARIA、撤销和查看变更回调，不新增 IPC、数据、审批、登录或工具权限逻辑。新增 `scripts/check_diff_card_visual.py`，覆盖 26 项结构、12 项行为与危险 DOM/资源/路径反向检查。验证：`check_diff_card_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
