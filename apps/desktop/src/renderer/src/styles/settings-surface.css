@@ -1,0 +1,31 @@
+/* 设置弹窗 CPUI 视觉层：统一面板边框与导航选中强调，不改写焦点环、面板背景与输入底色基准。 */
+.settings-dialog.settings-surface {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-foreground);
+}
+.settings-dialog.settings-surface .settings-sidebar {
+  border-color: var(--cpui-border);
+}
+.settings-dialog.settings-surface .settings-navigation-item {
+  color: var(--cpui-muted);
+  transition: color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.settings-dialog.settings-surface .settings-navigation-item:hover {
+  color: var(--cpui-foreground);
+}
+.settings-dialog.settings-surface .settings-navigation-item.is-active {
+  color: var(--cpui-foreground);
+}
+.settings-dialog.settings-surface .settings-navigation-item.is-active > span:first-child {
+  color: var(--cpui-accent);
+}
+@media (max-width: 640px) {
+  .settings-dialog.settings-surface .settings-navigation {
+    gap: var(--cpui-space-1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-dialog.settings-surface .settings-navigation-item {
+    transition-duration: 0s;
+  }
+}
