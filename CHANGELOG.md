@@ -1,4 +1,6 @@
-## 0.2.0-rc.1493 - 2026-12-24
+## 0.2.0-rc.1494 - 2026-12-24
+
+- RightPanel CPUI 摘要 surface（[Issue #5192](https://github.com/can4hou6joeng4/boss-harness/issues/5192)）：为右侧项目摘要增加限定作用域的 surface/card/list 视觉样式，使用 `--cpui-*` 令牌统一层级、间距、焦点环和来源展开状态；保留最新 `diffSummary`、工具名去重、Popover、ARIA、回调、无摘要禁用和现有响应式断点，不新增 IPC、审批、登录或工具权限逻辑。新增 `scripts/check_right_panel_visual.py`，覆盖 24 项结构、8 项行为与敏感字段/危险 CSS 反向检查。验证：RightPanel/summary 状态 guards、`check_right_panel_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
 - CPUI 兼容视觉令牌基线（[Issue #5190](https://github.com/can4hou6joeng4/boss-harness/issues/5190)）：在 `styles/tokens.css` 增加仅映射现有变量的 `--cpui-*` surface、density、focus 和 motion 令牌，为后续 Electron/React scoped CSS 逐步采用 CPUI 设计词汇；不引入 Rust runtime、crate、字体或资源，不改变 DOM、IPC、审批、登录或工具权限行为。新增 `scripts/check_cpui_tokens.py` 覆盖双主题 alias、compact 覆盖、尺寸令牌、外部资源与 `!important` 反向变异。验证：`check_cpui_tokens.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build`、`git diff --check`；完整桌面实机验收待 CI。候选号按合入时 `main` 顺序重算，不代表已发布。
 
