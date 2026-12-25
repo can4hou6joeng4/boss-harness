@@ -60,6 +60,7 @@ import "../styles/plan-card.css";
 import "../styles/msg-toolbar.css";
 import "../styles/scroll-bottom.css";
 import "../styles/thread-empty.css";
+import "../styles/tool-result-inline.css";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
 
@@ -1041,7 +1042,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具调用块 */}
                 {item.toolUse && (
-                  <details className="tool-block" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
+                  <details className="tool-block tool-result-surface" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
                     <summary className="tool-summary">
                       <IconTerminal size={12} />
                       <span>调用工具: <strong>{item.toolUse.name}</strong></span>
@@ -1053,16 +1054,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     {item.toolUse.errorCode && <div className="tool-outcome-meta"><span>错误码</span><code>{item.toolUse.errorCode}</code></div>}
                     {item.toolUse.recoveryAction && <div className="tool-outcome-meta"><span>恢复建议</span><span>{item.toolUse.recoveryAction}</span></div>}
                     {item.toolUse.result && (
-                      <div
-                        style={{
-                          marginTop: 6,
-                          fontSize: 12,
-                          color: "var(--text-muted)",
-                          padding: "4px 8px",
-                          background: "rgba(255, 255, 255, 0.02)",
-                          borderRadius: 4,
-                        }}
-                      >
+                      <div className="tool-result-inline">
                         {item.toolUse.result}
                       </div>
                     )}
