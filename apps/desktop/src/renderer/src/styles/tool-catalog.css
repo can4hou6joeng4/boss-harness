@@ -1,0 +1,30 @@
+.tool-list-surface.tool-list > div {
+  border-bottom: 1px solid var(--cpui-border);
+}
+.tool-list-surface.tool-list strong {
+  color: var(--cpui-foreground);
+}
+.tool-list-surface.tool-list p {
+  color: var(--cpui-muted);
+}
+.tool-list-surface.tool-list small {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-muted);
+  border: 1px solid var(--cpui-border);
+}
+.tool-empty-surface {
+  color: var(--cpui-muted);
+}
+@media (max-width: 640px) {
+  .tool-list-surface.tool-list > div {
+    gap: var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-list-surface,
+  .tool-list-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
