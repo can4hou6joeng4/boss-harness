@@ -1,9 +1,17 @@
-## 0.2.0-rc.1507 - 2026-12-25
+## 0.2.0-rc.1509 - 2026-12-25
+
+- 收紧工具摘要文本与权限展示（[Issue #5158](https://github.com/can4hou6joeng4/boss-harness/issues/5158)）：工具名称、描述和共用内核错误文案清理 Unicode 控制符与双向格式字符；`readOnly` 与 `requiresApproval` 冲突的条目 fail closed，驾驶舱与工具卡片优先显示逐次审批状态；新增回归守卫覆盖冲突标记、文本清洗、错误导出临时提取器与三态权限徽标。
+- 验证：`npm run typecheck`、`npm run build`、`check_tool_catalog.py`（32 项结构、56 项行为）、`check_harness_error_text.py`（19/47）、`check_export_dialog.py`（145/76）、`check_harness_tools.py`、`check_workspace_empty_states.py`、`check_tool_catalog_focus.py`、`check_format_count.py`（26 项工具描述截断行为）、`check_versions.py`、`check_docs_links.py` 与 `git diff --check` 通过；候选版本为 `0.2.0-rc.1509` / `0.2.0rc1509`，不代表已发布。
 
 - 抽取工作区 CPUI 基础组件（[Issue #5154](https://github.com/can4hou6joeng4/boss-harness/issues/5154)）：`apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx` 新增纯展示的 `PageHeader`、`EmptyState` 与 `RecentSessionRow`，`WorkspacePages.tsx` 继续独占查询、唯一 `useLocalNow`、焦点恢复、存储和副作用。三个组件不包含 state、effect、timer、fetch 或 storage 副作用；`PageHeader` 保留 `.page-heading` 标题、说明与操作结构，`EmptyState` 保留原有 DOM 文案与 `.page-empty` / `.page-empty-note` / `.page-empty-action` 类名并转发 `data-recents-empty` / `data-library-empty` 标记，`RecentSessionRow` 保留 `.recent-row` 结构、点击回调和 `formatRelativeTime(session.updatedAt, now)` 时间展示。归档空态标题仍通过 `headingRef={archivedHeading}` 与 `headingTabIndex={-1}` 保留焦点落点；`WorkspacePages.tsx` 继续负责归档 / 隐藏入口的焦点回执、筛选清除后的搜索框聚焦和资料库访问状态。
 - 样式与守卫：页头、最近聊天行、空态、紧凑归档空态、空态操作列、空态标题焦点描边与 `max-width: 899px` 页头对齐迁入 `apps/desktop/src/renderer/src/styles/workspace-primitives.css`，`replica.css` 保留跨页共用的 `.page-empty-note` / `.page-tool-empty` 规则与工具空态按钮间距。`scripts/check_workspace_empty_states.py` 新增组件纯度、标记转发、焦点属性与样式迁移断言，结构 / 行为 122/67 → 174/72；`scripts/check_format_count.py` 改为分别固定 `WorkspacePages.tsx` 的 `formatCount` 与 `WorkspacePrimitives.tsx` 的 `formatRelativeTime`，结构 136 → 138；`scripts/check_local_now.py` 固定最近聊天唯一 `useLocalNow(page === "recents")` 与 `RecentSessionRow` 只接收 `now`，结构 44 → 50；`docs/TECHNICAL_REFERENCE.md` 同步上述边界与项数。
 - 验证：`npm run typecheck`、`npm run build`、`check_workspace_empty_states.py`（174 项结构、72 项行为与 24 项真实 DOM/AX）、`check_format_count.py`（138 项结构）、`check_local_now.py`（50 项结构、22 项行为）、`check_library_visit.py`（15 项结构、10 项行为）、`check_versions.py`、`git diff --check` 均通过；以临时 PATH 将 `python` 指向 `python3` 后执行 `npm run check`，全部 377 个检查脚本通过。
 - 源码候选更新为 npm `0.2.0-rc.1507` 与 Python `0.2.0rc1507`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+
+## 0.2.0-rc.1508 - 2026-12-25
+
+- 抽取招聘任务模板卡片（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：新增纯展示 `WorkspaceTemplateGrid` 与 `workspace-template-grid.css`，继续由 `WorkspacePages` 持有 `STRATEGY_DOMAINS`、草稿状态和 `onDraft`；保留四张卡片的 key、图标、文案与原始 `defaultPrompt` 点击行为。模板样式迁出 `replica.css`，宽窗为双列、699px 及以下为单列，保留资料库网格和技能行独立图标样式。新增 `check_workspace_template_grid.py` 并接入检查清单，固定纯展示边界、组件接线、两种布局与四卡行为（47 项结构、20 项行为）；`docs/TECHNICAL_REFERENCE.md` 同步检查入口与口径。
+- 验证：`npm run typecheck`、`npm run build`、`check_workspace_template_grid.py`、`check_workspace_empty_states.py`、`check_format_count.py`、`check_local_now.py`、`check_home_draft.py`、`check_mock_data.py`、`check_source_coverage.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_offline_checks.py`、`check_versions.py` 与 `git diff --check` 均通过；`npm run check` 通过 378 个检查脚本。源码候选为 `0.2.0-rc.1508` / `0.2.0rc1508`，不代表已发布。
 
 ## 0.2.0-rc.1493 - 2026-12-25
 

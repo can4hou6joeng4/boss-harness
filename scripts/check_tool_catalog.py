@@ -21,19 +21,24 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 FRAGMENTS = (
     "export interface ToolSummary {",
     "const MAX_TOOL_COUNT = 256;",
+    "const TOOL_NAME_LIMIT = 200;",
     "const DESCRIPTION_LIMIT = 600;",
-    r"const UNSAFE_DESCRIPTION = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;",
+    r"const UNSAFE_TOOL_TEXT = /[\p{Cc}\p{Cf}]/gu;",
+    "function safeToolText(value: unknown): string | null {",
+    'return value.replace(UNSAFE_TOOL_TEXT, " ").replace(/\\s+/g, " ").trim();',
     "function safeDescription(value: unknown): string | null {",
-    'if (typeof value !== "string") return null;',
-    r'const cleaned = value.replace(UNSAFE_DESCRIPTION, " ").replace(/\s+/g, " ").trim();',
+    "const cleaned = safeToolText(value);",
+    "if (cleaned === null) return null;",
     "const points = Array.from(cleaned);",
     'return points.length > DESCRIPTION_LIMIT ? `${points.slice(0, DESCRIPTION_LIMIT).join("")}…` : cleaned;',
     "export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolSummary | null {",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
-    'if (typeof raw.name !== "string" || raw.name.length === 0 || Array.from(raw.name).length > 200) return null;',
+    "const name = safeToolText(raw.name);",
+    "if (!name || Array.from(name).length > TOOL_NAME_LIMIT) return null;",
     "const description = safeDescription(raw.description);",
     "if (description === null) return null;",
     'if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;',
+    "if (raw.readOnly && raw.requiresApproval) return null;",
     'const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");',
     "if (requireInputSchema && !hasInputSchema) return null;",
     'if (hasInputSchema && (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema))) return null;',
@@ -77,6 +82,10 @@ const result = {
     attempt({ ...valid, name: "x".repeat(201) }),
     attempt({ ...valid, name: "bad name" }),
     attempt({ ...valid, name: "工具" }),
+    attempt({ ...valid, name: "boss\u202Ehr_greet" }),
+    attempt({ ...valid, name: "boss\u200Bhr_greet" }),
+    attempt({ ...valid, description: "before\u202Eafter\u200Bhidden" }),
+    attempt({ ...valid, readOnly: true, requiresApproval: true }),
     attempt({ ...valid, name: 42 }),
     attempt({ ...valid, description: 42 }),
     attempt({ ...valid, description: "" }),
@@ -147,41 +156,18 @@ def _base(**overrides):
 
 
 EXPECTED_SUMMARIES = (
-    None,
-    None,
-    None,
-    _base(),
-    None,
-    _base(name="x" * 200),
-    None,
-    _base(name="bad name"),
-    _base(name="工具"),
-    None,
-    None,
-    _base(description=""),
-    _base(description="打招呼 世界"),
-    _base(description="a" * 600),
-    _base(description="a" * 600 + "…"),
-    _base(description=EMOJI * 600),
-    _base(description=EMOJI * 600 + "…"),
-    None,
-    None,
-    None,
-    None,
-    None,
-    None,
+    None, None, None, _base(), None, _base(name="x" * 200), None,
+    _base(name="bad name"), _base(name="工具"),
+    _base(name="boss hr_greet"), _base(name="boss hr_greet"),
+    _base(description="before after hidden"), None, None, None,
+    _base(description=""), _base(description="打招呼 世界"),
+    _base(description="a" * 600), _base(description="a" * 600 + "…"),
+    _base(description=EMOJI * 600), _base(description=EMOJI * 600 + "…"),
+    None, None, None, None, None, None,
     _base(name="x", description="d", readOnly=True, requiresApproval=False),
-    _base(),
-    _base(),
-    None,
-    None,
-    None,
+    _base(), _base(), None, None, None,
     _base(executionMode="sequential", keys=MODE_KEYS),
-    _base(executionMode="parallel", keys=MODE_KEYS),
-    None,
-    _base(),
-    _base(),
-    _base(),
+    _base(executionMode="parallel", keys=MODE_KEYS), None, _base(), _base(), _base(),
 )
 EXPECTED_REQUIRED = (_base(), None, None, None, None)
 EXPECTED_LIMIT = (True, True, False, False, False, False)
@@ -250,8 +236,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_tool_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog.py")
-    if "共 28 项结构、52 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 28 项结构、52 项行为")
+    if "共 32 项结构、56 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 32 项结构、56 项行为")
     return 2
 
 

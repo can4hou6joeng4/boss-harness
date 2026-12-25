@@ -94,8 +94,8 @@ export function ConnectedToolsSection({ tools, state, error = "", preview = fals
       >
         <div className="connected-tools-card-head">
           <strong className="connected-tools-name">{tool.name}</strong>
-          <span className={`connected-tools-badge ${tool.readOnly ? "connected-tools-badge--readonly" : "connected-tools-badge--guarded"}`}>
-            {tool.readOnly ? "只读" : tool.requiresApproval ? "逐次授权" : "可写"}
+          <span className={`connected-tools-badge ${tool.requiresApproval || !tool.readOnly ? "connected-tools-badge--guarded" : "connected-tools-badge--readonly"}`}>
+            {tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"}
           </span>
         </div>
         {tool.description && <p className="connected-tools-description">{tool.description}</p>}

@@ -7,12 +7,18 @@ export interface ToolSummary {
 }
 
 const MAX_TOOL_COUNT = 256;
+const TOOL_NAME_LIMIT = 200;
 const DESCRIPTION_LIMIT = 600;
-const UNSAFE_DESCRIPTION = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+const UNSAFE_TOOL_TEXT = /[\p{Cc}\p{Cf}]/gu;
+
+function safeToolText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.replace(UNSAFE_TOOL_TEXT, " ").replace(/\s+/g, " ").trim();
+}
 
 function safeDescription(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const cleaned = value.replace(UNSAFE_DESCRIPTION, " ").replace(/\s+/g, " ").trim();
+  const cleaned = safeToolText(value);
+  if (cleaned === null) return null;
   const points = Array.from(cleaned);
   return points.length > DESCRIPTION_LIMIT ? `${points.slice(0, DESCRIPTION_LIMIT).join("")}…` : cleaned;
 }
@@ -21,10 +27,12 @@ function safeDescription(value: unknown): string | null {
 export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolSummary | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  if (typeof raw.name !== "string" || raw.name.length === 0 || Array.from(raw.name).length > 200) return null;
+  const name = safeToolText(raw.name);
+  if (!name || Array.from(name).length > TOOL_NAME_LIMIT) return null;
   const description = safeDescription(raw.description);
   if (description === null) return null;
   if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;
+  if (raw.readOnly && raw.requiresApproval) return null;
   const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");
   if (requireInputSchema && !hasInputSchema) return null;
   if (hasInputSchema && (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema))) return null;
@@ -32,7 +40,7 @@ export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolS
   const executionMode = raw.executionMode === "sequential" || raw.executionMode === "parallel" ? raw.executionMode : undefined;
   if (raw.executionMode !== undefined && executionMode === undefined) return null;
   return {
-    name: raw.name,
+    name,
     description,
     readOnly: raw.readOnly,
     requiresApproval: raw.requiresApproval,
