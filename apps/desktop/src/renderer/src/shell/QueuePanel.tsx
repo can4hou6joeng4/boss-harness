@@ -10,6 +10,7 @@ import { MAX_MESSAGE_TEXT_LENGTH } from "../data/composerDraft";
 import { queueRefreshErrorText, type QueueRefreshResult } from "../data/queueRefresh";
 import { queueActionNotice, type QueueActionOutcome, type QueueRetryOutcome } from "../data/queueAction";
 import { useQueueActions } from "../data/queueActionState";
+import "../styles/queue-dialogs.css";
 import { queueItemRetryable } from "../data/queueRetry";
 import { queueSkillLabels } from "../data/queueSkillLabels";
 import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
@@ -639,8 +640,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     {viewing && <QueueInputDialog item={viewing.item} input={viewing.input} skillLabels={viewingSkillLabels}
       retryAvailable={canRetry(viewing.item)} copyFeedback={copyFeedback} returnFocus={viewReturnFocus}
       onCopy={() => { void clipboard.copy(viewing.input, viewing.item.id); }} onClose={() => setViewing(null)} />}
-    {editing && <ModalSurface title="编辑排队消息" onClose={closeEdit} closeDisabled={saving}>
-      <div className="dialog-form queue-input-dialog">
+    {editing && <ModalSurface title="编辑排队消息" onClose={closeEdit} closeDisabled={saving} className="queue-edit-surface">
+      <div className="dialog-form queue-input-dialog queue-edit-form">
         <p className="dialog-note">{editing.item.kind === "steering" ? "当前回合" : "后续回合"} · {editingQueued
           ? "只修改正文；技能与自动压缩覆盖保持不变，保存后仍需等待投递。"
           : editingLiveItem ? `这条消息${queueStatusLabel(editingLiveItem)}，修改无法保存；可复制正文后关闭。`
@@ -660,8 +661,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         </div>
       </div>
     </ModalSurface>}
-    {removeItem && <ModalSurface title="撤回排队消息" onClose={closeRemove} closeDisabled={removeBusy} className="queue-remove-dialog">
-      <div className="dialog-form queue-input-dialog">
+    {removeItem && <ModalSurface title="撤回排队消息" onClose={closeRemove} closeDisabled={removeBusy} className="queue-remove-dialog queue-remove-surface">
+      <div className="dialog-form queue-input-dialog queue-remove-form">
         <p className="dialog-note">{removeItem.kind === "steering" ? "当前回合" : "后续回合"} · {removeLive
           ? queueStatusLabel(removeLive) : "已不在当前列表"}。撤回后这条消息不会再投递，正文也不会自动恢复。</p>
         <p className="turn-queue-full-input" data-queue-remove-input>{removeItem.input}</p>
@@ -679,8 +680,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         </div>
       </div>
     </ModalSurface>}
-    {removeTargets && <ModalSurface title="撤回暂停消息" onClose={closeRemoveAll} closeDisabled={removeBusy || batch?.mode === "remove"} className="queue-remove-dialog queue-batch-remove-dialog">
-      <div className="dialog-form queue-input-dialog">
+    {removeTargets && <ModalSurface title="撤回暂停消息" onClose={closeRemoveAll} closeDisabled={removeBusy || batch?.mode === "remove"} className="queue-remove-dialog queue-batch-remove-dialog queue-batch-remove-surface">
+      <div className="dialog-form queue-input-dialog queue-batch-remove-form">
         <p className="dialog-note">将撤回 {formatCount(removeTargets.length)} 条暂停消息；撤回后这些消息不会再投递，正文也不会自动恢复。排队中、投递中与已结束项不在本次范围内。</p>
         <ul className="queue-batch-remove-list">
           {removeTargets.slice(0, 3).map(item => <li key={item.id}>

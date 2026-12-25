@@ -1,0 +1,144 @@
+.queue-edit-surface .queue-edit-form,
+.queue-remove-surface .queue-remove-form,
+.queue-batch-remove-surface .queue-batch-remove-form {
+  color: var(--cpui-foreground);
+}
+.queue-edit-surface .dialog-note,
+.queue-remove-surface .dialog-note,
+.queue-batch-remove-surface .dialog-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.queue-edit-surface .queue-input-editor {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast);
+}
+.queue-edit-surface .queue-input-editor:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-focus-ring-color);
+}
+.queue-edit-surface .queue-input-editor:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.queue-edit-surface .queue-input-editor-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.queue-edit-surface .queue-input-editor-meta .is-warning {
+  color: var(--cpui-warning);
+}
+.queue-edit-surface .queue-input-edit-error,
+.queue-remove-surface .queue-input-edit-error,
+.queue-batch-remove-surface .queue-input-edit-error {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-left: 3px solid var(--cpui-warning);
+  background: color-mix(in srgb, var(--cpui-warning) 8%, transparent);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.queue-remove-surface .turn-queue-full-input,
+.queue-batch-remove-surface .turn-queue-full-input {
+  margin: 0;
+  max-height: 45vh;
+  overflow: auto;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.queue-remove-surface .queue-input-facts,
+.queue-batch-remove-surface .queue-input-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-1) var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.queue-remove-surface .queue-input-facts span,
+.queue-batch-remove-surface .queue-input-facts span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.queue-batch-remove-surface .queue-batch-remove-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.queue-batch-remove-surface .queue-batch-remove-list li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+}
+.queue-batch-remove-surface .queue-batch-remove-list li span {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.queue-batch-remove-surface .queue-batch-remove-list li p {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.queue-edit-surface .dialog-actions button,
+.queue-remove-surface .dialog-actions button,
+.queue-batch-remove-surface .dialog-actions button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+}
+.queue-edit-surface .dialog-actions button:disabled,
+.queue-remove-surface .dialog-actions button:disabled,
+.queue-batch-remove-surface .dialog-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.queue-edit-surface .dialog-actions button:focus-visible,
+.queue-remove-surface .dialog-actions button:focus-visible,
+.queue-batch-remove-surface .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .queue-edit-surface .dialog-actions,
+  .queue-remove-surface .dialog-actions,
+  .queue-batch-remove-surface .dialog-actions {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .queue-edit-surface,
+  .queue-remove-surface,
+  .queue-batch-remove-surface,
+  .queue-edit-surface *,
+  .queue-remove-surface *,
+  .queue-batch-remove-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

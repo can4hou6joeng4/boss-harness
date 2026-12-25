@@ -1,3 +1,7 @@
+## 0.2.0-rc.1506 - 2026-12-25
+
+- QueueDialogs（排队消息编辑、撤回与批量撤回弹窗）CPUI 视觉（[Issue #5217](https://github.com/can4hou6joeng4/boss-harness/issues/5218)）：为三个排队弹窗增加限定作用域的 `queue-dialogs.css`，使用 CPUI surface、border、focus 与 motion 令牌统一编辑表单、撤回预览、批量列表与操作按钮；保留保存与未保存关闭确认、单条与批量撤回回调、正文预览标记、忙碌禁用及危险按钮语义，不新增 IPC、RPC、网络、存储、凭据、审批或队列写操作逻辑。新增 `scripts/check_queue_dialogs_visual.py`，覆盖 23 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_queue_dialogs_visual.py`、`check_queue_edit_focus.py`、`check_queue_remove_focus.py`、`check_queue_batch_focus.py`、`check_queue_input_dialog_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1505 - 2026-12-25
 
 - ContextEditDialog（上下文编辑弹窗）CPUI 视觉（[Issue #5215](https://github.com/can4hou6joeng4/boss-harness/issues/5215)）：为上下文编辑弹窗增加限定作用域的 `context-edit-dialog.css`，使用 CPUI surface、border、focus 与 motion 令牌统一状态区、原文对照、替换文本与操作按钮；保留动作焦点回执、乐观并发摘要、未保存关闭确认、草稿码点计数、状态与错误播报及忙碌禁用，不新增 IPC、RPC、网络、存储、凭据、审批或上下文写操作逻辑。新增 `scripts/check_context_edit_dialog_visual.py`，覆盖 20 项结构、12 项行为与危险 DOM/资源反向检查。验证：`check_context_edit_dialog_visual.py`、`check_context_edit_focus.py`、`check_format_count.py`、`check_context_edit_state.py`、`check_context_edit_drafts.py`、`check_context_edit.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
