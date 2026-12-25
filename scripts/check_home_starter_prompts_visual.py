@@ -6,7 +6,8 @@
 与一次导入。这里固定组件行为与文案、四条建议的顺序、作用域选择器、语义
 令牌、深浅主题对比度、五组响应式断点与减少动效规则，并用合成源码确认漏
 导入、改逻辑、去作用域、硬编码颜色、`!important`、缺断点、丢失焦点环、
-旧样式表越界都会检出。
+旧样式表越界、新增模块依赖或远程资源、使用危险 DOM / 网络 / 存储 / 定时
+API 都会检出。
 """
 
 from __future__ import annotations
@@ -141,6 +142,54 @@ REPLICA_FRAGMENTS = (
     ".starter-prompts { margin-top: 16px; }",
 )
 
+IMPORT_LINES = (
+    'import { useState, useRef, useEffect } from "react";',
+    'import { Composer } from "./Composer";',
+    'import { IconFolder, IconChevronDown, IconSparkles, IconSearch, IconChat, IconCockpit, IconCheck, IconPlus } from "../components/Icons";',
+    'import { Popover } from "../components/Popover";',
+    'import { currentShortcutLabel } from "../data/shortcutLabels";',
+    'import type { ProjectFolder, ConversationMode } from "../data/mockData";',
+    'import type { ModelDescriptor, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";',
+    'import type { SkillCatalogState } from "../data/harnessBridge";',
+    'import { withDraftText, type ComposerDraft, type UpdateComposerDraft, type ComposerSend } from "../data/composerDraft";',
+    'import { suggestionFillIntent } from "../data/homeSuggestions";',
+    'import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";',
+    'import "../styles/home-starter-prompts.css";',
+)
+
+FORBIDDEN_COMPONENT_PATTERNS = (
+    (re.compile(r"\bdangerouslySetInnerHTML\b"), "不得使用 dangerouslySetInnerHTML 注入原始 HTML"),
+    (re.compile(r"\binnerHTML\b"), "不得直接读写 innerHTML"),
+    (re.compile(r"\b(?:outerHTML|insertAdjacentHTML)\b"), "不得直接写入 HTML"),
+    (re.compile(r"\bdocument\s*\."), "不得直接操作 document"),
+    (re.compile(r"\bwindow\s*\."), "不得直接访问 window"),
+    (re.compile(r"\bglobalThis\b"), "不得访问全局对象"),
+    (re.compile(r"\beval\s*\("), "不得使用 eval"),
+    (re.compile(r"\bnew\s+Function\s*\("), "不得使用 new Function"),
+    (re.compile(r"\bimport\s*\("), "不得动态导入资源"),
+    (re.compile(r"\brequire\s*\("), "不得使用 CommonJS require"),
+    (re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b"), "不得发起网络请求或建立连接"),
+    (re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b"), "不得读写本地存储"),
+    (re.compile(r"\b(?:setTimeout|setInterval|requestAnimationFrame|queueMicrotask)\b"), "不得创建定时任务或动画帧"),
+    (re.compile(r"\bpostMessage\b"), "不得跨窗口发送消息"),
+    (re.compile(r"\bharnessBridge\s*\."), "不得接入内核桥"),
+    (re.compile(r"\bipcRenderer\b"), "不得引用 ipcRenderer"),
+    (re.compile(r"\bapi\s*\.\s*request\b"), "不得发起 RPC 请求"),
+    (re.compile(r"\b(?:src|href|srcSet|poster|action)\s*="), "不得引用外部资源"),
+    (re.compile(r"<\s*(?:img|script|iframe|frame|link|object|embed|video|audio|source|track|picture|canvas|webview)\b"), "不得渲染外部资源或嵌入元素"),
+    (re.compile(r"https?://", re.IGNORECASE), "不得写入远程 URL"),
+    (re.compile(r"\bdata\s*:\s*[a-z]+/", re.IGNORECASE), "不得写入 data URI"),
+)
+
+FORBIDDEN_STYLE_PATTERNS = (
+    (re.compile(r"\burl\s*\(", re.IGNORECASE), "不得加载外部或内联资源"),
+    (re.compile(r"\b(?:image-set|cross-fade|element|expression)\s*\(", re.IGNORECASE), "不得使用资源或脚本函数"),
+    (re.compile(r"@font-face\b", re.IGNORECASE), "不得声明 @font-face"),
+    (re.compile(r"@document\b", re.IGNORECASE), "不得使用 @document"),
+    (re.compile(r"\b(?:https?|data|javascript|file|ftp|wss?):", re.IGNORECASE), "不得引用远程或内联资源"),
+    (re.compile(r"\b-(?:moz-)?binding\s*:", re.IGNORECASE), "不得使用 behavior 绑定"),
+)
+
 EXTRA_INVARIANTS = (
     "独立样式导入恰好一次",
     "四条建议顺序固定",
@@ -148,6 +197,8 @@ EXTRA_INVARIANTS = (
     "899px 与低高度隐藏说明",
     "899px 与低高度切换横向卡片",
     "深浅主题对比度达到阈值",
+    "模块依赖与危险 API 边界",
+    "样式不加载外部或内联资源",
 )
 
 
@@ -271,6 +322,22 @@ def _style_problems(styles: str, replica: str, tokens: str) -> list[str]:
             f"{replica.count('.starter-prompts')}"
         )
     found.extend(_contrast_problems(tokens))
+    return found
+
+
+def _resource_api_problems(component: str, styles: str) -> list[str]:
+    found: list[str] = []
+    imports = tuple(re.findall(r"(?m)^import .*$", component))
+    if imports != IMPORT_LINES:
+        found.append("HomeView 必须保留既有 12 行模块导入，只允许新增独立覆盖样式导入")
+    for pattern, message in FORBIDDEN_COMPONENT_PATTERNS:
+        match = pattern.search(component)
+        if match:
+            found.append(f"HomeView {message}：{match.group(0)}")
+    for pattern, message in FORBIDDEN_STYLE_PATTERNS:
+        match = pattern.search(styles)
+        if match:
+            found.append(f"独立覆盖样式{message}：{match.group(0)}")
     return found
 
 
@@ -403,6 +470,76 @@ def _check_behaviors() -> int:
     checked += _expect_detected(
         _style_problems(styles, replica, tokens.replace("--text-muted: #ada99f;", "--text-muted: #202020;")),
         "低对比度说明文字令牌")
+    checked += _expect_value(len(_resource_api_problems(component, styles)), 0, "干净资源与危险 API 边界")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nimport { api } from "../data/other";', styles),
+        "新增额外模块依赖")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nimport "https://example.test/remote.css";', styles),
+        "导入远程样式资源")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst load = () => import("../data/other");', styles),
+        "动态导入模块")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst image = <img src="https://example.test/a.png" />;', styles),
+        "渲染图片资源")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst frame = <iframe title="x" />;', styles),
+        "渲染嵌入元素")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst endpoint = "https://example.test";', styles),
+        "写入远程 URL")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst node = <div dangerouslySetInnerHTML={{ __html: "x" }} />;', styles),
+        "使用 dangerouslySetInnerHTML")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nnode.innerHTML = "x";', styles),
+        "直接写 innerHTML")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst result = eval("1");', styles),
+        "使用 eval")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst make = new Function("return 1")();', styles),
+        "使用 new Function")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nfetch("/api");', styles),
+        "发起 fetch 请求")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nconst socket = new WebSocket("wss://example.test");', styles),
+        "建立 WebSocket 连接")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nlocalStorage.getItem("key");', styles),
+        "读写 localStorage")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nindexedDB.open("db");', styles),
+        "读写 indexedDB")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nwindow.open("/next");', styles),
+        "访问 window")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\ndocument.querySelector("#x");', styles),
+        "操作 document")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nsetInterval(() => {}, 1000);', styles),
+        "创建定时器")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\napi.request("tools.list");', styles),
+        "发起 RPC 请求")
+    checked += _expect_detected(
+        _resource_api_problems(component + '\nrequire("fs");', styles),
+        "使用 CommonJS require")
+    checked += _expect_detected(
+        _resource_api_problems(component, styles + f'\n{SCOPE} > button {{ background-image: url("./a.png"); }}\n'),
+        "样式加载外部或相对资源")
+    checked += _expect_detected(
+        _resource_api_problems(component, styles + '\n@font-face { font-family: Remote; src: local("Remote"); }\n'),
+        "样式声明 @font-face")
+    checked += _expect_detected(
+        _resource_api_problems(component, styles + f'\n{SCOPE} > button {{ background-image: url("data:image/png;base64,AAAA"); }}\n'),
+        "样式写入 data URI 资源")
+    checked += _expect_detected(
+        _resource_api_problems(component, styles + f'\n{SCOPE} > button {{ background-image: image-set("a.png" 1x); }}\n'),
+        "样式使用 image-set 资源")
     return checked
 
 
@@ -411,7 +548,11 @@ def _structure() -> int:
     styles = _read(STYLES)
     replica = _read(REPLICA)
     tokens = _read(TOKENS)
-    problems = _component_problems(component) + _style_problems(styles, replica, tokens)
+    problems = (
+        _component_problems(component)
+        + _style_problems(styles, replica, tokens)
+        + _resource_api_problems(component, styles)
+    )
     if problems:
         raise ValueError("首页建议卡纯视觉边界不一致：" + "；".join(problems))
     return (
