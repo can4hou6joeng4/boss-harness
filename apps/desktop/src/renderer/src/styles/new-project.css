@@ -1,0 +1,69 @@
+.new-project-surface .new-project-form {
+  color: var(--cpui-foreground);
+}
+.new-project-surface .new-project-form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.new-project-surface .new-project-form input {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--cpui-motion-fast);
+}
+.new-project-surface .new-project-form input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-focus-ring-color);
+}
+.new-project-surface .new-project-form p {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.new-project-surface .context-panel-warning {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-left: 3px solid var(--cpui-danger);
+  background: color-mix(in srgb, var(--cpui-danger) 8%, transparent);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.new-project-surface .new-project-form .solid-button {
+  align-self: flex-end;
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+}
+.new-project-surface .new-project-form .solid-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.new-project-surface .new-project-form .solid-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .new-project-surface .new-project-form .solid-button {
+    align-self: stretch;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-project-surface,
+  .new-project-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
