@@ -1,4 +1,7 @@
-## 0.2.0-rc.1520 - 2026-12-25
+## 0.2.0-rc.1521 - 2026-12-25
+
+- 重构键盘快捷键弹窗 CPUI 纯视觉（[Issue #5185](https://github.com/can4hou6joeng4/boss-harness/issues/5185)）：仅新增 `keyboard-shortcuts.css` 作用域覆盖和视觉边界守卫，保持平台映射、快捷键分组、快捷键文案、Modal 语义与静态 DOM 结构不变；候选版本为 `0.2.0-rc.1521` / `0.2.0rc1521`，不代表已发布。
+- 验证：`check_keyboard_shortcuts_visual.py`（44 项结构、11 项行为）、`check_shortcuts.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py` 与 `git diff --check`。
 
 - 重构会话用量弹窗 CPUI 纯视觉（[Issue #5183](https://github.com/can4hou6joeng4/boss-harness/issues/5183)）：仅新增 `usage-dialog.css` 作用域覆盖和视觉边界守卫，保持用量读取、CSV 复制、刷新焦点、视图切换键盘、ARIA、目标线程与 `data-usage-*` 字段不变；候选版本为 `0.2.0-rc.1520` / `0.2.0rc1520`，不代表已发布。
 - 验证：`check_usage_dialog_visual.py`（41 项结构、11 项行为）、用量刷新 / 映射 / 报告守卫、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py` 与 `git diff --check`。

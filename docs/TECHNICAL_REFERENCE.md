@@ -72,6 +72,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 壳层组件 | [`check_shell_chrome_visual.py`](#check_shell_chrome_visualpy) |
 | 搜索弹窗 | [`check_search_dialog_visual.py`](#check_search_dialog_visualpy) |
 | 会话用量弹窗 | [`check_usage_dialog_visual.py`](#check_usage_dialog_visualpy) |
+| 键盘快捷键弹窗 | [`check_keyboard_shortcuts_visual.py`](#check_keyboard_shortcuts_visualpy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
 | 共享工具 | [`check_shared_utils.py`](#check_shared_utilspy)、[`check_duration_parity.py`](#check_duration_paritypy)、[`check_format_count.py`](#check_format_countpy) |
@@ -195,6 +196,10 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 ### `check_usage_dialog_visual.py`
 
 `scripts/check_usage_dialog_visual.py` 核对会话用量弹窗的 CPUI 纯视觉边界：`UsageDialog.tsx` 只新增独立样式导入，保留 `context-panel usage-dialog` class、用量读取、CSV 复制、刷新焦点、视图切换键盘、ARIA、目标线程和所有 `data-usage-*` 字段；`usage-dialog.css` 使用语义主题令牌覆盖标题、目标会话、固定工具栏、事实卡、摘要任务 / 回合表格、加载 / 断开 / 错误 / 无数据状态、横向滚动、699px 窄窗和减少动态效果。选择器必须限定在 `.surface-dialog.context-panel.usage-dialog` 或 `.usage-dialog`，旧 `context-panel.css` 与 `replica.css` 规则保留作回退，不引入外部资源、硬编码颜色、危险 DOM、隐藏必要状态或 `!important`。反向变异覆盖缺少导入、刷新焦点标记、视图键盘行为、重复键保护、未限定选择器、硬编码颜色、伪元素文案和旧样式表越界。共 41 项结构、11 项行为。
+
+### `check_keyboard_shortcuts_visual.py`
+
+`scripts/check_keyboard_shortcuts_visual.py` 核对键盘快捷键弹窗的 CPUI 纯视觉边界：`KeyboardShortcutsModal.tsx` 只新增独立样式导入，保留 `shortcuts-dialog` class、Modal 标题、平台映射、快捷键分组、`shortcutKeyLabel` 文案和静态 DOM 结构；`keyboard-shortcuts.css` 使用语义主题令牌覆盖标题、分组、快捷键行、`kbd` 表面、footer、滚动区域、699px 窄窗和减少动态效果。选择器必须限定在 `.surface-dialog.shortcuts-dialog` 或 `.shortcuts-dialog`，旧 `replica.css` 规则保留作回退，不引入外部资源、硬编码颜色、危险 DOM、隐藏必要状态或 `!important`。反向变异覆盖缺少导入、平台映射、快捷键分组、未限定选择器、硬编码颜色、伪元素文案、旧样式表越界。共 44 项结构、11 项行为。
 
 ### `check_window_chrome.py`
 

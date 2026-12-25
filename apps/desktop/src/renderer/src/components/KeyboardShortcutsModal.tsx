@@ -1,6 +1,7 @@
 import { currentCommandPlatform } from "../data/shortcuts";
 import { shortcutKeyLabel } from "../data/shortcutLabels";
 import { ModalSurface } from "./ModalSurface";
+import "../styles/keyboard-shortcuts.css";
 const GROUPS: Array<{ title: string; shortcuts: Array<[keys: string, description: string]> }> = [
   { title: "工作区", shortcuts: [
     ["⌘ K", "搜索聊天"], ["⌘ ⇧ A", "通知与待审批"], ["⌘ F", "在当前聊天中查找"], ["⌘ N", "新聊天"], ["⌘ B", "切换项目侧栏"],
