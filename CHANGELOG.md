@@ -1,3 +1,7 @@
+## 0.2.0-rc.1514 - 2026-12-25
+
+- HomeView（首页）CPUI 视觉（[Issue #5280](https://github.com/can4hou6joeng4/boss-harness/issues/5280)）：为首页徽标、项目选择器、建议 / 工作区模板 / 新任务确认条与底部工作区状态行增加限定作用域的 `home-surface.css`，首页根追加 `home-surface` 标记，以 CPUI accent、warning、success 与 muted 令牌统一配色；保留建议卡确认文案与替换焦点回执、模板确认文案、新任务确认按钮、草稿忙禁用判定、工作区状态 `role="status"` 播报、新会话只读边界与项目选择菜单语义，`data-*` 属性集合不扩大，不改写首页布局与滚动容器，不新增 IPC、RPC、网络、存储或写操作逻辑。新增 `scripts/check_home_visual.py`，覆盖 16 项结构、15 项行为与危险 DOM/资源反向检查。验证：`check_home_visual.py`、`check_inline_confirm_focus.py`、`check_home_draft.py`、`check_home_suggestions.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1513 - 2026-12-25
 
 - ThreadSub（会话区只读子表面）CPUI 视觉（[Issue #5268](https://github.com/can4hou6joeng4/boss-harness/issues/5268)）：为会话极简顶栏、中断回合续接提示与会话内查找栏增加限定作用域的 `thread-sub-surface.css`，工作区根追加 `thread-sub-surface` 标记；保留查找栏 Esc / Enter 键盘链、续接预检播报、续接焦点回执与查找计数播报，`data-*` 属性集合不扩大，不改写消息滚动容器与审批卡布局，不新增 IPC、RPC、网络、存储或写操作逻辑。新增 `scripts/check_thread_sub_visual.py`，覆盖 13 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_thread_sub_visual.py`、`check_find_close_focus.py`、`check_find_step.py`、`check_find_highlight.py`、`check_find_status.py`、`check_turn_continuation.py`、`check_continuation_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

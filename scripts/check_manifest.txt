@@ -396,3 +396,4 @@ Verify Popover visual contract  scripts/check_popover_visual.py
 Verify ThreadSub visual contract  scripts/check_thread_sub_visual.py
 Verify Tooltip visual contract  scripts/check_tooltip_visual.py
 Verify SettingsDialog visual contract  scripts/check_settings_dialog_visual.py
+Verify Home visual contract  scripts/check_home_visual.py
