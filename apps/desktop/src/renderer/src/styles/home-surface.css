@@ -1,0 +1,47 @@
+/* 首页 CPUI 视觉层：统一徽标、项目选择器、确认条与状态行的配色与描边，不改写布局、键盘链与写操作边界。 */
+.home-surface .home-emblem {
+  color: var(--cpui-accent);
+}
+.home-surface .home-project-picker>button {
+  transition: color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.home-surface .home-project-picker>button:hover {
+  background: var(--cpui-selection);
+}
+.home-surface .home-suggestion-confirm {
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+  color: var(--cpui-muted);
+}
+.home-surface .home-suggestion-confirm button {
+  border-color: var(--cpui-border);
+  color: var(--cpui-foreground);
+  transition: background var(--cpui-motion-fast);
+}
+.home-surface .home-suggestion-confirm button:hover,
+.home-surface .home-suggestion-confirm button:focus-visible {
+  background: var(--cpui-selection);
+}
+.home-surface .home-suggestion-confirm button:disabled {
+  background: transparent;
+}
+.home-surface .status-dot {
+  background: var(--cpui-success);
+}
+.home-surface .status-dot.preview {
+  background: var(--cpui-muted);
+}
+.home-surface .workspace-status {
+  color: var(--cpui-muted);
+}
+@media (max-width: 640px) {
+  .home-surface .home-suggestion-confirm {
+    padding: var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-surface .home-project-picker>button,
+  .home-surface .home-suggestion-confirm button {
+    transition-duration: 0s;
+  }
+}
