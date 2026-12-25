@@ -1,0 +1,60 @@
+/* 输入区的 CPUI 视觉层：只改呈现，不改草稿、附件、技能、模型与提交行为。 */
+.composer-cpui-surface {
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-2xl);
+  color: var(--cpui-foreground);
+}
+.composer-cpui-surface:focus-within {
+  border-color: color-mix(in srgb, var(--cpui-ring) 40%, var(--cpui-border));
+}
+.composer-cpui-surface.composer-drop-active {
+  border-color: color-mix(in srgb, var(--cpui-ring) 55%, var(--cpui-border));
+}
+.composer-cpui-surface > textarea {
+  color: var(--cpui-foreground);
+}
+.composer-cpui-surface > textarea::placeholder {
+  color: var(--cpui-muted);
+}
+.composer-cpui-surface .composer-notice {
+  color: var(--cpui-muted);
+  border-color: color-mix(in srgb, var(--cpui-warning) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+}
+.composer-cpui-surface .composer-skill-chip {
+  background: var(--cpui-selection);
+  color: var(--cpui-foreground);
+  border-color: var(--cpui-border);
+}
+.composer-cpui-surface .composer-skill-chip.is-stale {
+  border-color: color-mix(in srgb, var(--cpui-danger) 40%, var(--cpui-border));
+  color: var(--cpui-danger);
+}
+.composer-cpui-surface .attachment-chip {
+  background: var(--cpui-background);
+  border-color: var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.composer-cpui-surface .composer-stop {
+  border-color: color-mix(in srgb, var(--cpui-danger) 40%, var(--cpui-border));
+  color: var(--cpui-danger);
+}
+.composer-cpui-surface .composer-stop:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .composer-cpui-surface > textarea {
+    font-size: 13px;
+  }
+  .composer-cpui-surface .composer-notice {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-cpui-surface,
+  .composer-cpui-surface .composer-stop {
+    transition: none;
+  }
+}

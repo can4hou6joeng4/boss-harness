@@ -1,3 +1,7 @@
+## 0.2.0-rc.1511 - 2026-12-25
+
+- Composer（会话输入区）CPUI 视觉（[Issue #5290](https://github.com/can4hou6joeng4/boss-harness/issues/5290)）：为会话输入区增加限定作用域的 `composer-surface.css`，使用 CPUI surface、border、focus 与状态令牌统一输入框、提示条、技能标签、附件标签、拖拽态与停止按钮视觉；保留拖拽深度计数与只接受文件的放置、技能数量上限与已选中豁免、附件上限与粘贴判定、停止按钮焦点回执、技能队列提示播报，以及焦点可见性依赖的既有选择器，不新增 IPC、RPC、网络、存储、凭据、审批或消息写操作逻辑。新增 `scripts/check_composer_visual.py`，覆盖 10 项结构、14 项行为与危险 DOM / 资源反向检查。验证：`check_composer_visual.py`、`check_composer_drafts.py`、`check_stop_task_focus.py`、`check_focus_visibility.py`、`check_queue_skill_notice.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1510 - 2026-12-25
 
 - ModalSurface（弹窗基座）CPUI 视觉（[Issue #5264](https://github.com/can4hou6joeng4/boss-harness/issues/5264)）：为所有复用弹窗基座的界面增加限定作用域的 `modal-surface.css`，使用 CPUI scrim、surface、border、focus 与 motion 令牌统一遮罩、面板、标题行与关闭按钮视觉；保留 `role="dialog" aria-modal` 语义、首次聚焦顺序与 Tab 循环边界、Escape 关闭与输入法放行、浮层栈登记与顶层判定、`inert` 背景裁决、遮罩点击关闭短路、关闭按钮禁用态与触发元素焦点回执，不新增 IPC、RPC、网络、存储、凭据或审批逻辑。新增 `scripts/check_modal_surface_visual.py`，覆盖 11 项结构、16 项行为与危险 DOM / 资源反向检查。验证：`check_modal_surface_visual.py`、`check_modal_focus.py`、`check_modal_stack.py`、`check_branch_target_a11y.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
