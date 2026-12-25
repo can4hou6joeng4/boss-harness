@@ -394,5 +394,6 @@ Verify FileDetail visual contract  scripts/check_file_detail_visual.py
 Verify NewProject visual contract  scripts/check_new_project_visual.py
 Verify Popover visual contract  scripts/check_popover_visual.py
 Verify ThreadSub visual contract  scripts/check_thread_sub_visual.py
+Verify AppShellSurface visual contract  scripts/check_app_shell_surface_visual.py
 Verify Tooltip visual contract  scripts/check_tooltip_visual.py
 Verify SettingsDialog visual contract  scripts/check_settings_dialog_visual.py

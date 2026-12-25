@@ -1,0 +1,28 @@
+/* 壳层布局分区 CPUI 视觉层：统一主内容框、示例徽标与离开确认条；不改写定位、层级与布局。 */
+.app-container .workspace-surface {
+  border-color: var(--cpui-border);
+  color: var(--cpui-foreground);
+}
+.app-container .conversation-preview-badge {
+  color: var(--cpui-muted);
+  border: 1px solid color-mix(in srgb, var(--cpui-accent) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-accent) 6%, transparent);
+}
+.app-container .workspace-leave-confirm {
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+  color: var(--cpui-muted);
+}
+.app-container .workspace-leave-confirm button {
+  transition: color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+@media (max-width: 640px) {
+  .app-container .workspace-leave-confirm {
+    padding: var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-container .workspace-leave-confirm button {
+    transition-duration: 0s;
+  }
+}

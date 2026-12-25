@@ -1,4 +1,6 @@
-## 0.2.0-rc.1513 - 2026-12-25
+## 0.2.0-rc.1514 - 2026-12-25
+
+- AppShellSurface（壳层布局分区）CPUI 视觉（[Issue #5285](https://github.com/can4hou6joeng4/boss-harness/issues/5285)）：以 `.app-container` 前缀限定作用域新增 `app-shell-surface.css`，统一主内容框边框与前景、示例预览徽标（accent）与工作区离开确认条（warning）配色；保留三个侧栏弹窗的既有钉死行、`role="alert"` 离开确认语义与 `data-*` 属性集合，不改写定位、层级、布局与审批计数状态流，不新增 IPC、RPC、网络、存储或写操作逻辑。新增 `scripts/check_app_shell_surface_visual.py`，覆盖 19 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_app_shell_surface_visual.py`、`check_sidebar_dialog_focus.py`、`check_approval_badge.py`、`check_rename_session_focus.py`、`check_inline_confirm_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
 - ThreadSub（会话区只读子表面）CPUI 视觉（[Issue #5268](https://github.com/can4hou6joeng4/boss-harness/issues/5268)）：为会话极简顶栏、中断回合续接提示与会话内查找栏增加限定作用域的 `thread-sub-surface.css`，工作区根追加 `thread-sub-surface` 标记；保留查找栏 Esc / Enter 键盘链、续接预检播报、续接焦点回执与查找计数播报，`data-*` 属性集合不扩大，不改写消息滚动容器与审批卡布局，不新增 IPC、RPC、网络、存储或写操作逻辑。新增 `scripts/check_thread_sub_visual.py`，覆盖 13 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_thread_sub_visual.py`、`check_find_close_focus.py`、`check_find_step.py`、`check_find_highlight.py`、`check_find_status.py`、`check_turn_continuation.py`、`check_continuation_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
