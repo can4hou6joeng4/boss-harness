@@ -1072,7 +1072,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_diff_card_visual.py`
 
-`scripts/check_diff_card_visual.py` 核对聊天中的 `DiffCard` CPUI 作用域样式与既有变更统计契约：保留文件数、增删统计、文件名列表、手动展开/收起、撤销与查看变更回调、Tooltip、按钮类型和 `role=region` / `aria-label`；样式只使用 `.codex-diff-card` 作用域与 CPUI surface、border、focus、motion 令牌，并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、新增路径/URL 属性、RPC 或网络调用。共 26 项结构、12 项行为。
+`scripts/check_diff_card_visual.py` 核对聊天中的 `DiffCard` CPUI 作用域样式与既有变更统计契约：保留文件数、增删统计、文件名列表、手动展开/收起、撤销与查看变更回调、Tooltip、按钮类型和 `role=region` / `aria-label`；样式只使用 `.codex-diff-card` 作用域与 CPUI surface、border、focus、motion 令牌，并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、新增路径/URL 属性、RPC 或网络调用。共 28 项结构、12 项行为。
 
 `scripts/check_motion_preferences.py` 核对桌面动效偏好：`tokens.css` 必须保留 `prefers-reduced-motion: reduce` 全局块，块内把 `--transition-fast` / `--transition-normal` 降为近零，并包含 `animation-duration: 0.01ms`、`animation-iteration-count: 1`、`transition-duration: 0.01ms` 与 `scroll-behavior: auto`；popover、登录侧栏与 tooltip 三处局部媒体查询必须保留。近零时长而不是 `none`，依赖 `transitionend` / `animationend` 的逻辑不受影响。行为侧用合成 CSS 核对每条规则都会检出、干净样本不误报。共 10 项结构、11 项行为。
 
