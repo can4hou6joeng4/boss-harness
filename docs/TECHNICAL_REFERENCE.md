@@ -70,6 +70,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 技能页组件 | [`check_workspace_skills_visual.py`](#check_workspace_skills_visualpy) |
 | 首页建议卡 | [`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy) |
 | 壳层组件 | [`check_shell_chrome_visual.py`](#check_shell_chrome_visualpy) |
+| 搜索弹窗 | [`check_search_dialog_visual.py`](#check_search_dialog_visualpy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
 | 共享工具 | [`check_shared_utils.py`](#check_shared_utilspy)、[`check_duration_parity.py`](#check_duration_paritypy)、[`check_format_count.py`](#check_format_countpy) |
@@ -1101,6 +1102,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_shell_chrome_visual.py`
 
 `scripts/check_shell_chrome_visual.py` 核对标题栏、导航栏与项目侧栏壳层的 CPUI 纯视觉重构边界：`AppShell.tsx` 必须保留现有结构片段，并在 `login-sidebar.css` 之后恰好导入一次 `styles/shell-chrome.css`；`TitleBar.tsx`、`NavigationRail.tsx`、`ProjectSidebar.tsx` 的 DOM 结构、ARIA、事件与焦点回执保持原样，并固定现有 hook 数量（标题栏 3 个 `useState`、4 个 `useRef`、2 个 `useEffect`、2 个 `useLayoutEffect`；导航栏 12 个 `useState`、13 个 `useRef`、4 个 `useEffect`、2 个 `useLayoutEffect`、6 个 `useCallback`；侧栏 5 个 `useState`、10 个 `useRef`、6 个 `useEffect`、4 个 `useLayoutEffect`）与关键 ARIA 计数。`apps/desktop/src/renderer/src/styles/shell-chrome.css` 的选择器只能限定在 `.app-container` 下的标题栏、标题线程、导航栏与项目侧栏作用域，覆盖标题按钮、导航按钮与选中指示、头像、存储状态、品牌入口、新建聊天、分组标题、项目行、文件夹、计数与页脚反馈等视觉状态；不得覆盖会话行、会话选择或状态徽标、抽屉遮罩、主画布与 popover，不得使用 `@import`、`!important`、`@keyframes`、持续动画、响应式断点、硬编码主题色或 rgb / hsl 颜色，不得声明 `outline*`、`opacity`、`display`、`visibility`，不得改动标题栏、导航栏或侧栏的关键布局与抽屉几何，过渡只能复用 `--transition-fast` 且不得写死时长。同时固定 `replica.css` 旧壳层规则基线且不得写入新壳层覆盖，`main.tsx` 不得导入 `shell-chrome.css`，`recent-sessions.css` 不得承载壳层规则且须保留会话行基线。行为侧用合成源码核对缺少或错序导入、额外状态、改动 ARIA 或事件、丢失复制 / 分组标题焦点回执、丢失窄窗 `inert` 或遮罩标记、越界选择器、覆盖会话行或抽屉、硬编码颜色、`!important`、移除焦点环、修改透明度或布局几何、写死过渡时长、丢失待处理分组警示色，以及旧样式表越界都会检出、干净样本不误报。共 173 项结构、30 项行为。
+
+### `check_search_dialog_visual.py`
+
+`scripts/check_search_dialog_visual.py` 核对搜索弹窗的 CPUI 纯视觉重构边界：`SearchDialog.tsx` 只新增一次 `styles/search-dialog.css` 导入，保留搜索请求、最近搜索存储、归档能力门禁、结果顺序、ARIA、键盘方向键 / Enter / Esc、焦点恢复、状态文案、消息高亮与定时逻辑；组件结构固定搜索输入、最近搜索、撤销、消息分区、结果列表、空态和底部快捷键栏。`apps/desktop/src/renderer/src/styles/search-dialog.css` 的选择器只能限定在 `.surface-dialog.search-dialog` 或 `.search-dialog` 作用域，覆盖标题、输入框和 `:focus-within` 焦点替代、清除按钮、结果选中 / hover / focus、最近搜索、消息命中、分支与截断标签、归档提示、关键词高亮、空态、底部开关与快捷键栏；结果列表保留独立滚动和窄窗宽度约束，减少动态效果时关闭过渡。样式不得使用 `@import`、`!important`、外部资源、硬编码主题色、rgb / hsl 字面量、非空白伪元素文案、`display:none` 或 `visibility:hidden` 隐藏必要搜索状态，也不得修改 `replica.css` 的旧搜索基线。行为侧用合成源码核对缺少导入、改动 ARIA 或方向键、越界选择器、硬编码颜色、隐藏结果、伪元素文案、`!important`、丢失响应式 / 减少动效规则和旧样式表越界都会检出，干净样本不误报。共 73 项结构、11 项行为。
 
 ### `check_focus_visibility.py`
 
