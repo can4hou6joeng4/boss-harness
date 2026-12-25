@@ -403,3 +403,4 @@ Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py
 Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py
 Verify SessionRow visual contract  scripts/check_session_row_visual.py
 Verify TitleBar visual contract  scripts/check_titlebar_visual.py
+Verify LibraryGrid visual contract  scripts/check_library_grid_visual.py

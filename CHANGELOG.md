@@ -1,3 +1,7 @@
+## 0.2.0-rc.1522 - 2026-12-25
+
+- LibraryGrid（资料库文件网格与工具来源列表）CPUI 视觉（[Issue #5310](https://github.com/can4hou6joeng4/boss-harness/issues/5310)）：为资料库页文件网格与工具来源列表增加限定作用域的 `library-grid.css`，使用 CPUI border、foreground、muted 令牌统一文件卡、预览区、变更计数、来源行与复制回执视觉；组件仅新增 CSS 导入并在网格与来源列表节点追加作用域类，文件卡打开回调、变更计数千分位、来源复制无障碍名、复制回执播报、筛选清除入口与空态数据属性全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_library_grid_visual.py`，覆盖 8 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查。验证：`check_library_grid_visual.py`、`check_library_files.py`、`check_library_visit.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1521 - 2026-12-25
 
 - TitleBar（标题栏）CPUI 视觉（[Issue #5308](https://github.com/can4hou6joeng4/boss-harness/issues/5308)）：为窗口标题栏增加限定作用域的 `titlebar.css`，使用 CPUI background、border、muted、foreground 令牌统一栏底色、按钮悬停 / 激活、会话标题与分隔线视觉；组件仅新增 CSS 导入并在 `<header>` 追加作用域类，交通灯条件挂载、侧栏 / 浏览器 / 摘要面板开关按压语义、聊天选项菜单语义与快捷键标签全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_titlebar_visual.py`，覆盖 7 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查；窗口装饰仍由 `check_window_chrome.py` 把关。验证：`check_titlebar_visual.py`、`check_window_chrome.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
