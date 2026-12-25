@@ -1,3 +1,7 @@
+## 0.2.0-rc.1510 - 2026-12-25
+
+- ChatBlocks（聊天工具块与思考块）CPUI 视觉（[Issue #5260](https://github.com/can4hou6joeng4/boss-harness/issues/5260)）：为聊天区的工具调用块与思考过程块增加限定作用域的 `chat-blocks.css`，使用 CPUI surface、border、focus 与 motion 令牌统一摘要行、结果徽标、元信息、代码预览与来源编号视觉；保留 `rememberBlock` 展开状态记忆、`reveal` 定位锚点、折叠恢复扫描与 `ToolResultDetails` / `ToolTiming` 接线，不新增 IPC、RPC、网络、存储、凭据、审批或工具执行逻辑。新增 `scripts/check_chat_blocks_visual.py`，覆盖 17 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_chat_blocks_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1509 - 2026-12-25
 
 - MarkdownSurface（智能体 Markdown 排版）CPUI 视觉（[Issue #5248](https://github.com/can4hou6joeng4/boss-harness/issues/5248)）：为聊天中的智能体 Markdown 排版增加限定作用域的 `markdown-surface.css`，使用 CPUI surface、border、focus 与 motion 令牌统一正文、引用、列表、行内代码、行内链接、引文药丸与代码块视觉；保留 `EXTERNAL_SCHEMES` 外链白名单、`externalTarget` 接线、代码块复制回执与全部解析逻辑，不新增 IPC、RPC、网络、存储、凭据、审批逻辑，不在 CSS 中重写链接目标。新增 `scripts/check_markdown_surface_visual.py`，覆盖 17 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_markdown_surface_visual.py`、`check_desktop_security.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

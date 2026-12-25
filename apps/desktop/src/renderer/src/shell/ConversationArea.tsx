@@ -18,6 +18,7 @@ import { type MessageItem, type ConversationMode } from "../data/mockData";
 import { harnessErrorText, type SkillCatalogState, type ApprovalDelivery, type ApprovalOutcome } from "../data/harnessBridge";
 import { archivedNoticeCopy, archivedRestoreAnnouncement } from "../data/archivedNotice";
 import { approvalBlockReason } from "../data/approvalFailure";
+import "../styles/chat-blocks.css";
 import { useApprovalSubmission } from "../data/approvalSubmission";
 import { approvalDecisionText } from "../data/approvalCopy";
 import { approvalFocusTarget } from "../data/approvalFocusTarget";
@@ -1002,7 +1003,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               <div className={"msg-row-agent" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
                 {/* 思考过程计时器 */}
                 {item.thinkingTime && (
-                  <details className="thinking-block" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
+                  <details className="thinking-block thinking-block-surface" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
                     <summary className="thinking-summary">
                       <IconSparkles size={12} style={{ color: "var(--accent-color)" }} />
                       <span>{item.thinkingTime}</span>
@@ -1035,7 +1036,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具调用块 */}
                 {item.toolUse && (
-                  <details className="tool-block" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
+                  <details className="tool-block tool-block-surface" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
                     <summary className="tool-summary">
                       <IconTerminal size={12} />
                       <span>调用工具: <strong>{item.toolUse.name}</strong></span>
