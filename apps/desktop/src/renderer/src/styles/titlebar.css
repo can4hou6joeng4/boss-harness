@@ -1,0 +1,37 @@
+.titlebar.titlebar-surface {
+  background: var(--cpui-background);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.titlebar-surface .titlebar-btn {
+  color: var(--cpui-muted);
+}
+.titlebar-surface .titlebar-btn:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+.titlebar-surface .titlebar-btn.active {
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);
+  color: var(--cpui-foreground);
+}
+.titlebar-surface .titlebar-thread {
+  color: var(--cpui-foreground);
+}
+.titlebar-surface .titlebar-thread svg {
+  color: var(--cpui-muted);
+}
+.titlebar-surface .titlebar-separator {
+  background: var(--cpui-border);
+}
+@media (max-width: 640px) {
+  .titlebar-surface {
+    gap: var(--cpui-space-1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-surface,
+  .titlebar-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
