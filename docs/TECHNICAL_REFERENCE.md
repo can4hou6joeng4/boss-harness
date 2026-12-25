@@ -80,7 +80,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 关闭与中止 | [`check_shutdown.py`](#check_shutdownpy)、[`check_termination.py`](#check_terminationpy)、[`check_client_close.py`](#check_client_closepy)、[`check_approval_stop.py`](#check_approval_stoppy)、[`check_quit_close.py`](#check_quit_closepy)、[`check_runtime_capacity.py`](#check_runtime_capacitypy)、[`check_bridge_lifecycle.py`](#check_bridge_lifecyclepy) |
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
-| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy) |
+| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy) |
 
 ### `check_versions.py`
 
@@ -1073,6 +1073,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_diff_card_visual.py`
 
 `scripts/check_diff_card_visual.py` 核对聊天中的 `DiffCard` CPUI 作用域样式与既有变更统计契约：保留文件数、增删统计、文件名列表、手动展开/收起、撤销与查看变更回调、Tooltip、按钮类型和 `role=region` / `aria-label`；样式只使用 `.codex-diff-card` 作用域与 CPUI surface、border、focus、motion 令牌，并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、新增路径/URL 属性、RPC 或网络调用。共 26 项结构、12 项行为。
+
+### `check_workspace_instructions_visual.py`
+
+`scripts/check_workspace_instructions_visual.py` 核对技能与工具页工作区常驻说明 section 的 CPUI 作用域样式与既有状态、读取、编辑、焦点和安全契约：保留能力/连接/预览状态、`readWorkspaceInstructions()` 与刷新、路径/状态/字节上限校验、编辑器草稿与 dirty/saving 回调、入口焦点回执、错误和不改变工具权限/审批/只读限制的说明。样式限定 `.workspace-instructions-section`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、新增路径/URL 属性、IPC/RPC 或网络调用。共 18 项结构、12 项行为。
 
 `scripts/check_motion_preferences.py` 核对桌面动效偏好：`tokens.css` 必须保留 `prefers-reduced-motion: reduce` 全局块，块内把 `--transition-fast` / `--transition-normal` 降为近零，并包含 `animation-duration: 0.01ms`、`animation-iteration-count: 1`、`transition-duration: 0.01ms` 与 `scroll-behavior: auto`；popover、登录侧栏与 tooltip 三处局部媒体查询必须保留。近零时长而不是 `none`，依赖 `transitionend` / `animationend` 的逻辑不受影响。行为侧用合成 CSS 核对每条规则都会检出、干净样本不误报。共 10 项结构、11 项行为。
 
