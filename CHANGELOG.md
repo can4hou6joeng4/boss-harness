@@ -1,6 +1,12 @@
+## 0.2.0-rc.1519 - 2026-12-25
+
+- [Issue #5344](https://github.com/can4hou6joeng4/boss-harness/issues/5344) CPUI 原生工作台接入会话重命名与 `thread/name/set`（M4d）：选中会话的历史面板底部新增「重命名会话」按钮，点击后就地出现单行输入框（占位「输入会话名称」）与「保存/取消」按钮；保存需名称 trim 后非空、≤500 码点且无控制符（对齐内核 `_text(params, "name", maximum=500)`），经新增 `WorkerCommand::RenameThread` 发 `thread/name/set`（`threadId` + `name`）。新增 `thread_rename.rs` 纯函数模块——`thread_rename_params` 参数构造、`rename_name_valid` 名称校验、`parse_thread_rename_response` 有界投影（`thread.id`≤200、`thread.title`≤500 码点、`valid_display_text`、title 允许空与内核一致、多余字段丢弃）、`rename_error_text` 固定文案映射（-32601「当前内核不支持重命名会话」、其他拒绝「重命名被拒绝，请检查会话标题后再试」、未确认「重命名结果未确认，请刷新会话列表后再试」，不回显原始内核错误）、`update_thread_title` 按 id 更新列表行标题；`UiEvent::ThreadRenamed` 按连接代际 + `rename_request_id` 双绑定，成功路径更新当前列表行标题与详情标题、退出编辑态、`RefreshThreads` 以服务端真值收敛（行不在列表时固定提示并仍刷新），失败固定文案、保留输入框与当前标题；`clear_selection` 复位在途重命名态与编辑态。重命名是会话管理写操作（非招聘平台操作），每次用户点击保存才发；`--provider none` 确定性路径下可用。真实内核探针实证：重命名响应回显新标题、`thread/read` 确认持久化、空名与 501 字符名均返回 -32602。Rust 单测 144 → 151 项，覆盖响应投影（有效/畸形/超长/控制符/空标题）、错误文案映射、参数构造、名称校验、按 id 更新标题。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1519`、Python `0.2.0rc1519`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1518 - 2026-12-25
 
 - [Issue #5342](https://github.com/can4hou6joeng4/boss-harness/issues/5342) CPUI 原生工作台接入会话归档与恢复（M4c）：选中会话的历史面板底部新增「归档会话」按钮（未归档筛选下显示；该会话回合运行中禁用——内核 `_idle` 前置会拒绝，运行中禁用是前置提示而非唯一防线），「已归档」筛选下对应位置显示「恢复会话」按钮；经新增 `WorkerCommand::ArchiveThread` / `UnarchiveThread` 发 `thread/archive` / `thread/unarchive`（参数仅 `threadId`，对齐内核与 Electron）。新增 `thread_archive.rs` 纯函数模块——`thread_archive_params` 参数构造、`parse_thread_archive_response` / `parse_thread_unarchive_response` 有界投影并校验 `archived` 回显与期望一致（对齐 Electron `harnessBridge.ts` 的 `thread.archived` 回显校验，防串话；`thread.id`≤200、`thread.title`≤500 码点、`valid_display_text` 校验）、`archive_error_text` / `unarchive_error_text` 固定文案映射（归档：-32601「当前内核不支持归档或恢复会话」、-32004「会话正在处理中，请稍后再归档」、其他「归档结果未确认，请刷新会话列表后再试」；恢复：-32601 同文案、其他「恢复结果未确认，请刷新会话列表后再试」；不回显原始内核错误）、`remove_thread_row` 按 id 移除；`UiEvent::ThreadArchived` 按连接代际 + `archive_request_id` 双绑定，成功路径从对应筛选列表移除该行、`clear_selection()` 清空会话态并触发 `RefreshThreads` 以服务端真值收敛（移除失败时固定提示「会话不在当前列表，已为你刷新」并仍刷新），失败固定文案、不污染列表；`clear_selection` 复位在途归档态。归档是会话管理写操作（非招聘平台操作），每次用户点击才发，不自动归档；`--provider none` 确定性路径下可用。真实内核探针实证：归档/恢复响应含 `archived` 布尔回显且与操作一致、归档后进入已归档列表、恢复后回到未归档列表、运行中回合归档返回 -32004「请先中断该会话的运行回合」、不存在会话返回 -32602。Rust 单测 135 → 144 项，覆盖响应投影（有效/畸形/超长/控制符）、`archived` 回显不一致拒绝、缺归档标记拒绝、错误文案映射、参数构造、按 id 移除。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1518`、Python `0.2.0rc1518`。候选记录不代表已发布。
 
 ## 0.2.0-rc.1517 - 2026-12-25
 
