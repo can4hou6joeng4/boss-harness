@@ -58,6 +58,7 @@ import "../styles/user-bubble.css";
 import "../styles/approval-card.css";
 import "../styles/plan-card.css";
 import "../styles/msg-toolbar.css";
+import "../styles/scroll-bottom.css";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
 
@@ -1303,7 +1304,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       {/* 悬浮回到底部按钮（交互规范） */}
       {showScrollBottom && (
         <button
-          className={unseenBelow > 0 ? "scroll-to-bottom-btn has-unseen" : "scroll-to-bottom-btn"}
+          className={unseenBelow > 0 ? "scroll-to-bottom-btn scroll-bottom-surface has-unseen" : "scroll-to-bottom-btn scroll-bottom-surface"}
           type="button"
           title={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
           aria-label={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
