@@ -39,7 +39,7 @@ PANEL_FRAGMENTS = (
     "const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;",
     "if (shouldFocusApprovalCard(card !== null, active) && card) card.focus({ preventScroll: true });",
     "}, [focusMessageId, focusRevealTool, focusOffBranch, focusApproval, messages, loadingHistory, onFocusMessage]);",
-    '<div className="approval-card" tabIndex={-1}>',
+    '<div className="approval-card approval-card-surface" tabIndex={-1}>',
 )
 
 SHELL_FRAGMENTS = (
@@ -53,7 +53,6 @@ SHELL_FRAGMENTS = (
 
 STYLE_FRAGMENTS = (
     ".approval-card:focus-visible {",
-    "outline: 2px solid var(--accent-cyan);",
 )
 
 NODE_SCRIPT = r"""
