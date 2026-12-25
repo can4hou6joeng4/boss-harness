@@ -4,6 +4,7 @@ import { ModalSurface } from "../components/ModalSurface";
 import type { CopyFeedback } from "../data/clipboardCopy";
 import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
 import { compactionLabel, compactionTitle } from "./queueCompaction";
+import "../styles/queue-input-dialog.css";
 
 /**
  * 完整输入窗口的只读内容：状态与暂停说明复用列表的文案函数，
@@ -19,7 +20,7 @@ export function QueueInputDialogContent({ item, input, skillLabels, retryAvailab
   onCopy: () => void;
 }): JSX.Element {
   const detail = queuePauseDetail(item, retryAvailable);
-  return <div className="dialog-form queue-input-dialog">
+  return <div className="dialog-form queue-input-dialog queue-input-view-dialog">
     <p className="dialog-note">{item.kind === "steering" ? "当前回合" : "后续回合"} · {queueStatusLabel(item)} · 只读展示持久化正文，关闭不会重新提交或修改队列。</p>
     {detail && <p className="dialog-note queue-input-detail">{detail}</p>}
     {(skillLabels.length > 0 || item.autoCompaction) && <div className="queue-input-facts">
