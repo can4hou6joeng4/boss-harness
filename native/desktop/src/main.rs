@@ -1197,6 +1197,11 @@ impl HarnessProcess {
     fn collect_notifications(&mut self) -> Result<(), String> {
         loop {
             match self.notifications.try_recv() {
+                Ok(frame) if is_server_request(&frame) => {
+                    if let Some(reply) = server_request_not_found_reply(&frame) {
+                        self.send(&reply)?;
+                    }
+                }
                 Ok(frame) => {
                     let method = frame.get("method").and_then(Value::as_str);
                     if matches!(
@@ -1782,6 +1787,21 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
             || frame.get("params").is_some_and(Value::is_object)))
 }
 
+fn is_server_request(frame: &Value) -> bool {
+    frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+        && frame.get("id").is_some()
+        && frame.get("method").and_then(Value::as_str).is_some()
+}
+
+fn server_request_not_found_reply(frame: &Value) -> Option<Value> {
+    let id = frame.get("id").clone()?;
+    Some(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": -32601, "message": "Method not found"}
+    }))
+}
+
 const METHOD_NOT_FOUND: &str = "rpc error: -32601 method not found";
 
 fn response_result(frame: Value, id: u64) -> Result<Value, &'static str> {
@@ -1873,6 +1893,13 @@ fn read_frames(
                         if !recognized {
                             continue;
                         }
+                        if notification_sender.send(frame).is_err() {
+                            return;
+                        }
+                    }
+                    (Some(_), Some(_))
+                        if frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0") =>
+                    {
                         if notification_sender.send(frame).is_err() {
                             return;
                         }
@@ -4900,6 +4927,67 @@ mod tests {
             .expect("truncation error")
             .expect_err("partial frame");
         assert!(failure.contains("帧结束前关闭"));
+    }
+
+    #[test]
+    fn frame_reader_routes_server_requests_without_killing_connection() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        let input = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"item/tool/requestApproval\",\"params\":{\"approvalId\":\"a1\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"thread/renamed\",\"params\":{\"threadId\":\"t1\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}\n"
+        );
+        let reader =
+            thread::spawn(move || read_frames(input.as_bytes(), sender, notification_sender));
+        let server_request = notifications.recv().expect("server request");
+        assert!(is_server_request(&server_request));
+        assert_eq!(server_request["method"], "item/tool/requestApproval");
+        assert_eq!(
+            notifications.recv().expect("notification")["method"],
+            "thread/renamed"
+        );
+        let response = receiver.recv().expect("response").expect("valid response");
+        assert_eq!(
+            response_result(response, 1).expect("matched response")["ok"],
+            true
+        );
+        assert!(receiver.recv().expect("EOF").is_err());
+        reader.join().expect("reader thread");
+    }
+
+    #[test]
+    fn frame_reader_still_kills_connection_on_malformed_server_request() {
+        let (sender, receiver) = mpsc::sync_channel(FRAME_QUEUE_CAPACITY);
+        let (notification_sender, _notifications) = mpsc::sync_channel(NOTIFICATION_QUEUE_CAPACITY);
+        read_frames(
+            &b"{\"jsonrpc\":\"1.0\",\"id\":7,\"method\":\"item/tool/requestApproval\"}\n"[..],
+            sender,
+            notification_sender,
+        );
+        let failure = receiver
+            .recv()
+            .expect("error")
+            .expect_err("malformed server request");
+        assert!(failure.contains("无效 JSON-RPC"));
+    }
+
+    #[test]
+    fn server_request_reply_is_bounded_and_echoes_id() {
+        let frame = json!({"jsonrpc":"2.0","id":42,"method":"item/tool/requestApproval","params":{"approvalId":"a1"}});
+        assert!(is_server_request(&frame));
+        let reply = server_request_not_found_reply(&frame).expect("reply");
+        assert_eq!(reply["jsonrpc"], "2.0");
+        assert_eq!(reply["id"], 42);
+        assert_eq!(reply["error"]["code"], -32601);
+        assert_eq!(reply["error"]["message"], "Method not found");
+        assert!(!is_server_request(
+            &json!({"jsonrpc":"2.0","id":1,"result":{}})
+        ));
+        assert!(!is_server_request(
+            &json!({"jsonrpc":"2.0","method":"thread/updated","params":{}})
+        ));
+        assert!(server_request_not_found_reply(&json!({"jsonrpc":"2.0","method":"x"})).is_none());
     }
 
     #[test]
