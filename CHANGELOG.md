@@ -1,3 +1,7 @@
+## 0.2.0-rc.1517 - 2026-12-25
+
+- MsgToolbar（消息底部快捷工具栏）CPUI 视觉（[Issue #5300](https://github.com/can4hou6joeng4/boss-harness/issues/5300)）：为助手消息底部的复制、引用、重试与反馈工具栏增加限定作用域的 `msg-toolbar.css`，使用 CPUI muted、foreground、accent 令牌统一图标按钮悬停、禁用与反馈激活视觉；组件仅新增 CSS 导入并在工具栏节点追加作用域类，复制无障碍名、反馈按压语义、复制回执播报、引用回填焦点、重试禁用原因与图标按钮类名匹配面全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_msg_toolbar_visual.py`，覆盖 6 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查；图标按钮无障碍仍由 `check_tooltip_accessibility.py` 把关。验证：`check_msg_toolbar_visual.py`、`check_tooltip_accessibility.py`、`check_message_feedback.py`、`check_message_copy.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1516 - 2026-12-25
 
 - ToolCatalog（已连接工具区）CPUI 视觉（[Issue #5298](https://github.com/can4hou6joeng4/boss-harness/issues/5298)）：为「技能与工具」页已连接工具区增加限定作用域的 `tool-catalog.css`，使用 CPUI border、foreground 与 muted 令牌统一工具行分隔、名称、描述、只读 / 授权徽标与空态说明视觉；组件仅新增 CSS 导入并在工具列表与空态节点追加作用域类，工具标题焦点锚点、读取状态播报、失败警示角色、刷新按钮回执属性与执行模式标注全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_tool_catalog_visual.py`，覆盖 8 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查；目录焦点仍由 `check_tool_catalog_focus.py` 把关。验证：`check_tool_catalog_visual.py`、`check_tool_catalog_focus.py`、`check_tool_page_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

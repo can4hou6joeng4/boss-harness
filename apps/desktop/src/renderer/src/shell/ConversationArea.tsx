@@ -57,6 +57,7 @@ import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from
 import "../styles/user-bubble.css";
 import "../styles/approval-card.css";
 import "../styles/plan-card.css";
+import "../styles/msg-toolbar.css";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
 
@@ -1190,7 +1191,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 )}
 
                 {/* 消息底部快捷工具栏（纯图标紧凑交互） */}
-                <div className="msg-action-toolbar">
+                <div className="msg-action-toolbar msg-toolbar-surface">
                   {copyText && <>
                     <button
                       className="msg-action-btn"
