@@ -1,3 +1,7 @@
+## 0.2.0-rc.1503 - 2026-12-25
+
+- SmallDialogs（重置确认、键盘快捷键与会话回溯弹窗）CPUI 视觉（[Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：为三个小型弹窗增加限定作用域的 `small-dialogs.css`，使用 CPUI surface、border、focus 与 motion 令牌统一确认操作、快捷键分组与回溯点列表；保留重置确认回调、平台快捷键标签解析、回溯目标固定标记、单选选中态、空列表提示与禁用条件，不新增 IPC、RPC、网络、存储、凭据、审批或回溯写操作逻辑。新增 `scripts/check_small_dialogs_visual.py`，覆盖 27 项结构、12 项行为与危险 DOM/资源反向检查。验证：`check_small_dialogs_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1502 - 2026-12-25
 
 - SkillDialogs（技能弹窗三件套）CPUI 视觉（[Issue #5209](https://github.com/can4hou6joeng4/boss-harness/issues/5209)）：为新建、编辑与删除技能弹窗增加限定作用域的 `skill-dialogs.css`，使用 CPUI surface、border、focus 与 motion 令牌统一表单、路径与字节提示、警告与错误播报及操作按钮；保留提交与删除焦点结算、`skillDialogCloseIntent` 关闭意图三态、`skillDescriptorOf` 回执核对与未确认重读、`skillMutationFailureNotice` 失败脱敏、`role="alert"` 播报、忙碌禁用与 64 KiB 字节上限提示，不新增 IPC、RPC、网络、存储、凭据、审批或技能写操作逻辑。新增 `scripts/check_skill_dialogs_visual.py`，覆盖 24 项结构、13 项行为与危险 DOM/资源反向检查。验证：`check_skill_dialogs_visual.py`、`check_skill_submit_focus.py`、`check_skill_create_focus.py`、`check_skill_save_focus.py`、`check_skill_delete_focus.py`、`check_delete_skill_focus.py`、`check_skill_editor_close.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
