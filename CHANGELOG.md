@@ -1,3 +1,8 @@
+## 0.2.0-rc.1512 - 2026-12-25
+
+- [Issue #5329](https://github.com/can4hou6joeng4/boss-harness/issues/5329) CPUI 原生工作台接入审批只读面板（M3a）：选中会话时，新增 `WorkerCommand::ReadApprovals` 经 `optional_request` 发 `approval/list`（有界投影：≤50 条、`toolName`≤64、`summary`≤280、`paramsDigest`≤128 码点，`valid_display_text` 校验，不投影 `params` 全文），UI 侧按代际 + request_id 双绑定过滤，渲染工具名、摘要、截止时间（已过期/剩余 N 秒/分钟）、`consequential` 徽标、`truncated` 标记；内核返回 -32601 时显示固定文案「当前内核不支持审批列表」，不回显原始错误内容；新增「刷新审批」按钮，点击后重新请求当前会话审批列表。`ApprovalState` 三态（Idle/Loaded），`ApprovalList` 有界投影（`threadCounts` 可选），`deadline_label` 纯函数（Unix 秒换算）。Rust 单测 77 → 84 项，覆盖投影边界、缺省字段安全、超大列表拒绝、截止时间标签、参数构造、代际/请求绑定。
+- 源码候选为 npm 和 Cargo `0.2.0-rc.1512`、Python `0.2.0rc1512`。候选记录不代表已发布。
+
 ## 0.2.0-rc.1511 - 2026-12-25
 
 - [Issue #5327](https://github.com/can4hou6joeng4/boss-harness/issues/5327) CPUI 原生工作台接入停止按钮与 `turn/interrupt` 中断（M2b）：选中会话回合运行中时，输入区改为渲染「停止」按钮（发送输入框在运行中隐藏，避免误解为可继续发送）；点击后经新增 `WorkerCommand::InterruptTurn` 与 `UiEvent::TurnInterrupted` 发 `turn/interrupt`，worker 校验响应 `interrupted` 为布尔，事件按代际 + request_id 双绑定。结果三态对齐 Electron 语义：`interrupted: true` →「已请求停止」、`false` →「没有正在运行的回合」、内核 -32004（回合已结束或已被替代）→「该回合已结束或已被替代」——区分「没中断任何回合」与「回执未确认」；超时/帧不匹配/响应无法识别 →「停止结果未确认，请核对会话后再试」，不自动重试。携带 M2a 记录的 turnId（显式空值被内核拒绝，worker 侧仅在有非空记录时携带该字段）。错误文案固定映射（`composer.rs` 纯函数），不回显原始错误内容。固定 `--provider none` 演示路径下回合极快、中断生效窗口小，但契约完整、为真实模型回合预备；不声明 `bidirectionalRequests:true`，审批与写操作边界不变。Rust 单测 73 → 77 项，覆盖中断参数构造（带/不带/空 turnId）、interrupted 三态、错误分类不泄漏原始消息、代际/请求绑定。
