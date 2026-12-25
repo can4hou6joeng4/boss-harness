@@ -1,0 +1,56 @@
+.user-bubble-surface {
+  background: color-mix(in srgb, var(--cpui-accent) 10%, var(--cpui-background));
+  border: 1px solid color-mix(in srgb, var(--cpui-accent) 22%, var(--cpui-background));
+  color: var(--cpui-foreground);
+}
+.user-bubble-surface.is-focus-target {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: 3px;
+}
+.user-bubble-surface.is-find-current {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: 3px;
+}
+.msg-row-user:has(> .user-bubble-surface) .user-skill-chips-label {
+  color: var(--cpui-muted);
+}
+.msg-row-user:has(> .user-bubble-surface) .user-skill-chip {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.msg-row-user:has(> .user-bubble-surface) button.user-skill-chip:hover {
+  border-color: var(--cpui-muted);
+  color: var(--cpui-foreground);
+}
+.msg-row-user:has(> .user-bubble-surface) .context-edit-badge {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.msg-row-user:has(> .user-bubble-surface) .context-edit-badge.excluded {
+  border-color: color-mix(in srgb, var(--cpui-danger) 45%, var(--cpui-border));
+  color: var(--cpui-danger);
+}
+.msg-row-user:has(> .user-bubble-surface) .context-edit-badge.replaced {
+  border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+  color: var(--cpui-accent);
+}
+.msg-row-user:has(> .user-bubble-surface) .user-msg-action-btn {
+  color: var(--cpui-muted);
+}
+.msg-row-user:has(> .user-bubble-surface) .user-msg-action-btn:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+@media (max-width: 640px) {
+  .user-bubble-surface {
+    max-width: 94%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .user-bubble-surface,
+  .msg-row-user:has(> .user-bubble-surface) .user-msg-action-btn {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
