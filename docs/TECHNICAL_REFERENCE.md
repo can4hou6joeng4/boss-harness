@@ -67,6 +67,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 桌面焦点回退 | [`check_inline_confirm_focus.py`](#check_inline_confirm_focuspy) |
 | 工作区组件 | [`check_workspace_template_grid.py`](#check_workspace_template_gridpy) |
 | 设置页组件 | [`check_settings_primitives.py`](#check_settings_primitivespy) |
+| 技能页组件 | [`check_workspace_skills_visual.py`](#check_workspace_skills_visualpy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
 | 共享工具 | [`check_shared_utils.py`](#check_shared_utilspy)、[`check_duration_parity.py`](#check_duration_paritypy)、[`check_format_count.py`](#check_format_countpy) |
@@ -1086,6 +1087,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_settings_primitives.py`
 
 `scripts/check_settings_primitives.py` 核对设置页行与开关 primitives 的抽离：`apps/desktop/src/renderer/src/components/SettingsPrimitives.tsx` 导出 `SettingRow` 与 `SettingsSwitch`，只做展示，不得调用 React hook、创建定时器、发起 `fetch`、读写本地存储、直接操作 DOM / `window`、读取当前时间、创建 portal 或接入内核桥与 RPC。`SettingRow` 接收 `title`、可选 `description`、`children` 与 `className`，保留 `settings-row` / `settings-row-copy` / `settings-row-title` / `settings-row-description` / `settings-row-control` 类名与 `className` 合并，`description` 仅在真值时渲染；`SettingsSwitch` 保留 `<button type="button" role="switch" aria-checked={checked} aria-label={label} className="settings-switch" disabled={disabled} onClick={onChange} />`。`SettingsDialog.tsx` 必须导入这两个组件，不得保留局部 `SettingRow` / `Switch` / `SettingsSwitch` 定义，并保留 21 处 `SettingRow` 与 4 处 `SettingsSwitch` 接线及原有标签（紧凑会话、减少动态效果、自动压缩、审批提示音）。`apps/desktop/src/renderer/src/styles/settings-primitives.css` 承载 `.settings-row*`、`.settings-row-theme`、`.settings-switch*` 与 `@media (max-width: 620px)` 下的行换行和控制区宽度规则；`settings.css` 不得残留这些选择器，保留 `.connection-check-row` 与主题选择器规则，`ConnectionSettings.tsx` 继续通过全局样式链使用 `.settings-row*`。行为侧用合成源码核对缺少 `type="button"`、`aria-checked`、`aria-label`、`disabled` 或 `onClick`、描述常驻渲染、丢失 `className` 合并、primitives 引入 hook / 定时器 / 网络 / 存储 / RPC、弹窗恢复局部定义、缺少导入或接线、样式缺少 620px 规则 / 宽窗控制区上限 / 开关选中态、旧样式表残留设置行或开关、丢失连接检查行规则都会检出、干净样本不误报。共 59 项结构、27 项行为。
+
+### `check_workspace_skills_visual.py`
+
+`scripts/check_workspace_skills_visual.py` 核对「技能与工具」页工作区技能区的 CPUI 纯视觉重构边界：`apps/desktop/src/renderer/src/components/WorkspaceSkills.tsx` 只新增 `styles/workspace-skills.css` 导入、`workspace-skills` 作用域类名、`data-skill-state` 状态标记与展示辅助类名，必须保留 8 个 `useState`、12 个 `useRef`、3 个 `useEffect`、6 个 `useLayoutEffect`（含导入行计数为 9 / 13 / 4 / 7），以及删除 / 新建 / 保存 / 重读 / 刷新焦点回执、`readSkill` 正文读取、技能选择与创建 / 编辑 / 删除回调接线；`aria-labelledby`、`aria-pressed`、`aria-live="polite"`、5 处 `role="status"`、1 处 `role="alert"` 与 `data-skill-create` / `data-skill-refresh` / `data-skill-reload` / `data-skill-edit` 计数保持原样。加载、错误、不支持正文读取、预览未连接、空目录、筛选无匹配、未加载项、截断与根目录提示文案全部保留。`apps/desktop/src/renderer/src/styles/workspace-skills.css` 全部选择器限定在 `.workspace-page[data-screen-label="技能与工具"] .workspace-skills` 作用域，覆盖标题计数、工具栏按钮、提示、目录路径、筛选框焦点、未加载项、空态与错误态、列表表面、技能行悬浮 / 选中 / 焦点、详情面板、元信息、操作区与正文代码块；宽窗为 `minmax(0, 0.92fr) minmax(0, 1.08fr)` 双列，760px 及以下收敛为单列，699px 及以下页头换行。样式只引用语义令牌，仅允许 `#0000000d` 阴影色，不得使用 `@import`、`!important` 或 rgb / hsl 字面量；`replica.css` 不得写入 `.workspace-skills` 新样式，并保留旧 `.workspace-skill-row` 规则作为覆盖基线。行为侧用合成源码核对缺少样式导入、作用域类名或状态标记、额外状态、丢失保存焦点判定、不支持正文文案或技能选择回调、未限定选择器、去掉页面作用域、硬编码颜色、`!important`、缺少 760px 窄窗或错误态规则、旧样式表写入新样式或丢失基线都会检出、干净样本不误报。共 86 项结构、17 项行为。
 
 ### `check_focus_visibility.py`
 
