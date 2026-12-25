@@ -18,6 +18,7 @@ mod composer;
 mod queue;
 mod skills;
 mod stream;
+mod thread_search;
 mod thread_start;
 mod turn;
 
@@ -47,6 +48,9 @@ use queue::{
     QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
 };
 use stream::{StreamDelta, StreamState};
+use thread_search::{
+    SearchResults, parse_thread_search, search_error_text, search_query_valid, thread_search_params,
+};
 use thread_start::{
     NEW_THREAD_TITLE, insert_created_thread, parse_thread_start_response, thread_start_error_text,
     thread_start_params,
@@ -58,6 +62,7 @@ use turn::{
 
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 const FRAME_QUEUE_CAPACITY: usize = 1;
 const NOTIFICATION_QUEUE_CAPACITY: usize = 32;
@@ -105,6 +110,17 @@ enum WorkbenchView {
     Queue,
     Capabilities,
     Skills,
+    Search,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SearchState {
+    query: String,
+    results: Option<SearchResults>,
+    searching: bool,
+    error: Option<String>,
+    pending_query: Option<String>,
+    click_miss: bool,
 }
 
 fn capability_read_error(config_failed: bool, tools_failed: bool) -> Option<String> {
@@ -416,6 +432,11 @@ enum WorkerCommand {
     CreateThread {
         request_id: u64,
     },
+    SearchThreads {
+        query: String,
+        include_archived: bool,
+        request_id: u64,
+    },
     StartTurn {
         thread_id: String,
         input: String,
@@ -486,6 +507,11 @@ enum UiEvent {
         generation: u64,
         request_id: u64,
         result: Result<ThreadRow, RpcError>,
+    },
+    SearchResults {
+        generation: u64,
+        request_id: u64,
+        result: Result<SearchResults, RpcError>,
     },
     TurnStarted {
         generation: u64,
@@ -1204,6 +1230,19 @@ impl HarnessProcess {
             REQUEST_TIMEOUT,
         )?;
         parse_thread_start_response(&response).map_err(RpcError::from)
+    }
+
+    fn search_threads(
+        &mut self,
+        query: &str,
+        include_archived: bool,
+    ) -> Result<SearchResults, RpcError> {
+        let response = self.request_with_error(
+            "thread/search",
+            thread_search_params(query, include_archived),
+            SEARCH_TIMEOUT,
+        )?;
+        parse_thread_search(&response).map_err(RpcError::from)
     }
 
     fn read_queue(&mut self, thread_id: &str) -> Result<QueueSnapshot, String> {
@@ -2643,6 +2682,34 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::SearchThreads {
+                query,
+                include_archived,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.search_threads(&query, include_archived);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::SearchResults {
+                            generation,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::StartTurn {
                 thread_id,
                 input,
@@ -3024,6 +3091,91 @@ fn render_queue_panel(ui: &mut Ui<'_>, queue_state: &QueueState, retry: &mut boo
             }
         }
     }
+}
+
+fn render_search_panel(
+    ui: &mut Ui<'_>,
+    search: &mut SearchState,
+    contains_thread: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    ui.text_input(&mut search.query)
+        .placeholder("输入关键词搜索会话内容")
+        .submitted();
+    if ui
+        .button("搜索")
+        .aria_label("搜索会话内容")
+        .loading(search.searching)
+        .disabled(search.searching || !search_query_valid(&search.query))
+        .clicked()
+        && search_query_valid(&search.query)
+        && !search.searching
+    {
+        search.pending_query = Some(search.query.trim().to_owned());
+    }
+    if let Some(message) = &search.error {
+        ui.alert(message).danger().title("搜索失败");
+    }
+    if search.click_miss {
+        ui.text("该会话不在当前列表，请刷新会话列表后再试");
+    }
+    match &search.results {
+        None => {
+            if search.searching {
+                ui.row().gap(8).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在搜索…");
+                });
+            } else {
+                ui.text("输入关键词搜索历史会话内容");
+            }
+        }
+        Some(results) => {
+            if results.truncated {
+                ui.text("仅显示部分结果");
+            }
+            if results.matches.is_empty() {
+                ui.text("未找到匹配的会话内容");
+            } else {
+                let mut opened = None;
+                ui.scroll().w_fill().h_fill().gap(8).children(|ui| {
+                    for item in &results.matches {
+                        ui.key(item.item_id.clone(), |ui| {
+                            let title = if item.thread_title.is_empty() {
+                                "未命名会话".to_owned()
+                            } else {
+                                item.thread_title.clone()
+                            };
+                            let branch = match item.on_branch {
+                                Some(true) => "",
+                                Some(false) => " · 其他分支",
+                                None => "",
+                            };
+                            ui.text(format!(
+                                "{} · {} · {}{}",
+                                title,
+                                item.role.label(),
+                                item.snippet,
+                                branch
+                            ));
+                            if ui
+                                .button("打开会话")
+                                .aria_label(format!("打开会话 {}", title))
+                                .clicked()
+                            {
+                                if contains_thread(&item.thread_id) {
+                                    opened = Some(item.thread_id.clone());
+                                } else {
+                                    search.click_miss = true;
+                                }
+                            }
+                        });
+                    }
+                });
+                return opened;
+            }
+        }
+    }
+    None
 }
 
 fn render_capabilities_panel(ui: &mut Ui<'_>, state: &CapabilityState, refresh: &mut bool) {
@@ -3420,6 +3572,8 @@ struct NativeApp {
     creating_thread: bool,
     create_request_id: u64,
     create_error: Option<String>,
+    search: SearchState,
+    search_request_id: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3480,6 +3634,8 @@ impl NativeApp {
             creating_thread: false,
             create_request_id: 0,
             create_error: None,
+            search: SearchState::default(),
+            search_request_id: 0,
         }
     }
 
@@ -3501,6 +3657,7 @@ impl NativeApp {
         self.approval_desk_message = None;
         self.creating_thread = false;
         self.create_error = None;
+        self.search.searching = false;
         if let Some(notifications) = &self.notifications {
             notifications.clear();
         }
@@ -3716,6 +3873,28 @@ impl App for NativeApp {
                         }
                         Err(error) => {
                             self.create_error = Some(thread_start_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::SearchResults {
+                    generation,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.search_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.search.searching = false;
+                    match result {
+                        Ok(results) => {
+                            self.search.error = None;
+                            self.search.results = Some(results);
+                        }
+                        Err(error) => {
+                            self.search.error = Some(search_error_text(&error).to_owned());
                         }
                     }
                 }
@@ -4166,6 +4345,7 @@ impl App for NativeApp {
         let mut respond_approval: Option<(String, bool)> = None;
         let mut refresh_capabilities = false;
         let mut refresh_skills = false;
+        let mut open_search_thread: Option<String> = None;
         let wide = layout_mode(ui.available_width()) == LayoutMode::Wide;
         ui.column().w_fill().h_fill().p(16).gap(10).children(|ui| {
             ui.heading("BOSS Harness");
@@ -4248,6 +4428,7 @@ impl App for NativeApp {
                             (WorkbenchView::Queue, "待处理队列"),
                             (WorkbenchView::Capabilities, "运行能力"),
                             (WorkbenchView::Skills, "技能目录"),
+                            (WorkbenchView::Search, "会话搜索"),
                         ];
                         ui.tabs(&mut self.view, &tabs).line();
                         if !wide
@@ -4318,6 +4499,12 @@ impl App for NativeApp {
                                 &mut refresh_capabilities,
                             ),
                             WorkbenchView::Skills => refresh_skills = self.skills.render(ui),
+                            WorkbenchView::Search => {
+                                open_search_thread =
+                                    render_search_panel(ui, &mut self.search, &|thread_id| {
+                                        self.lists.contains_thread(thread_id)
+                                    });
+                            }
                         }
                     };
                     if wide {
@@ -4462,6 +4649,29 @@ impl App for NativeApp {
             });
         }
         let selection_changed = selected.is_some();
+        if let Some(query) = self.search.pending_query.take() {
+            if !self.search.searching && matches!(self.state, ConnectionState::Ready) {
+                self.search_request_id = self.search_request_id.wrapping_add(1);
+                let request_id = self.search_request_id;
+                self.search.searching = true;
+                self.search.error = None;
+                self.search.click_miss = false;
+                let include_archived = false;
+                let command = WorkerCommand::SearchThreads {
+                    query: query.clone(),
+                    include_archived,
+                    request_id,
+                };
+                if self.commands.try_send(command).is_err() {
+                    self.search.searching = false;
+                    self.search.error = Some("搜索失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            }
+        }
+        if let Some(thread_id) = open_search_thread {
+            self.view = WorkbenchView::History;
+            self.select_thread(thread_id);
+        }
         if refresh_skills {
             let request_id = self.skills.begin();
             let generation = self.generation;
