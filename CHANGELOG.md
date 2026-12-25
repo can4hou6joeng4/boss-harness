@@ -1,3 +1,7 @@
+## 0.2.0-rc.1508 - 2026-12-25
+
+- ChatStatus（审批倒计时与工具耗时标记）CPUI 视觉（[Issue #5242](https://github.com/can4hou6joeng4/boss-harness/issues/5242)）：为审批卡到期倒计时与工具卡耗时标记增加限定作用域的 `chat-status.css`，使用 CPUI muted、warning、danger 与 motion 令牌统一内联状态视觉；保留倒计时未知兜底、到期紧迫样式钩子、运行中每秒刷新与耗时缺省不渲染，不新增 IPC、RPC、网络、存储、凭据、审批或消息写操作逻辑。新增 `scripts/check_chat_status_visual.py`，覆盖 14 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_chat_status_visual.py`、`check_local_now.py`、`check_tool_timing.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1507 - 2026-12-25
 
 - QuestionCard（结构化提问卡）CPUI 视觉（[Issue #5224](https://github.com/can4hou6joeng4/boss-harness/issues/5224)）：为聊天中的结构化提问卡增加限定作用域的 `question-card.css`，使用 CPUI surface、border、focus 与 motion 令牌统一题干、选项按钮、提交操作与状态播报视觉；保留 radiogroup / radio 与 roving tabindex、多选 `aria-pressed`、选项键盘步进、提交禁用与 `aria-busy`、状态节点 `role` / `aria-live` 切换与焦点接管，不新增 IPC、RPC、网络、存储、凭据、审批或消息写操作逻辑。新增 `scripts/check_question_card_visual.py`，覆盖 14 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_question_card_visual.py`、`check_question_card.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

@@ -1,0 +1,27 @@
+.chat-status-surface.approval-deadline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--cpui-motion-fast);
+}
+.chat-status-surface.approval-deadline.is-soon {
+  color: var(--cpui-warning);
+}
+.chat-status-surface.approval-deadline.is-expired {
+  color: var(--cpui-danger);
+}
+.chat-status-surface.tool-timing {
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.chat-status-surface svg {
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-status-surface {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
