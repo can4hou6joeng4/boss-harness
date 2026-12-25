@@ -30,6 +30,10 @@ def _check_structures(panel: str, style: str) -> int:
         'aria-label="摘要选项"',
         'aria-label="管理来源"',
         'aria-expanded={menu}', 'aria-expanded={expanded}',
+        'id="summary-source"', 'aria-controls="summary-details"',
+        'id="summary-details"', 'role="region"',
+        'aria-labelledby="summary-source"',
+        'className="summary-show-all"',
         'disabled={!summary}', 'onReviewChanges', 'onOpenSettings',
         'const summary = [...messages].reverse().find(item => item.diffSummary)?.diffSummary;',
         'const tools = [...new Set(messages.flatMap(item => item.toolUse ? [item.toolUse.name] : []))];',
@@ -57,6 +61,9 @@ def _check_behaviors(panel: str, style: str) -> int:
         ("禁止 important", "!important" not in style),
         ("保持现有 summary class", "summary-panel" in panel),
         ("保持工具名称纯文本", "<span>{tool}</span>" in panel),
+        ("来源展开控制关联", 'id="summary-source"' in panel and panel.count('aria-controls="summary-details"') == 2),
+        ("来源详情区域语义", 'id="summary-details"' in panel and 'role="region"' in panel and 'aria-labelledby="summary-source"' in panel),
+        ("查看全部同步展开状态", panel.count('aria-expanded={expanded}') == 2),
     )
     return sum(_expect(condition, message) for message, condition in checks)
 

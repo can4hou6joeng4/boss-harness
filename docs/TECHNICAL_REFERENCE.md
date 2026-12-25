@@ -1068,7 +1068,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_right_panel_visual.py`
 
-`scripts/check_right_panel_visual.py` 核对 RightPanel 的 CPUI 作用域样式与既有摘要投影契约：保留 `summaryPanelVisit`、最后一个 `diffSummary`、工具名去重、Popover、ARIA、回调和无摘要时的 disabled 状态；样式限定 `.summary-panel.right-panel`，使用 CPUI tokens 并保留 1800/1399/1199/899 断点。反向检查拒绝原始工具输入/结果、审批参数、危险 DOM、外部资源、硬编码颜色与 `!important`。共 24 项结构、8 项行为。
+`scripts/check_right_panel_visual.py` 核对 RightPanel 的 CPUI 作用域样式与既有摘要投影契约：保留 `summaryPanelVisit`、最后一个 `diffSummary`、工具名去重、Popover、ARIA 控制关联、回调和无摘要时的 disabled 状态；样式限定 `.summary-panel.right-panel`，使用 CPUI tokens 并保留 1800/1399/1199/899 断点。反向检查拒绝原始工具输入/结果、审批参数、危险 DOM、外部资源、硬编码颜色与 `!important`。共 30 项结构、11 项行为。
 
 `scripts/check_motion_preferences.py` 核对桌面动效偏好：`tokens.css` 必须保留 `prefers-reduced-motion: reduce` 全局块，块内把 `--transition-fast` / `--transition-normal` 降为近零，并包含 `animation-duration: 0.01ms`、`animation-iteration-count: 1`、`transition-duration: 0.01ms` 与 `scroll-behavior: auto`；popover、登录侧栏与 tooltip 三处局部媒体查询必须保留。近零时长而不是 `none`，依赖 `transitionend` / `animationend` 的逻辑不受影响。行为侧用合成 CSS 核对每条规则都会检出、干净样本不误报。共 10 项结构、11 项行为。
 
