@@ -1,3 +1,8 @@
+## 0.2.0-rc.1518 - 2026-12-25
+
+- 重构搜索弹窗 CPUI 纯视觉（[Issue #5179](https://github.com/can4hou6joeng4/boss-harness/issues/5179)）：仅新增 `search-dialog.css` 作用域覆盖和视觉边界守卫，保持搜索请求、最近搜索存储、归档能力门禁、结果顺序、ARIA、键盘导航、焦点回退、文案与定时逻辑不变；候选版本为 `0.2.0-rc.1518` / `0.2.0rc1518`，不代表已发布。
+- 验证：`npm run typecheck`、`npm run build`、`check_search_dialog_visual.py`、现有搜索行为守卫、全量检查清单与 `git diff --check`。
+
 ## 0.2.0-rc.1517 - 2026-12-25
 
 - 重构标题栏、导航栏与侧栏壳层 CPUI 纯视觉（[Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175)）：仅新增作用域样式与检查守卫，保持壳层 DOM、ARIA、事件、焦点和窄窗抽屉行为不变。

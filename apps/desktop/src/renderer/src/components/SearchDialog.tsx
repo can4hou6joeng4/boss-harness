@@ -14,6 +14,7 @@ import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRe
 import { effectiveIncludeArchived, hiddenArchivedHint, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { formatRelativeTime, codePointLength } from "@boss-harness/shared";
+import "../styles/search-dialog.css";
 
 /** 与 `thread/search` 的上限及「仅显示部分结果」的说明一致：内核最多返回 50 条。 */
 const MESSAGE_SEARCH_LIMIT = 50;
