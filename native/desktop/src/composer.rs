@@ -74,6 +74,55 @@ pub(super) fn turn_start_params(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TurnInterruptErrorKind {
+    StaleTurn,
+    Uncertain,
+    Unsupported,
+}
+
+pub(super) fn classify_turn_interrupt_error(message: &str) -> TurnInterruptErrorKind {
+    if message.contains("-32601") {
+        return TurnInterruptErrorKind::Unsupported;
+    }
+    if message.contains("-32004") {
+        return TurnInterruptErrorKind::StaleTurn;
+    }
+    TurnInterruptErrorKind::Uncertain
+}
+
+pub(super) fn turn_interrupt_error_text(kind: TurnInterruptErrorKind) -> &'static str {
+    match kind {
+        TurnInterruptErrorKind::StaleTurn => "该回合已结束或已被替代",
+        TurnInterruptErrorKind::Uncertain => "停止结果未确认，请核对会话后再试",
+        TurnInterruptErrorKind::Unsupported => "当前内核不支持停止回合",
+    }
+}
+
+pub(super) fn interrupt_outcome_text(interrupted: bool) -> &'static str {
+    if interrupted {
+        "已请求停止"
+    } else {
+        "没有正在运行的回合"
+    }
+}
+
+pub(super) fn parse_turn_interrupt_response(result: &Value) -> Result<bool, String> {
+    match result.get("interrupted").and_then(Value::as_bool) {
+        Some(interrupted) => Ok(interrupted),
+        None => Err("停止响应无法识别".into()),
+    }
+}
+
+pub(super) fn turn_interrupt_params(thread_id: &str, turn_id: Option<&str>) -> Value {
+    let mut params = serde_json::Map::new();
+    params.insert("threadId".into(), serde_json::json!(thread_id));
+    if let Some(turn_id) = turn_id.filter(|value| !value.is_empty()) {
+        params.insert("turnId".into(), serde_json::json!(turn_id));
+    }
+    Value::Object(params)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +195,46 @@ mod tests {
             TurnStartErrorKind::Unsupported
         );
         assert!(!turn_start_error_text(TurnStartErrorKind::Uncertain).contains("超时"));
+    }
+
+    #[test]
+    fn interrupt_params_omit_empty_turn_id() {
+        let params = turn_interrupt_params("t1", Some("r1"));
+        assert_eq!(params["threadId"], json!("t1"));
+        assert_eq!(params["turnId"], json!("r1"));
+
+        let params = turn_interrupt_params("t1", None);
+        assert_eq!(params["threadId"], json!("t1"));
+        assert!(params.get("turnId").is_none());
+
+        let params = turn_interrupt_params("t1", Some(""));
+        assert!(params.get("turnId").is_none());
+    }
+
+    #[test]
+    fn interrupt_response_requires_boolean_flag() {
+        assert!(parse_turn_interrupt_response(&json!({"interrupted":true})) == Ok(true));
+        assert!(parse_turn_interrupt_response(&json!({"interrupted":false})) == Ok(false));
+        assert!(parse_turn_interrupt_response(&json!({})).is_err());
+        assert!(parse_turn_interrupt_response(&json!({"interrupted":"yes"})).is_err());
+    }
+
+    #[test]
+    fn interrupt_error_classification_does_not_leak_raw_message() {
+        let raw = "rpc error: -32004 回合已被替代（内部细节 private-path）";
+        assert_eq!(
+            classify_turn_interrupt_error(raw),
+            TurnInterruptErrorKind::StaleTurn
+        );
+        let text = turn_interrupt_error_text(classify_turn_interrupt_error(raw));
+        assert!(!text.contains("private-path"));
+        assert!(!text.contains("-32004"));
+
+        assert_eq!(
+            classify_turn_interrupt_error("等待 Harness turn/interrupt 响应超时"),
+            TurnInterruptErrorKind::Uncertain
+        );
+        assert_eq!(interrupt_outcome_text(true), "已请求停止");
+        assert_eq!(interrupt_outcome_text(false), "没有正在运行的回合");
     }
 }
