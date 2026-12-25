@@ -1,3 +1,7 @@
+## 0.2.0-rc.1510 - 2026-12-25
+
+- ConnectionSettings（连接与模型设置分区）CPUI 视觉（[Issue #5244](https://github.com/can4hou6joeng4/boss-harness/issues/5244)）：为设置弹窗的连接与模型配置分区增加限定作用域的 `connection.css`，使用 CPUI surface、border、focus 与 motion 令牌统一状态徽标、动作按钮、自检报告、登录状态与模型配置表单视觉；保留连接动作焦点回执、模型重载 / 重置 / 重启确认、状态与告警播报、登录状态区分，`data-connection-action` 数量保持 4，不新增 IPC、RPC、网络、存储、凭据、审批或模型写操作逻辑。新增 `scripts/check_connection_visual.py`，覆盖 17 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_connection_visual.py`、`check_connection_action_focus.py`、`check_model_restart_guard.py`、`check_model_pending_lifecycle.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1509 - 2026-12-25
 
 - Timing（审批倒计时与工具耗时标签）CPUI 视觉（[Issue #5239](https://github.com/can4hou6joeng4/boss-harness/issues/5239)）：为审批卡到期倒计时与工具卡耗时标签增加限定作用域的 `timing.css`，使用 CPUI muted、warning、danger 令牌统一紧迫度分级与等宽数字视觉；保留未知到期不显示、运行中每秒刷新、完成后定格为内核测量耗时，复用 `useLocalNow` 不自建定时器，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_timing_visual.py`，覆盖 13 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_timing_visual.py`、`check_local_now.py`、`check_tool_timing.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

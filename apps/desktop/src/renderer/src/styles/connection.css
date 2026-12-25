@@ -1,0 +1,131 @@
+.connection-surface {
+  color: var(--cpui-foreground);
+}
+.connection-surface .settings-row {
+  border-bottom: 1px solid var(--cpui-border);
+}
+.connection-surface .settings-row-title {
+  color: var(--cpui-foreground);
+}
+.connection-surface .settings-row-description {
+  color: var(--cpui-muted);
+}
+.connection-surface .settings-badge {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.connection-surface .settings-badge.is-connected {
+  border-color: color-mix(in srgb, var(--cpui-success) 40%, var(--cpui-border));
+  color: var(--cpui-success);
+}
+.connection-surface .settings-button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.connection-surface .settings-button:hover:not(:disabled) {
+  background: var(--btn-ghost-hover);
+  border-color: var(--cpui-accent);
+}
+.connection-surface .settings-button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.connection-surface .settings-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.connection-surface .settings-button.is-primary {
+  border-color: var(--cpui-focus-ring-color);
+  color: var(--cpui-foreground);
+}
+.connection-surface .settings-button.is-armed {
+  border-color: color-mix(in srgb, var(--cpui-danger) 55%, var(--cpui-border));
+  color: var(--cpui-danger);
+}
+.connection-surface .connection-startup {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-surface);
+}
+.connection-surface .connection-startup-headline {
+  color: var(--cpui-foreground);
+  font-weight: 500;
+}
+.connection-surface .connection-startup-warning {
+  color: var(--cpui-warning);
+}
+.connection-surface .connection-startup-checks li {
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.connection-surface .connection-startup-checks li.is-pass {
+  color: var(--cpui-success);
+}
+.connection-surface .connection-startup-checks li.is-error,
+.connection-surface .connection-startup-checks li.is-fail {
+  color: var(--cpui-danger);
+}
+.connection-surface .connection-login-status {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.connection-surface .connection-login-status[role="alert"] {
+  color: var(--cpui-danger);
+}
+.connection-surface .connection-check-time {
+  color: var(--cpui-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.connection-surface .connection-check-error {
+  color: var(--cpui-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.connection-surface .connection-account-notice {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.connection-surface .connection-account-notice strong {
+  color: var(--cpui-foreground);
+}
+.connection-surface .settings-policy-status {
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.connection-surface .settings-policy-status.is-error {
+  color: var(--cpui-danger);
+}
+.connection-surface .settings-model-field > span {
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.connection-surface .settings-note {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.connection-surface .settings-note h3 {
+  color: var(--cpui-foreground);
+}
+@media (max-width: 640px) {
+  .connection-surface .connection-check-controls {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .connection-surface,
+  .connection-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
