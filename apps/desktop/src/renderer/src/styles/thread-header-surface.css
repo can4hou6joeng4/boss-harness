@@ -1,0 +1,42 @@
+/* 会话区顶栏与模式分段 CPUI scoped 视觉：全部规则限定在 .thread-header-surface 内，
+   只消费 --cpui-* 与共享圆角令牌，不改写模式切换行为与 aria 状态。 */
+.thread-header-surface {
+  background: var(--cpui-surface);
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.thread-header-surface .thread-header-title {
+  color: var(--cpui-foreground);
+}
+.thread-header-surface .mode-segmented-control {
+  background: color-mix(in srgb, var(--cpui-background) 60%, transparent);
+  border: 1px solid var(--cpui-border);
+}
+.thread-header-surface .mode-segment-btn {
+  color: var(--cpui-muted);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.thread-header-surface .mode-segment-btn:hover {
+  color: var(--cpui-foreground);
+}
+.thread-header-surface .mode-segment-btn.active {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.thread-header-surface .mode-segment-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .thread-header-surface {
+    padding: 0 var(--cpui-space-4);
+  }
+  .thread-header-surface .thread-header-title {
+    max-width: 45%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-header-surface .mode-segment-btn {
+    transition: none;
+  }
+}

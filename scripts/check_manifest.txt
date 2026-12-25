@@ -393,3 +393,4 @@ Verify ContextPanel visual contract  scripts/check_context_panel_surface_visual.
 Verify QueuePanel visual contract  scripts/check_queue_panel_visual.py
 Verify Composer visual contract  scripts/check_composer_surface_visual.py
 Verify ThreadNotice visual contract  scripts/check_thread_notice_visual.py
+Verify ThreadHeader visual contract  scripts/check_thread_header_visual.py

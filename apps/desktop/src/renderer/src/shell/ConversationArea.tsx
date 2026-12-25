@@ -56,6 +56,7 @@ import {
 import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from "../data/findHighlight";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
+import "../styles/thread-header-surface.css";
 import "../styles/thread-notice-surface.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
@@ -849,7 +850,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   return (
     <div className="thread-workspace">
       {/* 极简顶栏（ThreadHeaderBar） */}
-      <div className="thread-header-bar">
+      <div className="thread-header-bar thread-header-surface">
         <div className="thread-header-title" title={firstUserMsg || "会话详情"}>
           <span>{threadTitle}</span>
         </div>
