@@ -79,34 +79,67 @@ enum WorkbenchView {
     Skills,
 }
 
-fn capability_snapshot(
+fn capability_read_error(config_failed: bool, tools_failed: bool) -> Option<String> {
+    match (config_failed, tools_failed) {
+        (true, true) => Some("配置与工具读取失败".into()),
+        (true, false) => Some("配置读取失败".into()),
+        (false, true) => Some("工具清单读取失败".into()),
+        (false, false) => None,
+    }
+}
+
+fn apply_capability_read(
+    previous: CapabilityState,
     config: Result<ConfigSummary, CapabilityRpcError>,
     tools: Result<Vec<ToolSummary>, CapabilityRpcError>,
-) -> Result<CapabilitySnapshot, String> {
-    let (config, tools) = match (config, tools) {
-        (Err(CapabilityRpcError::Failed(_)), Err(CapabilityRpcError::Failed(_))) => {
-            return Err("配置与工具读取失败".into());
+) -> CapabilityState {
+    let previous_snapshot = match previous {
+        CapabilityState::Loaded { snapshot, .. } => Some(snapshot),
+        _ => None,
+    };
+    let config_failed = matches!(&config, Err(CapabilityRpcError::Failed(_)));
+    let tools_failed = matches!(&tools, Err(CapabilityRpcError::Failed(_)));
+    let error = capability_read_error(config_failed, tools_failed);
+    if previous_snapshot.is_none() && config_failed && tools_failed {
+        return CapabilityState::Failed(
+            error
+                .expect("double capability read failure carries an error")
+                .to_owned(),
+        );
+    }
+    let mut snapshot = previous_snapshot.unwrap_or(CapabilitySnapshot {
+        config: None,
+        config_unsupported: false,
+        tools: None,
+        tools_unsupported: false,
+    });
+    match config {
+        Ok(config) => {
+            snapshot.config = Some(config);
+            snapshot.config_unsupported = false;
         }
-        (Err(CapabilityRpcError::Failed(_)), _) => return Err("配置读取失败".into()),
-        (_, Err(CapabilityRpcError::Failed(_))) => return Err("工具清单读取失败".into()),
-        (config, tools) => (config, tools),
-    };
-    let (config, config_unsupported) = match config {
-        Ok(config) => (Some(config), false),
-        Err(CapabilityRpcError::Unsupported) => (None, true),
-        Err(CapabilityRpcError::Failed(_)) => unreachable!("failed config handled above"),
-    };
-    let (tools, tools_unsupported) = match tools {
-        Ok(tools) => (Some(tools), false),
-        Err(CapabilityRpcError::Unsupported) => (None, true),
-        Err(CapabilityRpcError::Failed(_)) => unreachable!("failed tools handled above"),
-    };
-    Ok(CapabilitySnapshot {
-        config,
-        config_unsupported,
-        tools,
-        tools_unsupported,
-    })
+        Err(CapabilityRpcError::Unsupported) => {
+            snapshot.config = None;
+            snapshot.config_unsupported = true;
+        }
+        Err(CapabilityRpcError::Failed(_)) => {}
+    }
+    match tools {
+        Ok(tools) => {
+            snapshot.tools = Some(tools);
+            snapshot.tools_unsupported = false;
+        }
+        Err(CapabilityRpcError::Unsupported) => {
+            snapshot.tools = None;
+            snapshot.tools_unsupported = true;
+        }
+        Err(CapabilityRpcError::Failed(_)) => {}
+    }
+    CapabilityState::Loaded {
+        snapshot,
+        refreshing: false,
+        error,
+    }
 }
 
 fn layout_mode(width: f32) -> LayoutMode {
@@ -2833,30 +2866,9 @@ impl App for NativeApp {
                     ) {
                         continue;
                     }
-                    match capability_snapshot(config, tools) {
-                        Ok(snapshot) => {
-                            self.capability_state = CapabilityState::Loaded {
-                                snapshot,
-                                refreshing: false,
-                                error: None,
-                            };
-                        }
-                        Err(error) => {
-                            self.capability_state = match std::mem::replace(
-                                &mut self.capability_state,
-                                CapabilityState::Idle,
-                            ) {
-                                CapabilityState::Loaded { snapshot, .. } => {
-                                    CapabilityState::Loaded {
-                                        snapshot,
-                                        refreshing: false,
-                                        error: Some(error),
-                                    }
-                                }
-                                _ => CapabilityState::Failed(error),
-                            };
-                        }
-                    }
+                    let previous =
+                        std::mem::replace(&mut self.capability_state, CapabilityState::Idle);
+                    self.capability_state = apply_capability_read(previous, config, tools);
                 }
             }
         }
@@ -3259,56 +3271,249 @@ mod tests {
         }
     }
 
+    fn test_config(provider: &str) -> ConfigSummary {
+        let mut config = test_config_summary();
+        config.provider = Some(provider.into());
+        config
+    }
+
+    fn test_tool(name: &str) -> ToolSummary {
+        ToolSummary {
+            name: name.into(),
+            description: String::new(),
+            read_only: true,
+            requires_approval: false,
+            execution_mode: None,
+        }
+    }
+
+    fn loaded_snapshot(state: &CapabilityState) -> (&CapabilitySnapshot, bool, &Option<String>) {
+        match state {
+            CapabilityState::Loaded {
+                snapshot,
+                refreshing,
+                error,
+            } => (snapshot, *refreshing, error),
+            other => panic!("expected loaded capability state, got {other:?}"),
+        }
+    }
+
     #[test]
-    fn capability_snapshot_accepts_supported_and_unsupported_reads() {
-        let snapshot = capability_snapshot(Err(CapabilityRpcError::Unsupported), Ok(Vec::new()))
-            .expect("unsupported config is representable");
+    fn first_capability_read_accepts_supported_and_unsupported_reads() {
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Unsupported),
+            Ok(Vec::new()),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
         assert!(snapshot.config.is_none());
         assert!(snapshot.config_unsupported);
         assert_eq!(snapshot.tools, Some(Vec::new()));
         assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert!(error.is_none());
 
-        let snapshot = capability_snapshot(
+        let state = apply_capability_read(
+            CapabilityState::Idle,
             Ok(test_config_summary()),
             Err(CapabilityRpcError::Unsupported),
-        )
-        .expect("unsupported tools are representable");
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
         assert!(snapshot.config.is_some());
         assert!(!snapshot.config_unsupported);
         assert!(snapshot.tools.is_none());
         assert!(snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert!(error.is_none());
 
-        let snapshot = capability_snapshot(Ok(test_config_summary()), Ok(Vec::new()))
-            .expect("supported reads are representable");
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Ok(test_config_summary()),
+            Ok(Vec::new()),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
         assert!(snapshot.config.is_some());
         assert_eq!(snapshot.tools, Some(Vec::new()));
+        assert!(!refreshing);
+        assert!(error.is_none());
     }
 
     #[test]
-    fn capability_snapshot_rejects_failed_reads_without_echoing_rpc_errors() {
+    fn first_capability_read_keeps_successful_item_on_partial_failure() {
         let secret = "rpc error payload with a private path";
-        let cases = [
-            (
-                Err(CapabilityRpcError::Failed(secret.into())),
-                Ok(Vec::new()),
-                "配置读取失败",
-            ),
-            (
-                Ok(test_config_summary()),
-                Err(CapabilityRpcError::Failed(secret.into())),
-                "工具清单读取失败",
-            ),
-            (
-                Err(CapabilityRpcError::Failed(secret.into())),
-                Err(CapabilityRpcError::Failed(secret.into())),
-                "配置与工具读取失败",
-            ),
-        ];
-        for (config, tools, expected) in cases {
-            let error = capability_snapshot(config, tools).expect_err("failed read rejected");
-            assert_eq!(error, expected);
-            assert!(!error.contains(secret));
+
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Ok(vec![test_tool("tools-new")]),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert!(snapshot.config.is_none());
+        assert!(!snapshot.config_unsupported);
+        assert_eq!(snapshot.tools, Some(vec![test_tool("tools-new")]));
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "配置读取失败");
+        assert!(!error.contains(secret));
+
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Ok(test_config("config-new")),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-new")));
+        assert!(snapshot.tools.is_none());
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "工具清单读取失败");
+        assert!(!error.contains(secret));
+
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Unsupported),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert!(snapshot.config.is_none());
+        assert!(snapshot.config_unsupported);
+        assert!(snapshot.tools.is_none());
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert_eq!(error.as_deref(), Some("工具清单读取失败"));
+    }
+
+    #[test]
+    fn first_capability_read_fails_only_when_both_reads_fail() {
+        let secret = "rpc error payload with a private path";
+        let state = apply_capability_read(
+            CapabilityState::Loading,
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        match state {
+            CapabilityState::Failed(error) => {
+                assert_eq!(error, "配置与工具读取失败");
+                assert!(!error.contains(secret));
+            }
+            other => panic!("expected failed capability state, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn capability_refresh_merges_success_and_keeps_failed_item_snapshot() {
+        let secret = "rpc error payload with a private path";
+        let previous = CapabilityState::Loaded {
+            snapshot: CapabilitySnapshot {
+                config: Some(test_config("config-old")),
+                config_unsupported: false,
+                tools: Some(vec![test_tool("tools-old")]),
+                tools_unsupported: false,
+            },
+            refreshing: true,
+            error: Some("old error".into()),
+        };
+
+        let state = apply_capability_read(
+            previous,
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Ok(vec![test_tool("tools-new")]),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-old")));
+        assert!(!snapshot.config_unsupported);
+        assert_eq!(snapshot.tools, Some(vec![test_tool("tools-new")]));
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "配置读取失败");
+        assert!(!error.contains(secret));
+
+        let previous = CapabilityState::Loaded {
+            snapshot: CapabilitySnapshot {
+                config: Some(test_config("config-old")),
+                config_unsupported: false,
+                tools: Some(vec![test_tool("tools-old")]),
+                tools_unsupported: false,
+            },
+            refreshing: true,
+            error: None,
+        };
+        let state = apply_capability_read(
+            previous,
+            Ok(test_config("config-new")),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-new")));
+        assert_eq!(snapshot.tools, Some(vec![test_tool("tools-old")]));
+        assert!(!snapshot.tools_unsupported);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("partial failure has top-level error");
+        assert_eq!(error, "工具清单读取失败");
+        assert!(!error.contains(secret));
+    }
+
+    #[test]
+    fn capability_refresh_keeps_snapshot_when_both_reads_fail() {
+        let secret = "rpc error payload with a private path";
+        let snapshot = CapabilitySnapshot {
+            config: Some(test_config("config-old")),
+            config_unsupported: false,
+            tools: Some(vec![test_tool("tools-old")]),
+            tools_unsupported: false,
+        };
+        let state = apply_capability_read(
+            CapabilityState::Loaded {
+                snapshot: snapshot.clone(),
+                refreshing: true,
+                error: Some("old error".into()),
+            },
+            Err(CapabilityRpcError::Failed(secret.into())),
+            Err(CapabilityRpcError::Failed(secret.into())),
+        );
+        let (current, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(current, &snapshot);
+        assert!(!refreshing);
+        let error = error
+            .as_deref()
+            .expect("double failure has top-level error");
+        assert_eq!(error, "配置与工具读取失败");
+        assert!(!error.contains(secret));
+    }
+
+    #[test]
+    fn capability_refresh_clears_error_after_full_success() {
+        let state = apply_capability_read(
+            CapabilityState::Loaded {
+                snapshot: CapabilitySnapshot {
+                    config: Some(test_config("config-old")),
+                    config_unsupported: false,
+                    tools: Some(vec![test_tool("tools-old")]),
+                    tools_unsupported: false,
+                },
+                refreshing: true,
+                error: Some("old error".into()),
+            },
+            Ok(test_config("config-new")),
+            Err(CapabilityRpcError::Unsupported),
+        );
+        let (snapshot, refreshing, error) = loaded_snapshot(&state);
+        assert_eq!(snapshot.config, Some(test_config("config-new")));
+        assert!(snapshot.tools.is_none());
+        assert!(snapshot.tools_unsupported);
+        assert!(!refreshing);
+        assert!(error.is_none());
     }
 
     fn launch_env(entries: &[(&str, &str)]) -> HashMap<OsString, OsString> {
