@@ -1,0 +1,56 @@
+.session-row-surface {
+  color: var(--cpui-foreground);
+}
+.session-row-surface .session-title {
+  color: var(--cpui-foreground);
+}
+.session-row-surface .session-state {
+  background: color-mix(in srgb, var(--cpui-muted) 55%, transparent);
+}
+.session-row-surface .session-state.running {
+  background: var(--cpui-accent);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--cpui-accent) 35%, transparent);
+}
+.session-row-surface .session-state.interrupted {
+  background: var(--cpui-warning);
+}
+.session-row-surface .session-state.failed {
+  background: var(--cpui-danger);
+}
+.session-row-surface .session-hidden-badge,
+.session-row-surface .session-archived-badge {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.session-row-surface .session-archived-badge {
+  border-color: color-mix(in srgb, var(--cpui-warning) 40%, transparent);
+  color: var(--cpui-warning);
+}
+.session-row-surface .session-failure-badge {
+  border: 1px solid color-mix(in srgb, var(--cpui-danger) 40%, transparent);
+  color: var(--cpui-danger);
+}
+.session-row-surface .session-queue-badge {
+  border: 1px solid color-mix(in srgb, var(--cpui-accent) 40%, transparent);
+  color: var(--cpui-accent);
+}
+.session-row-surface .session-queue-badge.has-paused {
+  border-color: color-mix(in srgb, var(--cpui-warning) 45%, transparent);
+  color: var(--cpui-warning);
+}
+.session-row-surface .session-approval-badge {
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 45%, transparent);
+  color: var(--cpui-warning);
+}
+.session-row-surface .session-completed-badge {
+  border: 1px solid color-mix(in srgb, var(--cpui-success) 42%, transparent);
+  color: var(--cpui-success);
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-row-surface,
+  .session-row-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
