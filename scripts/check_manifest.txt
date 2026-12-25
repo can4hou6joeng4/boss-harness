@@ -399,3 +399,4 @@ Verify ApprovalCard visual contract  scripts/check_approval_card_visual.py
 Verify PlanCard visual contract  scripts/check_plan_card_visual.py
 Verify ToolCatalog visual contract  scripts/check_tool_catalog_visual.py
 Verify MsgToolbar visual contract  scripts/check_msg_toolbar_visual.py
+Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py

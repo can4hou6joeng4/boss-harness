@@ -1,0 +1,30 @@
+.scroll-to-bottom-btn.scroll-bottom-surface {
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--cpui-background) 45%, transparent);
+}
+.scroll-to-bottom-btn.scroll-bottom-surface:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+  border-color: var(--cpui-border);
+}
+.scroll-to-bottom-btn.scroll-bottom-surface:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: 2px;
+}
+.scroll-to-bottom-btn.scroll-bottom-surface.has-unseen {
+  border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+}
+.scroll-bottom-surface .scroll-to-bottom-count {
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-bottom-surface,
+  .scroll-bottom-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
