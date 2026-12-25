@@ -1,0 +1,81 @@
+.workspace-template-grid-surface {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cpui-space-4, 15px);
+  margin-bottom: var(--cpui-space-6, 36px);
+}
+
+.workspace-template-grid-surface > button {
+  min-width: 0;
+  border: 1px solid var(--cpui-border, var(--border-color));
+  border-radius: var(--radius-xl, 12px);
+  background: var(--cpui-surface, var(--panel-bg));
+  color: var(--cpui-foreground, var(--text-main));
+  text-align: left;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  padding: var(--cpui-space-5, 18px);
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast, var(--transition-fast)), border-color var(--cpui-motion-fast, var(--transition-fast));
+}
+
+.workspace-template-grid-surface > button:hover {
+  background: var(--btn-ghost-hover, var(--cpui-background, transparent));
+  border-color: var(--cpui-ring, var(--accent-cyan));
+}
+
+.workspace-template-grid-surface > button:focus-visible {
+  outline: var(--cpui-focus-ring-width, 3px) solid var(--cpui-focus-ring-color, var(--cpui-ring, var(--accent-cyan)));
+  outline-offset: var(--cpui-focus-ring-offset, 2px);
+}
+
+.workspace-template-grid-surface .skill-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-lg, 8px);
+  background: var(--cpui-background, var(--panel-bg));
+  margin-bottom: var(--cpui-space-4, 15px);
+  color: var(--cpui-muted, var(--text-muted));
+}
+
+.workspace-template-grid-surface strong {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.workspace-template-grid-surface p {
+  color: var(--cpui-muted, var(--text-faint));
+  font-size: 11px;
+  line-height: 1.8;
+  margin: var(--cpui-space-2, 7px) 0 var(--cpui-space-4, 16px);
+  overflow-wrap: anywhere;
+}
+
+.workspace-template-grid-surface .skill-action {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--cpui-muted, var(--text-muted));
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 699px) {
+  .workspace-template-grid-surface {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-template-grid-surface > button {
+    padding: var(--cpui-space-4, 15px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-template-grid-surface > button {
+    transition-duration: 0.01ms;
+  }
+}

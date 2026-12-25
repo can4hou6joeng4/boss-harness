@@ -1,5 +1,7 @@
-## 0.2.0-rc.1496 - 2026-12-26
+## 0.2.0-rc.1497 - 2026-12-26
 
+- 招聘任务模板 CPUI 视觉切片（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：将技能与工具页的模板卡片抽取为纯展示 `WorkspaceTemplateGrid`，保留 `key`、`defaultPrompt`、草稿回调和现有文案；新增独立 `workspace-template-grid-surface` 样式作用域，使用 `--cpui-*` 令牌、键盘焦点环、窄窗单列、长文本换行和 reduced-motion 规则。
+- 页面样式接线与守卫：为工作区页面补充 scoped surface 样式，清理 `replica.css` 中模板专属旧规则，新增 `check_workspace_template_grid.py`（53 项结构、23 项行为）；候选号不代表已发布。
 - Composer dock notices CPUI 视觉切片（[Issue #5361](https://github.com/can4hou6joeng4/boss-harness/issues/5361)）：为归档提示、审批错误和消息编辑确认增加会话区 scoped surface，统一使用 `--cpui-*` 令牌、焦点可见样式、窄窗换行和减少动效规则；Composer 内部技能与队列提示保持原有作用域，避免共享 `.composer-notice` 选择器误伤。
 - 保留现有 `role="status"` / `role="alert"`、`data-message-edit-confirm`、恢复回调、焦点回退和消息编辑 busy 语义；新增 `check_composer_dock_notices_visual.py`，覆盖样式作用域、无障碍契约、硬编码颜色、外部资源及危险运行时能力。候选号不代表已发布。
 

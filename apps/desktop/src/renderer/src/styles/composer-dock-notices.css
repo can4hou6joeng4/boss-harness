@@ -96,7 +96,7 @@
   outline-offset: var(--cpui-focus-ring-offset);
 }
 
-.composer-dock-notices-surface .message-edit-confirm > button + button {
+.composer-dock-notices-surface > .message-edit-confirm > button + button {
   border-color: transparent;
   color: var(--cpui-muted);
 }
