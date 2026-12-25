@@ -14,8 +14,9 @@
 驾驶舱不再自带工具描述截断：`readCockpitTools()` 委托 `toolCatalog.ts` 的
 `toolSummaryOf()`，由后者按 600 个 Unicode 码点安全截断、清洗控制符并去掉
 `inputSchema` / `maxModelResultBytes` 等内部字段，同时拒绝重名与超过 256 项的
-清单。这里用 Node 执行真实 `readCockpitTools()`，核对 ASCII、emoji、混合码点、
-代理对边界、控制符清洗、内部字段不泄露与重名 / 超量拒绝。
+清单以及 `readOnly` / `requiresApproval` 冲突标记。这里用 Node 执行真实
+`readCockpitTools()`，核对 ASCII、emoji、混合码点、代理对边界、控制符清洗、
+内部字段不泄露、重名 / 超量拒绝与冲突标记 fail closed。
 驾驶舱的模型目录与文本助手也按 Unicode 码点计数：保留 300 码点模型上限与
 100 码点线路上限，避免合法 emoji 模型被按 UTF-16 码元丢弃。
 """
@@ -433,6 +434,9 @@ expectThrows("超量工具拒绝", () => readCockpitTools(Array.from({ length: 2
   requiresApproval: false,
 }))), "内核工具清单无法识别");
 expectThrows("非数组拒绝", () => readCockpitTools("tools"), "内核工具清单无法识别");
+expectThrows("冲突权限标记拒绝", () => readCockpitTools([
+  { name: "demo", description: "d", readOnly: true, requiresApproval: true },
+]), "内核工具清单包含冲突的权限标记");
 
 console.log(`PASS ${passed}`);
 """
@@ -471,7 +475,7 @@ console.log(`PASS ${passed}`);
 
 EXPECTED = 13
 SIZE_EXPECTED = 18
-TOOL_EXPECTED = 25
+TOOL_EXPECTED = 26
 MODEL_EXPECTED = 10
 
 

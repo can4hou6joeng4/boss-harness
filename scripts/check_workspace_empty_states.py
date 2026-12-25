@@ -572,7 +572,7 @@ def _tool_list_problems(text: str) -> list[str]:
         ('role="listitem"', "工具条目必须声明 listitem"),
         ("key={tool.name}", "工具条目必须以名称为稳定 key"),
         ("data-tool-name={tool.name}", "工具条目缺少名称标记"),
-        ('{tool.readOnly ? "只读" : tool.requiresApproval ? "逐次授权" : "可写"}', "工具权限徽标必须区分只读、逐次授权与可写"),
+        ('{tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"}', "工具权限徽标必须区分只读、逐次授权与可写"),
         ('{tool.executionMode === "sequential" ? "串行" : "并行"}', "工具执行模式必须区分串行与并行"),
         ("{tool.description}", "工具描述必须以文本渲染"),
     ):
@@ -688,7 +688,7 @@ def _check_behaviors() -> int:
         '{hasTools && <div role="list" aria-label="已连接工具" className="connected-tools-list">\n'
         '{tools.map(tool => <article role="listitem" key={tool.name} data-tool-name={tool.name} className="connected-tools-card">\n'
         '<div className="connected-tools-card-head"><strong className="connected-tools-name">{tool.name}</strong>'
-        '<span className={`connected-tools-badge ${tool.readOnly ? "connected-tools-badge--readonly" : "connected-tools-badge--guarded"}`}>{tool.readOnly ? "只读" : tool.requiresApproval ? "逐次授权" : "可写"}</span></div>\n'
+        '<span className={`connected-tools-badge ${tool.requiresApproval || !tool.readOnly ? "connected-tools-badge--guarded" : "connected-tools-badge--readonly"}`}>{tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"}</span></div>\n'
         '{tool.description && <p className="connected-tools-description">{tool.description}</p>}\n'
         '{tool.executionMode && <div className="connected-tools-mode"><span className="connected-tools-badge">{tool.executionMode === "sequential" ? "串行" : "并行"}</span></div>}\n'
         '</article>)}\n'
@@ -785,8 +785,8 @@ def _check_behaviors() -> int:
         "工具重试按钮进入播报区")
     checked += _expect_detected(
         _tool_list_problems(tool_sample.replace(
-            '{tool.readOnly ? "只读" : tool.requiresApproval ? "逐次授权" : "可写"}',
-            '{tool.readOnly ? "只读" : "需要授权"}')),
+            '{tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"}',
+            '{tool.requiresApproval ? "需要授权" : tool.readOnly ? "只读" : "可写"}')),
         "工具权限徽标未区分逐次授权")
     checked += _expect_detected(
         _tool_list_problems(tool_sample.replace(' role="list" aria-label="已连接工具"', ' role="list"')),

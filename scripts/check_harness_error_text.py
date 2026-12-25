@@ -29,14 +29,15 @@ FRAGMENTS = (
     "function sliceCodePoints(text: string, limit: number): string {",
     'return Array.from(text).slice(0, limit).join("");',
     "export function harnessErrorText(error: unknown): string {",
+    r"const UNSAFE_ERROR_TEXT = /[\p{Cc}\p{Cf}]/gu;",
     'const raw = typeof value?.message === "string" && value.message.trim() ? value.message : "";',
     'const stripped = raw ? stripIpcErrorWrapper(raw) : "";',
     "const message = raw",
     "? (codePointLength(stripped) > HARNESS_ERROR_TEXT_LIMIT ? sliceCodePoints(stripped, HARNESS_ERROR_TEXT_LIMIT) : stripped)",
     ': "无法读取本地内核响应";',
     'if (value?.rpcError === true && typeof value.code === "number") {',
-    'return `${message}（内核 ${value.code}${typeof data?.code === "string" ? ` / ${data.code}` : ""}）`;',
-    "return message;",
+    'return `${message}（内核 ${value.code}${typeof data?.code === "string" ? ` / ${data.code}` : ""}）`.replace(UNSAFE_ERROR_TEXT, " ");',
+    'return message.replace(UNSAFE_ERROR_TEXT, " ");',
 )
 
 NODE_SCRIPT = r"""
@@ -71,6 +72,8 @@ const result = {
     harnessErrorText({ message: "ab" + E.repeat(299) }),
     harnessErrorText({ message: "a".repeat(299) + E.repeat(10) }),
     harnessErrorText({ message: "a".repeat(301) }),
+    harnessErrorText(new Error("line\nbreak\tend")),
+    harnessErrorText({ message: "before\u202Eafter\u200Bhidden" }),
   ],
   wrappers: [
     harnessErrorText(new Error(wrapped("boom"))),
@@ -94,6 +97,7 @@ const result = {
     harnessErrorText({ rpcError: true, code: -32000, message: "   ", data: { code: "BAD" } }),
     harnessErrorText({ rpcError: true, code: -32000, message: E.repeat(301), data: { code: "BAD" } }),
     harnessErrorText({ rpcError: true, code: -32000, message: rpcWrapped(E.repeat(200)), data: { code: "BAD" } }),
+    harnessErrorText({ rpcError: true, code: -32000, message: "bad\u202Emessage", data: { code: "B\u200BAD" } }),
   ],
   shapes: [
     [emoji301.isWellFormed(), emoji301.length, [...emoji301].length],
@@ -123,6 +127,8 @@ EXPECTED = {
         "ab" + EMOJI * 298,
         "a" * 299 + EMOJI,
         "a" * 300,
+        "line break end",
+        "before after hidden",
     ),
     "wrappers": (
         "boom",
@@ -146,6 +152,7 @@ EXPECTED = {
         f"{FALLBACK}（内核 -32000 / BAD）",
         f"{EMOJI * 300}（内核 -32000 / BAD）",
         f"{EMOJI * 200}（内核 -32000 / BAD）",
+        "bad message（内核 -32000 / B AD）",
     ),
     "shapes": (
         [True, 600, 300],
@@ -252,8 +259,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_harness_error_text.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_harness_error_text.py")
-    if "共 18 项结构、44 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_harness_error_text.py 检查 18 项结构、44 项行为")
+    if "共 19 项结构、47 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_harness_error_text.py 检查 19 项结构、47 项行为")
     return 2
 
 

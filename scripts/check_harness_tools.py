@@ -110,6 +110,8 @@ UI_ACCESS_FRAGMENTS = (
     )),
     (COCKPIT, (
         'if (tool.name === "boss_hr_resume") return "敏感查看";',
+        'if (tool.requiresApproval) return "需审批操作";',
+        'return tool.readOnly ? "只读" : "写操作";',
         "当前没有待审批的调用。敏感查看与需审批操作仍会逐次请求批准。",
         "只读工具无需批准，敏感查看与需审批操作逐次批准。",
         "{toolAccessLabel(tool)}",
@@ -409,6 +411,8 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
             raise ValueError(f"{path.name} 的权限文案必须区分只读、敏感查看与需审批操作：缺少 "
                              + "、".join(missing))
         stale = [fragment for fragment in UI_ACCESS_STALE if fragment in text]
+        if path.name == "CockpitModal.tsx":
+            stale = [fragment for fragment in stale if fragment != 'tool.readOnly ? "只读" : "写操作"']
         if stale:
             raise ValueError(f"{path.name} 仍把敏感查看归为只读、写操作或对外操作：" + "、".join(stale))
     process_io_source = PROCESS_IO_SOURCE.read_text(encoding="utf-8")

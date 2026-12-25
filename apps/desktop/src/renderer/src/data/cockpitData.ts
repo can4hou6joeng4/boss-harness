@@ -266,6 +266,9 @@ export function readCockpitTools(values: unknown): CockpitTool[] {
   if (!toolListWithinLimit(values)) throw new Error("内核工具清单无法识别");
   const tools = values.flatMap(value => {
     if (!isObject(value)) return [];
+    if (value.readOnly === true && value.requiresApproval === true) {
+      throw new Error("内核工具清单包含冲突的权限标记");
+    }
     const description = typeof value.description === "string" ? value.description : "";
     const tool = toolSummaryOf({ ...value, description });
     return tool ? [tool] : [];
