@@ -1,7 +1,7 @@
 ## 0.2.0-rc.1517 - 2026-12-25
 
 - 重构标题栏、导航栏与侧栏壳层 CPUI 纯视觉（[Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175)）：仅新增作用域样式与检查守卫，保持壳层 DOM、ARIA、事件、焦点和窄窗抽屉行为不变。
-- 验证：`npm run typecheck`、`npm run build`、`check_shell_chrome_visual.py`、`check_narrow_sidebar.py`、`check_window_chrome.py`、`python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt`（382 项）通过；候选版本为 `0.2.0-rc.1517` / `0.2.0rc1517`，不代表已发布。
+- 验证：`npm run typecheck`、`npm run build`、`check_shell_chrome_visual.py`、`check_narrow_sidebar.py`、`check_window_chrome.py`、`python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt`（383 项）通过；候选版本为 `0.2.0-rc.1517` / `0.2.0rc1517`，不代表已发布。
 
 ## 0.2.0-rc.1516 - 2026-12-25
 
