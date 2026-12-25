@@ -1,3 +1,8 @@
+## 0.2.0-rc.1517 - 2026-12-25
+
+- 重构标题栏、导航栏与侧栏壳层 CPUI 纯视觉（[Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175)）：仅新增作用域样式与检查守卫，保持壳层 DOM、ARIA、事件、焦点和窄窗抽屉行为不变。
+- 验证：`npm run typecheck`、`npm run build`、`check_shell_chrome_visual.py`、`check_narrow_sidebar.py`、`check_window_chrome.py`、`python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt`（382 项）通过；候选版本为 `0.2.0-rc.1517` / `0.2.0rc1517`，不代表已发布。
+
 ## 0.2.0-rc.1516 - 2026-12-25
 
 - 重构首页建议卡 CPUI 纯视觉（[Issue #5173](https://github.com/can4hou6joeng4/boss-harness/issues/5173)）：`apps/desktop/src/renderer/src/shell/HomeView.tsx` 仅新增独立覆盖样式导入，四条建议的顺序、图标、标题、说明、`prompt`、`key={item.title}`、`onClick={() => applySuggestion(item.prompt)}` 与 `item.icon size={18}` 保持不变，保留 3 个 `useState`、3 个 `useRef`、3 个 `useEffect`、0 个 `useLayoutEffect`，以及建议填充确认、`withDraftText` 草稿合并、`suggestionFillIntent`、草稿忙碌保护、三条确认条（`role="alert"`、`disabled={draftBusy}`、`data-home-*` 标记）、`homeConfirm` 优先级、`useInlineConfirmFocus` 焦点回退与发送接线。新增 `apps/desktop/src/renderer/src/styles/home-starter-prompts.css`，以 `.home-screen[data-screen-label="新聊天"] .starter-prompts` 作用域覆盖四列网格、卡片表面、图标 chip、标题 / 说明、hover / active / focus-visible 与 `prefers-reduced-motion` 减少动效；保留 1399 / 1199 / 899 / 699px 与 `max-height: 680px` 断点：宽窗四列、1199px 及以下两列、899px 及以下与低高度隐藏说明并切换紧凑横向卡片、699px 及以下单列；暂不修改 `replica.css`，保留旧 `.starter-prompts` 规则作为覆盖基线。新增 `scripts/check_home_starter_prompts_visual.py` 并接入 `scripts/check_manifest.txt`、`docs/TECHNICAL_REFERENCE.md` 与 `docs/DESKTOP_GUIDE.md` 视觉语言说明，固定纯视觉边界、作用域样式、语义令牌、深浅主题对比度与响应式约束，并用反向变异守卫禁止新增模块依赖、外部或内联资源与危险 DOM / 网络 / 存储 / 定时 API（98 项结构、60 项行为）。
