@@ -1,0 +1,92 @@
+.sidechat-surface {
+  color: var(--cpui-foreground);
+}
+.sidechat-surface .sidechat-header-surface {
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+.sidechat-surface .sidechat-header-surface .titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--cpui-control-height-sm);
+  min-height: var(--cpui-control-height-sm);
+  color: var(--cpui-muted);
+  border-radius: var(--radius-sm);
+}
+.sidechat-surface .sidechat-header-surface .titlebar-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.sidechat-surface .sidechat-messages-surface {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--cpui-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+}
+.sidechat-surface .sidechat-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.sidechat-surface .sidechat-notice {
+  margin: 0;
+  color: var(--cpui-warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.sidechat-surface .sidechat-composer-surface {
+  padding: var(--cpui-space-2);
+  border-top: 1px solid var(--cpui-border);
+  display: flex;
+  gap: var(--cpui-space-2);
+}
+.sidechat-surface .sidechat-composer-surface input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px var(--cpui-space-2);
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--cpui-motion-fast);
+}
+.sidechat-surface .sidechat-composer-surface input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-focus-ring-color);
+}
+.sidechat-surface .sidechat-composer-surface .send-arrow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: var(--radius-sm);
+}
+.sidechat-surface .sidechat-composer-surface .send-arrow-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .sidechat-surface .sidechat-messages-surface {
+    padding: var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidechat-surface,
+  .sidechat-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

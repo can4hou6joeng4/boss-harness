@@ -80,7 +80,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 关闭与中止 | [`check_shutdown.py`](#check_shutdownpy)、[`check_termination.py`](#check_terminationpy)、[`check_client_close.py`](#check_client_closepy)、[`check_approval_stop.py`](#check_approval_stoppy)、[`check_quit_close.py`](#check_quit_closepy)、[`check_runtime_capacity.py`](#check_runtime_capacitypy)、[`check_bridge_lifecycle.py`](#check_bridge_lifecyclepy) |
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
-| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_queue_input_dialog_visual.py`](#check_queue_input_dialog_visualpy)、[`check_navigation_dialogs_visual.py`](#check_navigation_dialogs_visualpy)、[`check_tool_result_details_visual.py`](#check_tool_result_details_visualpy)、[`check_branch_dialog_visual.py`](#check_branch_dialog_visualpy)、[`check_diff_review_visual.py`](#check_diff_review_visualpy)、[`check_skill_dialogs_visual.py`](#check_skill_dialogs_visualpy)、[`check_small_dialogs_visual.py`](#check_small_dialogs_visualpy) |
+| 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_queue_input_dialog_visual.py`](#check_queue_input_dialog_visualpy)、[`check_navigation_dialogs_visual.py`](#check_navigation_dialogs_visualpy)、[`check_tool_result_details_visual.py`](#check_tool_result_details_visualpy)、[`check_branch_dialog_visual.py`](#check_branch_dialog_visualpy)、[`check_diff_review_visual.py`](#check_diff_review_visualpy)、[`check_skill_dialogs_visual.py`](#check_skill_dialogs_visualpy)、[`check_small_dialogs_visual.py`](#check_small_dialogs_visualpy)、[`check_sidechat_visual.py`](#check_sidechat_visualpy) |
 
 ### `check_versions.py`
 
@@ -1071,6 +1071,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_small_dialogs_visual.py`
 
 `scripts/check_small_dialogs_visual.py` 核对重置示例变更、键盘快捷键与会话回溯弹窗的 CPUI 作用域样式与既有交互契约：保留重置确认回调、平台快捷键标签解析、回溯目标固定标记、单选选中态与确认回调、空列表提示与禁用条件；样式限定 `.revert-confirm-surface`、`.shortcuts-surface` 与 `.rewind-overlay-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、IPC/RPC/网络调用与把会话数据写入新属性。共 27 项结构、12 项行为。
+
+### `check_sidechat_visual.py`
+
+`scripts/check_sidechat_visual.py` 核对快速提问浮窗的 CPUI 作用域样式与既有提交、焦点和提示契约：保留发送焦点回执、提交禁用与 `data-side-chat-send` 回执标记、长度上限与连接状态播报、输入法候选保护与预览示例标注；样式限定 `.sidechat-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、IPC/RPC/网络调用。共 19 项结构、11 项行为。
 
 ### `check_motion_preferences.py`
 
