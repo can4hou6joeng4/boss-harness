@@ -1,0 +1,131 @@
+/* 主输入区 CPUI scoped 视觉：全部规则限定在 .composer-cpui-surface 内，
+   只消费 --cpui-* 与共享圆角令牌，不改写 data-* 契约与焦点行为。 */
+.composer-cpui-surface {
+  border-color: var(--cpui-border);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast);
+}
+.composer-cpui-surface:focus-within {
+  border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+}
+.composer-cpui-surface > textarea {
+  color: var(--cpui-foreground);
+}
+.composer-cpui-surface > textarea::placeholder {
+  color: var(--cpui-muted);
+}
+.composer-cpui-surface .composer-queue-mode button {
+  min-height: var(--cpui-control-height-sm);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  color: var(--cpui-muted);
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.composer-cpui-surface .composer-queue-mode button[aria-pressed="true"] {
+  color: var(--cpui-foreground);
+  background: color-mix(in srgb, var(--cpui-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--cpui-accent) 40%, var(--cpui-border));
+}
+.composer-cpui-surface .composer-queue-mode button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.composer-cpui-surface .composer-icon {
+  color: var(--cpui-muted);
+  border-radius: var(--radius-lg);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.composer-cpui-surface .composer-icon:hover {
+  background: color-mix(in srgb, var(--cpui-accent) 10%, transparent);
+  color: var(--cpui-foreground);
+}
+.composer-cpui-surface .composer-icon:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.composer-cpui-surface .permission-button,
+.composer-cpui-surface .composer-model {
+  color: var(--cpui-muted);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.composer-cpui-surface .permission-button:hover,
+.composer-cpui-surface .composer-model:hover {
+  background: color-mix(in srgb, var(--cpui-accent) 10%, transparent);
+  color: var(--cpui-foreground);
+}
+.composer-cpui-surface .permission-button.full-access {
+  color: var(--cpui-warning);
+}
+.composer-cpui-surface .permission-button:focus-visible,
+.composer-cpui-surface .composer-model:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.composer-cpui-surface .composer-submit {
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+  transition: opacity var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.composer-cpui-surface .composer-submit:hover {
+  opacity: .88;
+}
+.composer-cpui-surface .composer-submit:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.composer-cpui-surface .composer-stop {
+  color: var(--cpui-muted);
+  border: 1px solid var(--cpui-border);
+  transition: color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.composer-cpui-surface .composer-stop:hover {
+  color: var(--cpui-warning);
+  border-color: var(--cpui-warning);
+}
+.composer-cpui-surface .composer-stop:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.composer-cpui-surface .composer-skill-chip {
+  background: color-mix(in srgb, var(--cpui-surface) 70%, transparent);
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.composer-cpui-surface .composer-skill-chip.is-stale {
+  color: var(--cpui-warning);
+  border-color: color-mix(in srgb, var(--cpui-warning) 40%, var(--cpui-border));
+}
+.composer-cpui-surface .composer-skill-chip button {
+  color: var(--cpui-muted);
+}
+.composer-cpui-surface .attachment-chip {
+  color: var(--cpui-foreground);
+}
+.composer-cpui-surface .attachment-chip small {
+  color: var(--cpui-muted);
+}
+.composer-cpui-surface .composer-notice {
+  color: var(--cpui-warning);
+}
+.composer-cpui-surface .composer-notice-actions {
+  color: var(--cpui-warning);
+}
+@media (max-width: 640px) {
+  .composer-cpui-surface .composer-controls {
+    flex-wrap: wrap;
+  }
+  .composer-cpui-surface .composer-model {
+    max-width: 140px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-cpui-surface,
+  .composer-cpui-surface .composer-queue-mode button,
+  .composer-cpui-surface .composer-icon,
+  .composer-cpui-surface .permission-button,
+  .composer-cpui-surface .composer-model,
+  .composer-cpui-surface .composer-submit,
+  .composer-cpui-surface .composer-stop {
+    transition: none;
+  }
+}
