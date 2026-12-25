@@ -9,6 +9,7 @@ import {
   IconDiffFiles,
   IconTerminal,
 } from "./Icons";
+import "../styles/slash-menu.css";
 
 export interface SlashCommandItem {
   id: string;
@@ -163,7 +164,7 @@ export const SlashCommandList: React.FC<SlashCommandListProps> = ({
   const filtered = filterSlashCommands(search);
 
   return (
-    <div ref={containerRef} className="popup-command-menu">
+    <div ref={containerRef} className="popup-command-menu slash-menu-surface">
       <div className="popup-command-header">
         <span>快捷指令 · 按 Enter 选取</span>
       </div>

@@ -1,0 +1,97 @@
+.slash-menu-surface {
+  background: var(--cpui-surface);
+  border-color: var(--cpui-border);
+}
+.slash-menu-surface .popup-command-header {
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--cpui-border);
+  text-transform: uppercase;
+  letter-spacing: .5px;
+}
+.slash-menu-surface .popup-command-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--cpui-space-1);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.slash-menu-surface .popup-command-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px var(--cpui-space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast);
+}
+.slash-menu-surface .popup-command-item:hover,
+.slash-menu-surface .popup-command-item.selected {
+  background: var(--btn-ghost-hover);
+}
+.slash-menu-surface .popup-command-left {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+}
+.slash-menu-surface .popup-command-icon {
+  display: flex;
+  flex: none;
+  color: var(--cpui-muted);
+}
+.slash-menu-surface .popup-command-item.selected .popup-command-icon {
+  color: var(--cpui-foreground);
+}
+.slash-menu-surface .popup-command-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+}
+.slash-menu-surface .popup-command-name {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.slash-menu-surface .popup-command-label {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slash-menu-surface .popup-command-desc {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slash-menu-surface .popup-command-empty {
+  padding: var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  text-align: center;
+}
+@media (max-width: 640px) {
+  .slash-menu-surface {
+    left: var(--cpui-space-2);
+    right: var(--cpui-space-2);
+  }
+  .slash-menu-surface .popup-command-desc {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slash-menu-surface,
+  .slash-menu-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
