@@ -4,6 +4,7 @@ import type { PlatformLoginAction, PlatformLoginStatus } from "@boss-harness/pro
 import { IconCheck, IconChevronRight, IconClose, IconLock } from "../components/Icons";
 import { harnessErrorText } from "../data/harnessBridge";
 import { loginPanelScope } from "../data/platformLoginState";
+import "../styles/login-browser-surface.css";
 
 export function LoginBrowserPanel({ status, threadId, expanded, onToggleExpanded, onClose, onRetry }: {
   status?: PlatformLoginStatus; threadId: string; expanded: boolean; onToggleExpanded: () => void; onClose: () => void; onRetry: () => void;
@@ -76,7 +77,7 @@ export function LoginBrowserPanel({ status, threadId, expanded, onToggleExpanded
   const cancelled = status?.state === "cancelled";
   const footer = status?.state === "saving" ? "正在验证账号…" : status?.browser?.loading ? "页面加载中…"
     : connected ? "账号连接已完成" : failed ? "登录未完成" : cancelled ? "登录已取消" : "内置浏览器";
-  return <aside className="login-browser-panel" aria-label="当前会话的内置浏览器">
+  return <aside className="login-browser-panel login-browser-surface" aria-label="当前会话的内置浏览器">
     <header className="login-browser-tabs"><span className="login-browser-tab"><span className="login-browser-favicon" aria-hidden="true">B</span>BOSS 直聘<span className="login-browser-tab-dot" /></span><div className="login-browser-window-actions"><button type="button" className="titlebar-btn" aria-label={expanded ? "恢复浏览器分栏" : "展开浏览器"} title={expanded ? "恢复分栏" : "展开浏览器"} onClick={onToggleExpanded}><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d={expanded ? "M3 8h5V3M17 12h-5v5M8 8 3 3m9 9 5 5" : "M3 8V3h5M17 12v5h-5M3 3l5 5m9 9-5-5"} /></svg></button><button type="button" className="titlebar-btn" onClick={onClose} aria-label="收起浏览器，返回会话" title="收起浏览器，返回会话"><IconClose size={15} /></button></div></header>
     <div className="login-browser-toolbar">
       <button type="button" className="titlebar-btn" aria-label="浏览器后退" disabled={!status?.browser?.canGoBack || status.state !== "waiting"} onClick={() => control("back")}><IconChevronRight size={15} className="rotate-back" /></button>
