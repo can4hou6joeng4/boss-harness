@@ -39,7 +39,8 @@ export function ConnectedToolsSection({ tools, state, error = "", preview = fals
     heading.current?.focus();
   }, [state, tools.length]);
 
-  const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));
+  const loading = state === "loading";
+  const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty" || loading));
   const hasTools = tools.length > 0;
   const status = state === "loading"
     ? "正在读取工具清单…"
@@ -50,6 +51,15 @@ export function ConnectedToolsSection({ tools, state, error = "", preview = fals
         : state === "unavailable"
           ? preview ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。" : "连接尚未就绪，暂时无法读取工具清单。"
           : hasTools ? "" : "工具清单为空。";
+  const politeStatus = state === "error" ? "" : status;
+  const assertiveStatus = state === "error" ? status : "";
+  const statusClass = `connected-tools-status${hasTools ? " connected-tools-status--with-tools" : ""}`;
+
+  const triggerRefresh = () => {
+    if (loading || restoreFocus.current !== null) return;
+    restoreFocus.current = "wait";
+    onRefresh?.();
+  };
 
   const setHeading = (node: HTMLHeadingElement | null) => {
     heading.current = node;
@@ -57,7 +67,7 @@ export function ConnectedToolsSection({ tools, state, error = "", preview = fals
     else if (headingRef) headingRef.current = node;
   };
 
-  return <section aria-labelledby="connected-tools-heading" data-connected-tools-section>
+  return <section aria-labelledby="connected-tools-heading" aria-busy={loading || undefined} data-connected-tools-section>
     <div className="connected-tools-head">
       <h2
         id="connected-tools-heading"
@@ -71,20 +81,29 @@ export function ConnectedToolsSection({ tools, state, error = "", preview = fals
         type="button"
         className="subtle-button"
         aria-label="重新读取工具清单"
+        aria-busy={loading || undefined}
         data-tool-catalog-refresh
         ref={refresh}
-        onClick={() => { restoreFocus.current = "wait"; onRefresh?.(); }}
+        disabled={loading}
+        onClick={triggerRefresh}
       >
-        重新读取
+        {loading ? "正在读取…" : "重新读取"}
       </button>}
     </div>
-    {status && <p
-      role={state === "error" ? "alert" : "status"}
-      aria-live={state === "error" ? "assertive" : "polite"}
+    <p
+      role="status"
+      aria-live="polite"
       aria-atomic="true"
       data-tool-catalog-state={state}
-      className={`connected-tools-status${hasTools ? " connected-tools-status--with-tools" : ""}`}
-    >{status}</p>}
+      className={`${statusClass}${politeStatus ? "" : " connected-tools-status--empty"}`}
+    >{politeStatus}</p>
+    <p
+      role="alert"
+      aria-live="assertive"
+      aria-atomic="true"
+      data-tool-catalog-alert
+      className={`${statusClass} connected-tools-status--error${assertiveStatus ? "" : " connected-tools-status--empty"}`}
+    >{assertiveStatus}</p>
     {hasTools && <div role="list" aria-label="已连接工具" className="connected-tools-list">
       {tools.map(tool => <article
         role="listitem"

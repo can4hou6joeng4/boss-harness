@@ -28,8 +28,19 @@
   padding: 0;
 }
 
-.connected-tools-status[data-tool-catalog-state="error"] {
+.connected-tools-status--empty {
+  margin: 0;
+  padding: 0;
+}
+
+.connected-tools-status[data-tool-catalog-state="error"],
+.connected-tools-status--error {
   color: var(--accent-error);
+}
+
+.connected-tools-head .subtle-button:disabled {
+  opacity: .45;
+  cursor: wait;
 }
 
 .connected-tools-list {
