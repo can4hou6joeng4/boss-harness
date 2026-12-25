@@ -1,4 +1,6 @@
-## 0.2.0-rc.1494 - 2026-12-24
+## 0.2.0-rc.1495 - 2026-12-24
+
+- DiffCard CPUI 变更统计卡片（[Issue #5195](https://github.com/can4hou6joeng4/boss-harness/issues/5195)）：为聊天中的文件变更统计卡片引入限定作用域的 `diff-card.css`，使用 CPUI surface、card、list、focus 和 motion 令牌；保留文件数、增删统计、文件名列表、手动展开/收起、Tooltip、ARIA、撤销和查看变更回调，不新增 IPC、数据、审批、登录或工具权限逻辑。新增 `scripts/check_diff_card_visual.py`，覆盖 26 项结构、12 项行为与危险 DOM/资源/路径反向检查。验证：`check_diff_card_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
 - RightPanel CPUI 摘要 surface（[Issue #5192](https://github.com/can4hou6joeng4/boss-harness/issues/5192)）：为右侧项目摘要增加限定作用域的 surface/card/list 视觉样式，使用 `--cpui-*` 令牌统一层级、间距、焦点环和来源展开状态；保留最新 `diffSummary`、工具名去重、Popover、ARIA、回调、无摘要禁用和现有响应式断点，不新增 IPC、审批、登录或工具权限逻辑。新增 `scripts/check_right_panel_visual.py`，覆盖 24 项结构、8 项行为与敏感字段/危险 CSS 反向检查。验证：RightPanel/summary 状态 guards、`check_right_panel_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 

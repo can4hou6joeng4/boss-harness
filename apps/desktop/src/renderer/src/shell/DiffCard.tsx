@@ -3,6 +3,7 @@ import { formatCount } from "@boss-harness/shared";
 import { IconDiffFiles, IconUndo, IconChevronDown } from "../components/Icons";
 import { Tooltip } from "../components/Tooltip";
 import type { DiffFile } from "../data/mockData";
+import "../styles/diff-card.css";
 
 interface DiffCardProps {
   fileCount: number;
