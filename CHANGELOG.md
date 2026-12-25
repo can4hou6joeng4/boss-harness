@@ -1,3 +1,7 @@
+## 0.2.0-rc.1521 - 2026-12-25
+
+- TitleBar（标题栏）CPUI 视觉（[Issue #5308](https://github.com/can4hou6joeng4/boss-harness/issues/5308)）：为窗口标题栏增加限定作用域的 `titlebar.css`，使用 CPUI background、border、muted、foreground 令牌统一栏底色、按钮悬停 / 激活、会话标题与分隔线视觉；组件仅新增 CSS 导入并在 `<header>` 追加作用域类，交通灯条件挂载、侧栏 / 浏览器 / 摘要面板开关按压语义、聊天选项菜单语义与快捷键标签全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_titlebar_visual.py`，覆盖 7 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查；窗口装饰仍由 `check_window_chrome.py` 把关。验证：`check_titlebar_visual.py`、`check_window_chrome.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1520 - 2026-12-25
 
 - SessionRow（侧栏会话行）CPUI 视觉（[Issue #5306](https://github.com/can4hou6joeng4/boss-harness/issues/5306)）：为侧栏会话行增加限定作用域的 `session-row.css`，使用 CPUI foreground、muted、accent、warning、danger、success 令牌统一状态点、隐藏 / 归档 / 新完成 / 待审批 / 队列 / 异常徽标视觉；组件仅新增 CSS 导入并在会话按钮追加作用域类，当前会话标记、状态点分支、徽标千分位、暂停分支与焦点恢复选择器全部保持原样，徽标类名匹配面不扩大，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_session_row_visual.py`，覆盖 6 项结构、12 项行为与危险 DOM/资源/IPC 增量反向检查；侧栏焦点仍由 `check_sidebar_session_focus.py`、队列徽标仍由 `check_queue_badge.py` 把关。验证：`check_session_row_visual.py`、`check_sidebar_session_focus.py`、`check_queue_badge.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
