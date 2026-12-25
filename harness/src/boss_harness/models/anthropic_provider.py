@@ -733,6 +733,27 @@ class AnthropicProvider:
                                 raise ValueError("内容块增量与块类型不一致")
                         if index in tool_argument_buffers:
                             closed_tool_blocks.add(index)
+                    elif kind == "error":
+                        # SSE 200 流内的 error 事件（overloaded_error、执行中断等）：
+                        # 交给 _status_retryable 按 errors.py 权威分类判定瞬时性，
+                        # 与 OpenAI 线路的流内错误处理对称；error_info 保留 provider 诊断。
+                        nested = getattr(event, "error", None)
+                        source = event if nested is None else {"error": nested}
+                        error_info = private_error_info(anthropic_error_info(
+                            source, source="stream_error", status_code=200))
+                        self._last_error_retryable = _status_retryable(error_info, 200)
+                        self._last_error_retry_after = retry_after_seconds(event)
+                        message = getattr(nested if nested is not None else event, "message", None)
+                        message = message if isinstance(message, str) and message else "模型流返回错误"
+                        label = (error_info.provider_code
+                                 if error_info is not None and error_info.provider_code else "error")
+                        yield StreamEvent(
+                            type="error",
+                            reason="error",
+                            error=self._redact(f"接口错误 {label}：{message}"),
+                            error_info=error_info,
+                        )
+                        return
                 if not saw_message_stop:
                     raise ValueError("模型流未正常结束")
                 if not saw_message_start:
