@@ -2,6 +2,7 @@ import React from "react";
 import { IconClock, IconCheck, IconClose } from "./Icons";
 import { retryRemainingSeconds, type ModelRetryStatus } from "../data/modelRetry";
 import { useLocalNow } from "../data/useLocalNow";
+import "../styles/notices.css";
 
 /** 会话区的模型自动重试状态条；只读观测，不提供重发入口。 */
 export const ModelRetryNotice: React.FC<{ status: ModelRetryStatus; onDismiss?: () => void }> = ({ status, onDismiss }) => {
@@ -22,7 +23,7 @@ export const ModelRetryNotice: React.FC<{ status: ModelRetryStatus; onDismiss?: 
     title = `自动重试未能恢复（已尝试 ${status.attempt} 次）`;
     detail = status.finalError ?? status.errorMessage;
   }
-  return <div className={`model-retry-notice ${status.phase}`} data-retry-phase={status.phase}>
+  return <div className={`model-retry-notice retry-notice-surface ${status.phase}`} data-retry-phase={status.phase}>
     <span className="model-retry-icon" aria-hidden="true">
       {status.phase === "recovered" ? <IconCheck size={13} /> : status.phase === "waiting" ? <IconClock size={13} /> : <IconClose size={13} />}
     </span>
