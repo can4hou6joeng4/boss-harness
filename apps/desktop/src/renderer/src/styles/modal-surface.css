@@ -1,0 +1,68 @@
+/* 弹窗基座的 CPUI 视觉层：只改呈现，不改焦点、栈、键盘与遮罩行为。 */
+.modal-surface-backdrop {
+  background: color-mix(in srgb, var(--cpui-scrim) 62%, transparent);
+  backdrop-filter: blur(6px);
+  padding: var(--cpui-space-6);
+  animation: modal-surface-enter var(--cpui-motion-fast);
+}
+.modal-surface-backdrop .surface-dialog {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-popup);
+}
+.modal-surface-backdrop .surface-heading {
+  padding: var(--cpui-space-5) var(--cpui-space-5) var(--cpui-space-3);
+  gap: var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.modal-surface-backdrop .surface-heading h2 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--cpui-foreground);
+}
+.modal-surface-backdrop .surface-heading .titlebar-btn {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border-radius: var(--radius-md);
+  color: var(--cpui-muted);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.modal-surface-backdrop .surface-heading .titlebar-btn:hover:not(:disabled) {
+  background: var(--cpui-selection);
+  color: var(--cpui-foreground);
+}
+.modal-surface-backdrop .surface-heading .titlebar-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.modal-surface-backdrop .surface-heading .titlebar-btn:disabled {
+  color: var(--cpui-muted);
+  opacity: 0.5;
+}
+@keyframes modal-surface-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (max-width: 640px) {
+  .modal-surface-backdrop {
+    padding: var(--cpui-space-3);
+  }
+  .modal-surface-backdrop .surface-heading {
+    padding: var(--cpui-space-4) var(--cpui-space-4) var(--cpui-space-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-surface-backdrop {
+    animation: none;
+  }
+  .modal-surface-backdrop .surface-heading .titlebar-btn {
+    transition: none;
+  }
+}

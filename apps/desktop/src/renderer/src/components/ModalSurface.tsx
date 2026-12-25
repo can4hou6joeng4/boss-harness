@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { IconClose } from "./Icons";
 import { pickFocusTarget, modalReturnTarget, modalTriggerUsable, modalTriggerSource, shouldRepairModalFocus } from "../data/modalFocus";
 import { isTopModal, popModal, pushModal } from "../data/modalStack";
+import "../styles/modal-surface.css";
 export function ModalSurface({ title, onClose, children, className = "", closeDisabled = false, returnFocus }: { title: string; onClose: () => void; children: ReactNode; className?: string; closeDisabled?: boolean; /** 原触发元素已随菜单或列表项卸载时的回退焦点目标。 */ returnFocus?: () => HTMLElement | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -79,7 +80,7 @@ export function ModalSurface({ title, onClose, children, className = "", closeDi
       });
     };
   }, []);
-  return createPortal(<div className="surface-backdrop" ref={backdropRef} onMouseDown={e => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}>
+  return createPortal(<div className="surface-backdrop modal-surface-backdrop" ref={backdropRef} onMouseDown={e => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}>
     <div className={`surface-dialog ${className}`} ref={ref} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
       <div className="surface-heading"><h2>{title}</h2><button className="titlebar-btn" onClick={onClose} disabled={closeDisabled} aria-label="关闭"><IconClose size={18} /></button></div>
       {children}

@@ -1,3 +1,7 @@
+## 0.2.0-rc.1510 - 2026-12-25
+
+- ModalSurface（弹窗基座）CPUI 视觉（[Issue #5264](https://github.com/can4hou6joeng4/boss-harness/issues/5264)）：为所有复用弹窗基座的界面增加限定作用域的 `modal-surface.css`，使用 CPUI scrim、surface、border、focus 与 motion 令牌统一遮罩、面板、标题行与关闭按钮视觉；保留 `role="dialog" aria-modal` 语义、首次聚焦顺序与 Tab 循环边界、Escape 关闭与输入法放行、浮层栈登记与顶层判定、`inert` 背景裁决、遮罩点击关闭短路、关闭按钮禁用态与触发元素焦点回执，不新增 IPC、RPC、网络、存储、凭据或审批逻辑。新增 `scripts/check_modal_surface_visual.py`，覆盖 11 项结构、16 项行为与危险 DOM / 资源反向检查。验证：`check_modal_surface_visual.py`、`check_modal_focus.py`、`check_modal_stack.py`、`check_branch_target_a11y.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1509 - 2026-12-25
 
 - MarkdownSurface（智能体 Markdown 排版）CPUI 视觉（[Issue #5248](https://github.com/can4hou6joeng4/boss-harness/issues/5248)）：为聊天中的智能体 Markdown 排版增加限定作用域的 `markdown-surface.css`，使用 CPUI surface、border、focus 与 motion 令牌统一正文、引用、列表、行内代码、行内链接、引文药丸与代码块视觉；保留 `EXTERNAL_SCHEMES` 外链白名单、`externalTarget` 接线、代码块复制回执与全部解析逻辑，不新增 IPC、RPC、网络、存储、凭据、审批逻辑，不在 CSS 中重写链接目标。新增 `scripts/check_markdown_surface_visual.py`，覆盖 17 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_markdown_surface_visual.py`、`check_desktop_security.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
