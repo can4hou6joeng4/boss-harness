@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { IconHistory, IconFolder, IconSearch, IconPlus, IconSparkles, IconChevronRight, IconTerminal, IconClose } from "../components/Icons";
+import { IconHistory, IconFolder, IconSearch, IconPlus, IconTerminal, IconClose } from "../components/Icons";
 import { ModalSurface } from "../components/ModalSurface";
 import { STRATEGY_DOMAINS, type ProjectFolder, type SessionItem, type MessageItem } from "../data/mockData";
 import { sessionRows } from "../data/sessionRows";
@@ -12,6 +12,7 @@ import { WorkspaceSkills } from "../components/WorkspaceSkills";
 import type { WorkspaceSkillDialog } from "../components/WorkspaceSkillDialogs";
 import { WorkspaceInstructionsSection } from "../components/WorkspaceInstructionsSection";
 import { ConnectedToolsSection } from "../components/ConnectedToolsSection";
+import { WorkspaceTemplateGrid } from "../components/WorkspaceTemplateGrid";
 import { EmptyState, PageHeader, RecentSessionRow } from "../components/WorkspacePrimitives";
 import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, formatSourceQueriedAt, shortLibraryId } from "../data/libraryFiles";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
@@ -108,5 +109,5 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
       </div></ModalSurface>}
     </div>;
   }
-  return <div className="workspace-page" data-screen-label="技能与工具"><PageHeader title="技能与工具" description="组合基础能力，推进你的招聘任务。" /><WorkspaceSkills skills={skills} state={skillCatalogState} error={skillCatalogError} readable={skillsReadable} root={skillRoot} userRoot={skillUserRoot} creatable={skillsCreatable} writable={skillsWritable} deletable={skillsDeletable} problems={skillProblems} skillsTruncated={skillSkillsTruncated} problemsTruncated={skillProblemsTruncated} candidatesTruncated={skillCandidatesTruncated} onUseSkill={onUseSkill} preview={preview} onRefresh={onRefreshSkills} onOpenDialog={onOpenSkillDialog} mutationNotice={skillMutationNotice} mutationRevision={skillMutationRevision} focusSkillId={focusSkillId} onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} savedSkill={savedSkill} /><WorkspaceInstructionsSection editable={workspaceInstructionsEditable} connected={harnessUp} preview={preview} onDirtyChange={onInstructionsDirty} onSavingChange={onInstructionsSaving} /><h2 className="page-section-title">招聘任务模板</h2><div className="skill-grid">{STRATEGY_DOMAINS.map(domain => <button key={domain.id} onClick={() => onDraft(domain.defaultPrompt)}><span className="skill-icon"><IconSparkles size={23} /></span><strong>{domain.name}</strong><p>{domain.desc}</p><span className="skill-action">在新聊天中使用<IconChevronRight size={12} /></span></button>)}</div><ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} /></div>;
+  return <div className="workspace-page" data-screen-label="技能与工具"><PageHeader title="技能与工具" description="组合基础能力，推进你的招聘任务。" /><WorkspaceSkills skills={skills} state={skillCatalogState} error={skillCatalogError} readable={skillsReadable} root={skillRoot} userRoot={skillUserRoot} creatable={skillsCreatable} writable={skillsWritable} deletable={skillsDeletable} problems={skillProblems} skillsTruncated={skillSkillsTruncated} problemsTruncated={skillProblemsTruncated} candidatesTruncated={skillCandidatesTruncated} onUseSkill={onUseSkill} preview={preview} onRefresh={onRefreshSkills} onOpenDialog={onOpenSkillDialog} mutationNotice={skillMutationNotice} mutationRevision={skillMutationRevision} focusSkillId={focusSkillId} onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} savedSkill={savedSkill} /><WorkspaceInstructionsSection editable={workspaceInstructionsEditable} connected={harnessUp} preview={preview} onDirtyChange={onInstructionsDirty} onSavingChange={onInstructionsSaving} /><h2 className="page-section-title">招聘任务模板</h2><WorkspaceTemplateGrid templates={STRATEGY_DOMAINS} onDraft={onDraft} /><ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} /></div>;
 }

@@ -1,0 +1,59 @@
+.skill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+  margin-bottom: 36px;
+}
+
+.skill-grid>button {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-main);
+  text-align: left;
+  overflow: hidden;
+  padding: 18px;
+  cursor: pointer;
+}
+
+.skill-grid>button:hover {
+  background: var(--btn-ghost-hover);
+}
+
+.skill-grid .skill-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--panel-bg);
+  margin-bottom: 15px;
+  color: var(--text-muted);
+}
+
+.skill-grid strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.skill-grid p {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.8;
+  margin: 7px 0 16px;
+}
+
+.skill-grid .skill-action {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+@media (max-width: 699px) {
+  .skill-grid {
+    grid-template-columns: 1fr;
+  }
+}
