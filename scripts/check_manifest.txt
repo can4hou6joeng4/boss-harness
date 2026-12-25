@@ -380,3 +380,4 @@ Verify RightPanel visual contract  scripts/check_right_panel_visual.py
 Verify DiffCard visual contract  scripts/check_diff_card_visual.py
 Verify WorkspaceInstructions visual contract  scripts/check_workspace_instructions_visual.py
 Verify QueueInputDialog visual contract  scripts/check_queue_input_dialog_visual.py
+Verify NavigationRail dialogs visual contract  scripts/check_navigation_dialogs_visual.py
