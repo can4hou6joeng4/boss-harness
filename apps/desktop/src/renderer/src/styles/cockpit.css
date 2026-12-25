@@ -1,0 +1,220 @@
+.cockpit-surface .cockpit-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  background: color-mix(in srgb, var(--cpui-background) 12%, transparent);
+  border-bottom: 1px solid var(--cpui-border);
+  overflow-x: auto;
+}
+.cockpit-surface .cockpit-tab-btn {
+  position: relative;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 0;
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--cpui-motion-fast);
+}
+.cockpit-surface .cockpit-tab-btn.active {
+  color: var(--cpui-foreground);
+  font-weight: 600;
+}
+.cockpit-surface .cockpit-tab-btn.active::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: var(--cpui-space-3);
+  right: var(--cpui-space-3);
+  height: 2px;
+  background: var(--cpui-accent);
+}
+.cockpit-surface .cockpit-tab-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(-1 * var(--cpui-focus-ring-offset));
+}
+.cockpit-surface .cockpit-refresh {
+  flex: none;
+  padding: 5px var(--cpui-space-2);
+  min-height: var(--cpui-control-height-sm);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.cockpit-surface .cockpit-refresh:hover:not(:disabled) {
+  color: var(--cpui-foreground);
+  background: var(--btn-ghost-hover);
+}
+.cockpit-surface .cockpit-refresh:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.cockpit-surface .cockpit-refresh:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.cockpit-surface .cockpit-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--cpui-space-4);
+  color: var(--cpui-foreground);
+}
+.cockpit-surface .cockpit-panel:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-radius: var(--radius-sm);
+}
+.cockpit-surface .cockpit-notice {
+  margin: 0 0 var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.cockpit-surface .cockpit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cpui-space-3);
+}
+.cockpit-surface .cockpit-card {
+  min-width: 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-surface);
+}
+.cockpit-surface .cockpit-card h3 {
+  margin: 0 0 var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cockpit-surface .cockpit-subheading {
+  margin: var(--cpui-space-2) 0 var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+.cockpit-surface .cockpit-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+}
+.cockpit-surface .cockpit-fact {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--cpui-space-3);
+  font-size: 12px;
+}
+.cockpit-surface .cockpit-fact-label {
+  flex: none;
+  color: var(--cpui-muted);
+}
+.cockpit-surface .cockpit-fact-value {
+  min-width: 0;
+  text-align: right;
+  color: var(--cpui-foreground);
+  overflow-wrap: anywhere;
+}
+.cockpit-surface .cockpit-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-3);
+}
+.cockpit-surface .cockpit-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+}
+.cockpit-surface .cockpit-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--cpui-background) 6%, transparent);
+}
+.cockpit-surface .cockpit-row-attention {
+  border-color: var(--cpui-warning);
+}
+.cockpit-surface .cockpit-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cockpit-surface .cockpit-row-title {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cockpit-surface .cockpit-row-sub {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.cockpit-surface .cockpit-row-alert-text {
+  color: var(--cpui-warning);
+}
+.cockpit-surface .cockpit-row-actions {
+  display: flex;
+  margin-top: 3px;
+}
+.cockpit-surface .cockpit-badges {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--cpui-space-1);
+  max-width: 45%;
+}
+.cockpit-surface .cockpit-badge {
+  padding: 2px var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: 999px;
+  color: var(--cpui-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.cockpit-surface .cockpit-badge-warn {
+  color: var(--cpui-warning);
+  border-color: var(--cpui-warning);
+}
+.cockpit-surface .cockpit-empty {
+  margin: var(--cpui-space-1) 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.cockpit-surface .cockpit-error {
+  margin: var(--cpui-space-1) 0;
+  color: var(--cpui-warning);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .cockpit-surface .cockpit-grid {
+    grid-template-columns: 1fr;
+  }
+  .cockpit-surface .cockpit-body {
+    padding: var(--cpui-space-3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-surface,
+  .cockpit-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}
