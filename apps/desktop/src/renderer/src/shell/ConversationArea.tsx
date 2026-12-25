@@ -10,6 +10,7 @@ import { QueuePanel } from "./QueuePanel";
 import { ApprovalDeadline } from "../components/ApprovalDeadline";
 import { ModelRetryNotice } from "../components/ModelRetryNotice";
 import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/BranchSummaryNotice";
+import "../styles/thread-sub-surface.css";
 import { QuestionCard } from "../components/QuestionCard";
 import type { ModelRetryStatus } from "../data/modelRetry";
 import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
@@ -846,7 +847,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   };
 
   return (
-    <div className="thread-workspace">
+    <div className="thread-workspace thread-sub-surface">
       {/* 极简顶栏（ThreadHeaderBar） */}
       <div className="thread-header-bar">
         <div className="thread-header-title" title={firstUserMsg || "会话详情"}>
@@ -880,7 +881,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
         </div>
       </div>
 
-      {currentContinuationCheck && <section className="turn-continuation-notice" aria-label="中断回合续接状态">
+      {currentContinuationCheck && <section className="turn-continuation-notice continuation-surface" aria-label="中断回合续接状态">
         <div className="turn-continuation-heading"><strong>此回合已中断</strong><span>来源回合 {currentContinuationCheck.sourceTurnId}</span></div>
         <p className="turn-continuation-warning">续接会再次发起模型请求；若上次请求结果未能确认，可能重复调用并产生额外费用。</p>
         {currentContinuationCheck.response?.warning && <p>{currentContinuationCheck.response.warning}</p>}
@@ -902,7 +903,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
         </button>}
       </section>}
 
-      {findOpen && <div className="thread-find-bar" role="search" aria-label="在当前聊天中查找">
+      {findOpen && <div className="thread-find-bar find-surface" role="search" aria-label="在当前聊天中查找">
         <IconSearch size={15} />
         <input ref={findInputRef} aria-label="在当前聊天中查找" placeholder="在当前聊天中查找…" value={findQuery}
           onChange={event => { setFindQuery(event.target.value); resetFindCursor(); }}
