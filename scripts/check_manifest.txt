@@ -388,3 +388,4 @@ Verify SkillDialogs visual contract  scripts/check_skill_dialogs_visual.py
 Verify SmallDialogs visual contract  scripts/check_small_dialogs_visual.py
 Verify SideChatModal visual contract  scripts/check_sidechat_visual.py
 Verify ContextEditDialog visual contract  scripts/check_context_edit_dialog_visual.py
+Verify ExportDialog visual contract  scripts/check_export_dialog_visual.py
