@@ -1,0 +1,106 @@
+.export-dialog .context-panel-owner {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.export-dialog .context-panel-owner code {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.export-dialog .context-panel-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.export-dialog .context-panel-source {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.export-dialog .export-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  margin: 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-surface) 55%, transparent);
+}
+.export-dialog .export-options legend {
+  margin-bottom: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.export-dialog .branch-summary-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  transition: color var(--cpui-motion-fast);
+}
+.export-dialog .branch-summary-option input {
+  flex: none;
+}
+.export-dialog .branch-summary-option input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.export-dialog .context-panel-warning {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 40%, var(--cpui-border));
+  border-radius: var(--radius-sm);
+  color: var(--cpui-warning);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.export-dialog .export-risk {
+  border-color: color-mix(in srgb, var(--cpui-danger) 40%, var(--cpui-border));
+}
+.export-dialog .export-risk strong {
+  color: var(--cpui-danger);
+}
+.export-dialog .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--cpui-space-2);
+}
+.export-dialog .dialog-actions button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+}
+.export-dialog .dialog-actions button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.export-dialog .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .export-dialog .export-options {
+    padding: var(--cpui-space-2);
+  }
+  .export-dialog .dialog-actions {
+    justify-content: stretch;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .export-dialog,
+  .export-dialog * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

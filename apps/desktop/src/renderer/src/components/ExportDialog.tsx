@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionExportSaveRequest, SessionExportSaveResult } from "@boss-harness/protocol";
 import { formatCount } from "@boss-harness/shared";
 import { ModalSurface } from "./ModalSurface";
+import "../styles/export-dialog.css";
 import { harnessErrorText } from "../data/harnessBridge";
 import { useClipboardCopy } from "../data/clipboardCopy";
 import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } from "../data/attemptToken";

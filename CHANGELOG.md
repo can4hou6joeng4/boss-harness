@@ -1,3 +1,7 @@
+## 0.2.0-rc.1506 - 2026-12-25
+
+- ExportDialog（导出会话弹窗）CPUI 视觉（[Issue #5221](https://github.com/can4hou6joeng4/boss-harness/issues/5221)）：为导出会话弹窗增加限定作用域的 `export-dialog.css`，使用 CPUI surface、border、focus 与 motion 令牌统一导出范围与格式选项组、风险提示、状态播报与操作按钮；保留导出保存焦点回执、明文包含与风险确认链路、`data-export-*` 回执标记、脱敏说明、内核拒绝兜底与关闭锁定，不新增 IPC、RPC、网络、存储、凭据、审批或导出写操作逻辑，组件 JSX 仅新增一个样式导入。新增 `scripts/check_export_dialog_visual.py`，覆盖 17 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_export_dialog_visual.py`、`check_export_dialog.py`、`check_export_save_focus.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1505 - 2026-12-25
 
 - ContextEditDialog（上下文编辑弹窗）CPUI 视觉（[Issue #5215](https://github.com/can4hou6joeng4/boss-harness/issues/5215)）：为上下文编辑弹窗增加限定作用域的 `context-edit-dialog.css`，使用 CPUI surface、border、focus 与 motion 令牌统一状态区、原文对照、替换文本与操作按钮；保留动作焦点回执、乐观并发摘要、未保存关闭确认、草稿码点计数、状态与错误播报及忙碌禁用，不新增 IPC、RPC、网络、存储、凭据、审批或上下文写操作逻辑。新增 `scripts/check_context_edit_dialog_visual.py`，覆盖 20 项结构、12 项行为与危险 DOM/资源反向检查。验证：`check_context_edit_dialog_visual.py`、`check_context_edit_focus.py`、`check_format_count.py`、`check_context_edit_state.py`、`check_context_edit_drafts.py`、`check_context_edit.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
