@@ -1,3 +1,7 @@
+## 0.2.0-rc.1519 - 2026-12-25
+
+- ThreadEmpty（会话空态与加载态）CPUI 视觉（[Issue #5304](https://github.com/can4hou6joeng4/boss-harness/issues/5304)）：为会话区空态与加载态增加限定作用域的 `thread-empty.css`，使用 CPUI muted、foreground、accent 令牌统一图标、标题与说明文案视觉；组件仅新增 CSS 导入并在两个空态容器节点追加作用域类，加载态优先分支、「读取完成前不会把会话显示为空」文案、空态引导文案与运行中不显示空态全部保持原样，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_thread_empty_visual.py`，覆盖 8 项结构、9 项行为与危险 DOM/资源/IPC 增量反向检查。验证：`check_thread_empty_visual.py`、`check_deleted_thread_state.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1518 - 2026-12-25
 
 - ScrollBottom（悬浮回到底部按钮）CPUI 视觉（[Issue #5302](https://github.com/can4hou6joeng4/boss-harness/issues/5302)）：为会话区悬浮「回到底部」按钮增加限定作用域的 `scroll-bottom.css`，使用 CPUI surface、border、muted、foreground、accent 与 focus 令牌统一按钮底色、悬停、未读徽标与键盘焦点描边视觉；组件仅新增 CSS 导入并在按钮类名追加作用域类，未读计数分支、千分位标签、无障碍名与未读同步、滚动行为回调与条件挂载全部保持原样，图标按钮类名匹配面不扩大，不新增 IPC、RPC、网络、存储、凭据、审批逻辑。新增 `scripts/check_scroll_bottom_visual.py`，覆盖 7 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查；图标按钮无障碍仍由 `check_tooltip_accessibility.py` 把关。验证：`check_scroll_bottom_visual.py`、`check_scroll_motion.py`、`check_tooltip_accessibility.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。

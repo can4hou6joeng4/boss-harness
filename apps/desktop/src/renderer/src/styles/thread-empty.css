@@ -1,0 +1,25 @@
+.thread-empty-surface {
+  color: var(--cpui-muted);
+}
+.thread-empty-surface > svg {
+  color: var(--cpui-accent);
+}
+.thread-empty-surface p {
+  color: var(--cpui-foreground);
+}
+.thread-empty-surface span {
+  color: var(--cpui-muted);
+}
+@media (max-width: 640px) {
+  .thread-empty-surface {
+    padding: var(--cpui-space-5);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thread-empty-surface,
+  .thread-empty-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
