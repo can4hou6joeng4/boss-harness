@@ -5,9 +5,10 @@ import type {
   RuntimeResourceWaiter,
   RuntimeResourcesReadResponse,
 } from "@boss-harness/protocol";
-import { formatCount, formatDurationMs, safeSlice } from "@boss-harness/shared";
+import { formatCount, formatDurationMs } from "@boss-harness/shared";
 import type { QueuePage } from "./queueMapping";
 import { labeledValue } from "./taskCheck";
+import { toolListWithinLimit, toolSummaryOf, uniqueToolNames } from "./toolCatalog";
 
 /** 驾驶舱只展示内核已声明或有持久记录的事实；字段缺失时保留为 undefined，由界面显示「未提供」。 */
 export interface CockpitConfig {
@@ -264,19 +265,13 @@ export function readCockpitResources(value: unknown): RuntimeResourcesReadRespon
 
 /** 工具清单逐项校验；非法条目丢弃并保留其余可展示项。 */
 export function readCockpitTools(values: unknown): CockpitTool[] {
-  if (!Array.isArray(values)) throw new Error("内核工具清单无法识别");
-  return values.flatMap(value => {
-    if (!isObject(value)) return [];
-    const name = text(value.name, 200);
-    // 描述超长时截断并标记省略，避免把半句话当成完整规则；预算内原样保留。
-    const rawDescription = typeof value.description === "string" ? value.description : "";
-    const description = rawDescription.length > 600 ? `${safeSlice(rawDescription, 600)}…` : rawDescription;
-    const readOnly = boolean(value.readOnly);
-    const requiresApproval = boolean(value.requiresApproval);
-    const executionMode = value.executionMode === "sequential" || value.executionMode === "parallel" ? value.executionMode : undefined;
-    if (!name || readOnly === undefined || requiresApproval === undefined) return [];
-    return [{ name, description, readOnly, requiresApproval, ...(executionMode ? { executionMode } : {}) }];
+  if (!toolListWithinLimit(values)) throw new Error("内核工具清单无法识别");
+  const tools = values.flatMap(value => {
+    const tool = toolSummaryOf(value);
+    return tool ? [tool] : [];
   });
+  if (!uniqueToolNames(tools)) throw new Error("内核工具清单包含重复工具");
+  return tools;
 }
 
 /** 模型目录逐项校验；非法条目丢弃，不在界面展示无法核对的线路。 */

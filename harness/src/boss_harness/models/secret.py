@@ -38,13 +38,19 @@ from urllib.parse import quote
 #: 出现空格与转义引号；裸值接受 6 个以上的 token68 / base64 字符（含 `+` / `/` / `=` 与
 #: `~`）并保留 `%` 编码，避免把普通正文当成凭据，也避免在 base64 凭据的 `+` 处提前截断、
 #: 只抹掉前缀而把其余片段留在日志里。
+#:
+#: RFC 9110 的 auth-scheme 是 token（`1*tchar`），字符集为
+#: ``!#$%&'*+-.^_`|~`` 与 ASCII 字母数字；因此 `Custom.Scheme`、`SigV4+AWS.1` 等合法
+#: scheme 也必须识别并保留 scheme 本身。嵌套 JSON 字符串只做有界解码，敏感键的值按原
+#: 转义层级重新编码，既保持外层 JSON 合法，也不会无界展开深层输入。
+_AUTH_TOKEN_CHARS = r"A-Za-z0-9!#$%&'*+\-.^_`|~"
 _PATTERNS = (
     re.compile(
         r"(?i)(?<![A-Za-z0-9_])(bearer|basic)\s+[A-Za-z0-9._\-+/=~]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)(digest|token)\s+[^\n]+"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)(\s*:\s*)"
-        r"(?!(?i:bearer|basic|digest|token)(?![A-Za-z0-9_-]))"
-        r"([A-Za-z][A-Za-z0-9_-]*)\s+[^\n]{6,}"
+        r"(?!(?i:bearer|basic|digest|token)(?![" + _AUTH_TOKEN_CHARS + r"]))"
+        r"([A-Za-z][" + _AUTH_TOKEN_CHARS + r"]*)\s+[^\n]{6,}"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
         r"(\")((?:[^\"\\\n]|\\.)*)\"(?=[ \t]*(?:[,}\]\)]|$|\n))"
         r"|(?<![A-Za-z0-9_])(authorization|proxy-authorization)([\"']?\s*[:=]\s*)"
@@ -122,6 +128,21 @@ _PATTERNS = (
 )
 
 _REDACTED = "<redacted>"
+_ASSIGNMENT_KEY = re.compile(
+    r"(?i)(?<![A-Za-z0-9])"
+    r"(?:jsessionid|phpsessid|account[_-]?key|shared[_-]?access[_-]?key"
+    r"|subscription[_-]?key|functions[_-]?key|session[_-]?id"
+    r"|signature(?:[_-]?256)?|sig|connect\.sid"
+    r"|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|client[_-]?secret"
+    r"|api[_-]?secret|app[_-]?secret|consumer[_-]?secret"
+    r"|secret[_-]?access[_-]?key|(?:access|secret|private)[_-]?key(?:[_-]?id)?"
+    r"|token|secret|password|passwd|passphrase|credentials?)"
+    r"(?![A-Za-z0-9_])"
+)
+_MAX_JSON_REDACT_DEPTH = 8
+_MAX_JSON_REDACT_LAYERS = 4
+_MAX_JSON_REDACT_NODES = 2048
+_MAX_JSON_REDACT_CHARS = 262144
 
 
 class Secret:
@@ -185,6 +206,123 @@ def _redact_cookie_header(match: re.Match[str]) -> str:
     return f"{match.group(1)}{match.group(2)}{quote}{_REDACTED}{quote}"
 
 
+def _json_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
+    """按位置应用互不重叠的替换，保留其余字符与空白。"""
+    if not edits:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement in sorted(edits, key=lambda item: item[0]):
+        if start < cursor:
+            continue
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def _redact_json_text(text: str, *, depth: int = 0) -> tuple[str, int]:
+    """有界扫描 JSON / 嵌套 JSON 字符串，只替换足够长的敏感键字符串值。"""
+    if not text or depth > _MAX_JSON_REDACT_DEPTH or len(text) > _MAX_JSON_REDACT_CHARS:
+        return text, 0
+    decoder = json.JSONDecoder()
+    position = 0
+    backslashes = 0
+    nodes = 0
+    edits: list[tuple[int, int, str]] = []
+    count = 0
+    while position < len(text):
+        char = text[position]
+        if char == "\\":
+            backslashes += 1
+            position += 1
+            continue
+        if char == '"' and backslashes % 2 == 0:
+            try:
+                value, string_end = decoder.raw_decode(text, position)
+            except (ValueError, RecursionError):
+                backslashes = 0
+                position += 1
+                continue
+            if isinstance(value, str):
+                next_position = string_end
+                while next_position < len(text) and text[next_position] in " \t\r\n":
+                    next_position += 1
+                if next_position < len(text) and text[next_position] == ":":
+                    probe = next_position + 1
+                    while probe < len(text) and text[probe] in " \t\r\n":
+                        probe += 1
+                    if probe < len(text) and text[probe] == '"':
+                        try:
+                            secret_value, value_end = decoder.raw_decode(text, probe)
+                        except (ValueError, RecursionError):
+                            secret_value = None
+                            value_end = probe
+                        if (isinstance(secret_value, str)
+                                and _ASSIGNMENT_KEY.fullmatch(value) is not None
+                                and len(secret_value) >= 6):
+                            edits.append((
+                                probe,
+                                value_end,
+                                json.dumps(_REDACTED, ensure_ascii=False),
+                            ))
+                            count += 1
+                            backslashes = 0
+                            position = value_end
+                            continue
+                if "{" in value or "[" in value:
+                    transformed, nested = _redact_json_text(
+                        value, depth=depth + 1)
+                    if nested:
+                        edits.append((
+                            position,
+                            string_end,
+                            json.dumps(transformed, ensure_ascii=False),
+                        ))
+                        count += nested
+                position = string_end
+                backslashes = 0
+                continue
+            backslashes = 0
+            position += 1
+            continue
+        backslashes = 0
+        if char in "{[":
+            nodes += 1
+            if nodes > _MAX_JSON_REDACT_NODES:
+                return _json_edits(text, edits), count
+        position += 1
+    return _json_edits(text, edits), count
+
+
+def _redact_nested_json(text: str) -> str:
+    """有界处理 JSON 文本及其被转义在字符串里的嵌套 JSON 凭据。"""
+    if not text or len(text) > _MAX_JSON_REDACT_CHARS:
+        return text
+    transformed, count = _redact_json_text(text)
+    if count:
+        return transformed
+    if '"' not in text and '\\"' not in text and '\\u0022' not in text.lower():
+        return transformed
+    decoded = text
+    for layer in range(1, _MAX_JSON_REDACT_LAYERS + 1):
+        try:
+            decoded = json.loads('"' + decoded + '"')
+        except (ValueError, RecursionError):
+            break
+        if not isinstance(decoded, str):
+            break
+        nested, nested_count = _redact_json_text(decoded, depth=layer)
+        if nested_count:
+            for _ in range(layer):
+                nested = json.dumps(nested, ensure_ascii=False)[1:-1]
+            return nested
+        if '\\"' not in decoded and '\\u0022' not in decoded.lower():
+            break
+    return transformed
+
+
 def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     """抹掉文本里的凭据。
 
@@ -212,4 +350,4 @@ def redact_secrets(text: str, extra: tuple[str, ...] = ()) -> str:
     out = _PATTERNS[2].sub(_redact_assignment, out)
     out = _PATTERNS[3].sub(_redact_cookie_header, out)
     out = _PATTERNS[4].sub(lambda match: f"{match.group(1)}{_REDACTED}@", out)
-    return out
+    return _redact_nested_json(out)

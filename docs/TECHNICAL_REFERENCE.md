@@ -1314,7 +1314,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_tool_catalog_focus.py`
 
-`scripts/check_tool_catalog_focus.py` 核对重新读取工具清单结束后的键盘焦点：「技能与工具」页的「已连接工具」区域在读取失败或内核未声明工具时提供「重新读取」按钮，点击后状态进入「正在读取工具清单…」，按钮随提示一起移除，焦点从按钮退回页面根部；读取成功加载出工具时按钮不再出现，仍然失败或仍为空时按钮恢复可点击，焦点都不会回来。`WorkspacePages.tsx` 在点击时记录回执，等 `toolCatalogState` 真正进入 `loading`、再回到终态后结算：按钮恢复可用时把焦点交回「重新读取」；成功加载出工具时把焦点交给带 `tabIndex={-1}` 的「已连接工具」标题，便于继续浏览刷新后的列表；用户已移到别处时不抢占。`toolCatalogFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、重新读取按钮、用户已移开、目标不存在与组合。共 28 项结构、6 项行为。
+`scripts/check_tool_catalog_focus.py` 核对重新读取工具清单结束后的键盘焦点：「技能与工具」页的「已连接工具」区域由 `ConnectedToolsSection` 组件渲染，在读取失败或内核未声明工具时提供「重新读取」按钮，点击后状态进入「正在读取工具清单…」，按钮随提示一起移除，焦点从按钮退回页面根部；读取成功加载出工具时按钮不再出现，仍然失败或仍为空时按钮恢复可点击，焦点都不会回来。组件在点击时记录回执，等 `state` 真正进入 `loading`、再回到终态后结算：按钮恢复可用时把焦点交回「重新读取」；成功加载出工具时把焦点交给带 `tabIndex={-1}` 的「已连接工具」标题，便于继续浏览刷新后的列表；用户已移到别处时不抢占。`toolCatalogFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、重新读取按钮、用户已移开、目标不存在与组合。共 25 项结构、6 项行为。
 
 ### `check_retry_dismiss_focus.py`
 
@@ -1511,7 +1511,7 @@ CI 的 Source build 在安装项目依赖前逐个运行同一组脚本。Python
 
 ### `check_tool_catalog.py`
 
-`scripts/check_tool_catalog.py` 核对 `tool/list` 条目与重名：非对象 / 数组返回 `null`；名称非空且不超过 200 字符；描述必须为字符串（允许空串）；两个布尔标记必填；`inputSchema` 必须为非数组对象并浅拷贝；`maxModelResultBytes` 可选非负安全整数；`executionMode` 只接受 `sequential` 与 `parallel`；多余字段不进入结果；`uniqueToolNames` 按精确名称判重、空清单为 `true`、不做修剪。行为侧用 Node 直接加载真实模块执行 32 个用例。共 21 项结构、32 项行为。
+`scripts/check_tool_catalog.py` 核对 `tool/list` 条目收敛为 `ToolSummary` 与重名：非对象 / 数组返回 `null`；名称必须匹配 `[A-Za-z0-9_-]{1,64}`；描述经控制字符清洗与空白折叠后截断到 600 码点（允许空串）；两个布尔标记必填；`inputSchema` 存在性由 `requireInputSchema` 控制，存在时必须为非数组对象；`maxModelResultBytes` 可选非负安全整数；`executionMode` 只接受 `sequential` 与 `parallel`；多余字段不进入结果；`toolListWithinLimit` 限制清单不超过 256 项；`uniqueToolNames` 按精确名称判重、空清单为 `true`、不做修剪。行为侧用 Node 直接加载真实模块执行 40 个用例。共 27 项结构、40 项行为。
 
 ### `check_notification_test.py`
 
