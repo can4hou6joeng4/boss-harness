@@ -4722,6 +4722,7 @@ impl App for NativeApp {
                     {
                         continue;
                     }
+                    self.queue_add_request_id = self.queue_add_request_id.wrapping_add(1);
                     self.composer.sending = false;
                     match result {
                         Ok(addition) => {
