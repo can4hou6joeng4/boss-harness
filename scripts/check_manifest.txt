@@ -406,3 +406,4 @@ Verify TitleBar visual contract  scripts/check_titlebar_visual.py
 Verify LibraryGrid visual contract  scripts/check_library_grid_visual.py
 Verify PageChrome visual contract  scripts/check_page_chrome_visual.py
 Verify ToolResultInline visual contract  scripts/check_tool_result_inline_visual.py
+Verify AppToast visual contract  scripts/check_app_toast_visual.py
