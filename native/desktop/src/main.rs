@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 mod capability;
 mod queue;
 mod skills;
+mod stream;
 mod turn;
 
 use capability::{
@@ -23,6 +24,7 @@ use capability::{
 use queue::{
     QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
 };
+use stream::{StreamDelta, StreamState};
 use turn::{
     TurnState, TurnStatus, TurnStatusEvent, accepts_turn_event_where, apply_turn_status,
     enqueue_turn_event, parse_turn_status_notification,
@@ -420,6 +422,10 @@ enum UiEvent {
         generation: u64,
         event: TurnStatusEvent,
     },
+    StreamDelta {
+        generation: u64,
+        delta: StreamDelta,
+    },
     QueueList {
         generation: u64,
         thread_id: String,
@@ -465,6 +471,8 @@ struct HarnessProcess {
     queue_refresh_pending: bool,
     watched_queue_request_id: u64,
     pending_queue_event: Option<UiEvent>,
+    stream_state: StreamState,
+    stream_events: VecDeque<StreamDelta>,
 }
 
 #[derive(Debug)]
@@ -877,6 +885,8 @@ impl HarnessProcess {
             queue_refresh_pending: false,
             watched_queue_request_id: 0,
             pending_queue_event: None,
+            stream_state: StreamState::default(),
+            stream_events: VecDeque::new(),
         };
         let stdin = process
             .child
@@ -1117,6 +1127,22 @@ impl HarnessProcess {
                     ) {
                         if let Some(event) = parse_turn_status_notification(&frame) {
                             enqueue_turn_event(&mut self.turn_events, event);
+                        }
+                    }
+                    if matches!(method, Some("agentMessage/delta" | "item/completed")) {
+                        if let Some(delta) = self.stream_state.apply_notification(&frame) {
+                            enqueue_stream_delta(&mut self.stream_events, delta);
+                        }
+                    }
+                    if method == Some("thread/deleted") || method == Some("thread/archived") {
+                        if let Some(thread_id) = frame
+                            .get("params")
+                            .and_then(Value::as_object)
+                            .and_then(|params| params.get("threadId"))
+                            .and_then(Value::as_str)
+                            .filter(|value| valid_display_text(value, 200, false))
+                        {
+                            self.stream_state.remove_thread(&thread_id);
                         }
                     }
                 }
@@ -1595,23 +1621,31 @@ fn is_thread_notification(frame: &Value) -> Result<bool, String> {
             | "turn/completed"
             | "session/error"
             | "queue/updated"
+            | "item/started"
+            | "agentMessage/delta"
+            | "item/completed"
     );
     let turn_notification = matches!(
         method,
         "turn/started" | "turn/completed" | "thread/updated" | "session/error"
     );
     let queue_notification = method == "queue/updated";
+    let stream_notification = matches!(
+        method,
+        "item/started" | "agentMessage/delta" | "item/completed"
+    );
     if recognized
         && frame
             .get("params")
             .is_some_and(|params| !params.is_object())
         && !turn_notification
         && !queue_notification
+        && !stream_notification
     {
         return Err("Harness 返回无效 JSON-RPC 通知参数".into());
     }
     Ok(recognized
-        && ((!turn_notification && !queue_notification)
+        && ((!turn_notification && !queue_notification && !stream_notification)
             || frame.get("params").is_some_and(Value::is_object)))
 }
 
@@ -1675,6 +1709,9 @@ fn read_frames(
                             | "thread/updated"
                             | "session/error"
                             | "queue/updated"
+                            | "item/started"
+                            | "agentMessage/delta"
+                            | "item/completed"
                     )
                 ) && (frame.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
                     || frame.get("id").is_some()
@@ -1752,6 +1789,45 @@ fn forward_turn_events(
             Ok(()) => {}
             Err(mpsc::TrySendError::Full(UiEvent::TurnStatus { event, .. })) => {
                 process.turn_events.push_front(event);
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+                break;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err("原生 UI 事件通道已关闭".into());
+            }
+            Err(mpsc::TrySendError::Full(_)) => unreachable!(),
+        }
+    }
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+    Ok(())
+}
+
+fn enqueue_stream_delta(events: &mut VecDeque<StreamDelta>, delta: StreamDelta) {
+    if events.len() >= stream::MAX_STREAM_EVENT_QUEUE {
+        events.pop_front();
+    }
+    events.push_back(delta);
+}
+
+fn forward_stream_events(
+    process: &mut HarnessProcess,
+    generation: u64,
+    events: &SyncSender<UiEvent>,
+    waker: Option<&Waker>,
+) -> Result<(), String> {
+    let pending = process.stream_events.len();
+    for _ in 0..pending {
+        let Some(delta) = process.stream_events.pop_front() else {
+            break;
+        };
+        match events.try_send(UiEvent::StreamDelta { generation, delta }) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(UiEvent::StreamDelta { delta, .. })) => {
+                process.stream_events.push_front(delta);
                 if let Some(waker) = waker {
                     waker.wake();
                 }
@@ -1854,6 +1930,11 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     {
                         connection_error = Some(error);
                     }
+                    if let Err(error) =
+                        forward_stream_events(child, generation, &events, waker.as_ref())
+                    {
+                        connection_error = Some(error);
+                    }
                     if let Some(waker) = &waker {
                         waker.wake();
                     }
@@ -1925,9 +2006,11 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
                 if let Some(child) = process.as_mut() {
-                    if let Err(error) =
-                        forward_turn_events(child, generation, &events, waker.as_ref())
-                    {
+                    let turn_error =
+                        forward_turn_events(child, generation, &events, waker.as_ref()).err();
+                    let stream_error =
+                        forward_stream_events(child, generation, &events, waker.as_ref()).err();
+                    if let Some(error) = turn_error.or(stream_error) {
                         process.take();
                         let _ = events.try_send(UiEvent::State {
                             generation,
@@ -2029,6 +2112,8 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                 request_id,
             } => {
                 if let Some(child) = process.as_mut() {
+                    child.stream_state.reset_thread_for_turn_end(&thread_id);
+                    child.stream_events.clear();
                     let result = child.read_thread(&thread_id);
                     let _ = events.send(UiEvent::ThreadDetail {
                         generation,
@@ -2072,9 +2157,11 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                         }
                     }
                     if let Some(child) = process.as_mut() {
-                        if let Err(error) =
-                            forward_turn_events(child, generation, &events, waker.as_ref())
-                        {
+                        let turn_error =
+                            forward_turn_events(child, generation, &events, waker.as_ref()).err();
+                        let stream_error =
+                            forward_stream_events(child, generation, &events, waker.as_ref()).err();
+                        if let Some(error) = turn_error.or(stream_error) {
                             process.take();
                             let _ = events.try_send(UiEvent::State {
                                 generation,
@@ -2104,9 +2191,13 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     });
                     match child.collect_notifications() {
                         Ok(()) => {
-                            if let Err(error) =
+                            let turn_error =
                                 forward_turn_events(child, generation, &events, waker.as_ref())
-                            {
+                                    .err();
+                            let stream_error =
+                                forward_stream_events(child, generation, &events, waker.as_ref())
+                                    .err();
+                            if let Some(error) = turn_error.or(stream_error) {
                                 process.take();
                                 let _ = events.try_send(UiEvent::State {
                                     generation,
@@ -2518,6 +2609,7 @@ fn render_detail(
     detail_state: &DetailState,
     turn_state: Option<&TurnState>,
     load_more: &mut Option<(String, String, String)>,
+    stream_drafts: Option<&HashMap<String, StreamDraft>>,
 ) {
     match detail_state {
         DetailState::Idle => {
@@ -2553,6 +2645,17 @@ fn render_detail(
                 }
                 if detail.truncated {
                     ui.text("较早或较长的内容已省略");
+                }
+                if let Some(drafts) = stream_drafts {
+                    for (item_id, draft) in drafts {
+                        ui.key(format!("stream-{item_id}"), |ui| {
+                            ui.text("助手（正在生成）");
+                            ui.text(&draft.text);
+                            if draft.truncated {
+                                ui.text("内容较长已截断");
+                            }
+                        });
+                    }
                 }
                 if let Some(message) = error {
                     ui.alert(message).danger().title("读取部分历史失败");
@@ -2596,6 +2699,13 @@ struct NativeApp {
     capability_state: CapabilityState,
     capability_request_id: u64,
     worker: Option<JoinHandle<()>>,
+    stream_drafts: HashMap<String, HashMap<String, StreamDraft>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamDraft {
+    text: String,
+    truncated: bool,
 }
 
 impl NativeApp {
@@ -2625,6 +2735,7 @@ impl NativeApp {
             capability_state: CapabilityState::Idle,
             capability_request_id: 0,
             worker: Some(worker),
+            stream_drafts: HashMap::new(),
         }
     }
 
@@ -2636,6 +2747,7 @@ impl NativeApp {
         self.detail = DetailState::Idle;
         self.queue_state = QueueState::Idle;
         self.capability_state = CapabilityState::Idle;
+        self.stream_drafts.clear();
         let _ = self.commands.try_send(WorkerCommand::UnwatchQueue {
             request_id: self.queue_request_id,
         });
@@ -2810,6 +2922,32 @@ impl App for NativeApp {
                     }
                     apply_turn_status(&mut self.turn_states, event);
                 }
+                UiEvent::StreamDelta { generation, delta } => {
+                    if !matches!(self.state, ConnectionState::Ready) {
+                        continue;
+                    }
+                    if generation != self.generation {
+                        continue;
+                    }
+                    if self.selected_thread.as_deref() != Some(delta.thread_id.as_str()) {
+                        continue;
+                    }
+                    let streams = self
+                        .stream_drafts
+                        .entry(delta.thread_id.clone())
+                        .or_default();
+                    if delta.completed {
+                        streams.remove(&delta.item_id);
+                    } else {
+                        streams.insert(
+                            delta.item_id.clone(),
+                            StreamDraft {
+                                text: delta.text,
+                                truncated: delta.truncated,
+                            },
+                        );
+                    }
+                }
                 UiEvent::QueueList {
                     generation,
                     thread_id,
@@ -2967,6 +3105,9 @@ impl App for NativeApp {
                                     .as_ref()
                                     .and_then(|id| self.turn_states.get(id)),
                                 &mut load_more_detail,
+                                self.selected_thread
+                                    .as_ref()
+                                    .and_then(|id| self.stream_drafts.get(id)),
                             ),
                             WorkbenchView::Queue => {
                                 render_queue_panel(ui, &self.queue_state, &mut retry_queue)
@@ -3139,6 +3280,7 @@ impl App for NativeApp {
             let queue_request_id = self.queue_request_id;
             self.selected_thread = Some(thread_id.clone());
             self.queue_state = QueueState::Loading;
+            self.stream_drafts.remove(&thread_id);
             self.detail = match self.commands.try_send(WorkerCommand::ReadThread {
                 thread_id: thread_id.clone(),
                 request_id,
