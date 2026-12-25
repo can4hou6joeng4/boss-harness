@@ -4418,6 +4418,12 @@ impl App for NativeApp {
                     if generation != self.generation || !matches!(state, ConnectionState::Ready) {
                         self.skills.reset();
                     }
+                    let failed_queue_get_target =
+                        if matches!(state, ConnectionState::Failed(_) | ConnectionState::Stopped) {
+                            self.queue_get_target.clone()
+                        } else {
+                            None
+                        };
                     self.generation = generation;
                     if matches!(
                         state,
@@ -4429,6 +4435,10 @@ impl App for NativeApp {
                         self.clear_selection();
                         let show_archived = self.lists.show_archived;
                         self.lists.reset(show_archived);
+                    }
+                    if let Some(target) = failed_queue_get_target {
+                        self.queue_get_target = Some(target);
+                        self.queue_get_error = Some(QUEUE_GET_UNCONFIRMED.to_owned());
                     }
                     self.state = state;
                 }
@@ -4974,6 +4984,7 @@ impl App for NativeApp {
                     ) {
                         continue;
                     }
+                    self.queue_get_request_id = self.queue_get_request_id.wrapping_add(1);
                     self.queue_get_busy = false;
                     match result {
                         Ok(detail) => {
@@ -5013,7 +5024,6 @@ impl App for NativeApp {
                                 .is_some_and(|target| target.id == removal.id)
                             {
                                 let _ = self.close_queue_get();
-                                self.queue_get_focus_pending = Some(removal.id.clone());
                             }
                             let previous_order = std::mem::take(&mut self.queue_remove_order);
                             self.queue_remove_message = None;
