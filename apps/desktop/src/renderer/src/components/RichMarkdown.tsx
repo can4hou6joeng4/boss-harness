@@ -2,6 +2,7 @@ import React from "react";
 import { useClipboardCopy } from "../data/clipboardCopy";
 import { splitMarkdownBlocks } from "../data/markdownBlocks";
 import { IconCopy, IconCheck, IconExternalLink } from "./Icons";
+import "../styles/markdown-surface.css";
 
 interface RichMarkdownProps {
   content: string;
@@ -176,7 +177,7 @@ export const RichMarkdown: React.FC<RichMarkdownProps> = ({ content }) => {  con
   };
 
   return (
-    <div className="agent-markdown">
+    <div className="agent-markdown agent-markdown-surface">
       {parts.map((part, pIdx) => {
         if (part.type === "code") {
           return (
