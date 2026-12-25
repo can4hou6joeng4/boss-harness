@@ -42,6 +42,7 @@ import { harnessErrorText, harnessStatus, readConfig, setAutoCompactionSettings 
 import { shouldFocusCompactionSave } from "../data/settingsCompactionSaveFocus";
 import { shouldFocusNotificationTest } from "../data/settingsNotificationTestFocus";
 import "../styles/settings.css";
+import "../styles/settings-surface.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
 export interface SettingsDialogProps {
@@ -637,7 +638,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
 
   return createPortal(
     <div className="settings-backdrop" ref={backdropRef} onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose(); }}>
-      <div className="settings-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+      <div className="settings-dialog settings-surface" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <aside className="settings-sidebar">
           <div className="settings-sidebar-heading">设置</div>
           <nav className="settings-navigation" aria-label="设置分类">
