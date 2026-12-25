@@ -1,0 +1,137 @@
+/* 任务队列面板 CPUI scoped 视觉：全部规则限定在 .turn-queue-surface 内，
+   只消费 --cpui-* 与共享圆角令牌，不改写 data-* 契约与焦点行为。 */
+.turn-queue-surface {
+  color: var(--cpui-muted);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.turn-queue-surface .turn-queue-heading {
+  padding: var(--cpui-space-1) var(--cpui-space-2) var(--cpui-space-2);
+  gap: var(--cpui-space-2);
+}
+.turn-queue-surface .turn-queue-heading strong {
+  color: var(--cpui-foreground);
+}
+.turn-queue-surface .turn-queue-heading span,
+.turn-queue-surface .turn-queue-status {
+  color: var(--cpui-muted);
+}
+.turn-queue-surface .turn-queue-heading .turn-queue-refresh,
+.turn-queue-surface .turn-queue-heading .turn-queue-show-all {
+  padding: 0 var(--cpui-space-1);
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  transition: color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.turn-queue-surface .turn-queue-heading .turn-queue-refresh:hover,
+.turn-queue-surface .turn-queue-heading .turn-queue-show-all:hover {
+  color: var(--cpui-accent);
+  background: color-mix(in srgb, var(--cpui-accent) 10%, transparent);
+}
+.turn-queue-surface .turn-queue-heading .turn-queue-refresh:focus-visible,
+.turn-queue-surface .turn-queue-heading .turn-queue-show-all:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.turn-queue-surface .turn-queue-stale {
+  margin: 0 var(--cpui-space-2) var(--cpui-space-2);
+  color: var(--cpui-warning);
+}
+.turn-queue-surface .turn-queue-note {
+  margin: var(--cpui-space-2);
+  color: var(--cpui-success);
+}
+.turn-queue-surface .turn-queue-error {
+  margin: var(--cpui-space-2);
+  color: var(--cpui-danger);
+}
+.turn-queue-surface li {
+  padding: var(--cpui-space-2);
+  gap: var(--cpui-space-2);
+  border-top: 1px solid var(--cpui-border);
+  transition: background var(--cpui-motion-fast);
+}
+.turn-queue-surface li:hover {
+  background: color-mix(in srgb, var(--cpui-surface) 60%, transparent);
+}
+.turn-queue-surface .turn-queue-kind {
+  color: var(--cpui-muted);
+}
+.turn-queue-surface .turn-queue-kind.is-steering {
+  color: var(--cpui-accent);
+}
+.turn-queue-surface .turn-queue-kind.is-followUp {
+  color: var(--cpui-success);
+}
+.turn-queue-surface .turn-queue-skills {
+  color: var(--cpui-muted);
+}
+.turn-queue-surface .turn-queue-item-copy p {
+  color: var(--cpui-foreground);
+}
+.turn-queue-surface li > button {
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  transition: color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+.turn-queue-surface li > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.turn-queue-surface li > button.turn-queue-retry {
+  color: var(--cpui-success);
+}
+.turn-queue-surface li > button.turn-queue-edit,
+.turn-queue-surface li > button.turn-queue-steer {
+  color: var(--cpui-accent);
+}
+.turn-queue-surface li > button.turn-queue-expand {
+  border-radius: var(--radius-xs);
+  color: var(--cpui-accent);
+}
+.turn-queue-surface li > button.turn-queue-expand:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.turn-queue-surface .turn-queue-batch {
+  padding: var(--cpui-space-2) var(--cpui-space-2) var(--cpui-space-1);
+  gap: var(--cpui-space-2);
+}
+.turn-queue-surface .turn-queue-batch button {
+  min-height: var(--cpui-control-height-sm);
+  padding: 0 var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  color: var(--cpui-success);
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.turn-queue-surface .turn-queue-batch button.turn-queue-batch-remove {
+  color: var(--cpui-danger);
+}
+.turn-queue-surface .turn-queue-batch button.turn-queue-batch-stop {
+  color: var(--cpui-muted);
+}
+.turn-queue-surface .turn-queue-batch button:hover {
+  background: color-mix(in srgb, var(--cpui-accent) 10%, transparent);
+}
+.turn-queue-surface .turn-queue-batch button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .turn-queue-surface .turn-queue-item-copy {
+    grid-template-columns: auto 1fr;
+  }
+  .turn-queue-surface .turn-queue-skills {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-queue-surface li,
+  .turn-queue-surface li > button,
+  .turn-queue-surface .turn-queue-heading .turn-queue-refresh,
+  .turn-queue-surface .turn-queue-heading .turn-queue-show-all,
+  .turn-queue-surface .turn-queue-batch button {
+    transition: none;
+  }
+}
