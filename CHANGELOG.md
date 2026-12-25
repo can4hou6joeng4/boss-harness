@@ -1,3 +1,8 @@
+## 0.2.0-rc.1519 - 2026-12-25
+
+- 重构通知弹窗 CPUI 纯视觉（[Issue #5181](https://github.com/can4hou6joeng4/boss-harness/issues/5181)）：仅新增 `notifications-dialog.css` 作用域覆盖和视觉边界守卫，保持审批读取、15 秒轮询、后台失败提示、重试、键盘导航、焦点恢复、ARIA、审批定位与关闭回调不变；候选版本为 `0.2.0-rc.1519` / `0.2.0rc1519`，不代表已发布。
+- 验证：`check_notifications_dialog_visual.py`（50 项结构、12 项行为）、`check_notifications_dialog.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py` 与 `git diff --check`。
+
 ## 0.2.0-rc.1518 - 2026-12-25
 
 - 重构搜索弹窗 CPUI 纯视觉（[Issue #5179](https://github.com/can4hou6joeng4/boss-harness/issues/5179)）：仅新增 `search-dialog.css` 作用域覆盖和视觉边界守卫，保持搜索请求、最近搜索存储、归档能力门禁、结果顺序、ARIA、键盘导航、焦点回退、文案与定时逻辑不变；候选版本为 `0.2.0-rc.1518` / `0.2.0rc1518`，不代表已发布。

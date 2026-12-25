@@ -1,0 +1,197 @@
+.surface-dialog.notifications-dialog {
+  width: min(620px, calc(100vw - 32px));
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--border-active) 62%, var(--border-color));
+  box-shadow: 0 24px 70px color-mix(in srgb, var(--bg-app) 54%, transparent);
+}
+
+.notifications-dialog > .surface-heading {
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--panel-bg) 82%, transparent);
+}
+
+.notifications-dialog > .surface-heading h2 {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.notifications-dialog > .surface-heading .titlebar-btn:focus-visible,
+.notifications-dialog button:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.notifications-dialog .notification-empty {
+  min-height: 220px;
+  padding: 42px 28px 48px;
+  gap: 12px;
+  color: var(--text-faint);
+  background: color-mix(in srgb, var(--panel-bg) 58%, transparent);
+}
+
+.notifications-dialog .notification-empty svg {
+  color: var(--accent-cyan);
+  opacity: 0.78;
+}
+
+.notifications-dialog .notification-empty h3 {
+  color: var(--text-main);
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.notifications-dialog .notification-empty p {
+  max-width: 360px;
+  color: var(--text-muted);
+  line-height: 1.7;
+}
+
+.notifications-dialog .notification-empty > span {
+  margin-top: 6px;
+  color: var(--text-faint);
+}
+
+.notifications-dialog .notification-empty .secondary-button {
+  margin-top: 4px;
+  min-width: 76px;
+}
+
+.notifications-dialog .notification-refresh-stale {
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  border-color: color-mix(in srgb, var(--accent-warning) 42%, var(--border-color));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-warning) 8%, transparent);
+  color: var(--text-muted);
+}
+
+.notifications-dialog .notification-refresh-stale span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notifications-dialog .notification-refresh-stale .secondary-button,
+.notifications-dialog .notification-toolbar .secondary-button {
+  flex: none;
+  border-color: var(--border-active);
+  background: var(--btn-ghost-bg);
+  color: var(--text-main);
+}
+
+.notifications-dialog .notification-toolbar {
+  padding: 12px 16px 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.notifications-dialog .notification-toolbar > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notifications-dialog .notification-list {
+  max-height: min(50vh, 480px);
+  margin: 0;
+  padding: 8px 14px 18px;
+  gap: 14px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.notifications-dialog .notification-group {
+  gap: 6px;
+}
+
+.notifications-dialog .notification-group-heading {
+  padding: 0 4px;
+  color: var(--text-faint);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.notifications-dialog .notification-group-heading > span:last-child {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.notifications-dialog .notification-group-list {
+  gap: 7px;
+}
+
+.notifications-dialog .notification-row {
+  position: relative;
+  gap: 6px;
+  padding: 11px 12px;
+  border-color: var(--border-color);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-bg) 36%, transparent);
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.notifications-dialog .notification-row:hover:not(:disabled) {
+  border-color: var(--border-active);
+  background: var(--btn-ghost-hover);
+  transform: translateY(-1px);
+}
+
+.notifications-dialog .notification-row:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.notifications-dialog .notification-row:disabled {
+  border-style: dashed;
+  opacity: 0.58;
+}
+
+.notifications-dialog .notification-row-heading {
+  gap: 12px;
+}
+
+.notifications-dialog .notification-row-heading strong {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.notifications-dialog .notification-remaining {
+  padding: 2px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-bg) 68%, transparent);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.notifications-dialog .notification-row-summary {
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+@media (max-width: 699px) {
+  .surface-dialog.notifications-dialog {
+    width: calc(100vw - 20px);
+  }
+
+  .notifications-dialog > .surface-heading {
+    padding-inline: 14px;
+  }
+
+  .notifications-dialog .notification-toolbar,
+  .notifications-dialog .notification-list {
+    padding-inline: 12px;
+  }
+
+  .notifications-dialog .notification-list {
+    max-height: 52vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notifications-dialog .notification-row {
+    transition: none;
+  }
+}
