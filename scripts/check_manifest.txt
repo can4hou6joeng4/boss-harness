@@ -375,3 +375,4 @@ Verify search preferences  scripts/check_search_preferences.py
 Verify platform login panel  scripts/check_platform_login.py
 Verify issue forms  scripts/check_issue_forms.py
 Verify status page stability  scripts/check_status_stability.py
+Verify CPUI compatibility tokens  scripts/check_cpui_tokens.py
