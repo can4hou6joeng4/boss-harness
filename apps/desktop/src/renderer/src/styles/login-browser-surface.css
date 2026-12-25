@@ -1,0 +1,83 @@
+.login-browser-surface {
+  background: var(--cpui-background);
+  border-left: 1px solid var(--cpui-border);
+}
+.login-browser-surface .login-browser-tabs {
+  background: color-mix(in srgb, var(--cpui-foreground) 3%, var(--cpui-background));
+}
+.login-browser-surface .login-browser-tab {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.login-browser-surface .login-browser-favicon {
+  background: color-mix(in srgb, var(--cpui-accent) 82%, var(--cpui-background));
+}
+.login-browser-surface .login-browser-tab-dot {
+  background: var(--cpui-accent);
+}
+.login-browser-surface .login-browser-toolbar {
+  border-bottom: 1px solid var(--cpui-border);
+}
+.login-browser-surface .login-browser-address {
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-foreground);
+}
+.login-browser-surface .login-browser-address svg {
+  color: var(--cpui-muted);
+}
+.login-browser-surface .login-browser-address small {
+  color: var(--cpui-muted);
+}
+.login-browser-surface .login-browser-viewport {
+  background: var(--cpui-surface);
+}
+.login-browser-surface .login-browser-placeholder {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.login-browser-surface .login-browser-placeholder-icon {
+  color: var(--cpui-accent);
+  background: color-mix(in srgb, var(--cpui-accent) 9%, transparent);
+}
+.login-browser-surface .login-browser-placeholder p {
+  color: var(--cpui-muted);
+}
+.login-browser-surface .login-browser-footer {
+  border-top: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.login-browser-surface .login-browser-footer > span:first-child {
+  background: var(--cpui-accent);
+}
+.login-browser-surface .login-browser-footer .is-loading {
+  animation-duration: 1s;
+}
+.login-browser-surface .login-browser-footer button {
+  color: var(--cpui-muted);
+}
+.login-browser-surface .login-browser-footer button:hover {
+  color: var(--cpui-foreground);
+}
+.login-browser-surface .login-browser-control-error {
+  color: var(--cpui-danger);
+}
+@media (max-width: 640px) {
+  .login-browser-surface .login-browser-tabs {
+    gap: var(--cpui-space-2);
+  }
+  .login-browser-surface .login-browser-toolbar {
+    gap: var(--cpui-space-1);
+  }
+  .login-browser-surface .login-browser-placeholder {
+    padding: var(--cpui-space-4);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-browser-surface,
+  .login-browser-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
