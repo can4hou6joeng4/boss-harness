@@ -1,0 +1,157 @@
+.agent-markdown-surface {
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  line-height: 1.65;
+  user-select: text;
+}
+.agent-markdown-surface p {
+  margin-bottom: var(--cpui-space-2);
+}
+.agent-markdown-surface .chat-heading-3 {
+  margin: var(--cpui-space-3) 0 6px;
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.agent-markdown-surface .chat-blockquote {
+  margin: var(--cpui-space-2) 0;
+  padding: 4px var(--cpui-space-3);
+  border-left: 3px solid var(--cpui-border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--cpui-surface) 60%, transparent);
+  color: var(--cpui-muted);
+  font-size: 13px;
+  font-style: italic;
+}
+.agent-markdown-surface .chat-list-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--cpui-space-2);
+  margin-bottom: 5px;
+  line-height: 1.6;
+}
+.agent-markdown-surface .chat-list-bullet {
+  flex-shrink: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.agent-markdown-surface .chat-list-num {
+  flex-shrink: 0;
+  min-width: 14px;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.agent-markdown-surface .chat-inline-code {
+  padding: 2px 5px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xs);
+  background: var(--btn-ghost-hover);
+  color: var(--cpui-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.agent-markdown-surface .chat-inline-link {
+  color: var(--cpui-foreground);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  transition: color var(--cpui-motion-fast), text-decoration-color var(--cpui-motion-fast);
+  cursor: pointer;
+}
+.agent-markdown-surface .chat-inline-link:hover {
+  text-decoration-color: currentColor;
+}
+.agent-markdown-surface .chat-inline-link:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.agent-markdown-surface .chat-citation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  margin: 0 3px;
+  padding: 1px 7px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-full);
+  background: var(--btn-ghost-hover);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  text-decoration: none;
+  vertical-align: middle;
+  user-select: none;
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.agent-markdown-surface .chat-citation-pill:hover {
+  background: var(--panel-bg-hover);
+  border-color: var(--cpui-accent);
+  color: var(--cpui-foreground);
+}
+.agent-markdown-surface .chat-citation-pill:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.agent-markdown-surface .code-block-wrapper {
+  margin: var(--cpui-space-2) 0;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-surface);
+  overflow: hidden;
+}
+.agent-markdown-surface .code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+  background: var(--btn-ghost-hover);
+  color: var(--cpui-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  user-select: none;
+}
+.agent-markdown-surface .code-block-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  padding: 3px var(--cpui-space-2);
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.agent-markdown-surface .code-block-copy-btn:hover {
+  background: var(--btn-ghost-hover);
+  color: var(--cpui-foreground);
+}
+.agent-markdown-surface .code-block-copy-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.agent-markdown-surface .code-block-pre {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  overflow-x: auto;
+  color: var(--cpui-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 640px) {
+  .agent-markdown-surface .code-block-header {
+    flex-wrap: wrap;
+    gap: var(--cpui-space-1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-markdown-surface,
+  .agent-markdown-surface * {
+    animation-duration: 0s;
+    transition-duration: 0s;
+  }
+}

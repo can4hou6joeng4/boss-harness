@@ -1,3 +1,7 @@
+## 0.2.0-rc.1509 - 2026-12-25
+
+- MarkdownSurface（智能体 Markdown 排版）CPUI 视觉（[Issue #5248](https://github.com/can4hou6joeng4/boss-harness/issues/5248)）：为聊天中的智能体 Markdown 排版增加限定作用域的 `markdown-surface.css`，使用 CPUI surface、border、focus 与 motion 令牌统一正文、引用、列表、行内代码、行内链接、引文药丸与代码块视觉；保留 `EXTERNAL_SCHEMES` 外链白名单、`externalTarget` 接线、代码块复制回执与全部解析逻辑，不新增 IPC、RPC、网络、存储、凭据、审批逻辑，不在 CSS 中重写链接目标。新增 `scripts/check_markdown_surface_visual.py`，覆盖 17 项结构、10 项行为与危险 DOM/资源反向检查。验证：`check_markdown_surface_visual.py`、`check_desktop_security.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
+
 ## 0.2.0-rc.1508 - 2026-12-25
 
 - SlashMenu（快捷指令菜单）CPUI 视觉（[Issue #5235](https://github.com/can4hou6joeng4/boss-harness/issues/5235)）：为输入框快捷指令菜单增加限定作用域的 `slash-menu.css`，使用 CPUI surface、border 与 motion 令牌统一菜单头部、命令条目、图标、命令名与描述、空态视觉；保留 listbox / option 语义、`aria-selected` 选中态、命令过滤单一来源、选中项滚入视口、外部点击关闭与空态播报，不新增 IPC、RPC、网络、存储、凭据、审批或命令执行逻辑。新增 `scripts/check_slash_menu_visual.py`，覆盖 15 项结构、11 项行为与危险 DOM/资源反向检查。验证：`check_slash_menu_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
