@@ -65,7 +65,17 @@ pub(super) fn parse_approval_list(response: &Value) -> Result<ApprovalList, Stri
         .unwrap_or_default();
         let deadline = item
             .get("deadline")
-            .and_then(Value::as_i64)
+            .and_then(|value| {
+                value
+                    .as_i64()
+                    .or_else(|| {
+                        value
+                            .as_f64()
+                            .filter(|f| f.is_finite() && *f >= 0.0)
+                            .map(|f| f as i64)
+                    })
+                    .or_else(|| value.as_u64().map(|u| i64::try_from(u).unwrap_or(i64::MAX)))
+            })
             .ok_or_else(|| "Harness approval/list 截止时间无效".to_owned())?;
         let consequential = item
             .get("consequential")
@@ -224,5 +234,26 @@ mod tests {
     #[test]
     fn params_builder_targets_thread() {
         assert_eq!(approval_list_params("t1"), json!({"threadId":"t1"}));
+    }
+
+    #[test]
+    fn accepts_float_deadline_from_kernel_time() {
+        let mut approval = valid_approval();
+        approval["deadline"] = json!(1_900_000_000.75_f64);
+        let list = parse_approval_list(&json!({"approvals": [approval]})).expect("float deadline");
+        assert_eq!(list.approvals[0].deadline, 1_900_000_000);
+    }
+
+    #[test]
+    fn rejects_non_finite_or_negative_deadline() {
+        let mut approval = valid_approval();
+        approval["deadline"] = json!(-1.5_f64);
+        assert!(parse_approval_list(&json!({"approvals": [approval]})).is_err());
+        let mut approval = valid_approval();
+        approval["deadline"] = Value::Null;
+        assert!(parse_approval_list(&json!({"approvals": [approval]})).is_err());
+        let mut approval = valid_approval();
+        approval["deadline"] = json!("1900000000");
+        assert!(parse_approval_list(&json!({"approvals": [approval]})).is_err());
     }
 }
