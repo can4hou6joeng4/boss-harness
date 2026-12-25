@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""核对渲染错误边界的 CPUI 纯视觉切片与既有重试/复制/播报契约。"""
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPONENT = "apps/desktop/src/renderer/src/components/ErrorBoundary.tsx"
+STYLE = "apps/desktop/src/renderer/src/styles/error-boundary.css"
+DOCS = "docs/TECHNICAL_REFERENCE.md"
+
+def _read(relative: str) -> str:
+    try:
+        return (ROOT / relative).read_text(encoding="utf-8")
+    except OSError:
+        raise ValueError(f"无法读取 {relative}") from None
+
+def _expect(condition: bool, message: str) -> int:
+    if not condition:
+        raise ValueError(message)
+    return 1
+
+def _check_structures(component: str, style: str) -> int:
+    fragments = (
+        'error-boundary error-boundary-surface',
+        'role="alert"',
+        "error-boundary__card",
+        "error-boundary__title",
+        "error-boundary__summary",
+        "error-boundary__hint",
+        "error-boundary__actions",
+        "error-boundary__action--primary",
+        "error-boundary__note",
+        'role="status"',
+        "getDerivedStateFromError",
+        "componentDidCatch",
+    )
+    count = sum(_expect(fragment in component, f"ErrorBoundary 缺少 {fragment}") for fragment in fragments)
+    count += _expect(".error-boundary-surface" in style, "CSS 未限定 error-boundary-surface 作用域")
+    scoped = all(
+        ".error-boundary-surface" in line or ".error-boundary--compact.error-boundary-surface" in line
+        for line in style.splitlines()
+        if re.search(r"\.error-boundary", line) and not line.strip().startswith(("@", "/", "*"))
+    )
+    count += _expect(scoped, "CSS 选择器未全部限定在错误边界作用域内")
+    count += _expect("@media (prefers-reduced-motion: reduce)" in style or "prefers-reduced-motion" in _read("apps/desktop/src/renderer/src/styles/tokens.css"), "缺少减少动效规则")
+    return count
+
+def _check_behaviors(component: str, style: str) -> int:
+    checks = (
+        ("保留重试重新挂载", "attempt: state.attempt + 1" in component and "key={attempt}" in component),
+        ("保留重新加载", "window.location.reload()" in component),
+        ("保留复制版本控制", "this.copyVersion += 1" in component and "version === this.copyVersion" in component),
+        ("保留卸载后不写状态", "this.mounted" in component),
+        ("保留错误摘要收敛", "describeThrown(error)" in component and "errorSummary(report, this.props.scope)" in component),
+        ("不新增危险 DOM", all(value not in component for value in ("dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML"))),
+        ("不新增外部样式资源", "@import" not in style and "url(" not in style),
+        ("不硬编码颜色", not re.search(r"#[0-9a-fA-F]{3,8}", style)),
+        ("不使用 important", "!important" not in style),
+        ("不新增 IPC/RPC/网络", not re.search(r"(?:fetch|ipcRenderer|window\.boss|invoke|send[A-Z])", style)),
+        ("不把错误详情写入新属性", not re.search(r"href=|src=|data-[a-z-]+=\{", component)),
+    )
+    return sum(_expect(condition, message) for message, condition in checks)
+
+def main() -> int:
+    try:
+        component = _read(COMPONENT)
+        style = _read(STYLE)
+        docs = _read(DOCS)
+        structures = _check_structures(component, style)
+        behaviors = _check_behaviors(component, style)
+        _expect("check_error_boundary_visual.py" in docs, "技术文档缺少 ErrorBoundary guard 说明")
+    except (OSError, ValueError) as error:
+        print(f"ErrorBoundary visual 检查失败：{error}", file=sys.stderr)
+        return 1
+    print(f"ErrorBoundary visual: {structures} structural checks, {behaviors} behavior checks passed")
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

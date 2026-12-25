@@ -1,5 +1,5 @@
 /* 渲染错误边界：兜底界面异常，保持与其他面板一致的主题与排版。 */
-.error-boundary {
+.error-boundary.error-boundary-surface {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -16,12 +16,12 @@
 }
 
 /* 嵌在会话区等版面内部时不再铺一层背景，避免与周围区域割裂。 */
-.error-boundary--compact {
+.error-boundary--compact.error-boundary-surface {
   padding: 16px;
   background: transparent;
 }
 
-.error-boundary__card {
+.error-boundary-surface .error-boundary__card {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -33,40 +33,40 @@
   background: var(--panel-bg);
 }
 
-.error-boundary--compact .error-boundary__card {
+.error-boundary--compact.error-boundary-surface .error-boundary__card {
   max-width: 100%;
 }
 
-.error-boundary__title {
+.error-boundary-surface .error-boundary__title {
   font-size: 14px;
   font-weight: 600;
 }
 
-.error-boundary__summary {
+.error-boundary-surface .error-boundary__summary {
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-main);
   overflow-wrap: anywhere;
 }
 
-.error-boundary__hint,
-.error-boundary__note {
+.error-boundary-surface .error-boundary__hint,
+.error-boundary-surface .error-boundary__note {
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-muted);
 }
 
-.error-boundary__note {
+.error-boundary-surface .error-boundary__note {
   font-size: 11px;
 }
 
-.error-boundary__actions {
+.error-boundary-surface .error-boundary__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.error-boundary__action {
+.error-boundary-surface .error-boundary__action {
   font: inherit;
   font-size: 12px;
   padding: 5px 12px;
@@ -77,21 +77,21 @@
   cursor: pointer;
 }
 
-.error-boundary__action:hover {
+.error-boundary-surface .error-boundary__action:hover {
   background: var(--btn-secondary-hover);
 }
 
-.error-boundary__action--primary {
+.error-boundary-surface .error-boundary__action--primary {
   border-color: transparent;
   background: var(--btn-primary-bg);
   color: var(--btn-primary-text);
 }
 
-.error-boundary__action--primary:hover {
+.error-boundary-surface .error-boundary__action--primary:hover {
   background: var(--btn-primary-hover);
 }
 
-.error-boundary__action:focus-visible {
+.error-boundary-surface .error-boundary__action:focus-visible {
   outline: 2px solid var(--accent-cyan);
   outline-offset: 2px;
 }
