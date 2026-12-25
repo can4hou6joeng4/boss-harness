@@ -31,10 +31,6 @@ pub(super) struct ThreadStreams {
 }
 
 impl ThreadStreams {
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     pub(super) fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
@@ -108,6 +104,7 @@ impl ThreadStreams {
         })
     }
 
+    #[cfg(test)]
     fn snapshot(&self) -> Vec<StreamDelta> {
         self.order
             .iter()
@@ -142,6 +139,7 @@ impl StreamState {
         self.order.retain(|existing| existing != thread_id);
     }
 
+    #[cfg(test)]
     fn snapshot_for(&self, thread_id: &str) -> Vec<StreamDelta> {
         self.threads
             .get(thread_id)
@@ -149,11 +147,22 @@ impl StreamState {
             .unwrap_or_default()
     }
 
+    #[cfg(test)]
     fn is_empty_for(&self, thread_id: &str) -> bool {
         self.threads
             .get(thread_id)
-            .map(ThreadStreams::is_empty)
+            .map(|streams| streams.entries.is_empty())
             .unwrap_or(true)
+    }
+
+    pub(super) fn wants_reconcile(
+        &self,
+        watched_thread: Option<&str>,
+        event_thread: &str,
+        terminal: bool,
+        completed: bool,
+    ) -> bool {
+        watched_thread == Some(event_thread) && (terminal || completed)
     }
 
     fn touch(&mut self, thread_id: &str) -> &mut ThreadStreams {
@@ -371,6 +380,16 @@ mod tests {
             .expect("completed still produced after truncation");
         assert!(completed.completed);
         assert!(completed.truncated);
+    }
+
+    #[test]
+    fn reconcile_wanted_only_for_watched_thread_on_terminal_or_completed() {
+        let state = StreamState::default();
+        assert!(state.wants_reconcile(Some("t1"), "t1", true, false));
+        assert!(state.wants_reconcile(Some("t1"), "t1", false, true));
+        assert!(!state.wants_reconcile(Some("t1"), "t2", true, false));
+        assert!(!state.wants_reconcile(Some("t1"), "t1", false, false));
+        assert!(!state.wants_reconcile(None, "t1", true, false));
     }
 
     #[test]

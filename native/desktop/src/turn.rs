@@ -35,7 +35,7 @@ impl TurnStatus {
 pub(super) struct TurnStatusEvent {
     pub(super) thread_id: String,
     turn_id: String,
-    status: TurnStatus,
+    pub(super) status: TurnStatus,
     coalesced_start: bool,
 }
 
