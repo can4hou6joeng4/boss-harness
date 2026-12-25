@@ -1,0 +1,50 @@
+.page-chrome-surface .page-heading h1 {
+  color: var(--cpui-foreground);
+}
+.page-chrome-surface .page-heading p {
+  color: var(--cpui-muted);
+}
+.page-chrome-surface .page-search {
+  border: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+.page-chrome-surface .page-search:focus-within {
+  border-color: var(--cpui-accent);
+}
+.page-chrome-surface .page-search input {
+  color: var(--cpui-foreground);
+}
+.page-chrome-surface .search-clear {
+  color: var(--cpui-muted);
+}
+.page-chrome-surface .search-clear:hover {
+  color: var(--cpui-foreground);
+}
+.page-chrome-surface .page-section-title {
+  color: var(--cpui-foreground);
+}
+.page-chrome-surface .page-section-title > span {
+  color: var(--cpui-muted);
+}
+.page-chrome-surface .page-empty {
+  color: var(--cpui-muted);
+}
+.page-chrome-surface .page-empty h2 {
+  color: var(--cpui-foreground);
+}
+.page-chrome-surface .page-empty > svg {
+  color: var(--cpui-accent);
+}
+@media (max-width: 640px) {
+  .page-chrome-surface .page-heading {
+    margin-bottom: var(--cpui-space-4);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-chrome-surface,
+  .page-chrome-surface * {
+    animation-duration: 0s;
+    animation-iteration-count: 1;
+    transition-duration: 0s;
+  }
+}
