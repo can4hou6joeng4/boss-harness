@@ -18,6 +18,7 @@ mod composer;
 mod queue;
 mod skills;
 mod stream;
+mod thread_archive;
 mod thread_search;
 mod thread_start;
 mod turn;
@@ -48,6 +49,10 @@ use queue::{
     QueueSnapshot, accepts_queue_event, parse_queue_snapshot, parse_queue_updated_notification,
 };
 use stream::{StreamDelta, StreamState};
+use thread_archive::{
+    archive_error_text, parse_thread_archive_response, parse_thread_unarchive_response,
+    remove_thread_row, thread_archive_params, unarchive_error_text,
+};
 use thread_search::{
     SearchResults, parse_thread_search, search_error_text, search_query_valid, thread_search_params,
 };
@@ -432,6 +437,14 @@ enum WorkerCommand {
     CreateThread {
         request_id: u64,
     },
+    ArchiveThread {
+        thread_id: String,
+        request_id: u64,
+    },
+    UnarchiveThread {
+        thread_id: String,
+        request_id: u64,
+    },
     SearchThreads {
         query: String,
         include_archived: bool,
@@ -505,6 +518,12 @@ enum UiEvent {
     },
     ThreadCreated {
         generation: u64,
+        request_id: u64,
+        result: Result<ThreadRow, RpcError>,
+    },
+    ThreadArchived {
+        generation: u64,
+        archived: bool,
         request_id: u64,
         result: Result<ThreadRow, RpcError>,
     },
@@ -1230,6 +1249,24 @@ impl HarnessProcess {
             REQUEST_TIMEOUT,
         )?;
         parse_thread_start_response(&response).map_err(RpcError::from)
+    }
+
+    fn archive_thread(&mut self, thread_id: &str) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/archive",
+            thread_archive_params(thread_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_archive_response(&response, true)
+    }
+
+    fn unarchive_thread(&mut self, thread_id: &str) -> Result<ThreadRow, RpcError> {
+        let response = self.request_with_error(
+            "thread/unarchive",
+            thread_archive_params(thread_id),
+            REQUEST_TIMEOUT,
+        )?;
+        parse_thread_unarchive_response(&response, false)
     }
 
     fn search_threads(
@@ -2682,6 +2719,62 @@ fn worker(commands: Receiver<WorkerCommand>, events: SyncSender<UiEvent>) {
                     }
                 }
             }
+            WorkerCommand::ArchiveThread {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.archive_thread(&thread_id);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadArchived {
+                            generation,
+                            archived: true,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
+            WorkerCommand::UnarchiveThread {
+                thread_id,
+                request_id,
+            } => {
+                if let Some(child) = process.as_mut() {
+                    let result = child.unarchive_thread(&thread_id);
+                    if let Err(mpsc::TrySendError::Full(event)) =
+                        events.try_send(UiEvent::ThreadArchived {
+                            generation,
+                            archived: false,
+                            request_id,
+                            result,
+                        })
+                    {
+                        child.pending_queue_event = Some(event);
+                    }
+                    if let Err(error) = child.collect_notifications() {
+                        process.take();
+                        let _ = events.try_send(UiEvent::State {
+                            generation,
+                            state: ConnectionState::Failed(error),
+                        });
+                    }
+                    if let Some(waker) = &waker {
+                        waker.wake();
+                    }
+                }
+            }
             WorkerCommand::SearchThreads {
                 query,
                 include_archived,
@@ -3371,6 +3464,7 @@ fn render_detail(
     desk: Option<(&mut ApprovalDesk, &Option<String>, &Option<String>)>,
     respond: &mut Option<(String, bool)>,
     composer: Option<&mut ComposerState>,
+    archive: Option<(&mut Option<String>, bool)>,
 ) {
     match detail_state {
         DetailState::Idle => {
@@ -3535,6 +3629,24 @@ fn render_detail(
                     ui.alert(message).title("发送提示");
                 }
             }
+            if let Some((pending_archive, archived_view)) = archive {
+                let running = turn_state.is_some_and(|turn| turn.status == TurnStatus::Running);
+                let label = if archived_view {
+                    "恢复会话"
+                } else {
+                    "归档会话"
+                };
+                if ui
+                    .button(label)
+                    .aria_label(label)
+                    .loading(pending_archive.is_some())
+                    .disabled(pending_archive.is_some() || (!archived_view && running))
+                    .clicked()
+                    && pending_archive.is_none()
+                {
+                    *pending_archive = Some(label.to_owned());
+                }
+            }
         }
     }
 }
@@ -3572,6 +3684,9 @@ struct NativeApp {
     creating_thread: bool,
     create_request_id: u64,
     create_error: Option<String>,
+    archiving: Option<String>,
+    archive_request_id: u64,
+    archive_error: Option<String>,
     search: SearchState,
     search_request_id: u64,
 }
@@ -3634,6 +3749,9 @@ impl NativeApp {
             creating_thread: false,
             create_request_id: 0,
             create_error: None,
+            archiving: None,
+            archive_request_id: 0,
+            archive_error: None,
             search: SearchState::default(),
             search_request_id: 0,
         }
@@ -3657,6 +3775,8 @@ impl NativeApp {
         self.approval_desk_message = None;
         self.creating_thread = false;
         self.create_error = None;
+        self.archiving = None;
+        self.archive_error = None;
         self.search.searching = false;
         if let Some(notifications) = &self.notifications {
             notifications.clear();
@@ -3873,6 +3993,59 @@ impl App for NativeApp {
                         }
                         Err(error) => {
                             self.create_error = Some(thread_start_error_text(&error).to_owned());
+                        }
+                    }
+                }
+                UiEvent::ThreadArchived {
+                    generation,
+                    archived,
+                    request_id,
+                    result,
+                } => {
+                    if generation != self.generation
+                        || request_id != self.archive_request_id
+                        || !matches!(self.state, ConnectionState::Ready)
+                    {
+                        continue;
+                    }
+                    self.archiving = None;
+                    match result {
+                        Ok(row) => {
+                            self.archive_error = None;
+                            let removed = {
+                                let list = self.lists.get_mut(archived);
+                                remove_thread_row(&mut list.rows, &row.id)
+                            };
+                            if removed {
+                                self.clear_selection();
+                                self.turn_states.clear();
+                            } else {
+                                self.archive_error = Some("会话不在当前列表，已为你刷新".into());
+                            }
+                            self.list_request_id = self.list_request_id.wrapping_add(1);
+                            let list_request_id = self.list_request_id;
+                            let sent = self
+                                .commands
+                                .try_send(WorkerCommand::RefreshThreads {
+                                    archived,
+                                    request_id: list_request_id,
+                                })
+                                .is_ok();
+                            let list = self.lists.get_mut(archived);
+                            if sent {
+                                list.refreshing = true;
+                                list.error = None;
+                            } else {
+                                list.error = Some("刷新队列繁忙，请稍后重试".into());
+                            }
+                        }
+                        Err(error) => {
+                            let text = if archived {
+                                archive_error_text(&error)
+                            } else {
+                                unarchive_error_text(&error)
+                            };
+                            self.archive_error = Some(text.to_owned());
                         }
                     }
                 }
@@ -4339,6 +4512,7 @@ impl App for NativeApp {
         let mut switch_filter = None;
         let mut refresh_threads = false;
         let mut create_thread = false;
+        let mut archive_action: Option<String> = None;
         let mut reconnect = false;
         let mut retry_queue = false;
         let mut refresh_approvals = false;
@@ -4363,6 +4537,9 @@ impl App for NativeApp {
                     ui.text(format!("Harness 已连接 · {} 个会话", list.rows.len()));
                     if let Some(message) = &self.create_error {
                         ui.alert(message).title("新建会话");
+                    }
+                    if let Some(message) = &self.archive_error {
+                        ui.alert(message).title("会话归档");
                     }
                     if let Some(notifications) = &self.notifications {
                         match notifications.permission() {
@@ -4486,6 +4663,14 @@ impl App for NativeApp {
                                         if self.selected_thread.is_some() =>
                                     {
                                         Some(&mut self.composer)
+                                    }
+                                    _ => None,
+                                },
+                                match self.detail {
+                                    DetailState::Loaded { .. }
+                                        if self.selected_thread.is_some() =>
+                                    {
+                                        Some((&mut archive_action, self.lists.show_archived))
                                     }
                                     _ => None,
                                 },
@@ -4620,6 +4805,31 @@ impl App for NativeApp {
             {
                 self.creating_thread = false;
                 self.create_error = Some("新建失败：Harness 宿主已关闭，请重新连接".into());
+            }
+        }
+        if let Some(action) = archive_action {
+            if let Some(thread_id) = self.selected_thread.clone() {
+                self.archive_request_id = self.archive_request_id.wrapping_add(1);
+                let request_id = self.archive_request_id;
+                self.archiving = Some(action.clone());
+                self.archive_error = None;
+                let command = if action == "恢复会话" {
+                    WorkerCommand::UnarchiveThread {
+                        thread_id,
+                        request_id,
+                    }
+                } else {
+                    WorkerCommand::ArchiveThread {
+                        thread_id,
+                        request_id,
+                    }
+                };
+                if self.commands.try_send(command).is_err() {
+                    self.archiving = None;
+                    self.archive_error = Some("操作失败：Harness 宿主已关闭，请重新连接".into());
+                }
+            } else {
+                self.archiving = None;
             }
         }
         if let Some((archived, cursor)) = load_more_threads {
