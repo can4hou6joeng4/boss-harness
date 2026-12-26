@@ -29,7 +29,7 @@
 }
 .workspace-instructions-section .subtle-button:hover:not(:disabled) {
   color: var(--cpui-foreground);
-  background: var(--btn-ghost-hover);
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);
   border-color: var(--cpui-accent);
 }
 .workspace-instructions-section .subtle-button:disabled {
@@ -87,8 +87,12 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-instructions-section,
-  .workspace-instructions-section * {
-    animation-duration: 0.01s;
-    transition-duration: 0.01s;
+  .workspace-instructions-section > .page-section-head,
+  .workspace-instructions-section > .context-panel-instructions-editor,
+  .workspace-instructions-section > .page-empty-note,
+  .workspace-instructions-section > .workspace-instructions-status,
+  .workspace-instructions-section > .page-tool-empty {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
   }
 }
