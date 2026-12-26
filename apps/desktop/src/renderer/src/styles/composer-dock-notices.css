@@ -1,4 +1,4 @@
-.composer-dock-notices-surface .composer-notice {
+.composer-dock-notices-surface > .composer-notice {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -16,39 +16,23 @@
   overflow-wrap: anywhere;
 }
 
-.composer-dock-notices-surface .composer-notice > span,
-.composer-dock-notices-surface .message-edit-confirm > span:first-child {
+.composer-dock-notices-surface > .composer-notice > span,
+.composer-dock-notices-surface > .message-edit-confirm > span:first-child {
   min-width: 0;
   flex: 1 1 240px;
 }
 
-.composer-dock-notices-surface .composer-notice-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--cpui-space-2) var(--cpui-space-3);
-  min-width: 0;
-}
-
-.composer-dock-notices-surface .composer-notice > .composer-notice-actions {
-  flex: 1 1 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.composer-dock-notices-surface .archived-notice {
+.composer-dock-notices-surface > .archived-notice {
   align-items: baseline;
   gap: var(--cpui-space-2) var(--cpui-space-3);
 }
 
-.composer-dock-notices-surface .archived-notice:focus-visible {
+.composer-dock-notices-surface > .archived-notice:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);
 }
 
-.composer-dock-notices-surface .message-edit-confirm {
+.composer-dock-notices-surface > .message-edit-confirm {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -67,13 +51,13 @@
   overflow-wrap: anywhere;
 }
 
-.composer-dock-notices-surface .message-edit-confirm > span:not(:first-child) {
+.composer-dock-notices-surface > .message-edit-confirm > span:not(:first-child) {
   color: var(--cpui-muted);
   font-size: 11px;
 }
 
-.composer-dock-notices-surface .archived-notice > .archived-notice-action,
-.composer-dock-notices-surface .message-edit-confirm > button {
+.composer-dock-notices-surface > .archived-notice > .archived-notice-action,
+.composer-dock-notices-surface > .message-edit-confirm > button {
   flex: 0 0 auto;
   min-height: var(--cpui-control-height-sm);
   padding: 0 var(--cpui-space-2);
@@ -89,39 +73,15 @@
   transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
 }
 
-.composer-dock-notices-surface .composer-menu-retry,
-.composer-dock-notices-surface .composer-notice-actions button {
-  flex: 0 0 auto;
-  min-height: var(--cpui-control-height-sm);
-  padding: 0 var(--cpui-space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--cpui-foreground);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.4;
-  text-decoration: underline;
-  cursor: pointer;
-  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
-}
-
-.composer-dock-notices-surface .archived-notice > .archived-notice-action:hover:not(:disabled),
-.composer-dock-notices-surface .message-edit-confirm > button:hover:not(:disabled) {
+.composer-dock-notices-surface > .archived-notice > .archived-notice-action:hover:not(:disabled),
+.composer-dock-notices-surface > .message-edit-confirm > button:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--cpui-ring) 32%, var(--cpui-border));
   background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-surface));
   color: var(--cpui-foreground);
 }
 
-.composer-dock-notices-surface .composer-menu-retry:hover:not(:disabled),
-.composer-dock-notices-surface .composer-notice-actions button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--cpui-ring) 32%, var(--cpui-border));
-  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-surface));
-  color: var(--cpui-foreground);
-}
-
-.composer-dock-notices-surface .archived-notice > .archived-notice-action:disabled,
-.composer-dock-notices-surface .message-edit-confirm > button:disabled {
+.composer-dock-notices-surface > .archived-notice > .archived-notice-action:disabled,
+.composer-dock-notices-surface > .message-edit-confirm > button:disabled {
   border-color: transparent;
   background: transparent;
   color: var(--cpui-muted);
@@ -130,24 +90,8 @@
   opacity: .6;
 }
 
-.composer-dock-notices-surface .composer-menu-retry:disabled,
-.composer-dock-notices-surface .composer-notice-actions button:disabled {
-  border-color: transparent;
-  background: transparent;
-  color: var(--cpui-muted);
-  text-decoration: none;
-  cursor: default;
-  opacity: .6;
-}
-
-.composer-dock-notices-surface .archived-notice > .archived-notice-action:focus-visible,
-.composer-dock-notices-surface .message-edit-confirm > button:focus-visible {
-  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
-}
-
-.composer-dock-notices-surface .composer-menu-retry:focus-visible,
-.composer-dock-notices-surface .composer-notice-actions button:focus-visible {
+.composer-dock-notices-surface > .archived-notice > .archived-notice-action:focus-visible,
+.composer-dock-notices-surface > .message-edit-confirm > button:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);
 }
@@ -157,44 +101,25 @@
   color: var(--cpui-muted);
 }
 
-.composer-dock-notices-surface .composer-notice > .composer-menu-retry {
-  margin-left: var(--cpui-space-1);
-}
-
-.composer-dock-notices-surface .composer-notice[data-queue-restore-confirm] .composer-notice-actions button + button {
-  border-color: transparent;
-  color: var(--cpui-muted);
-}
-
 @media (max-width: 699px) {
-  .composer-dock-notices-surface .composer-notice,
-  .composer-dock-notices-surface .message-edit-confirm {
+  .composer-dock-notices-surface > .composer-notice,
+  .composer-dock-notices-surface > .message-edit-confirm {
     margin-left: 0;
     margin-right: 0;
     padding: var(--cpui-space-2) var(--cpui-space-3);
     font-size: 11px;
   }
 
-  .composer-dock-notices-surface .composer-notice > span,
-  .composer-dock-notices-surface .message-edit-confirm > span:first-child {
+  .composer-dock-notices-surface > .composer-notice > span,
+  .composer-dock-notices-surface > .message-edit-confirm > span:first-child {
     flex-basis: 100%;
   }
 
-  .composer-dock-notices-surface .composer-notice-actions {
-    margin-left: 0;
-    margin-right: 0;
-    padding: var(--cpui-space-2) var(--cpui-space-3);
-    font-size: 11px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-dock-notices-surface .archived-notice > .archived-notice-action,
-  .composer-dock-notices-surface .message-edit-confirm > button {
-    transition-duration: 0.01s;
-  }
-  .composer-dock-notices-surface .composer-menu-retry,
-  .composer-dock-notices-surface .composer-notice-actions button {
+  .composer-dock-notices-surface > .archived-notice > .archived-notice-action,
+  .composer-dock-notices-surface > .message-edit-confirm > button {
     transition-duration: 0.01s;
   }
 }
