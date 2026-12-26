@@ -68,17 +68,23 @@ def style_errors(style: str) -> list[str]:
     cleaned = strip_comments(style)
     errors: list[str] = []
     try: parsed = parse_rules(cleaned)
-    except ValueError as error: return [str(error)]
+    except ValueError as error: return [f"CSS scope: {error}"]
     if not parsed: errors.append("缺少样式规则")
     values = " ".join(part.split(":", 1)[1] for part in cleaned.split(";") if ":" in part)
     words = {word.lower() for word in re.findall(r"[A-Za-z]+", values)}
-    if re.search(r"@import|@font-face|\burl\s*\(|!important|#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(|(?:transition|animation)\s*:\s*none\b|(?:transition|animation)-(?:duration|delay)\s*:\s*0s\b", cleaned, re.I) or words & NAMED_COLORS: errors.append("样式安全边界失败")
+    if re.search(r"@import|@font-face|\burl\s*\(", cleaned, re.I): errors.append("external resource: URL and imports are forbidden")
+    if re.search(r"!\s*important\b", cleaned, re.I): errors.append("important: declarations are forbidden")
+    if re.search(r"#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", values, re.I) or words & NAMED_COLORS: errors.append("color: hard-coded colors are forbidden")
+    zero_time = r"[-+]?(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b"
+    if re.search(rf"(?:transition|animation)\s*:\s*[^;{{}}]*\bnone\b", cleaned, re.I) or re.search(rf"(?:transition|animation)\s*:\s*[^;{{}}]*\b{zero_time}", cleaned, re.I) or re.search(rf"(?:transition|animation)-(?:duration|delay)\s*:\s*{zero_time}", cleaned, re.I): errors.append("motion: none and zero-duration transitions/animations are forbidden")
     if not any("prefers-reduced-motion" in context for _, _, contexts in parsed for context in contexts): errors.append("缺少 reduced-motion")
     if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms", cleaned): errors.append("缺少 0.01ms")
     return errors
 
-def assert_rejected(css: str, label: str) -> None:
-    if not style_errors(css): raise ValueError(f"mutation 未拒绝：{label}")
+def assert_rejected(baseline: str, mutation: str, label: str, expected_diagnostic: str) -> None:
+    errors = style_errors(baseline + "\n" + mutation)
+    if not any(error.startswith(expected_diagnostic) for error in errors):
+        raise ValueError(f"mutation 未由目标诊断拒绝：{label}；diagnostics={errors}")
 
 def main() -> int:
     try:
@@ -98,8 +104,28 @@ def main() -> int:
         behaviors += expect("rgba(255, 255, 255, 0.02)" not in component and "var(--text-muted)" not in style, "旧内联视觉残留")
         behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|fetch\(|ipcRenderer|window\.boss|postMessage", component), "危险 runtime")
         behaviors += expect("check_tool_result_inline_visual.py" in docs, "技术参考缺少 guard")
-        for mutation, label in ((f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号"), (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "前缀"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media"), (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "wildcard"), (f"{SCOPE} {{ transition: none; }}", "none"), (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "url"), (f"{SCOPE} {{ color: rgb(0,0,0); }}", "color")):
-            assert_rejected(mutation, label); behaviors += 1
+        css_mutations = (
+            (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号 selector", "CSS scope:"),
+            (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "恶意 selector 前缀", "CSS scope:"),
+            (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media selector 越界", "CSS scope:"),
+            (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "wildcard selector", "CSS scope:"),
+            (f"{SCOPE} {{ transition: none; }}", "transition none", "motion:"),
+            (f"{SCOPE} {{ animation: none; }}", "animation none", "motion:"),
+            (f"{SCOPE} {{ transition: all 0s ease; }}", "transition shorthand 0s", "motion:"),
+            (f"{SCOPE} {{ transition: all 0ms ease; }}", "transition shorthand 0ms", "motion:"),
+            (f"{SCOPE} {{ animation: spin 0s linear; }}", "animation shorthand 0s", "motion:"),
+            (f"{SCOPE} {{ animation: spin 0ms linear; }}", "animation shorthand 0ms", "motion:"),
+            (f"{SCOPE} {{ transition-duration: 0s; }}", "transition duration 0s", "motion:"),
+            (f"{SCOPE} {{ transition-duration: 0ms; }}", "transition duration 0ms", "motion:"),
+            (f"{SCOPE} {{ animation-delay: 0s; }}", "animation delay 0s", "motion:"),
+            (f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important case variant", "important:"),
+            (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "URL case variant", "external resource:"),
+            (f"{SCOPE} {{ color: RGB(0,0,0); }}", "rgb function", "color:"),
+            (f"{SCOPE} {{ color: hsl(0 0% 0%); }}", "hsl function", "color:"),
+            (f"{SCOPE} {{ color: reD; }}", "named color", "color:"),
+        )
+        for mutation, label, expected_diagnostic in css_mutations:
+            assert_rejected(style, mutation, label, expected_diagnostic); behaviors += 1
         for mutation, label in (("fetch(\"https://example.test\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipc"), ("window.boss.request(\"x\")", "window bridge"), ("element.innerHTML = value", "innerHTML"), ("postMessage(\"x\")", "postMessage")):
             if not re.search(r"dangerouslySetInnerHTML|innerHTML|fetch\(|ipcRenderer|window\.boss|postMessage", mutation): raise ValueError(f"mutation 未拒绝：{label}")
             behaviors += 1
