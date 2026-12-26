@@ -3,6 +3,8 @@
 - CPUI reduced-motion 一致性修正（[Issue #5365](https://github.com/can4hou6joeng4/boss-harness/issues/5365)）：将已连接工具、Composer dock notices 与标题栏三个 scoped CSS 的 `prefers-reduced-motion: reduce` 时长从 `0.01s` 统一为契约要求的精确 `0.01ms`，与全局 reduced-motion 基线保持一致；不改变 Electron / IPC / 存储 / 登录边界。
 - 视觉守卫加固：`check_connected_tools_visual.py`、`check_composer_dock_notices_visual.py`、`check_titlebar_visual.py` 保留媒体查询上下文，只接受已登记的媒体条件并拒绝嵌套媒体查询；reduced-motion 规则只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，拒绝 `0.01s` / `0.1s` / `1s` / `0` / `none` 与简写动效；transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后，基础规则拒绝零时长与裸 `0`，并补充对应 mutation 回归。
 - 验证：三个专项 visual guard、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_docs_links.py`、`check_versions.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+- 摘要面板展开语义收口（沿用 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 与 [Draft PR #5284](https://github.com/can4hou6joeng4/boss-harness/pull/5284)）：为“来源”和“查看全部”控制增加共享 `useId()` 详情目标与条件 `aria-controls`，将 Chevron 从全局 `rotate-down` 改为 scoped class；visual guard 增加详情 id、Hook 顺序、条件关联、scoped 旋转及 mutation 回归。保留摘要状态、Popover、回调、焦点、预览与无工具回退行为。
+- 验证：`check_summary_panel_visual.py`（7 项结构、56 项行为）、`check_summary_panel_visit.py`（20 项结构、12 项行为）、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
 
 ## 0.2.0-rc.1519 - 2026-12-26
 
