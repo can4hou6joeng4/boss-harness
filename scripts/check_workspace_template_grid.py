@@ -25,6 +25,7 @@ COMPONENT = "apps/desktop/src/renderer/src/components/WorkspaceTemplateGrid.tsx"
 PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/workspace-template-grid.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+SKILL_STYLES = "apps/desktop/src/renderer/src/styles/workspace-skills.css"
 SKILLS = "apps/desktop/src/renderer/src/components/WorkspaceSkills.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
@@ -82,8 +83,18 @@ STYLE_FRAGMENTS = (
 )
 REPLICA_KEEP_FRAGMENTS = (
     ".library-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; }",
-    ".workspace-skill-row .skill-icon { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 10px; background: var(--panel-bg); margin-bottom: 0; color: var(--text-muted); }",
     ".library-grid { grid-template-columns: 1fr; }",
+)
+SKILL_STYLE_FRAGMENTS = (
+    ".workspace-skills-surface .workspace-skill-row .skill-icon {",
+    "display: flex;",
+    "align-items: center;",
+    "justify-content: center;",
+    "width: var(--cpui-control-height-md);",
+    "height: var(--cpui-control-height-md);",
+    "border-radius: var(--radius-md);",
+    "background: var(--cpui-surface);",
+    "color: var(--cpui-muted);",
 )
 SKILL_ROW_FRAGMENTS = (
     '<span className="skill-icon"><IconSparkles size={18} /></span>',
@@ -174,6 +185,7 @@ def _check_behaviors() -> int:
     pages = _read(PAGES)
     styles = _read(STYLES)
     replica = _read(REPLICA)
+    skill_styles = _read(SKILL_STYLES)
     checked = 0
     checked += _expect_value(len(_purity_problems(component)), 0, "干净模板网格组件")
     checked += _expect_detected(
@@ -246,11 +258,13 @@ def _structure() -> int:
     pages = _read(PAGES)
     styles = _read(STYLES)
     replica = _read(REPLICA)
+    skill_styles = _read(SKILL_STYLES)
     skills = _read(SKILLS)
     problems = (
         _fragment_problems(component, COMPONENT_FRAGMENTS, COMPONENT)
         + _fragment_problems(pages, PAGES_WIRING_FRAGMENTS, PAGES)
         + _fragment_problems(replica, REPLICA_KEEP_FRAGMENTS, REPLICA)
+        + _fragment_problems(skill_styles, SKILL_STYLE_FRAGMENTS, SKILL_STYLES)
         + _fragment_problems(skills, SKILL_ROW_FRAGMENTS, SKILLS)
         + _purity_problems(component)
         + _wiring_problems(pages, component)
@@ -263,6 +277,7 @@ def _structure() -> int:
         + len(PAGES_WIRING_FRAGMENTS)
         + len(STYLE_FRAGMENTS)
         + len(REPLICA_KEEP_FRAGMENTS)
+        + len(SKILL_STYLE_FRAGMENTS)
         + len(SKILL_ROW_FRAGMENTS)
         + 3
     )
