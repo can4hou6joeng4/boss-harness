@@ -61,6 +61,7 @@ import "../styles/thread-empty.css";
 import "../styles/tool-result-inline.css";
 import "../styles/scroll-bottom.css";
 import "../styles/msg-toolbar.css";
+import "../styles/chat-blocks.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -1007,7 +1008,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               <div className={"msg-row-agent" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
                 {/* 思考过程计时器 */}
                 {item.thinkingTime && (
-                  <details className="thinking-block" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
+                  <details className="thinking-block thinking-block-surface" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
                     <summary className="thinking-summary">
                       <IconSparkles size={12} style={{ color: "var(--accent-color)" }} />
                       <span>{item.thinkingTime}</span>
@@ -1040,7 +1041,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具调用块 */}
                 {item.toolUse && (
-                  <details className="tool-block tool-result-surface" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
+                  <details className="tool-block tool-result-surface tool-block-surface" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
                     <summary className="tool-summary">
                       <IconTerminal size={12} />
                       <span>调用工具: <strong>{item.toolUse.name}</strong></span>

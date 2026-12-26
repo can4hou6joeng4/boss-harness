@@ -392,3 +392,4 @@ Verify Composer visual contract  scripts/check_composer_surface_visual.py
 Verify ToolResultInline visual contract  scripts/check_tool_result_inline_visual.py
 Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py
 Verify MsgToolbar visual contract  scripts/check_msg_toolbar_visual.py
+Verify ChatBlocks visual contract  scripts/check_chat_blocks_visual.py
