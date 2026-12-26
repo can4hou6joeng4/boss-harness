@@ -14,6 +14,7 @@ import { WorkspaceInstructionsSection } from "../components/WorkspaceInstruction
 import { WorkspaceTemplateGrid } from "../components/WorkspaceTemplateGrid";
 import "../styles/library-page.css";
 import "../styles/library-grid.css";
+import "../styles/file-detail-surface.css";
 import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, formatSourceQueriedAt, shortLibraryId } from "../data/libraryFiles";
 import { ConnectedToolsSection } from "../components/ConnectedToolsSection";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
@@ -94,7 +95,7 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
             </li>)}</ul> : <div className="page-empty-note page-empty-action" data-library-empty="no-source-match"><p>没有匹配的来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
           </>}
         </>}
-      {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)}><div className="file-reference-detail">
+      {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)} className="file-detail-surface"><div className="file-reference-detail file-reference-detail-surface">
         <IconFolder size={32} /><code>{selected.path}</code>
         <p>所在目录：{selected.directory || "会话根目录"}</p>
         <p>本会话累计新增 {formatCount(selected.additions)} 行、删除 {formatCount(selected.deletions)} 行，出现 {formatCount(selected.occurrences)} 次。</p>

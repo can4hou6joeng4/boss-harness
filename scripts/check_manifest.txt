@@ -417,3 +417,4 @@ Verify SlashCommandList visual contract  scripts/check_slash_command_visual.py
 Verify ToolResultDetails visual contract  scripts/check_tool_result_details_visual.py
 Verify MarkdownSurface visual contract  scripts/check_markdown_surface_visual.py
 Verify RightPanel visual contract  scripts/check_right_panel_visual.py
+Verify FileDetail visual contract  scripts/check_file_detail_visual.py

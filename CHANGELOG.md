@@ -1,4 +1,8 @@
-## 0.2.0-rc.1535 - 2026-12-26
+## 0.2.0-rc.1536 - 2026-12-26
+- FileDetail CPUI 视觉切片（沿 [Issue #5229](https://github.com/can4hou6joeng4/boss-harness/issues/5229)）：为资料库文件详情弹窗增加 `file-detail-surface` scoped CSS，统一使用 CPUI foreground、muted、border、ring、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 `ModalSurface` 焦点 / ARIA、文件路径复制、返回资料库、复制状态播报与格式化统计，不新增 IPC、网络、存储、定时器或凭据能力。
+- 新增 `check_file_detail_visual.py`（16 项结构、30 项行为），校验 marker、旧样式清理、严格 selector/media/token、危险 runtime、硬编码颜色、外部资源、无效动效与 CSS/runtime mutation；README 保持稳定事实，不追加版本流水。
+- 验证：FileDetail visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
+
 
 - RichMarkdown CPUI 视觉切片（沿 [Issue #5248](https://github.com/can4hou6joeng4/boss-harness/issues/5248)）：将智能体 Markdown 排版迁移到独立 `markdown-surface.css` 与 `agent-markdown-surface` marker，统一使用 CPUI foreground、surface、muted、border、accent、focus、space 与 motion 令牌，覆盖标题、引用、列表、行内代码、引文药丸和代码块复制状态的 640px 窄窗与 reduced-motion `0.01ms`；保留外链白名单、`externalTarget`、链接拦截、流式解析、代码复制回执及 plan-card 外层布局契约，不新增 IPC、网络、存储或动态 HTML。
 - 新增 `check_markdown_surface_visual.py`，清理 Markdown 专用旧全局样式并接入 manifest / 技术参考；README 保持稳定事实，不追加版本流水。

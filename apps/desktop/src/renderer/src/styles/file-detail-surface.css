@@ -1,0 +1,92 @@
+.file-detail-surface .file-reference-detail-surface {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cpui-space-4);
+  padding: var(--cpui-space-6) var(--cpui-space-4) var(--cpui-space-6);
+  color: var(--cpui-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+  transition: color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.file-detail-surface .file-reference-detail-surface > svg {
+  color: var(--cpui-muted);
+}
+
+.file-detail-surface .file-reference-detail-surface > code {
+  max-width: 100%;
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.file-detail-surface .file-reference-detail-surface > p {
+  max-width: 48ch;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.file-detail-surface .file-reference-detail-surface .library-detail-actions {
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--cpui-space-2);
+}
+
+.file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button {
+  border-color: var(--cpui-border);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button:hover {
+  border-color: var(--cpui-ring);
+  background: var(--cpui-surface);
+}
+
+.file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.file-detail-surface .file-reference-detail-surface .library-copy-note {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-style: normal;
+}
+
+@media (max-width: 640px) {
+  .file-detail-surface .file-reference-detail-surface {
+    gap: var(--cpui-space-3);
+    padding: var(--cpui-space-5) var(--cpui-space-3);
+  }
+
+  .file-detail-surface .file-reference-detail-surface > p {
+    max-width: 100%;
+  }
+
+  .file-detail-surface .file-reference-detail-surface .library-detail-actions {
+    width: 100%;
+  }
+
+  .file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button {
+    min-width: 0;
+    flex: 1 1 120px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button {
+    transition-duration: 0.01ms;
+  }
+
+  .file-detail-surface .file-reference-detail-surface {
+    transition-duration: 0.01ms;
+  }
+}
