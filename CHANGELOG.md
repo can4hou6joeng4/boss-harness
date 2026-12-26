@@ -1,5 +1,7 @@
-## 0.2.0-rc.1502 - 2026-12-26
+## 0.2.0-rc.1503 - 2026-12-26
 
+- 首页 starter prompts CPUI 视觉切片（[Issue #5173](https://github.com/can4hou6joeng4/boss-harness/issues/5173)、[Draft PR #5174](https://github.com/can4hou6joeng4/boss-harness/pull/5174)）：为四张首页建议卡增加独立 `.home-screen[data-screen-label="新聊天"] .starter-prompts` scoped 样式，采用 `--cpui-*` surface、border、accent、focus 与 motion 令牌，覆盖宽窗四列、1199px 双列、899px 横向紧凑卡片、699px 单列、低高度和 reduced-motion；保留建议顺序、图标、文案、prompt、`key` / `onClick`、草稿替换确认、忙碌保护、三类 `role="alert"` 确认条、ARIA 与焦点回执。新增 `check_home_starter_prompts_visual.py` 并接入 manifest 与技术参考，拒绝越界选择器、危险运行时、外部资源、硬编码颜色、`!important`、`transition: none` 和无效动效；候选号不代表已发布。
+- 验证：`check_home_starter_prompts_visual.py`（8 项结构、9 项行为）、`check_docs_links.py` 与 `git diff --check` 已通过；`npm run typecheck`、`npm run build` 将在主工作树依赖可用时执行。
 - 招聘任务模板 CPUI 视觉切片（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：将技能与工具页的模板卡片抽取为纯展示 `WorkspaceTemplateGrid`，保留 `key`、`defaultPrompt`、草稿回调和现有文案；新增独立 `workspace-template-grid-surface` 样式作用域，使用 `--cpui-*` 令牌、键盘焦点环、窄窗单列、长文本换行和 reduced-motion 规则。
 - 标题栏 CPUI 视觉切片（[Issue #5308](https://github.com/can4hou6joeng4/boss-harness/issues/5308)）：新增 `titlebar-surface` scoped 样式，采用 `--cpui-*` 令牌、按钮状态、`:focus-visible`、640px 窄窗和 reduced-motion 规则；保留窗口拖拽区、交通灯、导航、菜单、复制回执、ARIA、禁用状态与焦点契约。
 - 新增 `check_titlebar_visual.py`，覆盖标题栏样式作用域、窗口控件、复制焦点、危险运行时能力与响应式断点；候选号不代表已发布。
