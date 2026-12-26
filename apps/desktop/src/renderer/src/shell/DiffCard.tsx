@@ -3,6 +3,7 @@ import { formatCount } from "@boss-harness/shared";
 import { IconDiffFiles, IconUndo, IconChevronDown } from "../components/Icons";
 import { Tooltip } from "../components/Tooltip";
 import type { DiffFile } from "../data/mockData";
+import "../styles/diff-card.css";
 
 interface DiffCardProps {
   fileCount: number;
@@ -26,12 +27,12 @@ export const DiffCard: React.FC<DiffCardProps> = ({
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div className="codex-diff-card" role="region" aria-label="文件变更统计卡片">
+    <div className="codex-diff-card codex-diff-card-surface" role="region" aria-label="文件变更统计卡片">
       {/* 头部行：左侧上下两行（标题 + 副标题统计），右侧撤销与查看变更按钮垂直居中 */}
       <div className="codex-diff-card__header">
         <div className="codex-diff-card__header-left">
           <div className="codex-diff-card__title-row">
-            <IconDiffFiles size={16} style={{ color: "var(--text-muted)" }} />
+            <IconDiffFiles size={16} className="codex-diff-card__icon" />
             <span className="codex-diff-card__title">
               已编辑 {formatCount(fileCount)} 个文件
             </span>
@@ -104,10 +105,7 @@ export const DiffCard: React.FC<DiffCardProps> = ({
           </span>
           <IconChevronDown
             size={12}
-            style={{
-              transform: expanded ? "rotate(180deg)" : "none",
-              transition: "transform 0.15s ease",
-            }}
+            className={`codex-diff-card__chevron${expanded ? " is-expanded" : ""}`}
           />
         </button>
       </div>
