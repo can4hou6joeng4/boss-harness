@@ -1,3 +1,8 @@
+## 0.2.0-rc.1511 - 2026-12-26
+
+- 资料库页面视觉守卫加固（[Issue #5274](https://github.com/can4hou6joeng4/boss-harness/issues/5274)）：按完整 CSS 规则解析 selector 与媒体查询，拒绝越界、恶意前缀、逗号外部选择器、通配符、外部资源、硬编码颜色、`!important` 和无效动效；增加对应 mutation matrix，不改变页面行为。
+- 验证：`check_library_page_visual.py`（15 项结构、22 项行为）、ToolResultInline/CPUI tokens、文档链接、CI 接线、工作流配置与 `git diff --check` 已通过。
+
 ## 0.2.0-rc.1510 - 2026-12-26
 
 - ToolResultInline 视觉守卫契约修正（[Issue #5316](https://github.com/can4hou6joeng4/boss-harness/issues/5316)、[Draft PR #5319](https://github.com/can4hou6joeng4/boss-harness/pull/5319)）：允许工具块同时带有 `tool-block`、`tool-result-surface` 与 `tool-block-surface` marker，修复 ChatBlocks 接入后误报失败；不改变界面或运行行为。
