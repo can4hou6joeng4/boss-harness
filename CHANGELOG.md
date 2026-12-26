@@ -1,4 +1,8 @@
-## 0.2.0-rc.1533 - 2026-12-26
+## 0.2.0-rc.1534 - 2026-12-26
+
+- ToolResultDetails CPUI 视觉切片（沿 [Issue #5203](https://github.com/can4hou6joeng4/boss-harness/issues/5203) / [Draft PR #5204](https://github.com/can4hou6joeng4/boss-harness/pull/5204)）：为结构化工具结果与分段结果详情区增加独立 tool-result-details.css 与 scoped marker，统一使用 CPUI surface、foreground、muted、border、danger、focus、control 与 motion 令牌，覆盖 640px 窄窗、正文滚动、分页操作与 reduced-motion 0.01ms；保留按需分页、整体复制 / 取消、错误脱敏、状态播报及分页 / 复制焦点回执，不新增 IPC、网络、存储或动态 HTML。
+- 新增 check_tool_result_details_visual.py，校验工具结果行为契约、scoped surface、CPUI tokens、窄窗布局、reduced-motion 与危险运行时边界；README 保持稳定事实，不追加版本流水。
+- 验证：ToolResultDetails visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
 
 - SlashCommandList CPUI 视觉切片（沿 [Issue #5235](https://github.com/can4hou6joeng4/boss-harness/issues/5235) / [Draft PR #5245](https://github.com/can4hou6joeng4/boss-harness/pull/5245)）：将快捷指令菜单迁移到独立 slash-command-surface.css 与 scoped marker，统一使用 CPUI surface、foreground、muted、border、accent、space、row 与 motion 令牌，覆盖 640px 窄窗、长描述换行和 reduced-motion 0.01ms；保留过滤结果、listbox/option ARIA、选中滚动、外部关闭、空态播报和 Composer 控制关系，不新增 IPC、网络、存储或命令执行能力。
 - 新增 check_slash_command_visual.py，校验组件行为契约、scoped selector/media、CPUI tokens、窄窗布局、reduced-motion、危险 runtime 与旧样式清理；README 保持稳定事实，不追加版本流水。

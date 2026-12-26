@@ -414,3 +414,4 @@ Verify AppToast visual contract  scripts/check_app_toast_visual.py
 Verify QueueInputDialog visual contract  scripts/check_queue_input_visual.py
 Verify RewindOverlay visual contract  scripts/check_rewind_overlay_visual.py
 Verify SlashCommandList visual contract  scripts/check_slash_command_visual.py
+Verify ToolResultDetails visual contract  scripts/check_tool_result_details_visual.py
