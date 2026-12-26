@@ -1,4 +1,4 @@
-## 0.2.0-rc.1501 - 2026-12-26
+## 0.2.0-rc.1502 - 2026-12-26
 
 - 招聘任务模板 CPUI 视觉切片（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：将技能与工具页的模板卡片抽取为纯展示 `WorkspaceTemplateGrid`，保留 `key`、`defaultPrompt`、草稿回调和现有文案；新增独立 `workspace-template-grid-surface` 样式作用域，使用 `--cpui-*` 令牌、键盘焦点环、窄窗单列、长文本换行和 reduced-motion 规则。
 - 标题栏 CPUI 视觉切片（[Issue #5308](https://github.com/can4hou6joeng4/boss-harness/issues/5308)）：新增 `titlebar-surface` scoped 样式，采用 `--cpui-*` 令牌、按钮状态、`:focus-visible`、640px 窄窗和 reduced-motion 规则；保留窗口拖拽区、交通灯、导航、菜单、复制回执、ARIA、禁用状态与焦点契约。
@@ -8,7 +8,7 @@
 - 新增 `check_recent_sessions_visual.py`、`check_library_page_visual.py` 与 `check_library_grid_visual.py`，拒绝未作用域选择器、通配后代、硬编码颜色、外部资源、危险运行时和零时长动效；候选号不代表已发布。
 - Composer dock notices CPUI 视觉切片（[Issue #5361](https://github.com/can4hou6joeng4/boss-harness/issues/5361)）：为归档提示、审批错误和消息编辑确认增加会话区 scoped surface，统一使用 `--cpui-*` 令牌、焦点可见样式、窄窗换行和减少动效规则；Composer 内部技能与队列提示保持原有作用域，避免共享 `.composer-notice` 选择器误伤。
 - 保留现有 `role="status"` / `role="alert"`、`data-message-edit-confirm`、恢复回调、焦点回退和消息编辑 busy 语义；新增 `check_composer_dock_notices_visual.py`，覆盖样式作用域、无障碍契约、硬编码颜色、外部资源及危险运行时能力。候选号不代表已发布。
-- 工作区常驻说明 CPUI 视觉切片（[Issue #5196](https://github.com/can4hou6joeng4/boss-harness/issues/5196)、[Issue #5197](https://github.com/can4hou6joeng4/boss-harness/issues/5197)）：为技能与工具页的工作区说明增加独立 `workspace-instructions-section` surface，采用 `--cpui-*` 令牌、状态提示、焦点可见样式、640px 窄窗和 reduced-motion 规则；保留说明读取 / 刷新、路径与摘要校验、编辑器草稿、保存状态、ARIA、焦点回执与“不能改变工具权限、审批要求或只读限制”的安全边界。新增 `check_workspace_instructions_visual.py`（18 项结构、17 项行为）；候选号不代表已发布。
+- 工作区常驻说明 CPUI 视觉切片（[Issue #5196](https://github.com/can4hou6joeng4/boss-harness/issues/5196)、[Issue #5197](https://github.com/can4hou6joeng4/boss-harness/issues/5197)）：为技能与工具页的工作区说明增加独立 `workspace-instructions-section` surface，采用 `--cpui-*` 令牌、状态提示、焦点可见样式、640px 窄窗和 reduced-motion 规则；保留说明读取 / 刷新、路径与摘要校验、编辑器草稿、保存状态、ARIA、焦点回执与“不能改变工具权限、审批要求或只读限制”的安全边界。新增 `check_workspace_instructions_visual.py`（18 项结构、17 项行为），并拒绝通配后代、越界选择器、外部 URL、硬编码颜色和无效动效；候选号不代表已发布。
 - 项目侧栏壳层 CPUI 视觉切片（沿 [Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175) / [Draft PR #5177](https://github.com/can4hou6joeng4/boss-harness/pull/5177)）：为 `ProjectSidebar` 增加独立 `project-sidebar-surface` 作用域，覆盖头部、品牌、新聊天、分组、文件夹、项目行、最近入口、底部链接与反馈通知；保留 `<aside>` ARIA、Popover、菜单回调、折叠 / 抽屉行为、焦点回执与会话行既有 surface 边界，补充 699px 窄窗和 reduced-motion 规则。新增 `check_project_sidebar_visual.py`（8 项结构、9 项行为）；候选号不代表已发布。
 
 - 工具目录失败提示收口：工具页常驻警报改用固定的可操作文案，不再把可能包含本机路径或内核上下文的 RPC 原文直接回显；读取失败仍保持失败态并允许手动重试。

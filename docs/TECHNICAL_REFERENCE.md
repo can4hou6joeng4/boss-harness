@@ -1610,7 +1610,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_instructions_visual.py`
 
-`scripts/check_workspace_instructions_visual.py` 核对「技能与工具」页工作区常驻说明 section 的 CPUI 视觉作用域：保留能力 / 连接 / 预览状态、读取与刷新、路径 / 状态 / 字节上限校验、编辑器草稿与 dirty / saving 回调、入口焦点回执、错误和安全边界文案。样式限定在 `.workspace-instructions-section`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效；反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效、未作用域规则和新增 IPC/RPC/网络调用。共 18 项结构、17 项行为。
+`scripts/check_workspace_instructions_visual.py` 核对「技能与工具」页工作区常驻说明 section 的 CPUI 视觉作用域：保留能力 / 连接 / 预览状态、读取与刷新、路径 / 状态 / 字节上限校验、编辑器草稿与 dirty / saving 回调、入口焦点回执、错误和安全边界文案。样式限定在 `.workspace-instructions-section`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效；反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效、通配后代、越界选择器和新增 IPC/RPC/网络调用。共 18 项结构、17 项行为。
 
 ### `check_project_sidebar_visual.py`
 
