@@ -1,0 +1,332 @@
+/* CPUI-inspired presentation for recent sessions; React owns behavior and state. */
+.recent-sessions-surface .page-heading {
+  margin-bottom: var(--cpui-space-5);
+}
+
+.recent-sessions-surface .page-search {
+  min-height: var(--cpui-control-height-lg);
+  margin-bottom: var(--cpui-space-4);
+  padding: 0 var(--cpui-space-3);
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: var(--cpui-surface);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cpui-foreground) 4%, transparent);
+  transition: border-color var(--cpui-motion-fast), background var(--cpui-motion-fast), box-shadow var(--cpui-motion-fast);
+}
+
+.recent-sessions-surface .page-search:focus-within {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-surface) 92%, var(--cpui-foreground));
+  box-shadow: 0 0 0 var(--cpui-focus-ring-width) color-mix(in srgb, var(--cpui-focus-ring-color) 20%, transparent);
+}
+
+.recent-sessions-surface .page-search input {
+  font-size: 13px;
+}
+
+.recent-sessions-surface .page-search .search-clear {
+  width: var(--cpui-control-height-sm);
+  height: var(--cpui-control-height-sm);
+  border-radius: var(--radius-sm);
+}
+
+.recent-sessions-surface .recent-table {
+  padding: var(--cpui-space-1);
+  overflow: hidden;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xl);
+  background: var(--cpui-surface);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cpui-foreground) 5%, transparent), 0 12px 30px color-mix(in srgb, var(--cpui-scrim) 8%, transparent);
+}
+
+.recent-sessions-surface .recent-table:empty {
+  display: none;
+}
+
+.recent-sessions-surface .recent-row {
+  position: relative;
+  min-height: 64px;
+  gap: var(--cpui-space-4);
+  padding: 11px var(--cpui-space-4) 11px var(--cpui-space-3);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--cpui-foreground);
+  transition: background var(--cpui-motion-fast);
+}
+
+.recent-sessions-surface .recent-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: var(--cpui-space-4);
+  bottom: 0;
+  left: 58px;
+  height: 1px;
+  background: var(--cpui-border);
+  pointer-events: none;
+}
+
+.recent-sessions-surface .recent-row:hover,
+.recent-sessions-surface .recent-row:focus-visible {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.recent-sessions-surface .recent-row:active {
+  background: color-mix(in srgb, var(--cpui-foreground) 11%, transparent);
+}
+
+.recent-sessions-surface .recent-row:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(-1 * var(--cpui-focus-ring-offset));
+}
+
+.recent-sessions-surface .recent-row-icon {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-muted);
+  transition: border-color var(--cpui-motion-fast), background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.recent-sessions-surface .recent-row:hover .recent-row-icon,
+.recent-sessions-surface .recent-row:focus-visible .recent-row-icon {
+  border-color: color-mix(in srgb, var(--cpui-ring) 32%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 12%, transparent);
+  color: var(--cpui-ring);
+}
+
+.recent-sessions-surface .recent-row > span:nth-child(2) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  min-width: 0;
+}
+
+.recent-sessions-surface .recent-row strong {
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+
+.recent-sessions-surface .recent-row small,
+.recent-sessions-surface .recent-row time {
+  overflow: hidden;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-sessions-surface .recent-row time {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.recent-sessions-surface .recent-row > svg {
+  color: var(--cpui-muted);
+  opacity: .55;
+  transition: color var(--cpui-motion-fast), opacity var(--cpui-motion-fast), transform var(--cpui-motion-fast);
+}
+
+.recent-sessions-surface .recent-row:hover > svg,
+.recent-sessions-surface .recent-row:focus-visible > svg {
+  color: var(--cpui-foreground);
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.recent-sessions-surface :is(.page-empty.recent-empty, .page-empty-note.page-empty-action) {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xl);
+  background: var(--cpui-surface);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cpui-foreground) 5%, transparent), 0 12px 30px color-mix(in srgb, var(--cpui-scrim) 8%, transparent);
+}
+
+.recent-sessions-surface .page-empty.recent-empty {
+  padding: var(--cpui-space-6) var(--cpui-space-5);
+}
+
+.recent-sessions-surface .page-empty-note.page-empty-action {
+  align-items: center;
+  padding: var(--cpui-space-5);
+  text-align: center;
+}
+
+.project-sidebar .sidebar-session {
+  position: relative;
+  min-height: 34px;
+  margin-bottom: var(--cpui-space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  transition: border-color var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+
+.project-sidebar .sidebar-session:hover,
+.project-sidebar .sidebar-session:focus-within {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.project-sidebar .sidebar-session.selected {
+  border-color: color-mix(in srgb, var(--cpui-ring) 32%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 12%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar .sidebar-session.selected:hover {
+  background: color-mix(in srgb, var(--cpui-ring) 16%, transparent);
+}
+
+.project-sidebar .sidebar-session.selected::before {
+  content: "";
+  position: absolute;
+  top: var(--cpui-space-2);
+  bottom: var(--cpui-space-2);
+  left: 3px;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--cpui-ring);
+  pointer-events: none;
+}
+
+.project-sidebar .sidebar-session :is(.session-select, .session-overflow):focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.project-sidebar .sidebar-session .session-select {
+  gap: var(--cpui-space-2);
+  padding: 7px var(--cpui-space-1) 7px var(--cpui-space-3);
+}
+
+.project-sidebar .sidebar-session .session-title {
+  line-height: 1.45;
+}
+
+.project-sidebar .sidebar-session .session-state {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--cpui-muted);
+  background: transparent;
+  opacity: .55;
+  box-shadow: none;
+}
+
+.project-sidebar .sidebar-session .session-state.running {
+  border-color: var(--cpui-ring);
+  background: var(--cpui-ring);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cpui-ring) 16%, transparent);
+}
+
+.project-sidebar .sidebar-session .session-state.interrupted {
+  border-color: var(--cpui-warning);
+  background: var(--cpui-warning);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cpui-warning) 14%, transparent);
+}
+
+.project-sidebar .sidebar-session .session-state.failed {
+  border-color: var(--cpui-danger);
+  background: var(--cpui-danger);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cpui-danger) 14%, transparent);
+}
+
+.project-sidebar .sidebar-session :is(.session-hidden-badge, .session-archived-badge, .session-failure-badge, .session-queue-badge, .session-approval-badge, .session-completed-badge) {
+  max-width: 72px;
+  margin-left: var(--cpui-space-1);
+  padding: 0 var(--cpui-space-2);
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-sidebar .sidebar-session .session-hidden-badge {
+  background: color-mix(in srgb, var(--cpui-muted) 12%, transparent);
+  color: var(--cpui-muted);
+}
+
+.project-sidebar .sidebar-session .session-archived-badge,
+.project-sidebar .sidebar-session .session-approval-badge {
+  border-color: color-mix(in srgb, var(--cpui-warning) 34%, transparent);
+  background: color-mix(in srgb, var(--cpui-warning) 10%, transparent);
+  color: var(--cpui-warning);
+}
+
+.project-sidebar .sidebar-session .session-failure-badge {
+  border-color: color-mix(in srgb, var(--cpui-danger) 34%, transparent);
+  background: color-mix(in srgb, var(--cpui-danger) 10%, transparent);
+  color: var(--cpui-danger);
+}
+
+.project-sidebar .sidebar-session .session-queue-badge {
+  border-color: color-mix(in srgb, var(--cpui-ring) 34%, transparent);
+  background: color-mix(in srgb, var(--cpui-ring) 10%, transparent);
+  color: var(--cpui-ring);
+}
+
+.project-sidebar .sidebar-session .session-queue-badge.has-paused {
+  border-color: color-mix(in srgb, var(--cpui-warning) 38%, transparent);
+  background: color-mix(in srgb, var(--cpui-warning) 10%, transparent);
+  color: var(--cpui-warning);
+}
+
+.project-sidebar .sidebar-session .session-completed-badge {
+  border-color: color-mix(in srgb, var(--cpui-success) 36%, transparent);
+  background: color-mix(in srgb, var(--cpui-success) 10%, transparent);
+  color: var(--cpui-success);
+}
+
+.project-sidebar .sidebar-session .session-overflow {
+  width: var(--cpui-control-height-sm);
+  height: var(--cpui-control-height-sm);
+  margin-right: var(--cpui-space-1);
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+}
+
+.project-sidebar .sidebar-session .session-overflow:hover,
+.project-sidebar .sidebar-session .session-overflow[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--cpui-foreground) 9%, transparent);
+  color: var(--cpui-foreground);
+}
+
+@media (max-width: 699px) {
+  .recent-sessions-surface .recent-row {
+    gap: var(--cpui-space-3);
+    padding-right: var(--cpui-space-3);
+  }
+
+  .recent-sessions-surface .recent-row time {
+    display: none;
+  }
+
+  .recent-sessions-surface .recent-row:not(:last-child)::after {
+    left: 52px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recent-sessions-surface .page-search,
+  .recent-sessions-surface .recent-row,
+  .recent-sessions-surface .recent-row-icon,
+  .recent-sessions-surface .recent-row > svg,
+  .project-sidebar .sidebar-session {
+    transition-duration: 0.01s;
+  }
+}

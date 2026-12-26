@@ -82,7 +82,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
 | 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_navigation_rail_visual.py`](#check_navigation_rail_visualpy) |
-| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy) |
+| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy) |
 
 ### `check_versions.py`
 
@@ -1611,6 +1611,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_navigation_rail_visual.py`
 
 `scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败。共 7 项结构、18 项行为。
+
+### `check_recent_sessions_visual.py`
+
+`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、外部资源、`!important`、`transition: none` 和越界选择器，并用合成变异确认作用域绕过与颜色写法都会失败。共 17 项结构、9 项行为。
 
 ### `check_titlebar_visual.py`
 
