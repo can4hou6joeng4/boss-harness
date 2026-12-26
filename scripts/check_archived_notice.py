@@ -30,7 +30,7 @@ USER_GUIDE = "docs/USER_GUIDE.md"
 NOTICE = "apps/desktop/src/renderer/src/data/archivedNotice.ts"
 AREA = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
-STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
+STYLES = "apps/desktop/src/renderer/src/styles/composer-dock-notices.css"
 
 EXPECTED = 19
 
@@ -153,12 +153,12 @@ SHELL_FRAGMENTS = (
 )
 
 STYLE_FRAGMENTS = (
-    ".archived-notice { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }",
-    ".archived-notice-action { padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }",
-    ".archived-notice-action:hover { color: var(--accent-cyan); }",
-    ".archived-notice-action:disabled { color: var(--text-muted); cursor: default; text-decoration: none; }",
-    ".archived-notice-action:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
-    ".archived-notice:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }",
+    ".composer-dock-notices-surface .archived-notice {",
+    ".composer-dock-notices-surface .archived-notice-action,",
+    "var(--cpui-warning)",
+    "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)",
+    "overflow-wrap: anywhere",
+    "@media (max-width: 699px)",
 )
 
 DESKTOP_GUIDE_FRAGMENTS = (
