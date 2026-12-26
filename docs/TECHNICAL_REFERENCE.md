@@ -82,7 +82,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
 | 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_navigation_rail_visual.py`](#check_navigation_rail_visualpy) |
-| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy) |
+| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy) |
 
 ### `check_versions.py`
 
@@ -1611,6 +1611,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_navigation_rail_visual.py`
 
 `scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败。共 7 项结构、18 项行为。
+
+### `check_titlebar_visual.py`
+
+`scripts/check_titlebar_visual.py` 核对标题栏的 CPUI scoped surface 与既有交互契约：组件仅新增 `titlebar.css` 导入和 `titlebar-surface` 根标记；保留交通灯平台条件挂载、后退 / 前进禁用条件、侧栏 / 浏览器 / 摘要面板按压语义、聊天选项菜单语义、菜单动作与快捷键标签，复制成功和失败各自保留 `role="status"` live region、复制期间禁用条件与焦点回执；样式逐条限定在 `.titlebar-surface`，使用 CPUI background、border、foreground、muted、ring、focus 与 motion 令牌，窄窗 640px 收紧间距并覆盖 reduced-motion。反向检查拒绝未作用域 / 逗号 / 媒体查询绕过、危险 DOM、新增 IPC / 存储 / 网络调用、外部资源、`!important`、硬编码颜色、遗留变量、错误的窄窗断点与 `transition: none`。共 6 项结构、26 项行为。
 
 ### `check_notification_test.py`
 
