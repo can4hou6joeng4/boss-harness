@@ -1,8 +1,11 @@
-## 0.2.0-rc.1526 - 2026-12-26
+## 0.2.0-rc.1527 - 2026-12-26
 
 - KeyboardShortcutsModal CPUI 视觉切片（沿 [Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：将快捷键弹窗从 `replica.css` 迁移到独立 `keyboard-shortcuts.css`，增加 `keyboard-shortcuts-surface` scoped marker，统一使用 CPUI surface、border、foreground、muted、ring、focus、control、space 与 motion 令牌；分组和键帽改为紧凑卡片层级，覆盖 640px 窄窗、长文本换行、弹窗滚动和 reduced-motion `0.01ms`。保留 `ModalSurface` 标题 / 关闭与焦点语义、`isOpen` 早退、三组快捷键数据、稳定 key、平台修饰键说明、`shortcutKeyLabel` 映射和运行中任务提示。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或敏感字段。
 - 新增 `check_keyboard_shortcuts_visual.py`（30 项结构、26 项行为），覆盖精确 selector / media 集合、CPUI token、关键布局声明、旧样式清理、危险 runtime、敏感属性、组件与样式 mutation matrix；README 保持稳定事实，不追加版本流水。
 - 验证：KeyboardShortcutsModal visual、check_shortcuts.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+- Notices（模型重试与分支摘要提示）CPUI 视觉切片（沿 [Issue #5217](https://github.com/can4hou6joeng4/boss-harness/issues/5217)）：为 `ModelRetryNotice`、`BranchSummaryMarker` 与 `BranchSummaryJobNotice` 增加 `notice-surface.css` scoped CSS 与 `retry-notice-surface` / `branch-summary-surface` marker，统一使用 CPUI surface、border、foreground、muted、warning、success、danger、accent、focus 与 motion 令牌，覆盖等待 / 恢复 / 失败 / 停止四态、取消摘要按钮、展开正文与 640px 窄窗；移除 `replica.css` 中旧提示条规则。保留 `role="status"` / `role="alert"` / `role="note"` 语义、`aria-live` 播报、`aria-expanded` / `aria-controls` 展开、按需读取、错误脱敏截断、取消 / 关闭回执 ref 与既有焦点契约；不新增 IPC、网络、存储、定时器、凭据或重试写操作。
+- 新增 `check_notice_surface_visual.py`（41 项结构、57 项行为），覆盖精确 selector / media allowlist、CPUI token、旧主题变量、硬编码颜色、CSS 转义、`content/attr`、伪元素、`!important`、外部资源、动效零时长与 reduced-motion 覆盖顺序、危险 runtime 与结构 / 样式 mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：`check_notice_surface_visual.py`、`check_retry_dismiss_focus.py`、`check_branch_summary_focus.py`、`check_branch_summaries.py`、`check_model_retry.py`、`check_local_now.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号不代表已发布。
 
 ## 0.2.0-rc.1525 - 2026-12-26
 

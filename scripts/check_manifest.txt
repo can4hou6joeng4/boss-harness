@@ -407,3 +407,4 @@ Verify SummaryPanel visual contract  scripts/check_summary_panel_visual.py
 Verify QueuePanel visual contract  scripts/check_queue_panel_visual.py
 Verify ContextPanel visual contract  scripts/check_context_panel_visual.py
 Verify KeyboardShortcutsModal visual contract  scripts/check_keyboard_shortcuts_visual.py
+Verify Notice surface visual contract  scripts/check_notice_surface_visual.py

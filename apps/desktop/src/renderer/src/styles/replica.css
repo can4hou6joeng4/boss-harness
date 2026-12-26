@@ -517,22 +517,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .tool-result-segments [role="alert"] { color: var(--accent-error); }
 .tool-result-note { color: var(--text-muted); margin: 4px 0; }
 
-.model-retry-notice { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 2px; padding: 9px 12px; border: 1px solid color-mix(in srgb, var(--accent-warning) 35%, var(--border-color)); border-radius: 10px; background: color-mix(in srgb, var(--accent-warning) 6%, transparent); color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.model-retry-notice.recovered { border-color: color-mix(in srgb, var(--accent-green) 35%, var(--border-color)); background: color-mix(in srgb, var(--accent-green) 6%, transparent); }
-.model-retry-notice.failed { border-color: color-mix(in srgb, var(--accent-error) 40%, var(--border-color)); background: color-mix(in srgb, var(--accent-error) 6%, transparent); }
-.model-retry-notice.aborted { border-color: var(--border-color); background: transparent; }
-.model-retry-icon { display: flex; flex: none; padding-top: 2px; color: var(--accent-warning); }
-.model-retry-notice.recovered .model-retry-icon { color: var(--accent-green); }
-.model-retry-notice.failed .model-retry-icon { color: var(--accent-error); }
-.model-retry-notice.aborted .model-retry-icon { color: var(--text-faint); }
-.model-retry-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.model-retry-title { color: var(--text-main); font-weight: 500; }
-.model-retry-countdown { color: var(--accent-warning); font-variant-numeric: tabular-nums; }
-.model-retry-detail { color: var(--text-muted); }
-.model-retry-hint { color: var(--text-faint); font-size: 11px; }
-.model-retry-dismiss { display: flex; flex: none; border: 0; background: transparent; color: var(--text-faint); cursor: pointer; padding: 2px; border-radius: 4px; }
-.model-retry-dismiss:hover { color: var(--text-main); background: var(--btn-ghost-hover); }
-
 .branch-dialog { width: min(620px, 94vw); max-height: 88vh; }
 .branch-section { display: flex; flex-direction: column; gap: 8px; }
 .branch-section-heading { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-main); }
@@ -560,18 +544,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .dialog-form label.branch-summary-option { flex-direction: row; align-items: center; gap: 8px; color: var(--text-main); }
 .dialog-form label.branch-summary-option input { width: auto; }
 .dialog-form p.branch-summary-cost { color: var(--accent-warning); }
-.branch-summary-marker { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 10px; padding: 9px 12px; border: 1px dashed var(--border-active); border-radius: 10px; color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.branch-summary-icon { display: flex; flex: none; padding-top: 2px; color: var(--accent-green); }
-.branch-summary-title { color: var(--text-main); font-weight: 500; }
-.branch-summary-detail { color: var(--text-faint); font-size: 11px; }
-.branch-summary-main { flex: 1; min-width: 0; }
-.branch-summary-toggle { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 11px; text-decoration: underline; cursor: pointer; }
-.branch-summary-toggle:hover { color: var(--text-main); }
-.branch-summary-body { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--bg-sidebar); }
-.branch-summary-label { color: var(--accent-warning); font-size: 11px; font-weight: 500; }
-.branch-summary-text { margin-top: 4px; max-height: 320px; overflow: auto; color: var(--text-main); white-space: pre-wrap; }
-.branch-summary-error { color: var(--accent-error); font-size: 11px; }
-.branch-summary-job .secondary-button { flex: none; padding: 4px 10px; font-size: 11px; }
 @media (max-width: 700px) { .branch-row { flex-direction: column; align-items: stretch; } }
 
 .usage-toolbar { margin-top: 4px; }
