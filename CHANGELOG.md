@@ -1,6 +1,6 @@
 ## 0.2.0-rc.1536 - 2026-12-26
 - FileDetail CPUI 视觉切片（沿 [Issue #5229](https://github.com/can4hou6joeng4/boss-harness/issues/5229)）：为资料库文件详情弹窗增加 `file-detail-surface` scoped CSS，统一使用 CPUI foreground、muted、border、ring、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 `ModalSurface` 焦点 / ARIA、文件路径复制、返回资料库、复制状态播报与格式化统计，不新增 IPC、网络、存储、定时器或凭据能力。
-- 新增 `check_file_detail_visual.py`（16 项结构、30 项行为），校验 marker、旧样式清理、严格 selector/media/token、危险 runtime、硬编码颜色、外部资源、无效动效与 CSS/runtime mutation；README 保持稳定事实，不追加版本流水。
+- 新增 `check_file_detail_visual.py`（16 项结构、36 项行为），校验 marker、旧样式清理、严格 selector/media/token、危险 runtime、硬编码颜色、外部资源、无效动效与 CSS/runtime mutation；README 保持稳定事实，不追加版本流水。
 - 验证：FileDetail visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
 
 
