@@ -5,6 +5,7 @@ import { Popover } from "../components/Popover";
 import { syncSummaryPanelVisit, withSummaryPanelExpanded, withSummaryPanelMenu, type SummaryPanelVisit } from "../data/summaryPanelVisit";
 import type { MessageItem } from "../data/mockData";
 import "../styles/summary-panel.css";
+import "../styles/right-panel.css";
 interface Props { projectName: string; isOpen: boolean; messages: MessageItem[]; preview: boolean; onReviewChanges: () => void; onOpenSettings: () => void; }
 export function RightPanel({ projectName, isOpen, messages, preview, onReviewChanges, onOpenSettings }: Props) {
   // 面板关闭时只返回 null 但保持挂载；菜单与来源展开必须在渲染期随可见性复位，避免重新展开时自动弹出旧菜单。
