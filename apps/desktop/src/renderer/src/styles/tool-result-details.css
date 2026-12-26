@@ -81,9 +81,11 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tool-result-details,
-  .tool-result-details .tool-result-controls button {
+  .tool-result-details {
     animation-duration: 0.01ms;
+  }
+
+  .tool-result-details .tool-result-controls button {
     transition-duration: 0.01ms;
   }
 }
