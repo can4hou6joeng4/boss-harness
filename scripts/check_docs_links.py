@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (
     "README.md", "AGENTS.md", "CLAUDE.md", "SETUP.md", "CONTRIBUTING.md", "RELEASING.md", "SECURITY.md", "SUPPORT.md",
     "CODE_OF_CONDUCT.md", "UPSTREAM.md", "CHANGELOG.md", "docs/README.md",
-    "docs/USER_GUIDE.md", "docs/DESKTOP_GUIDE.md", "docs/TECHNICAL_REFERENCE.md",
+    "docs/USER_GUIDE.md", "docs/DESKTOP_GUIDE.md", "docs/TECHNICAL_REFERENCE.md", "docs/CPUI_DESIGN_CONTRACT.md",
     "docs/STATUS.md", "docs/changelog-rc15-details.md", "docs/DECISIONS.md",
     "harness/README.md", ".github/PULL_REQUEST_TEMPLATE.md",
 )
