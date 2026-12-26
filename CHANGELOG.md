@@ -1,4 +1,7 @@
-## 0.2.0-rc.1506 - 2026-12-26
+## 0.2.0-rc.1507 - 2026-12-26
+
+- 回到底部按钮 CPUI 视觉切片（[Issue #5300](https://github.com/can4hou6joeng4/boss-harness/issues/5300)、[Draft PR #5303](https://github.com/can4hou6joeng4/boss-harness/pull/5303)）：为会话区悬浮按钮增加独立 `scroll-bottom-surface` scoped 样式与严格 visual guard，采用 `--cpui-*` surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `showScrollBottom`、`unseenBelow`、`99+` 文案、`title`、`aria-label`、`scrollToBottom` 回调、计数标记与 `.with-browser` 定位契约。守卫拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与零时长动效，并通过 CSS/runtime mutation matrix；候选号不代表已发布。
+- 验证：`check_scroll_bottom_visual.py`（5 项结构、33 项行为）、`check_tooltip_accessibility.py`、CPUI tokens、版本/文档/CI 接线、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 
 - 工具结果内联块 CPUI 视觉切片（[Issue #5316](https://github.com/can4hou6joeng4/boss-harness/issues/5316)、[Draft PR #5319](https://github.com/can4hou6joeng4/boss-harness/pull/5319)）：为会话区工具调用详情增加 `tool-result-surface` scoped 样式与 `tool-result-inline` 结果块 class，移除旧 inline rgba / 主题色样式，采用 `--cpui-*` surface、border、muted、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `toolUse.result` 条件与原文、`ToolResultDetails`、details `onToggle` 展开记忆、来源/错误/恢复元数据、ARIA、查找和焦点行为。新增 `check_tool_result_inline_visual.py` 并接入 manifest 与技术参考，使用严格 selector parser 和 mutation matrix，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s` 动效；候选号不代表已发布。
 - 验证：`check_tool_result_inline_visual.py`（7 项结构、18 项行为）、Composer/ThreadEmpty/Home/dock notices 守卫、归档/队列/审批/停止焦点守卫、CPUI tokens、版本/文档/CI 接线、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。

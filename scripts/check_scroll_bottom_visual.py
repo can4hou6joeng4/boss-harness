@@ -11,7 +11,14 @@ COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/scroll-bottom.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".scroll-bottom-surface"
-NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey".split())
+NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey magenta lime navy teal olive maroon silver rebeccapurple".split())
+RUNTIME_PATTERNS = (
+    r"fetch\s*\(", r"ipcRenderer", r"window\.boss",
+    r"(?:localStorage|sessionStorage)", r"\bsetTimeout\s*\(", r"\bsetInterval\s*\(",
+    r"postMessage\s*\(", r"(?:innerHTML|outerHTML|insertAdjacentHTML)",
+    r"(?:querySelector|querySelectorAll)\s*\(", r"createElement\s*\(", r"WebSocket\s*\(",
+    r"\beval\s*\(", r"\bimport\s*\(",
+)
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -99,7 +106,7 @@ def style_errors(style: str) -> list[str]:
         errors.append("缺少样式规则")
     values = " ".join(body for _, body, _ in parsed)
     words = {word.lower() for word in re.findall(r"(?<![-_])[A-Za-z]+(?![-_])", values)}
-    if re.search(r"@import|@font-face|\burl\s*\(|!important|#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(|(?:transition|animation)\s*:\s*none\b|(?:transition|animation)-(?:duration|delay)\s*:\s*0(?:s|ms)\b", cleaned, re.I):
+    if re.search(r"@import|@font-face|\burl\s*\(|!\s*important|#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(|(?:transition|animation)\s*:\s*none\b|(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*\b0\s*(?:s|ms)\b", cleaned, re.I):
         errors.append("样式安全边界失败")
     if words & NAMED_COLORS:
         errors.append("样式包含硬编码命名颜色")
@@ -112,6 +119,13 @@ def style_errors(style: str) -> list[str]:
 def assert_rejected(css: str, label: str) -> None:
     if not style_errors(css):
         raise ValueError(f"mutation 未拒绝：{label}")
+
+def runtime_errors(source: str) -> list[str]:
+    return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
+
+def assert_runtime_rejected(source: str, label: str) -> None:
+    if not runtime_errors(source):
+        raise ValueError(f"runtime mutation 未拒绝：{label}")
 
 def main() -> int:
     try:
@@ -131,16 +145,12 @@ def main() -> int:
         behaviors += expect("<span className=\"scroll-to-bottom-count\">{unseenBelowLabel}</span>" in component, "未读计数元素缺失")
         behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", component), "新增危险 DOM")
         behaviors += expect(not re.search(r"window\.boss|fetch\(|ipcRenderer|localStorage|sessionStorage", component), "新增运行时能力")
-        assert_rejected(f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号外部 selector")
-        assert_rejected(f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "前缀绕过")
-        assert_rejected(f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体内越界 selector")
-        assert_rejected(f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代")
-        assert_rejected(f"{SCOPE} {{ transition: none; }}", "transition none")
-        assert_rejected(f"{SCOPE} {{ animation-duration: 0s; }}", "animation 0s")
-        assert_rejected(f"{SCOPE} {{ background: URL(https://example.test/a); }}", "大写 URL")
-        assert_rejected(f"{SCOPE} {{ color: RGB(1, 2, 3); }}", "RGB 颜色")
-        assert_rejected(f"{SCOPE} {{ color: red; }}", "命名颜色")
-        assert_rejected(f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important")
+        for mutation, label in ((f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号外部 selector"), (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "前缀绕过"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体内越界 selector"), (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代"), (f"{SCOPE} {{ transition: none; }}", "transition none"), (f"{SCOPE} {{ animation-duration: 0s; }}", "animation 0s"), (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "大写 URL"), (f"{SCOPE} {{ color: RGB(1, 2, 3); }}", "RGB 颜色"), (f"{SCOPE} {{ color: red; }}", "命名颜色"), (f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important"), (f"{SCOPE} {{ transition: all 0s ease; }}", "transition shorthand 0s"), (f"{SCOPE} {{ animation: spin 0ms linear; }}", "animation shorthand 0ms")):
+            assert_rejected(mutation, label)
+            behaviors += 1
+        for mutation, label in (("fetch(\"https://example.test\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipcRenderer"), ("window.boss.request(\"x\")", "window bridge"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 1)", "setTimeout"), ("setInterval(() => {}, 1)", "setInterval"), ("postMessage(\"x\")", "postMessage"), ("element.innerHTML = value", "innerHTML"), ("root.querySelector(\".x\")", "querySelector"), ("document.createElement(\"div\")", "createElement"), ("new WebSocket(\"wss://example.test\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
+            assert_runtime_rejected(mutation, label)
+            behaviors += 1
         expect("check_scroll_bottom_visual.py" in docs, "技术文档缺少 ScrollBottom guard 说明")
     except (OSError, ValueError) as error:
         print(f"ScrollBottom visual 检查失败：{error}", file=sys.stderr)
