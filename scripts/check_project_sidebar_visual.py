@@ -16,7 +16,8 @@ FORBIDDEN = (
     (re.compile(r"!\s*important", re.I), "样式使用 important"),
     (re.compile(r"@import\b", re.I), "样式引入外部资源"),
     (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
-    (re.compile(r"transition\s*:\s*none\b", re.I), "样式禁用了 transition"),
+    (re.compile(r"(?:transition|animation)\s*:\s*none\b", re.I), "样式禁用了动效"),
+    (re.compile(r"(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*?\b0(?:s|ms)\b", re.I), "样式使用零时长动效"),
 )
 COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
@@ -52,6 +53,13 @@ def split_selectors(prelude: str) -> list[str]:
     return selectors
 
 
+def selector_is_scoped(selector: str) -> bool:
+    selector = selector.strip()
+    if "*" in selector or not selector.startswith(SCOPE):
+        return False
+    return len(selector) == len(SCOPE) or selector[len(SCOPE)] in " .:#[]>+~"
+
+
 def rules(css: str) -> list[tuple[str, str]]:
     result: list[tuple[str, str]] = []
     index = 0
@@ -78,7 +86,7 @@ def rules(css: str) -> list[tuple[str, str]]:
                 result.extend(rules(body))
             else:
                 selectors = split_selectors(prelude)
-                if not selectors or any(not selector.startswith(SCOPE) for selector in selectors):
+                if not selectors or any(not selector_is_scoped(selector) for selector in selectors):
                     raise ValueError(f"发现未作用域选择器: {prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"发现未解析的嵌套样式块: {prelude}")
@@ -115,8 +123,10 @@ def colors_found(parsed: list[tuple[str, str]]) -> bool:
 
 def assert_rejected(css: str, label: str) -> None:
     try:
-        rules(strip_comments(css))
+        parsed = rules(strip_comments(css))
     except ValueError:
+        return
+    if any(pattern.search(css) for pattern, _ in FORBIDDEN) or colors_found(parsed):
         return
     raise ValueError(f"行为变异未被拒绝：{label}")
 
@@ -142,10 +152,22 @@ def main() -> int:
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0003")), "样式残留旧令牌或硬编码阴影")
         behaviors += expect(all(selector.startswith(SCOPE) for selector, _ in parsed), "样式存在越界选择器")
-        assert_rejected(f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号绕过作用域")
-        behaviors += 1
-        assert_rejected("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体查询绕过作用域")
-        behaviors += 1
+        for mutation, label in (
+            (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号绕过作用域"),
+            (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "类名前缀绕过作用域"),
+            ("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体查询绕过作用域"),
+            (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代"),
+            (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "外部 URL"),
+            (f"{SCOPE} {{ color: hsl(0 0% 0%); }}", "hsl 颜色"),
+            (f"{SCOPE} {{ color: blue; }}", "命名颜色"),
+            (f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important"),
+            (f"{SCOPE} {{ transition: none; }}", "transition none"),
+            (f"{SCOPE} {{ animation: none; }}", "animation none"),
+            (f"{SCOPE} {{ animation: spin 0s linear; }}", "animation 0s"),
+            (f"{SCOPE} {{ transition-duration: 0ms; }}", "transition 0ms"),
+        ):
+            assert_rejected(mutation, label)
+            behaviors += 1
         for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("red", "命名颜色")):
             if not colors_found([(SCOPE, f"color: {value};")]):
                 raise ValueError(f"行为变异未被拒绝：{label}")
