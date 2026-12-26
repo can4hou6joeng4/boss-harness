@@ -1,4 +1,4 @@
-## 0.2.0-rc.1526 - 2026-12-25
+## 0.2.0-rc.1528 - 2026-12-25
 
 - ThreadStatus（会话运行状态与定位失败提示）CPUI 视觉（[Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)）：为消息区运行指示器与定位失败提示增加限定作用域的 `thread-status.css`，使用 CPUI surface、border、foreground、muted、accent、warning、focus 与 motion 令牌统一状态点、长文案、关闭按钮和键盘焦点视觉，并覆盖窄窗与减少动效；只在消息滚动容器追加作用域类，原文案、`role="status"`、`data-focus-miss` / `data-focus-miss-dismiss`、定位关闭焦点回执和消息滚动行为保持不变，既有 `replica.css` 基础规则与守卫 selector 保留，不新增 IPC、RPC、网络、存储、凭据或审批逻辑。新增 `scripts/check_thread_status_visual.py`，覆盖 18 项结构、11 项行为与危险 DOM/资源/IPC 增量反向检查。验证：`check_thread_status_visual.py`、`check_focus_miss_dismiss_focus.py`、`check_thread_search_result.py`、`check_motion_preferences.py`、`check_cpui_tokens.py`、`check_versions.py`、`check_docs_links.py`、`check_workflows.py`、`check_ci_script_coverage.py`、`check_offline_checks.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号按合入时 `main` 顺序重算，不代表已发布。
 
