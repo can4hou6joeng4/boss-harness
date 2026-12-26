@@ -102,7 +102,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_thread_sub_visual.py`
 
-`scripts/check_thread_sub_visual.py` 核对会话区只读子表面的 CPUI scoped surface：保留 ThreadHeaderBar 模式切换、续接提示的 status / alert / continuation focus receipt、当前聊天查找栏的 search 语义、Esc / Enter / IME 键盘链、查找计数播报与稳定数据属性；样式限定 `.thread-sub-surface` 及明确后代，使用 CPUI background、surface、foreground、muted、border、warning、danger、ring、space、control、focus 与 motion 令牌，覆盖 699px / 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局样式残留、越界 selector、危险 runtime、外部资源、硬编码颜色、零时长动效及消息滚动容器改写。共 92 项结构、11 项行为。
+`scripts/check_thread_sub_visual.py` 核对会话区只读子表面的 CPUI scoped surface：保留 ThreadHeaderBar 模式切换、续接提示的 status / alert / continuation focus receipt、当前聊天查找栏的 search 语义、Esc / Enter / IME 键盘链、查找计数播报与稳定数据属性；样式限定 `.thread-sub-surface` 及明确后代，使用 CPUI background、surface、foreground、muted、border、warning、danger、ring、space、control、focus 与 motion 令牌，覆盖 699px / 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局样式残留、越界 selector、危险 runtime、外部资源、硬编码颜色、零时长动效及消息滚动容器改写，并运行 TSX / CSS mutation matrix。共 5 项结构、16 项行为。
 
 ### `check_versions.py`
 

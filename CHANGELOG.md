@@ -1,6 +1,6 @@
 ## 0.2.0-rc.1539 - 2026-12-26
 - ThreadSub CPUI 视觉切片（沿 [Issue #5268](https://github.com/can4hou6joeng4/boss-harness/issues/5268)）：为会话只读子表面迁移 ThreadHeaderBar、续接提示与当前聊天查找栏，接入独立 `thread-sub-surface.css` 与 marker，统一使用 CPUI background、surface、foreground、muted、border、warning、danger、ring、space、control、focus 与 motion 令牌，覆盖 699px / 640px 窄窗和 reduced-motion `0.01ms`；保留 Esc / Enter / IME 查找键盘链、查找计数播报、续接状态 / 告警 / 焦点回执、模式切换回调和原有数据属性，不改消息滚动容器、审批状态或 IPC / 网络能力。
-- 新增 `check_thread_sub_visual.py`（92 项结构、11 项行为），清理 ThreadHeaderBar、续接提示与查找栏的旧全局样式并接入 manifest / 技术参考；README 保持稳定事实，不追加版本流水。
+- 新增 `check_thread_sub_visual.py`（5 项结构、16 项行为），清理 ThreadHeaderBar、续接提示与查找栏的旧全局样式并接入 manifest / 技术参考；README 保持稳定事实，不追加版本流水。
 - 验证：ThreadSub visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
 - SearchDialog CPUI 视觉切片（沿 [Issue #5179](https://github.com/can4hou6joeng4/boss-harness/issues/5179) / [Draft PR #5366](https://github.com/can4hou6joeng4/boss-harness/pull/5366)）：为搜索弹窗接入独立 `search-dialog.css` 与 `search-dialog-surface` marker，统一使用 CPUI surface、background、foreground、muted、border、ring、warning、space、control、focus 与 motion 令牌，覆盖 699px / 640px 窄窗、结果内部滚动、长文本换行和 reduced-motion `0.01ms`；保留标题 / 项目 / 消息搜索、250ms 防抖与清理、能力门禁、归档范围提示、结果形状校验、最近搜索撤销与焦点恢复、combobox/listbox/option ARIA、上下键 / Enter / IME 保护及 `ModalSurface` 回调顺序，不新增 IPC、网络、存储、危险 HTML 或外部资源。
 - 新增 `check_search_dialog_visual.py`（43 项结构、64 项行为），接入 manifest、技术参考和桌面指南；保留 `replica.css` 既有搜索高亮与定位基线，README 保持稳定事实，不追加版本流水。
