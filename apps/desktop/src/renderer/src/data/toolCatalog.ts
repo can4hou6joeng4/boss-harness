@@ -17,7 +17,9 @@ function safeDescription(value: unknown): string | null {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return Array.from(cleaned).slice(0, 600).join("");
+  const points = Array.from(cleaned);
+  // 超长描述标记省略，避免把半句话当成完整规则；按 Unicode 码点截断，不切开代理对。
+  return points.length > 600 ? `${points.slice(0, 600).join("")}…` : cleaned;
 }
 
 /** Validate protocol records and remove schema/internal fields before UI rendering. */

@@ -87,7 +87,8 @@ COCKPIT_DATA_FRAGMENTS = (
 
 TOOL_CATALOG_FRAGMENTS = (
     "const description = safeDescription(raw.description);",
-    'return Array.from(cleaned).slice(0, 600).join("");',
+    "const points = Array.from(cleaned);",
+    'return points.length > 600 ? `${points.slice(0, 600).join("")}…` : cleaned;',
 )
 
 QUEUE_FRAGMENTS = (
@@ -350,10 +351,10 @@ function descriptionOf(value: unknown): string {
 }
 
 expect("600 ASCII 保留", descriptionOf("a".repeat(600)), "a".repeat(600));
-expect("601 ASCII 截断", descriptionOf("a".repeat(601)), "a".repeat(600));
+expect("601 ASCII 截断", descriptionOf("a".repeat(601)), "a".repeat(600) + "…");
 expect("500 emoji 保留", descriptionOf(emoji.repeat(500)), emoji.repeat(500));
 expect("600 emoji 保留", descriptionOf(emoji.repeat(600)), emoji.repeat(600));
-expect("601 emoji 截断", descriptionOf(emoji.repeat(601)), emoji.repeat(600));
+expect("601 emoji 截断", descriptionOf(emoji.repeat(601)), emoji.repeat(600) + "…");
 expect(
   "混合 600 码点保留",
   descriptionOf(emoji.repeat(300) + "a".repeat(300)),
@@ -362,10 +363,10 @@ expect(
 expect(
   "混合 601 码点截断",
   descriptionOf(emoji.repeat(300) + "a".repeat(301)),
-  emoji.repeat(300) + "a".repeat(300),
+  emoji.repeat(300) + "a".repeat(300) + "…",
 );
 const cutAtAstral = descriptionOf("a".repeat(599) + emoji + "x");
-expect("在补充平面字符后截断", cutAtAstral, "a".repeat(599) + emoji);
+expect("在补充平面字符后截断", cutAtAstral, "a".repeat(599) + emoji + "…");
 expect(
   "结果无孤立代理",
   /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/.test(cutAtAstral),
@@ -374,7 +375,7 @@ expect(
 expect("非字符串描述丢弃", descriptionOf(42), "<missing>");
 expect("缺失描述丢弃", descriptionOf(undefined), "<missing>");
 expect("控制符与空白清洗", descriptionOf("  工\\u0000\\u0085\\u202E具\\n\\t说明  "), "工 具 说明");
-expect("先清洗再按码点截断", descriptionOf(" ".repeat(700) + emoji.repeat(601)), emoji.repeat(600));
+expect("先清洗再按码点截断", descriptionOf(" ".repeat(700) + emoji.repeat(601)), emoji.repeat(600) + "…");
 
 const parsed = readCockpitTools([
   { name: "", description: "无效", readOnly: true, requiresApproval: false },

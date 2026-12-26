@@ -17,29 +17,33 @@ export interface ConnectedToolsSectionProps {
 export function ConnectedToolsSection({ tools, state, error = "", preview = false, onRefresh, headingRef }: ConnectedToolsSectionProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const refresh = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
+  const toolFocus = useRef<"wait" | "loading" | null>(null);
 
   useLayoutEffect(() => {
-    if (!restoreFocus.current || state === "loading") return;
-    restoreFocus.current = false;
+    const pending = toolFocus.current;
+    if (!pending) return;
+    if (state === "loading") { toolFocus.current = "loading"; return; }
+    if (pending !== "loading") return;
+    toolFocus.current = null;
     const active = document.activeElement;
-    const refreshPresent = refresh.current !== null;
-    const onRefreshTrigger = active === refresh.current;
-    if (!shouldFocusToolCatalogTarget(refreshPresent, active === document.body, onRefreshTrigger)) return;
-    (refresh.current ?? heading.current)?.focus();
+    const idle = active === null || active === document.body;
+    const onTrigger = active === refresh.current || (active instanceof HTMLElement && active.dataset.toolCatalogRefresh !== undefined);
+    const button = refresh.current;
+    if (button !== null && !button.disabled) {
+      if (!shouldFocusToolCatalogTarget(true, idle, onTrigger)) return;
+      button.focus();
+      return;
+    }
+    if (tools.length === 0) return;
+    if (!shouldFocusToolCatalogTarget(heading.current !== null, idle, onTrigger)) return;
+    heading.current?.focus();
   }, [state, tools.length]);
 
-  const refreshAvailable = Boolean(onRefresh && !preview);
+  const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));
   const hasTools = tools.length > 0;
-  const status = state === "loading"
-    ? "正在读取工具清单…"
-    : state === "error"
-      ? `工具清单读取失败${error ? `：${error}` : ""}。读取没有完成，不代表内核没有可用工具。`
-      : state === "empty"
-        ? "内核当前没有声明可用工具。"
-        : state === "unavailable"
-          ? preview ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。" : "连接尚未就绪，暂时无法读取工具清单。"
-          : hasTools ? "" : "工具清单为空。";
+  const unavailableText = preview
+    ? "浏览器预览未连接工具。启动桌面端后显示实际工具清单。"
+    : "连接尚未就绪，暂时无法读取工具清单。";
 
   return <section className="connected-tools-surface" aria-labelledby="connected-tools-heading" data-connected-tools-section>
     <div className="connected-tools-heading">
@@ -56,19 +60,21 @@ export function ConnectedToolsSection({ tools, state, error = "", preview = fals
         className="subtle-button connected-tools-refresh"
         aria-label="重新读取工具清单"
         data-tool-catalog-refresh
-        disabled={state === "loading"}
         ref={refresh}
-        onClick={() => { restoreFocus.current = true; onRefresh?.(); }}
+        onClick={() => { toolFocus.current = "wait"; onRefresh?.(); }}
       >
-        {state === "loading" ? "正在读取…" : "重新读取"}
+        重新读取
       </button>}
     </div>
-    {status && <p
-      role={state === "error" ? "alert" : "status"}
-      aria-live={state === "error" ? "assertive" : "polite"}
-      data-tool-catalog-state={state}
-      className={`connected-tools-state connected-tools-state-${state}${hasTools ? " connected-tools-state-with-tools" : ""}`}
-    >{status}</p>}
+    <div className="connected-tools-status" data-tool-catalog-state={state}>
+      <span className="connected-tools-state connected-tools-state-polite" aria-live="polite" aria-atomic="true">
+        {state === "loading" ? "正在读取工具清单…" : state === "empty" ? "内核当前没有声明可用工具。" : null}
+      </span>
+      <span className="connected-tools-state connected-tools-state-error" role="alert">
+        {state === "error" ? <>工具清单读取失败{error ? `：${error}` : ""}。这只表示读取没有完成，不代表内核没有可用工具；请稍后重试。</> : null}
+      </span>
+      {state === "unavailable" && <span className="connected-tools-state connected-tools-state-unavailable">{unavailableText}</span>}
+    </div>
     {hasTools && <div className="connected-tools-list" role="list" aria-label="已连接工具">
       {tools.map(tool => <article
         role="listitem"

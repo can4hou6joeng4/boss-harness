@@ -34,6 +34,7 @@ FRAGMENTS = (
     'if (typeof raw.name !== "string" || !ID_PATTERN.test(raw.name)) return null;',
     "const description = safeDescription(raw.description);",
     "if (description === null) return null;",
+    'return points.length > 600 ? `${points.slice(0, 600).join("")}…` : cleaned;',
     'if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;',
     'const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");',
     "if (requireInputSchema && !hasInputSchema) return null;",
@@ -139,7 +140,7 @@ EXPECTED_DESCRIPTORS = (
     None,                                          # 11: description: 42
     _base(descriptionLength=0),                    # 12: description: ""
     _base(descriptionLength=0),                    # 13: description: "  "
-    _base(descriptionLength=600),                  # 14: description: "x"*700
+    _base(descriptionLength=601),                  # 14: description: "x"*700
     None,                                          # 15: readOnly: undefined
     None,                                          # 16: requiresApproval: "yes"
     None,                                          # 17: inputSchema: undefined, requireInputSchema=true
@@ -221,8 +222,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_tool_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog.py")
-    if "共 27 项结构、40 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 27 项结构、40 项行为")
+    if "共 28 项结构、40 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 28 项结构、40 项行为")
     return 2
 
 

@@ -10,22 +10,28 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/ConnectedToolsSection.tsx"
 STYLES = ROOT / "apps/desktop/src/renderer/src/styles/connected-tools.css"
+SCOPE = ".connected-tools-surface"
 
 COMPONENT_FRAGMENTS = (
     'import "../styles/connected-tools.css";',
-    'className="connected-tools-surface"',
+    'className="connected-tools-surface" aria-labelledby="connected-tools-heading" data-connected-tools-section',
     'data-connected-tools-section',
     'data-tool-catalog-refresh',
     'aria-label="重新读取工具清单"',
     'data-tool-catalog-state={state}',
-    'role={state === "error" ? "alert" : "status"}',
+    'aria-live="polite" aria-atomic="true"',
+    'role="alert"',
+    'role="list" aria-label="已连接工具"',
+    'role="listitem"',
     'className="connected-tools-list"',
     'className="connected-tools-card"',
     'className="connected-tools-name"',
     'className="connected-tools-description"',
+    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
+    'toolFocus.current = "wait";',
 )
 STYLE_FRAGMENTS = (
-    ".connected-tools-surface",
+    SCOPE,
     "var(--cpui-surface)",
     "var(--cpui-border)",
     "var(--cpui-foreground)",
@@ -33,15 +39,144 @@ STYLE_FRAGMENTS = (
     "var(--cpui-focus-ring-color)",
     "var(--cpui-control-height-sm)",
     "var(--cpui-motion-fast)",
+    ".connected-tools-title:focus-visible",
     ".connected-tools-refresh:focus-visible",
     "@media (max-width: 699px)",
     "@media (prefers-reduced-motion: reduce)",
     "overflow-wrap: anywhere",
 )
+FORBIDDEN_PATTERNS = (
+    (re.compile(r"!\s*important", re.I), "样式使用 important"),
+    (re.compile(r"@import\b", re.I), "样式引入外部资源"),
+    (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
+)
+FORBIDDEN_RUNTIME = ("window.boss", "window.require", "ipcRenderer", "fetch(", "dangerouslySetInnerHTML")
+COLOR_FUNCTIONS = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+NAMED_COLORS = frozenset("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
+blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
+crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
+darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue
+dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite
+gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen
+lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen
+magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream
+mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum
+powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
+steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow
+yellowgreen
+""".split())
 
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def _without_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def _split_selectors(prelude: str) -> list[str]:
+    selectors: list[str] = []
+    depth = 0
+    buffer: list[str] = []
+    for char in prelude:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "," and depth == 0:
+            selectors.append("".join(buffer).strip())
+            buffer = []
+            continue
+        buffer.append(char)
+    selectors.append("".join(buffer).strip())
+    return selectors
+
+
+def _rules(css: str, scope: str) -> list[tuple[str, str]]:
+    """Parse every style rule, including rules nested inside @media blocks."""
+    rules: list[tuple[str, str]] = []
+    index = 0
+    buffer: list[str] = []
+    scope_pattern = re.compile(rf"^{re.escape(scope)}(?=$|[\s.:#>+~])")
+    while index < len(css):
+        char = css[index]
+        if char == "{":
+            prelude = "".join(buffer).strip()
+            buffer = []
+            depth = 1
+            end = index + 1
+            while end < len(css) and depth:
+                if css[end] == "{":
+                    depth += 1
+                elif css[end] == "}":
+                    depth -= 1
+                end += 1
+            if depth:
+                raise ValueError("样式花括号不匹配")
+            body = css[index + 1:end - 1]
+            if prelude.startswith("@"):
+                at_name = prelude.split(None, 1)[0].lower()
+                if at_name != "@media":
+                    raise ValueError(f"发现不允许的 at-rule：{prelude}")
+                rules.extend(_rules(body, scope))
+            else:
+                selectors = _split_selectors(prelude)
+                if not selectors or any(not selector or scope_pattern.match(selector) is None for selector in selectors):
+                    raise ValueError(f"发现未作用域选择器：{prelude}")
+                if "{" in body or "}" in body:
+                    raise ValueError(f"发现未解析的嵌套样式块：{prelude}")
+                rules.append((prelude, body))
+            index = end
+            continue
+        if char == "}":
+            raise ValueError("样式花括号不匹配")
+        buffer.append(char)
+        index += 1
+    if "".join(buffer).strip():
+        raise ValueError("样式存在未闭合内容")
+    return rules
+
+
+def _declaration_colors(rules: list[tuple[str, str]]) -> list[str]:
+    found: list[str] = []
+    for prelude, body in rules:
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            value = declaration.split(":", 1)[1]
+            if HEX_COLOR.search(value) or COLOR_FUNCTIONS.search(value):
+                found.append(f"{prelude} 使用了硬编码颜色")
+                break
+            words = {word.lower() for word in re.findall(r"[A-Za-z-]+", value)}
+            if words & NAMED_COLORS:
+                found.append(f"{prelude} 使用了硬编码颜色")
+                break
+    return found
+
+
+def _forbidden_problems(text: str) -> list[str]:
+    return [message for pattern, message in FORBIDDEN_PATTERNS if pattern.search(text)]
+
+
+def _runtime_problems(text: str) -> list[str]:
+    return [fragment for fragment in FORBIDDEN_RUNTIME if fragment in text]
+
+
+def _assert_rules_rejected(css: str, label: str) -> None:
+    try:
+        _rules(_without_comments(css), SCOPE)
+    except ValueError:
+        return
+    raise ValueError(f"行为变异未被拒绝：{label}")
 
 
 def check_structure(component: str, styles: str) -> int:
@@ -53,28 +188,55 @@ def check_structure(component: str, styles: str) -> int:
 
 
 def check_behavior(component: str, styles: str) -> int:
-    checks = (
-        (component.count("data-tool-catalog-refresh"), 1, "刷新标记必须唯一"),
-        (component.count("data-connected-tools-section"), 1, "区域标记必须唯一"),
-        (styles.count(".connected-tools-surface"), 22, "样式选择器必须限定在区域作用域内"),
-        (styles.count("var(--cpui-"), 19, "样式必须使用 CPUI 语义令牌"),
-    )
     passed = 0
-    for actual, expected, message in checks:
-        if actual < expected:
-            raise ValueError(f"{message}，实际 {actual}，至少需要 {expected}")
+    checks = (
+        (component.count("data-tool-catalog-refresh") == 1, "刷新标记必须唯一"),
+        (component.count("data-connected-tools-section") == 1, "区域标记必须唯一"),
+        (component.count('aria-live="polite"') == 1 and 'aria-live="assertive"' not in component,
+         "工具清单只能存在一个常驻 polite live region"),
+        (component.count('role="alert"') == 1, "工具清单错误只能存在一个 alert 区"),
+        ('aria-label="重新读取工具清单"' in component, "刷新按钮缺少无障碍名称"),
+        (not _runtime_problems(component), "组件不得新增运行时能力"),
+    )
+    for condition, message in checks:
+        if not condition:
+            raise ValueError(message)
         passed += 1
 
-    for raw in re.findall(r"(?m)^[ \t]*([^@{}\n][^{\n]*)\{", styles):
-        raw = raw.strip()
-        if not raw.startswith(".connected-tools-surface"):
-            raise ValueError(f"发现未作用域选择器：{raw}")
-    forbidden = ("!important", "@import", "url(", "ipcRenderer", "fetch(", "window.boss")
-    if any(fragment in styles for fragment in forbidden):
-        raise ValueError("视觉样式包含禁止的外部资源或运行时能力")
-    if "transition: none" in styles:
+    cleaned = _without_comments(styles)
+    rules = _rules(cleaned, SCOPE)
+    if len(rules) < 20:
+        raise ValueError(f"作用域规则不足：实际 {len(rules)}，至少需要 20")
+    passed += 1
+    if len(re.findall(r"var\(--cpui-", cleaned)) < 19:
+        raise ValueError("样式必须使用完整的 CPUI 语义令牌")
+    passed += 1
+    forbidden = _forbidden_problems(cleaned)
+    if forbidden:
+        raise ValueError("、".join(forbidden))
+    passed += 1
+    if re.search(r"transition\s*:\s*none", cleaned, re.I):
         raise ValueError("减少动效应使用有效时长令牌，不应写无效的 transition: none")
-    return passed + 3
+    passed += 1
+    colors = _declaration_colors(rules)
+    if colors:
+        raise ValueError("、".join(colors))
+    passed += 1
+    if _runtime_problems(styles):
+        raise ValueError("视觉样式包含禁止的运行时能力")
+    passed += 1
+
+    _assert_rules_rejected(f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号选择器绕过作用域")
+    passed += 1
+    _assert_rules_rejected("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "单行 at-rule 绕过作用域")
+    passed += 1
+    if not _declaration_colors([(SCOPE, "color: red;")]):
+        raise ValueError("行为变异未被拒绝：命名颜色")
+    passed += 1
+    if not _forbidden_problems("background: URL(https://example.invalid/a.png);"):
+        raise ValueError("行为变异未被拒绝：大写 URL")
+    passed += 1
+    return passed
 
 
 def main() -> int:

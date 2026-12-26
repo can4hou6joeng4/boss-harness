@@ -36,16 +36,21 @@ COMPONENT_FRAGMENTS = (
     'import { shouldFocusToolCatalogTarget } from "../data/toolCatalogFocus";',
     "const heading = useRef<HTMLHeadingElement>(null);",
     "const refresh = useRef<HTMLButtonElement>(null);",
-    "const restoreFocus = useRef(false);",
-    'if (!restoreFocus.current || state === "loading") return;',
-    "restoreFocus.current = false;",
+    'const toolFocus = useRef<"wait" | "loading" | null>(null);',
+    'if (state === "loading") { toolFocus.current = "loading"; return; }',
+    'if (pending !== "loading") return;',
+    "toolFocus.current = null;",
     "const active = document.activeElement;",
-    "const refreshPresent = refresh.current !== null;",
-    "const onRefreshTrigger = active === refresh.current;",
-    "if (!shouldFocusToolCatalogTarget(refreshPresent, active === document.body, onRefreshTrigger)) return;",
-    "(refresh.current ?? heading.current)?.focus();",
+    "const onTrigger = active === refresh.current || (active instanceof HTMLElement && active.dataset.toolCatalogRefresh !== undefined);",
+    "if (button !== null && !button.disabled) {",
+    "if (!shouldFocusToolCatalogTarget(true, idle, onTrigger)) return;",
+    "button.focus();",
+    "if (tools.length === 0) return;",
+    "if (!shouldFocusToolCatalogTarget(heading.current !== null, idle, onTrigger)) return;",
+    "heading.current?.focus();",
     "}, [state, tools.length]);",
-    "restoreFocus.current = true;",
+    'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
+    'toolFocus.current = "wait";',
     "data-tool-catalog-refresh",
     "onRefresh?.();",
     "tabIndex={-1}",
@@ -101,20 +106,20 @@ def _check_structure() -> int:
 
     count += _expect_order(
         component,
-        "restoreFocus.current = true;",
+        'toolFocus.current = "wait";',
         "onRefresh?.();",
         "重试时必须先记录回执，再发起读取",
     )
     count += _expect_order(
         component,
-        'if (!restoreFocus.current || state === "loading") return;',
-        "restoreFocus.current = false;",
+        'if (state === "loading") { toolFocus.current = "loading"; return; }',
+        "toolFocus.current = null;",
         "工具清单尚未真正进入读取态前必须等待，不能提前消费回执",
     )
     count += _expect_order(
         component,
-        "restoreFocus.current = false;\n    const active = document.activeElement;",
-        "if (!shouldFocusToolCatalogTarget(refreshPresent, active === document.body, onRefreshTrigger)) return;",
+        "toolFocus.current = null;\n    const active = document.activeElement;",
+        "if (!shouldFocusToolCatalogTarget(true, idle, onTrigger)) return;",
         "回到终态后必须先判定再交还焦点",
     )
     return count
@@ -130,16 +135,20 @@ def _check_reverse() -> None:
         "「重新读取」按钮应带读取标记",
     )
     _reject(
-        component.count("shouldFocusToolCatalogTarget(") != 1,
-        "焦点判定只能经由纯函数试算一次",
+        component.count("shouldFocusToolCatalogTarget(") != 2,
+        "按钮与区域标题两条路径各只能经由纯函数试算一次",
     )
     _reject(
-        component.count("restoreFocus.current = false;") != 1,
+        component.count("toolFocus.current = null;") != 1,
         "回执只能在终态结算时清除",
     )
     _reject(
-        "disabled={state === \"loading\"}" not in component,
+        "!button.disabled" not in component,
         "按钮被禁用时不能把焦点交给它",
+    )
+    _reject(
+        "dataset.toolCatalogRefresh" not in component,
+        "判定必须识别「重新读取」按钮上的标记",
     )
     _reject(
         "tabIndex={-1}" not in component,

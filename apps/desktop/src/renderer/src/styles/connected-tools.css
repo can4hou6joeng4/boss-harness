@@ -15,6 +15,12 @@
   margin-bottom: 0;
 }
 
+.connected-tools-surface .connected-tools-title:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-radius: var(--radius-sm);
+}
+
 .connected-tools-surface .connected-tools-refresh {
   flex: 0 0 auto;
   min-height: var(--cpui-control-height-sm);
@@ -27,6 +33,7 @@
 }
 
 .connected-tools-surface .connected-tools-state {
+  display: block;
   margin: 0 0 var(--cpui-space-1);
   padding: var(--cpui-space-5) 0;
   color: var(--cpui-muted);
@@ -35,9 +42,8 @@
   overflow-wrap: anywhere;
 }
 
-.connected-tools-surface .connected-tools-state.connected-tools-state-with-tools {
-  margin-bottom: var(--cpui-space-3);
-  padding: 0;
+.connected-tools-surface .connected-tools-status .connected-tools-state:empty {
+  display: none;
 }
 
 .connected-tools-surface .connected-tools-state-error {

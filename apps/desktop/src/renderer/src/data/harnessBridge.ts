@@ -69,8 +69,8 @@ import {
   type WorkspaceInstructionsWriteResponse,
   type StartupDiagnosis,
 } from "@boss-harness/protocol";
+import { codePointLength, formatRelativeTime, stripIpcErrorWrapper } from "@boss-harness/shared";
 import { toolListWithinLimit, toolSummaryOf, uniqueToolNames, type ToolSummary } from "./toolCatalog";
-import { formatRelativeTime, safeSlice, stripIpcErrorWrapper } from "@boss-harness/shared";
 import { throwIfHarnessRpcError } from "./harnessRpcErrors";
 import { isQueueItem, queuePageOf, threadQueueCountsOf, type QueuePage } from "./queueMapping";
 import { TURN_SKILL_PAGE_LIMIT, turnSkillPageOf } from "./turnSkills";
@@ -82,9 +82,10 @@ import { skillDescriptorOf, uniqueSkillIds } from "./skillCatalog";
 import { modelDescriptorOf, uniqueModelKeys } from "./modelCatalog";
 import { connectionReportOf } from "./connectionReport";
 import { toolDurationMs } from "./toolTiming";
+import { toolOutcomeBadge } from "./toolOutcome";
 import {
   approvalConsequential, approvalDecision, itemContextEdit, itemResultRef, itemSource, itemText, itemToolName,
-  plainRecord, toolExecutionState, toolStatus,
+  isHarnessNotice, messageStatus, plainRecord, toolExecutionState, toolStatus,
 } from "./itemFields";
 import type { MessageItem, SessionItem } from "./mockData";
 
@@ -134,8 +135,8 @@ function modelBridgeOf(value: unknown): HarnessStatus["modelBridge"] | undefined
   const record = value as Record<string, unknown>;
   const provider = record.provider;
   const model = record.model;
-  if (typeof provider !== "string" || provider.length > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
-  if (typeof model !== "string" || model.length > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
+  if (typeof provider !== "string" || codePointLength(provider) > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
+  if (typeof model !== "string" || codePointLength(model) > MODEL_BRIDGE_TEXT_LIMIT) return undefined;
   if (typeof record.driven !== "boolean") return undefined;
   const modelCallsDisabled = record.modelCallsDisabled;
   return { provider, model, driven: record.driven,
@@ -146,7 +147,7 @@ function modelBridgeOf(value: unknown): HarnessStatus["modelBridge"] | undefined
 function versionTextOf(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  return trimmed && trimmed.length <= MODEL_BRIDGE_TEXT_LIMIT ? trimmed : undefined;
+  return trimmed && codePointLength(trimmed) <= MODEL_BRIDGE_TEXT_LIMIT ? trimmed : undefined;
 }
 
 /** 校验状态回执的基本形状；`running` 是判断连接状态的唯一依据，不能是字符串或数字。 */
@@ -180,6 +181,13 @@ export function isHarnessRpcRejection(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && (error as { rpcError?: unknown }).rpcError === true);
 }
 
+/** 渲染层展示用的内核错误文案上限（Unicode 码点）。 */
+const HARNESS_ERROR_TEXT_LIMIT = 300;
+
+function sliceCodePoints(text: string, limit: number): string {
+  return Array.from(text).slice(0, limit).join("");
+}
+
 /** 渲染层展示用的内核错误文案：保留 RPC 错误码与可选原因码，其余回退为通用描述。 */
 export function harnessErrorText(error: unknown): string {
   const value = error && typeof error === "object"
@@ -187,7 +195,9 @@ export function harnessErrorText(error: unknown): string {
   const data = value?.data && typeof value.data === "object" ? value.data as Record<string, unknown> : null;
   const raw = typeof value?.message === "string" && value.message.trim() ? value.message : "";
   // 未被主进程保留为 RPC 错误的方法只留下 Electron 拼接后的消息；去掉包装前缀再展示。
-  const message = raw ? safeSlice(stripIpcErrorWrapper(raw), 300)
+  const stripped = raw ? stripIpcErrorWrapper(raw) : "";
+  const message = raw
+    ? (codePointLength(stripped) > HARNESS_ERROR_TEXT_LIMIT ? sliceCodePoints(stripped, HARNESS_ERROR_TEXT_LIMIT) : stripped)
     : "无法读取本地内核响应";
   if (value?.rpcError === true && typeof value.code === "number") {
     return `${message}（内核 ${value.code}${typeof data?.code === "string" ? ` / ${data.code}` : ""}）`;
@@ -318,10 +328,9 @@ export async function unarchiveThread(threadId: string): Promise<void> {
 }
 
 async function setThreadArchived(threadId: string, archived: boolean): Promise<void> {
-  const api = bridge();
-  if (!api) throw new Error("本地 Harness 未连接");
   const method = archived ? ClientMethods.threadArchive : ClientMethods.threadUnarchive;
-  const response = await api.request<ThreadArchiveResponse>(method, { threadId });
+  // 归档 / 恢复在主进程保留结构化错误；必须解包后再校验回执，不能把错误封装当成畸形成功响应。
+  const response = await contextRequest<ThreadArchiveResponse>(method, { threadId });
   if (!response?.thread || response.thread.id !== threadId || response.thread.archived !== archived) {
     throw new Error(archived ? "归档会话响应无法识别" : "恢复会话响应无法识别");
   }
@@ -479,9 +488,8 @@ export async function listQueue(threadId: string): Promise<QueuePage> {
 
 /** 仅内核声明 `queueUpdate` 后调用；只改写仍在排队（queued）的正文。 */
 export async function updateQueuedItem(threadId: string, queueId: string, input: string): Promise<QueueItem> {
-  const api = bridge();
-  if (!api) throw new Error("本地 Harness 未连接");
-  const response = await api.request<QueueItemResponse>(ClientMethods.queueUpdate, { threadId, queueId, input });
+  // 内核可能已持久化新正文；结构化拒绝与回执未知要由调用方分开处理。
+  const response = await contextRequest<QueueItemResponse>(ClientMethods.queueUpdate, { threadId, queueId, input });
   return requireQueueItem(response);
 }
 
@@ -556,8 +564,11 @@ export function toMessage(item: ThreadItem): MessageItem | null {
     case "agentMessage": {
       const text = itemText(item.text);
       const thinking = itemText(item.thinking);
+      const status = messageStatus(item.status);
+      const harnessNotice = isHarnessNotice(status, item.revises, item.thinking, item.toolBatchId);
       return { id: item.id, ...(turnId !== undefined ? { turnId } : {}), ...(contextEdit ? { contextEdit } : {}),
-        role: "agent", paragraphs: text ? [text] : [],
+        role: "agent", ...(status ? { status } : {}), ...(harnessNotice ? { harnessNotice: true } : {}),
+        paragraphs: text ? [text] : [],
         ...(thinking ? { thinkingTime: "思考过程", thinkingContent: thinking } : {}) };
     }
     case "toolCall": {
@@ -585,7 +596,7 @@ export function toMessage(item: ThreadItem): MessageItem | null {
           durationMs: toolDurationMs(item.durationMs),
           output: item.result ? JSON.stringify(item.result, null, 2) : undefined,
           input: JSON.stringify(plainRecord(item.toolArguments) ?? {}, null, 2),
-          result: resultSummary ?? (status === "running" ? "正在执行" : status ?? ""),
+          result: resultSummary ?? (status === "running" ? toolOutcomeBadge(executionState, status, errorCode)?.label ?? "执行中" : status ?? ""),
         },
         ...(approval ? { approval } : {}),
       };
@@ -610,7 +621,7 @@ export async function configuredModels(): Promise<ModelListResponse["models"]> {
 }
 
 /** 工作区技能目录与生效来源。读取失败不吞掉：调用方要区分「没有技能」与「读取失败」。 */
-export async function listSkills(): Promise<{ skills: SkillDescriptor[]; root: string | null; problems: SkillProblem[]; skillsTruncated: boolean; problemsTruncated: boolean; candidatesTruncated: boolean }> {
+export async function listSkills(): Promise<{ skills: SkillDescriptor[]; root: string | null; userRoot: string | null; problems: SkillProblem[]; skillsTruncated: boolean; problemsTruncated: boolean; candidatesTruncated: boolean }> {
   const api = bridge();
   if (!api) throw new Error("本地 Harness 未连接");
   const response = await api.request<SkillListResponse>(ClientMethods.skillsList);
@@ -620,13 +631,15 @@ export async function listSkills(): Promise<{ skills: SkillDescriptor[]; root: s
   if (skills.some(skill => skill === null)) throw new Error("技能目录包含无法识别的条目");
   const known = skills as SkillDescriptor[];
   if (!uniqueSkillIds(known)) throw new Error("技能目录包含重复技能");
-  // 旧内核不返回 root / problems：按「未知来源、没有已知问题」处理，而不是猜。
+  // 旧内核不返回 root / userRoot / problems：按「未知来源、没有已知问题」处理，而不是猜。
   const problems = Array.isArray(response.problems)
     ? response.problems.filter(item => item && typeof item.id === "string" && typeof item.reason === "string"
-      && item.id.length > 0 && item.id.length <= 200 && item.reason.length > 0 && item.reason.length <= 300)
+      && codePointLength(item.id) > 0 && codePointLength(item.id) <= 200
+      && codePointLength(item.reason) > 0 && codePointLength(item.reason) <= 300)
     : [];
   // 截断标记只在内核明确返回 true 时生效；旧内核视为清单完整。
-  return { skills: known, root: typeof response.root === "string" && response.root ? response.root : null, problems,
+  return { skills: known, root: typeof response.root === "string" && response.root ? response.root : null,
+    userRoot: typeof response.userRoot === "string" && response.userRoot ? response.userRoot : null, problems,
     skillsTruncated: response.skillsTruncated === true,
     problemsTruncated: response.problemsTruncated === true, candidatesTruncated: response.candidatesTruncated === true };
 }
@@ -679,9 +692,8 @@ export async function reconnectHarness(): Promise<HarnessStatus> {
 
 /** 从指定回合分叉新会话。失败不吞掉：调用方要用真实原因提示，而不是猜「回合未结束」。 */
 export async function forkThread(threadId: string, turnId: string): Promise<SessionItem> {
-  const api = bridge();
-  if (!api) throw new Error("本地 Harness 未连接");
-  const response = await api.request<ThreadReadResponse>(ClientMethods.threadFork, { threadId, turnId });
+  // 分叉可能已提交；先解包 `__harnessRpcError`，再按回执形状判定成功或结果未确认。
+  const response = await contextRequest<ThreadReadResponse>(ClientMethods.threadFork, { threadId, turnId });
   const thread = threadSummaryOf(response?.thread);
   if (!thread) throw new Error("分支响应无法识别");
   return { id: thread.id, title: thread.title, timeAgo: "刚刚", status: "idle", projectId: HARNESS_PROJECT_ID,

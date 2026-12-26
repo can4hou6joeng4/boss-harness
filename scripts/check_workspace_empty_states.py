@@ -505,23 +505,75 @@ def _tool_live_problems(text: str) -> list[str]:
     return found
 
 
+def _strip_ts_comments(text: str) -> str:
+    """Remove TS/JS comments while preserving string and template literals."""
+    result: list[str] = []
+    index = 0
+    quote = ""
+    while index < len(text):
+        char = text[index]
+        following = text[index + 1] if index + 1 < len(text) else ""
+        if quote:
+            result.append(char)
+            if char == "\\" and index + 1 < len(text):
+                result.append(following)
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in ("'", '"', "`"):
+            quote = char
+            result.append(char)
+            index += 1
+            continue
+        if char == "/" and following == "/":
+            index += 2
+            while index < len(text) and text[index] != "\n":
+                index += 1
+            continue
+        if char == "/" and following == "*":
+            index += 2
+            while index + 1 < len(text) and text[index:index + 2] != "*/":
+                index += 1
+            index += 2
+            continue
+        result.append(char)
+        index += 1
+    return "".join(result)
+
+
 def _connected_tools_component_problems(text: str) -> list[str]:
     """Validate the extracted connected-tools component contract."""
+    text = _strip_ts_comments(text)
     fragments = (
         'import "../styles/connected-tools.css";',
-        'className="connected-tools-surface"',
+        'className="connected-tools-surface" aria-labelledby="connected-tools-heading" data-connected-tools-section',
+        'id="connected-tools-heading"',
         'data-connected-tools-section',
         'data-tool-catalog-refresh',
         'data-tool-catalog-state={state}',
-        'role={state === "error" ? "alert" : "status"}',
-        'aria-live={state === "error" ? "assertive" : "polite"}',
+        'aria-live="polite" aria-atomic="true"',
+        'role="alert"',
         'state === "loading"',
         'state === "error"',
         'state === "empty"',
         'state === "unavailable"',
+        'const refreshAvailable = Boolean(onRefresh && !preview && (state === "error" || state === "empty"));',
+        'toolFocus.current = "wait";',
         'onRefresh?.()',
-        'restoreFocus.current = true',
         'shouldFocusToolCatalogTarget',
+        'const button = refresh.current;',
+        'if (button !== null && !button.disabled)',
+        'if (tools.length === 0) return;',
+        'if (!shouldFocusToolCatalogTarget(heading.current !== null, idle, onTrigger)) return;',
+        'heading.current?.focus();',
+        'toolFocus.current = null;',
+        '}, [state, tools.length]);',
+        'tabIndex={-1}',
+        'role="list" aria-label="已连接工具"',
+        'role="listitem"',
     )
     missing = [fragment for fragment in fragments if fragment not in text]
     if missing:
@@ -530,8 +582,37 @@ def _connected_tools_component_problems(text: str) -> list[str]:
         return [CONNECTED_TOOLS + " 区域根标记必须唯一"]
     if text.count("data-tool-catalog-refresh") != 1:
         return [CONNECTED_TOOLS + " 刷新标记必须唯一"]
-    if "dangerouslySetInnerHTML" in text or "window.boss" in text or "fetch(" in text:
+    if text.count('aria-live="polite"') != 1 or 'aria-live="assertive"' in text:
+        return [CONNECTED_TOOLS + " 工具清单只能保留一个常驻 polite live region，错误态不得叠加 aria-live"]
+    if text.count('role="alert"') != 1:
+        return [CONNECTED_TOOLS + " 工具清单错误必须且只能使用一个 role=alert"]
+    if text.count('role="status"') != 0:
+        return [CONNECTED_TOOLS + " 不得额外叠加 role=status 造成重复播报"]
+    if any(text.count(fragment) != 1 for fragment in (
+        'className="connected-tools-state connected-tools-state-polite"',
+        'className="connected-tools-state connected-tools-state-error"',
+        'className="connected-tools-state connected-tools-state-unavailable"',
+    )):
+        return [CONNECTED_TOOLS + " 状态区必须保留常驻 polite、常驻 alert 与不可用提示节点"]
+    if "dangerouslySetInnerHTML" in text or "innerHTML" in text or "outerHTML" in text or "insertAdjacentHTML" in text:
+        return [CONNECTED_TOOLS + " 不得引入危险 HTML"]
+    if "window.boss" in text or "window.require" in text or "ipcRenderer" in text or "fetch(" in text:
         return [CONNECTED_TOOLS + " 不得引入危险 HTML 或额外运行时能力"]
+    return []
+
+
+def _connected_tools_wiring_problems(pages: str) -> list[str]:
+    """Validate the extracted component is wired to real catalog state and callbacks."""
+    pages = _strip_ts_comments(pages)
+    required = (
+        'import { ConnectedToolsSection } from "../components/ConnectedToolsSection";',
+        "<ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} />",
+    )
+    missing = [fragment for fragment in required if fragment not in pages]
+    if missing:
+        return [PAGES + " 缺少已连接工具组件接线：" + "、".join(missing)]
+    if "page-tool-empty" in pages:
+        return [PAGES + " 不得保留旧的内联工具空态"]
     return []
 
 
@@ -1002,10 +1083,11 @@ def check_workspace_empty_states() -> tuple[int, int]:
     composer = _read(COMPOSER)
     styles = _read(STYLES)
     connected_tools = _read(CONNECTED_TOOLS)
-    extracted_tools = 'className="connected-tools-surface"' in connected_tools
+    extracted_tools = 'className="connected-tools-surface"' in _strip_ts_comments(connected_tools)
     problems = _problems(pages)
     if extracted_tools:
         problems += _connected_tools_component_problems(connected_tools)
+        problems += _connected_tools_wiring_problems(pages)
     else:
         problems += _tool_problems(pages) + _tool_live_problems(pages)
     problems += _task_mode_menu_problems(composer)
