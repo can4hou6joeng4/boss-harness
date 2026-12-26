@@ -221,7 +221,7 @@ export function ProjectSidebar(props: Props) {
     </div>;
   };
   const approvalTitle = approvalBellLabel(props.pendingApprovals ?? 0, props.pendingApprovalsTruncated === true, props.approvalReadFailed === true);
-  return <aside ref={sidebarRef} className={"project-sidebar" + (props.isOpen ? "" : " is-collapsed")} aria-label="项目与聊天" aria-hidden={!props.isOpen} onContextMenu={event => rightClick("preferences", event)}>
+  return <aside ref={sidebarRef} className={"project-sidebar project-sidebar-surface" + (props.isOpen ? "" : " is-collapsed")} aria-label="项目与聊天" aria-hidden={!props.isOpen} onContextMenu={event => rightClick("preferences", event)}>
     <div className="project-sidebar-header">
       <div className="popover-anchor">
         <button className="workspace-brand" onClick={() => toggle("brand")} aria-haspopup="menu" aria-expanded={context?.key === "brand"}>BOSS Harness<IconChevronDown size={12} /></button>

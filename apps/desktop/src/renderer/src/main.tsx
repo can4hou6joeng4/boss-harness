@@ -8,6 +8,7 @@ import "./styles/app.css";
 import "./styles/replica.css";
 import "./styles/workspace-pages.css";
 import "./styles/recent-sessions.css";
+import "./styles/project-sidebar.css";
 
 // 先补齐改名前的界面偏好，再渲染；各组件只从新命名空间读写。
 migrateLegacyUiStorage();

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""核对项目侧栏壳层的 CPUI scoped 视觉切片。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+SIDEBAR = ROOT / "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
+MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
+STYLE = ROOT / "apps/desktop/src/renderer/src/styles/project-sidebar.css"
+SCOPE = ".project-sidebar-surface"
+FORBIDDEN = (
+    (re.compile(r"!\s*important", re.I), "样式使用 important"),
+    (re.compile(r"@import\b", re.I), "样式引入外部资源"),
+    (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
+    (re.compile(r"transition\s*:\s*none\b", re.I), "样式禁用了 transition"),
+)
+COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple".split())
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"无法读取 {path}: {error}") from None
+
+
+def strip_comments(text: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+
+
+def split_selectors(prelude: str) -> list[str]:
+    selectors: list[str] = []
+    depth = 0
+    buffer: list[str] = []
+    for char in prelude:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "," and depth == 0:
+            selectors.append("".join(buffer).strip())
+            buffer = []
+        else:
+            buffer.append(char)
+    selectors.append("".join(buffer).strip())
+    return selectors
+
+
+def rules(css: str) -> list[tuple[str, str]]:
+    result: list[tuple[str, str]] = []
+    index = 0
+    buffer: list[str] = []
+    while index < len(css):
+        char = css[index]
+        if char == "{":
+            prelude = "".join(buffer).strip()
+            buffer = []
+            depth = 1
+            end = index + 1
+            while end < len(css) and depth:
+                if css[end] == "{":
+                    depth += 1
+                elif css[end] == "}":
+                    depth -= 1
+                end += 1
+            if depth:
+                raise ValueError("样式花括号不匹配")
+            body = css[index + 1:end - 1]
+            if prelude.startswith("@"):
+                if prelude.split(None, 1)[0].lower() != "@media":
+                    raise ValueError(f"发现不允许的 at-rule: {prelude}")
+                result.extend(rules(body))
+            else:
+                selectors = split_selectors(prelude)
+                if not selectors or any(not selector.startswith(SCOPE) for selector in selectors):
+                    raise ValueError(f"发现未作用域选择器: {prelude}")
+                if "{" in body or "}" in body:
+                    raise ValueError(f"发现未解析的嵌套样式块: {prelude}")
+                result.append((prelude, body))
+            index = end
+            continue
+        if char == "}":
+            raise ValueError("样式花括号不匹配")
+        buffer.append(char)
+        index += 1
+    if "".join(buffer).strip():
+        raise ValueError("样式存在未闭合内容")
+    return result
+
+
+def expect(condition: bool, message: str) -> int:
+    if not condition:
+        raise ValueError(message)
+    return 1
+
+
+def colors_found(parsed: list[tuple[str, str]]) -> bool:
+    for _, body in parsed:
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            value = declaration.split(":", 1)[1]
+            if HEX_COLOR.search(value) or COLOR_FUNCTION.search(value):
+                return True
+            if set(re.findall(r"[A-Za-z-]+", value.lower())) & NAMED_COLORS:
+                return True
+    return False
+
+
+def assert_rejected(css: str, label: str) -> None:
+    try:
+        rules(strip_comments(css))
+    except ValueError:
+        return
+    raise ValueError(f"行为变异未被拒绝：{label}")
+
+
+def main() -> int:
+    try:
+        sidebar = read(SIDEBAR)
+        main_source = read(MAIN)
+        style = read(STYLE)
+        cleaned = strip_comments(style)
+        parsed = rules(cleaned)
+        structures = 0
+        structures += expect(sidebar.count("project-sidebar project-sidebar-surface") == 1, "侧栏壳层标记必须唯一")
+        structures += expect('aria-label="项目与聊天"' in sidebar and 'aria-hidden={!props.isOpen}' in sidebar, "侧栏 ARIA 契约缺失")
+        structures += expect(all(fragment in sidebar for fragment in ("workspace-brand", "sidebar-header-actions", "sidebar-new-chat", "sidebar-scroll", "sidebar-section-heading", "sidebar-project-row", "sidebar-recents", "sidebar-footer-link", "sidebar-feedback")), "侧栏壳层结构缺失")
+        structures += expect(all(fragment in sidebar for fragment in ("mainHeading", "archivedHeading", "markSessionFocus", "markArchiveFocus", "sidebarSessionFocusTarget", "sidebarArchiveFocusTarget")), "侧栏焦点契约缺失")
+        structures += expect('import "./styles/project-sidebar.css";' in main_source and main_source.count('import "./styles/project-sidebar.css";') == 1, "侧栏样式导入必须唯一")
+        structures += expect(len(parsed) >= 25, "侧栏视觉规则不足")
+        structures += expect(all(token in cleaned for token in ("--cpui-background", "--cpui-foreground", "--cpui-surface", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-motion-normal")), "CPUI 令牌不完整")
+        structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
+        behaviors = 0
+        behaviors += expect(not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN), "样式包含禁止内容")
+        behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
+        behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0003")), "样式残留旧令牌或硬编码阴影")
+        behaviors += expect(all(selector.startswith(SCOPE) for selector, _ in parsed), "样式存在越界选择器")
+        assert_rejected(f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号绕过作用域")
+        behaviors += 1
+        assert_rejected("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体查询绕过作用域")
+        behaviors += 1
+        for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("red", "命名颜色")):
+            if not colors_found([(SCOPE, f"color: {value};")]):
+                raise ValueError(f"行为变异未被拒绝：{label}")
+            behaviors += 1
+    except (OSError, ValueError) as error:
+        print(f"Project sidebar visual 检查失败：{error}", file=sys.stderr)
+        return 1
+    print(f"Project sidebar visual: {structures} structural checks, {behaviors} behavior checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
