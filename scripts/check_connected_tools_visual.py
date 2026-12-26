@@ -43,6 +43,7 @@ STYLE_FRAGMENTS = (
     ".connected-tools-refresh:focus-visible",
     "@media (max-width: 699px)",
     "@media (prefers-reduced-motion: reduce)",
+    "transition-duration: 0.01ms",
     "overflow-wrap: anywhere",
 )
 FORBIDDEN_PATTERNS = (
@@ -190,11 +191,20 @@ _ALLOWED_MEDIA = frozenset((
     "@media (max-width: 699px)",
     "@media (prefers-reduced-motion: reduce)",
 ))
+_REDUCED_MEDIA = "@media (prefers-reduced-motion: reduce)"
+_MOTION_PROPERTY = re.compile(r"^(?:transition|animation)(?:-[a-z-]+)?$", re.I)
+_ZERO_DURATION = re.compile(r"(?<![.\d])0+(?:\.0+)?(?:s|ms)?(?![.\w])", re.I)
 
 
-def _rules(css: str, scope: str) -> list[tuple[str, str]]:
-    """Parse every style rule, including rules nested inside @media blocks."""
-    rules: list[tuple[str, str]] = []
+def _normalize_media(prelude: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\s*:\s*", ": ", prelude.strip())).strip()
+
+
+def _rules(
+    css: str, scope: str, contexts: tuple[str, ...] = ()
+) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Parse every style rule, preserving its enclosing @media context."""
+    rules: list[tuple[str, str, tuple[str, ...]]] = []
     index = 0
     buffer: list[str] = []
     while index < len(css):
@@ -226,17 +236,19 @@ def _rules(css: str, scope: str) -> list[tuple[str, str]]:
                 raise ValueError("样式花括号不匹配")
             body = css[index + 1:end - 1]
             if prelude.startswith("@"):
-                normalized = re.sub(r"\s+", " ", prelude).strip()
+                normalized = _normalize_media(prelude)
                 if normalized not in _ALLOWED_MEDIA:
                     raise ValueError(f"发现不允许的 at-rule：{prelude}")
-                rules.extend(_rules(body, scope))
+                if contexts:
+                    raise ValueError(f"不允许嵌套媒体查询：{prelude}")
+                rules.extend(_rules(body, scope, contexts + (normalized,)))
             else:
                 selectors = _split_selectors(prelude)
                 if not selectors or any(not selector or selector not in _ALLOWED_SELECTORS for selector in selectors):
                     raise ValueError(f"发现未作用域选择器：{prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"发现未解析的嵌套样式块：{prelude}")
-                rules.append((prelude, body))
+                rules.append((prelude, body, contexts))
             index = end
             continue
         if char == "}":
@@ -248,9 +260,9 @@ def _rules(css: str, scope: str) -> list[tuple[str, str]]:
     return rules
 
 
-def _declaration_colors(rules: list[tuple[str, str]]) -> list[str]:
+def _declaration_colors(rules: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
     found: list[str] = []
-    for prelude, body in rules:
+    for prelude, body, _ in rules:
         for declaration in body.split(";"):
             if ":" not in declaration:
                 continue
@@ -273,15 +285,107 @@ def _runtime_problems(text: str) -> list[str]:
     return [message for pattern, message in FORBIDDEN_RUNTIME if pattern.search(text)]
 
 
-def _motion_problems(text: str) -> list[str]:
+def _motion_declarations(body: str) -> list[tuple[str, str]]:
+    declarations: list[tuple[str, str]] = []
+    for raw in body.split(";"):
+        if ":" not in raw:
+            continue
+        prop, value = raw.split(":", 1)
+        prop = prop.strip().lower()
+        if _MOTION_PROPERTY.match(prop):
+            declarations.append((prop, re.sub(r"\s+", " ", value.strip())))
+    return declarations
+
+
+def _strip_functions(value: str) -> str:
+    previous = None
+    current = value
+    while previous != current:
+        previous = current
+        current = re.sub(r"\([^()]*\)", " ", current)
+    return current
+
+
+def _invalid_motion_value(value: str) -> bool:
+    if re.search(r"\bnone\b", value, re.I):
+        return True
+    return bool(_ZERO_DURATION.search(_strip_functions(value)))
+
+
+def _motion_problems(rules: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
     problems: list[str] = []
-    invalid_motion = re.compile(
-        r"(?:transition|animation)(?:-duration|-delay)?\s*:\s*[^;{}]*"
-        r"(?:\bnone\b|(?<![.\d])0+(?:\.0+)?\s*(?:s|ms)\b)",
-        re.I,
-    )
-    if invalid_motion.search(text):
-        problems.append("样式使用无效的动效时长或 none")
+    reduced_transition_cover: dict[str, int] = {}
+    reduced_animation_cover: dict[str, int] = {}
+    base_transition_last: dict[str, int] = {}
+    base_animation_last: dict[str, int] = {}
+    has_reduced_rule = False
+    for index, (prelude, body, contexts) in enumerate(rules):
+        reduced = _REDUCED_MEDIA in contexts
+        declarations = _motion_declarations(body)
+        selectors = _split_selectors(prelude)
+        if reduced:
+            has_reduced_rule = True
+            if not declarations:
+                problems.append(
+                    f"{prelude} 的减少动效规则缺少 transition-duration / animation-duration: 0.01ms"
+                )
+                continue
+            covered_transition = False
+            covered_animation = False
+            valid = True
+            for prop, value in declarations:
+                if prop not in ("transition-duration", "animation-duration"):
+                    valid = False
+                    problems.append(
+                        f"{prelude} 的减少动效只允许 transition-duration / animation-duration: 0.01ms"
+                    )
+                    break
+                if value.lower() != "0.01ms":
+                    valid = False
+                    problems.append(f"{prelude} 的减少动效时长必须精确为 0.01ms")
+                    break
+                if prop == "transition-duration":
+                    covered_transition = True
+                else:
+                    covered_animation = True
+            if valid:
+                for selector in selectors:
+                    if covered_transition:
+                        reduced_transition_cover[selector] = index
+                    if covered_animation:
+                        reduced_animation_cover[selector] = index
+            continue
+        if not declarations:
+            continue
+        transition_motion = False
+        animation_motion = False
+        for prop, value in declarations:
+            if prop.startswith("animation"):
+                animation_motion = True
+            else:
+                transition_motion = True
+            if _invalid_motion_value(value):
+                problems.append(f"{prelude} 使用无效的动效时长或 none")
+                break
+        for selector in selectors:
+            if transition_motion:
+                base_transition_last[selector] = index
+            if animation_motion:
+                base_animation_last[selector] = index
+    if not has_reduced_rule:
+        problems.append("缺少 prefers-reduced-motion: reduce 媒体查询及作用域规则")
+    for label, base_map, cover_map in (
+        ("transition", base_transition_last, reduced_transition_cover),
+        ("animation", base_animation_last, reduced_animation_cover),
+    ):
+        for selector, base_index in sorted(base_map.items()):
+            cover_index = cover_map.get(selector)
+            if cover_index is None:
+                problems.append(f"{label} 基础动效缺少同名 reduced-motion 覆盖：{selector}")
+            elif cover_index <= base_index:
+                problems.append(
+                    f"{label} 的 reduced-motion 覆盖必须位于基础动效规则之后：{selector}"
+                )
     return problems
 
 
@@ -291,6 +395,20 @@ def _assert_rules_rejected(css: str, label: str) -> None:
     except ValueError:
         return
     raise ValueError(f"行为变异未被拒绝：{label}")
+
+
+def _assert_motion_rejected(css: str, label: str) -> None:
+    rules = _rules(_without_comments(css), SCOPE)
+    if _motion_problems(rules):
+        return
+    raise ValueError(f"行为变异未被拒绝：{label}")
+
+
+def _assert_motion_accepted(css: str, label: str) -> None:
+    rules = _rules(_without_comments(css), SCOPE)
+    problems = _motion_problems(rules)
+    if problems:
+        raise ValueError(f"合法动效变异被误拒绝：{label}（{'、'.join(problems)}）")
 
 
 def check_structure(component: str, styles: str) -> int:
@@ -332,7 +450,7 @@ def check_behavior(component: str, styles: str) -> int:
     if re.search(r"transition\s*:\s*none", cleaned, re.I):
         raise ValueError("减少动效应使用有效时长令牌，不应写无效的 transition: none")
     passed += 1
-    motion = _motion_problems(cleaned)
+    motion = _motion_problems(rules)
     if motion:
         raise ValueError("、".join(motion))
     passed += 1
@@ -346,9 +464,10 @@ def check_behavior(component: str, styles: str) -> int:
 
     baseline = (
         f"{SCOPE} .connected-tools-refresh {{ color: var(--cpui-muted); transition: opacity var(--cpui-motion-fast); }}\n"
-        f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.01s; }} }}"
+        f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.01ms; }} }}"
     )
-    if _rules(_without_comments(baseline), SCOPE) is None:
+    baseline_rules = _rules(_without_comments(baseline), SCOPE)
+    if baseline_rules is None or _motion_problems(baseline_rules):
         raise ValueError("mutation baseline 必须是合法样式")
     mutations = (
         (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号选择器绕过作用域"),
@@ -358,9 +477,107 @@ def check_behavior(component: str, styles: str) -> int:
         ("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体内越界选择器"),
         ("@media (min-width: 1px) { .connected-tools-surface .connected-tools-refresh { color: var(--cpui-muted); } }", "媒体条件越界"),
         ("@supports (display: grid) { .connected-tools-surface .connected-tools-refresh { color: var(--cpui-muted); } }", "不允许的嵌套 at-rule"),
+        (
+            "@media (max-width: 699px) { @media (prefers-reduced-motion: reduce) { "
+            f"{SCOPE} .connected-tools-refresh {{ transition-duration: 0.01ms; }} }}",
+            "嵌套媒体查询",
+        ),
     )
     for injection, label in mutations:
         _assert_rules_rejected(baseline + "\n" + injection, label)
+        passed += 1
+    motion_mutations = (
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: opacity var(--cpui-motion-fast); }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.01s; }} }}",
+            "reduced-motion 使用 0.01s",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: opacity var(--cpui-motion-fast); }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.1s; }} }}",
+            "reduced-motion 使用 0.1s",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: opacity var(--cpui-motion-fast); }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 1s; }} }}",
+            "reduced-motion 使用 1s",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: opacity var(--cpui-motion-fast); }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0; }} }}",
+            "reduced-motion 使用 0",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: opacity var(--cpui-motion-fast); }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition: none; }} }}",
+            "reduced-motion 使用 none",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: color 1s; }}",
+            "基础动效缺少 reduced-motion 覆盖",
+        ),
+        (
+            f"@media (max-width: 699px) {{ {SCOPE} .connected-tools-refresh {{ transition: color 1s; }} }}",
+            "窄窗动效缺少 reduced-motion 覆盖",
+        ),
+        (
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition: color 0.01ms; }} }}",
+            "reduced-motion 使用 shorthand",
+        ),
+        (
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.01ms; }} }}\n"
+            f"{SCOPE} .connected-tools-refresh {{ transition: color 1s; }}",
+            "reduced-motion 位于基础动效之前",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ animation: fade 1s; }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.01ms; }} }}",
+            "animation 动效缺少 animation-duration 覆盖",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ animation: fade 1s; }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ animation-duration: 0.01s; }} }}",
+            "reduced-motion animation-duration 使用 0.01s",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ animation: fade 1s; }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ animation: fade 0.01ms; }} }}",
+            "reduced-motion 使用 animation shorthand",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: opacity 0; }}",
+            "transition 裸 0",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition-duration: 0; }}",
+            "transition-duration 裸 0",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ animation: fade 0; }}",
+            "animation 裸 0",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ animation-duration: 0; }}",
+            "animation-duration 裸 0",
+        ),
+    )
+    for candidate, label in motion_mutations:
+        _assert_motion_rejected(candidate, label)
+        passed += 1
+    accepted_motions = (
+        (
+            f"{SCOPE} .connected-tools-refresh {{ animation: fade 1s; }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ animation-duration: 0.01ms; }} }}",
+            "animation-duration reduced-motion 覆盖",
+        ),
+        (
+            f"{SCOPE} .connected-tools-refresh {{ transition: opacity 1s; animation: fade 1s; }}\n"
+            f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.01ms; animation-duration: 0.01ms; }} }}",
+            "transition 与 animation 同时覆盖",
+        ),
+    )
+    for candidate, label in accepted_motions:
+        _assert_motion_accepted(candidate, label)
         passed += 1
     style_mutations = (
         ("color: rebeccapurple;", "命名颜色", lambda value: _declaration_colors(_rules(_without_comments(value), SCOPE))),
@@ -368,11 +585,11 @@ def check_behavior(component: str, styles: str) -> int:
         ("color: hsl(0 0% 0%);", "hsl 颜色", lambda value: _declaration_colors(_rules(_without_comments(value), SCOPE))),
         ("color: var(--cpui-muted) !IMPORTANT;", "important", lambda value: _forbidden_problems(value)),
         ("background: URL(https://example.invalid/a.png);", "大写 URL", lambda value: _forbidden_problems(value)),
-        ("transition: opacity 0s;", "transition 0s", lambda value: _motion_problems(value)),
-        ("transition: opacity 0ms;", "transition 0ms", lambda value: _motion_problems(value)),
-        ("transition-duration: 0ms;", "transition-duration 0ms", lambda value: _motion_problems(value)),
-        ("animation: none;", "animation none", lambda value: _motion_problems(value)),
-        ("animation: fade 0s;", "animation 0s", lambda value: _motion_problems(value)),
+        ("transition: opacity 0s;", "transition 0s", lambda value: _motion_problems(_rules(_without_comments(value), SCOPE))),
+        ("transition: opacity 0ms;", "transition 0ms", lambda value: _motion_problems(_rules(_without_comments(value), SCOPE))),
+        ("transition-duration: 0ms;", "transition-duration 0ms", lambda value: _motion_problems(_rules(_without_comments(value), SCOPE))),
+        ("animation: none;", "animation none", lambda value: _motion_problems(_rules(_without_comments(value), SCOPE))),
+        ("animation: fade 0s;", "animation 0s", lambda value: _motion_problems(_rules(_without_comments(value), SCOPE))),
     )
     for declaration, label, detector in style_mutations:
         candidate = baseline + f"\n{SCOPE} .connected-tools-refresh {{ {declaration} }}"

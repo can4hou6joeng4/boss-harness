@@ -1605,11 +1605,11 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_connected_tools_visual.py`
 
-`scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、常驻 polite / alert 双播报区和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供标题与刷新按钮的焦点可见样式、窄窗规则、减少动效规则和长文本换行。检查按完整 CSS 选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 hex / rgb / hsl / 命名色等硬编码颜色、外部资源、运行时能力、`!important` 与无效的 `transition: none`，并用合成变异确认逗号选择器、单行 `@media`、命名颜色与大写 URL 都会失败。共 29 项结构、38 项行为。
+`scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、常驻 polite / alert 双播报区和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供标题与刷新按钮的焦点可见样式、窄窗规则、减少动效规则和长文本换行。检查按完整 CSS 选择器与嵌套 at-rule 解析，逐逗号验证作用域，保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 媒体条件，拒绝嵌套媒体查询、hex / rgb / hsl / 命名色等硬编码颜色、外部资源、运行时能力、`!important` 与无效动效；reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后，并用合成变异确认逗号选择器、单行 `@media`、错误 reduced 时长、顺序错误、未覆盖基础动效、命名颜色与大写 URL 都会失败。共 30 项结构、57 项行为。
 
 ### `check_composer_dock_notices_visual.py`
 
-`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误与消息编辑确认由 `ConversationArea.tsx` 的 scoped root 承载；Composer 内部的技能队列、附件读取、待确认队列操作和队列恢复保持既有结构，不复用 dock root。独立样式限定在 `.composer-dock-notices-surface` 的直接子节点并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` 标记、归档恢复回调、消息编辑按钮的 busy 语义及焦点接线；反向检查拒绝未作用域选择器、硬编码颜色、外部资源、`!important`、`transition: none` 与危险运行时能力，并用合成变异确认逗号选择器、单行 `@media`、各类颜色与大写 URL 都会失败。共 39 项结构、24 项行为。
+`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误与消息编辑确认由 `ConversationArea.tsx` 的 scoped root 承载；Composer 内部的技能队列、附件读取、待确认队列操作和队列恢复保持既有结构，不复用 dock root。独立样式限定在 `.composer-dock-notices-surface` 的直接子节点并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` 标记、归档恢复回调、消息编辑按钮的 busy 语义及焦点接线；样式解析保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别逐 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域选择器、嵌套或未登记媒体查询、硬编码颜色、外部资源、`!important` 与危险运行时能力，并用合成变异确认逗号选择器、单行 `@media`、错误 reduced 时长、顺序错误、未覆盖基础动效、各类颜色与大写 URL 都会失败。共 39 项结构、44 项行为。
 
 ### `check_workspace_instructions_visual.py`
 
@@ -1685,7 +1685,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_titlebar_visual.py`
 
-`scripts/check_titlebar_visual.py` 核对标题栏的 CPUI scoped surface 与既有交互契约：组件仅新增 `titlebar.css` 导入和 `titlebar-surface` 根标记；保留交通灯平台条件挂载、后退 / 前进禁用条件、侧栏 / 浏览器 / 摘要面板按压语义、聊天选项菜单语义、菜单动作与快捷键标签，复制成功和失败各自保留 `role="status"` live region、复制期间禁用条件与焦点回执；样式逐条限定在 `.titlebar-surface`，使用 CPUI background、border、foreground、muted、ring、focus 与 motion 令牌，窄窗 640px 收紧间距并覆盖 reduced-motion。反向检查拒绝未作用域 / 逗号 / 媒体查询绕过、危险 DOM、新增 IPC / 存储 / 网络调用、外部资源、`!important`、硬编码颜色、遗留变量、错误的窄窗断点与 `transition: none`。共 6 项结构、26 项行为。
+`scripts/check_titlebar_visual.py` 核对标题栏的 CPUI scoped surface 与既有交互契约：组件仅新增 `titlebar.css` 导入和 `titlebar-surface` 根标记；保留交通灯平台条件挂载、后退 / 前进禁用条件、侧栏 / 浏览器 / 摘要面板按压语义、聊天选项菜单语义、菜单动作与快捷键标签，复制成功和失败各自保留 `role="status"` live region、复制期间禁用条件与焦点回执；样式逐条限定在 `.titlebar-surface`，使用 CPUI background、border、foreground、muted、ring、focus 与 motion 令牌，窄窗 640px 收紧间距并覆盖 reduced-motion。媒体查询只接受已登记的 640px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域 / 逗号 / 媒体查询绕过、嵌套或未登记媒体查询、危险 DOM、新增 IPC / 存储 / 网络调用、外部资源、`!important`、硬编码颜色、遗留变量、错误 reduced 时长、顺序错误、未覆盖基础动效、错误的窄窗断点与 `transition: none`。共 6 项结构、45 项行为。
 
 ### `check_library_page_visual.py`
 

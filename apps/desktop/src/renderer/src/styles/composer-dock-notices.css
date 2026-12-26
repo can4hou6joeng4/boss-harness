@@ -120,6 +120,6 @@
 @media (prefers-reduced-motion: reduce) {
   .composer-dock-notices-surface > .archived-notice > .archived-notice-action,
   .composer-dock-notices-surface > .message-edit-confirm > button {
-    transition-duration: 0.01s;
+    transition-duration: 0.01ms;
   }
 }

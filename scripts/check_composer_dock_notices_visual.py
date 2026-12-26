@@ -61,7 +61,7 @@ STYLE_FRAGMENTS = (
     f"{SCOPE} > .message-edit-confirm",
     "@media (max-width: 699px)",
     "@media (prefers-reduced-motion: reduce)",
-    "transition-duration: 0.01s",
+    "transition-duration: 0.01ms",
     "overflow-wrap: anywhere",
     "outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)",
 )
@@ -74,6 +74,15 @@ FORBIDDEN_PATTERNS = (
 FORBIDDEN_RUNTIME = ("window.boss", "window.require", "ipcRenderer", "fetch(", "dangerouslySetInnerHTML")
 COLOR_FUNCTIONS = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+ALLOWED_MEDIA = frozenset((
+    "@media (max-width: 699px)",
+    "@media (prefers-reduced-motion: reduce)",
+))
+REDUCED_MEDIA = re.compile(r"^@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)$", re.I)
+MOTION_PROPERTY = re.compile(r"^(?:transition|animation)(?:-[a-z-]+)?$", re.I)
+EXACT_NEAR_ZERO = re.compile(r"^0\.01ms$", re.I)
+ZERO_DURATION = re.compile(r"(?<![\w.-])0+(?:\.0+)?\s*(?:s|ms)\b", re.I)
+BARE_ZERO = re.compile(r"(?<![\w.-])0(?![\w.%-])")
 NAMED_COLORS = frozenset("""
 aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
 blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
@@ -163,8 +172,12 @@ def _split_selectors(prelude: str) -> list[str]:
     return selectors
 
 
-def _rules(css: str) -> list[tuple[str, str]]:
-    rules: list[tuple[str, str]] = []
+def _normalize_media(prelude: str) -> str:
+    return re.sub(r"\s+", " ", prelude.strip())
+
+
+def _rules(css: str, contexts: tuple[str, ...] = ()) -> list[tuple[str, str, tuple[str, ...]]]:
+    rules: list[tuple[str, str, tuple[str, ...]]] = []
     index = 0
     buffer: list[str] = []
     scope_pattern = re.compile(rf"^{re.escape(SCOPE)}(?=$|[\s.:#>+~])")
@@ -188,14 +201,19 @@ def _rules(css: str) -> list[tuple[str, str]]:
                 at_name = prelude.split(None, 1)[0].lower()
                 if at_name != "@media":
                     raise ValueError(f"发现不允许的 at-rule：{prelude}")
-                rules.extend(_rules(body))
+                normalized = _normalize_media(prelude)
+                if normalized not in ALLOWED_MEDIA:
+                    raise ValueError(f"发现不允许的媒体查询：{prelude}")
+                if contexts:
+                    raise ValueError(f"不允许嵌套媒体查询：{prelude}")
+                rules.extend(_rules(body, contexts + (normalized,)))
             else:
                 selectors = _split_selectors(prelude)
                 if not selectors or any(not selector or scope_pattern.match(selector) is None for selector in selectors):
                     raise ValueError(f"发现未作用域选择器：{prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"发现未解析的嵌套样式块：{prelude}")
-                rules.append((prelude, body))
+                rules.append((prelude, body, contexts))
             index = end
             continue
         if char == "}":
@@ -207,9 +225,9 @@ def _rules(css: str) -> list[tuple[str, str]]:
     return rules
 
 
-def _declaration_colors(rules: list[tuple[str, str]]) -> list[str]:
+def _declaration_colors(rules: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
     found: list[str] = []
-    for prelude, body in rules:
+    for prelude, body, _ in rules:
         for declaration in body.split(";"):
             if ":" not in declaration:
                 continue
@@ -230,6 +248,99 @@ def _forbidden_problems(text: str) -> list[str]:
 
 def _runtime_problems(text: str) -> list[str]:
     return [fragment for fragment in FORBIDDEN_RUNTIME if fragment in text]
+
+
+def _motion_declarations(body: str) -> list[tuple[str, str]]:
+    declarations: list[tuple[str, str]] = []
+    for declaration in body.split(";"):
+        if ":" not in declaration:
+            continue
+        prop, value = declaration.split(":", 1)
+        prop = prop.strip()
+        if MOTION_PROPERTY.match(prop):
+            declarations.append((prop, value.strip()))
+    return declarations
+
+
+def _strip_functions(value: str) -> str:
+    result: list[str] = []
+    depth = 0
+    for char in value:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            result.append(char)
+    return "".join(result)
+
+
+def _base_motion_invalid(value: str) -> bool:
+    stripped = _strip_functions(value)
+    if re.search(r"\bnone\b", stripped, re.I):
+        return True
+    return bool(ZERO_DURATION.search(stripped) or BARE_ZERO.search(stripped))
+
+
+def _motion_kind(prop: str) -> str | None:
+    lower = prop.lower()
+    if lower.startswith("transition"):
+        return "transition"
+    if lower.startswith("animation"):
+        return "animation"
+    return None
+
+
+def _motion_problems(rules: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
+    reduced_after: dict[tuple[str, str], int] = {}
+    base_last: dict[tuple[str, str], int] = {}
+    has_reduced_rule = False
+    problems: list[str] = []
+    for index, (prelude, body, contexts) in enumerate(rules):
+        selectors = [selector for selector in _split_selectors(prelude) if selector]
+        motion = _motion_declarations(body)
+        reduced = any(REDUCED_MEDIA.match(context) for context in contexts)
+        if reduced:
+            has_reduced_rule = True
+            allowed_kinds: list[str] = []
+            valid = True
+            for prop, value in motion:
+                lower = prop.lower()
+                normalized_value = re.sub(r"\s+", "", value)
+                if lower in ("transition-duration", "animation-duration") and EXACT_NEAR_ZERO.match(normalized_value):
+                    allowed_kinds.append(lower.split("-", 1)[0])
+                else:
+                    valid = False
+            if not allowed_kinds:
+                problems.append(
+                    f"{prelude} 的 reduced-motion 规则缺少精确的 transition-duration / animation-duration: 0.01ms"
+                )
+            if not valid:
+                problems.append(f"{prelude} 的 reduced-motion 规则包含未允许的动效声明")
+            if valid and allowed_kinds:
+                for kind in allowed_kinds:
+                    for selector in selectors:
+                        reduced_after[(selector, kind)] = max(
+                            reduced_after.get((selector, kind), -1), index
+                        )
+            continue
+        if not motion:
+            continue
+        if any(_base_motion_invalid(value) for _, value in motion):
+            problems.append(f"{prelude} 使用无效的动效时长或 none")
+        kinds = {kind for prop, _ in motion if (kind := _motion_kind(prop)) is not None}
+        for kind in kinds:
+            for selector in selectors:
+                base_last[(selector, kind)] = index
+    if not has_reduced_rule:
+        problems.append("缺少 prefers-reduced-motion: reduce 媒体查询及作用域规则")
+    for (selector, kind), base_index in sorted(base_last.items()):
+        reduced_index = reduced_after.get((selector, kind), -1)
+        if reduced_index < 0:
+            problems.append(f"动效规则未在 reduced-motion 下覆盖：{selector}（{kind}）")
+        elif reduced_index <= base_index:
+            problems.append(f"reduced-motion 覆盖必须出现在基础动效之后：{selector}（{kind}）")
+    return problems
 
 
 def _expect_count(condition: bool, message: str) -> int:
@@ -302,6 +413,8 @@ def check_behavior(conversation: str, composer: str, styles: str) -> int:
     passed += _expect_count(not _forbidden_problems(cleaned), "样式包含禁止的外部资源或 important")
     passed += _expect_count(not re.search(r"transition\s*:\s*none", cleaned, re.I),
                             "减少动效应使用有效时长令牌，不应写无效的 transition: none")
+    motion = _motion_problems(rules)
+    passed += _expect_count(not motion, "、".join(motion) or "动效规则未完整限定 reduced-motion")
     colors = _declaration_colors(rules)
     passed += _expect_count(not colors, "、".join(colors) or "样式硬编码颜色")
     passed += _expect_count(not _runtime_problems(styles), "视觉样式包含禁止的运行时能力")
@@ -313,18 +426,101 @@ def check_behavior(conversation: str, composer: str, styles: str) -> int:
         "单行 at-rule 绕过作用域",
     )
     passed += 1
+    _assert_rules_rejected(
+        "@media (min-width: 1px) { .composer-dock-notices-surface > .composer-notice { color: var(--cpui-muted); } }",
+        "媒体条件越界",
+    )
+    passed += 1
+    _assert_rules_rejected(
+        "@media (max-width: 699px) { @media (prefers-reduced-motion: reduce) { "
+        ".composer-dock-notices-surface > .composer-notice { transition-duration: 0.01ms; } } }",
+        "嵌套媒体查询",
+    )
+    passed += 1
+    _assert_rules_rejected(
+        "@supports (display: grid) { .composer-dock-notices-surface > .composer-notice { color: var(--cpui-muted); } }",
+        "非媒体 at-rule",
+    )
+    passed += 1
     for value, label in (
         ("#fff", "hex 颜色"),
         ("rgb(0, 0, 0)", "rgb 颜色"),
         ("hsl(0 0% 0%)", "hsl 颜色"),
         ("red", "命名颜色"),
     ):
-        if not _declaration_colors([(SCOPE, f"color: {value};")]):
+        if not _declaration_colors([(SCOPE, f"color: {value};", ())]):
             raise ValueError(f"行为变异未被拒绝：{label}")
         passed += 1
     if not _forbidden_problems("background: URL(https://example.invalid/a.png);"):
         raise ValueError("行为变异未被拒绝：大写 URL")
     passed += 1
+    motion_base = f"{SCOPE} > .composer-notice {{ transition: color var(--cpui-motion-fast); }}"
+    motion_reduced = (
+        "@media (prefers-reduced-motion: reduce) { "
+        f"{SCOPE} > .composer-notice {{ transition-duration: 0.01ms; }} }}"
+    )
+    if _motion_problems(_rules(_without_comments(motion_base + "\n" + motion_reduced))):
+        raise ValueError("mutation baseline 必须是合法动效样式")
+    passed += 1
+    for value in ("0.01s", "0.1s", "1s", "0", "none"):
+        bad_reduced = (
+            "@media (prefers-reduced-motion: reduce) { "
+            f"{SCOPE} > .composer-notice {{ transition-duration: {value}; }} }}"
+        )
+        if not _motion_problems(_rules(_without_comments(motion_base + "\n" + bad_reduced))):
+            raise ValueError(f"行为变异未被拒绝：reduced-motion 时长 {value}")
+        passed += 1
+    shorthand_reduced = (
+        "@media (prefers-reduced-motion: reduce) { "
+        f"{SCOPE} > .composer-notice {{ transition: color 0.01ms; }} }}"
+    )
+    if not _motion_problems(_rules(_without_comments(motion_base + "\n" + shorthand_reduced))):
+        raise ValueError("行为变异未被拒绝：reduced-motion 简写动效")
+    passed += 1
+    uncovered_base = f"{SCOPE} > .composer-notice {{ transition: color 1s; }}"
+    if not _motion_problems(_rules(_without_comments(uncovered_base))):
+        raise ValueError("行为变异未被拒绝：基础动效缺少 reduced-motion 覆盖")
+    passed += 1
+    mismatched_reduced = (
+        "@media (prefers-reduced-motion: reduce) { "
+        f"{SCOPE} > .message-edit-confirm {{ transition-duration: 0.01ms; }} }}"
+    )
+    if not _motion_problems(_rules(_without_comments(uncovered_base + "\n" + mismatched_reduced))):
+        raise ValueError("行为变异未被拒绝：reduced-motion 选择器不匹配")
+    passed += 1
+    if not _motion_problems(_rules(_without_comments(motion_reduced + "\n" + motion_base))):
+        raise ValueError("行为变异未被拒绝：reduced-motion 覆盖出现在基础动效之前")
+    passed += 1
+    animation_base = f"{SCOPE} > .composer-notice {{ animation: fade 1s; }}"
+    animation_transition_reduced = (
+        "@media (prefers-reduced-motion: reduce) { "
+        f"{SCOPE} > .composer-notice {{ transition-duration: 0.01ms; }} }}"
+    )
+    if not _motion_problems(
+        _rules(_without_comments(animation_base + "\n" + animation_transition_reduced))
+    ):
+        raise ValueError("行为变异未被拒绝：animation 仅靠 transition-duration 覆盖")
+    passed += 1
+    animation_reduced = (
+        "@media (prefers-reduced-motion: reduce) { "
+        f"{SCOPE} > .composer-notice {{ animation-duration: 0.01ms; }} }}"
+    )
+    if _motion_problems(_rules(_without_comments(animation_base + "\n" + animation_reduced))):
+        raise ValueError("合法 animation reduced-motion 覆盖被误拒")
+    passed += 1
+    for declaration, label in (
+        ("animation-duration: 0.1s;", "reduced animation 错误时长"),
+        ("animation: fade 0.01ms;", "reduced animation 简写"),
+        ("animation-iteration-count: 1;", "reduced animation 其它属性"),
+        ("transition-delay: 0.01ms;", "reduced transition 其它属性"),
+    ):
+        bad_reduced = (
+            "@media (prefers-reduced-motion: reduce) { "
+            f"{SCOPE} > .composer-notice {{ {declaration} }} }}"
+        )
+        if not _motion_problems(_rules(_without_comments(motion_base + "\n" + bad_reduced))):
+            raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
     return passed
 
 

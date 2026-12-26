@@ -135,6 +135,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .connected-tools-surface .connected-tools-refresh {
-    transition-duration: 0.01s;
+    transition-duration: 0.01ms;
   }
 }

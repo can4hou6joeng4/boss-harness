@@ -1,3 +1,9 @@
+## 0.2.0-rc.1520 - 2026-12-26
+
+- CPUI reduced-motion 一致性修正（[Issue #5365](https://github.com/can4hou6joeng4/boss-harness/issues/5365)）：将已连接工具、Composer dock notices 与标题栏三个 scoped CSS 的 `prefers-reduced-motion: reduce` 时长从 `0.01s` 统一为契约要求的精确 `0.01ms`，与全局 reduced-motion 基线保持一致；不改变 Electron / IPC / 存储 / 登录边界。
+- 视觉守卫加固：`check_connected_tools_visual.py`、`check_composer_dock_notices_visual.py`、`check_titlebar_visual.py` 保留媒体查询上下文，只接受已登记的媒体条件并拒绝嵌套媒体查询；reduced-motion 规则只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，拒绝 `0.01s` / `0.1s` / `1s` / `0` / `none` 与简写动效；transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后，基础规则拒绝零时长与裸 `0`，并补充对应 mutation 回归。
+- 验证：三个专项 visual guard、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_docs_links.py`、`check_versions.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+
 ## 0.2.0-rc.1519 - 2026-12-26
 
 - CPUI-inspired Electron/React 视觉切片（[Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364)）：RightPanel 项目摘要面板、QueuePanel 实时队列外壳与 ApprovalDeadline 分别抽离 scoped CSS 和 visual guard；保留摘要状态 / 回调、队列 live region / data selectors / 批量与焦点契约，以及审批倒计时状态逻辑。导航栏、最近会话、项目侧栏、QuestionCard 与 WorkspaceInstructions 视觉守卫补充精确 selector/media / named-color / runtime 变异检查，导航栏 reduced-motion 调整为 `0.01ms`。未引入 CPUI runtime。

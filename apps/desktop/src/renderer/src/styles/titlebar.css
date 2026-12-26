@@ -54,6 +54,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .titlebar-surface .titlebar-btn {
-    transition-duration: 0.01s;
+    transition-duration: 0.01ms;
   }
 }

@@ -155,10 +155,14 @@ NARROW_MEDIA = re.compile(r"^@media\s*\(\s*max-width\s*:\s*640px\s*\)$", re.I)
 REDUCED_MEDIA = re.compile(
     r"^@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)$", re.I
 )
-NEAR_ZERO_DURATION = re.compile(
-    r"(?:^|;)\s*transition-duration\s*:\s*(?:0|0\.0*1|\.0*1)(?:s|ms)\s*(?:;|$)",
-    re.I,
-)
+ALLOWED_MEDIA = frozenset((
+    "@media (max-width: 640px)",
+    "@media (prefers-reduced-motion: reduce)",
+))
+MOTION_PROPERTY = re.compile(r"^(?:transition|animation)(?:-[a-z-]+)?$", re.I)
+ZERO_DURATION = re.compile(r"(?<![.\d])0+(?:\.0+)?\s*(?:s|ms)\b", re.I)
+FUNCTION_CALL = re.compile(r"\b(?:cubic-bezier|steps|linear)\([^)]*\)", re.I)
+BARE_ZERO = re.compile(r"(?:^|[\s,])0+(?:\.0+)?(?=$|[\s,])")
 LEGACY_VAR = re.compile(r"var\(\s*--(?!cpui-)[A-Za-z0-9_-]+", re.I)
 
 
@@ -268,7 +272,12 @@ def _rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
                     at_name = prelude.split(None, 1)[0].lower()
                     if at_name != "@media":
                         raise ValueError(f"发现不允许的 at-rule：{prelude}")
-                    parse(body, contexts + (_normalize_media(prelude),))
+                    normalized = _normalize_media(prelude)
+                    if normalized not in ALLOWED_MEDIA:
+                        raise ValueError(f"发现不允许的媒体查询：{prelude}")
+                    if contexts:
+                        raise ValueError(f"不允许嵌套媒体查询：{prelude}")
+                    parse(body, contexts + (normalized,))
                 else:
                     selectors = _split_selectors(prelude)
                     if not selectors or any(
@@ -319,12 +328,76 @@ def _motion_problems(rules: list[tuple[str, str, tuple[str, ...]]]) -> list[str]
     if not reduced_rules:
         return ["缺少 prefers-reduced-motion: reduce 媒体查询及作用域规则"]
     problems: list[str] = []
-    for prelude, body, _ in reduced_rules:
-        if re.search(r"\b(?:transition|animation)\s*:\s*none\b", body, re.I):
-            problems.append(f"{prelude} 使用 none 关闭动效，应使用近零时长")
-    if not any(NEAR_ZERO_DURATION.search(body) for _, body, _ in reduced_rules):
-        problems.append("减少动效规则缺少近零 transition-duration")
+    base_last_index: dict[tuple[str, str], int] = {}
+    reduced_last_index: dict[tuple[str, str], int] = {}
+    invalid_reduced_selectors: set[str] = set()
+    for index, (prelude, body, contexts) in enumerate(rules):
+        reduced = any(REDUCED_MEDIA.match(context) for context in contexts)
+        selectors = [selector for selector in _split_selectors(prelude) if selector]
+        if reduced:
+            rule_kinds: set[str] = set()
+            invalid_reduced_motion = False
+            for declaration in body.split(";"):
+                if ":" not in declaration:
+                    continue
+                prop, value = declaration.split(":", 1)
+                prop = prop.strip().lower()
+                value = value.strip()
+                if not MOTION_PROPERTY.match(prop):
+                    continue
+                if (
+                    prop in ("transition-duration", "animation-duration")
+                    and re.sub(r"\s+", "", value).lower() == "0.01ms"
+                ):
+                    rule_kinds.add(prop.split("-", 1)[0])
+                    continue
+                invalid_reduced_motion = True
+                problems.append(
+                    f"{prelude} 的 reduced-motion 动效声明无效：{prop}: {value}"
+                )
+            if invalid_reduced_motion:
+                invalid_reduced_selectors.update(selectors)
+            elif not rule_kinds:
+                problems.append(
+                    f"{prelude} 的 reduced-motion 规则必须包含精确 "
+                    "transition-duration: 0.01ms 或 animation-duration: 0.01ms"
+                )
+            else:
+                for selector in selectors:
+                    for kind in rule_kinds:
+                        reduced_last_index[(selector, kind)] = index
+            continue
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            prop, value = declaration.split(":", 1)
+            prop = prop.strip().lower()
+            value = value.strip()
+            if not MOTION_PROPERTY.match(prop):
+                continue
+            if re.search(r"\bnone\b", value, re.I) or _zero_motion_value(value):
+                problems.append(f"{prelude} 使用无效的动效时长或 none：{prop}: {value}")
+            kind = "transition" if prop.startswith("transition") else "animation"
+            for selector in selectors:
+                base_last_index[(selector, kind)] = index
+    for (selector, kind), base_index in sorted(base_last_index.items()):
+        reduced_index = reduced_last_index.get((selector, kind))
+        if reduced_index is None:
+            if selector in invalid_reduced_selectors:
+                continue
+            problems.append(
+                f"基础 {kind} 动效缺少同名 reduced-motion 覆盖：{selector}"
+            )
+        elif reduced_index <= base_index:
+            problems.append(
+                f"reduced-motion {kind} 覆盖必须位于同名基础动效之后：{selector}"
+            )
     return problems
+
+
+def _zero_motion_value(value: str) -> bool:
+    stripped = FUNCTION_CALL.sub("", value)
+    return bool(ZERO_DURATION.search(stripped) or BARE_ZERO.search(stripped))
 
 
 def _declaration_colors(
@@ -461,9 +534,128 @@ def _check_style_behaviors(style: str) -> int:
     if not _motion_problems(missing_motion):
         raise ValueError("行为变异未被拒绝：减少动效使用 none")
     passed += 1
-    wrong_narrow = _rules(
-        "@media (max-width: 699px) { .titlebar-surface { gap: var(--cpui-space-1); } }"
+
+    motion_baseline = (
+        ".titlebar-surface .titlebar-btn { transition: color var(--cpui-motion-fast); }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { transition-duration: 0.01ms; } }"
     )
+    if _motion_problems(_rules(motion_baseline)):
+        raise ValueError("动效 mutation baseline 必须合法")
+    passed += 1
+    for value, label in (
+        ("0.01s", "reduced 0.01s"),
+        ("0.1s", "reduced 0.1s"),
+        ("1s", "reduced 1s"),
+        ("0", "reduced 0"),
+        ("0ms", "reduced 0ms"),
+        ("none", "reduced none"),
+    ):
+        candidate = _rules(
+            ".titlebar-surface .titlebar-btn { transition: color var(--cpui-motion-fast); }\n"
+            "@media (prefers-reduced-motion: reduce) { "
+            f".titlebar-surface .titlebar-btn {{ transition-duration: {value}; }} }}"
+        )
+        if not _motion_problems(candidate):
+            raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
+    shorthand_reduced = _rules(
+        ".titlebar-surface .titlebar-btn { transition: color var(--cpui-motion-fast); }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { transition: color 0.01ms; } }"
+    )
+    if not _motion_problems(shorthand_reduced):
+        raise ValueError("行为变异未被拒绝：reduced 使用 transition 简写")
+    passed += 1
+    uncovered_motion = _rules(
+        ".titlebar-surface .titlebar-btn { transition: color 1s; }"
+    )
+    if not _motion_problems(uncovered_motion):
+        raise ValueError("行为变异未被拒绝：基础动效缺少 reduced-motion 覆盖")
+    passed += 1
+    wrong_selector_override = _rules(
+        ".titlebar-surface .titlebar-btn { transition: color 1s; }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-thread { transition-duration: 0.01ms; } }"
+    )
+    if not _motion_problems(wrong_selector_override):
+        raise ValueError("行为变异未被拒绝：reduced-motion 覆盖了错误 selector")
+    passed += 1
+    reduced_before_base = _rules(
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { transition-duration: 0.01ms; } }\n"
+        ".titlebar-surface .titlebar-btn { transition: color 1s; }"
+    )
+    if not any(
+        "之后" in problem for problem in _motion_problems(reduced_before_base)
+    ):
+        raise ValueError("行为变异未被拒绝：reduced-motion 覆盖位于基础动效之前")
+    passed += 1
+    animation_missing_override = _rules(
+        ".titlebar-surface .titlebar-btn { animation: fade 1s; }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { transition-duration: 0.01ms; } }"
+    )
+    if not any(
+        "缺少同名 reduced-motion 覆盖" in problem
+        for problem in _motion_problems(animation_missing_override)
+    ):
+        raise ValueError("行为变异未被拒绝：animation 仅由 transition-duration 覆盖")
+    passed += 1
+    animation_override = _rules(
+        ".titlebar-surface .titlebar-btn { animation: fade 1s; }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { animation-duration: 0.01ms; } }"
+    )
+    if _motion_problems(animation_override):
+        raise ValueError("合法 animation reduced-motion 覆盖被误拒绝")
+    passed += 1
+    animation_shorthand_reduced = _rules(
+        ".titlebar-surface .titlebar-btn { animation: fade 1s; }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { animation: fade 0.01ms; } }"
+    )
+    if not _motion_problems(animation_shorthand_reduced):
+        raise ValueError("行为变异未被拒绝：reduced 使用 animation 简写")
+    passed += 1
+    animation_wrong_duration = _rules(
+        ".titlebar-surface .titlebar-btn { animation: fade 1s; }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { animation-duration: 0.01s; } }"
+    )
+    if not _motion_problems(animation_wrong_duration):
+        raise ValueError("行为变异未被拒绝：reduced animation-duration 0.01s")
+    passed += 1
+    combined_motion = _rules(
+        ".titlebar-surface .titlebar-btn { transition: color var(--cpui-motion-fast); animation: fade 1s; }\n"
+        "@media (prefers-reduced-motion: reduce) { "
+        ".titlebar-surface .titlebar-btn { transition-duration: 0.01ms; animation-duration: 0.01ms; } }"
+    )
+    if _motion_problems(combined_motion):
+        raise ValueError("合法 transition + animation reduced-motion 覆盖被误拒绝")
+    passed += 1
+    _assert_rules_rejected(
+        f"@media (min-width: 1px) {{ {SCOPE} {{ color: var(--cpui-muted); }} }}",
+        "媒体条件越界",
+    )
+    passed += 1
+    _assert_rules_rejected(
+        f"@media (max-width: 640px) {{ @media (prefers-reduced-motion: reduce) {{ "
+        f"{SCOPE} {{ color: var(--cpui-muted); }} }} }}",
+        "嵌套媒体查询",
+    )
+    passed += 1
+
+    _assert_rules_rejected(
+        f"@media (max-width: 699px) {{ {SCOPE} {{ color: var(--cpui-muted); }} }}",
+        "未登记媒体条件",
+    )
+    passed += 1
+    wrong_narrow = [(
+        SCOPE,
+        "gap: var(--cpui-space-1);",
+        ("@media (max-width: 699px)",),
+    )]
     if not _narrow_problems(wrong_narrow):
         raise ValueError("行为变异未被拒绝：窄窗断点错误")
     passed += 1
