@@ -56,23 +56,23 @@ STYLE_FRAGMENTS = (
     ".workspace-template-grid-surface {",
     "display: grid;",
     "grid-template-columns: repeat(2, minmax(0, 1fr));",
-    "gap: var(--cpui-space-4, 15px);",
-    "margin-bottom: var(--cpui-space-6, 36px);",
+    "gap: var(--cpui-space-4);",
+    "margin-bottom: var(--cpui-space-6);",
     ".workspace-template-grid-surface > button {",
-    "border: 1px solid var(--cpui-border, var(--border-color));",
-    "background: var(--cpui-surface, var(--panel-bg));",
-    "color: var(--cpui-foreground, var(--text-main));",
-    "border-radius: var(--radius-xl, 12px);",
-    "padding: var(--cpui-space-5, 18px);",
+    "border: 1px solid var(--cpui-border);",
+    "background: var(--cpui-surface);",
+    "color: var(--cpui-foreground);",
+    "border-radius: var(--radius-xl);",
+    "padding: var(--cpui-space-5);",
     "cursor: pointer;",
     "overflow-wrap: anywhere;",
     ".workspace-template-grid-surface > button:hover {",
-    "background: var(--btn-ghost-hover, var(--cpui-background, transparent));",
+    "background: color-mix(in srgb, var(--cpui-foreground) 5%, transparent);",
     ".workspace-template-grid-surface > button:focus-visible {",
     ".workspace-template-grid-surface .skill-icon {",
     "width: 38px;",
     "height: 38px;",
-    "margin-bottom: var(--cpui-space-4, 15px);",
+    "margin-bottom: var(--cpui-space-4);",
     ".workspace-template-grid-surface strong {",
     ".workspace-template-grid-surface p {",
     ".workspace-template-grid-surface .skill-action {",
@@ -147,6 +147,16 @@ def _wiring_problems(pages: str, component: str) -> list[str]:
 
 def _style_problems(styles: str, replica: str) -> list[str]:
     found = _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
+    if re.search(r"var\(--cpui-[^,)]+\s*,", styles):
+        found.append("模板样式不得为 CPUI 令牌保留 fallback")
+    if re.search(r"var\(--(?:btn|text|border|panel|accent|transition)-", styles):
+        found.append("模板样式不得消费 legacy 主题令牌")
+    if re.search(r"color-mix\([^)]*(?:#[0-9a-f]|\b(?:rgb|hsl)a?\s*\()", styles, re.I):
+        found.append("模板样式的 color-mix 不得包含硬编码颜色")
+    if re.search(r"(?m)^\s*(?:body|html|\*|\.[^{]*,)", styles):
+        found.append("模板样式必须保持精确 scoped selector")
+    if "@media (max-width: 700px)" in styles:
+        found.append("模板样式不得使用未登记的 700px 断点")
     if ".skill-grid" in replica or ".skill-grid" in styles:
         found.append("replica.css 不得保留模板网格选择器")
     if re.search(r"(?m)^\.skill-grid\b", styles):
@@ -236,7 +246,7 @@ def _check_behaviors() -> int:
         _style_problems(styles.replace(".workspace-template-grid-surface {", ".skill-grid {", 1), replica),
         "模板样式缺少独立作用域")
     checked += _expect_detected(
-        _style_problems(styles.replace("--cpui-border, var(--border-color)", "var(--border-color)"), replica),
+        _style_problems(styles.replace("var(--cpui-border)", "var(--border-color)"), replica),
         "模板样式缺少 CPUI 边框令牌")
     checked += _expect_detected(
         _style_problems(styles.replace(".workspace-template-grid-surface > button:focus-visible {", ".workspace-template-grid-surface > button {", 1), replica),

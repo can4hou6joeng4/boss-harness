@@ -1,3 +1,8 @@
+## 0.2.0-rc.1544 - 2026-12-27
+
+- 招聘任务模板令牌清理（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：移除 workspace-template-grid.css 中的 legacy 主题变量与冗余 fallback，保留 CPUI surface、焦点环、窄窗单列和 reduced-motion 行为；模板组件、草稿回调与页面状态不变。强化 check_workspace_template_grid.py 的变量与作用域 mutation 检查；候选号不代表已发布。
+- 验证：check_workspace_template_grid.py（61 项结构、23 项行为）、check_cpui_tokens.py、check_motion_preferences.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、npm run typecheck、npm run build 与 git diff --check。
+
 ## 0.2.0-rc.1543 - 2026-12-27
 - UnifiedDiffModal CPUI 视觉切片（沿 [Issue #5207](https://github.com/can4hou6joeng4/boss-harness/issues/5207)）：为变更审阅弹窗增加独立 `diff-review.css`、`diff-review-surface` marker 与 640px 窄窗布局，统一工具栏、差异模式切换、文件列表、代码对照、空态与底部操作使用 CPUI background、surface、foreground、muted、border、accent、success、danger、warning、ring、space、control、focus 与 motion 令牌；保留可见性复位、目标会话固定、模式 / 文件 `aria-pressed`、预览片段、复制路径及失败播报、重置示例确认入口和完成回调，不改变变更审阅数据、剪贴板、焦点、IPC 或审批边界。
 - 新增 `check_diff_review_visual.py`（140 项结构、36 项行为），校验组件契约、严格 scoped selector / media / CPUI token、旧变量、硬编码颜色、危险 CSS / runtime、内联样式、新增 data 属性、旧 `replica.css` / `app.css` 规则清理以及组件 / 样式 / 全局样式 mutation matrix；同步 manifest、技术参考与桌面指南，README 保持稳定事实，不追加版本流水。
