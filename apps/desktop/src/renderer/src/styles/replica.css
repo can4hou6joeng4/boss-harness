@@ -396,10 +396,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .secondary-button { border: 1px solid var(--border-color); color: var(--text-main); background: var(--btn-secondary-bg); border-radius: 8px; padding: 8px 13px; font-size: 12px; cursor: pointer; }
 .secondary-button:hover { background: var(--btn-secondary-hover); }
-.cockpit-dialog { width: min(820px, 94vw); }
-.cockpit-dialog .cockpit-body { overflow: auto; min-height: 0; }
-.cockpit-dialog .cockpit-notice { margin: 0 0 14px; }
-.cockpit-notice { margin: 0 24px 16px; }
 .rewind-dialog { width: min(560px, 94vw); }
 .rewind-points { display: flex; flex-direction: column; gap: 8px; max-height: 42vh; overflow: auto; }
 .rewind-point { display: flex !important; flex-direction: row !important; gap: 12px; align-items: center; padding: 12px; border-radius: 9px; border: 1px solid var(--border-color); cursor: pointer; }
@@ -442,7 +438,7 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 @keyframes agent-pulse { 50% { opacity: .25; } }
 .conversation-empty { margin: auto; display: flex; flex-direction: column; gap: 12px; align-items: center; color: var(--text-faint); padding: 40px; }
 .sidechat-floating-window { max-width: calc(100vw - 24px); max-height: calc(100vh - 70px); }
-@media (max-width: 700px) { .diff-file-list { width: 160px; } .diff-review-footer { flex-wrap: wrap; } .cockpit-dialog .cockpit-body>div { grid-template-columns: 1fr !important; } }
+@media (max-width: 700px) { .diff-file-list { width: 160px; } .diff-review-footer { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) { .agent-running-indicator>span { animation: none; } }
 
 .surface-dialog { display: flex; flex-direction: column; }

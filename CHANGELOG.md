@@ -1,4 +1,7 @@
-## 0.2.0-rc.1539 - 2026-12-26
+## 0.2.0-rc.1540 - 2026-12-26
+- Cockpit CPUI 视觉切片（沿 [Issue #5228](https://github.com/can4hou6joeng4/boss-harness/issues/5228) / [Draft PR #5238](https://github.com/can4hou6joeng4/boss-harness/pull/5238)）：为运行状态弹窗迁移工具栏、分区标签、刷新操作、概览卡片、运行 owner / 审批 / 工具 / 模型只读列表到独立 `cockpit.css` 与 `cockpit-surface` marker，统一使用 CPUI surface、foreground、muted、border、danger、warning、ring、space、control、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 tabs ARIA / 键盘、刷新与 task/read 焦点回执、通知防抖、loading / empty / error / status 文案及只读数据边界。
+- 新增 `check_cockpit_visual.py`，接入 manifest 与技术参考；清理 app.css / replica.css 的旧 Cockpit 专属规则，README 保持稳定事实，不追加版本流水。
+- 验证：Cockpit visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
 - ThreadSub CPUI 视觉切片（沿 [Issue #5268](https://github.com/can4hou6joeng4/boss-harness/issues/5268)）：为会话只读子表面迁移 ThreadHeaderBar、续接提示与当前聊天查找栏，接入独立 `thread-sub-surface.css` 与 marker，统一使用 CPUI background、surface、foreground、muted、border、warning、danger、ring、space、control、focus 与 motion 令牌，覆盖 699px / 640px 窄窗和 reduced-motion `0.01ms`；保留 Esc / Enter / IME 查找键盘链、查找计数播报、续接状态 / 告警 / 焦点回执、模式切换回调和原有数据属性，不改消息滚动容器、审批状态或 IPC / 网络能力。
 - 新增 `check_thread_sub_visual.py`（5 项结构、16 项行为），清理 ThreadHeaderBar、续接提示与查找栏的旧全局样式并接入 manifest / 技术参考；README 保持稳定事实，不追加版本流水。
 - 验证：ThreadSub visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
