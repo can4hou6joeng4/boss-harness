@@ -85,7 +85,7 @@ def main() -> int:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/tool-result-inline.css";') == 1, "样式导入必须唯一")
-        structures += expect('<details className="tool-block tool-result-surface" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>' in component, "tool surface marker 缺失")
+        structures += expect(re.search(r'<details className="(?=[^"]*\btool-block\b)(?=[^"]*\btool-result-surface\b)(?=[^"]*\btool-block-surface\b)[^"]*" onToggle=\{event => rememberBlock\(item\.id, \"tool\", event\.currentTarget\.open\)\}>', component) is not None, "tool surface marker 缺失")
         structures += expect('<div className="tool-result-inline">' in component, "result class 缺失")
         structures += expect(component.count("{item.toolUse.result}") == 1, "结果文本契约缺失")
         structures += expect(all(token in style for token in ("--cpui-muted", "--cpui-surface", "--cpui-border", "--cpui-space-2", "--cpui-space-3", "--cpui-space-4")), "CPUI token 不完整")

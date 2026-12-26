@@ -1,3 +1,8 @@
+## 0.2.0-rc.1510 - 2026-12-26
+
+- ToolResultInline 视觉守卫契约修正（[Issue #5316](https://github.com/can4hou6joeng4/boss-harness/issues/5316)、[Draft PR #5319](https://github.com/can4hou6joeng4/boss-harness/pull/5319)）：允许工具块同时带有 `tool-block`、`tool-result-surface` 与 `tool-block-surface` marker，修复 ChatBlocks 接入后误报失败；不改变界面或运行行为。
+- 验证：`check_tool_result_inline_visual.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
+
 ## 0.2.0-rc.1509 - 2026-12-26
 
 - 聊天工具块与思考块 CPUI 视觉切片（[Issue #5260](https://github.com/can4hou6joeng4/boss-harness/issues/5260)、[Draft PR #5262](https://github.com/can4hou6joeng4/boss-harness/pull/5262)）：为思考块与工具调用块增加 `thinking-block-surface` / `tool-block-surface` scoped 样式，采用 `--cpui-*` surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `rememberBlock`/`onToggle` 展开记忆、`reveal` 定位、折叠恢复扫描、`ToolTiming`、`ToolResultDetails`、来源/错误/恢复/结果元数据与既有 `tool-result-surface`。守卫拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并对真实 marker 区块执行 CSS/runtime mutation matrix；候选号不代表已发布。
