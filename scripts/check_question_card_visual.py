@@ -29,7 +29,26 @@ ALLOWED_SELECTORS = frozenset((
     SCOPE + " > .question-status.is-error",
     SCOPE + " > .question-status:focus-visible",
 ))
-NAMED_COLORS = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blue brown coral crimson cyan fuchsia gold goldenrod gray green grey indigo ivory khaki lavender lime magenta maroon navy olive orange orchid pink plum purple rebeccapurple red salmon silver tan teal tomato turquoise violet white yellow".split())
+NAMED_COLORS = frozenset((
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
+    "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
+    "cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey "
+    "darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon "
+    "darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet "
+    "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen "
+    "fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew "
+    "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
+    "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
+    "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
+    "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
+    "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
+    "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite "
+    "navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
+    "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple "
+    "rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell "
+    "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
+    "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+).split())
 RUNTIME_PATTERNS = (
     r"\bfetch\s*\(", r"ipcRenderer|window\.boss|\b(?:ipc|rpc)\.invoke",
     r"\b(?:localStorage|sessionStorage)\b", r"\b(?:setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(",
@@ -150,6 +169,7 @@ def main() -> int:
             (style.replace("@media (max-width: 640px) {", "@media (orientation: portrait) {", 1), "不允许的 at-rule", "越界 media"),
             (style.replace("color: var(--cpui-muted);", "color: rgb(0,0,0);", 1), "硬编码颜色", "RGB color"),
             (style.replace("color: var(--cpui-muted);", "color: rebeccapurple;", 1), "硬编码命名颜色", "named color"),
+            (style.replace("color: var(--cpui-muted);", "color: cornflowerblue;", 1), "硬编码命名颜色", "expanded named color"),
             (style.replace("transition-duration: 0.01ms;", "transition: none;", 1), "无效动效时长", "transition none"),
             (style.replace("transition-duration: 0.01ms;", "transition-duration: 0ms;", 1), "无效动效时长", "zero duration"),
             (style.replace("color: var(--cpui-muted);", "color: var(--cpui-muted) !IMPORTANT;", 1), "外部资源或 important", "important"),

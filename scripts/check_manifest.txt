@@ -398,3 +398,4 @@ Verify ThreadStatus visual contract  scripts/check_thread_status_visual.py
 Verify Workspace status visual contract  scripts/check_workspace_status_visual.py
 Verify DiffCard visual contract  scripts/check_diff_card_visual.py
 Verify QuestionCard visual contract  scripts/check_question_card_visual.py
+Verify SummaryPanel visual contract  scripts/check_summary_panel_visual.py

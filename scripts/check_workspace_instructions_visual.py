@@ -62,7 +62,26 @@ _ALLOWED_MEDIA = frozenset((
     "@media (prefers-reduced-motion: reduce)",
 ))
 _NAMED_COLORS = frozenset(
-    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blueviolet brown coral crimson cyan darkblue darkcyan darkgray darkgreen darkgrey darkmagenta darkorange darkred deeppink deepskyblue dimgray dimgrey dodgerblue firebrick fuchsia gold goldenrod gray green grey indigo ivory khaki lavender lime magenta maroon navy olive orange orchid pink plum purple rebeccapurple red salmon silver tan teal tomato turquoise violet white yellow".split()
+    (
+        "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
+        "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
+        "cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey "
+        "darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon "
+        "darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet "
+        "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen "
+        "fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew "
+        "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
+        "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
+        "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
+        "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
+        "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
+        "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite "
+        "navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
+        "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple "
+        "rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell "
+        "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
+        "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+    ).split()
 )
 
 def _matching_brace(css: str, opening: int) -> int:
@@ -99,6 +118,8 @@ def _rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
             if prelude.startswith("@"):
                 if prelude not in _ALLOWED_MEDIA:
                     raise ValueError(f"发现不允许的 at-rule：{prelude}")
+                if contexts:
+                    raise ValueError(f"发现嵌套媒体查询：{prelude}")
                 walk(opening + 1, closing, contexts + (prelude,))
             else:
                 selectors = _split_selectors(prelude)
@@ -209,9 +230,11 @@ def _check_behaviors(component: str, style: str) -> int:
         (".workspace-instructions-section, body { color: var(--cpui-muted); }", "未登记或未作用域选择器", "逗号外部 selector"),
         (".workspace-instructions-section-evil .subtle-button { color: var(--cpui-muted); }", "未登记或未作用域选择器", "恶意前缀"),
         ("@media (min-width: 1px) { .workspace-instructions-section .subtle-button { color: var(--cpui-muted); } }", "不允许的 at-rule", "媒体条件越界"),
+        ("@media (max-width: 640px) { @media (prefers-reduced-motion: reduce) { .workspace-instructions-section .subtle-button { color: var(--cpui-muted); } } }", "嵌套媒体查询", "嵌套媒体条件"),
         (".workspace-instructions-section .subtle-button * { color: var(--cpui-muted); }", "未登记或未作用域选择器", "通配后代"),
         (".workspace-instructions-section .subtle-button { color: hsl(0 0% 0%); }", "硬编码颜色", "hsl 颜色"),
         (".workspace-instructions-section .subtle-button { color: rebeccapurple; }", "硬编码命名颜色", "命名颜色"),
+        (".workspace-instructions-section .subtle-button { color: cornflowerblue; }", "硬编码命名颜色", "扩展命名颜色"),
         (".workspace-instructions-section .subtle-button { transition: opacity 0s; }", "无效动效时长", "transition 0s"),
         (".workspace-instructions-section .subtle-button { animation: pulse 0ms; }", "无效动效时长", "animation 0ms"),
         (".workspace-instructions-section .subtle-button { transition: none; }", "无效动效时长", "transition none"),

@@ -87,7 +87,7 @@ def selector_is_scoped(selector: str) -> bool:
     return len(selector) == len(SCOPE) or selector[len(SCOPE)] in " .:#[]>+~"
 
 
-def rules(css: str) -> list[tuple[str, str]]:
+def rules(css: str, media_depth: int = 0) -> list[tuple[str, str]]:
     result: list[tuple[str, str]] = []
     index = 0
     buffer: list[str] = []
@@ -110,7 +110,9 @@ def rules(css: str) -> list[tuple[str, str]]:
             if prelude.startswith("@"):
                 if prelude not in ALLOWED_MEDIA:
                     raise ValueError(f"at-rule 不在白名单: {prelude}")
-                result.extend(rules(body))
+                if media_depth:
+                    raise ValueError(f"不允许嵌套媒体查询: {prelude}")
+                result.extend(rules(body, media_depth + 1))
             else:
                 selectors = split_selectors(prelude)
                 if not selectors or any(not selector_is_scoped(selector) for selector in selectors):
@@ -215,6 +217,7 @@ def main() -> int:
             ("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体内越界 selector", "selector 未限定"),
             ("@media (min-width: 1px) { .project-sidebar-surface { color: var(--cpui-muted); } }", "未允许的最小宽度媒体查询", "at-rule 不在白名单"),
             ("@media (orientation: portrait) { .project-sidebar-surface { color: var(--cpui-muted); } }", "未允许的方向媒体查询", "at-rule 不在白名单"),
+            (f"@media (max-width: 699px) {{ @media (prefers-reduced-motion: reduce) {{ {SCOPE} {{ color: var(--cpui-muted); }} }} }}", "嵌套媒体查询", "不允许嵌套媒体查询"),
             (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "body 宽泛后代", "selector 未限定"),
             (f"{SCOPE} script {{ color: var(--cpui-muted); }}", "script 宽泛后代", "selector 未限定"),
             (f"{SCOPE} > body {{ color: var(--cpui-muted); }}", "body 直接后代", "selector 未限定"),

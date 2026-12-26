@@ -116,6 +116,6 @@
 @media (prefers-reduced-motion: reduce) {
   .navigation-rail .rail-button,
   .navigation-rail .rail-avatar {
-    transition-duration: 0.01s;
+    transition-duration: 0.01ms;
   }
 }
