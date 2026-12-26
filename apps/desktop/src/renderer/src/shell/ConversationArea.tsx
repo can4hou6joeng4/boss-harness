@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
+import "../styles/thread-status.css";
 import { formatCount } from "@boss-harness/shared";
 import { IconCopy, IconThumbsUp, IconThumbsDown, IconRewind, IconSparkles, IconCheck, IconQuote, IconEdit, IconChevronDown, IconTerminal, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
 import { DiffCard } from "./DiffCard";
@@ -931,7 +932,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       </div>}
 
       {/* 消息滚动流 */}
-      <div className="messages-container" ref={scrollerRef} onScroll={handleScroll}>
+      <div className="messages-container thread-status-surface" ref={scrollerRef} onScroll={handleScroll}>
         <div className="messages-inner">
           {leadingSummaries.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
           {messages.map((item, messageIndex) => <React.Fragment key={item.id}>{(() => {

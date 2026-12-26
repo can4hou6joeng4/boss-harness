@@ -1,0 +1,94 @@
+.messages-container.thread-status-surface .agent-running-indicator {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  width: fit-content;
+  max-width: calc(100% - var(--cpui-space-6) - var(--cpui-space-6));
+  margin: var(--cpui-space-4) var(--cpui-space-6) var(--cpui-space-6);
+  padding: var(--cpui-space-3) var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-surface) 86%, transparent);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.messages-container.thread-status-surface .agent-running-indicator > span {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--cpui-accent);
+  animation: agent-pulse 1.3s infinite;
+}
+.messages-container.thread-status-surface .agent-running-indicator > span:nth-child(2) {
+  animation-delay: .15s;
+}
+.messages-container.thread-status-surface .agent-running-indicator > span:nth-child(3) {
+  animation-delay: .3s;
+}
+.messages-container.thread-status-surface .agent-running-indicator p {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.messages-container.thread-status-surface .focus-miss-notice {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2) var(--cpui-space-4);
+  margin: var(--cpui-space-4) var(--cpui-space-6) 0;
+  padding: var(--cpui-space-3) var(--cpui-space-4);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 42%, var(--cpui-border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-warning) 7%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.messages-container.thread-status-surface .focus-miss-notice p {
+  min-width: 0;
+  flex: 1 1 240px;
+  margin: 0;
+}
+.messages-container.thread-status-surface .focus-miss-notice button {
+  min-height: var(--cpui-control-height-sm);
+  flex: 0 0 auto;
+  padding: 0 var(--cpui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-foreground);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.messages-container.thread-status-surface .focus-miss-notice button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-surface));
+}
+.messages-container.thread-status-surface .focus-miss-notice button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .messages-container.thread-status-surface .agent-running-indicator,
+  .messages-container.thread-status-surface .focus-miss-notice {
+    max-width: calc(100% - var(--cpui-space-4) - var(--cpui-space-4));
+    margin-left: var(--cpui-space-4);
+    margin-right: var(--cpui-space-4);
+  }
+  .messages-container.thread-status-surface .focus-miss-notice {
+    padding: var(--cpui-space-3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .messages-container.thread-status-surface .agent-running-indicator > span {
+    animation: none;
+  }
+  .messages-container.thread-status-surface .focus-miss-notice button {
+    transition: none;
+  }
+}
