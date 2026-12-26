@@ -1,3 +1,9 @@
+## 0.2.0-rc.1523 - 2026-12-26
+
+- ContextEditDialog CPUI 视觉切片（沿 [Issue #5215](https://github.com/can4hou6joeng4/boss-harness/issues/5215)）：为上下文编辑弹窗增加 `context-edit-surface` scoped CSS，统一使用 CPUI surface、border、foreground、muted、danger、focus、space 与 motion 令牌，覆盖 640px 窄窗、长文本换行和 reduced-motion；保留 `context/edit/read`、`context/edit`、`sourceDigest` 并发校验、未保存草稿恢复、刷新 / stale / 失败状态、关闭确认、按钮禁用、状态播报与焦点回执。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或凭据字段。
+- 新增 `check_context_edit_visual.py`（36 项结构、6 项行为），覆盖精确 selector/media allowlist、CPUI token、危险 runtime、外部资源、硬编码颜色、旧变量、禁用动效和样式 mutation；README 保持稳定事实，不追加版本流水。
+- 验证：ContextEdit visual、context edit / focus / state / drafts、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、git diff --check；隔离 worktree 的 typecheck/build 受缺失 `@types/react-dom` / 依赖安装影响，未将其误报为代码通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1522 - 2026-12-26
 
 - ErrorBoundary CPUI 视觉切片（沿 [Issue #5255](https://github.com/can4hou6joeng4/boss-harness/issues/5255)）：为全局与会话区渲染错误边界增加 error-boundary-surface scoped CSS，统一使用 CPUI 令牌、焦点环、640px 窄窗和长文本换行；保留 role=alert / role=status、重试重新挂载、重新加载、复制详情、错误摘要收敛、复制版本和卸载保护。不引入 IPC、网络、存储、遥测或凭据字段。
