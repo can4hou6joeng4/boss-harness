@@ -1,10 +1,8 @@
-## 0.2.0-rc.1516 - 2026-12-26
+## 0.2.0-rc.1517 - 2026-12-26
 
-- 会话运行与定位提示 CPUI 视觉切片（[Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)）：增加 `thread-status-surface` scoped 样式，保留运行 / 等待重试文案、`role="status"`、dismiss、焦点回执、滚动 ref / onScroll 与回调。
-- 首页工作区状态 CPUI 视觉切片：增加 `workspace-status-surface` scoped 样式与专项守卫，保留预览 / 已连接 / 未连接三态文案、状态圆点与分隔符，不改变 HomeView 草稿、项目或 Composer 行为。
-- 视觉守卫边界加固：ToolResultInline、RecentSessions 与 ProjectSidebar 限制媒体条件与精确 selector，补充命名颜色和 runtime mutation 检查，拒绝越界 CSS 与新增危险运行时能力。
-- UserBubble 与 LibraryGrid 守卫继续使用逐项 mutation 诊断和合法基线覆盖。
-- 验证：ThreadStatus、workspace-status、ToolResultInline、RecentSessions、ProjectSidebar、UserBubble、LibraryGrid 专项守卫，文档链接、CI 接线、版本核对、类型检查、生产构建与 `git diff --check` 已通过。
+- DiffCard 与结构化 QuestionCard CPUI 视觉切片（[Issue #5195](https://github.com/can4hou6joeng4/boss-harness/issues/5195)、[Issue #5224](https://github.com/can4hou6joeng4/boss-harness/issues/5224)）：分别抽离独立 scoped CSS，保留文件统计、展开/收起、Tooltip、查看/撤销回调，以及单选/多选 ARIA、roving tabindex、提交回执、失败重试与焦点交接契约；新增严格 visual guards 并接入检查清单与技术参考。
+- 视觉守卫边界加固：ThreadEmpty、ToolResultInline、Home starter prompts、WorkspaceInstructions、RecentSessions、ProjectSidebar、LibraryPage 与 LibraryGrid 使用精确 selector/media allowlist、合法基线 mutation 诊断、完整颜色/动效检查和局部 runtime mutation 覆盖。
+- 验证：QuestionCard 行为核对（99 项结构、24 项行为）与 visual guard、DiffCard visual guard、资料库/首页/工具结果/工作区说明/最近会话/项目侧栏/ThreadEmpty 专项守卫，以及版本、文档链接、CI 接线、CPUI tokens、动效偏好、`npm run typecheck`、`npm run build`、`git diff --check` 已通过。
 
 ## 0.2.0-rc.1514 - 2026-12-26
 

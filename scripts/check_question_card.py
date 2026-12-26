@@ -166,6 +166,7 @@ try {
     .replace(/require\("@boss-harness\/shared"\)/g, 'require("./shared-stub.cjs")')
     .replace(/require\("\.\/composerDraft"\)/g, 'require("./composer-draft.cjs")')
     .replace(/require\("\.\.\/data\/questionCard"\)/g, 'require("./question-logic.cjs")')
+    .replace(/require\("\.\.\/styles\/question-card\.css"\)/g, '{}')
     .replace(/require\("\.\/Icons"\)/g, 'require("./icons-stub.cjs")')
     .replace(/require\("react"\)/g, 'require("react")');
 
