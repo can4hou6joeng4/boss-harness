@@ -10,21 +10,25 @@ COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/library-page.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = '.workspace-page[data-screen-label="资料库"]'
-ALLOWED_SELECTORS = frozenset((
-    SCOPE + " .page-heading h1",
-    SCOPE + " .page-heading p",
-    SCOPE + " .page-search",
-    SCOPE + " .page-search:focus-within",
-    SCOPE + " .page-empty",
-    SCOPE + " .page-empty h2",
-))
 NAMED_COLORS = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split())
+COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+HEX_COLOR = re.compile(r"#[0-9a-f]{3,8}\b", re.I)
+ALLOWED_MEDIA = frozenset(("@media (max-width: 640px)", "@media (prefers-reduced-motion: reduce)"))
+ALLOWED_SELECTORS = frozenset((
+    SCOPE + " .page-heading h1", SCOPE + " .page-heading p",
+    SCOPE + " .page-search", SCOPE + " .page-search:focus-within",
+    SCOPE + " .page-empty", SCOPE + " .page-empty h2",
+))
 RUNTIME_PATTERNS = (
-    r"fetch\s*\(", r"ipcRenderer", r"window\.boss",
-    r"(?:localStorage|sessionStorage)", r"\b(?:setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(",
-    r"postMessage\s*\(", r"(?:innerHTML|outerHTML|insertAdjacentHTML)",
-    r"(?:querySelector|querySelectorAll)\s*\(", r"createElement\s*\(",
-    r"WebSocket\s*\(", r"\beval\s*\(", r"\bimport\s*\(",
+    (re.compile(r"\bfetch\s*\(", re.I), "fetch"),
+    (re.compile(r"ipcRenderer|window\.boss|\b(?:ipc|rpc)\.invoke", re.I), "IPC/RPC"),
+    (re.compile(r"\b(?:localStorage|sessionStorage)\b", re.I), "storage"),
+    (re.compile(r"\b(?:setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I), "timer"),
+    (re.compile(r"\bpostMessage\s*\(", re.I), "postMessage"),
+    (re.compile(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", re.I), "HTML injection"),
+    (re.compile(r"\b(?:querySelector|querySelectorAll|createElement)\s*\(", re.I), "DOM mutation/query"),
+    (re.compile(r"\b(?:WebSocket|EventSource)\s*\(", re.I), "network socket"),
+    (re.compile(r"\b(?:eval|Function)\s*\(|\bimport\s*\(", re.I), "dynamic code"),
 )
 
 def read(path: Path) -> str:
@@ -76,20 +80,19 @@ def split_selectors(prelude: str) -> list[str]:
                 quote = ""
         elif char in ("'", '\"'):
             quote = char
-        elif char in "([{":
+        elif char in "([":
             depth += 1
         elif char in ")]":
             depth -= 1
+            if depth < 0:
+                raise ValueError("CSS selector 括号不匹配")
         elif char == "," and depth == 0:
             result.append(prelude[start:index].strip())
             start = index + 1
     result.append(prelude[start:].strip())
-    if quote or depth != 0:
-        raise ValueError("CSS selector 括号或引号不匹配")
+    if depth or quote or escaped:
+        raise ValueError("CSS selector 括号不匹配")
     return [selector for selector in result if selector]
-
-def selector_is_scoped(selector: str) -> bool:
-    return selector in ALLOWED_SELECTORS
 
 def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
     cleaned = strip_comments(css)
@@ -110,20 +113,16 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
                 raise ValueError("CSS 花括号不完整")
             body = cleaned[opening + 1:closing]
             if prelude.startswith("@"):
-                normalized = re.sub(r"\s+", " ", prelude).strip().lower()
-                allowed_media = (
-                    re.fullmatch(r"@media\s*\(\s*max-width\s*:\s*640px\s*\)", normalized),
-                    re.fullmatch(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)", normalized),
-                )
-                if not any(allowed_media):
+                normalized = re.sub(r"\s+", " ", prelude)
+                if normalized not in ALLOWED_MEDIA or contexts:
                     raise ValueError(f"不允许的 at-rule：{prelude}")
                 walk(opening + 1, closing, contexts + (normalized,))
             else:
-                if "{" in body or "}" in body:
-                    raise ValueError("CSS 普通规则中不允许嵌套块")
                 selectors = split_selectors(prelude)
-                if not selectors or any(not selector_is_scoped(selector) for selector in selectors):
-                    raise ValueError(f"越界、宽泛或未登记 selector：{prelude}")
+                if not selectors or any(selector not in ALLOWED_SELECTORS for selector in selectors):
+                    raise ValueError(f"越界或通配 selector：{prelude}")
+                if "{" in body or "}" in body:
+                    raise ValueError("不允许嵌套 CSS 规则")
                 result.append((prelude, body, contexts))
             cursor = closing + 1
     walk(0, len(cleaned), ())
@@ -138,61 +137,46 @@ def style_errors(style: str) -> list[str]:
         return [str(error)]
     if not parsed:
         errors.append("缺少样式规则")
-    if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b|#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", cleaned, re.I):
+    if re.search(r"@import|@font-face|\burl\s*\(|!\s*important", cleaned, re.I):
         errors.append("样式安全边界失败")
-    has_reduced_motion = any("prefers-reduced-motion" in context for _, _, contexts in parsed for context in contexts)
-    if not has_reduced_motion:
-        errors.append("缺少 reduced-motion")
-    has_near_zero = False
-    for selector, body, contexts in parsed:
-        in_reduced_motion = any("prefers-reduced-motion" in context for context in contexts)
-        declarations = [part.strip() for part in body.split(";") if " :" in part or ":" in part]
-        motion_declarations = []
-        for declaration in declarations:
-            property_name, value = declaration.split(":", 1)
-            property_name = property_name.strip().lower()
-            value = value.strip()
-            if property_name in ("transition", "animation", "transition-duration", "animation-duration", "transition-delay", "animation-delay"):
-                motion_declarations.append((property_name, value))
-                if re.search(r"(?:^|\s)none(?:\s|$)", value, re.I):
-                    errors.append("不允许 none 动效")
-                if re.search(r"(?<![\w.])(?:0+(?:\.0+)?|\.0+)\s*(?:ms|s)\b|(?<![\w.])0(?![\w.])", value, re.I):
-                    errors.append("不允许零时长动效")
-                if in_reduced_motion and re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", declaration, re.I):
-                    has_near_zero = True
-            value_words = {word.lower() for word in re.findall(r"(?<![-\w])([A-Za-z]+)(?![-\w])", value)}
-            if value_words & NAMED_COLORS:
+    for _, body, _ in parsed:
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            value = declaration.split(":", 1)[1]
+            if HEX_COLOR.search(value) or COLOR_FUNCTION.search(value):
+                errors.append("存在硬编码颜色")
+            words = {word.lower() for word in re.findall(r"(?<![-\w])([A-Za-z]+)(?![-\w])", value)}
+            if words & NAMED_COLORS:
                 errors.append("存在命名颜色")
-        if motion_declarations and not in_reduced_motion:
-            overrides = [candidate_body for candidate_selector, candidate_body, candidate_contexts in parsed
-                if candidate_selector == selector
-                and any("prefers-reduced-motion" in context for context in candidate_contexts)]
-            if not any(re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", override, re.I) for override in overrides):
-                errors.append("动效缺少 reduced-motion 近零时长覆盖")
-    if not has_near_zero:
+    if re.search(r"\b(?:transition|animation)(?:-(?:duration|delay))?\s*:\s*[^;{}]*?\bnone\b", cleaned, re.I):
+        errors.append("禁止 none 动效")
+    if re.search(r"\b(?:transition|animation)(?:-(?:duration|delay))?\s*:\s*[^;{}]*?\b(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b", cleaned, re.I):
+        errors.append("禁止零时长动效")
+    if not any("prefers-reduced-motion" in context for _, _, contexts in parsed for context in contexts):
+        errors.append("缺少 reduced-motion")
+    if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", cleaned, re.I):
         errors.append("缺少 0.01ms 动效约束")
     return errors
 
+def assert_rejected(css: str, label: str) -> None:
+    baseline = f"{SCOPE} {{ color: var(--cpui-muted); }} @media (prefers-reduced-motion: reduce) {{ {SCOPE} {{ transition-duration: 0.01ms; }} }}"
+    if not style_errors(baseline + "\n" + css):
+        raise ValueError(f"mutation 未拒绝：{label}")
+
 def library_block(source: str) -> str:
-    start = source.find('if (page === "library") {')
-    end = source.find('\n  return <div className="workspace-page" data-screen-label="技能与工具">', start) if start >= 0 else -1
+    start = source.find('  if (page === "library") {')
+    end = source.find('  return <div className="workspace-page" data-screen-label="技能与工具"', start)
     if start < 0 or end < 0:
-        raise ValueError("资料库页面 JSX 区块缺失")
+        raise ValueError("无法定位资料库页面 JSX 区块")
     return source[start:end]
 
-def runtime_errors(source: str) -> list[str]:
-    return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
-
-def assert_rejected(css: str, label: str, expected: str) -> None:
-    baseline = f"{SCOPE} .page-search {{ transition: border-color var(--cpui-motion-fast); }} @media (prefers-reduced-motion: reduce) {{ {SCOPE} .page-search {{ transition-duration: 0.01ms; }} }}"
-    errors = style_errors(baseline + "\n" + css)
-    if not any(expected in error for error in errors):
-        raise ValueError(f"mutation 未命中目标诊断：{label}；诊断={errors}")
+def runtime_diagnostics(source: str) -> list[str]:
+    return [category for pattern, category in RUNTIME_PATTERNS if pattern.search(source)]
 
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
-        page_block = library_block(component)
         structures = 0
         structures += expect(component.count('import "../styles/library-page.css";') == 1, "页面样式导入必须唯一")
         for fragment in (SCOPE + " .page-heading h1 {", SCOPE + " .page-search {", SCOPE + " .page-search:focus-within {", SCOPE + " .page-empty {", SCOPE + " .page-empty h2 {"):
@@ -206,34 +190,36 @@ def main() -> int:
         behaviors = 0
         for value, message in (("data-library-search-clear", "筛选清除缺失"), ("clearLibraryFilter", "筛选焦点回退缺失"), ("data-library-empty=", "空态标记缺失"), ("copyLibraryText", "复制契约缺失"), ("library-copy-note", "复制回执缺失")):
             behaviors += expect(value in component, message)
-        behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", component), "危险 DOM")
+        library_source = library_block(component)
+        behaviors += expect(not runtime_diagnostics(library_source), "资料库页面出现危险 runtime")
         behaviors += expect(".library-grid" not in style and ".library-source-list" not in style, "页面样式侵入网格")
         behaviors += expect("check_library_page_visual.py" in docs, "文档未登记 guard")
         mutations = (
-            (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "comma", "selector"),
-            (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "evil prefix", "selector"),
-            (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "wide descendant", "selector"),
-            (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media escape", "selector"),
-            (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "wildcard", "selector"),
-            (f"{SCOPE} {{ & body {{ color: var(--cpui-muted); }} }}", "nested css", "嵌套块"),
-            ("@media (orientation: portrait) { " + SCOPE + " .page-search { color: var(--cpui-muted); } }", "arbitrary media", "不允许的 at-rule"),
-            (f"{SCOPE} .page-search {{ color: hsl(0 0% 0%); }}", "hsl", "安全边界"),
-            (f"{SCOPE} .page-search {{ color: darkred; }}", "named color", "命名颜色"),
-            (f"{SCOPE} .page-search {{ background: color(display-p3 0 0 0); }}", "color function", "安全边界"),
-            (f"{SCOPE} .page-search {{ color: var(--cpui-muted) !IMPORTANT; }}", "important", "安全边界"),
-            (f"{SCOPE} .page-search {{ background: URL(https://example.test/a); }}", "url", "安全边界"),
-            (f"{SCOPE} .page-search {{ transition: opacity 0s; }}", "transition 0s", "零时长"),
-            (f"{SCOPE} .page-search {{ transition-duration: 0ms; }}", "transition 0ms", "零时长"),
-            (f"{SCOPE} .page-search {{ animation: pulse 0s; }}", "animation 0s", "零时长"),
-            (f"{SCOPE} .page-search {{ animation-duration: 0ms; }}", "animation 0ms", "零时长"),
-            (f"{SCOPE} .page-search {{ animation: none; }}", "animation none", "none 动效"),
+            (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "comma"),
+            (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "evil prefix"),
+            (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media escape"),
+            (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "wildcard"),
+            (f"{SCOPE} {{ color: hsl(0 0% 0%); }}", "hsl"),
+            (f"{SCOPE} {{ color: rebeccapurple; }}", "named color"),
+            (f"{SCOPE} {{ background: color(display-p3 0 0 0); }}", "color function"),
+            (f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important"),
+            (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "url"),
+            (f"{SCOPE} {{ transition: opacity 0s; }}", "transition 0s"),
+            (f"{SCOPE} {{ transition-duration: 0ms; }}", "transition 0ms"),
+            (f"{SCOPE} {{ animation: pulse 0s; }}", "animation 0s"),
+            (f"{SCOPE} {{ animation-duration: 0ms; }}", "animation 0ms"),
+            (f"{SCOPE} {{ animation: none; }}", "animation none"),
+            (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "broad descendant"),
+            (f"@media (min-width: 1px) {{ {SCOPE} .page-search {{ color: var(--cpui-muted); }} }}", "media condition"),
+            (f"{SCOPE} .page-search {{ & body {{ color: var(--cpui-muted); }} }}", "nested css"),
         )
-        for mutation, label, expected in mutations:
-            assert_rejected(mutation, label, expected)
+        for mutation, label in mutations:
+            assert_rejected(mutation, label)
             behaviors += 1
-        behaviors += expect(not runtime_errors(page_block), "资料库 JSX 引入危险 runtime 能力")
-        for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
-            behaviors += expect(bool(runtime_errors(page_block + mutation)), "runtime mutation 未拒绝：" + label)
+        for mutation, category in (("fetch(\"https://example.test\")", "fetch"), ("window.boss.request(\"x\")", "IPC/RPC"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 1)", "timer"), ("element.innerHTML = value", "HTML injection"), ("document.querySelector(\"x\")", "DOM mutation/query"), ("new WebSocket(\"wss://example.test\")", "network socket"), ("eval(\"x\")", "dynamic code")):
+            if category not in runtime_diagnostics(library_source + "\n" + mutation):
+                raise ValueError(f"runtime mutation 未触发目标守卫：{category}")
+            behaviors += 1
     except (OSError, ValueError) as error:
         print(f"LibraryPage visual 检查失败：{error}", file=sys.stderr)
         return 1

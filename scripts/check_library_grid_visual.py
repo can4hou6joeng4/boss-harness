@@ -11,7 +11,21 @@ COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/library-grid.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".library-grid-surface"
-NAMED_COLORS = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blue brown coral crimson cyan fuchsia gold goldenrod gray green grey indigo ivory khaki lavender lime magenta maroon navy olive orange orchid pink plum purple rebeccapurple red salmon silver tan teal tomato turquoise violet white yellow".split())
+NAMED_COLORS = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split())
+ALLOWED_MEDIA = frozenset(("@media (max-width: 640px)", "@media (prefers-reduced-motion: reduce)"))
+ALLOWED_SELECTORS = frozenset((
+    SCOPE + ".library-grid > button",
+    SCOPE + ".library-grid > button:hover",
+    SCOPE + ".library-grid > button:focus-visible",
+    SCOPE + ".library-source-list > li:focus-within",
+    SCOPE + ".library-grid > button .library-file-preview",
+    SCOPE + ".library-grid > button small",
+    SCOPE + ".library-source-list > li small",
+    SCOPE + ".library-source-list > li",
+    SCOPE + ".library-source-list > li code",
+    SCOPE + ".library-source-list > li .library-copy-note",
+    SCOPE + ".library-grid",
+))
 COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-f]{3,8}\b", re.I)
 FORBIDDEN_STYLE = (
@@ -62,7 +76,7 @@ def split_selectors(prelude: str) -> list[str]:
                 quote = ""
         elif char in ("'", '"'):
             quote = char
-        elif char in "([{":
+        elif char in "([":
             depth += 1
         elif char in ")]}":
             depth -= 1
@@ -104,13 +118,8 @@ def matching_brace(text: str, opening: int, end: int) -> int:
 def selector_error(selector: str) -> str | None:
     if not selector:
         return "空 selector"
-    if not selector.startswith(SCOPE):
+    if selector not in ALLOWED_SELECTORS:
         return "selector 越界"
-    boundary = selector[len(SCOPE):len(SCOPE) + 1]
-    if boundary and boundary not in " .:#>[+~":
-        return "selector 恶意前缀"
-    if "*" in selector:
-        return "selector 通配符"
     return None
 
 def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
@@ -132,15 +141,18 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
                 raise ValueError("CSS 花括号不匹配")
             body = cleaned[opening + 1:closing]
             if prelude.startswith("@"):
-                if not re.fullmatch(r"@media\s*\((?:[^()]|\([^()]*\))*\)", prelude, re.I):
+                normalized = re.sub(r"\s+", " ", prelude)
+                if normalized not in ALLOWED_MEDIA or contexts:
                     raise ValueError(f"不允许的 at-rule：{prelude}")
-                walk(opening + 1, closing, contexts + (re.sub(r"\s+", " ", prelude),))
+                walk(opening + 1, closing, contexts + (normalized,))
             else:
                 selectors = split_selectors(prelude)
                 failures = [selector_error(selector) for selector in selectors]
                 if not selectors or any(failures):
                     reason = next((failure for failure in failures if failure), "缺少 selector")
                     raise ValueError(f"{reason}：{prelude}")
+                if "{" in body or "}" in body:
+                    raise ValueError("不允许嵌套 CSS 规则")
                 result.append((prelude, body, contexts))
             cursor = closing + 1
     walk(0, len(cleaned), ())
@@ -229,10 +241,13 @@ def main() -> int:
         )
         behaviors += expect(not style_errors(baseline), "mutation baseline 必须是合法样式")
         selector_mutations = (
-            (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "selector 恶意前缀", "evil prefix"),
+            (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "selector 越界", "evil prefix"),
             (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "selector 越界", "media escape"),
             (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "selector 越界", "comma escape"),
-            (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "selector 通配符", "wildcard"),
+            (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "selector 越界", "wildcard"),
+            (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "selector 越界", "broad descendant"),
+            (f"@media (min-width: 1px) {{ {SCOPE}.library-grid > button {{ color: var(--cpui-muted); }} }}", "不允许的 at-rule", "media condition"),
+            (f"{SCOPE}.library-grid > button {{ & body {{ color: var(--cpui-muted); }} }}", "不允许嵌套 CSS 规则", "nested css"),
         )
         for injected, category, label in selector_mutations:
             reject_injection(baseline, injected, category, label)
