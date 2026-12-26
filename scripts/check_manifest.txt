@@ -384,3 +384,4 @@ Verify NavigationRail visual contract  scripts/check_navigation_rail_visual.py
 Verify Composer dock notices visual  scripts/check_composer_dock_notices_visual.py
 Verify recent sessions visual  scripts/check_recent_sessions_visual.py
 Verify TitleBar visual contract  scripts/check_titlebar_visual.py
+Verify WorkspaceInstructions visual contract  scripts/check_workspace_instructions_visual.py

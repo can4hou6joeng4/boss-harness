@@ -1,0 +1,94 @@
+.workspace-instructions-section {
+  display: grid;
+  gap: var(--cpui-space-3);
+  margin: var(--cpui-space-5) 0 var(--cpui-space-6);
+  padding: var(--cpui-space-4);
+  color: var(--cpui-foreground);
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--cpui-background) 14%, transparent);
+}
+.workspace-instructions-section .page-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+}
+.workspace-instructions-section .page-section-title {
+  margin: 0;
+  color: var(--cpui-foreground);
+}
+.workspace-instructions-section .subtle-button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  color: var(--cpui-muted);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.workspace-instructions-section .subtle-button:hover:not(:disabled) {
+  color: var(--cpui-foreground);
+  background: var(--btn-ghost-hover);
+  border-color: var(--cpui-accent);
+}
+.workspace-instructions-section .subtle-button:disabled {
+  cursor: not-allowed;
+  opacity: .58;
+}
+.workspace-instructions-section .workspace-instructions-status,
+.workspace-instructions-section .page-empty-note,
+.workspace-instructions-section .page-tool-empty {
+  margin: 0;
+  color: var(--cpui-muted);
+  line-height: 1.6;
+}
+.workspace-instructions-section .workspace-instructions-status {
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  background: color-mix(in srgb, var(--cpui-background) 12%, transparent);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.workspace-instructions-section .workspace-instructions-status code {
+  color: var(--cpui-foreground);
+  font: 11px var(--font-mono);
+}
+.workspace-instructions-section [role="alert"] {
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  color: var(--cpui-danger);
+  background: color-mix(in srgb, var(--cpui-danger) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cpui-danger) 30%, var(--cpui-border));
+  border-radius: var(--radius-md);
+}
+.workspace-instructions-section .page-empty-note {
+  padding-top: var(--cpui-space-2);
+  border-top: 1px solid var(--cpui-border);
+  font-size: 12px;
+}
+.workspace-instructions-section > .context-panel-instructions-editor {
+  margin: 0;
+}
+.workspace-instructions-section :is(button, textarea):focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .workspace-instructions-section {
+    padding: var(--cpui-space-3);
+  }
+  .workspace-instructions-section .page-section-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .workspace-instructions-section .subtle-button {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-instructions-section,
+  .workspace-instructions-section * {
+    animation-duration: 0.01s;
+    transition-duration: 0.01s;
+  }
+}
