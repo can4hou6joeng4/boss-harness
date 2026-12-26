@@ -39,18 +39,18 @@
   gap: var(--cpui-space-2);
 }
 
-.file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button {
+.file-detail-surface .file-reference-detail-surface .library-detail-actions > button {
   border-color: var(--cpui-border);
   color: var(--cpui-foreground);
   transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
 }
 
-.file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button:hover {
+.file-detail-surface .file-reference-detail-surface .library-detail-actions > button:hover {
   border-color: var(--cpui-ring);
   background: var(--cpui-surface);
 }
 
-.file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button:focus-visible {
+.file-detail-surface .file-reference-detail-surface .library-detail-actions > button:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);
 }
@@ -75,14 +75,14 @@
     width: 100%;
   }
 
-  .file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button {
+  .file-detail-surface .file-reference-detail-surface .library-detail-actions > button {
     min-width: 0;
     flex: 1 1 120px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .file-detail-surface .file-reference-detail-surface .library-detail-actions .subtle-button {
+  .file-detail-surface .file-reference-detail-surface .library-detail-actions > button {
     transition-duration: 0.01ms;
   }
 

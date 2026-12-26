@@ -90,7 +90,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_file_detail_visual.py`
 
-`scripts/check_file_detail_visual.py` 核对资料库文件详情弹窗的 CPUI scoped surface：保留 `ModalSurface`、文件路径、复制路径与返回资料库回调、复制状态播报和格式化统计；样式限定 `.file-detail-surface` 及其详情按钮 / 回执后代，使用 CPUI foreground、muted、border、ring、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域 selector、通配 / 前缀 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并检查旧 `replica.css` 规则已清理。
+`scripts/check_file_detail_visual.py` 核对资料库文件详情弹窗的 CPUI scoped surface：保留 `ModalSurface`、文件路径、复制路径与返回资料库回调、复制状态播报和格式化统计；样式限定 `.file-detail-surface` 及其详情按钮 / 回执后代，使用 CPUI foreground、muted、border、ring、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域 selector、通配 / 前缀 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并检查旧 `replica.css` 规则已清理。共 16 项结构、36 项行为。
 
 ### `check_versions.py`
 
