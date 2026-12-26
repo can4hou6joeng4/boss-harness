@@ -1,5 +1,7 @@
-## 0.2.0-rc.1503 - 2026-12-26
+## 0.2.0-rc.1504 - 2026-12-26
 
+- 会话空态与加载态 CPUI 视觉切片（[Issue #5302](https://github.com/can4hou6joeng4/boss-harness/issues/5302)、[Draft PR #5305](https://github.com/can4hou6joeng4/boss-harness/pull/5305)）：为 `ConversationArea` 的加载态与空态增加独立 `thread-empty-surface` scoped 样式，采用 `--cpui-*` muted、foreground、accent、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长；保留 `loadingHistory` 优先分支、运行中隐藏条件、原有文案、图标、DOM、状态与 ARIA 行为。新增 `check_thread_empty_visual.py` 并接入 manifest 与技术参考，使用花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s` 动效；候选号不代表已发布。
+- 验证：`check_thread_empty_visual.py`（8 项结构、8 项行为）、mutation matrix、`check_docs_links.py` 与 `git diff --check` 已通过；主工作树合流后的类型检查、构建与全量 CI 将继续执行。
 - 首页 starter prompts CPUI 视觉切片（[Issue #5173](https://github.com/can4hou6joeng4/boss-harness/issues/5173)、[Draft PR #5174](https://github.com/can4hou6joeng4/boss-harness/pull/5174)）：为四张首页建议卡增加独立 `.home-screen[data-screen-label="新聊天"] .starter-prompts` scoped 样式，采用 `--cpui-*` surface、border、accent、focus 与 motion 令牌，覆盖宽窗四列、1199px 双列、899px 横向紧凑卡片、699px 单列、低高度和 reduced-motion；保留建议顺序、图标、文案、prompt、`key` / `onClick`、草稿替换确认、忙碌保护、三类 `role="alert"` 确认条、ARIA 与焦点回执。新增 `check_home_starter_prompts_visual.py` 并接入 manifest 与技术参考，拒绝越界选择器、危险运行时、外部资源、硬编码颜色、`!important`、`transition: none` 和无效动效；候选号不代表已发布。
 - 验证：`check_home_starter_prompts_visual.py`（8 项结构、9 项行为）、`check_docs_links.py` 与 `git diff --check` 已通过；`npm run typecheck`、`npm run build` 将在主工作树依赖可用时执行。
 - 招聘任务模板 CPUI 视觉切片（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：将技能与工具页的模板卡片抽取为纯展示 `WorkspaceTemplateGrid`，保留 `key`、`defaultPrompt`、草稿回调和现有文案；新增独立 `workspace-template-grid-surface` 样式作用域，使用 `--cpui-*` 令牌、键盘焦点环、窄窗单列、长文本换行和 reduced-motion 规则。
