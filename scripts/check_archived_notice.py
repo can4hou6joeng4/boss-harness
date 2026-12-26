@@ -154,7 +154,7 @@ SHELL_FRAGMENTS = (
 
 STYLE_FRAGMENTS = (
     ".composer-dock-notices-surface .archived-notice {",
-    ".composer-dock-notices-surface .archived-notice-action,",
+    ".composer-dock-notices-surface .archived-notice > .archived-notice-action,",
     "var(--cpui-warning)",
     "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)",
     "overflow-wrap: anywhere",
