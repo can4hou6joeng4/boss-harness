@@ -385,3 +385,4 @@ Verify Composer dock notices visual  scripts/check_composer_dock_notices_visual.
 Verify recent sessions visual  scripts/check_recent_sessions_visual.py
 Verify TitleBar visual contract  scripts/check_titlebar_visual.py
 Verify WorkspaceInstructions visual contract  scripts/check_workspace_instructions_visual.py
+Verify ProjectSidebar visual contract  scripts/check_project_sidebar_visual.py
