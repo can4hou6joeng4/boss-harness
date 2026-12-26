@@ -82,7 +82,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
 | 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_navigation_rail_visual.py`](#check_navigation_rail_visualpy) |
-| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_composer_surface_visual.py`](#check_composer_surface_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy)、[`check_library_page_visual.py`](#check_library_page_visualpy)、[`check_library_grid_visual.py`](#check_library_grid_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_project_sidebar_visual.py`](#check_project_sidebar_visualpy)、[`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy)、[`check_thread_empty_visual.py`](#check_thread_empty_visualpy)、[`check_tool_result_inline_visual.py`](#check_tool_result_inline_visualpy) |
+| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_composer_surface_visual.py`](#check_composer_surface_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy)、[`check_library_page_visual.py`](#check_library_page_visualpy)、[`check_library_grid_visual.py`](#check_library_grid_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_project_sidebar_visual.py`](#check_project_sidebar_visualpy)、[`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy)、[`check_thread_empty_visual.py`](#check_thread_empty_visualpy)、[`check_tool_result_inline_visual.py`](#check_tool_result_inline_visualpy)、[`check_scroll_bottom_visual.py`](#check_scroll_bottom_visualpy) |
 
 ### `check_versions.py`
 
@@ -1627,6 +1627,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_tool_result_inline_visual.py`
 
 `scripts/check_tool_result_inline_visual.py` 核对会话区工具结果内联块的 CPUI scoped 视觉作用域：保留 `toolUse.result` 条件挂载、结果文本、`ToolResultDetails`、`details` 展开记忆与来源/错误/恢复元数据；样式限定 `.tool-result-surface` 直接子节点，使用 CPUI surface、border、muted、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验并拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s`，包含合成 mutation matrix。
+
+### `check_scroll_bottom_visual.py`
+
+`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS mutation matrix。
 
 ### `check_project_sidebar_visual.py`
 

@@ -59,6 +59,7 @@ import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveSto
 import "../styles/composer-dock-notices.css";
 import "../styles/thread-empty.css";
 import "../styles/tool-result-inline.css";
+import "../styles/scroll-bottom.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -1293,7 +1294,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       {/* 悬浮回到底部按钮（交互规范） */}
       {showScrollBottom && (
         <button
-          className={unseenBelow > 0 ? "scroll-to-bottom-btn has-unseen" : "scroll-to-bottom-btn"}
+          className={unseenBelow > 0 ? "scroll-to-bottom-btn scroll-bottom-surface has-unseen" : "scroll-to-bottom-btn scroll-bottom-surface"}
           type="button"
           title={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
           aria-label={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
