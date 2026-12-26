@@ -411,3 +411,4 @@ Verify Notice surface visual contract  scripts/check_notice_surface_visual.py
 Verify RevertConfirmModal visual contract  scripts/check_revert_confirm_visual.py
 Verify Tooltip visual contract  scripts/check_tooltip_visual.py
 Verify AppToast visual contract  scripts/check_app_toast_visual.py
+Verify QueueInputDialog visual contract  scripts/check_queue_input_visual.py

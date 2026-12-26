@@ -4,6 +4,7 @@ import { ModalSurface } from "../components/ModalSurface";
 import type { CopyFeedback } from "../data/clipboardCopy";
 import { queuePauseDetail, queueStatusLabel } from "../data/queueStatus";
 import { compactionLabel, compactionTitle } from "./queueCompaction";
+import "../styles/queue-input.css";
 
 /**
  * 完整输入窗口的只读内容：状态与暂停说明复用列表的文案函数，
@@ -31,7 +32,7 @@ export function QueueInputDialogContent({ item, input, skillLabels, retryAvailab
       {copyFeedback && <span className={copyFeedback.ok ? "queue-input-copy-status" : "queue-input-copy-error"} role="status">
         {copyFeedback.ok ? "已复制完整输入" : `复制失败：${copyFeedback.reason}；正文仍在窗口中`}
       </span>}
-      <button className="secondary-button" disabled={!input} title="复制持久化正文，不会重新提交或修改队列" onClick={onCopy}>复制完整输入</button>
+      <button type="button" className="secondary-button" disabled={!input} title="复制持久化正文，不会重新提交或修改队列" onClick={onCopy}>复制完整输入</button>
     </div>
   </div>;
 }
@@ -47,7 +48,7 @@ export function QueueInputDialog(props: {
   /** 读取期间触发按钮禁用会让弹窗捕获 body，关闭时交给条目按钮或队列刷新。 */
   returnFocus?: () => HTMLElement | null;
 }): JSX.Element {
-  return <ModalSurface title="队列消息完整输入" onClose={props.onClose} returnFocus={props.returnFocus}>
+  return <ModalSurface title="队列消息完整输入" onClose={props.onClose} returnFocus={props.returnFocus} className="queue-input-surface">
     <QueueInputDialogContent item={props.item} input={props.input} skillLabels={props.skillLabels}
       retryAvailable={props.retryAvailable} copyFeedback={props.copyFeedback} onCopy={props.onCopy} />
   </ModalSurface>;
