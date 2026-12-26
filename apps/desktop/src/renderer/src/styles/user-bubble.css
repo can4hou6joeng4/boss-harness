@@ -1,0 +1,75 @@
+.user-message-surface .user-bubble {
+  background: color-mix(in srgb, var(--cpui-accent) 10%, var(--cpui-background));
+  border: 1px solid color-mix(in srgb, var(--cpui-accent) 22%, var(--cpui-background));
+  color: var(--cpui-foreground);
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.user-message-surface.is-focus-target .user-bubble,
+.user-message-surface.is-find-current .user-bubble {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: 3px;
+}
+
+.user-message-surface .user-skill-chips-label {
+  color: var(--cpui-muted);
+}
+
+.user-message-surface .user-skill-chip {
+  border-color: var(--cpui-border);
+  color: var(--cpui-muted);
+}
+
+.user-message-surface button.user-skill-chip:hover {
+  border-color: var(--cpui-muted);
+  color: var(--cpui-foreground);
+}
+
+.user-message-surface .context-edit-badge {
+  border-color: var(--cpui-border);
+  color: var(--cpui-muted);
+}
+
+.user-message-surface .context-edit-badge.excluded {
+  border-color: color-mix(in srgb, var(--cpui-danger) 45%, var(--cpui-border));
+  color: var(--cpui-danger);
+}
+
+.user-message-surface .context-edit-badge.replaced {
+  border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+  color: var(--cpui-accent);
+}
+
+.user-message-surface .user-msg-action-btn {
+  color: var(--cpui-muted);
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.user-message-surface .user-msg-action-btn:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.user-message-surface .user-msg-action-btn:focus-visible,
+.user-message-surface button.user-skill-chip:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .user-message-surface .user-bubble,
+  .user-message-surface .user-skill-chips {
+    max-width: 94%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-message-surface .user-msg-action-btn,
+  .user-message-surface .user-msg-action-btn:hover,
+  .user-message-surface .user-msg-action-btn:focus-visible {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}

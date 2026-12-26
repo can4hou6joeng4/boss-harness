@@ -62,6 +62,7 @@ import "../styles/tool-result-inline.css";
 import "../styles/scroll-bottom.css";
 import "../styles/msg-toolbar.css";
 import "../styles/chat-blocks.css";
+import "../styles/user-bubble.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -949,7 +950,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               : approvalReason === "otherPending" ? "另一张审批正在提交，请等待完成" : undefined;
             if (item.role === "user") {
               return (
-                <div className={"msg-row-user" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
+                <div className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
                   <div className="user-bubble">{item.content}</div>
                   {(() => {
                     const ids = turnSkillIdsFor(turnSkillIds, item.turnId);
