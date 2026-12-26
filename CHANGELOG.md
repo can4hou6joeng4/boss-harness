@@ -1,4 +1,7 @@
-## 0.2.0-rc.1544 - 2026-12-27
+## 0.2.0-rc.1545 - 2026-12-27
+
+- 模板网格页面层级联收敛（[Issue #5367](https://github.com/can4hou6joeng4/boss-harness/issues/5367)）：移除 `workspace-pages.css` 对 `.workspace-template-grid-surface` 的重复高优先级规则，避免覆盖 dedicated CPUI 网格的间距、卡片状态、过渡与 reduced-motion；保持 `WorkspaceTemplateGrid`、草稿回调、ARIA、键盘焦点和页面状态不变。强化 `check_workspace_template_grid.py` 的跨文件残留检查；候选号不代表已发布。
+- 验证：`check_workspace_template_grid.py`（62 项结构、24 项行为）、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 
 - 招聘任务模板令牌清理（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：移除 workspace-template-grid.css 中的 legacy 主题变量与冗余 fallback，保留 CPUI surface、焦点环、窄窗单列和 reduced-motion 行为；模板组件、草稿回调与页面状态不变。强化 check_workspace_template_grid.py 的变量与作用域 mutation 检查；候选号不代表已发布。
 - 验证：check_workspace_template_grid.py（61 项结构、23 项行为）、check_cpui_tokens.py、check_motion_preferences.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、npm run typecheck、npm run build 与 git diff --check。

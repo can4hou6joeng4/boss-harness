@@ -24,6 +24,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 COMPONENT = "apps/desktop/src/renderer/src/components/WorkspaceTemplateGrid.tsx"
 PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/workspace-template-grid.css"
+PAGE_STYLES = "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 SKILL_STYLES = "apps/desktop/src/renderer/src/styles/workspace-skills.css"
 SKILLS = "apps/desktop/src/renderer/src/components/WorkspaceSkills.tsx"
@@ -168,6 +169,12 @@ def _style_problems(styles: str, replica: str) -> list[str]:
     return found
 
 
+def _page_style_problems(page_styles: str) -> list[str]:
+    if ".workspace-template-grid-surface" in page_styles:
+        return ["workspace-pages.css 不得重复声明模板网格专属选择器"]
+    return []
+
+
 def _expect_value(actual, expected, label: str) -> int:
     if actual != expected:
         raise ValueError(f"招聘任务模板守卫变化 {label}：期望 {expected!r}，实际 {actual!r}")
@@ -194,6 +201,7 @@ def _check_behaviors() -> int:
     component = _read(COMPONENT)
     pages = _read(PAGES)
     styles = _read(STYLES)
+    page_styles = _read(PAGE_STYLES)
     replica = _read(REPLICA)
     skill_styles = _read(SKILL_STYLES)
     checked = 0
@@ -236,6 +244,7 @@ def _check_behaviors() -> int:
         _wiring_problems(pages + "\nIconSparkles;", component),
         "页面保留已迁出的模板图标")
     checked += _expect_value(len(_style_problems(styles, replica)), 0, "干净模板样式")
+    _expect_value(len(_page_style_problems(page_styles)), 0, "干净页面层模板样式")
     checked += _expect_detected(
         _style_problems(styles.replace("grid-template-columns: repeat(2, minmax(0, 1fr));", "grid-template-columns: 1fr;"), replica),
         "模板样式缺少宽窗双列")
@@ -260,6 +269,12 @@ def _check_behaviors() -> int:
     checked += _expect_detected(
         _style_problems(styles, replica + "\n.skill-icon { width: 38px; }"),
         "旧样式表残留独立模板图标")
+    checked += _expect_detected(
+        _page_style_problems(page_styles + "\n.workspace-template-grid-surface > button:hover { transform: translateY(-1px); }"),
+        "页面层重新声明模板网格专属样式")
+    _expect_detected(
+        _page_style_problems(page_styles + "\n.workspace-template-grid-surface { gap: var(--cpui-space-3); }"),
+        "页面层重复模板网格根样式")
     return checked
 
 
@@ -267,6 +282,7 @@ def _structure() -> int:
     component = _read(COMPONENT)
     pages = _read(PAGES)
     styles = _read(STYLES)
+    page_styles = _read(PAGE_STYLES)
     replica = _read(REPLICA)
     skill_styles = _read(SKILL_STYLES)
     skills = _read(SKILLS)
@@ -279,6 +295,7 @@ def _structure() -> int:
         + _purity_problems(component)
         + _wiring_problems(pages, component)
         + _style_problems(styles, replica)
+        + _page_style_problems(page_styles)
     )
     if problems:
         raise ValueError("招聘任务模板组件或样式不一致：" + "；".join(problems))
@@ -289,7 +306,7 @@ def _structure() -> int:
         + len(REPLICA_KEEP_FRAGMENTS)
         + len(SKILL_STYLE_FRAGMENTS)
         + len(SKILL_ROW_FRAGMENTS)
-        + 3
+        + 4
     )
 
 

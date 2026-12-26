@@ -59,8 +59,7 @@
 }
 
 .workspace-page .recent-row:focus-visible,
-.workspace-page .library-grid > button:focus-visible,
-.workspace-page .workspace-template-grid-surface > button:focus-visible {
+.workspace-page .library-grid > button:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
 }
@@ -70,8 +69,7 @@
 }
 
 .workspace-page .recent-row strong,
-.workspace-page .library-grid strong,
-.workspace-page .workspace-template-grid-surface strong {
+.workspace-page .library-grid strong {
   color: var(--cpui-foreground);
 }
 
@@ -99,21 +97,18 @@
   color: var(--cpui-muted);
 }
 
-.workspace-page .library-grid,
-.workspace-page .workspace-template-grid-surface {
+.workspace-page .library-grid {
   gap: var(--cpui-space-3);
 }
 
-.workspace-page .library-grid > button,
-.workspace-page .workspace-template-grid-surface > button {
+.workspace-page .library-grid > button {
   border-color: var(--cpui-border);
   border-radius: var(--radius-xl);
   background: var(--cpui-surface);
   transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
 }
 
-.workspace-page .library-grid > button:hover,
-.workspace-page .workspace-template-grid-surface > button:hover {
+.workspace-page .library-grid > button:hover {
   border-color: color-mix(in srgb, var(--cpui-ring) 42%, var(--cpui-border));
   background: color-mix(in srgb, var(--cpui-ring) 6%, var(--cpui-surface));
   transform: translateY(-1px);
@@ -142,8 +137,7 @@
 @media (prefers-reduced-motion: reduce) {
   .workspace-page .page-search,
   .workspace-page .recent-row,
-  .workspace-page .library-grid > button,
-  .workspace-page .workspace-template-grid-surface > button {
+  .workspace-page .library-grid > button {
     transition-duration: 0.01s;
   }
 }
