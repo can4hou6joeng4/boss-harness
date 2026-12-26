@@ -26,6 +26,7 @@ import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
 import { QueueInputDialog } from "./QueueInputDialog";
 import { compactionLabel, compactionTitle } from "./queueCompaction";
+import "../styles/queue-panel.css";
 
 const REMOVE_ARIA_INPUT_LIMIT = 80;
 const REMOVE_PREVIEW_INPUT_LIMIT = 120;
@@ -570,7 +571,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     return target === "view" ? viewButton : target === "refresh" ? refreshButton : null;
   };
   return <>
-    {items.length > 0 && <section className="turn-queue" aria-label="任务队列">
+    {items.length > 0 && <section className="turn-queue" aria-label="任务队列" data-cpui-surface="queue">
     <span className="visually-hidden" role="status">{liveStatus}</span>
     <div className="turn-queue-heading"><strong>任务队列</strong><span data-queue-pending={pendingCount} title={activeItems !== undefined ? "待处理数量由内核按全部持久队列项统计。"
       : kernelHidden ? "待处理数量按内核已载入的队列项统计。" : undefined}>{formatCount(pendingCount)} 项待处理</span>
