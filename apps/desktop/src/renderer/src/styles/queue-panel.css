@@ -1,0 +1,219 @@
+[data-queue-panel-surface="queue"] {
+  display: contents;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue {
+  margin: 0 var(--cpui-space-1) var(--cpui-space-2);
+  max-height: 156px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading {
+  display: flex;
+  min-height: var(--cpui-row-height);
+  align-items: center;
+  gap: var(--cpui-space-2);
+  padding: 0 var(--cpui-space-1) var(--cpui-space-1);
+  font-size: 11px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading strong {
+  color: var(--cpui-foreground);
+  font-weight: 550;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > span,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-status {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-more {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > button,
+[data-queue-panel-surface="queue"] .turn-queue li > button,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch button {
+  min-height: var(--cpui-control-height-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > button {
+  flex: 0 0 auto;
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > button:hover,
+[data-queue-panel-surface="queue"] .turn-queue li > button:hover,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 5%, transparent);
+  color: var(--cpui-accent);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > button:focus-visible,
+[data-queue-panel-surface="queue"] .turn-queue li > button:focus-visible,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > button:disabled,
+[data-queue-panel-surface="queue"] .turn-queue li > button:disabled,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch button:disabled {
+  cursor: wait;
+  opacity: 0.45;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-stale,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-error {
+  margin: var(--cpui-space-1) var(--cpui-space-1);
+  color: var(--cpui-warning);
+  font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-note {
+  margin: var(--cpui-space-1) var(--cpui-space-1);
+  color: var(--cpui-success);
+  font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue > ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue > ul > li {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-1);
+  border-top: 1px solid var(--cpui-border);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-item-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: var(--cpui-space-1);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-kind,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-skills {
+  color: var(--cpui-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-kind.is-steering {
+  color: var(--cpui-accent);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-kind.is-followUp {
+  color: var(--cpui-success);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-skills {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-item-copy > p {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue li > button {
+  flex: 0 0 26px;
+  width: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-retry,
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-edit,
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-steer {
+  flex: 0 0 auto;
+  width: auto;
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-expand {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--cpui-accent);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-expand:hover {
+  text-decoration: underline;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-1) var(--cpui-space-1);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch button {
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch-remove {
+  color: var(--cpui-danger);
+}
+
+@media (max-width: 640px) {
+  [data-queue-panel-surface="queue"] .turn-queue > ul > li {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  [data-queue-panel-surface="queue"] .turn-queue .turn-queue-item-copy {
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-queue-panel-surface="queue"] .turn-queue,
+  [data-queue-panel-surface="queue"] .turn-queue button {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}

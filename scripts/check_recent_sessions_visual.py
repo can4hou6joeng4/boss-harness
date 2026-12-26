@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""核对最近聊天页与侧栏会话行的 CPUI 纯视觉切片。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+SIDEBAR = ROOT / "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
+MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
+STYLE = ROOT / "apps/desktop/src/renderer/src/styles/recent-sessions.css"
+RECENTS_SCOPE = ".recent-sessions-surface"
+SIDEBAR_SCOPE = ".project-sidebar"
+SCOPE_PATTERNS = tuple(re.compile(rf"^{re.escape(scope)}(?=$|[\s.:#>+~[])") for scope in (RECENTS_SCOPE, SIDEBAR_SCOPE))
+FORBIDDEN = (
+    (re.compile(r"!\s*important", re.I), "样式使用 important"),
+    (re.compile(r"@import\b", re.I), "样式引入外部资源"),
+    (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
+    (re.compile(r"\b(?:transition|animation)(?:-[a-z-]+)?\s*:\s*[^;{}]*\bnone\b", re.I), "样式禁用了 transition 或 animation"),
+    (re.compile(r"\b(?:transition|animation)(?:-[a-z-]+)?\s*:\s*[^;{}]*\b0(?:\.0+)?(?:s|ms)\b", re.I), "样式使用零时长动效"),
+)
+COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+NAMED_COLORS = frozenset((
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
+    "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
+    "cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey "
+    "darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon "
+    "darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet "
+    "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen "
+    "fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew "
+    "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
+    "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
+    "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
+    "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
+    "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
+    "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite "
+    "navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
+    "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple "
+    "rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell "
+    "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
+    "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split())
+ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
+GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{(])", re.I)
+FORBIDDEN_RUNTIME = (
+    re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback|requestAnimationFrame)\s*\(", re.I),
+    re.compile(r"(?:window\s*\.\s*(?:boss|require)|ipcRenderer|localStorage|sessionStorage|document\s*\.\s*cookie|postMessage)", re.I),
+    re.compile(r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", re.I),
+    re.compile(r"(?:querySelector(?:All)?|createElement)\s*\(", re.I),
+    re.compile(r"\b(?:XMLHttpRequest|WebSocket|EventSource)\b", re.I),
+    re.compile(r"\b(?:eval|new\s+Function|import)\s*\(", re.I),
+)
+
+
+def read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"无法读取 {path}: {error}") from None
+
+
+def strip_comments(text: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+
+
+def split_selectors(prelude: str) -> list[str]:
+    selectors: list[str] = []
+    depth = 0
+    buffer: list[str] = []
+    for char in prelude:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "," and depth == 0:
+            selectors.append("".join(buffer).strip())
+            buffer = []
+        else:
+            buffer.append(char)
+    selectors.append("".join(buffer).strip())
+    return selectors
+
+
+def rules(css: str, media_depth: int = 0, contexts: tuple[str, ...] = ()) -> list[tuple[str, str, tuple[str, ...]]]:
+    if chr(92) in css:
+        raise ValueError("不允许 CSS escape")
+    result: list[tuple[str, str, tuple[str, ...]]] = []
+    index = 0
+    buffer: list[str] = []
+    scopes = (RECENTS_SCOPE, SIDEBAR_SCOPE)
+    while index < len(css):
+        char = css[index]
+        if char == "{":
+            prelude = "".join(buffer).strip()
+            buffer = []
+            depth = 1
+            end = index + 1
+            while end < len(css) and depth:
+                if css[end] == "{":
+                    depth += 1
+                elif css[end] == "}":
+                    depth -= 1
+                end += 1
+            if depth:
+                raise ValueError("样式花括号不匹配")
+            body = css[index + 1:end - 1]
+            if prelude.startswith("@"):
+                if prelude not in ALLOWED_MEDIA:
+                    raise ValueError(f"at-rule 不在白名单: {prelude}")
+                if media_depth:
+                    raise ValueError(f"不允许嵌套媒体查询: {prelude}")
+                result.extend(rules(body, media_depth + 1, contexts + (prelude,)))
+            else:
+                selectors = split_selectors(prelude)
+                if not selectors or any(
+                    not any(pattern.match(selector) for pattern in SCOPE_PATTERNS)
+                    or "*" in selector
+                    or GLOBAL_ELEMENT.search(selector)
+                    for selector in selectors
+                ):
+                    raise ValueError(f"selector 未限定在 CPUI surface: {prelude}")
+                if "{" in body or "}" in body:
+                    raise ValueError(f"不允许嵌套 CSS: {prelude}")
+                result.extend((selector, body, contexts) for selector in selectors)
+            index = end
+            continue
+        if char == "}":
+            raise ValueError("样式花括号不匹配")
+        buffer.append(char)
+        index += 1
+    if "".join(buffer).strip():
+        raise ValueError("样式存在未闭合内容")
+    return result
+
+
+def expect(condition: bool, message: str) -> int:
+    if not condition:
+        raise ValueError(message)
+    return 1
+
+
+def motion_errors(parsed: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
+    base_selectors: set[str] = set()
+    reduced_selectors: set[str] = set()
+    errors: list[str] = []
+    for selector, body, contexts in parsed:
+        reduced = any("prefers-reduced-motion" in context for context in contexts)
+        declarations = [declaration.strip() for declaration in body.split(";") if ":" in declaration]
+        motion_declarations = [declaration for declaration in declarations if re.match(r"(?:transition|animation)(?:-[a-z-]+)?\s*:", declaration, re.I)]
+        if reduced:
+            if not any(re.match(r"transition-duration\s*:\s*0\.01ms\b", declaration, re.I) for declaration in declarations):
+                errors.append("reduced-motion 缺少 0.01ms duration")
+            else:
+                reduced_selectors.add(selector)
+            if any(not re.match(r"transition-duration\s*:", declaration, re.I) for declaration in motion_declarations):
+                errors.append("reduced-motion 规则包含未允许的动效声明")
+        elif motion_declarations:
+            base_selectors.add(selector)
+    if base_selectors - reduced_selectors:
+        errors.append("动效规则未在 reduced-motion 下覆盖")
+    return errors
+
+
+def colors_found(parsed: list[tuple[str, str, tuple[str, ...]]]) -> bool:
+    for _, body, _ in parsed:
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            value = declaration.split(":", 1)[1]
+            if HEX_COLOR.search(value) or COLOR_FUNCTION.search(value):
+                return True
+            if set(re.findall(r"[A-Za-z-]+", value.lower())) & NAMED_COLORS:
+                return True
+    return False
+
+
+def rejection_reason(css: str) -> str | None:
+    try:
+        parsed = rules(strip_comments(css))
+    except ValueError as error:
+        return str(error)
+    if any(pattern.search(css) for pattern, _ in FORBIDDEN):
+        return "样式包含禁止内容"
+    motion = motion_errors(parsed)
+    if motion:
+        return motion[0]
+    if colors_found(parsed):
+        return "样式硬编码颜色"
+    return None
+
+
+def assert_rejected(baseline: str, mutation: str, label: str, expected: str) -> None:
+    reason = rejection_reason(baseline + "\n" + mutation)
+    if reason is None or expected not in reason:
+        raise ValueError(f"行为变异未按预期拒绝：{label}（原因：{reason or '未拒绝'}）")
+
+
+def assert_runtime_rejected(component: str, mutation: str, label: str, pattern_index: int) -> None:
+    if pattern_index >= len(FORBIDDEN_RUNTIME):
+        raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
+    pattern = FORBIDDEN_RUNTIME[pattern_index]
+    if len(pattern.findall(component + mutation)) <= len(pattern.findall(component)):
+        raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
+
+
+def main() -> int:
+    try:
+        workspace = read(WORKSPACE)
+        sidebar = read(SIDEBAR)
+        main_source = read(MAIN)
+        style = read(STYLE)
+        cleaned = strip_comments(style)
+        parsed = rules(cleaned)
+        structures = 0
+        structures += expect(workspace.count("className=\"workspace-page recent-sessions-surface\"") == 1, "最近聊天作用域标记必须唯一")
+        structures += expect('data-screen-label="最近聊天"' in workspace, "最近聊天屏幕标记缺失")
+        structures += expect("ref={recentsSearch}" in workspace and 'aria-label="筛选最近聊天"' in workspace, "搜索框契约缺失")
+        structures += expect("data-recents-search-clear" in workspace and "onClick={clearRecentsFilter}" in workspace, "搜索清除契约缺失")
+        structures += expect("className=\"recent-table\"" in workspace and "className=\"recent-row\"" in workspace, "最近列表结构缺失")
+        structures += expect("onClick={() => onSelect(session)}" in workspace and "key={session.id}" in workspace, "最近行选择契约缺失")
+        structures += expect(all(f'data-recents-empty=\"{value}\"' in workspace for value in ("none", "archived", "no-match")), "最近聊天空态不完整")
+        structures += expect(all(fragment in workspace for fragment in ("onNewTask", "onShowArchived", "onShowHidden", "archivedReveal.current = true", "hiddenReveal.current = true", "archivedHeading.current?.focus()")), "最近聊天回调或焦点契约缺失")
+        structures += expect('import "./styles/recent-sessions.css";' in main_source and main_source.count('import "./styles/recent-sessions.css";') == 1, "最近聊天样式导入必须唯一")
+        structures += expect("className={\"sidebar-session popover-anchor\"" in sidebar and "data-session-id={session.id}" in sidebar, "侧栏会话行标记缺失")
+        structures += expect("onSelectSession(session)" in sidebar and "aria-current={selected ? \"page\"" in sidebar, "侧栏选择契约缺失")
+        structures += expect(all(fragment in sidebar for fragment in ("session-state", "running", "interrupted", "failed", "session-hidden-badge", "session-archived-badge", "session-completed-badge", "session-approval-badge", "session-queue-badge", "session-failure-badge")), "侧栏状态徽标契约缺失")
+        structures += expect("className=\"session-overflow titlebar-btn\"" in sidebar and 'aria-haspopup="menu"' in sidebar and "onClick={() => toggle(key)}" in sidebar, "侧栏溢出菜单契约缺失")
+        structures += expect(all(fragment in sidebar for fragment in ("markSessionFocus", "markArchiveFocus", "sidebarSessionFocusTarget", "sidebarArchiveFocusTarget", "sidebar-recent-section")), "侧栏焦点与最近分组契约缺失")
+        structures += expect(len(parsed) >= 20, "最近聊天视觉规则不足")
+        structures += expect(all(token in cleaned for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-ring", "--cpui-danger", "--cpui-warning", "--cpui-success", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI 令牌不完整")
+        structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
+        behaviors = 0
+        behaviors += expect(not motion_errors(parsed), "动效规则未完整限定 reduced-motion：" + str(motion_errors(parsed)))
+        behaviors += expect(not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN), "样式包含禁止内容")
+        behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
+        behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0000000d")), "样式残留旧令牌或硬编码阴影")
+        behaviors += expect(all(selector.startswith((RECENTS_SCOPE, SIDEBAR_SCOPE)) for selector, _, _ in parsed), "样式存在越界选择器")
+        recents_start = workspace.find('if (page === "recents")')
+        recents_end = workspace.find('if (page === "library")', recents_start)
+        workspace_component = workspace[recents_start:recents_end]
+        runtime_mutations = (
+            ("fetch(\"x\")", "fetch", 0),
+            ("window.boss.request(\"x\")", "bridge", 1),
+            ("setTimeout(() => {}, 1)", "timer", 0),
+            ("postMessage(\"x\")", "postMessage", 1),
+            ("localStorage.setItem(\"x\", \"y\")", "storage", 1),
+            ("document.querySelector(\"x\")", "DOM query", 3),
+            ("element.innerHTML = value", "HTML injection", 2),
+            ("eval(\"x\")", "dynamic code", 5),
+            ("requestAnimationFrame(callback)", "animation frame", 0),
+            ("document.cookie", "cookie", 1),
+            ("window.require(\"fs\")", "window require", 1),
+            ("new XMLHttpRequest()", "XMLHttpRequest", 4),
+            ("new WebSocket(\"wss://example.test\")", "WebSocket", 4),
+            ("new EventSource(\"https://example.test\")", "EventSource", 4),
+            ("new Function(\"return 1\")", "Function constructor", 5),
+        )
+        for mutation, label, pattern_index in runtime_mutations:
+            assert_runtime_rejected(workspace_component, mutation, label, pattern_index)
+            behaviors += 1
+        css_mutations = (
+            (f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号越界 selector", "selector 未限定"),
+            (f"{RECENTS_SCOPE}-evil {{ color: var(--cpui-muted); }}", "最近页恶意前缀", "selector 未限定"),
+            (f"{SIDEBAR_SCOPE}-evil {{ color: var(--cpui-muted); }}", "侧栏恶意前缀", "selector 未限定"),
+            (f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体内越界 selector", "selector 未限定"),
+            (f"@media (min-width: 1px) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", "未允许的最小宽度媒体查询", "at-rule 不在白名单"),
+            (f"@media (orientation: portrait) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", "未允许的方向媒体查询", "at-rule 不在白名单"),
+            (f"@media (max-width: 699px) {{ @media (prefers-reduced-motion: reduce) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }} }}", "嵌套媒体查询", "不允许嵌套媒体查询"),
+            (f"{RECENTS_SCOPE} body {{ color: var(--cpui-muted); }}", "body 宽泛后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} script {{ color: var(--cpui-muted); }}", "script 宽泛后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} > body {{ color: var(--cpui-muted); }}", "body 直接后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} {{ & body {{ color: var(--cpui-muted); }} }}", "嵌套 CSS", "不允许嵌套 CSS"),
+            (f"{RECENTS_SCOPE} {{ background: URL(https://example.test/a); }}", "外部 URL", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ color: hsl(0 0% 0%); }}", "hsl 颜色", "样式硬编码颜色"),
+            (f"{RECENTS_SCOPE} {{ color: blue; }}", "命名颜色", "样式硬编码颜色"),
+            (f"{RECENTS_SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition: none; }}", "transition none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ animation: none; }}", "animation none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ animation: spin 0s linear; }}", "animation shorthand 0s", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition-duration: 0ms; }}", "transition duration 0ms", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition: opacity 0.0s ease; }}", "transition shorthand 0.0s", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition-property: none; }}", "transition-property none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ animation-name: none; }}", "animation-name none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition-property: opacity; }}", "motion property outside reduce", "动效规则未在 reduced-motion 下覆盖"),
+            (f"@media (prefers-reduced-motion: reduce) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", "reduced-motion duration removed", "reduced-motion 缺少 0.01ms duration"),
+            (f"@media (prefers-reduced-motion: reduce) {{ {RECENTS_SCOPE} {{ transition: color 1s; }} }}", "nonzero reduced motion", "reduced-motion 缺少 0.01ms duration"),
+        )
+        for mutation, label, expected in css_mutations:
+            assert_rejected(style, mutation, label, expected)
+            behaviors += 1
+        for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("rebeccapurple", "命名颜色"), ("fuchsia", "扩展命名颜色")):
+            mutation = f"{RECENTS_SCOPE} {{ color: {value}; }}"
+            assert_rejected(style, mutation, label, "样式硬编码颜色")
+            behaviors += 1
+        assert_rejected(style, f"{RECENTS_SCOPE} {{ color: r\\65 d; }}", "CSS identifier escape", "不允许 CSS escape")
+        behaviors += 1
+        return_code = 0
+    except (OSError, ValueError) as error:
+        print(f"Recent sessions visual 检查失败：{error}", file=sys.stderr)
+        return 1
+    print(f"Recent sessions visual: {structures} structural checks, {behaviors} behavior checks passed")
+    return return_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

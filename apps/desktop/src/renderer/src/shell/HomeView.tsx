@@ -9,6 +9,9 @@ import type { SkillCatalogState } from "../data/harnessBridge";
 import { withDraftText, type ComposerDraft, type UpdateComposerDraft, type ComposerSend } from "../data/composerDraft";
 import { suggestionFillIntent } from "../data/homeSuggestions";
 import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
+import "../styles/home-starter-prompts.css";
+import "../styles/workspace-status.css";
+import "../styles/home-surface.css";
 interface Props {
   onStartSessionWithPrompt: (prompt: string, domainId: string, provider: string, modelId: string, skillIds?: string[]) => ReturnType<ComposerSend>;
   models?: ModelDescriptor[]; activeModelProvider?: string; activeModelId: string;
@@ -69,7 +72,7 @@ export function HomeView(props: Props) {
     ref.current?.focus();
   };
   useEffect(() => { ref.current?.focus({ preventScroll: true }); }, []);
-  return <div className="home-screen" data-screen-label="新聊天">
+  return <div className="home-screen home-surface" data-screen-label="新聊天">
     <div className="home-content">
       <div className="home-emblem"><IconSparkles size={31} /></div>
       <h1>今天，一起推进什么？</h1>
@@ -107,6 +110,6 @@ export function HomeView(props: Props) {
       </div>}
       <div className="home-keyboard-hint"><span><kbd>/</kbd> 快捷指令</span><span><kbd>{currentShortcutLabel("⇧ Enter")}</kbd> 换行</span></div>
     </div>
-    <div className="workspace-status" role="status"><span className={props.preview || !props.harnessUp ? "status-dot preview" : "status-dot"} />{props.preview ? "界面预览 · 使用示例数据" : props.harnessUp ? "已连接本地招聘 Harness" : "本地招聘 Harness 未连接"}<span className="status-divider">·</span>{props.preview ? "对外操作由你确认" : "新会话默认只读"}</div>
+    <div className="workspace-status workspace-status-surface" role="status"><span className={props.preview || !props.harnessUp ? "status-dot preview" : "status-dot"} />{props.preview ? "界面预览 · 使用示例数据" : props.harnessUp ? "已连接本地招聘 Harness" : "本地招聘 Harness 未连接"}<span className="status-divider">·</span>{props.preview ? "对外操作由你确认" : "新会话默认只读"}</div>
   </div>;
 }

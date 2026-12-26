@@ -1,0 +1,399 @@
+.diff-review-surface.surface-dialog.diff-review-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, calc(100vw - 32px));
+  max-width: 100%;
+  height: min(730px, calc(100dvh - 40px));
+  max-height: calc(100dvh - 40px);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+}
+.diff-review-surface > .surface-heading {
+  flex: none;
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 90%, transparent);
+}
+.diff-review-surface > .surface-heading h2 {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.diff-review-surface > .surface-heading > button {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.diff-review-surface > .surface-heading > button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface > .surface-heading > button:focus-visible {
+  border-color: var(--cpui-ring);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.diff-review-surface .diff-review-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-height: 48px;
+  padding: var(--cpui-space-3) var(--cpui-space-5);
+  border-bottom: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 92%, var(--cpui-background));
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.diff-review-surface .diff-review-toolbar .segmented-control {
+  margin-right: auto;
+}
+.diff-review-surface .segmented-control {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-background) 72%, transparent);
+}
+.diff-review-surface .segmented-control button {
+  min-height: var(--cpui-control-height-sm);
+  padding: 0 var(--cpui-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.diff-review-surface .segmented-control button:hover:not(.selected) {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .segmented-control button.selected {
+  border-color: color-mix(in srgb, var(--cpui-ring) 42%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 14%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .segmented-control button:focus-visible {
+  border-color: var(--cpui-ring);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.diff-review-surface .diff-added {
+  color: var(--cpui-success);
+  font-variant-numeric: tabular-nums;
+}
+.diff-review-surface .diff-deleted {
+  color: var(--cpui-danger);
+  font-variant-numeric: tabular-nums;
+}
+.diff-review-surface .diff-review-toolbar .titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--cpui-muted);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.diff-review-surface .diff-review-toolbar .titlebar-btn:hover:not(:disabled) {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .diff-review-toolbar .titlebar-btn:disabled {
+  cursor: default;
+  opacity: .42;
+}
+.diff-review-surface .diff-review-toolbar .titlebar-btn:focus-visible {
+  border-color: var(--cpui-ring);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.diff-review-surface .diff-copy-feedback {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.diff-review-surface .diff-review-layout {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.diff-review-surface .diff-file-list {
+  flex: none;
+  width: 256px;
+  min-height: 0;
+  padding: var(--cpui-space-3) var(--cpui-space-2);
+  border-right: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-background) 34%, transparent);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.diff-review-surface .diff-file-list button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--cpui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.diff-review-surface .diff-file-list button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .diff-file-list button.selected {
+  border-color: color-mix(in srgb, var(--cpui-ring) 42%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 12%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .diff-file-list button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.diff-review-surface .diff-file-list button > svg {
+  color: var(--cpui-muted);
+}
+.diff-review-surface .diff-file-list button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-review-surface .diff-file-list button small {
+  font-size: 10px;
+  font-weight: 500;
+}
+.diff-review-surface .diff-review-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: color-mix(in srgb, var(--cpui-background) 24%, transparent);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.diff-review-surface .diff-file-heading {
+  padding: var(--cpui-space-4) var(--cpui-space-5);
+  border-bottom: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 76%, transparent);
+  color: var(--cpui-foreground);
+  font: 11px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.diff-review-surface .diff-preview-note {
+  margin: 0;
+  padding: var(--cpui-space-3) var(--cpui-space-5);
+  border-bottom: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-warning) 7%, transparent);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.diff-review-surface .diff-code {
+  min-width: 450px;
+  padding-bottom: var(--cpui-space-5);
+  color: var(--cpui-foreground);
+  font: 11px/2 var(--font-mono);
+}
+.diff-review-surface .diff-code header {
+  padding: var(--cpui-space-1) var(--cpui-space-4);
+  border-bottom: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 82%, transparent);
+  color: var(--cpui-muted);
+  font-family: inherit;
+  font-weight: 500;
+}
+.diff-review-surface .diff-code.split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-width: 640px;
+}
+.diff-review-surface .diff-code.split > div:first-child {
+  border-right: 1px solid var(--cpui-border);
+}
+.diff-review-surface .diff-code > div > div {
+  display: flex;
+  min-height: 25px;
+}
+.diff-review-surface .diff-code > div > div > span {
+  flex: none;
+  width: 38px;
+  padding-right: var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.diff-review-surface .diff-code > div > div > code {
+  min-width: 0;
+  padding-right: var(--cpui-space-3);
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.diff-review-surface .diff-line-added {
+  background: color-mix(in srgb, var(--cpui-success) 12%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--cpui-success) 52%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .diff-line-deleted {
+  background: color-mix(in srgb, var(--cpui-danger) 12%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--cpui-danger) 52%, transparent);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .diff-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cpui-space-3);
+  min-height: 220px;
+  padding: var(--cpui-space-6) var(--cpui-space-4);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.diff-review-surface .diff-unavailable p {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.diff-review-surface .diff-review-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-3) var(--cpui-space-5);
+  border-top: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 92%, var(--cpui-background));
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.diff-review-surface .diff-review-footer > span {
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.diff-review-surface .diff-review-footer > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+  margin-left: auto;
+}
+.diff-review-surface .diff-review-footer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cpui-control-height-md);
+  padding: 0 var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.diff-review-surface .diff-review-footer button.secondary-button {
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+}
+.diff-review-surface .diff-review-footer button.secondary-button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-background));
+}
+.diff-review-surface .diff-review-footer button.solid-button {
+  border-color: transparent;
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+}
+.diff-review-surface .diff-review-footer button.solid-button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-accent) 88%, var(--cpui-background));
+}
+.diff-review-surface .diff-review-footer button:focus-visible {
+  border-color: var(--cpui-ring);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .diff-review-surface.surface-dialog.diff-review-dialog {
+    width: calc(100vw - 20px);
+    height: min(700px, calc(100dvh - 24px));
+    max-height: calc(100dvh - 24px);
+  }
+  .diff-review-surface > .surface-heading {
+    padding: var(--cpui-space-3) var(--cpui-space-4);
+  }
+  .diff-review-surface .diff-review-toolbar {
+    padding: var(--cpui-space-3) var(--cpui-space-4);
+  }
+  .diff-review-surface .diff-review-layout {
+    flex-direction: column;
+  }
+  .diff-review-surface .diff-file-list {
+    width: auto;
+    max-height: 160px;
+    border-right: 0;
+    border-bottom: 1px solid var(--cpui-border);
+  }
+  .diff-review-surface .diff-file-heading {
+    padding: var(--cpui-space-3) var(--cpui-space-4);
+  }
+  .diff-review-surface .diff-preview-note {
+    padding: var(--cpui-space-3) var(--cpui-space-4);
+  }
+  .diff-review-surface .diff-review-footer {
+    padding: var(--cpui-space-3) var(--cpui-space-4);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .diff-review-surface > .surface-heading > button {
+    transition-duration: 0.01ms;
+  }
+  .diff-review-surface .segmented-control button {
+    transition-duration: 0.01ms;
+  }
+  .diff-review-surface .diff-review-toolbar .titlebar-btn {
+    transition-duration: 0.01ms;
+  }
+  .diff-review-surface .diff-file-list button {
+    transition-duration: 0.01ms;
+  }
+  .diff-review-surface .diff-review-footer button {
+    transition-duration: 0.01ms;
+  }
+}

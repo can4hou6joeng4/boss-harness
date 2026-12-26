@@ -37,6 +37,20 @@
   /* 全部匹配叠在暗色画布上时，45% 暖黄与正文只有 4.22:1；降到 40% 约 4.9:1，色相不变。 */
   /* 搜索结果关键词保持 28% 暖黄叠层，文字改用正文令牌；深浅主题及选中 / 悬停行均达到 4.5:1。 */
   --highlight-find-match: rgba(255,214,102,.4); --highlight-find-current-bg: var(--accent-cyan); --highlight-find-current-text: var(--bg-window); --highlight-search-hit: rgba(45,212,191,.42); --highlight-search-match-bg: rgba(255,214,102,.28);
+  /* CPUI compatibility tokens: React/CSS aliases for surface, density, and focus semantics. */
+  --cpui-background: var(--bg-app); --cpui-foreground: var(--text-main);
+  --cpui-surface: var(--panel-bg); --cpui-muted: var(--text-muted);
+  --cpui-border: var(--border-color); --cpui-accent: var(--accent-color);
+  --cpui-danger: var(--accent-error); --cpui-success: var(--accent-green);
+  --cpui-warning: var(--accent-warning); --cpui-ring: var(--accent-cyan);
+  --cpui-scrim: var(--bg-window); --cpui-selection: var(--highlight-find-match);
+  --cpui-space-1: calc(var(--spacing) * 1); --cpui-space-2: calc(var(--spacing) * 2);
+  --cpui-space-3: calc(var(--spacing) * 3); --cpui-space-4: calc(var(--spacing) * 4);
+  --cpui-space-5: calc(var(--spacing) * 5); --cpui-space-6: calc(var(--spacing) * 6);
+  --cpui-control-height-sm: 24px; --cpui-control-height-md: 32px; --cpui-control-height-lg: 40px;
+  --cpui-row-height: 28px; --cpui-focus-ring-width: 3px; --cpui-focus-ring-offset: 2px;
+  --cpui-focus-ring-color: var(--accent-cyan);
+  --cpui-motion-fast: var(--transition-fast); --cpui-motion-normal: var(--transition-normal);
 }
 html:not(.dark) {
   color-scheme: light;
@@ -55,6 +69,18 @@ html:not(.dark) {
   --elevation-composer: 0 0 0 1px #00000006, 0 2px 8px #00000006;
   --shadow-popup: 0 8px 32px #24261f1f, 0 0 0 1px #24261f0f;
   --scrollbar-thumb: #24261f26; --scrollbar-thumb-hover: #24261f45;
+  --cpui-background: var(--bg-app); --cpui-foreground: var(--text-main);
+  --cpui-surface: var(--panel-bg); --cpui-muted: var(--text-muted);
+  --cpui-border: var(--border-color); --cpui-accent: var(--accent-color);
+  --cpui-danger: var(--accent-error); --cpui-success: var(--accent-green);
+  --cpui-warning: var(--accent-warning); --cpui-ring: var(--accent-cyan);
+  --cpui-scrim: var(--bg-window); --cpui-selection: var(--highlight-find-match);
+}
+html[data-density="compact"] {
+  --cpui-space-1: 2px; --cpui-space-2: 4px; --cpui-space-3: 6px;
+  --cpui-space-4: 8px; --cpui-space-5: 10px; --cpui-space-6: 12px;
+  --cpui-control-height-sm: 22px; --cpui-control-height-md: 30px; --cpui-control-height-lg: 36px;
+  --cpui-row-height: 26px; --cpui-density-gap: 2px;
 }
 /*
  * 系统开启「减少动效」时，全局压低动画与过渡；popover / 登录侧栏 / tooltip 的局部

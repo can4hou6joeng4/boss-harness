@@ -1,9 +1,201 @@
+## 0.2.0-rc.1545 - 2026-12-27
+
+- 模板网格页面层级联收敛（[Issue #5367](https://github.com/can4hou6joeng4/boss-harness/issues/5367)）：移除 `workspace-pages.css` 对 `.workspace-template-grid-surface` 的重复高优先级规则，避免覆盖 dedicated CPUI 网格的间距、卡片状态、过渡与 reduced-motion；保持 `WorkspaceTemplateGrid`、草稿回调、ARIA、键盘焦点和页面状态不变。强化 `check_workspace_template_grid.py` 的跨文件残留检查；候选号不代表已发布。
+- 验证：`check_workspace_template_grid.py`（62 项结构、24 项行为）、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+
+- 招聘任务模板令牌清理（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：移除 workspace-template-grid.css 中的 legacy 主题变量与冗余 fallback，保留 CPUI surface、焦点环、窄窗单列和 reduced-motion 行为；模板组件、草稿回调与页面状态不变。强化 check_workspace_template_grid.py 的变量与作用域 mutation 检查；候选号不代表已发布。
+- 验证：check_workspace_template_grid.py（61 项结构、23 项行为）、check_cpui_tokens.py、check_motion_preferences.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、npm run typecheck、npm run build 与 git diff --check。
+
+## 0.2.0-rc.1543 - 2026-12-27
+- UnifiedDiffModal CPUI 视觉切片（沿 [Issue #5207](https://github.com/can4hou6joeng4/boss-harness/issues/5207)）：为变更审阅弹窗增加独立 `diff-review.css`、`diff-review-surface` marker 与 640px 窄窗布局，统一工具栏、差异模式切换、文件列表、代码对照、空态与底部操作使用 CPUI background、surface、foreground、muted、border、accent、success、danger、warning、ring、space、control、focus 与 motion 令牌；保留可见性复位、目标会话固定、模式 / 文件 `aria-pressed`、预览片段、复制路径及失败播报、重置示例确认入口和完成回调，不改变变更审阅数据、剪贴板、焦点、IPC 或审批边界。
+- 新增 `check_diff_review_visual.py`（140 项结构、36 项行为），校验组件契约、严格 scoped selector / media / CPUI token、旧变量、硬编码颜色、危险 CSS / runtime、内联样式、新增 data 属性、旧 `replica.css` / `app.css` 规则清理以及组件 / 样式 / 全局样式 mutation matrix；同步 manifest、技术参考与桌面指南，README 保持稳定事实，不追加版本流水。
+- 验证：UnifiedDiffModal visual、check_dialog_selection_a11y.py、check_diff_review_target.py、check_format_count.py、check_clipboard_copy.py、check_modal_focus.py、check_modal_stack.py、check_focus_visibility.py、check_revert_confirm_visual.py、check_desktop_security.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_offline_checks.py、check_workflows.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+## 0.2.0-rc.1542 - 2026-12-27
+- UsageDialog CPUI 视觉切片（沿 [Issue #5183](https://github.com/can4hou6joeng4/boss-harness/issues/5183)）：为会话用量弹窗增加独立 `usage-dialog.css`、`usage-dialog-surface` marker 与 640px 窄窗布局，围绕所有者、来源说明、用量范围与操作工具栏、事实卡片、当前生效徽标和滚动表格统一使用 CPUI background、surface、foreground、muted、border、warning、ring、space、control、focus 与 motion 令牌；保留目标会话绑定、视图 / 数据归属门禁、radiogroup / radio 与方向键循环、刷新焦点回执、CSV 复制及 `usage-csv`、稳定 `data-usage-*`、loading / error / empty / status 状态与摘要任务 / 每回合表格字段，不改用量读取、IPC、剪贴板或审批边界。
+- 新增 `check_usage_dialog_visual.py`（104 项结构、22 项行为），校验组件行为与严格 scoped selector / media / CPUI token、旧变量、硬编码颜色、危险 CSS / runtime、`replica.css` 旧规则清理、共享样式隔离及组件 / 样式 mutation matrix；同步 manifest、技术参考与桌面指南，README 保持稳定事实，不追加版本流水。
+- 验证：UsageDialog visual、usage refresh focus、usage view keys、usage report、usage mapping、thread usage、clipboard copy、format count、modal focus、focus visibility、modal stack、desktop security、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_offline_checks.py、check_workflows.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+## 0.2.0-rc.1541 - 2026-12-26
+- NotificationsDialog CPUI 视觉切片（沿 [Issue #5181](https://github.com/can4hou6joeng4/boss-harness/issues/5181)）：为通知弹窗迁移空态、刷新提示、分组和审批行到独立 `notifications-dialog.css` 与 `notifications-surface` marker，统一使用 CPUI foreground、muted、border、warning、ring、space、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 15 秒轮询、focus / visibility 刷新、后台失败保留列表、重试、列表焦点恢复、键盘导航、status / alert 播报、审批定位与 `data-approval-id`，不改审批写操作或 IPC 边界。
+- 新增 `check_notifications_dialog_visual.py`，接入 manifest 与技术参考并清理 `replica.css` 通知弹窗旧规则；README 保持稳定事实，不追加版本流水。
+- 验证：NotificationsDialog visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
+- Cockpit CPUI 视觉切片（沿 [Issue #5228](https://github.com/can4hou6joeng4/boss-harness/issues/5228) / [Draft PR #5238](https://github.com/can4hou6joeng4/boss-harness/pull/5238)）：为运行状态弹窗迁移工具栏、分区标签、刷新操作、概览卡片、运行 owner / 审批 / 工具 / 模型只读列表到独立 `cockpit.css` 与 `cockpit-surface` marker，统一使用 CPUI surface、foreground、muted、border、danger、warning、ring、space、control、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 tabs ARIA / 键盘、刷新与 task/read 焦点回执、通知防抖、loading / empty / error / status 文案及只读数据边界。
+- 新增 `check_cockpit_visual.py`，接入 manifest 与技术参考；清理 app.css / replica.css 的旧 Cockpit 专属规则，README 保持稳定事实，不追加版本流水。
+- 验证：Cockpit visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
+- ThreadSub CPUI 视觉切片（沿 [Issue #5268](https://github.com/can4hou6joeng4/boss-harness/issues/5268)）：为会话只读子表面迁移 ThreadHeaderBar、续接提示与当前聊天查找栏，接入独立 `thread-sub-surface.css` 与 marker，统一使用 CPUI background、surface、foreground、muted、border、warning、danger、ring、space、control、focus 与 motion 令牌，覆盖 699px / 640px 窄窗和 reduced-motion `0.01ms`；保留 Esc / Enter / IME 查找键盘链、查找计数播报、续接状态 / 告警 / 焦点回执、模式切换回调和原有数据属性，不改消息滚动容器、审批状态或 IPC / 网络能力。
+- 新增 `check_thread_sub_visual.py`（5 项结构、16 项行为），清理 ThreadHeaderBar、续接提示与查找栏的旧全局样式并接入 manifest / 技术参考；README 保持稳定事实，不追加版本流水。
+- 验证：ThreadSub visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
+- SearchDialog CPUI 视觉切片（沿 [Issue #5179](https://github.com/can4hou6joeng4/boss-harness/issues/5179) / [Draft PR #5366](https://github.com/can4hou6joeng4/boss-harness/pull/5366)）：为搜索弹窗接入独立 `search-dialog.css` 与 `search-dialog-surface` marker，统一使用 CPUI surface、background、foreground、muted、border、ring、warning、space、control、focus 与 motion 令牌，覆盖 699px / 640px 窄窗、结果内部滚动、长文本换行和 reduced-motion `0.01ms`；保留标题 / 项目 / 消息搜索、250ms 防抖与清理、能力门禁、归档范围提示、结果形状校验、最近搜索撤销与焦点恢复、combobox/listbox/option ARIA、上下键 / Enter / IME 保护及 `ModalSurface` 回调顺序，不新增 IPC、网络、存储、危险 HTML 或外部资源。
+- 新增 `check_search_dialog_visual.py`（43 项结构、64 项行为），接入 manifest、技术参考和桌面指南；保留 `replica.css` 既有搜索高亮与定位基线，README 保持稳定事实，不追加版本流水。
+- 验证：SearchDialog visual、搜索行为 / 高亮 / 最近搜索 / 状态守卫、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+- HomeView CPUI 视觉切片（沿 [Issue #5280](https://github.com/can4hou6joeng4/boss-harness/issues/5280)）：为首页壳层、项目选择器触发器、三类草稿确认条与键盘提示增加独立 `home-surface.css` 和 marker，统一使用 CPUI background、surface、foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 `homeConfirm` 优先级、`useInlineConfirmFocus`、`suggestionFillIntent`、忙碌禁用、项目 `menuitemradio` / `aria-checked`、Composer 参数与 `workspace-status role="status"`，不改 starter prompts、Composer 或 Popover portal。
+- 新增 `check_home_visual.py`（45 项结构、11 项行为），并修正 starter prompts guard 以接受新的 `home-surface` marker；清理 `replica.css` 首页壳层规则并拆分技能页离开确认共享选择器；README 保持稳定事实，不追加版本流水。
+- 验证：HomeView visual、Home starter prompts visual、Workspace status visual、check_cpui_tokens.py、check_motion_preferences.py、check_docs_links.py、check_ci_script_coverage.py、check_versions.py、git diff --check；候选号不代表已发布。
+- FileDetail CPUI 视觉切片（沿 [Issue #5229](https://github.com/can4hou6joeng4/boss-harness/issues/5229)）：为资料库文件详情弹窗增加 `file-detail-surface` scoped CSS，统一使用 CPUI foreground、muted、border、ring、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 `ModalSurface` 焦点 / ARIA、文件路径复制、返回资料库、复制状态播报与格式化统计，不新增 IPC、网络、存储、定时器或凭据能力。
+- 新增 `check_file_detail_visual.py`（16 项结构、36 项行为），校验 marker、旧样式清理、严格 selector/media/token、危险 runtime、硬编码颜色、外部资源、无效动效与 CSS/runtime mutation；README 保持稳定事实，不追加版本流水。
+- 验证：FileDetail visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
+
+
+- RichMarkdown CPUI 视觉切片（沿 [Issue #5248](https://github.com/can4hou6joeng4/boss-harness/issues/5248)）：将智能体 Markdown 排版迁移到独立 `markdown-surface.css` 与 `agent-markdown-surface` marker，统一使用 CPUI foreground、surface、muted、border、accent、focus、space 与 motion 令牌，覆盖标题、引用、列表、行内代码、引文药丸和代码块复制状态的 640px 窄窗与 reduced-motion `0.01ms`；保留外链白名单、`externalTarget`、链接拦截、流式解析、代码复制回执及 plan-card 外层布局契约，不新增 IPC、网络、存储或动态 HTML。
+- 新增 `check_markdown_surface_visual.py`，清理 Markdown 专用旧全局样式并接入 manifest / 技术参考；README 保持稳定事实，不追加版本流水。
+- 验证：MarkdownSurface visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；`npm run typecheck` 与 `npm run build` 因隔离 worktree 未安装依赖而无法执行。
+
+- RightPanel CPUI 视觉切片（沿 [Issue #5192](https://github.com/can4hou6joeng4/boss-harness/issues/5192)）：为项目摘要面板接入独立 `right-panel.css` 与 scoped marker，统一使用 CPUI surface、border、foreground、muted、accent、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留关闭早退、摘要与工具去重、来源展开状态、预览文案、设置 / 变更回调及 `aria-expanded` 契约，不新增 IPC、RPC、网络、存储、定时器或敏感字段。
+- 新增 `check_right_panel_visual.py`（5 项结构、33 项行为），并接入 manifest 与技术参考；README 保持稳定事实，不追加版本流水。
+
+- ToolResultDetails CPUI 视觉切片（沿 [Issue #5203](https://github.com/can4hou6joeng4/boss-harness/issues/5203) / [Draft PR #5204](https://github.com/can4hou6joeng4/boss-harness/pull/5204)）：为结构化工具结果与分段结果详情区增加独立 tool-result-details.css 与 scoped marker，统一使用 CPUI surface、foreground、muted、border、danger、focus、control 与 motion 令牌，覆盖 640px 窄窗、正文滚动、分页操作与 reduced-motion 0.01ms；保留按需分页、整体复制 / 取消、错误脱敏、状态播报及分页 / 复制焦点回执，不新增 IPC、网络、存储或动态 HTML。
+- 新增 check_tool_result_details_visual.py，校验工具结果行为契约、scoped surface、CPUI tokens、窄窗布局、reduced-motion 与危险运行时边界；README 保持稳定事实，不追加版本流水。
+- 验证：ToolResultDetails visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+- SlashCommandList CPUI 视觉切片（沿 [Issue #5235](https://github.com/can4hou6joeng4/boss-harness/issues/5235) / [Draft PR #5245](https://github.com/can4hou6joeng4/boss-harness/pull/5245)）：将快捷指令菜单迁移到独立 slash-command-surface.css 与 scoped marker，统一使用 CPUI surface、foreground、muted、border、accent、space、row 与 motion 令牌，覆盖 640px 窄窗、长描述换行和 reduced-motion 0.01ms；保留过滤结果、listbox/option ARIA、选中滚动、外部关闭、空态播报和 Composer 控制关系，不新增 IPC、网络、存储或命令执行能力。
+- 新增 check_slash_command_visual.py，校验组件行为契约、scoped selector/media、CPUI tokens、窄窗布局、reduced-motion、危险 runtime 与旧样式清理；README 保持稳定事实，不追加版本流水。
+- 验证：SlashCommandList visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+## 0.2.0-rc.1532 - 2026-12-26
+
+
+- RewindOverlay CPUI 视觉切片（沿 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 的 Electron/React scoped surface 路线）：为会话回溯弹窗增加 `rewind-overlay.css` 与 `rewind-overlay-surface` marker，统一使用 CPUI foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本省略、消息列表滚动、按钮换行和 reduced-motion `0.01ms`；保留打开时固定的回溯目标、用户消息回溯点、radio 选择、空态、确认禁用、回调顺序和招聘平台操作不回退边界。
+- 新增 `check_rewind_overlay_visual.py`（58 项结构、10 项行为），覆盖严格 selector/media、CPUI token、危险 runtime、外部资源、硬编码颜色、旧变量、CSS 转义、动效与组件 / 样式 mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：RewindOverlay visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
+
+- QueueInputDialog CPUI 视觉切片（沿 [Issue #5199](https://github.com/can4hou6joeng4/boss-harness/issues/5199) / [Draft PR #5200](https://github.com/can4hou6joeng4/boss-harness/pull/5200)）：为队列「查看完整输入」对话框增加独立 `queue-input.css` 与 `queue-input-surface` scoped marker，统一使用 CPUI surface、background、foreground、muted、warning、success、border、ring、focus、control、space 与 motion 令牌，覆盖窄窗、长文本换行、正文滚动、复制状态和按钮焦点；保留 `ModalSurface`、`returnFocus`、队列状态/暂停说明、纯文本正文、复制禁用与成功/失败播报，不改 IPC、队列状态机或焦点状态机。
+- 新增 `check_queue_input_visual.py`（52 项结构、10 项行为），并同步 `check_queue_view_focus.py` 的 marker 断言；README 保持稳定事实，不追加版本流水。
+- 验证：QueueInput visual、queue_view_focus、QueuePanel/queue dialogs/selection/skill guards、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+- AppToast CPUI 视觉切片（沿 [Issue #5354](https://github.com/can4hou6joeng4/boss-harness/issues/5354) / [Draft PR #5355](https://github.com/can4hou6joeng4/boss-harness/pull/5355)）：为全局错误与重连提示增加独立 `app-toast.css` 与 `app-toast-surface` scoped marker，统一使用 CPUI surface、foreground、muted、border、danger、focus 与 spacing 令牌，覆盖窄窗长错误、操作按钮尺寸、底部安全区和 reduced-motion `0.01ms`。保留 `role="alert"`、错误文本、重连条件与状态处理、关闭清理及既有 DOM 顺序；不新增 IPC、RPC、网络、存储、凭据、Portal 或自动聚焦逻辑。
+- 新增 `check_app_toast_visual.py`（23 项结构、26 项行为），覆盖严格 selector/media、CPUI token、危险 DOM/资源/运行时、旧变量、硬编码颜色、动效和既有回调调用次数；README 保持稳定事实，不追加版本流水。
+- 验证：AppToast visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+- Tooltip CPUI 视觉切片（沿 [Issue #5243](https://github.com/can4hou6joeng4/boss-harness/issues/5243)）：为 Tooltip 触发锚点增加独立 `tooltip-surface.css` 与 `.tooltip-anchor` scoped marker，统一浮层 surface、foreground、border 与 shadow 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。保留 `aria-describedby` 常驻描述节点、视觉浮层 `aria-hidden`、四方向定位、视口钳制、延迟、滚动收起和定时器清理；不新增 IPC、网络、存储、敏感属性或定位行为。
+- 新增 `check_tooltip_visual.py`（18 项结构、7 项行为），严格校验 scoped selector/media、CPUI token、旧定位契约、危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效及 manifest/技术文档接线；README 保持稳定事实，不追加版本流水。
+- 验证：Tooltip visual、check_tooltip_accessibility.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
+
+- RevertConfirmModal CPUI 视觉切片（沿 [Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：为重置示例确认弹窗增加独立 `revert-confirm.css` 与 `revert-confirm-surface` scoped marker，统一使用 CPUI surface、background、accent、border、foreground、muted、warning、ring、focus、control、space 与 motion 令牌；加入图标信息区、分段操作栏、640px 窄窗、长文本换行、内部滚动和 reduced-motion `0.01ms`。保留 `ModalSurface` 标题 / 关闭与焦点语义、`isOpen` 早退、`fileCount = 0`、文件数量与“不修改磁盘”文案、取消 / 重置回调及先确认后关闭顺序。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或敏感字段。
+- 新增 `check_revert_confirm_visual.py`（36 项结构、33 项行为），覆盖精确 selector / media 集合、CPUI token、关键布局声明、旧选择器清理、危险 runtime、敏感属性以及组件、样式和 replica mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：RevertConfirmModal visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+## 0.2.0-rc.1527 - 2026-12-26
+
+- KeyboardShortcutsModal CPUI 视觉切片（沿 [Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：将快捷键弹窗从 `replica.css` 迁移到独立 `keyboard-shortcuts.css`，增加 `keyboard-shortcuts-surface` scoped marker，统一使用 CPUI surface、border、foreground、muted、ring、focus、control、space 与 motion 令牌；分组和键帽改为紧凑卡片层级，覆盖 640px 窄窗、长文本换行、弹窗滚动和 reduced-motion `0.01ms`。保留 `ModalSurface` 标题 / 关闭与焦点语义、`isOpen` 早退、三组快捷键数据、稳定 key、平台修饰键说明、`shortcutKeyLabel` 映射和运行中任务提示。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或敏感字段。
+- 新增 `check_keyboard_shortcuts_visual.py`（30 项结构、26 项行为），覆盖精确 selector / media 集合、CPUI token、关键布局声明、旧样式清理、危险 runtime、敏感属性、组件与样式 mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：KeyboardShortcutsModal visual、check_shortcuts.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+- Notices（模型重试与分支摘要提示）CPUI 视觉切片（沿 [Issue #5217](https://github.com/can4hou6joeng4/boss-harness/issues/5217)）：为 `ModelRetryNotice`、`BranchSummaryMarker` 与 `BranchSummaryJobNotice` 增加 `notice-surface.css` scoped CSS 与 `retry-notice-surface` / `branch-summary-surface` marker，统一使用 CPUI surface、border、foreground、muted、warning、success、danger、accent、focus 与 motion 令牌，覆盖等待 / 恢复 / 失败 / 停止四态、取消摘要按钮、展开正文与 640px 窄窗；移除 `replica.css` 中旧提示条规则。保留 `role="status"` / `role="alert"` / `role="note"` 语义、`aria-live` 播报、`aria-expanded` / `aria-controls` 展开、按需读取、错误脱敏截断、取消 / 关闭回执 ref 与既有焦点契约；不新增 IPC、网络、存储、定时器、凭据或重试写操作。
+- 新增 `check_notice_surface_visual.py`（41 项结构、57 项行为），覆盖精确 selector / media allowlist、CPUI token、旧主题变量、硬编码颜色、CSS 转义、`content/attr`、伪元素、`!important`、外部资源、动效零时长与 reduced-motion 覆盖顺序、危险 runtime 与结构 / 样式 mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：`check_notice_surface_visual.py`、`check_retry_dismiss_focus.py`、`check_branch_summary_focus.py`、`check_branch_summaries.py`、`check_model_retry.py`、`check_local_now.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`npm run typecheck`、`npm run build`、`git diff --check`；候选号不代表已发布。
+
+## 0.2.0-rc.1525 - 2026-12-26
+
+- ContextPanel CPUI 壳层视觉切片（沿 Issue #5236）：为会话上下文弹窗增加 context-panel-surface scoped CSS，统一使用 CPUI surface、border、foreground、muted、warning、focus 与 motion 令牌，覆盖 640px 窄窗、长文本换行、预算 meter / 详情区域和动作焦点环；保留预算读取、自动压缩、摘要计划与取消、工作区说明编辑、状态播报、IPC 和既有焦点回执。不引入 Rust CPUI runtime、网络、存储、定时器或凭据字段。
+- 新增 check_context_panel_visual.py，覆盖精确 scoped selector/media allowlist、CPUI token、危险 runtime、外部资源、硬编码颜色、CSS 转义、content/attr 与伪元素属性内容、敏感字段 ARIA/title/data 属性及样式 mutation；README 保持稳定事实，不追加版本流水。
+- 验证：ContextPanel visual、focus、state、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+- WorkspaceSkills CPUI 视觉切片（沿 [Issue #5170](https://github.com/can4hou6joeng4/boss-harness/issues/5170)）：为「技能与工具」页的技能目录与详情区增加 `workspace-skills-surface` scoped CSS，统一使用 CPUI surface、border、foreground、muted、ring、warning、focus、control 与 space 令牌，覆盖 699px 窄窗单列、详情滚动、长文本换行和列表/动作焦点环；保留技能目录读取、筛选、来源与未加载问题、正文读取、刷新 / 重新读取、使用技能、新建 / 编辑 / 删除入口、焦点回执和既有 IPC/存储边界。不引入 Rust CPUI runtime、网络、定时器或敏感字段。
+- 新增 `check_workspace_skills_visual.py`（32 项结构、4 项行为），覆盖精确 scoped selector/media allowlist、CPUI token、危险 runtime、外部资源、硬编码颜色、未登记变量与样式 mutation；README 保持稳定事实，不追加版本流水。
+- 验证：WorkspaceSkills visual、skill detail / focus / catalog / filter、workspace empty states、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、git diff --check；候选号不代表已发布。
+
+## 0.2.0-rc.1523 - 2026-12-26
+
+- ContextEditDialog CPUI 视觉切片（沿 [Issue #5215](https://github.com/can4hou6joeng4/boss-harness/issues/5215)）：为上下文编辑弹窗增加 `context-edit-surface` scoped CSS，统一使用 CPUI surface、border、foreground、muted、danger、focus、space 与 motion 令牌，覆盖 640px 窄窗、长文本换行和 reduced-motion；保留 `context/edit/read`、`context/edit`、`sourceDigest` 并发校验、未保存草稿恢复、刷新 / stale / 失败状态、关闭确认、按钮禁用、状态播报与焦点回执。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或凭据字段。
+- 新增 `check_context_edit_visual.py`（36 项结构、6 项行为），覆盖精确 selector/media allowlist、CPUI token、危险 runtime、外部资源、硬编码颜色、旧变量、禁用动效和样式 mutation；README 保持稳定事实，不追加版本流水。
+- 验证：ContextEdit visual、context edit / focus / state / drafts、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、git diff --check；隔离 worktree 的 typecheck/build 受缺失 `@types/react-dom` / 依赖安装影响，未将其误报为代码通过。候选号不代表已发布。
+
+## 0.2.0-rc.1522 - 2026-12-26
+
+- ErrorBoundary CPUI 视觉切片（沿 [Issue #5255](https://github.com/can4hou6joeng4/boss-harness/issues/5255)）：为全局与会话区渲染错误边界增加 error-boundary-surface scoped CSS，统一使用 CPUI 令牌、焦点环、640px 窄窗和长文本换行；保留 role=alert / role=status、重试重新挂载、重新加载、复制详情、错误摘要收敛、复制版本和卸载保护。不引入 IPC、网络、存储、遥测或凭据字段。
+- 新增 check_error_boundary_visual.py（13 项结构、15 项行为），覆盖精确 selector/media allowlist、CPUI token、旧变量、危险 runtime、外部资源、硬编码颜色和错误恢复契约；README 保持稳定事实，不追加版本流水。
+- 验证：ErrorBoundary visual、check_error_report.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
+## 0.2.0-rc.1521 - 2026-12-26
+
+- NavigationRail 个人菜单 CPUI 视觉切片（沿 Issue #5360 / Issue #5253）：为个人菜单 Popover 增加 profile-menu-surface scoped CSS，统一使用 CPUI 令牌、头像状态色、焦点环、窄窗上限与 reduced-motion；补充外观 / 帮助入口 aria-expanded 和装饰图标 aria-hidden，保留现有菜单状态、Popover 键盘导航、主题单选、设置 / 快捷键 / 帮助回调与本地工作区信息边界。不引入 Rust CPUI runtime、IPC、网络、存储或凭据字段。
+- 新增 check_profile_menu_visual.py（32 项结构、57 项行为），覆盖 profile marker、ARIA / 回调契约、严格 selector 与 token 作用域、硬编码颜色 / 外部资源 / 危险 runtime / reduced-motion 变异；README 保持稳定事实，不追加版本流水。
+- 验证：Profile menu visual、NavigationRail visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、git diff --check；候选号不代表已发布。
+
+- CPUI reduced-motion 一致性修正（[Issue #5365](https://github.com/can4hou6joeng4/boss-harness/issues/5365)）：将已连接工具、Composer dock notices 与标题栏三个 scoped CSS 的 `prefers-reduced-motion: reduce` 时长从 `0.01s` 统一为契约要求的精确 `0.01ms`，与全局 reduced-motion 基线保持一致；不改变 Electron / IPC / 存储 / 登录边界。
+- 视觉守卫加固：`check_connected_tools_visual.py`、`check_composer_dock_notices_visual.py`、`check_titlebar_visual.py` 保留媒体查询上下文，只接受已登记的媒体条件并拒绝嵌套媒体查询；reduced-motion 规则只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，拒绝 `0.01s` / `0.1s` / `1s` / `0` / `none` 与简写动效；transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后，基础规则拒绝零时长与裸 `0`，并补充对应 mutation 回归。
+- 验证：三个专项 visual guard、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_docs_links.py`、`check_versions.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+- 摘要面板展开语义收口（沿用 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 与 [Draft PR #5284](https://github.com/can4hou6joeng4/boss-harness/pull/5284)）：为“来源”和“查看全部”控制增加共享 `useId()` 详情目标与条件 `aria-controls`，将 Chevron 从全局 `rotate-down` 改为 scoped class；visual guard 增加详情 id、Hook 顺序、条件关联、scoped 旋转及 mutation 回归。保留摘要状态、Popover、回调、焦点、预览与无工具回退行为。
+- 验证：`check_summary_panel_visual.py`（7 项结构、56 项行为）、`check_summary_panel_visit.py`（20 项结构、12 项行为）、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
+
+## 0.2.0-rc.1519 - 2026-12-26
+
+- CPUI-inspired Electron/React 视觉切片（[Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364)）：RightPanel 项目摘要面板、QueuePanel 实时队列外壳与 ApprovalDeadline 分别抽离 scoped CSS 和 visual guard；保留摘要状态 / 回调、队列 live region / data selectors / 批量与焦点契约，以及审批倒计时状态逻辑。导航栏、最近会话、项目侧栏、QuestionCard 与 WorkspaceInstructions 视觉守卫补充精确 selector/media / named-color / runtime 变异检查，导航栏 reduced-motion 调整为 `0.01ms`。未引入 CPUI runtime。
+- 验证：摘要面板 visual（7 structural / 49 behavior）与 visit（20 / 12）、QueuePanel visual（10 / 37）和 live region（15 / 5）、ApprovalDeadline visual（7 / 24）、NavigationRail visual（7 / 65）、RecentSessions（17 / 51）、ProjectSidebar（8 / 44）、QuestionCard（5 / 36）、WorkspaceInstructions（18 / 36），以及 versions、docs links、CI coverage、workflows、CPUI tokens 与 `git diff --check` 已通过。
+- DiffCard CPUI 视觉切片收口：为文件列表展开按钮补充稳定的 `useId()`、`aria-expanded` 与 `aria-controls` 关联，保持查看变更、撤销确认和文件统计行为不变；visual guard 增加展开语义断言与缺失绑定的 mutation 回归。该候选沿用 PR #5284 的 CPUI-inspired Electron/React 迁移边界；本轮 GitHub Issue 创建因本机 CLI 凭据失效未完成，未虚构 Issue 编号。
+- 技术参考同步修正已连接工具、首页 starter prompts、会话空态、工具结果内联、用户气泡、会话 / 工作区状态、DiffCard、资料库页面与资料库网格守卫计数；README 保持稳定事实，不追加版本流水。
+- 验证：`check_diff_card_visual.py`（6 项结构、44 项行为）、`check_versions.py`、`check_docs_links.py`、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过；完整 manifest 的 404 项检查中仅本机被忽略的未跟踪 `models/scripted.py` 触发源码覆盖噪声，干净 Git 树基线通过，其余检查全部通过。候选号不代表已发布。
+
+## 0.2.0-rc.1514 - 2026-12-26
+
+- 用户消息气泡 CPUI 视觉切片（[Issue #5287](https://github.com/can4hou6joeng4/boss-harness/issues/5287)）：为用户消息行增加 `user-message-surface` scoped 样式，采用 CPUI accent、surface、foreground、muted、border、danger、focus 与 motion 令牌；保留消息 id、查找/焦点状态、原文换行与选择、技能 chips、上下文编辑徽标及编辑 / 分支 / 回溯操作契约。visual guard 使用精确 selector allowlist 和真实 JSX runtime mutation 检查。
+- 验证：`check_user_bubble_visual.py`（7 项结构、38 项行为）、搜索与焦点守卫、文档链接、CI 接线、工作流配置、CPUI tokens、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
+
+## 0.2.0-rc.1513 - 2026-12-26
+
+- 项目侧栏视觉守卫加固（[Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175)、[Draft PR #5177](https://github.com/can4hou6joeng4/boss-harness/pull/5177)）：强化精确作用域边界与逗号 / 媒体查询解析，拒绝恶意前缀、通配、外部资源、硬编码颜色、`!important` 和无效动效；不改变侧栏交互。
+- 验证：`check_project_sidebar_visual.py`（8 项结构、19 项行为）、`git diff --check` 已通过。
+
+## 0.2.0-rc.1512 - 2026-12-26
+
+- 最近会话视觉守卫加固（[Issue #5161](https://github.com/can4hou6joeng4/boss-harness/issues/5161)）：补充对 `animation: none`、transition/animation shorthand、`0s` / `0ms` duration 与 delay 的反向检查，不改变页面行为。
+- 验证：`check_recent_sessions_visual.py`（17 项结构、15 项行为）、版本核对与 `git diff --check` 已通过。
+
+## 0.2.0-rc.1511 - 2026-12-26
+
+- 资料库页面视觉守卫加固（[Issue #5274](https://github.com/can4hou6joeng4/boss-harness/issues/5274)）：按完整 CSS 规则解析 selector 与媒体查询，拒绝越界、恶意前缀、逗号外部选择器、通配符、外部资源、硬编码颜色、`!important` 和无效动效；增加对应 mutation matrix，不改变页面行为。
+- 验证：`check_library_page_visual.py`（15 项结构、22 项行为）、ToolResultInline/CPUI tokens、文档链接、CI 接线、工作流配置与 `git diff --check` 已通过。
+
+## 0.2.0-rc.1510 - 2026-12-26
+
+- ToolResultInline 视觉守卫契约修正（[Issue #5316](https://github.com/can4hou6joeng4/boss-harness/issues/5316)、[Draft PR #5319](https://github.com/can4hou6joeng4/boss-harness/pull/5319)）：允许工具块同时带有 `tool-block`、`tool-result-surface` 与 `tool-block-surface` marker，修复 ChatBlocks 接入后误报失败；不改变界面或运行行为。
+- 验证：`check_tool_result_inline_visual.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
+
+## 0.2.0-rc.1509 - 2026-12-26
+
+- 聊天工具块与思考块 CPUI 视觉切片（[Issue #5260](https://github.com/can4hou6joeng4/boss-harness/issues/5260)、[Draft PR #5262](https://github.com/can4hou6joeng4/boss-harness/pull/5262)）：为思考块与工具调用块增加 `thinking-block-surface` / `tool-block-surface` scoped 样式，采用 `--cpui-*` surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `rememberBlock`/`onToggle` 展开记忆、`reveal` 定位、折叠恢复扫描、`ToolTiming`、`ToolResultDetails`、来源/错误/恢复/结果元数据与既有 `tool-result-surface`。守卫拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并对真实 marker 区块执行 CSS/runtime mutation matrix；候选号不代表已发布。
+- 验证：`check_chat_blocks_visual.py`（7 项结构、34 项行为）、MsgToolbar/ScrollBottom/LibraryGrid/RecentSessions 守卫、CPUI tokens、版本/文档/CI 接线、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+
+- 消息快捷工具栏 CPUI 视觉切片（[Issue #5300](https://github.com/can4hou6joeng4/boss-harness/issues/5300)、[Draft PR #5301](https://github.com/can4hou6joeng4/boss-harness/pull/5301)）：为复制、编辑上下文、引用、重试与反馈工具栏增加 `msg-toolbar-surface` scoped 样式和严格 visual guard，采用 `--cpui-*` muted、foreground、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留复制无障碍名与 live region、引用后的输入框焦点回填、重试禁用原因与回调、反馈 `aria-pressed` 和本机持久化提示，以及原有图标按钮 class 契约。守卫拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并通过 CSS/runtime mutation matrix；候选号不代表已发布。
+- CPUI-inspired 设计契约总览：新增 `docs/CPUI_DESIGN_CONTRACT.md` 并接入文档导航，固定 Electron/React/IPC/`WebContentsView` 边界、surface marker、scoped selector、token、ARIA/focus、640px/699px 断点、reduced-motion 与分阶段迁移规则；不引入 Rust CPUI runtime。
+- 验证：`check_msg_toolbar_visual.py`（6 项结构、30 项行为）、`check_tooltip_accessibility.py`、`check_cpui_tokens.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+
+- 回到底部按钮 CPUI 视觉切片（[Issue #5300](https://github.com/can4hou6joeng4/boss-harness/issues/5300)、[Draft PR #5303](https://github.com/can4hou6joeng4/boss-harness/pull/5303)）：为会话区悬浮按钮增加独立 `scroll-bottom-surface` scoped 样式与严格 visual guard，采用 `--cpui-*` surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `showScrollBottom`、`unseenBelow`、`99+` 文案、`title`、`aria-label`、`scrollToBottom` 回调、计数标记与 `.with-browser` 定位契约。守卫拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与零时长动效，并通过 CSS/runtime mutation matrix；候选号不代表已发布。
+- 验证：`check_scroll_bottom_visual.py`（5 项结构、33 项行为）、`check_tooltip_accessibility.py`、CPUI tokens、版本/文档/CI 接线、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+
+- 工具结果内联块 CPUI 视觉切片（[Issue #5316](https://github.com/can4hou6joeng4/boss-harness/issues/5316)、[Draft PR #5319](https://github.com/can4hou6joeng4/boss-harness/pull/5319)）：为会话区工具调用详情增加 `tool-result-surface` scoped 样式与 `tool-result-inline` 结果块 class，移除旧 inline rgba / 主题色样式，采用 `--cpui-*` surface、border、muted、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `toolUse.result` 条件与原文、`ToolResultDetails`、details `onToggle` 展开记忆、来源/错误/恢复元数据、ARIA、查找和焦点行为。新增 `check_tool_result_inline_visual.py` 并接入 manifest 与技术参考，使用严格 selector parser 和 mutation matrix，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s` 动效；候选号不代表已发布。
+- 验证：`check_tool_result_inline_visual.py`（7 项结构、18 项行为）、Composer/ThreadEmpty/Home/dock notices 守卫、归档/队列/审批/停止焦点守卫、CPUI tokens、版本/文档/CI 接线、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
+- 主输入区 Composer CPUI 视觉切片（[Issue #5265](https://github.com/can4hou6joeng4/boss-harness/issues/5265)、[Draft PR #5272](https://github.com/can4hou6joeng4/boss-harness/pull/5272)）：为 `Composer` 增加 `composer-cpui-surface` scoped 样式，采用 `--cpui-*` border、foreground、muted、accent、warning、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `composer-surface`、首页/拖拽动态 class、发送/停止、队列恢复、草稿、附件、技能、Popover、`data-composer-stop`、`data-queue-restore-confirm`、ARIA 与焦点结算。新增 `check_composer_surface_visual.py`，按花括号区块逐 selector 解析并通过 selector、颜色、样式与 runtime mutation matrix，拒绝逗号/前缀/media 越界、通配选择器、危险 DOM、IPC/RPC/网络/存储/定时器、外部资源、硬编码颜色、`!important`、`transition: none` 和零时长动效；候选号不代表已发布。
+- 验证：`check_composer_surface_visual.py`（19 项结构、40 项行为，含 12 项 mutation）、ThreadEmpty/Home/dock notices 视觉守卫、归档/队列/审批/停止焦点守卫、CPUI tokens、版本/文档/CI 接线、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
+- 会话空态与加载态 CPUI 视觉切片（[Issue #5302](https://github.com/can4hou6joeng4/boss-harness/issues/5302)、[Draft PR #5305](https://github.com/can4hou6joeng4/boss-harness/pull/5305)）：为 `ConversationArea` 的加载态与空态增加独立 `thread-empty-surface` scoped 样式，采用 `--cpui-*` muted、foreground、accent、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长；保留 `loadingHistory` 优先分支、运行中隐藏条件、原有文案、图标、DOM、状态与 ARIA 行为。新增 `check_thread_empty_visual.py` 并接入 manifest 与技术参考，使用花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s` 动效；候选号不代表已发布。
+- 验证：`check_thread_empty_visual.py`（8 项结构、8 项行为）、mutation matrix、`check_docs_links.py` 与 `git diff --check` 已通过；主工作树合流后的类型检查、构建与全量 CI 将继续执行。
+- 首页 starter prompts CPUI 视觉切片（[Issue #5173](https://github.com/can4hou6joeng4/boss-harness/issues/5173)、[Draft PR #5174](https://github.com/can4hou6joeng4/boss-harness/pull/5174)）：为四张首页建议卡增加独立 `.home-screen[data-screen-label="新聊天"] .starter-prompts` scoped 样式，采用 `--cpui-*` surface、border、accent、focus 与 motion 令牌，覆盖宽窗四列、1199px 双列、899px 横向紧凑卡片、699px 单列、低高度和 reduced-motion；保留建议顺序、图标、文案、prompt、`key` / `onClick`、草稿替换确认、忙碌保护、三类 `role="alert"` 确认条、ARIA 与焦点回执。新增 `check_home_starter_prompts_visual.py` 并接入 manifest 与技术参考，拒绝越界选择器、危险运行时、外部资源、硬编码颜色、`!important`、`transition: none` 和无效动效；候选号不代表已发布。
+- 验证：`check_home_starter_prompts_visual.py`（8 项结构、9 项行为）、`check_docs_links.py` 与 `git diff --check` 已通过；`npm run typecheck`、`npm run build` 将在主工作树依赖可用时执行。
+- 招聘任务模板 CPUI 视觉切片（[Issue #5157](https://github.com/can4hou6joeng4/boss-harness/issues/5157)）：将技能与工具页的模板卡片抽取为纯展示 `WorkspaceTemplateGrid`，保留 `key`、`defaultPrompt`、草稿回调和现有文案；新增独立 `workspace-template-grid-surface` 样式作用域，使用 `--cpui-*` 令牌、键盘焦点环、窄窗单列、长文本换行和 reduced-motion 规则。
+- 标题栏 CPUI 视觉切片（[Issue #5308](https://github.com/can4hou6joeng4/boss-harness/issues/5308)）：新增 `titlebar-surface` scoped 样式，采用 `--cpui-*` 令牌、按钮状态、`:focus-visible`、640px 窄窗和 reduced-motion 规则；保留窗口拖拽区、交通灯、导航、菜单、复制回执、ARIA、禁用状态与焦点契约。
+- 新增 `check_titlebar_visual.py`，覆盖标题栏样式作用域、窗口控件、复制焦点、危险运行时能力与响应式断点；候选号不代表已发布。
+- 页面样式接线与守卫：为工作区页面补充 scoped surface 样式，清理 `replica.css` 中模板专属旧规则，新增 `check_workspace_template_grid.py`（53 项结构、23 项行为）；候选号不代表已发布。
+- 最近聊天与资料库 CPUI 视觉切片（[Issue #5161](https://github.com/can4hou6joeng4/boss-harness/issues/5161)、[Issue #5274](https://github.com/can4hou6joeng4/boss-harness/issues/5274)、[Issue #5310](https://github.com/can4hou6joeng4/boss-harness/issues/5310)）：为最近聊天页与侧栏会话行增加独立 `recent-sessions-surface` 作用域，为资料库页面、文件网格和来源列表增加独立 surface 样式；统一采用 `--cpui-*` 令牌、`:focus-visible`、窄窗布局和 reduced-motion 近零时长，保留筛选、归档/隐藏入口、文件打开、复制、计数、ARIA 与焦点契约。
+- 新增 `check_recent_sessions_visual.py`、`check_library_page_visual.py` 与 `check_library_grid_visual.py`，拒绝未作用域选择器、通配后代、硬编码颜色、外部资源、危险运行时和零时长动效；候选号不代表已发布。
+- Composer dock notices CPUI 视觉切片（[Issue #5361](https://github.com/can4hou6joeng4/boss-harness/issues/5361)）：为归档提示、审批错误和消息编辑确认增加会话区 scoped surface，统一使用 `--cpui-*` 令牌、焦点可见样式、窄窗换行和减少动效规则；Composer 内部技能与队列提示保持原有作用域，避免共享 `.composer-notice` 选择器误伤。
+- 保留现有 `role="status"` / `role="alert"`、`data-message-edit-confirm`、恢复回调、焦点回退和消息编辑 busy 语义；新增 `check_composer_dock_notices_visual.py`，覆盖样式作用域、无障碍契约、硬编码颜色、外部资源及危险运行时能力。候选号不代表已发布。
+- 工作区常驻说明 CPUI 视觉切片（[Issue #5196](https://github.com/can4hou6joeng4/boss-harness/issues/5196)、[Issue #5197](https://github.com/can4hou6joeng4/boss-harness/issues/5197)）：为技能与工具页的工作区说明增加独立 `workspace-instructions-section` surface，采用 `--cpui-*` 令牌、状态提示、焦点可见样式、640px 窄窗和 reduced-motion 规则；保留说明读取 / 刷新、路径与摘要校验、编辑器草稿、保存状态、ARIA、焦点回执与“不能改变工具权限、审批要求或只读限制”的安全边界。新增 `check_workspace_instructions_visual.py`（18 项结构、17 项行为），并拒绝通配后代、越界选择器、外部 URL、硬编码颜色和无效动效；候选号不代表已发布。
+- 项目侧栏壳层 CPUI 视觉切片（沿 [Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175) / [Draft PR #5177](https://github.com/can4hou6joeng4/boss-harness/pull/5177)）：为 `ProjectSidebar` 增加独立 `project-sidebar-surface` 作用域，覆盖头部、品牌、新聊天、分组、文件夹、项目行、最近入口、底部链接与反馈通知；保留 `<aside>` ARIA、Popover、菜单回调、折叠 / 抽屉行为、焦点回执与会话行既有 surface 边界，补充 699px 窄窗和 reduced-motion 规则。新增 `check_project_sidebar_visual.py`（8 项结构、9 项行为）；候选号不代表已发布。
+
+- 工具目录失败提示收口：工具页常驻警报改用固定的可操作文案，不再把可能包含本机路径或内核上下文的 RPC 原文直接回显；读取失败仍保持失败态并允许手动重试。
+- CPUI 视觉切片继续推进（[Issue #5360](https://github.com/can4hou6joeng4/boss-harness/issues/5360)）：将已连接工具区和导航栏壳层迁移到 Electron/React 内的 scoped surface，统一使用 `--cpui-*` 语义令牌，补充工具卡片与导航栏视觉守卫、焦点可见样式、窄窗布局和减少动效规则；保留工具安全摘要、刷新焦点、导航回调、ARIA、本地存储和技能来源行为，不引入 Rust runtime、IPC、权限或登录流程变化。
+- 守卫强化：CPUI token 禁止带硬编码颜色 fallback 的 `var()`，视觉守卫剥离 TS/CSS 注释后再检查真实契约，工作区空态守卫拒绝恒假组件接线。
+- 验证：`npm run typecheck`、`npm run build`、CPUI / Connected Tools / NavigationRail / 工具目录 / 空态 / inline confirm focus 专项检查、版本与文档检查、CI 接线和离线边界检查均通过；完整 manifest 仅剩本机未跟踪 `models/scripted.py` 导致的源码覆盖基线缺口，其余检查通过。候选号不代表已发布。
+
+## 0.2.0-rc.1493 - 2026-12-24
+
+- CPUI 兼容视觉令牌基线（[Issue #5190](https://github.com/can4hou6joeng4/boss-harness/issues/5190)）：在 `styles/tokens.css` 增加只映射现有变量的 `--cpui-*` surface、density、focus 和 motion 令牌，为 Electron/React scoped CSS 逐步采用 CPUI 设计词汇；不引入 Rust runtime、crate、字体或资源，不改变 DOM、IPC、审批、登录或工具权限行为。
+- 守卫与验证：新增 `scripts/check_cpui_tokens.py`，覆盖双主题 alias、compact 覆盖、尺寸令牌、外部资源、硬编码颜色和 `!important` 反向变异。候选号不代表已发布。
+
 ## 0.2.0-rc.1492 - 2026-12-24
 
-- 导出写入错误按 errno 白名单过滤（[Issue #5084](https://github.com/can4hou6joeng4/boss-harness/issues/5084)）：`apps/desktop/src/main/exportErrors.ts` 的 `sessionExportWriteError` 此前对任意非空字符串 `code` 原样插值进 UI，与文件头注释「主进程不回显路径；只保留 errno」承诺的边界不一致；当前 `code` 通常来自 Node fs 错误 errno，暂无实际泄漏，但若上游（内核 RPC 消息、其他写入路径）传入非预期字符串会不经检查直接进 UI。现新增 `EXPORT_ERROR_CODES` 集合（`ENOSPC`、`EDQUOT`、`EACCES`、`EPERM`、`EROFS`、`EMFILE`、`ENFILE`、`ENOTDIR`、`ENOENT`，与内核 `harness/src/boss_harness/rpc.py` 的 `_OS_ERROR_REASONS` 口径对齐并覆盖 Node fs 常见写入 errno），分支改为仅当 `code` 属于白名单时才插值，白名单外 `code`（含自定义字符串、小写、非字符串）一律走通用文案「无法写入所选文件，请换一个位置重试」；`symlink` / `targetChanged` / 通用兜底分支保持不变。
-- 守卫：`scripts/check_export_write.py` 的 `ERROR_FRAGMENTS` 固定 `EXPORT_ERROR_CODES` 集合定义（含九个 errno 名与 `Set` 构造）、白名单条件分支与通用兜底文案，新增 `ERRORS_DRIVER` 行为检查覆盖 18 种场景（九个白名单 errno 正确插值、未知 `EVIL`、小写 `eacces`、空串、非字符串 `42`、`symlink` / `targetChanged` 消息、`null`、字符串 error、无 `code`），反向断言白名单外 `code` 不得回显到 UI，总项数 62 → 95；`npx tsc --noEmit -p apps/desktop/tsconfig.json` 通过。
-- 验证：`check_export_write.py`（95 项）、`check_export_dialog.py`、`check_quit_close.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `npm ci` 后 `npm run typecheck`；完整 `npm run check`、`npm run build` 与真实 Electron / 招聘平台验收交由本 PR 最新 head 的 GitHub CI 与人工验收。
-- 源码候选更新为 npm `0.2.0-rc.1492` 与 Python `0.2.0rc1492`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+- 导出写入错误按 errno 白名单过滤（[Issue #5084](https://github.com/can4hou6joeng4/boss-harness/issues/5084)）：`apps/desktop/src/main/exportErrors.ts` 的 `sessionExportWriteError` 只对白名单 errno 保留诊断，其余值统一使用通用文案，避免将非预期上下文回显到 UI。
+- 守卫与验证：`scripts/check_export_write.py` 覆盖白名单、未知值、小写和非字符串输入；相关导出、关闭、版本、离线边界、CI 接线、文档链接和类型检查通过。候选号不代表已发布。
 
 ## 0.2.0-rc.1491 - 2026-12-24
 

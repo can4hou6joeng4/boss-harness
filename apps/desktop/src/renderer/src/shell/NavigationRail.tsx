@@ -6,6 +6,8 @@ import type { SettingsSection } from "../components/SettingsDialog";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import "../styles/navigation-menus.css";
+import "../styles/profile-menu.css";
+import "../styles/navigation-rail.css";
 
 export type WorkspacePage = "home" | "recents" | "library" | "skills";
 type Destination = "sidechat" | "recents" | "library" | "cockpit" | "skills";
@@ -239,17 +241,17 @@ export function NavigationRail(props: Props) {
       </div>
       <div className="popover-anchor">
         <button className="rail-avatar" onClick={() => { setProfileView("main"); setMenu(menu === "profile" ? null : "profile"); }} aria-label="打开个人菜单" aria-haspopup="menu" aria-expanded={menu === "profile"} title="本地工作区">BO</button>
-        <Popover open={menu === "profile"} onClose={() => setMenu(null)} side="right" align="right" label="个人菜单" className="profile-menu">
+        <Popover open={menu === "profile"} onClose={() => setMenu(null)} side="right" align="right" label="个人菜单" className="profile-menu profile-menu-surface">
           {profileView === "main" ? <>
-            <div className="profile-menu-identity"><span className="profile-avatar">BO</span><span><strong>本地工作区</strong><small>{props.harnessUp ? "已连接招聘 Harness" : "BOSS Harness"}</small></span></div>
+            <div className="profile-menu-identity"><span className="profile-avatar" aria-hidden="true">BO</span><span><strong>本地工作区</strong><small>{props.harnessUp ? "已连接招聘 Harness" : "BOSS Harness"}</small></span></div>
             <div className="menu-divider" />
             <button onClick={() => openSettings()}><IconSettings />设置<span className="menu-shortcut">{currentShortcutLabel("⌘,")}</span></button>
-            <button onClick={() => { setMenu(null); props.onOpenShortcuts(); }}><span className="menu-text-icon">⌘</span>键盘快捷键<span className="menu-shortcut">{currentShortcutLabel("⌘/")}</span></button>
-            <button data-menu-keep-open aria-haspopup="menu" onClick={() => setProfileView("appearance")}><IconSun />外观<IconChevronRight className="menu-check" /></button>
+            <button onClick={() => { setMenu(null); props.onOpenShortcuts(); }}><span className="menu-text-icon" aria-hidden="true">⌘</span>键盘快捷键<span className="menu-shortcut">{currentShortcutLabel("⌘/")}</span></button>
+            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={false} onClick={() => setProfileView("appearance")}><IconSun />外观<IconChevronRight className="menu-check" /></button>
             <button onClick={openCustomize}><IconSliders />自定导航栏</button>
             <div className="menu-divider" />
-            <button data-menu-keep-open aria-haspopup="menu" onClick={() => setProfileView("help")}><IconHelp />帮助<IconChevronRight className="menu-check" /></button>
-            <button onClick={() => openSettings("about")}><span className="menu-text-icon">ⓘ</span>关于 BOSS Harness</button>
+            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={false} onClick={() => setProfileView("help")}><IconHelp />帮助<IconChevronRight className="menu-check" /></button>
+            <button onClick={() => openSettings("about")}><span className="menu-text-icon" aria-hidden="true">ⓘ</span>关于 BOSS Harness</button>
           </> : profileView === "appearance" ? <>
             <button className="menu-back" data-menu-keep-open onClick={() => setProfileView("main")}><IconChevronRight className="rotate-back" />外观</button><div className="menu-divider" />
             <button role="menuitemradio" aria-checked={!props.isDark} onClick={() => { if (props.isDark) props.onToggleTheme(); setMenu(null); }}><IconSun />浅色{!props.isDark && <IconCheck className="menu-check" />}</button>
@@ -258,7 +260,7 @@ export function NavigationRail(props: Props) {
           </> : <>
             <button className="menu-back" data-menu-keep-open onClick={() => setProfileView("main")}><IconChevronRight className="rotate-back" />帮助</button><div className="menu-divider" />
             <button onClick={() => { setMenu(null); setHelp(true); }}><IconHelp />使用说明</button>
-            <button onClick={() => { setMenu(null); props.onOpenShortcuts(); }}><span className="menu-text-icon">⌘</span>键盘快捷键</button>
+            <button onClick={() => { setMenu(null); props.onOpenShortcuts(); }}><span className="menu-text-icon" aria-hidden="true">⌘</span>键盘快捷键</button>
             <button onClick={() => openSettings("connections")}><IconSettings />检查模型与连接</button>
           </>}
         </Popover>

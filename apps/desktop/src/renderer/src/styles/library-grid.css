@@ -1,0 +1,61 @@
+.library-grid-surface.library-grid > button {
+  border-color: var(--cpui-border);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
+}
+
+.library-grid-surface.library-grid > button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-ring) 6%, var(--cpui-surface));
+  transform: translateY(-1px);
+}
+
+.library-grid-surface.library-grid > button:focus-visible,
+.library-grid-surface.library-source-list > li:focus-within {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.library-grid-surface.library-grid > button .library-file-preview {
+  background: color-mix(in srgb, var(--cpui-background) 72%, var(--cpui-surface));
+  color: var(--cpui-muted);
+}
+
+.library-grid-surface.library-grid > button small,
+.library-grid-surface.library-source-list > li small {
+  color: var(--cpui-muted);
+}
+
+.library-grid-surface.library-source-list > li {
+  border-color: var(--cpui-border);
+  color: var(--cpui-muted);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.library-grid-surface.library-source-list > li:focus-within {
+  border-color: var(--cpui-ring);
+}
+
+.library-grid-surface.library-source-list > li code {
+  color: var(--cpui-foreground);
+}
+
+.library-grid-surface.library-source-list > li .library-copy-note {
+  color: var(--cpui-success);
+  font-size: 11px;
+  font-style: normal;
+}
+
+@media (max-width: 640px) {
+  .library-grid-surface.library-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-grid-surface.library-grid > button,
+  .library-grid-surface.library-source-list > li {
+    transition-duration: 0.01ms;
+  }
+}
+

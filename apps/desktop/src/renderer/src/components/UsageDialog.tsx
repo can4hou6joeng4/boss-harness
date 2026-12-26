@@ -11,6 +11,7 @@ import { compactionLabel, compactionTitle } from "../shell/queueCompaction";
 import { turnTimingLabel } from "../data/turnTiming";
 import { shouldFocusUsageRefresh } from "../data/usageRefreshFocus";
 import "../styles/context-panel.css";
+import "../styles/usage-dialog.css";
 
 const DASH = "—";
 const number = formatCount;
@@ -88,7 +89,7 @@ export function UsageDialog({ isOpen, onClose, state, messages, target, branchVi
     if (next !== state.view) onViewChange(next);
     viewGroup.current?.querySelector<HTMLButtonElement>(`[data-usage-view="${next}"]`)?.focus();
   };
-  return <ModalSurface title="会话用量" onClose={onClose} className="context-panel usage-dialog">
+  return <ModalSurface title="会话用量" onClose={onClose} className="context-panel usage-dialog usage-dialog-surface">
     <div className="context-panel-body" ref={bodyRef}>
       <div className="context-panel-owner" data-usage-owner={target.threadId}><strong>{target.title || "当前会话"}</strong><code>{target.threadId}</code></div>
       <p className="context-panel-note">用量目标在打开此窗口时确定；即使其他会话的通知切换了背景会话，这里仍显示上面这条会话的用量。</p>

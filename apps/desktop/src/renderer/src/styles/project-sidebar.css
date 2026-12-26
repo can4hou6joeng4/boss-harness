@@ -1,0 +1,247 @@
+/* CPUI-inspired shell styling; ProjectSidebar owns behavior and state. */
+.project-sidebar-surface {
+  background: var(--cpui-background);
+  border-right-color: var(--cpui-border);
+  padding-inline: var(--cpui-space-2);
+  transition: width var(--cpui-motion-normal), border-color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .project-sidebar-header {
+  min-height: var(--cpui-control-height-lg);
+  padding: var(--cpui-space-3) var(--cpui-space-1) var(--cpui-space-2) var(--cpui-space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--cpui-border) 72%, transparent);
+}
+
+.project-sidebar-surface .workspace-brand {
+  min-height: var(--cpui-control-height-md);
+  gap: var(--cpui-space-2);
+  padding: 0 var(--cpui-space-1);
+  border-radius: var(--radius-md);
+  color: var(--cpui-foreground);
+  font-size: 15px;
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .workspace-brand:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.project-sidebar-surface .workspace-brand:focus-visible,
+.project-sidebar-surface .sidebar-header-actions .titlebar-btn:focus-visible,
+.project-sidebar-surface .sidebar-new-chat:focus-visible,
+.project-sidebar-surface .sidebar-folder:focus-visible,
+.project-sidebar-surface .sidebar-recents:focus-visible,
+.project-sidebar-surface .sidebar-footer-link:focus-visible,
+.project-sidebar-surface .empty-folder-action:focus-visible,
+.project-sidebar-surface .sidebar-section-heading h2:focus-visible,
+.project-sidebar-surface .sidebar-archived-section h2:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.project-sidebar-surface .workspace-brand svg {
+  color: var(--cpui-muted);
+}
+
+.project-sidebar-surface .sidebar-header-actions {
+  gap: var(--cpui-space-1);
+}
+
+.project-sidebar-surface .sidebar-header-actions .titlebar-btn {
+  width: var(--cpui-control-height-md);
+  height: var(--cpui-control-height-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--cpui-muted);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .sidebar-header-actions .titlebar-btn:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar-surface .sidebar-new-chat {
+  min-height: var(--cpui-control-height-lg);
+  gap: var(--cpui-space-3);
+  margin: var(--cpui-space-3) var(--cpui-space-1) var(--cpui-space-4);
+  padding: 0 var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-ring) 35%, var(--cpui-border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-ring) 10%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .sidebar-new-chat:hover {
+  border-color: color-mix(in srgb, var(--cpui-ring) 60%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 16%, var(--cpui-surface));
+}
+
+.project-sidebar-surface .sidebar-new-chat:active {
+  transform: translateY(1px);
+}
+
+.project-sidebar-surface .sidebar-new-chat kbd {
+  padding: 1px var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--cpui-background) 70%, transparent);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+.project-sidebar-surface .sidebar-scroll {
+  margin-inline: calc(-1 * var(--cpui-space-1));
+  padding: 0 var(--cpui-space-1) var(--cpui-space-4);
+}
+
+.project-sidebar-surface .sidebar-section {
+  margin-bottom: var(--cpui-space-5);
+}
+
+.project-sidebar-surface .sidebar-section h2 {
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+.project-sidebar-surface .sidebar-attention-section h2 {
+  color: var(--cpui-warning);
+}
+
+.project-sidebar-surface .sidebar-section-heading {
+  margin-bottom: var(--cpui-space-2);
+  padding-right: var(--cpui-space-1);
+}
+
+.project-sidebar-surface .sidebar-section-heading .titlebar-btn {
+  width: var(--cpui-control-height-sm);
+  height: var(--cpui-control-height-sm);
+  border-radius: var(--radius-sm);
+}
+
+.project-sidebar-surface .sidebar-project-row {
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .sidebar-project-row:hover,
+.project-sidebar-surface .sidebar-project-row:focus-within {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+}
+
+.project-sidebar-surface .sidebar-folder {
+  min-height: var(--cpui-row-height);
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-2);
+  border-radius: var(--radius-lg);
+  color: var(--cpui-muted);
+  transition: color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .sidebar-folder:hover {
+  background: transparent;
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar-surface .folder-chevron,
+.project-sidebar-surface .folder-count {
+  color: var(--cpui-muted);
+}
+
+.project-sidebar-surface .sidebar-session-list {
+  padding: var(--cpui-space-1) 0 var(--cpui-space-2) var(--cpui-space-4);
+}
+
+.project-sidebar-surface .sidebar-recents {
+  min-height: var(--cpui-control-height-sm);
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-2) var(--cpui-space-3);
+  padding: 0 var(--cpui-space-1);
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  transition: color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .sidebar-recents:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar-surface .empty-folder-note {
+  margin: var(--cpui-space-2) var(--cpui-space-3) var(--cpui-space-3) var(--cpui-space-6);
+  color: var(--cpui-muted);
+  line-height: 1.5;
+}
+
+.project-sidebar-surface .empty-folder-action {
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar-surface .empty-folder-action:hover {
+  color: var(--cpui-ring);
+}
+
+.project-sidebar-surface .sidebar-footer-link {
+  min-height: var(--cpui-control-height-md);
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-1) var(--cpui-space-1) var(--cpui-space-2);
+  padding: 0 var(--cpui-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  color: var(--cpui-muted);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .sidebar-footer-link:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar-surface .sidebar-feedback {
+  right: var(--cpui-space-3);
+  bottom: var(--cpui-space-3);
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: var(--cpui-surface);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--cpui-scrim) 16%, transparent);
+  color: var(--cpui-foreground);
+}
+
+@media (max-width: 699px) {
+  .project-sidebar-surface {
+    width: 248px;
+    border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+    box-shadow: 12px 0 28px color-mix(in srgb, var(--cpui-scrim) 20%, transparent);
+  }
+
+  .project-sidebar-surface .project-sidebar-header {
+    padding-inline: var(--cpui-space-2);
+  }
+
+  .project-sidebar-surface .sidebar-new-chat {
+    margin-inline: var(--cpui-space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-sidebar-surface,
+  .project-sidebar-surface .workspace-brand,
+  .project-sidebar-surface .sidebar-header-actions .titlebar-btn,
+  .project-sidebar-surface .sidebar-new-chat,
+  .project-sidebar-surface .sidebar-project-row,
+  .project-sidebar-surface .sidebar-folder,
+  .project-sidebar-surface .sidebar-recents,
+  .project-sidebar-surface .sidebar-footer-link {
+    transition-duration: 0.01ms;
+  }
+}

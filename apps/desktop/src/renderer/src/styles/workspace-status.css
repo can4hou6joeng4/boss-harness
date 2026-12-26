@@ -1,0 +1,42 @@
+.workspace-status-surface {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+  margin-top: var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.workspace-status-surface > .status-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--cpui-success);
+}
+
+.workspace-status-surface > .status-dot.preview {
+  background: var(--cpui-muted);
+}
+
+.workspace-status-surface > .status-divider {
+  margin-inline: var(--cpui-space-1);
+  color: var(--cpui-border);
+}
+
+@media (max-width: 699px) {
+  .workspace-status-surface {
+    gap: var(--cpui-space-1) var(--cpui-space-2);
+    line-height: 1.7;
+    padding-inline: var(--cpui-space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-status-surface {
+    transition-duration: 0.01ms;
+  }
+}

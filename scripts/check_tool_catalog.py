@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""核对工具目录条目与重名校验。
+"""核对工具目录摘要条目与重名校验。
 
-`toolCatalog.ts` 校验 `tool/list` 的条目，并检查同一清单内的工具名是否唯一。
-这里静态核对模块契约，并用 Node 直接加载真实模块，覆盖对象形状、名称上限、
-描述与布尔标记、输入模式浅拷贝、可选字节预算与执行模式、多余字段忽略及重名判定。
+`toolCatalog.ts` 把 `tool/list` 的协议条目收敛为渲染所需的 `ToolSummary`，
+并检查同一清单内的工具名是否唯一。这里静态核对模块契约，并用 Node 直接加载
+真实模块，覆盖对象形状、名称模式、描述清洗、布尔标记、可选输入模式存在性、
+执行模式、清单上限及重名判定。
 """
 
 from __future__ import annotations
@@ -18,47 +19,49 @@ TARGET = "apps/desktop/src/renderer/src/data/toolCatalog.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 FRAGMENTS = (
-    'import type { ToolDescriptor } from "@boss-harness/protocol";',
-    "const ID_LIMIT = 200;",
-    "function text(value: unknown, limit: number): value is string {",
-    'return typeof value === "string" && value.length > 0 && value.length <= limit;',
-    " * 「技能与工具」页直接渲染 `name`、`description` 与 `readOnly`，并以 `name`",
-    " * 抛错并落入应用级错误边界，缺名或重名让清单行共用 key、操作指错工具。",
-    "export function toolDescriptorOf(value: unknown): ToolDescriptor | null {",
+    "export interface ToolSummary {",
+    "name: string;",
+    "description: string;",
+    "readOnly: boolean;",
+    "requiresApproval: boolean;",
+    'executionMode?: "sequential" | "parallel";',
+    "export type ToolCatalogSummary = ToolSummary;",
+    "const MAX_TOOL_COUNT = 256;",
+    "const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;",
+    "function safeDescription(value: unknown): string | null {",
+    "export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolSummary | null {",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
-    "if (!text(raw.name, ID_LIMIT)) return null;",
-    'if (typeof raw.description !== "string") return null;',
+    'if (typeof raw.name !== "string" || !ID_PATTERN.test(raw.name)) return null;',
+    "const description = safeDescription(raw.description);",
+    "if (description === null) return null;",
+    'return points.length > 600 ? `${points.slice(0, 600).join("")}…` : cleaned;',
     'if (typeof raw.readOnly !== "boolean" || typeof raw.requiresApproval !== "boolean") return null;',
-    'if (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema)) return null;',
-    "if (!Number.isSafeInteger(raw.maxModelResultBytes) || (raw.maxModelResultBytes as number) < 0) return null;",
+    'const hasInputSchema = Object.prototype.hasOwnProperty.call(raw, "inputSchema");',
+    "if (requireInputSchema && !hasInputSchema) return null;",
+    'if (hasInputSchema && (!raw.inputSchema || typeof raw.inputSchema !== "object" || Array.isArray(raw.inputSchema))) return null;',
+    "if (raw.maxModelResultBytes !== undefined && (!Number.isSafeInteger(raw.maxModelResultBytes) || (raw.maxModelResultBytes as number) < 0)) return null;",
     'const executionMode = raw.executionMode === "sequential" || raw.executionMode === "parallel" ? raw.executionMode : undefined;',
     "if (raw.executionMode !== undefined && executionMode === undefined) return null;",
-    "inputSchema: { ...(raw.inputSchema as Record<string, unknown>) },",
-    "...(maxModelResultBytes !== undefined ? { maxModelResultBytes } : {}),",
-    "...(executionMode ? { executionMode } : {}),",
-    "/** 同一清单内的重复工具名会让 React key 冲突，行与权限标记无法区分。 */",
+    "return { name: raw.name, description, readOnly: raw.readOnly, requiresApproval: raw.requiresApproval, ...(executionMode ? { executionMode } : {}) };",
+    "export function toolListWithinLimit(value: unknown): value is unknown[] {",
+    "return Array.isArray(value) && value.length <= MAX_TOOL_COUNT;",
     "export function uniqueToolNames(items: { name: string }[]): boolean {",
     "return new Set(items.map(item => item.name)).size === items.length;",
 )
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { toolDescriptorOf, uniqueToolNames } = await import(pathToFileURL(process.argv[1]).href);
-const shape = descriptor => descriptor === null ? null : {
-  name: descriptor.name,
-  descriptionLength: descriptor.description.length,
-  readOnly: descriptor.readOnly,
-  requiresApproval: descriptor.requiresApproval,
-  schemaKeys: Object.keys(descriptor.inputSchema),
-  hasMax: "maxModelResultBytes" in descriptor,
-  max: descriptor.maxModelResultBytes ?? null,
-  executionMode: descriptor.executionMode ?? null,
-  keys: Object.keys(descriptor).sort(),
+const { toolSummaryOf, toolListWithinLimit, uniqueToolNames } = await import(pathToFileURL(process.argv[1]).href);
+const shape = summary => summary === null ? null : {
+  name: summary.name,
+  descriptionLength: summary.description.length,
+  readOnly: summary.readOnly,
+  requiresApproval: summary.requiresApproval,
+  executionMode: summary.executionMode ?? null,
+  keys: Object.keys(summary).sort(),
 };
-const schema = { type: "object" };
-const valid = { name: "boss_hr_greet", description: "打招呼", readOnly: false, requiresApproval: true, inputSchema: schema };
-const copied = toolDescriptorOf(valid);
-const attempt = value => shape(toolDescriptorOf(value));
+const valid = { name: "boss_hr_greet", description: "打招呼", readOnly: false, requiresApproval: true, inputSchema: { type: "object" } };
+const attempt = (value, requireInputSchema = false) => shape(toolSummaryOf(value, requireInputSchema));
 const result = {
   descriptors: [
     attempt(null),
@@ -66,15 +69,20 @@ const result = {
     attempt("tool"),
     attempt(valid),
     attempt({ ...valid, name: "" }),
-    attempt({ ...valid, name: "x".repeat(200) }),
-    attempt({ ...valid, name: "x".repeat(201) }),
+    attempt({ ...valid, name: "x".repeat(64) }),
+    attempt({ ...valid, name: "x".repeat(65) }),
+    attempt({ ...valid, name: "has space" }),
+    attempt({ ...valid, name: "has.dot" }),
     attempt({ ...valid, name: 42 }),
     attempt({ ...valid, description: 42 }),
     attempt({ ...valid, description: "" }),
+    attempt({ ...valid, description: "  " }),
+    attempt({ ...valid, description: "x".repeat(700) }),
     attempt({ ...valid, readOnly: undefined }),
     attempt({ ...valid, requiresApproval: "yes" }),
-    attempt({ ...valid, inputSchema: undefined }),
+    attempt({ ...valid, inputSchema: undefined }, true),
     attempt({ ...valid, inputSchema: [] }),
+    attempt({ ...valid, inputSchema: undefined }, false),
     attempt({ ...valid, maxModelResultBytes: undefined }),
     attempt({ ...valid, maxModelResultBytes: 0 }),
     attempt({ ...valid, maxModelResultBytes: -1 }),
@@ -86,9 +94,12 @@ const result = {
     attempt({ ...valid, executionMode: undefined }),
     attempt({ ...valid, extra: true }),
   ],
-  copy: [
-    copied !== null && copied.inputSchema !== schema,
-    copied !== null && copied.inputSchema !== schema && copied.inputSchema.type === "object",
+  limits: [
+    toolListWithinLimit([]),
+    toolListWithinLimit(Array.from({ length: 256 }, (_, i) => ({ name: `t${i}` }))),
+    toolListWithinLimit(Array.from({ length: 257 }, (_, i) => ({ name: `t${i}` }))),
+    toolListWithinLimit("not an array"),
+    toolListWithinLimit(null),
   ],
   unique: [
     uniqueToolNames([]),
@@ -104,8 +115,8 @@ process.stdout.write(JSON.stringify(result));
 
 BASE = {
     "name": "boss_hr_greet", "descriptionLength": 3, "readOnly": False, "requiresApproval": True,
-    "schemaKeys": ["type"], "hasMax": False, "max": None, "executionMode": None,
-    "keys": ["description", "inputSchema", "name", "readOnly", "requiresApproval"],
+    "executionMode": None,
+    "keys": ["description", "name", "readOnly", "requiresApproval"],
 }
 
 
@@ -116,34 +127,39 @@ def _base(**overrides):
 
 
 EXPECTED_DESCRIPTORS = (
-    None,
-    None,
-    None,
-    _base(),
-    None,
-    _base(name="x" * 200),
-    None,
-    None,
-    None,
-    _base(descriptionLength=0),
-    None,
-    None,
-    None,
-    None,
-    _base(),
-    _base(hasMax=True, max=0, keys=["description", "inputSchema", "maxModelResultBytes", "name", "readOnly", "requiresApproval"]),
-    None,
-    None,
-    None,
-    _base(executionMode="sequential", keys=["description", "executionMode", "inputSchema", "name", "readOnly", "requiresApproval"]),
-    _base(executionMode="parallel", keys=["description", "executionMode", "inputSchema", "name", "readOnly", "requiresApproval"]),
-    None,
-    _base(),
-    _base(),
+    None,                                          # 1: null
+    None,                                          # 2: []
+    None,                                          # 3: "tool"
+    _base(),                                       # 4: valid
+    None,                                          # 5: name: ""
+    _base(name="x" * 64),                          # 6: name: "x"*64
+    None,                                          # 7: name: "x"*65
+    None,                                          # 8: name: "has space"
+    None,                                          # 9: name: "has.dot"
+    None,                                          # 10: name: 42
+    None,                                          # 11: description: 42
+    _base(descriptionLength=0),                    # 12: description: ""
+    _base(descriptionLength=0),                    # 13: description: "  "
+    _base(descriptionLength=601),                  # 14: description: "x"*700
+    None,                                          # 15: readOnly: undefined
+    None,                                          # 16: requiresApproval: "yes"
+    None,                                          # 17: inputSchema: undefined, requireInputSchema=true
+    None,                                          # 18: inputSchema: []
+    None,                                          # 19: inputSchema: undefined, requireInputSchema=false
+    _base(),                                       # 20: maxModelResultBytes: undefined
+    _base(),                                       # 21: maxModelResultBytes: 0
+    None,                                          # 22: maxModelResultBytes: -1
+    None,                                          # 23: maxModelResultBytes: 1.5
+    None,                                          # 24: maxModelResultBytes: "10"
+    _base(executionMode="sequential", keys=["description", "executionMode", "name", "readOnly", "requiresApproval"]),  # 25
+    _base(executionMode="parallel", keys=["description", "executionMode", "name", "readOnly", "requiresApproval"]),    # 26
+    None,                                          # 27: executionMode: "batch"
+    _base(),                                       # 28: executionMode: undefined
+    _base(),                                       # 29: extra: true
 )
-EXPECTED_COPY = (True, True)
+EXPECTED_LIMITS = (True, True, False, False, False)
 EXPECTED_UNIQUE = (True, True, False, False, True, False)
-LABELS = {"descriptors": "条目", "copy": "模式副本", "unique": "重名"}
+LABELS = {"descriptors": "条目", "limits": "清单上限", "unique": "重名"}
 
 
 def _read(relative: str) -> str:
@@ -194,7 +210,7 @@ def _compare(actual: list, expected: tuple, label: str) -> int:
 
 def _compare_all(payload: dict) -> int:
     return (_compare(payload["descriptors"], EXPECTED_DESCRIPTORS, LABELS["descriptors"])
-            + _compare(payload["copy"], EXPECTED_COPY, LABELS["copy"])
+            + _compare(payload["limits"], EXPECTED_LIMITS, LABELS["limits"])
             + _compare(payload["unique"], EXPECTED_UNIQUE, LABELS["unique"]))
 
 
@@ -206,8 +222,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_tool_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog.py")
-    if "共 21 项结构、32 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 21 项结构、32 项行为")
+    if "共 28 项结构、40 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 28 项结构、40 项行为")
     return 2
 
 

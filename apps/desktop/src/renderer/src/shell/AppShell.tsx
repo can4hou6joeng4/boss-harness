@@ -36,7 +36,7 @@ import { booleanPreference, projectFolders, stringList, stringRecord } from "../
 import { codePointLength } from "@boss-harness/shared";
 import { MAX_ALIAS_LENGTH, planAliasMigrations } from "../data/aliasMigration";
 import { PROJECT_NAME_MAX_LENGTH, projectNameTooLong } from "../data/projectName";
-import { type ModelDescriptor, type SkillDescriptor, type ToolDescriptor } from "@boss-harness/protocol";
+import { type ModelDescriptor, type SkillDescriptor } from "@boss-harness/protocol";
 import { createComposerDraft, withDraftText, type ComposerDraft, type UpdateComposerDraft, type ComposerSend } from "../data/composerDraft";
 import { homeDraftHasContent, templateFillIntent, withHomeDraftSkill } from "../data/homeDraftFill";
 import { createdSession, sessionStartSendOutcome, type SessionStartOutcome } from "../data/sessionStart";
@@ -48,6 +48,7 @@ import { exportMarkdown } from "../data/exportMarkdown";
 import type { QueueItem } from "@boss-harness/protocol";
 import type { QueueRefreshResult } from "../data/queueRefresh";
 import { harnessErrorText, listPendingApprovals, listSkills, listTools, type SkillCatalogState, type ToolCatalogState, type ApprovalDelivery, type ApprovalOutcome } from "../data/harnessBridge";
+import type { ToolSummary } from "../data/toolCatalog";
 import type { SkillProblem } from "@boss-harness/protocol";
 import type { SessionReasoningControl } from "../data/useSessionReasoning";
 import type { ModelRetryStatus } from "../data/modelRetry";
@@ -387,7 +388,7 @@ export function AppShell(props: AppShellProps) {
   // 工作区模板等待用户确认替换的首页草稿；首页渲染确认条，写入或取消后清空。
   const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
   const [pendingNewTask, setPendingNewTask] = useState<{ projectId: string; draft: ComposerDraft } | null>(null);
-  const [tools, setTools] = useState<ToolDescriptor[]>([]);
+  const [tools, setTools] = useState<ToolSummary[]>([]);
   const [toolCatalogState, setToolCatalogState] = useState<ToolCatalogState>("unavailable");
   const [toolCatalogError, setToolCatalogError] = useState("");
   const [skills, setSkills] = useState<SkillDescriptor[]>([]);
@@ -815,7 +816,9 @@ export function AppShell(props: AppShellProps) {
       // 读取失败不能显示成「没有工具」：旧清单作废，但状态要如实标为失败。
       if (!current) return;
       setTools([]);
-      setToolCatalogError(harnessErrorText(cause));
+      // 工具目录错误可能包含本机路径或内核上下文；常驻警报只给出可操作的通用文案。
+      void cause;
+      setToolCatalogError("请稍后重试");
       setToolCatalogState("error");
     });
     return () => { current = false; };

@@ -15,6 +15,7 @@ import { shouldRefreshOnVisibility } from "../data/visibilityRefresh";
 import { sessionRows } from "../data/sessionRows";
 import { createSingleFlightReload } from "../data/singleFlightReload";
 import type { ProjectFolder, SessionItem } from "../data/mockData";
+import "../styles/notifications-dialog.css";
 
 type PendingState =
   | { status: "loading" }
@@ -190,7 +191,7 @@ export function NotificationsDialog({ folders, preview = false, refreshToken, on
     : new Map<string, { session: SessionItem; project: string }>();
 
   return (
-    <ModalSurface title="通知" onClose={onClose}>
+    <ModalSurface title="通知" onClose={onClose} className="notifications-dialog notifications-surface">
       {!preview && <span className="visually-hidden" role="status">
         {state.status === "ready" ? pendingAnnouncement(state.approvals.length, state.total, state.truncated) : ""}
       </span>}

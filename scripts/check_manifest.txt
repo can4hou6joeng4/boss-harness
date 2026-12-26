@@ -226,6 +226,7 @@ Verify release docs  scripts/check_release_docs.py
 Verify motion preferences  scripts/check_motion_preferences.py
 Verify setup guide  scripts/check_setup_guide.py
 Verify workspace empty states  scripts/check_workspace_empty_states.py
+Verify workspace template grid  scripts/check_workspace_template_grid.py
 Verify archived composer notice  scripts/check_archived_notice.py
 Verify focus visibility  scripts/check_focus_visibility.py
 Verify shortcuts  scripts/check_shortcuts.py
@@ -264,6 +265,8 @@ Verify session reasoning  scripts/check_session_reasoning.py
 Verify thread usage  scripts/check_thread_usage.py
 Verify library files  scripts/check_library_files.py
 Verify library visit  scripts/check_library_visit.py
+Verify library page visual  scripts/check_library_page_visual.py
+Verify library grid visual  scripts/check_library_grid_visual.py
 Verify summary panel visit  scripts/check_summary_panel_visit.py
 Verify diff review target  scripts/check_diff_review_target.py
 Verify llms.txt  scripts/check_llms_txt.py
@@ -375,3 +378,50 @@ Verify search preferences  scripts/check_search_preferences.py
 Verify platform login panel  scripts/check_platform_login.py
 Verify issue forms  scripts/check_issue_forms.py
 Verify status page stability  scripts/check_status_stability.py
+Verify CPUI tokens  scripts/check_cpui_tokens.py
+Verify connected tools visual  scripts/check_connected_tools_visual.py
+Verify NavigationRail visual contract  scripts/check_navigation_rail_visual.py
+Verify Profile menu visual contract  scripts/check_profile_menu_visual.py
+Verify ErrorBoundary visual contract  scripts/check_error_boundary_visual.py
+Verify ContextEditDialog visual contract  scripts/check_context_edit_visual.py
+Verify WorkspaceSkills visual contract  scripts/check_workspace_skills_visual.py
+Verify Composer dock notices visual  scripts/check_composer_dock_notices_visual.py
+Verify recent sessions visual  scripts/check_recent_sessions_visual.py
+Verify TitleBar visual contract  scripts/check_titlebar_visual.py
+Verify WorkspaceInstructions visual contract  scripts/check_workspace_instructions_visual.py
+Verify ProjectSidebar visual contract  scripts/check_project_sidebar_visual.py
+Verify Home starter prompts visual contract  scripts/check_home_starter_prompts_visual.py
+Verify HomeView visual contract  scripts/check_home_visual.py
+Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py
+Verify Composer visual contract  scripts/check_composer_surface_visual.py
+Verify ToolResultInline visual contract  scripts/check_tool_result_inline_visual.py
+Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py
+Verify MsgToolbar visual contract  scripts/check_msg_toolbar_visual.py
+Verify ChatBlocks visual contract  scripts/check_chat_blocks_visual.py
+Verify UserBubble visual contract  scripts/check_user_bubble_visual.py
+Verify ThreadStatus visual contract  scripts/check_thread_status_visual.py
+Verify Workspace status visual contract  scripts/check_workspace_status_visual.py
+Verify Approval deadline visual contract  scripts/check_approval_deadline_visual.py
+Verify DiffCard visual contract  scripts/check_diff_card_visual.py
+Verify QuestionCard visual contract  scripts/check_question_card_visual.py
+Verify SummaryPanel visual contract  scripts/check_summary_panel_visual.py
+Verify QueuePanel visual contract  scripts/check_queue_panel_visual.py
+Verify ContextPanel visual contract  scripts/check_context_panel_visual.py
+Verify KeyboardShortcutsModal visual contract  scripts/check_keyboard_shortcuts_visual.py
+Verify Notice surface visual contract  scripts/check_notice_surface_visual.py
+Verify RevertConfirmModal visual contract  scripts/check_revert_confirm_visual.py
+Verify Tooltip visual contract  scripts/check_tooltip_visual.py
+Verify AppToast visual contract  scripts/check_app_toast_visual.py
+Verify QueueInputDialog visual contract  scripts/check_queue_input_visual.py
+Verify RewindOverlay visual contract  scripts/check_rewind_overlay_visual.py
+Verify SlashCommandList visual contract  scripts/check_slash_command_visual.py
+Verify ToolResultDetails visual contract  scripts/check_tool_result_details_visual.py
+Verify MarkdownSurface visual contract  scripts/check_markdown_surface_visual.py
+Verify RightPanel visual contract  scripts/check_right_panel_visual.py
+Verify FileDetail visual contract  scripts/check_file_detail_visual.py
+Verify SearchDialog visual contract  scripts/check_search_dialog_visual.py
+Verify ThreadSub visual contract  scripts/check_thread_sub_visual.py
+Verify Cockpit visual contract  scripts/check_cockpit_visual.py
+Verify NotificationsDialog visual contract  scripts/check_notifications_dialog_visual.py
+Verify UsageDialog visual contract  scripts/check_usage_dialog_visual.py
+Verify DiffReview visual contract  scripts/check_diff_review_visual.py

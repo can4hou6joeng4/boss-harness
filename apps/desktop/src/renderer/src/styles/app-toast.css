@@ -1,0 +1,71 @@
+.app-toast-surface {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--cpui-space-6) + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 1200;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(560px, calc(100vw - var(--cpui-space-6) - var(--cpui-space-6)));
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-4);
+  padding: var(--cpui-space-3) var(--cpui-space-4);
+  border: 1px solid color-mix(in srgb, var(--cpui-danger) 42%, var(--cpui-border));
+  border-radius: var(--radius-lg);
+  background: var(--cpui-surface);
+  box-shadow: 0 var(--cpui-space-2) var(--cpui-space-6) color-mix(in srgb, var(--cpui-background) 48%, transparent);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.app-toast-surface > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.app-toast-surface button {
+  min-height: var(--cpui-control-height-sm);
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cpui-space-1);
+  padding: 0 var(--cpui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--cpui-muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.app-toast-surface button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+}
+.app-toast-surface button:active {
+  background: color-mix(in srgb, var(--cpui-foreground) 12%, var(--cpui-surface));
+}
+.app-toast-surface button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+@media (max-width: 640px) {
+.app-toast-surface {
+  width: calc(100vw - var(--cpui-space-6) - var(--cpui-space-6));
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2) var(--cpui-space-3);
+  padding: var(--cpui-space-3);
+}
+.app-toast-surface > span {
+  flex: 1 1 100%;
+}
+}
+@media (prefers-reduced-motion: reduce) {
+.app-toast-surface button {
+  transition-duration: 0.01ms;
+}
+}

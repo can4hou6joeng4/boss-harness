@@ -1,0 +1,59 @@
+.titlebar.titlebar-surface {
+  background: var(--cpui-background);
+  border-bottom: 1px solid var(--cpui-border);
+}
+
+.titlebar-surface .titlebar-btn {
+  border: 1px solid transparent;
+  color: var(--cpui-muted);
+  transition: color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+
+.titlebar-surface .titlebar-btn:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.titlebar-surface .titlebar-btn.active,
+.titlebar-surface .titlebar-btn[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--cpui-ring) 38%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 13%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.titlebar-surface .titlebar-btn:disabled:hover {
+  border-color: transparent;
+  background: transparent;
+  color: var(--cpui-muted);
+}
+
+.titlebar-surface .titlebar-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.titlebar-surface .titlebar-thread {
+  color: var(--cpui-foreground);
+}
+
+.titlebar-surface .titlebar-thread svg {
+  color: var(--cpui-muted);
+}
+
+.titlebar-surface .titlebar-separator {
+  background: var(--cpui-border);
+}
+
+@media (max-width: 640px) {
+  .titlebar.titlebar-surface {
+    gap: var(--cpui-space-1);
+    padding-inline: var(--cpui-space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-surface .titlebar-btn {
+    transition-duration: 0.01ms;
+  }
+}

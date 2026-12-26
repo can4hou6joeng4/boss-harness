@@ -1,0 +1,57 @@
+.thread-status-surface .agent-running-indicator {
+  color: var(--cpui-muted);
+}
+
+.thread-status-surface .agent-running-indicator > span {
+  background: var(--cpui-muted);
+}
+
+.thread-status-surface .agent-running-indicator > p {
+  color: var(--cpui-foreground);
+}
+
+.thread-status-surface .focus-miss-notice {
+  border-color: color-mix(in srgb, var(--cpui-warning) 32%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 7%, var(--cpui-surface));
+  color: var(--cpui-muted);
+}
+
+.thread-status-surface .focus-miss-notice > p {
+  min-width: 0;
+  flex: 1 1 24rem;
+}
+
+.thread-status-surface .focus-miss-notice > button {
+  flex: 0 0 auto;
+  color: var(--cpui-foreground);
+}
+
+.thread-status-surface .focus-miss-notice > button:hover {
+  color: var(--cpui-accent);
+}
+
+.thread-status-surface .focus-miss-notice > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .thread-status-surface .focus-miss-notice {
+    margin-inline: var(--cpui-space-3);
+    padding: var(--cpui-space-3);
+    gap: var(--cpui-space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-status-surface .agent-running-indicator > span {
+    animation-name: agent-pulse;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+
+  .thread-status-surface .focus-miss-notice > button {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+  }
+}

@@ -1,0 +1,165 @@
+.queue-input-surface.surface-dialog {
+  width: min(620px, calc(100vw - 28px));
+  max-height: min(88vh, 680px);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.queue-input-surface > .surface-heading {
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.queue-input-surface > .surface-heading h2 {
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.queue-input-surface > .surface-heading > button {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.queue-input-surface > .surface-heading > button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.queue-input-surface > .surface-heading > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+.queue-input-surface .queue-input-dialog {
+  display: grid;
+  align-content: start;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--cpui-space-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--cpui-foreground);
+}
+.queue-input-surface .queue-input-dialog > .dialog-note {
+  min-width: 0;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.queue-input-surface .queue-input-dialog > .queue-input-detail {
+  color: var(--cpui-warning);
+}
+.queue-input-surface .queue-input-dialog .queue-input-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-1) var(--cpui-space-3);
+  min-width: 0;
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.queue-input-surface .queue-input-dialog .queue-input-facts span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.queue-input-surface .queue-input-dialog > .turn-queue-full-input {
+  min-width: 0;
+  max-height: min(45vh, 360px);
+  margin: 0;
+  overflow: auto;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.queue-input-surface .queue-input-dialog > .dialog-actions.queue-input-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cpui-space-2);
+  margin-top: var(--cpui-space-1);
+  padding-top: var(--cpui-space-3);
+  border-top: 1px solid var(--cpui-border);
+}
+.queue-input-surface .queue-input-dialog .queue-input-copy-status {
+  min-width: 0;
+  margin-right: auto;
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--cpui-success);
+}
+.queue-input-surface .queue-input-dialog .queue-input-copy-error {
+  min-width: 0;
+  margin-right: auto;
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--cpui-warning);
+}
+.queue-input-surface .queue-input-dialog .dialog-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cpui-control-height-md);
+  padding: 0 var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.queue-input-surface .queue-input-dialog .dialog-actions > button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-background));
+}
+.queue-input-surface .queue-input-dialog .dialog-actions > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+.queue-input-surface .queue-input-dialog .dialog-actions > button:disabled {
+  cursor: default;
+  opacity: .5;
+}
+@media (max-width: 640px) {
+  .queue-input-surface.surface-dialog {
+    width: min(100%, calc(100vw - 16px));
+    max-height: min(92vh, calc(100dvh - 28px));
+  }
+  .queue-input-surface > .surface-heading {
+    padding: var(--cpui-space-3);
+  }
+  .queue-input-surface .queue-input-dialog {
+    gap: var(--cpui-space-2);
+    padding: var(--cpui-space-4);
+  }
+  .queue-input-surface .queue-input-dialog > .dialog-actions.queue-input-actions {
+    justify-content: stretch;
+  }
+  .queue-input-surface .queue-input-dialog .dialog-actions > button {
+    flex: 1 1 160px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .queue-input-surface > .surface-heading > button {
+    transition-duration: 0.01ms;
+  }
+  .queue-input-surface .queue-input-dialog .dialog-actions > button {
+    transition-duration: 0.01ms;
+  }
+}
