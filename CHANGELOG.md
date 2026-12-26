@@ -1,4 +1,7 @@
-## 0.2.0-rc.1536 - 2026-12-26
+## 0.2.0-rc.1537 - 2026-12-26
+- HomeView CPUI 视觉切片（沿 [Issue #5280](https://github.com/can4hou6joeng4/boss-harness/issues/5280)）：为首页壳层、项目选择器触发器、三类草稿确认条与键盘提示增加独立 `home-surface.css` 和 marker，统一使用 CPUI background、surface、foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 `homeConfirm` 优先级、`useInlineConfirmFocus`、`suggestionFillIntent`、忙碌禁用、项目 `menuitemradio` / `aria-checked`、Composer 参数与 `workspace-status role="status"`，不改 starter prompts、Composer 或 Popover portal。
+- 新增 `check_home_visual.py`（45 项结构、11 项行为），并修正 starter prompts guard 以接受新的 `home-surface` marker；清理 `replica.css` 首页壳层规则并拆分技能页离开确认共享选择器；README 保持稳定事实，不追加版本流水。
+- 验证：HomeView visual、Home starter prompts visual、Workspace status visual、check_cpui_tokens.py、check_motion_preferences.py、check_docs_links.py、check_ci_script_coverage.py、check_versions.py、git diff --check；候选号不代表已发布。
 - FileDetail CPUI 视觉切片（沿 [Issue #5229](https://github.com/can4hou6joeng4/boss-harness/issues/5229)）：为资料库文件详情弹窗增加 `file-detail-surface` scoped CSS，统一使用 CPUI foreground、muted、border、ring、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 `ModalSurface` 焦点 / ARIA、文件路径复制、返回资料库、复制状态播报与格式化统计，不新增 IPC、网络、存储、定时器或凭据能力。
 - 新增 `check_file_detail_visual.py`（16 项结构、36 项行为），校验 marker、旧样式清理、严格 selector/media/token、危险 runtime、硬编码颜色、外部资源、无效动效与 CSS/runtime mutation；README 保持稳定事实，不追加版本流水。
 - 验证：FileDetail visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。

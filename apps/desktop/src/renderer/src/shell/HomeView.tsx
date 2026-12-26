@@ -11,6 +11,7 @@ import { suggestionFillIntent } from "../data/homeSuggestions";
 import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
 import "../styles/home-starter-prompts.css";
 import "../styles/workspace-status.css";
+import "../styles/home-surface.css";
 interface Props {
   onStartSessionWithPrompt: (prompt: string, domainId: string, provider: string, modelId: string, skillIds?: string[]) => ReturnType<ComposerSend>;
   models?: ModelDescriptor[]; activeModelProvider?: string; activeModelId: string;
@@ -71,7 +72,7 @@ export function HomeView(props: Props) {
     ref.current?.focus();
   };
   useEffect(() => { ref.current?.focus({ preventScroll: true }); }, []);
-  return <div className="home-screen" data-screen-label="新聊天">
+  return <div className="home-screen home-surface" data-screen-label="新聊天">
     <div className="home-content">
       <div className="home-emblem"><IconSparkles size={31} /></div>
       <h1>今天，一起推进什么？</h1>

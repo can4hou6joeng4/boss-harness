@@ -244,7 +244,7 @@ def main() -> int:
         docs = read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/home-starter-prompts.css";') == 1, "样式导入必须唯一")
-        structures += expect('<div className="home-screen" data-screen-label="新聊天">' in component, "首页根节点契约缺失")
+        structures += expect('<div className="home-screen home-surface" data-screen-label="新聊天">' in component, "首页根节点契约缺失")
         structures += expect('<div className="starter-prompts">' in component and 'key={item.title}' in component, "建议卡列表契约缺失")
         structures += expect('onClick={() => applySuggestion(item.prompt)}' in component and '<item.icon size={18} />' in component, "建议卡回调或图标缺失")
         structures += expect(all(fragment in component for fragment in ('data-home-suggestion-confirm', 'data-home-template-confirm', 'data-home-new-task-confirm', 'useInlineConfirmFocus')), "确认条或焦点契约缺失")
