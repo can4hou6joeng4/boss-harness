@@ -9,6 +9,7 @@ import type { SkillCatalogState } from "../data/harnessBridge";
 import { withDraftText, type ComposerDraft, type UpdateComposerDraft, type ComposerSend } from "../data/composerDraft";
 import { suggestionFillIntent } from "../data/homeSuggestions";
 import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
+import "../styles/home-starter-prompts.css";
 interface Props {
   onStartSessionWithPrompt: (prompt: string, domainId: string, provider: string, modelId: string, skillIds?: string[]) => ReturnType<ComposerSend>;
   models?: ModelDescriptor[]; activeModelProvider?: string; activeModelId: string;
