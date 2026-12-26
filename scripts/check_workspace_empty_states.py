@@ -36,6 +36,7 @@ RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
+CONNECTED_TOOLS = "apps/desktop/src/renderer/src/components/ConnectedToolsSection.tsx"
 
 MARKER = re.compile(r'data-(recents|library)-empty="([a-z-]+)"')
 EMPTY_STATES = (
@@ -504,6 +505,36 @@ def _tool_live_problems(text: str) -> list[str]:
     return found
 
 
+def _connected_tools_component_problems(text: str) -> list[str]:
+    """Validate the extracted connected-tools component contract."""
+    fragments = (
+        'import "../styles/connected-tools.css";',
+        'className="connected-tools-surface"',
+        'data-connected-tools-section',
+        'data-tool-catalog-refresh',
+        'data-tool-catalog-state={state}',
+        'role={state === "error" ? "alert" : "status"}',
+        'aria-live={state === "error" ? "assertive" : "polite"}',
+        'state === "loading"',
+        'state === "error"',
+        'state === "empty"',
+        'state === "unavailable"',
+        'onRefresh?.()',
+        'restoreFocus.current = true',
+        'shouldFocusToolCatalogTarget',
+    )
+    missing = [fragment for fragment in fragments if fragment not in text]
+    if missing:
+        return [CONNECTED_TOOLS + " 缺少：" + "、".join(missing)]
+    if text.count('className="connected-tools-surface"') != 1:
+        return [CONNECTED_TOOLS + " 区域根标记必须唯一"]
+    if text.count("data-tool-catalog-refresh") != 1:
+        return [CONNECTED_TOOLS + " 刷新标记必须唯一"]
+    if "dangerouslySetInnerHTML" in text or "window.boss" in text or "fetch(" in text:
+        return [CONNECTED_TOOLS + " 不得引入危险 HTML 或额外运行时能力"]
+    return []
+
+
 def _task_mode_menu_problems(text: str) -> list[str]:
     found: list[str] = []
     label = 'aria-label={`任务模式：${preview ? mode.name : "Agent"}`}'
@@ -970,14 +1001,21 @@ def check_workspace_empty_states() -> tuple[int, int]:
     shell = _read(SHELL)
     composer = _read(COMPOSER)
     styles = _read(STYLES)
-    problems = _problems(pages) + _tool_problems(pages) + _tool_live_problems(pages)
+    connected_tools = _read(CONNECTED_TOOLS)
+    extracted_tools = 'className="connected-tools-surface"' in connected_tools
+    problems = _problems(pages)
+    if extracted_tools:
+        problems += _connected_tools_component_problems(connected_tools)
+    else:
+        problems += _tool_problems(pages) + _tool_live_problems(pages)
     problems += _task_mode_menu_problems(composer)
     problems += _fragment_problems(pages, RECENTS_ARCHIVE_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, ARCHIVED_REVEAL_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, SEARCH_CLEAR_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, RECENTS_CLEAR_FOCUS_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, LIBRARY_CLEAR_FOCUS_FRAGMENTS, PAGES)
-    problems += _fragment_problems(pages, TOOL_LIVE_FRAGMENTS, PAGES)
+    if not extracted_tools:
+        problems += _fragment_problems(pages, TOOL_LIVE_FRAGMENTS, PAGES)
     problems += _fragment_problems(composer, MODE_MENU_FRAGMENTS, COMPOSER)
     problems += _fragment_problems(shell, SHELL_FRAGMENTS, SHELL)
     problems += _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)

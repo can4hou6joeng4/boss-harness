@@ -25,6 +25,8 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
   // 清空最近聊天筛选后把焦点交回搜索框：清除按钮会随筛选词或空态一起卸载。
   const recentsSearch = useRef<HTMLInputElement>(null);
   const clearRecentsFilter = () => { setQuery(""); recentsSearch.current?.focus(); };
+  const librarySearch = useRef<HTMLInputElement>(null);
+  const clearLibraryFilter = () => { setLibraryQuery(""); librarySearch.current?.focus(); };
   // 文件详情只属于当前这次资料库访问；页面切换时在渲染期同步，返回时不重开旧详情，也不先画出旧弹窗。
   const [libraryVisit, setLibraryVisit] = useState<LibraryVisit>(() => ({ page, file: null }));
   if (libraryVisit.page !== page) setLibraryVisit(syncLibraryVisit(libraryVisit, page));
@@ -69,16 +71,16 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
     const selected = file === null ? null : files.find(item => item.path === file) ?? null;
     return <div className="workspace-page" data-screen-label="资料库">
       <div className="page-heading"><div><h1>资料库</h1><p>当前会话中的文件变更与工具来源{preview ? " · 示例" : ""}</p></div></div>
-      {!empty && <div className="page-search"><IconSearch size={16} /><input aria-label="筛选资料" placeholder="筛选文件或来源…" value={libraryQuery} onChange={event => setLibraryQuery(event.target.value)} />{libraryQuery && <button type="button" className="search-clear" data-library-search-clear aria-label="清除资料筛选" onClick={() => setLibraryQuery("")}><IconClose size={14} /></button>}</div>}
+      {!empty && <div className="page-search"><IconSearch size={16} /><input ref={librarySearch} aria-label="筛选资料" placeholder="筛选文件或来源…" value={libraryQuery} onChange={event => setLibraryQuery(event.target.value)} />{libraryQuery && <button type="button" className="search-clear" data-library-search-clear aria-label="清除资料筛选" onClick={clearLibraryFilter}><IconClose size={14} /></button>}</div>}
       {empty ? <div className="page-empty"><IconFolder size={36} /><h2>资料会汇集在这里</h2><p>会话中出现的文件变更与工具来源会显示在这里。文件变更摘要目前只有示例会话提供；真实会话里调用工具后，来源会出现在下方列表。</p><button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>
-        : noMatch ? <div className="page-empty-note page-empty-action" data-library-empty="no-match"><p>没有匹配的文件或来源。</p><button type="button" className="subtle-button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>
+        : noMatch ? <div className="page-empty-note page-empty-action" data-library-empty="no-match"><p>没有匹配的文件或来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>
         : <>
           {files.length > 0 && <><h2 className="page-section-title">文件 <span>{visibleFiles.length} / {files.length}</span></h2>
             {visibleFiles.length ? <div className="library-grid">{visibleFiles.map(item => <button key={item.path} onClick={() => setFile(item.path)}>
               <div className="library-file-preview"><IconFolder size={32} /><span>{item.kind}</span></div>
               <strong>{item.name}</strong>
               <small>{item.directory || "会话根目录"} · +{item.additions} −{item.deletions}{item.occurrences > 1 ? ` · ${item.occurrences} 次` : ""}</small>
-            </button>)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>}
+            </button>)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
           </>}
           {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{visibleSources.length} / {sources.length}</span></h2>
             {visibleSources.length ? <ul className="library-source-list">{visibleSources.map(source => <li key={source.ref}>
@@ -86,7 +88,7 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
               <span><code>{source.ref}</code><small>{source.tool} · {formatSourceQueriedAt(source.queriedAt)}{source.turnId ? ` · 回合 ${shortLibraryId(source.turnId)}` : ""}</small></span>
               <button type="button" className="subtle-button" onClick={() => { void copyLibraryText(source.ref, `source:${source.ref}`); }} aria-label={`复制来源 ${source.ref}`}>复制</button>
               {copyNote?.key === `source:${source.ref}` && <em className="library-copy-note" role="status">{copyNoteText}</em>}
-            </li>)}</ul> : <div className="page-empty-note page-empty-action" data-library-empty="no-source-match"><p>没有匹配的来源。</p><button type="button" className="subtle-button" onClick={() => setLibraryQuery("")}>清空筛选</button></div>}
+            </li>)}</ul> : <div className="page-empty-note page-empty-action" data-library-empty="no-source-match"><p>没有匹配的来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
           </>}
         </>}
       {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)}><div className="file-reference-detail">
