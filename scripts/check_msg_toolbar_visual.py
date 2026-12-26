@@ -106,12 +106,36 @@ def style_errors(style: str) -> list[str]:
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
+def extract_toolbar_block(source: str) -> str:
+    marker = '<div className="msg-action-toolbar msg-toolbar-surface">'
+    start = source.find(marker)
+    if start < 0:
+        raise ValueError("消息工具栏 marker 缺失")
+    depth = 0
+    tag_pattern = re.compile(r"</?div\b[^>]*>", re.I)
+    for match in tag_pattern.finditer(source, start):
+        if match.group(0).startswith("</"):
+            depth -= 1
+            if depth == 0:
+                return source[start:match.end()]
+        else:
+            depth += 1
+    raise ValueError("消息工具栏 JSX 区块未闭合")
+
+def inject_toolbar_runtime(source: str, mutation: str) -> str:
+    marker = '<div className="msg-action-toolbar msg-toolbar-surface">'
+    start = source.find(marker)
+    if start < 0:
+        raise ValueError("消息工具栏 marker 缺失")
+    return source[:start] + source[start:].replace(marker, marker + mutation, 1)
+
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/msg-toolbar.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count("msg-action-toolbar msg-toolbar-surface") == 1, "根 marker 必须唯一")
+        toolbar = extract_toolbar_block(component)
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 10, f"视觉规则过少：{len(parsed)}")
         structures += expect(all(token in style for token in ("--cpui-muted", "--cpui-foreground", "--cpui-accent", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
@@ -123,8 +147,10 @@ def main() -> int:
         behaviors += expect(component.count('className="msg-action-btn"') + component.count("className={`msg-action-btn ") == 6, "图标按钮 class 契约变化")
         mutations = ((f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号外部 selector"), (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "前缀绕过"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media 越界"), (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代"), (f"{SCOPE} {{ transition: all 0s ease; }}", "transition shorthand"), (f"{SCOPE} {{ animation: spin 0ms linear; }}", "animation shorthand"), (f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important"), (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "URL"), (f"{SCOPE} {{ color: RGB(0,0,0); }}", "RGB"), (f"{SCOPE} {{ color: reD; }}", "named color"))
         for mutation, label in mutations: behaviors += expect(bool(style_errors(mutation)), f"mutation 未拒绝：{label}")
-        for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")): behaviors += expect(bool(runtime_errors(mutation)), f"runtime mutation 未拒绝：{label}")
-        behaviors += expect("check_msg_toolbar_visual.py" in docs, "技术参考缺少 guard")
+        for mutation, label in (("{fetch(\"x\")}", "fetch"), ("{window.boss.request(\"x\")}", "bridge"), ("{setTimeout(() => {}, 1)}", "timer"), ("{postMessage(\"x\")}", "postMessage"), ("{document.querySelector(\"x\")}", "DOM query"), ("{new WebSocket(\"wss://x\")}", "WebSocket"), ("{eval(\"x\")}", "eval"), ("{import(\"x\")}", "dynamic import")):
+            mutated_toolbar = extract_toolbar_block(inject_toolbar_runtime(component, mutation))
+            behaviors += expect(bool(runtime_errors(mutated_toolbar)), f"真实工具栏 runtime mutation 未拒绝：{label}")
+        behaviors += expect(not runtime_errors(toolbar) and "check_msg_toolbar_visual.py" in docs, "工具栏真实区块或技术文档契约失败")
     except (OSError, ValueError) as error:
         print(f"MsgToolbar visual 检查失败：{error}", file=sys.stderr); return 1
     print(f"MsgToolbar visual: {structures} structural checks, {behaviors} behavior checks passed"); return 0
