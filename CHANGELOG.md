@@ -1,3 +1,8 @@
+## 0.2.0-rc.1514 - 2026-12-26
+
+- 用户消息气泡 CPUI 视觉切片（[Issue #5287](https://github.com/can4hou6joeng4/boss-harness/issues/5287)）：为用户消息行增加 `user-message-surface` scoped 样式，采用 CPUI accent、surface、foreground、muted、border、danger、focus 与 motion 令牌；保留消息 id、查找/焦点状态、原文换行与选择、技能 chips、上下文编辑徽标及编辑 / 分支 / 回溯操作契约。visual guard 使用精确 selector allowlist 和真实 JSX runtime mutation 检查。
+- 验证：`check_user_bubble_visual.py`（7 项结构、38 项行为）、搜索与焦点守卫、文档链接、CI 接线、工作流配置、CPUI tokens、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过。
+
 ## 0.2.0-rc.1513 - 2026-12-26
 
 - 项目侧栏视觉守卫加固（[Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175)、[Draft PR #5177](https://github.com/can4hou6joeng4/boss-harness/pull/5177)）：强化精确作用域边界与逗号 / 媒体查询解析，拒绝恶意前缀、通配、外部资源、硬编码颜色、`!important` 和无效动效；不改变侧栏交互。
