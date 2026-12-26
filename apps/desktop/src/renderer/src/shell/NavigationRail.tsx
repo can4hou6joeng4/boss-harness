@@ -6,6 +6,8 @@ import type { SettingsSection } from "../components/SettingsDialog";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import "../styles/navigation-menus.css";
+import "../styles/navigation-dialogs.css";
+import "../styles/navigation-rail.css";
 
 export type WorkspacePage = "home" | "recents" | "library" | "skills";
 type Destination = "sidechat" | "recents" | "library" | "cockpit" | "skills";
