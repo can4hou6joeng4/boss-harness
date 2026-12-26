@@ -1,3 +1,9 @@
+## 0.2.0-rc.1524 - 2026-12-26
+
+- WorkspaceSkills CPUI 视觉切片（沿 [Issue #5170](https://github.com/can4hou6joeng4/boss-harness/issues/5170)）：为「技能与工具」页的技能目录与详情区增加 `workspace-skills-surface` scoped CSS，统一使用 CPUI surface、border、foreground、muted、ring、warning、focus、control 与 space 令牌，覆盖 699px 窄窗单列、详情滚动、长文本换行和列表/动作焦点环；保留技能目录读取、筛选、来源与未加载问题、正文读取、刷新 / 重新读取、使用技能、新建 / 编辑 / 删除入口、焦点回执和既有 IPC/存储边界。不引入 Rust CPUI runtime、网络、定时器或敏感字段。
+- 新增 `check_workspace_skills_visual.py`（32 项结构、4 项行为），覆盖精确 scoped selector/media allowlist、CPUI token、危险 runtime、外部资源、硬编码颜色、未登记变量与样式 mutation；README 保持稳定事实，不追加版本流水。
+- 验证：WorkspaceSkills visual、skill detail / focus / catalog / filter、workspace empty states、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、git diff --check；候选号不代表已发布。
+
 ## 0.2.0-rc.1523 - 2026-12-26
 
 - ContextEditDialog CPUI 视觉切片（沿 [Issue #5215](https://github.com/can4hou6joeng4/boss-harness/issues/5215)）：为上下文编辑弹窗增加 `context-edit-surface` scoped CSS，统一使用 CPUI surface、border、foreground、muted、danger、focus、space 与 motion 令牌，覆盖 640px 窄窗、长文本换行和 reduced-motion；保留 `context/edit/read`、`context/edit`、`sourceDigest` 并发校验、未保存草稿恢复、刷新 / stale / 失败状态、关闭确认、按钮禁用、状态播报与焦点回执。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或凭据字段。

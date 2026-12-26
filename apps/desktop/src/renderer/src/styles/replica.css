@@ -388,34 +388,8 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .page-section-title>span { color: var(--text-faint); font-size: 11px; padding-left: 4px; }
 .page-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
 .page-section-head .page-section-title { margin-bottom: 0; }
-.workspace-skill-layout { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin-bottom: 36px; }
-.workspace-skill-list { display: flex; flex-direction: column; gap: 8px; }
-.workspace-skill-row { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--border-color); border-radius: 10px; background: transparent; color: var(--text-main); text-align: left; cursor: pointer; }
-.workspace-skill-row:hover { background: var(--btn-ghost-hover); }
-.workspace-skill-row.is-selected { border-color: var(--border-active); background: var(--btn-ghost-hover); }
-.workspace-skill-row>span:nth-child(2) { flex: 1; min-width: 0; }
-.workspace-skill-row .skill-icon { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 10px; background: var(--panel-bg); margin-bottom: 0; color: var(--text-muted); }
-.workspace-skill-row strong { font-size: 12px; font-weight: 500; }
-.workspace-skill-row small { display: block; font: 10px var(--font-mono); color: var(--text-faint); margin-top: 3px; overflow-wrap: anywhere; }
-.workspace-skill-row p { font-size: 11px; color: var(--text-faint); line-height: 1.7; margin-top: 4px; }
-.workspace-skill-detail { border: 1px solid var(--border-color); border-radius: 10px; padding: 14px; min-height: 140px; }
-.workspace-skill-detail .page-section-head { margin-bottom: 6px; }
-.workspace-skill-meta { font: 10px var(--font-mono); color: var(--text-faint); overflow-wrap: anywhere; }
-.workspace-skill-description { font-size: 12px; line-height: 1.8; color: var(--text-muted); margin-top: 6px; }
-.workspace-skill-content { max-height: 360px; overflow: auto; margin: 10px 0; padding: 10px; border-radius: 8px; background: var(--panel-bg); font: 11px/1.7 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-instructions-status { font-size: 12px; color: var(--text-muted); line-height: 1.8; margin-bottom: 8px; overflow-wrap: anywhere; }
 .workspace-instructions-status code { font: 11px var(--font-mono); }
-.workspace-skill-problems { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--accent-warning); border-radius: 8px; background: color-mix(in srgb, var(--accent-warning) 8%, transparent); font-size: 12px; line-height: 1.65; }
-.workspace-skill-problems strong { color: var(--accent-warning); }
-.workspace-skill-problems ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
-.workspace-skill-problems p { margin: 0; color: var(--text-faint); }
-.workspace-skill-tools { display: flex; align-items: center; gap: 8px; }
-.workspace-skill-search { margin: 0 0 12px; }
-.workspace-skill-source { font-size: 12px; color: var(--text-muted); line-height: 1.8; margin: -4px 0 12px; overflow-wrap: anywhere; }
-.workspace-skill-source code { font: 11px var(--font-mono); }
-.workspace-skill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
-.workspace-skill-hint { font-size: 11px; color: var(--text-faint); }
-@media (max-width: 760px) { .workspace-skill-layout { grid-template-columns: minmax(0,1fr); } }
 .page-tool-empty, .page-empty-note { color: var(--text-faint); font-size: 12px; padding: 24px 0; line-height: 1.8; }
 .tool-list>div { padding: 13px 0; display: flex; align-items: flex-start; gap: 10px; border-bottom: 1px solid var(--border-color); }
 .tool-list>div>span { flex: 1; min-width: 0; }
