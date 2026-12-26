@@ -1,4 +1,8 @@
-## 0.2.0-rc.1529 - 2026-12-26
+## 0.2.0-rc.1530 - 2026-12-26
+
+- AppToast CPUI 视觉切片（沿 [Issue #5354](https://github.com/can4hou6joeng4/boss-harness/issues/5354) / [Draft PR #5355](https://github.com/can4hou6joeng4/boss-harness/pull/5355)）：为全局错误与重连提示增加独立 `app-toast.css` 与 `app-toast-surface` scoped marker，统一使用 CPUI surface、foreground、muted、border、danger、focus 与 spacing 令牌，覆盖窄窗长错误、操作按钮尺寸、底部安全区和 reduced-motion `0.01ms`。保留 `role="alert"`、错误文本、重连条件与状态处理、关闭清理及既有 DOM 顺序；不新增 IPC、RPC、网络、存储、凭据、Portal 或自动聚焦逻辑。
+- 新增 `check_app_toast_visual.py`（23 项结构、26 项行为），覆盖严格 selector/media、CPUI token、危险 DOM/资源/运行时、旧变量、硬编码颜色、动效和既有回调调用次数；README 保持稳定事实，不追加版本流水。
+- 验证：AppToast visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
 
 - Tooltip CPUI 视觉切片（沿 [Issue #5243](https://github.com/can4hou6joeng4/boss-harness/issues/5243)）：为 Tooltip 触发锚点增加独立 `tooltip-surface.css` 与 `.tooltip-anchor` scoped marker，统一浮层 surface、foreground、border 与 shadow 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。保留 `aria-describedby` 常驻描述节点、视觉浮层 `aria-hidden`、四方向定位、视口钳制、延迟、滚动收起和定时器清理；不新增 IPC、网络、存储、敏感属性或定位行为。
 - 新增 `check_tooltip_visual.py`（18 项结构、7 项行为），严格校验 scoped selector/media、CPUI token、旧定位契约、危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效及 manifest/技术文档接线；README 保持稳定事实，不追加版本流水。
