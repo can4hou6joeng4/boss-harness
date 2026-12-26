@@ -18,7 +18,7 @@ ALLOWED_MEDIA = frozenset((
     "@media (max-width: 640px)",
     "@media (prefers-reduced-motion: reduce)",
 ))
-NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey".split())
+NAMED_COLORS = frozenset("""aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen""".split())
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -98,9 +98,38 @@ def assert_rejected(baseline: str, mutation: str, label: str, expected_diagnosti
     if not any(error.startswith(expected_diagnostic) for error in errors):
         raise ValueError(f"mutation 未由目标诊断拒绝：{label}；diagnostics={errors}")
 
+def runtime_diagnostics(source: str) -> list[str]:
+    diagnostics: list[str] = []
+    checks = (
+        (r"dangerouslySetInnerHTML|\binnerHTML\b", "runtime: raw HTML insertion is forbidden"),
+        (r"\bfetch\s*\(|\b(?:XMLHttpRequest|WebSocket|EventSource)\b", "runtime: direct network access is forbidden"),
+        (r"\bipcRenderer\b|\bwindow\.boss\b", "runtime: direct IPC access is forbidden"),
+        (r"\b(?:localStorage|sessionStorage)\b|\bdocument\.cookie\b", "runtime: persistence access is forbidden"),
+        (r"\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(|\bpostMessage\s*\(", "runtime: timers and cross-window messaging are forbidden"),
+        (r"\bdocument\.(?:querySelector|querySelectorAll|getElementById|createElement)\s*\(|\bwindow\.document\b", "runtime: direct DOM access is forbidden"),
+        (r"\b(?:eval|Function)\s*\(", "runtime: dynamic code execution is forbidden"),
+    )
+    for pattern, diagnostic in checks:
+        if re.search(pattern, source):
+            diagnostics.append(diagnostic)
+    return diagnostics
+
+def assert_runtime_rejected(component_slice: str, mutation: str, label: str, expected_diagnostic: str) -> None:
+    diagnostics = runtime_diagnostics(component_slice + chr(10) + mutation)
+    if not any(diagnostic.startswith(expected_diagnostic) for diagnostic in diagnostics):
+        raise ValueError(f"runtime mutation 未由目标诊断拒绝：{label}；diagnostics={diagnostics}")
+
+def extract_tool_block(component: str) -> str:
+    tool_start = component.find('{item.toolUse && (')
+    result_end = component.find('<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />', tool_start)
+    if tool_start < 0 or result_end < 0:
+        raise ValueError("无法提取 ToolResultInline runtime 检查片段")
+    return component[tool_start:result_end]
+
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        tool_block = extract_tool_block(component)
         structures = 0
         structures += expect(component.count('import "../styles/tool-result-inline.css";') == 1, "样式导入必须唯一")
         structures += expect(re.search(r'<details className="(?=[^"]*\btool-block\b)(?=[^"]*\btool-result-surface\b)(?=[^"]*\btool-block-surface\b)[^"]*" onToggle=\{event => rememberBlock\(item\.id, \"tool\", event\.currentTarget\.open\)\}>', component) is not None, "tool surface marker 缺失")
@@ -114,7 +143,7 @@ def main() -> int:
         behaviors += expect("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />" in component, "ToolResultDetails 契约缺失")
         behaviors += expect("rememberBlock(item.id, \"tool\", event.currentTarget.open)" in component, "details onToggle 契约缺失")
         behaviors += expect("rgba(255, 255, 255, 0.02)" not in component and "var(--text-muted)" not in style, "旧内联视觉残留")
-        behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|fetch\(|ipcRenderer|window\.boss|postMessage", component), "危险 runtime")
+        behaviors += expect(not runtime_diagnostics(tool_block), "危险 runtime")
         behaviors += expect("check_tool_result_inline_visual.py" in docs, "技术参考缺少 guard")
         css_mutations = (
             (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号 selector", "CSS scope:"),
@@ -141,12 +170,24 @@ def main() -> int:
             (f"{SCOPE} {{ color: RGB(0,0,0); }}", "rgb function", "color:"),
             (f"{SCOPE} {{ color: hsl(0 0% 0%); }}", "hsl function", "color:"),
             (f"{SCOPE} {{ color: reD; }}", "named color", "color:"),
+            (f"{SCOPE} {{ color: rebeccapurple; }}", "rebeccapurple named color", "color:"),
+            (f"{SCOPE} {{ color: aliceblue; }}", "aliceblue named color", "color:"),
         )
         for mutation, label, expected_diagnostic in css_mutations:
             assert_rejected(style, mutation, label, expected_diagnostic); behaviors += 1
-        for mutation, label in (("fetch(\"https://example.test\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipc"), ("window.boss.request(\"x\")", "window bridge"), ("element.innerHTML = value", "innerHTML"), ("postMessage(\"x\")", "postMessage")):
-            if not re.search(r"dangerouslySetInnerHTML|innerHTML|fetch\(|ipcRenderer|window\.boss|postMessage", mutation): raise ValueError(f"mutation 未拒绝：{label}")
-            behaviors += 1
+        runtime_mutations = (
+            ('<div dangerouslySetInnerHTML={{ __html: "x" }} />', "raw HTML", "runtime: raw HTML insertion"),
+            ('fetch("https://example.test")', "fetch", "runtime: direct network access"),
+            ('ipcRenderer.invoke("x")', "ipc", "runtime: direct IPC access"),
+            ('window.boss.request("x")', "window bridge", "runtime: direct IPC access"),
+            ('localStorage.setItem("x", "y")', "storage", "runtime: persistence access"),
+            ('setTimeout(() => {}, 0)', "timer", "runtime: timers and cross-window messaging"),
+            ('postMessage("x")', "postMessage", "runtime: timers and cross-window messaging"),
+            ('document.querySelector("body")', "DOM query", "runtime: direct DOM access"),
+            ('new Function("return 1")()', "dynamic code", "runtime: dynamic code execution"),
+        )
+        for mutation, label, expected_diagnostic in runtime_mutations:
+            assert_runtime_rejected(tool_block, mutation, label, expected_diagnostic); behaviors += 1
     except (OSError, ValueError) as error:
         print(f"ToolResultInline visual 检查失败：{error}", file=sys.stderr); return 1
     print(f"ToolResultInline visual: {structures} structural checks, {behaviors} behavior checks passed"); return 0
