@@ -155,6 +155,32 @@ def style_errors(style: str) -> list[str]:
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
+def expanded_semantics_errors(component: str) -> list[str]:
+    more_button = re.search(
+        r'<button\b[^>]*className="codex-diff-card__more-btn"[^>]*>.*?</button>',
+        component,
+        re.S,
+    )
+    if more_button is None:
+        return ["展开按钮缺失"]
+    button = more_button.group(0)
+    errors: list[str] = []
+    if "aria-expanded={expanded}" not in button:
+        errors.append("展开按钮缺少 aria-expanded 状态绑定")
+    if "aria-controls={fileListId}" not in button:
+        errors.append("展开按钮缺少 aria-controls 关联")
+    if "onClick={() => setExpanded(!expanded)}" not in button:
+        errors.append("展开按钮状态切换缺失")
+    file_list = re.search(
+        r'<div\b[^>]*className="codex-diff-card__file-list"[^>]*>',
+        component,
+    )
+    if file_list is None or "id={fileListId}" not in file_list.group(0):
+        errors.append("文件列表缺少受控 id")
+    if "useId()" not in component:
+        errors.append("缺少稳定的列表 id 生成")
+    return errors
+
 def replace_once(source: str, old: str, new: str, label: str) -> str:
     if source.count(old) < 1: raise ValueError("mutation 基线缺失：" + label)
     return source.replace(old, new, 1)
@@ -190,6 +216,8 @@ def main() -> int:
             ("chevron state class", 'codex-diff-card__chevron${expanded ? " is-expanded" : ""}' in component),
         )
         for label, condition in contracts: behaviors += expect(condition, label + " 契约缺失")
+        expanded_errors = expanded_semantics_errors(component)
+        behaviors += expect(not expanded_errors, "展开按钮无障碍契约失败：" + "；".join(expanded_errors))
         behaviors += expect(not runtime_errors(component), "DiffCard JSX 存在新增危险 runtime 能力")
         behaviors += expect("check_diff_card_visual.py" in docs, "技术参考缺少 guard 说明")
         mutations = (
@@ -213,6 +241,11 @@ def main() -> int:
             (replace_once(style, ".codex-diff-card-surface {", ".codex-diff-card-surface {\n  & body { color: red; }", "nested css"), "nested css", "CSS 规则体包含嵌套区块"),
         )
         for mutation, label, expected in mutations: assert_rejected(mutation, label, expected); behaviors += 1
+        for mutation, label in (
+            (replace_once(component, "aria-expanded={expanded}", "", "aria-expanded state"), "aria-expanded"),
+            (replace_once(component, "aria-controls={fileListId}", 'aria-controls="file-list"', "aria-controls binding"), "aria-controls"),
+        ):
+            behaviors += expect(bool(expanded_semantics_errors(mutation)), "无障碍 mutation 未拒绝：" + label)
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(component + mutation)), "runtime mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:

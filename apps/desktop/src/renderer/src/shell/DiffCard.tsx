@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import { formatCount } from "@boss-harness/shared";
 import { IconDiffFiles, IconUndo, IconChevronDown } from "../components/Icons";
 import { Tooltip } from "../components/Tooltip";
@@ -25,6 +25,7 @@ export const DiffCard: React.FC<DiffCardProps> = ({
   onRevertChanges,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const fileListId = useId();
 
   return (
     <div className="codex-diff-card codex-diff-card-surface" role="region" aria-label="文件变更统计卡片">
@@ -68,7 +69,7 @@ export const DiffCard: React.FC<DiffCardProps> = ({
       </div>
 
       {/* 文件行列表 */}
-      <div className="codex-diff-card__file-list">
+      <div id={fileListId} className="codex-diff-card__file-list">
         {initialFiles.map((file, idx) => (
           <div key={`init-${idx}`} className="codex-diff-card__file-row">
             <span className="codex-diff-card__file-name">{file.name}</span>
@@ -96,6 +97,8 @@ export const DiffCard: React.FC<DiffCardProps> = ({
         <button
           type="button"
           className="codex-diff-card__more-btn"
+          aria-expanded={expanded}
+          aria-controls={fileListId}
           onClick={() => setExpanded(!expanded)}
         >
           <span>

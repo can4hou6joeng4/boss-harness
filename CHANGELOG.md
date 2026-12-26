@@ -1,7 +1,10 @@
-## 0.2.0-rc.1518 - 2026-12-26
+## 0.2.0-rc.1519 - 2026-12-26
 
 - CPUI-inspired Electron/React 视觉切片（[Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364)）：RightPanel 项目摘要面板、QueuePanel 实时队列外壳与 ApprovalDeadline 分别抽离 scoped CSS 和 visual guard；保留摘要状态 / 回调、队列 live region / data selectors / 批量与焦点契约，以及审批倒计时状态逻辑。导航栏、最近会话、项目侧栏、QuestionCard 与 WorkspaceInstructions 视觉守卫补充精确 selector/media / named-color / runtime 变异检查，导航栏 reduced-motion 调整为 `0.01ms`。未引入 CPUI runtime。
 - 验证：摘要面板 visual（7 structural / 49 behavior）与 visit（20 / 12）、QueuePanel visual（10 / 37）和 live region（15 / 5）、ApprovalDeadline visual（7 / 24）、NavigationRail visual（7 / 65）、RecentSessions（17 / 51）、ProjectSidebar（8 / 44）、QuestionCard（5 / 36）、WorkspaceInstructions（18 / 36），以及 versions、docs links、CI coverage、workflows、CPUI tokens 与 `git diff --check` 已通过。
+- DiffCard CPUI 视觉切片收口：为文件列表展开按钮补充稳定的 `useId()`、`aria-expanded` 与 `aria-controls` 关联，保持查看变更、撤销确认和文件统计行为不变；visual guard 增加展开语义断言与缺失绑定的 mutation 回归。该候选沿用 PR #5284 的 CPUI-inspired Electron/React 迁移边界；本轮 GitHub Issue 创建因本机 CLI 凭据失效未完成，未虚构 Issue 编号。
+- 技术参考同步修正已连接工具、首页 starter prompts、会话空态、工具结果内联、用户气泡、会话 / 工作区状态、DiffCard、资料库页面与资料库网格守卫计数；README 保持稳定事实，不追加版本流水。
+- 验证：`check_diff_card_visual.py`（6 项结构、44 项行为）、`check_versions.py`、`check_docs_links.py`、`npm run typecheck`、`npm run build` 与 `git diff --check` 已通过；完整 manifest 的 404 项检查中仅本机被忽略的未跟踪 `models/scripted.py` 触发源码覆盖噪声，干净 Git 树基线通过，其余检查全部通过。候选号不代表已发布。
 
 ## 0.2.0-rc.1514 - 2026-12-26
 

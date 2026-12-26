@@ -1605,7 +1605,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_connected_tools_visual.py`
 
-`scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、常驻 polite / alert 双播报区和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供标题与刷新按钮的焦点可见样式、窄窗规则、减少动效规则和长文本换行。检查按完整 CSS 选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 hex / rgb / hsl / 命名色等硬编码颜色、外部资源、运行时能力、`!important` 与无效的 `transition: none`，并用合成变异确认逗号选择器、单行 `@media`、命名颜色与大写 URL 都会失败。共 29 项结构、16 项行为。
+`scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、常驻 polite / alert 双播报区和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供标题与刷新按钮的焦点可见样式、窄窗规则、减少动效规则和长文本换行。检查按完整 CSS 选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 hex / rgb / hsl / 命名色等硬编码颜色、外部资源、运行时能力、`!important` 与无效的 `transition: none`，并用合成变异确认逗号选择器、单行 `@media`、命名颜色与大写 URL 都会失败。共 29 项结构、38 项行为。
 
 ### `check_composer_dock_notices_visual.py`
 
@@ -1617,7 +1617,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_home_starter_prompts_visual.py`
 
-`scripts/check_home_starter_prompts_visual.py` 核对首页四张 starter prompt 建议卡的 CPUI scoped 视觉作用域：保留建议数据顺序、key、applySuggestion、草稿确认与忙碌保护、三类确认条、ARIA 和焦点回执；样式限定在首页与建议卡作用域，使用 CPUI surface、border、accent、focus 和 motion 令牌，覆盖 1399/1199/899/699px 窄窗、低高度和 reduced-motion；反向检查拒绝未作用域选择器、危险运行时、外部资源、硬编码颜色、`!important`、`transition: none` 和无效动效。共 8 项结构、9 项行为。
+`scripts/check_home_starter_prompts_visual.py` 核对首页四张 starter prompt 建议卡的 CPUI scoped 视觉作用域：保留建议数据顺序、key、applySuggestion、草稿确认与忙碌保护、三类确认条、ARIA 和焦点回执；样式限定在首页与建议卡作用域，使用 CPUI surface、border、accent、focus 和 motion 令牌，覆盖 1399/1199/899/699px 窄窗、低高度和 reduced-motion；反向检查拒绝未作用域选择器、危险运行时、外部资源、硬编码颜色、`!important`、`transition: none` 和无效动效。共 10 项结构、9 项行为。
 
 ### `check_composer_surface_visual.py`
 
@@ -1625,11 +1625,11 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_thread_empty_visual.py`
 
-`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，使用 CPUI muted、foreground、accent 令牌并覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none` 和 `0s` 动效，并包含合成变异矩阵。共 8 项结构、8 项行为。
+`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，使用 CPUI muted、foreground、accent 令牌并覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none` 和 `0s` 动效，并包含合成变异矩阵。共 7 项结构、26 项行为。
 
 ### `check_tool_result_inline_visual.py`
 
-`scripts/check_tool_result_inline_visual.py` 核对会话区工具结果内联块的 CPUI scoped 视觉作用域：保留 `toolUse.result` 条件挂载、结果文本、`ToolResultDetails`、`details` 展开记忆与来源/错误/恢复元数据；样式限定 `.tool-result-surface` 直接子节点，使用 CPUI surface、border、muted、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验并拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s`，包含合成 mutation matrix。共 7 项结构、18 项行为。
+`scripts/check_tool_result_inline_visual.py` 核对会话区工具结果内联块的 CPUI scoped 视觉作用域：保留 `toolUse.result` 条件挂载、结果文本、`ToolResultDetails`、`details` 展开记忆与来源/错误/恢复元数据；样式限定 `.tool-result-surface` 直接子节点，使用 CPUI surface、border、muted、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验并拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s`，包含合成 mutation matrix。共 7 项结构、41 项行为。
 
 ### `check_scroll_bottom_visual.py`
 
@@ -1641,19 +1641,19 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_chat_blocks_visual.py`
 
-
+`scripts/check_chat_blocks_visual.py` 核对聊天工具块与思考块的 CPUI scoped 视觉作用域：保留 `rememberBlock` 展开记忆、搜索 `reveal` 定位、会话折叠恢复扫描、`ToolTiming`、`ToolResultDetails` 以及来源/错误/恢复/结果元数据；样式限定 `.thinking-block-surface` 与 `.tool-block-surface` 的合法后代，使用 CPUI surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫按花括号区块逐 selector 校验，并对真实 marker 区块执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险 DOM、网络/IPC/存储/定时器、外部资源、硬编码颜色、`!important` 与零时长动效；包含 CSS/runtime mutation matrix。共 7 项结构、34 项行为。
 ### `check_user_bubble_visual.py`
 
-`scripts/check_user_bubble_visual.py` 核对用户消息气泡行的 CPUI scoped 视觉作用域：只为既有消息行增加 `user-message-surface`，保留消息 DOM id、查找命中与焦点闪现状态、本回合技能标签及检查回调、上下文编辑徽标、编辑消息、编辑后续上下文、分支与回溯入口；样式只限定在该行的气泡、技能 chip、上下文徽标和操作按钮，保留正文可选中语义，使用 CPUI accent、background、foreground、muted、border、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫逐花括号解析 selector，拒绝逗号/前缀/media 越界、通配与宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 和零时长动效，并包含 CSS/runtime mutation matrix。共 7 项结构、38 项行为。
+`scripts/check_user_bubble_visual.py` 核对用户消息气泡行的 CPUI scoped 视觉作用域：只为既有消息行增加 `user-message-surface`，保留消息 DOM id、查找命中与焦点闪现状态、本回合技能标签及检查回调、上下文编辑徽标、编辑消息、编辑后续上下文、分支与回溯入口；样式只限定在该行的气泡、技能 chip、上下文徽标和操作按钮，保留正文可选中语义，使用 CPUI accent、background、foreground、muted、border、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫逐花括号解析 selector，拒绝逗号/前缀/media 越界、通配与宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 和零时长动效，并包含 CSS/runtime mutation matrix。共 7 项结构、42 项行为。
 `scripts/check_chat_blocks_visual.py` 核对聊天工具块与思考块的 CPUI scoped 视觉作用域：保留 `rememberBlock` 展开记忆、搜索 `reveal` 定位、会话折叠恢复扫描、`ToolTiming`、`ToolResultDetails` 以及来源/错误/恢复/结果元数据；样式限定 `.thinking-block-surface` 与 `.tool-block-surface` 的合法后代，使用 CPUI surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫按花括号区块逐 selector 校验，并对真实 marker 区块执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险 DOM、网络/IPC/存储/定时器、外部资源、硬编码颜色、`!important` 与零时长动效；包含 CSS/runtime mutation matrix。共 7 项结构、34 项行为。
 
 ### `check_thread_status_visual.py`
 
-`scripts/check_thread_status_visual.py` 核对会话运行状态与定位失败提示的 CPUI scoped 视觉作用域：保留运行 / 等待重试文案、`role="status"`、两类定位提示、dismiss 数据属性、焦点回执与回调，以及滚动容器的 ref / onScroll；样式限定 `.thread-status-surface` 下的状态指示器和定位提示，使用 CPUI muted、foreground、warning、surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫解析完整 CSS selector / media 区块并对真实状态 JSX 执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。
+`scripts/check_thread_status_visual.py` 核对会话运行状态与定位失败提示的 CPUI scoped 视觉作用域：保留运行 / 等待重试文案、`role="status"`、两类定位提示、dismiss 数据属性、焦点回执与回调，以及滚动容器的 ref / onScroll；样式限定 `.thread-status-surface` 下的状态指示器和定位提示，使用 CPUI muted、foreground、warning、surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫解析完整 CSS selector / media 区块并对真实状态 JSX 执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。共 6 项结构、32 项行为。
 
 ### `check_workspace_status_visual.py`
 
-`scripts/check_workspace_status_visual.py` 核对首页 Harness 连接状态的 CPUI scoped 视觉作用域：保留 `role="status"`、预览 / 已连接 / 未连接三态文案、`status-dot` preview 分支与 `status-divider`；样式限定 `.workspace-status-surface` 的直接子元素，使用 CPUI success、muted、border、space 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion。守卫解析完整 CSS selector / media 区块并检查 runtime mutation，拒绝逗号/前缀/media 越界、宽泛元素、嵌套 CSS、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。
+`scripts/check_workspace_status_visual.py` 核对首页 Harness 连接状态的 CPUI scoped 视觉作用域：保留 `role="status"`、预览 / 已连接 / 未连接三态文案、`status-dot` preview 分支与 `status-divider`；样式限定 `.workspace-status-surface` 的直接子元素，使用 CPUI success、muted、border、space 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion。守卫解析完整 CSS selector / media 区块并检查 runtime mutation，拒绝逗号/前缀/media 越界、宽泛元素、嵌套 CSS、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。共 6 项结构、26 项行为。
 
 ### `check_approval_deadline_visual.py`
 
@@ -1661,7 +1661,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_diff_card_visual.py`
 
-`scripts/check_diff_card_visual.py` 核对会话内 DiffCard 的 CPUI scoped 视觉作用域：保留 `role="region"` 与中文无障碍名称、文件和增删统计格式、初始与展开文件列表、展开/收起文案、Tooltip、查看变更与撤销按钮回调；样式限定 `.codex-diff-card-surface`，使用 CPUI surface、foreground、muted、success、danger、border、focus 与 motion 令牌，覆盖窄窗换行和 reduced-motion 近零时长。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝逗号/前缀/media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 及 `none` / `0s` / `0ms` 动效，并包含 CSS/runtime mutation matrix。
+`scripts/check_diff_card_visual.py` 核对会话内 DiffCard 的 CPUI scoped 视觉作用域：保留 `role="region"` 与中文无障碍名称、文件和增删统计格式、初始与展开文件列表、展开/收起文案、Tooltip、查看变更与撤销按钮回调及展开状态的 `aria-expanded` / `aria-controls` 关联；样式限定 `.codex-diff-card-surface`，使用 CPUI surface、foreground、muted、success、danger、border、focus 与 motion 令牌，覆盖窄窗换行和 reduced-motion 近零时长。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝逗号/前缀/media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 及 `none` / `0s` / `0ms` 动效，并包含 CSS/runtime mutation matrix。共 6 项结构、44 项行为。
 
 ### `check_summary_panel_visual.py`
 
@@ -1689,11 +1689,11 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_library_page_visual.py`
 
-`scripts/check_library_page_visual.py` 核对资料库页面的 CPUI 作用域样式：标题、筛选、空态与页面状态限定在资料库页面属性下，使用 `--cpui-*` 令牌并提供窄窗和 reduced-motion；固定筛选清除焦点、空态标记、复制回执与既有资料库数据属性，拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效和侵入文件网格的选择器。共 13 项结构、9 项行为。
+`scripts/check_library_page_visual.py` 核对资料库页面的 CPUI 作用域样式：标题、筛选、空态与页面状态限定在资料库页面属性下，使用 `--cpui-*` 令牌并提供窄窗和 reduced-motion；固定筛选清除焦点、空态标记、复制回执与既有资料库数据属性，拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效和侵入文件网格的选择器。共 15 项结构、33 项行为。
 
 ### `check_library_grid_visual.py`
 
-`scripts/check_library_grid_visual.py` 核对资料库文件网格与来源列表的独立 `library-grid-surface` 作用域：保留文件打开、计数格式化、来源复制、筛选清除和复制播报契约；文件卡片与来源行使用 direct-child、focus-visible、窄窗单列和 reduced-motion 规则，拒绝通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与 `0s` 动效。共 12 项结构、9 项行为。
+`scripts/check_library_grid_visual.py` 核对资料库文件网格与来源列表的独立 `library-grid-surface` 作用域：保留文件打开、计数格式化、来源复制、筛选清除和复制播报契约；文件卡片与来源行使用 direct-child、focus-visible、窄窗单列和 reduced-motion 规则，拒绝通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与 `0s` 动效。共 13 项结构、38 项行为。
 
 ### `check_notification_test.py`
 
