@@ -76,10 +76,30 @@
 .workspace-skills-surface .workspace-skill-hint { color: var(--cpui-muted); font-size: 11px; overflow-wrap: anywhere; }
 .workspace-skills-surface .workspace-skill-tools { display: flex; align-items: center; gap: var(--cpui-space-2); min-width: 0; flex-wrap: wrap; }
 .workspace-skills-surface .workspace-skill-search { margin: 0 0 var(--cpui-space-3); }
-.workspace-skills-surface .workspace-skill-source { color: var(--cpui-muted); overflow-wrap: anywhere; }
-.workspace-skills-surface .workspace-skill-problems { border-color: var(--cpui-warning); color: var(--cpui-foreground); }
+.workspace-skills-surface .workspace-skill-source {
+  margin: calc(var(--cpui-space-1) * -1) 0 var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.workspace-skills-surface .workspace-skill-source code { font: 11px var(--font-mono); }
+.workspace-skills-surface .workspace-skill-problems {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-2) 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-warning);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-warning) 8%, transparent);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  line-height: 1.65;
+}
 .workspace-skills-surface .workspace-skill-problems strong { color: var(--cpui-warning); }
 .workspace-skills-surface .workspace-skill-problems p { color: var(--cpui-muted); }
+.workspace-skills-surface .workspace-skill-problems ul { margin: 0; padding-left: var(--cpui-space-4); overflow-wrap: anywhere; }
 .workspace-skills-surface .page-tool-empty,
 .workspace-skills-surface .page-empty-note { color: var(--cpui-muted); overflow-wrap: anywhere; }
 @media (max-width: 699px) {
