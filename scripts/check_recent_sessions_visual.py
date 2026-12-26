@@ -44,7 +44,7 @@ NAMED_COLORS = frozenset((
     "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
     "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split())
 ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
-GLOBAL_ELEMENT = re.compile(r"(?:^|[\s>+~])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{])", re.I)
+GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{(])", re.I)
 FORBIDDEN_RUNTIME = (
     re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I),
     re.compile(r"(?:window\.boss|ipcRenderer|localStorage|sessionStorage|postMessage)", re.I),
@@ -106,7 +106,7 @@ def rules(css: str) -> list[tuple[str, str]]:
             body = css[index + 1:end - 1]
             if prelude.startswith("@"):
                 if prelude not in ALLOWED_MEDIA:
-                    raise ValueError(f"发现不允许的 at-rule: {prelude}")
+                    raise ValueError(f"at-rule 不在白名单: {prelude}")
                 result.extend(rules(body))
             else:
                 selectors = split_selectors(prelude)
@@ -116,9 +116,9 @@ def rules(css: str) -> list[tuple[str, str]]:
                     or GLOBAL_ELEMENT.search(selector)
                     for selector in selectors
                 ):
-                    raise ValueError(f"发现未作用域选择器: {prelude}")
+                    raise ValueError(f"selector 未限定在 CPUI surface: {prelude}")
                 if "{" in body or "}" in body:
-                    raise ValueError(f"发现未解析的嵌套样式块: {prelude}")
+                    raise ValueError(f"不允许嵌套 CSS: {prelude}")
                 result.append((prelude, body))
             index = end
             continue
@@ -150,23 +150,30 @@ def colors_found(parsed: list[tuple[str, str]]) -> bool:
     return False
 
 
-def assert_rejected(css: str, label: str) -> None:
+def rejection_reason(css: str) -> str | None:
     try:
-        rules(strip_comments(css))
-    except ValueError:
-        return
-    raise ValueError(f"行为变异未被拒绝：{label}")
+        parsed = rules(strip_comments(css))
+    except ValueError as error:
+        return str(error)
+    if any(pattern.search(css) for pattern, _ in FORBIDDEN):
+        return "样式包含禁止内容"
+    if colors_found(parsed):
+        return "样式硬编码颜色"
+    return None
 
 
-def assert_style_rejected(css: str, label: str) -> None:
-    cleaned = strip_comments(css)
-    if not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN):
-        raise ValueError(f"行为变异未被拒绝：{label}")
+def assert_rejected(baseline: str, mutation: str, label: str, expected: str) -> None:
+    reason = rejection_reason(baseline + "\n" + mutation)
+    if reason is None or expected not in reason:
+        raise ValueError(f"行为变异未按预期拒绝：{label}（原因：{reason or '未拒绝'}）")
 
 
-def assert_runtime_rejected(component: str, label: str) -> None:
-    if not any(pattern.search(component) for pattern in FORBIDDEN_RUNTIME):
-        raise ValueError(f"runtime mutation 未被拒绝：{label}")
+def assert_runtime_rejected(component: str, mutation: str, label: str, pattern_index: int) -> None:
+    if pattern_index >= len(FORBIDDEN_RUNTIME):
+        raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
+    pattern = FORBIDDEN_RUNTIME[pattern_index]
+    if len(pattern.findall(component + mutation)) <= len(pattern.findall(component)):
+        raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
 
 
 def main() -> int:
@@ -200,30 +207,50 @@ def main() -> int:
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0000000d")), "样式残留旧令牌或硬编码阴影")
         behaviors += expect(all(selector.startswith((RECENTS_SCOPE, SIDEBAR_SCOPE)) for selector, _ in parsed), "样式存在越界选择器")
-        workspace_component = workspace[workspace.find('if (page === "recents")'):workspace.find('if (page === "recents")') + 12000]
-        for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("element.innerHTML = value", "HTML injection"), ("eval(\"x\")", "dynamic code")):
-            assert_runtime_rejected(workspace_component + mutation, label)
+        recents_start = workspace.find('if (page === "recents")')
+        recents_end = workspace.find('if (page === "library")', recents_start)
+        workspace_component = workspace[recents_start:recents_end]
+        runtime_mutations = (
+            ("fetch(\"x\")", "fetch", 0),
+            ("window.boss.request(\"x\")", "bridge", 1),
+            ("setTimeout(() => {}, 1)", "timer", 0),
+            ("postMessage(\"x\")", "postMessage", 1),
+            ("localStorage.setItem(\"x\", \"y\")", "storage", 1),
+            ("document.querySelector(\"x\")", "DOM query", 3),
+            ("element.innerHTML = value", "HTML injection", 2),
+            ("eval(\"x\")", "dynamic code", 4),
+        )
+        for mutation, label, pattern_index in runtime_mutations:
+            assert_runtime_rejected(workspace_component, mutation, label, pattern_index)
             behaviors += 1
-        assert_rejected(f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "最近页逗号绕过作用域")
-        behaviors += 1
-        assert_rejected(f"{RECENTS_SCOPE}-evil {{ color: var(--cpui-muted); }}", "最近页恶意前缀绕过作用域")
-        behaviors += 1
-        assert_rejected(f"{SIDEBAR_SCOPE}-evil {{ color: var(--cpui-muted); }}", "侧栏恶意前缀绕过作用域")
-        behaviors += 1
-        assert_rejected(f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体查询绕过作用域")
-        behaviors += 1
-        for media, label in (("@media (min-width: 1px)", "未允许的最小宽度媒体查询"), ("@media (orientation: portrait)", "未允许的方向媒体查询")):
-            assert_rejected(f"{media} {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", label)
-            behaviors += 1
-        for selector, label in ((f"{RECENTS_SCOPE} body", "body 宽泛后代"), (f"{RECENTS_SCOPE} script", "script 宽泛后代"), (f"{RECENTS_SCOPE} > body", "body 直接后代")):
-            assert_rejected(f"{selector} {{ color: var(--cpui-muted); }}", label)
-            behaviors += 1
-        for declaration, label in (("animation: spin 0s linear;", "animation shorthand 0s"), ("transition-duration: 0ms;", "transition duration 0ms"), ("animation: none;", "animation none"), ("transition: opacity 0.0s ease;", "transition shorthand 0.0s")):
-            assert_style_rejected(f"{RECENTS_SCOPE} {{ {declaration} }}", label)
+        css_mutations = (
+            (f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号越界 selector", "selector 未限定"),
+            (f"{RECENTS_SCOPE}-evil {{ color: var(--cpui-muted); }}", "最近页恶意前缀", "selector 未限定"),
+            (f"{SIDEBAR_SCOPE}-evil {{ color: var(--cpui-muted); }}", "侧栏恶意前缀", "selector 未限定"),
+            (f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体内越界 selector", "selector 未限定"),
+            (f"@media (min-width: 1px) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", "未允许的最小宽度媒体查询", "at-rule 不在白名单"),
+            (f"@media (orientation: portrait) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", "未允许的方向媒体查询", "at-rule 不在白名单"),
+            (f"{RECENTS_SCOPE} body {{ color: var(--cpui-muted); }}", "body 宽泛后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} script {{ color: var(--cpui-muted); }}", "script 宽泛后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} > body {{ color: var(--cpui-muted); }}", "body 直接后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} {{ & body {{ color: var(--cpui-muted); }} }}", "嵌套 CSS", "不允许嵌套 CSS"),
+            (f"{RECENTS_SCOPE} {{ background: URL(https://example.test/a); }}", "外部 URL", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ color: hsl(0 0% 0%); }}", "hsl 颜色", "样式硬编码颜色"),
+            (f"{RECENTS_SCOPE} {{ color: blue; }}", "命名颜色", "样式硬编码颜色"),
+            (f"{RECENTS_SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition: none; }}", "transition none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ animation: none; }}", "animation none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ animation: spin 0s linear; }}", "animation shorthand 0s", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition-duration: 0ms; }}", "transition duration 0ms", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition: opacity 0.0s ease; }}", "transition shorthand 0.0s", "样式包含禁止内容"),
+        )
+        for mutation, label, expected in css_mutations:
+            assert_rejected(style, mutation, label, expected)
             behaviors += 1
         for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("rebeccapurple", "命名颜色"), ("fuchsia", "扩展命名颜色")):
-            if not colors_found([(RECENTS_SCOPE, f"color: {value};")]):
-                raise ValueError(f"行为变异未被拒绝：{label}")
+            mutation = f"{RECENTS_SCOPE} {{ color: {value}; }}"
+            assert_rejected(style, mutation, label, "样式硬编码颜色")
             behaviors += 1
         return_code = 0
     except (OSError, ValueError) as error:
