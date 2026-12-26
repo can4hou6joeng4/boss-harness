@@ -2143,3 +2143,6 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 工作区技能新建采用隔离暂存与不覆盖原子发布：`skills/create` 先在技能根同级的私有 `.skill-staging` 暂存根（仅属主可访问，创建为 `0700`）下建立随机 32 位十六进制子目录并持 `flock`，在暂存目录内完整写入并 fsync `SKILL.md`，再以 macOS `renameatx_np(RENAME_EXCL)` 或 Linux `renameat2(RENAME_NOREPLACE)` 不覆盖发布到 `skills/<id>`；平台或文件系统不支持不覆盖重命名时失败关闭，不回退到覆盖式 `os.rename` / `os.replace`。已有目标（有效技能、空目录、普通文件、符号链接或历史 `.SKILL-*.tmp` 半成品）始终拒绝覆盖并原样保留；失败或中断不会在目标位置留下阻塞同 id 的空目录。进程硬崩溃留下的暂存目录只在后续通过同名预检的创建中，按属主、权限、名称、内容白名单、单链接普通文件与无活跃锁等条件安全回收；未知内容与不符合条件的目录不删除，`skills/list`、`skills/read`、`replace` 与 `delete` 不会自行清理暂存。`create` 发布后以已打开的 `root_fd` 与暂存目录描述符复核目标类型和 inode，发布前暂存路径被换名时不会静默回报成功。
 
 工作区技能与 `.boss-harness/CONTEXT.md` 常驻说明的所有受控目录都经 `open_workspace_chain` 从已解析 workspace 根逐级 `O_NOFOLLOW` 打开，`OpenedDirectory.verify()` 在扫描、读取、创建、替换、删除及原子发布前后逐级核对目录项与已打开目录的类型和 `(st_dev, st_ino)`，`write_atomic_file` 在目标检查、临时文件创建、正文写入与替换前重验；目录被移走并替换为符号链接或新的普通目录时都按非普通或变化目录失败关闭。该保护仍基于标准 `dir_fd` 原语，最后一次复核与最终 `mkdir` / `rename` / `os.replace` / `unlink` / `rmdir` 之间保留极窄的并发重命名竞态窗口，不声明在对抗性并发下与目标路径逐次原子绑定。
+### `check_context_panel_visual.py`
+
+ContextPanel CPUI visual guard。
