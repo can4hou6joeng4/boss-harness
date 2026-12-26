@@ -14,6 +14,7 @@ MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/recent-sessions.css"
 RECENTS_SCOPE = ".recent-sessions-surface"
 SIDEBAR_SCOPE = ".project-sidebar"
+SCOPE_PATTERNS = tuple(re.compile(rf"^{re.escape(scope)}(?=$|[\s.:#>+~[])") for scope in (RECENTS_SCOPE, SIDEBAR_SCOPE))
 FORBIDDEN = (
     (re.compile(r"!\s*important", re.I), "样式使用 important"),
     (re.compile(r"@import\b", re.I), "样式引入外部资源"),
@@ -81,7 +82,7 @@ def rules(css: str) -> list[tuple[str, str]]:
                 result.extend(rules(body))
             else:
                 selectors = split_selectors(prelude)
-                if not selectors or any(not any(selector.startswith(scope) for scope in scopes) for selector in selectors):
+                if not selectors or any(not any(pattern.match(selector) for pattern in SCOPE_PATTERNS) or "*" in selector for selector in selectors):
                     raise ValueError(f"发现未作用域选择器: {prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"发现未解析的嵌套样式块: {prelude}")
@@ -156,6 +157,10 @@ def main() -> int:
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0000000d")), "样式残留旧令牌或硬编码阴影")
         behaviors += expect(all(selector.startswith((RECENTS_SCOPE, SIDEBAR_SCOPE)) for selector, _ in parsed), "样式存在越界选择器")
         assert_rejected(f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "最近页逗号绕过作用域")
+        behaviors += 1
+        assert_rejected(f"{RECENTS_SCOPE}-evil {{ color: var(--cpui-muted); }}", "最近页恶意前缀绕过作用域")
+        behaviors += 1
+        assert_rejected(f"{SIDEBAR_SCOPE}-evil {{ color: var(--cpui-muted); }}", "侧栏恶意前缀绕过作用域")
         behaviors += 1
         assert_rejected(f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体查询绕过作用域")
         behaviors += 1
