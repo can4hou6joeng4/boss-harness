@@ -81,7 +81,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
 | 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_navigation_rail_visual.py`](#check_navigation_rail_visualpy) |
-| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy) |
+| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy) |
 
 ### `check_versions.py`
 
@@ -1598,6 +1598,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_connected_tools_visual.py`
 
 `scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、常驻 polite / alert 双播报区和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供标题与刷新按钮的焦点可见样式、窄窗规则、减少动效规则和长文本换行。检查按完整 CSS 选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 hex / rgb / hsl / 命名色等硬编码颜色、外部资源、运行时能力、`!important` 与无效的 `transition: none`，并用合成变异确认逗号选择器、单行 `@media`、命名颜色与大写 URL 都会失败。共 29 项结构、16 项行为。
+
+### `check_composer_dock_notices_visual.py`
+
+`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误、消息编辑确认、技能队列提示、附件读取与提交状态、待确认队列操作和队列恢复确认分别由 `ConversationArea.tsx` 与 `Composer.tsx` 的 scoped root 承载，独立样式必须限定 `.composer-dock-notices-surface` 并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` / `data-queue-restore-confirm` 标记、归档恢复与队列恢复的焦点回执及回调接线；反向检查拒绝未作用域选择器、硬编码颜色、外部资源、`!important`、`transition: none` 与危险运行时能力，并用合成变异确认逗号选择器、单行 `@media`、各类颜色与大写 URL 都会失败。共 42 项结构、23 项行为。
 
 ### `check_navigation_rail_visual.py`
 
