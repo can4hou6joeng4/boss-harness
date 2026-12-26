@@ -1,0 +1,89 @@
+.tool-result-details {
+  margin: var(--cpui-space-3) var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.tool-result-details summary {
+  padding: var(--cpui-space-1) 0;
+  cursor: pointer;
+}
+.tool-result-details summary:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.tool-result-details > p {
+  margin: var(--cpui-space-2) 0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.tool-result-details .tool-result-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-2) 0;
+}
+.tool-result-details .tool-result-controls button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.tool-result-details .tool-result-controls button:hover:not(:disabled) {
+  background: var(--cpui-border);
+  border-color: var(--cpui-accent);
+}
+.tool-result-details .tool-result-controls button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.tool-result-details .tool-result-controls button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.tool-result-details [role="status"] {
+  margin: var(--cpui-space-1) 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.tool-result-details [role="alert"] {
+  margin: var(--cpui-space-1) 0;
+  color: var(--cpui-danger);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.tool-result-details .tool-result-note {
+  margin: var(--cpui-space-1) 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.tool-result-details pre {
+  max-height: 280px;
+  padding: var(--cpui-space-3);
+  overflow: auto;
+  color: var(--cpui-foreground);
+  background: var(--cpui-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@media (max-width: 640px) {
+  .tool-result-details .tool-result-controls button {
+    flex: 1 1 auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-result-details,
+  .tool-result-details .tool-result-controls button {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+  }
+}
