@@ -1,0 +1,57 @@
+.msg-toolbar-surface {
+  color: var(--cpui-muted);
+  transition: opacity var(--cpui-motion-fast);
+}
+
+.msg-toolbar-surface .msg-action-btn {
+  color: var(--cpui-muted);
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.msg-toolbar-surface .msg-action-btn:hover {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+
+.msg-toolbar-surface .msg-action-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.msg-toolbar-surface .msg-action-btn:disabled {
+  color: var(--cpui-muted);
+  opacity: 0.45;
+}
+
+.msg-toolbar-surface .msg-action-btn:disabled:hover {
+  background: transparent;
+  color: var(--cpui-muted);
+}
+
+.msg-toolbar-surface .msg-action-btn.active {
+  color: var(--cpui-accent);
+}
+
+@media (max-width: 640px) {
+  .msg-toolbar-surface {
+    gap: var(--cpui-space-1);
+  }
+
+  .msg-toolbar-surface .msg-action-btn {
+    width: var(--cpui-control-height-sm);
+    height: var(--cpui-control-height-sm);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-toolbar-surface,
+  .msg-toolbar-surface .msg-action-btn,
+  .msg-toolbar-surface .msg-action-btn:hover,
+  .msg-toolbar-surface .msg-action-btn:focus-visible,
+  .msg-toolbar-surface .msg-action-btn:disabled:hover,
+  .msg-toolbar-surface .msg-action-btn.active {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}

@@ -60,6 +60,7 @@ import "../styles/composer-dock-notices.css";
 import "../styles/thread-empty.css";
 import "../styles/tool-result-inline.css";
 import "../styles/scroll-bottom.css";
+import "../styles/msg-toolbar.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -1182,7 +1183,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 )}
 
                 {/* 消息底部快捷工具栏（纯图标紧凑交互） */}
-                <div className="msg-action-toolbar">
+                <div className="msg-action-toolbar msg-toolbar-surface">
                   {copyText && <>
                     <button
                       className="msg-action-btn"
