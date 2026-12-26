@@ -1,4 +1,7 @@
-## 0.2.0-rc.1540 - 2026-12-26
+## 0.2.0-rc.1541 - 2026-12-26
+- NotificationsDialog CPUI 视觉切片（沿 [Issue #5181](https://github.com/can4hou6joeng4/boss-harness/issues/5181)）：为通知弹窗迁移空态、刷新提示、分组和审批行到独立 `notifications-dialog.css` 与 `notifications-surface` marker，统一使用 CPUI foreground、muted、border、warning、ring、space、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 15 秒轮询、focus / visibility 刷新、后台失败保留列表、重试、列表焦点恢复、键盘导航、status / alert 播报、审批定位与 `data-approval-id`，不改审批写操作或 IPC 边界。
+- 新增 `check_notifications_dialog_visual.py`，接入 manifest 与技术参考并清理 `replica.css` 通知弹窗旧规则；README 保持稳定事实，不追加版本流水。
+- 验证：NotificationsDialog visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
 - Cockpit CPUI 视觉切片（沿 [Issue #5228](https://github.com/can4hou6joeng4/boss-harness/issues/5228) / [Draft PR #5238](https://github.com/can4hou6joeng4/boss-harness/pull/5238)）：为运行状态弹窗迁移工具栏、分区标签、刷新操作、概览卡片、运行 owner / 审批 / 工具 / 模型只读列表到独立 `cockpit.css` 与 `cockpit-surface` marker，统一使用 CPUI surface、foreground、muted、border、danger、warning、ring、space、control、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 tabs ARIA / 键盘、刷新与 task/read 焦点回执、通知防抖、loading / empty / error / status 文案及只读数据边界。
 - 新增 `check_cockpit_visual.py`，接入 manifest 与技术参考；清理 app.css / replica.css 的旧 Cockpit 专属规则，README 保持稳定事实，不追加版本流水。
 - 验证：Cockpit visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
