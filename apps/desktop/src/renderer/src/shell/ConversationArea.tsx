@@ -65,6 +65,7 @@ import "../styles/chat-blocks.css";
 import "../styles/user-bubble.css";
 import "../styles/thread-status.css";
 import "../styles/thread-sub-surface.css";
+import "../styles/plan-card.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -1023,7 +1024,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 )}
 
                 {item.plan && (
-                  <div className="plan-card">
+                  <div className="plan-card plan-card-surface">
                     <div className="plan-head"><div className="plan-title"><IconPanel size={14} /><span>{item.plan.title}</span></div><span className="plan-status-badge">{item.plan.status === "approved" ? "已批准" : item.plan.status === "rejected" ? "已驳回" : "待确认"}{simulateLocal ? " · 示例" : ""}</span></div>
                     <details open={planEditing[item.id] || undefined}>
                       <summary className="plan-disclosure">查看执行计划</summary>

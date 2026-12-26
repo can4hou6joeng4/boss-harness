@@ -1,0 +1,146 @@
+.plan-card-surface {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+  padding: var(--cpui-space-4) var(--cpui-space-5);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.plan-card-surface .plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+}
+.plan-card-surface .plan-title {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.plan-card-surface .plan-title span {
+  overflow-wrap: anywhere;
+}
+.plan-card-surface .plan-status-badge {
+  flex: none;
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.plan-card-surface .plan-disclosure {
+  margin-top: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  cursor: pointer;
+  font-size: 12px;
+  transition: color var(--cpui-motion-fast);
+}
+.plan-card-surface .plan-disclosure:hover {
+  color: var(--cpui-foreground);
+}
+.plan-card-surface .plan-disclosure:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.plan-card-surface details > .agent-markdown {
+  margin-top: var(--cpui-space-4);
+}
+.plan-card-surface .plan-options-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  margin-top: var(--cpui-space-4);
+}
+.plan-card-surface .plan-option-label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-foreground) 3%, transparent);
+  color: var(--cpui-foreground);
+  cursor: pointer;
+  font-size: 12px;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.plan-card-surface .plan-option-label.active {
+  border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-accent) 8%, transparent);
+}
+.plan-card-surface .plan-option-label input {
+  flex: none;
+  margin-top: 2px;
+  accent-color: var(--cpui-accent);
+}
+.plan-card-surface .plan-option-label div {
+  min-width: 0;
+}
+.plan-card-surface .plan-options-grid strong {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.plan-card-surface .plan-options-grid p {
+  margin: var(--cpui-space-1) 0 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plan-card-surface .approval-edit-textarea {
+  width: 100%;
+  min-height: 150px;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-background) 55%, var(--cpui-foreground));
+  color: var(--cpui-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.plan-card-surface .approval-edit-textarea:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.plan-card-surface .plan-preview-note {
+  margin: var(--cpui-space-2) 0 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .plan-card-surface {
+    padding: var(--cpui-space-3);
+  }
+  .plan-card-surface .plan-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .plan-card-surface .plan-status-badge {
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-card-surface .plan-disclosure {
+    transition-duration: 0.01ms;
+  }
+  .plan-card-surface .plan-option-label {
+    transition-duration: 0.01ms;
+  }
+}

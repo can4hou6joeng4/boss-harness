@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
 COMPONENT = "apps/desktop/src/renderer/src/components/RichMarkdown.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/markdown-surface.css"
+PLAN_STYLE = "apps/desktop/src/renderer/src/styles/plan-card.css"
 APP_CSS = "apps/desktop/src/renderer/src/styles/app.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -188,7 +189,8 @@ def main() -> int:
         _expect("check_markdown_surface_visual.py" in docs, "技术文档缺少 MarkdownSurface guard 说明")
         _expect("check_markdown_surface_visual.py" in _read(MANIFEST), "manifest 缺少 MarkdownSurface guard")
         _expect(not re.search(r"(?m)^\s*\.(?:agent-markdown|chat-|code-block-)", _read(APP_CSS) + _read(REPLICA)), "旧 Markdown 全局规则未清理")
-        _expect("plan-card details>.agent-markdown" in _read(REPLICA), "plan-card Markdown 兼容规则缺失")
+        _expect(".plan-card-surface details > .agent-markdown" in _read(PLAN_STYLE), "plan-card Markdown 作用域规则缺失")
+        _expect("plan-card details>.agent-markdown" not in _read(REPLICA), "replica.css 残留旧 plan-card Markdown 规则")
         require_documented_counts(docs, DOCS, SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:
         print(f"MarkdownSurface visual 检查失败：{error}", file=sys.stderr)

@@ -1,4 +1,7 @@
-## 0.2.0-rc.1545 - 2026-12-27
+## 0.2.0-rc.1546 - 2026-12-27
+
+- 执行计划卡 CPUI 视觉切片（[Issue #5296](https://github.com/can4hou6joeng4/boss-harness/issues/5296)）：为 `ConversationArea` 的 `plan-card` 增加 `plan-card.css` 与 `plan-card-surface` marker，迁移计划标题、状态徽标、展开摘要、选项单选、示例编辑文本域和说明文案到 CPUI tokens；保留状态分支、details 展开、草稿绑定、单选回调、示例限定按钮、Markdown 渲染和原有数据/焦点/IPC 边界。移除 `app.css` / `replica.css` 中 PlanCard 专属旧规则，强化 Markdown guard 的新作用域检查；候选号不代表已发布。
+- 验证：`check_plan_card_visual.py`（44 项结构、3 项行为）、`check_markdown_surface_visual.py`（54 项结构、12 项行为）、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 
 - 模板网格页面层级联收敛（[Issue #5367](https://github.com/can4hou6joeng4/boss-harness/issues/5367)）：移除 `workspace-pages.css` 对 `.workspace-template-grid-surface` 的重复高优先级规则，避免覆盖 dedicated CPUI 网格的间距、卡片状态、过渡与 reduced-motion；保持 `WorkspaceTemplateGrid`、草稿回调、ARIA、键盘焦点和页面状态不变。强化 `check_workspace_template_grid.py` 的跨文件残留检查；候选号不代表已发布。
 - 验证：`check_workspace_template_grid.py`（62 项结构、24 项行为）、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。

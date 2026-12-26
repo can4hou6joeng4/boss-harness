@@ -1136,56 +1136,6 @@ html, body, #root {
 }
 
 /* 结构化卡片：计划卡 PlanCard */
-.plan-card {
-  border: 1px solid var(--border-color);
-  background: var(--panel-bg);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.plan-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.plan-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-main);
-}
-.plan-status-badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: var(--radius-xs);
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-muted);
-  border: 1px solid var(--border-color);
-}
-.plan-options-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.plan-option-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border-color);
-  cursor: pointer;
-  font-size: 12px;
-}
-.plan-option-label.active {
-  border-color: rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.07);
-}
 
 /* 回到底部悬浮按钮（浮动圆钮） */
 .scroll-to-bottom-btn {
