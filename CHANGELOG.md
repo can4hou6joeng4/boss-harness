@@ -1,4 +1,7 @@
-## 0.2.0-rc.1495 - 2026-12-26
+## 0.2.0-rc.1496 - 2026-12-26
+
+- Composer dock notices CPUI 视觉切片（[Issue #5361](https://github.com/can4hou6joeng4/boss-harness/issues/5361)）：为归档提示、审批错误和消息编辑确认增加会话区 scoped surface，统一使用 `--cpui-*` 令牌、焦点可见样式、窄窗换行和减少动效规则；Composer 内部技能与队列提示保持原有作用域，避免共享 `.composer-notice` 选择器误伤。
+- 保留现有 `role="status"` / `role="alert"`、`data-message-edit-confirm`、恢复回调、焦点回退和消息编辑 busy 语义；新增 `check_composer_dock_notices_visual.py`，覆盖样式作用域、无障碍契约、硬编码颜色、外部资源及危险运行时能力。候选号不代表已发布。
 
 - 工具目录失败提示收口：工具页常驻警报改用固定的可操作文案，不再把可能包含本机路径或内核上下文的 RPC 原文直接回显；读取失败仍保持失败态并允许手动重试。
 - CPUI 视觉切片继续推进（[Issue #5360](https://github.com/can4hou6joeng4/boss-harness/issues/5360)）：将已连接工具区和导航栏壳层迁移到 Electron/React 内的 scoped surface，统一使用 `--cpui-*` 语义令牌，补充工具卡片与导航栏视觉守卫、焦点可见样式、窄窗布局和减少动效规则；保留工具安全摘要、刷新焦点、导航回调、ARIA、本地存储和技能来源行为，不引入 Rust runtime、IPC、权限或登录流程变化。
