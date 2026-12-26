@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOGIC = "apps/desktop/src/renderer/src/data/questionCard.ts"
 CARD = "apps/desktop/src/renderer/src/components/QuestionCard.tsx"
 PANEL = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
-STYLE = "apps/desktop/src/renderer/src/styles/app.css"
+STYLE = "apps/desktop/src/renderer/src/styles/question-card.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 LOGIC_FRAGMENTS = (
@@ -122,13 +122,13 @@ PANEL_FRAGMENTS = (
 )
 
 STYLE_FRAGMENTS = (
-    ".question-opt-btn:disabled {",
-    ".question-opt-btn:focus-visible {",
-    ".question-actions {",
-    ".question-status {",
-    ".question-status.is-submitted {",
-    ".question-status.is-error {",
-    ".question-status:focus-visible {",
+    ".question-card-surface > .question-options-row > .question-opt-btn:disabled {",
+    ".question-card-surface > .question-options-row > .question-opt-btn:focus-visible {",
+    ".question-card-surface > .question-actions {",
+    ".question-card-surface > .question-status {",
+    ".question-card-surface > .question-status.is-submitted {",
+    ".question-card-surface > .question-status.is-error {",
+    ".question-card-surface > .question-status:focus-visible {",
 )
 
 NODE_SCRIPT = r"""

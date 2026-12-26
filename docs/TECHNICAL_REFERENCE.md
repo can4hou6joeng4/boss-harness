@@ -1419,8 +1419,11 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 `scripts/check_approval_notification_focus.py` 核对从审批通知打开会话后的键盘焦点：通知面板和系统通知都会定位到待审批消息，但滚动与描边之后焦点仍停在铃铛或页面根部，键盘用户要继续处理还要重新 Tab 穿过侧栏与消息区。`approvalNotificationFocus.ts` 在审批卡存在且用户未进入输入框时返回 true，卡片不存在或焦点已在 `INPUT` / `TEXTAREA` / 可编辑区域时返回 false。`AppShell.tsx` 为通知面板的行跳转和系统通知的审批定位记录 `focusApproval`，搜索命中保持原行为；`ConversationArea.tsx` 滚动到目标消息后把焦点交给其中的审批卡（`tabIndex={-1}`）并补 `:focus-visible` 描边，消息稍后载入时等出现再接管，没有卡片时不把焦点抢到空处。程序化聚焦的容器只允许审批卡与归档会话提示（后者用于入口按钮消失后的焦点交回），其它容器不得增加 Tab 入口。行为侧用 Node 加载真实纯函数核对 7 个用例，覆盖卡片缺失、页面根部、普通按钮与三种输入状态。共 25 项结构、7 项行为。
 
-### `check_question_card.py`
+### `check_question_card_visual.py`
 
+`scripts/check_question_card_visual.py` 核对 QuestionCard 的 CPUI scoped surface：样式仅允许登记的提问卡根节点及直接子节点，限制窄窗与 reduced-motion 规则，拒绝越界 selector、外部资源、硬编码颜色、`!important`、零时长动效和 CSS 嵌套；同时反向检查单选 / 多选 ARIA、roving tabindex、提交忙碌状态、失败 / 成功状态播报、焦点交接与无新增 runtime 能力。
+
+### `check_question_card.py`
 `scripts/check_question_card.py` 核对结构化提问卡的语义、异步回执与焦点：`questionCard.ts` 复用 Composer 的 `sent / rejected / uncertain` 三态，提交回执矩阵覆盖 `true`、`false`、`"uncertain"`、异步成功与拒绝、同步抛错、Promise rejection，异常统一归为待核对且一次提交只调用一次回调；选择切换覆盖单选替换、多选去重切换与空数组回退，方向键覆盖左右 / 上下循环及 Home / End，提交禁用与焦点接管在失败 / 待核对后回到按钮、成功后落到状态节点，并按状态值迁移判定以免提交回执与提交渲染合并时丢失焦点。`QuestionCard.tsx` 在真实 mock 提问场景上经 TypeScript 编译并由 `react-dom/server` 渲染，固定单选 `radiogroup` / `radio` 与 `aria-checked`、多选 `aria-pressed`、roving `tabindex`、提交中禁用、失败 / 待核对 `role="alert"` 与“重试提交”、成功 `role="status"` 与 `tabindex="-1"`，并反向确保失败文案不出现“已提交”。`ConversationArea.tsx` 仅在 `sent` 分支写回 `answered: true`，异常通过 `harnessErrorText` 展示且不自动重试。共 99 项结构、24 项行为。
 
 ### `check_skill_chips.py`
