@@ -31,11 +31,10 @@ CONVERSATION_FRAGMENTS = (
     'className="message-edit-confirm" role="alert" data-message-edit-confirm',
     "resolveMessageEdit(true)",
     "resolveMessageEdit(false)",
+    "disabled={messageEditBusy}",
 )
 
 COMPOSER_FRAGMENTS = (
-    'import "../styles/composer-dock-notices.css";',
-    'className={`composer-surface composer-dock-notices-surface ${home ? "home-composer" : ""} ${dragging ? "composer-drop-active" : ""}`}',
     'skillQueueNotice && <div className="composer-notice"><span role="status">{skillQueueNotice}</span><button type="button" className="composer-menu-retry"',
     '(notice || readingAttachments || submitting) && <div className="composer-notice" role="status">',
     'uncertainQueue && <div className="composer-notice-actions">',
@@ -56,12 +55,10 @@ STYLE_FRAGMENTS = (
     "var(--cpui-control-height-sm)",
     "var(--cpui-focus-ring-color)",
     "var(--cpui-motion-fast)",
-    f"{SCOPE} > .composer-notice",
-    f"{SCOPE} > .composer-notice-actions",
+    f"{SCOPE} .composer-notice",
     f"{SCOPE} .archived-notice",
-    f"{SCOPE} .archived-notice-action",
+    f"{SCOPE} .archived-notice > .archived-notice-action",
     f"{SCOPE} .message-edit-confirm",
-    f"{SCOPE} .composer-menu-retry",
     "@media (max-width: 699px)",
     "@media (prefers-reduced-motion: reduce)",
     "transition-duration: 0.01s",
@@ -263,8 +260,8 @@ def check_behavior(conversation: str, composer: str, styles: str) -> int:
     checks = (
         (conversation.count('<div className="thread-composer-inner composer-dock-notices-surface">') == 1,
          "会话区 dock 提示作用域必须唯一"),
-        (composer.count('className={`composer-surface composer-dock-notices-surface ') == 1,
-         "Composer dock 提示作用域必须唯一"),
+        ("composer-dock-notices-surface" not in composer,
+         "Composer 内部不得复用 dock 提示作用域"),
         (conversation.count("data-message-edit-confirm") == 1,
          "消息编辑确认标记必须唯一"),
         (composer.count("data-queue-restore-confirm") == 1,
@@ -281,6 +278,10 @@ def check_behavior(conversation: str, composer: str, styles: str) -> int:
         ("resolveMessageEdit(true)" in conversation
          and "resolveMessageEdit(false)" in conversation,
          "消息编辑确认回调缺失"),
+        ('<button type="button" disabled={messageEditBusy} onClick={() => resolveMessageEdit(true)}>替换</button>' in conversation
+         and '<button type="button" onClick={() => resolveMessageEdit(false)}>取消</button>' in conversation
+         and conversation.count("disabled={messageEditBusy}") == 1,
+         "消息编辑确认只能禁用替换，取消必须始终可用"),
         ("onClick={restoreQueueSubmission}" in composer
          and "checkUncertainQueueSubmission()" in composer
          and "applyQueueRestore(currentQueueRestore.draft, currentQueueRestore)" in composer
@@ -293,7 +294,7 @@ def check_behavior(conversation: str, composer: str, styles: str) -> int:
 
     cleaned = _without_comments(styles)
     rules = _rules(cleaned)
-    passed += _expect_count(len(rules) >= 16, f"作用域规则不足：实际 {len(rules)}，至少需要 16")
+    passed += _expect_count(len(rules) >= 14, f"作用域规则不足：实际 {len(rules)}，至少需要 14")
     passed += _expect_count(
         len(re.findall(r"var\(--cpui-", cleaned)) >= 25,
         "样式必须使用完整的 CPUI 语义令牌",

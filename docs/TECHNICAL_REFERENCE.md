@@ -677,7 +677,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_session_error_notice.py`
 
-`scripts/check_session_error_notice.py` 核对 `session/error` 通知：`threadId` 必须是非空且不超过 200 的字符串；`message` 缺省或 `null` 时回退通用文案，字符串折叠空白、用 `codePointLength()` 判断是否超过 600 个 Unicode 码点，超限时用 `sliceCodePoints` 保留前 599 个码点并补省略号，其他类型整条丢弃；结果只含 `threadId` 与 `message`。反向断言不得按 UTF-16 码元判断上限或切正文、空白正文必须回退通用文案、多余字段不得进入结果。行为侧把真实 `sessionErrorNotice.ts` 与共享 `shared/index.ts` 复制到临时目录、改写导入，由 Node 驱动参数形状、标识长度边界、正文类型、空白折叠、通用文案回退、600 / 601 个 ASCII / emoji / 混合码点边界、截断后去尾空白、代理对完整、截断结果恰为 600 码点与多余字段丢弃，共 37 项结构、24 项行为。
+`scripts/check_session_error_notice.py` 核对 `session/error` 通知：`threadId` 必须是非空且不超过 200 的字符串；`message` 缺省或 `null` 时回退通用文案，字符串折叠空白、用 `codePointLength()` 判断是否超过 600 个 Unicode 码点，超限时用 `sliceCodePoints` 保留前 599 个码点并补省略号，其他类型整条丢弃；结果只含 `threadId` 与 `message`。反向断言不得按 UTF-16 码元判断上限或切正文、空白正文必须回退通用文案、多余字段不得进入结果。行为侧把真实 `sessionErrorNotice.ts` 与共享 `shared/index.ts` 复制到临时目录、改写导入，由 Node 驱动参数形状、标识长度边界、正文类型、空白折叠、通用文案回退、600 / 601 个 ASCII / emoji / 混合码点边界、截断后去尾空白、代理对完整、截断结果恰为 600 码点与多余字段丢弃，共 39 项结构、24 项行为。
 
 ### `check_alias_migration.py`
 
@@ -1601,7 +1601,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_dock_notices_visual.py`
 
-`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误、消息编辑确认、技能队列提示、附件读取与提交状态、待确认队列操作和队列恢复确认分别由 `ConversationArea.tsx` 与 `Composer.tsx` 的 scoped root 承载，独立样式必须限定 `.composer-dock-notices-surface` 并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` / `data-queue-restore-confirm` 标记、归档恢复与队列恢复的焦点回执及回调接线；反向检查拒绝未作用域选择器、硬编码颜色、外部资源、`!important`、`transition: none` 与危险运行时能力，并用合成变异确认逗号选择器、单行 `@media`、各类颜色与大写 URL 都会失败。共 42 项结构、23 项行为。
+`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误与消息编辑确认由 `ConversationArea.tsx` 的 scoped root 承载；Composer 内部的技能队列、附件读取、待确认队列操作和队列恢复保持既有结构，不复用 dock root。独立样式限定在 `.composer-dock-notices-surface` 的直接子节点并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` 标记、归档恢复回调、消息编辑按钮的 busy 语义及焦点接线；反向检查拒绝未作用域选择器、硬编码颜色、外部资源、`!important`、`transition: none` 与危险运行时能力，并用合成变异确认逗号选择器、单行 `@media`、各类颜色与大写 URL 都会失败。共 39 项结构、24 项行为。
 
 ### `check_navigation_rail_visual.py`
 
