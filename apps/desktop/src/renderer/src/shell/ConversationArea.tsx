@@ -65,6 +65,7 @@ import "../styles/chat-blocks.css";
 import "../styles/user-bubble.css";
 import "../styles/thread-status.css";
 import "../styles/thread-sub-surface.css";
+import "../styles/approval-card.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -1091,7 +1092,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具审批卡 ApprovalCard */}
                 {item.approval && (
-                  <div className="approval-card" tabIndex={-1}>
+                  <div className="approval-card approval-card-surface" tabIndex={-1}>
                     <div className="approval-head">
                       <IconShield size={14} />
                       <span>
@@ -1099,7 +1100,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                       </span>
                       {!item.approval.decision && item.approval.deadline !== undefined && <ApprovalDeadline deadline={item.approval.deadline} />}
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    <div className="approval-description">
                       {item.approval.description}
                     </div>
 
@@ -1109,17 +1110,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                     {item.approval.decision ? (
                       <div
-                        style={{
-                          fontSize: 12,
-                          color:
-                            item.approval.decision === "approve"
-                              ? "var(--accent-green)"
-                              : "var(--accent-error)",
-                          fontWeight: 600,
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 4,
-                        }}
+                        className={`approval-decision ${item.approval.decision === "approve" ? "is-approved" : "is-rejected"}`}
                       >
                         {item.approval.decision === "approve" ? (
                           <>
