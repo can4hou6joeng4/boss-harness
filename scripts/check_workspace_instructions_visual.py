@@ -37,53 +37,121 @@ def _split_selectors(prelude: str) -> list[str]:
     selectors.append("".join(buffer).strip())
     return selectors
 
-def _rules(css: str) -> list[tuple[str, str]]:
-    rules: list[tuple[str, str]] = []
-    index = 0
-    buffer: list[str] = []
-    scope = ".workspace-instructions-section"
-    scope_pattern = re.compile(rf"^{re.escape(scope)}(?=$|[\s.:#>+~])")
-    while index < len(css):
-        char = css[index]
-        if char == "{":
-            prelude = "".join(buffer).strip()
-            buffer = []
-            depth = 1
-            end = index + 1
-            while end < len(css) and depth:
-                if css[end] == "{":
-                    depth += 1
-                elif css[end] == "}":
-                    depth -= 1
-                end += 1
-            if depth:
+_ALLOWED_SELECTORS = frozenset((
+    ".workspace-instructions-section",
+    ".workspace-instructions-section .page-section-head",
+    ".workspace-instructions-section .page-section-title",
+    ".workspace-instructions-section .subtle-button",
+    ".workspace-instructions-section .subtle-button:hover:not(:disabled)",
+    ".workspace-instructions-section .subtle-button:disabled",
+    ".workspace-instructions-section .workspace-instructions-status",
+    ".workspace-instructions-section .page-empty-note",
+    ".workspace-instructions-section .page-tool-empty",
+    ".workspace-instructions-section .workspace-instructions-status code",
+    ".workspace-instructions-section [role=\"alert\"]",
+    ".workspace-instructions-section > .context-panel-instructions-editor",
+    ".workspace-instructions-section :is(button, textarea):focus-visible",
+    ".workspace-instructions-section > .page-section-head",
+    ".workspace-instructions-section > .context-panel-instructions-editor",
+    ".workspace-instructions-section > .page-empty-note",
+    ".workspace-instructions-section > .workspace-instructions-status",
+    ".workspace-instructions-section > .page-tool-empty",
+))
+_ALLOWED_MEDIA = frozenset((
+    "@media (max-width: 640px)",
+    "@media (prefers-reduced-motion: reduce)",
+))
+_NAMED_COLORS = frozenset(
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blueviolet brown coral crimson cyan darkblue darkcyan darkgray darkgreen darkgrey darkmagenta darkorange darkred deeppink deepskyblue dimgray dimgrey dodgerblue firebrick fuchsia gold goldenrod gray green grey indigo ivory khaki lavender lime magenta maroon navy olive orange orchid pink plum purple rebeccapurple red salmon silver tan teal tomato turquoise violet white yellow".split()
+)
+
+def _matching_brace(css: str, opening: int) -> int:
+    depth = 1
+    for index in range(opening + 1, len(css)):
+        if css[index] == "{":
+            depth += 1
+        elif css[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+def _rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    rules: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def walk(start: int, end: int, contexts: tuple[str, ...]) -> None:
+        cursor = start
+        while cursor < end:
+            while cursor < end and (css[cursor].isspace() or css[cursor] == ";"):
+                cursor += 1
+            if cursor >= end:
+                return
+            opening = css.find("{", cursor, end)
+            if opening < 0:
+                if css[cursor:end].strip():
+                    raise ValueError("样式存在未闭合内容")
+                return
+            closing = _matching_brace(css[:end], opening)
+            if closing < 0 or closing > end:
                 raise ValueError("样式花括号不匹配")
-            body = css[index + 1:end - 1]
+            prelude = css[cursor:opening].strip()
+            body = css[opening + 1:closing]
             if prelude.startswith("@"):
-                if prelude.split(None, 1)[0].lower() != "@media":
+                if prelude not in _ALLOWED_MEDIA:
                     raise ValueError(f"发现不允许的 at-rule：{prelude}")
-                rules.extend(_rules(body))
+                walk(opening + 1, closing, contexts + (prelude,))
             else:
                 selectors = _split_selectors(prelude)
-                if (not selectors or any(not selector or scope_pattern.match(selector) is None or re.search(r"(?<!:)\*(?![\w-])", selector) for selector in selectors)):
-                    raise ValueError(f"发现未作用域选择器：{prelude}")
+                if not selectors or any(selector not in _ALLOWED_SELECTORS for selector in selectors):
+                    raise ValueError(f"发现未登记或未作用域选择器：{prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"发现未解析的嵌套样式块：{prelude}")
-                rules.append((prelude, body))
-            index = end
-            continue
-        if char == "}":
-            raise ValueError("样式花括号不匹配")
-        buffer.append(char)
-        index += 1
-    if "".join(buffer).strip():
-        raise ValueError("样式存在未闭合内容")
+                rules.append((prelude, body, contexts))
+            cursor = closing + 1
+
+    walk(0, len(css), ())
     return rules
 
 def _expect(condition: bool, message: str) -> int:
     if not condition:
         raise ValueError(message)
     return 1
+
+def _style_errors(style: str) -> list[str]:
+    cleaned = _without_comments(style)
+    try:
+        rules = _rules(cleaned)
+    except ValueError as error:
+        return [str(error)]
+    errors: list[str] = []
+    if not rules:
+        errors.append("缺少样式规则")
+    if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I):
+        errors.append("外部资源或 important")
+    if re.search(r"(?:transition|animation)\s*:\s*[^;{}]*\bnone\b|(?:transition|animation)(?:-duration|-delay)?\s*:\s*[^;{}]*\b(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b", cleaned, re.I):
+        errors.append("无效动效时长")
+    color_function = re.compile(r"\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+    named_colors = _NAMED_COLORS
+    for _, body, contexts in rules:
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            value = declaration.split(":", 1)[1]
+            if re.search(r"#[0-9a-f]{3,8}\b", value, re.I) or color_function.search(value):
+                errors.append("硬编码颜色")
+            words = set(re.findall(r"(?<![-\w])([a-z]+)(?![-\w])", value, re.I))
+            if words & named_colors:
+                errors.append("硬编码命名颜色")
+    if not any("prefers-reduced-motion" in context for _, _, contexts in rules for context in contexts):
+        errors.append("缺少 reduced-motion")
+    if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", cleaned, re.I):
+        errors.append("缺少 0.01ms 动效约束")
+    return errors
+
+def _assert_rejected(style: str, expected: str, label: str) -> None:
+    errors = _style_errors(style)
+    if not any(expected in error for error in errors):
+        raise ValueError(f"mutation 未触发目标守卫：{label}；诊断={errors}")
 
 def _check_structures(component: str, style: str) -> int:
     fragments = (
@@ -119,7 +187,7 @@ def _check_behaviors(component: str, style: str) -> int:
         ("保留路径与状态投影", "生效文件：" in component and "STATUS_TEXT[info.status]" in component),
         ("不新增危险 DOM", all(value not in component for value in ("dangerouslySetInnerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML"))),
         ("不新增外部样式资源", not re.search(r"@import\b|\burl\s*\(", style, re.I)),
-        ("不硬编码颜色", not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|rgba|hsl|hsla)\s*\(|\b(?:red|blue|green|yellow|orange|purple|black|white)\b", style, re.IGNORECASE)),
+        ("不硬编码颜色", not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(|(?<![-\w])(?:red|blue|green|yellow|orange|purple|black|white|rebeccapurple|aliceblue)\b", style, re.IGNORECASE)),
         ("不使用 important", "!important" not in style),
         ("减少动效保持可结算时长", "animation-duration: 0.01ms" in style and "transition-duration: 0.01ms" in style and not re.search(r"(?:transition|animation)\s*:\s*none\b|(?:duration|delay)\s*:\s*0s\b", style, re.I)),
         ("不新增 IPC/RPC/网络", not re.search(r"(?:fetch|ipcRenderer|window\.boss|invoke|send[A-Z])", component)),
@@ -131,7 +199,28 @@ def _check_behaviors(component: str, style: str) -> int:
     _expect(len(rules) >= 14, "工作区说明 CSS 规则不足")
     _expect(not re.search(r"!\s*important", cleaned, re.I), "样式使用 important")
     _expect(not re.search(r"(?:transition|animation)\s*:\s*none\b", cleaned, re.I), "样式使用无效的 none 动效")
-    _expect(not re.search(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(", cleaned, re.I), "样式包含硬编码颜色")
+    _expect(not _style_errors(cleaned), "样式安全边界失败：" + str(_style_errors(cleaned)))
+    baseline = (
+        ".workspace-instructions-section .subtle-button { color: var(--cpui-muted); transition: opacity var(--cpui-motion-fast); }\n"
+        "@media (prefers-reduced-motion: reduce) { .workspace-instructions-section .subtle-button { transition-duration: 0.01ms; } }"
+    )
+    _expect(not _style_errors(baseline), "mutation baseline 必须是合法样式")
+    mutations = (
+        (".workspace-instructions-section, body { color: var(--cpui-muted); }", "未登记或未作用域选择器", "逗号外部 selector"),
+        (".workspace-instructions-section-evil .subtle-button { color: var(--cpui-muted); }", "未登记或未作用域选择器", "恶意前缀"),
+        ("@media (min-width: 1px) { .workspace-instructions-section .subtle-button { color: var(--cpui-muted); } }", "不允许的 at-rule", "媒体条件越界"),
+        (".workspace-instructions-section .subtle-button * { color: var(--cpui-muted); }", "未登记或未作用域选择器", "通配后代"),
+        (".workspace-instructions-section .subtle-button { color: hsl(0 0% 0%); }", "硬编码颜色", "hsl 颜色"),
+        (".workspace-instructions-section .subtle-button { color: rebeccapurple; }", "硬编码命名颜色", "命名颜色"),
+        (".workspace-instructions-section .subtle-button { transition: opacity 0s; }", "无效动效时长", "transition 0s"),
+        (".workspace-instructions-section .subtle-button { animation: pulse 0ms; }", "无效动效时长", "animation 0ms"),
+        (".workspace-instructions-section .subtle-button { transition: none; }", "无效动效时长", "transition none"),
+        (".workspace-instructions-section .subtle-button { color: var(--cpui-muted) !IMPORTANT; }", "外部资源或 important", "important"),
+        (".workspace-instructions-section .subtle-button { background: url(https://example.test/a); }", "外部资源或 important", "URL"),
+    )
+    for injection, expected, label in mutations:
+        _assert_rejected(baseline + "\n" + injection, expected, label)
+        passed += 1
     return passed + 4
 
 def main() -> int:
