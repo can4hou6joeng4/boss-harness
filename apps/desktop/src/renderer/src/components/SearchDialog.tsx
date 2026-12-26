@@ -14,6 +14,7 @@ import { clearRecentSearches, readRecentSearches, rememberRecentSearch, removeRe
 import { effectiveIncludeArchived, hiddenArchivedHint, readIncludeArchived, rememberIncludeArchived } from "../data/searchPreferences";
 import { findSeedFromSelection, isEditableTarget } from "../data/findSeed";
 import { formatRelativeTime, codePointLength } from "@boss-harness/shared";
+import "../styles/search-dialog.css";
 
 /** 与 `thread/search` 的上限及「仅显示部分结果」的说明一致：内核最多返回 50 条。 */
 const MESSAGE_SEARCH_LIMIT = 50;
@@ -168,7 +169,7 @@ export function SearchDialog({ folders, onSelect, onClose, searchMessages = fals
       onClick: () => openOption(option),
     };
   };
-  return <ModalSurface title="搜索聊天" onClose={onClose} className="search-dialog">
+  return <ModalSurface title="搜索聊天" onClose={onClose} className="search-dialog search-dialog-surface">
     <div className="search-field"><IconSearch size={19} /><input ref={inputRef} role="combobox" aria-label="搜索聊天和项目" aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-describedby={archivedHint ? `${statusId} ${hintId}` : archivedEmpty ? `${statusId} ${emptyId}` : statusId} aria-activedescendant={options.length ? `${listId}-${selected}` : undefined} autoComplete="off" placeholder="搜索聊天和项目…" value={query} onChange={event => { setQuery(event.target.value); setSelectedKey(null); }} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
