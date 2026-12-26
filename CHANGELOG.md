@@ -1,13 +1,10 @@
 ## 0.2.0-rc.1516 - 2026-12-26
 
-- 会话运行与定位提示 CPUI 视觉切片（[Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)）：为运行状态与 focus miss 提示增加 `thread-status-surface` scoped 样式；保留运行 / 等待重试文案、`role="status"`、dismiss 数据属性、焦点回执、滚动 ref / onScroll 与回调。严格守卫对真实状态 JSX 检查 runtime mutation，并按合法 CSS 基线验证 selector、颜色、URL、`!important` 和动效变异。
-- 守卫补强：UserBubble mutation matrix 现在逐项验证实际诊断（7 项结构、42 项行为）；ToolResultInline（7/29）与 LibraryGrid（13/35）补充合法基线变异及危险 runtime 覆盖。
-- 首页工作区状态 CPUI 视觉切片：增加 `workspace-status-surface` scoped 样式与严格守卫，保留预览 / 已连接 / 未连接三态文案、`role="status"`、状态圆点与分隔符，不改变草稿、项目或 Composer 行为。
-- 视觉守卫边界加固：ToolResultInline、RecentSessions 与 ProjectSidebar 现在限制媒体条件、精确 selector、命名颜色和运行时 mutation，拒绝越界 CSS 与新增危险运行时能力。
-- 验证：ThreadStatus、UserBubble、ToolResultInline、LibraryPage、LibraryGrid、RecentSessions、ProjectSidebar 专项守卫，搜索 / focus miss 检查、文档链接、CI 接线、工作流、版本核对、类型检查、生产构建与 `git diff --check` 已通过。
-- 首页工作区状态 CPUI 视觉切片：新增 `workspace-status-surface` scoped 样式与专项守卫，保留 `role="status"`、预览 / 已连接 / 未连接三态文案、状态圆点与分隔符，不改变 HomeView 草稿、项目或 Composer 行为。
-- 视觉守卫加固：ToolResultInline 收紧 selector、媒体查询与嵌套 CSS 边界；RecentSessions 与 ProjectSidebar 补充命名颜色、媒体条件、宽泛 selector 与 runtime mutation 检查。
-- 验证：workspace-status、ThreadStatus、ToolResultInline、RecentSessions、ProjectSidebar、UserBubble、LibraryGrid 专项守卫，文档链接、CI 接线、版本核对、类型检查、生产构建与 `git diff --check` 已通过。
+- 会话运行与定位提示 CPUI 视觉切片（[Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)）：增加 `thread-status-surface` scoped 样式，保留运行 / 等待重试文案、`role="status"`、dismiss、焦点回执、滚动 ref / onScroll 与回调。
+- 首页工作区状态 CPUI 视觉切片：增加 `workspace-status-surface` scoped 样式与专项守卫，保留预览 / 已连接 / 未连接三态文案、状态圆点与分隔符，不改变 HomeView 草稿、项目或 Composer 行为。
+- 视觉守卫边界加固：ToolResultInline、RecentSessions 与 ProjectSidebar 限制媒体条件与精确 selector，补充命名颜色和 runtime mutation 检查，拒绝越界 CSS 与新增危险运行时能力。
+- UserBubble 与 LibraryGrid 守卫继续使用逐项 mutation 诊断和合法基线覆盖。
+- 验证：ThreadStatus、workspace-status、ToolResultInline、RecentSessions、ProjectSidebar、UserBubble、LibraryGrid 专项守卫，文档链接、CI 接线、版本核对、类型检查、生产构建与 `git diff --check` 已通过。
 
 ## 0.2.0-rc.1514 - 2026-12-26
 
