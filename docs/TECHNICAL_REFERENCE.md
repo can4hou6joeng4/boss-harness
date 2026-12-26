@@ -1594,6 +1594,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 `scripts/check_tool_catalog.py` 核对 `tool/list` 条目收敛为 `ToolSummary` 与重名：非对象 / 数组返回 `null`；名称必须匹配 `[A-Za-z0-9_-]{1,64}`；描述经控制字符清洗与空白折叠后截断到 600 码点（允许空串）；两个布尔标记必填；`inputSchema` 存在性由 `requireInputSchema` 控制，存在时必须为非数组对象；`maxModelResultBytes` 可选非负安全整数；`executionMode` 只接受 `sequential` 与 `parallel`；多余字段不进入结果；`toolListWithinLimit` 限制清单不超过 256 项；`uniqueToolNames` 按精确名称判重、空清单为 `true`、不做修剪。行为侧用 Node 直接加载真实模块执行 40 个用例。共 27 项结构、40 项行为。
 
+### `check_connected_tools_visual.py`
+
+`scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、状态播报和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供焦点可见样式、窄窗规则、减少动效规则和长文本换行，并拒绝未作用域选择器、外部资源、运行时能力与无效的 `transition: none`。共 23 项结构、7 项行为。
+
 ### `check_notification_test.py`
 
 `scripts/check_notification_test.py` 核对测试通知结果解读与提示：`{ sent: true }` 判为 `sent` 且优先于 `supported`；`sent === false` 时按 `supported` 区分 `unsupported` / `failed`；非对象、字符串、缺失标记与非布尔值一律 `unconfirmed`；四种结果与未知运行时值的状态提示文案固定。行为侧用 Node 直接加载真实模块执行 19 个用例。共 12 项结构、19 项行为。

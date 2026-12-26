@@ -6,8 +6,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: var(--cpui-space-3);
+  margin-bottom: var(--cpui-space-4);
 }
 
 .connected-tools-surface .connected-tools-title {
@@ -17,50 +17,57 @@
 
 .connected-tools-surface .connected-tools-refresh {
   flex: 0 0 auto;
+  min-height: var(--cpui-control-height-sm);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.connected-tools-surface .connected-tools-refresh:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
 }
 
 .connected-tools-surface .connected-tools-state {
-  margin: 0 0 4px;
-  padding: 18px 0;
-  color: var(--text-faint);
+  margin: 0 0 var(--cpui-space-1);
+  padding: var(--cpui-space-5) 0;
+  color: var(--cpui-muted);
   font-size: 12px;
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 
 .connected-tools-surface .connected-tools-state.connected-tools-state-with-tools {
-  margin-bottom: 12px;
+  margin-bottom: var(--cpui-space-3);
   padding: 0;
 }
 
 .connected-tools-surface .connected-tools-state-error {
-  color: var(--accent-error);
+  color: var(--cpui-danger);
 }
 
 .connected-tools-surface .connected-tools-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 10px;
+  gap: var(--cpui-space-2);
 }
 
 .connected-tools-surface .connected-tools-card {
   min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--border-color);
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
   border-radius: var(--radius-xl);
-  background: var(--panel-bg);
+  background: var(--cpui-surface);
 }
 
 .connected-tools-surface .connected-tools-card-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--cpui-space-2);
 }
 
 .connected-tools-surface .connected-tools-name {
   min-width: 0;
-  color: var(--text-main);
+  color: var(--cpui-foreground);
   font: 12px var(--font-mono);
   overflow-wrap: anywhere;
 }
@@ -69,10 +76,10 @@
   display: inline-flex;
   align-items: center;
   min-height: 22px;
-  padding: 2px 8px;
-  border: 1px solid var(--border-color);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
   border-radius: var(--radius-full);
-  color: var(--text-muted);
+  color: var(--cpui-muted);
   font-size: 11px;
   line-height: 1.4;
 }
@@ -82,23 +89,23 @@
 }
 
 .connected-tools-surface .connected-tools-permission.is-read-only {
-  border-color: color-mix(in srgb, var(--accent-green) 38%, var(--border-color));
-  color: var(--accent-green);
+  border-color: color-mix(in srgb, var(--cpui-success) 38%, var(--cpui-border));
+  color: var(--cpui-success);
 }
 
 .connected-tools-surface .connected-tools-permission.requires-approval {
-  border-color: color-mix(in srgb, var(--accent-warning) 38%, var(--border-color));
-  color: var(--accent-warning);
+  border-color: color-mix(in srgb, var(--cpui-warning) 38%, var(--cpui-border));
+  color: var(--cpui-warning);
 }
 
 .connected-tools-surface .connected-tools-permission.is-writable {
-  border-color: color-mix(in srgb, var(--accent-warning) 38%, var(--border-color));
-  color: var(--accent-warning);
+  border-color: color-mix(in srgb, var(--cpui-warning) 38%, var(--cpui-border));
+  color: var(--cpui-warning);
 }
 
 .connected-tools-surface .connected-tools-description {
-  margin: 8px 0 0;
-  color: var(--text-faint);
+  margin: var(--cpui-space-2) 0 0;
+  color: var(--cpui-muted);
   font-size: 11px;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -106,8 +113,8 @@
 
 .connected-tools-surface .connected-tools-execution {
   display: flex;
-  gap: 6px;
-  margin-top: 10px;
+  gap: var(--cpui-space-1);
+  margin-top: var(--cpui-space-2);
 }
 
 @media (max-width: 699px) {
@@ -122,6 +129,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .connected-tools-surface .connected-tools-refresh {
-    transition: none;
+    transition-duration: 0.01s;
   }
 }
