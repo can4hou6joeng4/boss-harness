@@ -1,6 +1,7 @@
 ## 0.2.0-rc.1508 - 2026-12-26
 
 - 消息快捷工具栏 CPUI 视觉切片（[Issue #5300](https://github.com/can4hou6joeng4/boss-harness/issues/5300)、[Draft PR #5301](https://github.com/can4hou6joeng4/boss-harness/pull/5301)）：为复制、编辑上下文、引用、重试与反馈工具栏增加 `msg-toolbar-surface` scoped 样式和严格 visual guard，采用 `--cpui-*` muted、foreground、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留复制无障碍名与 live region、引用后的输入框焦点回填、重试禁用原因与回调、反馈 `aria-pressed` 和本机持久化提示，以及原有图标按钮 class 契约。守卫拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并通过 CSS/runtime mutation matrix；候选号不代表已发布。
+- CPUI-inspired 设计契约总览：新增 `docs/CPUI_DESIGN_CONTRACT.md` 并接入文档导航，固定 Electron/React/IPC/`WebContentsView` 边界、surface marker、scoped selector、token、ARIA/focus、640px/699px 断点、reduced-motion 与分阶段迁移规则；不引入 Rust CPUI runtime。
 - 验证：`check_msg_toolbar_visual.py`（6 项结构、30 项行为）、`check_tooltip_accessibility.py`、`check_cpui_tokens.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 
 - 回到底部按钮 CPUI 视觉切片（[Issue #5300](https://github.com/can4hou6joeng4/boss-harness/issues/5300)、[Draft PR #5303](https://github.com/can4hou6joeng4/boss-harness/pull/5303)）：为会话区悬浮按钮增加独立 `scroll-bottom-surface` scoped 样式与严格 visual guard，采用 `--cpui-*` surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion；保留 `showScrollBottom`、`unseenBelow`、`99+` 文案、`title`、`aria-label`、`scrollToBottom` 回调、计数标记与 `.with-browser` 定位契约。守卫拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与零时长动效，并通过 CSS/runtime mutation matrix；候选号不代表已发布。

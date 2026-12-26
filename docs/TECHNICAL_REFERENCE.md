@@ -1622,19 +1622,19 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_thread_empty_visual.py`
 
-`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，使用 CPUI muted、foreground、accent 令牌并覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none` 和 `0s` 动效，并包含合成变异矩阵。共 8 项结构、9 项行为。
+`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，使用 CPUI muted、foreground、accent 令牌并覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none` 和 `0s` 动效，并包含合成变异矩阵。共 8 项结构、8 项行为。
 
 ### `check_tool_result_inline_visual.py`
 
-`scripts/check_tool_result_inline_visual.py` 核对会话区工具结果内联块的 CPUI scoped 视觉作用域：保留 `toolUse.result` 条件挂载、结果文本、`ToolResultDetails`、`details` 展开记忆与来源/错误/恢复元数据；样式限定 `.tool-result-surface` 直接子节点，使用 CPUI surface、border、muted、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验并拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s`，包含合成 mutation matrix。
+`scripts/check_tool_result_inline_visual.py` 核对会话区工具结果内联块的 CPUI scoped 视觉作用域：保留 `toolUse.result` 条件挂载、结果文本、`ToolResultDetails`、`details` 展开记忆与来源/错误/恢复元数据；样式限定 `.tool-result-surface` 直接子节点，使用 CPUI surface、border、muted、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验并拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important`、`transition: none` 与 `0s`，包含合成 mutation matrix。共 7 项结构、18 项行为。
 
 ### `check_scroll_bottom_visual.py`
 
-`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS mutation matrix。
+`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS mutation matrix。共 5 项结构、33 项行为。
 
 ### `check_msg_toolbar_visual.py`
 
-`scripts/check_msg_toolbar_visual.py` 核对消息底部快捷工具栏（复制、编辑上下文、引用、重试、反馈）的 CPUI scoped 视觉作用域：保留复制按钮无障碍名与 live region、引用回填焦点、重试禁用原因、反馈 `aria-pressed` 与本机持久化提示，以及既有图标按钮 class 契约；样式限定 `.msg-toolbar-surface` 及其合法后代，使用 CPUI muted、foreground、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。
+`scripts/check_msg_toolbar_visual.py` 核对消息底部快捷工具栏（复制、编辑上下文、引用、重试、反馈）的 CPUI scoped 视觉作用域：保留复制按钮无障碍名与 live region、引用回填焦点、重试禁用原因、反馈 `aria-pressed` 与本机持久化提示，以及既有图标按钮 class 契约；样式限定 `.msg-toolbar-surface` 及其合法后代，使用 CPUI muted、foreground、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。共 6 项结构、30 项行为。
 
 ### `check_project_sidebar_visual.py`
 
@@ -1654,11 +1654,11 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_library_page_visual.py`
 
-`scripts/check_library_page_visual.py` 核对资料库页面的 CPUI 作用域样式：标题、筛选、空态与页面状态限定在资料库页面属性下，使用 `--cpui-*` 令牌并提供窄窗和 reduced-motion；固定筛选清除焦点、空态标记、复制回执与既有资料库数据属性，拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效和侵入文件网格的选择器。
+`scripts/check_library_page_visual.py` 核对资料库页面的 CPUI 作用域样式：标题、筛选、空态与页面状态限定在资料库页面属性下，使用 `--cpui-*` 令牌并提供窄窗和 reduced-motion；固定筛选清除焦点、空态标记、复制回执与既有资料库数据属性，拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效和侵入文件网格的选择器。共 13 项结构、9 项行为。
 
 ### `check_library_grid_visual.py`
 
-`scripts/check_library_grid_visual.py` 核对资料库文件网格与来源列表的独立 `library-grid-surface` 作用域：保留文件打开、计数格式化、来源复制、筛选清除和复制播报契约；文件卡片与来源行使用 direct-child、focus-visible、窄窗单列和 reduced-motion 规则，拒绝通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与 `0s` 动效。
+`scripts/check_library_grid_visual.py` 核对资料库文件网格与来源列表的独立 `library-grid-surface` 作用域：保留文件打开、计数格式化、来源复制、筛选清除和复制播报契约；文件卡片与来源行使用 direct-child、focus-visible、窄窗单列和 reduced-motion 规则，拒绝通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与 `0s` 动效。共 12 项结构、9 项行为。
 
 ### `check_notification_test.py`
 
