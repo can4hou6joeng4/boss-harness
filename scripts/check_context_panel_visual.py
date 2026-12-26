@@ -16,7 +16,7 @@ SCOPED_CSS_CANDIDATES = (
 )
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 MARKER = ".context-panel-surface"
-ROOT_SELECTOR = ".surface-dialog.context-panel.context-panel-surface"
+ROOT_SELECTOR = ".context-panel-surface"
 ALLOWED_MEDIA = frozenset((
     "@media (max-width: 640px)",
     "@media (max-width: 520px)",
@@ -131,6 +131,8 @@ def scoped_selector(selector: str) -> bool:
         return True
     if not selector.startswith(MARKER):
         return False
+    if len(selector) > len(MARKER) and selector[len(MARKER)] not in " >.[":
+        return False
     if "*" in selector or re.search(r"(?:^|\s)(?:html|body|script)(?:\b|[.#:\[]|$)", selector, re.I):
         return False
     if re.search(r"\b(?:window|document)\b", selector, re.I):
@@ -194,9 +196,6 @@ def style_errors(style: str) -> list[str]:
     except ValueError as error:
         return [str(error)]
     errors: list[str] = []
-    for variable in re.findall(r"var\(\s*(--[A-Za-z0-9_-]+)", cleaned):
-        if not variable.startswith("--cpui-") and variable not in ALLOWED_NON_CPUI_VARS:
-            errors.append("未登记 CSS 变量")
     if "\\" in cleaned:
         errors.append("CSS 转义不允许")
     if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I):
@@ -204,10 +203,17 @@ def style_errors(style: str) -> list[str]:
     motion_base: set[str] = set()
     motion_override: set[str] = set()
     for selectors, body, contexts in rules:
+        if any(re.search(r"::(?:before|after|marker|selection)\b", selector, re.I) for selector in selectors):
+            errors.append("禁止伪元素，避免属性内容泄露")
         reduced = any("prefers-reduced-motion" in context for context in contexts)
         for name, value in declaration_pairs(body):
+            if name == "content" or re.search(r"\battr\s*\(", value, re.I):
+                errors.append("禁止 content/attr 属性内容")
             if name.startswith("--") and not name.startswith("--cpui-") and name not in ALLOWED_NON_CPUI_VARS:
                 errors.append("未登记 CSS 变量")
+            for variable in re.findall(r"var\(\s*(--[A-Za-z0-9_-]+)", value):
+                if not variable.startswith("--cpui-") and variable not in ALLOWED_NON_CPUI_VARS:
+                    errors.append("未登记 CSS 变量")
             if name.startswith("transition") or name.startswith("animation"):
                 if not reduced:
                     motion_base.update(selectors)
@@ -301,19 +307,21 @@ def main() -> int:
             (replace_once(style, MARKER, MARKER + "-evil"), "越界或未登记 selector"),
             (replace_once(style, ROOT_SELECTOR, ROOT_SELECTOR + ", body"), "越界或未登记 selector"),
             (replace_once(style, MARKER, MARKER + " *"), "越界或未登记 selector"),
-            (replace_once(style, "@media (max-width: 520px)", "@media (max-width: 700px)"), "不允许的媒体条件"),
+            (replace_once(style, "@media (max-width: 640px)", "@media (max-width: 700px)"), "不允许的媒体条件"),
             (replace_once(style, "background: var(--cpui-surface);", "background: #fff;"), "硬编码颜色"),
             (replace_once(style, "color: var(--cpui-muted);", "color: rebeccapurple;"), "硬编码命名颜色"),
             (replace_once(style, "background: var(--cpui-surface);", "background: url(https://example.test/a);"), "外部资源或 important"),
             (replace_once(style, "color: var(--cpui-muted);", "color: var(--cpui-muted) !IMPORTANT;"), "外部资源或 important"),
             (replace_once(style, "background: var(--cpui-surface);", "background: var(--legacy-surface);"), "未登记 CSS 变量"),
+            (replace_once(style, "color: var(--cpui-foreground);", "content: attr(data-secret);"), "禁止 content/attr 属性内容"),
+            (replace_once(style, MARKER, MARKER + "::before"), "越界或未登记 selector"),
         )
         for mutated, expected in mutations:
             rejected(mutated, expected)
             behaviors += 1
         for mutation in ('fetch("x")', 'window.boss.request("x")', 'new WebSocket("wss://x")', 'localStorage.setItem("x", "y")', 'setTimeout(() => {}, 1)', 'document.cookie', 'element.innerHTML = value', 'eval("x")'):
             behaviors += expect(runtime_errors(component + mutation), "runtime mutation 未拒绝：" + mutation)
-        sensitive_mutation = component.replace('aria-label="估算输入占预算比例"', 'aria-label="threadId"', 1)
+        sensitive_mutation = component.replace('aria-labelledby="context-budget-heading"', 'aria-label={props.threadId}', 1)
         behaviors += expect(sensitive_attribute_errors(sensitive_mutation), "敏感 ARIA mutation 未拒绝")
     except (OSError, ValueError) as error:
         print(f"ContextPanel visual 检查失败：{error}", file=sys.stderr)

@@ -405,3 +405,4 @@ Verify DiffCard visual contract  scripts/check_diff_card_visual.py
 Verify QuestionCard visual contract  scripts/check_question_card_visual.py
 Verify SummaryPanel visual contract  scripts/check_summary_panel_visual.py
 Verify QueuePanel visual contract  scripts/check_queue_panel_visual.py
+Verify ContextPanel visual contract  scripts/check_context_panel_visual.py

@@ -12,7 +12,7 @@ import { shouldFocusContextPanelAction } from "../data/contextPanelFocus";
 import type { ContextPanelAction } from "../data/contextPanelFocus";
 import { instructionsReopenTarget, shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 import "../styles/context-panel.css";
-import "../styles/context-panel-cpui.css";
+import "../styles/context-panel-surface.css";
 
 export interface ContextPanelProps {
   isOpen: boolean;

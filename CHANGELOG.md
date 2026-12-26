@@ -1,4 +1,8 @@
-## 0.2.0-rc.1524 - 2026-12-26
+## 0.2.0-rc.1525 - 2026-12-26
+
+- ContextPanel CPUI 壳层视觉切片（沿 Issue #5236）：为会话上下文弹窗增加 context-panel-surface scoped CSS，统一使用 CPUI surface、border、foreground、muted、warning、focus 与 motion 令牌，覆盖 640px 窄窗、长文本换行、预算 meter / 详情区域和动作焦点环；保留预算读取、自动压缩、摘要计划与取消、工作区说明编辑、状态播报、IPC 和既有焦点回执。不引入 Rust CPUI runtime、网络、存储、定时器或凭据字段。
+- 新增 check_context_panel_visual.py，覆盖精确 scoped selector/media allowlist、CPUI token、危险 runtime、外部资源、硬编码颜色、CSS 转义、content/attr 与伪元素属性内容、敏感字段 ARIA/title/data 属性及样式 mutation；README 保持稳定事实，不追加版本流水。
+- 验证：ContextPanel visual、focus、state、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
 
 - WorkspaceSkills CPUI 视觉切片（沿 [Issue #5170](https://github.com/can4hou6joeng4/boss-harness/issues/5170)）：为「技能与工具」页的技能目录与详情区增加 `workspace-skills-surface` scoped CSS，统一使用 CPUI surface、border、foreground、muted、ring、warning、focus、control 与 space 令牌，覆盖 699px 窄窗单列、详情滚动、长文本换行和列表/动作焦点环；保留技能目录读取、筛选、来源与未加载问题、正文读取、刷新 / 重新读取、使用技能、新建 / 编辑 / 删除入口、焦点回执和既有 IPC/存储边界。不引入 Rust CPUI runtime、网络、定时器或敏感字段。
 - 新增 `check_workspace_skills_visual.py`（32 项结构、4 项行为），覆盖精确 scoped selector/media allowlist、CPUI token、危险 runtime、外部资源、硬编码颜色、未登记变量与样式 mutation；README 保持稳定事实，不追加版本流水。
