@@ -1,3 +1,8 @@
+## 0.2.0-rc.1513 - 2026-12-26
+
+- 项目侧栏视觉守卫加固（[Issue #5175](https://github.com/can4hou6joeng4/boss-harness/issues/5175)、[Draft PR #5177](https://github.com/can4hou6joeng4/boss-harness/pull/5177)）：强化精确作用域边界与逗号 / 媒体查询解析，拒绝恶意前缀、通配、外部资源、硬编码颜色、`!important` 和无效动效；不改变侧栏交互。
+- 验证：`check_project_sidebar_visual.py`（8 项结构、19 项行为）、`git diff --check` 已通过。
+
 ## 0.2.0-rc.1512 - 2026-12-26
 
 - 最近会话视觉守卫加固（[Issue #5161](https://github.com/can4hou6joeng4/boss-harness/issues/5161)）：补充对 `animation: none`、transition/animation shorthand、`0s` / `0ms` duration 与 delay 的反向检查，不改变页面行为。
