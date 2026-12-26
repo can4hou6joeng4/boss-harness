@@ -50,7 +50,19 @@ FORBIDDEN_PATTERNS = (
     (re.compile(r"@import\b", re.I), "样式引入外部资源"),
     (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
 )
-FORBIDDEN_RUNTIME = ("window.boss", "window.require", "ipcRenderer", "fetch(", "dangerouslySetInnerHTML")
+FORBIDDEN_RUNTIME = (
+    (re.compile(r"\bwindow\s*\.\s*(?:boss|require)\b"), "窗口全局能力"),
+    (re.compile(r"\bipcRenderer\b|\b(?:ipc|rpc)\s*\.\s*(?:invoke|send|call)\s*\("), "IPC/RPC 调用"),
+    (re.compile(r"\bfetch\s*\("), "网络请求"),
+    (re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\s*\.\s*cookie\b"), "持久化存储"),
+    (re.compile(r"\b(?:setTimeout|setInterval|queueMicrotask|requestAnimationFrame)\s*\("), "定时器或调度器"),
+    (re.compile(r"\bpostMessage\s*\("), "跨窗口消息"),
+    (re.compile(r"\b(?:querySelector|querySelectorAll|createElement|createTextNode|insertAdjacentHTML)\s*\("), "动态 DOM"),
+    (re.compile(r"\b(?:innerHTML|outerHTML|dangerouslySetInnerHTML)\b"), "原始 HTML"),
+    (re.compile(r"\b(?:WebSocket|EventSource)\s*\("), "长连接"),
+    (re.compile(r"\b(?:eval|Function)\s*\("), "动态代码"),
+    (re.compile(r"\bimport\s*\("), "动态模块加载"),
+)
 COLOR_FUNCTIONS = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 NAMED_COLORS = frozenset("""
@@ -124,7 +136,22 @@ def _split_selectors(prelude: str) -> list[str]:
     selectors: list[str] = []
     depth = 0
     buffer: list[str] = []
+    quote = ""
+    escaped = False
     for char in prelude:
+        if quote:
+            buffer.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            continue
+        if char in ("'", '"'):
+            quote = char
+            buffer.append(char)
+            continue
         if char == "(":
             depth += 1
         elif char == ")":
@@ -137,13 +164,39 @@ def _split_selectors(prelude: str) -> list[str]:
     selectors.append("".join(buffer).strip())
     return selectors
 
+_ALLOWED_SELECTORS = frozenset((
+    ".connected-tools-surface",
+    ".connected-tools-surface .connected-tools-heading",
+    ".connected-tools-surface .connected-tools-title",
+    ".connected-tools-surface .connected-tools-title:focus-visible",
+    ".connected-tools-surface .connected-tools-refresh",
+    ".connected-tools-surface .connected-tools-refresh:focus-visible",
+    ".connected-tools-surface .connected-tools-state",
+    ".connected-tools-surface .connected-tools-status .connected-tools-state:empty",
+    ".connected-tools-surface .connected-tools-state-error",
+    ".connected-tools-surface .connected-tools-list",
+    ".connected-tools-surface .connected-tools-card",
+    ".connected-tools-surface .connected-tools-card-heading",
+    ".connected-tools-surface .connected-tools-name",
+    ".connected-tools-surface .connected-tools-badge",
+    ".connected-tools-surface .connected-tools-permission",
+    ".connected-tools-surface .connected-tools-permission.is-read-only",
+    ".connected-tools-surface .connected-tools-permission.requires-approval",
+    ".connected-tools-surface .connected-tools-permission.is-writable",
+    ".connected-tools-surface .connected-tools-description",
+    ".connected-tools-surface .connected-tools-execution",
+))
+_ALLOWED_MEDIA = frozenset((
+    "@media (max-width: 699px)",
+    "@media (prefers-reduced-motion: reduce)",
+))
+
 
 def _rules(css: str, scope: str) -> list[tuple[str, str]]:
     """Parse every style rule, including rules nested inside @media blocks."""
     rules: list[tuple[str, str]] = []
     index = 0
     buffer: list[str] = []
-    scope_pattern = re.compile(rf"^{re.escape(scope)}(?=$|[\s.:#>+~])")
     while index < len(css):
         char = css[index]
         if char == "{":
@@ -151,23 +204,35 @@ def _rules(css: str, scope: str) -> list[tuple[str, str]]:
             buffer = []
             depth = 1
             end = index + 1
+            quote = ""
+            escaped = False
             while end < len(css) and depth:
-                if css[end] == "{":
+                current = css[end]
+                if quote:
+                    if escaped:
+                        escaped = False
+                    elif current == "\\":
+                        escaped = True
+                    elif current == quote:
+                        quote = ""
+                elif current in ("'", '"'):
+                    quote = current
+                elif current == "{":
                     depth += 1
-                elif css[end] == "}":
+                elif current == "}":
                     depth -= 1
                 end += 1
             if depth:
                 raise ValueError("样式花括号不匹配")
             body = css[index + 1:end - 1]
             if prelude.startswith("@"):
-                at_name = prelude.split(None, 1)[0].lower()
-                if at_name != "@media":
+                normalized = re.sub(r"\s+", " ", prelude).strip()
+                if normalized not in _ALLOWED_MEDIA:
                     raise ValueError(f"发现不允许的 at-rule：{prelude}")
                 rules.extend(_rules(body, scope))
             else:
                 selectors = _split_selectors(prelude)
-                if not selectors or any(not selector or scope_pattern.match(selector) is None for selector in selectors):
+                if not selectors or any(not selector or selector not in _ALLOWED_SELECTORS for selector in selectors):
                     raise ValueError(f"发现未作用域选择器：{prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"发现未解析的嵌套样式块：{prelude}")
@@ -205,7 +270,19 @@ def _forbidden_problems(text: str) -> list[str]:
 
 
 def _runtime_problems(text: str) -> list[str]:
-    return [fragment for fragment in FORBIDDEN_RUNTIME if fragment in text]
+    return [message for pattern, message in FORBIDDEN_RUNTIME if pattern.search(text)]
+
+
+def _motion_problems(text: str) -> list[str]:
+    problems: list[str] = []
+    invalid_motion = re.compile(
+        r"(?:transition|animation)(?:-duration|-delay)?\s*:\s*[^;{}]*"
+        r"(?:\bnone\b|(?<![.\d])0+(?:\.0+)?\s*(?:s|ms)\b)",
+        re.I,
+    )
+    if invalid_motion.search(text):
+        problems.append("样式使用无效的动效时长或 none")
+    return problems
 
 
 def _assert_rules_rejected(css: str, label: str) -> None:
@@ -255,6 +332,10 @@ def check_behavior(component: str, styles: str) -> int:
     if re.search(r"transition\s*:\s*none", cleaned, re.I):
         raise ValueError("减少动效应使用有效时长令牌，不应写无效的 transition: none")
     passed += 1
+    motion = _motion_problems(cleaned)
+    if motion:
+        raise ValueError("、".join(motion))
+    passed += 1
     colors = _declaration_colors(rules)
     if colors:
         raise ValueError("、".join(colors))
@@ -263,16 +344,59 @@ def check_behavior(component: str, styles: str) -> int:
         raise ValueError("视觉样式包含禁止的运行时能力")
     passed += 1
 
-    _assert_rules_rejected(f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号选择器绕过作用域")
-    passed += 1
-    _assert_rules_rejected("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "单行 at-rule 绕过作用域")
-    passed += 1
-    if not _declaration_colors([(SCOPE, "color: red;")]):
-        raise ValueError("行为变异未被拒绝：命名颜色")
-    passed += 1
-    if not _forbidden_problems("background: URL(https://example.invalid/a.png);"):
-        raise ValueError("行为变异未被拒绝：大写 URL")
-    passed += 1
+    baseline = (
+        f"{SCOPE} .connected-tools-refresh {{ color: var(--cpui-muted); transition: opacity var(--cpui-motion-fast); }}\n"
+        f"@media (prefers-reduced-motion: reduce) {{ {SCOPE} .connected-tools-refresh {{ transition-duration: 0.01s; }} }}"
+    )
+    if _rules(_without_comments(baseline), SCOPE) is None:
+        raise ValueError("mutation baseline 必须是合法样式")
+    mutations = (
+        (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号选择器绕过作用域"),
+        (f"{SCOPE}-evil .connected-tools-refresh {{ color: var(--cpui-muted); }}", "恶意前缀"),
+        (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "宽泛后代"),
+        (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代"),
+        ("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体内越界选择器"),
+        ("@media (min-width: 1px) { .connected-tools-surface .connected-tools-refresh { color: var(--cpui-muted); } }", "媒体条件越界"),
+        ("@supports (display: grid) { .connected-tools-surface .connected-tools-refresh { color: var(--cpui-muted); } }", "不允许的嵌套 at-rule"),
+    )
+    for injection, label in mutations:
+        _assert_rules_rejected(baseline + "\n" + injection, label)
+        passed += 1
+    style_mutations = (
+        ("color: rebeccapurple;", "命名颜色", lambda value: _declaration_colors(_rules(_without_comments(value), SCOPE))),
+        ("color: #123456;", "hex 颜色", lambda value: _declaration_colors(_rules(_without_comments(value), SCOPE))),
+        ("color: hsl(0 0% 0%);", "hsl 颜色", lambda value: _declaration_colors(_rules(_without_comments(value), SCOPE))),
+        ("color: var(--cpui-muted) !IMPORTANT;", "important", lambda value: _forbidden_problems(value)),
+        ("background: URL(https://example.invalid/a.png);", "大写 URL", lambda value: _forbidden_problems(value)),
+        ("transition: opacity 0s;", "transition 0s", lambda value: _motion_problems(value)),
+        ("transition: opacity 0ms;", "transition 0ms", lambda value: _motion_problems(value)),
+        ("transition-duration: 0ms;", "transition-duration 0ms", lambda value: _motion_problems(value)),
+        ("animation: none;", "animation none", lambda value: _motion_problems(value)),
+        ("animation: fade 0s;", "animation 0s", lambda value: _motion_problems(value)),
+    )
+    for declaration, label, detector in style_mutations:
+        candidate = baseline + f"\n{SCOPE} .connected-tools-refresh {{ {declaration} }}"
+        try:
+            detected = detector(candidate)
+        except ValueError:
+            detected = []
+        if not detected:
+            raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
+    runtime_mutations = (
+        ("fetch (\"https://example.invalid\")", "带空格网络请求"),
+        ("localStorage.setItem(\"x\", \"y\")", "存储"),
+        ("setTimeout (() => {}, 1)", "定时器"),
+        ("window.postMessage ({}, \"*\")", "跨窗口消息"),
+        ("document.querySelector (\".x\")", "动态 DOM"),
+        ("new WebSocket (url)", "长连接"),
+        ("eval (code)", "动态代码"),
+        ("import (\"./x\")", "动态模块加载"),
+    )
+    for mutation, label in runtime_mutations:
+        if not _runtime_problems(mutation):
+            raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
     return passed
 
 
