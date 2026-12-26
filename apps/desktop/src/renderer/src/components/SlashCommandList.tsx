@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
+import "../styles/slash-command-surface.css";
 import {
   IconSearch,
   IconSparkles,
@@ -163,7 +164,7 @@ export const SlashCommandList: React.FC<SlashCommandListProps> = ({
   const filtered = filterSlashCommands(search);
 
   return (
-    <div ref={containerRef} className="popup-command-menu">
+    <div ref={containerRef} className="popup-command-menu slash-command-surface">
       <div className="popup-command-header">
         <span>快捷指令 · 按 Enter 选取</span>
       </div>

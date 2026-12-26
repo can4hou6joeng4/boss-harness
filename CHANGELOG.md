@@ -1,4 +1,11 @@
+## 0.2.0-rc.1533 - 2026-12-26
+
+- SlashCommandList CPUI 视觉切片（沿 [Issue #5235](https://github.com/can4hou6joeng4/boss-harness/issues/5235) / [Draft PR #5245](https://github.com/can4hou6joeng4/boss-harness/pull/5245)）：将快捷指令菜单迁移到独立 slash-command-surface.css 与 scoped marker，统一使用 CPUI surface、foreground、muted、border、accent、space、row 与 motion 令牌，覆盖 640px 窄窗、长描述换行和 reduced-motion 0.01ms；保留过滤结果、listbox/option ARIA、选中滚动、外部关闭、空态播报和 Composer 控制关系，不新增 IPC、网络、存储或命令执行能力。
+- 新增 check_slash_command_visual.py，校验组件行为契约、scoped selector/media、CPUI tokens、窄窗布局、reduced-motion、危险 runtime 与旧样式清理；README 保持稳定事实，不追加版本流水。
+- 验证：SlashCommandList visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
 ## 0.2.0-rc.1532 - 2026-12-26
+
 
 - RewindOverlay CPUI 视觉切片（沿 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 的 Electron/React scoped surface 路线）：为会话回溯弹窗增加 `rewind-overlay.css` 与 `rewind-overlay-surface` marker，统一使用 CPUI foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本省略、消息列表滚动、按钮换行和 reduced-motion `0.01ms`；保留打开时固定的回溯目标、用户消息回溯点、radio 选择、空态、确认禁用、回调顺序和招聘平台操作不回退边界。
 - 新增 `check_rewind_overlay_visual.py`（58 项结构、10 项行为），覆盖严格 selector/media、CPUI token、危险 runtime、外部资源、硬编码颜色、旧变量、CSS 转义、动效与组件 / 样式 mutation matrix；README 保持稳定事实，不追加版本流水。
