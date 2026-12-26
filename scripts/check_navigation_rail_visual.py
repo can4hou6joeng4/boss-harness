@@ -57,6 +57,43 @@ def expect(condition: bool, message: str) -> int:
 def _without_comments(css: str) -> str:
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
+def _without_ts_comments(source: str) -> str:
+    result: list[str] = []
+    index = 0
+    quote = ""
+    while index < len(source):
+        char = source[index]
+        following = source[index + 1] if index + 1 < len(source) else ""
+        if quote:
+            result.append(char)
+            if char == "\\" and index + 1 < len(source):
+                result.append(following)
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in ("\'", "\"", "`"):
+            quote = char
+            result.append(char)
+            index += 1
+            continue
+        if char == "/" and following == "/":
+            index += 2
+            while index < len(source) and source[index] != "\n":
+                index += 1
+            continue
+        if char == "/" and following == "*":
+            index += 2
+            while index + 1 < len(source) and source[index:index + 2] != "*/":
+                index += 1
+            index += 2
+            continue
+        result.append(char)
+        index += 1
+    return "".join(result)
+
 
 def _split_selectors(prelude: str) -> list[str]:
     selectors: list[str] = []
@@ -197,7 +234,7 @@ def check_behavior(component: str, style: str) -> int:
 
 def main() -> int:
     try:
-        component = read(COMPONENT)
+        component = _without_ts_comments(read(COMPONENT))
         style = read(STYLE)
         structures = check_structure(component, style)
         behaviors = check_behavior(component, style)

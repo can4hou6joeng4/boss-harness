@@ -1,12 +1,19 @@
-## 0.2.0-rc.1495 - 2026-12-24
+## 0.2.0-rc.1495 - 2026-12-26
 
 - 工具目录失败提示收口：工具页常驻警报改用固定的可操作文案，不再把可能包含本机路径或内核上下文的 RPC 原文直接回显；读取失败仍保持失败态并允许手动重试。
-- CPUI 视觉切片继续推进（[Issue #5360](https://github.com/can4hou6joeng4/boss-harness/issues/5360)）：将已连接工具区和导航栏壳层迁移到 Electron/React 内的 scoped surface，统一使用 `--cpui-*` 语义令牌，补充工具卡片与导航栏视觉守卫、焦点可见样式、窄窗布局和减少动效规则；保留工具安全摘要、刷新焦点、导航回调、ARIA 和本地存储行为，不引入 Rust runtime、IPC、权限或登录流程变化。工作区资料库清除入口恢复统一焦点处理器，空态守卫改为检查抽取后的 `ConnectedToolsSection`。验证范围包括 CPUI token、工具目录、连接工具视觉、导航栏视觉、空态、文档链接、版本、CI 接线、离线边界和 `git diff --check`；完整桌面类型检查、构建和实机验收交由后续 CI / 人工验收。候选号按合入顺序重算，不代表已发布。
-- CPUI 兼容视觉令牌基线（[Issue #5190](https://github.com/can4hou6joeng4/boss-harness/issues/5190)）：在 `styles/tokens.css` 增加只映射现有变量的 `--cpui-*` surface、density、focus 和 motion 令牌，为 Electron/React scoped CSS 逐步采用 CPUI 设计词汇；不引入 Rust runtime、crate、字体或资源，不改变 DOM、IPC、审批、登录或工具权限行为。新增 `scripts/check_cpui_tokens.py` 覆盖双主题 alias、compact 覆盖、尺寸令牌、外部资源与 `!important` 反向变异。
-- 导出写入错误按 errno 白名单过滤（[Issue #5084](https://github.com/can4hou6joeng4/boss-harness/issues/5084)）：`apps/desktop/src/main/exportErrors.ts` 的 `sessionExportWriteError` 此前对任意非空字符串 `code` 原样插值进 UI，与文件头注释「主进程不回显路径；只保留 errno」承诺的边界不一致；当前 `code` 通常来自 Node fs 错误 errno，暂无实际泄漏，但若上游（内核 RPC 消息、其他写入路径）传入非预期字符串会不经检查直接进 UI。现新增 `EXPORT_ERROR_CODES` 集合（`ENOSPC`、`EDQUOT`、`EACCES`、`EPERM`、`EROFS`、`EMFILE`、`ENFILE`、`ENOTDIR`、`ENOENT`，与内核 `harness/src/boss_harness/rpc.py` 的 `_OS_ERROR_REASONS` 口径对齐并覆盖 Node fs 常见写入 errno），分支改为仅当 `code` 属于白名单时才插值，白名单外 `code`（含自定义字符串、小写、非字符串）一律走通用文案「无法写入所选文件，请换一个位置重试」；`symlink` / `targetChanged` / 通用兜底分支保持不变。
-- 守卫：`scripts/check_export_write.py` 的 `ERROR_FRAGMENTS` 固定 `EXPORT_ERROR_CODES` 集合定义（含九个 errno 名与 `Set` 构造）、白名单条件分支与通用兜底文案，新增 `ERRORS_DRIVER` 行为检查覆盖 18 种场景（九个白名单 errno 正确插值、未知 `EVIL`、小写 `eacces`、空串、非字符串 `42`、`symlink` / `targetChanged` 消息、`null`、字符串 error、无 `code`），反向断言白名单外 `code` 不得回显到 UI，总项数 62 → 95；`npx tsc --noEmit -p apps/desktop/tsconfig.json` 通过。
-- 验证：`check_export_write.py`（95 项）、`check_export_dialog.py`、`check_quit_close.py`、`check_versions.py`、`check_offline_checks.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`check_docs_links.py` 与 `npm ci` 后 `npm run typecheck`；完整 `npm run check`、`npm run build` 与真实 Electron / 招聘平台验收交由本 PR 最新 head 的 GitHub CI 与人工验收。
-- 源码候选更新为 npm `0.2.0-rc.1492` 与 Python `0.2.0rc1492`。本条为源码候选准备记录，合入时候选号按当时 main 顺延，不代表已发布。
+- CPUI 视觉切片继续推进（[Issue #5360](https://github.com/can4hou6joeng4/boss-harness/issues/5360)）：将已连接工具区和导航栏壳层迁移到 Electron/React 内的 scoped surface，统一使用 `--cpui-*` 语义令牌，补充工具卡片与导航栏视觉守卫、焦点可见样式、窄窗布局和减少动效规则；保留工具安全摘要、刷新焦点、导航回调、ARIA、本地存储和技能来源行为，不引入 Rust runtime、IPC、权限或登录流程变化。
+- 守卫强化：CPUI token 禁止带硬编码颜色 fallback 的 `var()`，视觉守卫剥离 TS/CSS 注释后再检查真实契约，工作区空态守卫拒绝恒假组件接线。
+- 验证：`npm run typecheck`、`npm run build`、CPUI / Connected Tools / NavigationRail / 工具目录 / 空态 / inline confirm focus 专项检查、版本与文档检查、CI 接线和离线边界检查均通过；完整 manifest 仅剩本机未跟踪 `models/scripted.py` 导致的源码覆盖基线缺口，其余检查通过。候选号不代表已发布。
+
+## 0.2.0-rc.1493 - 2026-12-24
+
+- CPUI 兼容视觉令牌基线（[Issue #5190](https://github.com/can4hou6joeng4/boss-harness/issues/5190)）：在 `styles/tokens.css` 增加只映射现有变量的 `--cpui-*` surface、density、focus 和 motion 令牌，为 Electron/React scoped CSS 逐步采用 CPUI 设计词汇；不引入 Rust runtime、crate、字体或资源，不改变 DOM、IPC、审批、登录或工具权限行为。
+- 守卫与验证：新增 `scripts/check_cpui_tokens.py`，覆盖双主题 alias、compact 覆盖、尺寸令牌、外部资源、硬编码颜色和 `!important` 反向变异。候选号不代表已发布。
+
+## 0.2.0-rc.1492 - 2026-12-24
+
+- 导出写入错误按 errno 白名单过滤（[Issue #5084](https://github.com/can4hou6joeng4/boss-harness/issues/5084)）：`apps/desktop/src/main/exportErrors.ts` 的 `sessionExportWriteError` 只对白名单 errno 保留诊断，其余值统一使用通用文案，避免将非预期上下文回显到 UI。
+- 守卫与验证：`scripts/check_export_write.py` 覆盖白名单、未知值、小写和非字符串输入；相关导出、关闭、版本、离线边界、CI 接线、文档链接和类型检查通过。候选号不代表已发布。
 
 ## 0.2.0-rc.1491 - 2026-12-24
 

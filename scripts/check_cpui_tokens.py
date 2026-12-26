@@ -30,7 +30,7 @@ COMPACT = (
 )
 ALL_NAMES = frozenset((*ROLES, *DIMENSIONS, "density-gap"))
 CPUI_DECLARATION = re.compile(r"--cpui-(?P<name>[a-z0-9-]+)\s*:\s*(?P<value>[^;}]*)", re.I)
-VAR_RE = re.compile(r"^var\(\s*--[a-z0-9-]+(?:\s*,[^)]*)?\s*\)$", re.IGNORECASE)
+VAR_RE = re.compile(r"^var\(\s*--[a-z0-9-]+\s*\)$", re.IGNORECASE)
 FORBIDDEN = (
     (re.compile(r"!\s*important", re.I), "CPUI 令牌不得使用 important"),
     (re.compile(r"@import\b", re.I), "tokens.css 不得新增 @import"),
@@ -186,6 +186,7 @@ def _check(source: str) -> tuple[int, int]:
         ("注释伪装 compact", source.replace('html[data-density="compact"]', 'html[data-density="missing"] /* html[data-density="compact"] */', 1)),
         ("未登记 token", source.replace("--cpui-row-height: 28px;", "--cpui-evil: #fff; --cpui-row-height: 28px;", 1)),
         ("大写 URL", source.replace("--cpui-row-height: 28px;", "--cpui-row-height: URL(https://example.invalid/a);", 1)),
+        ("颜色 fallback", source.replace("--cpui-accent: var(--accent-color);", "--cpui-accent: var(--accent-color, #fff);", 1)),
     )
     for label, mutated in mutations:
         _expect_rejected(mutated, label)

@@ -604,6 +604,10 @@ def _connected_tools_component_problems(text: str) -> list[str]:
 def _connected_tools_wiring_problems(pages: str) -> list[str]:
     """Validate the extracted component is wired to real catalog state and callbacks."""
     pages = _strip_ts_comments(pages)
+    if re.search(r"\{\s*false\s*&&\s*<ConnectedToolsSection\b", pages):
+        return [PAGES + " 已连接工具组件不得位于恒假分支"]
+    if re.search(r"\btrue\s*\?\s*<ConnectedToolsSection\b", pages):
+        return [PAGES + " 已连接工具组件不得位于恒真条件表达式"]
     required = (
         'import { ConnectedToolsSection } from "../components/ConnectedToolsSection";',
         "<ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} />",
