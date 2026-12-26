@@ -424,3 +424,4 @@ Verify ThreadSub visual contract  scripts/check_thread_sub_visual.py
 Verify Cockpit visual contract  scripts/check_cockpit_visual.py
 Verify NotificationsDialog visual contract  scripts/check_notifications_dialog_visual.py
 Verify UsageDialog visual contract  scripts/check_usage_dialog_visual.py
+Verify DiffReview visual contract  scripts/check_diff_review_visual.py

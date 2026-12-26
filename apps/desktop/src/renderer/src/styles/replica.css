@@ -384,32 +384,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .rewind-point span { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .rewind-point strong { font-size: 12px; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .rewind-point small { font-size: 10px; color: var(--text-faint); }
-.diff-review-dialog { width: min(1120px, 95vw); height: min(730px, 90vh); }
-.diff-review-toolbar { display: flex; align-items: center; gap: 14px; padding: 0 20px 15px; font-size: 12px; border-bottom: 1px solid var(--border-color); }
-.diff-review-toolbar .segmented-control { margin-right: auto; }
-.segmented-control { display: inline-flex; gap: 3px; background: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 3px; }
-.segmented-control button { background: transparent; border: 0; padding: 5px 10px; border-radius: 5px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
-.segmented-control button.selected { background: var(--btn-secondary-hover); color: var(--text-main); }
-.diff-review-layout { display: flex; flex: 1; overflow: hidden; min-height: 200px; }
-.diff-file-list { width: 260px; flex: none; padding: 10px 8px; border-right: 1px solid var(--border-color); overflow: auto; }
-.diff-file-list button { display: flex; align-items: center; gap: 7px; width: 100%; border: 0; background: transparent; text-align: left; border-radius: 6px; padding: 10px 8px; font-size: 11px; color: var(--text-muted); cursor: pointer; }
-.diff-file-list button.selected, .diff-file-list button:hover { background: var(--btn-ghost-hover); color: var(--text-main); }
-.diff-file-list button>span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.diff-review-content { flex: 1; min-width: 0; overflow: auto; }
-.diff-file-heading { font: 11px var(--font-mono); padding: 16px; border-bottom: 1px solid var(--border-color); overflow-wrap: anywhere; }
-.diff-preview-note { font-size: 11px; color: var(--text-faint); padding: 15px; }
-.diff-code { font: 11px/2 var(--font-mono); min-width: 450px; padding-bottom: 20px; }
-.diff-code header { color: var(--text-faint); background: var(--panel-bg); padding: 4px 14px; }
-.diff-code.split { display: grid; grid-template-columns: 1fr 1fr; min-width: 600px; }
-.diff-code.split>div:first-child { border-right: 1px solid var(--border-color); }
-.diff-code div>div { display: flex; min-height: 25px; }
-.diff-code div>div>span { width: 36px; flex: none; text-align: right; padding-right: 12px; color: var(--text-faint); user-select: none; }
-.diff-code code { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 12px; }
-.diff-line-added { background: color-mix(in srgb, var(--accent-green) 12%, transparent); color: var(--text-main); }
-.diff-line-deleted { background: color-mix(in srgb, var(--accent-error) 12%, transparent); color: var(--text-main); }
-.diff-unavailable { height: 200px; display: flex; flex-direction: column; gap: 15px; align-items: center; justify-content: center; color: var(--text-faint); font-size: 12px; }
-.diff-review-footer { display: flex; gap: 10px; justify-content: space-between; align-items: center; padding: 14px 20px; border-top: 1px solid var(--border-color); font-size: 11px; color: var(--text-faint); }
-.diff-review-footer>div { display: flex; gap: 8px; }
 .agent-running-indicator { display: flex; align-items: center; gap: 4px; padding: 16px 0 25px; color: var(--text-muted); font-size: 12px; }
 .agent-running-indicator>span { width: 4px; height: 4px; border-radius: 50%; background: var(--text-muted); animation: agent-pulse 1.3s infinite; }
 .agent-running-indicator>span:nth-child(2) { animation-delay: .15s; }
@@ -418,13 +392,11 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 @keyframes agent-pulse { 50% { opacity: .25; } }
 .conversation-empty { margin: auto; display: flex; flex-direction: column; gap: 12px; align-items: center; color: var(--text-faint); padding: 40px; }
 .sidechat-floating-window { max-width: calc(100vw - 24px); max-height: calc(100vh - 70px); }
-@media (max-width: 700px) { .diff-file-list { width: 160px; } .diff-review-footer { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) { .agent-running-indicator>span { animation: none; } }
 
 .surface-dialog { display: flex; flex-direction: column; }
 .surface-heading { flex-shrink: 0; }
 .surface-dialog>.dialog-form { min-height: 0; overflow: auto; }
-.diff-review-dialog { max-height: 90vh; }
 
 .plan-disclosure { color: var(--text-muted); font-size: 12px; cursor: pointer; margin-top: 8px; }
 .plan-card details>.agent-markdown { margin-top: 16px; }
