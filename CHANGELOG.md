@@ -1,3 +1,8 @@
+## 0.2.0-rc.1542 - 2026-12-27
+- UsageDialog CPUI 视觉切片（沿 [Issue #5183](https://github.com/can4hou6joeng4/boss-harness/issues/5183)）：为会话用量弹窗增加独立 `usage-dialog.css`、`usage-dialog-surface` marker 与 640px 窄窗布局，围绕所有者、来源说明、用量范围与操作工具栏、事实卡片、当前生效徽标和滚动表格统一使用 CPUI background、surface、foreground、muted、border、warning、ring、space、control、focus 与 motion 令牌；保留目标会话绑定、视图 / 数据归属门禁、radiogroup / radio 与方向键循环、刷新焦点回执、CSV 复制及 `usage-csv`、稳定 `data-usage-*`、loading / error / empty / status 状态与摘要任务 / 每回合表格字段，不改用量读取、IPC、剪贴板或审批边界。
+- 新增 `check_usage_dialog_visual.py`（104 项结构、22 项行为），校验组件行为与严格 scoped selector / media / CPUI token、旧变量、硬编码颜色、危险 CSS / runtime、`replica.css` 旧规则清理、共享样式隔离及组件 / 样式 mutation matrix；同步 manifest、技术参考与桌面指南，README 保持稳定事实，不追加版本流水。
+- 验证：UsageDialog visual、usage refresh focus、usage view keys、usage report、usage mapping、thread usage、clipboard copy、format count、modal focus、focus visibility、modal stack、desktop security、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_offline_checks.py、check_workflows.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
 ## 0.2.0-rc.1541 - 2026-12-26
 - NotificationsDialog CPUI 视觉切片（沿 [Issue #5181](https://github.com/can4hou6joeng4/boss-harness/issues/5181)）：为通知弹窗迁移空态、刷新提示、分组和审批行到独立 `notifications-dialog.css` 与 `notifications-surface` marker，统一使用 CPUI foreground、muted、border、warning、ring、space、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；保留 15 秒轮询、focus / visibility 刷新、后台失败保留列表、重试、列表焦点恢复、键盘导航、status / alert 播报、审批定位与 `data-approval-id`，不改审批写操作或 IPC 边界。
 - 新增 `check_notifications_dialog_visual.py`，接入 manifest 与技术参考并清理 `replica.css` 通知弹窗旧规则；README 保持稳定事实，不追加版本流水。
