@@ -19,7 +19,8 @@ FORBIDDEN = (
     (re.compile(r"!\s*important", re.I), "样式使用 important"),
     (re.compile(r"@import\b", re.I), "样式引入外部资源"),
     (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
-    (re.compile(r"transition\s*:\s*none\b", re.I), "样式禁用了 transition"),
+    (re.compile(r"\b(?:transition|animation)(?:-(?:duration|delay))?\s*:\s*[^;{}]*\bnone\b", re.I), "样式禁用了 transition 或 animation"),
+    (re.compile(r"\b(?:transition|animation)(?:-(?:duration|delay))?\s*:\s*[^;{}]*\b0(?:\.0+)?(?:s|ms)\b", re.I), "样式使用零时长动效"),
 )
 COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
@@ -125,6 +126,12 @@ def assert_rejected(css: str, label: str) -> None:
     raise ValueError(f"行为变异未被拒绝：{label}")
 
 
+def assert_style_rejected(css: str, label: str) -> None:
+    cleaned = strip_comments(css)
+    if not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN):
+        raise ValueError(f"行为变异未被拒绝：{label}")
+
+
 def main() -> int:
     try:
         workspace = read(WORKSPACE)
@@ -164,6 +171,9 @@ def main() -> int:
         behaviors += 1
         assert_rejected(f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体查询绕过作用域")
         behaviors += 1
+        for declaration, label in (("animation: spin 0s linear;", "animation shorthand 0s"), ("transition-duration: 0ms;", "transition duration 0ms"), ("animation: none;", "animation none"), ("transition: opacity 0.0s ease;", "transition shorthand 0.0s")):
+            assert_style_rejected(f"{RECENTS_SCOPE} {{ {declaration} }}", label)
+            behaviors += 1
         for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("red", "命名颜色")):
             if not colors_found([(RECENTS_SCOPE, f"color: {value};")]):
                 raise ValueError(f"行为变异未被拒绝：{label}")
