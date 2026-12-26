@@ -64,6 +64,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 领域 | 脚本 |
 | --- | --- |
 | 桌面焦点回退 | [`check_inline_confirm_focus.py`](#check_inline_confirm_focuspy) |
+| 会话状态视觉 | [`check_thread_status_visual.py`](#check_thread_status_visualpy) |
 | 版本与发布元数据 | [`check_versions.py`](#check_versionspy)、[`check_release_assets.py`](#check_release_assetspy) |
 | 协议与传输 | [`check_protocol.py`](#check_protocolpy)、[`check_rpc.py`](#check_rpcpy)、[`check_malformed_frames.py`](#check_malformed_framespy)、[`check_rpc_pending.py`](#check_rpc_pendingpy)、[`check_item_content.py`](#check_item_contentpy) |
 | 共享工具 | [`check_shared_utils.py`](#check_shared_utilspy)、[`check_duration_parity.py`](#check_duration_paritypy)、[`check_format_count.py`](#check_format_countpy) |
@@ -1155,6 +1156,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_app_toast_visual.py`
 
 `scripts/check_app_toast_visual.py` 核对全局错误与重连 Toast 的 CPUI 作用域样式与既有反馈契约：保留 `role="alert"`、错误文本原样输出、仅未连接且存在桌面桥接时的重连入口、重连结果状态处理与失败文案回退、关闭时清理错误所有者及关闭按钮无障碍名；样式限定 `.app-toast.app-toast-surface`，使用 CPUI surface、foreground、muted、border、danger、focus 与 spacing 令牌，并覆盖窄窗长错误、操作按钮宽度、底部安全区和减少动效。反向检查以规则块深度解析逐逗号核对全部选择器与作用域令牌的合法边界，at-rule 仅允许窄窗与减少动效两个精确 `@media`，拒绝单行/行内嵌套规则块、危险 DOM、外部样式资源、硬编码颜色（含 rgba/hsl）、`!important`、Toast 片段新增 IPC/RPC/网络调用与破坏居中的变换覆盖，并固定检查数、居中位移、叠放层级以及无新增 Portal 或自动聚焦。共 10 项结构、18 项行为。
+
+### `check_thread_status_visual.py`
+
+`scripts/check_thread_status_visual.py` 核对会话运行状态与定位失败提示的 CPUI scoped surface：样式限定 `.messages-container.thread-status-surface`，使用 CPUI surface、border、foreground、muted、accent、warning、focus 与 motion 令牌；窄窗下保持长文案可换行，减少动态效果时停止状态点脉冲并移除按钮过渡。运行提示与定位失败提示继续使用既有 `role="status"`、原文案、`data-focus-miss` / `data-focus-miss-dismiss`、关闭焦点回执和消息滚动节点；旧基础 CSS 选择器保留，新增高权重规则只影响该作用域。反向检查拒绝危险 DOM、未限定选择器、外部样式资源、硬编码颜色、`!important` 与 IPC/RPC/网络调用。共 18 项结构、11 项行为。
 
 ### `check_motion_preferences.py`
 
