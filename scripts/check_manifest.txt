@@ -388,3 +388,4 @@ Verify WorkspaceInstructions visual contract  scripts/check_workspace_instructio
 Verify ProjectSidebar visual contract  scripts/check_project_sidebar_visual.py
 Verify Home starter prompts visual contract  scripts/check_home_starter_prompts_visual.py
 Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py
+Verify Composer visual contract  scripts/check_composer_surface_visual.py

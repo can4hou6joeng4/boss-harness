@@ -82,7 +82,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
 | 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_navigation_rail_visual.py`](#check_navigation_rail_visualpy) |
-| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy)、[`check_library_page_visual.py`](#check_library_page_visualpy)、[`check_library_grid_visual.py`](#check_library_grid_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_project_sidebar_visual.py`](#check_project_sidebar_visualpy)、[`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy)、[`check_thread_empty_visual.py`](#check_thread_empty_visualpy) |
+| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_composer_surface_visual.py`](#check_composer_surface_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy)、[`check_library_page_visual.py`](#check_library_page_visualpy)、[`check_library_grid_visual.py`](#check_library_grid_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_project_sidebar_visual.py`](#check_project_sidebar_visualpy)、[`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy)、[`check_thread_empty_visual.py`](#check_thread_empty_visualpy) |
 
 ### `check_versions.py`
 
@@ -1615,6 +1615,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 ### `check_home_starter_prompts_visual.py`
 
 `scripts/check_home_starter_prompts_visual.py` 核对首页四张 starter prompt 建议卡的 CPUI scoped 视觉作用域：保留建议数据顺序、key、applySuggestion、草稿确认与忙碌保护、三类确认条、ARIA 和焦点回执；样式限定在首页与建议卡作用域，使用 CPUI surface、border、accent、focus 和 motion 令牌，覆盖 1399/1199/899/699px 窄窗、低高度和 reduced-motion；反向检查拒绝未作用域选择器、危险运行时、外部资源、硬编码颜色、`!important`、`transition: none` 和无效动效。共 8 项结构、9 项行为。
+
+### `check_composer_surface_visual.py`
+
+`scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式与 runtime mutation matrix 固化边界。共 19 项结构、40 项行为。
 
 ### `check_thread_empty_visual.py`
 

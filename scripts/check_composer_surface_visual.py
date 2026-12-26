@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""核对主输入区的 CPUI 纯视觉切片与既有提交/停止/焦点契约。"""
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
+COMPONENT = "apps/desktop/src/renderer/src/shell/Composer.tsx"
+STYLE = "apps/desktop/src/renderer/src/styles/composer-surface-visual.css"
+DOCS = "docs/TECHNICAL_REFERENCE.md"
+SCOPE = ".composer-cpui-surface"
+COMPONENT_FRAGMENTS = (
+    'import "../styles/composer-surface-visual.css";', 'composer-surface composer-cpui-surface',
+    'className="composer-drop-hint"', 'className="attachment-list"',
+    'className="composer-skill-chips"', 'className="composer-queue-mode"',
+    'className="composer-controls"', 'className="composer-control-left"',
+    'className="composer-control-right"', 'className="composer-submit"',
+    'className="composer-stop"', 'className={`permission-button ',
+    'className={`composer-model', 'className="composer-notice"',
+)
+REQUIRED_TOKENS = (
+    "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-accent",
+    "--cpui-background", "--cpui-warning", "--cpui-focus-ring-width",
+    "--cpui-focus-ring-color", "--cpui-motion-fast",
+)
+FORBIDDEN_STYLE_PATTERNS = (
+    (re.compile(r"!\s*important", re.I), "样式使用 important"),
+    (re.compile(r"@import\b", re.I), "样式引入外部资源"),
+    (re.compile(r"@font-face\b", re.I), "样式声明外部字体"),
+    (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
+    (re.compile(r"\b(?:transition|animation)\s*:\s*none\b", re.I), "样式使用 none 关闭动效"),
+    (re.compile(r"\b(?:transition|animation)(?:-duration|-delay)?\s*:\s*0s\b", re.I), "样式使用 0s 动效"),
+)
+COLOR_FUNCTIONS = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+NAMED_COLORS = frozenset("""red blue green black white cyan yellow orange purple aliceblue aqua""".split())
+REDUCED_MEDIA = re.compile(r"^@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)$", re.I)
+NARROW_MEDIA = re.compile(r"^@media\s*\(\s*max-width\s*:\s*640px\s*\)$", re.I)
+NEAR_ZERO_DURATION = re.compile(r"(?:^|;)\s*(?:transition|animation)-duration\s*:\s*0\.01ms\s*(?:;|$)", re.I)
+SCOPE_PATTERN = re.compile(rf"^{re.escape(SCOPE)}(?=$|[\s.:#>+~])")
+FORBIDDEN_RUNTIME = (
+    (re.compile(r"\bfetch\s*\(", re.I), "fetch"),
+    (re.compile(r"\b(?:ipcRenderer|window\.boss|window\.require)\b", re.I), "IPC / window bridge"),
+    (re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b", re.I), "storage"),
+    (re.compile(r"\b(?:setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I), "timer"),
+    (re.compile(r"\b(?:XMLHttpRequest|WebSocket|EventSource)\b", re.I), "network runtime"),
+    (re.compile(r"\bpostMessage\s*\(", re.I), "postMessage"),
+    (re.compile(r"\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b", re.I), "HTML injection"),
+    (re.compile(r"\bdocument\.cookie\b", re.I), "document cookie"),
+)
+
+def read(relative: str) -> str:
+    try:
+        return (ROOT / relative).read_text(encoding="utf-8")
+    except OSError:
+        raise ValueError(f"无法读取 {relative}") from None
+
+def without_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+def without_ts_comments(source: str) -> str:
+    result: list[str] = []; index = 0; quote = ""
+    while index < len(source):
+        char = source[index]; following = source[index + 1] if index + 1 < len(source) else ""
+        if quote:
+            result.append(char)
+            if char == "\\" and index + 1 < len(source): result.append(following); index += 2; continue
+            if char == quote: quote = ""
+            index += 1; continue
+        if char in ("'", '"', "`"): quote = char; result.append(char); index += 1; continue
+        if char == "/" and following == "/":
+            index += 2
+            while index < len(source) and source[index] != "\n": index += 1
+            continue
+        if char == "/" and following == "*":
+            index += 2
+            while index + 1 < len(source) and source[index:index + 2] != "*/": index += 1
+            index += 2; continue
+        result.append(char); index += 1
+    return "".join(result)
+
+def split_selectors(prelude: str) -> list[str]:
+    selectors: list[str] = []; depth = 0; buffer: list[str] = []
+    for char in prelude:
+        if char == "(": depth += 1
+        elif char == ")": depth -= 1
+        if char == "," and depth == 0:
+            selectors.append("".join(buffer).strip()); buffer = []; continue
+        buffer.append(char)
+    selectors.append("".join(buffer).strip()); return selectors
+
+def rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    result: list[tuple[str, str, tuple[str, ...]]] = []
+    def parse(source: str, contexts: tuple[str, ...]) -> None:
+        index = 0; buffer: list[str] = []
+        while index < len(source):
+            char = source[index]
+            if char == "{":
+                prelude = "".join(buffer).strip(); buffer = []; depth = 1; end = index + 1
+                while end < len(source) and depth:
+                    if source[end] == "{": depth += 1
+                    elif source[end] == "}": depth -= 1
+                    end += 1
+                if depth: raise ValueError("样式花括号不匹配")
+                body = source[index + 1:end - 1]
+                if prelude.startswith("@"):
+                    if prelude.split(None, 1)[0].lower() != "@media": raise ValueError(f"发现不允许的 at-rule：{prelude}")
+                    parse(body, contexts + (re.sub(r"\s+", " ", prelude),))
+                else:
+                    selectors = split_selectors(prelude)
+                    if not selectors or any(not selector or SCOPE_PATTERN.match(selector) is None for selector in selectors): raise ValueError(f"发现未作用域选择器：{prelude}")
+                    if any("*" in selector for selector in selectors): raise ValueError(f"发现通配选择器：{prelude}")
+                    if "{" in body or "}" in body: raise ValueError(f"发现未解析的嵌套样式块：{prelude}")
+                    result.append((prelude, body, contexts))
+                index = end; continue
+            if char == "}": raise ValueError("样式花括号不匹配")
+            buffer.append(char); index += 1
+        if "".join(buffer).strip(): raise ValueError("样式存在未闭合内容")
+    parse(css, ()); return result
+
+def expect(condition: bool, message: str) -> int:
+    if not condition: raise ValueError(message)
+    return 1
+
+def declaration_colors(parsed: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
+    found: list[str] = []
+    for prelude, body, _ in parsed:
+        for declaration in body.split(";"):
+            if ":" not in declaration: continue
+            value = declaration.split(":", 1)[1]
+            if HEX_COLOR.search(value) or COLOR_FUNCTIONS.search(value) or ({word.lower() for word in re.findall(r"[A-Za-z-]+", value)} & NAMED_COLORS): found.append(prelude); break
+    return found
+
+def forbidden_problems(text: str) -> list[str]: return [message for pattern, message in FORBIDDEN_STYLE_PATTERNS if pattern.search(text)]
+def runtime_problems(text: str) -> list[str]: return [message for pattern, message in FORBIDDEN_RUNTIME if pattern.search(text)]
+def rules_for_media(parsed, pattern): return [rule for rule in parsed if any(pattern.match(context) for context in rule[2])]
+
+def motion_problems(parsed) -> list[str]:
+    reduced = rules_for_media(parsed, REDUCED_MEDIA)
+    if not reduced: return ["缺少 prefers-reduced-motion: reduce 媒体查询"]
+    problems: list[str] = []
+    for prelude, body, _ in reduced:
+        if re.search(r"\b(?:transition|animation)\s*:\s*none\b|\b(?:transition|animation)(?:-duration|-delay)?\s*:\s*0s\b", body, re.I): problems.append(f"{prelude} 使用了无效动效时长")
+    if not any(NEAR_ZERO_DURATION.search(body) for _, body, _ in reduced): problems.append("减少动效规则缺少 transition/animation-duration: 0.01ms")
+    return problems
+
+def assert_rejected(css: str, label: str) -> None:
+    try: rules(without_comments(css))
+    except ValueError: return
+    raise ValueError(f"行为变异未被拒绝：{label}")
+
+def check_structure(component: str, style: str) -> int:
+    cleaned = without_comments(style); parsed = rules(cleaned)
+    checks = ((all(fragment in component for fragment in COMPONENT_FRAGMENTS), "缺少 Composer 样式导入、结构或根作用域标记"), (len(parsed) >= 20, f"主输入区视觉规则过少：{len(parsed)}"), (all(token in cleaned for token in REQUIRED_TOKENS), "未使用完整 CPUI 主输入区令牌"), (any(NARROW_MEDIA.match(context) for _, _, contexts in parsed for context in contexts), "缺少 640px 窄窗规则"), (not motion_problems(parsed), "；".join(motion_problems(parsed))))
+    return len(COMPONENT_FRAGMENTS) + sum(expect(condition, message) for condition, message in checks)
+
+def check_behavior(component: str, style: str) -> int:
+    cleaned = without_comments(style); parsed = rules(cleaned)
+    checks = ((component.count("composer-surface composer-cpui-surface") == 1, "根作用域标记必须唯一"), ('home ? "home-composer" : ""' in component and 'dragging ? "composer-drop-active" : ""' in component, "动态根 class 契约缺失"), (component.count("data-composer-stop") == 1, "停止回执标记必须唯一"), (component.count("data-queue-restore-confirm") == 1, "队列恢复确认标记必须唯一"), ('role="status"' in component and 'role="alert"' in component, "状态与告警播报缺失"), ("stopFocus.current" in component and "shouldFocusStopTaskTarget" in component, "发送与停止焦点结算缺失"), (not runtime_problems(component), "Composer.tsx 新增危险 runtime / DOM 能力"), (not forbidden_problems(cleaned), "样式包含外部资源、important 或无效动效"), (not declaration_colors(parsed), "样式存在硬编码颜色"), (not any(token in cleaned for token in ("--text-", "--accent-", "--border-", "--panel-", "--btn-")), "样式残留旧主题令牌"), (all(all(SCOPE_PATTERN.match(selector) for selector in split_selectors(prelude)) for prelude, _, _ in parsed), "样式存在越界选择器"), ("transition-duration: 0.01ms" in cleaned and "animation-duration: 0.01ms" in cleaned, "减少动效未使用近零时长"))
+    passed = sum(expect(condition, message) for condition, message in checks)
+    selector_mutations = ((f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号外部选择器"), (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "作用域类名前缀"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media 内 body"), (f"@media (max-width: 640px) {{ html {{ color: var(--cpui-muted); }} }}", "media 内 html"), (f"@media (max-width: 640px) {{ :root {{ color: var(--cpui-muted); }} }}", "media 内 :root"), (f"@media (max-width: 640px) {{ * {{ color: var(--cpui-muted); }} }}", "media 内通配选择器"), (f"@supports (display: grid) {{ {SCOPE} {{ color: var(--cpui-muted); }} }}", "supports 越界 at-rule"), (f"{SCOPE} {{ color: var(--cpui-muted); " , "未闭合样式块"))
+    for mutation, label in selector_mutations: assert_rejected(mutation, label); passed += 1
+    for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("hsl(0 0% 0%)", "hsl 颜色"), ("#123456", "hex 颜色"), ("red", "命名颜色")):
+        if not declaration_colors([(SCOPE, f"color: {value};", ())]): raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
+    style_mutations = (("@import url(https://example.invalid/a.css);", "@import"), ("@font-face { font-family: Evil; src: URL(https://example.invalid/a.woff2); }", "@font-face"), (".composer-cpui-surface { color: red ! important; }", "大小写/空格 important"), (".composer-cpui-surface { transition: none; }", "transition none"), (".composer-cpui-surface { transition-duration: 0s; }", "transition 0s"), (".composer-cpui-surface { background: URL(https://example.invalid/a.png); }", "大写 URL"))
+    for mutation, label in style_mutations:
+        if not forbidden_problems(mutation): raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
+    runtime_mutations = (("fetch(\"https://example.invalid\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipcRenderer"), ("window.boss.request(\"x\")", "window.boss"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 0)", "timer"), ("setInterval(() => {}, 0)", "interval"), ("postMessage(\"x\")", "postMessage"), ("element.innerHTML = value", "innerHTML"), ("document.cookie", "document cookie"), ("new WebSocket(url)", "WebSocket"))
+    for mutation, label in runtime_mutations:
+        if not runtime_problems(mutation): raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
+    return passed
+
+def main() -> int:
+    try:
+        component = without_ts_comments(read(COMPONENT)); style = read(STYLE); docs = read(DOCS)
+        structure = check_structure(component, style); behavior = check_behavior(component, style)
+        require_documented_counts(docs, DOCS, "check_composer_surface_visual.py", structure, behavior)
+    except (OSError, ValueError) as error:
+        print(f"Composer visual 检查失败：{error}", file=sys.stderr); return 1
+    print(f"Composer visual: {structure} structural checks, {behavior} behavior checks passed"); return 0
+
+if __name__ == "__main__": raise SystemExit(main())
