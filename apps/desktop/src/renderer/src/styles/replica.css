@@ -287,8 +287,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .user-msg-footer { opacity: 0; gap: 4px; min-height: 16px; }
 .msg-row-user:hover .user-msg-footer, .msg-row-user:focus-within .user-msg-footer { opacity: 1; }
 .msg-row-agent { gap: 13px; font-size: calc(var(--ui-font-size,13px) + 1px); user-select: text; }
-.agent-markdown { font-size: calc(var(--ui-font-size,13px) + 1px); line-height: 1.8; }
-.agent-markdown p { margin-bottom: 9px; }
 .thinking-block { padding: 0 0 11px; border: 0; border-bottom: 1px solid var(--border-color); border-radius: 0; background: transparent; }
 .thinking-summary { padding: 0; font-size: 12px; color: var(--text-faint); gap: 7px; }
 .thinking-content { background: transparent; border: 0; padding: 10px 0 0; line-height: 1.8; white-space: pre-wrap; }
@@ -497,11 +495,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .plan-options-grid strong { font-size: 12px; font-weight: 500; }
 .plan-options-grid p, .plan-preview-note { font-size: 11px; color: var(--text-faint); margin-top: 5px; }
 .plan-preview-note { margin-top: 10px; }
-.chat-heading { margin: 16px 0 9px; font-weight: 600; line-height: 1.5; }
-.chat-heading-1 { font-size: 23px; }
-.chat-heading-2 { font-size: 19px; }
-.chat-heading-3 { font-size: 16px; }
-.chat-heading-4, .chat-heading-5, .chat-heading-6 { font-size: 14px; }
 .tool-source-reference { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 10px 8px 6px; font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
 .tool-source-reference code { user-select: text; }
 .tool-source-output { margin: 10px 8px; font-size: 12px; color: var(--text-muted); }
