@@ -12,6 +12,8 @@ import { WorkspaceSkills } from "../components/WorkspaceSkills";
 import type { WorkspaceSkillDialog } from "../components/WorkspaceSkillDialogs";
 import { WorkspaceInstructionsSection } from "../components/WorkspaceInstructionsSection";
 import { WorkspaceTemplateGrid } from "../components/WorkspaceTemplateGrid";
+import "../styles/library-page.css";
+import "../styles/library-grid.css";
 import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, formatSourceQueriedAt, shortLibraryId } from "../data/libraryFiles";
 import { ConnectedToolsSection } from "../components/ConnectedToolsSection";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
@@ -77,14 +79,14 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
         : noMatch ? <div className="page-empty-note page-empty-action" data-library-empty="no-match"><p>没有匹配的文件或来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>
         : <>
           {files.length > 0 && <><h2 className="page-section-title">文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span></h2>
-            {visibleFiles.length ? <div className="library-grid">{visibleFiles.map(item => <button key={item.path} onClick={() => setFile(item.path)}>
+            {visibleFiles.length ? <div className="library-grid library-grid-surface">{visibleFiles.map(item => <button type="button" key={item.path} onClick={() => setFile(item.path)}>
               <div className="library-file-preview"><IconFolder size={32} /><span>{item.kind}</span></div>
               <strong>{item.name}</strong>
               <small>{item.directory || "会话根目录"} · +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}</small>
             </button>)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
           </>}
           {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span></h2>
-            {visibleSources.length ? <ul className="library-source-list">{visibleSources.map(source => <li key={source.ref}>
+            {visibleSources.length ? <ul className="library-source-list library-grid-surface">{visibleSources.map(source => <li key={source.ref}>
               <IconTerminal size={16} />
               <span><code>{source.ref}</code><small>{source.tool} · {formatSourceQueriedAt(source.queriedAt)}{source.turnId ? ` · 回合 ${shortLibraryId(source.turnId)}` : ""}</small></span>
               <button type="button" className="subtle-button" onClick={() => { void copyLibraryText(source.ref, `source:${source.ref}`); }} aria-label={`复制来源 ${source.ref}`}>复制</button>

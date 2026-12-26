@@ -265,6 +265,8 @@ Verify session reasoning  scripts/check_session_reasoning.py
 Verify thread usage  scripts/check_thread_usage.py
 Verify library files  scripts/check_library_files.py
 Verify library visit  scripts/check_library_visit.py
+Verify library page visual  scripts/check_library_page_visual.py
+Verify library grid visual  scripts/check_library_grid_visual.py
 Verify summary panel visit  scripts/check_summary_panel_visit.py
 Verify diff review target  scripts/check_diff_review_target.py
 Verify llms.txt  scripts/check_llms_txt.py
