@@ -39,7 +39,26 @@ FORBIDDEN_STYLE_PATTERNS = (
 )
 COLOR_FUNCTIONS = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
-NAMED_COLORS = frozenset("""red blue green black white cyan yellow orange purple aliceblue aqua""".split())
+NAMED_COLORS = frozenset("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
+blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
+crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
+darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue
+dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite
+gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen
+lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen
+magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream
+mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum
+powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
+steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow
+yellowgreen
+""".split())
 REDUCED_MEDIA = re.compile(r"^@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)$", re.I)
 NARROW_MEDIA = re.compile(r"^@media\s*\(\s*max-width\s*:\s*640px\s*\)$", re.I)
 NEAR_ZERO_DURATION = re.compile(r"(?:^|;)\s*(?:transition|animation)-duration\s*:\s*0\.01ms\s*(?:;|$)", re.I)
@@ -53,6 +72,7 @@ FORBIDDEN_RUNTIME = (
     (re.compile(r"\bpostMessage\s*\(", re.I), "postMessage"),
     (re.compile(r"\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b", re.I), "HTML injection"),
     (re.compile(r"\bdocument\.cookie\b", re.I), "document cookie"),
+    (re.compile(r"\b(?:document\.(?:querySelector(?:All)?|createElement|write|open)|window\.document)\b", re.I), "DOM query / mutation"),
 )
 
 def read(relative: str) -> str:
@@ -173,7 +193,7 @@ def check_behavior(component: str, style: str) -> int:
     for mutation, label in style_mutations:
         if not forbidden_problems(mutation): raise ValueError(f"行为变异未被拒绝：{label}")
         passed += 1
-    runtime_mutations = (("fetch(\"https://example.invalid\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipcRenderer"), ("window.boss.request(\"x\")", "window.boss"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 0)", "timer"), ("setInterval(() => {}, 0)", "interval"), ("postMessage(\"x\")", "postMessage"), ("element.innerHTML = value", "innerHTML"), ("document.cookie", "document cookie"), ("new WebSocket(url)", "WebSocket"))
+    runtime_mutations = (("fetch(\"https://example.invalid\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipcRenderer"), ("window.boss.request(\"x\")", "window.boss"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 0)", "timer"), ("setInterval(() => {}, 0)", "interval"), ("postMessage(\"x\")", "postMessage"), ("element.innerHTML = value", "innerHTML"), ("document.cookie", "document cookie"), ("document.querySelector(\"body\")", "DOM query"), ("document.createElement(\"div\")", "DOM creation"), ("window.document.body", "window document"), ("new WebSocket(url)", "WebSocket"))
     for mutation, label in runtime_mutations:
         if not runtime_problems(mutation): raise ValueError(f"行为变异未被拒绝：{label}")
         passed += 1
