@@ -49,6 +49,86 @@ def _expect(condition: bool, message: str) -> int:
         raise ValueError(message)
     return 1
 
+ALLOWED_SELECTORS = frozenset({
+    ".agent-markdown-surface", ".agent-markdown-surface p", ".agent-markdown-surface .chat-markdown-spacer",
+    ".agent-markdown-surface .chat-inline-strong", ".agent-markdown-surface .chat-heading",
+    *[f".agent-markdown-surface .chat-heading-{level}" for level in range(1, 7)],
+    ".agent-markdown-surface .chat-blockquote", ".agent-markdown-surface .chat-list-item",
+    ".agent-markdown-surface .chat-list-bullet", ".agent-markdown-surface .chat-list-num",
+    ".agent-markdown-surface .chat-inline-code", ".agent-markdown-surface .chat-inline-link",
+    ".agent-markdown-surface .chat-inline-link:hover", ".agent-markdown-surface .chat-inline-link:focus-visible",
+    ".agent-markdown-surface .chat-citation-pill", ".agent-markdown-surface .chat-citation-pill:hover",
+    ".agent-markdown-surface .chat-citation-pill:focus-visible", ".agent-markdown-surface .code-block-wrapper",
+    ".agent-markdown-surface .code-block-header", ".agent-markdown-surface .code-block-copy-btn",
+    ".agent-markdown-surface .code-block-copy-btn:hover", ".agent-markdown-surface .code-block-copy-btn:focus-visible",
+    ".agent-markdown-surface .code-block-pre", ".agent-markdown-surface .code-block-feedback-success",
+    ".agent-markdown-surface .code-block-feedback-muted", ".agent-markdown-surface .code-block-feedback-icon",
+})
+
+def _css_rules(style: str) -> list[tuple[str | None, str, str]]:
+    cleaned = re.sub(r"/\*.*?\*/", "", style, flags=re.S)
+    rules: list[tuple[str | None, str, str]] = []
+    def walk(start: int, end: int, media: str | None) -> None:
+        cursor = start
+        while cursor < end:
+            while cursor < end and (cleaned[cursor].isspace() or cleaned[cursor] == ";"):
+                cursor += 1
+            if cursor >= end:
+                return
+            opening = cleaned.find("{", cursor, end)
+            if opening < 0:
+                raise ValueError("CSS 花括号不完整")
+            depth = 1
+            closing = opening + 1
+            while closing < end and depth:
+                if cleaned[closing] == "{": depth += 1
+                elif cleaned[closing] == "}": depth -= 1
+                closing += 1
+            if depth:
+                raise ValueError("CSS 花括号不匹配")
+            closing -= 1
+            selector = re.sub(r"\s+", " ", cleaned[cursor:opening].strip())
+            body = cleaned[opening + 1:closing]
+            if selector.startswith("@"):
+                if media is not None or selector not in ("@media (max-width: 640px)", "@media (prefers-reduced-motion: reduce)"):
+                    raise ValueError("不允许的 CSS at-rule：" + selector)
+                walk(opening + 1, closing, selector)
+            else:
+                allowed = ALLOWED_SELECTORS
+                if media == "@media (max-width: 640px)":
+                    allowed = {".agent-markdown-surface .code-block-header", ".agent-markdown-surface .code-block-pre"}
+                elif media == "@media (prefers-reduced-motion: reduce)":
+                    allowed = {".agent-markdown-surface .chat-inline-link", ".agent-markdown-surface .chat-citation-pill", ".agent-markdown-surface .code-block-copy-btn"}
+                if "," in selector or selector not in allowed:
+                    raise ValueError("未允许的 Markdown selector：" + selector)
+                if "{" in body or "}" in body:
+                    raise ValueError("CSS 规则体包含嵌套区块")
+                rules.append((media, selector, body))
+            cursor = closing + 1
+    walk(0, len(cleaned), None)
+    return rules
+
+def _check_style_contract(style: str) -> int:
+    cleaned = re.sub(r"/\*.*?\*/", "", style, flags=re.S)
+    if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b|(?:transition|animation)\s*:\s*none\b", cleaned, re.I):
+        raise ValueError("CSS 含外部资源、important 或 none 动效")
+    if re.search(r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", cleaned, re.I):
+        raise ValueError("CSS 含硬编码颜色")
+    for variable in re.findall(r"var\(\s*(--[A-Za-z0-9_-]+)", cleaned):
+        if not variable.startswith("--cpui-") and variable not in {"--radius-xs", "--radius-sm", "--radius-md", "--radius-full", "--font-mono"}:
+            raise ValueError("CSS 含未登记变量：" + variable)
+    if re.search(r"(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*\b0+(?:\.0+)?(?:s|ms)\b", cleaned, re.I):
+        raise ValueError("CSS 含零时长动效")
+    rules = _css_rules(style)
+    base_motion = {(selector, name.split("-", 1)[0]) for media, selector, body in rules if media is None for name in re.findall(r"(?m)(?:^|;)\s*((?:transition|animation)(?:-[a-z-]+)?)\s*:", body)}
+    reduced_motion = {(selector, name.split("-", 1)[0]) for media, selector, body in rules if media == "@media (prefers-reduced-motion: reduce)" for name in re.findall(r"(?m)(?:^|;)\s*((?:transition|animation)(?:-[a-z-]+)?)\s*:", body)}
+    if base_motion - reduced_motion:
+        raise ValueError("基础动效缺少 reduced-motion 覆盖")
+    for media, selector, body in rules:
+        if media == "@media (prefers-reduced-motion: reduce)" and not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", body):
+            raise ValueError("reduced-motion 必须使用 0.01ms")
+    return len(rules)
+
 def _check_structures(component: str, style: str) -> int:
     fragments = (
         'import "../styles/markdown-surface.css";',
@@ -103,6 +183,7 @@ def main() -> int:
         _parse_scoped_css(style)
         docs = _read(DOCS)
         structures = _check_structures(component, style)
+        structures += _check_style_contract(style)
         behaviors = _check_behaviors(component, style)
         _expect("check_markdown_surface_visual.py" in docs, "技术文档缺少 MarkdownSurface guard 说明")
         _expect("check_markdown_surface_visual.py" in _read(MANIFEST), "manifest 缺少 MarkdownSurface guard")
