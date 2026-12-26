@@ -296,10 +296,15 @@
     color var(--cpui-motion-fast);
 }
 
-.search-dialog-surface .search-result:hover,
+.search-dialog-surface .search-result:hover {
+  border-color: color-mix(in srgb, var(--cpui-ring) 32%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 6%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+}
+
 .search-dialog-surface .search-result.highlighted {
-  border-color: var(--cpui-border);
-  background: var(--cpui-background);
+  border-color: color-mix(in srgb, var(--cpui-ring) 58%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 12%, var(--cpui-surface));
   color: var(--cpui-foreground);
 }
 
@@ -342,6 +347,7 @@
   color: var(--cpui-muted);
   font-size: 10px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .search-dialog-surface .search-message-hit small {
@@ -358,7 +364,7 @@
   border: 1px solid color-mix(in srgb, var(--cpui-warning) 32%, var(--cpui-border));
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--cpui-warning) 10%, transparent);
-  color: var(--cpui-warning);
+  color: var(--cpui-foreground);
   font-size: 9px;
   font-weight: 500;
   line-height: 15px;
@@ -387,6 +393,7 @@
 }
 
 .search-dialog-surface .search-empty strong {
+  margin: 0;
   color: var(--cpui-foreground);
   font-size: 13px;
   font-weight: 600;
@@ -412,6 +419,7 @@
 }
 
 .search-dialog-surface .search-footer kbd {
+  margin: 0;
   padding: 0 var(--cpui-space-1);
   border: 1px solid var(--cpui-border);
   border-radius: var(--radius-xs);
