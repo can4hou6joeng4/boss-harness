@@ -21,7 +21,34 @@ FORBIDDEN = (
 )
 COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
-NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple".split())
+NAMED_COLORS = frozenset((
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
+    "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
+    "cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey "
+    "darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon "
+    "darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet "
+    "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen "
+    "fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew "
+    "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
+    "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
+    "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
+    "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
+    "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
+    "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite "
+    "navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
+    "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple "
+    "rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell "
+    "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
+    "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split())
+ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
+GLOBAL_ELEMENT = re.compile(r"(?:^|[\s>+~])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{])", re.I)
+FORBIDDEN_RUNTIME = (
+    re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I),
+    re.compile(r"(?:window\.boss|ipcRenderer|localStorage|sessionStorage|postMessage)", re.I),
+    re.compile(r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", re.I),
+    re.compile(r"(?:querySelector(?:All)?|createElement)\s*\(", re.I),
+    re.compile(r"(?:eval|new\s+Function|import)\s*\(", re.I),
+)
 
 
 def read(path: Path) -> str:
@@ -55,7 +82,7 @@ def split_selectors(prelude: str) -> list[str]:
 
 def selector_is_scoped(selector: str) -> bool:
     selector = selector.strip()
-    if "*" in selector or not selector.startswith(SCOPE):
+    if "*" in selector or GLOBAL_ELEMENT.search(selector) or not selector.startswith(SCOPE):
         return False
     return len(selector) == len(SCOPE) or selector[len(SCOPE)] in " .:#[]>+~"
 
@@ -81,7 +108,7 @@ def rules(css: str) -> list[tuple[str, str]]:
                 raise ValueError("样式花括号不匹配")
             body = css[index + 1:end - 1]
             if prelude.startswith("@"):
-                if prelude.split(None, 1)[0].lower() != "@media":
+                if prelude not in ALLOWED_MEDIA:
                     raise ValueError(f"发现不允许的 at-rule: {prelude}")
                 result.extend(rules(body))
             else:
@@ -131,6 +158,11 @@ def assert_rejected(css: str, label: str) -> None:
     raise ValueError(f"行为变异未被拒绝：{label}")
 
 
+def assert_runtime_rejected(component: str, label: str) -> None:
+    if not any(pattern.search(component) for pattern in FORBIDDEN_RUNTIME):
+        raise ValueError(f"runtime mutation 未被拒绝：{label}")
+
+
 def main() -> int:
     try:
         sidebar = read(SIDEBAR)
@@ -152,10 +184,19 @@ def main() -> int:
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0003")), "样式残留旧令牌或硬编码阴影")
         behaviors += expect(all(selector.startswith(SCOPE) for selector, _ in parsed), "样式存在越界选择器")
+        sidebar_component = sidebar[sidebar.find("return <aside"):]
+        for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("element.innerHTML = value", "HTML injection"), ("eval(\"x\")", "dynamic code")):
+            assert_runtime_rejected(sidebar_component + mutation, label)
+            behaviors += 1
         for mutation, label in (
             (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号绕过作用域"),
             (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "类名前缀绕过作用域"),
             ("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体查询绕过作用域"),
+            ("@media (min-width: 1px) { .project-sidebar-surface { color: var(--cpui-muted); } }", "未允许的最小宽度媒体查询"),
+            ("@media (orientation: portrait) { .project-sidebar-surface { color: var(--cpui-muted); } }", "未允许的方向媒体查询"),
+            (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "body 宽泛后代"),
+            (f"{SCOPE} script {{ color: var(--cpui-muted); }}", "script 宽泛后代"),
+            (f"{SCOPE} > body {{ color: var(--cpui-muted); }}", "body 直接后代"),
             (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代"),
             (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "外部 URL"),
             (f"{SCOPE} {{ color: hsl(0 0% 0%); }}", "hsl 颜色"),
@@ -168,7 +209,7 @@ def main() -> int:
         ):
             assert_rejected(mutation, label)
             behaviors += 1
-        for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("red", "命名颜色")):
+        for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("rebeccapurple", "命名颜色"), ("fuchsia", "扩展命名颜色")):
             if not colors_found([(SCOPE, f"color: {value};")]):
                 raise ValueError(f"行为变异未被拒绝：{label}")
             behaviors += 1

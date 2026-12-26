@@ -24,7 +24,34 @@ FORBIDDEN = (
 )
 COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
-NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple".split())
+NAMED_COLORS = frozenset((
+    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
+    "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
+    "cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey "
+    "darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon "
+    "darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet "
+    "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen "
+    "fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew "
+    "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
+    "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
+    "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
+    "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
+    "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
+    "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite "
+    "navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
+    "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple "
+    "rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell "
+    "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
+    "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split())
+ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
+GLOBAL_ELEMENT = re.compile(r"(?:^|[\s>+~])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{])", re.I)
+FORBIDDEN_RUNTIME = (
+    re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I),
+    re.compile(r"(?:window\.boss|ipcRenderer|localStorage|sessionStorage|postMessage)", re.I),
+    re.compile(r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", re.I),
+    re.compile(r"(?:querySelector(?:All)?|createElement)\s*\(", re.I),
+    re.compile(r"(?:eval|new\s+Function|import)\s*\(", re.I),
+)
 
 
 def read(path: Path) -> str:
@@ -78,12 +105,17 @@ def rules(css: str) -> list[tuple[str, str]]:
                 raise ValueError("样式花括号不匹配")
             body = css[index + 1:end - 1]
             if prelude.startswith("@"):
-                if prelude.split(None, 1)[0].lower() != "@media":
+                if prelude not in ALLOWED_MEDIA:
                     raise ValueError(f"发现不允许的 at-rule: {prelude}")
                 result.extend(rules(body))
             else:
                 selectors = split_selectors(prelude)
-                if not selectors or any(not any(pattern.match(selector) for pattern in SCOPE_PATTERNS) or "*" in selector for selector in selectors):
+                if not selectors or any(
+                    not any(pattern.match(selector) for pattern in SCOPE_PATTERNS)
+                    or "*" in selector
+                    or GLOBAL_ELEMENT.search(selector)
+                    for selector in selectors
+                ):
                     raise ValueError(f"发现未作用域选择器: {prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"发现未解析的嵌套样式块: {prelude}")
@@ -132,6 +164,11 @@ def assert_style_rejected(css: str, label: str) -> None:
         raise ValueError(f"行为变异未被拒绝：{label}")
 
 
+def assert_runtime_rejected(component: str, label: str) -> None:
+    if not any(pattern.search(component) for pattern in FORBIDDEN_RUNTIME):
+        raise ValueError(f"runtime mutation 未被拒绝：{label}")
+
+
 def main() -> int:
     try:
         workspace = read(WORKSPACE)
@@ -163,6 +200,10 @@ def main() -> int:
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0000000d")), "样式残留旧令牌或硬编码阴影")
         behaviors += expect(all(selector.startswith((RECENTS_SCOPE, SIDEBAR_SCOPE)) for selector, _ in parsed), "样式存在越界选择器")
+        workspace_component = workspace[workspace.find('if (page === "recents")'):workspace.find('if (page === "recents")') + 12000]
+        for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("element.innerHTML = value", "HTML injection"), ("eval(\"x\")", "dynamic code")):
+            assert_runtime_rejected(workspace_component + mutation, label)
+            behaviors += 1
         assert_rejected(f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "最近页逗号绕过作用域")
         behaviors += 1
         assert_rejected(f"{RECENTS_SCOPE}-evil {{ color: var(--cpui-muted); }}", "最近页恶意前缀绕过作用域")
@@ -171,10 +212,16 @@ def main() -> int:
         behaviors += 1
         assert_rejected(f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "媒体查询绕过作用域")
         behaviors += 1
+        for media, label in (("@media (min-width: 1px)", "未允许的最小宽度媒体查询"), ("@media (orientation: portrait)", "未允许的方向媒体查询")):
+            assert_rejected(f"{media} {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", label)
+            behaviors += 1
+        for selector, label in ((f"{RECENTS_SCOPE} body", "body 宽泛后代"), (f"{RECENTS_SCOPE} script", "script 宽泛后代"), (f"{RECENTS_SCOPE} > body", "body 直接后代")):
+            assert_rejected(f"{selector} {{ color: var(--cpui-muted); }}", label)
+            behaviors += 1
         for declaration, label in (("animation: spin 0s linear;", "animation shorthand 0s"), ("transition-duration: 0ms;", "transition duration 0ms"), ("animation: none;", "animation none"), ("transition: opacity 0.0s ease;", "transition shorthand 0.0s")):
             assert_style_rejected(f"{RECENTS_SCOPE} {{ {declaration} }}", label)
             behaviors += 1
-        for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("red", "命名颜色")):
+        for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("rebeccapurple", "命名颜色"), ("fuchsia", "扩展命名颜色")):
             if not colors_found([(RECENTS_SCOPE, f"color: {value};")]):
                 raise ValueError(f"行为变异未被拒绝：{label}")
             behaviors += 1
