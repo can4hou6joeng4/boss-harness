@@ -1,3 +1,9 @@
+## 0.2.0-rc.1522 - 2026-12-26
+
+- ErrorBoundary CPUI 视觉切片（沿 [Issue #5255](https://github.com/can4hou6joeng4/boss-harness/issues/5255)）：为全局与会话区渲染错误边界增加 error-boundary-surface scoped CSS，统一使用 CPUI 令牌、焦点环、640px 窄窗和长文本换行；保留 role=alert / role=status、重试重新挂载、重新加载、复制详情、错误摘要收敛、复制版本和卸载保护。不引入 IPC、网络、存储、遥测或凭据字段。
+- 新增 check_error_boundary_visual.py（13 项结构、15 项行为），覆盖精确 selector/media allowlist、CPUI token、旧变量、危险 runtime、外部资源、硬编码颜色和错误恢复契约；README 保持稳定事实，不追加版本流水。
+- 验证：ErrorBoundary visual、check_error_report.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
 ## 0.2.0-rc.1521 - 2026-12-26
 
 - NavigationRail 个人菜单 CPUI 视觉切片（沿 Issue #5360 / Issue #5253）：为个人菜单 Popover 增加 profile-menu-surface scoped CSS，统一使用 CPUI 令牌、头像状态色、焦点环、窄窗上限与 reduced-motion；补充外观 / 帮助入口 aria-expanded 和装饰图标 aria-hidden，保留现有菜单状态、Popover 键盘导航、主题单选、设置 / 快捷键 / 帮助回调与本地工作区信息边界。不引入 Rust CPUI runtime、IPC、网络、存储或凭据字段。
