@@ -764,66 +764,6 @@ html, body, #root {
   position: relative;
 }
 
-/* 极简顶栏 ThreadHeaderBar（干净的 thread 标题与分段切换） */
-.thread-header-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 20px;
-  height: var(--statsbar-height);
-  background: var(--bg-window);
-  border-bottom: 1px solid var(--border-color);
-  font-size: 12px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-  z-index: 10;
-}
-.thread-header-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-  color: var(--text-main);
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mode-segmented-control {
-  display: flex;
-  gap: 2px;
-  background: rgba(255, 255, 255, 0.06);
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-}
-.mode-segment-btn {
-  padding: 2px 10px;
-  font-size: 11px;
-  border-radius: var(--radius-xs);
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-.mode-segment-btn:hover {
-  color: var(--text-main);
-}
-.mode-segment-btn:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-.mode-segment-btn:disabled:hover {
-  color: var(--text-muted);
-}
-.mode-segment-btn.active {
-  background: var(--panel-bg);
-  color: var(--text-main);
-  font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-}
-
 /* 座舱统计条 (StatsBar - 极简低调) */
 .statsbar {
   display: flex;

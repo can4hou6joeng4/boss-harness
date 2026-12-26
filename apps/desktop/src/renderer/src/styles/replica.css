@@ -206,14 +206,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .focus-miss-notice button { padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }
 .focus-miss-notice button:hover { color: var(--accent-cyan); }
 .search-branch-badge { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-faint); font-size: 10px; font-weight: 500; }
-.turn-continuation-notice { flex: none; display: grid; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border-color); background: color-mix(in srgb, var(--accent-warning) 6%, transparent); color: var(--text-muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
-.turn-continuation-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; color: var(--text-main); }
-.turn-continuation-heading strong { font-size: 12px; font-weight: 600; }
-.turn-continuation-heading span, .turn-continuation-boundary { color: var(--text-faint); }
-.turn-continuation-warning, .turn-continuation-error { color: var(--accent-warning); }
-.turn-continuation-error { color: var(--accent-error); }
-.turn-continuation-action { justify-self: start; min-height: 32px; }
-.turn-continuation-action:disabled { opacity: .55; cursor: default; }
 .starter-prompts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin-top: 28px; }
 .starter-prompts>button { text-align: left; border: 1px solid var(--border-color); border-radius: 14px; min-height: 126px; padding: 16px 14px 14px; display: flex; flex-direction: column; align-items: flex-start; background: transparent; cursor: pointer; transition: background var(--transition-fast); }
 .starter-prompts>button:hover { background: var(--btn-ghost-hover); }
@@ -239,15 +231,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .menu-check { margin-left: auto; }
 @keyframes menuAppear { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 .thread-workspace { width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-window); }
-.thread-find-bar { display: flex; align-items: center; gap: 8px; padding: 8px 35px; border-bottom: 1px solid var(--border-color); color: var(--text-muted); }
-.thread-find-bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text-main); font-size: 13px; }
-.thread-find-count { font-size: 11px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.thread-find-details { display: flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; cursor: pointer; }
-.thread-find-details input { flex: 0 0 auto; margin: 0; accent-color: var(--accent-cyan); cursor: pointer; }
-.thread-find-bar button { border: 0; border-radius: 5px; padding: 2px 6px; background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer; }
-.thread-find-bar button:hover:not(:disabled) { background: var(--btn-ghost-hover); color: var(--text-main); }
-.thread-find-bar button:disabled { opacity: .4; cursor: default; }
-.thread-find-close { display: flex; align-items: center; }
 .msg-row-agent.is-find-current { outline: 2px solid var(--accent-cyan); outline-offset: 4px; border-radius: 8px; }
 .msg-row-agent.is-focus-target { outline: 2px solid var(--accent-cyan); outline-offset: 4px; border-radius: 8px; }
 .msg-row-user.is-focus-target .user-bubble { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }
@@ -255,8 +238,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 ::highlight(find-current) { background-color: var(--highlight-find-current-bg); color: var(--highlight-find-current-text); }
 ::highlight(search-hit) { background-color: var(--highlight-search-hit); color: inherit; }
 .msg-row-user.is-find-current .user-bubble { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }
-@media (max-width:699px) { .thread-find-bar { padding: 8px 20px; } }
-.thread-header-bar { display: none; }
 .conversation-preview-badge { position: absolute; left: 20px; top: 11px; color: var(--text-faint); background: var(--bg-window); font-size: 10px; border-radius: 4px; padding: 3px 6px; z-index: 5; }
 .messages-container { padding: 45px 35px 14px; min-height: 0; scroll-behavior: smooth; overflow-anchor: auto; }
 .messages-inner { gap: 28px; padding-bottom: 10px; }

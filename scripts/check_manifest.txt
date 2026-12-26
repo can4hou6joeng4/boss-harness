@@ -420,3 +420,4 @@ Verify MarkdownSurface visual contract  scripts/check_markdown_surface_visual.py
 Verify RightPanel visual contract  scripts/check_right_panel_visual.py
 Verify FileDetail visual contract  scripts/check_file_detail_visual.py
 Verify SearchDialog visual contract  scripts/check_search_dialog_visual.py
+Verify ThreadSub visual contract  scripts/check_thread_sub_visual.py

@@ -1,0 +1,267 @@
+.thread-sub-surface .thread-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  height: var(--statsbar-height);
+  padding: 0 var(--cpui-space-5);
+  border-bottom: 1px solid var(--cpui-border);
+  background: var(--cpui-background);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.thread-sub-surface .thread-header-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 60%;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-sub-surface .mode-segmented-control {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--cpui-foreground) 6%, transparent);
+}
+
+.thread-sub-surface .mode-segment-btn {
+  min-height: var(--cpui-control-height-sm);
+  padding: 2px var(--cpui-space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.thread-sub-surface .mode-segment-btn:hover {
+  color: var(--cpui-foreground);
+}
+
+.thread-sub-surface .mode-segment-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.thread-sub-surface .mode-segment-btn:disabled:hover {
+  color: var(--cpui-muted);
+}
+
+.thread-sub-surface .mode-segment-btn.active {
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font-weight: 500;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--cpui-foreground) 20%, transparent);
+}
+
+.thread-sub-surface .mode-segment-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.thread-sub-surface .continuation-surface {
+  display: grid;
+  flex: none;
+  min-width: 0;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-3) var(--cpui-space-4);
+  border-bottom: 1px solid color-mix(in srgb, var(--cpui-warning) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.thread-sub-surface .continuation-surface p {
+  margin: 0;
+}
+
+.thread-sub-surface .turn-continuation-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+}
+
+.thread-sub-surface .turn-continuation-heading strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.thread-sub-surface .turn-continuation-heading span {
+  color: var(--cpui-muted);
+}
+
+.thread-sub-surface .turn-continuation-boundary {
+  color: var(--cpui-muted);
+}
+
+.thread-sub-surface .turn-continuation-warning {
+  color: var(--cpui-warning);
+}
+
+.thread-sub-surface .turn-continuation-error {
+  color: var(--cpui-danger);
+}
+
+.thread-sub-surface .turn-continuation-action {
+  justify-self: start;
+  min-height: var(--cpui-control-height-md);
+}
+
+.thread-sub-surface .turn-continuation-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.thread-sub-surface .find-surface {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-5);
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+}
+
+.thread-sub-surface .find-surface input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--cpui-foreground);
+  font-size: 13px;
+}
+
+.thread-sub-surface .find-surface input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.thread-sub-surface .thread-find-count {
+  min-width: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-sub-surface .thread-find-details {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.thread-sub-surface .thread-find-details input {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--cpui-ring);
+  cursor: pointer;
+}
+
+.thread-sub-surface .find-surface button {
+  min-height: var(--cpui-control-height-sm);
+  padding: 2px var(--cpui-space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.thread-sub-surface .find-surface button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.thread-sub-surface .find-surface button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.thread-sub-surface .find-surface button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.thread-sub-surface .thread-find-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (max-width: 699px) {
+  .thread-sub-surface .thread-header-bar {
+    padding-inline: var(--cpui-space-4);
+  }
+
+  .thread-sub-surface .find-surface {
+    padding-inline: var(--cpui-space-4);
+  }
+}
+
+@media (max-width: 640px) {
+  .thread-sub-surface .thread-header-bar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--statsbar-height);
+    gap: var(--cpui-space-2);
+    padding-block: var(--cpui-space-2);
+  }
+
+  .thread-sub-surface .thread-header-title {
+    max-width: 100%;
+  }
+
+  .thread-sub-surface .mode-segmented-control {
+    max-width: 100%;
+  }
+
+  .thread-sub-surface .find-surface {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: var(--cpui-space-2) var(--cpui-space-3);
+  }
+
+  .thread-sub-surface .find-surface input {
+    min-width: 12rem;
+  }
+
+  .thread-sub-surface .thread-find-details {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-sub-surface .mode-segment-btn {
+    transition-duration: 0.01ms;
+  }
+}
+
