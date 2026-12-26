@@ -54,9 +54,25 @@ ALLOWED_SELECTORS = frozenset((
     SCOPE + " .turn-queue-batch-remove",
     SCOPE + " button",
 ))
-NAMED_COLORS = frozenset(
-    "aliceblue antiquewhite aqua aquamarine azure beige bisque black blue brown coral crimson cyan fuchsia gold goldenrod gray green grey indigo ivory khaki lavender lime magenta maroon navy olive orange orchid pink plum purple rebeccapurple red salmon silver tan teal tomato turquoise violet white yellow".split()
-)
+NAMED_COLORS = frozenset("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
+blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
+crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
+darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue
+dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite
+gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen
+lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen
+magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream
+mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum
+powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
+steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen
+""".split())
 RUNTIME_PATTERNS = (
     r"\bfetch\s*\(",
     r"ipcRenderer|window\.boss|\b(?:ipc|rpc)\.invoke",
@@ -154,6 +170,8 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
                 normalized = re.sub(r"\s+", " ", prelude)
                 if normalized not in ALLOWED_MEDIA:
                     raise ValueError("不允许的媒体条件：" + prelude)
+                if contexts:
+                    raise ValueError("不允许嵌套媒体条件：" + prelude)
                 walk(opening + 1, closing, contexts + (normalized,))
             else:
                 selectors = split_selectors(prelude)
@@ -177,28 +195,42 @@ def style_errors(style: str) -> list[str]:
     errors: list[str] = []
     if not parsed:
         errors.append("缺少样式规则")
+    if "\\" in cleaned:
+        errors.append("不允许 CSS 转义")
     if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I):
         errors.append("外部资源或 important")
     zero = r"[-+]?(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b"
     if re.search(rf"(?:transition|animation)\s*:\s*none\b|(?:transition|animation)\s*:\s*[^;{{}}]*?\b{zero}|(?:transition|animation)(?:-duration|-delay)\s*:\s*{zero}", cleaned, re.I):
         errors.append("无效动效时长")
+    reduced_duration_found = False
     for _, body, contexts in parsed:
         declarations = [item.strip() for item in body.split(";") if item.strip()]
         motion = any(re.match(r"(?:transition|animation)(?:-[a-z-]+)?\s*:", item, re.I) for item in declarations)
-        if motion and not any("prefers-reduced-motion" in context for context in contexts):
+        reduced = any("prefers-reduced-motion" in context for context in contexts)
+        if motion and not reduced:
             errors.append("动效规则未限定 reduced-motion")
         for declaration in declarations:
             if ":" not in declaration:
                 errors.append("CSS 声明格式无效")
                 continue
-            _, value = declaration.split(":", 1)
+            property_name, value = declaration.split(":", 1)
+            property_name = property_name.strip().lower()
+            value = value.strip()
+            if property_name in ("transition-duration", "animation-duration"):
+                if re.search(r"\b0\.01ms\b", value, re.I):
+                    if not reduced:
+                        errors.append("0.01ms 必须位于 reduced-motion")
+                    else:
+                        reduced_duration_found = True
+                if reduced and not re.fullmatch(r"0\.01ms", value, re.I):
+                    errors.append("reduced-motion 时长必须为 0.01ms")
             if re.search(r"#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", value, re.I):
                 errors.append("硬编码颜色")
             if {word.lower() for word in re.findall(r"[A-Za-z-]+", value)} & NAMED_COLORS:
                 errors.append("硬编码命名颜色")
     if not any("prefers-reduced-motion" in context for _, _, contexts in parsed for context in contexts):
         errors.append("缺少 reduced-motion")
-    if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", cleaned, re.I):
+    if not reduced_duration_found:
         errors.append("缺少 0.01ms")
     return errors
 
@@ -282,11 +314,16 @@ def main() -> int:
             (style + "\n" + SCOPE + " { & body { color: var(--cpui-muted); } }", "嵌套 CSS", "禁止嵌套 CSS 规则"),
             (replace_once(style, "color: var(--cpui-warning);", "color: rgb(0,0,0);", "RGB color"), "RGB color", "硬编码颜色"),
             (replace_once(style, "color: var(--cpui-warning);", "color: rebeccapurple;", "named color"), "named color", "硬编码命名颜色"),
+            (replace_once(style, "color: var(--cpui-warning);", "color: darkred;", "complete named color"), "complete named color", "硬编码命名颜色"),
+            (replace_once(style, "color: var(--cpui-warning);", r"color: r\65 d;", "escaped named color"), "escaped named color", "不允许 CSS 转义"),
             (replace_once(style, "color: var(--cpui-warning);", "color: var(--cpui-warning) !IMPORTANT;", "important"), "important", "外部资源或 important"),
             (replace_once(style, "color: var(--cpui-warning);", "color: URL(https://example.test/a);", "URL"), "URL", "外部资源或 important"),
             (replace_once(style, "transition-duration: 0.01ms;", "transition: none;", "transition none"), "transition none", "无效动效时长"),
             (replace_once(style, "transition-duration: 0.01ms;", "transition-duration: 0ms;", "zero duration"), "zero duration", "无效动效时长"),
             (replace_once(style, "transition-duration: 0.01ms;", "animation: fade 0s;", "zero animation"), "zero animation", "无效动效时长"),
+            (replace_once(style, SCOPE + " {", SCOPE + " { transition-property: opacity;", "motion outside reduce"), "motion outside reduce", "动效规则未限定 reduced-motion"),
+            (replace_once(style, SCOPE + " {", SCOPE + " { transition-duration: 0.01ms;", "duration outside reduce"), "duration outside reduce", "0.01ms 必须位于 reduced-motion"),
+            (replace_once(style, "@media (max-width: 640px) {", "@media (max-width: 640px) {\n  @media (prefers-reduced-motion: reduce) {", "nested media").replace("  }\n}\n\n@media (prefers-reduced-motion: reduce)", "  }\n  }\n}\n\n@media (prefers-reduced-motion: reduce)", 1), "nested media", "不允许嵌套媒体条件"),
         )
         for mutation, label, expected in mutations:
             assert_rejected(mutation, label, expected)

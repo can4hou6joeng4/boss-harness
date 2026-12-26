@@ -63,24 +63,7 @@ _ALLOWED_MEDIA = frozenset((
 ))
 _NAMED_COLORS = frozenset(
     (
-        "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
-        "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
-        "cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey "
-        "darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon "
-        "darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet "
-        "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen "
-        "fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew "
-        "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
-        "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
-        "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
-        "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
-        "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
-        "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite "
-        "navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
-        "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple "
-        "rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell "
-        "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
-        "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+        "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
     ).split()
 )
 
@@ -147,25 +130,46 @@ def _style_errors(style: str) -> list[str]:
     errors: list[str] = []
     if not rules:
         errors.append("缺少样式规则")
+    if "\\" in cleaned:
+        errors.append("CSS identifier escape 不允许")
     if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I):
         errors.append("外部资源或 important")
     if re.search(r"(?:transition|animation)\s*:\s*[^;{}]*\bnone\b|(?:transition|animation)(?:-duration|-delay)?\s*:\s*[^;{}]*\b(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b", cleaned, re.I):
         errors.append("无效动效时长")
     color_function = re.compile(r"\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
     named_colors = _NAMED_COLORS
-    for _, body, contexts in rules:
+    reduced_duration_properties: set[str] = set()
+    base_motion_selectors: set[str] = set()
+    reduced_motion_selectors: set[str] = set()
+    for selector, body, contexts in rules:
+        reduced = any("prefers-reduced-motion" in context for context in contexts)
         for declaration in body.split(";"):
             if ":" not in declaration:
                 continue
-            value = declaration.split(":", 1)[1]
+            property_name, value = declaration.split(":", 1)
+            property_name = property_name.strip().lower()
+            value = value.strip()
+            if re.fullmatch(r"(?:transition|animation)(?:-[a-z-]+)?", property_name):
+                if reduced:
+                    if property_name.endswith("-duration") and value.lower() == "0.01ms":
+                        reduced_motion_selectors.add(selector)
+                else:
+                    base_motion_selectors.add(selector)
+                if property_name.endswith("-duration") and value.lower() != "0.01ms":
+                    if reduced:
+                        errors.append("减少动效时长必须为 0.01ms")
+                if reduced and property_name in ("transition-duration", "animation-duration") and value.lower() == "0.01ms":
+                    reduced_duration_properties.add(property_name)
             if re.search(r"#[0-9a-f]{3,8}\b", value, re.I) or color_function.search(value):
                 errors.append("硬编码颜色")
-            words = set(re.findall(r"(?<![-\w])([a-z]+)(?![-\w])", value, re.I))
+            words = {word.lower() for word in re.findall(r"[a-z]+", value, re.I)}
             if words & named_colors:
                 errors.append("硬编码命名颜色")
     if not any("prefers-reduced-motion" in context for _, _, contexts in rules for context in contexts):
         errors.append("缺少 reduced-motion")
-    if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", cleaned, re.I):
+    if not base_motion_selectors <= reduced_motion_selectors:
+        errors.append("动效规则未限定 reduced-motion：缺少同一 selector 覆盖")
+    if reduced_duration_properties != {"transition-duration", "animation-duration"}:
         errors.append("缺少 0.01ms 动效约束")
     return errors
 
@@ -193,7 +197,7 @@ def _check_structures(component: str, style: str) -> int:
     )
     count = sum(_expect(fragment in component, f"WorkspaceInstructionsSection 缺少 {fragment}") for fragment in fragments)
     count += _expect(style.count(".workspace-instructions-section") >= 14, "工作区说明 CSS 未保持完整作用域")
-    count += _expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CSS 未使用完整 CPUI surface/focus/motion token")
+    count += _expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-focus-ring-width", "--cpui-focus-ring-color")), "CSS 未使用完整 CPUI surface/focus token")
     count += _expect("@media (max-width: 640px)" in style, "缺少窄窗布局")
     count += _expect("@media (prefers-reduced-motion: reduce)" in style, "缺少减少动效规则")
     return count
@@ -222,8 +226,8 @@ def _check_behaviors(component: str, style: str) -> int:
     _expect(not re.search(r"(?:transition|animation)\s*:\s*none\b", cleaned, re.I), "样式使用无效的 none 动效")
     _expect(not _style_errors(cleaned), "样式安全边界失败：" + str(_style_errors(cleaned)))
     baseline = (
-        ".workspace-instructions-section .subtle-button { color: var(--cpui-muted); transition: opacity var(--cpui-motion-fast); }\n"
-        "@media (prefers-reduced-motion: reduce) { .workspace-instructions-section .subtle-button { transition-duration: 0.01ms; } }"
+        ".workspace-instructions-section .subtle-button { color: var(--cpui-muted); }\n"
+        "@media (prefers-reduced-motion: reduce) { .workspace-instructions-section .subtle-button { transition-duration: 0.01ms; animation-duration: 0.01ms; } }"
     )
     _expect(not _style_errors(baseline), "mutation baseline 必须是合法样式")
     mutations = (
@@ -235,9 +239,15 @@ def _check_behaviors(component: str, style: str) -> int:
         (".workspace-instructions-section .subtle-button { color: hsl(0 0% 0%); }", "硬编码颜色", "hsl 颜色"),
         (".workspace-instructions-section .subtle-button { color: rebeccapurple; }", "硬编码命名颜色", "命名颜色"),
         (".workspace-instructions-section .subtle-button { color: cornflowerblue; }", "硬编码命名颜色", "扩展命名颜色"),
+        (".workspace-instructions-section .subtle-button { color: darkred; }", "硬编码命名颜色", "完整命名颜色覆盖"),
+        (".workspace-instructions-section .subtle-button { color: r\\65 d; }", "CSS identifier escape 不允许", "CSS escaped identifier"),
         (".workspace-instructions-section .subtle-button { transition: opacity 0s; }", "无效动效时长", "transition 0s"),
         (".workspace-instructions-section .subtle-button { animation: pulse 0ms; }", "无效动效时长", "animation 0ms"),
         (".workspace-instructions-section .subtle-button { transition: none; }", "无效动效时长", "transition none"),
+        (".workspace-instructions-section .page-section-title { transition-property: opacity; }", "动效规则未限定 reduced-motion", "transition-property outside reduce"),
+        (".workspace-instructions-section .page-section-title { animation-name: pulse; }", "动效规则未限定 reduced-motion", "animation-name outside reduce"),
+        (".workspace-instructions-section .page-section-title { transition-duration: 0.01ms; }", "动效规则未限定 reduced-motion", "near-zero duration outside reduce"),
+        (".workspace-instructions-section .page-section-title { transition-property: opacity; } @media (prefers-reduced-motion: reduce) { .workspace-instructions-section .subtle-button { transition-duration: 0.01ms; animation-duration: 0.01ms; } }", "动效规则未限定 reduced-motion", "base motion despite reduced block"),
         (".workspace-instructions-section .subtle-button { color: var(--cpui-muted) !IMPORTANT; }", "外部资源或 important", "important"),
         (".workspace-instructions-section .subtle-button { background: url(https://example.test/a); }", "外部资源或 important", "URL"),
     )

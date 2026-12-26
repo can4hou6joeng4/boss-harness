@@ -37,6 +37,7 @@ FORBIDDEN_PATTERNS = (
     (re.compile(r"!\s*important\b", re.I), "样式使用 important"),
     (re.compile(r"@import\b", re.I), "样式引入外部资源"),
     (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
+    (re.compile(r"\\"), "CSS 转义绕过颜色检查"),
     (re.compile(r"\b(?:transition|animation)\s*:\s*none\b", re.I), "动效禁用 transition/animation"),
     (re.compile(r"\b(?:transition|animation)(?:-(?:duration|delay))?\s*:\s*[^;{}]*?(?<![\w.-])(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b", re.I), "动效使用零时长"),
 )
@@ -318,6 +319,7 @@ def check_behavior(component: str, style: str) -> int:
         ("color: hsl(0 0% 0%);", "硬编码颜色", "hsl color"),
         ("color: #000;", "硬编码颜色", "hex color"),
         ("color: rebeccapurple;", "硬编码颜色", "named color"),
+        (r"color: r\65 d;", "CSS 转义绕过颜色检查", "escaped named color"),
         ("background: color(display-p3 0 0 0);", "硬编码颜色", "color function"),
         ("color: var(--cpui-muted) !IMPORTANT;", "样式使用 important", "important"),
         ("background: URL(https://example.invalid/a.png);", "样式引入外部 URL", "url"),

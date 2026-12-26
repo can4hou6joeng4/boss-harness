@@ -43,12 +43,16 @@ NAMED_COLORS = frozenset((
 ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
 GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{(])", re.I)
 FORBIDDEN_RUNTIME = (
-    re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I),
-    re.compile(r"(?:window\.boss|ipcRenderer|localStorage|sessionStorage|postMessage)", re.I),
-    re.compile(r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", re.I),
-    re.compile(r"(?:querySelector(?:All)?|createElement)\s*\(", re.I),
-    re.compile(r"(?:eval|new\s+Function|import)\s*\(", re.I),
+    re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\b", re.I),
+    re.compile(r"\b(?:window\s*\.\s*boss|window\s*\.\s*require|ipcRenderer|require|(?:ipc|rpc)\s*\.\s*(?:invoke|send|call))\b", re.I),
+    re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\s*\.\s*cookie\b", re.I),
+    re.compile(r"\b(?:setTimeout|setInterval|queueMicrotask|requestIdleCallback|requestAnimationFrame)\s*\(", re.I),
+    re.compile(r"\bpostMessage\s*\(", re.I),
+    re.compile(r"\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b", re.I),
+    re.compile(r"\b(?:querySelector(?:All)?(?:\s*<[^>]+>)?|createElement)\s*\(", re.I),
+    re.compile(r"\b(?:eval|Function)\s*\(|\bimport\s*\(", re.I),
 )
+ALLOWED_RUNTIME_COUNTS = (0, 0, 2, 3, 0, 0, 5, 0)
 
 
 def read(path: Path) -> str:
@@ -172,7 +176,9 @@ def assert_runtime_rejected(component: str, mutation: str, label: str, pattern_i
     if pattern_index >= len(FORBIDDEN_RUNTIME):
         raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
     pattern = FORBIDDEN_RUNTIME[pattern_index]
-    if len(pattern.findall(component + mutation)) <= len(pattern.findall(component)):
+    current_count = len(pattern.findall(component))
+    mutated_count = len(pattern.findall(component + mutation))
+    if current_count != ALLOWED_RUNTIME_COUNTS[pattern_index] or mutated_count <= ALLOWED_RUNTIME_COUNTS[pattern_index]:
         raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
 
 
@@ -197,16 +203,25 @@ def main() -> int:
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0003")), "样式残留旧令牌或硬编码阴影")
         behaviors += expect(all(selector.startswith(SCOPE) for selector, _ in parsed), "样式存在越界选择器")
-        sidebar_component = sidebar[sidebar.find("return <aside"):]
+        sidebar_component = sidebar
+        runtime_counts = tuple(len(pattern.findall(sidebar_component)) for pattern in FORBIDDEN_RUNTIME)
+        behaviors += expect(runtime_counts == ALLOWED_RUNTIME_COUNTS, "组件存在未登记 runtime 能力：" + str(runtime_counts))
         runtime_mutations = (
             ("fetch(\"x\")", "fetch", 0),
             ("window.boss.request(\"x\")", "bridge", 1),
-            ("setTimeout(() => {}, 1)", "timer", 0),
-            ("postMessage(\"x\")", "postMessage", 1),
-            ("localStorage.setItem(\"x\", \"y\")", "storage", 1),
-            ("document.querySelector(\"x\")", "DOM query", 3),
-            ("element.innerHTML = value", "HTML injection", 2),
-            ("eval(\"x\")", "dynamic code", 4),
+            ("window.require(\"fs\")", "window.require", 1),
+            ("new XMLHttpRequest()", "XMLHttpRequest", 0),
+            ("new WebSocket(\"wss://example.test\")", "WebSocket", 0),
+            ("new EventSource(\"https://example.test/events\")", "EventSource", 0),
+            ("setTimeout(() => {}, 1)", "timer", 3),
+            ("requestAnimationFrame(() => {})", "animation frame", 3),
+            ("document.cookie", "cookie", 2),
+            ("postMessage(\"x\")", "postMessage", 4),
+            ("document.querySelector<HTMLElement>(\"x\")", "generic DOM query", 6),
+            ("element.innerHTML = value", "HTML injection", 5),
+            ("new Function(\"return 1\")", "dynamic Function", 7),
+            ("import(\"x\")", "dynamic import", 7),
+            ("eval(\"x\")", "dynamic code", 7),
         )
         for mutation, label, pattern_index in runtime_mutations:
             assert_runtime_rejected(sidebar_component, mutation, label, pattern_index)

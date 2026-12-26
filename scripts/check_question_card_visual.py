@@ -40,8 +40,8 @@ NAMED_COLORS = frozenset((
     "hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon "
     "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey "
     "lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey "
-    "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine "
-    "mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
+    "lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid "
+    "mediumpurple mediumseagreen mediumslateblue mediumspringgreen "
     "mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite "
     "navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen "
     "paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple "
@@ -105,6 +105,8 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
             if prelude.startswith("@"):
                 if not re.fullmatch(r"@media\s*\((?:max-width\s*:\s*640px|prefers-reduced-motion\s*:\s*reduce)\)", prelude, re.I):
                     raise ValueError("不允许的 at-rule：" + prelude)
+                if contexts:
+                    raise ValueError("不允许嵌套 at-rule：" + prelude)
                 walk(opening + 1, closing - 1, contexts + (re.sub(r"\s+", " ", prelude),))
             else:
                 selectors = split_selectors(prelude)
@@ -122,20 +124,52 @@ def style_errors(style: str) -> list[str]:
     except ValueError as error: return [str(error)]
     errors: list[str] = []
     if not parsed: errors.append("缺少样式规则")
+    if "\\" in cleaned: errors.append("CSS 转义不允许")
     if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I): errors.append("外部资源或 important")
-    if re.search(r"(?:transition|animation)\s*:\s*none\b|(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*\b[-+]?(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b", cleaned, re.I): errors.append("无效动效时长")
-    for _, body, _ in parsed:
+    if re.search(r"--btn-[\w-]+", cleaned): errors.append("旧按钮颜色令牌")
+    declarations_by_rule: list[tuple[list[str], list[tuple[str, str]], bool]] = []
+    for selector, body, contexts in parsed:
+        reduced = any("prefers-reduced-motion" in context for context in contexts)
+        declarations: list[tuple[str, str]] = []
         for declaration in body.split(";"):
             if ":" not in declaration: continue
-            value = declaration.split(":", 1)[1]
+            property_name, value = declaration.split(":", 1)
+            property_name, value = property_name.strip().lower(), value.strip()
+            declarations.append((property_name, value))
+            motion_property = property_name == "transition" or property_name.startswith("transition-") or property_name == "animation" or property_name.startswith("animation-")
+            if property_name in ("transition", "animation") and re.search(r"\bnone\b|(?:^|[\s,])[-+]?(?:0+(?:\.0+)?|\.0+)(?:s|ms)\b", value, re.I):
+                errors.append("无效动效时长")
+            if property_name in ("transition-duration", "transition-delay", "animation-duration", "animation-delay") and re.search(r"^[-+]?(?:0+(?:\.0+)?|\.0+)(?:s|ms)$", value, re.I):
+                errors.append("无效动效时长")
+            if reduced and property_name in ("transition-duration", "animation-duration") and value.lower() != "0.01ms":
+                errors.append("reduced-motion 时长必须为 0.01ms")
+            if not reduced and property_name in ("transition-duration", "animation-duration") and value.lower() == "0.01ms":
+                errors.append("0.01ms 只能位于 reduced-motion")
+            if reduced and property_name == "animation-iteration-count" and value != "1":
+                errors.append("reduced-motion animation iteration 必须为 1")
             if re.search(r"#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", value, re.I): errors.append("硬编码颜色")
             if set(re.findall(r"(?<![-\w])([a-z]+)(?![-\w])", value, re.I)) & NAMED_COLORS: errors.append("硬编码命名颜色")
+        declarations_by_rule.append((split_selectors(selector), declarations, reduced))
+    reduced_rules = [(selectors, declarations) for selectors, declarations, reduced in declarations_by_rule if reduced]
+    for selectors, declarations, reduced in declarations_by_rule:
+        if reduced: continue
+        for property_name, _ in declarations:
+            if not (property_name == "transition" or property_name.startswith("transition-") or property_name == "animation" or property_name.startswith("animation-")): continue
+            duration_name = "animation-duration" if property_name == "animation" or property_name.startswith("animation-") else "transition-duration"
+            if not any(set(selectors).intersection(reduced_selectors) and any(name == duration_name and value.lower() == "0.01ms" for name, value in reduced_declarations) for reduced_selectors, reduced_declarations in reduced_rules):
+                errors.append("动效规则缺少同 selector 的 reduced-motion 覆盖")
     if not any("prefers-reduced-motion" in context for _, _, contexts in parsed for context in contexts): errors.append("缺少 reduced-motion")
-    if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", cleaned, re.I): errors.append("缺少 0.01ms")
+    if not any(name in ("transition-duration", "animation-duration") and value.lower() == "0.01ms" for _, declarations in reduced_rules for name, value in declarations): errors.append("缺少 reduced-motion 0.01ms")
     return errors
 
 def runtime_errors(source: str) -> list[str]:
-    return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
+    errors = [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
+    query_pattern = re.compile(r"\b(?:querySelector|querySelectorAll|createElement)\s*(?:<[^>]*>)?\s*\(", re.I)
+    query_matches = list(query_pattern.finditer(source))
+    allowed_query = ".querySelectorAll<HTMLButtonElement>('[role=\"radio\"]')"
+    if query_matches and (len(query_matches) != 1 or source.count(allowed_query) != 1):
+        errors.append("unapproved DOM query")
+    return errors
 
 def reject(style: str, expected: str, label: str) -> None:
     diagnostics = style_errors(style)
@@ -172,6 +206,12 @@ def main() -> int:
             (style.replace("color: var(--cpui-muted);", "color: cornflowerblue;", 1), "硬编码命名颜色", "expanded named color"),
             (style.replace("transition-duration: 0.01ms;", "transition: none;", 1), "无效动效时长", "transition none"),
             (style.replace("transition-duration: 0.01ms;", "transition-duration: 0ms;", 1), "无效动效时长", "zero duration"),
+            (style.replace(SCOPE + " > .question-prompt {", SCOPE + " > .question-prompt {\n  transition-property: opacity;", 1), "动效规则缺少同 selector 的 reduced-motion 覆盖", "transition-property without reduced override"),
+            (style.replace(SCOPE + " > .question-prompt {", SCOPE + " > .question-prompt {\n  animation-name: pulse;", 1), "动效规则缺少同 selector 的 reduced-motion 覆盖", "animation-name without reduced override"),
+            (style.replace(SCOPE + " > .question-prompt {", SCOPE + " > .question-prompt {\n  transition-duration: 0.01ms;", 1), "0.01ms 只能位于 reduced-motion", "reduced duration outside media"),
+            (style.replace("color: var(--cpui-muted);", "color: r\\65 d;", 1), "CSS 转义不允许", "escaped named color"),
+            (style.replace("color: var(--cpui-muted);", "color: darkred;", 1), "硬编码命名颜色", "dark named color"),
+            (style.replace("color: var(--cpui-muted);", "color: var(--btn-primary-text);", 1), "旧按钮颜色令牌", "old button token"),
             (style.replace("color: var(--cpui-muted);", "color: var(--cpui-muted) !IMPORTANT;", 1), "外部资源或 important", "important"),
             (style.replace("color: var(--cpui-muted);", "color: URL(https://example.test/a);", 1), "外部资源或 important", "URL"),
             (style.replace(SCOPE + " > .question-prompt {", SCOPE + " { & body {", 1), "CSS 花括号不完整", "nested CSS"),
@@ -179,6 +219,8 @@ def main() -> int:
         for mutation, expected, label in mutations: reject(mutation, expected, label); behaviors += 1
         for injected, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(runtime_errors(component + injected), "runtime mutation 未拒绝：" + label)
+        behaviors += expect(not runtime_errors(component), "既有 roving-focus 查询应明确允许")
+        behaviors += expect(bool(runtime_errors(component + "\nparent.querySelectorAll<HTMLButtonElement>('button')")), "泛型 DOM 查询变异未拒绝")
     except (OSError, ValueError) as error:
         print("QuestionCard visual 检查失败：" + str(error), file=sys.stderr); return 1
     print(f"QuestionCard visual: {structures} structural checks, {behaviors} behavior checks passed"); return 0

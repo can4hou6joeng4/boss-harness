@@ -1,8 +1,7 @@
-## 0.2.0-rc.1517 - 2026-12-26
+## 0.2.0-rc.1518 - 2026-12-26
 
-- DiffCard 与结构化 QuestionCard CPUI 视觉切片（[Issue #5195](https://github.com/can4hou6joeng4/boss-harness/issues/5195)、[Issue #5224](https://github.com/can4hou6joeng4/boss-harness/issues/5224)）：分别抽离独立 scoped CSS，保留文件统计、展开/收起、Tooltip、查看/撤销回调，以及单选/多选 ARIA、roving tabindex、提交回执、失败重试与焦点交接契约；新增严格 visual guards 并接入检查清单与技术参考。
-- 视觉守卫边界加固：ThreadEmpty、ToolResultInline、Home starter prompts、WorkspaceInstructions、RecentSessions、ProjectSidebar、LibraryPage 与 LibraryGrid 使用精确 selector/media allowlist、合法基线 mutation 诊断、完整颜色/动效检查和局部 runtime mutation 覆盖。
-- 验证：QuestionCard 行为核对（99 项结构、24 项行为）与 visual guard、DiffCard visual guard、资料库/首页/工具结果/工作区说明/最近会话/项目侧栏/ThreadEmpty 专项守卫，以及版本、文档链接、CI 接线、CPUI tokens、动效偏好、`npm run typecheck`、`npm run build`、`git diff --check` 已通过。
+- CPUI-inspired Electron/React 视觉切片（[Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364)）：RightPanel 项目摘要面板、QueuePanel 实时队列外壳与 ApprovalDeadline 分别抽离 scoped CSS 和 visual guard；保留摘要状态 / 回调、队列 live region / data selectors / 批量与焦点契约，以及审批倒计时状态逻辑。导航栏、最近会话、项目侧栏、QuestionCard 与 WorkspaceInstructions 视觉守卫补充精确 selector/media / named-color / runtime 变异检查，导航栏 reduced-motion 调整为 `0.01ms`。未引入 CPUI runtime。
+- 验证：摘要面板 visual（7 structural / 49 behavior）与 visit（20 / 12）、QueuePanel visual（10 / 37）和 live region（15 / 5）、ApprovalDeadline visual（7 / 24）、NavigationRail visual（7 / 65）、RecentSessions（17 / 51）、ProjectSidebar（8 / 44）、QuestionCard（5 / 36）、WorkspaceInstructions（18 / 36），以及 versions、docs links、CI coverage、workflows、CPUI tokens 与 `git diff --check` 已通过。
 
 ## 0.2.0-rc.1514 - 2026-12-26
 

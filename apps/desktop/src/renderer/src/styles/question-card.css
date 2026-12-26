@@ -33,14 +33,14 @@
   transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
 }
 .question-card-surface > .question-options-row > .question-opt-btn:hover {
-  background: var(--btn-ghost-hover);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
   color: var(--cpui-foreground);
 }
 .question-card-surface > .question-options-row > .question-opt-btn.picked {
-  background: var(--btn-primary-bg);
-  color: var(--btn-primary-text);
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
   font-weight: 600;
-  border-color: var(--btn-primary-bg);
+  border-color: var(--cpui-accent);
 }
 .question-card-surface > .question-options-row > .question-opt-btn:disabled {
   cursor: not-allowed;
@@ -51,8 +51,8 @@
   color: var(--cpui-muted);
 }
 .question-card-surface > .question-options-row > .question-opt-btn.picked:disabled:hover {
-  background: var(--btn-primary-bg);
-  color: var(--btn-primary-text);
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
 }
 .question-card-surface > .question-options-row > .question-opt-btn:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);

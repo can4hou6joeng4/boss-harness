@@ -10,7 +10,26 @@ STYLE = ROOT / "apps/desktop/src/renderer/src/styles/approval-deadline.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".approval-deadline-surface"
 ALLOWED = frozenset((SCOPE, SCOPE + ".is-soon", SCOPE + ".is-expired"))
-NAMED_COLORS = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blue brown coral crimson cyan fuchsia gold goldenrod gray green grey indigo ivory khaki lavender lime magenta maroon navy olive orange orchid pink plum purple rebeccapurple red salmon silver tan teal tomato turquoise violet white yellow".split())
+NAMED_COLORS = frozenset("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue
+blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk
+crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki
+darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue
+dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite
+gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen
+lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen
+magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream
+mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum
+powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown
+seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
+steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen
+""".split())
+MOTION_PROPERTY = re.compile(r"^(?:transition(?:-[a-z-]+)?|animation(?:-[a-z-]+)?)$", re.I)
 RUNTIME_PATTERNS = (
     (re.compile(r"\bfetch\s*\(", re.I), "fetch"),
     (re.compile(r"ipcRenderer|window\.boss|\b(?:ipc|rpc)\.invoke", re.I), "IPC/RPC"),
@@ -48,6 +67,7 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
             prelude = cleaned[cursor:opening].strip()
             body = cleaned[opening + 1:closing]
             if prelude.startswith("@"):
+                if contexts: raise ValueError("不允许嵌套 at-rule：" + prelude)
                 if not re.fullmatch(r"@media\s*\((?:max-width\s*:\s*640px|prefers-reduced-motion\s*:\s*reduce)\)", prelude, re.I): raise ValueError("不允许的 at-rule：" + prelude)
                 walk(opening + 1, closing, contexts + (prelude,))
             else:
@@ -64,16 +84,25 @@ def style_errors(style: str) -> list[str]:
     except ValueError as error: return [str(error)]
     errors: list[str] = []
     if not rules: errors.append("缺少样式规则")
+    if chr(92) in cleaned: errors.append("CSS identifier escape 不允许")
     if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I): errors.append("外部资源或 important")
     if re.search(r"(?:transition|animation)\s*:\s*none\b|(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*\b[-+]?(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b", cleaned, re.I): errors.append("无效动效时长")
-    for _, body, _ in rules:
+    reduced_duration = False
+    for _, body, contexts in rules:
+        reduced = any("prefers-reduced-motion" in context for context in contexts)
         for declaration in body.split(";"):
             if ":" not in declaration: continue
-            value = declaration.split(":", 1)[1]
+            property_name, value = declaration.split(":", 1)
+            property_name, value = property_name.strip(), value.strip()
+            if MOTION_PROPERTY.fullmatch(property_name) and not reduced:
+                errors.append("动效规则未限定 reduced-motion")
+            if property_name.lower() == "transition-duration" and re.fullmatch(r"0\.01ms", value, re.I):
+                if not reduced: errors.append("0.01ms 必须位于 reduced-motion")
+                else: reduced_duration = True
             if re.search(r"#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", value, re.I): errors.append("硬编码颜色")
             if set(re.findall(r"(?<![-\w])([a-z]+)(?![-\w])", value, re.I)) & NAMED_COLORS: errors.append("硬编码命名颜色")
     if not any("prefers-reduced-motion" in context for _, _, contexts in rules for context in contexts): errors.append("缺少 reduced-motion")
-    if not re.search(r"transition-duration\s*:\s*0\.01ms\b", cleaned, re.I): errors.append("缺少 0.01ms")
+    if not reduced_duration: errors.append("缺少 reduced-motion 0.01ms")
     return errors
 def runtime_diagnostics(source: str) -> list[str]:
     return [category for pattern, category in RUNTIME_PATTERNS if pattern.search(source)]
@@ -92,6 +121,7 @@ def main() -> int:
         structural += expect("approvalRemainingText(deadline, now)" in component and "approvalUrgency(deadline, now)" in component, "倒计时逻辑缺失")
         structural += expect(len(parse_rules(style)) == 5, "视觉规则数量异常")
         structural += expect(all(token in style for token in ("--cpui-muted", "--cpui-warning", "--cpui-danger", "--cpui-space-1")), "CPUI token 不完整")
+        structural += expect("min-width: 0;" in style and "white-space: normal;" in style, "窄窗倒计时必须允许收缩和换行")
         structural += expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)))
         behavior = 0
         behavior += expect("is-soon" in style and "is-expired" in style and "is-${urgency}" in component, "紧急等级 class 缺失")
@@ -102,8 +132,13 @@ def main() -> int:
             (style.replace(SCOPE + " {", SCOPE + ", body {", 1), "越界或未登记 selector", "逗号外部 selector"),
             (style.replace(SCOPE + " {", SCOPE + "-evil {", 1), "越界或未登记 selector", "恶意前缀"),
             (style.replace("@media (max-width: 640px) {", "@media (orientation: portrait) {", 1), "不允许的 at-rule", "越界 media"),
+            (style.replace("@media (max-width: 640px) {", "@media (max-width: 640px) {\n  @media (prefers-reduced-motion: reduce) {", 1).replace("  }\n}\n\n@media (prefers-reduced-motion: reduce)", "  }\n  }\n}\n\n@media (prefers-reduced-motion: reduce)", 1), "不允许嵌套 at-rule", "nested media"),
             (style.replace("color: var(--cpui-muted);", "color: rgb(0,0,0);", 1), "硬编码颜色", "RGB color"),
             (style.replace("color: var(--cpui-warning);", "color: rebeccapurple;", 1), "硬编码命名颜色", "named color"),
+            (style.replace("color: var(--cpui-warning);", "color: darkred;", 1), "硬编码命名颜色", "complete named color list"),
+            (style.replace("color: var(--cpui-muted);", "color: r\\65 d;", 1), "CSS identifier escape 不允许", "escaped named color"),
+            (style.replace("white-space: nowrap;", "white-space: nowrap;\n  transition-property: color;", 1), "动效规则未限定 reduced-motion", "motion property outside reduced motion"),
+            (style.replace("white-space: nowrap;", "white-space: nowrap;\n  transition-duration: 0.01ms;", 1), "0.01ms 必须位于 reduced-motion", "zero motion duration outside reduced motion"),
             (style.replace("transition-duration: 0.01ms;", "transition: none;", 1), "无效动效时长", "transition none"),
             (style.replace("transition-duration: 0.01ms;", "transition-duration: 0ms;", 1), "无效动效时长", "zero duration"),
             (style.replace("color: var(--cpui-muted);", "color: var(--cpui-muted) !IMPORTANT;", 1), "外部资源或 important", "important"),

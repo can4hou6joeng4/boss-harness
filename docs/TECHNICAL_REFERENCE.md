@@ -82,7 +82,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | 搜索 | [`check_search_unicode.py`](#check_search_unicodepy)、[`check_search_clusters.py`](#check_search_clusterspy)、[`check_search_index.py`](#check_search_indexpy)、[`check_search_scan.py`](#check_search_scanpy)、[`check_search_snippet.py`](#check_search_snippetpy) |
 | 工作流与文档 | [`check_workflows.py`](#check_workflowspy)、[`check_docs_links.py`](#check_docs_linkspy)、[`check_handler_coverage.py`](#check_handler_coveragepy)、[`check_offline_checks.py`](#check_offline_checkspy)、[`check_readme_stability.py`](#check_readme_stabilitypy)、[`check_issue_forms.py`](#check_issue_formspy)、[`check_status_stability.py`](#check_status_stabilitypy)、[`check_community_files.py`](#check_community_filespy)、[`check_release_docs.py`](#check_release_docspy)、[`check_motion_preferences.py`](#check_motion_preferencespy)、[`check_setup_guide.py`](#check_setup_guidepy)、[`check_cpui_tokens.py`](#check_cpui_tokenspy) |
 | 桌面无障碍 | [`check_tooltip_accessibility.py`](#check_tooltip_accessibilitypy)、[`check_navigation_rail_visual.py`](#check_navigation_rail_visualpy) |
-| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_composer_surface_visual.py`](#check_composer_surface_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy)、[`check_library_page_visual.py`](#check_library_page_visualpy)、[`check_library_grid_visual.py`](#check_library_grid_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_project_sidebar_visual.py`](#check_project_sidebar_visualpy)、[`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy)、[`check_thread_empty_visual.py`](#check_thread_empty_visualpy)、[`check_tool_result_inline_visual.py`](#check_tool_result_inline_visualpy)、[`check_scroll_bottom_visual.py`](#check_scroll_bottom_visualpy)、[`check_msg_toolbar_visual.py`](#check_msg_toolbar_visualpy)、[`check_chat_blocks_visual.py`](#check_chat_blocks_visualpy)、[`check_user_bubble_visual.py`](#check_user_bubble_visualpy)、[`check_thread_status_visual.py`](#check_thread_status_visualpy)、[`check_workspace_status_visual.py`](#check_workspace_status_visualpy)、[`check_approval_deadline_visual.py`](#check_approval_deadline_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_summary_panel_visual.py`](#check_summary_panel_visualpy)、[`check_question_card_visual.py`](#check_question_card_visualpy) |
+| CPUI 视觉切片 | [`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_composer_surface_visual.py`](#check_composer_surface_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy)、[`check_library_page_visual.py`](#check_library_page_visualpy)、[`check_library_grid_visual.py`](#check_library_grid_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_project_sidebar_visual.py`](#check_project_sidebar_visualpy)、[`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy)、[`check_thread_empty_visual.py`](#check_thread_empty_visualpy)、[`check_tool_result_inline_visual.py`](#check_tool_result_inline_visualpy)、[`check_scroll_bottom_visual.py`](#check_scroll_bottom_visualpy)、[`check_msg_toolbar_visual.py`](#check_msg_toolbar_visualpy)、[`check_chat_blocks_visual.py`](#check_chat_blocks_visualpy)、[`check_user_bubble_visual.py`](#check_user_bubble_visualpy)、[`check_thread_status_visual.py`](#check_thread_status_visualpy)、[`check_workspace_status_visual.py`](#check_workspace_status_visualpy)、[`check_approval_deadline_visual.py`](#check_approval_deadline_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_summary_panel_visual.py`](#check_summary_panel_visualpy)、[`check_queue_panel_visual.py`](#check_queue_panel_visualpy)、[`check_question_card_visual.py`](#check_question_card_visualpy) |
 
 ### `check_versions.py`
 
@@ -1421,7 +1421,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_question_card_visual.py`
 
-`scripts/check_question_card_visual.py` 核对 QuestionCard 的 CPUI scoped surface：样式仅允许登记的提问卡根节点及直接子节点，限制窄窗与 reduced-motion 规则，拒绝越界 selector、外部资源、硬编码颜色、`!important`、零时长动效和 CSS 嵌套；同时反向检查单选 / 多选 ARIA、roving tabindex、提交忙碌状态、失败 / 成功状态播报、焦点交接与无新增 runtime 能力。
+`scripts/check_question_card_visual.py` 核对 QuestionCard 的 CPUI scoped surface：样式仅允许登记的提问卡根节点及直接子节点，限制窄窗与 reduced-motion 规则，拒绝越界 selector、CSS 转义、外部资源、硬编码颜色、`--btn-*` 旧令牌、`!important`、零时长动效和 CSS 嵌套；同时反向检查单选 / 多选 ARIA、roving tabindex、提交忙碌状态、失败 / 成功状态播报、焦点交接与无新增 runtime 能力。共 5 项结构、36 项行为。
 
 ### `check_question_card.py`
 `scripts/check_question_card.py` 核对结构化提问卡的语义、异步回执与焦点：`questionCard.ts` 复用 Composer 的 `sent / rejected / uncertain` 三态，提交回执矩阵覆盖 `true`、`false`、`"uncertain"`、异步成功与拒绝、同步抛错、Promise rejection，异常统一归为待核对且一次提交只调用一次回调；选择切换覆盖单选替换、多选去重切换与空数组回退，方向键覆盖左右 / 上下循环及 Home / End，提交禁用与焦点接管在失败 / 待核对后回到按钮、成功后落到状态节点，并按状态值迁移判定以免提交回执与提交渲染合并时丢失焦点。`QuestionCard.tsx` 在真实 mock 提问场景上经 TypeScript 编译并由 `react-dom/server` 渲染，固定单选 `radiogroup` / `radio` 与 `aria-checked`、多选 `aria-pressed`、roving `tabindex`、提交中禁用、失败 / 待核对 `role="alert"` 与“重试提交”、成功 `role="status"` 与 `tabindex="-1"`，并反向确保失败文案不出现“已提交”。`ConversationArea.tsx` 仅在 `sent` 分支写回 `answered: true`，异常通过 `harnessErrorText` 展示且不自动重试。共 99 项结构、24 项行为。
@@ -1613,7 +1613,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_instructions_visual.py`
 
-`scripts/check_workspace_instructions_visual.py` 核对「技能与工具」页工作区常驻说明 section 的 CPUI 视觉作用域：保留能力 / 连接 / 预览状态、读取与刷新、路径 / 状态 / 字节上限校验、编辑器草稿与 dirty / saving 回调、入口焦点回执、错误和安全边界文案。样式限定在 `.workspace-instructions-section`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效；反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效、通配后代、越界选择器和新增 IPC/RPC/网络调用。共 18 项结构、17 项行为。
+`scripts/check_workspace_instructions_visual.py` 核对「技能与工具」页工作区常驻说明 section 的 CPUI 视觉作用域：保留能力 / 连接 / 预览状态、读取与刷新、路径 / 状态 / 字节上限校验、编辑器草稿与 dirty / saving 回调、入口焦点回执、错误和安全边界文案。样式限定在 `.workspace-instructions-section`，使用 CPUI surface、border、focus、motion 令牌并覆盖窄窗和减少动效；反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、零时长动效、通配后代、越界选择器和新增 IPC/RPC/网络调用。共 18 项结构、36 项行为。
 
 ### `check_home_starter_prompts_visual.py`
 
@@ -1657,7 +1657,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_approval_deadline_visual.py`
 
-`scripts/check_approval_deadline_visual.py` 核对审批卡倒计时的 CPUI scoped 视觉作用域：保留未知期限隐藏、剩余时间文本与 soon / expired 紧急等级；样式限定 `.approval-deadline-surface`，使用 CPUI muted / warning / danger / spacing 令牌，覆盖窄窗换行与 reduced-motion 近零时长，并拒绝越界 selector、外部资源、硬编码颜色、`!important`、零时长动效及新增 runtime 能力。
+`scripts/check_approval_deadline_visual.py` 核对审批卡倒计时的 CPUI scoped 视觉作用域：保留未知期限隐藏、剩余时间文本与 soon / expired 紧急等级；样式限定 `.approval-deadline-surface`，使用 CPUI muted / warning / danger / spacing 令牌，覆盖窄窗换行与 reduced-motion 近零时长，并拒绝越界 selector、嵌套 at-rule、CSS 转义、标准命名颜色、外部资源、硬编码颜色、`!important`、零时长动效及新增 runtime 能力。所有 transition / animation 声明和 `0.01ms` 时长均限制在 reduced-motion 规则。共 7 项结构、24 项行为。
 
 ### `check_diff_card_visual.py`
 
@@ -1665,19 +1665,23 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_summary_panel_visual.py`
 
-`scripts/check_summary_panel_visual.py` 核对项目摘要面板的 CPUI scoped 视觉作用域：保留项目摘要 ARIA、最新差异与 `formatCount` 统计、摘要选项菜单、来源展开 / 收起、连接设置回调、工具去重、预览文案和无工具回退；样式限定 `.summary-panel-surface` 及其合法后代，使用 CPUI surface、foreground、muted、border、success、danger、ring、focus 与 space 令牌，保留 1800 / 1399 / 1199px 响应式断点并提供 640px 窄窗和 reduced-motion。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝逗号 / 前缀 / media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS / runtime mutation matrix。
+`scripts/check_summary_panel_visual.py` 核对项目摘要面板的 CPUI scoped 视觉作用域：保留项目摘要 ARIA、最新差异与 `formatCount` 统计、摘要选项菜单、来源展开 / 收起及其 `aria-expanded`、连接设置回调、工具去重、预览文案和无工具回退；样式限定 `.summary-panel-surface` 及其合法后代，使用 CPUI surface、foreground、muted、border、success、danger、ring、focus 与 space 令牌，保留 1800 / 1399 / 1199px 响应式断点并提供 640px 窄窗和 reduced-motion。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝 CSS 转义、逗号 / 前缀 / media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS / runtime mutation matrix。共 7 项结构、49 项行为。
 
 ### `check_project_sidebar_visual.py`
 
-`scripts/check_project_sidebar_visual.py` 核对项目侧栏壳层的 CPUI 视觉作用域：保留 `<aside>` 的 ARIA、折叠状态、品牌与头部动作、新聊天、分组 / 文件夹 / 项目行、最近入口、底部链接、反馈通知、Popover、菜单回调和焦点回执；会话行继续由既有 recent sessions surface 管理，不在本守卫中重复覆盖。样式限定在 `.project-sidebar-surface`，使用 CPUI background、surface、foreground、muted、border、ring、focus 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion；反向检查拒绝未作用域选择器、会话行选择器、硬编码颜色、外部资源、`!important`、`transition: none` 与新增危险运行时能力。共 8 项结构、9 项行为。
+`scripts/check_project_sidebar_visual.py` 核对项目侧栏壳层的 CPUI 视觉作用域：保留 `<aside>` 的 ARIA、折叠状态、品牌与头部动作、新聊天、分组 / 文件夹 / 项目行、最近入口、底部链接、反馈通知、Popover、菜单回调和焦点回执；会话行继续由既有 recent sessions surface 管理，不在本守卫中重复覆盖。样式限定在 `.project-sidebar-surface`，使用 CPUI background、surface、foreground、muted、border、ring、focus 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion；反向检查拒绝未作用域选择器、会话行选择器、标准命名颜色、CSS 转义、外部资源、`!important`、`transition: none` 及新增 runtime 能力；检查整个组件含 hooks / handlers，并包含新增运行时能力变异。共 8 项结构、44 项行为。
+
+### `check_queue_panel_visual.py`
+
+`scripts/check_queue_panel_visual.py` 核对 QueuePanel 实时 section 的 CPUI scoped 视觉作用域：保留原 `<section className="turn-queue" aria-label="任务队列">` 与 live-region 结构，仅增加 `data-cpui-surface="queue"` marker；样式限定该 marker 下的实时队列区域，排除输入对话框和通用弹层。保留 pending / visible / total / truncated 计数、折叠与展开、刷新和 stale / error 状态、单项 / 批量操作、data selectors 与焦点恢复契约。守卫使用 CPUI token、640px 窄窗和 reduced-motion，拒绝越界 selector/media、嵌套 CSS、CSS 转义、标准命名颜色、硬编码颜色、外部资源、`!important`、无效动效与新增 runtime，并包含 mutation matrix。所有 transition / animation 声明及 `0.01ms` 时长均限制在 reduced-motion 规则。共 10 项结构、37 项行为。
 
 ### `check_navigation_rail_visual.py`
 
-`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败。共 7 项结构、18 项行为。
+`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败。共 7 项结构、65 项行为。
 
 ### `check_recent_sessions_visual.py`
 
-`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、外部资源、`!important`、`transition: none` 和越界选择器，并用合成变异确认作用域绕过与颜色写法都会失败。共 17 项结构、9 项行为。
+`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`。共 17 项结构、51 项行为。
 
 ### `check_titlebar_visual.py`
 

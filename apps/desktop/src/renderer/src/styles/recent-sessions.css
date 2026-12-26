@@ -327,6 +327,6 @@
   .recent-sessions-surface .recent-row-icon,
   .recent-sessions-surface .recent-row > svg,
   .project-sidebar .sidebar-session {
-    transition-duration: 0.01s;
+    transition-duration: 0.01ms;
   }
 }

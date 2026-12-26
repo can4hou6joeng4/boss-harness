@@ -19,8 +19,8 @@ FORBIDDEN = (
     (re.compile(r"!\s*important", re.I), "样式使用 important"),
     (re.compile(r"@import\b", re.I), "样式引入外部资源"),
     (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
-    (re.compile(r"\b(?:transition|animation)(?:-(?:duration|delay))?\s*:\s*[^;{}]*\bnone\b", re.I), "样式禁用了 transition 或 animation"),
-    (re.compile(r"\b(?:transition|animation)(?:-(?:duration|delay))?\s*:\s*[^;{}]*\b0(?:\.0+)?(?:s|ms)\b", re.I), "样式使用零时长动效"),
+    (re.compile(r"\b(?:transition|animation)(?:-[a-z-]+)?\s*:\s*[^;{}]*\bnone\b", re.I), "样式禁用了 transition 或 animation"),
+    (re.compile(r"\b(?:transition|animation)(?:-[a-z-]+)?\s*:\s*[^;{}]*\b0(?:\.0+)?(?:s|ms)\b", re.I), "样式使用零时长动效"),
 )
 COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
@@ -46,11 +46,12 @@ NAMED_COLORS = frozenset((
 ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
 GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{(])", re.I)
 FORBIDDEN_RUNTIME = (
-    re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I),
-    re.compile(r"(?:window\.boss|ipcRenderer|localStorage|sessionStorage|postMessage)", re.I),
+    re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback|requestAnimationFrame)\s*\(", re.I),
+    re.compile(r"(?:window\s*\.\s*(?:boss|require)|ipcRenderer|localStorage|sessionStorage|document\s*\.\s*cookie|postMessage)", re.I),
     re.compile(r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", re.I),
     re.compile(r"(?:querySelector(?:All)?|createElement)\s*\(", re.I),
-    re.compile(r"(?:eval|new\s+Function|import)\s*\(", re.I),
+    re.compile(r"\b(?:XMLHttpRequest|WebSocket|EventSource)\b", re.I),
+    re.compile(r"\b(?:eval|new\s+Function|import)\s*\(", re.I),
 )
 
 
@@ -83,8 +84,10 @@ def split_selectors(prelude: str) -> list[str]:
     return selectors
 
 
-def rules(css: str, media_depth: int = 0) -> list[tuple[str, str]]:
-    result: list[tuple[str, str]] = []
+def rules(css: str, media_depth: int = 0, contexts: tuple[str, ...] = ()) -> list[tuple[str, str, tuple[str, ...]]]:
+    if chr(92) in css:
+        raise ValueError("不允许 CSS escape")
+    result: list[tuple[str, str, tuple[str, ...]]] = []
     index = 0
     buffer: list[str] = []
     scopes = (RECENTS_SCOPE, SIDEBAR_SCOPE)
@@ -109,7 +112,7 @@ def rules(css: str, media_depth: int = 0) -> list[tuple[str, str]]:
                     raise ValueError(f"at-rule 不在白名单: {prelude}")
                 if media_depth:
                     raise ValueError(f"不允许嵌套媒体查询: {prelude}")
-                result.extend(rules(body, media_depth + 1))
+                result.extend(rules(body, media_depth + 1, contexts + (prelude,)))
             else:
                 selectors = split_selectors(prelude)
                 if not selectors or any(
@@ -121,7 +124,7 @@ def rules(css: str, media_depth: int = 0) -> list[tuple[str, str]]:
                     raise ValueError(f"selector 未限定在 CPUI surface: {prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"不允许嵌套 CSS: {prelude}")
-                result.append((prelude, body))
+                result.extend((selector, body, contexts) for selector in selectors)
             index = end
             continue
         if char == "}":
@@ -139,8 +142,30 @@ def expect(condition: bool, message: str) -> int:
     return 1
 
 
-def colors_found(parsed: list[tuple[str, str]]) -> bool:
-    for _, body in parsed:
+def motion_errors(parsed: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
+    base_selectors: set[str] = set()
+    reduced_selectors: set[str] = set()
+    errors: list[str] = []
+    for selector, body, contexts in parsed:
+        reduced = any("prefers-reduced-motion" in context for context in contexts)
+        declarations = [declaration.strip() for declaration in body.split(";") if ":" in declaration]
+        motion_declarations = [declaration for declaration in declarations if re.match(r"(?:transition|animation)(?:-[a-z-]+)?\s*:", declaration, re.I)]
+        if reduced:
+            if not any(re.match(r"transition-duration\s*:\s*0\.01ms\b", declaration, re.I) for declaration in declarations):
+                errors.append("reduced-motion 缺少 0.01ms duration")
+            else:
+                reduced_selectors.add(selector)
+            if any(not re.match(r"transition-duration\s*:", declaration, re.I) for declaration in motion_declarations):
+                errors.append("reduced-motion 规则包含未允许的动效声明")
+        elif motion_declarations:
+            base_selectors.add(selector)
+    if base_selectors - reduced_selectors:
+        errors.append("动效规则未在 reduced-motion 下覆盖")
+    return errors
+
+
+def colors_found(parsed: list[tuple[str, str, tuple[str, ...]]]) -> bool:
+    for _, body, _ in parsed:
         for declaration in body.split(";"):
             if ":" not in declaration:
                 continue
@@ -159,6 +184,9 @@ def rejection_reason(css: str) -> str | None:
         return str(error)
     if any(pattern.search(css) for pattern, _ in FORBIDDEN):
         return "样式包含禁止内容"
+    motion = motion_errors(parsed)
+    if motion:
+        return motion[0]
     if colors_found(parsed):
         return "样式硬编码颜色"
     return None
@@ -203,12 +231,13 @@ def main() -> int:
         structures += expect(all(fragment in sidebar for fragment in ("markSessionFocus", "markArchiveFocus", "sidebarSessionFocusTarget", "sidebarArchiveFocusTarget", "sidebar-recent-section")), "侧栏焦点与最近分组契约缺失")
         structures += expect(len(parsed) >= 20, "最近聊天视觉规则不足")
         structures += expect(all(token in cleaned for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-ring", "--cpui-danger", "--cpui-warning", "--cpui-success", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI 令牌不完整")
-        structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01s" in cleaned, "焦点、窄窗或减少动效契约缺失")
+        structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
         behaviors = 0
+        behaviors += expect(not motion_errors(parsed), "动效规则未完整限定 reduced-motion：" + str(motion_errors(parsed)))
         behaviors += expect(not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN), "样式包含禁止内容")
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0000000d")), "样式残留旧令牌或硬编码阴影")
-        behaviors += expect(all(selector.startswith((RECENTS_SCOPE, SIDEBAR_SCOPE)) for selector, _ in parsed), "样式存在越界选择器")
+        behaviors += expect(all(selector.startswith((RECENTS_SCOPE, SIDEBAR_SCOPE)) for selector, _, _ in parsed), "样式存在越界选择器")
         recents_start = workspace.find('if (page === "recents")')
         recents_end = workspace.find('if (page === "library")', recents_start)
         workspace_component = workspace[recents_start:recents_end]
@@ -220,7 +249,14 @@ def main() -> int:
             ("localStorage.setItem(\"x\", \"y\")", "storage", 1),
             ("document.querySelector(\"x\")", "DOM query", 3),
             ("element.innerHTML = value", "HTML injection", 2),
-            ("eval(\"x\")", "dynamic code", 4),
+            ("eval(\"x\")", "dynamic code", 5),
+            ("requestAnimationFrame(callback)", "animation frame", 0),
+            ("document.cookie", "cookie", 1),
+            ("window.require(\"fs\")", "window require", 1),
+            ("new XMLHttpRequest()", "XMLHttpRequest", 4),
+            ("new WebSocket(\"wss://example.test\")", "WebSocket", 4),
+            ("new EventSource(\"https://example.test\")", "EventSource", 4),
+            ("new Function(\"return 1\")", "Function constructor", 5),
         )
         for mutation, label, pattern_index in runtime_mutations:
             assert_runtime_rejected(workspace_component, mutation, label, pattern_index)
@@ -247,6 +283,11 @@ def main() -> int:
             (f"{RECENTS_SCOPE} {{ animation: spin 0s linear; }}", "animation shorthand 0s", "样式包含禁止内容"),
             (f"{RECENTS_SCOPE} {{ transition-duration: 0ms; }}", "transition duration 0ms", "样式包含禁止内容"),
             (f"{RECENTS_SCOPE} {{ transition: opacity 0.0s ease; }}", "transition shorthand 0.0s", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition-property: none; }}", "transition-property none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ animation-name: none; }}", "animation-name none", "样式包含禁止内容"),
+            (f"{RECENTS_SCOPE} {{ transition-property: opacity; }}", "motion property outside reduce", "动效规则未在 reduced-motion 下覆盖"),
+            (f"@media (prefers-reduced-motion: reduce) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }}", "reduced-motion duration removed", "reduced-motion 缺少 0.01ms duration"),
+            (f"@media (prefers-reduced-motion: reduce) {{ {RECENTS_SCOPE} {{ transition: color 1s; }} }}", "nonzero reduced motion", "reduced-motion 缺少 0.01ms duration"),
         )
         for mutation, label, expected in css_mutations:
             assert_rejected(style, mutation, label, expected)
@@ -255,6 +296,8 @@ def main() -> int:
             mutation = f"{RECENTS_SCOPE} {{ color: {value}; }}"
             assert_rejected(style, mutation, label, "样式硬编码颜色")
             behaviors += 1
+        assert_rejected(style, f"{RECENTS_SCOPE} {{ color: r\\65 d; }}", "CSS identifier escape", "不允许 CSS escape")
+        behaviors += 1
         return_code = 0
     except (OSError, ValueError) as error:
         print(f"Recent sessions visual 检查失败：{error}", file=sys.stderr)

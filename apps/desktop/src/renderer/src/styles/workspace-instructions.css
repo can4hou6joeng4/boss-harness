@@ -95,4 +95,8 @@
     animation-duration: 0.01ms;
     transition-duration: 0.01ms;
   }
+  .workspace-instructions-section .subtle-button {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+  }
 }
