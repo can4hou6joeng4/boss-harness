@@ -86,6 +86,8 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
                     prefix = re.compile(r"^" + re.escape(SCOPE) + r"(?=$|[\s.:#>+~])")
                     if not selectors or any(not selector or prefix.match(selector) is None for selector in selectors):
                         raise ValueError("越界 selector：" + prelude)
+                    if any("*" in selector for selector in selectors):
+                        raise ValueError("不允许宽泛 selector：" + prelude)
                     if any(selector not in ALLOWED_SELECTORS for selector in selectors):
                         raise ValueError("未登记 selector：" + prelude)
                     if any("*" in selector or re.search(r"(?:^|[ >+~])(?:body|html|main|section|article)(?=$|[ >+~.#:\[])", selector[len(SCOPE):], re.I) for selector in selectors):
@@ -105,7 +107,9 @@ def style_errors(style: str) -> list[str]:
     except ValueError as error: return [str(error)]
     errors: list[str] = []
     if not parsed: errors.append("缺少样式规则")
-    if re.search(r"@import|@font-face|\burl\s*\(|!\s*important", cleaned, re.I): errors.append("外部资源或 important")
+    if re.search(r"@import|@font-face", cleaned, re.I): errors.append("不允许的外部资源规则")
+    if re.search(r"\burl\s*\(", cleaned, re.I): errors.append("不允许 URL 资源")
+    if re.search(r"!\s*important", cleaned, re.I): errors.append("不允许 important 覆写")
     if re.search(r"(?:transition|animation)\s*:\s*none\b|(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*\b[-+]?(?:0+(?:\.0+)?|\.[0]+)\s*(?:s|ms)\b", cleaned, re.I): errors.append("无效动效时长")
     for _, body, _ in parsed:
         for declaration in body.split(";"):
@@ -154,9 +158,28 @@ def main() -> int:
         behaviors += expect(not re.search(r"window\.boss|fetch\s*\(|ipcRenderer|localStorage|sessionStorage", style, re.I), "样式不得引入 runtime 能力")
         behaviors += expect(not re.search(r":has\s*\(", style, re.I), "样式不得依赖未登记的关系选择器")
         behaviors += expect("check_user_bubble_visual.py" in docs, "技术参考缺少守卫说明")
-        mutations = ((SCOPE + ", body { color: var(--cpui-muted); }", "逗号外部 selector"), (SCOPE + "-evil { color: var(--cpui-muted); }", "前缀绕过"), ("@media (max-width: 640px) { body { color: var(--cpui-muted); } }", "media 越界"), (SCOPE + " * { color: var(--cpui-muted); }", "通配后代"), (SCOPE + " { transition: all 0s ease; }", "transition shorthand"), (SCOPE + " { animation: spin 0ms linear; }", "animation shorthand"), (SCOPE + " { color: var(--cpui-muted) !IMPORTANT; }", "important"), (SCOPE + " { background: URL(https://example.test/a); }", "URL"), (SCOPE + " { color: RGB(0,0,0); }", "RGB"), (SCOPE + " { color: reD; }", "命名颜色"))
-        mutations += ((".msg-row-user.is-focus-target .user-bubble { outline: 1px solid var(--cpui-focus-ring-color); }", "未作用域 parent-state selector"), (SCOPE + ".is-focus-target .user-bubble, .msg-row-user.is-focus-target .user-bubble { outline: 1px solid var(--cpui-focus-ring-color); }", "逗号注入 parent-state selector"))
-        for mutation, label in mutations: behaviors += expect(bool(style_errors(mutation)), "mutation 未拒绝：" + label)
+        mutation_selector = SCOPE + " .user-bubble"
+        mutations = (
+            (SCOPE + ", body { color: var(--cpui-muted); }", "逗号外部 selector", "越界 selector"),
+            (SCOPE + "-evil { color: var(--cpui-muted); }", "前缀绕过", "越界 selector"),
+            ("@media (max-width: 640px) { body { color: var(--cpui-muted); } }", "media 越界", "越界 selector"),
+            ("@media (min-width: 641px) { " + SCOPE + " .user-bubble { color: var(--cpui-muted); } }", "未允许 media", "不允许的 at-rule"),
+            (SCOPE + " * { color: var(--cpui-muted); }", "通配后代", "不允许宽泛 selector"),
+            (mutation_selector + " { transition: all 0s ease; }", "transition 0s", "无效动效时长"),
+            (mutation_selector + " { animation-duration: 0s; }", "animation 0s", "无效动效时长"),
+            (mutation_selector + " { transition-duration: 0ms; }", "transition 0ms", "无效动效时长"),
+            (mutation_selector + " { animation: spin 0ms linear; }", "animation 0ms", "无效动效时长"),
+            (mutation_selector + " { animation: none; }", "animation none", "无效动效时长"),
+            (mutation_selector + " { color: var(--cpui-muted) !IMPORTANT; }", "important", "不允许 important 覆写"),
+            (mutation_selector + " { background: URL(https://example.test/a); }", "URL", "不允许 URL 资源"),
+            (mutation_selector + " { color: RGB(0,0,0); }", "RGB", "硬编码颜色"),
+            (mutation_selector + " { color: reD; }", "命名颜色", "硬编码命名颜色"),
+            (".msg-row-user.is-focus-target .user-bubble { outline: 1px solid var(--cpui-focus-ring-color); }", "未作用域 parent-state selector", "越界 selector"),
+            (SCOPE + ".is-focus-target .user-bubble, .msg-row-user.is-focus-target .user-bubble { outline: 1px solid var(--cpui-focus-ring-color); }", "逗号注入 parent-state selector", "越界 selector"),
+        )
+        for mutation, label, expected_error in mutations:
+            errors = style_errors(style + "\n" + mutation)
+            behaviors += expect(any(expected_error in error for error in errors), "mutation 诊断不匹配：{}，得到 {}，预期 {}".format(label, errors, expected_error))
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(row + mutation)), "runtime mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:
