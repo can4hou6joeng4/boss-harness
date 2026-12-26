@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""核对 Tooltip 的 CPUI scoped 视觉层与既有定位、无障碍契约。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/Tooltip.tsx"
+STYLE = ROOT / "apps/desktop/src/renderer/src/styles/tooltip-surface.css"
+LEGACY = ROOT / "apps/desktop/src/renderer/src/styles/tooltip.css"
+DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
+MANIFEST = ROOT / "scripts/check_manifest.txt"
+
+BASE = ".tooltip-anchor .ui-tooltip"
+MEDIA = "@media (max-width: 640px)"
+REDUCED = "@media (prefers-reduced-motion: reduce)"
+ALLOWED = {
+    None: {BASE},
+    MEDIA: {BASE},
+    REDUCED: {BASE},
+}
+
+def fail(message: str) -> None:
+    raise ValueError(message)
+
+def strip_comments(value: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", value, flags=re.S)
+
+def matching_brace(text: str, opening: int) -> int:
+    depth = 1
+    for index in range(opening + 1, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+def parse_rules(css: str) -> list[tuple[str | None, str, str]]:
+    text = strip_comments(css)
+    rules: list[tuple[str | None, str, str]] = []
+
+    def walk(start: int, end: int, media: str | None) -> None:
+        cursor = start
+        while cursor < end:
+            while cursor < end and (text[cursor].isspace() or text[cursor] == ";"):
+                cursor += 1
+            if cursor >= end:
+                return
+            opening = text.find("{", cursor, end)
+            if opening < 0:
+                fail("CSS 缺少左括号对应的规则")
+            prelude = re.sub(r"\s+", " ", text[cursor:opening]).strip()
+            closing = matching_brace(text, opening)
+            if closing < 0 or closing >= end:
+                fail("CSS 花括号不匹配")
+            body = text[opening + 1:closing].strip()
+            if prelude.startswith("@"):
+                if media is not None or prelude not in (MEDIA, REDUCED):
+                    fail(f"不允许的 at-rule：{prelude}")
+                walk(opening + 1, closing, prelude)
+            else:
+                if media not in ALLOWED or prelude not in ALLOWED[media]:
+                    fail(f"未允许的 selector：{prelude}")
+                if "{" in body or "}" in body or "," in prelude:
+                    fail("禁止嵌套、逗号分组 selector")
+                rules.append((media, prelude, body))
+            cursor = closing + 1
+
+    walk(0, len(text), None)
+    return rules
+
+def check() -> tuple[int, int]:
+    component = COMPONENT.read_text(encoding="utf-8")
+    style = STYLE.read_text(encoding="utf-8")
+    legacy = LEGACY.read_text(encoding="utf-8")
+    docs = DOCS.read_text(encoding="utf-8")
+    manifest = MANIFEST.read_text(encoding="utf-8")
+
+    structures = 0
+    for fragment in (
+        'import "../styles/tooltip-surface.css";',
+        'className="tooltip-anchor"',
+        'className="ui-tooltip"',
+        'aria-hidden="true"',
+        'className="visually-hidden" role="tooltip"',
+        'onMouseEnter={showTooltip}',
+        'onMouseLeave={hideTooltip}',
+        'window.addEventListener("scroll", hide, true)',
+        'aria-describedby": tooltipDescribedBy(',
+    ):
+        if fragment not in component:
+            fail(f"Tooltip 组件缺少 {fragment}")
+        structures += 1
+    rules = parse_rules(style)
+    if {(media, selector) for media, selector, _ in rules} != {(media, selector) for media, selectors in ALLOWED.items() for selector in selectors}:
+        fail("Tooltip CSS selector/media 集合漂移")
+    structures += 3
+    for fragment in (
+        "border-color: var(--cpui-border);",
+        "background: var(--cpui-surface);",
+        "color: var(--cpui-foreground);",
+        "max-width: min(220px, calc(100vw - 12px));",
+        "animation-duration: 0.01ms;",
+        "animation-iteration-count: 1;",
+    ):
+        if fragment not in style:
+            fail(f"Tooltip CSS 缺少 {fragment}")
+        structures += 1
+    if "check_tooltip_visual.py" not in manifest or "check_tooltip_visual.py" not in docs:
+        fail("Tooltip visual guard 未接入 manifest 或技术文档")
+    if "position:" in style or "pointer-events:" in style or "transform:" in style:
+        fail("Tooltip 视觉层不得改写定位、指针或变换行为")
+    forbidden = ("!important", "@import", "url(", "content:", "attr(", "0s", "0ms", "animation: none")
+    if any(token in style for token in forbidden) or re.search(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(", style):
+        fail("Tooltip CSS 含禁用的外部资源、硬编码颜色或无效动效")
+    if re.search(r"\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b|\b(?:fetch|WebSocket|EventSource|ipcRenderer)\b|\b(?:localStorage|sessionStorage|indexedDB)\b", component + style):
+        fail("Tooltip 切片新增危险 runtime")
+    if re.search(r"data-(?:tooltip|ui-tooltip)|(?:href|src)=", component):
+        fail("Tooltip 不得新增敏感属性或外部链接")
+    behaviors = 0
+    for condition, message in (
+        ("const GAP = 8;" in component, "保留安全间距"),
+        ("setVisible(false)" in component, "保留收起行为"),
+        ('window.addEventListener("resize", update)' in component, "保留视口测量"),
+        ("useEffect(() => clearTimer, [])" in component, "保留定时器清理"),
+        ('position = "top"' in component and "delay = 400" in component, "保留默认位置与延迟"),
+        ("tooltipShift(tooltipBox(nextAnchor, size, position)" in component, "保留视口钳制"),
+        ("tooltipDescribedBy(" in component, "保留描述关联"),
+    ):
+        if not condition:
+            fail(message)
+        behaviors += 1
+    if "prefers-reduced-motion: reduce" not in legacy:
+        fail("旧 tooltip.css 的减少动效块被意外删除")
+    return structures, behaviors
+
+if __name__ == "__main__":
+    try:
+        structural, behavioral = check()
+    except (OSError, ValueError) as error:
+        print(f"Tooltip visual 检查失败：{error}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"Tooltip visual: {structural} structural checks, {behavioral} behavior checks passed")

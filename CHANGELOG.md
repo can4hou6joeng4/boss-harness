@@ -1,4 +1,8 @@
-## 0.2.0-rc.1528 - 2026-12-26
+## 0.2.0-rc.1529 - 2026-12-26
+
+- Tooltip CPUI 视觉切片（沿 [Issue #5243](https://github.com/can4hou6joeng4/boss-harness/issues/5243)）：为 Tooltip 触发锚点增加独立 `tooltip-surface.css` 与 `.tooltip-anchor` scoped marker，统一浮层 surface、foreground、border 与 shadow 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。保留 `aria-describedby` 常驻描述节点、视觉浮层 `aria-hidden`、四方向定位、视口钳制、延迟、滚动收起和定时器清理；不新增 IPC、网络、存储、敏感属性或定位行为。
+- 新增 `check_tooltip_visual.py`（18 项结构、7 项行为），严格校验 scoped selector/media、CPUI token、旧定位契约、危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效及 manifest/技术文档接线；README 保持稳定事实，不追加版本流水。
+- 验证：Tooltip visual、check_tooltip_accessibility.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
 
 - RevertConfirmModal CPUI 视觉切片（沿 [Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：为重置示例确认弹窗增加独立 `revert-confirm.css` 与 `revert-confirm-surface` scoped marker，统一使用 CPUI surface、background、accent、border、foreground、muted、warning、ring、focus、control、space 与 motion 令牌；加入图标信息区、分段操作栏、640px 窄窗、长文本换行、内部滚动和 reduced-motion `0.01ms`。保留 `ModalSurface` 标题 / 关闭与焦点语义、`isOpen` 早退、`fileCount = 0`、文件数量与“不修改磁盘”文案、取消 / 重置回调及先确认后关闭顺序。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或敏感字段。
 - 新增 `check_revert_confirm_visual.py`（36 项结构、33 项行为），覆盖精确 selector / media 集合、CPUI token、关键布局声明、旧选择器清理、危险 runtime、敏感属性以及组件、样式和 replica mutation matrix；README 保持稳定事实，不追加版本流水。
