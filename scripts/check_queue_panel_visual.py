@@ -9,12 +9,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/queue-panel.css"
-SCOPE = '[data-cpui-surface="queue"].turn-queue'
+SCOPE = '[data-queue-panel-surface="queue"] .turn-queue'
 ALLOWED_MEDIA = frozenset((
     "@media (max-width: 640px)",
     "@media (prefers-reduced-motion: reduce)",
 ))
 ALLOWED_SELECTORS = frozenset((
+    '[data-queue-panel-surface="queue"]',
     SCOPE,
     SCOPE + " .turn-queue-heading",
     SCOPE + " .turn-queue-heading strong",
@@ -203,11 +204,11 @@ def style_errors(style: str) -> list[str]:
 
 
 def section_markup(component: str) -> str:
-    start_marker = '{items.length > 0 && <section className="turn-queue" aria-label="任务队列" data-cpui-surface="queue">'
+    start_marker = '{items.length > 0 && <div data-queue-panel-surface="queue">\n    <section className="turn-queue" aria-label="任务队列">'
     if component.count(start_marker) != 1:
         raise ValueError("QueuePanel section marker 不唯一")
     start = component.index(start_marker)
-    end = component.index("</section>}", start) + len("</section>}")
+    end = component.index("</section></div>}", start) + len("</section></div>}")
     return component[start:end]
 
 
@@ -235,7 +236,8 @@ def main() -> int:
         parsed = parse_rules(style)
         structures = 0
         structures += expect(component.count('import "../styles/queue-panel.css";') == 1, "样式导入必须唯一")
-        structures += expect(component.count('className="turn-queue" aria-label="任务队列" data-cpui-surface="queue"') == 1, "保留 turn-queue 并增加 CPUI marker")
+        structures += expect(component.count('data-queue-panel-surface="queue"') == 1, "视觉 marker 必须唯一")
+        structures += expect(component.count('<section className="turn-queue" aria-label="任务队列">') == 1, "原队列 section 与 ARIA 必须保留")
         structures += expect('aria-label="任务队列"' in section and 'role="status"' in section, "区域 ARIA 或 live region 缺失")
         structures += expect(all(attribute in section for attribute in ("data-queue-pending", "data-queue-total", "data-queue-truncated", "data-queue-visible")), "队列计数 data attributes 缺失")
         structures += expect(all(class_name in section for class_name in (
@@ -256,7 +258,7 @@ def main() -> int:
 
         behaviors = 0
         contracts = (
-            ("items.length > 0 && <section" in section, "空列表不渲染队列区域"),
+            ("items.length > 0 && <div data-queue-panel-surface=\"queue\">" in section, "空列表不渲染队列区域"),
             ("items.length && !editing && !removeTarget && !removeTargets" in component, "无队列早退契约"),
             ('role="status"' in section and "queueLiveStatus({ pending: pendingCount" in component, "live region 摘要"),
             ("data-queue-item-id" in section and "data-queue-remove" in section, "条目与撤回标识"),
