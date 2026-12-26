@@ -394,3 +394,4 @@ Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py
 Verify MsgToolbar visual contract  scripts/check_msg_toolbar_visual.py
 Verify ChatBlocks visual contract  scripts/check_chat_blocks_visual.py
 Verify UserBubble visual contract  scripts/check_user_bubble_visual.py
+Verify ThreadStatus visual contract  scripts/check_thread_status_visual.py

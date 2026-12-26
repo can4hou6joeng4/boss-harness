@@ -63,6 +63,7 @@ import "../styles/scroll-bottom.css";
 import "../styles/msg-toolbar.css";
 import "../styles/chat-blocks.css";
 import "../styles/user-bubble.css";
+import "../styles/thread-status.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -931,7 +932,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       </div>}
 
       {/* 消息滚动流 */}
-      <div className="messages-container" ref={scrollerRef} onScroll={handleScroll}>
+      <div className="messages-container thread-status-surface" ref={scrollerRef} onScroll={handleScroll}>
         <div className="messages-inner">
           {leadingSummaries.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
           {messages.map((item, messageIndex) => <React.Fragment key={item.id}>{(() => {

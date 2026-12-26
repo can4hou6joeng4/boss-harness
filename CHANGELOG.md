@@ -1,3 +1,9 @@
+## 0.2.0-rc.1515 - 2026-12-26
+
+- 会话运行与定位提示 CPUI 视觉切片（[Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)）：为运行状态与 focus miss 提示增加 `thread-status-surface` scoped 样式；保留运行 / 等待重试文案、`role="status"`、dismiss 数据属性、焦点回执、滚动 ref / onScroll 与回调。严格守卫对真实状态 JSX 检查 runtime mutation，并按合法 CSS 基线验证 selector、颜色、URL、`!important` 和动效变异。
+- 守卫补强：UserBubble mutation matrix 现在逐项验证实际诊断（7 项结构、42 项行为）；ToolResultInline（7/29）与 LibraryGrid（13/35）补充合法基线变异及危险 runtime 覆盖。
+- 验证：ThreadStatus、UserBubble、ToolResultInline、LibraryPage、LibraryGrid、RecentSessions、ProjectSidebar 专项守卫，搜索 / focus miss 检查、文档链接、CI 接线、工作流、版本核对、类型检查、生产构建与 `git diff --check` 已通过。
+
 ## 0.2.0-rc.1514 - 2026-12-26
 
 - 用户消息气泡 CPUI 视觉切片（[Issue #5287](https://github.com/can4hou6joeng4/boss-harness/issues/5287)）：为用户消息行增加 `user-message-surface` scoped 样式，采用 CPUI accent、surface、foreground、muted、border、danger、focus 与 motion 令牌；保留消息 id、查找/焦点状态、原文换行与选择、技能 chips、上下文编辑徽标及编辑 / 分支 / 回溯操作契约。visual guard 使用精确 selector allowlist 和真实 JSX runtime mutation 检查。
