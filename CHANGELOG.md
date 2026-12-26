@@ -1,3 +1,9 @@
+## 0.2.0-rc.1528 - 2026-12-26
+
+- RevertConfirmModal CPUI 视觉切片（沿 [Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：为重置示例确认弹窗增加独立 `revert-confirm.css` 与 `revert-confirm-surface` scoped marker，统一使用 CPUI surface、background、accent、border、foreground、muted、warning、ring、focus、control、space 与 motion 令牌；加入图标信息区、分段操作栏、640px 窄窗、长文本换行、内部滚动和 reduced-motion `0.01ms`。保留 `ModalSurface` 标题 / 关闭与焦点语义、`isOpen` 早退、`fileCount = 0`、文件数量与“不修改磁盘”文案、取消 / 重置回调及先确认后关闭顺序。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或敏感字段。
+- 新增 `check_revert_confirm_visual.py`（36 项结构、33 项行为），覆盖精确 selector / media 集合、CPUI token、关键布局声明、旧选择器清理、危险 runtime、敏感属性以及组件、样式和 replica mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：RevertConfirmModal visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
 ## 0.2.0-rc.1527 - 2026-12-26
 
 - KeyboardShortcutsModal CPUI 视觉切片（沿 [Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：将快捷键弹窗从 `replica.css` 迁移到独立 `keyboard-shortcuts.css`，增加 `keyboard-shortcuts-surface` scoped marker，统一使用 CPUI surface、border、foreground、muted、ring、focus、control、space 与 motion 令牌；分组和键帽改为紧凑卡片层级，覆盖 640px 窄窗、长文本换行、弹窗滚动和 reduced-motion `0.01ms`。保留 `ModalSurface` 标题 / 关闭与焦点语义、`isOpen` 早退、三组快捷键数据、稳定 key、平台修饰键说明、`shortcutKeyLabel` 映射和运行中任务提示。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或敏感字段。
