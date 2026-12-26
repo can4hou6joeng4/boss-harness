@@ -1,3 +1,9 @@
+## 0.2.0-rc.1526 - 2026-12-26
+
+- KeyboardShortcutsModal CPUI 视觉切片（沿 [Issue #5211](https://github.com/can4hou6joeng4/boss-harness/issues/5211)）：将快捷键弹窗从 `replica.css` 迁移到独立 `keyboard-shortcuts.css`，增加 `keyboard-shortcuts-surface` scoped marker，统一使用 CPUI surface、border、foreground、muted、ring、focus、control、space 与 motion 令牌；分组和键帽改为紧凑卡片层级，覆盖 640px 窄窗、长文本换行、弹窗滚动和 reduced-motion `0.01ms`。保留 `ModalSurface` 标题 / 关闭与焦点语义、`isOpen` 早退、三组快捷键数据、稳定 key、平台修饰键说明、`shortcutKeyLabel` 映射和运行中任务提示。不引入 Rust CPUI runtime、IPC、网络、存储、定时器或敏感字段。
+- 新增 `check_keyboard_shortcuts_visual.py`（30 项结构、26 项行为），覆盖精确 selector / media 集合、CPUI token、关键布局声明、旧样式清理、危险 runtime、敏感属性、组件与样式 mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：KeyboardShortcutsModal visual、check_shortcuts.py、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
+
 ## 0.2.0-rc.1525 - 2026-12-26
 
 - ContextPanel CPUI 壳层视觉切片（沿 Issue #5236）：为会话上下文弹窗增加 context-panel-surface scoped CSS，统一使用 CPUI surface、border、foreground、muted、warning、focus 与 motion 令牌，覆盖 640px 窄窗、长文本换行、预算 meter / 详情区域和动作焦点环；保留预算读取、自动压缩、摘要计划与取消、工作区说明编辑、状态播报、IPC 和既有焦点回执。不引入 Rust CPUI runtime、网络、存储、定时器或凭据字段。
