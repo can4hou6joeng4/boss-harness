@@ -10,6 +10,14 @@ COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/tool-result-inline.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".tool-result-surface"
+ALLOWED_SELECTORS = frozenset((
+    ".tool-result-surface",
+    ".tool-result-surface > .tool-result-inline",
+))
+ALLOWED_MEDIA = frozenset((
+    "@media (max-width: 640px)",
+    "@media (prefers-reduced-motion: reduce)",
+))
 NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey".split())
 
 def read(path: Path) -> str:
@@ -35,7 +43,8 @@ def matching_brace(text: str, opening: int) -> int:
 def split_selectors(prelude: str) -> list[str]:
     result: list[str] = []
     for part in prelude.split(","):
-        if part.strip(): result.append(part.strip())
+        normalized = " ".join(part.split())
+        if normalized: result.append(normalized)
     return result
 
 def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
@@ -54,11 +63,14 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
             prelude = cleaned[prelude_start:opening].strip()
             body = cleaned[opening + 1:closing]
             if prelude.startswith("@"):
-                if not re.fullmatch(r"@media\s*\([^)]*\)", prelude, re.I): raise ValueError(f"不允许的 at-rule：{prelude}")
-                walk(opening + 1, closing, contexts + (re.sub(r"\s+", " ", prelude),))
+                normalized = re.sub(r"\s+", " ", prelude)
+                if normalized not in ALLOWED_MEDIA: raise ValueError(f"不允许的 at-rule：{prelude}")
+                walk(opening + 1, closing, contexts + (normalized,))
             else:
                 selectors = split_selectors(prelude)
-                if not selectors or any(not (selector == SCOPE or selector.startswith(f"{SCOPE} ") or selector.startswith(f"{SCOPE} >") or selector.startswith(f"{SCOPE}:") or selector.startswith(f"{SCOPE}[")) or "*" in selector for selector in selectors): raise ValueError(f"越界或通配 selector：{prelude}")
+                if not selectors or any(selector not in ALLOWED_SELECTORS for selector in selectors): raise ValueError(f"越界或通配 selector：{prelude}")
+                if "{" in body or "}" in body:
+                    raise ValueError(f"不允许嵌套 CSS：{prelude}")
                 result.append((prelude, body, contexts))
             cursor = closing + 1
     walk(0, len(cleaned), ())
@@ -108,7 +120,13 @@ def main() -> int:
             (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号 selector", "CSS scope:"),
             (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "恶意 selector 前缀", "CSS scope:"),
             (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media selector 越界", "CSS scope:"),
+            (f"@media (min-width: 641px) {{ {SCOPE} {{ color: var(--cpui-muted); }} }}", "未允许的 media 条件", "CSS scope:"),
+            (f"@media (orientation: portrait) {{ {SCOPE} {{ color: var(--cpui-muted); }} }}", "任意 media 条件", "CSS scope:"),
             (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "wildcard selector", "CSS scope:"),
+            (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "宽泛 body 后代", "CSS scope:"),
+            (f"{SCOPE} script {{ color: var(--cpui-muted); }}", "宽泛 script 后代", "CSS scope:"),
+            (f"{SCOPE} > body {{ color: var(--cpui-muted); }}", "宽泛 body 直接子代", "CSS scope:"),
+            (f"{SCOPE} {{ & body {{ color: var(--cpui-muted); }} }}", "嵌套 CSS", "CSS scope:"),
             (f"{SCOPE} {{ transition: none; }}", "transition none", "motion:"),
             (f"{SCOPE} {{ animation: none; }}", "animation none", "motion:"),
             (f"{SCOPE} {{ transition: all 0s ease; }}", "transition shorthand 0s", "motion:"),
