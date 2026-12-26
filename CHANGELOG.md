@@ -1,3 +1,8 @@
+## 0.2.0-rc.1512 - 2026-12-26
+
+- 最近会话视觉守卫加固（[Issue #5161](https://github.com/can4hou6joeng4/boss-harness/issues/5161)）：补充对 `animation: none`、transition/animation shorthand、`0s` / `0ms` duration 与 delay 的反向检查，不改变页面行为。
+- 验证：`check_recent_sessions_visual.py`（17 项结构、15 项行为）、版本核对与 `git diff --check` 已通过。
+
 ## 0.2.0-rc.1511 - 2026-12-26
 
 - 资料库页面视觉守卫加固（[Issue #5274](https://github.com/can4hou6joeng4/boss-harness/issues/5274)）：按完整 CSS 规则解析 selector 与媒体查询，拒绝越界、恶意前缀、逗号外部选择器、通配符、外部资源、硬编码颜色、`!important` 和无效动效；增加对应 mutation matrix，不改变页面行为。
