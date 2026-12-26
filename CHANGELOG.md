@@ -1,4 +1,8 @@
-## 0.2.0-rc.1520 - 2026-12-26
+## 0.2.0-rc.1521 - 2026-12-26
+
+- NavigationRail 个人菜单 CPUI 视觉切片（沿 Issue #5360 / Issue #5253）：为个人菜单 Popover 增加 profile-menu-surface scoped CSS，统一使用 CPUI 令牌、头像状态色、焦点环、窄窗上限与 reduced-motion；补充外观 / 帮助入口 aria-expanded 和装饰图标 aria-hidden，保留现有菜单状态、Popover 键盘导航、主题单选、设置 / 快捷键 / 帮助回调与本地工作区信息边界。不引入 Rust CPUI runtime、IPC、网络、存储或凭据字段。
+- 新增 check_profile_menu_visual.py（32 项结构、57 项行为），覆盖 profile marker、ARIA / 回调契约、严格 selector 与 token 作用域、硬编码颜色 / 外部资源 / 危险 runtime / reduced-motion 变异；README 保持稳定事实，不追加版本流水。
+- 验证：Profile menu visual、NavigationRail visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、git diff --check；候选号不代表已发布。
 
 - CPUI reduced-motion 一致性修正（[Issue #5365](https://github.com/can4hou6joeng4/boss-harness/issues/5365)）：将已连接工具、Composer dock notices 与标题栏三个 scoped CSS 的 `prefers-reduced-motion: reduce` 时长从 `0.01s` 统一为契约要求的精确 `0.01ms`，与全局 reduced-motion 基线保持一致；不改变 Electron / IPC / 存储 / 登录边界。
 - 视觉守卫加固：`check_connected_tools_visual.py`、`check_composer_dock_notices_visual.py`、`check_titlebar_visual.py` 保留媒体查询上下文，只接受已登记的媒体条件并拒绝嵌套媒体查询；reduced-motion 规则只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，拒绝 `0.01s` / `0.1s` / `1s` / `0` / `none` 与简写动效；transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后，基础规则拒绝零时长与裸 `0`，并补充对应 mutation 回归。

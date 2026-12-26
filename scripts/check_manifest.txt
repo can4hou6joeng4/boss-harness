@@ -381,6 +381,7 @@ Verify status page stability  scripts/check_status_stability.py
 Verify CPUI tokens  scripts/check_cpui_tokens.py
 Verify connected tools visual  scripts/check_connected_tools_visual.py
 Verify NavigationRail visual contract  scripts/check_navigation_rail_visual.py
+Verify Profile menu visual contract  scripts/check_profile_menu_visual.py
 Verify Composer dock notices visual  scripts/check_composer_dock_notices_visual.py
 Verify recent sessions visual  scripts/check_recent_sessions_visual.py
 Verify TitleBar visual contract  scripts/check_titlebar_visual.py
