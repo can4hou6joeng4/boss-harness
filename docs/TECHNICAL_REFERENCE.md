@@ -1568,7 +1568,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_cockpit_tabs.py`
 
-`scripts/check_cockpit_tabs.py` 核对运行状态面板的分区标识与键盘导航：四个分区按 overview / turns / approvals / catalog 排序；标签与内容区 id 分别使用 `cockpit-tab-` 与 `cockpit-panel-` 前缀；水平 tablist 的 ← / → 循环移动，Home / End 跳到首末，其他按键、负索引、越界索引、非整数与空列表返回 `null`，单分区循环仍停在该分区。行为侧用 Node 直接加载真实模块执行 23 个用例。共 16 项结构、30 项行为。
+`scripts/check_cockpit_tabs.py` 核对运行状态面板的分区标识与键盘导航：四个分区按 overview / turns / approvals / catalog 排序；标签与内容区 id 分别使用 `cockpit-tab-` 与 `cockpit-panel-` 前缀；水平 tablist 的 ← / → 循环移动，Home / End 跳到首末，其他按键、负索引、越界索引、非整数与空列表返回 `null`，单分区循环仍停在该分区。行为侧用 Node 直接加载真实模块执行 23 个用例。共 15 项结构、23 项行为。
 
 ### `check_cockpit_tab_preference.py`
 
