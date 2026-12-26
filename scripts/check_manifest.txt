@@ -412,3 +412,4 @@ Verify RevertConfirmModal visual contract  scripts/check_revert_confirm_visual.p
 Verify Tooltip visual contract  scripts/check_tooltip_visual.py
 Verify AppToast visual contract  scripts/check_app_toast_visual.py
 Verify QueueInputDialog visual contract  scripts/check_queue_input_visual.py
+Verify RewindOverlay visual contract  scripts/check_rewind_overlay_visual.py

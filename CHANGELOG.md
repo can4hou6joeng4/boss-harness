@@ -1,4 +1,8 @@
-## 0.2.0-rc.1531 - 2026-12-26
+## 0.2.0-rc.1532 - 2026-12-26
+
+- RewindOverlay CPUI 视觉切片（沿 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 的 Electron/React scoped surface 路线）：为会话回溯弹窗增加 `rewind-overlay.css` 与 `rewind-overlay-surface` marker，统一使用 CPUI foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本省略、消息列表滚动、按钮换行和 reduced-motion `0.01ms`；保留打开时固定的回溯目标、用户消息回溯点、radio 选择、空态、确认禁用、回调顺序和招聘平台操作不回退边界。
+- 新增 `check_rewind_overlay_visual.py`（58 项结构、10 项行为），覆盖严格 selector/media、CPUI token、危险 runtime、外部资源、硬编码颜色、旧变量、CSS 转义、动效与组件 / 样式 mutation matrix；README 保持稳定事实，不追加版本流水。
+- 验证：RewindOverlay visual、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
 
 - QueueInputDialog CPUI 视觉切片（沿 [Issue #5199](https://github.com/can4hou6joeng4/boss-harness/issues/5199) / [Draft PR #5200](https://github.com/can4hou6joeng4/boss-harness/pull/5200)）：为队列「查看完整输入」对话框增加独立 `queue-input.css` 与 `queue-input-surface` scoped marker，统一使用 CPUI surface、background、foreground、muted、warning、success、border、ring、focus、control、space 与 motion 令牌，覆盖窄窗、长文本换行、正文滚动、复制状态和按钮焦点；保留 `ModalSurface`、`returnFocus`、队列状态/暂停说明、纯文本正文、复制禁用与成功/失败播报，不改 IPC、队列状态机或焦点状态机。
 - 新增 `check_queue_input_visual.py`（52 项结构、10 项行为），并同步 `check_queue_view_focus.py` 的 marker 断言；README 保持稳定事实，不追加版本流水。
