@@ -182,7 +182,7 @@ def validate() -> tuple[int, int]:
         behaviors += 1
     behaviors += expect(".app-shell-surface.with-browser .main-canvas" in style and ".app-shell-surface.browser-expanded .conversation-pane" in style, "浏览器状态 scoped 规则缺失")
     behaviors += expect("with-summary" in component and "with-summary" not in style, "首片不得迁移 summary 断点")
-    # docs count is checked after this script is registered
+    require_documented_counts(docs, DOCS, SCRIPT, structures, behaviors)
     return structures, behaviors
 
 
