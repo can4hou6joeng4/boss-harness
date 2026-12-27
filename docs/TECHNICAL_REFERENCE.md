@@ -2290,7 +2290,7 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 
 ### `check_branch_dialog_visual.py`
 
-`scripts/check_branch_dialog_visual.py` 核对会话分支弹窗的 CPUI scoped surface：保留 `ModalSurface` 标题与切换关闭禁用、固定分支来源会话、`data-branch-owner` / `data-branch-refresh` / `data-branch-switch` 回执标记、刷新与切换焦点结算、行内确认焦点、摘要选项门禁、坏时间兜底、错误 / 状态播报与分支端点及当前回合列表；样式限定 `.branch-dialog.branch-dialog-surface` 及明确后代，使用 CPUI accent、background、border、control、danger、focus、foreground、motion、muted、ring、space、success 与 warning 令牌，覆盖 700px 窄窗纵向行布局与 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 通配、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、旧变量、`!important`、CSS 转义与零时长动效；同时确认 BranchDialog 专属旧规则已从 `replica.css` 清除且共享 `.dialog-form` / `.dialog-actions` / `.secondary-button` / `.solid-button` / `.rewind-dialog` / `.rewind-points` / `.branch-summary-option` 基类仍在，并执行组件、样式与 legacy 回流 mutation matrix。共 93 项结构、33 项行为。
+`scripts/check_branch_dialog_visual.py` 核对会话分支弹窗的 CPUI scoped surface：保留 `ModalSurface` 标题与切换关闭禁用、固定分支来源会话、`data-branch-owner` / `data-branch-refresh` / `data-branch-switch` 回执标记、刷新与切换焦点结算、行内确认焦点、摘要选项门禁、坏时间兜底、错误 / 状态播报与分支端点及当前回合列表；样式限定 `.branch-dialog.branch-dialog-surface` 及明确后代，使用 CPUI accent、background、border、control、danger、focus、foreground、motion、muted、ring、space、success 与 warning 令牌，覆盖 700px 窄窗纵向行布局与 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 通配、未登记媒体查询、危险 runtime、外部资源、硬编码颜色（含 hex / 颜色函数与声明值中的命名颜色，`transparent` 与 `currentColor` 除外）、旧变量、`!important`、CSS 转义与零时长动效；同时扫描 `replica.css` 与 `app.css`，确认 BranchDialog 专属旧规则已清除、旧 selector 不接受 CSS 转义，且共享 `.dialog-form` / `.dialog-actions` / `.secondary-button` / `.solid-button` / `.rewind-dialog` / `.rewind-points` / `.branch-summary-option` 基类仍在，并执行组件、样式与 legacy 回流 mutation matrix。共 94 项结构、35 项行为。
 
 ### `check_login_browser_visual.py`
 

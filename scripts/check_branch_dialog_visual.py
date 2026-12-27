@@ -13,6 +13,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 COMPONENT = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/branch-dialog.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+APP_STYLE = "apps/desktop/src/renderer/src/styles/app.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 MANIFEST = "scripts/check_manifest.txt"
 SCRIPT = "check_branch_dialog_visual.py"
@@ -112,6 +113,36 @@ COLOR = re.compile(
     r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(",
     re.I,
 )
+NAMED_COLORS = frozenset((
+    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque",
+    "black", "blanchedalmond", "blue", "blueviolet", "brown", "burlywood",
+    "cadetblue", "chartreuse", "chocolate", "coral", "cornflowerblue", "cornsilk",
+    "crimson", "cyan", "darkblue", "darkcyan", "darkgoldenrod", "darkgray",
+    "darkgreen", "darkgrey", "darkkhaki", "darkmagenta", "darkolivegreen",
+    "darkorange", "darkorchid", "darkred", "darksalmon", "darkseagreen",
+    "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise",
+    "darkviolet", "deeppink", "deepskyblue", "dimgray", "dimgrey", "dodgerblue",
+    "firebrick", "floralwhite", "forestgreen", "fuchsia", "gainsboro",
+    "ghostwhite", "gold", "goldenrod", "gray", "green", "greenyellow", "grey",
+    "honeydew", "hotpink", "indianred", "indigo", "ivory", "khaki", "lavender",
+    "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral",
+    "lightcyan", "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey",
+    "lightpink", "lightsalmon", "lightseagreen", "lightskyblue",
+    "lightslategray", "lightslategrey", "lightsteelblue", "lightyellow", "lime",
+    "limegreen", "linen", "magenta", "maroon", "mediumaquamarine", "mediumblue",
+    "mediumorchid", "mediumpurple", "mediumseagreen", "mediumslateblue",
+    "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue",
+    "mintcream", "mistyrose", "moccasin", "navajowhite", "navy", "oldlace",
+    "olive", "olivedrab", "orange", "orangered", "orchid", "palegoldenrod",
+    "palegreen", "paleturquoise", "palevioletred", "papayawhip", "peachpuff",
+    "peru", "pink", "plum", "powderblue", "purple", "rebeccapurple", "red",
+    "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown", "seagreen",
+    "seashell", "sienna", "silver", "skyblue", "slateblue", "slategray",
+    "slategrey", "snow", "springgreen", "steelblue", "tan", "teal", "thistle",
+    "tomato", "turquoise", "violet", "wheat", "white", "whitesmoke", "yellow",
+    "yellowgreen",
+))
+VALUE_IDENTIFIER = re.compile(r"(?<![\w-])-?[A-Za-z][A-Za-z0-9-]*")
 
 REQUIRED_COMPONENT = (
     ('import "../styles/branch-dialog.css";', 1, "专属样式导入缺失"),
@@ -296,6 +327,9 @@ def style_problems(style: str) -> list[str]:
         for name, value in declarations(body):
             if name.startswith("--") and not name.startswith("--cpui-") and name not in ALLOWED_VARS:
                 problems.append(f"未登记 CSS 变量：{name}")
+            for token in (match.group(0) for match in VALUE_IDENTIFIER.finditer(value)):
+                if token.lower() in NAMED_COLORS:
+                    problems.append(f"CSS 包含硬编码命名颜色：{token}")
             if re.search(r"(?:^|\s)0+(?:\.0+)?(?:s|ms)\b", value, re.I):
                 problems.append("存在零时长动效")
             if name.startswith("transition") or name.startswith("animation"):
@@ -326,6 +360,13 @@ def selector_preludes(css: str) -> list[str]:
             if cursor >= end:
                 return
             opening = source.find("{", cursor, end)
+            statement = source.find(";", cursor, end)
+            if statement >= 0 and (opening < 0 or statement < opening):
+                prelude = source[cursor:statement].strip()
+                if prelude.startswith("@"):
+                    cursor = statement + 1
+                    continue
+                raise ValueError("CSS 缺少规则块")
             if opening < 0:
                 raise ValueError("CSS 存在未闭合规则")
             prelude = source[cursor:opening].strip()
@@ -342,12 +383,15 @@ def selector_preludes(css: str) -> list[str]:
     return result
 
 
-def legacy_problems(replica: str) -> list[str]:
+def legacy_problems(css: str, source: str) -> list[str]:
     problems: list[str] = []
-    for selector in selector_preludes(replica):
+    for selector in selector_preludes(css):
+        if "\\" in selector:
+            problems.append(f"{source} 的 selector 含 CSS 转义：{selector.strip()}")
+            continue
         for token, pattern in LEGACY_PATTERNS.items():
             if pattern.search(selector):
-                problems.append(f"replica.css 残留 BranchDialog 旧 selector：{selector.strip()}（{token}）")
+                problems.append(f"{source} 残留 BranchDialog 旧 selector：{selector.strip()}（{token}）")
                 break
     return problems
 
@@ -373,16 +417,21 @@ def component_problems(component: str) -> list[str]:
 
 
 def validate() -> tuple[int, int]:
-    component, style, replica, docs, manifest = (read(path) for path in (COMPONENT, STYLE, REPLICA, DOCS, MANIFEST))
+    component, style, replica, app_style, docs, manifest = (
+        read(path) for path in (COMPONENT, STYLE, REPLICA, APP_STYLE, DOCS, MANIFEST)
+    )
     components = component_problems(component)
     if components:
         raise ValueError("；".join(components))
     styles = style_problems(style)
     if styles:
         raise ValueError("样式契约失败：" + "；".join(styles))
-    legacy = legacy_problems(replica)
+    legacy = legacy_problems(replica, "replica.css")
     if legacy:
         raise ValueError("；".join(legacy))
+    app_legacy = legacy_problems(app_style, "app.css")
+    if app_legacy:
+        raise ValueError("；".join(app_legacy))
     shared = shared_rule_problems(replica)
     if shared:
         raise ValueError("；".join(shared))
@@ -403,6 +452,7 @@ def validate() -> tuple[int, int]:
     structures += expect(not components, "组件契约失败")
     structures += expect(not styles, "样式契约失败")
     structures += expect(not legacy, "replica.css 残留 BranchDialog 旧规则")
+    structures += expect(not app_legacy, "app.css 残留 BranchDialog 旧规则")
     structures += expect(not shared, "replica.css 共享规则被误删")
     structures += expect(base_rules == BASE_SELECTORS, "基础 selector 集合与契约不一致")
     structures += expect(narrow_rules == NARROW_SELECTORS, "窄窗 selector 集合与契约不一致")
@@ -439,12 +489,16 @@ def validate() -> tuple[int, int]:
         (style.replace(".branch-dialog-surface .branch-row {", ".branch-dialog-surface * {", 1), "wildcard selector"),
         (style.replace("@media (prefers-reduced-motion: reduce)", "@media (prefers-color-scheme: dark)", 1), "media replacement"),
         (style + "\n@import url('x.css');", "external resource"),
-        (style + "\n.branch-dialog-surface .branch-row { color: red; }", "named color"),
         (style + "\n.branch-dialog-surface .dialog-form .evil { color: var(--cpui-foreground); }", "unknown selector"),
         (style.replace("max-height: 28vh;", "max-height: 28vh !important;", 1), "important"),
     )
     for mutated, label in style_mutations:
         behaviors += expect(bool(style_problems(mutated)), "样式 mutation 未拒绝：" + label)
+    named_mutation = style.replace("color: var(--cpui-foreground);", "color: rebeccapurple;", 1)
+    behaviors += expect(
+        any("命名颜色" in problem for problem in style_problems(named_mutation)),
+        "样式 mutation 未按命名颜色拒绝：named color",
+    )
 
     legacy_mutations = (
         (replica + "\n.branch-row { color: red; }", "branch-row"),
@@ -457,7 +511,17 @@ def validate() -> tuple[int, int]:
         (replica + "\n.branch-summary-issues { color: red; }", "summary issues"),
     )
     for mutated, label in legacy_mutations:
-        behaviors += expect(bool(legacy_problems(mutated)), "legacy mutation 未拒绝：" + label)
+        behaviors += expect(bool(legacy_problems(mutated, "replica.css")), "legacy mutation 未拒绝：" + label)
+    escape_mutation = replica + "\n.branch\\2d row { color: red; }"
+    behaviors += expect(
+        any("CSS 转义" in problem for problem in legacy_problems(escape_mutation, "replica.css")),
+        "legacy mutation 未按 CSS 转义拒绝：css escape",
+    )
+    app_mutation = app_style + "\n.branch-row { color: red; }"
+    behaviors += expect(
+        any("app.css" in problem for problem in legacy_problems(app_mutation, "app.css")),
+        "app.css legacy mutation 未拒绝：branch-row",
+    )
 
     shared_mutations = (
         (replica.replace(".rewind-dialog {", ".rewind-dialog-removed {", 1), "shared rewind-dialog"),
