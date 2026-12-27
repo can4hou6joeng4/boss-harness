@@ -42,6 +42,7 @@ OLD_SELECTORS = (
     ".search-input-wrapper input::placeholder", ".sidebar-project-tree",
     ".tree-group-title", ".project-group", ".project-folder-header",
     ".project-folder-header:hover", ".session-spinner", ".session-more-btn",
+    ".session-row", ".session-row:hover", ".session-row.active",
     ".session-row:hover .session-more-btn", ".session-more-btn:hover",
     ".sidebar-footer", ".profile-chip", ".profile-name", ".profile-badge",
     ".statsbar", ".statsbar-left", ".statsbar-right", ".statsbar-item",
@@ -49,12 +50,13 @@ OLD_SELECTORS = (
     ".mode-badge-group", ".mode-toggle-btn", ".mode-toggle-btn.active",
     ".goal-bar", ".goal-info", ".goal-badge", ".goal-actions", ".goal-btn",
     ".goal-btn:hover", ".rewind-point-btn", ".rewind-point-btn:hover",
+    ".zcode-textarea", ".zcode-textarea::placeholder",
 )
 REPLICA_OLD_SELECTORS = (
     ".tool-list>div", ".tool-list>div>span", ".tool-list strong",
     ".tool-list p", ".tool-list small",
 )
-RETAINED_SELECTORS = (".zcode-textarea", ".profile-avatar", ".session-title")
+RETAINED_SELECTORS = (".profile-avatar", ".session-title")
 CSS_SUFFIXES = frozenset({".css", ".tsx", ".ts", ".jsx", ".js"})
 
 
@@ -150,7 +152,7 @@ def check(app_css: str, replica_css: str, files: list[tuple[Path, str]], docs: s
     behavior += expect(rejects((app_css + "\n.statsbar-left, .statsbar-right { color: red; }\n", replica_css, files, docs, manifest)), "逗号 selector 旧规则 mutation 未被拒绝")
     injected_replica = replica_css + "\n.tool-list p { color: red; }\n"
     behavior += expect(rejects((app_css, injected_replica, files, docs, manifest)), "replica 旧规则 mutation 未被拒绝")
-    behavior += expect(rejects((app_css.replace(".zcode-textarea {", ".zcode-textarea-removed {", 1), replica_css, files, docs, manifest)), "保留规则 mutation 未被拒绝")
+    behavior += expect(rejects((app_css + "\n.zcode-textarea { color: red; }\n", replica_css, files, docs, manifest)), "已清理 zcode-textarea 规则 mutation 未被拒绝")
     behavior += expect(rejects((app_css.replace("@keyframes fadeIn", "@keyframes removedFadeIn", 1), replica_css, files, docs, manifest)), "动画关键帧 mutation 未被拒绝")
     behavior += expect(rejects((app_css, replica_css, files + [(ROOT / "synthetic.tsx", OLD_SELECTORS[0])], docs, manifest)), "消费者 mutation 未被拒绝")
     behavior += expect(rejects((app_css, replica_css, files + [(ROOT / "synthetic.tsx", REPLICA_OLD_SELECTORS[0])], docs, manifest)), "replica 消费者 mutation 未被拒绝")
