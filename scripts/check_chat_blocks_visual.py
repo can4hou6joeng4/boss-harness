@@ -9,6 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/chat-blocks.css"
+LEGACY = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 THINKING = ".thinking-block-surface"
 TOOL = ".tool-block-surface"
@@ -154,11 +155,12 @@ def marker_block(component: str, marker: str) -> str:
 
 def main() -> int:
     try:
-        component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        component, style, legacy, docs = read(COMPONENT), read(STYLE), read(LEGACY), read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/chat-blocks.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('className="thinking-block thinking-block-surface"') == 1, "思考块 marker 必须唯一")
         structures += expect(component.count('className="tool-block tool-result-surface tool-block-surface"') == 1, "工具块 marker 必须唯一")
+        structures += expect(not re.search(r"(?m)^\s*\.tool-source-reference(?:\s|[.{:#\[])", legacy), "replica.css 残留工具来源引用旧规则")
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 15, f"视觉规则过少：{len(parsed)}")
         structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-warning", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
