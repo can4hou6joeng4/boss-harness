@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 TECHNICAL_REFERENCE = "docs/TECHNICAL_REFERENCE.md"
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 LOCAL_FILES = (
-    "apps/desktop/src/renderer/src/styles/popover.css",
+    "apps/desktop/src/renderer/src/styles/popover-surface.css",
     "apps/desktop/src/renderer/src/styles/login-sidebar.css",
-    "apps/desktop/src/renderer/src/styles/tooltip.css",
+    "apps/desktop/src/renderer/src/styles/tooltip-surface.css",
 )
 MEDIA = re.compile(r"@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)")
 GLOBAL_TOKENS = (
@@ -111,10 +111,10 @@ def _check_behaviors() -> int:
         checked += _expect_count(
             len(_global_problems(_clean_tokens().replace(snippet, ""))),
             1, f"缺少 {snippet}")
-    checked += _expect_count(len(_local_problems("popover.css", _clean_local())), 0,
+    checked += _expect_count(len(_local_problems("popover-surface.css", _clean_local())), 0,
                              "干净局部样式")
     checked += _expect_count(
-        len(_local_problems("popover.css", _clean_local().replace(
+        len(_local_problems("popover-surface.css", _clean_local().replace(
             "@media (prefers-reduced-motion:reduce)", "@media (min-width: 720px)"))),
         1, "缺少局部媒体查询")
     checked += _expect_count(

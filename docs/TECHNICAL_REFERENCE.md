@@ -1117,7 +1117,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_motion_preferences.py`
 
-`scripts/check_motion_preferences.py` 核对桌面动效偏好：`tokens.css` 必须保留 `prefers-reduced-motion: reduce` 全局块，块内把 `--transition-fast` / `--transition-normal` 降为近零，并包含 `animation-duration: 0.01ms`、`animation-iteration-count: 1`、`transition-duration: 0.01ms` 与 `scroll-behavior: auto`；popover、登录侧栏与 tooltip 三处局部媒体查询必须保留。近零时长而不是 `none`，依赖 `transitionend` / `animationend` 的逻辑不受影响。行为侧用合成 CSS 核对每条规则都会检出、干净样本不误报。共 10 项结构、11 项行为。
+`scripts/check_motion_preferences.py` 核对桌面动效偏好：`tokens.css` 必须保留 `prefers-reduced-motion: reduce` 全局块，块内把 `--transition-fast` / `--transition-normal` 降为近零，并包含 `animation-duration: 0.01ms`、`animation-iteration-count: 1`、`transition-duration: 0.01ms` 与 `scroll-behavior: auto`；popover、登录侧栏与 tooltip 三处局部媒体查询必须保留。近零时长而不是 `none`，依赖 `transitionend` / `animationend` 的逻辑不受影响。行为侧用合成 CSS 核对每条规则都会检出、干净样本不误报。共 10 项结构、11 项行为。局部清单指向 `popover-surface.css` 与 `tooltip-surface.css`。
 
 ### `check_cpui_tokens.py`
 
@@ -1686,7 +1686,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_popover_visual.py`
 
-`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]`、低特异性的 `.ui-popover.popover-surface` 及已登记的菜单项后代，保留 fixed 定位、z-index、尺寸、滚动边界、视口方向、指针回调与 reduced-motion 规则；共享 surface 只允许 CPUI 表面、边框颜色、圆角、投影和前景令牌，640px 规则只收窄最大宽度。守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix；同时解析 `app.css` / `replica.css` 全部主体匹配 `.ui-popover` 的规则，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，按属性族拒绝 `background`、`box-shadow`、`color`、`border-color`、`border-radius` 旧表面声明回流，保留 `border` 几何且不误报相似 class 与子元素规则。共 16 项结构、53 项行为。
+`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]`、低特异性的 `.ui-popover.popover-surface` 及已登记的菜单项后代，保留 fixed 定位、z-index、尺寸、滚动边界、视口方向、指针回调与 reduced-motion 规则；共享 surface 只允许 CPUI 表面、边框颜色、圆角、投影和前景令牌，640px 规则只收窄最大宽度。基础层与主题层统一收口在 `popover-surface.css`：登记 fixed 定位、层级、尺寸、滚动边界、菜单项焦点与禁用态、CPUI 表面声明、reduced-motion `0.01ms` 与 640px 窄窗规则的完整声明集合。守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix；同时解析 `app.css` / `replica.css` 全部主体匹配 `.ui-popover` 的规则，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，按属性族拒绝 `background`、`box-shadow`、`color`、`border-color`、`border-radius` 旧表面声明回流，保留 `border` 几何且不误报相似 class 与子元素规则。共 16 项结构、53 项行为。
 
 ### `check_composer_menu_visual.py`
 
@@ -1927,7 +1927,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_tooltip_visual.py`
 
-`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor` 只为 `.ui-tooltip` 提供 surface、foreground、border 与 shadow 令牌，并覆盖 640px 窄窗和 reduced-motion `0.01ms`；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector 与媒体查询集合，分别扫描 `tooltip.css`、`app.css`、`replica.css` 中已迁移的 `background`、`color`、`box-shadow` 旧级联，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、后代、逗号列表、单行 `@media`、转义 class 与属性族长属性，保留 `border` 几何且不误报相似 class 与属性相似 class，并拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 18 项结构、33 项行为。
+`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor .tooltip-surface` 统一承接基础定位（fixed、层级、尺寸、间距、字体、`pointer-events: none`）与 surface、foreground、border 与 shadow 主题令牌，并覆盖 `html[data-motion="reduced"]`、reduced-motion `0.01ms` 与 640px 窄窗规则；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector、媒体查询集合与基础/主题/动效声明集合，扫描 `app.css`、`replica.css` 中已迁移的 `background`、`color`、`box-shadow` 旧级联，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、后代、逗号列表、单行 `@media`、转义 class 与属性族长属性，保留 `border` 几何且不误报相似 class 与属性相似 class，并拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 24 项结构、33 项行为。
 
 ### `check_app_toast_visual.py`
 
