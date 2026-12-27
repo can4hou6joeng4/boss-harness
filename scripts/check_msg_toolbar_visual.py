@@ -11,6 +11,7 @@ COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/msg-toolbar.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".msg-toolbar-surface"
+TOOLBAR_MARKER = '<div className="msg-action-toolbar msg-toolbar-surface" role="group" aria-label="消息操作">'
 SCOPE_PATTERN = re.compile(rf"^{re.escape(SCOPE)}(?=$|[\s.:#>+~])")
 NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey magenta lime navy teal olive maroon silver rebeccapurple".split())
 RUNTIME_PATTERNS = (
@@ -107,8 +108,7 @@ def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
 def extract_toolbar_block(source: str) -> str:
-    marker = '<div className="msg-action-toolbar msg-toolbar-surface">'
-    start = source.find(marker)
+    start = source.find(TOOLBAR_MARKER)
     if start < 0:
         raise ValueError("消息工具栏 marker 缺失")
     depth = 0
@@ -123,28 +123,38 @@ def extract_toolbar_block(source: str) -> str:
     raise ValueError("消息工具栏 JSX 区块未闭合")
 
 def inject_toolbar_runtime(source: str, mutation: str) -> str:
-    marker = '<div className="msg-action-toolbar msg-toolbar-surface">'
-    start = source.find(marker)
+    start = source.find(TOOLBAR_MARKER)
     if start < 0:
         raise ValueError("消息工具栏 marker 缺失")
-    return source[:start] + source[start:].replace(marker, marker + mutation, 1)
+    return source[:start] + source[start:].replace(TOOLBAR_MARKER, TOOLBAR_MARKER + mutation, 1)
 
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/msg-toolbar.css";') == 1, "样式导入必须唯一")
-        structures += expect(component.count("msg-action-toolbar msg-toolbar-surface") == 1, "根 marker 必须唯一")
+        structures += expect(component.count(TOOLBAR_MARKER) == 1, "根 marker、分组语义与名称必须唯一")
         toolbar = extract_toolbar_block(component)
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 10, f"视觉规则过少：{len(parsed)}")
         structures += expect(all(token in style for token in ("--cpui-muted", "--cpui-foreground", "--cpui-accent", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
+        structures += expect(".msg-toolbar-surface:focus-within" in style, "键盘聚焦时工具栏可见性缺失")
+        structures += expect(re.search(r"\.msg-toolbar-surface:focus-within\s*\{[^}]*\bopacity\s*:\s*1\s*;", style, re.S) is not None, "键盘聚焦时工具栏必须恢复不透明")
         structures += expect(not style_errors(style), "样式安全边界失败")
         behaviors = 0
+        behaviors += expect('role="group" aria-label="消息操作"' in toolbar, "工具栏分组语义缺失")
         checks = (("aria-label=\"复制\"", "复制无障碍名缺失"), ("aria-pressed={feedback[item.id] === \"up\"}", "反馈按压语义缺失"), ("aria-pressed={feedback[item.id] === \"down\"}", "反馈按压语义缺失"), ("role=\"status\"", "复制回执播报缺失"), ("textareaRef.current?.focus();", "引用焦点回填缺失"), ("disabled={retryBlocked !== null}", "重试禁用契约缺失"), ("onClick={() => toggleFeedback(item.id, \"up\")}", "反馈回调缺失"), ("onClick={() => toggleFeedback(item.id, \"down\")}", "反馈回调缺失"), ("onClick={() => handleRetry(item)}", "重试回调缺失"), ("clipboard.copy(copyText, item.id)", "复制回调缺失"))
         for fragment, message in checks: behaviors += expect(fragment in component, message)
         behaviors += expect(component.count('className="msg-action-btn"') + component.count("className={`msg-action-btn ") == 6, "图标按钮 class 契约变化")
+        for mutation, label in ((TOOLBAR_MARKER.replace(' role="group" aria-label="消息操作"', ''), "缺少分组语义"), (TOOLBAR_MARKER.replace(' aria-label="消息操作"', ''), "缺少工具栏名称"), (TOOLBAR_MARKER.replace(' role="group"', ''), "缺少 group role")):
+            mutated_component = component.replace(TOOLBAR_MARKER, mutation, 1)
+            try:
+                extract_toolbar_block(mutated_component)
+            except ValueError:
+                behaviors += 1
+                continue
+            raise ValueError(f"语义 mutation 未拒绝：{label}")
         mutations = ((f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号外部 selector"), (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "前缀绕过"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media 越界"), (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代"), (f"{SCOPE} {{ transition: all 0s ease; }}", "transition shorthand"), (f"{SCOPE} {{ animation: spin 0ms linear; }}", "animation shorthand"), (f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important"), (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "URL"), (f"{SCOPE} {{ color: RGB(0,0,0); }}", "RGB"), (f"{SCOPE} {{ color: reD; }}", "named color"))
         for mutation, label in mutations: behaviors += expect(bool(style_errors(mutation)), f"mutation 未拒绝：{label}")
         for mutation, label in (("{fetch(\"x\")}", "fetch"), ("{window.boss.request(\"x\")}", "bridge"), ("{setTimeout(() => {}, 1)}", "timer"), ("{postMessage(\"x\")}", "postMessage"), ("{document.querySelector(\"x\")}", "DOM query"), ("{new WebSocket(\"wss://x\")}", "WebSocket"), ("{eval(\"x\")}", "eval"), ("{import(\"x\")}", "dynamic import")):

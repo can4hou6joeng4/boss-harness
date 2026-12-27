@@ -3,6 +3,10 @@
   transition: opacity var(--cpui-motion-fast);
 }
 
+.msg-toolbar-surface:focus-within {
+  opacity: 1;
+}
+
 .msg-toolbar-surface .msg-action-btn {
   color: var(--cpui-muted);
   transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);

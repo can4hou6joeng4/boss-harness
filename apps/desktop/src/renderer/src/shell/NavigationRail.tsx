@@ -53,6 +53,7 @@ export function NavigationRail(props: Props) {
   const [layoutStorageFailed, setLayoutStorageFailed] = useState(false);
   const [menu, setMenu] = useState<"explore" | "profile" | "context" | null>(null);
   const [profileView, setProfileView] = useState<"main" | "appearance" | "help">("main");
+  const profileViewAriaState = profileView as string;
   const [contextPoint, setContextPoint] = useState<{ x: number; y: number }>();
   const [customize, setCustomize] = useState(false), [help, setHelp] = useState(false);
   const [dragged, setDragged] = useState<Destination | null>(null);
@@ -249,10 +250,10 @@ export function NavigationRail(props: Props) {
             <div className="menu-divider" />
             <button onClick={() => openSettings()}><IconSettings />设置<span className="menu-shortcut">{currentShortcutLabel("⌘,")}</span></button>
             <button onClick={() => { setMenu(null); props.onOpenShortcuts(); }}><span className="menu-text-icon" aria-hidden="true">⌘</span>键盘快捷键<span className="menu-shortcut">{currentShortcutLabel("⌘/")}</span></button>
-            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={false} onClick={() => setProfileView("appearance")}><IconSun />外观<IconChevronRight className="menu-check" /></button>
+            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={profileViewAriaState === "appearance"} onClick={() => setProfileView("appearance")}><IconSun />外观<IconChevronRight className="menu-check" /></button>
             <button onClick={openCustomize}><IconSliders />自定导航栏</button>
             <div className="menu-divider" />
-            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={false} onClick={() => setProfileView("help")}><IconHelp />帮助<IconChevronRight className="menu-check" /></button>
+            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={profileViewAriaState === "help"} onClick={() => setProfileView("help")}><IconHelp />帮助<IconChevronRight className="menu-check" /></button>
             <button onClick={() => openSettings("about")}><span className="menu-text-icon" aria-hidden="true">ⓘ</span>关于 BOSS Harness</button>
           </> : profileView === "appearance" ? <>
             <button className="menu-back" data-menu-keep-open onClick={() => setProfileView("main")}><IconChevronRight className="rotate-back" />外观</button><div className="menu-divider" />

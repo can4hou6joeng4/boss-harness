@@ -1178,7 +1178,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 )}
 
                 {/* 消息底部快捷工具栏（纯图标紧凑交互） */}
-                <div className="msg-action-toolbar msg-toolbar-surface">
+                <div className="msg-action-toolbar msg-toolbar-surface" role="group" aria-label="消息操作">
                   {copyText && <>
                     <button
                       className="msg-action-btn"

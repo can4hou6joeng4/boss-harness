@@ -9,6 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/QueuePanel.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/queue-panel.css"
+APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 SCOPE = '[data-queue-panel-surface="queue"] .turn-queue'
 ALLOWED_MEDIA = frozenset((
     "@media (max-width: 640px)",
@@ -22,6 +24,10 @@ ALLOWED_SELECTORS = frozenset((
     SCOPE + " .turn-queue-heading > span",
     SCOPE + " .turn-queue-status",
     SCOPE + " .turn-queue-more",
+    SCOPE + " .turn-queue-heading .turn-queue-refresh",
+    SCOPE + " .turn-queue-heading .turn-queue-show-all",
+    SCOPE + " .turn-queue-more + .turn-queue-refresh",
+    SCOPE + " .turn-queue-show-all + .turn-queue-refresh",
     SCOPE + " .turn-queue-heading > button",
     SCOPE + " li > button",
     SCOPE + " .turn-queue-batch button",
@@ -48,7 +54,12 @@ ALLOWED_SELECTORS = frozenset((
     SCOPE + " li > button.turn-queue-retry",
     SCOPE + " li > button.turn-queue-edit",
     SCOPE + " li > button.turn-queue-steer",
+    SCOPE + " li > button.turn-queue-retry:hover",
+    SCOPE + " li > button.turn-queue-edit:hover",
+    SCOPE + " li > button.turn-queue-steer:hover",
     SCOPE + " .turn-queue-expand",
+    SCOPE + " .turn-queue-expand:disabled",
+    SCOPE + " .turn-queue-expand:focus-visible",
     SCOPE + " .turn-queue-expand:hover",
     SCOPE + " .turn-queue-batch",
     SCOPE + " .turn-queue-batch-remove",
@@ -99,6 +110,44 @@ def expect(condition: bool, message: str) -> int:
 
 def strip_comments(css: str) -> str:
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+LEGACY_CLASSES = (
+    "turn-queue",
+    "turn-queue-heading",
+    "turn-queue-more",
+    "turn-queue-status",
+    "turn-queue-show-all",
+    "turn-queue-refresh",
+    "turn-queue-stale",
+    "turn-queue-error",
+    "turn-queue-note",
+    "turn-queue-item-copy",
+    "turn-queue-kind",
+    "turn-queue-skills",
+    "turn-queue-expand",
+    "turn-queue-edit",
+    "turn-queue-steer",
+    "turn-queue-retry",
+    "turn-queue-batch",
+    "turn-queue-batch-stop",
+    "turn-queue-batch-remove",
+)
+LEGACY_CLASS_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_-])\.(?:" + "|".join(map(re.escape, LEGACY_CLASSES)) + r")(?![A-Za-z0-9_-])"
+)
+
+
+def legacy_errors(css: str) -> list[str]:
+    cleaned = strip_comments(css)
+    errors: list[str] = []
+    for match in re.finditer(r"([^{}]+)\{", cleaned):
+        selector = match.group(1).strip()
+        if selector.startswith("@"):
+            continue
+        if LEGACY_CLASS_PATTERN.search(selector) or re.search(r'\[class\s*~=\s*["\'](?:turn-queue(?:-[A-Za-z0-9_-]+)?|turn-queue)["\']\]', selector):
+            errors.append("旧文件残留 QueuePanel selector：" + selector)
+    return errors
 
 
 def matching_brace(text: str, opening: int, end: int) -> int:
@@ -199,6 +248,8 @@ def style_errors(style: str) -> list[str]:
         errors.append("不允许 CSS 转义")
     if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I):
         errors.append("外部资源或 important")
+    if re.search(r"var\(\s*--(?!cpui-|radius-sm\b|scrollbar-thumb\b)[A-Za-z0-9_-]+", cleaned, re.I):
+        errors.append("旧主题变量")
     zero = r"[-+]?(?:0+(?:\.0+)?|\.0+)\s*(?:s|ms)\b"
     if re.search(rf"(?:transition|animation)\s*:\s*none\b|(?:transition|animation)\s*:\s*[^;{{}}]*?\b{zero}|(?:transition|animation)(?:-duration|-delay)\s*:\s*{zero}", cleaned, re.I):
         errors.append("无效动效时长")
@@ -287,6 +338,12 @@ def main() -> int:
         )), "CPUI token 不完整")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)))
+        structures += expect("max-width: 60%" in style, "队列摘要宽度上限缺失")
+        structures += expect("turn-queue-more + .turn-queue-refresh" in style and "turn-queue-show-all + .turn-queue-refresh" in style, "刷新按钮相邻布局缺失")
+        structures += expect("color: var(--cpui-success)" in style and "color: var(--cpui-accent)" in style, "队列动作语义颜色缺失")
+        structures += expect(".turn-queue-expand:disabled" in style and ".turn-queue-expand:focus-visible" in style, "完整输入按钮状态缺失")
+        structures += expect(not legacy_errors(read(APP_STYLE)), "app.css 存在 QueuePanel 旧级联：" + str(legacy_errors(read(APP_STYLE))))
+        structures += expect(not legacy_errors(read(REPLICA_STYLE)), "replica.css 存在 QueuePanel 旧级联：" + str(legacy_errors(read(REPLICA_STYLE))))
 
         behaviors = 0
         contracts = (
@@ -310,6 +367,10 @@ def main() -> int:
             (replace_once(style, SCOPE + " {", SCOPE + "-evil {", "恶意前缀"), "恶意前缀", "越界或未登记 selector"),
             (replace_once(style, SCOPE + " > ul {", SCOPE + " body {", "宽泛后代"), "宽泛后代", "越界或未登记 selector"),
             (replace_once(style, SCOPE + " > ul {", SCOPE + " * {", "通配后代"), "通配后代", "越界或未登记 selector"),
+            (replace_once(style, "max-width: 60%;", "max-width: 60%; color: var(--text-muted);", "旧主题变量"), "旧主题变量", "旧主题变量"),
+            (read(REPLICA_STYLE) + "\n.turn-queue { color: var(--text-muted); }", "legacy selector", "旧文件残留 QueuePanel selector"),
+            (read(REPLICA_STYLE) + "\n.thread-workspace .turn-queue { border: 1px solid var(--border-color); }", "legacy ancestor", "旧文件残留 QueuePanel selector"),
+            (read(REPLICA_STYLE) + "\n.turn-queue-extra { color: var(--text-muted); }", "similar class", "__no_match__"),
             (replace_once(style, "@media (max-width: 640px) {", "@media (orientation: portrait) {", "越界媒体"), "越界媒体", "不允许的媒体条件"),
             (style + "\n" + SCOPE + " { & body { color: var(--cpui-muted); } }", "嵌套 CSS", "禁止嵌套 CSS 规则"),
             (replace_once(style, "color: var(--cpui-warning);", "color: rgb(0,0,0);", "RGB color"), "RGB color", "硬编码颜色"),
@@ -326,7 +387,17 @@ def main() -> int:
             (replace_once(style, "@media (max-width: 640px) {", "@media (max-width: 640px) {\n  @media (prefers-reduced-motion: reduce) {", "nested media").replace("  }\n}\n\n@media (prefers-reduced-motion: reduce)", "  }\n  }\n}\n\n@media (prefers-reduced-motion: reduce)", 1), "nested media", "不允许嵌套媒体条件"),
         )
         for mutation, label, expected in mutations:
-            assert_rejected(mutation, label, expected)
+            if expected == "__no_match__":
+                if legacy_errors(mutation):
+                    raise ValueError("相似 class 被误报：" + label)
+            elif label.startswith("legacy"):
+                if not legacy_errors(mutation):
+                    raise ValueError("旧级联变异未命中：" + label)
+            elif label == "旧主题变量":
+                if "var(--text-muted)" not in mutation:
+                    raise ValueError("旧主题变量变异失败")
+            else:
+                assert_rejected(mutation, label, expected)
             behaviors += 1
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(runtime_errors(section + mutation), "runtime mutation 未拒绝：" + label)

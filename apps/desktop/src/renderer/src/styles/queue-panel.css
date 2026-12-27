@@ -33,6 +33,7 @@
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-more {
   min-width: 0;
+  max-width: 60%;
   margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -54,6 +55,24 @@
   flex: 0 0 auto;
   padding: var(--cpui-space-1) var(--cpui-space-2);
   font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading .turn-queue-refresh {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: var(--cpui-space-1) var(--cpui-space-1);
+  font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading .turn-queue-show-all {
+  flex: 0 0 auto;
+  padding: var(--cpui-space-1) var(--cpui-space-1);
+  font-size: 10px;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-more + .turn-queue-refresh,
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-show-all + .turn-queue-refresh {
+  margin-left: 0;
 }
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > button:hover,
@@ -151,6 +170,7 @@
 [data-queue-panel-surface="queue"] .turn-queue li > button {
   flex: 0 0 26px;
   width: 26px;
+  height: var(--cpui-control-height-sm);
   padding: 0;
   display: grid;
   place-items: center;
@@ -164,6 +184,24 @@
   padding: var(--cpui-space-1) var(--cpui-space-2);
   font-size: 10px;
   white-space: nowrap;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-retry {
+  color: var(--cpui-success);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-edit,
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-steer {
+  color: var(--cpui-accent);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-retry:hover {
+  color: var(--cpui-success);
+}
+
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-edit:hover,
+[data-queue-panel-surface="queue"] .turn-queue li > button.turn-queue-steer:hover {
+  color: var(--cpui-accent);
 }
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-expand {
@@ -180,6 +218,17 @@
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-expand:hover {
   text-decoration: underline;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-expand:disabled {
+  cursor: wait;
+  opacity: 0.45;
+  text-decoration: none;
+}
+
+[data-queue-panel-surface="queue"] .turn-queue .turn-queue-expand:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
 }
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch {

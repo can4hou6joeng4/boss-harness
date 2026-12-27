@@ -477,7 +477,11 @@ def check_structure(component: str, style: str) -> int:
         (section.count('setProfileView("main")') == 3, "个人菜单返回主视图入口数量改变"),
         (section.count('setProfileView("appearance")') == 1, "个人菜单外观视图入口数量改变"),
         (section.count('setProfileView("help")') == 1, "个人菜单帮助视图入口数量改变"),
-        (section.count('aria-haspopup="menu" aria-expanded={false}') == 2, "个人菜单平铺视图入口 aria-expanded 契约改变"),
+        (
+            section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "appearance"}') == 1
+            and section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "help"}') == 1,
+            "个人菜单平铺视图入口 aria-expanded 必须绑定对应子视图",
+        ),
         (section.count("data-menu-keep-open") == 4, "个人菜单视图切换保持打开契约改变"),
         (
             section.count('role="menuitemradio"') == 2
@@ -720,6 +724,33 @@ def check_behavior(component: str, style: str) -> int:
         if expected not in diagnostics:
             raise ValueError(f"runtime 变异未被拒绝：{mutation}；诊断={diagnostics}")
         passed += 1
+    aria_mutations = (
+        (
+            component.replace(
+                'aria-expanded={profileViewAriaState === "appearance"}',
+                'aria-expanded={false}',
+                1,
+            ),
+            "外观入口硬编码 aria-expanded",
+        ),
+        (
+            component.replace(
+                'aria-expanded={profileViewAriaState === "help"}',
+                'aria-expanded={profileViewAriaState === "appearance"}',
+                1,
+            ),
+            "帮助入口错误复用外观状态",
+        ),
+    )
+    for mutated, label in aria_mutations:
+        _, _, mutated_section = _profile_parts(mutated)
+        if (
+            mutated_section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "appearance"}') != 1
+            or mutated_section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "help"}') != 1
+        ):
+            passed += 1
+            continue
+        raise ValueError(f"ARIA 变异未被拒绝：{label}")
     return passed
 
 

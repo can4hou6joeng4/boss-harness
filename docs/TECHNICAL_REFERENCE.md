@@ -1694,7 +1694,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_thread_empty_visual.py`
 
-`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，使用 CPUI muted、foreground、accent 令牌并覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none` 和 `0s` 动效，并包含合成变异矩阵。共 7 项结构、26 项行为。
+`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，锁定基础几何、CPUI token、640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、旧主题 token、`!important`、`transition: none` 和 `0s` 动效；同时扫描 `app.css` / `replica.css`，阻止 `.conversation-empty`、`.conversation-loading` 与 `.thread-empty-surface` 旧级联回流，并包含几何、token、CSS/runtime 与相似 class 边界变异矩阵。共 10 项结构、36 项行为。
 
 ### `check_tool_result_inline_visual.py`
 
@@ -1706,7 +1706,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_msg_toolbar_visual.py`
 
-`scripts/check_msg_toolbar_visual.py` 核对消息底部快捷工具栏（复制、编辑上下文、引用、重试、反馈）的 CPUI scoped 视觉作用域：保留复制按钮无障碍名与 live region、引用回填焦点、重试禁用原因、反馈 `aria-pressed` 与本机持久化提示，以及既有图标按钮 class 契约；样式限定 `.msg-toolbar-surface` 及其合法后代，使用 CPUI muted、foreground、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。共 6 项结构、30 项行为。
+`scripts/check_msg_toolbar_visual.py` 核对消息底部快捷工具栏（复制、编辑上下文、引用、重试、反馈）的 CPUI scoped 视觉作用域：保留 `role="group"` / `aria-label="消息操作"` 分组语义、复制按钮无障碍名与 live region、引用回填焦点、重试禁用原因、反馈 `aria-pressed` 与本机持久化提示，以及既有图标按钮 class 契约；样式限定 `.msg-toolbar-surface` 及其合法后代，使用 CPUI muted、foreground、accent、focus 与 motion 令牌，键盘聚焦时通过 `:focus-within` 保持工具栏可见，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime/语义 mutation matrix。共 8 项结构、34 项行为。
 
 ### `check_chat_blocks_visual.py`
 
@@ -1761,7 +1761,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_queue_panel_visual.py`
 
-`scripts/check_queue_panel_visual.py` 核对 QueuePanel 实时 section 的 CPUI scoped 视觉作用域：保留原 `<section className="turn-queue" aria-label="任务队列">` 与 live-region 结构，仅增加 `data-cpui-surface="queue"` marker；样式限定该 marker 下的实时队列区域，排除输入对话框和通用弹层。保留 pending / visible / total / truncated 计数、折叠与展开、刷新和 stale / error 状态、单项 / 批量操作、data selectors 与焦点恢复契约。守卫使用 CPUI token、640px 窄窗和 reduced-motion，拒绝越界 selector/media、嵌套 CSS、CSS 转义、标准命名颜色、硬编码颜色、外部资源、`!important`、无效动效与新增 runtime，并包含 mutation matrix。所有 transition / animation 声明及 `0.01ms` 时长均限制在 reduced-motion 规则。共 10 项结构、37 项行为。
+`scripts/check_queue_panel_visual.py` 核对 QueuePanel 实时 section 的 CPUI scoped 视觉作用域：保留原 `<section className="turn-queue" aria-label="任务队列">` 与 live-region 结构，使用 `data-queue-panel-surface="queue"` marker；样式限定该 marker 下的实时队列区域，排除输入对话框和通用弹层。保留 pending / visible / total / truncated 计数、折叠与展开、刷新和 stale / error 状态、单项 / 批量操作、data selectors 与焦点恢复契约。守卫使用 CPUI token、640px 窄窗和 reduced-motion，拒绝越界 selector/media、嵌套 CSS、CSS 转义、标准命名颜色、硬编码颜色、旧主题变量、外部资源、`!important`、无效动效与新增 runtime；同时扫描 `app.css` / `replica.css`，阻止 QueuePanel 旧级联回流并保留 QueueInputDialog 专属样式边界。共 16 项结构、41 项行为。
 
 ### `check_queue_dialogs_visual.py`
 
@@ -1793,7 +1793,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_profile_menu_visual.py`
 
-`scripts/check_profile_menu_visual.py` 核对 NavigationRail 个人菜单的 CPUI scoped surface：保留头像触发器、个人菜单 Popover、身份摘要、设置 / 快捷键 / 外观 / 自定导航栏 / 帮助 / 关于入口、外观与帮助子视图、主题 `menuitemradio`、快捷键标签和既有回调；装饰头像与文字图标从无障碍树隐藏，外观 / 帮助入口保留 `aria-expanded` 状态。样式限定 `.profile-menu-surface` 及其明确后代，使用 CPUI surface、foreground、muted、border、success、focus、space、control 与 motion 令牌，保持 252px 宽度和视口上限，并在 reduced-motion 下使用精确 `0.01ms`。守卫拒绝未作用域选择器、逗号 / 前缀 / 通配 / 宽泛后代 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、CSS 转义、`!important` 与无效动效，并执行 CSS 与 runtime mutation matrix。共 32 项结构、57 项行为。
+`scripts/check_profile_menu_visual.py` 核对 NavigationRail 个人菜单的 CPUI scoped surface：保留头像触发器、个人菜单 Popover、身份摘要、设置 / 快捷键 / 外观 / 自定导航栏 / 帮助 / 关于入口、外观与帮助子视图、主题 `menuitemradio`、快捷键标签和既有回调；装饰头像与文字图标从无障碍树隐藏，外观 / 帮助入口的 `aria-expanded` 分别映射到 `profileView` 子视图状态。样式限定 `.profile-menu-surface` 及其明确后代，使用 CPUI surface、foreground、muted、border、success、focus、space、control 与 motion 令牌，保持 252px 宽度和视口上限，并在 reduced-motion 下使用精确 `0.01ms`。守卫拒绝未作用域选择器、逗号 / 前缀 / 通配 / 宽泛后代 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、CSS 转义、`!important` 与无效动效，并执行 CSS、runtime 与 `aria-expanded` 状态映射 mutation matrix。共 32 项结构、59 项行为。
 
 ### `check_navigation_rail_visual.py`
 

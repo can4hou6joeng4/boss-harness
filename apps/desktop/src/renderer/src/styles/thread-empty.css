@@ -1,4 +1,10 @@
 .thread-empty-surface {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  padding: 40px;
   color: var(--cpui-muted);
 }
 
