@@ -75,7 +75,7 @@ VIEW_FOCUS_FRAGMENTS = (
 
 DIALOG_FRAGMENTS = (
     "returnFocus?: () => HTMLElement | null;",
-    'return <ModalSurface title="队列消息完整输入" onClose={props.onClose} returnFocus={props.returnFocus}>',
+    'return <ModalSurface title="队列消息完整输入" onClose={props.onClose} returnFocus={props.returnFocus} className="queue-input-surface">',
 )
 
 PANEL_FRAGMENTS = (

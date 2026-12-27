@@ -56,7 +56,7 @@ DIALOG_FRAGMENTS = (
     "const result = savedExportResult(response);",
     "setStatus(result.saved ? { kind: \"saved\", result } : { kind: \"canceled\" });",
     'const message = error instanceof Error && error.message ? harnessErrorText(error) : "导出失败";',
-    '<ModalSurface title="导出会话" onClose={requestClose} className="context-panel export-dialog" closeDisabled={saving}>',
+    '<ModalSurface title="导出会话" onClose={requestClose} className="context-panel export-dialog export-dialog-surface" closeDisabled={saving}>',
     'aria-label="导出范围"',
     'aria-label="导出格式"',
     "Markdown（便于阅读与粘贴）",

@@ -56,6 +56,18 @@ import {
 import { FIND_HIGHLIGHT_LIMIT, collectKernelTextRanges, collectTextRanges } from "../data/findHighlight";
 import { compactTitle, stripProjectPrefix } from "../data/sessionTitle";
 import { feedbackEntryKey, feedbackForThread, readStoredMessageFeedback, saveStoredMessageFeedback, withMessageFeedback, type MessageFeedbackChoice, type MessageFeedbackStore } from "../data/messageFeedback";
+import "../styles/composer-dock-notices.css";
+import "../styles/thread-empty.css";
+import "../styles/tool-result-inline.css";
+import "../styles/scroll-bottom.css";
+import "../styles/msg-toolbar.css";
+import "../styles/chat-blocks.css";
+import "../styles/user-bubble.css";
+import "../styles/agent-message.css";
+import "../styles/thread-status.css";
+import "../styles/thread-sub-surface.css";
+import "../styles/approval-card.css";
+import "../styles/plan-card.css";
 
 /** 会话内分支入口与摘要标注；内核未声明分支能力时不传，界面完全不显示。 */
 export interface SessionBranchesView {
@@ -846,7 +858,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   };
 
   return (
-    <div className="thread-workspace">
+    <div className="thread-workspace thread-sub-surface">
       {/* 极简顶栏（ThreadHeaderBar） */}
       <div className="thread-header-bar">
         <div className="thread-header-title" title={firstUserMsg || "会话详情"}>
@@ -880,7 +892,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
         </div>
       </div>
 
-      {currentContinuationCheck && <section className="turn-continuation-notice" aria-label="中断回合续接状态">
+      {currentContinuationCheck && <section className="turn-continuation-notice continuation-surface" aria-label="中断回合续接状态">
         <div className="turn-continuation-heading"><strong>此回合已中断</strong><span>来源回合 {currentContinuationCheck.sourceTurnId}</span></div>
         <p className="turn-continuation-warning">续接会再次发起模型请求；若上次请求结果未能确认，可能重复调用并产生额外费用。</p>
         {currentContinuationCheck.response?.warning && <p>{currentContinuationCheck.response.warning}</p>}
@@ -902,7 +914,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
         </button>}
       </section>}
 
-      {findOpen && <div className="thread-find-bar" role="search" aria-label="在当前聊天中查找">
+      {findOpen && <div className="thread-find-bar find-surface" role="search" aria-label="在当前聊天中查找">
         <IconSearch size={15} />
         <input ref={findInputRef} aria-label="在当前聊天中查找" placeholder="在当前聊天中查找…" value={findQuery}
           onChange={event => { setFindQuery(event.target.value); resetFindCursor(); }}
@@ -924,7 +936,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       </div>}
 
       {/* 消息滚动流 */}
-      <div className="messages-container" ref={scrollerRef} onScroll={handleScroll}>
+      <div className="messages-container thread-status-surface" ref={scrollerRef} onScroll={handleScroll}>
         <div className="messages-inner">
           {leadingSummaries.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
           {messages.map((item, messageIndex) => <React.Fragment key={item.id}>{(() => {
@@ -943,14 +955,14 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               : approvalReason === "otherPending" ? "另一张审批正在提交，请等待完成" : undefined;
             if (item.role === "user") {
               return (
-                <div className={"msg-row-user" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
+                <div className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
                   <div className="user-bubble">{item.content}</div>
                   {(() => {
                     const ids = turnSkillIdsFor(turnSkillIds, item.turnId);
                     if (!ids.length) return null;
                     const names = ids.map(id => skills.find(skill => skill.id === id)?.name ?? id);
                     return (
-                      <div className="user-skill-chips" aria-label={`本回合技能：${names.join("、")}`}>
+                      <div className="user-skill-chips" role="group" aria-label={`本回合技能：${names.join("、")}`}>
                         <span className="user-skill-chips-label">本回合技能</span>
                         {ids.map((id, index) => onInspectSkill
                           ? <button type="button" className="user-skill-chip" key={id} title={`查看技能：${id}`} onClick={() => onInspectSkill(id)}>{names[index]}</button>
@@ -999,10 +1011,10 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             }
 
             return (
-              <div className={"msg-row-agent" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
+              <div className={"msg-row-agent agent-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
                 {/* 思考过程计时器 */}
                 {item.thinkingTime && (
-                  <details className="thinking-block" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
+                  <details className="thinking-block thinking-block-surface" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
                     <summary className="thinking-summary">
                       <IconSparkles size={12} style={{ color: "var(--accent-color)" }} />
                       <span>{item.thinkingTime}</span>
@@ -1014,7 +1026,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 )}
 
                 {item.plan && (
-                  <div className="plan-card">
+                  <div className="plan-card plan-card-surface">
                     <div className="plan-head"><div className="plan-title"><IconPanel size={14} /><span>{item.plan.title}</span></div><span className="plan-status-badge">{item.plan.status === "approved" ? "已批准" : item.plan.status === "rejected" ? "已驳回" : "待确认"}{simulateLocal ? " · 示例" : ""}</span></div>
                     <details open={planEditing[item.id] || undefined}>
                       <summary className="plan-disclosure">查看执行计划</summary>
@@ -1035,7 +1047,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具调用块 */}
                 {item.toolUse && (
-                  <details className="tool-block" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
+                  <details className="tool-block tool-result-surface tool-block-surface" onToggle={event => rememberBlock(item.id, "tool", event.currentTarget.open)}>
                     <summary className="tool-summary">
                       <IconTerminal size={12} />
                       <span>调用工具: <strong>{item.toolUse.name}</strong></span>
@@ -1047,16 +1059,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     {item.toolUse.errorCode && <div className="tool-outcome-meta"><span>错误码</span><code>{item.toolUse.errorCode}</code></div>}
                     {item.toolUse.recoveryAction && <div className="tool-outcome-meta"><span>恢复建议</span><span>{item.toolUse.recoveryAction}</span></div>}
                     {item.toolUse.result && (
-                      <div
-                        style={{
-                          marginTop: 6,
-                          fontSize: 12,
-                          color: "var(--text-muted)",
-                          padding: "4px 8px",
-                          background: "rgba(255, 255, 255, 0.02)",
-                          borderRadius: 4,
-                        }}
-                      >
+                      <div className="tool-result-inline">
                         {item.toolUse.result}
                       </div>
                     )}
@@ -1091,7 +1094,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
 
                 {/* 工具审批卡 ApprovalCard */}
                 {item.approval && (
-                  <div className="approval-card" tabIndex={-1}>
+                  <div className="approval-card approval-card-surface" tabIndex={-1}>
                     <div className="approval-head">
                       <IconShield size={14} />
                       <span>
@@ -1099,7 +1102,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                       </span>
                       {!item.approval.decision && item.approval.deadline !== undefined && <ApprovalDeadline deadline={item.approval.deadline} />}
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    <div className="approval-description">
                       {item.approval.description}
                     </div>
 
@@ -1108,19 +1111,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     </pre>
 
                     {item.approval.decision ? (
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color:
-                            item.approval.decision === "approve"
-                              ? "var(--accent-green)"
-                              : "var(--accent-error)",
-                          fontWeight: 600,
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 4,
-                        }}
-                      >
+                      <div className={`approval-decision ${item.approval.decision === "approve" ? "is-approved" : "is-rejected"}`}>
                         {item.approval.decision === "approve" ? (
                           <>
                             <IconCheck size={12} />
@@ -1187,7 +1178,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 )}
 
                 {/* 消息底部快捷工具栏（纯图标紧凑交互） */}
-                <div className="msg-action-toolbar">
+                <div className="msg-action-toolbar msg-toolbar-surface" role="group" aria-label="消息操作">
                   {copyText && <>
                     <button
                       className="msg-action-btn"
@@ -1290,8 +1281,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             }}>知道了</button>
           </div>}
           {!messages.length && !running && (loadingHistory
-            ? <div className="conversation-empty conversation-loading"><IconSparkles size={25} /><p>正在加载会话历史</p><span>读取完成前不会把会话显示为空。</span></div>
-            : <div className="conversation-empty"><IconSparkles size={25} /><p>开始这个聊天</p><span>在下方输入你的招聘任务。</span></div>)}
+            ? <div className="conversation-empty conversation-loading thread-empty-surface"><IconSparkles size={25} /><p>正在加载会话历史</p><span>读取完成前不会把会话显示为空。</span></div>
+            : <div className="conversation-empty thread-empty-surface"><IconSparkles size={25} /><p>开始这个聊天</p><span>在下方输入你的招聘任务。</span></div>)}
           <div ref={messagesEndRef} />
         </div>
       </div>
@@ -1299,7 +1290,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       {/* 悬浮回到底部按钮（交互规范） */}
       {showScrollBottom && (
         <button
-          className={unseenBelow > 0 ? "scroll-to-bottom-btn has-unseen" : "scroll-to-bottom-btn"}
+          className={unseenBelow > 0 ? "scroll-to-bottom-btn scroll-bottom-surface has-unseen" : "scroll-to-bottom-btn scroll-bottom-surface"}
           type="button"
           title={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
           aria-label={unseenBelow > 0 ? `回到底部（${unseenBelowLabel} 条新消息）` : "回到底部"}
@@ -1313,7 +1304,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
       )}
 
       <div className="thread-composer-wrapper">
-        <div className="thread-composer-inner">
+        <div className="thread-composer-inner composer-dock-notices-surface">
           {!simulateLocal && !archived && <QueuePanel items={queueItems} threadId={threadId} totalItems={queueTotalItems} activeItems={queueActiveItems} truncated={queueTruncated} skills={skills} connected={harnessUp} onRefresh={onRefreshQueue} onReadFull={onReadQueueItem} onUpdateInput={onUpdateQueueItem} onSteer={onSteerQueueItem} steerAvailable={steerAvailable} onRemove={onRemoveQueueItem ?? (async (): Promise<QueueActionOutcome> => ({ status: "skipped", reason: "当前界面未接入队列操作" }))} onRetry={onRetryQueueItem} />}
           {archivedCopy && <div ref={archivedNoticeRef} tabIndex={-1} className="composer-notice archived-notice">
             <span role="status">{archivedCopy.text}</span>

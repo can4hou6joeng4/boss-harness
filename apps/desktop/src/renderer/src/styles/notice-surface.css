@@ -1,0 +1,248 @@
+.model-retry-notice.retry-notice-surface {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-1) 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 35%, var(--cpui-border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-warning) 6%, transparent);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  transition: background-color var(--cpui-motion-normal), border-color var(--cpui-motion-fast);
+}
+
+.model-retry-notice.retry-notice-surface.recovered {
+  border-color: color-mix(in srgb, var(--cpui-success) 35%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-success) 6%, transparent);
+}
+
+.model-retry-notice.retry-notice-surface.failed {
+  border-color: color-mix(in srgb, var(--cpui-danger) 40%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-danger) 6%, transparent);
+}
+
+.model-retry-notice.retry-notice-surface.aborted {
+  border-color: var(--cpui-border);
+  background: transparent;
+}
+
+.retry-notice-surface .model-retry-icon {
+  display: flex;
+  flex: none;
+  padding-top: 2px;
+  color: var(--cpui-warning);
+}
+
+.model-retry-notice.retry-notice-surface.recovered .model-retry-icon {
+  color: var(--cpui-success);
+}
+
+.model-retry-notice.retry-notice-surface.failed .model-retry-icon {
+  color: var(--cpui-danger);
+}
+
+.model-retry-notice.retry-notice-surface.aborted .model-retry-icon {
+  color: var(--cpui-muted);
+}
+
+.retry-notice-surface .model-retry-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--cpui-space-1);
+}
+
+.retry-notice-surface .model-retry-title {
+  color: var(--cpui-foreground);
+  font-weight: 500;
+}
+
+.retry-notice-surface .model-retry-countdown {
+  color: var(--cpui-warning);
+  font-variant-numeric: tabular-nums;
+}
+
+.retry-notice-surface .model-retry-detail {
+  color: var(--cpui-muted);
+}
+
+.retry-notice-surface .model-retry-hint {
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+
+.retry-notice-surface .model-retry-dismiss {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--cpui-control-height-sm);
+  height: var(--cpui-control-height-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.retry-notice-surface .model-retry-dismiss:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.retry-notice-surface .model-retry-dismiss:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.retry-notice-surface .secondary-button {
+  flex: none;
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.retry-notice-surface .secondary-button:hover {
+  border-color: var(--cpui-accent);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.retry-notice-surface .secondary-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.retry-notice-surface .secondary-button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.branch-summary-marker.branch-summary-surface {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-2) 0 var(--cpui-space-3);
+  padding: var(--cpui-space-3);
+  border: 1px dashed color-mix(in srgb, var(--cpui-foreground) 22%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-surface) 55%, transparent);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.branch-summary-surface .branch-summary-icon {
+  display: flex;
+  flex: none;
+  padding-top: 2px;
+  color: var(--cpui-success);
+}
+
+.branch-summary-surface .branch-summary-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.branch-summary-surface .branch-summary-title {
+  color: var(--cpui-foreground);
+  font-weight: 500;
+}
+
+.branch-summary-surface .branch-summary-detail {
+  margin-top: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.branch-summary-surface .branch-summary-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--cpui-control-height-sm);
+  margin-top: var(--cpui-space-2);
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.branch-summary-surface .branch-summary-toggle:hover {
+  border-color: var(--cpui-accent);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.branch-summary-surface .branch-summary-toggle:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.branch-summary-surface .branch-summary-body {
+  margin-top: var(--cpui-space-2);
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-background);
+}
+
+.branch-summary-surface .branch-summary-label {
+  color: var(--cpui-warning);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.branch-summary-surface .branch-summary-text {
+  margin-top: var(--cpui-space-1);
+  max-height: 320px;
+  overflow: auto;
+  color: var(--cpui-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.branch-summary-surface .branch-summary-error {
+  margin-top: var(--cpui-space-1);
+  color: var(--cpui-danger);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .model-retry-notice.retry-notice-surface {
+    padding: var(--cpui-space-2) var(--cpui-space-3);
+  }
+
+  .branch-summary-marker.branch-summary-surface {
+    padding: var(--cpui-space-2) var(--cpui-space-3);
+  }
+
+  .branch-summary-surface .branch-summary-body {
+    padding: var(--cpui-space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-retry-notice.retry-notice-surface,
+  .retry-notice-surface .model-retry-dismiss,
+  .retry-notice-surface .secondary-button,
+  .branch-summary-marker.branch-summary-surface,
+  .branch-summary-surface .branch-summary-toggle {
+    transition-duration: 0.01ms;
+  }
+}

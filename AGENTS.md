@@ -65,3 +65,12 @@
 代码交付授权不等于招聘平台操作授权。对外沟通、投递及批量操作须有明确用户授权；认证、验证码、风控或限流要求停止相关操作。超时或断连后的外部写操作先核对实际结果，不自动重发。
 
 报告区分平台事实、模型判断和用户偏好；分页本页数量不等于全量总数。凭据和私密招聘记录不得进入代码、样例、Issue、PR 或公开日志。安全问题按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## UI Copy & Hierarchy
+- **Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.**
+- Communicate hierarchy through spacing, grouping, alignment, and typographic contrast rather than explanatory prose.
+- **Do not add:**
+  - Generic subtitles under obvious page/section headings (e.g., "Manage your projects below").
+  - Redundant key prefixes when values are self-evident (prefer `Admin` badge over `Role: Admin`).
+  - Restated helper text that repeats the input label or placeholder.
+- **Keep text only when it resolves real ambiguity:** validation constraints, destructive action warnings, unit/currency clarifications, and accessibility attributes (`aria-label`, `sr-only`).

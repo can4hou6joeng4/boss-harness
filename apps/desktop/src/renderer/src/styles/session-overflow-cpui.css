@@ -1,0 +1,41 @@
+.project-sidebar-surface .sidebar-session > .session-overflow {
+  flex: none;
+  width: var(--cpui-control-height-sm);
+  height: var(--cpui-control-height-sm);
+  margin-right: var(--cpui-space-1);
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  opacity: 0;
+  transition: opacity var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.project-sidebar-surface .sidebar-session:hover > .session-overflow {
+  opacity: 1;
+}
+
+.project-sidebar-surface .sidebar-session > .session-overflow:focus-visible {
+  opacity: 1;
+}
+
+.project-sidebar-surface .sidebar-session > .session-overflow[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.project-sidebar-surface .sidebar-session > .session-overflow:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 9%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar-surface .sidebar-session > .session-overflow[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--cpui-foreground) 9%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.project-sidebar-surface .sidebar-session > .session-overflow:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-sidebar-surface .sidebar-session > .session-overflow { transition-duration: 0.01ms; }
+}

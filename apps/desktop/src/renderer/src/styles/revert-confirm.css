@@ -1,0 +1,143 @@
+.revert-confirm-surface.surface-dialog.compact-dialog {
+  width: min(440px, calc(100vw - 28px));
+  max-height: min(90vh, 520px);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.revert-confirm-surface > .surface-heading {
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.revert-confirm-surface > .surface-heading h2 {
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.revert-confirm-surface > .surface-heading > button {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.revert-confirm-surface > .surface-heading > button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.revert-confirm-surface > .surface-heading > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+.revert-confirm-surface .revert-confirm-form {
+  display: grid;
+  align-content: start;
+  gap: var(--cpui-space-4);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--cpui-space-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--cpui-foreground);
+}
+.revert-confirm-surface .revert-confirm-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+}
+.revert-confirm-surface .revert-confirm-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--cpui-control-height-lg);
+  height: var(--cpui-control-height-lg);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 36%, var(--cpui-border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-warning) 10%, var(--cpui-surface));
+  color: var(--cpui-warning);
+}
+.revert-confirm-surface .revert-confirm-summary p {
+  min-width: 0;
+  margin: 0;
+  padding-top: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.revert-confirm-surface .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cpui-space-2);
+  margin-top: var(--cpui-space-1);
+  padding-top: var(--cpui-space-4);
+  border-top: 1px solid var(--cpui-border);
+}
+.revert-confirm-surface .dialog-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cpui-control-height-md);
+  padding: 0 var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.revert-confirm-surface .dialog-actions button.secondary-button {
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+}
+.revert-confirm-surface .dialog-actions button.secondary-button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-background));
+}
+.revert-confirm-surface .dialog-actions button.solid-button {
+  border-color: transparent;
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+}
+.revert-confirm-surface .dialog-actions button.solid-button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-accent) 88%, var(--cpui-background));
+}
+.revert-confirm-surface .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+@media (max-width: 640px) {
+  .revert-confirm-surface.surface-dialog.compact-dialog {
+    width: min(100%, calc(100vw - 16px));
+    max-height: min(92vh, calc(100dvh - 28px));
+  }
+  .revert-confirm-surface > .surface-heading {
+    padding: var(--cpui-space-3);
+  }
+  .revert-confirm-surface .revert-confirm-form {
+    gap: var(--cpui-space-3);
+    padding: var(--cpui-space-4);
+  }
+  .revert-confirm-surface .dialog-actions {
+    justify-content: stretch;
+  }
+  .revert-confirm-surface .dialog-actions button {
+    flex: 1 1 120px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .revert-confirm-surface > .surface-heading > button {
+    transition-duration: 0.01ms;
+  }
+  .revert-confirm-surface .dialog-actions button {
+    transition-duration: 0.01ms;
+  }
+}

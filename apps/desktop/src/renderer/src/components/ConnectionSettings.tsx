@@ -17,6 +17,7 @@ import { modelServiceDescription } from "../data/connectionReport";
 import { useClipboardCopy } from "../data/clipboardCopy";
 import { loginActive, loginSettled, platformLoginStatusOf } from "../data/platformLoginState";
 import { formatIsoClock, formatLocalClock } from "../data/timeFormat";
+import "../styles/connection.css";
 
 /** 应用内模型配置的线路选项；inherit 表示沿用启动环境。 */
 const MODEL_PROVIDERS: ReadonlyArray<{ value: ModelProviderChoice; label: string }> = [
@@ -540,7 +541,7 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
   };
   const canReconnect = !harnessUp && Boolean(window.boss) && connection?.state === "disconnected";
   const badge = <span className={`settings-badge${harnessUp ? " is-connected" : ""}`}><span className="settings-status-dot" />{harnessUp ? "运行中" : "未连接"}</span>;
-  return <>
+  return <div className="connection-surface">
     <div className={`settings-row${notice ? " connection-check-row" : ""}`}><div className="settings-row-copy"><div className="settings-row-title">招聘 Harness</div><p className="settings-row-description">当前桌面进程提供的本机运行状态</p>
       {notice && <div className="connection-startup" role="status">
         <p className="connection-startup-headline">{notice.headline}</p>
@@ -672,5 +673,5 @@ export function ConnectionSettings({ harnessUp, onLogin, runningThreadCount = 0,
       </div>
     </div>
     <div className="settings-note"><div><h3>连接检查</h3><p>“测试模型”会向当前供应商发送一条小请求，可能产生费用。“验证账号”只读取登录账号信息，不发送消息。</p><p>检查结果仅代表标注时间的响应。新建会话默认只读，重启与分支继续保留此限制。</p><p>更改模型配置并保存后，点「重启内核」生效。配置方式见 <code>docs/USER_GUIDE.md</code> 的「模型配置来源」。</p></div></div>
-  </>;
+  </div>;
 }

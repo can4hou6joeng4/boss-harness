@@ -5,6 +5,7 @@ import { harnessErrorText, readWorkspaceInstructions } from "../data/harnessBrid
 import { workspaceInstructionBytesOf, workspaceInstructionDigestOf, workspaceInstructionStatusOf } from "../data/workspaceInstructions";
 import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 import { WorkspaceInstructionsEditor } from "./WorkspaceInstructionsEditor";
+import "../styles/workspace-instructions.css";
 
 export interface WorkspaceInstructionsSectionProps {
   /** 内核声明 workspaceInstructionsEdit 时才提供状态与编辑入口。 */
@@ -76,7 +77,7 @@ export function WorkspaceInstructionsSection(props: WorkspaceInstructionsSection
     if (!shouldFocusInstructionsEntry(button !== null, active === null || active === document.body, onTrigger)) return;
     button?.focus();
   }, [editing, reading, props.editable, props.connected]);
-  return <section aria-labelledby="workspace-instructions-heading" ref={sectionRef}>
+  return <section className="workspace-instructions-section" aria-labelledby="workspace-instructions-heading" ref={sectionRef}>
     <div className="page-section-head">
       <h2 className="page-section-title" id="workspace-instructions-heading">工作区常驻说明</h2>
       {props.editable && !editing && <button type="button" className="subtle-button" data-instructions-edit onClick={() => setEditing(true)} disabled={!props.connected || reading}>{info ? "编辑工作区说明…" : "添加工作区说明…"}</button>}

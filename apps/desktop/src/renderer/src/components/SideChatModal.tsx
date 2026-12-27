@@ -7,6 +7,7 @@ import { attemptCurrent, createAttemptToken, invalidateAttempts, startAttempt } 
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import { shouldFocusSideChatComposer } from "../data/sideChatSendFocus";
 import { IconClose, IconSend, IconChat } from "./Icons";
+import "../styles/sidechat.css";
 
 export interface SideChatModalProps {
   isOpen: boolean;
@@ -125,15 +126,15 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
       : "提问会新建一个会话并立即发送，当前会话不受影响；回复在新会话中查看。";
 
   return (
-    <div className="sidechat-floating-window" role="dialog" aria-label={live ? "快速提问" : "快速提问 · 示例"}
+    <div className="sidechat-floating-window sidechat-surface" role="dialog" aria-label={live ? "快速提问" : "快速提问 · 示例"}
       onKeyDown={event => {
         // 取消输入法候选词的 Esc 不能关闭浮窗，也不能作废正在等待的提交回执。
         if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") { event.stopPropagation(); onClose(); }
       }}>
-      <div className="sidechat-header">
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <IconChat size={14} style={{ color: "var(--accent-color)" }} />
+      <div className="sidechat-header sidechat-header-surface">
+        <div className="sidechat-header-content">
+          <IconChat size={14} className="sidechat-header-icon" />
           <span>{live ? "快速提问" : "快速提问 · 示例"}</span>
         </div>
         <button className="titlebar-btn" onClick={onClose} title={`关闭 (${currentShortcutLabel("⌘;")})`} aria-label="关闭快速提问">
@@ -141,21 +142,12 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
         </button>
       </div>
 
-      <div className="sidechat-messages">
+      <div className="sidechat-messages sidechat-messages-surface">
         <p className="sidechat-note" role="note">{hint}</p>
         {messages.map((m) => (
           <div
             key={m.id}
-            style={{
-              alignSelf: m.role === "user" ? "flex-end" : "flex-start",
-              maxWidth: "85%",
-              background: m.role === "user" ? "var(--user-bubble-bg)" : "rgba(255, 255, 255, 0.05)",
-              border: `1px solid ${m.role === "user" ? "var(--user-bubble-border)" : "var(--border-color)"}`,
-              padding: "8px 12px",
-              borderRadius: 8,
-              fontSize: 12,
-              lineHeight: 1.5,
-            }}
+            className={`sidechat-message sidechat-message-${m.role}`}
           >
             {m.text}
           </div>
@@ -165,7 +157,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
         {blocked ? <p className="sidechat-notice" role="status">连接本地内核后才能提问。</p> : null}
       </div>
 
-      <div className="sidechat-composer">
+      <div className="sidechat-composer sidechat-composer-surface">
         <input
           ref={inputRef} aria-label="快速提问输入"
           placeholder={live ? "输入问题，发送后在新会话查看回复…" : "试试临时提问…"}
@@ -179,8 +171,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
           }}
         />
         <button
-          className="send-arrow-btn"
-          style={{ width: 28, height: 28 }}
+          className="send-arrow-btn sidechat-send-button"
           onClick={() => { void handleSend(); }}
           disabled={!canSubmit}
           data-side-chat-send

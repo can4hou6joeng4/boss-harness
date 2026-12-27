@@ -12,7 +12,8 @@ import { sessionUpdatedAt } from "../data/sessionOrder";
 import { booleanRecord } from "../data/preferenceShapes";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import { clearSidebarNotice, EMPTY_SIDEBAR_NOTICE, nextSidebarNotice, SIDEBAR_NOTICE_TIMEOUT_MS, type SidebarNotice } from "../data/sidebarNotice";
-import "../styles/sidebar-menus.css";
+import "../styles/sidebar-menu-cpui.css";
+import "../styles/session-overflow-cpui.css";
 
 export interface SidebarPreferences { grouping: "project" | "list"; sort: "updated" | "name"; showRecent: boolean; showHidden: boolean; /** 显示独立「已归档」分组；关闭时归档会话完全不出现在侧栏。 */ showArchived: boolean; }
 interface Props {
@@ -221,7 +222,7 @@ export function ProjectSidebar(props: Props) {
     </div>;
   };
   const approvalTitle = approvalBellLabel(props.pendingApprovals ?? 0, props.pendingApprovalsTruncated === true, props.approvalReadFailed === true);
-  return <aside ref={sidebarRef} className={"project-sidebar" + (props.isOpen ? "" : " is-collapsed")} aria-label="项目与聊天" aria-hidden={!props.isOpen} onContextMenu={event => rightClick("preferences", event)}>
+  return <aside ref={sidebarRef} className={"project-sidebar project-sidebar-surface" + (props.isOpen ? "" : " is-collapsed")} aria-label="项目与聊天" aria-hidden={!props.isOpen} onContextMenu={event => rightClick("preferences", event)}>
     <div className="project-sidebar-header">
       <div className="popover-anchor">
         <button className="workspace-brand" onClick={() => toggle("brand")} aria-haspopup="menu" aria-expanded={context?.key === "brand"}>BOSS Harness<IconChevronDown size={12} /></button>

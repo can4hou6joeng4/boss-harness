@@ -6,6 +6,7 @@ import { useClipboardCopy } from "../data/clipboardCopy";
 import { harnessErrorText } from "../data/harnessBridge";
 import { shouldFocusToolPage } from "../data/toolPageFocus";
 import { shouldFocusToolCopy } from "../data/toolCopyFocus";
+import "../styles/tool-result-details.css";
 
 /** 分段读取的触发按钮；回执按它定位并交回焦点。 */
 type PageTrigger = "first" | "prev" | "next";
@@ -15,7 +16,7 @@ const number = formatCount;
 
 export function ToolResultDetails({ output, resultRef }: { output?: string; resultRef?: ToolResultReference }) {
   if (resultRef) return <ChunkedResult key={`${resultRef.threadId}:${resultRef.itemId}:${resultRef.sha256}`} reference={resultRef} />;
-  return output ? <details className="tool-source-output"><summary>查看结构化结果</summary><pre>{output}</pre></details> : null;
+  return output ? <details className="tool-source-output tool-result-details"><summary>查看结构化结果</summary><pre>{output}</pre></details> : null;
 }
 
 function ChunkedResult({ reference }: { reference: ToolResultReference }) {
@@ -146,7 +147,7 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
     setCopyNote("已取消整体复制，未写入剪贴板。");
   }
 
-  return <details className="tool-source-output tool-result-segments">
+  return <details className="tool-source-output tool-result-segments tool-result-details">
     <summary>查看完整结构化结果（分段）</summary>
     <p>共 {number(reference.characterLength)} 字符，按需读取。每次最多显示 16,384 字符。</p>
     <div className="tool-result-controls" ref={controlsRef}>
@@ -159,7 +160,7 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
     <div role="status">{loading ? "正在读取…" : chunk ? `字符 ${number(chunk.offset + 1)}–${number(end)} / ${number(reference.characterLength)}${chunk.nextCursor ? "" : " · 已到末尾"}` : "点击读取第一段查看内容"}</div>
     {copying && copyProgress && <div role="status">正在读取 {number(copyProgress.loaded)} / {number(copyProgress.total)} 字符…</div>}
     {copyNote && <div role="status">{copyNote}</div>}
-    {copyFeedback && <div role="status" style={{ fontSize: 11, color: copyFeedback.ok ? "var(--accent-green)" : "var(--text-muted)" }}>{copyFeedback.ok ? `已复制 ${number(reference.characterLength)} 字符` : `复制失败：${copyFeedback.reason}`}</div>}
+    {copyFeedback && <div role="status" className={`tool-result-copy-feedback${copyFeedback.ok ? " is-success" : ""}`}>{copyFeedback.ok ? `已复制 ${number(reference.characterLength)} 字符` : `复制失败：${copyFeedback.reason}`}</div>}
     {copyTooLarge && <p className="tool-result-note">{validLength ? `结果超过整体复制上限（${number(MAX_WHOLE_RESULT_CHARS)} 字符），请分段查看。` : "结果引用无效，请分段查看。"}</p>}
     {error && <p role="alert">{error}</p>}
     {chunk && <pre>{chunk.text}</pre>}

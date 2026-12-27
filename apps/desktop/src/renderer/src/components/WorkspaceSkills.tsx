@@ -13,6 +13,7 @@ import { shouldFocusCreatedSkill } from "../data/skillFocusAfterCreate";
 import { shouldFocusSavedSkill } from "../data/skillFocusAfterSave";
 import { shouldFocusReloadedSkill } from "../data/skillFocusAfterReload";
 import { shouldFocusRefreshedSkill } from "../data/skillFocusAfterRefresh";
+import "../styles/workspace-skills.css";
 
 export interface WorkspaceSkillsProps {
   skills: SkillDescriptor[];
@@ -262,7 +263,7 @@ export function WorkspaceSkills(props: WorkspaceSkillsProps) {
       .finally(() => { if (active) setDetailLoading(false); });
     return () => { active = false; };
   }, [selectedId, props.readable, reload, selectedDigest, selectedOrigin, props.mutationRevision]);
-  return <section aria-labelledby="workspace-skills-heading" ref={sectionRef}>
+  return <section className="workspace-skills-surface" aria-labelledby="workspace-skills-heading" ref={sectionRef}>
     <div className="page-section-head">
       <h2 className="page-section-title" id="workspace-skills-heading">技能 <span>{props.skills.length || (props.state === "ready" || props.state === "empty" ? 0 : "—")}{props.skillsTruncated ? "+" : ""}</span></h2>
       <span className="workspace-skill-tools">

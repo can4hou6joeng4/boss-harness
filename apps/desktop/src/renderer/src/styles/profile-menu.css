@@ -1,0 +1,118 @@
+.ui-popover.ui-popover-portal.profile-menu.profile-menu-surface[data-popover] {
+  width: 252px;
+  max-width: calc(100vw - var(--cpui-space-5));
+  padding: var(--cpui-space-1);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+
+.ui-popover.profile-menu.profile-menu-surface[data-popover] > button {
+  gap: var(--cpui-space-2);
+  min-height: var(--cpui-control-height-md);
+  padding: var(--cpui-space-2);
+  border-radius: var(--radius-md);
+  color: var(--cpui-muted);
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.ui-popover.profile-menu.profile-menu-surface[data-popover] > button:hover,
+.ui-popover.profile-menu.profile-menu-surface[data-popover] > button:focus-visible {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.ui-popover.profile-menu.profile-menu-surface[data-popover] > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
+}
+
+.ui-popover.profile-menu.profile-menu-surface[data-popover] > button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.ui-popover.profile-menu.profile-menu-surface[data-popover] > button[aria-checked="true"] {
+  color: var(--cpui-foreground);
+}
+
+.profile-menu-surface .profile-menu-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-2) var(--cpui-space-3);
+}
+
+.profile-menu-surface .profile-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--cpui-control-height-md);
+  height: var(--cpui-control-height-md);
+  border-radius: var(--radius-full);
+  background: var(--cpui-success);
+  color: var(--cpui-background);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.profile-menu-surface .profile-menu-identity strong {
+  display: block;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.profile-menu-surface .profile-menu-identity small {
+  display: block;
+  margin-top: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+.profile-menu-surface .menu-text-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cpui-space-4);
+  height: var(--cpui-space-4);
+  font-size: 15px;
+}
+
+.profile-menu-surface > .menu-back {
+  color: var(--cpui-muted);
+  font-weight: 500;
+}
+
+.profile-menu-surface > .menu-back:hover,
+.profile-menu-surface > .menu-back:focus-visible {
+  color: var(--cpui-foreground);
+}
+
+.profile-menu-surface .menu-divider {
+  height: 1px;
+  margin: var(--cpui-space-1);
+  background: var(--cpui-border);
+}
+
+.profile-menu-surface .menu-shortcut {
+  margin-left: auto;
+  padding-left: var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+.profile-menu-surface .menu-check {
+  margin-left: auto;
+}
+
+.profile-menu-surface > button[aria-checked="true"] .menu-check {
+  color: var(--cpui-success);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-popover.profile-menu.profile-menu-surface[data-popover] > button {
+    transition-duration: 0.01ms;
+  }
+}
+

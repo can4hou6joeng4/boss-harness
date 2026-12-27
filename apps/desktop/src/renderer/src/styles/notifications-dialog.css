@@ -1,0 +1,189 @@
+.notifications-surface {
+  width: min(560px, 94vw);
+  max-width: 100%;
+  color: var(--cpui-foreground);
+}
+.notifications-surface .notification-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cpui-space-4);
+  padding: var(--cpui-space-6) var(--cpui-space-5) var(--cpui-space-6);
+  color: var(--cpui-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.notifications-surface .notification-empty h3 {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 15px;
+  font-weight: 500;
+}
+.notifications-surface .notification-empty p {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.notifications-surface .notification-empty > span {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  margin-top: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.notifications-surface .notification-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-5) var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.notifications-surface .notification-toolbar > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notifications-surface .notification-toolbar .secondary-button {
+  flex: none;
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 11px;
+}
+.notifications-surface .notification-refresh-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+  margin: var(--cpui-space-2) var(--cpui-space-5) 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-warning) 8%, transparent);
+  color: var(--cpui-warning);
+  font-size: 11px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.notifications-surface .notification-refresh-stale > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notifications-surface .notification-refresh-stale .secondary-button {
+  flex: none;
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 11px;
+}
+.notifications-surface .notification-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-3);
+  max-height: 46vh;
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3) var(--cpui-space-4);
+  overflow-y: auto;
+  list-style: none;
+}
+.notifications-surface .notification-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  min-width: 0;
+}
+.notifications-surface .notification-group-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+  padding: 0 var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.notifications-surface .notification-group-thread {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notifications-surface .notification-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.notifications-surface .notification-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  width: 100%;
+  min-width: 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--cpui-muted);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.notifications-surface .notification-row:hover:not(:disabled) {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.notifications-surface .notification-row:disabled {
+  cursor: default;
+  opacity: .65;
+}
+.notifications-surface .notification-row:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.notifications-surface .notification-row-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+  font-size: 12px;
+}
+.notifications-surface .notification-row-heading strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cpui-foreground);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notifications-surface .notification-remaining {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.notifications-surface .notification-row-summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .notifications-surface { max-width: calc(100vw - 24px); }
+  .notifications-surface .notification-toolbar { align-items: flex-start; flex-wrap: wrap; }
+  .notifications-surface .notification-refresh-stale { align-items: flex-start; flex-wrap: wrap; }
+  .notifications-surface .notification-row-heading { flex-wrap: wrap; }
+  .notifications-surface .notification-row-summary { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notifications-surface .notification-row { transition-duration: 0.01ms; }
+}

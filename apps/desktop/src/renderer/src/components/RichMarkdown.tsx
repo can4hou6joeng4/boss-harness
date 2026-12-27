@@ -2,6 +2,7 @@ import React from "react";
 import { useClipboardCopy } from "../data/clipboardCopy";
 import { splitMarkdownBlocks } from "../data/markdownBlocks";
 import { IconCopy, IconCheck, IconExternalLink } from "./Icons";
+import "../styles/markdown-surface.css";
 
 interface RichMarkdownProps {
   content: string;
@@ -158,7 +159,7 @@ export const RichMarkdown: React.FC<RichMarkdownProps> = ({ content }) => {  con
       } else {
         // 粗体 **bold**
         elements.push(
-          <strong key={token.index} style={{ fontWeight: 600, color: "var(--text-main)" }}>
+          <strong key={token.index} className="chat-inline-strong">
             {token.text}
           </strong>
         );
@@ -176,7 +177,7 @@ export const RichMarkdown: React.FC<RichMarkdownProps> = ({ content }) => {  con
   };
 
   return (
-    <div className="agent-markdown">
+    <div className="agent-markdown agent-markdown-surface">
       {parts.map((part, pIdx) => {
         if (part.type === "code") {
           return (
@@ -191,13 +192,13 @@ export const RichMarkdown: React.FC<RichMarkdownProps> = ({ content }) => {  con
                 >
                   {feedback?.key === String(pIdx) && feedback.ok ? (
                     <>
-                      <IconCheck size={11} style={{ color: "var(--accent-green)" }} />
-                      <span style={{ color: "var(--accent-green)" }}>已复制</span>
+                      <IconCheck size={11} className="code-block-feedback-icon code-block-feedback-success" />
+                      <span className="code-block-feedback-success">已复制</span>
                     </>
                   ) : feedback?.key === String(pIdx) ? (
                     <>
-                      <IconCopy size={11} style={{ color: "var(--text-muted)" }} />
-                      <span style={{ color: "var(--text-muted)" }}>复制失败</span>
+                      <IconCopy size={11} className="code-block-feedback-icon code-block-feedback-muted" />
+                      <span className="code-block-feedback-muted">复制失败</span>
                     </>
                   ) : (
                     <>
@@ -220,7 +221,7 @@ export const RichMarkdown: React.FC<RichMarkdownProps> = ({ content }) => {  con
           <React.Fragment key={pIdx}>
             {lines.map((line, lIdx) => {
               const trimmed = line.trim();
-              if (!trimmed) return <div key={lIdx} style={{ height: 6 }} />;
+              if (!trimmed) return <div key={lIdx} className="chat-markdown-spacer" />;
 
               // 引用块
               if (trimmed.startsWith("> ")) {

@@ -1,0 +1,29 @@
+.tool-timing-surface {
+  margin-left: auto;
+  color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: color var(--cpui-motion-fast);
+}
+
+.tool-timing-surface + .tool-outcome-badge {
+  margin-left: 0;
+}
+
+@media (max-width: 640px) {
+  .tool-timing-surface {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-timing-surface {
+    transition-duration: 0.01ms;
+  }
+}

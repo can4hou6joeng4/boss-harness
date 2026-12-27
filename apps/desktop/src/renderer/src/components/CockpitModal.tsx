@@ -34,6 +34,7 @@ import {
   type CockpitQueue,
   type CockpitTool,
 } from "../data/cockpitData";
+import "../styles/cockpit.css";
 
 export interface CockpitModalProps {
   isOpen: boolean;
@@ -325,7 +326,7 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
   const elapsedSeconds = updatedAt === null ? 0 : Math.max(0, (now - updatedAt) / 1000);
 
   return (
-    <ModalSurface title="运行状态" onClose={onClose} className="cockpit-dialog">
+    <ModalSurface title="运行状态" onClose={onClose} className="cockpit-dialog cockpit-surface">
       <div className="cockpit-toolbar" ref={toolbarRef}>
         <div className="cockpit-tabs-row" role="tablist" aria-label="运行状态分区" onKeyDown={onTabKeyDown}>
           {TABS.map((tab, index) => (

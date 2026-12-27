@@ -9,6 +9,7 @@ import { shouldFocusBranchRefresh } from "../data/branchRefreshFocus";
 import { shouldFocusBranchSwitch } from "../data/branchSwitchFocus";
 import { useInlineConfirmFocus } from "../data/useInlineConfirmFocus";
 import type { ThreadBranchEndpoint } from "@boss-harness/protocol";
+import "../styles/branch-dialog.css";
 
 type Target = BranchTarget;
 
@@ -104,7 +105,7 @@ export function BranchDialog({ isOpen, onClose, state, support, owner, messages,
     const ok = await onSwitch(target.turnId, summarize && !summaryBlocked);
     if (ok) { switchFocus.current = null; onClose(); }
   };
-  return <ModalSurface title="会话分支" onClose={onClose} className="rewind-dialog branch-dialog" closeDisabled={state.switching}>
+  return <ModalSurface title="会话分支" onClose={onClose} className="rewind-dialog branch-dialog branch-dialog-surface" closeDisabled={state.switching}>
     <div className="dialog-form" ref={rootRef}>
       <div className="context-panel-owner" data-branch-owner={owner.threadId}><strong>{owner.title || "当前会话"}</strong><code>{owner.threadId}</code></div>
       <p className="context-panel-note">分支目标在打开此窗口时确定；即使其他会话的通知切换了背景会话，这里仍从上面这条会话切换位置或重新开始。</p>

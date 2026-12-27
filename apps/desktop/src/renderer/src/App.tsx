@@ -42,6 +42,7 @@ import { stopFailureNotice, stopFailureRecheckNotice, stopMissingNotice, stopMis
 import { sessionErrorNoticeOf } from "./data/sessionErrorNotice";
 import { sessionStartNotice, type SessionStartOutcome } from "./data/sessionStart";
 import { connectionNotice, connectionViewOf, mergeConnectionView, type ConnectionView } from "./data/connectionNotice";
+import "./styles/app-toast.css";
 import { HarnessReplica } from "./data/harnessReplica";
 import { patchQueuePage, queuePageOfSnapshot, queueSubmissionLookup, type QueuePage } from "./data/queueMapping";
 import { patchQueueBadge, queueBadgeOf } from "./data/queueBadge";
@@ -1417,7 +1418,7 @@ export function App(): JSX.Element {
       onOpenUsage={usageSupported && contextThreadId && !preview ? openUsage : undefined}
       onOpenExport={exportSupported && contextThreadId && !preview ? () => setExportTarget({ threadId: contextThreadId, title: activeSession?.title ?? "" }) : undefined}
       onOpenShortcuts={() => setIsShortcutsOpen(true)} onReviewDiff={() => { setDiffThreadId(activeSession?.id ?? null); setIsDiffModalOpen(true); }} onRevertDiff={() => setIsRevertModalOpen(true)} />
-    {error && <div className="app-toast" role="alert"><span>{error}</span>{!harnessUp && window.boss && <button onClick={() => { void reconnectHarness().then(status => {
+    {error && <div className="app-toast app-toast-surface" role="alert"><span>{error}</span>{!harnessUp && window.boss && <button onClick={() => { void reconnectHarness().then(status => {
       // 重连结果以主进程返回的连接状态为准：仍未就绪时给出启动失败原因与本地自检结论，
       // 与连接状态通知使用同一套文案，不会互相覆盖成不同说法。
       showError(status.running ? "" : noticeFromStatus(connectionRef, status)

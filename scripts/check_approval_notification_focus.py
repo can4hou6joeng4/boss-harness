@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/approvalNotificationFocus.ts"
 PANEL = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
-STYLE = "apps/desktop/src/renderer/src/styles/app.css"
+STYLE = "apps/desktop/src/renderer/src/styles/approval-card.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 DATA_FRAGMENTS = (
@@ -39,7 +39,7 @@ PANEL_FRAGMENTS = (
     "const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;",
     "if (shouldFocusApprovalCard(card !== null, active) && card) card.focus({ preventScroll: true });",
     "}, [focusMessageId, focusRevealTool, focusOffBranch, focusApproval, messages, loadingHistory, onFocusMessage]);",
-    '<div className="approval-card" tabIndex={-1}>',
+    '<div className="approval-card approval-card-surface" tabIndex={-1}>',
 )
 
 SHELL_FRAGMENTS = (
@@ -52,8 +52,8 @@ SHELL_FRAGMENTS = (
 )
 
 STYLE_FRAGMENTS = (
-    ".approval-card:focus-visible {",
-    "outline: 2px solid var(--accent-cyan);",
+    ".approval-card-surface:focus-visible {",
+    "outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);",
 )
 
 NODE_SCRIPT = r"""
@@ -150,7 +150,7 @@ def _check_reverse() -> None:
         "focusApproval: true" not in shell or "approvalFocus.threadId" not in shell,
         "系统通知的审批定位同样必须请求焦点接管",
     )
-    style_rule = _read(STYLE).split(".approval-card:focus-visible {", 1)
+    style_rule = _read(STYLE).split(".approval-card-surface:focus-visible {", 1)
     _reject(len(style_rule) != 2 or "outline" not in style_rule[1][:120], "审批卡缺少键盘焦点描边")
 
 

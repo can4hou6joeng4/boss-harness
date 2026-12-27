@@ -1,0 +1,147 @@
+/* CPUI-inspired presentation for the preview-only rewind surface. */
+.rewind-overlay-surface {
+  width: min(560px, 94vw);
+  max-width: 100%;
+}
+.rewind-overlay-surface .rewind-overlay-form {
+  min-width: 0;
+  color: var(--cpui-foreground);
+}
+.rewind-overlay-surface .context-panel-owner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+.rewind-overlay-surface .context-panel-owner strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rewind-overlay-surface .context-panel-owner code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.rewind-overlay-surface .context-panel-note {
+  min-width: 0;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.rewind-overlay-surface .rewind-overlay-form > p {
+  min-width: 0;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.rewind-overlay-surface .rewind-points-surface {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  max-height: 42vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rewind-overlay-surface .rewind-point {
+  display: flex;
+  flex-direction: row;
+  gap: var(--cpui-space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+.rewind-overlay-surface .rewind-point.selected {
+  border-color: var(--cpui-focus-ring-color);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+.rewind-overlay-surface .rewind-point input {
+  flex: none;
+}
+.rewind-overlay-surface .rewind-point input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.rewind-overlay-surface .rewind-point span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  min-width: 0;
+}
+.rewind-overlay-surface .rewind-point strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rewind-overlay-surface .rewind-point small {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.rewind-overlay-surface .rewind-overlay-empty {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.rewind-overlay-surface .dialog-actions {
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+}
+.rewind-overlay-surface .dialog-actions button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 12px;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.rewind-overlay-surface .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.rewind-overlay-surface .dialog-actions button:disabled {
+  cursor: default;
+  opacity: .45;
+}
+@media (max-width: 640px) {
+  .rewind-overlay-surface {
+    width: min(100%, calc(100vw - var(--cpui-space-6)));
+  }
+  .rewind-overlay-surface .rewind-overlay-form {
+    gap: var(--cpui-space-3);
+  }
+  .rewind-overlay-surface .rewind-points-surface {
+    max-height: 32vh;
+  }
+  .rewind-overlay-surface .dialog-actions {
+    justify-content: stretch;
+  }
+  .rewind-overlay-surface .dialog-actions button {
+    flex: 1 1 140px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rewind-overlay-surface .rewind-point {
+    transition-duration: 0.01ms;
+  }
+  .rewind-overlay-surface .dialog-actions button {
+    transition-duration: 0.01ms;
+  }
+}

@@ -1,0 +1,258 @@
+.usage-dialog-surface.surface-dialog.usage-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: hidden;
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-xl);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.usage-dialog-surface > .surface-heading {
+  flex: none;
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 88%, transparent);
+}
+.usage-dialog-surface > .surface-heading h2 {
+  color: var(--cpui-foreground);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.usage-dialog-surface > .surface-heading > button {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.usage-dialog-surface > .surface-heading > button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.usage-dialog-surface > .surface-heading > button:focus-visible {
+  border-color: var(--cpui-ring);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.usage-dialog-surface .context-panel-body {
+  min-width: 0;
+  padding: var(--cpui-space-3) var(--cpui-space-5) var(--cpui-space-6);
+  background: color-mix(in srgb, var(--cpui-surface) 86%, transparent);
+  color: var(--cpui-foreground);
+}
+.usage-dialog-surface .context-panel-owner {
+  gap: var(--cpui-space-1);
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-background) 58%, transparent);
+}
+.usage-dialog-surface .context-panel-owner strong {
+  color: var(--cpui-foreground);
+  font-weight: 600;
+}
+.usage-dialog-surface .context-panel-owner code {
+  color: var(--cpui-muted);
+}
+.usage-dialog-surface .context-panel-source {
+  margin: var(--cpui-space-2) 0 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-left: 2px solid var(--cpui-ring);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in srgb, var(--cpui-ring) 7%, transparent);
+  color: var(--cpui-muted);
+  line-height: 1.6;
+}
+.usage-dialog-surface .usage-toolbar {
+  flex-wrap: wrap;
+  margin: var(--cpui-space-4) 0 var(--cpui-space-3);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-surface) 90%, var(--cpui-background));
+}
+.usage-dialog-surface .usage-view {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-1);
+  min-width: 0;
+}
+.usage-dialog-surface .usage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+}
+.usage-dialog-surface .usage-toolbar .secondary-button {
+  min-height: var(--cpui-control-height-md);
+  padding: 0 var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.usage-dialog-surface .usage-toolbar .secondary-button:hover:not(:disabled) {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.usage-dialog-surface .usage-view .secondary-button.active {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-ring) 14%, transparent);
+  color: var(--cpui-foreground);
+}
+.usage-dialog-surface .usage-toolbar .secondary-button:focus-visible {
+  border-color: var(--cpui-ring);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.usage-dialog-surface .usage-toolbar .secondary-button:disabled {
+  cursor: default;
+  opacity: .5;
+}
+.usage-dialog-surface .usage-copy-feedback {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.usage-dialog-surface .context-panel-warning {
+  margin: var(--cpui-space-3) 0 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 36%, var(--cpui-border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-warning) 8%, transparent);
+  color: var(--cpui-foreground);
+  line-height: 1.6;
+}
+.usage-dialog-surface .context-panel-section {
+  min-width: 0;
+  margin-top: var(--cpui-space-5);
+  padding-top: var(--cpui-space-4);
+  border-top: 1px solid var(--cpui-border);
+}
+.usage-dialog-surface .context-panel-section h3 {
+  margin: 0 0 var(--cpui-space-3);
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.usage-dialog-surface .usage-facts {
+  grid-template-columns: 88px minmax(0, 1fr);
+  margin: 0 0 var(--cpui-space-3);
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-surface) 62%, var(--cpui-background));
+}
+.usage-dialog-surface .usage-facts dd {
+  min-width: 0;
+  color: var(--cpui-foreground);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.usage-dialog-surface .usage-count {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.usage-dialog-surface .usage-active-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--cpui-space-2);
+  padding: 0 var(--cpui-space-2);
+  border: 1px solid color-mix(in srgb, var(--cpui-ring) 52%, var(--cpui-border));
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--cpui-ring) 10%, transparent);
+  color: var(--cpui-ring);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.usage-dialog-surface .usage-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-background) 36%, transparent);
+}
+.usage-dialog-surface .usage-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-dialog-surface .usage-table th {
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 76%, transparent);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.usage-dialog-surface .usage-table td {
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-foreground);
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.usage-dialog-surface .usage-table th:nth-child(-n+2) {
+  text-align: left;
+}
+.usage-dialog-surface .usage-table td:nth-child(-n+2) {
+  text-align: left;
+}
+.usage-dialog-surface .usage-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.usage-dialog-surface .usage-table td small {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--cpui-muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  .usage-dialog-surface.surface-dialog.usage-dialog {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+  .usage-dialog-surface > .surface-heading {
+    padding: var(--cpui-space-3) var(--cpui-space-4);
+  }
+  .usage-dialog-surface .context-panel-body {
+    padding: var(--cpui-space-2) var(--cpui-space-4) var(--cpui-space-5);
+  }
+  .usage-dialog-surface .usage-toolbar {
+    align-items: flex-start;
+  }
+  .usage-dialog-surface .usage-facts {
+    grid-template-columns: 74px minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-dialog-surface > .surface-heading > button {
+    transition-duration: 0.01ms;
+  }
+  .usage-dialog-surface .usage-toolbar .secondary-button {
+    transition-duration: 0.01ms;
+  }
+}

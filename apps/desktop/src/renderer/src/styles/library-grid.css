@@ -1,0 +1,135 @@
+.library-grid-surface.library-grid > button {
+  border: 1px solid var(--cpui-border);
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-xl);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
+}
+
+.library-grid-surface.library-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cpui-space-3);
+}
+
+.library-grid-surface.library-grid > button {
+  overflow: hidden;
+  padding: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-grid-surface.library-grid > button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-ring) 6%, var(--cpui-surface));
+  transform: translateY(-1px);
+}
+
+.library-grid-surface.library-grid > button:focus-visible,
+.library-grid-surface.library-source-list > li:focus-within {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.library-grid-surface.library-grid > button .library-file-preview {
+  height: 115px;
+  border-radius: var(--radius-md);
+  margin-bottom: 17px;
+  background: color-mix(in srgb, var(--cpui-background) 72%, var(--cpui-surface));
+  color: var(--cpui-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.library-grid-surface.library-grid > button .library-file-preview > span {
+  font: 9px var(--font-mono);
+}
+
+.library-grid-surface.library-grid > button strong {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.library-grid-surface.library-grid > button small,
+.library-grid-surface.library-source-list > li small {
+  color: var(--cpui-muted);
+}
+
+.library-grid-surface.library-grid > button small {
+  display: block;
+  margin-top: 5px;
+  font-size: 10px;
+}
+
+.library-grid-surface.library-source-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.library-grid-surface.library-source-list > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.library-grid-surface.library-source-list > li:focus-within {
+  border-color: var(--cpui-ring);
+}
+
+.library-grid-surface.library-source-list > li > span {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.library-grid-surface.library-source-list > li code {
+  overflow: hidden;
+  color: var(--cpui-foreground);
+  font: 11px var(--font-mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.library-grid-surface.library-source-list > li small {
+  font-size: 10px;
+}
+
+.library-grid-surface.library-source-list > li .library-copy-note {
+  color: var(--cpui-success);
+  font-size: 11px;
+  font-style: normal;
+}
+
+@media (max-width: 699px) {
+  .library-grid-surface.library-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-grid-surface.library-grid > button,
+  .library-grid-surface.library-source-list > li {
+    transition-duration: 0.01ms;
+  }
+}
+

@@ -1,0 +1,20 @@
+/* CPUI-inspired tooltip surface; positioning and interaction remain in tooltip.css. */
+.tooltip-anchor .ui-tooltip {
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--cpui-scrim) 16%, transparent);
+}
+
+@media (max-width: 640px) {
+  .tooltip-anchor .ui-tooltip {
+    max-width: min(220px, calc(100vw - 12px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip-anchor .ui-tooltip {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+}

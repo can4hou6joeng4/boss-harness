@@ -1,0 +1,84 @@
+.thread-status-surface .agent-running-indicator {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 0 25px;
+  font-size: 12px;
+  color: var(--cpui-muted);
+}
+
+.thread-status-surface .agent-running-indicator > span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--cpui-muted);
+}
+
+.thread-status-surface .agent-running-indicator > p {
+  padding-left: 6px;
+  color: var(--cpui-foreground);
+}
+
+.thread-status-surface .focus-miss-notice {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 8px 16px 0;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  border-color: color-mix(in srgb, var(--cpui-warning) 32%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-warning) 7%, var(--cpui-surface));
+  color: var(--cpui-muted);
+}
+
+.thread-status-surface .focus-miss-notice > p {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 24rem;
+}
+
+.thread-status-surface .focus-miss-notice > button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  flex: 0 0 auto;
+  color: var(--cpui-foreground);
+}
+
+.thread-status-surface .focus-miss-notice > button:hover {
+  color: var(--cpui-accent);
+}
+
+.thread-status-surface .focus-miss-notice > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .thread-status-surface .focus-miss-notice {
+    margin-inline: var(--cpui-space-3);
+    padding: var(--cpui-space-3);
+    gap: var(--cpui-space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-status-surface .agent-running-indicator > span {
+    animation-name: agent-pulse;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+
+  .thread-status-surface .focus-miss-notice > button {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+  }
+}

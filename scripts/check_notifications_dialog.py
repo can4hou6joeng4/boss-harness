@@ -24,7 +24,7 @@ FOCUS = "apps/desktop/src/renderer/src/data/notificationListFocus.ts"
 ANNOUNCE = "apps/desktop/src/renderer/src/data/notificationAnnouncement.ts"
 SHARED = "packages/shared/src/index.ts"
 DIALOG = "apps/desktop/src/renderer/src/components/NotificationsDialog.tsx"
-STYLE = "apps/desktop/src/renderer/src/styles/replica.css"
+STYLE = "apps/desktop/src/renderer/src/styles/notifications-dialog.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 TARGET_FRAGMENTS = (
@@ -105,8 +105,8 @@ DIALOG_FRAGMENTS = (
 )
 
 STYLE_FRAGMENTS = (
-    ".notification-refresh-stale {",
-    "color: var(--accent-warning, var(--text-main));",
+    ".notifications-surface .notification-refresh-stale {",
+    "color: var(--cpui-warning);",
 )
 
 DIALOG_ORDER = (

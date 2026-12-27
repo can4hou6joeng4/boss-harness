@@ -10,6 +10,7 @@ import {
   type QuestionSubmissionStatus,
 } from "../data/questionCard";
 import { IconCheck, IconHelp } from "./Icons";
+import "../styles/question-card.css";
 
 export interface QuestionCardProps {
   messageId: string;
@@ -64,7 +65,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
   }, [effectiveStatus, submission.status]);
 
   return (
-    <div className="question-card" ref={cardRef}>
+    <div className="question-card question-card-surface" ref={cardRef}>
       <div className="question-prompt" id={promptId}>
         <IconHelp size={14} />
         <span>{question.prompt}</span>

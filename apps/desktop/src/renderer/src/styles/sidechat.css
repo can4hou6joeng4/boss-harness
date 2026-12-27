@@ -1,0 +1,186 @@
+.sidechat-surface {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 900;
+  display: flex;
+  width: 380px;
+  height: 480px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 70px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--cpui-surface) 90%, var(--cpui-background));
+  color: var(--cpui-foreground);
+  box-shadow: 0 8px 32px color-mix(in srgb, var(--cpui-background) 65%, transparent);
+}
+
+.sidechat-surface .sidechat-header-surface {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sidechat-surface .sidechat-header-content {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+}
+
+.sidechat-surface .sidechat-header-icon {
+  flex: 0 0 auto;
+  color: var(--cpui-accent);
+}
+
+.sidechat-surface .sidechat-header-surface .titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--cpui-control-height-sm);
+  min-height: var(--cpui-control-height-sm);
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+}
+
+.sidechat-surface .sidechat-header-surface .titlebar-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.sidechat-surface .sidechat-messages-surface {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  overflow-y: auto;
+  padding: var(--cpui-space-3);
+}
+
+.sidechat-surface .sidechat-note,
+.sidechat-surface .sidechat-notice {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sidechat-surface .sidechat-note {
+  color: var(--cpui-muted);
+}
+
+.sidechat-surface .sidechat-notice {
+  color: var(--cpui-warning);
+}
+
+.sidechat-surface .sidechat-message {
+  max-width: 85%;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sidechat-surface .sidechat-message-user {
+  align-self: flex-end;
+  border-color: color-mix(in srgb, var(--cpui-accent) 36%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-accent) 16%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+}
+
+.sidechat-surface .sidechat-message-assistant {
+  align-self: flex-start;
+  background: color-mix(in srgb, var(--cpui-foreground) 5%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+}
+
+.sidechat-surface .sidechat-composer-surface {
+  display: flex;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2);
+  border-top: 1px solid var(--cpui-border);
+}
+
+.sidechat-surface .sidechat-composer-surface input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  outline: none;
+  background: color-mix(in srgb, var(--cpui-foreground) 5%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  transition: border-color var(--cpui-motion-fast);
+}
+
+.sidechat-surface .sidechat-composer-surface input:focus-visible {
+  border-color: var(--cpui-focus-ring-color);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.sidechat-surface .sidechat-composer-surface .send-arrow-btn {
+  display: inline-flex;
+  flex: 0 0 var(--cpui-control-height-sm);
+  align-items: center;
+  justify-content: center;
+  width: var(--cpui-control-height-sm);
+  height: var(--cpui-control-height-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+  cursor: pointer;
+  font-weight: 700;
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
+}
+
+.sidechat-surface .sidechat-composer-surface .send-arrow-btn:hover {
+  background: var(--cpui-foreground);
+}
+
+.sidechat-surface .sidechat-composer-surface .send-arrow-btn:active {
+  transform: scale(.93);
+}
+
+.sidechat-surface .sidechat-composer-surface .send-arrow-btn:disabled {
+  background: color-mix(in srgb, var(--cpui-foreground) 10%, var(--cpui-surface));
+  color: var(--cpui-muted);
+  cursor: not-allowed;
+  transform: none;
+}
+
+.sidechat-surface .sidechat-composer-surface .send-arrow-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .sidechat-surface {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .sidechat-surface .sidechat-messages-surface {
+    padding: var(--cpui-space-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidechat-surface .sidechat-composer-surface input,
+  .sidechat-surface .sidechat-composer-surface .send-arrow-btn {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}

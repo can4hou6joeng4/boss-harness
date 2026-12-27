@@ -1,0 +1,174 @@
+.context-panel-surface {
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  transition: background-color var(--cpui-motion-normal), border-color var(--cpui-motion-fast);
+}
+
+.context-panel-surface > .surface-heading {
+  padding: var(--cpui-space-6) var(--cpui-space-6) var(--cpui-space-2);
+}
+
+.context-panel-surface > .surface-heading h2 {
+  color: var(--cpui-foreground);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.context-panel-surface .context-panel-body {
+  padding: var(--cpui-space-2) var(--cpui-space-6) var(--cpui-space-6);
+  min-width: 0;
+  color: var(--cpui-foreground);
+}
+
+.context-panel-surface .context-panel-owner,
+.context-panel-surface .context-panel-section {
+  min-width: 0;
+}
+
+.context-panel-surface .context-panel-owner strong {
+  color: var(--cpui-foreground);
+  font-size: 15px;
+}
+
+.context-panel-surface .context-panel-owner code,
+.context-panel-surface .context-panel-detail code {
+  color: var(--cpui-muted);
+  overflow-wrap: anywhere;
+}
+
+.context-panel-surface .context-panel-section {
+  border-top-color: var(--cpui-border);
+}
+
+.context-panel-surface .context-panel-section h3 {
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.context-panel-surface .context-panel-note,
+.context-panel-surface .context-panel-source,
+.context-panel-surface .context-panel dt {
+  color: var(--cpui-muted);
+}
+
+.context-panel-surface .context-panel-warning {
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 40%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-surface) 82%, var(--cpui-background));
+  color: var(--cpui-foreground);
+}
+
+.context-panel-surface .context-panel-warning p {
+  color: var(--cpui-muted);
+}
+
+.context-panel-surface .context-panel-instructions.issue {
+  color: var(--cpui-warning);
+}
+
+.context-panel-surface .context-panel-meter,
+.context-panel-surface .context-panel-breakdown-bar {
+  background: color-mix(in srgb, var(--cpui-border) 70%, transparent);
+}
+
+.context-panel-surface .context-panel-meter > i {
+  background: var(--cpui-accent);
+}
+
+.context-panel-surface .context-panel-facts {
+  padding: var(--cpui-space-2) 0;
+  border-top: 1px solid var(--cpui-border);
+  border-bottom: 1px solid var(--cpui-border);
+}
+
+.context-panel-surface .context-panel-facts dd,
+.context-panel-surface .context-panel-detail dd {
+  color: var(--cpui-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.context-panel-surface .context-panel-detail {
+  padding: var(--cpui-space-2) 0;
+}
+
+.context-panel-surface .context-panel-plan,
+.context-panel-surface .context-panel-instructions-editor {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-surface) 55%, transparent);
+}
+
+.context-panel-surface .context-panel-plan-input label,
+.context-panel-surface .context-panel-auto-fields label {
+  color: var(--cpui-muted);
+}
+
+.context-panel-surface .context-panel-plan-input input,
+.context-panel-surface .context-panel-auto-fields input,
+.context-panel-surface .context-panel-instructions-editor textarea {
+  border-color: var(--cpui-border);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+}
+
+.context-panel-surface .context-panel-plan-input input:focus-visible,
+.context-panel-surface .context-panel-auto-fields input:focus-visible,
+.context-panel-surface .context-panel-instructions-editor textarea:focus-visible,
+.context-panel-surface .context-panel-check input:focus-visible,
+.context-panel-surface summary:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.context-panel-surface .secondary-button:focus-visible,
+.context-panel-surface .solid-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.context-panel-surface .secondary-button,
+.context-panel-surface .solid-button {
+  min-height: var(--cpui-control-height-md);
+  border-radius: var(--radius-md);
+}
+
+.context-panel-surface .context-panel-auto-fields,
+.context-panel-surface .context-panel-plan-input {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .context-panel-surface > .surface-heading {
+    padding: var(--cpui-space-4) var(--cpui-space-4) var(--cpui-space-1);
+  }
+
+  .context-panel-surface .context-panel-body {
+    padding: var(--cpui-space-1) var(--cpui-space-4) var(--cpui-space-5);
+  }
+
+  .context-panel-surface .context-panel-facts,
+  .context-panel-surface .context-panel-auto-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .context-panel-surface .context-panel-plan-input {
+    flex-wrap: wrap;
+  }
+
+  .context-panel-surface .context-panel-plan-input label {
+    flex-basis: 100%;
+  }
+
+  .context-panel-surface .context-panel-detail {
+    grid-template-columns: 74px minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-panel-surface {
+    transition-duration: 0.01ms;
+  }
+}

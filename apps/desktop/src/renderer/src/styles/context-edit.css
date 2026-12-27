@@ -1,16 +1,37 @@
-.context-edit-dialog { width: min(680px, calc(100vw - 28px)); max-height: min(90vh, 860px); }
-.context-edit-body { display: grid; gap: 14px; padding: 16px; overflow: auto; }
-.context-edit-note, .context-edit-state span { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.55; }
-.context-edit-owner { overflow-wrap: anywhere; }
-.context-edit-state { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--panel-bg); }
-.context-edit-state strong { font-size: 13px; }
-.context-edit-source { min-width: 0; }
-.context-edit-source h3, .context-edit-label { display: block; margin: 0 0 7px; font-size: 12px; font-weight: 600; }
-.context-edit-source pre { max-height: 150px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; border: 1px solid var(--border-color); border-radius: 5px; background: var(--panel-bg); color: var(--text-main); font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.context-edit-label textarea { display: block; width: 100%; min-height: 130px; margin-top: 7px; padding: 10px; resize: vertical; border: 1px solid var(--border-color); border-radius: 5px; background: var(--composer-bg); color: var(--text-main); font: inherit; line-height: 1.55; }
-.context-edit-warning { margin: 0; padding: 9px 11px; border-left: 3px solid var(--accent-error); background: color-mix(in srgb, var(--accent-error) 8%, transparent); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.context-edit-status { margin: 0; color: var(--text-muted); font-size: 12px; }
-.context-edit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 4px; }
-.context-edit-badge { display: inline-flex; max-width: 100%; margin-top: 6px; padding: 3px 7px; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-muted); font-size: 11px; line-height: 1.35; }
-.context-edit-badge.excluded { border-color: color-mix(in srgb, var(--accent-error) 45%, var(--border-color)); color: var(--accent-error); }
-.context-edit-badge.replaced { border-color: color-mix(in srgb, var(--accent-color) 45%, var(--border-color)); color: var(--accent-color); }
+.context-edit-surface.surface-dialog.context-edit-dialog {
+  width: min(680px, calc(100vw - 28px));
+  max-height: min(90vh, 860px);
+}
+.context-edit-surface .context-edit-body { display: grid; gap: var(--cpui-space-4); min-width: 0; padding: var(--cpui-space-4); overflow: auto; }
+.context-edit-surface .context-edit-note,
+.context-edit-surface .context-edit-state span { margin: 0; color: var(--cpui-muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.context-edit-surface .context-edit-owner { max-width: 100%; }
+.context-edit-surface .context-edit-state { display: grid; gap: var(--cpui-space-1); min-width: 0; padding: var(--cpui-space-3); border: 1px solid var(--cpui-border); border-radius: var(--radius-md); background: var(--cpui-surface); }
+.context-edit-surface .context-edit-state strong { color: var(--cpui-foreground); font-size: 13px; overflow-wrap: anywhere; }
+.context-edit-surface .context-edit-source { min-width: 0; }
+.context-edit-surface .context-edit-source h3,
+.context-edit-surface .context-edit-label { display: block; margin: 0 0 var(--cpui-space-2); color: var(--cpui-foreground); font-size: 12px; font-weight: 600; }
+.context-edit-surface .context-edit-source pre { max-height: 150px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: var(--cpui-space-3); border: 1px solid var(--cpui-border); border-radius: var(--radius-sm); background: var(--cpui-background); color: var(--cpui-foreground); font: 12px/1.55 var(--font-mono); }
+.context-edit-surface .context-edit-label textarea { display: block; width: 100%; min-height: 130px; margin-top: var(--cpui-space-2); padding: var(--cpui-space-3); resize: vertical; border: 1px solid var(--cpui-border); border-radius: var(--radius-sm); background: var(--cpui-background); color: var(--cpui-foreground); font: inherit; line-height: 1.55; transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast); }
+.context-edit-surface .context-edit-label textarea:focus-visible { outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color); outline-offset: var(--cpui-focus-ring-offset); border-color: var(--cpui-ring); }
+.context-edit-surface .context-edit-warning { margin: 0; padding: var(--cpui-space-2) var(--cpui-space-3); border-left: 3px solid var(--cpui-danger); background: color-mix(in srgb, var(--cpui-danger) 8%, transparent); color: var(--cpui-foreground); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.context-edit-surface .context-edit-status { margin: 0; color: var(--cpui-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.context-edit-surface .context-edit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--cpui-space-2); padding-top: var(--cpui-space-1); }
+.context-edit-surface .context-edit-actions > button,
+.context-edit-surface > .surface-heading > button { min-height: var(--cpui-control-height-md); transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast); }
+.context-edit-surface .context-edit-actions > button:focus-visible,
+.context-edit-surface > .surface-heading > button:focus-visible { outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color); outline-offset: var(--cpui-focus-ring-offset); }
+.context-edit-surface .context-edit-badge { display: inline-flex; max-width: 100%; margin-top: var(--cpui-space-2); padding: var(--cpui-space-1) var(--cpui-space-2); border: 1px solid var(--cpui-border); border-radius: var(--radius-sm); color: var(--cpui-muted); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
+.context-edit-surface .context-edit-badge.excluded { border-color: color-mix(in srgb, var(--cpui-danger) 45%, var(--cpui-border)); color: var(--cpui-danger); }
+.context-edit-surface .context-edit-badge.replaced { border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border)); color: var(--cpui-accent); }
+@media (max-width: 640px) {
+  .context-edit-surface.surface-dialog.context-edit-dialog { width: min(100%, calc(100vw - 16px)); }
+  .context-edit-surface .context-edit-body { gap: var(--cpui-space-3); padding: var(--cpui-space-3); }
+  .context-edit-surface .context-edit-actions { justify-content: stretch; }
+  .context-edit-surface .context-edit-actions > button { flex: 1 1 140px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .context-edit-surface .context-edit-label textarea,
+  .context-edit-surface .context-edit-actions > button,
+  .context-edit-surface > .surface-heading > button { transition-duration: 0.01ms; }
+}

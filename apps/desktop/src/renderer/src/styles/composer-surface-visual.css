@@ -1,0 +1,324 @@
+.composer-cpui-surface {
+  border-color: var(--cpui-border);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast);
+}
+
+.composer-cpui-surface:focus-within {
+  border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+}
+
+.composer-cpui-surface > textarea {
+  color: var(--cpui-foreground);
+}
+
+.composer-cpui-surface > textarea::placeholder {
+  color: var(--cpui-muted);
+}
+
+.composer-cpui-surface .composer-queue-mode button {
+  min-height: var(--cpui-control-height-sm);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  color: var(--cpui-muted);
+  transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.composer-cpui-surface .composer-queue-mode button[aria-pressed="true"] {
+  color: var(--cpui-foreground);
+  background: color-mix(in srgb, var(--cpui-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--cpui-accent) 40%, var(--cpui-border));
+}
+
+.composer-cpui-surface .composer-queue-mode button:focus-visible,
+.composer-cpui-surface .composer-icon:focus-visible,
+.composer-cpui-surface .permission-button:focus-visible,
+.composer-cpui-surface .composer-model:focus-visible,
+.composer-cpui-surface .composer-submit:focus-visible,
+.composer-cpui-surface .composer-stop:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.composer-cpui-surface .composer-icon {
+  color: var(--cpui-muted);
+  border-radius: var(--radius-lg);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.composer-cpui-surface .composer-icon:hover,
+.composer-cpui-surface .permission-button:hover,
+.composer-cpui-surface .composer-model:hover {
+  background: color-mix(in srgb, var(--cpui-accent) 10%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.composer-cpui-surface .permission-button,
+.composer-cpui-surface .composer-model {
+  color: var(--cpui-muted);
+  transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.composer-cpui-surface .permission-button.full-access {
+  color: var(--cpui-warning);
+}
+
+.composer-cpui-surface .composer-submit {
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+  transition: opacity var(--cpui-motion-fast), background var(--cpui-motion-fast);
+}
+
+.composer-cpui-surface .composer-submit:hover {
+  opacity: .88;
+}
+
+.composer-cpui-surface .composer-stop {
+  color: var(--cpui-muted);
+  border: 1px solid var(--cpui-border);
+  transition: color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+
+.composer-cpui-surface .composer-stop:hover {
+  color: var(--cpui-warning);
+  border-color: var(--cpui-warning);
+}
+
+.composer-cpui-surface .composer-skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  padding: 4px 7px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-surface) 70%, transparent);
+  border-color: var(--cpui-border);
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+
+.composer-cpui-surface .composer-skill-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 6px 8px;
+}
+
+.composer-cpui-surface .composer-skill-chip > span,
+.composer-cpui-surface .attachment-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-cpui-surface .composer-skill-chip.is-stale {
+  color: var(--cpui-warning);
+  border-color: color-mix(in srgb, var(--cpui-warning) 40%, var(--cpui-border));
+}
+
+.composer-cpui-surface .composer-skill-chip button {
+  display: flex;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+}
+
+.composer-cpui-surface .composer-skill-chip button:disabled,
+.composer-cpui-surface .attachment-chip button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.composer-cpui-surface .composer-skill-chip button:focus-visible,
+.composer-cpui-surface .attachment-chip button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.composer-cpui-surface .attachment-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 250px;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-surface) 70%, transparent);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+}
+
+.composer-cpui-surface .attachment-list {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 6px 10px;
+}
+
+.composer-cpui-surface .attachment-chip button {
+  border: 0;
+  background: transparent;
+  display: flex;
+  color: var(--cpui-muted);
+  cursor: pointer;
+}
+
+.composer-cpui-surface .attachment-chip small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
+  color: var(--cpui-muted);
+}
+
+.composer-cpui-surface .composer-notice,
+.composer-cpui-surface .composer-notice-actions {
+  color: var(--cpui-warning);
+}
+
+.composer-cpui-surface .composer-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.composer-cpui-surface .composer-mode:hover,
+.composer-cpui-surface .composer-mode.is-open,
+.composer-cpui-surface .composer-model.is-open,
+.composer-cpui-surface .permission-button.is-open,
+.composer-cpui-surface .composer-icon.is-open {
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.composer-cpui-surface .composer-skills-trigger {
+  flex: 0 0 auto;
+}
+
+.composer-cpui-surface .composer-skills-trigger[data-count] {
+  position: relative;
+}
+
+.composer-cpui-surface .composer-skills-trigger[data-count]::after {
+  content: attr(data-count);
+  display: none;
+  position: absolute;
+  top: 0;
+  right: -2px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 var(--cpui-space-1);
+  border-radius: var(--radius-full);
+  background: var(--cpui-warning);
+  color: var(--cpui-background);
+  font-size: 8px;
+  line-height: 12px;
+  text-align: center;
+}
+
+.composer-cpui-surface .composer-menu-retry {
+  margin-left: var(--cpui-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--cpui-foreground);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.composer-cpui-surface.composer-drop-active {
+  border-color: var(--cpui-muted);
+}
+
+.composer-cpui-surface .composer-drop-hint {
+  position: absolute;
+  z-index: 6;
+  inset: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cpui-space-2);
+  border: 1px dashed var(--cpui-muted);
+  border-radius: 23px;
+  background: var(--cpui-background);
+  color: var(--cpui-muted);
+  pointer-events: none;
+}
+
+.composer-cpui-surface .composer-drop-hint strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.composer-cpui-surface .composer-drop-hint span {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+@media (max-width: 640px) {
+  .composer-cpui-surface .composer-controls {
+    flex-wrap: wrap;
+  }
+
+  .composer-cpui-surface .composer-model {
+    max-width: 140px;
+  }
+}
+
+@media (max-width: 899px) {
+  .composer-cpui-surface .composer-mode {
+    gap: var(--cpui-space-1);
+    font-size: 11px;
+  }
+
+  .composer-cpui-surface .composer-mode > svg:first-child {
+    display: none;
+  }
+}
+
+@media (max-width: 699px) {
+  .composer-cpui-surface .composer-control-left {
+    gap: 1px;
+  }
+
+  .composer-cpui-surface .composer-mode {
+    padding-inline: var(--cpui-space-1);
+    font-size: 10px;
+  }
+
+  .composer-cpui-surface .composer-skills-trigger {
+    width: 30px;
+    height: 30px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .composer-cpui-surface .composer-skills-trigger > span,
+  .composer-cpui-surface .composer-skills-trigger > svg:last-child {
+    display: none;
+  }
+
+  .composer-cpui-surface .composer-skills-trigger[data-count]::after {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-cpui-surface,
+  .composer-cpui-surface .composer-queue-mode button,
+  .composer-cpui-surface .composer-icon,
+  .composer-cpui-surface .permission-button,
+  .composer-cpui-surface .composer-model,
+  .composer-cpui-surface .composer-submit,
+  .composer-cpui-surface .composer-stop {
+    transition-duration: 0.01ms;
+    animation-duration: 0.01ms;
+  }
+}

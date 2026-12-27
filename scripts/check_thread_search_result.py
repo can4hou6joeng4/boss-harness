@@ -31,6 +31,7 @@ SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 PROTOCOL = "packages/protocol/src/index.ts"
 CSS = "apps/desktop/src/renderer/src/styles/replica.css"
+STATUS_CSS = "apps/desktop/src/renderer/src/styles/thread-status.css"
 
 EXPECTED = 42
 
@@ -366,7 +367,8 @@ def _rewrite(source: str) -> str:
 
 
 def _check_structure(source: str, session: str, dialog: str,
-                     shell: str, conversation: str, protocol: str, css: str) -> int:
+                     shell: str, conversation: str, protocol: str, css: str,
+                     status_css: str) -> int:
     checked = 0
     checked += _expect(FRAGMENTS, source, RESULT)
     for group in ORDERED:
@@ -414,9 +416,10 @@ def _check_structure(source: str, session: str, dialog: str,
     checked += 2
     if 'onBranch?: boolean;' not in protocol:
         raise ValueError(f"{PROTOCOL} 的搜索命中缺少可选 onBranch")
-    for fragment in (".focus-miss-notice {", ".search-branch-badge {"):
-        if css.count(fragment) != 1:
-            raise ValueError(f"{CSS} 缺少提示行或标签样式：{fragment}")
+    if status_css.count("\n.thread-status-surface .focus-miss-notice {") != 1:
+        raise ValueError(f"{STATUS_CSS} 缺少 scoped 定位提示样式：.thread-status-surface .focus-miss-notice {{")
+    if css.count(".search-branch-badge {") != 1:
+        raise ValueError(f"{CSS} 缺少分支标签样式：.search-branch-badge {{")
     checked += 3
     return checked
 
@@ -451,7 +454,7 @@ def _check_documentation() -> int:
 def check_thread_search_result() -> tuple[int, int]:
     structure = _check_structure(
         _read(RESULT), _read(SESSION), _read(DIALOG), _read(SHELL),
-        _read(CONVERSATION), _read(PROTOCOL), _read(CSS),
+        _read(CONVERSATION), _read(PROTOCOL), _read(CSS), _read(STATUS_CSS),
     )
     behavior = _check_behaviors()
     _check_documentation()

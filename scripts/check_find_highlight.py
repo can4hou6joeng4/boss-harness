@@ -35,6 +35,7 @@ from style_contrast import (  # noqa: E402
 HIGHLIGHT = "apps/desktop/src/renderer/src/data/findHighlight.ts"
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+MODAL_SURFACE = "apps/desktop/src/renderer/src/styles/modal-surface.css"
 SEARCH_DIALOG = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 MIN_SEARCH_MATCH_CONTRAST = 4.5
@@ -278,7 +279,7 @@ def _match_rule(background: str, color: str) -> str:
 
 def _check_search_match_behaviors() -> int:
     tokens = _read(TOKENS)
-    styles = _read(REPLICA)
+    styles = _read(REPLICA) + "\n" + _read(MODAL_SURFACE)
     dialog = _read(SEARCH_DIALOG)
     checked = 0
 
@@ -410,8 +411,9 @@ def check_find_highlight() -> tuple[int, int]:
         raise ValueError(f"{HIGHLIGHT} 的高亮区间上限必须保持 200")
     algorithm_structure = checked + 4
 
+    styles = _read(REPLICA) + "\n" + _read(MODAL_SURFACE)
     style_structure, _, style_problems = _search_match_measurements(
-        _read(TOKENS), _read(REPLICA), _read(SEARCH_DIALOG)
+        _read(TOKENS), styles, _read(SEARCH_DIALOG)
     )
     if style_problems:
         raise ValueError("搜索结果关键词高亮不合格：" + "；".join(style_problems))

@@ -57,10 +57,10 @@ SETTINGS_INPUT_SELECTOR = re.compile(
 INPUTS = (
     (".page-search input", (".page-search:focus-within",)),
     (".search-field input", (".search-field:focus-within",)),
-    (".composer-menu-search input", (".composer-menu-search:focus-within",)),
+    (".composer-cpui-menu .composer-menu-search input", (".composer-cpui-menu .composer-menu-search:focus-within",)),
     (".composer-surface>textarea", (".composer-surface:focus-within",)),
     (".dialog-form input", (".dialog-form input:focus-visible",)),
-    (".sidechat-composer input", (".sidechat-composer input:focus-visible",)),
+    (".sidechat-surface .sidechat-composer-surface input", (".sidechat-surface .sidechat-composer-surface input:focus-visible",)),
     (".settings-number-input", (SETTINGS_FOCUS_SELECTOR,)),
     (".settings-model-input", (SETTINGS_FOCUS_SELECTOR,)),
 )

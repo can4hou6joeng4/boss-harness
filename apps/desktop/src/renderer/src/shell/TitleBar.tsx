@@ -5,6 +5,7 @@ import { currentShortcutLabel } from "../data/shortcutLabels";
 import { shouldFocusTitleCopyTarget } from "../data/titleCopyFocus";
 import { showsTrafficLightDots } from "../data/titleBarChrome";
 import { currentCommandPlatform } from "../data/shortcuts";
+import "../styles/titlebar.css";
 interface Props {
   title: string; hasConversation: boolean; summaryAvailable: boolean; isSidebarOpen: boolean; isSummaryOpen: boolean; canGoBack: boolean; canGoForward: boolean;
   onBack: () => void; onForward: () => void; onToggleSidebar: () => void; onToggleSummary: () => void;
@@ -54,7 +55,7 @@ export function TitleBar(props: Props) {
       if (copyVersion.current === version) setCopyState("failed");
     }
   };
-  return <header className="titlebar">
+  return <header className="titlebar titlebar-surface">
     {showsTrafficLightDots(currentCommandPlatform()) && <div className="titlebar-window-controls" aria-hidden="true"><i /><i /><i /></div>}
     <div className="titlebar-navigation">
       <button className="titlebar-btn" title={`后退 · ${currentShortcutLabel("⌘[")}`} aria-label="后退" disabled={!props.canGoBack} onClick={props.onBack}><IconChevronRight size={16} className="rotate-back" /></button>

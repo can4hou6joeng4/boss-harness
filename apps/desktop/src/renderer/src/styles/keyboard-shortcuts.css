@@ -1,0 +1,116 @@
+.keyboard-shortcuts-surface.surface-dialog.shortcuts-dialog {
+  width: min(560px, calc(100vw - 28px));
+  max-height: min(90vh, 760px);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.keyboard-shortcuts-surface > .surface-heading {
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.keyboard-shortcuts-surface > .surface-heading h2 {
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.keyboard-shortcuts-surface > .surface-heading > button {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.keyboard-shortcuts-surface > .surface-heading > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+.keyboard-shortcuts-surface .shortcuts-content {
+  display: grid;
+  gap: var(--cpui-space-4);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--cpui-space-3) var(--cpui-space-5) var(--cpui-space-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.keyboard-shortcuts-surface .shortcuts-content section {
+  min-width: 0;
+  margin: 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-background) 55%, transparent);
+}
+.keyboard-shortcuts-surface .shortcuts-content h3 {
+  margin: 0 0 var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.keyboard-shortcuts-surface .shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-2) 0;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.keyboard-shortcuts-surface .shortcut-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.keyboard-shortcuts-surface .shortcut-row kbd {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cpui-control-height-sm);
+  padding: 0 var(--cpui-space-2);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  box-shadow: 0 1px 0 var(--cpui-border);
+  color: var(--cpui-foreground);
+  font: 10px/1 var(--font-sans);
+  white-space: nowrap;
+}
+.keyboard-shortcuts-surface .dialog-note {
+  margin: 0;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-surface) 76%, transparent);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .keyboard-shortcuts-surface.surface-dialog.shortcuts-dialog {
+    width: min(100%, calc(100vw - 16px));
+    max-height: min(92vh, calc(100dvh - 28px));
+  }
+  .keyboard-shortcuts-surface > .surface-heading {
+    padding: var(--cpui-space-3);
+  }
+  .keyboard-shortcuts-surface .shortcuts-content {
+    gap: var(--cpui-space-3);
+    padding: var(--cpui-space-2) var(--cpui-space-3) var(--cpui-space-4);
+  }
+  .keyboard-shortcuts-surface .shortcuts-content section {
+    padding: var(--cpui-space-2) var(--cpui-space-3);
+  }
+  .keyboard-shortcuts-surface .shortcut-row {
+    align-items: flex-start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .keyboard-shortcuts-surface > .surface-heading > button {
+    transition-duration: 0.01ms;
+  }
+}

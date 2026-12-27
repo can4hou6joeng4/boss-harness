@@ -1,0 +1,28 @@
+.tool-result-surface > .tool-result-inline {
+  margin-top: var(--cpui-space-3);
+  padding: var(--cpui-space-2) var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-surface) 96%, transparent);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .tool-result-surface > .tool-result-inline {
+    margin-top: var(--cpui-space-2);
+    padding: var(--cpui-space-2) var(--cpui-space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-result-surface,
+  .tool-result-surface > .tool-result-inline {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}

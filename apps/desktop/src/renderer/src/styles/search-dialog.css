@@ -1,0 +1,507 @@
+.search-dialog-surface.surface-dialog.search-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: min(82vh, 760px);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-xl);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface > .surface-heading {
+  flex: none;
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+}
+
+.search-dialog-surface > .surface-heading h2 {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+
+.search-dialog-surface > .surface-heading > button {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--cpui-muted);
+  transition:
+    border-color var(--cpui-motion-fast),
+    background-color var(--cpui-motion-fast),
+    color var(--cpui-motion-fast);
+}
+
+.search-dialog-surface > .surface-heading > button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface > .surface-heading > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+
+.search-dialog-surface .search-field {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-3) var(--cpui-space-5);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-background) 72%, transparent);
+  color: var(--cpui-muted);
+  transition:
+    border-color var(--cpui-motion-fast),
+    background-color var(--cpui-motion-fast),
+    box-shadow var(--cpui-motion-fast);
+}
+
+.search-dialog-surface .search-field > svg {
+  flex: 0 0 auto;
+  color: var(--cpui-muted);
+}
+
+.search-dialog-surface .search-field:focus-within {
+  border-color: var(--cpui-ring);
+  background: var(--cpui-background);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cpui-ring) 20%, transparent);
+}
+
+.search-dialog-surface .search-field input {
+  min-width: 0;
+  width: 100%;
+  color: var(--cpui-foreground);
+  font-size: 14px;
+}
+
+.search-dialog-surface .search-clear {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--cpui-control-height-sm);
+  height: var(--cpui-control-height-sm);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+  transition:
+    border-color var(--cpui-motion-fast),
+    background-color var(--cpui-motion-fast),
+    color var(--cpui-motion-fast);
+}
+
+.search-dialog-surface .search-clear:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-clear:focus-visible,
+.search-dialog-surface .search-recent-chip:focus-visible,
+.search-dialog-surface .search-recent-remove:focus-visible,
+.search-dialog-surface .search-recent-clear:focus-visible,
+.search-dialog-surface .search-recent-undo-action:focus-visible,
+.search-dialog-surface .search-archived-toggle input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.search-dialog-surface .search-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(52vh, 520px);
+  padding: var(--cpui-space-1) var(--cpui-space-3) var(--cpui-space-3);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.search-dialog-surface .search-results > p {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3) var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.search-dialog-surface .search-archived-hint {
+  display: block;
+  margin: 0 var(--cpui-space-3) var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 32%, var(--cpui-border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-warning) 9%, transparent);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.search-dialog-surface .search-recent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  padding: 0 var(--cpui-space-3) var(--cpui-space-3);
+}
+
+.search-dialog-surface .search-recent-label {
+  margin-right: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+.search-dialog-surface .search-recent-item {
+  display: inline-flex;
+  align-items: center;
+  max-width: min(174px, 100%);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--cpui-background) 64%, transparent);
+  overflow: hidden;
+  transition:
+    border-color var(--cpui-motion-fast),
+    background-color var(--cpui-motion-fast);
+}
+
+.search-dialog-surface .search-recent-item:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.search-dialog-surface .search-recent-item:focus-within {
+  border-color: var(--cpui-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cpui-ring) 20%, transparent);
+}
+
+.search-dialog-surface .search-recent-chip {
+  max-width: 150px;
+  padding: var(--cpui-space-1) var(--cpui-space-1) var(--cpui-space-1) var(--cpui-space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.search-dialog-surface .search-recent-chip:hover {
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-recent-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+}
+
+.search-dialog-surface .search-recent-remove:hover {
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-recent-clear {
+  padding: var(--cpui-space-1) var(--cpui-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.search-dialog-surface .search-recent-clear:hover {
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-recent-undo {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  margin: 0 var(--cpui-space-3) var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-background) 66%, transparent);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.search-dialog-surface .search-recent-undo-action {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--cpui-ring);
+  font-size: 10px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.search-dialog-surface .search-recent-undo-action:hover {
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-message-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  margin: var(--cpui-space-1) 0 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+
+.search-dialog-surface .search-result {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 54px;
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-muted);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--cpui-motion-fast),
+    background-color var(--cpui-motion-fast),
+    color var(--cpui-motion-fast);
+}
+
+.search-dialog-surface .search-result:hover {
+  border-color: color-mix(in srgb, var(--cpui-ring) 32%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 6%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-result.highlighted {
+  border-color: color-mix(in srgb, var(--cpui-ring) 58%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-ring) 12%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-result:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
+  border-color: var(--cpui-ring);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+}
+
+.search-dialog-surface .search-result > svg {
+  flex: 0 0 auto;
+  color: var(--cpui-muted);
+}
+
+.search-dialog-surface .search-result.highlighted > svg,
+.search-dialog-surface .search-result:focus-visible > svg {
+  color: var(--cpui-ring);
+}
+
+.search-dialog-surface .search-result > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.search-dialog-surface .search-result strong {
+  display: block;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-dialog-surface .search-result small {
+  display: block;
+  margin-top: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.search-dialog-surface .search-message-hit small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-dialog-surface .search-branch-badge,
+.search-dialog-surface .search-truncated {
+  display: inline-block;
+  margin-left: var(--cpui-space-1);
+  padding: 0 var(--cpui-space-2);
+  border: 1px solid color-mix(in srgb, var(--cpui-warning) 32%, var(--cpui-border));
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--cpui-warning) 10%, transparent);
+  color: var(--cpui-foreground);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.search-dialog-surface .search-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-height: 180px;
+  margin: var(--cpui-space-1) var(--cpui-space-3) 0;
+  padding: var(--cpui-space-6) var(--cpui-space-4);
+  border: 1px dashed var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--cpui-background) 45%, transparent);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.search-dialog-surface .search-empty > svg {
+  color: var(--cpui-muted);
+}
+
+.search-dialog-surface .search-empty strong {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.search-dialog-surface .search-footer {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-2) var(--cpui-space-4);
+  padding: var(--cpui-space-3) var(--cpui-space-5);
+  border-top: 1px solid var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-background) 42%, transparent);
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+.search-dialog-surface .search-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  white-space: nowrap;
+}
+
+.search-dialog-surface .search-footer kbd {
+  margin: 0;
+  padding: 0 var(--cpui-space-1);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--cpui-background) 64%, transparent);
+  color: var(--cpui-foreground);
+  font-family: var(--font-mono);
+}
+
+.search-dialog-surface .search-archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  margin-right: auto;
+  color: var(--cpui-muted);
+  cursor: pointer;
+}
+
+.search-dialog-surface .search-archived-toggle input {
+  margin: 0;
+  accent-color: var(--cpui-ring);
+}
+
+@media (max-width: 699px) {
+  .search-dialog-surface.surface-dialog.search-dialog {
+    width: calc(100vw - 20px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .search-dialog-surface > .surface-heading {
+    padding-inline: var(--cpui-space-4);
+  }
+
+  .search-dialog-surface .search-field {
+    margin-inline: var(--cpui-space-4);
+  }
+
+  .search-dialog-surface .search-footer {
+    padding-inline: var(--cpui-space-4);
+  }
+}
+
+@media (max-width: 640px) {
+  .search-dialog-surface.surface-dialog.search-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .search-dialog-surface > .surface-heading {
+    padding: var(--cpui-space-3) var(--cpui-space-4);
+  }
+
+  .search-dialog-surface .search-field {
+    margin: var(--cpui-space-2) var(--cpui-space-3) var(--cpui-space-3);
+  }
+
+  .search-dialog-surface .search-results {
+    max-height: min(48vh, 440px);
+    padding-inline: var(--cpui-space-2);
+  }
+
+  .search-dialog-surface .search-result {
+    padding: var(--cpui-space-2);
+  }
+
+  .search-dialog-surface .search-empty {
+    min-height: 150px;
+    margin-inline: var(--cpui-space-2);
+    padding: var(--cpui-space-5) var(--cpui-space-3);
+  }
+
+  .search-dialog-surface .search-footer {
+    gap: var(--cpui-space-2);
+    padding: var(--cpui-space-2) var(--cpui-space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-dialog-surface > .surface-heading > button,
+  .search-dialog-surface .search-field,
+  .search-dialog-surface .search-clear,
+  .search-dialog-surface .search-result,
+  .search-dialog-surface .search-recent-item {
+    transition-duration: 0.01ms;
+  }
+}

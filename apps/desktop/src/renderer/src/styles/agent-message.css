@@ -1,0 +1,11 @@
+.agent-message-surface.is-find-current {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-radius: var(--radius-lg);
+}
+
+.agent-message-surface.is-focus-target {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-radius: var(--radius-lg);
+}

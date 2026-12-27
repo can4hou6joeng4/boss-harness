@@ -31,7 +31,7 @@ git diff --check
 
 以上命令用于开发检查，允许使用工作树中的未提交改动；发布构建必须按 [RELEASING.md](RELEASING.md) 从指定提交的 `git archive` 隔离目录执行，避免未跟踪文件进入资产。
 
-`npm run check` 在本地运行全部 `scripts/check_*.py`，须先准备上面的 Python 环境（检查脚本需 3.11+，见上文）并执行 `npm ci`；绝大多数脚本不启动 Electron，但 `check_workspace_empty_states.py` 在已安装 Electron 运行时且有图形会话时会真实启动 Chromium 探针（无图形会话的 macOS 可能超时失败而非跳过），因此执行该脚本前仍建议完成 `npx install-electron --no`。CI 把这些检查分布在 Source build 与 Python 版本矩阵中，两类任务联合覆盖全量脚本；单个 Source build 通过不能代替最新提交的整套 CI 检查通过。新增脚本的接入方式、解释器选择与各项覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
+`npm run check` 在本地经 `scripts/run_checks_parallel.py` 按 `scripts/check_manifest.txt` 登记顺序并行运行清单内的检查脚本（`check_versions.py` 作为串行元检查在 CI 走独立步骤，不在清单内），须先准备上面的 Python 环境（检查脚本需 3.11+，见上文）并执行 `npm ci`；绝大多数脚本不启动 Electron，但 `check_workspace_empty_states.py` 在已安装 Electron 运行时且有图形会话时会真实启动 Chromium 探针（无图形会话的 macOS 可能超时失败而非跳过），因此执行该脚本前仍建议完成 `npx install-electron --no`。需要旧的「遇首个失败即返回」串行语义时用 `npm run check:serial`，它按文件名遍历全部脚本。CI 把这些检查分布在 Source build 与 Python 版本矩阵中，两类任务联合覆盖全量脚本；单个 Source build 通过不能代替最新提交的整套 CI 检查通过。新增脚本的接入方式、解释器选择与各项覆盖范围见[构建前检查](docs/TECHNICAL_REFERENCE.md#构建前检查)。
 
 Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScript 检查和 Electron 源码构建。Python 构建生成 wheel、sdist、构建清单和 SHA-256 摘要，分别隔离安装两种分发包并运行 `boss-harness --check --provider none`，最后上传 `python-dist` 工作流产物。Python 3.10–3.14 的矩阵先安装 npm 依赖，再运行另一组检查和源码编译；两组检查有部分重叠。
 
@@ -39,7 +39,7 @@ Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScri
 
 **测试材料仅保留本地**：测试用例、夹具、模拟工具、离线 provider、测试脚本和测试专用配置均不得提交，包括放在业务目录里的测试内容。本地工作区可能有额外的测试命令；Git 源码中的构建流程不依赖这些材料。PR 记录本地验证命令、结果及限制，不能把未随仓库交付的测试描述为远程 CI 已运行。
 
-**契约检查随源码交付**：仓库内 `scripts/check_*.py` 是随源码交付的契约检查，不是本地测试夹具，不得删除、弱化或改作临时探针；`npm run check` 按文件名遍历执行全部脚本，CI 在 Source build 与 Python 版本矩阵中联合覆盖。新增脚本必须同步 `.github/workflows/build.yml` 的执行步骤、`scripts/check_ci_script_coverage.py` 的覆盖清单与 `docs/TECHNICAL_REFERENCE.md` 的「构建前检查」小节，并在脚本内保持结构断言、行为断言与所写计数一致；不得用注释、跳过开关或改名让检查静默失效。
+**契约检查随源码交付**：仓库内 `scripts/check_*.py` 是随源码交付的契约检查，不是本地测试夹具，不得删除、弱化或改作临时探针；`npm run check` 按 `scripts/check_manifest.txt` 清单并行调度脚本，CI 在 Source build 与 Python 版本矩阵中联合覆盖。新增脚本必须同步 `scripts/check_manifest.txt` 的清单登记（矩阵必需检查还须加入 `.github/workflows/build.yml` 的 `MATRIX_REQUIRED_CHECKS` 与 `check_workflows.py` 名单）、`scripts/check_ci_script_coverage.py` 的覆盖清单与 `docs/TECHNICAL_REFERENCE.md` 的「构建前检查」小节，并在脚本内保持结构断言、行为断言与所写计数一致；不得用注释、跳过开关或改名让检查静默失效。
 
 **候选版本同步顺序**：交付 PR 递增源码候选号时先用 `scripts/bump_version.py` 不带 `--write` 干跑，干跑只输出一行汇总（待更新文件数量与首尾版本），核对其符合预期后加 `--write` 落盘，再用 `git diff` 逐处核对根包、工作区包、锁文件、Python 包、使用指南版本行与 CHANGELOG 首条标题的目标改动；随后在 CHANGELOG 顶部补写本候选的条目（严格递减，不覆盖既有条目），最后运行 `scripts/check_versions.py` 复核版本一致性。
 

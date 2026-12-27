@@ -12,6 +12,7 @@ import { shouldFocusContextPanelAction } from "../data/contextPanelFocus";
 import type { ContextPanelAction } from "../data/contextPanelFocus";
 import { instructionsReopenTarget, shouldFocusInstructionsEntry } from "../data/instructionsFocus";
 import "../styles/context-panel.css";
+import "../styles/context-panel-surface.css";
 
 export interface ContextPanelProps {
   isOpen: boolean;
@@ -127,7 +128,7 @@ export function ContextPanel(props: ContextPanelProps) {
     if (editingInstructions && instructionsDirty && !confirmClose) { setConfirmClose(true); return; }
     props.onClose();
   };
-  return <ModalSurface title="会话上下文" onClose={requestClose} className="context-panel">
+  return <ModalSurface title="会话上下文" onClose={requestClose} className="context-panel context-panel-surface">
     <div className="context-panel-body">
       <div className="context-panel-owner"><strong>{props.title || "当前会话"}</strong><code>{props.threadId ?? "请选择本机内核会话"}</code></div>
       <p className="context-panel-note">预算来自打开此面板时的目标会话；不包含尚未发送的草稿。查看和生成计划不会调用模型或执行工具。</p>

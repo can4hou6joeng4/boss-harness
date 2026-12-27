@@ -237,7 +237,7 @@ def _check_batch_area(panel: str) -> int:
     )
     area = panel.index('<div className="turn-queue-batch">')
     stop = panel.index('className="turn-queue-batch-stop"')
-    end = panel.index("</section>}", area)
+    end = panel.index("</section>", area)
     _reject(not area < stop < end, "停止入口必须留在批量区容器内")
     return count + len(BATCH_AREA_BANNED) + 2
 

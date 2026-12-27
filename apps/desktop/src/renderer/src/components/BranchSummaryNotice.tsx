@@ -4,6 +4,7 @@ import { IconCheck, IconClock, IconClose } from "./Icons";
 import type { ContextBranchSummary, ContextCompactJob } from "@boss-harness/protocol";
 import { codePointLength, formatCount } from "@boss-harness/shared";
 import { readBranchSummary } from "../data/harnessBridge";
+import "../styles/notice-surface.css";
 
 const BRANCH_SUMMARY_ERROR_LIMIT = 300;
 
@@ -46,7 +47,7 @@ export function BranchSummaryMarker({ summary, threadId, canRead = false }: { su
     }).catch(error => { if (alive.current) setBody({ loading: false, error: readError(error) }); });
   };
   const bodyId = `branch-summary-body-${summary.entryId}`;
-  return <div className="branch-summary-marker" data-branch-summary={summary.entryId} role="note">
+  return <div className="branch-summary-marker branch-summary-surface" data-branch-summary={summary.entryId} role="note">
     <span className="branch-summary-icon" aria-hidden="true"><IconCheck size={12} /></span>
     <div className="branch-summary-main">
       <p className="branch-summary-title">被放弃分支摘要</p>
@@ -84,7 +85,7 @@ export function BranchSummaryJobNotice({ job, cancelInFlight, onCancel, onDismis
   // `job.code` 来自内核回执：普通对象索引会命中 `constructor` 等原型成员，必须先确认是自有键。
   const failure = failed && job.code && Object.prototype.hasOwnProperty.call(FAILURES, job.code) ? FAILURES[job.code] : undefined;
   const detail = failed ? `${failure || job.message || "摘要未写入"}${job.code ? `（${job.code}）` : ""}。分支已切换，不会回滚。` : "";
-  return <div className={`model-retry-notice branch-summary-job ${running ? "" : failed ? "failed" : "recovered"}`} data-branch-summary-job={job.status}>
+  return <div className={`model-retry-notice branch-summary-job retry-notice-surface ${running ? "" : failed ? "failed" : "recovered"}`} data-branch-summary-job={job.status}>
     <span className="model-retry-icon" aria-hidden="true">{running ? <IconClock size={13} /> : failed ? <IconClose size={13} /> : <IconCheck size={13} />}</span>
     <div className="model-retry-body">
       <p className="model-retry-title" role="status" aria-live="polite">{title}</p>

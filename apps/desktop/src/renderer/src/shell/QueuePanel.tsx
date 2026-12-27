@@ -26,6 +26,8 @@ import { syncQueueDialogItem, syncQueueEditDialog } from "../data/queueDialogs";
 import { useQueueEditor } from "../data/queueEditDrafts";
 import { QueueInputDialog } from "./QueueInputDialog";
 import { compactionLabel, compactionTitle } from "./queueCompaction";
+import "../styles/queue-panel.css";
+import "../styles/queue-dialogs.css";
 
 const REMOVE_ARIA_INPUT_LIMIT = 80;
 const REMOVE_PREVIEW_INPUT_LIMIT = 120;
@@ -570,7 +572,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     return target === "view" ? viewButton : target === "refresh" ? refreshButton : null;
   };
   return <>
-    {items.length > 0 && <section className="turn-queue" aria-label="任务队列">
+    {items.length > 0 && <div data-queue-panel-surface="queue">
+    <section className="turn-queue" aria-label="任务队列">
     <span className="visually-hidden" role="status">{liveStatus}</span>
     <div className="turn-queue-heading"><strong>任务队列</strong><span data-queue-pending={pendingCount} title={activeItems !== undefined ? "待处理数量由内核按全部持久队列项统计。"
       : kernelHidden ? "待处理数量按内核已载入的队列项统计。" : undefined}>{formatCount(pendingCount)} 项待处理</span>
@@ -635,11 +638,11 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         title={connected ? "按列表顺序逐条撤回暂停消息；撤回后正文不会自动恢复，遇到拒绝或结果未确认时停止" : "本机内核未连接，恢复连接后再撤回"}
         onClick={startRemoveAll}>{batch?.mode === "remove" ? `正在撤回…（${formatCount(batch.done)}/${formatCount(batch.total)}）` : `撤回全部暂停项（${formatCount(removablePaused.length)}）`}</button>}
     </div>}
-    </section>}
+    </section></div>}
     {viewing && <QueueInputDialog item={viewing.item} input={viewing.input} skillLabels={viewingSkillLabels}
       retryAvailable={canRetry(viewing.item)} copyFeedback={copyFeedback} returnFocus={viewReturnFocus}
       onCopy={() => { void clipboard.copy(viewing.input, viewing.item.id); }} onClose={() => setViewing(null)} />}
-    {editing && <ModalSurface title="编辑排队消息" onClose={closeEdit} closeDisabled={saving}>
+    {editing && <ModalSurface title="编辑排队消息" onClose={closeEdit} closeDisabled={saving} className="queue-dialogs-surface queue-edit-dialog">
       <div className="dialog-form queue-input-dialog">
         <p className="dialog-note">{editing.item.kind === "steering" ? "当前回合" : "后续回合"} · {editingQueued
           ? "只修改正文；技能与自动压缩覆盖保持不变，保存后仍需等待投递。"
@@ -660,7 +663,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         </div>
       </div>
     </ModalSurface>}
-    {removeItem && <ModalSurface title="撤回排队消息" onClose={closeRemove} closeDisabled={removeBusy} className="queue-remove-dialog">
+    {removeItem && <ModalSurface title="撤回排队消息" onClose={closeRemove} closeDisabled={removeBusy} className="queue-dialogs-surface queue-remove-dialog">
       <div className="dialog-form queue-input-dialog">
         <p className="dialog-note">{removeItem.kind === "steering" ? "当前回合" : "后续回合"} · {removeLive
           ? queueStatusLabel(removeLive) : "已不在当前列表"}。撤回后这条消息不会再投递，正文也不会自动恢复。</p>
@@ -679,7 +682,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
         </div>
       </div>
     </ModalSurface>}
-    {removeTargets && <ModalSurface title="撤回暂停消息" onClose={closeRemoveAll} closeDisabled={removeBusy || batch?.mode === "remove"} className="queue-remove-dialog queue-batch-remove-dialog">
+    {removeTargets && <ModalSurface title="撤回暂停消息" onClose={closeRemoveAll} closeDisabled={removeBusy || batch?.mode === "remove"} className="queue-dialogs-surface queue-remove-dialog queue-batch-remove-dialog">
       <div className="dialog-form queue-input-dialog">
         <p className="dialog-note">将撤回 {formatCount(removeTargets.length)} 条暂停消息；撤回后这些消息不会再投递，正文也不会自动恢复。排队中、投递中与已结束项不在本次范围内。</p>
         <ul className="queue-batch-remove-list">
