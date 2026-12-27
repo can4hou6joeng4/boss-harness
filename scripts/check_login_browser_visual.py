@@ -141,6 +141,7 @@ LOGIN_SIDEBAR_REQUIRED = (
     "@keyframes loginPulse { to { opacity: .35; } }",
     "@media (max-width:1199px) { .with-browser .project-sidebar { display: none; } }",
     "@media (max-width:859px) { .with-browser .conversation-pane { display: none; } }",
+    "@media (prefers-reduced-motion: reduce) { .login-status-symbol.is-loading { animation-duration: 0.01ms; animation-iteration-count: 1; } }",
 )
 
 REQUIRED_COMPONENT = (
@@ -917,6 +918,14 @@ def validate() -> tuple[int, int]:
                 1,
             ),
             "注释伪装共享展开布局",
+        ),
+        (
+            sidebar.replace(
+                "@media (prefers-reduced-motion: reduce) { .login-status-symbol.is-loading { animation-duration: 0.01ms; animation-iteration-count: 1; } }",
+                "",
+                1,
+            ),
+            "移除登录侧栏 reduced-motion",
         ),
     )
     for mutated, label in sidebar_mutations:
