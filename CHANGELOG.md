@@ -1,4 +1,6 @@
-## 0.2.0-rc.1561 - 2026-12-27
+## 0.2.0-rc.1562 - 2026-12-27
+- 技能编辑表单旧级联清理（沿 [Issue #5371](https://github.com/can4hou6joeng4/boss-harness/issues/5371)）：将 textarea 尺寸、路径换行、提示间距、计数对齐、警告背景和错误文本布局迁入 `.skill-dialog-surface` scoped 样式，删除三处旧 `skill-editor.css` 导入与文件，并强化 SkillDialogs visual guard 的跨文件迁移检查；保留技能提交 / 删除 / 关闭、焦点、ARIA、错误脱敏、回执核对和 64 KiB 限制，不新增 IPC、RPC、网络、存储或外部平台操作。候选号不代表已发布。
+- 验证：`check_skill_dialogs_visual.py`（35 项结构、16 项行为）、技能提交 / 创建 / 保存 / 删除 / 关闭焦点 guards、`check_commit_rpc_failure.py`、版本、文档链接、CI 脚本覆盖、CPUI token、motion preference、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 - 首页 starter prompts 旧级联清理（沿 [Issue #5370](https://github.com/can4hou6joeng4/boss-harness/issues/5370)）：删除 `replica.css` 中已由 `home-starter-prompts.css` 接管的全局 `.starter-prompts` 规则与媒体覆盖，增强 `check_home_visual.py` 拒绝旧级联回流；保持建议卡布局、响应式断点、焦点、reduced-motion 与 HomeView 行为不变，不新增 IPC、RPC、网络、存储或外部平台操作。候选号不代表已发布。
 - 验证：首页视觉、starter prompts 视觉、建议填充、草稿、内联确认焦点、版本、文档链接、CI 脚本覆盖、CPUI token、motion preference 与 `git diff --check`。
 - SkillDialogs CPUI 视觉切片（沿 [Issue #5210](https://github.com/can4hou6joeng4/boss-harness/issues/5210)）：为新建、编辑与删除技能弹窗增加 `skill-dialog-surface` 与独立 `skill-dialogs.css`，统一路径、提示、字节计数、警告、错误、表单控件、焦点环、窄窗和 reduced-motion 规则；保留 `skillDialogCloseIntent`、提交 / 删除焦点回执、`skillDescriptorOf` 结果核对、失败脱敏、`role="alert"`、忙碌禁用与 64 KiB 字节上限，不新增 IPC、RPC、网络、存储或技能写入逻辑。新增 `check_skill_dialogs_visual.py`，拒绝越界 selector、外部资源、硬编码颜色、未知变量、危险 runtime 和无效动效；候选号不代表已发布。

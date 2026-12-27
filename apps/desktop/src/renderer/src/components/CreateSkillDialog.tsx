@@ -7,7 +7,6 @@ import { skillDescriptorOf } from "../data/skillCatalog";
 import { skillDialogCloseIntent } from "../data/skillEditorClose";
 import { shouldFocusSkillSubmit } from "../data/skillSubmitFocus";
 import { ModalSurface } from "./ModalSurface";
-import "../styles/skill-editor.css";
 import "../styles/skill-dialogs.css";
 
 interface Props {

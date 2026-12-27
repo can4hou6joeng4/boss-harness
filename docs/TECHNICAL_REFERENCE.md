@@ -2267,7 +2267,7 @@ scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI 
 
 ### `check_skill_dialogs_visual.py`
 
-`scripts/check_skill_dialogs_visual.py` 核对新建、编辑与删除技能弹窗的 CPUI 作用域样式与既有提交、删除和关闭焦点契约：保留提交 / 删除焦点结算、关闭意图、回执核对、失败脱敏、警告与错误播报、忙碌禁用和 64 KiB 字节上限；样式限定 `.skill-dialog-surface` 及明确后代，使用 CPUI surface、border、focus 与 motion 令牌并覆盖窄窗和减少动效。守卫解析完整 CSS 区块，拒绝越界或通配 selector、未登记媒体 / 变量、硬编码颜色、外部资源、危险 runtime、`!important` 和零时长动效，并执行组件 / 样式 mutation matrix。共 31 项结构、12 项行为。
+`scripts/check_skill_dialogs_visual.py` 核对新建、编辑与删除技能弹窗的 CPUI 作用域样式与既有提交、删除和关闭焦点契约：保留提交 / 删除焦点结算、关闭意图、回执核对、失败脱敏、警告与错误播报、忙碌禁用和 64 KiB 字节上限；样式限定 `.skill-dialog-surface` 及明确后代，使用 CPUI surface、border、focus 与 motion 令牌并覆盖窄窗和减少动效。守卫解析完整 CSS 区块，拒绝越界或通配 selector、未登记媒体 / 变量、硬编码颜色、外部资源、危险 runtime、`!important` 和零时长动效；同时确认旧 `skill-editor.css` 无消费者、旧选择器已清理且 textarea、路径、提示、计数、警告和错误的布局声明已迁入 scoped 样式，并执行组件 / 样式 / 跨文件迁移 mutation matrix。共 35 项结构、16 项行为。
 
 ### `check_right_panel_visual.py`
 

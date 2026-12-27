@@ -4,7 +4,6 @@ import { deleteSkill } from "../data/harnessBridge";
 import { skillMutationFailureNotice } from "../data/commitFailure";
 import { shouldFocusDeleteSkillAction } from "../data/deleteSkillFocus";
 import { ModalSurface } from "./ModalSurface";
-import "../styles/skill-editor.css";
 import "../styles/skill-dialogs.css";
 
 interface Props {

@@ -15,6 +15,8 @@ CREATE = "apps/desktop/src/renderer/src/components/CreateSkillDialog.tsx"
 EDIT = "apps/desktop/src/renderer/src/components/EditSkillDialog.tsx"
 DELETE = "apps/desktop/src/renderer/src/components/DeleteSkillDialog.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/skill-dialogs.css"
+LEGACY_STYLE = "apps/desktop/src/renderer/src/styles/skill-editor.css"
+REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SCRIPT = "check_skill_dialogs_visual.py"
 NARROW = "@media (max-width: 640px)"
@@ -28,10 +30,11 @@ BASE_SELECTORS = frozenset((
     ".skill-dialog-surface label",
     ".skill-dialog-surface label input",
     ".skill-dialog-surface label input:focus-visible",
-    ".skill-dialog-surface .skill-editor-form textarea",
-    ".skill-dialog-surface .skill-editor-form textarea:focus-visible",
+    ".skill-dialog-surface .skill-editor-path",
+    ".skill-dialog-surface textarea",
+    ".skill-dialog-surface textarea:focus-visible",
     ".skill-dialog-surface label input:disabled",
-    ".skill-dialog-surface .skill-editor-form textarea:disabled",
+    ".skill-dialog-surface textarea:disabled",
     ".skill-dialog-surface .skill-editor-count",
     ".skill-dialog-surface .skill-editor-count.is-over",
     ".skill-dialog-surface .skill-editor-warning",
@@ -44,7 +47,7 @@ BASE_SELECTORS = frozenset((
 NARROW_SELECTORS = frozenset((".skill-dialog-surface .dialog-actions",))
 REDUCED_SELECTORS = frozenset((
     ".skill-dialog-surface",
-    ".skill-dialog-surface .skill-editor-form textarea",
+    ".skill-dialog-surface textarea",
     ".skill-dialog-surface label input",
 ))
 ALLOWED_MEDIA = {None: BASE_SELECTORS, NARROW: NARROW_SELECTORS, REDUCED: REDUCED_SELECTORS}
@@ -220,8 +223,43 @@ def component_problems(source: str, *, delete: bool = False) -> list[str]:
     return problems
 
 
+def migration_problems(sources: tuple[str, str, str], style: str, replica: str) -> list[str]:
+    problems: list[str] = []
+    if any('import "../styles/skill-editor.css";' in source for source in sources):
+        problems.append("组件仍导入旧 skill-editor.css")
+    if (ROOT / LEGACY_STYLE).exists():
+        problems.append("旧 skill-editor.css 仍存在")
+    if ".skill-editor-form" in style or ".skill-editor-form" in replica:
+        problems.append("旧 skill-editor-form 选择器仍残留")
+    required = (
+        (".skill-dialog-surface .skill-editor-path", "overflow-wrap: anywhere;"),
+        (".skill-dialog-surface .skill-editor-hint", "margin-top: -8px;"),
+        (".skill-dialog-surface textarea", "width: 100%;"),
+        (".skill-dialog-surface textarea", "box-sizing: border-box;"),
+        (".skill-dialog-surface textarea", "min-height: 140px;"),
+        (".skill-dialog-surface textarea", "resize: vertical;"),
+        (".skill-dialog-surface textarea", "padding: 10px;"),
+        (".skill-dialog-surface textarea", "font: inherit;"),
+        (".skill-dialog-surface textarea", "font-size: 12px;"),
+        (".skill-dialog-surface textarea", "line-height: 1.6;"),
+        (".skill-dialog-surface .skill-editor-count", "align-self: flex-end;"),
+        (".skill-dialog-surface .skill-editor-warning", "background: var(--cpui-surface);"),
+        (".skill-dialog-surface .skill-editor-error", "font-size: 12px;"),
+        (".skill-dialog-surface .skill-editor-error", "overflow-wrap: anywhere;"),
+    )
+    rules = parse_rules(style)
+    bodies = {(media, selector): body for media, selector, body in rules}
+    for selector, declaration in required:
+        if not any(selector == current and declaration in body for (_, current), body in bodies.items()):
+            problems.append(f"迁移声明缺失：{selector} / {declaration}")
+    return problems
+
+
 def check() -> tuple[int, int]:
-    create, edit, delete, style, docs = (read(path) for path in (CREATE, EDIT, DELETE, STYLE, DOCS))
+    create, edit, delete, style, docs, replica = (read(path) for path in (CREATE, EDIT, DELETE, STYLE, DOCS, REPLICA))
+    migration_errors = migration_problems((create, edit, delete), style, replica)
+    if migration_errors:
+        raise ValueError("旧技能编辑样式迁移失败：" + "；".join(migration_errors))
     for label, source, is_delete in (("CreateSkillDialog", create, False), ("EditSkillDialog", edit, False), ("DeleteSkillDialog", delete, True)):
         errors = component_problems(source, delete=is_delete)
         if errors:
@@ -233,6 +271,7 @@ def check() -> tuple[int, int]:
     structures += expect("data-skill-delete-action=\"delete\"" in delete, "删除弹窗缺少删除 action")
     structures += expect(all(token in style for token in TOKENS), "CSS 缺少 CPUI token")
     structures += len(parse_rules(style))
+    structures += 3
     errors = style_problems(style)
     if errors:
         raise ValueError("样式契约失败：" + "；".join(errors))
@@ -258,10 +297,20 @@ def check() -> tuple[int, int]:
         style.replace("transition-duration: 0.01ms;", "transition-duration: 0s;", 1),
         style + "\n.skill-dialog-surface * { color: var(--cpui-foreground); }",
         style + "\n.skill-dialog-surface { background-image: url(https://example.test/x); }",
+        style + '\n.skill-dialog-surface .skill-editor-form textarea { width: 100%; }',
     )
     for mutation in style_mutations:
         if not style_problems(mutation):
             raise ValueError("样式变异未拒绝")
+        behavior += 1
+    migration_mutations = (
+        ((create.replace('import "../styles/skill-dialogs.css";', 'import "../styles/skill-editor.css";', 1), edit, delete), style, replica),
+        ((create, edit, delete), style.replace('overflow-wrap: anywhere;', '', 1), replica),
+        ((create, edit, delete), style, replica + '\n.skill-editor-form textarea { width: 100%; }'),
+    )
+    for mutation_sources, mutation_style, mutation_replica in migration_mutations:
+        if not migration_problems(mutation_sources, mutation_style, mutation_replica):
+            raise ValueError("旧技能编辑样式迁移变异未拒绝")
         behavior += 1
     require_documented_counts(docs, DOCS, SCRIPT, structures, behavior)
     return structures, behavior
