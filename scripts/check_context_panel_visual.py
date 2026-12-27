@@ -10,10 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/ContextPanel.tsx"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/context-panel.css"
-SCOPED_CSS_CANDIDATES = (
-    ROOT / "apps/desktop/src/renderer/src/styles/context-panel-surface.css",
-    ROOT / "apps/desktop/src/renderer/src/styles/context-panel-cpui.css",
-)
+SCOPED_CSS = ROOT / "apps/desktop/src/renderer/src/styles/context-panel-surface.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 MARKER = ".context-panel-surface"
 ROOT_SELECTOR = ".context-panel-surface"
@@ -250,13 +247,9 @@ def sensitive_attribute_errors(component: str) -> list[str]:
 
 
 def load_scoped_style() -> str:
-    existing = [path for path in SCOPED_CSS_CANDIDATES if path.exists()]
-    if existing:
-        return "\n".join(path.read_text(encoding="utf-8") for path in existing)
-    legacy = LEGACY_STYLE.read_text(encoding="utf-8")
-    if MARKER not in legacy:
-        raise ValueError("缺少 context-panel-surface 专属样式文件或 marker 样式")
-    return legacy[legacy.find(MARKER):]
+    if not SCOPED_CSS.exists():
+        raise ValueError("缺少 context-panel-surface.css 专属样式文件")
+    return SCOPED_CSS.read_text(encoding="utf-8")
 
 
 def replace_once(source: str, old: str, new: str) -> str:
@@ -278,6 +271,7 @@ def main() -> int:
         structures = 0
         structures += expect('className="context-panel context-panel-surface"' in component, "缺少 context-panel-surface 根标记")
         structures += expect(component.count('import "../styles/context-panel.css";') == 1, "基础样式导入必须唯一")
+        structures += expect(component.count('import "../styles/context-panel-surface.css";') == 1, "CPUI scoped 样式导入必须唯一")
         structures += expect("ModalSurface" in component, "ModalSurface 作用域缺失")
         for action in ("refresh", "plan", "start", "cancel", "recheck"):
             structures += expect(component.count(f'data-context-panel-action="{action}"') == 1, f"{action} 动作缺失")

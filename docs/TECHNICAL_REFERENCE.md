@@ -1741,7 +1741,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_context_panel_visual.py`
 
-`scripts/check_context_panel_visual.py` 核对会话上下文面板的 CPUI scoped 壳层：保留 ModalSurface、预算 meter ARIA、五个动作按钮、自动压缩表单、整理计划、任务状态、工作区说明编辑和动作焦点回执；样式限定 `.context-panel-surface` 及明确后代，使用 CPUI surface、border、foreground、muted、warning、focus 与 motion 令牌，覆盖 640px 窄窗、长文本换行、min-width 约束和 reduced-motion `0.01ms`。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、伪元素、`!important` 和敏感字段进入 ARIA/title/data 属性，并执行样式 mutation matrix。共 17 项结构、29 项行为。
+`scripts/check_context_panel_visual.py` 核对会话上下文面板的 CPUI scoped 壳层：组件必须唯一导入 `context-panel.css` 共享基座与 `context-panel-surface.css` 专属样式，并保留 ModalSurface、预算 meter ARIA、五个动作按钮、自动压缩表单、整理计划、任务状态、工作区说明编辑和动作焦点回执；样式限定 `.context-panel-surface` 及明确后代，使用 CPUI surface、border、foreground、muted、warning、focus 与 motion 令牌，覆盖 640px 窄窗、长文本换行、min-width 约束和 reduced-motion `0.01ms`。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、伪元素、`!important` 和敏感字段进入 ARIA/title/data 属性，并执行样式 mutation matrix；不存在的旧 `context-panel-cpui.css` 候选路径不会被当作有效回退。共 18 项结构、29 项行为。
 
 ### `check_keyboard_shortcuts_visual.py`
 

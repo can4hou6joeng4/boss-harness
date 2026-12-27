@@ -1,4 +1,7 @@
-## 0.2.0-rc.1551 - 2026-12-27
+## 0.2.0-rc.1552 - 2026-12-27
+
+- ContextPanel visual guard consistency（沿 [Issue #5236](https://github.com/can4hou6joeng4/boss-harness/issues/5236)）：将检查脚本的 scoped 样式来源固定为实际存在的 `context-panel-surface.css`，要求组件唯一导入共享基座与专属样式，移除不存在的旧候选回退，避免样式缺失被静默降级；不改运行时行为、状态、焦点、IPC 或上下文数据边界。候选号不代表已发布。
+- 验证：`check_context_panel_visual.py`（18 项结构、29 项行为）、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py` 与 `git diff --check`。
 
 - ApprovalCard CPUI 视觉切片（[Issue #5294](https://github.com/can4hou6joeng4/boss-harness/issues/5294)）：为敏感操作审批卡增加 `approval-card-surface` marker 与独立 `approval-card.css`，迁移描述、参数、倒计时、记住选择、归档播报、决定状态和审批按钮的专属视觉规则到 CPUI tokens；保留裸 `.approval-card`、`tabIndex={-1}`、`data-approval-approve`、审批焦点回执、disabled/title/callback、JSON 文本和现有状态机，不改 IPC、剪贴板或招聘操作边界。清理 `app.css` / `replica.css` 专属旧规则，强化严格 scoped visual guard；候选号不代表已发布。
 - 验证：`check_approval_card_visual.py`（7 项结构、18 项行为）、`check_approval_notification_focus.py`、`check_approval_focus.py`、`check_approval_failure.py`、`check_approval_submission.py`、`check_approval_copy.py`、`check_approval_remember.py`、`check_approval_deadline_visual.py`、`check_desktop_security.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
