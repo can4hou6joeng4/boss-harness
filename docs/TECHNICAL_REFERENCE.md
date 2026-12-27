@@ -1684,7 +1684,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_menu_visual.py`
 
-`scripts/check_composer_menu_visual.py` 核对 Composer 五个 portal 菜单的 CPUI scoped 视觉作用域：保留技能、附件 / 上下文、执行权限、任务模式与模型菜单的 Popover portal、菜单角色、搜索自动聚焦、IME 保护、方向键导航、radio / checkbox 选中态、模型 monogram、权限与模式禁用条件及焦点回退。样式限定 `.composer-cpui-menu` 及明确后代，使用 CPUI surface、foreground、muted、border、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；守卫拒绝旧主题变量、越界 selector、硬编码颜色、外部资源、危险 runtime、`position` / `z-index` / `content`、`!important` 与无效动效，并执行 CSS 与行为 mutation matrix。共 17 项结构、15 项行为。
+`scripts/check_composer_menu_visual.py` 核对 Composer 五个 portal 菜单的 CPUI scoped 视觉作用域：保留技能、附件 / 上下文、执行权限、任务模式与模型菜单的 Popover portal、菜单角色、搜索自动聚焦、IME 保护、方向键导航、radio / checkbox 选中态、模型 monogram、权限与模式禁用条件及焦点回退。样式限定 `.composer-cpui-menu` 及明确后代，使用 CPUI surface、foreground、muted、border、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；守卫拒绝旧主题变量、越界 selector、硬编码颜色、外部资源、危险 runtime、`position` / `z-index` / `content`、`!important` 与无效动效，并执行 CSS 与行为 mutation matrix。共 18 项结构、15 项行为。
 
 ### `check_thread_empty_visual.py`
 
