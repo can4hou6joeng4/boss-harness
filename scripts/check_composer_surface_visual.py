@@ -264,6 +264,39 @@ NOTICE_DECLARATIONS = (
     (".composer-cpui-surface .composer-notice-actions button:focus-visible", "outline-offset: var(--cpui-focus-ring-offset);"),
 )
 NOTICE_TOKENS = ("composer-notice", "composer-notice-actions")
+CORE_DECLARATIONS = (
+    (".composer-cpui-surface", "width: 100%;"),
+    (".composer-cpui-surface", "position: relative;"),
+    (".composer-cpui-surface", "background: var(--cpui-surface);"),
+    (".composer-cpui-surface", "border-radius: var(--radius-3xl);"),
+    (".composer-cpui-surface", "box-shadow: var(--elevation-composer);"),
+    (".composer-cpui-surface", "padding: 12px 10px 8px;"),
+    (".composer-cpui-surface > textarea", "resize: none;"),
+    (".composer-cpui-surface > textarea", "min-height: 52px;"),
+    (".composer-cpui-surface > textarea", "max-height: 180px;"),
+    (".composer-cpui-surface .composer-controls", "justify-content: space-between;"),
+    (".composer-cpui-surface .composer-control-left", "min-width: 0;"),
+    (".composer-cpui-surface .composer-control-right", "min-width: 0;"),
+    (".composer-cpui-surface .composer-queue-mode", "margin: 0 6px 8px;"),
+    (".composer-cpui-surface .composer-icon", "width: 30px;"),
+    (".composer-cpui-surface .permission-button", "white-space: nowrap;"),
+    (".composer-cpui-surface .composer-model", "max-width: 220px;"),
+    (".composer-cpui-surface .composer-submit", "border-radius: var(--radius-full);"),
+    (".composer-cpui-surface .composer-stop", "border: 1px solid var(--cpui-border);"),
+    (".composer-cpui-surface.home-composer", "padding-top: 15px;"),
+)
+CORE_COMPAT_RULES = (
+    (r"^\s*\.composer-surface\s*\{", ".composer-surface"),
+    (r"^\s*\.composer-surface\s*>\s*textarea\s*\{", ".composer-surface>textarea"),
+    (r"^\s*\.home-composer\s*\{", ".home-composer"),
+    (r"^\s*\.composer-controls\s*\{", ".composer-controls"),
+    (r"^\s*\.composer-control-left\s*,\s*\.composer-control-right\s*\{", "composer control groups"),
+    (r"^\s*\.composer-queue-mode\s*\{", ".composer-queue-mode"),
+    (r"^\s*\.composer-icon\s*\{", ".composer-icon"),
+    (r"^\s*\.permission-button\s*,\s*\.composer-model\s*\{", "permission/model buttons"),
+    (r"^\s*\.composer-submit\s*\{", ".composer-submit"),
+    (r"^\s*\.composer-stop\s*\{", ".composer-stop"),
+)
 CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})\s?|\\(.)", re.S)
 NOTICE_CLASS = re.compile(r"\.(?:composer-notice-actions|composer-notice)(?![A-Za-z0-9_-])")
 CLASS_ATTRIBUTE = re.compile(r"\[\s*class\s*(?:[*~^$|]?=)\s*(?:\"([^\"]*)\"|'([^']*)'|([^\]]+))\]", re.I)
@@ -327,6 +360,17 @@ def legacy_notice_problems(replica_css: str) -> list[str]:
                 problems.append(prelude); break
     return problems
 
+def core_geometry_problems(style: str, replica_css: str) -> list[str]:
+    problems: list[str] = []
+    parsed = rules(without_comments(style))
+    for selector, declaration in CORE_DECLARATIONS:
+        if not any(selector in split_selectors(prelude) and declaration in body for prelude, body, _ in parsed):
+            problems.append(f"核心迁移声明缺失：{selector} / {declaration}")
+    for pattern, label in CORE_COMPAT_RULES:
+        if not re.search(pattern, without_comments(replica_css), re.M):
+            problems.append(f"replica.css 核心兼容规则缺失：{label}")
+    return problems
+
 def migration_problems(style: str, replica: str, menus: str, app: str) -> list[str]:
     problems: list[str] = []
     if (ROOT / MENUS).exists(): problems.append("composer-menus.css 文件仍存在")
@@ -338,6 +382,7 @@ def migration_problems(style: str, replica: str, menus: str, app: str) -> list[s
         problems.append("app.css 仍保留 Composer notice 旧选择器")
     if any(selector in menus for selector in LEGACY_MENU_SELECTORS):
         problems.append("composer-menus.css 仍保留附件旧选择器")
+    problems.extend(core_geometry_problems(style, replica))
     parsed = rules(without_comments(style))
     for selector, declaration in MIGRATED_DECLARATIONS:
         matched = False
@@ -382,7 +427,7 @@ def assert_rejected(css: str, label: str) -> None:
 def check_structure(component: str, style: str) -> int:
     cleaned = without_comments(style); parsed = rules(cleaned)
     contexts = {context for _, _, rule_contexts in parsed for context in rule_contexts}
-    checks = ((all(fragment in component for fragment in COMPONENT_FRAGMENTS), "缺少 Composer 样式导入、结构或根作用域标记"), (len(parsed) >= 20, f"主输入区视觉规则过少：{len(parsed)}"), (all(token in cleaned for token in REQUIRED_TOKENS), "未使用完整 CPUI 主输入区令牌"), (any(NARROW_MEDIA.match(context) for _, _, rule_contexts in parsed for context in rule_contexts), "缺少 640px 窄窗规则"), (COMPOSER_MEDIA.issubset(contexts), "Composer 响应式或 reduced-motion 媒体查询不完整"), (not motion_problems(parsed), "；".join(motion_problems(parsed))))
+    checks = ((all(fragment in component for fragment in COMPONENT_FRAGMENTS), "缺少 Composer 样式导入、结构或根作用域标记"), (len(parsed) >= 35, f"主输入区视觉规则过少：{len(parsed)}"), (all(token in cleaned for token in REQUIRED_TOKENS), "未使用完整 CPUI 主输入区令牌"), (any(NARROW_MEDIA.match(context) for _, _, rule_contexts in parsed for context in rule_contexts), "缺少 640px 窄窗规则"), (COMPOSER_MEDIA.issubset(contexts), "Composer 响应式或 reduced-motion 媒体查询不完整"), (not motion_problems(parsed), "；".join(motion_problems(parsed))))
     return len(COMPONENT_FRAGMENTS) + sum(expect(condition, message) for condition, message in checks)
 
 def check_behavior(component: str, style: str) -> int:
@@ -414,6 +459,10 @@ def main() -> int:
         structure = check_structure(component, style); behavior = check_behavior(component, style)
         structure += len(MIGRATED_DECLARATIONS) + len(NOTICE_DECLARATIONS)
         migration_mutations = (
+            (style.replace("background: var(--cpui-surface);", "", 1), replica, menus, app),
+            (style.replace("min-height: 52px;", "", 1), replica, menus, app),
+            (style, re.sub(r"(?m)^\.composer-surface \{[^}]*\}\n?", "", replica, count=1), menus, app),
+            (style, re.sub(r"(?m)^\.composer-control-left, \.composer-control-right \{[^}]*\}\n?", "", replica, count=1), menus, app),
             (style, replica + "\n.attachment-list { display: flex; }", menus, app),
             (style, replica, menus + "\n.attachment-chip small { display: block; }", app),
             (style.replace("gap: 6px;", "", 1), replica, menus, app),

@@ -1,4 +1,6 @@
-## 0.2.0-rc.1595 - 2026-12-28
+## 0.2.0-rc.1596 - 2026-12-28
+
+- Composer 核心几何作用域收口（沿 [Issue #5407](https://github.com/can4hou6joeng4/boss-harness/issues/5407)）：将根容器、textarea、controls、队列模式、权限 / 模型按钮及发送 / 停止按钮的等价几何迁入 `.composer-cpui-surface`，统一使用 CPUI tokens；保留 `replica.css` 兼容基座、设置字号覆盖、线程 / 登录布局回退、DOM、ARIA、队列、附件、技能、菜单和焦点契约。强化 `check_composer_surface_visual.py` 的核心声明完整性、兼容规则和删除 / 回流 mutation 检查。候选号不代表已发布。
  - 会话行视觉作用域收口（沿 [Issue #5161](https://github.com/can4hou6joeng4/boss-harness/issues/5161)）：将 `recent-sessions.css` 中会话行的 hover、selected、focus、状态点与六类徽标选择器从 `.project-sidebar` 前缀收口到 `.project-sidebar-surface`，同步 reduced-motion 守卫；保持 DOM、ARIA、状态机、焦点、`replica.css` 基础布局、`settings.css` compact density 与 `login-sidebar.css` 浏览器覆盖不变。
  - 验证：`check_recent_sessions_visual.py`（23/65）、`check_session_overflow_visual.py`（10/8）、`check_project_sidebar_visual.py`（8/56）、`check_sidebar_session_focus.py`（36/9）、`check_sidebar_visibility.py`（49/36）、`check_versions.py`、`check_docs_links.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。候选号不代表已发布。
 - SettingsDialog 数据与键盘分区 CPUI scoped surface（沿 [Issue #5406](https://github.com/can4hou6joeng4/boss-harness/issues/5406)）：新增 `settings-data-surface` / `settings-keyboard-surface` marker 与独立样式，保留偏好文件导入导出的 64 KiB / 白名单 / 整体拒绝、Blob/object URL 回收、会话索引状态、五项快捷键、平台映射、SettingRow、未保存草稿门禁和 KeyboardShortcutsModal 边界；删除 settings.css 中三条已迁移的键盘旧规则。新增 `check_settings_data_visual.py`（8/9）与 `check_settings_keyboard_visual.py`（13/9）。本轮未改业务状态机、IPC/RPC 或文件校验逻辑；候选号不代表已发布。

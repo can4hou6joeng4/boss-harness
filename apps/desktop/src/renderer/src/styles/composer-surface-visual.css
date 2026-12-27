@@ -1,4 +1,12 @@
 .composer-cpui-surface {
+  width: 100%;
+  position: relative;
+  background: var(--cpui-surface);
+  border-radius: var(--radius-3xl);
+  border: 1px solid var(--cpui-border);
+  box-shadow: var(--elevation-composer);
+  padding: 12px 10px 8px;
+  flex-shrink: 0;
   border-color: var(--cpui-border);
   color: var(--cpui-foreground);
   transition: border-color var(--cpui-motion-fast);
@@ -9,7 +17,22 @@
 }
 
 .composer-cpui-surface > textarea {
+  display: block;
+  resize: none;
+  width: 100%;
+  background: transparent;
+  border: 0;
   color: var(--cpui-foreground);
+  font-size: 14px;
+  line-height: 1.65;
+  padding: 1px 6px 9px;
+  min-height: 52px;
+  max-height: 180px;
+  outline: none;
+}
+
+.composer-cpui-surface > textarea:focus-visible {
+  outline: none;
 }
 
 .composer-cpui-surface > textarea::placeholder {
@@ -18,9 +41,13 @@
 
 .composer-cpui-surface .composer-queue-mode button {
   min-height: var(--cpui-control-height-sm);
+  padding: 4px 9px;
   border: 1px solid var(--cpui-border);
   border-radius: var(--radius-md);
+  background: transparent;
   color: var(--cpui-muted);
+  font-size: 11px;
+  cursor: pointer;
   transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
 }
 
@@ -41,9 +68,21 @@
 }
 
 .composer-cpui-surface .composer-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  width: 30px;
+  height: 30px;
   color: var(--cpui-muted);
   border-radius: var(--radius-lg);
+  cursor: pointer;
   transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.composer-cpui-surface .composer-icon:disabled {
+  opacity: .5;
 }
 
 .composer-cpui-surface .composer-icon:hover,
@@ -55,7 +94,17 @@
 
 .composer-cpui-surface .permission-button,
 .composer-cpui-surface .composer-model {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  border: 0;
+  background: transparent;
   color: var(--cpui-muted);
+  font-size: 12px;
+  padding: 7px 5px;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  white-space: nowrap;
   transition: background var(--cpui-motion-fast), color var(--cpui-motion-fast);
 }
 
@@ -64,8 +113,17 @@
 }
 
 .composer-cpui-surface .composer-submit {
+  width: 29px;
+  height: 29px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
   background: var(--cpui-accent);
   color: var(--cpui-background);
+  border: 0;
+  cursor: pointer;
+  margin-left: 2px;
   transition: opacity var(--cpui-motion-fast), background var(--cpui-motion-fast);
 }
 
@@ -73,15 +131,75 @@
   opacity: .88;
 }
 
+.composer-cpui-surface .composer-submit:disabled {
+  opacity: .24;
+}
+
 .composer-cpui-surface .composer-stop {
+  width: 29px;
+  height: 29px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: transparent;
   color: var(--cpui-muted);
   border: 1px solid var(--cpui-border);
+  cursor: pointer;
+  margin-left: 2px;
   transition: color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
 }
 
 .composer-cpui-surface .composer-stop:hover {
   color: var(--cpui-warning);
   border-color: var(--cpui-warning);
+}
+
+.composer-cpui-surface .composer-stop:disabled {
+  cursor: default;
+  opacity: .55;
+}
+
+.composer-cpui-surface .composer-stop:disabled:hover {
+  color: var(--cpui-muted);
+  border-color: var(--cpui-border);
+}
+
+.composer-cpui-surface.home-composer {
+  border-radius: var(--radius-3xl);
+  padding-top: 15px;
+}
+
+.composer-cpui-surface .composer-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+}
+
+.composer-cpui-surface .composer-control-left,
+.composer-cpui-surface .composer-control-right {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  min-width: 0;
+}
+
+.composer-cpui-surface .composer-queue-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-1);
+  margin: 0 6px 8px;
+}
+
+.composer-cpui-surface .composer-model {
+  max-width: 220px;
+}
+
+.composer-cpui-surface .composer-model > span {
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 
 .composer-cpui-surface .composer-skill-chip {
