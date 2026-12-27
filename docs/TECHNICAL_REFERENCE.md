@@ -1909,7 +1909,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_tooltip_visual.py`
 
-`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor` 只为 `.ui-tooltip` 提供 surface、foreground、border 与 shadow 令牌，并覆盖 640px 窄窗和 reduced-motion `0.01ms`；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector 与媒体查询集合，拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 18 项结构、7 项行为。
+`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor` 只为 `.ui-tooltip` 提供 surface、foreground、border 与 shadow 令牌，并覆盖 640px 窄窗和 reduced-motion `0.01ms`；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector 与媒体查询集合，扫描 `tooltip.css` 中已迁移的 `background`、`color`、`box-shadow` 旧级联及混合 / 相似 selector 变异，并拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 18 项结构、12 项行为。
 
 ### `check_app_toast_visual.py`
 

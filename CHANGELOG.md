@@ -1,4 +1,5 @@
-## 0.2.0-rc.1580 - 2026-12-27
+## 0.2.0-rc.1581 - 2026-12-27
+- Tooltip 旧主题级联收口（沿 [Issue #5243](https://github.com/can4hou6joeng4/boss-harness/issues/5243)：删除 `tooltip.css` 中已由 `.tooltip-anchor .ui-tooltip` scoped surface 接管的 `background`、`color` 与 `box-shadow`，保留定位、border 几何、指针穿透、动画、延迟与 reduced-motion 行为；强化守卫覆盖精确旧主题回流、混合 selector 和相似 class 边界。候选号不代表已发布。
 - ScrollBottom 计数徽标旧主题级联收口（沿 [Issue #5302](https://github.com/can4hou6joeng4/boss-harness/issues/5302)）：删除 `replica.css` 中已由 `.scroll-bottom-surface > .scroll-to-bottom-count` 接管的 `background` 与 `color`，保留定位、尺寸、间距、圆角、字体、行高、对齐和 `pointer-events` 几何；强化守卫覆盖计数背景/颜色回流与相似 class 边界。候选号不代表已发布。
 - NavigationRail context Popover CPUI scoped surface（沿 [Issue #5379](https://github.com/can4hou6joeng4/boss-harness/issues/5379)）：为右键导航栏菜单增加专属 marker 与 `navigation-context-menu.css`，迁移宽度、按钮状态、焦点环和 reduced-motion 规则；保留共享 Popover 的 anchorPoint、portal、ARIA、键盘导航、outside-dismiss、焦点恢复及自定/重置回调，不删除共享 `.ui-popover` 几何。新增 `check_navigation_context_menu_visual.py`，覆盖跨文件旧级联与 selector 边界。候选号不代表已发布。
 - ScrollBottom 旧主题级联收口（沿 [Issue #5302](https://github.com/can4hou6joeng4/boss-harness/issues/5302)）：删除 `app.css` / `replica.css` 中已由 `scroll-bottom.css` 接管的悬浮按钮背景、边框、前景色与投影规则，补齐未读态 CPUI accent 前景色；保留定位、尺寸、变换、层级、`with-browser` 定位覆盖和未读计数徽标行为，并强化跨文件守卫。候选号不代表已发布。

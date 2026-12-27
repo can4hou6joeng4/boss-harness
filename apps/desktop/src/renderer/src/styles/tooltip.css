@@ -7,8 +7,6 @@
   padding: 6px 9px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  background: var(--panel-glass);
-  color: var(--text-main);
   font-family: var(--font-sans);
   font-size: 12px;
   font-style: normal;
@@ -17,7 +15,6 @@
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
-  box-shadow: var(--shadow-popup);
   /* 提示本身不能接收指针：否则会挡住触发元素，导致鼠标反复进出。 */
   pointer-events: none;
   animation: tooltip-enter 90ms ease-out;

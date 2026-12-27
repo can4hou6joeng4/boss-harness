@@ -26,6 +26,22 @@ ALLOWED = {
 def fail(message: str) -> None:
     raise ValueError(message)
 
+def legacy_theme_errors(css: str) -> list[str]:
+    errors: list[str] = []
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", strip_comments(css)):
+        selectors = [selector.strip() for selector in match.group(1).split(",") if selector.strip()]
+        if ".ui-tooltip" not in selectors:
+            continue
+        declarations = {
+            declaration.split(":", 1)[0].strip().lower()
+            for declaration in match.group(2).split(";")
+            if ":" in declaration
+        }
+        forbidden = declarations & {"background", "background-color", "color", "box-shadow"}
+        if forbidden:
+            errors.append(f"旧 Tooltip 主题声明回流：{', '.join(selectors)}: {', '.join(sorted(forbidden))}")
+    return errors
+
 def strip_comments(value: str) -> str:
     return re.sub(r"/\*.*?\*/", "", value, flags=re.S)
 
@@ -137,6 +153,23 @@ def check() -> tuple[int, int]:
         behaviors += 1
     if "prefers-reduced-motion: reduce" not in legacy:
         fail("旧 tooltip.css 的减少动效块被意外删除")
+    if legacy_theme_errors(legacy):
+        fail("tooltip.css 不得保留已迁移主题声明")
+    legacy_theme_mutations = (
+        (legacy + "\n.ui-tooltip { background: var(--panel-glass); }", "background 旧级联回流"),
+        (legacy + "\n.ui-tooltip { color: var(--text-main); }", "color 旧级联回流"),
+        (legacy + "\n.ui-tooltip { box-shadow: var(--shadow-popup); }", "box-shadow 旧级联回流"),
+        (legacy + "\n.ui-tooltip-extra { color: var(--text-main); }", "相似 class 不应误报"),
+        (legacy + "\n.foo, .ui-tooltip { color: var(--text-main); }", "混合 selector 回流"),
+    )
+    for mutated, label in legacy_theme_mutations:
+        if label == "相似 class 不应误报":
+            if legacy_theme_errors(mutated):
+                fail(f"旧级联边界误报：{label}")
+        else:
+            if not legacy_theme_errors(mutated):
+                fail(f"旧级联变异未拒绝：{label}")
+        behaviors += 1
     return structures, behaviors
 
 if __name__ == "__main__":
