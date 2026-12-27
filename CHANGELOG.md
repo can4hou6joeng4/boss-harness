@@ -1,4 +1,5 @@
-## 0.2.0-rc.1578 - 2026-12-27
+## 0.2.0-rc.1579 - 2026-12-27
+- NavigationRail context Popover CPUI scoped surface（沿 [Issue #5379](https://github.com/can4hou6joeng4/boss-harness/issues/5379)）：为右键导航栏菜单增加专属 marker 与 `navigation-context-menu.css`，迁移宽度、按钮状态、焦点环和 reduced-motion 规则；保留共享 Popover 的 anchorPoint、portal、ARIA、键盘导航、outside-dismiss、焦点恢复及自定/重置回调，不删除共享 `.ui-popover` 几何。新增 `check_navigation_context_menu_visual.py`，覆盖跨文件旧级联与 selector 边界。候选号不代表已发布。
 - ScrollBottom 旧主题级联收口（沿 [Issue #5302](https://github.com/can4hou6joeng4/boss-harness/issues/5302)）：删除 `app.css` / `replica.css` 中已由 `scroll-bottom.css` 接管的悬浮按钮背景、边框、前景色与投影规则，补齐未读态 CPUI accent 前景色；保留定位、尺寸、变换、层级、`with-browser` 定位覆盖和未读计数徽标行为，并强化跨文件守卫。候选号不代表已发布。
 - NavigationRail 旧主题级联收口（沿 [Issue #5378](https://github.com/can4hou6joeng4/boss-harness/issues/5378)）：删除 `replica.css` 中已由 `navigation-rail.css` 接管的导航栏背景、边框、颜色、选中态与过渡规则，保留布局、尺寸、字体、光标、窄窗和减少动效行为；扩展导航栏守卫覆盖跨文件旧级联回流。候选号不代表已发布。
 - CPUI 旧级联收尾（沿 [Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)、[#5373](https://github.com/can4hou6joeng4/boss-harness/issues/5373)、[#5287](https://github.com/can4hou6joeng4/boss-harness/issues/5287)）：清理 ThreadStatus、ProjectSidebar portal 菜单与 UserBubble 已由 scoped surface 接管的旧主题规则；保留布局、滚动、动效、消息字号偏好、699px 气泡宽度、菜单及焦点行为。退役 `navigation-menus.css`；分别强化三组守卫，防旧级联回流。候选号不代表已发布。

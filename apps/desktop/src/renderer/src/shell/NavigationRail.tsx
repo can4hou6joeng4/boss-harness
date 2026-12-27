@@ -7,6 +7,7 @@ import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import "../styles/navigation-customize.css";
 import "../styles/navigation-explore-menu.css";
+import "../styles/navigation-context-menu.css";
 import "../styles/profile-menu.css";
 import "../styles/navigation-rail.css";
 
@@ -266,7 +267,7 @@ export function NavigationRail(props: Props) {
           </>}
         </Popover>
       </div>
-      <Popover open={menu === "context"} onClose={() => setMenu(null)} anchorPoint={contextPoint} label="导航栏选项">
+      <Popover open={menu === "context"} onClose={() => setMenu(null)} anchorPoint={contextPoint} label="导航栏选项" className="navigation-context-menu navigation-context-menu-surface">
         <button onClick={openCustomize}><IconSliders />自定导航栏</button>
         <button onClick={() => { setLayout({ order: DEFAULT_ORDER, pinned: DEFAULT_ORDER }); setMenu(null); }}><IconHistory />重置导航栏</button>
       </Popover>

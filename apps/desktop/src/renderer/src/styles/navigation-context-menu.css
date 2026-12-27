@@ -1,0 +1,48 @@
+.ui-popover.ui-popover-portal.navigation-context-menu.navigation-context-menu-surface[data-popover] {
+  width: 210px;
+  max-width: calc(100vw - var(--cpui-space-5));
+  padding: var(--cpui-space-1);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+
+.navigation-context-menu-surface > button {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-height: var(--cpui-control-height-md);
+  padding: var(--cpui-space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.navigation-context-menu-surface > button:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.navigation-context-menu-surface > button:focus-visible {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
+}
+
+@media (max-width: 640px) {
+  .ui-popover.ui-popover-portal.navigation-context-menu.navigation-context-menu-surface[data-popover] {
+    max-width: calc(100vw - var(--cpui-space-4));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navigation-context-menu-surface > button {
+    transition-duration: 0.01ms;
+  }
+}
