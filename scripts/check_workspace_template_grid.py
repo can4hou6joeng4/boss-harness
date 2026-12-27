@@ -24,6 +24,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 COMPONENT = "apps/desktop/src/renderer/src/components/WorkspaceTemplateGrid.tsx"
 PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/workspace-template-grid.css"
+LIBRARY_STYLES = "apps/desktop/src/renderer/src/styles/library-grid.css"
 PAGE_STYLES = "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 SKILL_STYLES = "apps/desktop/src/renderer/src/styles/workspace-skills.css"
@@ -82,9 +83,10 @@ STYLE_FRAGMENTS = (
     "@media (prefers-reduced-motion: reduce) {",
     "transition-duration: 0.01ms;",
 )
-REPLICA_KEEP_FRAGMENTS = (
-    ".library-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; }",
-    ".library-grid { grid-template-columns: 1fr; }",
+LIBRARY_KEEP_FRAGMENTS = (
+    ".library-grid-surface.library-grid {",
+    "grid-template-columns: repeat(2, minmax(0, 1fr));",
+    "@media (max-width: 699px)",
 )
 SKILL_STYLE_FRAGMENTS = (
     ".workspace-skills-surface .workspace-skill-row .skill-icon {",
@@ -284,12 +286,13 @@ def _structure() -> int:
     styles = _read(STYLES)
     page_styles = _read(PAGE_STYLES)
     replica = _read(REPLICA)
+    library_styles = _read(LIBRARY_STYLES)
     skill_styles = _read(SKILL_STYLES)
     skills = _read(SKILLS)
     problems = (
         _fragment_problems(component, COMPONENT_FRAGMENTS, COMPONENT)
         + _fragment_problems(pages, PAGES_WIRING_FRAGMENTS, PAGES)
-        + _fragment_problems(replica, REPLICA_KEEP_FRAGMENTS, REPLICA)
+        + _fragment_problems(library_styles, LIBRARY_KEEP_FRAGMENTS, LIBRARY_STYLES)
         + _fragment_problems(skill_styles, SKILL_STYLE_FRAGMENTS, SKILL_STYLES)
         + _fragment_problems(skills, SKILL_ROW_FRAGMENTS, SKILLS)
         + _purity_problems(component)
@@ -303,7 +306,7 @@ def _structure() -> int:
         len(COMPONENT_FRAGMENTS)
         + len(PAGES_WIRING_FRAGMENTS)
         + len(STYLE_FRAGMENTS)
-        + len(REPLICA_KEEP_FRAGMENTS)
+        + len(LIBRARY_KEEP_FRAGMENTS)
         + len(SKILL_STYLE_FRAGMENTS)
         + len(SKILL_ROW_FRAGMENTS)
         + 4
