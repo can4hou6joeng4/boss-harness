@@ -1,4 +1,9 @@
-## 0.2.0-rc.1586 - 2026-12-27
+## 0.2.0-rc.1587 - 2026-12-27
+- LoginChoice CPUI scoped surface（沿 [Issue #5277](https://github.com/can4hou6joeng4/boss-harness/issues/5277)）：为登录状态卡与登录选择对话框增加 `.login-choice-surface`，将专属主题、焦点、窄窗与减少动效规则迁入独立 CSS；保留 radiogroup、roving tabindex、IME / 数字快捷键、忙碌状态播报、外部点击收起与登录动作焦点回执，不改变 WebContentsView、平台登录状态机或 IPC。新增 `check_login_choice_visual.py`，并修正 DOM 回归脚本剥离 CSS side-effect import。候选号不代表已发布。
+- BranchDialog CPUI scoped surface（沿 [Issue #5205](https://github.com/can4hou6joeng4/boss-harness/issues/5205)）：新增分支弹窗专属 scoped 样式与守卫，清除 `replica.css` 专属旧级联，保留共享弹窗基类、分支刷新 / 切换 / 分页 / 焦点与错误播报契约。候选号不代表已发布。
+- ThreadStatus 几何收口（沿 [Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)）：将运行指示器与定位失败提示的几何规则迁入 scoped surface，删除 `replica.css` 对应旧几何，并扩展组合 selector / at-rule 回流守卫。候选号不代表已发布。
+- 旧 CSS 清理（沿 [Issue #5385](https://github.com/can4hou6joeng4/boss-harness/issues/5385)）：删除 `app.css` 与 `replica.css` 中已确认无消费者的旧规则，扩展 dead-rule guard 覆盖跨文件和相似 selector 边界。候选号不代表已发布。
+- 文档修正：`CONTRIBUTING.md` 改为准确描述 manifest 并行检查、串行检查命令和新增 guard 的登记位置。候选号不代表已发布。
 - 用户消息技能组补充分组语义（沿 [Issue #5383](https://github.com/can4hou6joeng4/boss-harness/issues/5383)）：为 `.user-skill-chips` 根节点增加 `role="group"`，保留动态 `aria-label`、技能名称、检查回调与按钮 / 文本分支；强化 `check_user_bubble_visual.py` 固定完整技能组 marker，并覆盖缺少 `role`、错误角色、缺失 / 静态 `aria-label` 与相似 class 边界 mutation。候选号不代表已发布。
 - 验证：`check_user_bubble_visual.py`（10 项结构、54 项行为）、`check_skill_chips.py`（33/37）、`check_skill_focus.py`（9/12）、`check_focus_visibility.py`（43/12）、`check_versions.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 - ProfileMenu ARIA 状态修复（沿 [Issue #5382](https://github.com/can4hou6joeng4/boss-harness/issues/5382)）：将“外观”和“帮助”入口的 `aria-expanded` 分别绑定到 `profileView === "appearance"` 与 `profileView === "help"`，并强化 `check_profile_menu_visual.py` 拒绝硬编码或错误复用状态。保留 Popover、菜单回调、键盘导航与焦点行为。候选号不代表已发布。

@@ -448,3 +448,4 @@ Verify Navigation customize visual contract  scripts/check_navigation_customize_
 Verify Session overflow visual contract  scripts/check_session_overflow_visual.py
 Verify ConnectionSettings visual contract  scripts/check_connection_visual.py
 Verify BranchDialog visual contract  scripts/check_branch_dialog_visual.py
+Verify LoginChoice visual contract  scripts/check_login_choice_visual.py

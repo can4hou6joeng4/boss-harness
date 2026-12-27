@@ -29,7 +29,9 @@ function transpile(source, filename, target) {
 }
 
 transpile(
-  fs.readFileSync(path.join(ROOT, "apps/desktop/src/renderer/src/components/LoginChoice.tsx"), "utf8"),
+  fs
+    .readFileSync(path.join(ROOT, "apps/desktop/src/renderer/src/components/LoginChoice.tsx"), "utf8")
+    .replace(/import "\.\.\/styles\/login-choice\.css";/g, ""),
   "LoginChoice.tsx",
   path.join(buildDir, "components/LoginChoice.js"),
 );

@@ -6,6 +6,7 @@ import { IconCheck, IconClose, IconLock, IconPanelRight } from "./Icons";
 import { shouldFocusLoginAction } from "../data/loginActionFocus";
 import type { LoginAction } from "../data/loginActionFocus";
 import { loginChoiceIntent, loginChoiceProgress } from "../data/loginChoiceKeys";
+import "../styles/login-choice.css";
 import type { LoginChoiceId } from "../data/loginChoiceKeys";
 
 type Choice = LoginChoiceId;
@@ -88,7 +89,7 @@ function LoginRequest({ dialogId, triggerRef, pending, busy, error, onAnswer, on
     setChoice(intent.choice); setHovered(intent.choice);
     focusRadio(intent.choice);
   };
-  return <section ref={dialog} id={dialogId} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`} className="login-choice is-choosing" onKeyDown={handleKeys} aria-busy={busy || !!advancing}>
+  return <section ref={dialog} id={dialogId} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`} className="login-choice login-choice-surface is-choosing" onKeyDown={handleKeys} aria-busy={busy || !!advancing}>
     <header className="login-choice-heading">
       <h3 id={`${id}-title`}>{pending ? "如何连接 BOSS 直聘？" : "接下来如何处理登录？"}</h3>
       <button data-login-dismiss type="button" className="login-choice-close" aria-label={pending ? "收起登录选择" : "收起登录选项"} title="收起 · Esc" onClick={() => close()}><IconClose size={14} /></button>
@@ -211,7 +212,7 @@ export function LoginChoice({ status, pending, busy, panelOpen, error, onOpen, o
   const description = waiting && status?.phase === "scan"
     ? panelOpen ? "在右侧选择「APP 扫码登录」，用 BOSS 直聘 App 扫码。" : "官方页面已收起，可以在浏览器中继续登录。"
     : status?.summary || "正在准备官方登录页，请稍候。";
-  const statusPanel = <section className={`login-choice is-status${connected ? " is-connected" : ""}${failed ? " is-error" : ""}`} aria-labelledby={`${id}-title`} aria-busy={opening || saving || busy}>
+  const statusPanel = <section className={`login-choice login-choice-surface is-status${connected ? " is-connected" : ""}${failed ? " is-error" : ""}`} aria-labelledby={`${id}-title`} aria-busy={opening || saving || busy}>
     <div className="login-choice-heading">
       <span className={`login-status-symbol${opening || saving ? " is-loading" : ""}`} aria-hidden="true">{connected ? <IconCheck size={15} /> : <IconLock size={14} />}</span>
       <h3 id={`${id}-title`}>{title}</h3>
