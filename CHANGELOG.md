@@ -1,4 +1,7 @@
-## 0.2.0-rc.1549 - 2026-12-27
+## 0.2.0-rc.1550 - 2026-12-27
+
+- ToolResultDetails residual cleanup：移除 replica.css 中四组工具结果旧规则，将整体复制反馈的内联旧主题变量迁移到 tool-result-details.css scoped success/muted 样式；保留 AbortController、分页读取、整体复制取消、错误脱敏、status/alert 播报和焦点回执。增强 check_tool_result_details_visual.py，覆盖旧规则残留与内联样式回潮。候选号不代表已发布。
+- 验证：ToolResultDetails visual（21 项结构、14 项行为）、tool copy/page focus、tool result inline/chat blocks、clipboard、desktop security、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check。
 
 - ProjectSidebar 待审批徽标 CPUI 视觉切片：将通知按钮徽标的定位、颜色、尺寸和指针行为迁移到 `project-sidebar.css` 的 scoped 规则，保留 `pendingApprovals` 门禁、`approvalBellLabel` 无障碍标题、`approvalBadgeText` 文本和 `aria-hidden`，不改审批数据、通知回调或焦点行为。新增 `check_project_sidebar_badge_visual.py`（8 项结构、5 项行为），接入 manifest 与技术参考；README 保持稳定事实，不追加版本流水。候选号不代表已发布。
 - 验证：`check_project_sidebar_badge_visual.py`、`check_approval_badge.py`、`check_project_sidebar_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py` 与 `git diff --check`。

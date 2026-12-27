@@ -160,7 +160,7 @@ function ChunkedResult({ reference }: { reference: ToolResultReference }) {
     <div role="status">{loading ? "正在读取…" : chunk ? `字符 ${number(chunk.offset + 1)}–${number(end)} / ${number(reference.characterLength)}${chunk.nextCursor ? "" : " · 已到末尾"}` : "点击读取第一段查看内容"}</div>
     {copying && copyProgress && <div role="status">正在读取 {number(copyProgress.loaded)} / {number(copyProgress.total)} 字符…</div>}
     {copyNote && <div role="status">{copyNote}</div>}
-    {copyFeedback && <div role="status" style={{ fontSize: 11, color: copyFeedback.ok ? "var(--accent-green)" : "var(--text-muted)" }}>{copyFeedback.ok ? `已复制 ${number(reference.characterLength)} 字符` : `复制失败：${copyFeedback.reason}`}</div>}
+    {copyFeedback && <div role="status" className={`tool-result-copy-feedback${copyFeedback.ok ? " is-success" : ""}`}>{copyFeedback.ok ? `已复制 ${number(reference.characterLength)} 字符` : `复制失败：${copyFeedback.reason}`}</div>}
     {copyTooLarge && <p className="tool-result-note">{validLength ? `结果超过整体复制上限（${number(MAX_WHOLE_RESULT_CHARS)} 字符），请分段查看。` : "结果引用无效，请分段查看。"}</p>}
     {error && <p role="alert">{error}</p>}
     {chunk && <pre>{chunk.text}</pre>}

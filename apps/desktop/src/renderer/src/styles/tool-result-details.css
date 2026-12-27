@@ -62,6 +62,14 @@
   color: var(--cpui-muted);
   font-size: 11px;
 }
+.tool-result-details .tool-result-copy-feedback {
+  margin: var(--cpui-space-1) 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+.tool-result-details .tool-result-copy-feedback.is-success {
+  color: var(--cpui-success);
+}
 .tool-result-details pre {
   max-height: 280px;
   padding: var(--cpui-space-3);

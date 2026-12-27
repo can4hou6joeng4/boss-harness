@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "apps/desktop/src/renderer/src/components/ToolResultDetails.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/tool-result-details.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
+LEGACY = "apps/desktop/src/renderer/src/styles/replica.css"
 
 def _read(relative: str) -> str:
     try:
@@ -39,6 +40,7 @@ def _check_structures(component: str, style: str) -> int:
         'shouldFocusToolPage',
         'shouldFocusToolCopy',
         'harnessErrorText',
+        'tool-result-copy-feedback',
     )
     count = sum(_expect(fragment in component, f"ToolResultDetails 缺少 {fragment}") for fragment in fragments)
     count += _expect(".tool-result-details" in style, "CSS 未限定 tool-result-details 作用域")
@@ -73,9 +75,13 @@ def main() -> int:
     try:
         component = _read(COMPONENT)
         style = _read(STYLE)
+        legacy = _read(LEGACY)
         docs = _read(DOCS)
         structures = _check_structures(component, style)
         behaviors = _check_behaviors(component, style)
+        behaviors += _expect(all(token not in legacy for token in (".tool-source-output", ".tool-result-controls", ".tool-result-segments [role=\"alert\"]", ".tool-result-note")), "replica.css 残留工具结果旧规则")
+        behaviors += _expect("style=" not in component, "复制反馈不得保留内联样式")
+        behaviors += _expect("--cpui-success" in style, "复制反馈缺少成功令牌")
         _expect("check_tool_result_details_visual.py" in docs, "技术文档缺少 ToolResultDetails guard 说明")
     except (OSError, ValueError) as error:
         print(f"ToolResultDetails visual 检查失败：{error}", file=sys.stderr)

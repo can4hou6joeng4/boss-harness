@@ -2229,7 +2229,7 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 `scripts/check_rewind_overlay_visual.py` 核对会话回溯弹窗的 CPUI scoped surface：保留打开时固定的 `RewindTarget`、按 `targetId` 重置选择、只列用户消息、回溯所有者 marker、radio 选择、空态、禁用确认和 `onConfirmRewind(point.count)` 后关闭；样式限定 `.rewind-overlay-surface` 及明确后代，使用 CPUI foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本省略、消息列表滚动、按钮换行和 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 前缀、未登记媒体查询、通配后代、危险 runtime、外部资源、硬编码颜色、旧变量、`!important`、CSS 转义、零时长动效，并执行组件、样式与旧选择器 mutation matrix；不改变 ModalSurface、回溯回调、会话状态或招聘平台操作边界。共 58 项结构、10 项行为。
 ### `check_tool_result_details_visual.py`
 
-scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI scoped surface：保留结构化结果与分段结果、按需分页、整体复制与取消、错误脱敏、状态播报和分页 / 复制焦点回执；样式限定 .tool-result-details 作用域，使用 CPUI surface、foreground、muted、border、danger、focus、control 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 0.01ms。不新增 IPC、网络、存储或动态 HTML。共 17 项结构、11 项行为。
+scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI scoped surface：保留结构化结果与分段结果、按需分页、整体复制与取消、错误脱敏、状态播报和分页 / 复制焦点回执；样式限定 .tool-result-details 作用域，使用 CPUI surface、foreground、muted、border、danger、focus、control 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 0.01ms。复制反馈使用 scoped success/muted 令牌，replica.css 不再保留工具结果旧规则。不新增 IPC、网络、存储或动态 HTML。共 21 项结构、14 项行为。
 
 ### `check_markdown_surface_visual.py`
 
