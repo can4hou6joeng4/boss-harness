@@ -122,7 +122,7 @@ def main() -> int:
         for fragment in ("selected && <ModalSurface", "<ModalSurface title={selected.name || selected.path}", "selected.path", "copyLibraryText(selected.path", "onClick={() => setFile(null)}", 'role="status"', "library-copy-note", "formatCount(selected.additions)", "formatCount(selected.deletions)", "formatCount(selected.occurrences)", "内核尚未提供文件读取接口"):
             behaviors += expect(fragment in component, "行为契约缺失：" + fragment)
         start = component.find('  if (page === "library") {')
-        end = component.find('  return <div className="workspace-page" data-screen-label="技能与工具"', start)
+        end = component.find('  return <div className="workspace-page workspace-pages-surface" data-screen-label="技能与工具"', start)
         library = component[start:end]
         for pattern in RUNTIME: behaviors += expect(pattern not in library, "资料库区块出现危险 runtime：" + pattern)
         for mutation, label in ((SCOPE + ", body { color: var(--cpui-muted); }", "comma"), (SCOPE + "-evil { color: var(--cpui-muted); }", "prefix"), (SCOPE + " * { color: var(--cpui-muted); }", "wildcard"), (SCOPE + " { color: hsl(0 0% 0%); }", "hsl"), (SCOPE + " { color: rebeccapurple; }", "named color"), (SCOPE + " { color: var(--cpui-muted) !IMPORTANT; }", "important"), (SCOPE + " { background: URL(https://example.test); }", "url"), (SCOPE + " { transition: opacity 0s; }", "zero motion"), ("@media (min-width: 1px) { " + SCOPE + " { color: var(--cpui-muted); } }", "media")):

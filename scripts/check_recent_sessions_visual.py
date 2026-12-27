@@ -215,7 +215,7 @@ def main() -> int:
         cleaned = strip_comments(style)
         parsed = rules(cleaned)
         structures = 0
-        structures += expect(workspace.count("className=\"workspace-page recent-sessions-surface\"") == 1, "最近聊天作用域标记必须唯一")
+        structures += expect(workspace.count("className=\"workspace-page workspace-pages-surface recent-sessions-surface\"") == 1, "最近聊天作用域标记必须唯一")
         structures += expect('data-screen-label="最近聊天"' in workspace, "最近聊天屏幕标记缺失")
         structures += expect("ref={recentsSearch}" in workspace and 'aria-label="筛选最近聊天"' in workspace, "搜索框契约缺失")
         structures += expect("data-recents-search-clear" in workspace and "onClick={clearRecentsFilter}" in workspace, "搜索清除契约缺失")

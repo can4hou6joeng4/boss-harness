@@ -389,6 +389,7 @@ Verify ContextEditDialog visual contract  scripts/check_context_edit_visual.py
 Verify WorkspaceSkills visual contract  scripts/check_workspace_skills_visual.py
 Verify Composer dock notices visual  scripts/check_composer_dock_notices_visual.py
 Verify recent sessions visual  scripts/check_recent_sessions_visual.py
+Verify Workspace shared shell visual contract  scripts/check_workspace_pages_visual.py
 Verify TitleBar visual contract  scripts/check_titlebar_visual.py
 Verify WorkspaceInstructions visual contract  scripts/check_workspace_instructions_visual.py
 Verify ProjectSidebar visual contract  scripts/check_project_sidebar_visual.py

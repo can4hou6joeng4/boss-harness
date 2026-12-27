@@ -166,7 +166,7 @@ def assert_rejected(css: str, label: str) -> None:
 
 def library_block(source: str) -> str:
     start = source.find('  if (page === "library") {')
-    end = source.find('  return <div className="workspace-page" data-screen-label="技能与工具"', start)
+    end = source.find('  return <div className="workspace-page workspace-pages-surface" data-screen-label="技能与工具"', start)
     if start < 0 or end < 0:
         raise ValueError("无法定位资料库页面 JSX 区块")
     return source[start:end]
