@@ -20,7 +20,6 @@ import { queueSkillNotice } from "../data/queueSkillNotice";
 import { queueStatusLabel } from "../data/queueStatus";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
 import { shouldFocusStopTaskTarget } from "../data/stopTaskFocus";
-import "../styles/composer-menus.css";
 import "../styles/composer-menu-cpui.css";
 import "../styles/composer-surface-visual.css";
 

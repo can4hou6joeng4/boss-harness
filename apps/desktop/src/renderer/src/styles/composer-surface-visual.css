@@ -176,6 +176,92 @@
   color: var(--cpui-warning);
 }
 
+.composer-cpui-surface .composer-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-2) var(--cpui-space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.composer-cpui-surface .composer-mode:hover,
+.composer-cpui-surface .composer-mode.is-open,
+.composer-cpui-surface .composer-model.is-open,
+.composer-cpui-surface .permission-button.is-open,
+.composer-cpui-surface .composer-icon.is-open {
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);
+  color: var(--cpui-foreground);
+}
+
+.composer-cpui-surface .composer-skills-trigger {
+  flex: 0 0 auto;
+}
+
+.composer-cpui-surface .composer-skills-trigger[data-count] {
+  position: relative;
+}
+
+.composer-cpui-surface .composer-skills-trigger[data-count]::after {
+  content: attr(data-count);
+  display: none;
+  position: absolute;
+  top: 0;
+  right: -2px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 var(--cpui-space-1);
+  border-radius: var(--radius-full);
+  background: var(--cpui-warning);
+  color: var(--cpui-background);
+  font-size: 8px;
+  line-height: 12px;
+  text-align: center;
+}
+
+.composer-cpui-surface .composer-menu-retry {
+  margin-left: var(--cpui-space-2);
+  border: 0;
+  background: transparent;
+  color: var(--cpui-foreground);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.composer-cpui-surface.composer-drop-active {
+  border-color: var(--cpui-muted);
+}
+
+.composer-cpui-surface .composer-drop-hint {
+  position: absolute;
+  z-index: 6;
+  inset: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cpui-space-2);
+  border: 1px dashed var(--cpui-muted);
+  border-radius: 23px;
+  background: var(--cpui-background);
+  color: var(--cpui-muted);
+  pointer-events: none;
+}
+
+.composer-cpui-surface .composer-drop-hint strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.composer-cpui-surface .composer-drop-hint span {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
 @media (max-width: 640px) {
   .composer-cpui-surface .composer-controls {
     flex-wrap: wrap;
@@ -183,6 +269,44 @@
 
   .composer-cpui-surface .composer-model {
     max-width: 140px;
+  }
+}
+
+@media (max-width: 899px) {
+  .composer-cpui-surface .composer-mode {
+    gap: var(--cpui-space-1);
+    font-size: 11px;
+  }
+
+  .composer-cpui-surface .composer-mode > svg:first-child {
+    display: none;
+  }
+}
+
+@media (max-width: 699px) {
+  .composer-cpui-surface .composer-control-left {
+    gap: 1px;
+  }
+
+  .composer-cpui-surface .composer-mode {
+    padding-inline: var(--cpui-space-1);
+    font-size: 10px;
+  }
+
+  .composer-cpui-surface .composer-skills-trigger {
+    width: 30px;
+    height: 30px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .composer-cpui-surface .composer-skills-trigger > span,
+  .composer-cpui-surface .composer-skills-trigger > svg:last-child {
+    display: none;
+  }
+
+  .composer-cpui-surface .composer-skills-trigger[data-count]::after {
+    display: block;
   }
 }
 

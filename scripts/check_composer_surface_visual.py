@@ -37,7 +37,7 @@ FORBIDDEN_STYLE_PATTERNS = (
     (re.compile(r"@font-face\b", re.I), "样式声明外部字体"),
     (re.compile(r"\burl\s*\(", re.I), "样式引入外部 URL"),
     (re.compile(r"\b(?:transition|animation)\s*:\s*none\b", re.I), "样式使用 none 关闭动效"),
-    (re.compile(r"\b(?:transition|animation)(?:-duration|-delay)?\s*:\s*0s\b", re.I), "样式使用 0s 动效"),
+    (re.compile(r"\b(?:transition|animation)(?:-duration|-delay)?\s*:\s*0(?:s|ms)\b", re.I), "样式使用零时长动效"),
 )
 COLOR_FUNCTIONS = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
@@ -63,6 +63,12 @@ yellowgreen
 """.split())
 REDUCED_MEDIA = re.compile(r"^@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)$", re.I)
 NARROW_MEDIA = re.compile(r"^@media\s*\(\s*max-width\s*:\s*640px\s*\)$", re.I)
+COMPOSER_MEDIA = frozenset((
+    "@media (max-width: 640px)",
+    "@media (max-width: 699px)",
+    "@media (max-width: 899px)",
+    "@media (prefers-reduced-motion: reduce)",
+))
 NEAR_ZERO_DURATION = re.compile(r"(?:^|;)\s*(?:transition|animation)-duration\s*:\s*0\.01ms\s*(?:;|$)", re.I)
 SCOPE_PATTERN = re.compile(rf"^{re.escape(SCOPE)}(?=$|[\s.:#>+~])")
 FORBIDDEN_RUNTIME = (
@@ -160,6 +166,14 @@ def declaration_colors(parsed: list[tuple[str, str, tuple[str, ...]]]) -> list[s
     return found
 
 def forbidden_problems(text: str) -> list[str]: return [message for pattern, message in FORBIDDEN_STYLE_PATTERNS if pattern.search(text)]
+def attr_problems(text: str) -> list[str]:
+    occurrences = list(re.finditer(r"content\s*:\s*attr\s*\(", text, re.I))
+    if not occurrences: return []
+    allowed = re.compile(
+        r"\.composer-cpui-surface \.composer-skills-trigger\[data-count\]::after\s*\{[^}]*content\s*:\s*attr\s*\(\s*data-count\s*\)",
+        re.I | re.S,
+    )
+    return [] if len(occurrences) == 1 and allowed.search(text) else ["样式包含未登记 attr() 内容注入"]
 def runtime_problems(text: str) -> list[str]: return [message for pattern, message in FORBIDDEN_RUNTIME if pattern.search(text)]
 def rules_for_media(parsed, pattern): return [rule for rule in parsed if any(pattern.match(context) for context in rule[2])]
 
@@ -207,11 +221,26 @@ MIGRATED_DECLARATIONS = (
     (".composer-cpui-surface .composer-skill-chip button:disabled", "opacity: .45;"),
     (".composer-cpui-surface .composer-skill-chip button:disabled", "cursor: default;"),
 )
+COMPOSER_MENU_DECLARATIONS = (
+    (".composer-cpui-surface .composer-mode", "display: flex;"),
+    (".composer-cpui-surface .composer-mode", "align-items: center;"),
+    (".composer-cpui-surface .composer-mode", "color: var(--cpui-muted);"),
+    (".composer-cpui-surface .composer-skills-trigger", "flex: 0 0 auto;"),
+    (".composer-cpui-surface .composer-skills-trigger[data-count]", "position: relative;"),
+    (".composer-cpui-surface .composer-menu-retry", "text-decoration: underline;"),
+    (".composer-cpui-surface.composer-drop-active", "border-color: var(--cpui-muted);"),
+    (".composer-cpui-surface .composer-drop-hint", "position: absolute;"),
+    (".composer-cpui-surface .composer-drop-hint", "pointer-events: none;"),
+)
 LEGACY_REPLICA_SELECTORS = (".attachment-list", ".attachment-chip", ".composer-skill-chips", ".composer-skill-chip")
-LEGACY_MENU_SELECTORS = (".attachment-chip small",)
+LEGACY_MENU_SELECTORS = (
+    ".attachment-chip small", ".composer-mode", ".composer-skills-trigger", ".composer-menu-retry",
+    ".composer-drop-active", ".composer-drop-hint",
+)
 
 def migration_problems(style: str, replica: str, menus: str) -> list[str]:
     problems: list[str] = []
+    if (ROOT / MENUS).exists(): problems.append("composer-menus.css 文件仍存在")
     if any(selector in replica for selector in LEGACY_REPLICA_SELECTORS):
         problems.append("replica.css 仍保留附件/技能旧选择器")
     if any(selector in menus for selector in LEGACY_MENU_SELECTORS):
@@ -225,6 +254,14 @@ def migration_problems(style: str, replica: str, menus: str) -> list[str]:
                 break
         if not matched:
             problems.append(f"迁移声明缺失：{selector} / {declaration}")
+    for selector, declaration in COMPOSER_MENU_DECLARATIONS:
+        matched = False
+        for prelude, body, _ in parsed:
+            if selector in split_selectors(prelude) and declaration in body:
+                matched = True
+                break
+        if not matched:
+            problems.append(f"Composer 菜单迁移声明缺失：{selector} / {declaration}")
     return problems
 
 def motion_problems(parsed) -> list[str]:
@@ -243,12 +280,13 @@ def assert_rejected(css: str, label: str) -> None:
 
 def check_structure(component: str, style: str) -> int:
     cleaned = without_comments(style); parsed = rules(cleaned)
-    checks = ((all(fragment in component for fragment in COMPONENT_FRAGMENTS), "缺少 Composer 样式导入、结构或根作用域标记"), (len(parsed) >= 20, f"主输入区视觉规则过少：{len(parsed)}"), (all(token in cleaned for token in REQUIRED_TOKENS), "未使用完整 CPUI 主输入区令牌"), (any(NARROW_MEDIA.match(context) for _, _, contexts in parsed for context in contexts), "缺少 640px 窄窗规则"), (not motion_problems(parsed), "；".join(motion_problems(parsed))))
+    contexts = {context for _, _, rule_contexts in parsed for context in rule_contexts}
+    checks = ((all(fragment in component for fragment in COMPONENT_FRAGMENTS), "缺少 Composer 样式导入、结构或根作用域标记"), (len(parsed) >= 20, f"主输入区视觉规则过少：{len(parsed)}"), (all(token in cleaned for token in REQUIRED_TOKENS), "未使用完整 CPUI 主输入区令牌"), (any(NARROW_MEDIA.match(context) for _, _, rule_contexts in parsed for context in rule_contexts), "缺少 640px 窄窗规则"), (COMPOSER_MEDIA.issubset(contexts), "Composer 响应式或 reduced-motion 媒体查询不完整"), (not motion_problems(parsed), "；".join(motion_problems(parsed))))
     return len(COMPONENT_FRAGMENTS) + sum(expect(condition, message) for condition, message in checks)
 
 def check_behavior(component: str, style: str) -> int:
     cleaned = without_comments(style); parsed = rules(cleaned)
-    checks = ((component.count("composer-surface composer-cpui-surface") == 1, "根作用域标记必须唯一"), ('home ? "home-composer" : ""' in component and 'dragging ? "composer-drop-active" : ""' in component, "动态根 class 契约缺失"), (component.count("data-composer-stop") == 1, "停止回执标记必须唯一"), (component.count("data-queue-restore-confirm") == 1, "队列恢复确认标记必须唯一"), ('role="status"' in component and 'role="alert"' in component, "状态与告警播报缺失"), ("stopFocus.current" in component and "shouldFocusStopTaskTarget" in component, "发送与停止焦点结算缺失"), (not runtime_problems(component), "Composer.tsx 新增危险 runtime / DOM 能力"), (not forbidden_problems(cleaned), "样式包含外部资源、important 或无效动效"), (not declaration_colors(parsed), "样式存在硬编码颜色"), (not any(token in cleaned for token in ("--text-", "--accent-", "--border-", "--panel-", "--btn-")), "样式残留旧主题令牌"), (all(all(SCOPE_PATTERN.match(selector) for selector in split_selectors(prelude)) for prelude, _, _ in parsed), "样式存在越界选择器"), ("transition-duration: 0.01ms" in cleaned and "animation-duration: 0.01ms" in cleaned, "减少动效未使用近零时长"))
+    checks = ((component.count("composer-surface composer-cpui-surface") == 1, "根作用域标记必须唯一"), ('home ? "home-composer" : ""' in component and 'dragging ? "composer-drop-active" : ""' in component, "动态根 class 契约缺失"), (component.count("data-composer-stop") == 1, "停止回执标记必须唯一"), (component.count("data-queue-restore-confirm") == 1, "队列恢复确认标记必须唯一"), ('role="status"' in component and 'role="alert"' in component, "状态与告警播报缺失"), ("stopFocus.current" in component and "shouldFocusStopTaskTarget" in component, "发送与停止焦点结算缺失"), (not runtime_problems(component), "Composer.tsx 新增危险 runtime / DOM 能力"), (not forbidden_problems(cleaned) and not attr_problems(cleaned), "样式包含外部资源、important、attr() 或无效动效"), (not declaration_colors(parsed), "样式存在硬编码颜色"), (not any(token in cleaned for token in ("--text-", "--accent-", "--border-", "--panel-", "--btn-")), "样式残留旧主题令牌"), (all(all(SCOPE_PATTERN.match(selector) for selector in split_selectors(prelude)) for prelude, _, _ in parsed), "样式存在越界选择器"), ("transition-duration: 0.01ms" in cleaned and "animation-duration: 0.01ms" in cleaned, "减少动效未使用近零时长"))
     passed = sum(expect(condition, message) for condition, message in checks)
     selector_mutations = ((f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号外部选择器"), (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "作用域类名前缀"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media 内 body"), (f"@media (max-width: 640px) {{ html {{ color: var(--cpui-muted); }} }}", "media 内 html"), (f"@media (max-width: 640px) {{ :root {{ color: var(--cpui-muted); }} }}", "media 内 :root"), (f"@media (max-width: 640px) {{ * {{ color: var(--cpui-muted); }} }}", "media 内通配选择器"), (f"@supports (display: grid) {{ {SCOPE} {{ color: var(--cpui-muted); }} }}", "supports 越界 at-rule"), (f"{SCOPE} {{ color: var(--cpui-muted); " , "未闭合样式块"))
     for mutation, label in selector_mutations: assert_rejected(mutation, label); passed += 1
@@ -257,7 +295,7 @@ def check_behavior(component: str, style: str) -> int:
         passed += 1
     style_mutations = (("@import url(https://example.invalid/a.css);", "@import"), ("@font-face { font-family: Evil; src: URL(https://example.invalid/a.woff2); }", "@font-face"), (".composer-cpui-surface { color: red ! important; }", "大小写/空格 important"), (".composer-cpui-surface { transition: none; }", "transition none"), (".composer-cpui-surface { transition-duration: 0s; }", "transition 0s"), (".composer-cpui-surface { background: URL(https://example.invalid/a.png); }", "大写 URL"))
     for mutation, label in style_mutations:
-        if not forbidden_problems(mutation): raise ValueError(f"行为变异未被拒绝：{label}")
+        if not forbidden_problems(mutation) and not attr_problems(mutation): raise ValueError(f"行为变异未被拒绝：{label}")
         passed += 1
     runtime_mutations = (("fetch(\"https://example.invalid\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipcRenderer"), ("window.boss.request(\"x\")", "window.boss"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 0)", "timer"), ("setInterval(() => {}, 0)", "interval"), ("postMessage(\"x\")", "postMessage"), ("element.innerHTML = value", "innerHTML"), ("document.cookie", "document cookie"), ("document.querySelector(\"body\")", "DOM query"), ("document.createElement(\"div\")", "DOM creation"), ("window.document.body", "window document"), ("new WebSocket(url)", "WebSocket"))
     for mutation, label in runtime_mutations:
@@ -268,7 +306,7 @@ def check_behavior(component: str, style: str) -> int:
 def main() -> int:
     try:
         component = without_ts_comments(read(COMPONENT)); style = read(STYLE); docs = read(DOCS)
-        replica = read(REPLICA); menus = read(MENUS)
+        replica = read(REPLICA); menus = read(MENUS) if (ROOT / MENUS).exists() else ""
         migration_errors = migration_problems(style, replica, menus)
         if migration_errors:
             raise ValueError("Composer 辅助区旧级联迁移失败：" + "；".join(migration_errors))
@@ -278,6 +316,8 @@ def main() -> int:
             (style, replica + "\n.attachment-list { display: flex; }", menus),
             (style, replica, menus + "\n.attachment-chip small { display: block; }"),
             (style.replace("gap: 6px;", "", 1), replica, menus),
+            (style, replica, menus + "\n.composer-mode { color: var(--text-main); }"),
+            (style, replica, menus + "\n.composer-drop-hint { content: attr(data-count); }"),
         )
         for mutation_style, mutation_replica, mutation_menus in migration_mutations:
             if not migration_problems(mutation_style, mutation_replica, mutation_menus):

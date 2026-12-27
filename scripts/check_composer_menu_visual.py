@@ -188,7 +188,7 @@ def style_problems(css: str) -> list[str]:
 def main() -> int:
     component = COMPONENT.read_text(encoding="utf-8")
     style = STYLE.read_text(encoding="utf-8")
-    legacy = LEGACY.read_text(encoding="utf-8")
+    legacy = LEGACY.read_text(encoding="utf-8") if LEGACY.exists() else ""
     structural = 0
     behavior = 0
     structural += expect(component.count('import "../styles/composer-menu-cpui.css";') == 1, "样式导入必须唯一")
@@ -205,6 +205,7 @@ def main() -> int:
     structural += expect(NARROW in style and REDUCED in style, "缺少窄窗或 reduced-motion 规则")
     structural += expect(not any(pattern.search(component) for pattern in RUNTIME), "组件引入未登记 runtime 能力")
     structural += expect(not any(f".ui-popover.composer-action-menu" in legacy_text for legacy_text in (legacy,)), "旧 portal selector 残留")
+    structural += expect(not LEGACY.exists(), "composer-menus.css 旧文件仍存在")
 
     behavior += expect(component.count('role="menuitemcheckbox"') == 1, "技能 checkbox 菜单项契约改变")
     behavior += expect(component.count('role="menuitemradio"') >= 7, "radio 菜单项契约缺失")
