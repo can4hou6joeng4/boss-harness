@@ -1,11 +1,11 @@
-## 0.2.0-rc.1555 - 2026-12-27
+## 0.2.0-rc.1556 - 2026-12-27
 - Workspace shared shell CPUI 视觉收敛（沿 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 的 Electron/React scoped surface 路线）：为最近聊天、资料库、技能与工具三个页面根接入共享 `workspace-pages-surface` marker，将壳层标题、搜索、最近列表、空态与响应式规则限定到共享作用域，清理 `replica.css` 中重复的页面根布局；保留裸 `.workspace-page`、页面数据标记、搜索清除焦点、资料库访问、FileDetail、剪贴板回执以及技能、说明、工具回调契约。共享后代 selector 降至与最近聊天专属样式同级，保留页面专属级联；候选号不代表已发布。
 - 新增 `check_workspace_pages_visual.py`，接入 manifest 与技术参考，覆盖跨文件级联和运行时 mutation 检查；README 保持稳定事实，不追加版本流水。
 - 验证：`check_workspace_pages_visual.py`（8 项结构、6 项行为）、`check_recent_sessions_visual.py`、`check_library_page_visual.py`、`check_file_detail_visual.py`、`check_library_grid_visual.py`、`check_workspace_skills_visual.py`、`check_workspace_instructions_visual.py`、`check_connected_tools_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py` 与 `git diff --check`。
 
 - PlanCard CPUI 视觉切片（沿 [Issue #5296](https://github.com/can4hou6joeng4/boss-harness/issues/5296)）：将执行计划卡专属布局、状态徽标、计划展开、Markdown 内容、选项单选和示例编辑提示迁移到独立 `plan-card.css` 与 `plan-card-surface` marker，保留计划状态、编辑、单选、示例计划保存 / 驳回、RichMarkdown、共享审批编辑框与按钮契约；清理 `app.css` / `replica.css` 的 PlanCard 专属旧规则，覆盖 640px 窄窗与 reduced-motion `0.01ms`，不改 IPC、协议或招聘操作边界。候选号不代表已发布。
 - 新增 `check_plan_card_visual.py`（44 项结构、3 项行为），并更新 MarkdownSurface 兼容断言与 manifest / 技术参考。
- - 验证：`check_plan_card_visual.py`、`check_markdown_surface_visual.py`、`check_approval_card_visual.py`、`check_context_plan.py`、`check_format_count.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`git diff --check`；`npm run typecheck` 与 `npm run build` 需在安装依赖后执行。
+- 验证：`check_plan_card_visual.py`、`check_markdown_surface_visual.py`、`check_approval_card_visual.py`、`check_context_plan.py`、`check_format_count.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`git diff --check`；`npm run typecheck` 与 `npm run build` 需在安装依赖后执行。
 - ToolTiming CPUI 视觉切片（沿 [Issue #5239](https://github.com/can4hou6joeng4/boss-harness/issues/5239)）：将工具耗时摘要从 `app.css` 迁移到 `tool-timing.css` 的 `tool-timing-surface` scoped 规则，保留 `useLocalNow`、完成耗时优先级、运行中刷新、空文案隐藏和既有 `.tool-timing` class；新增 640px 换行、reduced-motion 与 visual guard，不改状态、IPC 或数据契约。候选号不代表已发布。
 - 验证：`check_tool_timing_visual.py`、`check_tool_timing.py`、`check_chat_blocks_visual.py`、`check_local_now.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`git diff --check`。
 
