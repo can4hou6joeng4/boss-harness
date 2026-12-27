@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/library-grid.css"
 PAGE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
+REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".library-grid-surface"
 NAMED_COLORS = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split())
@@ -210,7 +211,13 @@ def runtime_diagnostics(source: str) -> list[str]:
 
 def main() -> int:
     try:
-        component, style, page_style, docs = read(COMPONENT), read(STYLE), read(PAGE_STYLE), read(DOCS)
+        component, style, page_style, replica_style, docs = (
+            read(COMPONENT),
+            read(STYLE),
+            read(PAGE_STYLE),
+            read(REPLICA_STYLE),
+            read(DOCS),
+        )
         structures = 0
         structures += expect(component.count('import "../styles/library-grid.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('<div className="library-grid library-grid-surface">') == 1, "文件网格 surface 必须唯一")
@@ -228,6 +235,14 @@ def main() -> int:
         structures += expect(
             not re.search(r"\.workspace-page\s+\.library-(?:grid|file-preview|source-list)", page_style),
             "workspace-pages.css 不得覆盖资料库网格专属样式",
+        )
+        structures += expect(
+            not re.search(r"\.library-(?:grid|file-preview|source-list)", page_style),
+            "workspace-pages.css 不得残留资料库网格选择器",
+        )
+        structures += expect(
+            not re.search(r"\.library-(?:grid|file-preview|source-list)", replica_style),
+            "replica.css 不得残留资料库网格选择器",
         )
         structures += expect(not style_errors(style), "样式守卫失败：" + str(style_errors(style)))
         behavior_checks = (

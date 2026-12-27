@@ -1,3 +1,8 @@
+## 0.2.0-rc.1553 - 2026-12-27
+
+- 资料库网格级联守卫收口（沿 [Issue #5310](https://github.com/can4hou6joeng4/boss-harness/issues/5310)）：扩展 `check_library_grid_visual.py`，确认 `workspace-pages.css` 与 `replica.css` 不再残留 `.library-grid`、`.library-file-preview` 或 `.library-source-list` 选择器，避免专属 CPUI 网格样式被全局规则覆盖；不改文件搜索、来源复制、详情弹窗、焦点或资料库状态契约。候选号不代表已发布。
+- 验证：`check_library_grid_visual.py`（16 项结构、38 项行为）、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`git diff --check`。
+
 ## 0.2.0-rc.1552 - 2026-12-27
 
 - ContextPanel visual guard consistency（沿 [Issue #5236](https://github.com/can4hou6joeng4/boss-harness/issues/5236)）：将检查脚本的 scoped 样式来源固定为实际存在的 `context-panel-surface.css`，要求组件唯一导入共享基座与专属样式，移除不存在的旧候选回退，避免样式缺失被静默降级；不改运行时行为、状态、焦点、IPC 或上下文数据边界。候选号不代表已发布。
