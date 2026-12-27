@@ -197,6 +197,7 @@ Verify search scan  scripts/check_search_scan.py
 Verify documentation links  scripts/check_docs_links.py
 Verify tooltip and shared icon accessibility  scripts/check_tooltip_accessibility.py
 Verify export dialog  scripts/check_export_dialog.py
+Verify ExportDialog visual contract  scripts/check_export_dialog_visual.py
 Verify dialog selection accessibility  scripts/check_dialog_selection_a11y.py
 Verify branch target accessible names  scripts/check_branch_target_a11y.py
 Verify CLI subprocess boundary  scripts/check_boss_cli_call.py

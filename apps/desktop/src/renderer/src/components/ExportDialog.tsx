@@ -9,6 +9,7 @@ import { readExportDefaults, rememberExportDefaults } from "../data/exportDefaul
 import { savedExportResult } from "../data/exportReceipt";
 import { shouldFocusExportSave } from "../data/exportSaveFocus";
 import "../styles/context-panel.css";
+import "../styles/export-dialog.css";
 
 type ExportView = SessionExportSaveRequest["view"];
 type ExportFormat = SessionExportSaveRequest["format"];
@@ -135,7 +136,7 @@ export function ExportDialog({ target, onClose, branchViews, connected }: {
       setRevealStatus("missing");
     }
   };
-  return <ModalSurface title="导出会话" onClose={requestClose} className="context-panel export-dialog" closeDisabled={saving}>
+  return <ModalSurface title="导出会话" onClose={requestClose} className="context-panel export-dialog export-dialog-surface" closeDisabled={saving}>
     <div className="dialog-form" ref={rootRef}>
       <div className="context-panel-owner" data-export-owner={threadId}><strong>{target.title || "当前会话"}</strong><code>{threadId}</code></div>
       <p className="context-panel-note">导出目标在打开此窗口时确定；即使其他会话的通知切换了背景会话，这里仍导出上面这条。</p>

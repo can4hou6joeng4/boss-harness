@@ -1,0 +1,22 @@
+.export-dialog-surface .export-options {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+}
+
+.export-dialog-surface .export-options legend {
+  color: var(--cpui-muted);
+  font-size: 12px;
+  margin-bottom: var(--cpui-space-1);
+}
+
+.export-dialog-surface .export-risk {
+  border: 1px solid var(--cpui-warning);
+}
+
+.export-dialog-surface .export-risk strong {
+  color: var(--cpui-warning);
+}

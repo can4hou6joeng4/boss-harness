@@ -361,11 +361,7 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 @media (max-width: 700px) { .branch-row { flex-direction: column; align-items: stretch; } }
 
 
-.export-options { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.export-options legend { color: var(--text-muted); font-size: 12px; margin-bottom: 6px; }
 .dialog-form label.branch-summary-option input[type="radio"] { width: auto; }
-.export-risk { border: 1px solid var(--accent-warning); }
-.export-risk strong { color: var(--accent-warning); }
 
 /* 空状态里直接给出恢复操作，避免只留一行提示让人回头找入口。 */
 .page-empty.recent-empty { min-height: 280px; }
