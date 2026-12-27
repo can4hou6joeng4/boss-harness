@@ -44,6 +44,9 @@
 }
 
 .recent-sessions-surface .recent-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
   position: relative;
   min-height: 64px;
   gap: var(--cpui-space-4);
@@ -52,6 +55,8 @@
   border-radius: var(--radius-lg);
   background: transparent;
   color: var(--cpui-foreground);
+  text-align: left;
+  cursor: pointer;
   transition: background var(--cpui-motion-fast);
 }
 
@@ -109,6 +114,10 @@
 }
 
 .recent-sessions-surface .recent-row strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--cpui-foreground);
   font-size: 13px;
   font-weight: 550;
@@ -123,6 +132,10 @@
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.recent-sessions-surface .recent-row small {
+  display: block;
 }
 
 .recent-sessions-surface .recent-row time {

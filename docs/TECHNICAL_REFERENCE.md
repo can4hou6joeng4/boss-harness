@@ -1795,7 +1795,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_recent_sessions_visual.py`
 
-`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`；允许生产环境登记的 `aria-expanded` 与 `:is()`，拒绝危险全局伪类参数、未登记属性和 bracket global。共 17 项结构、64 项行为。
+`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，recent-row 基础布局与文本截断声明完整位于 scoped CSS，`replica.css` 不得残留裸 recent-row 规则；空态保持原有规则。使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`；允许生产环境登记的 `aria-expanded` 与 `:is()`，拒绝危险全局伪类参数、未登记属性和 bracket global。共 23 项结构、64 项行为。
 
 ### `check_session_overflow_visual.py`
 

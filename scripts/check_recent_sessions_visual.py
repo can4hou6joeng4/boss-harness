@@ -8,10 +8,17 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from doc_counts import require_documented_counts  # noqa: E402
+
 WORKSPACE = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 SIDEBAR = ROOT / "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/recent-sessions.css"
+REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
+WORKSPACE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
+DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
+SCRIPT = "check_recent_sessions_visual.py"
 RECENTS_SCOPE = ".recent-sessions-surface"
 SIDEBAR_SCOPE = ".project-sidebar"
 SCOPE_PATTERNS = tuple(re.compile(rf"^{re.escape(scope)}(?=$|[\s.:#>+~[])") for scope in (RECENTS_SCOPE, SIDEBAR_SCOPE))
@@ -55,6 +62,30 @@ CSS_BASELINE = """
   .recent-sessions-surface .recent-row, .project-sidebar .sidebar-session { transition-duration: 0.01ms; }
 }
 """
+RECENT_ROW_DECLARATIONS = {
+    f"{RECENTS_SCOPE} .recent-row": (
+        "width: 100%",
+        "display: flex",
+        "align-items: center",
+        "text-align: left",
+        "cursor: pointer",
+    ),
+    f"{RECENTS_SCOPE} .recent-row strong": (
+        "display: block",
+        "white-space: nowrap",
+        "overflow: hidden",
+        "text-overflow: ellipsis",
+    ),
+    f"{RECENTS_SCOPE} .recent-row small": ("display: block",),
+}
+LEGACY_RECENT_ROW = re.compile(r"(?m)^\s*\.recent-row(?:-[\w-]+)?(?=$|[\s.:#>+~,\[{])")
+WORKSPACE_RECENT_ROW_RULE = re.compile(
+    r"(?ms)^\s*\.workspace-pages-surface\s+\.recent-row[^{}]*\{([^{}]*)\}"
+)
+MIGRATED_ROW_PROPERTIES = re.compile(
+    r"(?:^|;)\s*(?:width|display|align-items|text-align|cursor|white-space|overflow|text-overflow)\s*:",
+    re.I,
+)
 FORBIDDEN_RUNTIME = (
     re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback|requestAnimationFrame)\s*\(", re.I),
     re.compile(r"(?:window\s*\.\s*(?:boss|require)|window\s*\[\s*['\"](?:boss|require)['\"]\s*\]|globalThis\s*\[\s*['\"](?:boss|require)['\"]\s*\]|ipcRenderer|localStorage|sessionStorage|document\s*\.\s*cookie|postMessage)", re.I),
@@ -229,6 +260,9 @@ def main() -> int:
         sidebar = read(SIDEBAR)
         main_source = read(MAIN)
         style = read(STYLE)
+        replica = strip_comments(read(REPLICA))
+        workspace_style = strip_comments(read(WORKSPACE_STYLE))
+        docs = read(DOCS)
         cleaned = strip_comments(style)
         parsed = rules(cleaned)
         structures = 0
@@ -249,6 +283,33 @@ def main() -> int:
         structures += expect(len(parsed) >= 20, "最近聊天视觉规则不足")
         structures += expect(all(token in cleaned for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-ring", "--cpui-danger", "--cpui-warning", "--cpui-success", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI 令牌不完整")
         structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
+        for selector, declarations in RECENT_ROW_DECLARATIONS.items():
+            bodies = [body for parsed_selector, body, _ in parsed if parsed_selector == selector]
+            complete_bodies = []
+            for body in bodies:
+                if all(
+                    re.search(
+                        rf"(?:^|;)\s*{re.escape(name)}\s*:\s*{re.escape(value)}\s*(?:;|$)",
+                        body,
+                    )
+                    for declaration in declarations
+                    for name, value in (tuple(part.strip() for part in declaration.split(":", 1)),)
+                ):
+                    complete_bodies.append(body)
+            complete = len(complete_bodies) == 1
+            structures += expect(complete, f"{selector} 基础声明不完整")
+        structures += expect(not LEGACY_RECENT_ROW.search(replica), "replica.css 仍保留 recent-row 旧规则")
+        workspace_row_bodies = WORKSPACE_RECENT_ROW_RULE.findall(workspace_style)
+        structures += expect(
+            bool(workspace_row_bodies) and not any(MIGRATED_ROW_PROPERTIES.search(body) for body in workspace_row_bodies),
+            "workspace-pages.css 的 recent-row 共享规则与专属基础声明冲突",
+        )
+        workspace_import = main_source.find('import "./styles/workspace-pages.css";')
+        recents_import = main_source.find('import "./styles/recent-sessions.css";')
+        structures += expect(
+            workspace_import >= 0 and recents_import > workspace_import,
+            "recent-sessions.css 必须在 workspace-pages.css 后导入以保持专属级联",
+        )
         behaviors = 0
         behaviors += expect(rejection_reason(CSS_BASELINE) is None, "合法 CSS 基线不得先触发拒绝原因")
         behaviors += expect(not motion_errors(parsed), "动效规则未完整限定 reduced-motion：" + str(motion_errors(parsed)))
@@ -328,6 +389,7 @@ def main() -> int:
             behaviors += 1
         assert_rejected(CSS_BASELINE, f"{RECENTS_SCOPE} {{ color: r\\65 d; }}", "CSS identifier escape", "不允许 CSS escape")
         behaviors += 1
+        require_documented_counts(docs, str(DOCS), SCRIPT, structures, behaviors)
         return_code = 0
     except (OSError, ValueError) as error:
         print(f"Recent sessions visual 检查失败：{error}", file=sys.stderr)

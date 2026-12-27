@@ -269,14 +269,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .page-search { display: flex; align-items: center; gap: 10px; padding: 10px 13px; border: 1px solid var(--border-color); border-radius: 9px; color: var(--text-faint); margin-bottom: 20px; }
 .page-search input { width: 100%; background: transparent; border: none; outline: none; color: var(--text-main); font-size: 12px; }
 .page-search:focus-within { border-color: var(--border-active); }
-.recent-row { width: 100%; display: flex; align-items: center; gap: 13px; padding: 15px 8px; text-align: left; border: 0; border-bottom: 1px solid var(--border-color); background: transparent; cursor: pointer; border-radius: 5px; }
-.recent-row:hover { background: var(--btn-ghost-hover); }
-.recent-row-icon { color: var(--text-faint); width: 25px; text-align: center; }
-.recent-row>span:nth-child(2) { flex: 1; min-width: 0; }
-.recent-row strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; font-size: 12px; }
-.recent-row small { display: block; color: var(--text-faint); font-size: 10px; margin-top: 5px; }
-.recent-row time { color: var(--text-faint); font-size: 10px; flex-shrink: 0; }
-.recent-row>svg { color: var(--text-faint); }
 .page-empty { min-height: 380px; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; color: var(--text-muted); }
 .page-empty h2 { font-family: var(--font-display); font-size: 20px; font-weight: 500; color: var(--text-main); }
 .page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }
