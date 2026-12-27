@@ -43,6 +43,7 @@ import { shouldFocusCompactionSave } from "../data/settingsCompactionSaveFocus";
 import { shouldFocusNotificationTest } from "../data/settingsNotificationTestFocus";
 import "../styles/settings.css";
 import "../styles/settings-surface.css";
+import "../styles/settings-about.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
 export interface SettingsDialogProps {
@@ -805,7 +806,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
             )}
 
             {section === "about" && (
-              <>
+              <div className="settings-about-surface">
                 <div className="settings-about-brand"><img className="settings-about-logo" src={appIcon} alt="" /><h3>BOSS Harness</h3><p>面向招聘任务的 Agent Harness 工作台</p></div>
                 <dl className="settings-about-fields" aria-label="运行环境">
                   {aboutRows.map((field) => (
@@ -821,7 +822,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                   {aboutCopy && <span className={`settings-about-copy${aboutCopy.ok ? "" : " is-error"}`} role="status">{aboutCopy.ok ? "诊断信息已复制" : `复制失败：${aboutCopy.reason ?? "剪贴板不可用"}`}</span>}
                 </div>
                 <p className="settings-about-description">这是 BOSS Harness 的界面实现，参考本机应用的布局与交互。它不提供 OpenAI 服务，模型与招聘能力由本项目的 Harness 接入。</p>
-              </>
+              </div>
             )}
           </div>
           <footer className="settings-footer"><span role="status" aria-live="polite">{status || "界面偏好仅保存在当前设备"}</span></footer>

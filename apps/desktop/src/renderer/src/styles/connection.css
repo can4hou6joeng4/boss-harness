@@ -286,6 +286,7 @@
 
 .connection-surface .settings-about-copy {
   color: var(--cpui-success);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
 }
 
 .connection-surface .settings-about-copy.is-error {

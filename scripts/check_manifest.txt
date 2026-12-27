@@ -450,3 +450,4 @@ Verify ConnectionSettings visual contract  scripts/check_connection_visual.py
 Verify BranchDialog visual contract  scripts/check_branch_dialog_visual.py
 Verify LoginChoice visual contract  scripts/check_login_choice_visual.py
 Verify LoginBrowserPanel visual contract  scripts/check_login_browser_visual.py
+Verify Settings About visual contract  scripts/check_settings_about_visual.py

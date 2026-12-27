@@ -1,0 +1,121 @@
+.settings-about-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-about-surface .settings-about-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0 16px;
+}
+
+.settings-about-surface .settings-about-logo {
+  width: 80px;
+  height: 80px;
+  margin-bottom: 12px;
+  object-fit: contain;
+}
+
+.settings-about-surface .settings-about-brand h3 {
+  margin: 0 0 6px;
+  color: var(--cpui-foreground);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+}
+
+.settings-about-surface .settings-about-brand p,
+.settings-about-surface .settings-about-description {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.8;
+}
+
+.settings-about-surface .settings-about-description {
+  margin: 20px 0 0;
+}
+
+.settings-about-surface .settings-about-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--cpui-border);
+  border-radius: 10px;
+  background: var(--cpui-border);
+}
+
+.settings-about-surface .settings-about-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--cpui-surface);
+}
+
+.settings-about-surface .settings-about-field dt {
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.settings-about-surface .settings-about-field dd {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-family: var(--font-mono);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.settings-about-surface .settings-about-protocol {
+  margin: 12px 0 0;
+  color: var(--cpui-warning);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.8;
+}
+
+.settings-about-surface .settings-about-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-5);
+  margin-top: 16px;
+}
+
+.settings-about-surface .settings-about-copy {
+  color: var(--cpui-success);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+}
+
+.settings-about-surface .settings-about-copy.is-error {
+  color: var(--cpui-warning);
+}
+
+.settings-about-surface .settings-button {
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.settings-about-surface .settings-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .settings-about-surface .settings-about-fields {
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-about-surface .settings-button {
+    transition-duration: 0.01ms;
+  }
+}
