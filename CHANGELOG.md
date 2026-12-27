@@ -1,4 +1,8 @@
-## 0.2.0-rc.1558 - 2026-12-27
+## 0.2.0-rc.1559 - 2026-12-27
+- 共享弹窗基座 CPUI 视觉迁移：新增 `modal-surface.css` 与 `--cpui-modal-surface`，迁移 `.surface-backdrop`、`.surface-dialog`、`.surface-heading` 及表单滚动规则，保留 ModalSurface 的 DOM、ARIA、焦点和模态栈契约；`check_find_highlight.py` 同时读取 `replica.css` 与弹窗基座样式，候选号不代表已发布。
+- 新增 `check_modal_surface_visual.py` 与 `check_popover_visual.py`，分别锁定共享弹窗和 Popover portal 的作用域、焦点、键盘、定位、reduced-motion 与危险 runtime 边界；不改变 IPC、协议或招聘操作边界。
+- 侧栏视觉守卫加固（沿 [Issue #5362](https://github.com/can4hou6joeng4/boss-harness/issues/5362)）：为 RecentSessions 与 ProjectSidebar 使用最小合法 CSS 基线，拒绝危险 selector、未登记属性和 bracket runtime 变体，同时保留生产中的 `aria-expanded`、合法 `:is()` 与现有行为。候选号不代表已发布。
+- 验证：`check_modal_surface_visual.py`（32 项结构、12 项行为）、`check_popover_visual.py`（11 项结构、20 项行为）、`check_recent_sessions_visual.py`（17 项结构、64 项行为）、`check_project_sidebar_visual.py`（8 项结构、56 项行为）、`check_find_highlight.py`、`check_modal_focus.py`、`check_modal_stack.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_versions.py` 与 `git diff --check`。
 - app.css 死规则清理：移除已确认无消费者的旧全局规则，新增 `check_app_css_dead_rules.py` 并接入 manifest / 技术参考；不改变现有 CPUI surface、IPC、状态或招聘操作边界。
 - 检查守卫同步：`check_workspace_empty_states.py` 识别 Composer CPUI 任务模式菜单的新视觉标记；生产菜单行为、ARIA、选中态、禁用态与焦点回执保持不变。候选号不代表已发布。
 - Workspace shared shell CPUI 视觉收敛（沿 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 的 Electron/React scoped surface 路线）：为最近聊天、资料库、技能与工具三个页面根接入共享 `workspace-pages-surface` marker，将壳层标题、搜索、最近列表、空态与响应式规则限定到共享作用域，清理 `replica.css` 中重复的页面根布局；保留裸 `.workspace-page`、页面数据标记、搜索清除焦点、资料库访问、FileDetail、剪贴板回执以及技能、说明、工具回调契约。共享后代 selector 降至与最近聊天专属样式同级，保留页面专属级联；候选号不代表已发布。
