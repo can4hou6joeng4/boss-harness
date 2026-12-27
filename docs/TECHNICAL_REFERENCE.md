@@ -1725,7 +1725,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_thread_status_visual.py`
 
-`scripts/check_thread_status_visual.py` 核对会话运行状态与定位失败提示的 CPUI scoped 视觉作用域：保留运行 / 等待重试文案、`role="status"`、两类定位提示、dismiss 数据属性、焦点回执与回调，以及滚动容器的 ref / onScroll；样式限定 `.thread-status-surface` 下的状态指示器和定位提示，使用 CPUI muted、foreground、warning、surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫解析完整 CSS selector / media 区块并对真实状态 JSX 执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与零时长动效；同时阻止 `replica.css` 回流 ThreadStatus 已接管的主题声明，并包含 CSS/runtime mutation matrix。共 7 项结构、43 项行为。
+`scripts/check_thread_status_visual.py` 核对会话运行状态与定位失败提示的 CPUI scoped 视觉作用域：保留运行 / 等待重试文案、`role="status"`、两类定位提示、dismiss 数据属性、焦点回执与回调，以及滚动容器的 ref / onScroll；样式限定 `.thread-status-surface` 下的状态指示器和定位提示，使用 CPUI muted、foreground、warning、surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫解析完整 CSS selector / media 区块并对真实状态 JSX 执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与零时长动效；同时阻止 `replica.css` 回流 ThreadStatus 已接管的主题与几何声明，几何检测覆盖直接子元素 `>`、属性、伪类、逗号组合与媒体查询变体，并包含 CSS/runtime mutation matrix。共 8 项结构、61 项行为。
 
 ### `check_workspace_status_visual.py`
 

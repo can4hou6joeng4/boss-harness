@@ -123,9 +123,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .composer-surface .composer-notice-actions button:hover { color: var(--accent-cyan); }
 .composer-surface .composer-notice-actions button:disabled { color: var(--text-faint); text-decoration: none; cursor: default; }
 .composer-surface .composer-notice-actions button:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
-.focus-miss-notice { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 8px 16px 0; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
-.focus-miss-notice p { margin: 0; }
-.focus-miss-notice button { padding: 0; border: 0; background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 .search-branch-badge { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-faint); font-size: 10px; font-weight: 500; }
 .workspace-leave-confirm { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--btn-secondary-bg); color: var(--text-muted); font-size: 11px; }
 /* 技能页的离开确认悬浮在内容上方，滚动时保持可见。 */
@@ -267,11 +264,9 @@ button.user-skill-chip { cursor: pointer; }
 .rewind-point span { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .rewind-point strong { font-size: 12px; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .rewind-point small { font-size: 10px; color: var(--text-faint); }
-.agent-running-indicator { display: flex; align-items: center; gap: 4px; padding: 16px 0 25px; font-size: 12px; }
-.agent-running-indicator>span { width: 4px; height: 4px; border-radius: 50%; animation: agent-pulse 1.3s infinite; }
+.agent-running-indicator>span { animation: agent-pulse 1.3s infinite; }
 .agent-running-indicator>span:nth-child(2) { animation-delay: .15s; }
 .agent-running-indicator>span:nth-child(3) { animation-delay: .3s; }
-.agent-running-indicator p { padding-left: 6px; }
 @keyframes agent-pulse { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .agent-running-indicator>span { animation: none; } }
 

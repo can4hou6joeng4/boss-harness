@@ -149,6 +149,116 @@ def legacy_theme_errors(style: str) -> list[str]:
                 errors.append("旧 ThreadStatus 主题声明回流")
     return errors
 
+GEOMETRY_PROPERTIES = {
+    "focus_root": ("display", "align-items", "flex-wrap", "gap", "row-gap", "column-gap", "margin", "padding", "border", "border-radius", "font-size", "line-height", "overflow-wrap"),
+    "focus_paragraph": ("margin",),
+    "focus_button": ("padding", "border", "background", "font", "font-size", "text-decoration", "cursor", "display", "line-height"),
+    "focus_other": ("display", "align-items", "flex-wrap", "gap", "margin", "padding", "border", "border-radius", "font-size", "line-height", "overflow-wrap"),
+    "running_root": ("display", "align-items", "gap", "padding", "font-size"),
+    "running_dot": ("width", "height", "border-radius"),
+    "running_paragraph": ("padding-left", "padding", "margin"),
+    "running_other": ("display", "align-items", "gap", "padding", "margin", "width", "height", "border-radius", "font-size"),
+}
+CLASS_TOKEN = re.compile(r"\.([A-Za-z_][\w-]*)")
+
+def walk_legacy_rules(css: str) -> list[tuple[str, str]]:
+    cleaned = strip_comments(css)
+    rules: list[tuple[str, str]] = []
+    def walk(start: int, end: int) -> None:
+        cursor = start
+        while cursor < end:
+            while cursor < end and (cleaned[cursor].isspace() or cleaned[cursor] == ";"):
+                cursor += 1
+            if cursor >= end:
+                return
+            opening = cleaned.find("{", cursor, end)
+            if opening < 0:
+                raise ValueError("CSS 花括号不完整")
+            closing = matching_brace(cleaned[:end], opening)
+            if closing < 0 or closing > end:
+                raise ValueError("CSS 花括号不完整")
+            prelude = cleaned[cursor:opening].strip()
+            if prelude.startswith("@"):
+                walk(opening + 1, closing)
+            else:
+                rules.append((prelude, cleaned[opening + 1:closing]))
+            cursor = closing + 1
+    walk(0, len(cleaned))
+    return rules
+
+def selector_compounds(selector: str) -> list[str]:
+    compounds: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    for char in selector:
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        if depth == 0 and (char.isspace() or char in ">+~"):
+            if buffer:
+                compounds.append("".join(buffer))
+                buffer = []
+            continue
+        buffer.append(char)
+    if buffer:
+        compounds.append("".join(buffer))
+    return compounds
+
+def class_names(compound: str) -> set[str]:
+    return {match.group(1) for match in CLASS_TOKEN.finditer(compound)}
+
+def element_name(compound: str) -> str | None:
+    match = re.match(r"([A-Za-z][\w-]*|\*)", compound)
+    return match.group(1).lower() if match else None
+
+def property_matches(prop: str, roots: tuple[str, ...]) -> bool:
+    return any(prop == root or prop.startswith(root + "-") for root in roots)
+
+def legacy_geometry_errors(style: str) -> list[str]:
+    errors: list[str] = []
+    for prelude, body in walk_legacy_rules(style):
+        declarations = [part.split(":", 1)[0].strip().lower() for part in body.split(";") if ":" in part]
+        for item in split_selectors(prelude):
+            compounds = selector_compounds(item)
+            if not compounds:
+                continue
+            if any("thread-status-surface" in class_names(compound) for compound in compounds):
+                continue
+            last = compounds[-1]
+            ancestor_classes: set[str] = set()
+            for compound in compounds[:-1]:
+                ancestor_classes.update(class_names(compound))
+            last_classes = class_names(last)
+            targets: set[str] = set()
+            if "focus-miss-notice" in last_classes:
+                targets.add("focus_root")
+            if "focus-miss-notice" in ancestor_classes:
+                element = element_name(last)
+                if element == "p":
+                    targets.add("focus_paragraph")
+                elif element == "button":
+                    targets.add("focus_button")
+                else:
+                    targets.add("focus_other")
+            if "agent-running-indicator" in last_classes:
+                targets.add("running_root")
+            if "agent-running-indicator" in ancestor_classes:
+                element = element_name(last)
+                if element == "span":
+                    targets.add("running_dot")
+                elif element == "p":
+                    targets.add("running_paragraph")
+                else:
+                    targets.add("running_other")
+            if not targets:
+                continue
+            for target in targets:
+                if any(property_matches(prop, GEOMETRY_PROPERTIES[target]) for prop in declarations):
+                    errors.append("旧 ThreadStatus 几何声明回流")
+                    break
+    return errors
+
 def matching_expression_end(source: str, opening: int) -> int:
     depth = 1
     quote: str | None = None
@@ -199,6 +309,7 @@ def main() -> int:
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
         structures += expect(not legacy_theme_errors(legacy_style), "replica.css 不得保留 ThreadStatus 主题声明")
+        structures += expect(not legacy_geometry_errors(legacy_style), "replica.css 不得保留 ThreadStatus 几何声明")
         block = extract_status_block(component)
         behaviors = 0
         contracts = (
@@ -242,6 +353,28 @@ def main() -> int:
         )
         for mutation, label in legacy_mutations:
             behaviors += expect(bool(legacy_theme_errors(legacy_style + mutation)), "legacy cascade mutation 未拒绝：" + label)
+        legacy_geometry_mutations = (
+            ("\n.focus-miss-notice { display: flex; }", "notice display"),
+            ("\n.focus-miss-notice p { margin: 0; }", "notice paragraph margin"),
+            ("\n.focus-miss-notice > p { margin: 0; }", "notice direct paragraph margin"),
+            ("\n.focus-miss-notice button { padding: 0; }", "notice button padding"),
+            ("\n.focus-miss-notice > button { padding: 0; }", "notice direct button padding"),
+            ("\n.focus-miss-notice>button{padding:0}", "notice compact direct button padding"),
+            ("\n.focus-miss-notice[data-focus-miss] > p { margin: 0; }", "notice attribute paragraph margin"),
+            ("\n.focus-miss-notice:hover > button { padding: 0; }", "notice pseudo button padding"),
+            ("\n.other, .focus-miss-notice > p { margin: 0; }", "notice combined direct paragraph margin"),
+            ("\n.container .focus-miss-notice > button { padding: 0; }", "notice ancestor direct button padding"),
+            ("\n@media (max-width: 640px) { .focus-miss-notice > p { margin: 0; } }", "notice media paragraph margin"),
+            ("\n.agent-running-indicator { gap: 4px; }", "running gap"),
+            ("\n.agent-running-indicator > span { width: 4px; }", "indicator width"),
+            ("\n.agent-running-indicator > p { padding-left: 6px; }", "running direct paragraph padding"),
+            ("\n.agent-running-indicator>p{padding:6px}", "running compact direct paragraph padding"),
+            ("\n@media (max-width: 640px) { .agent-running-indicator > p { padding-left: 6px; } }", "running media paragraph padding"),
+        )
+        for mutation, label in legacy_geometry_mutations:
+            behaviors += expect(bool(legacy_geometry_errors(legacy_style + mutation)), "legacy geometry mutation 未拒绝：" + label)
+        behaviors += expect(not legacy_geometry_errors(".thread-status-surface .focus-miss-notice > p { margin: 0; }"), "合法 scoped 规则被误报")
+        behaviors += expect(not legacy_geometry_errors(".agent-running-indicator>span { animation: agent-pulse 1.3s infinite; }"), "合法动画规则被误判为几何")
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(block + mutation)), "runtime mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:
