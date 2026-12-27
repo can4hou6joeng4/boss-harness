@@ -1,4 +1,6 @@
-## 0.2.0-rc.1557 - 2026-12-27
+## 0.2.0-rc.1558 - 2026-12-27
+- app.css 死规则清理：移除已确认无消费者的旧全局规则，新增 `check_app_css_dead_rules.py` 并接入 manifest / 技术参考；不改变现有 CPUI surface、IPC、状态或招聘操作边界。
+- 检查守卫同步：`check_workspace_empty_states.py` 识别 Composer CPUI 任务模式菜单的新视觉标记；生产菜单行为、ARIA、选中态、禁用态与焦点回执保持不变。候选号不代表已发布。
 - Workspace shared shell CPUI 视觉收敛（沿 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364) 的 Electron/React scoped surface 路线）：为最近聊天、资料库、技能与工具三个页面根接入共享 `workspace-pages-surface` marker，将壳层标题、搜索、最近列表、空态与响应式规则限定到共享作用域，清理 `replica.css` 中重复的页面根布局；保留裸 `.workspace-page`、页面数据标记、搜索清除焦点、资料库访问、FileDetail、剪贴板回执以及技能、说明、工具回调契约。共享后代 selector 降至与最近聊天专属样式同级，保留页面专属级联；候选号不代表已发布。
 - 新增 `check_workspace_pages_visual.py`，接入 manifest 与技术参考，覆盖跨文件级联、嵌套 CSS 解析和运行时 mutation 检查；README 保持稳定事实，不追加版本流水。
 - 验证：`check_workspace_pages_visual.py`（8 项结构、35 项行为）、`check_recent_sessions_visual.py`、`check_library_page_visual.py`、`check_file_detail_visual.py`、`check_library_grid_visual.py`、`check_workspace_skills_visual.py`、`check_workspace_instructions_visual.py`、`check_connected_tools_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py` 与 `git diff --check`。
