@@ -1686,7 +1686,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_popover_visual.py`
 
-`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]`、低特异性的 `.ui-popover.popover-surface` 及已登记的菜单项后代，保留 fixed 定位、z-index、尺寸、滚动边界、视口方向、指针回调与 reduced-motion 规则；共享 surface 只允许 CPUI 表面、边框颜色、圆角、投影和前景令牌，640px 规则只收窄最大宽度。守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix。共 15 项结构、25 项行为。
+`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]`、低特异性的 `.ui-popover.popover-surface` 及已登记的菜单项后代，保留 fixed 定位、z-index、尺寸、滚动边界、视口方向、指针回调与 reduced-motion 规则；共享 surface 只允许 CPUI 表面、边框颜色、圆角、投影和前景令牌，640px 规则只收窄最大宽度。守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix；同时解析 `app.css` / `replica.css` 全部主体匹配 `.ui-popover` 的规则，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，按属性族拒绝 `background`、`box-shadow`、`color`、`border-color`、`border-radius` 旧表面声明回流，保留 `border` 几何且不误报相似 class 与子元素规则。共 16 项结构、53 项行为。
 
 ### `check_composer_menu_visual.py`
 
@@ -1706,7 +1706,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_scroll_bottom_visual.py`
 
-`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并同时扫描 `app.css` / `replica.css` 的旧主题级联，验证 `with-browser` 定位覆盖和未读计数几何，包含计数徽标背景/颜色回流与相似 class 边界的跨文件 CSS mutation matrix。共 8 项结构、45 项行为。
+`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并同时扫描 `app.css` / `replica.css` 的旧主题级联，按属性族识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，验证 `with-browser` 定位覆盖和未读计数几何，包含计数徽标背景/颜色回流与相似 class 边界的跨文件 CSS mutation matrix。共 8 项结构、60 项行为。
 
 ### `check_msg_toolbar_visual.py`
 
@@ -1725,7 +1725,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_agent_message_visual.py`
 
-`scripts/check_agent_message_visual.py` 核对助手消息行的 outline-only CPUI surface：在保留 `msg-row-agent`、消息 ID、查找 / 焦点状态、布局、字号、紧凑密度、工具栏 hover 显隐和所有 thinking、plan、tool、question、approval、diff、消息工具栏子表面的前提下，增加 `agent-message-surface` marker，并将 `is-find-current` / `is-focus-target` 的 outline、offset、radius 与 focus token 迁入独立 CSS。守卫只拒绝 `app.css` / `replica.css` 中对应旧 outline 回流，保留 flex、gap、width、font-size、user-select、settings density 等基础规则，并执行 selector、硬编码颜色、混合 / 相似 class、祖先 selector、`border` shorthand 与旧级联 mutation。共 10 项结构、26 项行为。
+`scripts/check_agent_message_visual.py` 核对助手消息行的 outline-only CPUI surface：在保留 `msg-row-agent`、消息 ID、查找 / 焦点状态、布局、字号、紧凑密度、工具栏 hover 显隐和所有 thinking、plan、tool、question、approval、diff、消息工具栏子表面的前提下，增加 `agent-message-surface` marker，并将 `is-find-current` / `is-focus-target` 的 outline、offset、radius 与 focus token 迁入独立 CSS。守卫只拒绝 `app.css` / `replica.css` 中对应旧 outline 回流，按状态 class 识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，并按 `outline` / `border` / `border-radius` 属性族拒绝长属性回流，保留 flex、gap、width、font-size、user-select、settings density 等基础规则且不误报相似 class，同时执行 selector、硬编码颜色、混合 / 相似 class、祖先 selector、`border` shorthand 与旧级联 mutation。共 10 项结构、43 项行为。
 
 ### `check_thread_status_visual.py`
 
@@ -1801,7 +1801,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_navigation_rail_visual.py`
 
-`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败；同时扫描 `replica.css`，阻止导航栏旧主题属性回流，并用 13 组旧级联 mutation 验证收口。共 8 项结构、78 项行为。
+`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败；同时扫描 `app.css` / `replica.css`，按属性族识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号、单行 `@media` 与转义 class，阻止导航栏旧主题属性回流，并包含相似 class 不误报边界断言。共 9 项结构、96 项行为。
 
 ### `check_navigation_context_menu_visual.py`
 
@@ -1927,7 +1927,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_tooltip_visual.py`
 
-`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor` 只为 `.ui-tooltip` 提供 surface、foreground、border 与 shadow 令牌，并覆盖 640px 窄窗和 reduced-motion `0.01ms`；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector 与媒体查询集合，扫描 `tooltip.css` 中已迁移的 `background`、`color`、`box-shadow` 旧级联及混合 / 相似 selector 变异，并拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 18 项结构、12 项行为。
+`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor` 只为 `.ui-tooltip` 提供 surface、foreground、border 与 shadow 令牌，并覆盖 640px 窄窗和 reduced-motion `0.01ms`；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector 与媒体查询集合，分别扫描 `tooltip.css`、`app.css`、`replica.css` 中已迁移的 `background`、`color`、`box-shadow` 旧级联，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、后代、逗号列表、单行 `@media`、转义 class 与属性族长属性，保留 `border` 几何且不误报相似 class 与属性相似 class，并拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 18 项结构、33 项行为。
 
 ### `check_app_toast_visual.py`
 

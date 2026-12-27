@@ -11,8 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/Tooltip.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/tooltip-surface.css"
 LEGACY = ROOT / "apps/desktop/src/renderer/src/styles/tooltip.css"
+APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 MANIFEST = ROOT / "scripts/check_manifest.txt"
+
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from legacy_cascade import legacy_declarations, selector_mentions_class  # noqa: E402
 
 BASE = ".tooltip-anchor .ui-tooltip"
 MEDIA = "@media (max-width: 640px)"
@@ -22,24 +28,19 @@ ALLOWED = {
     MEDIA: {BASE},
     REDUCED: {BASE},
 }
+LEGACY_THEME_ROOTS = ("background", "color", "box-shadow")
 
 def fail(message: str) -> None:
     raise ValueError(message)
 
 def legacy_theme_errors(css: str) -> list[str]:
     errors: list[str] = []
-    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", strip_comments(css)):
-        selectors = [selector.strip() for selector in match.group(1).split(",") if selector.strip()]
-        if ".ui-tooltip" not in selectors:
-            continue
-        declarations = {
-            declaration.split(":", 1)[0].strip().lower()
-            for declaration in match.group(2).split(";")
-            if ":" in declaration
-        }
-        forbidden = declarations & {"background", "background-color", "color", "box-shadow"}
-        if forbidden:
-            errors.append(f"旧 Tooltip 主题声明回流：{', '.join(selectors)}: {', '.join(sorted(forbidden))}")
+    for rule, forbidden in legacy_declarations(
+        css,
+        lambda selector: selector_mentions_class(selector, "ui-tooltip"),
+        LEGACY_THEME_ROOTS,
+    ):
+        errors.append(f"旧 Tooltip 主题声明回流：{rule.selector}: {', '.join(forbidden)}")
     return errors
 
 def strip_comments(value: str) -> str:
@@ -94,6 +95,8 @@ def check() -> tuple[int, int]:
     component = COMPONENT.read_text(encoding="utf-8")
     style = STYLE.read_text(encoding="utf-8")
     legacy = LEGACY.read_text(encoding="utf-8")
+    app_style = APP_STYLE.read_text(encoding="utf-8")
+    replica_style = REPLICA_STYLE.read_text(encoding="utf-8")
     docs = DOCS.read_text(encoding="utf-8")
     manifest = MANIFEST.read_text(encoding="utf-8")
 
@@ -153,17 +156,46 @@ def check() -> tuple[int, int]:
         behaviors += 1
     if "prefers-reduced-motion: reduce" not in legacy:
         fail("旧 tooltip.css 的减少动效块被意外删除")
-    if legacy_theme_errors(legacy):
-        fail("tooltip.css 不得保留已迁移主题声明")
+    for source_name, source in (("tooltip.css", legacy), ("app.css", app_style), ("replica.css", replica_style)):
+        if legacy_theme_errors(source):
+            fail(f"{source_name} 不得保留已迁移的 Tooltip 主题声明")
     legacy_theme_mutations = (
         (legacy + "\n.ui-tooltip { background: var(--panel-glass); }", "background 旧级联回流"),
         (legacy + "\n.ui-tooltip { color: var(--text-main); }", "color 旧级联回流"),
         (legacy + "\n.ui-tooltip { box-shadow: var(--shadow-popup); }", "box-shadow 旧级联回流"),
         (legacy + "\n.ui-tooltip-extra { color: var(--text-main); }", "相似 class 不应误报"),
         (legacy + "\n.foo, .ui-tooltip { color: var(--text-main); }", "混合 selector 回流"),
+        (legacy + "\n.tooltip-anchor .ui-tooltip { background-color: var(--panel-glass); }", "祖先 selector + 长属性回流"),
+        (legacy + "\n.ui-tooltip.foo { color: var(--text-main); }", "复合 class 回流"),
+        (legacy + "\n.ui-tooltip:hover { box-shadow: var(--shadow-popup); }", "伪类回流"),
+        (legacy + '\n[class~="ui-tooltip"] { background: var(--panel-glass); }', "引号属性选择器回流"),
+        (legacy + "\n[class~=ui-tooltip] { color: var(--text-main); }", "无引号属性选择器回流"),
+        (legacy + '\n[class^="ui-tooltip"] { box-shadow: var(--shadow-popup); }', "前缀属性选择器回流"),
+        (legacy + "\n:is(.ui-tooltip) { background: var(--panel-glass); }", ":is 函数 selector 回流"),
+        (legacy + "\n:where(.ui-tooltip) { background: var(--panel-glass); }", ":where 函数 selector 回流"),
+        (legacy + "\n:has(.ui-tooltip) { background: var(--panel-glass); }", ":has 函数 selector 回流"),
+        (legacy + "\n.ui-tooltip::after { color: var(--text-main); }", "伪元素回流"),
+        (legacy + "\n@media (min-width: 1px) { .ui-tooltip { background: var(--panel-glass); } }", "单行媒体查询回流"),
+        (legacy + "\n.ui-toolti\\70 { color: var(--text-main); }", "转义 class 回流"),
+        (legacy + "\n.ui-tooltip .child { color: var(--text-main); }", "后代 selector 回流"),
+        (legacy + '\n[class~="ui-tooltip-extra"] { color: var(--text-main); }', "属性相似 class 不应误报"),
+        (legacy + "\n.tooltip-anchor .ui-tooltip { border: 1px solid var(--cpui-border); }", "保留 border 几何不应误报"),
+        (app_style + "\n.ui-tooltip { background: var(--panel-glass); }", "app.css 回流"),
+        (replica_style + "\n:is(.ui-tooltip) { color: var(--text-main); }", "replica.css 回流"),
+        (app_style + '\n[class~="ui-tooltip"] { box-shadow: var(--shadow-popup); }', "app.css 属性选择器回流"),
+        (replica_style + "\n.tooltip-anchor .ui-tooltip { background-color: var(--panel-glass); }", "replica.css 祖先 + 长属性回流"),
+        (app_style + "\n.ui-tooltip-extra { color: var(--text-main); }", "app.css 相似 class 不应误报"),
+        (replica_style + "\n.ui-tooltip { border: 1px solid var(--border-color); }", "replica.css 保留 border 几何不应误报"),
     )
+    no_false_positive = {
+        "相似 class 不应误报",
+        "属性相似 class 不应误报",
+        "保留 border 几何不应误报",
+        "app.css 相似 class 不应误报",
+        "replica.css 保留 border 几何不应误报",
+    }
     for mutated, label in legacy_theme_mutations:
-        if label == "相似 class 不应误报":
+        if label in no_false_positive:
             if legacy_theme_errors(mutated):
                 fail(f"旧级联边界误报：{label}")
         else:

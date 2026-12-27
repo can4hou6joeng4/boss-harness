@@ -7,6 +7,11 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+from legacy_cascade import legacy_declarations, selector_mentions_class  # noqa: E402
+
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 DIFF_CARD = ROOT / "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 QUESTION_CARD = ROOT / "apps/desktop/src/renderer/src/components/QuestionCard.tsx"
@@ -26,11 +31,8 @@ FORBIDDEN_STYLE = (
     re.compile(r"(?:transition|animation)\s*:\s*none\b|(?:transition|animation)(?:-duration|-delay)?\s*:[^;{}]*\b0+(?:\.0+)?\s*(?:s|ms)\b", re.I),
     re.compile(r"\b(?:red|blue|green|black|white|yellow|orange|purple|gray|grey)\b", re.I),
 )
-LEGACY_SELECTORS = frozenset((
-    ".msg-row-agent.is-find-current",
-    ".msg-row-agent.is-focus-target",
-))
-LEGACY_PROPERTIES = frozenset(("outline", "outline-color", "outline-offset", "border", "border-radius"))
+LEGACY_TOKENS = ("is-find-current", "is-focus-target")
+LEGACY_PROPERTY_ROOTS = ("outline", "border", "border-radius")
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -55,20 +57,15 @@ def selector_errors(style: str) -> list[str]:
     return errors
 
 def legacy_errors(css: str) -> list[str]:
-    errors: list[str] = []
-    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
-        selectors = [selector.strip() for selector in match.group(1).split(",") if selector.strip()]
-        if not any(selector in LEGACY_SELECTORS for selector in selectors):
-            continue
-        declarations = {
-            declaration.split(":", 1)[0].strip().lower()
-            for declaration in match.group(2).split(";")
-            if ":" in declaration
-        }
-        forbidden = declarations & LEGACY_PROPERTIES
-        if forbidden:
-            errors.append(f"旧助手消息行 outline 声明回流：{', '.join(selectors)}: {', '.join(sorted(forbidden))}")
-    return errors
+    matches = legacy_declarations(
+        css,
+        lambda selector: any(selector_mentions_class(selector, token) for token in LEGACY_TOKENS),
+        LEGACY_PROPERTY_ROOTS,
+    )
+    return [
+        f"旧助手消息行 outline 声明回流：{rule.selector}: {', '.join(properties)}"
+        for rule, properties in matches
+    ]
 
 def main() -> int:
     component, diff_card, question_card = read(COMPONENT), read(DIFF_CARD), read(QUESTION_CARD)
@@ -111,17 +108,34 @@ def main() -> int:
     for mutated, label in mutations:
         behaviors += expect(bool(selector_errors(mutated) or any(pattern.search(mutated) for pattern in FORBIDDEN_STYLE)), f"mutation 未拒绝：{label}")
     legacy_mutations = (
-        (app_style + "\n.msg-row-agent.is-find-current { outline: 2px solid var(--accent-cyan); }", "find outline"),
-        (replica_style + "\n.msg-row-agent.is-focus-target { border-radius: 8px; }", "focus radius"),
-        (replica_style + "\n.msg-row-agent.is-find-current { border: 1px solid var(--accent-cyan); }", "outline border shorthand"),
-        (replica_style + "\n.msg-row-agent.is-find-current, .foo { outline-offset: 4px; }", "混合旧 selector"),
-        (replica_style + "\n.msg-row-agent.is-focus-target-extra { outline: 0; }", "相似旧 class"),
+        (app_style + "\n.msg-row-agent.is-find-current { outline: 2px solid var(--accent-cyan); }", "find outline", True),
+        (replica_style + "\n.msg-row-agent.is-focus-target { border-radius: 8px; }", "focus radius", True),
+        (replica_style + "\n.msg-row-agent.is-find-current { border: 1px solid var(--accent-cyan); }", "outline border shorthand", True),
+        (replica_style + "\n.msg-row-agent.is-find-current, .foo { outline-offset: 4px; }", "混合旧 selector", True),
+        (app_style + "\n.thread-workspace .msg-row-agent.is-find-current { outline-color: var(--accent-cyan); }", "祖先 selector 与 outline 长属性", True),
+        (replica_style + "\n.msg-row-agent.is-find-current.is-extra { border-color: var(--accent-cyan); }", "复合连写 class 与 border 长属性", True),
+        (app_style + "\n.msg-row-agent:is(.is-find-current) { outline: 2px solid var(--accent-cyan); }", ":is 函数 selector", True),
+        (app_style + "\n:where(.msg-row-agent.is-focus-target) { outline: 0; }", ":where 函数 selector", True),
+        (replica_style + "\n.thread-workspace:has(.is-focus-target) { border: 1px solid var(--accent-cyan); }", ":has 祖先 selector", True),
+        (replica_style + '\n[class~="is-find-current"] { outline: 2px solid var(--accent-cyan); }', "属性 selector 带引号 ~=", True),
+        (app_style + "\n[class~=is-focus-target] { border-radius: 8px; }", "属性 selector 无引号 ~=", True),
+        (app_style + '\n[class^="is-find"] { outline: 2px solid var(--accent-cyan); }', "属性 selector ^= 前缀", True),
+        (replica_style + '\n[class*="is-focus-target"] { border-color: var(--accent-cyan); }', "属性 selector *= 子串", True),
+        (app_style + "\n.msg-row-agent.is-find-current::after { border: 1px solid var(--accent-cyan); }", "伪元素 selector", True),
+        (replica_style + "\n@media (min-width: 1px) { .msg-row-agent.is-find-current { outline: 2px solid var(--accent-cyan); } }", "单行媒体查询嵌套", True),
+        (app_style + "\n.msg-row-agent.is-find-curren\\74 { outline: 2px solid var(--accent-cyan); }", "转义 class", True),
+        (replica_style + "\n.msg-row-agent.is-focus-target { outline-color: var(--accent-cyan); }", "outline-color 长属性", True),
+        (replica_style + "\n.msg-row-agent.is-find-current { border-color: var(--accent-cyan); }", "border-color 长属性", True),
+        (replica_style + "\n.msg-row-agent.is-focus-target-extra { outline: 0; }", "相似旧 class", False),
+        (app_style + "\n.msg-row-agent.is-find-current-extra { border: 1px solid var(--accent-cyan); }", "相似 find class", False),
+        (app_style + "\n.msg-row-agent:hover .msg-action-toolbar { outline: 1px solid var(--accent-cyan); }", "不含状态 class 的工具栏规则", False),
+        (replica_style + '\n[class~="is-find-current-extra"] { outline: 0; }', "属性 selector 相似 class", False),
     )
-    for mutated, label in legacy_mutations:
-        if label == "相似旧 class":
-            behaviors += expect(not legacy_errors(mutated), f"旧级联边界误报：{label}")
-        else:
+    for mutated, label, should_reject in legacy_mutations:
+        if should_reject:
             behaviors += expect(bool(legacy_errors(mutated)), f"旧级联变异未拒绝：{label}")
+        else:
+            behaviors += expect(not legacy_errors(mutated), f"旧级联边界误报：{label}")
     print(f"Agent message visual: {structural} structural checks, {behaviors} behavior checks passed")
     return 0
 

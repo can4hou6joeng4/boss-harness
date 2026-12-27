@@ -23,6 +23,10 @@ RUNTIME_PATTERNS = (
     r"\beval\s*\(", r"\bimport\s*\(",
 )
 
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from legacy_cascade import legacy_declarations, selector_mentions_class  # noqa: E402
+
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
@@ -130,37 +134,19 @@ def assert_runtime_rejected(source: str, label: str) -> None:
     if not runtime_errors(source):
         raise ValueError(f"runtime mutation 未拒绝：{label}")
 
-LEGACY_SELECTORS = frozenset((
-    ".scroll-to-bottom-btn",
-    ".scroll-to-bottom-btn:hover",
-    ".scroll-to-bottom-btn:active",
-    ".scroll-to-bottom-btn.has-unseen",
-    ".scroll-to-bottom-count",
-))
-LEGACY_THEME_PROPERTIES = frozenset((
-    "background",
-    "background-color",
-    "border",
-    "border-color",
-    "color",
-    "box-shadow",
-))
+LEGACY_TOKENS = ("scroll-to-bottom-btn", "scroll-to-bottom-count")
+LEGACY_THEME_PROPERTIES = ("background", "border", "color", "box-shadow")
 
 def legacy_surface_errors(css: str) -> list[str]:
     errors: list[str] = []
-    cleaned = strip_comments(css)
-    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", cleaned):
-        selectors = split_selectors(match.group(1).strip())
-        if not selectors or not any(selector in LEGACY_SELECTORS for selector in selectors):
-            continue
-        declarations = {
-            declaration.split(":", 1)[0].strip().lower()
-            for declaration in match.group(2).split(";")
-            if ":" in declaration
-        }
-        forbidden = declarations & LEGACY_THEME_PROPERTIES
-        if forbidden:
-            errors.append(f"旧 ScrollBottom 主题声明回流：{', '.join(selectors)}: {', '.join(sorted(forbidden))}")
+    for token in LEGACY_TOKENS:
+        for rule, forbidden in legacy_declarations(
+            css,
+            lambda selector, target=token: selector_mentions_class(selector, target),
+            LEGACY_THEME_PROPERTIES,
+            exclude={"border-radius"},
+        ):
+            errors.append(f"旧 ScrollBottom 主题声明回流：{rule.selector}: {', '.join(forbidden)}")
     return errors
 
 def main() -> int:
@@ -194,10 +180,24 @@ def main() -> int:
         expect("check_scroll_bottom_visual.py" in docs and "app.css" in docs and "replica.css" in docs, "技术文档缺少 ScrollBottom 跨文件级联说明")
         legacy_mutations = (
             (app_style + "\n.scroll-to-bottom-btn { background: var(--panel-bg); }", "app.css 背景回流"),
+            (app_style + "\n.scroll-to-bottom-btn { background-color: var(--panel-bg); }", "app.css 背景 longhand 回流"),
             (app_style + "\n.scroll-to-bottom-btn { border: 1px solid var(--border-color); }", "app.css 边框回流"),
+            (app_style + "\n.scroll-to-bottom-btn { border-color: var(--border-color); }", "app.css 边框颜色回流"),
             (app_style + "\n.scroll-to-bottom-btn { color: var(--text-main); }", "app.css 颜色回流"),
             (app_style + "\n.scroll-to-bottom-btn { box-shadow: none; }", "app.css 投影回流"),
             (app_style + "\n.scroll-to-bottom-btn:hover { color: var(--text-main); }", "app.css hover 颜色回流"),
+            (app_style + "\n.thread-workspace .scroll-to-bottom-btn { color: var(--text-main); }", "祖先 selector 回流"),
+            (app_style + "\n.scroll-to-bottom-btn.has-unseen { color: var(--text-main); }", "复合 class 回流"),
+            (app_style + "\n:is(.scroll-to-bottom-btn) { color: var(--text-main); }", "is() selector 回流"),
+            (app_style + "\n:where(.scroll-to-bottom-btn) { color: var(--text-main); }", "where() selector 回流"),
+            (app_style + "\n:has(.scroll-to-bottom-btn) { color: var(--text-main); }", "has() selector 回流"),
+            (app_style + "\n[class~=\"scroll-to-bottom-btn\"] { color: var(--text-main); }", "引号 class 属性回流"),
+            (app_style + "\n[class~=scroll-to-bottom-btn] { color: var(--text-main); }", "无引号 class 属性回流"),
+            (app_style + "\n[class^=\"scroll-to-bottom-btn\"] { color: var(--text-main); }", "前缀 class 属性回流"),
+            (app_style + "\n@media (max-width: 640px) { .scroll-to-bottom-btn { color: var(--text-main); } }", "单行 media 回流"),
+            (app_style + "\n.scroll-to-bottom-btn::before { background: var(--panel-bg); }", "伪元素回流"),
+            (app_style + "\n.foo, .scroll-to-bottom-btn { color: var(--text-main); }", "逗号 selector 回流"),
+            (app_style + "\n.scroll-to-botto\\6d -btn { color: var(--text-main); }", "转义 class 回流"),
             (replica_style + "\n.scroll-to-bottom-btn.has-unseen { border-color: var(--accent-green); }", "replica.css 未读边框回流"),
             (replica_style + "\n.scroll-to-bottom-btn.has-unseen { color: var(--accent-green); }", "replica.css 未读颜色回流"),
             (replica_style + "\n.scroll-to-bottom-count { background: var(--accent-green); }", "replica.css 计数背景回流"),
@@ -205,10 +205,11 @@ def main() -> int:
             (replica_style + "\n.scroll-to-bottom-btn-extra { color: red; }", "相似 class 不应误报"),
             (replica_style + "\n.scroll-to-bottom-count-extra { color: red; }", "计数相似 class 不应误报"),
             (replica_style + "\n.foo, .scroll-to-bottom-btn { color: var(--text-main); }", "混合 selector 回流"),
+            (replica_style + "\n.scroll-to-bottom-count { border-radius: 4px; }", "计数圆角属保留几何不应误报"),
         )
         for mutated, label in legacy_mutations:
             detected = bool(legacy_surface_errors(mutated))
-            if label in {"相似 class 不应误报", "计数相似 class 不应误报"}:
+            if label in {"相似 class 不应误报", "计数相似 class 不应误报", "计数圆角属保留几何不应误报"}:
                 expect(not detected, f"旧级联边界误报：{label}")
             else:
                 expect(detected, f"旧级联变异未拒绝：{label}")
