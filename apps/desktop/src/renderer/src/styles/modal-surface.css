@@ -1,0 +1,64 @@
+.surface-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: color-mix(in srgb, var(--cpui-scrim) 40%, transparent);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--cpui-space-6);
+  animation: fadeIn var(--cpui-motion-normal);
+}
+
+.surface-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 560px;
+  max-width: 100%;
+  max-height: 80vh;
+  background: var(--cpui-modal-surface);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-popup);
+  overflow: auto;
+}
+
+.surface-heading {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  gap: var(--cpui-space-2);
+}
+
+.surface-heading h2 {
+  color: var(--cpui-foreground);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.surface-heading > .titlebar-btn:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.surface-dialog > .dialog-form {
+  min-height: 0;
+  overflow: auto;
+}
+
+@media (max-width: 699px) {
+  .surface-backdrop { padding: var(--cpui-space-3); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surface-backdrop { animation-duration: 0.01ms; animation-iteration-count: 1; transition-duration: 0.01ms; }
+}
+
+html[data-motion="reduced"] .surface-backdrop {
+  animation-duration: 0.01ms;
+  animation-iteration-count: 1;
+  transition-duration: 0.01ms;
+}

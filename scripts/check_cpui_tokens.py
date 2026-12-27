@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 ROLES = (
     "background", "foreground", "surface", "muted", "border", "accent",
-    "danger", "success", "warning", "ring", "scrim", "selection",
+    "danger", "success", "warning", "ring", "scrim", "selection", "modal-surface",
 )
 DIMENSIONS = (
     *(f"space-{index}" for index in range(1, 7)),

@@ -239,10 +239,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .scroll-to-bottom-btn { bottom: 156px; left: calc((100% - 295px) / 2); background: var(--bg-window); width: 30px; height: 30px; z-index: 12; }
 .scroll-to-bottom-btn.has-unseen { color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 45%, var(--border-color)); }
 .scroll-to-bottom-count { position: absolute; top: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--accent-green); color: var(--bg-window); font-size: 9px; font-weight: 600; line-height: 15px; text-align: center; pointer-events: none; }
-.surface-backdrop { position: fixed; inset: 0; z-index: 1000; background: #0006; backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 24px; animation: fadeIn .12s; }
-.surface-dialog { width: 560px; max-width: 100%; max-height: 80vh; background: var(--bg-sidebar); border: 1px solid var(--border-color); border-radius: 16px; box-shadow: var(--shadow-popup); overflow: auto; }
-.surface-heading { display: flex; justify-content: space-between; align-items: center; padding: 18px 20px 12px; gap: 10px; }
-.surface-heading h2 { font-size: 15px; font-weight: 600; }
 .search-dialog { width: 620px; }
 .search-field { display: flex; gap: 10px; align-items: center; margin: 4px 20px 10px; padding: 11px 0; border-bottom: 1px solid var(--border-color); color: var(--text-faint); }
 .search-field input { background: transparent; border: 0; color: var(--text-main); font-size: 15px; min-width: 0; width: 100%; outline: none; }
@@ -329,7 +325,7 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 @media (max-width:1399px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 280px; padding-left: 30px; } .starter-prompts { gap: 9px; } }
 @media (max-width:1199px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 30px; } .starter-prompts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; } .starter-prompts>button { min-height: 88px; padding: 12px; } .starter-prompts svg { margin-bottom: 9px; } }
 @media (max-width:899px) { :root { --sidebar-width: 230px; --rail-width: 46px; } .titlebar-navigation { width: auto; } .composer-model { max-width: 135px; } .starter-prompts span { display: none; } .starter-prompts>button { min-height: 80px; } }
-@media (max-width:699px) { .project-sidebar { position: absolute; left: var(--rail-width); top: var(--height-titlebar); bottom: 4px; z-index: 50; width: 235px; box-shadow: 12px 0 28px #0003; border-radius: 14px 0 0 14px; } .titlebar-thread { margin-left: 0; font-size: 12px; } .titlebar-window-controls { flex-basis: 58px; } .titlebar-navigation { gap: 0; } .titlebar-right { gap: 0; } .titlebar { padding: 0 6px 0 12px; gap: 4px; } .titlebar-navigation>button:first-child,.titlebar-navigation>button:nth-child(2) { display: none; } .composer-model { max-width: 100px; font-size: 10px; } .composer-control-right { gap: 0; } .permission-button { font-size: 10px; gap: 3px; } .with-summary .messages-container,.messages-container { padding: 45px 20px 10px; } .with-summary .thread-composer-wrapper,.thread-composer-wrapper { padding: 12px 14px; } .user-bubble { max-width: 94%; } .surface-backdrop { padding: 14px; } }
+@media (max-width:699px) { .project-sidebar { position: absolute; left: var(--rail-width); top: var(--height-titlebar); bottom: 4px; z-index: 50; width: 235px; box-shadow: 12px 0 28px #0003; border-radius: 14px 0 0 14px; } .titlebar-thread { margin-left: 0; font-size: 12px; } .titlebar-window-controls { flex-basis: 58px; } .titlebar-navigation { gap: 0; } .titlebar-right { gap: 0; } .titlebar { padding: 0 6px 0 12px; gap: 4px; } .titlebar-navigation>button:first-child,.titlebar-navigation>button:nth-child(2) { display: none; } .composer-model { max-width: 100px; font-size: 10px; } .composer-control-right { gap: 0; } .permission-button { font-size: 10px; gap: 3px; } .with-summary .messages-container,.messages-container { padding: 45px 20px 10px; } .with-summary .thread-composer-wrapper,.thread-composer-wrapper { padding: 12px 14px; } .user-bubble { max-width: 94%; } }
 @media (max-height:680px) { .starter-prompts { margin-top: 16px; } .starter-prompts>button { min-height: 85px; padding: 12px; } .starter-prompts svg { margin-bottom: 7px; } .starter-prompts span { display: none; } }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
@@ -356,9 +352,6 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .sidechat-floating-window { max-width: calc(100vw - 24px); max-height: calc(100vh - 70px); }
 @media (prefers-reduced-motion: reduce) { .agent-running-indicator>span { animation: none; } }
 
-.surface-dialog { display: flex; flex-direction: column; }
-.surface-heading { flex-shrink: 0; }
-.surface-dialog>.dialog-form { min-height: 0; overflow: auto; }
 
 .branch-dialog { width: min(620px, 94vw); max-height: 88vh; }
 .branch-section { display: flex; flex-direction: column; gap: 8px; }
