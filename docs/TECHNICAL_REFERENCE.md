@@ -1666,7 +1666,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_dock_notices_visual.py`
 
-`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误与消息编辑确认由 `ConversationArea.tsx` 的 scoped root 承载；Composer 内部的技能队列、附件读取、待确认队列操作和队列恢复保持既有结构，不复用 dock root。独立样式限定在 `.composer-dock-notices-surface` 的直接子节点并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` 标记、归档恢复回调、消息编辑按钮的 busy 语义及焦点接线；样式解析保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别逐 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域选择器、嵌套或未登记媒体查询、硬编码颜色、外部资源、`!important` 与危险运行时能力，并用合成变异确认逗号选择器、单行 `@media`、错误 reduced 时长、顺序错误、未覆盖基础动效、各类颜色与大写 URL 都会失败。共 39 项结构、44 项行为。
+`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误与消息编辑确认由 `ConversationArea.tsx` 的 scoped root 承载；Composer 内部的技能队列、附件读取、待确认队列操作和队列恢复保持既有结构，不复用 dock root。独立样式限定在 `.composer-dock-notices-surface` 的直接子节点并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` 标记、归档恢复回调、消息编辑按钮的 busy 语义及焦点接线；样式解析保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别逐 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域选择器、嵌套或未登记媒体查询、硬编码颜色、外部资源、`!important` 与危险运行时能力，并确认 `replica.css` 不再回流 `.composer-notice` / `.composer-notice-actions` 旧级联（含属性选择器与 CSS 转义写法，注释与相近类名不误判），用合成变异确认逗号选择器、单行 `@media`、错误 reduced 时长、顺序错误、未覆盖基础动效、各类颜色、大写 URL 与 notice 旧级联都会失败。共 39 项结构、52 项行为。
 
 ### `check_workspace_instructions_visual.py`
 
@@ -1682,7 +1682,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_surface_visual.py`
 
-`scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式、runtime 和跨文件旧级联迁移 mutation matrix 固化边界；同时要求附件列表/卡片与已选技能标签的几何、截断、按钮、禁用和焦点声明均留在 scoped 样式。共 62 项结构、48 项行为。
+`scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式、runtime 和跨文件旧级联迁移 mutation matrix 固化边界；同时要求附件列表/卡片、已选技能标签与 Composer notice / notice-actions 的几何、排版、按钮、禁用和焦点声明均留在 scoped 样式，且 `replica.css` 不得回流 notice 旧级联。共 85 项结构、53 项行为。
 
 ### `check_popover_visual.py`
 
