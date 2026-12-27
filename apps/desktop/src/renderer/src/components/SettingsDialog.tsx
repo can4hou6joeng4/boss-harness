@@ -44,6 +44,7 @@ import { shouldFocusNotificationTest } from "../data/settingsNotificationTestFoc
 import "../styles/settings.css";
 import "../styles/settings-surface.css";
 import "../styles/settings-about.css";
+import "../styles/settings-appearance.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
 export interface SettingsDialogProps {
@@ -667,7 +668,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
             )}
 
             {section === "appearance" && (
-              <>
+              <div className="settings-appearance-surface">
                 <SettingRow title="主题" description="选择工作台的显示外观" className="settings-row-theme">
                   <div className="settings-theme-picker" role="group" aria-label="主题">
                     <button type="button" className={`settings-theme-option${theme === "system" ? " is-selected" : ""}`} aria-pressed={theme === "system"} onClick={() => onThemeChange("system")}><span className="settings-theme-preview is-system"><IconMonitor size={19} /></span><span>跟随系统</span>{theme === "system" && <IconCheck className="settings-theme-check" size={12} />}</button>
@@ -680,7 +681,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                 <SettingRow title="紧凑会话" description="缩小消息与侧栏条目的间距"><Switch label="紧凑会话" checked={preferences.density === "compact"} onChange={() => updatePreference("density", preferences.density === "compact" ? "comfortable" : "compact")} /></SettingRow>
                 <SettingRow title="减少动态效果" description="减少过渡动画与平滑滚动"><Switch label="减少动态效果" checked={preferences.motion === "reduced"} onChange={() => updatePreference("motion", preferences.motion === "reduced" ? "full" : "reduced")} /></SettingRow>
                 <div className="settings-preview"><span className="settings-preview-label">文字预览</span><p>让每一次招聘任务，都有清晰的下一步。</p><span>基于事实、保留判断依据，在你的参与下推进。</span></div>
-              </>
+              </div>
             )}
 
             {section === "context" && (
