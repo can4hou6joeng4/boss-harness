@@ -9,7 +9,6 @@
   .composer-skills-trigger > span, .composer-skills-trigger > svg:last-child { display: none; }
   .composer-skills-trigger[data-count]::after { display: block; }
 }
-.attachment-chip small { display: block; margin-top: 2px; font-size: 9px; color: var(--text-faint); }
 .composer-drop-active { border-color: var(--text-muted); }
 .composer-drop-hint { position: absolute; z-index: 6; inset: 5px; border-radius: 23px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; border: 1px dashed var(--text-faint); background: var(--composer-bg); color: var(--text-muted); pointer-events: none; }
 .composer-drop-hint strong { font-size: 12px; font-weight: 500; }

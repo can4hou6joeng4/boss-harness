@@ -85,9 +85,30 @@
 }
 
 .composer-cpui-surface .composer-skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+  padding: 4px 7px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--cpui-surface) 70%, transparent);
   border-color: var(--cpui-border);
   color: var(--cpui-muted);
+  font-size: 11px;
+}
+
+.composer-cpui-surface .composer-skill-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 6px 8px;
+}
+
+.composer-cpui-surface .composer-skill-chip > span,
+.composer-cpui-surface .attachment-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .composer-cpui-surface .composer-skill-chip.is-stale {
@@ -96,14 +117,57 @@
 }
 
 .composer-cpui-surface .composer-skill-chip button {
+  display: flex;
+  border: 0;
+  padding: 0;
+  background: transparent;
   color: var(--cpui-muted);
+  cursor: pointer;
+}
+
+.composer-cpui-surface .composer-skill-chip button:disabled,
+.composer-cpui-surface .attachment-chip button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.composer-cpui-surface .composer-skill-chip button:focus-visible,
+.composer-cpui-surface .attachment-chip button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
 }
 
 .composer-cpui-surface .attachment-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 250px;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-surface) 70%, transparent);
   color: var(--cpui-foreground);
+  font-size: 11px;
+}
+
+.composer-cpui-surface .attachment-list {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 6px 10px;
+}
+
+.composer-cpui-surface .attachment-chip button {
+  border: 0;
+  background: transparent;
+  display: flex;
+  color: var(--cpui-muted);
+  cursor: pointer;
 }
 
 .composer-cpui-surface .attachment-chip small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
   color: var(--cpui-muted);
 }
 

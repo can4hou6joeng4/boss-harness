@@ -13,6 +13,8 @@ from doc_counts import require_documented_counts  # noqa: E402
 
 COMPONENT = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/composer-surface-visual.css"
+REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+MENUS = "apps/desktop/src/renderer/src/styles/composer-menus.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".composer-cpui-surface"
 COMPONENT_FRAGMENTS = (
@@ -161,6 +163,70 @@ def forbidden_problems(text: str) -> list[str]: return [message for pattern, mes
 def runtime_problems(text: str) -> list[str]: return [message for pattern, message in FORBIDDEN_RUNTIME if pattern.search(text)]
 def rules_for_media(parsed, pattern): return [rule for rule in parsed if any(pattern.match(context) for context in rule[2])]
 
+MIGRATED_DECLARATIONS = (
+    (".composer-cpui-surface .attachment-list", "display: flex;"),
+    (".composer-cpui-surface .attachment-list", "gap: 6px;"),
+    (".composer-cpui-surface .attachment-list", "flex-wrap: wrap;"),
+    (".composer-cpui-surface .attachment-list", "padding: 0 6px 10px;"),
+    (".composer-cpui-surface .attachment-chip", "display: flex;"),
+    (".composer-cpui-surface .attachment-chip", "align-items: center;"),
+    (".composer-cpui-surface .attachment-chip", "gap: 7px;"),
+    (".composer-cpui-surface .attachment-chip", "max-width: 250px;"),
+    (".composer-cpui-surface .attachment-chip", "padding: 7px 9px;"),
+    (".composer-cpui-surface .attachment-chip", "font-size: 11px;"),
+    (".composer-cpui-surface .attachment-chip span", "overflow: hidden;"),
+    (".composer-cpui-surface .attachment-chip span", "text-overflow: ellipsis;"),
+    (".composer-cpui-surface .attachment-chip span", "white-space: nowrap;"),
+    (".composer-cpui-surface .attachment-chip small", "display: block;"),
+    (".composer-cpui-surface .attachment-chip small", "margin-top: 2px;"),
+    (".composer-cpui-surface .attachment-chip small", "font-size: 9px;"),
+    (".composer-cpui-surface .attachment-chip button", "border: 0;"),
+    (".composer-cpui-surface .attachment-chip button", "background: transparent;"),
+    (".composer-cpui-surface .attachment-chip button", "display: flex;"),
+    (".composer-cpui-surface .attachment-chip button", "cursor: pointer;"),
+    (".composer-cpui-surface .attachment-chip button:disabled", "opacity: .45;"),
+    (".composer-cpui-surface .attachment-chip button:disabled", "cursor: default;"),
+    (".composer-cpui-surface .composer-skill-chips", "display: flex;"),
+    (".composer-cpui-surface .composer-skill-chips", "gap: 6px;"),
+    (".composer-cpui-surface .composer-skill-chips", "flex-wrap: wrap;"),
+    (".composer-cpui-surface .composer-skill-chips", "padding: 0 6px 8px;"),
+    (".composer-cpui-surface .composer-skill-chip", "display: inline-flex;"),
+    (".composer-cpui-surface .composer-skill-chip", "align-items: center;"),
+    (".composer-cpui-surface .composer-skill-chip", "gap: 5px;"),
+    (".composer-cpui-surface .composer-skill-chip", "max-width: 240px;"),
+    (".composer-cpui-surface .composer-skill-chip", "padding: 4px 7px;"),
+    (".composer-cpui-surface .composer-skill-chip", "font-size: 11px;"),
+    (".composer-cpui-surface .composer-skill-chip > span", "overflow: hidden;"),
+    (".composer-cpui-surface .composer-skill-chip > span", "text-overflow: ellipsis;"),
+    (".composer-cpui-surface .composer-skill-chip > span", "white-space: nowrap;"),
+    (".composer-cpui-surface .composer-skill-chip button", "display: flex;"),
+    (".composer-cpui-surface .composer-skill-chip button", "border: 0;"),
+    (".composer-cpui-surface .composer-skill-chip button", "padding: 0;"),
+    (".composer-cpui-surface .composer-skill-chip button", "background: transparent;"),
+    (".composer-cpui-surface .composer-skill-chip button", "cursor: pointer;"),
+    (".composer-cpui-surface .composer-skill-chip button:disabled", "opacity: .45;"),
+    (".composer-cpui-surface .composer-skill-chip button:disabled", "cursor: default;"),
+)
+LEGACY_REPLICA_SELECTORS = (".attachment-list", ".attachment-chip", ".composer-skill-chips", ".composer-skill-chip")
+LEGACY_MENU_SELECTORS = (".attachment-chip small",)
+
+def migration_problems(style: str, replica: str, menus: str) -> list[str]:
+    problems: list[str] = []
+    if any(selector in replica for selector in LEGACY_REPLICA_SELECTORS):
+        problems.append("replica.css 仍保留附件/技能旧选择器")
+    if any(selector in menus for selector in LEGACY_MENU_SELECTORS):
+        problems.append("composer-menus.css 仍保留附件旧选择器")
+    parsed = rules(without_comments(style))
+    for selector, declaration in MIGRATED_DECLARATIONS:
+        matched = False
+        for prelude, body, _ in parsed:
+            if selector in split_selectors(prelude) and declaration in body:
+                matched = True
+                break
+        if not matched:
+            problems.append(f"迁移声明缺失：{selector} / {declaration}")
+    return problems
+
 def motion_problems(parsed) -> list[str]:
     reduced = rules_for_media(parsed, REDUCED_MEDIA)
     if not reduced: return ["缺少 prefers-reduced-motion: reduce 媒体查询"]
@@ -202,7 +268,21 @@ def check_behavior(component: str, style: str) -> int:
 def main() -> int:
     try:
         component = without_ts_comments(read(COMPONENT)); style = read(STYLE); docs = read(DOCS)
+        replica = read(REPLICA); menus = read(MENUS)
+        migration_errors = migration_problems(style, replica, menus)
+        if migration_errors:
+            raise ValueError("Composer 辅助区旧级联迁移失败：" + "；".join(migration_errors))
         structure = check_structure(component, style); behavior = check_behavior(component, style)
+        structure += len(MIGRATED_DECLARATIONS)
+        migration_mutations = (
+            (style, replica + "\n.attachment-list { display: flex; }", menus),
+            (style, replica, menus + "\n.attachment-chip small { display: block; }"),
+            (style.replace("gap: 6px;", "", 1), replica, menus),
+        )
+        for mutation_style, mutation_replica, mutation_menus in migration_mutations:
+            if not migration_problems(mutation_style, mutation_replica, mutation_menus):
+                raise ValueError("Composer 辅助区迁移变异未拒绝")
+            behavior += 1
         require_documented_counts(docs, DOCS, "check_composer_surface_visual.py", structure, behavior)
     except (OSError, ValueError) as error:
         print(f"Composer visual 检查失败：{error}", file=sys.stderr); return 1

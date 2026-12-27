@@ -1,4 +1,6 @@
-## 0.2.0-rc.1562 - 2026-12-27
+## 0.2.0-rc.1563 - 2026-12-27
+- Composer 附件与已选技能辅助区旧级联清理（沿 [Issue #5265](https://github.com/can4hou6joeng4/boss-harness/issues/5265)）：将附件列表/卡片、技能标签的布局、截断、按钮、禁用和焦点样式迁入 `.composer-cpui-surface` scoped CSS，删除 `replica.css` 与 `composer-menus.css` 中对应旧规则，并强化 `check_composer_surface_visual.py` 的跨文件迁移检查；保留附件读取、拖拽/粘贴、数量/大小限制、技能 stale/toggle、草稿、发送/停止焦点和 ARIA，不新增 IPC、RPC、网络、存储或招聘平台操作。候选号不代表已发布。
+- 验证：`check_composer_surface_visual.py`（61 项结构、46 项行为）、Composer 菜单与 dock notices、附件读取/添加/边界、技能标签、草稿、历史、焦点、停止任务焦点、版本、文档、CI 接线、CPUI token、motion preference、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 - 技能编辑表单旧级联清理（沿 [Issue #5371](https://github.com/can4hou6joeng4/boss-harness/issues/5371)）：将 textarea 尺寸、路径换行、提示间距、计数对齐、警告背景和错误文本布局迁入 `.skill-dialog-surface` scoped 样式，删除三处旧 `skill-editor.css` 导入与文件，并强化 SkillDialogs visual guard 的跨文件迁移检查；保留技能提交 / 删除 / 关闭、焦点、ARIA、错误脱敏、回执核对和 64 KiB 限制，不新增 IPC、RPC、网络、存储或外部平台操作。候选号不代表已发布。
 - 验证：`check_skill_dialogs_visual.py`（35 项结构、16 项行为）、技能提交 / 创建 / 保存 / 删除 / 关闭焦点 guards、`check_commit_rpc_failure.py`、版本、文档链接、CI 脚本覆盖、CPUI token、motion preference、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 - 首页 starter prompts 旧级联清理（沿 [Issue #5370](https://github.com/can4hou6joeng4/boss-harness/issues/5370)）：删除 `replica.css` 中已由 `home-starter-prompts.css` 接管的全局 `.starter-prompts` 规则与媒体覆盖，增强 `check_home_visual.py` 拒绝旧级联回流；保持建议卡布局、响应式断点、焦点、reduced-motion 与 HomeView 行为不变，不新增 IPC、RPC、网络、存储或外部平台操作。候选号不代表已发布。
