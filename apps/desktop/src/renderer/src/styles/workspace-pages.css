@@ -58,8 +58,7 @@
   background: color-mix(in srgb, var(--cpui-ring) 8%, transparent);
 }
 
-.workspace-page .recent-row:focus-visible,
-.workspace-page .library-grid > button:focus-visible {
+.workspace-page .recent-row:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
 }
@@ -68,14 +67,12 @@
   color: var(--cpui-muted);
 }
 
-.workspace-page .recent-row strong,
-.workspace-page .library-grid strong {
+.workspace-page .recent-row strong {
   color: var(--cpui-foreground);
 }
 
 .workspace-page .recent-row small,
 .workspace-page .recent-row time,
-.workspace-page .library-grid small,
 .workspace-page .page-section-title > span {
   color: var(--cpui-muted);
 }
@@ -97,33 +94,6 @@
   color: var(--cpui-muted);
 }
 
-.workspace-page .library-grid {
-  gap: var(--cpui-space-3);
-}
-
-.workspace-page .library-grid > button {
-  border-color: var(--cpui-border);
-  border-radius: var(--radius-xl);
-  background: var(--cpui-surface);
-  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
-}
-
-.workspace-page .library-grid > button:hover {
-  border-color: color-mix(in srgb, var(--cpui-ring) 42%, var(--cpui-border));
-  background: color-mix(in srgb, var(--cpui-ring) 6%, var(--cpui-surface));
-  transform: translateY(-1px);
-}
-
-.workspace-page .library-file-preview {
-  background: color-mix(in srgb, var(--cpui-background) 72%, var(--cpui-surface));
-  color: var(--cpui-muted);
-}
-
-.workspace-page .library-source-list > li {
-  border-color: var(--cpui-border);
-  background: var(--cpui-surface);
-}
-
 @media (max-width: 699px) {
   .workspace-page {
     padding: 18px;
@@ -136,8 +106,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .workspace-page .page-search,
-  .workspace-page .recent-row,
-  .workspace-page .library-grid > button {
+  .workspace-page .recent-row {
     transition-duration: 0.01s;
   }
 }

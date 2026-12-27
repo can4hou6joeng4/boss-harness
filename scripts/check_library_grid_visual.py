@@ -9,19 +9,24 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/library-grid.css"
+PAGE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".library-grid-surface"
 NAMED_COLORS = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split())
-ALLOWED_MEDIA = frozenset(("@media (max-width: 640px)", "@media (prefers-reduced-motion: reduce)"))
+ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
 ALLOWED_SELECTORS = frozenset((
     SCOPE + ".library-grid > button",
     SCOPE + ".library-grid > button:hover",
     SCOPE + ".library-grid > button:focus-visible",
     SCOPE + ".library-source-list > li:focus-within",
     SCOPE + ".library-grid > button .library-file-preview",
+    SCOPE + ".library-grid > button .library-file-preview > span",
+    SCOPE + ".library-grid > button strong",
     SCOPE + ".library-grid > button small",
+    SCOPE + ".library-source-list",
     SCOPE + ".library-source-list > li small",
     SCOPE + ".library-source-list > li",
+    SCOPE + ".library-source-list > li > span",
     SCOPE + ".library-source-list > li code",
     SCOPE + ".library-source-list > li .library-copy-note",
     SCOPE + ".library-grid",
@@ -205,7 +210,7 @@ def runtime_diagnostics(source: str) -> list[str]:
 
 def main() -> int:
     try:
-        component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        component, style, page_style, docs = read(COMPONENT), read(STYLE), read(PAGE_STYLE), read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/library-grid.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('<div className="library-grid library-grid-surface">') == 1, "文件网格 surface 必须唯一")
@@ -217,9 +222,13 @@ def main() -> int:
             ".library-grid-surface.library-grid > button:focus-visible",
             ".library-grid-surface.library-source-list > li {",
             "--cpui-border", "--cpui-foreground", "--cpui-muted",
-            "@media (max-width: 640px)", "@media (prefers-reduced-motion: reduce)",
+            "@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)",
         ):
             structures += expect(fragment in style, "网格视觉契约缺失：" + fragment)
+        structures += expect(
+            not re.search(r"\.workspace-page\s+\.library-(?:grid|file-preview|source-list)", page_style),
+            "workspace-pages.css 不得覆盖资料库网格专属样式",
+        )
         structures += expect(not style_errors(style), "样式守卫失败：" + str(style_errors(style)))
         behavior_checks = (
             ("setFile(item.path)", "文件打开回调缺失"),
@@ -242,7 +251,7 @@ def main() -> int:
         behaviors += expect(not style_errors(baseline), "mutation baseline 必须是合法样式")
         selector_mutations = (
             (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "selector 越界", "evil prefix"),
-            (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "selector 越界", "media escape"),
+            (f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "selector 越界", "media escape"),
             (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "selector 越界", "comma escape"),
             (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "selector 越界", "wildcard"),
             (f"{SCOPE} body {{ color: var(--cpui-muted); }}", "selector 越界", "broad descendant"),
