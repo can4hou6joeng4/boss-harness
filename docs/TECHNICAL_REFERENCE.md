@@ -1414,7 +1414,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_login_choice_visual.py`
 
-`scripts/check_login_choice_visual.py` 核对 LoginChoice 的 CPUI scoped surface：保留登录状态卡与选择对话框 marker、radiogroup / roving tabindex、忙碌状态播报、外部点击关闭、数字快捷键和焦点回执；样式限定 `.login-choice-surface` 明确后代，使用 CPUI border、background、foreground、muted、accent、danger、success、focus 与 space 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域选择器、硬编码颜色、外部资源、`!important`，并确认 `login-sidebar.css` 不回流 LoginChoice 旧主题声明与相似 class。共 21 项结构、19 项行为。
+`scripts/check_login_choice_visual.py` 核对 LoginChoice 的 CPUI scoped surface：保留登录状态卡与选择对话框 marker、radiogroup / roving tabindex、忙碌状态播报、外部点击关闭、数字快捷键和焦点回执；几何、断点、`container-type`、`loginPulse` keyframes 与选择面板打开时隐藏输入框的伴生规则全部收进 `login-choice.css` 的 `.login-choice-surface` 作用域，主题使用 CPUI border、background、foreground、muted、accent、danger、success、focus 与 space 令牌，覆盖 640px 窄窗、1024px 容器查询和 reduced-motion `0.01ms`。守卫按括号深度解析 selector 层级，拒绝未作用域选择器、硬编码颜色、外部资源、`!important`，确认 `login-sidebar.css` 只保留共享布局、`loginPulse` 之外的旧契约且不回流任何 LoginChoice 选择器与相似 class，并对容器查询上下文、高度上限、伴生规则限定与旧 token mutation 反向核对。共 23 项结构、27 项行为。
 
 ### `check_side_chat_send_focus.py`
 
@@ -2294,7 +2294,7 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 
 ### `check_login_browser_visual.py`
 
-`scripts/check_login_browser_visual.py` 核对内置浏览器面板（LoginBrowserPanel）的 CPUI scoped surface：保留会话作用域控制错误、遮挡状态受可用性约束、控制请求序号与迟到回执丢弃、布局同步失败提示、官方域名地址栏与页脚状态文案，以及 `window.boss.platformLogin` 3 处调用点和 `window.boss` 4 处引用；样式限定 `.login-browser-surface` 及明确后代，只使用 CPUI background、modal-surface、border、foreground、muted、ring、scrim、danger 与 focus 令牌，覆盖 1199px / 859px / 640px 布局断点和 reduced-motion `0.01ms`。守卫解析 CSS selector / media / declaration，拒绝越界或未知 selector、通配、未登记媒体、旧变量、硬编码颜色、外部资源、危险 at-rule、`!important`、CSS 转义、伪元素与零时长动效；同时确认其他样式不残留 `.login-browser` 选择器且 `login-sidebar.css` 保留共享布局、`loginPulse` keyframes 与 reduced-motion 契约，并执行组件、样式、旧级联与共享契约 mutation matrix。共 103 项结构、58 项行为。
+`scripts/check_login_browser_visual.py` 核对内置浏览器面板（LoginBrowserPanel）的 CPUI scoped surface：保留会话作用域控制错误、遮挡状态受可用性约束、控制请求序号与迟到回执丢弃、布局同步失败提示、官方域名地址栏与页脚状态文案，以及 `window.boss.platformLogin` 3 处调用点和 `window.boss` 4 处引用；样式限定 `.login-browser-surface` 及明确后代，只使用 CPUI background、modal-surface、border、foreground、muted、ring、scrim、danger 与 focus 令牌，覆盖 1199px / 859px / 640px 布局断点和 reduced-motion `0.01ms`。守卫解析 CSS selector / media / declaration，拒绝越界或未知 selector、通配、未登记媒体、旧变量、硬编码颜色、外部资源、危险 at-rule、`!important`、CSS 转义、伪元素与零时长动效；同时确认其他样式不残留 `.login-browser` 与未作用域 `.login-choice*` / `.login-option*` / `.login-request*` / `.login-status*` 选择器（`login-choice.css` 作用域文件与 `login-sidebar.css` 的 reduced-motion 高优先级覆盖除外），且 `login-sidebar.css` 保留共享布局、`loginPulse` keyframes 与 reduced-motion 契约，并执行组件、样式、旧级联与共享契约 mutation matrix。共 103 项结构、58 项行为。
 
 ### `check_tool_result_details_visual.py`
 
