@@ -1,4 +1,5 @@
-## 0.2.0-rc.1582 - 2026-12-27
+## 0.2.0-rc.1583 - 2026-12-27
+- 清理 DiffCard dead selector（沿 [Issue #5381](https://github.com/can4hou6joeng4/boss-harness/issues/5381)）：从 `replica.css` 分组规则中移除无消费者的 `.diff-card`，保留仍由 QuestionCard 使用的 `.question-card` 几何；不改 `DiffCard` 组件、`codex-diff-card-surface` 样式、交互、焦点、响应式或 reduced-motion。新增 `check_diff_card_dead_selector.py`，覆盖旧 selector、分组回流与相似 class 边界。候选号不代表已发布。
 - 助手消息行 outline-only CPUI surface（沿 [Issue #5380](https://github.com/can4hou6joeng4/boss-harness/issues/5380)）：保留 `msg-row-agent`、消息 ID、查找 / 焦点状态、布局、字号、紧凑密度、工具栏 hover 显隐和所有已作用域子表面；新增 `agent-message-surface` marker，将查找当前项与焦点闪现的 outline、offset、radius 和 CPUI focus token 迁入独立 CSS，删除 `replica.css` 对应旧 outline。新增 `check_agent_message_visual.py`，覆盖子表面契约、旧级联回流和 selector mutation。候选号不代表已发布。
 - Tooltip 旧主题级联收口（沿 [Issue #5243](https://github.com/can4hou6joeng4/boss-harness/issues/5243)：删除 `tooltip.css` 中已由 `.tooltip-anchor .ui-tooltip` scoped surface 接管的 `background`、`color` 与 `box-shadow`，保留定位、border 几何、指针穿透、动画、延迟与 reduced-motion 行为；强化守卫覆盖精确旧主题回流、混合 selector 和相似 class 边界。候选号不代表已发布。
 - ScrollBottom 计数徽标旧主题级联收口（沿 [Issue #5302](https://github.com/can4hou6joeng4/boss-harness/issues/5302)）：删除 `replica.css` 中已由 `.scroll-bottom-surface > .scroll-to-bottom-count` 接管的 `background` 与 `color`，保留定位、尺寸、间距、圆角、字体、行高、对齐和 `pointer-events` 几何；强化守卫覆盖计数背景/颜色回流与相似 class 边界。候选号不代表已发布。

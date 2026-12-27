@@ -203,7 +203,7 @@ button.user-skill-chip { cursor: pointer; }
 .thinking-content { background: transparent; border: 0; padding: 10px 0 0; line-height: 1.8; white-space: pre-wrap; }
 .msg-action-toolbar { gap: 2px; margin-top: -4px; }
 .msg-action-btn { width: 27px; height: 27px; border-radius: 7px; }
-.question-card, .diff-card { border-radius: 12px; box-shadow: none; }
+.question-card { border-radius: 12px; box-shadow: none; }
 .thread-composer-wrapper { padding: 12px 35px 16px; background: linear-gradient(transparent,var(--bg-window) 20%); flex-shrink: 0; }
 .thread-composer-inner { width: 100%; max-width: var(--thread-content-max-width); }
 .with-summary .messages-container, .with-summary .thread-composer-wrapper { padding-right: 330px; }
