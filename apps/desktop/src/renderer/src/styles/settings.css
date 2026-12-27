@@ -223,13 +223,6 @@
   max-width: 48%;
 }
 
-.settings-static-value {
-  color: var(--text-muted);
-  font-size: calc(var(--ui-font-size, 13px) - 1px);
-  text-align: right;
-  line-height: 1.7;
-}
-
 .settings-secondary-value {
   color: var(--text-faint, var(--text-muted));
   font-size: 11px;
@@ -360,82 +353,14 @@
   color: var(--text-main);
 }
 
-.settings-button,
-.settings-text-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.settings-text-button {
-  min-height: 30px;
-  padding: 4px 0 4px 8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
 .settings-button:hover,
 .settings-select:hover {
   background: var(--panel-bg);
 }
 
-.settings-text-button:hover {
-  color: var(--text-main);
-}
-
 .settings-button:active,
 .settings-close:active {
   background: var(--panel-bg-hover);
-}
-
-.settings-switch {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  padding: 0;
-  border: 1px solid var(--border-active, var(--border-color));
-  border-radius: 999px;
-  background: var(--panel-bg-hover);
-  cursor: pointer;
-  transition: background 140ms;
-}
-
-.settings-switch::after {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  content: "";
-  transition: transform 140ms, background 140ms;
-}
-
-.settings-switch[aria-checked="true"] {
-  border-color: var(--btn-primary-bg);
-  background: var(--btn-primary-bg);
-}
-
-.settings-switch[aria-checked="true"]::after {
-  background: var(--btn-primary-text);
-  transform: translateX(14px);
-}
-
-.settings-switch:hover {
-  filter: brightness(.9);
-}
-
-.settings-intro {
-  margin: 0 0 6px;
-  color: var(--text-muted);
-  font-size: calc(var(--ui-font-size, 13px) - 1px);
-  line-height: 1.75;
 }
 
 .settings-badge {
