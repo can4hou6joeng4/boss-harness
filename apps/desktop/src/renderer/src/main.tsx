@@ -6,6 +6,7 @@ import { migrateLegacyUiStorage, UI_STORAGE_PREFIX } from "./data/uiStorage";
 import { parseThemePreference, resolveDarkTheme } from "./data/themePreference";
 import "./styles/app.css";
 import "./styles/replica.css";
+import "./styles/shell-surface.css";
 import "./styles/workspace-pages.css";
 import "./styles/recent-sessions.css";
 import "./styles/project-sidebar.css";
