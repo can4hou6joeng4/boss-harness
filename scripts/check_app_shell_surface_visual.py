@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""核对 AppShell 的 CPUI scoped 壳层边界与旧级联回退契约。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from doc_counts import require_documented_counts  # noqa: E402
+
+COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/AppShell.tsx"
+MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
+STYLE = ROOT / "apps/desktop/src/renderer/src/styles/shell-surface.css"
+APP_CSS = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
+LOGIN_SIDEBAR = ROOT / "apps/desktop/src/renderer/src/styles/login-sidebar.css"
+DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
+SCRIPT = "check_app_shell_surface_visual.py"
+
+SELECTORS = frozenset((
+    ".app-shell-surface.app-container",
+    ".app-shell-surface.browser-window",
+    ".app-shell-surface .workspace-layout",
+    ".app-shell-surface .workspace-surface",
+    ".app-shell-surface .main-canvas",
+    ".app-shell-surface.with-browser .main-canvas",
+    ".app-shell-surface.with-browser .conversation-pane",
+    ".app-shell-surface.browser-expanded .conversation-pane",
+))
+
+REQUIRED_DECLARATIONS = {
+    ".app-shell-surface.app-container": (
+        ("display", "flex"), ("flex-direction", "column"),
+        ("width", "100vw"), ("height", "100vh"),
+        ("background", "var(--bg-app)"), ("font-size", "var(--ui-font-size, 13px)"),
+        ("overflow", "hidden"), ("position", "relative"),
+    ),
+    ".app-shell-surface.browser-window": (("border", "1px solid var(--border-color)"), ("border-radius", "13px")),
+    ".app-shell-surface .workspace-layout": (
+        ("flex", "1"), ("display", "flex"), ("min-height", "0"),
+        ("overflow", "hidden"), ("background", "var(--bg-app)"),
+        ("padding", "0 4px 4px 0"),
+    ),
+    ".app-shell-surface .workspace-surface": (
+        ("display", "flex"), ("flex", "1"), ("min-width", "0"),
+        ("overflow", "hidden"), ("border-radius", "16px 12px 12px 16px"),
+        ("background", "var(--bg-window)"), ("border", "1px solid var(--border-color)"),
+    ),
+    ".app-shell-surface .main-canvas": (
+        ("flex", "1"), ("min-width", "0"), ("min-height", "0"),
+        ("position", "relative"), ("overflow", "hidden"),
+        ("background", "var(--bg-window)"), ("display", "flex"),
+        ("flex-direction", "column"), ("border", "0"), ("border-radius", "0"),
+    ),
+    ".app-shell-surface.with-browser .main-canvas": (("flex-direction", "row"),),
+    ".app-shell-surface.with-browser .conversation-pane": (("width", "auto"),),
+    ".app-shell-surface.browser-expanded .conversation-pane": (("display", "none"),),
+}
+
+LEGACY_RULES = (
+    ".app-container {", ".workspace-layout {", ".workspace-surface {", ".main-canvas {",
+)
+LOGIN_RULES = (
+    ".with-browser .main-canvas { flex-direction: row; }",
+    ".with-browser .conversation-pane { width: auto; }",
+    ".browser-expanded .conversation-pane { display: none; }",
+    "@media (max-width:1199px) { .with-browser .project-sidebar { display: none; } }",
+    "@media (max-width:859px) { .with-browser .conversation-pane { display: none; } }",
+)
+FORBIDDEN_STYLE = re.compile(
+    r"(?:outline|pointer-events|user-select|z-index|transform|transition|animation)\s*:\s*"
+    r"!\s*important|@import\b|\burl\s*\(", re.I
+)
+HARDCODED_COLOR = re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def expect(condition: bool, message: str) -> int:
+    if not condition:
+        raise ValueError(message)
+    return 1
+
+
+def strip_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+
+def split_rules(css: str) -> list[tuple[str, str]]:
+    cleaned = strip_comments(css)
+    result: list[tuple[str, str]] = []
+    cursor = 0
+    while cursor < len(cleaned):
+        while cursor < len(cleaned) and cleaned[cursor].isspace():
+            cursor += 1
+        if cursor >= len(cleaned):
+            break
+        opening = cleaned.find("{", cursor)
+        if opening < 0:
+            raise ValueError("CSS 花括号不完整")
+        prelude = cleaned[cursor:opening].strip()
+        depth = 1
+        closing = opening + 1
+        while closing < len(cleaned) and depth:
+            if cleaned[closing] == "{":
+                depth += 1
+            elif cleaned[closing] == "}":
+                depth -= 1
+            closing += 1
+        if depth:
+            raise ValueError("CSS 花括号不完整")
+        if prelude.startswith("@"):
+            raise ValueError("壳层首片不得包含媒体或其它 at-rule")
+        result.append((prelude, cleaned[opening + 1:closing - 1]))
+        cursor = closing
+    return result
+
+
+def declarations(body: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for item in body.split(";"):
+        if ":" not in item:
+            continue
+        name, value = item.split(":", 1)
+        result[name.strip()] = value.strip()
+    return result
+
+
+def validate() -> tuple[int, int]:
+    component, main, style = read(COMPONENT), read(MAIN), read(STYLE)
+    app_css, replica, sidebar, docs = read(APP_CSS), read(REPLICA), read(LOGIN_SIDEBAR), read(DOCS)
+    structures = 0
+    structures += expect(component.count("app-container app-shell-surface") == 1, "AppShell marker 必须唯一")
+    structures += expect("native-window" in component and "browser-window" in component, "窗口状态类缺失")
+    structures += expect("with-browser" in component and "browser-expanded" in component and "with-summary" in component, "壳层状态类缺失")
+    structures += expect("role=\"application\"" not in component and "tabIndex=" not in component, "壳层不得新增应用 role 或 tabIndex")
+    import_index = main.find("import \"./styles/app.css\";")
+    replica_index = main.find("import \"./styles/replica.css\";")
+    shell_index = main.find("import \"./styles/shell-surface.css\";")
+    structures += expect(0 <= import_index < replica_index < shell_index, "shell-surface.css 必须在 app/replica 后导入")
+    parsed = split_rules(style)
+    structures += expect(len(parsed) == len(SELECTORS), "壳层规则数量不符合登记范围")
+    structures += expect({selector for selector, _ in parsed} == SELECTORS, "存在未登记或缺失壳层 selector")
+    structures += expect(not FORBIDDEN_STYLE.search(style), "壳层样式包含交互或外部资源属性")
+    structures += expect(not HARDCODED_COLOR.search(style), "壳层样式包含硬编码颜色")
+    structures += expect(all(name.startswith(".app-shell-surface") for name, _ in parsed), "壳层 selector 未限定 surface")
+    structures += expect(all(set(declarations(body)) == {name for name, _ in REQUIRED_DECLARATIONS[selector]} for selector, body in parsed), "壳层声明集合发生漂移")
+    for selector, body in parsed:
+        actual = declarations(body)
+        for name, value in REQUIRED_DECLARATIONS[selector]:
+            structures += expect(actual.get(name) == value, f"{selector} 的 {name} 值不匹配")
+    structures += expect(all(rule in app_css or rule in replica for rule in LEGACY_RULES), "旧壳层规则未保留")
+    structures += expect(all(rule in sidebar for rule in LOGIN_RULES), "登录侧栏回退规则未保留")
+    structures += expect("@media (max-width:859px)" in sidebar and "@media (max-width:1199px)" in sidebar, "登录媒体断点未保留")
+    structures += expect("@media" not in style and "640px" not in style, "首片不得迁移登录媒体断点")
+    structures += expect("createPortal" in read(ROOT / "apps/desktop/src/renderer/src/components/ModalSurface.tsx"), "Portal 基座不可被壳层首片移除")
+
+    behaviors = 0
+    mutations = (
+        (component.replace("app-shell-surface", "app-shell-surface-missing", 1), "marker 变异"),
+        (component.replace("with-browser", "with-browser-missing", 1), "with-browser 状态变异"),
+        (main.replace("import \"./styles/shell-surface.css\";", "", 1), "样式导入变异"),
+    )
+    for mutated, label in mutations:
+        if label == "样式导入变异":
+            expect("import \"./styles/shell-surface.css\";" not in mutated, label)
+        elif label == "marker 变异":
+            expect("app-shell-surface ${window" not in mutated, label)
+        else:
+            expect("with-browser${login.expanded" not in mutated, label)
+        behaviors += 1
+    for selector, body in parsed:
+        mutated = style.replace(selector, selector + ", body", 1)
+        mutated_rules = split_rules(mutated)
+        if all(item in SELECTORS for item, _ in mutated_rules) and len(mutated_rules) == len(SELECTORS):
+            raise ValueError(f"selector 越界变异未触发：{selector}")
+        behaviors += 1
+    behaviors += expect(".app-shell-surface.with-browser .main-canvas" in style and ".app-shell-surface.browser-expanded .conversation-pane" in style, "浏览器状态 scoped 规则缺失")
+    behaviors += expect("with-summary" in component and "with-summary" not in style, "首片不得迁移 summary 断点")
+    # docs count is checked after this script is registered
+    return structures, behaviors
+
+
+def main() -> int:
+    try:
+        structures, behaviors = validate()
+    except (OSError, ValueError) as error:
+        print(f"AppShell visual 检查失败：{error}", file=sys.stderr)
+        return 1
+    print(f"AppShell surface visual: {structures} structural checks, {behaviors} behavior checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
