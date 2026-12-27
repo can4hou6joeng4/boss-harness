@@ -2287,7 +2287,7 @@ scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI 
 
 ### `check_connection_visual.py`
 
-`scripts/check_connection_visual.py` 核对 ConnectionSettings 的 CPUI scoped 视觉切片：为设置弹窗的连接与模型配置分区增加 `.connection-surface` marker 与独立 `connection.css`，并将 `settings.css` 中 connection-* 专属规则迁入作用域，使用 CPUI surface、border、foreground、muted、success / warning / danger、focus 与 motion 令牌统一状态徽标、动作按钮、自检报告、登录状态与模型配置表单，覆盖 640px 窄窗与 reduced-motion `0.01ms`。守卫解析完整 CSS 区块，拒绝越界 selector、逗号带出作用域、通配、旧主题变量、硬编码颜色、外部资源、危险 at-rule、`!important`、`content` / `attr`、CSS escape、零时长动效与危险 runtime；同时锁定连接动作焦点回执、`data-connection-action` 数量 4、固定 `data-*` 集合、模型重载 / 重置 / 重启确认、状态与告警播报、登录状态区分以及既有轮询定时器数量，并执行 CSS 与组件 mutation matrix。共 76 项结构、34 项行为。
+`scripts/check_connection_visual.py` 核对 ConnectionSettings 的 CPUI scoped 视觉切片：为设置弹窗的连接与模型配置分区增加 `.connection-surface` marker 与独立 `connection.css`，并将 `settings.css` 中 connection-* 专属规则迁入作用域，使用 CPUI surface、border、foreground、muted、success / warning / danger、focus 与 motion 令牌统一状态徽标、动作按钮、自检报告、登录状态与模型配置表单，覆盖 640px 窄窗与 reduced-motion `0.01ms`。守卫解析完整 CSS 区块，拒绝越界 selector、兄弟组合器（`+` / `~`）、单冒号与双冒号伪元素、未登记属性 selector、全局元素、通配、旧主题变量、硬编码颜色与系统色、`image-set()`、外部资源、危险 at-rule、`!important`、`content` / `attr`、CSS escape、硬编码或混合动效时长、未映射的 reduced-motion selector 与危险 runtime；同时锁定关键 selector 与声明（含主按钮反色对比度、告警与账户提示语义色、焦点环）、连接动作焦点回执、`data-connection-action` / `data-model-action` 字面量唯一性、固定 `data-*` 集合、禁用内联 style、模型重载 / 重置 / 重启确认、状态与告警播报、登录状态区分以及既有轮询定时器数量，并执行 CSS、组件、注释绕过与运行时 mutation matrix。共 78 项结构、123 项行为。
 
 ### `check_skill_dialogs_visual.py`
 
