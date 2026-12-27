@@ -66,6 +66,7 @@ import "../styles/user-bubble.css";
 import "../styles/agent-message.css";
 import "../styles/thread-status.css";
 import "../styles/thread-sub-surface.css";
+import "../styles/thread-canvas.css";
 import "../styles/approval-card.css";
 import "../styles/plan-card.css";
 
@@ -858,7 +859,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   };
 
   return (
-    <div className="thread-workspace thread-sub-surface">
+    <div className="thread-workspace thread-sub-surface thread-canvas-surface">
       {/* 极简顶栏（ThreadHeaderBar） */}
       <div className="thread-header-bar">
         <div className="thread-header-title" title={firstUserMsg || "会话详情"}>

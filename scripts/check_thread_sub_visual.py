@@ -141,7 +141,7 @@ def style_errors(style: str) -> list[str]:
     return errors
 
 def component_ok(component: str) -> bool:
-    required = ('import "../styles/thread-sub-surface.css";', '<div className="thread-workspace thread-sub-surface">', '<section className="turn-continuation-notice continuation-surface"', '<div className="thread-find-bar find-surface"', 'className={`mode-segment-btn')
+    required = ('import "../styles/thread-sub-surface.css";', 'className="thread-workspace thread-sub-surface thread-canvas-surface"', '<section className="turn-continuation-notice continuation-surface"', '<div className="thread-find-bar find-surface"', 'className={`mode-segment-btn')
     return all(fragment in component for fragment in required)
 
 def main() -> int:
@@ -149,7 +149,7 @@ def main() -> int:
         component = COMPONENT.read_text(encoding="utf-8"); style = STYLE.read_text(encoding="utf-8")
         app_css = APP_CSS.read_text(encoding="utf-8"); replica = REPLICA.read_text(encoding="utf-8")
         docs = DOCS.read_text(encoding="utf-8"); manifest = MANIFEST.read_text(encoding="utf-8")
-        structures = expect(all(fragment in component for fragment in ('import "../styles/thread-sub-surface.css";', '<div className="thread-workspace thread-sub-surface">', '<section className="turn-continuation-notice continuation-surface"', '<div className="thread-find-bar find-surface"', 'className={`mode-segment-btn')), "组件契约或实际模板字符串缺失")
+        structures = expect(all(fragment in component for fragment in ('import "../styles/thread-sub-surface.css";', 'className="thread-workspace thread-sub-surface thread-canvas-surface"', '<section className="turn-continuation-notice continuation-surface"', '<div className="thread-find-bar find-surface"', 'className={`mode-segment-btn')), "组件契约或实际模板字符串缺失")
         errors = style_errors(style)
         structures += expect(not errors, "CSS 视觉边界失败：" + "；".join(errors))
         structures += expect(not re.search(r"\\b(?:thread-header-bar|turn-continuation-notice|thread-find-bar)\\b", app_css), "app.css 残留旧规则")

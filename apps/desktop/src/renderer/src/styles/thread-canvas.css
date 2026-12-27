@@ -1,0 +1,52 @@
+.thread-canvas-surface.thread-workspace {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--cpui-surface);
+}
+
+.thread-canvas-surface .messages-container {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 45px 35px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-4);
+  scroll-behavior: smooth;
+  overflow-anchor: auto;
+}
+
+.thread-canvas-surface .messages-inner {
+  width: 100%;
+  max-width: var(--thread-content-max-width);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding-bottom: var(--cpui-space-3);
+}
+
+.thread-canvas-surface .thread-composer-wrapper {
+  flex-shrink: 0;
+  padding: 12px 35px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: linear-gradient(transparent, var(--cpui-surface) 20%);
+}
+
+.thread-canvas-surface .thread-composer-inner {
+  width: 100%;
+  max-width: var(--thread-content-max-width);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-canvas-surface .messages-container {
+    scroll-behavior: auto;
+  }
+}
