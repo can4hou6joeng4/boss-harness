@@ -6,6 +6,7 @@ import type { SettingsSection } from "../components/SettingsDialog";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import "../styles/navigation-menus.css";
+import "../styles/navigation-customize.css";
 import "../styles/navigation-explore-menu.css";
 import "../styles/profile-menu.css";
 import "../styles/navigation-rail.css";
@@ -271,7 +272,7 @@ export function NavigationRail(props: Props) {
         <button onClick={() => { setLayout({ order: DEFAULT_ORDER, pinned: DEFAULT_ORDER }); setMenu(null); }}><IconHistory />重置导航栏</button>
       </Popover>
     </nav>
-    {customize && <ModalSurface title="自定导航栏" onClose={closeCustomize} className="navigation-customize-dialog">
+    {customize && <ModalSurface title="自定导航栏" onClose={closeCustomize} className="navigation-customize-dialog navigation-customize-surface">
       {layoutStorageFailed && <p className="navigation-storage-warning">{STORAGE_WARNING}</p>}
       <div className="navigation-customize-content"><p>固定常用入口，拖动调整顺序。<span id={reorderHintId} className="navigation-reorder-hint">排序柄支持空格或回车拿起，上下键移动，Esc 取消。</span></p>
         <div className="navigation-customize-fixed"><IconHome size={18} /><span>主页</span><small>始终显示</small></div>
@@ -293,7 +294,7 @@ export function NavigationRail(props: Props) {
         </div>)}</section>)}
       </div><div className="navigation-reorder-status" role="status" aria-live="polite" aria-atomic="true">{reorderStatus}</div><div className="navigation-customize-footer"><button className="subtle-button" onClick={() => { finishReorder(); const defaults = { order: DEFAULT_ORDER, pinned: DEFAULT_ORDER }; setLayout(defaults); setReorderStatus(saveLayout(defaults) ? "已恢复默认导航。" : "已恢复默认导航，但本机未能保存，仅在当前会话有效。"); }}>恢复默认</button><button className="solid-button" onClick={closeCustomize}>完成</button></div>
     </ModalSurface>}
-    {help && <ModalSurface title="使用 BOSS Harness" onClose={() => setHelp(false)} className="workspace-help-dialog"><div className="workspace-help-content">
+    {help && <ModalSurface title="使用 BOSS Harness" onClose={() => setHelp(false)} className="workspace-help-dialog workspace-help-surface"><div className="workspace-help-content">
       <h3>从一个招聘任务开始</h3><p>在新聊天中描述岗位需求、候选人筛选目标或沟通草稿。选择项目后，该项目名称会作为上下文随消息提供。</p>
       <h3>按你的习惯组织工作区</h3><p>右键点击导航栏可自定入口。项目和聊天右侧的更多菜单支持命名、置顶和本地分组。</p>
       <h3>随时查看与控制任务</h3><p>运行中可使用输入框旁的停止按钮。需要对外沟通或投递时，在聊天中的确认卡片核对内容并作出决定。</p>

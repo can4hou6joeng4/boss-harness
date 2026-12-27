@@ -439,3 +439,4 @@ Verify PlanCard visual contract  scripts/check_plan_card_visual.py
 Verify ModalSurface visual contract  scripts/check_modal_surface_visual.py
 Verify app.css dead rules  scripts/check_app_css_dead_rules.py
 Verify SkillDialogs visual contract  scripts/check_skill_dialogs_visual.py
+Verify Navigation customize visual contract  scripts/check_navigation_customize_visual.py

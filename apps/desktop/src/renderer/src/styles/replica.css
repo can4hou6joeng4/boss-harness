@@ -27,7 +27,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .titlebar-thread svg { flex: none; }
 .titlebar-separator { width: 1px; height: 16px; background: var(--border-color); margin: 0 2px; }
 .rotate-back { transform: rotate(180deg); }
-.rotate-down { transform: rotate(90deg); }
 .workspace-layout { flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--bg-app); padding: 0 4px 4px 0; }
 .navigation-rail { flex: 0 0 var(--rail-width); width: var(--rail-width); display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 8px 4px 7px; }
 .rail-items { display: flex; flex-direction: column; gap: 6px; align-items: center; width: 100%; }
