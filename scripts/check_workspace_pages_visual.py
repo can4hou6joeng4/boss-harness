@@ -11,6 +11,28 @@ COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 SCOPE = ".workspace-pages-surface"
+PAGE_CHROME_CONSUMERS = (
+    ("apps/desktop/src/renderer/src/shell/WorkspacePages.tsx", ("page-heading", "page-search", "page-empty", "page-section-title", "page-empty-note", "page-empty-action")),
+    ("apps/desktop/src/renderer/src/components/WorkspaceSkills.tsx", ("page-search", "page-section-head", "page-section-title", "page-tool-empty", "page-empty-note")),
+    ("apps/desktop/src/renderer/src/components/WorkspaceInstructionsSection.tsx", ("page-section-head", "page-section-title", "page-tool-empty", "page-empty-note")),
+)
+LEGACY_PAGE_CHROME = (
+    ".page-heading", ".page-heading h1", ".page-heading p",
+    ".page-search", ".page-search input", ".page-search:focus-within",
+    ".page-empty", ".page-empty h2", ".page-empty h2:focus-visible", ".page-empty p",
+    ".page-section-title", ".page-section-title>span", ".page-section-head",
+    ".page-tool-empty", ".page-empty-note", ".page-empty.recent-empty",
+    ".page-section-head .page-section-title",
+    ".page-empty-action", ".page-empty-action p", ".page-tool-empty .subtle-button",
+)
+LEGACY_PAGE_CHROME_PROPERTIES = frozenset((
+    "display", "align-items", "justify-content", "gap", "margin", "margin-bottom",
+    "padding", "min-height", "font-family", "font-size", "font-weight",
+    "line-height", "letter-spacing", "color", "border", "border-color",
+    "border-radius", "background", "outline", "outline-offset",
+    "max-width", "text-align", "flex-direction", "width",
+))
+PAGE_CHROME_CLASS_RE = re.compile(r"\.(?:page-heading|page-search|page-empty|page-section-title|page-section-head|page-tool-empty|page-empty-note|page-empty-action)(?![A-Za-z0-9_-])")
 
 ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (max-width: 1399px)", "@media (max-width: 899px)", "@media (prefers-reduced-motion: reduce)"))
 OLD_TOKENS = ("--text-", "--accent-", "--border-", "--panel-", "--btn-")
@@ -168,7 +190,7 @@ def selector_error(selector: str) -> str | None:
     return None
 
 
-def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
+def parse_rules(css: str, enforce_scope: bool = True) -> list[tuple[str, str, tuple[str, ...]]]:
     cleaned = strip_comments(css)
     result: list[tuple[str, str, tuple[str, ...]]] = []
 
@@ -191,6 +213,11 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
             body = cleaned[opening + 1:closing]
             if prelude.startswith("@"):
                 normalized = re.sub(r"\s+", " ", prelude)
+                if not enforce_scope:
+                    if normalized.startswith("@media "):
+                        walk(opening + 1, closing, contexts + (normalized,))
+                    cursor = closing + 1
+                    continue
                 if normalized not in ALLOWED_MEDIA:
                     raise ValueError(f"不允许的 at-rule：{prelude}")
                 if contexts:
@@ -198,7 +225,7 @@ def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
                 walk(opening + 1, closing, contexts + (normalized,))
             else:
                 selectors = split_selectors(prelude)
-                failures = [selector_error(selector) for selector in selectors]
+                failures = [selector_error(selector) for selector in selectors] if enforce_scope else [None] * len(selectors)
                 if not selectors or any(failures):
                     reason = next((failure for failure in failures if failure), "缺少 selector")
                     raise ValueError(f"{reason}：{prelude}")
@@ -325,6 +352,45 @@ def runtime_diagnostics(source: str) -> list[str]:
     text = "".join(cleaned)
     return [category for pattern, category in FORBIDDEN_RUNTIME if pattern.search(text)]
 
+def page_chrome_consumer_errors() -> list[str]:
+    errors: list[str] = []
+    for relative, classes in PAGE_CHROME_CONSUMERS:
+        source = read(ROOT / relative)
+        for class_name in classes:
+            if not re.search(rf'className=\"[^\"]*\b{re.escape(class_name)}\b', source):
+                errors.append(f"{relative} 缺少共享 page chrome 消费者：{class_name}")
+    return errors
+
+def legacy_page_chrome_snapshot(css: str) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    parsed = parse_rules(css, enforce_scope=False)
+    allowed = {selector.replace(" ", "") for selector in LEGACY_PAGE_CHROME}
+    return tuple(
+        (prelude, body, contexts)
+        for prelude, body, contexts in parsed
+        if any(selector.replace(" ", "") in allowed for selector in split_selectors(prelude))
+    )
+
+def legacy_page_chrome_errors(css: str) -> list[str]:
+    errors: list[str] = []
+    parsed = parse_rules(css, enforce_scope=False)
+    allowed = {selector.replace(" ", "") for selector in LEGACY_PAGE_CHROME}
+    for prelude, _, _ in parsed:
+        if PAGE_CHROME_CLASS_RE.search(prelude) and not any(selector.replace(" ", "") in allowed for selector in split_selectors(prelude)):
+            errors.append(f"发现未登记共享 page chrome selector：{prelude}")
+    return errors
+
+def page_chrome_mutation_errors(css: str, baseline: tuple[tuple[str, str, tuple[str, ...]], ...]) -> list[str]:
+    errors: list[str] = []
+    try:
+        parsed = parse_rules(css, enforce_scope=False)
+    except ValueError as error:
+        return [str(error)]
+    errors.extend(legacy_page_chrome_errors(css))
+    candidate = legacy_page_chrome_snapshot(css)
+    if candidate != baseline:
+        errors.append("legacy page chrome selector 或声明发生变化")
+    return errors
+
 
 def expect_diagnostic(css: str, expected: str, label: str) -> None:
     diagnostics = style_errors(css)
@@ -342,6 +408,8 @@ def main() -> int:
     expect(workspace.count("className=\"workspace-page workspace-pages-surface recent-sessions-surface\"") == 1, "最近页 marker 契约缺失", counts)
     expect(workspace.count("className=\"workspace-page workspace-pages-surface\"") == 2, "资料库与技能页 marker 契约缺失", counts)
     expect(all(fragment in workspace for fragment in ("query", "libraryQuery", "recentsSearch", "librarySearch", "clearRecentsFilter", "clearLibraryFilter", "syncLibraryVisit", "withLibraryFile", "useClipboardCopy", "data-recents-empty", "data-library-empty", "file-detail-surface", "onInstructionsDirty", "onInstructionsSaving", "onRefreshSkills", "onRefreshTools")), "WorkspacePages 行为契约缺失", counts)
+    consumer_errors = page_chrome_consumer_errors()
+    expect(not consumer_errors, "共享 page chrome 消费者缺失：" + "；".join(consumer_errors), counts)
     parsed = parse_rules(style)
     expect(len(parsed) >= 20, "共享壳层视觉规则不足", counts)
     expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)), counts, True)
@@ -353,6 +421,9 @@ def main() -> int:
     expect(not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|hsl)a?\s*\(", style), "新壳层样式包含硬编码颜色", counts, True)
     expect(".workspace-pages-surface.workspace-page:focus-visible" not in style, "不得改变页面根焦点模型", counts, True)
     expect(not runtime_diagnostics(workspace), "WorkspacePages 引入危险运行时", counts, True)
+    legacy_baseline = legacy_page_chrome_snapshot(replica)
+    legacy_errors = legacy_page_chrome_errors(replica)
+    expect(not legacy_errors, "replica.css 的共享 page chrome 兼容规则登记失败：" + "；".join(legacy_errors), counts, True)
 
     baseline = f"{SCOPE}.workspace-page {{ color: var(--cpui-foreground); transition: opacity var(--cpui-motion-fast); }}\n@media (prefers-reduced-motion: reduce) {{ {SCOPE}.workspace-page {{ transition-duration: 0.01ms; }} }}"
     expect(not style_errors(baseline), "mutation baseline 必须是合法样式", counts, True)
@@ -392,6 +463,20 @@ def main() -> int:
         ("import(\"./module.js\")", "动态模块加载"),
     ):
         expect(category in runtime_diagnostics(workspace + "\n" + mutation), f"runtime mutation 未触发目标守卫：{category}", counts, True)
+
+    for mutation, label in (
+        (replica + "\n.page-heading { color: var(--text-main); }", "page heading color"),
+        (replica + "\n.page-search input { padding: 2px; }", "page search input geometry"),
+        (replica + "\n.page-empty h2:focus-visible { outline: 1px solid var(--accent-cyan); }", "empty heading focus"),
+        (replica + "\n.page-section-head { display: flex; }", "section head geometry"),
+        (replica + "\n.page-tool-empty .subtle-button { margin-top: 1px; }", "tool empty action"),
+        (replica + "\n.other-page-heading { color: red; }", "similar class"),
+    ):
+        detected = bool(page_chrome_mutation_errors(mutation, legacy_baseline))
+        if label == "similar class":
+            expect(not detected, "相似 class 不应误报：" + label, counts, True)
+        else:
+            expect(detected, "legacy page chrome mutation 未触发守卫：" + label, counts, True)
 
     print(f"Workspace shared shell visual: {counts[0]} structural checks, {counts[1]} behavior checks passed")
     return 0
