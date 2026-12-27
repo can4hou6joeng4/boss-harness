@@ -311,7 +311,6 @@ button.user-skill-chip { cursor: pointer; }
 .agent-running-indicator p { padding-left: 6px; }
 @keyframes agent-pulse { 50% { opacity: .25; } }
 .conversation-empty { margin: auto; display: flex; flex-direction: column; gap: 12px; align-items: center; color: var(--text-faint); padding: 40px; }
-.sidechat-floating-window { max-width: calc(100vw - 24px); max-height: calc(100vh - 70px); }
 @media (prefers-reduced-motion: reduce) { .agent-running-indicator>span { animation: none; } }
 
 

@@ -434,35 +434,6 @@ html, body, #root {
   color: var(--text-faint);
 }
 
-/* 发送按钮：黑白极简反差圆钮 */
-.send-arrow-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--btn-primary-bg);
-  color: var(--btn-primary-text);
-  border: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  font-weight: 700;
-  transition: all var(--transition-fast);
-}
-.send-arrow-btn:hover {
-  background: var(--btn-primary-hover);
-  transform: scale(1.02);
-}
-.send-arrow-btn:active {
-  transform: scale(0.93);
-}
-.send-arrow-btn:disabled {
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-faint);
-  cursor: not-allowed;
-  transform: none;
-}
-
 /* ========================================================
    会话执行视图 (Active Thread View)
    ======================================================== */
@@ -892,56 +863,3 @@ html, body, #root {
   from { opacity: 0; transform: scale(0.97); }
   to { opacity: 1; transform: scale(1); }
 }
-
-/* 旁路提问 (SideChat) 专属轻量浮窗 */
-.sidechat-floating-window {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  width: 380px;
-  height: 480px;
-  background: var(--bg-window);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-popup);
-  z-index: 900;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.sidechat-header {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border-color);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  font-weight: 600;
-}
-.sidechat-messages {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.sidechat-note { margin: 0; color: var(--text-faint); font-size: 12px; line-height: 1.5; }
-.sidechat-notice { margin: 0; color: var(--accent-warning); font-size: 12px; line-height: 1.5; }
-.sidechat-composer {
-  padding: 10px;
-  border-top: 1px solid var(--border-color);
-  display: flex;
-  gap: 8px;
-}
-.sidechat-composer input {
-  flex: 1;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 6px 10px;
-  color: var(--text-main);
-  font-size: 13px;
-  outline: none;
-}
-.sidechat-composer input:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 1px; }

@@ -401,6 +401,7 @@ Verify ProjectSidebar approval badge visual contract  scripts/check_project_side
 Verify Home starter prompts visual contract  scripts/check_home_starter_prompts_visual.py
 Verify HomeView visual contract  scripts/check_home_visual.py
 Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py
+Verify SideChat visual contract  scripts/check_sidechat_visual.py
 Verify Composer visual contract  scripts/check_composer_surface_visual.py
 Verify shared Popover visual contract  scripts/check_popover_visual.py
 Verify Composer portal menu visual contract  scripts/check_composer_menu_visual.py

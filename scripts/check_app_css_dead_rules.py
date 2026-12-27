@@ -30,7 +30,7 @@ OLD_SELECTORS = (
     ".modal-overlay", ".modal-content-card", ".quick-actions-bar",
     ".quick-action-chip", ".quick-action-chip:hover", ".quick-action-chip:active",
 )
-RETAINED_SELECTORS = (".zcode-textarea", ".send-arrow-btn", ".profile-avatar", ".session-title")
+RETAINED_SELECTORS = (".zcode-textarea", ".profile-avatar", ".session-title")
 CSS_SUFFIXES = frozenset({".css", ".tsx", ".ts", ".jsx", ".js"})
 
 
@@ -98,7 +98,7 @@ def check(app_css: str, files: list[tuple[Path, str]], docs: str, manifest: str)
     behavior = 0
     injected_old = app_css + "\n.old-dead-rule { color: red; }\n"
     behavior += expect(rejects((injected_old.replace(".old-dead-rule", OLD_SELECTORS[0]), files, docs, manifest)), "旧规则 mutation 未被拒绝")
-    behavior += expect(rejects((app_css.replace(".send-arrow-btn {", ".send-arrow-removed {", 1), files, docs, manifest)), "保留规则 mutation 未被拒绝")
+    behavior += expect(rejects((app_css.replace(".zcode-textarea {", ".zcode-textarea-removed {", 1), files, docs, manifest)), "保留规则 mutation 未被拒绝")
     behavior += expect(rejects((app_css.replace("@keyframes fadeIn", "@keyframes removedFadeIn", 1), files, docs, manifest)), "动画关键帧 mutation 未被拒绝")
     behavior += expect(rejects((app_css, files + [(ROOT / "synthetic.tsx", OLD_SELECTORS[0])], docs, manifest)), "消费者 mutation 未被拒绝")
     return structures, behavior
