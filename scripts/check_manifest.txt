@@ -442,3 +442,4 @@ Verify app.css dead rules  scripts/check_app_css_dead_rules.py
 Verify SkillDialogs visual contract  scripts/check_skill_dialogs_visual.py
 Verify Navigation customize visual contract  scripts/check_navigation_customize_visual.py
 Verify Session overflow visual contract  scripts/check_session_overflow_visual.py
+Verify ConnectionSettings visual contract  scripts/check_connection_visual.py

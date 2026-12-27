@@ -1,0 +1,330 @@
+.connection-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--cpui-foreground);
+}
+
+.connection-surface .settings-row {
+  border-bottom-color: var(--cpui-border);
+}
+
+.connection-surface .settings-row-title {
+  color: var(--cpui-foreground);
+}
+
+.connection-surface .settings-row-description {
+  color: var(--cpui-muted);
+}
+
+.connection-surface .settings-badge {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.connection-surface .settings-badge.is-connected {
+  border-color: color-mix(in srgb, var(--cpui-success) 45%, var(--cpui-border));
+  background: color-mix(in srgb, var(--cpui-success) 10%, var(--cpui-surface));
+  color: var(--cpui-success);
+}
+
+.connection-surface .settings-button {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.connection-surface .settings-button:hover:not(:disabled) {
+  border-color: var(--cpui-accent);
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, var(--cpui-surface));
+}
+
+.connection-surface .settings-button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--cpui-foreground) 12%, var(--cpui-surface));
+}
+
+.connection-surface .settings-button:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+.connection-surface .settings-button:focus-visible,
+.connection-surface .settings-select:focus-visible,
+.connection-surface .settings-model-input:focus-visible,
+.connection-surface input[type="checkbox"]:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.connection-surface .connection-check-row {
+  align-items: flex-start;
+  gap: var(--cpui-space-4);
+}
+
+.connection-surface .connection-check-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+  min-width: 150px;
+  padding-top: 2px;
+}
+
+.connection-surface .connection-check-time {
+  margin: 6px 0 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-surface .connection-check-error {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-3);
+  margin: 8px 0 0;
+  color: var(--cpui-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.connection-surface .connection-login-status {
+  margin: 10px 0 0;
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.connection-surface .connection-login-status[role="alert"] {
+  color: var(--cpui-danger);
+}
+
+.connection-surface .connection-account-notice {
+  margin-top: var(--cpui-space-3);
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-left: 3px solid var(--cpui-success);
+  border-radius: var(--radius-md);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.connection-surface .connection-account-notice strong {
+  color: var(--cpui-foreground);
+  font-size: 13px;
+}
+
+.connection-surface .connection-account-notice p {
+  margin: var(--cpui-space-1) 0 0;
+}
+
+.connection-surface .connection-check-controls .settings-button.is-primary {
+  border-color: var(--cpui-foreground);
+  background: var(--cpui-foreground);
+  color: var(--cpui-background);
+}
+
+.connection-surface .connection-check-controls .settings-button.is-primary:hover:not(:disabled) {
+  border-color: var(--cpui-foreground);
+  background: color-mix(in srgb, var(--cpui-foreground) 88%, var(--cpui-background));
+  color: var(--cpui-background);
+}
+
+.connection-surface .connection-check-controls .settings-button.is-primary:disabled {
+  opacity: .45;
+}
+
+.connection-surface .connection-check-controls .settings-button.is-armed { border-color: var(--cpui-warning); color: var(--cpui-warning); }
+
+.connection-surface .connection-startup {
+  margin-top: 10px;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-surface);
+}
+
+.connection-surface .connection-startup-headline {
+  margin: 0;
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.connection-surface .connection-startup-warning {
+  color: var(--cpui-warning);
+}
+
+.connection-surface .connection-startup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+  margin-top: var(--cpui-space-2);
+}
+
+.connection-surface .connection-startup-checks {
+  margin: 10px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--cpui-border);
+  list-style: none;
+}
+
+.connection-surface .connection-startup-checks li {
+  display: grid;
+  grid-template-columns: 76px 36px minmax(0, 1fr);
+  gap: 10px;
+  padding: var(--cpui-space-2) 0;
+  border-bottom: 1px solid var(--cpui-border);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.connection-surface .connection-startup-check-title {
+  color: var(--cpui-foreground);
+}
+
+.connection-surface .connection-startup-checks .is-error .connection-startup-check-status {
+  color: var(--cpui-danger);
+}
+
+.connection-surface .connection-startup-checks .is-warning .connection-startup-check-status {
+  color: var(--cpui-warning);
+}
+
+.connection-surface .connection-startup-checks .is-ok .connection-startup-check-status {
+  color: var(--cpui-success);
+}
+
+.connection-surface .connection-startup-checks code {
+  display: block;
+  margin-top: 2px;
+  color: var(--cpui-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.connection-surface .settings-policy-status {
+  color: var(--cpui-muted);
+}
+
+.connection-surface .settings-policy-status.is-error {
+  color: var(--cpui-danger);
+}
+
+.connection-surface .settings-model-form {
+  gap: var(--cpui-space-3);
+  padding: var(--cpui-space-3) var(--cpui-space-4) var(--cpui-space-4);
+  border-top: 1px solid var(--cpui-border);
+  background: var(--cpui-surface);
+}
+
+.connection-surface .settings-model-field {
+  color: var(--cpui-muted);
+}
+
+.connection-surface .settings-select,
+.connection-surface .settings-model-input {
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.connection-surface .settings-select option {
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+}
+
+.connection-surface .settings-select:disabled,
+.connection-surface .settings-model-input:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.connection-surface .settings-model-check {
+  color: var(--cpui-muted);
+}
+
+.connection-surface .settings-model-check input[type="checkbox"] {
+  accent-color: var(--cpui-accent);
+}
+
+.connection-surface .settings-model-note {
+  color: var(--cpui-muted);
+}
+
+.connection-surface .settings-model-actions {
+  gap: var(--cpui-space-2);
+}
+
+.connection-surface .settings-note {
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+}
+
+.connection-surface .settings-note h3 {
+  color: var(--cpui-foreground);
+}
+
+.connection-surface .settings-about-copy {
+  color: var(--cpui-success);
+}
+
+.connection-surface .settings-about-copy.is-error {
+  color: var(--cpui-danger);
+}
+
+@media (max-width: 640px) {
+  .connection-surface .connection-check-controls {
+    justify-content: flex-start;
+    min-width: 0;
+  }
+
+  .connection-surface .connection-startup-checks li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cpui-space-1);
+  }
+
+  .connection-surface .settings-model-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cpui-space-1);
+  }
+
+  .connection-surface .settings-model-field .settings-select {
+    justify-self: stretch;
+    min-width: 0;
+  }
+
+  .connection-surface .settings-model-check {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connection-surface,
+  .connection-surface .settings-badge,
+  .connection-surface .settings-button,
+  .connection-surface .settings-select,
+  .connection-surface .settings-model-input {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+  }
+}

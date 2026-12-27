@@ -23,7 +23,7 @@ FORM = "apps/desktop/src/renderer/src/components/ConnectionSettings.tsx"
 APP = "apps/desktop/src/renderer/src/App.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 DIALOG = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
-STYLES = "apps/desktop/src/renderer/src/styles/settings.css"
+STYLES = "apps/desktop/src/renderer/src/styles/connection.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 GUARD_FRAGMENTS = (
@@ -153,7 +153,7 @@ def _check_structure() -> int:
     for relative, fragments in CHAIN_FRAGMENTS.items():
         structure += _expect(fragments, _read(relative), relative)
     structure += _expect((
-        ".connection-check-controls .settings-button.is-armed { border-color: var(--accent-warning); color: var(--accent-warning); }",
+        ".connection-surface .connection-check-controls .settings-button.is-armed { border-color: var(--cpui-warning); color: var(--cpui-warning); }",
     ), _read(STYLES), STYLES)
     guard_source = _read(GUARD)
     for fragment in ("document.", "window.", "react", "electron"):
