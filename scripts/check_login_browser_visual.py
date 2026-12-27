@@ -2,6 +2,7 @@
 """核对 LoginBrowserPanel 的 CPUI scoped surface 与登录面板既有行为契约。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import sys
@@ -74,18 +75,62 @@ TOKENS = (
     "--cpui-ring",
     "--cpui-scrim",
 )
-REQUIRED_STYLE_FRAGMENTS = (
-    "flex: 0 0 48%;",
-    "max-width: 740px;",
-    SURFACE + ".is-expanded {",
-    "background: var(--cpui-modal-surface);",
-    "background: var(--cpui-background);",
-    "color: var(--cpui-danger);",
-    "outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);",
-    "outline-offset: var(--cpui-focus-ring-offset);",
-    "animation-duration: 0.01ms;",
-    "animation-iteration-count: 1;",
+ALLOWED_VARS = frozenset(TOKENS)
+FOCUS_RING = (
+    ("outline", "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"),
+    ("outline-offset", "var(--cpui-focus-ring-offset)"),
 )
+REQUIRED_DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    SURFACE: (
+        ("display", "flex"),
+        ("flex", "0 0 48%"),
+        ("width", "48%"),
+        ("min-width", "400px"),
+        ("max-width", "740px"),
+        ("height", "100%"),
+        ("overflow", "hidden"),
+        ("background", "var(--cpui-modal-surface)"),
+        ("border-left", "1px solid var(--cpui-border)"),
+    ),
+    SURFACE + ".is-expanded": (
+        ("flex", "1"),
+        ("width", "100%"),
+        ("min-width", "0"),
+        ("max-width", "none"),
+    ),
+    SURFACE + " .login-browser-tabs": (("background", "var(--cpui-background)"),),
+    SURFACE + " .login-browser-tab": (("background", "var(--cpui-modal-surface)"),),
+    SURFACE + " .login-browser-control-error": (("color", "var(--cpui-danger)"),),
+    SURFACE + " .login-browser-address": (
+        ("background", "var(--cpui-scrim)"),
+        ("color", "var(--cpui-foreground)"),
+    ),
+    SURFACE + " .login-browser-viewport": (
+        ("position", "relative"),
+        ("flex", "1"),
+        ("min-height", "0"),
+        ("overflow", "hidden"),
+        ("background", "var(--cpui-scrim)"),
+        ("color", "var(--cpui-foreground)"),
+    ),
+    SURFACE + " .login-browser-placeholder": (
+        ("background", "var(--cpui-scrim)"),
+        ("color", "var(--cpui-foreground)"),
+    ),
+    SURFACE + " .login-browser-placeholder p": (("color", "var(--cpui-muted)"),),
+    SURFACE + " .login-browser-footer": (("color", "var(--cpui-muted)"),),
+    SURFACE + " .login-browser-footer > span:first-child": (("background", "var(--cpui-ring)"),),
+    SURFACE + " .login-browser-footer .is-loading": (("animation", "loginPulse 1s infinite alternate"),),
+    SURFACE + " .titlebar-btn:focus-visible": FOCUS_RING,
+    SURFACE + " .login-browser-footer button:focus-visible": FOCUS_RING,
+    SURFACE + " .solid-button:focus-visible": FOCUS_RING,
+}
+REQUIRED_REDUCED_DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    SURFACE + " .login-browser-footer .is-loading": (
+        ("animation-duration", "0.01ms"),
+        ("animation-iteration-count", "1"),
+    ),
+}
 LOGIN_SIDEBAR_REQUIRED = (
     ".with-browser .main-canvas { flex-direction: row; }",
     ".with-browser .conversation-pane { width: auto; }",
@@ -180,14 +225,17 @@ ALLOWED_RUNTIME_COUNTS = (
 FORBIDDEN_RUNTIME = re.compile(
     r"\bfetch\s*\(|\bipcRenderer\b|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b|"
     r"\bdocument\s*\.\s*cookie\b|\bnavigator\s*\.\s*clipboard\b|"
+    r"\bnavigator\s*\.\s*sendBeacon\b|"
     r"\b(?:WebSocket|EventSource|XMLHttpRequest|Worker)\b|\bpostMessage\b|"
     r"\bdangerouslySetInnerHTML\b|\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|"
     r"\beval\s*\(|\bnew\s+Function\b|\bimport\s*\(|\bsetTimeout\s*\(|\bsetInterval\s*\(|"
-    r"\b(?:approval|credential|credentials|keychain|oauth|secret)\b|\bstyle\s*=",
+    r"\b(?:approval|credential|credentials|keychain|oauth|secret)\b|\bstyle\s*=|"
+    r"\b(?:window|document|globalThis|self|navigator)\s*(?:\?\.|\[)",
     re.I,
 )
 
-LEGACY_SELECTOR = re.compile(r"\.login-browser(?:-|(?![A-Za-z0-9_-]))")
+LEGACY_TOKEN = re.compile(r"login-browser(?:-|(?![A-Za-z0-9_-]))", re.I)
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|(.))")
 NAMED_COLORS = frozenset((
     "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
     "blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue "
@@ -226,8 +274,19 @@ COLOR_FUNCTION = re.compile(
     r"color-contrast)\s*\(",
     re.I,
 )
-ZERO_TIME = re.compile(r"(?<![\w.\-])0+(?:\.0+)?(?:s|ms)\b", re.I)
+TIME_LITERAL = re.compile(
+    r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:ms|s)\b",
+    re.I,
+)
 FOCUS_ATTR_STYLE = re.compile(r"\.setAttribute\s*\(\s*['\"]style['\"]", re.I)
+
+
+@dataclass(frozen=True)
+class Rule:
+    media: str | None
+    selector: str
+    body: str
+    index: int
 
 
 def read(relative: str) -> str:
@@ -245,6 +304,112 @@ def expect(condition: bool, message: str) -> int:
 
 def strip_comments(text: str) -> str:
     return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+
+
+def strip_ts_comments(source: str) -> str:
+    output: list[str] = []
+    quote: str | None = None
+    escaped = False
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if quote is not None:
+            output.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in "'\"`":
+            quote = char
+            output.append(char)
+            index += 1
+            continue
+        if char == "/" and index + 1 < len(source):
+            following = source[index + 1]
+            if following == "/":
+                newline = source.find("\n", index + 2)
+                if newline < 0:
+                    break
+                index = newline
+                continue
+            if following == "*":
+                end = source.find("*/", index + 2)
+                if end < 0:
+                    raise ValueError("组件注释未闭合")
+                index = end + 2
+                continue
+        output.append(char)
+        index += 1
+    if quote is not None:
+        raise ValueError("组件字符串未闭合")
+    return "".join(output)
+
+
+def norm(value: str) -> str:
+    return re.sub(r"\s+", " ", value.strip()).lower()
+
+
+def decode_css_escapes(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        if match.group(1):
+            try:
+                return chr(int(match.group(1), 16))
+            except (ValueError, OverflowError):
+                return match.group(0)
+        return match.group(2) or match.group(0)
+
+    return CSS_ESCAPE.sub(replace, text)
+
+
+def selector_preludes(css: str) -> list[str]:
+    cleaned = strip_comments(css)
+    preludes: list[str] = []
+    depth = 0
+    start = 0
+    quote = ""
+    escaped = False
+    for index, char in enumerate(cleaned):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            continue
+        if char in "'\"":
+            quote = char
+            continue
+        if char == "{":
+            prelude = " ".join(cleaned[start:index].split())
+            if prelude and not prelude.startswith("@"):
+                preludes.append(prelude)
+            depth += 1
+            start = index + 1
+        elif char == "}":
+            depth = max(0, depth - 1)
+            start = index + 1
+        elif char == ";" and depth == 0:
+            start = index + 1
+    return preludes
+
+
+def time_problems(value: str) -> list[str]:
+    for match in TIME_LITERAL.finditer(value):
+        raw = match.group(0).lower()
+        unit = "ms" if raw.endswith("ms") else "s"
+        number = raw[:-2] if unit == "ms" else raw[:-1]
+        try:
+            seconds = float(number) / (1000 if unit == "ms" else 1)
+        except ValueError:
+            continue
+        if seconds < 0.01:
+            return ["存在零时长或近零动效"]
+    return []
 
 
 def matching_brace(text: str, opening: int, end: int) -> int:
@@ -303,9 +468,9 @@ def split_selectors(prelude: str) -> list[str]:
     return selectors
 
 
-def parse_rules(css: str) -> list[tuple[str | None, str, str]]:
+def parse_rules(css: str) -> list[Rule]:
     cleaned = strip_comments(css)
-    rules: list[tuple[str | None, str, str]] = []
+    rules: list[Rule] = []
 
     def walk(start: int, end: int, media: str | None) -> None:
         cursor = start
@@ -341,7 +506,7 @@ def parse_rules(css: str) -> list[tuple[str | None, str, str]]:
                         raise ValueError(f"未允许 selector：{selector or '(空)'}")
                     if "*" in selector or "\\" in selector or "::" in selector:
                         raise ValueError(f"禁止的 selector：{selector}")
-                    rules.append((media, selector, body))
+                    rules.append(Rule(media, selector, body, len(rules)))
             cursor = closing + 1
 
     walk(0, len(cleaned), None)
@@ -388,7 +553,7 @@ def style_problems(style: str) -> list[str]:
     if re.search(r"behavior\s*:|-moz-binding\s*:", cleaned, re.I):
         problems.append("样式包含危险资源")
     try:
-        rules = parse_rules(cleaned)
+        rules = parse_rules(style)
     except ValueError as error:
         return problems + [str(error)]
     if not rules:
@@ -396,7 +561,8 @@ def style_problems(style: str) -> list[str]:
     seen: set[tuple[str | None, str]] = set()
     base_motion: set[tuple[str, str]] = set()
     reduced_motion: dict[str, set[str]] = {}
-    for media, selector, body in rules:
+    for rule in rules:
+        media, selector, body = rule.media, rule.selector, rule.body
         key = (media, selector)
         if key in seen:
             problems.append(f"重复 selector：{selector}")
@@ -406,15 +572,18 @@ def style_problems(style: str) -> list[str]:
         except ValueError as error:
             problems.append(str(error))
             continue
+        if not parsed:
+            problems.append(f"规则缺少声明：{selector}")
+            continue
         for name, value in parsed:
             if name.startswith("--"):
                 problems.append("切片内禁止定义自定义属性")
-            for variable in re.findall(r"var\(\s*(--[A-Za-z0-9_-]+)", value):
-                if not variable.startswith("--cpui-"):
-                    problems.append(f"样式使用非 CPUI 变量：{variable}")
+            for variable in re.findall(r"var\(\s*(--[A-Za-z0-9_-]+)", value, re.I):
+                if variable not in ALLOWED_VARS:
+                    problems.append(f"样式使用未登记变量：{variable}")
             problems.extend(color_problems(value))
-            if media != REDUCED and ZERO_TIME.search(value):
-                problems.append("存在零时长")
+            if media != REDUCED:
+                problems.extend(time_problems(value))
             is_motion = name == "transition" or name.startswith("transition-") or name == "animation" or name.startswith("animation-")
             if media is None:
                 if is_motion:
@@ -447,22 +616,74 @@ def style_problems(style: str) -> list[str]:
     return problems
 
 
+def contract_problems(style: str) -> list[str]:
+    problems: list[str] = []
+    try:
+        rules = parse_rules(style)
+    except ValueError as error:
+        return [str(error)]
+    values: list[str] = []
+    by_key: dict[tuple[str | None, str], dict[str, str]] = {}
+    for rule in rules:
+        try:
+            parsed = declarations(rule.body)
+        except ValueError:
+            continue
+        for name, value in parsed:
+            values.append(value)
+            by_key.setdefault((rule.media, rule.selector), {})[name] = value
+    joined = " ".join(values)
+    for token in TOKENS:
+        if token not in joined:
+            problems.append(f"CSS 缺少 CPUI token：{token}")
+    for selector, expectations in REQUIRED_DECLARATIONS.items():
+        actual = by_key.get((None, selector), {})
+        for name, expected in expectations:
+            if norm(actual.get(name, "")) != norm(expected):
+                problems.append(f"{selector} 缺少或改动关键声明：{name}: {expected}")
+    for selector, expectations in REQUIRED_REDUCED_DECLARATIONS.items():
+        actual = by_key.get((REDUCED, selector), {})
+        for name, expected in expectations:
+            if norm(actual.get(name, "")) != norm(expected):
+                problems.append(f"{selector} 缺少或改动 reduced-motion 声明：{name}: {expected}")
+    base_indexes = [rule.index for rule in rules if rule.media is None]
+    media_indexes = [rule.index for rule in rules if rule.media is not None]
+    if base_indexes and media_indexes and max(base_indexes) > min(media_indexes):
+        problems.append("媒体规则必须位于基础规则之后")
+    motion_indexes = [
+        rule.index for rule in rules
+        if rule.media is None and any(
+            name == "transition" or name.startswith("transition-") or
+            name == "animation" or name.startswith("animation-")
+            for name, _ in declarations(rule.body)
+        )
+    ]
+    reduced_indexes = [rule.index for rule in rules if rule.media == REDUCED]
+    if motion_indexes and reduced_indexes and max(motion_indexes) >= min(reduced_indexes):
+        problems.append("reduced-motion 必须位于基础动效规则之后")
+    return problems
+
+
 def component_problems(component: str) -> list[str]:
     problems: list[str] = []
+    try:
+        source = strip_ts_comments(component)
+    except ValueError as error:
+        return [str(error)]
     for fragment, expected, message in REQUIRED_COMPONENT:
-        actual = component.count(fragment)
+        actual = source.count(fragment)
         if actual != expected:
             problems.append(f"{message}（{fragment} 数量 {actual}，预期 {expected}）")
     for copy in REQUIRED_COPY:
-        if copy not in component:
+        if copy not in source:
             problems.append(f"缺失既有文案：{copy}")
     for token, expected in ALLOWED_RUNTIME_COUNTS:
-        actual = component.count(token)
+        actual = source.count(token)
         if actual != expected:
             problems.append(f"运行时调用点数量变化：{token} 为 {actual}，预期 {expected}")
-    if component.count('import "../styles/') != 1:
+    if source.count('import "../styles/') != 1:
         problems.append("组件只能新增一个作用域样式导入")
-    if FORBIDDEN_RUNTIME.search(component) or FOCUS_ATTR_STYLE.search(component):
+    if FORBIDDEN_RUNTIME.search(source) or FOCUS_ATTR_STYLE.search(source):
         problems.append("组件出现未登记 runtime、内联 style 或审批 / 凭据逻辑")
     return problems
 
@@ -471,25 +692,28 @@ def other_css_problems(sources: dict[str, str]) -> list[str]:
     problems: list[str] = []
     seen: set[str] = set()
     for path, css in sources.items():
-        cleaned = strip_comments(css)
-        for match in LEGACY_SELECTOR.finditer(cleaned):
-            start = match.start()
-            left = max(cleaned.rfind(char, 0, start) for char in "{};") + 1
-            right_candidates = [
-                index for index in (cleaned.find(char, match.end()) for char in "{};")
-                if index >= 0
-            ]
-            right = min(right_candidates) if right_candidates else len(cleaned)
-            selector = " ".join(cleaned[left:right].split())
-            key = f"{path}:{selector}"
-            if key not in seen:
-                seen.add(key)
-                problems.append(f"{path} 残留 LoginBrowserPanel selector：{selector}")
+        try:
+            preludes = selector_preludes(css)
+        except ValueError as error:
+            problems.append(f"{path} 样式解析失败：{error}")
+            continue
+        for prelude in preludes:
+            decoded = decode_css_escapes(prelude)
+            if LEGACY_TOKEN.search(decoded):
+                key = f"{path}:{prelude}"
+                if key not in seen:
+                    seen.add(key)
+                    problems.append(f"{path} 残留 LoginBrowserPanel selector：{prelude}")
     return problems
 
 
 def login_sidebar_problems(sidebar: str) -> list[str]:
-    return [f"login-sidebar.css 缺少共享布局或动效契约：{fragment}" for fragment in LOGIN_SIDEBAR_REQUIRED if fragment not in sidebar]
+    cleaned = strip_comments(sidebar)
+    return [
+        f"login-sidebar.css 缺少共享布局或动效契约：{fragment}"
+        for fragment in LOGIN_SIDEBAR_REQUIRED
+        if fragment not in cleaned
+    ]
 
 
 def expect_rejected(original: str, mutated: str, problems: list[str], label: str) -> int:
@@ -516,29 +740,24 @@ def validate() -> tuple[int, int]:
     if components:
         raise ValueError("；".join(components))
     styles = style_problems(style)
-    if styles:
-        raise ValueError("样式契约失败：" + "；".join(styles))
+    contract = contract_problems(style)
+    if styles or contract:
+        raise ValueError("样式契约失败：" + "；".join(styles + contract))
     legacy = other_css_problems(other_sources)
     if legacy:
         raise ValueError("；".join(legacy))
     sidebar_issues = login_sidebar_problems(sidebar)
     if sidebar_issues:
         raise ValueError("；".join(sidebar_issues))
-    for token in TOKENS:
-        if token not in style:
-            raise ValueError(f"CSS 缺少 CPUI token：{token}")
-    for fragment in REQUIRED_STYLE_FRAGMENTS:
-        if fragment not in style:
-            raise ValueError(f"样式缺少关键声明或 selector：{fragment}")
     if f"Verify LoginBrowserPanel visual contract  scripts/{SCRIPT}" not in manifest or SCRIPT not in docs:
         raise ValueError("manifest / 技术参考未登记 guard")
 
     rules = parse_rules(style)
-    base_rules = {selector for media, selector, _ in rules if media is None}
-    wide_rules = {selector for media, selector, _ in rules if media == WIDE}
-    medium_rules = {selector for media, selector, _ in rules if media == MEDIUM}
-    narrow_rules = {selector for media, selector, _ in rules if media == NARROW}
-    reduced_rules = {selector for media, selector, _ in rules if media == REDUCED}
+    base_rules = {rule.selector for rule in rules if rule.media is None}
+    wide_rules = {rule.selector for rule in rules if rule.media == WIDE}
+    medium_rules = {rule.selector for rule in rules if rule.media == MEDIUM}
+    narrow_rules = {rule.selector for rule in rules if rule.media == NARROW}
+    reduced_rules = {rule.selector for rule in rules if rule.media == REDUCED}
     if base_rules != BASE_SELECTORS:
         raise ValueError("基础 selector 集合与契约不一致")
     if wide_rules != WIDE_SELECTORS:
@@ -553,6 +772,7 @@ def validate() -> tuple[int, int]:
     structures = 0
     structures += expect(not components, "组件契约失败")
     structures += expect(not styles, "样式契约失败")
+    structures += expect(not contract, "样式关键声明或级联顺序契约失败")
     structures += expect(not legacy, "其他样式残留 LoginBrowserPanel 旧规则")
     structures += expect(not sidebar_issues, "login-sidebar.css 共享布局契约被削弱")
     structures += expect(base_rules == BASE_SELECTORS, "基础 selector 契约失败")
@@ -561,7 +781,8 @@ def validate() -> tuple[int, int]:
     structures += expect(narrow_rules == NARROW_SELECTORS, "640px selector 契约失败")
     structures += expect(reduced_rules == REDUCED_SELECTORS, "reduced-motion selector 契约失败")
     structures += len(TOKENS)
-    structures += len(REQUIRED_STYLE_FRAGMENTS)
+    structures += sum(len(expected) for expected in REQUIRED_DECLARATIONS.values())
+    structures += sum(len(expected) for expected in REQUIRED_REDUCED_DECLARATIONS.values())
     structures += len(LOGIN_SIDEBAR_REQUIRED)
     structures += len(rules)
     structures += 2
@@ -592,9 +813,17 @@ def validate() -> tuple[int, int]:
         (component + "\nwindow.boss.platformLogin(\"extra\", {});\n", "新增桥接调用"),
         (component + "\nconst extraStyle = <div style={{ color: \"red\" }} />;\n", "新增内联样式"),
         (component + "\nwindow.addEventListener(\"message\", () => {});\n", "新增事件监听"),
+        (component + "\nwindow?.boss?.platformLogin(\"extra\", {});\n", "可选链绕过桥接"),
+        (component + "\nwindow[\"boss\"].platformLogin(\"extra\", {});\n", "方括号绕过桥接"),
+        (component + "\ndocument[\"querySelector\"](\"x\");\n", "方括号绕过 DOM 查询"),
+        (component + "\nnavigator.sendBeacon(\"https://example.test\");\n", "新增 sendBeacon"),
     )
     for mutated, label in component_mutations:
         behaviors += expect_rejected(component, mutated, component_problems(mutated), "组件 " + label)
+    behaviors += expect(
+        not component_problems(component + "\n// approval fetch( credential\n"),
+        "组件注释中的能力关键词被误报",
+    )
 
     style_mutations = (
         (style + "\n.outside { color: var(--cpui-foreground); }", "越界 selector"),
@@ -602,6 +831,8 @@ def validate() -> tuple[int, int]:
         (style.replace(SURFACE + " {", SURFACE + "-evil {", 1), "前缀绕过"),
         (style.replace(SURFACE + " .login-browser-tab {", SURFACE + " * {", 1), "通配 selector"),
         (style.replace("var(--cpui-foreground)", "var(--text-main)", 1), "旧主题变量"),
+        (style.replace("var(--cpui-foreground)", "VAR(--text-main)", 1), "大写 VAR 绕过"),
+        (style.replace("var(--cpui-foreground)", "var(--cpui-evil)", 1), "未登记 CPUI 变量"),
         (style.replace("background: var(--cpui-modal-surface);", "background: #fff;", 1), "硬编码 hex 颜色"),
         (style.replace("color: var(--cpui-danger);", "color: rgb(255, 0, 0);", 1), "硬编码 RGB 颜色"),
         (style.replace("color: var(--cpui-muted);", "color: red;", 1), "硬编码命名颜色"),
@@ -611,6 +842,8 @@ def validate() -> tuple[int, int]:
         (style.replace("@media (max-width: 640px)", "@media (min-width: 641px)", 1), "越界媒体条件"),
         (style.replace(REDUCED, "@media (prefers-color-scheme: dark)", 1), "替换 reduced-motion"),
         (style.replace("animation-duration: 0.01ms;", "animation-duration: 0s;", 1), "零时长动效"),
+        (style.replace("animation: loginPulse 1s", "animation: loginPulse .0s", 1), "省略前导零零时长"),
+        (style.replace("animation: loginPulse 1s", "animation: loginPulse 1e-9s", 1), "指数近零时长"),
         (style + "\n@import url('x.css');\n", "外部 at-rule"),
         (style + "\n" + SURFACE + " { .nested { color: var(--cpui-foreground); } }\n", "嵌套样式块"),
         (style.replace(SURFACE + " .login-browser-tab {", SURFACE + " .login-browser-tab-evil {", 1), "未知 selector"),
@@ -618,12 +851,43 @@ def validate() -> tuple[int, int]:
     for mutated, label in style_mutations:
         behaviors += expect_rejected(style, mutated, style_problems(mutated), "样式 " + label)
 
+    reduced_at = style.index(REDUCED)
+    wide_at = style.index(WIDE)
+    contract_mutations = (
+        (
+            style.replace(
+                "  background: var(--cpui-modal-surface);\n",
+                "  /* background: var(--cpui-modal-surface); */\n",
+                1,
+            ),
+            "注释隐藏根背景声明",
+        ),
+        (
+            style.replace(
+                "  color: var(--cpui-danger);\n",
+                "",
+                1,
+            ).replace(
+                ".login-browser-surface .login-browser-footer-hint {\n  margin-left: auto;\n}",
+                ".login-browser-surface .login-browser-footer-hint {\n  margin-left: auto;\n  color: var(--cpui-danger);\n}",
+                1,
+            ),
+            "关键声明跨 selector 迁移",
+        ),
+        (style[reduced_at:] + "\n" + style[:reduced_at], "reduced-motion 移到基础规则前"),
+        (style[wide_at:] + "\n" + style[:wide_at], "宽度媒体块移到基础规则前"),
+    )
+    for mutated, label in contract_mutations:
+        behaviors += expect_rejected(style, mutated, contract_problems(mutated), "样式契约 " + label)
+
     legacy_mutations = (
         ({**other_sources, "login-sidebar.css": sidebar + "\n.login-browser-panel { color: red; }\n"}, "侧栏回流面板规则"),
         ({**other_sources, "login-sidebar.css": sidebar + "\n.with-browser .login-browser-tabs { display: none; }\n"}, "侧栏回流后代选择器"),
         ({**other_sources, "replica.css": other_sources["replica.css"] + "\n.login-browser-surface { background: var(--bg-sidebar); }\n"}, "replica 回流 surface"),
         ({**other_sources, "app.css": other_sources["app.css"] + "\n@media (max-width: 640px) { .login-browser-panel { display: none; } }\n"}, "app.css 媒体回流"),
         ({**other_sources, "replica.css": other_sources["replica.css"] + "\n.login-browser, .other { color: red; }\n"}, "逗号 selector 回流"),
+        ({**other_sources, "replica.css": other_sources["replica.css"] + '\n[class*="login-browser-tab"] { color: red; }\n'}, "属性 selector 回流"),
+        ({**other_sources, "replica.css": other_sources["replica.css"] + "\n.\\6c ogin-browser-tab { color: red; }\n"}, "CSS 转义 selector 回流"),
     )
     for mutated, label in legacy_mutations:
         behaviors += expect_rejected(
@@ -645,6 +909,14 @@ def validate() -> tuple[int, int]:
                 1,
             ),
             "移除 1199px 侧栏隐藏",
+        ),
+        (
+            sidebar.replace(
+                ".browser-expanded .conversation-pane { display: none; }",
+                "/* .browser-expanded .conversation-pane { display: none; } */",
+                1,
+            ),
+            "注释伪装共享展开布局",
         ),
     )
     for mutated, label in sidebar_mutations:

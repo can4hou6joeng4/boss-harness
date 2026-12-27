@@ -2294,7 +2294,7 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 
 ### `check_login_browser_visual.py`
 
-`scripts/check_login_browser_visual.py` 核对内置浏览器面板（LoginBrowserPanel）的 CPUI scoped surface：保留会话作用域控制错误、遮挡状态受可用性约束、控制请求序号与迟到回执丢弃、布局同步失败提示、官方域名地址栏与页脚状态文案，以及 `window.boss.platformLogin` 3 处调用点和 `window.boss` 4 处引用；样式限定 `.login-browser-surface` 及明确后代，只使用 CPUI background、modal-surface、border、foreground、muted、ring、scrim、danger 与 focus 令牌，覆盖 1199px / 859px / 640px 布局断点和 reduced-motion `0.01ms`。守卫解析 CSS selector / media / declaration，拒绝越界或未知 selector、通配、未登记媒体、旧变量、硬编码颜色、外部资源、危险 at-rule、`!important`、CSS 转义、伪元素与零时长动效；同时确认其他样式不残留 `.login-browser` 选择器且 `login-sidebar.css` 保留共享布局与 `loginPulse` keyframes 契约，并执行组件、样式、旧级联与共享契约 mutation matrix。共 73 项结构、41 项行为。
+`scripts/check_login_browser_visual.py` 核对内置浏览器面板（LoginBrowserPanel）的 CPUI scoped surface：保留会话作用域控制错误、遮挡状态受可用性约束、控制请求序号与迟到回执丢弃、布局同步失败提示、官方域名地址栏与页脚状态文案，以及 `window.boss.platformLogin` 3 处调用点和 `window.boss` 4 处引用；样式限定 `.login-browser-surface` 及明确后代，只使用 CPUI background、modal-surface、border、foreground、muted、ring、scrim、danger 与 focus 令牌，覆盖 1199px / 859px / 640px 布局断点和 reduced-motion `0.01ms`。守卫解析 CSS selector / media / declaration，拒绝越界或未知 selector、通配、未登记媒体、旧变量、硬编码颜色、外部资源、危险 at-rule、`!important`、CSS 转义、伪元素与零时长动效；同时确认其他样式不残留 `.login-browser` 选择器且 `login-sidebar.css` 保留共享布局与 `loginPulse` keyframes 契约，并执行组件、样式、旧级联与共享契约 mutation matrix。共 102 项结构、57 项行为。
 
 ### `check_tool_result_details_visual.py`
 
