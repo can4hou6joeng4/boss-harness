@@ -254,6 +254,25 @@ def assert_runtime_rejected(component: str, mutation: str, label: str, pattern_i
         raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
 
 
+def has_unique_declarations(
+    bodies: list[str], declarations: tuple[str, ...]
+) -> bool:
+    if not bodies:
+        return False
+    expected_declarations = [
+        tuple(part.strip() for part in declaration.split(":", 1))
+        for declaration in declarations
+    ]
+    effective: dict[str, str] = {}
+    for body in bodies:
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            name, value = (part.strip() for part in declaration.split(":", 1))
+            effective[name] = value
+    return all(effective.get(name) == value for name, value in expected_declarations)
+
+
 def main() -> int:
     try:
         workspace = read(WORKSPACE)
@@ -284,19 +303,12 @@ def main() -> int:
         structures += expect(all(token in cleaned for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-ring", "--cpui-danger", "--cpui-warning", "--cpui-success", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI 令牌不完整")
         structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
         for selector, declarations in RECENT_ROW_DECLARATIONS.items():
-            bodies = [body for parsed_selector, body, _ in parsed if parsed_selector == selector]
-            complete_bodies = []
-            for body in bodies:
-                if all(
-                    re.search(
-                        rf"(?:^|;)\s*{re.escape(name)}\s*:\s*{re.escape(value)}\s*(?:;|$)",
-                        body,
-                    )
-                    for declaration in declarations
-                    for name, value in (tuple(part.strip() for part in declaration.split(":", 1)),)
-                ):
-                    complete_bodies.append(body)
-            complete = len(complete_bodies) == 1
+            bodies = [
+                body
+                for parsed_selector, body, contexts in parsed
+                if parsed_selector == selector and not contexts
+            ]
+            complete = has_unique_declarations(bodies, declarations)
             structures += expect(complete, f"{selector} 基础声明不完整")
         structures += expect(not LEGACY_RECENT_ROW.search(replica), "replica.css 仍保留 recent-row 旧规则")
         workspace_row_bodies = WORKSPACE_RECENT_ROW_RULE.findall(workspace_style)
@@ -348,6 +360,20 @@ def main() -> int:
         for mutation, label, pattern_index in runtime_mutations:
             assert_runtime_rejected(workspace_component, mutation, label, pattern_index)
             behaviors += 1
+        duplicate_row_rule = f"{RECENTS_SCOPE} .recent-row {{ display: block; }}"
+        duplicate_parsed = rules(cleaned + "\n" + duplicate_row_rule)
+        duplicate_bodies = [
+            body
+            for selector, body, contexts in duplicate_parsed
+            if selector == f"{RECENTS_SCOPE} .recent-row" and not contexts
+        ]
+        behaviors += expect(
+            not has_unique_declarations(
+                duplicate_bodies,
+                RECENT_ROW_DECLARATIONS[f"{RECENTS_SCOPE} .recent-row"],
+            ),
+            "重复 recent-row selector mutation 应被拒绝",
+        )
         css_mutations = (
             (f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号越界 selector", "selector 未限定"),
             (f"{RECENTS_SCOPE}-evil {{ color: var(--cpui-muted); }}", "最近页恶意前缀", "selector 未限定"),
