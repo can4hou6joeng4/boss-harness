@@ -1,4 +1,6 @@
-## 0.2.0-rc.1559 - 2026-12-27
+## 0.2.0-rc.1560 - 2026-12-27
+- SkillDialogs CPUI 视觉切片（沿 [Issue #5210](https://github.com/can4hou6joeng4/boss-harness/issues/5210)）：为新建、编辑与删除技能弹窗增加 `skill-dialog-surface` 与独立 `skill-dialogs.css`，统一路径、提示、字节计数、警告、错误、表单控件、焦点环、窄窗和 reduced-motion 规则；保留 `skillDialogCloseIntent`、提交 / 删除焦点回执、`skillDescriptorOf` 结果核对、失败脱敏、`role="alert"`、忙碌禁用与 64 KiB 字节上限，不新增 IPC、RPC、网络、存储或技能写入逻辑。新增 `check_skill_dialogs_visual.py`，拒绝越界 selector、外部资源、硬编码颜色、未知变量、危险 runtime 和无效动效；候选号不代表已发布。
+- 验证：`check_skill_dialogs_visual.py`（31 项结构、12 项行为）、技能创建 / 保存 / 删除 / 关闭焦点 guards、`check_commit_rpc_failure.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py` 与 `git diff --check`。
 - 共享弹窗基座 CPUI 视觉迁移：新增 `modal-surface.css` 与 `--cpui-modal-surface`，迁移 `.surface-backdrop`、`.surface-dialog`、`.surface-heading` 及表单滚动规则，保留 ModalSurface 的 DOM、ARIA、焦点和模态栈契约；`check_find_highlight.py` 同时读取 `replica.css` 与弹窗基座样式，候选号不代表已发布。
 - 新增 `check_modal_surface_visual.py` 与 `check_popover_visual.py`，分别锁定共享弹窗和 Popover portal 的作用域、焦点、键盘、定位、reduced-motion 与危险 runtime 边界；不改变 IPC、协议或招聘操作边界。
 - 侧栏视觉守卫加固（沿 [Issue #5362](https://github.com/can4hou6joeng4/boss-harness/issues/5362)）：为 RecentSessions 与 ProjectSidebar 使用最小合法 CSS 基线，拒绝危险 selector、未登记属性和 bracket runtime 变体，同时保留生产中的 `aria-expanded`、合法 `:is()` 与现有行为。候选号不代表已发布。

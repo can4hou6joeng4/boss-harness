@@ -8,6 +8,7 @@ import { skillDialogCloseIntent } from "../data/skillEditorClose";
 import { shouldFocusSkillSubmit } from "../data/skillSubmitFocus";
 import { ModalSurface } from "./ModalSurface";
 import "../styles/skill-editor.css";
+import "../styles/skill-dialogs.css";
 
 interface Props {
   /** 读取到的技能快照；摘要用作并发校验，正文作为编辑初值。 */
@@ -88,7 +89,7 @@ export function EditSkillDialog(props: Props) {
     }
   };
 
-  return <ModalSurface title={`编辑技能 ${props.skill.name}`} onClose={requestClose} closeDisabled={saving} className="compact-dialog">
+  return <ModalSurface title={`编辑技能 ${props.skill.name}`} onClose={requestClose} closeDisabled={saving} className="compact-dialog skill-dialog-surface">
     <div className="dialog-form skill-editor-form" ref={rootRef}>
       <p className="dialog-note">保存会覆盖磁盘上的 SKILL.md。若文件在此期间被外部修改，保存会失败而不会覆盖；此时请关闭并重新读取。</p>
       <p className="skill-editor-path">写入：<code>{root}/{props.skill.id}/SKILL.md</code></p>
