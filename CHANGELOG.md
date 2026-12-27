@@ -1,4 +1,7 @@
-## 0.2.0-rc.1548 - 2026-12-27
+## 0.2.0-rc.1549 - 2026-12-27
+
+- ProjectSidebar 待审批徽标 CPUI 视觉切片：将通知按钮徽标的定位、颜色、尺寸和指针行为迁移到 `project-sidebar.css` 的 scoped 规则，保留 `pendingApprovals` 门禁、`approvalBellLabel` 无障碍标题、`approvalBadgeText` 文本和 `aria-hidden`，不改审批数据、通知回调或焦点行为。新增 `check_project_sidebar_badge_visual.py`（8 项结构、5 项行为），接入 manifest 与技术参考；README 保持稳定事实，不追加版本流水。候选号不代表已发布。
+- 验证：`check_project_sidebar_badge_visual.py`、`check_approval_badge.py`、`check_project_sidebar_visual.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py` 与 `git diff --check`。
 
 - Queue dialogs CPUI 视觉切片：为队列编辑、单项撤回与批量撤回弹窗增加 queue-dialogs.css 与 queue-dialogs-surface marker，统一编辑器、正文预览、事实行、错误播报、批量预览和操作按钮使用 CPUI 令牌；保留编辑草稿、单项撤回实时状态、批量快照 / 停止入口、既有 data 属性、ModalSurface 回焦和队列焦点结算，不改队列操作、IPC、剪贴板或焦点状态机。
 - 新增 check_queue_dialogs_visual.py（62 项结构、11 项行为），接入 manifest 与技术参考并清理 replica.css 队列弹窗旧规则；README 保持稳定事实，不追加版本流水。

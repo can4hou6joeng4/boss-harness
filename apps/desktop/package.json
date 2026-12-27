@@ -1,7 +1,7 @@
 {
   "name": "boss-harness-desktop",
   "productName": "BOSS Harness",
-  "version": "0.2.0-rc.1548",
+  "version": "0.2.0-rc.1549",
   "private": true,
   "license": "MIT",
   "description": "BOSS Harness 桌面端外壳（Electron + React）",
