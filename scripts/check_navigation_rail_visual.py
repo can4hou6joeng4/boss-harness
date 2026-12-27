@@ -10,6 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "apps/desktop/src/renderer/src/shell/NavigationRail.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/navigation-rail.css"
+REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 SCOPE = ".navigation-rail"
 ALLOWED_MEDIA = frozenset((
     "@media (max-width: 640px)",
@@ -246,6 +247,32 @@ def _style_problems(css: str) -> list[str]:
     return problems + _declaration_colors(rules)
 
 
+LEGACY_THEME_RULES = {
+    frozenset((".rail-items",)): frozenset(("gap",)),
+    frozenset((".rail-button",)): frozenset(("border", "border-radius", "color", "background", "transition")),
+    frozenset((".rail-button:hover", ".rail-button.selected")): frozenset(("background", "color")),
+    frozenset((".rail-divider",)): frozenset(("background",)),
+    frozenset((".rail-avatar",)): frozenset(("background", "border", "border-radius", "color", "transition")),
+}
+
+
+def _legacy_theme_problems(css: str) -> list[str]:
+    cleaned = _without_comments(css)
+    problems: list[str] = []
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", cleaned):
+        selectors = frozenset(_split_selectors(match.group(1).strip()))
+        properties = frozenset(
+            declaration.split(":", 1)[0].strip().lower()
+            for declaration in match.group(2).split(";")
+            if ":" in declaration
+        )
+        forbidden = LEGACY_THEME_RULES.get(selectors)
+        if forbidden:
+            for property_name in sorted(forbidden & properties):
+                problems.append(f"{', '.join(sorted(selectors))} 保留旧主题属性：{property_name}")
+    return problems
+
+
 def _runtime_diagnostics(source: str) -> list[str]:
     return [category for pattern, category in RUNTIME_PATTERNS if pattern.search(source)]
 
@@ -266,7 +293,7 @@ def _assert_style_rejected(css: str, label: str, expected: str) -> None:
         raise ValueError(f"样式变异诊断不匹配：{label}；诊断={problems}")
 
 
-def check_structure(component: str, style: str) -> int:
+def check_structure(component: str, style: str, replica: str) -> int:
     cleaned = _without_comments(style)
     checks = (
         ('import "../styles/navigation-rail.css";' in component, "缺少导航栏样式导入"),
@@ -276,11 +303,12 @@ def check_structure(component: str, style: str) -> int:
         ("@media (prefers-reduced-motion: reduce)" in cleaned, "缺少减少动效规则"),
         ("transition-duration: 0.01ms" in cleaned, "减少动效必须使用 0.01ms 近零时长"),
         ("outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)" in cleaned, "缺少焦点环令牌"),
+        (not _legacy_theme_problems(replica), "replica.css 仍保留导航栏旧主题级联"),
     )
     return sum(expect(condition, message) for condition, message in checks)
 
 
-def check_behavior(component: str, style: str) -> int:
+def check_behavior(component: str, style: str, replica: str) -> int:
     cleaned = _without_comments(style)
     rules = _rules(cleaned)
     checks = (
@@ -362,6 +390,25 @@ def check_behavior(component: str, style: str) -> int:
         if not _runtime_diagnostics(component + mutation):
             raise ValueError(f"组件 runtime mutation 未被拒绝：{mutation}")
         passed += 1
+    legacy_mutations = (
+        (".rail-items { gap: 6px; }", "gap"),
+        (".rail-button { border: 0; }", "border"),
+        (".rail-button { border-radius: 11px; }", "border-radius"),
+        (".rail-button { color: var(--text-muted); }", "color"),
+        (".rail-button { background: transparent; }", "background"),
+        (".rail-button { transition: color var(--transition-fast); }", "transition"),
+        (".rail-button:hover, .rail-button.selected { background: var(--btn-ghost-hover); }", "background"),
+        (".rail-button:hover, .rail-button.selected { color: var(--text-main); }", "color"),
+        (".rail-divider { background: var(--border-color); }", "background"),
+        (".rail-avatar { background: #159e87; }", "background"),
+        (".rail-avatar { border: 0; }", "border"),
+        (".rail-avatar { border-radius: 50%; }", "border-radius"),
+        (".rail-avatar { color: white; transition: color var(--transition-fast); }", "color"),
+    )
+    for mutation, property_name in legacy_mutations:
+        if not any(property_name in problem for problem in _legacy_theme_problems(replica + "\n" + mutation)):
+            raise ValueError(f"旧主题级联 mutation 未被拒绝：{mutation}")
+        passed += 1
     return passed
 
 
@@ -369,8 +416,9 @@ def main() -> int:
     try:
         component = _without_ts_comments(read(COMPONENT))
         style = read(STYLE)
-        structures = check_structure(component, style)
-        behaviors = check_behavior(component, style)
+        replica = read(REPLICA)
+        structures = check_structure(component, style, replica)
+        behaviors = check_behavior(component, style, replica)
     except (OSError, ValueError) as error:
         print(f"Navigation rail visual 检查失败：{error}", file=sys.stderr)
         return 1

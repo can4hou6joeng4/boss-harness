@@ -1783,7 +1783,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_navigation_rail_visual.py`
 
-`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败。共 7 项结构、65 项行为。
+`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败；同时扫描 `replica.css`，阻止导航栏旧主题属性回流，并用 13 组旧级联 mutation 验证收口。共 8 项结构、78 项行为。
 
 ### `check_navigation_customize_visual.py`
 
