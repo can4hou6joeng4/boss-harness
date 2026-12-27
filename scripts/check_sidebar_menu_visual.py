@@ -98,7 +98,6 @@ def migration_problems(sidebar: str, style: str, legacy: str, project: str, rece
     if 'import "../styles/sidebar-menus.css";' in sidebar: problems.append("组件仍导入旧 sidebar-menus.css")
     if any(selector in legacy for selector in LEGACY_SELECTORS): problems.append("旧 sidebar-menus.css 仍有残留 selector")
     if ".sidebar-project-row .sidebar-folder" in project and "flex: 1" not in project: problems.append("项目文件夹 flex 声明缺失")
-    if ".project-sidebar .sidebar-session .session-overflow" not in recent: problems.append("RecentSessions 未提供 session overflow 基线")
     parsed = parse(style)
     declarations = {(selector, declaration.strip()) for _, selector, body in parsed for declaration in body.split(";") if (":" in declaration) for declaration in (declaration,)}
     required = (

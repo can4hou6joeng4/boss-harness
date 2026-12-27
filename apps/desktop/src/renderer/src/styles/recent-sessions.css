@@ -197,7 +197,7 @@
   pointer-events: none;
 }
 
-.project-sidebar .sidebar-session :is(.session-select, .session-overflow):focus-visible {
+.project-sidebar .sidebar-session .session-select:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);
 }
@@ -290,20 +290,6 @@
   border-color: color-mix(in srgb, var(--cpui-success) 36%, transparent);
   background: color-mix(in srgb, var(--cpui-success) 10%, transparent);
   color: var(--cpui-success);
-}
-
-.project-sidebar .sidebar-session .session-overflow {
-  width: var(--cpui-control-height-sm);
-  height: var(--cpui-control-height-sm);
-  margin-right: var(--cpui-space-1);
-  border-radius: var(--radius-sm);
-  color: var(--cpui-muted);
-}
-
-.project-sidebar .sidebar-session .session-overflow:hover,
-.project-sidebar .sidebar-session .session-overflow[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--cpui-foreground) 9%, transparent);
-  color: var(--cpui-foreground);
 }
 
 @media (max-width: 699px) {

@@ -79,8 +79,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .session-state.running { background: var(--accent-cyan); opacity: 1; box-shadow: 0 0 5px color-mix(in srgb, var(--accent-cyan) 35%, transparent); }
 .session-state.interrupted { background: var(--accent-warning); opacity: 1; }
 .session-state.failed { background: var(--accent-error); opacity: 1; }
-.session-overflow { width: 24px; height: 24px; opacity: 0; margin-right: 3px; }
-.sidebar-session:hover .session-overflow, .session-overflow:focus-visible, .session-overflow[aria-expanded="true"] { opacity: 1; }
 .sidebar-recents { margin: 4px 8px; display: flex; gap: 6px; align-items: center; background: transparent; border: 0; color: var(--text-faint); font-size: 12px; cursor: pointer; }
 .empty-folder-note { display: block; color: var(--text-faint); font-size: 11px; margin: 6px 0 12px 26px; }
 .empty-folder-action { margin-left: 6px; padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }
