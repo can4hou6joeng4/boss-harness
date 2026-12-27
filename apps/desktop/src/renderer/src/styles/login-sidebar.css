@@ -53,3 +53,4 @@
 @keyframes loginPulse { to { opacity: .35; } }
 @media (max-width:1199px) { .with-browser .project-sidebar { display: none; } }
 @media (max-width:859px) { .with-browser .conversation-pane { display: none; } }
+@media (prefers-reduced-motion: reduce) { .login-status-symbol.is-loading { animation-duration: 0.01ms; animation-iteration-count: 1; } }
