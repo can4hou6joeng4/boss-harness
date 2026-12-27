@@ -17,6 +17,7 @@ CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/composer-dock-notices.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+APP = "apps/desktop/src/renderer/src/styles/app.css"
 SCOPE = ".composer-dock-notices-surface"
 
 CONVERSATION_FRAGMENTS = (
@@ -117,14 +118,24 @@ def _without_comments(css: str) -> str:
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
 
-CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})\s?")
-NOTICE_CLASS = re.compile(r"(?<![A-Za-z0-9_-])\.(?:composer-notice|composer-notice-actions)(?![A-Za-z0-9_-])")
+CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})\s?|\\(.)", re.S)
+NOTICE_CLASS = re.compile(r"\.(?:composer-notice-actions|composer-notice)(?![A-Za-z0-9_-])")
 CLASS_ATTRIBUTE = re.compile(r"\[\s*class\s*(?:[*~^$|]?=)\s*(?:\"([^\"]*)\"|'([^']*)'|([^\]]+))\]", re.I)
 NOTICE_TOKENS = ("composer-notice", "composer-notice-actions")
 
 
 def _css_unescape(text: str) -> str:
-    return CSS_ESCAPE.sub(lambda match: chr(int(match.group(1), 16)), text)
+    def decode(match: re.Match[str]) -> str:
+        hex_digits = match.group(1)
+        if hex_digits is not None:
+            try:
+                return chr(int(hex_digits, 16))
+            except (ValueError, OverflowError):
+                return "\ufffd"
+        escaped = match.group(2)
+        return "" if escaped == "\n" else escaped
+
+    return CSS_ESCAPE.sub(decode, text)
 
 
 def _selector_preludes(css: str) -> list[str]:
@@ -456,7 +467,7 @@ def check_structure(conversation: str, composer: str, styles: str) -> int:
     return len(CONVERSATION_FRAGMENTS) + len(COMPOSER_FRAGMENTS) + len(STYLE_FRAGMENTS)
 
 
-def check_behavior(conversation: str, composer: str, styles: str, replica: str) -> int:
+def check_behavior(conversation: str, composer: str, styles: str, replica: str, app: str) -> int:
     passed = 0
     checks = (
         (conversation.count('<div className="thread-composer-inner composer-dock-notices-surface">') == 1,
@@ -614,6 +625,9 @@ def check_behavior(conversation: str, composer: str, styles: str, replica: str) 
     if _legacy_composer_notice_problems(_without_comments(replica)):
         raise ValueError("replica.css 仍保留 Composer notice 旧级联")
     passed += 1
+    if _legacy_composer_notice_problems(_without_comments(app)):
+        raise ValueError("app.css 仍保留 Composer notice 旧级联")
+    passed += 1
     if _legacy_composer_notice_problems(_without_comments("/* .composer-notice {} */")):
         raise ValueError("replica.css 注释被误判为旧级联")
     passed += 1
@@ -628,6 +642,18 @@ def check_behavior(conversation: str, composer: str, styles: str, replica: str) 
         ('[class~="composer-notice"] { display: flex; }', "属性选择器回流旧级联"),
         (".composer-surface .composer-not\\69 ce { color: var(--text-main); }", "CSS 转义绕过"),
         ("@media (max-width: 640px) { .composer-notice { margin: 0; } }", "媒体查询内旧级联"),
+        ("div.composer-notice { margin: 0; }", "类型选择器前缀"),
+        (".is-compact.composer-notice { margin: 0; }", "复合类选择器前缀"),
+        ("div.composer-notice-actions button { color: var(--text-main); }", "notice actions 类型前缀"),
+        (".composer\\-notice { margin: 0; }", "非十六进制 CSS 转义"),
+    ):
+        if not _legacy_composer_notice_problems(_without_comments(legacy_css)):
+            raise ValueError(f"行为变异未被拒绝：{label}")
+        passed += 1
+    for legacy_css, label in (
+        (app + "\ndiv.composer-notice { margin: 0; }", "app.css 基础 notice 旧级联"),
+        (app + "\n.is-compact.composer-notice-actions { margin: 0; }", "app.css 复合类 notice-actions 旧级联"),
+        (app + "\n.composer\\-notice { margin: 0; }", "app.css 非十六进制转义旧级联"),
     ):
         if not _legacy_composer_notice_problems(_without_comments(legacy_css)):
             raise ValueError(f"行为变异未被拒绝：{label}")
@@ -648,8 +674,9 @@ def main() -> int:
         composer = _without_ts_comments(read(COMPOSER))
         styles = read(STYLE)
         replica = read(REPLICA)
+        app = read(APP)
         structure = check_structure(conversation, composer, styles)
-        behavior = check_behavior(conversation, composer, styles, replica)
+        behavior = check_behavior(conversation, composer, styles, replica, app)
         check_documentation(structure, behavior)
     except (OSError, ValueError) as error:
         print(f"Composer dock notices visual 检查失败：{error}", file=sys.stderr)
