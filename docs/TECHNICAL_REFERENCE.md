@@ -1749,7 +1749,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_summary_panel_visual.py`
 
-`scripts/check_summary_panel_visual.py` 核对项目摘要面板的 CPUI scoped 视觉作用域：保留项目摘要 ARIA、最新差异与 `formatCount` 统计、摘要选项菜单、来源展开 / 收起及其 `aria-expanded` / 条件 `aria-controls`、连接设置回调、工具去重、预览文案和无工具回退；样式限定 `.summary-panel-surface` 及其合法后代，使用 CPUI surface、foreground、muted、border、success、danger、ring、focus 与 space 令牌，保留 1800 / 1399 / 1199px 响应式断点并提供 640px 窄窗和 reduced-motion。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝 CSS 转义、逗号 / 前缀 / media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS / runtime mutation matrix；同时校验稳定详情 id、useId 调用顺序及 scoped Chevron 旋转。共 7 项结构、56 项行为。
+`scripts/check_summary_panel_visual.py` 核对项目摘要面板的 CPUI scoped 视觉作用域：保留项目摘要 ARIA、最新差异与 `formatCount` 统计、摘要选项菜单、来源展开 / 收起及其 `aria-expanded` / 条件 `aria-controls`、连接设置回调、工具去重、预览文案和无工具回退；样式限定 `.summary-panel-surface` 及其合法后代，使用 CPUI surface、foreground、muted、border、success、danger、ring、focus、motion 与 control 令牌，保留 1800 / 1399 / 1199px 响应式断点并提供 640px 窄窗和 reduced-motion。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝 CSS 转义、重复 selector、legacy 主题令牌、逗号 / 前缀 / media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，只允许在基础规则使用 CPUI motion token、在 reduced-motion 统一 `0.01ms`，并包含 CSS / runtime mutation matrix；同时校验稳定详情 id、useId 调用顺序及 scoped Chevron 旋转。共 7 项结构、58 项行为。
 
 ### `check_project_sidebar_visual.py`
 
@@ -2321,4 +2321,4 @@ scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI 
 
 ### `check_right_panel_visual.py`
 
-`scripts/check_right_panel_visual.py` 核对项目摘要 RightPanel 的 CPUI scoped 视觉作用域：保留摘要 ARIA、关闭早退、摘要和工具去重、来源展开状态、预览文案、设置与变更回调及 `aria-expanded` 契约；样式限定 `.summary-panel-surface` 的合法后代，使用 CPUI surface、border、foreground、muted、accent、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫解析完整 CSS 区块并执行 selector/media、危险 runtime、外部资源、硬编码颜色、`!important`、零时长动效与 CSS/runtime mutation matrix。共 5 项结构、33 项行为。
+`scripts/check_right_panel_visual.py` 核对 RightPanel 已退役重复的 `right-panel.css`，由 `summary-panel.css` 单一来源接管：保留摘要 ARIA、关闭早退、摘要和工具去重、来源展开状态、预览文案、设置与变更回调及 `aria-expanded` 契约；确认组件只导入 `summary-panel.css`、`right-panel.css` 已退役且全仓不存在重复 `.summary-panel-surface` 定义，RightPanel 独有的根边框、控制行最小高度、hover 与详情分隔线均已迁入 canonical 样式，`source-icon` ring 语义不被 accent 覆盖，并拒绝 legacy 主题令牌回流与危险 runtime。共 8 项结构、33 项行为。

@@ -12,6 +12,7 @@ SCOPE = ".summary-panel-surface"
 ALLOWED = frozenset((ROOT_SCOPE, SCOPE, SCOPE + " .summary-panel-header", SCOPE + " .summary-panel-header > span", SCOPE + " .summary-diff-row", SCOPE + " .summary-diff-row > span", SCOPE + " .summary-diff-row b", SCOPE + " .summary-diff-row:disabled", SCOPE + " .diff-added", SCOPE + " .diff-deleted", SCOPE + " .summary-muted", SCOPE + " .summary-sources-heading", SCOPE + " .summary-source", SCOPE + " .summary-source > span:last-child", SCOPE + " .source-icon", SCOPE + " .summary-show-all", SCOPE + " .summary-details", SCOPE + " .summary-details > div", SCOPE + " .summary-details svg", SCOPE + " .summary-preview-label", SCOPE + " .titlebar-btn", SCOPE + " .titlebar-btn:focus-visible", SCOPE + " .summary-diff-row:focus-visible", SCOPE + " .summary-source:focus-visible", SCOPE + " .summary-show-all:focus-visible", ".ui-popover.ui-popover-portal.summary-panel-popover[data-popover]", ".ui-popover.ui-popover-portal.summary-panel-popover [role^=\"menuitem\"]:focus-visible", SCOPE + " .summary-diff-row", SCOPE + " .summary-source", SCOPE + " .summary-show-all"))
 ALLOWED = ALLOWED | frozenset((".ui-popover.ui-popover-portal.summary-panel-popover[data-popover]", ".ui-popover.ui-popover-portal.summary-panel-popover [role^=\"menuitem\"]:focus-visible"))
 ALLOWED = ALLOWED | frozenset((SCOPE + " .summary-show-all[aria-expanded=\"true\"] .summary-panel-chevron",))
+ALLOWED = ALLOWED | frozenset((SCOPE + " .summary-diff-row:hover:not(:disabled)", SCOPE + " .summary-source:hover", SCOPE + " .summary-show-all:hover"))
 NAMED = frozenset("aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split())
 RUNTIME = (r"fetch\s*\(|\bXMLHttpRequest\b", r"ipcRenderer|window\.boss|\b(?:ipc|rpc)\.invoke", r"(?:localStorage|sessionStorage)|document\.cookie", r"\b(?:setTimeout|setInterval|queueMicrotask|requestAnimationFrame|requestIdleCallback)\s*\(", r"postMessage\s*\(", r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", r"(?:querySelector|querySelectorAll|createElement)\s*\(", r"\b(?:WebSocket|EventSource)\s*\(", r"\b(?:eval|Function)\s*\(", r"\bimport\s*\(")
 MOTION_PROPERTY = re.compile(r"^(?:transition|animation)(?:-[a-z-]+)?$", re.I)
@@ -81,6 +82,13 @@ def style_errors(style: str) -> list[str]:
     if not parsed: errors.append("缺少样式规则")
     if re.search(r"@import\b|@font-face\b|\burl\s*\(|!\s*important\b", cleaned, re.I): errors.append("外部资源或 important")
     if chr(92) in cleaned: errors.append("CSS 转义不允许")
+    if re.search(r"var\(--(?:text|bg|border|btn|panel|accent)-", cleaned, re.I): errors.append("旧主题变量不允许")
+    seen: set[tuple[tuple[str, ...], str]] = set()
+    for prelude, _, contexts in parsed:
+        for selector in split_selectors(prelude):
+            key = (contexts, selector)
+            if key in seen: errors.append("重复 selector：" + selector)
+            else: seen.add(key)
     for _, body, contexts in parsed:
         reduced = any("prefers-reduced-motion" in context for context in contexts)
         for declaration in body.split(";"):
@@ -88,13 +96,18 @@ def style_errors(style: str) -> list[str]:
             property_name, value = declaration.split(":", 1)
             property_name, value = property_name.strip(), value.strip()
             if MOTION_PROPERTY.fullmatch(property_name):
-                if not reduced: errors.append("动效规则未限定 reduced-motion")
                 times = MOTION_TIME.findall(value)
                 if any(re.fullmatch(r"[-+]?0+(?:\.0+)?\s*(?:s|ms)", duration, re.I) or re.fullmatch(r"[-+]?\.0+\s*(?:s|ms)", duration, re.I) for duration in times): errors.append("无效动效时长")
-                if reduced and any(not re.fullmatch(r"0\.01ms", duration.strip(), re.I) for duration in times): errors.append("reduced-motion 时长必须为 0.01ms")
                 if MOTION_NONE.match(declaration.strip()): errors.append("无效动效时长")
-                if property_name.lower() in ("transition-duration", "animation-duration") and reduced and (not times or any(not re.fullmatch(r"0\.01ms", duration.strip(), re.I) for duration in times)):
-                    errors.append("reduced-motion 时长必须为 0.01ms")
+                if reduced:
+                    if any(not re.fullmatch(r"0\.01ms", duration.strip(), re.I) for duration in times): errors.append("reduced-motion 时长必须为 0.01ms")
+                    if property_name.lower() in ("transition-duration", "animation-duration") and (not times or any(not re.fullmatch(r"0\.01ms", duration.strip(), re.I) for duration in times)):
+                        errors.append("reduced-motion 时长必须为 0.01ms")
+                else:
+                    cpui_motion = re.search(r"var\(--cpui-motion-(?:fast|normal)\)", value, re.I) is not None
+                    shorthand = property_name.lower() in ("transition", "animation")
+                    if not (shorthand and cpui_motion and not times):
+                        errors.append("动效规则未限定 reduced-motion")
             if re.search(r"#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(", value, re.I): errors.append("硬编码颜色")
             if {word.lower() for word in re.findall(r"[A-Za-z-]+", value)} & NAMED: errors.append("硬编码命名颜色")
     if not any("prefers-reduced-motion" in context for _, _, contexts in parsed for context in contexts): errors.append("缺少 reduced-motion")
@@ -155,9 +168,9 @@ def main() -> int:
         structures += expect(component.count('import "../styles/summary-panel.css";') == 1, "样式导入必须唯一")
         structures += expect('className="summary-panel summary-panel-surface"' in component, "根标记缺失")
         structures += expect(len(parse_rules(style)) >= 20, "视觉规则过少")
-        structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-success", "--cpui-danger", "--cpui-ring", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-space-3")), "CPUI token 不完整")
+        structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-success", "--cpui-danger", "--cpui-ring", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-space-3", "--cpui-motion-fast", "--cpui-control-height-sm", "--cpui-control-height-md")), "CPUI token 不完整")
         structures += expect("className=\"summary-panel-popover\"" in component and ".ui-popover.ui-popover-portal.summary-panel-popover" in style, "Popover portal 作用域缺失")
-        structures += expect("@media (max-width: 640px)" in style and "max-width: calc(100% - var(--cpui-space-3))" in style, "640px 窄窗规则缺失")
+        structures += expect("@media (max-width: 640px)" in style and "max-width: calc(100% - var(--cpui-space-3))" in style and "min-height: var(--cpui-control-height-md)" in style, "640px 窄窗规则缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
         source_disclosure = next((line for line in component.splitlines() if '<button className="summary-source"' in line), "")
         all_disclosure = next((line for line in component.splitlines() if '<button className="summary-show-all"' in line), "")
@@ -189,6 +202,8 @@ def main() -> int:
             (replace_once(style, "color: var(--cpui-muted);", "color: r\\65 d;"), "CSS 转义不允许"),
             (replace_once(style, "color: var(--cpui-muted);", "color: var(--cpui-muted) !IMPORTANT;"), "外部资源或 important"),
             (replace_once(style, "background: color-mix(in srgb, var(--cpui-ring) 28%, var(--cpui-background));", "background: url(https://example.test/a);"), "外部资源或 important"),
+            (replace_once(style, "background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);", "background: var(--btn-ghost-hover);"), "旧主题变量不允许"),
+            (replace_once(style, ROOT_SCOPE + " {", ROOT_SCOPE + " { box-sizing: border-box; }\n" + ROOT_SCOPE + " {"), "重复 selector"),
             (replace_once(style, ROOT_SCOPE + " {", ROOT_SCOPE + " {\n  & body { color: red; }"), "CSS 规则体包含嵌套区块"),
         )
         for mutation, expected in mutations:
