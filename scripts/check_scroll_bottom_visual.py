@@ -135,6 +135,7 @@ LEGACY_SELECTORS = frozenset((
     ".scroll-to-bottom-btn:hover",
     ".scroll-to-bottom-btn:active",
     ".scroll-to-bottom-btn.has-unseen",
+    ".scroll-to-bottom-count",
 ))
 LEGACY_THEME_PROPERTIES = frozenset((
     "background",
@@ -199,12 +200,15 @@ def main() -> int:
             (app_style + "\n.scroll-to-bottom-btn:hover { color: var(--text-main); }", "app.css hover 颜色回流"),
             (replica_style + "\n.scroll-to-bottom-btn.has-unseen { border-color: var(--accent-green); }", "replica.css 未读边框回流"),
             (replica_style + "\n.scroll-to-bottom-btn.has-unseen { color: var(--accent-green); }", "replica.css 未读颜色回流"),
+            (replica_style + "\n.scroll-to-bottom-count { background: var(--accent-green); }", "replica.css 计数背景回流"),
+            (replica_style + "\n.scroll-to-bottom-count { color: var(--bg-window); }", "replica.css 计数颜色回流"),
             (replica_style + "\n.scroll-to-bottom-btn-extra { color: red; }", "相似 class 不应误报"),
+            (replica_style + "\n.scroll-to-bottom-count-extra { color: red; }", "计数相似 class 不应误报"),
             (replica_style + "\n.foo, .scroll-to-bottom-btn { color: var(--text-main); }", "混合 selector 回流"),
         )
         for mutated, label in legacy_mutations:
             detected = bool(legacy_surface_errors(mutated))
-            if label == "相似 class 不应误报":
+            if label in {"相似 class 不应误报", "计数相似 class 不应误报"}:
                 expect(not detected, f"旧级联边界误报：{label}")
             else:
                 expect(detected, f"旧级联变异未拒绝：{label}")

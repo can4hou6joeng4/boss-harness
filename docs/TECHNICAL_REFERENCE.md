@@ -1696,7 +1696,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_scroll_bottom_visual.py`
 
-`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并同时扫描 `app.css` / `replica.css` 的旧主题级联，验证 `with-browser` 定位覆盖和未读计数几何，包含跨文件 CSS mutation matrix。共 8 项结构、42 项行为。
+`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并同时扫描 `app.css` / `replica.css` 的旧主题级联，验证 `with-browser` 定位覆盖和未读计数几何，包含计数徽标背景/颜色回流与相似 class 边界的跨文件 CSS mutation matrix。共 8 项结构、45 项行为。
 
 ### `check_msg_toolbar_visual.py`
 
