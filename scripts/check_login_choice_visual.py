@@ -26,6 +26,13 @@ def _expect(condition: bool, message: str) -> int:
 def _selectors(css: str) -> list[str]:
     return [match.group(1).strip() for match in re.finditer(r"([^{}]+)\{", css)]
 
+def _selector_has(css: str, selector: str, declaration: str) -> bool:
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+        selectors = {" ".join(item.split()) for item in match.group(1).split(",")}
+        if selector in selectors and declaration in match.group(2):
+            return True
+    return False
+
 def _check_structures(component: str, style: str, legacy: str) -> int:
     fragments = (
         'import "../styles/login-choice.css";',
@@ -40,6 +47,23 @@ def _check_structures(component: str, style: str, legacy: str) -> int:
     count += _expect("@media (max-width: 640px)" in style, "缺少窄窗规则")
     count += _expect("@media (prefers-reduced-motion: reduce)" in style, "缺少减少动效规则")
     count += _expect("animation-duration: 0.01ms" in style and "transition-duration: 0.01ms" in style, "减少动效必须使用 0.01ms")
+    border = "border: 1px solid var(--cpui-border)"
+    count += _expect(_selector_has(style, ".login-choice-surface", border), "登录卡片缺少 1px 边框")
+    count += _expect(_selector_has(style, ".login-choice-surface .login-option-number", border), "选项序号缺少 1px 边框")
+    count += _expect(_selector_has(style, ".login-choice-surface .login-choice-recommendation", border), "推荐标签缺少 1px 边框")
+    for selector in (
+        ".login-choice-surface .login-choice-close",
+        ".login-choice-surface .login-choice-option",
+        ".login-choice-surface .login-options-trigger",
+        ".login-choice-surface .login-choice-secondary",
+    ):
+        count += _expect(_selector_has(style, selector, "background: transparent"), f"{selector} 缺少透明按钮背景")
+    reduced = style.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+    count += _expect(
+        ".login-choice-surface .login-status-symbol.is-loading" in reduced
+        and "animation-duration: 0.01ms" in reduced,
+        "reduced-motion 必须覆盖加载指示器的高优先级选择器",
+    )
     count += _expect(".login-choice-surface" not in legacy, "旧 login-sidebar.css 不得声明 CPUI surface")
     count += _expect(not re.search(r"^\.login-choice(?:\s|\{|\.)", legacy, re.M) is None, "旧登录选择规则缺失，无法确认迁移边界")
     count += _expect(not any(re.search(r"^\.login-choice(?:\s|\{|\.)", selector) for selector in selectors), "存在未加 surface 作用域的 login-choice 选择器")

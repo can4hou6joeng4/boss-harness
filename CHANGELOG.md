@@ -1,4 +1,5 @@
 ## 0.2.0-rc.1587 - 2026-12-27
+- 视觉守卫对齐：`check_thread_search_result.py` 将定位失败提示的样式断言迁移到 `thread-status.css` 的 `.thread-status-surface .focus-miss-notice` scoped surface，避免旧 `replica.css` 清理后误报；LoginChoice 补齐根节点、选项序号与推荐标签的 1px 边框、四个控件透明背景及加载指示器 reduced-motion 高优先级选择器，守卫扩为 21 项结构并同步文档计数。候选号不代表已发布。
 - LoginChoice CPUI scoped surface（沿 [Issue #5277](https://github.com/can4hou6joeng4/boss-harness/issues/5277)）：为登录状态卡与登录选择对话框增加 `.login-choice-surface`，将专属主题、焦点、窄窗与减少动效规则迁入独立 CSS；保留 radiogroup、roving tabindex、IME / 数字快捷键、忙碌状态播报、外部点击收起与登录动作焦点回执，不改变 WebContentsView、平台登录状态机或 IPC。新增 `check_login_choice_visual.py`，并修正 DOM 回归脚本剥离 CSS side-effect import。候选号不代表已发布。
 - BranchDialog CPUI scoped surface（沿 [Issue #5205](https://github.com/can4hou6joeng4/boss-harness/issues/5205)）：新增分支弹窗专属 scoped 样式与守卫，清除 `replica.css` 专属旧级联，保留共享弹窗基类、分支刷新 / 切换 / 分页 / 焦点与错误播报契约。候选号不代表已发布。
 - ThreadStatus 几何收口（沿 [Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)）：将运行指示器与定位失败提示的几何规则迁入 scoped surface，删除 `replica.css` 对应旧几何，并扩展组合 selector / at-rule 回流守卫。候选号不代表已发布。

@@ -1414,7 +1414,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_login_choice_visual.py`
 
-`scripts/check_login_choice_visual.py` 核对 LoginChoice 的 CPUI scoped surface：保留登录状态卡与选择对话框 marker、radiogroup / roving tabindex、忙碌状态播报、外部点击关闭、数字快捷键和焦点回执；样式限定 `.login-choice-surface` 明确后代，使用 CPUI border、background、foreground、muted、accent、danger、success、focus 与 space 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域选择器、硬编码颜色、外部资源、`!important`，并确认 `login-sidebar.css` 不回流 LoginChoice 旧主题声明与相似 class。共 12 项结构、19 项行为。
+`scripts/check_login_choice_visual.py` 核对 LoginChoice 的 CPUI scoped surface：保留登录状态卡与选择对话框 marker、radiogroup / roving tabindex、忙碌状态播报、外部点击关闭、数字快捷键和焦点回执；样式限定 `.login-choice-surface` 明确后代，使用 CPUI border、background、foreground、muted、accent、danger、success、focus 与 space 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域选择器、硬编码颜色、外部资源、`!important`，并确认 `login-sidebar.css` 不回流 LoginChoice 旧主题声明与相似 class。共 21 项结构、19 项行为。
 
 ### `check_side_chat_send_focus.py`
 
