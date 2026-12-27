@@ -447,3 +447,4 @@ Verify SkillDialogs visual contract  scripts/check_skill_dialogs_visual.py
 Verify Navigation customize visual contract  scripts/check_navigation_customize_visual.py
 Verify Session overflow visual contract  scripts/check_session_overflow_visual.py
 Verify ConnectionSettings visual contract  scripts/check_connection_visual.py
+Verify BranchDialog visual contract  scripts/check_branch_dialog_visual.py

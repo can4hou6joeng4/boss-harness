@@ -1,0 +1,329 @@
+/* CPUI-inspired presentation for the session branching dialog. */
+.branch-dialog.branch-dialog-surface {
+  width: min(620px, 94vw);
+  max-height: 88vh;
+  color: var(--cpui-foreground);
+}
+
+.branch-dialog-surface .dialog-form {
+  min-width: 0;
+  gap: var(--cpui-space-4);
+}
+
+.branch-dialog-surface .context-panel-owner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+}
+
+.branch-dialog-surface .context-panel-owner strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-dialog-surface .context-panel-owner code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.branch-dialog-surface .context-panel-note {
+  min-width: 0;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.branch-dialog-surface .dialog-form > p {
+  min-width: 0;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.branch-dialog-surface .dialog-form p.branch-block {
+  color: var(--cpui-warning);
+  font-size: 12px;
+}
+
+.branch-dialog-surface .dialog-form p.branch-error {
+  color: var(--cpui-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.branch-dialog-surface .dialog-form .branch-summary-issues {
+  color: var(--cpui-warning);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.branch-dialog-surface .dialog-form .branch-summary-issues ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+  margin: var(--cpui-space-2) 0;
+  padding-left: var(--cpui-space-5);
+  color: var(--cpui-muted);
+}
+
+.branch-dialog-surface .dialog-form .branch-summary-issues li {
+  font-size: 11px;
+}
+
+.branch-dialog-surface .dialog-form .branch-summary-issues code {
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.branch-dialog-surface .branch-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+}
+
+.branch-dialog-surface .branch-section-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  font-size: 12px;
+  color: var(--cpui-foreground);
+}
+
+.branch-dialog-surface .branch-section-heading span {
+  flex: 1;
+  min-width: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+}
+
+.branch-dialog-surface .branch-section-heading .secondary-button {
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 11px;
+}
+
+.branch-dialog-surface .rewind-points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  max-height: 28vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.branch-dialog-surface .rewind-points > p {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.branch-dialog-surface .branch-row {
+  display: flex;
+  gap: var(--cpui-space-3);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+
+.branch-dialog-surface .branch-row.current {
+  border-color: color-mix(in srgb, var(--cpui-ring) 45%, var(--cpui-border));
+}
+
+.branch-dialog-surface .branch-row.selected {
+  border-color: var(--cpui-focus-ring-color);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.branch-dialog-surface .branch-row-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-1);
+}
+
+.branch-dialog-surface .branch-row-copy small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.branch-dialog-surface .branch-row-copy strong {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.branch-dialog-surface .branch-row .secondary-button {
+  flex: none;
+  padding: var(--cpui-space-1) var(--cpui-space-3);
+  font-size: 11px;
+}
+
+.branch-dialog-surface .branch-row .secondary-button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.branch-dialog-surface .branch-badge {
+  padding: 1px var(--cpui-space-2);
+  border: 1px solid color-mix(in srgb, var(--cpui-success) 40%, var(--cpui-border));
+  border-radius: var(--radius-sm);
+  color: var(--cpui-success);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.branch-dialog-surface .branch-badge.muted {
+  border-color: var(--cpui-border);
+  color: var(--cpui-muted);
+}
+
+.branch-dialog-surface .branch-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  padding: var(--cpui-space-3);
+  border: 1px solid color-mix(in srgb, var(--cpui-ring) 45%, var(--cpui-border));
+  border-radius: var(--radius-md);
+}
+
+.branch-dialog-surface .dialog-form p.branch-confirm-target {
+  color: var(--cpui-foreground);
+  font-size: 12px;
+}
+
+.branch-dialog-surface .dialog-form label.branch-summary-option {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+}
+
+.branch-dialog-surface .dialog-form label.branch-summary-option input {
+  width: auto;
+  accent-color: var(--cpui-accent);
+}
+
+.branch-dialog-surface .dialog-form p.branch-summary-cost {
+  color: var(--cpui-warning);
+}
+
+.branch-dialog-surface .secondary-button {
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+
+.branch-dialog-surface .secondary-button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);
+}
+
+.branch-dialog-surface .secondary-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.branch-dialog-surface .branch-summary-option input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.branch-dialog-surface .dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--cpui-space-2);
+  margin-top: var(--cpui-space-2);
+}
+
+.branch-dialog-surface .dialog-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cpui-control-height-md);
+  padding: 0 var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.branch-dialog-surface .dialog-actions button.secondary-button {
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+}
+
+.branch-dialog-surface .dialog-actions button.secondary-button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-background));
+}
+
+.branch-dialog-surface .dialog-actions button.solid-button {
+  border-color: transparent;
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+}
+
+.branch-dialog-surface .dialog-actions button.solid-button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-accent) 88%, var(--cpui-background));
+}
+
+.branch-dialog-surface .dialog-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+
+.branch-dialog-surface .dialog-actions button:disabled {
+  cursor: default;
+  opacity: .45;
+}
+
+.branch-dialog-surface .dialog-actions button.solid-button:disabled {
+  opacity: .4;
+}
+
+@media (max-width: 700px) {
+  .branch-dialog-surface .branch-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .branch-dialog-surface .branch-row {
+    transition-duration: 0.01ms;
+  }
+
+  .branch-dialog-surface .dialog-actions button {
+    transition-duration: 0.01ms;
+  }
+}

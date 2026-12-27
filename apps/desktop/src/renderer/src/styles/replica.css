@@ -271,34 +271,8 @@ button.user-skill-chip { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .agent-running-indicator>span { animation: none; } }
 
 
-.branch-dialog { width: min(620px, 94vw); max-height: 88vh; }
-.branch-section { display: flex; flex-direction: column; gap: 8px; }
-.branch-section-heading { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-main); }
-.branch-section-heading span { color: var(--text-faint); font-size: 11px; flex: 1; }
-.branch-section-heading .secondary-button { padding: 4px 10px; font-size: 11px; }
-.branch-section .rewind-points { max-height: 28vh; }
-.branch-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border-color); }
-.branch-row.current { border-color: var(--border-active); }
-.branch-row.selected { background: var(--btn-ghost-hover); border-color: var(--border-active); }
-.branch-row-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.branch-row-copy small { color: var(--text-faint); font-size: 11px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow-wrap: anywhere; }
-.branch-row-copy strong { font-size: 12px; font-weight: 500; color: var(--text-main); overflow-wrap: anywhere; }
-.branch-row .secondary-button { flex: none; padding: 5px 10px; font-size: 11px; }
-.branch-row .secondary-button:disabled { opacity: .45; cursor: default; }
-.branch-badge { font-weight: 500; font-size: 10px; padding: 1px 6px; border-radius: 6px; color: var(--accent-green); border: 1px solid color-mix(in srgb, var(--accent-green) 40%, var(--border-color)); }
-.branch-badge.muted { color: var(--text-faint); border-color: var(--border-color); }
-.dialog-form p.branch-block { color: var(--accent-warning); font-size: 12px; }
-.dialog-form .branch-summary-issues { color: var(--accent-warning); font-size: 12px; overflow-wrap: anywhere; }
-.dialog-form .branch-summary-issues ul { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; padding-left: 18px; color: var(--text-muted); }
-.dialog-form .branch-summary-issues li { font-size: 11px; }
-.dialog-form .branch-summary-issues code { font-family: var(--font-mono); font-size: 10px; }
-.dialog-form p.branch-error { color: var(--accent-error); font-size: 12px; overflow-wrap: anywhere; }
-.branch-confirm { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; border: 1px solid var(--border-active); }
-.dialog-form p.branch-confirm-target { color: var(--text-main); font-size: 12px; }
 .dialog-form label.branch-summary-option { flex-direction: row; align-items: center; gap: 8px; color: var(--text-main); }
 .dialog-form label.branch-summary-option input { width: auto; }
-.dialog-form p.branch-summary-cost { color: var(--accent-warning); }
-@media (max-width: 700px) { .branch-row { flex-direction: column; align-items: stretch; } }
 
 
 .dialog-form label.branch-summary-option input[type="radio"] { width: auto; }
