@@ -2307,7 +2307,7 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 
 ### `check_app_shell_surface_visual.py`
 
-`scripts/check_app_shell_surface_visual.py` 核对 AppShell 的 CPUI scoped 壳层首片：根节点仅新增稳定 `app-shell-surface` marker，保留 `app-container`、窗口类型、`with-browser` / `browser-expanded` / `with-summary` 状态类与既有 DOM 层级；`shell-surface.css` 只允许壳层容器、workspace layout/surface、main canvas 和浏览器状态的限定几何规则，固定 `app.css` / `replica.css` / `login-sidebar.css` 旧规则回退、样式导入顺序与 Portal 基座，拒绝交互属性、硬编码颜色、外部资源、媒体断点迁移和未限定 selector。守卫不改变弹窗、`role=alert`、WebContentsView、IPC 或登录状态机边界。共 52 项结构、13 项行为。
+`scripts/check_app_shell_surface_visual.py` 核对 AppShell 的 CPUI scoped 壳层首片：根节点仅新增稳定 `app-shell-surface` marker，保留 `app-container`、窗口类型、`with-browser` / `browser-expanded` / `with-summary` 状态类与既有 DOM 层级；`shell-surface.css` 只允许壳层容器、workspace layout/surface、main canvas 和浏览器状态的限定几何规则，固定 `app.css` / `replica.css` / `login-sidebar.css` 旧规则回退、样式导入顺序与 Portal 基座。守卫额外锁定 `login-sidebar.css` 中 8 条真实登录回退的 selector、媒体上下文和声明快照，覆盖消息容器、Composer 外壳与回到底部按钮，并拒绝祖先、伪类、属性、逗号或未登记相似 selector 变异；保留 `conversation-pane` 基础规则、`loginPulse` 与 reduced-motion loading 规则。守卫拒绝交互属性、硬编码颜色、外部资源、媒体断点迁移和未限定 selector，不改变弹窗、`role=alert`、WebContentsView、IPC 或登录状态机边界。共 53 项结构、22 项行为。
 
 ### `check_tool_result_details_visual.py`
 

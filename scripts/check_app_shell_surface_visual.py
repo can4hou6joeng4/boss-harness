@@ -70,6 +70,16 @@ LOGIN_RULES = (
     "@media (max-width:1199px) { .with-browser .project-sidebar { display: none; } }",
     "@media (max-width:859px) { .with-browser .conversation-pane { display: none; } }",
 )
+LOGIN_FALLBACK_SNAPSHOT = (
+    (".with-browser .main-canvas", (), (("flex-direction", "row"),)),
+    (".with-browser .conversation-pane", (), (("width", "auto"),)),
+    (".with-browser .messages-container", (), (("padding", "32px 28px 12px"),)),
+    (".with-browser .thread-composer-wrapper", (), (("padding", "12px 20px 16px"),)),
+    (".with-browser .scroll-to-bottom-btn", (), (("left", "50%"),)),
+    (".browser-expanded .conversation-pane", (), (("display", "none"),)),
+    (".with-browser .project-sidebar", ("@media (max-width:1199px)",), (("display", "none"),)),
+    (".with-browser .conversation-pane", ("@media (max-width:859px)",), (("display", "none"),)),
+)
 FORBIDDEN_STYLE = re.compile(
     r"(?:outline|pointer-events|user-select|z-index|transform|transition|animation)\s*:\s*"
     r"!\s*important|@import\b|\burl\s*\(", re.I
@@ -130,6 +140,59 @@ def declarations(body: str) -> dict[str, str]:
         result[name.strip()] = value.strip()
     return result
 
+def login_blocks(css: str) -> list[tuple[str, tuple[str, ...], dict[str, str]]]:
+    cleaned = strip_comments(css)
+    result: list[tuple[str, tuple[str, ...], dict[str, str]]] = []
+
+    def walk(source: str, contexts: tuple[str, ...]) -> None:
+        cursor = 0
+        while cursor < len(source):
+            while cursor < len(source) and source[cursor].isspace():
+                cursor += 1
+            if cursor >= len(source):
+                return
+            opening = source.find("{", cursor)
+            if opening < 0:
+                raise ValueError("login-sidebar.css 花括号不完整")
+            prelude = source[cursor:opening].strip()
+            depth = 1
+            closing = opening + 1
+            while closing < len(source) and depth:
+                if source[closing] == "{":
+                    depth += 1
+                elif source[closing] == "}":
+                    depth -= 1
+                closing += 1
+            if depth:
+                raise ValueError("login-sidebar.css 花括号不完整")
+            body = source[opening + 1:closing - 1]
+            if prelude.startswith("@media"):
+                walk(body, contexts + (re.sub(r"\s+", " ", prelude),))
+            elif prelude.startswith("@"):
+                cursor = closing
+                continue
+            elif re.search(r"(?<![A-Za-z0-9_-])\.(?:with-browser|browser-expanded)(?![A-Za-z0-9_-])", prelude) or re.search(r"\[\s*class[^]]*(?:with-browser|browser-expanded)", prelude, re.I):
+                result.append((prelude, contexts, declarations(body)))
+            cursor = closing
+
+    walk(cleaned, ())
+    return result
+
+def login_fallback_errors(css: str) -> list[str]:
+    try:
+        blocks = login_blocks(css)
+    except ValueError as error:
+        return [str(error)]
+    expected = {(selector, contexts): dict(values) for selector, contexts, values in LOGIN_FALLBACK_SNAPSHOT}
+    actual = {(selector, contexts): values for selector, contexts, values in blocks}
+    errors: list[str] = []
+    if set(actual) != set(expected):
+        errors.append(f"登录回退 selector/context 集合漂移：实际={sorted(actual)}")
+    for key, values in expected.items():
+        if actual.get(key) != values:
+            errors.append(f"登录回退声明漂移：{key} 实际={actual.get(key)} 期望={values}")
+    return errors
+
 
 def validate() -> tuple[int, int]:
     component, main, style = read(COMPONENT), read(MAIN), read(STYLE)
@@ -156,6 +219,8 @@ def validate() -> tuple[int, int]:
             structures += expect(actual.get(name) == value, f"{selector} 的 {name} 值不匹配")
     structures += expect(all(rule in app_css or rule in replica for rule in LEGACY_RULES), "旧壳层规则未保留")
     structures += expect(all(rule in sidebar for rule in LOGIN_RULES), "登录侧栏回退规则未保留")
+    fallback_errors = login_fallback_errors(sidebar)
+    structures += expect(not fallback_errors, "登录侧栏回退快照失败：" + "；".join(fallback_errors))
     structures += expect("@media (max-width:859px)" in sidebar and "@media (max-width:1199px)" in sidebar, "登录媒体断点未保留")
     structures += expect("@media" not in style and "640px" not in style, "首片不得迁移登录媒体断点")
     structures += expect("createPortal" in read(ROOT / "apps/desktop/src/renderer/src/components/ModalSurface.tsx"), "Portal 基座不可被壳层首片移除")
@@ -182,6 +247,22 @@ def validate() -> tuple[int, int]:
         behaviors += 1
     behaviors += expect(".app-shell-surface.with-browser .main-canvas" in style and ".app-shell-surface.browser-expanded .conversation-pane" in style, "浏览器状态 scoped 规则缺失")
     behaviors += expect("with-summary" in component and "with-summary" not in style, "首片不得迁移 summary 断点")
+    for mutation, label in (
+        (".with-browser .messages-container { padding: 1px; }", "messages padding"),
+        (".with-browser .thread-composer-wrapper { margin: 0; }", "composer wrapper property"),
+        (".with-browser .scroll-to-bottom-btn { left: 0; }", "scroll button position"),
+        (".browser-expanded .conversation-pane { display: flex; }", "expanded conversation display"),
+        (".with-browser :is(.conversation-pane) { width: auto; }", "pseudo selector"),
+        (".with-browser [class~=\"conversation-pane\"] { width: auto; }", "attribute selector"),
+        (".shell .with-browser .main-canvas { flex-direction: row; }", "ancestor selector"),
+        (".with-browser .main-canvas, body { flex-direction: row; }", "comma selector"),
+        (".with-browser-extra .main-canvas { flex-direction: row; }", "similar class"),
+    ):
+        errors = login_fallback_errors(sidebar + "\n" + mutation)
+        if label == "similar class":
+            behaviors += expect(not errors, "相似登录 class 不应误报：" + label)
+        else:
+            behaviors += expect(bool(errors), "登录回退 mutation 未触发守卫：" + label)
     require_documented_counts(docs, DOCS, SCRIPT, structures, behaviors)
     return structures, behaviors
 

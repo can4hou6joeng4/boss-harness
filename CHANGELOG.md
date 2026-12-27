@@ -1,4 +1,6 @@
-## 0.2.0-rc.1598 - 2026-12-28
+## 0.2.0-rc.1599 - 2026-12-28
+
+- AppShell 登录回退级联守卫加固（沿 [Issue #5411](https://github.com/can4hou6joeng4/boss-harness/issues/5411)）：锁定 `login-sidebar.css` 中 8 条 `.with-browser` / `.browser-expanded` 回退的 selector、媒体上下文和声明快照，补齐消息容器、Composer 外壳与回到底部按钮；新增祖先、伪类、属性、逗号和相似 class mutation 检查。保持 AppShell、WebContentsView、登录状态机、DOM、ARIA、IPC、`loginPulse` 与 reduced-motion 规则不变。候选号不代表已发布。
 
 - WorkspacePages shared page chrome 守卫加固（沿 [Issue #5409](https://github.com/can4hou6joeng4/boss-harness/issues/5409)）：登记 `WorkspacePages`、`WorkspaceSkills` 与 `WorkspaceInstructionsSection` 的共享消费者，锁定 scoped page chrome 声明和仍需保留的 `replica.css` fallback；新增未登记 selector、legacy 快照与跨文件 mutation 检查，不删除真实消费者使用的共享规则。候选号不代表已发布。
 
