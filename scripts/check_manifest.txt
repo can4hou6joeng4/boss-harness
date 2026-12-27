@@ -398,6 +398,7 @@ Verify Home starter prompts visual contract  scripts/check_home_starter_prompts_
 Verify HomeView visual contract  scripts/check_home_visual.py
 Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py
 Verify Composer visual contract  scripts/check_composer_surface_visual.py
+Verify shared Popover visual contract  scripts/check_popover_visual.py
 Verify Composer portal menu visual contract  scripts/check_composer_menu_visual.py
 Verify ToolResultInline visual contract  scripts/check_tool_result_inline_visual.py
 Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py
