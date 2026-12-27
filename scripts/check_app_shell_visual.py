@@ -144,6 +144,8 @@ def check_style(style: str) -> int:
 def check_structure(component: str, entry: str, style: str, app: str, replica: str, login: str) -> int:
     checks = 0
     checks += expect("app-shell-surface" in component, "AppShell 缺少 app-shell-surface 根标记")
+    for state_class in ("app-container", "native-window", "browser-window", "with-browser", "browser-expanded", "with-summary"):
+        checks += expect(state_class in component, f"AppShell 缺少既有状态类：{state_class}")
     checks += expect('import "./styles/shell-surface.css";' in entry, "main.tsx 缺少 shell-surface.css 导入")
     checks += expect(entry.index('import "./styles/shell-surface.css";') > entry.index('import "./styles/replica.css";'), "shell-surface.css 必须在 replica.css 之后加载")
     checks += check_style(style)
