@@ -1,0 +1,112 @@
+.settings-context-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-context-surface .settings-intro {
+  margin: 0 0 var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.75;
+}
+
+.settings-context-surface .settings-note {
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+}
+
+.settings-context-surface .settings-note h3 {
+  color: var(--cpui-foreground);
+}
+
+.settings-context-surface .settings-note code {
+  color: var(--cpui-foreground);
+}
+
+.settings-context-surface .settings-static-value {
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.7;
+  text-align: right;
+}
+
+.settings-context-surface .settings-number-input {
+  width: 104px;
+  min-height: 32px;
+  padding: 6px 9px;
+  border-color: var(--cpui-border);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+}
+
+.settings-context-surface .settings-number-input:focus-visible {
+  border-color: var(--cpui-ring);
+}
+
+.settings-context-surface .settings-number-input:disabled {
+  opacity: .6;
+}
+
+.settings-context-surface .settings-number-suffix {
+  margin-left: 6px;
+  color: var(--cpui-muted);
+}
+
+.settings-context-surface .settings-policy-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--cpui-space-4);
+}
+
+.settings-context-surface .settings-policy-status {
+  margin: 12px 0 0;
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.7;
+}
+
+.settings-context-surface .settings-policy-status.is-error {
+  color: var(--cpui-warning);
+}
+
+.settings-context-surface .settings-policy-status.is-saved {
+  color: var(--cpui-success);
+}
+
+.settings-context-surface .settings-button {
+  border-color: var(--cpui-border);
+  background: transparent;
+  color: var(--cpui-foreground);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.settings-context-surface .settings-button:hover {
+  background: var(--cpui-surface);
+}
+
+.settings-context-surface .settings-button:active {
+  background: var(--cpui-selection);
+}
+
+.settings-context-surface .settings-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .settings-context-surface .settings-number-input {
+    max-width: 100%;
+  }
+
+  .settings-context-surface .settings-policy-actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-context-surface .settings-button {
+    transition-duration: 0.01ms;
+  }
+}

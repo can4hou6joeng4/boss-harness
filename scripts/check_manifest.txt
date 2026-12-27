@@ -452,6 +452,7 @@ Verify ConnectionSettings visual contract  scripts/check_connection_visual.py
 Verify BranchDialog visual contract  scripts/check_branch_dialog_visual.py
 Verify LoginChoice visual contract  scripts/check_login_choice_visual.py
 Verify LoginBrowserPanel visual contract  scripts/check_login_browser_visual.py
+Verify AppShell surface visual contract  scripts/check_app_shell_surface_visual.py
 Verify Settings About visual contract  scripts/check_settings_about_visual.py
 Verify Settings sections visual contract  scripts/check_settings_sections_visual.py
-Verify AppShell surface visual contract  scripts/check_app_shell_surface_visual.py
+Verify Settings context visual contract  scripts/check_settings_context_visual.py

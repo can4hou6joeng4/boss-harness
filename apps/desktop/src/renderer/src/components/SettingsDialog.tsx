@@ -47,6 +47,7 @@ import "../styles/settings-about.css";
 import "../styles/settings-appearance.css";
 import "../styles/settings-general.css";
 import "../styles/settings-notifications.css";
+import "../styles/settings-context.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
 export interface SettingsDialogProps {
@@ -687,7 +688,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
             )}
 
             {section === "context" && (
-              <>
+              <div className="settings-context-surface">
                 <p className="settings-intro">设置自动压缩的内核默认值。单个回合仍可在会话上下文面板临时覆盖，发送后恢复这里的默认值。</p>
                 {!harnessUp && <div className="settings-note"><IconTerminal size={17} /><div><h3>本机内核未连接</h3><p>连接后可以读取并保存自动压缩默认策略；未保存的修改仍保留在下方。</p></div></div>}
                 {!compaction ? (
@@ -739,7 +740,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                     : draftGuard.kind === "login" ? "有未保存的自动压缩默认值；再次点击将丢弃修改并进入登录。"
                     : `有未保存的自动压缩默认值；再次点击将丢弃修改并切换到「${SECTIONS.find(item => item.id === draftGuard.next)?.title ?? draftGuard.next}」。`}
                 </p>}
-              </>
+              </div>
             )}
 
             {section === "notifications" && (
