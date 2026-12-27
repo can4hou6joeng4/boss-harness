@@ -1,0 +1,68 @@
+.settings-keyboard-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-keyboard-surface .settings-intro {
+  margin: 0 0 var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.75;
+}
+
+.settings-keyboard-surface .settings-shortcut {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--cpui-space-1);
+}
+
+.settings-keyboard-surface .settings-shortcut kbd {
+  min-width: 24px;
+  padding: 3px 6px;
+  border: 1px solid var(--cpui-border);
+  border-radius: 5px;
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+  font: calc(var(--ui-font-size, 13px) - 2px) var(--font-sans);
+  text-align: center;
+}
+
+.settings-keyboard-surface .settings-keyboard-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--cpui-space-4);
+}
+
+.settings-keyboard-surface .settings-button {
+  border-color: var(--cpui-border);
+  background: transparent;
+  color: var(--cpui-foreground);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.settings-keyboard-surface .settings-button:hover {
+  background: var(--cpui-surface);
+}
+
+.settings-keyboard-surface .settings-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .settings-keyboard-surface .settings-shortcut {
+    justify-content: flex-start;
+  }
+
+  .settings-keyboard-surface .settings-keyboard-footer {
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-keyboard-surface .settings-button {
+    transition-duration: 0.01ms;
+  }
+}

@@ -48,6 +48,8 @@ import "../styles/settings-appearance.css";
 import "../styles/settings-general.css";
 import "../styles/settings-notifications.css";
 import "../styles/settings-context.css";
+import "../styles/settings-data.css";
+import "../styles/settings-keyboard.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
 export interface SettingsDialogProps {
@@ -765,7 +767,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
             </p>}
 
             {section === "data" && (
-              <>
+              <div className="settings-data-surface">
                 <p className="settings-intro">管理这台设备上保存的界面偏好。</p>
                 <SettingRow title="导入界面偏好" description="从本应用导出的 JSON 文件恢复字体大小、紧凑会话、动态效果、审批提示音与主题">
                   <input ref={preferencesFileRef} type="file" accept="application/json,.json" hidden onChange={(event) => {
@@ -798,15 +800,15 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                   </div></div>
                 )}
                 <div className="settings-note"><IconFolder size={17} /><div><h3>导出与导入范围</h3><p>仅包含 <code>boss-harness.ui.*</code> 界面偏好，不包含聊天内容、候选人资料或模型凭据。</p><p>导入只接受本应用导出的版本与白名单键，非法值整体拒绝、未知键忽略，文件上限 64 KiB；导入前不会改动现有偏好。</p><p>会话与真实业务数据由 Harness 管理。</p></div></div>
-              </>
+              </div>
             )}
 
             {section === "keyboard" && (
-              <>
+              <div className="settings-keyboard-surface">
                 <p className="settings-intro">使用键盘在工作区中更快地移动。</p>
                 {[{ title: "新聊天", keys: ["⌘", "N"] }, { title: "切换侧栏", keys: ["⌘", "B"] }, { title: "发送消息", keys: ["Enter"] }, { title: "输入框换行", keys: ["Shift", "Enter"] }, { title: "关闭对话框", keys: ["Esc"] }].map((shortcut) => <SettingRow key={shortcut.title} title={shortcut.title}><span className="settings-shortcut">{shortcut.keys.map((key) => <kbd key={key}>{shortcutKeyLabel(key, shortcutPlatform)}</kbd>)}</span></SettingRow>)}
                 <div className="settings-keyboard-footer"><button type="button" className="settings-button" onClick={openShortcuts}>查看全部快捷键<IconChevronRight size={13} /></button></div>
-              </>
+              </div>
             )}
 
             {section === "about" && (

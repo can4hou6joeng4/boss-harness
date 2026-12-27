@@ -457,3 +457,5 @@ Verify AppShell surface visual contract  scripts/check_app_shell_surface_visual.
 Verify Settings About visual contract  scripts/check_settings_about_visual.py
 Verify Settings sections visual contract  scripts/check_settings_sections_visual.py
 Verify Settings context visual contract  scripts/check_settings_context_visual.py
+Verify Settings data visual contract  scripts/check_settings_data_visual.py
+Verify Settings keyboard visual contract  scripts/check_settings_keyboard_visual.py

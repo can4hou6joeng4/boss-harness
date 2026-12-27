@@ -1,0 +1,70 @@
+.settings-data-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-data-surface .settings-intro {
+  margin: 0 0 var(--cpui-space-2);
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.75;
+}
+
+.settings-data-surface .settings-static-value {
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.7;
+  text-align: right;
+}
+
+.settings-data-surface .settings-button {
+  border-color: var(--cpui-border);
+  background: transparent;
+  color: var(--cpui-foreground);
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.settings-data-surface .settings-button:hover {
+  background: var(--cpui-surface);
+}
+
+.settings-data-surface .settings-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.settings-data-surface .settings-note {
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted);
+}
+
+.settings-data-surface .settings-note h3 {
+  color: var(--cpui-foreground);
+}
+
+.settings-data-surface .settings-note p {
+  color: var(--cpui-muted);
+}
+
+.settings-data-surface .settings-note code {
+  color: var(--cpui-foreground);
+}
+
+@media (max-width: 640px) {
+  .settings-data-surface .settings-static-value {
+    max-width: 100%;
+    text-align: left;
+  }
+
+  .settings-data-surface .settings-note {
+    margin-top: var(--cpui-space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-data-surface .settings-button {
+    transition-duration: 0.01ms;
+  }
+}

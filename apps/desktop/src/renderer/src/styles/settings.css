@@ -424,26 +424,6 @@
   overflow-wrap: anywhere;
 }
 
-.settings-shortcut {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.settings-shortcut kbd {
-  min-width: 24px;
-  padding: 3px 6px;
-  border: 1px solid var(--border-color);
-  border-radius: 5px;
-  background: var(--panel-bg);
-  color: var(--text-muted);
-  font: 11px var(--font-sans);
-  text-align: center;
-}
-
-.settings-keyboard-footer {
-  margin-top: 20px;
-}
-
 .settings-footer {
   display: flex;
   align-items: center;
