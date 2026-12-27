@@ -1680,7 +1680,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_popover_visual.py`
 
-`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]` 及已登记的菜单项后代，保留定位、滚动边界、视口方向、指针回调与 reduced-motion 规则；守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix。共 11 项结构、20 项行为。
+`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]`、低特异性的 `.ui-popover.popover-surface` 及已登记的菜单项后代，保留 fixed 定位、z-index、尺寸、滚动边界、视口方向、指针回调与 reduced-motion 规则；共享 surface 只允许 CPUI 表面、边框颜色、圆角、投影和前景令牌，640px 规则只收窄最大宽度。守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix。共 15 项结构、25 项行为。
 
 ### `check_composer_menu_visual.py`
 

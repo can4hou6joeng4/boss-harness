@@ -1,0 +1,13 @@
+.ui-popover.popover-surface {
+  border-color: var(--cpui-border);
+  border-radius: var(--radius-xl);
+  background: var(--cpui-surface);
+  box-shadow: var(--shadow-popup);
+  color: var(--cpui-foreground);
+}
+
+@media (max-width: 640px) {
+  .ui-popover.popover-surface[data-popover] {
+    max-width: min(300px, calc(100vw - 20px));
+  }
+}

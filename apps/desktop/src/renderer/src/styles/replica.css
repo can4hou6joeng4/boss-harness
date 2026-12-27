@@ -170,7 +170,7 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 /* 技能页的离开确认悬浮在内容上方，滚动时保持可见。 */
 .workspace-leave-confirm { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 6; margin-top: 0; max-width: calc(100% - 48px); box-shadow: 0 6px 18px rgba(0, 0, 0, .08); }
 .popover-anchor { position: relative; }
-.ui-popover { position: absolute; top: calc(100% + 5px); left: 0; width: max-content; min-width: 210px; max-width: min(320px,80vw); padding: 5px; border: 1px solid var(--border-color); border-radius: 11px; background: var(--panel-glass); box-shadow: var(--shadow-popup); z-index: 150; color: var(--text-main); backdrop-filter: blur(24px); text-align: left; animation: menuAppear .12s ease; }
+.ui-popover { position: absolute; top: calc(100% + 5px); left: 0; width: max-content; min-width: 210px; max-width: min(320px,80vw); padding: 5px; border: 1px solid var(--border-color); z-index: 150; backdrop-filter: blur(24px); text-align: left; animation: menuAppear .12s ease; }
 .ui-popover.align-right { left: auto; right: 0; }
 .ui-popover.above { top: auto; bottom: calc(100% + 10px); }
 .ui-popover>button { display: flex; align-items: center; gap: 8px; background: transparent; border: 0; text-align: left; padding: 8px 9px; border-radius: 6px; width: 100%; font-size: 12px; cursor: pointer; min-height: 32px; }

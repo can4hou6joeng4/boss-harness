@@ -1,5 +1,6 @@
-## 0.2.0-rc.1572 - 2026-12-27
-- 发布记录事实修正（沿 [Issue #5377](https://github.com/can4hou6joeng4/boss-harness/issues/5377)）：将 rc.1488 聚合记录与项目状态页中的 rc.1474–rc.1486 用户可见源码合入数从 12 更正为 10，并将六处误标为 Issue 的合入引用修正为 PR 链接。
+## 0.2.0-rc.1573 - 2026-12-27
+- 发布记录事实修正（沿 [Issue #5377](https://github.com/can4hou6joeng4/boss-harness/issues/5377)）：将 rc.1488 聚合记录与项目状态页中的 rc.1474–rc.1486 用户可见源码合入数从 12 更正为 10；更正六处合入引用，其中两处修正为 PR 链接，四处补齐原始 Issue 与实际合入 PR。
+- Popover CPUI scoped surface 切片（沿 [Issue #5253](https://github.com/can4hou6joeng4/boss-harness/issues/5253)）：为共享 `Popover` portal 增加 `popover-surface` 根标记与独立样式，只统一 CPUI 表面、边框、圆角、投影和前景令牌；保留 fixed 定位、层级、菜单尺寸、焦点、指针与关闭行为，并覆盖 640px 窄窗最大宽度。`check_popover_visual.py` 当前为 16 项结构、27 项行为；候选号不代表已发布。
 - Recent rows CPUI 低风险切片（沿 [Issue #5376](https://github.com/can4hou6joeng4/boss-harness/issues/5376)）：将最近聊天行的按钮基础布局、标题截断与辅助文本显示规则迁入 `.recent-sessions-surface` scoped CSS，并删除 `replica.css` 中八条裸 recent-row 旧规则；保留现有 CPUI 间距、分隔线、空态规则和组件行为。
 - 强化 `check_recent_sessions_visual.py`，核对 recent-row 声明完整性、旧规则清理与共享样式级联顺序，并按 CSS 规则顺序核对关键行声明的最终值；当前计数为 23 项结构、65 项行为。候选号不代表已发布。
 - ConnectionSettings CPUI 视觉切片（沿 [Issue #5244](https://github.com/can4hou6joeng4/boss-harness/issues/5244)）：为设置弹窗的连接与模型配置分区增加 `.connection-surface` marker 与独立 `connection.css`，将 `settings.css` 中 connection-* 专属规则迁入作用域并使用 CPUI surface、border、focus、success / warning / danger 与 motion 令牌统一状态徽标、动作按钮、自检报告、登录状态与模型配置表单；保留连接动作焦点回执、模型重载 / 重置 / 重启确认、状态与告警播报、登录状态区分，`data-connection-action` 数量保持 4，不新增 `data-*` 属性、IPC、RPC、网络、存储、凭据、审批或模型写操作逻辑。新增 `scripts/check_connection_visual.py` 并接入 manifest、技术参考与桌面指南；候选号不代表已发布。

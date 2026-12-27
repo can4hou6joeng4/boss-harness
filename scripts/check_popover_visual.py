@@ -10,19 +10,32 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/Popover.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/popover.css"
+SURFACE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/popover-surface.css"
+LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 
 BASE_SELECTOR = ".ui-popover.ui-popover-portal[data-popover]"
+SURFACE_SELECTOR = ".ui-popover.popover-surface"
 ITEM_SELECTOR = ".ui-popover.ui-popover-portal [role^=\"menuitem\"]"
 DISABLED_SELECTOR = ".ui-popover.ui-popover-portal [aria-disabled=\"true\"]"
 REDUCED_MEDIA = "@media (prefers-reduced-motion: reduce)"
+NARROW_MEDIA = "@media (max-width: 640px)"
 ALLOWED_SELECTORS = frozenset((
     BASE_SELECTOR,
+    SURFACE_SELECTOR,
+    SURFACE_SELECTOR + "[data-popover]",
     ITEM_SELECTOR + ":focus-visible",
     ITEM_SELECTOR,
     DISABLED_SELECTOR,
     "html[data-motion=\"reduced\"] " + BASE_SELECTOR,
 ))
-TOKENS = ("--font-sans", "--btn-ghost-hover")
+TOKENS = ("--font-sans", "--btn-ghost-hover", "--cpui-border", "--radius-xl", "--cpui-surface", "--shadow-popup", "--cpui-foreground")
+SURFACE_DECLARATIONS = {
+    "border-color": "var(--cpui-border)",
+    "border-radius": "var(--radius-xl)",
+    "background": "var(--cpui-surface)",
+    "box-shadow": "var(--shadow-popup)",
+    "color": "var(--cpui-foreground)",
+}
 
 FORBIDDEN_STYLE = (
     (re.compile(r"!\s*important\b", re.I), "important"),
@@ -96,7 +109,7 @@ def matching_brace(text: str, opening: int, end: int) -> int:
     return -1
 
 
-def parse_rules(css: str) -> list[tuple[str | None, str, str]]:
+def parse_rules(css: str, allowed_media: tuple[str, ...] = (REDUCED_MEDIA,)) -> list[tuple[str | None, str, str]]:
     text = clean_css(css)
     rules: list[tuple[str | None, str, str]] = []
 
@@ -117,7 +130,7 @@ def parse_rules(css: str) -> list[tuple[str | None, str, str]]:
             body = text[opening + 1:closing]
             if prelude.startswith("@media"):
                 normalized = re.sub(r"\s+", " ", prelude).strip()
-                if media is not None or normalized != REDUCED_MEDIA:
+                if media is not None or normalized not in allowed_media:
                     raise ValueError(f"不允许的媒体查询：{prelude}")
                 walk(opening + 1, closing, normalized)
             elif prelude.startswith("@keyframes"):
@@ -140,15 +153,42 @@ def parse_rules(css: str) -> list[tuple[str | None, str, str]]:
     return rules
 
 
-def style_problems(css: str) -> list[str]:
+def style_problems(css: str, surface_css: str) -> list[str]:
     text = clean_css(css)
-    problems = [message for pattern, message in FORBIDDEN_STYLE if pattern.search(text)]
-    if any(f"var({token}" not in text for token in TOKENS):
+    surface_text = clean_css(surface_css)
+    combined_text = text + "\n" + surface_text
+    problems = [message for pattern, message in FORBIDDEN_STYLE if pattern.search(combined_text)]
+    if any(f"var({token}" not in combined_text for token in TOKENS):
         problems.append("共享令牌缺失")
     try:
         rules = parse_rules(css)
+        surface_rules = parse_rules(surface_css, (REDUCED_MEDIA, NARROW_MEDIA))
     except ValueError as error:
         return problems + [str(error)]
+    surface_entries = [(media, selector, body) for media, selector, body in surface_rules]
+    base_entries = [(media, selector, body) for media, selector, body in surface_entries
+                    if media is None and selector == SURFACE_SELECTOR]
+    narrow_entries = [(media, selector, body) for media, selector, body in surface_entries
+                      if media == NARROW_MEDIA and selector == SURFACE_SELECTOR + "[data-popover]"]
+    if len(base_entries) != 1 or len(narrow_entries) != 1 or len(surface_entries) != 2:
+        problems.append("surface selector 必须只包含登记的基础规则和 640px 规则")
+    else:
+        declarations: dict[str, str] = {}
+        for declaration in base_entries[0][2].split(";"):
+            if not declaration.strip():
+                continue
+            name, separator, value = declaration.partition(":")
+            if not separator or name.strip() in declarations:
+                problems.append("surface 声明格式无效或重复")
+                break
+            declarations[name.strip()] = value.strip()
+        if declarations != SURFACE_DECLARATIONS:
+            problems.append("surface 只能使用登记的 CPUI 表面声明")
+        narrow_declarations = {name.strip(): value.strip() for declaration in narrow_entries[0][2].split(";")
+                               if declaration.strip() and (name := declaration.partition(":")[0].strip())
+                               for value in (declaration.partition(":")[2].strip(),)}
+        if narrow_declarations != {"max-width": "min(300px, calc(100vw - 20px))"}:
+            problems.append("640px Popover 最大宽度规则失配")
     base_motion = {selector for media, selector, body in rules
                    if media is None and selector == BASE_SELECTOR
                    and re.search(r"\b(?:transition|animation)\s*:", body)}
@@ -162,15 +202,29 @@ def without_ts_comments(source: str) -> str:
     return re.sub(r"//.*?$|/\*.*?\*/", "", source, flags=re.M | re.S)
 
 
+def legacy_surface_problems(css: str) -> list[str]:
+    match = re.search(r"(?m)^\.ui-popover\s*\{([^}]*)\}", css)
+    if match is None:
+        return ["legacy Popover 根规则缺失"]
+    body = match.group(1)
+    forbidden = (r"\bborder-radius\s*:", r"\bbackground\s*:", r"\bbox-shadow\s*:",
+                 r"(?<![-\w])color\s*:", r"\bborder-color\s*:")
+    return ["legacy Popover surface 声明残留"] if any(re.search(pattern, body) for pattern in forbidden) else []
+
+
 def main() -> int:
     component = COMPONENT.read_text(encoding="utf-8")
     style = STYLE.read_text(encoding="utf-8")
+    surface_style = SURFACE_STYLE.read_text(encoding="utf-8")
+    legacy_style = LEGACY_STYLE.read_text(encoding="utf-8")
     source = without_ts_comments(component)
     structural = 0
     behavior = 0
 
     structural += expect(component.count('import "../styles/popover.css";') == 1, "Popover 样式导入必须唯一")
+    structural += expect(component.count('import "../styles/popover-surface.css";') == 1, "Popover surface 样式导入必须唯一")
     structural += expect(component.count('data-popover=""') == 1 and 'role="menu"' in component, "portal marker 或 menu role 缺失")
+    structural += expect(component.count("popover-surface") == 2 and component.count("className={`ui-popover ui-popover-portal popover-surface") == 1, "popover-surface 只能出现在样式导入和 portal 根")
     structural += expect('tabIndex={-1}' in component and 'aria-label={label}' in component, "menu 焦点或 aria-label 缺失")
     structural += expect('hidden aria-hidden="true"' in component, "触发器 marker 必须隐藏")
     structural += expect('aria-haspopup", "menu"' in component and 'aria-controls", id' in component and 'aria-expanded", "true"' in component, "触发器 ARIA 接线缺失")
@@ -178,7 +232,13 @@ def main() -> int:
     structural += expect('setAttribute("role", "menuitem")' in component and 'data-menu-row' in component and 'focusFirst(menu' in component, "菜单项焦点契约缺失")
     structural += expect('document.addEventListener("pointerdown"' in component and 'document.addEventListener("focusin"' in component and 'window.addEventListener("keydown"' in component, "外部点击/焦点/键盘监听缺失")
     structural += expect('removeEventListener("pointerdown"' in component and 'removeEventListener("focusin"' in component and 'removeEventListener("keydown"' in component, "监听清理缺失")
-    structural += expect(not style_problems(style), "CSS 安全边界失败：" + ";".join(style_problems(style)))
+    structural += expect(not style_problems(style, surface_style), "CSS 安全边界失败：" + ";".join(style_problems(style, surface_style)))
+    legacy_match = re.search(r"(?m)^\.ui-popover\s*\{([^}]*)\}", legacy_style)
+    legacy_body = legacy_match.group(1) if legacy_match else ""
+    structural += expect(legacy_match is not None and all(re.search(pattern, legacy_body) for pattern in (r"\bborder\s*:\s*1px solid var\(--border-color\)", r"\bbackdrop-filter\s*:\s*blur\(24px\)")) and not any(re.search(pattern, legacy_body) for pattern in (r"\bborder-radius\s*:", r"\bbackground\s*:", r"\bbox-shadow\s*:", r"(?<![-\w])color\s*:", r"\bborder-color\s*:")), "Popover legacy surface cascade boundary changed")
+    base_rules = [body for media, selector, body in parse_rules(style) if media is None and selector == BASE_SELECTOR]
+    structural += expect(len(base_rules) == 1 and re.search(r"\bposition\s*:\s*fixed\s*;", base_rules[0]) and re.search(r"\bz-index\s*:\s*1600\s*;", base_rules[0]), "Popover fixed 定位或层级改变")
+    structural += expect(len(base_rules) == 1 and all(re.search(pattern, base_rules[0]) for pattern in (r"\bmin-width\s*:", r"\bmax-width\s*:", r"\boverflow\s*:\s*auto\s*;", r"\bfont-family\s*:\s*var\(--font-sans\)")), "Popover 尺寸、滚动或字体契约缺失")
     structural += expect(not any(pattern.search(source) for pattern, _ in FORBIDDEN_RUNTIME), "组件引入未登记 runtime 能力")
 
     behavior += expect('ResizeObserver(schedulePosition)' in component and 'MutationObserver(()' in component, "位置与菜单项观察器缺失")
@@ -204,6 +264,9 @@ def main() -> int:
         mutated = source + "\n" + mutation
         behavior += expect(any(pattern.search(mutated) for pattern, _ in FORBIDDEN_RUNTIME), f"runtime 变异未拒绝：{label}")
 
+    marker_mutation = component + '\n<div className="popover-surface" />'
+    behavior += expect(marker_mutation.count("popover-surface") != 2, "portal 根外的 surface marker 变异未拒绝")
+
     style_mutations = (
         (style + "\n.ui-popover.ui-popover-portal, body { color: var(--cpui-foreground); }", "未登记 selector"),
         (style + "\n.ui-popover.ui-popover-portal[data-popover] { background: url(https://example.test/x); }", "external resource"),
@@ -211,7 +274,24 @@ def main() -> int:
         (style.replace(REDUCED_MEDIA, "@media (max-width: 700px)", 1), "不允许的媒体查询"),
     )
     for mutated, label in style_mutations:
-        behavior += expect(any(label in problem for problem in style_problems(mutated)), f"样式变异未拒绝：{label}")
+        behavior += expect(any(label in problem for problem in style_problems(mutated, surface_style)), f"样式变异未拒绝：{label}")
+
+    surface_mutations = (
+        (surface_style.replace(SURFACE_SELECTOR + " {", SURFACE_SELECTOR + "[data-popover] {", 1), "surface selector 必须只包含登记的基础规则和 640px 规则"),
+        (surface_style + "\n" + SURFACE_SELECTOR + " { position: fixed; }", "surface selector 必须只包含登记的基础规则和 640px 规则"),
+        (surface_style.replace("border-radius: var(--radius-xl);", "border-radius: var(--radius-xl);\n  z-index: 9999;"), "surface 只能使用登记的 CPUI 表面声明"),
+        (surface_style.replace("var(--cpui-surface)", "#fff"), "hard-coded color"),
+    )
+    for mutated, label in surface_mutations:
+        problems = style_problems(style, mutated)
+        if label == "surface 特异性扩大":
+            rejected = not any(rule[1] == SURFACE_SELECTOR + "[data-popover]" for rule in parse_rules(mutated))
+        else:
+            rejected = any(label in problem for problem in problems)
+        behavior += expect(rejected, f"surface 变异未拒绝：{label}")
+    legacy_mutation = legacy_style.replace(".ui-popover { position:", ".ui-popover { background: var(--panel-glass); position:", 1)
+    behavior += expect(bool(legacy_surface_problems(legacy_mutation)), "旧 Popover surface 声明回流未拒绝")
+    behavior += expect(any("640px Popover 最大宽度规则失配" in problem for problem in style_problems(style, surface_style.replace("calc(100vw - 20px)", "calc(100vw - 8px)"))), "窄窗最大宽度变异未拒绝")
 
     print(f"Popover visual: {structural} structural checks, {behavior} behavior checks passed")
     return 0
