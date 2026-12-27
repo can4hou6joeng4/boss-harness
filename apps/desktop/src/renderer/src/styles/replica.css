@@ -183,8 +183,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .menu-check { margin-left: auto; }
 @keyframes menuAppear { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 .thread-workspace { width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-window); }
-.msg-row-agent.is-find-current { outline: 2px solid var(--accent-cyan); outline-offset: 4px; border-radius: 8px; }
-.msg-row-agent.is-focus-target { outline: 2px solid var(--accent-cyan); outline-offset: 4px; border-radius: 8px; }
 ::highlight(find-match) { background-color: var(--highlight-find-match); color: inherit; }
 ::highlight(find-current) { background-color: var(--highlight-find-current-bg); color: var(--highlight-find-current-text); }
 ::highlight(search-hit) { background-color: var(--highlight-search-hit); color: inherit; }

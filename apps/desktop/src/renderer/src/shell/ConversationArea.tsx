@@ -63,6 +63,7 @@ import "../styles/scroll-bottom.css";
 import "../styles/msg-toolbar.css";
 import "../styles/chat-blocks.css";
 import "../styles/user-bubble.css";
+import "../styles/agent-message.css";
 import "../styles/thread-status.css";
 import "../styles/thread-sub-surface.css";
 import "../styles/approval-card.css";
@@ -1010,7 +1011,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             }
 
             return (
-              <div className={"msg-row-agent" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
+              <div className={"msg-row-agent agent-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
                 {/* 思考过程计时器 */}
                 {item.thinkingTime && (
                   <details className="thinking-block thinking-block-surface" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
