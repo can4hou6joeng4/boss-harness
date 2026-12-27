@@ -20,7 +20,7 @@ WORKSPACE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.c
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCRIPT = "check_recent_sessions_visual.py"
 RECENTS_SCOPE = ".recent-sessions-surface"
-SIDEBAR_SCOPE = ".project-sidebar"
+SIDEBAR_SCOPE = ".project-sidebar-surface"
 SCOPE_PATTERNS = tuple(re.compile(rf"^{re.escape(scope)}(?=$|[\s.:#>+~[])") for scope in (RECENTS_SCOPE, SIDEBAR_SCOPE))
 FORBIDDEN = (
     (re.compile(r"!\s*important", re.I), "样式使用 important"),
@@ -57,9 +57,9 @@ ATTRIBUTE_SELECTOR = re.compile(r"\[\s*([A-Za-z_][A-Za-z0-9_-]*)\b[^]]*\]")
 ALLOWED_ATTRIBUTES = frozenset(("aria-expanded",))
 CSS_BASELINE = """
 .recent-sessions-surface .recent-row { color: var(--cpui-foreground); transition: background var(--cpui-motion-fast); }
-.project-sidebar .sidebar-session { color: var(--cpui-foreground); transition: background var(--cpui-motion-fast); }
+.project-sidebar-surface .sidebar-session { color: var(--cpui-foreground); transition: background var(--cpui-motion-fast); }
 @media (prefers-reduced-motion: reduce) {
-  .recent-sessions-surface .recent-row, .project-sidebar .sidebar-session { transition-duration: 0.01ms; }
+  .recent-sessions-surface .recent-row, .project-sidebar-surface .sidebar-session { transition-duration: 0.01ms; }
 }
 """
 RECENT_ROW_DECLARATIONS = {

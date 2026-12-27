@@ -173,7 +173,7 @@
   text-align: center;
 }
 
-.project-sidebar .sidebar-session {
+.project-sidebar-surface .sidebar-session {
   position: relative;
   min-height: 34px;
   margin-bottom: var(--cpui-space-1);
@@ -182,23 +182,23 @@
   transition: border-color var(--cpui-motion-fast), background var(--cpui-motion-fast);
 }
 
-.project-sidebar .sidebar-session:hover,
-.project-sidebar .sidebar-session:focus-within {
+.project-sidebar-surface .sidebar-session:hover,
+.project-sidebar-surface .sidebar-session:focus-within {
   border-color: var(--cpui-border);
   background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
 }
 
-.project-sidebar .sidebar-session.selected {
+.project-sidebar-surface .sidebar-session.selected {
   border-color: color-mix(in srgb, var(--cpui-ring) 32%, var(--cpui-border));
   background: color-mix(in srgb, var(--cpui-ring) 12%, transparent);
   color: var(--cpui-foreground);
 }
 
-.project-sidebar .sidebar-session.selected:hover {
+.project-sidebar-surface .sidebar-session.selected:hover {
   background: color-mix(in srgb, var(--cpui-ring) 16%, transparent);
 }
 
-.project-sidebar .sidebar-session.selected::before {
+.project-sidebar-surface .sidebar-session.selected::before {
   content: "";
   position: absolute;
   top: var(--cpui-space-2);
@@ -210,21 +210,21 @@
   pointer-events: none;
 }
 
-.project-sidebar .sidebar-session .session-select:focus-visible {
+.project-sidebar-surface .sidebar-session .session-select:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);
 }
 
-.project-sidebar .sidebar-session .session-select {
+.project-sidebar-surface .sidebar-session .session-select {
   gap: var(--cpui-space-2);
   padding: 7px var(--cpui-space-1) 7px var(--cpui-space-3);
 }
 
-.project-sidebar .sidebar-session .session-title {
+.project-sidebar-surface .sidebar-session .session-title {
   line-height: 1.45;
 }
 
-.project-sidebar .sidebar-session .session-state {
+.project-sidebar-surface .sidebar-session .session-state {
   flex: 0 0 6px;
   width: 6px;
   height: 6px;
@@ -234,28 +234,28 @@
   box-shadow: none;
 }
 
-.project-sidebar .sidebar-session .session-state.running {
+.project-sidebar-surface .sidebar-session .session-state.running {
   border-color: var(--cpui-ring);
   background: var(--cpui-ring);
   opacity: 1;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--cpui-ring) 16%, transparent);
 }
 
-.project-sidebar .sidebar-session .session-state.interrupted {
+.project-sidebar-surface .sidebar-session .session-state.interrupted {
   border-color: var(--cpui-warning);
   background: var(--cpui-warning);
   opacity: 1;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--cpui-warning) 14%, transparent);
 }
 
-.project-sidebar .sidebar-session .session-state.failed {
+.project-sidebar-surface .sidebar-session .session-state.failed {
   border-color: var(--cpui-danger);
   background: var(--cpui-danger);
   opacity: 1;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--cpui-danger) 14%, transparent);
 }
 
-.project-sidebar .sidebar-session :is(.session-hidden-badge, .session-archived-badge, .session-failure-badge, .session-queue-badge, .session-approval-badge, .session-completed-badge) {
+.project-sidebar-surface .sidebar-session :is(.session-hidden-badge, .session-archived-badge, .session-failure-badge, .session-queue-badge, .session-approval-badge, .session-completed-badge) {
   max-width: 72px;
   margin-left: var(--cpui-space-1);
   padding: 0 var(--cpui-space-2);
@@ -269,37 +269,37 @@
   white-space: nowrap;
 }
 
-.project-sidebar .sidebar-session .session-hidden-badge {
+.project-sidebar-surface .sidebar-session .session-hidden-badge {
   background: color-mix(in srgb, var(--cpui-muted) 12%, transparent);
   color: var(--cpui-muted);
 }
 
-.project-sidebar .sidebar-session .session-archived-badge,
-.project-sidebar .sidebar-session .session-approval-badge {
+.project-sidebar-surface .sidebar-session .session-archived-badge,
+.project-sidebar-surface .sidebar-session .session-approval-badge {
   border-color: color-mix(in srgb, var(--cpui-warning) 34%, transparent);
   background: color-mix(in srgb, var(--cpui-warning) 10%, transparent);
   color: var(--cpui-warning);
 }
 
-.project-sidebar .sidebar-session .session-failure-badge {
+.project-sidebar-surface .sidebar-session .session-failure-badge {
   border-color: color-mix(in srgb, var(--cpui-danger) 34%, transparent);
   background: color-mix(in srgb, var(--cpui-danger) 10%, transparent);
   color: var(--cpui-danger);
 }
 
-.project-sidebar .sidebar-session .session-queue-badge {
+.project-sidebar-surface .sidebar-session .session-queue-badge {
   border-color: color-mix(in srgb, var(--cpui-ring) 34%, transparent);
   background: color-mix(in srgb, var(--cpui-ring) 10%, transparent);
   color: var(--cpui-ring);
 }
 
-.project-sidebar .sidebar-session .session-queue-badge.has-paused {
+.project-sidebar-surface .sidebar-session .session-queue-badge.has-paused {
   border-color: color-mix(in srgb, var(--cpui-warning) 38%, transparent);
   background: color-mix(in srgb, var(--cpui-warning) 10%, transparent);
   color: var(--cpui-warning);
 }
 
-.project-sidebar .sidebar-session .session-completed-badge {
+.project-sidebar-surface .sidebar-session .session-completed-badge {
   border-color: color-mix(in srgb, var(--cpui-success) 36%, transparent);
   background: color-mix(in srgb, var(--cpui-success) 10%, transparent);
   color: var(--cpui-success);
@@ -325,7 +325,7 @@
   .recent-sessions-surface .recent-row,
   .recent-sessions-surface .recent-row-icon,
   .recent-sessions-surface .recent-row > svg,
-  .project-sidebar .sidebar-session {
+  .project-sidebar-surface .sidebar-session {
     transition-duration: 0.01ms;
   }
 }
