@@ -278,12 +278,21 @@ CORE_DECLARATIONS = (
     (".composer-cpui-surface .composer-control-left", "min-width: 0;"),
     (".composer-cpui-surface .composer-control-right", "min-width: 0;"),
     (".composer-cpui-surface .composer-queue-mode", "margin: 0 6px 8px;"),
+    (".composer-cpui-surface .composer-queue-mode button", "min-height: 28px;"),
     (".composer-cpui-surface .composer-icon", "width: 30px;"),
     (".composer-cpui-surface .permission-button", "white-space: nowrap;"),
     (".composer-cpui-surface .composer-model", "max-width: 220px;"),
     (".composer-cpui-surface .composer-submit", "border-radius: var(--radius-full);"),
     (".composer-cpui-surface .composer-stop", "border: 1px solid var(--cpui-border);"),
     (".composer-cpui-surface.home-composer", "padding-top: 15px;"),
+)
+RESPONSIVE_DECLARATIONS = (
+    ("@media (max-width: 899px)", ".composer-cpui-surface .composer-model", "max-width: 135px;"),
+    ("@media (max-width: 699px)", ".composer-cpui-surface .composer-model", "max-width: 100px;"),
+    ("@media (max-width: 699px)", ".composer-cpui-surface .composer-model", "font-size: 10px;"),
+    ("@media (max-width: 699px)", ".composer-cpui-surface .composer-control-right", "gap: 0;"),
+    ("@media (max-width: 699px)", ".composer-cpui-surface .permission-button", "gap: 3px;"),
+    ("@media (max-width: 699px)", ".composer-cpui-surface .permission-button", "font-size: 10px;"),
 )
 CORE_COMPAT_RULES = (
     (r"^\s*\.composer-surface\s*\{", ".composer-surface"),
@@ -369,6 +378,9 @@ def core_geometry_problems(style: str, replica_css: str) -> list[str]:
     for pattern, label in CORE_COMPAT_RULES:
         if not re.search(pattern, without_comments(replica_css), re.M):
             problems.append(f"replica.css 核心兼容规则缺失：{label}")
+    for media, selector, declaration in RESPONSIVE_DECLARATIONS:
+        if not re.search(rf"{re.escape(media)}\s*\{{.*?{re.escape(selector)}\s*\{{[^}}]*{re.escape(declaration)}", style, re.S):
+            problems.append(f"响应式迁移声明缺失：{media} / {selector} / {declaration}")
     return problems
 
 def migration_problems(style: str, replica: str, menus: str, app: str) -> list[str]:

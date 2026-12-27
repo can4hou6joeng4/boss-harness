@@ -1,4 +1,6 @@
-## 0.2.0-rc.1596 - 2026-12-28
+## 0.2.0-rc.1597 - 2026-12-28
+
+- Composer 窄窗回退修正：恢复队列按钮 28px 最小高度，并在 899px / 699px 断点显式保留模型宽度、权限按钮字号与间距、右侧控制组间距，避免 scoped selector 覆盖既有移动端布局。守卫新增响应式声明检查。候选号不代表已发布。
 
 - Composer 核心几何作用域收口（沿 [Issue #5407](https://github.com/can4hou6joeng4/boss-harness/issues/5407)）：将根容器、textarea、controls、队列模式、权限 / 模型按钮及发送 / 停止按钮的等价几何迁入 `.composer-cpui-surface`，统一使用 CPUI tokens；保留 `replica.css` 兼容基座、设置字号覆盖、线程 / 登录布局回退、DOM、ARIA、队列、附件、技能、菜单和焦点契约。强化 `check_composer_surface_visual.py` 的核心声明完整性、兼容规则和删除 / 回流 mutation 检查。候选号不代表已发布。
  - 会话行视觉作用域收口（沿 [Issue #5161](https://github.com/can4hou6joeng4/boss-harness/issues/5161)）：将 `recent-sessions.css` 中会话行的 hover、selected、focus、状态点与六类徽标选择器从 `.project-sidebar` 前缀收口到 `.project-sidebar-surface`，同步 reduced-motion 守卫；保持 DOM、ARIA、状态机、焦点、`replica.css` 基础布局、`settings.css` compact density 与 `login-sidebar.css` 浏览器覆盖不变。
