@@ -248,6 +248,7 @@ Verify commit RPC failure semantics  scripts/check_commit_rpc_failure.py
 Verify usage mapping  scripts/check_usage_mapping.py
 Verify context job  scripts/check_context_job.py
 Verify tool timing  scripts/check_tool_timing.py
+Verify tool timing visual  scripts/check_tool_timing_visual.py
 Verify context read  scripts/check_context_read.py
 Verify queue mapping  scripts/check_queue_mapping.py
 Verify markdown blocks  scripts/check_markdown_blocks.py

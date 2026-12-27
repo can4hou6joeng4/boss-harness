@@ -1,4 +1,7 @@
-## 0.2.0-rc.1553 - 2026-12-27
+## 0.2.0-rc.1554 - 2026-12-27
+
+- ToolTiming CPUI 视觉切片（沿 [Issue #5239](https://github.com/can4hou6joeng4/boss-harness/issues/5239)）：将工具耗时摘要从 `app.css` 迁移到 `tool-timing.css` 的 `tool-timing-surface` scoped 规则，保留 `useLocalNow`、完成耗时优先级、运行中刷新、空文案隐藏和既有 `.tool-timing` class；新增 640px 换行、reduced-motion 与 visual guard，不改状态、IPC 或数据契约。候选号不代表已发布。
+- 验证：`check_tool_timing_visual.py`、`check_tool_timing.py`、`check_chat_blocks_visual.py`、`check_local_now.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`git diff --check`。
 
 - 资料库网格级联守卫收口（沿 [Issue #5310](https://github.com/can4hou6joeng4/boss-harness/issues/5310)）：扩展 `check_library_grid_visual.py`，确认 `workspace-pages.css` 与 `replica.css` 不再残留 `.library-grid`、`.library-file-preview` 或 `.library-source-list` 选择器，避免专属 CPUI 网格样式被全局规则覆盖；不改文件搜索、来源复制、详情弹窗、焦点或资料库状态契约。候选号不代表已发布。
 - 验证：`check_library_grid_visual.py`（16 项结构、38 项行为）、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`git diff --check`。
