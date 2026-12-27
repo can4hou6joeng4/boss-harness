@@ -1674,7 +1674,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_instructions_editor_visual.py`
 
-`scripts/check_workspace_instructions_editor_visual.py` 核对工作区常驻说明内联编辑器的独立 CPUI surface：根节点保留旧 `.context-panel-instructions-editor` 查询兼容性并追加 `.workspace-instructions-editor-surface` marker；样式仅作用于该 marker 与现有编辑器子类，保留正文读取、保存、dirty / saving、字节上限、错误播报和既有焦点回执，不改变 DOM、ARIA、IPC/RPC 或保存状态。守卫要求 CPUI tokens、640px 窄窗和 `0.01ms` reduced-motion，并拒绝未作用域 selector、外部资源、硬编码颜色、`!important`、危险 DOM 与运行时能力。
+`scripts/check_workspace_instructions_editor_visual.py` 核对工作区常驻说明内联编辑器的独立 CPUI surface：根节点保留旧 `.context-panel-instructions-editor` 查询兼容性并追加 `.workspace-instructions-editor-surface` marker；样式仅作用于该 marker 与现有编辑器子类，保留正文读取、保存、dirty / saving、字节上限、错误播报和既有焦点回执，不改变 DOM、ARIA、IPC/RPC 或保存状态。守卫共 20 项结构、13 项行为检查，要求 CPUI tokens、640px 窄窗和 `0.01ms` reduced-motion，并通过 CSS selector 解析锁定 `context-panel.css` 旧编辑器布局不回流、`context-panel-surface.css` 的 Portal 覆写与 `workspace-instructions.css` 的 direct-child 兼容规则；拒绝未作用域 selector、外部资源、硬编码颜色、`!important`、危险 DOM 与运行时能力。
 
 ### `check_workspace_skills_visual.py`
 

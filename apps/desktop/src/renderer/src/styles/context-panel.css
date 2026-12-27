@@ -12,14 +12,6 @@
 .context-panel .secondary-button, .context-panel .solid-button { min-height: 34px; padding: 6px 12px; font-size: 12px; flex: none; }
 .context-panel-note, .context-panel-source { color: var(--cpui-muted); margin: 8px 0; font-size: 12px; }
 .context-panel-instructions { overflow-wrap: anywhere; }
-.context-panel-instructions-editor { margin-top: 10px; padding: 12px; border: 1px solid var(--cpui-border); border-radius: 8px; }
-.context-panel-instructions-editor-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
-.context-panel-instructions-editor-head span { color: var(--cpui-muted); font-size: 12px; overflow-wrap: anywhere; }
-.context-panel-instructions-editor-field { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; color: var(--cpui-muted); font-size: 12px; }
-.context-panel-instructions-editor textarea { width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical; color: var(--cpui-foreground); border: 1px solid var(--cpui-border); border-radius: 6px; background: var(--btn-secondary-bg); padding: 8px 10px; font: inherit; font-size: 12px; line-height: 1.6; }
-.context-panel-instructions-editor textarea:focus-visible { outline: 2px solid var(--cpui-focus-ring-color); outline-offset: 2px; }
-.context-panel-instructions-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
-.context-panel-instructions-editor-actions > span { flex: 1; min-width: 140px; margin: 0; }
 .context-panel-instructions.issue { color: var(--cpui-warning); }
 .context-panel-budget { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .context-panel-budget strong { font-size: 24px; font-weight: 550; }
