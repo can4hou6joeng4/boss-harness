@@ -210,8 +210,7 @@ button.user-skill-chip { cursor: pointer; }
 .thread-composer-inner { width: 100%; max-width: var(--thread-content-max-width); }
 .with-summary .messages-container, .with-summary .thread-composer-wrapper { padding-right: 330px; }
 .with-summary .conversation-preview-badge { top: 12px; }
-.scroll-to-bottom-btn { bottom: 156px; left: calc((100% - 295px) / 2); background: var(--bg-window); width: 30px; height: 30px; z-index: 12; }
-.scroll-to-bottom-btn.has-unseen { color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 45%, var(--border-color)); }
+.scroll-to-bottom-btn { bottom: 156px; left: calc((100% - 295px) / 2); width: 30px; height: 30px; z-index: 12; }
 .scroll-to-bottom-count { position: absolute; top: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--accent-green); color: var(--bg-window); font-size: 9px; font-weight: 600; line-height: 15px; text-align: center; pointer-events: none; }
 .search-dialog { width: 620px; }
 .search-field { display: flex; gap: 10px; align-items: center; margin: 4px 20px 10px; padding: 11px 0; border-bottom: 1px solid var(--border-color); color: var(--text-faint); }

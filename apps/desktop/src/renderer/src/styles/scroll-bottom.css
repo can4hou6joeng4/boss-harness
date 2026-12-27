@@ -18,6 +18,7 @@
 
 .scroll-bottom-surface.scroll-to-bottom-btn.has-unseen {
   border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+  color: var(--cpui-accent);
 }
 
 .scroll-bottom-surface > .scroll-to-bottom-count {

@@ -9,6 +9,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/scroll-bottom.css"
+APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
+LOGIN_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/login-sidebar.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".scroll-bottom-surface"
 NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey magenta lime navy teal olive maroon silver rebeccapurple".split())
@@ -127,15 +130,51 @@ def assert_runtime_rejected(source: str, label: str) -> None:
     if not runtime_errors(source):
         raise ValueError(f"runtime mutation 未拒绝：{label}")
 
+LEGACY_SELECTORS = frozenset((
+    ".scroll-to-bottom-btn",
+    ".scroll-to-bottom-btn:hover",
+    ".scroll-to-bottom-btn:active",
+    ".scroll-to-bottom-btn.has-unseen",
+))
+LEGACY_THEME_PROPERTIES = frozenset((
+    "background",
+    "background-color",
+    "border",
+    "border-color",
+    "color",
+    "box-shadow",
+))
+
+def legacy_surface_errors(css: str) -> list[str]:
+    errors: list[str] = []
+    cleaned = strip_comments(css)
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", cleaned):
+        selectors = split_selectors(match.group(1).strip())
+        if not selectors or not any(selector in LEGACY_SELECTORS for selector in selectors):
+            continue
+        declarations = {
+            declaration.split(":", 1)[0].strip().lower()
+            for declaration in match.group(2).split(";")
+            if ":" in declaration
+        }
+        forbidden = declarations & LEGACY_THEME_PROPERTIES
+        if forbidden:
+            errors.append(f"旧 ScrollBottom 主题声明回流：{', '.join(selectors)}: {', '.join(sorted(forbidden))}")
+    return errors
+
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        app_style, replica_style, login_style = read(APP_STYLE), read(REPLICA_STYLE), read(LOGIN_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/scroll-bottom.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count("scroll-to-bottom-btn scroll-bottom-surface") == 2, "ScrollBottom marker 必须只出现在两个状态分支")
         structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-muted", "--cpui-foreground", "--cpui-accent", "--cpui-focus-ring-width", "--cpui-focus-ring-color")), "CSS 未使用完整 CPUI token")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
+        structures += expect(not legacy_surface_errors(app_style + "\n" + replica_style), "app.css/replica.css 不得保留 ScrollBottom 主题声明")
+        structures += expect(".with-browser .scroll-to-bottom-btn" in login_style, "必须保留 with-browser 定位变体")
+        structures += expect(".scroll-to-bottom-count" in replica_style and "pointer-events: none" in replica_style, "必须保留未读计数徽标几何")
         behaviors = 0
         behaviors += expect("{showScrollBottom && (" in component, "条件挂载缺失")
         behaviors += expect("unseenBelow > 0 ?" in component and "unseenBelowLabel" in component, "未读计数分支缺失")
@@ -151,7 +190,25 @@ def main() -> int:
         for mutation, label in (("fetch(\"https://example.test\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "ipcRenderer"), ("window.boss.request(\"x\")", "window bridge"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 1)", "setTimeout"), ("setInterval(() => {}, 1)", "setInterval"), ("postMessage(\"x\")", "postMessage"), ("element.innerHTML = value", "innerHTML"), ("root.querySelector(\".x\")", "querySelector"), ("document.createElement(\"div\")", "createElement"), ("new WebSocket(\"wss://example.test\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             assert_runtime_rejected(mutation, label)
             behaviors += 1
-        expect("check_scroll_bottom_visual.py" in docs, "技术文档缺少 ScrollBottom guard 说明")
+        expect("check_scroll_bottom_visual.py" in docs and "app.css" in docs and "replica.css" in docs, "技术文档缺少 ScrollBottom 跨文件级联说明")
+        legacy_mutations = (
+            (app_style + "\n.scroll-to-bottom-btn { background: var(--panel-bg); }", "app.css 背景回流"),
+            (app_style + "\n.scroll-to-bottom-btn { border: 1px solid var(--border-color); }", "app.css 边框回流"),
+            (app_style + "\n.scroll-to-bottom-btn { color: var(--text-main); }", "app.css 颜色回流"),
+            (app_style + "\n.scroll-to-bottom-btn { box-shadow: none; }", "app.css 投影回流"),
+            (app_style + "\n.scroll-to-bottom-btn:hover { color: var(--text-main); }", "app.css hover 颜色回流"),
+            (replica_style + "\n.scroll-to-bottom-btn.has-unseen { border-color: var(--accent-green); }", "replica.css 未读边框回流"),
+            (replica_style + "\n.scroll-to-bottom-btn.has-unseen { color: var(--accent-green); }", "replica.css 未读颜色回流"),
+            (replica_style + "\n.scroll-to-bottom-btn-extra { color: red; }", "相似 class 不应误报"),
+            (replica_style + "\n.foo, .scroll-to-bottom-btn { color: var(--text-main); }", "混合 selector 回流"),
+        )
+        for mutated, label in legacy_mutations:
+            detected = bool(legacy_surface_errors(mutated))
+            if label == "相似 class 不应误报":
+                expect(not detected, f"旧级联边界误报：{label}")
+            else:
+                expect(detected, f"旧级联变异未拒绝：{label}")
+            behaviors += 1
     except (OSError, ValueError) as error:
         print(f"ScrollBottom visual 检查失败：{error}", file=sys.stderr)
         return 1

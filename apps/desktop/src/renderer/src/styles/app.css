@@ -804,21 +804,14 @@ html, body, #root {
   width: 32px;
   height: 32px;
   border-radius: var(--radius-full);
-  background: var(--panel-bg);
-  border: 1px solid var(--border-color);
-  color: var(--text-muted);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
   transition: all var(--transition-fast);
   z-index: 25;
 }
 .scroll-to-bottom-btn:hover {
-  background: var(--panel-bg-hover);
-  color: var(--text-main);
-  border-color: rgba(255, 255, 255, 0.25);
   transform: translateY(-2px);
 }
 .scroll-to-bottom-btn:active {
