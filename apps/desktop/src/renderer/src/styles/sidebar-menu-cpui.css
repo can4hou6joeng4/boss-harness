@@ -1,0 +1,78 @@
+.project-sidebar-surface .sidebar-project-row {
+  display: flex;
+  align-items: center;
+}
+
+.project-sidebar-surface .sidebar-project-row .sidebar-folder {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.project-sidebar-surface .sidebar-project-row .sidebar-folder > span:nth-last-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-sidebar-surface .project-overflow {
+  width: 23px;
+  height: 23px;
+  margin-right: 3px;
+  opacity: 0;
+}
+
+.project-sidebar-surface .sidebar-project-row:hover .project-overflow {
+  opacity: 1;
+}
+
+.project-sidebar-surface .sidebar-project-row:focus-within .project-overflow {
+  opacity: 1;
+}
+
+.project-sidebar-surface .project-overflow[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.project-sidebar-surface .sidebar-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.project-sidebar-surface .sidebar-section-heading:focus-within .titlebar-btn {
+  opacity: 1;
+}
+
+.project-sidebar-surface .sidebar-section-heading .titlebar-btn[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.project-sidebar-surface .sidebar-session > .session-overflow {
+  flex: none;
+}
+
+.project-sidebar-surface .sidebar-feedback {
+  position: absolute;
+  z-index: 300;
+  font-size: 11px;
+}
+
+.ui-popover.ui-popover-portal.sidebar-context-menu {
+  min-width: 226px;
+  max-width: min(300px, calc(100vw - 20px));
+}
+
+.ui-popover.ui-popover-portal.sidebar-context-menu .menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-popover.ui-popover-portal.sidebar-context-menu > button > span:not(.menu-shortcut) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

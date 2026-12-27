@@ -1,4 +1,6 @@
-## 0.2.0-rc.1563 - 2026-12-27
+## 0.2.0-rc.1564 - 2026-12-27
+- ProjectSidebar portal 菜单旧级联清理（沿 [Issue #5373](https://github.com/can4hou6joeng4/boss-harness/issues/5373)）：将项目行补充几何、section actions、portal context menu 尺寸与文本截断、反馈定位基线迁入 scoped CPUI 样式，删除旧 `sidebar-menus.css`，新增 `check_sidebar_menu_visual.py` 并接入检查清单与技术参考；保留 Popover portal、菜单 ARIA、重命名 / 固定 / 隐藏 / 归档 / 移动 / 复制 / 删除、剪贴板、折叠状态、焦点回退与反馈播报，不新增 IPC、RPC、网络、存储或招聘平台操作。候选号不代表已发布。
+- 验证：`check_sidebar_menu_visual.py`（20 项结构、8 项行为）、ProjectSidebar / RecentSessions / Popover / 侧栏焦点、版本、文档链接、CI 脚本覆盖、CPUI token、motion preference 与 `git diff --check`。
 - Composer 附件与已选技能辅助区旧级联清理（沿 [Issue #5372](https://github.com/can4hou6joeng4/boss-harness/issues/5372)）：将附件列表/卡片、技能标签的布局、截断、按钮、禁用和焦点样式迁入 `.composer-cpui-surface` scoped CSS，删除 `replica.css` 与 `composer-menus.css` 中对应旧规则，并强化 `check_composer_surface_visual.py` 的跨文件迁移检查；保留附件读取、拖拽/粘贴、数量/大小限制、技能 stale/toggle、草稿、发送/停止焦点和 ARIA，不新增 IPC、RPC、网络、存储或招聘平台操作。候选号不代表已发布。
 - 验证：`check_composer_surface_visual.py`（61 项结构、46 项行为）、Composer 菜单与 dock notices、附件读取/添加/边界、技能标签、草稿、历史、焦点、停止任务焦点、版本、文档、CI 接线、CPUI token、motion preference、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 - 技能编辑表单旧级联清理（沿 [Issue #5371](https://github.com/can4hou6joeng4/boss-harness/issues/5371)）：将 textarea 尺寸、路径换行、提示间距、计数对齐、警告背景和错误文本布局迁入 `.skill-dialog-surface` scoped 样式，删除三处旧 `skill-editor.css` 导入与文件，并强化 SkillDialogs visual guard 的跨文件迁移检查；保留技能提交 / 删除 / 关闭、焦点、ARIA、错误脱敏、回执核对和 64 KiB 限制，不新增 IPC、RPC、网络、存储或外部平台操作。候选号不代表已发布。
