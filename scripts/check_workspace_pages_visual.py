@@ -10,32 +10,326 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
+SCOPE = ".workspace-pages-surface"
 
-ALLOWED_MEDIA = ("@media (max-width: 699px)", "@media (max-width: 1399px)", "@media (max-width: 899px)", "@media (prefers-reduced-motion: reduce)")
+ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (max-width: 1399px)", "@media (max-width: 899px)", "@media (prefers-reduced-motion: reduce)"))
 OLD_TOKENS = ("--text-", "--accent-", "--border-", "--panel-", "--btn-")
-FORBIDDEN_RUNTIME = re.compile(r"(?:fetch|setTimeout|setInterval|requestAnimationFrame|window\s*\.\s*boss|ipcRenderer|localStorage|document\s*\.\s*cookie|postMessage|dangerouslySetInnerHTML|innerHTML|eval|new\s+Function|XMLHttpRequest|WebSocket|EventSource)")
+FORBIDDEN_STYLE = ((re.compile(r"@import\b|@font-face\b|\burl\s*\(", re.I), "外部资源"), (re.compile(r"!\s*important\b", re.I), "important"))
+MOTION_PROPERTIES = frozenset(("transition", "transition-duration", "transition-delay", "animation", "animation-duration", "animation-delay"))
+ZERO_TIME = re.compile(r"(?<![\w.])0+(?:\.0+)?(?:ms|s)?(?![\w.])", re.I)
+FORBIDDEN_RUNTIME = (
+    (re.compile(r"\bfetch\s*\(", re.I), "网络请求"),
+    (re.compile(r"\b(?:ipcRenderer|ipc|rpc)\s*(?:\.|\?\.|\[\s*['\"])\s*(?:invoke|send|call)\b", re.I), "IPC/RPC 调用"),
+    (re.compile(r"\b(?:window|globalThis|self)\s*(?:\.|\?\.|\[\s*['\"])\s*(?:fetch|boss|require|ipcRenderer)\b", re.I), "窗口或网络能力"),
+    (re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b|\b(?:window|globalThis)\s*\[\s*['\"](?:localStorage|sessionStorage|indexedDB)['\"]\s*\]|\b(?:document|window|globalThis)\s*(?:\.|\?\.|\[\s*['\"])\s*cookie\b", re.I), "持久化存储"),
+    (re.compile(r"\b(?:setTimeout|setInterval|queueMicrotask|requestAnimationFrame|requestIdleCallback)\s*\(", re.I), "定时器或调度器"),
+    (re.compile(r"\bpostMessage\s*\(|\b(?:window|globalThis|self)\s*(?:\.|\?\.|\[\s*['\"])\s*postMessage\b", re.I), "跨窗口消息"),
+    (re.compile(r"\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b", re.I), "原始 HTML"),
+    (re.compile(r"\b(?:document|window|globalThis)\s*(?:\.|\?\.|\[\s*['\"])\s*(?:querySelector|querySelectorAll|createElement|createTextNode)\b", re.I), "动态 DOM"),
+    (re.compile(r"\b(?:WebSocket|EventSource|XMLHttpRequest)\s*(?:\(|\b)", re.I), "网络长连接"),
+    (re.compile(r"\b(?:eval|Function)\s*\(|\b(?:globalThis|window)\s*(?:\.|\?\.|\[\s*['\"])\s*(?:eval|Function)\b", re.I), "动态代码"),
+    (re.compile(r"\bimport\s*\(", re.I), "动态模块加载"),
+)
 
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def selectors(css: str) -> list[str]:
-    result: list[str] = []
-    for prelude in re.findall(r"(^|})\s*([^{}]+)\{", css):
-        value = prelude[1].strip()
-        if value.startswith("@"):
-            if value not in ALLOWED_MEDIA:
-                raise ValueError(f"at-rule 不在白名单: {value}")
-            continue
-        result.extend(part.strip() for part in value.split(","))
-    return result
-
-
 def expect(condition: bool, message: str, counts: list[int], behavior: bool = False) -> None:
     if not condition:
         raise ValueError(message)
     counts[1 if behavior else 0] += 1
+
+
+def strip_comments(css: str) -> str:
+    result: list[str] = []
+    index = 0
+    quote = ""
+    escaped = False
+    while index < len(css):
+        char = css[index]
+        following = css[index + 1] if index + 1 < len(css) else ""
+        if quote:
+            result.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in ("'", '"'):
+            quote = char
+            result.append(char)
+            index += 1
+        elif char == "/" and following == "*":
+            end = css.find("*/", index + 2)
+            if end < 0:
+                raise ValueError("CSS 注释未闭合")
+            result.append(" ")
+            index = end + 2
+        else:
+            result.append(char)
+            index += 1
+    if quote:
+        raise ValueError("CSS 字符串未闭合")
+    return "".join(result)
+
+
+def split_selectors(prelude: str) -> list[str]:
+    selectors: list[str] = []
+    buffer: list[str] = []
+    stack: list[str] = []
+    quote = ""
+    escaped = False
+    pairs = {")": "(", "]": "["}
+    for char in prelude:
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char in ("(", "["):
+            stack.append(char)
+        elif char in pairs:
+            if not stack or stack.pop() != pairs[char]:
+                raise ValueError("CSS selector 括号不匹配")
+        if char == "," and not stack and not quote:
+            selectors.append("".join(buffer).strip())
+            buffer = []
+        else:
+            buffer.append(char)
+    if stack or quote or escaped:
+        raise ValueError("CSS selector 括号不匹配")
+    selectors.append("".join(buffer).strip())
+    return selectors
+
+
+def matching_brace(text: str, opening: int, end: int) -> int:
+    depth = 1
+    quote = ""
+    escaped = False
+    for index in range(opening + 1, end):
+        char = text[index]
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+
+def find_opening(text: str, start: int, end: int) -> int:
+    quote = ""
+    escaped = False
+    for index in range(start, end):
+        char = text[index]
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "{":
+            return index
+        elif char == "}":
+            raise ValueError("CSS 花括号不匹配")
+    return -1
+
+
+def selector_error(selector: str) -> str | None:
+    if not selector:
+        return "空 selector"
+    if "*" in selector or "\\" in selector:
+        return "selector 含有禁止的通配或转义"
+    if not selector.startswith(SCOPE):
+        return "selector 越界"
+    if len(selector) > len(SCOPE) and selector[len(SCOPE)] not in " .:#>[+~":
+        return "selector 越界"
+    return None
+
+
+def parse_rules(css: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    cleaned = strip_comments(css)
+    result: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def walk(start: int, end: int, contexts: tuple[str, ...]) -> None:
+        cursor = start
+        while cursor < end:
+            while cursor < end and (cleaned[cursor].isspace() or cleaned[cursor] == ";"):
+                cursor += 1
+            if cursor >= end:
+                return
+            opening = find_opening(cleaned, cursor, end)
+            if opening < 0:
+                if cleaned[cursor:end].strip():
+                    raise ValueError("CSS 声明块缺少花括号")
+                return
+            prelude = cleaned[cursor:opening].strip()
+            closing = matching_brace(cleaned, opening, end)
+            if closing < 0:
+                raise ValueError("CSS 花括号不匹配")
+            body = cleaned[opening + 1:closing]
+            if prelude.startswith("@"):
+                normalized = re.sub(r"\s+", " ", prelude)
+                if normalized not in ALLOWED_MEDIA:
+                    raise ValueError(f"不允许的 at-rule：{prelude}")
+                if contexts:
+                    raise ValueError(f"不允许嵌套媒体查询：{prelude}")
+                walk(opening + 1, closing, contexts + (normalized,))
+            else:
+                selectors = split_selectors(prelude)
+                failures = [selector_error(selector) for selector in selectors]
+                if not selectors or any(failures):
+                    reason = next((failure for failure in failures if failure), "缺少 selector")
+                    raise ValueError(f"{reason}：{prelude}")
+                if "{" in body or "}" in body:
+                    raise ValueError(f"不允许嵌套 CSS 规则：{prelude}")
+                result.append((prelude, body, contexts))
+            cursor = closing + 1
+
+    walk(0, len(cleaned), ())
+    return result
+
+
+def selectors(css: str) -> list[str]:
+    result: list[str] = []
+    for prelude, _, _ in parse_rules(css):
+        result.extend(split_selectors(prelude))
+    return result
+
+
+def declarations(body: str) -> list[tuple[str, str]]:
+    result: list[tuple[str, str]] = []
+    chunks: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    quote = ""
+    escaped = False
+    for char in body:
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == ";" and depth == 0 and not quote:
+            chunks.append("".join(buffer))
+            buffer = []
+        else:
+            buffer.append(char)
+    chunks.append("".join(buffer))
+    for chunk in chunks:
+        if ":" not in chunk:
+            continue
+        name, value = chunk.split(":", 1)
+        result.append((name.strip().lower(), value.strip()))
+    return result
+
+
+def strip_functions(value: str) -> str:
+    previous = None
+    current = value
+    while current != previous:
+        previous = current
+        current = re.sub(r"\([^()]*\)", " ", current)
+    return current
+
+
+def motion_errors(parsed: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
+    errors: list[str] = []
+    for prelude, body, _ in parsed:
+        for property_name, value in declarations(body):
+            if property_name not in MOTION_PROPERTIES:
+                continue
+            if re.search(r"\bnone\b", value, re.I) or ZERO_TIME.search(strip_functions(value)):
+                errors.append(f"{prelude} 使用无效的动效时长或 none")
+    return errors
+
+
+def style_errors(css: str) -> list[str]:
+    try:
+        cleaned = strip_comments(css)
+    except ValueError as error:
+        return [str(error)]
+    errors = [category for pattern, category in FORBIDDEN_STYLE if pattern.search(cleaned)]
+    try:
+        parsed = parse_rules(cleaned)
+    except ValueError as error:
+        errors.append(str(error))
+        return errors
+    if not parsed:
+        errors.append("缺少样式规则")
+    errors.extend(motion_errors(parsed))
+    return errors
+
+
+def runtime_diagnostics(source: str) -> list[str]:
+    cleaned: list[str] = []
+    index = 0
+    quote = ""
+    escaped = False
+    while index < len(source):
+        char = source[index]
+        following = source[index + 1] if index + 1 < len(source) else ""
+        if quote:
+            cleaned.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in ("'", '"', chr(96)):
+            quote = char
+            cleaned.append(char)
+            index += 1
+        elif char == "/" and following == "/":
+            index += 2
+            while index < len(source) and source[index] != "\n":
+                index += 1
+        elif char == "/" and following == "*":
+            end = source.find("*/", index + 2)
+            index = len(source) if end < 0 else end + 2
+        else:
+            cleaned.append(char)
+            index += 1
+    text = "".join(cleaned)
+    return [category for pattern, category in FORBIDDEN_RUNTIME if pattern.search(text)]
+
+
+def expect_diagnostic(css: str, expected: str, label: str) -> None:
+    diagnostics = style_errors(css)
+    if not any(expected in diagnostic for diagnostic in diagnostics):
+        raise ValueError(f"mutation 未触发目标守卫：{label}；诊断={diagnostics}")
 
 
 def main() -> int:
@@ -48,9 +342,9 @@ def main() -> int:
     expect(workspace.count("className=\"workspace-page workspace-pages-surface recent-sessions-surface\"") == 1, "最近页 marker 契约缺失", counts)
     expect(workspace.count("className=\"workspace-page workspace-pages-surface\"") == 2, "资料库与技能页 marker 契约缺失", counts)
     expect(all(fragment in workspace for fragment in ("query", "libraryQuery", "recentsSearch", "librarySearch", "clearRecentsFilter", "clearLibraryFilter", "syncLibraryVisit", "withLibraryFile", "useClipboardCopy", "data-recents-empty", "data-library-empty", "file-detail-surface", "onInstructionsDirty", "onInstructionsSaving", "onRefreshSkills", "onRefreshTools")), "WorkspacePages 行为契约缺失", counts)
-    parsed = selectors(style)
+    parsed = parse_rules(style)
     expect(len(parsed) >= 20, "共享壳层视觉规则不足", counts)
-    expect(all(selector.startswith(".workspace-pages-surface") and "*" not in selector for selector in parsed), "样式存在越界或通配选择器", counts, True)
+    expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)), counts, True)
     expect(all(token in style for token in ("--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-space-")), "CPUI 令牌不完整", counts)
     expect("@media (max-width: 699px)" in style and "@media (prefers-reduced-motion: reduce)" in style and "transition-duration: 0.01ms" in style, "窄窗或 reduced-motion 契约缺失", counts)
     expect(".workspace-page" not in replica, "replica.css 仍残留壳层根规则", counts, True)
@@ -58,7 +352,43 @@ def main() -> int:
     expect(not any(token in style for token in OLD_TOKENS), "新壳层样式残留旧主题变量", counts, True)
     expect(not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|hsl)a?\s*\(", style), "新壳层样式包含硬编码颜色", counts, True)
     expect(".workspace-pages-surface.workspace-page:focus-visible" not in style, "不得改变页面根焦点模型", counts, True)
-    expect(not FORBIDDEN_RUNTIME.search(workspace), "WorkspacePages 引入危险运行时", counts, True)
+    expect(not runtime_diagnostics(workspace), "WorkspacePages 引入危险运行时", counts, True)
+
+    baseline = f"{SCOPE}.workspace-page {{ color: var(--cpui-foreground); transition: opacity var(--cpui-motion-fast); }}\n@media (prefers-reduced-motion: reduce) {{ {SCOPE}.workspace-page {{ transition-duration: 0.01ms; }} }}"
+    expect(not style_errors(baseline), "mutation baseline 必须是合法样式", counts, True)
+    for injected, category, label in (
+        (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "selector 越界", "marker prefix evil"),
+        (f"@media (max-width: 699px) {{ body {{ color: var(--cpui-muted); }} }}", "selector 越界", "media escape"),
+        (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "selector 越界", "comma escape"),
+        (f"@media (max-width: 699px) {{ @media (max-width: 899px) {{ {SCOPE} {{ color: var(--cpui-muted); }} }} }}", "不允许嵌套媒体查询", "nested media"),
+        ("@import url(https://example.test/a.css);", "外部资源", "import"),
+        (f"@font-face {{ font-family: Evil; src: url(https://example.test/a.woff2); }}", "外部资源", "font-face"),
+        (f"{SCOPE} {{ color: var(--cpui-muted) ! IMPORTANT; }}", "important", "important"),
+        (f"{SCOPE} {{ background: URL(https://example.test/a.png); }}", "外部资源", "url"),
+        (f"{SCOPE} {{ transition: opacity 0s ease; }}", "无效的动效时长", "transition 0s"),
+        (f"{SCOPE} {{ animation: pulse 0ms linear; }}", "无效的动效时长", "animation 0ms"),
+        (f"{SCOPE} {{ animation: none; }}", "无效的动效时长", "animation none"),
+    ):
+        expect_diagnostic(baseline + "\n" + injected, category, label)
+        counts[1] += 1
+
+    for mutation, category in (
+        ("fetch(\"https://example.test\")", "网络请求"),
+        ("globalThis['fetch'](\"https://example.test\")", "窗口或网络能力"),
+        ("window['boss'].request(\"x\")", "窗口或网络能力"),
+        ("ipcRenderer['invoke'](\"x\")", "IPC/RPC 调用"),
+        ("localStorage.setItem(\"x\", \"y\")", "持久化存储"),
+        ("document['cookie'] = \"x=y\"", "持久化存储"),
+        ("setTimeout(() => {}, 1)", "定时器或调度器"),
+        ("window['postMessage'](\"x\")", "跨窗口消息"),
+        ("element.innerHTML = value", "原始 HTML"),
+        ("document['querySelector'](\"x\")", "动态 DOM"),
+        ("new WebSocket(\"wss://example.test\")", "网络长连接"),
+        ("Function(\"return 1\")", "动态代码"),
+        ("import(\"./module.js\")", "动态模块加载"),
+    ):
+        expect(category in runtime_diagnostics(workspace + "\n" + mutation), f"runtime mutation 未触发目标守卫：{category}", counts, True)
+
     print(f"Workspace shared shell visual: {counts[0]} structural checks, {counts[1]} behavior checks passed")
     return 0
 
@@ -66,5 +396,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         raise SystemExit(str(error))
