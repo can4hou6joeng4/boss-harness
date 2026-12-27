@@ -44,14 +44,27 @@ NAMED_COLORS = frozenset((
     "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
     "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split())
 ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
-GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{(])", re.I)
+GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{()])", re.I)
+UNSAFE_PSEUDO_GLOBAL = re.compile(r":(?:is|where|has)\([^)]*\b(?:html|body|head|script|style|iframe|object|embed)\b", re.I)
+ATTRIBUTE_SELECTOR = re.compile(r"\[\s*([A-Za-z_][A-Za-z0-9_-]*)\b[^]]*\]")
+ALLOWED_ATTRIBUTES = frozenset(("aria-expanded",))
+CSS_BASELINE = """
+.recent-sessions-surface .recent-row { color: var(--cpui-foreground); transition: background var(--cpui-motion-fast); }
+.project-sidebar .sidebar-session { color: var(--cpui-foreground); transition: background var(--cpui-motion-fast); }
+@media (prefers-reduced-motion: reduce) {
+  .recent-sessions-surface .recent-row, .project-sidebar .sidebar-session { transition-duration: 0.01ms; }
+}
+"""
 FORBIDDEN_RUNTIME = (
     re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestIdleCallback|requestAnimationFrame)\s*\(", re.I),
-    re.compile(r"(?:window\s*\.\s*(?:boss|require)|ipcRenderer|localStorage|sessionStorage|document\s*\.\s*cookie|postMessage)", re.I),
+    re.compile(r"(?:window\s*\.\s*(?:boss|require)|window\s*\[\s*['\"](?:boss|require)['\"]\s*\]|globalThis\s*\[\s*['\"](?:boss|require)['\"]\s*\]|ipcRenderer|localStorage|sessionStorage|document\s*\.\s*cookie|postMessage)", re.I),
     re.compile(r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", re.I),
     re.compile(r"(?:querySelector(?:All)?|createElement)\s*\(", re.I),
     re.compile(r"\b(?:XMLHttpRequest|WebSocket|EventSource)\b", re.I),
     re.compile(r"\b(?:eval|new\s+Function|import)\s*\(", re.I),
+    re.compile(r"\b(?:require|globalThis\s*\[\s*['\"](?:setTimeout|setInterval|queueMicrotask)['\"]\s*\])\s*\(", re.I),
+    re.compile(r"navigator\s*\.\s*clipboard|document\s*\.\s*getElementById\s*\(|\bDOMParser\s*\(", re.I),
+    re.compile(r"(?:globalThis|window)\s*\[\s*['\"](?:setTimeout|setInterval|requestAnimationFrame)['\"]\s*\]\s*\(", re.I),
 )
 
 
@@ -82,6 +95,15 @@ def split_selectors(prelude: str) -> list[str]:
             buffer.append(char)
     selectors.append("".join(buffer).strip())
     return selectors
+
+
+def selector_is_scoped(selector: str) -> bool:
+    selector = selector.strip()
+    if not any(pattern.match(selector) for pattern in SCOPE_PATTERNS):
+        return False
+    if "*" in selector or GLOBAL_ELEMENT.search(selector) or UNSAFE_PSEUDO_GLOBAL.search(selector):
+        return False
+    return all(attribute in ALLOWED_ATTRIBUTES for attribute in ATTRIBUTE_SELECTOR.findall(selector))
 
 
 def rules(css: str, media_depth: int = 0, contexts: tuple[str, ...] = ()) -> list[tuple[str, str, tuple[str, ...]]]:
@@ -115,12 +137,7 @@ def rules(css: str, media_depth: int = 0, contexts: tuple[str, ...] = ()) -> lis
                 result.extend(rules(body, media_depth + 1, contexts + (prelude,)))
             else:
                 selectors = split_selectors(prelude)
-                if not selectors or any(
-                    not any(pattern.match(selector) for pattern in SCOPE_PATTERNS)
-                    or "*" in selector
-                    or GLOBAL_ELEMENT.search(selector)
-                    for selector in selectors
-                ):
+                if not selectors or any(not selector_is_scoped(selector) for selector in selectors):
                     raise ValueError(f"selector 未限定在 CPUI surface: {prelude}")
                 if "{" in body or "}" in body:
                     raise ValueError(f"不允许嵌套 CSS: {prelude}")
@@ -233,6 +250,7 @@ def main() -> int:
         structures += expect(all(token in cleaned for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-ring", "--cpui-danger", "--cpui-warning", "--cpui-success", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI 令牌不完整")
         structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
         behaviors = 0
+        behaviors += expect(rejection_reason(CSS_BASELINE) is None, "合法 CSS 基线不得先触发拒绝原因")
         behaviors += expect(not motion_errors(parsed), "动效规则未完整限定 reduced-motion：" + str(motion_errors(parsed)))
         behaviors += expect(not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN), "样式包含禁止内容")
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
@@ -257,6 +275,14 @@ def main() -> int:
             ("new WebSocket(\"wss://example.test\")", "WebSocket", 4),
             ("new EventSource(\"https://example.test\")", "EventSource", 4),
             ("new Function(\"return 1\")", "Function constructor", 5),
+            ("require(\"fs\")", "bare require", 6),
+            ("navigator.clipboard.writeText(\"x\")", "clipboard", 7),
+            ("document.getElementById(\"x\")", "DOM id query", 7),
+            ("globalThis[\"setTimeout\"](() => {}, 1)", "bracket timer", 8),
+            ("window[\"require\"](\"fs\")", "bracket require", 1),
+            ("globalThis[\"queueMicrotask\"](() => {})", "bracket microtask", 6),
+            ("window[\"boss\"](\"x\")", "bracket bridge", 1),
+            ("new DOMParser()", "DOM parser", 7),
         )
         for mutation, label, pattern_index in runtime_mutations:
             assert_runtime_rejected(workspace_component, mutation, label, pattern_index)
@@ -271,6 +297,10 @@ def main() -> int:
             (f"@media (max-width: 699px) {{ @media (prefers-reduced-motion: reduce) {{ {RECENTS_SCOPE} {{ color: var(--cpui-muted); }} }} }}", "嵌套媒体查询", "不允许嵌套媒体查询"),
             (f"{RECENTS_SCOPE} body {{ color: var(--cpui-muted); }}", "body 宽泛后代", "selector 未限定"),
             (f"{RECENTS_SCOPE} script {{ color: var(--cpui-muted); }}", "script 宽泛后代", "selector 未限定"),
+            (f"{RECENTS_SCOPE} :is(body) {{ color: var(--cpui-muted); }}", "is 全局元素", "selector 未限定"),
+            (f"{RECENTS_SCOPE} :where(script) {{ color: var(--cpui-muted); }}", "where 全局元素", "selector 未限定"),
+            (f"{RECENTS_SCOPE} :has(body) {{ color: var(--cpui-muted); }}", "has 全局元素", "selector 未限定"),
+            (f"{RECENTS_SCOPE} [data-x] {{ color: var(--cpui-muted); }}", "未登记属性选择器", "selector 未限定"),
             (f"{RECENTS_SCOPE} > body {{ color: var(--cpui-muted); }}", "body 直接后代", "selector 未限定"),
             (f"{RECENTS_SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代", "selector 未限定"),
             (f"{RECENTS_SCOPE} {{ & body {{ color: var(--cpui-muted); }} }}", "嵌套 CSS", "不允许嵌套 CSS"),
@@ -290,13 +320,13 @@ def main() -> int:
             (f"@media (prefers-reduced-motion: reduce) {{ {RECENTS_SCOPE} {{ transition: color 1s; }} }}", "nonzero reduced motion", "reduced-motion 缺少 0.01ms duration"),
         )
         for mutation, label, expected in css_mutations:
-            assert_rejected(style, mutation, label, expected)
+            assert_rejected(CSS_BASELINE, mutation, label, expected)
             behaviors += 1
         for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("rebeccapurple", "命名颜色"), ("fuchsia", "扩展命名颜色")):
             mutation = f"{RECENTS_SCOPE} {{ color: {value}; }}"
-            assert_rejected(style, mutation, label, "样式硬编码颜色")
+            assert_rejected(CSS_BASELINE, mutation, label, "样式硬编码颜色")
             behaviors += 1
-        assert_rejected(style, f"{RECENTS_SCOPE} {{ color: r\\65 d; }}", "CSS identifier escape", "不允许 CSS escape")
+        assert_rejected(CSS_BASELINE, f"{RECENTS_SCOPE} {{ color: r\\65 d; }}", "CSS identifier escape", "不允许 CSS escape")
         behaviors += 1
         return_code = 0
     except (OSError, ValueError) as error:

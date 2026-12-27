@@ -1731,7 +1731,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_project_sidebar_visual.py`
 
-`scripts/check_project_sidebar_visual.py` 核对项目侧栏壳层的 CPUI 视觉作用域：保留 `<aside>` 的 ARIA、折叠状态、品牌与头部动作、新聊天、分组 / 文件夹 / 项目行、最近入口、底部链接、反馈通知、Popover、菜单回调和焦点回执；会话行继续由既有 recent sessions surface 管理，不在本守卫中重复覆盖。样式限定在 `.project-sidebar-surface`，使用 CPUI background、surface、foreground、muted、border、ring、focus 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion；反向检查拒绝未作用域选择器、会话行选择器、标准命名颜色、CSS 转义、外部资源、`!important`、`transition: none` 及新增 runtime 能力；检查整个组件含 hooks / handlers，并包含新增运行时能力变异。共 8 项结构、44 项行为。
+`scripts/check_project_sidebar_visual.py` 核对项目侧栏壳层的 CPUI 视觉作用域：保留 `<aside>` 的 ARIA、折叠状态、品牌与头部动作、新聊天、分组 / 文件夹 / 项目行、最近入口、底部链接、反馈通知、Popover、菜单回调和焦点回执；会话行继续由既有 recent sessions surface 管理，不在本守卫中重复覆盖。样式限定在 `.project-sidebar-surface`，使用 CPUI background、surface、foreground、muted、border、ring、focus 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion；反向检查拒绝未作用域选择器、会话行选择器、标准命名颜色、CSS 转义、外部资源、`!important`、`transition: none` 及新增 runtime 能力；检查整个组件含 hooks / handlers，并包含 bracket global、DOMParser、危险 `:is/:where/:has` 与未登记属性选择器变异。共 8 项结构、56 项行为。
 
 ### `check_project_sidebar_badge_visual.py`
 
@@ -1783,7 +1783,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_recent_sessions_visual.py`
 
-`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`。共 17 项结构、51 项行为。
+`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`；允许生产环境登记的 `aria-expanded` 与 `:is()`，拒绝危险全局伪类参数、未登记属性和 bracket global。共 17 项结构、64 项行为。
 
 ### `check_titlebar_visual.py`
 

@@ -41,7 +41,17 @@ NAMED_COLORS = frozenset((
     "sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan "
     "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen").split())
 ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)"))
-GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{(])", re.I)
+GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|iframe|object|embed)(?=$|[\s.:#\[{()])", re.I)
+UNSAFE_PSEUDO_GLOBAL = re.compile(r":(?:is|where|has)\([^)]*\b(?:html|body|head|script|style|iframe|object|embed)\b", re.I)
+ATTRIBUTE_SELECTOR = re.compile(r"\[\s*([A-Za-z_][A-Za-z0-9_-]*)\b[^]]*\]")
+ALLOWED_ATTRIBUTES = frozenset(("aria-expanded",))
+CSS_BASELINE = """
+.project-sidebar-surface { color: var(--cpui-foreground); transition: background var(--cpui-motion-fast); }
+.project-sidebar-surface .sidebar-folder { color: var(--cpui-foreground); }
+@media (prefers-reduced-motion: reduce) {
+  .project-sidebar-surface { transition-duration: 0.01ms; }
+}
+"""
 FORBIDDEN_RUNTIME = (
     re.compile(r"\b(?:fetch|XMLHttpRequest|WebSocket|EventSource)\b", re.I),
     re.compile(r"\b(?:window\s*\.\s*boss|window\s*\.\s*require|ipcRenderer|require|(?:ipc|rpc)\s*\.\s*(?:invoke|send|call))\b", re.I),
@@ -51,8 +61,10 @@ FORBIDDEN_RUNTIME = (
     re.compile(r"\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)\b", re.I),
     re.compile(r"\b(?:querySelector(?:All)?(?:\s*<[^>]+>)?|createElement)\s*\(", re.I),
     re.compile(r"\b(?:eval|Function)\s*\(|\bimport\s*\(", re.I),
+    re.compile(r"navigator\s*\.\s*clipboard|document\s*\.\s*getElementById\s*\(|\bDOMParser\s*\(", re.I),
+    re.compile(r"(?:globalThis|window)\s*\[\s*['\"](?:setTimeout|setInterval|requestAnimationFrame|queueMicrotask|boss|require)['\"]\s*\]\s*\(", re.I),
 )
-ALLOWED_RUNTIME_COUNTS = (0, 0, 2, 3, 0, 0, 5, 0)
+ALLOWED_RUNTIME_COUNTS = (0, 0, 2, 3, 0, 0, 5, 0, 1, 0)
 
 
 def read(path: Path) -> str:
@@ -88,7 +100,11 @@ def selector_is_scoped(selector: str) -> bool:
     selector = selector.strip()
     if "*" in selector or GLOBAL_ELEMENT.search(selector) or not selector.startswith(SCOPE):
         return False
-    return len(selector) == len(SCOPE) or selector[len(SCOPE)] in " .:#[]>+~"
+    if UNSAFE_PSEUDO_GLOBAL.search(selector):
+        return False
+    if not (len(selector) == len(SCOPE) or selector[len(SCOPE)] in " .:#[]>+~"):
+        return False
+    return all(attribute in ALLOWED_ATTRIBUTES for attribute in ATTRIBUTE_SELECTOR.findall(selector))
 
 
 def rules(css: str, media_depth: int = 0) -> list[tuple[str, str]]:
@@ -199,6 +215,7 @@ def main() -> int:
         structures += expect(all(token in cleaned for token in ("--cpui-background", "--cpui-foreground", "--cpui-surface", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-motion-normal")), "CPUI 令牌不完整")
         structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
         behaviors = 0
+        behaviors += expect(rejection_reason(CSS_BASELINE) is None, "合法 CSS 基线不得先触发拒绝原因")
         behaviors += expect(not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN), "样式包含禁止内容")
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0003")), "样式残留旧令牌或硬编码阴影")
@@ -222,6 +239,13 @@ def main() -> int:
             ("new Function(\"return 1\")", "dynamic Function", 7),
             ("import(\"x\")", "dynamic import", 7),
             ("eval(\"x\")", "dynamic code", 7),
+            ("navigator.clipboard.writeText(\"x\")", "clipboard", 8),
+            ("document.getElementById(\"x\")", "DOM id query", 8),
+            ("globalThis[\"setTimeout\"](() => {}, 1)", "bracket timer", 9),
+            ("window[\"boss\"](\"x\")", "bracket bridge", 9),
+            ("window[\"require\"](\"fs\")", "bracket require", 9),
+            ("new DOMParser()", "DOM parser", 8),
+            ("globalThis[\"queueMicrotask\"](() => {})", "bracket microtask", 9),
         )
         for mutation, label, pattern_index in runtime_mutations:
             assert_runtime_rejected(sidebar_component, mutation, label, pattern_index)
@@ -230,6 +254,10 @@ def main() -> int:
             (f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号越界 selector", "selector 未限定"),
             (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "类名前缀越界 selector", "selector 未限定"),
             ("@media (max-width: 699px) { body { color: var(--cpui-muted); } }", "媒体内越界 selector", "selector 未限定"),
+            (".project-sidebar-surface :is(body) { color: var(--cpui-muted); }", "is 全局元素", "selector 未限定"),
+            (".project-sidebar-surface :where(script) { color: var(--cpui-muted); }", "where 全局元素", "selector 未限定"),
+            (".project-sidebar-surface :has(body) { color: var(--cpui-muted); }", "has 全局元素", "selector 未限定"),
+            (".project-sidebar-surface [data-x] { color: var(--cpui-muted); }", "未登记属性选择器", "selector 未限定"),
             ("@media (min-width: 1px) { .project-sidebar-surface { color: var(--cpui-muted); } }", "未允许的最小宽度媒体查询", "at-rule 不在白名单"),
             ("@media (orientation: portrait) { .project-sidebar-surface { color: var(--cpui-muted); } }", "未允许的方向媒体查询", "at-rule 不在白名单"),
             (f"@media (max-width: 699px) {{ @media (prefers-reduced-motion: reduce) {{ {SCOPE} {{ color: var(--cpui-muted); }} }} }}", "嵌套媒体查询", "不允许嵌套媒体查询"),
@@ -249,10 +277,10 @@ def main() -> int:
             (f"{SCOPE} {{ transition: opacity 0.0s ease; }}", "transition shorthand 0.0s", "样式包含禁止内容"),
         )
         for mutation, label, expected in css_mutations:
-            assert_rejected(style, mutation, label, expected)
+            assert_rejected(CSS_BASELINE, mutation, label, expected)
             behaviors += 1
         for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("rebeccapurple", "命名颜色"), ("fuchsia", "扩展命名颜色")):
-            assert_rejected(style, f"{SCOPE} {{ color: {value}; }}", label, "样式硬编码颜色")
+            assert_rejected(CSS_BASELINE, f"{SCOPE} {{ color: {value}; }}", label, "样式硬编码颜色")
             behaviors += 1
     except (OSError, ValueError) as error:
         print(f"Project sidebar visual 检查失败：{error}", file=sys.stderr)
