@@ -1,0 +1,100 @@
+.ui-popover.rail-explore-menu.rail-explore-menu-surface[data-popover] {
+  width: 248px;
+  max-width: calc(100vw - var(--cpui-space-5));
+  padding: var(--cpui-space-1);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+
+.rail-explore-menu-surface .menu-label {
+  padding: var(--cpui-space-2) var(--cpui-space-2) var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.rail-explore-menu-surface .explore-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  border-radius: var(--radius-md);
+}
+
+.rail-explore-menu-surface .explore-menu-row:hover {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.rail-explore-menu-surface .explore-menu-row:focus-within {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+}
+
+.rail-explore-menu-surface .explore-menu-row > button {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  min-width: 0;
+  min-height: var(--cpui-control-height-md);
+  padding: var(--cpui-space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.rail-explore-menu-surface .explore-menu-row > button:first-child {
+  flex: 1;
+}
+
+.rail-explore-menu-surface .explore-menu-row > button:first-child > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.rail-explore-menu-surface .explore-menu-row > button:hover {
+  color: var(--cpui-foreground);
+}
+
+.rail-explore-menu-surface .explore-menu-row > button:focus-visible {
+  color: var(--cpui-foreground);
+}
+
+.rail-explore-menu-surface .explore-menu-row > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
+}
+
+.rail-explore-menu-surface .explore-menu-row .explore-pin {
+  flex: none;
+  margin-right: var(--cpui-space-1);
+  padding: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  opacity: 0;
+}
+
+.rail-explore-menu-surface .explore-menu-row:hover .explore-pin {
+  opacity: 1;
+}
+
+.rail-explore-menu-surface .explore-menu-row:focus-within .explore-pin {
+  opacity: 1;
+}
+
+.rail-explore-menu-surface .explore-menu-row .explore-pin.is-pinned {
+  opacity: 1;
+}
+
+.rail-explore-menu-surface .explore-menu-row .explore-pin.is-pinned {
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-explore-menu-surface .explore-menu-row > button {
+    transition-duration: 0.01ms;
+  }
+}

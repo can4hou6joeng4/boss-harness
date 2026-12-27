@@ -6,6 +6,7 @@ import type { SettingsSection } from "../components/SettingsDialog";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import "../styles/navigation-menus.css";
+import "../styles/navigation-explore-menu.css";
 import "../styles/profile-menu.css";
 import "../styles/navigation-rail.css";
 
@@ -221,7 +222,7 @@ export function NavigationRail(props: Props) {
             exploreMode.current = "keyboard"; suppressHover.current = true;
             setExploreFocus(event.key === "ArrowUp" ? "last" : "first"); setMenu("explore");
           }} aria-label="更多导航" aria-haspopup="menu" aria-expanded={menu === "explore"} title="更多"><IconMore size={20} /></button>
-          <Popover open={menu === "explore"} onClose={closeExplore} side="right" label="探索" className="rail-explore-menu" initialFocus={exploreFocus} contentRef={setExploreRef}
+          <Popover open={menu === "explore"} onClose={closeExplore} side="right" label="探索" className="rail-explore-menu rail-explore-menu-surface" initialFocus={exploreFocus} contentRef={setExploreRef}
             onPointerEnter={event => { if (event.pointerType === "mouse") clearHoverTimers(); }} onPointerLeave={event => leaveExplore(event, "trigger")}>
             <div className="menu-label">探索</div>
             {ITEMS.map(item => <div className="explore-menu-row" data-menu-row key={item.id} onPointerMove={event => {

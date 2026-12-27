@@ -382,6 +382,7 @@ Verify CPUI tokens  scripts/check_cpui_tokens.py
 Verify connected tools visual  scripts/check_connected_tools_visual.py
 Verify NavigationRail visual contract  scripts/check_navigation_rail_visual.py
 Verify Profile menu visual contract  scripts/check_profile_menu_visual.py
+Verify Navigation Explore menu visual contract  scripts/check_navigation_explore_menu_visual.py
 Verify ErrorBoundary visual contract  scripts/check_error_boundary_visual.py
 Verify ContextEditDialog visual contract  scripts/check_context_edit_visual.py
 Verify WorkspaceSkills visual contract  scripts/check_workspace_skills_visual.py

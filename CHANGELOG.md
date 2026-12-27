@@ -1,10 +1,14 @@
-## 0.2.0-rc.1547 - 2026-12-27
+## 0.2.0-rc.1548 - 2026-12-27
 
 - Queue dialogs CPUI 视觉切片：为队列编辑、单项撤回与批量撤回弹窗增加 queue-dialogs.css 与 queue-dialogs-surface marker，统一编辑器、正文预览、事实行、错误播报、批量预览和操作按钮使用 CPUI 令牌；保留编辑草稿、单项撤回实时状态、批量快照 / 停止入口、既有 data 属性、ModalSurface 回焦和队列焦点结算，不改队列操作、IPC、剪贴板或焦点状态机。
 - 新增 check_queue_dialogs_visual.py（62 项结构、11 项行为），接入 manifest 与技术参考并清理 replica.css 队列弹窗旧规则；README 保持稳定事实，不追加版本流水。
 - 验证：Queue dialogs visual、queue remove/edit/batch/read focus、modal focus、focus visibility、desktop security、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
 - Composer portal 菜单 CPUI 视觉切片：为技能、附件 / 上下文、执行权限、任务模式与模型五个 Popover 菜单增加独立 `composer-menu-cpui.css` 和 `composer-cpui-menu` marker，迁移颜色、间距、搜索框、模型 monogram、badge、焦点环、窄窗与 reduced-motion 规则到 CPUI tokens；保留 Popover portal、菜单角色、IME / 方向键导航、搜索清除焦点、radio / checkbox 选中态、权限与模式禁用条件、模型切换 / 推理设置回调和原有 DOM 查询契约。新增 `check_composer_menu_visual.py`，拒绝旧主题变量、越界 selector、硬编码颜色、外部资源、危险 runtime、position / z-index / content、!important 与无效动效；候选号不代表已发布。
 - 验证：`check_composer_menu_visual.py`（17 项结构、15 项行为）、`check_composer_surface_visual.py`、`check_composer_dock_notices_visual.py`、`check_slash_command_visual.py`、`check_focus_visibility.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+
+- NavigationRail Explore portal 菜单 CPUI 视觉切片（独立视觉收敛）：新增 `rail-explore-menu-surface` 作用域样式与 visual guard，统一探索入口、固定按钮、焦点和 hover 状态使用 CPUI 令牌；保留 Popover hover corridor、菜单 ARIA、固定回调、键盘与 IME 保护，不改导航状态、存储或 IPC。
+- 新增 `check_navigation_explore_menu_visual.py`，接入 manifest 与技术参考；README 保持稳定事实，不追加版本流水。
+- 验证：Explore menu visual、NavigationRail/Profile menu、approval badge、focus visibility、desktop security、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、git diff --check；候选号不代表已发布。
 
 - 模板网格页面层级联收敛（[Issue #5367](https://github.com/can4hou6joeng4/boss-harness/issues/5367)）：移除 `workspace-pages.css` 对 `.workspace-template-grid-surface` 的重复高优先级规则，避免覆盖 dedicated CPUI 网格的间距、卡片状态、过渡与 reduced-motion；保持 `WorkspaceTemplateGrid`、草稿回调、ARIA、键盘焦点和页面状态不变。强化 `check_workspace_template_grid.py` 的跨文件残留检查；候选号不代表已发布。
 - 验证：`check_workspace_template_grid.py`（62 项结构、24 项行为）、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
