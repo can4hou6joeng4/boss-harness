@@ -42,7 +42,7 @@ TOOLTIP_FRAGMENTS = (
     'describedChild.props["aria-describedby"],',
     "content ? descriptionId : undefined,",
     '<span id={descriptionId} className="visually-hidden" role="tooltip">',
-    'className="ui-tooltip"',
+    'className="ui-tooltip tooltip-surface"',
     "Math.max(0, delay)",
     'window.addEventListener("scroll", hide, true)',
     "tooltipShift(tooltipBox(nextAnchor, size, position),",
@@ -281,7 +281,7 @@ def _check_tooltip_structures() -> int:
     if tooltip.count('role="tooltip"') != 1:
         raise ValueError(f'{TOOLTIP} 只能有一个 role="tooltip"（常驻视觉隐藏描述节点）')
     checked += 1
-    overlays = [tag for _, tag in _opening_tags(tooltip, "div") if 'className="ui-tooltip"' in tag]
+    overlays = [tag for _, tag in _opening_tags(tooltip, "div") if 'className="ui-tooltip tooltip-surface"' in tag]
     if len(overlays) != 1 or 'aria-hidden="true"' not in overlays[0] or "role=" in overlays[0]:
         raise ValueError(f"{TOOLTIP} 的视觉浮层必须标记 aria-hidden 且不再声明 role")
     checked += 1

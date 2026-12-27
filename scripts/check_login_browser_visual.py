@@ -236,6 +236,11 @@ FORBIDDEN_RUNTIME = re.compile(
 )
 
 LEGACY_TOKEN = re.compile(r"login-browser(?:-|(?![A-Za-z0-9_-]))", re.I)
+CHOICE_SELECTOR = re.compile(
+    r"\.(?:login-choice|login-option|login-request|login-status)(?:-[A-Za-z0-9_-]+|(?![A-Za-z0-9_-]))"
+)
+SHARED_PULSE_SELECTOR = ".login-status-symbol.is-loading"
+SHARED_REDUCED_MEDIA = "@media (prefers-reduced-motion: reduce)"
 CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|(.))")
 NAMED_COLORS = frozenset((
     "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue "
@@ -705,6 +710,19 @@ def other_css_problems(sources: dict[str, str]) -> list[str]:
                 if key not in seen:
                     seen.add(key)
                     problems.append(f"{path} 残留 LoginBrowserPanel selector：{prelude}")
+            if path != "login-choice.css" and CHOICE_SELECTOR.search(decoded):
+                residual = decoded.replace(SHARED_PULSE_SELECTOR, "")
+                if SHARED_PULSE_SELECTOR in decoded:
+                    residual = re.sub(
+                        r"\{[^{}]*animation-duration: 0\.01ms[^{}]*\}",
+                        "",
+                        residual,
+                    )
+                if CHOICE_SELECTOR.search(residual):
+                    key = f"{path}:{prelude}"
+                    if key not in seen:
+                        seen.add(key)
+                    problems.append(f"{path} 残留 LoginChoice 未作用域 selector：{prelude}")
     return problems
 
 

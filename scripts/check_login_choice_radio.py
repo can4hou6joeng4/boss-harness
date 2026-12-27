@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KEYS = "apps/desktop/src/renderer/src/data/loginChoiceKeys.ts"
 COMPONENT = "apps/desktop/src/renderer/src/components/LoginChoice.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/login-sidebar.css"
+CHOICE_STYLE = "apps/desktop/src/renderer/src/styles/login-choice.css"
 WORKFLOW = ".github/workflows/build.yml"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 DOM_SCRIPT = "scripts/login_choice_radio_dom.mjs"
@@ -150,8 +151,8 @@ ORDERED = (
 )
 
 STYLE_FRAGMENTS = (
-    ".login-choice-progress:empty { display: none; }",
-    ".login-choice-progress:focus, .login-choice-description:focus",
+    ".login-choice-surface .login-choice-progress:empty {\n  display: none;\n}",
+    ".login-choice-surface .login-choice-progress:focus,\n.login-choice-surface .login-choice-description:focus",
 )
 
 NODE_SCRIPT = r"""
@@ -256,7 +257,7 @@ def _ordered(fragments: tuple[str, ...], text: str, label: str) -> int:
 def _check_structure() -> int:
     source = _read(KEYS)
     component = _read(COMPONENT)
-    style = _read(STYLE)
+    style = _read(STYLE) + "\n" + _read(CHOICE_STYLE)
     checked = 0
     checked += _expect(KEY_FRAGMENTS, source, KEYS)
     checked += _expect(COMPONENT_FRAGMENTS, component, COMPONENT)

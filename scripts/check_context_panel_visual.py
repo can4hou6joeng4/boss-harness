@@ -55,6 +55,13 @@ powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandy
 seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen
 steelblue tan teal thistle tomato turquoise violet wheat whitesmoke yellow yellowgreen
 """.split())
+# 旧主题变量族：颜色与主题语义令牌。--btn-secondary-bg 等结构令牌仍允许，
+# 因为 tokens.css 没有为它们提供 --cpui-* 别名。
+LEGACY_THEME_VAR = re.compile(
+    r"var\(\s*--(?:bg|panel|border|text|accent|scrollbar|highlight|user-bubble|composer|elevation)-",
+    re.I,
+)
+
 RUNTIME_PATTERNS = (
     (re.compile(r"\bfetch\s*\(|\bXMLHttpRequest\b", re.I), "network"),
     (re.compile(r"ipcRenderer|window\.boss|window\.require|\b(?:ipc|rpc)\.invoke", re.I), "IPC/RPC"),
@@ -267,6 +274,7 @@ def main() -> int:
     try:
         component = COMPONENT.read_text(encoding="utf-8")
         style = load_scoped_style()
+        base_style = LEGACY_STYLE.read_text(encoding="utf-8")
         docs = DOCS.read_text(encoding="utf-8")
         structures = 0
         structures += expect('className="context-panel context-panel-surface"' in component, "缺少 context-panel-surface 根标记")
@@ -284,6 +292,7 @@ def main() -> int:
         structures += expect(all(MARKER in selector for selectors, _, _ in rules for selector in selectors), "存在未带 marker 的 CPUI selector")
         structures += expect(not style_errors(style), "CPUI scoped CSS 安全边界失败：" + ";".join(style_errors(style)))
         structures += expect("@media (max-width: 640px)" in style or "@media (max-width: 520px)" in style, "缺少窄窗规则")
+        structures += expect(not LEGACY_THEME_VAR.search(strip_comments(base_style)), "共享基座 context-panel.css 回流旧主题变量")
         if re.search(r"(?:transition|animation)(?:-[a-z-]+)?\s*:", style, re.I):
             structures += expect("@media (prefers-reduced-motion: reduce)" in style and "0.01ms" in style, "动效缺少 reduced-motion 0.01ms")
 
@@ -313,6 +322,9 @@ def main() -> int:
         for mutated, expected in mutations:
             rejected(mutated, expected)
             behaviors += 1
+        base_legacy = replace_once(base_style, "color: var(--cpui-muted);", "color: var(--text-muted);")
+        behaviors += expect(LEGACY_THEME_VAR.search(strip_comments(base_legacy)), "共享基座旧主题变量 mutation 未命中")
+        behaviors += expect(not LEGACY_THEME_VAR.search(strip_comments(base_style)), "共享基座旧主题变量回流")
         for mutation in ('fetch("x")', 'window.boss.request("x")', 'new WebSocket("wss://x")', 'localStorage.setItem("x", "y")', 'setTimeout(() => {}, 1)', 'document.cookie', 'element.innerHTML = value', 'eval("x")'):
             behaviors += expect(runtime_errors(component + mutation), "runtime mutation 未拒绝：" + mutation)
         sensitive_mutation = component.replace('aria-labelledby="context-budget-heading"', 'aria-label={props.threadId}', 1)

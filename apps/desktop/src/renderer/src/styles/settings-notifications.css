@@ -1,0 +1,87 @@
+.settings-notifications-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-notifications-surface .settings-intro {
+  margin: 0 0 6px;
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  line-height: 1.75;
+}
+
+.settings-notifications-surface .settings-static-value {
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  text-align: right;
+  line-height: 1.7;
+}
+
+.settings-notifications-surface .settings-switch {
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--cpui-border);
+  border-radius: 999px;
+  background: var(--cpui-surface);
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast);
+}
+
+.settings-notifications-surface .settings-switch::after {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--cpui-muted);
+  transition: transform var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.settings-notifications-surface .settings-switch[aria-checked="true"] {
+  border-color: var(--cpui-accent);
+  background: var(--cpui-accent);
+}
+
+.settings-notifications-surface .settings-switch[aria-checked="true"]::after {
+  background: var(--cpui-background);
+  transform: translateX(14px);
+}
+
+.settings-notifications-surface .settings-switch:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.settings-notifications-surface .settings-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 1px solid var(--cpui-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cpui-foreground);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.settings-notifications-surface .settings-button:hover {
+  background: var(--cpui-surface);
+}
+
+.settings-notifications-surface .settings-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-notifications-surface .settings-switch,
+  .settings-notifications-surface .settings-switch::after,
+  .settings-notifications-surface .settings-button {
+    transition-duration: 0.01ms;
+  }
+}

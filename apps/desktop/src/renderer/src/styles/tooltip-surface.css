@@ -1,20 +1,51 @@
-/* CPUI-inspired tooltip surface; positioning and interaction remain in tooltip.css. */
-.tooltip-anchor .ui-tooltip {
-  border-color: var(--cpui-border);
+/* Tooltip 基础层：固定在视口坐标，避免撑开触发元素所在的行内布局。 */
+.tooltip-anchor .tooltip-surface {
+  position: fixed;
+  z-index: 1700;
+  max-width: min(280px, calc(100vw - 16px));
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  /* 提示本身不能接收指针：否则会挡住触发元素，导致鼠标反复进出。 */
+  pointer-events: none;
+  animation: tooltip-enter 90ms ease-out;
+}
+
+@keyframes tooltip-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip-anchor .tooltip-surface {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+}
+
+html[data-motion="reduced"] .tooltip-anchor .tooltip-surface {
+  animation-duration: 0.01ms;
+  animation-iteration-count: 1;
+}
+
+/* CPUI-inspired tooltip surface 主题层。 */
+.tooltip-anchor .tooltip-surface {
   background: var(--cpui-surface);
   color: var(--cpui-foreground);
   box-shadow: 0 8px 24px color-mix(in srgb, var(--cpui-scrim) 16%, transparent);
 }
 
 @media (max-width: 640px) {
-  .tooltip-anchor .ui-tooltip {
+  .tooltip-anchor .tooltip-surface {
     max-width: min(220px, calc(100vw - 12px));
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tooltip-anchor .ui-tooltip {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
   }
 }

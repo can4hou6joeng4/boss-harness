@@ -1,6 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type PointerEventHandler, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import "../styles/popover.css";
 import "../styles/popover-surface.css";
 
 type Side = "bottom" | "top" | "left" | "right";

@@ -1,0 +1,69 @@
+.settings-general-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-general-surface .settings-static-value {
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+  text-align: right;
+  line-height: 1.7;
+}
+
+.settings-general-surface .settings-text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 0 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cpui-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--cpui-motion-fast);
+}
+
+.settings-general-surface .settings-text-button:hover {
+  color: var(--cpui-foreground);
+}
+
+.settings-general-surface .settings-text-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.settings-general-surface .settings-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 1px solid var(--cpui-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cpui-foreground);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.settings-general-surface .settings-button:hover {
+  background: var(--cpui-surface);
+}
+
+.settings-general-surface .settings-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-general-surface .settings-text-button,
+  .settings-general-surface .settings-button {
+    transition-duration: 0.01ms;
+  }
+}

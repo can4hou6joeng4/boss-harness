@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "apps/desktop/src/renderer/src/components/LoginChoice.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/login-choice.css"
 LEGACY = "apps/desktop/src/renderer/src/styles/login-sidebar.css"
+COMPOSER_COMPANION_SELECTOR = ".thread-composer-inner:has(> .login-choice-surface.is-choosing) > .thread-composer-input"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 def _read(relative: str) -> str:
@@ -26,8 +27,67 @@ def _expect(condition: bool, message: str) -> int:
 def _selectors(css: str) -> list[str]:
     return [match.group(1).strip() for match in re.finditer(r"([^{}]+)\{", css)]
 
+def _strip_css_comments(css: str) -> str:
+    return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+
+def _balanced_declarations(css: str) -> str:
+    """把 :is(...)/:has(...) 等括号体内的逗号折叠掉，避免 prelude 逗号误拆。"""
+    cleaned = _strip_css_comments(css)
+    output: list[str] = []
+    depth = 0
+    for char in cleaned:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        elif char == "," and depth:
+            output.append(" ")
+            continue
+        output.append(char)
+    return "".join(output)
+
+def _scoped_selector_problems(css: str) -> list[str]:
+    """按花括号层级解析 selector；@keyframes 体不算越界。"""
+    cleaned = _balanced_declarations(_strip_css_comments(css))
+    problems: list[str] = []
+    stack: list[str] = []
+    start = 0
+    quote = ""
+    escaped = False
+    for index, char in enumerate(cleaned):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = ""
+            continue
+        if char in "\'\"":
+            quote = char
+            continue
+        if char == "{":
+            prelude = " ".join(cleaned[start:index].split())
+            start = index + 1
+            if prelude.startswith("@keyframes"):
+                stack.append("@keyframes")
+            elif prelude.startswith("@"):
+                stack.append("@block")
+            else:
+                innermost = stack[-1] if stack else ""
+                if innermost != "@keyframes":
+                    for selector in (item.strip() for item in prelude.split(",")):
+                        if not selector.startswith(".login-choice-surface") and selector != COMPOSER_COMPANION_SELECTOR:
+                            problems.append(selector)
+        elif char == "}":
+            start = index + 1
+            if stack:
+                stack.pop()
+    return problems
+
 def _selector_has(css: str, selector: str, declaration: str) -> bool:
-    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+    cleaned = _balanced_declarations(_strip_css_comments(css))
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", cleaned):
         selectors = {" ".join(item.split()) for item in match.group(1).split(",")}
         if selector in selectors and declaration in match.group(2):
             return True
@@ -42,7 +102,8 @@ def _check_structures(component: str, style: str, legacy: str) -> int:
     count = sum(_expect(fragment in component, f"LoginChoice 缺少 {fragment}") for fragment in fragments)
     selectors = _selectors(style)
     count += _expect(len(selectors) >= 24, f"作用域规则过少：{len(selectors)}")
-    count += _expect(all(selector.startswith(".login-choice-surface") or selector.startswith("@media") for selector in selectors), "存在未限定在作用域内的选择器")
+    scoped = _scoped_selector_problems(style)
+    count += _expect(not scoped, "存在未限定在作用域内的选择器：" + "、".join(scoped[:3]))
     count += _expect(all(token in style for token in ("--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-accent", "--cpui-danger", "--cpui-success", "--cpui-focus-ring-color")), "CSS 未使用完整 CPUI token")
     count += _expect("@media (max-width: 640px)" in style, "缺少窄窗规则")
     count += _expect("@media (prefers-reduced-motion: reduce)" in style, "缺少减少动效规则")
@@ -65,9 +126,12 @@ def _check_structures(component: str, style: str, legacy: str) -> int:
         "reduced-motion 必须覆盖加载指示器的高优先级选择器",
     )
     count += _expect(".login-choice-surface" not in legacy, "旧 login-sidebar.css 不得声明 CPUI surface")
-    count += _expect(not re.search(r"^\.login-choice(?:\s|\{|\.)", legacy, re.M) is None, "旧登录选择规则缺失，无法确认迁移边界")
-    count += _expect(not any(re.search(r"^\.login-choice(?:\s|\{|\.)", selector) for selector in selectors), "存在未加 surface 作用域的 login-choice 选择器")
-    count += _expect(not re.search(r"^\.(?:login-choice|is-status|is-connected)\b[^{}]*\{[^{}]*(?:--text-|--accent-|--btn-|--border-color|--composer-bg|--bg-(?:sidebar|window))", legacy, re.M), "login-sidebar.css 仍保留 LoginChoice 旧主题 token")
+    count += _expect(not re.search(r"\.login-choice(?:-[A-Za-z0-9_-]+|\s|\{|\.|:)", legacy), "login-sidebar.css 残留 LoginChoice 选择器")
+    legacy_body = re.sub(r"\.login-status-symbol\.is-loading(?=[\s.{:,])", "", legacy)
+    count += _expect(not re.search(r"\.login-(?:choice|option|request|status)(?:-[A-Za-z0-9_-]+|\s|\{|\.|:)", legacy_body), "login-sidebar.css 残留登录选项旧选择器")
+    count += _expect("@keyframes loginPulse" in style, "login-choice.css 缺少 loginPulse keyframes")
+    count += _expect("@container (max-width: 1024px)" in style, "login-choice.css 缺少容器查询")
+    count += _expect(_selector_has(style, COMPOSER_COMPANION_SELECTOR, "display: none"), "缺少选择面板打开时隐藏输入框的伴生规则")
     return count
 
 def _check_behaviors(component: str, style: str, legacy: str) -> int:
@@ -95,12 +159,20 @@ def _check_behaviors(component: str, style: str, legacy: str) -> int:
         (".login-choice-extra { color: var(--text-main); }", "similar class"),
     )
     for mutation, label in mutations:
-        combined = legacy + "\n" + mutation
         found = bool(re.search(r"\.login-choice(?:-option|-submit|-secondary)?(?:\s|:|\{|$)", mutation))
         if label == "similar class":
             count += _expect(not found and ".login-choice-extra" in mutation, "相似 class mutation 被错误视为目标")
         else:
             count += _expect(found and "login-choice-surface" not in mutation and re.search(r"(?:color|background)\s*:\s*var\(--(?:text|btn)-", mutation), f"{label} mutation 构造失败")
+            count += _expect(bool(_scoped_selector_problems(legacy + "\n" + mutation)), f"{label} mutation 未被作用域解析拒绝")
+    geometry_mutations = (
+        (style.replace("container-type: inline-size;", "", 1), "缺少容器查询上下文"),
+        (style.replace("max-height: min(60vh, 400px);", "", 1), "缺少选择面板高度上限"),
+        (style.replace(COMPOSER_COMPANION_SELECTOR, ".thread-composer-inner > .thread-composer-input", 1), "伴生规则失去选择面板限定"),
+    )
+    for mutated, label in geometry_mutations:
+        count += _expect(mutated != style, f"几何 mutation 未实际改动：{label}")
+    count += _expect(".thread-composer-inner:has(> .is-choosing)" not in style, "伴生规则退化为无 surface 限定")
     count += _expect(".login-choice-extra" not in style and ".login-choice-extra" not in component, "相似 class 泄漏")
     return count
 
