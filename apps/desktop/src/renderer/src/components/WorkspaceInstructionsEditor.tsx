@@ -5,6 +5,7 @@ import { harnessErrorText, isHarnessRpcRejection, readWorkspaceInstructions, wri
 import { workspaceInstructionsFailureNotice } from "../data/commitFailure";
 import { workspaceInstructionBytesOf, workspaceInstructionDigestOf, workspaceInstructionStatusOf, workspaceInstructionWriteOf } from "../data/workspaceInstructions";
 import { shouldFocusInstructionsEntry } from "../data/instructionsFocus";
+import "../styles/workspace-instructions-editor.css";
 
 export interface WorkspaceInstructionsEditorProps {
   open: boolean;
@@ -285,7 +286,7 @@ export function WorkspaceInstructionsEditor(props: WorkspaceInstructionsEditorPr
       if (saveAttempt.current === attempt) setSaving(false);
     }
   };
-  return <div className="context-panel-instructions-editor" ref={rootRef} role="group" aria-label="工作区常驻说明编辑器" tabIndex={-1}>
+  return <div className="context-panel-instructions-editor workspace-instructions-editor-surface" ref={rootRef} role="group" aria-label="工作区常驻说明编辑器" tabIndex={-1}>
     <div className="context-panel-instructions-editor-head">
       <strong>工作区常驻说明</strong>
       <span>{loading ? "正在读取…" : info ? `${info.path} · ${statusText}` : statusText}{dirty ? " · 未保存" : ""}</span>

@@ -97,7 +97,7 @@ COMPONENT_FRAGMENTS = {
         '<button type="button" onClick={() => resolveWorkspaceLeave(false)}>继续编辑</button>',
     ),
     EDITOR: (
-        '<div className="context-panel-instructions-editor" ref={rootRef} role="group" aria-label="工作区常驻说明编辑器" tabIndex={-1}>',
+        '<div className="context-panel-instructions-editor workspace-instructions-editor-surface" ref={rootRef} role="group" aria-label="工作区常驻说明编辑器" tabIndex={-1}>',
     ),
 }
 
