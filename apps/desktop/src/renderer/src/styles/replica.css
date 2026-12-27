@@ -158,31 +158,8 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .turn-queue-item-copy>button.turn-queue-expand:hover { text-decoration: underline; }
 .turn-queue-item-copy>button.turn-queue-expand:disabled { opacity: .45; cursor: wait; text-decoration: none; }
 .turn-queue-item-copy>button.turn-queue-expand:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
-.turn-queue-full-input { margin: 0; max-height: 45vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-window); color: var(--text-main); font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.queue-input-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--text-faint); font-size: 10px; }
-.queue-input-facts span { max-width: 100%; overflow-wrap: anywhere; }
-.queue-input-actions { align-items: center; }
-.queue-input-actions .queue-input-copy-status { margin-right: auto; color: var(--accent-green); font-size: 10px; }
-.queue-input-actions .queue-input-copy-error { margin-right: auto; color: var(--accent-warning); font-size: 10px; overflow-wrap: anywhere; }
-.queue-input-editor { width: 100%; min-height: 180px; max-height: 45vh; resize: vertical; padding: 10px 12px; border: 1px solid var(--border-active); border-radius: 8px; background: var(--bg-window); color: var(--text-main); font: inherit; font-size: 12px; line-height: 1.6; outline: none; }
-.queue-input-editor:focus-visible { border-color: var(--accent-color); }
-.queue-input-editor:disabled { opacity: .6; cursor: wait; }
-.queue-input-editor-meta { display: flex; justify-content: space-between; gap: 12px; color: var(--text-faint); font-size: 10px; }
-.queue-input-editor-meta .is-warning { color: var(--accent-warning); }
-.dialog-form p.queue-input-edit-error { margin: 0; color: var(--accent-warning); font-size: 11px; overflow-wrap: anywhere; }
 .turn-queue-error { margin: 5px 4px; color: var(--accent-warning); font-size: 10px; }
-.turn-queue-batch { padding: 6px 4px 2px; display: flex; flex-wrap: wrap; gap: 6px; }
-.turn-queue-batch button { padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 6px; background: transparent; color: var(--accent-green); font-size: 10px; cursor: pointer; }
-.turn-queue-batch button.turn-queue-batch-remove { color: var(--accent-error); }
-.turn-queue-batch button.turn-queue-batch-stop { color: var(--text-muted); }
-.turn-queue-batch button:hover { background: var(--btn-ghost-hover); }
-.turn-queue-batch button:disabled { opacity: .45; cursor: wait; }
-.turn-queue-batch button:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
 .turn-queue-note { margin: 5px 4px; color: var(--accent-green); font-size: 10px; }
-.queue-batch-remove-list { margin: 8px 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
-.queue-batch-remove-list li { border: 1px solid var(--border-color); border-radius: 6px; padding: 6px 8px; }
-.queue-batch-remove-list li span { color: var(--text-muted); font-size: 10px; }
-.queue-batch-remove-list li p { margin: 3px 0 0; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .attachment-list { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 6px 10px; }
 .attachment-chip { display: flex; align-items: center; gap: 7px; max-width: 250px; padding: 7px 9px; border-radius: 9px; background: var(--btn-ghost-hover); font-size: 11px; }
 .attachment-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,0 +1,222 @@
+.queue-dialogs-surface.surface-dialog {
+  width: min(620px, calc(100vw - 28px));
+  max-height: min(90vh, 680px);
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+.queue-dialogs-surface > .surface-heading {
+  padding: var(--cpui-space-4) var(--cpui-space-5) var(--cpui-space-3);
+  border-bottom: 1px solid var(--cpui-border);
+}
+.queue-dialogs-surface > .surface-heading h2 {
+  color: var(--cpui-foreground);
+  font-size: 14px;
+  font-weight: 600;
+}
+.queue-dialogs-surface > .surface-heading > button {
+  min-width: var(--cpui-control-height-md);
+  min-height: var(--cpui-control-height-md);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.queue-dialogs-surface > .surface-heading > button:hover {
+  border-color: var(--cpui-border);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
+  color: var(--cpui-foreground);
+}
+.queue-dialogs-surface > .surface-heading > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+.queue-dialogs-surface .queue-input-dialog {
+  display: grid;
+  align-content: start;
+  gap: var(--cpui-space-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--cpui-space-5);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--cpui-foreground);
+}
+.queue-dialogs-surface .queue-input-dialog > .dialog-note {
+  min-width: 0;
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.queue-dialogs-surface .queue-input-editor {
+  width: 100%;
+  min-height: 180px;
+  max-height: min(45vh, 360px);
+  resize: vertical;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  outline: none;
+}
+.queue-dialogs-surface .queue-input-editor:focus-visible {
+  border-color: var(--cpui-ring);
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+.queue-dialogs-surface .queue-input-editor:disabled {
+  cursor: wait;
+  opacity: .6;
+}
+.queue-dialogs-surface .queue-input-editor-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--cpui-space-3);
+  color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.queue-dialogs-surface .queue-input-editor-meta .is-warning {
+  color: var(--cpui-warning);
+}
+.queue-dialogs-surface .queue-input-edit-error {
+  min-width: 0;
+  margin: 0;
+  color: var(--cpui-warning);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.queue-dialogs-surface .turn-queue-full-input {
+  min-width: 0;
+  max-height: min(45vh, 360px);
+  margin: 0;
+  overflow: auto;
+  padding: var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.queue-dialogs-surface .queue-input-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-1) var(--cpui-space-3);
+  min-width: 0;
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.queue-dialogs-surface .queue-input-facts span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.queue-dialogs-surface .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cpui-space-2);
+  margin-top: var(--cpui-space-1);
+  padding-top: var(--cpui-space-3);
+  border-top: 1px solid var(--cpui-border);
+}
+.queue-dialogs-surface .dialog-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--cpui-control-height-md);
+  padding: 0 var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-background);
+  color: var(--cpui-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+.queue-dialogs-surface .dialog-actions > button:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-foreground) 7%, var(--cpui-background));
+}
+.queue-dialogs-surface .dialog-actions > button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-ring);
+}
+.queue-dialogs-surface .dialog-actions > button:disabled {
+  cursor: default;
+  opacity: .5;
+}
+.queue-dialogs-surface .dialog-actions > button.danger-button {
+  border-color: color-mix(in srgb, var(--cpui-danger) 45%, var(--cpui-border));
+  color: var(--cpui-danger);
+}
+.queue-dialogs-surface .queue-batch-remove-list {
+  display: grid;
+  gap: var(--cpui-space-2);
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.queue-dialogs-surface .queue-batch-remove-list li {
+  min-width: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: var(--cpui-background);
+}
+.queue-dialogs-surface .queue-batch-remove-list li span {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+.queue-dialogs-surface .queue-batch-remove-list li p {
+  margin: var(--cpui-space-1) 0 0;
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .queue-dialogs-surface.surface-dialog {
+    width: min(100%, calc(100vw - 16px));
+    max-height: min(92vh, calc(100dvh - 28px));
+  }
+  .queue-dialogs-surface > .surface-heading {
+    padding: var(--cpui-space-3);
+  }
+  .queue-dialogs-surface .queue-input-dialog {
+    gap: var(--cpui-space-2);
+    padding: var(--cpui-space-4);
+  }
+  .queue-dialogs-surface .dialog-actions {
+    justify-content: stretch;
+  }
+  .queue-dialogs-surface .dialog-actions > button {
+    flex: 1 1 160px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .queue-dialogs-surface > .surface-heading > button {
+    transition-duration: 0.01ms;
+  }
+  .queue-dialogs-surface .dialog-actions > button {
+    transition-duration: 0.01ms;
+  }
+}

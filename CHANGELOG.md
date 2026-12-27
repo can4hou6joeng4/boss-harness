@@ -1,4 +1,8 @@
-## 0.2.0-rc.1545 - 2026-12-27
+## 0.2.0-rc.1546 - 2026-12-27
+
+- Queue dialogs CPUI 视觉切片：为队列编辑、单项撤回与批量撤回弹窗增加 queue-dialogs.css 与 queue-dialogs-surface marker，统一编辑器、正文预览、事实行、错误播报、批量预览和操作按钮使用 CPUI 令牌；保留编辑草稿、单项撤回实时状态、批量快照 / 停止入口、既有 data 属性、ModalSurface 回焦和队列焦点结算，不改队列操作、IPC、剪贴板或焦点状态机。
+- 新增 check_queue_dialogs_visual.py（62 项结构、11 项行为），接入 manifest 与技术参考并清理 replica.css 队列弹窗旧规则；README 保持稳定事实，不追加版本流水。
+- 验证：Queue dialogs visual、queue remove/edit/batch/read focus、modal focus、focus visibility、desktop security、check_versions.py、check_docs_links.py、check_ci_script_coverage.py、check_cpui_tokens.py、check_motion_preferences.py、npm run typecheck、npm run build、git diff --check；候选号不代表已发布。
 
 - 模板网格页面层级联收敛（[Issue #5367](https://github.com/can4hou6joeng4/boss-harness/issues/5367)）：移除 `workspace-pages.css` 对 `.workspace-template-grid-surface` 的重复高优先级规则，避免覆盖 dedicated CPUI 网格的间距、卡片状态、过渡与 reduced-motion；保持 `WorkspaceTemplateGrid`、草稿回调、ARIA、键盘焦点和页面状态不变。强化 `check_workspace_template_grid.py` 的跨文件残留检查；候选号不代表已发布。
 - 验证：`check_workspace_template_grid.py`（62 项结构、24 项行为）、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
