@@ -1,4 +1,6 @@
-## 0.2.0-rc.1592 - 2026-12-28
+## 0.2.0-rc.1593 - 2026-12-28
+- ConversationArea thread-canvas CPUI scoped surface：根节点追加 `thread-canvas-surface` marker 与独立 `thread-canvas.css`，仅收口会话画布、消息滚动容器、内容内层和 Composer 外壳的 5 组核心布局规则；保留旧 class、DOM/ref、滚动恢复、查找、审批、登录焦点、`with-browser` / `with-summary`、compact density 与现有 CSS 回退。新增 `check_thread_canvas_visual.py`（11/9），并加固 `check_thread_sub_visual.py` 的 additive marker 兼容。
+- 验证：`check_thread_canvas_visual.py`（11/9）、`check_thread_sub_visual.py`（5/16）、`check_thread_status_visual.py`、`check_login_browser_visual.py`、`check_scroll_bottom_visual.py`、`check_focus_visibility.py`、`check_motion_preferences.py`、`check_cpui_tokens.py`、`check_ci_script_coverage.py`、`check_docs_links.py`、`check_versions.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`；未执行真实 Electron 或招聘平台人工验收。候选号不代表已发布。
 - AppShell CPUI scoped surface：根节点追加 `app-shell-surface` marker 与独立 `shell-surface.css`，保留窗口类型、浏览器 / 摘要状态类、Portal、WebContentsView、IPC 和登录状态机；新增 `check_app_shell_surface_visual.py`（52/13）。
 - WorkspaceInstructionsEditor 旧级联清理：删除 `context-panel.css` 中 8 组已由 scoped editor 样式承接的布局规则，加固跨文件 selector 与兼容覆写守卫；保留旧 class、Portal 覆写、工作区 direct-child 布局、ARIA、焦点和保存 / 读取状态。`check_workspace_instructions_editor_visual.py`（20/13）。
 - SettingsDialog 上下文分区 CPUI scoped surface：新增 `settings-context-surface` marker 与独立 `settings-context.css`，保留自动压缩读取、保存、重新读取、草稿守卫、ARIA live regions、焦点回执和 IPC/RPC 边界；共享 `settings.css` 基座不变。`check_settings_context_visual.py`（8/9）。
