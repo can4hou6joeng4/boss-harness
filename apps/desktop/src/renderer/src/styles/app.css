@@ -614,9 +614,6 @@ html, body, #root {
 }
 .user-bubble {
   max-width: 75%;
-  background: var(--user-bubble-bg);
-  border: 1px solid var(--user-bubble-border);
-  color: var(--user-bubble-text);
   padding: 10px 14px;
   border-radius: var(--radius-xl);
   font-size: 14px;
@@ -872,17 +869,11 @@ html, body, #root {
   border-radius: var(--radius-sm);
   background: transparent;
   border: none;
-  color: var(--text-faint);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all var(--transition-fast);
   padding: 0;
-}
-.user-msg-action-btn:hover {
-  background: var(--btn-ghost-hover);
-  color: var(--text-main);
 }
 
 /* 会话视图底部的 Composer */

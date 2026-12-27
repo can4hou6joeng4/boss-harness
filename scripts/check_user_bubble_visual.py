@@ -9,6 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/user-bubble.css"
+APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".user-message-surface"
 ALLOWED_SELECTORS = frozenset((
@@ -139,9 +141,34 @@ def extract_user_row(source: str) -> str:
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
+def legacy_theme_errors(source: str) -> list[str]:
+    errors = []
+    for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", strip_comments(source)):
+        selector, body = match.group(1).strip(), match.group(2)
+        if selector.startswith("@"):
+            continue
+        declarations = {part.split(":", 1)[0].strip().lower() for part in body.split(";") if ":" in part}
+        for item in split_selectors(selector):
+            user_bubble = bool(re.search(r"(?:^|[\s>+~])\.user-bubble(?=$|[\s>+~:#.\[])", item))
+            skill_label = bool(re.search(r"(?:^|[\s>+~])\.user-skill-chips-label(?=$|[\s>+~:#.\[])", item))
+            skill_chip = bool(re.search(r"(?:^|[\s>+~])(?:button)?\.user-skill-chip(?=$|[\s>+~:#.\[])", item))
+            skill_chip_hover = skill_chip and re.search(r"\.user-skill-chip:hover", item) is not None
+            action_button = bool(re.search(r"(?:^|[\s>+~])\.user-msg-action-btn(?=$|[\s>+~:#.\[])", item))
+            action_hover = action_button and re.search(r"\.user-msg-action-btn:hover", item) is not None
+            blocked = set()
+            if user_bubble: blocked.update({"background", "background-color", "color", "outline", "outline-color", "border", "border-color"})
+            if skill_label: blocked.add("color")
+            if skill_chip: blocked.update({"color", "border-color"})
+            if skill_chip_hover: blocked.update({"color", "border-color"})
+            if action_button: blocked.update({"color", "transition"})
+            if action_hover: blocked.update({"background", "background-color"})
+            if declarations.intersection(blocked): errors.append("旧 UserBubble 主题声明回流")
+    return errors
+
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        app_style, legacy_style = read(APP_STYLE), read(LEGACY_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/user-bubble.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count("msg-row-user user-message-surface") == 1, "消息 surface marker 必须唯一")
@@ -151,6 +178,7 @@ def main() -> int:
         structures += expect(all(token in style for token in ("--cpui-accent", "--cpui-background", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
+        structures += expect(not legacy_theme_errors(app_style + "\n" + legacy_style), "app.css / replica.css 不得保留 UserBubble 主题声明")
         row = extract_user_row(component)
         behaviors = 0
         checks = (("消息 id 定位", 'id={"message-" + item.id}' in row), ("查找匹配状态", 'findMatch ? " is-find-match"' in row), ("当前查找状态", 'currentFindId === item.id ? " is-find-current"' in row), ("焦点闪现状态", 'focusFlash === item.id ? " is-focus-target"' in row), ("技能 chips 无障碍播报", "本回合技能：" in row), ("技能检查回调", "onInspectSkill(id)" in row), ("上下文编辑徽标状态", "context-edit-badge" in row and "item.contextEdit?.excluded" in row), ("消息编辑入口", 'aria-label="编辑消息"' in row and "requestMessageEdit(item.content || \"\")" in row), ("上下文编辑入口", "onOpenContextEdit?.(item.id)" in row), ("分支入口", "sessionBranches.onOpen(item.turnId)" in row and "data-restart-turn={item.turnId}" in row), ("回溯入口", "onClick={onOpenRewind}" in row), ("根节点同时承载查找/焦点状态", 'className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in row), ("可选中文本", "user-select: text" in style and "white-space: pre-wrap" in style), ("禁止危险 DOM", not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", row)), ("禁止新 runtime 能力", not runtime_errors(row)))
@@ -180,6 +208,15 @@ def main() -> int:
         for mutation, label, expected_error in mutations:
             errors = style_errors(style + "\n" + mutation)
             behaviors += expect(any(expected_error in error for error in errors), "mutation 诊断不匹配：{}，得到 {}，预期 {}".format(label, errors, expected_error))
+        legacy_mutations = (
+            (app_style + "\n.user-bubble { background: var(--user-bubble-bg); }", "bubble background"),
+            (legacy_style + "\n.msg-row-user .user-bubble { border: 1px solid red; }", "bubble border shorthand"),
+            (legacy_style + "\n.user-skill-chips-label { color: var(--text-muted); }", "skill label color"),
+            (legacy_style + "\nbutton.user-skill-chip:hover { border-color: var(--text-muted); }", "skill chip hover"),
+            (app_style + "\n.user-msg-action-btn:hover { color: var(--text-main); }", "action color"),
+        )
+        for mutation, label in legacy_mutations:
+            behaviors += expect(bool(legacy_theme_errors(mutation)), "legacy cascade mutation 未拒绝：" + label)
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(row + mutation)), "runtime mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:

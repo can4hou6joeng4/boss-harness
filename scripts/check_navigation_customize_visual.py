@@ -132,7 +132,6 @@ def main() -> int:
     try:
         component = read(COMPONENT)
         style = read(STYLE)
-        legacy = clean(read(LEGACY))
         parsed = rules(style)
         structural = sum(expect(condition, message) for condition, message in (
             ('../styles/navigation-customize.css' in component, "缺少导航弹窗样式导入"),
@@ -141,7 +140,7 @@ def main() -> int:
             (all(token in style for token in ("--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-accent", "--cpui-focus-ring-color", "--cpui-space-5")), "未使用完整 CPUI 令牌"),
             ('@media (max-width: 640px)' in style, "缺少窄窗规则"),
             ('@media (prefers-reduced-motion: reduce)' in style and 'transition-duration: 0.01ms' in style, "缺少 reduced-motion 规则"),
-            (not any(name in legacy for name in ("navigation-customize-", "navigation-visibility-toggle", "navigation-drag-handle", "navigation-reorder-", "workspace-help-", "navigation-storage-warning")), "旧菜单样式仍残留导航弹窗规则"),
+            (not LEGACY.exists(), "navigation-menus.css 应已退役"),
             (not style_problems(style), "样式包含禁止的资源、颜色、动效或作用域问题"),
         ))
         behavior = sum(expect(condition, message) for condition, message in (

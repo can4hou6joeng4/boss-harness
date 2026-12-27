@@ -9,6 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/thread-status.css"
+LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".thread-status-surface"
 ALLOWED_SELECTORS = frozenset((
@@ -121,6 +122,33 @@ def style_errors(style: str) -> list[str]:
     if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", cleaned): errors.append("缺少 0.01ms")
     return errors
 
+def legacy_theme_errors(style: str) -> list[str]:
+    errors = []
+    pattern = re.compile(r"([^{}]+)\{([^{}]*)\}")
+    for match in pattern.finditer(strip_comments(style)):
+        selector, body = match.group(1).strip(), match.group(2)
+        if selector.startswith("@"):
+            continue
+        declaration_values = {part.split(":", 1)[0].strip().lower(): part.split(":", 1)[1].strip().lower() for part in body.split(";") if ":" in part}
+        declarations = set(declaration_values)
+        for item in split_selectors(selector):
+            notice_root = re.search(r"\.focus-miss-notice(?:[.#][\w-]+|:[\w-]+|\[[^]]+\])*\s*$", item)
+            notice_button = re.search(r"\.focus-miss-notice.*(?:^|[\s>+~])button(?=$|[\s:#.\[])", item)
+            running_root = re.search(r"\.agent-running-indicator(?:[.#][\w-]+|:[\w-]+|\[[^]]+\])*\s*$", item)
+            running_dot = re.search(r"\.agent-running-indicator.*(?:^|[\s>+~])span(?=$|[\s>+~:#.\[])", item)
+            blocked_notice = declarations.intersection({"background", "background-color", "color", "border-color"})
+            if declaration_values.get("border") not in (None, "1px solid transparent") and "border" in declarations:
+                blocked_notice.add("border")
+            if notice_root and blocked_notice:
+                errors.append("旧 ThreadStatus 主题声明回流")
+            if notice_button and declarations.intersection({"color"}):
+                errors.append("旧 ThreadStatus 主题声明回流")
+            if running_root and declarations.intersection({"color"}):
+                errors.append("旧 ThreadStatus 主题声明回流")
+            if running_dot and declarations.intersection({"background", "background-color"}):
+                errors.append("旧 ThreadStatus 主题声明回流")
+    return errors
+
 def matching_expression_end(source: str, opening: int) -> int:
     depth = 1
     quote: str | None = None
@@ -162,7 +190,7 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 
 def main() -> int:
     try:
-        component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        component, style, docs, legacy_style = read(COMPONENT), read(STYLE), read(DOCS), read(LEGACY_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/thread-status.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('className="messages-container thread-status-surface" ref={scrollerRef} onScroll={handleScroll}') == 1, "滚动容器 marker / handlers 不完整")
@@ -170,6 +198,7 @@ def main() -> int:
         structures += expect(all(token in style for token in ("--cpui-muted", "--cpui-foreground", "--cpui-warning", "--cpui-surface", "--cpui-border", "--cpui-accent", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-space-3")), "CPUI token 不完整")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
+        structures += expect(not legacy_theme_errors(legacy_style), "replica.css 不得保留 ThreadStatus 主题声明")
         block = extract_status_block(component)
         behaviors = 0
         contracts = (
@@ -198,6 +227,21 @@ def main() -> int:
             (replace_once(style, "background: color-mix(in srgb, var(--cpui-warning) 7%, var(--cpui-surface));", "background: URL(https://example.test/a);", "URL"), "URL", "外部资源或 important"),
         )
         for mutation, label, expected in mutations: assert_rejected(mutation, label, expected); behaviors += 1
+        legacy_mutations = (
+            ("\n.focus-miss-notice { background: var(--panel-bg); }", "notice background"),
+            ("\n.container .focus-miss-notice { background: var(--panel-bg); }", "ancestor notice background"),
+            ("\n.focus-miss-notice, .other { background: var(--panel-bg); }", "combined notice selector"),
+            ("\n.focus-miss-notice { border: 1px solid red; }", "notice border shorthand"),
+            ("\n.focus-miss-notice button { color: var(--text-main); }", "button foreground"),
+            ("\n.focus-miss-notice:hover button { color: red; }", "nested button foreground"),
+            ("\n.focus-miss-notice > div button { color: red; }", "descendant button foreground"),
+            ("\n.focus-miss-notice button:hover { color: var(--accent-cyan); }", "button hover color"),
+            ("\n.agent-running-indicator { color: var(--text-muted); }", "running foreground"),
+            ("\n.agent-running-indicator > span { background: var(--text-muted); }", "indicator color"),
+            ("\n.agent-running-indicator span { background: red; }", "descendant indicator color"),
+        )
+        for mutation, label in legacy_mutations:
+            behaviors += expect(bool(legacy_theme_errors(legacy_style + mutation)), "legacy cascade mutation 未拒绝：" + label)
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(block + mutation)), "runtime mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:

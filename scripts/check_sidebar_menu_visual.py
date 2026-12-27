@@ -34,6 +34,7 @@ SELECTORS = frozenset((
     f"{SCOPE} .sidebar-session > .session-overflow",
     f"{SCOPE} .sidebar-feedback",
     PORTAL,
+    f"{PORTAL} > .menu-back",
     f"{PORTAL} .menu-label",
     f"{PORTAL} > button > span:not(.menu-shortcut)",
 ))
@@ -109,6 +110,8 @@ def migration_problems(sidebar: str, style: str, legacy: str, project: str, rece
         (f"{SCOPE} .sidebar-feedback", "position: absolute"),
         (PORTAL, "min-width: 226px"),
         (PORTAL, "max-width: min(300px, calc(100vw - 20px))"),
+        (f"{PORTAL} > .menu-back", "color: var(--cpui-muted)"),
+        (f"{PORTAL} > .menu-back", "font-weight: 500"),
     )
     for selector, declaration in required:
         if not any(current == selector and declaration in body for _, current, body in parsed): problems.append(f"迁移声明缺失：{selector} / {declaration}")
@@ -130,6 +133,7 @@ def main() -> int:
         behavior = 0
         behavior += expect("toggle(key)" in sidebar and "rightClick" in sidebar and "navigator.clipboard" in sidebar, "侧栏 menu runtime 契约缺失")
         behavior += expect(not LEGACY_VARS.search(style) and not FORBIDDEN.search(style), "样式包含旧变量或禁止能力")
+        behavior += expect(f"{PORTAL} > .menu-back" in style, "portal menu-back 返回键作用域缺失")
         for mutation, label in ((
             style + "\nbody { color: var(--cpui-muted); }",
             "body",
@@ -140,11 +144,11 @@ def main() -> int:
             style.replace("display: flex;", "", 1),
             "缺失布局声明",
         ), (
+            style.replace(PORTAL + " {", PORTAL + " {\n  color: var(--text-main);", 1),
+            "旧返回键主题 token",
+        ), (
             style + "\n.project-sidebar-surface-evil { color: var(--cpui-muted); }",
             "前缀绕过",
-        ), (
-            style + "\n.project-sidebar-surface .sidebar-project-row { color: var(--text-main); }",
-            "旧主题变量",
         ), (
             style + "\n.ui-popover.sidebar-context-menu { min-width: 226px; }",
             "旧 portal selector",

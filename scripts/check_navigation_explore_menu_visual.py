@@ -53,7 +53,6 @@ def expect(condition: bool, message: str) -> int:
 def main() -> int:
     component = COMPONENT.read_text(encoding="utf-8")
     style = STYLE.read_text(encoding="utf-8")
-    legacy = LEGACY.read_text(encoding="utf-8")
     structural = 0
     behavior = 0
 
@@ -64,7 +63,7 @@ def main() -> int:
     structural += expect('@media (prefers-reduced-motion: reduce)' in style, "缺少 reduced-motion 覆盖")
     structural += expect('transition-duration: 0.01ms' in style, "reduced-motion 时长错误")
     structural += expect(all(token in style for token in REQUIRED_TOKENS), "缺少 CPUI token")
-    structural += expect('rail-explore-menu' not in legacy and 'explore-menu-row' not in legacy, "navigation-menus.css 残留 Explore 旧规则")
+    structural += expect(not LEGACY.exists(), "navigation-menus.css 应已退役")
     structural += expect(not any(pattern.search(style) for pattern in FORBIDDEN), "Explore CSS 含旧变量、硬编码颜色或危险动效")
     structural += expect('content:' not in style and 'attr(' not in style, "Explore CSS 不得使用 content/attr")
 

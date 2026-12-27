@@ -1,4 +1,5 @@
-## 0.2.0-rc.1573 - 2026-12-27
+## 0.2.0-rc.1576 - 2026-12-27
+- CPUI 旧级联收尾（沿 [Issue #5357](https://github.com/can4hou6joeng4/boss-harness/issues/5357)、[#5373](https://github.com/can4hou6joeng4/boss-harness/issues/5373)、[#5287](https://github.com/can4hou6joeng4/boss-harness/issues/5287)）：清理 ThreadStatus、ProjectSidebar portal 菜单与 UserBubble 已由 scoped surface 接管的旧主题规则；保留布局、滚动、动效、消息字号偏好、699px 气泡宽度、菜单及焦点行为。退役 `navigation-menus.css`；分别强化三组守卫，防旧级联回流。候选号不代表已发布。
 - 发布记录事实修正（沿 [Issue #5377](https://github.com/can4hou6joeng4/boss-harness/issues/5377)）：将 rc.1488 聚合记录与项目状态页中的 rc.1474–rc.1486 用户可见源码合入数从 12 更正为 10；更正六处合入引用，其中两处修正为 PR 链接，四处补齐原始 Issue 与实际合入 PR。
 - Popover CPUI scoped surface 切片（沿 [Issue #5253](https://github.com/can4hou6joeng4/boss-harness/issues/5253)）：为共享 `Popover` portal 增加 `popover-surface` 根标记与独立样式，只统一 CPUI 表面、边框、圆角、投影和前景令牌；保留 fixed 定位、层级、菜单尺寸、焦点、指针与关闭行为，并覆盖 640px 窄窗最大宽度。`check_popover_visual.py` 当前为 16 项结构、27 项行为；候选号不代表已发布。
 - Recent rows CPUI 低风险切片（沿 [Issue #5376](https://github.com/can4hou6joeng4/boss-harness/issues/5376)）：将最近聊天行的按钮基础布局、标题截断与辅助文本显示规则迁入 `.recent-sessions-surface` scoped CSS，并删除 `replica.css` 中八条裸 recent-row 旧规则；保留现有 CPUI 间距、分隔线、空态规则和组件行为。

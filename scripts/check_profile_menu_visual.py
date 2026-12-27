@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "apps/desktop/src/renderer/src/shell/NavigationRail.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/profile-menu.css"
-LEGACY_STYLE = "apps/desktop/src/renderer/src/styles/navigation-menus.css"
+LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/navigation-menus.css"
 SCOPE = ".ui-popover.ui-popover-portal.profile-menu.profile-menu-surface[data-popover]"
 BUTTON_SCOPE = ".ui-popover.profile-menu.profile-menu-surface[data-popover]"
 SURFACE = ".profile-menu-surface"
@@ -426,7 +426,7 @@ def _assert_rules_rejected(css: str, label: str, expected: str) -> None:
     raise ValueError(f"selector 变异未被拒绝：{label}")
 
 
-def check_structure(component: str, style: str, legacy_style: str) -> int:
+def check_structure(component: str, style: str) -> int:
     cleaned = _without_comments(style)
     rules = _rules(cleaned)
     trigger, popover, section = _profile_parts(component)
@@ -446,8 +446,7 @@ def check_structure(component: str, style: str, legacy_style: str) -> int:
     checks = (
         (component.count(import_line) == 1, "个人菜单样式导入必须唯一"),
         (
-            component.find('import "../styles/navigation-menus.css";') < component.find(import_line)
-            < component.find('import "../styles/navigation-rail.css";'),
+            component.find(import_line) < component.find('import "../styles/navigation-rail.css";'),
             "个人菜单样式导入顺序不符合壳层加载顺序",
         ),
         ('className="profile-menu"' not in component, "仍存在缺少 surface 的旧个人菜单根标记"),
@@ -518,7 +517,7 @@ def check_structure(component: str, style: str, legacy_style: str) -> int:
             "props.harnessUp" in section and "setHelp(true)" in section,
             "个人菜单连接状态或使用说明入口缺失",
         ),
-        ("profile-menu" not in legacy_style, "navigation-menus.css 仍残留个人菜单专属规则"),
+        (not LEGACY_STYLE.exists(), "navigation-menus.css 应已退役"),
         (len(rules) == 18, "个人菜单样式规则数量不符"),
         (
             {selector for _, selectors, _, _ in rules for selector in selectors} == ALLOWED_SELECTORS,
@@ -728,8 +727,7 @@ def main() -> int:
     try:
         component = _without_ts_comments(read(COMPONENT))
         style = read(STYLE)
-        legacy_style = read(LEGACY_STYLE)
-        structures = check_structure(component, style, legacy_style)
+        structures = check_structure(component, style)
         behaviors = check_behavior(component, style)
     except (OSError, ValueError) as error:
         print(f"Profile menu visual 检查失败：{error}", file=sys.stderr)
