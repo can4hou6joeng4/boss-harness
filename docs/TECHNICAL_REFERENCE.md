@@ -1822,7 +1822,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_pages_visual.py`
 
-`scripts/check_workspace_pages_visual.py` 核对 `WorkspacePages.tsx` 三个页面根的共享 `workspace-pages-surface` marker 与 CPUI 壳层样式，保留页面 marker、搜索与资料库清除回调、资料库访问 / 文件详情、剪贴板回执以及说明、技能、工具刷新回调。`workspace-pages.css` 的共享壳层规则必须限定在 marker 下，保留 699px 收窄与 reduced-motion 令牌；`replica.css` 不得残留壳层根规则，同时保留子 surface 复用的空态类。守卫使用递归 CSS block 解析与 mutation matrix 检查跨文件级联、CPUI 令牌、运行时与样式边界，拒绝旧主题变量、硬编码颜色、危险 runtime、越界或通配选择器、外部资源及未登记媒体查询。共 8 项结构、35 项行为。
+`scripts/check_workspace_pages_visual.py` 核对 `WorkspacePages.tsx` 三个页面根的共享 `workspace-pages-surface` marker 与 CPUI 壳层样式，保留页面 marker、搜索与资料库清除回调、资料库访问 / 文件详情、剪贴板回执以及说明、技能、工具刷新回调。守卫登记 `WorkspacePages`、`WorkspaceSkills` 与 `WorkspaceInstructionsSection` 的共享 page chrome 消费者，并锁定 `workspace-pages.css` 的 scoped 声明和 `replica.css` 中仍被复用的 legacy fallback；不删除真实消费者使用的共享规则。守卫使用递归 CSS block 解析、消费者 allowlist、legacy selector 快照与 mutation matrix 检查跨文件级联、CPUI 令牌、运行时与样式边界，拒绝旧主题变量、硬编码颜色、危险 runtime、越界或通配选择器、外部资源及未登记媒体查询。共 9 项结构、42 项行为。
 
 ### `check_recent_sessions_visual.py`
 

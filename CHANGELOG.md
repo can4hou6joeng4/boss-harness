@@ -1,4 +1,6 @@
-## 0.2.0-rc.1597 - 2026-12-28
+## 0.2.0-rc.1598 - 2026-12-28
+
+- WorkspacePages shared page chrome 守卫加固（沿 [Issue #5409](https://github.com/can4hou6joeng4/boss-harness/issues/5409)）：登记 `WorkspacePages`、`WorkspaceSkills` 与 `WorkspaceInstructionsSection` 的共享消费者，锁定 scoped page chrome 声明和仍需保留的 `replica.css` fallback；新增未登记 selector、legacy 快照与跨文件 mutation 检查，不删除真实消费者使用的共享规则。候选号不代表已发布。
 
 - Composer 窄窗回退修正：恢复队列按钮 28px 最小高度，并在 899px / 699px 断点显式保留模型宽度、权限按钮字号与间距、右侧控制组间距，避免 scoped selector 覆盖既有移动端布局。守卫新增响应式声明检查。候选号不代表已发布。
 
