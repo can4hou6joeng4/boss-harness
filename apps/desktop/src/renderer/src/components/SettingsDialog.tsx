@@ -43,6 +43,8 @@ import { shouldFocusCompactionSave } from "../data/settingsCompactionSaveFocus";
 import { shouldFocusNotificationTest } from "../data/settingsNotificationTestFocus";
 import "../styles/settings.css";
 import "../styles/settings-surface.css";
+import "../styles/settings-about.css";
+import "../styles/settings-appearance.css";
 import { ConnectionSettings } from "./ConnectionSettings";
 
 export interface SettingsDialogProps {
@@ -666,7 +668,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
             )}
 
             {section === "appearance" && (
-              <>
+              <div className="settings-appearance-surface">
                 <SettingRow title="主题" description="选择工作台的显示外观" className="settings-row-theme">
                   <div className="settings-theme-picker" role="group" aria-label="主题">
                     <button type="button" className={`settings-theme-option${theme === "system" ? " is-selected" : ""}`} aria-pressed={theme === "system"} onClick={() => onThemeChange("system")}><span className="settings-theme-preview is-system"><IconMonitor size={19} /></span><span>跟随系统</span>{theme === "system" && <IconCheck className="settings-theme-check" size={12} />}</button>
@@ -679,7 +681,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                 <SettingRow title="紧凑会话" description="缩小消息与侧栏条目的间距"><Switch label="紧凑会话" checked={preferences.density === "compact"} onChange={() => updatePreference("density", preferences.density === "compact" ? "comfortable" : "compact")} /></SettingRow>
                 <SettingRow title="减少动态效果" description="减少过渡动画与平滑滚动"><Switch label="减少动态效果" checked={preferences.motion === "reduced"} onChange={() => updatePreference("motion", preferences.motion === "reduced" ? "full" : "reduced")} /></SettingRow>
                 <div className="settings-preview"><span className="settings-preview-label">文字预览</span><p>让每一次招聘任务，都有清晰的下一步。</p><span>基于事实、保留判断依据，在你的参与下推进。</span></div>
-              </>
+              </div>
             )}
 
             {section === "context" && (
@@ -805,7 +807,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
             )}
 
             {section === "about" && (
-              <>
+              <div className="settings-about-surface">
                 <div className="settings-about-brand"><img className="settings-about-logo" src={appIcon} alt="" /><h3>BOSS Harness</h3><p>面向招聘任务的 Agent Harness 工作台</p></div>
                 <dl className="settings-about-fields" aria-label="运行环境">
                   {aboutRows.map((field) => (
@@ -821,7 +823,7 @@ export function SettingsDialog({ isOpen, onClose, theme, themeSaveFailed = false
                   {aboutCopy && <span className={`settings-about-copy${aboutCopy.ok ? "" : " is-error"}`} role="status">{aboutCopy.ok ? "诊断信息已复制" : `复制失败：${aboutCopy.reason ?? "剪贴板不可用"}`}</span>}
                 </div>
                 <p className="settings-about-description">这是 BOSS Harness 的界面实现，参考本机应用的布局与交互。它不提供 OpenAI 服务，模型与招聘能力由本项目的 Harness 接入。</p>
-              </>
+              </div>
             )}
           </div>
           <footer className="settings-footer"><span role="status" aria-live="polite">{status || "界面偏好仅保存在当前设备"}</span></footer>

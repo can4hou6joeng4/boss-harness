@@ -1,0 +1,116 @@
+.settings-appearance-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--cpui-foreground);
+}
+
+.settings-appearance-surface .settings-row-theme {
+  min-height: 132px;
+}
+
+.settings-appearance-surface .settings-theme-picker {
+  display: flex;
+  gap: 10px;
+}
+
+.settings-appearance-surface .settings-theme-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 0 0 6px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--cpui-muted);
+  cursor: pointer;
+}
+
+.settings-appearance-surface .settings-theme-option:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.settings-appearance-surface .settings-theme-preview {
+  display: grid;
+  place-items: center;
+  width: 75px;
+  height: 53px;
+  border: 1px solid var(--cpui-border);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 3px var(--cpui-background);
+  transition: border-color var(--cpui-motion-fast), outline-color var(--cpui-motion-fast);
+}
+
+.settings-appearance-surface .settings-theme-preview.is-light {
+  background: #f6f2ec;
+  color: #24261f;
+}
+
+.settings-appearance-surface .settings-theme-preview.is-system {
+  background: linear-gradient(135deg, #f6f2ec 50%, #141a17 50%);
+  color: #8a8478;
+}
+
+.settings-appearance-surface .settings-theme-preview.is-dark {
+  background: #141a17;
+  color: #ece7df;
+}
+
+.settings-appearance-surface .settings-theme-option.is-selected {
+  color: var(--cpui-foreground);
+}
+
+.settings-appearance-surface .settings-theme-option.is-selected .settings-theme-preview {
+  border-color: var(--cpui-foreground);
+}
+
+.settings-appearance-surface .settings-theme-option:hover .settings-theme-preview {
+  outline: 1px solid var(--cpui-muted);
+  outline-offset: 1px;
+}
+
+.settings-appearance-surface .settings-theme-check {
+  position: absolute;
+  right: 15px;
+  bottom: 9px;
+}
+
+.settings-appearance-surface .settings-preview {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--cpui-border);
+  border-radius: 10px;
+  background: var(--cpui-surface);
+  line-height: 1.6;
+}
+
+.settings-appearance-surface .settings-preview-label {
+  color: var(--cpui-muted);
+  font-size: 10px;
+}
+
+.settings-appearance-surface .settings-preview p {
+  margin: 7px 0 5px;
+  color: var(--cpui-foreground);
+  font-size: calc(var(--ui-font-size, 13px) + 1px);
+}
+
+.settings-appearance-surface .settings-preview > span:last-child {
+  color: var(--cpui-muted);
+  font-size: calc(var(--ui-font-size, 13px) - 1px);
+}
+
+@media (max-width: 620px) {
+  .settings-appearance-surface .settings-theme-preview {
+    width: 65px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-appearance-surface .settings-theme-preview {
+    transition-duration: 0.01ms;
+  }
+}

@@ -332,6 +332,7 @@ Verify model pending lifecycle  scripts/check_model_pending_lifecycle.py
 Verify model draft guard  scripts/check_model_draft_guard.py
 Verify settings focus  scripts/check_settings_focus.py
 Verify SettingsDialog visual contract  scripts/check_settings_dialog_visual.py
+Verify Settings appearance visual contract  scripts/check_settings_appearance_visual.py
 Verify version bump script  scripts/check_bump_version.py
 Verify remove project focus  scripts/check_remove_project_focus.py
 Verify sidebar dialog focus  scripts/check_sidebar_dialog_focus.py
@@ -449,3 +450,5 @@ Verify Session overflow visual contract  scripts/check_session_overflow_visual.p
 Verify ConnectionSettings visual contract  scripts/check_connection_visual.py
 Verify BranchDialog visual contract  scripts/check_branch_dialog_visual.py
 Verify LoginChoice visual contract  scripts/check_login_choice_visual.py
+Verify LoginBrowserPanel visual contract  scripts/check_login_browser_visual.py
+Verify Settings About visual contract  scripts/check_settings_about_visual.py

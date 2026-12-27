@@ -34,7 +34,8 @@ CPUI_TOKENS = frozenset((
     "--cpui-density-gap",
 ))
 STRUCTURAL_TOKENS = frozenset(("--radius-sm", "--radius-md", "--radius-lg", "--font-mono"))
-ALLOWED_VARS = CPUI_TOKENS | STRUCTURAL_TOKENS
+PREFERENCE_TOKENS = frozenset(("--ui-font-size",))
+ALLOWED_VARS = CPUI_TOKENS | STRUCTURAL_TOKENS | PREFERENCE_TOKENS
 REQUIRED_TOKENS = (
     "--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted",
     "--cpui-success", "--cpui-warning", "--cpui-danger",
@@ -219,6 +220,7 @@ REQUIRED_DECLARATIONS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     ".connection-surface .settings-about-copy": (
         ("color", "var(--cpui-success)"),
+        ("font-size", "calc(var(--ui-font-size, 13px) - 1px)"),
     ),
     ".connection-surface .settings-about-copy.is-error": (
         ("color", "var(--cpui-danger)"),

@@ -12,6 +12,17 @@ COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/Popover.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/popover.css"
 SURFACE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/popover-surface.css"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
+APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from legacy_cascade import (  # noqa: E402
+    declaration_names,
+    parse_rules as parse_cascade_rules,
+    property_family_matches,
+    selector_mentions_class,
+    selector_subject_has_class,
+)
 
 BASE_SELECTOR = ".ui-popover.ui-popover-portal[data-popover]"
 SURFACE_SELECTOR = ".ui-popover.popover-surface"
@@ -202,14 +213,53 @@ def without_ts_comments(source: str) -> str:
     return re.sub(r"//.*?$|/\*.*?\*/", "", source, flags=re.M | re.S)
 
 
-def legacy_surface_problems(css: str) -> list[str]:
-    match = re.search(r"(?m)^\.ui-popover\s*\{([^}]*)\}", css)
-    if match is None:
-        return ["legacy Popover 根规则缺失"]
-    body = match.group(1)
-    forbidden = (r"\bborder-radius\s*:", r"\bbackground\s*:", r"\bbox-shadow\s*:",
-                 r"(?<![-\w])color\s*:", r"\bborder-color\s*:")
-    return ["legacy Popover surface 声明残留"] if any(re.search(pattern, body) for pattern in forbidden) else []
+LEGACY_SURFACE_ROOTS = ("background", "box-shadow", "color", "border-color", "border-radius")
+
+
+def _has_argument_mentions(selector: str, token: str) -> bool:
+    pattern = re.compile(r":has\s*\(", re.I)
+    for match in pattern.finditer(selector):
+        cursor = match.end()
+        depth = 1
+        quote = ""
+        escaped = False
+        while cursor < len(selector) and depth:
+            char = selector[cursor]
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif quote:
+                if char == quote:
+                    quote = ""
+            elif char in "'\"":
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            cursor += 1
+        inner = selector[match.end():cursor - 1]
+        if selector_mentions_class(inner, token, include_functional=True):
+            return True
+    return False
+
+
+def _legacy_popover_subject(selector: str) -> bool:
+    return (selector_subject_has_class(selector, "ui-popover")
+            or _has_argument_mentions(selector, "ui-popover"))
+
+
+def legacy_surface_problems(css: str, *, require_root: bool = True) -> list[str]:
+    rules = [rule for rule in parse_cascade_rules(css) if _legacy_popover_subject(rule.selector)]
+    if not rules:
+        return ["legacy Popover 根规则缺失"] if require_root else []
+    problems: list[str] = []
+    for rule in rules:
+        forbidden = property_family_matches(declaration_names(rule.body), LEGACY_SURFACE_ROOTS)
+        if forbidden:
+            problems.append(f"legacy Popover surface 声明残留：{rule.selector}: {', '.join(forbidden)}")
+    return problems
 
 
 def main() -> int:
@@ -217,6 +267,7 @@ def main() -> int:
     style = STYLE.read_text(encoding="utf-8")
     surface_style = SURFACE_STYLE.read_text(encoding="utf-8")
     legacy_style = LEGACY_STYLE.read_text(encoding="utf-8")
+    app_style = APP_STYLE.read_text(encoding="utf-8")
     source = without_ts_comments(component)
     structural = 0
     behavior = 0
@@ -233,9 +284,18 @@ def main() -> int:
     structural += expect('document.addEventListener("pointerdown"' in component and 'document.addEventListener("focusin"' in component and 'window.addEventListener("keydown"' in component, "外部点击/焦点/键盘监听缺失")
     structural += expect('removeEventListener("pointerdown"' in component and 'removeEventListener("focusin"' in component and 'removeEventListener("keydown"' in component, "监听清理缺失")
     structural += expect(not style_problems(style, surface_style), "CSS 安全边界失败：" + ";".join(style_problems(style, surface_style)))
-    legacy_match = re.search(r"(?m)^\.ui-popover\s*\{([^}]*)\}", legacy_style)
-    legacy_body = legacy_match.group(1) if legacy_match else ""
-    structural += expect(legacy_match is not None and all(re.search(pattern, legacy_body) for pattern in (r"\bborder\s*:\s*1px solid var\(--border-color\)", r"\bbackdrop-filter\s*:\s*blur\(24px\)")) and not any(re.search(pattern, legacy_body) for pattern in (r"\bborder-radius\s*:", r"\bbackground\s*:", r"\bbox-shadow\s*:", r"(?<![-\w])color\s*:", r"\bborder-color\s*:")), "Popover legacy surface cascade boundary changed")
+    legacy_rules = [rule for rule in parse_cascade_rules(legacy_style) if _legacy_popover_subject(rule.selector)]
+    legacy_body = " ".join(rule.body for rule in legacy_rules)
+    structural += expect(
+        bool(legacy_rules)
+        and all(re.search(pattern, legacy_body) for pattern in (
+            r"\bborder\s*:\s*1px solid var\(--border-color\)",
+            r"\bbackdrop-filter\s*:\s*blur\(24px\)",
+        ))
+        and not legacy_surface_problems(legacy_style)
+        and not legacy_surface_problems(app_style, require_root=False),
+        "Popover legacy surface cascade boundary changed",
+    )
     base_rules = [body for media, selector, body in parse_rules(style) if media is None and selector == BASE_SELECTOR]
     structural += expect(len(base_rules) == 1 and re.search(r"\bposition\s*:\s*fixed\s*;", base_rules[0]) and re.search(r"\bz-index\s*:\s*1600\s*;", base_rules[0]), "Popover fixed 定位或层级改变")
     structural += expect(len(base_rules) == 1 and all(re.search(pattern, base_rules[0]) for pattern in (r"\bmin-width\s*:", r"\bmax-width\s*:", r"\boverflow\s*:\s*auto\s*;", r"\bfont-family\s*:\s*var\(--font-sans\)")), "Popover 尺寸、滚动或字体契约缺失")
@@ -289,8 +349,49 @@ def main() -> int:
         else:
             rejected = any(label in problem for problem in problems)
         behavior += expect(rejected, f"surface 变异未拒绝：{label}")
-    legacy_mutation = legacy_style.replace(".ui-popover { position:", ".ui-popover { background: var(--panel-glass); position:", 1)
-    behavior += expect(bool(legacy_surface_problems(legacy_mutation)), "旧 Popover surface 声明回流未拒绝")
+    legacy_reject_mutations = (
+        (legacy_style + "\n.ui-popover { background: var(--panel-glass); }", "重复根规则背景回流"),
+        (legacy_style + "\n.shell .ui-popover { color: var(--text-main); }", "祖先 selector 回流"),
+        (legacy_style + "\n.ui-popover:hover { border-radius: 8px; }", "伪类复合 selector 回流"),
+        (legacy_style + "\n.ui-popover[data-popover] { color: var(--text-main); }", "属性复合 selector 回流"),
+        (legacy_style + "\n[class~=\"ui-popover\"] { box-shadow: var(--shadow-popup); }", "带引号属性选择器回流"),
+        (legacy_style + "\n[class~=ui-popover] { background-color: var(--panel-glass); }", "无引号属性选择器回流"),
+        (legacy_style + "\n[class^=\"ui-popover\"] { color: var(--text-main); }", "前缀属性选择器回流"),
+        (legacy_style + "\n:is(.ui-popover) { background: var(--panel-glass); }", ":is 函数 selector 回流"),
+        (legacy_style + "\n:where(.ui-popover) { box-shadow: var(--shadow-popup); }", ":where 函数 selector 回流"),
+        (legacy_style + "\n:has(.ui-popover) { border-color: var(--cpui-border); }", ":has 函数 selector 回流"),
+        (legacy_style + "\n.ui-popover::after { background: var(--panel-glass); }", "伪元素 selector 回流"),
+        (legacy_style + "\n.ui-popover, .other { color: var(--text-main); }", "逗号列表回流"),
+        (legacy_style + "\n@media (min-width: 1px) { .ui-popover { background: var(--panel-glass); } }", "单行媒体查询回流"),
+        (legacy_style + "\n.ui-popove\\72 { color: var(--text-main); }", "转义 class 回流"),
+        (legacy_style + "\n.ui-popover { border-color: var(--accent-cyan); }", "border-color 长属性回流"),
+        (legacy_style + "\n.ui-popover { background-color: var(--panel-glass); }", "background-color 长属性回流"),
+        (legacy_style + "\n.ui-popover { border-radius: 8px; }", "border-radius 长属性回流"),
+        (legacy_style.replace(".ui-popover { position:", ".ui-popover { background: var(--panel-glass); position:", 1), "根规则内背景回流"),
+    )
+    for mutated, label in legacy_reject_mutations:
+        behavior += expect(bool(legacy_surface_problems(mutated)), f"旧 Popover surface 声明回流未拒绝：{label}")
+    legacy_safe_mutations = (
+        (legacy_style + "\n.ui-popover-extra { background: var(--panel-glass); }", "相似 class 不应误报"),
+        (legacy_style + "\n.ui-popover > button { background: transparent; }", "子元素规则不应误报"),
+        (legacy_style + "\n.ui-popover.align-right { left: auto; right: 0; }", "对齐修饰规则不应误报"),
+        (legacy_style + "\n.ui-popover { border: 1px solid var(--border-color); }", "边框几何不应误报"),
+    )
+    for mutated, label in legacy_safe_mutations:
+        behavior += expect(not legacy_surface_problems(mutated), f"旧级联边界误报：{label}")
+    legacy_app_reject_mutations = (
+        (app_style + "\n.ui-popover { background: var(--panel-glass); }", "app.css 根规则背景回流"),
+        (app_style + "\n.shell .ui-popover:hover { border-color: var(--accent-cyan); }", "app.css 祖先伪类长属性回流"),
+        (app_style + "\n[class~=\"ui-popover\"] { box-shadow: var(--shadow-popup); }", "app.css 属性选择器回流"),
+    )
+    for mutated, label in legacy_app_reject_mutations:
+        behavior += expect(bool(legacy_surface_problems(mutated, require_root=False)), f"旧 Popover surface 声明回流未拒绝：{label}")
+    legacy_app_safe_mutations = (
+        (app_style + "\n.ui-popover-extra { background: var(--panel-glass); }", "app.css 相似 class 不应误报"),
+        (app_style + "\n.ui-popover > button { background: transparent; }", "app.css 子元素规则不应误报"),
+    )
+    for mutated, label in legacy_app_safe_mutations:
+        behavior += expect(not legacy_surface_problems(mutated, require_root=False), f"旧级联边界误报：{label}")
     behavior += expect(any("640px Popover 最大宽度规则失配" in problem for problem in style_problems(style, surface_style.replace("calc(100vw - 20px)", "calc(100vw - 8px)"))), "窄窗最大宽度变异未拒绝")
 
     print(f"Popover visual: {structural} structural checks, {behavior} behavior checks passed")

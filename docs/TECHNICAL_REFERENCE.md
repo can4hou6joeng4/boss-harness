@@ -86,7 +86,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 | ToolTiming 视觉 | [`check_tool_timing_visual.py`](#check_tool_timing_visualpy) |
 | DiffCard dead selector | [`check_diff_card_dead_selector.py`](#check_diff_card_dead_selectorpy) |
 | CPUI 视觉切片 | [`check_workspace_pages_visual.py`](#check_workspace_pages_visualpy)、[`check_connected_tools_visual.py`](#check_connected_tools_visualpy)、[`check_navigation_customize_visual.py`](#check_navigation_customize_visualpy)、[`check_navigation_context_menu_visual.py`](#check_navigation_context_menu_visualpy)、[`check_session_overflow_visual.py`](#check_session_overflow_visualpy)、[`check_composer_dock_notices_visual.py`](#check_composer_dock_notices_visualpy)、[`check_composer_menu_visual.py`](#check_composer_menu_visualpy)、[`check_composer_surface_visual.py`](#check_composer_surface_visualpy)、[`check_popover_visual.py`](#check_popover_visualpy)、[`check_modal_surface_visual.py`](#check_modal_surface_visualpy)、[`check_titlebar_visual.py`](#check_titlebar_visualpy)、[`check_recent_sessions_visual.py`](#check_recent_sessions_visualpy)、[`check_library_page_visual.py`](#check_library_page_visualpy)、[`check_library_grid_visual.py`](#check_library_grid_visualpy)、[`check_workspace_instructions_visual.py`](#check_workspace_instructions_visualpy)、[`check_project_sidebar_visual.py`](#check_project_sidebar_visualpy)、[`check_sidebar_menu_visual.py`](#check_sidebar_menu_visualpy)、[`check_project_sidebar_badge_visual.py`](#check_project_sidebar_badge_visualpy)、[`check_home_starter_prompts_visual.py`](#check_home_starter_prompts_visualpy)、[`check_home_visual.py`](#check_home_visualpy)、[`check_thread_empty_visual.py`](#check_thread_empty_visualpy)、[`check_tool_result_inline_visual.py`](#check_tool_result_inline_visualpy)、[`check_scroll_bottom_visual.py`](#check_scroll_bottom_visualpy)、[`check_msg_toolbar_visual.py`](#check_msg_toolbar_visualpy)、[`check_chat_blocks_visual.py`](#check_chat_blocks_visualpy)、[`check_user_bubble_visual.py`](#check_user_bubble_visualpy)、[`check_agent_message_visual.py`](#check_agent_message_visualpy)、[`check_thread_status_visual.py`](#check_thread_status_visualpy)、[`check_workspace_status_visual.py`](#check_workspace_status_visualpy)、[`check_approval_deadline_visual.py`](#check_approval_deadline_visualpy)、[`check_diff_card_visual.py`](#check_diff_card_visualpy)、[`check_summary_panel_visual.py`](#check_summary_panel_visualpy)、[`check_queue_panel_visual.py`](#check_queue_panel_visualpy)、[`check_queue_dialogs_visual.py`](#check_queue_dialogs_visualpy)、[`check_question_card_visual.py`](#check_question_card_visualpy)、[`check_profile_menu_visual.py`](#check_profile_menu_visualpy)、[`check_navigation_explore_menu_visual.py`](#check_navigation_explore_menu_visualpy)、[`check_error_boundary_visual.py`](#check_error_boundary_visualpy)、[`check_context_edit_visual.py`](#check_context_edit_visualpy)、[`check_workspace_skills_visual.py`](#check_workspace_skills_visualpy)、[`check_context_panel_visual.py`](#check_context_panel_visualpy)、[`check_keyboard_shortcuts_visual.py`](#check_keyboard_shortcuts_visualpy)、[`check_notice_surface_visual.py`](#check_notice_surface_visualpy)、[`check_revert_confirm_visual.py`](#check_revert_confirm_visualpy)、[`check_app_toast_visual.py`](#check_app_toast_visualpy)、[`check_queue_input_visual.py`](#check_queue_input_visualpy)、[`check_rewind_overlay_visual.py`](#check_rewind_overlay_visualpy)、[`check_slash_command_visual.py`](#check_slash_command_visualpy)、[`check_tool_result_details_visual.py`](#check_tool_result_details_visualpy)、[`check_markdown_surface_visual.py`](#check_markdown_surface_visualpy)、[`check_right_panel_visual.py`](#check_right_panel_visualpy)、[`check_file_detail_visual.py`](#check_file_detail_visualpy)、[`check_search_dialog_visual.py`](#check_search_dialog_visualpy)、[`check_thread_sub_visual.py`](#check_thread_sub_visualpy)、[`check_cockpit_visual.py`](#check_cockpit_visualpy)、[`check_notifications_dialog_visual.py`](#check_notifications_dialog_visualpy)、[`check_usage_dialog_visual.py`](#check_usage_dialog_visualpy)、[`check_diff_review_visual.py`](#check_diff_review_visualpy)、[`check_approval_card_visual.py`](#check_approval_card_visualpy)、[`check_plan_card_visual.py`](#check_plan_card_visualpy)、[`check_skill_dialogs_visual.py`](#check_skill_dialogs_visualpy)、[`check_settings_dialog_visual.py`](#check_settings_dialog_visualpy)、[`check_export_dialog_visual.py`](#check_export_dialog_visualpy)、[`check_connection_visual.py`](#check_connection_visualpy)、[`check_branch_dialog_visual.py`](#check_branch_dialog_visualpy) ] |
-| CPUI 视觉切片（补充） | [`check_sidechat_visual.py`](#check_sidechat_visualpy)、[`check_login_choice_visual.py`](#check_login_choice_visualpy) |
+| CPUI 视觉切片（补充） | [`check_sidechat_visual.py`](#check_sidechat_visualpy)、[`check_login_choice_visual.py`](#check_login_choice_visualpy)、[`check_login_browser_visual.py`](#check_login_browser_visualpy)、[`check_settings_about_visual.py`](#check_settings_about_visualpy)、[`check_settings_appearance_visual.py`](#check_settings_appearance_visualpy) |
 
 ### `check_modal_surface_visual.py`
 
@@ -1666,7 +1666,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_dock_notices_visual.py`
 
-`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误与消息编辑确认由 `ConversationArea.tsx` 的 scoped root 承载；Composer 内部的技能队列、附件读取、待确认队列操作和队列恢复保持既有结构，不复用 dock root。独立样式限定在 `.composer-dock-notices-surface` 的直接子节点并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` 标记、归档恢复回调、消息编辑按钮的 busy 语义及焦点接线；样式解析保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别逐 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域选择器、嵌套或未登记媒体查询、硬编码颜色、外部资源、`!important` 与危险运行时能力，并用合成变异确认逗号选择器、单行 `@media`、错误 reduced 时长、顺序错误、未覆盖基础动效、各类颜色与大写 URL 都会失败。共 39 项结构、44 项行为。
+`scripts/check_composer_dock_notices_visual.py` 核对输入区底部 dock 提示的 CPUI 视觉作用域：归档提示、审批错误与消息编辑确认由 `ConversationArea.tsx` 的 scoped root 承载；Composer 内部的技能队列、附件读取、待确认队列操作和队列恢复保持既有结构，不复用 dock root。独立样式限定在 `.composer-dock-notices-surface` 的直接子节点并使用 `--cpui-*` 语义令牌。检查同时固定 `role="status"` / `role="alert"` 的播报边界、`data-message-edit-confirm` 标记、归档恢复回调、消息编辑按钮的 busy 语义及焦点接线；样式解析保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别逐 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域选择器、嵌套或未登记媒体查询、硬编码颜色、外部资源、`!important` 与危险运行时能力，并确认 `app.css` 与 `replica.css` 不再回流 `.composer-notice` / `.composer-notice-actions` 旧级联（含类型/复合类前缀、属性选择器、十六进制与非十六进制 CSS 转义写法，注释与相近类名不误判），用合成变异确认逗号选择器、单行 `@media`、错误 reduced 时长、顺序错误、未覆盖基础动效、各类颜色、大写 URL 与 notice 旧级联都会失败。共 39 项结构、60 项行为。
 
 ### `check_workspace_instructions_visual.py`
 
@@ -1682,11 +1682,11 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_surface_visual.py`
 
-`scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式、runtime 和跨文件旧级联迁移 mutation matrix 固化边界；同时要求附件列表/卡片与已选技能标签的几何、截断、按钮、禁用和焦点声明均留在 scoped 样式。共 62 项结构、48 项行为。
+`scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式、runtime 和跨文件旧级联迁移 mutation matrix 固化边界；同时要求附件列表/卡片、已选技能标签与 Composer notice / notice-actions 的几何、排版、按钮、禁用和焦点声明均留在 scoped 样式，且 `app.css` 与 `replica.css` 不得回流 notice 旧级联（含类型/复合类前缀与非十六进制转义）。共 85 项结构、61 项行为。
 
 ### `check_popover_visual.py`
 
-`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]`、低特异性的 `.ui-popover.popover-surface` 及已登记的菜单项后代，保留 fixed 定位、z-index、尺寸、滚动边界、视口方向、指针回调与 reduced-motion 规则；共享 surface 只允许 CPUI 表面、边框颜色、圆角、投影和前景令牌，640px 规则只收窄最大宽度。守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix。共 15 项结构、25 项行为。
+`scripts/check_popover_visual.py` 核对共享 `Popover` portal 基座：保留 portal host 选择、`role=menu` / `aria-label`、隐藏触发器 marker、触发按钮 `aria-haspopup` / `aria-controls` / `aria-expanded` 接线、菜单项角色与焦点导航、外部点击 / 焦点 / Escape / Tab 监听及 cleanup、ResizeObserver / MutationObserver 定位更新和 visualViewport 监听。样式限定 `.ui-popover.ui-popover-portal[data-popover]`、低特异性的 `.ui-popover.popover-surface` 及已登记的菜单项后代，保留 fixed 定位、z-index、尺寸、滚动边界、视口方向、指针回调与 reduced-motion 规则；共享 surface 只允许 CPUI 表面、边框颜色、圆角、投影和前景令牌，640px 规则只收窄最大宽度。守卫拒绝未登记 selector、外部资源、硬编码颜色、危险 runtime、CSS 变异与无效动效，并执行 CSS/runtime mutation matrix；同时解析 `app.css` / `replica.css` 全部主体匹配 `.ui-popover` 的规则，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，按属性族拒绝 `background`、`box-shadow`、`color`、`border-color`、`border-radius` 旧表面声明回流，保留 `border` 几何且不误报相似 class 与子元素规则。共 16 项结构、53 项行为。
 
 ### `check_composer_menu_visual.py`
 
@@ -1706,7 +1706,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_scroll_bottom_visual.py`
 
-`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并同时扫描 `app.css` / `replica.css` 的旧主题级联，验证 `with-browser` 定位覆盖和未读计数几何，包含计数徽标背景/颜色回流与相似 class 边界的跨文件 CSS mutation matrix。共 8 项结构、45 项行为。
+`scripts/check_scroll_bottom_visual.py` 核对会话区悬浮「回到底部」按钮的 CPUI scoped 视觉作用域：保留 `showScrollBottom` 条件挂载、未读数量与 `99+` 截断文案、标题和 ARIA 标签同步、滚动回调及计数标记；样式限定 `.scroll-bottom-surface` 根及其合法后代，使用 CPUI surface、border、accent、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效，并同时扫描 `app.css` / `replica.css` 的旧主题级联，按属性族识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，验证 `with-browser` 定位覆盖和未读计数几何，包含计数徽标背景/颜色回流与相似 class 边界的跨文件 CSS mutation matrix。共 8 项结构、60 项行为。
 
 ### `check_msg_toolbar_visual.py`
 
@@ -1725,7 +1725,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_agent_message_visual.py`
 
-`scripts/check_agent_message_visual.py` 核对助手消息行的 outline-only CPUI surface：在保留 `msg-row-agent`、消息 ID、查找 / 焦点状态、布局、字号、紧凑密度、工具栏 hover 显隐和所有 thinking、plan、tool、question、approval、diff、消息工具栏子表面的前提下，增加 `agent-message-surface` marker，并将 `is-find-current` / `is-focus-target` 的 outline、offset、radius 与 focus token 迁入独立 CSS。守卫只拒绝 `app.css` / `replica.css` 中对应旧 outline 回流，保留 flex、gap、width、font-size、user-select、settings density 等基础规则，并执行 selector、硬编码颜色、混合 / 相似 class、祖先 selector、`border` shorthand 与旧级联 mutation。共 10 项结构、26 项行为。
+`scripts/check_agent_message_visual.py` 核对助手消息行的 outline-only CPUI surface：在保留 `msg-row-agent`、消息 ID、查找 / 焦点状态、布局、字号、紧凑密度、工具栏 hover 显隐和所有 thinking、plan、tool、question、approval、diff、消息工具栏子表面的前提下，增加 `agent-message-surface` marker，并将 `is-find-current` / `is-focus-target` 的 outline、offset、radius 与 focus token 迁入独立 CSS。守卫只拒绝 `app.css` / `replica.css` 中对应旧 outline 回流，按状态 class 识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，并按 `outline` / `border` / `border-radius` 属性族拒绝长属性回流，保留 flex、gap、width、font-size、user-select、settings density 等基础规则且不误报相似 class，同时执行 selector、硬编码颜色、混合 / 相似 class、祖先 selector、`border` shorthand 与旧级联 mutation。共 10 项结构、43 项行为。
 
 ### `check_thread_status_visual.py`
 
@@ -1801,7 +1801,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_navigation_rail_visual.py`
 
-`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败；同时扫描 `replica.css`，阻止导航栏旧主题属性回流，并用 13 组旧级联 mutation 验证收口。共 8 项结构、78 项行为。
+`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败；同时扫描 `app.css` / `replica.css`，按属性族识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号、单行 `@media` 与转义 class，阻止导航栏旧主题属性回流，并包含相似 class 不误报边界断言。共 9 项结构、96 项行为。
 
 ### `check_navigation_context_menu_visual.py`
 
@@ -1927,7 +1927,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_tooltip_visual.py`
 
-`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor` 只为 `.ui-tooltip` 提供 surface、foreground、border 与 shadow 令牌，并覆盖 640px 窄窗和 reduced-motion `0.01ms`；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector 与媒体查询集合，扫描 `tooltip.css` 中已迁移的 `background`、`color`、`box-shadow` 旧级联及混合 / 相似 selector 变异，并拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 18 项结构、12 项行为。
+`scripts/check_tooltip_visual.py` 核对 Tooltip 的 CPUI scoped 视觉层：`.tooltip-anchor` 只为 `.ui-tooltip` 提供 surface、foreground、border 与 shadow 令牌，并覆盖 640px 窄窗和 reduced-motion `0.01ms`；不改写既有定位、指针行为、延迟、滚动收起、视口钳制或 `aria-describedby` / `role="tooltip"` / `aria-hidden` 契约。守卫严格校验 selector 与媒体查询集合，分别扫描 `tooltip.css`、`app.css`、`replica.css` 中已迁移的 `background`、`color`、`box-shadow` 旧级联，识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、后代、逗号列表、单行 `@media`、转义 class 与属性族长属性，保留 `border` 几何且不误报相似 class 与属性相似 class，并拒绝危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、无效动效和敏感属性扩散。共 18 项结构、33 项行为。
 
 ### `check_app_toast_visual.py`
 
@@ -2290,7 +2290,12 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 
 ### `check_branch_dialog_visual.py`
 
-`scripts/check_branch_dialog_visual.py` 核对会话分支弹窗的 CPUI scoped surface：保留 `ModalSurface` 标题与切换关闭禁用、固定分支来源会话、`data-branch-owner` / `data-branch-refresh` / `data-branch-switch` 回执标记、刷新与切换焦点结算、行内确认焦点、摘要选项门禁、坏时间兜底、错误 / 状态播报与分支端点及当前回合列表；样式限定 `.branch-dialog.branch-dialog-surface` 及明确后代，使用 CPUI accent、background、border、control、danger、focus、foreground、motion、muted、ring、space、success 与 warning 令牌，覆盖 700px 窄窗纵向行布局与 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 通配、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、旧变量、`!important`、CSS 转义与零时长动效；同时确认 BranchDialog 专属旧规则已从 `replica.css` 清除且共享 `.dialog-form` / `.dialog-actions` / `.secondary-button` / `.solid-button` / `.rewind-dialog` / `.rewind-points` / `.branch-summary-option` 基类仍在，并执行组件、样式与 legacy 回流 mutation matrix。共 93 项结构、33 项行为。
+`scripts/check_branch_dialog_visual.py` 核对会话分支弹窗的 CPUI scoped surface：保留 `ModalSurface` 标题与切换关闭禁用、固定分支来源会话、`data-branch-owner` / `data-branch-refresh` / `data-branch-switch` 回执标记、刷新与切换焦点结算、行内确认焦点、摘要选项门禁、坏时间兜底、错误 / 状态播报与分支端点及当前回合列表；样式限定 `.branch-dialog.branch-dialog-surface` 及明确后代，使用 CPUI accent、background、border、control、danger、focus、foreground、motion、muted、ring、space、success 与 warning 令牌，覆盖 700px 窄窗纵向行布局与 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 通配、未登记媒体查询、危险 runtime、外部资源、硬编码颜色（含 hex / 颜色函数与声明值中的命名颜色，`transparent` 与 `currentColor` 除外）、旧变量、`!important`、CSS 转义与零时长动效；同时扫描 `replica.css` 与 `app.css`，确认 BranchDialog 专属旧规则已清除、旧 selector 不接受 CSS 转义，且共享 `.dialog-form` / `.dialog-actions` / `.secondary-button` / `.solid-button` / `.rewind-dialog` / `.rewind-points` / `.branch-summary-option` 基类仍在，并执行组件、样式与 legacy 回流 mutation matrix。共 94 项结构、35 项行为。
+
+### `check_login_browser_visual.py`
+
+`scripts/check_login_browser_visual.py` 核对内置浏览器面板（LoginBrowserPanel）的 CPUI scoped surface：保留会话作用域控制错误、遮挡状态受可用性约束、控制请求序号与迟到回执丢弃、布局同步失败提示、官方域名地址栏与页脚状态文案，以及 `window.boss.platformLogin` 3 处调用点和 `window.boss` 4 处引用；样式限定 `.login-browser-surface` 及明确后代，只使用 CPUI background、modal-surface、border、foreground、muted、ring、scrim、danger 与 focus 令牌，覆盖 1199px / 859px / 640px 布局断点和 reduced-motion `0.01ms`。守卫解析 CSS selector / media / declaration，拒绝越界或未知 selector、通配、未登记媒体、旧变量、硬编码颜色、外部资源、危险 at-rule、`!important`、CSS 转义、伪元素与零时长动效；同时确认其他样式不残留 `.login-browser` 选择器且 `login-sidebar.css` 保留共享布局、`loginPulse` keyframes 与 reduced-motion 契约，并执行组件、样式、旧级联与共享契约 mutation matrix。共 103 项结构、58 项行为。
+
 ### `check_tool_result_details_visual.py`
 
 scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI scoped surface：保留结构化结果与分段结果、按需分页、整体复制与取消、错误脱敏、状态播报和分页 / 复制焦点回执；样式限定 .tool-result-details 作用域，使用 CPUI surface、foreground、muted、border、danger、focus、control 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion 0.01ms。复制反馈使用 scoped success/muted 令牌，replica.css 不再保留工具结果旧规则。不新增 IPC、网络、存储或动态 HTML。共 21 项结构、14 项行为。
@@ -2306,6 +2311,14 @@ scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI 
 ### `check_settings_dialog_visual.py`
 
 `scripts/check_settings_dialog_visual.py` 核对设置弹窗的 CPUI scoped 视觉基座：`SettingsDialog` 保留既有对话框 ARIA、分区导航、未保存草稿守卫、模型与连接状态、localStorage、剪贴板和焦点契约，仅增加 `.settings-dialog.settings-surface` 标记与独立样式。样式使用 CPUI border、background、foreground、surface、muted、accent、focus ring、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；守卫解析分组 selector 与嵌套媒体块，拒绝越界作用域、旧变量、硬编码颜色、外部资源、危险 at-rule、`!important` 和零时长动效，并执行组件 / CSS mutation matrix。共 22 项结构、9 项行为。
+
+### `check_settings_about_visual.py`
+
+`scripts/check_settings_about_visual.py` 核对设置弹窗关于分区的 CPUI scoped surface：为 `SettingsDialog` 的关于分区增加唯一 `settings-about-surface` wrapper 与独立 `settings-about.css`，将 `settings.css` 中 about 专属规则迁入作用域，使用 CPUI foreground、muted、border、surface、warning、success、focus ring、space、motion 与既有 `--ui-font-size` 字体偏好令牌，覆盖 640px 窄窗与 reduced-motion `0.01ms`；保留 `dl[aria-label="运行环境"]`、协议提示 `role="status"`、`about-diagnostics` 剪贴板 key、诊断文案与回调，并保留连接分区共享 `.settings-about-copy` 的 scoped 回执样式。关于分区文本与连接分区复制回执均恢复 `calc(var(--ui-font-size, 13px) - 1px)`，拒绝固定 `12px` 字号回退。守卫解析 scoped selector 与嵌套媒体块，拒绝越界作用域、旧变量、CSS 转义、完整命名颜色与系统颜色、硬编码颜色、危险 at-rule、外部资源、`content`、`!important` 与零时长动效，检查 `settings.css`、`app.css`、`replica.css` 旧级联回流并执行组件 / CSS / legacy / shared mutation matrix。共 14 项结构、36 项行为。
+
+### `check_settings_appearance_visual.py`
+
+`scripts/check_settings_appearance_visual.py` 核对设置弹窗外貌/主题分区的 CPUI scoped surface：`SettingsDialog` 保留主题分组 ARIA、三枚 `aria-pressed` 选项、选中 `IconCheck`、字体大小选择与两个偏好开关、主题保存失败 `role="alert"` 和预览文案，仅增加唯一的 `.settings-appearance-surface` 包装与独立 `settings-appearance.css`。样式使用 CPUI foreground、muted、border、background、surface、focus ring 与 motion 令牌，保留字体大小偏好变量 `--ui-font-size` 驱动预览字号，迁移主题 picker、预览、选中/悬停/焦点和预览文字样式；三个固定主题色板仅在精确 selector 与声明值白名单内允许。守卫递归解析媒体块并拒绝越界作用域、未登记变量、未授权硬编码颜色、重复 selector、外部资源、`!important` 与零时长动效，校验 `settings.css` / `settings-surface.css` 不再残留外观分区旧规则，并执行 CSS、旧规则回流与组件 mutation matrix。共 77 项结构、22 项行为。
 
 ### `check_export_dialog_visual.py`
 

@@ -14,6 +14,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 COMPONENT = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/composer-surface-visual.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
+APP = "apps/desktop/src/renderer/src/styles/app.css"
 MENUS = "apps/desktop/src/renderer/src/styles/composer-menus.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".composer-cpui-surface"
@@ -237,12 +238,104 @@ LEGACY_MENU_SELECTORS = (
     ".attachment-chip small", ".composer-mode", ".composer-skills-trigger", ".composer-menu-retry",
     ".composer-drop-active", ".composer-drop-hint",
 )
+NOTICE_DECLARATIONS = (
+    (".composer-cpui-surface .composer-notice", "margin: 7px 5px 0;"),
+    (".composer-cpui-surface .composer-notice", "color: var(--cpui-warning);"),
+    (".composer-cpui-surface .composer-notice", "font-size: 11px;"),
+    (".composer-cpui-surface .composer-notice-actions", "display: flex;"),
+    (".composer-cpui-surface .composer-notice-actions", "align-items: center;"),
+    (".composer-cpui-surface .composer-notice-actions", "flex-wrap: wrap;"),
+    (".composer-cpui-surface .composer-notice-actions", "gap: 6px 14px;"),
+    (".composer-cpui-surface .composer-notice-actions", "margin: 7px 5px 0;"),
+    (".composer-cpui-surface .composer-notice-actions", "color: var(--cpui-warning);"),
+    (".composer-cpui-surface .composer-notice-actions", "font-size: 11px;"),
+    (".composer-cpui-surface .composer-notice-actions button", "padding: 0;"),
+    (".composer-cpui-surface .composer-notice-actions button", "border: 0;"),
+    (".composer-cpui-surface .composer-notice-actions button", "background: transparent;"),
+    (".composer-cpui-surface .composer-notice-actions button", "color: var(--cpui-foreground);"),
+    (".composer-cpui-surface .composer-notice-actions button", "font: inherit;"),
+    (".composer-cpui-surface .composer-notice-actions button", "text-decoration: underline;"),
+    (".composer-cpui-surface .composer-notice-actions button", "cursor: pointer;"),
+    (".composer-cpui-surface .composer-notice-actions button:hover", "color: var(--cpui-accent);"),
+    (".composer-cpui-surface .composer-notice-actions button:disabled", "color: var(--cpui-muted);"),
+    (".composer-cpui-surface .composer-notice-actions button:disabled", "text-decoration: none;"),
+    (".composer-cpui-surface .composer-notice-actions button:disabled", "cursor: default;"),
+    (".composer-cpui-surface .composer-notice-actions button:focus-visible", "outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);"),
+    (".composer-cpui-surface .composer-notice-actions button:focus-visible", "outline-offset: var(--cpui-focus-ring-offset);"),
+)
+NOTICE_TOKENS = ("composer-notice", "composer-notice-actions")
+CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})\s?|\\(.)", re.S)
+NOTICE_CLASS = re.compile(r"\.(?:composer-notice-actions|composer-notice)(?![A-Za-z0-9_-])")
+CLASS_ATTRIBUTE = re.compile(r"\[\s*class\s*(?:[*~^$|]?=)\s*(?:\"([^\"]*)\"|'([^']*)'|([^\]]+))\]", re.I)
 
-def migration_problems(style: str, replica: str, menus: str) -> list[str]:
+def css_unescape(text: str) -> str:
+    def decode(match: re.Match[str]) -> str:
+        hex_digits = match.group(1)
+        if hex_digits is not None:
+            try:
+                return chr(int(hex_digits, 16))
+            except (ValueError, OverflowError):
+                return "\ufffd"
+        escaped = match.group(2)
+        return "" if escaped == "\n" else escaped
+    return CSS_ESCAPE.sub(decode, text)
+
+def selector_preludes(css: str) -> list[str]:
+    preludes: list[str] = []
+    def parse(source: str) -> None:
+        index = 0; buffer: list[str] = []; quote = ""
+        while index < len(source):
+            char = source[index]
+            if quote:
+                buffer.append(char)
+                if char == "\\" and index + 1 < len(source):
+                    buffer.append(source[index + 1]); index += 2; continue
+                if char == quote: quote = ""
+                index += 1; continue
+            if char in ("'", '"'):
+                quote = char; buffer.append(char); index += 1; continue
+            if char == "{":
+                prelude = "".join(buffer).strip(); buffer = []
+                depth = 1; end = index + 1; inner_quote = ""
+                while end < len(source) and depth:
+                    current = source[end]
+                    if inner_quote:
+                        if current == "\\": end += 2; continue
+                        if current == inner_quote: inner_quote = ""
+                        end += 1; continue
+                    if current in ("'", '"'): inner_quote = current
+                    elif current == "{": depth += 1
+                    elif current == "}": depth -= 1
+                    end += 1
+                body = source[index + 1:end - 1]
+                if prelude.startswith("@"): parse(body)
+                elif prelude: preludes.append(prelude)
+                index = end; continue
+            buffer.append(char); index += 1
+    parse(css)
+    return preludes
+
+def legacy_notice_problems(replica_css: str) -> list[str]:
+    problems: list[str] = []
+    for prelude in selector_preludes(without_comments(replica_css)):
+        normalized = css_unescape(prelude)
+        if NOTICE_CLASS.search(normalized):
+            problems.append(prelude); continue
+        for match in CLASS_ATTRIBUTE.finditer(normalized):
+            value = next(group for group in match.groups() if group is not None)
+            if any(re.search(r"(?<![A-Za-z0-9_-])" + re.escape(token) + r"(?![A-Za-z0-9_-])", value) for token in NOTICE_TOKENS):
+                problems.append(prelude); break
+    return problems
+
+def migration_problems(style: str, replica: str, menus: str, app: str) -> list[str]:
     problems: list[str] = []
     if (ROOT / MENUS).exists(): problems.append("composer-menus.css 文件仍存在")
     if any(selector in replica for selector in LEGACY_REPLICA_SELECTORS):
         problems.append("replica.css 仍保留附件/技能旧选择器")
+    if legacy_notice_problems(replica):
+        problems.append("replica.css 仍保留 Composer notice 旧选择器")
+    if legacy_notice_problems(app):
+        problems.append("app.css 仍保留 Composer notice 旧选择器")
     if any(selector in menus for selector in LEGACY_MENU_SELECTORS):
         problems.append("composer-menus.css 仍保留附件旧选择器")
     parsed = rules(without_comments(style))
@@ -262,6 +355,14 @@ def migration_problems(style: str, replica: str, menus: str) -> list[str]:
                 break
         if not matched:
             problems.append(f"Composer 菜单迁移声明缺失：{selector} / {declaration}")
+    for selector, declaration in NOTICE_DECLARATIONS:
+        matched = False
+        for prelude, body, _ in parsed:
+            if selector in split_selectors(prelude) and declaration in body:
+                matched = True
+                break
+        if not matched:
+            problems.append(f"Composer notice 迁移声明缺失：{selector} / {declaration}")
     return problems
 
 def motion_problems(parsed) -> list[str]:
@@ -306,21 +407,34 @@ def check_behavior(component: str, style: str) -> int:
 def main() -> int:
     try:
         component = without_ts_comments(read(COMPONENT)); style = read(STYLE); docs = read(DOCS)
-        replica = read(REPLICA); menus = read(MENUS) if (ROOT / MENUS).exists() else ""
-        migration_errors = migration_problems(style, replica, menus)
+        replica = read(REPLICA); app = read(APP); menus = read(MENUS) if (ROOT / MENUS).exists() else ""
+        migration_errors = migration_problems(style, replica, menus, app)
         if migration_errors:
             raise ValueError("Composer 辅助区旧级联迁移失败：" + "；".join(migration_errors))
         structure = check_structure(component, style); behavior = check_behavior(component, style)
-        structure += len(MIGRATED_DECLARATIONS)
+        structure += len(MIGRATED_DECLARATIONS) + len(NOTICE_DECLARATIONS)
         migration_mutations = (
-            (style, replica + "\n.attachment-list { display: flex; }", menus),
-            (style, replica, menus + "\n.attachment-chip small { display: block; }"),
-            (style.replace("gap: 6px;", "", 1), replica, menus),
-            (style, replica, menus + "\n.composer-mode { color: var(--text-main); }"),
-            (style, replica, menus + "\n.composer-drop-hint { content: attr(data-count); }"),
+            (style, replica + "\n.attachment-list { display: flex; }", menus, app),
+            (style, replica, menus + "\n.attachment-chip small { display: block; }", app),
+            (style.replace("gap: 6px;", "", 1), replica, menus, app),
+            (style, replica, menus + "\n.composer-mode { color: var(--text-main); }", app),
+            (style, replica, menus + "\n.composer-drop-hint { content: attr(data-count); }", app),
+            (style, replica + "\n.composer-surface .composer-notice { margin: 7px 5px 0; }", menus, app),
+            (style, replica + "\n.ancestor .composer-notice-actions button { color: var(--text-main); }", menus, app),
+            (style, replica + "\n[class~=\"composer-notice\"] { display: flex; }", menus, app),
+            (style, replica + "\n.composer-surface .composer-not\\69 ce { color: var(--text-main); }", menus, app),
+            (style, replica + "\n@media (max-width: 640px) { .composer-notice { margin: 0; } }", menus, app),
+            (style, replica + "\ndiv.composer-notice { margin: 0; }", menus, app),
+            (style, replica + "\n.is-compact.composer-notice { margin: 0; }", menus, app),
+            (style, replica + "\ndiv.composer-notice-actions button { color: var(--text-main); }", menus, app),
+            (style, replica + "\n.composer\\-notice { margin: 0; }", menus, app),
+            (style, replica, menus, app + "\n.composer-surface .composer-notice { margin: 7px 5px 0; }"),
+            (style, replica, menus, app + "\ndiv.composer-notice { margin: 0; }"),
+            (style, replica, menus, app + "\n.is-compact.composer-notice-actions { margin: 0; }"),
+            (style, replica, menus, app + "\n.composer\\-notice { margin: 0; }"),
         )
-        for mutation_style, mutation_replica, mutation_menus in migration_mutations:
-            if not migration_problems(mutation_style, mutation_replica, mutation_menus):
+        for mutation_style, mutation_replica, mutation_menus, mutation_app in migration_mutations:
+            if not migration_problems(mutation_style, mutation_replica, mutation_menus, mutation_app):
                 raise ValueError("Composer 辅助区迁移变异未拒绝")
             behavior += 1
         require_documented_counts(docs, DOCS, "check_composer_surface_visual.py", structure, behavior)

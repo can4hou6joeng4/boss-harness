@@ -171,9 +171,45 @@
   color: var(--cpui-muted);
 }
 
-.composer-cpui-surface .composer-notice,
-.composer-cpui-surface .composer-notice-actions {
+.composer-cpui-surface .composer-notice {
+  margin: 7px 5px 0;
   color: var(--cpui-warning);
+  font-size: 11px;
+}
+
+.composer-cpui-surface .composer-notice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 7px 5px 0;
+  color: var(--cpui-warning);
+  font-size: 11px;
+}
+
+.composer-cpui-surface .composer-notice-actions button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cpui-foreground);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.composer-cpui-surface .composer-notice-actions button:hover {
+  color: var(--cpui-accent);
+}
+
+.composer-cpui-surface .composer-notice-actions button:disabled {
+  color: var(--cpui-muted);
+  text-decoration: none;
+  cursor: default;
+}
+
+.composer-cpui-surface .composer-notice-actions button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
 }
 
 .composer-cpui-surface .composer-mode {
