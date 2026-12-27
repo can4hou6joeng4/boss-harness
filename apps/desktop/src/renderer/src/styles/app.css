@@ -1018,39 +1018,7 @@ html, body, #root {
 }
 
 /* 结构化卡片：审批卡 ApprovalCard (克制的中性灰底卡) */
-.approval-card {
-  border: 1px solid var(--border-color);
-  background: var(--panel-bg);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-/* 从审批通知定位后卡片由脚本聚焦；只给键盘焦点可见描边，不与鼠标点击冲突。 */
-.approval-card:focus-visible {
-  outline: 2px solid var(--accent-cyan);
-  outline-offset: 2px;
-}
-.approval-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-main);
-}
-.approval-payload {
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-main);
-  max-height: 140px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-}
+/* ApprovalCard base styles live in approval-card.css; shared approval buttons remain below. */
 .approval-edit-textarea {
   width: 100%;
   background: rgba(0, 0, 0, 0.3);
@@ -1062,22 +1030,9 @@ html, body, #root {
   color: var(--text-main);
   resize: vertical;
 }
-.approval-remember-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
 .approval-actions {
   display: flex;
   gap: 8px;
-}
-.approval-archived-note {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-muted);
 }
 
 /* 按钮规范：主按钮反白，次按钮幽灵 / 边框，支持触感 micro-interaction */

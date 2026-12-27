@@ -1,3 +1,8 @@
+## 0.2.0-rc.1551 - 2026-12-27
+
+- ApprovalCard CPUI 视觉切片（[Issue #5294](https://github.com/can4hou6joeng4/boss-harness/issues/5294)）：为敏感操作审批卡增加 `approval-card-surface` marker 与独立 `approval-card.css`，迁移描述、参数、倒计时、记住选择、归档播报、决定状态和审批按钮的专属视觉规则到 CPUI tokens；保留裸 `.approval-card`、`tabIndex={-1}`、`data-approval-approve`、审批焦点回执、disabled/title/callback、JSON 文本和现有状态机，不改 IPC、剪贴板或招聘操作边界。清理 `app.css` / `replica.css` 专属旧规则，强化严格 scoped visual guard；候选号不代表已发布。
+- 验证：`check_approval_card_visual.py`（7 项结构、18 项行为）、`check_approval_notification_focus.py`、`check_approval_focus.py`、`check_approval_failure.py`、`check_approval_submission.py`、`check_approval_copy.py`、`check_approval_remember.py`、`check_approval_deadline_visual.py`、`check_desktop_security.py`、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_versions.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
+
 ## 0.2.0-rc.1550 - 2026-12-27
 
 - ToolResultDetails residual cleanup：移除 replica.css 中四组工具结果旧规则，将整体复制反馈的内联旧主题变量迁移到 tool-result-details.css scoped success/muted 样式；保留 AbortController、分页读取、整体复制取消、错误脱敏、status/alert 播报和焦点回执。增强 check_tool_result_details_visual.py，覆盖旧规则残留与内联样式回潮。候选号不代表已发布。

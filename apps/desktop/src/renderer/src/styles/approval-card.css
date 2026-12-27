@@ -1,0 +1,163 @@
+.approval-card-surface {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-4);
+  padding: var(--cpui-space-5);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-lg);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+}
+
+.approval-card-surface:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.approval-card-surface .approval-head {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.approval-card-surface .approval-description {
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.approval-card-surface .approval-deadline {
+  color: var(--cpui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.approval-card-surface .approval-deadline.is-soon {
+  color: var(--cpui-warning);
+}
+
+.approval-card-surface .approval-deadline.is-expired {
+  color: var(--cpui-danger);
+}
+
+.approval-card-surface .approval-payload {
+  max-height: 140px;
+  overflow-y: auto;
+  padding: var(--cpui-space-3) var(--cpui-space-4);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cpui-background) 72%, var(--cpui-surface));
+  color: var(--cpui-foreground);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.approval-card-surface .approval-remember-label {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.approval-card-surface .approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cpui-space-2);
+}
+
+.approval-card-surface .approval-archived-note {
+  margin: 0;
+  color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.approval-card-surface .approval-decision {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-1);
+  color: var(--cpui-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.approval-card-surface .approval-decision.is-approved {
+  color: var(--cpui-success);
+}
+
+.approval-card-surface .approval-decision.is-rejected {
+  color: var(--cpui-danger);
+}
+
+.approval-card-surface .approval-btn {
+  min-height: var(--cpui-control-height-sm);
+  padding: var(--cpui-space-2) var(--cpui-space-4);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast), transform var(--cpui-motion-fast);
+}
+
+.approval-card-surface .approval-btn.approve {
+  border: 1px solid var(--cpui-accent);
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+  box-shadow: none;
+}
+
+.approval-card-surface .approval-btn.approve:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-accent) 84%, var(--cpui-foreground));
+}
+
+.approval-card-surface .approval-btn.secondary {
+  border: 1px solid var(--cpui-border);
+  background: transparent;
+  color: var(--cpui-foreground);
+}
+
+.approval-card-surface .approval-btn.secondary:hover {
+  border-color: var(--cpui-ring);
+  background: color-mix(in srgb, var(--cpui-ring) 8%, transparent);
+}
+
+.approval-card-surface .approval-btn.deny {
+  border: 1px solid color-mix(in srgb, var(--cpui-danger) 42%, transparent);
+  background: transparent;
+  color: var(--cpui-danger);
+}
+
+.approval-card-surface .approval-btn.deny:hover {
+  border-color: var(--cpui-danger);
+  background: color-mix(in srgb, var(--cpui-danger) 10%, transparent);
+}
+
+.approval-card-surface .approval-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+@media (max-width: 640px) {
+  .approval-card-surface {
+    padding: var(--cpui-space-4);
+  }
+  .approval-card-surface .approval-actions {
+    align-items: stretch;
+  }
+  .approval-card-surface .approval-btn {
+    flex: 1 1 120px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .approval-card-surface .approval-btn {
+    transition-duration: 0.01ms;
+  }
+}
