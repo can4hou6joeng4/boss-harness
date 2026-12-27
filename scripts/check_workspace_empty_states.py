@@ -144,7 +144,7 @@ LIBRARY_CLEAR_FOCUS_FRAGMENTS = (
 MODE_MENU_FRAGMENTS = (
     'aria-label={`任务模式：${preview ? mode.name : "Agent"}`}',
     'aria-haspopup="menu" aria-expanded={menu === "mode"}',
-    '<Popover open={menu === "mode"} onClose={() => setMenu(null)} above label="任务模式" className="composer-action-menu composer-mode-menu">',
+    '<Popover open={menu === "mode"} onClose={() => setMenu(null)} above label="任务模式" className="composer-action-menu composer-mode-menu composer-cpui-menu">',
     'role="menuitemradio" aria-checked={(preview ? currentMode : "agent") === item.id}',
     'disabled={(!preview && item.id !== "agent") || !onModeChange}',
     'onClick={() => { onModeChange?.(item.id); setMenu(null); focusInput(); }}',
@@ -930,7 +930,7 @@ def _check_behaviors() -> int:
     mode_menu_sample = (
         '<button type="button" aria-label={`任务模式：${preview ? mode.name : "Agent"}`} title="选择任务模式" '
         'aria-haspopup="menu" aria-expanded={menu === "mode"} onClick={() => toggleMenu("mode")}>Agent</button>'
-        '<Popover open={menu === "mode"} onClose={() => setMenu(null)} above label="任务模式" className="composer-action-menu composer-mode-menu">'
+        '<Popover open={menu === "mode"} onClose={() => setMenu(null)} above label="任务模式" className="composer-action-menu composer-mode-menu composer-cpui-menu">'
         '{MODES.map(item => <button type="button" role="menuitemradio" '
         'aria-checked={(preview ? currentMode : "agent") === item.id} key={item.id} '
         'disabled={(!preview && item.id !== "agent") || !onModeChange} '
