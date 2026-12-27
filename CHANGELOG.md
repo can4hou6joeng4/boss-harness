@@ -1,4 +1,6 @@
-## 0.2.0-rc.1585 - 2026-12-27
+## 0.2.0-rc.1586 - 2026-12-27
+- 用户消息技能组补充分组语义（沿 [Issue #5383](https://github.com/can4hou6joeng4/boss-harness/issues/5383)）：为 `.user-skill-chips` 根节点增加 `role="group"`，保留动态 `aria-label`、技能名称、检查回调与按钮 / 文本分支；强化 `check_user_bubble_visual.py` 固定完整技能组 marker，并覆盖缺少 `role`、错误角色、缺失 / 静态 `aria-label` 与相似 class 边界 mutation。候选号不代表已发布。
+- 验证：`check_user_bubble_visual.py`（10 项结构、54 项行为）、`check_skill_chips.py`（33/37）、`check_skill_focus.py`（9/12）、`check_focus_visibility.py`（43/12）、`check_versions.py`、`npm run typecheck`、`npm run build` 与 `git diff --check`。
 - ProfileMenu ARIA 状态修复（沿 [Issue #5382](https://github.com/can4hou6joeng4/boss-harness/issues/5382)）：将“外观”和“帮助”入口的 `aria-expanded` 分别绑定到 `profileView === "appearance"` 与 `profileView === "help"`，并强化 `check_profile_menu_visual.py` 拒绝硬编码或错误复用状态。保留 Popover、菜单回调、键盘导航与焦点行为。候选号不代表已发布。
 - 消息工具栏无障碍与焦点可见性增强（沿 [Issue #5300](https://github.com/can4hou6joeng4/boss-harness/issues/5300)）：为工具栏增加 `role="group"` / `aria-label="消息操作"`，键盘聚焦时通过 `:focus-within` 恢复可见性，并强化语义 mutation guard。候选号不代表已发布。
 - QueuePanel CPUI scoped 旧级联收口（沿 [Issue #5364](https://github.com/can4hou6joeng4/boss-harness/issues/5364)）：补齐队列摘要、刷新 / 展开 / 重试 / 编辑 / 转向按钮的 scoped 几何、状态色与焦点规则，删除 `replica.css` 中 QueuePanel 专属旧级联，保留队列操作、live region、输入对话框与焦点回执契约。候选号不代表已发布。

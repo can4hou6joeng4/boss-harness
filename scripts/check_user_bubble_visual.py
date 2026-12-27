@@ -13,6 +13,9 @@ APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".user-message-surface"
+SKILL_GROUP_TAG = 'className="user-skill-chips"'
+SKILL_GROUP_ROLE = 'role="group"'
+SKILL_GROUP_LABEL = 'aria-label={`本回合技能：${names.join("、")}`}'
 ALLOWED_SELECTORS = frozenset((
     ".user-message-surface .user-bubble",
     ".user-message-surface.is-focus-target .user-bubble",
@@ -138,6 +141,22 @@ def extract_user_row(source: str) -> str:
             depth += 1
     raise ValueError("用户消息 JSX 区块未闭合")
 
+def skill_group_errors(source: str) -> list[str]:
+    tags = [
+        match.group(0)
+        for match in re.finditer(r"<div\b[^>]*>", source, re.S)
+        if SKILL_GROUP_TAG in match.group(0)
+    ]
+    if len(tags) != 1:
+        return ["技能组根节点必须唯一"]
+    tag = tags[0]
+    errors: list[str] = []
+    if SKILL_GROUP_ROLE not in tag:
+        errors.append("技能组缺少 role=group")
+    if SKILL_GROUP_LABEL not in tag:
+        errors.append("技能组缺少动态 aria-label")
+    return errors
+
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
@@ -173,6 +192,8 @@ def main() -> int:
         structures += expect(component.count('import "../styles/user-bubble.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count("msg-row-user user-message-surface") == 1, "消息 surface marker 必须唯一")
         structures += expect(component.count('id={"message-" + item.id}') == 2, "用户与助手消息 id 契约应各保留一次")
+        structures += expect(component.count(SKILL_GROUP_TAG) == 1, "技能组根节点 marker 必须唯一")
+        structures += expect(component.count(SKILL_GROUP_LABEL) == 1, "技能组无障碍标签必须唯一")
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 12, "视觉规则过少：" + str(len(parsed)))
         structures += expect(all(token in style for token in ("--cpui-accent", "--cpui-background", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
@@ -181,7 +202,7 @@ def main() -> int:
         structures += expect(not legacy_theme_errors(app_style + "\n" + legacy_style), "app.css / replica.css 不得保留 UserBubble 主题声明")
         row = extract_user_row(component)
         behaviors = 0
-        checks = (("消息 id 定位", 'id={"message-" + item.id}' in row), ("查找匹配状态", 'findMatch ? " is-find-match"' in row), ("当前查找状态", 'currentFindId === item.id ? " is-find-current"' in row), ("焦点闪现状态", 'focusFlash === item.id ? " is-focus-target"' in row), ("技能 chips 无障碍播报", "本回合技能：" in row), ("技能检查回调", "onInspectSkill(id)" in row), ("上下文编辑徽标状态", "context-edit-badge" in row and "item.contextEdit?.excluded" in row), ("消息编辑入口", 'aria-label="编辑消息"' in row and "requestMessageEdit(item.content || \"\")" in row), ("上下文编辑入口", "onOpenContextEdit?.(item.id)" in row), ("分支入口", "sessionBranches.onOpen(item.turnId)" in row and "data-restart-turn={item.turnId}" in row), ("回溯入口", "onClick={onOpenRewind}" in row), ("根节点同时承载查找/焦点状态", 'className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in row), ("可选中文本", "user-select: text" in style and "white-space: pre-wrap" in style), ("禁止危险 DOM", not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", row)), ("禁止新 runtime 能力", not runtime_errors(row)))
+        checks = (("消息 id 定位", 'id={"message-" + item.id}' in row), ("查找匹配状态", 'findMatch ? " is-find-match"' in row), ("当前查找状态", 'currentFindId === item.id ? " is-find-current"' in row), ("焦点闪现状态", 'focusFlash === item.id ? " is-focus-target"' in row), ("技能 chips 无障碍播报", "本回合技能：" in row and not skill_group_errors(row)), ("技能组 role=group", SKILL_GROUP_ROLE in row), ("技能组动态标签", SKILL_GROUP_LABEL in row), ("技能检查回调", "onInspectSkill(id)" in row), ("上下文编辑徽标状态", "context-edit-badge" in row and "item.contextEdit?.excluded" in row), ("消息编辑入口", 'aria-label="编辑消息"' in row and "requestMessageEdit(item.content || \"\")" in row), ("上下文编辑入口", "onOpenContextEdit?.(item.id)" in row), ("分支入口", "sessionBranches.onOpen(item.turnId)" in row and "data-restart-turn={item.turnId}" in row), ("回溯入口", "onClick={onOpenRewind}" in row), ("根节点同时承载查找/焦点状态", 'className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in row), ("可选中文本", "user-select: text" in style and "white-space: pre-wrap" in style), ("禁止危险 DOM", not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", row)), ("禁止新 runtime 能力", not runtime_errors(row)))
         for label, condition in checks: behaviors += expect(condition, label + "契约缺失")
         behaviors += expect(not re.search(r"window\.boss|fetch\s*\(|ipcRenderer|localStorage|sessionStorage", style, re.I), "样式不得引入 runtime 能力")
         behaviors += expect(not re.search(r":has\s*\(", style, re.I), "样式不得依赖未登记的关系选择器")
@@ -219,6 +240,16 @@ def main() -> int:
             behaviors += expect(bool(legacy_theme_errors(mutation)), "legacy cascade mutation 未拒绝：" + label)
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(row + mutation)), "runtime mutation 未拒绝：" + label)
+        skill_group_mutations = (
+            (row.replace(SKILL_GROUP_ROLE, "", 1), "缺少 role", "role=group"),
+            (row.replace(SKILL_GROUP_ROLE, 'role="region"', 1), "错误 role", "role=group"),
+            (row.replace(SKILL_GROUP_LABEL, "", 1), "缺少 aria-label", "动态 aria-label"),
+            (row.replace(SKILL_GROUP_LABEL, 'aria-label="本回合技能"', 1), "静态 aria-label", "动态 aria-label"),
+        )
+        for mutation, label, expected_error in skill_group_mutations:
+            errors = skill_group_errors(mutation)
+            behaviors += expect(any(expected_error in error for error in errors), "skill group mutation 未拒绝：{}，得到 {}".format(label, errors))
+        behaviors += expect(not skill_group_errors(row + '<div className="user-skill-chips-extra"></div>'), "相似 class 不得误报")
     except (OSError, ValueError) as error:
         print("UserBubble visual 检查失败：" + str(error), file=sys.stderr); return 1
     print("UserBubble visual: {} structural checks, {} behavior checks passed".format(structures, behaviors)); return 0

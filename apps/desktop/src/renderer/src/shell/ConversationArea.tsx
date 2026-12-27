@@ -962,7 +962,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     if (!ids.length) return null;
                     const names = ids.map(id => skills.find(skill => skill.id === id)?.name ?? id);
                     return (
-                      <div className="user-skill-chips" aria-label={`本回合技能：${names.join("、")}`}>
+                      <div className="user-skill-chips" role="group" aria-label={`本回合技能：${names.join("、")}`}>
                         <span className="user-skill-chips-label">本回合技能</span>
                         {ids.map((id, index) => onInspectSkill
                           ? <button type="button" className="user-skill-chip" key={id} title={`查看技能：${id}`} onClick={() => onInspectSkill(id)}>{names[index]}</button>
