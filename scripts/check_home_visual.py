@@ -118,6 +118,7 @@ def check() -> tuple[int, int]:
     style_failures = style_errors(style)
     if style_failures: raise ValueError("样式契约失败：" + "；".join(style_failures))
     if re.search(r"(?:^|[\s{])\.(?:home-screen|home-content|home-emblem|home-project-picker|home-suggestion-confirm|home-keyboard-hint)(?:[\s.{:#[]|$)", replica): raise ValueError("replica.css 仍保留首页壳层规则")
+    if ".starter-prompts" in replica: raise ValueError("replica.css 仍保留 starter prompts 规则")
     rules = parse(style)
     structures = len(rules) + len(TOKENS) + 10
     behaviors = 0

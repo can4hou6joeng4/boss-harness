@@ -181,12 +181,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .focus-miss-notice button { padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }
 .focus-miss-notice button:hover { color: var(--accent-cyan); }
 .search-branch-badge { margin-left: 6px; padding: 0 5px; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-faint); font-size: 10px; font-weight: 500; }
-.starter-prompts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin-top: 28px; }
-.starter-prompts>button { text-align: left; border: 1px solid var(--border-color); border-radius: 14px; min-height: 126px; padding: 16px 14px 14px; display: flex; flex-direction: column; align-items: flex-start; background: transparent; cursor: pointer; transition: background var(--transition-fast); }
-.starter-prompts>button:hover { background: var(--btn-ghost-hover); }
-.starter-prompts svg { color: var(--text-muted); margin-bottom: 14px; }
-.starter-prompts strong { font-size: 12px; font-weight: 500; margin-bottom: 5px; }
-.starter-prompts span { color: var(--text-faint); font-size: 11px; line-height: 1.6; }
 .workspace-leave-confirm { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--btn-secondary-bg); color: var(--text-muted); font-size: 11px; }
 /* 技能页的离开确认悬浮在内容上方，滚动时保持可见。 */
 .workspace-leave-confirm { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 6; margin-top: 0; max-width: calc(100% - 48px); box-shadow: 0 6px 18px rgba(0, 0, 0, .08); }
@@ -322,11 +316,10 @@ button.user-skill-chip:hover { border-color: var(--text-muted); color: var(--tex
 .dialog-form p { color: var(--text-faint); font-size: 11px; line-height: 1.7; }
 .dialog-form .solid-button { align-self: flex-end; }
 @media (min-width:1800px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 350px; } }
-@media (max-width:1399px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 280px; padding-left: 30px; } .starter-prompts { gap: 9px; } }
-@media (max-width:1199px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 30px; } .starter-prompts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; } .starter-prompts>button { min-height: 88px; padding: 12px; } .starter-prompts svg { margin-bottom: 9px; } }
-@media (max-width:899px) { :root { --sidebar-width: 230px; --rail-width: 46px; } .titlebar-navigation { width: auto; } .composer-model { max-width: 135px; } .starter-prompts span { display: none; } .starter-prompts>button { min-height: 80px; } }
+@media (max-width:1399px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 280px; padding-left: 30px; } }
+@media (max-width:1199px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 30px; } }
+@media (max-width:899px) { :root { --sidebar-width: 230px; --rail-width: 46px; } .titlebar-navigation { width: auto; } .composer-model { max-width: 135px; } }
 @media (max-width:699px) { .project-sidebar { position: absolute; left: var(--rail-width); top: var(--height-titlebar); bottom: 4px; z-index: 50; width: 235px; box-shadow: 12px 0 28px #0003; border-radius: 14px 0 0 14px; } .titlebar-thread { margin-left: 0; font-size: 12px; } .titlebar-window-controls { flex-basis: 58px; } .titlebar-navigation { gap: 0; } .titlebar-right { gap: 0; } .titlebar { padding: 0 6px 0 12px; gap: 4px; } .titlebar-navigation>button:first-child,.titlebar-navigation>button:nth-child(2) { display: none; } .composer-model { max-width: 100px; font-size: 10px; } .composer-control-right { gap: 0; } .permission-button { font-size: 10px; gap: 3px; } .with-summary .messages-container,.messages-container { padding: 45px 20px 10px; } .with-summary .thread-composer-wrapper,.thread-composer-wrapper { padding: 12px 14px; } .user-bubble { max-width: 94%; } }
-@media (max-height:680px) { .starter-prompts { margin-top: 16px; } .starter-prompts>button { min-height: 85px; padding: 12px; } .starter-prompts svg { margin-bottom: 7px; } .starter-prompts span { display: none; } }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
 /* Shared dialogs and feedback, including existing Harness extension surfaces. */
