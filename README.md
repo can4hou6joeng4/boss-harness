@@ -39,7 +39,7 @@ BOSS Harness 不是把招聘平台包成一个聊天接口，而是把「模型�
 
 ## 界面
 
-桌面工作台包含首页、最近聊天、会话、技能与工具等视图；交互与限制见[桌面交互指南](docs/DESKTOP_GUIDE.md)。界面会继续迭代，这里不使用示例数据截图描述当前能力。
+桌面工作台包含首页、最近聊天、会话、技能与工具等视图；交互与限制见[桌面交互指南](docs/DESKTOP_GUIDE.md)。桌面界面按 [CPUI-inspired 设计契约](docs/CPUI_DESIGN_CONTRACT.md) 以组件级 scoped surface 收口视觉样式，统一 `--cpui-*` 兼容令牌、焦点环、窄窗与减少动效；CPUI 仅作为设计与交互参考，不作为运行时依赖（来源记录见 [UPSTREAM.md](UPSTREAM.md)）。界面会继续迭代，这里不使用示例数据截图描述当前能力。
 
 ## 先找到你要的入口
 
