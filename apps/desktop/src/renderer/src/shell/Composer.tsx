@@ -1,10 +1,8 @@
 import { useState, useRef, useEffect, useLayoutEffect, useId, forwardRef } from "react";
-import { IconPlus, IconSend, IconStop, IconShield, IconChevronDown, IconCheck, IconClose, IconFolder, IconSparkles, IconSettings, IconSearch, IconBranch, IconChat, IconLock } from "../components/Icons";
+import { IconPlus, IconSend, IconStop, IconShield, IconChevronDown, IconCheck, IconClose, IconFolder, IconSparkles, IconBranch, IconChat, IconLock } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { SlashCommandList, filterSlashCommands, slashMenuVisible, type SlashCommandItem } from "../components/SlashCommandList";
-import { MODEL_OPTIONS, type ConversationMode } from "../data/mockData";
-import { useModelSwitch } from "../data/modelSwitchState";
-import { modelMenuHints, selectableModelOf } from "../data/modelCatalog";
+import { type ConversationMode } from "../data/mockData";
 import type { ModelDescriptor, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
 import { codePointLength, formatCount } from "@boss-harness/shared";
 import type { SkillCatalogState } from "../data/harnessBridge";
@@ -20,6 +18,7 @@ import { queueSkillNotice } from "../data/queueSkillNotice";
 import { queueStatusLabel } from "../data/queueStatus";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
 import { shouldFocusStopTaskTarget } from "../data/stopTaskFocus";
+import { ComposerModelControl } from "./ComposerModelControl";
 import "../styles/composer-menu-cpui.css";
 import "../styles/composer-surface-visual.css";
 
@@ -78,11 +77,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   sessionReasoning,
 }, forwardedRef) {
   const [menu, setMenu] = useState<"add" | "permissions" | "mode" | "model" | "skills" | null>(null);
-  const [modelQuery, setModelQuery] = useState("");
   const [skillQuery, setSkillQuery] = useState("");
-  // 模型切换锁与失败原因按会话保留；通知切换导致输入区卸载也不能遗忘在途设置。
-  const modelSwitch = useModelSwitch(threadId);
-  const { pending: modelPending, error: modelError } = modelSwitch;
   const [slashOpen, setSlashOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [localDraft, setLocalDraft] = useState(createComposerDraft);
@@ -91,7 +86,6 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   const [checkingQueue, setCheckingQueue] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const modelInputRef = useRef<HTMLInputElement>(null);
   const skillInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
   const readingRef = useRef(false);
@@ -217,18 +211,6 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   const slashOptions = filterSlashCommands(slashQuery);
   const slashActiveIndex = slashOptions.length ? Math.min(selectedIndex, slashOptions.length - 1) : -1;
   const slashListVisible = slashMenuOpen && slashOptions.length > 0;
-  const availableModels = preview ? MODEL_OPTIONS : models.filter(model => model.configured && model.available);
-  const currentDescriptor = availableModels.find(model => model.id === activeModelId && model.provider === activeModelProvider);
-  const modelName = preview
-    ? (MODEL_OPTIONS.find(model => model.id === activeModelId)?.name.replace("Adaptive Router: ", "") ?? "默认模型")
-    : (currentDescriptor ? `${currentDescriptor.provider} · ${currentDescriptor.id}` : configuredModelLabel?.trim() || "配置的模型");
-  const query = modelQuery.trim().toLowerCase();
-  const filteredModels = availableModels.filter(model => ["name" in model ? model.name : "", model.provider, model.id].join(" ").toLowerCase().includes(query));
-  // 搜索结果里可能只剩当前模型：回车不能重选它，否则会重置会话推理强度。
-  const selectableModels = selectableModelOf(filteredModels, activeModelProvider, activeModelId, preview);
-  const configuredModelMatches = [modelName, "启动配置 当前模型"].join(" ").toLowerCase().includes(query);
-  // 显式 none 下菜单仍有 `none · none` 一项：禁用说明作为附注显示，不能只放在空态里。
-  const menuHints = modelMenuHints({ preview, modelCount: models.length, matchCount: filteredModels.length, modelCallsDisabled });
   const mode = MODES.find(item => item.id === currentMode) ?? MODES[0];
 
   useEffect(() => {
@@ -245,7 +227,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   });
   const toggleMenu = (next: typeof menu) => {
     setMenu(previous => previous === next ? null : next);
-    setModelQuery(""); setSkillQuery(""); setSlashOpen(false);
+    setSkillQuery(""); setSlashOpen(false);
   };
   const writeText = (text: string) => { ownedText.current = text; onChange(text); };
   const change = (text: string) => {
@@ -457,29 +439,6 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
       }
     }
   };
-  const selectModel = async (provider: string, id: string) => {
-    // 读取会话级最新状态：切回后的新组件不能沿用渲染时的旧锁。
-    if (!onSelectModel || modelSwitch.getState().pending || isRunning || blocked) return;
-    // 重选当前模型会走一遍设置请求并把会话推理强度重置为继承配置；鼠标行已禁用，这里兜底所有调用路径。
-    if (!preview && provider === activeModelProvider && id === activeModelId) return;
-    const token = modelSwitch.begin();
-    if (token === null) return;
-    try {
-      const changed = await onSelectModel(provider, id);
-      if (typeof changed === "string") modelSwitch.settle(token, changed);
-      else if (changed === false) modelSwitch.settle(token, "模型设置未确认；当前选择保持不变。");
-      else {
-        modelSwitch.settle(token, "");
-        setMenu(null); focusInput();
-      }
-    } catch (cause) {
-      modelSwitch.settle(token, `模型设置失败：${harnessErrorText(cause)}；当前选择保持不变。`);
-    }
-  };
-  const selectReasoning = async (effort: string | null) => {
-    if (!sessionReasoning || sessionReasoning.pending) return;
-    await sessionReasoning.select(effort);
-  };
   const toggleSkill = (id: string) => updateDraft(previous => {
     const current = previous.skillIds ?? [];
     if (current.includes(id)) return { ...previous, skillIds: current.filter(skillId => skillId !== id) };
@@ -624,46 +583,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
         </div>
       </div>
       <div className="composer-control-right">
-        <div className="popover-anchor">
-          <button className={`composer-model ${menu === "model" ? "is-open" : ""}`} type="button" aria-label="选择模型" title={`当前模型：${modelName}`} aria-haspopup="menu" aria-expanded={menu === "model"} aria-busy={modelPending} onClick={() => { toggleMenu("model"); }}><span>{modelName}</span><IconChevronDown size={11} /></button>
-          <Popover open={menu === "model"} onClose={() => setMenu(null)} align="right" above label="选择模型" className="composer-action-menu composer-model-menu composer-cpui-menu">
-            <div className="composer-menu-heading">模型{preview && <span className="composer-menu-badge">预览</span>}</div>
-            <div className="composer-menu-search"><IconSearch size={15} /><input ref={modelInputRef} data-menu-autofocus aria-label="搜索模型" placeholder="搜索模型…" value={modelQuery} onChange={event => setModelQuery(event.target.value)} onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                const options = event.currentTarget.closest(".composer-action-menu")?.querySelectorAll<HTMLButtonElement>(".composer-model-options > button:not(:disabled)");
-                const option = (event.key === "ArrowDown" ? options?.[0] : options?.[(options?.length ?? 0) - 1])
-                  ?? event.currentTarget.closest(".composer-action-menu")?.querySelector<HTMLButtonElement>(":scope > button:not(:disabled)");
-                if (option) { event.preventDefault(); event.stopPropagation(); option.focus(); }
-              }
-              if (event.key === "Enter" && onSelectModel && selectableModels[0] && !modelPending) { event.preventDefault(); event.stopPropagation(); void selectModel(selectableModels[0].provider, selectableModels[0].id); }
-            }} />{modelQuery && <button type="button" data-menu-keep-open aria-label="清除模型搜索" onClick={() => { setModelQuery(""); modelInputRef.current?.focus(); }}><IconClose size={12} /></button>}</div>
-            <div className="composer-model-options">
-              {filteredModels.map(model => {
-                const name = "name" in model ? model.name.replace("Adaptive Router: ", "") : model.id;
-                const selected = model.provider === activeModelProvider && model.id === activeModelId;
-                return <button type="button" role="menuitemradio" aria-checked={selected} key={`${model.provider}:${model.id}`} disabled={!onSelectModel || modelPending || isRunning || blocked || (selected && !preview)} onClick={() => { void selectModel(model.provider, model.id); }}><span className="composer-model-monogram" aria-hidden="true">{model.provider.slice(0, 1)}</span><span>{name}<small>{model.provider}</small></span>{"badge" in model && model.badge && <span className="composer-menu-badge">{model.badge}</span>}{selected && <IconCheck className="menu-check" />}</button>;
-              })}
-              {modelPending && <div className="composer-menu-footer" role="status">正在保存模型设置…</div>}
-              {modelError && <div className="composer-menu-footer" role="alert">{modelError}</div>}
-              {menuHints.empty && <div className="composer-menu-empty">{menuHints.empty}</div>}
-              {!preview && currentDescriptor && configuredModelMatches && !filteredModels.some(model => model.id === activeModelId && model.provider === activeModelProvider) && <div className="composer-configured-model"><span className="composer-model-monogram" aria-hidden="true"><IconSparkles size={15} /></span><span>{modelName}<small>当前会话</small></span><IconCheck className="menu-check" /></div>}
-            </div>
-            {menuHints.note && <div className="composer-menu-footer" role="note">{menuHints.note}</div>}
-            {!preview && sessionReasoning && <>
-              <div className="menu-divider" /><div className="composer-menu-heading">会话推理强度</div>
-              {sessionReasoning.data && <>
-                <button type="button" role="menuitemradio" data-menu-keep-open aria-checked={sessionReasoning.data.effort === null} disabled={sessionReasoning.pending} onClick={() => { void selectReasoning(null); }}><IconSparkles /><span>继承配置<small>{sessionReasoning.data.configuredEffort ?? "供应商默认"}</small></span>{sessionReasoning.data.effort === null && <IconCheck className="menu-check" />}</button>
-                {sessionReasoning.data.availableEfforts.map(effort => <button type="button" role="menuitemradio" data-menu-keep-open aria-checked={sessionReasoning.data?.effort === effort} key={effort} disabled={sessionReasoning.pending} onClick={() => { void selectReasoning(effort); }}><span>{effort}</span>{sessionReasoning.data?.effort === effort && <IconCheck className="menu-check" />}</button>)}
-                {!sessionReasoning.data.supported && <div className="composer-menu-footer" role="alert">保存的 {sessionReasoning.data.effort} 不在当前模型支持列表中；请重新选择。</div>}
-                <div className="composer-menu-footer">{sessionReasoning.data.availableEfforts.length ? "保存到当前会话；下次请求准备时生效。" : "当前模型未声明可选推理档位。"}</div>
-              </>}
-              {sessionReasoning.error && <div className="composer-menu-footer" role="alert">{sessionReasoning.error}</div>}
-              {(!sessionReasoning.data || sessionReasoning.error) && <button type="button" disabled={sessionReasoning.pending} onClick={() => { void sessionReasoning.refresh(); }}><span>重新加载推理设置</span></button>}
-            </>}
-            <div className="menu-divider" /><button type="button" disabled={!onOpenSettings} onClick={() => { setMenu(null); onOpenSettings?.(); }}><IconSettings /><span>模型与连接设置</span></button>
-          </Popover>
-        </div>
+        <ComposerModelControl threadId={threadId} open={menu === "model"} onToggle={() => toggleMenu("model")} onClose={() => setMenu(null)} preview={preview} models={models} activeModelProvider={activeModelProvider} activeModelId={activeModelId} configuredModelLabel={configuredModelLabel} modelCallsDisabled={modelCallsDisabled} onSelectModel={onSelectModel} onOpenSettings={onOpenSettings} isRunning={isRunning} blocked={blocked} sessionReasoning={sessionReasoning} focusComposer={focusInput} />
         <button type="button" className="composer-submit" aria-label={queueModeActive ? queueIntent === "steering" ? "转向当前回合" : "排入后续回合" : "发送消息"} title={queueModeActive ? queueIntent === "steering" ? "转向当前回合 · Enter" : "排入后续回合 · Enter" : submitting ? "正在转交消息" : "发送 · Enter"} disabled={archived || (blocked && !isRunning) || readingAttachments || submitting || (!value.trim() && !attachments.length)} onClick={() => { void submit(); }}><IconSend size={18} /></button>
         {isRunning && onInterrupt && <button type="button" ref={stopButton} data-composer-stop className="composer-stop" aria-label={stopping ? "正在停止任务" : "停止任务"} title={stopping ? "正在停止任务，请稍候" : "停止当前任务"} disabled={stopping} aria-busy={stopping || undefined} onClick={() => { stopFocus.current = "wait"; onInterrupt(); }}><IconStop size={15} /></button>}
       </div>

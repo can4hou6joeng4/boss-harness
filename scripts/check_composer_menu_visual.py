@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/Composer.tsx"
+MODEL_CONTROL = ROOT / "apps/desktop/src/renderer/src/shell/ComposerModelControl.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/composer-menu-cpui.css"
 LEGACY = ROOT / "apps/desktop/src/renderer/src/styles/composer-menus.css"
 
@@ -187,36 +188,39 @@ def style_problems(css: str) -> list[str]:
 
 def main() -> int:
     component = COMPONENT.read_text(encoding="utf-8")
+    model_control = MODEL_CONTROL.read_text(encoding="utf-8")
+    menu_component = component + "\n" + model_control
     style = STYLE.read_text(encoding="utf-8")
     legacy = LEGACY.read_text(encoding="utf-8") if LEGACY.exists() else ""
     structural = 0
     behavior = 0
     structural += expect(component.count('import "../styles/composer-menu-cpui.css";') == 1, "样式导入必须唯一")
-    structural += expect(component.count("composer-cpui-menu") == 5, "五个 Composer portal 菜单 marker 缺失或重复")
+    structural += expect(menu_component.count("composer-cpui-menu") == 5, "五个 Composer portal 菜单 marker 缺失或重复")
     for menu in ("skills", "add", "permissions", "mode", "model"):
-        structural += expect(component.count(f'open={{menu === "{menu}"}}') == 1, f"{menu} 菜单开关缺失")
+        marker = f'open={{menu === "{menu}"}}' if menu != "model" else "open={open}"
+        structural += expect((component if menu != "model" else model_control).count(marker) == 1, f"{menu} 菜单开关缺失")
     structural += expect(component.count('className="composer-action-menu composer-skills-menu composer-cpui-menu"') == 1, "技能菜单 marker 缺失")
     structural += expect(component.count('className="composer-action-menu composer-cpui-menu"') == 1, "上下文菜单 marker 缺失")
     structural += expect(component.count('className="composer-action-menu composer-permission-menu composer-cpui-menu"') == 1, "权限菜单 marker 缺失")
     structural += expect(component.count('className="composer-action-menu composer-mode-menu composer-cpui-menu"') == 1, "模式菜单 marker 缺失")
-    structural += expect(component.count('className="composer-action-menu composer-model-menu composer-cpui-menu"') == 1, "模型菜单 marker 缺失")
+    structural += expect(model_control.count('className="composer-action-menu composer-model-menu composer-cpui-menu"') == 1, "模型菜单 marker 缺失")
     structural += expect(all(token in style for token in TOKENS), "CPUI token 不完整")
     structural += expect(not style_problems(style), "CSS 安全边界失败：" + ";".join(style_problems(style)))
     structural += expect(NARROW in style and REDUCED in style, "缺少窄窗或 reduced-motion 规则")
-    structural += expect(not any(pattern.search(component) for pattern in RUNTIME), "组件引入未登记 runtime 能力")
+    structural += expect(not any(pattern.search(menu_component) for pattern in RUNTIME), "组件引入未登记 runtime 能力")
     structural += expect(not any(f".ui-popover.composer-action-menu" in legacy_text for legacy_text in (legacy,)), "旧 portal selector 残留")
     structural += expect(not LEGACY.exists(), "composer-menus.css 旧文件仍存在")
 
-    behavior += expect(component.count('role="menuitemcheckbox"') == 1, "技能 checkbox 菜单项契约改变")
-    behavior += expect(component.count('role="menuitemradio"') >= 7, "radio 菜单项契约缺失")
-    behavior += expect(component.count("data-menu-autofocus") == 2, "搜索自动聚焦契约改变")
-    behavior += expect(component.count("data-menu-keep-open") == 4, "保持菜单打开契约改变")
-    behavior += expect("nativeEvent.isComposing" in component and "event.keyCode === 229" in component, "IME 组合输入保护缺失")
-    behavior += expect('closest(".composer-action-menu")' in component and ".composer-model-options > button" in component, "Popover 菜单查询契约改变")
-    behavior += expect("aria-checked={selected}" in component and "aria-checked={selectedSkillIds.includes(skill.id)}" in component, "选中态 ARIA 缺失")
-    behavior += expect("model.provider.slice(0, 1)" in component and "composer-model-monogram" in component, "模型 monogram 契约缺失")
-    behavior += expect("composer-menu-badge" in component and "composer-menu-footer" in component, "菜单提示和 badge 契约缺失")
-    behavior += expect("focusInput()" in component and 'setModelQuery("")' in component and 'setSkillQuery("")' in component, "焦点回退或搜索清除契约缺失")
+    behavior += expect(menu_component.count('role="menuitemcheckbox"') == 1, "技能 checkbox 菜单项契约改变")
+    behavior += expect(menu_component.count('role="menuitemradio"') >= 7, "radio 菜单项契约缺失")
+    behavior += expect(menu_component.count("data-menu-autofocus") == 2, "搜索自动聚焦契约改变")
+    behavior += expect(menu_component.count("data-menu-keep-open") == 4, "保持菜单打开契约改变")
+    behavior += expect("nativeEvent.isComposing" in menu_component and "event.keyCode === 229" in component, "IME 组合输入保护缺失")
+    behavior += expect('closest(".composer-action-menu")' in model_control and ".composer-model-options > button" in model_control, "Popover 菜单查询契约改变")
+    behavior += expect("aria-checked={selected}" in model_control and "aria-checked={selectedSkillIds.includes(skill.id)}" in component, "选中态 ARIA 缺失")
+    behavior += expect("model.provider.slice(0, 1)" in model_control and "composer-model-monogram" in model_control, "模型 monogram 契约缺失")
+    behavior += expect("composer-menu-badge" in menu_component and "composer-menu-footer" in menu_component, "菜单提示和 badge 契约缺失")
+    behavior += expect("focusComposer()" in model_control and 'setModelQuery("")' in model_control and 'setSkillQuery("")' not in model_control, "焦点回退或搜索清除契约缺失")
 
     mutations = (
         (style + "\n.composer-cpui-menu, body { color: var(--cpui-foreground); }", "未登记 selector"),
