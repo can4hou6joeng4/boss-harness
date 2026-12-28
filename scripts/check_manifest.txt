@@ -459,3 +459,4 @@ Verify Settings sections visual contract  scripts/check_settings_sections_visual
 Verify Settings context visual contract  scripts/check_settings_context_visual.py
 Verify Settings data visual contract  scripts/check_settings_data_visual.py
 Verify Settings keyboard visual contract  scripts/check_settings_keyboard_visual.py
+Verify Shell overlay visual contract  scripts/check_shell_overlay_visual.py

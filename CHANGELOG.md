@@ -1,4 +1,6 @@
-## 0.2.0-rc.1599 - 2026-12-28
+## 0.2.0-rc.1600 - 2026-12-28
+
+- AppShell 浮层确认与示例会话预览徽标 CPUI scoped surface（沿 [Issue #5413](https://github.com/can4hou6joeng4/boss-harness/issues/5413)）：新增 `shell-overlay.css`，将 `.workspace-leave-confirm`、确认按钮与 `.conversation-preview-badge` / `.with-summary` 偏移迁入 `.app-shell-surface` 作用域，使用 CPUI tokens 与 `--shadow-popup`；恢复离开确认条按钮样式，删除 `replica.css` 4 条旧规则；保留 `role="alert"`、`data-workspace-leave-confirm`、保存中 / 未保存分支、按钮回调、`useInlineConfirmFocus`、`simulateLocal` 预览门禁与既有 `.with-summary` 消息区 / Composer 布局。新增 `check_shell_overlay_visual.py`。候选号不代表已发布。
 
 - AppShell 登录回退级联守卫加固（沿 [Issue #5411](https://github.com/can4hou6joeng4/boss-harness/issues/5411)）：锁定 `login-sidebar.css` 中 8 条 `.with-browser` / `.browser-expanded` 回退的 selector、媒体上下文和声明快照，补齐消息容器、Composer 外壳与回到底部按钮；新增祖先、伪类、属性、逗号和相似 class mutation 检查。保持 AppShell、WebContentsView、登录状态机、DOM、ARIA、IPC、`loginPulse` 与 reduced-motion 规则不变。候选号不代表已发布。
 
