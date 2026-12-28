@@ -1,4 +1,6 @@
-## 0.2.0-rc.1611 - 2026-12-28
+## 0.2.0-rc.1612 - 2026-12-28
+
+- 加固最近聊天与项目侧栏 runtime mutation 定位（沿 [Issue #5362](https://github.com/can4hou6joeng4/boss-harness/issues/5362)）：RecentSessions 要求 `recents` / `library` 组件片段边界标记各唯一且顺序正确；ProjectSidebar 要求实际组件导出标记唯一，并将 runtime mutation 检查限定在组件片段。生产 UI、ARIA、焦点、样式与运行时行为不变。专项守卫为 RecentSessions 23 项结构 / 66 项行为、ProjectSidebar 8 项结构 / 57 项行为；候选号不代表已发布。
 
 - 加固 AppToast reduced-motion 视觉守卫（沿 [Issue #5436](https://github.com/can4hou6joeng4/boss-harness/issues/5436)）：修正 `check_app_toast_visual.py` 对 `transition: none` / `animation: none` 的正则检测，并加入两条反向 mutation 回归；生产 UI、`role=alert`、重连/关闭回调与状态边界不变。守卫当前为 23 项结构、28 项行为，候选号不代表已发布。
 

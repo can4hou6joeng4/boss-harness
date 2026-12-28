@@ -220,7 +220,13 @@ def main() -> int:
         behaviors += expect(not colors_found(parsed), "样式硬编码颜色")
         behaviors += expect(not any(legacy in cleaned for legacy in ("--text-", "--accent-", "--border-", "--panel-", "--btn-", "#0003")), "样式残留旧令牌或硬编码阴影")
         behaviors += expect(all(selector.startswith(SCOPE) for selector, _ in parsed), "样式存在越界选择器")
-        sidebar_component = sidebar
+        component_marker = "export function ProjectSidebar(props: Props) {"
+        behaviors += expect(
+            sidebar.count(component_marker) == 1,
+            "ProjectSidebar runtime mutation 组件定位标记必须唯一",
+        )
+        component_start = sidebar.find(component_marker)
+        sidebar_component = sidebar[component_start:]
         runtime_counts = tuple(len(pattern.findall(sidebar_component)) for pattern in FORBIDDEN_RUNTIME)
         behaviors += expect(runtime_counts == ALLOWED_RUNTIME_COUNTS, "组件存在未登记 runtime 能力：" + str(runtime_counts))
         runtime_mutations = (

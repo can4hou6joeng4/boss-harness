@@ -331,6 +331,13 @@ def main() -> int:
         behaviors += expect(all(selector.startswith((RECENTS_SCOPE, SIDEBAR_SCOPE)) for selector, _, _ in parsed), "样式存在越界选择器")
         recents_start = workspace.find('if (page === "recents")')
         recents_end = workspace.find('if (page === "library")', recents_start)
+        behaviors += expect(
+            workspace.count('if (page === "recents")') == 1
+            and workspace.count('if (page === "library")') == 1
+            and recents_start >= 0
+            and recents_end > recents_start,
+            "最近聊天 runtime mutation 片段边界必须唯一且有序",
+        )
         workspace_component = workspace[recents_start:recents_end]
         runtime_mutations = (
             ("fetch(\"x\")", "fetch", 0),
