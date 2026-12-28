@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { formatCount } from "@boss-harness/shared";
-import { IconCopy, IconThumbsUp, IconThumbsDown, IconRewind, IconSparkles, IconCheck, IconQuote, IconEdit, IconChevronDown, IconTerminal, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
+import { IconRewind, IconSparkles, IconCheck, IconEdit, IconChevronDown, IconTerminal, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
 import { DiffCard } from "./DiffCard";
 import { Composer } from "./Composer";
 import { RichMarkdown } from "../components/RichMarkdown";
@@ -11,6 +11,7 @@ import { ApprovalDeadline } from "../components/ApprovalDeadline";
 import { ModelRetryNotice } from "../components/ModelRetryNotice";
 import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/BranchSummaryNotice";
 import { QuestionCard } from "../components/QuestionCard";
+import { MessageActionToolbar } from "../components/MessageActionToolbar";
 import type { ModelRetryStatus } from "../data/modelRetry";
 import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
@@ -1178,81 +1179,25 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                   />
                 )}
 
-                {/* 消息底部快捷工具栏（纯图标紧凑交互） */}
-                <div className="msg-action-toolbar msg-toolbar-surface" role="group" aria-label="消息操作">
-                  {copyText && <>
-                    <button
-                      className="msg-action-btn"
-                      title={clipboard.feedback?.key === item.id && !clipboard.feedback.ok ? `复制失败：${clipboard.feedback.reason}` : "复制"}
-                      aria-label="复制"
-                      type="button"
-                      onClick={() => {
-                        void clipboard.copy(copyText, item.id);
-                      }}
-                    >
-                      <IconCopy size={13} />
-                    </button>
-                    {clipboard.feedback?.key === item.id && <span
-                      role="status"
-                      style={{ alignSelf: "center", fontSize: 11, color: clipboard.feedback.ok ? "var(--accent-green)" : "var(--text-muted)" }}
-                    >{clipboard.feedback.ok ? "已复制" : "复制失败"}</span>}
-                  </>}
-                  {canEditContext(item) && <button
-                    className="msg-action-btn"
-                    title="编辑后续模型上下文"
-                    aria-label="编辑后续模型上下文"
-                    type="button"
-                    onClick={() => onOpenContextEdit?.(item.id)}
-                  ><IconEdit size={13} /></button>}
-                  {copyText && <button
-                    className="msg-action-btn"
-                    title="引用"
-                    aria-label="引用"
-                    type="button"
-                    onClick={() => {
-                      updateDraft(previous => appendQuote(previous, copyText));
-                      textareaRef.current?.focus();
-                    }}
-                  >
-                    <IconQuote size={13} />
-                  </button>}
-                  {!archived && <button
-                    className="msg-action-btn"
-                    title={retryTitle}
-                    aria-label={retryTitle}
-                    type="button"
-                    disabled={retryBlocked !== null}
-                    onClick={() => handleRetry(item)}
-                  >
-                    <IconRewind size={13} />
-                  </button>}
-                  <button
-                    className={`msg-action-btn ${feedback[item.id] === "up" ? "active" : ""}`}
-                    title={feedback[item.id] === "up" ? "取消「有帮助」标记（仅保存在本机）" : "有帮助（仅保存在本机）"}
-                    aria-label={feedback[item.id] === "up" ? "取消「有帮助」标记" : "有帮助"}
-                    aria-pressed={feedback[item.id] === "up"}
-                    type="button"
-                    style={feedback[item.id] === "up" ? { color: "var(--accent-green)" } : undefined}
-                    onClick={() => toggleFeedback(item.id, "up")}
-                  >
-                    <IconThumbsUp size={13} />
-                  </button>
-                  <button
-                    className={`msg-action-btn ${feedback[item.id] === "down" ? "active" : ""}`}
-                    title={feedback[item.id] === "down" ? "取消「需要改进」标记（仅保存在本机）" : "需要改进（仅保存在本机）"}
-                    aria-label={feedback[item.id] === "down" ? "取消「需要改进」标记" : "需要改进"}
-                    aria-pressed={feedback[item.id] === "down"}
-                    type="button"
-                    style={feedback[item.id] === "down" ? { color: "var(--accent-error)" } : undefined}
-                    onClick={() => toggleFeedback(item.id, "down")}
-                  >
-                    <IconThumbsDown size={13} />
-                  </button>
-                  {feedbackNote?.messageId === item.id && <span
-                    role="status"
-                    style={{ alignSelf: "center", fontSize: 11, color: "var(--text-muted)" }}
-                  >{feedbackNote.text}</span>}
-                </div>
+                <MessageActionToolbar
+                  copyText={copyText}
+                  archived={archived}
+                  copyFeedback={clipboard.feedback?.key === item.id ? clipboard.feedback : null}
+                  feedbackChoice={feedback[item.id]}
+                  feedbackNote={feedbackNote?.messageId === item.id ? feedbackNote.text : undefined}
+                  retryTitle={retryTitle}
+                  retryBlocked={retryBlocked}
+                  canEditContext={canEditContext(item)}
+                  onCopy={() => { void clipboard.copy(copyText ?? "", item.id); }}
+                  onEditContext={() => onOpenContextEdit?.(item.id)}
+                  onQuote={() => {
+                    if (!copyText) return;
+                    updateDraft(previous => appendQuote(previous, copyText));
+                    textareaRef.current?.focus();
+                  }}
+                  onRetry={() => handleRetry(item)}
+                  onToggleFeedback={choice => toggleFeedback(item.id, choice)}
+                />
               </div>
             );
           })()}{summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}</React.Fragment>)}

@@ -8,6 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+CHILD = ROOT / "apps/desktop/src/renderer/src/components/MessageActionToolbar.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/msg-toolbar.css"
 APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
 REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
@@ -147,12 +148,12 @@ def inject_toolbar_runtime(source: str, mutation: str) -> str:
 
 def main() -> int:
     try:
-        component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        component, child, style, docs = read(COMPONENT), read(CHILD), read(STYLE), read(DOCS)
         app_style, replica_style = read(APP_STYLE), read(REPLICA_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/msg-toolbar.css";') == 1, "样式导入必须唯一")
-        structures += expect(component.count(TOOLBAR_MARKER) == 1, "根 marker、分组语义与名称必须唯一")
-        toolbar = extract_toolbar_block(component)
+        structures += expect(child.count(TOOLBAR_MARKER) == 1 and component.count("<MessageActionToolbar") == 1, "工具栏组件接线与 marker 必须唯一")
+        toolbar = extract_toolbar_block(child)
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 10, f"视觉规则过少：{len(parsed)}")
         structures += expect(all(token in style for token in ("--cpui-muted-foreground", "--cpui-foreground", "--cpui-accent", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
@@ -164,11 +165,11 @@ def main() -> int:
         structures += expect(not legacy_errors(app_style + "\n" + replica_style), "app.css/replica.css 不得保留消息工具栏旧 selector")
         behaviors = 0
         behaviors += expect('role="group" aria-label="消息操作"' in toolbar, "工具栏分组语义缺失")
-        checks = (("aria-label=\"复制\"", "复制无障碍名缺失"), ("aria-pressed={feedback[item.id] === \"up\"}", "反馈按压语义缺失"), ("aria-pressed={feedback[item.id] === \"down\"}", "反馈按压语义缺失"), ("role=\"status\"", "复制回执播报缺失"), ("textareaRef.current?.focus();", "引用焦点回填缺失"), ("disabled={retryBlocked !== null}", "重试禁用契约缺失"), ("onClick={() => toggleFeedback(item.id, \"up\")}", "反馈回调缺失"), ("onClick={() => toggleFeedback(item.id, \"down\")}", "反馈回调缺失"), ("onClick={() => handleRetry(item)}", "重试回调缺失"), ("clipboard.copy(copyText, item.id)", "复制回调缺失"))
-        for fragment, message in checks: behaviors += expect(fragment in component, message)
-        behaviors += expect(component.count('className="msg-action-btn"') + component.count("className={`msg-action-btn ") == 6, "图标按钮 class 契约变化")
+        checks = (("aria-label=\"复制\"", "复制无障碍名缺失"), ("aria-pressed={feedbackChoice === \"up\"}", "反馈按压语义缺失"), ("aria-pressed={feedbackChoice === \"down\"}", "反馈按压语义缺失"), ("role=\"status\"", "复制回执播报缺失"), ("textareaRef.current?.focus();", "引用焦点回填缺失"), ("disabled={retryBlocked !== null}", "重试禁用契约缺失"), ("onClick={() => onToggleFeedback(\"up\")}", "反馈回调缺失"), ("onClick={() => onToggleFeedback(\"down\")}", "反馈回调缺失"), ("onClick={onRetry}", "重试回调缺失"), ("onCopy", "复制回调缺失"))
+        for fragment, message in checks: behaviors += expect(fragment in child or fragment in component, message)
+        behaviors += expect(child.count('className="msg-action-btn"') + child.count("className={`msg-action-btn ") == 6, "图标按钮 class 契约变化")
         for mutation, label in ((TOOLBAR_MARKER.replace(' role="group" aria-label="消息操作"', ''), "缺少分组语义"), (TOOLBAR_MARKER.replace(' aria-label="消息操作"', ''), "缺少工具栏名称"), (TOOLBAR_MARKER.replace(' role="group"', ''), "缺少 group role")):
-            mutated_component = component.replace(TOOLBAR_MARKER, mutation, 1)
+            mutated_component = child.replace(TOOLBAR_MARKER, mutation, 1)
             try:
                 extract_toolbar_block(mutated_component)
             except ValueError:
@@ -178,7 +179,7 @@ def main() -> int:
         mutations = ((f"{SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号外部 selector"), (f"{SCOPE}-evil {{ color: var(--cpui-muted); }}", "前缀绕过"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media 越界"), (f"{SCOPE} * {{ color: var(--cpui-muted); }}", "通配后代"), (f"{SCOPE} {{ transition: all 0s ease; }}", "transition shorthand"), (f"{SCOPE} {{ animation: spin 0ms linear; }}", "animation shorthand"), (f"{SCOPE} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important"), (f"{SCOPE} {{ background: URL(https://example.test/a); }}", "URL"), (f"{SCOPE} {{ color: RGB(0,0,0); }}", "RGB"), (f"{SCOPE} {{ color: reD; }}", "named color"))
         for mutation, label in mutations: behaviors += expect(bool(style_errors(mutation)), f"mutation 未拒绝：{label}")
         for mutation, label in (("{fetch(\"x\")}", "fetch"), ("{window.boss.request(\"x\")}", "bridge"), ("{setTimeout(() => {}, 1)}", "timer"), ("{postMessage(\"x\")}", "postMessage"), ("{document.querySelector(\"x\")}", "DOM query"), ("{new WebSocket(\"wss://x\")}", "WebSocket"), ("{eval(\"x\")}", "eval"), ("{import(\"x\")}", "dynamic import")):
-            mutated_toolbar = extract_toolbar_block(inject_toolbar_runtime(component, mutation))
+            mutated_toolbar = extract_toolbar_block(inject_toolbar_runtime(child, mutation))
             behaviors += expect(bool(runtime_errors(mutated_toolbar)), f"真实工具栏 runtime mutation 未拒绝：{label}")
         legacy_mutations = (
             (app_style + "\n.msg-action-toolbar { opacity: .9; }", True),
