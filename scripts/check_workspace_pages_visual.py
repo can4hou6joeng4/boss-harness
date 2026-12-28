@@ -8,6 +8,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+RECENT_COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/RecentSessionRow.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 SCOPE = ".workspace-pages-surface"
@@ -400,6 +401,7 @@ def expect_diagnostic(css: str, expected: str, label: str) -> None:
 
 def main() -> int:
     workspace = read(COMPONENT)
+    recent = read(RECENT_COMPONENT)
     style = read(STYLE)
     replica = read(REPLICA)
     counts = [0, 0]
@@ -421,6 +423,9 @@ def main() -> int:
     expect(not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|hsl)a?\s*\(", style), "新壳层样式包含硬编码颜色", counts, True)
     expect(".workspace-pages-surface.workspace-page:focus-visible" not in style, "不得改变页面根焦点模型", counts, True)
     expect(not runtime_diagnostics(workspace), "WorkspacePages 引入危险运行时", counts, True)
+    expect("<RecentSessionRow key={session.id}" in workspace, "最近会话组件接线缺失", counts)
+    expect("className=\"recent-row\"" not in workspace, "WorkspacePages 不得保留 recent-row 行内样式标记", counts, True)
+    expect("export function RecentSessionRow(" in recent and "formatRelativeTime(session.updatedAt, now)" in recent, "RecentSessionRow 展示契约缺失", counts)
     legacy_baseline = legacy_page_chrome_snapshot(replica)
     legacy_errors = legacy_page_chrome_errors(replica)
     expect(not legacy_errors, "replica.css 的共享 page chrome 兼容规则登记失败：" + "；".join(legacy_errors), counts, True)
