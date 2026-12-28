@@ -86,6 +86,7 @@ CONSUMERS = {
     },
     "dialog": {
         "apps/desktop/src/renderer/src/components/SessionDialogs.tsx": ("dialog-form", "dialog-actions"),
+        "apps/desktop/src/renderer/src/components/ProjectDialogs.tsx": ("dialog-form", "dialog-actions"),
         "apps/desktop/src/renderer/src/shell/QueuePanel.tsx": ("dialog-form", "dialog-actions"),
         "apps/desktop/src/renderer/src/shell/QueueInputDialog.tsx": ("dialog-form", "dialog-actions"),
         "apps/desktop/src/renderer/src/components/BranchDialog.tsx": ("dialog-form", "dialog-actions"),
