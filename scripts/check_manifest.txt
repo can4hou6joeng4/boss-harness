@@ -331,6 +331,7 @@ Verify model test pending  scripts/check_model_test_pending.py
 Verify model pending lifecycle  scripts/check_model_pending_lifecycle.py
 Verify model draft guard  scripts/check_model_draft_guard.py
 Verify settings focus  scripts/check_settings_focus.py
+Verify settings primitives  scripts/check_settings_primitives.py
 Verify SettingsDialog visual contract  scripts/check_settings_dialog_visual.py
 Verify Settings appearance visual contract  scripts/check_settings_appearance_visual.py
 Verify version bump script  scripts/check_bump_version.py

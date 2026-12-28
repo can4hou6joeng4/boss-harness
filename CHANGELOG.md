@@ -1,4 +1,6 @@
-## 0.2.0-rc.1616 - 2026-12-28
+## 0.2.0-rc.1617 - 2026-12-28
+
+- 抽取设置页基础展示组件（沿 [Issue #5164](https://github.com/can4hou6joeng4/boss-harness/issues/5164)）：新增纯展示 `SettingsPrimitives`，承接 `SettingRow` 与 `SettingsSwitch`；`SettingsDialog` 保留 21 个行组件和 4 个开关的业务接线，设置状态、偏好存储、RPC/IPC、模型配置与现有 CPUI 分区 wrappers 保持不变。将共享 `.settings-row*` / `.settings-switch*` 基础样式和 620px 响应式规则迁入独立样式表，保留 `ConnectionSettings` 的全局消费者。新增守卫通过 59 项结构 / 27 项行为检查；未新增网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
 - 加固项目管理弹窗展示契约（沿 [Issue #5444](https://github.com/can4hou6joeng4/boss-harness/issues/5444)）：新增跨文件 `check_project_dialogs.py`，锁定 `ProjectDialogs` 的三个 `ModalSurface`、标题、表单提交、防默认、自动聚焦、名称长度上限、受控输入、存储失败文案、错误播报、禁用条件、取消/移除回调与 `returnFocus` 接线；同时锁定 `AppShell` 的唯一挂载、完整 props、父层状态/路由/持久化/清理副作用，并拒绝危险 runtime 回流。守卫通过 66 项结构 / 16 项行为检查；未修改共享 CSS、IPC/RPC、网络、存储或 Electron/React runtime。候选号不代表已发布。
 
