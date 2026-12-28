@@ -1,3 +1,7 @@
+## 0.2.0-rc.1631 - 2026-12-29
+
+- 抽取工具结果元数据展示组件（沿 [Issue #5469](https://github.com/can4hou6joeng4/boss-harness/issues/5469)）：新增纯展示 `ToolOutcomeMeta`，`ConversationArea` 继续负责 `errorCode` / `recoveryAction` 两字段门禁并保留工具块接线；子组件承接两行 `.tool-outcome-meta`，锁定裸 Fragment、错误码在前、恢复建议在后的顺序与 `code` / `span` 语义。`check_chat_blocks_visual.py` 扩展为跨文件检查并通过 23 项结构 / 84 项行为，并补齐 `document.body`、`getElementById`、`XMLHttpRequest`、`indexedDB`、`new Function` 与 hooks 边界；未修改聊天块 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
+
 ## 0.2.0-rc.1630 - 2026-12-28
 
 - 抽取思考块展示组件（沿 [Issue #5467](https://github.com/can4hou6joeng4/boss-harness/issues/5467)）：新增纯展示 `ThinkingBlock`，`ConversationArea` 继续负责 `thinkingTime` 显示门禁、思考内容投影与 `rememberBlock` 展开记忆接线；保留 `details` / `summary`、图标、时间文本、可选内容和现有视觉 class。`check_chat_blocks_visual.py` 通过 19 项结构 / 63 项行为，`check_agent_message_visual.py` 通过 12 项结构 / 45 项行为；未修改聊天块 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。

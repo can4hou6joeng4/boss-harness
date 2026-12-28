@@ -14,6 +14,7 @@ from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 THINKING_BLOCK = ROOT / "apps/desktop/src/renderer/src/components/ThinkingBlock.tsx"
 SOURCE_REFERENCE = ROOT / "apps/desktop/src/renderer/src/components/ToolSourceReference.tsx"
+OUTCOME_META = ROOT / "apps/desktop/src/renderer/src/components/ToolOutcomeMeta.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/chat-blocks.css"
 APP = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
@@ -34,13 +35,30 @@ THINKING_PROPS = (
     "content?: string;",
     "onToggle: (open: boolean) => void;",
 )
+OUTCOME_META_PROPS = (
+    "errorCode?: string;",
+    "recoveryAction?: string;",
+)
+OUTCOME_META_ERROR = '<div className="tool-outcome-meta"><span>错误码</span><code>{errorCode}</code></div>'
+OUTCOME_META_RECOVERY = '<div className="tool-outcome-meta"><span>恢复建议</span><span>{recoveryAction}</span></div>'
+OUTCOME_META_BODY = (
+    "export function ToolOutcomeMeta({ errorCode, recoveryAction }: ToolOutcomeMetaProps) {\n"
+    "  return <>\n"
+    "    {errorCode && " + OUTCOME_META_ERROR + "}\n"
+    "    {recoveryAction && " + OUTCOME_META_RECOVERY + "}\n"
+    "  </>;\n"
+    "}"
+)
+HOOKS_PATTERN = r"\b(?:useState|useReducer|useEffect|useRef|useMemo|useCallback|useLayoutEffect|useContext|useId|useSyncExternalStore|useTransition|useDeferredValue|useImperativeHandle|useDebugValue|useInsertionEffect|useOptimistic|useActionState|useFormStatus)\s*\("
 NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey magenta lime navy teal olive maroon silver rebeccapurple".split())
 RUNTIME_PATTERNS = (
     r"fetch\s*\(", r"ipcRenderer", r"window\.boss",
     r"(?:localStorage|sessionStorage)", r"\b(?:setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(",
     r"postMessage\s*\(", r"(?:innerHTML|outerHTML|insertAdjacentHTML)",
-    r"(?:querySelector|querySelectorAll)\s*\(", r"createElement\s*\(",
-    r"WebSocket\s*\(", r"\beval\s*\(", r"\bimport\s*\(",
+    r"(?:querySelector|querySelectorAll|getElementById|getElementsByClassName|getElementsByTagName)\s*\(",
+    r"\bdocument\.body\b", r"createElement\s*\(",
+    r"WebSocket\s*\(", r"XMLHttpRequest", r"indexedDB",
+    r"\beval\s*\(", r"\bnew\s+Function\s*\(", r"\bimport\s*\(",
 )
 LEGACY_CLASSES = (
     "thinking-block",
@@ -260,6 +278,24 @@ def thinking_block_errors(source: str) -> list[str]:
     return errors
 
 
+def outcome_meta_errors(source: str) -> list[str]:
+    errors: list[str] = []
+    props = re.search(r"export interface ToolOutcomeMetaProps\s*\{(.*?)\}", source, re.S)
+    if not props or not all(field in props.group(1) for field in OUTCOME_META_PROPS):
+        errors.append("工具结果元数据 props 契约缺失")
+    if OUTCOME_META_BODY not in source:
+        errors.append("工具结果元数据 DOM 结构漂移")
+    if source.count("{errorCode && " + OUTCOME_META_ERROR) != 1:
+        errors.append("错误码元数据契约缺失或重复")
+    if source.count("{recoveryAction && " + OUTCOME_META_RECOVERY) != 1:
+        errors.append("恢复建议元数据契约缺失或重复")
+    error_index = source.find(OUTCOME_META_ERROR)
+    recovery_index = source.find(OUTCOME_META_RECOVERY)
+    if error_index >= 0 and recovery_index >= 0 and error_index > recovery_index:
+        errors.append("工具结果元数据顺序错误")
+    return errors
+
+
 def declaration_errors(style: str) -> list[str]:
     parsed = parse_rules(style)
     errors: list[str] = []
@@ -297,7 +333,8 @@ def main() -> int:
         component = read(COMPONENT)
         thinking_block_source = read(THINKING_BLOCK)
         source_reference = read(SOURCE_REFERENCE)
-        chat_source = component + "\n" + thinking_block_source + "\n" + source_reference
+        outcome_meta_source = read(OUTCOME_META)
+        chat_source = component + "\n" + thinking_block_source + "\n" + source_reference + "\n" + outcome_meta_source
         style = read(STYLE)
         app_css = read(APP)
         replica_css = read(REPLICA)
@@ -315,6 +352,10 @@ def main() -> int:
         structures += expect(source_reference.count("export interface ToolSourceReferenceProps") == 1, "ToolSourceReference props 接口必须唯一")
         structures += expect(all(token in source_reference for token in ("tool-source-reference", "来源编号", "<code>{sourceRef}</code>", "查询于 {queriedAtText}")), "工具来源引用 DOM 契约缺失")
         structures += expect(not re.search(r"(?m)^\s*\.tool-source-reference(?:\s|[.{:#\[])", replica_css), "replica.css 残留工具来源引用旧规则")
+        structures += expect('import { ToolOutcomeMeta } from "../components/ToolOutcomeMeta";' in component, "工具结果元数据组件导入缺失")
+        structures += expect(component.count("<ToolOutcomeMeta") == 1, "ToolOutcomeMeta 挂载必须唯一")
+        structures += expect(component.count('className="tool-outcome-meta"') == 0, "旧工具结果元数据 JSX 应从父层移除")
+        structures += expect(outcome_meta_source.count("export interface ToolOutcomeMetaProps") == 1, "ToolOutcomeMeta props 接口必须唯一")
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 15, f"视觉规则过少：{len(parsed)}")
         structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-warning", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
@@ -329,7 +370,7 @@ def main() -> int:
         )
         tool_block = marker_block(component, 'className="tool-block tool-result-surface tool-block-surface"')
         behaviors = 0
-        for fragment, message in (("onToggle={open => rememberBlock(item.id, \"thinking\", open)}", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("<ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />", "来源引用组件接线缺失"), ("item.toolUse.errorCode", "错误元数据契约缺失"), ("item.toolUse.recoveryAction", "恢复元数据契约缺失"), ("item.toolUse.result", "工具结果契约缺失")):
+        for fragment, message in (("onToggle={open => rememberBlock(item.id, \"thinking\", open)}", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("<ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />", "来源引用组件接线缺失"), ("<ToolOutcomeMeta errorCode={item.toolUse.errorCode} recoveryAction={item.toolUse.recoveryAction} />", "工具结果元数据组件接线缺失"), ("(item.toolUse.errorCode || item.toolUse.recoveryAction) && (", "工具结果元数据父层门禁缺失"), ("item.toolUse.result", "工具结果契约缺失")):
             behaviors += expect(fragment in component, message)
         behaviors += expect(not thinking_block_errors(thinking_block_source), "思考块展示契约缺失")
         behaviors += expect(not runtime_errors(thinking_block_source), "思考块新增危险 runtime")
@@ -338,6 +379,10 @@ def main() -> int:
         behaviors += expect("{item.thinkingTime && (" in component and "timeText={item.thinkingTime}" in component and "content={item.thinkingContent}" in component, "思考块父层门禁或数据投影缺失")
         behaviors += expect(not runtime_errors(tool_block), "工具块新增危险 runtime")
         behaviors += expect(not runtime_errors(source_reference), "来源引用组件新增危险 runtime")
+        behaviors += expect(not outcome_meta_errors(outcome_meta_source), "工具结果元数据展示契约缺失")
+        behaviors += expect(not runtime_errors(outcome_meta_source), "工具结果元数据组件新增危险 runtime")
+        behaviors += expect(not re.search(r"\b(?:MessageItem|ToolUse|toolUse|item)\b", outcome_meta_source), "工具结果元数据组件不得接收业务对象或状态")
+        behaviors += expect(not re.search(HOOKS_PATTERN, outcome_meta_source), "工具结果元数据组件不得使用状态 hooks")
         behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", chat_source), "新增危险 DOM")
         behaviors += expect(SCRIPT in docs, "技术参考缺少 ChatBlocks guard")
         legacy_mutations = (
@@ -385,6 +430,30 @@ def main() -> int:
         for mutation, label, expected_error in thinking_block_mutations:
             errors = thinking_block_errors(mutation)
             behaviors += expect(any(expected_error in error for error in errors), f"思考块 mutation 未拒绝：{label}，得到 {errors}")
+        outcome_meta_mutations = (
+            (outcome_meta_source.replace("errorCode?: string;", "toolUse: unknown;", 1), "props 错误码", "props 契约"),
+            (outcome_meta_source.replace("recoveryAction?: string;", "recoveryAction: unknown;", 1), "props 恢复建议", "props 契约"),
+            (outcome_meta_source.replace("{errorCode && " + OUTCOME_META_ERROR + "}", OUTCOME_META_ERROR, 1), "错误码门禁", "错误码元数据"),
+            (outcome_meta_source.replace("{recoveryAction && " + OUTCOME_META_RECOVERY + "}", OUTCOME_META_RECOVERY, 1), "恢复建议门禁", "恢复建议元数据"),
+            (outcome_meta_source.replace("<span>恢复建议</span><span>{recoveryAction}</span>", "<span>恢复建议</span><code>{recoveryAction}</code>", 1), "恢复建议元素", "恢复建议元数据"),
+            (outcome_meta_source.replace('className="tool-outcome-meta"><span>错误码', 'className="tool-outcome-meta-extra"><span>错误码', 1), "错误码 class", "错误码元数据"),
+            (outcome_meta_source.replace("    {errorCode && " + OUTCOME_META_ERROR + "}\n", "", 1), "错误码缺失", "错误码元数据"),
+            (outcome_meta_source.replace("  return <>\n", "  return <div>\n", 1).replace("  </>;", "  </div>;", 1), "额外包裹层", "DOM 结构漂移"),
+            (outcome_meta_source.replace("  </>;", "    <span>额外</span>\n  </>;", 1), "额外节点", "DOM 结构漂移"),
+        )
+        for mutation, label, expected_error in outcome_meta_mutations:
+            errors = outcome_meta_errors(mutation)
+            behaviors += expect(any(expected_error in error for error in errors), f"工具结果元数据 mutation 未拒绝：{label}，得到 {errors}")
+        swapped = outcome_meta_source.replace(
+            "{errorCode && " + OUTCOME_META_ERROR + "}\n    " + "{recoveryAction && " + OUTCOME_META_RECOVERY + "}",
+            "{recoveryAction && " + OUTCOME_META_RECOVERY + "}\n    " + "{errorCode && " + OUTCOME_META_ERROR + "}",
+            1,
+        )
+        behaviors += expect(any("顺序错误" in error for error in outcome_meta_errors(swapped)), "工具结果元数据顺序 mutation 未拒绝")
+        for mutation, label in (("document.getElementById(\"x\")", "getElementById"), ("document.body", "document.body"), ("new XMLHttpRequest()", "XHR"), ("indexedDB.open(\"x\")", "indexedDB"), ("new Function(\"x\")", "Function")):
+            behaviors += expect(bool(runtime_errors(mutation)), f"runtime mutation 未拒绝：{label}")
+        for mutation in ("useContext(Ctx)", "useId()"):
+            behaviors += expect(bool(re.search(HOOKS_PATTERN, mutation)), f"hooks mutation 未拒绝：{mutation}")
         behaviors += expect(bool(runtime_errors(thinking_block_source + " fetch(\"x\")")), "runtime mutation matrix 缺失")
         require_documented_counts(docs, str(DOCS), SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:

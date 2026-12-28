@@ -13,6 +13,7 @@ import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/Branc
 import { QuestionCard } from "../components/QuestionCard";
 import { MessageActionToolbar } from "../components/MessageActionToolbar";
 import { ThinkingBlock } from "../components/ThinkingBlock";
+import { ToolOutcomeMeta } from "../components/ToolOutcomeMeta";
 import { ToolSourceReference } from "../components/ToolSourceReference";
 import { UserMessageSkillChips } from "../components/UserMessageSkillChips";
 import type { ModelRetryStatus } from "../data/modelRetry";
@@ -1050,8 +1051,9 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     </summary>
                     <div className="tool-code-preview">{item.toolUse.input}</div>
                     {item.toolUse.source && <ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />}
-                    {item.toolUse.errorCode && <div className="tool-outcome-meta"><span>错误码</span><code>{item.toolUse.errorCode}</code></div>}
-                    {item.toolUse.recoveryAction && <div className="tool-outcome-meta"><span>恢复建议</span><span>{item.toolUse.recoveryAction}</span></div>}
+                    {(item.toolUse.errorCode || item.toolUse.recoveryAction) && (
+                      <ToolOutcomeMeta errorCode={item.toolUse.errorCode} recoveryAction={item.toolUse.recoveryAction} />
+                    )}
                     {item.toolUse.result && (
                       <div className="tool-result-inline">
                         {item.toolUse.result}
