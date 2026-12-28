@@ -91,6 +91,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_shared_base_consumers.py`
 
+当前弹窗消费者矩阵将会话管理弹窗登记为 `SessionDialogs.tsx`；`AppShell.tsx` 保留受控接线，避免把共享 `.dialog-*` 基座重新绑定到壳层文件。
 `scripts/check_shared_base_consumers.py` 固化 `replica.css` 中 `.page-*`、`.dialog-*` 与 `.ui-popover` 的跨文件消费者矩阵和 exact selector/context/declaration registry。页面消费者登记 `WorkspacePages.tsx`、`WorkspaceSkills.tsx`、`WorkspaceInstructionsSection.tsx` 与 `ConnectedToolsSection.tsx`；弹窗消费者登记 AppShell、Queue、Branch、Skill、Export、KeyboardShortcuts、Revert、Rewind 与 Cockpit；Popover 登记统一 `Popover.tsx` 及 Composer、ProjectSidebar、NavigationRail、TitleBar、HomeView、RightPanel。共享规则只允许根上下文和静态登记声明，拒绝祖先/复合、属性、`:is()` / `:where()` / `:has()`、伪元素、转义 class、未登记 class、逗号列表和声明族变更；`app.css` / `settings.css` 同步扫描危险样式与运行时注入。守卫明确保留 `settings.css` 的 Composer 字号与 compact density、`thread-canvas.css`、`login-sidebar.css`、`.with-summary`、699px / 899px 媒体回退和 reduced-motion 兼容规则，并用 10 项 CSS mutation matrix 验证拒绝边界与安全几何例外。当前共 30 项结构、10 项行为检查。
 
 ### `check_modal_surface_visual.py`
