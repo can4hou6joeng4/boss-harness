@@ -1714,6 +1714,10 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 `scripts/check_home_starter_prompts_visual.py` 核对首页四张 starter prompt 建议卡的 CPUI scoped 视觉作用域：保留建议数据顺序、key、applySuggestion、草稿确认与忙碌保护、三类确认条、ARIA 和焦点回执；样式限定在首页与建议卡作用域，使用 CPUI surface、border、accent、focus 和 motion 令牌，覆盖 1399/1199/899/699px 窄窗、低高度和 reduced-motion；反向检查拒绝未作用域选择器、危险运行时、外部资源、硬编码颜色、`!important`、`transition: none` 和无效动效。共 10 项结构、9 项行为。
 
+### `check_composer_attachments_visual.py`
+
+`scripts/check_composer_attachments_visual.py` 核对 `ComposerAttachments.tsx` 的纯展示边界：附件列表与卡片只在子组件中出现，父层保留草稿更新回调；固定 `key`、文件大小文案、`type="button"`、`aria-label`、`disabled` 和移除回调，并拒绝 IPC、网络、存储、定时器与危险 DOM 能力。
+
 ### `check_composer_surface_visual.py`
 
 `scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。核心几何声明（根容器、textarea、controls、队列、权限 / 模型、发送 / 停止）必须完整存在于 scoped 样式，`replica.css` 仅保留兼容基座。守卫同时读取 `Composer.tsx` 与 `ComposerModelControl.tsx`，反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式、runtime 和跨文件旧级联迁移 mutation matrix 固化边界；同时要求附件列表/卡片、已选技能标签与 Composer notice / notice-actions 的几何、排版、按钮、禁用和焦点声明均留在 scoped 样式，且 `app.css` 与 `replica.css` 不得回流 notice 旧级联（含类型/复合类前缀与非十六进制转义）。共 85 项结构、65 项行为。

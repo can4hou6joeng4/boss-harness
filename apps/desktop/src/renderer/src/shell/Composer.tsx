@@ -19,6 +19,7 @@ import { queueStatusLabel } from "../data/queueStatus";
 import { recallAfterValueChange, recallKeyDirection, recallNewer, recallOlder, type PromptRecallState } from "../data/composerHistory";
 import { shouldFocusStopTaskTarget } from "../data/stopTaskFocus";
 import { ComposerModelControl } from "./ComposerModelControl";
+import { ComposerAttachments } from "./ComposerAttachments";
 import "../styles/composer-menu-cpui.css";
 import "../styles/composer-surface-visual.css";
 
@@ -451,7 +452,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     onDragLeave={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); } }}
     onDrop={event => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); dragDepth.current = 0; setDragging(false); void addFiles([...event.dataTransfer.files]); }}>
     {dragging && <div className="composer-drop-hint" aria-hidden="true"><IconFolder size={25} /><strong>添加文件作为上下文</strong><span>TXT、Markdown、JSON、CSV · 每个最多 200 KB</span></div>}
-    {attachments.length > 0 && <div className="attachment-list">{attachments.map(file => <div className="attachment-chip" key={file.id} title={`${file.name} · ${attachmentSizeText(file.size)}`}><IconFolder size={15} /><span>{file.name}<small>{attachmentSizeText(file.size)} · 文本</small></span><button type="button" aria-label={`移除附件 ${file.name}`} title={submitting ? "正在转交消息，暂不能更改附件" : "移除附件"} disabled={submitting} onClick={() => updateDraft(previous => ({ ...previous, attachments: previous.attachments.filter(item => item.id !== file.id) }))}><IconClose size={12} /></button></div>)}</div>}
+    <ComposerAttachments attachments={attachments} submitting={submitting} onRemove={id => updateDraft(previous => ({ ...previous, attachments: previous.attachments.filter(item => item.id !== id) }))} />
     {selectedSkillChips.length > 0 && <div className="composer-skill-chips" aria-label="已选运行时技能">{selectedSkillChips.map(chip => <div className={`composer-skill-chip${chip.stale ? " is-stale" : ""}`} key={chip.id} title={chip.stale ? `${chip.id} · 已不在当前技能目录中` : chip.description ?? chip.name}><IconSparkles size={11} /><span>{chip.name}</span><button type="button" aria-label={`移除技能：${chip.name}`} title={submitting ? "正在转交消息，暂不能更改技能" : "移除技能"} disabled={submitting} onClick={() => toggleSkill(chip.id)}><IconClose size={11} /></button></div>)}</div>}
     <SlashCommandList isOpen={slashMenuOpen} onClose={() => setSlashOpen(false)} onSelect={selectSlash} search={slashQuery} selectedIndex={selectedIndex} listboxId={slashListId} />
     <textarea aria-label="消息输入" aria-haspopup="listbox" aria-expanded={slashListVisible} aria-autocomplete="list"

@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
 
 COMPONENT = "apps/desktop/src/renderer/src/shell/Composer.tsx"
+ATTACHMENTS = "apps/desktop/src/renderer/src/shell/ComposerAttachments.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/composer-surface-visual.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 APP = "apps/desktop/src/renderer/src/styles/app.css"
@@ -465,7 +466,8 @@ def main() -> int:
     try:
         component = without_ts_comments(read(COMPONENT))
         model_control = without_ts_comments(read("apps/desktop/src/renderer/src/shell/ComposerModelControl.tsx"))
-        component_source = component + "\n" + model_control
+        attachments = without_ts_comments(read(ATTACHMENTS))
+        component_source = component + "\n" + model_control + "\n" + attachments
         style = read(STYLE); docs = read(DOCS)
         replica = read(REPLICA); app = read(APP); menus = read(MENUS) if (ROOT / MENUS).exists() else ""
         migration_errors = migration_problems(style, replica, menus, app)
