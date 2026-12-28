@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from doc_counts import require_documented_counts  # noqa: E402
+from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_class  # noqa: E402
 
 SCRIPT = "check_search_dialog_visual.py"
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
@@ -76,6 +77,7 @@ BASE_SELECTORS = frozenset((
     SURFACE + " .search-result strong",
     SURFACE + " .search-result small",
     SURFACE + " .search-message-hit small",
+    SURFACE + " .search-message-hit:hover",
     SURFACE + " .search-branch-badge",
     SURFACE + " .search-truncated",
     SURFACE + " .search-empty",
@@ -87,6 +89,21 @@ BASE_SELECTORS = frozenset((
     SURFACE + " .search-archived-toggle",
     SURFACE + " .search-archived-toggle input",
 ))
+LEGACY_CLASSES = frozenset((
+    "search-dialog", "search-field", "search-clear", "search-results", "search-result",
+    "search-recent", "search-recent-label", "search-recent-item", "search-recent-chip",
+    "search-recent-remove", "search-recent-clear", "search-recent-undo",
+    "search-recent-undo-action", "search-message-heading", "search-archived-toggle",
+    "search-truncated", "search-message-hit", "search-footer", "search-empty",
+    "search-branch-badge",
+))
+PRESERVED_SHARED_SELECTOR = ".search-match"
+REQUIRED_DECLARATIONS = {
+    (None, SURFACE + " .search-message-hit:hover"): (
+        ("background", "color-mix(in srgb, var(--cpui-foreground) 7%, transparent)"),
+        ("color", "var(--cpui-foreground)"),
+    ),
+}
 NARROW_699 = frozenset((
     ROOT_SELECTOR,
     SURFACE + " > .surface-heading",
@@ -408,13 +425,17 @@ def style_diagnostics(css: str) -> list[str]:
     if "\\" in cleaned:
         problems.append("escape: CSS escapes are forbidden")
     if ".search-match" in cleaned:
-        problems.append("highlight: 不得在 search-dialog.css 重定义 .search-match")
+        problems.append("highlight: search-dialog.css 不得重定义共享 .search-match")
     try:
         rules = parse_rules(cleaned)
     except ValueError as error:
         return problems + ["CSS scope: " + str(error)]
     if not rules:
         problems.append("CSS scope: 缺少样式规则")
+    for _context, selectors, _body in rules:
+        for selector in selectors:
+            if ".search-match" in selector:
+                problems.append("highlight: search-dialog.css 不得重定义共享 .search-match")
     motions: dict[tuple[str, str], int] = {}
     overrides: dict[tuple[str, str], int] = {}
     has_reduced = False
@@ -485,6 +506,47 @@ def style_diagnostics(css: str) -> list[str]:
     return problems
 
 
+def declaration_errors(style: str) -> list[str]:
+    try:
+        rules = parse_rules(strip_comments(style))
+    except ValueError as error:
+        return ["声明快照无法解析：" + str(error)]
+    errors: list[str] = []
+    for key, wanted in REQUIRED_DECLARATIONS.items():
+        context, selector = key
+        matches = [
+            body for rule_context, selectors, body in rules
+            if rule_context == context and selector in selectors
+        ]
+        if len(matches) != 1:
+            errors.append("声明快照缺失或重复：" + selector)
+            continue
+        actual = []
+        for declaration in matches[0].split(";"):
+            if ":" not in declaration:
+                continue
+            name, value = declaration.split(":", 1)
+            actual.append((name.strip().lower(), " ".join(value.split())))
+        if set(actual) != set(wanted) or len(actual) != len(wanted):
+            errors.append("声明漂移：" + selector)
+    return errors
+
+
+def legacy_cascade_errors(replica: str) -> list[str]:
+    errors: list[str] = []
+    for rule in parse_legacy_rules(replica):
+        if selector_mentions_class(rule.selector, PRESERVED_SHARED_SELECTOR[1:]):
+            if rule.selector == PRESERVED_SHARED_SELECTOR:
+                continue
+            errors.append("replica.css 残留共享高亮回流：" + rule.selector)
+            continue
+        if any(selector_mentions_class(rule.selector, token) for token in LEGACY_CLASSES):
+            context = " ".join(rule.contexts)
+            prefix = context + " " if context else ""
+            errors.append("replica.css 残留 SearchDialog 旧级联：" + prefix + rule.selector)
+    return errors
+
+
 def replica_diagnostics(replica: str) -> list[str]:
     problems: list[str] = []
     if "search-dialog.css" in replica:
@@ -492,14 +554,12 @@ def replica_diagnostics(replica: str) -> list[str]:
     if "search-dialog-surface" in replica:
         problems.append("replica: 不得出现新 surface marker")
     required = (
-        ".search-dialog { width: 620px; }",
-        ".search-field:focus-within { border-bottom-color: var(--border-active); }",
         ".search-match { background: var(--highlight-search-match-bg); color: var(--text-main); border-radius: 3px; padding: 0 1px; }",
-        ".search-result.highlighted { background: var(--btn-ghost-hover); color: var(--text-main); }",
     )
     for fragment in required:
         if fragment not in replica:
             problems.append("replica: 缺少既有基线 " + fragment)
+    problems.extend(legacy_cascade_errors(replica))
     return problems
 
 
@@ -597,6 +657,7 @@ def main() -> int:
         structures += expect("overflow: auto" in style and "overscroll-behavior: contain" in style, "结果滚动约束缺失")
         structures += expect("min-height: 54px" in style and "max-width: 100%" in style, "行高或宽度约束缺失")
         structures += expect(":focus-within" in style and "border-color: var(--cpui-ring)" in style, "搜索输入焦点可见替代缺失")
+        structures += expect(not declaration_errors(style), "scoped 声明快照漂移")
         structures += expect(not replica_diagnostics(replica), "replica 基线被修改")
         structures += expect("check_search_dialog_visual.py" in docs and "#check_search_dialog_visualpy" in docs, "技术参考缺少 guard 索引或小节")
         structures += expect("| CPUI 视觉切片 |" in docs and "check_search_dialog_visual.py" in docs.split("| CPUI 视觉切片 |", 1)[1].split("\n", 1)[0], "技术参考 CPUI 索引缺少 guard")
@@ -638,6 +699,25 @@ def main() -> int:
         for mutated, label, expected in css_mutations:
             assert_rejected(mutated, expected, label)
             behaviors += 1
+
+        declaration_mutation = style.replace(
+            "  background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);\n  color: var(--cpui-foreground);\n}\n\n.search-dialog-surface .search-branch-badge",
+            "  background: color-mix(in srgb, var(--cpui-foreground) 8%, transparent);\n  color: var(--cpui-foreground);\n}\n\n.search-dialog-surface .search-branch-badge",
+            1,
+        )
+        behaviors += expect(bool(declaration_errors(declaration_mutation)), "scoped 声明 mutation 未拒绝")
+        for mutation, label in (
+            ("\n.search-dialog { width: 620px; }\n", "根规则回流"),
+            ("\n.search-field:focus-within { border-bottom-color: var(--border-active); }\n", "输入焦点回流"),
+            ("\n.search-result.highlighted { background: var(--btn-ghost-hover); color: var(--text-main); }\n", "结果高亮回流"),
+            ("\n.search-branch-badge { margin-left: 6px; }\n", "分支徽标回流"),
+            ("\n@media (max-width: 699px) { .search-dialog { width: 620px; } }\n", "窄窗旧规则回流"),
+            ("\n[class~=\"search-result\"] { color: var(--text-main); }\n", "属性 selector 回流"),
+            ("\n:where(.search-result) { color: var(--text-main); }\n", "函数 selector 回流"),
+            ("\n.search-resul\\74  { color: var(--text-main); }\n", "转义 selector 回流"),
+        ):
+            behaviors += expect(bool(legacy_cascade_errors(replica + mutation)), "旧级联 mutation 未拒绝：" + label)
+        behaviors += expect(not legacy_cascade_errors(replica + "\n.search-result-extra { color: red; }\n"), "相似 selector 不得误报")
 
         render = extract_render_slice(component)
         render_mutations = (

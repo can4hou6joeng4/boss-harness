@@ -1,3 +1,7 @@
+## 0.2.0-rc.1603 - 2026-12-28
+
+- SearchDialog 旧级联清理与 scoped 视觉契约收口（沿 [Issue #5419](https://github.com/can4hou6joeng4/boss-harness/issues/5419)，承接 [Issue #5179](https://github.com/can4hou6joeng4/boss-harness/issues/5179) 的前置视觉实现）：删除 `replica.css` 中已由 `.search-dialog-surface` 承接的搜索弹窗、输入框、结果、最近搜索、归档提示、消息结果、分支徽标、底部提示与空态裸规则，保留 `.search-match` 唯一共享高亮规则与 ModalSurface / 全局 button 基座；补齐消息结果 hover 的 scoped 规则。加固 `check_search_dialog_visual.py` 的旧级联扫描、声明快照与 mutation matrix，并同步分支徽标依赖守卫。候选号不代表已发布。
+
 ## 0.2.0-rc.1602 - 2026-12-28
 
 - 用户消息气泡旧级联清理与 scoped 几何补齐（沿 [Issue #5417](https://github.com/can4hou6joeng4/boss-harness/issues/5417)）：将 `.user-message-surface` 行布局、气泡最大宽度 / 内边距 / 圆角 / 字号 / 行高、技能 chips 与 label / chip、footer 的 `opacity: 0` + hover / focus-within 显隐、操作按钮几何迁入 `user-bubble.css`；保留 `settings.css` 字号偏好与 compact density 覆盖，新增 699px 气泡回退并保留 640px 气泡与技能组回退。删除 `app.css` 用户气泡注释与 4 条旧规则、`.user-msg-action-btn` 旧几何，以及 `replica.css` 8 条用户气泡旧规则和 699px 行内气泡片段，保留同一媒体查询中的其他布局规则。加固 `check_user_bubble_visual.py`（15/80），新增 scoped 声明快照、媒体查询与变量白名单、7 类旧级联跨文件回流扫描与 mutation matrix。候选号不代表已发布。

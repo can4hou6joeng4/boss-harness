@@ -30,7 +30,7 @@ DIALOG = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 PROTOCOL = "packages/protocol/src/index.ts"
-CSS = "apps/desktop/src/renderer/src/styles/replica.css"
+CSS = "apps/desktop/src/renderer/src/styles/search-dialog.css"
 STATUS_CSS = "apps/desktop/src/renderer/src/styles/thread-status.css"
 
 EXPECTED = 42
@@ -418,8 +418,8 @@ def _check_structure(source: str, session: str, dialog: str,
         raise ValueError(f"{PROTOCOL} 的搜索命中缺少可选 onBranch")
     if status_css.count("\n.thread-status-surface .focus-miss-notice {") != 1:
         raise ValueError(f"{STATUS_CSS} 缺少 scoped 定位提示样式：.thread-status-surface .focus-miss-notice {{")
-    if css.count(".search-branch-badge {") != 1:
-        raise ValueError(f"{CSS} 缺少分支标签样式：.search-branch-badge {{")
+    if css.count(".search-dialog-surface .search-branch-badge") != 1:
+        raise ValueError(f"{CSS} 缺少 scoped 分支标签样式：.search-dialog-surface .search-branch-badge")
     checked += 3
     return checked
 

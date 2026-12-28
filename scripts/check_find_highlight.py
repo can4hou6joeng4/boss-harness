@@ -25,6 +25,7 @@ from style_contrast import (  # noqa: E402
     declarations,
     format_hex,
     parse_color,
+    resolve_value,
     resolve_color,
     rule_bodies,
     rule_body,
@@ -36,6 +37,7 @@ HIGHLIGHT = "apps/desktop/src/renderer/src/data/findHighlight.ts"
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 MODAL_SURFACE = "apps/desktop/src/renderer/src/styles/modal-surface.css"
+SEARCH_DIALOG_STYLE = "apps/desktop/src/renderer/src/styles/search-dialog.css"
 SEARCH_DIALOG = "apps/desktop/src/renderer/src/components/SearchDialog.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 MIN_SEARCH_MATCH_CONTRAST = 4.5
@@ -159,6 +161,28 @@ def _rule_property(css: str, selector: str, *names: str) -> str | None:
     return None
 
 
+def _rule_property_scoped(css: str, selector: str, *names: str) -> str | None:
+    value = _rule_property(css, selector, *names)
+    if value is not None:
+        return value
+    return _rule_property(css, ".search-dialog-surface " + selector, *names)
+
+
+def _resolve_visual_color(value: str, variables: dict[str, str]):
+    resolved = resolve_value(value, variables).strip()
+    match = re.fullmatch(
+        r"color-mix\(in\s+srgb,\s*(.+?)\s+(\d+(?:\.\d+)?)%\s*,\s*(.+?)\s*\)",
+        resolved,
+        re.IGNORECASE,
+    )
+    if not match:
+        return parse_color(resolved)
+    foreground = _resolve_visual_color(match.group(1), variables)
+    background = _resolve_visual_color(match.group(3), variables)
+    foreground = type(foreground)(foreground.red, foreground.green, foreground.blue, foreground.alpha * float(match.group(2)) / 100)
+    return composite(foreground, background)
+
+
 def _search_match_override_problems(replica_css: str) -> list[str]:
     problems: list[str] = []
     if len(rule_bodies(replica_css, ".search-match")) != 1:
@@ -214,7 +238,7 @@ def _search_match_measurements(
 
     row_backgrounds: dict[str, str] = {}
     for state_label, selector in SEARCH_MATCH_STATES:
-        row_background = _rule_property(
+        row_background = _rule_property_scoped(
             replica_css, selector, "background", "background-color"
         )
         checked += 1
@@ -240,11 +264,11 @@ def _search_match_measurements(
     for theme_name, variables in themes.items():
         theme_label = "暗色" if theme_name == "dark" else "浅色"
         try:
-            surface = resolve_color(surface_background, variables)
-            match_background = resolve_color(background, variables)
-            text_color = resolve_color(foreground, variables)
+            surface = _resolve_visual_color(surface_background, variables)
+            match_background = _resolve_visual_color(background, variables)
+            text_color = _resolve_visual_color(foreground, variables)
             for state_label, selector in SEARCH_MATCH_STATES:
-                row_overlay = resolve_color(row_backgrounds[selector], variables)
+                row_overlay = _resolve_visual_color(row_backgrounds[selector], variables)
                 row_color = composite(row_overlay, surface)
                 mark_color = composite(match_background, row_color)
                 ratio = contrast_ratio(text_color, mark_color)
@@ -279,7 +303,7 @@ def _match_rule(background: str, color: str) -> str:
 
 def _check_search_match_behaviors() -> int:
     tokens = _read(TOKENS)
-    styles = _read(REPLICA) + "\n" + _read(MODAL_SURFACE)
+    styles = _read(REPLICA) + "\n" + _read(MODAL_SURFACE) + "\n" + _read(SEARCH_DIALOG_STYLE)
     dialog = _read(SEARCH_DIALOG)
     checked = 0
 
@@ -411,7 +435,7 @@ def check_find_highlight() -> tuple[int, int]:
         raise ValueError(f"{HIGHLIGHT} 的高亮区间上限必须保持 200")
     algorithm_structure = checked + 4
 
-    styles = _read(REPLICA) + "\n" + _read(MODAL_SURFACE)
+    styles = _read(REPLICA) + "\n" + _read(MODAL_SURFACE) + "\n" + _read(SEARCH_DIALOG_STYLE)
     style_structure, _, style_problems = _search_match_measurements(
         _read(TOKENS), styles, _read(SEARCH_DIALOG)
     )

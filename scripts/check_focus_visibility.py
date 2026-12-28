@@ -56,7 +56,7 @@ SETTINGS_INPUT_SELECTOR = re.compile(
 
 INPUTS = (
     (".page-search input", (".page-search:focus-within",)),
-    (".search-field input", (".search-field:focus-within",)),
+    (".search-dialog-surface .search-field input", (".search-dialog-surface .search-field:focus-within",)),
     (".composer-cpui-menu .composer-menu-search input", (".composer-cpui-menu .composer-menu-search:focus-within",)),
     (".composer-surface>textarea", (".composer-surface:focus-within",)),
     (".dialog-form input", (".dialog-form input:focus-visible",)),
@@ -302,11 +302,11 @@ def _check_behaviors() -> int:
         1, "缺少页面搜索容器焦点")
     checked += _expect_value(
         len(_focus_problems(sample.replace(
-            ".search-field input { border: 0; outline: none; }",
-            ".search-field input { border: 0; }"))),
+            ".search-dialog-surface .search-field input { border: 0; outline: none; }",
+            ".search-dialog-surface .search-field input { border: 0; }"))),
         0, "保留默认焦点环时不要求容器")
     checked += _expect_value(
-        len(_focus_problems(sample.replace(".search-field input { border: 0; outline: none; }\n", ""))),
+        len(_focus_problems(sample.replace(".search-dialog-surface .search-field input { border: 0; outline: none; }\n", ""))),
         1, "缺少输入规则")
     return checked
 
