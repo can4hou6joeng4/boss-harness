@@ -1,4 +1,6 @@
-## 0.2.0-rc.1623 - 2026-12-28
+## 0.2.0-rc.1624 - 2026-12-28
+
+- 抽取键盘快捷键列表展示组件（沿 [Issue #5455](https://github.com/can4hou6joeng4/boss-harness/issues/5455)）：新增纯展示 `KeyboardShortcutList`，`KeyboardShortcutsModal` 继续持有打开/关闭状态、平台读取、Modal 生命周期和平台说明；保留三组快捷键、稳定 key、`shortcutKeyLabel`、`kbd` 与对话框无障碍契约。守卫通过 30 项结构 / 27 项行为，未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取 DiffCard 文件列表展示组件（沿 [Issue #5457](https://github.com/can4hou6joeng4/boss-harness/issues/5457)）：新增纯展示 `DiffCardFileList`，`DiffCard` 继续持有展开状态、`useId`、展开按钮、撤销 / 查看变更回调与 `aria-controls` 接线；保持文件列表容器、稳定索引 key、文件名及增删统计格式不变。`check_diff_card_visual.py` 改为跨文件检查并通过 6 项结构 / 45 项行为，`check_diff_card_dead_selector.py` 通过 6 项结构 / 3 项行为；未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
