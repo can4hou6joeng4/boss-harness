@@ -38,6 +38,7 @@ BRANCH_DIALOG = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
 USAGE_DIALOG = "apps/desktop/src/renderer/src/components/UsageDialog.tsx"
 SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
+COMPOSER_ATTACHMENTS = "apps/desktop/src/renderer/src/shell/ComposerAttachments.tsx"
 BRANCH_SUMMARY = "apps/desktop/src/renderer/src/components/BranchSummaryNotice.tsx"
 SETTINGS = "apps/desktop/src/renderer/src/components/SettingsDialog.tsx"
 INDEX_HEALTH = "apps/desktop/src/renderer/src/data/sessionIndexHealth.ts"
@@ -483,7 +484,10 @@ def _structure() -> int:
     checked += _require(WORKSPACE_SKILLS, WORKSPACE_SKILLS_FRAGMENTS)
     checked += _require(DELETE_CLEANUP, DELETE_CLEANUP_FRAGMENTS)
     checked += _require(ATTACHMENT_SIZE, ATTACHMENT_FRAGMENTS)
-    checked += _require(COMPOSER, COMPOSER_FRAGMENTS)
+    composer_text = _read(COMPOSER)
+    attachments_text = _read(COMPOSER_ATTACHMENTS)
+    checked += _require(COMPOSER, (COMPOSER_FRAGMENTS[0], COMPOSER_FRAGMENTS[4]))
+    checked += _require(COMPOSER_ATTACHMENTS, COMPOSER_FRAGMENTS[1:4])
     cockpit = _read(COCKPIT)
     if "Intl.NumberFormat" in cockpit or "NUMBER.format" in cockpit:
         raise ValueError(f"{COCKPIT} 仍使用独立的数字格式化器")
@@ -495,7 +499,7 @@ def _structure() -> int:
         raise ValueError(f"{COCKPIT_DATA} 的驾驶舱文本与模型目录必须按 Unicode 码点计数")
     if "TOOL_DESCRIPTION_LIMIT" in cockpit_data or "rawDescription" in cockpit_data:
         raise ValueError(f"{COCKPIT_DATA} 的工具描述必须统一经工具目录处理")
-    composer = _read(COMPOSER)
+    composer = _read(COMPOSER) + "\n" + _read(COMPOSER_ATTACHMENTS)
     if "file.size / 1000" in composer or "Math.ceil(file.size" in composer:
         raise ValueError(f"{COMPOSER} 仍按字节除以 1000 向上取整展示附件大小")
     branch_dialog = _read(BRANCH_DIALOG)
