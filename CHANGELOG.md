@@ -1,3 +1,7 @@
+## 0.2.0-rc.1605 - 2026-12-28
+
+- 补齐 CPUI 上游来源追溯（沿 [Issue #5423](https://github.com/can4hou6joeng4/boss-harness/issues/5423)）：在 `UPSTREAM.md` 固定 `DEEIX-AI/cpui` v0.4.3 annotated tag 对象与源码提交、Apache-2.0 许可证及 Electron/React 独立实现边界；明确只借鉴布局与交互原则，不复制源码、图标、字体或资源，不引入 Rust runtime。README 保持稳定导航，不追加版本流水。候选号不代表已发布。
+
 ## 0.2.0-rc.1604 - 2026-12-28
 
 - 工作区说明状态块旧级联清理（沿 [Issue #5421](https://github.com/can4hou6joeng4/boss-harness/issues/5421)）：在 `.workspace-instructions-section .workspace-instructions-status` 中明确保留 12px 字号，删除 `replica.css` 中两条已由 scoped 样式承接的裸规则；保留共享 `.page-tool-empty, .page-empty-note`、组件行为、ARIA、刷新 / 编辑状态和安全边界。加固 `check_workspace_instructions_visual.py`，拒绝旧状态块规则回流。候选号不代表已发布。

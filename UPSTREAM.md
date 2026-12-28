@@ -1,5 +1,11 @@
 # 上游吸收记录
 
+## CPUI 视觉与交互参考边界
+
+参考 [`DEEIX-AI/cpui`](https://github.com/DEEIX-AI/cpui) 的 `v0.4.3` annotated tag（对象 [`ae6d2bc025c683f51bcf5d7adc9455a03985db60`](https://github.com/DEEIX-AI/cpui/releases/tag/v0.4.3)）所指向的源码提交 [`1ae45c625a4f63c00e7c4814a406711393dda7bc`](https://github.com/DEEIX-AI/cpui/tree/1ae45c625a4f63c00e7c4814a406711393dda7bc)。CPUI 是 Apache-2.0 许可的 Rust 2024 原生 immediate-mode UI 框架，提供主题、间距、卡片、列表、表格、对话框、侧栏、空状态与焦点等设计原语。本项目只借鉴这些布局与交互原则，在现有 Electron / React / TypeScript renderer 中独立实现，不复制 CPUI 源码、图标、字体或资源，不引入 Rust crate，也不暗示 CPUI 维护者对本项目背书。
+
+适配差异：Electron 仍是默认桌面入口，`contextIsolation`、sandbox、preload 白名单、JSON-RPC、审批、中断、登录隔离、工具 allowlist、敏感数据投影与键盘/ARIA 契约保持不变。CPUI 没有 React 组件层，不能直接替换 renderer；后续若评估独立 Rust preview，必须另行固定进程、协议、打包、许可证 NOTICE 与字体归属边界，且只从只读页面开始。CPUI 参考不改变协议、持久格式、版本或发布策略。
+
 ## 摘要前工具结果确定性裁剪（Issue #4793）
 
 参考 [`deepseek-ai/deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/compaction/compaction-tool-result-pruner/src/index.ts` 与 `config.ts`（MIT，固定提交 `9e7a0955611d0ce6ad198b8b750cbb90ee1d120b`）：该实现默认以 8 192 个 Unicode 码点为工具结果阈值，保留头 4 096 / 尾 1 024 码点并替换中段，且保留原始工具结果记录以供回放。该仓库与本项目没有代码或维护关系，链接不代表其维护者背书；本项目采用同一「摘要前按码点有界裁剪、原始历史不动」原则，不复制其源码、提示或标记文本，也不引入依赖。
