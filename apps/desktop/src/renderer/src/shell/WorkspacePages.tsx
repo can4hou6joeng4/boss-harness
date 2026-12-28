@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { IconFolder, IconSearch, IconPlus, IconTerminal, IconClose } from "../components/Icons";
+import { IconHistory, IconFolder, IconSearch, IconPlus, IconTerminal, IconClose } from "../components/Icons";
 import { ModalSurface } from "../components/ModalSurface";
 import { STRATEGY_DOMAINS, type ProjectFolder, type SessionItem, type MessageItem } from "../data/mockData";
 import { sessionRows } from "../data/sessionRows";

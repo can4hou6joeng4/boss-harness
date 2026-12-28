@@ -1,4 +1,4 @@
-## 0.2.0-rc.1619 - 2026-12-28
+## 0.2.0-rc.1620 - 2026-12-28
 
 - 设置 primitives 对齐 CPUI 令牌：将共享行与开关的颜色、边框、动效和焦点规则迁移到 `--cpui-*` 令牌，补充 hover、focus-visible、disabled 与 reduced-motion 状态；守卫扩展为 77 项结构 / 31 项行为并拒绝旧令牌回流。保持 `ConnectionSettings` 的全局消费者、DOM/ARIA、状态接线和业务行为不变；未引入原生 CPUI runtime。候选号不代表已发布。
 
