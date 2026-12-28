@@ -40,6 +40,7 @@
 .msg-toolbar-surface .msg-action-btn:disabled {
   color: var(--cpui-muted);
   opacity: 0.45;
+  cursor: default;
 }
 
 .msg-toolbar-surface .msg-action-btn:disabled:hover {
