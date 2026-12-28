@@ -139,8 +139,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .messages-container { padding: 45px 35px 14px; min-height: 0; scroll-behavior: smooth; overflow-anchor: auto; }
 .messages-inner { gap: 28px; padding-bottom: 10px; }
 .msg-row-agent { gap: 13px; font-size: calc(var(--ui-font-size,13px) + 1px); user-select: text; }
-.msg-action-toolbar { gap: 2px; margin-top: -4px; }
-.msg-action-btn { width: 27px; height: 27px; border-radius: 7px; }
 .question-card { border-radius: 12px; box-shadow: none; }
 .thread-composer-wrapper { padding: 12px 35px 16px; background: linear-gradient(transparent,var(--bg-window) 20%); flex-shrink: 0; }
 .thread-composer-inner { width: 100%; max-width: var(--thread-content-max-width); }

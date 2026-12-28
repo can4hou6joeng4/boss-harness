@@ -1,4 +1,6 @@
-## 0.2.0-rc.1606 - 2026-12-28
+## 0.2.0-rc.1607 - 2026-12-28
+
+- 消息工具栏旧级联清理（沿 [Issue #5428](https://github.com/can4hou6joeng4/boss-harness/issues/5428)）：将 .msg-action-toolbar / .msg-action-btn 的几何、可见性和交互样式收进 CPUI scoped msg-toolbar.css，删除 app.css 与 replica.css 裸规则，保留助手消息行 hover 可见性和现有 ARIA、焦点、重试与反馈契约；加固 check_msg_toolbar_visual.py 拒绝裸、属性与转义旧 selector 回流。候选号不代表已发布。
 
 - RewindOverlay 专属旧级联清理（沿 [Issue #5425](https://github.com/can4hou6joeng4/boss-harness/issues/5425)）：将 radio `width:auto` 明确迁入 `.rewind-overlay-surface`，删除 `replica.css` 中仅由 RewindOverlay 使用的 `.rewind-point` 家族规则；保留 BranchDialog 共享 `.rewind-dialog` / `.rewind-points` 基类，并提升 640px scoped 宽度 selector 特异性以避免共享级联覆盖。加固 `check_rewind_overlay_visual.py`，拒绝裸、属性、`:where` 与转义旧 selector 回流，同时保留组件、ModalSurface、radio、回溯回调和无障碍契约。候选号不代表已发布。
 
