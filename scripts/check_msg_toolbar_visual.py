@@ -9,8 +9,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/msg-toolbar.css"
+APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".msg-toolbar-surface"
+LEGACY_TOKENS = ("msg-action-toolbar", "msg-action-btn")
+ALLOWED_LEGACY_SELECTORS = frozenset((".msg-row-agent:hover .msg-action-toolbar",))
 TOOLBAR_MARKER = '<div className="msg-action-toolbar msg-toolbar-surface" role="group" aria-label="消息操作">'
 SCOPE_PATTERN = re.compile(rf"^{re.escape(SCOPE)}(?=$|[\s.:#>+~])")
 NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey magenta lime navy teal olive maroon silver rebeccapurple".split())
@@ -20,6 +24,10 @@ RUNTIME_PATTERNS = (
     r"(?:innerHTML|outerHTML|insertAdjacentHTML)", r"(?:querySelector|querySelectorAll)\s*\(",
     r"createElement\s*\(", r"WebSocket\s*\(", r"\beval\s*\(", r"\bimport\s*\(",
 )
+
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_class  # noqa: E402
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -107,6 +115,15 @@ def style_errors(style: str) -> list[str]:
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
+def legacy_errors(css: str) -> list[str]:
+    errors: list[str] = []
+    for rule in parse_legacy_rules(css):
+        if rule.selector in ALLOWED_LEGACY_SELECTORS:
+            continue
+        if any(selector_mentions_class(rule.selector, token) for token in LEGACY_TOKENS):
+            errors.append(f"消息工具栏旧 selector 回流：{rule.selector}")
+    return errors
+
 def extract_toolbar_block(source: str) -> str:
     start = source.find(TOOLBAR_MARKER)
     if start < 0:
@@ -131,6 +148,7 @@ def inject_toolbar_runtime(source: str, mutation: str) -> str:
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        app_style, replica_style = read(APP_STYLE), read(REPLICA_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/msg-toolbar.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count(TOOLBAR_MARKER) == 1, "根 marker、分组语义与名称必须唯一")
@@ -142,6 +160,7 @@ def main() -> int:
         structures += expect(".msg-toolbar-surface:focus-within" in style, "键盘聚焦时工具栏可见性缺失")
         structures += expect(re.search(r"\.msg-toolbar-surface:focus-within\s*\{[^}]*\bopacity\s*:\s*1\s*;", style, re.S) is not None, "键盘聚焦时工具栏必须恢复不透明")
         structures += expect(not style_errors(style), "样式安全边界失败")
+        structures += expect(not legacy_errors(app_style + "\n" + replica_style), "app.css/replica.css 不得保留消息工具栏旧 selector")
         behaviors = 0
         behaviors += expect('role="group" aria-label="消息操作"' in toolbar, "工具栏分组语义缺失")
         checks = (("aria-label=\"复制\"", "复制无障碍名缺失"), ("aria-pressed={feedback[item.id] === \"up\"}", "反馈按压语义缺失"), ("aria-pressed={feedback[item.id] === \"down\"}", "反馈按压语义缺失"), ("role=\"status\"", "复制回执播报缺失"), ("textareaRef.current?.focus();", "引用焦点回填缺失"), ("disabled={retryBlocked !== null}", "重试禁用契约缺失"), ("onClick={() => toggleFeedback(item.id, \"up\")}", "反馈回调缺失"), ("onClick={() => toggleFeedback(item.id, \"down\")}", "反馈回调缺失"), ("onClick={() => handleRetry(item)}", "重试回调缺失"), ("clipboard.copy(copyText, item.id)", "复制回调缺失"))
@@ -160,6 +179,20 @@ def main() -> int:
         for mutation, label in (("{fetch(\"x\")}", "fetch"), ("{window.boss.request(\"x\")}", "bridge"), ("{setTimeout(() => {}, 1)}", "timer"), ("{postMessage(\"x\")}", "postMessage"), ("{document.querySelector(\"x\")}", "DOM query"), ("{new WebSocket(\"wss://x\")}", "WebSocket"), ("{eval(\"x\")}", "eval"), ("{import(\"x\")}", "dynamic import")):
             mutated_toolbar = extract_toolbar_block(inject_toolbar_runtime(component, mutation))
             behaviors += expect(bool(runtime_errors(mutated_toolbar)), f"真实工具栏 runtime mutation 未拒绝：{label}")
+        legacy_mutations = (
+            (app_style + "\n.msg-action-toolbar { opacity: .9; }", True),
+            (replica_style + "\n.msg-action-btn { width: 27px; }", True),
+            (app_style + "\n[class~=msg-action-toolbar] { opacity: 1; }", True),
+            (replica_style + '\n[class*="msg-action-btn"] { width: 27px; }', True),
+            (app_style + "\n:where(.msg-action-toolbar) { opacity: 1; }", True),
+            (replica_style + r"\n.msg-action\2d btn { width: 27px; }", True),
+            (app_style + "\n.msg-action-toolbar-extra { opacity: 1; }", False),
+            (app_style + "\n.msg-row-agent:hover .msg-action-toolbar { opacity: 1; }", False),
+        )
+        for source, should_reject in legacy_mutations:
+            if bool(legacy_errors(source)) != should_reject:
+                raise ValueError("旧级联 selector mutation 未按预期处理")
+            behaviors += 1
         behaviors += expect(not runtime_errors(toolbar) and "check_msg_toolbar_visual.py" in docs, "工具栏真实区块或技术文档契约失败")
     except (OSError, ValueError) as error:
         print(f"MsgToolbar visual 检查失败：{error}", file=sys.stderr); return 1
