@@ -69,6 +69,7 @@
   background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent);
 }
 .rewind-overlay-surface .rewind-point input {
+  width: auto;
   flex: none;
 }
 .rewind-overlay-surface .rewind-point input:focus-visible {
@@ -121,7 +122,7 @@
   opacity: .45;
 }
 @media (max-width: 640px) {
-  .rewind-overlay-surface {
+  .rewind-overlay-surface.rewind-dialog {
     width: min(100%, calc(100vw - var(--cpui-space-6)));
   }
   .rewind-overlay-surface .rewind-overlay-form {

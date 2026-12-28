@@ -9,12 +9,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
+from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_class  # noqa: E402
 
 COMPONENT = "apps/desktop/src/renderer/src/components/RewindOverlay.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/rewind-overlay.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SCRIPT = "check_rewind_overlay_visual.py"
+LEGACY_REWIND_CLASSES = ("rewind-point",)
 SURFACE = ".rewind-overlay-surface"
 NARROW = "@media (max-width: 640px)"
 REDUCED = "@media (prefers-reduced-motion: reduce)"
@@ -42,7 +44,7 @@ BASE_SELECTORS = frozenset((
     SURFACE + " .dialog-actions button:disabled",
 ))
 NARROW_SELECTORS = frozenset((
-    SURFACE,
+    SURFACE + ".rewind-dialog",
     SURFACE + " .rewind-overlay-form",
     SURFACE + " .rewind-points-surface",
     SURFACE + " .dialog-actions",
@@ -218,6 +220,14 @@ def component_problems(component: str) -> list[str]:
     return problems
 
 
+def legacy_errors(replica_css: str) -> list[str]:
+    return [
+        f"replica.css 残留 RewindOverlay 旧 selector：{rule.selector}"
+        for rule in parse_legacy_rules(replica_css)
+        if any(selector_mentions_class(rule.selector, token) for token in LEGACY_REWIND_CLASSES)
+    ]
+
+
 def check() -> tuple[int, int]:
     component, style, replica, docs, manifest = (read(path) for path in (COMPONENT, STYLE, REPLICA, DOCS, "scripts/check_manifest.txt"))
     component_errors = component_problems(component)
@@ -225,6 +235,9 @@ def check() -> tuple[int, int]:
         raise ValueError("；".join(component_errors))
     if SURFACE in replica or "rewind-points-surface" in replica:
         raise ValueError("replica.css 残留 Rewind scoped selector")
+    legacy = legacy_errors(replica)
+    if legacy:
+        raise ValueError("；".join(legacy))
     style_errors = style_problems(style)
     if style_errors:
         raise ValueError("样式契约失败：" + "；".join(style_errors))
@@ -236,12 +249,13 @@ def check() -> tuple[int, int]:
         "width: min(560px, 94vw);", "max-height: 42vh;", "max-height: 32vh;",
         "overflow-wrap: anywhere;", "overscroll-behavior: contain;",
         "transition-duration: 0.01ms;",
+        ".rewind-overlay-surface.rewind-dialog",
     ):
         if fragment not in style:
             raise ValueError(f"样式缺少关键声明：{fragment}")
     if f"Verify RewindOverlay visual contract  scripts/{SCRIPT}" not in manifest or SCRIPT not in docs:
         raise ValueError("manifest/技术参考未登记 guard")
-    structures = 11 + len(TOKENS) + 6 + len(rules) + 2
+    structures = 11 + len(TOKENS) + 6 + len(rules) + 3
     behavior = 0
     for source in (
         component.replace("rewind-overlay-surface", "rewind-overlay-outside", 1),
@@ -263,6 +277,20 @@ def check() -> tuple[int, int]:
     for source in mutations:
         if not style_problems(source):
             raise ValueError("样式变异未拒绝")
+        behavior += 1
+    legacy_mutations = (
+        (replica + "\n.rewind-point { display: flex; }", True),
+        (replica + "\n.rewind-point.selected { background: transparent; }", True),
+        (replica + "\n.rewind-point input { width: auto; }", True),
+        (replica + "\n.rewind-point span { display: flex; }", True),
+        (replica + "\n[class~=\"rewind-point\"] { display: flex; }", True),
+        (replica + "\n:where(.rewind-point) { display: flex; }", True),
+        (replica + "\n.rewind\\2d point { display: flex; }", True),
+        (replica + "\n.rewind-point-extra { display: flex; }", False),
+    )
+    for source, should_reject in legacy_mutations:
+        if bool(legacy_errors(source)) != should_reject:
+            raise ValueError("旧级联 selector mutation 未按预期处理")
         behavior += 1
     require_documented_counts(docs, DOCS, SCRIPT, structures, behavior)
     return structures, behavior

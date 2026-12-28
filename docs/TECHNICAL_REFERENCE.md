@@ -2295,7 +2295,7 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 
 ### `check_rewind_overlay_visual.py`
 
-`scripts/check_rewind_overlay_visual.py` 核对会话回溯弹窗的 CPUI scoped surface：保留打开时固定的 `RewindTarget`、按 `targetId` 重置选择、只列用户消息、回溯所有者 marker、radio 选择、空态、禁用确认和 `onConfirmRewind(point.count)` 后关闭；样式限定 `.rewind-overlay-surface` 及明确后代，使用 CPUI foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本省略、消息列表滚动、按钮换行和 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 前缀、未登记媒体查询、通配后代、危险 runtime、外部资源、硬编码颜色、旧变量、`!important`、CSS 转义、零时长动效，并执行组件、样式与旧选择器 mutation matrix；不改变 ModalSurface、回溯回调、会话状态或招聘平台操作边界。共 58 项结构、10 项行为。
+`scripts/check_rewind_overlay_visual.py` 核对会话回溯弹窗的 CPUI scoped surface：保留打开时固定的 `RewindTarget`、按 `targetId` 重置选择、只列用户消息、回溯所有者 marker、radio 选择、空态、禁用确认和 `onConfirmRewind(point.count)` 后关闭；样式限定 `.rewind-overlay-surface` 及明确后代，使用 CPUI foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本省略、消息列表滚动、按钮换行和 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 前缀、未登记媒体查询、通配后代、危险 runtime、外部资源、硬编码颜色、旧变量、`!important`、CSS 转义、零时长动效，并执行组件、样式与旧选择器 mutation matrix；同时拒绝 `replica.css` 中 Rewind 专属 `.rewind-point` 旧规则，保留 BranchDialog 共享 `.rewind-dialog` / `.rewind-points` 基类；不改变 ModalSurface、回溯回调、会话状态或招聘平台操作边界。共 59 项结构、18 项行为。
 
 ### `check_branch_dialog_visual.py`
 
