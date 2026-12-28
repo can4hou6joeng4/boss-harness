@@ -327,8 +327,8 @@ def component_errors(component: str) -> list[str]:
         errors.append("主题选中图标数量应为 3")
     if 'aria-label="字体大小"' not in block or "PREFERENCE_FONT_SIZES.map" not in block:
         errors.append("字体大小选择契约缺失")
-    if block.count("<Switch") != 2:
-        errors.append("外观分区应保留两个 Switch")
+    if block.count("<SettingsSwitch") != 2:
+        errors.append("外观分区应保留两个 SettingsSwitch")
     if "紧凑会话" not in block or "减少动态效果" not in block:
         errors.append("外观分区 switch 文案缺失")
     if 'themeSaveFailed && <p className="settings-policy-status is-error" role="alert">' not in block:
