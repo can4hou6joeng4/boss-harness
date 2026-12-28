@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODAL_FOCUS = "apps/desktop/src/renderer/src/data/modalFocus.ts"
 MODAL_SURFACE = "apps/desktop/src/renderer/src/components/ModalSurface.tsx"
 APP_SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
+PROJECT_DIALOGS = "apps/desktop/src/renderer/src/components/ProjectDialogs.tsx"
 SIDEBAR = "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
@@ -231,7 +232,6 @@ CLEANUP_FLOW = (
 APP_SHELL_FRAGMENTS = (
     "const sidebarMainHeadingRef = useRef<HTMLHeadingElement>(null);",
     "mainHeadingRef={sidebarMainHeadingRef}",
-    'title="移除本地分组" onClose={() => setRemoveProject(null)} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
 )
 
 SIDEBAR_FRAGMENTS = (
@@ -264,6 +264,7 @@ def _check_structure(modal_focus: str, modal_surface: str, app_shell: str, sideb
     checked += _expect(MODAL_SURFACE_FRAGMENTS, modal_surface, MODAL_SURFACE)
     checked += _expect((CLEANUP_FLOW,), modal_surface, MODAL_SURFACE)
     checked += _expect(APP_SHELL_FRAGMENTS, app_shell, APP_SHELL)
+    checked += _expect(('title="移除本地分组" onClose={onCloseRemoveProject} className="compact-dialog" returnFocus={returnFocus}',), _read(PROJECT_DIALOGS), PROJECT_DIALOGS)
     checked += _expect(SIDEBAR_FRAGMENTS, sidebar, SIDEBAR)
     if FOCUS_NOTE not in _read(DESKTOP_GUIDE):
         raise ValueError(f"{DESKTOP_GUIDE} 缺少移除本地分组后的焦点说明")

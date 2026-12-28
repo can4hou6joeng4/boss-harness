@@ -17,6 +17,7 @@ import { usePlatformLogin } from "../data/usePlatformLogin";
 import { WorkspacePages } from "./WorkspacePages";
 import { WorkspaceSkillDialogs, type WorkspaceSkillDialog } from "../components/WorkspaceSkillDialogs";
 import { SettingsDialog, type SettingsSection } from "../components/SettingsDialog";
+import { ProjectDialogs } from "../components/ProjectDialogs";
 import { harnessStatus } from "../data/harnessBridge";
 import { modelPendingStillApplies } from "../data/modelPendingLifecycle";
 import { SearchDialog } from "../components/SearchDialog";
@@ -947,10 +948,45 @@ export function AppShell(props: AppShellProps) {
               setApprovalCounts(badge.counts);
               setApprovalReadFailed(false);
             }} onClose={() => setNotifications(false)} />}
-    {newProject && <ModalSurface title="新建项目" onClose={() => setNewProject(false)} className="compact-dialog"><form className="dialog-form" onSubmit={event => { event.preventDefault(); if (!projectName.trim() || projectNameTooLongInput) return; const id = "group-" + crypto.randomUUID(); setGroups(prev => [...prev, { id, name: projectName.trim(), sessions: [] }]); setDraftProjectId(id); openRoute({ page: "home" }); setProjectName(""); setNewProject(false); }}><label>项目名称<input autoFocus maxLength={PROJECT_NAME_MAX_LENGTH * 2} value={projectName} onChange={event => setProjectName(event.target.value)} placeholder="例如：核心产研团队招聘" /></label><p>{preferencesSaveFailed ? "创建一个项目分组；本机存储不可用，重启后不会保留。" : "创建一个保存在此设备上的项目分组。"}</p>{projectNameTooLongInput && <p className="context-panel-warning" role="alert">项目名称最多 {PROJECT_NAME_MAX_LENGTH} 字符</p>}<button className="solid-button" disabled={!projectName.trim() || projectNameTooLongInput}>创建项目</button></form></ModalSurface>}
     {rename && <ModalSurface title="更改显示名称" onClose={() => { if (!renameBusy) setRename(null); }} closeDisabled={renameBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}><form className="dialog-form" onSubmit={event => { event.preventDefault(); void confirmRenameSession(); }}><label>聊天名称<input ref={renameInput} data-rename-action="input" autoFocus value={name} maxLength={MAX_ALIAS_LENGTH * 2} disabled={renameBusy} onChange={event => setName(event.target.value)} /></label><p>{props.onRenameSession ? "名称会写入本地内核并随会话保存。" : "只更新此工作区的显示名称。"}</p>{renameNameTooLong && <p className="context-panel-warning" role="alert">名称最多 {MAX_ALIAS_LENGTH} 字符</p>}<button ref={renameSave} data-rename-action="save" className="solid-button" disabled={!name.trim() || renameBusy || renameNameTooLong}>{renameBusy ? "正在保存…" : "保存"}</button></form></ModalSurface>}
-    {renameProject && <ModalSurface title="更改项目显示名称" onClose={() => setRenameProject(null)} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}><form className="dialog-form" onSubmit={event => { event.preventDefault(); if (!folderName.trim() || folderNameTooLongInput) return; setProjectAliases(prev => ({ ...prev, [renameProject.id]: folderName.trim() })); setRenameProject(null); }}><label>项目名称<input autoFocus maxLength={PROJECT_NAME_MAX_LENGTH * 2} value={folderName} onChange={event => setFolderName(event.target.value)} /></label><p>{preferencesSaveFailed ? "显示名称只在本次运行有效；本机存储不可用。" : "显示名称保存在此设备上。"}</p>{folderNameTooLongInput && <p className="context-panel-warning" role="alert">项目名称最多 {PROJECT_NAME_MAX_LENGTH} 字符</p>}<button className="solid-button" disabled={!folderName.trim() || folderNameTooLongInput}>保存</button></form></ModalSurface>}
-    {removeProject && <ModalSurface title="移除本地分组" onClose={() => setRemoveProject(null)} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}><div className="dialog-form"><p>移除“{removeProject.name}”后，其中的聊天会回到原项目。</p><div className="dialog-actions"><button className="secondary-button" onClick={() => setRemoveProject(null)}>取消</button><button className="solid-button" onClick={() => { const id = removeProject.id; setGroups(prev => prev.filter(folder => folder.id !== id)); setThreadGroups(prev => Object.fromEntries(Object.entries(prev).filter(([, folderId]) => folderId !== id))); if (draftProjectId === id) setDraftProjectId(""); setRemoveProject(null); }}>移除分组</button></div></div></ModalSurface>}
+    <ProjectDialogs
+      newProject={newProject}
+      projectName={projectName}
+      projectNameTooLong={projectNameTooLongInput}
+      preferencesSaveFailed={preferencesSaveFailed}
+      onCloseNewProject={() => setNewProject(false)}
+      onProjectNameChange={setProjectName}
+      onCreateProject={() => {
+        if (!projectName.trim() || projectNameTooLongInput) return;
+        const id = "group-" + crypto.randomUUID();
+        setGroups(prev => [...prev, { id, name: projectName.trim(), sessions: [] }]);
+        setDraftProjectId(id);
+        openRoute({ page: "home" });
+        setProjectName("");
+        setNewProject(false);
+      }}
+      renameProject={renameProject}
+      folderName={folderName}
+      folderNameTooLong={folderNameTooLongInput}
+      onCloseRenameProject={() => setRenameProject(null)}
+      onFolderNameChange={setFolderName}
+      onRenameProject={() => {
+        if (!renameProject || !folderName.trim() || folderNameTooLongInput) return;
+        setProjectAliases(prev => ({ ...prev, [renameProject.id]: folderName.trim() }));
+        setRenameProject(null);
+      }}
+      removeProject={removeProject}
+      onCloseRemoveProject={() => setRemoveProject(null)}
+      onRemoveProject={() => {
+        if (!removeProject) return;
+        const id = removeProject.id;
+        setGroups(prev => prev.filter(folder => folder.id !== id));
+        setThreadGroups(prev => Object.fromEntries(Object.entries(prev).filter(([, folderId]) => folderId !== id)));
+        if (draftProjectId === id) setDraftProjectId("");
+        setRemoveProject(null);
+      }}
+      returnFocus={() => sidebarMainHeadingRef.current}
+    />
     {deleteSession && (() => {
       // 说明行按确认框打开期间的实时草稿与反馈计算：附件读取完成等变化都能如实反映。
       const cleanup = deleteCleanupSummary(sessionDrafts[deleteSession.id], readStoredMessageFeedback(), deleteSession.id);

@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODAL_FOCUS = "apps/desktop/src/renderer/src/data/modalFocus.ts"
 POPOVER = "apps/desktop/src/renderer/src/components/Popover.tsx"
 APP_SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
+PROJECT_DIALOGS = "apps/desktop/src/renderer/src/components/ProjectDialogs.tsx"
 DESKTOP_GUIDE = "docs/DESKTOP_GUIDE.md"
 USER_GUIDE = "docs/USER_GUIDE.md"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -50,7 +51,6 @@ console.log(`PASS ${passed}`);
 APP_SHELL_FRAGMENTS = (
     "const sidebarMainHeadingRef = useRef<HTMLHeadingElement>(null);",
     'title="更改显示名称" onClose={() => { if (!renameBusy) setRename(null); }} closeDisabled={renameBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
-    'title="更改项目显示名称" onClose={() => setRenameProject(null)} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
     'title="删除聊天" onClose={() => { if (!deleteBusy) setDeleteSession(null); }} closeDisabled={deleteBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}',
 )
 
@@ -90,6 +90,7 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 def _check_structure(popover: str, app_shell: str) -> int:
     checked = _expect(POPOVER_FRAGMENTS, popover, POPOVER)
     checked += _expect(APP_SHELL_FRAGMENTS, app_shell, APP_SHELL)
+    checked += _expect(('title="更改项目显示名称" onClose={onCloseRenameProject} className="compact-dialog" returnFocus={returnFocus}',), _read(PROJECT_DIALOGS), PROJECT_DIALOGS)
     if FOCUS_NOTE not in _read(DESKTOP_GUIDE):
         raise ValueError(f"{DESKTOP_GUIDE} 缺少侧栏对话框的焦点说明")
     if FOCUS_NOTE not in _read(USER_GUIDE):
