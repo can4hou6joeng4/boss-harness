@@ -12,6 +12,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_class, strip_comments  # noqa: E402
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+SKILL_CHIPS = ROOT / "apps/desktop/src/renderer/src/components/UserMessageSkillChips.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/user-bubble.css"
 APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
@@ -22,6 +23,9 @@ SCOPE = ".user-message-surface"
 SKILL_GROUP_TAG = 'className="user-skill-chips"'
 SKILL_GROUP_ROLE = 'role="group"'
 SKILL_GROUP_LABEL = 'aria-label={`本回合技能：${names.join("、")}`}'
+SKILL_CHIP_LABEL = '<span className="user-skill-chips-label">本回合技能</span>'
+SKILL_CHIP_BUTTON = '<button type="button" className="user-skill-chip" key={chip.id} title={`查看技能：${chip.id}`} onClick={() => onInspectSkill(chip.id)}>{chip.name}</button>'
+SKILL_CHIP_SPAN = '<span className="user-skill-chip" key={chip.id} title={chip.id}>{chip.name}</span>'
 LEGACY_CLASSES = (
     "msg-row-user",
     "user-bubble",
@@ -444,6 +448,16 @@ def skill_group_errors(source: str) -> list[str]:
         errors.append("技能组缺少 role=group")
     if SKILL_GROUP_LABEL not in tag:
         errors.append("技能组缺少动态 aria-label")
+    if source.count(SKILL_CHIP_LABEL) != 1:
+        errors.append("技能组缺少唯一标题")
+    if source.count(SKILL_CHIP_BUTTON) != 1:
+        errors.append("技能标签按钮契约缺失或重复")
+    if source.count(SKILL_CHIP_SPAN) != 1:
+        errors.append("技能标签文本契约缺失或重复")
+    if "chips.map(chip => onInspectSkill" not in source:
+        errors.append("技能标签按钮/文本两态契约缺失")
+    if "if (!chips.length) return null;" not in source:
+        errors.append("技能组空态门禁缺失")
     return errors
 
 
@@ -463,14 +477,19 @@ def legacy_cascade_errors(source: str, name: str) -> list[str]:
 
 def main() -> int:
     try:
-        component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        component, skill_chips, style, docs = read(COMPONENT), read(SKILL_CHIPS), read(STYLE), read(DOCS)
+        user_source = component + "\n" + skill_chips
         app_style, legacy_style, settings_style = read(APP_STYLE), read(LEGACY_STYLE), read(SETTINGS_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/user-bubble.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count("msg-row-user user-message-surface") == 1, "消息 surface marker 必须唯一")
         structures += expect(component.count('id={"message-" + item.id}') == 2, "用户与助手消息 id 契约应各保留一次")
-        structures += expect(component.count(SKILL_GROUP_TAG) == 1, "技能组根节点 marker 必须唯一")
-        structures += expect(component.count(SKILL_GROUP_LABEL) == 1, "技能组无障碍标签必须唯一")
+        structures += expect('import { UserMessageSkillChips } from "../components/UserMessageSkillChips";' in component, "技能标签组件导入缺失")
+        structures += expect(component.count("<UserMessageSkillChips") == 1, "技能标签组件挂载必须唯一")
+        structures += expect(component.count(SKILL_GROUP_TAG) == 0, "旧技能标签 JSX 应从父层移除")
+        structures += expect(skill_chips.count("export interface UserMessageSkillChipsProps") == 1, "技能标签 props 接口必须唯一")
+        structures += expect(skill_chips.count(SKILL_GROUP_TAG) == 1, "技能组根节点 marker 必须唯一")
+        structures += expect(skill_chips.count(SKILL_GROUP_LABEL) == 1, "技能组无障碍标签必须唯一")
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 18, "视觉规则过少：" + str(len(parsed)))
         structures += expect(all(token in style for token in ("--cpui-accent", "--cpui-background", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
@@ -489,10 +508,12 @@ def main() -> int:
             ("查找匹配状态", 'findMatch ? " is-find-match"' in row),
             ("当前查找状态", 'currentFindId === item.id ? " is-find-current"' in row),
             ("焦点闪现状态", 'focusFlash === item.id ? " is-focus-target"' in row),
-            ("技能 chips 无障碍播报", "本回合技能：" in row and not skill_group_errors(row)),
-            ("技能组 role=group", SKILL_GROUP_ROLE in row),
-            ("技能组动态标签", SKILL_GROUP_LABEL in row),
-            ("技能检查回调", "onInspectSkill(id)" in row),
+            ("技能 chips 无障碍播报", "本回合技能：" in skill_chips and not skill_group_errors(skill_chips)),
+            ("技能组 role=group", SKILL_GROUP_ROLE in skill_chips),
+            ("技能组动态标签", SKILL_GROUP_LABEL in skill_chips),
+            ("技能检查回调", "onInspectSkill(chip.id)" in skill_chips and "onInspectSkill={onInspectSkill}" in row),
+            ("技能标签派生", "const ids = turnSkillIdsFor(turnSkillIds, item.turnId);" in row and "if (!ids.length) return null;" in row and "const chips = ids.map(id => ({ id, name: skills.find(skill => skill.id === id)?.name ?? id }));" in row),
+            ("技能标签组件接线", "<UserMessageSkillChips chips={chips} onInspectSkill={onInspectSkill} />" in row),
             ("上下文编辑徽标状态", "context-edit-badge" in row and "item.contextEdit?.excluded" in row),
             ("消息编辑入口", 'aria-label="编辑消息"' in row and 'requestMessageEdit(item.content || "")' in row),
             ("上下文编辑入口", "onOpenContextEdit?.(item.id)" in row),
@@ -500,8 +521,8 @@ def main() -> int:
             ("回溯入口", "onClick={onOpenRewind}" in row),
             ("根节点同时承载查找/焦点状态", 'className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in row),
             ("可选中文本", "user-select: text" in style and "white-space: pre-wrap" in style),
-            ("禁止危险 DOM", not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", row)),
-            ("禁止新 runtime 能力", not runtime_errors(row)),
+            ("禁止危险 DOM", not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", user_source)),
+            ("禁止新 runtime 能力", not runtime_errors(row) and not runtime_errors(skill_chips)),
         )
         for label, condition in checks:
             behaviors += expect(condition, label + "契约缺失")
@@ -579,16 +600,26 @@ def main() -> int:
 
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(row + mutation)), "runtime mutation 未拒绝：" + label)
+        behaviors += expect(all(token in skill_chips for token in ("chips: readonly UserMessageSkillChip[];", "onInspectSkill?: (skillId: string) => void;")) and not re.search(r"\b(?:MessageItem|SkillDescriptor|turnSkillIds|skills)\b", skill_chips), "技能标签组件必须只接收父层派生结果")
         skill_group_mutations = (
-            (row.replace(SKILL_GROUP_ROLE, "", 1), "缺少 role", "role=group"),
-            (row.replace(SKILL_GROUP_ROLE, 'role="region"', 1), "错误 role", "role=group"),
-            (row.replace(SKILL_GROUP_LABEL, "", 1), "缺少 aria-label", "动态 aria-label"),
-            (row.replace(SKILL_GROUP_LABEL, 'aria-label="本回合技能"', 1), "静态 aria-label", "动态 aria-label"),
+            (skill_chips.replace(SKILL_GROUP_ROLE, "", 1), "缺少 role", "role=group"),
+            (skill_chips.replace(SKILL_GROUP_ROLE, 'role="region"', 1), "错误 role", "role=group"),
+            (skill_chips.replace(SKILL_GROUP_LABEL, "", 1), "缺少 aria-label", "动态 aria-label"),
+            (skill_chips.replace(SKILL_GROUP_LABEL, 'aria-label="本回合技能"', 1), "静态 aria-label", "动态 aria-label"),
+            (skill_chips.replace('type="button"', 'type="submit"', 1), "按钮类型", "技能标签按钮契约"),
+            (skill_chips.replace('onClick={() => onInspectSkill(chip.id)}', "", 1), "检查回调", "技能标签按钮契约"),
+            (skill_chips.replace("key={chip.id}", "key={chip.name}", 1), "按钮 key", "技能标签按钮契约"),
+            (skill_chips.replace("title={`查看技能：${chip.id}`}", "title={chip.id}", 1), "按钮 title", "技能标签按钮契约"),
+            (skill_chips.replace(SKILL_CHIP_SPAN, SKILL_CHIP_SPAN.replace("key={chip.id}", "key={chip.name}"), 1), "文本 key", "技能标签文本契约"),
+            (skill_chips.replace(SKILL_CHIP_SPAN, '<span className="user-skill-chip">{chip.name}</span>', 1), "文本 title", "技能标签文本契约"),
+            (skill_chips.replace("chips.map(chip => onInspectSkill", "chips.map(chip => false", 1), "两态门禁", "两态契约"),
+            (skill_chips.replace("if (!chips.length) return null;", "", 1), "空态门禁", "空态门禁"),
         )
         for mutation, label, expected_error in skill_group_mutations:
             errors = skill_group_errors(mutation)
             behaviors += expect(any(expected_error in error for error in errors), "skill group mutation 未拒绝：{}，得到 {}".format(label, errors))
-        behaviors += expect(not skill_group_errors(row + '<div className="user-skill-chips-extra"></div>'), "相似 class 不得误报")
+        behaviors += expect(not skill_group_errors(skill_chips + '<div className="user-skill-chips-extra"></div>'), "相似 class 不得误报")
+        behaviors += expect(bool(runtime_errors(skill_chips + " fetch(\"x\")")), "技能标签组件 runtime mutation 未拒绝")
         require_documented_counts(docs, str(DOCS), SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:
         print("UserBubble visual 检查失败：" + str(error), file=sys.stderr)

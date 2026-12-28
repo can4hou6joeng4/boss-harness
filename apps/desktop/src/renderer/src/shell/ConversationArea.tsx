@@ -13,6 +13,7 @@ import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/Branc
 import { QuestionCard } from "../components/QuestionCard";
 import { MessageActionToolbar } from "../components/MessageActionToolbar";
 import { ToolSourceReference } from "../components/ToolSourceReference";
+import { UserMessageSkillChips } from "../components/UserMessageSkillChips";
 import type { ModelRetryStatus } from "../data/modelRetry";
 import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
@@ -963,15 +964,8 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                   {(() => {
                     const ids = turnSkillIdsFor(turnSkillIds, item.turnId);
                     if (!ids.length) return null;
-                    const names = ids.map(id => skills.find(skill => skill.id === id)?.name ?? id);
-                    return (
-                      <div className="user-skill-chips" role="group" aria-label={`本回合技能：${names.join("、")}`}>
-                        <span className="user-skill-chips-label">本回合技能</span>
-                        {ids.map((id, index) => onInspectSkill
-                          ? <button type="button" className="user-skill-chip" key={id} title={`查看技能：${id}`} onClick={() => onInspectSkill(id)}>{names[index]}</button>
-                          : <span className="user-skill-chip" key={id} title={id}>{names[index]}</span>)}
-                      </div>
-                    );
+                    const chips = ids.map(id => ({ id, name: skills.find(skill => skill.id === id)?.name ?? id }));
+                    return <UserMessageSkillChips chips={chips} onInspectSkill={onInspectSkill} />;
                   })()}
                   {item.contextEdit && <span className={`context-edit-badge ${item.contextEdit?.excluded ? "excluded" : "replaced"}`}>{item.contextEdit?.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"}</span>}
                   <div className="user-msg-footer">

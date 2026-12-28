@@ -1,4 +1,6 @@
-## 0.2.0-rc.1628 - 2026-12-28
+## 0.2.0-rc.1629 - 2026-12-28
+
+- 抽取用户消息技能标签展示组件（沿 [Issue #5465](https://github.com/can4hou6joeng4/boss-harness/issues/5465)）：新增纯展示 `UserMessageSkillChips`，`ConversationArea` 继续负责回合技能 ID 门禁、技能名称安全投影与检查回调接线；保留技能组 ARIA、按钮/文本两态、标题、稳定 key 和现有视觉 class。`check_user_bubble_visual.py` 改为跨文件检查并通过 19 项结构 / 92 项行为；未修改用户气泡 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取工具来源引用展示组件（沿 [Issue #5463](https://github.com/can4hou6joeng4/boss-harness/issues/5463)）：新增纯展示 `ToolSourceReference`，`ConversationArea` 继续控制来源存在门禁与 `toolQueriedAtLabel` 时间格式化；保留来源编号、`code` 文本、可选查询时间和现有 `tool-source-reference` CSS class。`check_chat_blocks_visual.py` 改为跨文件检查并通过 15 项结构 / 50 项行为；未修改聊天块 CSS、工具来源数据模块、IPC/RPC、网络或存储。候选号不代表已发布。
 
