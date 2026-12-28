@@ -1752,7 +1752,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_chat_blocks_visual.py`
 
-`scripts/check_chat_blocks_visual.py` 核对聊天工具块与思考块的 CPUI scoped 视觉作用域：保留 `rememberBlock` 展开记忆、搜索 `reveal` 定位、会话折叠恢复扫描、`ToolTiming`、`ToolResultDetails` 以及来源/错误/恢复/结果元数据；`ToolSourceReference` 以跨文件纯展示组件承接来源编号和可选查询时间，父层继续控制 source 门禁与时间格式化。样式限定 `.thinking-block-surface` 与 `.tool-block-surface` 的合法后代，锁定 thinking / tool 根、摘要、内容与 tool-timing 相邻徽标桥接的声明快照，使用 CPUI surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫按花括号区块逐 selector 校验，并对真实 marker 区块与来源组件执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险 DOM、网络/IPC/存储/定时器、外部资源、硬编码颜色、`!important`、未登记变量与零时长动效；同时扫描 `app.css` 与 `replica.css` 拒绝 8 类旧级联回流，确认 `replica.css` 不再残留工具来源引用旧规则，并执行 legacy / scoped / runtime mutation matrix。共 15 项结构、50 项行为。
+`scripts/check_chat_blocks_visual.py` 核对聊天工具块与思考块的 CPUI scoped 视觉作用域：保留 `rememberBlock` 展开记忆、搜索 `reveal` 定位、会话折叠恢复扫描、`ToolTiming`、`ToolResultDetails` 以及来源/错误/恢复/结果元数据；思考块由 `ThinkingBlock` 纯展示组件承接 `details` / `summary`、图标、时间文本、可选内容与 `onToggle` 上报，父层继续控制 `item.thinkingTime` 门禁并向 `rememberBlock` 接线；`ToolSourceReference` 以跨文件纯展示组件承接来源编号和可选查询时间，父层继续控制 source 门禁与时间格式化。样式限定 `.thinking-block-surface` 与 `.tool-block-surface` 的合法后代，锁定 thinking / tool 根、摘要、内容与 tool-timing 相邻徽标桥接的声明快照，使用 CPUI surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫按花括号区块逐 selector 校验，并对真实 marker 区块及思考块、来源组件执行 runtime 与纯展示边界检查，拒绝逗号/前缀/media 越界、通配后代、危险 DOM、网络/IPC/存储/定时器、外部资源、硬编码颜色、`!important`、未登记变量与零时长动效；同时扫描 `app.css` 与 `replica.css` 拒绝 8 类旧级联回流，确认 `replica.css` 不再残留工具来源引用旧规则，并执行 legacy / scoped / runtime / 思考块 DOM 与回调 mutation matrix。共 19 项结构、63 项行为。
 
 ### `check_tool_timing_visual.py`
 
@@ -1763,7 +1763,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_agent_message_visual.py`
 
-`scripts/check_agent_message_visual.py` 核对助手消息行的 outline-only CPUI surface：在保留 `msg-row-agent`、消息 ID、查找 / 焦点状态、布局、字号、紧凑密度、工具栏 hover 显隐和所有 thinking、plan、tool、question、approval、diff、消息工具栏子表面的前提下，增加 `agent-message-surface` marker，并将 `is-find-current` / `is-focus-target` 的 outline、offset、radius 与 focus token 迁入独立 CSS。守卫只拒绝 `app.css` / `replica.css` 中对应旧 outline 回流，按状态 class 识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，并按 `outline` / `border` / `border-radius` 属性族拒绝长属性回流，保留 flex、gap、width、font-size、user-select、settings density 等基础规则且不误报相似 class，同时执行 selector、硬编码颜色、混合 / 相似 class、祖先 selector、`border` shorthand 与旧级联 mutation。共 10 项结构、43 项行为。
+`scripts/check_agent_message_visual.py` 核对助手消息行的 outline-only CPUI surface：在保留 `msg-row-agent`、消息 ID、查找 / 焦点状态、布局、字号、紧凑密度、工具栏 hover 显隐和所有 thinking、plan、tool、question、approval、diff、消息工具栏子表面的前提下，增加 `agent-message-surface` marker，并将 `is-find-current` / `is-focus-target` 的 outline、offset、radius 与 focus token 迁入独立 CSS；`ThinkingBlock` 以跨文件纯展示组件承接思考块子表面，父层保留导入、唯一挂载与展开记忆接线。守卫只拒绝 `app.css` / `replica.css` 中对应旧 outline 回流，按状态 class 识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号列表、单行 `@media` 与转义 class，并按 `outline` / `border` / `border-radius` 属性族拒绝长属性回流，保留 flex、gap、width、font-size、user-select、settings density 等基础规则且不误报相似 class，同时执行 selector、硬编码颜色、混合 / 相似 class、祖先 selector、`border` shorthand 与旧级联 mutation。共 12 项结构、45 项行为。
 
 ### `check_thread_status_visual.py`
 

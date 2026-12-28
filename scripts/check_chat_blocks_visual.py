@@ -12,6 +12,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_class  # noqa: E402
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+THINKING_BLOCK = ROOT / "apps/desktop/src/renderer/src/components/ThinkingBlock.tsx"
 SOURCE_REFERENCE = ROOT / "apps/desktop/src/renderer/src/components/ToolSourceReference.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/chat-blocks.css"
 APP = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
@@ -23,6 +24,16 @@ SCRIPT = "check_chat_blocks_visual.py"
 THINKING = ".thinking-block-surface"
 TOOL = ".tool-block-surface"
 ROOTS = (THINKING, TOOL)
+THINKING_ROOT_TAG = '<details className="thinking-block thinking-block-surface" onToggle={event => onToggle(event.currentTarget.open)}>'
+THINKING_SUMMARY_TAG = '<summary className="thinking-summary">'
+THINKING_ICON = '<IconSparkles size={12} style={{ color: "var(--accent-color)" }} />'
+THINKING_TIME_TEXT = '<span>{timeText}</span>'
+THINKING_CONTENT = '<div className="thinking-content">{content}</div>'
+THINKING_PROPS = (
+    "timeText: string;",
+    "content?: string;",
+    "onToggle: (open: boolean) => void;",
+)
 NAMED_COLORS = frozenset("red blue green black white cyan yellow orange purple gray grey magenta lime navy teal olive maroon silver rebeccapurple".split())
 RUNTIME_PATTERNS = (
     r"fetch\s*\(", r"ipcRenderer", r"window\.boss",
@@ -231,6 +242,24 @@ def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
 
+def thinking_block_errors(source: str) -> list[str]:
+    errors: list[str] = []
+    props = re.search(r"export interface ThinkingBlockProps\s*\{(.*?)\}", source, re.S)
+    if not props or not all(field in props.group(1) for field in THINKING_PROPS):
+        errors.append("思考块 props 契约缺失")
+    if source.count(THINKING_ROOT_TAG) != 1:
+        errors.append("思考块根节点或展开回调契约缺失或重复")
+    if source.count(THINKING_SUMMARY_TAG) != 1:
+        errors.append("思考块摘要契约缺失或重复")
+    if source.count(THINKING_ICON) != 1:
+        errors.append("思考块图标契约缺失或重复")
+    if source.count(THINKING_TIME_TEXT) != 1:
+        errors.append("思考块时间文本契约缺失或重复")
+    if source.count("{content && (") != 1 or source.count(THINKING_CONTENT) != 1:
+        errors.append("思考块内容门禁或容器契约缺失")
+    return errors
+
+
 def declaration_errors(style: str) -> list[str]:
     parsed = parse_rules(style)
     errors: list[str] = []
@@ -266,8 +295,9 @@ def marker_block(component: str, marker: str) -> str:
 def main() -> int:
     try:
         component = read(COMPONENT)
+        thinking_block_source = read(THINKING_BLOCK)
         source_reference = read(SOURCE_REFERENCE)
-        chat_source = component + "\n" + source_reference
+        chat_source = component + "\n" + thinking_block_source + "\n" + source_reference
         style = read(STYLE)
         app_css = read(APP)
         replica_css = read(REPLICA)
@@ -275,7 +305,11 @@ def main() -> int:
         manifest = read(MANIFEST)
         structures = 0
         structures += expect(component.count('import "../styles/chat-blocks.css";') == 1, "样式导入必须唯一")
-        structures += expect(component.count('className="thinking-block thinking-block-surface"') == 1, "思考块 marker 必须唯一")
+        structures += expect('import { ThinkingBlock } from "../components/ThinkingBlock";' in component, "思考块组件导入缺失")
+        structures += expect(component.count("<ThinkingBlock") == 1, "ThinkingBlock 挂载必须唯一")
+        structures += expect(component.count("thinking-block thinking-block-surface") == 0, "旧思考块 JSX 应从父层移除")
+        structures += expect(thinking_block_source.count("export interface ThinkingBlockProps") == 1, "ThinkingBlock props 接口必须唯一")
+        structures += expect(thinking_block_source.count(THINKING_ROOT_TAG) == 1, "思考块 marker 必须唯一")
         structures += expect(component.count('className="tool-block tool-result-surface tool-block-surface"') == 1, "工具块 marker 必须唯一")
         structures += expect(component.count("<ToolSourceReference") == 1, "ToolSourceReference 挂载必须唯一")
         structures += expect(source_reference.count("export interface ToolSourceReferenceProps") == 1, "ToolSourceReference props 接口必须唯一")
@@ -293,12 +327,15 @@ def main() -> int:
             f"Verify ChatBlocks visual contract  scripts/{SCRIPT}" in manifest,
             "manifest 未接线 ChatBlocks 守卫",
         )
-        thinking_block = marker_block(component, 'className="thinking-block thinking-block-surface"')
         tool_block = marker_block(component, 'className="tool-block tool-result-surface tool-block-surface"')
         behaviors = 0
-        for fragment, message in (("rememberBlock(item.id, \"thinking\", event.currentTarget.open)", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("<ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />", "来源引用组件接线缺失"), ("item.toolUse.errorCode", "错误元数据契约缺失"), ("item.toolUse.recoveryAction", "恢复元数据契约缺失"), ("item.toolUse.result", "工具结果契约缺失")):
+        for fragment, message in (("onToggle={open => rememberBlock(item.id, \"thinking\", open)}", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("<ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />", "来源引用组件接线缺失"), ("item.toolUse.errorCode", "错误元数据契约缺失"), ("item.toolUse.recoveryAction", "恢复元数据契约缺失"), ("item.toolUse.result", "工具结果契约缺失")):
             behaviors += expect(fragment in component, message)
-        behaviors += expect(not runtime_errors(thinking_block), "思考块新增危险 runtime")
+        behaviors += expect(not thinking_block_errors(thinking_block_source), "思考块展示契约缺失")
+        behaviors += expect(not runtime_errors(thinking_block_source), "思考块新增危险 runtime")
+        behaviors += expect(not re.search(r"\b(?:MessageItem|expansionMemory|rememberBlock|thinkingTime|thinkingContent)\b", thinking_block_source), "思考块组件不得接收业务对象或状态")
+        behaviors += expect(not re.search(r"\b(?:useState|useReducer|useEffect|useRef|useMemo|useCallback|useLayoutEffect)\s*\(", thinking_block_source), "思考块组件不得使用状态 hooks")
+        behaviors += expect("{item.thinkingTime && (" in component and "timeText={item.thinkingTime}" in component and "content={item.thinkingContent}" in component, "思考块父层门禁或数据投影缺失")
         behaviors += expect(not runtime_errors(tool_block), "工具块新增危险 runtime")
         behaviors += expect(not runtime_errors(source_reference), "来源引用组件新增危险 runtime")
         behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", chat_source), "新增危险 DOM")
@@ -334,7 +371,21 @@ def main() -> int:
             behaviors += expect(bool(style_errors(mutation)), f"mutation 未拒绝：{label}")
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(mutation)), f"runtime mutation 未拒绝：{label}")
-        behaviors += expect(bool(runtime_errors(thinking_block + " fetch(\"x\")")), "runtime mutation matrix 缺失")
+        thinking_block_mutations = (
+            (thinking_block_source.replace(" onToggle={event => onToggle(event.currentTarget.open)}", "", 1), "展开回调", "根节点或展开回调"),
+            (thinking_block_source.replace("timeText: string;", "message: MessageItem;", 1), "props 时间", "props 契约"),
+            (thinking_block_source.replace("content?: string;", "content: unknown;", 1), "props 内容", "props 契约"),
+            (thinking_block_source.replace("onToggle: (open: boolean) => void;", "onToggle: () => void;", 1), "props 回调", "props 契约"),
+            (thinking_block_source.replace(THINKING_SUMMARY_TAG, '<div className="thinking-summary">', 1), "摘要", "摘要契约"),
+            (thinking_block_source.replace(THINKING_ICON, "<IconSparkles size={12} />", 1), "图标", "图标契约"),
+            (thinking_block_source.replace(THINKING_TIME_TEXT, "<span>{content}</span>", 1), "时间文本", "时间文本契约"),
+            (thinking_block_source.replace("content && (", "true && (", 1), "内容门禁", "内容门禁或容器"),
+            (thinking_block_source.replace(THINKING_CONTENT, '<div className="thinking-content-extra">{content}</div>', 1), "内容容器", "内容门禁或容器"),
+        )
+        for mutation, label, expected_error in thinking_block_mutations:
+            errors = thinking_block_errors(mutation)
+            behaviors += expect(any(expected_error in error for error in errors), f"思考块 mutation 未拒绝：{label}，得到 {errors}")
+        behaviors += expect(bool(runtime_errors(thinking_block_source + " fetch(\"x\")")), "runtime mutation matrix 缺失")
         require_documented_counts(docs, str(DOCS), SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:
         print(f"ChatBlocks visual 检查失败：{error}", file=sys.stderr)

@@ -1,4 +1,6 @@
-## 0.2.0-rc.1629 - 2026-12-28
+## 0.2.0-rc.1630 - 2026-12-28
+
+- 抽取思考块展示组件（沿 [Issue #5467](https://github.com/can4hou6joeng4/boss-harness/issues/5467)）：新增纯展示 `ThinkingBlock`，`ConversationArea` 继续负责 `thinkingTime` 显示门禁、思考内容投影与 `rememberBlock` 展开记忆接线；保留 `details` / `summary`、图标、时间文本、可选内容和现有视觉 class。`check_chat_blocks_visual.py` 通过 19 项结构 / 63 项行为，`check_agent_message_visual.py` 通过 12 项结构 / 45 项行为；未修改聊天块 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取用户消息技能标签展示组件（沿 [Issue #5465](https://github.com/can4hou6joeng4/boss-harness/issues/5465)）：新增纯展示 `UserMessageSkillChips`，`ConversationArea` 继续负责回合技能 ID 门禁、技能名称安全投影与检查回调接线；保留技能组 ARIA、按钮/文本两态、标题、稳定 key 和现有视觉 class。`check_user_bubble_visual.py` 改为跨文件检查并通过 19 项结构 / 92 项行为；未修改用户气泡 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 

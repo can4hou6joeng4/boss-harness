@@ -14,6 +14,7 @@ from legacy_cascade import legacy_declarations, selector_mentions_class  # noqa:
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 TOOLBAR = ROOT / "apps/desktop/src/renderer/src/components/MessageActionToolbar.tsx"
+THINKING_BLOCK = ROOT / "apps/desktop/src/renderer/src/components/ThinkingBlock.tsx"
 DIFF_CARD = ROOT / "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 QUESTION_CARD = ROOT / "apps/desktop/src/renderer/src/components/QuestionCard.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/agent-message.css"
@@ -69,14 +70,16 @@ def legacy_errors(css: str) -> list[str]:
     ]
 
 def main() -> int:
-    component, diff_card, question_card = read(COMPONENT), read(DIFF_CARD), read(QUESTION_CARD)
+    component, diff_card, question_card, thinking_block = read(COMPONENT), read(DIFF_CARD), read(QUESTION_CARD), read(THINKING_BLOCK)
     toolbar = read(TOOLBAR)
-    message_source = component + "\n" + toolbar
+    message_source = component + "\n" + toolbar + "\n" + thinking_block
     style, app_style, replica_style, settings_style = read(STYLE), read(APP_STYLE), read(REPLICA_STYLE), read(SETTINGS_STYLE)
     docs = read(DOCS)
     structural = 0
     structural += expect(component.count('import "../styles/agent-message.css";') == 1, "样式导入必须唯一")
     structural += expect(component.count("msg-row-agent agent-message-surface") == 1, "助手消息 surface marker 必须唯一")
+    structural += expect(component.count("<ThinkingBlock") == 1, "ThinkingBlock 挂载必须唯一")
+    structural += expect(thinking_block.count("thinking-block thinking-block-surface") == 1, "ThinkingBlock 子 surface 必须唯一")
     structural += expect(all(selector in style for selector in ALLOWED), "查找/焦点 selector 不完整")
     structural += expect(all(token in style for token in ("--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--radius-lg")), "CPUI focus token 不完整")
     structural += expect(not selector_errors(style), "助手消息 CSS 含越界 selector")
@@ -97,6 +100,8 @@ def main() -> int:
     for fragment in row_contracts:
         behaviors += expect(fragment in message_source, f"消息行契约缺失：{fragment}")
     behaviors += expect('className={"msg-row-agent agent-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in component, "根节点状态拼接契约缺失")
+    behaviors += expect('import { ThinkingBlock } from "../components/ThinkingBlock";' in component, "ThinkingBlock 导入缺失")
+    behaviors += expect('onToggle={open => rememberBlock(item.id, "thinking", open)}' in component, "ThinkingBlock 展开记忆接线缺失")
     behaviors += expect("question-card-surface" in question_card, "QuestionCard 子 surface 缺失")
     behaviors += expect("codex-diff-card-surface" in diff_card, "DiffCard 子 surface 缺失")
     behaviors += expect(".msg-row-agent:hover .msg-action-toolbar" in app_style, "工具栏 hover 行为必须保留")

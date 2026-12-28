@@ -12,6 +12,7 @@ import { ModelRetryNotice } from "../components/ModelRetryNotice";
 import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/BranchSummaryNotice";
 import { QuestionCard } from "../components/QuestionCard";
 import { MessageActionToolbar } from "../components/MessageActionToolbar";
+import { ThinkingBlock } from "../components/ThinkingBlock";
 import { ToolSourceReference } from "../components/ToolSourceReference";
 import { UserMessageSkillChips } from "../components/UserMessageSkillChips";
 import type { ModelRetryStatus } from "../data/modelRetry";
@@ -1011,15 +1012,11 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               <div className={"msg-row-agent agent-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
                 {/* 思考过程计时器 */}
                 {item.thinkingTime && (
-                  <details className="thinking-block thinking-block-surface" onToggle={event => rememberBlock(item.id, "thinking", event.currentTarget.open)}>
-                    <summary className="thinking-summary">
-                      <IconSparkles size={12} style={{ color: "var(--accent-color)" }} />
-                      <span>{item.thinkingTime}</span>
-                    </summary>
-                    {item.thinkingContent && (
-                      <div className="thinking-content">{item.thinkingContent}</div>
-                    )}
-                  </details>
+                  <ThinkingBlock
+                    timeText={item.thinkingTime}
+                    content={item.thinkingContent}
+                    onToggle={open => rememberBlock(item.id, "thinking", open)}
+                  />
                 )}
 
                 {item.plan && (
