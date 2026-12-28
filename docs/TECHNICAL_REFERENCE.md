@@ -1875,7 +1875,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_library_grid_visual.py`
 
-`scripts/check_library_grid_visual.py` 核对资料库文件网格与来源列表的独立 `library-grid-surface` 作用域：保留文件打开、计数格式化、来源复制、筛选清除和复制播报契约；文件卡片与来源行使用 direct-child、focus-visible、窄窗单列和 reduced-motion 规则，并确认 `workspace-pages.css` 与 `replica.css` 不再残留会覆盖专属样式的资料库选择器；拒绝通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与 `0s` 动效。共 16 项结构、38 项行为。
+`scripts/check_library_grid_visual.py` 核对资料库文件网格与来源列表的独立 `library-grid-surface` 作用域：`WorkspacePages` 只保留网格、筛选、空态、详情与来源接线，纯展示文件卡片由 `LibraryFileRow.tsx` 承接并保持 button direct-child、类型标签、路径目录、增删行数、出现次数和打开回调；来源复制、筛选清除和复制播报契约继续由页面持有。网格与来源行使用 focus-visible、窄窗单列和 reduced-motion 规则，并确认 `workspace-pages.css` 与 `replica.css` 不再残留会覆盖专属样式的资料库选择器；拒绝通配后代、危险运行时、外部资源、硬编码颜色、`!important` 与 `0s` 动效。共 18 项结构、41 项行为。
 
 ### `check_navigation_explore_menu_visual.py`
 

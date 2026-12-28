@@ -1,4 +1,7 @@
-## 0.2.0-rc.1620 - 2026-12-28
+## 0.2.0-rc.1621 - 2026-12-28
+
+- 抽取资料库文件卡片（沿 [Issue #5452](https://github.com/can4hou6joeng4/boss-harness/issues/5452)）：新增纯展示 `LibraryFileRow`，保留文件网格直接子级 button、类型标签、路径目录、增删行数、出现次数与打开回调；`WorkspacePages` 继续负责筛选、空态、详情弹窗、复制回执和来源列表。`check_library_grid_visual.py` 改为跨文件检查，守卫通过 18 项结构 / 41 项行为；未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
+
 
 - 设置 primitives 对齐 CPUI 令牌：将共享行与开关的颜色、边框、动效和焦点规则迁移到 `--cpui-*` 令牌，补充 hover、focus-visible、disabled 与 reduced-motion 状态；守卫扩展为 77 项结构 / 31 项行为并拒绝旧令牌回流。保持 `ConnectionSettings` 的全局消费者、DOM/ARIA、状态接线和业务行为不变；未引入原生 CPUI runtime。候选号不代表已发布。
 

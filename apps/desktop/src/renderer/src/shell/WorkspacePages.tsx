@@ -17,6 +17,7 @@ import "../styles/library-grid.css";
 import "../styles/file-detail-surface.css";
 import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, formatSourceQueriedAt, shortLibraryId } from "../data/libraryFiles";
 import { ConnectedToolsSection } from "../components/ConnectedToolsSection";
+import { LibraryFileRow } from "../components/LibraryFileRow";
 import { RecentSessionRow } from "../components/RecentSessionRow";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
 import { archivedRecentsNotice } from "../data/recentsArchivedNotice";
@@ -81,11 +82,7 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
         : noMatch ? <div className="page-empty-note page-empty-action" data-library-empty="no-match"><p>没有匹配的文件或来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>
         : <>
           {files.length > 0 && <><h2 className="page-section-title">文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span></h2>
-            {visibleFiles.length ? <div className="library-grid library-grid-surface">{visibleFiles.map(item => <button type="button" key={item.path} onClick={() => setFile(item.path)}>
-              <div className="library-file-preview"><IconFolder size={32} /><span>{item.kind}</span></div>
-              <strong>{item.name}</strong>
-              <small>{item.directory || "会话根目录"} · +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}</small>
-            </button>)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
+            {visibleFiles.length ? <div className="library-grid library-grid-surface">{visibleFiles.map(item => <LibraryFileRow key={item.path} file={item} onOpenFile={setFile} />)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
           </>}
           {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span></h2>
             {visibleSources.length ? <ul className="library-source-list library-grid-surface">{visibleSources.map(source => <li key={source.ref}>

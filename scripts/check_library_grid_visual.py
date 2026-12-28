@@ -8,6 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+FILE_ROW = ROOT / "apps/desktop/src/renderer/src/components/LibraryFileRow.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/library-grid.css"
 PAGE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
@@ -211,8 +212,9 @@ def runtime_diagnostics(source: str) -> list[str]:
 
 def main() -> int:
     try:
-        component, style, page_style, replica_style, docs = (
+        component, file_row, style, page_style, replica_style, docs = (
             read(COMPONENT),
+            read(FILE_ROW),
             read(STYLE),
             read(PAGE_STYLE),
             read(REPLICA_STYLE),
@@ -222,6 +224,8 @@ def main() -> int:
         structures += expect(component.count('import "../styles/library-grid.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('<div className="library-grid library-grid-surface">') == 1, "文件网格 surface 必须唯一")
         structures += expect(component.count('<ul className="library-source-list library-grid-surface">') == 1, "来源列表 surface 必须唯一")
+        structures += expect(component.count('<LibraryFileRow key={item.path} file={item} onOpenFile={setFile} />') == 1, "文件行组件接线必须唯一")
+        structures += expect(file_row.count("export interface LibraryFileRowProps {") == 1 and file_row.count("export function LibraryFileRow(") == 1, "文件行组件定义缺失")
         parsed = parse_rules(style)
         structures += expect(bool(parsed), "缺少视觉规则")
         for fragment in (
@@ -246,9 +250,6 @@ def main() -> int:
         )
         structures += expect(not style_errors(style), "样式守卫失败：" + str(style_errors(style)))
         behavior_checks = (
-            ("setFile(item.path)", "文件打开回调缺失"),
-            ("formatCount(item.additions)", "新增计数缺失"),
-            ("formatCount(item.deletions)", "删除计数缺失"),
             ("data-library-search-clear", "筛选清除缺失"),
             ("clearLibraryFilter", "筛选焦点缺失"),
             ("library-copy-note", "复制回执缺失"),
@@ -256,7 +257,10 @@ def main() -> int:
         behaviors = 0
         for fragment, message in behavior_checks:
             behaviors += expect(fragment in component, message)
-        behaviors += expect(not runtime_diagnostics(component), "组件出现危险 runtime")
+        for fragment, message in (("onClick={() => onOpenFile(file.path)}", "文件打开回调缺失"), ("formatCount(file.additions)", "新增计数缺失"), ("formatCount(file.deletions)", "删除计数缺失"), ("file.occurrences > 1", "出现次数文案缺失"), ("<IconFolder size={32} />", "文件图标缺失")):
+            behaviors += expect(fragment in file_row, message)
+        behaviors += expect(not runtime_diagnostics(file_row), "文件行组件出现危险 runtime")
+        behaviors += expect("onOpenFile={setFile}" in component, "文件打开接线缺失")
         behaviors += expect("check_library_grid_visual.py" in docs, "文档未登记 guard")
 
         baseline = (
