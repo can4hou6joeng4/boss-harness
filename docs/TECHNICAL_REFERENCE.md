@@ -1130,7 +1130,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_cpui_tokens.py`
 
-`scripts/check_cpui_tokens.py` 核对 Electron/React 样式中的 CPUI 兼容令牌。暗色 `:root` 与亮色 `html:not(.dark)` 都提供 `--cpui-*` 语义 alias，alias 只引用既有 CSS 变量且不得带硬编码颜色 fallback。space、control、row、focus ring 与 motion 令牌在基础主题定义，`html[data-density="compact"]` 提供紧凑密度覆盖。检查先剥离注释并按真实花括号区块解析，拒绝注释伪装的 role / compact、未登记 `--cpui-*` token、大小写变形的 `@import` / `url(` 与 `!important`；同时确认全局 reduced-motion 区块与 `0.01s` 过渡令牌仍在。行为侧用临时文本变异验证上述规则都会失败、注释中的 inert URL 不误报。共 284 项结构、14 项行为。
+`scripts/check_cpui_tokens.py` 核对 Electron/React 样式中的 CPUI 兼容令牌。暗色 `:root` 与亮色 `html:not(.dark)` 都提供 `--cpui-*` 语义 alias，alias 只引用既有 CSS 变量且不得带硬编码颜色 fallback。`--cpui-muted` 保持现有次要文字兼容映射，新增 `--cpui-muted-foreground` 作为明确的次要文字语义；本切片不将 `muted` 改为背景色，也不替换现有引用。space、control、row、focus ring 与 motion 令牌在基础主题定义，`html[data-density="compact"]` 提供紧凑密度覆盖。检查先剥离注释并按真实花括号区块解析，拒绝注释伪装的 role / compact、未登记 `--cpui-*` token、大小写变形的 `@import` / `url(` 与 `!important`；同时确认全局 reduced-motion 区块与 `0.01s` 过渡令牌仍在。行为侧用临时文本变异验证上述规则都会失败、注释中的 inert URL 不误报。共 286 项结构、16 项行为。
 
 ### `check_setup_guide.py`
 

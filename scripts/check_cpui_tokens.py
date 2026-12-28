@@ -14,7 +14,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 ROLES = (
-    "background", "foreground", "surface", "muted", "border", "accent",
+    "background", "foreground", "surface", "muted", "muted-foreground", "border", "accent",
     "danger", "success", "warning", "ring", "scrim", "selection", "modal-surface",
 )
 DIMENSIONS = (
@@ -200,6 +200,8 @@ def _check(source: str) -> tuple[int, int]:
     behaviors += _expect("--cpui-focus-ring-color: var(--accent-cyan);" in source, "focus ring 颜色映射缺失")
     behaviors += _expect("--cpui-motion-fast: var(--transition-fast);" in source, "motion fast 映射缺失")
     behaviors += _expect("--cpui-motion-normal: var(--transition-normal);" in source, "motion normal 映射缺失")
+    behaviors += _expect("--cpui-muted: var(--text-muted);" in source, "legacy muted 兼容映射缺失")
+    behaviors += _expect("--cpui-muted-foreground: var(--text-muted);" in source, "muted foreground 映射缺失")
     return structures, behaviors
 
 

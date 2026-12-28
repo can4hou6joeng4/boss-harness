@@ -1,3 +1,7 @@
+## 0.2.0-rc.1609 - 2026-12-28
+
+- 对齐 CPUI `muted` / `muted-foreground` 语义（沿 [Issue #5432](https://github.com/can4hou6joeng4/boss-harness/issues/5432)）：新增 `--cpui-muted-foreground` 兼容令牌并保留现有 `--cpui-muted` 的次要文字映射；扩展 token 守卫和文档契约。本切片不替换现有样式引用，不改变视觉或交互行为。候选号不代表已发布。
+
 ## 0.2.0-rc.1608 - 2026-12-28
 
 - 加固共享 page/dialog/popover 基座消费者矩阵（沿 [Issue #5430](https://github.com/can4hou6joeng4/boss-harness/issues/5430)）：新增 `check_shared_base_consumers.py`，固定 `replica.css` 的 exact selector/context/declaration registry，登记页面、弹窗与 Popover 消费者，保留 settings / thread-canvas / login-sidebar / compact / with-summary / 媒体与 reduced-motion 兼容回退，并拒绝未登记级联、危险样式和声明族变更。候选号不代表已发布。
