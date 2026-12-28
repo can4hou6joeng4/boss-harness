@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
 
 WORKSPACE = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+RECENT_ROW = ROOT / "apps/desktop/src/renderer/src/components/RecentSessionRow.tsx"
 SIDEBAR = ROOT / "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/recent-sessions.css"
@@ -276,6 +277,7 @@ def has_unique_declarations(
 def main() -> int:
     try:
         workspace = read(WORKSPACE)
+        recent_row = read(RECENT_ROW)
         sidebar = read(SIDEBAR)
         main_source = read(MAIN)
         style = read(STYLE)
@@ -289,8 +291,8 @@ def main() -> int:
         structures += expect('data-screen-label="最近聊天"' in workspace, "最近聊天屏幕标记缺失")
         structures += expect("ref={recentsSearch}" in workspace and 'aria-label="筛选最近聊天"' in workspace, "搜索框契约缺失")
         structures += expect("data-recents-search-clear" in workspace and "onClick={clearRecentsFilter}" in workspace, "搜索清除契约缺失")
-        structures += expect("className=\"recent-table\"" in workspace and "className=\"recent-row\"" in workspace, "最近列表结构缺失")
-        structures += expect("onClick={() => onSelect(session)}" in workspace and "key={session.id}" in workspace, "最近行选择契约缺失")
+        structures += expect("className=\"recent-table\"" in workspace and "className=\"recent-row\"" in recent_row, "最近列表结构缺失")
+        structures += expect("onClick={() => onSelect(session)}" in recent_row and "key={session.id}" in workspace, "最近行选择契约缺失")
         structures += expect(all(f'data-recents-empty=\"{value}\"' in workspace for value in ("none", "archived", "no-match")), "最近聊天空态不完整")
         structures += expect(all(fragment in workspace for fragment in ("onNewTask", "onShowArchived", "onShowHidden", "archivedReveal.current = true", "hiddenReveal.current = true", "archivedHeading.current?.focus()")), "最近聊天回调或焦点契约缺失")
         structures += expect('import "./styles/recent-sessions.css";' in main_source and main_source.count('import "./styles/recent-sessions.css";') == 1, "最近聊天样式导入必须唯一")
