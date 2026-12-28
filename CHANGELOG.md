@@ -1,4 +1,6 @@
-## 0.2.0-rc.1626 - 2026-12-28
+## 0.2.0-rc.1627 - 2026-12-28
+
+- 抽取项目侧栏会话徽标展示组件（沿 [Issue #5461](https://github.com/can4hou6joeng4/boss-harness/issues/5461)）：新增纯展示 `ProjectSidebarSessionBadges`，固定隐藏、归档、完成、待审批、队列、异常徽标顺序；`ProjectSidebar` 继续派生状态、计数、文案并保留选择、菜单与操作回调。跨文件守卫通过 7 项结构 / 7 项行为，最近会话守卫通过 23 项结构 / 66 项行为，侧栏守卫通过 8 项结构 / 57 项行为；未修改 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 修复消息工具栏抽取后的跨文件守卫（沿 [Issue #5456](https://github.com/can4hou6joeng4/boss-harness/issues/5456)）：`check_tooltip_accessibility.py` 与 `check_agent_message_visual.py` 现在同时读取 `ConversationArea` 和 `MessageActionToolbar`，继续核对 11 个纯图标按钮、ARIA 标签与 `msg-toolbar-surface` 子表面，避免将展示契约重复放回父层。两项守卫分别通过 34 项结构 / 25 项行为与 10 项结构 / 43 项行为；未修改产品运行时能力。候选号不代表已发布。
 

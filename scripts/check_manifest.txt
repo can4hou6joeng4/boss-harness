@@ -402,6 +402,7 @@ Verify WorkspaceInstructionsEditor visual contract  scripts/check_workspace_inst
 Verify ProjectSidebar visual contract  scripts/check_project_sidebar_visual.py
 Verify ProjectSidebar menu visual contract  scripts/check_sidebar_menu_visual.py
 Verify ProjectSidebar approval badge visual contract  scripts/check_project_sidebar_badge_visual.py
+Verify ProjectSidebar session badges visual contract  scripts/check_project_sidebar_session_badges_visual.py
 Verify Home starter prompts visual contract  scripts/check_home_starter_prompts_visual.py
 Verify HomeView visual contract  scripts/check_home_visual.py
 Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py

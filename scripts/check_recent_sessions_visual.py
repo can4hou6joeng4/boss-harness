@@ -14,6 +14,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 WORKSPACE = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 RECENT_ROW = ROOT / "apps/desktop/src/renderer/src/components/RecentSessionRow.tsx"
 SIDEBAR = ROOT / "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
+SIDEBAR_BADGES = ROOT / "apps/desktop/src/renderer/src/components/ProjectSidebarSessionBadges.tsx"
 MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/recent-sessions.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
@@ -279,6 +280,8 @@ def main() -> int:
         workspace = read(WORKSPACE)
         recent_row = read(RECENT_ROW)
         sidebar = read(SIDEBAR)
+        sidebar_badges = read(SIDEBAR_BADGES)
+        sidebar_source = sidebar + "\n" + sidebar_badges
         main_source = read(MAIN)
         style = read(STYLE)
         replica = strip_comments(read(REPLICA))
@@ -298,7 +301,7 @@ def main() -> int:
         structures += expect('import "./styles/recent-sessions.css";' in main_source and main_source.count('import "./styles/recent-sessions.css";') == 1, "最近聊天样式导入必须唯一")
         structures += expect("className={\"sidebar-session popover-anchor\"" in sidebar and "data-session-id={session.id}" in sidebar, "侧栏会话行标记缺失")
         structures += expect("onSelectSession(session)" in sidebar and "aria-current={selected ? \"page\"" in sidebar, "侧栏选择契约缺失")
-        structures += expect(all(fragment in sidebar for fragment in ("session-state", "running", "interrupted", "failed", "session-hidden-badge", "session-archived-badge", "session-completed-badge", "session-approval-badge", "session-queue-badge", "session-failure-badge")), "侧栏状态徽标契约缺失")
+        structures += expect(all(fragment in sidebar_source for fragment in ("session-state", "running", "interrupted", "failed", "session-hidden-badge", "session-archived-badge", "session-completed-badge", "session-approval-badge", "session-queue-badge", "session-failure-badge")), "侧栏状态徽标契约缺失")
         structures += expect("className=\"session-overflow titlebar-btn\"" in sidebar and 'aria-haspopup="menu"' in sidebar and "onClick={() => toggle(key)}" in sidebar, "侧栏溢出菜单契约缺失")
         structures += expect(all(fragment in sidebar for fragment in ("markSessionFocus", "markArchiveFocus", "sidebarSessionFocusTarget", "sidebarArchiveFocusTarget", "sidebar-recent-section")), "侧栏焦点与最近分组契约缺失")
         structures += expect(len(parsed) >= 20, "最近聊天视觉规则不足")
