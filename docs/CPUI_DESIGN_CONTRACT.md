@@ -55,3 +55,12 @@
 - 提交前运行专项 guard、相关行为 / 无障碍检查、`check_cpui_tokens.py`、`check_docs_links.py`、`check_ci_script_coverage.py`、`check_workflows.py`、`npm run typecheck`、`npm run build` 和 `git diff --check`。
 - 每个候选切片递增源码候选号并同步 `CHANGELOG.md`；README 只描述稳定事实，`docs/STATUS.md` 只记录实际发布状态。候选号不等于 GitHub Release。
 - 参考实现与检查入口：[`tokens.css`](../apps/desktop/src/renderer/src/styles/tokens.css)、[`TECHNICAL_REFERENCE.md`](TECHNICAL_REFERENCE.md)、[`check_cpui_tokens.py`](../scripts/check_cpui_tokens.py) 和 [`check_manifest.txt`](../scripts/check_manifest.txt)。
+
+## 共享基座迁移边界
+
+`replica.css` 中的 `.page-*`、`.dialog-*` 和 `.ui-popover` 是跨页面共享基座，不能按单个 surface 直接删除。Issue [#5430](https://github.com/can4hou6joeng4/boss-harness/issues/5430) 先建立消费者矩阵和 legacy guard，再决定是否迁移具体声明。
+
+- `.page-*` 同时服务最近聊天、资料库、技能页、工作区说明和连接工具页；必须保留空态标题的 `:focus-visible`、页面搜索、699px / 640px 回退与页面级 scoped 覆盖。
+- `.dialog-*` 同时服务项目与会话操作、队列、分支、导出、用量、技能编辑、回溯、快捷键和驾驶舱弹窗；必须保留 `ModalSurface` 焦点陷阱、Escape / Tab、回焦、radio、`role=alert` / `role=status` 与禁用按钮状态。
+- `.ui-popover` 由 `Popover.tsx` 的统一 portal 挂载，必须保留 `role=menu`、动态焦点、方向键、Escape、outside-dismiss、定位和 reduced-motion；菜单消费者的 scoped 覆盖需逐一登记。
+- `settings.css`、`thread-canvas.css`、`login-sidebar.css`、`with-summary`、compact density 与 699px / 899px 媒体回退属于明确保留项。共享基座守卫应拒绝裸、属性、`:is` / `:where`、转义和相似 class 回流，但允许已登记的 fallback。
