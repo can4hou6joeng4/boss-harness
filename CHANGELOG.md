@@ -1,4 +1,6 @@
-## 0.2.0-rc.1610 - 2026-12-28
+## 0.2.0-rc.1611 - 2026-12-28
+
+- 加固 AppToast reduced-motion 视觉守卫（沿 [Issue #5436](https://github.com/can4hou6joeng4/boss-harness/issues/5436)）：修正 `check_app_toast_visual.py` 对 `transition: none` / `animation: none` 的正则检测，并加入两条反向 mutation 回归；生产 UI、`role=alert`、重连/关闭回调与状态边界不变。守卫当前为 23 项结构、28 项行为，候选号不代表已发布。
 
 - 消息工具栏 `muted-foreground` 语义迁移（沿 [Issue #5434](https://github.com/can4hou6joeng4/boss-harness/issues/5434)，承接 [Issue #5432](https://github.com/can4hou6joeng4/boss-harness/issues/5432)）：将 `.msg-toolbar-surface` 的 4 处次要文字颜色迁移到 `--cpui-muted-foreground`，保留原生按钮、ARIA、回调、焦点、live region、重试与反馈契约；加固消息工具栏守卫拒绝兼容 `--cpui-muted` 文字颜色回流，并让 CPUI token 守卫校验技术参考中的实际 `308 structural / 16 behavior` 计数。未全量替换其他兼容引用，候选号不代表已发布。
 

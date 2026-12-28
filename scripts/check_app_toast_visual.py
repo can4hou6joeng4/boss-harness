@@ -150,7 +150,7 @@ def check_style(style: str) -> int:
     cleaned = strip_comments(style)
     if re.search(r"\\|!\s*important\b|(?:^|[;{}])\s*content\s*:|\battr\s*\(|::[A-Za-z-]+|\burl\s*\(", cleaned, re.I):
         raise ValueError("CSS 包含转义、属性内容、伪元素、外部资源或 !important")
-    if re.search(r"\b(?:transition|animation)\s*:s*none\b|\b(?:transition|animation)(?:-duration|-delay)?\s*:\s*0(?:\.0+)?(?:ms|s)\b", cleaned, re.I):
+    if re.search(r"\b(?:transition|animation)\s*:\s*none\b|\b(?:transition|animation)(?:-duration|-delay)?\s*:\s*0(?:\.0+)?(?:ms|s)\b", cleaned, re.I):
         raise ValueError("CSS 使用了禁止的零时长或 none 动效")
     if re.search(r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", cleaned, re.I):
         raise ValueError("CSS 包含硬编码颜色")
@@ -171,6 +171,32 @@ def check_style(style: str) -> int:
     expect("transition-duration: 0.01ms" in cleaned, "减少动效必须使用精确 0.01ms")
     expect("transform: translateX(-50%)" in cleaned, "Toast 缺少居中位移")
     return 1 + len(REQUIRED_TOKENS) + 6
+
+
+def check_style_mutations(style: str) -> int:
+    mutations = (
+        (
+            style.replace(
+                "transition: background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);",
+                "transition: none;",
+                1,
+            ),
+            "transition: none",
+        ),
+        (
+            style.replace("cursor: pointer;", "cursor: pointer;\n  animation: none;", 1),
+            "animation: none",
+        ),
+    )
+    for mutated, label in mutations:
+        if mutated == style:
+            raise ValueError(f"样式 mutation 基线缺失：{label}")
+        try:
+            check_style(mutated)
+        except ValueError:
+            continue
+        raise ValueError(f"样式 mutation 未拒绝：{label}")
+    return len(mutations)
 
 
 def check_component(component: str, legacy: str, docs: str) -> int:
@@ -210,7 +236,7 @@ def main() -> int:
         legacy = read(LEGACY)
         docs = read(DOCS)
         structures = check_style(style)
-        behaviors = check_component(component, legacy, docs)
+        behaviors = check_component(component, legacy, docs) + check_style_mutations(style)
     except (OSError, ValueError) as error:
         print(f"AppToast visual 检查失败：{error}", file=sys.stderr)
         return 1

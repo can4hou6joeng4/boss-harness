@@ -1944,7 +1944,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_app_toast_visual.py`
 
-`scripts/check_app_toast_visual.py` 核对全局错误与重连 Toast 的 CPUI scoped visual contract：保留错误提示、重连条件、关闭清理、alert 语义与按钮无障碍名；严格校验 selector/media、CPUI tokens、窄窗、安全区、reduced-motion、危险运行时与旧样式清理。共 23 项结构、26 项行为。
+`scripts/check_app_toast_visual.py` 核对全局错误与重连 Toast 的 CPUI scoped visual contract：保留错误提示、重连条件、关闭清理、alert 语义与按钮无障碍名；严格校验 selector/media、CPUI tokens、窄窗、安全区、reduced-motion、危险运行时与旧样式清理，并用反向 mutation 拒绝 `transition: none` / `animation: none`。共 23 项结构、28 项行为。
 
 ## 业务 CLI 请求与认证边界
 
