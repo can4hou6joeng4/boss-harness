@@ -1439,7 +1439,8 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_rename_session_focus.py`
 
-`scripts/check_rename_session_focus.py` 核对重命名会话失败后的键盘焦点：「更改显示名称」弹窗保存时，输入框与「保存」按钮在写入期间禁用并显示「正在保存…」，焦点从控件退回页面根部；重命名失败（内核报错或返回未确认）时弹窗保留、控件恢复，焦点不会回来。`AppShell.tsx` 在提交时记录触发来源（输入框回车或「保存」按钮）与回执，等 `renameBusy` 真正进入忙碌态、再回到终态后结算：触发控件恢复可用时把焦点交回它，不可用时回退到另一个可用控件；重命名成功关闭弹窗前清除回执；用户已移到别处时不抢占。`renameSessionFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、重命名控件、用户已移开、目标不存在与组合。结构侧另有共享 AST 分析器固定结算 useLayoutEffect 的导入、未遮蔽、先于顶层 return、逐字语句序列、五处回执赋值、判定调用参数与「先记录回执再进入忙碌态」的行序。共 34 项结构、6 项行为。
+展示片段已抽取到 `apps/desktop/src/renderer/src/components/SessionDialogs.tsx`；`AppShell.tsx` 继续保留异步状态、焦点 refs、回执 effects 与 `returnFocus` 接线。跨文件结构检查共 46 项。
+`scripts/check_rename_session_focus.py` 核对重命名会话失败后的键盘焦点：「更改显示名称」弹窗保存时，输入框与「保存」按钮在写入期间禁用并显示「正在保存…」，焦点从控件退回页面根部；重命名失败（内核报错或返回未确认）时弹窗保留、控件恢复，焦点不会回来。`AppShell.tsx` 在提交时记录触发来源（输入框回车或「保存」按钮）与回执，等 `renameBusy` 真正进入忙碌态、再回到终态后结算；展示片段位于 `SessionDialogs.tsx`，父层继续保留状态、异步副作用、refs 与 `returnFocus` 接线。`renameSessionFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、重命名控件、用户已移开、目标不存在与组合。结构侧固定跨文件的 ModalSurface、表单、输入框、按钮和父子 props，同时由共享 AST 分析器固定结算 useLayoutEffect、五处回执赋值与先记录回执再进入忙碌态的行序。共 46 项结构、6 项行为。
 
 ### `check_title_copy_focus.py`
 
@@ -1447,7 +1448,8 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_delete_chat_focus.py`
 
-`scripts/check_delete_chat_focus.py` 核对删除聊天失败后的键盘焦点与删除期间的关闭入口：确认弹窗的「删除聊天」在删除期间禁用并显示「正在删除…」，焦点从按钮退回页面根部；删除成功会关闭弹窗并沿用既有的会话列表行为，但删除失败（仍有运行中的回合、排队消息或内核报错）时弹窗保留、按钮恢复，焦点不会回来。`AppShell.tsx` 在点击时记录回执，等 `deleteBusy` 真正进入忙碌态、再回到终态后结算：删除失败且按钮恢复可用时把焦点交回「删除聊天」；删除成功在关闭前清除回执；用户已移到别处时不抢占。删除进行中还必须把忙碌态交给 ModalSurface（`closeDisabled={deleteBusy}`），让标题栏关闭按钮禁用、背景点击与 Esc 不再调用关闭，而不是依赖无操作的回调兜底。`deleteChatFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、删除按钮、用户已移开、目标不存在与组合。结构侧另有共享 AST 分析器固定结算 useLayoutEffect 的导入、未遮蔽、先于顶层 return、逐字语句序列、五处回执赋值、判定调用参数与「先记录回执再进入忙碌态」的行序。共 32 项结构、6 项行为。
+展示片段已抽取到 `apps/desktop/src/renderer/src/components/SessionDialogs.tsx`；删除清理摘要仍由 `AppShell.tsx` 实时计算后传入，异步状态与焦点回执留在父层。跨文件结构检查共 42 项。
+`scripts/check_delete_chat_focus.py` 核对删除聊天失败后的键盘焦点与删除期间的关闭入口：确认弹窗的「删除聊天」在删除期间禁用并显示「正在删除…」，焦点从按钮退回页面根部；删除成功会关闭弹窗并沿用既有的会话列表行为，但删除失败（仍有运行中的回合、排队消息或内核报错）时弹窗保留、按钮恢复，焦点不会回来。`AppShell.tsx` 在点击时记录回执，等 `deleteBusy` 真正进入忙碌态、再回到终态后结算；展示片段位于 `SessionDialogs.tsx`，删除清理摘要仍由父层实时计算后传入。删除进行中还必须把忙碌态交给 ModalSurface（`closeDisabled={deleteBusy}`），让标题栏关闭按钮禁用、背景点击与 Esc 不再调用关闭。`deleteChatFocus.ts` 只表达判定本身，行为侧用 Node 加载真实纯函数核对 6 个用例，覆盖页面根部、删除按钮、用户已移开、目标不存在与组合。结构侧固定跨文件的 ModalSurface、清理摘要、按钮、refs 和父子 props，以及共享 AST 的五处回执赋值与先记录回执再进入忙碌态的行序。共 42 项结构、6 项行为。
 
 ### `check_continuation_focus.py`
 
@@ -1540,9 +1542,9 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_sidebar_dialog_focus.py`
 
-本检查的项目重命名弹窗展示片段位于 `apps/desktop/src/renderer/src/components/ProjectDialogs.tsx`；`AppShell.tsx` 仅保留状态、副作用与 `returnFocus` 接线。
+本检查的项目重命名弹窗展示片段位于 `apps/desktop/src/renderer/src/components/ProjectDialogs.tsx`；会话重命名与删除聊天展示片段位于 `apps/desktop/src/renderer/src/components/SessionDialogs.tsx`；`AppShell.tsx` 仅保留状态、副作用与 `returnFocus` 接线。
 
-`scripts/check_sidebar_dialog_focus.py` 核对从侧栏菜单打开的对话框关闭后的焦点回退：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」都会先关闭菜单再打开弹窗。`Popover` 在 selection / escape 关闭路径中先把焦点交回持久锚点按钮（行内 `.session-select` / `.session-overflow` 或项目按钮），因此取消或完成时弹窗捕获的是仍可用的触发元素，`modalReturnTarget` 交还它；确认删除聊天成功时该行与弹窗在同一批提交里卸载，触发元素随之失效，rc.992 的下一帧补焦交给 `returnFocus` 指向的侧栏主分组标题。结构侧固定三个弹窗的 `returnFocus` 接线与 `Popover` 的持久触发按钮回焦四段（锚点内已有焦点优先、仅 selection / escape、目标仍连接且不在 inert 内），并固定 Popover 为触发按钮写入 `aria-controls`、cleanup 时移除——菜单保持打开、弹窗抢走焦点时，`modalTriggerSource` 靠这组属性找回同一个按钮；行为侧复用真实模块核对 4 个可用性组合。共 15 项结构、4 项行为。
+`scripts/check_sidebar_dialog_focus.py` 核对从侧栏菜单打开的对话框关闭后的焦点回退：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」都会先关闭菜单再打开弹窗。`SessionDialogs.tsx` 承接会话弹窗展示，`ProjectDialogs.tsx` 承接项目弹窗展示，`AppShell.tsx` 保留父层状态与 `returnFocus` 接线。`Popover` 在 selection / escape 关闭路径中先把焦点交回持久锚点按钮（行内 `.session-select` / `.session-overflow` 或项目按钮），因此取消或完成时弹窗捕获的是仍可用的触发元素，`modalReturnTarget` 交还它；确认删除聊天成功时该行与弹窗在同一批提交里卸载，触发元素随之失效，rc.992 的下一帧补焦交给 `returnFocus` 指向的侧栏主分组标题。结构侧固定三个弹窗的 `returnFocus` 接线与 `Popover` 的持久触发按钮回焦四段（锚点内已有焦点优先、仅 selection / escape、目标仍连接且不在 inert 内），并固定 Popover 为触发按钮写入 `aria-controls`、cleanup 时移除；行为侧复用真实模块核对 4 个可用性组合。跨文件检查共 18 项结构、4 项行为。
 
 ### `check_skill_focus.py`
 

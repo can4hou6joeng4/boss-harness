@@ -22,6 +22,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/deleteChatFocus.ts"
 COMPONENT = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
+DIALOG = "apps/desktop/src/renderer/src/components/SessionDialogs.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 DATA_FRAGMENTS = (
@@ -45,9 +46,22 @@ COMPONENT_FRAGMENTS = (
     "deleteButton.current?.focus();",
     "}, [deleteBusy, deleteSession]);",
     'deleteFocus.current = "wait";',
-    "data-delete-chat-action",
+    "<SessionDialogs",
+    "deleteButton={deleteButton}",
+    "onConfirmDelete={() => { void confirmDeleteSession(); }}",
+    "deleteCleanup={deleteCleanup}",
+    "returnFocus={() => sidebarMainHeadingRef.current}",
     "// 成功会关闭弹窗，不结算焦点回执。\n    deleteFocus.current = null;\n    setDeleteSession(null);",
-    'onClose={() => { if (!deleteBusy) setDeleteSession(null); }} closeDisabled={deleteBusy}',
+)
+
+DIALOG_FRAGMENTS = (
+    '<ModalSurface title="删除聊天"',
+    'onClose={() => { if (!deleteBusy) onCloseDelete(); }}',
+    'closeDisabled={deleteBusy}',
+    'returnFocus={returnFocus}',
+    'data-delete-cleanup',
+    'data-delete-chat-action="delete"',
+    '正在删除…',
 )
 
 AST_SCRIPT = "scripts/queue_focus_ast.mjs"
@@ -112,6 +126,7 @@ def _check_structure() -> int:
     component = _read(COMPONENT)
     count = _expect(DATA_FRAGMENTS, _read(TARGET), TARGET)
     count += _expect(COMPONENT_FRAGMENTS, component, COMPONENT)
+    count += _expect(DIALOG_FRAGMENTS, _read(DIALOG), DIALOG)
 
     count += _expect_order(
         component,
@@ -209,10 +224,11 @@ def _check_ast() -> int:
 def _check_reverse() -> None:
     data = _read(TARGET)
     component = _read(COMPONENT)
+    dialog = _read(DIALOG)
     for banned in ("document.", "window.", "Date.now", ".focus("):
         _reject(banned in data, f"{TARGET} 不应依赖 DOM 或时间：出现 {banned}")
     _reject(
-        component.count("data-delete-chat-action") != 1,
+        dialog.count("data-delete-chat-action") != 1,
         "删除标记应只出现在「删除聊天」按钮上",
     )
     _reject(
@@ -232,7 +248,7 @@ def _check_reverse() -> None:
         "判定必须识别删除按钮上的标记",
     )
     _reject(
-        component.count("closeDisabled={deleteBusy}") != 1,
+        dialog.count("closeDisabled={deleteBusy}") != 1,
         "删除进行中必须恰有一处把忙碌态交给 ModalSurface 禁用关闭入口",
     )
 

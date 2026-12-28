@@ -22,7 +22,7 @@ import { harnessStatus } from "../data/harnessBridge";
 import { modelPendingStillApplies } from "../data/modelPendingLifecycle";
 import { SearchDialog } from "../components/SearchDialog";
 import { NotificationsDialog } from "../components/NotificationsDialog";
-import { ModalSurface } from "../components/ModalSurface";
+import { SessionDialogs } from "../components/SessionDialogs";
 import { type ProjectFolder, type SessionItem, type MessageItem, type ConversationMode } from "../data/mockData";
 import { approvalBadgeState, isApprovalCountEvent, readApprovalFocus } from "../data/pendingApprovals";
 import { createSingleFlightReload } from "../data/singleFlightReload";
@@ -896,6 +896,8 @@ export function AppShell(props: AppShellProps) {
   // 用 2× 作输入安全网，超限时提示并禁用提交。
   const projectNameTooLongInput = projectNameTooLong(projectName.trim());
   const folderNameTooLongInput = projectNameTooLong(folderName.trim());
+  const deleteCleanup = deleteSession ? deleteCleanupSummary(sessionDrafts[deleteSession.id], readStoredMessageFeedback(), deleteSession.id) : [];
+  const deleteDisplayName = deleteSession ? aliases[deleteSession.id] || deleteSession.title : "";
   return <>
     <div className={`app-container app-shell-surface ${window.boss ? "native-window" : "browser-window"} ${browserOpen ? `with-browser${login.expanded ? " browser-expanded" : ""}` : summaryOpen && hasConversation ? "with-summary" : ""}`}>
       <TitleBar summaryAvailable={summaryAvailable && !browserOpen} hasConversation={hasConversation} title={title} isSidebarOpen={props.isSidebarOpen} isSummaryOpen={summaryOpen && !browserOpen} canGoBack={nextReachableIndex(history, cursor, -1, routeReachable) >= 0} canGoForward={nextReachableIndex(history, cursor, 1, routeReachable) >= 0} onBack={() => go(-1)} onForward={() => go(1)} onToggleSidebar={props.onToggleSidebar} onToggleSummary={() => setSummaryOpen(!summaryOpen)} onNewTask={newTask} onOpenSettings={() => openSettings()} onOpenRewind={props.onOpenRewind} onOpenContext={props.onOpenContext} onOpenUsage={props.onOpenUsage} onOpenExport={props.onOpenExport} onOpenBranches={props.sessionBranches ? () => props.sessionBranches?.onOpen() : undefined} onRename={() => { if (props.activeSession) { setRename(props.activeSession); setName(title); } }} onPin={() => { const id = props.activeSession?.id; if (id) setPinned(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]); }} isPinned={pinned.includes(props.activeSession?.id ?? "")} onDelete={() => { if (props.activeSession) setDeleteSession(props.activeSession); }} onExport={exportChat} browserOpen={browserOpen} onOpenBrowser={window.boss ? () => { if (browserOpen) login.closePanel(); else void loginEntry(); } : undefined} />
@@ -948,7 +950,26 @@ export function AppShell(props: AppShellProps) {
               setApprovalCounts(badge.counts);
               setApprovalReadFailed(false);
             }} onClose={() => setNotifications(false)} />}
-    {rename && <ModalSurface title="更改显示名称" onClose={() => { if (!renameBusy) setRename(null); }} closeDisabled={renameBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}><form className="dialog-form" onSubmit={event => { event.preventDefault(); void confirmRenameSession(); }}><label>聊天名称<input ref={renameInput} data-rename-action="input" autoFocus value={name} maxLength={MAX_ALIAS_LENGTH * 2} disabled={renameBusy} onChange={event => setName(event.target.value)} /></label><p>{props.onRenameSession ? "名称会写入本地内核并随会话保存。" : "只更新此工作区的显示名称。"}</p>{renameNameTooLong && <p className="context-panel-warning" role="alert">名称最多 {MAX_ALIAS_LENGTH} 字符</p>}<button ref={renameSave} data-rename-action="save" className="solid-button" disabled={!name.trim() || renameBusy || renameNameTooLong}>{renameBusy ? "正在保存…" : "保存"}</button></form></ModalSurface>}
+    <SessionDialogs
+      rename={rename}
+      name={name}
+      renameBusy={renameBusy}
+      renameNameTooLong={renameNameTooLong}
+      hasRenameHandler={props.onRenameSession !== undefined}
+      renameInput={renameInput}
+      renameSave={renameSave}
+      onCloseRename={() => setRename(null)}
+      onNameChange={setName}
+      onConfirmRename={() => { void confirmRenameSession(); }}
+      deleteSession={deleteSession}
+      deleteBusy={deleteBusy}
+      deleteDisplayName={deleteDisplayName}
+      deleteCleanup={deleteCleanup}
+      deleteButton={deleteButton}
+      onCloseDelete={() => setDeleteSession(null)}
+      onConfirmDelete={() => { void confirmDeleteSession(); }}
+      returnFocus={() => sidebarMainHeadingRef.current}
+    />
     <ProjectDialogs
       newProject={newProject}
       projectName={projectName}
@@ -987,18 +1008,5 @@ export function AppShell(props: AppShellProps) {
       }}
       returnFocus={() => sidebarMainHeadingRef.current}
     />
-    {deleteSession && (() => {
-      // 说明行按确认框打开期间的实时草稿与反馈计算：附件读取完成等变化都能如实反映。
-      const cleanup = deleteCleanupSummary(sessionDrafts[deleteSession.id], readStoredMessageFeedback(), deleteSession.id);
-      return <ModalSurface title="删除聊天" onClose={() => { if (!deleteBusy) setDeleteSession(null); }} closeDisabled={deleteBusy} className="compact-dialog" returnFocus={() => sidebarMainHeadingRef.current}><div className="dialog-form">
-      <p>“{aliases[deleteSession.id] || deleteSession.title}”及其全部消息会从本机移除，无法恢复。</p>
-      {cleanup.length > 0 && <p data-delete-cleanup>{`删除时还会一并清除该聊天在本机保留的${cleanup.join("、")}。`}</p>}
-      <p>仍有运行中的回合或排队消息时，内核会拒绝删除；请先停止当前回合。</p>
-      <div className="dialog-actions">
-        <button className="secondary-button" disabled={deleteBusy} onClick={() => setDeleteSession(null)}>取消</button>
-        <button ref={deleteButton} data-delete-chat-action="delete" className="solid-button danger-button" disabled={deleteBusy} onClick={() => { void confirmDeleteSession(); }}>{deleteBusy ? "正在删除…" : "删除聊天"}</button>
-      </div>
-    </div></ModalSurface>;
-    })()}
   </>;
 }

@@ -1,4 +1,6 @@
-## 0.2.0-rc.1614 - 2026-12-28
+## 0.2.0-rc.1615 - 2026-12-28
+
+- 抽离会话管理弹窗（沿 [Issue #5442](https://github.com/can4hou6joeng4/boss-harness/issues/5442)）：新增受控的 `SessionDialogs` 组件承接会话重命名与删除聊天展示，`AppShell` 继续负责异步确认、焦点回执 effects、删除清理摘要、通知清理、持久化和 `returnFocus` 接线。`check_rename_session_focus.py` 与 `check_delete_chat_focus.py` 改为跨文件检查，分别通过 46 项结构 / 6 项行为与 42 项结构 / 6 项行为；侧栏对话框守卫为 18 项结构 / 4 项行为。未新增 CSS、IPC/RPC、网络、存储或危险 DOM 能力；CPUI 仍仅作为视觉与交互参考。候选号不代表已发布。
 
 - 抽离项目管理弹窗（沿 [Issue #5441](https://github.com/can4hou6joeng4/boss-harness/issues/5441)）：新增受控的 ProjectDialogs 组件承接新建项目、更改项目显示名称和移除本地分组三个弹窗的展示；AppShell 继续负责状态、路由、项目清理、持久化副作用及焦点回退接线。跨文件焦点守卫保持 check_sidebar_dialog_focus.py 15 项结构 / 4 项行为与 check_remove_project_focus.py 51 项结构 / 22 项行为，并通过项目名、ModalSurface 和版本 / 文档检查；未新增 IPC/RPC、网络、存储或危险 DOM 能力。候选号不代表已发布。
 

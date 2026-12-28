@@ -21,6 +21,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "apps/desktop/src/renderer/src/data/renameSessionFocus.ts"
 COMPONENT = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
+DIALOG = "apps/desktop/src/renderer/src/components/SessionDialogs.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 DATA_FRAGMENTS = (
@@ -47,9 +48,24 @@ COMPONENT_FRAGMENTS = (
     "target?.focus();",
     "}, [renameBusy, rename]);",
     'renameFocus.current = { trigger: active === renameSave.current ? "save" : "input", phase: "wait" };',
-    'data-rename-action="input"',
-    'data-rename-action="save"',
+    "<SessionDialogs",
+    "renameInput={renameInput}",
+    "renameSave={renameSave}",
+    "onConfirmRename={() => { void confirmRenameSession(); }}",
     "// 成功会关闭弹窗，不结算焦点回执。\n    renameFocus.current = null;\n    setRename(null);",
+)
+
+DIALOG_FRAGMENTS = (
+    '<ModalSurface title="更改显示名称"',
+    'onClose={() => { if (!renameBusy) onCloseRename(); }}',
+    'closeDisabled={renameBusy}',
+    'returnFocus={returnFocus}',
+    'onSubmit={event => { event.preventDefault(); onConfirmRename(); }}',
+    'data-rename-action="input"',
+    'maxLength={MAX_ALIAS_LENGTH * 2}',
+    'role="alert"',
+    'data-rename-action="save"',
+    '正在保存…',
 )
 
 AST_SCRIPT = "scripts/queue_focus_ast.mjs"
@@ -117,6 +133,7 @@ def _check_structure() -> int:
     component = _read(COMPONENT)
     count = _expect(DATA_FRAGMENTS, _read(TARGET), TARGET)
     count += _expect(COMPONENT_FRAGMENTS, component, COMPONENT)
+    count += _expect(DIALOG_FRAGMENTS, _read(DIALOG), DIALOG)
 
     count += _expect_order(
         component,
@@ -214,10 +231,11 @@ def _check_ast() -> int:
 def _check_reverse() -> None:
     data = _read(TARGET)
     component = _read(COMPONENT)
+    dialog = _read(DIALOG)
     for banned in ("document.", "window.", "Date.now", ".focus("):
         _reject(banned in data, f"{TARGET} 不应依赖 DOM 或时间：出现 {banned}")
     _reject(
-        component.count("data-rename-action") != 2,
+        dialog.count("data-rename-action") != 2,
         "标记应只出现在重命名的输入框与「保存」按钮上",
     )
     _reject(
