@@ -1,4 +1,6 @@
-## 0.2.0-rc.1615 - 2026-12-28
+## 0.2.0-rc.1616 - 2026-12-28
+
+- 加固项目管理弹窗展示契约（沿 [Issue #5444](https://github.com/can4hou6joeng4/boss-harness/issues/5444)）：新增跨文件 `check_project_dialogs.py`，锁定 `ProjectDialogs` 的三个 `ModalSurface`、标题、表单提交、防默认、自动聚焦、名称长度上限、受控输入、存储失败文案、错误播报、禁用条件、取消/移除回调与 `returnFocus` 接线；同时锁定 `AppShell` 的唯一挂载、完整 props、父层状态/路由/持久化/清理副作用，并拒绝危险 runtime 回流。守卫通过 66 项结构 / 16 项行为检查；未修改共享 CSS、IPC/RPC、网络、存储或 Electron/React runtime。候选号不代表已发布。
 
 - 抽离会话管理弹窗（沿 [Issue #5442](https://github.com/can4hou6joeng4/boss-harness/issues/5442)）：新增受控的 `SessionDialogs` 组件承接会话重命名与删除聊天展示，`AppShell` 继续负责异步确认、焦点回执 effects、删除清理摘要、通知清理、持久化和 `returnFocus` 接线。`check_rename_session_focus.py` 与 `check_delete_chat_focus.py` 改为跨文件检查，分别通过 46 项结构 / 6 项行为与 42 项结构 / 6 项行为；侧栏对话框守卫为 18 项结构 / 4 项行为。未新增 CSS、IPC/RPC、网络、存储或危险 DOM 能力；CPUI 仍仅作为视觉与交互参考。候选号不代表已发布。
 

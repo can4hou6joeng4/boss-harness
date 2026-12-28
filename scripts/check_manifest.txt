@@ -366,6 +366,7 @@ Verify tool catalog  scripts/check_tool_catalog.py
 Verify notification test  scripts/check_notification_test.py
 Verify attachment read text  scripts/check_attachment_read_text.py
 Verify project name  scripts/check_project_name.py
+Verify project dialogs  scripts/check_project_dialogs.py
 Verify home suggestions  scripts/check_home_suggestions.py
 Verify mock data  scripts/check_mock_data.py
 Verify queue compaction  scripts/check_queue_compaction.py
