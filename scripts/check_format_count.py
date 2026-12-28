@@ -52,6 +52,7 @@ DIFF_CARD = "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 DIFF_REVIEW = "apps/desktop/src/renderer/src/components/UnifiedDiffModal.tsx"
 RIGHT_PANEL = "apps/desktop/src/renderer/src/shell/RightPanel.tsx"
 WORKSPACE_PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+LIBRARY_FILE_ROW = "apps/desktop/src/renderer/src/components/LibraryFileRow.tsx"
 RECENT_SESSION_ROW = "apps/desktop/src/renderer/src/components/RecentSessionRow.tsx"
 APP = "apps/desktop/src/renderer/src/App.tsx"
 HARNESS_REPLICA = "apps/desktop/src/renderer/src/data/harnessReplica.ts"
@@ -218,10 +219,16 @@ RIGHT_PANEL_FRAGMENTS = (
 )
 WORKSPACE_PAGES_FRAGMENTS = (
     'import { formatCount, formatRelativeTime } from "@boss-harness/shared";',
-    '· +{formatCount(item.additions)} −{formatCount(item.deletions)}{item.occurrences > 1 ? ` · ${formatCount(item.occurrences)} 次` : ""}',
     '本会话累计新增 {formatCount(selected.additions)} 行、删除 {formatCount(selected.deletions)} 行，出现 {formatCount(selected.occurrences)} 次。',
     '文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span>',
     '工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span>',
+)
+LIBRARY_FILE_ROW_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    'export interface LibraryFileRowProps {',
+    'export function LibraryFileRow({ file, onOpenFile }: LibraryFileRowProps) {',
+    'onClick={() => onOpenFile(file.path)}',
+    '· +{formatCount(file.additions)} −{formatCount(file.deletions)}{file.occurrences > 1 ? ` · ${formatCount(file.occurrences)} 次` : ""}',
 )
 APP_FRAGMENTS = (
     'import { codePointLength, formatCount } from "@boss-harness/shared";',
@@ -479,6 +486,7 @@ def _structure() -> int:
     checked += _require(DIFF_REVIEW, DIFF_REVIEW_FRAGMENTS)
     checked += _require(RIGHT_PANEL, RIGHT_PANEL_FRAGMENTS)
     checked += _require(WORKSPACE_PAGES, WORKSPACE_PAGES_FRAGMENTS[1:])
+    checked += _require(LIBRARY_FILE_ROW, LIBRARY_FILE_ROW_FRAGMENTS)
     checked += _require(RECENT_SESSION_ROW, ('import { formatRelativeTime } from "@boss-harness/shared";', "formatRelativeTime(session.updatedAt, now)"))
     checked += _require(APP, APP_FRAGMENTS)
     checked += _require(HARNESS_REPLICA, HARNESS_REPLICA_FRAGMENTS)
