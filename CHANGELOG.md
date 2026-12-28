@@ -1,4 +1,6 @@
-## 0.2.0-rc.1625 - 2026-12-28
+## 0.2.0-rc.1626 - 2026-12-28
+
+- 修复消息工具栏抽取后的跨文件守卫（沿 [Issue #5456](https://github.com/can4hou6joeng4/boss-harness/issues/5456)）：`check_tooltip_accessibility.py` 与 `check_agent_message_visual.py` 现在同时读取 `ConversationArea` 和 `MessageActionToolbar`，继续核对 11 个纯图标按钮、ARIA 标签与 `msg-toolbar-surface` 子表面，避免将展示契约重复放回父层。两项守卫分别通过 34 项结构 / 25 项行为与 10 项结构 / 43 项行为；未修改产品运行时能力。候选号不代表已发布。
 
 - 抽取消息操作工具栏展示组件（沿 [Issue #5456](https://github.com/can4hou6joeng4/boss-harness/issues/5456)）：新增纯展示 `MessageActionToolbar`，`ConversationArea` 继续持有剪贴板、反馈、重试、草稿、消息状态与焦点回调；保留按钮、ARIA、live region、disabled、重试与反馈契约。守卫通过 10 项结构 / 42 项行为，未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 

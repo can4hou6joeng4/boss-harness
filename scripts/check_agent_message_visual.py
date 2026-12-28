@@ -13,6 +13,7 @@ if str(ROOT / "scripts") not in sys.path:
 from legacy_cascade import legacy_declarations, selector_mentions_class  # noqa: E402
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+TOOLBAR = ROOT / "apps/desktop/src/renderer/src/components/MessageActionToolbar.tsx"
 DIFF_CARD = ROOT / "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 QUESTION_CARD = ROOT / "apps/desktop/src/renderer/src/components/QuestionCard.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/agent-message.css"
@@ -69,6 +70,8 @@ def legacy_errors(css: str) -> list[str]:
 
 def main() -> int:
     component, diff_card, question_card = read(COMPONENT), read(DIFF_CARD), read(QUESTION_CARD)
+    toolbar = read(TOOLBAR)
+    message_source = component + "\n" + toolbar
     style, app_style, replica_style, settings_style = read(STYLE), read(APP_STYLE), read(REPLICA_STYLE), read(SETTINGS_STYLE)
     docs = read(DOCS)
     structural = 0
@@ -92,7 +95,7 @@ def main() -> int:
         "approval-card-surface", "msg-toolbar-surface", "<QuestionCard", "<DiffCard",
     )
     for fragment in row_contracts:
-        behaviors += expect(fragment in component, f"消息行契约缺失：{fragment}")
+        behaviors += expect(fragment in message_source, f"消息行契约缺失：{fragment}")
     behaviors += expect('className={"msg-row-agent agent-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in component, "根节点状态拼接契约缺失")
     behaviors += expect("question-card-surface" in question_card, "QuestionCard 子 surface 缺失")
     behaviors += expect("codex-diff-card-surface" in diff_card, "DiffCard 子 surface 缺失")

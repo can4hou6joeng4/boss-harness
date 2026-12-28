@@ -5,7 +5,7 @@
 `aria-describedby`，描述以常驻视觉隐藏的 `role="tooltip"` 节点提供，视觉浮层标记
 `aria-hidden="true"`，避免 400ms 延迟挂载前缺少关联，也避免提示出现后重复播报。
 `Icons.tsx` 的 46 个导出图标默认 `aria-hidden="true"` 且位于 `{...props}` 之前，
-允许调用方显式覆盖；`ConversationArea.tsx` 的 11 个纯图标操作按钮显式提供
+允许调用方显式覆盖；`ConversationArea.tsx` 与 `MessageActionToolbar.tsx` 的 11 个纯图标操作按钮显式提供
 `aria-label`。结构侧核对关键源码约束与按钮标签；行为侧用 Node 24 直接加载从真实
 `Tooltip.tsx` 提取的纯函数，模拟图标属性展开顺序并核对按钮扫描器的正反样例。
 """
@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLTIP = "apps/desktop/src/renderer/src/components/Tooltip.tsx"
 ICONS = "apps/desktop/src/renderer/src/components/Icons.tsx"
 CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+TOOLBAR = "apps/desktop/src/renderer/src/components/MessageActionToolbar.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 ICON_COUNT = 46
@@ -327,8 +328,9 @@ def _check_icon_structures() -> int:
 
 
 def _check_conversation_structures() -> int:
-    checked = _expect(CONVERSATION_FRAGMENTS, _read(CONVERSATION), CONVERSATION)
-    targets, missing = _icon_button_report(_read(CONVERSATION))
+    conversation = _read(CONVERSATION) + "\n" + _read(TOOLBAR)
+    checked = _expect(CONVERSATION_FRAGMENTS, conversation, f"{CONVERSATION} + {TOOLBAR}")
+    targets, missing = _icon_button_report(conversation)
     if len(targets) != ICON_BUTTON_COUNT:
         raise ValueError(
             f"会话区纯图标按钮数量变化：期望 {ICON_BUTTON_COUNT}，实际 {len(targets)}（行 {targets}）"
