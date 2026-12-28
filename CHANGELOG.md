@@ -1,3 +1,7 @@
+## 0.2.0-rc.1604 - 2026-12-28
+
+- 工作区说明状态块旧级联清理（沿 [Issue #5421](https://github.com/can4hou6joeng4/boss-harness/issues/5421)）：在 `.workspace-instructions-section .workspace-instructions-status` 中明确保留 12px 字号，删除 `replica.css` 中两条已由 scoped 样式承接的裸规则；保留共享 `.page-tool-empty, .page-empty-note`、组件行为、ARIA、刷新 / 编辑状态和安全边界。加固 `check_workspace_instructions_visual.py`，拒绝旧状态块规则回流。候选号不代表已发布。
+
 ## 0.2.0-rc.1603 - 2026-12-28
 
 - SearchDialog 旧级联清理与 scoped 视觉契约收口（沿 [Issue #5419](https://github.com/can4hou6joeng4/boss-harness/issues/5419)，承接 [Issue #5179](https://github.com/can4hou6joeng4/boss-harness/issues/5179) 的前置视觉实现）：删除 `replica.css` 中已由 `.search-dialog-surface` 承接的搜索弹窗、输入框、结果、最近搜索、归档提示、消息结果、分支徽标、底部提示与空态裸规则，保留 `.search-match` 唯一共享高亮规则与 ModalSurface / 全局 button 基座；补齐消息结果 hover 的 scoped 规则。加固 `check_search_dialog_visual.py` 的旧级联扫描、声明快照与 mutation matrix，并同步分支徽标依赖守卫。候选号不代表已发布。

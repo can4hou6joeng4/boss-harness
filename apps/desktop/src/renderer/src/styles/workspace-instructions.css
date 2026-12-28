@@ -44,6 +44,7 @@
   line-height: 1.6;
 }
 .workspace-instructions-section .workspace-instructions-status {
+  font-size: 12px;
   padding: var(--cpui-space-2) var(--cpui-space-3);
   background: color-mix(in srgb, var(--cpui-background) 12%, transparent);
   border: 1px solid var(--cpui-border);

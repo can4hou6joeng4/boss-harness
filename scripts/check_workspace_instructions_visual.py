@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "apps/desktop/src/renderer/src/components/WorkspaceInstructionsSection.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/workspace-instructions.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
+REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 
 def _read(relative: str) -> str:
     try:
@@ -260,9 +261,12 @@ def main() -> int:
     try:
         component = _read(COMPONENT)
         style = _read(STYLE)
+        replica = _read(REPLICA)
         docs = _read(DOCS)
         structures = _check_structures(component, style)
         behaviors = _check_behaviors(component, style)
+        _expect(".workspace-instructions-status" not in replica, "replica.css 不得回流工作区说明状态块裸规则")
+        _expect("font-size: 12px" in style, "工作区说明状态块必须保留 12px 字号")
         _expect("check_workspace_instructions_visual.py" in docs, "技术文档缺少工作区说明 visual guard 说明")
     except (OSError, ValueError) as error:
         print(f"WorkspaceInstructions visual 检查失败：{error}", file=sys.stderr)
