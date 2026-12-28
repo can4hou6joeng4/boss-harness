@@ -8,6 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
+FILE_LIST = ROOT / "apps/desktop/src/renderer/src/components/DiffCardFileList.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/diff-card.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".codex-diff-card-surface"
@@ -191,7 +192,7 @@ def assert_rejected(css: str, label: str, expected: str) -> None:
 
 def main() -> int:
     try:
-        component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        component, file_list, style, docs = read(COMPONENT), read(FILE_LIST), read(STYLE), read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/diff-card.css";') == 1, "样式导入必须唯一")
         structures += expect('className="codex-diff-card codex-diff-card-surface"' in component, "根标记必须保留原 class 并增加 CPUI marker")
@@ -204,9 +205,10 @@ def main() -> int:
             ("region role / aria", 'role="region" aria-label="文件变更统计卡片"' in component),
             ("file count formatting", "formatCount(fileCount)" in component),
             ("addition/deletion formatting", "formatCount(additions)" in component and "formatCount(deletions)" in component),
-            ("initial files map", "initialFiles.map((file, idx) =>" in component),
-            ("extra files map", "expanded &&" in component and "extraFiles.map((file, idx) =>" in component),
-            ("per-file formatting", component.count("formatCount(file.additions)") == 2 and component.count("formatCount(file.deletions)") == 2),
+            ("file list component wiring", "import { DiffCardFileList } from \"../components/DiffCardFileList\";" in component and "<DiffCardFileList initialFiles={initialFiles} extraFiles={extraFiles} expanded={expanded} fileListId={fileListId} />" in component),
+            ("initial files map", "initialFiles.map((file, idx) =>" in file_list),
+            ("extra files map", "expanded && extraFiles.map((file, idx) =>" in file_list),
+            ("per-file formatting", file_list.count("formatCount(file.additions)") == 2 and file_list.count("formatCount(file.deletions)") == 2),
             ("expanded labels", "收起文件列表" in component and "再显示 ${formatCount(extraFiles.length)} 个文件" in component),
             ("expanded state update", "onClick={() => setExpanded(!expanded)}" in component),
             ("review callback", "onClick={onReviewChanges}" in component),
@@ -216,9 +218,9 @@ def main() -> int:
             ("chevron state class", 'codex-diff-card__chevron${expanded ? " is-expanded" : ""}' in component),
         )
         for label, condition in contracts: behaviors += expect(condition, label + " 契约缺失")
-        expanded_errors = expanded_semantics_errors(component)
+        expanded_errors = expanded_semantics_errors(component + "\n" + file_list)
         behaviors += expect(not expanded_errors, "展开按钮无障碍契约失败：" + "；".join(expanded_errors))
-        behaviors += expect(not runtime_errors(component), "DiffCard JSX 存在新增危险 runtime 能力")
+        behaviors += expect(not runtime_errors(component + "\n" + file_list), "DiffCard JSX 存在新增危险 runtime 能力")
         behaviors += expect("check_diff_card_visual.py" in docs, "技术参考缺少 guard 说明")
         mutations = (
             (replace_once(style, SCOPE + " {", SCOPE + ", body {", "comma selector"), "comma selector", "越界或未登记 selector"),
@@ -247,7 +249,7 @@ def main() -> int:
         ):
             behaviors += expect(bool(expanded_semantics_errors(mutation)), "无障碍 mutation 未拒绝：" + label)
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
-            behaviors += expect(bool(runtime_errors(component + mutation)), "runtime mutation 未拒绝：" + label)
+            behaviors += expect(bool(runtime_errors(component + "\n" + file_list + mutation)), "runtime mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:
         print("DiffCard visual 检查失败：" + str(error), file=sys.stderr); return 1
     print("DiffCard visual: {} structural checks, {} behavior checks passed".format(structures, behaviors)); return 0

@@ -49,6 +49,7 @@ QUEUE_COMPACTION = "apps/desktop/src/renderer/src/shell/queueCompaction.ts"
 ATTACHMENT_SIZE = "apps/desktop/src/renderer/src/data/attachmentSize.ts"
 CONTEXT_EDIT = "apps/desktop/src/renderer/src/components/ContextEditDialog.tsx"
 DIFF_CARD = "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
+DIFF_CARD_FILE_LIST = "apps/desktop/src/renderer/src/components/DiffCardFileList.tsx"
 DIFF_REVIEW = "apps/desktop/src/renderer/src/components/UnifiedDiffModal.tsx"
 RIGHT_PANEL = "apps/desktop/src/renderer/src/shell/RightPanel.tsx"
 WORKSPACE_PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
@@ -204,9 +205,15 @@ DIFF_CARD_FRAGMENTS = (
     "已编辑 {formatCount(fileCount)} 个文件",
     '<span className="codex-diff-stat--add">+{formatCount(additions)}</span>',
     '<span className="codex-diff-stat--del">−{formatCount(deletions)}</span>',
+    ': `再显示 ${formatCount(extraFiles.length)} 个文件`}',
+)
+DIFF_CARD_FILE_LIST_FRAGMENTS = (
+    'import { formatCount } from "@boss-harness/shared";',
+    'export interface DiffCardFileListProps {',
+    'initialFiles.map((file, idx) =>',
+    'expanded && extraFiles.map((file, idx) =>',
     '<span className="codex-diff-stat--add">+{formatCount(file.additions)}</span>',
     '<span className="codex-diff-stat--del">−{formatCount(file.deletions)}</span>',
-    ': `再显示 ${formatCount(extraFiles.length)} 个文件`}',
 )
 DIFF_REVIEW_FRAGMENTS = (
     'import { formatCount } from "@boss-harness/shared";',
@@ -483,6 +490,7 @@ def _structure() -> int:
     checked += _require(QUEUE_PANEL, QUEUE_EDIT_FRAGMENTS)
     checked += _require(CONTEXT_EDIT, CONTEXT_EDIT_FRAGMENTS)
     checked += _require(DIFF_CARD, DIFF_CARD_FRAGMENTS)
+    checked += _require(DIFF_CARD_FILE_LIST, DIFF_CARD_FILE_LIST_FRAGMENTS)
     checked += _require(DIFF_REVIEW, DIFF_REVIEW_FRAGMENTS)
     checked += _require(RIGHT_PANEL, RIGHT_PANEL_FRAGMENTS)
     checked += _require(WORKSPACE_PAGES, WORKSPACE_PAGES_FRAGMENTS[1:])
