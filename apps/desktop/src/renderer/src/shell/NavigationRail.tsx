@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type PointerEvent } from "react";
-import { IconHome, IconHistory, IconFolder, IconMore, IconBranch, IconSparkles, IconChat, IconCheck, IconPin, IconSliders, IconGrip, type IconProps } from "../components/Icons";
+import { IconHome, IconHistory, IconFolder, IconMore, IconBranch, IconSparkles, IconChat, IconCheck, IconPin, IconSliders, IconGrip, IconChevronRight, type IconProps } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { ModalSurface } from "../components/ModalSurface";
 import { NavigationRailProfileMenu } from "../components/NavigationRailProfileMenu";
