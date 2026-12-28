@@ -1,4 +1,6 @@
-## 0.2.0-rc.1600 - 2026-12-28
+## 0.2.0-rc.1601 - 2026-12-28
+
+- Chat blocks 旧级联清理与 scoped 几何补齐（沿 [Issue #5415](https://github.com/can4hou6joeng4/boss-harness/issues/5415)）：补齐 `.thinking-block-surface`、`.thinking-summary`、`.thinking-content` 的几何声明及 `.tool-block-surface` 的完整边框、圆角与内边距；新增 `.tool-block-surface .tool-timing-surface + .tool-outcome-badge { margin-left: 0; }` 修复徽标级联；删除 `app.css` 8 组旧规则与 `replica.css` 3 条 thinking 旧规则。加固 `check_chat_blocks_visual.py`（12/48），增加旧级联回流扫描、scoped 声明快照与 mutation matrix；保留 DOM、`details` 展开记忆、`reveal` 定位、`ToolTiming` / `ToolResultDetails` 接线与运行时边界。候选号不代表已发布。
 
 - AppShell 浮层确认与示例会话预览徽标 CPUI scoped surface（沿 [Issue #5413](https://github.com/can4hou6joeng4/boss-harness/issues/5413)）：新增 `shell-overlay.css`，将 `.workspace-leave-confirm`、确认按钮与 `.conversation-preview-badge` / `.with-summary` 偏移迁入 `.app-shell-surface` 作用域，使用 CPUI tokens 与 `--shadow-popup`；恢复离开确认条按钮样式，删除 `replica.css` 4 条旧规则；保留 `role="alert"`、`data-workspace-leave-confirm`、保存中 / 未保存分支、按钮回调、`useInlineConfirmFocus`、`simulateLocal` 预览门禁与既有 `.with-summary` 消息区 / Composer 布局。新增 `check_shell_overlay_visual.py`。候选号不代表已发布。
 

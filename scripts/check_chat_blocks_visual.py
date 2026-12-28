@@ -7,10 +7,18 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from doc_counts import require_documented_counts  # noqa: E402
+from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_class  # noqa: E402
+
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/chat-blocks.css"
-LEGACY = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
+APP = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
+LEGACY_FILES = (APP, REPLICA)
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
+MANIFEST = ROOT / "scripts/check_manifest.txt"
+SCRIPT = "check_chat_blocks_visual.py"
 THINKING = ".thinking-block-surface"
 TOOL = ".tool-block-surface"
 ROOTS = (THINKING, TOOL)
@@ -22,9 +30,77 @@ RUNTIME_PATTERNS = (
     r"(?:querySelector|querySelectorAll)\s*\(", r"createElement\s*\(",
     r"WebSocket\s*\(", r"\beval\s*\(", r"\bimport\s*\(",
 )
+LEGACY_CLASSES = (
+    "thinking-block",
+    "thinking-summary",
+    "thinking-content",
+    "tool-block",
+    "tool-summary",
+    "tool-outcome-badge",
+    "tool-outcome-meta",
+    "tool-code-preview",
+)
+LEGACY_ALLOWED: frozenset[str] = frozenset()
+REQUIRED_DECLARATIONS = {
+    (THINKING, ()): (
+        ("background", "transparent"),
+        ("border", "0"),
+        ("border-bottom", "1px solid var(--cpui-border)"),
+        ("border-radius", "0"),
+        ("padding", "0 0 11px"),
+        ("font-size", "12px"),
+        ("color", "var(--cpui-muted)"),
+    ),
+    (THINKING + " .thinking-summary", ()): (
+        ("padding", "0"),
+        ("cursor", "pointer"),
+        ("display", "flex"),
+        ("align-items", "center"),
+        ("gap", "var(--cpui-space-2)"),
+        ("user-select", "none"),
+        ("color", "var(--cpui-muted)"),
+        ("font-size", "12px"),
+        ("transition", "color var(--cpui-motion-fast)"),
+    ),
+    (THINKING + " .thinking-content", ()): (
+        ("margin-top", "8px"),
+        ("padding", "10px 0 0"),
+        ("border", "0"),
+        ("background", "transparent"),
+        ("color", "var(--cpui-muted)"),
+        ("font-size", "12px"),
+        ("line-height", "1.8"),
+        ("white-space", "pre-wrap"),
+        ("font-family", "var(--font-mono)"),
+    ),
+    (TOOL, ()): (
+        ("background", "var(--cpui-surface)"),
+        ("border", "1px solid var(--cpui-border)"),
+        ("border-radius", "var(--radius-md)"),
+        ("padding", "8px 12px"),
+        ("color", "var(--cpui-foreground)"),
+        ("font-size", "12px"),
+    ),
+    (TOOL + " .tool-timing-surface + .tool-outcome-badge", ()): (
+        ("margin-left", "0"),
+    ),
+}
+ALLOWED_VARS = frozenset(("--font-mono", "--radius-sm", "--radius-md", "--radius-full"))
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def legacy_errors(app_css: str, replica_css: str) -> list[str]:
+    errors: list[str] = []
+    for name, css in (("app.css", app_css), ("replica.css", replica_css)):
+        for rule in parse_legacy_rules(css):
+            for token in LEGACY_CLASSES:
+                if token in LEGACY_ALLOWED:
+                    continue
+                if selector_mentions_class(rule.selector, token):
+                    errors.append(f"{name} 残留旧级联：{rule.selector}")
+    return errors
 
 def expect(condition: bool, message: str) -> int:
     if not condition:
@@ -139,10 +215,43 @@ def style_errors(style: str) -> list[str]:
         errors.append("缺少 reduced-motion")
     if not re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms", cleaned):
         errors.append("缺少 0.01ms")
+    for _, body, _ in parsed:
+        for declaration in body.split(";"):
+            if ":" not in declaration:
+                continue
+            value = declaration.split(":", 1)[1]
+            for variable in re.findall(r"var\(\s*(--[A-Za-z0-9_-]+)", value):
+                if variable.startswith("--cpui-") or variable in ALLOWED_VARS:
+                    continue
+                errors.append(f"未登记变量：{variable}")
     return errors
 
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
+
+
+def declaration_errors(style: str) -> list[str]:
+    parsed = parse_rules(style)
+    errors: list[str] = []
+    for (selector, contexts), expected in REQUIRED_DECLARATIONS.items():
+        matching = [
+            (body, rule_contexts)
+            for prelude, body, rule_contexts in parsed
+            if prelude == selector and rule_contexts == contexts
+        ]
+        if len(matching) != 1:
+            errors.append(f"声明快照缺失或重复：{selector}")
+            continue
+        body, _ = matching[0]
+        actual: list[tuple[str, str]] = []
+        for chunk in body.split(";"):
+            if ":" not in chunk:
+                continue
+            name, value = chunk.split(":", 1)
+            actual.append((name.strip().lower(), " ".join(value.split())))
+        if len(actual) != len(expected) or set(actual) != set(expected):
+            errors.append(f"声明漂移：{selector}")
+    return errors
 
 def marker_block(component: str, marker: str) -> str:
     start = component.find(marker)
@@ -155,17 +264,29 @@ def marker_block(component: str, marker: str) -> str:
 
 def main() -> int:
     try:
-        component, style, legacy, docs = read(COMPONENT), read(STYLE), read(LEGACY), read(DOCS)
+        component = read(COMPONENT)
+        style = read(STYLE)
+        app_css = read(APP)
+        replica_css = read(REPLICA)
+        docs = read(DOCS)
+        manifest = read(MANIFEST)
         structures = 0
         structures += expect(component.count('import "../styles/chat-blocks.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('className="thinking-block thinking-block-surface"') == 1, "思考块 marker 必须唯一")
         structures += expect(component.count('className="tool-block tool-result-surface tool-block-surface"') == 1, "工具块 marker 必须唯一")
-        structures += expect(not re.search(r"(?m)^\s*\.tool-source-reference(?:\s|[.{:#\[])", legacy), "replica.css 残留工具来源引用旧规则")
+        structures += expect(not re.search(r"(?m)^\s*\.tool-source-reference(?:\s|[.{:#\[])", replica_css), "replica.css 残留工具来源引用旧规则")
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 15, f"视觉规则过少：{len(parsed)}")
         structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-warning", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
+        structures += expect(not legacy_errors(app_css, replica_css), "旧级联回流")
+        structures += expect(not declaration_errors(style), "scoped 声明快照漂移")
+        structures += expect(bool(declaration_errors(style.replace("margin-left: 0;", "margin-left: auto;", 1))), "tool-timing 桥接 mutation 未拒绝")
+        structures += expect(
+            f"Verify ChatBlocks visual contract  scripts/{SCRIPT}" in manifest,
+            "manifest 未接线 ChatBlocks 守卫",
+        )
         thinking_block = marker_block(component, 'className="thinking-block thinking-block-surface"')
         tool_block = marker_block(component, 'className="tool-block tool-result-surface tool-block-surface"')
         behaviors = 0
@@ -174,12 +295,40 @@ def main() -> int:
         behaviors += expect(not runtime_errors(thinking_block), "思考块新增危险 runtime")
         behaviors += expect(not runtime_errors(tool_block), "工具块新增危险 runtime")
         behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", component), "新增危险 DOM")
-        behaviors += expect("check_chat_blocks_visual.py" in docs, "技术参考缺少 ChatBlocks guard")
+        behaviors += expect(SCRIPT in docs, "技术参考缺少 ChatBlocks guard")
+        legacy_mutations = (
+            ("app.css", "\n.thinking-block { padding: 0; }", True, "app.css thinking 旧规则回流"),
+            ("app.css", "\n.tool-block { padding: 8px 12px; }", True, "app.css tool 旧规则回流"),
+            ("app.css", "\n.tool-outcome-badge { margin-left: auto; }", True, "app.css 徽标旧规则回流"),
+            ("replica.css", "\n.thinking-content { padding: 10px 0 0; }", True, "replica.css thinking 旧规则回流"),
+            ("replica.css", "\n.thinking-summary:hover { color: var(--cpui-foreground); }", True, "replica.css hover 回流"),
+            ("replica.css", '\n[class~="tool-code-preview"] { padding: 6px; }', True, "属性 selector 回流"),
+            ("replica.css", "\n:where(.tool-block) { padding: 8px 12px; }", True, ":where 回流"),
+            ("app.css", "\n.tool-block-extra { padding: 8px 12px; }", False, "相似 class 不误报"),
+            ("app.css", "\n.thinking-block-extra { padding: 0; }", False, "相似 thinking class 不误报"),
+        )
+        for name, addition, should_reject, label in legacy_mutations:
+            mutated_app = app_css + addition if name == "app.css" else app_css
+            mutated_replica = replica_css + addition if name == "replica.css" else replica_css
+            rejected = bool(legacy_errors(mutated_app, mutated_replica))
+            behaviors += expect(rejected == should_reject, f"旧级联 mutation 结果不符：{label}")
+        style_mutations = (
+            ("\n.thinking-block-surface { background: var(--cpui-surface); }", "thinking 背景漂移"),
+            ("\n.tool-block-surface { border-color: var(--cpui-border); }", "tool 边框漂移"),
+            ("\n.tool-block-surface .tool-timing-surface + .tool-outcome-badge { margin-left: auto; }", "tool-timing 桥接漂移"),
+            ("\n.tool-block-surface .tool-outcome-badge { color: #fff; }", "硬编码颜色"),
+            ("\n.tool-block-surface .tool-outcome-badge { color: var(--text-main); }", "旧变量"),
+        )
+        for mutation, label in style_mutations:
+            mutated = style + mutation
+            rejected = bool(style_errors(mutated) or declaration_errors(mutated))
+            behaviors += expect(rejected, f"scoped mutation 未拒绝：{label}")
         for mutation, label in ((f"{THINKING}, body {{ color: var(--cpui-muted); }}", "逗号外部 selector"), (f"{TOOL}-evil {{ color: var(--cpui-muted); }}", "前缀绕过"), (f"@media (max-width: 640px) {{ body {{ color: var(--cpui-muted); }} }}", "media 越界"), (f"{TOOL} * {{ color: var(--cpui-muted); }}", "通配后代"), (f"{TOOL} {{ transition: all 0s ease; }}", "transition shorthand"), (f"{THINKING} {{ animation: spin 0ms linear; }}", "animation shorthand"), (f"{TOOL} {{ color: var(--cpui-muted) !IMPORTANT; }}", "important"), (f"{TOOL} {{ background: URL(https://example.test/a); }}", "URL"), (f"{TOOL} {{ color: RGB(0,0,0); }}", "RGB"), (f"{TOOL} {{ color: reD; }}", "named color")):
             behaviors += expect(bool(style_errors(mutation)), f"mutation 未拒绝：{label}")
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(mutation)), f"runtime mutation 未拒绝：{label}")
         behaviors += expect(bool(runtime_errors(thinking_block + " fetch(\"x\")")), "runtime mutation matrix 缺失")
+        require_documented_counts(docs, str(DOCS), SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:
         print(f"ChatBlocks visual 检查失败：{error}", file=sys.stderr)
         return 1
