@@ -1,4 +1,6 @@
-## 0.2.0-rc.1624 - 2026-12-28
+## 0.2.0-rc.1625 - 2026-12-28
+
+- 抽取消息操作工具栏展示组件（沿 [Issue #5456](https://github.com/can4hou6joeng4/boss-harness/issues/5456)）：新增纯展示 `MessageActionToolbar`，`ConversationArea` 继续持有剪贴板、反馈、重试、草稿、消息状态与焦点回调；保留按钮、ARIA、live region、disabled、重试与反馈契约。守卫通过 10 项结构 / 42 项行为，未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取键盘快捷键列表展示组件（沿 [Issue #5455](https://github.com/can4hou6joeng4/boss-harness/issues/5455)）：新增纯展示 `KeyboardShortcutList`，`KeyboardShortcutsModal` 继续持有打开/关闭状态、平台读取、Modal 生命周期和平台说明；保留三组快捷键、稳定 key、`shortcutKeyLabel`、`kbd` 与对话框无障碍契约。守卫通过 30 项结构 / 27 项行为，未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
