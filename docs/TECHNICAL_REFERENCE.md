@@ -1823,7 +1823,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_keyboard_shortcuts_visual.py`
 
-`scripts/check_keyboard_shortcuts_visual.py` 核对键盘快捷键弹窗的 CPUI scoped surface：保留 `ModalSurface` 标题 / 关闭语义、`isOpen` 早退、三组快捷键数据与稳定 key、平台映射、`shortcutKeyLabel` 渲染、macOS 与非 macOS 修饰键说明和运行中任务提示；样式限定 `.keyboard-shortcuts-surface` 的精确 selector 集合，使用 CPUI surface、border、foreground、muted、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本换行、滚动和 reduced-motion `0.01ms`，并确认 `replica.css` 不再保留旧快捷键选择器。守卫拒绝越界或重复 selector、逗号分组、未登记 at-rule、危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、`!important`、旧变量、无效动效和敏感字段进入 ARIA/title/data 属性，并执行组件与样式 mutation matrix。共 30 项结构、26 项行为。
+`scripts/check_keyboard_shortcuts_visual.py` 核对键盘快捷键弹窗的 CPUI scoped surface：保留 `ModalSurface` 标题 / 关闭语义、`isOpen` 早退、三组快捷键数据与稳定 key、平台映射、`shortcutKeyLabel` 渲染、macOS 与非 macOS 修饰键说明和运行中任务提示；快捷键列表展示由纯展示组件 `KeyboardShortcutList.tsx` 承接，父层继续持有 Modal 生命周期、平台读取和说明文案；样式限定 `.keyboard-shortcuts-surface` 的精确 selector 集合，使用 CPUI surface、border、foreground、muted、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本换行、滚动和 reduced-motion `0.01ms`，并确认 `replica.css` 不再保留旧快捷键选择器。守卫拒绝越界或重复 selector、逗号分组、未登记 at-rule、危险 runtime、外部资源、硬编码颜色、CSS 转义、`content/attr`、`!important`、旧变量、无效动效和敏感字段进入 ARIA/title/data 属性，并执行父子组件与样式 mutation matrix。共 30 项结构、27 项行为。
 
 ### `check_revert_confirm_visual.py`
 

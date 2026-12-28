@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
 
 COMPONENT = "apps/desktop/src/renderer/src/components/KeyboardShortcutsModal.tsx"
+LIST_COMPONENT = "apps/desktop/src/renderer/src/components/KeyboardShortcutList.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/keyboard-shortcuts.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -322,10 +323,10 @@ def component_problems(component: str) -> list[str]:
     problems: list[str] = []
     fragments = (
         'import { currentCommandPlatform } from "../data/shortcuts";',
-        'import { shortcutKeyLabel } from "../data/shortcutLabels";',
         'import { ModalSurface } from "./ModalSurface";',
+        'import { KeyboardShortcutList, type KeyboardShortcutGroup } from "./KeyboardShortcutList";',
         'import "../styles/keyboard-shortcuts.css";',
-        'const GROUPS: Array<{ title: string; shortcuts: Array<[keys: string, description: string]> }> = [',
+        'const GROUPS: KeyboardShortcutGroup[] = [',
         '{ title: "工作区", shortcuts: [',
         '{ title: "输入", shortcuts: [',
         '{ title: "项目扩展", shortcuts: [',
@@ -334,16 +335,42 @@ def component_problems(component: str) -> list[str]:
         "if (!isOpen) return null;",
         "const platform = currentCommandPlatform();",
         '<ModalSurface title="键盘快捷键" onClose={onClose} className="shortcuts-dialog keyboard-shortcuts-surface">',
-        '<div className="shortcuts-content">{GROUPS.map(group => <section key={group.title}><h3>{group.title}</h3>',
-        '{group.shortcuts.map(([keys, description]) => <div className="shortcut-row" key={keys}><span>{description}</span><kbd>{shortcutKeyLabel(keys, platform)}</kbd></div>)}',
-        '<p className="dialog-note">{platform === "mac" ? "macOS 使用 ⌘ 作为主修饰键；Ctrl 组合保留给输入框文本编辑。" : "Windows / Linux 使用 Ctrl 作为主修饰键，Alt 与 Shift 分别对应 macOS 的 ⌥ 与 ⇧。"}{FOOTER}</p></div>',
+        '<KeyboardShortcutList groups={GROUPS} platform={platform} /><p className="dialog-note">{platform === "mac" ? "macOS 使用 ⌘ 作为主修饰键；Ctrl 组合保留给输入框文本编辑。" : "Windows / Linux 使用 Ctrl 作为主修饰键，Alt 与 Shift 分别对应 macOS 的 ⌥ 与 ⇧。"}{FOOTER}</p>',
         "</ModalSurface>;",
     )
     for fragment in fragments:
         if component.count(fragment) != 1:
             problems.append(f"组件契约片段缺失或重复：{fragment[:64]}")
+    for pattern, category in RUNTIME_PATTERNS:
+        if pattern.search(component):
+            problems.append(f"组件出现未登记 runtime 能力：{category}")
+    attribute = re.compile(
+        r"\b(?:aria-label|aria-describedby|aria-labelledby|title|data-[\w-]+)\s*=\s*(?:\{([^}]*)\}|\"([^\"]*)\"|'([^']*)')"
+    )
+    for expression, quoted_double, quoted_single in attribute.findall(component):
+        value = expression or quoted_double or quoted_single
+        if any(re.search(rf"\b{re.escape(field)}\b", value) for field in SENSITIVE_FIELDS):
+            problems.append("敏感字段不得进入 ARIA/title/data 属性")
+    return problems
+
+
+def shortcut_list_problems(component: str, data_source: str | None = None) -> list[str]:
+    problems: list[str] = []
+    fragments = (
+        'import { shortcutKeyLabel } from "../data/shortcutLabels";',
+        'import type { CommandPlatform } from "../data/shortcuts";',
+        'export type KeyboardShortcutGroup = {',
+        'export interface KeyboardShortcutListProps {',
+        'export function KeyboardShortcutList({ groups, platform }: KeyboardShortcutListProps) {',
+        '<div className="shortcuts-content">{groups.map(group => <section key={group.title}><h3>{group.title}</h3>',
+        '{group.shortcuts.map(([keys, description]) => <div className="shortcut-row" key={keys}><span>{description}</span><kbd>{shortcutKeyLabel(keys, platform)}</kbd></div>)}',
+    )
+    for fragment in fragments:
+        if component.count(fragment) != 1:
+            problems.append(f"列表契约片段缺失或重复：{fragment[:64]}")
+    searchable = data_source if data_source is not None else component
     for shortcut in EXPECTED_SHORTCUTS:
-        if shortcut not in component:
+        if shortcut not in searchable:
             problems.append(f"快捷键数据缺失：{shortcut}")
     for pattern, category in RUNTIME_PATTERNS:
         if pattern.search(component):
@@ -374,6 +401,7 @@ def rejected_style(style: str, expected: str) -> None:
 
 def check() -> tuple[int, int]:
     component = read(COMPONENT)
+    list_component = read(LIST_COMPONENT)
     style = read(STYLE)
     replica = read(REPLICA)
     docs = read(DOCS)
@@ -381,8 +409,9 @@ def check() -> tuple[int, int]:
     behavior = 0
 
     clean_component = component_problems(component)
-    if clean_component:
-        raise ValueError("；".join(clean_component))
+    clean_list = shortcut_list_problems(list_component, component + "\n" + list_component)
+    if clean_component or clean_list:
+        raise ValueError("；".join(clean_component + clean_list))
     structure += 1
     clean_replica = replica_problems(replica)
     if clean_replica:
@@ -412,14 +441,15 @@ def check() -> tuple[int, int]:
     mutations = (
         (component.replace("keyboard-shortcuts-surface", "keyboard-shortcuts-outside", 1), component_problems, "组件契约片段"),
         (component.replace("onClose={onClose}", "onClose={() => {}}", 1), component_problems, "组件契约片段"),
-        (component.replace("key={keys}", "key={description}", 1), component_problems, "组件契约片段"),
-        (component.replace("shortcutKeyLabel(keys, platform)", "keys", 1), component_problems, "组件契约片段"),
+        (component.replace("<KeyboardShortcutList groups={GROUPS} platform={platform} />", "<div />", 1), component_problems, "组件契约片段"),
         (component.replace("if (!isOpen) return null;", "", 1), component_problems, "组件契约片段"),
-        (component + '\nfetch("/api");', component_problems, "runtime 能力：network"),
-        (component + "\nwindow.boss.request('x');", component_problems, "runtime 能力：IPC/RPC"),
-        (component + '\nlocalStorage.setItem("x", "y");', component_problems, "runtime 能力：storage"),
-        (component + "\nsetTimeout(() => {}, 1);", component_problems, "runtime 能力：timer"),
-        (component + '\naria-label={threadId}', component_problems, "敏感字段"),
+        (list_component.replace("key={keys}", "key={description}", 1), shortcut_list_problems, "列表契约片段"),
+        (list_component.replace("shortcutKeyLabel(keys, platform)", "keys", 1), shortcut_list_problems, "列表契约片段"),
+        (list_component + '\nfetch("/api");', shortcut_list_problems, "runtime 能力：network"),
+        (list_component + "\nwindow.boss.request('x');", shortcut_list_problems, "runtime 能力：IPC/RPC"),
+        (list_component + '\nlocalStorage.setItem("x", "y");', shortcut_list_problems, "runtime 能力：storage"),
+        (list_component + "\nsetTimeout(() => {}, 1);", shortcut_list_problems, "runtime 能力：timer"),
+        (list_component + '\naria-label={threadId}', shortcut_list_problems, "敏感字段"),
     )
     for source, validator, expected in mutations:
         if not any(expected in problem for problem in validator(source)):
