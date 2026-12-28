@@ -1779,7 +1779,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_diff_card_visual.py`
 
-`scripts/check_diff_card_visual.py` 核对会话内 DiffCard 的 CPUI scoped 视觉作用域：保留 `role="region"` 与中文无障碍名称、文件和增删统计格式、初始与展开文件列表、展开/收起文案、Tooltip、查看变更与撤销按钮回调及展开状态的 `aria-expanded` / `aria-controls` 关联；样式限定 `.codex-diff-card-surface`，使用 CPUI surface、foreground、muted、success、danger、border、focus 与 motion 令牌，覆盖窄窗换行和 reduced-motion 近零时长。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝逗号/前缀/media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 及 `none` / `0s` / `0ms` 动效，并包含 CSS/runtime mutation matrix。共 6 项结构、44 项行为。
+`scripts/check_diff_card_visual.py` 核对会话内 DiffCard 的 CPUI scoped 视觉作用域：保留 `role="region"` 与中文无障碍名称、文件和增删统计格式、初始与展开文件列表、展开/收起文案、Tooltip、查看变更与撤销按钮回调及展开状态的 `aria-expanded` / `aria-controls` 关联；纯展示文件列表由 `DiffCardFileList.tsx` 承接，父层继续持有展开状态、`useId`、按钮与回调接线；样式限定 `.codex-diff-card-surface`，使用 CPUI surface、foreground、muted、success、danger、border、focus 与 motion 令牌，覆盖窄窗换行和 reduced-motion 近零时长。守卫按完整 CSS 区块解析并精确校验 selector 与媒体查询，拒绝逗号/前缀/media 越界、通配和宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 及 `none` / `0s` / `0ms` 动效，并包含 CSS/runtime mutation matrix。共 6 项结构、45 项行为。
 
 ### `check_diff_card_dead_selector.py`
 
