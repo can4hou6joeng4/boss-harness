@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = "apps/desktop/src/renderer/src/data/modelCatalog.ts"
 SHARED = "packages/shared/src/index.ts"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
+MODEL_CONTROL = "apps/desktop/src/renderer/src/shell/ComposerModelControl.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
 CATALOG_FRAGMENTS = (
@@ -317,7 +318,9 @@ def _check_documentation() -> int:
 
 def check_model_catalog() -> tuple[int, int]:
     structure = _expect(CATALOG_FRAGMENTS, _read(CATALOG), CATALOG)
-    structure += _expect(COMPOSER_FRAGMENTS, _read(COMPOSER), COMPOSER)
+    composer = _read(COMPOSER)
+    model_control = _read(MODEL_CONTROL)
+    structure += _expect(COMPOSER_FRAGMENTS, model_control, MODEL_CONTROL)
     catalog = _read(CATALOG)
     if "value.length" in catalog:
         raise ValueError(f"{CATALOG} 仍按 UTF-16 码元校验文本长度")
