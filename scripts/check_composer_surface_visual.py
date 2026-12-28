@@ -463,12 +463,15 @@ def check_behavior(component: str, style: str) -> int:
 
 def main() -> int:
     try:
-        component = without_ts_comments(read(COMPONENT)); style = read(STYLE); docs = read(DOCS)
+        component = without_ts_comments(read(COMPONENT))
+        model_control = without_ts_comments(read("apps/desktop/src/renderer/src/shell/ComposerModelControl.tsx"))
+        component_source = component + "\n" + model_control
+        style = read(STYLE); docs = read(DOCS)
         replica = read(REPLICA); app = read(APP); menus = read(MENUS) if (ROOT / MENUS).exists() else ""
         migration_errors = migration_problems(style, replica, menus, app)
         if migration_errors:
             raise ValueError("Composer 辅助区旧级联迁移失败：" + "；".join(migration_errors))
-        structure = check_structure(component, style); behavior = check_behavior(component, style)
+        structure = check_structure(component_source, style); behavior = check_behavior(component_source, style)
         structure += len(MIGRATED_DECLARATIONS) + len(NOTICE_DECLARATIONS)
         migration_mutations = (
             (style.replace("background: var(--cpui-surface);", "", 1), replica, menus, app),

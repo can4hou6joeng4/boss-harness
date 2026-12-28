@@ -1695,7 +1695,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_surface_visual.py`
 
-`scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。核心几何声明（根容器、textarea、controls、队列、权限 / 模型、发送 / 停止）必须完整存在于 scoped 样式，`replica.css` 仅保留兼容基座。反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式、runtime 和跨文件旧级联迁移 mutation matrix 固化边界；同时要求附件列表/卡片、已选技能标签与 Composer notice / notice-actions 的几何、排版、按钮、禁用和焦点声明均留在 scoped 样式，且 `app.css` 与 `replica.css` 不得回流 notice 旧级联（含类型/复合类前缀与非十六进制转义）。共 85 项结构、65 项行为。
+`scripts/check_composer_surface_visual.py` 核对主输入区的 CPUI 作用域样式与既有发送、停止和焦点契约：保留根 `composer-surface` 与新增作用域 class、首页与拖拽动态 class、`data-composer-stop` 停止回执、`data-queue-restore-confirm` 确认标记、状态与告警播报、发送与停止焦点结算；样式限定 `.composer-cpui-surface`，使用 CPUI surface、border、focus、motion 令牌并覆盖 640px 窄窗和减少动效。核心几何声明（根容器、textarea、controls、队列、权限 / 模型、发送 / 停止）必须完整存在于 scoped 样式，`replica.css` 仅保留兼容基座。守卫同时读取 `Composer.tsx` 与 `ComposerModelControl.tsx`，反向检查拒绝危险 DOM、外部资源、硬编码颜色、`!important`、`transition: none`、IPC/RPC/网络调用与把草稿或附件写入新属性，并通过 selector、颜色、样式、runtime 和跨文件旧级联迁移 mutation matrix 固化边界；同时要求附件列表/卡片、已选技能标签与 Composer notice / notice-actions 的几何、排版、按钮、禁用和焦点声明均留在 scoped 样式，且 `app.css` 与 `replica.css` 不得回流 notice 旧级联（含类型/复合类前缀与非十六进制转义）。共 85 项结构、65 项行为。
 
 ### `check_popover_visual.py`
 
@@ -1703,7 +1703,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_menu_visual.py`
 
-`scripts/check_composer_menu_visual.py` 核对 Composer 五个 portal 菜单的 CPUI scoped 视觉作用域：保留技能、附件 / 上下文、执行权限、任务模式与模型菜单的 Popover portal、菜单角色、搜索自动聚焦、IME 保护、方向键导航、radio / checkbox 选中态、模型 monogram、权限与模式禁用条件及焦点回退。样式限定 `.composer-cpui-menu` 及明确后代，使用 CPUI surface、foreground、muted、border、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；守卫拒绝旧主题变量、越界 selector、硬编码颜色、外部资源、危险 runtime、`position` / `z-index` / `content`、`!important` 与无效动效，并执行 CSS 与行为 mutation matrix。共 18 项结构、15 项行为。
+`scripts/check_composer_menu_visual.py` 核对 Composer 五个 portal 菜单的 CPUI scoped 视觉作用域：保留技能、附件 / 上下文、执行权限、任务模式与模型菜单的 Popover portal、菜单角色、搜索自动聚焦、IME 保护、方向键导航、radio / checkbox 选中态、模型 monogram、权限与模式禁用条件及焦点回退。模型菜单的搜索、会话级切换锁、推理档位和模型设置入口位于 `ComposerModelControl.tsx`，父组件只保留受控开关与焦点回调；守卫跨文件核对五个 marker、ARIA、键盘和 runtime 边界。样式限定 `.composer-cpui-menu` 及明确后代，使用 CPUI surface、foreground、muted、border、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；守卫拒绝旧主题变量、越界 selector、硬编码颜色、外部资源、危险 runtime、`position` / `z-index` / `content`、`!important` 与无效动效，并执行 CSS 与行为 mutation matrix。共 18 项结构、15 项行为。
 
 ### `check_sidechat_visual.py`
 

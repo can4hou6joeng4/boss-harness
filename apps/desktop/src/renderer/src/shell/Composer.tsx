@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useId, forwardRef } from "react";
-import { IconPlus, IconSend, IconStop, IconShield, IconChevronDown, IconCheck, IconClose, IconFolder, IconSparkles, IconBranch, IconChat, IconLock } from "../components/Icons";
+import { IconPlus, IconSend, IconStop, IconShield, IconChevronDown, IconCheck, IconClose, IconFolder, IconSparkles, IconSearch, IconBranch, IconChat, IconLock } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { SlashCommandList, filterSlashCommands, slashMenuVisible, type SlashCommandItem } from "../components/SlashCommandList";
 import { type ConversationMode } from "../data/mockData";

@@ -1,4 +1,6 @@
-## 0.2.0-rc.1612 - 2026-12-28
+## 0.2.0-rc.1613 - 2026-12-28
+
+- 抽离 Composer 模型选择控件（沿 [Issue #5438](https://github.com/can4hou6joeng4/boss-harness/issues/5438)）：新增无额外 DOM wrapper 的 ComposerModelControl，承接模型搜索、会话级切换锁、推理档位和模型设置入口；Composer 保留输入、队列、附件、技能、权限/模式、发送/停止及焦点边界。跨文件菜单守卫继续锁定 ARIA、IME、方向键、焦点回退、Popover marker，并拒绝 runtime / IPC / 网络 / 存储能力回流；未改协议、preload、IPC、模型语义或 CSS。守卫为 Composer menu 18 项结构 / 15 项行为、Composer surface 85 项结构 / 65 项行为；候选号不代表已发布。
 
 - 加固最近聊天与项目侧栏 runtime mutation 定位（沿 [Issue #5362](https://github.com/can4hou6joeng4/boss-harness/issues/5362)）：RecentSessions 要求 `recents` / `library` 组件片段边界标记各唯一且顺序正确；ProjectSidebar 要求实际组件导出标记唯一，并将 runtime mutation 检查限定在组件片段。生产 UI、ARIA、焦点、样式与运行时行为不变。专项守卫为 RecentSessions 23 项结构 / 66 项行为、ProjectSidebar 8 项结构 / 57 项行为；候选号不代表已发布。
 
