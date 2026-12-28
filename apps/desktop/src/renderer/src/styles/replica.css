@@ -139,14 +139,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 ::highlight(search-hit) { background-color: var(--highlight-search-hit); color: inherit; }
 .messages-container { padding: 45px 35px 14px; min-height: 0; scroll-behavior: smooth; overflow-anchor: auto; }
 .messages-inner { gap: 28px; padding-bottom: 10px; }
-.msg-row-user { margin: 6px 0 10px; scroll-margin-top: 20px; }
-.user-bubble { border-radius: 22px; padding: 11px 16px; font-size: calc(var(--ui-font-size,13px) + 1px); max-width: 84%; line-height: 1.65; user-select: text; white-space: pre-wrap; }
-.user-skill-chips { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; max-width: 84%; margin-top: 4px; }
-.user-skill-chips-label { font-size: 10px; }
-.user-skill-chip { border: 1px solid; border-radius: 999px; padding: 1px 7px; background: transparent; font-size: 10px; line-height: 1.5; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-button.user-skill-chip { cursor: pointer; }
-.user-msg-footer { opacity: 0; gap: 4px; min-height: 16px; }
-.msg-row-user:hover .user-msg-footer, .msg-row-user:focus-within .user-msg-footer { opacity: 1; }
 .msg-row-agent { gap: 13px; font-size: calc(var(--ui-font-size,13px) + 1px); user-select: text; }
 .msg-action-toolbar { gap: 2px; margin-top: -4px; }
 .msg-action-btn { width: 27px; height: 27px; border-radius: 7px; }
@@ -229,7 +221,7 @@ button.user-skill-chip { cursor: pointer; }
 @media (max-width:1399px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 280px; padding-left: 30px; } }
 @media (max-width:1199px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 30px; } }
 @media (max-width:899px) { :root { --sidebar-width: 230px; --rail-width: 46px; } .titlebar-navigation { width: auto; } .composer-model { max-width: 135px; } }
-@media (max-width:699px) { .project-sidebar { position: absolute; left: var(--rail-width); top: var(--height-titlebar); bottom: 4px; z-index: 50; width: 235px; box-shadow: 12px 0 28px #0003; border-radius: 14px 0 0 14px; } .titlebar-thread { margin-left: 0; font-size: 12px; } .titlebar-window-controls { flex-basis: 58px; } .titlebar-navigation { gap: 0; } .titlebar-right { gap: 0; } .titlebar { padding: 0 6px 0 12px; gap: 4px; } .titlebar-navigation>button:first-child,.titlebar-navigation>button:nth-child(2) { display: none; } .composer-model { max-width: 100px; font-size: 10px; } .composer-control-right { gap: 0; } .permission-button { font-size: 10px; gap: 3px; } .with-summary .messages-container,.messages-container { padding: 45px 20px 10px; } .with-summary .thread-composer-wrapper,.thread-composer-wrapper { padding: 12px 14px; } .user-bubble { max-width: 94%; } }
+@media (max-width:699px) { .project-sidebar { position: absolute; left: var(--rail-width); top: var(--height-titlebar); bottom: 4px; z-index: 50; width: 235px; box-shadow: 12px 0 28px #0003; border-radius: 14px 0 0 14px; } .titlebar-thread { margin-left: 0; font-size: 12px; } .titlebar-window-controls { flex-basis: 58px; } .titlebar-navigation { gap: 0; } .titlebar-right { gap: 0; } .titlebar { padding: 0 6px 0 12px; gap: 4px; } .titlebar-navigation>button:first-child,.titlebar-navigation>button:nth-child(2) { display: none; } .composer-model { max-width: 100px; font-size: 10px; } .composer-control-right { gap: 0; } .permission-button { font-size: 10px; gap: 3px; } .with-summary .messages-container,.messages-container { padding: 45px 20px 10px; } .with-summary .thread-composer-wrapper,.thread-composer-wrapper { padding: 12px 14px; } }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
 /* Shared dialogs and feedback, including existing Harness extension surfaces. */

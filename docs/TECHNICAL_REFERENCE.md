@@ -1730,7 +1730,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 `scripts/check_tool_timing_visual.py` 核对工具耗时摘要的 CPUI scoped 视觉作用域：保留 `ToolTiming` 的本机时间 hook、完成耗时优先级、运行中与空文案状态，以及既有 `.tool-timing` 行为 class；样式限定 `.tool-timing-surface` 与明确相邻结果徽标 selector，使用 CPUI muted 与 motion 令牌，覆盖 640px 长文本换行和 reduced-motion。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、`!important`、无效动效与 `app.css` 旧规则残留，并执行样式 mutation matrix。
 ### `check_user_bubble_visual.py`
 
-`scripts/check_user_bubble_visual.py` 核对用户消息气泡行的 CPUI scoped 视觉作用域：只为既有消息行增加 `user-message-surface`，保留消息 DOM id、查找命中与焦点闪现状态、本回合技能标签（含 `role="group"` 与动态 `aria-label`）及检查回调、上下文编辑徽标、编辑消息、编辑后续上下文、分支与回溯入口；样式只限定在该行的气泡、技能 chip、上下文徽标和操作按钮，保留正文可选中语义，使用 CPUI accent、background、foreground、muted、border、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫逐花括号解析 selector，拒绝逗号/前缀/media 越界、通配与宽泛元素、危险 runtime、外部资源、硬编码颜色、`!important` 和零时长动效；同时检查 `app.css` / `replica.css` 不回流已接管的用户气泡、技能 chip 与操作按钮主题属性，并包含 CSS/runtime/skill-group mutation matrix。共 10 项结构、54 项行为。
+`scripts/check_user_bubble_visual.py` 核对用户消息气泡行的 CPUI scoped 视觉作用域：只为既有消息行增加 `user-message-surface`，保留消息 DOM id、查找命中与焦点闪现状态、本回合技能标签（含 `role="group"` 与动态 `aria-label`）及检查回调、上下文编辑徽标、编辑消息、编辑后续上下文、分支与回溯入口；将行布局、气泡几何、技能 chip、footer hover / focus-within 显隐、操作按钮与 699px / 640px 窄窗迁入 `.user-message-surface`，保留 `settings.css` 字号偏好与 compact density 覆盖、正文可选中语义，使用 CPUI accent、background、foreground、muted、border、danger、focus 与 motion 令牌。守卫锁定 scoped selector / media / 声明快照与变量白名单，拒绝未登记变量、逗号/前缀/media 越界、嵌套媒体查询、属性与转义 selector、通配、危险 runtime、外部资源、硬编码颜色、`!important` 和零时长动效；同时扫描 `app.css` / `replica.css` 拒绝 7 类用户气泡旧级联（含几何、699px、hover/focus、复合与转义 selector）回流，并包含 scoped、legacy、runtime 与 skill-group mutation matrix。共 15 项结构、80 项行为。
 
 ### `check_agent_message_visual.py`
 

@@ -1,3 +1,7 @@
+## 0.2.0-rc.1602 - 2026-12-28
+
+- 用户消息气泡旧级联清理与 scoped 几何补齐（沿 [Issue #5417](https://github.com/can4hou6joeng4/boss-harness/issues/5417)）：将 `.user-message-surface` 行布局、气泡最大宽度 / 内边距 / 圆角 / 字号 / 行高、技能 chips 与 label / chip、footer 的 `opacity: 0` + hover / focus-within 显隐、操作按钮几何迁入 `user-bubble.css`；保留 `settings.css` 字号偏好与 compact density 覆盖，新增 699px 气泡回退并保留 640px 气泡与技能组回退。删除 `app.css` 用户气泡注释与 4 条旧规则、`.user-msg-action-btn` 旧几何，以及 `replica.css` 8 条用户气泡旧规则和 699px 行内气泡片段，保留同一媒体查询中的其他布局规则。加固 `check_user_bubble_visual.py`（15/80），新增 scoped 声明快照、媒体查询与变量白名单、7 类旧级联跨文件回流扫描与 mutation matrix。候选号不代表已发布。
+
 ## 0.2.0-rc.1601 - 2026-12-28
 
 - Chat blocks 旧级联清理与 scoped 几何补齐（沿 [Issue #5415](https://github.com/can4hou6joeng4/boss-harness/issues/5415)）：补齐 `.thinking-block-surface`、`.thinking-summary`、`.thinking-content` 的几何声明及 `.tool-block-surface` 的完整边框、圆角与内边距；新增 `.tool-block-surface .tool-timing-surface + .tool-outcome-badge { margin-left: 0; }` 修复徽标级联；删除 `app.css` 8 组旧规则与 `replica.css` 3 条 thinking 旧规则。加固 `check_chat_blocks_visual.py`（12/48），增加旧级联回流扫描、scoped 声明快照与 mutation matrix；保留 DOM、`details` 展开记忆、`reveal` 定位、`ToolTiming` / `ToolResultDetails` 接线与运行时边界。候选号不代表已发布。

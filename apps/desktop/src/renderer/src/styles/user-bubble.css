@@ -1,7 +1,20 @@
+.user-message-surface {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin: 6px 0 10px;
+  scroll-margin-top: 20px;
+}
+
 .user-message-surface .user-bubble {
+  max-width: 84%;
+  padding: 11px 16px;
+  border-radius: 22px;
   background: color-mix(in srgb, var(--cpui-accent) 10%, var(--cpui-background));
   border: 1px solid color-mix(in srgb, var(--cpui-accent) 22%, var(--cpui-background));
   color: var(--cpui-foreground);
+  font-size: calc(var(--ui-font-size, 13px) + 1px);
+  line-height: 1.65;
   user-select: text;
   white-space: pre-wrap;
 }
@@ -12,13 +25,37 @@
   outline-offset: 3px;
 }
 
+.user-message-surface .user-skill-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 84%;
+  margin-top: 4px;
+}
+
 .user-message-surface .user-skill-chips-label {
+  font-size: 10px;
   color: var(--cpui-muted);
 }
 
 .user-message-surface .user-skill-chip {
-  border-color: var(--cpui-border);
+  border: 1px solid var(--cpui-border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: transparent;
   color: var(--cpui-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-message-surface button.user-skill-chip {
+  cursor: pointer;
 }
 
 .user-message-surface button.user-skill-chip:hover {
@@ -41,7 +78,33 @@
   color: var(--cpui-accent);
 }
 
+.user-message-surface .user-msg-footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  min-height: 16px;
+  font-size: 11px;
+  color: var(--cpui-muted);
+  opacity: 0;
+}
+
+.user-message-surface:hover .user-msg-footer,
+.user-message-surface:focus-within .user-msg-footer {
+  opacity: 1;
+}
+
 .user-message-surface .user-msg-action-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   color: var(--cpui-muted);
   transition: background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
 }
@@ -55,6 +118,12 @@
 .user-message-surface button.user-skill-chip:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 699px) {
+  .user-message-surface .user-bubble {
+    max-width: 94%;
+  }
 }
 
 @media (max-width: 640px) {

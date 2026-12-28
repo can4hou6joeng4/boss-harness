@@ -201,28 +201,6 @@ html, body, #root {
   gap: 18px;
 }
 
-/* 用户气泡（经典圆角右对齐） */
-.msg-row-user {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-.user-bubble {
-  max-width: 75%;
-  padding: 10px 14px;
-  border-radius: var(--radius-xl);
-  font-size: 14px;
-  line-height: 1.55;
-}
-.user-msg-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--text-faint);
-}
-
 /* 智能体消息块 */
 .msg-row-agent {
   display: flex;
@@ -364,19 +342,6 @@ html, body, #root {
   background: transparent;
   color: var(--text-muted);
 }
-.user-msg-action-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-
 /* 会话视图底部的 Composer */
 .thread-composer-wrapper {
   padding: 12px 24px 18px;
