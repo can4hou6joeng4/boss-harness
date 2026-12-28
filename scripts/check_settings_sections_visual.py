@@ -192,7 +192,7 @@ COMPONENT_FRAGMENTS = (
     'onClick={openShortcuts}>查看快捷键</button>',
     '<p className="settings-intro">管理任务结束或需要你参与时的提醒方式。</p>',
     'className="settings-static-value">自动</span></SettingRow>',
-    '<Switch label="审批提示音" checked={preferences.approvalSound}',
+    '<SettingsSwitch label="审批提示音" checked={preferences.approvalSound}',
     'primeApprovalChime(); updatePreference("approvalSound", next);',
     'data-settings-notification-test onClick={() => void sendTestNotification()} disabled={testBusy}',
     '{testBusy ? "正在发送…" : "发送测试通知"}',
@@ -547,7 +547,7 @@ def validate(
         (component.replace('<div className="settings-general-surface">', '<div className="settings-general-surface-evil">', 1), "remove general marker"),
         (component.replace('<div className="settings-notifications-surface">', "<div>", 1), "remove notifications marker"),
         (component.replace('data-settings-notification-test onClick={() => void sendTestNotification()} disabled={testBusy}', 'onClick={() => void sendTestNotification()}', 1), "remove notification test contract"),
-        (component.replace('<Switch label="审批提示音"', '<Switch label="提示音"', 1), "approval sound label mutation"),
+        (component.replace('<SettingsSwitch label="审批提示音"', '<SettingsSwitch label="提示音"', 1), "approval sound label mutation"),
         (component.replace('{testBusy ? "正在发送…" : "发送测试通知"}', '{testBusy ? "发送中" : "发送测试通知"}', 1), "test busy copy mutation"),
     )
     for mutated, label in component_mutations:
