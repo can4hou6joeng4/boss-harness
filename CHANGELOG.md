@@ -1,4 +1,6 @@
-## 0.2.0-rc.1613 - 2026-12-28
+## 0.2.0-rc.1614 - 2026-12-28
+
+- 抽离项目管理弹窗（沿 [Issue #5441](https://github.com/can4hou6joeng4/boss-harness/issues/5441)）：新增受控的 ProjectDialogs 组件承接新建项目、更改项目显示名称和移除本地分组三个弹窗的展示；AppShell 继续负责状态、路由、项目清理、持久化副作用及焦点回退接线。跨文件焦点守卫保持 check_sidebar_dialog_focus.py 15 项结构 / 4 项行为与 check_remove_project_focus.py 51 项结构 / 22 项行为，并通过项目名、ModalSurface 和版本 / 文档检查；未新增 IPC/RPC、网络、存储或危险 DOM 能力。候选号不代表已发布。
 
 - 抽离 Composer 模型选择控件（沿 [Issue #5438](https://github.com/can4hou6joeng4/boss-harness/issues/5438)）：新增无额外 DOM wrapper 的 ComposerModelControl，承接模型搜索、会话级切换锁、推理档位和模型设置入口；Composer 保留输入、队列、附件、技能、权限/模式、发送/停止及焦点边界。跨文件菜单守卫继续锁定 ARIA、IME、方向键、焦点回退、Popover marker，并拒绝 runtime / IPC / 网络 / 存储能力回流；未改协议、preload、IPC、模型语义或 CSS。守卫为 Composer menu 18 项结构 / 15 项行为、Composer surface 85 项结构 / 65 项行为；候选号不代表已发布。
 

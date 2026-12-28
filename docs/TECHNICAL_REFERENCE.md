@@ -1534,9 +1534,13 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_remove_project_focus.py`
 
+本检查的移除项目弹窗展示片段位于 `apps/desktop/src/renderer/src/components/ProjectDialogs.tsx`；`AppShell.tsx` 仅保留状态、副作用与 `returnFocus` 接线。
+
 `scripts/check_remove_project_focus.py` 核对移除本地分组后的焦点回退：确认移除后项目行与打开菜单的触发按钮一起卸载，且删除与弹窗关闭在同一批提交里，`ModalSurface` 清理时触发元素仍连接，交还后随行删除，焦点落到页面根部。`modalFocus.ts` 的 `modalReturnTarget(triggerUsable, fallbackUsable)` 决定交还触发元素、使用回退目标还是不移动焦点，`shouldRepairModalFocus(activeConnected, activeIsBody)` 判断下一帧焦点是否确实丢失，`modalTriggerUsable(triggerPresent, triggerConnected, triggerInInert, triggerIsBody)` 排除 `document.body` 这类不能接收焦点的触发元素；`ModalSurface` 先按共享模态栈重算 inert 再判断可用性，仅在触发元素不可用时解析 `returnFocus` 回退并再次检查连接与 inert；关闭后下一帧只在焦点落到页面根部或断开节点时修复，用户已移到别处时不抢占，修复时重新判定触发元素可用性，遮罩关闭（清理在 mousedown 处理器里同步执行、浏览器默认行为随即抢走焦点）且未传 `returnFocus` 时也能回到触发按钮。「删除聊天」成功路径同样受这层下一帧修复保护。`ProjectSidebar` 接受外层 `mainHeadingRef` 暴露主分组标题，`AppShell` 把该 ref 交给「移除本地分组」弹窗。两份指南另固定一条遮罩说明：点击弹窗外暗色遮罩关闭时，下一帧重新判定触发元素可用性，未设回退目标的弹窗也不会把焦点留在页面根部。结构侧把清理函数从移除监听、按栈重算 inert、选择并聚焦目标到下一帧补回退整段固定为唯一连续片段，任何插入、删除或换序（包括提前 `return` 跳过补焦）都会失配。行为侧除用 Node 直接加载真实模块核对 13 个用例，还括号配对提取真实的 `useLayoutEffect` 清理函数，在桩环境中执行，驱动同批卸载时下一帧确实排入补焦、焦点仍在触发元素或用户已移到别处时不补、没有回退目标时安全退出、遮罩关闭且无回退目标时下一帧重试触发元素、触发元素断开时仍由回退目标接管，共 9 个用例。共 51 项结构、22 项行为。
 
 ### `check_sidebar_dialog_focus.py`
+
+本检查的项目重命名弹窗展示片段位于 `apps/desktop/src/renderer/src/components/ProjectDialogs.tsx`；`AppShell.tsx` 仅保留状态、副作用与 `returnFocus` 接线。
 
 `scripts/check_sidebar_dialog_focus.py` 核对从侧栏菜单打开的对话框关闭后的焦点回退：会话菜单的「重命名」「删除聊天…」与项目菜单的「更改项目显示名称」都会先关闭菜单再打开弹窗。`Popover` 在 selection / escape 关闭路径中先把焦点交回持久锚点按钮（行内 `.session-select` / `.session-overflow` 或项目按钮），因此取消或完成时弹窗捕获的是仍可用的触发元素，`modalReturnTarget` 交还它；确认删除聊天成功时该行与弹窗在同一批提交里卸载，触发元素随之失效，rc.992 的下一帧补焦交给 `returnFocus` 指向的侧栏主分组标题。结构侧固定三个弹窗的 `returnFocus` 接线与 `Popover` 的持久触发按钮回焦四段（锚点内已有焦点优先、仅 selection / escape、目标仍连接且不在 inert 内），并固定 Popover 为触发按钮写入 `aria-controls`、cleanup 时移除——菜单保持打开、弹窗抢走焦点时，`modalTriggerSource` 靠这组属性找回同一个按钮；行为侧复用真实模块核对 4 个可用性组合。共 15 项结构、4 项行为。
 
