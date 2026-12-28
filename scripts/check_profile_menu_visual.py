@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = "apps/desktop/src/renderer/src/shell/NavigationRail.tsx"
+PROFILE_COMPONENT = "apps/desktop/src/renderer/src/components/NavigationRailProfileMenu.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/profile-menu.css"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/navigation-menus.css"
 SCOPE = ".ui-popover.ui-popover-portal.profile-menu.profile-menu-surface[data-popover]"
@@ -390,7 +391,7 @@ def _runtime_diagnostics(source: str) -> list[str]:
     return [category for pattern, category in RUNTIME_PATTERNS if pattern.search(source)]
 
 
-def _profile_parts(component: str) -> tuple[str, str, str]:
+def _profile_parts(component: str, profile: str) -> tuple[str, str, str]:
     trigger_marker = '<button className="rail-avatar"'
     if component.count(trigger_marker) != 1:
         raise ValueError("个人菜单触发器必须且只能有一个")
@@ -403,11 +404,7 @@ def _profile_parts(component: str) -> tuple[str, str, str]:
     if popover_end < 0:
         raise ValueError("个人菜单 Popover 未闭合")
     popover_end += len("</Popover>")
-    return (
-        component[start:popover_start],
-        component[popover_start:popover_end],
-        component[start:popover_end],
-    )
+    return component[start:popover_start], component[popover_start:popover_end], profile
 
 
 def _assert_style_rejected(baseline: str, mutation: str, label: str, expected: str) -> None:
@@ -426,10 +423,10 @@ def _assert_rules_rejected(css: str, label: str, expected: str) -> None:
     raise ValueError(f"selector 变异未被拒绝：{label}")
 
 
-def check_structure(component: str, style: str) -> int:
+def check_structure(component: str, profile: str, style: str) -> int:
     cleaned = _without_comments(style)
     rules = _rules(cleaned)
-    trigger, popover, section = _profile_parts(component)
+    trigger, popover, section = _profile_parts(component, profile)
     base_bodies: dict[str, list[str]] = {}
     for media, selectors, body, _ in rules:
         if media is not None:
@@ -471,12 +468,12 @@ def check_structure(component: str, style: str) -> int:
             "个人菜单触发器开关行为改变",
         ),
         (
-            'profileView === "main"' in popover and 'profileView === "appearance"' in popover,
+            'profileView === "main"' in section and 'profileView === "appearance"' in section,
             "个人菜单主视图或外观分支缺失",
         ),
-        (section.count('setProfileView("main")') == 3, "个人菜单返回主视图入口数量改变"),
-        (section.count('setProfileView("appearance")') == 1, "个人菜单外观视图入口数量改变"),
-        (section.count('setProfileView("help")') == 1, "个人菜单帮助视图入口数量改变"),
+        (section.count('onProfileViewChange("main")') == 2, "个人菜单返回主视图入口数量改变"),
+        (section.count('onProfileViewChange("appearance")') == 1, "个人菜单外观视图入口数量改变"),
+        (section.count('onProfileViewChange("help")') == 1, "个人菜单帮助视图入口数量改变"),
         (
             section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "appearance"}') == 1
             and section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "help"}') == 1,
@@ -485,13 +482,13 @@ def check_structure(component: str, style: str) -> int:
         (section.count("data-menu-keep-open") == 4, "个人菜单视图切换保持打开契约改变"),
         (
             section.count('role="menuitemradio"') == 2
-            and "aria-checked={!props.isDark}" in section
-            and "aria-checked={props.isDark}" in section,
+            and "aria-checked={!isDark}" in section
+            and "aria-checked={isDark}" in section,
             "个人菜单主题单选项语义缺失",
         ),
         (
             trigger.count('aria-haspopup="menu"') == 1
-            and popover.count('aria-haspopup="menu"') == 2,
+            and section.count('aria-haspopup="menu"') == 2,
             "个人菜单 aria-haspopup 契约改变",
         ),
         (
@@ -514,11 +511,11 @@ def check_structure(component: str, style: str) -> int:
             ),
             "个人菜单设置入口回调缺失",
         ),
-        ("onClick={openCustomize}" in section, "个人菜单自定导航栏回调缺失"),
-        (section.count("props.onOpenShortcuts()") == 2, "个人菜单快捷键入口契约改变"),
-        (section.count("props.onToggleTheme()") == 2, "个人菜单主题切换回调契约改变"),
+        ("onClick={onOpenCustomize}" in section, "个人菜单自定导航栏回调缺失"),
+        (section.count("onOpenShortcuts()") == 2, "个人菜单快捷键入口契约改变"),
+        (section.count("onToggleTheme()") == 2, "个人菜单主题切换回调契约改变"),
         (
-            "props.harnessUp" in section and "setHelp(true)" in section,
+            "harnessUp" in section and "onOpenHelp()" in section,
             "个人菜单连接状态或使用说明入口缺失",
         ),
         (not LEGACY_STYLE.exists(), "navigation-menus.css 应已退役"),
@@ -570,10 +567,10 @@ def check_structure(component: str, style: str) -> int:
     return sum(expect(condition, message) for condition, message in checks)
 
 
-def check_behavior(component: str, style: str) -> int:
+def check_behavior(component: str, profile: str, style: str) -> int:
     cleaned = _without_comments(style)
     rules = _rules(cleaned)
-    _, _, section = _profile_parts(component)
+    _, _, section = _profile_parts(component, profile)
     checks = (
         (not _forbidden_style_problems(cleaned), "个人菜单样式包含禁止内容"),
         (not _color_problems(rules), "个人菜单样式使用硬编码颜色"),
@@ -726,7 +723,7 @@ def check_behavior(component: str, style: str) -> int:
         passed += 1
     aria_mutations = (
         (
-            component.replace(
+            profile.replace(
                 'aria-expanded={profileViewAriaState === "appearance"}',
                 'aria-expanded={false}',
                 1,
@@ -734,7 +731,7 @@ def check_behavior(component: str, style: str) -> int:
             "外观入口硬编码 aria-expanded",
         ),
         (
-            component.replace(
+            profile.replace(
                 'aria-expanded={profileViewAriaState === "help"}',
                 'aria-expanded={profileViewAriaState === "appearance"}',
                 1,
@@ -743,7 +740,7 @@ def check_behavior(component: str, style: str) -> int:
         ),
     )
     for mutated, label in aria_mutations:
-        _, _, mutated_section = _profile_parts(mutated)
+        _, _, mutated_section = _profile_parts(component, mutated)
         if (
             mutated_section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "appearance"}') != 1
             or mutated_section.count('aria-haspopup="menu" aria-expanded={profileViewAriaState === "help"}') != 1
@@ -756,10 +753,11 @@ def check_behavior(component: str, style: str) -> int:
 
 def main() -> int:
     try:
-        component = _without_ts_comments(read(COMPONENT))
+        component = _without_ts_comments(read(ROOT / COMPONENT))
+        profile = _without_ts_comments(read(ROOT / PROFILE_COMPONENT))
         style = read(STYLE)
-        structures = check_structure(component, style)
-        behaviors = check_behavior(component, style)
+        structures = check_structure(component, profile, style)
+        behaviors = check_behavior(component, profile, style)
     except (OSError, ValueError) as error:
         print(f"Profile menu visual 检查失败：{error}", file=sys.stderr)
         return 1

@@ -1835,7 +1835,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_profile_menu_visual.py`
 
-`scripts/check_profile_menu_visual.py` 核对 NavigationRail 个人菜单的 CPUI scoped surface：保留头像触发器、个人菜单 Popover、身份摘要、设置 / 快捷键 / 外观 / 自定导航栏 / 帮助 / 关于入口、外观与帮助子视图、主题 `menuitemradio`、快捷键标签和既有回调；装饰头像与文字图标从无障碍树隐藏，外观 / 帮助入口的 `aria-expanded` 分别映射到 `profileView` 子视图状态。样式限定 `.profile-menu-surface` 及其明确后代，使用 CPUI surface、foreground、muted、border、success、focus、space、control 与 motion 令牌，保持 252px 宽度和视口上限，并在 reduced-motion 下使用精确 `0.01ms`。守卫拒绝未作用域选择器、逗号 / 前缀 / 通配 / 宽泛后代 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、CSS 转义、`!important` 与无效动效，并执行 CSS、runtime 与 `aria-expanded` 状态映射 mutation matrix。共 32 项结构、59 项行为。
+`scripts/check_profile_menu_visual.py` 核对 NavigationRail 与 `NavigationRailProfileMenu.tsx` 的个人菜单 CPUI scoped surface：父层保留头像触发器、Popover、菜单 / 子视图状态、帮助与自定导航副作用及焦点回退；子组件承接身份摘要、设置 / 快捷键 / 外观 / 自定导航栏 / 帮助 / 关于入口、外观与帮助子视图、主题 `menuitemradio` 和快捷键标签。装饰头像与文字图标从无障碍树隐藏，外观 / 帮助入口的 `aria-expanded` 分别映射到 `profileView` 子视图状态。样式限定 `.profile-menu-surface` 及其明确后代，使用 CPUI surface、foreground、muted、border、success、focus、space、control 与 motion 令牌，保持 252px 宽度和视口上限，并在 reduced-motion 下使用精确 `0.01ms`。守卫拒绝未作用域选择器、逗号 / 前缀 / 通配 / 宽泛后代 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、CSS 转义、`!important` 与无效动效，并执行 CSS、runtime 与 `aria-expanded` 状态映射 mutation matrix。共 32 项结构、59 项行为。
 
 ### `check_navigation_rail_visual.py`
 

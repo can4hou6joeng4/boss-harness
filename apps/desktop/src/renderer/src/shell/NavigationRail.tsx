@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type PointerEvent } from "react";
-import { IconHome, IconHistory, IconFolder, IconMore, IconBranch, IconSparkles, IconChat, IconSettings, IconHelp, IconSun, IconMoon, IconChevronRight, IconCheck, IconPin, IconSliders, IconGrip, type IconProps } from "../components/Icons";
+import { IconHome, IconHistory, IconFolder, IconMore, IconBranch, IconSparkles, IconChat, IconCheck, IconPin, IconSliders, IconGrip, type IconProps } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { ModalSurface } from "../components/ModalSurface";
+import { NavigationRailProfileMenu } from "../components/NavigationRailProfileMenu";
 import type { SettingsSection } from "../components/SettingsDialog";
 import { UI_STORAGE_PREFIX } from "../data/uiStorage";
 import { currentShortcutLabel } from "../data/shortcutLabels";
@@ -53,7 +54,6 @@ export function NavigationRail(props: Props) {
   const [layoutStorageFailed, setLayoutStorageFailed] = useState(false);
   const [menu, setMenu] = useState<"explore" | "profile" | "context" | null>(null);
   const [profileView, setProfileView] = useState<"main" | "appearance" | "help">("main");
-  const profileViewAriaState = profileView as string;
   const [contextPoint, setContextPoint] = useState<{ x: number; y: number }>();
   const [customize, setCustomize] = useState(false), [help, setHelp] = useState(false);
   const [dragged, setDragged] = useState<Destination | null>(null);
@@ -245,27 +245,18 @@ export function NavigationRail(props: Props) {
       <div className="popover-anchor">
         <button className="rail-avatar" onClick={() => { setProfileView("main"); setMenu(menu === "profile" ? null : "profile"); }} aria-label="打开个人菜单" aria-haspopup="menu" aria-expanded={menu === "profile"} title="本地工作区">BO</button>
         <Popover open={menu === "profile"} onClose={() => setMenu(null)} side="right" align="right" label="个人菜单" className="profile-menu profile-menu-surface">
-          {profileView === "main" ? <>
-            <div className="profile-menu-identity"><span className="profile-avatar" aria-hidden="true">BO</span><span><strong>本地工作区</strong><small>{props.harnessUp ? "已连接招聘 Harness" : "BOSS Harness"}</small></span></div>
-            <div className="menu-divider" />
-            <button onClick={() => openSettings()}><IconSettings />设置<span className="menu-shortcut">{currentShortcutLabel("⌘,")}</span></button>
-            <button onClick={() => { setMenu(null); props.onOpenShortcuts(); }}><span className="menu-text-icon" aria-hidden="true">⌘</span>键盘快捷键<span className="menu-shortcut">{currentShortcutLabel("⌘/")}</span></button>
-            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={profileViewAriaState === "appearance"} onClick={() => setProfileView("appearance")}><IconSun />外观<IconChevronRight className="menu-check" /></button>
-            <button onClick={openCustomize}><IconSliders />自定导航栏</button>
-            <div className="menu-divider" />
-            <button data-menu-keep-open aria-haspopup="menu" aria-expanded={profileViewAriaState === "help"} onClick={() => setProfileView("help")}><IconHelp />帮助<IconChevronRight className="menu-check" /></button>
-            <button onClick={() => openSettings("about")}><span className="menu-text-icon" aria-hidden="true">ⓘ</span>关于 BOSS Harness</button>
-          </> : profileView === "appearance" ? <>
-            <button className="menu-back" data-menu-keep-open onClick={() => setProfileView("main")}><IconChevronRight className="rotate-back" />外观</button><div className="menu-divider" />
-            <button role="menuitemradio" aria-checked={!props.isDark} onClick={() => { if (props.isDark) props.onToggleTheme(); setMenu(null); }}><IconSun />浅色{!props.isDark && <IconCheck className="menu-check" />}</button>
-            <button role="menuitemradio" aria-checked={props.isDark} onClick={() => { if (!props.isDark) props.onToggleTheme(); setMenu(null); }}><IconMoon />深色{props.isDark && <IconCheck className="menu-check" />}</button>
-            <div className="menu-divider" /><button onClick={() => openSettings("appearance")}><IconSliders />外观设置</button>
-          </> : <>
-            <button className="menu-back" data-menu-keep-open onClick={() => setProfileView("main")}><IconChevronRight className="rotate-back" />帮助</button><div className="menu-divider" />
-            <button onClick={() => { setMenu(null); setHelp(true); }}><IconHelp />使用说明</button>
-            <button onClick={() => { setMenu(null); props.onOpenShortcuts(); }}><span className="menu-text-icon" aria-hidden="true">⌘</span>键盘快捷键</button>
-            <button onClick={() => openSettings("connections")}><IconSettings />检查模型与连接</button>
-          </>}
+          <NavigationRailProfileMenu
+            profileView={profileView}
+            isDark={props.isDark}
+            harnessUp={props.harnessUp}
+            onProfileViewChange={setProfileView}
+            onOpenSettings={openSettings}
+            onOpenShortcuts={props.onOpenShortcuts}
+            onToggleTheme={props.onToggleTheme}
+            onOpenCustomize={openCustomize}
+            onClose={() => setMenu(null)}
+            onOpenHelp={() => setHelp(true)}
+          />
         </Popover>
       </div>
       <Popover open={menu === "context"} onClose={() => setMenu(null)} anchorPoint={contextPoint} label="导航栏选项" className="navigation-context-menu navigation-context-menu-surface">

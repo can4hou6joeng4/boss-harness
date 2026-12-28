@@ -1,4 +1,6 @@
-## 0.2.0-rc.1621 - 2026-12-28
+## 0.2.0-rc.1622 - 2026-12-28
+
+- 抽取导航栏个人菜单展示组件（沿 [Issue #5453](https://github.com/can4hou6joeng4/boss-harness/issues/5453)）：新增受控纯展示 NavigationRailProfileMenu，NavigationRail 继续持有头像触发器、Popover、菜单状态、子视图状态、帮助 / 自定导航弹窗与焦点回退；保留主题单选、ARIA、快捷键和 data-menu-keep-open 契约。跨文件个人菜单守卫通过 32 项结构 / 59 项行为检查，未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取资料库文件卡片（沿 [Issue #5452](https://github.com/can4hou6joeng4/boss-harness/issues/5452)）：新增纯展示 `LibraryFileRow`，保留文件网格直接子级 button、类型标签、路径目录、增删行数、出现次数与打开回调；`WorkspacePages` 继续负责筛选、空态、详情弹窗、复制回执和来源列表。`check_library_grid_visual.py` 改为跨文件检查，守卫通过 18 项结构 / 41 项行为；未新增 IPC/RPC、网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
