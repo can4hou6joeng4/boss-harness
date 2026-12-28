@@ -1507,9 +1507,9 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_settings_primitives.py`
 
-本检查固定设置页基础展示组件的抽取边界：`SettingsPrimitives.tsx` 只导出纯展示的 `SettingRow` 与 `SettingsSwitch`，保留标题、可选描述、children、className 合并、`type="button"`、`role="switch"`、`aria-checked`、`aria-label`、`disabled` 和点击回调。它同时锁定 `SettingsDialog` 的 21 个 `SettingRow` 与 4 个 `SettingsSwitch` 接线，禁止局部旧实现和运行时能力回流；独立样式表承载行、开关、选中态与 620px 响应式规则，`settings.css` 不再残留已迁移选择器，`ConnectionSettings` 的共享行与连接检查样式保持不变。
+本检查固定设置页基础展示组件的抽取边界：`SettingsPrimitives.tsx` 只导出纯展示的 `SettingRow` 与 `SettingsSwitch`，保留标题、可选描述、children、className 合并、`type="button"`、`role="switch"`、`aria-checked`、`aria-label`、`disabled` 和点击回调。它同时锁定 `SettingsDialog` 的 21 个 `SettingRow` 与 4 个 `SettingsSwitch` 接线，禁止局部旧实现和运行时能力回流；独立样式表承载行、开关、选中态与 620px 响应式规则，`settings.css` 不再残留已迁移选择器，`ConnectionSettings` 的共享行与连接检查样式保持不变。设置行与开关的共享视觉使用 `--cpui-*` 令牌，开关补充 hover、focus-visible、disabled 和 reduced-motion 状态。
 
-共 59 项结构、27 项行为。
+共 77 项结构、31 项行为。
 
 ### `check_modal_focus.py`
 

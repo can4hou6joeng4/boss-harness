@@ -5,7 +5,7 @@
   gap: 22px;
   min-height: 74px;
   padding: 18px 0;
-  border-bottom: 1px solid var(--border-subtle, var(--border-color));
+  border-bottom: 1px solid var(--cpui-border);
 }
 
 .settings-row-copy {
@@ -13,7 +13,7 @@
 }
 
 .settings-row-title {
-  color: var(--text-main);
+  color: var(--cpui-foreground);
   font-size: var(--ui-font-size, 13px);
   font-weight: 500;
   line-height: 1.5;
@@ -21,7 +21,7 @@
 
 .settings-row-description {
   margin: 5px 0 0;
-  color: var(--text-muted);
+  color: var(--cpui-muted);
   font-size: calc(var(--ui-font-size, 13px) - 1px);
   line-height: 1.6;
 }
@@ -38,11 +38,11 @@
   width: 34px;
   height: 20px;
   padding: 0;
-  border: 1px solid var(--border-active, var(--border-color));
+  border: 1px solid var(--cpui-border);
   border-radius: 999px;
-  background: var(--panel-bg-hover);
+  background: var(--cpui-surface);
   cursor: pointer;
-  transition: background 140ms;
+  transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
 }
 
 .settings-switch::after {
@@ -52,23 +52,40 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: var(--text-muted);
+  background: var(--cpui-muted);
   content: "";
-  transition: transform 140ms, background 140ms;
+  transition: transform var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
 }
 
 .settings-switch[aria-checked="true"] {
-  border-color: var(--btn-primary-bg);
-  background: var(--btn-primary-bg);
+  border-color: var(--cpui-accent);
+  background: var(--cpui-accent);
 }
 
 .settings-switch[aria-checked="true"]::after {
-  background: var(--btn-primary-text);
+  background: var(--cpui-background);
   transform: translateX(14px);
 }
 
 .settings-switch:hover {
-  filter: brightness(.9);
+  background: color-mix(in srgb, var(--cpui-foreground) 8%, var(--cpui-surface));
+}
+
+.settings-switch:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-ring);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+.settings-switch:disabled {
+  cursor: default;
+  opacity: .5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-switch,
+  .settings-switch::after {
+    transition-duration: 0.01ms;
+  }
 }
 
 .settings-row-theme {

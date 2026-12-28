@@ -66,22 +66,40 @@ STYLE_FRAGMENTS = (
     ".settings-row {",
     "display: flex;",
     "justify-content: space-between;",
+    "border-bottom: 1px solid var(--cpui-border);",
     "gap: 22px;",
     "min-height: 74px;",
     "padding: 18px 0;",
     ".settings-row-copy {",
     ".settings-row-title {",
+    "color: var(--cpui-foreground);",
     ".settings-row-description {",
+    "color: var(--cpui-muted);",
     ".settings-row-control {",
     "max-width: 48%;",
     ".settings-switch {",
+    "border: 1px solid var(--cpui-border);",
     "width: 34px;",
     "height: 20px;",
+    "background: var(--cpui-surface);",
+    "transition: background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast);",
     ".settings-switch::after {",
+    "background: var(--cpui-muted);",
+    "transition: transform var(--cpui-motion-fast), background-color var(--cpui-motion-fast);",
     '.settings-switch[aria-checked="true"] {',
+    "border-color: var(--cpui-accent);",
+    "background: var(--cpui-accent);",
     '.settings-switch[aria-checked="true"]::after {',
+    "background: var(--cpui-background);",
     "transform: translateX(14px);",
     ".settings-switch:hover {",
+    "background: color-mix(in srgb, var(--cpui-foreground) 8%, var(--cpui-surface));",
+    ".settings-switch:focus-visible {",
+    "outline: var(--cpui-focus-ring-width) solid var(--cpui-ring);",
+    ".settings-switch:disabled {",
+    "opacity: .5;",
+    "@media (prefers-reduced-motion: reduce) {",
+    "transition-duration: 0.01ms;",
     ".settings-row-theme {",
     "min-height: 132px;",
     "@media (max-width: 620px) {",
@@ -161,6 +179,18 @@ def _wiring_problems(dialog: str, component: str) -> list[str]:
 
 def _style_problems(styles: str, settings_styles: str, appearance_styles: str, connection_styles: str, connection: str) -> list[str]:
     found = _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
+    for legacy in (
+        "var(--text-main)",
+        "var(--text-muted)",
+        "var(--border-subtle",
+        "var(--border-active",
+        "var(--panel-bg-hover)",
+        "var(--btn-primary-bg)",
+        "var(--btn-primary-text)",
+        "filter: brightness",
+    ):
+        if legacy in styles:
+            found.append(f"settings-primitives.css 不得回流旧视觉令牌：{legacy}")
     if ".settings-row" in settings_styles:
         found.append("settings.css 不得残留 .settings-row* 选择器")
     if ".settings-switch" in settings_styles:
@@ -275,6 +305,18 @@ def _check_behaviors() -> int:
     checked += _expect_detected(
         _style_problems(styles, settings_styles, appearance_styles, connection_styles.replace(".connection-check-row {", ""), connection),
         "旧样式表丢失连接检查行关联规则")
+    checked += _expect_detected(
+        _style_problems(styles.replace("var(--cpui-border)", "var(--border-subtle)", 1), settings_styles, appearance_styles, connection_styles, connection),
+        "设置 primitives 回流旧边框令牌")
+    checked += _expect_detected(
+        _style_problems(styles.replace(".settings-switch:focus-visible {", ".settings-switch:focus-visible-removed {"), settings_styles, appearance_styles, connection_styles, connection),
+        "设置开关缺少 focus-visible 契约")
+    checked += _expect_detected(
+        _style_problems(styles.replace(".settings-switch:disabled {", ".settings-switch:disabled-removed {"), settings_styles, appearance_styles, connection_styles, connection),
+        "设置开关缺少 disabled 契约")
+    checked += _expect_detected(
+        _style_problems(styles.replace("@media (prefers-reduced-motion: reduce) {", "@media (prefers-reduced-motion: no-preference) {"), settings_styles, appearance_styles, connection_styles, connection),
+        "设置开关缺少 reduced-motion 契约")
     return checked
 
 
