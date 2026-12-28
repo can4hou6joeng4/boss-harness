@@ -1,4 +1,6 @@
-## 0.2.0-rc.1617 - 2026-12-28
+## 0.2.0-rc.1618 - 2026-12-28
+
+- 设置 primitives 对齐 CPUI 令牌：将共享行与开关的颜色、边框、动效和焦点规则迁移到 `--cpui-*` 令牌，补充 hover、focus-visible、disabled 与 reduced-motion 状态；守卫扩展为 77 项结构 / 31 项行为并拒绝旧令牌回流。保持 `ConnectionSettings` 的全局消费者、DOM/ARIA、状态接线和业务行为不变；未引入原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取设置页基础展示组件（沿 [Issue #5164](https://github.com/can4hou6joeng4/boss-harness/issues/5164)）：新增纯展示 `SettingsPrimitives`，承接 `SettingRow` 与 `SettingsSwitch`；`SettingsDialog` 保留 21 个行组件和 4 个开关的业务接线，设置状态、偏好存储、RPC/IPC、模型配置与现有 CPUI 分区 wrappers 保持不变。将共享 `.settings-row*` / `.settings-switch*` 基础样式和 620px 响应式规则迁入独立样式表，保留 `ConnectionSettings` 的全局消费者。新增守卫通过 59 项结构 / 27 项行为检查；未新增网络、存储、危险 DOM 或原生 CPUI runtime。候选号不代表已发布。
 
