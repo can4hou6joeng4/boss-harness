@@ -1752,7 +1752,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_chat_blocks_visual.py`
 
-`scripts/check_chat_blocks_visual.py` 核对聊天工具块与思考块的 CPUI scoped 视觉作用域：保留 `rememberBlock` 展开记忆、搜索 `reveal` 定位、会话折叠恢复扫描、`ToolTiming`、`ToolResultDetails` 以及来源/错误/恢复/结果元数据；样式限定 `.thinking-block-surface` 与 `.tool-block-surface` 的合法后代，锁定 thinking / tool 根、摘要、内容与 tool-timing 相邻徽标桥接的声明快照，使用 CPUI surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫按花括号区块逐 selector 校验，并对真实 marker 区块执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险 DOM、网络/IPC/存储/定时器、外部资源、硬编码颜色、`!important`、未登记变量与零时长动效；同时扫描 `app.css` 与 `replica.css` 拒绝 8 类旧级联回流，确认 `replica.css` 不再残留工具来源引用旧规则，并执行 legacy / scoped / runtime mutation matrix。共 12 项结构、48 项行为。
+`scripts/check_chat_blocks_visual.py` 核对聊天工具块与思考块的 CPUI scoped 视觉作用域：保留 `rememberBlock` 展开记忆、搜索 `reveal` 定位、会话折叠恢复扫描、`ToolTiming`、`ToolResultDetails` 以及来源/错误/恢复/结果元数据；`ToolSourceReference` 以跨文件纯展示组件承接来源编号和可选查询时间，父层继续控制 source 门禁与时间格式化。样式限定 `.thinking-block-surface` 与 `.tool-block-surface` 的合法后代，锁定 thinking / tool 根、摘要、内容与 tool-timing 相邻徽标桥接的声明快照，使用 CPUI surface、border、muted、foreground、warning、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion。守卫按花括号区块逐 selector 校验，并对真实 marker 区块与来源组件执行 runtime 检查，拒绝逗号/前缀/media 越界、通配后代、危险 DOM、网络/IPC/存储/定时器、外部资源、硬编码颜色、`!important`、未登记变量与零时长动效；同时扫描 `app.css` 与 `replica.css` 拒绝 8 类旧级联回流，确认 `replica.css` 不再残留工具来源引用旧规则，并执行 legacy / scoped / runtime mutation matrix。共 15 项结构、50 项行为。
 
 ### `check_tool_timing_visual.py`
 

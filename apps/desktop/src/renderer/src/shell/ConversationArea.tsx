@@ -12,6 +12,7 @@ import { ModelRetryNotice } from "../components/ModelRetryNotice";
 import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/BranchSummaryNotice";
 import { QuestionCard } from "../components/QuestionCard";
 import { MessageActionToolbar } from "../components/MessageActionToolbar";
+import { ToolSourceReference } from "../components/ToolSourceReference";
 import type { ModelRetryStatus } from "../data/modelRetry";
 import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
@@ -1057,7 +1058,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                       {toolBadge && <span className={`tool-outcome-badge ${toolBadge.tone}`}>{toolBadge.label}</span>}
                     </summary>
                     <div className="tool-code-preview">{item.toolUse.input}</div>
-                    {item.toolUse.source && <div className="tool-source-reference"><span>来源编号</span><code>{item.toolUse.source.ref}</code>{sourceQueriedAt && <span>查询于 {sourceQueriedAt}</span>}</div>}
+                    {item.toolUse.source && <ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />}
                     {item.toolUse.errorCode && <div className="tool-outcome-meta"><span>错误码</span><code>{item.toolUse.errorCode}</code></div>}
                     {item.toolUse.recoveryAction && <div className="tool-outcome-meta"><span>恢复建议</span><span>{item.toolUse.recoveryAction}</span></div>}
                     {item.toolUse.result && (

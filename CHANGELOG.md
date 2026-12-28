@@ -1,4 +1,6 @@
-## 0.2.0-rc.1627 - 2026-12-28
+## 0.2.0-rc.1628 - 2026-12-28
+
+- 抽取工具来源引用展示组件（沿 [Issue #5463](https://github.com/can4hou6joeng4/boss-harness/issues/5463)）：新增纯展示 `ToolSourceReference`，`ConversationArea` 继续控制来源存在门禁与 `toolQueriedAtLabel` 时间格式化；保留来源编号、`code` 文本、可选查询时间和现有 `tool-source-reference` CSS class。`check_chat_blocks_visual.py` 改为跨文件检查并通过 15 项结构 / 50 项行为；未修改聊天块 CSS、工具来源数据模块、IPC/RPC、网络或存储。候选号不代表已发布。
 
 - 抽取项目侧栏会话徽标展示组件（沿 [Issue #5461](https://github.com/can4hou6joeng4/boss-harness/issues/5461)）：新增纯展示 `ProjectSidebarSessionBadges`，固定隐藏、归档、完成、待审批、队列、异常徽标顺序；`ProjectSidebar` 继续派生状态、计数、文案并保留选择、菜单与操作回调。跨文件守卫通过 7 项结构 / 7 项行为，最近会话守卫通过 23 项结构 / 66 项行为，侧栏守卫通过 8 项结构 / 57 项行为；未修改 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 

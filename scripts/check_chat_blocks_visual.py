@@ -12,6 +12,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_class  # noqa: E402
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+SOURCE_REFERENCE = ROOT / "apps/desktop/src/renderer/src/components/ToolSourceReference.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/chat-blocks.css"
 APP = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
@@ -265,6 +266,8 @@ def marker_block(component: str, marker: str) -> str:
 def main() -> int:
     try:
         component = read(COMPONENT)
+        source_reference = read(SOURCE_REFERENCE)
+        chat_source = component + "\n" + source_reference
         style = read(STYLE)
         app_css = read(APP)
         replica_css = read(REPLICA)
@@ -274,6 +277,9 @@ def main() -> int:
         structures += expect(component.count('import "../styles/chat-blocks.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('className="thinking-block thinking-block-surface"') == 1, "思考块 marker 必须唯一")
         structures += expect(component.count('className="tool-block tool-result-surface tool-block-surface"') == 1, "工具块 marker 必须唯一")
+        structures += expect(component.count("<ToolSourceReference") == 1, "ToolSourceReference 挂载必须唯一")
+        structures += expect(source_reference.count("export interface ToolSourceReferenceProps") == 1, "ToolSourceReference props 接口必须唯一")
+        structures += expect(all(token in source_reference for token in ("tool-source-reference", "来源编号", "<code>{sourceRef}</code>", "查询于 {queriedAtText}")), "工具来源引用 DOM 契约缺失")
         structures += expect(not re.search(r"(?m)^\s*\.tool-source-reference(?:\s|[.{:#\[])", replica_css), "replica.css 残留工具来源引用旧规则")
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 15, f"视觉规则过少：{len(parsed)}")
@@ -290,11 +296,12 @@ def main() -> int:
         thinking_block = marker_block(component, 'className="thinking-block thinking-block-surface"')
         tool_block = marker_block(component, 'className="tool-block tool-result-surface tool-block-surface"')
         behaviors = 0
-        for fragment, message in (("rememberBlock(item.id, \"thinking\", event.currentTarget.open)", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("item.toolUse.errorCode", "错误元数据契约缺失"), ("item.toolUse.recoveryAction", "恢复元数据契约缺失"), ("item.toolUse.result", "工具结果契约缺失")):
+        for fragment, message in (("rememberBlock(item.id, \"thinking\", event.currentTarget.open)", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("<ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />", "来源引用组件接线缺失"), ("item.toolUse.errorCode", "错误元数据契约缺失"), ("item.toolUse.recoveryAction", "恢复元数据契约缺失"), ("item.toolUse.result", "工具结果契约缺失")):
             behaviors += expect(fragment in component, message)
         behaviors += expect(not runtime_errors(thinking_block), "思考块新增危险 runtime")
         behaviors += expect(not runtime_errors(tool_block), "工具块新增危险 runtime")
-        behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", component), "新增危险 DOM")
+        behaviors += expect(not runtime_errors(source_reference), "来源引用组件新增危险 runtime")
+        behaviors += expect(not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", chat_source), "新增危险 DOM")
         behaviors += expect(SCRIPT in docs, "技术参考缺少 ChatBlocks guard")
         legacy_mutations = (
             ("app.css", "\n.thinking-block { padding: 0; }", True, "app.css thinking 旧规则回流"),
