@@ -406,6 +406,7 @@ Verify ThreadEmpty visual contract  scripts/check_thread_empty_visual.py
 Verify SideChat visual contract  scripts/check_sidechat_visual.py
 Verify Composer visual contract  scripts/check_composer_surface_visual.py
 Verify shared Popover visual contract  scripts/check_popover_visual.py
+Verify Shared page/dialog/popover consumer matrix  scripts/check_shared_base_consumers.py
 Verify Composer portal menu visual contract  scripts/check_composer_menu_visual.py
 Verify ToolResultInline visual contract  scripts/check_tool_result_inline_visual.py
 Verify ScrollBottom visual contract  scripts/check_scroll_bottom_visual.py

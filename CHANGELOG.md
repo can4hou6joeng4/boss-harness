@@ -1,3 +1,7 @@
+## 0.2.0-rc.1608 - 2026-12-28
+
+- 加固共享 page/dialog/popover 基座消费者矩阵（沿 [Issue #5430](https://github.com/can4hou6joeng4/boss-harness/issues/5430)）：新增 `check_shared_base_consumers.py`，固定 `replica.css` 的 exact selector/context/declaration registry，登记页面、弹窗与 Popover 消费者，保留 settings / thread-canvas / login-sidebar / compact / with-summary / 媒体与 reduced-motion 兼容回退，并拒绝未登记级联、危险样式和声明族变更。候选号不代表已发布。
+
 ## 0.2.0-rc.1607 - 2026-12-28
 
 - 消息工具栏旧级联清理（沿 [Issue #5427](https://github.com/can4hou6joeng4/boss-harness/issues/5427)）：将 .msg-action-toolbar / .msg-action-btn 的几何、可见性和交互样式收进 CPUI scoped msg-toolbar.css，删除 app.css 与 replica.css 裸规则，保留助手消息行 hover 可见性和现有 ARIA、焦点、重试与反馈契约；加固 check_msg_toolbar_visual.py 拒绝裸、属性与转义旧 selector 回流。候选号不代表已发布。
