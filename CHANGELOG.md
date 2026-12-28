@@ -1,4 +1,6 @@
-## 0.2.0-rc.1609 - 2026-12-28
+## 0.2.0-rc.1610 - 2026-12-28
+
+- 消息工具栏 `muted-foreground` 语义迁移（沿 [Issue #5434](https://github.com/can4hou6joeng4/boss-harness/issues/5434)，承接 [Issue #5432](https://github.com/can4hou6joeng4/boss-harness/issues/5432)）：将 `.msg-toolbar-surface` 的 4 处次要文字颜色迁移到 `--cpui-muted-foreground`，保留原生按钮、ARIA、回调、焦点、live region、重试与反馈契约；加固消息工具栏守卫拒绝兼容 `--cpui-muted` 文字颜色回流，并让 CPUI token 守卫校验技术参考中的实际 `308 structural / 16 behavior` 计数。未全量替换其他兼容引用，候选号不代表已发布。
 
 - 对齐 CPUI `muted` / `muted-foreground` 语义（沿 [Issue #5432](https://github.com/can4hou6joeng4/boss-harness/issues/5432)）：新增 `--cpui-muted-foreground` 兼容令牌并保留现有 `--cpui-muted` 的次要文字映射；扩展 token 守卫和文档契约。本切片不替换现有样式引用，不改变视觉或交互行为。候选号不代表已发布。
 

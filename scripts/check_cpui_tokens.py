@@ -12,7 +12,12 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
+DOCS = "docs/TECHNICAL_REFERENCE.md"
 ROLES = (
     "background", "foreground", "surface", "muted", "muted-foreground", "border", "accent",
     "danger", "success", "warning", "ring", "scrim", "selection", "modal-surface",
@@ -208,6 +213,7 @@ def _check(source: str) -> tuple[int, int]:
 def main() -> int:
     try:
         structures, behaviors = _check(_read(TOKENS))
+        require_documented_counts(_read(DOCS), DOCS, "check_cpui_tokens.py", structures, behaviors)
     except (OSError, ValueError) as error:
         print(f"CPUI token 检查失败：{error}", file=sys.stderr)
         return 1

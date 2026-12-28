@@ -28,7 +28,7 @@
 
 ## Token、焦点与可访问性
 
-- surface 使用 `--cpui-background`、`--cpui-surface`、`--cpui-border`、`--cpui-foreground`、`--cpui-muted`、`--cpui-accent`、`--cpui-ring` 等语义令牌；紧凑密度使用 `--cpui-space-*` 与控件高度令牌。
+- surface 使用 `--cpui-background`、`--cpui-surface`、`--cpui-border`、`--cpui-foreground`、`--cpui-muted-foreground`、`--cpui-accent`、`--cpui-ring` 等语义令牌；`--cpui-muted` 仅保留兼容映射，不用于新增文字颜色；紧凑密度使用 `--cpui-space-*` 与控件高度令牌。
 - 可交互元素必须保留原有 `aria-label`、`title`、`role`、`disabled`、`aria-pressed`、live region 和 `data-*` 契约。新增按钮或链接必须有可见 `:focus-visible` 焦点环。
 - 复制、审批、停止、重试、队列恢复和消息编辑等操作必须保留原有回调、确认、忙碌保护、焦点回执和错误播报。视觉切片不得把写操作变成自动执行。
 - 文字层级通过间距、分组和令牌对比表达；不添加重复的副标题、字段前缀或无实际帮助的说明。

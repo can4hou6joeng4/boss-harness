@@ -1130,7 +1130,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_cpui_tokens.py`
 
-`scripts/check_cpui_tokens.py` 核对 Electron/React 样式中的 CPUI 兼容令牌。暗色 `:root` 与亮色 `html:not(.dark)` 都提供 `--cpui-*` 语义 alias，alias 只引用既有 CSS 变量且不得带硬编码颜色 fallback。`--cpui-muted` 保持现有次要文字兼容映射，新增 `--cpui-muted-foreground` 作为明确的次要文字语义；本切片不将 `muted` 改为背景色，也不替换现有引用。space、control、row、focus ring 与 motion 令牌在基础主题定义，`html[data-density="compact"]` 提供紧凑密度覆盖。检查先剥离注释并按真实花括号区块解析，拒绝注释伪装的 role / compact、未登记 `--cpui-*` token、大小写变形的 `@import` / `url(` 与 `!important`；同时确认全局 reduced-motion 区块与 `0.01s` 过渡令牌仍在。行为侧用临时文本变异验证上述规则都会失败、注释中的 inert URL 不误报。共 286 项结构、16 项行为。
+`scripts/check_cpui_tokens.py` 核对 Electron/React 样式中的 CPUI 兼容令牌。暗色 `:root` 与亮色 `html:not(.dark)` 都提供 `--cpui-*` 语义 alias，alias 只引用既有 CSS 变量且不得带硬编码颜色 fallback。`--cpui-muted` 保持现有次要文字兼容映射，新增 `--cpui-muted-foreground` 作为明确的次要文字语义；本切片不将 `muted` 改为背景色，也不替换现有引用。space、control、row、focus ring 与 motion 令牌在基础主题定义，`html[data-density="compact"]` 提供紧凑密度覆盖。检查先剥离注释并按真实花括号区块解析，拒绝注释伪装的 role / compact、未登记 `--cpui-*` token、大小写变形的 `@import` / `url(` 与 `!important`；同时确认全局 reduced-motion 区块与 `0.01s` 过渡令牌仍在。行为侧用临时文本变异验证上述规则都会失败、注释中的 inert URL 不误报。共 308 项结构、16 项行为。
 
 ### `check_setup_guide.py`
 
@@ -1723,7 +1723,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_msg_toolbar_visual.py`
 
-`scripts/check_msg_toolbar_visual.py` 核对消息底部快捷工具栏（复制、编辑上下文、引用、重试、反馈）的 CPUI scoped 视觉作用域：保留 `role="group"` / `aria-label="消息操作"` 分组语义、复制按钮无障碍名与 live region、引用回填焦点、重试禁用原因、反馈 `aria-pressed` 与本机持久化提示，以及既有图标按钮 class 契约；样式限定 `.msg-toolbar-surface` 及其合法后代，使用 CPUI muted、foreground、accent、focus 与 motion 令牌，键盘聚焦时通过 `:focus-within` 保持工具栏可见，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效；同时扫描 `app.css` / `replica.css`，拒绝裸、属性、`:where` 与转义 `.msg-action-toolbar` / `.msg-action-btn` 旧 selector，仅保留 `.msg-row-agent:hover .msg-action-toolbar` 行级可见性契约，并包含 CSS/runtime/语义/legacy mutation matrix。共 9 项结构、42 项行为。
+`scripts/check_msg_toolbar_visual.py` 核对消息底部快捷工具栏（复制、编辑上下文、引用、重试、反馈）的 CPUI scoped 视觉作用域：保留 `role="group"` / `aria-label="消息操作"` 分组语义、复制按钮无障碍名与 live region、引用回填焦点、重试禁用原因、反馈 `aria-pressed` 与本机持久化提示，以及既有图标按钮 class 契约；样式限定 `.msg-toolbar-surface` 及其合法后代，使用 CPUI muted-foreground、foreground、accent、focus 与 motion 令牌，键盘聚焦时通过 `:focus-within` 保持工具栏可见，覆盖 640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号/前缀/media 越界、通配后代、危险 runtime、外部资源、硬编码颜色、`!important` 与零时长动效；同时扫描 `app.css` / `replica.css`，拒绝裸、属性、`:where` 与转义 `.msg-action-toolbar` / `.msg-action-btn` 旧 selector，仅保留 `.msg-row-agent:hover .msg-action-toolbar` 行级可见性契约，并包含 CSS/runtime/语义/legacy mutation matrix。共 10 项结构、42 项行为。
 
 ### `check_chat_blocks_visual.py`
 
