@@ -485,8 +485,25 @@ def heading_contract_errors(css: str) -> list[str]:
 
 def page_search_contract_errors(css: str) -> list[str]:
     required = {
-        ".workspace-pages-surface .page-search": {"display": "flex", "align-items": "center", "gap": "var(--cpui-space-3)", "border": "1px solid var(--cpui-border)", "color": "var(--cpui-muted)"},
+        ".workspace-pages-surface .page-search": {
+            "display": "flex",
+            "align-items": "center",
+            "gap": "var(--cpui-space-3)",
+            "min-height": "var(--cpui-control-height-md)",
+            "margin-bottom": "var(--cpui-space-5)",
+            "padding": "var(--cpui-space-2) var(--cpui-space-3)",
+            "border": "1px solid var(--cpui-border)",
+            "border-radius": "var(--radius-lg)",
+            "background": "color-mix(in srgb, var(--cpui-surface) 72%, transparent)",
+            "color": "var(--cpui-muted)",
+            "transition": "border-color var(--cpui-motion-fast), box-shadow var(--cpui-motion-fast), background-color var(--cpui-motion-fast)",
+        },
         ".workspace-pages-surface .page-search input": {"width": "100%", "background": "transparent", "border": "0", "outline": "none", "color": "var(--cpui-foreground)", "font-size": "12px"},
+        ".workspace-pages-surface .page-search:focus-within": {
+            "border-color": "var(--cpui-ring)",
+            "background": "var(--cpui-surface)",
+            "box-shadow": "0 0 0 var(--cpui-space-1) color-mix(in srgb, var(--cpui-ring) 16%, transparent)",
+        },
     }
     actual: dict[str, dict[str, str]] = {}
     for selector, body, contexts in parse_rules(css):
@@ -600,6 +617,24 @@ def main() -> int:
     expect(bool(heading_contract_errors(missing_heading_layout)), "heading layout mutation 未触发标题区契约守卫", counts, True)
     missing_search_layout = style.replace("align-items: center;", "align-items: flex-start;", 1)
     expect(bool(page_search_contract_errors(missing_search_layout)), "search layout mutation 未触发搜索框契约守卫", counts, True)
+    def remove_search_declaration(source: str, selector: str, property_name: str) -> str:
+        pattern = re.compile(rf"({re.escape(selector)}\s*\{{)([^{{}}]*)(\}})")
+        match = pattern.search(source)
+        if not match:
+            return source
+        body = re.sub(rf"\s*{re.escape(property_name)}\s*:[^;]+;", "", match.group(2), count=1)
+        return source[:match.start()] + match.group(1) + body + match.group(3) + source[match.end():]
+
+    for selector, property_name in (
+        (".workspace-pages-surface .page-search", "min-height"),
+        (".workspace-pages-surface .page-search", "padding"),
+        (".workspace-pages-surface .page-search", "border-radius"),
+        (".workspace-pages-surface .page-search", "background"),
+        (".workspace-pages-surface .page-search", "transition"),
+        (".workspace-pages-surface .page-search:focus-within", "box-shadow"),
+    ):
+        mutated = remove_search_declaration(style, selector, property_name)
+        expect(bool(page_search_contract_errors(mutated)), f"search declaration mutation 未触发搜索框契约守卫：{selector} {property_name}", counts, True)
 
     escape = chr(92)
     for mutation, label in (

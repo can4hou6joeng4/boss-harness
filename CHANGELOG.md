@@ -1,6 +1,6 @@
-## 0.2.0-rc.1653 - 2026-12-29
+## 0.2.0-rc.1654 - 2026-12-29
 
-- 将 WorkspacePages 标题区首个共享基座切片迁入 CPUI scoped surface（沿 Issue #5430）：把 replica.css 的 .page-heading、h1 与 p 规则迁入 .workspace-pages-surface，保留三页标题布局、字体层级、699px 收窄与现有交互；清理资料库与最近聊天的重复覆盖。更新共享基座、WorkspacePages、资料库和最近聊天守卫，拒绝旧标题 selector 回流并锁定 scoped 声明；未改 IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
+- 将 WorkspacePages 的共享页面搜索框迁入 CPUI scoped surface（沿 Issue #5314）：把 replica.css 的 .page-search、输入框与 focus-within 规则迁入 .workspace-pages-surface，保留资料库 / 最近聊天专属覆盖、699px 窄窗与 reduced-motion；更新共享基座、WorkspacePages、焦点可见性、资料库和最近聊天守卫，拒绝裸 selector 回流并锁定搜索框几何、输入与焦点声明；未改 IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
 
 - 修复 WorkspaceSkills 颜色变异守卫的恒真路径（沿 [Issue #5170](https://github.com/can4hou6joeng4/boss-harness/issues/5170)）：硬编码颜色变异现在经过真实 CSS 解析与 `FORBIDDEN_CSS` 校验，不再由 mutation 类型分支直接抛错伪造失败。未修改技能页生产组件、IPC/RPC、网络或存储；专项守卫保持 32 项结构 / 4 项行为。候选号不代表已发布。
 
