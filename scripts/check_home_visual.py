@@ -10,7 +10,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/HomeView.tsx"
-CHILD = ROOT / "apps/desktop/src/renderer/src/components/WorkspaceStatus.tsx"
+STATUS_CHILD = ROOT / "apps/desktop/src/renderer/src/components/WorkspaceStatus.tsx"
+HINT_CHILD = ROOT / "apps/desktop/src/renderer/src/components/HomeKeyboardHint.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/home-surface.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
@@ -131,10 +132,37 @@ def workspace_status_errors(child: str) -> list[str]:
     if RUNTIME.search(child) or PURE_DISPLAY.search(child): errors.append("WorkspaceStatus 出现未登记 runtime 能力")
     return errors
 
+def home_keyboard_hint_errors(child: str) -> list[str]:
+    required = (
+        'export interface HomeKeyboardHintProps',
+        'lineBreakShortcut: string',
+        'export function HomeKeyboardHint({ lineBreakShortcut }: HomeKeyboardHintProps)',
+        'className="home-keyboard-hint"',
+        '<kbd>/</kbd> 快捷指令',
+        '<kbd>{lineBreakShortcut}</kbd> 换行',
+    )
+    errors = ["HomeKeyboardHint 契约缺失" for fragment in required if child.count(fragment) == 0]
+    if child.count('<span>') != 2 or child.count('<kbd>') != 2:
+        errors.append("HomeKeyboardHint span/kbd 数量漂移")
+    if child.count('className="home-keyboard-hint"') != 1:
+        errors.append("HomeKeyboardHint marker 数量漂移")
+    if re.search(r"\b(?:role|aria-[\w-]+)\s*=", child):
+        errors.append("HomeKeyboardHint 不应新增 role/ARIA")
+    if PURE_DISPLAY.search(child):
+        errors.append("HomeKeyboardHint 出现未登记 runtime 能力")
+    return errors
+
 def check() -> tuple[int, int]:
-    component, child, style, replica, docs = (read(path) for path in (COMPONENT, CHILD, STYLE, REPLICA, DOCS))
+    component, status_child, hint_child, style, replica, docs = (read(path) for path in (COMPONENT, STATUS_CHILD, HINT_CHILD, STYLE, REPLICA, DOCS))
     errors = component_errors(component)
-    errors.extend(workspace_status_errors(child))
+    errors.extend(workspace_status_errors(status_child))
+    errors.extend(home_keyboard_hint_errors(hint_child))
+    if component.count('import { HomeKeyboardHint } from "../components/HomeKeyboardHint";') != 1:
+        errors.append("HomeKeyboardHint import 必须唯一")
+    if component.count('<HomeKeyboardHint lineBreakShortcut={currentShortcutLabel("⇧ Enter")} />') != 1:
+        errors.append("HomeKeyboardHint 挂载必须唯一")
+    if 'className="home-keyboard-hint"' in component:
+        errors.append("HomeView 不得残留 home-keyboard-hint 内联 marker")
     if errors: raise ValueError("；".join(errors))
     style_failures = style_errors(style)
     if style_failures: raise ValueError("样式契约失败：" + "；".join(style_failures))
@@ -146,8 +174,16 @@ def check() -> tuple[int, int]:
     for source in (component.replace("home-surface", "home-outside", 1), component.replace("role=\"alert\"", "role=\"note\"", 1), component.replace("disabled={draftBusy}", "disabled={false}", 1), component + "\nwindow.boss.request('x');"):
         if not component_errors(source): raise ValueError("组件变异未拒绝")
         behaviors += 1
-    for source in (child.replace("role=\"status\"", "role=\"note\"", 1), child.replace("preview: boolean", "preview: string", 1), child + "\nfetch('x');"):
+    for source in (status_child.replace("role=\"status\"", "role=\"note\"", 1), status_child.replace("preview: boolean", "preview: string", 1), status_child + "\nfetch('x');"):
         if not workspace_status_errors(source): raise ValueError("WorkspaceStatus 组件变异未拒绝")
+        behaviors += 1
+    for source in (
+        hint_child.replace("lineBreakShortcut: string", "lineBreakShortcut: number", 1),
+        hint_child.replace("<kbd>{lineBreakShortcut}</kbd>", "<kbd>⇧ Enter</kbd>", 1),
+        hint_child.replace("<span>", "<div>", 1),
+        hint_child + "\nuseMemo(() => null);",
+    ):
+        if not home_keyboard_hint_errors(source): raise ValueError("HomeKeyboardHint 组件变异未拒绝")
         behaviors += 1
     mutations = (
         style + f"\n{SCOPE}, body {{ color: var(--cpui-muted); }}",

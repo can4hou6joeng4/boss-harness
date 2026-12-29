@@ -3,6 +3,7 @@ import { Composer } from "./Composer";
 import { IconFolder, IconChevronDown, IconSparkles, IconSearch, IconChat, IconCockpit, IconCheck, IconPlus } from "../components/Icons";
 import { Popover } from "../components/Popover";
 import { WorkspaceStatus } from "../components/WorkspaceStatus";
+import { HomeKeyboardHint } from "../components/HomeKeyboardHint";
 import { currentShortcutLabel } from "../data/shortcutLabels";
 import type { ProjectFolder, ConversationMode } from "../data/mockData";
 import type { ModelDescriptor, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
@@ -109,7 +110,7 @@ export function HomeView(props: Props) {
         <button type="button" onClick={() => { props.onResolveNewTask?.(false); ref.current?.focus(); }}>取消</button>
         {draftBusy && <span>正在读取附件或转交消息，请稍候。</span>}
       </div>}
-      <div className="home-keyboard-hint"><span><kbd>/</kbd> 快捷指令</span><span><kbd>{currentShortcutLabel("⇧ Enter")}</kbd> 换行</span></div>
+      <HomeKeyboardHint lineBreakShortcut={currentShortcutLabel("⇧ Enter")} />
     </div>
     <WorkspaceStatus preview={props.preview} harnessUp={props.harnessUp} />
   </div>;

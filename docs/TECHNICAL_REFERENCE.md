@@ -114,7 +114,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_home_visual.py`
 
-`scripts/check_home_visual.py` 核对首页 HomeView 的 CPUI scoped surface：保留首页屏幕标记、项目选择器的 `menuitemradio` / `aria-checked`、建议 / 模板 / 新聊天三类确认条、草稿焦点回执、发送回调、键盘提示与 `WorkspaceStatus` 跨文件纯展示接线；样式限定 `.home-surface` 后代，使用 CPUI background、surface、foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域 selector、通配 / 逗号 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、`!important`、零时长动效、`replica.css` 旧首页规则及 `.starter-prompts` 全局级联，并分别执行 HomeView / WorkspaceStatus 组件与样式 mutation matrix。共 45 项结构、14 项行为。
+`scripts/check_home_visual.py` 核对首页 HomeView 的 CPUI scoped surface：保留首页屏幕标记、项目选择器的 `menuitemradio` / `aria-checked`、建议 / 模板 / 新聊天三类确认条、草稿焦点回执、发送回调、键盘提示与 `WorkspaceStatus` / `HomeKeyboardHint` 跨文件纯展示接线；样式限定 `.home-surface` 后代，使用 CPUI background、surface、foreground、muted、border、focus、control、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域 selector、通配 / 逗号 / 未登记媒体查询、危险 runtime、外部资源、硬编码颜色、`!important`、零时长动效、`replica.css` 旧首页规则及 `.starter-prompts` 全局级联；分别执行 HomeView、`WorkspaceStatus` 与 `HomeKeyboardHint` 组件及样式 mutation matrix，子组件锁定两个 `span` / `kbd`、父层格式化的 `lineBreakShortcut`、固定文案和纯展示边界。共 45 项结构、18 项行为。
 
 ### `check_search_dialog_visual.py`
 
