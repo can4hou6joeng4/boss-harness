@@ -110,7 +110,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_app_css_dead_rules.py`
 
-`scripts/check_app_css_dead_rules.py` 核对 `app.css` 已确认全仓零消费者的旧 Home、modal、quick-actions、titlebar-model 下拉与旧 Sidebar / TitleBar / StatsBar / GoalBar / mode-toggle / rewind-point-btn 规则已清理，`replica.css` 中无消费者的 `.tool-list` 规则也已移除；保留 `.zcode-textarea`、`.profile-avatar`、`.session-title`，并确认 `fadeIn` / `popIn` 共享关键帧仍在；SideChat 的 `.send-arrow-btn` 已迁入 `sidechat.css`，由 `check_sidechat_visual.py` 负责旧级联回流检查。守卫按边界扫描渲染层 CSS / TSX / JS 消费者，覆盖 `app.css` 与 `replica.css` 旧规则回流，并执行旧规则、逗号 selector、保留规则、关键帧与消费者 mutation matrix，不改变运行时行为或其它样式边界。共 11 项结构、7 项行为。
+`scripts/check_app_css_dead_rules.py` 核对 `app.css` 已确认全仓零消费者的旧 Home、modal、quick-actions、titlebar-model 下拉、旧 Sidebar / TitleBar / StatsBar / GoalBar / mode-toggle / rewind-point-btn、`.session-row` 与 `.zcode-textarea` 规则已清理，`replica.css` 中无消费者的 `.tool-list` 规则也已移除；保留 `.profile-avatar`、`.session-title`，并确认 `fadeIn` / `popIn` 共享关键帧仍在；SideChat 的 `.send-arrow-btn` 已迁入 `sidechat.css`，由 `check_sidechat_visual.py` 负责旧级联回流检查。守卫按边界扫描渲染层 CSS / TSX / JS 消费者，覆盖 `app.css` 与 `replica.css` 旧规则回流，并执行旧规则、逗号 selector、保留规则、关键帧与消费者 mutation matrix，不改变运行时行为或其它样式边界。共 11 项结构、7 项行为。
 
 ### `check_home_visual.py`
 
