@@ -380,8 +380,15 @@ def _behavior_checks() -> int:
         # F4：hardlink 失败时冲突副本仍留在根目录，且原始异常链不丢失。
         link_failure = base / "link-failure"
         link_thread, link_log, link_before, _ = _seed_state(link_failure)
+        original_link = maintenance.os.link
+
+        def _fail_failed_candidate_link(source, destination, **kwargs):
+            if Path(destination).parent.name == "failed-candidate":
+                raise OSError("模拟 hardlink 失败")
+            return original_link(source, destination, **kwargs)
+
         with patch.object(maintenance, "SessionStore", _LateFailure):
-            with patch.object(maintenance.os, "link", side_effect=OSError("模拟 hardlink 失败")):
+            with patch.object(maintenance.os, "link", side_effect=_fail_failed_candidate_link):
                 try:
                     maintenance.repair_index(link_failure)
                     raise ValueError("F4 测试应该失败但成功了")
@@ -398,8 +405,8 @@ def _behavior_checks() -> int:
         link_conflicts = [path for path in link_failure.iterdir()
                           if path.name.startswith(".conflict-")]
         _expect_value(len(link_conflicts), 1, "F4 hardlink 失败保留冲突副本")
-        _expect_value((link_failure / "state.sqlite3").read_bytes(), link_before["state.sqlite3"],
-                      "F4 hardlink 失败回滚主库")
+        _expect_value({name: (link_failure / name).read_bytes() for name in INDEX_FILES}, link_before,
+                      "F4 hardlink 失败回滚全部索引")
         _expect_value((link_failure / "sessions" / f"{link_thread}.jsonl").read_bytes(), link_log,
                       "F4 hardlink 失败日志保持不变")
 
