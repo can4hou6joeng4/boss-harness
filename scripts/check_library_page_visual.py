@@ -189,6 +189,8 @@ def main() -> int:
         structures += expect("@media (max-width: 640px)" in style, "窄窗规则缺失")
         structures += expect("@media (prefers-reduced-motion: reduce)" in style, "reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
+        replica = read(ROOT / "apps/desktop/src/renderer/src/styles/replica.css")
+        structures += expect(not any(selector in replica for selector in (".page-search {", ".page-search input {", ".page-search:focus-within {")), "replica.css 仍保留已迁移搜索框规则")
         behaviors = 0
         for value, message in (("data-library-search-clear", "筛选清除缺失"), ("clearLibraryFilter", "筛选焦点回退缺失"), ("data-library-empty=", "空态标记缺失"), ("copyLibraryText", "复制契约缺失"), ("library-copy-note", "复制回执缺失")):
             behaviors += expect(value in component, message)

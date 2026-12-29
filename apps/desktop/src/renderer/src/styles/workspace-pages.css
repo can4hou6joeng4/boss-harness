@@ -32,13 +32,27 @@
 }
 
 .workspace-pages-surface .page-search {
+  display: flex;
+  align-items: center;
+  gap: var(--cpui-space-3);
   min-height: var(--cpui-control-height-md);
   margin-bottom: var(--cpui-space-5);
   padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
   border-color: var(--cpui-border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--cpui-surface) 72%, transparent);
+  color: var(--cpui-muted);
   transition: border-color var(--cpui-motion-fast), box-shadow var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
+}
+
+.workspace-pages-surface .page-search input {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--cpui-foreground);
+  font-size: 12px;
 }
 
 .workspace-pages-surface .page-search:focus-within {

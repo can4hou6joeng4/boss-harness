@@ -20,6 +20,7 @@ LOGIN_SIDEBAR = ROOT / "apps/desktop/src/renderer/src/styles/login-sidebar.css"
 
 TARGET_ROOTS = ("ui-popover", "page-", "dialog-")
 MIGRATED_PAGE_HEADING_SELECTORS = frozenset((".page-heading", ".page-heading h1", ".page-heading p"))
+MIGRATED_PAGE_SEARCH_SELECTORS = frozenset((".page-search", ".page-search input", ".page-search:focus-within"))
 
 EXACT_RULES: dict[str, frozenset[str]] = {
     ".ui-popover": frozenset(("animation", "backdrop-filter", "border", "left", "max-width", "min-width", "padding", "position", "text-align", "top", "width", "z-index")),
@@ -31,9 +32,6 @@ EXACT_RULES: dict[str, frozenset[str]] = {
     ".ui-popover>button:disabled": frozenset(("opacity",)),
     ".ui-popover>button.menu-danger": frozenset(("color",)),
     ".ui-popover small": frozenset(("color", "display", "font-size", "margin-top")),
-    ".page-search": frozenset(("align-items", "border", "border-radius", "color", "display", "gap", "margin-bottom", "padding")),
-    ".page-search input": frozenset(("background", "border", "color", "font-size", "outline", "width")),
-    ".page-search:focus-within": frozenset(("border-color",)),
     ".page-empty": frozenset(("align-items", "color", "display", "flex-direction", "gap", "justify-content", "min-height", "text-align")),
     ".page-empty h2": frozenset(("color", "font-family", "font-size", "font-weight")),
     ".page-empty h2:focus-visible": frozenset(("outline", "outline-offset")),
@@ -183,6 +181,9 @@ def validate_shared_css(css: str, filename: str) -> list[str]:
         if rule.selector in MIGRATED_PAGE_HEADING_SELECTORS:
             errors.append(f"{filename}: migrated page heading selector returned to shared CSS: {rule.selector}")
             continue
+        if rule.selector in MIGRATED_PAGE_SEARCH_SELECTORS:
+            errors.append(f"{filename}: migrated page search selector returned to shared CSS: {rule.selector}")
+            continue
         if not _has_shared_token(rule.selector):
             continue
         if rule.contexts:
@@ -234,17 +235,18 @@ def check_consumers() -> list[str]:
 def mutation_matrix() -> tuple[int, list[str]]:
     baseline = REPLICA.read_text()
     cases = {
-        "ancestor": baseline.replace(".page-search {", ".workspace .page-search {", 1),
-        "attribute": baseline.replace(".page-search input {", ".page-search[data-kind=\"x\"] input {", 1),
+        "ancestor": baseline.replace(".page-empty {", ".workspace .page-empty {", 1),
+        "attribute": baseline.replace(".page-empty p {", ".page-empty[data-kind=\"x\"] p {", 1),
         "functional": baseline.replace(".dialog-note {", ".dialog-note:is(.x) {", 1),
         "pseudo-element": baseline.replace(".page-empty p {", ".page-empty p::before {", 1),
-        "comma": baseline.replace(".page-search {", ".page-search, .page-search-extra {", 1),
+        "comma": baseline.replace(".page-empty {", ".page-empty, .page-empty-extra {", 1),
         "escape": baseline.replace(".dialog-note {", ".dialog\\-note {", 1),
-        "similar-class": baseline.replace(".page-search {", ".page-search-extra {", 1),
-        "unknown-declaration": baseline.replace(".page-search { display:", ".page-search { flex-direction:", 1),
-        "family-substitution": baseline.replace("border-color: var(--border-active)", "background-color: var(--border-active)", 1),
-        "media-wrapper": baseline.replace(".page-search {", "@media (max-width: 1px) { .page-search {", 1),
+        "similar-class": baseline.replace(".page-empty {", ".page-empty-extra {", 1),
+        "unknown-declaration": baseline.replace(".page-empty { min-height:", ".page-empty { padding-top:", 1),
+        "family-substitution": baseline.replace(".page-empty p { color: var(--text-faint);", ".page-empty p { background-color: var(--text-faint);", 1),
+        "media-wrapper": baseline.replace(".page-empty {", "@media (max-width: 1px) { .page-empty {", 1),
         "migrated-page-heading": baseline + "\n.page-heading { display: flex; }",
+        "migrated-page-search": baseline + "\n.page-search { display: flex; }",
     }
     failures: list[str] = []
     for name, sample in cases.items():

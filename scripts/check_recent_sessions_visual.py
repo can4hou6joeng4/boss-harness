@@ -324,6 +324,7 @@ def main() -> int:
         workspace_import = main_source.find('import "./styles/workspace-pages.css";')
         recents_import = main_source.find('import "./styles/recent-sessions.css";')
         structures += expect(".recent-sessions-surface .page-heading" not in style, "最近聊天标题样式应由共享 WorkspacePages scoped 壳层提供")
+        structures += expect(not any(re.search(rf"(?m)^\s*{re.escape(selector)}\s*\{{", workspace_style) for selector in (".page-search", ".page-search input", ".page-search:focus-within")), "workspace-pages.css 搜索框规则必须使用 scoped WorkspacePages selector")
         structures += expect(
             workspace_import >= 0 and recents_import > workspace_import,
             "recent-sessions.css 必须在 workspace-pages.css 后导入以保持专属级联",

@@ -152,9 +152,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .subtle-button.danger-button { color: var(--accent-error); border-color: color-mix(in srgb, var(--accent-error) 35%, var(--border-color)); }
 .subtle-button.danger-button:hover { background: color-mix(in srgb, var(--accent-error) 10%, transparent); }
 .solid-button:disabled { opacity: .4; }
-.page-search { display: flex; align-items: center; gap: 10px; padding: 10px 13px; border: 1px solid var(--border-color); border-radius: 9px; color: var(--text-faint); margin-bottom: 20px; }
-.page-search input { width: 100%; background: transparent; border: none; outline: none; color: var(--text-main); font-size: 12px; }
-.page-search:focus-within { border-color: var(--border-active); }
 .page-empty { min-height: 380px; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; color: var(--text-muted); }
 .page-empty h2 { font-family: var(--font-display); font-size: 20px; font-weight: 500; color: var(--text-main); }
 .page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }

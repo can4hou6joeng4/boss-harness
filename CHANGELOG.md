@@ -1,4 +1,4 @@
-## 0.2.0-rc.1652 - 2026-12-29
+## 0.2.0-rc.1653 - 2026-12-29
 
 - 将 WorkspacePages 标题区首个共享基座切片迁入 CPUI scoped surface（沿 Issue #5430）：把 replica.css 的 .page-heading、h1 与 p 规则迁入 .workspace-pages-surface，保留三页标题布局、字体层级、699px 收窄与现有交互；清理资料库与最近聊天的重复覆盖。更新共享基座、WorkspacePages、资料库和最近聊天守卫，拒绝旧标题 selector 回流并锁定 scoped 声明；未改 IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
 

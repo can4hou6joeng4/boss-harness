@@ -55,7 +55,7 @@ SETTINGS_INPUT_SELECTOR = re.compile(
 )
 
 INPUTS = (
-    (".page-search input", (".page-search:focus-within",)),
+    (".workspace-pages-surface .page-search input", (".workspace-pages-surface .page-search:focus-within",)),
     (".search-dialog-surface .search-field input", (".search-dialog-surface .search-field:focus-within",)),
     (".composer-cpui-menu .composer-menu-search input", (".composer-cpui-menu .composer-menu-search:focus-within",)),
     (".composer-surface>textarea", (".composer-surface:focus-within",)),
@@ -298,7 +298,7 @@ def _check_behaviors() -> int:
     checked = 0
     checked += _expect_value(len(_focus_problems(sample)), 0, "干净样本")
     checked += _expect_value(
-        len(_focus_problems(sample.replace(".page-search:focus-within { border-color: red; }\n", ""))),
+        len(_focus_problems(sample.replace(".workspace-pages-surface .page-search:focus-within { border-color: red; }\n", ""))),
         1, "缺少页面搜索容器焦点")
     checked += _expect_value(
         len(_focus_problems(sample.replace(

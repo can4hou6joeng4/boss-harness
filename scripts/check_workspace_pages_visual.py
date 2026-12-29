@@ -483,6 +483,17 @@ def heading_contract_errors(css: str) -> list[str]:
             actual.setdefault(selector, {}).update(dict(declarations(body)))
     return [f"标题区 scoped 声明缺失或漂移：{selector}" for selector, required_values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in required_values.items())]
 
+def page_search_contract_errors(css: str) -> list[str]:
+    required = {
+        ".workspace-pages-surface .page-search": {"display": "flex", "align-items": "center", "gap": "var(--cpui-space-3)", "border": "1px solid var(--cpui-border)", "color": "var(--cpui-muted)"},
+        ".workspace-pages-surface .page-search input": {"width": "100%", "background": "transparent", "border": "0", "outline": "none", "color": "var(--cpui-foreground)", "font-size": "12px"},
+    }
+    actual: dict[str, dict[str, str]] = {}
+    for selector, body, contexts in parse_rules(css):
+        if not contexts:
+            actual.setdefault(selector, {}).update(dict(declarations(body)))
+    return [f"搜索框 scoped 声明缺失或漂移：{selector}" for selector, values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in values.items())]
+
 
 def expect_diagnostic(css: str, expected: str, label: str) -> None:
     diagnostics = style_errors(css)
@@ -514,7 +525,10 @@ def main() -> int:
     }
     heading_errors = heading_contract_errors(style)
     expect(not heading_errors, "标题区 scoped 声明缺失或漂移：" + "；".join(heading_errors), counts)
+    search_errors = page_search_contract_errors(style)
+    expect(not search_errors, "搜索框 scoped 声明缺失或漂移：" + "；".join(search_errors), counts)
     expect(not any(selector in replica for selector in (".page-heading {", ".page-heading h1 {", ".page-heading p {")), "replica.css 仍保留已迁移标题区规则", counts, True)
+    expect(not any(selector in replica for selector in (".page-search {", ".page-search input {", ".page-search:focus-within {")), "replica.css 仍保留已迁移搜索框规则", counts, True)
     expect("@media (max-width: 699px)" in style and "@media (prefers-reduced-motion: reduce)" in style and "transition-duration: 0.01ms" in style, "窄窗或 reduced-motion 契约缺失", counts)
     expect(".workspace-page" not in replica, "replica.css 仍残留壳层根规则", counts, True)
     expect(all(shared in replica for shared in (".page-tool-empty, .page-empty-note", ".page-empty.recent-empty", ".page-empty-action")), "共享空态规则被误删", counts)
@@ -584,6 +598,8 @@ def main() -> int:
 
     missing_heading_layout = style.replace("justify-content: space-between;", "justify-content: flex-start;", 1)
     expect(bool(heading_contract_errors(missing_heading_layout)), "heading layout mutation 未触发标题区契约守卫", counts, True)
+    missing_search_layout = style.replace("align-items: center;", "align-items: flex-start;", 1)
+    expect(bool(page_search_contract_errors(missing_search_layout)), "search layout mutation 未触发搜索框契约守卫", counts, True)
 
     escape = chr(92)
     for mutation, label in (
