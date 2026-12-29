@@ -1,4 +1,6 @@
-## 0.2.0-rc.1646 - 2026-12-29
+## 0.2.0-rc.1647 - 2026-12-29
+
+- 加固 AppShell CPUI 壳层视觉守卫（沿 [Issue #5400](https://github.com/can4hou6joeng4/boss-harness/issues/5400) 与 [Issue #5411](https://github.com/can4hou6joeng4/boss-harness/issues/5411)）：抽取组件状态类与样式导入顺序契约，基线先通过后让 `app-shell-surface`、`with-browser` 和壳层样式导入三个变异重新执行契约并失败；保留现有登录回退、CSS selector/media mutation 检查。未修改 AppShell、CSS、WebContentsView、IPC/RPC、网络或存储；守卫仍通过 53 项结构 / 22 项行为，候选号不代表已发布。
 
 - 加固 RecentSessionRow 视觉守卫（沿 [Issue #5440](https://github.com/can4hou6joeng4/boss-harness/issues/5440) 与 [Issue #5450](https://github.com/can4hou6joeng4/boss-harness/issues/5450)）：抽取统一组件契约检查，基线与四个 key、选择回调、相对时间和图标 marker 变异均重新执行守卫；修复原 mutation 只检查字符串残留而无法发现契约缺失的问题。未修改 RecentSessionRow 生产组件、IPC/RPC、网络、存储或实际发布状态；守卫仍通过 17 项结构 / 4 项行为，候选号不代表已发布。
 

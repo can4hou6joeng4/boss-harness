@@ -194,9 +194,40 @@ def login_fallback_errors(css: str) -> list[str]:
     return errors
 
 
+def component_contract_errors(component: str) -> list[str]:
+    errors: list[str] = []
+    marker_matches = re.findall(r"app-container\s+app-shell-surface(?![A-Za-z0-9_-])", component)
+    if len(marker_matches) != 1:
+        errors.append("AppShell marker 必须唯一")
+    if "native-window" not in component or "browser-window" not in component:
+        errors.append("窗口状态类缺失")
+    if not re.search(r"(?<![A-Za-z0-9_-])with-browser(?![A-Za-z0-9_-])", component):
+        errors.append("with-browser 状态类缺失")
+    if not re.search(r"(?<![A-Za-z0-9_-])browser-expanded(?![A-Za-z0-9_-])", component):
+        errors.append("browser-expanded 状态类缺失")
+    if "with-summary" not in component:
+        errors.append("with-summary 状态类缺失")
+    if "role=\"application\"" in component or "tabIndex=" in component:
+        errors.append("壳层不得新增应用 role 或 tabIndex")
+    return errors
+
+
+def import_contract_errors(main: str) -> list[str]:
+    import_index = main.find("import \"./styles/app.css\";")
+    replica_index = main.find("import \"./styles/replica.css\";")
+    shell_index = main.find("import \"./styles/shell-surface.css\";")
+    if not (0 <= import_index < replica_index < shell_index):
+        return ["shell-surface.css 必须在 app/replica 后导入"]
+    return []
+
+
 def validate() -> tuple[int, int]:
     component, main, style = read(COMPONENT), read(MAIN), read(STYLE)
     app_css, replica, sidebar, docs = read(APP_CSS), read(REPLICA), read(LOGIN_SIDEBAR), read(DOCS)
+    baseline_component_errors = component_contract_errors(component)
+    expect(not baseline_component_errors, "AppShell 组件基线契约失败：" + "；".join(baseline_component_errors))
+    baseline_import_errors = import_contract_errors(main)
+    expect(not baseline_import_errors, "AppShell 导入基线契约失败：" + "；".join(baseline_import_errors))
     structures = 0
     structures += expect(component.count("app-container app-shell-surface") == 1, "AppShell marker 必须唯一")
     structures += expect("native-window" in component and "browser-window" in component, "窗口状态类缺失")
@@ -233,12 +264,12 @@ def validate() -> tuple[int, int]:
     )
     for mutated, label in mutations:
         if label == "样式导入变异":
-            expect("import \"./styles/shell-surface.css\";" not in mutated, label)
+            mutation_errors = import_contract_errors(mutated)
         elif label == "marker 变异":
-            expect("app-shell-surface ${window" not in mutated, label)
+            mutation_errors = component_contract_errors(mutated)
         else:
-            expect("with-browser${login.expanded" not in mutated, label)
-        behaviors += 1
+            mutation_errors = component_contract_errors(mutated)
+        behaviors += expect(bool(mutation_errors), "AppShell mutation 未触发守卫：" + label)
     for selector, body in parsed:
         mutated = style.replace(selector, selector + ", body", 1)
         mutated_rules = split_rules(mutated)
