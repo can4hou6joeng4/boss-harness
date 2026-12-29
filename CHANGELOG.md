@@ -1,4 +1,6 @@
-## 0.2.0-rc.1659 - 2026-12-29
+## 0.2.0-rc.1660 - 2026-12-29
+
+- 加固 Settings keyboard 声明级视觉守卫（承接 [Issue #5406](https://github.com/can4hou6joeng4/boss-harness/issues/5406)）：锁定键盘分区根容器、kbd 尺寸/间距/边框/背景、按钮悬浮/焦点与动效声明，并验证删除单条声明会被拒绝；未修改 SettingsDialog、生产 CSS、IPC/RPC、网络或存储。候选号不代表已发布。
 
 - 修复工作区空态守卫的样式来源（承接 [Issue #5314](https://github.com/can4hou6joeng4/boss-harness/issues/5314)）：已迁移的 `.page-empty-action` 与标题焦点环改由 `workspace-pages.css` scoped selector 检查，`replica.css` 继续检查 recent-empty 与工具按钮 legacy fallback；检查计数保持 92 项结构 / 69 项行为。未改 DOM、ARIA 或运行时。
 
