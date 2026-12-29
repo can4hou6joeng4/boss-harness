@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { formatCount } from "@boss-harness/shared";
-import { IconRewind, IconSparkles, IconCheck, IconEdit, IconChevronDown, IconTerminal, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
+import { IconRewind, IconCheck, IconEdit, IconChevronDown, IconTerminal, IconClose, IconPanel, IconShield, IconBranch, IconSearch } from "../components/Icons";
 import { DiffCard } from "./DiffCard";
 import { Composer } from "./Composer";
 import { RichMarkdown } from "../components/RichMarkdown";
@@ -18,6 +18,7 @@ import { ToolOutcomeMeta } from "../components/ToolOutcomeMeta";
 import { ToolSourceReference } from "../components/ToolSourceReference";
 import { UserMessageSkillChips } from "../components/UserMessageSkillChips";
 import { AgentRunningIndicator } from "../components/AgentRunningIndicator";
+import { ConversationEmptyState } from "../components/ConversationEmptyState";
 import type { ModelRetryStatus } from "../data/modelRetry";
 import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
@@ -1223,9 +1224,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               onFocusMessage?.();
             }}>知道了</button>
           </div>}
-          {!messages.length && !running && (loadingHistory
-            ? <div className="conversation-empty conversation-loading thread-empty-surface"><IconSparkles size={25} /><p>正在加载会话历史</p><span>读取完成前不会把会话显示为空。</span></div>
-            : <div className="conversation-empty thread-empty-surface"><IconSparkles size={25} /><p>开始这个聊天</p><span>在下方输入你的招聘任务。</span></div>)}
+          {!messages.length && !running && <ConversationEmptyState loading={loadingHistory} />}
           <div ref={messagesEndRef} />
         </div>
       </div>

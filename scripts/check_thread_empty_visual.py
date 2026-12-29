@@ -8,11 +8,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+CHILD = ROOT / "apps/desktop/src/renderer/src/components/ConversationEmptyState.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/thread-empty.css"
 APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".thread-empty-surface"
+LOADING_MARKER = '<div className="conversation-empty conversation-loading thread-empty-surface">'
+EMPTY_MARKER = '<div className="conversation-empty thread-empty-surface">'
 ALLOWED_SELECTORS = frozenset((
     ".thread-empty-surface",
     ".thread-empty-surface > svg",
@@ -32,6 +35,8 @@ RUNTIME_PATTERNS = (
     r"(?:innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML)",
     r"(?:querySelector|querySelectorAll)\s*\(", r"createElement\s*\(",
     r"WebSocket\s*\(", r"\beval\s*\(", r"\bimport\s*\(",
+    r"\buse[A-Z]\w*\s*\(", r"\bon[A-Z]\w*\s*=",
+    r"\buseRef\b", r"\b(?:window|document)\b",
 )
 LEGACY_PROPERTY_ROOTS = frozenset((
     "align", "background", "border", "box-shadow", "color", "column-gap",
@@ -296,16 +301,60 @@ def _style_errors(css: str) -> list[str]:
     return errors
 
 
-def _thread_empty_markup(component: str) -> str:
-    start_marker = "{!messages.length && !running && (loadingHistory"
-    end_marker = "<div ref={messagesEndRef} />"
-    if component.count(start_marker) != 1 or component.count(end_marker) != 1:
-        raise ValueError("空态 JSX 检查范围不唯一")
-    start = component.index(start_marker)
-    end = component.index(end_marker, start)
-    if end <= start:
-        raise ValueError("空态 JSX 检查范围无效")
-    return component[start:end]
+def _extract_empty_block(child: str, marker: str) -> str:
+    if child.count(marker) != 1:
+        raise ValueError("空态 marker 必须唯一：" + marker)
+    start = child.index(marker)
+    depth = 0
+    tag_pattern = re.compile(r"</?div\b[^>]*>", re.I)
+    for match in tag_pattern.finditer(child, start):
+        if match.group(0).startswith("</"):
+            depth -= 1
+            if depth == 0:
+                return child[start:match.end()]
+        else:
+            depth += 1
+    raise ValueError("空态 JSX 区块未闭合")
+
+
+def _inject_empty_runtime(child: str, marker: str, mutation: str) -> str:
+    if child.count(marker) != 1:
+        raise ValueError("空态 marker 必须唯一：" + marker)
+    return child.replace(marker, marker + mutation, 1)
+
+
+def _replace_in_block(child: str, marker: str, old: str, new: str, label: str) -> str:
+    block = _extract_empty_block(child, marker)
+    if block.count(old) != 1:
+        raise ValueError("变异基线不唯一：" + label)
+    return child.replace(block, block.replace(old, new, 1), 1)
+
+
+def _child_contract(child: str) -> tuple[str, str]:
+    loading = _extract_empty_block(child, LOADING_MARKER)
+    empty = _extract_empty_block(child, EMPTY_MARKER)
+    if child.count("export interface ConversationEmptyStateProps") != 1:
+        raise ValueError("空态 props 接口必须唯一")
+    if child.count("loading: boolean") != 1:
+        raise ValueError("空态 loading props 类型缺失或重复")
+    if child.count("export function ConversationEmptyState({ loading }: ConversationEmptyStateProps)") != 1:
+        raise ValueError("空态组件签名缺失或重复")
+    for label, block in (("加载态", loading), ("空态", empty)):
+        if block.count("<IconSparkles size={25} />") != 1:
+            raise ValueError(label + "图标契约缺失")
+        if block.count("<p>") != 1 or block.count("</p>") != 1:
+            raise ValueError(label + " p 直接子级契约缺失")
+        if block.count("<span>") != 1 or block.count("</span>") != 1:
+            raise ValueError(label + " span 直接子级契约缺失")
+        if "role=" in block or "aria-" in block:
+            raise ValueError(label + "不得新增 role/ARIA")
+    if "正在加载会话历史" not in loading or "读取完成前不会把会话显示为空。" not in loading:
+        raise ValueError("加载态文案契约缺失")
+    if "开始这个聊天" not in empty or "在下方输入你的招聘任务。" not in empty:
+        raise ValueError("空态文案契约缺失")
+    if _runtime_errors(loading + empty):
+        raise ValueError("空态组件不得包含 runtime 能力")
+    return loading, empty
 
 
 def _runtime_errors(markup: str) -> list[str]:
@@ -339,15 +388,19 @@ def _replace_once(source: str, old: str, new: str, label: str) -> str:
 def main() -> int:
     try:
         component = _read(COMPONENT)
-        empty_markup = _thread_empty_markup(component)
+        child = _read(CHILD)
+        loading_markup, empty_markup = _child_contract(child)
         style = _read(STYLE)
         app_style = _read(APP_STYLE)
         legacy_style = _read(LEGACY_STYLE)
         docs = _read(DOCS)
         structures = 0
         structures += _expect(component.count('import "../styles/thread-empty.css";') == 1, "样式导入必须唯一")
-        structures += _expect('<div className="conversation-empty conversation-loading thread-empty-surface">' in component, "加载态 marker 缺失")
-        structures += _expect('<div className="conversation-empty thread-empty-surface">' in component, "空态 marker 缺失")
+        structures += _expect(component.count('import { ConversationEmptyState } from "../components/ConversationEmptyState";') == 1, "空态组件导入必须唯一")
+        structures += _expect(component.count('<ConversationEmptyState loading={loadingHistory} />') == 1, "空态组件挂载必须唯一")
+        structures += _expect('{!messages.length && !running && <ConversationEmptyState loading={loadingHistory} />}' in component, "空态门禁缺失")
+        structures += _expect(LOADING_MARKER not in component and EMPTY_MARKER not in component, "父层不得残留空态 inline JSX")
+        structures += _expect(child.count(LOADING_MARKER) == 1 and child.count(EMPTY_MARKER) == 1, "子组件空态 marker 必须唯一")
         structures += _expect(len(_parse_rules(style)) == 9, "空态视觉规则数量异常")
         structures += _expect(not _thread_empty_geometry_errors(style), "空态基础几何或规则顺序异常：" + "；".join(_thread_empty_geometry_errors(style)))
         structures += _expect(all(token in style for token in ("--cpui-muted", "--cpui-foreground", "--cpui-accent", "--cpui-space-5")), "CPUI token 不完整")
@@ -364,12 +417,30 @@ def main() -> int:
             "app.css / replica.css 不得保留 ThreadEmpty 旧级联声明：" + "；".join(legacy_problems),
         )
         behaviors = 0
-        behaviors += _expect("{!messages.length && !running && (loadingHistory" in component, "加载态优先分支缺失")
-        behaviors += _expect("读取完成前不会把会话显示为空。" in component, "加载态文案缺失")
-        behaviors += _expect("开始这个聊天" in component and "在下方输入你的招聘任务。" in component, "空态引导文案缺失")
-        behaviors += _expect("!running && (loadingHistory" in component, "运行中空态保护缺失")
-        behaviors += _expect(not _runtime_errors(empty_markup), "空态 JSX 包含危险 runtime 能力")
+        behaviors += _expect("loadingHistory" in component and "!messages.length && !running" in component, "加载态优先分支缺失")
+        behaviors += _expect("读取完成前不会把会话显示为空。" in loading_markup, "加载态文案缺失")
+        behaviors += _expect("开始这个聊天" in empty_markup and "在下方输入你的招聘任务。" in empty_markup, "空态引导文案缺失")
+        behaviors += _expect("!messages.length && !running" in component, "运行中空态保护缺失")
+        behaviors += _expect(not _runtime_errors(loading_markup + empty_markup), "空态 JSX 包含危险 runtime 能力")
         behaviors += _expect("check_thread_empty_visual.py" in docs, "技术参考缺少 guard 说明")
+        semantic_mutations = (
+            (_replace_once(child, "loading: boolean", "loading: string", "loading props 类型"), "loading props 类型"),
+            (_replace_once(child, LOADING_MARKER, LOADING_MARKER.replace("conversation-loading", "conversation-loading-evil"), "加载态 marker"), "加载态 marker"),
+            (_replace_in_block(child, LOADING_MARKER, "<IconSparkles size={25} />", "<IconSparkles size={24} />", "图标尺寸"), "图标尺寸"),
+            (_replace_in_block(child, LOADING_MARKER, "<p>", "<div>", "p 元素"), "p 元素"),
+            (_replace_in_block(child, LOADING_MARKER, "<span>", "<div>", "span 元素"), "span 元素"),
+            (_replace_in_block(child, LOADING_MARKER, "正在加载会话历史", "加载中", "加载态文案"), "加载态文案"),
+            (_inject_empty_runtime(child, LOADING_MARKER, "{useMemo(() => 1, [])}"), "hook"),
+            (_inject_empty_runtime(child, LOADING_MARKER, " onClick={() => undefined}"), "event"),
+            (_inject_empty_runtime(child, LOADING_MARKER, "{useRef(null)}"), "ref"),
+        )
+        for mutated, label in semantic_mutations:
+            try:
+                _child_contract(mutated)
+            except ValueError:
+                behaviors += 1
+            else:
+                raise ValueError("空态语义 mutation 未拒绝：" + label)
         mutations = (
             (style + "\n@media (orientation: portrait) { .thread-empty-surface { color: var(--cpui-muted); } }", "任意媒体条件", "不允许的媒体条件"),
             (_replace_once(style, ".thread-empty-surface > p {", ".thread-empty-surface body {", "宽泛元素"), "宽泛元素", "越界或未登记 selector"),
@@ -424,7 +495,9 @@ def main() -> int:
             ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import"),
             ("dangerouslySetInnerHTML", "raw HTML"),
         ):
-            if not _runtime_errors(empty_markup + mutation):
+            loading_mutated = _inject_empty_runtime(child, LOADING_MARKER, mutation)
+            empty_mutated = _inject_empty_runtime(child, EMPTY_MARKER, mutation)
+            if not _runtime_errors(_extract_empty_block(loading_mutated, LOADING_MARKER)) or not _runtime_errors(_extract_empty_block(empty_mutated, EMPTY_MARKER)):
                 raise ValueError("runtime mutation 未拒绝：" + label)
             behaviors += 1
     except (OSError, ValueError) as error:

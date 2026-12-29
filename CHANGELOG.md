@@ -1,4 +1,6 @@
-## 0.2.0-rc.1634 - 2026-12-29
+## 0.2.0-rc.1635 - 2026-12-29
+
+- 抽取会话空态展示组件（沿 [Issue #5473](https://github.com/can4hou6joeng4/boss-harness/issues/5473)）：新增纯展示 `ConversationEmptyState`，`ConversationArea` 继续负责 `!messages.length && !running` 门禁和 `loadingHistory` 接线；保留加载 / 空态文案、`IconSparkles`、`p` / `span` 直接子级与既有 `.thread-empty-surface` scoped CSS。`check_thread_empty_visual.py` 改为跨文件检查并通过 13 项结构 / 45 项行为，拒绝 hooks、事件、refs、DOM mutation、危险 runtime 与视觉越界；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取工作区状态展示组件（沿 [Issue #5476](https://github.com/can4hou6joeng4/boss-harness/issues/5476)）：新增纯展示 `WorkspaceStatus`，`HomeView` 继续负责预览 / Harness 连接状态来源并仅传递 `preview` 与 `harnessUp`；保留 `role="status"`、三态文案、状态点、分隔符和既有 `.workspace-status-surface` scoped CSS。`check_workspace_status_visual.py` 改为跨文件检查并通过 9 项结构 / 37 项行为，拒绝 hooks、事件、DOM mutation、危险 runtime 与视觉越界；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 

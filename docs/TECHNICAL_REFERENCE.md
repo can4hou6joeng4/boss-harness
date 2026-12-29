@@ -1736,7 +1736,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_thread_empty_visual.py`
 
-`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，锁定基础几何、CPUI token、640px 窄窗和 reduced-motion 近零时长。守卫按花括号区块逐 selector 校验，拒绝逗号外部选择器、前缀绕过、媒体查询越界、通配后代、危险 DOM、外部资源、硬编码颜色、旧主题 token、`!important`、`transition: none` 和 `0s` 动效；同时扫描 `app.css` / `replica.css`，阻止 `.conversation-empty`、`.conversation-loading` 与 `.thread-empty-surface` 旧级联回流，并包含几何、token、CSS/runtime 与相似 class 边界变异矩阵。共 10 项结构、36 项行为。
+`scripts/check_thread_empty_visual.py` 核对会话空态与加载态的 CPUI scoped 视觉作用域：保留 `loadingHistory` 优先分支、加载中不展示为空的文案、空态引导和运行中隐藏条件；样式限定 `.thread-empty-surface`，锁定基础几何、CPUI token、640px 窄窗和 reduced-motion 近零时长。守卫跨文件核对 `ConversationArea` 门禁 / 挂载与 `ConversationEmptyState` 两态组件契约，拒绝父层残留 inline JSX、hooks、事件、refs、危险 DOM、外部资源、硬编码颜色、旧主题 token、`!important`、`transition: none` 和 `0s` 动效；同时扫描 `app.css` / `replica.css`，阻止 `.conversation-empty`、`.conversation-loading` 与 `.thread-empty-surface` 旧级联回流，并包含几何、token、CSS/runtime、语义与相似 class 边界变异矩阵。共 13 项结构、45 项行为。
 
 ### `check_tool_result_inline_visual.py`
 
