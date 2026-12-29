@@ -309,6 +309,17 @@ CORE_COMPAT_RULES = (
     (r"^\s*\.composer-submit\s*\{", ".composer-submit"),
     (r"^\s*\.composer-stop\s*\{", ".composer-stop"),
 )
+COMPAT_DECLARATIONS = {
+    ".composer-surface": (
+        "width: 100%;", "position: relative;", "background: var(--composer-bg);",
+        "border-radius: 28px;", "border: 1px solid var(--composer-border);",
+        "box-shadow: var(--elevation-composer);", "padding: 12px 10px 8px;",
+        "flex-shrink: 0;", "transition: border-color var(--transition-fast);",
+    ),
+    ".composer-control-left, .composer-control-right": (
+        "display: flex;", "align-items: center;", "gap: 4px;", "min-width: 0;",
+    ),
+}
 CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})\s?|\\(.)", re.S)
 NOTICE_CLASS = re.compile(r"\.(?:composer-notice-actions|composer-notice)(?![A-Za-z0-9_-])")
 CLASS_ATTRIBUTE = re.compile(r"\[\s*class\s*(?:[*~^$|]?=)\s*(?:\"([^\"]*)\"|'([^']*)'|([^\]]+))\]", re.I)
@@ -372,6 +383,108 @@ def legacy_notice_problems(replica_css: str) -> list[str]:
                 problems.append(prelude); break
     return problems
 
+def compat_rules(replica_css: str) -> list[tuple[str, str]]:
+    result: list[tuple[str, str]] = []
+    source = without_comments(replica_css)
+    index = 0
+    start = 0
+    quote = ""
+    while index < len(source):
+        char = source[index]
+        if quote:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in ("'", "\""):
+            quote = char
+            index += 1
+            continue
+        if char != "{":
+            index += 1
+            continue
+        prelude = source[start:index].strip()
+        depth = 1
+        cursor = index + 1
+        body_quote = ""
+        while cursor < len(source) and depth:
+            current = source[cursor]
+            if body_quote:
+                if current == "\\":
+                    cursor += 2
+                    continue
+                if current == body_quote:
+                    body_quote = ""
+            elif current in ("'", "\""):
+                body_quote = current
+            elif current == "{":
+                depth += 1
+            elif current == "}":
+                depth -= 1
+            cursor += 1
+        if depth:
+            raise ValueError("replica.css 兼容规则花括号不匹配")
+        body = source[index + 1:cursor - 1]
+        if prelude and not prelude.startswith("@"):
+            result.append((prelude, body))
+        index = cursor
+        start = cursor
+    return result
+
+def normalize_compat_selector(selector: str) -> str:
+    normalized = re.sub(r"\s+", " ", selector.strip())
+    normalized = re.sub(r"\s*([>,])\s*", r"\1", normalized)
+    return normalized
+
+def compat_declarations(body: str) -> set[str]:
+    chunks: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    quote = ""
+    for char in body:
+        if quote:
+            if char == "\\":
+                buffer.append(char)
+                continue
+            if char == quote:
+                quote = ""
+        elif char in ("'", "\""):
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == ";" and depth == 0 and not quote:
+            chunks.append("".join(buffer))
+            buffer = []
+        else:
+            buffer.append(char)
+    chunks.append("".join(buffer))
+    declarations: set[str] = set()
+    for chunk in chunks:
+        if ":" not in chunk:
+            continue
+        name, value = chunk.split(":", 1)
+        declarations.add(f"{name.strip().lower()}: {value.strip()};")
+    return declarations
+
+def compat_geometry_problems(replica_css: str) -> list[str]:
+    found = {normalize_compat_selector(prelude): compat_declarations(body) for prelude, body in compat_rules(replica_css)}
+    problems: list[str] = []
+    for selector, required in COMPAT_DECLARATIONS.items():
+        normalized = normalize_compat_selector(selector)
+        actual = found.get(normalized)
+        if actual is None:
+            problems.append(f"replica.css 核心兼容规则缺失：{selector}")
+            continue
+        for declaration in required:
+            if declaration not in actual:
+                problems.append(f"replica.css 核心兼容声明缺失：{selector} / {declaration}")
+    return problems
+
 def dead_permission_problems(style: str, replica_css: str) -> list[str]:
     problems: list[str] = []
     for source_name, source in ((STYLE, style), (REPLICA, replica_css)):
@@ -386,9 +499,7 @@ def core_geometry_problems(style: str, replica_css: str) -> list[str]:
     for selector, declaration in CORE_DECLARATIONS:
         if not any(selector in split_selectors(prelude) and declaration in body for prelude, body, _ in parsed):
             problems.append(f"核心迁移声明缺失：{selector} / {declaration}")
-    for pattern, label in CORE_COMPAT_RULES:
-        if not re.search(pattern, without_comments(replica_css), re.M):
-            problems.append(f"replica.css 核心兼容规则缺失：{label}")
+    problems.extend(compat_geometry_problems(replica_css))
     for media, selector, declaration in RESPONSIVE_DECLARATIONS:
         if not re.search(rf"{re.escape(media)}\s*\{{.*?{re.escape(selector)}\s*\{{[^}}]*{re.escape(declaration)}", style, re.S):
             problems.append(f"响应式迁移声明缺失：{media} / {selector} / {declaration}")
@@ -491,6 +602,8 @@ def main() -> int:
             (style.replace("min-height: 52px;", "", 1), replica, menus, app),
             (style, re.sub(r"(?m)^\.composer-surface \{[^}]*\}\n?", "", replica, count=1), menus, app),
             (style, re.sub(r"(?m)^\.composer-control-left, \.composer-control-right \{[^}]*\}\n?", "", replica, count=1), menus, app),
+            (style, replica.replace(".composer-surface { width: 100%;", ".composer-surface {", 1), menus, app),
+            (style, replica.replace(".composer-control-left, .composer-control-right { display: flex;", ".composer-control-left, .composer-control-right {", 1), menus, app),
             (style, replica + "\n.attachment-list { display: flex; }", menus, app),
             (style, replica, menus + "\n.attachment-chip small { display: block; }", app),
             (style.replace("gap: 6px;", "", 1), replica, menus, app),

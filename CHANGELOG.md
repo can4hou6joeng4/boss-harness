@@ -1,4 +1,6 @@
-## 0.2.0-rc.1649 - 2026-12-29
+## 0.2.0-rc.1650 - 2026-12-29
+
+- 加固 Composer 旧级联几何守卫（沿 [Issue #5407](https://github.com/can4hou6joeng4/boss-harness/issues/5407)）：将 `replica.css` 的核心兼容 fallback 从 selector 存在性检查收紧为精确 selector→声明快照，覆盖 `.composer-surface` 与 control groups 的几何、间距和过渡声明；新增保留 selector 但清空 surface 声明、删除 control group `display` 的真实变异，并保留整条规则删除测试。未修改 Composer 生产组件、IPC/RPC、网络或存储；专项守卫通过 85 项结构 / 69 项行为。候选号不代表已发布。
 
 - 加固 WorkspacePages 共享 page chrome 旧级联守卫（沿 [Issue #5409](https://github.com/can4hou6joeng4/boss-harness/issues/5409)，承接现有 [PR #5410](https://github.com/can4hou6joeng4/boss-harness/pull/5410)）：识别 CSS identifier hex/simple escape 解码后命中受管 page class 的未登记 selector，新增 heading、search 与 `:is()` escaped class 变异，并确认相似 class、escaped literal dot 与属性字符串不误报。未修改生产 UI、CSS、IPC/RPC、网络或存储；专项守卫通过 11 项结构 / 50 项行为。候选号不代表已发布。
 
