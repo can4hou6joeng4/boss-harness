@@ -1,4 +1,6 @@
-## 0.2.0-rc.1643 - 2026-12-29
+## 0.2.0-rc.1644 - 2026-12-29
+
+- 修复索引重建失败时的真实 WAL/SHM 冲突竞态（沿 [Issue #5497](https://github.com/can4hou6joeng4/boss-harness/issues/5497)，基于 [PR #5293](https://github.com/can4hou6joeng4/boss-harness/pull/5293) 的安全 follow-up）：重建期间出现的候选先原子移动到根目录 `.conflict-*`，再以 hardlink 保留到 `failed-candidate`；候选移动、链接、目录创建或同步失败聚合 `candidate_errors` 并 fail-closed，保留原始异常链；回滚只恢复原始 moved 文件，不覆盖冲突副本，并补充 source 二次身份校验与回滚 / 候选错误聚合。F2 移除绕过关键移动的 monkeypatch，真实验证两个冲突副本、两个 `failed-candidate` sidecar、根目录原始字节及会话日志恢复；`check_maintenance.py` 通过 113 项结构 / 10 个场景。候选号不代表已发布。
 
 - 对齐首页快捷键提示 CPUI 令牌（沿 [Issue #5495](https://github.com/can4hou6joeng4/boss-harness/issues/5495)：将 scoped 提示的横向间距、上边距与键帽间距迁移到现有 `--cpui-space-*`，文字颜色改用 `--cpui-muted-foreground`；间距随 compact density 令牌缩放，保留 `HomeKeyboardHint` DOM、文案、快捷键格式化、640px 窄窗和 reduced-motion 行为。`check_home_visual.py` 新增令牌契约与四项回流 mutation，通过 48 项结构 / 22 项行为；未修改运行时、全局 token、README 或实际发布状态。候选号不代表已发布。
 

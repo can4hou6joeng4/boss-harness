@@ -114,25 +114,35 @@ def repair_index(root: Path) -> dict:
         candidate_errors: list[str] = []
         if rebuilding:
             failed = backup / "failed-candidate"
-            ensure_private_directory(failed)
-            for name in names:
-                source = root / name
-                try:
-                    source.lstat()
-                except FileNotFoundError:
-                    continue
-                restrict_private_file(source)
-                conflict = root / (".conflict-" + uuid.uuid4().hex[:8] + "-" + name)
-                try:
-                    os.replace(source, conflict)
+            try:
+                ensure_private_directory(failed)
+            except Exception as failed_error:
+                candidate_errors.append("failed-candidate: " + str(failed_error))
+            else:
+                for name in names:
+                    source = root / name
                     try:
-                        os.link(conflict, failed / name, follow_symlinks=False)
-                    except Exception as link_error:
-                        candidate_errors.append(name + ": " + str(link_error))
-                    else:
-                        moved_failed = True
-                except Exception as move_error:
-                    candidate_errors.append(name + ": " + str(move_error))
+                        try:
+                            source_original = source.lstat()
+                        except FileNotFoundError:
+                            continue
+                        restrict_private_file(source)
+                        visible = source.lstat()
+                        if ((visible.st_dev, visible.st_ino) != (source_original.st_dev, source_original.st_ino)
+                                or not stat.S_ISREG(visible.st_mode)):
+                            raise ValueError("状态文件已变化，请重试索引修复")
+                        conflict = root / (".conflict-" + uuid.uuid4().hex[:8] + "-" + name)
+                        os.replace(source, conflict)
+                        try:
+                            os.link(conflict, failed / name, follow_symlinks=False)
+                        except Exception as link_error:
+                            candidate_errors.append(
+                                name + " (保留于 " + str(conflict) + " ): " + str(link_error)
+                            )
+                        else:
+                            moved_failed = True
+                    except Exception as candidate_error:
+                        candidate_errors.append(name + ": " + str(candidate_error))
         for name in moved:
             target = root / name
             try:
@@ -154,22 +164,24 @@ def repair_index(root: Path) -> dict:
         # 回滚也改变了目录项：先同步新候选目录与备份目录，最后同步状态根目录。
         # 与成功路径相同的顺序保证崩溃时最多留下重复副本，不会让根目录先看见
         # 已删除的库文件；同步失败继续沿用原异常路径上报。
-        if moved_failed:
-            _fsync_directory(failed)
-        _fsync_directory(backup)
-        _fsync_directory(root)
-        if rollback_errors:
-            # 回滚自身失败时保留原始失败原因（__cause__ 链），并列出仍滞留备份目录
-            # 的文件名，便于定位残留状态；正常回滚（无冲突或无失败）仍走裸 raise。
+        try:
+            if moved_failed:
+                _fsync_directory(failed)
+            _fsync_directory(backup)
+            _fsync_directory(root)
+        except Exception as fsync_error:
+            rollback_errors.append("目录同步: " + str(fsync_error))
+        if rollback_errors or candidate_errors:
+            # 回滚或候选保留失败时保留原始失败原因（__cause__ 链），并聚合全部
+            # 残留信息，避免一个错误遮蔽另一个错误。
+            details = ["索引修复失败且恢复不完整；原始错误: " + str(original)]
+            if rollback_errors:
+                details.append("回滚失败: " + "; ".join(rollback_errors))
+                details.append("滞留备份目录: " + ", ".join(stranded))
+            if candidate_errors:
+                details.append("候选错误: " + "; ".join(candidate_errors))
             raise RuntimeError(
-                "索引修复失败且回滚不完整；原始错误: " + str(original)
-                + "；回滚失败: " + "; ".join(rollback_errors)
-                + "；滞留备份目录: " + ", ".join(stranded)
-            ) from original
-        if candidate_errors:
-            raise RuntimeError(
-                "索引修复失败且候选保留不完整；原始错误: " + str(original)
-                + "；候选错误: " + "; ".join(candidate_errors)
+                "；".join(details)
             ) from original
         raise
     finally:

@@ -102,10 +102,13 @@ RECOVERY_FRAGMENTS = (
     'failed = backup / "failed-candidate"',
     "ensure_private_directory(failed)",
     "restrict_private_file(source)",
+    "visible = source.lstat()",
+    "状态文件已变化，请重试索引修复",
     'conflict = root / (".conflict-" + uuid.uuid4().hex[:8] + "-" + name)',
     "os.replace(source, conflict)",
     "os.link(conflict, failed / name, follow_symlinks=False)",
-    'candidate_errors.append(name + ": " + str(link_error))',
+    '" (保留于 " + str(conflict)',
+    'candidate_errors.append(name + ": " + str(candidate_error))',
     "moved_failed = True",
     "for name in moved:",
     "target = root / name",
@@ -117,13 +120,17 @@ RECOVERY_FRAGMENTS = (
     "except Exception as rollback_exc:",
     'rollback_errors.append(name + ": " + str(rollback_exc))',
     "stranded.append(name)",
+    '"目录同步: " + str(fsync_error)',
     # 失败路径同样先同步新候选目录与备份，最后同步状态根目录，再沿原异常上报。
-    "if moved_failed:\n            _fsync_directory(failed)\n        _fsync_directory(backup)\n"
-    "        _fsync_directory(root)\n        if rollback_errors:",
+    "if moved_failed:",
+    "_fsync_directory(failed)",
+    "_fsync_directory(backup)",
+    "_fsync_directory(root)",
+    "if rollback_errors or candidate_errors:",
     "raise RuntimeError(",
-    '"；滞留备份目录: " + ", ".join(stranded)',
-    '"索引修复失败且候选保留不完整；原始错误: " + str(original)',
-    '"；候选错误: " + "; ".join(candidate_errors)',
+    '"索引修复失败且恢复不完整；原始错误: " + str(original)',
+    'details.append("滞留备份目录: " + ", ".join(stranded))',
+    '"候选错误: " + "; ".join(candidate_errors)',
     ") from original",
     "raise",
     "finally:\n        owner.close()",
@@ -302,10 +309,9 @@ def _behavior_checks() -> int:
                               if entry.name.startswith(".conflict-"))
         _expect_value(len(root_entries), 2, "根目录保留两个冲突副本（-wal 和 -shm）")
         # 验证冲突副本内容是新数据（不丢失）
-        conflict_wal_data = (conflict / root_entries[0]).read_bytes() if root_entries else b""
-        conflict_shm_data = (conflict / root_entries[1]).read_bytes() if len(root_entries) > 1 else b""
-        _expect_value(conflict_wal_data in (b"new-wal-data", b"new-shm-data"), True,
-                      "冲突副本包含重建期间新写入的数据")
+        conflict_data = {(conflict / name).read_bytes() for name in root_entries}
+        _expect_value(conflict_data, {b"new-wal-data", b"new-shm-data"},
+                      "两个冲突副本分别保留重建期间新写入的数据")
         _expect_value(sorted(path.name for path in (conflict_backup / "failed-candidate").iterdir()),
                       ["state.sqlite3-shm", "state.sqlite3-wal"],
                       "重建候选同时保留在 failed-candidate")
