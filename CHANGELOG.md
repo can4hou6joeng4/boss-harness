@@ -1,4 +1,6 @@
-## 0.2.0-rc.1644 - 2026-12-29
+## 0.2.0-rc.1645 - 2026-12-29
+
+- 加固索引重建失败路径的故障注入守卫（沿 [Issue #5497](https://github.com/can4hou6joeng4/boss-harness/issues/5497)，承接 [PR #5498](https://github.com/can4hou6joeng4/boss-harness/pull/5498)）：在不改变生产恢复逻辑的前提下，新增 hardlink 失败、`failed-candidate` 创建失败和目录 `fsync` 失败场景，验证候选错误 / 目录同步错误 fail-closed、原始异常链、根目录索引字节、冲突副本和会话日志均保持可审计；`check_maintenance.py` 通过 113 项结构 / 13 个场景。候选号不代表已发布。
 
 - 修复索引重建失败时的真实 WAL/SHM 冲突竞态（沿 [Issue #5497](https://github.com/can4hou6joeng4/boss-harness/issues/5497)，基于 [PR #5293](https://github.com/can4hou6joeng4/boss-harness/pull/5293) 的安全 follow-up）：重建期间出现的候选先原子移动到根目录 `.conflict-*`，再以 hardlink 保留到 `failed-candidate`；候选移动、链接、目录创建或同步失败聚合 `candidate_errors` 并 fail-closed，保留原始异常链；回滚只恢复原始 moved 文件，不覆盖冲突副本，并补充 source 二次身份校验与回滚 / 候选错误聚合。F2 移除绕过关键移动的 monkeypatch，真实验证两个冲突副本、两个 `failed-candidate` sidecar、根目录原始字节及会话日志恢复；`check_maintenance.py` 通过 113 项结构 / 10 个场景。候选号不代表已发布。
 

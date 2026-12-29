@@ -377,6 +377,91 @@ def _behavior_checks() -> int:
                     _expect_value("滞留备份目录" in error_msg, True,
                                   "F3 错误消息列出滞留文件")
 
+        # F4：hardlink 失败时冲突副本仍留在根目录，且原始异常链不丢失。
+        link_failure = base / "link-failure"
+        link_thread, link_log, link_before, _ = _seed_state(link_failure)
+        with patch.object(maintenance, "SessionStore", _LateFailure):
+            with patch.object(maintenance.os, "link", side_effect=OSError("模拟 hardlink 失败")):
+                try:
+                    maintenance.repair_index(link_failure)
+                    raise ValueError("F4 测试应该失败但成功了")
+                except RuntimeError as error:
+                    _expect_value(isinstance(error.__cause__, RuntimeError), True,
+                                  "F4 原始异常经 __cause__ 保留")
+                    error_msg = str(error)
+                    _expect_value("模拟重建后失败" in error_msg, True,
+                                  "F4 错误消息包含原始失败原因")
+                    _expect_value("候选错误" in error_msg, True,
+                                  "F4 错误消息包含候选错误")
+                    _expect_value("保留于" in error_msg, True,
+                                  "F4 错误消息包含冲突副本路径")
+        link_conflicts = [path for path in link_failure.iterdir()
+                          if path.name.startswith(".conflict-")]
+        _expect_value(len(link_conflicts), 1, "F4 hardlink 失败保留冲突副本")
+        _expect_value((link_failure / "state.sqlite3").read_bytes(), link_before["state.sqlite3"],
+                      "F4 hardlink 失败回滚主库")
+        _expect_value((link_failure / "sessions" / f"{link_thread}.jsonl").read_bytes(), link_log,
+                      "F4 hardlink 失败日志保持不变")
+
+        # F5：failed-candidate 创建失败时仍回滚原始索引并报告候选错误。
+        failed_dir = base / "failed-directory"
+        failed_thread, failed_log, failed_before, _ = _seed_state(failed_dir)
+        original_ensure_private_directory = maintenance.ensure_private_directory
+
+        def _fail_failed_directory(path):
+            if Path(path).name == "failed-candidate":
+                raise OSError("模拟 failed-candidate 创建失败")
+            return original_ensure_private_directory(path)
+
+        with patch.object(maintenance, "SessionStore", _LateFailure):
+            with patch.object(maintenance, "ensure_private_directory", _fail_failed_directory):
+                try:
+                    maintenance.repair_index(failed_dir)
+                    raise ValueError("F5 测试应该失败但成功了")
+                except RuntimeError as error:
+                    _expect_value(isinstance(error.__cause__, RuntimeError), True,
+                                  "F5 原始异常经 __cause__ 保留")
+                    error_msg = str(error)
+                    _expect_value("模拟重建后失败" in error_msg, True,
+                                  "F5 错误消息包含原始失败原因")
+                    _expect_value("failed-candidate" in error_msg, True,
+                                  "F5 错误消息包含候选目录失败")
+        _expect_value({name: (failed_dir / name).read_bytes() for name in INDEX_FILES},
+                      failed_before, "F5 候选目录失败回滚全部索引")
+        _expect_value((failed_dir / "sessions" / f"{failed_thread}.jsonl").read_bytes(), failed_log,
+                      "F5 候选目录失败日志保持不变")
+
+        # F6：failed-candidate 目录 fsync 失败时聚合错误并保留候选。
+        fsync_failure = base / "fsync-failure"
+        fsync_thread, fsync_log, fsync_before, _ = _seed_state(fsync_failure)
+        original_fsync_directory = maintenance._fsync_directory
+
+        def _fail_failed_fsync(path):
+            if Path(path).name == "failed-candidate":
+                raise OSError("模拟 failed-candidate fsync 失败")
+            return original_fsync_directory(path)
+
+        with patch.object(maintenance, "SessionStore", _LateFailure):
+            with patch.object(maintenance, "_fsync_directory", _fail_failed_fsync):
+                try:
+                    maintenance.repair_index(fsync_failure)
+                    raise ValueError("F6 测试应该失败但成功了")
+                except RuntimeError as error:
+                    _expect_value(isinstance(error.__cause__, RuntimeError), True,
+                                  "F6 原始异常经 __cause__ 保留")
+                    error_msg = str(error)
+                    _expect_value("模拟重建后失败" in error_msg, True,
+                                  "F6 错误消息包含原始失败原因")
+                    _expect_value("目录同步" in error_msg, True,
+                                  "F6 错误消息包含目录同步失败")
+        _expect_value({name: (fsync_failure / name).read_bytes() for name in INDEX_FILES},
+                      fsync_before, "F6 目录同步失败回滚全部索引")
+        _expect_value((fsync_failure / "sessions" / f"{fsync_thread}.jsonl").read_bytes(), fsync_log,
+                      "F6 目录同步失败日志保持不变")
+        fsync_backup = next((fsync_failure / "repairs").iterdir())
+        _expect_value(sorted(path.name for path in (fsync_backup / "failed-candidate").iterdir()),
+                      ["state.sqlite3"], "F6 目录同步失败保留候选")
+
         skipped = base / "skipped"
         (skipped / "sessions").mkdir(parents=True)
         damaged = skipped / "sessions" / "0123456789ab.jsonl"
@@ -536,7 +621,7 @@ def _behavior_checks() -> int:
         finally:
             connection.close()
         _expect_value(locked_threads, [healthy["id"]], "锁定修复备份同步清理目标会话")
-    return 10
+    return 13
 
 
 def check_maintenance() -> int:
