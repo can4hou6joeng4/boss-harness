@@ -1771,7 +1771,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_status_visual.py`
 
-`scripts/check_workspace_status_visual.py` 核对首页 Harness 连接状态的 CPUI scoped 视觉作用域：保留 `role="status"`、预览 / 已连接 / 未连接三态文案、`status-dot` preview 分支与 `status-divider`；样式限定 `.workspace-status-surface` 的直接子元素，使用 CPUI success、muted、border、space 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion。守卫解析完整 CSS selector / media 区块并检查 runtime mutation，拒绝逗号/前缀/media 越界、宽泛元素、嵌套 CSS、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime mutation matrix。共 6 项结构、26 项行为。
+`scripts/check_workspace_status_visual.py` 核对首页 Harness 连接状态的 CPUI scoped 视觉作用域：`HomeView` 只保留唯一 `WorkspaceStatus` import / props 直传，纯展示子组件保留 `role="status"`、预览 / 已连接 / 未连接三态文案、`status-dot` preview 分支、`status-divider` 与直接子级顺序；样式限定 `.workspace-status-surface` 的直接子元素，使用 CPUI success、muted、border、space 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion。守卫跨文件解析父层接线与子组件展示契约，拒绝内联残留、hooks、事件、refs、全局 DOM、动态 HTML、逗号/前缀/media 越界、宽泛元素、嵌套 CSS、外部资源、硬编码颜色、`!important` 与零时长动效，并包含 CSS/runtime/纯展示语义 mutation matrix。共 9 项结构、37 项行为。
 
 ### `check_approval_deadline_visual.py`
 

@@ -8,9 +8,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/HomeView.tsx"
+CHILD = ROOT / "apps/desktop/src/renderer/src/components/WorkspaceStatus.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-status.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".workspace-status-surface"
+STATUS_MARKER = '<div className="workspace-status workspace-status-surface" role="status">'
 ALLOWED_SELECTORS = frozenset((
     ".workspace-status-surface",
     ".workspace-status-surface > .status-dot",
@@ -28,6 +30,13 @@ RUNTIME_PATTERNS = (
     (re.compile(r"\b(?:querySelector|querySelectorAll|createElement)\s*\(", re.I), "DOM mutation/query"),
     (re.compile(r"\b(?:WebSocket|EventSource)\s*\(", re.I), "network socket"),
     (re.compile(r"\b(?:eval|Function)\s*\(|\bimport\s*\(", re.I), "dynamic code"),
+)
+PURE_DISPLAY_PATTERNS = (
+    (re.compile(r"\buse[A-Z]\w*\s*\(", re.I), "hook"),
+    (re.compile(r"\bon[A-Z]\w*\s*=", re.I), "event handler"),
+    (re.compile(r"\bref\s*=", re.I), "ref"),
+    (re.compile(r"\b(?:window|document)\b", re.I), "DOM/global"),
+    (re.compile(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", re.I), "HTML injection"),
 )
 
 def read(path: Path) -> str:
@@ -116,6 +125,44 @@ def style_errors(style: str) -> list[str]:
 def runtime_diagnostics(source: str) -> list[str]:
     return [category for pattern, category in RUNTIME_PATTERNS if pattern.search(source)]
 
+def pure_display_diagnostics(source: str) -> list[str]:
+    return [category for pattern, category in PURE_DISPLAY_PATTERNS if pattern.search(source)]
+
+def extract_status_block(source: str) -> str:
+    start = source.find(STATUS_MARKER)
+    if start < 0:
+        raise ValueError("workspace status marker 缺失")
+    end = source.find("</div>", start)
+    if end < 0:
+        raise ValueError("workspace status JSX 区块未闭合")
+    return source[start:end + len("</div>")]
+
+def inject_status_runtime(source: str, mutation: str) -> str:
+    start = source.find(STATUS_MARKER)
+    if start < 0:
+        raise ValueError("workspace status marker 缺失")
+    return source[:start] + source[start:].replace(STATUS_MARKER, STATUS_MARKER + mutation, 1)
+
+def status_contract_ok(source: str) -> bool:
+    try:
+        block = extract_status_block(source)
+    except ValueError:
+        return False
+    return (
+        source.count(STATUS_MARKER) == 1
+        and source.count("export interface WorkspaceStatusProps") == 1
+        and source.count("preview: boolean") == 1
+        and source.count("harnessUp: boolean") == 1
+        and block.count('role="status"') == 1
+        and block.count("<span") == 2
+        and block.count('className="status-divider">·</span>') == 1
+        and "界面预览 · 使用示例数据" in block
+        and "已连接本地招聘 Harness" in block
+        and "本地招聘 Harness 未连接" in block
+        and "对外操作由你确认" in block
+        and "新会话默认只读" in block
+    )
+
 def reject(style: str, expected: str, label: str) -> None:
     diagnostics = style_errors(style)
     if not any(expected in diagnostic for diagnostic in diagnostics):
@@ -123,24 +170,31 @@ def reject(style: str, expected: str, label: str) -> None:
 
 def main() -> int:
     try:
-        component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
+        component, child, style, docs = read(COMPONENT), read(CHILD), read(STYLE), read(DOCS)
         structures = 0
         structures += expect(component.count('import "../styles/workspace-status.css";') == 1, "样式导入必须唯一")
-        structures += expect(component.count('className="workspace-status workspace-status-surface" role="status"') == 1, "workspace status marker / role 缺失")
+        structures += expect(component.count('import { WorkspaceStatus } from "../components/WorkspaceStatus";') == 1, "WorkspaceStatus import 必须唯一")
+        structures += expect(component.count('<WorkspaceStatus preview={props.preview} harnessUp={props.harnessUp} />') == 1, "WorkspaceStatus 挂载必须唯一")
+        structures += expect(component.count('className="workspace-status workspace-status-surface"') == 0, "HomeView 不得内联 workspace status")
+        structures += expect(child.count(STATUS_MARKER) == 1 and status_contract_ok(child), "WorkspaceStatus 子组件契约不完整")
         structures += expect(len(parse_rules(style)) >= 4, "视觉规则过少")
         structures += expect(all(token in style for token in ("--cpui-muted", "--cpui-success", "--cpui-border", "--cpui-space-1", "--cpui-space-2", "--cpui-space-3")), "CPUI token 不完整")
         structures += expect("@media (max-width: 699px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)))
         behaviors = 0
+        status = extract_status_block(child)
         contracts = (
-            ('props.preview ? "界面预览 · 使用示例数据"' in component, "preview 文案缺失"),
-            ('props.harnessUp ? "已连接本地招聘 Harness" : "本地招聘 Harness 未连接"' in component, "Harness 三态文案缺失"),
-            ('props.preview || !props.harnessUp ? "status-dot preview" : "status-dot"' in component, "status-dot preview 分支缺失"),
-            ('<span className="status-divider">·</span>' in component, "status-divider 缺失"),
-            ('role="status"' in component, "status role 缺失"),
+            ('preview: boolean' in child, "preview props 缺失"),
+            ('harnessUp: boolean' in child, "harnessUp props 缺失"),
+            ('export function WorkspaceStatus({ preview, harnessUp }: WorkspaceStatusProps)' in child, "props 解构契约缺失"),
+            ('preview ? "界面预览 · 使用示例数据"' in status, "preview 文案缺失"),
+            ('harnessUp ? "已连接本地招聘 Harness" : "本地招聘 Harness 未连接"' in status, "Harness 三态文案缺失"),
+            ('preview || !harnessUp ? "status-dot preview" : "status-dot"' in status, "status-dot preview 分支缺失"),
+            ('<span className="status-divider">·</span>' in status, "status-divider 缺失"),
+            ('role="status"' in status, "status role 缺失"),
         )
         for condition, message in contracts: behaviors += expect(condition, message)
-        behaviors += expect(not runtime_diagnostics(component), "组件存在危险 runtime 能力")
+        behaviors += expect(not runtime_diagnostics(status) and not pure_display_diagnostics(status), "组件存在危险 runtime 或交互能力")
         behaviors += expect("check_workspace_status_visual.py" in docs and "Harness 连接状态" in docs, "技术参考缺少 visual guard 说明")
         mutations = (
             (style.replace(".workspace-status-surface {", ".workspace-status-surface, body {", 1), "越界或未登记 selector", "逗号外部 selector"),
@@ -157,8 +211,20 @@ def main() -> int:
         )
         for mutation, expected, label in mutations:
             reject(mutation, expected, label); behaviors += 1
+        semantic_mutations = (
+            (child.replace(' role="status"', "", 1), "缺少 status role"),
+            (child.replace('<span className={preview || !harnessUp ? "status-dot preview" : "status-dot"} />', '<span className={preview || !harnessUp ? "status-dot preview" : "status-dot"} /><span />', 1), "状态点数量"),
+            (child.replace("界面预览 · 使用示例数据", "固定文案", 1), "preview 文案"),
+            (child.replace("preview: boolean", "preview: string", 1), "preview props 类型"),
+        )
+        for mutation, label in semantic_mutations:
+            behaviors += expect(not status_contract_ok(mutation), "WorkspaceStatus 语义 mutation 未拒绝：" + label)
         for injected, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
-            behaviors += expect(bool(runtime_diagnostics(component + injected)), "runtime mutation 未拒绝：" + label)
+            mutated_status = extract_status_block(inject_status_runtime(child, injected))
+            behaviors += expect(bool(runtime_diagnostics(mutated_status)), "runtime mutation 未拒绝：" + label)
+        for injected, label in (("{useMemo(() => null)}", "hook"), (" onClick={() => null}", "event"), (" ref={null}", "ref"), (" dangerouslySetInnerHTML={{ __html: preview }}", "dynamic html")):
+            mutated_status = extract_status_block(inject_status_runtime(child, injected))
+            behaviors += expect(bool(pure_display_diagnostics(mutated_status)), "纯展示 mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:
         print("Workspace status visual 检查失败：" + str(error), file=sys.stderr); return 1
     print("Workspace status visual: {} structural checks, {} behavior checks passed".format(structures, behaviors)); return 0

@@ -1,4 +1,6 @@
-## 0.2.0-rc.1633 - 2026-12-29
+## 0.2.0-rc.1634 - 2026-12-29
+
+- 抽取工作区状态展示组件（沿 [Issue #5476](https://github.com/can4hou6joeng4/boss-harness/issues/5476)）：新增纯展示 `WorkspaceStatus`，`HomeView` 继续负责预览 / Harness 连接状态来源并仅传递 `preview` 与 `harnessUp`；保留 `role="status"`、三态文案、状态点、分隔符和既有 `.workspace-status-surface` scoped CSS。`check_workspace_status_visual.py` 改为跨文件检查并通过 9 项结构 / 37 项行为，拒绝 hooks、事件、DOM mutation、危险 runtime 与视觉越界；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取会话运行指示器展示组件（沿 [Issue #5474](https://github.com/can4hou6joeng4/boss-harness/issues/5474)）：新增纯展示 `AgentRunningIndicator`，`ConversationArea` 继续负责 `running` 显示门禁与等待模型重试文案派生；保留 `role="status"`、三个状态点、label 文案、消息流位置与既有 `.thread-status-surface` scoped CSS。`check_thread_status_visual.py` 改为跨文件检查并通过 12 项结构 / 70 项行为，拒绝 hooks、事件、DOM mutation、危险 runtime 与视觉越界；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
