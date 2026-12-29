@@ -112,15 +112,15 @@
 
 .home-surface .home-keyboard-hint {
   display: flex;
-  gap: 18px;
+  gap: var(--cpui-space-6);
   justify-content: center;
-  margin-top: 23px;
+  margin-top: var(--cpui-space-6);
   font-size: 10px;
-  color: var(--cpui-muted);
+  color: var(--cpui-muted-foreground);
 }
 
 .home-surface .home-keyboard-hint kbd {
-  margin-right: 3px;
+  margin-right: var(--cpui-space-1);
 }
 
 @media (max-width: 640px) {

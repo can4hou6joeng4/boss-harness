@@ -1,3 +1,7 @@
+## 0.2.0-rc.1643 - 2026-12-29
+
+- 对齐首页快捷键提示 CPUI 令牌（沿 [Issue #5495](https://github.com/can4hou6joeng4/boss-harness/issues/5495)：将 scoped 提示的横向间距、上边距与键帽间距迁移到现有 `--cpui-space-*`，文字颜色改用 `--cpui-muted-foreground`；间距随 compact density 令牌缩放，保留 `HomeKeyboardHint` DOM、文案、快捷键格式化、640px 窄窗和 reduced-motion 行为。`check_home_visual.py` 新增令牌契约与四项回流 mutation，通过 48 项结构 / 22 项行为；未修改运行时、全局 token、README 或实际发布状态。候选号不代表已发布。
+
 ## 0.2.0-rc.1642 - 2026-12-29
 
 - 删除 useSessionBranches 未消费类型导出（沿 [Issue #5493](https://github.com/can4hou6joeng4/boss-harness/issues/5493)：移除 renderer 内部 `SessionBranchControl = ReturnType<typeof useSessionBranches>` 类型别名，保留 `useSessionBranches` 实现及 `BranchThreadControl`、`SessionBranchState`、`BranchSupport` 等真实契约；新增精确死导出回流守卫，允许相似类型名、注释和字符串误报边界。未修改 IPC/RPC、状态、ARIA、焦点、存储或原生 CPUI runtime。候选号不代表已发布。

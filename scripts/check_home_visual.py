@@ -26,7 +26,7 @@ SELECTORS = {
     f"{SCOPE} .home-suggestion-confirm > button:disabled", f"{SCOPE} .home-keyboard-hint",
     f"{SCOPE} .home-keyboard-hint kbd",
 }
-TOKENS = ("--cpui-background", "--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-space-2", "--cpui-space-3", "--cpui-control-height-sm", "--cpui-motion-fast")
+TOKENS = ("--cpui-background", "--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-muted-foreground", "--cpui-border", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-space-1", "--cpui-space-2", "--cpui-space-3", "--cpui-space-6", "--cpui-control-height-sm", "--cpui-motion-fast")
 ALLOWED_VARS = {"--font-display", "--radius-sm", "--radius-md"}
 COLOR = re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 RUNTIME = re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestAnimationFrame)\s*\(|window\.boss|ipcRenderer|dangerouslySetInnerHTML|innerHTML|outerHTML|navigator\.clipboard|document\.(?:querySelector|createElement|write|execCommand)", re.I)
@@ -99,6 +99,28 @@ def style_errors(css: str) -> list[str]:
     if not base_motion.issubset(reduced_motion): errors.append("reduced-motion 未覆盖基础动效")
     return errors
 
+def home_keyboard_hint_style_errors(css: str) -> list[str]:
+    errors: list[str] = []
+    try: rules = parse(css)
+    except ValueError as error: return [str(error)]
+    declarations: dict[tuple[str | None, str], dict[str, str]] = {}
+    for media, selector, body in rules:
+        values: dict[str, str] = {}
+        for declaration in body.split(";"):
+            if ":" not in declaration: continue
+            name, value = (part.strip().lower() for part in declaration.split(":", 1))
+            values[name] = value
+        declarations[(media, selector)] = values
+    base = declarations.get((None, f"{SCOPE} .home-keyboard-hint"), {})
+    kbd = declarations.get((None, f"{SCOPE} .home-keyboard-hint kbd"), {})
+    compact = declarations.get(("@media (max-width: 640px)", f"{SCOPE} .home-keyboard-hint"), {})
+    if base.get("gap") != "var(--cpui-space-6)": errors.append("HomeKeyboardHint gap 必须使用 CPUI space token")
+    if base.get("margin-top") != "var(--cpui-space-6)": errors.append("HomeKeyboardHint margin-top 必须使用 CPUI space token")
+    if base.get("color") != "var(--cpui-muted-foreground)": errors.append("HomeKeyboardHint 文字必须使用 muted-foreground token")
+    if kbd.get("margin-right") != "var(--cpui-space-1)": errors.append("HomeKeyboardHint kbd 间距必须使用 CPUI space token")
+    if compact.get("gap") != "var(--cpui-space-3)": errors.append("HomeKeyboardHint 窄窗 gap 必须保留")
+    return errors
+
 def component_errors(component: str) -> list[str]:
     required = (
         'import "../styles/home-surface.css";', 'className="home-screen home-surface"', 'data-screen-label="新聊天"',
@@ -166,6 +188,8 @@ def check() -> tuple[int, int]:
     if errors: raise ValueError("；".join(errors))
     style_failures = style_errors(style)
     if style_failures: raise ValueError("样式契约失败：" + "；".join(style_failures))
+    style_failures = home_keyboard_hint_style_errors(style)
+    if style_failures: raise ValueError("HomeKeyboardHint 令牌契约失败：" + "；".join(style_failures))
     if re.search(r"(?:^|[\s{])\.(?:home-screen|home-content|home-emblem|home-project-picker|home-suggestion-confirm|home-keyboard-hint)(?:[\s.{:#[]|$)", replica): raise ValueError("replica.css 仍保留首页壳层规则")
     if ".starter-prompts" in replica: raise ValueError("replica.css 仍保留 starter prompts 规则")
     rules = parse(style)
@@ -196,6 +220,15 @@ def check() -> tuple[int, int]:
     )
     for source in mutations:
         if not style_errors(source): raise ValueError("样式变异未拒绝")
+        behaviors += 1
+    hint_token_mutations = (
+        style.replace("gap: var(--cpui-space-6);", "gap: 18px;", 1),
+        style.replace("margin-top: var(--cpui-space-6);", "margin-top: 23px;", 1),
+        style.replace("margin-right: var(--cpui-space-1);", "margin-right: 3px;", 1),
+        style.replace("color: var(--cpui-muted-foreground);", "color: var(--cpui-muted);", 1),
+    )
+    for source in hint_token_mutations:
+        if not home_keyboard_hint_style_errors(source): raise ValueError("HomeKeyboardHint 令牌变异未拒绝")
         behaviors += 1
     if "check_home_visual.py" not in docs: raise ValueError("技术参考未登记 guard")
     require_documented_counts(docs, str(DOCS), "check_home_visual.py", structures, behaviors)
