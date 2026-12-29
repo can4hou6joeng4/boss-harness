@@ -94,6 +94,10 @@ COLOR_KEYWORD = re.compile(
     re.I,
 )
 TIME_LITERAL = re.compile(r"(?<![\w-])(?:\d+(?:\.\d+)?|\.\d+)(?:ms|s)\b", re.I)
+DEAD_SECONDARY_VALUE_SELECTOR = ".settings-secondary-value"
+DEAD_SECONDARY_VALUE_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_-])\.settings-secondary-value(?![A-Za-z0-9_-])"
+)
 
 GENERAL_REQUIRED_SELECTORS = frozenset((
     GENERAL_SCOPE,
@@ -310,6 +314,34 @@ def parse(css: str, scopes: tuple[str, ...] = (GENERAL_SCOPE, NOTIFICATIONS_SCOP
     return result
 
 
+def selector_preludes(css: str) -> list[str]:
+    source = strip_comments(css)
+    result: list[str] = []
+
+    def walk(start: int, end: int) -> None:
+        cursor = start
+        while cursor < end:
+            while cursor < end and (source[cursor].isspace() or source[cursor] == ";"):
+                cursor += 1
+            if cursor >= end:
+                return
+            opening = source.find("{", cursor, end)
+            if opening < 0:
+                return
+            closing = matching(source, opening, end)
+            if closing < 0:
+                raise ValueError("CSS 花括号不匹配")
+            prelude = re.sub(r"\s+", " ", source[cursor:opening].strip())
+            if prelude.startswith("@"):
+                walk(opening + 1, closing)
+            else:
+                result.append(prelude)
+            cursor = closing + 1
+
+    walk(0, len(source))
+    return result
+
+
 def parse_declarations(body: str) -> tuple[tuple[str, str], ...]:
     declarations: list[tuple[str, str]] = []
     for item in body.split(";"):
@@ -408,6 +440,21 @@ def legacy_problems(sources: dict[str, str]) -> list[str]:
     return problems
 
 
+def dead_selector_problems(sources: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for name, source in sources.items():
+        try:
+            preludes = selector_preludes(source)
+        except ValueError as error:
+            problems.append(f"{name} selector 解析失败：{error}")
+            continue
+        for prelude in preludes:
+            if any(DEAD_SECONDARY_VALUE_PATTERN.search(selector) for selector in split_selectors(prelude)):
+                problems.append(f"{name} 仍保留无消费者 selector：{DEAD_SECONDARY_VALUE_SELECTOR}")
+                break
+    return problems
+
+
 def component_problems(component: str) -> list[str]:
     errors: list[str] = []
     for fragment in COMPONENT_FRAGMENTS:
@@ -467,6 +514,7 @@ def validate(
         "replica.css": replica_css,
     }
     structures += expect(not legacy_problems(legacy_sources), "旧级联不得回流分区旧 selector")
+    structures += expect(not dead_selector_problems(legacy_sources), "Settings 不得回流无消费者 selector")
     general_decls = declared_declarations(general_css, GENERAL_SCOPE)
     notifications_decls = declared_declarations(notifications_css, NOTIFICATIONS_SCOPE)
     structures += expect(GENERAL_REQUIRED_SELECTORS <= set(general_decls), "常规分区 scoped selector 缺失")
@@ -538,6 +586,18 @@ def validate(
         behaviors += expect(bool(legacy_problems({**legacy_sources, "settings.css": settings_css + mutation})), "旧规则回流 mutation 未拒绝：" + mutation.strip()[:48])
     for name in ("settings-surface.css", "app.css", "replica.css"):
         behaviors += expect(bool(legacy_problems({**legacy_sources, name: legacy_sources[name] + legacy_mutations[0]})), f"{name} 旧规则回流 mutation 未拒绝")
+    dead_selector_mutations = (
+        (settings_css + f"\n{DEAD_SECONDARY_VALUE_SELECTOR} {{ color: var(--cpui-muted); }}\n", "settings.css dead selector"),
+        (settings_surface_css + f"\n{DEAD_SECONDARY_VALUE_SELECTOR} {{ color: var(--cpui-muted); }}\n", "settings-surface.css dead selector"),
+    )
+    for mutated, label in dead_selector_mutations:
+        mutated_sources = {**legacy_sources, "settings.css": mutated} if label.startswith("settings.css") else {**legacy_sources, "settings-surface.css": mutated}
+        behaviors += expect(bool(dead_selector_problems(mutated_sources)), f"无消费者 selector 回流 mutation 未拒绝：{label}")
+    benign_dead_selector = (
+        "\n.settings-secondary-value-note { color: var(--cpui-muted); }"
+        "\n.settings-secondary-value-copy { content: \".settings-secondary-value\"; }\n"
+    )
+    structures += expect(not dead_selector_problems({key: value + benign_dead_selector for key, value in legacy_sources.items()}), "相似 secondary selector 或声明值不应误报")
     benign = "\n.settings-static-value-note { color: var(--text-muted); }\n.settings-introduce { margin: 0; }"
     behaviors += expect(not legacy_problems({key: value + benign for key, value in legacy_sources.items()}), "相似 class 不应误报")
 

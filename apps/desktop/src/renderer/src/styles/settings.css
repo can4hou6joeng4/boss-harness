@@ -188,11 +188,6 @@
   padding: 0 32px 24px;
 }
 
-.settings-secondary-value {
-  color: var(--text-faint, var(--text-muted));
-  font-size: 11px;
-}
-
 .settings-select,
 .settings-button {
   min-height: 32px;
