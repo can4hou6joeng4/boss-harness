@@ -2391,7 +2391,7 @@ scripts/check_tool_result_details_visual.py 核对工具结果详情区的 CPUI 
 
 ### `check_settings_keyboard_visual.py`
 
-`scripts/check_settings_keyboard_visual.py` 核对 SettingsDialog 键盘快捷键分区的 CPUI scoped surface：新增 `settings-keyboard-surface` wrapper 与独立 `settings-keyboard.css`，保留五项快捷键文案、平台映射、`SettingRow` 语义、`shortcutKeyLabel`、`openShortcuts` 和未保存草稿门禁；样式限定 marker 及明确后代，使用 CPUI muted、border、surface、foreground、space、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局 shortcut 规则、越界 selector、外部资源、硬编码颜色、危险 runtime 与 `!important`，不改 `KeyboardShortcutsModal` 或共享 settings 基座。共 13 项结构、9 项行为。
+`scripts/check_settings_keyboard_visual.py` 核对 SettingsDialog 键盘快捷键分区的 CPUI scoped surface：新增 `settings-keyboard-surface` wrapper 与独立 `settings-keyboard.css`，保留五项快捷键文案、平台映射、`SettingRow` 语义、`shortcutKeyLabel`、`openShortcuts` 和未保存草稿门禁；样式限定 marker 及明确后代，使用 CPUI muted、border、surface、foreground、space、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局 shortcut 规则、越界 selector、外部资源、硬编码颜色、危险 runtime 与 `!important`，并锁定键盘根容器、kbd 尺寸/间距/边框/背景、按钮悬浮/焦点与动效声明的删除 mutation；不改 `KeyboardShortcutsModal` 或共享 settings 基座。共 14 项结构、18 项行为。
 
 ### `check_settings_appearance_visual.py`
 `scripts/check_settings_appearance_visual.py` 核对设置弹窗外貌/主题分区的 CPUI scoped surface：`SettingsDialog` 保留主题分组 ARIA、三枚 `aria-pressed` 选项、选中 `IconCheck`、字体大小选择与两个偏好开关、主题保存失败 `role="alert"` 和预览文案，仅增加唯一的 `.settings-appearance-surface` 包装与独立 `settings-appearance.css`。样式使用 CPUI foreground、muted、border、background、surface、focus ring 与 motion 令牌，保留字体大小偏好变量 `--ui-font-size` 驱动预览字号，迁移主题 picker、预览、选中/悬停/焦点和预览文字样式；三个固定主题色板仅在精确 selector 与声明值白名单内允许。守卫递归解析媒体块并拒绝越界作用域、未登记变量、未授权硬编码颜色、重复 selector、外部资源、`!important` 与零时长动效，校验 `settings.css` / `settings-surface.css` 不再残留外观分区旧规则，并执行 CSS、旧规则回流与组件 mutation matrix。共 77 项结构、22 项行为。
