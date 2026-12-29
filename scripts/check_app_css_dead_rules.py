@@ -144,7 +144,7 @@ def rejects(mutated: tuple[str, str, list[tuple[Path, str]], str, str]) -> bool:
 def check(app_css: str, replica_css: str, files: list[tuple[Path, str]], docs: str, manifest: str) -> tuple[int, int]:
     structures = 0
     validate_contract(app_css, replica_css, files, docs, manifest)
-    structures += 1 + 1 + 1 + 1 + len(RETAINED_SELECTORS) + 2 + 1 + 1 + 1
+    structures += 1 + 1 + 1 + 1 + len(RETAINED_SELECTORS) + 2 + 1 + 1
 
     behavior = 0
     injected_old = app_css + "\n.old-dead-rule { color: red; }\n"
