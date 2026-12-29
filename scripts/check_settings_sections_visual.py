@@ -98,6 +98,10 @@ DEAD_SECONDARY_VALUE_SELECTOR = ".settings-secondary-value"
 DEAD_SECONDARY_VALUE_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_-])\.settings-secondary-value(?![A-Za-z0-9_-])"
 )
+DEAD_CODEX_COMPOSER_INPUT_SELECTOR = ".codex-composer__input"
+DEAD_CODEX_COMPOSER_INPUT_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_-])\.codex-composer__input(?![A-Za-z0-9_-])"
+)
 
 GENERAL_REQUIRED_SELECTORS = frozenset((
     GENERAL_SCOPE,
@@ -442,6 +446,10 @@ def legacy_problems(sources: dict[str, str]) -> list[str]:
 
 def dead_selector_problems(sources: dict[str, str]) -> list[str]:
     problems: list[str] = []
+    dead_selectors = (
+        (DEAD_SECONDARY_VALUE_SELECTOR, DEAD_SECONDARY_VALUE_PATTERN),
+        (DEAD_CODEX_COMPOSER_INPUT_SELECTOR, DEAD_CODEX_COMPOSER_INPUT_PATTERN),
+    )
     for name, source in sources.items():
         try:
             preludes = selector_preludes(source)
@@ -449,9 +457,14 @@ def dead_selector_problems(sources: dict[str, str]) -> list[str]:
             problems.append(f"{name} selector 解析失败：{error}")
             continue
         for prelude in preludes:
-            if any(DEAD_SECONDARY_VALUE_PATTERN.search(selector) for selector in split_selectors(prelude)):
-                problems.append(f"{name} 仍保留无消费者 selector：{DEAD_SECONDARY_VALUE_SELECTOR}")
-                break
+            selectors = split_selectors(prelude)
+            for dead_selector, pattern in dead_selectors:
+                if any(pattern.search(selector) for selector in selectors):
+                    problems.append(f"{name} 仍保留无消费者 selector：{dead_selector}")
+                    break
+            else:
+                continue
+            break
     return problems
 
 
@@ -589,6 +602,8 @@ def validate(
     dead_selector_mutations = (
         (settings_css + f"\n{DEAD_SECONDARY_VALUE_SELECTOR} {{ color: var(--cpui-muted); }}\n", "settings.css dead selector"),
         (settings_surface_css + f"\n{DEAD_SECONDARY_VALUE_SELECTOR} {{ color: var(--cpui-muted); }}\n", "settings-surface.css dead selector"),
+        (settings_css + f"\n{DEAD_CODEX_COMPOSER_INPUT_SELECTOR} {{ color: var(--cpui-muted); }}\n", "settings.css Composer input selector"),
+        (settings_surface_css + f"\n{DEAD_CODEX_COMPOSER_INPUT_SELECTOR} {{ color: var(--cpui-muted); }}\n", "settings-surface.css Composer input selector"),
     )
     for mutated, label in dead_selector_mutations:
         mutated_sources = {**legacy_sources, "settings.css": mutated} if label.startswith("settings.css") else {**legacy_sources, "settings-surface.css": mutated}
@@ -596,6 +611,8 @@ def validate(
     benign_dead_selector = (
         "\n.settings-secondary-value-note { color: var(--cpui-muted); }"
         "\n.settings-secondary-value-copy { content: \".settings-secondary-value\"; }\n"
+        "\n.codex-composer__input-note { color: var(--cpui-muted); }"
+        "\n.codex-composer__input-copy { content: \".codex-composer__input\"; }\n"
     )
     structures += expect(not dead_selector_problems({key: value + benign_dead_selector for key, value in legacy_sources.items()}), "相似 secondary selector 或声明值不应误报")
     benign = "\n.settings-static-value-note { color: var(--text-muted); }\n.settings-introduce { margin: 0; }"

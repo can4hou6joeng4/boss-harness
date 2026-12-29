@@ -1,3 +1,7 @@
+## 0.2.0-rc.1641 - 2026-12-29
+
+- 删除 Composer 输入无消费者 dead selector（沿 [Issue #5491](https://github.com/can4hou6joeng4/boss-harness/issues/5491)）：从 `settings.css` 的字号兼容 grouped selector 中移除精确 `.codex-composer__input` 分支，保留 `.agent-markdown`、`.user-bubble`、`.zcode-textarea` 与 `.composer-surface > textarea` 规则；`check_settings_sections_visual.py` 增加精确 selector-prelude 回流检查、组合 selector / `@media` mutation，并拒绝相似 `.codex-composer__input-note` 与声明值字符串误报。未修改 Composer JSX、运行时、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
+
 ## 0.2.0-rc.1640 - 2026-12-29
 
 - 删除 Icons.tsx 无消费者图标导出（沿 [Issue #5489](https://github.com/can4hou6joeng4/boss-harness/issues/5489)）：移除 `IconPlay` 与 `IconPause` 两个无 TS/TSX/JS/JSX/CSS/docs/scripts 消费者的 SVG export，保留其余 44 个共享图标、`IconProps` 与 aria-hidden 覆盖契约；`check_tooltip_accessibility.py` 增加精确 dead-export 回流检查与两项 mutation，通过 35 项结构 / 27 项行为。未修改图标消费者、运行时、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。

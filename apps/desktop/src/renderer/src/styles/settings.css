@@ -401,7 +401,7 @@ html .app-container {
   font-size: var(--ui-font-size, 13px);
 }
 
-html :is(.agent-markdown, .user-bubble, .zcode-textarea, .codex-composer__input),
+html :is(.agent-markdown, .user-bubble, .zcode-textarea),
 html .composer-surface > textarea {
   font-size: calc(var(--ui-font-size, 13px) + 1px);
 }
