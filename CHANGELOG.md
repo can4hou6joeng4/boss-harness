@@ -1,4 +1,6 @@
-## 0.2.0-rc.1632 - 2026-12-29
+## 0.2.0-rc.1633 - 2026-12-29
+
+- 抽取会话运行指示器展示组件（沿 [Issue #5474](https://github.com/can4hou6joeng4/boss-harness/issues/5474)）：新增纯展示 `AgentRunningIndicator`，`ConversationArea` 继续负责 `running` 显示门禁与等待模型重试文案派生；保留 `role="status"`、三个状态点、label 文案、消息流位置与既有 `.thread-status-surface` scoped CSS。`check_thread_status_visual.py` 改为跨文件检查并通过 12 项结构 / 70 项行为，拒绝 hooks、事件、DOM mutation、危险 runtime 与视觉越界；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取上下文编辑徽标展示组件（沿 [Issue #5470](https://github.com/can4hou6joeng4/boss-harness/issues/5470)）：新增纯展示 `ContextEditBadge`，`ConversationArea` 继续负责 `contextEdit`、失败/阻断状态、`harnessNotice` 门禁与最终文案派生；保留 `excluded` / `replaced` class、原有 DOM 顺序和三处消息接线。用户气泡守卫通过 24 项结构 / 100 项行为，助手消息守卫通过 17 项结构 / 58 项行为；未修改徽标 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 

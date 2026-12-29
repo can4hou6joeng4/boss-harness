@@ -17,6 +17,7 @@ import { ThinkingBlock } from "../components/ThinkingBlock";
 import { ToolOutcomeMeta } from "../components/ToolOutcomeMeta";
 import { ToolSourceReference } from "../components/ToolSourceReference";
 import { UserMessageSkillChips } from "../components/UserMessageSkillChips";
+import { AgentRunningIndicator } from "../components/AgentRunningIndicator";
 import type { ModelRetryStatus } from "../data/modelRetry";
 import type { ModelDescriptor, QueueItem, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import type { ContextBranchSummary, ContextCompactJob, SkillDescriptor, SkillProblem } from "@boss-harness/protocol";
@@ -1211,7 +1212,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
             retryDismissFocus.current = threadId ?? "";
             onDismissModelRetry();
           })} />}
-          {running && <div className="agent-running-indicator" role="status"><span /><span /><span /><p>{currentModelRetry?.phase === "waiting" ? "等待模型重试…" : "正在处理任务…"}</p></div>}
+          {running && <AgentRunningIndicator label={currentModelRetry?.phase === "waiting" ? "等待模型重试…" : "正在处理任务…"} />}
           {focusMiss && <div className="focus-miss-notice" data-focus-miss>
             {focusOffBranch
               ? <p role="status">要定位的消息位于被放弃的分支上：跨会话搜索覆盖完整日志，当前分支的会话视图不显示它。可在「会话分支」切回该分支后再定位。</p>

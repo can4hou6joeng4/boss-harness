@@ -8,10 +8,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
+CHILD = ROOT / "apps/desktop/src/renderer/src/components/AgentRunningIndicator.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/thread-status.css"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".thread-status-surface"
+INDICATOR_MARKER = '<div className="agent-running-indicator" role="status">'
 ALLOWED_SELECTORS = frozenset((
     ".thread-status-surface .agent-running-indicator",
     ".thread-status-surface .agent-running-indicator > span",
@@ -29,6 +31,10 @@ RUNTIME_PATTERNS = (
     r"postMessage\s*\(", r"(?:innerHTML|outerHTML|insertAdjacentHTML)",
     r"(?:querySelector|querySelectorAll)\s*\(", r"createElement\s*\(",
     r"WebSocket\s*\(", r"\beval\s*\(", r"\bimport\s*\(",
+)
+PURE_DISPLAY_PATTERNS = (
+    r"\buse[A-Z]\w*\s*\(", r"\bon[A-Z]\w*\s*=", r"\bref\s*=",
+    r"dangerouslySetInnerHTML", r"\b(?:window|document)\b",
 )
 
 def read(path: Path) -> str:
@@ -278,17 +284,42 @@ def matching_expression_end(source: str, opening: int) -> int:
             if depth == 0: return index
     return -1
 
-def extract_status_block(source: str) -> str:
-    start = source.find('{running && <div className="agent-running-indicator"')
-    focus_start = source.find('{focusMiss && <div className="focus-miss-notice" data-focus-miss>', start) if start >= 0 else -1
-    running_end = matching_expression_end(source, start) if start >= 0 else -1
-    focus_end = matching_expression_end(source, focus_start) if focus_start >= 0 else -1
-    if min(start, focus_start, running_end, focus_end) < 0 or focus_start < running_end:
-        raise ValueError("运行状态与定位提示 JSX 区块缺失或不连续")
-    return source[start:focus_end + 1]
+def extract_focus_block(source: str) -> str:
+    start = source.find('{focusMiss && <div className="focus-miss-notice" data-focus-miss>')
+    end = matching_expression_end(source, start) if start >= 0 else -1
+    if start < 0 or end < 0:
+        raise ValueError("定位提示 JSX 区块缺失")
+    return source[start:end + 1]
+
+def extract_indicator_block(source: str) -> str:
+    start = source.find(INDICATOR_MARKER)
+    if start < 0:
+        raise ValueError("运行指示器 marker 缺失")
+    end = source.find("</div>", start)
+    if end < 0:
+        raise ValueError("运行指示器 JSX 区块未闭合")
+    return source[start:end + len("</div>")]
+
+def inject_indicator_runtime(source: str, mutation: str) -> str:
+    start = source.find(INDICATOR_MARKER)
+    if start < 0:
+        raise ValueError("运行指示器 marker 缺失")
+    return source[:start] + source[start:].replace(INDICATOR_MARKER, INDICATOR_MARKER + mutation, 1)
+
+def indicator_contract_ok(source: str) -> bool:
+    try:
+        block = extract_indicator_block(source)
+    except ValueError:
+        return False
+    return (source.count(INDICATOR_MARKER) == 1 and source.count("label: string") == 1
+            and block.count('role="status"') == 1 and block.count("<span />") == 3
+            and block.count("<p>{label}</p>") == 1)
 
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
+
+def pure_display_errors(source: str) -> list[str]:
+    return [pattern for pattern in PURE_DISPLAY_PATTERNS if re.search(pattern, source, re.I)]
 
 def assert_rejected(css: str, label: str, expected: str) -> None:
     errors = style_errors(css)
@@ -300,28 +331,34 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
 
 def main() -> int:
     try:
-        component, style, docs, legacy_style = read(COMPONENT), read(STYLE), read(DOCS), read(LEGACY_STYLE)
+        component, child, style, docs, legacy_style = read(COMPONENT), read(CHILD), read(STYLE), read(DOCS), read(LEGACY_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/thread-status.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('className="messages-container thread-status-surface" ref={scrollerRef} onScroll={handleScroll}') == 1, "滚动容器 marker / handlers 不完整")
+        structures += expect(component.count('import { AgentRunningIndicator } from "../components/AgentRunningIndicator";') == 1, "运行指示器 import 必须唯一")
+        structures += expect(component.count("<AgentRunningIndicator " ) == 1 and component.count('className="agent-running-indicator"') == 0, "运行指示器挂载必须唯一且不得内联")
+        structures += expect(child.count(INDICATOR_MARKER) == 1, "运行指示器 marker 必须唯一")
+        structures += expect(indicator_contract_ok(child), "运行指示器展示契约不完整")
         structures += expect(len(parse_rules(style)) >= 8, "视觉规则过少")
         structures += expect(all(token in style for token in ("--cpui-muted", "--cpui-foreground", "--cpui-warning", "--cpui-surface", "--cpui-border", "--cpui-accent", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-space-3")), "CPUI token 不完整")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
         structures += expect(not legacy_theme_errors(legacy_style), "replica.css 不得保留 ThreadStatus 主题声明")
         structures += expect(not legacy_geometry_errors(legacy_style), "replica.css 不得保留 ThreadStatus 几何声明")
-        block = extract_status_block(component)
+        focus_block = extract_focus_block(component)
+        indicator = extract_indicator_block(child)
         behaviors = 0
         contracts = (
-            ("running 条件", "{running &&" in block), ("retry 文案", "currentModelRetry?.phase === \"waiting\" ? \"等待模型重试…\" : \"正在处理任务…\"" in block),
-            ("running role=status", "className=\"agent-running-indicator\" role=\"status\"" in block),
-            ("focus miss data marker", "className=\"focus-miss-notice\" data-focus-miss" in block),
-            ("branch message", "focusOffBranch" in block and "被放弃的分支上" in block), ("not-found message", "没有找到要定位的消息" in block),
-            ("dismiss data marker", "data-focus-miss-dismiss" in block), ("focus return receipt", "focusMissDismissFocus.current = threadId ?? \"\"" in block),
-            ("dismiss state", "setFocusMiss(false)" in block), ("focus callback", "onFocusMessage?.()" in block),
+            ("running 条件", "{running && <AgentRunningIndicator" in component), ("retry 文案", "currentModelRetry?.phase === \"waiting\" ? \"等待模型重试…\" : \"正在处理任务…\"" in component),
+            ("focus miss data marker", "className=\"focus-miss-notice\" data-focus-miss" in focus_block),
+            ("branch message", "focusOffBranch" in focus_block and "被放弃的分支上" in focus_block), ("not-found message", "没有找到要定位的消息" in focus_block),
+            ("dismiss data marker", "data-focus-miss-dismiss" in focus_block), ("focus return receipt", "focusMissDismissFocus.current = threadId ?? \"\"" in focus_block),
+            ("dismiss state", "setFocusMiss(false)" in focus_block), ("focus callback", "onFocusMessage?.()" in focus_block),
+            ("running role=status", 'role="status"' in indicator), ("running label", "<p>{label}</p>" in indicator),
         )
         for label, condition in contracts: behaviors += expect(condition, label + " 契约缺失")
-        behaviors += expect(not runtime_errors(block), "状态 JSX 存在新增危险 runtime 能力")
+        behaviors += expect(not runtime_errors(focus_block), "定位提示 JSX 存在新增危险 runtime 能力")
+        behaviors += expect(not runtime_errors(indicator) and not pure_display_errors(indicator), "运行指示器存在新增 runtime 或交互能力")
         behaviors += expect("check_thread_status_visual.py" in docs, "技术参考缺少 guard 说明")
         mutations = (
             (replace_once(style, ".thread-status-surface .agent-running-indicator {", ".thread-status-surface, body {", "逗号外部 selector"), "逗号外部 selector", "越界或未登记 selector"),
@@ -338,6 +375,13 @@ def main() -> int:
             (replace_once(style, "background: color-mix(in srgb, var(--cpui-warning) 7%, var(--cpui-surface));", "background: URL(https://example.test/a);", "URL"), "URL", "外部资源或 important"),
         )
         for mutation, label, expected in mutations: assert_rejected(mutation, label, expected); behaviors += 1
+        semantic_mutations = (
+            (child.replace(' role="status"', "", 1), "缺少 status role"),
+            (child.replace("<span /><span /><span />", "<span /><span />", 1), "状态点数量"),
+            (child.replace("<p>{label}</p>", "<p>固定文案</p>", 1), "label 插值"),
+        )
+        for mutation, label in semantic_mutations:
+            behaviors += expect(not indicator_contract_ok(mutation), "运行指示器语义 mutation 未拒绝：" + label)
         legacy_mutations = (
             ("\n.focus-miss-notice { background: var(--panel-bg); }", "notice background"),
             ("\n.container .focus-miss-notice { background: var(--panel-bg); }", "ancestor notice background"),
@@ -376,7 +420,11 @@ def main() -> int:
         behaviors += expect(not legacy_geometry_errors(".thread-status-surface .focus-miss-notice > p { margin: 0; }"), "合法 scoped 规则被误报")
         behaviors += expect(not legacy_geometry_errors(".agent-running-indicator>span { animation: agent-pulse 1.3s infinite; }"), "合法动画规则被误判为几何")
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
-            behaviors += expect(bool(runtime_errors(block + mutation)), "runtime mutation 未拒绝：" + label)
+            mutated_indicator = extract_indicator_block(inject_indicator_runtime(child, mutation))
+            behaviors += expect(bool(runtime_errors(mutated_indicator)), "运行指示器 runtime mutation 未拒绝：" + label)
+        for mutation, label in (("{useMemo(() => null)}", "hook"), (" onClick={() => null}", "event"), (" ref={null}", "ref"), (" dangerouslySetInnerHTML={{ __html: label }}", "dynamic html")):
+            mutated_indicator = extract_indicator_block(inject_indicator_runtime(child, mutation))
+            behaviors += expect(bool(pure_display_errors(mutated_indicator)), "纯展示 mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:
         print("ThreadStatus visual 检查失败：" + str(error), file=sys.stderr); return 1
     print("ThreadStatus visual: {} structural checks, {} behavior checks passed".format(structures, behaviors)); return 0
