@@ -12,6 +12,7 @@ import { ModelRetryNotice } from "../components/ModelRetryNotice";
 import { BranchSummaryJobNotice, BranchSummaryMarker } from "../components/BranchSummaryNotice";
 import { QuestionCard } from "../components/QuestionCard";
 import { MessageActionToolbar } from "../components/MessageActionToolbar";
+import { ContextEditBadge } from "../components/ContextEditBadge";
 import { ThinkingBlock } from "../components/ThinkingBlock";
 import { ToolOutcomeMeta } from "../components/ToolOutcomeMeta";
 import { ToolSourceReference } from "../components/ToolSourceReference";
@@ -969,7 +970,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                     const chips = ids.map(id => ({ id, name: skills.find(skill => skill.id === id)?.name ?? id }));
                     return <UserMessageSkillChips chips={chips} onInspectSkill={onInspectSkill} />;
                   })()}
-                  {item.contextEdit && <span className={`context-edit-badge ${item.contextEdit?.excluded ? "excluded" : "replaced"}`}>{item.contextEdit?.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"}</span>}
+                  {item.contextEdit && <ContextEditBadge variant={item.contextEdit.excluded ? "excluded" : "replaced"} label={item.contextEdit.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"} />}
                   <div className="user-msg-footer">
                     <button
                       className="user-msg-action-btn"
@@ -1079,13 +1080,14 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
                 {item.paragraphs && item.paragraphs.length > 0 && (
                   <RichMarkdown content={item.paragraphs.join("\n\n")} />
                 )}
-                {item.contextEdit && <span className={`context-edit-badge ${item.contextEdit?.excluded ? "excluded" : "replaced"}`}>{item.contextEdit?.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"}</span>}
+                {item.contextEdit && <ContextEditBadge variant={item.contextEdit.excluded ? "excluded" : "replaced"} label={item.contextEdit.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"} />}
                 {item.status === "failed" && !item.contextEdit && (
-                  <span className="context-edit-badge excluded">
-                    {item.harnessNotice
+                  <ContextEditBadge
+                    variant="excluded"
+                    label={item.harnessNotice
                       ? "失败或阻断提示，不会进入后续模型上下文"
                       : "未完成的模型输出，不会进入后续模型上下文"}
-                  </span>
+                  />
                 )}
 
                 {/* 工具审批卡 ApprovalCard */}

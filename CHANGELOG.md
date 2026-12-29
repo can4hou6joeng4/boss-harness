@@ -1,4 +1,6 @@
-## 0.2.0-rc.1631 - 2026-12-29
+## 0.2.0-rc.1632 - 2026-12-29
+
+- 抽取上下文编辑徽标展示组件（沿 [Issue #5470](https://github.com/can4hou6joeng4/boss-harness/issues/5470)）：新增纯展示 `ContextEditBadge`，`ConversationArea` 继续负责 `contextEdit`、失败/阻断状态、`harnessNotice` 门禁与最终文案派生；保留 `excluded` / `replaced` class、原有 DOM 顺序和三处消息接线。用户气泡守卫通过 24 项结构 / 100 项行为，助手消息守卫通过 17 项结构 / 58 项行为；未修改徽标 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取工具结果元数据展示组件（沿 [Issue #5469](https://github.com/can4hou6joeng4/boss-harness/issues/5469)）：新增纯展示 `ToolOutcomeMeta`，`ConversationArea` 继续负责 `errorCode` / `recoveryAction` 两字段门禁并保留工具块接线；子组件承接两行 `.tool-outcome-meta`，锁定裸 Fragment、错误码在前、恢复建议在后的顺序与 `code` / `span` 语义。`check_chat_blocks_visual.py` 扩展为跨文件检查并通过 23 项结构 / 84 项行为，并补齐 `document.body`、`getElementById`、`XMLHttpRequest`、`indexedDB`、`new Function` 与 hooks 边界；未修改聊天块 CSS、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 

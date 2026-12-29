@@ -13,6 +13,7 @@ from legacy_cascade import parse_rules as parse_legacy_rules, selector_mentions_
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 SKILL_CHIPS = ROOT / "apps/desktop/src/renderer/src/components/UserMessageSkillChips.tsx"
+CONTEXT_BADGE = ROOT / "apps/desktop/src/renderer/src/components/ContextEditBadge.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/user-bubble.css"
 APP_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
 LEGACY_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
@@ -26,6 +27,8 @@ SKILL_GROUP_LABEL = 'aria-label={`本回合技能：${names.join("、")}`}'
 SKILL_CHIP_LABEL = '<span className="user-skill-chips-label">本回合技能</span>'
 SKILL_CHIP_BUTTON = '<button type="button" className="user-skill-chip" key={chip.id} title={`查看技能：${chip.id}`} onClick={() => onInspectSkill(chip.id)}>{chip.name}</button>'
 SKILL_CHIP_SPAN = '<span className="user-skill-chip" key={chip.id} title={chip.id}>{chip.name}</span>'
+CONTEXT_BADGE_TAG = '<span className={`context-edit-badge ${variant}`}>{label}</span>'
+CONTEXT_BADGE_EDIT_SITE = '<ContextEditBadge variant={item.contextEdit.excluded ? "excluded" : "replaced"} label={item.contextEdit.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"} />'
 LEGACY_CLASSES = (
     "msg-row-user",
     "user-bubble",
@@ -461,6 +464,23 @@ def skill_group_errors(source: str) -> list[str]:
     return errors
 
 
+def context_badge_errors(source: str) -> list[str]:
+    errors: list[str] = []
+    props = re.search(r"export interface ContextEditBadgeProps\s*\{(.*?)\}", source, re.S)
+    fields = ("label: string;", 'variant: "excluded" | "replaced";')
+    if not props or not all(field in props.group(1) for field in fields):
+        errors.append("上下文编辑徽标 props 契约缺失")
+    if source.count(CONTEXT_BADGE_TAG) != 1:
+        errors.append("上下文编辑徽标根节点契约缺失或重复")
+    if re.search(r"\b(?:MessageItem|contextEdit|harnessNotice|item)\b", source):
+        errors.append("上下文编辑徽标不得接收业务对象或状态")
+    if re.search(r"\b(?:useState|useReducer|useEffect|useRef|useMemo|useCallback|useLayoutEffect)(?:\s*<[^>]*>)?\s*\(", source):
+        errors.append("上下文编辑徽标不得使用状态 hooks")
+    if runtime_errors(source):
+        errors.append("上下文编辑徽标新增危险 runtime")
+    return errors
+
+
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
@@ -477,8 +497,8 @@ def legacy_cascade_errors(source: str, name: str) -> list[str]:
 
 def main() -> int:
     try:
-        component, skill_chips, style, docs = read(COMPONENT), read(SKILL_CHIPS), read(STYLE), read(DOCS)
-        user_source = component + "\n" + skill_chips
+        component, skill_chips, context_badge, style, docs = read(COMPONENT), read(SKILL_CHIPS), read(CONTEXT_BADGE), read(STYLE), read(DOCS)
+        user_source = component + "\n" + skill_chips + "\n" + context_badge
         app_style, legacy_style, settings_style = read(APP_STYLE), read(LEGACY_STYLE), read(SETTINGS_STYLE)
         structures = 0
         structures += expect(component.count('import "../styles/user-bubble.css";') == 1, "样式导入必须唯一")
@@ -490,6 +510,11 @@ def main() -> int:
         structures += expect(skill_chips.count("export interface UserMessageSkillChipsProps") == 1, "技能标签 props 接口必须唯一")
         structures += expect(skill_chips.count(SKILL_GROUP_TAG) == 1, "技能组根节点 marker 必须唯一")
         structures += expect(skill_chips.count(SKILL_GROUP_LABEL) == 1, "技能组无障碍标签必须唯一")
+        structures += expect('import { ContextEditBadge } from "../components/ContextEditBadge";' in component, "上下文编辑徽标组件导入缺失")
+        structures += expect(component.count("<ContextEditBadge") == 3, "上下文编辑徽标挂载必须唯一且覆盖三处")
+        structures += expect("context-edit-badge" not in component, "旧上下文编辑徽标 JSX 应从父层移除")
+        structures += expect(context_badge.count("export interface ContextEditBadgeProps") == 1, "上下文编辑徽标 props 接口必须唯一")
+        structures += expect(context_badge.count(CONTEXT_BADGE_TAG) == 1, "上下文编辑徽标根节点契约必须唯一")
         parsed = parse_rules(style)
         structures += expect(len(parsed) >= 18, "视觉规则过少：" + str(len(parsed)))
         structures += expect(all(token in style for token in ("--cpui-accent", "--cpui-background", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast")), "CPUI token 不完整")
@@ -514,7 +539,8 @@ def main() -> int:
             ("技能检查回调", "onInspectSkill(chip.id)" in skill_chips and "onInspectSkill={onInspectSkill}" in row),
             ("技能标签派生", "const ids = turnSkillIdsFor(turnSkillIds, item.turnId);" in row and "if (!ids.length) return null;" in row and "const chips = ids.map(id => ({ id, name: skills.find(skill => skill.id === id)?.name ?? id }));" in row),
             ("技能标签组件接线", "<UserMessageSkillChips chips={chips} onInspectSkill={onInspectSkill} />" in row),
-            ("上下文编辑徽标状态", "context-edit-badge" in row and "item.contextEdit?.excluded" in row),
+            ("上下文编辑徽标父层门禁", component.count(CONTEXT_BADGE_EDIT_SITE) == 2 and row.count(CONTEXT_BADGE_EDIT_SITE) == 1),
+            ("上下文编辑徽标纯展示边界", not context_badge_errors(context_badge)),
             ("消息编辑入口", 'aria-label="编辑消息"' in row and 'requestMessageEdit(item.content || "")' in row),
             ("上下文编辑入口", "onOpenContextEdit?.(item.id)" in row),
             ("分支入口", "sessionBranches.onOpen(item.turnId)" in row and "data-restart-turn={item.turnId}" in row),
@@ -522,7 +548,7 @@ def main() -> int:
             ("根节点同时承载查找/焦点状态", 'className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in row),
             ("可选中文本", "user-select: text" in style and "white-space: pre-wrap" in style),
             ("禁止危险 DOM", not re.search(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", user_source)),
-            ("禁止新 runtime 能力", not runtime_errors(row) and not runtime_errors(skill_chips)),
+            ("禁止新 runtime 能力", not runtime_errors(row) and not runtime_errors(skill_chips) and not runtime_errors(context_badge)),
         )
         for label, condition in checks:
             behaviors += expect(condition, label + "契约缺失")
@@ -620,6 +646,18 @@ def main() -> int:
             behaviors += expect(any(expected_error in error for error in errors), "skill group mutation 未拒绝：{}，得到 {}".format(label, errors))
         behaviors += expect(not skill_group_errors(skill_chips + '<div className="user-skill-chips-extra"></div>'), "相似 class 不得误报")
         behaviors += expect(bool(runtime_errors(skill_chips + " fetch(\"x\")")), "技能标签组件 runtime mutation 未拒绝")
+        context_badge_mutations = (
+            (context_badge.replace("label: string;", "label?: string;", 1), "props label", "props 契约"),
+            (context_badge.replace('variant: "excluded" | "replaced";', "variant: string;", 1), "props variant", "props 契约"),
+            (context_badge.replace(CONTEXT_BADGE_TAG, '<div className={`context-edit-badge ${variant}`}>{label}</div>', 1), "根节点", "根节点契约"),
+            (context_badge.replace(">{label}</span>", ">{variant}</span>", 1), "文本节点", "根节点契约"),
+            (context_badge.replace("label: string;", "label: string;\n  item: unknown;", 1), "业务字段", "业务对象"),
+            (context_badge + "\nconst value = useState<boolean>(false);", "hooks", "状态 hooks"),
+            (context_badge + "\nfetch(\"x\");", "runtime", "危险 runtime"),
+        )
+        for mutation, label, expected_error in context_badge_mutations:
+            errors = context_badge_errors(mutation)
+            behaviors += expect(any(expected_error in error for error in errors), "上下文编辑徽标 mutation 未拒绝：{}，得到 {}".format(label, errors))
         require_documented_counts(docs, str(DOCS), SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:
         print("UserBubble visual 检查失败：" + str(error), file=sys.stderr)

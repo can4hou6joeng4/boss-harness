@@ -15,6 +15,7 @@ from legacy_cascade import legacy_declarations, selector_mentions_class  # noqa:
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 TOOLBAR = ROOT / "apps/desktop/src/renderer/src/components/MessageActionToolbar.tsx"
 THINKING_BLOCK = ROOT / "apps/desktop/src/renderer/src/components/ThinkingBlock.tsx"
+CONTEXT_BADGE = ROOT / "apps/desktop/src/renderer/src/components/ContextEditBadge.tsx"
 DIFF_CARD = ROOT / "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 QUESTION_CARD = ROOT / "apps/desktop/src/renderer/src/components/QuestionCard.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/agent-message.css"
@@ -35,6 +36,14 @@ FORBIDDEN_STYLE = (
 )
 LEGACY_TOKENS = ("is-find-current", "is-focus-target")
 LEGACY_PROPERTY_ROOTS = ("outline", "border", "border-radius")
+CONTEXT_BADGE_TAG = '<span className={`context-edit-badge ${variant}`}>{label}</span>'
+CONTEXT_BADGE_EDIT = '<ContextEditBadge variant={item.contextEdit.excluded ? "excluded" : "replaced"} label={item.contextEdit.excluded ? "后续模型上下文已排除；原始记录保留" : "后续模型上下文已替换；原始记录保留"} />'
+RUNTIME_PATTERNS = (
+    re.compile(r"fetch\s*\(|window\.boss|ipcRenderer|localStorage|sessionStorage|postMessage\s*\(|WebSocket\s*\(", re.I),
+    re.compile(r"setTimeout\s*\(|setInterval\s*\(|queueMicrotask\s*\(|requestIdleCallback\s*\(", re.I),
+    re.compile(r"dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|createElement\s*\(|querySelector(?:All)?\s*\(", re.I),
+    re.compile(r"\beval\s*\(|\bFunction\s*\(|\bimport\s*\(", re.I),
+)
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -58,6 +67,28 @@ def selector_errors(style: str) -> list[str]:
                 errors.append(selector)
     return errors
 
+
+def runtime_errors(source: str) -> list[str]:
+    return [pattern.pattern for pattern in RUNTIME_PATTERNS if pattern.search(source)]
+
+
+def context_badge_errors(source: str) -> list[str]:
+    errors: list[str] = []
+    props = re.search(r"export interface ContextEditBadgeProps\s*\{(.*?)\}", source, re.S)
+    fields = ("label: string;", 'variant: "excluded" | "replaced";')
+    if not props or not all(field in props.group(1) for field in fields):
+        errors.append("上下文编辑徽标 props 契约缺失")
+    if source.count(CONTEXT_BADGE_TAG) != 1:
+        errors.append("上下文编辑徽标根节点契约缺失或重复")
+    if re.search(r"\b(?:MessageItem|contextEdit|harnessNotice|item)\b", source):
+        errors.append("上下文编辑徽标不得接收业务对象或状态")
+    if re.search(r"\b(?:useState|useReducer|useEffect|useRef|useMemo|useCallback|useLayoutEffect)(?:\s*<[^>]*>)?\s*\(", source):
+        errors.append("上下文编辑徽标不得使用状态 hooks")
+    if runtime_errors(source):
+        errors.append("上下文编辑徽标新增危险 runtime")
+    return errors
+
+
 def legacy_errors(css: str) -> list[str]:
     matches = legacy_declarations(
         css,
@@ -70,9 +101,9 @@ def legacy_errors(css: str) -> list[str]:
     ]
 
 def main() -> int:
-    component, diff_card, question_card, thinking_block = read(COMPONENT), read(DIFF_CARD), read(QUESTION_CARD), read(THINKING_BLOCK)
+    component, diff_card, question_card, thinking_block, context_badge = read(COMPONENT), read(DIFF_CARD), read(QUESTION_CARD), read(THINKING_BLOCK), read(CONTEXT_BADGE)
     toolbar = read(TOOLBAR)
-    message_source = component + "\n" + toolbar + "\n" + thinking_block
+    message_source = component + "\n" + toolbar + "\n" + thinking_block + "\n" + context_badge
     style, app_style, replica_style, settings_style = read(STYLE), read(APP_STYLE), read(REPLICA_STYLE), read(SETTINGS_STYLE)
     docs = read(DOCS)
     structural = 0
@@ -80,6 +111,11 @@ def main() -> int:
     structural += expect(component.count("msg-row-agent agent-message-surface") == 1, "助手消息 surface marker 必须唯一")
     structural += expect(component.count("<ThinkingBlock") == 1, "ThinkingBlock 挂载必须唯一")
     structural += expect(thinking_block.count("thinking-block thinking-block-surface") == 1, "ThinkingBlock 子 surface 必须唯一")
+    structural += expect('import { ContextEditBadge } from "../components/ContextEditBadge";' in component, "上下文编辑徽标组件导入缺失")
+    structural += expect(component.count("<ContextEditBadge") == 3, "上下文编辑徽标挂载必须唯一且覆盖三处")
+    structural += expect("context-edit-badge" not in component, "旧上下文编辑徽标 JSX 应从父层移除")
+    structural += expect(context_badge.count("export interface ContextEditBadgeProps") == 1, "上下文编辑徽标 props 接口必须唯一")
+    structural += expect(context_badge.count(CONTEXT_BADGE_TAG) == 1, "上下文编辑徽标根节点契约必须唯一")
     structural += expect(all(selector in style for selector in ALLOWED), "查找/焦点 selector 不完整")
     structural += expect(all(token in style for token in ("--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--radius-lg")), "CPUI focus token 不完整")
     structural += expect(not selector_errors(style), "助手消息 CSS 含越界 selector")
@@ -95,6 +131,7 @@ def main() -> int:
         'currentFindId === item.id ? " is-find-current"',
         'focusFlash === item.id ? " is-focus-target"',
         "thinking-block-surface", "plan-card-surface", "tool-block-surface",
+        "context-edit-badge", "<ContextEditBadge",
         "approval-card-surface", "msg-toolbar-surface", "<QuestionCard", "<DiffCard",
     )
     for fragment in row_contracts:
@@ -102,6 +139,28 @@ def main() -> int:
     behaviors += expect('className={"msg-row-agent agent-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")}' in component, "根节点状态拼接契约缺失")
     behaviors += expect('import { ThinkingBlock } from "../components/ThinkingBlock";' in component, "ThinkingBlock 导入缺失")
     behaviors += expect('onToggle={open => rememberBlock(item.id, "thinking", open)}' in component, "ThinkingBlock 展开记忆接线缺失")
+    behaviors += expect(component.count(CONTEXT_BADGE_EDIT) == 2, "上下文编辑徽标父层门禁与文案派生缺失")
+    behaviors += expect(
+        '{item.status === "failed" && !item.contextEdit && (' in component
+        and '<ContextEditBadge\n                    variant="excluded"\n                    label={item.harnessNotice' in component
+        and '? "失败或阻断提示，不会进入后续模型上下文"' in component
+        and ': "未完成的模型输出，不会进入后续模型上下文"}' in component,
+        "失败或阻断提示徽标门禁、变体或文案缺失",
+    )
+    behaviors += expect(not context_badge_errors(context_badge), "上下文编辑徽标纯展示边界失败")
+    context_badge_mutations = (
+        (context_badge.replace("label: string;", "label?: string;", 1), "props label", "props 契约"),
+        (context_badge.replace('variant: "excluded" | "replaced";', "variant: string;", 1), "props variant", "props 契约"),
+        (context_badge.replace(CONTEXT_BADGE_TAG, '<div className={`context-edit-badge ${variant}`}>{label}</div>', 1), "根节点", "根节点契约"),
+        (context_badge.replace(">{label}</span>", ">{variant}</span>", 1), "文本节点", "根节点契约"),
+        (context_badge.replace("label: string;", "label: string;\n  item: unknown;", 1), "业务字段", "业务对象"),
+        (context_badge + "\nconst value = useState(false);", "hooks", "状态 hooks"),
+        (context_badge + "\nfetch(\"x\");", "network", "危险 runtime"),
+        (context_badge + "\nconst html = { dangerouslySetInnerHTML: { __html: label } };", "dangerous DOM", "危险 runtime"),
+    )
+    for mutation, label, expected_error in context_badge_mutations:
+        errors = context_badge_errors(mutation)
+        behaviors += expect(any(expected_error in error for error in errors), f"上下文编辑徽标 mutation 未拒绝：{label}，得到 {errors}")
     behaviors += expect("question-card-surface" in question_card, "QuestionCard 子 surface 缺失")
     behaviors += expect("codex-diff-card-surface" in diff_card, "DiffCard 子 surface 缺失")
     behaviors += expect(".msg-row-agent:hover .msg-action-toolbar" in app_style, "工具栏 hover 行为必须保留")
