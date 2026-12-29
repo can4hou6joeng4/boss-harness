@@ -1,6 +1,6 @@
 {
   "name": "@boss-harness/shared",
-  "version": "0.2.0-rc.1639",
+  "version": "0.2.0-rc.1640",
   "private": true,
   "license": "MIT",
   "description": "BOSS Harness 桌面与宿主共享的小工具",

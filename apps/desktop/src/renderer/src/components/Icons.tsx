@@ -90,12 +90,6 @@ export const IconChevronDown: React.FC<IconProps> = ({ size = 16, ...props }) =>
   </svg>
 );
 
-export const IconPlay: React.FC<IconProps> = ({ size = 16, ...props }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" {...props}>
-    <polygon points="5 3.5 13 8 5 12.5 5 3.5" />
-  </svg>
-);
-
 export const IconPlus: React.FC<IconProps> = ({ size = 16, ...props }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
     <line x1="8" y1="3.5" x2="8" y2="12.5" />
@@ -268,13 +262,6 @@ export const IconTrash: React.FC<IconProps> = ({ size = 16, ...props }) => (
     <path d="M6 4.5V3h4v1.5" />
     <path d="M4 4.5l.6 8.2a.8.8 0 0 0 .8.8h5.2a.8.8 0 0 0 .8-.8l.6-8.2" />
     <path d="M6.8 7v4M9.2 7v4" />
-  </svg>
-);
-
-export const IconPause: React.FC<IconProps> = ({ size = 16, ...props }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" {...props}>
-    <rect x="4" y="3.5" width="2.5" height="9" rx="1" />
-    <rect x="9.5" y="3.5" width="2.5" height="9" rx="1" />
   </svg>
 );
 

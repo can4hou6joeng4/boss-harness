@@ -4,7 +4,7 @@
 `Tooltip` 用 `useId` 生成稳定描述 id，克隆实际触发控件并把描述 id 合并进已有的
 `aria-describedby`，描述以常驻视觉隐藏的 `role="tooltip"` 节点提供，视觉浮层标记
 `aria-hidden="true"`，避免 400ms 延迟挂载前缺少关联，也避免提示出现后重复播报。
-`Icons.tsx` 的 46 个导出图标默认 `aria-hidden="true"` 且位于 `{...props}` 之前，
+`Icons.tsx` 的 44 个导出图标默认 `aria-hidden="true"` 且位于 `{...props}` 之前，
 允许调用方显式覆盖；`ConversationArea.tsx` 与 `MessageActionToolbar.tsx` 的 11 个纯图标操作按钮显式提供
 `aria-label`。结构侧核对关键源码约束与按钮标签；行为侧用 Node 24 直接加载从真实
 `Tooltip.tsx` 提取的纯函数，模拟图标属性展开顺序并核对按钮扫描器的正反样例。
@@ -26,9 +26,13 @@ CONVERSATION = "apps/desktop/src/renderer/src/shell/ConversationArea.tsx"
 TOOLBAR = "apps/desktop/src/renderer/src/components/MessageActionToolbar.tsx"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 
-ICON_COUNT = 46
+ICON_COUNT = 44
 ICON_BUTTON_COUNT = 11
 ICON_BUTTON_CLASS = re.compile(r"user-msg-action-btn|msg-action-btn|scroll-to-bottom-btn")
+DEAD_ICON_EXPORTS = ("IconPlay", "IconPause")
+DEAD_ICON_EXPORT_PATTERN = re.compile(
+    r"(?m)^export const (IconPlay|IconPause)\s*:"
+)
 
 TOOLTIP_FRAGMENTS = (
     'import React, { cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from "react";',
@@ -242,6 +246,15 @@ def _icon_tags() -> list[tuple[str, str]]:
     return icons
 
 
+def _dead_icon_export_errors(source: str) -> list[str]:
+    matches = {match.group(1) for match in DEAD_ICON_EXPORT_PATTERN.finditer(source)}
+    return [
+        name
+        for name in DEAD_ICON_EXPORTS
+        if name in matches
+    ]
+
+
 def _icon_button_report(source: str) -> tuple[list[int], list[int]]:
     targets: list[int] = []
     missing: list[int] = []
@@ -309,6 +322,9 @@ def _check_tooltip_structures() -> int:
 
 def _check_icon_structures() -> int:
     source = _read(ICONS)
+    dead_exports = _dead_icon_export_errors(source)
+    if dead_exports:
+        raise ValueError(f"Icons.tsx 不得恢复无消费者导出：{', '.join(dead_exports)}")
     icons = _icon_tags()
     if len(icons) != ICON_COUNT:
         raise ValueError(f"{ICONS} 应导出 {ICON_COUNT} 个共享图标，实际 {len(icons)}")
@@ -324,7 +340,7 @@ def _check_icon_structures() -> int:
             raise ValueError(f"{name} 的 <svg> 缺少 {{...props}}")
         if tag.index('aria-hidden="true"') > tag.index("{...props}"):
             raise ValueError(f'{name} 的 aria-hidden="true" 必须位于 {{...props}} 之前')
-    return 4
+    return 5
 
 
 def _check_conversation_structures() -> int:
@@ -386,12 +402,17 @@ def _check_tooltip_behaviors() -> int:
 
 
 def _check_icon_behaviors() -> int:
+    source = _read(ICONS)
+    for name in DEAD_ICON_EXPORTS:
+        mutation = source + f"\nexport const {name}: React.FC<IconProps> = () => null;\n"
+        if name not in _dead_icon_export_errors(mutation):
+            raise ValueError(f"无消费者图标导出回流 mutation 未拒绝：{name}")
     icons = _icon_tags()
     for name, tag in icons:
         default = _simulate_icon_attributes(tag, {})
         if default.get("aria-hidden") != "true":
             raise ValueError(f"{name} 默认展开后未隐藏：aria-hidden={default.get('aria-hidden')!r}")
-    checked = 1
+    checked = len(DEAD_ICON_EXPORTS) + 1
     override = {"aria-hidden": "false", "aria-label": "复制"}
     for name, tag in icons:
         merged = _simulate_icon_attributes(tag, override)

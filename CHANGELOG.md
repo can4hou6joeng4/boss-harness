@@ -1,4 +1,6 @@
-## 0.2.0-rc.1639 - 2026-12-29
+## 0.2.0-rc.1640 - 2026-12-29
+
+- 删除 Icons.tsx 无消费者图标导出（沿 [Issue #5489](https://github.com/can4hou6joeng4/boss-harness/issues/5489)）：移除 `IconPlay` 与 `IconPause` 两个无 TS/TSX/JS/JSX/CSS/docs/scripts 消费者的 SVG export，保留其余 44 个共享图标、`IconProps` 与 aria-hidden 覆盖契约；`check_tooltip_accessibility.py` 增加精确 dead-export 回流检查与两项 mutation，通过 35 项结构 / 27 项行为。未修改图标消费者、运行时、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 删除 Settings 无消费者 dead selector（沿 [Issue #5487](https://github.com/can4hou6joeng4/boss-harness/issues/5487)）：移除 `settings.css` 中无 TS/TSX、文档或脚本消费者的精确 `.settings-secondary-value` 规则；`check_settings_sections_visual.py` 新增跨文件 dead-selector 回流守卫与两项 mutation，并拒绝相似 `.settings-secondary-value-note` 误报。未修改 Settings JSX、运行时、其他旧级联、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
