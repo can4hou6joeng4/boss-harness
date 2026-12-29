@@ -126,7 +126,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_thread_canvas_visual.py`
 
-`scripts/check_thread_canvas_visual.py` 核对 ConversationArea 核心布局的 CPUI scoped surface：根节点追加 `thread-canvas-surface` marker，保留 `thread-workspace`、`messages-container`、`messages-inner`、`thread-composer-wrapper`、`thread-composer-inner` 旧 class、DOM 层级、滚动 ref、查找定位、登录焦点查询与 Composer 结构；新样式仅限定 5 个核心布局 selector，使用 CPUI surface / spacing 令牌并在 reduced-motion 下关闭平滑滚动。守卫固定 `app.css` / `replica.css` 基础回退、`login-sidebar.css` 的 `with-browser` 覆写和 `settings.css` 的 compact density 规则，拒绝迁移 `with-summary` / `with-browser` / density 状态、越界 selector、危险属性、旧变量、运行时能力或 ARIA / 焦点变异；不修改 thread-sub、消息、审批和登录状态机边界。
+`scripts/check_thread_canvas_visual.py` 核对 ConversationArea 核心布局的 CPUI scoped surface：根节点追加 `thread-canvas-surface` marker，保留 `thread-workspace`、`messages-container`、`messages-inner`、`thread-composer-wrapper`、`thread-composer-inner` 旧 class、DOM 层级、滚动 ref、查找定位、登录焦点查询与 Composer 结构；新样式仅限定 5 个核心布局 selector，使用 CPUI surface / spacing 令牌并在 reduced-motion 下关闭平滑滚动。守卫固定 `app.css` / `replica.css` 基础回退、`login-sidebar.css` 的 `with-browser` 覆写和 `settings.css` 的 compact density 规则，拒绝迁移 `with-summary` / `with-browser` / density 状态、越界 selector、危险属性、旧变量、运行时能力或 ARIA / 焦点变异；不修改 thread-sub、消息、审批和登录状态机边界。共 11 项结构、9 项行为。
 
 ### `check_cockpit_visual.py`
 
@@ -134,8 +134,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_notifications_dialog_visual.py`
 
-`scripts/check_notifications_dialog_visual.py` 核对通知弹窗的 CPUI scoped surface：保留 15 秒轮询、窗口 focus / visibility 刷新、后台失败保留旧列表、重试与焦点恢复、Arrow/Home/End 键盘导航、status / alert 播报、审批定位与 `data-approval-id`；样式限定 `.notifications-surface` 及明确后代，使用 CPUI foreground、muted、border、warning、ring、space、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局样式、越界 selector、旧变量、危险 runtime、外部资源、硬编码颜色、零时长动效和 CSS mutation。
-共 11 项结构、13 项行为。
+`scripts/check_notifications_dialog_visual.py` 核对通知弹窗的 CPUI scoped surface：保留 15 秒轮询、窗口 focus / visibility 刷新、后台失败保留旧列表、重试与焦点恢复、Arrow/Home/End 键盘导航、status / alert 播报、审批定位与 `data-approval-id`；样式限定 `.notifications-surface` 及明确后代，使用 CPUI foreground、muted、border、warning、ring、space、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局样式、越界 selector、旧变量、危险 runtime、外部资源、硬编码颜色、零时长动效和 CSS mutation。共 11 项结构、13 项行为。
 
 ### `check_usage_dialog_visual.py`
 
@@ -1716,7 +1715,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_composer_attachments_visual.py`
 
-`scripts/check_composer_attachments_visual.py` 核对 `ComposerAttachments.tsx` 的纯展示边界：附件列表与卡片只在子组件中出现，父层保留草稿更新回调；固定 `key`、文件大小文案、`type="button"`、`aria-label`、`disabled` 和移除回调，并拒绝 IPC、网络、存储、定时器与危险 DOM 能力。
+`scripts/check_composer_attachments_visual.py` 核对 `ComposerAttachments.tsx` 的纯展示边界：附件列表与卡片只在子组件中出现，父层保留草稿更新回调；固定 `key`、文件大小文案、`type="button"`、`aria-label`、`disabled` 和移除回调，并拒绝 IPC、网络、存储、定时器与危险 DOM 能力。共 23 项结构、16 项行为。
 
 ### `check_composer_surface_visual.py`
 
@@ -1732,7 +1731,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_sidechat_visual.py`
 
-`scripts/check_sidechat_visual.py` 核对快速提问浮窗的 CPUI scoped visual contract：保留 modeless `role="dialog"`、预览 / 实时模式、输入法与 Escape / Enter 边界、提交禁用、唯一 `data-side-chat-send`、发送结束焦点回执、长度 / 连接 / 失败播报和既有 attempt token；样式限定 `.sidechat-surface` 及明确后代，使用 CPUI surface、foreground、muted、border、accent、warning、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫解析完整 CSS selector / media 区块，拒绝逗号或前缀越界、通配后代、危险 runtime、外部资源、硬编码颜色、旧主题变量、`!important`、零时长动效、inline style 以及 `app.css` / `replica.css` 中 SideChat 旧级联回流；相似 class 不误报，且不改变 IPC、RPC、网络、存储、审批或登录边界。
+`scripts/check_sidechat_visual.py` 核对快速提问浮窗的 CPUI scoped visual contract：保留 modeless `role="dialog"`、预览 / 实时模式、输入法与 Escape / Enter 边界、提交禁用、唯一 `data-side-chat-send`、发送结束焦点回执、长度 / 连接 / 失败播报和既有 attempt token；样式限定 `.sidechat-surface` 及明确后代，使用 CPUI surface、foreground、muted、border、accent、warning、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫解析完整 CSS selector / media 区块，拒绝逗号或前缀越界、通配后代、危险 runtime、外部资源、硬编码颜色、旧主题变量、`!important`、零时长动效、inline style 以及 `app.css` / `replica.css` 中 SideChat 旧级联回流；相似 class 不误报，且不改变 IPC、RPC、网络、存储、审批或登录边界。共 14 项结构、22 项行为。
 
 ### `check_thread_empty_visual.py`
 
@@ -1756,7 +1755,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_tool_timing_visual.py`
 
-`scripts/check_tool_timing_visual.py` 核对工具耗时摘要的 CPUI scoped 视觉作用域：保留 `ToolTiming` 的本机时间 hook、完成耗时优先级、运行中与空文案状态，以及既有 `.tool-timing` 行为 class；样式限定 `.tool-timing-surface` 与明确相邻结果徽标 selector，使用 CPUI muted 与 motion 令牌，覆盖 640px 长文本换行和 reduced-motion。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、`!important`、无效动效与 `app.css` 旧规则残留，并执行样式 mutation matrix。
+`scripts/check_tool_timing_visual.py` 核对工具耗时摘要的 CPUI scoped 视觉作用域：保留 `ToolTiming` 的本机时间 hook、完成耗时优先级、运行中与空文案状态，以及既有 `.tool-timing` 行为 class；样式限定 `.tool-timing-surface` 与明确相邻结果徽标 selector，使用 CPUI muted 与 motion 令牌，覆盖 640px 长文本换行和 reduced-motion。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、`!important`、无效动效与 `app.css` 旧规则残留，并执行样式 mutation matrix。共 6 项结构、14 项行为。
 ### `check_user_bubble_visual.py`
 
 `scripts/check_user_bubble_visual.py` 核对用户消息气泡行的 CPUI scoped 视觉作用域：只为既有消息行增加 `user-message-surface`，保留消息 DOM id、查找命中与焦点闪现状态、编辑消息、编辑后续上下文、分支与回溯入口；上下文编辑徽标由 `ContextEditBadge` 纯展示组件承接，父层保留 `item.contextEdit` 门禁、`excluded` / `replaced` 派生和文案选择，子组件只接收 `label` / `variant` 并保留现有 class 与文本节点。本回合技能标签由 `UserMessageSkillChips` 纯展示组件承接，父层继续负责回合技能派生、名称回退、显示门禁与检查回调接线，子组件保留 `role="group"`、动态 `aria-label`、按钮/文本两态、标题与 `key` 契约。行布局、气泡几何、技能 chip、footer hover / focus-within 显隐、操作按钮与 699px / 640px 窄窗位于 `.user-message-surface` 作用域，保留 `settings.css` 字号偏好与 compact density 覆盖、正文可选中语义，使用 CPUI accent、background、foreground、muted、border、danger、focus 与 motion 令牌。守卫锁定 scoped selector / media / 声明快照与变量白名单，拒绝未登记变量、逗号/前缀/media 越界、嵌套媒体查询、属性与转义 selector、通配、危险 runtime、外部资源、硬编码颜色、`!important` 和零时长动效；同时扫描 `app.css` / `replica.css` 拒绝 7 类用户气泡旧级联（含几何、699px、hover/focus、复合与转义 selector）回流，并包含 scoped、legacy、runtime、skill-group 与上下文编辑徽标 mutation matrix。共 24 项结构、100 项行为。
