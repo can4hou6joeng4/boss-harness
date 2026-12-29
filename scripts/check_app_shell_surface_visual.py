@@ -202,6 +202,20 @@ def mutate_scoped_declaration(style: str, selector: str, name: str, value: str) 
     mutated_body = body[:declaration.start()] + declaration.group("prefix") + value + declaration.group("suffix") + body[declaration.end():]
     return style[:rule.start("body")] + mutated_body + style[rule.end("body"):]
 
+def remove_scoped_declaration(style: str, selector: str, name: str) -> str:
+    rule = re.search(
+        rf"(?ms)^(?P<prefix>\s*{re.escape(selector)}\s*\{{)(?P<body>.*?)(?P<suffix>\}})",
+        style,
+    )
+    if not rule:
+        raise ValueError(f"无法定位壳层 selector：{selector}")
+    body = rule.group("body")
+    declaration = re.search(rf"(?m)^\s*{re.escape(name)}\s*:\s*[^;]+;\s*", body)
+    if not declaration:
+        raise ValueError(f"无法定位壳层声明：{selector} {name}")
+    mutated_body = body[:declaration.start()] + body[declaration.end():]
+    return style[:rule.start("body")] + mutated_body + style[rule.end("body"):]
+
 def login_blocks(css: str) -> list[tuple[str, tuple[str, ...], dict[str, str]]]:
     cleaned = strip_comments(css)
     result: list[tuple[str, tuple[str, ...], dict[str, str]]] = []
@@ -348,6 +362,9 @@ def validate() -> tuple[int, int]:
         mutated_style = mutate_scoped_declaration(style, selector, name, value + "-mutated")
         errors = scoped_declaration_errors(mutated_style)
         behaviors += expect(bool(errors), f"壳层声明变异未触发守卫：{selector} {name}")
+        removed_style = remove_scoped_declaration(style, selector, name)
+        errors = scoped_declaration_errors(removed_style)
+        behaviors += expect(bool(errors), f"壳层声明删除未触发守卫：{selector} {name}")
     for selector, declaration in LEGACY_GEOMETRY:
         mutated_css = app_css + f"\n{selector} {{ {declaration} }}\n"
         errors = legacy_geometry_errors(mutated_css, replica)
