@@ -511,6 +511,21 @@ def page_search_contract_errors(css: str) -> list[str]:
             actual.setdefault(selector, {}).update(dict(declarations(body)))
     return [f"搜索框 scoped 声明缺失或漂移：{selector}" for selector, values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in values.items())]
 
+def page_section_contract_errors(css: str) -> list[str]:
+    required = {
+        ".workspace-pages-surface .page-section-title": {"font-size": "13px", "font-weight": "500", "margin-bottom": "var(--cpui-space-5)"},
+        ".workspace-pages-surface .page-section-title > span": {"color": "var(--cpui-muted)", "font-size": "11px", "padding-left": "var(--cpui-space-1)"},
+        ".workspace-pages-surface .page-section-head": {"display": "flex", "align-items": "center", "justify-content": "space-between", "gap": "var(--cpui-space-3)", "margin-bottom": "var(--cpui-space-5)"},
+        ".workspace-pages-surface .page-section-head .page-section-title": {"margin-bottom": "0"},
+        ".workspace-pages-surface .page-tool-empty": {"color": "var(--cpui-muted)", "font-size": "12px", "padding": "var(--cpui-space-6) 0", "line-height": "1.8"},
+        ".workspace-pages-surface .page-empty-note": {"color": "var(--cpui-muted)", "font-size": "12px", "padding": "var(--cpui-space-6) 0", "line-height": "1.8"},
+    }
+    actual: dict[str, dict[str, str]] = {}
+    for selector, body, contexts in parse_rules(css):
+        if not contexts:
+            actual.setdefault(selector, {}).update(dict(declarations(body)))
+    return [f"页面区块 scoped 声明缺失或漂移：{selector}" for selector, values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in values.items())]
+
 
 def expect_diagnostic(css: str, expected: str, label: str) -> None:
     diagnostics = style_errors(css)
@@ -544,11 +559,13 @@ def main() -> int:
     expect(not heading_errors, "标题区 scoped 声明缺失或漂移：" + "；".join(heading_errors), counts)
     search_errors = page_search_contract_errors(style)
     expect(not search_errors, "搜索框 scoped 声明缺失或漂移：" + "；".join(search_errors), counts)
+    section_errors = page_section_contract_errors(style)
+    expect(not section_errors, "页面区块 scoped 声明缺失或漂移：" + "；".join(section_errors), counts)
     expect(not any(selector in replica for selector in (".page-heading {", ".page-heading h1 {", ".page-heading p {")), "replica.css 仍保留已迁移标题区规则", counts, True)
     expect(not any(selector in replica for selector in (".page-search {", ".page-search input {", ".page-search:focus-within {")), "replica.css 仍保留已迁移搜索框规则", counts, True)
     expect("@media (max-width: 699px)" in style and "@media (prefers-reduced-motion: reduce)" in style and "transition-duration: 0.01ms" in style, "窄窗或 reduced-motion 契约缺失", counts)
     expect(".workspace-page" not in replica, "replica.css 仍残留壳层根规则", counts, True)
-    expect(all(shared in replica for shared in (".page-tool-empty, .page-empty-note", ".page-empty.recent-empty", ".page-empty-action")), "共享空态规则被误删", counts)
+    expect(all(shared in replica for shared in (".page-empty.recent-empty", ".page-empty-action", ".page-tool-empty .subtle-button")), "共享空态规则被误删", counts)
     expect(not any(token in style for token in OLD_TOKENS), "新壳层样式残留旧主题变量", counts, True)
     expect(not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|hsl)a?\s*\(", style), "新壳层样式包含硬编码颜色", counts, True)
     expect(".workspace-pages-surface.workspace-page:focus-visible" not in style, "不得改变页面根焦点模型", counts, True)
@@ -615,15 +632,16 @@ def main() -> int:
 
     missing_heading_layout = style.replace("justify-content: space-between;", "justify-content: flex-start;", 1)
     expect(bool(heading_contract_errors(missing_heading_layout)), "heading layout mutation 未触发标题区契约守卫", counts, True)
-    missing_search_layout = style.replace("align-items: center;", "align-items: flex-start;", 1)
-    expect(bool(page_search_contract_errors(missing_search_layout)), "search layout mutation 未触发搜索框契约守卫", counts, True)
-    def remove_search_declaration(source: str, selector: str, property_name: str) -> str:
+    def remove_scoped_declaration(source: str, selector: str, property_name: str) -> str:
         pattern = re.compile(rf"({re.escape(selector)}\s*\{{)([^{{}}]*)(\}})")
         match = pattern.search(source)
         if not match:
             return source
         body = re.sub(rf"\s*{re.escape(property_name)}\s*:[^;]+;", "", match.group(2), count=1)
         return source[:match.start()] + match.group(1) + body + match.group(3) + source[match.end():]
+
+    missing_search_layout = style.replace(".workspace-pages-surface .page-search {\n  display: flex;\n  align-items: center;", ".workspace-pages-surface .page-search {\n  display: flex;\n  align-items: flex-start;", 1)
+    expect(bool(page_search_contract_errors(missing_search_layout)), "search layout mutation 未触发搜索框契约守卫", counts, True)
 
     for selector, property_name in (
         (".workspace-pages-surface .page-search", "min-height"),
@@ -633,8 +651,19 @@ def main() -> int:
         (".workspace-pages-surface .page-search", "transition"),
         (".workspace-pages-surface .page-search:focus-within", "box-shadow"),
     ):
-        mutated = remove_search_declaration(style, selector, property_name)
+        mutated = remove_scoped_declaration(style, selector, property_name)
         expect(bool(page_search_contract_errors(mutated)), f"search declaration mutation 未触发搜索框契约守卫：{selector} {property_name}", counts, True)
+
+    for selector, property_name in (
+        (".workspace-pages-surface .page-section-title", "font-size"),
+        (".workspace-pages-surface .page-section-title > span", "padding-left"),
+        (".workspace-pages-surface .page-section-head", "gap"),
+        (".workspace-pages-surface .page-section-head .page-section-title", "margin-bottom"),
+        (".workspace-pages-surface .page-tool-empty", "padding"),
+        (".workspace-pages-surface .page-empty-note", "line-height"),
+    ):
+        mutated = remove_scoped_declaration(style, selector, property_name)
+        expect(bool(page_section_contract_errors(mutated)), f"page section declaration mutation 未触发页面区块契约守卫：{selector} {property_name}", counts, True)
 
     escape = chr(92)
     for mutation, label in (

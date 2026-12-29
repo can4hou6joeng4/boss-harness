@@ -9,13 +9,13 @@
   border-radius: var(--radius-xl);
   box-shadow: 0 8px 20px color-mix(in srgb, var(--cpui-background) 14%, transparent);
 }
-.workspace-instructions-section .page-section-head {
+.workspace-pages-surface .workspace-instructions-section .page-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--cpui-space-3);
 }
-.workspace-instructions-section .page-section-title {
+.workspace-pages-surface .workspace-instructions-section .page-section-title {
   margin: 0;
   color: var(--cpui-foreground);
 }
@@ -36,9 +36,9 @@
   cursor: not-allowed;
   opacity: .58;
 }
-.workspace-instructions-section .workspace-instructions-status,
-.workspace-instructions-section .page-empty-note,
-.workspace-instructions-section .page-tool-empty {
+.workspace-pages-surface .workspace-instructions-section .workspace-instructions-status,
+.workspace-pages-surface .workspace-instructions-section .page-empty-note,
+.workspace-pages-surface .workspace-instructions-section .page-tool-empty {
   margin: 0;
   color: var(--cpui-muted);
   line-height: 1.6;
@@ -62,7 +62,7 @@
   border: 1px solid color-mix(in srgb, var(--cpui-danger) 30%, var(--cpui-border));
   border-radius: var(--radius-md);
 }
-.workspace-instructions-section .page-empty-note {
+.workspace-pages-surface .workspace-instructions-section .page-empty-note {
   padding-top: var(--cpui-space-2);
   border-top: 1px solid var(--cpui-border);
   font-size: 12px;
@@ -78,7 +78,7 @@
   .workspace-instructions-section {
     padding: var(--cpui-space-3);
   }
-  .workspace-instructions-section .page-section-head {
+  .workspace-pages-surface .workspace-instructions-section .page-section-head {
     align-items: flex-start;
     flex-direction: column;
   }
@@ -88,11 +88,11 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-instructions-section,
-  .workspace-instructions-section > .page-section-head,
+  .workspace-pages-surface .workspace-instructions-section > .page-section-head,
   .workspace-instructions-section > .context-panel-instructions-editor,
-  .workspace-instructions-section > .page-empty-note,
+  .workspace-pages-surface .workspace-instructions-section > .page-empty-note,
   .workspace-instructions-section > .workspace-instructions-status,
-  .workspace-instructions-section > .page-tool-empty {
+  .workspace-pages-surface .workspace-instructions-section > .page-tool-empty {
     animation-duration: 0.01ms;
     transition-duration: 0.01ms;
   }

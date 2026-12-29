@@ -156,11 +156,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .page-empty h2 { font-family: var(--font-display); font-size: 20px; font-weight: 500; color: var(--text-main); }
 .page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }
 .page-empty p { color: var(--text-faint); font-size: 12px; line-height: 1.9; max-width: 470px; margin-bottom: 8px; }
-.page-section-title { font-size: 13px; font-weight: 500; margin-bottom: 15px; }
-.page-section-title>span { color: var(--text-faint); font-size: 11px; padding-left: 4px; }
-.page-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
-.page-section-head .page-section-title { margin-bottom: 0; }
-.page-tool-empty, .page-empty-note { color: var(--text-faint); font-size: 12px; padding: 24px 0; line-height: 1.8; }
 .compact-dialog { width: 430px; }
 .dialog-form { display: flex; flex-direction: column; padding: 10px 22px 22px; gap: 15px; }
 .dialog-form label { color: var(--text-muted); font-size: 12px; display: flex; flex-direction: column; gap: 9px; }

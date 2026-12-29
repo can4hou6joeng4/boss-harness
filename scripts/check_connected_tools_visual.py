@@ -186,6 +186,8 @@ _ALLOWED_SELECTORS = frozenset((
     ".connected-tools-surface .connected-tools-permission.is-writable",
     ".connected-tools-surface .connected-tools-description",
     ".connected-tools-surface .connected-tools-execution",
+    ".workspace-pages-surface .connected-tools-surface .connected-tools-title",
+    ".workspace-pages-surface .connected-tools-surface .connected-tools-title:focus-visible",
 ))
 _ALLOWED_MEDIA = frozenset((
     "@media (max-width: 699px)",
@@ -416,6 +418,10 @@ def check_structure(component: str, styles: str) -> int:
     missing.extend(fragment for fragment in STYLE_FRAGMENTS if fragment not in styles)
     if missing:
         raise ValueError("缺少视觉契约：" + "、".join(missing))
+    if ".workspace-pages-surface .connected-tools-surface .connected-tools-title" not in styles:
+        raise ValueError("connected-tools-title 必须位于 workspace-pages-surface 内以保证覆盖顺序")
+    if re.search(r"(?m)^\\.connected-tools-surface \\.connected-tools-title(?:|:focus-visible) \\{", styles):
+        raise ValueError("connected-tools-title 不得退回低 specificity")
     return len(COMPONENT_FRAGMENTS) + len(STYLE_FRAGMENTS)
 
 

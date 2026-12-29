@@ -1,4 +1,8 @@
-## 0.2.0-rc.1654 - 2026-12-29
+## 0.2.0-rc.1655 - 2026-12-29
+
+- 修复页面区块专属覆盖的级联优先级：说明区和已连接工具标题选择器现在带 `.workspace-pages-surface` 前缀，确保局部 margin、padding、窄窗列布局和空态边框不依赖 CSS 导入顺序；守卫新增 specificity 契约，未改 DOM、ARIA 或页面行为。候选号不代表已发布。
+
+- 将 WorkspacePages 共享页面区块基座迁入 CPUI scoped surface（沿 Issue #5314）：把 replica.css 的 .page-section-title、计数 span、.page-section-head、head 内标题、.page-tool-empty 与 .page-empty-note 迁入 .workspace-pages-surface，保留技能详情、说明区与已连接工具的局部覆盖；继续保留无活跃消费者的 .page-tool-empty .subtle-button legacy fallback。更新共享基座与 WorkspacePages 守卫，锁定页面区块声明并拒绝裸 selector 回流；未改 IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
 
 - 将 WorkspacePages 的共享页面搜索框迁入 CPUI scoped surface（沿 Issue #5314）：把 replica.css 的 .page-search、输入框与 focus-within 规则迁入 .workspace-pages-surface，保留资料库 / 最近聊天专属覆盖、699px 窄窗与 reduced-motion；更新共享基座、WorkspacePages、焦点可见性、资料库和最近聊天守卫，拒绝裸 selector 回流并锁定搜索框几何、输入与焦点声明；未改 IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
 

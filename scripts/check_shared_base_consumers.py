@@ -21,6 +21,10 @@ LOGIN_SIDEBAR = ROOT / "apps/desktop/src/renderer/src/styles/login-sidebar.css"
 TARGET_ROOTS = ("ui-popover", "page-", "dialog-")
 MIGRATED_PAGE_HEADING_SELECTORS = frozenset((".page-heading", ".page-heading h1", ".page-heading p"))
 MIGRATED_PAGE_SEARCH_SELECTORS = frozenset((".page-search", ".page-search input", ".page-search:focus-within"))
+MIGRATED_PAGE_SECTION_SELECTORS = frozenset((
+    ".page-section-title", ".page-section-title>span", ".page-section-head",
+    ".page-section-head .page-section-title", ".page-tool-empty", ".page-empty-note",
+))
 
 EXACT_RULES: dict[str, frozenset[str]] = {
     ".ui-popover": frozenset(("animation", "backdrop-filter", "border", "left", "max-width", "min-width", "padding", "position", "text-align", "top", "width", "z-index")),
@@ -184,6 +188,9 @@ def validate_shared_css(css: str, filename: str) -> list[str]:
         if rule.selector in MIGRATED_PAGE_SEARCH_SELECTORS:
             errors.append(f"{filename}: migrated page search selector returned to shared CSS: {rule.selector}")
             continue
+        if rule.selector in MIGRATED_PAGE_SECTION_SELECTORS:
+            errors.append(f"{filename}: migrated page section selector returned to shared CSS: {rule.selector}")
+            continue
         if not _has_shared_token(rule.selector):
             continue
         if rule.contexts:
@@ -247,6 +254,7 @@ def mutation_matrix() -> tuple[int, list[str]]:
         "media-wrapper": baseline.replace(".page-empty {", "@media (max-width: 1px) { .page-empty {", 1),
         "migrated-page-heading": baseline + "\n.page-heading { display: flex; }",
         "migrated-page-search": baseline + "\n.page-search { display: flex; }",
+        "migrated-page-section": baseline + "\n.page-section-head { display: flex; }",
     }
     failures: list[str] = []
     for name, sample in cases.items():

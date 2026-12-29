@@ -57,6 +57,14 @@ _ALLOWED_SELECTORS = frozenset((
     ".workspace-instructions-section > .page-empty-note",
     ".workspace-instructions-section > .workspace-instructions-status",
     ".workspace-instructions-section > .page-tool-empty",
+    ".workspace-pages-surface .workspace-instructions-section .page-section-head",
+    ".workspace-pages-surface .workspace-instructions-section .page-section-title",
+    ".workspace-pages-surface .workspace-instructions-section .workspace-instructions-status",
+    ".workspace-pages-surface .workspace-instructions-section .page-empty-note",
+    ".workspace-pages-surface .workspace-instructions-section .page-tool-empty",
+    ".workspace-pages-surface .workspace-instructions-section > .page-section-head",
+    ".workspace-pages-surface .workspace-instructions-section > .page-empty-note",
+    ".workspace-pages-surface .workspace-instructions-section > .page-tool-empty",
 ))
 _ALLOWED_MEDIA = frozenset((
     "@media (max-width: 640px)",
@@ -201,6 +209,11 @@ def _check_structures(component: str, style: str) -> int:
     count += _expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-focus-ring-width", "--cpui-focus-ring-color")), "CSS 未使用完整 CPUI surface/focus token")
     count += _expect("@media (max-width: 640px)" in style, "缺少窄窗布局")
     count += _expect("@media (prefers-reduced-motion: reduce)" in style, "缺少减少动效规则")
+    count += _expect(".workspace-pages-surface .workspace-instructions-section .page-section-head" in style, "说明区 page-section-head 必须提高作用域 specificity")
+    count += _expect(".workspace-pages-surface .workspace-instructions-section .page-section-title" in style, "说明区 page-section-title 必须提高作用域 specificity")
+    count += _expect(".workspace-pages-surface .workspace-instructions-section .page-empty-note" in style, "说明区 page-empty-note 必须提高作用域 specificity")
+    count += _expect(".workspace-pages-surface .workspace-instructions-section .page-tool-empty" in style, "说明区 page-tool-empty 必须提高作用域 specificity")
+    count += _expect(not re.search(r"(?m)^\\.workspace-instructions-section \\.page-section-(?:head|title) \\{", style), "说明区 page-section 覆盖不得退回低 specificity")
     return count
 
 def _check_behaviors(component: str, style: str) -> int:
