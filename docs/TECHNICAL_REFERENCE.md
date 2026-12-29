@@ -1860,7 +1860,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_pages_visual.py`
 
-`scripts/check_workspace_pages_visual.py` 核对 `WorkspacePages.tsx` 三个页面根的共享 `workspace-pages-surface` marker 与 CPUI 壳层样式，保留页面 marker、搜索与资料库清除回调、资料库访问 / 文件详情、剪贴板回执以及说明、技能、工具刷新回调。最近聊天行由 `RecentSessionRow.tsx` 承接纯展示，父层继续持有筛选、当前时间、会话选择与空态焦点逻辑；守卫登记 `WorkspacePages`、`WorkspaceSkills` 与 `WorkspaceInstructionsSection` 的共享 page chrome 消费者，并锁定 `workspace-pages.css` 的 scoped 声明和 `replica.css` 中仍被复用的 legacy fallback；不删除真实消费者使用的共享规则。守卫使用递归 CSS block 解析、消费者 allowlist、legacy selector 快照与 mutation matrix 检查跨文件级联、CPUI 令牌、运行时与样式边界，拒绝旧主题变量、硬编码颜色、危险 runtime、越界或通配选择器、外部资源及未登记媒体查询。共 11 项结构、43 项行为。
+`scripts/check_workspace_pages_visual.py` 核对 `WorkspacePages.tsx` 三个页面根的共享 `workspace-pages-surface` marker 与 CPUI 壳层样式，保留页面 marker、搜索与资料库清除回调、资料库访问 / 文件详情、剪贴板回执以及说明、技能、工具刷新回调。最近聊天行由 `RecentSessionRow.tsx` 承接纯展示，父层继续持有筛选、当前时间、会话选择与空态焦点逻辑；守卫登记 `WorkspacePages`、`WorkspaceSkills` 与 `WorkspaceInstructionsSection` 的共享 page chrome 消费者，并锁定 `workspace-pages.css` 的 scoped 声明和 `replica.css` 中仍被复用的 legacy fallback；不删除真实消费者使用的共享规则。守卫使用递归 CSS block 解析、消费者 allowlist、legacy selector 快照与 mutation matrix 检查跨文件级联、CPUI 令牌、运行时与样式边界，拒绝旧主题变量、硬编码颜色、危险 runtime、越界或通配选择器、外部资源及未登记媒体查询；CSS escaped class 先按 identifier 解码再识别受管 class，同时确保相似 class、escaped literal dot 与属性字符串不误报。共 11 项结构、50 项行为。
 
 ### `check_recent_session_row_visual.py`
 

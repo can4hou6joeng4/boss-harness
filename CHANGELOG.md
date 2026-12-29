@@ -1,4 +1,6 @@
-## 0.2.0-rc.1648 - 2026-12-29
+## 0.2.0-rc.1649 - 2026-12-29
+
+- 加固 WorkspacePages 共享 page chrome 旧级联守卫（沿 [Issue #5409](https://github.com/can4hou6joeng4/boss-harness/issues/5409)，承接现有 [PR #5410](https://github.com/can4hou6joeng4/boss-harness/pull/5410)）：识别 CSS identifier hex/simple escape 解码后命中受管 page class 的未登记 selector，新增 heading、search 与 `:is()` escaped class 变异，并确认相似 class、escaped literal dot 与属性字符串不误报。未修改生产 UI、CSS、IPC/RPC、网络或存储；专项守卫通过 11 项结构 / 50 项行为。候选号不代表已发布。
 
 - 微调首页快捷键提示间距令牌（沿 [Issue #5495](https://github.com/can4hou6joeng4/boss-harness/issues/5495)，承接 [PR #5496](https://github.com/can4hou6joeng4/boss-harness/pull/5496)）：默认横向 gap 使用 `--cpui-space-5`，使既有 `18px` 布局对齐到 4px 栅格时为 `20px`，保留紧凑密度缩放；同步更新专项守卫，确认 gap 回退为硬编码值时会失败。候选号不代表已发布。
 

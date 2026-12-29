@@ -33,7 +33,10 @@ LEGACY_PAGE_CHROME_PROPERTIES = frozenset((
     "border-radius", "background", "outline", "outline-offset",
     "max-width", "text-align", "flex-direction", "width",
 ))
-PAGE_CHROME_CLASS_RE = re.compile(r"\.(?:page-heading|page-search|page-empty|page-section-title|page-section-head|page-tool-empty|page-empty-note|page-empty-action)(?![A-Za-z0-9_-])")
+PAGE_CHROME_CLASS_NAMES = frozenset((
+    "page-heading", "page-search", "page-empty", "page-section-title",
+    "page-section-head", "page-tool-empty", "page-empty-note", "page-empty-action",
+))
 
 ALLOWED_MEDIA = frozenset(("@media (max-width: 699px)", "@media (max-width: 1399px)", "@media (max-width: 899px)", "@media (prefers-reduced-motion: reduce)"))
 OLD_TOKENS = ("--text-", "--accent-", "--border-", "--panel-", "--btn-")
@@ -371,12 +374,89 @@ def legacy_page_chrome_snapshot(css: str) -> tuple[tuple[str, str, tuple[str, ..
         if any(selector.replace(" ", "") in allowed for selector in split_selectors(prelude))
     )
 
+def consume_css_escape(selector: str, index: int) -> tuple[str, int]:
+    escape = chr(92)
+    if index + 1 >= len(selector) or selector[index] != escape:
+        raise ValueError("CSS escape 格式无效")
+    cursor = index + 1
+    if selector[cursor] in "\r\n\f":
+        raise ValueError("CSS identifier 不允许换行 escape")
+    if selector[cursor] not in "0123456789abcdefABCDEF":
+        return selector[cursor], cursor + 1
+    digits_start = cursor
+    while cursor < len(selector) and cursor - digits_start < 6 and selector[cursor] in "0123456789abcdefABCDEF":
+        cursor += 1
+    codepoint = int(selector[digits_start:cursor], 16)
+    decoded = chr(codepoint) if codepoint and codepoint <= 0x10FFFF and not 0xD800 <= codepoint <= 0xDFFF else chr(0xFFFD)
+    if cursor < len(selector) and selector[cursor].isspace():
+        cursor += 1
+    return decoded, cursor
+
+def managed_page_chrome_classes(selector: str) -> set[str]:
+    classes: set[str] = set()
+    index = 0
+    quote = ""
+    bracket_depth = 0
+    escape = chr(92)
+    while index < len(selector):
+        char = selector[index]
+        if quote:
+            if char == escape:
+                _, index = consume_css_escape(selector, index)
+                continue
+            if char == quote:
+                quote = ""
+            index += 1
+            continue
+        if char in ("'", chr(34)):
+            quote = char
+            index += 1
+            continue
+        if char == "[":
+            bracket_depth += 1
+            index += 1
+            continue
+        if char == "]" and bracket_depth:
+            bracket_depth -= 1
+            index += 1
+            continue
+        if bracket_depth or char != ".":
+            if char == escape:
+                _, index = consume_css_escape(selector, index)
+            else:
+                index += 1
+            continue
+        cursor = index + 1
+        decoded: list[str] = []
+        while cursor < len(selector):
+            current = selector[cursor]
+            if current == escape:
+                value, cursor = consume_css_escape(selector, cursor)
+                decoded.append(value)
+            elif current.isalnum() or current in ("-", "_") or ord(current) >= 0x80:
+                decoded.append(current)
+                cursor += 1
+            else:
+                break
+        if decoded:
+            class_name = "".join(decoded)
+            if class_name in PAGE_CHROME_CLASS_NAMES:
+                classes.add(class_name)
+            index = cursor
+        else:
+            index += 1
+    return classes
+
 def legacy_page_chrome_errors(css: str) -> list[str]:
     errors: list[str] = []
     parsed = parse_rules(css, enforce_scope=False)
     allowed = {selector.replace(" ", "") for selector in LEGACY_PAGE_CHROME}
     for prelude, _, _ in parsed:
-        if PAGE_CHROME_CLASS_RE.search(prelude) and not any(selector.replace(" ", "") in allowed for selector in split_selectors(prelude)):
+        selectors_in_rule = split_selectors(prelude)
+        if any(
+            managed_page_chrome_classes(selector) and selector.replace(" ", "") not in allowed
+            for selector in selectors_in_rule
+        ):
             errors.append(f"发现未登记共享 page chrome selector：{prelude}")
     return errors
 
@@ -482,6 +562,22 @@ def main() -> int:
             expect(not detected, "相似 class 不应误报：" + label, counts, True)
         else:
             expect(detected, "legacy page chrome mutation 未触发守卫：" + label, counts, True)
+
+    escape = chr(92)
+    for mutation, label in (
+        (replica + "\n.page-" + escape + "68 eading { color: var(--text-main); }", "hex-escaped page heading"),
+        (replica + "\n." + escape + "70 age-search input { padding: 2px; }", "hex-escaped page search"),
+        (replica + "\n:is(.page-" + escape + "65 mpty) { color: var(--text-main); }", "hex-escaped nested page empty"),
+    ):
+        expect(bool(page_chrome_mutation_errors(mutation, legacy_baseline)), "escaped page chrome mutation 未触发守卫：" + label, counts, True)
+
+    for mutation, label in (
+        (replica + "\n.other-" + escape + "70 age-heading { color: red; }", "escaped similar class"),
+        (replica + "\n.page-heading-extra { color: red; }", "longer similar class"),
+        (replica + "\n." + escape + "2e page-heading { color: red; }", "escaped literal dot class"),
+        (replica + "\n[class=" + chr(34) + ".page-heading" + chr(34) + "] { color: red; }", "attribute selector string"),
+    ):
+        expect(not page_chrome_mutation_errors(mutation, legacy_baseline), "相似或字符串 selector 不应误报：" + label, counts, True)
 
     print(f"Workspace shared shell visual: {counts[0]} structural checks, {counts[1]} behavior checks passed")
     return 0
