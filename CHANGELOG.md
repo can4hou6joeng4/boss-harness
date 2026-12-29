@@ -1,7 +1,8 @@
-## 0.2.0-rc.1637 - 2026-12-29
+## 0.2.0-rc.1638 - 2026-12-29
 
 - 修复视觉守卫技术参考计数漂移（沿 [Issue #5479](https://github.com/can4hou6joeng4/boss-harness/issues/5479)）：同步 `check_sidechat_visual.py`（14/22）、`check_composer_attachments_visual.py`（23/16）、`check_notifications_dialog_visual.py`（11/13）、`check_thread_canvas_visual.py`（11/9）与 `check_tool_timing_visual.py`（6/14）的实际检查计数和统一文档格式；未修改运行时代码、README 或 `docs/STATUS.md`。候选号不代表已发布。
 - 抽取首页快捷键提示展示（沿 [Issue #5480](https://github.com/can4hou6joeng4/boss-harness/issues/5480)）：新增纯展示 `HomeKeyboardHint`，`HomeView` 继续负责平台快捷键标签格式化并传递 `lineBreakShortcut`；保留两个 `span` / `kbd`、`/` 快捷指令、换行文案和既有 `.home-surface` scoped CSS。`check_home_visual.py` 改为父层/子组件跨文件守卫，通过 45 项结构 / 18 项行为，拒绝 hooks、事件、refs、DOM mutation、IPC/RPC、网络、存储、计时器和动态 HTML；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
+- 删除 Composer 权限 dead selector（沿 [Issue #5484](https://github.com/can4hou6joeng4/boss-harness/issues/5484)）：移除 `replica.css` 与 `composer-surface-visual.css` 中无生产消费者的精确 `.permission-button.full-access` 规则，保留 `.permission-button`、hover、focus、`.is-open` 与响应式声明。`check_composer_surface_visual.py` 新增跨文件 dead-selector 回流守卫与两项 mutation，通过 85 项结构 / 67 项行为；未修改 Composer JSX、权限逻辑、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取会话空态展示组件（沿 [Issue #5473](https://github.com/can4hou6joeng4/boss-harness/issues/5473)）：新增纯展示 `ConversationEmptyState`，`ConversationArea` 继续负责 `!messages.length && !running` 门禁和 `loadingHistory` 接线；保留加载 / 空态文案、`IconSparkles`、`p` / `span` 直接子级与既有 `.thread-empty-surface` scoped CSS。`check_thread_empty_visual.py` 改为跨文件检查并通过 13 项结构 / 45 项行为，拒绝 hooks、事件、refs、DOM mutation、危险 runtime 与视觉越界；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 

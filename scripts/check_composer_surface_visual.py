@@ -235,6 +235,8 @@ COMPOSER_MENU_DECLARATIONS = (
     (".composer-cpui-surface .composer-drop-hint", "pointer-events: none;"),
 )
 LEGACY_REPLICA_SELECTORS = (".attachment-list", ".attachment-chip", ".composer-skill-chips", ".composer-skill-chip")
+DEAD_PERMISSION_SELECTOR = ".permission-button.full-access"
+DEAD_PERMISSION_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])\.permission-button\.full-access(?![A-Za-z0-9_-])")
 LEGACY_MENU_SELECTORS = (
     ".attachment-chip small", ".composer-mode", ".composer-skills-trigger", ".composer-menu-retry",
     ".composer-drop-active", ".composer-drop-hint",
@@ -370,6 +372,14 @@ def legacy_notice_problems(replica_css: str) -> list[str]:
                 problems.append(prelude); break
     return problems
 
+def dead_permission_problems(style: str, replica_css: str) -> list[str]:
+    problems: list[str] = []
+    for source_name, source in ((STYLE, style), (REPLICA, replica_css)):
+        for prelude in selector_preludes(without_comments(source)):
+            if DEAD_PERMISSION_PATTERN.search(css_unescape(prelude)):
+                problems.append(f"{source_name} 仍保留 dead selector：{DEAD_PERMISSION_SELECTOR}")
+    return problems
+
 def core_geometry_problems(style: str, replica_css: str) -> list[str]:
     problems: list[str] = []
     parsed = rules(without_comments(style))
@@ -393,6 +403,7 @@ def migration_problems(style: str, replica: str, menus: str, app: str) -> list[s
         problems.append("replica.css 仍保留 Composer notice 旧选择器")
     if legacy_notice_problems(app):
         problems.append("app.css 仍保留 Composer notice 旧选择器")
+    problems.extend(dead_permission_problems(style, replica))
     if any(selector in menus for selector in LEGACY_MENU_SELECTORS):
         problems.append("composer-menus.css 仍保留附件旧选择器")
     problems.extend(core_geometry_problems(style, replica))
@@ -498,6 +509,8 @@ def main() -> int:
             (style, replica, menus, app + "\ndiv.composer-notice { margin: 0; }"),
             (style, replica, menus, app + "\n.is-compact.composer-notice-actions { margin: 0; }"),
             (style, replica, menus, app + "\n.composer\\-notice { margin: 0; }"),
+            (style + "\n.composer-cpui-surface .permission-button.full-access { color: var(--cpui-warning); }", replica, menus, app),
+            (style, replica + "\n.permission-button.full-access { color: var(--accent-warning); }", menus, app),
         )
         for mutation_style, mutation_replica, mutation_menus, mutation_app in migration_mutations:
             if not migration_problems(mutation_style, mutation_replica, mutation_menus, mutation_app):

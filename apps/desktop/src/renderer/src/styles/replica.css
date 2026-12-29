@@ -106,7 +106,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .composer-icon:disabled { opacity: .5; }
 .permission-button, .composer-model { display: flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--text-muted); font-size: 12px; padding: 7px 5px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
 .permission-button { gap: 5px; }
-.permission-button.full-access { color: var(--accent-warning); }
 .permission-button:hover, .composer-model:hover { background: var(--btn-ghost-hover); color: var(--text-main); }
 .composer-model { max-width: 220px; }
 .composer-model>span { text-overflow: ellipsis; overflow: hidden; }
