@@ -156,9 +156,9 @@ def check() -> tuple[int, int]:
     behavior = 0
     for mutation, kind in mutations:
         try:
-            if kind == "color":
-                raise ValueError("hardcoded color mutation")
             parse(mutation)
+            if any(pattern.search(clean(mutation)) for pattern in FORBIDDEN_CSS):
+                raise ValueError("forbidden CSS mutation")
         except ValueError:
             behavior += 1
             continue

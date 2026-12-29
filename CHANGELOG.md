@@ -1,4 +1,6 @@
-## 0.2.0-rc.1650 - 2026-12-29
+## 0.2.0-rc.1651 - 2026-12-29
+
+- 修复 WorkspaceSkills 颜色变异守卫的恒真路径（沿 [Issue #5170](https://github.com/can4hou6joeng4/boss-harness/issues/5170)）：硬编码颜色变异现在经过真实 CSS 解析与 `FORBIDDEN_CSS` 校验，不再由 mutation 类型分支直接抛错伪造失败。未修改技能页生产组件、IPC/RPC、网络或存储；专项守卫保持 32 项结构 / 4 项行为。候选号不代表已发布。
 
 - 加固 Composer 旧级联几何守卫（沿 [Issue #5407](https://github.com/can4hou6joeng4/boss-harness/issues/5407)）：将 `replica.css` 的核心兼容 fallback 从 selector 存在性检查收紧为精确 selector→声明快照，覆盖 `.composer-surface` 与 control groups 的几何、间距和过渡声明；新增保留 selector 但清空 surface 声明、删除 control group `display` 的真实变异，并保留整条规则删除测试。未修改 Composer 生产组件、IPC/RPC、网络或存储；专项守卫通过 85 项结构 / 69 项行为。候选号不代表已发布。
 
