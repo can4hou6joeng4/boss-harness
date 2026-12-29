@@ -1,3 +1,7 @@
+## 0.2.0-rc.1642 - 2026-12-29
+
+- 删除 useSessionBranches 未消费类型导出（沿 [Issue #5493](https://github.com/can4hou6joeng4/boss-harness/issues/5493)：移除 renderer 内部 `SessionBranchControl = ReturnType<typeof useSessionBranches>` 类型别名，保留 `useSessionBranches` 实现及 `BranchThreadControl`、`SessionBranchState`、`BranchSupport` 等真实契约；新增精确死导出回流守卫，允许相似类型名、注释和字符串误报边界。未修改 IPC/RPC、状态、ARIA、焦点、存储或原生 CPUI runtime。候选号不代表已发布。
+
 ## 0.2.0-rc.1641 - 2026-12-29
 
 - 删除 Composer 输入无消费者 dead selector（沿 [Issue #5491](https://github.com/can4hou6joeng4/boss-harness/issues/5491)）：从 `settings.css` 的字号兼容 grouped selector 中移除精确 `.codex-composer__input` 分支，保留 `.agent-markdown`、`.user-bubble`、`.zcode-textarea` 与 `.composer-surface > textarea` 规则；`check_settings_sections_visual.py` 增加精确 selector-prelude 回流检查、组合 selector / `@media` mutation，并拒绝相似 `.codex-composer__input-note` 与声明值字符串误报。未修改 Composer JSX、运行时、IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。

@@ -514,4 +514,3 @@ export function useSessionBranches(threadId: string | null, connected: boolean, 
     refreshFor: (id: string) => refresh(id), openFor, closeTarget, threadControl,
     switchTo, cancelSummary, dismissSummaryJob, clearSwitchError };
 }
-export type SessionBranchControl = ReturnType<typeof useSessionBranches>;

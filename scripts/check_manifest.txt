@@ -350,6 +350,7 @@ Verify sidebar session focus  scripts/check_sidebar_session_focus.py
 Verify notification focus  scripts/check_notification_focus.py
 Verify model retry  scripts/check_model_retry.py
 Verify branch summaries  scripts/check_branch_summaries.py
+Verify SessionBranchControl dead export  scripts/check_session_branches_dead_export.py
 Verify context breakdown  scripts/check_context_breakdown.py
 Verify context edit  scripts/check_context_edit.py
 Verify about info  scripts/check_about_info.py
