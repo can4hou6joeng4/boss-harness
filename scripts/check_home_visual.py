@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
 
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/HomeView.tsx"
+CHILD = ROOT / "apps/desktop/src/renderer/src/components/WorkspaceStatus.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/home-surface.css"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
@@ -28,6 +29,7 @@ TOKENS = ("--cpui-background", "--cpui-surface", "--cpui-foreground", "--cpui-mu
 ALLOWED_VARS = {"--font-display", "--radius-sm", "--radius-md"}
 COLOR = re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 RUNTIME = re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestAnimationFrame)\s*\(|window\.boss|ipcRenderer|dangerouslySetInnerHTML|innerHTML|outerHTML|navigator\.clipboard|document\.(?:querySelector|createElement|write|execCommand)", re.I)
+PURE_DISPLAY = re.compile(r"\buse[A-Z]\w*\s*\(|\bon[A-Z]\w*\s*=|\bref\s*=|\b(?:window|document)\b|dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML", re.I)
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -103,7 +105,7 @@ def component_errors(component: str) -> list[str]:
         'useInlineConfirmFocus(homeConfirm, () => ref.current);', 'suggestionFillIntent(draftRef.current.text, prompt)',
         'draftBusyNow()', 'withDraftText(previous, text)', 'role="menuitemradio"', 'aria-checked=',
         'onResolveTemplate?.(true)', 'onResolveNewTask?.(true)', 'role="alert"', 'disabled={draftBusy}',
-        'role="status"', 'workspace-status-surface', 'onStartSessionWithPrompt',
+        'onStartSessionWithPrompt',
     )
     errors = ["组件契约缺失" for fragment in required if component.count(fragment) == 0]
     if component.count('role="alert"') != 3: errors.append("确认条 alert 数量漂移")
@@ -111,9 +113,28 @@ def component_errors(component: str) -> list[str]:
     if RUNTIME.search(component): errors.append("组件出现未登记 runtime 能力")
     return errors
 
+def workspace_status_errors(child: str) -> list[str]:
+    required = (
+        'export interface WorkspaceStatusProps',
+        'preview: boolean', 'harnessUp: boolean',
+        'export function WorkspaceStatus({ preview, harnessUp }: WorkspaceStatusProps)',
+        'className="workspace-status workspace-status-surface" role="status"',
+        'preview || !harnessUp ? "status-dot preview" : "status-dot"',
+        'preview ? "界面预览 · 使用示例数据"',
+        'harnessUp ? "已连接本地招聘 Harness" : "本地招聘 Harness 未连接"',
+        '<span className="status-divider">·</span>',
+        'preview ? "对外操作由你确认" : "新会话默认只读"',
+    )
+    errors = ["WorkspaceStatus 契约缺失" for fragment in required if child.count(fragment) == 0]
+    if child.count('<span') != 2: errors.append("WorkspaceStatus 状态点数量漂移")
+    if child.count('className="workspace-status workspace-status-surface" role="status"') != 1: errors.append("WorkspaceStatus marker 数量漂移")
+    if RUNTIME.search(child) or PURE_DISPLAY.search(child): errors.append("WorkspaceStatus 出现未登记 runtime 能力")
+    return errors
+
 def check() -> tuple[int, int]:
-    component, style, replica, docs = (read(path) for path in (COMPONENT, STYLE, REPLICA, DOCS))
+    component, child, style, replica, docs = (read(path) for path in (COMPONENT, CHILD, STYLE, REPLICA, DOCS))
     errors = component_errors(component)
+    errors.extend(workspace_status_errors(child))
     if errors: raise ValueError("；".join(errors))
     style_failures = style_errors(style)
     if style_failures: raise ValueError("样式契约失败：" + "；".join(style_failures))
@@ -124,6 +145,9 @@ def check() -> tuple[int, int]:
     behaviors = 0
     for source in (component.replace("home-surface", "home-outside", 1), component.replace("role=\"alert\"", "role=\"note\"", 1), component.replace("disabled={draftBusy}", "disabled={false}", 1), component + "\nwindow.boss.request('x');"):
         if not component_errors(source): raise ValueError("组件变异未拒绝")
+        behaviors += 1
+    for source in (child.replace("role=\"status\"", "role=\"note\"", 1), child.replace("preview: boolean", "preview: string", 1), child + "\nfetch('x');"):
+        if not workspace_status_errors(source): raise ValueError("WorkspaceStatus 组件变异未拒绝")
         behaviors += 1
     mutations = (
         style + f"\n{SCOPE}, body {{ color: var(--cpui-muted); }}",
