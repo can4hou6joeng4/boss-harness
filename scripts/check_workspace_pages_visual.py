@@ -526,6 +526,55 @@ def page_section_contract_errors(css: str) -> list[str]:
             actual.setdefault(selector, {}).update(dict(declarations(body)))
     return [f"页面区块 scoped 声明缺失或漂移：{selector}" for selector, values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in values.items())]
 
+def page_empty_contract_errors(css: str) -> list[str]:
+    required = {
+        ".workspace-pages-surface .page-empty": {
+            "min-height": "320px",
+            "display": "flex",
+            "flex-direction": "column",
+            "gap": "var(--cpui-space-3)",
+            "align-items": "center",
+            "justify-content": "center",
+            "text-align": "center",
+            "color": "var(--cpui-muted)",
+            "padding": "var(--cpui-space-6)",
+            "border": "1px dashed var(--cpui-border)",
+            "border-radius": "var(--radius-xl)",
+            "background": "color-mix(in srgb, var(--cpui-surface) 42%, transparent)",
+        },
+        ".workspace-pages-surface .page-empty h2": {
+            "font-family": "var(--font-display)",
+            "font-size": "20px",
+            "font-weight": "500",
+            "color": "var(--cpui-foreground)",
+        },
+        ".workspace-pages-surface .page-empty h2:focus-visible": {
+            "outline": "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)",
+            "outline-offset": "var(--cpui-focus-ring-offset)",
+        },
+        ".workspace-pages-surface .page-empty p": {
+            "color": "var(--cpui-muted)",
+            "font-size": "12px",
+            "line-height": "1.9",
+            "max-width": "470px",
+            "margin-bottom": "var(--cpui-space-2)",
+        },
+        ".workspace-pages-surface .page-empty-action": {
+            "display": "flex",
+            "flex-direction": "column",
+            "align-items": "flex-start",
+            "gap": "var(--cpui-space-3)",
+        },
+        ".workspace-pages-surface .page-empty-action p": {
+            "margin": "0",
+        },
+    }
+    actual: dict[str, dict[str, str]] = {}
+    for selector, body, contexts in parse_rules(css):
+        if not contexts:
+            actual.setdefault(selector, {}).update(dict(declarations(body)))
+    return [f"空态 scoped 声明缺失或漂移：{selector}" for selector, values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in values.items())]
+
 
 def expect_diagnostic(css: str, expected: str, label: str) -> None:
     diagnostics = style_errors(css)
@@ -561,11 +610,13 @@ def main() -> int:
     expect(not search_errors, "搜索框 scoped 声明缺失或漂移：" + "；".join(search_errors), counts)
     section_errors = page_section_contract_errors(style)
     expect(not section_errors, "页面区块 scoped 声明缺失或漂移：" + "；".join(section_errors), counts)
+    page_empty_errors = page_empty_contract_errors(style)
+    expect(not page_empty_errors, "空态 scoped 声明缺失或漂移：" + "；".join(page_empty_errors), counts)
     expect(not any(selector in replica for selector in (".page-heading {", ".page-heading h1 {", ".page-heading p {")), "replica.css 仍保留已迁移标题区规则", counts, True)
     expect(not any(selector in replica for selector in (".page-search {", ".page-search input {", ".page-search:focus-within {")), "replica.css 仍保留已迁移搜索框规则", counts, True)
     expect("@media (max-width: 699px)" in style and "@media (prefers-reduced-motion: reduce)" in style and "transition-duration: 0.01ms" in style, "窄窗或 reduced-motion 契约缺失", counts)
     expect(".workspace-page" not in replica, "replica.css 仍残留壳层根规则", counts, True)
-    expect(all(shared in replica for shared in (".page-empty.recent-empty", ".page-empty-action", ".page-tool-empty .subtle-button")), "共享空态规则被误删", counts)
+    expect(all(shared in replica for shared in (".page-empty.recent-empty", ".page-tool-empty .subtle-button")), "共享空态规则被误删", counts)
     expect(not any(token in style for token in OLD_TOKENS), "新壳层样式残留旧主题变量", counts, True)
     expect(not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|hsl)a?\s*\(", style), "新壳层样式包含硬编码颜色", counts, True)
     expect(".workspace-pages-surface.workspace-page:focus-visible" not in style, "不得改变页面根焦点模型", counts, True)
@@ -664,6 +715,18 @@ def main() -> int:
     ):
         mutated = remove_scoped_declaration(style, selector, property_name)
         expect(bool(page_section_contract_errors(mutated)), f"page section declaration mutation 未触发页面区块契约守卫：{selector} {property_name}", counts, True)
+
+    for selector, property_name in (
+        (".workspace-pages-surface .page-empty", "display"),
+        (".workspace-pages-surface .page-empty", "gap"),
+        (".workspace-pages-surface .page-empty h2", "font-size"),
+        (".workspace-pages-surface .page-empty h2:focus-visible", "outline"),
+        (".workspace-pages-surface .page-empty p", "line-height"),
+        (".workspace-pages-surface .page-empty-action", "gap"),
+        (".workspace-pages-surface .page-empty-action p", "margin"),
+    ):
+        mutated = remove_scoped_declaration(style, selector, property_name)
+        expect(mutated != style and bool(page_empty_contract_errors(mutated)), f"page empty declaration mutation 未触发空态契约守卫：{selector} {property_name}", counts, True)
 
     escape = chr(92)
     for mutation, label in (

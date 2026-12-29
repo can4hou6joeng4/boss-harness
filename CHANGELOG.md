@@ -1,4 +1,6 @@
-## 0.2.0-rc.1657 - 2026-12-29
+## 0.2.0-rc.1658 - 2026-12-29
+
+- 将 WorkspacePages 共享空态样式迁入 CPUI scoped surface（沿 Issue #5314）：把通用 `.page-empty`、标题焦点环、说明文字与 `.page-empty-action` 迁入 `workspace-pages.css`，保持 320px 最小高度、页面专属覆盖及归档空态焦点行为；保留 `.page-empty.recent-empty` 和工具空态按钮 legacy fallback。更新共享基座与 WorkspacePages 声明级守卫，拒绝裸 selector 回流并覆盖空态声明 mutation；未改 DOM、ARIA、IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
 
 - 加固 WorkspaceSkills 声明级视觉守卫（承接 [Issue #5170](https://github.com/can4hou6joeng4/boss-harness/issues/5170)）：锁定技能行 padding / border / radius / background、详情面板 background 与正文滚动 overflow；新增 6 个保留 selector、删除单条声明的真实 mutation。未修改技能页生产组件、IPC/RPC、网络或存储；专项通过 33 项结构 / 10 项行为。候选号不代表已发布。
 

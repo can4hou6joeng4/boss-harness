@@ -25,6 +25,10 @@ MIGRATED_PAGE_SECTION_SELECTORS = frozenset((
     ".page-section-title", ".page-section-title>span", ".page-section-head",
     ".page-section-head .page-section-title", ".page-tool-empty", ".page-empty-note",
 ))
+MIGRATED_PAGE_EMPTY_SELECTORS = frozenset((
+    ".page-empty", ".page-empty h2", ".page-empty h2:focus-visible", ".page-empty p",
+    ".page-empty-action", ".page-empty-action p",
+))
 
 EXACT_RULES: dict[str, frozenset[str]] = {
     ".ui-popover": frozenset(("animation", "backdrop-filter", "border", "left", "max-width", "min-width", "padding", "position", "text-align", "top", "width", "z-index")),
@@ -191,6 +195,9 @@ def validate_shared_css(css: str, filename: str) -> list[str]:
         if rule.selector in MIGRATED_PAGE_SECTION_SELECTORS:
             errors.append(f"{filename}: migrated page section selector returned to shared CSS: {rule.selector}")
             continue
+        if rule.selector in MIGRATED_PAGE_EMPTY_SELECTORS:
+            errors.append(f"{filename}: migrated page empty selector returned to shared CSS: {rule.selector}")
+            continue
         if not _has_shared_token(rule.selector):
             continue
         if rule.contexts:
@@ -242,19 +249,20 @@ def check_consumers() -> list[str]:
 def mutation_matrix() -> tuple[int, list[str]]:
     baseline = REPLICA.read_text()
     cases = {
-        "ancestor": baseline.replace(".page-empty {", ".workspace .page-empty {", 1),
-        "attribute": baseline.replace(".page-empty p {", ".page-empty[data-kind=\"x\"] p {", 1),
+        "ancestor": baseline.replace(".page-empty.recent-empty {", ".workspace .page-empty.recent-empty {", 1),
+        "attribute": baseline.replace(".page-tool-empty .subtle-button {", ".page-tool-empty[data-kind=\"x\"] .subtle-button {", 1),
         "functional": baseline.replace(".dialog-note {", ".dialog-note:is(.x) {", 1),
-        "pseudo-element": baseline.replace(".page-empty p {", ".page-empty p::before {", 1),
-        "comma": baseline.replace(".page-empty {", ".page-empty, .page-empty-extra {", 1),
+        "pseudo-element": baseline.replace(".page-tool-empty .subtle-button {", ".page-tool-empty .subtle-button::before {", 1),
+        "comma": baseline.replace(".page-empty.recent-empty {", ".page-empty.recent-empty, .page-empty-extra {", 1),
         "escape": baseline.replace(".dialog-note {", ".dialog\\-note {", 1),
-        "similar-class": baseline.replace(".page-empty {", ".page-empty-extra {", 1),
-        "unknown-declaration": baseline.replace(".page-empty { min-height:", ".page-empty { padding-top:", 1),
-        "family-substitution": baseline.replace(".page-empty p { color: var(--text-faint);", ".page-empty p { background-color: var(--text-faint);", 1),
-        "media-wrapper": baseline.replace(".page-empty {", "@media (max-width: 1px) { .page-empty {", 1),
+        "similar-class": baseline.replace(".page-empty.recent-empty {", ".page-empty-extra {", 1),
+        "unknown-declaration": baseline.replace(".page-tool-empty .subtle-button { margin-top:", ".page-tool-empty .subtle-button { padding-top:", 1),
+        "family-substitution": baseline.replace(".page-tool-empty .subtle-button { margin-top:", ".page-tool-empty .subtle-button { background-color:", 1),
+        "media-wrapper": baseline.replace(".page-empty.recent-empty {", "@media (max-width: 1px) { .page-empty.recent-empty {", 1),
         "migrated-page-heading": baseline + "\n.page-heading { display: flex; }",
         "migrated-page-search": baseline + "\n.page-search { display: flex; }",
         "migrated-page-section": baseline + "\n.page-section-head { display: flex; }",
+        "migrated-page-empty": baseline + "\n.page-empty { display: flex; }",
     }
     failures: list[str] = []
     for name, sample in cases.items():

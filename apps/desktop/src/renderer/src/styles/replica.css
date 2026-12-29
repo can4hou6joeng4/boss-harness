@@ -152,10 +152,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .subtle-button.danger-button { color: var(--accent-error); border-color: color-mix(in srgb, var(--accent-error) 35%, var(--border-color)); }
 .subtle-button.danger-button:hover { background: color-mix(in srgb, var(--accent-error) 10%, transparent); }
 .solid-button:disabled { opacity: .4; }
-.page-empty { min-height: 380px; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; color: var(--text-muted); }
-.page-empty h2 { font-family: var(--font-display); font-size: 20px; font-weight: 500; color: var(--text-main); }
-.page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }
-.page-empty p { color: var(--text-faint); font-size: 12px; line-height: 1.9; max-width: 470px; margin-bottom: 8px; }
 .compact-dialog { width: 430px; }
 .dialog-form { display: flex; flex-direction: column; padding: 10px 22px 22px; gap: 15px; }
 .dialog-form label { color: var(--text-muted); font-size: 12px; display: flex; flex-direction: column; gap: 9px; }
@@ -192,6 +188,4 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 
 /* 空状态里直接给出恢复操作，避免只留一行提示让人回头找入口。 */
 .page-empty.recent-empty { min-height: 280px; }
-.page-empty-action { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
-.page-empty-action p { margin: 0; }
 .page-tool-empty .subtle-button { margin-top: 10px; display: flex; width: fit-content; }

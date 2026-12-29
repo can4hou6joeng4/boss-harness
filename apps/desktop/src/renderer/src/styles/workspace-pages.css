@@ -141,6 +141,13 @@
 
 .workspace-pages-surface .page-empty {
   min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-3);
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--cpui-muted);
   padding: var(--cpui-space-6);
   border: 1px dashed var(--cpui-border);
   border-radius: var(--radius-xl);
@@ -148,11 +155,34 @@
 }
 
 .workspace-pages-surface .page-empty h2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
   color: var(--cpui-foreground);
+}
+
+.workspace-pages-surface .page-empty h2:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
 }
 
 .workspace-pages-surface .page-empty p {
   color: var(--cpui-muted);
+  font-size: 12px;
+  line-height: 1.9;
+  max-width: 470px;
+  margin-bottom: var(--cpui-space-2);
+}
+
+.workspace-pages-surface .page-empty-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--cpui-space-3);
+}
+
+.workspace-pages-surface .page-empty-action p {
+  margin: 0;
 }
 
 @media (max-width: 1399px) {
