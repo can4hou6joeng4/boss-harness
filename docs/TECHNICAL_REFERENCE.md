@@ -1713,7 +1713,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_skills_visual.py`
 
-`scripts/check_workspace_skills_visual.py` 核对「技能与工具」页 WorkspaceSkills 的 CPUI scoped surface：保留技能目录读取、筛选、选中态、正文详情、刷新 / 重新读取、技能来源、未加载问题、使用技能、新建 / 编辑 / 删除入口与既有焦点回执；样式限定 `.workspace-skills-surface` 及其明确后代，使用 CPUI background、surface、foreground、muted、border、ring、warning、focus、control 与 space 令牌，覆盖 699px 窄窗单列、长文本换行、详情滚动和按钮焦点环。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色和未登记变量，并执行样式 mutation matrix。共 32 项结构、4 项行为。
+`scripts/check_workspace_skills_visual.py` 核对「技能与工具」页 WorkspaceSkills 的 CPUI scoped surface：保留技能目录读取、筛选、选中态、正文详情、刷新 / 重新读取、技能来源、未加载问题、使用技能、新建 / 编辑 / 删除入口与既有焦点回执；样式限定 `.workspace-skills-surface` 及其明确后代，使用 CPUI background、surface、foreground、muted、border、ring、warning、focus、control 与 space 令牌，覆盖 699px 窄窗单列、长文本换行、详情滚动和按钮焦点环。守卫锁定技能行、详情面板与正文滚动声明，拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色和未登记变量，并逐项移除 padding、border、radius、background 与 overflow 执行声明级 mutation matrix。共 33 项结构、10 项行为。
 
 ### `check_home_starter_prompts_visual.py`
 

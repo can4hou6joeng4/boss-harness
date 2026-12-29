@@ -44,6 +44,31 @@ FORBIDDEN_RUNTIME = (
     re.compile(r"\b(?:localStorage|sessionStorage)\b|document\.cookie|\b(?:setTimeout|setInterval|queueMicrotask|requestAnimationFrame)\s*\(", re.I),
 )
 FORBIDDEN_CSS = (re.compile(r"!\s*important\b|@import\b|\burl\s*\(", re.I), re.compile(r"#(?:[0-9a-f]{3,8})\b|(?<![A-Za-z-])(?:red|blue|green|black|white|yellow|orange|purple)(?![A-Za-z-])", re.I))
+REQUIRED_DECLARATIONS = {
+    SURFACE + " .workspace-skill-row": {
+        "display": "flex", "align-items": "flex-start", "gap": "var(--cpui-space-3)",
+        "min-width": "0", "padding": "var(--cpui-space-3)",
+        "border": "1px solid var(--cpui-border)", "border-radius": "var(--radius-lg)",
+        "background": "transparent", "color": "var(--cpui-foreground)",
+    },
+    SURFACE + " .workspace-skill-row:hover": {"background": "color-mix(in srgb, var(--cpui-foreground) 7%, transparent)"},
+    SURFACE + " .workspace-skill-row.is-selected": {"background": "color-mix(in srgb, var(--cpui-foreground) 7%, transparent)", "border-color": "var(--cpui-ring)"},
+    SURFACE + " .workspace-skill-row:focus-visible": {
+        "outline": "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)",
+        "outline-offset": "var(--cpui-focus-ring-offset)",
+    },
+    SURFACE + " .workspace-skill-detail": {
+        "min-width": "0", "min-height": "140px", "padding": "var(--cpui-space-4)",
+        "border": "1px solid var(--cpui-border)", "border-radius": "var(--radius-lg)",
+        "background": "var(--cpui-surface)",
+    },
+    SURFACE + " .workspace-skill-content": {
+        "max-height": "360px", "min-width": "0", "overflow": "auto",
+        "margin": "var(--cpui-space-3) 0", "padding": "var(--cpui-space-3)",
+        "border": "1px solid var(--cpui-border)", "border-radius": "var(--radius-md)",
+        "background": "var(--cpui-background)", "color": "var(--cpui-foreground)",
+    },
+}
 
 def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
@@ -76,6 +101,42 @@ def brace(text: str, opening: int, end: int) -> int:
 
 def selectors(prelude: str) -> list[str]:
     return [part.strip() for part in prelude.split(",")]
+
+def declaration_map(css: str) -> dict[str, dict[str, str]]:
+    actual: dict[str, dict[str, str]] = {}
+    for media, found, body in parse(css):
+        if media is not None:
+            continue
+        values = {match.group(1): re.sub(r"\s+", " ", match.group(2).strip()) for match in re.finditer(r"([\w-]+)\s*:\s*([^;{}]+)\s*;?", body)}
+        for selector in found:
+            actual.setdefault(selector, {}).update(values)
+    return actual
+
+def declaration_errors(css: str) -> list[str]:
+    try:
+        actual = declaration_map(css)
+    except ValueError as error:
+        return [str(error)]
+    return [f"声明缺失或漂移：{selector}" for selector, expected in REQUIRED_DECLARATIONS.items() if any(actual.get(selector, {}).get(name) != value for name, value in expected.items())]
+
+def remove_declaration(css: str, selector: str, property_name: str) -> str:
+    text = clean(css)
+    cursor = 0
+    while True:
+        opening = text.find("{", cursor)
+        if opening < 0:
+            return css
+        prelude_start = text.rfind("}", 0, opening) + 1
+        prelude = re.sub(r"\s+", " ", text[prelude_start:opening].strip())
+        closing = brace(text, opening, len(text))
+        if closing < 0:
+            return css
+        if selector in selectors(prelude):
+            body = css[opening + 1:closing]
+            changed, count = re.subn(rf"\s*{re.escape(property_name)}\s*:[^;]+;", "", body, count=1)
+            if count:
+                return css[:opening + 1] + changed + css[closing:]
+        cursor = closing + 1
 
 def parse(css: str) -> list[tuple[str | None, list[str], str]]:
     text = clean(css)
@@ -137,6 +198,10 @@ def check() -> tuple[int, int]:
     if len(parsed) < 24:
         raise ValueError("WorkspaceSkills scoped CSS 规则不完整")
     structural += 1
+    declaration_failures = declaration_errors(style)
+    if declaration_failures:
+        raise ValueError("WorkspaceSkills 声明契约失败：" + "；".join(declaration_failures))
+    structural += 1
     for token in TOKENS:
         if token not in style:
             raise ValueError(f"缺少 CPUI token：{token}")
@@ -163,6 +228,20 @@ def check() -> tuple[int, int]:
             behavior += 1
             continue
         raise ValueError("WorkspaceSkills 样式 mutation 未拒绝")
+    for selector, property_name in (
+        (SURFACE + " .workspace-skill-row", "padding"),
+        (SURFACE + " .workspace-skill-row", "border"),
+        (SURFACE + " .workspace-skill-row", "border-radius"),
+        (SURFACE + " .workspace-skill-row", "background"),
+        (SURFACE + " .workspace-skill-detail", "background"),
+        (SURFACE + " .workspace-skill-content", "overflow"),
+    ):
+        mutated = remove_declaration(style, selector, property_name)
+        if mutated == style:
+            raise ValueError(f"WorkspaceSkills declaration mutation 未改变输入：{selector} {property_name}")
+        if not declaration_errors(mutated):
+            raise ValueError(f"WorkspaceSkills declaration mutation 未触发契约：{selector} {property_name}")
+        behavior += 1
     if not any(pattern.search(component) for pattern in FORBIDDEN_RUNTIME):
         behavior += 1
     return structural, behavior
