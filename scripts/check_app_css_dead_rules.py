@@ -43,6 +43,8 @@ OLD_SELECTORS = (
     ".tree-group-title", ".project-group", ".project-folder-header",
     ".project-folder-header:hover", ".session-spinner", ".session-more-btn",
     ".session-row:hover .session-more-btn", ".session-more-btn:hover",
+    ".session-row", ".session-row:hover", ".session-row.active",
+    ".zcode-textarea", ".zcode-textarea::placeholder",
     ".sidebar-footer", ".profile-chip", ".profile-name", ".profile-badge",
     ".statsbar", ".statsbar-left", ".statsbar-right", ".statsbar-item",
     ".ctx-bar", ".ctx-fill", ".ctx-fill.warning", ".ctx-fill.critical",
@@ -54,7 +56,7 @@ REPLICA_OLD_SELECTORS = (
     ".tool-list>div", ".tool-list>div>span", ".tool-list strong",
     ".tool-list p", ".tool-list small",
 )
-RETAINED_SELECTORS = (".zcode-textarea", ".profile-avatar", ".session-title")
+RETAINED_SELECTORS = (".profile-avatar", ".session-title")
 CSS_SUFFIXES = frozenset({".css", ".tsx", ".ts", ".jsx", ".js"})
 
 
@@ -142,7 +144,7 @@ def rejects(mutated: tuple[str, str, list[tuple[Path, str]], str, str]) -> bool:
 def check(app_css: str, replica_css: str, files: list[tuple[Path, str]], docs: str, manifest: str) -> tuple[int, int]:
     structures = 0
     validate_contract(app_css, replica_css, files, docs, manifest)
-    structures += 1 + 1 + 1 + 1 + len(RETAINED_SELECTORS) + 2 + 1 + 1
+    structures += 1 + 1 + 1 + 1 + len(RETAINED_SELECTORS) + 2 + 1 + 1 + 1
 
     behavior = 0
     injected_old = app_css + "\n.old-dead-rule { color: red; }\n"
@@ -150,7 +152,7 @@ def check(app_css: str, replica_css: str, files: list[tuple[Path, str]], docs: s
     behavior += expect(rejects((app_css + "\n.statsbar-left, .statsbar-right { color: red; }\n", replica_css, files, docs, manifest)), "逗号 selector 旧规则 mutation 未被拒绝")
     injected_replica = replica_css + "\n.tool-list p { color: red; }\n"
     behavior += expect(rejects((app_css, injected_replica, files, docs, manifest)), "replica 旧规则 mutation 未被拒绝")
-    behavior += expect(rejects((app_css.replace(".zcode-textarea {", ".zcode-textarea-removed {", 1), replica_css, files, docs, manifest)), "保留规则 mutation 未被拒绝")
+    behavior += expect(rejects((app_css.replace(".profile-avatar {", ".profile-avatar-removed {", 1), replica_css, files, docs, manifest)), "保留规则 mutation 未被拒绝")
     behavior += expect(rejects((app_css.replace("@keyframes fadeIn", "@keyframes removedFadeIn", 1), replica_css, files, docs, manifest)), "动画关键帧 mutation 未被拒绝")
     behavior += expect(rejects((app_css, replica_css, files + [(ROOT / "synthetic.tsx", OLD_SELECTORS[0])], docs, manifest)), "消费者 mutation 未被拒绝")
     behavior += expect(rejects((app_css, replica_css, files + [(ROOT / "synthetic.tsx", REPLICA_OLD_SELECTORS[0])], docs, manifest)), "replica 消费者 mutation 未被拒绝")

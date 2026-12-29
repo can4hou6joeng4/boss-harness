@@ -401,7 +401,7 @@ html .app-container {
   font-size: var(--ui-font-size, 13px);
 }
 
-html :is(.agent-markdown, .user-bubble, .zcode-textarea),
+html :is(.agent-markdown, .user-bubble),
 html .composer-surface > textarea {
   font-size: calc(var(--ui-font-size, 13px) + 1px);
 }
@@ -425,7 +425,6 @@ html[data-density="compact"] .msg-row-user {
   margin-bottom: 4px;
 }
 
-html[data-density="compact"] .session-row,
 html[data-density="compact"] .sidebar-session {
   min-height: 26px;
   padding-top: 3px;
