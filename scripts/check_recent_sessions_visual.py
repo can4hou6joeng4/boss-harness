@@ -80,6 +80,11 @@ RECENT_ROW_DECLARATIONS = {
     ),
     f"{RECENTS_SCOPE} .recent-row small": ("display: block",),
 }
+RECENT_EMPTY_DECLARATIONS = {
+    f"{RECENTS_SCOPE} .page-empty.recent-empty": (
+        "min-height: 280px",
+    ),
+}
 LEGACY_RECENT_ROW = re.compile(r"(?m)^\s*\.recent-row(?:-[\w-]+)?(?=$|[\s.:#>+~,\[{])")
 WORKSPACE_RECENT_ROW_RULE = re.compile(
     r"(?ms)^\s*\.workspace-pages-surface\s+\.recent-row[^{}]*\{([^{}]*)\}"
@@ -315,6 +320,14 @@ def main() -> int:
             ]
             complete = has_unique_declarations(bodies, declarations)
             structures += expect(complete, f"{selector} 基础声明不完整")
+        for selector, declarations in RECENT_EMPTY_DECLARATIONS.items():
+            bodies = [
+                body
+                for parsed_selector, body, contexts in parsed
+                if parsed_selector == selector and not contexts
+            ]
+            complete = has_unique_declarations(bodies, declarations)
+            structures += expect(complete, f"{selector} 空态覆盖声明不完整")
         structures += expect(not LEGACY_RECENT_ROW.search(replica), "replica.css 仍保留 recent-row 旧规则")
         workspace_row_bodies = WORKSPACE_RECENT_ROW_RULE.findall(workspace_style)
         structures += expect(
@@ -387,6 +400,19 @@ def main() -> int:
                 RECENT_ROW_DECLARATIONS[f"{RECENTS_SCOPE} .recent-row"],
             ),
             "重复 recent-row selector mutation 应被拒绝",
+        )
+        recent_empty_mutation = cleaned.replace("  min-height: 280px;", "", 1)
+        recent_empty_bodies = [
+            body
+            for parsed_selector, body, contexts in rules(recent_empty_mutation)
+            if parsed_selector == f"{RECENTS_SCOPE} .page-empty.recent-empty" and not contexts
+        ]
+        behaviors += expect(
+            not has_unique_declarations(
+                recent_empty_bodies,
+                RECENT_EMPTY_DECLARATIONS[f"{RECENTS_SCOPE} .page-empty.recent-empty"],
+            ),
+            "recent empty min-height mutation 应被拒绝",
         )
         css_mutations = (
             (f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号越界 selector", "selector 未限定"),

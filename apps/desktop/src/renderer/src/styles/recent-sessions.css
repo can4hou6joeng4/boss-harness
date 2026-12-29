@@ -160,6 +160,7 @@
 }
 
 .recent-sessions-surface .page-empty.recent-empty {
+  min-height: 280px;
   padding: var(--cpui-space-6) var(--cpui-space-5);
 }
 
