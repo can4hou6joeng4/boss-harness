@@ -1,6 +1,8 @@
-## 0.2.0-rc.1658 - 2026-12-29
+## 0.2.0-rc.1659 - 2026-12-29
 
-- 将 WorkspacePages 共享空态样式迁入 CPUI scoped surface（沿 Issue #5314）：把通用 `.page-empty`、标题焦点环、说明文字与 `.page-empty-action` 迁入 `workspace-pages.css`，保持 320px 最小高度、页面专属覆盖及归档空态焦点行为；保留 `.page-empty.recent-empty` 和工具空态按钮 legacy fallback。更新共享基座与 WorkspacePages 声明级守卫，拒绝裸 selector 回流并覆盖空态声明 mutation；未改 DOM、ARIA、IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
+- 修复工作区空态守卫的样式来源（承接 [Issue #5314](https://github.com/can4hou6joeng4/boss-harness/issues/5314)）：已迁移的 `.page-empty-action` 与标题焦点环改由 `workspace-pages.css` scoped selector 检查，`replica.css` 继续检查 recent-empty 与工具按钮 legacy fallback；检查计数保持 92 项结构 / 69 项行为。未改 DOM、ARIA 或运行时。
+
+- 将 WorkspacePages 共享空态样式迁入 CPUI scoped surface（沿 Issue #5314）：把通用 `.page-empty`、标题焦点环、说明文字与 `.page-empty-action` 迁入 `workspace-pages.css`，保持 320px 最小高度、页面专属覆盖及归档空态焦点行为；保留 `.page-empty.recent-empty` 和工具空态按钮 legacy fallback。更新共享基座、WorkspacePages 与空态守卫，使守卫检查迁移后的 scoped 声明并保留 legacy fallback 检查；未改 DOM、ARIA、IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
 
 - 修复最近聊天空态的级联覆盖：在 `.recent-sessions-surface .page-empty.recent-empty` 重新声明 `280px` 最小高度，并在最近聊天视觉守卫中锁定该专属覆盖及删除变异；共享 WorkspacePages 空态仍保持 `320px` 默认值，未改 DOM、ARIA、IPC/RPC、网络、存储或页面行为。候选号不代表已发布。
 
