@@ -94,7 +94,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 ### `check_shared_base_consumers.py`
 
 当前弹窗消费者矩阵将会话管理弹窗登记为 `SessionDialogs.tsx`、项目管理弹窗登记为 `ProjectDialogs.tsx`；`AppShell.tsx` 保留受控接线，避免把共享 `.dialog-*` 基座重新绑定到壳层文件。
-`scripts/check_shared_base_consumers.py` 固化 `replica.css` 中 `.page-*`、`.dialog-*` 与 `.ui-popover` 的跨文件消费者矩阵和 exact selector/context/declaration registry。页面消费者登记 `WorkspacePages.tsx`、`WorkspaceSkills.tsx`、`WorkspaceInstructionsSection.tsx` 与 `ConnectedToolsSection.tsx`；弹窗消费者登记 `SessionDialogs.tsx`、`ProjectDialogs.tsx`、Queue、Branch、Skill、Export、KeyboardShortcuts、Revert、Rewind 与 Cockpit；Popover 登记统一 `Popover.tsx` 及 Composer、ProjectSidebar、NavigationRail、TitleBar、HomeView、RightPanel。共享规则只允许根上下文和静态登记声明，拒绝祖先/复合、属性、`:is()` / `:where()` / `:has()`、伪元素、转义 class、未登记 class、逗号列表和声明族变更；`app.css` / `settings.css` 同步扫描危险样式与运行时注入。守卫明确保留 `settings.css` 的 Composer 字号与 compact density、`thread-canvas.css`、`login-sidebar.css`、`.with-summary`、699px / 899px 媒体回退和 reduced-motion 兼容规则，并用 10 项 CSS mutation matrix 验证拒绝边界与安全几何例外。当前共 31 项结构、10 项行为检查。
+`scripts/check_shared_base_consumers.py` 固化 `replica.css` 中仍在复用的 `.page-*`、`.dialog-*` 与 `.ui-popover` 的跨文件消费者矩阵和 exact selector/context/declaration registry；`.page-heading` 三条标题规则已迁入 `workspace-pages.css` 的 scoped surface，并由守卫拒绝回流。页面消费者登记 `WorkspacePages.tsx`、`WorkspaceSkills.tsx`、`WorkspaceInstructionsSection.tsx` 与 `ConnectedToolsSection.tsx`；弹窗消费者登记 `SessionDialogs.tsx`、`ProjectDialogs.tsx`、Queue、Branch、Skill、Export、KeyboardShortcuts、Revert、Rewind 与 Cockpit；Popover 登记统一 `Popover.tsx` 及 Composer、ProjectSidebar、NavigationRail、TitleBar、HomeView、RightPanel`。共享规则只允许根上下文和静态登记声明，拒绝祖先/复合、属性、`:is()` / `:where()` / `:has()`、伪元素、转义 class、未登记 class、逗号列表和声明族变更；`app.css` / `settings.css` 同步扫描危险样式与运行时注入。守卫明确保留 `settings.css` 的 Composer 字号与 compact density、`thread-canvas.css`、`login-sidebar.css`、`.with-summary`、699px / 899px 媒体回退和 reduced-motion 兼容规则，并用 11 项 CSS mutation matrix 验证拒绝边界、安全几何例外与已迁移标题回流。当前共 31 项结构、11 项行为检查。
 
 ### `check_modal_surface_visual.py`
 
@@ -1860,7 +1860,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_workspace_pages_visual.py`
 
-`scripts/check_workspace_pages_visual.py` 核对 `WorkspacePages.tsx` 三个页面根的共享 `workspace-pages-surface` marker 与 CPUI 壳层样式，保留页面 marker、搜索与资料库清除回调、资料库访问 / 文件详情、剪贴板回执以及说明、技能、工具刷新回调。最近聊天行由 `RecentSessionRow.tsx` 承接纯展示，父层继续持有筛选、当前时间、会话选择与空态焦点逻辑；守卫登记 `WorkspacePages`、`WorkspaceSkills` 与 `WorkspaceInstructionsSection` 的共享 page chrome 消费者，并锁定 `workspace-pages.css` 的 scoped 声明和 `replica.css` 中仍被复用的 legacy fallback；不删除真实消费者使用的共享规则。守卫使用递归 CSS block 解析、消费者 allowlist、legacy selector 快照与 mutation matrix 检查跨文件级联、CPUI 令牌、运行时与样式边界，拒绝旧主题变量、硬编码颜色、危险 runtime、越界或通配选择器、外部资源及未登记媒体查询；CSS escaped class 先按 identifier 解码再识别受管 class，同时确保相似 class、escaped literal dot 与属性字符串不误报。共 11 项结构、50 项行为。
+`scripts/check_workspace_pages_visual.py` 核对 `WorkspacePages.tsx` 三个页面根的共享 `workspace-pages-surface` marker 与 CPUI 壳层样式，保留页面 marker、标题、搜索与资料库清除回调、资料库访问 / 文件详情、剪贴板回执以及说明、技能、工具刷新回调。最近聊天行由 `RecentSessionRow.tsx` 承接纯展示，父层继续持有筛选、当前时间、会话选择与空态焦点逻辑；守卫登记 `WorkspacePages`、`WorkspaceSkills` 与 `WorkspaceInstructionsSection` 的共享 page chrome 消费者，并锁定 `workspace-pages.css` 的标题 scoped 声明和 `replica.css` 中仍被复用的 legacy fallback；不删除真实消费者使用的共享规则。守卫使用递归 CSS block 解析、消费者 allowlist、scoped 标题声明快照与 mutation matrix 检查跨文件级联、CPUI 令牌、运行时与样式边界，拒绝旧主题变量、硬编码颜色、危险 runtime、越界或通配选择器、外部资源及未登记媒体查询；CSS escaped class 先按 identifier 解码再识别受管 class，同时确保相似 class、escaped literal dot 与属性字符串不误报。共 12 项结构、52 项行为。
 
 ### `check_recent_session_row_visual.py`
 
@@ -1868,7 +1868,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_recent_sessions_visual.py`
 
-`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，recent-row 基础布局与文本截断声明完整位于 scoped CSS，`replica.css` 不得残留裸 recent-row 规则；空态保持原有规则。使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`；允许生产环境登记的 `aria-expanded` 与 `:is()`，拒绝危险全局伪类参数、未登记属性和 bracket global，并按 CSS 规则顺序核对关键行声明的有效值；同时要求 RecentSessions 与 ProjectSidebar runtime mutation 片段定位标记唯一且边界有序。共 23 项结构、66 项行为。
+`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，recent-row 基础布局与文本截断声明完整位于 scoped CSS，标题基础样式由 `workspace-pages.css` 提供且最近页不得重复回流，`replica.css` 不得残留裸 recent-row 规则；空态保持原有规则。使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`；允许生产环境登记的 `aria-expanded` 与 `:is()`，拒绝危险全局伪类参数、未登记属性和 bracket global，并按 CSS 规则顺序核对关键行声明的有效值；同时要求 RecentSessions 与 ProjectSidebar runtime mutation 片段定位标记唯一且边界有序。共 24 项结构、66 项行为。
 
 ### `check_session_overflow_visual.py`
 

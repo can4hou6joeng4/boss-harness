@@ -1,11 +1,3 @@
-.workspace-page[data-screen-label="资料库"] .page-heading h1 {
-  color: var(--cpui-foreground);
-}
-
-.workspace-page[data-screen-label="资料库"] .page-heading p {
-  color: var(--cpui-muted);
-}
-
 .workspace-page[data-screen-label="资料库"] .page-search {
   border-color: var(--cpui-border);
   color: var(--cpui-muted);

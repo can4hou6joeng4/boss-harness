@@ -19,6 +19,7 @@ THREAD_CANVAS = ROOT / "apps/desktop/src/renderer/src/styles/thread-canvas.css"
 LOGIN_SIDEBAR = ROOT / "apps/desktop/src/renderer/src/styles/login-sidebar.css"
 
 TARGET_ROOTS = ("ui-popover", "page-", "dialog-")
+MIGRATED_PAGE_HEADING_SELECTORS = frozenset((".page-heading", ".page-heading h1", ".page-heading p"))
 
 EXACT_RULES: dict[str, frozenset[str]] = {
     ".ui-popover": frozenset(("animation", "backdrop-filter", "border", "left", "max-width", "min-width", "padding", "position", "text-align", "top", "width", "z-index")),
@@ -30,9 +31,6 @@ EXACT_RULES: dict[str, frozenset[str]] = {
     ".ui-popover>button:disabled": frozenset(("opacity",)),
     ".ui-popover>button.menu-danger": frozenset(("color",)),
     ".ui-popover small": frozenset(("color", "display", "font-size", "margin-top")),
-    ".page-heading": frozenset(("align-items", "display", "gap", "justify-content", "margin-bottom")),
-    ".page-heading h1": frozenset(("font-family", "font-size", "font-weight", "letter-spacing", "line-height")),
-    ".page-heading p": frozenset(("color", "font-size", "margin-top")),
     ".page-search": frozenset(("align-items", "border", "border-radius", "color", "display", "gap", "margin-bottom", "padding")),
     ".page-search input": frozenset(("background", "border", "color", "font-size", "outline", "width")),
     ".page-search:focus-within": frozenset(("border-color",)),
@@ -75,7 +73,7 @@ TARGET_CLASSES = frozenset(
 SHARED_TOKEN_CLASSES = frozenset(
     token for token in TARGET_CLASSES
     if token == "ui-popover" or token.startswith("page-") or token.startswith("dialog-")
-)
+) | frozenset(("page-heading",))
 
 CONSUMERS = {
     "page": {
@@ -182,6 +180,9 @@ def validate_shared_css(css: str, filename: str) -> list[str]:
     except ValueError as error:
         return errors + [f"{filename}: {error}"]
     for rule in rules:
+        if rule.selector in MIGRATED_PAGE_HEADING_SELECTORS:
+            errors.append(f"{filename}: migrated page heading selector returned to shared CSS: {rule.selector}")
+            continue
         if not _has_shared_token(rule.selector):
             continue
         if rule.contexts:
@@ -233,16 +234,17 @@ def check_consumers() -> list[str]:
 def mutation_matrix() -> tuple[int, list[str]]:
     baseline = REPLICA.read_text()
     cases = {
-        "ancestor": baseline.replace(".page-heading {", ".workspace .page-heading {", 1),
+        "ancestor": baseline.replace(".page-search {", ".workspace .page-search {", 1),
         "attribute": baseline.replace(".page-search input {", ".page-search[data-kind=\"x\"] input {", 1),
         "functional": baseline.replace(".dialog-note {", ".dialog-note:is(.x) {", 1),
         "pseudo-element": baseline.replace(".page-empty p {", ".page-empty p::before {", 1),
-        "comma": baseline.replace(".page-heading {", ".page-heading, .page-heading-extra {", 1),
+        "comma": baseline.replace(".page-search {", ".page-search, .page-search-extra {", 1),
         "escape": baseline.replace(".dialog-note {", ".dialog\\-note {", 1),
-        "similar-class": baseline.replace(".page-heading {", ".page-heading-extra {", 1),
-        "unknown-declaration": baseline.replace(".page-heading { display:", ".page-heading { color: red; display:", 1),
+        "similar-class": baseline.replace(".page-search {", ".page-search-extra {", 1),
+        "unknown-declaration": baseline.replace(".page-search { display:", ".page-search { flex-direction:", 1),
         "family-substitution": baseline.replace("border-color: var(--border-active)", "background-color: var(--border-active)", 1),
-        "media-wrapper": baseline.replace(".page-heading {", "@media (max-width: 1px) { .page-heading {", 1),
+        "media-wrapper": baseline.replace(".page-search {", "@media (max-width: 1px) { .page-search {", 1),
+        "migrated-page-heading": baseline + "\n.page-heading { display: flex; }",
     }
     failures: list[str] = []
     for name, sample in cases.items():

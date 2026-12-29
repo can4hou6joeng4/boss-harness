@@ -15,7 +15,6 @@ COLOR_FUNCTION = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*
 HEX_COLOR = re.compile(r"#[0-9a-f]{3,8}\b", re.I)
 ALLOWED_MEDIA = frozenset(("@media (max-width: 640px)", "@media (prefers-reduced-motion: reduce)"))
 ALLOWED_SELECTORS = frozenset((
-    SCOPE + " .page-heading h1", SCOPE + " .page-heading p",
     SCOPE + " .page-search", SCOPE + " .page-search:focus-within",
     SCOPE + " .page-empty", SCOPE + " .page-empty h2",
 ))
@@ -180,7 +179,10 @@ def main() -> int:
         structures = 0
         structures += expect(component.count('import "../styles/library-page.css";') == 1, "页面样式导入必须唯一")
         for fragment in (SCOPE + " .page-heading h1 {", SCOPE + " .page-search {", SCOPE + " .page-search:focus-within {", SCOPE + " .page-empty {", SCOPE + " .page-empty h2 {"):
-            structures += expect(fragment in style, "页面选择器缺失")
+            if ".page-heading" in fragment:
+                structures += expect(fragment not in style, "标题样式应由共享 CPUI 页面壳层提供")
+            else:
+                structures += expect(fragment in style, "页面选择器缺失")
         structures += expect(len(parse_rules(style)) >= 5, "CSS 规则解析不完整")
         for token in ("--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-motion-fast"):
             structures += expect(token in style, "CPUI token 缺失")

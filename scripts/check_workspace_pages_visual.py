@@ -18,7 +18,6 @@ PAGE_CHROME_CONSUMERS = (
     ("apps/desktop/src/renderer/src/components/WorkspaceInstructionsSection.tsx", ("page-section-head", "page-section-title", "page-tool-empty", "page-empty-note")),
 )
 LEGACY_PAGE_CHROME = (
-    ".page-heading", ".page-heading h1", ".page-heading p",
     ".page-search", ".page-search input", ".page-search:focus-within",
     ".page-empty", ".page-empty h2", ".page-empty h2:focus-visible", ".page-empty p",
     ".page-section-title", ".page-section-title>span", ".page-section-head",
@@ -472,6 +471,18 @@ def page_chrome_mutation_errors(css: str, baseline: tuple[tuple[str, str, tuple[
         errors.append("legacy page chrome selector 或声明发生变化")
     return errors
 
+def heading_contract_errors(css: str) -> list[str]:
+    required = {
+        ".workspace-pages-surface .page-heading": {"display": "flex", "justify-content": "space-between", "align-items": "flex-end"},
+        ".workspace-pages-surface .page-heading h1": {"font-family": "var(--font-display)", "font-size": "24px", "font-weight": "500", "line-height": "1.6"},
+        ".workspace-pages-surface .page-heading p": {"font-size": "12px", "line-height": "1.6", "margin-top": "3px"},
+    }
+    actual: dict[str, dict[str, str]] = {}
+    for selector, body, contexts in parse_rules(css):
+        if not contexts:
+            actual.setdefault(selector, {}).update(dict(declarations(body)))
+    return [f"标题区 scoped 声明缺失或漂移：{selector}" for selector, required_values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in required_values.items())]
+
 
 def expect_diagnostic(css: str, expected: str, label: str) -> None:
     diagnostics = style_errors(css)
@@ -496,6 +507,14 @@ def main() -> int:
     expect(len(parsed) >= 20, "共享壳层视觉规则不足", counts)
     expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)), counts, True)
     expect(all(token in style for token in ("--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-space-")), "CPUI 令牌不完整", counts)
+    heading_declarations = {
+        ".workspace-pages-surface .page-heading": {"display": "flex", "justify-content": "space-between", "align-items": "flex-end"},
+        ".workspace-pages-surface .page-heading h1": {"font-family": "var(--font-display)", "font-size": "24px", "font-weight": "500", "line-height": "1.6"},
+        ".workspace-pages-surface .page-heading p": {"font-size": "12px", "line-height": "1.6", "margin-top": "3px"},
+    }
+    heading_errors = heading_contract_errors(style)
+    expect(not heading_errors, "标题区 scoped 声明缺失或漂移：" + "；".join(heading_errors), counts)
+    expect(not any(selector in replica for selector in (".page-heading {", ".page-heading h1 {", ".page-heading p {")), "replica.css 仍保留已迁移标题区规则", counts, True)
     expect("@media (max-width: 699px)" in style and "@media (prefers-reduced-motion: reduce)" in style and "transition-duration: 0.01ms" in style, "窄窗或 reduced-motion 契约缺失", counts)
     expect(".workspace-page" not in replica, "replica.css 仍残留壳层根规则", counts, True)
     expect(all(shared in replica for shared in (".page-tool-empty, .page-empty-note", ".page-empty.recent-empty", ".page-empty-action")), "共享空态规则被误删", counts)
@@ -562,6 +581,9 @@ def main() -> int:
             expect(not detected, "相似 class 不应误报：" + label, counts, True)
         else:
             expect(detected, "legacy page chrome mutation 未触发守卫：" + label, counts, True)
+
+    missing_heading_layout = style.replace("justify-content: space-between;", "justify-content: flex-start;", 1)
+    expect(bool(heading_contract_errors(missing_heading_layout)), "heading layout mutation 未触发标题区契约守卫", counts, True)
 
     escape = chr(92)
     for mutation, label in (
