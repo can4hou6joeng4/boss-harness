@@ -1888,7 +1888,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_navigation_explore_menu_visual.py`
 
-`scripts/check_navigation_explore_menu_visual.py` 核对 NavigationRail 的 Explore portal 菜单 CPUI 作用域：保留 Popover portal、探索菜单行、当前页面 `aria-current`、固定入口 `menuitemcheckbox`、`data-menu-row` / `data-menu-keep-open`、hover corridor、键盘与 IME 保护及导航 / 固定回调；样式限定 `.rail-explore-menu-surface` 及明确后代，使用 CPUI surface、foreground、muted、border、focus、control、space 与 motion 令牌，并在 reduced-motion 下使用精确 `0.01ms`。守卫拒绝旧主题变量、硬编码颜色、逗号 / 通配 / 未作用域选择器、外部资源、`!important`、`content/attr()`、危险运行时和无效动效。共 10 项结构、12 项行为。
+`scripts/check_navigation_explore_menu_visual.py` 核对 NavigationRail 的 Explore portal 菜单 CPUI 作用域：先截取 Explore Popover 块，保留 Popover portal、探索菜单行、当前页面 `aria-current`、固定入口 `menuitemcheckbox`、`data-menu-row` / `data-menu-keep-open`、hover corridor、键盘与 IME 保护及导航 / 固定回调；样式按 selector→声明快照限定 `.rail-explore-menu-surface` 及明确后代，使用 CPUI surface、foreground、muted、border、focus、control、space 与 motion 令牌，并在 reduced-motion 下使用精确 `0.01ms`。组件与样式 mutation 覆盖行 key、导航 / 固定参数、ARIA 状态、置顶 class、label/row/button/pin/focus 声明及布局 token，拒绝旧主题变量、硬编码颜色、逗号 / 通配 / 未作用域选择器、外部资源、`!important`、`content/attr()`、危险运行时和无效动效。共 11 项结构、24 项行为。
 
 ### `check_notification_test.py`
 

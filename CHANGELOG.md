@@ -1,4 +1,6 @@
-## 0.2.0-rc.1655 - 2026-12-29
+## 0.2.0-rc.1656 - 2026-12-29
+
+- 加固 NavigationRail Explore 菜单视觉守卫：抽取 portal 菜单块并锁定导航 / 固定回调、行 key、ARIA 状态、置顶 class 与完整 CPUI CSS 声明；新增 12 个真实组件与样式 mutation，未修改生产 UI、IPC/RPC、网络或存储。候选号不代表已发布。
 
 - 修复页面区块专属覆盖的级联优先级：说明区和已连接工具标题选择器现在带 `.workspace-pages-surface` 前缀，确保局部 margin、padding、窄窗列布局和空态边框不依赖 CSS 导入顺序；守卫新增 specificity 契约，未改 DOM、ARIA 或页面行为。候选号不代表已发布。
 
