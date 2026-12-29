@@ -114,7 +114,7 @@ def home_keyboard_hint_style_errors(css: str) -> list[str]:
     base = declarations.get((None, f"{SCOPE} .home-keyboard-hint"), {})
     kbd = declarations.get((None, f"{SCOPE} .home-keyboard-hint kbd"), {})
     compact = declarations.get(("@media (max-width: 640px)", f"{SCOPE} .home-keyboard-hint"), {})
-    if base.get("gap") != "var(--cpui-space-6)": errors.append("HomeKeyboardHint gap 必须使用 CPUI space token")
+    if base.get("gap") != "var(--cpui-space-5)": errors.append("HomeKeyboardHint gap 必须使用 CPUI space token")
     if base.get("margin-top") != "var(--cpui-space-6)": errors.append("HomeKeyboardHint margin-top 必须使用 CPUI space token")
     if base.get("color") != "var(--cpui-muted-foreground)": errors.append("HomeKeyboardHint 文字必须使用 muted-foreground token")
     if kbd.get("margin-right") != "var(--cpui-space-1)": errors.append("HomeKeyboardHint kbd 间距必须使用 CPUI space token")
@@ -222,7 +222,7 @@ def check() -> tuple[int, int]:
         if not style_errors(source): raise ValueError("样式变异未拒绝")
         behaviors += 1
     hint_token_mutations = (
-        style.replace("gap: var(--cpui-space-6);", "gap: 18px;", 1),
+        style.replace("gap: var(--cpui-space-5);", "gap: 18px;", 1),
         style.replace("margin-top: var(--cpui-space-6);", "margin-top: 23px;", 1),
         style.replace("margin-right: var(--cpui-space-1);", "margin-right: 3px;", 1),
         style.replace("color: var(--cpui-muted-foreground);", "color: var(--cpui-muted);", 1),

@@ -112,7 +112,7 @@
 
 .home-surface .home-keyboard-hint {
   display: flex;
-  gap: var(--cpui-space-6);
+  gap: var(--cpui-space-5);
   justify-content: center;
   margin-top: var(--cpui-space-6);
   font-size: 10px;

@@ -1,3 +1,7 @@
+## 0.2.0-rc.1648 - 2026-12-29
+
+- 微调首页快捷键提示间距令牌（沿 [Issue #5495](https://github.com/can4hou6joeng4/boss-harness/issues/5495)，承接 [PR #5496](https://github.com/can4hou6joeng4/boss-harness/pull/5496)）：默认横向 gap 使用 `--cpui-space-5`，使既有 `18px` 布局对齐到 4px 栅格时为 `20px`，保留紧凑密度缩放；同步更新专项守卫，确认 gap 回退为硬编码值时会失败。候选号不代表已发布。
+
 ## 0.2.0-rc.1647 - 2026-12-29
 
 - 加固 AppShell CPUI 壳层视觉守卫（沿 [Issue #5400](https://github.com/can4hou6joeng4/boss-harness/issues/5400) 与 [Issue #5411](https://github.com/can4hou6joeng4/boss-harness/issues/5411)）：抽取组件状态类与样式导入顺序契约，基线先通过后让 `app-shell-surface`、`with-browser` 和壳层样式导入三个变异重新执行契约并失败；保留现有登录回退、CSS selector/media mutation 检查。未修改 AppShell、CSS、WebContentsView、IPC/RPC、网络或存储；守卫仍通过 53 项结构 / 22 项行为，候选号不代表已发布。
