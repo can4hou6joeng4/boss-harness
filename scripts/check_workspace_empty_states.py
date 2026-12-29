@@ -31,7 +31,8 @@ PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
-STYLES = "apps/desktop/src/renderer/src/styles/replica.css"
+STYLES = "apps/desktop/src/renderer/src/styles/workspace-pages.css"
+LEGACY_STYLES = REPLICA
 RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
 SHARED = "packages/shared/src/index.ts"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
@@ -150,10 +151,12 @@ MODE_MENU_FRAGMENTS = (
     'onClick={() => { onModeChange?.(item.id); setMenu(null); focusInput(); }}',
 )
 STYLE_FRAGMENTS = (
+    ".workspace-pages-surface .page-empty-action {",
+    ".workspace-pages-surface .page-empty h2:focus-visible {",
+)
+LEGACY_STYLE_FRAGMENTS = (
     ".page-empty.recent-empty { min-height: 280px; }",
-    ".page-empty-action { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }",
     ".page-tool-empty .subtle-button { margin-top: 10px; display: flex; width: fit-content; }",
-    ".page-empty h2:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 3px; }",
 )
 SEGMENT_LIMIT = 900
 EXPECTED_RECENTS_NOTICE = 10
@@ -1086,6 +1089,7 @@ def check_workspace_empty_states() -> tuple[int, int]:
     shell = _read(SHELL)
     composer = _read(COMPOSER)
     styles = _read(STYLES)
+    legacy_styles = _read(LEGACY_STYLES)
     connected_tools = _read(CONNECTED_TOOLS)
     extracted_tools = 'className="connected-tools-surface"' in _strip_ts_comments(connected_tools)
     problems = _problems(pages)
@@ -1105,6 +1109,7 @@ def check_workspace_empty_states() -> tuple[int, int]:
     problems += _fragment_problems(composer, MODE_MENU_FRAGMENTS, COMPOSER)
     problems += _fragment_problems(shell, SHELL_FRAGMENTS, SHELL)
     problems += _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
+    problems += _fragment_problems(legacy_styles, LEGACY_STYLE_FRAGMENTS, LEGACY_STYLES)
     problems += _fragment_problems(_read(RECENTS_NOTICE), RECENTS_NOTICE_FRAGMENTS, RECENTS_NOTICE)
     problems += _fragment_problems(_read(DESKTOP_GUIDE), DESKTOP_GUIDE_FRAGMENTS, DESKTOP_GUIDE)
     # 反向断言：两处归档说明都必须经文案模块选择，不能退回页面内联旁路。
@@ -1128,7 +1133,7 @@ def check_workspace_empty_states() -> tuple[int, int]:
         raise ValueError(f"{PAGES} 资料库清除入口不得绕过焦点恢复处理器")
     if problems:
         raise ValueError("工作区无障碍状态不一致：" + "；".join(problems))
-    structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(TOOL_LIVE_FRAGMENTS) + len(SHELL_FRAGMENTS)
+    structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(LEGACY_STYLE_FRAGMENTS) + len(TOOL_LIVE_FRAGMENTS) + len(SHELL_FRAGMENTS)
     structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
     structure += len(RECENTS_CLEAR_FOCUS_FRAGMENTS) + len(LIBRARY_CLEAR_FOCUS_FRAGMENTS) + len(MODE_MENU_FRAGMENTS) + len(RECENTS_NOTICE_FRAGMENTS) + 4
     behavior = _check_behaviors() + _check_recents_notice_behaviors()
