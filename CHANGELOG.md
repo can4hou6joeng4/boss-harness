@@ -1,4 +1,6 @@
-## 0.2.0-rc.1635 - 2026-12-29
+## 0.2.0-rc.1636 - 2026-12-29
+
+- 抽取首页快捷键提示展示（沿 [Issue #5480](https://github.com/can4hou6joeng4/boss-harness/issues/5480)）：新增纯展示 `HomeKeyboardHint`，`HomeView` 继续负责平台快捷键标签格式化并传递 `lineBreakShortcut`；保留两个 `span` / `kbd`、`/` 快捷指令、换行文案和既有 `.home-surface` scoped CSS。`check_home_visual.py` 改为父层/子组件跨文件守卫，通过 45 项结构 / 18 项行为，拒绝 hooks、事件、refs、DOM mutation、IPC/RPC、网络、存储、计时器和动态 HTML；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
 - 抽取会话空态展示组件（沿 [Issue #5473](https://github.com/can4hou6joeng4/boss-harness/issues/5473)）：新增纯展示 `ConversationEmptyState`，`ConversationArea` 继续负责 `!messages.length && !running` 门禁和 `loadingHistory` 接线；保留加载 / 空态文案、`IconSparkles`、`p` / `span` 直接子级与既有 `.thread-empty-surface` scoped CSS。`check_thread_empty_visual.py` 改为跨文件检查并通过 13 项结构 / 45 项行为，拒绝 hooks、事件、refs、DOM mutation、危险 runtime 与视觉越界；未修改 IPC/RPC、网络、存储或原生 CPUI runtime。候选号不代表已发布。
 
