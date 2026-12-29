@@ -1,4 +1,6 @@
-## 0.2.0-rc.1645 - 2026-12-29
+## 0.2.0-rc.1646 - 2026-12-29
+
+- 加固 RecentSessionRow 视觉守卫（沿 [Issue #5440](https://github.com/can4hou6joeng4/boss-harness/issues/5440) 与 [Issue #5450](https://github.com/can4hou6joeng4/boss-harness/issues/5450)）：抽取统一组件契约检查，基线与四个 key、选择回调、相对时间和图标 marker 变异均重新执行守卫；修复原 mutation 只检查字符串残留而无法发现契约缺失的问题。未修改 RecentSessionRow 生产组件、IPC/RPC、网络、存储或实际发布状态；守卫仍通过 17 项结构 / 4 项行为，候选号不代表已发布。
 
 - 加固索引重建失败路径的故障注入守卫（沿 [Issue #5497](https://github.com/can4hou6joeng4/boss-harness/issues/5497)，承接 [PR #5498](https://github.com/can4hou6joeng4/boss-harness/pull/5498)）：在不改变生产恢复逻辑的前提下，新增 hardlink 失败、`failed-candidate` 创建失败和目录 `fsync` 失败场景，验证候选错误 / 目录同步错误 fail-closed、原始异常链、根目录索引字节、冲突副本和会话日志均保持可审计；`check_maintenance.py` 通过 113 项结构 / 13 个场景。候选号不代表已发布。
 

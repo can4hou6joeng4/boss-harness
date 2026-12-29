@@ -12,9 +12,7 @@ def read(path: Path) -> str:
 def runtime_errors(source: str) -> list[str]:
     return [token for token in ("fetch(", "window.boss", "ipcRenderer", "localStorage", "sessionStorage", "setTimeout(", "setInterval(", "document.", "dangerouslySetInnerHTML", "createPortal(") if token in source]
 
-def main() -> int:
-    component = read(COMPONENT)
-    parent = read(PARENT)
+def component_errors(component: str, parent: str) -> list[str]:
     required = (
         'import { IconChevronRight, IconHistory } from "./Icons";',
         'import { formatRelativeTime } from "@boss-harness/shared";',
@@ -32,30 +30,37 @@ def main() -> int:
         "onSelect(session)",
         "IconChevronRight size={14}",
     )
+    errors: list[str] = []
     missing = [token for token in required if token not in component]
     if missing:
-        raise SystemExit("RecentSessionRow 缺少：" + "、".join(missing))
-    if runtime_errors(component):
-        raise SystemExit("RecentSessionRow 引入危险运行时：" + "、".join(runtime_errors(component)))
+        errors.append("RecentSessionRow 缺少：" + "、".join(missing))
+    dangerous = runtime_errors(component)
+    if dangerous:
+        errors.append("RecentSessionRow 引入危险运行时：" + "、".join(dangerous))
     if '<RecentSessionRow key={session.id}' not in parent:
-        raise SystemExit("WorkspacePages 缺少 RecentSessionRow 接线")
+        errors.append("WorkspacePages 缺少 RecentSessionRow 接线")
     if "recentRows.map(({ session, project }) => <button" in parent or 'className="recent-row"' in parent:
-        raise SystemExit("WorkspacePages 仍保留最近会话行内 JSX")
+        errors.append("WorkspacePages 仍保留最近会话行内 JSX")
     if parent.count("<RecentSessionRow ") != 1:
-        raise SystemExit("WorkspacePages 必须唯一接线 RecentSessionRow")
+        errors.append("WorkspacePages 必须唯一接线 RecentSessionRow")
+    return errors
+
+def main() -> int:
+    component = read(COMPONENT)
+    parent = read(PARENT)
+    errors = component_errors(component, parent)
+    if errors:
+        raise SystemExit("RecentSessionRow 基线契约失败：" + "；".join(errors))
     for mutated, marker in (
         (parent.replace('<RecentSessionRow key={session.id}', '<RecentSessionRow key={session.title}', 1), "key=id"),
         (component.replace('onSelect(session)', 'onSelect(project as SessionItem)', 1), "onSelect session"),
         (component.replace('formatRelativeTime(session.updatedAt, now)', 'session.updatedAt', 1), "relative time"),
         (component.replace('className="recent-row-icon"', 'className="recent-icon"', 1), "icon marker"),
     ):
-        if marker == "key=id" and "key={session.id}" in mutated:
-            raise SystemExit("RecentSessionRow mutation 未拒绝：" + marker)
-        if marker == "onSelect session" and "onSelect(session)" in mutated:
-            raise SystemExit("RecentSessionRow mutation 未拒绝：" + marker)
-        if marker == "relative time" and "formatRelativeTime(session.updatedAt, now)" in mutated:
-            raise SystemExit("RecentSessionRow mutation 未拒绝：" + marker)
-        if marker == "icon marker" and 'className="recent-row-icon"' in mutated:
+        mutated_component = mutated if marker != "key=id" else component
+        mutated_parent = mutated if marker == "key=id" else parent
+        mutation_errors = component_errors(mutated_component, mutated_parent)
+        if not mutation_errors:
             raise SystemExit("RecentSessionRow mutation 未拒绝：" + marker)
     print("Recent session row visual: 17 structural checks, 4 behavior checks passed")
     return 0
