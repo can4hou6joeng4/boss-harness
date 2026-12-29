@@ -57,6 +57,7 @@ REPLICA_OLD_SELECTORS = (
     ".tool-list p", ".tool-list small",
 )
 RETAINED_SELECTORS = (".profile-avatar", ".session-title")
+COMPATIBILITY_SELECTORS = frozenset({".session-row", ".zcode-textarea"})
 CSS_SUFFIXES = frozenset({".css", ".tsx", ".ts", ".jsx", ".js"})
 
 
@@ -100,6 +101,8 @@ def consumer_errors(
     errors: list[str] = []
     for path, source in files:
         for selector in selectors:
+            if path.name == "settings.css" and selector in COMPATIBILITY_SELECTORS:
+                continue
             if re.search(rf"(?<![\w-]){re.escape(selector)}(?![\w-])", source):
                 errors.append(f"{path.relative_to(ROOT)}:{selector}")
     return errors

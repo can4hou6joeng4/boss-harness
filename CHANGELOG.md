@@ -1,6 +1,6 @@
 ## 0.2.0-rc.1661 - 2026-12-29
 
-- 清理 `app.css` 与 `settings.css` 中无生产消费者的 `.session-row` 和 `.zcode-textarea` 死规则（[Issue #5399](https://github.com/can4hou6joeng4/boss-harness/issues/5399)）：保留真实使用的 `.profile-avatar` / `.session-title` 与共享关键帧，扩展 `check_app_css_dead_rules.py` 拒绝旧选择器回流；未修改 TSX、运行时、IPC/RPC、网络或存储。候选号不代表已发布。
+- 清理 `app.css` 中无生产消费者的 `.session-row` 和 `.zcode-textarea` 死规则（[Issue #5399](https://github.com/can4hou6joeng4/boss-harness/issues/5399)）：保留 `settings.css` 的字号与紧凑密度兼容 fallback、真实使用的 `.profile-avatar` / `.session-title` 与共享关键帧，扩展 `check_app_css_dead_rules.py` 拒绝旧选择器回流；未修改 TSX、运行时、IPC/RPC、网络或存储。候选号不代表已发布。
 
 - 加固 Settings keyboard 声明级视觉守卫（承接 [Issue #5406](https://github.com/can4hou6joeng4/boss-harness/issues/5406)）：锁定键盘分区根容器、kbd 尺寸/间距/边框/背景、按钮悬浮/焦点与动效声明，并验证删除单条声明会被拒绝；未修改 SettingsDialog、生产 CSS、IPC/RPC、网络或存储。候选号不代表已发布。
 
