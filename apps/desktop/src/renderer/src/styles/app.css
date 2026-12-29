@@ -95,9 +95,7 @@ html, body, #root {
 .workspace-layout {
   display: flex;
   flex: 1;
-  height: calc(100vh - var(--height-titlebar));
   overflow: hidden;
-  position: relative;
 }
 
 .session-title {
@@ -129,7 +127,6 @@ html, body, #root {
   flex-direction: column;
   position: relative;
   overflow: hidden;
-  height: 100%;
 }
 
 /* ========================================================

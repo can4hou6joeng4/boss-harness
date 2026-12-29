@@ -1,4 +1,6 @@
-## 0.2.0-rc.1661 - 2026-12-29
+## 0.2.0-rc.1662 - 2026-12-29
+
+- 收口 AppShell 壳层几何声明：`shell-surface.css` 现在明确承载工作区高度 / 定位与主画布高度，移除 `app.css` 中对应的重复声明；视觉守卫新增声明快照与 legacy 几何回流检查，保留登录侧栏、线程画布、紧凑密度和摘要回退。
 
 - 清理 `app.css` 中无生产消费者的 `.session-row` 和 `.zcode-textarea` 死规则（[Issue #5399](https://github.com/can4hou6joeng4/boss-harness/issues/5399)）：保留 `settings.css` 的字号与紧凑密度兼容 fallback、真实使用的 `.profile-avatar` / `.session-title` 与共享关键帧，扩展 `check_app_css_dead_rules.py` 拒绝旧选择器回流；未修改 TSX、运行时、IPC/RPC、网络或存储。候选号不代表已发布。
 

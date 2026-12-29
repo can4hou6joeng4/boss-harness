@@ -40,9 +40,11 @@ REQUIRED_DECLARATIONS = {
     ),
     ".app-shell-surface.browser-window": (("border", "1px solid var(--border-color)"), ("border-radius", "13px")),
     ".app-shell-surface .workspace-layout": (
-        ("flex", "1"), ("display", "flex"), ("min-height", "0"),
+        ("flex", "1"), ("display", "flex"),
+        ("height", "calc(100vh - var(--height-titlebar))"),
+        ("min-height", "0"),
         ("overflow", "hidden"), ("background", "var(--bg-app)"),
-        ("padding", "0 4px 4px 0"),
+        ("padding", "0 4px 4px 0"), ("position", "relative"),
     ),
     ".app-shell-surface .workspace-surface": (
         ("display", "flex"), ("flex", "1"), ("min-width", "0"),
@@ -50,7 +52,8 @@ REQUIRED_DECLARATIONS = {
         ("background", "var(--bg-window)"), ("border", "1px solid var(--border-color)"),
     ),
     ".app-shell-surface .main-canvas": (
-        ("flex", "1"), ("min-width", "0"), ("min-height", "0"),
+        ("flex", "1"), ("height", "100%"),
+        ("min-width", "0"), ("min-height", "0"),
         ("position", "relative"), ("overflow", "hidden"),
         ("background", "var(--bg-window)"), ("display", "flex"),
         ("flex-direction", "column"), ("border", "0"), ("border-radius", "0"),
@@ -62,6 +65,11 @@ REQUIRED_DECLARATIONS = {
 
 LEGACY_RULES = (
     ".app-container {", ".workspace-layout {", ".workspace-surface {", ".main-canvas {",
+)
+LEGACY_GEOMETRY = (
+    (".workspace-layout", "height: calc(100vh - var(--height-titlebar));"),
+    (".workspace-layout", "position: relative;"),
+    (".main-canvas", "height: 100%;"),
 )
 LOGIN_RULES = (
     ".with-browser .main-canvas { flex-direction: row; }",
@@ -139,6 +147,60 @@ def declarations(body: str) -> dict[str, str]:
         name, value = item.split(":", 1)
         result[name.strip()] = value.strip()
     return result
+
+
+def selector_bodies(css: str, selector: str) -> list[str]:
+    return [
+        match.group("body")
+        for match in re.finditer(
+            rf"(?ms)^\s*{re.escape(selector)}\s*\{{(?P<body>.*?)\}}",
+            strip_comments(css),
+        )
+    ]
+
+
+def legacy_geometry_errors(app_css: str, replica: str) -> list[str]:
+    errors: list[str] = []
+    for selector, declaration in LEGACY_GEOMETRY:
+        for path, css in (("app.css", app_css), ("replica.css", replica)):
+            if any(declaration in body for body in selector_bodies(css, selector)):
+                errors.append(f"{path} 不得保留已迁移几何声明：{selector} {declaration}")
+    return errors
+
+
+def scoped_declaration_errors(style: str) -> list[str]:
+    errors: list[str] = []
+    try:
+        parsed = split_rules(style)
+    except ValueError as error:
+        return [str(error)]
+    actual_rules = {selector: declarations(body) for selector, body in parsed}
+    if set(actual_rules) != SELECTORS:
+        errors.append("壳层 selector 集合发生漂移")
+    for selector, expected_values in REQUIRED_DECLARATIONS.items():
+        expected = dict(expected_values)
+        actual = actual_rules.get(selector, {})
+        if set(actual) != set(expected):
+            errors.append(f"{selector} 的声明集合发生漂移")
+        for name, value in expected.items():
+            if actual.get(name) != value:
+                errors.append(f"{selector} 的 {name} 值不匹配")
+    return errors
+
+
+def mutate_scoped_declaration(style: str, selector: str, name: str, value: str) -> str:
+    rule = re.search(
+        rf"(?ms)^(?P<prefix>\s*{re.escape(selector)}\s*\{{)(?P<body>.*?)(?P<suffix>\}})",
+        style,
+    )
+    if not rule:
+        raise ValueError(f"无法定位壳层 selector：{selector}")
+    body = rule.group("body")
+    declaration = re.search(rf"(?m)^(?P<prefix>\s*{re.escape(name)}\s*:\s*)[^;]+(?P<suffix>;)", body)
+    if not declaration:
+        raise ValueError(f"无法定位壳层声明：{selector} {name}")
+    mutated_body = body[:declaration.start()] + declaration.group("prefix") + value + declaration.group("suffix") + body[declaration.end():]
+    return style[:rule.start("body")] + mutated_body + style[rule.end("body"):]
 
 def login_blocks(css: str) -> list[tuple[str, tuple[str, ...], dict[str, str]]]:
     cleaned = strip_comments(css)
@@ -249,6 +311,8 @@ def validate() -> tuple[int, int]:
         for name, value in REQUIRED_DECLARATIONS[selector]:
             structures += expect(actual.get(name) == value, f"{selector} 的 {name} 值不匹配")
     structures += expect(all(rule in app_css or rule in replica for rule in LEGACY_RULES), "旧壳层规则未保留")
+    legacy_errors = legacy_geometry_errors(app_css, replica)
+    structures += expect(not legacy_errors, "旧壳层几何声明未收口：" + "；".join(legacy_errors))
     structures += expect(all(rule in sidebar for rule in LOGIN_RULES), "登录侧栏回退规则未保留")
     fallback_errors = login_fallback_errors(sidebar)
     structures += expect(not fallback_errors, "登录侧栏回退快照失败：" + "；".join(fallback_errors))
@@ -276,6 +340,18 @@ def validate() -> tuple[int, int]:
         if all(item in SELECTORS for item, _ in mutated_rules) and len(mutated_rules) == len(SELECTORS):
             raise ValueError(f"selector 越界变异未触发：{selector}")
         behaviors += 1
+    for selector, name, value in (
+        (".app-shell-surface .workspace-layout", "height", "calc(100vh - var(--height-titlebar))"),
+        (".app-shell-surface .workspace-layout", "position", "relative"),
+        (".app-shell-surface .main-canvas", "height", "100%"),
+    ):
+        mutated_style = mutate_scoped_declaration(style, selector, name, value + "-mutated")
+        errors = scoped_declaration_errors(mutated_style)
+        behaviors += expect(bool(errors), f"壳层声明变异未触发守卫：{selector} {name}")
+    for selector, declaration in LEGACY_GEOMETRY:
+        mutated_css = app_css + f"\n{selector} {{ {declaration} }}\n"
+        errors = legacy_geometry_errors(mutated_css, replica)
+        behaviors += expect(bool(errors), f"legacy 几何声明回流未触发守卫：{selector} {declaration}")
     behaviors += expect(".app-shell-surface.with-browser .main-canvas" in style and ".app-shell-surface.browser-expanded .conversation-pane" in style, "浏览器状态 scoped 规则缺失")
     behaviors += expect("with-summary" in component and "with-summary" not in style, "首片不得迁移 summary 断点")
     for mutation, label in (
