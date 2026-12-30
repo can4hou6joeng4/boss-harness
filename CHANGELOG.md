@@ -1,3 +1,7 @@
+## 0.2.0-rc.1685 - 2026-12-30
+
+- 修正文档中写死的 Electron 版本口径（[Issue #5555](https://github.com/can4hou6joeng4/boss-harness/issues/5555)）：`CONTRIBUTING.md` 两处与 `SETUP.md` 一处声称「当前为 Electron 45.7.0」，与同候选 `apps/desktop/package.json` 和 `package-lock.json` 锁定的 `45.8.2` 不一致；`SETUP.md` 引用 `CONTRIBUTING.md` 口径使错误扩散，用户按文档核对 `npx electron --version` 会误判安装失败。现在三处均改为「以锁文件为准、不写死具体版本号」的口径，与既有「以桌面包配置与锁文件为准」约定一致，后续升级不再需要同步文档版本号；不改动任何安装、重试与停止条件。
+
 ## 0.2.0-rc.1684 - 2026-12-30
 
 - 收口分支弹窗滚动列表行按钮焦点环的裁切（[Issue #5552](https://github.com/can4hou6joeng4/boss-harness/issues/5552)）：会话分支弹窗 `.rewind-points` 是无内边距的滚动列表，紧凑密度下 `.branch-row` 仅 `--cpui-space-2`（4px）垂直内边距，小于焦点环外扩量（2px + 3px = 5px），滚动到边界时行内「切换到此分支 / 从这里重新开始」按钮焦点环被裁切；新增登记 `.branch-dialog-surface .branch-row .secondary-button:focus-visible` 并按 `--cpui-focus-ring-width` 完全内缩，共享 `.secondary-button`、摘要选项与页脚按钮焦点保持正向偏移，不改 `.rewind-points` 滚动几何、`.branch-row` 布局与按钮 aria / disabled / 焦点回执契约。`check_branch_dialog_visual.py` 精确锁定行内内缩焦点与共享 / 摘要 / 页脚正向焦点的声明集合，扫描全部样式表拒绝分支作用域的焦点几何覆盖，拒绝正偏移回流、重复规则、`outline-*` longhand、`all` 重置与跨表覆盖，并锁定焦点令牌只在 `:root` 定义。相关守卫为 `96/41`。候选号不代表已发布。

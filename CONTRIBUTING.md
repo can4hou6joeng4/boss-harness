@@ -43,7 +43,7 @@ Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScri
 
 **候选版本同步顺序**：交付 PR 递增源码候选号时先用 `scripts/bump_version.py` 不带 `--write` 干跑，干跑只输出一行汇总（待更新文件数量与首尾版本），核对其符合预期后加 `--write` 落盘，再用 `git diff` 逐处核对根包、工作区包、锁文件、Python 包、使用指南版本行与 CHANGELOG 首条标题的目标改动；随后在 CHANGELOG 顶部补写本候选的条目（严格递减，不覆盖既有条目），最后运行 `scripts/check_versions.py` 复核版本一致性。
 
-桌面 Electron 版本以[桌面包配置](apps/desktop/package.json)与[锁文件](package-lock.json)为准，当前为 Electron 45.7.0；Electron 44 起要求 macOS 13+，因此当前桌面最低 macOS 为 13，该要求不适用于独立 Python 内核 wheel。Windows / Linux 的桌面启动与界面尚未在真实系统验收。Electron 42 起不再通过 postinstall 自动下载运行时；`npx install-electron --no` 执行官方下载与校验，需要网络。源码构建 CI 不启动 Electron，执行运行验证前须确认本机二进制安装成功。
+桌面 Electron 版本以[桌面包配置](apps/desktop/package.json)与[锁文件](package-lock.json)为准，不在此写死具体版本号；Electron 44 起要求 macOS 13+，因此当前桌面最低 macOS 为 13，该要求不适用于独立 Python 内核 wheel。Windows / Linux 的桌面启动与界面尚未在真实系统验收。Electron 42 起不再通过 postinstall 自动下载运行时；`npx install-electron --no` 执行官方下载与校验，需要网络。源码构建 CI 不启动 Electron，执行运行验证前须确认本机二进制安装成功。
 
 ### Electron 运行时安装失败的处理
 
@@ -57,7 +57,7 @@ Source build 在其检查子集之后执行 npm 依赖安装与审计、TypeScri
 | 权限或磁盘不足（无写入权限、空间不足） | 停止，先由用户处理权限或磁盘 |
 | 无法归类或重试后仍失败 | 停止，把原始错误交给用户 |
 
-选择停止时，把原始错误输出交给用户，不要自行降级处理。禁止用跳过下载、关闭校验或改用非官方来源的方式绕过失败（例如 `ELECTRON_SKIP_BINARY_DOWNLOAD` 一类跳过下载的开关，或手动放置来路不明的二进制）；这些做法不能作为修复手段。安装成功后，运行 `npx electron --version` 做最低验证，输出的版本必须与锁文件锁定的 Electron 版本（当前 45.7.0）一致；不一致或命令失败同样按停止条件处理。`SETUP.md` 的 Electron 安装步骤引用本节口径。
+选择停止时，把原始错误输出交给用户，不要自行降级处理。禁止用跳过下载、关闭校验或改用非官方来源的方式绕过失败（例如 `ELECTRON_SKIP_BINARY_DOWNLOAD` 一类跳过下载的开关，或手动放置来路不明的二进制）；这些做法不能作为修复手段。安装成功后，运行 `npx electron --version` 做最低验证，输出的版本必须与锁文件锁定的 Electron 版本一致；不一致或命令失败同样按停止条件处理。`SETUP.md` 的 Electron 安装步骤引用本节口径。
 
 桌面依赖或宿主改动还需运行实际 Electron 验证，覆盖生产 preload、renderer、IPC 拒绝边界、重连及隔离登录视图。类型检查与构建通过不能代替真实平台或安装包验收。
 
