@@ -74,7 +74,7 @@
 }
 .rewind-overlay-surface .rewind-point input:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
 }
 .rewind-overlay-surface .rewind-point span {
   display: flex;

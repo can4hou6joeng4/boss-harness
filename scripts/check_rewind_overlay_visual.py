@@ -72,6 +72,19 @@ COLOR = re.compile(
     r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(",
     re.I,
 )
+FOCUS_OUTLINE = "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"
+FOCUS_OFFSET = "calc(var(--cpui-focus-ring-width) * -1)"
+POSITIVE_OFFSET = "var(--cpui-focus-ring-offset)"
+POINT_FOCUS_SELECTOR = SURFACE + " .rewind-point input:focus-visible"
+POINT_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": FOCUS_OFFSET,
+}
+ACTIONS_FOCUS_SELECTOR = SURFACE + " .dialog-actions button:focus-visible"
+ACTIONS_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": POSITIVE_OFFSET,
+}
 
 
 def read(relative: str) -> str:
@@ -200,6 +213,59 @@ def style_problems(style: str) -> list[str]:
     return problems
 
 
+def _focus_declaration_pairs(body: str) -> list[tuple[str, str]] | None:
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for chunk in body.split(";"):
+        if ":" not in chunk:
+            continue
+        name, value = chunk.split(":", 1)
+        normalized = name.strip().lower()
+        if not normalized or normalized in seen:
+            return None
+        seen.add(normalized)
+        pairs.append((normalized, " ".join(value.split())))
+    return pairs or None
+
+
+def focus_errors(style: str, style_documents: dict[str, str]) -> list[str]:
+    documents = dict(style_documents)
+    documents["rewind-overlay.css"] = style
+    problems: list[str] = []
+    try:
+        rules = parse_rules(documents["rewind-overlay.css"])
+    except ValueError as error:
+        return [str(error)]
+    registered = {
+        POINT_FOCUS_SELECTOR: (POINT_FOCUS_DECLARATIONS, None),
+        ACTIONS_FOCUS_SELECTOR: (ACTIONS_FOCUS_DECLARATIONS, None),
+    }
+    for (media, selector, body), (expected, _) in (
+        ((media, selector, body), registered.get(selector, (None, None)))
+        for media, selector, body in rules
+    ):
+        if expected is None:
+            continue
+        pairs = _focus_declaration_pairs(body)
+        if pairs is None or dict(pairs) != expected or len(pairs) != len(expected):
+            problems.append(f"rewind-overlay.css: {selector} 焦点声明集合失配")
+    for filename, css in documents.items():
+        if filename == "rewind-overlay.css":
+            continue
+        cleaned = strip_comments(css)
+        for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", cleaned):
+            selector, body = match.group(1).strip(), match.group(2)
+            if ":focus" not in selector:
+                continue
+            if not re.search(r"rewind-overlay-surface|rewind-point|rewind-points", selector):
+                continue
+            pairs = _focus_declaration_pairs(body)
+            names = {name for name, _ in (pairs or ())}
+            if names & {"outline", "all"} or any(name.startswith("outline-") for name in names):
+                problems.append(f"{filename}: {selector} 不得声明焦点几何")
+    return problems
+
+
 def component_problems(component: str) -> list[str]:
     required = (
         'import "../styles/rewind-overlay.css";',
@@ -255,7 +321,14 @@ def check() -> tuple[int, int]:
             raise ValueError(f"样式缺少关键声明：{fragment}")
     if f"Verify RewindOverlay visual contract  scripts/{SCRIPT}" not in manifest or SCRIPT not in docs:
         raise ValueError("manifest/技术参考未登记 guard")
-    structures = 11 + len(TOKENS) + 6 + len(rules) + 3
+    style_documents = {
+        path.name: (ROOT / "apps/desktop/src/renderer/src/styles" / path.name).read_text(encoding="utf-8")
+        for path in sorted((ROOT / "apps/desktop/src/renderer/src/styles").glob("*.css"))
+    }
+    focus_problems = focus_errors(style, style_documents)
+    if focus_problems:
+        raise ValueError("回溯点焦点环边界失败：" + "；".join(focus_problems))
+    structures = 12 + len(TOKENS) + 6 + len(rules) + 3
     behavior = 0
     for source in (
         component.replace("rewind-overlay-surface", "rewind-overlay-outside", 1),
@@ -278,6 +351,47 @@ def check() -> tuple[int, int]:
         if not style_problems(source):
             raise ValueError("样式变异未拒绝")
         behavior += 1
+    focus_rejections = (
+        (
+            style.replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1),
+            "回溯点焦点不得回流正向偏移",
+        ),
+        (
+            style + "\n" + POINT_FOCUS_SELECTOR + " { outline: none; }",
+            "回溯点焦点规则不得重复回流",
+        ),
+        (
+            style.replace(
+                POINT_FOCUS_SELECTOR + " {\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";\n}",
+                POINT_FOCUS_SELECTOR + " {\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";\n  outline-width: 0;\n}",
+                1,
+            ),
+            "回溯点焦点规则不得追加 outline longhand",
+        ),
+        (
+            style.replace(ACTIONS_FOCUS_SELECTOR + " {\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + POSITIVE_OFFSET + ";\n}",
+                        ACTIONS_FOCUS_SELECTOR + " {\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";\n}", 1),
+            "页脚按钮焦点不得改为内嵌偏移",
+        ),
+    )
+    for source, label in focus_rejections:
+        if source == style:
+            raise ValueError("回溯点焦点 mutation 未改变输入：" + label)
+        mutated_documents = dict(style_documents)
+        mutated_documents["rewind-overlay.css"] = source
+        if not focus_errors(source, mutated_documents):
+            raise ValueError("回溯点焦点变异未拒绝：" + label)
+        behavior += 1
+    cross_file = dict(style_documents)
+    cross_file["app.css"] = style_documents["app.css"] + "\n" + SURFACE + " .rewind-point input:focus-visible { outline: none; }"
+    if not focus_errors(style, cross_file):
+        raise ValueError("其他样式表不得覆盖回溯点焦点环")
+    behavior += 1
+    safe_cross_file = dict(style_documents)
+    safe_cross_file["app.css"] = style_documents["app.css"] + "\n.unrelated-surface .rewind-note { color: var(--cpui-muted); }"
+    if focus_errors(style, safe_cross_file):
+        raise ValueError("非焦点跨样式表规则不应误判")
+    behavior += 1
     legacy_mutations = (
         (replica + "\n.rewind-point { display: flex; }", True),
         (replica + "\n.rewind-point.selected { background: transparent; }", True),

@@ -1,3 +1,7 @@
+## 0.2.0-rc.1679 - 2026-12-30
+
+- 收口会话回溯点焦点环的滚动裁切（[Issue #5542](https://github.com/can4hou6joeng4/boss-harness/issues/5542)）：会话回溯弹窗 `.rewind-points-surface` 是 `overflow: auto` 滚动容器（`max-height: 42vh`，窄窗 `32vh`）且无内边距，回溯点 radio 继承 `3px` 焦点环加正向偏移，在列表滚动边界被裁切；`.rewind-point input:focus-visible` 改用按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，页脚按钮焦点保持正向偏移，不改 `RewindOverlay.tsx` 的 radio 语义、选中状态、`onConfirmRewind` 回调、布局与动效。`check_rewind_overlay_visual.py` 精确锁定回溯点内嵌焦点与页脚按钮正向焦点的声明集合，扫描全部样式表拒绝 Rewind 作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `60/24`。候选号不代表已发布。
+
 ## 0.2.0-rc.1678 - 2026-12-30
 
 - 收口自定导航栏排序柄焦点环的滚动裁切（[Issue #5540](https://github.com/can4hou6joeng4/boss-harness/issues/5540)）：自定导航栏弹窗 `.navigation-customize-content` 是 `overflow: auto` 滚动容器、顶部内边距仅 `2px`，键盘排序柄 `.navigation-drag-handle` 继承通用 `button:focus-visible` 的 `2px` 焦点环加 `3px` 正向偏移，在滚动边界被裁切；改用按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，不改 `NavigationRail.tsx` 的拖拽 / 键盘排序逻辑、`aria-pressed`、ARIA、布局与行高。`check_navigation_customize_visual.py` 改为复用共享 `legacy_cascade.py` 解析，精确锁定排序柄焦点 selector 与内嵌焦点声明集合，`--cpui-focus-ring-width` / `--cpui-focus-ring-color` / `--cpui-focus-ring-offset` 锁定为 `:root` 主题令牌，同 selector 的附加焦点规则只允许背景 / 文字反馈；拒绝 `outline` 家族、`all` 重置、令牌重定义、`@property`、`@scope`、转义 selector、keyframe、跨样式表注入、高特异性回流与状态类 / 后代 / 通用焦点规则的 fail-open 覆盖，并保留字符串分号、自定义属性块值、相似 class 与非弹窗作用域的负向样本。相关守卫为 `9/31`。候选号不代表已发布。
