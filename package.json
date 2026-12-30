@@ -24,7 +24,7 @@
     "dom-accessibility-api": "^0.7.1",
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
-    "typescript": "^5.6.0"
+    "typescript": "^7.1.2"
   },
   "repository": {
     "type": "git",
