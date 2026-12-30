@@ -196,6 +196,79 @@ _ALLOWED_MEDIA = frozenset((
 _REDUCED_MEDIA = "@media (prefers-reduced-motion: reduce)"
 _MOTION_PROPERTY = re.compile(r"^(?:transition|animation)(?:-[a-z-]+)?$", re.I)
 _ZERO_DURATION = re.compile(r"(?<![.\d])0+(?:\.0+)?(?:s|ms)?(?![.\w])", re.I)
+DECLARATION_CONTRACT: dict[tuple[str, tuple[str, ...]], tuple[tuple[str, str], ...]] = {
+    (".connected-tools-surface", ()): (("min-width", "0"),),
+    (".connected-tools-surface .connected-tools-heading", ()): (
+        ("display", "flex"), ("align-items", "center"),
+        ("justify-content", "space-between"), ("gap", "var(--cpui-space-3)"),
+        ("margin-bottom", "var(--cpui-space-4)"),
+    ),
+    (".workspace-pages-surface .connected-tools-surface .connected-tools-title", ()): (
+        ("min-width", "0"), ("margin-bottom", "0"),
+    ),
+    (".workspace-pages-surface .connected-tools-surface .connected-tools-title:focus-visible", ()): (
+        ("outline", "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"),
+        ("outline-offset", "var(--cpui-focus-ring-offset)"), ("border-radius", "var(--radius-sm)"),
+    ),
+    (".connected-tools-surface .connected-tools-refresh", ()): (
+        ("flex", "0 0 auto"), ("min-height", "var(--cpui-control-height-sm)"),
+        ("transition", "background-color var(--cpui-motion-fast), border-color var(--cpui-motion-fast), color var(--cpui-motion-fast)"),
+    ),
+    (".connected-tools-surface .connected-tools-refresh:focus-visible", ()): (
+        ("outline", "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"),
+        ("outline-offset", "var(--cpui-focus-ring-offset)"),
+    ),
+    (".connected-tools-surface .connected-tools-state", ()): (
+        ("display", "block"), ("margin", "0 0 var(--cpui-space-1)"),
+        ("padding", "var(--cpui-space-5) 0"), ("color", "var(--cpui-muted)"),
+        ("font-size", "12px"), ("line-height", "1.7"), ("overflow-wrap", "anywhere"),
+    ),
+    (".connected-tools-surface .connected-tools-status .connected-tools-state:empty", ()): (("display", "none"),),
+    (".connected-tools-surface .connected-tools-state-error", ()): (("color", "var(--cpui-danger)"),),
+    (".connected-tools-surface .connected-tools-list", ()): (
+        ("display", "grid"), ("grid-template-columns", "repeat(auto-fit, minmax(min(100%, 280px), 1fr))"),
+        ("gap", "var(--cpui-space-2)"),
+    ),
+    (".connected-tools-surface .connected-tools-card", ()): (
+        ("min-width", "0"), ("padding", "var(--cpui-space-3)"),
+        ("border", "1px solid var(--cpui-border)"), ("border-radius", "var(--radius-xl)"),
+        ("background", "var(--cpui-surface)"),
+    ),
+    (".connected-tools-surface .connected-tools-card-heading", ()): (
+        ("display", "flex"), ("align-items", "flex-start"),
+        ("justify-content", "space-between"), ("gap", "var(--cpui-space-2)"),
+    ),
+    (".connected-tools-surface .connected-tools-name", ()): (
+        ("min-width", "0"), ("color", "var(--cpui-foreground)"),
+        ("font", "12px var(--font-mono)"), ("overflow-wrap", "anywhere"),
+    ),
+    (".connected-tools-surface .connected-tools-badge", ()): (
+        ("display", "inline-flex"), ("align-items", "center"), ("min-height", "22px"),
+        ("padding", "var(--cpui-space-1) var(--cpui-space-2)"),
+        ("border", "1px solid var(--cpui-border)"), ("border-radius", "var(--radius-full)"),
+        ("color", "var(--cpui-muted)"), ("font-size", "11px"), ("line-height", "1.4"),
+    ),
+    (".connected-tools-surface .connected-tools-permission", ()): (("flex", "0 0 auto"),),
+    (".connected-tools-surface .connected-tools-permission.is-read-only", ()): (
+        ("border-color", "color-mix(in srgb, var(--cpui-success) 38%, var(--cpui-border))"), ("color", "var(--cpui-success)"),
+    ),
+    (".connected-tools-surface .connected-tools-permission.requires-approval", ()): (
+        ("border-color", "color-mix(in srgb, var(--cpui-warning) 38%, var(--cpui-border))"), ("color", "var(--cpui-warning)"),
+    ),
+    (".connected-tools-surface .connected-tools-permission.is-writable", ()): (
+        ("border-color", "color-mix(in srgb, var(--cpui-warning) 38%, var(--cpui-border))"), ("color", "var(--cpui-warning)"),
+    ),
+    (".connected-tools-surface .connected-tools-description", ()): (
+        ("margin", "var(--cpui-space-2) 0 0"), ("color", "var(--cpui-muted)"),
+        ("font-size", "11px"), ("line-height", "1.65"), ("overflow-wrap", "anywhere"),
+    ),
+    (".connected-tools-surface .connected-tools-execution", ()): (
+        ("display", "flex"), ("gap", "var(--cpui-space-1)"), ("margin-top", "var(--cpui-space-2)"),
+    ),
+    (".connected-tools-surface .connected-tools-heading", ("@media (max-width: 699px)",)): (("align-items", "flex-start"),),
+    (".connected-tools-surface .connected-tools-refresh", ("@media (max-width: 699px)",)): (("white-space", "nowrap"),),
+    (".connected-tools-surface .connected-tools-refresh", (_REDUCED_MEDIA,)): (("transition-duration", "0.01ms"),),
+}
 
 
 def _normalize_media(prelude: str) -> str:
@@ -391,6 +464,26 @@ def _motion_problems(rules: list[tuple[str, str, tuple[str, ...]]]) -> list[str]
     return problems
 
 
+def _declaration_problems(styles: str) -> list[str]:
+    rules = _rules(_without_comments(styles), SCOPE)
+    declarations: dict[tuple[str, tuple[str, ...]], list[tuple[str, str]]] = {}
+    for prelude, body, contexts in rules:
+        for selector in _split_selectors(prelude):
+            values = declarations.setdefault((selector, contexts), [])
+            for raw in body.split(";"):
+                if ":" not in raw:
+                    continue
+                property_name, value = raw.split(":", 1)
+                property_name = property_name.strip().lower()
+                if property_name:
+                    values.append((property_name, " ".join(value.strip().split())))
+    return [
+        f"{selector} {contexts} 声明快照不匹配：期望 {expected!r}，实际 {declarations.get((selector, contexts), [])!r}"
+        for (selector, contexts), expected in DECLARATION_CONTRACT.items()
+        if declarations.get((selector, contexts), []) != list(expected)
+    ]
+
+
 def _assert_rules_rejected(css: str, label: str) -> None:
     try:
         _rules(_without_comments(css), SCOPE)
@@ -413,6 +506,48 @@ def _assert_motion_accepted(css: str, label: str) -> None:
         raise ValueError(f"合法动效变异被误拒绝：{label}（{'、'.join(problems)}）")
 
 
+def _assert_declaration_rejected(css: str, label: str) -> None:
+    if _declaration_problems(css):
+        return
+    raise ValueError(f"声明变异未被拒绝：{label}")
+
+
+def _remove_declaration(styles: str, selector: str, contexts: tuple[str, ...], property_name: str) -> str:
+    selector_pattern = re.escape(selector)
+    rule_pattern = re.compile(rf"(?ms)(^|\n)([ \t]*{selector_pattern}\s*\{{)([^{{}}]*)(\}})")
+    context_pattern = _rules(_without_comments(styles), SCOPE)
+    if not any(prelude == selector and rule_contexts == contexts for prelude, _, rule_contexts in context_pattern):
+        raise ValueError(f"无法定位声明规则：{selector} {contexts}")
+    if contexts:
+        media = contexts[-1]
+        escaped_media = re.escape(media)
+        wrapper = re.compile(
+            r"(?s)(@media\s*\([^{{}}]+\)\s*\{)((?:[^{}]|\{[^{}]*\})*)(\})"
+        )
+        wrappers = list(wrapper.finditer(styles))
+        target = next((match for match in wrappers if _normalize_media(match.group(1).removesuffix("{")) == media), None)
+        if target is None:
+            raise ValueError(f"无法定位媒体规则：{media}")
+        inner = target.group(2)
+        mutated_inner = _remove_declaration(inner, selector, (), property_name)
+        return styles[:target.start(2)] + mutated_inner + styles[target.end(2):]
+    declaration_pattern = re.compile(rf"(?m)(^|;)\s*{re.escape(property_name)}\s*:\s*[^;]+;", re.I)
+    changed = False
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal changed
+        body = match.group(3)
+        mutated_body, count = declaration_pattern.subn(r"\1", body)
+        if count:
+            changed = True
+        return match.group(1) + match.group(2) + mutated_body + match.group(4)
+
+    mutated = rule_pattern.sub(replace, styles)
+    if not changed:
+        raise ValueError(f"无法删除声明：{selector} {property_name}")
+    return mutated
+
+
 def check_structure(component: str, styles: str) -> int:
     missing = [fragment for fragment in COMPONENT_FRAGMENTS if fragment not in component]
     missing.extend(fragment for fragment in STYLE_FRAGMENTS if fragment not in styles)
@@ -422,7 +557,10 @@ def check_structure(component: str, styles: str) -> int:
         raise ValueError("connected-tools-title 必须位于 workspace-pages-surface 内以保证覆盖顺序")
     if re.search(r"(?m)^\\.connected-tools-surface \\.connected-tools-title(?:|:focus-visible) \\{", styles):
         raise ValueError("connected-tools-title 不得退回低 specificity")
-    return len(COMPONENT_FRAGMENTS) + len(STYLE_FRAGMENTS)
+    contract = _declaration_problems(styles)
+    if contract:
+        raise ValueError("样式声明契约不完整：" + "、".join(contract))
+    return len(COMPONENT_FRAGMENTS) + len(STYLE_FRAGMENTS) + len(DECLARATION_CONTRACT)
 
 
 def check_behavior(component: str, styles: str) -> int:
@@ -620,6 +758,13 @@ def check_behavior(component: str, styles: str) -> int:
         if not _runtime_problems(mutation):
             raise ValueError(f"行为变异未被拒绝：{label}")
         passed += 1
+    for (selector, contexts), properties in DECLARATION_CONTRACT.items():
+        for property_name, _ in properties:
+            mutated = _remove_declaration(styles, selector, contexts, property_name)
+            if mutated == styles:
+                raise ValueError(f"声明 mutation 未改变样式：{selector} {property_name}")
+            _assert_declaration_rejected(mutated, f"{selector} 删除 {property_name}")
+            passed += 1
     return passed
 
 

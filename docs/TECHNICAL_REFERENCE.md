@@ -1699,7 +1699,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_connected_tools_visual.py`
 
-`scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、常驻 polite / alert 双播报区和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供标题与刷新按钮的焦点可见样式、窄窗规则、减少动效规则和长文本换行；标题继承页面区块基座时通过 `.workspace-pages-surface .connected-tools-surface .connected-tools-title` 提高 specificity，保证 `margin-bottom: 0` 不受共享基座导入顺序影响。检查按完整 CSS 选择器与嵌套 at-rule 解析，逐逗号验证作用域，保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 媒体条件，拒绝嵌套媒体查询、hex / rgb / hsl / 命名色等硬编码颜色、外部资源、运行时能力、`!important` 与无效动效；reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后，并用合成变异确认逗号选择器、单行 `@media`、错误 reduced 时长、顺序错误、未覆盖基础动效、命名颜色与大写 URL 都会失败。共 30 项结构、57 项行为。
+`scripts/check_connected_tools_visual.py` 核对「已连接工具」区域的 CPUI 视觉作用域。组件必须保留安全摘要、刷新标记、常驻 polite / alert 双播报区和列表语义，独立样式必须使用 `--cpui-*` 令牌，提供标题与刷新按钮的焦点可见样式、窄窗规则、减少动效规则和长文本换行；标题继承页面区块基座时通过 `.workspace-pages-surface .connected-tools-surface .connected-tools-title` 提高 specificity，保证 `margin-bottom: 0` 不受共享基座导入顺序影响。检查按完整 CSS 选择器与嵌套 at-rule 解析，逐逗号验证作用域，保留媒体查询上下文并只接受已登记的 699px 与 reduced-motion 媒体条件，拒绝嵌套媒体查询、hex / rgb / hsl / 命名色等硬编码颜色、外部资源、运行时能力、`!important` 与无效动效；reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后；同时锁定 23 组 selector / 媒体上下文的完整声明值，并逐项测试声明删除 mutation。共 53 项结构、125 项行为。
 
 ### `check_composer_dock_notices_visual.py`
 
