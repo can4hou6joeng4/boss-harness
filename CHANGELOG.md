@@ -1,3 +1,7 @@
+## 0.2.0-rc.1688 - 2026-12-30
+
+- 升级桌面构建与测试依赖（取代 Dependabot PR [#5005](https://github.com/can4hou6joeng4/boss-harness/pull/5005)、[#5504](https://github.com/can4hou6joeng4/boss-harness/pull/5504)、[#5505](https://github.com/can4hou6joeng4/boss-harness/pull/5505)）：`jsdom` `^27.4.0 → ^31.3.0`（根 devDependency）、`vite` `8.4.2 → 8.4.6`（桌面 devDependency 并同步根 `overrides.vite`）、`@vitejs/plugin-react` `6.3.1 → 6.4.0`（桌面 devDependency），`package-lock.json` 随依赖重新生成。原 #5504 只改桌面固定版本、未同步根 `overrides.vite`，其 CI 因 npm EUSAGE 失败；本候选按预验证方案一并重做。验证：`npm ci`、`npm run typecheck`、`npm run build` 与 `python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 471 个检查脚本通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1687 - 2026-12-30
 
 - 新增工具参数流式周期重复退化守卫（[Issue #5560](https://github.com/can4hou6joeng4/boss-harness/issues/5560)）：模型把工具参数 JSON 流式写入时若退化为同一短片段无限重复，事件仍持续到达，绕过 `stream_pump.py` 的「无事件即停滞」检测，只能等满总时限（默认 600s）才被杀，浪费算力与 token。新增 `output_budget.py` 的 `ToolArgumentRepetitionGuard`，按工具块隔离、只对 `input_json_delta` 片段判定，双条件（片段内同一短单元连续重复 ≥ 16 次，且该块累计 JSON 长度 ≥ 4 KiB）同时满足才抛 `ToolArgumentRepetitionExceeded`（继承自 `OutputBudgetExceeded`，复用既有流错误收敛与回合失败路径）；保守优先，正常短参数、局部自相似的长内容与正文文本都不触发。`anthropic_provider.py` 与 `openai_responses.py` 在工具参数增量处（`budget.account` 之后）接入。新增 `scripts/check_tool_argument_repetition.py` 静态固定三个阈值常量、异常继承关系与两个 provider 的接入点，行为侧核对退化触发、正常放行、累计不足不触发、按块隔离与独立触发、幂等、阈值边界。验证：`python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 471 个检查脚本通过，`npm run typecheck` 与 `npm run build` 通过。候选号不代表已发布。
