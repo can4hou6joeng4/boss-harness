@@ -8,8 +8,15 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+
 COMPONENT = "apps/desktop/src/renderer/src/components/ContextEditDialog.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/context-edit.css"
+STYLES_DIR = ROOT / "apps/desktop/src/renderer/src/styles"
+DOCS = "docs/TECHNICAL_REFERENCE.md"
+SCRIPT = "check_context_edit_visual.py"
 SURFACE = ".context-edit-surface"
 ROOT_SELECTOR = ".context-edit-surface.surface-dialog.context-edit-dialog"
 REDUCED = "@media (prefers-reduced-motion: reduce)"
@@ -65,6 +72,23 @@ RUNTIME_PATTERNS = (
 COLOR_FUNCTIONS = re.compile(r"\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 NAMED_COLORS = frozenset("red blue green black white yellow orange purple".split())
+FOCUS_OUTLINE = "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"
+FOCUS_OFFSET = "calc(var(--cpui-focus-ring-width) * -1)"
+POSITIVE_OFFSET = "var(--cpui-focus-ring-offset)"
+TEXTAREA_FOCUS_SELECTOR = SURFACE + " .context-edit-label textarea:focus-visible"
+TEXTAREA_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": FOCUS_OFFSET,
+    "border-color": "var(--cpui-ring)",
+}
+ACTIONS_FOCUS_SELECTORS = (
+    SURFACE + " .context-edit-actions > button:focus-visible",
+    SURFACE + " > .surface-heading > button:focus-visible",
+)
+ACTIONS_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": POSITIVE_OFFSET,
+}
 
 
 def read(path: str) -> str:
@@ -212,6 +236,67 @@ def component_problems(component: str) -> list[str]:
     return problems
 
 
+def _focus_pairs(body: str) -> list[tuple[str, str]] | None:
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for chunk in body.split(";"):
+        if ":" not in chunk:
+            continue
+        name, value = chunk.split(":", 1)
+        normalized = name.strip().lower()
+        if not normalized or normalized in seen:
+            return None
+        seen.add(normalized)
+        pairs.append((normalized, " ".join(value.split())))
+    return pairs or None
+
+
+def focus_errors(style: str, style_documents: dict[str, str]) -> list[str]:
+    documents = dict(style_documents)
+    documents["context-edit.css"] = style
+    problems: list[str] = []
+    try:
+        parsed = rules(documents["context-edit.css"])
+    except ValueError as error:
+        return [str(error)]
+    registered = {TEXTAREA_FOCUS_SELECTOR: TEXTAREA_FOCUS_DECLARATIONS}
+    for selector, declarations in ((selector, ACTIONS_FOCUS_DECLARATIONS) for selector in ACTIONS_FOCUS_SELECTORS):
+        registered[selector] = declarations
+    seen: set[str] = set()
+    for media, selectors, body, _ in parsed:
+        if media is not None:
+            continue
+        for selector in selectors:
+            if selector not in registered:
+                continue
+            if selector in seen:
+                problems.append(f"context-edit.css: {selector} 焦点规则重复声明")
+                continue
+            seen.add(selector)
+            pairs = _focus_pairs(body)
+            expected = registered[selector]
+            if pairs is None or dict(pairs) != expected or len(pairs) != len(expected):
+                problems.append(f"context-edit.css: {selector} 焦点声明集合失配")
+    for selector in registered:
+        if selector not in seen:
+            problems.append(f"context-edit.css: 缺少 {selector} 焦点规则")
+    for filename, css in documents.items():
+        if filename == "context-edit.css":
+            continue
+        source = without_comments(css)
+        for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", source):
+            selector, body = match.group(1).strip(), match.group(2)
+            if ":focus" not in selector:
+                continue
+            if not re.search(r"context-edit-surface|context-edit-label|context-edit-body|context-edit-actions", selector):
+                continue
+            pairs = _focus_pairs(body)
+            names = {name for name, _ in (pairs or ())}
+            if names & {"outline", "all"} or any(name.startswith("outline-") for name in names):
+                problems.append(f"{filename}: {selector} 不得声明焦点几何")
+    return problems
+
+
 def main() -> int:
     component = read(COMPONENT)
     style = read(STYLE)
@@ -249,6 +334,11 @@ def main() -> int:
     if problems:
         raise ValueError("样式契约失败：" + "；".join(problems))
     structural += 4
+    style_documents = {path.name: read(str(STYLES_DIR / path.name)) for path in sorted(STYLES_DIR.glob("*.css"))}
+    focus_problems = focus_errors(style, style_documents)
+    if focus_problems:
+        raise ValueError("上下文编辑焦点环边界失败：" + "；".join(focus_problems))
+    structural += 1
     mutations = (
         (style + "\n.context-edit-surface .outside { color: var(--cpui-foreground); }", "未允许 selector"),
         (style + "\n.context-edit-surface .context-edit-body, body { color: var(--cpui-foreground); }", "逗号越界 selector"),
@@ -272,6 +362,38 @@ def main() -> int:
     if component_problems(component):
         raise ValueError("runtime 变异检查失败")
     behavioral += 1
+    focus_rejections = (
+        (style.replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1), "textarea 焦点不得回流正向偏移"),
+        (style + "\n" + TEXTAREA_FOCUS_SELECTOR + " { outline: none; }", "textarea 焦点规则不得重复回流"),
+        (style + "\n" + ACTIONS_FOCUS_SELECTORS[0] + " { all: unset; }", "动作按钮焦点规则不得使用 all 重置"),
+        (style.replace(
+            "outline-offset: " + FOCUS_OFFSET + "; border-color: var(--cpui-ring); }",
+            "outline-offset: " + FOCUS_OFFSET + "; border-color: var(--cpui-ring); outline-width: 0; }",
+            1), "textarea 焦点规则不得追加 outline longhand"),
+        (style.replace(
+            "outline-offset: " + POSITIVE_OFFSET + "; }",
+            "outline-offset: " + FOCUS_OFFSET + "; }",
+            1), "动作按钮焦点不得改为内嵌偏移"),
+    )
+    for source, label in focus_rejections:
+        if source == style:
+            raise ValueError("上下文编辑焦点 mutation 未改变输入：" + label)
+        mutated_documents = dict(style_documents)
+        mutated_documents["context-edit.css"] = source
+        if not focus_errors(source, mutated_documents):
+            raise ValueError("上下文编辑焦点变异未拒绝：" + label)
+        behavioral += 1
+    cross_file = dict(style_documents)
+    cross_file["app.css"] = style_documents["app.css"] + "\n" + SURFACE + " .context-edit-label textarea:focus-visible { outline: none; }"
+    if not focus_errors(style, cross_file):
+        raise ValueError("其他样式表不得覆盖上下文编辑焦点环")
+    behavioral += 1
+    safe_cross_file = dict(style_documents)
+    safe_cross_file["app.css"] = style_documents["app.css"] + "\n.unrelated-surface .context-note { color: var(--cpui-muted); }"
+    if focus_errors(style, safe_cross_file):
+        raise ValueError("非焦点跨样式表规则不应误判")
+    behavioral += 1
+    require_documented_counts(read(DOCS), DOCS, SCRIPT, structural, behavioral)
     print(f"ContextEdit visual: {structural} structural checks, {behavioral} behavior checks passed")
     return 0
 

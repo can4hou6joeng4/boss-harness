@@ -1,3 +1,7 @@
+## 0.2.0-rc.1681 - 2026-12-30
+
+- 收口上下文编辑草稿焦点环的滚动裁切（[Issue #5546](https://github.com/can4hou6joeng4/boss-harness/issues/5546)）：上下文编辑弹窗 `.context-edit-body` 是 `overflow: auto` 滚动容器，草稿 textarea 继承 `3px` 焦点环加正向偏移，在弹窗滚动边界被裁切；`.context-edit-label textarea:focus-visible` 的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，动作与标题关闭按钮焦点保持正向偏移，不改 `ContextEditDialog.tsx` 的草稿编辑、`sourceDigest` 并发校验、动作焦点回执、ARIA 与布局。`check_context_edit_visual.py` 精确锁定 textarea 内嵌焦点与动作 / 标题关闭正向焦点的声明集合，扫描全部样式表拒绝上下文编辑作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `37/13`。候选号不代表已发布。
+
 ## 0.2.0-rc.1680 - 2026-12-30
 
 - 收口队列弹窗焦点环的滚动裁切（[Issue #5544](https://github.com/can4hou6joeng4/boss-harness/issues/5544)）：队列编辑 / 撤回弹窗 `.queue-input-dialog` 是 `overflow: auto` 滚动容器，编辑器 `.queue-input-editor` 与页脚 `.dialog-actions > button` 继承 `3px` 焦点环加正向偏移，在弹窗滚动边界被裁切；两处焦点规则的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，不改 `QueuePanel.tsx` 的编辑 / 撤回 / 批量操作逻辑、焦点管理、ARIA、保存回调与布局。`check_queue_dialogs_visual.py` 精确锁定两处内嵌焦点的声明集合，扫描全部样式表拒绝队列弹窗作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `63/18`。候选号不代表已发布。

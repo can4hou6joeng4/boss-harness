@@ -1826,7 +1826,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_context_edit_visual.py`
 
-`scripts/check_context_edit_visual.py` 核对 ContextEditDialog 的 CPUI scoped surface：保留 `ModalSurface`、context/edit 读取与写入、`sourceDigest` 并发校验、未保存草稿恢复、刷新 / 失败 / stale 状态、关闭确认、动作禁用、状态播报与焦点回执；样式限定 `.context-edit-surface` 及其明确后代，使用 CPUI background、surface、foreground、muted、border、accent、danger、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本换行和 reduced-motion。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、旧主题变量、`!important`、CSS 转义和禁用动效，并执行样式 mutation matrix。共 36 项结构、6 项行为。
+`scripts/check_context_edit_visual.py` 核对 ContextEditDialog 的 CPUI scoped surface：保留 `ModalSurface`、context/edit 读取与写入、`sourceDigest` 并发校验、未保存草稿恢复、刷新 / 失败 / stale 状态、关闭确认、动作禁用、状态播报与焦点回执；样式限定 `.context-edit-surface` 及其明确后代，使用 CPUI background、surface、foreground、muted、border、accent、danger、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、长文本换行和 reduced-motion；滚动容器 `.context-edit-body` 内的草稿 textarea 焦点登记为按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，动作与标题关闭按钮焦点保持登记的正向偏移，并扫描全部样式表拒绝上下文编辑作用域的焦点几何覆盖；不改变草稿编辑、`sourceDigest` 校验、动作焦点回执与布局。守卫拒绝越界 selector、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、旧主题变量、`!important`、CSS 转义、禁用动效、焦点正偏移回流、`outline` 隐藏与重复 / longhand 焦点规则，并执行样式 mutation matrix。共 37 项结构、13 项行为。
 
 ### `check_context_panel_visual.py`
 
