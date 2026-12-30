@@ -1,3 +1,7 @@
+## 0.2.0-rc.1674 - 2026-12-30
+
+- 收口运行状态标签滚动边界的焦点环（[Issue #5532](https://github.com/can4hou6joeng4/boss-harness/issues/5532)）：`.cockpit-tabs-row` 是 `overflow-x: auto` 滚动容器，`.cockpit-tab-btn` 高度等于行高且仅有横向 padding，`3px` 焦点环加正向偏移会在滚动上下边界被裁切；标签焦点规则改用按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，不改 `CockpitModal.tsx` 的 roving tabindex、方向键 / Home / End 焦点、ARIA、只读接口或数据行为，`.cockpit-refresh:focus-visible` 与 `.cockpit-panel:focus-visible` 不在滚动标签行内保持原规则。`check_cockpit_visual.py` 复用共享 `legacy_cascade.py`，精确锁定唯一标签焦点 selector 与声明集合，拒绝重复规则、`outline-*` longhand、`all` 重置、焦点令牌重定义、`@property`、`@scope`、转义选择器、keyframe、跨样式表与高特异性回流，并保留字符串分号、自定义属性块值、相似 class 与非 Cockpit 作用域的负向样本。相关守卫为 `12/32`。候选号不代表已发布。
+
 ## 0.2.0-rc.1673 - 2026-12-30
 
 - 收口队列面板滚动边界的焦点环（[Issue #5530](https://github.com/can4hou6joeng4/boss-harness/issues/5530)）：`.turn-queue` 是 `overflow-y: auto` 滚动容器，标题、条目、批量操作与展开按钮的焦点环统一改用按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，避免 `3px` 焦点环与正向偏移在 4px / 2px 边界被裁切；不改 `QueuePanel.tsx`、焦点恢复、ARIA、队列状态、布局 padding 或外部接口。`check_queue_panel_visual.py` 复用共享 `legacy_cascade.py`，精确锁定四组焦点 selector 与声明集合，拒绝重复规则、longhand、`all`、焦点令牌重定义、`@property`、`@scope`、转义选择器、高特异性非焦点回流、关键帧隐藏与跨样式表覆盖，并保留字符串分号、自定义属性块值、相似 class 与非队列作用域的负向样本。相关守卫为 `17/59`。候选号不代表已发布。

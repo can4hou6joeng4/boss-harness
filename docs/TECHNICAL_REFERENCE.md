@@ -130,7 +130,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_cockpit_visual.py`
 
-`scripts/check_cockpit_visual.py` 核对运行状态弹窗的 CPUI scoped surface：保留 ModalSurface、tablist/tab/tabpanel 与 roving tabindex、分区键盘导航、刷新与 task/read 只读核对的 disabled / focus receipt、通知防抖与 stale epoch、loading / empty / error / live 状态；样式限定 `.cockpit-surface` 及明确后代，使用 CPUI background、surface、foreground、muted、border、danger、warning、ring、space、control、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局样式残留、越界 selector、旧变量、危险 runtime、外部资源、硬编码颜色、无效动效、position/z-index 与行为 mutation。共 11 项结构、14 项行为。
+`scripts/check_cockpit_visual.py` 核对运行状态弹窗的 CPUI scoped surface：保留 ModalSurface、tablist/tab/tabpanel 与 roving tabindex、分区键盘导航、刷新与 task/read 只读核对的 disabled / focus receipt、通知防抖与 stale epoch、loading / empty / error / live 状态；样式限定 `.cockpit-surface` 及明确后代，使用 CPUI background、surface、foreground、muted、border、danger、warning、ring、space、control、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧全局样式残留、越界 selector、旧变量、危险 runtime、外部资源、硬编码颜色、无效动效、position/z-index 与行为 mutation；复用共享 CSS 解析器精确锁定 `.cockpit-tab-btn:focus-visible` 唯一规则并要求按焦点环宽度完全内缩的 `outline-offset`，拒绝重复声明、`outline-*` longhand、`all` 重置、焦点令牌重定义、`@property` 注册、`@scope`、转义选择器、keyframe、跨样式表与高特异性回流，保留字符串分号、自定义属性块值、相似 class 与非 Cockpit 作用域的负向样本。共 12 项结构、32 项行为。
 
 ### `check_notifications_dialog_visual.py`
 
