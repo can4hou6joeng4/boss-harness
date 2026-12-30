@@ -1858,7 +1858,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_navigation_customize_visual.py`
 
-`scripts/check_navigation_customize_visual.py` 核对 NavigationRail 自定导航与工作区帮助弹窗的 CPUI scoped surface：保留拖拽排序、键盘拿起 / 上下移动 / Esc 取消、可见性开关、状态播报、localStorage 失败回执、ModalSurface 关闭与帮助快捷键回调；样式限定 `.navigation-customize-surface` 与 `.workspace-help-surface`，使用 CPUI surface、foreground、muted、border、accent、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝旧级联选择器、越界选择器、硬编码颜色、外部资源、危险 at-rule、`!important` 和零时长动效，并执行作用域 / 颜色 / 动效 mutation matrix。共 8 项结构、11 项行为。
+`scripts/check_navigation_customize_visual.py` 核对 NavigationRail 自定导航与工作区帮助弹窗的 CPUI scoped surface：保留拖拽排序、键盘拿起 / 上下移动 / Esc 取消、可见性开关、状态播报、localStorage 失败回执、ModalSurface 关闭与帮助快捷键回调；样式限定 `.navigation-customize-surface` 与 `.workspace-help-surface`，使用 CPUI surface、foreground、muted、border、accent、focus、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；滚动容器 `.navigation-customize-content` 内的排序柄焦点登记为按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，`--cpui-focus-ring-width` / `--cpui-focus-ring-color` / `--cpui-focus-ring-offset` 锁定为 `:root` 主题令牌，同 selector 的附加焦点规则只允许背景 / 文字反馈，拒绝 `outline` 家族、`all` 重置、令牌重定义、`@property`、`@scope`、转义 selector、keyframe、跨样式表注入、高特异性回流与状态类 / 后代 / 通用焦点规则的 fail-open 覆盖，并保留字符串分号、自定义属性块值、相似 class 与非弹窗作用域的负向样本。守卫拒绝旧级联选择器、越界选择器、硬编码颜色、外部资源、危险 at-rule、`!important` 和零时长动效，并执行作用域 / 颜色 / 动效 mutation matrix。共 9 项结构、31 项行为。
 
 ### `check_workspace_pages_visual.py`
 
