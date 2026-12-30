@@ -1,4 +1,6 @@
-## 0.2.0-rc.1664 - 2026-12-29
+## 0.2.0-rc.1665 - 2026-12-30
+
+- 收口 TitleBar 旧主题级联（承接 [Issue #5308](https://github.com/can4hou6joeng4/boss-harness/issues/5308)）：移除 `app.css` / `replica.css` 中已由 `titlebar.css` scoped surface 承接的背景、边框、线程标题与分隔线主题声明，保留窗口几何、拖拽区、交通灯、699px 回退和共享 `.titlebar-btn` 基座；扩展 `check_titlebar_visual.py` 的 legacy 保留 / 回流 mutation。候选号不代表已发布。
 
 - 收口 NavigationRail 旧级联（承接 [Issue #5360](https://github.com/can4hou6joeng4/boss-harness/issues/5360) / [#5401](https://github.com/can4hou6joeng4/boss-harness/issues/5401)）：将轨道、项目项、按钮、分隔线和头像的结构声明迁入 `navigation-rail.css` scoped surface，删除 `replica.css` 中对应裸规则；视觉守卫新增完整声明快照、删除/改值与旧 selector 回流变异。保留 640px、reduced-motion、菜单、ARIA、存储和焦点行为。候选号不代表已发布。
 

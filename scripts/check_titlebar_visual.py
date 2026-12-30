@@ -16,6 +16,28 @@ COMPONENT = "apps/desktop/src/renderer/src/shell/TitleBar.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/titlebar.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".titlebar-surface"
+LEGACY_DECLARATIONS = (
+    ("apps/desktop/src/renderer/src/styles/app.css", ".titlebar", "background", "var(--bg-sidebar)"),
+    ("apps/desktop/src/renderer/src/styles/app.css", ".titlebar", "border-bottom", "1px solid var(--border-color)"),
+    ("apps/desktop/src/renderer/src/styles/replica.css", ".titlebar", "background", "var(--bg-app)"),
+    ("apps/desktop/src/renderer/src/styles/replica.css", ".titlebar", "border", "0"),
+    ("apps/desktop/src/renderer/src/styles/replica.css", ".titlebar-thread", "color", "var(--text-main)"),
+    ("apps/desktop/src/renderer/src/styles/replica.css", ".titlebar-separator", "background", "var(--border-color)"),
+)
+LEGACY_RETAINED = (
+    ("app.css", ".titlebar", "height", "var(--height-titlebar)"),
+    ("app.css", ".titlebar", "display", "flex"),
+    ("app.css", ".titlebar", "align-items", "center"),
+    ("app.css", ".titlebar", "justify-content", "space-between"),
+    ("app.css", ".titlebar", "padding", "0 14px"),
+    ("app.css", ".titlebar", "z-index", "50"),
+    ("app.css", ".titlebar", "-webkit-app-region", "drag"),
+    ("replica.css", ".titlebar", "flex", "0 0 var(--height-titlebar)"),
+    ("replica.css", ".titlebar", "min-height", "var(--height-titlebar)"),
+    ("replica.css", ".titlebar", "padding", "0 10px 0 14px"),
+    ("replica.css", ".titlebar", "gap", "12px"),
+    ("replica.css", ".titlebar", "justify-content", "flex-start"),
+)
 
 COMPONENT_FRAGMENTS = (
     'import "../styles/titlebar.css";',
@@ -427,6 +449,37 @@ def _legacy_token_problems(text: str) -> list[str]:
     return sorted(set(LEGACY_VAR.findall(text)))
 
 
+def _selector_declarations(css: str, selector: str) -> dict[str, str]:
+    declarations: dict[str, str] = {}
+    pattern = re.compile(rf"(?m)^{re.escape(selector)}\s*\{{([^{{}}]*)\}}")
+    for match in pattern.finditer(_without_comments(css)):
+        for item in match.group(1).split(";"):
+            if ":" not in item:
+                continue
+            prop, value = item.split(":", 1)
+            declarations[prop.strip().lower()] = re.sub(r"\s+", " ", value.strip())
+    return declarations
+
+
+def _legacy_contract_errors(app_css: str, replica_css: str) -> list[str]:
+    sources = {"app.css": app_css, "replica.css": replica_css}
+    errors: list[str] = []
+    for filename, selector, prop, value in LEGACY_RETAINED:
+        actual = _selector_declarations(sources[filename], selector).get(prop)
+        if actual != value:
+            errors.append(f"{filename} {selector} 缺少或修改 {prop}: {value}")
+    for filename, selector, prop, value in LEGACY_DECLARATIONS:
+        actual = _selector_declarations(sources[filename.split("/")[-1]], selector).get(prop)
+        if actual == value:
+            errors.append(f"{filename} {selector} 回流旧声明 {prop}: {value}")
+    return errors
+
+
+def _assert_legacy_contract_rejected(app_css: str, replica_css: str, label: str) -> None:
+    if not _legacy_contract_errors(app_css, replica_css):
+        raise ValueError(f"行为变异未被拒绝：{label}")
+
+
 def _assert_rules_rejected(css: str, label: str) -> None:
     try:
         _rules(_without_comments(css))
@@ -437,6 +490,8 @@ def _assert_rules_rejected(css: str, label: str) -> None:
 
 def check_structure(component: str, style: str) -> int:
     cleaned = _without_comments(style)
+    app_css = read("apps/desktop/src/renderer/src/styles/app.css")
+    replica_css = read("apps/desktop/src/renderer/src/styles/replica.css")
     rules = _rules(cleaned)
     ordinary_rules = [rule for rule in rules if not rule[2]]
     narrow_problems = _narrow_problems(rules)
@@ -448,6 +503,7 @@ def check_structure(component: str, style: str) -> int:
         (all(token in cleaned for token in REQUIRED_TOKENS), "未使用完整的 CPUI 标题栏令牌"),
         (not narrow_problems, "；".join(narrow_problems)),
         (not motion_problems, "；".join(motion_problems)),
+        (not _legacy_contract_errors(app_css, replica_css), "TitleBar legacy 级联契约漂移或旧主题声明回流"),
     )
     return sum(expect(condition, message) for condition, message in checks)
 
@@ -658,6 +714,37 @@ def _check_style_behaviors(style: str) -> int:
     )]
     if not _narrow_problems(wrong_narrow):
         raise ValueError("行为变异未被拒绝：窄窗断点错误")
+    passed += 1
+
+    app_css = read("apps/desktop/src/renderer/src/styles/app.css")
+    replica_css = read("apps/desktop/src/renderer/src/styles/replica.css")
+    _assert_legacy_contract_rejected(
+        app_css.replace("  height: var(--height-titlebar);", "", 1), replica_css, "删除 app.css TitleBar height"
+    )
+    passed += 1
+    _assert_legacy_contract_rejected(
+        app_css, replica_css.replace("padding: 0 10px 0 14px;", "padding: 0 10px 0 14px; background: var(--bg-app);", 1), "回流 replica.css TitleBar background"
+    )
+    passed += 1
+    _assert_legacy_contract_rejected(
+        app_css.replace("  height: var(--height-titlebar);", "  height: var(--height-titlebar); background: var(--bg-sidebar);", 1), replica_css, "回流 app.css TitleBar background"
+    )
+    passed += 1
+    _assert_legacy_contract_rejected(
+        app_css.replace("  height: var(--height-titlebar);", "  height: var(--height-titlebar); border-bottom: 1px solid var(--border-color);", 1), replica_css, "回流 app.css TitleBar border"
+    )
+    passed += 1
+    _assert_legacy_contract_rejected(
+        app_css, replica_css.replace("padding: 0 10px 0 14px;", "padding: 0 10px 0 14px; border: 0;", 1), "回流 replica.css TitleBar border"
+    )
+    passed += 1
+    _assert_legacy_contract_rejected(
+        app_css, replica_css.replace("min-width: 0; -webkit-app-region", "min-width: 0; color: var(--text-main); -webkit-app-region", 1), "回流 replica.css thread color"
+    )
+    passed += 1
+    _assert_legacy_contract_rejected(
+        app_css, replica_css.replace("width: 1px; height: 16px; margin", "width: 1px; height: 16px; background: var(--border-color); margin", 1), "回流 replica.css separator background"
+    )
     passed += 1
     return passed
 

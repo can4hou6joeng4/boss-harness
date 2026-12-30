@@ -1878,7 +1878,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_titlebar_visual.py`
 
-`scripts/check_titlebar_visual.py` 核对标题栏的 CPUI scoped surface 与既有交互契约：组件仅新增 `titlebar.css` 导入和 `titlebar-surface` 根标记；保留交通灯平台条件挂载、后退 / 前进禁用条件、侧栏 / 浏览器 / 摘要面板按压语义、聊天选项菜单语义、菜单动作与快捷键标签，复制成功和失败各自保留 `role="status"` live region、复制期间禁用条件与焦点回执；样式逐条限定在 `.titlebar-surface`，使用 CPUI background、border、foreground、muted、ring、focus 与 motion 令牌，窄窗 640px 收紧间距并覆盖 reduced-motion。媒体查询只接受已登记的 640px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域 / 逗号 / 媒体查询绕过、嵌套或未登记媒体查询、危险 DOM、新增 IPC / 存储 / 网络调用、外部资源、`!important`、硬编码颜色、遗留变量、错误 reduced 时长、顺序错误、未覆盖基础动效、错误的窄窗断点与 `transition: none`。共 6 项结构、45 项行为。
+`scripts/check_titlebar_visual.py` 核对标题栏的 CPUI scoped surface 与既有交互契约：组件仅新增 `titlebar.css` 导入和 `titlebar-surface` 根标记；保留交通灯平台条件挂载、后退 / 前进禁用条件、侧栏 / 浏览器 / 摘要面板按压语义、聊天选项菜单语义、菜单动作与快捷键标签，复制成功和失败各自保留 `role="status"` live region、复制期间禁用条件与焦点回执；样式逐条限定在 `.titlebar-surface`，使用 CPUI background、border、foreground、muted、ring、focus 与 motion 令牌，窄窗 640px 收紧间距并覆盖 reduced-motion。媒体查询只接受已登记的 640px 与 reduced-motion 条件，reduced-motion 只允许精确 `transition-duration: 0.01ms` 与 `animation-duration: 0.01ms`，transition 与 animation 分别要求同 selector 覆盖且覆盖必须位于基础动效之后；反向检查拒绝未作用域 / 逗号 / 媒体查询绕过、嵌套或未登记媒体查询、危险 DOM、新增 IPC / 存储 / 网络调用、外部资源、`!important`、硬编码颜色、遗留变量、错误 reduced 时长、顺序错误、未覆盖基础动效、错误的窄窗断点与 `transition: none`；同时锁定 app.css/replica.css 保留几何声明并拒绝六条旧主题声明回流，验证级联清理不会影响共享 `.titlebar-btn` 基座。共 7 项结构、52 项行为。
 
 ### `check_library_page_visual.py`
 

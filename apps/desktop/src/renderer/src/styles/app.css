@@ -49,8 +49,6 @@ html, body, #root {
 /* 顶栏 TitleBar（极简沉稳顶栏） */
 .titlebar {
   height: var(--height-titlebar);
-  background: var(--bg-sidebar);
-  border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
   justify-content: space-between;

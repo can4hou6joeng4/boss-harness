@@ -10,7 +10,7 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .app-container { background: var(--bg-app); font-size: var(--ui-font-size,13px); }
 .browser-window { border: 1px solid var(--border-color); border-radius: 13px; }
-.titlebar { flex: 0 0 var(--height-titlebar); min-height: var(--height-titlebar); padding: 0 10px 0 14px; background: var(--bg-app); border: 0; gap: 12px; justify-content: flex-start; }
+.titlebar { flex: 0 0 var(--height-titlebar); min-height: var(--height-titlebar); padding: 0 10px 0 14px; gap: 12px; justify-content: flex-start; }
 .titlebar-window-controls { display: flex; flex: 0 0 66px; gap: 8px; align-items: center; }
 .titlebar-window-controls i { display: block; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 .5px #0002; background: #ff6059; }
 .titlebar-window-controls i:nth-child(2) { background: #ffbd2e; }
@@ -22,10 +22,10 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .titlebar-btn:disabled:hover { background: transparent; }
 .titlebar-btn:active { transform: none; }
 .titlebar-navigation { width: calc(var(--sidebar-width) + var(--rail-width) - 104px); flex-shrink: 0; }
-.titlebar-thread { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; color: var(--text-main); -webkit-app-region: drag; font-size: 13px; font-weight: 500; }
+.titlebar-thread { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; -webkit-app-region: drag; font-size: 13px; font-weight: 500; }
 .titlebar-thread span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .titlebar-thread svg { flex: none; }
-.titlebar-separator { width: 1px; height: 16px; background: var(--border-color); margin: 0 2px; }
+.titlebar-separator { width: 1px; height: 16px; margin: 0 2px; }
 .rotate-back { transform: rotate(180deg); }
 .workspace-layout { flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--bg-app); padding: 0 4px 4px 0; }
 .workspace-surface { display: flex; flex: 1; min-width: 0; overflow: hidden; border-radius: 16px 12px 12px 16px; background: var(--bg-window); border: 1px solid var(--border-color); }
