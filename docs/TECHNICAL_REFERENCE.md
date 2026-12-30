@@ -1798,7 +1798,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_project_sidebar_visual.py`
 
-`scripts/check_project_sidebar_visual.py` 核对项目侧栏壳层的 CPUI 视觉作用域：保留 `<aside>` 的 ARIA、折叠状态、品牌与头部动作、新聊天、分组 / 文件夹 / 项目行、最近入口、底部链接、反馈通知、Popover、菜单回调和焦点回执；会话行继续由既有 recent sessions surface 管理，不在本守卫中重复覆盖。样式限定在 `.project-sidebar-surface`，使用 CPUI background、surface、foreground、muted、border、ring、focus 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion；反向检查拒绝未作用域选择器、会话行选择器、标准命名颜色、CSS 转义、外部资源、`!important`、`transition: none` 及新增 runtime 能力；检查精确的 `ProjectSidebar` 组件片段含 hooks / handlers，并包含 bracket global、DOMParser、危险 `:is/:where/:has` 与未登记属性选择器变异。共 8 项结构、57 项行为。
+`scripts/check_project_sidebar_visual.py` 核对项目侧栏壳层的 CPUI 视觉作用域：保留 `<aside>` 的 ARIA、折叠状态、品牌与头部动作、新聊天、分组 / 文件夹 / 项目行、最近入口、底部链接、反馈通知、Popover、菜单回调和焦点回执；会话行继续由既有 recent sessions surface 管理，不在本守卫中重复覆盖。样式限定在 `.project-sidebar-surface`，使用 CPUI background、surface、foreground、muted、border、ring、focus 与 motion 令牌，覆盖 699px 窄窗和 reduced-motion；反向检查拒绝未作用域选择器、会话行选择器、标准命名颜色、CSS 转义、外部资源、`!important`、`transition: none` 及新增 runtime 能力；检查精确的 `ProjectSidebar` 组件片段含 hooks / handlers，并包含 bracket global、DOMParser、危险 `:is/:where/:has` 与未登记属性选择器变异；按 selector / media context 锁定完整 scoped 声明，验证每条声明删除、改值及 replica legacy 回流。共 10 项结构、139 项行为。
 
 ### `check_sidebar_menu_visual.py`
 
@@ -1806,7 +1806,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_project_sidebar_badge_visual.py`
 
-`scripts/check_project_sidebar_badge_visual.py` 核对项目侧栏待审批徽标的 CPUI 视觉作用域：保留待审批数量门禁、`approvalBellLabel` 提供的 `aria-label` / `title`、徽标文本节点与 `aria-hidden`，仅将 `.titlebar-btn.has-badge` 与 `.notification-badge` 从 `replica.css` 迁入 `.project-sidebar-surface` scoped 规则；使用 `--cpui-danger`、`--cpui-scrim`、间距与圆角令牌，保持绝对定位、不可点击和文本渲染，不引入 CSS `content` / `attr()` 或运行时能力。共 8 项结构、5 项行为。
+`scripts/check_project_sidebar_badge_visual.py` 核对项目侧栏待审批徽标的 CPUI 视觉作用域：保留待审批数量门禁、`approvalBellLabel` 提供的 `aria-label` / `title`、徽标文本节点与 `aria-hidden`，仅将 `.titlebar-btn.has-badge` 与 `.notification-badge` 从 `replica.css` 迁入 `.project-sidebar-surface` scoped 规则；使用 `--cpui-danger`、`--cpui-scrim`、间距与圆角令牌，保持绝对定位、不可点击和文本渲染，不引入 CSS `content` / `attr()` 或运行时能力；拒绝伪元素首声明生成文本 mutation。共 8 项结构、6 项行为。
 
 ### `check_project_sidebar_session_badges_visual.py`
 

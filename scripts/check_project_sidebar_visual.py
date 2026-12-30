@@ -45,6 +45,71 @@ GLOBAL_ELEMENT = re.compile(r"(?<![A-Za-z0-9_-])(?:html|body|head|script|style|i
 UNSAFE_PSEUDO_GLOBAL = re.compile(r":(?:is|where|has)\([^)]*\b(?:html|body|head|script|style|iframe|object|embed)\b", re.I)
 ATTRIBUTE_SELECTOR = re.compile(r"\[\s*([A-Za-z_][A-Za-z0-9_-]*)\b[^]]*\]")
 ALLOWED_ATTRIBUTES = frozenset(("aria-expanded",))
+DECLARATION_CONTRACT = {
+    (".project-sidebar-surface", ()): {
+        "width": "var(--sidebar-width)",
+        "flex": "0 0 var(--sidebar-width)",
+        "min-height": "0",
+        "display": "flex",
+        "flex-direction": "column",
+        "overflow": "visible",
+        "background": "var(--cpui-background)",
+        "border-right-color": "var(--cpui-border)",
+        "padding-inline": "var(--cpui-space-2)",
+        "transition": "width var(--cpui-motion-normal), border-color var(--cpui-motion-fast)",
+    },
+    (".project-sidebar-surface.is-collapsed", ()): {
+        "display": "none",
+    },
+    (".project-sidebar-surface .project-sidebar-header", ()): {
+        "display": "flex",
+        "align-items": "center",
+        "justify-content": "space-between",
+        "min-height": "var(--cpui-control-height-lg)",
+        "padding": "var(--cpui-space-3) var(--cpui-space-1) var(--cpui-space-2) var(--cpui-space-2)",
+        "border-bottom": "1px solid color-mix(in srgb, var(--cpui-border) 72%, transparent)",
+    },
+    (".project-sidebar-surface .sidebar-scroll", ()): {
+        "flex": "1",
+        "min-height": "0",
+        "overflow": "auto",
+        "scrollbar-gutter": "stable",
+        "margin-inline": "calc(-1 * var(--cpui-space-1))",
+        "padding": "0 var(--cpui-space-1) var(--cpui-space-4)",
+    },
+    (".project-sidebar-surface", ("@media (max-width: 699px)",)): {
+        "position": "absolute",
+        "left": "var(--rail-width)",
+        "top": "var(--height-titlebar)",
+        "bottom": "4px",
+        "z-index": "50",
+        "width": "248px",
+        "border-radius": "var(--radius-xl) 0 0 var(--radius-xl)",
+        "box-shadow": "12px 0 28px color-mix(in srgb, var(--cpui-scrim) 20%, transparent)",
+    },
+}
+LEGACY_DECLARATIONS = (
+    ("replica.css", ".project-sidebar", "width"),
+    ("replica.css", ".project-sidebar", "flex"),
+    ("replica.css", ".project-sidebar", "min-height"),
+    ("replica.css", ".project-sidebar", "display"),
+    ("replica.css", ".project-sidebar", "flex-direction"),
+    ("replica.css", ".project-sidebar", "overflow"),
+    ("replica.css", ".project-sidebar.is-collapsed", "display"),
+    ("replica.css", ".project-sidebar-header", "display"),
+    ("replica.css", ".project-sidebar-header", "align-items"),
+    ("replica.css", ".project-sidebar-header", "justify-content"),
+    ("replica.css", ".sidebar-scroll", "flex"),
+    ("replica.css", ".sidebar-scroll", "min-height"),
+    ("replica.css", ".sidebar-scroll", "overflow"),
+    ("replica.css", ".sidebar-scroll", "scrollbar-gutter"),
+    ("replica.css", ".project-sidebar", "position"),
+    ("replica.css", ".project-sidebar", "left"),
+    ("replica.css", ".project-sidebar", "top"),
+    ("replica.css", ".project-sidebar", "bottom"),
+    ("replica.css", ".project-sidebar", "z-index"),
+)
+LEGACY_MOBILE_DECLARATIONS = (("replica.css", ".project-sidebar", "width"),)
 CSS_BASELINE = """
 .project-sidebar-surface { color: var(--cpui-foreground); transition: background var(--cpui-motion-fast); }
 .project-sidebar-surface .sidebar-folder { color: var(--cpui-foreground); }
@@ -198,6 +263,135 @@ def assert_runtime_rejected(component: str, mutation: str, label: str, pattern_i
         raise ValueError(f"runtime mutation 未按预期拒绝：{label}")
 
 
+def _rule_entries(css: str, contexts: tuple[str, ...] = ()) -> list[tuple[str, str, tuple[str, ...]]]:
+    source = strip_comments(css)
+    entries: list[tuple[str, str, tuple[str, ...]]] = []
+    index = 0
+    buffer: list[str] = []
+    while index < len(source):
+        char = source[index]
+        if char != "{":
+            if char == "}":
+                raise ValueError("CSS 花括号不匹配")
+            buffer.append(char)
+            index += 1
+            continue
+        prelude = "".join(buffer).strip()
+        buffer = []
+        depth = 1
+        end = index + 1
+        while end < len(source) and depth:
+            if source[end] == "{":
+                depth += 1
+            elif source[end] == "}":
+                depth -= 1
+            end += 1
+        if depth:
+            raise ValueError("CSS 花括号不匹配")
+        body = source[index + 1:end - 1]
+        if prelude.startswith("@"):
+            entries.extend(_rule_entries(body, contexts + (prelude,)))
+        else:
+            entries.append((prelude, body, contexts))
+        index = end
+    if "".join(buffer).strip():
+        raise ValueError("CSS 存在未闭合内容")
+    return entries
+
+
+def _rule_body(css: str, selector: str, media: str | None = None) -> str | None:
+    normalize = lambda value: re.sub(r"\s+", " ", value.strip())
+    contexts = (normalize(media),) if media is not None else ()
+    matches = [body for prelude, body, rule_contexts in _rule_entries(css)
+               if selector in split_selectors(prelude) and tuple(normalize(context) for context in rule_contexts) == contexts]
+    if not matches:
+        return None
+    return ";".join(matches)
+
+
+def _declaration_map(body: str | None) -> dict[str, str]:
+    result: dict[str, str] = {}
+    if body is None:
+        return result
+    for item in body.split(";"):
+        if ":" not in item:
+            continue
+        name, value = item.split(":", 1)
+        normalized_name = name.strip().lower()
+        if normalized_name in result:
+            raise ValueError(f"CSS 声明重复：{normalized_name}")
+        result[normalized_name] = " ".join(value.strip().split())
+    return result
+
+
+def _declaration_contract_problems(style: str) -> list[str]:
+    problems: list[str] = []
+    for (selector, contexts), expected in DECLARATION_CONTRACT.items():
+        media = contexts[0] if contexts else None
+        actual = _declaration_map(_rule_body(style, selector, media))
+        if actual != expected:
+            problems.append(f"{selector} {contexts} 声明快照不匹配：期望 {expected!r}，实际 {actual!r}")
+    return problems
+
+
+def _legacy_declaration_problems(replica: str) -> list[str]:
+    problems: list[str] = []
+    for filename, selector, name in LEGACY_DECLARATIONS:
+        media = "@media (max-width: 699px)" if name in {"position", "left", "top", "bottom", "z-index"} else None
+        contexts = (re.sub(r"\s+", " ", media.strip()),) if media else ()
+        matching_bodies = [body for prelude, body, rule_contexts in _rule_entries(replica)
+                           if selector in split_selectors(prelude)
+                           and tuple(re.sub(r"\s+", " ", context.strip()) for context in rule_contexts) == contexts]
+        if any(name in _declaration_map(body) for body in matching_bodies):
+            problems.append(f"{filename} {selector} 旧声明回流：{name}")
+    mobile_context = ("@media (max-width: 699px)",)
+    for filename, selector, name in LEGACY_MOBILE_DECLARATIONS:
+        matching_bodies = [body for prelude, body, rule_contexts in _rule_entries(replica)
+                           if selector in split_selectors(prelude)
+                           and tuple(re.sub(r"\s+", " ", context.strip()) for context in rule_contexts) == mobile_context]
+        if any(name in _declaration_map(body) for body in matching_bodies):
+            problems.append(f"{filename} {selector} 旧窄窗声明回流：{name}")
+    return problems
+
+
+def _append_legacy_declaration(replica: str, selector: str, name: str, value: str) -> str:
+    media = "@media (max-width: 699px)" if name in {"position", "left", "top", "bottom", "z-index", "width"} else None
+    rule = f"{selector} {{ {name}: {value}; }}"
+    if media:
+        return replica + f"\n{media} {{ {rule} }}\n"
+    return replica + f"\n{rule}\n"
+
+
+def _mutate_scoped_declaration(style: str, selector: str, contexts: tuple[str, ...], name: str, value: str | None) -> str:
+    media = contexts[0] if contexts else None
+    body = _rule_body(style, selector, media)
+    if body is None:
+        raise ValueError(f"无法定位 scoped 规则：{selector} {contexts}")
+    declaration_pattern = re.compile(rf"(?m)(^|;)\s*{re.escape(name)}\s*:\s*[^;]+", re.I)
+    if not declaration_pattern.search(body):
+        raise ValueError(f"无法定位 scoped 声明：{selector} {name}")
+    replacement = "" if value is None else rf"\1{name}: {value}"
+    changed_body, count = declaration_pattern.subn(replacement, body, count=1)
+    if count != 1:
+        raise ValueError(f"scoped 声明 mutation 未唯一定位：{selector} {name}")
+    source = style
+    if media is not None:
+        media_match = re.search(rf"(?s){re.escape(media)}\s*\{{(.*?)\n\}}", source)
+        if media_match is None:
+            raise ValueError(f"无法定位媒体条件：{media}")
+        inner = media_match.group(1)
+        old_rule = re.compile(rf"(?m)(^\s*{re.escape(selector)}\s*\{{)([^{{}}]*)(\}})")
+        mutated_inner, nested_count = old_rule.subn(rf"\1{changed_body}\3", inner, count=1)
+        if nested_count != 1:
+            raise ValueError(f"媒体 scoped 规则未唯一定位：{selector}")
+        return source[:media_match.start(1)] + mutated_inner + source[media_match.end(1):]
+    rule = re.compile(rf"(?m)(^\s*{re.escape(selector)}\s*\{{)([^{{}}]*)(\}})")
+    mutated, count = rule.subn(rf"\1{changed_body}\3", source, count=1)
+    if count != 1:
+        raise ValueError(f"scoped 规则未唯一定位：{selector}")
+    return mutated
+
+
 def main() -> int:
     try:
         sidebar = read(SIDEBAR)
@@ -214,6 +408,9 @@ def main() -> int:
         structures += expect(len(parsed) >= 25, "侧栏视觉规则不足")
         structures += expect(all(token in cleaned for token in ("--cpui-background", "--cpui-foreground", "--cpui-surface", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-motion-normal")), "CPUI 令牌不完整")
         structures += expect(":focus-visible" in cleaned and "@media (max-width: 699px)" in cleaned and "@media (prefers-reduced-motion: reduce)" in cleaned and "transition-duration: 0.01ms" in cleaned, "焦点、窄窗或减少动效契约缺失")
+        structures += expect(not _declaration_contract_problems(cleaned), "侧栏 scoped 声明快照发生漂移")
+        replica_css = read(ROOT / "apps/desktop/src/renderer/src/styles/replica.css")
+        structures += expect(not _legacy_declaration_problems(replica_css), "侧栏 legacy 声明回流")
         behaviors = 0
         behaviors += expect(rejection_reason(CSS_BASELINE) is None, "合法 CSS 基线不得先触发拒绝原因")
         behaviors += expect(not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN), "样式包含禁止内容")
@@ -287,6 +484,28 @@ def main() -> int:
             behaviors += 1
         for value, label in (("rgb(0, 0, 0)", "rgb 颜色"), ("#123456", "hex 颜色"), ("rebeccapurple", "命名颜色"), ("fuchsia", "扩展命名颜色")):
             assert_rejected(CSS_BASELINE, f"{SCOPE} {{ color: {value}; }}", label, "样式硬编码颜色")
+            behaviors += 1
+        for (selector, contexts), declarations in DECLARATION_CONTRACT.items():
+            for name, value in declarations.items():
+                deleted = _mutate_scoped_declaration(cleaned, selector, contexts, name, None)
+                if deleted == cleaned or not _declaration_contract_problems(deleted):
+                    raise ValueError(f"scoped 声明删除变异未被拒绝：{selector} {name}")
+                behaviors += 1
+                mutated_value = "0" if value != "0" else "1"
+                changed = _mutate_scoped_declaration(cleaned, selector, contexts, name, mutated_value)
+                if changed == cleaned or not _declaration_contract_problems(changed):
+                    raise ValueError(f"scoped 声明改值变异未被拒绝：{selector} {name}")
+                behaviors += 1
+        for _, selector, name in LEGACY_DECLARATIONS:
+            value = "0"
+            mutated_replica = _append_legacy_declaration(replica_css, selector, name, value)
+            if not _legacy_declaration_problems(mutated_replica):
+                raise ValueError(f"legacy 声明回流变异未被拒绝：{selector} {name}")
+            behaviors += 1
+        for _, selector, name in LEGACY_MOBILE_DECLARATIONS:
+            mutated_replica = _append_legacy_declaration(replica_css, selector, name, "235px")
+            if not _legacy_declaration_problems(mutated_replica):
+                raise ValueError(f"legacy 窄窗声明回流变异未被拒绝：{selector} {name}")
             behaviors += 1
     except (OSError, ValueError) as error:
         print(f"Project sidebar visual 检查失败：{error}", file=sys.stderr)

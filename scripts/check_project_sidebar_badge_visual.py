@@ -105,7 +105,11 @@ def main() -> int:
         behaviors += expect(all(not pattern.search(css) for pattern in FORBIDDEN), "徽标样式包含禁止内容")
         behaviors += expect("position: relative" in css and "position: absolute" in css and "pointer-events: none" in css, "徽标定位或指针契约缺失")
         behaviors += expect("background: var(--cpui-danger)" in css and "color: var(--cpui-scrim)" in css, "徽标语义颜色令牌缺失")
-        behaviors += expect("content:" not in css and "attr(" not in css, "徽标不得通过 CSS 生成文本")
+        generated_text_pattern = r"(?m)(?:^|[;{}])\s*content\s*:\s*[^;{}]+"
+        generated_text = re.search(generated_text_pattern, css, re.I)
+        behaviors += expect(generated_text is None and "attr(" not in css, "徽标不得通过 CSS 生成文本")
+        generated_text_mutation = css + '\n.project-sidebar-surface .notification-badge::before { content: "x"; }'
+        behaviors += expect(re.search(generated_text_pattern, generated_text_mutation, re.I) is not None, "首声明生成文本变异未检出")
         print(f"Project sidebar badge visual: {structures} structural checks, {behaviors} behavior checks passed")
         return 0
     except (OSError, ValueError) as error:

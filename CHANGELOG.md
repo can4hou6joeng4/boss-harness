@@ -1,6 +1,8 @@
-## 0.2.0-rc.1666 - 2026-12-30
+## 0.2.0-rc.1667 - 2026-12-30
 
 - 加固 ConnectedTools 声明级视觉守卫（承接 [Issue #5151](https://github.com/can4hou6joeng4/boss-harness/issues/5151)）：锁定 23 组 selector / media context 的完整 CSS 声明值，并为每条声明增加删除 mutation；未改组件、生产 CSS、ARIA 或运行时。候选号不代表已发布。
+
+- 收口 ProjectSidebar 结构级联（承接 [Issue #5401](https://github.com/can4hou6joeng4/boss-harness/issues/5401)）：将侧栏主体尺寸与 flex、折叠隐藏、头部对齐、滚动区布局及 699px 抽屉定位迁入 scoped surface；保留会话样式、登录浏览器隐藏回退、899px 窗口变量和混合媒体块中的其他组件规则。新增完整声明快照、删除 / 改值与 legacy 回流变异。候选号不代表已发布。
 
 - 收口 TitleBar 旧主题级联（承接 [Issue #5308](https://github.com/can4hou6joeng4/boss-harness/issues/5308)）：移除 `app.css` / `replica.css` 中已由 `titlebar.css` scoped surface 承接的背景、边框、线程标题与分隔线主题声明，保留窗口几何、拖拽区、交通灯、699px 回退和共享 `.titlebar-btn` 基座；扩展 `check_titlebar_visual.py` 的 legacy 保留 / 回流 mutation。候选号不代表已发布。
 

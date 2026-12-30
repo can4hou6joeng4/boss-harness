@@ -1,12 +1,25 @@
 /* CPUI-inspired shell styling; ProjectSidebar owns behavior and state. */
 .project-sidebar-surface {
+  width: var(--sidebar-width);
+  flex: 0 0 var(--sidebar-width);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
   background: var(--cpui-background);
   border-right-color: var(--cpui-border);
   padding-inline: var(--cpui-space-2);
   transition: width var(--cpui-motion-normal), border-color var(--cpui-motion-fast);
 }
 
+.project-sidebar-surface.is-collapsed {
+  display: none;
+}
+
 .project-sidebar-surface .project-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   min-height: var(--cpui-control-height-lg);
   padding: var(--cpui-space-3) var(--cpui-space-1) var(--cpui-space-2) var(--cpui-space-2);
   border-bottom: 1px solid color-mix(in srgb, var(--cpui-border) 72%, transparent);
@@ -114,6 +127,10 @@
 }
 
 .project-sidebar-surface .sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
   margin-inline: calc(-1 * var(--cpui-space-1));
   padding: 0 var(--cpui-space-1) var(--cpui-space-4);
 }
@@ -240,6 +257,11 @@
 
 @media (max-width: 699px) {
   .project-sidebar-surface {
+    position: absolute;
+    left: var(--rail-width);
+    top: var(--height-titlebar);
+    bottom: 4px;
+    z-index: 50;
     width: 248px;
     border-radius: var(--radius-xl) 0 0 var(--radius-xl);
     box-shadow: 12px 0 28px color-mix(in srgb, var(--cpui-scrim) 20%, transparent);
