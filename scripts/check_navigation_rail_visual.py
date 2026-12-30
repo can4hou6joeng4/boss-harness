@@ -250,7 +250,7 @@ def _style_problems(css: str) -> list[str]:
 
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
-from legacy_cascade import legacy_declarations, selector_mentions_class  # noqa: E402
+from legacy_cascade import legacy_declarations, parse_rules, selector_mentions_class  # noqa: E402
 
 LEGACY_THEME_RULES = {
     "rail-items": ("gap", "row-gap", "column-gap"),
@@ -258,6 +258,59 @@ LEGACY_THEME_RULES = {
     "rail-divider": ("background",),
     "rail-avatar": ("background", "border", "border-radius", "color", "transition"),
 }
+SCOPED_DECLARATIONS = {
+    SCOPE: {
+        "flex": "0 0 var(--rail-width)",
+        "width": "var(--rail-width)",
+        "display": "flex",
+        "flex-direction": "column",
+        "justify-content": "space-between",
+        "align-items": "center",
+        "padding": "8px 4px 7px",
+        "background": "var(--cpui-background)",
+        "border-right": "1px solid var(--cpui-border)",
+    },
+    SCOPE + " .rail-items": {
+        "display": "flex",
+        "flex-direction": "column",
+        "align-items": "center",
+        "width": "100%",
+        "gap": "var(--cpui-space-2)",
+    },
+    SCOPE + " .rail-button": {
+        "position": "relative",
+        "display": "flex",
+        "align-items": "center",
+        "justify-content": "center",
+        "cursor": "pointer",
+        "width": "var(--cpui-control-height-lg)",
+        "height": "var(--cpui-control-height-lg)",
+        "border": "1px solid transparent",
+        "border-radius": "var(--radius-lg)",
+        "background": "transparent",
+        "color": "var(--cpui-muted)",
+        "transition": "color var(--cpui-motion-fast), background var(--cpui-motion-fast), border-color var(--cpui-motion-fast)",
+    },
+    SCOPE + " .rail-divider": {
+        "height": "1px",
+        "width": "var(--cpui-space-6)",
+        "margin": "var(--cpui-space-1) 0",
+        "background": "var(--cpui-border)",
+    },
+    SCOPE + " .rail-avatar": {
+        "cursor": "pointer",
+        "width": "var(--cpui-control-height-sm)",
+        "height": "var(--cpui-control-height-sm)",
+        "border": "1px solid color-mix(in srgb, var(--cpui-success) 55%, var(--cpui-border))",
+        "border-radius": "var(--radius-full)",
+        "background": "var(--cpui-success)",
+        "color": "var(--cpui-background)",
+        "font-size": "9px",
+        "font-weight": "600",
+        "transition": "background var(--cpui-motion-fast), border-color var(--cpui-motion-fast), box-shadow var(--cpui-motion-fast)",
+    },
+}
+LEGACY_REMOVED_SELECTORS = frozenset((".navigation-rail", ".rail-items", ".rail-button", ".rail-divider", ".rail-avatar"))
 
 
 def _legacy_theme_problems(css: str) -> list[str]:
@@ -270,6 +323,69 @@ def _legacy_theme_problems(css: str) -> list[str]:
         ):
             problems.append(f"{rule.selector} 保留旧主题属性：{', '.join(forbidden)}")
     return problems
+
+
+def _declarations(body: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for declaration in body.split(";"):
+        if ":" not in declaration:
+            continue
+        name, value = declaration.split(":", 1)
+        name = name.strip().lower()
+        if name:
+            if name in result:
+                raise ValueError(f"CSS 声明重复：{name}")
+            result[name] = value.strip()
+    return result
+
+
+def _scoped_declaration_problems(css: str) -> list[str]:
+    problems: list[str] = []
+    try:
+        rules = parse_rules(css)
+    except ValueError as error:
+        return [str(error)]
+    base_rules = {
+        rule.selector: _declarations(rule.body)
+        for rule in rules
+        if not rule.contexts
+    }
+    for selector, expected in SCOPED_DECLARATIONS.items():
+        actual = base_rules.get(selector, {})
+        if set(actual) != set(expected):
+            problems.append(f"{selector} 声明集合发生漂移")
+        for name, value in expected.items():
+            if actual.get(name) != value:
+                problems.append(f"{selector} 缺少 {name}: {value}")
+    return problems
+
+
+def _legacy_owned_problems(css: str) -> list[str]:
+    problems: list[str] = []
+    try:
+        rules = parse_rules(css)
+    except ValueError as error:
+        return [str(error)]
+    for rule in rules:
+        if rule.selector in LEGACY_REMOVED_SELECTORS:
+            problems.append(f"{rule.selector} 旧规则回流")
+    return problems
+
+
+def _mutate_scoped_declaration(css: str, selector: str, name: str, replacement: str | None) -> str:
+    rule = re.search(
+        rf"(?ms)^(?P<head>\s*{re.escape(selector)}\s*\{{)(?P<body>.*?)(?P<tail>\}})",
+        css,
+    )
+    if not rule:
+        raise ValueError(f"无法定位 scoped selector：{selector}")
+    body = rule.group("body")
+    declaration = re.search(rf"(?m)^(?P<head>\s*{re.escape(name)}\s*:\s*)[^;]+(?P<tail>;)[ \t]*$", body)
+    if not declaration:
+        raise ValueError(f"无法定位 scoped 声明：{selector} {name}")
+    replacement_text = "" if replacement is None else declaration.group("head") + replacement + declaration.group("tail")
+    mutated_body = body[:declaration.start()] + replacement_text + body[declaration.end():]
+    return css[:rule.start("body")] + mutated_body + css[rule.end("body"): ]
 
 
 def _runtime_diagnostics(source: str) -> list[str]:
@@ -304,6 +420,8 @@ def check_structure(component: str, style: str, replica: str, app: str) -> int:
         ("outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)" in cleaned, "缺少焦点环令牌"),
         (not _legacy_theme_problems(replica), "replica.css 仍保留导航栏旧主题级联"),
         (not _legacy_theme_problems(app), "app.css 仍保留导航栏旧主题级联"),
+        (not _scoped_declaration_problems(style), "scoped NavigationRail 结构声明发生漂移"),
+        (not _legacy_owned_problems(replica), "replica.css 仍保留已迁移 NavigationRail 声明"),
     )
     return sum(expect(condition, message) for condition, message in checks)
 
@@ -431,6 +549,18 @@ def check_behavior(component: str, style: str, replica: str, app: str) -> int:
         passed += 1
     expect(bool(_legacy_theme_problems(app + "\n.rail-button { color: var(--text-muted); }")), "app.css 旧主题级联 mutation 未被拒绝")
     passed += 1
+    for selector, declarations in SCOPED_DECLARATIONS.items():
+        for name, value in declarations.items():
+            deleted = _mutate_scoped_declaration(style, selector, name, None)
+            expect(bool(_scoped_declaration_problems(deleted)), f"scoped declaration deletion mutation 未被拒绝：{selector} {name}")
+            passed += 1
+            changed = _mutate_scoped_declaration(style, selector, name, value + "-mutated")
+            expect(bool(_scoped_declaration_problems(changed)), f"scoped declaration value mutation 未被拒绝：{selector} {name}")
+            passed += 1
+    for selector in LEGACY_REMOVED_SELECTORS:
+        mutation = replica + f"\n{selector} {{ display: flex; }}"
+        expect(bool(_legacy_owned_problems(mutation)), f"legacy selector reflow mutation 未被拒绝：{selector}")
+        passed += 1
     return passed
 
 

@@ -1,14 +1,29 @@
 .navigation-rail {
+  flex: 0 0 var(--rail-width);
+  width: var(--rail-width);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 4px 7px;
   background: var(--cpui-background);
   border-right: 1px solid var(--cpui-border);
 }
 
 .navigation-rail .rail-items {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
   gap: var(--cpui-space-2);
 }
 
 .navigation-rail .rail-button {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
   width: var(--cpui-control-height-lg);
   height: var(--cpui-control-height-lg);
   border: 1px solid transparent;
@@ -57,12 +72,14 @@
 }
 
 .navigation-rail .rail-divider {
+  height: 1px;
   width: var(--cpui-space-6);
   margin: var(--cpui-space-1) 0;
   background: var(--cpui-border);
 }
 
 .navigation-rail .rail-avatar {
+  cursor: pointer;
   width: var(--cpui-control-height-sm);
   height: var(--cpui-control-height-sm);
   border: 1px solid color-mix(in srgb, var(--cpui-success) 55%, var(--cpui-border));
