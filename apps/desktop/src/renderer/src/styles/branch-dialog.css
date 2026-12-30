@@ -248,6 +248,11 @@
   outline-offset: var(--cpui-focus-ring-offset);
 }
 
+.branch-dialog-surface .branch-row .secondary-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
+}
+
 .branch-dialog-surface .branch-summary-option input:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);

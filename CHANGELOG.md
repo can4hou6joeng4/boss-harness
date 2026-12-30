@@ -1,3 +1,7 @@
+## 0.2.0-rc.1684 - 2026-12-30
+
+- 收口分支弹窗滚动列表行按钮焦点环的裁切（[Issue #5552](https://github.com/can4hou6joeng4/boss-harness/issues/5552)）：会话分支弹窗 `.rewind-points` 是无内边距的滚动列表，紧凑密度下 `.branch-row` 仅 `--cpui-space-2`（4px）垂直内边距，小于焦点环外扩量（2px + 3px = 5px），滚动到边界时行内「切换到此分支 / 从这里重新开始」按钮焦点环被裁切；新增登记 `.branch-dialog-surface .branch-row .secondary-button:focus-visible` 并按 `--cpui-focus-ring-width` 完全内缩，共享 `.secondary-button`、摘要选项与页脚按钮焦点保持正向偏移，不改 `.rewind-points` 滚动几何、`.branch-row` 布局与按钮 aria / disabled / 焦点回执契约。`check_branch_dialog_visual.py` 精确锁定行内内缩焦点与共享 / 摘要 / 页脚正向焦点的声明集合，扫描全部样式表拒绝分支作用域的焦点几何覆盖，拒绝正偏移回流、重复规则、`outline-*` longhand、`all` 重置与跨表覆盖，并锁定焦点令牌只在 `:root` 定义。相关守卫为 `96/41`。候选号不代表已发布。
+
 ## 0.2.0-rc.1683 - 2026-12-30
 
 - 收口 DiffCard 头部与底部按钮焦点环的裁切（[Issue #5550](https://github.com/can4hou6joeng4/boss-harness/issues/5550)）：会话内 DiffCard `.codex-diff-card-surface` 以 `overflow: hidden` 收边，头部「查看代码统一差异 / 撤销本次更改」与底部「再显示 N 个文件」按钮继承 `3px` 焦点环加正向偏移，紧凑密度下距卡片裁剪边仅 `4–6px`，键盘聚焦时焦点环被裁切；两处焦点规则的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，不改卡片 `overflow`、布局 padding、按钮尺寸与 `aria-expanded` / `aria-controls` / 回调契约。`check_diff_card_visual.py` 精确锁定头部与底部内嵌焦点的声明集合，扫描全部样式表拒绝 DiffCard 作用域的焦点几何覆盖，拒绝正偏移回流、重复规则、`outline-*` longhand、`all` 重置与跨表覆盖，并锁定焦点令牌只在 `:root` 定义。相关守卫为 `7/52`。候选号不代表已发布。

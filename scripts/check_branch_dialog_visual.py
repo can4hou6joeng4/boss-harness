@@ -9,6 +9,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from doc_counts import require_documented_counts  # noqa: E402
+from legacy_cascade import (  # noqa: E402
+    parse_rules as parse_cascade_rules,
+    protected_theme_token_problems,
+    property_family_matches,
+    selector_mentions_class,
+    split_css_declarations,
+    unescape_css,
+)
 
 COMPONENT = "apps/desktop/src/renderer/src/components/BranchDialog.tsx"
 STYLE = "apps/desktop/src/renderer/src/styles/branch-dialog.css"
@@ -60,6 +68,7 @@ BASE_SELECTORS = frozenset((
     SURFACE + " .secondary-button",
     SURFACE + " .secondary-button:hover",
     SURFACE + " .secondary-button:focus-visible",
+    SURFACE + " .branch-row .secondary-button:focus-visible",
     SURFACE + " .branch-summary-option input:focus-visible",
     SURFACE + " .dialog-actions",
     SURFACE + " .dialog-actions button",
@@ -102,6 +111,36 @@ SHARED_RULES = (
     ".dialog-form label.branch-summary-option input",
     '.dialog-form label.branch-summary-option input[type="radio"]',
 )
+STYLES_DIR = ROOT / "apps/desktop/src/renderer/src/styles"
+FOCUS_OUTLINE = "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"
+INSET_OFFSET = "calc(var(--cpui-focus-ring-width) * -1)"
+POSITIVE_OFFSET = "var(--cpui-focus-ring-offset)"
+ROW_FOCUS_SELECTOR = SURFACE + " .branch-row .secondary-button:focus-visible"
+FOCUS_DECLARATIONS = {
+    ROW_FOCUS_SELECTOR: {
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": INSET_OFFSET,
+    },
+    SURFACE + " .secondary-button:focus-visible": {
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": POSITIVE_OFFSET,
+    },
+    SURFACE + " .branch-summary-option input:focus-visible": {
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": POSITIVE_OFFSET,
+    },
+    SURFACE + " .dialog-actions button:focus-visible": {
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": POSITIVE_OFFSET,
+        "border-color": "var(--cpui-ring)",
+    },
+}
+PROTECTED_THEME_TOKEN_SELECTORS = {
+    "--cpui-focus-ring-width": (":root",),
+    "--cpui-focus-ring-color": (":root",),
+    "--cpui-focus-ring-offset": (":root",),
+    "--accent-cyan": (":root", "html:not(.dark)"),
+}
 RUNTIME = re.compile(
     r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestAnimationFrame|requestIdleCallback)\s*\(|"
     r"window\.boss|window\.require|ipcRenderer|dangerouslySetInnerHTML|innerHTML|outerHTML|"
@@ -405,6 +444,95 @@ def shared_rule_problems(replica: str) -> list[str]:
     return problems
 
 
+def _focus_pairs(body: str) -> list[tuple[str, str]] | None:
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for declaration in split_css_declarations(body):
+        name, separator, value = declaration.partition(":")
+        normalized = unescape_css(name).strip().lower()
+        if not separator or not normalized or normalized in seen:
+            return None
+        seen.add(normalized)
+        pairs.append((normalized, " ".join(value.split())))
+    return pairs or None
+
+
+def _normalized_selector(selector: str) -> str:
+    return " ".join(unescape_css(selector).split())
+
+
+def _forbidden_focus_names(body: str) -> list[str]:
+    pairs = _focus_pairs(body)
+    if pairs is None:
+        return ["声明格式无效或重复"]
+    names = {name for name, _ in pairs}
+    return (
+        property_family_matches(names, ("outline", "all"))
+        + sorted(names & set(PROTECTED_THEME_TOKEN_SELECTORS))
+    )
+
+
+def _rule_scope_text(rule) -> str:
+    return " ".join((*rule.contexts, rule.selector))
+
+
+def _mentions_branch_scope(selector: str) -> bool:
+    cleaned = unescape_css(selector)
+    return (
+        selector_mentions_class(cleaned, "branch-dialog-surface")
+        or selector_mentions_class(cleaned, "branch-row")
+        or selector_mentions_class(cleaned, "rewind-points")
+    )
+
+
+def _locked_focus_rule(rule, selector: str) -> bool:
+    return not rule.contexts and _normalized_selector(rule.selector) == selector
+
+
+def focus_errors(style: str, style_documents: dict[str, str]) -> list[str]:
+    """锁定分支弹窗滚动列表行按钮焦点环完全内缩，拒绝回流正向偏移或跨表覆盖。"""
+    documents = dict(style_documents)
+    documents["branch-dialog.css"] = style
+    problems: list[str] = []
+    try:
+        rules = parse_cascade_rules(style)
+    except ValueError as error:
+        return [str(error)]
+    for selector, expected in FOCUS_DECLARATIONS.items():
+        matches = [rule for rule in rules if _locked_focus_rule(rule, selector)]
+        if len(matches) != 1:
+            problems.append(f"branch-dialog.css: {selector} 必须且只能声明一次，实际 {len(matches)} 条")
+            continue
+        pairs = _focus_pairs(matches[0].body)
+        if pairs is None or dict(pairs) != expected or len(pairs) != len(expected):
+            problems.append(f"branch-dialog.css: {selector} 焦点声明集合失配")
+    for filename, css in documents.items():
+        try:
+            other_rules = parse_cascade_rules(css)
+        except ValueError as error:
+            problems.append(f"{filename}: {error}")
+            continue
+        for rule in other_rules:
+            if filename == "branch-dialog.css" and any(
+                _locked_focus_rule(rule, selector) for selector in FOCUS_DECLARATIONS
+            ):
+                continue
+            scope = _rule_scope_text(rule)
+            if not (_mentions_branch_scope(scope) and ":focus" in scope):
+                continue
+            forbidden = _forbidden_focus_names(rule.body)
+            if forbidden:
+                problems.append(f"{filename}: {scope} 不得声明 " + "、".join(forbidden))
+    problems.extend(
+        protected_theme_token_problems(
+            documents,
+            token_filename="tokens.css",
+            allowed_selectors=PROTECTED_THEME_TOKEN_SELECTORS,
+        )
+    )
+    return problems
+
+
 def component_problems(component: str) -> list[str]:
     problems: list[str] = []
     for fragment, expected, message in REQUIRED_COMPONENT:
@@ -420,12 +548,16 @@ def validate() -> tuple[int, int]:
     component, style, replica, app_style, docs, manifest = (
         read(path) for path in (COMPONENT, STYLE, REPLICA, APP_STYLE, DOCS, MANIFEST)
     )
+    style_documents = {path.name: read(str(path.relative_to(ROOT))) for path in sorted(STYLES_DIR.glob("*.css"))}
     components = component_problems(component)
     if components:
         raise ValueError("；".join(components))
     styles = style_problems(style)
     if styles:
         raise ValueError("样式契约失败：" + "；".join(styles))
+    focus_problems = focus_errors(style, style_documents)
+    if focus_problems:
+        raise ValueError("分支弹窗焦点环边界失败：" + "；".join(focus_problems))
     legacy = legacy_problems(replica, "replica.css")
     if legacy:
         raise ValueError("；".join(legacy))
@@ -461,6 +593,7 @@ def validate() -> tuple[int, int]:
     structures += len(REQUIRED_STYLE_FRAGMENTS)
     structures += len(SHARED_RULES)
     structures += len(rules)
+    structures += 1  # 焦点环边界扫描
     structures += 2  # manifest / docs registration
 
     behaviors = 0
@@ -530,6 +663,27 @@ def validate() -> tuple[int, int]:
     )
     for mutated, label in shared_mutations:
         behaviors += expect(bool(shared_rule_problems(mutated)), "共享规则 mutation 未拒绝：" + label)
+
+    row_rule = ROW_FOCUS_SELECTOR + " {\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + INSET_OFFSET + ";\n}"
+    expect(row_rule in style, "行内按钮焦点规则文本基线缺失")
+    focus_rejections = (
+        (style.replace(row_rule, row_rule.replace(FOCUS_OUTLINE + ";\n  outline-offset: " + INSET_OFFSET + ";", FOCUS_OUTLINE + ";\n  outline-offset: " + POSITIVE_OFFSET + ";"), 1), "行内按钮焦点不得回流正向偏移"),
+        (style + "\n" + ROW_FOCUS_SELECTOR + " { outline: none; }", "行内按钮焦点规则不得重复回流"),
+        (style + "\n" + SURFACE + " .branch-row .secondary-button:focus-visible { all: unset; }", "行内按钮焦点规则不得使用 all 重置"),
+        (style.replace(row_rule, row_rule.replace("outline-offset: " + INSET_OFFSET + ";", "outline-offset: " + INSET_OFFSET + ";\n  outline-width: 0;"), 1), "行内按钮焦点规则不得追加 outline longhand"),
+    )
+    for mutated, label in focus_rejections:
+        if mutated == style:
+            raise ValueError("焦点 mutation 未改变输入：" + label)
+        mutated_documents = dict(style_documents)
+        mutated_documents["branch-dialog.css"] = mutated
+        behaviors += expect(bool(focus_errors(mutated, mutated_documents)), "焦点变异未拒绝：" + label)
+    cross_file = dict(style_documents)
+    cross_file["app.css"] = style_documents["app.css"] + "\n" + SURFACE + " .branch-row .secondary-button:focus-visible { outline: none; }"
+    behaviors += expect(bool(focus_errors(style, cross_file)), "其他样式表不得覆盖分支弹窗焦点环")
+    safe_cross_file = dict(style_documents)
+    safe_cross_file["app.css"] = style_documents["app.css"] + "\n.unrelated-surface .branch-note { color: var(--cpui-muted); }"
+    behaviors += expect(not focus_errors(style, safe_cross_file), "非焦点跨样式表规则不应误判")
 
     require_documented_counts(docs, DOCS, SCRIPT, structures, behaviors)
     return structures, behaviors
