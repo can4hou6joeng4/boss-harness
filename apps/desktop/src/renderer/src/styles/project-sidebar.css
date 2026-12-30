@@ -44,12 +44,16 @@
 .project-sidebar-surface .sidebar-new-chat:focus-visible,
 .project-sidebar-surface .sidebar-folder:focus-visible,
 .project-sidebar-surface .sidebar-recents:focus-visible,
-.project-sidebar-surface .sidebar-footer-link:focus-visible,
+.project-sidebar-surface .sidebar-footer-link:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
 .project-sidebar-surface .empty-folder-action:focus-visible,
 .project-sidebar-surface .sidebar-section-heading h2:focus-visible,
 .project-sidebar-surface .sidebar-archived-section h2:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
 }
 
 .project-sidebar-surface .workspace-brand svg {

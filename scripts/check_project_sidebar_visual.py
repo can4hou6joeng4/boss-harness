@@ -8,10 +8,81 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from legacy_cascade import (  # noqa: E402
+    class_tokens,
+    parse_at_rules,
+    parse_rules as parse_cascade_rules,
+    protected_theme_token_problems,
+    property_family_matches,
+    selector_mentions_class,
+    split_css_declarations,
+    unescape_css,
+)
+
 SIDEBAR = ROOT / "apps/desktop/src/renderer/src/shell/ProjectSidebar.tsx"
 MAIN = ROOT / "apps/desktop/src/renderer/src/main.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/project-sidebar.css"
+STYLES_DIR = ROOT / "apps/desktop/src/renderer/src/styles"
+DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
+SCRIPT = "check_project_sidebar_visual.py"
 SCOPE = ".project-sidebar-surface"
+
+FOCUS_OUTLINE = "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"
+FOCUS_OFFSET = "calc(var(--cpui-focus-ring-width) * -1)"
+POSITIVE_OFFSET = "var(--cpui-focus-ring-offset)"
+SCROLL_FOCUS_SELECTORS = (
+    SCOPE + " .empty-folder-action:focus-visible",
+    SCOPE + " .sidebar-section-heading h2:focus-visible",
+    SCOPE + " .sidebar-archived-section h2:focus-visible",
+)
+SCROLL_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": FOCUS_OFFSET,
+}
+# Focus rules outside `.sidebar-scroll` keep the positive CPUI offset; their
+# geometry is locked exactly so hidden / inset regressions are rejected.
+OUTSIDE_SCROLL_FOCUS_SELECTORS = (
+    SCOPE + " .workspace-brand:focus-visible",
+    SCOPE + " .sidebar-header-actions .titlebar-btn:focus-visible",
+    SCOPE + " .sidebar-new-chat:focus-visible",
+    SCOPE + " .sidebar-folder:focus-visible",
+    SCOPE + " .sidebar-recents:focus-visible",
+    SCOPE + " .sidebar-footer-link:focus-visible",
+)
+OUTSIDE_SCROLL_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": POSITIVE_OFFSET,
+}
+# Focus rules inside `.sidebar-scroll` whose elements keep enough padding /
+# margin slack that the positive-offset ring is never clipped; their geometry
+# is locked exactly so hidden / offset regressions are rejected.
+SESSION_FOCUS_SELECTORS = (
+    SCOPE + " .sidebar-session .session-select:focus-visible",
+    SCOPE + " .sidebar-session > .session-overflow:focus-visible",
+)
+SESSION_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": POSITIVE_OFFSET,
+}
+PROTECTED_THEME_TOKEN_SELECTORS = {
+    "--cpui-focus-ring-width": (":root",),
+    "--cpui-focus-ring-color": (":root",),
+    "--cpui-focus-ring-offset": (":root",),
+}
+PROTECTED_THEME_TOKENS = tuple(PROTECTED_THEME_TOKEN_SELECTORS)
+# Session row focus rules live in their own stylesheets and keep the positive
+# offset safely (7px / 4px slack); the generic surface scan below must accept
+# exactly these registered rules instead of rejecting their ring.
+REGISTERED_SESSION_FOCUS_FILES = {
+    "recent-sessions.css": SCOPE + " .sidebar-session .session-select:focus-visible",
+    "session-overflow-cpui.css": SCOPE + " .sidebar-session > .session-overflow:focus-visible",
+}
+# The session-overflow selector appears twice (an `opacity: 1` reveal plus the
+# ring rule); at most one occurrence may carry focus geometry, and it must
+# match the registered declaration set exactly.
+SESSION_FOCUS_GEOMETRY_ALLOWED = frozenset(("outline", "outline-offset"))
 FORBIDDEN = (
     (re.compile(r"!\s*important", re.I), "样式使用 important"),
     (re.compile(r"@import\b", re.I), "样式引入外部资源"),
@@ -130,6 +201,211 @@ FORBIDDEN_RUNTIME = (
     re.compile(r"(?:globalThis|window)\s*\[\s*['\"](?:setTimeout|setInterval|requestAnimationFrame|queueMicrotask|boss|require)['\"]\s*\]\s*\(", re.I),
 )
 ALLOWED_RUNTIME_COUNTS = (0, 0, 2, 3, 0, 0, 5, 0, 1, 0)
+
+
+def _normalized_selector(selector: str) -> str:
+    return " ".join(unescape_css(selector).split())
+
+
+def _declaration_pairs(body: str) -> list[tuple[str, str]] | None:
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for declaration in split_css_declarations(body):
+        name, separator, value = declaration.partition(":")
+        normalized = unescape_css(name).strip()
+        if not normalized.startswith("--"):
+            normalized = normalized.lower()
+        if not separator or not normalized or normalized in seen:
+            return None
+        seen.add(normalized)
+        pairs.append((normalized, " ".join(value.split())))
+    return pairs
+
+
+def _forbidden_focus_names(body: str) -> list[str]:
+    pairs = _declaration_pairs(body)
+    if pairs is None:
+        return ["声明格式无效或重复"]
+    names = {name for name, _ in pairs}
+    return (
+        property_family_matches(names, ("outline", "all"))
+        + sorted(names & set(PROTECTED_THEME_TOKENS))
+    )
+
+
+def _rule_scope_text(rule) -> str:
+    return " ".join((*rule.contexts, rule.selector))
+
+
+def _targets_sidebar_scroll_focus(rule) -> bool:
+    """Return True when a rule lives inside the sidebar surface and carries a
+    focus pseudo-class. Focusable rows, headings and actions inside
+    `.sidebar-scroll` carry state classes and are also reachable through
+    descendant selectors, so matching literal classes alone misses real
+    overrides; every focus rule scoped to the surface is inspected, and the
+    registered rules are validated by their exact declaration sets instead.
+    """
+    cleaned = unescape_css(_rule_scope_text(rule))
+    return (
+        selector_mentions_class(cleaned, "project-sidebar-surface", include_functional=True)
+        and bool(re.search(r":focus(?:-visible)?(?:\b|[:\(])", cleaned))
+    )
+
+
+GLOBAL_SIDEBAR_ANCESTOR_CLASSES = frozenset(("dark",))
+GLOBAL_SIDEBAR_ATTRIBUTES = frozenset((
+    "aria-disabled", "class", "id", "role", "tabindex", "type",
+))
+_ATTRIBUTE_NAME = re.compile(
+    r"\[\s*(?:(?:\*|-?[_a-zA-Z][\w-]*)?\|)?([_a-zA-Z][\w-]*)",
+    re.IGNORECASE,
+)
+
+
+def _generic_sidebar_selector_may_match(selector: str) -> bool:
+    cleaned = unescape_css(selector)
+    classes = class_tokens(cleaned, strip_has=False)
+    if classes and not classes <= GLOBAL_SIDEBAR_ANCESTOR_CLASSES:
+        return False
+    attributes = {match.group(1).lower() for match in _ATTRIBUTE_NAME.finditer(cleaned)}
+    return attributes <= GLOBAL_SIDEBAR_ATTRIBUTES
+
+
+def _selector_specificity(selector: str) -> tuple[int, int]:
+    cleaned = unescape_css(selector)
+    cleaned = re.sub(r":where\s*\([^)]*\)", " ", cleaned, flags=re.I)
+    cleaned = re.sub(r":(?:is|not|has)\s*\(", "(", cleaned, flags=re.I)
+    attributes = re.findall(r"\[[^\]]*\]", cleaned)
+    cleaned = re.sub(r"\[[^\]]*\]", " ", cleaned)
+    ids = len(re.findall(r"#[-\w]+", cleaned))
+    classes = (
+        len(re.findall(r"\.[-_a-zA-Z][\w-]*", cleaned))
+        + len(re.findall(r"(?<!:):(?!:)[-_a-zA-Z][\w-]*", cleaned))
+        + len(attributes)
+    )
+    return ids, classes
+
+
+def _can_override_sidebar_focus(selector: str) -> bool:
+    ids, classes = _selector_specificity(selector)
+    return ids > 0 or classes >= 4
+
+
+def _generic_sidebar_override(rule) -> bool:
+    scope_text = _rule_scope_text(rule)
+    return _generic_sidebar_selector_may_match(scope_text) and _can_override_sidebar_focus(scope_text)
+
+
+def focus_errors(style: str, style_documents: dict[str, str]) -> list[str]:
+    documents = dict(style_documents)
+    documents["project-sidebar.css"] = style
+    problems: list[str] = []
+    try:
+        rules = parse_cascade_rules(style)
+    except ValueError as error:
+        return [str(error)]
+
+    registered: dict[str, dict[str, str]] = {
+        selector: SCROLL_FOCUS_DECLARATIONS for selector in SCROLL_FOCUS_SELECTORS
+    }
+    registered.update({
+        selector: OUTSIDE_SCROLL_FOCUS_DECLARATIONS for selector in OUTSIDE_SCROLL_FOCUS_SELECTORS
+    })
+    registered.update({
+        selector: SESSION_FOCUS_DECLARATIONS for selector in SESSION_FOCUS_SELECTORS
+    })
+
+    for selector in SCROLL_FOCUS_SELECTORS + OUTSIDE_SCROLL_FOCUS_SELECTORS:
+        expected = registered[selector]
+        matches = [
+            rule for rule in rules
+            if not rule.contexts and _normalized_selector(rule.selector) == selector
+        ]
+        if len(matches) != 1:
+            problems.append(f"{selector} 必须且只能声明一次，实际 {len(matches)} 条")
+        else:
+            pairs = _declaration_pairs(matches[0].body)
+            if pairs is None or dict(pairs) != expected or len(pairs) != len(expected):
+                problems.append(f"{selector} 焦点声明集合失配")
+
+    for rule in rules:
+        if not rule.contexts:
+            selector = _normalized_selector(rule.selector)
+            if selector in registered:
+                expected = registered[selector]
+                pairs = _declaration_pairs(rule.body)
+                if pairs is None or dict(pairs) != expected or len(pairs) != len(expected):
+                    problems.append(f"project-sidebar.css: {_rule_scope_text(rule)} 焦点声明集合失配")
+                continue
+        if not _targets_sidebar_scroll_focus(rule):
+            if not _generic_sidebar_override(rule):
+                continue
+        forbidden = _forbidden_focus_names(rule.body)
+        if forbidden:
+            problems.append(f"project-sidebar.css: {_rule_scope_text(rule)} 不得声明 " + "、".join(forbidden))
+
+    for filename, css in documents.items():
+        if filename == "project-sidebar.css":
+            continue
+        registered_session_focus = REGISTERED_SESSION_FOCUS_FILES.get(filename)
+        try:
+            other_rules = parse_cascade_rules(css)
+        except ValueError as error:
+            problems.append(f"{filename}: {error}")
+            continue
+        session_geometry_checked = False
+        for rule in other_rules:
+            if (
+                registered_session_focus is not None
+                and not rule.contexts
+                and _normalized_selector(rule.selector) == registered_session_focus
+            ):
+                pairs = _declaration_pairs(rule.body)
+                names = {name for name, _ in (pairs or ())}
+                if names & SESSION_FOCUS_GEOMETRY_ALLOWED:
+                    if session_geometry_checked:
+                        problems.append(f"{filename}: {registered_session_focus} 焦点几何规则重复声明")
+                    elif pairs is None or dict(pairs) != SESSION_FOCUS_DECLARATIONS or len(pairs) != len(SESSION_FOCUS_DECLARATIONS):
+                        problems.append(f"{filename}: {_rule_scope_text(rule)} 焦点声明集合失配")
+                    session_geometry_checked = True
+                continue
+            if not _targets_sidebar_scroll_focus(rule) and not _generic_sidebar_override(rule):
+                continue
+            forbidden = _forbidden_focus_names(rule.body)
+            if forbidden:
+                problems.append(f"{filename}: {_rule_scope_text(rule)} 不得声明 " + "、".join(forbidden))
+        if registered_session_focus is not None and not session_geometry_checked:
+            problems.append(f"{filename}: 缺少 {registered_session_focus} 焦点几何规则")
+
+    for filename, css in documents.items():
+        try:
+            at_rules = parse_at_rules(css)
+        except ValueError as error:
+            problems.append(f"{filename}: {error}")
+            continue
+        for at_rule in at_rules:
+            if not at_rule.name.endswith("keyframes"):
+                continue
+            try:
+                frames = parse_cascade_rules(at_rule.body)
+            except ValueError as error:
+                problems.append(f"{filename}: {error}")
+                continue
+            for frame in frames:
+                forbidden = _forbidden_focus_names(frame.body)
+                if forbidden:
+                    problems.append(
+                        f"{filename}: {at_rule.prelude} {frame.selector} 不得声明 " + "、".join(forbidden)
+                    )
+
+    problems.extend(
+        protected_theme_token_problems(
+            documents,
+            token_filename="tokens.css",
+            allowed_selectors=PROTECTED_THEME_TOKEN_SELECTORS,
+        )
+    )
+    return problems
 
 
 def read(path: Path) -> str:
@@ -411,6 +687,12 @@ def main() -> int:
         structures += expect(not _declaration_contract_problems(cleaned), "侧栏 scoped 声明快照发生漂移")
         replica_css = read(ROOT / "apps/desktop/src/renderer/src/styles/replica.css")
         structures += expect(not _legacy_declaration_problems(replica_css), "侧栏 legacy 声明回流")
+        style_documents = {
+            path.name: read(path)
+            for path in sorted(STYLES_DIR.glob("*.css"))
+        }
+        focus_problems = focus_errors(cleaned, style_documents)
+        structures += expect(not focus_problems, "侧栏滚动焦点环边界失败：" + "、".join(focus_problems))
         behaviors = 0
         behaviors += expect(rejection_reason(CSS_BASELINE) is None, "合法 CSS 基线不得先触发拒绝原因")
         behaviors += expect(not any(pattern.search(cleaned) for pattern, _ in FORBIDDEN), "样式包含禁止内容")
@@ -507,6 +789,144 @@ def main() -> int:
             if not _legacy_declaration_problems(mutated_replica):
                 raise ValueError(f"legacy 窄窗声明回流变异未被拒绝：{selector} {name}")
             behaviors += 1
+        scroll_focus_selector = SCROLL_FOCUS_SELECTORS[0]
+        scroll_focus_body = (
+            "outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";"
+        )
+        focus_rejections = (
+            (
+                cleaned.replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1),
+                "滚动容器焦点不得回流正向偏移",
+                "焦点声明集合失配",
+            ),
+            (
+                cleaned + "\n" + scroll_focus_selector + " { outline: none; }",
+                "滚动容器焦点规则不得重复回流",
+                "必须且只能声明一次",
+            ),
+            (
+                cleaned + "\n" + scroll_focus_selector + " { all: unset; }",
+                "滚动容器焦点规则不得使用 all 重置",
+                "必须且只能声明一次",
+            ),
+            (
+                cleaned + "\n" + SCOPE + " { --cpui-focus-ring-width: 0px; }",
+                "侧栏作用域不得重定义焦点令牌",
+                "不得重定义 --cpui-focus-ring-width",
+            ),
+            (
+                cleaned + "\n@scope (" + SCOPE + ") { .empty-folder-action:focus-visible { outline: none; } }",
+                "侧栏 @scope 不得隐藏焦点",
+                "不得声明 outline",
+            ),
+            (
+                cleaned + "\n" + SCOPE + " .empty-folder-action:foc\\75 s-visible { outline: none; }",
+                "侧栏转义焦点选择器不得回流",
+                "必须且只能声明一次",
+            ),
+            (
+                cleaned + "\n" + SCOPE + SCOPE + " .empty-folder-action:focus-visible { outline: none; }",
+                "侧栏高特异性基础规则不得隐藏焦点",
+                "不得声明 outline",
+            ),
+            (
+                cleaned + "\n@keyframes hide-sidebar-focus { to { outline: none; } }",
+                "侧栏关键帧不得隐藏焦点",
+                "不得声明 outline",
+            ),
+            (
+                cleaned + "\n@property --cpui-focus-ring-width { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
+                "侧栏样式不得注册焦点令牌",
+                "不得注册焦点依赖令牌",
+            ),
+            (
+                cleaned + "\n" + SCOPE + " .sidebar-section button:focus-visible { outline: none; }",
+                "侧栏后代按钮焦点覆盖不得放行",
+                "不得声明 outline",
+            ),
+            (
+                cleaned + "\n" + SCOPE + " .is-collapsed h2:focus-visible { outline: none; }",
+                "侧栏状态类焦点覆盖不得放行",
+                "不得声明 outline",
+            ),
+            (
+                cleaned + "\n" + SCOPE + " :is(button, h2):focus-visible { outline: none; }",
+                "侧栏通用焦点规则覆盖不得放行",
+                "不得声明 outline",
+            ),
+        )
+        for mutation, label, expected in focus_rejections:
+            if mutation == cleaned:
+                raise ValueError("侧栏焦点 mutation 未改变输入：" + label)
+            documents = dict(style_documents)
+            documents["project-sidebar.css"] = mutation
+            errors = focus_errors(mutation, documents)
+            if not any(expected in error for error in errors):
+                raise ValueError(f"侧栏焦点变异未命中目标诊断：{label}；诊断={errors}")
+            behaviors += 1
+
+        cross_file_documents = dict(style_documents)
+        cross_file_documents["app.css"] = (
+            style_documents["app.css"]
+            + "\n" + SCOPE + " .empty-folder-action:focus-visible { outline: none; }"
+        )
+        cross_file_errors = focus_errors(cleaned, cross_file_documents)
+        if not any("不得声明 outline" in error for error in cross_file_errors):
+            raise ValueError("其他样式表不得覆盖侧栏滚动焦点环")
+        behaviors += 1
+
+        generic_focus_mutations = (
+            (
+                "[class][class][class][class] button:focus-visible { outline: none; }",
+                "通用 class 属性高特异性规则",
+            ),
+            (
+                ".dark.dark.dark.dark button:focus-visible { outline: none; }",
+                "重复全局祖先类高特异性规则",
+            ),
+            (
+                "#root #root button:focus-visible { outline: none; }",
+                "高特异性 ID 规则",
+            ),
+        )
+        for mutation, label in generic_focus_mutations:
+            documents = dict(style_documents)
+            documents["app.css"] = style_documents["app.css"] + "\n" + mutation
+            errors = focus_errors(cleaned, documents)
+            if not any("不得声明 outline" in error for error in errors):
+                raise ValueError(label + "不得覆盖侧栏滚动焦点环")
+            behaviors += 1
+
+        safe_focus_mutations = (
+            (
+                cleaned + "\n" + SCOPE + " .empty-folder-note { --template: \"a; outline: none\"; }",
+                "侧栏字符串分号不应误判焦点覆盖",
+            ),
+            (
+                cleaned + "\n" + SCOPE + " .empty-folder-note { --template: {foo; outline: none}; }",
+                "侧栏自定义属性块值不应误判焦点覆盖",
+            ),
+            (
+                cleaned + "\n.sidebar-scroll-extra { outline: none; }",
+                "侧栏相似 class 不应误判焦点覆盖",
+            ),
+            (
+                cleaned + "\n.unrelated-surface button:focus-visible { outline: none; }",
+                "非侧栏作用域焦点规则不应误判",
+            ),
+        )
+        for mutation, label in safe_focus_mutations:
+            if mutation == cleaned:
+                raise ValueError("侧栏焦点安全样本未改变输入：" + label)
+            documents = dict(style_documents)
+            documents["project-sidebar.css"] = mutation
+            errors = focus_errors(mutation, documents)
+            if errors:
+                raise ValueError(label + "：" + "；".join(errors))
+            behaviors += 1
+
+        from doc_counts import require_documented_counts
+        require_documented_counts(read(DOCS), str(DOCS), SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:
         print(f"Project sidebar visual 检查失败：{error}", file=sys.stderr)
         return 1
