@@ -1850,7 +1850,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_navigation_rail_visual.py`
 
-`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败；同时扫描 `app.css` / `replica.css`，按属性族识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号、单行 `@media` 与转义 class，阻止导航栏旧主题属性回流，并包含相似 class 不误报边界断言。共 9 项结构、96 项行为。
+`scripts/check_navigation_rail_visual.py` 核对导航栏壳层的 CPUI 作用域样式、选中态、焦点环、存储状态、窄窗与减少动效规则，减少动效使用近零时长而非 `transition: none`；保持既有导航、菜单和快捷键行为，不触及项目侧栏或标题栏。样式检查按完整选择器与嵌套 at-rule 解析，逐逗号验证作用域，拒绝 CSS 转义、hex / rgb / hsl / 命名色等硬编码颜色、大写 URL、`!important` 与运行时能力，并用合成变异确认逗号选择器、单行 `@media` 与命名颜色都会失败；同时扫描 `app.css` / `replica.css`，按属性族识别祖先、复合、属性选择器、`:is/:where/:has`、伪元素、逗号、单行 `@media` 与转义 class，阻止导航栏旧主题属性及已迁移裸 selector 回流，并用完整 scoped 声明快照、单条声明删除/改值和五个旧 selector 回流变异锁定迁移边界，包含相似 class 不误报断言。共 11 项结构、181 项行为。
 
 ### `check_navigation_context_menu_visual.py`
 

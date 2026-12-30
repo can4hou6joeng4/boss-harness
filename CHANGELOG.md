@@ -1,4 +1,6 @@
-## 0.2.0-rc.1663 - 2026-12-29
+## 0.2.0-rc.1664 - 2026-12-29
+
+- 收口 NavigationRail 旧级联（承接 [Issue #5360](https://github.com/can4hou6joeng4/boss-harness/issues/5360) / [#5401](https://github.com/can4hou6joeng4/boss-harness/issues/5401)）：将轨道、项目项、按钮、分隔线和头像的结构声明迁入 `navigation-rail.css` scoped surface，删除 `replica.css` 中对应裸规则；视觉守卫新增完整声明快照、删除/改值与旧 selector 回流变异。保留 640px、reduced-motion、菜单、ARIA、存储和焦点行为。候选号不代表已发布。
 
 - 收口 AppShell 壳层几何声明：`shell-surface.css` 现在明确承载工作区高度 / 定位与主画布高度，移除 `app.css` 中对应的重复声明；视觉守卫新增声明快照与 legacy 几何回流检查，保留登录侧栏、线程画布、紧凑密度和摘要回退。
 
