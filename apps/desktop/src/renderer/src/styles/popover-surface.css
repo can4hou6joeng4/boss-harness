@@ -13,8 +13,14 @@
   animation: popover-enter 110ms ease-out;
 }
 
+.ui-popover.ui-popover-portal[data-popover]:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
+}
+
 .ui-popover.ui-popover-portal [role^="menuitem"]:focus-visible {
-  outline: none;
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
   background: var(--btn-ghost-hover);
 }
 

@@ -67,7 +67,15 @@ def main() -> int:
     structural += expect(f"{SCOPE} > button" in style and f"{SCOPE} > button:hover" in style and f"{SCOPE} > button:focus-visible" in style, "context 按钮状态 selector 不完整")
     structural += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "缺少窄窗或 reduced-motion")
     structural += expect("transition-duration: 0.01ms" in style, "reduced-motion 必须使用 0.01ms")
-    structural += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-space-1", "--cpui-space-2", "--cpui-control-height-md", "--cpui-focus-ring-color", "--cpui-motion-fast")), "缺少 CPUI token")
+    structural += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-space-1", "--cpui-space-2", "--cpui-control-height-md", "--cpui-motion-fast")), "缺少 CPUI token")
+    context_focus_rules = [
+        body for prelude, body in css_rules(style)
+        if prelude == f"{SCOPE} > button:focus-visible"
+    ]
+    structural += expect(
+        len(context_focus_rules) == 1 and "outline" not in context_focus_rules[0],
+        "context 菜单不得复制共享 Popover 焦点几何",
+    )
     structural += expect(not any(pattern.search(style) for pattern in FORBIDDEN), "context CSS 含旧变量、硬编码颜色或危险动效")
     structural += expect(not selector_errors(style), "context CSS 含越界 selector")
     structural += expect(not re.search(r"\.navigation-context-menu-extra\b", style), "context CSS 不得接受相似 class")

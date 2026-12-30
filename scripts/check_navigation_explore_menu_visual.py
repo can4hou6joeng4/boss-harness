@@ -33,8 +33,7 @@ REQUIRED_SELECTORS = (
 REQUIRED_TOKENS = (
     "--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border",
     "--cpui-space-1", "--cpui-space-2", "--cpui-space-5",
-    "--cpui-control-height-md", "--cpui-focus-ring-width",
-    "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-motion-fast",
+    "--cpui-control-height-md", "--cpui-motion-fast",
 )
 FORBIDDEN = (
     re.compile(r"!\s*important\b", re.I),
@@ -77,8 +76,6 @@ REQUIRED_DECLARATIONS: dict[str, dict[str, str]] = {
     f"{SCOPE} .explore-menu-row > button:hover": {"color": "var(--cpui-foreground)"},
     f"{SCOPE} .explore-menu-row > button:focus-visible": {
         "color": "var(--cpui-foreground)",
-        "outline": "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)",
-        "outline-offset": "calc(var(--cpui-focus-ring-offset) * -1)",
     },
     f"{SCOPE} .explore-menu-row .explore-pin": {
         "flex": "none", "margin-right": "var(--cpui-space-1)", "padding": "var(--cpui-space-2)",
@@ -172,16 +169,32 @@ def style_errors(css: str) -> list[str]:
         parsed = css_blocks(text)
     except ValueError as error:
         return errors + [str(error)]
-    actual: dict[str, dict[str, str]] = {}
+    base_actual: dict[str, list[dict[str, str]]] = {}
     contexts: dict[str, set[str]] = {}
     for selector, values, context in parsed:
         if selector not in ALLOWED_SELECTORS:
             errors.append(f"Explore CSS selector 越界：{selector}")
-        actual.setdefault(selector, {}).update(values)
+        if context == "":
+            base_actual.setdefault(selector, []).append(values)
         contexts.setdefault(selector, set()).add(context)
     for selector, required in REQUIRED_DECLARATIONS.items():
-        if any(actual.get(selector, {}).get(name) != value for name, value in required.items()):
+        entries = base_actual.get(selector, [])
+        merged: dict[str, str] = {}
+        for values in entries:
+            merged.update(values)
+        if (
+            not entries
+            or merged != required
+            or any(not set(values).issubset(required) for values in entries)
+        ):
             errors.append(f"Explore CSS 声明缺失或漂移：{selector}")
+        expected_contexts = (
+            {"", REDUCED_MOTION}
+            if selector == f"{SCOPE} .explore-menu-row > button"
+            else {""}
+        )
+        if contexts.get(selector, set()) != expected_contexts:
+            errors.append(f"Explore CSS 媒体上下文缺失或漂移：{selector}")
     if contexts.get(f"{SCOPE} .explore-menu-row > button", set()) != {"", REDUCED_MOTION}:
         errors.append("Explore reduced-motion button 规则缺失或重复")
     return errors
@@ -281,7 +294,20 @@ def main() -> int:
         (remove_declaration(style, f"{SCOPE} .explore-menu-row", "gap"), style_errors, "row gap"),
         (remove_declaration(style, f"{SCOPE} .explore-menu-row > button", "transition"), style_errors, "button transition"),
         (remove_declaration(style, f"{SCOPE} .explore-menu-row .explore-pin", "opacity"), style_errors, "pin opacity"),
-        (remove_declaration(style, f"{SCOPE} .explore-menu-row > button:focus-visible", "outline"), style_errors, "focus outline"),
+        (
+            style.replace(
+                f"{SCOPE} .explore-menu-row > button:focus-visible {{\n"
+                "  color: var(--cpui-foreground);\n"
+                "}",
+                f"{SCOPE} .explore-menu-row > button:focus-visible {{\n"
+                "  color: var(--cpui-foreground);\n"
+                "  outline: none;\n"
+                "}",
+                1,
+            ),
+            style_errors,
+            "local focus geometry",
+        ),
         (style.replace("var(--cpui-space-5)", "var(--cpui-space-4)", 1), style_errors, "root width token"),
     )
     for mutated, checker, label in mutations:

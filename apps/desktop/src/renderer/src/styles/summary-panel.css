@@ -191,11 +191,6 @@
   outline-offset: var(--cpui-focus-ring-offset);
 }
 
-.ui-popover.ui-popover-portal.summary-panel-popover [role^="menuitem"]:focus-visible {
-  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
-}
-
 @media (min-width: 1800px) {
   .summary-panel.summary-panel-surface {
     width: 300px;
