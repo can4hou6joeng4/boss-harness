@@ -15,8 +15,7 @@ DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".approval-card-surface"
 ALLOWED_SELECTORS = frozenset({
     SCOPE, SCOPE + ":focus-visible", SCOPE + " .approval-head",
-    SCOPE + " .approval-description", SCOPE + " .approval-deadline",
-    SCOPE + " .approval-deadline.is-soon", SCOPE + " .approval-deadline.is-expired",
+    SCOPE + " .approval-description",
     SCOPE + " .approval-payload", SCOPE + " .approval-remember-label",
     SCOPE + " .approval-actions", SCOPE + " .approval-archived-note",
     SCOPE + " .approval-decision", SCOPE + " .approval-decision.is-approved",
@@ -115,11 +114,14 @@ def main() -> int:
         structures += expect(component.count('import "../styles/approval-card.css";') == 1, "样式导入必须唯一")
         structures += expect(component.count('className="approval-card approval-card-surface" tabIndex={-1}') == 1, "surface marker 必须唯一")
         structures += expect(len(parse_rules(style)) >= 22, "视觉规则过少")
-        structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-accent", "--cpui-success", "--cpui-danger", "--cpui-warning", "--cpui-focus-ring-width", "--cpui-motion-fast")), "CPUI token 不完整")
+        structures += expect(all(token in style for token in ("--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-accent", "--cpui-success", "--cpui-danger", "--cpui-focus-ring-width", "--cpui-motion-fast")), "CPUI token 不完整")
         structures += expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)))
         structures += expect(".approval-card" not in app_css.split("/* ApprovalCard base styles", 1)[0][-400:], "旧审批卡规则残留")
         structures += expect(".approval-card" not in replica, "replica.css 不得残留审批卡规则")
         behaviors = 0
+        for selector in (SCOPE + " .approval-deadline", SCOPE + " .approval-deadline.is-soon", SCOPE + " .approval-deadline.is-expired"):
+            deadline_legacy = style + f"\n{selector} {{ color: var(--cpui-muted); }}\n"
+            behaviors += expect(any("越界或未登记 selector" in error for error in style_errors(deadline_legacy)), "倒计时旧级联回流未拒绝：" + selector)
         contracts = (("data-approval-approve={item.id}" in component, "批准提交入口"), ("className=\"approval-btn deny\"" in component, "拒绝按钮"), ("item.approval.consequential" in component and "approvalSubmission.setRemember" in component, "记住选择开关"), ('<p className="approval-archived-note" role="status">' in component, "归档播报"), ("<ApprovalDeadline deadline={item.approval.deadline} />" in component, "倒计时挂载"), ("approvalDecisionText(" in component, "决定文案纯函数"), (component.count("data-approval-approve=") == 1, "data 属性集合稳定"), ("approval-card" in component and "tabIndex={-1}" in component, "焦点语义"), (not RUNTIME.search(style), "样式不得新增 runtime"), ("dangerouslySetInnerHTML" not in component and "innerHTML" not in component, "不得引入危险 HTML"))
         for condition, label in contracts:
             behaviors += expect(condition, label + "契约缺失")

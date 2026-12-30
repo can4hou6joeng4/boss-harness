@@ -30,19 +30,6 @@
   overflow-wrap: anywhere;
 }
 
-.approval-card-surface .approval-deadline {
-  color: var(--cpui-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.approval-card-surface .approval-deadline.is-soon {
-  color: var(--cpui-warning);
-}
-
-.approval-card-surface .approval-deadline.is-expired {
-  color: var(--cpui-danger);
-}
-
 .approval-card-surface .approval-payload {
   max-height: 140px;
   overflow-y: auto;

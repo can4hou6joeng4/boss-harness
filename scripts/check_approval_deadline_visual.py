@@ -112,6 +112,24 @@ def expect(condition: bool, message: str) -> int:
 def reject(style: str, expected: str, label: str) -> None:
     diagnostics = style_errors(style)
     if not any(expected in diagnostic for diagnostic in diagnostics): raise ValueError(f"mutation 未触发目标守卫：{label}；诊断={diagnostics}")
+def declaration_value(style: str, selector: str, property_name: str) -> str | None:
+    matches = [body for rule_selector, body, contexts in parse_rules(style) if rule_selector == selector and not contexts]
+    values: list[str] = []
+    for body in matches:
+        for declaration in body.split(";"):
+            if ":" not in declaration: continue
+            name, value = declaration.split(":", 1)
+            if name.strip().lower() == property_name:
+                values.append(" ".join(value.split()))
+    if len(values) > 1: raise ValueError("基础倒计时声明重复：" + property_name)
+    return values[0] if values else None
+def declaration_contract_errors(style: str) -> list[str]:
+    try:
+        actual = declaration_value(style, SCOPE, "font-variant-numeric")
+    except ValueError as error:
+        return [str(error)]
+    if actual != "tabular-nums": return ["等宽数字声明快照不匹配"]
+    return []
 def main() -> int:
     try:
         component, style, docs = read(COMPONENT), read(STYLE), read(DOCS)
@@ -122,6 +140,7 @@ def main() -> int:
         structural += expect(len(parse_rules(style)) == 5, "视觉规则数量异常")
         structural += expect(all(token in style for token in ("--cpui-muted", "--cpui-warning", "--cpui-danger", "--cpui-space-1")), "CPUI token 不完整")
         structural += expect("min-width: 0;" in style and "white-space: normal;" in style, "窄窗倒计时必须允许收缩和换行")
+        structural += expect(not declaration_contract_errors(style), "等宽数字声明快照发生漂移")
         structural += expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)))
         behavior = 0
         behavior += expect("is-soon" in style and "is-expired" in style and "is-${urgency}" in component, "紧急等级 class 缺失")
@@ -147,6 +166,11 @@ def main() -> int:
         )
         for mutation, expected, label in mutations:
             reject(mutation, expected, label); behavior += 1
+        for replacement, label in (("", "deletion"), ("font-variant-numeric: proportional-nums;", "value change")):
+            mutated = re.sub(r"(?m)(^|;)\s*font-variant-numeric\s*:\s*[^;]+;?", replacement, style, count=1)
+            if mutated == style or not declaration_contract_errors(mutated):
+                raise ValueError("等宽数字声明 mutation 未触发守卫：" + label)
+            behavior += 1
         for injected, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("document.querySelector(\"x\")", "DOM query"), ("eval(\"x\")", "eval")):
             behavior += expect(bool(runtime_diagnostics(component + injected)), "runtime mutation 未拒绝：" + label)
     except (OSError, ValueError) as error:

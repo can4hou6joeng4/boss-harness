@@ -1,4 +1,6 @@
-## 0.2.0-rc.1667 - 2026-12-30
+## 0.2.0-rc.1668 - 2026-12-30
+
+- 收口 ApprovalDeadline 旧级联（承接 [Issue #5294](https://github.com/can4hou6joeng4/boss-harness/issues/5294)）：删除 ApprovalCard 中覆盖倒计时 scoped surface 的三条同值颜色规则，将等宽数字声明迁入 `approval-deadline.css`；加固两份视觉守卫，检测旧 selector 回流及倒计时声明删除 / 改值。未改审批状态、按钮、焦点、ARIA 或 IPC/RPC。候选号不代表已发布。
 
 - 加固 ConnectedTools 声明级视觉守卫（承接 [Issue #5151](https://github.com/can4hou6joeng4/boss-harness/issues/5151)）：锁定 23 组 selector / media context 的完整 CSS 声明值，并为每条声明增加删除 mutation；未改组件、生产 CSS、ARIA 或运行时。候选号不代表已发布。
 

@@ -146,7 +146,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_approval_card_visual.py`
 
-`scripts/check_approval_card_visual.py` 核对敏感操作审批卡的 CPUI scoped surface：保留裸 `.approval-card` 供通知定位与焦点逻辑使用，并通过 `approval-card-surface` marker 限定卡片、描述、参数、倒计时、记住选择、归档播报、决定状态和审批按钮的视觉规则；样式使用 CPUI surface、foreground、muted、border、accent、success、danger、warning、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝越界 selector、旧变量、硬编码颜色、外部资源、危险 runtime、`!important` 与零时长动效，并锁定 `data-approval-approve`、`ApprovalDeadline`、remember checkbox、`role="status"`、按钮禁用 / 回调与决定文案，不改变审批状态、IPC、剪贴板或焦点状态机。共 7 项结构、18 项行为。
+`scripts/check_approval_card_visual.py` 核对敏感操作审批卡的 CPUI scoped surface：保留裸 `.approval-card` 供通知定位与焦点逻辑使用，并通过 `approval-card-surface` marker 限定卡片、描述、参数、记住选择、归档播报、决定状态和审批按钮的视觉规则；倒计时样式由独立 `approval-deadline.css` 管理。样式使用 CPUI surface、foreground、muted、border、accent、success、danger、focus 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝越界 selector、旧变量、硬编码颜色、外部资源、危险 runtime、`!important` 与零时长动效，并锁定 `data-approval-approve`、`ApprovalDeadline`、remember checkbox、`role="status"`、按钮禁用 / 回调与决定文案，不改变审批状态、IPC、剪贴板或焦点状态机，同时拒绝倒计时旧 selector 回流。共 7 项结构、21 项行为。
 
 ### `check_versions.py`
 
@@ -1782,7 +1782,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_approval_deadline_visual.py`
 
-`scripts/check_approval_deadline_visual.py` 核对审批卡倒计时的 CPUI scoped 视觉作用域：保留未知期限隐藏、剩余时间文本与 soon / expired 紧急等级；样式限定 `.approval-deadline-surface`，使用 CPUI muted / warning / danger / spacing 令牌，覆盖窄窗换行与 reduced-motion 近零时长，并拒绝越界 selector、嵌套 at-rule、CSS 转义、标准命名颜色、外部资源、硬编码颜色、`!important`、零时长动效及新增 runtime 能力。所有 transition / animation 声明和 `0.01ms` 时长均限制在 reduced-motion 规则。共 7 项结构、24 项行为。
+`scripts/check_approval_deadline_visual.py` 核对审批卡倒计时的 CPUI scoped 视觉作用域：保留未知期限隐藏、剩余时间文本与 soon / expired 紧急等级；样式限定 `.approval-deadline-surface`，使用 CPUI muted / warning / danger / spacing 令牌及 `font-variant-numeric: tabular-nums`，覆盖窄窗换行与 reduced-motion 近零时长，并拒绝越界 selector、嵌套 at-rule、CSS 转义、标准命名颜色、外部资源、硬编码颜色、`!important`、零时长动效及新增 runtime 能力；逐声明锁定等宽数字声明并检测删除、改值。所有 transition / animation 声明和 `0.01ms` 时长均限制在 reduced-motion 规则。共 8 项结构、26 项行为。
 
 ### `check_diff_card_visual.py`
 
