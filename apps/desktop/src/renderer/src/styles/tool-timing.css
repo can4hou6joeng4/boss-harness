@@ -8,10 +8,6 @@
   transition: color var(--cpui-motion-fast);
 }
 
-.tool-timing-surface + .tool-outcome-badge {
-  margin-left: 0;
-}
-
 @media (max-width: 640px) {
   .tool-timing-surface {
     max-width: 100%;

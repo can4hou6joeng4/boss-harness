@@ -8,9 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/ToolTiming.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/tool-timing.css"
 APP_CSS = ROOT / "apps/desktop/src/renderer/src/styles/app.css"
+CHAT_BLOCKS_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/chat-blocks.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
 SCOPE = ".tool-timing-surface"
-ALLOWED_SELECTORS = frozenset((SCOPE, SCOPE + " + .tool-outcome-badge"))
+ALLOWED_SELECTORS = frozenset((SCOPE,))
 RUNTIME_PATTERNS = (re.compile(r"\bfetch\s*\(", re.I), re.compile(r"window\.boss|ipcRenderer|\b(?:ipc|rpc)\.invoke", re.I), re.compile(r"\b(?:localStorage|sessionStorage)\b", re.I), re.compile(r"\b(?:setTimeout|setInterval|queueMicrotask|requestIdleCallback)\s*\(", re.I), re.compile(r"(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML)", re.I), re.compile(r"\b(?:querySelector|querySelectorAll|createElement)\s*\(", re.I), re.compile(r"\b(?:eval|Function)\s*\(", re.I))
 def read(path: Path) -> str: return path.read_text(encoding="utf-8")
 def expect(condition: bool, message: str) -> int:
@@ -67,15 +68,21 @@ def style_errors(style: str) -> list[str]:
             if not any(re.search(r"(?:transition|animation)-duration\s*:\s*0\.01ms\b", candidate, re.I) for candidate in overrides): errors.append("动效规则未限定 reduced-motion")
     return errors
 def runtime_diagnostics(source: str) -> list[str]: return [pattern.pattern for pattern in RUNTIME_PATTERNS if pattern.search(source)]
+def bridge_errors(style: str) -> list[str]:
+    rules = re.findall(r"(?m)^\s*\.tool-block-surface \.tool-timing-surface \+ \.tool-outcome-badge\s*\{([^{}]*)\}", strip_comments(style))
+    values = [re.findall(r"(?m)(?:^|;)\s*margin-left\s*:\s*([^;]+)", body) for body in rules]
+    if len(rules) != 1 or len(values[0]) != 1 or values[0][0].strip() != "0": return ["ChatBlocks 高优先级徽标桥接声明漂移"]
+    return []
 def main() -> int:
     try:
-        component, style, app_css, docs = map(read, (COMPONENT, STYLE, APP_CSS, DOCS)); structural = 0
+        component, style, app_css, docs, chat_blocks_style = map(read, (COMPONENT, STYLE, APP_CSS, DOCS, CHAT_BLOCKS_STYLE)); structural = 0
         structural += expect(component.count('import "../styles/tool-timing.css";') == 1, "样式导入必须唯一")
         structural += expect(component.count('className="tool-timing tool-timing-surface"') == 1, "surface marker 必须唯一")
-        structural += expect(len(parse_rules(style)) == 4, "视觉规则数量异常")
+        structural += expect(len(parse_rules(style)) == 3, "视觉规则数量异常")
         structural += expect(all(token in style for token in ("--cpui-muted", "--cpui-motion-fast")), "CPUI token 不完整")
         structural += expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)))
         structural += expect(".tool-timing {" not in app_css and ".tool-timing + .tool-outcome-badge" not in app_css, "app.css 残留旧工具耗时规则")
+        structural += expect(not bridge_errors(chat_blocks_style), "ChatBlocks 高优先级结果徽标桥接缺失")
         behavior = 0
         behavior += expect("const running = toolUse.endedAt === undefined && toolUse.durationMs === undefined;" in component, "运行状态判定缺失")
         behavior += expect("const now = useLocalNow(running, 1_000);" in component, "本机时间 hook 契约缺失")
@@ -83,6 +90,8 @@ def main() -> int:
         behavior += expect("return text ?" in component and ": null;" in component, "空文案隐藏契约缺失")
         behavior += expect(not runtime_diagnostics(component), "组件存在新增危险 runtime 能力")
         behavior += expect("check_tool_timing_visual.py" in docs and "工具耗时摘要" in docs, "技术参考缺少 visual guard 说明")
+        for mutated, label in ((re.sub(r"(?m)^\s*\.tool-block-surface \.tool-timing-surface \+ \.tool-outcome-badge\s*\{[^{}]*\}\s*", "", chat_blocks_style, count=1), "deletion"), (chat_blocks_style.replace("margin-left: 0;", "margin-left: auto;", 1), "value change")):
+            behavior += expect(mutated != chat_blocks_style and bool(bridge_errors(mutated)), "ChatBlocks 桥接 mutation 未拒绝：" + label)
         mutations = ((style.replace(SCOPE + " {", SCOPE + ", body {", 1), "越界或未登记 selector"), (style.replace(SCOPE + " {", SCOPE + "-evil {", 1), "越界或未登记 selector"), (style.replace("@media (max-width: 640px) {", "@media (orientation: portrait) {", 1), "不允许的媒体条件"), (style.replace("color: var(--cpui-muted);", "color: rgb(0,0,0);", 1), "硬编码颜色"), (style.replace("transition-duration: 0.01ms;", "transition: none;", 1), "无效动效时长"), (style.replace("transition-duration: 0.01ms;", "transition-duration: 0s;", 1), "无效动效时长"), (style.replace("color: var(--cpui-muted);", "color: var(--cpui-muted) !IMPORTANT;", 1), "外部资源、转义或 important"), (style.replace("color: var(--cpui-muted);", "color: URL(https://example.test/a);", 1), "外部资源、转义或 important"))
         for mutated, expected in mutations: behavior += expect(any(expected in diagnostic for diagnostic in style_errors(mutated)), "mutation 未触发守卫")
     except (OSError, ValueError) as error:

@@ -1,4 +1,6 @@
-## 0.2.0-rc.1668 - 2026-12-30
+## 0.2.0-rc.1669 - 2026-12-30
+
+- 删除 ToolTiming 中由 ChatBlocks 高优先级桥接完全覆盖的相邻徽标 `margin-left` 声明（承接 [Issue #5523](https://github.com/can4hou6joeng4/boss-harness/issues/5523)）：保留 `chat-blocks.css` 中获胜规则，并加固 ToolTiming 守卫验证桥接声明存在及删除 / 改值变异；不改组件或运行时。候选号不代表已发布。
 
 - 收口 ApprovalDeadline 旧级联（承接 [Issue #5294](https://github.com/can4hou6joeng4/boss-harness/issues/5294)）：删除 ApprovalCard 中覆盖倒计时 scoped surface 的三条同值颜色规则，将等宽数字声明迁入 `approval-deadline.css`；加固两份视觉守卫，检测旧 selector 回流及倒计时声明删除 / 改值。未改审批状态、按钮、焦点、ARIA 或 IPC/RPC。候选号不代表已发布。
 
