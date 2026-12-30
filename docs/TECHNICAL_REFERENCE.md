@@ -1818,7 +1818,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_queue_dialogs_visual.py`
 
-`scripts/check_queue_dialogs_visual.py` 核对队列编辑、单项撤回与批量撤回弹窗的 CPUI scoped surface：保留编辑草稿、字符计数、保存禁用、错误播报、单项撤回实时状态、批量撤回预览与停止入口，以及既有 data 属性和焦点恢复契约；样式限定 `.queue-dialogs-surface`，使用 CPUI surface、background、foreground、muted、warning、danger、border、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`。守卫拒绝未作用域 selector、逗号 / 通配、旧变量、硬编码颜色、危险 runtime、外部资源、`!important`、零时长动效及 `replica.css` 队列弹窗旧规则，并执行组件 / 样式 mutation matrix；不改变队列操作、IPC、剪贴板或焦点状态机。共 62 项结构、11 项行为。
+`scripts/check_queue_dialogs_visual.py` 核对队列编辑、单项撤回与批量撤回弹窗的 CPUI scoped surface：保留编辑草稿、字符计数、保存禁用、错误播报、单项撤回实时状态、批量撤回预览与停止入口，以及既有 data 属性和焦点恢复契约；样式限定 `.queue-dialogs-surface`，使用 CPUI surface、background、foreground、muted、warning、danger、border、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗和 reduced-motion `0.01ms`；滚动容器 `.queue-input-dialog` 内的编辑器与页脚按钮焦点登记为按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，并扫描全部样式表拒绝队列弹窗作用域的焦点几何覆盖；不改变队列操作、IPC、剪贴板或焦点状态机。守卫拒绝未作用域 selector、逗号 / 通配、旧变量、硬编码颜色、危险 runtime、外部资源、`!important`、零时长动效、焦点正偏移回流、`outline` 隐藏与重复 / longhand 焦点规则及 `replica.css` 队列弹窗旧规则，并执行组件 / 样式 mutation matrix。共 63 项结构、18 项行为。
 
 ### `check_error_boundary_visual.py`
 

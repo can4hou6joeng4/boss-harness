@@ -48,6 +48,23 @@ TOKENS = ("--cpui-background", "--cpui-surface", "--cpui-border", "--cpui-foregr
 VARS = {"--radius-sm", "--radius-md"}
 RUNTIME = re.compile(r"\b(?:fetch|setTimeout|setInterval|queueMicrotask|requestAnimationFrame)\s*\(|window\.boss|ipcRenderer|dangerouslySetInnerHTML|innerHTML|outerHTML|navigator\.clipboard|document\.(?:querySelector|createElement|write|execCommand)", re.I)
 COLOR = re.compile(r"#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\s*\(", re.I)
+FOCUS_OUTLINE = "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"
+FOCUS_OFFSET = "calc(var(--cpui-focus-ring-width) * -1)"
+POSITIVE_OFFSET = "var(--cpui-focus-ring-offset)"
+INSET_FOCUS_SELECTORS = (EDITOR_FOCUS, BUTTON_FOCUS)
+INSET_FOCUS_DECLARATIONS = {
+    EDITOR_FOCUS: {
+        "border-color": "var(--cpui-ring)",
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": FOCUS_OFFSET,
+    },
+    BUTTON_FOCUS: {
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": FOCUS_OFFSET,
+        "border-color": "var(--cpui-ring)",
+    },
+}
+STYLES_DIR = ROOT / "apps/desktop/src/renderer/src/styles"
 
 def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
@@ -120,6 +137,53 @@ def component_problems(component: str) -> list[str]:
     required = ('import "../styles/queue-dialogs.css";', 'className="queue-dialogs-surface queue-edit-dialog"', 'className="queue-dialogs-surface queue-remove-dialog"', 'className="queue-dialogs-surface queue-remove-dialog queue-batch-remove-dialog"', "data-queue-remove-input", "queue-input-editor-meta", "queue-batch-remove-list", "sliceCodePoints(item.input, REMOVE_PREVIEW_INPUT_LIMIT)", "closeDisabled={saving}", 'role="alert"', "data-queue-remove={item.id}", "data-queue-edit={item.id}", "batchFocusPending.current", "removeOrder.current", "editOrder.current")
     return ["组件契约缺失" for fragment in required if component.count(fragment) < 1] + (["组件出现未登记 runtime 能力"] if RUNTIME.search(component) else [])
 
+
+def _focus_pairs(body: str) -> list[tuple[str, str]] | None:
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for chunk in body.split(";"):
+        if ":" not in chunk:
+            continue
+        name, value = chunk.split(":", 1)
+        normalized = name.strip().lower()
+        if not normalized or normalized in seen:
+            return None
+        seen.add(normalized)
+        pairs.append((normalized, " ".join(value.split())))
+    return pairs or None
+
+
+def focus_errors(style: str, style_documents: dict[str, str]) -> list[str]:
+    documents = dict(style_documents)
+    documents["queue-dialogs.css"] = style
+    problems: list[str] = []
+    try:
+        rules = parse(documents["queue-dialogs.css"])
+    except ValueError as error:
+        return [str(error)]
+    registered = {selector: declarations for selector, declarations in INSET_FOCUS_DECLARATIONS.items()}
+    for media, selector, body in rules:
+        if media is not None or selector not in registered:
+            continue
+        pairs = _focus_pairs(body)
+        if pairs is None or dict(pairs) != registered[selector] or len(pairs) != len(registered[selector]):
+            problems.append(f"queue-dialogs.css: {selector} 焦点声明集合失配")
+    for filename, css in documents.items():
+        if filename == "queue-dialogs.css":
+            continue
+        source = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", source):
+            selector, body = match.group(1).strip(), match.group(2)
+            if ":focus" not in selector:
+                continue
+            if not re.search(r"queue-dialogs-surface|queue-input-editor", selector):
+                continue
+            pairs = _focus_pairs(body)
+            names = {name for name, _ in (pairs or ())}
+            if names & {"outline", "all"} or any(name.startswith("outline-") for name in names):
+                problems.append(f"{filename}: {selector} 不得声明焦点几何")
+    return problems
+
 def check() -> tuple[int, int]:
     component, style, replica, docs = (read(path) for path in (COMPONENT, STYLE, REPLICA, DOCS))
     errors = component_problems(component)
@@ -127,10 +191,13 @@ def check() -> tuple[int, int]:
     if any(fragment in replica for fragment in (".queue-input-editor", ".queue-input-editor-meta", ".queue-input-edit-error", ".queue-batch-remove-list", ".turn-queue-batch", ".turn-queue-full-input")): raise ValueError("replica.css 残留队列弹窗旧规则")
     errors = style_problems(style)
     if errors: raise ValueError("样式契约失败：" + "；".join(errors))
+    style_documents = {path.name: read(str(STYLES_DIR / path.name)) for path in sorted(STYLES_DIR.glob("*.css"))}
+    focus_problems = focus_errors(style, style_documents)
+    if focus_problems: raise ValueError("队列弹窗焦点环边界失败：" + "；".join(focus_problems))
     rules = parse(style)
     for token in TOKENS:
         if token not in style: raise ValueError(f"缺少 CPUI token：{token}")
-    structure = len(rules) + len(TOKENS) + 10
+    structure = len(rules) + len(TOKENS) + 11
     behavior = 0
     component_mutations = (("queue-dialogs-surface", "queue-dialogs-outside"), ("data-queue-remove-input", "data-queue-remove-missing"), ("closeDisabled={saving}", "closeDisabled={false}"), ("sliceCodePoints(item.input, REMOVE_PREVIEW_INPUT_LIMIT)", "item.input"), ("batchFocusPending.current", "batchFocusPending.broken"), ("removeOrder.current", "removeOrder.broken"))
     for old, new in component_mutations:
@@ -141,6 +208,30 @@ def check() -> tuple[int, int]:
         candidate = style.replace(old, new, 1) if old in style else style + "\n" + new + " { color: var(--cpui-foreground); }"
         if not style_problems(candidate): raise ValueError("样式变异未拒绝")
         behavior += 1
+    focus_rejections = (
+        (style.replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1), "编辑器焦点不得回流正向偏移"),
+        (style.replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1).replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1), "页脚按钮焦点不得回流正向偏移"),
+        (style + "\n" + EDITOR_FOCUS + " { outline: none; }", "编辑器焦点规则不得重复回流"),
+        (style + "\n" + BUTTON_FOCUS + " { all: unset; }", "页脚按钮焦点规则不得使用 all 重置"),
+        (style.replace(
+            EDITOR_FOCUS + " {\n  border-color: var(--cpui-ring);\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";\n}",
+            EDITOR_FOCUS + " {\n  border-color: var(--cpui-ring);\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";\n  outline-width: 0;\n}",
+            1), "编辑器焦点规则不得追加 outline longhand"),
+    )
+    for source, label in focus_rejections:
+        if source == style: raise ValueError("队列弹窗焦点 mutation 未改变输入：" + label)
+        mutated_documents = dict(style_documents)
+        mutated_documents["queue-dialogs.css"] = source
+        if not focus_errors(source, mutated_documents): raise ValueError("队列弹窗焦点变异未拒绝：" + label)
+        behavior += 1
+    cross_file = dict(style_documents)
+    cross_file["app.css"] = style_documents["app.css"] + "\n" + SURFACE + " .queue-input-editor:focus-visible { outline: none; }"
+    if not focus_errors(style, cross_file): raise ValueError("其他样式表不得覆盖队列弹窗焦点环")
+    behavior += 1
+    safe_cross_file = dict(style_documents)
+    safe_cross_file["app.css"] = style_documents["app.css"] + "\n.unrelated-surface .queue-note { color: var(--cpui-muted); }"
+    if focus_errors(style, safe_cross_file): raise ValueError("非焦点跨样式表规则不应误判")
+    behavior += 1
     if SCRIPT not in docs: raise ValueError("技术参考缺少守卫小节")
     require_documented_counts(docs, DOCS, SCRIPT, structure, behavior)
     return structure, behavior

@@ -1,3 +1,7 @@
+## 0.2.0-rc.1680 - 2026-12-30
+
+- 收口队列弹窗焦点环的滚动裁切（[Issue #5544](https://github.com/can4hou6joeng4/boss-harness/issues/5544)）：队列编辑 / 撤回弹窗 `.queue-input-dialog` 是 `overflow: auto` 滚动容器，编辑器 `.queue-input-editor` 与页脚 `.dialog-actions > button` 继承 `3px` 焦点环加正向偏移，在弹窗滚动边界被裁切；两处焦点规则的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，不改 `QueuePanel.tsx` 的编辑 / 撤回 / 批量操作逻辑、焦点管理、ARIA、保存回调与布局。`check_queue_dialogs_visual.py` 精确锁定两处内嵌焦点的声明集合，扫描全部样式表拒绝队列弹窗作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `63/18`。候选号不代表已发布。
+
 ## 0.2.0-rc.1679 - 2026-12-30
 
 - 收口会话回溯点焦点环的滚动裁切（[Issue #5542](https://github.com/can4hou6joeng4/boss-harness/issues/5542)）：会话回溯弹窗 `.rewind-points-surface` 是 `overflow: auto` 滚动容器（`max-height: 42vh`，窄窗 `32vh`）且无内边距，回溯点 radio 继承 `3px` 焦点环加正向偏移，在列表滚动边界被裁切；`.rewind-point input:focus-visible` 改用按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，页脚按钮焦点保持正向偏移，不改 `RewindOverlay.tsx` 的 radio 语义、选中状态、`onConfirmRewind` 回调、布局与动效。`check_rewind_overlay_visual.py` 精确锁定回溯点内嵌焦点与页脚按钮正向焦点的声明集合，扫描全部样式表拒绝 Rewind 作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `60/24`。候选号不代表已发布。

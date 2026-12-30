@@ -67,7 +67,7 @@
 .queue-dialogs-surface .queue-input-editor:focus-visible {
   border-color: var(--cpui-ring);
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
 }
 .queue-dialogs-surface .queue-input-editor:disabled {
   cursor: wait;
@@ -154,7 +154,7 @@
 }
 .queue-dialogs-surface .dialog-actions > button:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
   border-color: var(--cpui-ring);
 }
 .queue-dialogs-surface .dialog-actions > button:disabled {
