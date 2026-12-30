@@ -1,3 +1,7 @@
+## 0.2.0-rc.1683 - 2026-12-30
+
+- 收口 DiffCard 头部与底部按钮焦点环的裁切（[Issue #5550](https://github.com/can4hou6joeng4/boss-harness/issues/5550)）：会话内 DiffCard `.codex-diff-card-surface` 以 `overflow: hidden` 收边，头部「查看代码统一差异 / 撤销本次更改」与底部「再显示 N 个文件」按钮继承 `3px` 焦点环加正向偏移，紧凑密度下距卡片裁剪边仅 `4–6px`，键盘聚焦时焦点环被裁切；两处焦点规则的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，不改卡片 `overflow`、布局 padding、按钮尺寸与 `aria-expanded` / `aria-controls` / 回调契约。`check_diff_card_visual.py` 精确锁定头部与底部内嵌焦点的声明集合，扫描全部样式表拒绝 DiffCard 作用域的焦点几何覆盖，拒绝正偏移回流、重复规则、`outline-*` longhand、`all` 重置与跨表覆盖，并锁定焦点令牌只在 `:root` 定义。相关守卫为 `7/52`。候选号不代表已发布。
+
 ## 0.2.0-rc.1682 - 2026-12-30
 
 - 收口队列消息弹窗页脚焦点环的滚动裁切（[Issue #5548](https://github.com/can4hou6joeng4/boss-harness/issues/5548)）：队列「查看完整输入」弹窗 `.queue-input-dialog` 是 `overflow: auto` 滚动容器，页脚 `.dialog-actions > button` 继承 `3px` 焦点环加正向偏移，在弹窗滚动边界被裁切；页脚按钮焦点规则的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，标题关闭按钮焦点保持正向偏移，不改 `QueueInputDialog.tsx` 的只读展示、复制反馈、重新排队入口与布局。`check_queue_input_visual.py` 精确锁定页脚内嵌焦点与标题关闭正向焦点的声明集合，扫描全部样式表拒绝完整输入弹窗作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `53/17`。候选号不代表已发布。

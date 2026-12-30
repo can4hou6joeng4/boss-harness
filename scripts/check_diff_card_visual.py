@@ -7,11 +7,49 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from doc_counts import require_documented_counts  # noqa: E402
+from legacy_cascade import (  # noqa: E402
+    parse_rules as parse_cascade_rules,
+    protected_theme_token_problems,
+    property_family_matches,
+    selector_mentions_class,
+    split_css_declarations,
+    unescape_css,
+)
+
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/DiffCard.tsx"
 FILE_LIST = ROOT / "apps/desktop/src/renderer/src/components/DiffCardFileList.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/diff-card.css"
+STYLES_DIR = ROOT / "apps/desktop/src/renderer/src/styles"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
+SCRIPT = "check_diff_card_visual.py"
 SCOPE = ".codex-diff-card-surface"
+HEADER_BUTTON = SCOPE + " .codex-diff-card__btn"
+FOOTER_BUTTON = SCOPE + " .codex-diff-card__more-btn"
+FOCUS_OUTLINE = "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"
+FOCUS_OFFSET = "calc(var(--cpui-focus-ring-width) * -1)"
+POSITIVE_OFFSET = "var(--cpui-focus-ring-offset)"
+HEADER_FOCUS = HEADER_BUTTON + ":focus-visible"
+FOOTER_FOCUS = FOOTER_BUTTON + ":focus-visible"
+INSET_FOCUS_DECLARATIONS = {
+    HEADER_FOCUS: {
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": FOCUS_OFFSET,
+    },
+    FOOTER_FOCUS: {
+        "outline": FOCUS_OUTLINE,
+        "outline-offset": FOCUS_OFFSET,
+    },
+}
+PROTECTED_THEME_TOKEN_SELECTORS = {
+    "--cpui-focus-ring-width": (":root",),
+    "--cpui-focus-ring-color": (":root",),
+    "--cpui-focus-ring-offset": (":root",),
+    "--accent-cyan": (":root", "html:not(.dark)"),
+}
+PROTECTED_THEME_TOKENS = tuple(PROTECTED_THEME_TOKEN_SELECTORS)
 ALLOWED_SELECTORS = frozenset((
     SCOPE,
     SCOPE + " .codex-diff-card__header",
@@ -156,6 +194,89 @@ def style_errors(style: str) -> list[str]:
 def runtime_errors(source: str) -> list[str]:
     return [pattern for pattern in RUNTIME_PATTERNS if re.search(pattern, source, re.I)]
 
+def _focus_pairs(body: str) -> list[tuple[str, str]] | None:
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for declaration in split_css_declarations(body):
+        name, separator, value = declaration.partition(":")
+        normalized = unescape_css(name).strip().lower()
+        if not separator or not normalized or normalized in seen:
+            return None
+        seen.add(normalized)
+        pairs.append((normalized, " ".join(value.split())))
+    return pairs or None
+
+def _forbidden_focus_names(body: str) -> list[str]:
+    pairs = _focus_pairs(body)
+    if pairs is None:
+        return ["声明格式无效或重复"]
+    names = {name for name, _ in pairs}
+    return (
+        property_family_matches(names, ("outline", "all"))
+        + sorted(names & set(PROTECTED_THEME_TOKENS))
+    )
+
+def _rule_scope_text(rule) -> str:
+    return " ".join((*rule.contexts, rule.selector))
+
+def _normalized_selector(selector: str) -> str:
+    return " ".join(unescape_css(selector).split())
+
+def _mentions_diff_card(selector: str) -> bool:
+    cleaned = unescape_css(selector)
+    return any(
+        selector_mentions_class(cleaned, token)
+        for token in ("codex-diff-card-surface", "codex-diff-card__btn", "codex-diff-card__more-btn")
+    )
+
+def _focus_selector_locked(rule, selector: str) -> bool:
+    return (
+        not rule.contexts
+        and _normalized_selector(rule.selector) == selector
+    )
+
+def focus_errors(style: str, style_documents: dict[str, str]) -> list[str]:
+    """锁定 DiffCard 头部/底部按钮焦点环完全内缩，拒绝回流正向偏移或跨表覆盖。"""
+    documents = dict(style_documents)
+    documents["diff-card.css"] = style
+    problems: list[str] = []
+    try:
+        rules = parse_cascade_rules(style)
+    except ValueError as error:
+        return [str(error)]
+    for selector, expected in INSET_FOCUS_DECLARATIONS.items():
+        matches = [rule for rule in rules if _focus_selector_locked(rule, selector)]
+        if len(matches) != 1:
+            problems.append(f"diff-card.css: {selector} 必须且只能声明一次，实际 {len(matches)} 条")
+            continue
+        pairs = _focus_pairs(matches[0].body)
+        if pairs is None or dict(pairs) != expected or len(pairs) != len(expected):
+            problems.append(f"diff-card.css: {selector} 焦点声明集合失配")
+    for filename, css in documents.items():
+        try:
+            other_rules = parse_cascade_rules(css)
+        except ValueError as error:
+            problems.append(f"{filename}: {error}")
+            continue
+        for rule in other_rules:
+            if filename == "diff-card.css" and _focus_selector_locked(rule, HEADER_FOCUS) or (
+                filename == "diff-card.css" and _focus_selector_locked(rule, FOOTER_FOCUS)
+            ):
+                continue
+            if not (_mentions_diff_card(_rule_scope_text(rule)) and ":focus" in _rule_scope_text(rule)):
+                continue
+            forbidden = _forbidden_focus_names(rule.body)
+            if forbidden:
+                problems.append(f"{filename}: {_rule_scope_text(rule)} 不得声明 " + "、".join(forbidden))
+    problems.extend(
+        protected_theme_token_problems(
+            documents,
+            token_filename="tokens.css",
+            allowed_selectors=PROTECTED_THEME_TOKEN_SELECTORS,
+        )
+    )
+    return problems
+
 def expanded_semantics_errors(component: str) -> list[str]:
     more_button = re.search(
         r'<button\b[^>]*className="codex-diff-card__more-btn"[^>]*>.*?</button>',
@@ -193,13 +314,15 @@ def assert_rejected(css: str, label: str, expected: str) -> None:
 def main() -> int:
     try:
         component, file_list, style, docs = read(COMPONENT), read(FILE_LIST), read(STYLE), read(DOCS)
+        style_documents = {path.name: read(path) for path in sorted(STYLES_DIR.glob("*.css"))}
         structures = 0
         structures += expect(component.count('import "../styles/diff-card.css";') == 1, "样式导入必须唯一")
         structures += expect('className="codex-diff-card codex-diff-card-surface"' in component, "根标记必须保留原 class 并增加 CPUI marker")
         structures += expect(len(parse_rules(style)) >= 25, "视觉规则过少")
-        structures += expect(all(token in style for token in ("--cpui-foreground", "--cpui-surface", "--cpui-muted", "--cpui-border", "--cpui-accent", "--cpui-danger", "--cpui-success", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-motion-fast", "--cpui-space-4")), "CPUI token 不完整")
+        structures += expect(all(token in style for token in ("--cpui-foreground", "--cpui-surface", "--cpui-muted", "--cpui-border", "--cpui-accent", "--cpui-danger", "--cpui-success", "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-space-4")), "CPUI token 不完整")
         structures += expect("@media (max-width: 640px)" in style and "@media (prefers-reduced-motion: reduce)" in style, "响应式或 reduced-motion 缺失")
         structures += expect(not style_errors(style), "样式安全边界失败")
+        structures += expect(not focus_errors(style, style_documents), "焦点环边界失败：" + "；".join(focus_errors(style, style_documents)))
         behaviors = 0
         contracts = (
             ("region role / aria", 'role="region" aria-label="文件变更统计卡片"' in component),
@@ -250,6 +373,29 @@ def main() -> int:
             behaviors += expect(bool(expanded_semantics_errors(mutation)), "无障碍 mutation 未拒绝：" + label)
         for mutation, label in (("fetch(\"x\")", "fetch"), ("window.boss.request(\"x\")", "bridge"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("document.querySelector(\"x\")", "DOM query"), ("new WebSocket(\"wss://x\")", "WebSocket"), ("eval(\"x\")", "eval"), ("import(\"x\")", "dynamic import")):
             behaviors += expect(bool(runtime_errors(component + "\n" + file_list + mutation)), "runtime mutation 未拒绝：" + label)
+        header_rule = HEADER_FOCUS + " {\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";\n}"
+        footer_rule = FOOTER_FOCUS + " {\n  outline: " + FOCUS_OUTLINE + ";\n  outline-offset: " + FOCUS_OFFSET + ";\n}"
+        expect(header_rule in style and footer_rule in style, "焦点规则文本基线缺失")
+        focus_rejections = (
+            (style.replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1), "头部按钮焦点不得回流正向偏移"),
+            (style.replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1).replace(FOCUS_OFFSET, POSITIVE_OFFSET, 1), "底部按钮焦点不得回流正向偏移"),
+            (style + "\n" + HEADER_FOCUS + " { outline: none; }", "头部焦点规则不得重复回流"),
+            (style + "\n" + FOOTER_FOCUS + " { all: unset; }", "底部焦点规则不得使用 all 重置"),
+            (style.replace(header_rule, header_rule.replace("outline-offset: " + FOCUS_OFFSET + ";", "outline-offset: " + FOCUS_OFFSET + ";\n  outline-width: 0;"), 1), "头部焦点规则不得追加 outline longhand"),
+        )
+        for source, label in focus_rejections:
+            if source == style:
+                raise ValueError("焦点 mutation 未改变输入：" + label)
+            mutated_documents = dict(style_documents)
+            mutated_documents["diff-card.css"] = source
+            behaviors += expect(bool(focus_errors(source, mutated_documents)), "焦点变异未拒绝：" + label)
+        cross_file = dict(style_documents)
+        cross_file["app.css"] = style_documents["app.css"] + "\n" + SCOPE + " .codex-diff-card__btn:focus-visible { outline: none; }"
+        behaviors += expect(bool(focus_errors(style, cross_file)), "其他样式表不得覆盖 DiffCard 焦点环")
+        safe_cross_file = dict(style_documents)
+        safe_cross_file["app.css"] = style_documents["app.css"] + "\n.unrelated-surface .codex-diff-note { color: var(--cpui-muted); }"
+        behaviors += expect(not focus_errors(style, safe_cross_file), "非焦点跨样式表规则不应误判")
+        require_documented_counts(docs, DOCS, SCRIPT, structures, behaviors)
     except (OSError, ValueError) as error:
         print("DiffCard visual 检查失败：" + str(error), file=sys.stderr); return 1
     print("DiffCard visual: {} structural checks, {} behavior checks passed".format(structures, behaviors)); return 0
