@@ -1,4 +1,6 @@
-## 0.2.0-rc.1670 - 2026-12-30
+## 0.2.0-rc.1671 - 2026-12-30
+
+- 退役 Composer 核心兼容级联并恢复 CPUI 焦点反馈（[Issue #5526](https://github.com/can4hou6joeng4/boss-harness/issues/5526)）：从 `replica.css` 删除已被 `.composer-cpui-surface` 完整接管的根表面、textarea、controls、队列、权限 / 模型、发送 / 停止及 899px / 699px 响应式旧规则，保留 `.composer-surface` 作为焦点归属 class、`settings.css` 用户字号覆盖和 summary 布局；焦点态改用 CPUI focus ring width / color / offset，深浅主题对输入表面与窗口背景的离线对比度均不低于 3:1。`check_composer_surface_visual.py` 改为拒绝核心旧选择器回流并覆盖逗号、属性、CSS 转义、媒体查询与相似类名边界，`check_focus_visibility.py` 新增 Composer 焦点令牌、宽度与对比度实算和弱化 mutation；同时恢复 `package-lock.json` 五个版本字段缩进。候选号不代表已发布。
 
 - 收口 ProjectSidebar 会话行级联（承接 [Issue #5401](https://github.com/can4hou6joeng4/boss-harness/issues/5401)）：将会话行、选择按钮、标题省略、状态点与徽标布局迁入 recent sessions scoped surface，新增 `--cpui-subtle` 保留隐藏会话的低对比文字；清理 `app.css` / `replica.css` 对应旧规则，并加固声明级删除、改值与 legacy 回流守卫。保留用户字号、紧凑密度、焦点、ARIA、菜单和响应式行为。候选号不代表已发布。
 

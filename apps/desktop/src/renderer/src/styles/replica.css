@@ -65,33 +65,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .sidebar-footer-link kbd { margin-left: auto; }
 .sidebar-footer-link:hover { color: var(--text-main); }
 .main-canvas { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; background: var(--bg-window); display: flex; flex-direction: column; border: 0; border-radius: 0; }
-.composer-surface { width: 100%; position: relative; background: var(--composer-bg); border-radius: 28px; border: 1px solid var(--composer-border); box-shadow: var(--elevation-composer); padding: 12px 10px 8px; flex-shrink: 0; transition: border-color var(--transition-fast); }
-.composer-surface:focus-within { border-color: var(--border-color); }
-.composer-surface>textarea { display: block; resize: none; width: 100%; background: transparent; border: 0; color: var(--text-main); font-size: 14px; line-height: 1.65; padding: 1px 6px 9px; min-height: 52px; max-height: 180px; outline: none; }
-.composer-surface>textarea:focus-visible { outline: none; }
-.composer-surface>textarea::placeholder { color: var(--text-faint); }
-.home-composer { border-radius: 28px; padding-top: 15px; }
-.composer-controls { display: flex; justify-content: space-between; align-items: center; gap: 5px; }
-.composer-control-left, .composer-control-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.composer-queue-mode { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 6px 8px; }
-.composer-queue-mode button { min-height: 28px; padding: 4px 9px; border: 1px solid var(--border-color); border-radius: 6px; background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer; }
-.composer-queue-mode button[aria-pressed="true"] { color: var(--text-main); background: var(--btn-ghost-hover); border-color: var(--text-faint); }
-.composer-queue-mode button:focus-visible, .composer-stop:focus-visible { outline: 2px solid var(--accent-cyan); outline-offset: 2px; }
-.composer-icon { display: flex; align-items: center; justify-content: center; background: transparent; border: 0; width: 30px; height: 30px; color: var(--text-muted); border-radius: 8px; cursor: pointer; }
-.composer-icon:hover { background: var(--btn-ghost-hover); color: var(--text-main); }
-.composer-icon:disabled { opacity: .5; }
-.permission-button, .composer-model { display: flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--text-muted); font-size: 12px; padding: 7px 5px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
-.permission-button { gap: 5px; }
-.permission-button:hover, .composer-model:hover { background: var(--btn-ghost-hover); color: var(--text-main); }
-.composer-model { max-width: 220px; }
-.composer-model>span { text-overflow: ellipsis; overflow: hidden; }
-.composer-submit { width: 29px; height: 29px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--btn-primary-bg); color: var(--btn-primary-text); border: 0; cursor: pointer; margin-left: 2px; transition: opacity var(--transition-fast); }
-.composer-submit:hover { opacity: .85; }
-.composer-submit:disabled { opacity: .24; }
-.composer-stop { width: 29px; height: 29px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: transparent; color: var(--text-muted); border: 1px solid var(--border-color); cursor: pointer; margin-left: 2px; }
-.composer-stop:hover { color: var(--accent-warning); border-color: var(--accent-warning); }
-.composer-stop:disabled { cursor: default; opacity: .55; }
-.composer-stop:disabled:hover { color: var(--text-muted); border-color: var(--border-color); }
 .popover-anchor { position: relative; }
 .ui-popover { position: absolute; top: calc(100% + 5px); left: 0; width: max-content; min-width: 210px; max-width: min(320px,80vw); padding: 5px; border: 1px solid var(--border-color); z-index: 150; backdrop-filter: blur(24px); text-align: left; animation: menuAppear .12s ease; }
 .ui-popover.align-right { left: auto; right: 0; }
@@ -138,8 +111,8 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 @media (min-width:1800px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 350px; } }
 @media (max-width:1399px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 280px; padding-left: 30px; } }
 @media (max-width:1199px) { .with-summary .messages-container,.with-summary .thread-composer-wrapper { padding-right: 30px; } }
-@media (max-width:899px) { :root { --sidebar-width: 230px; --rail-width: 46px; } .titlebar-navigation { width: auto; } .composer-model { max-width: 135px; } }
-@media (max-width:699px) { .project-sidebar { box-shadow: 12px 0 28px #0003; border-radius: 14px 0 0 14px; } .titlebar-thread { margin-left: 0; font-size: 12px; } .titlebar-window-controls { flex-basis: 58px; } .titlebar-navigation { gap: 0; } .titlebar-right { gap: 0; } .titlebar { padding: 0 6px 0 12px; gap: 4px; } .titlebar-navigation>button:first-child,.titlebar-navigation>button:nth-child(2) { display: none; } .composer-model { max-width: 100px; font-size: 10px; } .composer-control-right { gap: 0; } .permission-button { font-size: 10px; gap: 3px; } .with-summary .messages-container,.messages-container { padding: 45px 20px 10px; } .with-summary .thread-composer-wrapper,.thread-composer-wrapper { padding: 12px 14px; } }
+@media (max-width:899px) { :root { --sidebar-width: 230px; --rail-width: 46px; } .titlebar-navigation { width: auto; } }
+@media (max-width:699px) { .project-sidebar { box-shadow: 12px 0 28px #0003; border-radius: 14px 0 0 14px; } .titlebar-thread { margin-left: 0; font-size: 12px; } .titlebar-window-controls { flex-basis: 58px; } .titlebar-navigation { gap: 0; } .titlebar-right { gap: 0; } .titlebar { padding: 0 6px 0 12px; gap: 4px; } .titlebar-navigation>button:first-child,.titlebar-navigation>button:nth-child(2) { display: none; } .with-summary .messages-container,.messages-container { padding: 45px 20px 10px; } .with-summary .thread-composer-wrapper,.thread-composer-wrapper { padding: 12px 14px; } }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
 /* Shared dialogs and feedback, including existing Harness extension surfaces. */

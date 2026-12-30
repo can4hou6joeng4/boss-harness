@@ -13,7 +13,8 @@
 }
 
 .composer-cpui-surface:focus-within {
-  border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
 }
 
 .composer-cpui-surface > textarea {

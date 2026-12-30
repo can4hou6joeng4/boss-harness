@@ -29,9 +29,9 @@ COMPONENT_FRAGMENTS = (
     'className={`composer-model', 'className="composer-notice"',
 )
 REQUIRED_TOKENS = (
-    "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-accent",
+    "--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted", "--cpui-accent",
     "--cpui-background", "--cpui-warning", "--cpui-focus-ring-width",
-    "--cpui-focus-ring-color", "--cpui-motion-fast",
+    "--cpui-focus-ring-color", "--cpui-focus-ring-offset", "--cpui-motion-fast",
 )
 FORBIDDEN_STYLE_PATTERNS = (
     (re.compile(r"!\s*important", re.I), "样式使用 important"),
@@ -237,6 +237,15 @@ COMPOSER_MENU_DECLARATIONS = (
 LEGACY_REPLICA_SELECTORS = (".attachment-list", ".attachment-chip", ".composer-skill-chips", ".composer-skill-chip")
 DEAD_PERMISSION_SELECTOR = ".permission-button.full-access"
 DEAD_PERMISSION_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])\.permission-button\.full-access(?![A-Za-z0-9_-])")
+CORE_OWNED_CLASSES = (
+    "composer-cpui-surface", "composer-surface", "home-composer",
+    "composer-controls", "composer-control-left", "composer-control-right",
+    "composer-queue-mode", "composer-icon", "permission-button",
+    "composer-model", "composer-submit", "composer-stop",
+)
+CORE_OWNED_CLASS_PATTERN = re.compile(
+    r"\.(?:" + "|".join(map(re.escape, CORE_OWNED_CLASSES)) + r")(?![A-Za-z0-9_-])"
+)
 LEGACY_MENU_SELECTORS = (
     ".attachment-chip small", ".composer-mode", ".composer-skills-trigger", ".composer-menu-retry",
     ".composer-drop-active", ".composer-drop-hint",
@@ -274,6 +283,8 @@ CORE_DECLARATIONS = (
     (".composer-cpui-surface", "border-radius: var(--radius-3xl);"),
     (".composer-cpui-surface", "box-shadow: var(--elevation-composer);"),
     (".composer-cpui-surface", "padding: 12px 10px 8px;"),
+    (".composer-cpui-surface:focus-within", "outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);"),
+    (".composer-cpui-surface:focus-within", "outline-offset: var(--cpui-focus-ring-offset);"),
     (".composer-cpui-surface > textarea", "resize: none;"),
     (".composer-cpui-surface > textarea", "min-height: 52px;"),
     (".composer-cpui-surface > textarea", "max-height: 180px;"),
@@ -297,29 +308,6 @@ RESPONSIVE_DECLARATIONS = (
     ("@media (max-width: 699px)", ".composer-cpui-surface .permission-button", "gap: 3px;"),
     ("@media (max-width: 699px)", ".composer-cpui-surface .permission-button", "font-size: 10px;"),
 )
-CORE_COMPAT_RULES = (
-    (r"^\s*\.composer-surface\s*\{", ".composer-surface"),
-    (r"^\s*\.composer-surface\s*>\s*textarea\s*\{", ".composer-surface>textarea"),
-    (r"^\s*\.home-composer\s*\{", ".home-composer"),
-    (r"^\s*\.composer-controls\s*\{", ".composer-controls"),
-    (r"^\s*\.composer-control-left\s*,\s*\.composer-control-right\s*\{", "composer control groups"),
-    (r"^\s*\.composer-queue-mode\s*\{", ".composer-queue-mode"),
-    (r"^\s*\.composer-icon\s*\{", ".composer-icon"),
-    (r"^\s*\.permission-button\s*,\s*\.composer-model\s*\{", "permission/model buttons"),
-    (r"^\s*\.composer-submit\s*\{", ".composer-submit"),
-    (r"^\s*\.composer-stop\s*\{", ".composer-stop"),
-)
-COMPAT_DECLARATIONS = {
-    ".composer-surface": (
-        "width: 100%;", "position: relative;", "background: var(--composer-bg);",
-        "border-radius: 28px;", "border: 1px solid var(--composer-border);",
-        "box-shadow: var(--elevation-composer);", "padding: 12px 10px 8px;",
-        "flex-shrink: 0;", "transition: border-color var(--transition-fast);",
-    ),
-    ".composer-control-left, .composer-control-right": (
-        "display: flex;", "align-items: center;", "gap: 4px;", "min-width: 0;",
-    ),
-}
 CSS_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})\s?|\\(.)", re.S)
 NOTICE_CLASS = re.compile(r"\.(?:composer-notice-actions|composer-notice)(?![A-Za-z0-9_-])")
 CLASS_ATTRIBUTE = re.compile(r"\[\s*class\s*(?:[*~^$|]?=)\s*(?:\"([^\"]*)\"|'([^']*)'|([^\]]+))\]", re.I)
@@ -383,106 +371,21 @@ def legacy_notice_problems(replica_css: str) -> list[str]:
                 problems.append(prelude); break
     return problems
 
-def compat_rules(replica_css: str) -> list[tuple[str, str]]:
-    result: list[tuple[str, str]] = []
-    source = without_comments(replica_css)
-    index = 0
-    start = 0
-    quote = ""
-    while index < len(source):
-        char = source[index]
-        if quote:
-            if char == "\\":
-                index += 2
-                continue
-            if char == quote:
-                quote = ""
-            index += 1
-            continue
-        if char in ("'", "\""):
-            quote = char
-            index += 1
-            continue
-        if char != "{":
-            index += 1
-            continue
-        prelude = source[start:index].strip()
-        depth = 1
-        cursor = index + 1
-        body_quote = ""
-        while cursor < len(source) and depth:
-            current = source[cursor]
-            if body_quote:
-                if current == "\\":
-                    cursor += 2
-                    continue
-                if current == body_quote:
-                    body_quote = ""
-            elif current in ("'", "\""):
-                body_quote = current
-            elif current == "{":
-                depth += 1
-            elif current == "}":
-                depth -= 1
-            cursor += 1
-        if depth:
-            raise ValueError("replica.css 兼容规则花括号不匹配")
-        body = source[index + 1:cursor - 1]
-        if prelude and not prelude.startswith("@"):
-            result.append((prelude, body))
-        index = cursor
-        start = cursor
-    return result
-
-def normalize_compat_selector(selector: str) -> str:
-    normalized = re.sub(r"\s+", " ", selector.strip())
-    normalized = re.sub(r"\s*([>,])\s*", r"\1", normalized)
-    return normalized
-
-def compat_declarations(body: str) -> set[str]:
-    chunks: list[str] = []
-    buffer: list[str] = []
-    depth = 0
-    quote = ""
-    for char in body:
-        if quote:
-            if char == "\\":
-                buffer.append(char)
-                continue
-            if char == quote:
-                quote = ""
-        elif char in ("'", "\""):
-            quote = char
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-        if char == ";" and depth == 0 and not quote:
-            chunks.append("".join(buffer))
-            buffer = []
-        else:
-            buffer.append(char)
-    chunks.append("".join(buffer))
-    declarations: set[str] = set()
-    for chunk in chunks:
-        if ":" not in chunk:
-            continue
-        name, value = chunk.split(":", 1)
-        declarations.add(f"{name.strip().lower()}: {value.strip()};")
-    return declarations
-
-def compat_geometry_problems(replica_css: str) -> list[str]:
-    found = {normalize_compat_selector(prelude): compat_declarations(body) for prelude, body in compat_rules(replica_css)}
+def legacy_core_problems(css: str) -> list[str]:
     problems: list[str] = []
-    for selector, required in COMPAT_DECLARATIONS.items():
-        normalized = normalize_compat_selector(selector)
-        actual = found.get(normalized)
-        if actual is None:
-            problems.append(f"replica.css 核心兼容规则缺失：{selector}")
+    for prelude in selector_preludes(without_comments(css)):
+        normalized = css_unescape(prelude)
+        if CORE_OWNED_CLASS_PATTERN.search(normalized):
+            problems.append(prelude)
             continue
-        for declaration in required:
-            if declaration not in actual:
-                problems.append(f"replica.css 核心兼容声明缺失：{selector} / {declaration}")
+        for match in CLASS_ATTRIBUTE.finditer(normalized):
+            value = next(group for group in match.groups() if group is not None)
+            if any(
+                re.search(r"(?<![A-Za-z0-9_-])" + re.escape(token) + r"(?![A-Za-z0-9_-])", value)
+                for token in CORE_OWNED_CLASSES
+            ):
+                problems.append(prelude)
+                break
     return problems
 
 def dead_permission_problems(style: str, replica_css: str) -> list[str]:
@@ -493,13 +396,12 @@ def dead_permission_problems(style: str, replica_css: str) -> list[str]:
                 problems.append(f"{source_name} 仍保留 dead selector：{DEAD_PERMISSION_SELECTOR}")
     return problems
 
-def core_geometry_problems(style: str, replica_css: str) -> list[str]:
+def core_geometry_problems(style: str) -> list[str]:
     problems: list[str] = []
     parsed = rules(without_comments(style))
     for selector, declaration in CORE_DECLARATIONS:
         if not any(selector in split_selectors(prelude) and declaration in body for prelude, body, _ in parsed):
             problems.append(f"核心迁移声明缺失：{selector} / {declaration}")
-    problems.extend(compat_geometry_problems(replica_css))
     for media, selector, declaration in RESPONSIVE_DECLARATIONS:
         if not re.search(rf"{re.escape(media)}\s*\{{.*?{re.escape(selector)}\s*\{{[^}}]*{re.escape(declaration)}", style, re.S):
             problems.append(f"响应式迁移声明缺失：{media} / {selector} / {declaration}")
@@ -514,10 +416,14 @@ def migration_problems(style: str, replica: str, menus: str, app: str) -> list[s
         problems.append("replica.css 仍保留 Composer notice 旧选择器")
     if legacy_notice_problems(app):
         problems.append("app.css 仍保留 Composer notice 旧选择器")
+    if legacy_core_problems(replica):
+        problems.append("replica.css 仍保留 Composer 核心级联")
+    if legacy_core_problems(app):
+        problems.append("app.css 仍保留 Composer 核心级联")
     problems.extend(dead_permission_problems(style, replica))
     if any(selector in menus for selector in LEGACY_MENU_SELECTORS):
         problems.append("composer-menus.css 仍保留附件旧选择器")
-    problems.extend(core_geometry_problems(style, replica))
+    problems.extend(core_geometry_problems(style))
     parsed = rules(without_comments(style))
     for selector, declaration in MIGRATED_DECLARATIONS:
         matched = False
@@ -594,16 +500,21 @@ def main() -> int:
         replica = read(REPLICA); app = read(APP); menus = read(MENUS) if (ROOT / MENUS).exists() else ""
         migration_errors = migration_problems(style, replica, menus, app)
         if migration_errors:
-            raise ValueError("Composer 辅助区旧级联迁移失败：" + "；".join(migration_errors))
+            raise ValueError("Composer 旧级联迁移失败：" + "；".join(migration_errors))
         structure = check_structure(component_source, style); behavior = check_behavior(component_source, style)
         structure += len(MIGRATED_DECLARATIONS) + len(NOTICE_DECLARATIONS)
         migration_mutations = (
             (style.replace("background: var(--cpui-surface);", "", 1), replica, menus, app),
             (style.replace("min-height: 52px;", "", 1), replica, menus, app),
-            (style, re.sub(r"(?m)^\.composer-surface \{[^}]*\}\n?", "", replica, count=1), menus, app),
-            (style, re.sub(r"(?m)^\.composer-control-left, \.composer-control-right \{[^}]*\}\n?", "", replica, count=1), menus, app),
-            (style, replica.replace(".composer-surface { width: 100%;", ".composer-surface {", 1), menus, app),
-            (style, replica.replace(".composer-control-left, .composer-control-right { display: flex;", ".composer-control-left, .composer-control-right {", 1), menus, app),
+            (style.replace("outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);", "border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));", 1), replica, menus, app),
+            (style.replace("outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);", "", 1), replica, menus, app),
+            (style.replace("outline-offset: var(--cpui-focus-ring-offset);", "", 1), replica, menus, app),
+            (style, replica + "\n.composer-surface { display: none; }", menus, app),
+            (style, replica + "\n.wrapper, .composer-icon { display: none; }", menus, app),
+            (style, replica + "\n@media (max-width: 699px) { .composer-model { display: none; } }", menus, app),
+            (style, replica, menus, app + "\n.composer-cpui-surface { display: none; }"),
+            (style, replica + "\n[class~=\"composer-submit\"] { display: none; }", menus, app),
+            (style, replica + "\n.composer-st\\6f p { display: none; }", menus, app),
             (style, replica + "\n.attachment-list { display: flex; }", menus, app),
             (style, replica, menus + "\n.attachment-chip small { display: block; }", app),
             (style.replace("gap: 6px;", "", 1), replica, menus, app),
@@ -627,7 +538,16 @@ def main() -> int:
         )
         for mutation_style, mutation_replica, mutation_menus, mutation_app in migration_mutations:
             if not migration_problems(mutation_style, mutation_replica, mutation_menus, mutation_app):
-                raise ValueError("Composer 辅助区迁移变异未拒绝")
+                raise ValueError("Composer 迁移变异未拒绝")
+            behavior += 1
+        similar_classes = (
+            ".sidechat-composer-surface { display: none; }",
+            ".composer-iconography { display: none; }",
+            ".permission-button-group { display: none; }",
+        )
+        for selector in similar_classes:
+            if migration_problems(style, replica + "\n" + selector, menus, app):
+                raise ValueError(f"Composer 相似类名被误判：{selector}")
             behavior += 1
         require_documented_counts(docs, DOCS, "check_composer_surface_visual.py", structure, behavior)
     except (OSError, ValueError) as error:

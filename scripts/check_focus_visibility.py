@@ -23,6 +23,7 @@ from style_contrast import (  # noqa: E402
     contrast_ratio,
     declarations,
     resolve_color,
+    resolve_value,
     rule_bodies,
     rule_body,
     rule_blocks,
@@ -33,10 +34,12 @@ from style_contrast import (  # noqa: E402
 STYLES = ROOT / "apps/desktop/src/renderer/src/styles"
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 SETTINGS = "apps/desktop/src/renderer/src/styles/settings.css"
+COMPOSER = "apps/desktop/src/renderer/src/styles/composer-surface-visual.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 SETTINGS_FOCUS_SELECTOR = (
     ".settings-dialog :is(button, select, a, input):focus-visible"
 )
+COMPOSER_FOCUS_SELECTOR = ".composer-cpui-surface:focus-within"
 SETTINGS_TARGETS = (
     (".settings-number-input", ".settings-dialog"),
     (".settings-model-input", ".settings-model-form"),
@@ -58,13 +61,19 @@ INPUTS = (
     (".workspace-pages-surface .page-search input", (".workspace-pages-surface .page-search:focus-within",)),
     (".search-dialog-surface .search-field input", (".search-dialog-surface .search-field:focus-within",)),
     (".composer-cpui-menu .composer-menu-search input", (".composer-cpui-menu .composer-menu-search:focus-within",)),
-    (".composer-surface>textarea", (".composer-surface:focus-within",)),
+    (".composer-cpui-surface > textarea", (COMPOSER_FOCUS_SELECTOR,)),
     (".dialog-form input", (".dialog-form input:focus-visible",)),
     (".sidechat-surface .sidechat-composer-surface input", (".sidechat-surface .sidechat-composer-surface input:focus-visible",)),
     (".settings-number-input", (SETTINGS_FOCUS_SELECTOR,)),
     (".settings-model-input", (SETTINGS_FOCUS_SELECTOR,)),
 )
-VISIBLE_MARKERS = ("outline: 2px", "border", "background", "box-shadow")
+VISIBLE_MARKERS = (
+    "outline: 2px",
+    "outline: var(--cpui-focus-ring-width)",
+    "border",
+    "background",
+    "box-shadow",
+)
 
 
 def _read(relative: str) -> str:
@@ -289,6 +298,82 @@ def _settings_focus_problems(
     return checked, problems
 
 
+def _composer_focus_problems(
+    tokens_css: str, composer_css: str
+) -> tuple[int, list[str]]:
+    checked = 0
+    problems: list[str] = []
+    body = _rule_body(composer_css, COMPOSER_FOCUS_SELECTOR)
+    checked += 1
+    if body is None:
+        return checked, [f"缺少 {COMPOSER_FOCUS_SELECTOR} 焦点规则"]
+
+    properties = declarations(body)
+    checked += 1
+    outline = properties.get("outline")
+    if outline is None or " ".join(outline.split()) != (
+        "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)"
+    ):
+        problems.append(
+            "Composer 焦点必须使用 CPUI 3px 焦点环宽度、实线与主题颜色令牌"
+        )
+    checked += 1
+    if properties.get("outline-offset", "").strip() != (
+        "var(--cpui-focus-ring-offset)"
+    ):
+        problems.append("Composer 焦点必须使用 CPUI outline-offset 令牌")
+
+    try:
+        themes = theme_variables(tokens_css)
+    except ValueError as error:
+        return checked + 1, problems + [str(error)]
+    checked += 1
+
+    for theme_name, variables in themes.items():
+        theme_label = "暗色" if theme_name == "dark" else "浅色"
+        try:
+            width_value = resolve_value(
+                "var(--cpui-focus-ring-width)", variables
+            ).strip()
+            offset_value = resolve_value(
+                "var(--cpui-focus-ring-offset)", variables
+            ).strip()
+            width_match = re.fullmatch(
+                r"(\d+(?:\.\d+)?)px", width_value, re.IGNORECASE
+            )
+            offset_match = re.fullmatch(
+                r"(\d+(?:\.\d+)?)px", offset_value, re.IGNORECASE
+            )
+            checked += 2
+            if width_match is None or float(width_match.group(1)) < 2:
+                problems.append(
+                    f"{theme_label}主题 Composer 焦点环宽度不足 2px：{width_value}"
+                )
+            if offset_match is None or float(offset_match.group(1)) < 0:
+                problems.append(
+                    f"{theme_label}主题 Composer 焦点偏移无效：{offset_value}"
+                )
+
+            ring = resolve_color("var(--cpui-focus-ring-color)", variables)
+            for background_name, background_value in (
+                ("输入表面", "var(--cpui-surface)"),
+                ("窗口背景", "var(--bg-window)"),
+            ):
+                background = resolve_color(background_value, variables)
+                ratio = contrast_ratio(ring, background)
+                checked += 1
+                if ratio + 1e-9 < MIN_FOCUS_CONTRAST:
+                    problems.append(
+                        f"{theme_label}主题 Composer 焦点环与{background_name}"
+                        f"对比度 {ratio:.2f}:1，低于 {MIN_FOCUS_CONTRAST:.1f}:1"
+                    )
+        except ValueError as error:
+            problems.append(
+                f"{theme_label}主题无法计算 Composer 焦点参数：{error}"
+            )
+    return checked, problems
+
+
 def _check_behaviors() -> int:
     sample = "\n".join(
         f"{selector} {{ border: 0; outline: none; }}\n"
@@ -385,6 +470,45 @@ def _check_settings_focus_behaviors() -> int:
     return checked
 
 
+def _check_composer_focus_behaviors() -> int:
+    tokens = _read(TOKENS)
+    composer = _read(COMPOSER)
+    checked = 0
+
+    _, problems = _composer_focus_problems(tokens, composer)
+    checked += _expect_value(len(problems), 0, "Composer 焦点干净样本")
+
+    weak_outline = composer.replace(
+        "outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);",
+        "border-color: color-mix(in srgb, var(--cpui-accent) 45%, var(--cpui-border));",
+        1,
+    )
+    _, problems = _composer_focus_problems(tokens, weak_outline)
+    checked += _expect_true(
+        any("必须使用 CPUI" in problem for problem in problems),
+        "弱化 Composer 焦点环应被检出",
+    )
+
+    low_contrast = composer.replace(
+        "solid var(--cpui-focus-ring-color)", "solid var(--cpui-border)", 1
+    )
+    _, problems = _composer_focus_problems(tokens, low_contrast)
+    checked += _expect_true(
+        any("必须使用 CPUI" in problem for problem in problems),
+        "替换 Composer 焦点环颜色令牌应被检出",
+    )
+
+    thin_ring = tokens.replace(
+        "--cpui-focus-ring-width: 3px;", "--cpui-focus-ring-width: 1px;", 1
+    )
+    _, problems = _composer_focus_problems(thin_ring, composer)
+    checked += _expect_true(
+        any("宽度不足 2px" in problem for problem in problems),
+        "过细 Composer 焦点环应被检出",
+    )
+    return checked
+
+
 def _check_documentation(structure: int, behavior: int) -> None:
     docs = (ROOT / DOCS).read_text(encoding="utf-8")
     if "`check_focus_visibility.py`" not in docs:
@@ -404,8 +528,17 @@ def check_focus_visibility() -> tuple[int, int]:
     )
     if settings_problems:
         raise ValueError("设置输入焦点可见性不一致：" + "；".join(settings_problems))
-    structure = len(INPUTS) * 2 + settings_checked
-    behavior = _check_behaviors() + _check_settings_focus_behaviors()
+    composer_checked, composer_problems = _composer_focus_problems(
+        _read(TOKENS), _read(COMPOSER)
+    )
+    if composer_problems:
+        raise ValueError("Composer 焦点可见性不一致：" + "；".join(composer_problems))
+    structure = len(INPUTS) * 2 + settings_checked + composer_checked
+    behavior = (
+        _check_behaviors()
+        + _check_settings_focus_behaviors()
+        + _check_composer_focus_behaviors()
+    )
     _check_documentation(structure, behavior)
     return structure, behavior
 
