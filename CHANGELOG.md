@@ -1,3 +1,7 @@
+## 0.2.0-rc.1690 - 2026-12-30
+
+- 加固 Codex 配置加载（[Issue #5094](https://github.com/can4hou6joeng4/boss-harness/issues/5094)、[PR #5119](https://github.com/can4hou6joeng4/boss-harness/pull/5119)）：读取前先按 1 MiB 上限拒绝超限配置（`MODEL_CODEX_TOO_LARGE`），把 `UnicodeError` / `RecursionError` 与 `TOMLDecodeError` 一并归入 `MODEL_CODEX_INVALID_TOML` 固定码，`experimental_bearer_token` 不是字符串时明确失败（`MODEL_CODEX_TOKEN_INVALID`）而不再 `str()` 静默转成凭据；诊断仍不夹带配置原文。`scripts/check_codex_config.py` 同步锁定新常量与新片段，`docs/USER_GUIDE.md` 的错误码表补上 `MODEL_CODEX_TOO_LARGE` 与 `MODEL_CODEX_TOKEN_INVALID` 两行。验证：`python3 scripts/check_codex_config.py`、`python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 471 个检查脚本通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1689 - 2026-12-30
 
 - 收敛 AppShell 侧栏连锁重算（[Issue #5063](https://github.com/can4hou6joeng4/boss-harness/issues/5063)、[PR #5118](https://github.com/can4hou6joeng4/boss-harness/pull/5118)）：`AppShell` 每次渲染都重建 `baseFolders`、`sessions`、`allFolders` 等派生数组，侧栏与会话区随之连锁重算。用 `useMemo` 按依赖缓存：`baseFolders` 依赖 `[props.folders, groups]`、`sessions` 依赖 `[baseFolders]`、`allFolders` 依赖 `[baseFolders, sessions, projectAliases, threadGroups, aliases]`；`archivedVisibleCount` 与 `currentProject` 行为不变。验证：`npm run typecheck`、`npm run build` 与 `python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 471 个检查脚本通过。候选号不代表已发布。

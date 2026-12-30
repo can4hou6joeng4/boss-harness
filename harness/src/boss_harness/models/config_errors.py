@@ -19,6 +19,8 @@ ModelConfigErrorCode = Literal[
     "MODEL_CODEX_INVALID_TOML",
     "MODEL_CODEX_NOT_FILE",
     "MODEL_CODEX_WIRE_API_UNSUPPORTED",
+    "MODEL_CODEX_TOO_LARGE",
+    "MODEL_CODEX_TOKEN_INVALID",
 ]
 
 _DIAGNOSTICS: dict[ModelConfigErrorCode, tuple[str, str]] = {
@@ -80,6 +82,14 @@ _DIAGNOSTICS: dict[ModelConfigErrorCode, tuple[str, str]] = {
     "MODEL_CODEX_WIRE_API_UNSUPPORTED": (
         "Codex 模型配置的 wire_api 不受支持。",
         "本内核仅支持 OpenAI Responses；选择支持 Responses 的端点并将 wire_api 设为 responses，或使用完整显式 OpenAI 配置跳过该文件。",
+    ),
+    "MODEL_CODEX_TOO_LARGE": (
+        "Codex 模型配置文件超过大小上限。",
+        "配置文件不得超过 1 MiB；精简 Codex 配置或改用完整显式 OpenAI 配置跳过该文件。",
+    ),
+    "MODEL_CODEX_TOKEN_INVALID": (
+        "Codex 模型配置的 experimental_bearer_token 不是字符串。",
+        "把 experimental_bearer_token 写成带引号的字符串，或改用 env_key 指向的环境变量提供凭据。",
     ),
 }
 
