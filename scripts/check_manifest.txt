@@ -167,6 +167,7 @@ Verify compaction preview  scripts/check_compaction_preview.py
 Verify compacted preview  scripts/check_compacted_preview.py
 Verify turn request limits  scripts/check_turn_limits.py
 Verify model output budgets  scripts/check_output_budget.py
+Verify tool argument repetition guard  scripts/check_tool_argument_repetition.py
 Verify model stream buffering  scripts/check_stream_pump.py
 Verify model error classification  scripts/check_errors.py
 Verify Anthropic continuation metadata  scripts/check_continuation.py

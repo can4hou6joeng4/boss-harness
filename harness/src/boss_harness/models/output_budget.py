@@ -16,6 +16,17 @@ class OutputBudgetExceeded(ValueError):
         self.scope = scope
 
 
+class ToolArgumentRepetitionExceeded(OutputBudgetExceeded):
+    """工具参数流式周期重复退化（[Issue #5560](https://github.com/can4hou6joeng4/boss-harness/issues/5560)）。
+
+    继承自 ``OutputBudgetExceeded``，复用既有的流错误收敛与回合失败处理路径；
+    ``scope`` 固定为可操作的中文提示，说明模型参数流退化、本回合未正常完成。
+    """
+
+    def __init__(self) -> None:
+        super().__init__("工具参数流式重复退化，本回合未正常完成；请调整请求后明确发起新回合，不会自动重试。")
+
+
 def utf8_size_at_most(value: str, remaining: int, *, scope: str = "工具参数超过本地字节上限") -> int:
     """Return UTF-8 size if it fits, rejecting before encoding an oversized value."""
     if len(value) > remaining:
@@ -204,3 +215,83 @@ def utf8_chunks(value: str, maximum: int = 32 * 1024) -> Iterator[str]:
         size += width
     if parts:
         yield "".join(parts)
+
+
+#: 工具参数流式「周期重复退化」守卫的保守阈值（[Issue #5560](https://github.com/can4hou6joeng4/boss-harness/issues/5560)）。
+#: 模型把工具参数 JSON 流式写入时若退化为同一短片段无限重复，事件仍持续到达，绕过
+#: 「无事件即停滞」检测，只能等满总时限（默认 600s）才被杀。守卫按工具块隔离，只对
+#: `input_json_delta` 片段判定，天然避开正文与长内容误杀。阈值量级参照 yetone/alma 的
+#: 实战校准，保持保守：单片段内同一短单元（≤ 64 字符）连续重复 ≥ 16 次，且累计 JSON
+#: 长度已达 4 KiB，才判定退化——两个条件同时满足，排除正常短参数与局部自相似。
+TOOL_ARGUMENT_REPEAT_UNIT_MAX_CHARS = 64
+TOOL_ARGUMENT_REPEAT_MIN_IN_FRAGMENT = 16
+TOOL_ARGUMENT_REPEAT_MIN_TOTAL_CHARS = 4 * 1024
+
+
+class ToolArgumentRepetitionGuard:
+    """按工具块检测流式工具参数里的周期重复退化；纯函数式状态机，无 I/O、无副作用。
+
+    每个工具块（``index``）独立累计。对每个 ``input_json_delta`` 片段：
+
+    - 片段内自重复：若片段本身以同一短单元（长度 ≤ ``TOOL_ARGUMENT_REPEAT_UNIT_MAX_CHARS``）
+      连续重复 ≥ ``TOOL_ARGUMENT_REPEAT_MIN_IN_FRAGMENT`` 次结尾，记一次「退化片段」。
+    - 累计触发：当某个工具块的退化片段累计出现，且该块累计 JSON 长度已达
+      ``TOOL_ARGUMENT_REPEAT_MIN_TOTAL_CHARS``，判定为退化。
+
+    只对工具参数 JSON 判定、按块隔离、双条件同时满足，保守优先：正常短参数、局部自相似
+    的长内容、正文文本都不会触发；只有真实的参数流退化才触发。
+    """
+
+    __slots__ = ("_unit_max", "_min_in_fragment", "_min_total",
+                 "_total_chars", "_degenerate_fragments")
+
+    def __init__(self, *, unit_max_chars: int = TOOL_ARGUMENT_REPEAT_UNIT_MAX_CHARS,
+                 min_in_fragment: int = TOOL_ARGUMENT_REPEAT_MIN_IN_FRAGMENT,
+                 min_total_chars: int = TOOL_ARGUMENT_REPEAT_MIN_TOTAL_CHARS) -> None:
+        if type(unit_max_chars) is not int or unit_max_chars < 1:
+            raise ValueError("unit_max_chars 必须是正整数")
+        if type(min_in_fragment) is not int or min_in_fragment < 2:
+            raise ValueError("min_in_fragment 至少为 2")
+        if type(min_total_chars) is not int or min_total_chars < 1:
+            raise ValueError("min_total_chars 必须是正整数")
+        self._unit_max = unit_max_chars
+        self._min_in_fragment = min_in_fragment
+        self._min_total = min_total_chars
+        self._total_chars: dict[int, int] = {}
+        self._degenerate_fragments: dict[int, int] = {}
+
+    @staticmethod
+    def _fragment_is_degenerate(fragment: str, unit_max: int, min_repeats: int) -> bool:
+        """片段是否以同一短单元连续重复 ≥ min_repeats 次结尾（片段内自重复）。"""
+        n = len(fragment)
+        limit = min(unit_max, n // 2)
+        if limit < 1:
+            return False
+        # 找最小周期：从短到长，第一个满足「末尾两段相等」的长度即极小周期。
+        for unit_len in range(1, limit + 1):
+            if fragment[-unit_len:] != fragment[-2 * unit_len:-unit_len]:
+                continue
+            repeats = 1
+            pos = n - unit_len
+            while pos - unit_len >= 0 and fragment[pos - unit_len:pos] == fragment[-unit_len:]:
+                repeats += 1
+                pos -= unit_len
+            return repeats >= min_repeats
+        return False
+
+    def account(self, index: int, fragment: str) -> bool:
+        """计入一个工具参数片段；返回该块是否已判定为周期重复退化。
+
+        幂等：某块一旦判定退化，后续调用始终抛 ``ToolArgumentRepetitionExceeded``。
+        退化时抛异常（继承自 ``OutputBudgetExceeded``），复用既有流错误收敛路径。
+        """
+        total = self._total_chars.get(index, 0) + len(fragment)
+        self._total_chars[index] = total
+        if self._degenerate_fragments.get(index, 0) > 0:
+            raise ToolArgumentRepetitionExceeded()
+        if total < self._min_total:
+            return False
+        if self._fragment_is_degenerate(fragment, self._unit_max, self._min_in_fragment):
+            self._degenerate_fragments[index] = 1
+            raise ToolArgumentRepetitionExceeded()
+        return False

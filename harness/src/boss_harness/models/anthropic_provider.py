@@ -35,6 +35,7 @@ from boss_harness.models.output_budget import (
     OutputBudgetExceeded,
     ResponseTextBudget,
     ToolArgumentBudget,
+    ToolArgumentRepetitionGuard,
     bounded_error,
 )
 from boss_harness.models.provider import ModelConfig
@@ -473,6 +474,7 @@ class AnthropicProvider:
         closed_tool_blocks: set[int] = set()
         closed_blocks: set[int] = set()
         budget = ToolArgumentBudget()
+        repetition_guard = ToolArgumentRepetitionGuard()
         text_budget = ResponseTextBudget()
         signature_bytes = 0
         usage = {"input_tokens": 0, "output_tokens": 0,
@@ -705,6 +707,7 @@ class AnthropicProvider:
                                 raise ValueError("工具调用初始参数与增量来源冲突")
                             fragment = str(getattr(delta, "partial_json", ""))
                             budget.account(index, fragment)
+                            repetition_guard.account(index, fragment)
                             tool_argument_buffers[index].append(fragment)
                             yield StreamEvent(
                                 type="toolcall_delta",

@@ -29,6 +29,7 @@ from boss_harness.models.output_budget import (
     OutputBudgetExceeded,
     ResponseTextBudget,
     ToolArgumentBudget,
+    ToolArgumentRepetitionGuard,
     bounded_error,
 )
 from boss_harness.models.provider import ModelConfig
@@ -432,6 +433,7 @@ class OpenAIResponsesProvider:
         final_argument_sources: dict[int, str] = {}
         final_items_seen: set[int] = set()
         budget = ToolArgumentBudget()
+        repetition_guard = ToolArgumentRepetitionGuard()
         text_budget = ResponseTextBudget()
         #: 参数不是完整 JSON 的 function_call（用名字记），收尾时按失败处理
         broken: list[str] = []
@@ -648,6 +650,7 @@ class OpenAIResponsesProvider:
                             raise ValueError("工具调用参数增量不是文本")
                         if fragment:
                             budget.account(index, fragment)
+                            repetition_guard.account(index, fragment)
                             json_buffers[index] = json_buffers.get(index, "") + fragment
                             yield StreamEvent(type="toolcall_delta", content_index=index, delta=fragment)
 
