@@ -2335,7 +2335,7 @@ Electron 运行时从官方源单独下载和校验，失败后需先恢复安�
 
 ### `check_queue_input_visual.py`
 
-`scripts/check_queue_input_visual.py` 核对队列「查看完整输入」对话框的 CPUI scoped surface：保留 `ModalSurface`、`returnFocus` 焦点回退、队列状态 / 暂停说明、技能与自动压缩事实、正文纯文本滚动、复制按钮禁用条件、复制成功 / 失败播报和既有回调；样式限定 `.queue-input-surface` 及明确后代，使用 CPUI surface、background、foreground、muted、warning、success、border、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、正文长文本换行、内部滚动和 reduced-motion `0.01ms`。守卫拒绝越界 selector、逗号 / 前缀、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、旧变量、`!important`、CSS 转义、零时长动效和完整输入 surface 回流到 `replica.css`，并执行组件、样式与作用域 mutation matrix；不改变复制、队列状态、IPC 或焦点状态机。共 52 项结构、10 项行为。
+`scripts/check_queue_input_visual.py` 核对队列「查看完整输入」对话框的 CPUI scoped surface：保留 `ModalSurface`、`returnFocus` 焦点回退、队列状态 / 暂停说明、技能与自动压缩事实、正文纯文本滚动、复制按钮禁用条件、复制成功 / 失败播报和既有回调；样式限定 `.queue-input-surface` 及明确后代，使用 CPUI surface、background、foreground、muted、warning、success、border、ring、focus、control、space 与 motion 令牌，覆盖 640px 窄窗、正文长文本换行、内部滚动和 reduced-motion `0.01ms`；滚动容器 `.queue-input-dialog` 内的页脚按钮焦点登记为按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，标题关闭按钮焦点保持登记的正向偏移，并扫描全部样式表拒绝完整输入弹窗作用域的焦点几何覆盖；不改变复制、队列状态、IPC 或焦点状态机。守卫拒绝越界 selector、逗号 / 前缀、未登记媒体查询、危险 runtime、外部资源、硬编码颜色、旧变量、`!important`、CSS 转义、零时长动效、焦点正偏移回流、`outline` 隐藏与重复 / longhand 焦点规则和完整输入 surface 回流到 `replica.css`，并执行组件、样式与作用域 mutation matrix。共 53 项结构、17 项行为。
 
 ### `check_rewind_overlay_visual.py`
 

@@ -1,3 +1,7 @@
+## 0.2.0-rc.1682 - 2026-12-30
+
+- 收口队列消息弹窗页脚焦点环的滚动裁切（[Issue #5548](https://github.com/can4hou6joeng4/boss-harness/issues/5548)）：队列「查看完整输入」弹窗 `.queue-input-dialog` 是 `overflow: auto` 滚动容器，页脚 `.dialog-actions > button` 继承 `3px` 焦点环加正向偏移，在弹窗滚动边界被裁切；页脚按钮焦点规则的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，标题关闭按钮焦点保持正向偏移，不改 `QueueInputDialog.tsx` 的只读展示、复制反馈、重新排队入口与布局。`check_queue_input_visual.py` 精确锁定页脚内嵌焦点与标题关闭正向焦点的声明集合，扫描全部样式表拒绝完整输入弹窗作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `53/17`。候选号不代表已发布。
+
 ## 0.2.0-rc.1681 - 2026-12-30
 
 - 收口上下文编辑草稿焦点环的滚动裁切（[Issue #5546](https://github.com/can4hou6joeng4/boss-harness/issues/5546)）：上下文编辑弹窗 `.context-edit-body` 是 `overflow: auto` 滚动容器，草稿 textarea 继承 `3px` 焦点环加正向偏移，在弹窗滚动边界被裁切；`.context-edit-label textarea:focus-visible` 的 `outline-offset` 改用按 `--cpui-focus-ring-width` 完全内缩的负值，动作与标题关闭按钮焦点保持正向偏移，不改 `ContextEditDialog.tsx` 的草稿编辑、`sourceDigest` 并发校验、动作焦点回执、ARIA 与布局。`check_context_edit_visual.py` 精确锁定 textarea 内嵌焦点与动作 / 标题关闭正向焦点的声明集合，扫描全部样式表拒绝上下文编辑作用域的焦点几何覆盖，拒绝正偏移回流、`outline` 隐藏、重复规则与 `outline-*` longhand，并保留非焦点跨样式表规则的负向样本。相关守卫为 `37/13`。候选号不代表已发布。
