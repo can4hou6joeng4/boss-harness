@@ -357,6 +357,11 @@
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
   outline-offset: var(--cpui-focus-ring-offset);
 }
+
+.login-choice-surface .login-choice-option:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
+}
 .login-choice-surface.is-status {
   border-color: var(--cpui-border);
   background: color-mix(in srgb, var(--cpui-foreground) 4%, var(--cpui-background));

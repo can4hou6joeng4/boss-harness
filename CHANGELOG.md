@@ -1,3 +1,7 @@
+## 0.2.0-rc.1675 - 2026-12-30
+
+- 收口登录方式选项滚动边界的焦点环（[Issue #5534](https://github.com/can4hou6joeng4/boss-harness/issues/5534)）：`.login-choice-surface .login-request-body` 是 `overflow-y: auto` 滚动容器、顶部内边距仅 `4px`，登录方式选项继承通用 `:is(button, input):focus-visible` 的 `3px` 焦点环加正向偏移，在滚动边界会被裁切；为 `.login-choice-option:focus-visible` 增加按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，不改通用焦点规则、`LoginChoice.tsx` 的焦点恢复 / roving tabindex / ARIA / 登录回调 / 布局 padding / `max-height`。`check_login_choice_visual.py` 复用共享 `legacy_cascade.py`，精确锁定选项焦点 selector 与声明集合，拒绝重复规则、`outline-*` longhand、`all` 重置、焦点令牌重定义、`@property`、`@scope`、转义选择器、keyframe、跨样式表与高特异性回流，并保留字符串分号、自定义属性块值、相似 class 与非登录作用域的负向样本。相关守卫为 `24/59`。候选号不代表已发布。
+
 ## 0.2.0-rc.1674 - 2026-12-30
 
 - 收口运行状态标签滚动边界的焦点环（[Issue #5532](https://github.com/can4hou6joeng4/boss-harness/issues/5532)）：`.cockpit-tabs-row` 是 `overflow-x: auto` 滚动容器，`.cockpit-tab-btn` 高度等于行高且仅有横向 padding，`3px` 焦点环加正向偏移会在滚动上下边界被裁切；标签焦点规则改用按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，不改 `CockpitModal.tsx` 的 roving tabindex、方向键 / Home / End 焦点、ARIA、只读接口或数据行为，`.cockpit-refresh:focus-visible` 与 `.cockpit-panel:focus-visible` 不在滚动标签行内保持原规则。`check_cockpit_visual.py` 复用共享 `legacy_cascade.py`，精确锁定唯一标签焦点 selector 与声明集合，拒绝重复规则、`outline-*` longhand、`all` 重置、焦点令牌重定义、`@property`、`@scope`、转义选择器、keyframe、跨样式表与高特异性回流，并保留字符串分号、自定义属性块值、相似 class 与非 Cockpit 作用域的负向样本。相关守卫为 `12/32`。候选号不代表已发布。
