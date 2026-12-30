@@ -110,7 +110,7 @@ CI 的 Source build 先串行运行一组元检查（版本、协议、工作流
 
 ### `check_app_css_dead_rules.py`
 
-`scripts/check_app_css_dead_rules.py` 核对 `app.css` 已确认全仓零消费者的旧 Home、modal、quick-actions、titlebar-model 下拉、旧 Sidebar / TitleBar / StatsBar / GoalBar / mode-toggle / rewind-point-btn、`.session-row` 与 `.zcode-textarea` 规则已清理；`settings.css` 中两处既有字号与紧凑密度兼容 fallback 保留，`replica.css` 中无消费者的 `.tool-list` 规则也已移除；保留 `.profile-avatar`、`.session-title`，并确认 `fadeIn` / `popIn` 共享关键帧仍在；SideChat 的 `.send-arrow-btn` 已迁入 `sidechat.css`，由 `check_sidechat_visual.py` 负责旧级联回流检查。守卫按边界扫描渲染层 CSS / TSX / JS 消费者，覆盖 `app.css` 与 `replica.css` 旧规则回流，并执行旧规则、逗号 selector、保留规则、关键帧与消费者 mutation matrix，不改变运行时行为或其它样式边界。共 10 项结构、7 项行为。
+`scripts/check_app_css_dead_rules.py` 核对 `app.css` 已确认全仓零消费者的旧 Home、modal、quick-actions、titlebar-model 下拉、旧 Sidebar / TitleBar / StatsBar / GoalBar / mode-toggle / rewind-point-btn、`.session-row`、`.zcode-textarea` 与已迁移的 `.session-title` 规则已清理；`settings.css` 中两处既有字号与紧凑密度兼容 fallback 保留，`replica.css` 中无消费者的 `.tool-list` 规则也已移除；保留 `.profile-avatar`，并确认 `fadeIn` / `popIn` 共享关键帧仍在；SideChat 的 `.send-arrow-btn` 已迁入 `sidechat.css`，由 `check_sidechat_visual.py` 负责旧级联回流检查。守卫按边界扫描渲染层 CSS / TSX / JS 消费者，覆盖 `app.css` 与 `replica.css` 旧规则回流，并执行旧规则、逗号 selector、保留规则、关键帧与消费者 mutation matrix，不改变运行时行为或其它样式边界。共 9 项结构、8 项行为。
 
 ### `check_home_visual.py`
 
@@ -1134,7 +1134,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_cpui_tokens.py`
 
-`scripts/check_cpui_tokens.py` 核对 Electron/React 样式中的 CPUI 兼容令牌。暗色 `:root` 与亮色 `html:not(.dark)` 都提供 `--cpui-*` 语义 alias，alias 只引用既有 CSS 变量且不得带硬编码颜色 fallback。`--cpui-muted` 保持现有次要文字兼容映射，新增 `--cpui-muted-foreground` 作为明确的次要文字语义；不将 `muted` 改为背景色，消息工具栏仅迁移已登记的 4 处文字颜色，其他兼容引用保持不变。space、control、row、focus ring 与 motion 令牌在基础主题定义，`html[data-density="compact"]` 提供紧凑密度覆盖。检查先剥离注释并按真实花括号区块解析，拒绝注释伪装的 role / compact、未登记 `--cpui-*` token、大小写变形的 `@import` / `url(` 与 `!important`；同时确认全局 reduced-motion 区块与 `0.01s` 过渡令牌仍在。行为侧用临时文本变异验证上述规则都会失败、注释中的 inert URL 不误报。共 308 项结构、16 项行为。
+`scripts/check_cpui_tokens.py` 核对 Electron/React 样式中的 CPUI 兼容令牌。暗色 `:root` 与亮色 `html:not(.dark)` 都提供 `--cpui-*` 语义 alias，alias 只引用既有 CSS 变量且不得带硬编码颜色 fallback。`--cpui-muted` 保持次要文字兼容映射，`--cpui-subtle` 保留 `--text-faint` 的低对比语义，`--cpui-muted-foreground` 提供明确的次要文字语义；不将 `muted` 改为背景色，消息工具栏仅迁移已登记的 4 处文字颜色，其他兼容引用保持不变。space、control、row、focus ring 与 motion 令牌在基础主题定义，`html[data-density="compact"]` 提供紧凑密度覆盖。检查先剥离注释并按真实花括号区块解析，拒绝注释伪装的 role / compact、未登记 `--cpui-*` token、大小写变形的 `@import` / `url(` 与 `!important`；同时确认全局 reduced-motion 区块与 `0.01s` 过渡令牌仍在。行为侧用临时文本变异验证上述规则都会失败、注释中的 inert URL 不误报。共 320 项结构、17 项行为。
 
 ### `check_setup_guide.py`
 
@@ -1870,7 +1870,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_recent_sessions_visual.py`
 
-`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，recent-row 基础布局与文本截断声明完整位于 scoped CSS，标题基础样式由 `workspace-pages.css` 提供且最近页不得重复回流，`replica.css` 不得残留裸 recent-row 规则；最近页空态保留 `.page-empty.recent-empty` 的 `280px` 最小高度覆盖，避免共享 `320px` 空态基座改写旧布局。使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`；允许生产环境登记的 `aria-expanded` 与 `:is()`，拒绝危险全局伪类参数、未登记属性和 bracket global，并按 CSS 规则顺序核对关键行声明的有效值；同时要求 RecentSessions 与 ProjectSidebar runtime mutation 片段定位标记唯一且边界有序。共 26 项结构、67 项行为。
+`scripts/check_recent_sessions_visual.py` 核对最近聊天页与项目侧栏会话行的 CPUI 纯视觉切片。`WorkspacePages.tsx` 保留唯一 `recent-sessions-surface` 标记、最近聊天搜索与清除焦点、会话选择、三类空态、归档 / 隐藏入口和标题焦点回执；`ProjectSidebar.tsx` 保留会话选中态、运行 / 中断 / 失败状态、隐藏 / 归档 / 完成 / 审批 / 队列徽标、溢出菜单以及隐藏 / 移动 / 归档焦点接线。样式限定在最近页和 `.project-sidebar` 作用域，recent-row 与侧栏会话行的布局、按钮、标题省略、状态点和徽标 flex 收缩声明完整位于 scoped CSS，标题基础样式由 `workspace-pages.css` 提供且最近页不得重复回流，`app.css` / `replica.css` 不得残留裸会话行规则；最近页空态保留 `.page-empty.recent-empty` 的 `280px` 最小高度覆盖，避免共享 `320px` 空态基座改写旧布局。使用 `--cpui-*` 令牌并提供焦点环、窄窗布局与减少动效支持；检查拒绝旧主题令牌、硬编码颜色、CSS 转义、外部资源、`!important`、越界选择器，并用合成变异核对作用域 / 颜色 / 动效及 runtime 边界，reduced-motion 时长为 `0.01ms`；允许生产环境登记的 `aria-expanded` 与 `:is()`，拒绝危险全局伪类参数、未登记属性和 bracket global，并按 CSS 规则顺序核对关键行声明的有效值；同时要求 RecentSessions 与 ProjectSidebar runtime mutation 片段定位标记唯一且边界有序。共 33 项结构、150 项行为。
 
 ### `check_session_overflow_visual.py`
 

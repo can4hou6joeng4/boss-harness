@@ -54,24 +54,6 @@ kbd { font: 10px var(--font-sans); color: var(--text-faint); }
 .folder-count { margin-left: auto; font-size: 10px; opacity: 0; }
 .sidebar-folder:hover .folder-count { opacity: 1; }
 .sidebar-session-list { padding: 2px 0 5px 11px; }
-.sidebar-session { display: flex; align-items: center; min-height: 32px; border-radius: 6px; margin-bottom: 1px; }
-.sidebar-session:hover { background: var(--btn-ghost-hover); }
-.sidebar-session.selected { background: var(--btn-ghost-hover); color: var(--text-main); }
-.session-select { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; text-align: left; padding: 8px 2px 8px 9px; background: transparent; border: 0; color: var(--text-muted); font-size: 12px; cursor: pointer; }
-.session-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.session-hidden-badge, .session-archived-badge { flex: 0 0 auto; margin-left: 4px; padding: 0 4px; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-faint); font-size: 10px; line-height: 15px; }
-.session-archived-badge { color: var(--accent-warning); border-color: color-mix(in srgb, var(--accent-warning) 40%, transparent); }
-.session-failure-badge { flex: 0 0 auto; margin-left: 4px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--accent-error) 40%, transparent); border-radius: 4px; color: var(--accent-error); font-size: 10px; line-height: 15px; }
-.session-queue-badge { flex: 0 0 auto; margin-left: 4px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--accent-cyan) 40%, transparent); border-radius: 4px; color: var(--accent-cyan); font-size: 10px; line-height: 15px; }
-.session-queue-badge.has-paused { border-color: color-mix(in srgb, var(--accent-warning) 45%, transparent); color: var(--accent-warning); }
-.session-approval-badge { flex: 0 0 auto; margin-left: 4px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--accent-warning) 45%, transparent); border-radius: 4px; color: var(--accent-warning); font-size: 10px; line-height: 15px; }
-.session-completed-badge { flex: 0 0 auto; margin-left: 4px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--accent-green) 42%, transparent); border-radius: 4px; color: var(--accent-green); font-size: 10px; line-height: 15px; }
-.sidebar-session.is-hidden .session-title { color: var(--text-faint); }
-.sidebar-session.selected .session-select { color: var(--text-main); }
-.session-state { flex: 0 0 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-faint); opacity: .5; }
-.session-state.running { background: var(--accent-cyan); opacity: 1; box-shadow: 0 0 5px color-mix(in srgb, var(--accent-cyan) 35%, transparent); }
-.session-state.interrupted { background: var(--accent-warning); opacity: 1; }
-.session-state.failed { background: var(--accent-error); opacity: 1; }
 .sidebar-recents { margin: 4px 8px; display: flex; gap: 6px; align-items: center; background: transparent; border: 0; color: var(--text-faint); font-size: 12px; cursor: pointer; }
 .empty-folder-note { display: block; color: var(--text-faint); font-size: 11px; margin: 6px 0 12px 26px; }
 .empty-folder-action { margin-left: 6px; padding: 0; border: 0; background: transparent; color: var(--text-main); font: inherit; text-decoration: underline; cursor: pointer; }

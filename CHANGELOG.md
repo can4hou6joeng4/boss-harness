@@ -1,4 +1,6 @@
-## 0.2.0-rc.1669 - 2026-12-30
+## 0.2.0-rc.1670 - 2026-12-30
+
+- 收口 ProjectSidebar 会话行级联（承接 [Issue #5401](https://github.com/can4hou6joeng4/boss-harness/issues/5401)）：将会话行、选择按钮、标题省略、状态点与徽标布局迁入 recent sessions scoped surface，新增 `--cpui-subtle` 保留隐藏会话的低对比文字；清理 `app.css` / `replica.css` 对应旧规则，并加固声明级删除、改值与 legacy 回流守卫。保留用户字号、紧凑密度、焦点、ARIA、菜单和响应式行为。候选号不代表已发布。
 
 - 删除 ToolTiming 中由 ChatBlocks 高优先级桥接完全覆盖的相邻徽标 `margin-left` 声明（承接 [Issue #5523](https://github.com/can4hou6joeng4/boss-harness/issues/5523)）：保留 `chat-blocks.css` 中获胜规则，并加固 ToolTiming 守卫验证桥接声明存在及删除 / 改值变异；不改组件或运行时。候选号不代表已发布。
 

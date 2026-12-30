@@ -171,6 +171,8 @@
 }
 
 .project-sidebar-surface .sidebar-session {
+  display: flex;
+  align-items: center;
   position: relative;
   min-height: 34px;
   margin-bottom: var(--cpui-space-1);
@@ -213,12 +215,34 @@
 }
 
 .project-sidebar-surface .sidebar-session .session-select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
   gap: var(--cpui-space-2);
   padding: 7px var(--cpui-space-1) 7px var(--cpui-space-3);
+  border: 0;
+  background: transparent;
+  color: var(--cpui-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-sidebar-surface .sidebar-session.selected .session-select {
+  color: var(--cpui-foreground);
 }
 
 .project-sidebar-surface .sidebar-session .session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   line-height: 1.45;
+}
+
+.project-sidebar-surface .sidebar-session.is-hidden .session-title {
+  color: var(--cpui-subtle);
 }
 
 .project-sidebar-surface .sidebar-session .session-state {
@@ -253,6 +277,7 @@
 }
 
 .project-sidebar-surface .sidebar-session :is(.session-hidden-badge, .session-archived-badge, .session-failure-badge, .session-queue-badge, .session-approval-badge, .session-completed-badge) {
+  flex: 0 0 auto;
   max-width: 72px;
   margin-left: var(--cpui-space-1);
   padding: 0 var(--cpui-space-2);

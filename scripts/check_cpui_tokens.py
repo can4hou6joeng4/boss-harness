@@ -19,7 +19,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 TOKENS = "apps/desktop/src/renderer/src/styles/tokens.css"
 DOCS = "docs/TECHNICAL_REFERENCE.md"
 ROLES = (
-    "background", "foreground", "surface", "muted", "muted-foreground", "border", "accent",
+    "background", "foreground", "surface", "muted", "subtle", "muted-foreground", "border", "accent",
     "danger", "success", "warning", "ring", "scrim", "selection", "modal-surface",
 )
 DIMENSIONS = (
@@ -206,6 +206,7 @@ def _check(source: str) -> tuple[int, int]:
     behaviors += _expect("--cpui-motion-fast: var(--transition-fast);" in source, "motion fast 映射缺失")
     behaviors += _expect("--cpui-motion-normal: var(--transition-normal);" in source, "motion normal 映射缺失")
     behaviors += _expect("--cpui-muted: var(--text-muted);" in source, "legacy muted 兼容映射缺失")
+    behaviors += _expect("--cpui-subtle: var(--text-faint);" in source, "subtle 兼容映射缺失")
     behaviors += _expect("--cpui-muted-foreground: var(--text-muted);" in source, "muted foreground 映射缺失")
     return structures, behaviors
 

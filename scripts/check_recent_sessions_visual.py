@@ -85,6 +85,56 @@ RECENT_EMPTY_DECLARATIONS = {
         "min-height: 280px",
     ),
 }
+SIDEBAR_SESSION_DECLARATIONS = {
+    f"{SIDEBAR_SCOPE} .sidebar-session": (
+        "display: flex",
+        "align-items: center",
+        "position: relative",
+        "min-height: 34px",
+        "margin-bottom: var(--cpui-space-1)",
+        "border: 1px solid transparent",
+        "border-radius: var(--radius-lg)",
+        "transition: border-color var(--cpui-motion-fast), background var(--cpui-motion-fast)",
+    ),
+    f"{SIDEBAR_SCOPE} .sidebar-session .session-select": (
+        "display: flex",
+        "flex: 1",
+        "align-items: center",
+        "min-width: 0",
+        "gap: var(--cpui-space-2)",
+        "padding: 7px var(--cpui-space-1) 7px var(--cpui-space-3)",
+        "border: 0",
+        "background: transparent",
+        "color: var(--cpui-muted)",
+        "text-align: left",
+        "cursor: pointer",
+    ),
+    f"{SIDEBAR_SCOPE} .sidebar-session.selected .session-select": ("color: var(--cpui-foreground)",),
+    f"{SIDEBAR_SCOPE} .sidebar-session .session-title": (
+        "flex: 1",
+        "min-width: 0",
+        "overflow: hidden",
+        "text-overflow: ellipsis",
+        "white-space: nowrap",
+        "line-height: 1.45",
+    ),
+    f"{SIDEBAR_SCOPE} .sidebar-session.is-hidden .session-title": ("color: var(--cpui-subtle)",),
+    f"{SIDEBAR_SCOPE} .sidebar-session :is(.session-hidden-badge, .session-archived-badge, .session-failure-badge, .session-queue-badge, .session-approval-badge, .session-completed-badge)": (
+        "flex: 0 0 auto",
+        "max-width: 72px",
+        "margin-left: var(--cpui-space-1)",
+        "padding: 0 var(--cpui-space-2)",
+        "overflow: hidden",
+        "border: 1px solid transparent",
+        "border-radius: var(--radius-full)",
+        "font-size: 9px",
+        "font-weight: 500",
+        "line-height: 17px",
+        "text-overflow: ellipsis",
+        "white-space: nowrap",
+    ),
+}
+LEGACY_SIDEBAR_SESSION = re.compile(r"(?m)^\s*\.(?:sidebar-session(?:\.(?:selected|is-hidden))?|session-select|session-title|session-(?:hidden|archived|failure|queue|approval|completed)-badge|session-state(?:\.(?:running|interrupted|failed))?)(?=$|[\s.:#>+~,{\[])")
 LEGACY_RECENT_ROW = re.compile(r"(?m)^\s*\.recent-row(?:-[\w-]+)?(?=$|[\s.:#>+~,\[{])")
 WORKSPACE_RECENT_ROW_RULE = re.compile(
     r"(?ms)^\s*\.workspace-pages-surface\s+\.recent-row[^{}]*\{([^{}]*)\}"
@@ -329,6 +379,10 @@ def main() -> int:
             complete = has_unique_declarations(bodies, declarations)
             structures += expect(complete, f"{selector} 空态覆盖声明不完整")
         structures += expect(not LEGACY_RECENT_ROW.search(replica), "replica.css 仍保留 recent-row 旧规则")
+        structures += expect(not LEGACY_SIDEBAR_SESSION.search(replica), "replica.css 仍保留侧栏会话行旧规则")
+        for selector, declarations in SIDEBAR_SESSION_DECLARATIONS.items():
+            bodies = [body for parsed_selector, body, contexts in parsed if parsed_selector == selector and not contexts]
+            structures += expect(has_unique_declarations(bodies, declarations), f"{selector} 声明不完整")
         workspace_row_bodies = WORKSPACE_RECENT_ROW_RULE.findall(workspace_style)
         structures += expect(
             bool(workspace_row_bodies) and not any(MIGRATED_ROW_PROPERTIES.search(body) for body in workspace_row_bodies),
@@ -414,6 +468,29 @@ def main() -> int:
             ),
             "recent empty min-height mutation 应被拒绝",
         )
+        for selector, declarations in SIDEBAR_SESSION_DECLARATIONS.items():
+            bodies = [body for parsed_selector, body, contexts in parsed if parsed_selector == selector and not contexts]
+            for declaration in declarations:
+                name, value = (part.strip() for part in declaration.split(":", 1))
+                for mutation_value in (None, "0" if value != "0" else "1"):
+                    if mutation_value is None:
+                        mutated_body = ";".join(
+                            item for item in bodies[0].split(";")
+                            if item.strip().split(":", 1)[0].strip().lower() != name
+                        )
+                    else:
+                        declaration_pattern = re.compile(rf"({re.escape(name)}\s*:\s*){re.escape(value)}", re.I)
+                        mutated_body, count = declaration_pattern.subn(lambda match: match.group(1) + mutation_value, bodies[0], count=1)
+                        if count != 1:
+                            raise ValueError(f"无法构造 scoped 声明改值变异：{selector} {name}")
+                    if has_unique_declarations([mutated_body], declarations):
+                        raise ValueError(f"侧栏会话 scoped 声明 mutation 未被拒绝：{selector} {name}")
+                    behaviors += 1
+        for legacy_selector in (".sidebar-session", ".session-select", ".session-title", ".session-state", ".session-approval-badge"):
+            mutated_replica = replica + f"\n{legacy_selector} {{ color: var(--text-main); }}\n"
+            if not LEGACY_SIDEBAR_SESSION.search(mutated_replica):
+                raise ValueError(f"侧栏会话 legacy 回流 mutation 未被拒绝：{legacy_selector}")
+            behaviors += 1
         css_mutations = (
             (f"{RECENTS_SCOPE}, body {{ color: var(--cpui-muted); }}", "逗号越界 selector", "selector 未限定"),
             (f"{RECENTS_SCOPE}-evil {{ color: var(--cpui-muted); }}", "最近页恶意前缀", "selector 未限定"),

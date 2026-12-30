@@ -39,7 +39,7 @@
   --highlight-find-match: rgba(255,214,102,.4); --highlight-find-current-bg: var(--accent-cyan); --highlight-find-current-text: var(--bg-window); --highlight-search-hit: rgba(45,212,191,.42); --highlight-search-match-bg: rgba(255,214,102,.28);
   /* CPUI compatibility tokens: React/CSS aliases for surface, density, and focus semantics. */
   --cpui-background: var(--bg-app); --cpui-foreground: var(--text-main);
-  --cpui-surface: var(--panel-bg); --cpui-muted: var(--text-muted); --cpui-muted-foreground: var(--text-muted);
+  --cpui-surface: var(--panel-bg); --cpui-muted: var(--text-muted); --cpui-subtle: var(--text-faint); --cpui-muted-foreground: var(--text-muted);
   --cpui-modal-surface: var(--bg-sidebar);
   --cpui-border: var(--border-color); --cpui-accent: var(--accent-color);
   --cpui-danger: var(--accent-error); --cpui-success: var(--accent-green);
@@ -71,7 +71,7 @@ html:not(.dark) {
   --shadow-popup: 0 8px 32px #24261f1f, 0 0 0 1px #24261f0f;
   --scrollbar-thumb: #24261f26; --scrollbar-thumb-hover: #24261f45;
   --cpui-background: var(--bg-app); --cpui-foreground: var(--text-main);
-  --cpui-surface: var(--panel-bg); --cpui-muted: var(--text-muted); --cpui-muted-foreground: var(--text-muted);
+  --cpui-surface: var(--panel-bg); --cpui-muted: var(--text-muted); --cpui-subtle: var(--text-faint); --cpui-muted-foreground: var(--text-muted);
   --cpui-modal-surface: var(--bg-sidebar);
   --cpui-border: var(--border-color); --cpui-accent: var(--accent-color);
   --cpui-danger: var(--accent-error); --cpui-success: var(--accent-green);

@@ -96,14 +96,6 @@ html, body, #root {
   overflow: hidden;
 }
 
-.session-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-
 .profile-avatar {
   width: 24px;
   height: 24px;

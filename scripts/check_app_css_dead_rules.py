@@ -56,7 +56,7 @@ REPLICA_OLD_SELECTORS = (
     ".tool-list>div", ".tool-list>div>span", ".tool-list strong",
     ".tool-list p", ".tool-list small",
 )
-RETAINED_SELECTORS = (".profile-avatar", ".session-title")
+RETAINED_SELECTORS = (".profile-avatar",)
 COMPATIBILITY_SELECTORS = frozenset({".session-row", ".zcode-textarea"})
 CSS_SUFFIXES = frozenset({".css", ".tsx", ".ts", ".jsx", ".js"})
 
@@ -127,6 +127,8 @@ def validate_contract(
     for selector in RETAINED_SELECTORS:
         if not rule_present(app_css, selector):
             raise ValueError("指定保留规则缺失：" + selector)
+    if rule_present(app_css, ".session-title"):
+        raise ValueError("app.css 残留已迁移的 session-title 规则")
     for animation in ("fadeIn", "popIn"):
         if f"@keyframes {animation}" not in app_css:
             raise ValueError("共享动画关键帧缺失：" + animation)
@@ -159,6 +161,7 @@ def check(app_css: str, replica_css: str, files: list[tuple[Path, str]], docs: s
     behavior += expect(rejects((app_css.replace("@keyframes fadeIn", "@keyframes removedFadeIn", 1), replica_css, files, docs, manifest)), "动画关键帧 mutation 未被拒绝")
     behavior += expect(rejects((app_css, replica_css, files + [(ROOT / "synthetic.tsx", OLD_SELECTORS[0])], docs, manifest)), "消费者 mutation 未被拒绝")
     behavior += expect(rejects((app_css, replica_css, files + [(ROOT / "synthetic.tsx", REPLICA_OLD_SELECTORS[0])], docs, manifest)), "replica 消费者 mutation 未被拒绝")
+    behavior += expect(rejects((app_css + "\n.session-title { min-width: 0; }\n", replica_css, files, docs, manifest)), "session-title 旧规则回流 mutation 未被拒绝")
     return structures, behavior
 
 
