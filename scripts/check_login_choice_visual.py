@@ -33,14 +33,18 @@ OPTION_FOCUS_DECLARATIONS = {
     "outline": FOCUS_OUTLINE,
     "outline-offset": FOCUS_OFFSET,
 }
-# Legitimate positive-offset focus rules that stay outside the option scroll body.
+# Legitimate positive-offset focus rules outside the option scroll body. Focus
+# geometry on these selectors must stay a positive-offset ring (never hidden and
+# never the fully-inset option variant); other unrelated declarations are allowed.
+POSITIVE_FOCUS_DECLARATIONS = {
+    "outline": FOCUS_OUTLINE,
+    "outline-offset": "var(--cpui-focus-ring-offset)",
+}
 ALLOWED_LOGIN_FOCUS = frozenset((
+    ".login-choice-surface :is(button, input):focus-visible",
     ".login-choice-surface .login-choice-progress:focus",
     ".login-choice-surface .login-choice-description:focus",
 ))
-GENERIC_LOGIN_FOCUS_SELECTORS = (
-    ".login-choice-surface :is(button, input):focus-visible",
-)
 PROTECTED_THEME_TOKEN_SELECTORS = {
     "--cpui-focus-ring-width": (":root",),
     "--cpui-focus-ring-color": (":root",),
@@ -210,8 +214,18 @@ def _rule_scope_text(rule) -> str:
     return " ".join((*rule.contexts, rule.selector))
 
 def _targets_login_option(rule) -> bool:
+    """Return True when a rule lives inside the login surface and carries a focus pseudo-class.
+
+    The option buttons carry ``login-choice-option`` plus state classes
+    (``is-highlighted`` / ``is-advancing``) and are also reachable through
+    descendant selectors, so matching the literal option class alone misses
+    real overrides. Every focus rule scoped to the login surface is therefore
+    inspected; the legitimate positive-offset option/progress/description rules
+    are validated separately by their exact declaration set.
+    """
     cleaned = unescape_css(_rule_scope_text(rule))
-    return selector_mentions_class(cleaned, "login-choice-option", include_functional=True)
+    return selector_mentions_class(cleaned, "login-choice-surface", include_functional=True) and \
+        bool(re.search(r":focus(?:-visible)?(?:\b|[:\(])", cleaned))
 
 GLOBAL_LOGIN_ANCESTOR_CLASSES = frozenset(("dark",))
 GLOBAL_LOGIN_ATTRIBUTES = frozenset((
@@ -272,12 +286,41 @@ def _focus_errors(style: str, style_documents: dict[str, str]) -> list[str]:
         if pairs is None or dict(pairs) != OPTION_FOCUS_DECLARATIONS or len(pairs) != len(OPTION_FOCUS_DECLARATIONS):
             problems.append(f"{OPTION_FOCUS_SELECTOR} 焦点声明集合失配")
 
+    def _positive_ring_problems(body: str) -> list[str]:
+        pairs = _declaration_pairs(body)
+        if pairs is None:
+            return ["声明格式无效或重复"]
+        mapping = dict(pairs)
+        if "all" in mapping:
+            return ["all"]
+        problems: list[str] = []
+        for name, value in pairs:
+            if name == "outline":
+                if value != FOCUS_OUTLINE:
+                    problems.append("outline 必须为 CPUI 焦点环")
+            elif name.startswith("outline") and name != "outline-offset":
+                problems.append(name)
+            elif name == "outline-offset" and value != POSITIVE_FOCUS_DECLARATIONS["outline-offset"]:
+                problems.append("outline-offset 必须为正向 CPUI 偏移")
+        # When the outline family is present it must carry the shorthand ring;
+        # a lone longhand or a hidden ring is rejected. Unrelated declarations
+        # (border-radius, etc.) are left untouched.
+        has_ring = "outline" in mapping or "outline-offset" in mapping \
+            or "outline-style" in mapping or "outline-width" in mapping \
+            or "outline-color" in mapping
+        if has_ring and "outline" not in mapping:
+            problems.append("outline 简写缺失")
+        return sorted(set(problems))
+
     for rule in rules:
         if not rule.contexts:
             selector = _normalized_selector(rule.selector)
-            if selector == OPTION_FOCUS_SELECTOR or selector in ALLOWED_LOGIN_FOCUS:
+            if selector == OPTION_FOCUS_SELECTOR:
                 continue
-            if selector in GENERIC_LOGIN_FOCUS_SELECTORS:
+            if selector in ALLOWED_LOGIN_FOCUS:
+                bad = _positive_ring_problems(rule.body)
+                if bad:
+                    problems.append(f"login-choice.css: {_rule_scope_text(rule)} 焦点几何失配：" + "、".join(bad))
                 continue
         if not _targets_login_option(rule):
             if not _generic_login_override(rule):
@@ -400,6 +443,24 @@ def _check_behaviors(component: str, style: str, legacy: str) -> int:
          "登录关键帧不得隐藏焦点", "不得声明 outline"),
         (style + "\n@property --cpui-focus-ring-width { syntax: \"<length>\"; inherits: false; initial-value: 0px; }",
          "登录样式不得注册焦点令牌", "不得注册焦点依赖令牌"),
+        (style + "\n.login-choice-surface .is-highlighted:focus-visible { outline: none; }",
+         "登录状态类焦点规则不得隐藏焦点环", "不得声明 outline"),
+        (style + "\n.login-choice-surface .login-choice-options button:focus-visible { outline: none; }",
+         "登录选项后代按钮焦点规则不得隐藏焦点环", "不得声明 outline"),
+        (style.replace(
+            ".login-choice-surface :is(button, input):focus-visible,\n"
+            ".login-choice-surface .login-choice-progress:focus,\n"
+            ".login-choice-surface .login-choice-description:focus {\n"
+            "  outline: " + FOCUS_OUTLINE + ";\n"
+            "  outline-offset: var(--cpui-focus-ring-offset);\n"
+            "}",
+            ".login-choice-surface :is(button, input):focus-visible,\n"
+            ".login-choice-surface .login-choice-progress:focus,\n"
+            ".login-choice-surface .login-choice-description:focus {\n"
+            "  outline: none;\n"
+            "}",
+            1),
+         "登录通用焦点规则不得改为隐藏焦点环", "焦点几何失配"),
     )
     for mutation, label, expected in focus_rejections:
         count += _expect(mutation != style, f"登录焦点 mutation 未改变输入：{label}")
