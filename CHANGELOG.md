@@ -1,3 +1,7 @@
+## 0.2.0-rc.1689 - 2026-12-30
+
+- 收敛 AppShell 侧栏连锁重算（[Issue #5063](https://github.com/can4hou6joeng4/boss-harness/issues/5063)、[PR #5118](https://github.com/can4hou6joeng4/boss-harness/pull/5118)）：`AppShell` 每次渲染都重建 `baseFolders`、`sessions`、`allFolders` 等派生数组，侧栏与会话区随之连锁重算。用 `useMemo` 按依赖缓存：`baseFolders` 依赖 `[props.folders, groups]`、`sessions` 依赖 `[baseFolders]`、`allFolders` 依赖 `[baseFolders, sessions, projectAliases, threadGroups, aliases]`；`archivedVisibleCount` 与 `currentProject` 行为不变。验证：`npm run typecheck`、`npm run build` 与 `python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 471 个检查脚本通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1688 - 2026-12-30
 
 - 升级桌面构建与测试依赖（取代 Dependabot PR [#5005](https://github.com/can4hou6joeng4/boss-harness/pull/5005)、[#5504](https://github.com/can4hou6joeng4/boss-harness/pull/5504)、[#5505](https://github.com/can4hou6joeng4/boss-harness/pull/5505)）：`jsdom` `^27.4.0 → ^31.3.0`（根 devDependency）、`vite` `8.4.2 → 8.4.6`（桌面 devDependency 并同步根 `overrides.vite`）、`@vitejs/plugin-react` `6.3.1 → 6.4.0`（桌面 devDependency），`package-lock.json` 随依赖重新生成。原 #5504 只改桌面固定版本、未同步根 `overrides.vite`，其 CI 因 npm EUSAGE 失败；本候选按预验证方案一并重做。验证：`npm ci`、`npm run typecheck`、`npm run build` 与 `python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 471 个检查脚本通过。候选号不代表已发布。
