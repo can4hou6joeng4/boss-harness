@@ -15,6 +15,14 @@ class CssRule:
     body: str
 
 
+@dataclass(frozen=True)
+class CssAtRule:
+    contexts: tuple[str, ...]
+    name: str
+    prelude: str
+    body: str
+
+
 def strip_comments(css: str) -> str:
     result: list[str] = []
     index = 0
@@ -132,6 +140,10 @@ DECLARATION_AT_RULES = frozenset((
     "@color-profile",
 ))
 AT_RULE_NAME = re.compile(r"@[a-zA-Z-]+")
+PROPERTY_REGISTRATION = re.compile(
+    r"@property\s+(--[^\s{]+)",
+    re.IGNORECASE,
+)
 
 
 def _next_delimiter(text: str, start: int, end: int) -> tuple[int, str]:
@@ -178,9 +190,24 @@ def _has_unquoted_brace(text: str) -> bool:
     return False
 
 
-def parse_rules(css: str) -> list[CssRule]:
+def _braced_declarations_are_custom(body: str) -> bool:
+    declarations = split_css_declarations(body)
+    if not declarations:
+        return False
+    for declaration in declarations:
+        name, separator, value = declaration.partition(":")
+        if not separator:
+            return False
+        normalized = unescape_css(name).strip()
+        if ("{" in value or "}" in value) and not normalized.startswith("--"):
+            return False
+    return True
+
+
+def _parse_document(css: str) -> tuple[list[CssRule], list[CssAtRule]]:
     text = strip_comments(css)
     rules: list[CssRule] = []
+    at_rules: list[CssAtRule] = []
 
     def walk(start: int, end: int, contexts: tuple[str, ...]) -> None:
         cursor = start
@@ -201,33 +228,160 @@ def parse_rules(css: str) -> list[CssRule]:
                 raise ValueError("CSS 花括号不完整")
             body = text[opening + 1:closing]
             if prelude.startswith("@"):
-                match = AT_RULE_NAME.match(prelude)
-                name = match.group(0).lower() if match else prelude.split(None, 1)[0].lower()
+                decoded_prelude = unescape_css(prelude)
+                match = AT_RULE_NAME.match(decoded_prelude)
+                name = (
+                    match.group(0).lower()
+                    if match
+                    else decoded_prelude.split(None, 1)[0].lower()
+                )
+                at_rules.append(CssAtRule(contexts, name, prelude, body))
                 if name == "@keyframes" or name.endswith("keyframes") or name in DECLARATION_AT_RULES:
                     cursor = closing + 1
                     continue
                 normalized = re.sub(r"\s+", " ", prelude)
                 walk(opening + 1, closing, contexts + (normalized,))
             elif _has_unquoted_brace(body):
-                raise ValueError("发现未解析的嵌套样式块")
+                if not _braced_declarations_are_custom(body):
+                    raise ValueError("发现未解析的嵌套样式块")
+                for selector in split_selector_list(prelude):
+                    rules.append(CssRule(contexts, selector, body))
             else:
                 for selector in split_selector_list(prelude):
                     rules.append(CssRule(contexts, selector, body))
             cursor = closing + 1
 
     walk(0, len(text), ())
-    return rules
+    return rules, at_rules
+
+
+def parse_rules(css: str) -> list[CssRule]:
+    return _parse_document(css)[0]
+
+
+def parse_at_rules(css: str) -> list[CssAtRule]:
+    return _parse_document(css)[1]
+
+
+def split_css_declarations(body: str) -> list[str]:
+    parts: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    quote = ""
+    escaped = False
+    for char in body:
+        if escaped:
+            buffer.append(char)
+            escaped = False
+            continue
+        if char == "\\":
+            buffer.append(char)
+            escaped = True
+            continue
+        if quote:
+            buffer.append(char)
+            if char == quote:
+                quote = ""
+            continue
+        if char in "'\"":
+            quote = char
+            buffer.append(char)
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth = max(0, depth - 1)
+        if char == ";" and depth == 0:
+            declaration = "".join(buffer).strip()
+            if declaration:
+                parts.append(declaration)
+            buffer = []
+            continue
+        buffer.append(char)
+    declaration = "".join(buffer).strip()
+    if declaration:
+        parts.append(declaration)
+    return parts
 
 
 def declaration_names(body: str) -> set[str]:
     names: set[str] = set()
-    for declaration in body.split(";"):
+    for declaration in split_css_declarations(body):
         if ":" not in declaration:
             continue
-        name = declaration.split(":", 1)[0].strip().lower()
+        name = unescape_css(declaration.split(":", 1)[0]).strip()
+        if not name.startswith("--"):
+            name = name.lower()
         if name:
             names.add(name)
     return names
+
+
+def protected_theme_token_problems(
+    style_documents: dict[str, str],
+    *,
+    token_filename: str,
+    allowed_selectors: dict[str, tuple[str, ...]],
+) -> list[str]:
+    allowed = {
+        (token, token_filename, selector, ()): 1
+        for token, selectors in allowed_selectors.items()
+        for selector in selectors
+    }
+    protected = tuple(allowed_selectors)
+    protected_set = set(protected)
+    actual: dict[tuple[str, str, str, tuple[str, ...]], int] = {}
+    problems: list[str] = []
+    for filename, css in style_documents.items():
+        try:
+            rules, at_rules = _parse_document(css)
+        except ValueError as error:
+            problems.append(f"{filename}: {error}")
+            continue
+        for at_rule in at_rules:
+            if at_rule.name != "@property":
+                continue
+            match = PROPERTY_REGISTRATION.match(unescape_css(at_rule.prelude))
+            if match is None:
+                continue
+            token = match.group(1)
+            if token in protected_set:
+                problems.append(f"{filename}: 不得注册焦点依赖令牌 {token}")
+        for rule in rules:
+            names: list[str] = []
+            valid = True
+            for declaration in split_css_declarations(rule.body):
+                name, separator, _ = declaration.partition(":")
+                normalized = unescape_css(name).strip()
+                if not normalized.startswith("--"):
+                    normalized = normalized.lower()
+                if not separator or not normalized:
+                    problems.append(
+                        f"{filename}: {rule.selector} 声明格式无效"
+                    )
+                    valid = False
+                    break
+                names.append(normalized)
+            if not valid:
+                continue
+            for token in protected:
+                count = names.count(token)
+                if not count:
+                    continue
+                key = (token, filename, rule.selector, rule.contexts)
+                actual[key] = actual.get(key, 0) + count
+                if key not in allowed:
+                    problems.append(
+                        f"{filename}: {' '.join((*rule.contexts, rule.selector))} "
+                        f"不得重定义 {token}"
+                    )
+    for key, expected in allowed.items():
+        if actual.get(key, 0) != expected:
+            token, filename, selector, _ = key
+            problems.append(
+                f"{filename}: {selector} 的 {token} 定义数量应为 {expected}"
+            )
+    return problems
 
 
 PROPERTY_FAMILY_ALIASES = {
@@ -253,6 +407,7 @@ def property_family_matches(
 
 
 def unescape_css(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
     result: list[str] = []
     index = 0
     while index < len(text):
@@ -271,7 +426,7 @@ def unescape_css(text: str) -> str:
         if match:
             code = int(match.group(0), 16)
             index += len(match.group(0))
-            if index < len(text) and text[index].isspace():
+            if index < len(text) and text[index] in " \t\n":
                 index += 1
             result.append(chr(code) if 0 < code <= 0x10FFFF else "\uFFFD")
         else:
@@ -308,7 +463,7 @@ def _mask_function(selector: str, name: str, keep: bool) -> str:
                 depth -= 1
             cursor += 1
         inner = selector[match.end():cursor - 1]
-        replacement = inner if keep else " "
+        replacement = inner if keep else ""
         selector = selector[:start] + replacement + selector[cursor:]
 
 
@@ -320,7 +475,10 @@ def _strip_non_subject_functions(selector: str) -> str:
 
 CLASS_TOKEN = re.compile(r"\.(-?[_a-zA-Z][\w-]*)")
 CLASS_ATTR = re.compile(
-    r"\[\s*class\s*(~=|\^=|\$=|\*=|=)\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\]\"']+))\s*(?:[iIsS]\s*)?\]",
+    r"\[\s*(?:(?:\*|-?[_a-zA-Z][\w-]*)?\|)?class\s*"
+    r"(~=|\|=|\^=|\$=|\*=|=)\s*"
+    r"(?:\"([^\"]*)\"|'([^']*)'|([^\s\]\"']+))"
+    r"\s*(?:([iIsS])\s*)?\]",
     re.I,
 )
 
@@ -334,19 +492,34 @@ def class_tokens(selector: str, *, strip_has: bool = True) -> set[str]:
     return {match.group(1) for match in CLASS_TOKEN.finditer(cleaned)}
 
 
-def class_attribute_selectors(selector: str) -> list[tuple[str, str]]:
+def class_attribute_selectors(selector: str) -> list[tuple[str, str, bool]]:
     cleaned = unescape_css(selector)
-    result: list[tuple[str, str]] = []
+    result: list[tuple[str, str, bool]] = []
     for match in CLASS_ATTR.finditer(cleaned):
-        value = next(group for group in match.groups()[1:] if group is not None)
-        result.append((match.group(1), value.strip()))
+        value = next(group for group in match.groups()[1:4] if group is not None)
+        flag_group = match.group(5)
+        result.append((
+            match.group(1),
+            value.strip(),
+            (flag_group or "").lower() == "i",
+        ))
     return result
 
 
-def _attribute_matches(operator: str, value: str, token: str) -> bool:
+def _attribute_matches(
+    operator: str,
+    value: str,
+    token: str,
+    case_insensitive: bool = False,
+) -> bool:
     if not value:
         return False
+    if case_insensitive:
+        value = value.lower()
+        token = token.lower()
     if operator in {"=", "~="}:
+        if operator == "=":
+            return token == value
         return token in value.split()
     if operator == "^=":
         return token.startswith(value)
@@ -354,6 +527,8 @@ def _attribute_matches(operator: str, value: str, token: str) -> bool:
         return token.endswith(value)
     if operator == "*=":
         return value in token
+    if operator == "|=":
+        return token == value or token.startswith(value + "-")
     return False
 
 
@@ -361,8 +536,8 @@ def selector_mentions_class(selector: str, token: str, *, include_functional: bo
     cleaned = unescape_css(selector)
     if token in class_tokens(cleaned, strip_has=not include_functional):
         return True
-    return any(_attribute_matches(operator, value, token)
-               for operator, value in class_attribute_selectors(cleaned))
+    return any(_attribute_matches(operator, value, token, insensitive)
+               for operator, value, insensitive in class_attribute_selectors(cleaned))
 
 
 def _last_compound(selector: str) -> str:
@@ -404,8 +579,14 @@ def selector_subject_has_class(selector: str, token: str) -> bool:
     subject = _last_compound(cleaned)
     if token in class_tokens(subject):
         return True
-    return any(_attribute_matches(operator, value, token)
-               for operator, value in class_attribute_selectors(subject))
+    return any(_attribute_matches(operator, value, token, insensitive)
+               for operator, value, insensitive in class_attribute_selectors(subject))
+
+
+def selector_subject(selector: str) -> str:
+    cleaned = unescape_css(selector)
+    cleaned = _strip_non_subject_functions(cleaned)
+    return _last_compound(cleaned)
 
 
 def legacy_declarations(

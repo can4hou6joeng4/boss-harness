@@ -14,6 +14,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from legacy_cascade import (
+    parse_rules,
+    split_css_declarations,
+    strip_comments as strip_css_comments,
+    unescape_css,
+)
+
 
 HEX_COLOR = re.compile(
     r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z"
@@ -31,7 +38,7 @@ class Color:
 
 
 def strip_comments(css: str) -> str:
-    return re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    return strip_css_comments(css)
 
 
 def rule_bodies(css: str, selector: str) -> list[str]:
@@ -56,10 +63,16 @@ def rule_blocks(css: str) -> list[tuple[str, str]]:
 
 def declarations(body: str) -> dict[str, str]:
     values: dict[str, str] = {}
-    for match in re.finditer(
-        r"(?:^|;)\s*([a-zA-Z0-9-]+)\s*:\s*([^;]+)", strip_comments(body)
-    ):
-        values[match.group(1).lower()] = match.group(2).strip()
+    for declaration in split_css_declarations(strip_comments(body)):
+        name, separator, value = declaration.partition(":")
+        if not separator:
+            continue
+        normalized = unescape_css(name).strip()
+        if not normalized:
+            continue
+        if not normalized.startswith("--"):
+            normalized = normalized.lower()
+        values[normalized] = value.strip()
     return values
 
 
@@ -72,14 +85,33 @@ def _custom_properties(body: str) -> dict[str, str]:
 
 
 def theme_variables(tokens_css: str) -> dict[str, dict[str, str]]:
-    root_body = rule_body(tokens_css, ":root")
-    light_body = rule_body(tokens_css, "html:not(.dark)")
-    if root_body is None:
+    rules = parse_rules(tokens_css)
+    root_rules = [
+        rule
+        for rule in rules
+        if not rule.contexts
+        and unescape_css(rule.selector).strip().lower() == ":root"
+    ]
+    light_rules = [
+        rule
+        for rule in rules
+        if not rule.contexts
+        and unescape_css(rule.selector).strip().lower()
+        == "html:not(.dark)"
+    ]
+    if not root_rules:
         raise ValueError("tokens.css 缺少 :root 主题令牌")
-    if light_body is None:
+    if not light_rules:
         raise ValueError("tokens.css 缺少 html:not(.dark) 浅色主题令牌")
-    dark = _custom_properties(root_body)
-    light = {**dark, **_custom_properties(light_body)}
+
+    def merged(bodies: list[str]) -> dict[str, str]:
+        variables: dict[str, str] = {}
+        for body in bodies:
+            variables.update(_custom_properties(body))
+        return variables
+
+    dark = merged([rule.body for rule in root_rules])
+    light = {**dark, **merged([rule.body for rule in light_rules])}
     return {"dark": dark, "light": light}
 
 

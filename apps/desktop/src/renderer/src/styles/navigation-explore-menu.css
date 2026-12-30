@@ -63,11 +63,6 @@
   color: var(--cpui-foreground);
 }
 
-.rail-explore-menu-surface .explore-menu-row > button:focus-visible {
-  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
-}
-
 .rail-explore-menu-surface .explore-menu-row .explore-pin {
   flex: none;
   margin-right: var(--cpui-space-1);

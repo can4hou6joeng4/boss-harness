@@ -42,7 +42,6 @@
 
 .composer-cpui-menu > button:hover { background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent); }
 .composer-cpui-menu > button:focus-visible { background: color-mix(in srgb, var(--cpui-foreground) 7%, transparent); }
-.composer-cpui-menu > button:focus-visible { outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color); outline-offset: var(--cpui-focus-ring-offset); }
 .composer-cpui-menu > button:disabled { opacity: .48; cursor: default; }
 .composer-cpui-menu > button:disabled:hover { background: transparent; }
 .composer-cpui-menu > button > svg { flex: 0 0 auto; }

@@ -22,11 +22,6 @@
   color: var(--cpui-foreground);
 }
 
-.ui-popover.profile-menu.profile-menu-surface[data-popover] > button:focus-visible {
-  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: calc(var(--cpui-focus-ring-offset) * -1);
-}
-
 .ui-popover.profile-menu.profile-menu-surface[data-popover] > button:disabled {
   opacity: .4;
   cursor: default;

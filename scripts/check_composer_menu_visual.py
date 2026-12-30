@@ -55,7 +55,7 @@ ALLOWED_SELECTORS = frozenset(
 )
 TOKENS = (
     "--cpui-surface", "--cpui-border", "--cpui-foreground", "--cpui-muted",
-    "--cpui-focus-ring-width", "--cpui-focus-ring-color", "--cpui-focus-ring-offset",
+    "--cpui-focus-ring-color",
     "--cpui-space-1", "--cpui-space-2", "--cpui-space-3", "--cpui-space-5",
     "--cpui-motion-fast", "--radius-md",
 )

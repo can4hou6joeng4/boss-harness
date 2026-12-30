@@ -51,9 +51,6 @@ REQUIRED_TOKENS = (
     "--cpui-space-4",
     "--cpui-space-5",
     "--cpui-control-height-md",
-    "--cpui-focus-ring-width",
-    "--cpui-focus-ring-color",
-    "--cpui-focus-ring-offset",
     "--cpui-motion-fast",
 )
 FORBIDDEN_STYLE = (
@@ -519,7 +516,7 @@ def check_structure(component: str, profile: str, style: str) -> int:
             "个人菜单连接状态或使用说明入口缺失",
         ),
         (not LEGACY_STYLE.exists(), "navigation-menus.css 应已退役"),
-        (len(rules) == 18, "个人菜单样式规则数量不符"),
+        (len(rules) == 17, "个人菜单样式规则数量不符"),
         (
             {selector for _, selectors, _, _ in rules for selector in selectors} == ALLOWED_SELECTORS,
             "个人菜单 selector 集合与白名单不一致",
@@ -547,13 +544,9 @@ def check_structure(component: str, profile: str, style: str) -> int:
             "个人菜单头像 CPUI 样式契约缺失",
         ),
         (
-            any(
-                "outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);"
-                in body
-                and "outline-offset: calc(var(--cpui-focus-ring-offset) * -1);" in body
-                for body in focus_bodies
-            ),
-            "个人菜单焦点环令牌契约缺失",
+            focus_bodies
+            and all("outline" not in body for body in focus_bodies),
+            "个人菜单不得复制共享 Popover 焦点几何",
         ),
         (
             "color: var(--cpui-success);" in base_bodies[checked_rule][0],
