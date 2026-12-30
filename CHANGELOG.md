@@ -1,3 +1,7 @@
+## 0.2.0-rc.1673 - 2026-12-30
+
+- 收口队列面板滚动边界的焦点环（[Issue #5530](https://github.com/can4hou6joeng4/boss-harness/issues/5530)）：`.turn-queue` 是 `overflow-y: auto` 滚动容器，标题、条目、批量操作与展开按钮的焦点环统一改用按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，避免 `3px` 焦点环与正向偏移在 4px / 2px 边界被裁切；不改 `QueuePanel.tsx`、焦点恢复、ARIA、队列状态、布局 padding 或外部接口。`check_queue_panel_visual.py` 复用共享 `legacy_cascade.py`，精确锁定四组焦点 selector 与声明集合，拒绝重复规则、longhand、`all`、焦点令牌重定义、`@property`、`@scope`、转义选择器、高特异性非焦点回流、关键帧隐藏与跨样式表覆盖，并保留字符串分号、自定义属性块值、相似 class 与非队列作用域的负向样本。相关守卫为 `17/59`。候选号不代表已发布。
+
 ## 0.2.0-rc.1672 - 2026-12-30
 
 - 收口共享 Popover 菜单焦点级联（[Issue #5528](https://github.com/can4hou6joeng4/boss-harness/issues/5528)）：为 `role="menu"` 空菜单回退和 `role^="menuitem"` 菜单项恢复 CPUI 焦点环，焦点色对 `--cpui-surface` 的深浅主题离线对比度均达到 3:1；按焦点环宽度使用完全内缩的负向 `outline-offset`，避免 `overflow: auto` 在滚动边缘裁切，并保留原有焦点背景、禁用态、ARIA、方向键 / Home / End / Escape / Tab / IME、portal 定位和焦点恢复行为。Composer、Profile、Summary、Navigation context / explore 只保留背景或文字差异，删除重复焦点几何，由共享 Popover 规则独占；`check_popover_visual.py` 改为扫描全部样式表，拒绝消费者及 `app.css` / `replica.css` 中的 `outline` / `outline-*`、`all` 或焦点令牌覆盖，并覆盖非焦点高特异性基础规则、命名空间与转义属性、大小写 longhand、`@scope`、关键帧、`!important`、转义 `@property`、受保护令牌与后置主题重定义；共享 `legacy_cascade.py` 与 `style_contrast.py` 改为引号、花括号、CSS 转义与 CRLF 感知的解析。`check_focus_visibility.py` 同时拒绝无效的零宽、透明或同色焦点替代，按登记 fallback selector 的源码顺序合成最终焦点状态并跟踪 border / outline 简写与长属性，扫描全部样式表中的设置输入 / 面板背景以及设置 / Composer 跨文件覆盖；Popover 守卫改为字符串 / 模板 / 正则感知的 TypeScript 注释剥离，并对重复声明、任意单位零宽、函数透明、高特异性通用焦点几何 / 颜色改写和 keyframe 声明 fail closed。相关守卫分别为 `18/112` 与 `77/80`。候选号不代表已发布。

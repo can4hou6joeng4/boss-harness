@@ -87,7 +87,7 @@
 [data-queue-panel-surface="queue"] .turn-queue li > button:focus-visible,
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch button:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
 }
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-heading > button:disabled,
@@ -228,7 +228,7 @@
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-expand:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
 }
 
 [data-queue-panel-surface="queue"] .turn-queue .turn-queue-batch {

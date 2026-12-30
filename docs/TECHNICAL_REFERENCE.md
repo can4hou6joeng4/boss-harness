@@ -1814,7 +1814,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_queue_panel_visual.py`
 
-`scripts/check_queue_panel_visual.py` 核对 QueuePanel 实时 section 的 CPUI scoped 视觉作用域：保留原 `<section className="turn-queue" aria-label="任务队列">` 与 live-region 结构，使用 `data-queue-panel-surface="queue"` marker；样式限定该 marker 下的实时队列区域，排除输入对话框和通用弹层。保留 pending / visible / total / truncated 计数、折叠与展开、刷新和 stale / error 状态、单项 / 批量操作、data selectors 与焦点恢复契约。守卫使用 CPUI token、640px 窄窗和 reduced-motion，拒绝越界 selector/media、嵌套 CSS、CSS 转义、标准命名颜色、硬编码颜色、旧主题变量、外部资源、`!important`、无效动效与新增 runtime；同时扫描 `app.css` / `replica.css`，阻止 QueuePanel 旧级联回流并保留 QueueInputDialog 专属样式边界。共 16 项结构、41 项行为。
+`scripts/check_queue_panel_visual.py` 核对 QueuePanel 实时 section 的 CPUI scoped 视觉作用域：保留原 `<section className="turn-queue" aria-label="任务队列">` 与 live-region 结构，使用 `data-queue-panel-surface="queue"` marker；样式限定该 marker 下的实时队列区域，排除输入对话框和通用弹层。保留 pending / visible / total / truncated 计数、折叠与展开、刷新和 stale / error 状态、单项 / 批量操作、data selectors 与焦点恢复契约。四组按钮 `:focus-visible` 必须唯一使用 CPUI 焦点环宽度、主题色和 `calc(var(--cpui-focus-ring-width) * -1)` 完全内缩偏移，避免滚动边界裁切；共享解析器精确锁定 selector 与声明集合，并拒绝重复规则、longhand、`all`、焦点令牌重定义、`@property`、`@scope`、转义选择器、高特异性非焦点回流、关键帧隐藏、跨样式表覆盖与可能命中全局元素的 `[class]` / `.dark` / ID 高特异性规则。守卫使用 CPUI token、640px 窄窗和 reduced-motion，拒绝越界 selector/media、嵌套 CSS、CSS 转义、标准命名颜色、硬编码颜色、旧主题变量、外部资源、`!important`、无效动效与新增 runtime；同时扫描 `app.css` / `replica.css`，阻止 QueuePanel 旧级联回流并保留 QueueInputDialog 专属样式边界，并以字符串分号、自定义属性块值、相似 class 与非队列作用域作为安全样本。共 17 项结构、59 项行为。
 
 ### `check_queue_dialogs_visual.py`
 
