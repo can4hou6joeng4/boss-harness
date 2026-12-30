@@ -178,7 +178,7 @@
 }
 .diff-review-surface .diff-file-list button:focus-visible {
   outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
-  outline-offset: var(--cpui-focus-ring-offset);
+  outline-offset: calc(var(--cpui-focus-ring-width) * -1);
 }
 .diff-review-surface .diff-file-list button > svg {
   color: var(--cpui-muted);

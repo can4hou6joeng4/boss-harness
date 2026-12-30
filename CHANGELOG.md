@@ -1,3 +1,7 @@
+## 0.2.0-rc.1676 - 2026-12-30
+
+- 收口 Diff 文件列表焦点环的滚动裁切（[Issue #5536](https://github.com/can4hou6joeng4/boss-harness/issues/5536)）：变更审阅弹窗 `.diff-file-list` 是 `overflow-y: auto` 滚动容器，文件列表按钮继承通用 `:is(button, input):focus-visible` 的 `3px` 焦点环加正向偏移，在列表滚动边界会被裁切；改为按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，不改 `UnifiedDiffModal.tsx` 的焦点管理、`aria-pressed`、统一 / 并排切换、复制、IPC 或重置确认行为。`check_diff_review_visual.py` 改为复用共享 `legacy_cascade.py` 解析，精确锁定文件列表焦点 selector 与内嵌焦点声明集合，登记标题关闭、模式分段、路径复制与页脚按钮的 `border-color` 焦点白名单，`--cpui-focus-ring-width` / `--cpui-focus-ring-color` 锁定为 `:root` 主题令牌；拒绝重复规则、`outline-*` longhand、`all` 重置、`@property`、`@scope`、转义 selector、keyframe、跨样式表注入、高特异性回流、状态类 / 后代 / 通用焦点规则的 fail-open 覆盖与正偏移焦点回流，并保留字符串分号、自定义属性块值、相似 class 与非变更审阅作用域的负向样本。相关守卫为 `141/54`。候选号不代表已发布。
+
 ## 0.2.0-rc.1675 - 2026-12-30
 
 - 收口登录方式选项滚动边界的焦点环（[Issue #5534](https://github.com/can4hou6joeng4/boss-harness/issues/5534)）：`.login-choice-surface .login-request-body` 是 `overflow-y: auto` 滚动容器、顶部内边距仅 `4px`，登录方式选项继承通用 `:is(button, input):focus-visible` 的 `3px` 焦点环加正向偏移，在滚动边界会被裁切；为 `.login-choice-option:focus-visible` 增加按 `--cpui-focus-ring-width` 完全内缩的负向 `outline-offset`，不改通用焦点规则、`LoginChoice.tsx` 的焦点恢复 / roving tabindex / ARIA / 登录回调 / 布局 padding / `max-height`。`check_login_choice_visual.py` 复用共享 `legacy_cascade.py`，精确锁定选项焦点 selector 与声明集合，拒绝重复规则、`outline-*` longhand、`all` 重置、焦点令牌重定义、`@property`、`@scope`、转义选择器、keyframe、跨样式表与高特异性回流，并保留字符串分号、自定义属性块值、相似 class 与非登录作用域的负向样本，同时覆盖状态类 / 后代按钮 / 通用焦点规则隐藏等 fail-open 反向核对。相关守卫为 `24/65`。候选号不代表已发布。
