@@ -1,3 +1,7 @@
+## 0.2.0-rc.1686 - 2026-12-30
+
+- 新增模型可见面防漂移守卫（[Issue #5558](https://github.com/can4hou6joeng4/boss-harness/issues/5558)）：`tools/recruitment.py` 的 `SYSTEM_INSTRUCTIONS` 是手写中文提示，新增 / 删除 / 改名业务工具时若漏改它，模型会被导向不存在的工具或看不到已登记工具。新增 `scripts/check_model_surface.py`，用标准库 AST 解析 `tools/boss_cli.py` 的 `TOOLS` 元组真源，与提示文本里 `boss_` 形态工具名集合双向比对：提示未枚举任何已登记工具、或枚举了 `TOOLS` 之外的工具名都失败，并锁定 `boss_hr_greet` 与 `boss_hr_resume` 两个审批工具在提示中出现且带「需明确批准」措辞。与 `check_harness_tools.py` 分工互补：后者锁定工具允许清单与写工具集合的静态边界，本脚本专门锁定提示文本与允许清单的一致性。已登记 `scripts/check_manifest.txt` 与技术参考说明小节；行为侧以漏枚举、多枚举、删审批措辞三类变异对照。验证：`python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 470 个检查脚本通过，`npm run typecheck` 与 `npm run build` 通过。候选号不代表已发布。
+
 ## 0.2.0-rc.1685 - 2026-12-30
 
 - 修正文档中写死的 Electron 版本口径（[Issue #5555](https://github.com/can4hou6joeng4/boss-harness/issues/5555)）：`CONTRIBUTING.md` 两处与 `SETUP.md` 一处声称「当前为 Electron 45.7.0」，与同候选 `apps/desktop/package.json` 和 `package-lock.json` 锁定的 `45.8.2` 不一致；`SETUP.md` 引用 `CONTRIBUTING.md` 口径使错误扩散，用户按文档核对 `npx electron --version` 会误判安装失败。现在三处均改为「以锁文件为准、不写死具体版本号」的口径，与既有「以桌面包配置与锁文件为准」约定一致，后续升级不再需要同步文档版本号；不改动任何安装、重试与停止条件。

@@ -20,6 +20,7 @@ Verify host connection boundaries  scripts/check_host_connection.py
 Verify workflow security settings  scripts/check_workflows.py
 Verify harness tool allowlist  scripts/check_harness_tools.py
 Verify tool bundle boundaries  scripts/check_tool_bundle.py
+Verify model surface allowlist  scripts/check_model_surface.py
 Verify per-tool cooperation deadline  scripts/check_tool_deadline.py
 Verify process io  scripts/check_process_io.py
 Verify session export privacy  scripts/check_export_privacy.py
