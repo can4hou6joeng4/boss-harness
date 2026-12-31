@@ -954,7 +954,13 @@ class ApplicationService:
             return has_anthropic_credential(os.environ)
         return True
 
+    def reload_model_catalog(self) -> ModelCatalog:
+        """按当前环境变量重建不可变模型容量目录，供目录刷新类入口调用。"""
+        self.model_catalog = ModelCatalog.from_environment()
+        return self.model_catalog
+
     def on_model_list(self, params: dict | None) -> dict:
+        self.reload_model_catalog()
         models = []
         for provider, config in self._model_configs.items():
             model = config.model

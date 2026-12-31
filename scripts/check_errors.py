@@ -39,6 +39,8 @@ from boss_harness.models.errors import (  # noqa: E402
     _transport_diagnostics,
     _valid_source,
     anthropic_error_info,
+    error_category,
+    failure_message,
     openai_error_info,
     transport_diagnostic,
 )
@@ -688,6 +690,91 @@ def _error_pipeline_checks() -> int:
     return checked
 
 
+FAILURE_FRAGMENTS = (
+    '"quota": "模型配额已用尽，请检查账单或更换模型",',
+    '"rate_limit": "模型请求被限流，稍后自动重试",',
+    '"transient": "模型服务暂时不可用，稍后自动重试",',
+    '"auth": "模型服务认证失败，请检查凭据或权限",',
+    '"overflow": "模型上下文窗口已超出",',
+    'def error_category(info: ModelErrorInfo | None) -> str | None:',
+    'def failure_message(info: ModelErrorInfo | None, *, fallback: str = "模型请求失败") -> str:',
+)
+
+
+def _failure_message_checks() -> int:
+    checked = 0
+    checked += _expect_value(
+        error_category(ModelErrorInfo(provider="anthropic", source="http_error",
+                                      provider_code="insufficient_quota",
+                                      status_code=429, retryable=True)),
+        "quota", "配额分类优先于限流与重试",
+    )
+    checked += _expect_value(
+        error_category(ModelErrorInfo(provider="anthropic", source="http_error",
+                                      provider_code="rate_limit_error",
+                                      status_code=500, retryable=True)),
+        "rate_limit", "显式限流分类优先于瞬时",
+    )
+    checked += _expect_value(
+        error_category(ModelErrorInfo(provider="openai", source="http_error",
+                                      status_code=429, retryable=None)),
+        "rate_limit", "429 分类保持限流",
+    )
+    checked += _expect_value(
+        error_category(ModelErrorInfo(provider="openai", source="http_error",
+                                      status_code=500, retryable=True)),
+        "transient", "可重试瞬时分类",
+    )
+    checked += _expect_value(
+        error_category(ModelErrorInfo(provider="openai", source="http_error",
+                                      status_code=401, retryable=False)),
+        "auth", "认证分类",
+    )
+    checked += _expect_value(
+        error_category(ModelErrorInfo(provider="anthropic", source="stream_error",
+                                      code="CONTEXT_OVERFLOW", status_code=200)),
+        "overflow", "溢出分类优先",
+    )
+    checked += _expect_value(
+        error_category(None), None, "空诊断无分类",
+    )
+    cases = (
+        (ModelErrorInfo(provider="anthropic", source="http_error",
+                        provider_code="insufficient_quota", status_code=429,
+                        retryable=True),
+         "模型配额已用尽，请检查账单或更换模型"),
+        (ModelErrorInfo(provider="anthropic", source="http_error",
+                        provider_code="rate_limit_error", status_code=429,
+                        retryable=True),
+         "模型请求被限流，稍后自动重试"),
+        (ModelErrorInfo(provider="openai", source="http_error",
+                        provider_code="server_error", status_code=500,
+                        retryable=True),
+         "模型服务暂时不可用，稍后自动重试"),
+        (ModelErrorInfo(provider="openai", source="http_error",
+                        status_code=403, retryable=False),
+         "模型服务认证失败，请检查凭据或权限"),
+        (ModelErrorInfo(provider="anthropic", source="stream_error",
+                        code="CONTEXT_OVERFLOW", status_code=200),
+         "模型上下文窗口已超出"),
+        (ModelErrorInfo(provider="openai", source="transport_error", status_code=None),
+         "模型连接失败"),
+        (ModelErrorInfo(provider="anthropic", source="http_error",
+                        status_code=529, retryable=None),
+         "接口错误 529"),
+        (ModelErrorInfo(provider="openai", source="stream_error", status_code=200),
+         "模型流返回错误"),
+    )
+    for info, expected in cases:
+        checked += _expect_value(failure_message(info), expected, f"固定失败文案 {expected}")
+        checked += _expect_value(
+            "sk-secret-upstream" in failure_message(info), False, "固定文案不含上游原文")
+    checked += _expect_value(failure_message(None), "模型请求失败", "空诊断回退")
+    checked += _expect_value(
+        failure_message(None, fallback="模型流处理异常"), "模型流处理异常", "自定义回退")
+    return checked
+
+
 def check_errors() -> int:
     module = _read(MODULE)
     checked = _expect(CONSTANT_FRAGMENTS, module, MODULE)
@@ -703,6 +790,7 @@ def check_errors() -> int:
     checked += _expect(OPENAI_FRAGMENTS, module, MODULE)
     checked += _expect(ANTHROPIC_FRAGMENTS, module, MODULE)
     checked += _expect(ANTHROPIC_RETRY_FRAGMENTS, module, MODULE)
+    checked += _expect(FAILURE_FRAGMENTS, module, MODULE)
     # provider code：1308 整数规范化 → 脱敏拒绝 → 字符集与长度白名单。
     checked += _ordered(
         (
@@ -779,7 +867,8 @@ def check_errors() -> int:
     for relative, fragment in DOC_FRAGMENTS:
         checked += _expect((fragment,), _read(relative), relative)
     total = (checked + 1 + _behavior_checks() + _payload_checks()
-             + _provider_code_checks() + _error_pipeline_checks())
+             + _provider_code_checks() + _error_pipeline_checks()
+             + _failure_message_checks())
     reference = _read(TECHNICAL_REFERENCE)
     if f"且正常值不变（{total} 项）。" not in reference:
         raise ValueError(

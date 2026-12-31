@@ -158,7 +158,8 @@ STREAM_FRAGMENTS = (
     "if current_attempt is None and pending_attempt is not None:\n                    promote_pending()",
     "error = self.safe_error(exc)",
     "close = getattr(stream, \"close\", None)",
-    "completed_event_id = end_retry(\n                    retry_pending, \"aborted\" if stopped else \"error\", \"\" if stopped else (error or \"\"))",
+    "retry_pending_error = event.error",
+    "completed_event_id = end_retry(\n                    retry_pending, \"aborted\" if stopped else \"error\",\n                    \"\" if stopped else retry_failure_message(\n                        retry_pending, retry_pending_error, error or \"\"))",
     "interrupted = interrupted or self.cancelled() or (assistant is not None and assistant.stop_reason == \"aborted\")",
     "retry_terminal_error = (current_attempt is not None",
     "missing_done = (not interrupted and error is None and assistant is None",
@@ -248,7 +249,11 @@ from boss_harness.context import request_fingerprint  # noqa: E402
 from boss_harness.hooks import HookDecision, LifecycleHooks  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
-from boss_harness.models.retry import retry_aborted_before_attempt_event  # noqa: E402
+from boss_harness.models.retry import (  # noqa: E402
+    retry_aborted_before_attempt_event,
+    retry_failure_message,
+    with_retry_outcome,
+)
 from boss_harness.models.types import (  # noqa: E402
     AssistantMessage, ModelErrorInfo, ModelRequest, StreamEvent, TextBlock, ToolCallBlock,
     ToolResultItem, ToolResultsMessage, ToolSpec, Usage, UserMessage)
@@ -539,6 +544,20 @@ def _attempt_behavior() -> int:
         ((None, "terminal failure", False, None), ["retry", "error"],
          ["first failure", "terminal failure"], ["terminal failure"], 0),
         "重试耗尽无 error 事件")
+    # 经 with_retry_outcome 的失败 retry_end 携带重试序号、上次失败与终止原因。
+    out = _stream_case(lambda: with_retry_outcome(iter([
+        StreamEvent(type="start"),
+        StreamEvent(type="retry_start", attempt=2, max_attempts=2, delay_ms=0,
+                    error="first failure"),
+        StreamEvent(type="error", reason="error", error="terminal failure"),
+    ])))
+    retry_calls = out["notifier"].retry_calls()
+    checked += _expect_value(
+        (retry_calls[-1][0], retry_calls[-1][1].get("attempt"),
+         retry_calls[-1][1].get("reason"), retry_calls[-1][1].get("finalError")),
+        ("model/retryEnded", 2, "error",
+         retry_failure_message(2, "first failure", "terminal failure")),
+        "重试结束携带尝试与终止原因")
 
     # 退避中取消：已失败的第 1 次保留，即将发起的第 2 次不生成记录。
     cancel = threading.Event()

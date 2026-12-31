@@ -44,9 +44,11 @@ UTF8_FRAGMENTS = (
 )
 TOOL_BUDGET_FRAGMENTS = (
     "current = self._tool_bytes.get(index, 0)",
-    "delta = utf8_size_at_most(value, MAX_TOOL_ARGUMENT_BYTES - current)",
+    "delta = utf8_size_at_most(",
+    "value, MAX_TOOL_ARGUMENT_BYTES - current,",
+    'scope=f"工具参数入账（{_scope}）超过本地字节上限",',
     "if delta > MAX_RESPONSE_TOOL_ARGUMENT_BYTES - self._response_bytes:",
-    'raise OutputBudgetExceeded("本轮工具参数超过总字节上限")',
+    'raise OutputBudgetExceeded(f"本轮工具参数入账（{_scope}）超过总字节上限")',
     "self._tool_bytes[index] = current + delta",
     "self._response_bytes += delta",
 )
@@ -56,7 +58,7 @@ SNAPSHOT_FRAGMENTS = (
     "def account(amount: int) -> None:",
     "nonlocal remaining",
     "if remaining < 0:",
-    'raise OutputBudgetExceeded("工具参数超过本地字节上限")',
+    'raise OutputBudgetExceeded("工具参数快照（snapshot）超过本地字节上限")',
     "def string(text: str) -> None:",
     "for character in text:",
     "code = ord(character)",
@@ -79,11 +81,24 @@ SNAPSHOT_FRAGMENTS = (
     'raise ValueError("工具参数不是 JSON 值")',
     "visit(value)",
     'encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)',
-    "self.account(index, encoded)",
+    'self.account(index, encoded, _scope="snapshot")',
     "return encoded",
-    "size = utf8_size_at_most(authoritative, MAX_TOOL_ARGUMENT_BYTES)",
-    "if size > MAX_RESPONSE_TOOL_ARGUMENT_BYTES - (self._response_bytes - current):",
-    "self._tool_bytes[index] = max(current, size)",
+    "size = utf8_size_at_most(",
+    "authoritative, MAX_TOOL_ARGUMENT_BYTES,",
+    'scope="工具参数对账（reconcile）超过本地字节上限",',
+    "retained = max(current, size)",
+    "if retained > MAX_RESPONSE_TOOL_ARGUMENT_BYTES - (self._response_bytes - current):",
+    'raise OutputBudgetExceeded("本轮工具参数对账（reconcile）超过总字节上限")',
+    "self._response_bytes += retained - current",
+    "self._tool_bytes[index] = retained",
+)
+TOOL_DOC_FRAGMENTS = (
+    "工具参数的单一计费口径：按每个 index 保留字节的原始 UTF-8 高水位合计。",
+    "按解码后值的紧凑 JSON",
+    "仅作编码前的保守预检上界",
+    "实际原始 UTF-8",
+    "重复对账或权威值缩短都不会叠加",
+    "前缀标明触发路径（account / snapshot / reconcile）",
 )
 TEXT_BUDGET_FRAGMENTS = (
     "def size(value: str, remaining: int = MAX_RESPONSE_TEXT_BYTES) -> int:",
@@ -154,6 +169,14 @@ def _expect_error(call, error: type[BaseException], label: str) -> int:
     raise ValueError(f"模型输出预算行为变化 {label}：未抛出 {error.__name__}")
 
 
+def _error_scope(call) -> str | None:
+    try:
+        call()
+    except OutputBudgetExceeded as error:
+        return error.scope
+    return None
+
+
 def _behavior_checks() -> int:
     checked = 0
     # 尺寸：码点预检、编码后复检与非法 Unicode 都在分配前拒绝。
@@ -183,6 +206,15 @@ def _behavior_checks() -> int:
     checked += _expect_error(lambda: total.account(1, "b"), OutputBudgetExceeded, "总量上限")
     checked += _expect_error(lambda: ToolArgumentBudget().account(2, chr(0xD800)), ValueError,
                              "计费非法 Unicode")
+    checked += _expect_value(
+        _error_scope(lambda: budget.account(0, "x")), "工具参数入账（account）超过本地字节上限",
+        "account 本地异常 scope")
+    checked += _expect_value(
+        _error_scope(lambda: total.account(1, "b")), "本轮工具参数入账（account）超过总字节上限",
+        "account 总量异常 scope")
+    checked += _expect_value(
+        _error_scope(lambda: ToolArgumentBudget().snapshot(0, "a" * (MAX_TOOL_ARGUMENT_BYTES + 1))),
+        "工具参数快照（snapshot）超过本地字节上限", "snapshot 异常 scope")
 
     # 快照：紧凑编码、转义与多字节计量，非法结构在编码前拒绝。
     encoded = ToolArgumentBudget().snapshot(0, {"a": [1, True, None, 2.5, "汉"], "b": "\"\\\n"})
@@ -225,6 +257,19 @@ def _behavior_checks() -> int:
     sized.reconcile(0, "a" * MAX_TOOL_ARGUMENT_BYTES)
     checked += _expect_error(lambda: sized.reconcile(1, "a" * MAX_TOOL_ARGUMENT_BYTES),
                              OutputBudgetExceeded, "reconcile 总量")
+    repeated = ToolArgumentBudget()
+    repeated.reconcile(0, "a" * 100)
+    repeated.reconcile(0, "a" * 100)
+    repeated.reconcile(0, "a" * 10)
+    checked += _expect_value(
+        repeated.account(0, "b" * (MAX_TOOL_ARGUMENT_BYTES - 100)), None,
+        "重复或缩短 reconcile 不叠加计费")
+    checked += _expect_value(
+        _error_scope(lambda: ToolArgumentBudget().reconcile(0, "a" * (MAX_TOOL_ARGUMENT_BYTES + 1))),
+        "工具参数对账（reconcile）超过本地字节上限", "reconcile 本地异常 scope")
+    checked += _expect_value(
+        _error_scope(lambda: sized.reconcile(1, "a" * MAX_TOOL_ARGUMENT_BYTES)),
+        "本轮工具参数对账（reconcile）超过总字节上限", "reconcile 总量异常 scope")
 
     # 响应文本：单条与总量上限、分隔符拼接、完整响应取最大、授权尺寸预检。
     text = ResponseTextBudget()
@@ -283,6 +328,7 @@ def check_output_budget() -> int:
     checked += _expect(UTF8_FRAGMENTS, module, MODULE)
     checked += _expect(TOOL_BUDGET_FRAGMENTS, module, MODULE)
     checked += _expect(SNAPSHOT_FRAGMENTS, module, MODULE)
+    checked += _expect(TOOL_DOC_FRAGMENTS, module, MODULE)
     checked += _expect(TEXT_BUDGET_FRAGMENTS, module, MODULE)
     checked += _expect(ERROR_FRAGMENTS, module, MODULE)
     checked += _expect(CHUNK_FRAGMENTS, module, MODULE)
@@ -302,7 +348,7 @@ def check_output_budget() -> int:
             "remaining = min(MAX_TOOL_ARGUMENT_BYTES - self._tool_bytes.get(index, 0),",
             "visit(value)",
             'encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)',
-            "self.account(index, encoded)",
+            'self.account(index, encoded, _scope="snapshot")',
             "return encoded",
         ),
         module,

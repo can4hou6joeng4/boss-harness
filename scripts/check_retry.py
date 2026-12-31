@@ -30,6 +30,7 @@ from boss_harness.models.retry import (  # noqa: E402
     retry_aborted_before_attempt_event,
     retry_after_seconds,
     retry_delay,
+    retry_failure_message,
     retry_settings_from_environment,
     retry_start_event,
     with_retry_outcome,
@@ -132,16 +133,31 @@ EVENT_FRAGMENTS = (
     "close()",
     "def _retry_outcome(events: Iterator[StreamEvent]) -> Iterator[StreamEvent]:",
     "pending = 0",
+    "pending_error = \"\"",
     'if event.type == "retry_start":',
     "pending = event.attempt",
+    "pending_error = event.error",
     'elif event.type == "retry_end":',
     "pending = 0",
+    "pending_error = \"\"",
     "elif pending:",
     'failed = event.type == "error"',
-    'yield StreamEvent(type="retry_end", attempt=pending,',
+    "yield StreamEvent(",
+    'type="retry_end", attempt=pending,',
     'reason=(event.reason or "error") if failed else "success",',
-    'error=event.error if failed else "")',
+    "error=retry_failure_message(pending, pending_error, event.error) if failed else \"\",",
+    "pending = 0",
+    "pending_error = \"\"",
     "yield event",
+)
+MODULE_DOC_FRAGMENTS = (
+    "可重试分类的单一权威在 ``errors.py`` 的 ``_retryable_hint`` / ``_anthropic_retryable_hint``，",
+    "provider 只透传其结构化结论。",
+    "绝对日期只能对照墙钟理解，故调用方默认传入 ``time.time()``；若系统时钟倒退，",
+    "这里以 ``max(0.0, ...)`` 夹成 0 秒（已知行为）。",
+    "HTTP-date 是绝对时间，分支使用墙钟",
+    "会被夹成 0 秒，不与「Retry-After 是最小等待时间」的契约一致，这是已知行为。",
+    "def retry_failure_message(attempt: int, previous_error: str, current_error: str) -> str:",
 )
 DOC_FRAGMENTS = (
     (USER_GUIDE, "最多尝试次数，含首次；设为 `1` 即不自动重试"),
@@ -431,11 +447,22 @@ def _behavior_checks() -> int:
                StreamEvent(type="error", reason="rate_limit", error="限流")]
     checked += _expect_value(
         _summary(with_retry_outcome(iter(failure))),
-        [("retry_start", 2, "", "boom"), ("retry_end", 2, "rate_limit", "限流"),
+        [("retry_start", 2, "", "boom"),
+         ("retry_end", 2, "rate_limit", retry_failure_message(2, "boom", "限流")),
          ("error", 0, "rate_limit", "限流")], "失败补发")
     cancelling = [retry_start_event(1, 3, 0.5, "boom"), StreamEvent(type="error", error="取消")]
     checked += _expect_value(_summary(with_retry_outcome(iter(cancelling)))[1][2:],
-                             ("error", "取消"), "失败原因兜底")
+                             ("error", retry_failure_message(1, "boom", "取消")), "失败原因兜底")
+    checked += _expect_value(retry_failure_message(0, "boom", "异常"), "异常", "无尝试不拼接")
+    checked += _expect_value(retry_failure_message(2, "", "异常"), "异常", "无上次失败不拼接")
+    checked += _expect_value(
+        retry_failure_message(2, "boom", ""),
+        "第 2 次重试（上次失败：boom）", "退避阶段异常收尾")
+    checked += _expect_value(
+        "第 2 次重试" in retry_failure_message(2, "boom", "异常")
+        and "上次失败：boom" in retry_failure_message(2, "boom", "异常")
+        and "终止原因：异常" in retry_failure_message(2, "boom", "异常"),
+        True, "尝试、上次失败与终止原因关联")
     existing = [retry_start_event(1, 3, 0.5, "boom"), retry_aborted_before_attempt_event(1)]
     checked += _expect_value(
         _summary(with_retry_outcome(iter(existing))),
@@ -470,6 +497,7 @@ def check_retry() -> int:
     checked += _expect(HEADER_FRAGMENTS, module, MODULE)
     checked += _expect(HTTP_DATE_FRAGMENTS, module, MODULE)
     checked += _expect(EVENT_FRAGMENTS, module, MODULE)
+    checked += _expect(MODULE_DOC_FRAGMENTS, module, MODULE)
     # 环境解析：空白默认 → 整数 → 范围收敛 → 基数 → 返回生效值。
     checked += _ordered(
         (

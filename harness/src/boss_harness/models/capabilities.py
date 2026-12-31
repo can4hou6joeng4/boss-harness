@@ -93,6 +93,7 @@ class ModelCatalog:
         object.__setattr__(self, "_overrides", MappingProxyType(copied))
 
     def resolve(self, provider: str, model: str) -> ModelCapabilities:
+        """从不可变的进程级快照解析容量；环境变量变更后需经 Harness.reload_model_catalog 重建。"""
         return self._overrides.get((provider, model), _LEGACY_DEFAULT)
 
     @classmethod

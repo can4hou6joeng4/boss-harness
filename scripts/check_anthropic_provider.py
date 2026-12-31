@@ -184,7 +184,7 @@ STREAM_ONCE_FRAGMENTS = (
     "usage_seen: set[str] = set()",
     "saw_message_start = False",
     "def private_error_info(info):",
-    "return replace(info, provider_code=None) if has_private() else info",
+    "return (replace(info, provider_code=None)\n                    if request_has_private or signatures or redacted_data else info)",
     "async with anthropic.AsyncAnthropic(timeout=30.0, max_retries=0,",
     'headers = {name: anthropic.omit for name in client.default_headers',
     "if self.server_side_fallback:",
@@ -238,11 +238,18 @@ STREAM_ONCE_FRAGMENTS = (
     'raise ValueError("工具调用停止原因没有对应的工具调用块")',
     'raise ValueError("工具响应缺少完整的 thinking 签名")',
     "self._last_error_retryable = True",
-    'message = "模型连接失败" if has_private() else f"连接失败：{exc}"',
+    'error=failure_message(error_info, fallback="模型连接失败"),',
+    "except SDK_TRANSPORT_ERRORS as exc:",
+    'None, source="transport_error", retryable=True, transport_error=exc))',
     "except anthropic.RateLimitError as exc:",
     "self._last_error_retry_after = retry_after_seconds(exc)",
-    'message = "模型请求被限流" if has_private() else f"被限流：{exc}"',
+    'error=failure_message(error_info, fallback="模型请求被限流"),',
     'source="stream_error" if exc.status_code == 200 else "http_error",',
+    "except anthropic.APIStatusError as exc:",
+    'error=failure_message(error_info, fallback="模型请求失败"),',
+    'elif kind == "error":',
+    'error=failure_message(error_info, fallback="模型流返回错误"),',
+    "self._last_error_retryable = _status_retryable(error_info, 200)",
     "except OutputBudgetExceeded as exc:",
     'error=f"模型流处理异常（{type(exc).__name__}）",',
     "finally:\n            self._active_stream = None",
@@ -589,6 +596,13 @@ def check_anthropic_provider() -> int:
     # 反向断言：不得把加密思考内容写进错误文本，也不得让错误回显原始载荷。
     if 'error=f"模型流处理异常（{exc}）"' in module:
         raise ValueError(f"{MODULE} 的通用异常不得回显原始载荷")
+    if "has_private()" in module:
+        raise ValueError(f"{MODULE} 的异常文案不得按 has_private 分叉")
+    for forbidden in ('f"连接失败：{exc}"', 'f"被限流：{exc}"', 'f"接口错误 '):
+        if forbidden in module:
+            raise ValueError(f"{MODULE} 的异常文案不得回显原始异常文本")
+    if "error_info = private_error_info(anthropic_error_info(" not in module:
+        raise ValueError(f"{MODULE} 的流内错误事件必须保留结构化诊断")
     if "except Exception:\n                pass" not in module:
         raise ValueError(f"{MODULE} 的中断兜底不得把异常抛给调用方")
     if "json.loads(raw)" in module:

@@ -41,7 +41,7 @@ from boss_harness.models import (
     UserMessage,
 )
 from boss_harness.models.provider import ModelConfig, Provider
-from boss_harness.models.retry import retry_aborted_before_attempt
+from boss_harness.models.retry import retry_aborted_before_attempt, retry_failure_message
 from boss_harness.models.continuation import (
     ANTHROPIC_CONTINUATION_FIELD,
     anthropic_continuation,
@@ -2034,6 +2034,7 @@ class TurnRunner:
 
         #: 已发 retryStarted、尚未发 retryEnded 的尝试序号；本轮返回前必须收尾，保证成对且早于回合终态。
         retry_pending: int | None = None
+        retry_pending_error = ""
 
         def notify_event(method: str, payload: dict[str, Any]) -> str | None:
             event = self.notify(method, payload)
@@ -2125,10 +2126,11 @@ class TurnRunner:
             pending_attempt = None
 
         def end_retry(attempt: int, reason: str, final_error: str = "") -> str | None:
-            nonlocal retry_pending
+            nonlocal retry_pending, retry_pending_error
             if retry_pending is None:
                 return  # 没有可见的 retryStarted 就不发孤立的 retryEnded
             retry_pending = None
+            retry_pending_error = ""
             payload = {"threadId": thread_id, "turnId": self.turn_id, "attempt": attempt,
                        "success": reason == "success"}
             if reason != "success":
@@ -2168,6 +2170,7 @@ class TurnRunner:
                 if event.type == "retry_start":
                     # 全局重试事件仍是观测源；会话条目是带事件关联 ID 的有界审计投影。
                     retry_pending = event.attempt
+                    retry_pending_error = event.error
                     retry_event_id = notify_event(N_MODEL_RETRY_STARTED, {
                         "threadId": thread_id, "turnId": self.turn_id, "attempt": event.attempt,
                         "maxAttempts": event.max_attempts, "delayMs": event.delay_ms,
@@ -2329,7 +2332,9 @@ class TurnRunner:
             stopped = interrupted or self.cancelled()
             try:
                 completed_event_id = end_retry(
-                    retry_pending, "aborted" if stopped else "error", "" if stopped else (error or ""))
+                    retry_pending, "aborted" if stopped else "error",
+                    "" if stopped else retry_failure_message(
+                        retry_pending, retry_pending_error, error or ""))
                 if current_attempt is not None and completed_event_id is not None:
                     current_attempt["eventId"] = completed_event_id
             except Exception:  # noqa: BLE001 - 仅观测通知，不能改变回合结果

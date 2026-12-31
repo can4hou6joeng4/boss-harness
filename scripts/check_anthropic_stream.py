@@ -61,6 +61,7 @@ except ModuleNotFoundError:
     sys.modules["anthropic"] = _sdk_stub
 
 from boss_harness.models import anthropic_provider, ModelConfig  # noqa: E402
+from boss_harness.models.errors import SDK_TRANSPORT_ERRORS  # noqa: E402
 from boss_harness.models.continuation import anthropic_prefix_digest  # noqa: E402
 from boss_harness.models.secret import Secret  # noqa: E402
 from boss_harness.models.types import (  # noqa: E402
@@ -89,8 +90,8 @@ INDEX = (
 )
 PRIVATE = (
     "        request_has_private = any(",
-    "        def has_private() -> bool:",
     "        def private_error_info(info):",
+    "                    if request_has_private or signatures or redacted_data else info)",
 )
 ABORT = (
     "                if self._abort_requested:",
@@ -302,10 +303,18 @@ STALL = (
 )
 ERRORS = (
     "        except anthropic.APIConnectionError as exc:",
+    "            self._last_error_retryable = True",
     "        except SDK_TRANSPORT_ERRORS as exc:",
+    '                None, source="transport_error", retryable=True, transport_error=exc))',
     "        except anthropic.RateLimitError as exc:",
     "        except anthropic.APIStatusError as exc:",
     '                source="stream_error" if exc.status_code == 200 else "http_error",',
+    '                error=failure_message(error_info, fallback="模型连接失败"),',
+    '                error=failure_message(error_info, fallback="模型请求被限流"),',
+    '                error=failure_message(error_info, fallback="模型请求失败"),',
+    '                    elif kind == "error":',
+    '                            error=failure_message(error_info, fallback="模型流返回错误"),',
+    "                        self._last_error_retryable = _status_retryable(error_info, 200)",
     "        except OutputBudgetExceeded as exc:",
     "        except Exception as exc:  # noqa: BLE001",
     '                error=f"模型流处理异常（{type(exc).__name__}）",',
@@ -1253,52 +1262,136 @@ def _error_checks() -> int:
                                    body={"type": "error", "error": {"type": "overloaded_error",
                                                                      "message": "过载"}})])[1]
     error = _last_error(result)
-    checked += _expect_value(error.error, "接口错误 529：过载", "529 错误文案")
+    checked += _expect_value(error.error, "模型服务暂时不可用，稍后自动重试", "529 错误文案")
     checked += _expect_value((error.error_info.provider_code, error.error_info.retryable),
                              ("overloaded_error", True), "529 诊断信息")
     checked += _expect_value(_types(result), ["start", "error"], "状态错误终止流")
 
-    provider, result = _run([_ApiStatusError("过载", status_code=529, body={})])
+    provider, result = _run([_ApiStatusError(f"过载 {_SECRET}", status_code=529, body={})])
     error = _last_error(result)
     checked += _expect_value(
         (provider._last_error_retryable, error.error_info.provider, error.error_info.source,
          error.error_info.status_code, error.error_info.provider_code,
-         error.error_info.retryable),
-        (True, "anthropic", "http_error", 529, None, True),
+         error.error_info.retryable, error.error),
+        (True, "anthropic", "http_error", 529, None, True,
+         "模型服务暂时不可用，稍后自动重试"),
         "裸 529 公开诊断可重试",
     )
+    checked += _expect_value(_SECRET in error.error, False, "529 不回显原始异常文本")
 
-    for status in (400, 401, 403):
-        provider, result = _run([_ApiStatusError("拒绝", status_code=status, body={})])
+    for status, expected, retryable in ((400, "接口错误 400", False),
+                                        (401, "模型服务认证失败，请检查凭据或权限", False),
+                                        (402, "接口错误 402", None),
+                                        (403, "模型服务认证失败，请检查凭据或权限", False)):
+        provider, result = _run([_ApiStatusError(f"拒绝 {_SECRET}", status_code=status, body={})])
         error = _last_error(result)
         checked += _expect_value(
             (provider._last_error_retryable, error.error_info.status_code,
-             error.error_info.retryable),
-            (False, status, False), f"{status} 不可重试",
+             error.error_info.retryable, error.error),
+            (False, status, retryable, expected), f"{status} 不可重试",
         )
 
-    provider, result = _run([_ApiStatusError("服务错误", status_code=500, body={})])
+    provider, result = _run([_ApiStatusError(f"服务错误 {_SECRET}", status_code=500, body={})])
+    error = _last_error(result)
     checked += _expect_value(
-        (provider._last_error_retryable, _last_error(result).error_info.retryable),
-        (True, True), "500 诊断与重试一致",
+        (provider._last_error_retryable, error.error_info.retryable, error.error),
+        (True, True, "模型服务暂时不可用，稍后自动重试"), "500 诊断与重试一致",
     )
 
-    result = _run([_RateLimitError("慢点", body={"type": "error",
+    result = _run([_RateLimitError(f"慢点 {_SECRET}", body={"type": "error",
                                                  "error": {"type": "rate_limit_error",
-                                                           "message": "慢点"}})])[1]
-    checked += _expect_value(_last_error(result).error, "被限流：慢点", "限流错误文案")
-    checked += _expect_value(_last_error(result).error_info.retryable, True, "限流可重试")
+                                                           "message": f"慢点 {_SECRET}"}})])[1]
+    error = _last_error(result)
+    checked += _expect_value(error.error, "模型请求被限流，稍后自动重试", "限流错误文案")
+    checked += _expect_value((error.error_info.retryable, _SECRET in error.error,
+                              "<redacted>" in error.error),
+                             (True, False, False), "限流可重试且不回显原文")
 
-    provider, result = _run([_RateLimitError("慢点", body={})])
+    provider, result = _run([_RateLimitError(f"慢点 {_SECRET}", body={})])
+    error = _last_error(result)
     checked += _expect_value(
-        (provider._last_error_retryable, _last_error(result).error_info.retryable),
-        (True, None), "裸 429 诊断保持未知且仍沿用自动重试",
+        (provider._last_error_retryable, error.error_info.retryable, error.error),
+        (True, None, "模型请求被限流，稍后自动重试"),
+        "裸 429 诊断保持未知且仍沿用自动重试",
     )
 
-    result = _run([_ApiConnectionError("断线")])[1]
-    checked += _expect_value(_last_error(result).error, "连接失败：断线", "连接错误文案")
-    checked += _expect_value(_last_error(result).error_info.source, "transport_error",
-                             "连接错误来源")
+    quota = _ApiStatusError(
+        f"额度耗尽 {_SECRET}", status_code=429,
+        body={"type": "error", "error": {"type": "insufficient_quota",
+                                         "message": f"额度耗尽 {_SECRET}"}})
+    provider, result = _run([quota])
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.error, error.error_info.provider_code, error.error_info.retryable,
+         provider._last_error_retryable, _SECRET in error.error),
+        ("模型配额已用尽，请检查账单或更换模型", "insufficient_quota", False, False, False),
+        "配额耗尽与瞬时限流文案及重试判定区分",
+    )
+
+    result = _run([_ApiConnectionError(f"断线 {_SECRET}")])[1]
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.error, error.error_info.source, error.error_info.retryable,
+         _SECRET in error.error),
+        ("模型服务暂时不可用，稍后自动重试", "transport_error", True, False),
+        "连接错误文案与可重试诊断",
+    )
+
+    if SDK_TRANSPORT_ERRORS:
+        transport = type("ConnectError", (SDK_TRANSPORT_ERRORS[0],), {})(
+            f"传输断线 {_SECRET}")
+        result = _run([transport])[1]
+        error = _last_error(result)
+        checked += _expect_value(
+            (error.error, error.error_info.source, error.error_info.retryable,
+             error.error_info.transport_cause is not None,
+             _SECRET in error.error),
+            ("模型服务暂时不可用，稍后自动重试", "transport_error", True, True, False),
+            "SDK 传输异常按可重试收敛",
+        )
+
+    stream_error = SimpleNamespace(
+        type="error",
+        error=SimpleNamespace(type="overloaded_error", message=f"上游过载 {_SECRET}"))
+    provider, result = _run([stream_error])
+    error = _last_error(result)
+    checked += _expect_value(
+        (error.reason, error.error, error.error_info.provider, error.error_info.source,
+         error.error_info.status_code, error.error_info.provider_code,
+         error.error_info.retryable, provider._last_error_retryable,
+         provider._last_error_retry_after, _SECRET in error.error),
+        ("error", "模型服务暂时不可用，稍后自动重试", "anthropic", "stream_error",
+         200, "overloaded_error", True, True, None, False),
+        "流内 error 事件收敛为可重试结构化错误",
+    )
+
+    events, requests, budget, waits = _run_stream([[stream_error], _success_events()])
+    checked += _expect_value(
+        (_types(events), requests, waits, budget.remaining, budget.reserve_calls),
+        (["start", "retry_start", "retry_end", "done"], 2, [0.5], 2, 1),
+        "流内 error 在输出前自动重试并恢复",
+    )
+
+    after_output = [SimpleNamespace(type="error",
+                                    error=SimpleNamespace(type="overloaded_error",
+                                                          message=f"上游过载 {_SECRET}"))]
+    events, requests, budget, waits = _run_stream(
+        [[_message_start(1), _block(0, _text()), _delta(0, _text_delta("已输出")),
+          _block_stop(0), *after_output], _success_events()])
+    error = events[-1]
+    checked += _expect_value(
+        (_types(events), requests, waits, budget.remaining, budget.reserve_calls,
+         error.error, "retry_start" in _types(events)),
+        (["start", "text_start", "text_delta", "text_end", "error"], 1, [], 3, 0,
+         "模型服务暂时不可用，稍后自动重试", False),
+        "流内 error 在输出后不自动重试",
+    )
+
+    provider, result = _run([stream_error], abort=True)
+    checked += _expect_value(
+        (_types(result), result[-1].reason), (["start", "error"], "aborted"),
+        "取消请求仍归 aborted 而非流内错误",
+    )
 
     result = _run([RuntimeError("随便")])[1]
     checked += _expect_value(_last_error(result).error, "模型流处理异常（RuntimeError）",
@@ -1313,7 +1406,8 @@ def _error_checks() -> int:
     result = _run([_message_start(1), _block(0, _tool()),
                    _delta(0, _input_delta("x" * (1024 * 1024 + 1))), _block_stop(0),
                    _message_stop()])[1]
-    checked += _expect_value(_last_error(result).error, "工具参数超过本地字节上限", "工具预算超限")
+    checked += _expect_value(_last_error(result).error,
+                             "工具参数入账（account）超过本地字节上限", "工具预算超限")
     return checked
 
 
@@ -1843,7 +1937,7 @@ def _retry_stream_checks() -> int:
         checked += _expect_value(raw not in error.error, True,
                                  f"Retry-After {label} 不回显原始头")
         checked += _expect_value((_SECRET not in error.error, "<redacted>" in error.error),
-                                 (True, True), f"Retry-After {label} 脱敏")
+                                 (True, False), f"Retry-After {label} 固定标签不回显原文")
     for label, headers, delay_ms in (
         ("0", {"retry-after": "0"}, 0),
         ("2", {"retry-after": "2"}, 2000),
@@ -1948,7 +2042,7 @@ def _status_retry_stream_checks() -> int:
          _types(events), error.error_info.status_code, error.error_info.retryable,
          error.error),
         (1, [], 3, 0, ["start", "text_start", "text_delta", "text_delta", "text_end", "error"],
-         529, True, "接口错误 529：过载"),
+         529, True, "模型服务暂时不可用，稍后自动重试"),
         "529 已输出后不重试且诊断仍为可重试",
     )
 
@@ -1959,8 +2053,8 @@ def _status_retry_stream_checks() -> int:
     error = _last_error(events)
     checked += _expect_value(
         (requests, waits, budget.remaining, budget.reserve_calls,
-         error.error_info.retryable, "retry_start" in _types(events)),
-        (1, [], 3, 0, False, False),
+         error.error_info.retryable, "retry_start" in _types(events), error.error),
+        (1, [], 3, 0, False, False, "模型配额已用尽，请检查账单或更换模型"),
         "529 配额错误不重试且诊断不可重试",
     )
 
@@ -1981,8 +2075,8 @@ def _status_retry_stream_checks() -> int:
     error = _last_error(events)
     checked += _expect_value(
         (requests, waits, budget.remaining, error.error_info.status_code,
-         error.error_info.retryable),
-        (2, [0.5], 2, 429, None),
+         error.error_info.retryable, error.error),
+        (2, [0.5], 2, 429, None, "模型请求被限流，稍后自动重试"),
         "裸 429 诊断保持未知且实际重试不变",
     )
 
@@ -1991,8 +2085,8 @@ def _status_retry_stream_checks() -> int:
     error = _last_error(events)
     checked += _expect_value(
         (requests, waits, budget.remaining, error.error_info.status_code,
-         error.error_info.retryable),
-        (2, [0.5], 2, 500, True),
+         error.error_info.retryable, error.error),
+        (2, [0.5], 2, 500, True, "模型服务暂时不可用，稍后自动重试"),
         "500 公开诊断与实际重试一致",
     )
     return checked

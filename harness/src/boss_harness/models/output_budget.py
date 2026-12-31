@@ -41,15 +41,28 @@ def utf8_size_at_most(value: str, remaining: int, *, scope: str = "工具参数�
 
 
 class ToolArgumentBudget:
+    """工具参数的单一计费口径：按每个 index 保留字节的原始 UTF-8 高水位合计。
+
+    ``account`` 按原始 UTF-8 片段增量入账；``snapshot`` 的遍历阶段按解码后值的紧凑 JSON
+    逐字符估算，仅作编码前的保守预检上界，编码后仍调用 ``account`` 以实际原始 UTF-8
+    字节入账，因此估算口径与 account 的实际字节口径只在编码前后存在已知差异，最终水位
+    以实际入账字节为准；``reconcile`` 把该 index 的已入账贡献回冲为 ``max(current, size)``，
+    重复对账或权威值缩短都不会叠加，``_response_bytes`` 始终等于各 index 高水位之和。
+    ``OutputBudgetExceeded.scope`` 前缀标明触发路径（account / snapshot / reconcile）。
+    """
+
     def __init__(self) -> None:
         self._response_bytes = 0
         self._tool_bytes: dict[int, int] = {}
 
-    def account(self, index: int, value: str) -> None:
+    def account(self, index: int, value: str, *, _scope: str = "account") -> None:
         current = self._tool_bytes.get(index, 0)
-        delta = utf8_size_at_most(value, MAX_TOOL_ARGUMENT_BYTES - current)
+        delta = utf8_size_at_most(
+            value, MAX_TOOL_ARGUMENT_BYTES - current,
+            scope=f"工具参数入账（{_scope}）超过本地字节上限",
+        )
         if delta > MAX_RESPONSE_TOOL_ARGUMENT_BYTES - self._response_bytes:
-            raise OutputBudgetExceeded("本轮工具参数超过总字节上限")
+            raise OutputBudgetExceeded(f"本轮工具参数入账（{_scope}）超过总字节上限")
         self._tool_bytes[index] = current + delta
         self._response_bytes += delta
 
@@ -63,12 +76,12 @@ class ToolArgumentBudget:
             nonlocal remaining
             remaining -= amount
             if remaining < 0:
-                raise OutputBudgetExceeded("工具参数超过本地字节上限")
+                raise OutputBudgetExceeded("工具参数快照（snapshot）超过本地字节上限")
 
         def string(text: str) -> None:
             account(2)
             if len(text) > remaining:
-                raise OutputBudgetExceeded("工具参数超过本地字节上限")
+                raise OutputBudgetExceeded("工具参数快照（snapshot）超过本地字节上限")
             for character in text:
                 code = ord(character)
                 if character in ('"', "\\", "\b", "\t", "\n", "\f", "\r"):
@@ -91,7 +104,7 @@ class ToolArgumentBudget:
                 account(4 if item is None or item else 5)
             elif type(item) is int:
                 if item.bit_length() > max(remaining, 0) * 4:
-                    raise OutputBudgetExceeded("工具参数超过本地字节上限")
+                    raise OutputBudgetExceeded("工具参数快照（snapshot）超过本地字节上限")
                 account(len(str(item)))
             elif type(item) is float and math.isfinite(item):
                 account(len(json.dumps(item)))
@@ -113,17 +126,21 @@ class ToolArgumentBudget:
 
         visit(value)
         encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-        self.account(index, encoded)
+        self.account(index, encoded, _scope="snapshot")
         return encoded
 
     def reconcile(self, index: int, authoritative: str) -> None:
-        """Bound each snapshot and retain its per-tool byte high-water mark."""
+        """回冲该 index 的高水位差额；重复或缩短的权威值不会叠加计费。"""
         current = self._tool_bytes.get(index, 0)
-        size = utf8_size_at_most(authoritative, MAX_TOOL_ARGUMENT_BYTES)
-        if size > MAX_RESPONSE_TOOL_ARGUMENT_BYTES - (self._response_bytes - current):
-            raise OutputBudgetExceeded("本轮工具参数超过总字节上限")
-        self._response_bytes += max(0, size - current)
-        self._tool_bytes[index] = max(current, size)
+        size = utf8_size_at_most(
+            authoritative, MAX_TOOL_ARGUMENT_BYTES,
+            scope="工具参数对账（reconcile）超过本地字节上限",
+        )
+        retained = max(current, size)
+        if retained > MAX_RESPONSE_TOOL_ARGUMENT_BYTES - (self._response_bytes - current):
+            raise OutputBudgetExceeded("本轮工具参数对账（reconcile）超过总字节上限")
+        self._response_bytes += retained - current
+        self._tool_bytes[index] = retained
 
 
 class ResponseTextBudget:

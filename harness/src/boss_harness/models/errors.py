@@ -98,6 +98,18 @@ _TRANSPORT_LABELS = {
     "os_error": "底层网络错误",
     "unknown": "传输原因未识别",
 }
+#: 用户可见失败文案的唯一真源：只由分类标签与结构化字段构成，不回显上游原文。
+_FAILURE_LABELS = {
+    "quota": "模型配额已用尽，请检查账单或更换模型",
+    "rate_limit": "模型请求被限流，稍后自动重试",
+    "transient": "模型服务暂时不可用，稍后自动重试",
+    "auth": "模型服务认证失败，请检查凭据或权限",
+    "overflow": "模型上下文窗口已超出",
+}
+_FAILURE_CATEGORY_CODES = {
+    "quota": _QUOTA_CODES | {"1308"},
+    "rate_limit": frozenset({"rate_limit_exceeded", "rate_limit_error"}),
+}
 
 
 def _sdk_transport_errors() -> tuple[type[Exception], ...]:
@@ -183,6 +195,44 @@ def transport_diagnostic(info: ModelErrorInfo) -> str | None:
     if info.transport_code is not None:
         return f"{label}（{info.transport_code}）"
     return label
+
+
+def error_category(info: ModelErrorInfo | None) -> str | None:
+    """Classify structured error facts into the fixed user-facing label categories."""
+    if info is None:
+        return None
+    code = info.provider_code
+    if info.code == "CONTEXT_OVERFLOW" or code == "model_context_window_exceeded":
+        return "overflow"
+    if code in _FAILURE_CATEGORY_CODES["quota"]:
+        return "quota"
+    if code in _FAILURE_CATEGORY_CODES["rate_limit"] or info.status_code == 429:
+        return "rate_limit"
+    if info.retryable is True or code in _TRANSIENT_CODES:
+        return "transient"
+    if info.status_code in {401, 403}:
+        return "auth"
+    return None
+
+
+def failure_message(info: ModelErrorInfo | None, *, fallback: str = "模型请求失败") -> str:
+    """Render a fixed user-facing failure message without upstream exception text.
+
+    The structured ``providerCode`` / ``statusCode`` fields stay on ``ModelErrorInfo``;
+    the message itself only combines fixed labels with bounded protocol status values.
+    """
+    category = error_category(info)
+    if category is not None:
+        return _FAILURE_LABELS[category]
+    if info is None:
+        return fallback
+    if info.source == "transport_error":
+        return "模型连接失败"
+    if info.status_code is not None and info.status_code != 200:
+        return f"接口错误 {info.status_code}"
+    if info.source == "stream_error":
+        return "模型流返回错误"
+    return fallback
 
 
 def _valid_source(source: str, status_code: int | None) -> bool:

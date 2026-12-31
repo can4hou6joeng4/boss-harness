@@ -176,7 +176,7 @@ API_ERROR = (
     '            body = getattr(exc, "body", None)',
     '            error_info = openai_error_info(body, source="stream_error", status_code=200)',
     "            self._last_error_retryable = _stream_error_retryable(",
-    '                error=self._redact(f"接口错误 {code}：{message}"),',
+    '                error=failure_message(error_info, fallback="模型流返回错误"),',
     "                error_info=error_info,",
 )
 ERROR_USAGE = (
@@ -1126,7 +1126,7 @@ def _terminal_checks() -> int:
     result = _run([SimpleNamespace(type="response.failed", response=SimpleNamespace(
         error=SimpleNamespace(code="server_error", type="service_unavailable_error", message="过载了")))])
     error = _last_error(result)
-    checked += _expect_value(error.error, "接口错误 server_error：过载了", "流内失败事件")
+    checked += _expect_value(error.error, "模型服务暂时不可用，稍后自动重试", "流内失败事件")
     checked += _expect_value(
         (error.message.stop_reason, error.message.blocks, error.message.usage),
         ("error", (), None), "流内失败缺用量时不伪造",
@@ -1144,7 +1144,7 @@ def _terminal_checks() -> int:
     checked += _expect_value(
         (error.error, error.message.stop_reason, error.message.blocks,
          error.message.usage.input, error.message.usage.output),
-        ("接口错误 server_error：过载了", "error", (), 100, 20),
+        ("模型服务暂时不可用，稍后自动重试", "error", (), 100, 20),
         "流内失败错误终态保留用量",
     )
 
@@ -1248,7 +1248,7 @@ def _terminal_checks() -> int:
     )
 
     result = _run([SimpleNamespace(type="error", code="server_error", message="temporarily unavailable")])
-    checked += _expect_value(_last_error(result).error, "接口错误 server_error：temporarily unavailable",
+    checked += _expect_value(_last_error(result).error, "模型服务暂时不可用，稍后自动重试",
                              "流内错误事件")
     checked += _expect_value(_last_error(result).message, None, "流内错误事件无终态消息")
     return checked
@@ -1275,8 +1275,8 @@ def _api_error_checks() -> int:
         (provider._last_error_retryable, provider._last_error_retry_after),
         (True, None), "流内瞬时 APIError 重试标记")
     checked += _expect_value(
-        error.error, "接口错误 server_error：temporarily overloaded <redacted>",
-        "流内 APIError 脱敏文案")
+        error.error, "模型服务暂时不可用，稍后自动重试",
+        "流内 APIError 固定瞬态标签不回显原文")
     checked += _expect_value(
         (error.reason, error.error_info),
         ("error", ModelErrorInfo(provider="openai", source="stream_error",
@@ -1290,7 +1290,7 @@ def _api_error_checks() -> int:
     error = _last_error(result)
     checked += _expect_value(
         (provider._last_error_retryable, error.error, error.error_info.retryable),
-        (True, "接口错误 rate_limit_error：slow down", True),
+        (True, "模型请求被限流，稍后自动重试", True),
         "流内 APIError 以 type 作为错误码")
 
     provider, result = _run_provider([
@@ -1300,19 +1300,22 @@ def _api_error_checks() -> int:
     checked += _expect_value(
         (provider._last_error_retryable, error.error_info.retryable,
          error.error_info.provider_code, error.error),
-        (True, None, "gateway_error", "接口错误 gateway_error：Our servers are currently overloaded."),
+        (True, None, "gateway_error", "模型流返回错误"),
         "流内 APIError 文本标记回退")
 
-    for label, body, expected_info in (
+    for label, body, expected_info, expected_message in (
         ("配额错误", {"code": "insufficient_quota", "message": f"quota exhausted {_SECRET}"},
          ModelErrorInfo(provider="openai", source="stream_error", provider_code="insufficient_quota",
-                        status_code=200, retryable=False)),
+                        status_code=200, retryable=False),
+         "模型配额已用尽，请检查账单或更换模型"),
         ("上下文溢出", {"code": "context_length_exceeded", "message": "context too long"},
          ModelErrorInfo(provider="openai", source="stream_error", code="CONTEXT_OVERFLOW",
-                        provider_code="context_length_exceeded", status_code=200)),
+                        provider_code="context_length_exceeded", status_code=200),
+         "模型上下文窗口已超出"),
         ("无效请求", {"code": "invalid_request_error", "message": f"bad request {_SECRET}"},
          ModelErrorInfo(provider="openai", source="stream_error",
-                        provider_code="invalid_request_error", status_code=200)),
+                        provider_code="invalid_request_error", status_code=200),
+         "模型流返回错误"),
     ):
         provider, result = _run_provider([_stream_api_error(body)], secret=_SECRET)
         error = _last_error(result)
@@ -1320,8 +1323,8 @@ def _api_error_checks() -> int:
             (provider._last_error_retryable, error.error_info),
             (False, expected_info), f"流内 APIError {label}不可重试")
         checked += _expect_value(
-            (_SECRET in error.error, "接口错误 " in error.error),
-            (False, True), f"流内 APIError {label}保持脱敏结构")
+            (_SECRET in error.error, error.error == expected_message),
+            (False, True), f"流内 APIError {label}固定标签不回显原文")
 
     provider, result = _run_provider([
         SimpleNamespace(type="response.output_text.delta", output_index=0, delta="部分输出"),
@@ -1339,8 +1342,8 @@ def _api_error_checks() -> int:
     checked += _expect_value(
         (provider._last_error_retryable, error.error_info.provider_code,
          error.error_info.status_code, error.error),
-        (False, None, 200, "接口错误 unknown：stream failed <redacted>"),
-        "流内 APIError 缺少结构化载荷时仍脱敏收敛")
+        (False, None, 200, "模型流返回错误"),
+        "流内 APIError 缺少结构化载荷时固定标签收敛")
     return checked
 
 

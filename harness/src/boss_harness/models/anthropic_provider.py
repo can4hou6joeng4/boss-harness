@@ -25,6 +25,7 @@ from boss_harness.models.errors import (
     ANTHROPIC_RETRYABLE_STATUSES,
     SDK_TRANSPORT_ERRORS,
     anthropic_error_info,
+    failure_message,
 )
 from boss_harness.models.continuation import (
     MAX_ANTHROPIC_SIGNATURE_BYTES,
@@ -501,11 +502,9 @@ class AnthropicProvider:
             for message in request.messages
         )
 
-        def has_private() -> bool:
-            return request_has_private or bool(signatures or redacted_data)
-
         def private_error_info(info):
-            return replace(info, provider_code=None) if has_private() else info
+            return (replace(info, provider_code=None)
+                    if request_has_private or signatures or redacted_data else info)
 
         yield StreamEvent(type="start")
 
@@ -741,6 +740,19 @@ class AnthropicProvider:
                                 raise ValueError("内容块增量与块类型不一致")
                         if index in tool_argument_buffers:
                             closed_tool_blocks.add(index)
+                    elif kind == "error":
+                        # 流内 error 事件（如 overloaded_error）按瞬时错误分类，保留 provider 诊断。
+                        error_info = private_error_info(anthropic_error_info(
+                            getattr(event, "error", None), source="stream_error", status_code=200))
+                        self._last_error_retryable = _status_retryable(error_info, 200)
+                        self._last_error_retry_after = None
+                        yield StreamEvent(
+                            type="error",
+                            reason="error",
+                            error=failure_message(error_info, fallback="模型流返回错误"),
+                            error_info=error_info,
+                        )
+                        return
                 if not saw_message_stop:
                     raise ValueError("模型流未正常结束")
                 if not saw_message_start:
@@ -823,16 +835,18 @@ class AnthropicProvider:
             # 连接被掐断通常是瞬时的（网关抖动、代理换路），值得重试。
             self._last_error_retryable = True
             error_info = private_error_info(anthropic_error_info(
-                None, source="transport_error", transport_error=exc))
-            message = "模型连接失败" if has_private() else f"连接失败：{exc}"
-            yield StreamEvent(type="error", reason="error", error=self._redact(message),
+                None, source="transport_error", retryable=True, transport_error=exc))
+            yield StreamEvent(type="error", reason="error",
+                              error=failure_message(error_info, fallback="模型连接失败"),
                               error_info=error_info)
             return
         except SDK_TRANSPORT_ERRORS as exc:
-            # SSE body reads can bypass the SDK's APIConnectionError wrapper.
+            # SSE body reads can bypass the SDK's APIConnectionError wrapper；按同一瞬时口径重试。
+            self._last_error_retryable = True
             error_info = private_error_info(anthropic_error_info(
-                None, source="transport_error", transport_error=exc))
-            yield StreamEvent(type="error", reason="error", error="模型流传输失败",
+                None, source="transport_error", retryable=True, transport_error=exc))
+            yield StreamEvent(type="error", reason="error",
+                              error=failure_message(error_info, fallback="模型连接失败"),
                               error_info=error_info)
             return
         except anthropic.RateLimitError as exc:
@@ -841,8 +855,8 @@ class AnthropicProvider:
                 anthropic_error_info(exc.body, source="http_error", status_code=status_code))
             self._last_error_retryable = _status_retryable(error_info, status_code)
             self._last_error_retry_after = retry_after_seconds(exc)
-            message = "模型请求被限流" if has_private() else f"被限流：{exc}"
-            yield StreamEvent(type="error", reason="error", error=self._redact(message),
+            yield StreamEvent(type="error", reason="error",
+                              error=failure_message(error_info, fallback="模型请求被限流"),
                               error_info=error_info)
             return
         except anthropic.APIStatusError as exc:
@@ -851,12 +865,10 @@ class AnthropicProvider:
                 status_code=exc.status_code))
             self._last_error_retryable = _status_retryable(error_info, exc.status_code)
             self._last_error_retry_after = retry_after_seconds(exc)
-            message = (f"接口错误 {exc.status_code}" if has_private()
-                       else f"接口错误 {exc.status_code}：{exc.message}")
             yield StreamEvent(
                 type="error",
                 reason="error",
-                error=self._redact(message),
+                error=failure_message(error_info, fallback="模型请求失败"),
                 error_info=error_info,
             )
             return
