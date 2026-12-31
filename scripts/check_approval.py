@@ -1018,6 +1018,7 @@ def _non_bidirectional_approval() -> int:
                     thread.join(THREAD_WAIT_SECONDS)
         finally:
             probe.close()
+    return checked
 
 
 def _corrupt_deadline_checks() -> int:
