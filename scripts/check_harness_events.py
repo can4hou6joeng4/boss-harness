@@ -14,10 +14,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 EVENTS = "apps/desktop/src/renderer/src/data/harnessEvents.ts"
+BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
 APP = "apps/desktop/src/renderer/src/App.tsx"
 
 EVENT_FRAGMENTS = (
     "resultSummary?: string; error?: { code?: string; message?: string; recovery_action?: string };",
+    "disposition?: ToolDisposition;",
+    "const disposition = toolDisposition(params.disposition);",
+    "if (disposition) toolUse.disposition = disposition; else delete toolUse.disposition;",
     "const errorCode = itemText(params.error?.code);",
     "const recoveryAction = itemText(params.error?.recovery_action);",
     "const durationMs = toolDurationMs(params.durationMs);",
@@ -92,6 +96,7 @@ def check_harness_events() -> int:
     checked += _ordered(
         (
             "const status = toolStatus(params.status);",
+            "const disposition = toolDisposition(params.disposition);",
             "const errorCode = itemText(params.error?.code);",
             "const recoveryAction = itemText(params.error?.recovery_action);",
             "const durationMs = toolDurationMs(params.durationMs);",
@@ -122,6 +127,19 @@ def check_harness_events() -> int:
         raise ValueError(f"{EVENTS} 的增量更新不得重建整条消息数组")
     if "next[index] = item;" not in events or "const next = previous.slice();" not in events:
         raise ValueError(f"{EVENTS} 的增量更新必须只替换命中槽位")
+    bridge = _read(BRIDGE)
+    checked += _expect(
+        (
+            "import type { MessageItem, SessionItem } from \"./mockData\";",
+            "toolDisposition(item.disposition);",
+            "...(disposition ? { disposition } : {}),",
+            "toolOutcomeBadge(executionState, status, errorCode, disposition)",
+        ),
+        bridge,
+        BRIDGE,
+    )
+    if "item.disposition" not in bridge or "...(disposition ? { disposition } : {})," not in bridge:
+        raise ValueError(f"{BRIDGE} 必须只透传合法 ToolDisposition")
     app = _read(APP)
     checked += _expect(APP_FRAGMENTS, app, APP)
     if "updateThread(pending.threadId" not in app or "pendingDeltaFrame.current = requestAnimationFrame" not in app:

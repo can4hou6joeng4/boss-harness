@@ -761,7 +761,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_harness_events.py`
 
-`scripts/check_harness_events.py` 核对 `harnessEvents.ts` 的实时事件映射：`toolCall/completed` 的错误码、恢复建议、执行状态、状态与耗时都先读取字段，再在缺失时删除旧值，错误码与恢复建议只接受字符串；结果摘要按「结果摘要 → 错误正文 → 状态 → 已结束」回退；大结果按内联、引用、省略三路投影，互斥且各自清理另一个字段；运行中文案区分等待审批、排队、未获批准与执行中，默认分支与状态徽标的「执行中」一致。自动批准要求同一审批通知、已记住该工具、内核明确标为非高风险、审批未被标记 `onlineDecision: false` 且标识都是非空字符串。反向断言恢复建议不得跳过字符串校验直接透传，错误码与恢复建议必须在缺失时清除旧值，自动批准不得省略高风险判定。检查是源码字面量与首次出现顺序扫描，不渲染 React 节点。
+`scripts/check_harness_events.py` 核对 `harnessEvents.ts` 的实时事件映射：`toolCall/completed` 的错误码、恢复建议、执行状态、状态、耗时与可选 `ToolDisposition` 都先读取字段，再在缺失时删除旧值；处置字段经共享 sanitizer 只接受协议已有的 `delivery` / `retry` 枚举，未知或畸形对象整体丢弃，不扩展协议。结果摘要按「结果摘要 → 错误正文 → 状态 → 已结束」回退；大结果按内联、引用、省略三路投影，互斥且各自清理另一个字段；运行中文案区分等待审批、排队、未获批准与执行中，默认分支与状态徽标的「执行中」一致。自动批准要求同一审批通知、已记住该工具、内核明确标为非高风险、审批未被标记 `onlineDecision: false` 且标识都是非空字符串。反向断言恢复建议不得跳过字符串校验直接透传，错误码、恢复建议与处置字段必须在缺失或非法时清除旧值，自动批准不得省略高风险判定。检查是源码字面量与首次出现顺序扫描，不渲染 React 节点。
 
 ### `check_harness_replica.py`
 
@@ -1732,7 +1732,7 @@ rc.1340 在上述 353 项检查基础上补入尾段脱敏、跨行引号与换�
 
 ### `check_tool_outcome.py`
 
-`scripts/check_tool_outcome.py` 核对工具卡结果徽标：结果未确认、未执行、未获批准、执行失败、等待审批、排队中、已批准 / 执行中各自的色调与文案固定；`completed` 返回 `null`，且优先于错误码与状态兜底；旧条目缺少 `executionState` 时按 `SESSION_INTERRUPTED`、`failed`、`running` 的顺序补标，其余返回 `null`；未知状态值同样走兜底。行为侧用 Node 直接加载真实模块执行 20 个用例。共 15 项结构、20 项行为。
+`scripts/check_tool_outcome.py` 核对工具卡结果徽标与处置字段：`delivery_uncertain` 或 `retry: unsafe` 固定显示「结果未确认」，`not_delivered` 显示「未送达」，并优先于旧执行状态、错误码与状态兜底；`unknown / unknown` 保留旧条目兼容路径。`completed` 且没有不确定处置时返回 `null`；旧条目缺少 `executionState` 时按 `SESSION_INTERRUPTED`、`failed`、`running` 的顺序补标，其余返回 `null`；未知状态值同样走兜底。`toolDisposition()` 只接受协议已有的三种 `delivery` 与三种 `retry` 枚举，缺字段、数组、null、错误类型和未知枚举整体丢弃。行为侧用 Node 直接加载真实模块执行 24 个徽标与 9 个处置形状用例。共 18 项结构、33 项行为。
 
 ### `check_preference_shapes.py`
 

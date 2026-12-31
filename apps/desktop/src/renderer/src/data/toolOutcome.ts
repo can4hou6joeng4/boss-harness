@@ -17,7 +17,12 @@ export function toolOutcomeBadge(
   executionState: ThreadItem["executionState"],
   status: ThreadItem["status"],
   errorCode?: string,
+  disposition?: ThreadItem["disposition"],
 ): ToolOutcomeBadge | null {
+  if (disposition?.delivery === "delivery_uncertain" || disposition?.retry === "unsafe") {
+    return { tone: "uncertain", label: "结果未确认" };
+  }
+  if (disposition?.delivery === "not_delivered") return { tone: "notExecuted", label: "未送达" };
   switch (executionState) {
     case "outcome_unknown":
       return { tone: "uncertain", label: "结果未确认" };

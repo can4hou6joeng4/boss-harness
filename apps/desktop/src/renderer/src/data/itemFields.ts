@@ -5,7 +5,7 @@
  * 持久化记录。渲染层直接把这些字段交给 React 会让整个会话视图抛错，
  * 因此统一在映射入口按协议逐项校验：类型不符就退化为缺省，合法值原样保留。
  */
-import type { ApprovalState, ThreadItem } from "@boss-harness/protocol";
+import type { ApprovalState, ThreadItem, ToolDisposition } from "@boss-harness/protocol";
 
 const ITEM_STATUSES = new Set<NonNullable<ThreadItem["status"]>>(["running", "completed", "failed"]);
 const TOOL_EXECUTION_STATES = new Set<NonNullable<ThreadItem["executionState"]>>([
@@ -62,6 +62,17 @@ export function isHarnessNotice(status: ThreadItem["status"], revises: unknown,
 export function toolExecutionState(value: unknown): ThreadItem["executionState"] {
   return typeof value === "string" && TOOL_EXECUTION_STATES.has(value as NonNullable<ThreadItem["executionState"]>)
     ? value as NonNullable<ThreadItem["executionState"]> : undefined;
+}
+
+const TOOL_DELIVERIES = new Set<ToolDisposition["delivery"]>(["not_delivered", "delivery_uncertain", "unknown"]);
+const TOOL_RETRIES = new Set<ToolDisposition["retry"]>(["safe", "unsafe", "unknown"]);
+
+/** 只透传协议已有的工具处置枚举；畸形对象整体丢弃。 */
+export function toolDisposition(value: unknown): ToolDisposition | undefined {
+  const disposition = plainRecord(value);
+  if (!disposition || !TOOL_DELIVERIES.has(disposition.delivery as ToolDisposition["delivery"])
+    || !TOOL_RETRIES.has(disposition.retry as ToolDisposition["retry"])) return undefined;
+  return { delivery: disposition.delivery as ToolDisposition["delivery"], retry: disposition.retry as ToolDisposition["retry"] };
 }
 
 export function approvalDecision(value: unknown): NonNullable<ApprovalState["decision"]> | undefined {
