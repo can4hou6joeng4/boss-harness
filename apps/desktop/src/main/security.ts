@@ -88,7 +88,7 @@ const RENDERER_METHODS = new Set([
   "event/list", "model/list", "config/read", "config/autoCompaction/set", "skills/list", "skills/read", "skills/create", "skills/write", "skills/delete", "tool/list",
   "context/read", "context/compact/plan", "context/compact/start", "context/compact/abort", "context/compact/read", "context/edit/read", "context/edit", "context/instructions/read", "context/instructions/write", "approval/list", "approval/respond",
   "connection/read", "connection/check",
-  "runtime/resources/read",
+  "runtime/resources/read", "recovery/list",
 ]);
 // "thread/export" is deliberately absent: only the main process requests it (session-export:save),
 // so exported text goes straight from the kernel to the user-chosen file and never reaches the renderer.
@@ -235,6 +235,9 @@ export function validateHarnessRequest(payload: unknown): { method: string; para
   }
   if (payload.method === "runtime/resources/read" && params && Reflect.ownKeys(params).length > 0) {
     throw new Error("runtime resource read does not accept params");
+  }
+  if (payload.method === "recovery/list" && params && Reflect.ownKeys(params).length > 0) {
+    throw new Error("recovery list does not accept params");
   }
   if (payload.method === "connection/check" && (typeof params?.target !== "string" || !["local", "model", "platform"].includes(params.target))) {
     throw new Error("invalid connection target");

@@ -1337,6 +1337,54 @@ sendToTrustedMainFrameWhenLoaded(win, "harness:focus-thread", { ok: true }, entr
 win.webContents.emit("did-finish-load");
 expect("trusted deferred focus delivered", received.length, 1);
 expect("trusted deferred channel", received[0][0], "harness:focus-thread");
+
+// 预算耗尽后的崩溃页保留唯一固定锚点：主进程只接受该页的 main-frame 同页锚点，
+// 重置自动重载预算并重新加载渲染层；手动重试不受 2 次自动重载上限限制。
+const crashBase = "data:text/html;charset=utf-8,";
+const rendererEntry = "file:///app/out/renderer/index.html";
+const crashUrlOf = (target) => target.webContents.loadedTargets.at(-1);
+const crashGone = (target) => target.webContents.emit(
+  "render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+const manualNavigate = (target, url, isMainFrame = true) =>
+  target.webContents.emit("did-navigate-in-page", {}, url, isMainFrame);
+const crashed = createMainWindow();
+crashGone(crashed);
+crashGone(crashed);
+crashGone(crashed);
+expect("crash page shown after budget exhausted", crashUrlOf(crashed).startsWith(crashBase), true);
+expect("crash page waits for manual reload", crashed.webContents.loaded, 4);
+const crashPage = crashUrlOf(crashed);
+const crashHtml = decodeURIComponent(crashPage.slice(crashBase.length));
+expect("crash page manual reload anchor", crashHtml.includes('href="#boss-harness-manual-reload"'), true);
+const beforeIgnored = crashed.webContents.loaded;
+manualNavigate(crashed, `${crashPage}#boss-harness-manual-reload`, false);
+manualNavigate(crashed, `${crashPage}#other`);
+manualNavigate(crashed, `http://127.0.0.1:5173/#boss-harness-manual-reload`);
+expect("ignored in-page navigations do not reload", crashed.webContents.loaded, beforeIgnored);
+expect("ignored in-page navigations stay on crash page",
+  crashUrlOf(crashed).startsWith(crashBase), true);
+manualNavigate(crashed, `${crashPage}#boss-harness-manual-reload`);
+expect("manual reload returns to renderer", crashUrlOf(crashed), rendererEntry);
+expect("manual reload counts as load", crashed.webContents.loaded, beforeIgnored + 1);
+crashGone(crashed);
+crashGone(crashed);
+crashGone(crashed);
+const repeatedCrash = crashUrlOf(crashed);
+expect("second crash page shown", repeatedCrash.startsWith(crashBase), true);
+manualNavigate(crashed, `${repeatedCrash}#boss-harness-manual-reload`);
+expect("manual reload repeats after exhausted budget", crashUrlOf(crashed), rendererEntry);
+const failureWin = createMainWindow();
+crashGone(failureWin);
+crashGone(failureWin);
+crashGone(failureWin);
+const failingCrash = crashUrlOf(failureWin);
+failureWin.loadFile = () => Promise.reject(new Error("manual boom"));
+manualNavigate(failureWin, `${failingCrash}#boss-harness-manual-reload`);
+await new Promise(resolve => setImmediate(resolve));
+expect("manual reload failure shows crash page",
+  crashUrlOf(failureWin).startsWith(crashBase), true);
+const failureHtml = decodeURIComponent(crashUrlOf(failureWin).slice(crashBase.length));
+expect("manual reload failure reason shown", failureHtml.includes("手动重新加载失败"), true);
 console.log(`PASS ${passed}`);
 """
 
@@ -1472,9 +1520,9 @@ def _check_window_redirect_behavior() -> int:
                 "Node 主窗口重定向行为试算失败"
                 + (f"：{detail[:200]}" if detail else "")
             ) from None
-    if "PASS 23" not in result.stdout:
+    if "PASS 34" not in result.stdout:
         raise ValueError(f"主窗口重定向行为用例数量不符：{result.stdout.strip()}")
-    return 23
+    return 34
 
 
 STARTUP_CHECK_SIGNATURE = re.compile(

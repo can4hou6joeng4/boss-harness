@@ -24,6 +24,7 @@ import {
   type TurnContinuationReadResponse,
   type TurnContinueParams,
   type TurnContinueResponse,
+  type RecoveryListResponse,
   type TurnStartResponse,
   type TurnAutoCompactionOverride,
   type AutoCompactionSetParams,
@@ -421,6 +422,11 @@ export function readTurnContinuation(params: TurnContinuationReadParams): Promis
 
 export function continueTurn(params: TurnContinueParams): Promise<TurnContinueResponse> {
   return contextRequest(ClientMethods.turnContinue, params);
+}
+
+/** 只读待确认恢复清单；不接受参数，不会触发续接或模型请求。 */
+export function recoveryList(): Promise<RecoveryListResponse> {
+  return contextRequest(ClientMethods.recoveryList, undefined);
 }
 
 export async function readThreadReasoning(threadId: string): Promise<ThreadReasoningReadResponse> {

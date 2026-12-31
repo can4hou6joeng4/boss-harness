@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { BrowserWindow, dialog, nativeTheme, session, shell } from "electron";
 import { isAllowedExternalUrl, isTrustedRendererUrl } from "./security";
 import { allowsMainWindowPermission } from "./permissionPolicy";
-import { rendererCrashPage, rendererFailurePage } from "./rendererFailure";
+import { RENDERER_MANUAL_RELOAD_HASH, rendererCrashPage, rendererFailurePage } from "./rendererFailure";
 import { shouldReportLoadFailure } from "./rendererLoadFailure";
 import { decideRendererRecovery, rendererGoneSummary } from "./rendererRecovery";
 import type { WindowRestore } from "./windowState";
@@ -82,9 +82,11 @@ export function createMainWindow(restored?: WindowRestore): BrowserWindow {
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   // 加载失败时 ready-to-show 不会触发，窗口会一直隐藏；这里显式显示窗口并留下原因。
   let failureReported = false;
+  let crashPageActive = false;
   const reportFailure = (cause: string): void => {
     if (failureReported || window.isDestroyed() || window.webContents.isDestroyed()) return;
     failureReported = true;
+    crashPageActive = false;
     console.error("renderer load failed", cause);
     void window.loadURL(rendererFailurePage(cause)).catch(() => { /* 兜底页也失败时至少保留可见窗口。 */ });
     if (!window.isVisible()) window.show();
@@ -98,6 +100,7 @@ export function createMainWindow(restored?: WindowRestore): BrowserWindow {
   // 记录当前导航：被后续加载取代的旧 Promise 会以 ABORTED 失败，不能当成界面加载失败。
   let activeLoad: Promise<void> | null = null;
   const loadRenderer = (): Promise<void> => {
+    crashPageActive = false;
     const load = devUrl ? window.loadURL(devUrl) : window.loadFile(entryFile);
     activeLoad = load;
     return load;
@@ -105,6 +108,7 @@ export function createMainWindow(restored?: WindowRestore): BrowserWindow {
   const showCrashPage = (cause: string): void => {
     if (window.isDestroyed() || window.webContents.isDestroyed()) return;
     activeLoad = null;
+    crashPageActive = true;
     void window.loadURL(rendererCrashPage(cause)).catch(() => { /* 兜底页也失败时至少保留可见窗口。 */ });
     if (!window.isVisible()) window.show();
   };
@@ -126,6 +130,17 @@ export function createMainWindow(restored?: WindowRestore): BrowserWindow {
     const cause = decision.message ?? `界面进程异常退出：${rendererGoneSummary(details)}。`;
     console.error("renderer process gone; recovery exhausted", cause);
     showCrashPage(cause);
+  });
+  // 崩溃页的唯一同页锚点触发手动重载：只在崩溃诊断页生效，重置自动重载预算后可反复重试。
+  window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (!isMainFrame || !crashPageActive || window.isDestroyed() || window.webContents.isDestroyed()) return;
+    if (!url.startsWith("data:text/html;charset=utf-8,") || !url.endsWith(RENDERER_MANUAL_RELOAD_HASH)) return;
+    crashReloads = [];
+    const load = loadRenderer();
+    void load.catch((error: unknown) => {
+      if (!shouldReportLoadFailure(error, activeLoad === load)) return;
+      showCrashPage(`界面进程异常退出：手动重新加载失败：${reason(error)}`);
+    });
   });
   const initialLoad = loadRenderer();
   void initialLoad.catch((error: unknown) => {

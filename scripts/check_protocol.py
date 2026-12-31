@@ -38,7 +38,6 @@ MAIN_ONLY_METHODS = frozenset({
     "initialize", "initialized", "shutdown",
     "platform/login/start", "platform/login/read", "platform/login/complete", "platform/login/cancel",
     "thread/export", "context/compact", "attachment/add", "attachment/read",
-    "recovery/list",
 })
 # 协议保留但明确禁止重新暴露给渲染层的遗留方法。即使登记为非渲染层方法，也不得回到渲染层白名单。
 FORBIDDEN_RENDERER_METHODS = frozenset({
@@ -121,7 +120,7 @@ def _probe_forbidden_renderer(client: set[str], renderer: set[str], thread: set[
 
 
 def _probe_renderer_validation(security: str) -> int:
-    """加载真实 security.ts，确认附件 RPC 被白名单拒绝而正常请求仍可用。"""
+    """加载真实 security.ts，确认附件 RPC 被白名单拒绝、恢复清单只接受无参请求。"""
     node = r"""
 const { validateHarnessRequest } = await import("./security.ts");
 function rejects(method, params) {
@@ -130,6 +129,14 @@ function rejects(method, params) {
     return false;
   } catch (error) {
     return String(error?.message || error) === "harness method is not exposed to the renderer";
+  }
+}
+function rejectsWith(method, params, expected) {
+  try {
+    validateHarnessRequest({ method, params });
+    return false;
+  } catch (error) {
+    return String(error?.message || error) === expected;
   }
 }
 function accepts(method, params) {
@@ -145,7 +152,12 @@ const checks = [
   rejects("attachment/read", { threadId: "th-1", attachmentId: "a".repeat(32) }),
   rejects("context/compact", {}),
   accepts("config/read", {}),
+  accepts("recovery/list", undefined),
+  accepts("recovery/list", {}),
+  rejectsWith("recovery/list", { threadId: "th-1" }, "recovery list does not accept params"),
 ];
+
+// 恢复清单只读无参接口，渲染层不能借参数扩大查询范围。
 if (!checks.every(Boolean)) {
   console.error(JSON.stringify(checks));
   process.exit(1);
@@ -178,9 +190,9 @@ console.log(`PASS ${checks.length}`);
                 "security.ts 渲染层附件方法探针失败"
                 + (f"：{detail[:200]}" if detail else "")
             ) from None
-    if "PASS 4" not in result.stdout:
-        raise ValueError(f"security.ts 渲染层遗留方法探针计数不符：{result.stdout.strip()}")
-    return 3
+    if "PASS 7" not in result.stdout:
+        raise ValueError(f"security.ts 渲染层方法探针计数不符：{result.stdout.strip()}")
+    return 4
 
 
 def _check_desktop(client: set[str]) -> tuple[int, int]:

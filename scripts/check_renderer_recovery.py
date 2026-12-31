@@ -2,9 +2,10 @@
 """核对渲染层失败恢复与静态诊断页边界。
 
 主窗口隐藏创建、等 `ready-to-show` 才显示，渲染层加载失败时必须主动显示窗口并留下
-原因。崩溃恢复只在滚动窗口内有限次重载，超出预算改为无脚本、无外链的静态页；诊断
-文本先做代理对修复、截断与 HTML 转义，再放进 data URL。被新导航取代的旧加载以
-`ERR_ABORTED` 失败，不能当成界面加载失败报告。
+原因。崩溃恢复只在滚动窗口内有限次重载，超出预算改为无脚本、无外链的静态页；崩溃页
+仅提供固定同页锚点「重新加载」，由主进程监听后重置预算并重新加载界面。诊断文本先做
+代理对修复、截断与 HTML 转义，再放进 data URL。被新导航取代的旧加载以 `ERR_ABORTED`
+失败，不能当成界面加载失败报告。
 """
 
 from __future__ import annotations
@@ -65,6 +66,10 @@ PAGE_FRAGMENTS = (
     'hint: "正式构建请重新运行 npm run build；开发模式请确认渲染进程开发服务器已启动后重启应用。",',
     'heading: "界面进程已停止",',
     'hint: "会话与回合记录保存在本地内核，重新打开应用后可继续。若反复出现，请记录上面的原因并向项目反馈。",',
+    'export const RENDERER_MANUAL_RELOAD_HASH = "#boss-harness-manual-reload";',
+    "manualReload: true,",
+    'function rendererPage(input: { heading: string; detail: string; hint: string; manualReload?: boolean }): string {',
+    '<a href="${escape(RENDERER_MANUAL_RELOAD_HASH)}" style="color:#8bf">重新加载</a>',
     IMPORT_LINE.rstrip("\n"),
     f"const DETAIL_LIMIT = {DETAIL_LIMIT};",
     "const LONE_SURROGATE = /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/g;",
@@ -107,6 +112,12 @@ WINDOW_FRAGMENTS = (
     "showCrashPage(`界面进程异常退出：${rendererGoneSummary(details)}；自动重载失败：${reason(error)}`);",
     "const cause = decision.message ?? `界面进程异常退出：${rendererGoneSummary(details)}。`;",
     'console.error("renderer process gone; recovery exhausted", cause);',
+    "import { RENDERER_MANUAL_RELOAD_HASH, rendererCrashPage, rendererFailurePage } from \"./rendererFailure\";",
+    'window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {',
+    "if (!isMainFrame || !crashPageActive || window.isDestroyed() || window.webContents.isDestroyed()) return;",
+    'if (!url.startsWith("data:text/html;charset=utf-8,") || !url.endsWith(RENDERER_MANUAL_RELOAD_HASH)) return;',
+    "crashReloads = [];",
+    "showCrashPage(`界面进程异常退出：手动重新加载失败：${reason(error)}`);",
     "const initialLoad = loadRenderer();",
     "if (!shouldReportLoadFailure(error, activeLoad === initialLoad)) return;",
     "reportFailure(`${devUrl ?? entryFile}：${reason(error)}`);",
@@ -170,6 +181,14 @@ const result = {
     detailHtmlOf(failure("a".repeat(301))) === "a".repeat(300),
     detailHtmlOf(failure(C.repeat(301))) === C.repeat(300),
   ],
+  manualReload: [
+    crashHtml.includes('<a href="#boss-harness-manual-reload" style="color:#8bf">重新加载</a>'),
+    crashHtml.split("<a ").length - 1 === 1,
+    !failureHtml.includes("boss-harness-manual-reload"),
+    !failureHtml.includes("<a "),
+    failureHtml.includes("Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\""),
+    crashHtml.includes("Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\""),
+  ],
   fallbacks: [
     detailHtmlOf(failure("")),
     detailHtmlOf(failure("  \n\t  ")),
@@ -201,6 +220,7 @@ EXPECTED = {
         (True, 300, 599, False),
     ),
     "exactness": (True,) * 9,
+    "manualReload": (True,) * 6,
     "fallbacks": (
         "未知原因",
         "未知原因",
