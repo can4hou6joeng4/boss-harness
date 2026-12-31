@@ -21,7 +21,8 @@ from queue import SimpleQueue
 from typing import Any
 
 from boss_harness.context import (
-    ContextBudgetExceeded, ensure_append_only_history, messages_from_items, request_fingerprint,
+    ContextBudgetExceeded, ContextService, ensure_append_only_history, messages_from_items,
+    request_fingerprint,
 )
 from boss_harness.compaction import ContextCompactionFailed
 from boss_harness.hooks import LifecycleHooks
@@ -46,7 +47,7 @@ from boss_harness.models.continuation import (
     anthropic_continuation,
 )
 from boss_harness.models.output_budget import OutputBudgetExceeded, ResponseTextBudget, utf8_chunks
-from boss_harness.models.errors import transport_diagnostic
+from boss_harness.models.errors import StopRecoverySignal, stop_recovery_signal, transport_diagnostic
 from boss_harness.models.secret import redact_secrets
 from boss_harness.models.types import (
     DEFAULT_MODEL_TOOL_RESULT_BYTES, ChatMessage, ModelRequest, ModelErrorInfo, ModelRecoveryBudget,
@@ -392,6 +393,7 @@ class TurnRunner:
         self.last_stream_error: ModelErrorInfo | None = None
         self.last_stream_recoverable = False
         self.last_stream_output_observed = False
+        self._stop_recovery_used = False
         self.preparing_request_index: int | None = None
         self.max_model_requests = model_request_limit(max_model_requests)
         self.request_offset = 0
@@ -1283,6 +1285,58 @@ class TurnRunner:
             raise ValueError("模型请求外部上下文前缀重复，拒绝继续")
         return list(remaining)
 
+    def _stop_recovery_signal(self, request: ModelRequest,
+                              assistant: AssistantMessage) -> tuple[StopRecoverySignal | None, bool]:
+        """Return a narrow stop signal plus whether calibrated usage gates recovery."""
+        if assistant.stop_reason not in {"stop", "length"} or assistant.usage is None:
+            return None, False
+        snapshot = self.last_preparation[1] if self.last_preparation is not None else None
+        if not isinstance(snapshot, dict):
+            return None, False
+        provider = snapshot.get("provider")
+        if provider != self.config.provider or snapshot.get("model") != request.model:
+            return None, False
+        signal = stop_recovery_signal(
+            provider=provider, stop_reason=assistant.stop_reason, usage=assistant.usage,
+            context_window=snapshot.get("contextWindow"),
+            requested_max_tokens=snapshot.get("requestedOutputTokens"))
+        if signal is None:
+            return None, False
+        fingerprint = snapshot.get("requestFingerprint")
+        calibrated = (snapshot.get("usageApplied") is True
+                      and isinstance(fingerprint, str)
+                      and fingerprint == request_fingerprint(self.config.provider, request))
+        return signal, calibrated
+
+    def _omit_stop_attempt(self, thread_id: str, *, assistant_item_id: str | None,
+                           skipped_ids: list[str], batch_id: str) -> None:
+        ContextService(self.sessions).omit_failed_attempt(
+            thread_id, assistant_item_id=assistant_item_id,
+            tool_item_ids=skipped_ids, batch_id=batch_id)
+
+    def _try_stop_recovery(self, thread_id: str, request: ModelRequest,
+                           recovery_budget: ModelRecoveryBudget,
+                           external_messages: tuple[ChatMessage, ...]
+                           ) -> tuple[str | None, ModelRequest | None, bool, str]:
+        """Consume one shared retry, then compact-and-retry only on surface progress."""
+        if not recovery_budget.consume_retry(self._cancel):
+            if self.cancelled():
+                return "interrupted", None, False, ""
+            return None, None, False, "budget"
+        self._stop_recovery_used = True
+        try:
+            replacement = self.recover_context(request)
+        except ContextCompactionFailed as exc:
+            return self._context_failed(thread_id, exc), None, True, ""
+        except ModelRequestRejected as exc:
+            return self._request_rejected(thread_id, exc), None, True, ""
+        if self.cancelled():
+            return "interrupted", None, True, ""
+        if replacement is None or tuple(replacement.messages) == tuple(request.messages):
+            return None, None, True, "no_progress"
+        self._history_messages(replacement, external_messages)
+        return None, replacement, True, ""
+
     def run(self, thread_id: str, cancel: threading.Event | None = None) -> str:
         """跑一个回合，结束时发 thread/updated。
 
@@ -1298,6 +1352,7 @@ class TurnRunner:
         self.tool_bridge.cancel_event = self._cancel
         self._blocked = None
         self.last_preparation = None
+        self._stop_recovery_used = False
         recovery_budget = ModelRecoveryBudget()
         loop_guard = LoopGuard()
 
@@ -1489,15 +1544,87 @@ class TurnRunner:
                             "message": message,
                         })
                         return "error"
+                stop_signal, stop_calibrated = self._stop_recovery_signal(request, assistant)
                 if assistant.stop_reason == "length":
                     code = "MODEL_OUTPUT_TRUNCATED"
                     recovery = "请检查请求并调整输出上限后，明确发起新回合；不会自动重试。"
-                    self._skip_calls(thread_id, calls, tool_batch_id, error={
+                    skipped_ids = self._skip_calls(thread_id, calls, tool_batch_id, error={
                         "code": code,
                         "message": "模型输出达到长度上限，工具参数可能不完整，该工具未执行",
                         "recovery_action": recovery,
                     }, provider_continuation=continuation, assistant_item_id=assistant_item_id)
+                    stop_recovery_blocked = ""
+                    attempt_stop_recovery = (
+                        stop_signal == "early_length" and stop_calibrated
+                        and not overflow_retried and self.recover_context is not None
+                        and _round + 1 < max_model_requests)
+                    if attempt_stop_recovery or (stop_signal == "early_length" and overflow_retried):
+                        self._omit_stop_attempt(thread_id, assistant_item_id=assistant_item_id,
+                                                skipped_ids=skipped_ids, batch_id=tool_batch_id)
+                    if attempt_stop_recovery:
+                        status, replacement, attempted, blocked_reason = self._try_stop_recovery(
+                            thread_id, request, recovery_budget, external_messages)
+                        if status is not None:
+                            return status
+                        if attempted:
+                            overflow_retried = True
+                        if replacement is not None:
+                            messages = self._history_messages(replacement, external_messages)
+                            ensure_append_only_history(sent_history, tuple(messages), rebuilt=True)
+                            sent_history = tuple(messages)
+                            continue
+                        stop_recovery_blocked = blocked_reason
+                    elif stop_signal == "early_length" and overflow_retried:
+                        stop_recovery_blocked = "exhausted"
                     message = "模型输出达到长度上限，本回合未正常完成；本次响应中的工具均未执行。\n\n恢复提示：" + recovery
+                    if stop_recovery_blocked == "budget":
+                        message += "（共享模型恢复次数已用尽，未启动自动上下文恢复）"
+                    elif stop_recovery_blocked == "no_progress":
+                        message += "（上下文恢复未推进请求，未重试）"
+                    elif stop_recovery_blocked == "exhausted":
+                        message += "（本回合已进行过一次自动上下文恢复，未再次重试）"
+                    self.append_agent(thread_id, message, status="failed")
+                    self.notify(N_SESSION_ERROR, {"threadId": thread_id, "code": code, "message": message})
+                    return "error"
+                if stop_signal == "silent_overflow" and (stop_calibrated or overflow_retried):
+                    code = "CONTEXT_OVERFLOW"
+                    recovery = "上下文恢复仅尝试一次；请减少输入或调整上下文预算后，明确发起新回合。"
+                    skipped_ids = self._skip_calls(thread_id, calls, tool_batch_id, error={
+                        "code": code,
+                        "message": "模型响应已超出上下文窗口，工具参数可能不可靠，该工具未执行",
+                        "recovery_action": recovery,
+                    }, provider_continuation=continuation, assistant_item_id=assistant_item_id)
+                    self._omit_stop_attempt(thread_id, assistant_item_id=assistant_item_id,
+                                            skipped_ids=skipped_ids, batch_id=tool_batch_id)
+                    stop_recovery_blocked = ""
+                    attempt_stop_recovery = (
+                        stop_calibrated and not overflow_retried
+                        and self.recover_context is not None
+                        and _round + 1 < max_model_requests)
+                    if attempt_stop_recovery:
+                        status, replacement, attempted, blocked_reason = self._try_stop_recovery(
+                            thread_id, request, recovery_budget, external_messages)
+                        if status is not None:
+                            return status
+                        if attempted:
+                            overflow_retried = True
+                        if replacement is not None:
+                            messages = self._history_messages(replacement, external_messages)
+                            ensure_append_only_history(sent_history, tuple(messages), rebuilt=True)
+                            sent_history = tuple(messages)
+                            continue
+                        stop_recovery_blocked = blocked_reason
+                    elif overflow_retried:
+                        stop_recovery_blocked = "exhausted"
+                    message = "模型响应已超出上下文窗口，本回合未正常完成；本次响应中的工具均未执行。"
+                    if stop_recovery_blocked == "budget":
+                        message += "（共享模型恢复次数已用尽，未启动自动上下文恢复）"
+                    elif stop_recovery_blocked == "no_progress":
+                        message += "（上下文恢复未推进请求，未重试）"
+                    elif stop_recovery_blocked == "exhausted":
+                        message += "（本回合已进行过一次自动上下文恢复，未再次重试）"
+                    if not stop_recovery_blocked:
+                        message += "\n\n恢复提示：" + recovery
                     self.append_agent(thread_id, message, status="failed")
                     self.notify(N_SESSION_ERROR, {"threadId": thread_id, "code": code, "message": message})
                     return "error"
@@ -1733,7 +1860,8 @@ class TurnRunner:
     def _skip_calls(self, thread_id: str, calls: tuple[ToolCallBlock, ...], batch_id: str,
                     *, error: dict[str, Any] | None = None,
                     provider_continuation: dict[str, Any] | None = None,
-                    assistant_item_id: str | None = None) -> None:
+                    assistant_item_id: str | None = None) -> list[str]:
+        skipped: list[str] = []
         for index, call in enumerate(calls):
             # 被跳过的调用从未经过 `_prepare_tool`：模型参数里可能有孤立代理项
             # （JSON 转义 `\ud800`）或非有限浮点（`1e999` → inf），直接落库会让
@@ -1745,6 +1873,8 @@ class TurnRunner:
             result = ToolResult(ok=False, command=call.name, error=error or {
                 "code": "NOT_EXECUTED", "message": "回合中断或平台暂停，该工具未执行"})
             self.finish_tool_call(thread_id, entry, call.name, result, call.id, execution_state="not_executed")
+            skipped.append(entry.id)
+        return skipped
 
     def _record_completed_tool_batch(
         self, thread_id: str, batch_id: str, call_ids: list[str], results: list[_SettledToolCall],
@@ -2228,6 +2358,11 @@ class TurnRunner:
                 thinking = ["".join(thinking_blocks[index] for index in sorted(thinking_blocks))]
             text = "".join(chunks)
             truncated = assistant is not None and assistant.stop_reason == "length"
+            if (not truncated and assistant is not None and not interrupted and error is None
+                    and assistant.stop_reason == "stop" and assistant.usage is not None):
+                stop_signal, stop_calibrated = self._stop_recovery_signal(request, assistant)
+                if stop_signal == "silent_overflow" and (stop_calibrated or self._stop_recovery_used):
+                    truncated = True
             payload = {"kind": "agentMessage", "text": text, "thinking": "".join(thinking),
                        "revises": entry.id, "status": "failed" if interrupted or error or truncated else "completed",
                        "turnId": self.turn_id}

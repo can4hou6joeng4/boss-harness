@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Any
 
@@ -815,6 +815,11 @@ class ContextService:
             edit = edits.get(item["id"])
             if edit is None:
                 continue
+            if (edit["replacementText"] is None
+                    and item.get("kind") == "toolCall"
+                    and item.get("executionState") == "not_executed"):
+                item["contextEdit"] = {"entryId": edit["entryId"], "excluded": True}
+                continue
             if (not _is_one_of(item.get("kind"), {"userMessage", "agentMessage"})
                     or not isinstance(item.get("text"), str)):
                 raise ValueError("会话上下文编辑目标无效；已停止生成模型上下文")
@@ -936,6 +941,64 @@ class ContextService:
             self.sessions._append_line(self.sessions.path_for(thread_id), entry.to_dict())
             self.sessions._index_thread(thread_id, connection)
         return result
+
+    def omit_failed_attempt(self, thread_id: str, *, assistant_item_id: str | None = None,
+                            tool_item_ids: Iterable[str] = (),
+                            batch_id: str | None = None) -> list[str]:
+        """Append-only omit a failed assistant attempt and its unexecuted tool calls."""
+        tool_ids = tuple(tool_item_ids)
+        for value in (assistant_item_id, batch_id, *tool_ids):
+            if value is not None and (not isinstance(value, str) or not value):
+                raise ValueError("恢复省略目标格式无效")
+        with self.sessions._lock, self.sessions._index.transaction() as connection:
+            entries = self.sessions.read_entries(thread_id)
+            items = self.sessions._project_items(thread_id, entries)
+            by_id = {item["id"]: item for item in items}
+            targets: list[str] = []
+            if assistant_item_id is not None:
+                assistant = by_id.get(assistant_item_id)
+                if (assistant is None or assistant.get("kind") != "agentMessage"
+                        or assistant.get("status") != "failed"):
+                    raise ValueError("恢复省略的助手尝试无效")
+                targets.append(assistant_item_id)
+            for item_id in tool_ids:
+                if item_id not in targets:
+                    targets.append(item_id)
+            for item in items:
+                if item.get("kind") != "toolCall":
+                    continue
+                if (batch_id is not None and item.get("toolBatchId") == batch_id) or (
+                        assistant_item_id is not None
+                        and item.get("toolBatchAssistantItemId") == assistant_item_id):
+                    if item["id"] not in targets:
+                        targets.append(item["id"])
+            for item_id in targets:
+                item = by_id.get(item_id)
+                if item is None:
+                    raise ValueError("恢复省略目标不存在")
+                if item.get("kind") == "toolCall" and (
+                        item.get("executionState") != "not_executed"
+                        or (batch_id is not None and item.get("toolBatchId") != batch_id)):
+                    raise ValueError("恢复省略的工具调用无效")
+            existing = self._context_edit_entries(entries)
+            pending = [item_id for item_id in targets
+                       if item_id not in existing or existing[item_id]["replacementText"] is not None]
+            for item_id in pending:
+                if item_id in existing:
+                    raise ValueError("恢复省略目标已有上下文编辑记录")
+            appended = [*entries]
+            for item_id in pending:
+                entry = Entry(type="context_edit",
+                              parent_id=appended[-1]["id"] if appended else None,
+                              payload={"targetItemId": item_id, "replacementText": None})
+                appended.append(entry.to_dict())
+            if pending:
+                self._compaction_items(thread_id, appended)
+                path = self.sessions.path_for(thread_id)
+                for entry in appended[len(entries):]:
+                    self.sessions._append_line(path, entry)
+                self.sessions._index_thread(thread_id, connection)
+        return targets
 
     def _validated_checkpoint(self, thread_id: str, entries: list[dict], *,
                               items: list[dict] | None = None,

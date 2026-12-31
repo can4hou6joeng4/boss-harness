@@ -476,3 +476,4 @@ Verify Shell overlay visual contract  scripts/check_shell_overlay_visual.py
 Verify Composer attachments visual contract  scripts/check_composer_attachments_visual.py
 Verify Recent session row visual contract  scripts/check_recent_session_row_visual.py
 Verify NewProject visual contract  scripts/check_new_project_visual.py
+Verify Stop recovery contract  scripts/check_stop_recovery.py

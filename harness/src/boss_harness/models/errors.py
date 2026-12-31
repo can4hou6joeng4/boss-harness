@@ -14,7 +14,7 @@ import socket
 from typing import Literal
 
 from boss_harness.models.secret import redact_secrets
-from boss_harness.models.types import ModelErrorInfo
+from boss_harness.models.types import ModelErrorInfo, Usage
 
 
 ErrorSource = Literal["http_error", "stream_error", "transport_error"]
@@ -32,6 +32,10 @@ ANTHROPIC_RETRYABLE_STATUSES = _ANTHROPIC_DIAGNOSTIC_TRANSIENT_STATUSES | {429}
 #: 529 overloaded 对 OpenAI 兼容网关同样按瞬时处理；公开诊断口径不变——OpenAI 侧
 #: 529 与裸 429 仍返回 retryable=None（可能只是限流或额度耗尽），仅自动重试按可重试。
 RETRYABLE_STATUSES = ANTHROPIC_RETRYABLE_STATUSES
+#: 停止恢复信号只用于窄门控上下文恢复，不参与错误事件的 CONTEXT_OVERFLOW 判定。
+StopRecoverySignal = Literal["silent_overflow", "early_length"]
+#: 与上下文校准 ``MAX_REQUEST_TOKENS`` 同界的防御性上限；用于拒绝明显不可信的合成 usage。
+_MAX_STOP_TOKENS = 50_000_000
 _ANTHROPIC_PROMPT_LIMIT = re.compile(
     r"prompt is too long:\s*([0-9]+) tokens\s*>\s*([0-9]+) maximum\.?",
     re.IGNORECASE,
@@ -321,3 +325,33 @@ def anthropic_error_info(error: object, *, source: ErrorSource,
                           retryable=(retryable if retryable is not None
                                      else _anthropic_retryable_hint(error, status_code)),
                           transport_cause=transport_cause, transport_code=transport_code)
+
+
+def stop_recovery_signal(*, provider: str, stop_reason: str, usage: Usage | None,
+                         context_window: int | None,
+                         requested_max_tokens: int | None) -> StopRecoverySignal | None:
+    """Classify Pi-style silent overflow and early length stops conservatively.
+
+    This is a separate stop-signal classifier, not an expansion of CONTEXT_OVERFLOW
+    error classification: ordinary length stops, uncalibrated usage, estimates and
+    unknown providers remain untouched.
+    """
+    if provider not in {"openai", "anthropic"} or usage is None:
+        return None
+    if (type(context_window) is not int or context_window <= 0
+            or context_window > _MAX_STOP_TOKENS
+            or type(requested_max_tokens) is not int or requested_max_tokens <= 0
+            or requested_max_tokens > _MAX_STOP_TOKENS):
+        return None
+    fields = (usage.input, usage.output, usage.cache_read, usage.cache_write)
+    if any(type(value) is not int or value < 0 or value > _MAX_STOP_TOKENS for value in fields):
+        return None
+    prompt_tokens = (usage.input if provider == "openai"
+                     else usage.input + usage.cache_read + usage.cache_write)
+    if prompt_tokens > _MAX_STOP_TOKENS:
+        return None
+    if stop_reason == "stop" and prompt_tokens > context_window:
+        return "silent_overflow"
+    if stop_reason == "length" and usage.output < requested_max_tokens:
+        return "early_length"
+    return None
