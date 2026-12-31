@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from typing import Any
 
 from boss_harness.item_content import wire_text
@@ -14,6 +15,21 @@ MAX_ANTHROPIC_SIGNATURE_BYTES = 16 * 1024
 MAX_ANTHROPIC_SIGNATURE_TOTAL_BYTES = 96 * 1024
 MAX_ANTHROPIC_CONTINUATION_BYTES = 128 * 1024
 MAX_ANTHROPIC_CONTINUATION_CHARS = 1024 * 1024
+_DEGRADED_WARNING = "续接签名已丢弃，后续回合可能以签名缺失报错"
+_degraded_warning_emitted = False
+
+
+def _warn_signature_degraded() -> None:
+    """续接签名降级时只提示一次，避免损坏分支每回合刷屏。"""
+    global _degraded_warning_emitted
+    if _degraded_warning_emitted:
+        return
+    _degraded_warning_emitted = True
+    try:
+        sys.stderr.write(_DEGRADED_WARNING + "\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
 
 
 def anthropic_prefix_digest(system: str, tools: object, messages: object) -> str:
@@ -111,6 +127,7 @@ def assistant_from_tool_batch(items: list[dict], pending: list[dict]) -> Assista
             # 引用缺失或被重复编号遮蔽：助手正文与签名都无法恢复，但工具调用与
             # 结果仍能组成普通批次。损坏引用不能让该分支每个回合都失败；真正的
             # 字段错配（回合、批次或状态不符）仍在下方如实报错。
+            _warn_signature_degraded()
             return _plain_batch(None, tool_calls)
         failed_batch_is_settled = all(
             isinstance(item.get("status"), str) and item.get("status") in {"completed", "failed"}
@@ -136,6 +153,7 @@ def assistant_from_tool_batch(items: list[dict], pending: list[dict]) -> Assista
         # 持久记录可能含孤立代理项（损坏记录、surrogateescape 路径或旧版本写入）：
         # 签名元数据或助手文本无法按 UTF-8 编码，签名块已无法验证。降级为普通工具批次，
         # 工具调用与文本仍在，回合照常继续；一致性校验失败仍按 ValueError 如实报错。
+        _warn_signature_degraded()
         return _plain_batch(linked_assistant, tool_calls)
 
 

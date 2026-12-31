@@ -26,7 +26,7 @@ FRAGMENTS = (
     "export const MOCK_PROJECT_FOLDERS: ProjectFolder[] = [",
     'toolPolicy?: "readOnly" | "approval";',
     'status: "idle" | "running" | "completed" | "interrupted";',
-    'decision?: "approve" | "deny" | "expired";',
+    'decision?: "approve" | "deny" | "expired" | "cancelled" | "unavailable";',
     "consequential?: boolean;",
     "approvalId?: string;",
     "export const MOCK_DIFF_DATA = {",

@@ -51,7 +51,7 @@ from boss_harness.runtime import (MAX_QUEUE_INPUT_CHARS, PAUSE_REASON_COMPACTION
                                   PAUSE_REASON_TURN_NOT_COMPLETED,
                                   RuntimeManager, TurnQueue)
 from boss_harness.session import (BRANCH_SUMMARY_ENTRY_TYPE, CheckpointCommittedError, CheckpointCommitUncertain, Entry,
-                                  ApprovalDecisionError, ItemLookupError, SessionEntriesSnapshot,
+                                  ApprovalDecisionError, ApprovalOutcome, ItemLookupError, SessionEntriesSnapshot,
                                   SessionSizeLimitExceeded, SessionStore, ThreadNotFound,
                                   ToolRevisionPersistenceError, continuation_entries_digest,
                                   MAX_TOOL_BATCH_CALLS)
@@ -4463,8 +4463,14 @@ class ApplicationService:
                 payload["onlineDecision"] = False
             return self.events.emit(method, payload)
         event = self.events.emit(method, payload, publish=False)
-        request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)
         approval_id = payload["approvalId"]
+        try:
+            request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)
+        except Exception as exc:
+            outcome = (ApprovalOutcome.EXPIRED if isinstance(exc, TimeoutError)
+                       else ApprovalOutcome.UNAVAILABLE)
+            job["runner"].expire_approval(approval_id, outcome)
+            return event
         self._server_approvals[approval_id] = request.id
         if job["runner"].approval_settled(approval_id):
             self._server_approvals.pop(approval_id, None)
@@ -4478,8 +4484,10 @@ class ApplicationService:
                     raise ValueError("审批响应无效")
                 job["runner"].resolve_approval(approval_id, result["approved"], persist=lambda:
                     self.sessions.decide_approval(approval_id, result["approved"], live_owner=True))
+            except TimeoutError:
+                job["runner"].expire_approval(approval_id, ApprovalOutcome.EXPIRED)
             except Exception:
-                job["runner"].expire_approval(approval_id)
+                job["runner"].expire_approval(approval_id, ApprovalOutcome.UNAVAILABLE)
         request.future.add_done_callback(completed)
         return event
 

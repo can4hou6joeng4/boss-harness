@@ -3,11 +3,11 @@
 
 `_valid_approval_item` 决定一条 toolCall 记录能否进入审批索引、`approval/list`
 与持久计数：kind 必须是 toolCall，approval 必须是对象，decision 只能是
-approve / deny / expired，approvalId 必须是 32 位小写十六进制事件 id，
+approve / deny / expired / cancelled / unavailable，approvalId 必须是 32 位小写十六进制事件 id，
 turnId 必须符合标识符格式，展示用工具名与条目 id 去空白后非空且不超过
 200 字符，params 必须与 toolArguments 完全一致，status / executionState
 组合随 decision 收紧，deadline 必须是有限正数，description 不超过 1000
-字符，paramsDigest 必须与参数摘要一致。状态组合矩阵覆盖三种裁决的合法执行态
+字符，paramsDigest 必须与参数摘要一致。状态组合矩阵覆盖五种裁决的合法执行态
 与非法状态，`turnId` 有 128 字符边界，极小正截止时间有效，待审批模式只校验
 形态、不拒绝已有裁决。这里按源码顺序固定这些边界，避免
 重构放宽后铃铛总数与通知面板对不上，或让结构不完整的审批串进列表，并构造
@@ -37,7 +37,7 @@ VALID_ORDER = (
     'item_id = item.get("id")',
     'visible_item_id = item_id.strip() if isinstance(item_id, str) else ""',
     'if (item.get("kind") != "toolCall" or not isinstance(approval, dict)',
-    'decision not in {"approve", "deny", "expired"}',
+    '(decision is not None and ApprovalOutcome.parse(decision) is None)',
     'not isinstance(approval.get("approvalId"), str)',
     'not _EVENT_ID.fullmatch(approval["approvalId"])',
     "or not visible_name",
@@ -55,7 +55,7 @@ VALID_ORDER = (
     'elif decision == "approve":',
     'status not in {"running", "failed", "completed"}',
     '"approved", "executing", "completed", "failed", "not_executed", "outcome_unknown"',
-    'elif decision == "deny":',
+    'elif decision == ApprovalOutcome.DENY.value:',
     'if status not in {"running", "failed"} or execution_state != "not_approved":',
     'elif status not in {"running", "failed"} or execution_state != "not_executed":',
     'deadline = approval.get("deadline")',
@@ -248,6 +248,15 @@ def _behavior_checks() -> int:
     checked += _expect_value(
         _valid(_item(approval={"decision": "expired"}, status="failed",
                      executionState="not_executed")), True, "过期失败")
+    checked += _expect_value(
+        _valid(_item(approval={"decision": "cancelled"}, status="failed",
+                     executionState="not_executed")), True, "取消失败")
+    checked += _expect_value(
+        _valid(_item(approval={"decision": "unavailable"}, status="running",
+                     executionState="not_executed")), True, "通道不可用未执行")
+    checked += _expect_value(
+        _valid(_item(approval={"decision": "unavailable"}, status="completed",
+                     executionState="not_executed")), False, "通道不可用已完成")
     # 标识符与截止时间边界；待审批模式只校验形态，不拒绝已有裁决。
     checked += _expect_value(_valid(_item(turnId="t" * 128)), True, "回合号 128 字符")
     checked += _expect_value(_valid(_item(turnId="t" * 129)), False, "回合号 129 字符")

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """核对审批结论文案、期限 ISO 转换与复制行拼装。
 
-`approvalCopy.ts` 只接受三种已知审批结论，未知字符串按尚无结论处理，不把原始值
-抄进文本；期限只接受有限正数 epoch 毫秒且不超过 Date 可表示上限，整秒时省略
+`approvalCopy.ts` 只接受五种已知审批结论（含取消与通道不可用），未知字符串按尚无结论
+处理，不把原始值抄进文本；期限只接受有限正数 epoch 毫秒且不超过 Date 可表示上限，整秒时省略
 `.000` 毫秒；复制行按工具名、说明、结论或期限（互斥）拼装，空白字段跳过，
 参数原文与审批内部 id 不进入文本。这里用 Node 直接加载真实模块逐项核对。
 """
@@ -27,6 +27,8 @@ COPY_FRAGMENTS = (
     'approve: "已批准",',
     'deny: "已拒绝",',
     'expired: "审批已失效，已按未批准处理",',
+    'cancelled: "审批等待已取消，已按未批准处理",',
+    'unavailable: "审批通道不可用，已按未批准处理",',
     "const MAX_DATE_MS = 8.64e15;",
     'return typeof value === "string" && value.trim() ? value : null;',
     "export function approvalDecisionText(value: unknown): string | null {",
@@ -55,7 +57,7 @@ const { approvalDecisionText, approvalDeadlineText, approvalCopyLine } =
   await import(pathToFileURL(process.argv[1]).href);
 const results = {
   decision: [
-    ["approve", "deny", "expired"].map(approvalDecisionText),
+    ["approve", "deny", "expired", "cancelled", "unavailable"].map(approvalDecisionText),
     ["pending", "", "constructor", "__proto__", "toString"].map(approvalDecisionText),
     [0, true, {}, null].map(approvalDecisionText),
   ],
@@ -79,6 +81,8 @@ const results = {
     approvalCopyLine({ decision: "pending", deadline: -1 }),
     approvalCopyLine({ deadline: 1700000000123 }),
     approvalCopyLine({ decision: "expired" }),
+    approvalCopyLine({ decision: "cancelled" }),
+    approvalCopyLine({ decision: "unavailable" }),
     approvalCopyLine({ description: "  " }),
   ],
 };
@@ -86,7 +90,8 @@ process.stdout.write(JSON.stringify(results));
 """
 
 EXPECTED_DECISION = (
-    ["已批准", "已拒绝", "审批已失效，已按未批准处理"],
+    ["已批准", "已拒绝", "审批已失效，已按未批准处理",
+     "审批等待已取消，已按未批准处理", "审批通道不可用，已按未批准处理"],
     [None, None, None, None, None],
     [None, None, None, None],
 )
@@ -107,6 +112,8 @@ EXPECTED_LINE = (
     None,
     "审批期限：2023-11-14T22:13:20.123Z",
     "审批：审批已失效，已按未批准处理",
+    "审批：审批等待已取消，已按未批准处理",
+    "审批：审批通道不可用，已按未批准处理",
     None,
 )
 

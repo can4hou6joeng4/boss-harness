@@ -47,12 +47,12 @@ MODULE_FRAGMENTS = (
 )
 GUARD_FRAGMENTS = (
     "canonical = json.dumps(",
-    "sort_keys=True, ensure_ascii=False,",
+    "_canonical_value(arguments), sort_keys=True, ensure_ascii=False,",
     "separators=(\",\", \":\"), allow_nan=False,",
-    'except (TypeError, ValueError, RecursionError):',
+    'except (InvalidOperation, TypeError, ValueError, RecursionError):',
     'if len(canonical.encode("utf-8")) > MAX_ARGUMENT_BYTES:',
     "payload = json.dumps(",
-    '{"tool": tool_name, "arguments": canonical}, sort_keys=True,',
+    '{"tool": unicodedata.normalize("NFC", tool_name), "arguments": canonical}',
     'return hashlib.sha256(payload.encode("utf-8")).hexdigest()',
     "def observe(self, tool_name: str, arguments: Mapping[str, Any],",
     'policy: str = "count", *, failed: bool = False) -> str | None:',
@@ -61,7 +61,7 @@ GUARD_FRAGMENTS = (
     'if policy == "ignore":',
     "if self._block_reason is not None:",
     "if digest is None:",
-    "self.reset()",
+    "# 无法观测的一次调用不应清零连续计数；按未观测跳过。",
     "if self._key != digest:",
     "self._key, self._count = digest, 0",
     "self._count += 1",
@@ -95,7 +95,7 @@ GUARD_FRAGMENTS = (
 )
 # 规范化参数的整段序列化调用：单行 separators 片段也会匹配 payload，必须整段锚定。
 DIGEST_BLOCK = (
-    'arguments, sort_keys=True, ensure_ascii=False,\n'
+    '_canonical_value(arguments), sort_keys=True, ensure_ascii=False,\n'
     '            separators=(",", ":"), allow_nan=False,'
 )
 FORBIDDEN_GUARD = (
@@ -389,8 +389,8 @@ def check_loop_guard() -> tuple[int, int]:
                        _argument_digest("tool-a", {"b": 2, "a": 1}), "摘要键序")
     checked += _expect(_argument_digest("tool-a", {"a": 1}) !=
                        _argument_digest("tool-b", {"a": 1}), True, "摘要工具名")
-    checked += _expect(_argument_digest("tool-a", {"a": 1}) !=
-                       _argument_digest("tool-a", {"a": 1.0}), True, "数值区分")
+    checked += _expect(_argument_digest("tool-a", {"a": 1}) ==
+                       _argument_digest("tool-a", {"a": 1.0}), True, "数值归一")
     # 行为：reset 清空计数，新指令后重新从 1 开始。
     guard = LoopGuard()
     guard.observe("tool-a", {"a": 1})
@@ -399,7 +399,7 @@ def check_loop_guard() -> tuple[int, int]:
     checked += _expect(guard.observe("tool-a", {"a": 1}) is None, True, "重置清空")
     guard.observe("tool-a", {"a": 1})
     checked += _expect(guard.observe("tool-a", {"a": 1}) is not None, True, "重置后计数")
-    # 行为：不可序列化参数放弃观察并清空旧计数。
+    # 行为：不可序列化参数放弃本次观察但保留旧计数。
     loop: list = []
     loop.append(loop)
     for label, arguments in (("非数值", {"x": float("nan")}),
@@ -409,13 +409,11 @@ def check_loop_guard() -> tuple[int, int]:
         guard.observe("tool-a", {"a": 1})
         guard.observe("tool-a", {"a": 1})
         checked += _expect(guard.observe("tool-a", arguments), None, f"放弃观察 {label}")
-        checked += _expect(guard.observe("tool-a", {"a": 1}), None, f"放弃后重置 {label}")
-        guard.observe("tool-a", {"a": 1})
         checked += _expect(guard.observe("tool-a", {"a": 1}) is not None, True,
-                           f"放弃后重新计数 {label}")
+                           f"放弃后保留计数并提醒 {label}")
         checked += _expect(_argument_digest("tool-a", arguments), None, f"摘要放弃 {label}")
     # 行为：工具名或参数含孤立代理项（JSON 转义形式）时无法按 UTF-8 编码，
-    # 与不可序列化同样放弃观察并清空旧计数，不抛 UnicodeEncodeError。
+    # 与不可序列化同样放弃观察并保留既有计数，不抛 UnicodeEncodeError。
     for label, tool_name, arguments in (
             ("参数值", "tool-a", {"a": "\ud800"}),
             ("参数键", "tool-a", {"\ud800": 1}),
@@ -425,18 +423,17 @@ def check_loop_guard() -> tuple[int, int]:
         guard.observe("tool-a", {"a": 1})
         guard.observe("tool-a", {"a": 1})
         checked += _expect(guard.observe(tool_name, arguments), None, f"孤立代理项放弃观察 {label}")
-        checked += _expect(guard.observe("tool-a", {"a": 1}), None, f"孤立代理项放弃后重置 {label}")
-        guard.observe("tool-a", {"a": 1})
         checked += _expect(guard.observe("tool-a", {"a": 1}) is not None, True,
-                           f"孤立代理项放弃后重新计数 {label}")
+                           f"孤立代理项放弃后保留计数并提醒 {label}")
         checked += _expect(_argument_digest(tool_name, arguments), None, f"孤立代理项摘要放弃 {label}")
     # 行为：超过 64 KiB 的参数不参与摘要并放弃观察。
     oversized = {"a": "x" * (64 * 1024)}
     checked += _expect(_argument_digest("tool-a", oversized), None, "超长摘要")
     guard = LoopGuard()
     guard.observe("tool-a", {"a": 1})
+    guard.observe("tool-a", {"a": 1})
     checked += _expect(guard.observe("tool-a", oversized), None, "超长放弃观察")
-    checked += _expect(guard.observe("tool-a", {"a": 1}), None, "超长后重置")
+    checked += _expect(guard.observe("tool-a", {"a": 1}) is not None, True, "超长后保留计数并提醒")
     # 行为：提醒只含截断后的工具名与次数，不含参数，且不超过上限。
     guard = LoopGuard()
     reminder = None

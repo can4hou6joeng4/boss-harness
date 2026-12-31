@@ -1350,8 +1350,8 @@ const MessageRow = React.memo(function MessageRow({
                             <IconCheck size={12} />
                             <span>{approvalDecisionText("approve") ?? ""}</span>
                           </>
-                        ) : item.approval.decision === "expired" ? (
-                          <span>{approvalDecisionText("expired") ?? ""}</span>
+                        ) : item.approval.decision === "expired" || item.approval.decision === "cancelled" || item.approval.decision === "unavailable" ? (
+                          <span>{approvalDecisionText(item.approval.decision) ?? ""}</span>
                         ) : (
                           <>
                             <IconClose size={12} />

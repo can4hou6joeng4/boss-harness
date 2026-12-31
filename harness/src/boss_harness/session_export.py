@@ -800,7 +800,8 @@ def _tokens(bucket: dict) -> str:
 
 _TURN_STATUS = {"completed": "已完成", "interrupted": "已中断", "blocked": "已阻断", "error": "出错",
                 "running": "进行中（导出时尚未结束）"}
-_APPROVAL_DECISIONS = {"approve": "用户批准", "deny": "用户拒绝", "expired": "审批已失效"}
+_APPROVAL_DECISIONS = {"approve": "用户批准", "deny": "用户拒绝", "expired": "审批已失效",
+                       "cancelled": "审批已取消", "unavailable": "审批通道不可用"}
 _MODEL_ATTEMPT_RESULTS = {"success": "成功", "retry": "失败后重试", "error": "错误",
                           "aborted": "已中止", "incomplete": "未完整结束"}
 _MODEL_ATTEMPT_STOP_REASONS = frozenset({"stop", "length", "tool_use", "error", "aborted"})

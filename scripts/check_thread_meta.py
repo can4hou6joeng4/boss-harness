@@ -83,6 +83,12 @@ ARCHIVE_ORDER = (
     "revision = Entry(type=\"item\", parent_id=parent_id, payload=payload)",
     "self._append_line(self.path_for(thread_id), revision.to_dict())",
     "parent_id = revision.id",
+    "audit_entries = self._approval_audit_entries(",
+    "entries, item, ApprovalOutcome.EXPIRED)",
+    "for audit_entry in audit_entries:",
+    "audit_entry.parent_id = parent_id",
+    "self._append_line(self.path_for(thread_id), audit_entry.to_dict())",
+    "parent_id = audit_entry.id",
     "archive_entry = Entry(type=\"thread_info\", parent_id=parent_id,",
     'payload={"archived": True})',
     "self._append_line(self.path_for(thread_id), archive_entry.to_dict())",
@@ -413,8 +419,8 @@ def _archive_batch_checks() -> int:
             if _archive_events(store, thread_id) != [True]:
                 raise ValueError("批量归档必须只写一条归档事件")
             checked += 1
-            if len(store.read_entries(thread_id)) != 1 + 20_000 + 256 + 1:
-                raise ValueError("批量归档条目数变化")
+            if len(store.read_entries(thread_id)) != 1 + 20_000 + 256 * 3 + 1:
+                raise ValueError("批量归档条目数变化（含每条审批的 asked / decided 审计）")
             checked += 1
             print(f"归档批量索引探针：20,000 条记录、256 条待审批，归档耗时 {elapsed:.3f} 秒")
         finally:
@@ -454,8 +460,9 @@ def check_thread_meta() -> int:
             or archive.count("self._approval_decision_payload(") != 1):
         raise ValueError(f"{SESSION} 的归档必须批量构造未裁决审批修订")
     checked += 1
-    if (archive.count("self._append_line(self.path_for(thread_id),") != 2
-            or archive.count("parent_id = revision.id") != 1):
+    if (archive.count("self._append_line(self.path_for(thread_id),") != 3
+            or archive.count("parent_id = revision.id") != 1
+            or archive.count("parent_id = audit_entry.id") != 1):
         raise ValueError(f"{SESSION} 的归档必须用内存 parent_id 串联批量追加")
     checked += 1
     if archive.count("self._index_thread(thread_id, connection)") != 2:
@@ -598,8 +605,14 @@ def check_thread_meta() -> int:
                     or settled.get("errorCode") != "APPROVAL_EXPIRED"):
                 raise ValueError("归档必须把待审批结算为 expired")
             checked += 1
-            if len(store.read_entries(approval_thread)) != approval_before + 2:
-                raise ValueError("归档结算必须只写一条裁决与一条归档记录")
+            if len(store.read_entries(approval_thread)) != approval_before + 4:
+                raise ValueError("归档结算必须只写一条裁决、一问一答审计与一条归档记录")
+            checked += 1
+            archived_entries = store.read_entries(approval_thread)
+            audit_events = [entry["payload"].get("event") for entry in archived_entries
+                            if entry.get("type") == "approval_audit"]
+            if audit_events != ["approval/asked", "approval/decided"]:
+                raise ValueError("归档结算必须补齐 asked / decided 审计事件对")
             checked += 1
             settled_entries = len(store.read_entries(approval_thread))
             store.archive_thread(approval_thread)

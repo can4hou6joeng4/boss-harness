@@ -52,7 +52,7 @@ ENVIRONMENT_KEYS = (
 EXPECTED_KERNEL = {
     "agentMessage/delta": {"application.py", "agent.py"},
     "agentThinking/delta": {"application.py", "agent.py"},
-    "approval/decided": {"application.py", "agent.py"},
+    "approval/decided": {"application.py", "agent.py", "session.py"},
     "approval/requested": {"application.py", "agent.py"},
     "context/compacted": {"application.py"},
     "context/compactionCompleted": {"application.py"},

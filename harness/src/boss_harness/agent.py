@@ -57,8 +57,8 @@ from boss_harness.model_tools import (
     MODEL_RESULT_READ_SPEC, MODEL_RESULT_READ_TOOL, model_tool_specs,
     read_model_tool_result, validate_model_result_read,
 )
-from boss_harness.session import (MAX_TOOL_BATCH_CALLS, Entry, SessionStore, ToolRevisionPersistenceError,
-                                  approval_parameters_digest)
+from boss_harness.session import (MAX_TOOL_BATCH_CALLS, ApprovalOutcome, Entry, SessionStore,
+                                  ToolRevisionPersistenceError, approval_parameters_digest)
 from boss_harness.toolkit import ToolResult, snapshot_result
 from boss_harness.tool_results import (
     disposition_for_state, model_result_content, model_result_for_item, project_error, project_item,
@@ -269,7 +269,7 @@ class _ApprovalWait:
     """一次待决定的审批。`event` 负责唤醒等待方，`decision` 是用户的裁决。"""
 
     event: threading.Event = field(default_factory=threading.Event)
-    decision: str | None = None
+    decision: ApprovalOutcome | None = None
     deadline: float = float("inf")
     decision_record: dict[str, Any] | None = None
 
@@ -441,16 +441,22 @@ class TurnRunner:
                 return False
             if persist is not None:
                 wait.decision_record = persist()
-            wait.decision = (wait.decision_record.get("decision") if wait.decision_record
-                             else "approve" if approved else "deny")
+            recorded = (ApprovalOutcome.parse(wait.decision_record.get("decision"))
+                        if wait.decision_record else None)
+            wait.decision = (recorded if recorded is not None else
+                             ApprovalOutcome.APPROVE if approved else ApprovalOutcome.DENY)
             wait.event.set()
             return True
 
-    def expire_approval(self, approval_id: str) -> None:
+    def expire_approval(self, approval_id: str,
+                        outcome: ApprovalOutcome | str = ApprovalOutcome.EXPIRED) -> None:
+        parsed = ApprovalOutcome.parse(outcome)
+        if parsed is None or parsed in {ApprovalOutcome.APPROVE, ApprovalOutcome.DENY}:
+            raise ValueError("审批失效结果必须是 expired、cancelled 或 unavailable")
         with self._approval_lock:
             wait = self._pending_approvals.get(approval_id)
             if wait is not None and wait.decision is None:
-                wait.decision = "expired"
+                wait.decision = parsed
                 wait.event.set()
 
     def approval_settled(self, approval_id: str) -> bool:
@@ -458,17 +464,21 @@ class TurnRunner:
             wait = self._pending_approvals.get(approval_id)
             return wait is None or wait.decision is not None
 
-    def _await_approval(self, approval_id: str) -> str:
-        """等一次审批；超时或回合被取消都返回未批准。"""
+    def _await_approval(self, approval_id: str) -> ApprovalOutcome:
+        """等一次审批；超时与取消按不同结果返回，均按未批准处理。"""
         wait = self._pending_approvals[approval_id]
         while True:
             with self._approval_lock:
                 if wait.decision is not None:
                     return wait.decision
-                if self.cancelled() or time.monotonic() >= wait.deadline:
-                    wait.decision = "expired"
+                if self.cancelled():
+                    wait.decision = ApprovalOutcome.CANCELLED
                     wait.event.set()
-                    return "expired"
+                    return ApprovalOutcome.CANCELLED
+                if time.monotonic() >= wait.deadline:
+                    wait.decision = ApprovalOutcome.EXPIRED
+                    wait.event.set()
+                    return ApprovalOutcome.EXPIRED
                 remaining = wait.deadline - time.monotonic()
             wait.event.wait(min(0.2, remaining))
 
@@ -761,6 +771,10 @@ class TurnRunner:
                                      provider_continuation, tool_batch_assistant_item_id)
 
         if approval is not None:
+            self.sessions.record_approval_asked(
+                thread_id, approval_id=approval["approvalId"], item_id=entry.id,
+                turn_id=self.turn_id, tool_name=name,
+                params_digest=approval["paramsDigest"])
             self.notify(
                 N_APPROVAL_REQUESTED,
                 {
@@ -775,24 +789,40 @@ class TurnRunner:
                     "deadline": approval["deadline"],
                 },
             )
-            decision = self._await_approval(approval["approvalId"])
+            raw_decision = self._await_approval(approval["approvalId"])
+            decision = ApprovalOutcome.parse(raw_decision) or ApprovalOutcome.UNAVAILABLE
             with self._approval_lock:
                 wait = self._pending_approvals.pop(approval["approvalId"], None)
-            approval["decision"] = decision
+            approval["decision"] = decision.value
             if wait is not None and wait.decision_record is not None:
                 approval.update(wait.decision_record["approval"])
+                recorded = ApprovalOutcome.parse(approval.get("decision"))
+                if recorded is not None:
+                    decision = recorded
+                approval["decision"] = decision.value
             else:
                 approval["decidedAt"] = datetime.now(timezone.utc).isoformat()
             # Persist consent before any side effect. A restart never consumes it again.
-            decision_phase = ("approved" if decision == "approve" else
-                              "not_approved" if decision == "deny" else "not_executed")
+            decision_phase = ("approved" if decision is ApprovalOutcome.APPROVE else
+                              "not_approved" if decision is ApprovalOutcome.DENY else "not_executed")
             self._tool_phase(thread_id, entry, decision_phase, approval)
-            if decision != "approve":
-                message = ("用户拒绝了这个操作" if decision == "deny" else
-                           "审批已失效或等待已取消，工具未执行")
-                error_code = "NOT_APPROVED" if decision == "deny" else (
-                    "CANCELLED" if self.cancelled() else "APPROVAL_EXPIRED")
-                execution_state = "not_approved" if decision == "deny" else "not_executed"
+            self.sessions.record_approval_decided(
+                thread_id, approval_id=approval["approvalId"], item_id=entry.id,
+                turn_id=self.turn_id, tool_name=name,
+                params_digest=approval["paramsDigest"], outcome=decision)
+            if decision is not ApprovalOutcome.APPROVE:
+                if decision is ApprovalOutcome.DENY:
+                    message = "用户拒绝了这个操作"
+                    error_code, execution_state = "NOT_APPROVED", "not_approved"
+                elif decision is ApprovalOutcome.CANCELLED:
+                    message = "审批等待已取消，工具未执行"
+                    error_code, execution_state = "CANCELLED", "not_executed"
+                elif decision is ApprovalOutcome.UNAVAILABLE:
+                    message = "审批通道不可用，未获批准，工具未执行"
+                    error_code, execution_state = "APPROVAL_UNAVAILABLE", "not_executed"
+                else:
+                    message = "审批已失效，工具未执行"
+                    error_code, execution_state = "APPROVAL_EXPIRED", "not_executed"
                 disposition = disposition_for_state(execution_state, write=True)
                 denied = ToolResult(
                     ok=False, command=name, error={"code": error_code, "message": message}
@@ -1286,6 +1316,16 @@ class TurnRunner:
             raise ValueError("模型请求外部上下文前缀重复，拒绝继续")
         return list(remaining)
 
+    def _summary_generation(self, thread_id: str) -> tuple[str, Any] | None:
+        """返回当前最新摘要检查点的代际标识；没有摘要时为 None。"""
+        for entry in reversed(self.sessions.read_entries(thread_id)):
+            if entry.get("type") != "context_checkpoint":
+                continue
+            payload = entry.get("payload")
+            if isinstance(payload, Mapping):
+                return (str(entry.get("id")), payload.get("sourceDigest"))
+        return None
+
     def _stop_recovery_signal(self, request: ModelRequest,
                               assistant: AssistantMessage) -> tuple[StopRecoverySignal | None, bool]:
         """Return a narrow stop signal plus whether calibrated usage gates recovery."""
@@ -1368,86 +1408,100 @@ class TurnRunner:
                 raise ValueError("模型续接请求偏移超出配置上限")
             pending_steering: tuple[list[UserMessage], Callable[[], None]] | None = None
             overflow_retried = False
+            recovered_request: ModelRequest | None = None
             for _round in range(self.request_offset, max_model_requests):
                 if self.cancelled():
                     return "interrupted"
 
                 staged = None
-                if self.stage_steering is not None:
-                    staged = pending_steering if pending_steering is not None else self.stage_steering()
-                    pending_steering = None
-                    if staged[0]:
-                        loop_guard.reset()
-                    messages.extend(staged[0])
-                elif self.drain_steering is not None:
-                    steering = self.drain_steering()
-                    if steering:
-                        loop_guard.reset()
-                    messages.extend(steering)
-                if self.context_check is not None:
-                    self.context_check([*external_messages, *messages], self.system_prompt)
-
-                request = ModelRequest(
-                    model=self.config.model,
-                    system=self.system_prompt,
-                    messages=tuple((*external_messages, *messages)),
-                    tools=specs,
-                    max_tokens=self.config.max_tokens,
-                    effort=self.config.effort,
-                    thinking=self.config.thinking,
-                    recovery_budget=recovery_budget,
-                )
-                steering_batches = [staged[0]] if staged is not None and staged[0] else []
+                steering_batches: list[list[UserMessage]] = []
                 request_budget: dict[str, Any] = {}
-                commits: list[Callable[[], None]] = []
-                if self.request_preparer is not None:
+                transform_facts: dict[str, Any] = {}
+                steering_applied = False
+                if recovered_request is not None:
+                    # 恢复已推进摘要代际，直接复用重建请求，避免重复执行准备副作用。
+                    request = recovered_request
+                    recovered_request = None
+                    self._record_preparation(thread_id, request, request_budget,
+                                            transform_facts=transform_facts,
+                                            fingerprint_stage="final",
+                                            steering_applied=False)
+                else:
+                    if self.stage_steering is not None:
+                        staged = pending_steering if pending_steering is not None else self.stage_steering()
+                        pending_steering = None
+                        if staged[0]:
+                            loop_guard.reset()
+                        messages.extend(staged[0])
+                    elif self.drain_steering is not None:
+                        steering = self.drain_steering()
+                        if steering:
+                            loop_guard.reset()
+                        messages.extend(steering)
+                    if self.context_check is not None:
+                        self.context_check([*external_messages, *messages], self.system_prompt)
+
+                    request = ModelRequest(
+                        model=self.config.model,
+                        system=self.system_prompt,
+                        messages=tuple((*external_messages, *messages)),
+                        tools=specs,
+                        max_tokens=self.config.max_tokens,
+                        effort=self.config.effort,
+                        thinking=self.config.thinking,
+                        recovery_budget=recovery_budget,
+                    )
+                    steering_batches = [staged[0]] if staged is not None and staged[0] else []
+                    request_budget: dict[str, Any] = {}
+                    commits: list[Callable[[], None]] = []
+                    if self.request_preparer is not None:
+                        try:
+                            before = request
+                            self.preparing_request_index = _round
+                            request, request_budget = self.request_preparer(request)
+                            messages = self._history_messages(request, external_messages)
+                            # A summary can take long enough for new steering to arrive.
+                            # Catch up once, before consuming either batch or calling a model.
+                            if staged is not None:
+                                commits.append(staged[1])
+                            prepared_history = request.messages != before.messages
+                            if (prepared_history and self.stage_steering is not None
+                                    and not (self.steering_mode == "one-at-a-time"
+                                             and staged is not None and staged[0])):
+                                catch_up, catch_up_commit = self.stage_steering()
+                                if catch_up:
+                                    loop_guard.reset()
+                                    steering_batches.append(catch_up)
+                                    messages.extend(catch_up)
+                                    request = replace(request, messages=tuple((*external_messages, *messages)))
+                                    request, request_budget = self.request_preparer(request)
+                                    messages = self._history_messages(request, external_messages)
+                                    commits.append(catch_up_commit)
+                        except ContextBudgetExceeded as exc:
+                            self._record_preparation(thread_id, request, exc.budget,
+                                                    fingerprint_stage="prepared")
+                            if self.cancelled():
+                                return "interrupted"
+                            message = str(exc)
+                            self.append_agent(thread_id, message, status="failed")
+                            self.notify(N_SESSION_ERROR, {"threadId": thread_id,
+                                "code": "CONTEXT_BUDGET_EXCEEDED", "message": message})
+                            return "blocked"
+                        except ContextCompactionFailed as exc:
+                            return self._context_failed(thread_id, exc)
+                        except ModelRequestRejected as exc:
+                            return self._request_rejected(thread_id, exc)
                     try:
-                        before = request
-                        self.preparing_request_index = _round
-                        request, request_budget = self.request_preparer(request)
-                        messages = self._history_messages(request, external_messages)
-                        # A summary can take long enough for new steering to arrive.
-                        # Catch up once, before consuming either batch or calling a model.
-                        if staged is not None:
-                            commits.append(staged[1])
-                        prepared_history = request.messages != before.messages
-                        if (prepared_history and self.stage_steering is not None
-                                and not (self.steering_mode == "one-at-a-time"
-                                         and staged is not None and staged[0])):
-                            catch_up, catch_up_commit = self.stage_steering()
-                            if catch_up:
-                                loop_guard.reset()
-                                steering_batches.append(catch_up)
-                                messages.extend(catch_up)
-                                request = replace(request, messages=tuple((*external_messages, *messages)))
-                                request, request_budget = self.request_preparer(request)
-                                messages = self._history_messages(request, external_messages)
-                                commits.append(catch_up_commit)
-                    except ContextBudgetExceeded as exc:
-                        self._record_preparation(thread_id, request, exc.budget,
-                                                fingerprint_stage="prepared")
-                        if self.cancelled():
-                            return "interrupted"
-                        message = str(exc)
-                        self.append_agent(thread_id, message, status="failed")
-                        self.notify(N_SESSION_ERROR, {"threadId": thread_id,
-                            "code": "CONTEXT_BUDGET_EXCEEDED", "message": message})
-                        return "blocked"
-                    except ContextCompactionFailed as exc:
-                        return self._context_failed(thread_id, exc)
+                        request, transform_facts = check_model_request(self.lifecycle_hooks, self.config, request, request_budget,
+                            purpose="turn", request_index=_round, cancel_event=self._cancel,
+                            thread_id=thread_id, turn_id=self.turn_id, max_model_requests=max_model_requests)
                     except ModelRequestRejected as exc:
                         return self._request_rejected(thread_id, exc)
-                try:
-                    request, transform_facts = check_model_request(self.lifecycle_hooks, self.config, request, request_budget,
-                        purpose="turn", request_index=_round, cancel_event=self._cancel,
-                        thread_id=thread_id, turn_id=self.turn_id, max_model_requests=max_model_requests)
-                except ModelRequestRejected as exc:
-                    return self._request_rejected(thread_id, exc)
-                prepared_history = tuple(self._history_messages(request, external_messages))
-                ensure_append_only_history(sent_history, prepared_history,
-                                           rebuilt=request.history_rebuilt)
-                sent_history = prepared_history
-                messages = list(prepared_history)
+                    prepared_history = tuple(self._history_messages(request, external_messages))
+                    ensure_append_only_history(sent_history, prepared_history,
+                                               rebuilt=request.history_rebuilt)
+                    sent_history = prepared_history
+                    messages = list(prepared_history)
                 if self.cancelled():
                     return "interrupted"
                 # 指纹在变换与任务身份之后、调用 provider 之前统一计算，
@@ -1463,10 +1517,10 @@ class TurnRunner:
                     # 都不得把整回合炸成 error。commit 实现内部已对单项做降级收尾
                     # （转 paused），此处再兜一层，保证回合按原有语义继续。
                     for commit in commits:
-                        try:
-                            commit()
-                        except Exception:
-                            pass
+                            try:
+                                commit()
+                            except Exception:
+                                pass
                 elif staged is not None:
                     try:
                         staged[1]()
@@ -1489,21 +1543,37 @@ class TurnRunner:
                     recovery_blocked = False
                     if (self.last_stream_recoverable and self.recover_context is not None and
                             not overflow_retried and _round + 1 < max_model_requests):
-                        if recovery_budget.consume_retry(self._cancel):
-                            overflow_retried = True
+                        reservation = recovery_budget.reserve_retry(self._cancel)
+                        if reservation is not None:
+                            if self.cancelled():
+                                reservation.release()
+                                return "interrupted"
+                            generation_before = self._summary_generation(thread_id)
+                            replacement = None
                             try:
                                 replacement = self.recover_context(request)
-                            except ContextCompactionFailed as exc:
-                                return self._context_failed(thread_id, exc)
+                            except ContextCompactionFailed:
+                                reservation.release()
                             except ModelRequestRejected as exc:
+                                reservation.release()
                                 return self._request_rejected(thread_id, exc)
                             if self.cancelled():
+                                reservation.release()
                                 return "interrupted"
+                            advanced = False
                             if replacement is not None:
-                                messages = self._history_messages(replacement, external_messages)
-                                ensure_append_only_history(sent_history, tuple(messages), rebuilt=True)
-                                sent_history = tuple(messages)
+                                try:
+                                    messages = self._history_messages(replacement, external_messages)
+                                except Exception:
+                                    reservation.release()
+                                    raise
+                                advanced = self._summary_generation(thread_id) != generation_before
+                            if advanced and reservation.commit():
+                                overflow_retried = True
+                                loop_guard.reset()
+                                recovered_request = replacement
                                 continue
+                            reservation.release()
                         else:
                             if self.cancelled():
                                 return "interrupted"
