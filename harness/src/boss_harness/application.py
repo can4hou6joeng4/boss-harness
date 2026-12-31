@@ -4793,6 +4793,7 @@ class ApplicationService:
         self.events.emit("toolCall/completed", {
             **payload, "toolName": result["toolName"], "status": result["status"], "ok": False,
             "executionState": result["executionState"],
+            **({"disposition": result["disposition"]} if result.get("disposition") is not None else {}),
             "error": {"code": result.get("errorCode"), "message": result.get("resultSummary")},
             "resultSummary": result.get("resultSummary"),
         })

@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 EVENTS = "apps/desktop/src/renderer/src/data/harnessEvents.ts"
 BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
 APP = "apps/desktop/src/renderer/src/App.tsx"
+AGENT = "harness/src/boss_harness/agent.py"
+APPLICATION = "harness/src/boss_harness/application.py"
+SESSION = "harness/src/boss_harness/session.py"
 
 EVENT_FRAGMENTS = (
     "resultSummary?: string; error?: { code?: string; message?: string; recovery_action?: string };",
@@ -146,6 +149,40 @@ def check_harness_events() -> int:
         raise ValueError(f"{APP} 的流式增量必须按动画帧批量写入")
     if "const pendingDelta = useRef" not in app or "discardPendingDelta(id);" not in app:
         raise ValueError(f"{APP} 的待写增量必须在快照与卸载时清理")
+    agent = _read(AGENT)
+    checked += _expect(
+        (
+            '"executionState": payload["executionState"],',
+            '**({"disposition": disposition} if disposition is not None else {}),',
+            '"source": source,',
+            '"approval": approval,',
+        ),
+        agent,
+        AGENT,
+    )
+    application = _read(APPLICATION)
+    checked += _expect(
+        (
+            '"executionState": result["executionState"],',
+            '**({"disposition": result["disposition"]} if result.get("disposition") is not None else {}),',
+            '"error": {"code": result.get("errorCode"), "message": result.get("resultSummary")},',
+        ),
+        application,
+        APPLICATION,
+    )
+    session = _read(SESSION)
+    checked += _expect(
+        (
+            'from boss_harness.tool_results import MAX_PAGE_BYTES, disposition_for_state, wire_size',
+            'disposition = disposition_for_state(payload.get("executionState"), write=True)',
+            'payload["disposition"] = disposition',
+            '"disposition": payload.get("disposition")}',
+        ),
+        session,
+        SESSION,
+    )
+    if '"disposition": payload.get("disposition")}' not in session:
+        raise ValueError(f"{SESSION} 的审批结果必须返回合法处置字段")
     return checked + 3
 
 
