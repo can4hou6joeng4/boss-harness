@@ -1,0 +1,100 @@
+.new-project-surface .new-project-form {
+  gap: var(--cpui-space-4);
+  padding: var(--cpui-space-5) var(--cpui-space-5) var(--cpui-space-6);
+  color: var(--cpui-foreground);
+}
+
+.new-project-surface .new-project-form > label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpui-space-2);
+  color: var(--cpui-muted-foreground);
+  font-size: 12px;
+}
+
+.new-project-surface .new-project-form > label > input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--cpui-control-height-lg);
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-border);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font: inherit;
+  font-size: 13px;
+  transition: border-color var(--cpui-motion-fast);
+}
+
+.new-project-surface .new-project-form > label > input:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+  border-color: var(--cpui-focus-ring-color);
+}
+
+.new-project-surface .new-project-form > p {
+  margin: 0;
+  color: var(--cpui-muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.new-project-surface .new-project-form > .context-panel-warning {
+  margin: 0;
+  padding: var(--cpui-space-2) var(--cpui-space-3);
+  border: 1px solid var(--cpui-danger);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-surface);
+  color: var(--cpui-foreground);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.new-project-surface .new-project-form > .solid-button {
+  align-self: flex-end;
+  min-height: var(--cpui-control-height-md);
+  padding: var(--cpui-space-2) var(--cpui-space-4);
+  border: 1px solid var(--cpui-accent);
+  border-radius: var(--radius-sm);
+  background: var(--cpui-accent);
+  color: var(--cpui-background);
+  font-size: 12px;
+  transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast), color var(--cpui-motion-fast);
+}
+
+.new-project-surface .new-project-form > .solid-button:hover {
+  border-color: var(--cpui-ring);
+}
+
+.new-project-surface .new-project-form > .solid-button:disabled {
+  border-color: var(--cpui-border);
+  background: var(--cpui-surface);
+  color: var(--cpui-muted-foreground);
+  cursor: default;
+}
+
+.new-project-surface .new-project-form > .solid-button:focus-visible {
+  outline: var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color);
+  outline-offset: var(--cpui-focus-ring-offset);
+}
+
+@media (max-width: 640px) {
+  .new-project-surface .new-project-form {
+    padding: var(--cpui-space-4);
+  }
+
+  .new-project-surface .new-project-form > .solid-button {
+    align-self: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .new-project-surface .new-project-form > label > input {
+    transition-duration: 0.01ms;
+  }
+
+  .new-project-surface .new-project-form > .solid-button {
+    transition-duration: 0.01ms;
+  }
+}

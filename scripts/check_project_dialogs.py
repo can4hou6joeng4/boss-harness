@@ -27,7 +27,7 @@ PROJECT_FRAGMENTS = (
     'title="新建项目"',
     'title="更改项目显示名称"',
     'title="移除本地分组"',
-    'className="dialog-form" onSubmit={event => { event.preventDefault(); onCreateProject(); }}',
+    'className="dialog-form new-project-form" onSubmit={event => { event.preventDefault(); onCreateProject(); }}',
     'className="dialog-form" onSubmit={event => { event.preventDefault(); onRenameProject(); }}',
     'autoFocus maxLength={PROJECT_NAME_MAX_LENGTH * 2}',
     'value={projectName} onChange={event => onProjectNameChange(event.target.value)}',
@@ -107,7 +107,7 @@ BEHAVIOR_MUTATIONS = (
     ("新建标题", "project", 'title="新建项目"'),
     ("重命名标题", "project", 'title="更改项目显示名称"'),
     ("移除标题", "project", 'title="移除本地分组"'),
-    ("新建表单", "project", 'className="dialog-form" onSubmit={event => { event.preventDefault(); onCreateProject(); }}'),
+    ("新建表单", "project", 'className="dialog-form new-project-form" onSubmit={event => { event.preventDefault(); onCreateProject(); }}'),
     ("重命名表单", "project", 'className="dialog-form" onSubmit={event => { event.preventDefault(); onRenameProject(); }}'),
     ("项目名称受控值", "project", 'value={projectName} onChange={event => onProjectNameChange(event.target.value)}'),
     ("文件夹名称受控值", "project", 'value={folderName} onChange={event => onFolderNameChange(event.target.value)}'),
@@ -181,7 +181,8 @@ def _check_structure(project: str, app: str) -> int:
             raise ValueError(f"{PROJECT_DIALOGS} 不得包含运行时能力：{marker}")
     checked += len(CHILD_FORBIDDEN)
     checked += _expect_count(project, "<ModalSurface", 3, str(PROJECT_DIALOGS))
-    checked += _expect_count(project, 'className="compact-dialog"', 3, str(PROJECT_DIALOGS))
+    checked += _expect_count(project, 'className="compact-dialog new-project-surface"', 1, str(PROJECT_DIALOGS))
+    checked += _expect_count(project, 'className="compact-dialog"', 2, str(PROJECT_DIALOGS))
     checked += _expect_count(project, "returnFocus={returnFocus}", 2, str(PROJECT_DIALOGS))
     checked += _expect_count(project, "autoFocus maxLength={PROJECT_NAME_MAX_LENGTH * 2}", 2, str(PROJECT_DIALOGS))
     checked += _expect_count(project, 'className="context-panel-warning" role="alert"', 2, str(PROJECT_DIALOGS))
