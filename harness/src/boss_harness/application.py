@@ -1057,6 +1057,7 @@ class ApplicationService:
                           "queueActiveItems": snapshot_queue["activeItems"],
                           "queueCounts": snapshot_queue["counts"],
                           "queueTruncated": snapshot_queue["truncated"],
+                          "queueSkippedItems": snapshot_queue["skippedItems"],
                           "snapshotId": snapshot_id, "itemCount": item_count, **branch_extra}
                 self._check_response_budget(result)
                 return result
@@ -1095,7 +1096,8 @@ class ApplicationService:
                     "activeTurnId": job["turnId"] if job else None,
                     "eventCursor": self.sessions.latest_event_cursor(), "queue": queue["items"],
                     "queueTotalItems": queue["totalItems"], "queueActiveItems": queue["activeItems"],
-                    "queueCounts": queue["counts"], "queueTruncated": queue["truncated"]}
+                    "queueCounts": queue["counts"], "queueTruncated": queue["truncated"],
+                    "queueSkippedItems": queue["skippedItems"]}
             if branch:
                 result["view"] = "branch"
                 result["branch"] = self.sessions.read_leaf(thread_id, entries=pinned)

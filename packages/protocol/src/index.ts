@@ -574,6 +574,8 @@ export interface ThreadReadResponse {
   /** Durable queued / delivering / paused breakdown; independent of the bounded projection. */
   queueCounts?: QueueStatusCounts;
   queueTruncated?: boolean;
+  /** Count of unreadable durable queue rows excluded from `queue`; their contents are never returned. */
+  queueSkippedItems?: number;
   snapshotId?: string;
   itemCount?: number;
   view?: "branch";
@@ -945,6 +947,8 @@ export interface QueueListResponse {
   /** Durable queued / delivering / paused breakdown; independent of the bounded `items`. */
   counts?: QueueStatusCounts;
   truncated?: boolean;
+  /** Count of unreadable durable queue rows excluded from `items`; their contents are never returned. */
+  skippedItems?: number;
 }
 export interface QueueGetParams { threadId: string; queueId: string }
 /** `queue/update`：仅改写仍在排队（`queued`）的正文；能力为 `queueUpdate`。 */

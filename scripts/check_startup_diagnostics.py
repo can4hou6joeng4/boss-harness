@@ -23,7 +23,11 @@ from boss_harness.startup_check import (  # noqa: E402
     _directories_overlap,
     _insecure_base_url,
     _is_loopback_host,
+    _model_check,
+    _python_check,
     _runtime_check,
+    _state_check,
+    _state_directory_owned,
     render_text,
     startup_report,
 )
@@ -1151,7 +1155,50 @@ def _behavior_checks() -> int:
     _expect_value(f"Unicode {unicodedata.unidata_version}" in render_text(generated), True, "文本 Unicode 版本")
     mixed = render_text(_report([checks["warning"], checks["error"]]))
     _expect_value(mixed.splitlines()[0], "本地配置自检：发现 1 个错误、1 项警告", "错误与警告并存")
-    return len(cases) + 6
+
+    # 缺依赖与配置解析失败必须分开归码，且都不回显异常原文。
+    import_failure = _model_check(lambda: (_ for _ in ()).throw(ModuleNotFoundError("secret-runtime-module")),
+                                  "", None)
+    _expect_value((import_failure["name"], import_failure["status"], import_failure["code"]),
+                  ("model", "error", "MODEL_RUNTIME_DEPENDENCY_MISSING"), "模型读取缺依赖")
+    _expect_value("secret-runtime-module" in json.dumps(import_failure, ensure_ascii=False), False,
+                  "缺依赖不回显模块名")
+    config_failure = _model_check(lambda: (_ for _ in ()).throw(ValueError("secret-config-value")), "", None)
+    _expect_value((config_failure["status"], config_failure["code"]), ("error", "MODEL_CONFIG_INVALID"),
+                  "模型解析失败保持原归码")
+    with patch("boss_harness.startup_check.sys.version_info", (3, 10, 14)):
+        low_python = _python_check()
+    _expect_value((low_python["name"], low_python["status"], low_python["code"]),
+                  ("python", "warning", "PYTHON_VERSION_LOW"), "Python 低于 3.11")
+    with patch("boss_harness.startup_check.sys.version_info", (3, 11, 0)):
+        good_python = _python_check()
+    _expect_value((good_python["name"], good_python["status"], good_python["code"]),
+                  ("python", "ok", "PYTHON_VERSION_VALID"), "Python 满足 3.11")
+    with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+        state = Path(directory)
+        _expect_value(_state_check(state)["code"], "STATE_DIRECTORY_VALID", "无锁无残留状态目录通过")
+        _expect_value((state / ".owner.lock").exists(), False, "自检不创建占用锁")
+        lock_path = state / ".owner.lock"
+        lock_path.write_bytes(b"")
+        import fcntl
+        holder = os.open(lock_path, os.O_RDWR)
+        try:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _expect_value(_state_directory_owned(state), True, "只读探测发现占用锁")
+            owned = _state_check(state)
+        finally:
+            os.close(holder)
+        _expect_value((owned["status"], owned["code"]), ("error", "STATE_DIRECTORY_OWNED"),
+                      "占用锁报目录错误")
+        _expect_value(lock_path.read_bytes(), b"", "占用锁探测不改写锁文件")
+        _expect_value(_state_directory_owned(state), False, "锁释放后可探测")
+        repair = state / "repairs" / "20260101T000000Z-abcd1234"
+        repair.mkdir(parents=True)
+        (repair / "intent.json").write_text("[\"state.sqlite3\"]\n", encoding="utf-8")
+        _expect_value(_state_check(state)["code"], "STATE_REPAIR_INTERRUPTED", "缺完成清单的修复残留")
+        (repair / "manifest.json").write_text("[]\n", encoding="utf-8")
+        _expect_value(_state_check(state)["code"], "STATE_DIRECTORY_VALID", "有完成清单的修复残留通过")
+    return len(cases) + 19
 
 
 def _boundary_checks() -> int:

@@ -60,20 +60,26 @@ QUEUE_FRAGMENTS = (
     "if (!isQueueItem(item)) return null;",
     "export function queuePageOf(response: QueueListResponse | null | undefined): QueuePage | null {",
     "if ((page.totalItems !== undefined && page.totalItems > items.length)",
+    "skippedItems?: number;",
+    "skippedItems?: unknown;",
     "page.truncated = true;",
     '} else if (typeof metadata.truncated === "boolean") {',
     "page.truncated = metadata.truncated;",
+    "if (isSafeCount(metadata.skippedItems)) page.skippedItems = metadata.skippedItems;",
+    "queueSkippedItems?: unknown;",
+    "skippedItems: snapshot.queueSkippedItems,",
     "const counts = queueStatusCountsOf(metadata.counts, page.activeItems);",
     "page.counts = counts;",
     "export function queuePageOfSnapshot(snapshot: {",
     "export function queueSubmissionLookup(page: QueuePage, clientUserMessageId: string): QueueSubmissionLookup {",
     'if (item) return item.status === "cancelled" ? { status: "cancelled", item } : { status: "found", item };',
-    'return page.truncated === true ? { status: "unknown" } : { status: "missing" };',
+    'return page.truncated === true || (page.skippedItems ?? 0) > 0 ? { status: "unknown" } : { status: "missing" };',
     "export function patchQueuePage(page: QueuePage | undefined, item: QueueItem): QueuePage {",
     "const delta = (!wasActive && nowActive) ? 1 : (wasActive && !nowActive) ? -1 : 0;",
     "activeItems = Math.max(0, page.activeItems + delta);",
     "totalItems = Math.max(page.totalItems + (exists ? 0 : 1), items.length);",
     "const countsDelta = page?.truncated === true ? delta : undefined;",
+    "skippedItems: page?.skippedItems,",
 )
 
 NODE_SCRIPT = r"""
@@ -89,6 +95,7 @@ const summarize = page => page === null ? null
 const summarizePatch = page => [
   page.items.length, page.totalItems ?? null, page.activeItems ?? null,
   page.counts ?? null, page.truncated ?? null, page.countsDelta ?? null,
+  page.skippedItems ?? null,
 ];
 const results = {
   active: [
@@ -138,17 +145,30 @@ const results = {
     summarize(pageOf([item()], { truncated: "yes" })),
     summarize(queuePageOfSnapshot({ queue: [item()], queueTotalItems: 2, queueActiveItems: 1, queueCounts: { queued: 1, delivering: 0, paused: 0 }, queueTruncated: true })),
   ],
+  skipped: [
+    pageOf([item()], { skippedItems: 3 }).skippedItems ?? null,
+    pageOf([item()], { skippedItems: -1 }).skippedItems ?? null,
+    pageOf([item()], { skippedItems: 1.5 }).skippedItems ?? null,
+    pageOf([item()], { skippedItems: "2" }).skippedItems ?? null,
+    queuePageOfSnapshot({
+      queue: [item()], queueSkippedItems: 4, queueTotalItems: 4, queueActiveItems: 1,
+      queueCounts: { queued: 1, delivering: 0, paused: 0 },
+    }).skippedItems ?? null,
+  ],
   lookup: [
     queueSubmissionLookup(pageOf([item({ clientUserMessageId: "m1" })]), "m1"),
     queueSubmissionLookup(pageOf([item({ clientUserMessageId: "m1", status: "cancelled" })]), "m1"),
     queueSubmissionLookup(pageOf([item()]), "m1"),
     queueSubmissionLookup(pageOf([item()], { truncated: true }), "m1"),
+    queueSubmissionLookup(pageOf([item()], { skippedItems: 1 }), "m1"),
+    queueSubmissionLookup(pageOf([item()], { skippedItems: -1 }), "m1"),
   ],
   patch: [
     summarizePatch(patchQueuePage(undefined, item())),
     summarizePatch(patchQueuePage({ items: [item()], activeItems: 1, totalItems: 1, counts: { queued: 1, delivering: 0, paused: 0 } }, item({ status: "delivered" }))),
     summarizePatch(patchQueuePage({ items: [item()], activeItems: 1, totalItems: 3, truncated: true }, item({ id: "i2", status: "queued" }))),
     summarizePatch(patchQueuePage({ items: [item()] }, item({ id: "i2", status: "queued" }))),
+    summarizePatch(patchQueuePage({ items: [item()], activeItems: 1, totalItems: 5, truncated: true, skippedItems: 2 }, item({ id: "i2", status: "queued" }))),
   ],
 };
 process.stdout.write(JSON.stringify(results));
@@ -172,6 +192,7 @@ EXPECTED_COUNTS = (
     {"activeItems": 2},
 )
 EXPECTED_LISTS = (1, None, None, None, None)
+EXPECTED_SKIPPED = (3, None, None, None, 4)
 EXPECTED_METADATA = (
     [5, 2, {"queued": 2, "delivering": 0, "paused": 0}, True],
     [None, None, None, False],
@@ -190,12 +211,15 @@ EXPECTED_LOOKUP = (
     {"status": "cancelled", "item": {**FOUND_ITEM, "status": "cancelled"}},
     {"status": "missing"},
     {"status": "unknown"},
+    {"status": "unknown"},
+    {"status": "missing"},
 )
 EXPECTED_PATCH = (
-    [1, 1, 1, None, None, None],
-    [1, 1, 0, {"queued": 0, "delivering": 0, "paused": 0}, None, None],
-    [2, 4, 2, None, True, {"queued": 1, "delivering": 0, "paused": 0}],
-    [2, 2, 2, None, None, None],
+    [1, 1, 1, None, None, None, None],
+    [1, 1, 0, {"queued": 0, "delivering": 0, "paused": 0}, None, None, None],
+    [2, 4, 2, None, True, {"queued": 1, "delivering": 0, "paused": 0}, None],
+    [2, 2, 2, None, None, None, None],
+    [2, 6, 2, None, True, {"queued": 1, "delivering": 0, "paused": 0}, 2],
 )
 
 
@@ -230,7 +254,7 @@ def _node_matrix() -> dict:
         raise ValueError("Node 未返回有效的队列映射结果") from None
     if not isinstance(payload, dict):
         raise ValueError("Node 未返回队列映射矩阵")
-    for key in ("active", "items", "counts", "lists", "metadata", "invalidMetadata", "lookup", "patch"):
+    for key in ("active", "items", "counts", "lists", "skipped", "metadata", "invalidMetadata", "lookup", "patch"):
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
     return payload
@@ -253,6 +277,7 @@ def _check_behaviors() -> int:
     checked += _compare(payload["counts"], EXPECTED_COUNTS, "计数")
     checked += _compare(payload["lists"], EXPECTED_LISTS, "列表")
     checked += _compare(payload["metadata"], EXPECTED_METADATA, "元数据")
+    checked += _compare(payload["skipped"], EXPECTED_SKIPPED, "跳过计数")
     checked += _compare(payload["invalidMetadata"], EXPECTED_INVALID_METADATA, "非法元数据")
     checked += _compare(payload["lookup"], EXPECTED_LOOKUP, "提交查找")
     checked += _compare(payload["patch"], EXPECTED_PATCH, "本地合入")
@@ -263,8 +288,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_queue_mapping.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_queue_mapping.py")
-    if "共 54 项结构、31 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_queue_mapping.py 检查 54 项结构、31 项行为")
+    if "共 60 项结构、39 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_queue_mapping.py 检查 60 项结构、39 项行为")
     return 2
 
 

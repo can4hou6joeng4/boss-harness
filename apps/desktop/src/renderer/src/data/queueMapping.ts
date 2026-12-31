@@ -13,6 +13,8 @@ export interface QueuePage {
   /** 内核按全部持久项统计的分类计数，不受条目投影截断影响；旧内核缺省。 */
   counts?: QueueStatusCounts;
   truncated?: boolean;
+  /** 内核跳过无法识别的持久队列行数；仅数字，不回传正文，旧内核缺省。 */
+  skippedItems?: number;
   /**
    * 本地变更对分类计数的增量，只由渲染层的本地合入填写，内核投影不会携带。
    * 截断投影拿不到完整分类，合并徽标时用它把已知计数校正到新的状态组成。
@@ -132,6 +134,7 @@ interface QueuePageMetadata {
   activeItems?: unknown;
   counts?: unknown;
   truncated?: unknown;
+  skippedItems?: unknown;
 }
 
 /** `queue/list` 与 `thread/resume` 共用的元数据校验；非法值按缺失处理，不进入界面。 */
@@ -165,6 +168,7 @@ function queuePageWithMetadata(items: QueueItem[], metadata: QueuePageMetadata):
       page.counts = counts;
     }
   }
+  if (isSafeCount(metadata.skippedItems)) page.skippedItems = metadata.skippedItems;
   return page;
 }
 
@@ -185,6 +189,7 @@ export function queuePageOfSnapshot(snapshot: {
   queueActiveItems?: unknown;
   queueCounts?: unknown;
   queueTruncated?: unknown;
+  queueSkippedItems?: unknown;
 }): QueuePage | null {
   const items = queueItemsOf(snapshot.queue);
   return items ? queuePageWithMetadata(items, {
@@ -192,6 +197,7 @@ export function queuePageOfSnapshot(snapshot: {
     activeItems: snapshot.queueActiveItems,
     counts: snapshot.queueCounts,
     truncated: snapshot.queueTruncated,
+    skippedItems: snapshot.queueSkippedItems,
   }) : null;
 }
 
@@ -210,7 +216,7 @@ export type QueueSubmissionLookup =
 export function queueSubmissionLookup(page: QueuePage, clientUserMessageId: string): QueueSubmissionLookup {
   const item = page.items.find(candidate => candidate.clientUserMessageId === clientUserMessageId);
   if (item) return item.status === "cancelled" ? { status: "cancelled", item } : { status: "found", item };
-  return page.truncated === true ? { status: "unknown" } : { status: "missing" };
+  return page.truncated === true || (page.skippedItems ?? 0) > 0 ? { status: "unknown" } : { status: "missing" };
 }
 
 /**
@@ -267,6 +273,7 @@ export function patchQueuePage(page: QueuePage | undefined, item: QueueItem): Qu
     activeItems,
     counts,
     truncated: page?.truncated,
+    skippedItems: page?.skippedItems,
     countsDelta,
   };
 }

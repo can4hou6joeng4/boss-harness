@@ -1,7 +1,6 @@
 """Private, bounded disk-backed projections used by frozen session snapshots."""
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Callable
 import json
 import os
@@ -15,7 +14,8 @@ import uuid
 
 from boss_harness.private_files import ensure_private_directory, open_private_file, restrict_private_file
 from boss_harness.queue_view import (ACTIVE_QUEUE_STATUSES, MAX_QUEUE_VIEW_ITEMS,
-                                     MAX_QUEUE_VIEW_TERMINAL_ITEMS, project_queue, queue_record)
+                                     MAX_QUEUE_VIEW_TERMINAL_ITEMS, QUEUE_STATUSES,
+                                     TERMINAL_QUEUE_STATUSES, project_queue, queue_record)
 from boss_harness.rpc import RpcError
 from boss_harness.session import (MAX_JSON_RECORD_DEPTH, MAX_SESSION_LINE_BYTES, _ITEM_ID_FIELDS,
                                   _decode_session_record, _fsync_directory, _json_depth_exceeded,
@@ -258,8 +258,9 @@ class SnapshotBuilder:
         self.connection.execute("CREATE INDEX items_by_id ON items(item_id)")
         self.connection.execute("CREATE TABLE aliases (alias TEXT PRIMARY KEY, ordinal INTEGER NOT NULL)")
         self.connection.execute("CREATE TABLE edits (item_id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, excluded INTEGER NOT NULL)")
-        self.connection.execute("CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, payload TEXT NOT NULL)")
+        self.connection.execute("CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL)")
         self.connection.execute("CREATE INDEX queue_items_order ON queue_items(ordinal)")
+        self.connection.execute("CREATE INDEX queue_items_status_order ON queue_items(status, ordinal)")
         self.count = 0
         self.item_bytes = 0
         self.queue_count = 0
@@ -356,9 +357,9 @@ class SnapshotBuilder:
                 raise ValueError("冻结会话超过快照条目存储上限")
             ordinal = self.queue_count
             self.queue_count += 1
-            self.connection.execute("""INSERT INTO queue_items(queue_id,ordinal,payload)
-                VALUES(?,?,?) ON CONFLICT(queue_id) DO UPDATE SET payload=excluded.payload""",
-                (record["id"], ordinal, encoded))
+            self.connection.execute("""INSERT INTO queue_items(queue_id,ordinal,status,payload)
+                VALUES(?,?,?,?) ON CONFLICT(queue_id) DO UPDATE SET status=excluded.status,payload=excluded.payload""",
+                (record["id"], ordinal, record["status"], encoded))
 
     def build(self, source: BinaryIO, size: int, live: dict[str, dict], cancelled,
               keep_ids: frozenset[str] | None = None) -> int:
@@ -428,6 +429,61 @@ class SnapshotBuilder:
 def _remove_snapshot_files(path: Path) -> None:
     for suffix in ("", "-journal", "-wal", "-shm"):
         Path(str(path) + suffix).unlink(missing_ok=True)
+
+
+def _ensure_queue_status(connection: sqlite3.Connection) -> None:
+    """旧快照迁移：新增 status 列并只回填一次有效记录的状态。"""
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(queue_items)").fetchall()}
+    if "status" in columns:
+        return
+    connection.execute("ALTER TABLE queue_items ADD COLUMN status TEXT")
+    updates: list[tuple[str, str]] = []
+    for queue_id, payload in connection.execute("SELECT queue_id,payload FROM queue_items").fetchall():
+        try:
+            decoded = json.loads(payload)
+        except (TypeError, ValueError, RecursionError):
+            continue
+        record = queue_record(decoded)
+        if record is not None:
+            updates.append((record["status"], queue_id))
+    if updates:
+        connection.executemany("UPDATE queue_items SET status=? WHERE queue_id=?", updates)
+    connection.execute("CREATE INDEX IF NOT EXISTS queue_items_status_order ON queue_items(status, ordinal)")
+    connection.commit()
+
+
+def _latest_queue_rows(connection: sqlite3.Connection, statuses: tuple[str, ...], limit: int,
+                       counts: dict[str, int]) -> tuple[list[tuple[int, dict]], int]:
+    """按已索引的 status 取指定类别最近的有效记录，单行只解码一次；坏行计入 skipped。"""
+    placeholders = ",".join("?" for _ in statuses)
+    cursor = connection.execute(
+        f"SELECT ordinal,status,payload FROM queue_items WHERE status IN ({placeholders}) ORDER BY ordinal DESC",
+        statuses)
+    rows: list[tuple[int, dict]] = []
+    skipped = 0
+    try:
+        while len(rows) < limit:
+            batch = cursor.fetchmany(max(limit, 64))
+            if not batch:
+                break
+            for ordinal, stored_status, payload in batch:
+                try:
+                    decoded = json.loads(payload)
+                except (TypeError, ValueError, RecursionError):
+                    record = None
+                else:
+                    record = queue_record(decoded)
+                if record is None or record.get("status") != stored_status:
+                    skipped += 1
+                    if stored_status in counts:
+                        counts[stored_status] = max(0, counts[stored_status] - 1)
+                    continue
+                rows.append((ordinal, record))
+                if len(rows) >= limit:
+                    break
+    finally:
+        cursor.close()
+    return rows, skipped
 
 
 class SnapshotStore:
@@ -689,44 +745,42 @@ class SnapshotStore:
             connection = _connect(path)
             try:
                 connection.execute("PRAGMA cache_size=-256")
-                rows = connection.execute("SELECT ordinal,payload FROM queue_items ORDER BY ordinal")
-                pending: deque[tuple[int, str]] = deque(maxlen=MAX_QUEUE_VIEW_ITEMS)
-                paused: deque[tuple[int, str]] = deque(maxlen=MAX_QUEUE_VIEW_ITEMS)
-                terminal: deque[tuple[int, str]] = deque(maxlen=MAX_QUEUE_VIEW_TERMINAL_ITEMS)
-                total = 0
-                active = 0
-                counts = {"queued": 0, "delivering": 0, "paused": 0}
-                for ordinal, payload in rows:
-                    try:
-                        decoded = json.loads(payload)
-                    except (TypeError, ValueError, RecursionError):
-                        continue
-                    # 与运行时投影一致：只有带有效 id、已知状态与字符串 input 的记录才计入总数与待处理。
-                    record = queue_record(decoded)
-                    if record is None:
-                        continue
-                    status = record["status"]
-                    total += 1
-                    if status in ACTIVE_QUEUE_STATUSES:
-                        active += 1
+                _ensure_queue_status(connection)
+                counts = {status: 0 for status in QUEUE_STATUSES}
+                skipped = 0
+                for status, count in connection.execute(
+                        "SELECT status, COUNT(*) FROM queue_items GROUP BY status").fetchall():
                     if status in counts:
-                        counts[status] += 1
-                    if status in {"queued", "delivering"}:
-                        pending.append((ordinal, payload))
-                    elif status in ACTIVE_QUEUE_STATUSES:
-                        paused.append((ordinal, payload))
+                        counts[status] += int(count)
                     else:
-                        terminal.append((ordinal, payload))
-                selected = sorted((*pending, *paused, *terminal), key=lambda row: row[0])
-                items = []
-                for _, payload in selected:
-                    try:
-                        item = json.loads(payload)
-                    except (TypeError, ValueError, RecursionError):
-                        continue
-                    if isinstance(item, dict):
-                        items.append(item)
-                return project_queue(items, total_items=total, active_items=active, counts=counts)
+                        skipped += int(count)
+                pending_rows, pending_skipped = _latest_queue_rows(
+                    connection, ("queued", "delivering"), MAX_QUEUE_VIEW_ITEMS, counts)
+                paused_rows, paused_skipped = _latest_queue_rows(
+                    connection, ("paused",), MAX_QUEUE_VIEW_ITEMS, counts)
+                terminal_rows, terminal_skipped = _latest_queue_rows(
+                    connection, tuple(sorted(TERMINAL_QUEUE_STATUSES)),
+                    MAX_QUEUE_VIEW_TERMINAL_ITEMS, counts)
+                skipped += pending_skipped + paused_skipped + terminal_skipped
+                # 与运行时投影同一优先顺序：暂停占位，随后待处理，最后终结窗口。
+                pending_rows.sort(key=lambda row: row[0])
+                paused_rows.sort(key=lambda row: row[0])
+                terminal_rows.sort(key=lambda row: row[0])
+                kept_paused = paused_rows[-MAX_QUEUE_VIEW_ITEMS:]
+                pending_room = max(0, MAX_QUEUE_VIEW_ITEMS - len(kept_paused))
+                kept_pending = pending_rows[-pending_room:] if pending_room else []
+                terminal_room = max(0, min(MAX_QUEUE_VIEW_TERMINAL_ITEMS,
+                                           MAX_QUEUE_VIEW_ITEMS - len(kept_pending) - len(kept_paused)))
+                kept_terminal = terminal_rows[-terminal_room:] if terminal_room else []
+                selected = sorted((*kept_pending, *kept_paused, *kept_terminal),
+                                  key=lambda row: row[0])
+                total = sum(counts.values())
+                active = sum(counts[status] for status in ACTIVE_QUEUE_STATUSES)
+                status_counts = {status: counts[status] for status in ("queued", "delivering", "paused")}
+                # 选中行解码结果直接复用，不再按 payload 二次 json.loads。
+                return project_queue([record for _, record in selected], total_items=total,
+                                     active_items=active, counts=status_counts,
+                                     skipped_items=skipped)
             finally:
                 connection.close()
 

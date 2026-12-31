@@ -105,8 +105,9 @@ BUILDER_FRAGMENTS = (
     "CREATE INDEX items_by_id ON items(item_id)",
     'CREATE TABLE aliases (alias TEXT PRIMARY KEY, ordinal INTEGER NOT NULL)',
     'CREATE TABLE edits (item_id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, excluded INTEGER NOT NULL)',
-    'CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, payload TEXT NOT NULL)',
+    'CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL)',
     "CREATE INDEX queue_items_order ON queue_items(ordinal)",
+    "CREATE INDEX queue_items_status_order ON queue_items(status, ordinal)",
 )
 WRITE_FRAGMENTS = (
     "encoded = json.dumps(item, ensure_ascii=False, allow_nan=False, separators=(\",\", \":\"))",
@@ -131,7 +132,9 @@ ENTRY_FRAGMENTS = (
     'len(replacement.encode("utf-8")) > _CONTEXT_EDIT_MAX_BYTES',
     "record = queue_record(payload)",
     'self.item_bytes += len(encoded.encode("utf-8")) - previous_size',
-    "ON CONFLICT(queue_id) DO UPDATE SET payload=excluded.payload",
+    "INSERT INTO queue_items(queue_id,ordinal,status,payload)",
+    "ON CONFLICT(queue_id) DO UPDATE SET status=excluded.status,payload=excluded.payload",
+    '(record["id"], ordinal, record["status"], encoded)',
 )
 BUILD_FRAGMENTS = (
     "self.connection.execute(\"BEGIN IMMEDIATE\")",
@@ -296,14 +299,32 @@ EDIT_FRAGMENTS = (
     'return {"entryId": row[0], "excluded": row[1] == 1}',
 )
 QUEUE_FRAGMENTS = (
-    "pending: deque[tuple[int, str]] = deque(maxlen=MAX_QUEUE_VIEW_ITEMS)",
-    "paused: deque[tuple[int, str]] = deque(maxlen=MAX_QUEUE_VIEW_ITEMS)",
-    "terminal: deque[tuple[int, str]] = deque(maxlen=MAX_QUEUE_VIEW_TERMINAL_ITEMS)",
-    "total += 1",
-    "if status in ACTIVE_QUEUE_STATUSES:",
-    'if status in {"queued", "delivering"}:',
-    "selected = sorted((*pending, *paused, *terminal), key=lambda row: row[0])",
-    "return project_queue(items, total_items=total, active_items=active, counts=counts)",
+    'columns = {row[1] for row in connection.execute("PRAGMA table_info(queue_items)").fetchall()}',
+    'connection.execute("ALTER TABLE queue_items ADD COLUMN status TEXT")',
+    'connection.execute("SELECT queue_id,payload FROM queue_items").fetchall()',
+    "connection.execute(\"CREATE INDEX IF NOT EXISTS queue_items_status_order ON queue_items(status, ordinal)\")",
+    "SELECT ordinal,status,payload FROM queue_items WHERE status IN ({placeholders}) ORDER BY ordinal DESC",
+    "record = queue_record(decoded)",
+    "if record is None or record.get(\"status\") != stored_status:",
+    "counts[stored_status] = max(0, counts[stored_status] - 1)",
+    "rows.append((ordinal, record))",
+    '"SELECT status, COUNT(*) FROM queue_items GROUP BY status"',
+    "_ensure_queue_status(connection)",
+    "tuple(sorted(TERMINAL_QUEUE_STATUSES))",
+    "MAX_QUEUE_VIEW_TERMINAL_ITEMS",
+    "kept_paused = paused_rows[-MAX_QUEUE_VIEW_ITEMS:]",
+    "pending_room = max(0, MAX_QUEUE_VIEW_ITEMS - len(kept_paused))",
+    "selected = sorted((*kept_pending, *kept_paused, *kept_terminal),",
+    "return project_queue([record for _, record in selected], total_items=total,",
+    "active_items=active, counts=status_counts,",
+    "skipped_items=skipped)",
+)
+QUEUE_FORBIDDEN = (
+    "SELECT ordinal,payload FROM queue_items ORDER BY ordinal",
+    "for ordinal, payload in rows:",
+    "pending: deque[tuple[int, str]]",
+    "selected = sorted((*pending, *paused, *terminal)",
+    "for _, payload in selected:",
 )
 METADATA_FRAGMENTS = (
     "self._prune_locked(time.monotonic())",
@@ -407,6 +428,14 @@ def check_snapshot_store() -> int:
     checked += _expect(PAGE_FRAGMENTS, module, MODULE)
     checked += _expect(EDIT_FRAGMENTS, module, MODULE)
     checked += _expect(QUEUE_FRAGMENTS, module, MODULE)
+    for fragment in QUEUE_FORBIDDEN:
+        if fragment in module:
+            raise ValueError(f"{MODULE} 回退到全表解码或二次解码：{fragment}")
+    checked += len(QUEUE_FORBIDDEN)
+    queue_body = module[module.index("    def queue(self"):module.index("    def _metadata_locked")]
+    if "json.loads(" in queue_body:
+        raise ValueError(f"{MODULE} 队列投影方法仍在持锁期间直接解码 payload")
+    checked += 1
     checked += _expect(METADATA_FRAGMENTS, module, MODULE)
     checked += _expect(INVALIDATE_FRAGMENTS, module, MODULE)
     checked += _expect(CLOSE_FRAGMENTS, module, MODULE)
@@ -487,7 +516,9 @@ def check_snapshot_store() -> int:
             'self.connection.execute("PRAGMA journal_mode=OFF")',
             "max_pages = MAX_SNAPSHOT_BYTES // page_size + 1",
             "CREATE INDEX items_by_id ON items(item_id)",
-            "CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, payload TEXT NOT NULL)",
+            "CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL)",
+            "CREATE INDEX queue_items_order ON queue_items(ordinal)",
+            "CREATE INDEX queue_items_status_order ON queue_items(status, ordinal)",
             "if cancelled():\n                raise ValueError(\"会话快照已因删除或关闭而取消\")\n"
             "            if size > MAX_SNAPSHOT_SOURCE_BYTES:",
             "self.connection.execute(\"BEGIN IMMEDIATE\")",
@@ -628,6 +659,33 @@ def _snapshot_db(path: Path, items: list[tuple[int, str, str]],
         connection.commit()
     finally:
         connection.close()
+
+
+def _queue_snapshot_db(path: Path, rows: list[tuple[str, int, str | None, str]], *,
+                       legacy: bool = False) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        if legacy:
+            connection.execute(
+                "CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, payload TEXT NOT NULL)")
+            connection.executemany(
+                "INSERT INTO queue_items VALUES (?, ?, ?)",
+                [(queue_id, ordinal, payload) for queue_id, ordinal, _, payload in rows])
+        else:
+            connection.execute(
+                "CREATE TABLE queue_items (queue_id TEXT PRIMARY KEY, ordinal INTEGER NOT NULL, "
+                "status TEXT NOT NULL, payload TEXT NOT NULL)")
+            connection.executemany(
+                "INSERT INTO queue_items VALUES (?, ?, ?, ?)",
+                [(queue_id, ordinal, status, payload) for queue_id, ordinal, status, payload in rows])
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _queue_payload(queue_id: str, status: str) -> str:
+    return json.dumps({"id": queue_id, "kind": "followUp", "status": status,
+                       "input": f"input-{queue_id}"}, ensure_ascii=False)
 
 
 def _register(store: SnapshotStore, snapshot_id: str, thread_id: str, path: Path, count: int,
@@ -1226,6 +1284,100 @@ def _behavior_checks() -> int:
         checked += _expect_value(reopened.metadata("branch-3", "thread-1"),
                                  (same_path, 0), "按会话删除不影响其他会话")
         reopened.cancel_build(build)
+
+        legacy_queue_path = reopened.root / "legacy-queue.sqlite"
+        legacy_rows = [
+            ("q0", 0, None, _queue_payload("q0", "queued")),
+            ("p0", 1, None, _queue_payload("p0", "paused")),
+            ("d0", 2, None, _queue_payload("d0", "delivered")),
+            ("bad-json", 3, None, "{"),
+            ("bad-status", 4, None, json.dumps({"id": "u0", "kind": "followUp", "status": "unknown", "input": "x"})),
+            ("missing-input", 5, None, json.dumps({"id": "u1", "kind": "followUp", "status": "queued"})),
+        ]
+        _queue_snapshot_db(legacy_queue_path, legacy_rows, legacy=True)
+        _register(reopened, "legacy-queue", "thread-1", legacy_queue_path, 3)
+        legacy_queue = reopened.queue("legacy-queue", "thread-1")
+        checked += _expect_value(
+            (legacy_queue["totalItems"], legacy_queue["activeItems"], legacy_queue["skippedItems"]),
+            (3, 2, 3), "旧快照队列迁移与坏行计数")
+        checked += _expect_value(
+            (legacy_queue["counts"], [item["id"] for item in legacy_queue["items"]]),
+            ({"queued": 1, "delivering": 0, "paused": 1}, ["q0", "p0", "d0"]), "旧快照有效记录回填")
+        connection = sqlite3.connect(legacy_queue_path)
+        try:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(queue_items)").fetchall()}
+            statuses = connection.execute(
+                "SELECT queue_id,status FROM queue_items ORDER BY queue_id").fetchall()
+            index_names = {row[1] for row in connection.execute("PRAGMA index_list(queue_items)").fetchall()}
+        finally:
+            connection.close()
+        checked += _expect_value("status" in columns, True, "旧快照新增状态列")
+        checked += _expect_value(
+            dict(statuses), {"bad-json": None, "bad-status": None, "d0": "delivered",
+                             "missing-input": None, "p0": "paused", "q0": "queued"},
+            "迁移仅回填有效状态")
+        checked += _expect_value("queue_items_status_order" in index_names, True, "状态覆盖索引")
+
+        corrupt_queue_path = reopened.root / "corrupt-queue.sqlite"
+        _queue_snapshot_db(corrupt_queue_path, [
+            ("q0", 0, "queued", _queue_payload("q0", "queued")),
+            ("q1", 1, "queued", _queue_payload("q1", "queued")),
+            ("broken", 2, "queued", "not-json"),
+            ("mismatch", 3, "paused", _queue_payload("mismatch", "delivered")),
+            ("d0", 4, "delivered", _queue_payload("d0", "delivered")),
+        ])
+        _register(reopened, "corrupt-queue", "thread-1", corrupt_queue_path, 5)
+        corrupt_queue = reopened.queue("corrupt-queue", "thread-1")
+        checked += _expect_value(
+            (corrupt_queue["totalItems"], corrupt_queue["activeItems"], corrupt_queue["skippedItems"]),
+            (3, 2, 2), "状态列坏行与错列记录扣减")
+        checked += _expect_value(
+            (corrupt_queue["counts"], [item["id"] for item in corrupt_queue["items"]]),
+            ({"queued": 2, "delivering": 0, "paused": 0}, ["q0", "q1", "d0"]), "坏行不进入投影")
+
+        window_queue_path = reopened.root / "window-queue.sqlite"
+        _queue_snapshot_db(window_queue_path, [
+            *[(f"d-{ordinal}", ordinal, "delivered", _queue_payload(f"d-{ordinal}", "delivered"))
+              for ordinal in range(100)],
+            *[(f"q-{ordinal}", 100 + ordinal, "queued", _queue_payload(f"q-{ordinal}", "queued"))
+              for ordinal in range(10)],
+        ])
+        _register(reopened, "window-queue", "thread-1", window_queue_path, 110)
+        original_loads = json.loads
+        with patch("boss_harness.snapshot_store.json.loads", side_effect=original_loads) as loader:
+            window_queue = reopened.queue("window-queue", "thread-1")
+        checked += _expect_value(loader.call_count <= 80, True, "队列窗口不整表解码")
+        checked += _expect_value(
+            (window_queue["totalItems"], window_queue["activeItems"], window_queue["skippedItems"],
+             window_queue["truncated"]),
+            (110, 10, 0, True), "终态窗口计数")
+        expected_window_ids = [f"d-{ordinal}" for ordinal in range(50, 100)] + [
+            f"q-{ordinal}" for ordinal in range(10)]
+        checked += _expect_value([item["id"] for item in window_queue["items"]], expected_window_ids,
+                                 "终态只取最新窗口")
+
+        long_queue_path = reopened.root / "long-queue.sqlite"
+        _queue_snapshot_db(long_queue_path, [
+            *[(f"q-{ordinal}", ordinal, "queued", _queue_payload(f"q-{ordinal}", "queued"))
+              for ordinal in range(220)],
+            *[(f"p-{ordinal}", 220 + ordinal, "paused", _queue_payload(f"p-{ordinal}", "paused"))
+              for ordinal in range(100)],
+            *[(f"t-{ordinal}", 320 + ordinal, "delivered", _queue_payload(f"t-{ordinal}", "delivered"))
+              for ordinal in range(1200)],
+        ])
+        _register(reopened, "long-queue", "thread-1", long_queue_path, 1520)
+        with patch("boss_harness.snapshot_store.json.loads", side_effect=original_loads) as loader:
+            long_queue = reopened.queue("long-queue", "thread-1")
+        checked += _expect_value(loader.call_count < 500, True, "千条终态仍只解码有界窗口")
+        checked += _expect_value(
+            (long_queue["totalItems"], long_queue["activeItems"], long_queue["skippedItems"],
+             long_queue["counts"], len(long_queue["items"])),
+            (1520, 320, 0, {"queued": 220, "delivering": 0, "paused": 100}, 200),
+            "长队列计数与有界投影")
+        expected_long_ids = [f"q-{ordinal}" for ordinal in range(120, 220)] + [
+            f"p-{ordinal}" for ordinal in range(100)]
+        checked += _expect_value([item["id"] for item in long_queue["items"]], expected_long_ids,
+                                 "暂停与待处理优先保留")
 
         reopened.close()
         checked += _expect_value(same_path.exists(), False, "关闭删除快照文件")

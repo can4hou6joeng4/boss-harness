@@ -51,7 +51,7 @@ BOSS_HARNESS_DIR="$trial_dir/state" .venv/bin/boss-harness --check --provider no
 | `BOSS_CLI_UNAVAILABLE` | 未找到招聘 CLI 的警告，不影响验证桌面连接。准备使用招聘工具时再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)安装并核对路径。 |
 | `BOSS_CLI_DATA_DIR_IN_REPO` | 让用户把 `BOSS_CLI_DATA_DIR` 移到仓库外；登录态与平台缓存不应进入可能被提交的目录。这是警告，不阻止启动。 |
 | `BOSS_CLI_DATA_DIR_OVERLAP` | 让用户为业务 CLI 数据目录与内核状态目录选择互不包含的两个目录。这是警告，不阻止启动。 |
-| `STATE_DIRECTORY_*` | 按报告建议选择当前用户拥有的独立目录，不要放宽权限。 |
+| `STATE_DIRECTORY_*` | 按报告建议选择当前用户拥有的独立目录，不要放宽权限；若提示目录被其他内核占用，先关闭占用实例。 |
 | `STATE_DIRECTORY_IN_REPO` | 让用户把状态目录移到仓库外；会话记录与附件不应进入可能被提交的目录。这是警告，不阻止启动。 |
 | `STATE_DIRECTORY_LOW_SPACE` | 提醒用户释放磁盘空间；这是警告，不阻止启动。 |
 
