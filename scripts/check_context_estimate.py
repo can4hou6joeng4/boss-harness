@@ -83,7 +83,7 @@ MESSAGES_ORDER = (
     'write_tools: frozenset[str] = frozenset({"boss_hr_greet", "boss_hr_resume"})) -> tuple[ChatMessage, ...]:',
     "marker = item.get(ANTHROPIC_CONTINUATION_FIELD)",
     'batch_assistant_id = item.get("toolBatchAssistantItemId")',
-    "content=wire_text(model_result_for_item(p, write_tools=write_tools)),",
+    "content=untrusted_tool_result_for_item(p, write_tools=write_tools),",
     'is_error=p.get("status") == "failed") for p in pending)))',
     'if kind != "toolCall" or (pending and item.get("toolBatchId") != batch):',
     'if isinstance(item.get("text"), str):',
@@ -563,7 +563,9 @@ def _behavior_checks() -> int:
         (AssistantMessage(blocks=(ToolCallBlock(id="c1", name="boss_list_jobs",
                                                 arguments={"page": 1}),)),
          ToolResultsMessage(results=(ToolResultItem(
-             tool_call_id="c1", content='{"ok": true}', is_error=False),))),
+             tool_call_id="c1",
+             content='<tool-result tool="boss_list_jobs" bytes="12" boundary="beef983b85e3441054eef8232e448dceb78242c7ab23e7c0f839588f256f1551">\n{"ok": true}\n</tool-result boundary="beef983b85e3441054eef8232e448dceb78242c7ab23e7c0f839588f256f1551">',
+             is_error=False),))),
         "单工具批次")
     checked += _expect_value(
         messages_from_items([tool_a, tool_b]),
@@ -572,8 +574,14 @@ def _behavior_checks() -> int:
                                   ToolCallBlock(id="c2", name="boss_list_jobs",
                                                 arguments={}))),
          ToolResultsMessage(results=(
-             ToolResultItem(tool_call_id="c1", content='{"ok": true}', is_error=False),
-             ToolResultItem(tool_call_id="c2", content='{"ok": false}', is_error=False)))),
+             ToolResultItem(
+                 tool_call_id="c1",
+                 content='<tool-result tool="boss_list_jobs" bytes="12" boundary="beef983b85e3441054eef8232e448dceb78242c7ab23e7c0f839588f256f1551">\n{"ok": true}\n</tool-result boundary="beef983b85e3441054eef8232e448dceb78242c7ab23e7c0f839588f256f1551">',
+                 is_error=False),
+             ToolResultItem(
+                 tool_call_id="c2",
+                 content='<tool-result tool="boss_list_jobs" bytes="13" boundary="fb5bdedebf53e8223f25346493e7a20f2fa6c0c6d2fbe480902302752ac0574a">\n{"ok": false}\n</tool-result boundary="fb5bdedebf53e8223f25346493e7a20f2fa6c0c6d2fbe480902302752ac0574a">',
+                 is_error=False)))),
         "同批合并")
     checked += _expect_value(
         len(messages_from_items([tool_a, dict(tool_b, toolBatchId="b2")])), 4, "批次拆分")

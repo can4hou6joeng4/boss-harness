@@ -26,8 +26,8 @@ from boss_harness.models.types import (
 )
 from boss_harness.session import (BRANCH_SUMMARY_ENTRY_TYPE, CheckpointCommittedError, Entry, SessionStore,
                                   branch_summary_issue)
-from boss_harness.tool_results import (canonical_result_text, disposition_for_state, model_result_for_item,
-                                       result_reference, tool_disposition, tool_execution_state)
+from boss_harness.tool_results import (canonical_result_text, disposition_for_state, result_reference,
+                                       tool_disposition, tool_execution_state, untrusted_tool_result_for_item)
 from boss_harness.usage import MAX_REQUEST_TOKENS, bounded_identifier
 
 
@@ -158,7 +158,7 @@ def messages_from_items(items: list[dict],
         messages.append(_wire_assistant(assistant_from_tool_batch(items, pending)))
         messages.append(ToolResultsMessage(results=tuple(
             ToolResultItem(tool_call_id=str(p.get("toolCallId") or p["id"]),
-                           content=wire_text(model_result_for_item(p, write_tools=write_tools)),
+                           content=untrusted_tool_result_for_item(p, write_tools=write_tools),
                            is_error=p.get("status") == "failed") for p in pending)))
         pending.clear()
 
