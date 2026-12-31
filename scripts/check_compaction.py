@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.compaction import (  # noqa: E402
     CompactionPolicy,
     ContextCompactionFailed,
+    PrecompactionPolicy,
     verified_policy,
 )
 from boss_harness.models.capabilities import REASONING_EFFORTS  # noqa: E402
@@ -36,6 +37,7 @@ CONSTANT_FRAGMENTS = (
     '_FIELDS = ("enabled", "triggerPercent", "keepRecentTokens", "provider", "model", "effort")\n',
     "_COMPACTION_FIELDS = set(_FIELDS)\n",
     '_PROVIDERS = {"anthropic", "openai", "codex"}\n',
+    '_PRECOMPACTION_FIELDS = ("enabled", "triggerPercent", "keepRecentTokens")',
 )
 VERIFIED_FRAGMENTS = (
     # 未知字段、空对象与非对象一律按「未记录」处理。
@@ -57,6 +59,13 @@ ERROR_FRAGMENTS = (
 )
 POLICY_FRAGMENTS = (
     "@dataclass(frozen=True)",
+    "class PrecompactionPolicy:",
+    "enabled: bool = False",
+    "后台预压缩 enabled 必须是布尔值",
+    "后台预压缩 triggerPercent 必须是 1 到 100 的整数",
+    "后台预压缩 keepRecentTokens 必须是 1 到 1000000 的整数",
+    "if len(raw.encode(\"utf-8\")) > 4096:",
+    "os.environ.get(\"BOSS_HARNESS_PRECOMPACTION\")",
     "enabled: bool = True",
     "trigger_percent: int = 80",
     "keep_recent_tokens: int = 20_000",
@@ -83,6 +92,8 @@ OVERRIDE_FRAGMENTS = (
     "self.provider, self.model, self.effort)",
 )
 ENVIRONMENT_FRAGMENTS = (
+    'raw = os.environ.get("BOSS_HARNESS_PRECOMPACTION")',
+    'raw = os.environ.get("BOSS_HARNESS_COMPACTION")',
     'base = verified_policy(stored, ("enabled", "triggerPercent", "keepRecentTokens")) or {}',
     'raw = os.environ.get("BOSS_HARNESS_COMPACTION")',
     # 空值或只有空白按未设置处理，占位行不能阻挡启动。
@@ -307,6 +318,63 @@ def _desktop_behavior_checks() -> int:
     if payload.get("otherFields") != expected_other:
         raise ValueError(f"桌面自动压缩常规线路字段结果不符：{payload.get('otherFields')!r}")
     return checked + 3
+
+
+def _precompaction_behavior_checks() -> int:
+    checked = 0
+    enabled_message = "后台预压缩 enabled 必须是布尔值"
+    trigger_message = "后台预压缩 triggerPercent 必须是 1 到 100 的整数"
+    keep_message = "后台预压缩 keepRecentTokens 必须是 1 到 1000000 的整数"
+    environment_message = "BOSS_HARNESS_PRECOMPACTION 配置无效"
+    checked += _expect_value(
+        PrecompactionPolicy().enabled, False, "后台预压缩默认关闭")
+    checked += _expect_value(
+        PrecompactionPolicy().trigger_percent, 70, "后台预压缩默认阈值")
+    checked += _expect_value(
+        PrecompactionPolicy().keep_recent_tokens, 20_000, "后台预压缩默认保留量")
+    checked += _expect_value(
+        PrecompactionPolicy(True, 80, 10_000),
+        PrecompactionPolicy(True, 80, 10_000), "后台预压缩自定义策略")
+    checked += _expect_error(lambda: PrecompactionPolicy(enabled=1), enabled_message, "后台预压缩开关类型")
+    checked += _expect_error(lambda: PrecompactionPolicy(trigger_percent=0), trigger_message, "后台预压缩阈值下界")
+    checked += _expect_error(lambda: PrecompactionPolicy(trigger_percent=101), trigger_message, "后台预压缩阈值上界")
+    checked += _expect_error(lambda: PrecompactionPolicy(keep_recent_tokens=0), keep_message, "后台预压缩保留量下界")
+    checked += _expect_error(lambda: PrecompactionPolicy(keep_recent_tokens=1_000_001), keep_message, "后台预压缩保留量上界")
+
+    name = "BOSS_HARNESS_PRECOMPACTION"
+    previous = os.environ.get(name)
+    try:
+        cases = (
+            (None, PrecompactionPolicy(), "环境未设置默认"),
+            ("", PrecompactionPolicy(), "环境空值默认"),
+            ("   ", PrecompactionPolicy(), "环境空白默认"),
+            ('{"enabled": true}', PrecompactionPolicy(True, 70, 20_000), "环境开关"),
+            ('{"triggerPercent": 90, "keepRecentTokens": 500}', PrecompactionPolicy(False, 90, 500), "环境数值"),
+        )
+        for raw, expected, label in cases:
+            if raw is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = raw
+            checked += _expect_value(PrecompactionPolicy.from_environment(), expected, label)
+        errors = (
+            ('{"enabled": true, "enabled": false}', "重复键"),
+            ('{"foo": 1}', "未知字段"),
+            ('[1]', "列表"),
+            ('{"enabled": 1}', "开关类型"),
+            ('{"triggerPercent": 0}', "阈值越界"),
+            ('{"keepRecentTokens": 1000001}', "保留量越界"),
+            ('{"enabled": true}' + " " * 4100, "配置超长"),
+        )
+        for raw, label in errors:
+            os.environ[name] = raw
+            checked += _expect_error(PrecompactionPolicy.from_environment, environment_message, f"环境{label}")
+    finally:
+        if previous is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = previous
+    return checked
 
 
 def _behavior_checks() -> int:
@@ -534,6 +602,9 @@ def check_compaction() -> int:
         MODULE,
     )
     # 环境解析：读取 → 空白判断 → 重复键 → 大小 → 解析 → 字段检查 → 构造。
+    compaction_environment_start = module.find('raw = os.environ.get("BOSS_HARNESS_COMPACTION")')
+    if compaction_environment_start < 0:
+        raise ValueError(f"{MODULE} 缺少自动压缩环境解析")
     checked += _ordered(
         (
             'raw = os.environ.get("BOSS_HARNESS_COMPACTION")',
@@ -544,7 +615,19 @@ def check_compaction() -> int:
             "if not isinstance(value, dict) or set(value) - _COMPACTION_FIELDS:",
             'raise ValueError("BOSS_HARNESS_COMPACTION 配置无效；请检查自动压缩字段与类型") from None',
         ),
-        module,
+        module[compaction_environment_start:],
+        MODULE,
+    )
+    precompaction_environment_start = module.find('raw = os.environ.get("BOSS_HARNESS_PRECOMPACTION")')
+    if precompaction_environment_start < 0:
+        raise ValueError(f"{MODULE} 缺少后台预压缩环境解析")
+    checked += _ordered(
+        (
+            'raw = os.environ.get("BOSS_HARNESS_PRECOMPACTION")',
+            'if len(raw.encode("utf-8")) > 4096:',
+            'json.loads(raw, object_pairs_hook=_unique_precompaction)',
+        ),
+        module[precompaction_environment_start:],
         MODULE,
     )
     # 解析必须带重复键钩子；错误提示不得回显原配置。
@@ -559,7 +642,7 @@ def check_compaction() -> int:
     if "trimmed.length <= _POLICY_TEXT_LIMIT" in desktop:
         raise ValueError(f"{DESKTOP_MODULE} 不得退回 UTF-16 长度比较")
     checked += 1
-    return checked + 1 + _behavior_checks() + _desktop_behavior_checks()
+    return checked + 1 + _precompaction_behavior_checks() + _behavior_checks() + _desktop_behavior_checks()
 
 
 def main() -> int:

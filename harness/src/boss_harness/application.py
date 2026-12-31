@@ -66,7 +66,7 @@ from boss_harness.summary import (BRANCH_SUMMARY_SYSTEM, SUMMARY_MAX_CHARACTERS,
                                   finalize_compaction_summary, prune_summary_source,
                                   summary_is_degenerate, summary_is_truncated,
                                   summary_source_fits_request_limit)
-from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed
+from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed, PrecompactionPolicy
 from boss_harness.settings import load_auto_compaction, save_auto_compaction
 from boss_harness.context import NoCompactionSource
 from boss_harness.protocol import PROTOCOL_VERSION
@@ -89,6 +89,7 @@ DEFAULT_APPROVAL_TIMEOUT_SECONDS = 300.0
 #: 新增 Garay 等十进制数字），同一文本不能在版本间得出不同结论；先固定 ASCII 文法。
 _ASCII_FLOAT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
 MAX_RETAINED_COMPACTION_JOBS = 64
+MAX_RETAINED_PRECOMPACTION_JOBS = 64
 MAX_RUNTIME_RESOURCE_WAITERS = 32
 MAX_RUNTIME_RESOURCE_OWNERS = 32
 MAX_COMPACTION_ERROR_CHARACTERS = 2_048
@@ -393,6 +394,7 @@ class ApplicationService:
                                         else "stored" if stored_compaction is not None else "default")
         self.compaction_policy = (compaction_policy if compaction_policy is not None
                                   else CompactionPolicy.from_environment(stored_compaction))
+        self.precompaction_policy = PrecompactionPolicy.from_environment()
         self._policy_lock = threading.RLock()
         if not isinstance(self.compaction_policy, CompactionPolicy):
             raise ValueError("compaction_policy 必须是 CompactionPolicy")
@@ -479,6 +481,8 @@ class ApplicationService:
             # changing the source while a summary is being generated.
             self._compaction_jobs: dict[str, dict[str, Any]] = {}
             self._compaction_by_thread: dict[str, str] = {}
+            self._precompaction_jobs: dict[str, dict[str, Any]] = {}
+            self._precompaction_by_thread: dict[str, str] = {}
             self._compaction_terminal_order: deque[str] = deque()
             self._compaction_terminal_ids: set[str] = set()
             # A retired job has handed its thread back while its worker or abort
@@ -1588,6 +1592,10 @@ class ApplicationService:
         thread_id = _text(params, "threadId")
         with self._follow_up_admission_lock, self.runtimes.lock:
             self._idle(thread_id)
+            self._retire_precompaction_locked(thread_id)
+            if any(job.get("threadId") == thread_id and job.get("worker") is not None
+                   and job["worker"].is_alive() for job in self._precompaction_jobs.values()):
+                raise RpcError(-32004, "该会话的预生成摘要正在取消，请稍后重试")
             paused_queue_ids = self.queue.pause(thread_id, reason=PAUSE_REASON_THREAD_ARCHIVED)
             self._forget_capacity_waiter_locked(thread_id)
             thread = self.sessions.archive_thread(thread_id)
@@ -1614,6 +1622,11 @@ class ApplicationService:
                 reason = "cleanup"
             elif thread_id in self._compaction_by_thread:
                 reason = "compaction"
+            elif any(job.get("threadId") == thread_id and (
+                         job.get("status") == "running"
+                         or (job.get("worker") is not None and job["worker"].is_alive()))
+                     for job in self._precompaction_jobs.values()):
+                reason = "precompaction"
             elif thread_id in self._follow_up_dispatches:
                 reason = "dispatch"
             elif thread_id in self._follow_up_worker_threads.values():
@@ -1658,6 +1671,32 @@ class ApplicationService:
                     self.events.publish_persisted(event)
         return {"threadId": thread_id, "deleted": True}
 
+    def _retire_precompaction_locked(self, thread_id: str) -> None:
+        """Invalidate a precompaction job before an archive or manual compaction; hold runtimes.lock."""
+        job_id = self._precompaction_by_thread.pop(thread_id, None)
+        if job_id is None:
+            return
+        job = self._precompaction_jobs.get(job_id)
+        if job is not None:
+            cancel = job.get("cancel")
+            if isinstance(cancel, threading.Event):
+                cancel.set()
+            worker = job.get("worker")
+            if job.get("status") == "running":
+                job.update(status="stale", code="PRECOMPACTION_SOURCE_CHANGED")
+                if "provider" in job:
+                    self._claim_compaction_abort_locked(job)
+            abort = job.get("_shutdown_abort")
+            if worker is not None and worker.is_alive():
+                job["retired"] = True
+                if abort is not None:
+                    abort.start()
+            elif abort is not None and not abort.done.is_set():
+                abort.start()
+            else:
+                self._precompaction_jobs.pop(job_id, None)
+        self._prune_precompaction_jobs_locked()
+
     def _retire_deleted_compaction_jobs_locked(self, thread_id: str) -> None:
         """Retire terminal observations only after deletion is durable; hold runtimes.lock."""
         removed_jobs = {job_id for job_id, job in self._compaction_jobs.items()
@@ -1665,6 +1704,24 @@ class ApplicationService:
         for job_id in removed_jobs:
             self._compaction_jobs.pop(job_id, None)
             self._compaction_terminal_ids.discard(job_id)
+        precompaction_ids = {job_id for job_id, job in self._precompaction_jobs.items()
+                             if job.get("threadId") == thread_id}
+        for job_id in precompaction_ids:
+            job = self._precompaction_jobs.get(job_id)
+            if job is not None and job.get("status") == "running":
+                job["retired"] = True
+                cancel = job.get("cancel")
+                if isinstance(cancel, threading.Event):
+                    cancel.set()
+                if "provider" in job:
+                    self._claim_compaction_abort_locked(job).start()
+            worker = job.get("worker") if job is not None else None
+            abort = job.get("_shutdown_abort") if job is not None else None
+            if (worker is None or not worker.is_alive()) and (abort is None or abort.done.is_set()):
+                self._precompaction_jobs.pop(job_id, None)
+        if self._precompaction_by_thread.get(thread_id) in precompaction_ids:
+            self._precompaction_by_thread.pop(thread_id, None)
+        self._prune_precompaction_jobs_locked()
         if removed_jobs:
             self._compaction_terminal_order = deque(
                 job_id for job_id in self._compaction_terminal_order if job_id not in removed_jobs)
@@ -1699,6 +1756,10 @@ class ApplicationService:
             if thread.get("archived"):
                 raise ValueError("请先恢复归档会话")
             self._idle(thread_id)
+            self._retire_precompaction_locked(thread_id)
+            if any(job.get("threadId") == thread_id and job.get("worker") is not None
+                   and job["worker"].is_alive() for job in self._precompaction_jobs.values()):
+                raise RpcError(-32004, "该会话的预生成摘要正在取消，请稍后重试")
             with self.queue.lock:
                 pending = [item for item in self.queue.list(thread_id)
                            if item.get("status") in {"queued", "delivering"}]
@@ -2819,6 +2880,10 @@ class ApplicationService:
             if self.runtimes.closed:
                 raise RpcError(-32003, "内核正在关闭")
             self._idle(thread_id)
+            self._retire_precompaction_locked(thread_id)
+            if any(job.get("threadId") == thread_id and job.get("worker") is not None
+                   and job["worker"].is_alive() for job in self._precompaction_jobs.values()):
+                raise RpcError(-32004, "该会话的预生成摘要正在取消，请稍后重试")
             if thread_id in self._compaction_by_thread:
                 raise RpcError(-32004, "该会话已经有摘要任务在运行")
             plan = self._compaction_plan(params)
@@ -2840,7 +2905,9 @@ class ApplicationService:
             provider = self._compaction_provider(config)
             if any(job["runner"].provider is provider for job in self.runtimes.jobs.values()) \
                     or any(existing.get("provider") is provider
-                           for existing in self._compaction_jobs.values()):
+                           for existing in self._compaction_jobs.values()) \
+                    or any(existing.get("provider") is provider
+                           for existing in self._precompaction_jobs.values()):
                 raise RpcError(-32005, "模型供应商实例正在被其他任务使用，无法安全隔离摘要请求")
             job_id = uuid.uuid4().hex
             launch_done = threading.Event()
@@ -3066,7 +3133,8 @@ class ApplicationService:
                 summary, offset = assistant.text().strip(), fragment.end
                 with self.runtimes.lock:
                     job["processedCharacters"] = offset
-                self._emit_committed("context/compactionProgress", self._compaction_public(job))
+                if job.get("kind") != "precompaction":
+                    self._emit_committed("context/compactionProgress", self._compaction_public(job))
                 if offset == len(planner.source):
                     break
             else:
@@ -3233,6 +3301,200 @@ class ApplicationService:
                             "suggestedLimit": AttachmentStore.DEFAULT_READ_CHARS})
         return result
 
+    def _precompaction_config_fingerprint(self, config: ModelConfig, plan: dict) -> str:
+        value = {"provider": config.provider, "model": config.model, "effort": config.effort,
+                 "maxTokens": config.max_tokens,
+                 "baseUrlDigest": hashlib.sha256((config.base_url or "").encode("utf-8")).hexdigest(),
+                 "sourceDigest": plan["sourceDigest"],
+                 "checkpointDigest": plan.get("checkpointDigest"), "throughTurnId": plan["throughTurnId"],
+                 "keepRecentTokens": plan["keepRecentTokens"], "firstKeptItemId": plan.get("firstKeptItemId")}
+        return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    def _maybe_start_precompaction(self, turn: dict) -> None:
+        policy = self.precompaction_policy
+        if not policy.enabled or self.runtimes.closed:
+            return
+        prepared = turn.get("runner").last_preparation if turn.get("runner") is not None else None
+        if prepared is None:
+            return
+        budget = prepared[1]
+        if not isinstance(budget, dict) or budget.get("withinBudget") is False:
+            return
+        estimated = budget.get("estimatedInputTokens")
+        input_budget = budget.get("inputBudget")
+        if not isinstance(estimated, int) or not isinstance(input_budget, int) or input_budget <= 0:
+            return
+        if estimated * 100 < input_budget * policy.trigger_percent:
+            return
+        thread_id = turn["threadId"]
+        with self.runtimes.lock:
+            existing_id = self._precompaction_by_thread.get(thread_id)
+            existing = self._precompaction_jobs.get(existing_id) if existing_id is not None else None
+            if existing is not None:
+                if existing.get("status") == "running":
+                    return
+                cooldown = existing.get("cooldownUntil")
+                if existing.get("status") == "failed" and isinstance(cooldown, (int, float)) \
+                        and time.monotonic() < cooldown:
+                    return
+            if thread_id in self._compaction_by_thread:
+                return
+            active_turns = len(self.runtimes.jobs)
+            active_manual_compactions = sum(1 for job_id in self._compaction_by_thread.values()
+                                            if "turnId" not in self._compaction_jobs[job_id])
+            active_precompaction = sum(1 for job in self._precompaction_jobs.values()
+                                      if job.get("worker") is not None and job["worker"].is_alive())
+            if active_turns + active_manual_compactions + active_precompaction >= self.runtimes.capacity:
+                return
+            try:
+                plan = self.context.compaction_plan(thread_id, keep_recent_tokens=policy.keep_recent_tokens)
+                base = self._model_config(self.sessions.get_thread(thread_id), {})
+                config = self._compaction_model_config(self.compaction_policy, base)
+                fingerprint = self._precompaction_config_fingerprint(config, plan)
+                if (existing is not None and existing.get("status") == "ready"
+                        and plan["sourceDigest"] == existing.get("sourceDigest")
+                        and plan.get("checkpointDigest") == existing.get("checkpointDigest")
+                        and plan["throughTurnId"] == existing.get("throughTurnId")
+                        and plan.get("firstKeptItemId") == existing.get("firstKeptItemId")
+                        and fingerprint == existing.get("configFingerprint")):
+                    return
+                _, source, projection = self._compaction_material(
+                    thread_id, plan["throughTurnId"], plan["sourceDigest"], config)
+                provider = self._compaction_provider(config)
+                if (any(active["runner"].provider is provider for active in self.runtimes.jobs.values())
+                        or any(active.get("provider") is provider
+                               for active in self._compaction_jobs.values())
+                        or any(active.get("provider") is provider
+                               for active in self._precompaction_jobs.values()
+                               if active.get("status") == "running")):
+                    return
+                if existing is not None:
+                    existing.update(status="stale", code="PRECOMPACTION_SOURCE_CHANGED")
+                    if self._precompaction_by_thread.get(thread_id) == existing_id:
+                        self._precompaction_by_thread.pop(thread_id, None)
+                    existing_worker = existing.get("worker")
+                    if existing_worker is None or not existing_worker.is_alive():
+                        self._precompaction_jobs.pop(existing_id, None)
+            except (NoCompactionSource, ValueError, RpcError, ContextBudgetExceeded):
+                return
+            job_id = uuid.uuid4().hex
+            job = {"jobId": job_id, "threadId": thread_id, "kind": "precompaction",
+                   "throughTurnId": plan["throughTurnId"], "sourceDigest": plan["sourceDigest"],
+                   "checkpointDigest": plan.get("checkpointDigest"), "keepRecentTokens": plan["keepRecentTokens"],
+                   "retainedItemCount": plan["retainedItemCount"], "firstKeptItemId": plan.get("firstKeptItemId"),
+                   "configFingerprint": self._precompaction_config_fingerprint(config, plan),
+                   "config": config, "provider": provider, "cancel": threading.Event(),
+                   "recoveryBudget": ModelRecoveryBudget(), "status": "running", "modelRequestCount": 0,
+                   "consecutiveFailures": int(existing.get("consecutiveFailures", 0)) if existing else 0,
+                   "processedCharacters": 0, "totalCharacters": len(source), "_source": source,
+                   "_projection": projection, "_startedMonotonic": time.monotonic()}
+            worker = threading.Thread(target=self._run_precompaction, args=(job,),
+                                      name=f"precompact-{job_id[:8]}", daemon=True)
+            job["worker"] = worker
+            self._precompaction_jobs[job_id] = job
+            self._precompaction_by_thread[thread_id] = job_id
+            worker.start()
+
+    def _run_precompaction(self, job: dict) -> None:
+        try:
+            summary, planner = self._generate_compaction(job, job.pop("_source"))
+            with self.runtimes.lock:
+                if job["cancel"].is_set() or self.runtimes.closed:
+                    job.update(status="cancelled", code="PRECOMPACTION_CANCELLED")
+                else:
+                    job.update(status="ready", summary=summary, sourceTextDigest=planner.source_digest,
+                               sourceCharacters=len(planner.source), consecutiveFailures=0)
+        except _CompactionCancelled:
+            with self.runtimes.lock:
+                job.update(status="cancelled", code="PRECOMPACTION_CANCELLED")
+        except Exception as exc:
+            with self.runtimes.lock:
+                if job.get("retired") or job.get("cancel").is_set() or self.runtimes.closed:
+                    job.update(status="cancelled", code="PRECOMPACTION_CANCELLED")
+                else:
+                    failures = int(job.get("consecutiveFailures", 0)) + 1
+                    job.update(status="failed", code="PRECOMPACTION_FAILED",
+                               message=self._compaction_safe_error(job, exc), consecutiveFailures=failures,
+                               cooldownUntil=time.monotonic() + min(300.0, 2.0 ** min(failures, 8)))
+        finally:
+            with self.runtimes.lock:
+                if job.get("status") in {"cancelled", "stale", "consumed"}:
+                    if self._precompaction_by_thread.get(job["threadId"]) == job["jobId"]:
+                        self._precompaction_by_thread.pop(job["threadId"], None)
+                elif job.get("status") == "failed":
+                    for key in ("config", "provider", "_source", "_projection", "cancel"):
+                        job.pop(key, None)
+                elif job.get("status") == "ready":
+                    job.pop("provider", None)
+                    job.pop("config", None)
+                    job.pop("_projection", None)
+                for key in ("config", "provider", "_source", "_projection", "cancel"):
+                    job.pop(key, None)
+                self._prune_precompaction_jobs_locked()
+
+    def _prune_precompaction_jobs_locked(self) -> None:
+        terminal = [job_id for job_id, job in self._precompaction_jobs.items()
+                    if job.get("status") in {"failed", "ready", "stale", "consumed", "cancelled"}
+                    and not (job.get("worker") is not None and job["worker"].is_alive())
+                    and not (job.get("_shutdown_abort") is not None
+                             and not job["_shutdown_abort"].done.is_set())
+                    and self._precompaction_by_thread.get(job.get("threadId")) != job_id]
+        for job_id in terminal:
+            self._precompaction_jobs.pop(job_id, None)
+        while len(self._precompaction_jobs) > MAX_RETAINED_PRECOMPACTION_JOBS:
+            expired_id = next((job_id for job_id, job in self._precompaction_jobs.items()
+                               if job.get("status") != "running"
+                               and not (job.get("worker") is not None and job["worker"].is_alive())
+                               and not (job.get("_shutdown_abort") is not None
+                                        and not job["_shutdown_abort"].done.is_set())), None)
+            if expired_id is None:
+                break
+            expired = self._precompaction_jobs.pop(expired_id)
+            if self._precompaction_by_thread.get(expired.get("threadId")) == expired_id:
+                self._precompaction_by_thread.pop(expired["threadId"], None)
+
+    def _consume_precompaction(self, turn: dict, request: ModelRequest) -> ModelRequest | None:
+        thread_id = turn["threadId"]
+        with self.runtimes.lock:
+            job_id = self._precompaction_by_thread.get(thread_id)
+            if job_id is None:
+                return None
+            job = self._precompaction_jobs.get(job_id)
+            if job is None or job.get("status") != "ready":
+                return None
+            try:
+                thread = self.sessions.get_thread(thread_id)
+                base = self._model_config(thread, {})
+                config = self._compaction_model_config(self.compaction_policy, base)
+                plan = self.context.compaction_plan(thread_id,
+                    keep_recent_tokens=job["keepRecentTokens"], _active_turn_id=turn["turnId"])
+                fingerprint = self._precompaction_config_fingerprint(config, plan)
+                if (plan["sourceDigest"] != job["sourceDigest"] or plan.get("checkpointDigest") != job.get("checkpointDigest")
+                        or plan["throughTurnId"] != job["throughTurnId"] or plan["firstKeptItemId"] != job.get("firstKeptItemId")
+                        or fingerprint != job.get("configFingerprint")):
+                    job.update(status="stale", code="PRECOMPACTION_SOURCE_CHANGED")
+                    if self._precompaction_by_thread.get(thread_id) == job_id:
+                        self._precompaction_by_thread.pop(thread_id, None)
+                    self._precompaction_jobs.pop(job_id, None)
+                    return None
+                summary = job["summary"]
+                compacted = self.context.compacted_request(request, summary, plan, _active_turn_id=turn["turnId"])
+                self.context.compact(thread_id, summary, job["throughTurnId"], job["sourceDigest"], origin="model",
+                    metadata={"summaryJobId": job["jobId"], "summaryProvider": config.provider,
+                              "summaryModel": config.model, "summaryEffort": config.effort,
+                              "modelRequestCount": job["modelRequestCount"], "sourceTextDigest": job.get("sourceTextDigest", "")},
+                    _active_turn_id=turn["turnId"])
+                job.update(status="consumed")
+                self._precompaction_by_thread.pop(thread_id, None)
+                self._precompaction_jobs.pop(job_id, None)
+                return compacted
+            except (ValueError, ContextBudgetExceeded):
+                job.update(status="stale", code="PRECOMPACTION_SOURCE_CHANGED")
+                if self._precompaction_by_thread.get(thread_id) == job_id:
+                    self._precompaction_by_thread.pop(thread_id, None)
+                self._precompaction_jobs.pop(job_id, None)
+                return None
+
     def _prepare_turn_request(self, turn: dict, request: ModelRequest) -> tuple[ModelRequest, dict]:
         config = turn["runner"].config
         request = self._apply_session_reasoning(turn["threadId"], config, request)
@@ -3247,6 +3509,11 @@ class ApplicationService:
         if (policy.enabled and turn.get("automaticCompactionRequestIndex") != request_index and
                 (not budget["withinBudget"] or budget["estimatedInputTokens"] * 100 >=
                  budget["inputBudget"] * policy.trigger_percent)):
+            precompacted = self._consume_precompaction(turn, request)
+            if precompacted is not None:
+                precompacted = self._apply_session_reasoning(turn["threadId"], config, precompacted)
+                return self.context.prepare(precompacted, capabilities, provider=config.provider,
+                                            thread_id=turn["threadId"])
             turn["automaticCompactionRequestIndex"] = request_index
             replacement = self._compact_during_turn(turn, request,
                 "threshold" if budget["withinBudget"] else "budget",
@@ -3307,7 +3574,9 @@ class ApplicationService:
                 provider = self._compaction_provider(config)
                 if any(job["runner"].provider is provider for job in self.runtimes.jobs.values()) or any(
                         active.get("provider") is provider
-                        for active in self._compaction_jobs.values()):
+                        for active in self._compaction_jobs.values()) or any(
+                        active.get("provider") is provider
+                        for active in self._precompaction_jobs.values()):
                     raise ContextCompactionFailed("COMPACTION_PROVIDER_CONFLICT", "摘要 provider 实例正被其他任务使用")
                 job_id = uuid.uuid4().hex
                 job = {"jobId": job_id, "threadId": thread_id, "turnId": turn["turnId"],
@@ -3417,7 +3686,9 @@ class ApplicationService:
                     # worker finishes notifications and all lifecycle cleanup.
                     if any(job["runner"].provider is provider for job in self.runtimes.jobs.values()) \
                             or any(compaction.get("provider") is provider
-                                   for compaction in self._compaction_jobs.values()):
+                                   for compaction in self._compaction_jobs.values()) \
+                            or any(compaction.get("provider") is provider
+                                   for compaction in self._precompaction_jobs.values()):
                         raise RpcError(-32005, "模型供应商实例仍被其他任务持有；工厂必须返回独立实例")
                 return self._new_runner(bridge, provider, config)
             except Exception:
@@ -4551,10 +4822,12 @@ class ApplicationService:
                         # bridge cleanup and finish(). Release it only while
                         # admission is serialized so a queued follow-up starts
                         # before a waiting direct turn is woken.
-                        try:
-                            self._finish_turn_finalizer(job, status)
-                        except Exception:
-                            pass
+                        if status == "completed":
+                            try:
+                                self._maybe_start_precompaction(job)
+                            except Exception:
+                                pass
+                        self._finish_turn_finalizer(job, status)
         finally:
             with self.runtimes.lock:
                 self._follow_up_workers.pop(job["turnId"], None)
@@ -4604,7 +4877,10 @@ class ApplicationService:
                     or self.runtimes.jobs or not self.runtimes.capacity_notifications_stopped
                     or (self._approval_expiry_thread.is_alive()
                         and self._approval_expiry_thread is not threading.current_thread())
-                    or self._compaction_by_thread or self._compaction_tails
+                    or self._compaction_by_thread or self._precompaction_by_thread
+                    or any(job.get("worker") is not None and job["worker"].is_alive()
+                           for job in self._precompaction_jobs.values())
+                    or self._compaction_tails
                     or not self.snapshots.closed or self.snapshots.has_active_builds()
                     or self._turn_finalizers
                     or self._follow_up_workers or self._follow_up_dispatches or self._receipt_notices
@@ -5355,12 +5631,32 @@ class ApplicationService:
     def _claim_compaction_abort_locked(self, job: dict) -> TrackedAbort:
         job["cancel"].set()
         if "_shutdown_abort" not in job:
-            job["_shutdown_abort"] = TrackedAbort(job["provider"],
-                lambda job=job: self._compaction_abort_done(job), name="compaction-abort")
+            on_done = (lambda: None) if job.get("kind") == "precompaction" else (
+                lambda job=job: self._compaction_abort_done(job))
+            job["_shutdown_abort"] = TrackedAbort(job["provider"], on_done, name="compaction-abort")
         return job["_shutdown_abort"]
 
     def _cancel_compaction_jobs(self) -> None:
         with self.runtimes.lock:
+            for job_id, job in tuple(self._precompaction_jobs.items()):
+                if job.get("status") == "running":
+                    job["cancel"].set()
+                    if "provider" in job:
+                        self._claim_compaction_abort_locked(job)
+                else:
+                    if self._precompaction_by_thread.get(job.get("threadId")) == job_id:
+                        self._precompaction_by_thread.pop(job.get("threadId"), None)
+                    worker = job.get("worker")
+                    if worker is None or not worker.is_alive():
+                        self._precompaction_jobs.pop(job_id, None)
+            self._precompaction_by_thread.clear()
+            for job_id, job in tuple(self._precompaction_jobs.items()):
+                worker = job.get("worker")
+                abort = job.get("_shutdown_abort")
+                if ((worker is None or not worker.is_alive())
+                        and (abort is None or abort.done.is_set())):
+                    self._precompaction_jobs.pop(job_id, None)
+            self._prune_precompaction_jobs_locked()
             for job in self._compaction_jobs.values():
                 if job["status"] != "running" or "provider" not in job:
                     continue
@@ -5368,7 +5664,8 @@ class ApplicationService:
 
     def _request_compaction_aborts(self) -> None:
         with self.runtimes.lock:
-            aborts = [job["_shutdown_abort"] for job in self._compaction_jobs.values() if "_shutdown_abort" in job]
+            aborts = [job["_shutdown_abort"] for job in (*self._compaction_jobs.values(),
+                      *self._precompaction_jobs.values()) if "_shutdown_abort" in job]
         for abort in aborts:
             abort.start()
 
@@ -5380,8 +5677,10 @@ class ApplicationService:
                 launch_done.wait(max(0, deadline - time.monotonic()))
         with self.runtimes.lock:
             workers = [job.get("worker") for job in self._compaction_jobs.values()]
-            workers.extend(job["_shutdown_abort"].worker for job in self._compaction_jobs.values()
-                           if "_shutdown_abort" in job)
+            workers.extend(job.get("worker") for job in self._precompaction_jobs.values()
+                           if job.get("worker") is not None)
+            workers.extend(job["_shutdown_abort"].worker for job in (*self._compaction_jobs.values(),
+                           *self._precompaction_jobs.values()) if "_shutdown_abort" in job)
         join_until(workers, deadline)
         # A retired job has dropped the references joined above while its
         # thread still writes the terminal events. Take a fresh snapshot each

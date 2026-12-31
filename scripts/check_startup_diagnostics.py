@@ -811,8 +811,17 @@ def _blank_json_config(capabilities: str, compaction: str, application: str) -> 
         'raw = os.environ.get("BOSS_HARNESS_COMPACTION")',
         "if raw is None or not raw.strip():",
     ), compaction, "compaction.from_environment")
-    if compaction.find("if raw is None or not raw.strip():") > compaction.find("json.loads(raw"):
+    compaction_environment = compaction[compaction.find('raw = os.environ.get("BOSS_HARNESS_COMPACTION")'):]
+    if compaction_environment.find("if raw is None or not raw.strip():") > compaction_environment.find("json.loads(raw"):
         raise ValueError("自动压缩的空白判定必须先于 JSON 解析")
+    checked += 1
+    checked += _expect((
+        'raw = os.environ.get("BOSS_HARNESS_PRECOMPACTION")',
+        "if not raw or not raw.strip():",
+    ), compaction, "PrecompactionPolicy.from_environment")
+    precompaction_environment = compaction[compaction.find('raw = os.environ.get("BOSS_HARNESS_PRECOMPACTION")'):]
+    if precompaction_environment.find("if not raw or not raw.strip():") > precompaction_environment.find("json.loads(raw"):
+        raise ValueError("后台预压缩的空白判定必须先于 JSON 解析")
     checked += 1
     checked += _expect((
         'configured_compaction = (os.environ.get("BOSS_HARNESS_COMPACTION") or "").strip()',
@@ -1102,6 +1111,7 @@ def _behavior_checks() -> int:
         ("BOSS_HARNESS_MAX_ATTACHMENT_STORAGE_BYTES", "ATTACHMENT_STORAGE_LIMIT_INVALID"),
         ("BOSS_HARNESS_MODEL_LIMITS", "MODEL_LIMITS_INVALID"),
         ("BOSS_HARNESS_COMPACTION", "COMPACTION_CONFIG_INVALID"),
+        ("BOSS_HARNESS_PRECOMPACTION", "PRECOMPACTION_CONFIG_INVALID"),
     )
     approval = "BOSS_HARNESS_APPROVAL_TIMEOUT"
     retries = "BOSS_HARNESS_RETRY_ATTEMPTS"

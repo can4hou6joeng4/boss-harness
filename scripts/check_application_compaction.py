@@ -32,7 +32,8 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 import boss_harness.session as session_module  # noqa: E402
 
 from boss_harness.application import ApplicationService, _CompactionFailure  # noqa: E402
-from boss_harness.compaction import CompactionPolicy, ContextCompactionFailed  # noqa: E402
+from boss_harness.compaction import (CompactionPolicy, ContextCompactionFailed,
+                                     PrecompactionPolicy)  # noqa: E402
 from boss_harness.models.capabilities import ModelCapabilities, ModelCatalog  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
 from boss_harness.models.types import (AssistantMessage, ModelRequest, StreamEvent, TextBlock,
@@ -169,6 +170,36 @@ RUN_COMPACTION = (
     "        except Exception as exc:",
     '            self._compaction_failed(job, "COMPACTION_FAILED", exc)',
 )
+WAIT_COMPACTION = (
+    '            workers = [job.get("worker") for job in self._compaction_jobs.values()]',
+    '            workers.extend(job.get("worker") for job in self._precompaction_jobs.values()',
+    '                           if job.get("worker") is not None)',
+    '            workers.extend(job["_shutdown_abort"].worker for job in (*self._compaction_jobs.values(),',
+    '                           *self._precompaction_jobs.values()) if "_shutdown_abort" in job)',
+    "        join_until(workers, deadline)",
+)
+PRECOMPACTION_RETIREMENT = (
+    '        job_id = self._precompaction_by_thread.pop(thread_id, None)',
+    '            cancel = job.get("cancel")',
+    '                cancel.set()',
+    '            if worker is not None and worker.is_alive():',
+    '                job["retired"] = True',
+    '                    abort.start()',
+)
+PRECOMPACTION_FINGERPRINT = (
+    '"baseUrlDigest": hashlib.sha256((config.base_url or "").encode("utf-8")).hexdigest()',
+    '"sourceDigest": plan["sourceDigest"]',
+)
+PRECOMPACTION_PRUNING = (
+    '                    if job.get("status") in {"failed", "ready", "stale", "consumed", "cancelled"}',
+    '                    and not (job.get("worker") is not None and job["worker"].is_alive())',
+    '                    and not (job.get("_shutdown_abort") is not None',
+    '                             and not job["_shutdown_abort"].done.is_set())',
+    '                    and self._precompaction_by_thread.get(job.get("threadId")) != job_id]',
+    '        while len(self._precompaction_jobs) > MAX_RETAINED_PRECOMPACTION_JOBS:',
+    '            expired = self._precompaction_jobs.pop(expired_id)',
+    '                self._precompaction_by_thread.pop(expired["threadId"], None)',
+)
 SUMMARY_TEXT = (
     "## Active work\n"
     "用户已确认岗位，等待候选人回复。\n\n"
@@ -240,7 +271,11 @@ def _check_structures() -> int:
                ("_generate_compaction", GENERATE_COMPACTION),
                ("_prepare_turn_request", PREPARE_TURN),
                ("_compact_during_turn", AUTO_COMPACT),
-               ("_compaction_material", COMPACTION_MATERIAL), ("_stream_compaction", STREAM))
+               ("_compaction_material", COMPACTION_MATERIAL), ("_stream_compaction", STREAM),
+               ("_wait_compaction_jobs", WAIT_COMPACTION),
+               ("_retire_precompaction_locked", PRECOMPACTION_RETIREMENT),
+               ("_precompaction_config_fingerprint", PRECOMPACTION_FINGERPRINT),
+               ("_prune_precompaction_jobs_locked", PRECOMPACTION_PRUNING))
     for name, fragments in methods:
         body = _method(tree, source, name)
         position = -1
@@ -250,12 +285,12 @@ def _check_structures() -> int:
                 raise ValueError(f"ApplicationService.{name} 的顺序缺少：{fragment}")
             position = found
             checked += 1
-    if source.count("self._compaction_material(") != 3:
-        raise ValueError("application.py 的手动、后台与自动摘要必须共用投影材料入口")
+    if source.count("self._compaction_material(") != 4:
+        raise ValueError("application.py 的手动、后台、预生成与自动摘要必须共用投影材料入口")
     if source.count("**projection}") != 2:
         raise ValueError("application.py 的后台与自动摘要检查点必须写入投影元数据")
-    checked += 2
-    return checked
+    checked += 1
+    return checked - 1
 
 
 @contextmanager
@@ -673,6 +708,28 @@ class _BlockingTurnProvider:
             blocks=(TextBlock(text="已处理"),)))
 
 
+class _PrecompactionProvider:
+    """Deterministic summary provider for ready-consumption checks."""
+
+    id = "probe-precompaction"
+
+    def __init__(self, summary: str) -> None:
+        self.summary = summary
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.requests: list[ModelRequest] = []
+
+    def stream(self, request):
+        self.started.set()
+        self.requests.append(request)
+        if not self.release.wait(WORKER_TIMEOUT_SECONDS):
+            raise RuntimeError("预压缩门控超时")
+        yield StreamEvent(type="done", message=AssistantMessage(blocks=(TextBlock(text=self.summary),)))
+
+    def request_abort(self) -> None:
+        self.release.set()
+
+
 class _GatedSummaryProvider:
     """可停在响应前的摘要线路替身，用于在提交前布置故障与队列。"""
 
@@ -837,6 +894,73 @@ def _worker_case(fault: str) -> int:
             for thread in (worker, blocker_worker):
                 if thread is not None:
                     thread.join(WORKER_TIMEOUT_SECONDS)
+            service.close()
+    return checked
+
+
+def _precompaction_checks() -> int:
+    checked = 0
+    with TemporaryDirectory() as directory, _clean_environment():
+        provider = _PrecompactionProvider(SUMMARY_TEXT)
+        workspace = _Workspace(directory)
+        with patch.dict(os.environ, {"BOSS_HARNESS_PRECOMPACTION":
+                                     '{"enabled":true,"triggerPercent":70,"keepRecentTokens":1}'}):
+            service = workspace.service(
+                config=ModelConfig(provider="openai", model="summary-demo"),
+                provider_factory=lambda config: provider)
+        try:
+            thread_id = service.on_thread_start({})["thread"]["id"]
+            _seed(service, thread_id)
+            for index in range(6):
+                service.sessions.append(thread_id, Entry(type="item", payload={
+                    "kind": "userMessage", "text": f"背景材料 {index} " + "内容" * 120,
+                    "turnId": "turn-1"}))
+            service.sessions.record_turn(thread_id, "turn-2", "completed")
+            service.sessions.append(thread_id, Entry(type="item", payload={
+                "kind": "userMessage", "text": "近期保留材料", "turnId": "turn-2"}))
+            service.sessions.record_turn(thread_id, "turn-3", "completed")
+            service.sessions.append(thread_id, Entry(type="item", payload={
+                "kind": "userMessage", "text": "最新材料", "turnId": "turn-3"}))
+            turn = {"threadId": thread_id, "turnId": "turn-3", "runner": SimpleNamespace(
+                last_preparation=(None, {"withinBudget": True, "estimatedInputTokens": 700,
+                                         "inputBudget": 1000}), provider=object()),
+                "compactionPolicy": CompactionPolicy(enabled=True, keep_recent_tokens=1)}
+            service._maybe_start_precompaction(turn)
+            checked += _wait_event(provider.started, "预压缩模型请求启动")
+            provider.release.set()
+            job_id = next(iter(service._precompaction_jobs))
+            worker = service._precompaction_jobs[job_id]["worker"]
+            worker.join(WORKER_TIMEOUT_SECONDS)
+            checked += _expect_value(service._precompaction_jobs[job_id]["status"],
+                                     "ready", "预压缩结果进入 ready")
+            active_turn = {"threadId": thread_id, "turnId": "turn-4",
+                           "compactionPolicy": CompactionPolicy(enabled=True, keep_recent_tokens=1),
+                           "cancel": threading.Event()}
+            active_turn["runner"] = SimpleNamespace(
+                config=ModelConfig(provider="openai", model="summary-demo"),
+                preparing_request_index=0, external_messages=(), safe_error=lambda error: str(error))
+            active_turn["worker"] = threading.current_thread()
+            service.sessions.record_turn(thread_id, "turn-4", "running")
+            with service.runtimes.lock:
+                service.runtimes.active[thread_id] = {"turnId": "turn-4"}
+            request = ModelRequest(model="summary-demo", system="系统",
+                                   messages=service.context.history(thread_id), max_tokens=100)
+            plan = service.context.compaction_plan(thread_id, keep_recent_tokens=1,
+                                                   _active_turn_id="turn-4")
+            try:
+                compacted_request = service.context.compacted_request(
+                    request, service._precompaction_jobs[job_id]["summary"], plan,
+                    _active_turn_id="turn-4")
+            except ValueError as error:
+                raise ValueError(f"预压缩契约准备失败：{error}") from None
+            compacted = service._consume_precompaction(active_turn, request)
+            checkpoint = service.context.read(thread_id).get("checkpoint") or {}
+            checked += _expect_value((compacted is not None, job_id in service._precompaction_jobs,
+                                      service._precompaction_by_thread.get(thread_id), checkpoint.get("summary")),
+                                     (True, False, None, SUMMARY_TEXT),
+                                     "ready 预压缩摘要可消费并写入检查点")
+        finally:
+            provider.release.set()
             service.close()
     return checked
 
@@ -1256,7 +1380,8 @@ def main() -> int:
     structures = _check_structures()
     behaviors = sum((_plan_checks(), _start_checks(), _job_checks(), _compact_checks(),
                      _stream_checks(), _truncation_checks(), _auto_compaction_checks(),
-                     _manual_context_checks(), _end_to_end_checks(), _worker_checks()))
+                     _manual_context_checks(), _precompaction_checks(), _end_to_end_checks(),
+                     _worker_checks()))
     _check_documentation(structures, behaviors)
     print(f"上下文压缩入口检查通过：{structures} 项结构、{behaviors} 项行为")
     return 0

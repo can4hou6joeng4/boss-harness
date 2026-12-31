@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 from boss_harness import __version__
 from boss_harness.application import approval_timeout_from_environment, steering_mode_from_environment
-from boss_harness.compaction import CompactionPolicy
+from boss_harness.compaction import CompactionPolicy, PrecompactionPolicy
 from boss_harness.models import ModelConfig, resolve_config
 from boss_harness.models.capabilities import REASONING_EFFORTS, ModelCatalog
 from boss_harness.models.config_errors import ModelConfigError
@@ -443,6 +443,8 @@ _RUNTIME_OPTIONS: tuple[tuple[str, Callable[[], object], str, str], ...] = (
      "核对 BOSS_HARNESS_MODEL_LIMITS 的 JSON 结构、provider/model 键与容量取值，或取消设置；格式见内核与业务契约参考。"),
     ("COMPACTION_CONFIG_INVALID", CompactionPolicy.from_environment, "自动压缩配置无效。",
      "核对 BOSS_HARNESS_COMPACTION 的 JSON 字段、类型与取值范围，或取消设置；格式见内核与业务契约参考。"),
+    ("PRECOMPACTION_CONFIG_INVALID", PrecompactionPolicy.from_environment, "后台预压缩配置无效。",
+     "核对 BOSS_HARNESS_PRECOMPACTION 的 JSON 字段、类型与取值范围，或取消设置；格式见内核与业务契约参考。"),
 )
 
 
