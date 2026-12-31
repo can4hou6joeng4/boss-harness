@@ -146,11 +146,11 @@ class ToolDefinition:
             try:
                 result = self.validate_arguments(callback_copy)
             except ValueError:
-                raise ValueError(_ARGUMENT_ERROR) from None
-            except Exception:
-                raise ValueError(_ARGUMENT_ERROR) from None
+                raise
+            except Exception as exc:
+                raise ValueError("工具参数校验器异常") from exc
             if result is not None:
-                raise ValueError(_ARGUMENT_ERROR) from None
+                raise ValueError("工具参数校验器返回了非 None 值")
         return copied
 
 

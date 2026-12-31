@@ -53,7 +53,8 @@ DEFINITION_FRAGMENTS = (
     "schema_json = canonical_schema(input_schema)",
     "return json.loads(self._schema_json)",
     "callback_copy = json.loads(json.dumps(copied, ensure_ascii=False))",
-    "raise ValueError(_ARGUMENT_ERROR) from None",
+    "raise ValueError(\"工具参数校验器异常\") from exc",
+    "raise ValueError(\"工具参数校验器返回了非 None 值\")",
 )
 BUNDLE_FRAGMENTS = (
     "if type(tools) is not tuple or any(not isinstance(tool, ToolDefinition) for tool in tools):",
@@ -195,7 +196,7 @@ def _behavior_checks() -> int:
     checked += 1
     _expect_error(lambda: definition(input_schema={"type": "array"}), None, "schema 非法")
     checked += 1
-    # 参数校验：宿主回调收到深拷贝，异常与错误返回收敛为固定文案。
+    # 参数校验：宿主回调收到深拷贝；ValueError 原样传播，其他异常与错误返回有独立文案。
     tool = definition(input_schema=schema)
     _expect_value(tool.validate({"x": "v"}), {"x": "v"}, "参数通过")
     checked += 1
@@ -218,14 +219,23 @@ def _behavior_checks() -> int:
 
     _expect_error(
         lambda: definition(input_schema=schema, validate_arguments=raising).validate({"x": "v"}),
-        _ARGUMENT_ERROR,
-        "回调异常固定文案",
+        "工具参数校验器异常",
+        "回调异常独立文案",
     )
     checked += 1
     _expect_error(
         lambda: definition(input_schema=schema, validate_arguments=lambda arguments: "bad").validate({"x": "v"}),
-        _ARGUMENT_ERROR,
-        "回调返回非 None 固定文案",
+        "工具参数校验器返回了非 None 值",
+        "回调返回非 None 独立文案",
+    )
+    checked += 1
+    def raising_value_error(arguments):
+        raise ValueError("业务参数不符合额外约束")
+
+    _expect_error(
+        lambda: definition(input_schema=schema, validate_arguments=raising_value_error).validate({"x": "v"}),
+        "业务参数不符合额外约束",
+        "回调 ValueError 原样传播",
     )
     checked += 1
     _expect_value(
