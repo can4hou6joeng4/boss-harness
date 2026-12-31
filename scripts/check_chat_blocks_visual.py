@@ -38,14 +38,18 @@ THINKING_PROPS = (
 OUTCOME_META_PROPS = (
     "errorCode?: string;",
     "recoveryAction?: string;",
+    "onLogin?: () => void;",
 )
 OUTCOME_META_ERROR = '<div className="tool-outcome-meta"><span>错误码</span><code>{errorCode}</code></div>'
 OUTCOME_META_RECOVERY = '<div className="tool-outcome-meta"><span>恢复建议</span><span>{recoveryAction}</span></div>'
+OUTCOME_META_LOGIN = '<button type="button" className="tool-login-action" onClick={onLogin}>重新登录</button>'
+OUTCOME_META_LOGIN_GATE = "{onLogin && isLoginPauseCode(errorCode) && " + OUTCOME_META_LOGIN + "}"
 OUTCOME_META_BODY = (
-    "export function ToolOutcomeMeta({ errorCode, recoveryAction }: ToolOutcomeMetaProps) {\n"
+    "export function ToolOutcomeMeta({ errorCode, recoveryAction, onLogin }: ToolOutcomeMetaProps) {\n"
     "  return <>\n"
     "    {errorCode && " + OUTCOME_META_ERROR + "}\n"
     "    {recoveryAction && " + OUTCOME_META_RECOVERY + "}\n"
+    "    " + OUTCOME_META_LOGIN_GATE + "\n"
     "  </>;\n"
     "}"
 )
@@ -289,6 +293,14 @@ def outcome_meta_errors(source: str) -> list[str]:
         errors.append("错误码元数据契约缺失或重复")
     if source.count("{recoveryAction && " + OUTCOME_META_RECOVERY) != 1:
         errors.append("恢复建议元数据契约缺失或重复")
+    if 'import { isLoginPauseCode } from "../data/loginPause";' not in source:
+        errors.append("登录暂停码导入缺失")
+    if source.count(OUTCOME_META_LOGIN_GATE) != 1:
+        errors.append("登录入口契约缺失或重复")
+    recovery_index = source.find(OUTCOME_META_RECOVERY)
+    login_index = source.find(OUTCOME_META_LOGIN)
+    if recovery_index >= 0 and login_index >= 0 and login_index < recovery_index:
+        errors.append("工具结果元数据顺序错误")
     error_index = source.find(OUTCOME_META_ERROR)
     recovery_index = source.find(OUTCOME_META_RECOVERY)
     if error_index >= 0 and recovery_index >= 0 and error_index > recovery_index:
@@ -370,7 +382,7 @@ def main() -> int:
         )
         tool_block = marker_block(component, 'className="tool-block tool-result-surface tool-block-surface"')
         behaviors = 0
-        for fragment, message in (("onToggle={open => rememberBlock(item.id, \"thinking\", open)}", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("<ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />", "来源引用组件接线缺失"), ("<ToolOutcomeMeta errorCode={item.toolUse.errorCode} recoveryAction={item.toolUse.recoveryAction} />", "工具结果元数据组件接线缺失"), ("(item.toolUse.errorCode || item.toolUse.recoveryAction) && (", "工具结果元数据父层门禁缺失"), ("item.toolUse.result", "工具结果契约缺失")):
+        for fragment, message in (("onToggle={open => rememberBlock(item.id, \"thinking\", open)}", "思考块展开记忆缺失"), ("rememberBlock(item.id, \"tool\", event.currentTarget.open)", "工具块展开记忆缺失"), ("reveal(\"details.thinking-block\", folded.thinking)", "思考块定位缺失"), ("reveal(\"details.tool-block\", folded.tool)", "工具块定位缺失"), ("querySelectorAll<HTMLDetailsElement>(\"details.tool-block, details.thinking-block\")", "折叠恢复扫描缺失"), ("<ToolTiming toolUse={item.toolUse} />", "ToolTiming 接线缺失"), ("<ToolResultDetails output={item.toolUse.output} resultRef={item.toolUse.resultRef} />", "ToolResultDetails 接线缺失"), ("item.toolUse.source", "来源元数据契约缺失"), ("<ToolSourceReference sourceRef={item.toolUse.source.ref} queriedAtText={sourceQueriedAt} />", "来源引用组件接线缺失"), ("<ToolOutcomeMeta errorCode={item.toolUse.errorCode} recoveryAction={item.toolUse.recoveryAction} onLogin={onLogin} />", "工具结果元数据组件接线缺失"), ("(item.toolUse.errorCode || item.toolUse.recoveryAction) && (", "工具结果元数据父层门禁缺失"), ("item.toolUse.result", "工具结果契约缺失")):
             behaviors += expect(fragment in component, message)
         behaviors += expect(not thinking_block_errors(thinking_block_source), "思考块展示契约缺失")
         behaviors += expect(not runtime_errors(thinking_block_source), "思考块新增危险 runtime")
@@ -433,6 +445,8 @@ def main() -> int:
         outcome_meta_mutations = (
             (outcome_meta_source.replace("errorCode?: string;", "toolUse: unknown;", 1), "props 错误码", "props 契约"),
             (outcome_meta_source.replace("recoveryAction?: string;", "recoveryAction: unknown;", 1), "props 恢复建议", "props 契约"),
+            (outcome_meta_source.replace("onLogin?: () => void;", "onLogin?: unknown;", 1), "props 登录回调", "props 契约"),
+            (outcome_meta_source.replace(OUTCOME_META_LOGIN_GATE, "{onLogin && " + OUTCOME_META_LOGIN + "}", 1), "登录门禁", "登录入口契约"),
             (outcome_meta_source.replace("{errorCode && " + OUTCOME_META_ERROR + "}", OUTCOME_META_ERROR, 1), "错误码门禁", "错误码元数据"),
             (outcome_meta_source.replace("{recoveryAction && " + OUTCOME_META_RECOVERY + "}", OUTCOME_META_RECOVERY, 1), "恢复建议门禁", "恢复建议元数据"),
             (outcome_meta_source.replace("<span>恢复建议</span><span>{recoveryAction}</span>", "<span>恢复建议</span><code>{recoveryAction}</code>", 1), "恢复建议元素", "恢复建议元数据"),

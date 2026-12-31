@@ -20,6 +20,7 @@ NOTICE = "apps/desktop/src/renderer/src/data/connectionNotice.ts"
 DATA_DIR = "apps/desktop/src/renderer/src/data"
 BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
 SECURITY = "apps/desktop/src/main/security.ts"
+APP = "apps/desktop/src/renderer/src/App.tsx"
 PROTOCOL_PATH = PROTOCOL
 SHARED = "packages/shared/src/index.ts"
 STATES = frozenset({"unchecked", "checking", "ready", "failed", "blocked", "disabled"})
@@ -76,6 +77,15 @@ NOTICE_FRAGMENTS = (
     'import { codePointLength } from "@boss-harness/shared";',
     "if (typeof record.provider === \"string\" && codePointLength(record.provider) <= 200",
     "&& typeof record.model === \"string\" && codePointLength(record.model) <= 200",
+)
+APP_READY_FRAGMENTS = (
+    'const previous = connectionRef.current;',
+    'if (event.params?.state === "ready") {',
+    'const leftover = previous && !previous.running ? connectionNotice(previous) : "";',
+    "showError(leftover);",
+    "void refresh();",
+    'const notice = view !== previous ? connectionNotice(view) : "";',
+    "if (notice) showError(notice);",
 )
 SECURITY_FRAGMENTS = (
     '"connection/read", "connection/check",',
@@ -185,6 +195,20 @@ def check_connection_report() -> tuple[int, int]:
     if report.count("codePointLength(") != 4 or ".length > " in report:
         raise ValueError("connectionReport.ts 的四项文本上限必须都按 Unicode 码点计数")
     checked += 2
+    app = _read(APP)
+    checked += _expect(APP_READY_FRAGMENTS, app, "App.tsx")
+    ready_start = app.find('if (event.params?.state === "ready") {')
+    ready_end = app.find("        else {", ready_start)
+    if ready_start < 0 or ready_end < 0:
+        raise ValueError("App.tsx 缺少连接就绪分支")
+    ready_block = app[ready_start:ready_end]
+    if ready_block.count('showError("")') or ready_block.count("const leftover") != 1:
+        raise ValueError("连接就绪分支必须保留上一次失败原因且只展示一次")
+    if not (ready_block.find("const leftover") < ready_block.find("showError(leftover);") < ready_block.find("void refresh();")):
+        raise ValueError("连接就绪分支必须在校验失败原因后再刷新")
+    if "previous && !previous.running" not in ready_block or "connectionNotice(previous)" not in ready_block:
+        raise ValueError("连接就绪分支应复用上一次非运行状态的通知")
+    checked += 4
     notice = _read(NOTICE)
     checked += _expect(NOTICE_FRAGMENTS, notice, "connectionNotice.ts")
     if notice.count("codePointLength(") != 2 or "record.provider.length" in notice or "record.model.length" in notice:

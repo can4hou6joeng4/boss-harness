@@ -729,6 +729,12 @@ export const loginFailureDetail = (error: any) => {
   const message = raw ? Array.from(raw).slice(0, 200).join("") : "";
   return { ...(code ? { code } : {}), ...(message ? { message } : {}) };
 };
+export const loginFailureReason = (error: any) => {
+  const code = error?.data?.code;
+  if (!code) return "未能连接本机内核或请求超时，请确认本机连接后重试";
+  if (code === "CHECK_BUSY") return "内核正在执行平台检查，请稍后重试";
+  return "登录失败，请检查本机连接与内核状态后重试";
+};
 export const loginViewGoneSummary = () => "官方登录页已退出";
 """
 
@@ -1008,7 +1014,8 @@ async function scenarioOrphanWhenReopenFails() {
   expect("重开失败后补取消旧 waiting attempt", cancelCalls(harness).length === 1
     && cancelCalls(harness)[0]?.params?.id === "attempt-1"
     && harness.kernel.state.state === "cancelled"
-    && harness.login.status.state === "failed" && harness.login.status.code === "LOGIN_OPEN_FAILED");
+    && harness.login.status.state === "failed" && harness.login.status.code === "LOGIN_OPEN_FAILED"
+    && harness.login.status.summary === "无法打开官方页面：未能连接本机内核或请求超时，请确认本机连接后重试");
 }
 
 async function scenarioLateStartAfterReopenFailed() {
@@ -1163,8 +1170,11 @@ async function scenarioOldCancelFailure() {
     && !warnings[0]!.includes("Error invoking remote method"));
   newCancel.reject(new Error("Error invoking remote method 'harness:request': Error: new cancel failed"));
   await flush();
-  expect("当前代际 cancel 失败仍写入脱敏原因",
-    harness.login.status.summary === "已取消扫码登录，但取消请求未能送达本机内核：new cancel failed");
+  expect("当前代际 cancel 失败只显示固定原因，原文仅进日志",
+    harness.login.status.summary === "已取消扫码登录，但取消请求未能送达本机内核：未能连接本机内核或请求超时，请确认本机连接后重试"
+    && !harness.login.status.summary.includes("new cancel failed")
+    && warnings.length === 2 && warnings[1]!.includes("new cancel failed")
+    && !warnings[1]!.includes("Error invoking remote method"));
   harness.login.cancel();
   await flush();
   expect("cancel 失败后不自动重发", cancelCalls(harness).length === 2);

@@ -3,7 +3,7 @@ import { BrowserWindow, WebContentsView, session, type Session } from "electron"
 import type { PlatformLoginStatus, PlatformLoginContext } from "@boss-harness/protocol";
 import { ClientMethods } from "@boss-harness/protocol";
 import { isLoginVerificationUrl, isOfficialLoginUrl, loginCaptureReadiness, loginViewBounds } from "./security";
-import { loginFailureDetail, loginViewGoneSummary } from "./loginFailure";
+import { loginFailureDetail, loginFailureReason, loginViewGoneSummary } from "./loginFailure";
 import { selectLoginCookies } from "./loginCookies";
 
 import { attemptIdOf, loginAttemptOf } from "./loginAttempt";
@@ -140,8 +140,9 @@ export class PlatformLogin {
         this.attempt = "";
         if (attempt) this.deferOrCancelAttempt(attempt, generation);
         const failure = loginFailureDetail(error);
+        this.logFailure("platform login start request failed", error);
         this.update({ state: "failed", code: failure.code ?? "LOGIN_OPEN_FAILED",
-          summary: `无法打开官方页面${failure.message ? `：${failure.message}` : ""}，请确认本机连接后重试` });
+          summary: `无法打开官方页面：${loginFailureReason(error)}` });
         this.closeBrowser();
       } else {
         this.logFailure("platform login start request failed after cancellation", error);
@@ -302,9 +303,9 @@ export class PlatformLogin {
       this.poll(generation);
     } catch (error) {
       if (generation === this.generation) {
-        const failure = loginFailureDetail(error);
+        this.logFailure("platform login save request failed", error);
         this.update({ state: "failed", code: "LOGIN_SAVE_FAILED",
-          summary: `未能完成登录保存${failure.message ? `：${failure.message}` : ""}，请检查本机连接后重新打开官方页面` });
+          summary: `未能完成登录保存：${loginFailureReason(error)}` });
         this.cancel();
       }
     }
@@ -401,9 +402,9 @@ export class PlatformLogin {
     }, error => {
       // 取消请求没送达时内核可能仍持有这次登录：界面若只说「已取消」，再次打开会莫名撞上「登录已被占用」。
       if (generation === this.generation && this.status.state === "cancelled" && this.status.summary === base) {
-        const detail = loginFailureDetail(error).message;
-        this.update({ state: "cancelled", summary: `${base}${detail
-          ? `，但取消请求未能送达本机内核：${detail}` : "，但取消请求未能送达本机内核"}` });
+        this.logFailure("platform login cancel request failed", error);
+        this.update({ state: "cancelled",
+          summary: `${base}，但取消请求未能送达本机内核：${loginFailureReason(error)}` });
         return;
       }
       this.logFailure("platform login cancel request failed", error);

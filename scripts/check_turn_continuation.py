@@ -119,6 +119,15 @@ APP_MARK = (
     "续接请求的回执尚未确认：",
     "本次不会自动重发。",
     "matchesContinuation(previous, check) ? null : previous",
+    "const readContinuationCheck = useCallback(async (session: SessionItem, explicitRejection?: string, uncertain = false) => {",
+    "const continuationSubmitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);",
+    "const continuationSubmitToken = useRef<object | null>(null);",
+    "const timer = setTimeout(() => {",
+    "}, 10000);",
+    'const notice = "续接请求等待超时，回执尚未确认；已重新读取预检状态，本次不会自动重发。";',
+    "if (session?.id === check.threadId) void readContinuationCheck(session, notice, true);",
+    "if (timedOut) return;",
+    "if (continuationSubmitTimer.current) { clearTimeout(continuationSubmitTimer.current); continuationSubmitTimer.current = null; }",
 )
 RECEIPT_MARK = (
     IMPORT_LINE.rstrip("\n"),
@@ -408,6 +417,7 @@ DESKTOP_MARK = (
     "等待核对续接结果",
     "切回来源回合后可以再次续接",
     "预检回执的警告、原因与原因码按 Unicode 码点分别最多保留 2048 / 2048 / 120 个码点",
+    "续接提交超过 10 秒",
 )
 
 
@@ -650,6 +660,17 @@ def check_turn_continuation() -> tuple[int, int]:
     # 入口只看当前分支末回合是否为中断，不能用日志末回合的旧状态。
     if 'session.lastTurnStatus === "interrupted" ? session.turnId' not in app:
         raise ValueError(f"{APP} 的续接入口必须按当前分支的中断回合触发")
+    checked += 1
+    if app.count("await continueTurn(") != 1:
+        raise ValueError(f"{APP} 的续接提交只能发起一次，超时或未确认时不得自动重发")
+    checked += 1
+    if app.count("readContinuationCheck(session, notice, true)") != 1 or "uncertain ? { uncertain: true } : {}" not in app:
+        raise ValueError(f"{APP} 的续接超时必须重读预检并保留未确认标记")
+    checked += 1
+    if "if (continuationSubmitTimer.current !== timer) return;" not in app or \
+            "if (continuationSubmitToken.current !== token) return;" not in app or \
+            "if (timedOut) return;" not in app:
+        raise ValueError(f"{APP} 的续接超时计时器与迟到回执必须按本次提交 token 隔离")
     checked += 1
     receipt = _read(RECEIPT)
     checked += _expect(RECEIPT_MARK, receipt, RECEIPT)
