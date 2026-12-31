@@ -1,4 +1,4 @@
-## 0.2.0-rc.1715 - 2026-12-31
+## 0.2.0-rc.1716 - 2026-12-31
 
 - 加固执行与审批健壮性（[Issue #5040](https://github.com/can4hou6joeng4/boss-harness/issues/5040)、[Issue #5041](https://github.com/can4hou6joeng4/boss-harness/issues/5041)、[Issue #5042](https://github.com/can4hou6joeng4/boss-harness/issues/5042)、[Issue #5055](https://github.com/can4hou6joeng4/boss-harness/issues/5055)、[Issue #5056](https://github.com/can4hou6joeng4/boss-harness/issues/5056)、[Issue #5057](https://github.com/can4hou6joeng4/boss-harness/issues/5057)）：审批截止时间与取消时序校验、审批回执空结果防护、并行批次失败收尾、单飞守卫和通知异常隔离。同步扩展既有契约检查与技术参考说明；候选号不代表已发布。
 
@@ -279,6 +279,8 @@
 - WorkspaceInstructionsEditor 旧级联清理：删除 `context-panel.css` 中 8 组已由 scoped editor 样式承接的布局规则，加固跨文件 selector 与兼容覆写守卫；保留旧 class、Portal 覆写、工作区 direct-child 布局、ARIA、焦点和保存 / 读取状态。`check_workspace_instructions_editor_visual.py`（20/13）。
 - SettingsDialog 上下文分区 CPUI scoped surface：新增 `settings-context-surface` marker 与独立 `settings-context.css`，保留自动压缩读取、保存、重新读取、草稿守卫、ARIA live regions、焦点回执和 IPC/RPC 边界；共享 `settings.css` 基座不变。`check_settings_context_visual.py`（8/9）。
 - 共同验证：相关视觉 / 焦点守卫、`check_cpui_tokens.py`、`check_motion_preferences.py`、`check_ci_script_coverage.py`、`check_docs_links.py`、`check_versions.py`、`npm run typecheck`、`npm run build`、`git diff --check`；未执行真实 Electron 或招聘平台人工验收。候选号不代表已发布。
+## 0.2.0-rc.1589 - 2026-12-28
+
 - Popover / Tooltip 基础层旧级联收口（沿 [Issue #5393](https://github.com/can4hou6joeng4/boss-harness/issues/5393)）：删除 `popover.css` 与 `tooltip.css`，基础定位与几何规则并入 `popover-surface.css` / `tooltip-surface.css`，Tooltip 浮层根改为 `ui-tooltip tooltip-surface` 并全部由 `.tooltip-anchor .tooltip-surface` 锚定；旧 token 收敛到 `--cpui-*`，reduced-motion 统一为 `0.01ms` 契约写法并覆盖 `html[data-motion="reduced"]`；保留 Popover portal、anchorPoint、菜单键盘导航与 outside-dismiss、Tooltip 延迟与指针行为。`check_popover_visual.py`（16/53）重构为单文件登记校验，`check_tooltip_visual.py`（24/33）新增跨文件回流扫描，`check_tooltip_accessibility.py` 同步浮层 class。候选号不代表已发布。
 - ContextPanel 共享基座旧级联收口（沿 [Issue #5396](https://github.com/can4hou6joeng4/boss-harness/issues/5396)）：`context-panel.css` 26 处旧主题变量替换为语义等价的 `--cpui-*` 令牌，五个复用方（ContextPanel、UsageDialog、ExportDialog、RewindOverlay、BranchDialog）渲染等价；`--btn-secondary-bg` 因 scoped surface 已覆盖背景且无 CPUI 别名而有意保留并注释说明。`check_context_panel_visual.py`（19/31）新增旧主题变量反查。候选号不代表已发布。
 - LoginChoice 旧几何级联收口（沿 [Issue #5397](https://github.com/can4hou6joeng4/boss-harness/issues/5397)）：LoginChoice 全部几何规则逐值迁入 `.login-choice-surface` 作用域（根 marker、选择面板、容器查询、`loginPulse` 动画、伴生隐藏规则），`login-sidebar.css` 从 56 行收敛到 11 行仅保留共享布局与断点契约；1199/859/640px 断点与 `WebContentsView` bounds 同步逻辑零改动。`check_login_choice_visual.py`（23/27）新增层级折叠选择器解析，`check_login_browser_visual.py` 扩展未作用域登录选择器反查。候选号不代表已发布。
