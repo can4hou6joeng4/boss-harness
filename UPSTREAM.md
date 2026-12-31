@@ -6,6 +6,12 @@
 
 适配差异：Electron 仍是默认桌面入口，`contextIsolation`、sandbox、preload 白名单、JSON-RPC、审批、中断、登录隔离、工具 allowlist、敏感数据投影与键盘/ARIA 契约保持不变。CPUI 没有 React 组件层，不能直接替换 renderer；后续若评估独立 Rust preview，必须另行固定进程、协议、打包、许可证 NOTICE 与字体归属边界，且只从只读页面开始。CPUI 参考不改变协议、持久格式、版本或发布策略。
 
+## MCP Tool 注解与确定性工具顺序（Issue #5567）
+
+参考 MCP 2026-07-28 规范 Tools 章节的 `title` / `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`）与 `tools/list` 确定性排序建议（规范版本固定为 2026-07-28；本项目不复制规范文本或示例代码，不引入 MCP SDK 或新依赖，也不暗示 MCP 维护者背书）。采用方式：内置 14 个招聘工具与内核 `read_session_tool_result` 在定义表显式提供标题与四项布尔提示，`describe()` 在保留旧七字段的基础上追加 `title` 与 `annotations`，全量 / 只读 / 模型投影按定义元组的显式顺序输出并由 `scripts/check_tool_annotations.py` 快照守卫；桌面工具目录、驾驶舱与审批卡片按注解展示「写操作 / 破坏性 / 非幂等 / 外部」提示，协议字段保持可选以兼容旧内核与旧客户端。
+
+适配差异：`annotations` 严格按 MCP 规范只作展示提示，不是安全边界或授权依据；审批闸门仍唯一由内置工具表与 `agent.py` 的 `approval_required` 判定，伪造或缺失注解不改变允许清单与审批结果。缺省 `ToolDefinition` 回退工具名与 MCP 默认提示值（`destructiveHint=true` 等），旧调用方无需改动；审批卡片只追加提示文字与标题，批准 / 拒绝 / 记住选择及审批超时行为不变。
+
 ## 摘要前工具结果确定性裁剪（Issue #4793）
 
 参考 [`deepseek-ai/deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness) 的 `packages/compaction/compaction-tool-result-pruner/src/index.ts` 与 `config.ts`（MIT，固定提交 `9e7a0955611d0ce6ad198b8b750cbb90ee1d120b`）：该实现默认以 8 192 个 Unicode 码点为工具结果阈值，保留头 4 096 / 尾 1 024 码点并替换中段，且保留原始工具结果记录以供回放。该仓库与本项目没有代码或维护关系，链接不代表其维护者背书；本项目采用同一「摘要前按码点有界裁剪、原始历史不动」原则，不复制其源码、提示或标记文本，也不引入依赖。

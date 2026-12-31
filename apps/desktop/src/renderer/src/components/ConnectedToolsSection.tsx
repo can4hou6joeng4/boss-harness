@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { Ref } from "react";
-import type { ToolSummary } from "../data/toolCatalog";
+import { toolAnnotationHints, type ToolSummary } from "../data/toolCatalog";
 import type { ToolCatalogState } from "../data/harnessBridge";
 import { shouldFocusToolCatalogTarget } from "../data/toolCatalogFocus";
 import "../styles/connected-tools.css";
@@ -90,23 +90,28 @@ export function ConnectedToolsSection({ tools, state, error = "", preview = fals
       </span>
     </div>
     {hasTools && <div className="connected-tools-list" role="list" aria-label="已连接工具">
-      {tools.map(tool => <article
-        role="listitem"
-        key={tool.name}
-        data-tool-name={tool.name}
-        className="connected-tools-card"
-      >
-        <div className="connected-tools-card-heading">
-          <strong className="connected-tools-name">{tool.name}</strong>
-          <span className={`connected-tools-badge connected-tools-permission ${tool.requiresApproval ? "requires-approval" : tool.readOnly ? "is-read-only" : "is-writable"}`}>
-            {tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"}
-          </span>
-        </div>
-        {tool.description && <p className="connected-tools-description">{tool.description}</p>}
-        {tool.executionMode && <div className="connected-tools-execution">
-          <span className="connected-tools-badge connected-tools-mode">{tool.executionMode === "sequential" ? "串行" : "并行"}</span>
-        </div>}
-      </article>)}
+      {tools.map(tool => {
+        const annotationHints = toolAnnotationHints(tool.annotations);
+        return <article
+          role="listitem"
+          key={tool.name}
+          data-tool-name={tool.name}
+          className="connected-tools-card"
+        >
+          <div className="connected-tools-card-heading">
+            <strong className="connected-tools-name">{tool.name}</strong>
+            {tool.title && tool.title !== tool.name && <span className="connected-tools-badge">{tool.title}</span>}
+            <span className={`connected-tools-badge connected-tools-permission ${tool.requiresApproval ? "requires-approval" : tool.readOnly ? "is-read-only" : "is-writable"}`}>
+              {tool.requiresApproval ? "逐次授权" : tool.readOnly ? "只读" : "可写"}
+            </span>
+          </div>
+          {tool.description && <p className="connected-tools-description">{tool.description}</p>}
+          {(tool.executionMode || annotationHints.length > 0) && <div className="connected-tools-execution">
+            {tool.executionMode && <span className="connected-tools-badge connected-tools-mode">{tool.executionMode === "sequential" ? "串行" : "并行"}</span>}
+            {annotationHints.map(hint => <span key={hint} className="connected-tools-badge connected-tools-mode">{hint}</span>)}
+          </div>}
+        </article>;
+      })}
     </div>}
   </section>;
 }

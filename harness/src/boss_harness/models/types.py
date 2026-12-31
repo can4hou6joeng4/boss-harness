@@ -156,6 +156,9 @@ class ToolSpec:
     description: str
     input_schema: Mapping[str, Any]
     max_model_result_bytes: int = DEFAULT_MODEL_TOOL_RESULT_BYTES
+    #: MCP Tool 兼容的展示标题与行为提示；只供展示，不参与权限或审批判定。
+    title: str = ""
+    annotations: Mapping[str, bool] | None = None
 
 
 # ---------- 请求与事件 ----------

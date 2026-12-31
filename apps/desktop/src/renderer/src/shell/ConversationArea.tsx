@@ -44,6 +44,7 @@ import { currentScrollBehavior } from "../data/scrollMotion";
 import { useClipboardCopy, type CopyFeedback } from "../data/clipboardCopy";
 import { toolOutcomeBadge } from "../data/toolOutcome";
 import { toolQueriedAtLabel } from "../data/toolSource";
+import { toolAnnotationHints, type ToolSummary } from "../data/toolCatalog";
 import { findFoldedMatches, findMessageMatches } from "../data/messageSearch";
 import { findStatusText } from "../data/findStatus";
 import { clampFindCursor, findCursorPosition, findStepTotal, stepFindCursor, type FindCursor } from "../data/findStep";
@@ -100,6 +101,8 @@ export interface ConversationAreaProps {
   skillProblemsTruncated?: boolean;
   /** 技能目录枚举是否已截断；旧内核视为完整。 */
   skillCandidatesTruncated?: boolean;
+  /** 当前工具清单；旧内核缺失标题与注解时审批卡只显示既有字段。 */
+  tools?: ToolSummary[];
   /** turnId → 该回合实际注入的技能 id；用于在用户消息下方回显本回合用到的技能。 */
   turnSkillIds?: Record<string, string[]>;
   /** 点击回合技能标签时打开「技能与工具」并选中该技能；缺省时标签只读。 */
@@ -167,7 +170,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
   onInterrupt, stopping, onApprovalDecision, onReviewDiff, onRevertDiff, onOpenRewind, onOpenContextEdit, loginGuide, onLogin,
   skills = [], skillCatalogState = "unavailable", skillCatalogError, onRefreshSkills, skillProblems = [],
   skillSkillsTruncated = false,
-  skillProblemsTruncated = false, skillCandidatesTruncated = false,
+  skillProblemsTruncated = false, skillCandidatesTruncated = false, tools = [],
   turnSkillIds = {}, onInspectSkill,
   focusMessageId, focusRevealTool = false, focusOffBranch = false, focusApproval = false, onFocusMessage,
   searchHighlight, onDismissSearchHighlight,
@@ -1016,6 +1019,7 @@ export const ConversationArea: React.FC<ConversationAreaProps> = ({
               approvalRemembered={approvalSubmission.remember[item.id] || false}
               setApprovalRemember={approvalSubmission.setRemember}
               textareaRef={textareaRef}
+              tools={tools}
               onLogin={onLogin}
             />
             {summariesAfter.get(messageIndex)?.map(summary => <BranchSummaryMarker key={summary.entryId} summary={summary} threadId={threadId} canRead={sessionBranches?.summaryRead === true} />)}
@@ -1144,6 +1148,7 @@ interface MessageRowProps {
   approvalRemembered: boolean;
   setApprovalRemember: (messageId: string, checked: boolean) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  tools: ToolSummary[];
   onLogin?: () => void;
 }
 
@@ -1152,7 +1157,7 @@ const MessageRow = React.memo(function MessageRow({
   item, actions, findMatch, currentFindId, focusFlash, turnSkillIds, skills, archived, simulateLocal,
   contextEditingAllowed, canBranch, planEditing, planDrafts, setMessages, setPlanEditing, setPlanDrafts,
   questionPicks, questionSubmissions, feedbackChoice, copyFeedback, feedbackNoteText, retryTitle, retryBlocked,
-  approvalPendingMessageId, approvalRemembered, setApprovalRemember, textareaRef, onLogin,
+  approvalPendingMessageId, approvalRemembered, setApprovalRemember, textareaRef, tools, onLogin,
 }: MessageRowProps) {
   const { requestMessageEdit, rememberBlock, handleApproval, handleQuestionToggle, handleQuestionSubmit, handleRetry, toggleFeedback } = actions;
   const contextEditingEnabled = contextEditingAllowed && Boolean(item.turnId);
@@ -1186,6 +1191,8 @@ const MessageRow = React.memo(function MessageRow({
               : approvalReason === "offline" ? "当前通道不支持在线裁决，请使用 approval/respond RPC 或其他路径处理"
               : approvalReason === "missingId" ? "审批缺少标识，无法提交；请刷新会话核对记录"
               : approvalReason === "otherPending" ? "另一张审批正在提交，请等待完成" : undefined;
+            const approvalTool = item.approval ? tools.find(tool => tool.name === item.approval?.toolName) : undefined;
+            const approvalHints = toolAnnotationHints(approvalTool?.annotations);
             if (item.role === "user") {
               return (
                 <div className={"msg-row-user user-message-surface" + (findMatch ? " is-find-match" : "") + (currentFindId === item.id ? " is-find-current" : "") + (focusFlash === item.id ? " is-focus-target" : "")} id={"message-" + item.id}>
@@ -1323,11 +1330,13 @@ const MessageRow = React.memo(function MessageRow({
                       <IconShield size={14} />
                       <span>
                         敏感操作审批：<b>{item.approval.toolName}</b>
+                        {approvalTool?.title && approvalTool.title !== item.approval.toolName ? ` · ${approvalTool.title}` : ""}
                       </span>
                       {!item.approval.decision && item.approval.deadline !== undefined && <ApprovalDeadline deadline={item.approval.deadline} />}
                     </div>
                     <div className="approval-description">
                       {item.approval.description}
+                      {approvalHints.length > 0 ? `（提示：${approvalHints.join(" · ")}）` : ""}
                     </div>
 
                     <pre className="approval-payload">

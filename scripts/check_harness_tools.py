@@ -82,6 +82,8 @@ BUNDLE_FRAGMENTS = (
     'description=spec["description"]',
     'input_schema=spec["input_schema"]',
     'requires_approval=spec["name"] in approval_required',
+    'title=spec["title"]',
+    'annotations=spec["annotations"]',
     'loop_policy="ignore" if spec["name"] in IGNORE_LOOP_TOOLS else "count"',
     "for spec in TOOLS",
 )
@@ -196,6 +198,25 @@ def _bool(fields: dict[str, ast.AST], key: str, where: str) -> bool:
     if not isinstance(node, ast.Constant) or not isinstance(node.value, bool):
         raise ValueError(f"{where} 缺少布尔值 {key}")
     return node.value
+
+
+ANNOTATION_KEYS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+
+
+def _annotations(fields: dict[str, ast.AST], where: str) -> dict[str, bool]:
+    node = fields.get("annotations")
+    if not isinstance(node, ast.Dict):
+        raise ValueError(f"{where} 的 annotations 必须是字典字面量")
+    values: dict[str, bool] = {}
+    for key, value in zip(node.keys, node.values):
+        if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+            raise ValueError(f"{where} 的 annotations 键必须是字符串字面量")
+        if not isinstance(value, ast.Constant) or type(value.value) is not bool:
+            raise ValueError(f"{where} 的 annotations 值必须是布尔字面量")
+        values[key.value] = value.value
+    if set(values) != set(ANNOTATION_KEYS):
+        raise ValueError(f"{where} 的 annotations 必须恰含 " + "、".join(ANNOTATION_KEYS))
+    return values
 
 
 def _tools_tuple(tree: ast.Module) -> ast.Tuple:
@@ -319,6 +340,10 @@ def check_harness_tools() -> tuple[int, int, int, int, int, int, int, int, int, 
         fields = _literal_dict(element, where)
         name = _string(fields, "name", where)
         _string(fields, "description", where)
+        title = _string(fields, "title", where)
+        if len(title) > 128:
+            raise ValueError(f"{where} 的 title 不得超过 128 字符")
+        _annotations(fields, where)
         if "handler" not in fields:
             raise ValueError(f"{where} 缺少 handler")
         if _bool(fields, "requires_approval", where):
@@ -543,6 +568,10 @@ def _bundle_checks() -> int:
                              "工具顺序与名称")
     checked += _expect_value([tool.description for tool in bundle.tools],
                              [spec["description"] for spec in TOOLS], "工具描述")
+    checked += _expect_value([tool.title for tool in bundle.tools],
+                             [spec["title"] for spec in TOOLS], "展示标题")
+    checked += _expect_value([dict(tool.annotations) for tool in bundle.tools],
+                             [spec["annotations"] for spec in TOOLS], "MCP 注解")
     checked += _expect_value([tool.input_schema for tool in bundle.tools],
                              [spec["input_schema"] for spec in TOOLS], "schema 快照")
     checked += _expect_value(frozenset(tool.name for tool in bundle.tools if tool.requires_approval),

@@ -42,6 +42,10 @@ MODEL_RESULT_READ_SPEC = ToolSpec(
         "additionalProperties": False,
     },
     max_model_result_bytes=64 * 1024,
+    title="读取会话工具结果",
+    annotations={
+        "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False,
+    },
 )
 
 

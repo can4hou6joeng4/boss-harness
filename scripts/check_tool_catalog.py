@@ -25,15 +25,31 @@ FRAGMENTS = (
     "readOnly: boolean;",
     "requiresApproval: boolean;",
     'executionMode?: "sequential" | "parallel";',
+    "title?: string;",
+    "annotations?: ToolAnnotations;",
+    "export interface ToolAnnotations {",
+    "readOnlyHint: boolean;",
+    "destructiveHint: boolean;",
+    "idempotentHint: boolean;",
+    "openWorldHint: boolean;",
     "export type ToolCatalogSummary = ToolSummary;",
     "const MAX_TOOL_COUNT = 256;",
+    'const ANNOTATION_KEYS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const;',
+    "function safeTitle(value: unknown): string | undefined {",
+    'return points.length > 128 ? `${points.slice(0, 128).join("")}…` : cleaned;',
+    "function safeAnnotations(value: unknown): ToolAnnotations | undefined {",
+    "if (keys.length !== ANNOTATION_KEYS.length || keys.some(key => !ANNOTATION_KEYS.includes(key as typeof ANNOTATION_KEYS[number]))) return undefined;",
+    'if (ANNOTATION_KEYS.some(key => typeof raw[key] !== "boolean")) return undefined;',
+    "export function toolAnnotationHints(annotations?: ToolAnnotations): string[] {",
+    'if (!annotations.readOnlyHint) hints.push("写操作");',
+    'if (!annotations.readOnlyHint && annotations.destructiveHint) hints.push("破坏性");',
+    'if (!annotations.idempotentHint) hints.push("非幂等");',
+    'if (annotations.openWorldHint) hints.push("外部");',
     "const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;",
     r"const UNSAFE_TOOL_TEXT = /[\p{Cc}\p{Cf}]/gu;",
     "function safeToolText(value: unknown): string | null {",
     r'return value.replace(UNSAFE_TOOL_TEXT, " ").replace(/\s+/g, " ").trim();',
     "function safeDescription(value: unknown): string | null {",
-    "const cleaned = safeToolText(value);",
-    "if (cleaned === null) return null;",
     "export function toolSummaryOf(value: unknown, requireInputSchema = false): ToolSummary | null {",
     'if (!value || typeof value !== "object" || Array.isArray(value)) return null;',
     'if (typeof raw.name !== "string" || !ID_PATTERN.test(raw.name)) return null;',
@@ -48,7 +64,12 @@ FRAGMENTS = (
     "if (raw.maxModelResultBytes !== undefined && (!Number.isSafeInteger(raw.maxModelResultBytes) || (raw.maxModelResultBytes as number) < 0)) return null;",
     'const executionMode = raw.executionMode === "sequential" || raw.executionMode === "parallel" ? raw.executionMode : undefined;',
     "if (raw.executionMode !== undefined && executionMode === undefined) return null;",
-    "return { name: raw.name, description, readOnly: raw.readOnly, requiresApproval: raw.requiresApproval, ...(executionMode ? { executionMode } : {}) };",
+    "const title = safeTitle(raw.title);",
+    "const annotations = safeAnnotations(raw.annotations);",
+    "name: raw.name, description, readOnly: raw.readOnly, requiresApproval: raw.requiresApproval,",
+    "...(executionMode ? { executionMode } : {}),",
+    "...(title ? { title } : {}),",
+    "...(annotations ? { annotations } : {}),",
     "export function toolListWithinLimit(value: unknown): value is unknown[] {",
     "return Array.isArray(value) && value.length <= MAX_TOOL_COUNT;",
     "export function uniqueToolNames(items: { name: string }[]): boolean {",
@@ -57,15 +78,20 @@ FRAGMENTS = (
 
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
-const { toolSummaryOf, toolListWithinLimit, uniqueToolNames } = await import(pathToFileURL(process.argv[1]).href);
+const { toolSummaryOf, toolListWithinLimit, uniqueToolNames, toolAnnotationHints } = await import(pathToFileURL(process.argv[1]).href);
 const shape = summary => summary === null ? null : {
   name: summary.name,
   descriptionLength: summary.description.length,
   readOnly: summary.readOnly,
   requiresApproval: summary.requiresApproval,
   executionMode: summary.executionMode ?? null,
+  title: summary.title ?? null,
+  annotations: summary.annotations ?? null,
+  hints: toolAnnotationHints(summary.annotations),
   keys: Object.keys(summary).sort(),
 };
+const writeAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 const valid = { name: "boss_hr_greet", description: "打招呼", readOnly: false, requiresApproval: true, inputSchema: { type: "object" } };
 const attempt = (value, requireInputSchema = false) => shape(toolSummaryOf(value, requireInputSchema));
 const result = {
@@ -99,6 +125,17 @@ const result = {
     attempt({ ...valid, executionMode: "batch" }),
     attempt({ ...valid, executionMode: undefined }),
     attempt({ ...valid, extra: true }),
+    attempt({ ...valid, title: "打招呼" }),
+    attempt({ ...valid, title: "  打招呼  " }),
+    attempt({ ...valid, title: "x".repeat(129) }),
+    attempt({ ...valid, title: 42 }),
+    attempt({ ...valid, title: "   " }),
+    attempt({ ...valid, annotations: writeAnnotations }),
+    attempt({ ...valid, annotations: readAnnotations }),
+    attempt({ ...valid, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true } }),
+    attempt({ ...valid, annotations: { ...writeAnnotations, extra: true } }),
+    attempt({ ...valid, annotations: { ...writeAnnotations, openWorldHint: "true" } }),
+    attempt({ ...valid, annotations: [] }),
     attempt({ ...valid, name: "bad\u202Ename" }),
     attempt({ ...valid, readOnly: true, requiresApproval: true }),
     attempt({ ...valid, description: "a\u202Eb\u200Bc\u2066d\u0000e" }),
@@ -124,7 +161,7 @@ process.stdout.write(JSON.stringify(result));
 
 BASE = {
     "name": "boss_hr_greet", "descriptionLength": 3, "readOnly": False, "requiresApproval": True,
-    "executionMode": None,
+    "executionMode": None, "title": None, "annotations": None, "hints": [],
     "keys": ["description", "name", "readOnly", "requiresApproval"],
 }
 
@@ -165,9 +202,24 @@ EXPECTED_DESCRIPTORS = (
     None,                                          # 27: executionMode: "batch"
     _base(),                                       # 28: executionMode: undefined
     _base(),                                       # 29: extra: true
-    None,                                          # 30: name with bidi control
-    None,                                          # 31: readOnly && requiresApproval conflict
-    _base(descriptionLength=9),                    # 32: description controls/Cf replaced with spaces
+    _base(title="打招呼", keys=["description", "name", "readOnly", "requiresApproval", "title"]),  # 30: title
+    _base(title="打招呼", keys=["description", "name", "readOnly", "requiresApproval", "title"]),  # 31: trimmed title
+    _base(title="x" * 128 + "…", keys=["description", "name", "readOnly", "requiresApproval", "title"]),  # 32: title truncate
+    _base(),                                       # 33: title non-string ignored
+    _base(),                                       # 34: title blank ignored
+    _base(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
+          hints=["写操作", "破坏性", "非幂等", "外部"],
+          keys=["annotations", "description", "name", "readOnly", "requiresApproval"]),  # 35: write annotations
+    _base(annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+          hints=["非幂等", "外部"],
+          keys=["annotations", "description", "name", "readOnly", "requiresApproval"]),  # 36: readonly annotations
+    _base(),                                       # 37: missing annotation key ignored
+    _base(),                                       # 38: extra annotation key ignored
+    _base(),                                       # 39: non-bool annotation ignored
+    _base(),                                       # 40: annotation array ignored
+    None,                                          # 41: name with bidi control
+    None,                                          # 42: readOnly && requiresApproval conflict
+    _base(descriptionLength=9),                    # 43: description controls/Cf replaced with spaces
 )
 EXPECTED_LIMITS = (True, True, False, False, False)
 EXPECTED_UNIQUE = (True, True, False, False, True, False)
@@ -234,8 +286,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_tool_catalog.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_tool_catalog.py")
-    if "共 34 项结构、43 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 34 项结构、43 项行为")
+    if "共 51 项结构、51 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_catalog.py 检查 51 项结构、51 项行为")
     return 2
 
 

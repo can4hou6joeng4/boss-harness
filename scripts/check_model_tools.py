@@ -42,6 +42,9 @@ SPEC_FRAGMENTS = (
     "每次最多 {MODEL_RESULT_READ_CHARS} 个 Unicode 字符",
     "此操作只读已保存记录，不调用招聘平台",
     "max_model_result_bytes=64 * 1024,",
+    'title="读取会话工具结果",',
+    "annotations={",
+    '"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False,',
 )
 FUNCTION_FRAGMENTS = (
     "def model_tool_specs(tools: tuple[ToolSpec, ...]) -> tuple[ToolSpec, ...]:",
@@ -188,6 +191,12 @@ def _behavior_checks() -> int:
                              "描述上限")
     checked += _expect_value("不调用招聘平台" in MODEL_RESULT_READ_SPEC.description, True,
                              "描述只读")
+    checked += _expect_value(MODEL_RESULT_READ_SPEC.title, "读取会话工具结果", "展示标题")
+    checked += _expect_value(dict(MODEL_RESULT_READ_SPEC.annotations or {}), {
+        "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False,
+    }, "MCP 注解")
+    checked += _expect_value(existing[0].title, "", "旧 ToolSpec 缺省标题")
+    checked += _expect_value(existing[0].annotations, None, "旧 ToolSpec 缺省注解")
     return checked
 
 

@@ -9,6 +9,7 @@ import { codePointLength, formatCount, formatDurationMs } from "@boss-harness/sh
 import type { QueuePage } from "./queueMapping";
 import { labeledValue } from "./taskCheck";
 import { toolListWithinLimit, toolSummaryOf, uniqueToolNames } from "./toolCatalog";
+import type { ToolAnnotations } from "./toolCatalog";
 
 /** 驾驶舱只展示内核已声明或有持久记录的事实；字段缺失时保留为 undefined，由界面显示「未提供」。 */
 export interface CockpitConfig {
@@ -49,6 +50,8 @@ export interface CockpitTool {
   readOnly: boolean;
   requiresApproval: boolean;
   executionMode?: "sequential" | "parallel";
+  title?: string;
+  annotations?: ToolAnnotations;
 }
 
 export interface CockpitModel {
