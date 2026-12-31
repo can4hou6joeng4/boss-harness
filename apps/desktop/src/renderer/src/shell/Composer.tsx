@@ -79,6 +79,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
 }, forwardedRef) {
   const [menu, setMenu] = useState<"add" | "permissions" | "mode" | "model" | "skills" | null>(null);
   const [skillQuery, setSkillQuery] = useState("");
+  const [skillActiveIndex, setSkillActiveIndex] = useState(0);
   const [slashOpen, setSlashOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [localDraft, setLocalDraft] = useState(createComposerDraft);
@@ -141,6 +142,12 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     : 0;
   const readingAttachments = composerDraft.pendingReads > 0;
   const submitting = composerDraft.submitting;
+  const skillListId = useId();
+  const skillDisabled = (skill: SkillDescriptor) => submitting || (selectedSkillIds.length >= MAX_TURN_SKILLS && !selectedSkillIds.includes(skill.id));
+  // 键盘活动项与 aria-activedescendant 共用同一组可选项；方向键只落在未禁用项上。
+  const selectableSkillIndexes = filteredSkills.flatMap((skill, index) => skillDisabled(skill) ? [] : [index]);
+  const activeSkillIndex = !selectableSkillIndexes.length || skillActiveIndex < 0 ? -1 : selectableSkillIndexes[Math.min(skillActiveIndex, selectableSkillIndexes.length - 1)] ?? -1;
+  const activeSkill = activeSkillIndex >= 0 ? filteredSkills[activeSkillIndex] : undefined;
   const uncertainQueue = composerDraft.queueSubmission?.uncertain ? composerDraft.queueSubmission : null;
   const queueModeActive = isRunning || Boolean(uncertainQueue?.intent === "followUp");
   const queueRestoreBusy = readingAttachments || submitting || checkingQueue;
@@ -214,6 +221,11 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   const slashListVisible = slashMenuOpen && slashOptions.length > 0;
   const mode = MODES.find(item => item.id === currentMode) ?? MODES[0];
 
+  useLayoutEffect(() => {
+    if (menu !== "skills" || activeSkillIndex < 0) return;
+    document.getElementById(`${skillListId}-option-${activeSkillIndex}`)?.scrollIntoView({ block: "nearest" });
+  }, [menu, skillListId, activeSkillIndex, skillQuery]);
+
   useEffect(() => {
     if (inputRef.current) {
       inputRef.current.style.height = "auto";
@@ -228,7 +240,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   });
   const toggleMenu = (next: typeof menu) => {
     setMenu(previous => previous === next ? null : next);
-    setSkillQuery(""); setSlashOpen(false);
+    setSkillQuery(""); setSkillActiveIndex(0); setSlashOpen(false);
   };
   const writeText = (text: string) => { ownedText.current = text; onChange(text); };
   const change = (text: string) => {
@@ -527,20 +539,42 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           <button type="button" className={`composer-mode composer-skills-trigger ${menu === "skills" ? "is-open" : ""}`} aria-label={`选择运行时技能${selectedSkillIds.length ? `，已选 ${selectedSkillIds.length} 项` : ""}`} data-count={selectedSkillIds.length || undefined} title={submitting ? "正在转交消息，暂不能更改技能" : queueModeActive ? "所选技能应用于排到后续回合的消息；转向消息不使用技能" : "选择应用于消息的运行时技能"} aria-haspopup="menu" aria-expanded={menu === "skills"} disabled={submitting} onClick={() => toggleMenu("skills")}><IconSparkles size={14} /><span>技能{selectedSkillIds.length ? ` ${selectedSkillIds.length}` : ""}</span><IconChevronDown size={10} /></button>
           <Popover open={menu === "skills"} onClose={() => setMenu(null)} above label="选择运行时技能" className="composer-action-menu composer-skills-menu composer-cpui-menu">
             <div className="composer-menu-heading">运行时技能</div>
-            {skillCatalogState === "ready" && skills.length > 0 && <div className="composer-menu-search"><IconSearch size={15} /><input ref={skillInputRef} data-menu-autofocus aria-label="筛选技能" placeholder="搜索技能名称或描述…" value={skillQuery} onChange={event => setSkillQuery(event.target.value)} onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              const options = event.currentTarget.closest(".composer-action-menu")?.querySelectorAll<HTMLButtonElement>(":scope > button[role='menuitemcheckbox']:not(:disabled)");
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                const option = event.key === "ArrowDown" ? options?.[0] : options?.[(options?.length ?? 0) - 1];
-                if (option) { event.preventDefault(); event.stopPropagation(); option.focus(); }
+            {skillCatalogState === "ready" && skills.length > 0 && <div className="composer-menu-search"><IconSearch size={15} /><input ref={skillInputRef} data-menu-autofocus role="combobox" aria-label="筛选技能" aria-autocomplete="list" aria-expanded="true" aria-activedescendant={activeSkill ? `${skillListId}-option-${activeSkillIndex}` : undefined} placeholder="搜索技能名称或描述…" value={skillQuery} onChange={event => { setSkillQuery(event.target.value); setSkillActiveIndex(0); }} onFocus={() => setSkillActiveIndex(current => current < 0 ? 0 : current)} onBlur={() => setSkillActiveIndex(-1)} onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
+              if (event.key === "Enter") {
+                if (!activeSkill) return;
+                event.preventDefault(); event.stopPropagation();
+                document.getElementById(`${skillListId}-option-${activeSkillIndex}`)?.click();
+                return;
               }
-              if (event.key === "Enter" && options?.length) { event.preventDefault(); event.stopPropagation(); options[0]?.click(); }
-            }} />{skillQuery && <button type="button" data-menu-keep-open aria-label="清除技能筛选" onClick={() => { setSkillQuery(""); skillInputRef.current?.focus(); }}><IconClose size={12} /></button>}</div>}
+              event.preventDefault(); event.stopPropagation();
+              const direction = event.key === "ArrowDown" ? 1 : -1;
+              const menuElement = event.currentTarget.closest(".composer-action-menu");
+              const buttons = menuElement ? [...menuElement.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")].filter(button => !button.closest(".composer-menu-search")) : [];
+              if (!activeSkill) {
+                const fallback = direction > 0 ? buttons[0] : buttons[buttons.length - 1];
+                fallback?.focus({ preventScroll: true });
+                return;
+              }
+              const slot = selectableSkillIndexes.indexOf(activeSkillIndex);
+              const nextSlot = slot + direction;
+              if (nextSlot >= 0 && nextSlot < selectableSkillIndexes.length) { setSkillActiveIndex(nextSlot); return; }
+              const activeButton = document.getElementById(`${skillListId}-option-${activeSkillIndex}`);
+              const activeButtonIndex = buttons.indexOf(activeButton as HTMLButtonElement);
+              const adjacent = activeButtonIndex >= 0 ? buttons[activeButtonIndex + direction] : undefined;
+              if (adjacent) { adjacent.focus({ preventScroll: true }); return; }
+              setSkillActiveIndex(direction > 0 ? 0 : selectableSkillIndexes.length - 1);
+            }} />{skillQuery && <button type="button" data-menu-keep-open aria-label="清除技能筛选" onClick={() => { setSkillQuery(""); setSkillActiveIndex(0); skillInputRef.current?.focus(); }}><IconClose size={12} /></button>}</div>}
             {skillCatalogState === "loading" && <div className="composer-menu-empty">正在加载可用技能…</div>}
             {skillCatalogState === "unavailable" && <div className="composer-menu-empty">{preview ? "运行时技能仅在连接桌面 Harness 后可用。" : "连接本地 Harness 后可加载技能。"}</div>}
             {skillCatalogState === "error" && <div className="composer-menu-empty">技能目录读取失败{skillCatalogError ? `：${skillCatalogError}` : ""}。这只表示读取没有完成，不代表没有可用技能；请重试。</div>}
             {skillCatalogState === "empty" && <div className="composer-menu-empty">当前没有可用技能。</div>}
-            {skillCatalogState === "ready" && filteredSkills.map(skill => <button type="button" role="menuitemcheckbox" aria-checked={selectedSkillIds.includes(skill.id)} key={skill.id} disabled={submitting || (selectedSkillIds.length >= MAX_TURN_SKILLS && !selectedSkillIds.includes(skill.id))} onClick={() => toggleSkill(skill.id)}><IconSparkles /><span>{skill.name}{skill.nameTruncated ? "…" : ""} · {skillSourceSummary(skill)}<small>{skill.description || "无描述"}{skill.descriptionTruncated ? "…" : ""}</small></span>{selectedSkillIds.includes(skill.id) && <IconCheck className="menu-check" />}</button>)}
+            {skillCatalogState === "ready" && filteredSkills.map((skill, index) => {
+              const disabled = skillDisabled(skill);
+              const active = index === activeSkillIndex;
+              return <button type="button" role="menuitemcheckbox" aria-checked={selectedSkillIds.includes(skill.id)} id={`${skillListId}-option-${index}`} className={active ? "is-active" : undefined} key={skill.id} disabled={submitting || (selectedSkillIds.length >= MAX_TURN_SKILLS && !selectedSkillIds.includes(skill.id))} onPointerMove={disabled ? undefined : () => setSkillActiveIndex(selectableSkillIndexes.indexOf(index))} onClick={() => toggleSkill(skill.id)}><IconSparkles /><span>{skill.name}{skill.nameTruncated ? "…" : ""} · {skillSourceSummary(skill)}<small>{skill.description || "无描述"}{skill.descriptionTruncated ? "…" : ""}</small></span>{selectedSkillIds.includes(skill.id) && <IconCheck className="menu-check" />}</button>;
+            })}
             {skillCatalogState === "ready" && skills.length > 0 && filteredSkills.length === 0 && <div className="composer-menu-empty">没有匹配的技能。</div>}
             {skillCatalogState === "ready" && selectedSkillIds.length >= MAX_TURN_SKILLS && <div className="composer-menu-footer">每回合最多选择 {MAX_TURN_SKILLS} 项技能。</div>}
             {hiddenSelectedSkills > 0 && <div className="composer-menu-footer">已选技能中有 {hiddenSelectedSkills} 项不在当前筛选结果中，仍会随消息应用。</div>}
