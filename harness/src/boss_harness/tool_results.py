@@ -162,7 +162,7 @@ def model_result_content(result: dict, item_id: str | None, *, source: dict | No
         projected["source"] = source
     if item_id is not None and 0 < len(item_id) <= 128 and not any(
             "\ud800" <= char <= "\udfff" for char in item_id):
-        text = reference_text if reference_text is not None else result_text(result)
+        text = reference_text if reference_text is not None else result_text(wire_value(result))
         reference = result_reference("", item_id, text)
         projected["resultRef"] = {key: reference[key] for key in
                                   ("itemId", "sha256", "byteLength", "characterLength")}
@@ -273,8 +273,10 @@ def model_result_for_item(item: dict, write_tools: frozenset[str] = LEGACY_WRITE
     # 旧版失败条目没有 disposition；工具名是最强证据，不能从审批对象形态猜测重试安全。
     if disposition is None and execution_state == "failed":
         tool_name = item.get("toolName")
-        write = isinstance(tool_name, str) and tool_name in write_tools
-        disposition = {"delivery": "unknown", "retry": "unknown"} if write else None
+        if isinstance(tool_name, str) and tool_name:
+            disposition = ({"delivery": "unknown", "retry": "unknown"}
+                           if tool_name in write_tools
+                           else disposition_for_state("failed", write=False))
     if disposition is None and execution_state in {"not_executed", "not_approved", "outcome_unknown"}:
         disposition = disposition_for_state(execution_state, write=False)
     existing = item.get("modelResult")

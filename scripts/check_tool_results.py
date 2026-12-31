@@ -60,7 +60,7 @@ MODEL_RESULT_FRAGMENTS = (
     "if size is not None and size <= max_bytes:",
     '"command": result.get("command"),',
     'projected["resultRef"] = {key: reference[key] for key in',
-    "text = reference_text if reference_text is not None else result_text(result)",
+    "text = reference_text if reference_text is not None else result_text(wire_value(result))",
     "if item_id is not None and 0 < len(item_id) <= 128 and not any(",
     "projected = _fit_projection(projected, max_bytes)",
     'minimal = {"ok": projected["ok"], "resultOmitted": True, **outcome,',
@@ -70,7 +70,10 @@ MODEL_RESULT_FRAGMENTS = (
     'parsed.get("executionState") != execution_state',
     'if len(candidate.encode("utf-8")) <= limit:',
     "if type(limit) is not int or not MIN_MODEL_TOOL_RESULT_BYTES <= limit <= MAX_MODEL_TOOL_RESULT_BYTES:",
-    'disposition = {"delivery": "unknown", "retry": "unknown"} if write else None',
+    'disposition = ({"delivery": "unknown", "retry": "unknown"}',
+    'if tool_name in write_tools',
+    'if isinstance(tool_name, str) and tool_name:',
+    'else disposition_for_state("failed", write=False)',
     'if disposition is None and execution_state in {"not_executed", "not_approved", "outcome_unknown"}:',
     'content["errorCode"] = wire_text(code[:128])',
     "keep = min(len(preview), max(1, limit // 2))",
@@ -426,6 +429,33 @@ def _projection_checks() -> int:
         (parsed["resultRef"]["sha256"] == hashlib.sha256(b"Z" * 10).hexdigest(),
          parsed["resultRef"]["byteLength"], parsed["resultRef"]["characterLength"]),
         (True, 10, 10), "引用原文覆盖")
+    # 实时路径默认引用摘要必须与两条读取端使用的规范拼写一致，包括损坏代理项与非有限浮点。
+    damaged = {"text": "\ud800" + "x" * 22000}
+    canonical = canonical_result_text(damaged)
+    damaged_ref = result_reference("thread", "item-1", canonical)
+    emitted = json.loads(model_result_content(
+        damaged, "item-1", source=None, max_bytes=MIN_MODEL_TOOL_RESULT_BYTES, preview=""))
+    checked += _expect_value(
+        emitted["resultRef"]["sha256"], damaged_ref["sha256"], "损坏结果实时引用摘要")
+    chunk = read_result_chunk("thread", {"id": "item-1", "kind": "toolCall", "result": damaged},
+                              sha256=emitted["resultRef"]["sha256"], limit=16)
+    checked += _expect_value(chunk["text"][:5], '{"tex', "损坏结果首次分块读取")
+    checked += _expect_value(
+        chunk["resultRef"]["sha256"], emitted["resultRef"]["sha256"], "损坏结果读取引用一致")
+    nonfinite = {"value": float("nan"), "text": "y" * 22000}
+    nonfinite_text = canonical_result_text(nonfinite)
+    nonfinite_ref = result_reference("thread", "item-2", nonfinite_text)
+    nonfinite_out = json.loads(model_result_content(
+        nonfinite, "item-2", source=None, max_bytes=MIN_MODEL_TOOL_RESULT_BYTES, preview=""))
+    checked += _expect_value(
+        nonfinite_out["resultRef"]["sha256"], nonfinite_ref["sha256"], "非有限浮点实时引用摘要")
+    clean = {"text": "z" * 22000}
+    clean_out = model_result_content(
+        clean, "item-3", source=None, max_bytes=MIN_MODEL_TOOL_RESULT_BYTES, preview="")
+    clean_explicit = model_result_content(
+        clean, "item-3", source=None, max_bytes=MIN_MODEL_TOOL_RESULT_BYTES, preview="",
+        reference_text=result_text(clean))
+    checked += _expect_value(clean_out, clean_explicit, "干净结果引用逐字节不变")
     # itemId 超出读取契约（空、129 字符、孤立代理项）时不提供必然失败的读取入口。
     for label, item_id in (("空", ""), ("超长", "i" * 129), ("代理项", "\ud800")):
         parsed = json.loads(model_result_content(
@@ -532,7 +562,13 @@ def _projection_checks() -> int:
         json.loads(model_result_for_item(
             {"toolName": "boss_list_jobs", "status": "failed",
              "executionState": "failed", "modelResult": '{"ok":false}'})),
-        {"ok": False, "executionState": "failed"}, "旧读失败无处置")
+        {"ok": False, "executionState": "failed",
+         "disposition": {"delivery": "not_delivered", "retry": "safe"}}, "旧读失败处置")
+    checked += _expect_value(
+        json.loads(model_result_for_item(
+            {"toolName": "", "status": "failed",
+             "executionState": "failed", "modelResult": '{"ok":false}'})),
+        {"ok": False, "executionState": "failed"}, "旧失败缺工具名无处置")
     checked += _expect_value(
         json.loads(model_result_for_item(
             {"executionState": "not_executed", "modelResult": '{"ok":true}'})),

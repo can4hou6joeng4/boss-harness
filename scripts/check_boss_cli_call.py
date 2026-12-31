@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 from pathlib import Path
 import os
@@ -142,6 +143,21 @@ elif mode == "escape_overflow_stubborn":
     sys.stdout.flush()
     time.sleep(60)
 '''
+
+AUDIT_FRAGMENTS = (
+    'hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:12]',
+    'return f"sha256:{digest}"',
+    'if not positional and (arg == "--yes" or re.fullmatch(r"--(?:page|limit)=[0-9]{1,6}", arg)):',
+    'elif not positional and arg.partition("=")[0] in _AUDIT_IDENTIFIER_OPTIONS:',
+    'audit.append(key + sep + _audit_digest(value))',
+    'audit.append(key + "=" + _audit_digest(rest[index]))',
+    'elif not positional and arg.partition("=")[0] in _AUDIT_CONTENT_OPTIONS:',
+    'audit.append(key + sep + "[REDACTED]")',
+    'audit.append(key + "=[REDACTED]")',
+    'elif positional and route in _AUDIT_IDENTIFIER_ROUTES:',
+    'audit.append(_audit_digest(arg))',
+    'audit.append("[REDACTED]")',
+)
 
 ARGV = (
     '        argv = [self.binary, "--json"]',
@@ -458,6 +474,25 @@ def _check_structures() -> int:
         if fragment not in child_env:
             raise ValueError(f"boss_cli.py 的 _child_env 缺少：{fragment}")
         checked += 1
+    audit = None
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "_audit_argv":
+            audit = ast.get_source_segment(source, node)
+            break
+    if audit is None:
+        raise ValueError("boss_cli.py 缺少 _audit_argv")
+    checked += 1
+    for fragment in AUDIT_FRAGMENTS[:1]:
+        # digest helper lines live beside the projection helper.
+        if fragment not in source:
+            raise ValueError(f"boss_cli.py 缺少审计摘要片段：{fragment}")
+        checked += 1
+    for fragment in AUDIT_FRAGMENTS[1:]:
+        if fragment not in audit and not (
+                fragment == 'return f"sha256:{digest}"'
+                and fragment in source):
+            raise ValueError(f"boss_cli.py 的 _audit_argv 缺少：{fragment}")
+        checked += 1
     return checked
 
 
@@ -661,6 +696,71 @@ def _argv_checks(probe: _Probe) -> int:
     result = probe.call(tool, "argv", args=("status", "extra"), stdin="你好")
     checked += _expect_value(result.data["argv"], ["--json", "status", "extra"], "工具参数拼接")
     checked += _expect_value(result.data["stdin"], "你好", "stdin 写入子进程")
+    return checked
+
+
+def _audit_checks(probe: _Probe) -> int:
+    checked = 0
+    route = ("hr", "resume")
+    args = ("hr", "resume", "--job-id=secret-job-123", "--geek-id", "secret-geek-456",
+            "--security-id=secret-sec-789", "--", "secret-resume-geek")
+    audit = boss_cli._audit_argv(args, route)
+    checked += _expect_value(boss_cli._audit_argv(args, route), audit, "审计参数确定性")
+    checked += _expect_value(
+        (audit[0], audit[1], audit[2].split("=")[0], audit[2].startswith("--job-id=sha256:"),
+         len(audit[2].split("=", 1)[1]), audit[3].split("=")[0],
+         audit[4].split("=")[0], audit[5]),
+        ("hr", "resume", "--job-id", True, 19, "--geek-id", "--security-id", "--"),
+        "审计标识摘要格式与路由")
+    joined = " ".join(audit)
+    checked += _expect_value(
+        any(value in joined for value in ("secret-job-123", "secret-geek-456",
+                                          "secret-sec-789", "secret-resume-geek")),
+        False, "审计不携带标识明文")
+    other = boss_cli._audit_argv(
+        ("hr", "resume", "--job-id=other-job", "--geek-id", "secret-geek-456",
+         "--security-id=secret-sec-789", "--", "secret-resume-geek"), route)
+    checked += _expect_value(other[2] != audit[2], True, "不同职位标识摘要不同")
+    checked += _expect_value(other[3:], audit[3:], "相同标识摘要稳定")
+    changed_geek = boss_cli._audit_argv(
+        ("hr", "resume", "--job-id=secret-job-123", "--geek-id", "other-geek",
+         "--security-id=secret-sec-789", "--", "secret-resume-geek"), route)
+    checked += _expect_value(changed_geek[3] != audit[3], True, "不同候选人标识摘要不同")
+    redacted = boss_cli._audit_argv(
+        ("hr", "greet", "--message=你好明文", "--city", "北京", "--salary=20-30K",
+         "--yes", "--page=2", "--limit=50", "--unknown=secret"), ("hr", "greet"))
+    checked += _expect_value(
+        redacted,
+        ("hr", "greet", "--message=[REDACTED]", "--city=[REDACTED]",
+         "--salary=[REDACTED]", "--yes", "--page=2", "--limit=50", "[REDACTED]"),
+        "审计内容选项全脱敏并保留公开标志")
+    checked += _expect_value(
+        any(value in " ".join(redacted) for value in ("你好明文", "北京", "20-30K", "secret")),
+        False, "审计不含消息或未知参数明文")
+    search_audit = boss_cli._audit_argv(("search", "--page=1", "keyword-plain"), ("search",))
+    checked += _expect_value(
+        search_audit, ("search", "--page=1", "[REDACTED]"), "审计检索位置内容脱敏")
+    detail_audit = boss_cli._audit_argv(("detail", "--", "secret-detail-id"), ("detail",))
+    checked += _expect_value(
+        (detail_audit[0], detail_audit[1], detail_audit[2].startswith("sha256:"),
+         "secret-detail-id" in " ".join(detail_audit)),
+        ("detail", "--", True, False), "审计详情位置标识摘要")
+    live_args = ("hr", "resume", "--job-id=live-job-plain", "--security-id", "live-sec-plain",
+                 "--", "live-geek-plain")
+    live = probe.call(probe.tool(), "envelope", envelope=_envelope(command="recruiter-resume"),
+                      args=live_args)
+    live_audit = ("hr", "resume",
+                  "--job-id=sha256:" + hashlib.sha256(b"live-job-plain").hexdigest()[:12],
+                  "--security-id=sha256:" + hashlib.sha256(b"live-sec-plain").hexdigest()[:12],
+                  "--", "sha256:" + hashlib.sha256(b"live-geek-plain").hexdigest()[:12])
+    checked += _expect_value(
+        (live.ok, tuple(live.cli_argv or ())),
+        (True, live_audit),
+        "实际调用结果携带确定性审计投影")
+    checked += _expect_value(
+        any(value in " ".join(live.cli_argv or ()) for value in
+            ("live-job-plain", "live-sec-plain", "live-geek-plain")),
+        False, "实际调用审计不泄露标识明文")
     return checked
 
 
@@ -1621,6 +1721,7 @@ def _behavior_checks() -> int:
         probe = _Probe(directory)
         checked = 0
         checked += _argv_checks(probe)
+        checked += _audit_checks(probe)
         checked += _child_env_checks(probe)
         checked += _cancel_checks(probe)
         checked += _process_stop_checks(probe)

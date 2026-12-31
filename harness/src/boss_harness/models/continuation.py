@@ -105,6 +105,12 @@ def _tool_arguments(item: dict[str, Any]) -> dict[str, Any]:
 
 def assistant_from_tool_batch(items: list[dict], pending: list[dict]) -> AssistantMessage:
     """Restore an assistant tool batch, including its private signed block order."""
+    seen_ids: set[str] = set()
+    for item in pending:
+        call_id = str(item.get("toolCallId") or item["id"])
+        if call_id in seen_ids:
+            raise ValueError(f"Tool batch toolCallId is duplicated at itemId {item.get('id')!r}")
+        seen_ids.add(call_id)
     tool_calls = tuple(
         ToolCallBlock(
             id=str(item.get("toolCallId") or item["id"]),

@@ -647,7 +647,8 @@ class ApplicationService:
             return self._system_prompt_sections(read_only)
         return TurnRunner(sessions=self.sessions, tool_bridge=bridge, handlers=self.handlers,
             provider=provider, config=config, notify=lambda m, p=None: self.events.emit(m, p),
-            approval_required=self.approval_required, approval_timeout=self.approval_timeout,
+            approval_required=self.approval_required, approval_risks=self.registry.approval_risks(),
+            approval_timeout=self.approval_timeout,
             tools=self.registry.specs(), system_prompt=self.tool_bundle.system_prompt,
             validate_arguments=self.registry.validate, pause_on_result=self.tool_bundle.pause_on_result,
             lifecycle_hooks=self.lifecycle_hooks,

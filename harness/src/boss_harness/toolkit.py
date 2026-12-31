@@ -50,6 +50,8 @@ def snapshot_result(result: object) -> ToolResult:
                 or any(value is not None and type(value) is not dict
                        for value in (result.error, result.hints, result.pagination))):
             raise ValueError
+        if result.ok == (result.error is not None):
+            raise ValueError
         if (result.cli_argv is not None and (type(result.cli_argv) is not tuple
                 or any(type(arg) is not str for arg in result.cli_argv))
                 or result.cli_schema_version is not None and type(result.cli_schema_version) is not str):
@@ -74,5 +76,7 @@ def snapshot_result(result: object) -> ToolResult:
         check(envelope)
         copied = json.loads(json.dumps(envelope, ensure_ascii=False, allow_nan=False))
         return ToolResult(**copied, raw=result.raw, cli_argv=result.cli_argv, cli_schema_version=result.cli_schema_version)
-    except Exception:
+    except ValueError:
         raise ValueError("工具处理器返回了无效 ToolResult") from None
+    except Exception as exc:
+        raise ValueError("工具结果校验器异常") from exc

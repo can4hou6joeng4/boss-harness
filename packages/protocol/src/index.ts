@@ -756,6 +756,8 @@ export interface ApprovalRequestedParams {
   params?: Record<string, unknown>;
   /** 出站操作必须显式批准；只读操作可为 false。 */
   consequential: boolean;
+  /** 参数摘要；客户端记住选择后只对同工具同摘要的调用自动批准。 */
+  paramsDigest?: string;
   deadline?: number;
   /** false 表示该事件只能由 `approval/respond` RPC 或其他路径裁决；缺省/true 可在线裁决。 */
   onlineDecision?: boolean;

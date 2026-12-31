@@ -156,6 +156,12 @@ def messages_from_items(items: list[dict],
     def flush() -> None:
         if not pending:
             return
+        seen_ids: set[str] = set()
+        for p in pending:
+            call_id = str(p.get("toolCallId") or p["id"])
+            if call_id in seen_ids:
+                raise ValueError(f"Tool batch toolCallId is duplicated at itemId {p.get('id')!r}")
+            seen_ids.add(call_id)
         messages.append(_wire_assistant(assistant_from_tool_batch(items, pending)))
         messages.append(ToolResultsMessage(results=tuple(
             ToolResultItem(tool_call_id=str(p.get("toolCallId") or p["id"]),
