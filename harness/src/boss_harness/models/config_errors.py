@@ -11,6 +11,8 @@ ModelConfigErrorCode = Literal[
     "MODEL_STREAM_STALL_TIMEOUT_INVALID",
     "MODEL_SERVER_FALLBACK_INVALID",
     "MODEL_PROMPT_CACHE_INVALID",
+    "MODEL_PROMPT_CACHE_TTL_INVALID",
+    "MODEL_PROMPT_CACHE_KEY_INVALID",
     "MODEL_ENDPOINT_MISSING",
     "MODEL_ENDPOINT_INVALID",
     "MODEL_CREDENTIAL_MISSING",
@@ -49,6 +51,14 @@ _DIAGNOSTICS: dict[ModelConfigErrorCode, tuple[str, str]] = {
     "MODEL_PROMPT_CACHE_INVALID": (
         "提示缓存开关的取值无法识别。",
         "将 BOSS_HARNESS_PROMPT_CACHE 设为 0、false、no、off 之一以关闭，或 1、true、yes、on 之一以开启，或取消设置以使用默认的开启。",
+    ),
+    "MODEL_PROMPT_CACHE_TTL_INVALID": (
+        "提示缓存保留时长的取值无法识别。",
+        "将 BOSS_HARNESS_PROMPT_CACHE_TTL 设为当前线路支持的值（Anthropic：5m 或 1h；OpenAI：30m 或 1h），或取消设置以保持默认请求体不变。",
+    ),
+    "MODEL_PROMPT_CACHE_KEY_INVALID": (
+        "OpenAI 提示缓存键开关的取值无法识别。",
+        "将 BOSS_HARNESS_PROMPT_CACHE_KEY 设为 0、false、no、off 之一以关闭，或 1、true、yes、on 之一以开启，或取消设置以保持默认关闭。",
     ),
     "MODEL_ENDPOINT_MISSING": (
         "OpenAI 线路缺少端点。",

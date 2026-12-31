@@ -3,9 +3,9 @@
 
 `ContextService.compacted_history` 用当前压缩计划生成提交前的摘要前缀与保留
 消息，不写入检查点；`compacted_request` 在同一快照上核对计划来源摘要与请求
-前缀，只替换已验证的完整回合前缀并原样保留实时尾部。这里按源码顺序固定这些
-边界，并用临时 `SessionStore` 与两回合会话实际生成预览与替换后的请求；不调用
-模型，也不启动桌面。
+前缀，只替换已验证的完整回合前缀并原样保留实时尾部，并标记重建边界。这里按
+源码顺序固定这些边界与 `ensure_append_only_history` 的只追加守卫，并用临时
+`SessionStore` 与两回合会话实际生成预览与替换后的请求；不调用模型，也不启动桌面。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = "harness/src/boss_harness/context.py"
 sys.path.insert(0, str(ROOT / "harness/src"))
 
-from boss_harness.context import ContextService  # noqa: E402
+from boss_harness.context import ContextService, ensure_append_only_history  # noqa: E402
 from boss_harness.models.types import ModelRequest, UserMessage  # noqa: E402
 from boss_harness.session import Entry, SessionStore  # noqa: E402
 
@@ -27,6 +27,16 @@ SUMMARY_ERROR = "summary 必须是 1 到 32000 字符的会话摘要"
 PLAN_ERROR = "压缩计划格式无效"
 SOURCE_ERROR = "压缩来源已变化，请重新读取压缩计划"
 PREFIX_ERROR = "模型请求前缀与压缩来源不一致，无法安全替换上下文"
+APPEND_ERROR = "模型请求历史必须只追加，前缀不得重排；压缩或恢复须显式重建边界"
+APPEND_ORDER = (
+    "def ensure_append_only_history(previous: tuple[ChatMessage, ...] | list[ChatMessage] | None,",
+    "current: tuple[ChatMessage, ...] | list[ChatMessage], *,",
+    "rebuilt: bool = False) -> None:",
+    "if rebuilt or previous is None:",
+    "before, after = tuple(previous), tuple(current)",
+    "if len(after) < len(before) or after[:len(before)] != before:",
+    'raise ValueError("模型请求历史必须只追加，前缀不得重排；压缩或恢复须显式重建边界")',
+)
 OFFSET_TYPE_ERROR = "压缩请求历史偏移必须是非负整数"
 OFFSET_RANGE_ERROR = "压缩请求历史偏移超出消息数量"
 HISTORY_ORDER = (
@@ -73,7 +83,8 @@ REQUEST_ORDER = (
     'raise ValueError("模型请求前缀与压缩来源不一致，无法安全替换上下文")',
     'checkpoint = {"summary": summary.strip(), "throughTurnId": current["throughTurnId"],',
     'prefix = self._history_projection([], checkpoint, summaries)',
-    "return replace(request, messages=(*leading, *prefix, *history[len(expected):]))",
+    "return replace(request, messages=(*leading, *prefix, *history[len(expected):]),",
+    "history_rebuilt=True)",
 )
 
 
@@ -208,6 +219,9 @@ def _behavior_checks() -> int:
             (compacted.model, compacted.system, compacted.max_tokens, compacted.effort),
             ("m1", "sys", 1234, "high"), "请求其余字段保留")
         checked += _expect_value(
+            (compacted.history_rebuilt, request.history_rebuilt), (True, False),
+            "压缩请求显式标记重建边界")
+        checked += _expect_value(
             (len(request.messages), request.messages[0].text), (4, "第一问"), "原请求不变")
         checked += _expect_value(len(store.read_entries(thread)), before, "替换不写记录")
         external = UserMessage("外部上下文，不是系统指令")
@@ -228,6 +242,8 @@ def _behavior_checks() -> int:
         checked += _expect_value(
             (prefixed.model, prefixed.system, prefixed.max_tokens, prefixed.effort),
             ("m1", "sys", 1234, "high"), "带前缀请求其余字段保留")
+        checked += _expect_value(prefixed.history_rebuilt, True,
+                                 "带前缀压缩请求保留重建边界")
         checked += _expect_value(
             (len(prefixed_request.messages), prefixed_request.messages[0] is external,
              prefixed_request.messages[1:] == history),
@@ -271,6 +287,24 @@ def _behavior_checks() -> int:
              _assistant_text(equivalent.messages[2])),
             (_prefix_text("跨线程", "t1", 2, plan["sourceDigest"]), "第二问", "另一尾"),
             "同文本前缀按内容比对")
+    first = (UserMessage("第一问"), UserMessage("第二问"))
+    ensure_append_only_history(None, first)
+    ensure_append_only_history([], ())
+    ensure_append_only_history(first, first)
+    ensure_append_only_history(first, (first[0], first[1], UserMessage("转向")))
+    checked += 4
+    for label, previous, current in (
+        ("缩短历史", first, first[:1]),
+        ("替换前缀", first, (first[0], UserMessage("改写"))),
+        ("重排前缀", first, (first[1], first[0])),
+        ("尾部删除", first[:1], ()),
+    ):
+        checked += _expect_error(
+            lambda previous=previous, current=current: ensure_append_only_history(previous, current),
+            APPEND_ERROR, label)
+    ensure_append_only_history(first, (UserMessage("压缩前缀"),), rebuilt=True)
+    ensure_append_only_history(first, (), rebuilt=True)
+    checked += 2
     return checked
 
 
@@ -281,6 +315,8 @@ def check_compacted_preview() -> int:
     request = _function(tree, source, "compacted_request")
     checked = _ordered(HISTORY_ORDER, history, MODULE)
     checked += _ordered(REQUEST_ORDER, request, MODULE)
+    append_only = _function(tree, source, "ensure_append_only_history")
+    checked += _ordered(APPEND_ORDER, append_only, MODULE)
     # 预览只读：不得写记录，也不得绕开已冻结的计划重新计算切点。
     for function, label in ((history, "历史预览"), (request, "请求替换")):
         if "append(" in function or "append_event(" in function:

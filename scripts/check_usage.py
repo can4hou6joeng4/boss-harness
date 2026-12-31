@@ -97,6 +97,7 @@ AGGREGATE_FRAGMENTS = (
     "track_cache = active_turn_ids is None",
     'if kind in ("context_checkpoint", _BRANCH_SUMMARY):',
     "cache_prev_prompt = None",
+    "cache_prev_read = 0",
     "cache_reported = False",
     "policy = verified_policy((turn_policies or {}).get(turn_id))",
     "policy = {key: wire_text(value) if isinstance(value, str) else value",
@@ -107,8 +108,14 @@ AGGREGATE_FRAGMENTS = (
     '"summaryJobsTruncated": len(jobs) > MAX_SUMMARY_JOBS}',
     "if active_job_id is not None and job_id == active_job_id:",
     'bucket["active"] = True',
+    "if cache_prev_prompt is not None:",
+    "cache_compaction_before = {",
+    "cache_compaction_before = None",
+    "cache_prev_read = cache_read",
+    'cache_waste: dict[str, Any] = {',
+    'cache_waste["compaction"] = cache_compaction',
     "if track_cache:",
-    'result["cacheWaste"] = {"missedTokens": cache_missed_tokens, "missCount": cache_miss_count}',
+    'result["cacheWaste"] = cache_waste',
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "`unreportedRequests` 必须等于 reason `missing`"),
@@ -535,14 +542,58 @@ def _behavior_checks() -> int:
         _entry("context_checkpoint", turnId="t1", reason="threshold"),
         _entry("model_usage", turnId="t1", **_usage(input=5000, output=1)),
     ])["cacheWaste"]
-    checked += _expect_value(reset, {"missedTokens": 0, "missCount": 0}, "检查点重置基线")
+    checked += _expect_value(reset, {
+        "missedTokens": 0, "missCount": 0,
+        "compaction": {"count": 1, "beforePromptTokens": 5000, "beforeCacheReadTokens": 1,
+                       "afterPromptTokens": 5000, "afterCacheReadTokens": 0},
+    }, "检查点重置基线并记录前后命中")
     branch_reset = summarize_usage([
         _entry("model_usage", turnId="t1", **_usage(input=5000, output=1, cache_read=1)),
         _entry("branch_summary", targetTurnId="t1"),
         _entry("model_usage", turnId="t1", **_usage(input=5000, output=1)),
     ])["cacheWaste"]
     checked += _expect_value(
-        branch_reset, {"missedTokens": 0, "missCount": 0}, "分支摘要重置基线")
+        branch_reset, {
+            "missedTokens": 0, "missCount": 0,
+            "compaction": {"count": 1, "beforePromptTokens": 5000, "beforeCacheReadTokens": 1,
+                           "afterPromptTokens": 5000, "afterCacheReadTokens": 0},
+        }, "分支摘要重置基线并记录前后命中")
+    multiple_compactions = summarize_usage([
+        _entry("model_usage", turnId="t1", **_usage(input=10000, output=1, cache_read=8000)),
+        _entry("context_checkpoint", turnId="t1", reason="threshold"),
+        _entry("model_usage", turnId="t1", **_usage(input=4000, output=1)),
+        _entry("model_usage", turnId="t1", **_usage(input=6000, output=1, cache_read=5000)),
+        _entry("branch_summary", targetTurnId="t1"),
+        _entry("model_usage", turnId="t1", **_usage(input=3000, output=1, cache_read=500)),
+    ])["cacheWaste"]
+    checked += _expect_value(multiple_compactions, {
+        "missedTokens": 0, "missCount": 0,
+        "compaction": {"count": 2, "beforePromptTokens": 16000, "beforeCacheReadTokens": 13000,
+                       "afterPromptTokens": 7000, "afterCacheReadTokens": 500},
+    }, "多次压缩累计前后命中")
+    pending = summarize_usage([
+        _entry("model_usage", turnId="t1", **_usage(input=5000, output=1, cache_read=1)),
+        _entry("context_checkpoint", turnId="t1", reason="threshold"),
+    ])["cacheWaste"]
+    checked += _expect_value(pending, {"missedTokens": 0, "missCount": 0},
+                             "边界后无有效请求不记压缩")
+    before_boundary = summarize_usage([
+        _entry("context_checkpoint", turnId="t1", reason="threshold"),
+        _entry("model_usage", turnId="t1", **_usage(input=5000, output=1, cache_read=1)),
+    ])["cacheWaste"]
+    checked += _expect_value(before_boundary, {"missedTokens": 0, "missCount": 0},
+                             "边界前无基线不记压缩")
+    invalid_after = summarize_usage([
+        _entry("model_usage", turnId="t1", **_usage(input=5000, output=1, cache_read=1)),
+        _entry("context_checkpoint", turnId="t1", reason="threshold"),
+        _entry("model_usage", turnId="t1", usage=None),
+        _entry("model_usage", turnId="t1", **_usage(input=2000, output=1, cache_read=2000)),
+    ])["cacheWaste"]
+    checked += _expect_value(invalid_after, {
+        "missedTokens": 0, "missCount": 0,
+        "compaction": {"count": 1, "beforePromptTokens": 5000, "beforeCacheReadTokens": 1,
+                       "afterPromptTokens": 2000, "afterCacheReadTokens": 2000},
+    }, "无效请求不吞掉压缩后的首次有效命中")
     zero_prompt = summarize_usage([
         _entry("model_usage", turnId="t1", **_usage(input=0, output=1, cache_write=5)),
         _entry("model_usage", turnId="t1", **_usage(input=5000, output=1)),

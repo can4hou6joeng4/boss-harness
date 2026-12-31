@@ -142,6 +142,8 @@ ORDERED = (
         "rows.push(bucketRow(data.totals, {",
         "if (data.cacheWaste) {",
         'rows.push(noteRow("缓存未命中", `未命中 ${formatCount(data.cacheWaste.missedTokens)} token（${formatCount(data.cacheWaste.missCount)} 次）`));',
+        "if (data.cacheWaste?.compaction) {",
+        'rows.push(noteRow("压缩前后", `压缩 ${formatCount(compaction.count)} 次；输入 ${formatCount(compaction.beforePromptTokens)} → ${formatCount(compaction.afterPromptTokens)} token，缓存读取 ${formatCount(compaction.beforeCacheReadTokens)} → ${formatCount(compaction.afterCacheReadTokens)} token`));',
         "if (data.summaryTasks.requests > 0) {",
         'rows.push(bucketRow(data.summaryTasks, { category: "摘要任务合计"',
         "for (const job of jobs) {",

@@ -168,7 +168,7 @@ def _has_text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def with_cache_breakpoints(kwargs: Mapping[str, object]) -> dict[str, object]:
+def with_cache_breakpoints(kwargs: Mapping[str, object], *, ttl: str | None = None) -> dict[str, object]:
     """返回带提示缓存断点的请求参数副本；入参与其中的消息、内容块都不被修改。
 
     断点放在两处：系统提示（渲染顺序在工具定义之后，一并覆盖工具与系统提示），以及
@@ -176,11 +176,15 @@ def with_cache_breakpoints(kwargs: Mapping[str, object]) -> dict[str, object]:
     只产出两种 user 内容：字符串正文与工具结果列表，其余形状不标记消息。空白文本不能
     带断点；工具结果只在内容是非空白字符串时标记，其他写法未经核对，按不标记处理。
     断点不属于模型可见内容，调用方须先算完思考块续接用的前缀摘要再调用这里。
+    `ttl` 未设置时不写入缓存控制字段，请求体与既有默认逐字节一致。
     """
     marked = dict(kwargs)
+    cache_control: dict[str, str] = {"type": "ephemeral"}
+    if ttl is not None:
+        cache_control["ttl"] = ttl
     system = kwargs.get("system")
     if _has_text(system):
-        marked["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+        marked["system"] = [{"type": "text", "text": system, "cache_control": dict(cache_control)}]
     messages = kwargs.get("messages")
     if not isinstance(messages, list) or not messages:
         return marked
@@ -189,10 +193,10 @@ def with_cache_breakpoints(kwargs: Mapping[str, object]) -> dict[str, object]:
         return marked
     content = last.get("content")
     if _has_text(content):
-        blocks: list[object] = [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]
+        blocks: list[object] = [{"type": "text", "text": content, "cache_control": dict(cache_control)}]
     elif (isinstance(content, list) and content and isinstance(content[-1], dict)
           and content[-1].get("type") == "tool_result" and _has_text(content[-1].get("content"))):
-        blocks = [*content[:-1], {**content[-1], "cache_control": {"type": "ephemeral"}}]
+        blocks = [*content[:-1], {**content[-1], "cache_control": dict(cache_control)}]
     else:
         return marked
     marked["messages"] = [*messages[:-1], {**last, "content": blocks}]
@@ -227,6 +231,7 @@ class AnthropicProvider:
         self.thinking = config.thinking
         self.server_side_fallback = config.server_side_fallback
         self.prompt_cache = config.prompt_cache
+        self.prompt_cache_ttl = config.prompt_cache_ttl
         #: 这条线路的凭据来自环境变量，因此除了 config 里可能带的，还要把环境里的也纳入脱敏。
         self._secret = (
             config.api_key.get() if config.api_key else ""
@@ -460,7 +465,7 @@ class AnthropicProvider:
         # 必须排在前缀摘要之后：断点只加在交给 SDK 的副本上，不改变续接校验的输入。
         task = request.task_context
         if self.prompt_cache and task is not None and task.purpose == "turn":
-            kwargs = with_cache_breakpoints(kwargs)
+            kwargs = with_cache_breakpoints(kwargs, ttl=self.prompt_cache_ttl)
         buffers: dict[int, list[str]] = {}
         signatures: dict[int, str] = {}
         signature_sizes: dict[int, int] = {}

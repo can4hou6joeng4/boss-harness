@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import threading
@@ -193,6 +194,15 @@ def _stop_reason(response: object, has_tool_calls: bool) -> tuple[str, str]:
     return ("tool_use" if has_tool_calls else "stop"), ""
 
 
+def prompt_cache_key_for(task_context: object | None) -> str | None:
+    """按会话线程派生稳定、长度有界的缓存路由键；没有线程标识时不发送。"""
+    thread_id = getattr(task_context, "thread_id", None)
+    if not isinstance(thread_id, str) or not thread_id:
+        return None
+    digest = hashlib.sha256(thread_id.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+    return f"boss-harness-{digest}"
+
+
 class OpenAIResponsesProvider:
     id = "openai"
 
@@ -204,6 +214,8 @@ class OpenAIResponsesProvider:
         self.effort = config.effort
         self.base_url = config.base_url
         self._secret = config.api_key.get()
+        self.prompt_cache_ttl = config.prompt_cache_ttl
+        self.prompt_cache_key = config.prompt_cache_key
         self._request_timeout_seconds = config.request_timeout_seconds
         self._stream_stall_timeout = config.stream_stall_timeout
         self._max_attempts, self._retry_base_delay = retry_settings()
@@ -245,6 +257,12 @@ class OpenAIResponsesProvider:
         if request.effort:
             # Responses 把推理强度放在 reasoning.effort，而不是 Anthropic 的 output_config。
             kwargs["reasoning"] = {"effort": request.effort}
+        if self.prompt_cache_ttl is not None:
+            kwargs["prompt_cache_options"] = {"ttl": self.prompt_cache_ttl}
+        if self.prompt_cache_key:
+            cache_key = prompt_cache_key_for(request.task_context)
+            if cache_key is not None:
+                kwargs["prompt_cache_key"] = cache_key
         return kwargs
 
     # ---------- 中断 ----------

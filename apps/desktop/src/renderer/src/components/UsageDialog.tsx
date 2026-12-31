@@ -119,6 +119,10 @@ export function UsageDialog({ isOpen, onClose, state, messages, target, branchVi
           {data.cacheWaste && <dl className="context-panel-detail usage-facts" data-usage-bucket="cacheWaste">
             <dt>缓存未命中</dt>
             <dd data-usage-field="cacheWaste">{number(data.cacheWaste.missedTokens)} token（{number(data.cacheWaste.missCount)} 次）</dd>
+            {data.cacheWaste.compaction && <>
+              <dt>压缩前后缓存读取</dt>
+              <dd data-usage-field="cacheCompaction">{number(data.cacheWaste.compaction.beforeCacheReadTokens)} → {number(data.cacheWaste.compaction.afterCacheReadTokens)} token，输入 {number(data.cacheWaste.compaction.beforePromptTokens)} → {number(data.cacheWaste.compaction.afterPromptTokens)} token（{number(data.cacheWaste.compaction.count)} 次）</dd>
+            </>}
           </dl>}
           <p className="context-panel-note">合计包含业务回合与摘要任务；{state.view === "branch" ? "“当前分支”只统计当前分支上的回合，摘要任务不区分分支。" : "“全部记录”包含已切离分支上的回合。"}</p>
           {data.cacheWaste && <p className="context-panel-note">缓存未命中按相邻两次已验证请求估算：取两次输入 token 的较小值减去本次缓存读取，只累计超过 1024 token 的部分；压缩或分支摘要后重新建立基线。费用未计价。</p>}

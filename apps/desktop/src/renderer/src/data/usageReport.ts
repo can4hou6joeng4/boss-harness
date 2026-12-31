@@ -146,7 +146,7 @@ function bucketRow(bucket: ThreadUsageBucket, options: {
 
 /**
  * 把当前视图的用量拼成 RFC 4180 CSV（CRLF 行尾，带表头）。
- * 行序与弹窗一致：合计、缓存未命中、摘要任务合计、摘要任务明细、每回合，最后是截断说明。
+ * 行序与弹窗一致：合计、缓存未命中、压缩前后、摘要任务合计、摘要任务明细、每回合，最后是截断说明。
  * 只导出界面已经加载的数据，不额外读取，因此结果与屏幕上看到的范围一致。
  */
 export function buildUsageCsv(data: UsageReportData, context: UsageReportContext): string {
@@ -157,6 +157,10 @@ export function buildUsageCsv(data: UsageReportData, context: UsageReportContext
   }));
   if (data.cacheWaste) {
     rows.push(noteRow("缓存未命中", `未命中 ${formatCount(data.cacheWaste.missedTokens)} token（${formatCount(data.cacheWaste.missCount)} 次）`));
+  }
+  if (data.cacheWaste?.compaction) {
+    const compaction = data.cacheWaste.compaction;
+    rows.push(noteRow("压缩前后", `压缩 ${formatCount(compaction.count)} 次；输入 ${formatCount(compaction.beforePromptTokens)} → ${formatCount(compaction.afterPromptTokens)} token，缓存读取 ${formatCount(compaction.beforeCacheReadTokens)} → ${formatCount(compaction.afterCacheReadTokens)} token`));
   }
   if (data.summaryTasks.requests > 0) {
     rows.push(bucketRow(data.summaryTasks, { category: "摘要任务合计", note: "摘要任务不区分分支" }));

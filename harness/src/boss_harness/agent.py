@@ -20,7 +20,9 @@ from datetime import datetime, timezone
 from queue import SimpleQueue
 from typing import Any
 
-from boss_harness.context import ContextBudgetExceeded, messages_from_items, request_fingerprint
+from boss_harness.context import (
+    ContextBudgetExceeded, ensure_append_only_history, messages_from_items, request_fingerprint,
+)
 from boss_harness.compaction import ContextCompactionFailed
 from boss_harness.hooks import LifecycleHooks
 from boss_harness.item_content import wire_text, wire_value
@@ -1301,6 +1303,7 @@ class TurnRunner:
 
         try:
             messages = list(self.history(thread_id))
+            sent_history: tuple[ChatMessage, ...] | None = None
             external_messages = self.external_messages
             if not isinstance(external_messages, tuple):
                 raise ValueError("外部上下文消息必须是元组")
@@ -1384,6 +1387,11 @@ class TurnRunner:
                         thread_id=thread_id, turn_id=self.turn_id, max_model_requests=max_model_requests)
                 except ModelRequestRejected as exc:
                     return self._request_rejected(thread_id, exc)
+                prepared_history = tuple(self._history_messages(request, external_messages))
+                ensure_append_only_history(sent_history, prepared_history,
+                                           rebuilt=request.history_rebuilt)
+                sent_history = prepared_history
+                messages = list(prepared_history)
                 if self.cancelled():
                     return "interrupted"
                 # 指纹在变换与任务身份之后、调用 provider 之前统一计算，
@@ -1437,6 +1445,8 @@ class TurnRunner:
                                 return "interrupted"
                             if replacement is not None:
                                 messages = self._history_messages(replacement, external_messages)
+                                ensure_append_only_history(sent_history, tuple(messages), rebuilt=True)
+                                sent_history = tuple(messages)
                                 continue
                         else:
                             if self.cancelled():

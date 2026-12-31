@@ -198,7 +198,7 @@ def _rewrite(source: str) -> str:
     rewritten = source
     rewritten = rewritten.replace('import { useCallback, useEffect, useRef, useState } from "react";',
                                   'import { useCallback, useEffect, useRef, useState } from "./reactStub.ts";')
-    rewritten = rewritten.replace('import type { ThreadUsageBucket, ThreadUsageCacheWaste, ThreadUsageReadResponse, ThreadUsageSummaryJob, ThreadUsageTurn } from "@boss-harness/protocol";\n', "")
+    rewritten = rewritten.replace('import type { ThreadUsageBucket, ThreadUsageCacheCompaction, ThreadUsageCacheWaste, ThreadUsageReadResponse, ThreadUsageSummaryJob, ThreadUsageTurn } from "@boss-harness/protocol";\n', "")
     rewritten = rewritten.replace('import type { UsageView } from "./usageTypes";\n', "")
     rewritten = rewritten.replace('import { harnessErrorText, readThreadUsage } from "./harnessBridge";',
                                   'import { harnessErrorText, readThreadUsage } from "./usageStub.ts";')

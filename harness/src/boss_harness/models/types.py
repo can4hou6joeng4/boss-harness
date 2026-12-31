@@ -256,6 +256,8 @@ class ModelRequest:
     thinking: Mapping[str, Any] | None = None
     task_context: ModelTaskContext | None = None
     recovery_budget: ModelRecoveryBudget | None = field(default=None, repr=False, compare=False)
+    #: 显式压缩/恢复重建历史的边界；默认请求必须只追加、不得重排既有前缀。
+    history_rebuilt: bool = field(default=False, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
