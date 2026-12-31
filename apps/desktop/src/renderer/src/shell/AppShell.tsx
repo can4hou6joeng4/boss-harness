@@ -77,7 +77,7 @@ export interface AppShellProps {
   onArchiveSession?: (session: SessionItem, archived: boolean) => Promise<boolean>;
   /** 重命名会话；成功写入内核标题并持久化，返回 false 表示名称未保存（失败原因由外层提示）。 */
   onRenameSession?: (session: SessionItem, name: string, options?: { silent?: boolean }) => Promise<boolean>;
-  onQueueMessage?: ComposerQueue; onCheckQueueSubmission?: CheckQueueSubmission; queueItems?: QueueItem[]; queueTotalItems?: number; queueActiveItems?: number; queueTruncated?: boolean; onRemoveQueueItem?: (id: string) => Promise<QueueActionOutcome>; onRetryQueueItem?: (item: QueueItem) => Promise<QueueRetryOutcome>; onReadQueueItem?: (item: QueueItem) => Promise<QueueItem>; onUpdateQueueItem?: (item: QueueItem, input: string) => Promise<QueueItem>; onSteerQueueItem?: (item: QueueItem) => Promise<QueueActionOutcome>; steerAvailable?: boolean; onRefreshQueue?: () => Promise<QueueRefreshResult>;
+  onQueueMessage?: ComposerQueue; onCheckQueueSubmission?: CheckQueueSubmission; queueItems?: QueueItem[]; queueTotalItems?: number; queueActiveItems?: number; queueTruncated?: boolean; queueSkippedItems?: number; onRemoveQueueItem?: (id: string) => Promise<QueueActionOutcome>; onRetryQueueItem?: (item: QueueItem) => Promise<QueueRetryOutcome>; onReadQueueItem?: (item: QueueItem) => Promise<QueueItem>; onUpdateQueueItem?: (item: QueueItem, input: string) => Promise<QueueItem>; onSteerQueueItem?: (item: QueueItem) => Promise<QueueActionOutcome>; steerAvailable?: boolean; onRefreshQueue?: () => Promise<QueueRefreshResult>;
   /** 任意会话中正在运行的回合数；设置页重启内核前据此要求确认。 */
   runningThreadCount?: number;
   simulateLocal?: boolean; harnessUp?: boolean; running?: boolean; stopping?: boolean; taskBlocked?: boolean;
