@@ -4,6 +4,8 @@ import { NavigationRail, type WorkspacePage } from "./NavigationRail";
 import { ProjectSidebar, type SidebarPreferences } from "./ProjectSidebar";
 import { HomeView } from "./HomeView";
 import { ConversationArea } from "./ConversationArea";
+import { RecoveryNotice } from "./RecoveryNotice";
+import type { RecoveryCandidateView, RecoveryView } from "../data/recovery";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import type { ContextEditReadResponse, TurnContinuationReadResponse } from "@boss-harness/protocol";
 import { ContextEditDialog } from "../components/ContextEditDialog";
@@ -97,6 +99,10 @@ export interface AppShellProps {
   continuationCheck?: { threadId: string; sourceTurnId: string; loading: boolean; submitting?: boolean;
     uncertain?: boolean; response?: TurnContinuationReadResponse; error?: string } | null;
   onContinueInterruptedTurn?: () => void;
+  recovery?: RecoveryView | null;
+  continuationSupported?: boolean;
+  onRecoveryView?: (candidate: RecoveryCandidateView) => void;
+  onRecoveryContinue?: (candidate: RecoveryCandidateView) => void;
   modelRetry?: ModelRetryStatus; onDismissModelRetry?: () => void;
   sessionBranches?: SessionBranchesView;
   onInterrupt?: () => void;
@@ -1067,8 +1073,9 @@ export function AppShell(props: AppShellProps) {
   const deleteCleanup = deleteSession ? deleteCleanupSummary(sessionDrafts[deleteSession.id], readStoredMessageFeedback(), deleteSession.id) : [];
   const deleteDisplayName = deleteSession ? aliases[deleteSession.id] || deleteSession.title : "";
   return <>
-    <div className={`app-container app-shell-surface ${window.boss ? "native-window" : "browser-window"} ${browserOpen ? `with-browser${login.expanded ? " browser-expanded" : ""}` : summaryOpen && hasConversation ? "with-summary" : ""}`}>
+    <div className={`app-container app-shell-surface ${props.recovery ? "with-recovery " : ""}${window.boss ? "native-window" : "browser-window"} ${browserOpen ? `with-browser${login.expanded ? " browser-expanded" : ""}` : summaryOpen && hasConversation ? "with-summary" : ""}`}>
       <TitleBar summaryAvailable={summaryAvailable && !browserOpen} hasConversation={hasConversation} title={title} isSidebarOpen={props.isSidebarOpen} isSummaryOpen={summaryOpen && !browserOpen} canGoBack={nextReachableIndex(history, cursor, -1, routeReachable) >= 0} canGoForward={nextReachableIndex(history, cursor, 1, routeReachable) >= 0} onBack={() => go(-1)} onForward={() => go(1)} onToggleSidebar={toggleSidebar} sidebarToggleRef={sidebarToggleRef} onToggleSummary={() => setSummaryOpen(!summaryOpen)} onNewTask={newTask} onOpenSettings={() => openSettings()} onOpenRewind={props.onOpenRewind} onOpenContext={props.onOpenContext} onOpenUsage={props.onOpenUsage} onOpenExport={props.onOpenExport} onOpenBranches={props.sessionBranches ? () => props.sessionBranches?.onOpen() : undefined} onRename={() => { if (props.activeSession) { setRename(props.activeSession); setName(title); } }} onPin={() => { const id = props.activeSession?.id; if (id) setPinned(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]); }} isPinned={pinned.includes(props.activeSession?.id ?? "")} onDelete={() => { if (props.activeSession) setDeleteSession(props.activeSession); }} onExport={exportChat} browserOpen={browserOpen} onOpenBrowser={window.boss ? () => { if (browserOpen) login.closePanel(); else void loginEntry(); } : undefined} />
+      {props.recovery && <RecoveryNotice recovery={props.recovery} continuationSupported={props.continuationSupported === true} onView={props.onRecoveryView ?? (() => {})} onContinue={props.onRecoveryContinue ?? (() => {})} />}
       <div className="workspace-layout">
         <NavigationRail page={page} isDark={props.isDark} harnessUp={props.harnessUp ?? false} onToggleTheme={props.onToggleTheme} onOpenShortcuts={props.onOpenShortcuts} onNavigate={next => openRoute({ page: next })} onOpenSettings={openSettings} onOpenCockpit={props.onOpenCockpit} onOpenSideChat={props.onOpenSideChat} />
         <div className="workspace-surface">

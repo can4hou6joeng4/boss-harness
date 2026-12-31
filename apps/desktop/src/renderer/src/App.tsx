@@ -21,7 +21,7 @@ import { parseThemePreference, resolveDarkTheme, serializeThemePreference, type 
 import { branchSupport, branchSwitchBlock, useSessionBranches } from "./data/useSessionBranches";
 import { IconClose } from "./components/Icons";
 import { MOCK_PROJECT_FOLDERS, MOCK_CONVERSATION_THREAD, type ProjectFolder, type SessionItem, type MessageItem, type ConversationMode } from "./data/mockData";
-import { HARNESS_PROJECT_ID, HARNESS_PROJECT_NAME, archiveThread, configuredModels, deleteThread, harnessErrorText, harnessStatus, isHarnessRpcRejection, forkThread, interruptTurn, listThreads, listQueue, readTurnSkillIds, queueFollowUp, readQueueItem, reconnectHarness, removeQueuedItem, renameThread, respondApproval, sendTurn, setThreadModel, startThread, steerTurn, steerQueuedItem, readTurnContinuation, continueTurn, unarchiveThread, updateQueuedItem } from "./data/harnessBridge";
+import { HARNESS_PROJECT_ID, HARNESS_PROJECT_NAME, archiveThread, configuredModels, deleteThread, harnessErrorText, harnessStatus, isHarnessRpcRejection, forkThread, interruptTurn, listThreads, listQueue, readTurnSkillIds, queueFollowUp, readQueueItem, reconnectHarness, removeQueuedItem, renameThread, respondApproval, sendTurn, setThreadModel, startThread, steerTurn, steerQueuedItem, readTurnContinuation, continueTurn, recoveryList, unarchiveThread, updateQueuedItem } from "./data/harnessBridge";
 import { approvalRejectionNotice, approvalRejectionRefreshes, approvalUnconfirmedNotice, autoApprovalRejectionNotice } from "./data/approvalFailure";
 import { approvalSubmissionFor, approvalSubmissionIsCurrent, forgetApprovalSubmission } from "./data/approvalSubmission";
 import { forgetDeletedThread } from "./data/deletedThreadState";
@@ -33,6 +33,7 @@ import { resolveQuickAskRoute } from "./data/quickAsk";
 import { sessionTitleFromPrompt } from "./data/sessionTitle";
 import { matchesContinuation, resumedSession } from "./data/sessionState";
 import { continuationReadOf } from "./data/continuation";
+import { recoveryListOf, type RecoveryCandidateView, type RecoveryView } from "./data/recovery";
 import { isCommandChord } from "./data/shortcuts";
 import { isNarrowSidebarViewport, NARROW_SIDEBAR_QUERY, sidebarOpenAfterViewportChange } from "./data/sidebarDrawer";
 import { reduceHarnessEvent, autoApprovalFallback, autoApprovalTarget, hasApprovalDecision, type HarnessEvent } from "./data/harnessEvents";
@@ -97,6 +98,7 @@ export function App(): JSX.Element {
   // 重新排队结果未确认时同一队列项要复用请求编号，否则再次重试会重复入队。
   const retryRequestIds = useRef(new Map<string, string>());
   const [continuationSupported, setContinuationSupported] = useState(false);
+  const [recovery, setRecovery] = useState<RecoveryView | null>(null);
   const [capabilities, setCapabilities] = useState<InitializeResponse["capabilities"]>();
   const branchViewsRef = useRef(false);
   const branchSnapshotsRef = useRef(false);
@@ -244,6 +246,7 @@ export function App(): JSX.Element {
     if (loginRequired) setErrorLoginRequired(true);
   }, [showError]);
   const continuationReadGeneration = useRef(0);
+  const recoveryReadVersion = useRef(0);
   const continuationSubmitting = useRef<string | null>(null);
   const continuationSubmitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const continuationSubmitToken = useRef<object | null>(null);
@@ -590,6 +593,7 @@ export function App(): JSX.Element {
         branchSnapshotsRef.current = branchViewsRef.current && status?.capabilities?.sessionBranchSnapshots === true;
         setCapabilities(status?.running ? status.capabilities : undefined);
         if (!status?.running) {
+          ++recoveryReadVersion.current; setRecovery(null);
           // 状态查询失败（没有 state，error 带原因）与内核明确断开都要提示，不能静默停在未连接状态。
           // 断开的提示按连接状态生成：区分启动失败与就绪后断开，不直接展示内部错误文本。
           const notice = noticeFromStatus(connectionRef, status);
@@ -597,6 +601,17 @@ export function App(): JSX.Element {
           else if (status?.state === undefined && status?.error) showError(status.error);
           return;
         }
+        const recoveryVersion = ++recoveryReadVersion.current;
+        void recoveryList().then(raw => {
+          const view = recoveryListOf(raw);
+          if (cancelled || recoveryVersion !== recoveryReadVersion.current) return;
+          setRecovery(view.candidates.length > 0 || view.unstable ? view : null);
+        }).catch(cause => {
+          if (cancelled || recoveryVersion !== recoveryReadVersion.current) return;
+          setRecovery(null);
+          const reason = harnessErrorText(cause).replace(/。+$/u, "");
+          showError(`恢复清单读取失败：${reason}。待确认会话未显示，请稍后重试或重新连接。`);
+        });
         const processDefault = status.modelBridge
           ? { provider: status.modelBridge.provider, model: status.modelBridge.model }
           : null;
@@ -694,6 +709,7 @@ export function App(): JSX.Element {
           void refresh();
         }
         else {
+          ++recoveryReadVersion.current; setRecovery(null);
           setHarnessUp(false); setContinuationSupported(false); setCapabilities(undefined);
           // 提示跟随连接状态更新：重试是否用尽、自检结论到达都要反映；
           // 自动重试的过渡状态没有新信息，不重新弹出已关闭的提示。
@@ -703,7 +719,7 @@ export function App(): JSX.Element {
         return;
       }
       if (event.method === "harness/disconnected") {
-        replica.invalidate(); setHarnessUp(false); setContinuationSupported(false); setCapabilities(undefined); setConfiguredModelLabel(undefined); setModelOptions([]);
+        replica.invalidate(); ++recoveryReadVersion.current; setRecovery(null); setHarnessUp(false); setContinuationSupported(false); setCapabilities(undefined); setConfiguredModelLabel(undefined); setModelOptions([]);
         for (const timer of retryTimers.current.values()) clearTimeout(timer);
         retryTimers.current.clear(); setModelRetries({});
         // 连接状态先于断开通知到达；缺少状态时退回通用提示，仍提醒核对结果未确认的操作。
@@ -778,6 +794,18 @@ export function App(): JSX.Element {
       setActiveModelProvider(provider); setActiveModelId(model); setConfiguredModelLabel(needsRoute ? `需选择线路 · ${model}` : `${provider} · ${model}`);
     });
   }, [activeModelId, activeModelProvider, defaultModel, isNarrowViewport, modelOptions, readContinuationCheck]);
+  const handleRecoveryView = useCallback((candidate: RecoveryCandidateView) => {
+    const session = foldersRef.current.flatMap(folder => folder.sessions).find(item => item.id === candidate.threadId);
+    if (!session) { showError("该会话不在当前列表中，请刷新会话列表或重新连接后再试。"); return; }
+    handleSelectSession(session);
+  }, [handleSelectSession, showError]);
+  const handleRecoveryContinue = useCallback((candidate: RecoveryCandidateView) => {
+    // 清单只负责定位到会话并展示续接确认区；真正的 turn/continue 必须由用户在那里二次确认。
+    if (!candidate.eligible) return;
+    const session = foldersRef.current.flatMap(folder => folder.sessions).find(item => item.id === candidate.threadId);
+    if (!session) { showError("该会话不在当前列表中，请刷新会话列表或重新连接后再试。"); return; }
+    handleSelectSession(session);
+  }, [handleSelectSession, showError]);
   useEffect(() => {
     // 启动后恢复上次会话：等会话列表成功加载，记录里的会话已删除或不再列出时清除记录、留在首页。
     if (lastSessionRestore.current !== "pending" || !sessionsLoaded) return;
@@ -1099,6 +1127,12 @@ export function App(): JSX.Element {
       turnIds.current.set(check.threadId, continuedTurnId);
       // 只清理本次续接对应的提示；期间切换到其它会话时，新会话的提示必须保留。
       setContinuationCheck(previous => matchesContinuation(previous, check) ? null : previous);
+      // 已续接的会话不再等待处理，从恢复清单移除，避免重复提示同一条中断。
+      setRecovery(previous => {
+        if (!previous) return previous;
+        const candidates = previous.candidates.filter(candidate => candidate.threadId !== check.threadId || candidate.sourceTurnId !== check.sourceTurnId);
+        return candidates.length > 0 || previous.unstable ? { ...previous, candidates } : null;
+      });
       markRunning(check.threadId, true);
       void replicaRef.current?.resume(check.threadId);
     } catch (error) {
@@ -1494,6 +1528,7 @@ export function App(): JSX.Element {
       sessionReasoning={contextThreadId ? sessionReasoning : undefined}
       running={Boolean(activeSession && runningThreadIds.has(activeSession.id))} runningThreadCount={runningThreadIds.size} stopping={Boolean(activeSession && stoppingThreadIds.has(activeSession.id))} taskBlocked={startingSession || branchSummaryRunning}
       continuationCheck={continuationCheck} onContinueInterruptedTurn={handleContinueInterruptedTurn}
+      recovery={sessionsLoaded ? recovery : null} continuationSupported={continuationSupported} onRecoveryView={handleRecoveryView} onRecoveryContinue={handleRecoveryContinue}
       modelRetry={activeSession && !isHomeView ? modelRetries[activeSession.id] : undefined}
       onDismissModelRetry={() => { const id = activeRef.current?.id; if (id) clearModelRetry(id); }}
       sessionBranches={branchesVisible ? { summaries: activeBranchState.summaries, job: activeBranchState.summaryJob, cancelInFlight: activeBranchState.cancelInFlight,

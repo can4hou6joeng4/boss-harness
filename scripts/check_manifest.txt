@@ -10,6 +10,7 @@ Verify notification dialog refresh  scripts/check_notifications_dialog.py
 Verify window state boundaries  scripts/check_window_state.py
 Verify window chrome platform branches  scripts/check_window_chrome.py
 Verify renderer recovery  scripts/check_renderer_recovery.py
+Verify desktop recovery  scripts/check_desktop_recovery.py
 Verify desktop lifecycle  scripts/check_lifecycle.py
 Verify shared utilities  scripts/check_shared_utils.py
 Verify duration text parity  scripts/check_duration_parity.py
