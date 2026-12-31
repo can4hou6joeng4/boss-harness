@@ -121,13 +121,137 @@ def _skill_catalog_location(root: Path, workspace: Path | None) -> tuple[Path, t
     return workspace_root, parts
 
 
+_SKILL_FRONTMATTER_FIELDS = frozenset({
+    "name", "description", "license", "compatibility", "metadata", "allowed-tools",
+})
+# 名称不能带控制字符或双向文本控制符，避免列表展示被换行、隐藏字符或视觉重排欺骗。
+_SKILL_NAME_FORBIDDEN = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_SKILL_FIELD_LINE = re.compile(r"^([a-z][a-z0-9-]*):[ \t]*(.*)$")
+_SKILL_BLOCK_HEADER = re.compile(r"([|>])(?:([+-])([1-9])?|([1-9])([+-])?)?\Z")
+
+
+def _skill_strip_quotes(value: str) -> str:
+    return value.strip().strip("\"'")
+
+
+def _skill_fold_lines(lines: list[str]) -> str:
+    """把 YAML 折叠块（``>``）的普通换行折成空格，空行保留为段落分隔。"""
+    parts: list[str] = []
+    blanks = 0
+    previous = ""
+    for line in lines:
+        if not line.strip():
+            blanks += 1
+            continue
+        if parts:
+            if blanks:
+                parts.append("\n" * blanks)
+            elif line.startswith((" ", "\t")) or previous.startswith((" ", "\t")):
+                parts.append("\n")
+            else:
+                parts.append(" ")
+        parts.append(line)
+        previous = line
+        blanks = 0
+    return "".join(parts)
+
+
+def _skill_block_value(lines: list[str], start: int,
+                       header: re.Match[str]) -> tuple[str, int]:
+    """解析 ``|`` / ``>`` 块标量及缩进内容，按 YAML clip/strip/keep 处理尾换行。"""
+    style = header[1]
+    chomp = header[2] or header[5] or ""
+    explicit = header[3] or header[4]
+    raw: list[str] = []
+    index = start
+    while index < len(lines):
+        line = lines[index]
+        if not line.strip():
+            raw.append("")
+            index += 1
+            continue
+        if not line[0].isspace():
+            break
+        raw.append(line)
+        index += 1
+    content = [line for line in raw if line.strip()]
+    if not content:
+        return "", index
+    if explicit:
+        base = int(explicit)
+    else:
+        base = min(len(line) - len(line.lstrip(" \t")) for line in content)
+    processed = [line[base:] if line.strip() else "" for line in raw]
+    trailing = 0
+    for line in reversed(processed):
+        if line.strip():
+            break
+        trailing += 1
+    core_lines = processed[:len(processed) - trailing] if trailing else processed
+    core = "\n".join(core_lines) if style == "|" else _skill_fold_lines(core_lines)
+    if chomp == "-":
+        return core, index
+    if chomp == "+":
+        return core + ("\n" if core else "") + "\n" * trailing, index
+    return core + ("\n" if core else ""), index
+
+
+def _skill_flow_mapping(raw: str) -> dict[str, str]:
+    """解析 ``metadata: {key: value, ...}`` 的单行映射。"""
+    if not (raw.startswith("{") and raw.endswith("}")):
+        return {}
+    inner = raw[1:-1].strip()
+    if not inner:
+        return {}
+    try:
+        decoded = json.loads(raw)
+    except ValueError:
+        decoded = None
+    if isinstance(decoded, dict):
+        return {str(key): str(value) for key, value in decoded.items()
+                if key is not None and isinstance(value, (str, int, float, bool))}
+    mapping: dict[str, str] = {}
+    for item in inner.split(","):
+        key, separator, value = item.partition(":")
+        if separator:
+            key, value = _skill_strip_quotes(key), _skill_strip_quotes(value)
+            if key and value:
+                mapping[key] = value
+    return mapping
+
+
+def _skill_metadata_fields(lines: list[str], start: int,
+                           raw: str) -> tuple[dict[str, str], int]:
+    """解析 ``metadata`` 的行内映射或缩进 ``key: value`` 映射，只保留字符串值。"""
+    if raw.strip():
+        return _skill_flow_mapping(raw.strip()), start
+    mapping: dict[str, str] = {}
+    index = start
+    while index < len(lines):
+        line = lines[index]
+        if not line.strip():
+            index += 1
+            continue
+        if not line[0].isspace():
+            break
+        match = re.match(r"^[ \t]+([A-Za-z0-9_.-]+):[ \t]*(.*)$", line)
+        if match:
+            value = _skill_strip_quotes(match[2])
+            if value:
+                mapping[match[1]] = value
+        index += 1
+    return mapping, index
+
+
 class SkillCatalog:
     MAX_SKILL_BYTES = 64 * 1024
     MAX_SKILL_DESCRIPTORS = 100
     MAX_EXISTING_SKILL_ID = 200
-    # 列表投影只用于菜单与检索：名称、描述来自单行 frontmatter，长度只受文件总量
+    # 列表投影只用于菜单与检索：名称、描述来自 frontmatter，长度只受文件总量
     # 约束。100 个技能各自接近 64 KiB 时，原样返回会让 skills/list 超过协议帧上限，
-    # 而该方法没有分页可用；正文仍由 skills/read 完整返回。
+    # 而该方法没有分页可用；正文仍由 skills/read 完整返回。描述上限 500 字符比
+    # Agent Skills 规范的 1024 字符更严，保持既有响应预算口径。
     MAX_SKILL_NAME_CHARS = 200
     MAX_SKILL_DESCRIPTION_CHARS = 500
     # 单次 scan 最多检查的目录项：Bad directories cost a full read attempt each, so a
@@ -278,8 +402,8 @@ class SkillCatalog:
         return self._readonly_candidates(self.builtin_root, limit)
 
     @staticmethod
-    def _fields(source: str) -> dict[str, str]:
-        fields: dict[str, str] = {}
+    def _fields(source: str) -> dict[str, Any]:
+        fields: dict[str, Any] = {}
         # 起始分隔线允许 BOM 与 CRLF；结束线必须是独立的 `---` 行，
         # 值里的三连字符（例如「使用 --- 分隔阶段」）不能提前结束 frontmatter。
         lines = source.removeprefix("﻿").splitlines()
@@ -288,20 +412,41 @@ class SkillCatalog:
         closing = next((index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---"), None)
         if closing is None:
             return fields
-        for line in lines[1:closing]:
-            match = re.match(r"^(name|description):\s*(.+)$", line)
-            if match:
-                fields[match[1]] = match[2].strip("\"'")
+        body = lines[1:closing]
+        index = 0
+        while index < len(body):
+            match = _SKILL_FIELD_LINE.match(body[index])
+            index += 1
+            if match is None or match[1] not in _SKILL_FRONTMATTER_FIELDS:
+                continue
+            key, raw = match[1], match[2].strip()
+            if key == "metadata":
+                value, index = _skill_metadata_fields(body, index, raw)
+                if value:
+                    fields[key] = value
+                continue
+            header = _SKILL_BLOCK_HEADER.match(raw)
+            if header:
+                raw, index = _skill_block_value(body, index, header)
+            else:
+                raw = _skill_strip_quotes(raw)
+            if not raw:
+                continue
+            if key == "name" and _SKILL_NAME_FORBIDDEN.search(raw):
+                continue
+            fields[key] = raw
         return fields
 
     @classmethod
-    def _descriptor(cls, skill_id: str, fields: dict[str, str], digest: str, byte_length: int,
+    def _descriptor(cls, skill_id: str, fields: dict[str, Any], digest: str, byte_length: int,
                     source: str = "workspace", overrides: tuple[str, ...] | list[str] = ()) -> dict:
         """构造列表与写入共用的技能描述；名称、描述按展示上限截断并标记。
 
         正文仍由 `skills/read` 完整返回，截断只作用于菜单与检索使用的投影。来源
         明确标记工作区、用户级或内置，并以 ``overrides`` 记录已被覆盖的低层来源；
-        旧 ``user`` / ``builtin`` 字段保留给旧客户端兼容。
+        旧 ``user`` / ``builtin`` 字段保留给旧客户端兼容。Agent Skills 可移植字段
+        （``license`` / ``compatibility`` / ``metadata`` / ``allowed-tools``）只作为
+        数据投影保留，其中 ``allowedTools`` 不改变工具允许清单或逐次审批。
         """
         if not isinstance(source, str) or source not in {"workspace", "user", "builtin"}:
             raise ValueError("技能来源无效")
@@ -312,6 +457,10 @@ class SkillCatalog:
             ordered_overrides = [layer for layer in ordered_overrides if layer == "builtin"]
         name = fields.get("name", skill_id)
         description = fields.get("description", "")
+        if not isinstance(name, str) or not name or _SKILL_NAME_FORBIDDEN.search(name):
+            name = skill_id
+        if not isinstance(description, str):
+            description = ""
         descriptor: dict[str, Any] = {"id": skill_id, "name": name, "description": description,
                                       "digest": digest, "bytes": byte_length, "source": source}
         if ordered_overrides:
@@ -320,6 +469,23 @@ class SkillCatalog:
             descriptor["user"] = True
         elif source == "builtin":
             descriptor["builtin"] = True
+        license_value = fields.get("license")
+        if isinstance(license_value, str) and license_value:
+            descriptor["license"] = license_value
+        compatibility_value = fields.get("compatibility")
+        if isinstance(compatibility_value, str) and compatibility_value:
+            descriptor["compatibility"] = compatibility_value
+        metadata = fields.get("metadata")
+        if isinstance(metadata, dict):
+            projected_metadata = {key: value for key, value in metadata.items()
+                                  if isinstance(key, str) and key
+                                  and isinstance(value, str) and value}
+            if projected_metadata:
+                descriptor["metadata"] = projected_metadata
+        allowed_tools = fields.get("allowed-tools")
+        if isinstance(allowed_tools, str) and allowed_tools:
+            # 仅作为可移植元数据投影，不参与工具允许清单或逐次审批判定。
+            descriptor["allowedTools"] = allowed_tools
         if len(name) > cls.MAX_SKILL_NAME_CHARS:
             descriptor["name"] = name[:cls.MAX_SKILL_NAME_CHARS]
             descriptor["nameTruncated"] = True

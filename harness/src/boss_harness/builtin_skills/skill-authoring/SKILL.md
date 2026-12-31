@@ -17,17 +17,28 @@ description: 编写与维护工作区技能：目录结构、frontmatter、大�
 
 ## frontmatter
 
-文件以 `---` 开头，包含 `name` 与 `description` 两个单行字段，再以 `---` 结束：
+文件以 `---` 开头，包含 `name` 与 `description`，再以 `---` 结束：
 
 ```markdown
 ---
 name: 我的技能
-description: 一句话说明何时使用这个技能。
+description: |
+  第一行说明。
+  第二行说明。
+license: MIT
+compatibility: boss-harness
+metadata:
+  author: 示例
+allowed-tools: Read Grep
 ---
 ```
 
-- `name` 最长 200 字符，缺省为目录名；`description` 最长 500 字符。
-- 列表接口只返回截断后的名称与描述，正文由读取接口完整返回。
+- `name` 最长 200 字符，缺省为目录名；`description` 最长 500 字符（比 Agent Skills 规范的 1024 字符更严）。
+- `description` 支持单行和 YAML 块标量：`|` 保留换行，`>` 折叠为空格，可用 `-` 去除末尾换行或 `+` 保留末尾空行。
+- 可移植字段只识别 `license`、`compatibility`、`metadata`（字符串键值映射）与 `allowed-tools`；未知字段忽略，不影响技能加载。旧的单行 `name` / `description` 写法无需迁移。
+- 名称不能包含控制字符或双向文本控制符；名称无效时回退为目录名，不会让整个技能失效。
+- `allowed-tools` 仅作为数据投影返回，不会改变工具允许清单、审批要求或只读限制；工具调用仍由内核策略决定。
+- 列表接口返回截断后的名称与描述及可移植字段投影，正文由读取接口完整返回。
 
 ## 大小与内容
 
