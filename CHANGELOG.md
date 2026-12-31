@@ -1,3 +1,7 @@
+## 0.2.0-rc.1715 - 2026-12-31
+
+- 加固执行与审批健壮性（[Issue #5040](https://github.com/can4hou6joeng4/boss-harness/issues/5040)、[Issue #5041](https://github.com/can4hou6joeng4/boss-harness/issues/5041)、[Issue #5042](https://github.com/can4hou6joeng4/boss-harness/issues/5042)、[Issue #5055](https://github.com/can4hou6joeng4/boss-harness/issues/5055)、[Issue #5056](https://github.com/can4hou6joeng4/boss-harness/issues/5056)、[Issue #5057](https://github.com/can4hou6joeng4/boss-harness/issues/5057)）：审批截止时间与取消时序校验、审批回执空结果防护、并行批次失败收尾、单飞守卫和通知异常隔离。同步扩展既有契约检查与技术参考说明；候选号不代表已发布。
+
 ## 0.2.0-rc.1714 - 2026-12-31
 
 - 收敛模型供应商流处理、错误文案与重试 / 预算 / 容量目录口径（[Issue #5059](https://github.com/can4hou6joeng4/boss-harness/issues/5059)、[Issue #5061](https://github.com/can4hou6joeng4/boss-harness/issues/5061)、[Issue #5062](https://github.com/can4hou6joeng4/boss-harness/issues/5062)、[Issue #5081](https://github.com/can4hou6joeng4/boss-harness/issues/5081)、[Issue #5083](https://github.com/can4hou6joeng4/boss-harness/issues/5083)、[Issue #5107](https://github.com/can4hou6joeng4/boss-harness/issues/5107)、[Issue #5108](https://github.com/can4hou6joeng4/boss-harness/issues/5108)、[Issue #5109](https://github.com/can4hou6joeng4/boss-harness/issues/5109)）：Anthropic 流内错误依据结构化诊断分类，首个可见内容前的瞬时错误可重试，已产出内容后不重试，取消仍归一化为 `aborted`；OpenAI / Anthropic SDK 传输异常统一携带可重试诊断；OpenAI Responses 严格校验 `output_index` 与工具参数权威值，未知终态失败关闭；错误文案不回显供应商原文，`errors.py` 作为分类单一真源；失败 `retry_end` 补充重试序号、上次失败原因与终止原因；统一工具参数字节预算核算，并在 `model/list` 前刷新模型目录。同步更新模型契约检查、技术参考与用户指南。候选号不代表已发布。

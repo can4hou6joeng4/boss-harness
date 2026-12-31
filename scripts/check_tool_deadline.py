@@ -12,6 +12,7 @@ handler，不强杀线程、不谎报仍在运行的 handler 已超时；handler
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 import sys
@@ -316,6 +317,98 @@ def _turn_cancel_after_dispatch() -> None:
         _expect(payload["executionState"] == "failed", "外部取消（已派发）：failed")
 
 
+def _cancel_timeout_arbitration() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        # 期限先到、外部取消后到：两者都置位时仍按实际先到的期限判 TOOL_TIMEOUT。
+        thread_timeout = _new_thread(store)
+
+        def slow_timeout(_bridge, _values):
+            time.sleep(0.16)
+            return ToolResult(ok=True, command="demo_tool")
+
+        runner_timeout = _runner(
+            store, {"demo_tool": slow_timeout}, deadlines={"demo_tool": 0.05})
+        runner_timeout.turn_id = "turn-deadline-first"
+        cancel_event = threading.Event()
+        runner_timeout._cancel = cancel_event
+        timer = threading.Timer(0.11, cancel_event.set)
+        timer.daemon = True
+        timer.start()
+        try:
+            runner_timeout.execute_tool(thread_timeout, "demo_tool", {}, call_id="c1")
+        finally:
+            timer.cancel()
+        payload = _last_tool(store, thread_timeout)
+        error = payload["result"]["error"] or {}
+        stamp = getattr(cancel_event, "cancel_monotonic", None)
+        _expect(error.get("code") == "TOOL_TIMEOUT", "期限先到（两者都置位）：TOOL_TIMEOUT 胜出")
+        _expect(type(stamp) is float and math.isfinite(stamp),
+                "取消时间戳：写入有限数值 float")
+        _expect(getattr(runner_timeout._cancel, "cancel_monotonic", None) == stamp,
+                "取消时间戳：读取同一数值口径")
+
+        # 外部取消先到、期限后到：两者都置位时按实际先到的取消判 CANCELLED。
+        thread_cancel = _new_thread(store)
+
+        def slow_cancel(_bridge, _values):
+            time.sleep(0.16)
+            return ToolResult(ok=True, command="demo_tool")
+
+        runner_cancel = _runner(
+            store, {"demo_tool": slow_cancel}, deadlines={"demo_tool": 0.08})
+        runner_cancel.turn_id = "turn-cancel-first"
+        cancel_first = threading.Event()
+        runner_cancel._cancel = cancel_first
+        timer_first = threading.Timer(0.02, cancel_first.set)
+        timer_first.daemon = True
+        timer_first.start()
+        try:
+            runner_cancel.execute_tool(thread_cancel, "demo_tool", {}, call_id="c1")
+        finally:
+            timer_first.cancel()
+        payload_first = _last_tool(store, thread_cancel)
+        error_first = payload_first["result"]["error"] or {}
+        _expect(error_first.get("code") == "CANCELLED",
+                "外部取消先到（两者都置位）：CANCELLED 胜出")
+
+
+def _reused_cancel_event_clears_stamp() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        event = threading.Event()
+        first = _runner(store, {"demo_tool": lambda _b, _v: ToolResult(ok=True, command="demo_tool")},
+                        deadlines={"demo_tool": 1})
+        first._cancel = event
+        event.set()
+        first_stamp = getattr(event, "cancel_monotonic", None)
+        _expect(type(first_stamp) is float and math.isfinite(first_stamp),
+                "复用取消事件：首次置位写入数值时间戳")
+        event.clear()
+        _expect(not hasattr(event, "cancel_monotonic"),
+                "复用取消事件：clear 后不保留旧时间戳")
+        event.set()
+        time.sleep(0.01)
+        event.clear()
+        second = _runner(store, {"demo_tool": lambda _b, _v: ToolResult(ok=True, command="demo_tool")},
+                         deadlines={"demo_tool": 1})
+        second._cancel = event
+        _expect(not hasattr(event, "cancel_monotonic"),
+                "复用取消事件：新回合绑定已清除事件不继承旧时间戳")
+        event.set()
+        second_stamp = getattr(event, "cancel_monotonic", None)
+        _expect(type(second_stamp) is float and math.isfinite(second_stamp),
+                "复用取消事件：再次置位写入新的有限数值时间戳")
+        _expect(second_stamp > first_stamp, "复用取消事件：新时间戳晚于旧时间戳")
+        event.clear()
+        setattr(event, "cancel_monotonic", 123.0)
+        third = _runner(store, {"demo_tool": lambda _b, _v: ToolResult(ok=True, command="demo_tool")},
+                        deadlines={"demo_tool": 1})
+        third._cancel = event
+        _expect(not hasattr(event, "cancel_monotonic"),
+                "复用取消事件：绑定未置位事件时清除陈旧时间戳")
+
+
 def _parallel_independent() -> None:
     with tempfile.TemporaryDirectory() as directory:
         store = SessionStore(Path(directory) / "sessions")
@@ -405,6 +498,8 @@ def main() -> int:
     _race_timeout_wins()
     _dispatch_cancel_not_executed()
     _turn_cancel_after_dispatch()
+    _cancel_timeout_arbitration()
+    _reused_cancel_event_clears_stamp()
     _parallel_independent()
     _deadline_arm_does_not_block_close()
     _invalid_deadline_mapping()

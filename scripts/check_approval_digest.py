@@ -65,8 +65,10 @@ INDEX_ORDER = (
     "for item in self._project_items(thread_id, entries):",
     "if not self._valid_approval_item(item, pending_only=False):",
     'approval = item["approval"]',
+    'deadline = self._approval_deadline(approval)',
+    'if deadline is None:',
     'connection.execute("""INSERT INTO approvals',
-    'float(approval["deadline"]), approval["paramsDigest"], approval.get("decision"),',
+    'deadline, approval["paramsDigest"], approval.get("decision"),',
 )
 # 待审批分页回读：摘要取自持久化列。
 READ_ORDER = (
@@ -314,8 +316,11 @@ def check_approval_digest() -> int:
     if 'approval.get("paramsDigest")' in index:
         raise ValueError(f"{SESSION} 的索引不得可选读取摘要")
     checked += 1
-    if index.count('float(approval["deadline"])') != 1:
-        raise ValueError(f"{SESSION} 的索引必须把截止时间转为数值")
+    if index.count('deadline = self._approval_deadline(approval)') != 1:
+        raise ValueError(f"{SESSION} 的索引必须经 _approval_deadline 校验并转换截止时间")
+    checked += 1
+    if 'approval["deadline"]' in index:
+        raise ValueError(f"{SESSION} 的索引不得裸下标读取截止时间")
     checked += 1
     # 摘要只有一处实现，代理不得自带哈希。
     if "hashlib" in agent or "sha256" in agent:

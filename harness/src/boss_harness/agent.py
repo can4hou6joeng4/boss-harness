@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import math
 import threading
 import time
 import uuid
@@ -106,6 +108,50 @@ _APPROVAL_RISK_DESCRIPTIONS = {
 }
 
 Notify = Callable[[str, dict[str, Any] | None], dict[str, Any] | None]
+
+_LOG = logging.getLogger(__name__)
+
+
+def _instrument_cancel_event(event: threading.Event) -> None:
+    """在取消事件实际置位/清除时维护数值的 `cancel_monotonic` 时间戳。"""
+    if getattr(event, "_boss_cancel_instrumented", False):
+        return
+    lock = threading.Lock()
+    original_set = event.set
+    original_clear = event.clear
+    original_is_set = event.is_set
+
+    def stamped_set(*args: Any, **kwargs: Any) -> Any:
+        with lock:
+            if not original_is_set():
+                setattr(event, "cancel_monotonic", time.monotonic())
+            return original_set(*args, **kwargs)
+
+    def stamped_clear(*args: Any, **kwargs: Any) -> Any:
+        with lock:
+            result = original_clear(*args, **kwargs)
+            if hasattr(event, "cancel_monotonic"):
+                try:
+                    delattr(event, "cancel_monotonic")
+                except AttributeError:
+                    pass
+            return result
+
+    setattr(event, "set", stamped_set)
+    setattr(event, "clear", stamped_clear)
+    setattr(event, "_boss_cancel_instrumented", True)
+
+
+def _cancel_stamp(event: threading.Event) -> float:
+    """读取取消事件的单调时间戳；缺失或损坏时按未记录处理。"""
+    value = getattr(event, "cancel_monotonic", None)
+    if type(value) not in (int, float):
+        return float("inf")
+    try:
+        stamp = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return float("inf")
+    return stamp if math.isfinite(stamp) else float("inf")
 
 
 class ToolCompletionNotificationError(RuntimeError):
@@ -354,7 +400,7 @@ class TurnRunner:
         self._pending_approvals: dict[str, _ApprovalWait] = {}
         self._approval_lock = threading.Lock()
         #: 当前回合的取消信号；由 run() 创建，interrupt() 置位。
-        self._cancel: threading.Event | None = None
+        self._cancel_event: threading.Event | None = None
         self._blocked: ToolResult | None = None
         self.turn_id: str | None = None
         self.history_provider = history_provider
@@ -375,6 +421,7 @@ class TurnRunner:
         self.phase_recorder = phase_recorder
         # The application shares this lock with interrupt acceptance.
         self._dispatch_lock = dispatch_lock or threading.Lock()
+        self._run_lock = threading.Lock()
         if execution_modes is not None and (
                 not isinstance(execution_modes, Mapping)
                 or any(type(key) is not str or type(mode) is not str or mode not in {"sequential", "parallel"}
@@ -416,6 +463,24 @@ class TurnRunner:
         self.request_offset = 0
 
     @property
+    def _cancel(self) -> threading.Event | None:
+        return self._cancel_event
+
+    @_cancel.setter
+    def _cancel(self, event: threading.Event | None) -> None:
+        self._cancel_event = event
+        if event is None:
+            return
+        _instrument_cancel_event(event)
+        if event.is_set():
+            setattr(event, "cancel_monotonic", time.monotonic())
+        elif hasattr(event, "cancel_monotonic"):
+            try:
+                delattr(event, "cancel_monotonic")
+            except AttributeError:
+                pass
+
+    @property
     def tool_names(self) -> list[str]:
         return [tool.name for tool in self._tools]
 
@@ -437,6 +502,9 @@ class TurnRunner:
         with self._dispatch_lock:
             if self._cancel is not None:
                 self._cancel.set()
+            else:
+                # 迟到中断不再静默：没有活动回合时保留可观测诊断记录。
+                _LOG.warning("interrupt called without an active turn (turnId=%s)", self.turn_id)
         # 流卡住时下游的 for/next 不会返回，取消点也就轮不到；这里主动把连接关掉，
         # 让阻塞中的读取立刻抛错退出。provider 不实现这个方法时只依赖取消点。
         abort = getattr(self.provider, "request_abort", None)
@@ -548,6 +616,7 @@ class TurnRunner:
         batch_id: str | None = None,
         provider_continuation: dict[str, Any] | None = None,
         tool_batch_assistant_item_id: str | None = None,
+        isolate_notifications: bool = False,
     ) -> Entry:
         """记一条工具调用（running）。
 
@@ -584,14 +653,23 @@ class TurnRunner:
                 payload=payload,
             ),
         )
-        self.notify(
-            N_ITEM_STARTED, {"threadId": thread_id, "itemId": entry.id, "kind": "toolCall", "toolName": name}
-        )
-        self.notify(
-            N_TOOL_CALL_STARTED,
-            {"threadId": thread_id, "itemId": entry.id, "toolName": name, "arguments": arguments,
-             "executionState": payload["executionState"]},
-        )
+        def notify_started() -> None:
+            self.notify(
+                N_ITEM_STARTED, {"threadId": thread_id, "itemId": entry.id, "kind": "toolCall", "toolName": name}
+            )
+            self.notify(
+                N_TOOL_CALL_STARTED,
+                {"threadId": thread_id, "itemId": entry.id, "toolName": name, "arguments": arguments,
+                 "executionState": payload["executionState"]},
+            )
+
+        if isolate_notifications:
+            try:
+                notify_started()
+            except Exception as exc:
+                _LOG.warning("tool start notification failed (%s)", type(exc).__name__)
+        else:
+            notify_started()
         return entry
 
     def _tool_phase(self, thread_id: str, entry: Entry, phase: str,
@@ -883,10 +961,6 @@ class TurnRunner:
             with self._dispatch_lock:
                 prepared.cancelled_before_dispatch = self.cancelled()
                 prepared.dispatched = not prepared.cancelled_before_dispatch
-                cancel = self._cancel
-                if cancel is not None and not hasattr(cancel, "cancel_monotonic"):
-                    # 与逐工具取消同款的先到先得裁定：记录取消置位的单调时刻。
-                    cancel.cancel_monotonic = time.monotonic()
                 # 计时从确认派发开始，审批等待与排队时间不计入工具执行耗时。
                 if prepared.dispatched:
                     prepared.started_monotonic = time.monotonic()
@@ -998,10 +1072,7 @@ class TurnRunner:
         if not tool_cancelled and not turn_cancelled:
             return result
         timeout_at = prepared.deadline_monotonic if tool_cancelled else float("inf")
-        cancel_at = float("inf")
-        if turn_cancelled and turn_cancel is not None:
-            stamp = getattr(turn_cancel, "cancel_monotonic", None)
-            cancel_at = stamp() if callable(stamp) else float("inf")
+        cancel_at = _cancel_stamp(turn_cancel) if turn_cancelled and turn_cancel is not None else float("inf")
         timeout_wins = tool_cancelled and (not turn_cancelled or timeout_at <= cancel_at)
         if timeout_wins:
             return self._timeout_result(prepared, result)
@@ -1028,9 +1099,12 @@ class TurnRunner:
             error={"code": "CANCELLED", "message": message,
                    "recovery_action": "核对平台状态后再明确发起下一步；不要自动重试。"})
 
-    def _finish_tool(self, thread_id: str, prepared: _PreparedTool, result: ToolResult) -> _SettledToolCall:
+    def _finish_tool(self, thread_id: str, prepared: _PreparedTool,
+                     result: ToolResult | None) -> _SettledToolCall:
         """暂停判定、finish 持久化与通知；只在回合主线程按模型顺序执行。"""
         name, call_id, entry, approval = prepared.name, prepared.call_id, prepared.entry, prepared.approval
+        if result is None:
+            result = _interrupted_tool_result(name)
         dispatched = prepared.dispatched
         # 只统计实际派发后的执行时间；等待审批、拒绝与派发前取消都不产生耗时。
         duration_ms = None
@@ -1265,7 +1339,9 @@ class TurnRunner:
                                 if future is not None:
                                     outcome = future.result()
                                     free.append(bridge)
-                                results.append(self._finish_tool(thread_id, item, outcome))
+                                results.append(self._finish_tool(
+                                    thread_id, item,
+                                    outcome if outcome is not None else _interrupted_tool_result(item.name)))
                         except BaseException:
                             # 当前调用已出队：放回清理表，以中断结果收尾后再原样传播。
                             if isinstance(item, _PreparedTool):
@@ -1407,15 +1483,22 @@ class TurnRunner:
         """
         if self.provider is None:
             raise RuntimeError("run() 需要已配置的 provider；无 provider 时请走确定性路径")
-        max_model_requests = model_request_limit(self.max_model_requests)
+        if not self._run_lock.acquire(blocking=False):
+            raise RuntimeError("TurnRunner 已在运行，禁止重入或并发执行")
+        try:
+            max_model_requests = model_request_limit(self.max_model_requests)
 
-        self._cancel = cancel or threading.Event()
-        self.tool_bridge.cancel_event = self._cancel
-        self._blocked = None
-        self.last_preparation = None
-        self._stop_recovery_used = False
-        recovery_budget = ModelRecoveryBudget()
-        loop_guard = LoopGuard()
+            self._cancel = cancel or threading.Event()
+            self.tool_bridge.cancel_event = self._cancel
+            self._blocked = None
+            self.last_preparation = None
+            self._stop_recovery_used = False
+            recovery_budget = ModelRecoveryBudget()
+            loop_guard = LoopGuard()
+        except BaseException:
+            self._run_lock.release()
+            raise
+
 
         try:
             messages = list(self.history(thread_id))
@@ -1857,7 +1940,10 @@ class TurnRunner:
                 self._pending_approvals.clear()
             self._cancel = None
             self.tool_bridge.cancel_event = None
-            self.notify(N_THREAD_UPDATED, {"threadId": thread_id})
+            try:
+                self.notify(N_THREAD_UPDATED, {"threadId": thread_id})
+            finally:
+                self._run_lock.release()
 
     def _context_failed(self, thread_id: str, error: ContextCompactionFailed) -> str:
         if self.cancelled():
@@ -1957,15 +2043,26 @@ class TurnRunner:
             # 被跳过的调用从未经过 `_prepare_tool`：模型参数里可能有孤立代理项
             # （JSON 转义 `\ud800`）或非有限浮点（`1e999` → inf），直接落库会让
             # `SessionStore.append` 抛异常，把 NOT_EXECUTED 结算变成通用回合失败。
-            entry = self.start_tool_call(thread_id, call.name, wire_value(dict(call.arguments)),
-                                         call.id,
-                batch_id=batch_id, provider_continuation=provider_continuation if index == 0 else None,
-                tool_batch_assistant_item_id=assistant_item_id)
-            result = ToolResult(ok=False, command=call.name, error=error or {
-                "code": "NOT_EXECUTED", "message": "回合中断或平台暂停，该工具未执行"})
-            self.finish_tool_call(thread_id, entry, call.name, result, call.id, execution_state="not_executed")
-            skipped.append(entry.id)
+            try:
+                entry = self.start_tool_call(thread_id, call.name, wire_value(dict(call.arguments)),
+                                             call.id,
+                    batch_id=batch_id, provider_continuation=provider_continuation if index == 0 else None,
+                    tool_batch_assistant_item_id=assistant_item_id, isolate_notifications=True)
+                result = ToolResult(ok=False, command=call.name, error=error or {
+                    "code": "NOT_EXECUTED", "message": "回合中断或平台暂停，该工具未执行"})
+                self.finish_tool_call(thread_id, entry, call.name, result, call.id,
+                                      execution_state="not_executed")
+                skipped.append(entry.id)
+            except ToolCompletionNotificationError as exc:
+                # 通知失败时终态已落库；继续收尾后续调用，避免留下 running 条目。
+                _LOG.warning("skipped tool completion notification failed (%s)", type(exc).__name__)
+            except Exception:
+                # 持久化等收尾失败保持失败关闭：登记围栏后中止批量收尾。
+                if self.persistence_fence is not None:
+                    self.persistence_fence(thread_id)
+                raise
         return skipped
+
 
     def _record_completed_tool_batch(
         self, thread_id: str, batch_id: str, call_ids: list[str], results: list[_SettledToolCall],

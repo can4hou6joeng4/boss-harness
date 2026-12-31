@@ -1954,6 +1954,22 @@ class SessionStore:
         return selected
 
     @staticmethod
+    def _approval_deadline(approval: object) -> float | None:
+        """返回可比较的数值截止时间；缺失或损坏的期限不参与裁决、索引与恢复。"""
+        if not isinstance(approval, dict):
+            return None
+        deadline = approval.get("deadline")
+        if type(deadline) not in {int, float}:
+            return None
+        try:
+            value = float(deadline)
+        except (OverflowError, TypeError, ValueError):
+            return None
+        if not math.isfinite(value) or value <= 0:
+            return None
+        return value
+
+    @staticmethod
     def _valid_approval_item(item: dict, *, pending_only: bool) -> bool:
         approval = item.get("approval")
         arguments = item.get("toolArguments")
@@ -2401,10 +2417,13 @@ class SessionStore:
                 raise ApprovalDecisionError("APPROVAL_CLOSED", "已归档会话中的审批不能裁决")
             if not self._valid_approval_item(item, pending_only=True):
                 raise ApprovalDecisionError("APPROVAL_INVALID", "审批参数摘要或调用状态无效，已拒绝裁决")
+            deadline = self._approval_deadline(approval)
+            if deadline is None:
+                raise ApprovalDecisionError("APPROVAL_INVALID", "审批期限无效，已拒绝裁决")
             now = time.time()
-            if expire_only and approval["deadline"] > now:
+            if expire_only and deadline > now:
                 return None
-            if approval["deadline"] <= now:
+            if deadline <= now:
                 return self._append_approval_decision(
                     thread["id"], item, "expired", live_owner=False, connection=connection)
             turn_id = item.get("turnId")
@@ -2688,11 +2707,14 @@ class SessionStore:
             if not self._valid_approval_item(item, pending_only=False):
                 continue
             approval = item["approval"]
+            deadline = self._approval_deadline(approval)
+            if deadline is None:
+                continue
             connection.execute("""INSERT INTO approvals
                 (approval_id,thread_id,item_id,turn_id,tool_name,deadline,params_digest,
                  decision,status,execution_state) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (approval["approvalId"], thread_id, item["id"], item["turnId"], item["toolName"],
-                 float(approval["deadline"]), approval["paramsDigest"], approval.get("decision"),
+                 deadline, approval["paramsDigest"], approval.get("decision"),
                  item["status"], item["executionState"]))
 
     def _sync_thread(self, thread_id: str) -> None:
@@ -4466,6 +4488,7 @@ class SessionStore:
                 for item in items:
                     approval = item.get("approval")
                     pending_approval = isinstance(approval, dict) and not approval.get("decision")
+                    approval_deadline = self._approval_deadline(approval)
                     if item.get("status") != "running" and not pending_approval:
                         continue
                     affected_turn = item.get("turnId") or turn_by_item.get(item["id"])
@@ -4477,7 +4500,8 @@ class SessionStore:
                     if (pending_approval and isinstance(owner_status, str)
                             and owner_status in {"running", "interrupted"}
                             and self._valid_approval_item(item, pending_only=True)
-                            and approval["deadline"] > time.time()):
+                            and approval_deadline is not None
+                            and approval_deadline > time.time()):
                         continue
                     payload = self._abandoned_item_payload(
                         item, error_code="SESSION_INTERRUPTED",

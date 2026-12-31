@@ -4831,6 +4831,8 @@ class ApplicationService:
 
             def persist_decision() -> dict[str, Any]:
                 result = self.sessions.decide_approval(approval_id, approved, live_owner=True)
+                if result is None:
+                    raise ApprovalDecisionError("APPROVAL_INVALID", "审批裁决未返回结果，已拒绝裁决")
                 persisted.update(result)
                 return result
 
@@ -4852,6 +4854,8 @@ class ApplicationService:
                     "durable": True, "executionPending": True}
         try:
             result = self.sessions.decide_approval(approval_id, approved, live_owner=False)
+            if result is None:
+                raise ApprovalDecisionError("APPROVAL_INVALID", "审批裁决未返回结果，已拒绝裁决")
         except ApprovalDecisionError as exc:
             raise RpcError(-32004, str(exc), {"code": exc.code, "approvalId": approval_id}) from None
         self._publish_recovered_approval_decision(result)
