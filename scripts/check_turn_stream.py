@@ -20,6 +20,7 @@ from pathlib import Path
 import sys
 import threading
 from tempfile import TemporaryDirectory
+import time
 import types
 from unittest.mock import patch
 
@@ -258,7 +259,7 @@ from boss_harness.models.types import (  # noqa: E402
     AssistantMessage, ModelErrorInfo, ModelRequest, StreamEvent, TextBlock, ToolCallBlock,
     ToolResultItem, ToolResultsMessage, ToolSpec, Usage, UserMessage)
 from boss_harness.rpc import JsonRpcServer  # noqa: E402
-from boss_harness.session import Entry, SessionStore  # noqa: E402
+from boss_harness.session import Entry, SessionStore, ToolRevisionPersistenceError  # noqa: E402
 from boss_harness.tool_schema import canonical_schema, validated_arguments  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
 from boss_harness.usage import summarize_usage  # noqa: E402
@@ -1145,6 +1146,7 @@ def _run_batch_turn(
     service: ApplicationService, arguments: list[dict], *, execution_mode: str = "sequential",
     cancel_on_before: int | None = None, cancel_on_after: int | None = None,
     deny_on_before: int | None = None, probe_continuation: bool = False,
+    notify=None, persistence_fence=None,
 ) -> dict:
     spec = ToolSpec(name="probe_search", description="probe",
                     input_schema=json.loads(_BATCH_SCHEMA))
@@ -1173,10 +1175,11 @@ def _run_batch_turn(
                 ok=True, command="probe_search", data={"echo": args})},
             provider=provider,
             config=ModelConfig(provider="openai", model="probe"),
-            notify=lambda method, params=None: None,
+            notify=notify if notify is not None else (lambda method, params=None: None),
             tools=(spec,),
             validate_arguments=lambda tool, args: validated_arguments(_BATCH_SCHEMA, args),
             lifecycle_hooks=hooks,
+            persistence_fence=persistence_fence,
             request_preparer=lambda request: (
                 request,
                 {"provider": "openai", "model": request.model,
@@ -1476,6 +1479,238 @@ def _pb_parallel_runner(
     runner.append_user(thread_id, "probe")
     return runner
 
+
+
+def _parallel_missing_outcome_behavior() -> int:
+    checked = 0
+    calls = _parallel_calls()
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        provider = _ParallelProvider(calls)
+        notices: list = []
+        bridges: list[_ParallelBridge] = []
+
+        def handler(_bridge, arguments):
+            slot = arguments["slot"]
+            return ToolResult(ok=True, command=f"probe_{slot}", data={"slot": slot})
+
+        runner = _parallel_runner(
+            store, provider, {f"probe_{slot}": handler for slot in SLOTS}, notices, bridges)
+        thread_id, cancel = _prepare_turn(store, runner)
+        with patch.object(agent._ParallelExecutor, "submit", return_value=None):
+            try:
+                status = runner.run(thread_id, cancel)
+            except AttributeError as error:
+                raise ValueError(f"并行完成路径仍抛 AttributeError：{error}") from error
+        checked += _expect_value(status, "completed", "缺少任务结果时并行批次仍完成收尾")
+        checked += _expect_value(len(provider.requests), 2, "缺少任务结果后仍继续模型收尾")
+        observation = _parallel_observation(
+            store, thread_id, notices, ("call-a", "call-b", "call-c"))
+        checked += _expect_value(
+            (observation["final_calls"], observation["terminal_states"],
+             observation["error_codes"], observation["statuses"]),
+            (["call-a", "call-b", "call-c"],
+             {"call-a": "failed", "call-b": "failed", "call-c": "failed"},
+             {"call-a": "TOOL_ERROR", "call-b": "TOOL_ERROR", "call-c": "TOOL_ERROR"},
+             {"call-a": "failed", "call-b": "failed", "call-c": "failed"}),
+            "缺少任务结果的工具条目按中断结果落终态",
+        )
+        checked += _expect_value(len(bridges) >= 1, True, "缺少任务结果时仍使用工具桥")
+        checked += _expect_value(
+            all(bridge.closes == 1 and bridge.cancel_event is None for bridge in bridges),
+            True, "缺少任务结果的工具桥仍正常关闭")
+        residual = tuple(thread.name for thread in threading.enumerate()
+                         if thread.name.startswith("tool-parallel-"))
+        checked += _expect_value(residual, (), "缺少任务结果后无残留并行 worker")
+    return checked
+
+
+def _skip_calls_isolation_behavior() -> int:
+    checked = 0
+    arguments = [{"keyword": "x", "limit": index} for index in (1, 1, 1)]
+    with TemporaryDirectory() as directory, _clean_environment():
+        workspace = Path(directory) / "workspace"
+        workspace.mkdir()
+        server = JsonRpcServer()
+        server._out = io.StringIO()
+        service = ApplicationService(
+            server, Path(directory) / "state",
+            ModelConfig(provider="none", model="none"), None, workspace=workspace)
+        try:
+            service.on_initialize({"clientInfo": {"name": "probe", "version": "1.0"},
+                                   "protocolVersion": "0.2.0"})
+            service.on_initialized(None)
+
+            completed: list = []
+            notices: list = []
+
+            def flaky_notify(method, params=None):
+                if method == agent.N_TOOL_CALL_COMPLETED and isinstance(params, dict):
+                    notices.append(params.get("itemId"))
+                    completed.append(params.get("itemId"))
+                    if len(completed) == 2:
+                        raise RuntimeError("probe notification failure")
+
+            try:
+                result = _run_batch_turn(
+                    service, arguments, cancel_on_before=1, notify=flaky_notify)
+            except Exception as error:
+                raise ValueError(
+                    f"跳过调用通知失败仍逃逸：{type(error).__name__}: {error}") from error
+            checked += _expect_value(result["status"], "interrupted", "跳过调用通知失败后回合返回中断")
+            checked += _expect_value(
+                result["tool_states"],
+                {
+                    "c0": ("failed", "not_executed", "CANCELLED"),
+                    "c1": ("failed", "not_executed", "NOT_EXECUTED"),
+                    "c2": ("failed", "not_executed", "NOT_EXECUTED"),
+                },
+                "通知失败后剩余跳过调用仍写终态",
+            )
+            checked += _expect_value(
+                (len(notices), len(set(notices)), result["batch_statuses"]),
+                (3, 3, ["started"]), "跳过调用通知失败不跳过后续收尾")
+
+            revisions: list = []
+            fences: list = []
+            original = SessionStore.append_tool_revision
+
+            def append_with_failure(session_self, thread_id, entry):
+                payload = entry.payload if hasattr(entry, "payload") else {}
+                revisions.append(payload.get("toolCallId"))
+                if len(revisions) == 2:
+                    raise ToolRevisionPersistenceError("uncertain")
+                return original(session_self, thread_id, entry)
+
+            raised = None
+            with patch.object(SessionStore, "append_tool_revision", append_with_failure):
+                try:
+                    _run_batch_turn(
+                        service, arguments, cancel_on_before=1,
+                        persistence_fence=fences.append)
+                except ToolRevisionPersistenceError as error:
+                    raised = error
+                except BaseException as error:
+                    raise ValueError(
+                        f"跳过调用持久化失败仍按原样传播失败关闭：{type(error).__name__}: {error}"
+                    ) from error
+            checked += _expect_value(
+                isinstance(raised, ToolRevisionPersistenceError), True,
+                "跳过调用持久化失败保持失败关闭")
+            checked += _expect_value(revisions, ["c0", "c1"], "持久化失败后不再继续后续调用")
+            checked += _expect_value(len(fences), 1, "跳过调用持久化失败登记围栏")
+            checked += _expect_value(
+                isinstance(fences[0], str) and bool(fences[0]), True, "持久化围栏记录线程")
+        finally:
+            service.close()
+    return checked
+
+
+def _single_flight_and_late_interrupt_behavior() -> int:
+    checked = 0
+
+    class _BlockingProvider:
+        id = "probe"
+
+        def __init__(self) -> None:
+            self.entered = threading.Event()
+            self.reentrant_done = threading.Event()
+            self.release = threading.Event()
+            self.runner: agent.TurnRunner | None = None
+            self.reentrant_error: str | None = None
+
+        def stream(self, request):
+            self.entered.set()
+            if self.runner is not None:
+                try:
+                    self.runner.run("reentrant-probe", threading.Event())
+                except RuntimeError as error:
+                    self.reentrant_error = str(error)
+                except BaseException as error:
+                    self.reentrant_error = f"{type(error).__name__}: {error}"
+                else:
+                    self.reentrant_error = ""
+                self.reentrant_done.set()
+            if not self.release.wait(2.0):
+                raise TimeoutError("blocking provider release timeout")
+            yield StreamEvent(type="start")
+            yield StreamEvent(type="text_delta", content_index=0, delta="done")
+            yield StreamEvent(type="done", reason="stop",
+                              message=AssistantMessage(blocks=(TextBlock(text="done"),), stop_reason="stop"))
+
+    with TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        provider = _BlockingProvider()
+        bridge = types.SimpleNamespace(cancel_event=None)
+        runner = agent.TurnRunner(
+            sessions=store, tool_bridge=bridge, handlers={}, provider=provider,
+            config=ModelConfig(provider="openai", model="probe"),
+            notify=lambda method, params=None: None,
+            tools=(), max_model_requests=2)
+        provider.runner = runner
+        thread_id = store.create("probe")["id"]
+        runner.turn_id = "turn-probe"
+        store.record_turn(thread_id, "turn-probe", "running")
+        runner.append_user(thread_id, "probe")
+        cancel = threading.Event()
+        outcome: dict = {}
+
+        def drive() -> None:
+            try:
+                outcome["status"] = runner.run(thread_id, cancel)
+            except BaseException as error:
+                outcome["error"] = error
+
+        worker = threading.Thread(target=drive, name="single-flight-probe", daemon=True)
+        worker.start()
+        entered = provider.entered.wait(2.0)
+        reentrant_seen = provider.reentrant_done.wait(2.0)
+        try:
+            checked += _expect_value(entered, True, "单飞测试进入模型流")
+            checked += _expect_value(reentrant_seen, True, "重入 run 返回错误")
+            checked += _expect_value(
+                isinstance(provider.reentrant_error, str) and "TurnRunner 已在运行" in provider.reentrant_error,
+                True, "同线程重入 run 被拒绝")
+            first_cancel = runner._cancel
+            sentinel = agent._ApprovalWait(deadline=time.monotonic() + 30.0)
+            runner._pending_approvals["probe-sentinel"] = sentinel
+            second_error = ""
+            try:
+                runner.run(thread_id, threading.Event())
+            except RuntimeError as error:
+                second_error = str(error)
+            except BaseException as error:
+                second_error = f"{type(error).__name__}: {error}"
+            else:
+                second_error = ""
+            checked += _expect_value(
+                "TurnRunner 已在运行" in second_error, True, "并发 run 被拒绝")
+            checked += _expect_value(
+                runner._cancel is first_cancel and bridge.cancel_event is first_cancel,
+                True, "被拒绝的并发 run 不覆盖活动取消信号")
+            checked += _expect_value(
+                runner._pending_approvals.get("probe-sentinel") is sentinel,
+                True, "被拒绝的并发 run 不清空待审批表")
+        finally:
+            provider.release.set()
+            worker.join(2.0)
+        checked += _expect_value(
+            (worker.is_alive(), "error" in outcome, outcome.get("status")),
+            (False, False, "completed"), "并发 run 被拒绝后首个回合正常结束")
+        checked += _expect_value(runner._cancel, None, "回合结束后清空取消信号")
+        with patch.object(agent._LOG, "warning") as warning:
+            runner.interrupt()
+        if warning.call_count == 1:
+            logged = (warning.call_args.args[0],
+                      warning.call_args.args[1] if len(warning.call_args.args) > 1 else None)
+        else:
+            logged = None
+        checked += _expect_value(
+            (warning.call_count, logged),
+            (1, ("interrupt called without an active turn (turnId=%s)", "turn-probe")),
+            "回合结束后 interrupt 留下可观察记录",
+        )
+    return checked
 
 def _parallel_observation(
     store: SessionStore, thread_id: str, notified: list[tuple[str, dict]],
@@ -2722,7 +2957,9 @@ def check_turn_stream() -> int:
     total = (checked + 2 + _behavior_checks() + _attempt_behavior() + _error_terminal_behavior() + _tool_name_behavior()
              + _retry_redaction_behavior() + _prefix_behavior() + _parallel_behavior()
              + _parallel_behavior_checks() + _tool_batch_predicate_behavior()
-             + _tool_batch_behavior())
+             + _tool_batch_behavior() + _parallel_missing_outcome_behavior()
+             + _skip_calls_isolation_behavior()
+             + _single_flight_and_late_interrupt_behavior())
     reference = _read(TECHNICAL_REFERENCE)
     start = reference.index("### `check_turn_stream.py`")
     end = reference.find("\n### ", start + 1)

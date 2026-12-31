@@ -14,6 +14,16 @@
 - 补充 MCP 兼容的工具目录注解与确定性顺序（[Issue #5567](https://github.com/can4hou6joeng4/boss-harness/issues/5567)）：`ToolDefinition` / `ToolDescriptor` 支持可选 `title` 与四项布尔 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`），内核工具固定追加到工具列表末尾；注解只用于桌面展示提示，不改变工具允许清单、审批策略或只读边界。工具目录对标题、描述和注解做安全清洗与结构校验，保持旧内核可选字段兼容；新增 `check_tool_annotations.py` 并扩展工具目录契约，锁定全量 / 只读 / 模型工具顺序与 14+1 注解覆盖。验证：`python3 scripts/check_tool_catalog.py`、`python3 scripts/check_tool_annotations.py`、`npm run typecheck`、`npm run build` 与全量契约检查通过。候选号不代表已发布。
 
 - 修复桌面端浮窗模态语义、流式增量卡顿与审批记住作用域（[Issue #5054](https://github.com/can4hou6joeng4/boss-harness/issues/5054)、[Issue #5060](https://github.com/can4hou6joeng4/boss-harness/issues/5060)、[Issue #5069](https://github.com/can4hou6joeng4/boss-harness/issues/5069)）：`SideChatModal` 经 portal 注册 `modalStack`，补齐 `aria-modal="true"`、背景 inert、Tab / Shift+Tab 焦点循环与 Esc 关闭；`SlashCommandList` 的 `role="option"` 固定 `tabIndex={-1}`。流式 `agentMessage/delta`、`agentThinking/delta` 在事件分发处按 `(threadId, itemId, method)` 累积到 ref，按 `requestAnimationFrame` 合并后一次写入，reducer 先匹配末尾槽位并只替换命中项；`ConversationArea` 抽取 `React.memo` 的 `MessageRow`，`RichMarkdown` 改用 `React.memo`。内核 `approval/requested` 通知补发 `paramsDigest`，协议、桥接、事件归并与审批卡透传该字段；记住记录改为按会话的 `Map<toolName, Set<paramsDigest>>`，仅同工具且参数摘要完全一致的重复调用自动批准，摘要缺失或不匹配时回退人工审批，勾选文案明确同工具同参数作用域。同步 `check_approval_remember.py`（新增 16 项 Node 行为矩阵）、`check_harness_events.py`、`check_harness_tools.py`、`check_sidechat_visual.py`、`check_slash_command_visual.py`、`check_agent_message_visual.py`、`check_markdown_surface_visual.py` 及技术参考、用户指南与桌面指南说明，未新增依赖或检查脚本。验证：`npm run typecheck`、`npm run build` 与 `python3 scripts/run_checks_parallel.py --manifest scripts/check_manifest.txt` 全部 471 个检查脚本通过；未执行真实 Electron 长流式手动验证。候选号不代表已发布。
+## 0.2.0-rc.1715 - 2026-12-31
+
+- 加固执行与审批健壮性（[Issue #5040](https://github.com/can4hou6joeng4/boss-harness/issues/5040)、[Issue #5041](https://github.com/can4hou6joeng4/boss-harness/issues/5041)、[Issue #5042](https://github.com/can4hou6joeng4/boss-harness/issues/5042)、[Issue #5055](https://github.com/can4hou6joeng4/boss-harness/issues/5055)、[Issue #5056](https://github.com/can4hou6joeng4/boss-harness/issues/5056)、[Issue #5057](https://github.com/can4hou6joeng4/boss-harness/issues/5057)）：
+  - 审批截止时间在 `decide_approval`、`_index_thread` 与启动恢复中统一经 `_approval_deadline` 校验；缺失、非数值、非有限或布尔的损坏截止时间优雅拒绝或跳过，不再抛裸 `KeyError` / `TypeError`，有效待审批的批准、过期与事件顺序不变（#5040）。
+  - 并行批次主收尾路径与 `_finish_tool` 对缺失的 future / outcome 使用中断结果兜底，不再触发 `AttributeError`，正常并行结果与事件顺序不变（#5041）。
+  - `persist_decision` 与 `on_approval_respond` 明确处理 `decide_approval` 返回 `None` 的情况，收敛为 `APPROVAL_INVALID`，消除潜在 `TypeError` 与返回类型不匹配（#5042）。
+  - 取消事件置位时写入有限数值 `cancel_monotonic`，读取使用同一数值口径，并在清除或复用事件时丢弃旧时间戳；工具期限与回合取消按实际先到时刻裁定 `TOOL_TIMEOUT` / `CANCELLED`（#5055）。
+  - `_skip_calls` 逐调用隔离通知失败，继续完成剩余调用的终态收尾且不把中断改写成阻塞或异常；持久化失败仍登记围栏并失败关闭（#5056）。
+  - `TurnRunner.run()` 增加单飞守卫，并发或重入在修改状态前抛出明确错误；回合结束后的 `interrupt()` 记录可观察告警日志（#5057）。
+  - 同步扩展既有契约检查（`check_tool_deadline.py`、`check_approval.py`、`check_recovery.py`、`check_approval_digest.py`、`check_turn_stream.py`）与技术参考说明；未新增依赖或协议方法。候选号不代表已发布。
 
 ## 0.2.0-rc.1691 - 2026-12-31
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 from contextlib import contextmanager
+import copy
 import io
 import json
 import os
@@ -135,7 +136,9 @@ SESSION_FRAGMENTS = (
     'raise ApprovalDecisionError("APPROVAL_CONFLICT", "该审批已经按相反决策处理")',
     'raise ApprovalDecisionError("APPROVAL_CLOSED", "已归档会话中的审批不能裁决")',
     "if not self._valid_approval_item(item, pending_only=True):",
-    "if approval[\"deadline\"] <= now:",
+    "deadline = self._approval_deadline(approval)",
+    "if deadline is None:",
+    "if deadline <= now:",
     "return self._append_approval_decision(",
     "\"expired\", live_owner=False, connection=connection)",
     "if turn.get(\"status\") != \"running\":",
@@ -1015,6 +1018,169 @@ def _non_bidirectional_approval() -> int:
                     thread.join(THREAD_WAIT_SECONDS)
         finally:
             probe.close()
+
+
+def _corrupt_deadline_checks() -> int:
+    checked = 0
+    missing = object()
+    corrupt_values = (("缺键", missing), ("非数值", "boom"), ("inf", float("inf")),
+                      ("nan", float("nan")), ("bool", True))
+    checked += _expect_value(SessionStore._approval_deadline({"deadline": 4102444800}),
+                             4102444800.0, "deadline 守卫：合法值转为 float")
+    for label, value in corrupt_values:
+        payload_approval: dict[str, Any] = {"deadline": value}
+        if value is missing:
+            payload_approval = {}
+        checked += _expect_value(SessionStore._approval_deadline(payload_approval), None,
+                                 f"deadline 守卫：{label}返回 None")
+        checked += _expect_value(SessionStore._approval_deadline(None), None,
+                                 f"deadline 守卫：None 审批返回 None")
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = SessionStore(Path(directory) / "sessions")
+            approval_id = f"{abs(hash(label)):032x}"[:32]
+            thread_id = _pending_approval_thread(store, approval_id, live_owner=True)
+            entries = copy.deepcopy(store.read_entries(thread_id))
+            for entry in entries:
+                if entry.get("type") != "item":
+                    continue
+                approval = entry["payload"]["approval"]
+                if value is missing:
+                    approval.pop("deadline", None)
+                else:
+                    approval["deadline"] = value
+            with patch.object(store, "read_entries", return_value=entries):
+                with store._lock, store._index.transaction() as connection:
+                    connection.execute("DELETE FROM threads WHERE id=?", (thread_id,))
+                    connection.execute("DELETE FROM approvals WHERE thread_id=?", (thread_id,))
+                    try:
+                        store._index_thread(thread_id, connection)
+                    except (KeyError, TypeError) as error:
+                        raise ValueError(f"损坏审批 {label} 索引抛出裸 {type(error).__name__}") from error
+                with store._index.connection() as connection:
+                    indexed = connection.execute(
+                        "SELECT approval_id FROM approvals WHERE thread_id=?",
+                        (thread_id,)).fetchall()
+                checked += _expect_value(list(indexed), [], f"损坏审批 {label} 不写入审批索引")
+                try:
+                    store.decide_approval(approval_id, True)
+                except ApprovalDecisionError as error:
+                    checked += _expect_value(error.code, "APPROVAL_NOT_FOUND",
+                                             f"损坏审批 {label} 优雅拒绝")
+                except (KeyError, TypeError) as error:
+                    raise ValueError(
+                        f"损坏审批 {label} 裁决抛出裸 {type(error).__name__}") from error
+                else:
+                    raise ValueError(f"损坏审批 {label} 不应裁决成功")
+                try:
+                    store.recover()
+                except (KeyError, TypeError) as error:
+                    raise ValueError(
+                        f"损坏审批 {label} 启动恢复抛出裸 {type(error).__name__}") from error
+            if value in (missing, "boom", True):
+                final = next(item for item in reversed(store.read_items(thread_id))
+                             if item.get("kind") == "toolCall")
+                checked += _expect_value(
+                    (final.get("status"), (final.get("approval") or {}).get("decision")),
+                    ("failed", "expired"), f"损坏审批 {label} 启动恢复按失效结算")
+
+    # 合法待决审批的裁决与过期结算不受损坏守卫影响，事件顺序保持不变。
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        approve_id = "1" * 32
+        thread_id = _pending_approval_thread(store, approve_id, live_owner=True)
+        store._sync_thread(thread_id)
+        approved = store.decide_approval(approve_id, True, live_owner=True)
+        checked += _expect_value(
+            (approved.get("decision"), approved.get("changed")), ("approve", True),
+            "合法审批：正常批准")
+        checked += _expect_value(_decision_revisions(store, thread_id), ["approve"],
+                                 "合法审批：批准修订顺序")
+        expire_id = "2" * 32
+        expire_thread = store.create("过期审批")["id"]
+        store.record_turn(expire_thread, "turn-1", "running")
+        arguments = {"greeting": "hi"}
+        expire_payload = {
+            "kind": "toolCall", "toolName": "boss_hr_greet", "toolArguments": arguments,
+            "status": "running", "executionState": "pending_approval", "turnId": "turn-1",
+            "approval": {
+                "approvalId": expire_id, "toolName": "boss_hr_greet", "params": arguments,
+                "deadline": 1.0, "description": "允许打招呼",
+                "paramsDigest": approval_parameters_digest(arguments),
+            },
+        }
+        store.append(expire_thread, Entry(
+            type="item", parent_id=store.last_entry_id(expire_thread), payload=expire_payload))
+        store._sync_thread(expire_thread)
+        expired = store.decide_approval(expire_id, True)
+        checked += _expect_value(
+            (expired.get("decision"), expired.get("changed")), ("expired", True),
+            "合法审批：到期过期结算")
+        checked += _expect_value(_decision_revisions(store, expire_thread), ["expired"],
+                                 "合法审批：过期修订顺序")
+        with store._index.connection() as connection:
+            indexed = connection.execute(
+                "SELECT decision FROM approvals WHERE approval_id=?", (expire_id,)).fetchall()
+        checked += _expect_value([row["decision"] for row in indexed], ["expired"],
+                                 "合法审批：过期索引一致")
+    return checked
+
+
+def _missing_result_checks() -> int:
+    checked = 0
+    with tempfile.TemporaryDirectory() as directory, _clean_environment():
+        probe = _Probe(directory)
+        thread: threading.Thread | None = None
+        try:
+            with patch.object(probe.service.sessions, "decide_approval", return_value=None):
+                try:
+                    probe.service.on_approval_respond(
+                        {"approvalId": "f" * 32, "approved": True})
+                except RpcError as error:
+                    checked += _expect_value(
+                        (error.code, error.data),
+                        (-32004, {"code": "APPROVAL_INVALID", "approvalId": "f" * 32}),
+                        "非在线裁决返回 None：优雅拒绝")
+                except TypeError as error:
+                    raise ValueError("非在线裁决返回 None 不应抛 TypeError") from error
+                else:
+                    raise ValueError("非在线裁决返回 None 应优雅拒绝")
+            thread, outcome = _start_tool(probe)
+            deadline = time.monotonic() + THREAD_WAIT_SECONDS
+            while not probe.runner._pending_approvals and time.monotonic() < deadline:
+                time.sleep(0.01)
+            pending = tuple(probe.runner._pending_approvals)
+            if len(pending) != 1:
+                raise ValueError("在线审批未进入等待态")
+            approval_id = pending[0]
+            with patch.object(probe.service.sessions, "decide_approval", return_value=None):
+                try:
+                    probe.service.on_approval_respond(
+                        {"approvalId": approval_id, "approved": True})
+                except RpcError as error:
+                    checked += _expect_value(
+                        (error.code, error.data),
+                        (-32004, {"code": "APPROVAL_INVALID", "approvalId": approval_id}),
+                        "在线裁决返回 None：优雅拒绝")
+                except TypeError as error:
+                    raise ValueError("在线裁决返回 None 不应抛 TypeError") from error
+                else:
+                    raise ValueError("在线裁决返回 None 应优雅拒绝")
+            checked += _expect_value(probe.handler_calls, [], "裁决返回 None 不执行工具")
+        finally:
+            probe.close()
+            if thread is not None:
+                thread.join(THREAD_WAIT_SECONDS)
+    with tempfile.TemporaryDirectory() as directory:
+        store = SessionStore(Path(directory) / "sessions")
+        approval_id = "e" * 32
+        thread_id = _pending_approval_thread(store, approval_id, live_owner=False)
+        store._sync_thread(thread_id)
+        checked += _expect_value(
+            store.decide_approval(approval_id, True, expire_only=True), None,
+            "expire_only 未到期仍返回 None")
+        checked += _expect_value(_decision_revisions(store, thread_id), [],
+                                 "expire_only 未到期不追加修订")
     return checked
 
 
@@ -1028,6 +1194,8 @@ def _registration_checks() -> int:
         _immediate_invalid_or_cancel(),
         _timeout_and_interrupt(),
         _outcome_unknown(),
+        _corrupt_deadline_checks(),
+        _missing_result_checks(),
     ))
 
 

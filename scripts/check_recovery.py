@@ -79,12 +79,14 @@ RECOVERY_ORDER = (
     "items = self._project_items(thread_id, entries)",
     "recovered_turns: set[str] = set()",
     'pending_approval = isinstance(approval, dict) and not approval.get("decision")',
+    'approval_deadline = self._approval_deadline(approval)',
     'if item.get("status") != "running" and not pending_approval:',
     'affected_turn = item.get("turnId") or turn_by_item.get(item["id"])',
     "if (pending_approval and isinstance(owner_status, str)",
     'and owner_status in {"running", "interrupted"}',
     "and self._valid_approval_item(item, pending_only=True)",
-    'and approval["deadline"] > time.time()):',
+    "and approval_deadline is not None",
+    "and approval_deadline > time.time()):",
     "payload = self._abandoned_item_payload(",
     "self.append(thread_id, Entry(type=\"item\", parent_id=self.last_entry_id(thread_id), payload=payload))",
     "recovered_turns.add(affected_turn)",
@@ -222,8 +224,10 @@ def check_recovery() -> int:
     if recover.count("SESSION_INTERRUPTED") != 1:
         raise ValueError(f"{SESSION} 的启动恢复必须使用固定错误码")
     checked += 1
-    if recover.count('approval["deadline"] > time.time()') != 1:
-        raise ValueError(f"{SESSION} 的启动恢复必须按截止时间保留审批")
+    if recover.count("and approval_deadline is not None") != 1:
+        raise ValueError(f"{SESSION} 的启动恢复必须校验审批截止时间")
+    if 'approval["deadline"]' in recover:
+        raise ValueError(f"{SESSION} 的启动恢复不得裸下标读取截止时间")
     checked += 1
     # 行为：running 回合与阶段、running 条目一起收敛到终态。
     with tempfile.TemporaryDirectory() as temporary:
