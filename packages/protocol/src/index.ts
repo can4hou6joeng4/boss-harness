@@ -488,6 +488,8 @@ export interface ApprovalState {
   decision?: "approve" | "deny" | "expired";
   /** 等待截止时间，Unix epoch 秒；桌面渲染时换算为毫秒。 */
   deadline?: number;
+  /** false 表示当前通道不支持在线裁决；缺省或 true 表示可通过审批回路在线裁决。 */
+  onlineDecision?: boolean;
 }
 
 export interface ThreadStartParams {
@@ -740,6 +742,8 @@ export interface ApprovalRequestedParams {
   /** 出站操作必须显式批准；只读操作可为 false。 */
   consequential: boolean;
   deadline?: number;
+  /** false 表示该事件只能由 `approval/respond` RPC 或其他路径裁决；缺省/true 可在线裁决。 */
+  onlineDecision?: boolean;
 }
 
 export interface ApprovalRespondParams {

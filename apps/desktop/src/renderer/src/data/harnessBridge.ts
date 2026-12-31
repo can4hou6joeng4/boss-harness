@@ -737,6 +737,7 @@ export function toApproval(state: ApprovalState): NonNullable<MessageItem["appro
     description: itemText(value.description) ?? "",
     params: plainRecord(value.params) ?? {},
     consequential: approvalConsequential(value.consequential),
+    ...(value.onlineDecision === false ? { onlineDecision: false } : {}),
     ...(decision !== undefined ? { decision } : {}),
     ...(deadline !== undefined ? { deadline } : {}),
   };

@@ -3,13 +3,14 @@
 
 `BoundedProcessOutput` 用三个 daemon 线程读取 stdout / stderr 并向 stdin 写入：
 POSIX 真实管道切换为非阻塞并按不受 `FD_SETSIZE` 限制的 `select.poll` 轮询，所有
-线程共享同一条单调截止时间；内存流与非 POSIX 回退阻塞访问，`abort()` 只能要求
-POSIX 管道线程停止，不能保证非 POSIX 阻塞线程及时退出；真实管道溢出后继续排空到
-EOF 且不再保存字节。任一操作抛异常设置 `failed`，全部线程结束后设置 `done`；
-`join` 只做共享截止时间内的有界等待，`settled` 区分正常收尾与 `abort()` 放弃等待
-管道 EOF，`alive` 报告是否仍有已启动且存活的线程，`close_unstarted` 只关闭尚未
-启动线程对应的管道。本脚本用本地 Python 子进程、真实管道与自定义流做行为对照，
-不访问网络、模型或招聘平台。
+线程共享同一条单调截止时间；内存流与非 POSIX 回退阻塞访问并检查 `_stop`，无
+`read1` 时显式回退 `stream.read(CHUNK_BYTES)`，但阻塞中的非 POSIX 读取仍无法被
+`abort()` 打断，只能依赖管道关闭或上层不等待；POSIX 写入循环与溢出排空各有独立
+放弃期限，到期置 `_stop`、关闭 stdin 并标记 abandoned。任一操作抛异常设置
+`failed`，全部线程结束后设置 `done`；`join` 只做共享截止时间内的有界等待，返回
+非 settled 时自行置 `_stop`，`settled` 区分正常收尾与放弃等待，`alive` 报告是否
+仍有已启动且存活的线程，`close_unstarted` 只关闭尚未启动线程对应的管道。本脚本
+用本地 Python 子进程、真实管道与自定义流做行为对照，不访问网络、模型或招聘平台。
 """
 
 from __future__ import annotations
@@ -31,20 +32,35 @@ from boss_harness.process_io import BoundedProcessOutput  # noqa: E402
 READ_ORDER = (
     "descriptor = self._descriptor(stream)",
     "if descriptor is None:",
-    "while not self.overflow.is_set():",
-    "chunk = stream.read1(self.CHUNK_BYTES)",
+    'reader = getattr(stream, "read1", None)',
+    "if not callable(reader):",
+    "reader = stream.read",
+    "while not self._stop.is_set() and not self.overflow.is_set():",
+    "chunk = reader(self.CHUNK_BYTES)",
     "if not chunk:",
+    "if self._stop.is_set():",
+    "self._abandoned = True",
     "if not self._record(chunk, destination):",
+    "if self._stop.is_set():",
+    "self._abandoned = True",
     "os.set_blocking(descriptor, False)",
     "poller = select.poll()",
     "poller.register(descriptor, select.POLLIN)",
+    "drain_deadline: float | None = None",
     "while not self._stop.is_set():",
-    "poller.poll(int(self.POLL_SECONDS * 1000))",
+    "if self.overflow.is_set() and drain_deadline is None:",
+    "drain_deadline = time.monotonic() + self.TEARDOWN_TIMEOUT_SECONDS",
+    "remaining = drain_deadline - time.monotonic()",
+    "if remaining <= 0:",
+    "self._abandoned = True",
+    "self._stop.set()",
+    "poller.poll(max(1, int(timeout * 1000)))",
     "chunk = os.read(descriptor, self.CHUNK_BYTES)",
     "except BlockingIOError:",
     "if not chunk:",
     "if self.overflow.is_set():",
     "if not self._record(chunk, destination):",
+    "self._abandoned = True",
     "stream.close()",
 )
 
@@ -79,11 +95,21 @@ WRITE_ORDER = (
     "os.set_blocking(descriptor, False)",
     "poller = select.poll()",
     "poller.register(descriptor, select.POLLOUT)",
+    "write_deadline = time.monotonic() + self.TEARDOWN_TIMEOUT_SECONDS",
     "while offset < len(payload) and not self._stop.is_set():",
-    "poller.poll(int(self.POLL_SECONDS * 1000))",
+    "remaining = write_deadline - time.monotonic()",
+    "if remaining <= 0:",
+    "self._stop.set()",
+    "self._abandoned = True",
+    "break",
+    "timeout = min(self.POLL_SECONDS, remaining)",
+    "poller.poll(max(1, int(timeout * 1000)))",
     "written = os.write(descriptor, payload[offset:offset + self.CHUNK_BYTES])",
     "except BlockingIOError:",
     "offset += written",
+    "if offset < len(payload):",
+    "self._stop.set()",
+    "self._abandoned = True",
     "stream.flush()",
     "except BrokenPipeError:",
     "stream.close()",
@@ -103,7 +129,10 @@ JOIN_ORDER = (
     "for thread in self._threads:",
     "if thread.ident is not None:",
     "thread.join(max(0.0, deadline - time.monotonic()))",
-    "return not self.alive()",
+    "stopped = not self.alive()",
+    "if not stopped or not self.settled():",
+    "self._stop.set()",
+    "return stopped",
 )
 
 SETTLED_ORDER = (
@@ -230,6 +259,28 @@ class _FakeProcess:
         self.stdout = stdout
         self.stderr = stderr
         self.stdin = stdin
+
+
+class _ReadOnly:
+    """只实现 read(size)、故意没有 read1 的阻塞流，验证非 POSIX 显式回退。"""
+
+    def __init__(self, payload: bytes = b"", *, chunk: int | None = None) -> None:
+        self.payload = payload
+        self.chunk = chunk
+        self.sizes: list[int] = []
+        self.closed = False
+        self.on_read = None
+
+    def read(self, size: int) -> bytes:
+        self.sizes.append(size)
+        if self.on_read is not None:
+            self.on_read()
+        take = size if self.chunk is None else min(size, self.chunk)
+        data, self.payload = self.payload[:take], self.payload[take:]
+        return data
+
+    def close(self) -> None:
+        self.closed = True
 
 
 def _high_fd_checks() -> int:
@@ -364,6 +415,7 @@ def check_process_io() -> int:
     checked += _ordered((
         "CHUNK_BYTES = 64 * 1024",
         "POLL_SECONDS = 0.05",
+        "TEARDOWN_TIMEOUT_SECONDS = 1.0",
     ), source, "CHUNK_BYTES")
     checked += _ordered((
         "self._remaining = 2 + (stdin is not None)",
@@ -377,6 +429,9 @@ def check_process_io() -> int:
     ), init, "__init__")
     if BoundedProcessOutput.CHUNK_BYTES != 64 * 1024:
         raise ValueError(f"{MODULE} 的分块上限必须是 64 KiB")
+    checked += 1
+    if BoundedProcessOutput.TEARDOWN_TIMEOUT_SECONDS != 1.0:
+        raise ValueError(f"{MODULE} 的收尾放弃期限必须是 1.0 秒")
     checked += 1
     # 行为：两条读取流聚合到各自缓冲，全部结束后 done 置位。
     stdout, stderr = _Recorder(b"out"), _Recorder(b"err")
@@ -439,6 +494,7 @@ def check_process_io() -> int:
     guard.start()
     checked += _expect(guard.join(0.05), False, "有界等待")
     checked += _expect(guard.alive(), True, "超时仍存活")
+    checked += _expect(guard._stop.is_set(), True, "超时置停止位")
     blocking.gate.set()
     checked += _expect(guard.join(5), True, "释放后收尾")
     checked += _expect((guard.alive(), guard.done.is_set(), blocking.closed),
@@ -501,6 +557,82 @@ def check_process_io() -> int:
                     os.close(descriptor)
                 except OSError:
                     pass
+    # 行为：非 POSIX 回退对无 read1 的流显式调用 read(CHUNK_BYTES)，并保留聚合。
+    reader = _ReadOnly(b"hello", chunk=2)
+    guard = BoundedProcessOutput(_FakeProcess(reader, _Recorder()), None, 1024)
+    guard.start()
+    joined = guard.join(2)
+    checked += _expect((bytes(guard.stdout), joined, guard.failed, reader.closed,
+                        guard._abandoned, guard.settled()),
+                       (b"hello", True, False, True, False, True), "无 read1 回退聚合")
+    checked += _expect(reader.sizes, [BoundedProcessOutput.CHUNK_BYTES] * 4, "回退读取大小")
+    # 行为：非 POSIX 回退循环响应 abort()/_stop，不继续读取并标记 abandoned。
+    reader = _ReadOnly(b"abcdef")
+    guard = BoundedProcessOutput(_FakeProcess(reader, _Recorder()), None, 1024)
+    reader.on_read = guard.abort
+    guard.start()
+    joined = guard.join(2)
+    checked += _expect((joined, len(reader.sizes), bytes(guard.stdout), guard.failed,
+                        guard._abandoned, guard.settled(), reader.closed),
+                       (True, 1, b"", False, True, False, True), "回退中止")
+    # 行为：POSIX 管道长期写满时，写入线程在独立期限后放弃并关闭 stdin。
+    if os.name == "posix":
+        stdin_read, stdin_write = os.pipe()
+        stdin_stream = None
+        guard = None
+        try:
+            stdin_stream = os.fdopen(stdin_write, "wb", buffering=0)
+            guard = BoundedProcessOutput(
+                _FakeProcess(_Recorder(), _Recorder(), stdin_stream),
+                "x" * (4 * 1024 * 1024),
+                1024,
+            )
+            started = time.monotonic()
+            guard.start()
+            joined = guard.join(2.5)
+            elapsed = time.monotonic() - started
+            checked += _expect((joined, elapsed >= 0.5, elapsed < 2.4,
+                                guard._abandoned, guard.settled(), guard.failed,
+                                guard.done.is_set()),
+                               (True, True, True, True, False, False, True),
+                               "写入期限放弃")
+            leaked = [thread.name for thread in threading.enumerate()
+                      if thread.name.startswith("boss-cli-") and thread.is_alive()]
+            checked += _expect(leaked, [], "写入期限无线程泄漏")
+        finally:
+            if guard is not None and guard.alive():
+                guard.abort()
+                guard.join(2)
+            if stdin_stream is not None and not stdin_stream.closed:
+                stdin_stream.close()
+            os.close(stdin_read)
+    # 行为：POSIX 溢出后持续排空也受独立期限约束，到期标记 abandoned 退出。
+    if os.name == "posix":
+        stdout_read, stdout_write = os.pipe()
+        stdout_stream = None
+        guard = None
+        try:
+            stdout_stream = os.fdopen(stdout_read, "rb", buffering=0)
+            os.write(stdout_write, b"123456789")
+            guard = BoundedProcessOutput(
+                _FakeProcess(stdout_stream, _Recorder()), None, 4
+            )
+            started = time.monotonic()
+            guard.start()
+            joined = guard.join(2.5)
+            elapsed = time.monotonic() - started
+            checked += _expect((joined, elapsed >= 0.5, elapsed < 2.4,
+                                guard.overflow.is_set(), guard._abandoned,
+                                guard.settled(), guard.failed, bytes(guard.stdout)),
+                               (True, True, True, True, True, False, False, b""),
+                               "溢出排空期限")
+        finally:
+            if guard is not None and guard.alive():
+                guard.abort()
+                guard.join(2)
+            if stdout_stream is not None and not stdout_stream.closed:
+                stdout_stream.close()
+            os.close(stdout_write)
     # 行为：close_unstarted 只关闭未启动线程对应的管道。
     stdout, stderr, writer = _Recorder(), _Recorder(), _Writer()
     guard = BoundedProcessOutput(_FakeProcess(stdout, stderr, writer), "x", 1024)

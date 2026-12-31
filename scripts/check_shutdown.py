@@ -98,9 +98,10 @@ START_FRAGMENTS = (
     "with self._lock:",
     "if self._started:",
     "self._started = True",
+    "worker = None",
     "worker = threading.Thread(target=self._run, daemon=True, name=self.name)",
     "worker.start()",
-    'if "worker" not in locals() or worker.ident is None:',
+    "if worker is None or worker.ident is None:",
     "self.worker = None",
     "if failed:",
     # 启动失败只退休记账，绝不回退为无界的同步 abort 钩子。
@@ -1272,14 +1273,17 @@ def check_shutdown() -> int:
         (
             "if self._started:",
             "self._started = True",
+            "worker = None",
             "worker.start()",
-            'if "worker" not in locals() or worker.ident is None:',
+            "if worker is None or worker.ident is None:",
             "self.worker = None",
             "# on_done only retires bookkeeping and can safely run here.\n            self._finish()",
         ),
         module,
         MODULE,
     )
+    if "locals()" in module:
+        raise ValueError(f"{MODULE} 不得用 locals() 判断启动状态")
     # 中止线程先跑 callback，再回退 request_abort，最后必须走 finally 收尾。
     checked += _ordered(
         (

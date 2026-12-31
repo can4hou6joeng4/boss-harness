@@ -32,7 +32,10 @@ EVENT_FRAGMENTS = (
     'case "queued": return "排队中";',
     'case "not_approved": return "未获批准";',
     'default: return "执行中";',
+    "onlineDecision?: boolean;",
+    "...(params.onlineDecision === false ? { onlineDecision: false } : {}),",
     'if (event.method !== "approval/requested" || !remembered) return null;',
+    "if (params.onlineDecision === false) return null;",
     "if (approvalConsequential(params.consequential)) return null;",
     "return approvalId && toolName && remembered.has(toolName) ? { approvalId, toolName } : null;",
 )

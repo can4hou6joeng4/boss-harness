@@ -22,9 +22,11 @@ DOCS = "docs/TECHNICAL_REFERENCE.md"
 APPROVAL_FRAGMENTS = (
     'export function approvalUnconfirmedNotice(reason?: string, action: "审批" | "自动批准" = "审批"): string {',
     "return `${action}结果尚未确认${reason ? `（${reason}）` : \"\"}；请先核对审批与工具结果，不要直接重复提交。`;",
-    'export type ApprovalBlockReason = "archived" | "submitted" | "selfPending" | "otherPending" | "missingId";',
+    'export type ApprovalBlockReason = "archived" | "offline" | "submitted" | "selfPending" | "otherPending" | "missingId";',
+    "onlineDecision?: boolean;",
     "export function approvalBlockReason(",
     'if (archived) return "archived";',
+    'if (input.onlineDecision === false) return "offline";',
     'if (!input.simulateLocal && !input.approvalId) return "missingId";',
     'if (submitted) return "submitted";',
     "if (pendingMessageId === null) return null;",
@@ -83,6 +85,9 @@ const results = {
     approvalBlockReason("m1", false, "m1", false, real),
     approvalBlockReason("m1", false, "m2", false, real),
     approvalBlockReason("m1", false, null, false, real),
+    approvalBlockReason("m1", false, null, false, { approvalId: "a1", simulateLocal: false, onlineDecision: false }),
+    approvalBlockReason("m1", true, "m1", false, { approvalId: "a1", simulateLocal: false, onlineDecision: false }),
+    approvalBlockReason("m1", false, null, true, { approvalId: "a1", simulateLocal: false, onlineDecision: false }),
   ],
   rejection: CODES.map(code => approvalRejectionNotice(code, "r")),
   rejectionBare: [
@@ -113,6 +118,7 @@ EXPECTED_UNCONFIRMED = (
 EXPECTED_BLOCK = (
     "archived", "missingId", "missingId", None, "missingId",
     "submitted", "submitted", "selfPending", "otherPending", None,
+    "offline", "offline", "archived",
 )
 EXPECTED_REJECTION = (
     "审批仍由活动回合持有：r；请先停止回合或等待它结束后再处理，不要反复提交。",
@@ -214,8 +220,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_approval_failure.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_approval_failure.py")
-    if "共 34 项结构、48 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_approval_failure.py 检查 34 项结构、48 项行为")
+    if "共 36 项结构、51 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_approval_failure.py 检查 36 项结构、51 项行为")
     return 2
 
 
