@@ -157,7 +157,7 @@ export function App(): JSX.Element {
   } | null>(null);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   // 内核只返回有界投影；保留总数 / 截断标记，避免界面上无痕丢掉未载入的队列记录。
-  const [queueMeta, setQueueMeta] = useState<Pick<QueuePage, "totalItems" | "activeItems" | "truncated">>({});
+  const [queueMeta, setQueueMeta] = useState<Pick<QueuePage, "totalItems" | "activeItems" | "truncated" | "skippedItems">>({});
   // 侧栏徽标来自会话列表投影，不会随 queue/updated 自动更新：用同一次队列投影同步该会话。
   // 与面板分开，事件来自非当前会话时也能更新对应行的徽标。
   const applyQueueBadge = useCallback((page: QueuePage, threadId: string) => {
@@ -181,7 +181,7 @@ export function App(): JSX.Element {
     }
     if (!threadId || activeRef.current?.id === threadId) {
       setQueueItems(page.items);
-      setQueueMeta({ totalItems: page.totalItems, activeItems: page.activeItems, truncated: page.truncated });
+      setQueueMeta({ totalItems: page.totalItems, activeItems: page.activeItems, truncated: page.truncated, skippedItems: page.skippedItems });
       // 已投递且非去重回执的后续回合带 turnId 与实际技能；运行中的用户消息据此立即显示标签，
       // 不必等到回合结束后的恢复。去重关联的是已有请求，本次参数未必等于该回合实际注入的技能。
       const delivered = deliveredTurnSkills(page.items);
@@ -600,6 +600,7 @@ export function App(): JSX.Element {
             totalItems: page.totalItems,
             activeItems: page.activeItems,
             truncated: page.truncated,
+            skippedItems: page.skippedItems,
           });
         }
       }
@@ -798,7 +799,7 @@ export function App(): JSX.Element {
     // 队列投影与消息一样按会话保留：切到已有缓存的会话时立刻呈现，不闪烁清空；resume 失败时也不会丢失已排队任务。
     const cachedQueue = queueCache.current.get(session.id);
     setQueueItems(cachedQueue?.items ?? []);
-    setQueueMeta(cachedQueue ? { totalItems: cachedQueue.totalItems, activeItems: cachedQueue.activeItems, truncated: cachedQueue.truncated } : {});
+    setQueueMeta(cachedQueue ? { totalItems: cachedQueue.totalItems, activeItems: cachedQueue.activeItems, truncated: cachedQueue.truncated, skippedItems: cachedQueue.skippedItems } : {});
     // 技能映射属于当前会话：回合 id 不保证跨会话唯一，旧映射不能留给新会话命中。
     setTurnSkillIds({});
     void readContinuationCheck(session);
@@ -1572,7 +1573,7 @@ export function App(): JSX.Element {
   return <>
     <AppShell loginEntryRef={loginEntryRef} isDark={isDark} theme={theme} themeSaveFailed={themeSaveFailed} onToggleTheme={() => setTheme(isDark ? "light" : "dark")} onThemeChange={setTheme} isSidebarOpen={isSidebarOpen} isNarrowViewport={isNarrowViewport} onToggleSidebar={() => setIsSidebarOpen(previous => !previous)}
       folders={folders} activeSession={activeSession} isHomeView={isHomeView} messages={messages} turnSkillIds={turnSkillIds} currentMode={currentMode} onModeChange={setCurrentMode} completedUnread={completedUnread} loadingHistory={activeSession !== null && loadingHistory === activeSession.id}
-      onSelectSession={handleSelectSession} onNewTask={handleNewTask} onDeleteSession={handleDeleteSession} onArchiveSession={handleArchiveSession} onRenameSession={window.boss ? handleRenameSession : undefined} onSendMessage={handleSendMessage} onQueueMessage={handleQueueMessage} onCheckQueueSubmission={handleCheckQueueSubmission} queueItems={queueItems} queueTotalItems={queueMeta.totalItems} queueActiveItems={queueMeta.activeItems} queueTruncated={queueMeta.truncated} onRemoveQueueItem={handleRemoveQueueItem} onRetryQueueItem={handleRetryQueueItem} onReadQueueItem={handleReadQueueItem} onUpdateQueueItem={capabilities?.queueUpdate === true ? handleUpdateQueueItem : undefined} onSteerQueueItem={capabilities?.queueSteer === true ? handleSteerQueueItem : undefined} steerAvailable={Boolean(activeSession && runningThreadIds.has(activeSession.id))} onRefreshQueue={handleRefreshQueue} autoCompactionConfig={capabilities?.autoCompactionConfig === true} simulateLocal={preview} harnessUp={harnessUp} sessionsLoaded={sessionsLoaded}
+      onSelectSession={handleSelectSession} onNewTask={handleNewTask} onDeleteSession={handleDeleteSession} onArchiveSession={handleArchiveSession} onRenameSession={window.boss ? handleRenameSession : undefined} onSendMessage={handleSendMessage} onQueueMessage={handleQueueMessage} onCheckQueueSubmission={handleCheckQueueSubmission} queueItems={queueItems} queueTotalItems={queueMeta.totalItems} queueActiveItems={queueMeta.activeItems} queueTruncated={queueMeta.truncated} queueSkippedItems={queueMeta.skippedItems} onRemoveQueueItem={handleRemoveQueueItem} onRetryQueueItem={handleRetryQueueItem} onReadQueueItem={handleReadQueueItem} onUpdateQueueItem={capabilities?.queueUpdate === true ? handleUpdateQueueItem : undefined} onSteerQueueItem={capabilities?.queueSteer === true ? handleSteerQueueItem : undefined} steerAvailable={Boolean(activeSession && runningThreadIds.has(activeSession.id))} onRefreshQueue={handleRefreshQueue} autoCompactionConfig={capabilities?.autoCompactionConfig === true} simulateLocal={preview} harnessUp={harnessUp} sessionsLoaded={sessionsLoaded}
       onCreateConnectionSession={createConnectionSession}
       sessionReasoning={contextThreadId ? sessionReasoning : undefined}
       running={Boolean(activeSession && runningThreadIds.has(activeSession.id))} runningThreadCount={runningThreadIds.size} stopping={Boolean(activeSession && stoppingThreadIds.has(activeSession.id))} taskBlocked={startingSession || branchSummaryRunning}

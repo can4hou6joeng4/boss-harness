@@ -51,9 +51,14 @@ BOSS_HARNESS_DIR="$trial_dir/state" .venv/bin/boss-harness --check --provider no
 | `BOSS_CLI_UNAVAILABLE` | 未找到招聘 CLI 的警告，不影响验证桌面连接。准备使用招聘工具时再按[上游 CLI 设置](docs/USER_GUIDE.md#上游-cli-设置)安装并核对路径。 |
 | `BOSS_CLI_DATA_DIR_IN_REPO` | 让用户把 `BOSS_CLI_DATA_DIR` 移到仓库外；登录态与平台缓存不应进入可能被提交的目录。这是警告，不阻止启动。 |
 | `BOSS_CLI_DATA_DIR_OVERLAP` | 让用户为业务 CLI 数据目录与内核状态目录选择互不包含的两个目录。这是警告，不阻止启动。 |
-| `STATE_DIRECTORY_*` | 按报告建议选择当前用户拥有的独立目录，不要放宽权限。 |
+| `STATE_DIRECTORY_*` | 按报告建议选择当前用户拥有的独立目录，不要放宽权限；若提示目录被其他内核占用，先关闭占用实例。 |
 | `STATE_DIRECTORY_IN_REPO` | 让用户把状态目录移到仓库外；会话记录与附件不应进入可能被提交的目录。这是警告，不阻止启动。 |
 | `STATE_DIRECTORY_LOW_SPACE` | 提醒用户释放磁盘空间；这是警告，不阻止启动。 |
+| `STATE_DIRECTORY_OWNED` | 先关闭占用该状态目录的其他内核或桌面实例，再重新连接。 |
+| `STATE_REPAIR_INTERRUPTED` | 按报告提示核对 `repairs/` 下的修复清单，完成残留恢复后再重新连接。 |
+| `MODEL_RUNTIME_DEPENDENCY_MISSING` | 按安装步骤安装内核运行依赖，再重新运行自检。 |
+| `PYTHON_VERSION_LOW` | 改用 Python 3.11+，或显式配置 OpenAI 端点、模型与凭据后使用该线路。 |
+| `PYTHON_VERSION_VALID` | Python 版本满足 Codex 配置解析要求，可继续本地验证。 |
 
 完整检查码与处理建议见[本地配置自检](docs/USER_GUIDE.md#本地配置自检)。
 

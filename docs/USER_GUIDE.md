@@ -39,7 +39,7 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1710` / Python `0.2.0rc1710` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1711` / Python `0.2.0rc1711` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
@@ -106,11 +106,12 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 
 | 检查项 | 固定检查码 | 检查范围与限制 |
 | --- | --- | --- |
-| 模型配置 | `MODEL_CONFIG_VALID` / `MODEL_DISABLED` / `MODEL_NOT_CONFIGURED` / `MODEL_CONFIG_INVALID` / `MODEL_CONFIG_INCOMPLETE` / `MODEL_SDK_UNAVAILABLE` / `MODEL_ENDPOINT_INSECURE` / `MODEL_EFFORT_UNSUPPORTED` / `MODEL_THINKING_IGNORED`，以及下表的具体错误码 | 只复用本地解析，不构造 SDK 或发起请求；缺少必需配置、文件损坏、非正输出上限或默认线路缺少模型 SDK 记为错误，显式 `none` 与自动回退分别记为禁用模型、未配置模型警告。端点含 userinfo、查询参数、片段或其他不合法结构时以 `MODEL_ENDPOINT_INVALID` 失败，只给固定说明，不输出原值。显式 `http://` 且非本机回环的模型端点记为警告，说明凭据可能明文传输，不输出端点；显式推理强度不在内核支持的七档内、或与 `BOSS_HARNESS_MODEL_LIMITS` 为该模型声明的非空 `reasoningEfforts` 不符，或 Anthropic 线路的思考模式取值会被忽略时同样记为警告，不输出原值或声明内容。缺失 SDK 的检查只发现包，不导入或核对版本。禁用模型的处理建议是改用具体 provider 重新启动；自动回退只影响默认线路，不阻止其他已配置线路在会话内选用。 |
+| 模型配置 | `MODEL_CONFIG_VALID` / `MODEL_DISABLED` / `MODEL_NOT_CONFIGURED` / `MODEL_CONFIG_INVALID` / `MODEL_CONFIG_INCOMPLETE` / `MODEL_SDK_UNAVAILABLE` / `MODEL_RUNTIME_DEPENDENCY_MISSING` / `MODEL_ENDPOINT_INSECURE` / `MODEL_EFFORT_UNSUPPORTED` / `MODEL_THINKING_IGNORED`，以及下表的具体错误码 | 只复用本地解析，不构造 SDK 或发起请求；缺少必需配置、文件损坏、非正输出上限或默认线路缺少模型 SDK 记为错误，显式 `none` 与自动回退分别记为禁用模型、未配置模型警告。端点含 userinfo、查询参数、片段或其他不合法结构时以 `MODEL_ENDPOINT_INVALID` 失败，只给固定说明，不输出原值。显式 `http://` 且非本机回环的模型端点记为警告，说明凭据可能明文传输，不输出端点；显式推理强度不在内核支持的七档内、或与 `BOSS_HARNESS_MODEL_LIMITS` 为该模型声明的非空 `reasoningEfforts` 不符，或 Anthropic 线路的思考模式取值会被忽略时同样记为警告，不输出原值或声明内容。缺失 SDK 的检查只发现包，不导入或核对版本。禁用模型的处理建议是改用具体 provider 重新启动；自动回退只影响默认线路，不阻止其他已配置线路在会话内选用。 |
 | 业务 CLI | `BOSS_CLI_FOUND` / `BOSS_CLI_UNAVAILABLE` / `BOSS_CLI_BIN_IGNORED` / `BOSS_CLI_DATA_DIR_OVERLAP` / `BOSS_CLI_DATA_DIR_IN_REPO` | 只发现可执行文件，不执行 `boss schema`、版本查询、登录或任何工具；未发现可执行文件记为警告，文件存在不证明 CLI 能正常运行。`BOSS_CLI_BIN` 显式设置但不可执行、回退到其他来源时也记为警告，只说明改用其他来源，不输出实际路径。设置了 `BOSS_CLI_DATA_DIR` 且与内核状态目录解析后相同或互相包含时同样记为警告，只读核对路径、不创建目录；两者应分别配置。数据目录解析后等于或位于当前 git 工作区内时也记为警告，建议移到仓库外，避免登录态与平台缓存被提交；以 `~` 开头的值不展开、不参与该判断。 |
 | 浏览器来源 | `BROWSER_SOURCE_VALID` / `BROWSER_SOURCE_INVALID` | 只校验 `BOSS_HARNESS_BROWSER_SOURCE` 的取值，不读取浏览器或 Cookie，也不验证上游是否支持该选项。 |
 | 状态目录 | `STATE_DIRECTORY_VALID` / `STATE_DIRECTORY_IN_REPO` / `STATE_DIRECTORY_TILDE` / `STATE_DIRECTORY_LOW_SPACE` / `LEGACY_STATE_ENV_PRESENT` 及下文的目录错误码 | 只读核对实际状态路径的目录类型、所有权、父目录与 ACL 安全规则，以及基本访问条件；缺失路径只核对已有父目录，不创建或试写。实际使用的状态路径以 `~` 开头时（来自 `--state-dir` 或环境变量）记为警告，说明不会展开并建议改用绝对路径；旧变量 `BOSS_CLI_HARNESS_DIR` 显式非空时，在路径条件通过的前提下记为警告并建议迁移。路径与旧变量检查都通过后，还会读取状态目录或最近存在祖先所在文件系统的剩余空间，低于 512 MiB 时记为警告并建议释放空间，不输出本机路径或确切字节，也不阻止启动。 |
 | 运行参数 | `RUNTIME_OPTIONS_VALID` / `APPROVAL_TIMEOUT_DEFAULTED` / `RETRY_CONFIG_DEFAULTED` 及下文的运行参数错误码 | 复用正常启动的解析，校验转向模式、模型请求上限、附件存储上限、模型容量与自动压缩环境变量的格式和取值；审批期限显式无效、模型重试配置显式无效或越界时记为警告并说明实际处理方式，不读取状态目录中的持久设置。 |
+| Python 版本 | `PYTHON_VERSION_LOW` / `PYTHON_VERSION_VALID` | 检查运行自检的 Python 是否满足 Codex 配置解析要求；低于 3.11 时给出警告，满足 3.11+ 时通过，不核对虚拟环境或已安装依赖版本。 |
 
 运行参数检查覆盖取值无效时会让内核启动失败的环境变量，按启动时的读取顺序报告遇到的第一个错误，修复后应再次运行：
 
@@ -149,6 +150,8 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 
 一次自检只报告解析时遇到的第一个模型配置错误，修复后应再次运行；业务 CLI、浏览器来源与状态目录仍独立检查。配置来源与覆盖顺序不变：完整显式模型、端点和凭据会跳过 Codex 文件；需要补全时，损坏或不可读的已有文件以及可用 profile 中不支持的 `wire_api` 会明确失败，文件缺失则继续核对必需字段。正常启动对已登记的模型配置错误在 stderr 输出同一固定码与静态说明，退出码为 `2`。供应商拼写、端点结构、输出上限、请求期限、服务端回退开关、提示缓存开关、保留时长与缓存键开关错误使用上表的专用码；其余未细分的错误继续返回 `MODEL_CONFIG_INVALID`；Anthropic 缺少必需字段仍为 `MODEL_CONFIG_INCOMPLETE`，提示只列该线路的模型 id 与 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`，OpenAI 线路才提及端点与有效 Codex profile。报告结构与 `schemaVersion: 1` 不变，按检查码处理的调用方应保留未知码的通用错误展示。
 
+检查只读探测占用锁并扫描修复残留，不打开索引或会话、不尝试真实写入。无法识别的坏记录不计入总数，界面会提示已跳过条数，不展示其内容。
+
 状态目录检查使用正常启动实际选择的路径：`--state-dir` 优先于 `BOSS_HARNESS_DIR`，其次为旧变量 `BOSS_CLI_HARNESS_DIR`；两个环境变量为空或只有空白时都视为未设置并继续回退，均未设置或均为空白时，新默认目录不存在而旧默认目录存在才沿用旧目录。相对路径按启动工作目录解析，内核不展开 `~`（未加引号时由 shell 展开后才传入），符号链接沿用正常启动的真实路径解析方式。本次检查使用的路径以字面 `~` 开头时，无论来自 `--state-dir` 还是环境变量，自检在路径条件通过的前提下报 `STATE_DIRECTORY_TILDE` 警告并建议改用绝对路径；此时正常启动会在工作目录下创建名为 `~` 的目录。显式 `--state-dir` 指向其他路径时不因残留环境变量报警。自检从状态目录自身向上查找 Git 仓库，解析后位于任一仓库内时报告 `STATE_DIRECTORY_IN_REPO` 警告并建议移到仓库外，工作目录在哪里不影响结论：会话记录、工具结果与附件不应进入可能被提交的目录。多个状态目录警告同时成立时只报一个，顺序为 `STATE_DIRECTORY_IN_REPO`、`STATE_DIRECTORY_TILDE`、`LEGACY_STATE_ENV_PRESENT`、`STATE_DIRECTORY_LOW_SPACE`；处理后重新运行可看到下一项。旧变量显式非空时，自检在路径条件通过的前提下报 `LEGACY_STATE_ENV_PRESENT` 警告；两者同时设置时以 `BOSS_HARNESS_DIR` 为准，路径条件失败时仍优先报告目录错误码。路径条件、`~` 提示与旧变量提示都通过后，自检还会读取状态目录或最近存在祖先所在文件系统的剩余空间；低于 512 MiB 时报 `STATE_DIRECTORY_LOW_SPACE` 警告，不输出本机路径或确切字节。无法读取文件系统信息时保持 `STATE_DIRECTORY_VALID`，不新增失败。
 
 | 目录错误码 | 含义与处理 |
@@ -158,6 +161,8 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 | `STATE_DIRECTORY_INVALID` | 路径或目录安全条件不符合内核规则，例如根目录、非当前用户拥有的目标目录、允许他人修改的目录或 ACL，以及路径无法解析（如符号链接环）；选择可信的独立目录，不要放宽权限。 |
 | `STATE_DIRECTORY_UNSUPPORTED` | 当前系统或解释器缺少内核私有状态机制要求的文件或 ACL 能力。 |
 | `STATE_DIRECTORY_UNAVAILABLE` | 其他文件系统错误导致无法完成核对；检查路径、文件系统与权限。 |
+| `STATE_DIRECTORY_OWNED` | 状态目录的占用锁已被其他内核持有；先确认没有并行运行的内核，再重试，不要删除或改写占用锁。 |
+| `STATE_REPAIR_INTERRUPTED` | 发现未完成的索引修复残留；根据报告中的固定提示核对 `repairs/` 清单后再启动，不会自动猜测或改写残留内容。 |
 
 已有目录沿用正常启动的安全规则，不要求统一改成某一权限值；自检也不会自动收紧权限。目录缺失时只核对已有父目录，后续目录由正常启动创建。路径无法解析（如符号链接环）同属无效路径：自检报 `STATE_DIRECTORY_INVALID`，正常启动与 `--repair-state` 都以固定中文说明和退出码 2 结束，不打印 Python 回溯或本机绝对路径。检查不获取占用锁、不打开索引或会话、不尝试真实写入；磁盘空间只按文件系统剩余空间做 512 MiB 阈值提示，不估算本次会话或附件的实际需求，通过也不证明路径没有被另一内核占用或索引与会话完整，实际启动仍是最终核对。
 

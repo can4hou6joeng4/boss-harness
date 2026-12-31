@@ -134,7 +134,8 @@ def queue_view_record(record: dict) -> dict:
 
 
 def project_queue(items: list[dict], *, total_items: int | None = None,
-                  active_items: int | None = None, counts: dict | None = None) -> dict:
+                  active_items: int | None = None, counts: dict | None = None,
+                  skipped_items: int = 0) -> dict:
     """Return the bounded list projection plus the durable totals.
 
     ``total_items`` / ``active_items`` / ``counts`` let callers that already counted
@@ -142,10 +143,12 @@ def project_queue(items: list[dict], *, total_items: int | None = None,
     a bounded subset of items is passed in; otherwise all three derive from ``items``.
     ``counts`` is the durable queued / delivering / paused classification, independent
     of the bounded item projection, so clients do not need to infer it from visible
-    items.
+    items. ``skipped_items`` adds already counted unreadable rows that never reached
+    ``items``; the response exposes only the integer count, never their contents.
     """
     ordered = [item for item in (queue_record(value) for value in items)
                if item is not None]
+    skipped = len(items) - len(ordered) + max(0, skipped_items)
     pending = [item for item in ordered if item.get("status") in _PENDING_QUEUE_STATUSES]
     paused = [item for item in ordered if item.get("status") == "paused"]
     terminal = [item for item in ordered if item.get("status") in TERMINAL_QUEUE_STATUSES]
@@ -184,4 +187,5 @@ def project_queue(items: list[dict], *, total_items: int | None = None,
         status_counts = {"queued": counts["queued"], "delivering": counts["delivering"],
                          "paused": counts["paused"]}
     return {"items": visible, "totalItems": total, "activeItems": active,
-            "truncated": len(visible) < total, "counts": status_counts}
+            "truncated": len(visible) < total, "counts": status_counts,
+            "skippedItems": skipped}

@@ -70,6 +70,16 @@ def repair_index(root: Path) -> dict:
     rebuilding = False
     try:
         ensure_private_directory(backup)
+        intent = backup / "intent.json"
+        intent_tmp = backup / ".intent.json.tmp"
+        descriptor = open_private_file(intent_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write((json.dumps(list(names), indent=2) + "\n").encode())
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(intent_tmp, intent)
+        # 先让待移动名单落盘，再开始移动；崩溃留下的 intent 由自检识别为中断修复。
+        _fsync_directory(backup)
         manifest = []
         for name in names:
             source = root / name
@@ -93,6 +103,9 @@ def repair_index(root: Path) -> dict:
             os.fsync(output.fileno())
         # 目录项要等目录 fsync 后才落盘：先备份目录（移入的文件与清单），再状态根目录
         # （库文件的移除）。顺序保证崩溃时最多留下重复副本，不会出现根目录已删而备份缺失。
+        _fsync_directory(backup)
+        # 清单落盘后才删除中断标记，再同步其移除；正常完成只保留 manifest.json。
+        intent.unlink()
         _fsync_directory(backup)
         _fsync_directory(root)
         rebuilding = True

@@ -5,8 +5,11 @@ replays an in-flight submission or an external effect with an unknown outcome.
 """
 from __future__ import annotations
 
+import logging
+import os
 import threading
 import time
+import traceback
 import uuid
 import re
 from typing import Any, Callable
@@ -34,6 +37,18 @@ PAUSE_REASON_TURN_NOT_COMPLETED = "TURN_NOT_COMPLETED"
 # 转向项已被领取（delivering）但提交未确认时逐项暂停；来源是提交失败而非回合未完成，
 # 界面据此单独解释并给出重新排队入口，避免与「回合未完成」混为一谈。
 PAUSE_REASON_STEERING_COMMIT_FAILED = "STEERING_COMMIT_FAILED"
+
+_LOG = logging.getLogger(__name__)
+_CAPACITY_FAILURE_LOG_LIMIT = 3
+
+
+def _exception_traceback_summary(exc: BaseException, *, limit: int = 4) -> str:
+    """只记录异常类型与尾部栈帧摘要，避免把队列正文等 payload 写入日志。"""
+    frames = traceback.extract_tb(exc.__traceback__)[-limit:]
+    if not frames:
+        return "无栈帧"
+    return " -> ".join(f"{os.path.basename(frame.filename)}:{frame.lineno} in {frame.name}"
+                       for frame in frames)
 
 
 class RuntimeManager:
@@ -75,6 +90,7 @@ class RuntimeManager:
         return self._capacity_worker_done.is_set()
 
     def _run_capacity_notifications(self) -> None:
+        failures = 0
         try:
             while True:
                 self._capacity_wake.wait()
@@ -86,10 +102,13 @@ class RuntimeManager:
                 try:
                     if callback is not None:
                         callback()
-                except Exception:
+                except Exception as exc:
                     # Durable queue state remains authoritative after a failed
                     # wake; later ownership changes or explicit input may retry.
-                    pass
+                    failures += 1
+                    if failures <= _CAPACITY_FAILURE_LOG_LIMIT:
+                        _LOG.warning("容量通知回调异常（%s；traceback=%s）", type(exc).__name__,
+                                     _exception_traceback_summary(exc))
         finally:
             self._capacity_worker_done.set()
             self._notify_idle()
@@ -235,8 +254,9 @@ class TurnQueue:
         # kind -> 暂停来源；None 表示调用方没有说明来源（启动失败、恢复等既有路径）。
         self._pending_pauses: dict[str, dict[str | None, str | None]] = {}
 
-    def list(self, thread_id: str) -> list[dict]:
+    def _list_projection(self, thread_id: str) -> tuple[list[dict], int]:
         states: dict[str, dict] = {}
+        skipped = 0
         for entry in self.sessions.read_entries(thread_id):
             if entry.get("type") != "queue":
                 continue
@@ -244,14 +264,19 @@ class TurnQueue:
             # 不能让一条坏记录在投影之前就打断整个队列读取。
             record = queue_record(entry.get("payload"))
             if record is None:
+                skipped += 1
                 continue
             states[record["id"]] = dict(record)
-        return list(states.values())
+        return list(states.values()), skipped
+
+    def list(self, thread_id: str) -> list[dict]:
+        return self._list_projection(thread_id)[0]
 
     def view(self, thread_id: str) -> dict:
         """Bounded read projection; full input stays available through get()."""
         with self.lock:
-            return project_queue(self.list(thread_id))
+            items, skipped = self._list_projection(thread_id)
+            return project_queue(items, skipped_items=skipped)
 
     def _save(self, thread_id: str, item: dict) -> dict:
         self.sessions.append(thread_id, Entry(type="queue", payload=item))
@@ -501,8 +526,8 @@ class TurnQueue:
                     # A damaged log cannot say which inputs were delivered; leave
                     # that thread untouched and keep recovering the other sessions.
                     continue
-                try:
-                    for item in items:
+                for item in items:
+                    try:
                         if item["status"] in {"queued", "delivering"}:
                             if item["kind"] == "steering":
                                 self.transition(thread_id, item["id"],
@@ -523,8 +548,10 @@ class TurnQueue:
                                 self._associate_request(thread_id, item["id"], identity)
                             else:
                                 self.transition(thread_id, item["id"], "paused")
-                except (OSError, ValueError):
-                    # 写回同样可能失败：合法的近上限记录在状态变长后超出单行上限，
-                    # 磁盘错误也走同一路径。恢复必须 best-effort——已写回的状态保留，
-                    # 该会话余下项目留待下次启动继续，其它会话照常恢复。
-                    continue
+                    except (OSError, ValueError) as exc:
+                        # 写回同样可能失败：合法的近上限记录在状态变长后超出单行上限，
+                        # 磁盘错误也走同一路径。恢复必须按项 best-effort——跳过当前项，
+                        # 继续处理同会话其余项目与其它会话；日志不含 payload 内容。
+                        _LOG.warning("队列启动恢复跳过失败项（queue_id=%s；kind=%s；%s）",
+                                     item.get("id"), item.get("kind"), type(exc).__name__)
+                        continue

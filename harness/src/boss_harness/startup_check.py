@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import errno
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 import importlib.util
 import ipaddress
 import os
@@ -116,6 +120,12 @@ def _model_check(load_config: Callable[[], ModelConfig], requested_provider: str
         config = load_config()
     except ModelConfigError as exc:
         return _check("model", "error", exc.code, exc.message, exc.hint)
+    except ImportError:
+        # 缺依赖与配置解析失败的处理方式不同；静态文案不回显模块名或异常原文。
+        return _check(
+            "model", "error", "MODEL_RUNTIME_DEPENDENCY_MISSING", "读取模型配置时缺少内核运行依赖。",
+            "按安装步骤安装内核依赖：uv pip install --python .venv/bin/python -e ./harness；安装后重新自检。",
+        )
     except Exception:
         # 配置异常可能带有文件名、环境值或原始 TOML，不输出异常文本。
         return _check(
@@ -298,6 +308,49 @@ def _free_space(path: Path) -> int | None:
         current = parent
 
 
+def _state_directory_owned(state_dir: Path) -> bool:
+    """只读探测已有占用锁是否被另一进程持有；不创建或修改锁文件。"""
+    if fcntl is None:
+        return False
+    lock = state_dir / ".owner.lock"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(lock, flags)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError as exc:
+            return exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN)
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(descriptor)
+
+
+def _repair_interrupted(state_dir: Path) -> bool:
+    """扫描 repairs/*：只有 intent 而缺 manifest 表示上次索引修复在移动途中中断。"""
+    repairs = state_dir / "repairs"
+    try:
+        with os.scandir(repairs) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    directory = Path(entry.path)
+                    if ((directory / "intent.json").exists()
+                            and not (directory / "manifest.json").exists()):
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
 def _state_check(state_dir: Path) -> dict[str, str]:
     try:
         # 与 StateDirectoryOwner 一样先按 cwd 解析；环境变量中的 ~ 不由内核展开。
@@ -326,6 +379,17 @@ def _state_check(state_dir: Path) -> dict[str, str]:
         return _check(
             "stateDirectory", "error", "STATE_DIRECTORY_INVALID", "状态路径或目录安全条件不符合内核要求。",
             "使用当前用户拥有的独立目录，避免根目录及允许他人修改的父目录或 ACL；不要放宽权限。",
+        )
+    if _state_directory_owned(state_dir.resolve()):
+        return _check(
+            "stateDirectory", "error", "STATE_DIRECTORY_OWNED", "状态目录正被另一内核进程占用。",
+            "关闭占用该状态目录的其他内核或桌面实例后重新连接；自检未修改锁文件或状态目录。",
+        )
+    if _repair_interrupted(state_dir.resolve()):
+        return _check(
+            "stateDirectory", "error", "STATE_REPAIR_INTERRUPTED",
+            "检测到中断的索引修复残留，备份目录缺少完成清单。",
+            "在状态目录的 repairs 目录中查找 intent.json，按待移动名单从对应备份目录人工恢复数据库文件后重新连接。",
         )
     # 会话、工具结果与附件不应位于可被提交的仓库；先于其他警告报告，路径不输出。
     # 从目标目录自身向上查找仓库：工作目录在哪里不影响结论，指向别的仓库同样能发现。
@@ -363,7 +427,7 @@ def _state_check(state_dir: Path) -> dict[str, str]:
         )
     return _check(
         "stateDirectory", "ok", "STATE_DIRECTORY_VALID", "状态目录路径与基本访问条件检查通过。",
-        "未创建目录、修改权限或试写文件；未核对占用锁、索引与会话完整性。",
+        "未创建目录、修改权限或试写文件；已只读探测占用锁与修复残留，未核对索引与会话完整性。",
     )
 
 
@@ -409,13 +473,26 @@ def _runtime_check() -> dict[str, str]:
     )
 
 
+def _python_check() -> dict[str, str]:
+    if sys.version_info[:2] < (3, 11):
+        return _check(
+            "python", "warning", "PYTHON_VERSION_LOW",
+            "当前 Python 版本低于 3.11，无法解析 Codex TOML 配置。",
+            "Codex 配置线路需要 Python 3.11+；改用 3.11+ 或显式配置 OpenAI 端点、模型与凭据后使用该线路。",
+        )
+    return _check(
+        "python", "ok", "PYTHON_VERSION_VALID", "Python 版本满足 Codex 配置解析要求。",
+        "未核对虚拟环境或已安装依赖版本；其余模型线路与内核功能仍由各自检查项核对。",
+    )
+
+
 def startup_report(
     load_config: Callable[[], ModelConfig], *, state_dir: Path, requested_provider: str = "",
     requested_model: str | None = None,
 ) -> dict[str, Any]:
     """汇总静态检查；检查结果与实际模型、CLI 和平台可用性分别核对。"""
     checks = [_model_check(load_config, requested_provider, requested_model), _cli_check(state_dir), _browser_check(),
-              _state_check(state_dir), _runtime_check()]
+              _state_check(state_dir), _runtime_check(), _python_check()]
     return {
         "schemaVersion": 1,
         "version": __version__,
@@ -435,6 +512,7 @@ _CHECK_TITLES = {
     "browserSource": "浏览器来源",
     "stateDirectory": "状态目录",
     "runtimeOptions": "运行参数",
+    "python": "Python 版本",
 }
 
 

@@ -297,7 +297,7 @@ def _read_checks() -> int:
         read = service.on_thread_read({"threadId": thread_id})
         checked += _expect_value(set(read), {"thread", "turns", "items", "eventCursor", "activeTurnId",
                                              "queue", "queueActiveItems", "queueCounts",
-                                             "queueTotalItems", "queueTruncated"}, "读取键")
+                                             "queueTotalItems", "queueTruncated", "queueSkippedItems"}, "读取键")
         checked += _expect_value(len(read["items"]), 3, "读取条目数量")
         checked += _expect_value(read["thread"]["id"], thread_id, "读取线程标识")
         excluded = service.on_thread_read({"threadId": thread_id, "excludeTurns": True})
@@ -305,8 +305,8 @@ def _read_checks() -> int:
         paged = service.on_thread_read({"threadId": thread_id, "snapshot": True})
         checked += _expect_value(set(paged), {"thread", "turns", "items", "itemCount", "snapshotId",
                                               "eventCursor", "activeTurnId", "queue", "queueActiveItems",
-                                              "queueCounts", "queueTotalItems", "queueTruncated"},
-                                 "快照键")
+                                              "queueCounts", "queueTotalItems", "queueTruncated",
+                                              "queueSkippedItems"}, "快照键")
         checked += _expect_value(re.fullmatch(r"[a-f0-9]{32}", paged["snapshotId"]) is not None, True,
                                  "快照标识")
         checked += _expect_value((paged["items"], paged["itemCount"]), ([], 3), "快照分页内容")

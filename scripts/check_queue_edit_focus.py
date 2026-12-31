@@ -252,7 +252,7 @@ def _check_structure() -> int:
     _reject(consume < transition, "编辑框关闭过渡必须先于焦点结算")
     count += 1
 
-    early_return = panel.index("if (!items.length && !editing && !removeTarget && !removeTargets) return null;")
+    early_return = panel.index("if (!items.length && skipped <= 0 && !editing && !removeTarget && !removeTargets) return null;")
     _reject(consume > early_return, "编辑焦点结算必须先于面板卸载早退，否则队列清空时不会执行")
     _reject(transition > early_return, "编辑框关闭过渡必须先于面板卸载早退")
     count += 2

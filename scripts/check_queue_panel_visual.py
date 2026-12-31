@@ -531,7 +531,7 @@ def focus_errors(
 
 
 def section_markup(component: str) -> str:
-    start_marker = '{items.length > 0 && <div data-queue-panel-surface="queue">\n    <section className="turn-queue" aria-label="任务队列">'
+    start_marker = '{(items.length > 0 || skipped > 0) && <div data-queue-panel-surface="queue">\n    <section className="turn-queue" aria-label="任务队列">'
     if component.count(start_marker) != 1:
         raise ValueError("QueuePanel section marker 不唯一")
     start = component.index(start_marker)
@@ -599,8 +599,9 @@ def main() -> int:
 
         behaviors = 0
         contracts = (
-            ("items.length > 0 && <div data-queue-panel-surface=\"queue\">" in section, "空列表不渲染队列区域"),
-            ("items.length && !editing && !removeTarget && !removeTargets" in component, "无队列早退契约"),
+            ("(items.length > 0 || skipped > 0) && <div data-queue-panel-surface=\"queue\">" in section, "空列表且无跳过时不渲染队列区域"),
+            ("!items.length && skipped <= 0 && !editing && !removeTarget && !removeTargets" in component, "无队列且无跳过早退契约"),
+            ("data-queue-skipped={skipped}" in section and "无法识别的记录" in section, "跳过计数提示契约"),
             ('role="status"' in section and "queueLiveStatus({ pending: pendingCount" in component, "live region 摘要"),
             ("data-queue-item-id" in section and "data-queue-remove" in section, "条目与撤回标识"),
             ("aria-expanded={showAll}" in section and "setShowAll(current => !current)" in component, "折叠展开行为"),

@@ -53,7 +53,7 @@ HELPER_FRAGMENTS = (
 
 PANEL_FRAGMENTS = (
     'import { queueLiveStatus } from "../data/queueLiveStatus";',
-    'const liveStatus = queueLiveStatus({ pending: pendingCount, visible: visibleItems.length, truncated: hiddenNote !== "" });',
+    'const liveStatus = queueLiveStatus({ pending: pendingCount, visible: visibleItems.length, truncated: hiddenNote !== "" || skipped > 0 });',
     '<section className="turn-queue" aria-label="任务队列">',
     '<span className="visually-hidden" role="status">{liveStatus}</span>',
     '<p className="turn-queue-stale" role="status">',

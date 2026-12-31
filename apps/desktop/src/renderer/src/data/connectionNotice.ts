@@ -42,7 +42,7 @@ export interface StartupCheckRow {
 
 const UNCONFIRMED = "结果未确认的对外操作请先核对平台状态。";
 const NOT_CONNECTED = "本地内核未连接，可重新连接后恢复会话。";
-const CHECK_TITLES = new Map([["model", "模型配置"], ["bossCli", "业务 CLI"], ["browserSource", "浏览器来源"], ["stateDirectory", "状态目录"], ["runtimeOptions", "运行参数"]]);
+const CHECK_TITLES = new Map([["model", "模型配置"], ["bossCli", "业务 CLI"], ["browserSource", "浏览器来源"], ["stateDirectory", "状态目录"], ["runtimeOptions", "运行参数"], ["python", "Python 版本"]]);
 const STATUS_LABELS: Record<StartupCheckEntry["status"], string> = { ok: "通过", warning: "警告", error: "错误" };
 const STATUS_ORDER: Record<StartupCheckEntry["status"], number> = { error: 0, warning: 1, ok: 2 };
 const UNAVAILABLE: Record<Extract<StartupDiagnosis, { kind: "unavailable" }>["reason"], string> = {

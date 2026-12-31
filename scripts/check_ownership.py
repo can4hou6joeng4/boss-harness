@@ -65,7 +65,7 @@ CLOSE_FRAGMENTS = (
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "`maintenance.py` 的索引修复必须先用 `lstat` 核对状态目录存在并在缺失时以固定说明拒绝，非空且不含任何状态标志（占用锁、`sessions`、`state.sqlite3`）的目录同样拒绝，再获取占用锁与创建备份目录"),
-    (USER_GUIDE, "检查不获取占用锁、不打开索引或会话、不尝试真实写入"),
+    (USER_GUIDE, "检查只读探测占用锁并扫描修复残留，不打开索引或会话、不尝试真实写入"),
 )
 
 

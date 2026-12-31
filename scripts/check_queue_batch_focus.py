@@ -269,7 +269,7 @@ def _check_structure() -> int:
     )
 
     effect = panel.index("useLayoutEffect(() => {\n    const mode = batchFocusPending.current;")
-    early_return = panel.index("if (!items.length && !editing && !removeTarget && !removeTargets) return null;")
+    early_return = panel.index("if (!items.length && skipped <= 0 && !editing && !removeTarget && !removeTargets) return null;")
     _reject(effect > early_return, "批量焦点 effect 必须先于面板卸载早退，否则列表清空时不会执行")
     count += 1
     return count

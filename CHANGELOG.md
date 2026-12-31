@@ -1,4 +1,7 @@
-## 0.2.0-rc.1710 - 2026-12-31
+## 0.2.0-rc.1711 - 2026-12-31
+
+- 加固持久化恢复与启动自检（[Issue #5064](https://github.com/can4hou6joeng4/boss-harness/issues/5064)、[Issue #5066](https://github.com/can4hou6joeng4/boss-harness/issues/5066)、[Issue #5067](https://github.com/can4hou6joeng4/boss-harness/issues/5067)、[Issue #5076](https://github.com/can4hou6joeng4/boss-harness/issues/5076)、[Issue #5080](https://github.com/can4hou6joeng4/boss-harness/issues/5080)）：索引修复在移动数据库文件前原子写入并同步 `intent.json` 待移动名单，成功写入 manifest 并同步后再删除 intent；自检只读扫描 `repairs/`，发现缺 manifest 的 intent 报 `STATE_REPAIR_INTERRUPTED` 并给出按名单人工恢复提示。自检改为只读 `flock` 探测 `.owner.lock`，被占用报 `STATE_DIRECTORY_OWNED` 且不创建或修改锁文件与目录；新增「Python 版本」检查项，低于 3.11 报 `PYTHON_VERSION_LOW`，否则 `PYTHON_VERSION_VALID`；`_model_check` 单独捕获 `ImportError` / `ModuleNotFoundError` 报 `MODEL_RUNTIME_DEPENDENCY_MISSING`。快照存储增加 `status` 冗余列与 `(status, ordinal)` 索引，队列读取使用 SQL 分类计数与有界窗口查询；恢复时逐项隔离写回失败并记录不含 payload 的警告；`project_queue` 及桌面队列面板透传并展示跳过条数。同步更新用户指南、技术参考、SETUP 与相关契约检查。候选号不代表已发布。
+
 
 - 补充 MCP 兼容的工具目录注解与确定性顺序（[Issue #5567](https://github.com/can4hou6joeng4/boss-harness/issues/5567)）：`ToolDefinition` / `ToolDescriptor` 支持可选 `title` 与四项布尔 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`），内核工具固定追加到工具列表末尾；注解只用于桌面展示提示，不改变工具允许清单、审批策略或只读边界。工具目录对标题、描述和注解做安全清洗与结构校验，保持旧内核可选字段兼容；新增 `check_tool_annotations.py` 并扩展工具目录契约，锁定全量 / 只读 / 模型工具顺序与 14+1 注解覆盖。验证：`python3 scripts/check_tool_catalog.py`、`python3 scripts/check_tool_annotations.py`、`npm run typecheck`、`npm run build` 与全量契约检查通过。候选号不代表已发布。
 

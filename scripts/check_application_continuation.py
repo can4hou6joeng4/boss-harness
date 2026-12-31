@@ -717,10 +717,10 @@ def _queue_checks() -> int:
             thread_id = service.on_thread_start({})["thread"]["id"]
             empty = service.on_queue_list({"threadId": thread_id})
             checked += _expect_value(set(empty), {"items", "totalItems", "activeItems", "truncated",
-                                                  "counts"}, "队列列表键")
+                                                  "counts", "skippedItems"}, "队列列表键")
             checked += _expect_value((empty["items"], empty["totalItems"], empty["activeItems"],
-                                      empty["truncated"], empty["counts"]),
-                                     ([], 0, 0, False, {"queued": 0, "delivering": 0, "paused": 0}),
+                                      empty["truncated"], empty["counts"], empty["skippedItems"]),
+                                     ([], 0, 0, False, {"queued": 0, "delivering": 0, "paused": 0}, 0),
                                      "空队列投影")
             service.sessions.append(thread_id, Entry(type="queue", payload={
                 "id": "queue-1", "kind": "followUp", "status": "queued", "input": "排队消息"}))
@@ -731,8 +731,9 @@ def _queue_checks() -> int:
                                       for item in listed["items"]],
                                      [("queue-1", "followUp", "queued", "排队消息"),
                                       ("queue-2", "steering", "paused", "插话消息")], "队列条目投影")
-            checked += _expect_value((listed["totalItems"], listed["activeItems"], listed["counts"]),
-                                     (2, 2, {"queued": 1, "delivering": 0, "paused": 1}), "队列计数")
+            checked += _expect_value((listed["totalItems"], listed["activeItems"], listed["counts"],
+                                      listed["skippedItems"]),
+                                     (2, 2, {"queued": 1, "delivering": 0, "paused": 1}, 0), "队列计数")
             item = service.on_queue_get({"threadId": thread_id, "queueId": "queue-1"})
             checked += _expect_value(set(item), {"queueItem"}, "队列项读取键")
             checked += _expect_value(item["queueItem"], {"id": "queue-1", "status": "queued",
@@ -760,7 +761,8 @@ def _resume_checks() -> int:
             resumed = service.on_thread_resume({"threadId": thread_id})
             checked += _expect_value(set(resumed), {"activeTurnId", "eventCursor", "items", "queue",
                                                     "queueActiveItems", "queueCounts", "queueTotalItems",
-                                                    "queueTruncated", "thread", "turns"}, "恢复读取键")
+                                                    "queueTruncated", "queueSkippedItems", "thread",
+                                                    "turns"}, "恢复读取键")
             checked += _expect_value((resumed["thread"]["id"], resumed["thread"]["title"],
                                       resumed["turns"], resumed["items"], resumed["activeTurnId"]),
                                      (thread_id, "新会话", [], [], None), "恢复读取投影")

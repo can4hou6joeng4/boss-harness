@@ -36,7 +36,7 @@ function sliceCodePoints(text: string, limit: number): string {
   return Array.from(text).slice(0, limit).join("");
 }
 
-export function QueuePanel({ items, threadId, totalItems, activeItems, truncated, onRemove, onRetry, onReadFull, onUpdateInput, onSteer, steerAvailable = false, skills = [], connected = true, onRefresh }: {
+export function QueuePanel({ items, threadId, totalItems, activeItems, truncated, skippedItems, onRemove, onRetry, onReadFull, onUpdateInput, onSteer, steerAvailable = false, skills = [], connected = true, onRefresh }: {
   items: QueueItem[];
   /** 所属会话；未保存的编辑草稿按会话保留，对话区随切换卸载后仍能恢复。 */
   threadId?: string;
@@ -48,6 +48,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   activeItems?: number;
   /** 内核只返回有界投影，仍有未载入的队列记录。 */
   truncated?: boolean;
+  /** 内核跳过无法识别的持久队列行数；仅计数，不含正文。 */
+  skippedItems?: number;
   /** 内核连接状态；断开时队列内容可能已过期，刷新按钮禁用。 */
   connected?: boolean;
   /** 手动重读当前会话队列；成功返回 `{ ok: true }`，失败带回原因。 */
@@ -252,7 +254,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     if (target === "trigger") trigger?.focus();
     else if (target === "refresh") refresh?.focus();
   }, [reading, viewing, editing, items]);
-  if (!items.length && !editing && !removeTarget && !removeTargets) return null;
+  const skipped = skippedItems ?? 0;
+  if (!items.length && skipped <= 0 && !editing && !removeTarget && !removeTargets) return null;
   const editChanged = editing !== null && editing.draft !== editing.originalInput;
   // 撤回确认框绑定实时条目：条目被投递或撤回后禁止继续提交，但保留正文供核对。
   const removeLive = removeTarget ? items.find(item => item.id === removeTarget.id) : undefined;
@@ -544,6 +547,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
   // 内核投影与界面自身的 20 条上限都可能隐藏记录；总数只用于说明，不参与任何业务判断。
   const total = Math.max(totalItems ?? items.length, items.length);
   const kernelHidden = truncated === true;
+  const skippedNote = skipped > 0 ? `另有 ${formatCount(skipped)} 条记录无法识别，已跳过` : "";
   const hiddenNote = [
     kernelHidden
       ? total > items.length ? `共 ${formatCount(total)} 项，已载入 ${formatCount(items.length)} 项` : `列表已截断，已载入 ${formatCount(items.length)} 项`
@@ -551,7 +555,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     visibleItems.length < items.length ? `仅显示 ${formatCount(visibleItems.length)} 项` : "",
   ].filter(Boolean).join("，");
   // 整段队列包含大量操作按钮，不能作为 live region；只播报计数与可见数量的简短摘要。
-  const liveStatus = queueLiveStatus({ pending: pendingCount, visible: visibleItems.length, truncated: hiddenNote !== "" });
+  const liveStatus = queueLiveStatus({ pending: pendingCount, visible: visibleItems.length, truncated: hiddenNote !== "" || skipped > 0 });
   // 完整输入视图与列表使用同一套技能映射，避免同一个队列项在两处显示不一致。
   // 编辑只对当前列表中仍在排队的条目开放；保留草稿的旧快照不能授予保存权限。
   const editingLiveItem = editing ? items.find(item => item.id === editing.item.id) : undefined;
@@ -572,7 +576,7 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
     return target === "view" ? viewButton : target === "refresh" ? refreshButton : null;
   };
   return <>
-    {items.length > 0 && <div data-queue-panel-surface="queue">
+    {(items.length > 0 || skipped > 0) && <div data-queue-panel-surface="queue">
     <section className="turn-queue" aria-label="任务队列">
     <span className="visually-hidden" role="status">{liveStatus}</span>
     <div className="turn-queue-heading"><strong>任务队列</strong><span data-queue-pending={pendingCount} title={activeItems !== undefined ? "待处理数量由内核按全部持久队列项统计。"
@@ -580,6 +584,8 @@ export function QueuePanel({ items, threadId, totalItems, activeItems, truncated
       {hiddenNote && <span className="turn-queue-more" data-queue-total={total} data-queue-truncated={kernelHidden ? "true" : "false"} data-queue-visible={visibleItems.length}
         title={kernelHidden ? `内核只返回有界投影（暂停项优先，待处理合计最多 200 项，已结束项另受 50 项上限），未载入的项目可能包括排队项、暂停项或已结束项。${activeItems !== undefined
           ? "待处理数量仍按全部持久项统计。" : "待处理数量按已载入项统计。"}` : "任务队列较长，界面只显示最近的项目。"}>{hiddenNote}</span>}
+      {skipped > 0 && <span className="turn-queue-more" data-queue-skipped={skipped}
+        title="持久队列中存在无法识别的记录；内容未返回，也不会被重放。">{skippedNote}</span>}
       {collapsedHidden && <button type="button" className="turn-queue-show-all" aria-expanded={showAll}
         data-queue-expanded={showAll ? "true" : "false"}
         title={showAll ? "收起队列，优先显示暂停项与最近的待投递项" : "显示内核已载入的全部队列项"}

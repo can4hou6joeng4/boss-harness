@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import ast
+import logging
 from pathlib import Path
 import sys
 import threading
@@ -49,7 +50,11 @@ CLASS_ORDER = (
     "self._capacity_wake.clear()",
     "if self.closed:",
     "return",
-    "except Exception:",
+    "except Exception as exc:",
+    "failures += 1",
+    "if failures <= _CAPACITY_FAILURE_LOG_LIMIT:",
+    "_LOG.warning(\"容量通知回调异常（%s；traceback=%s）\", type(exc).__name__,",
+    "_exception_traceback_summary(exc))",
     "self._capacity_worker_done.set()",
     "def owner_capacity(self) -> int:",
     "return 2 * self.capacity",
@@ -219,6 +224,15 @@ class _Runner:
         self.interrupted += 1
 
 
+class _ListHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
 def _behavior_checks() -> int:
     checked = 0
     runner = _Runner()
@@ -375,6 +389,47 @@ def _behavior_checks() -> int:
     worker.join(2)
     checked += _expect_value(elapsed < 0.5, True, "等待截止上限")
     checked += _expect_value(alive_at_deadline, True, "不等待存活 worker")
+
+    # 回调持续抛异常时只记前 3 次 warning，不含 payload，且 worker 继续响应唤醒。
+    secret_payload = "SECRET-CAPACITY-PAYLOAD"
+    attempts = 0
+
+    def failing_callback() -> None:
+        nonlocal attempts
+        attempts += 1
+        raise RuntimeError(secret_payload)
+
+    handler = _ListHandler()
+    logger = logging.getLogger("boss_harness.runtime")
+    original_level = logger.level
+    logger.setLevel(logging.WARNING)
+    logger.addHandler(handler)
+    try:
+        manager = RuntimeManager(capacity=2)
+        manager.start_capacity_notifications(failing_callback)
+        for expected_attempt in range(1, 5):
+            manager._capacity_wake.set()
+            checked += _expect_value(_wait_until(lambda: attempts >= expected_attempt), True,
+                                     f"失败回调继续唤醒 {expected_attempt}")
+        checked += _expect_value(_wait_until(lambda: len(handler.records) >= 3), True,
+                                 "回调异常输出 warning")
+        manager._capacity_wake.set()
+        time.sleep(0.05)
+        manager.cancel_all(interrupt=False)
+        checked += _expect_value(_wait_until(lambda: manager.capacity_notifications_stopped), True,
+                                 "回调异常后仍可正常停止")
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(original_level)
+    checked += _expect_value(attempts >= 4, True, "回调异常不终止循环")
+    checked += _expect_value(len(handler.records), 3, "回调异常日志限次")
+    messages = [record.getMessage() for record in handler.records]
+    checked += _expect_value(all("容量通知回调异常" in message and "RuntimeError" in message
+                                 for message in messages), True, "回调异常日志内容")
+    checked += _expect_value(all("in failing_callback" in message for message in messages), True,
+                             "回调异常 traceback 摘要")
+    checked += _expect_value(any(secret_payload in message for message in messages), False,
+                             "回调异常日志不含 payload")
     return checked
 
 
@@ -456,8 +511,11 @@ def check_runtime_capacity() -> int:
     if run.count("                if self.closed:") != 1:
         raise ValueError(f"{RUNTIME} 的容量通知必须在锁内检查关闭")
     checked += 1
-    if run.count("except Exception:") != 1 or run.count("pass") != 1:
-        raise ValueError(f"{RUNTIME} 的容量通知必须吞掉回调异常")
+    if (run.count("except Exception as exc:") != 1 or run.count("pass") != 0
+            or "_LOG.warning(\"容量通知回调异常（%s；traceback=%s）\", type(exc).__name__," not in run
+            or "_exception_traceback_summary(exc))" not in run
+            or "if failures <= _CAPACITY_FAILURE_LOG_LIMIT:" not in run):
+        raise ValueError(f"{RUNTIME} 的容量通知必须吞掉回调异常并记录限次 warning 日志")
     checked += 1
     if run.count("self._capacity_worker_done.set()") != 1:
         raise ValueError(f"{RUNTIME} 的容量通知退出必须标记完成")

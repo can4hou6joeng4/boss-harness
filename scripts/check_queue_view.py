@@ -78,12 +78,17 @@ PROJECT_FRAGMENTS = (
     "active = max(0, min(active, total))",
     # 调用方传入的持久分类不能改由有界子集重算，否则截断时计数偏小。
     'status_counts = {"queued": counts["queued"], "delivering": counts["delivering"],',
+    "skipped_items: int = 0) -> dict:",
+    "skipped = len(items) - len(ordered) + max(0, skipped_items)",
+    '"skippedItems": skipped}',
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "待处理项单次最多 200 项，名额允许时另返回最近 50 个已终结项"),
     (TECHNICAL_REFERENCE, "正文预览截断为 600 字符并标 `inputTruncated`"),
+    (TECHNICAL_REFERENCE, "无法识别的持久记录不计入总数与投影，只以整数 `skippedItems` 回报"),
     (USER_GUIDE, "待处理项单次最多 200 项"),
     (USER_GUIDE, "正文预览最多 600 字符并标注截断"),
+    (USER_GUIDE, "无法识别的坏记录不计入总数，界面会提示已跳过条数，不展示其内容"),
 )
 
 
@@ -272,8 +277,17 @@ def _behavior_checks() -> int:
 
     mixed = project_queue([_record(), {"id": 1}, _record(id="q9", kind="other")])
     checked += _expect_value(
-        (mixed["totalItems"], mixed["activeItems"], mixed["counts"], len(mixed["items"])),
-        (1, 1, {"queued": 1, "delivering": 0, "paused": 0}, 1), "坏记录跳过",
+        (mixed["totalItems"], mixed["activeItems"], mixed["counts"], len(mixed["items"]),
+         mixed["skippedItems"]),
+        (1, 1, {"queued": 1, "delivering": 0, "paused": 0}, 1, 2), "坏记录跳过",
+    )
+    counted_skipped = project_queue(
+        [_record()], total_items=5, active_items=1,
+        counts={"queued": 1, "delivering": 0, "paused": 0}, skipped_items=4,
+    )
+    checked += _expect_value(
+        (counted_skipped["skippedItems"], counted_skipped["totalItems"], counted_skipped["truncated"]),
+        (4, 5, True), "外部计数坏记录",
     )
     explicit = project_queue(
         [_record()], total_items=1_000, active_items=2_000,

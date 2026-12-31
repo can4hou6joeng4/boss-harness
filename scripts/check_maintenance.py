@@ -66,6 +66,12 @@ REPAIR_FRAGMENTS = (
     # 占用锁会创建目录，必须晚于上面两次只读核对。
     "owner = StateDirectoryOwner(root)",
     "ensure_private_directory(backup)",
+    'intent = backup / "intent.json"',
+    'intent_tmp = backup / ".intent.json.tmp"',
+    "descriptor = open_private_file(intent_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)",
+    'output.write((json.dumps(list(names), indent=2) + "\\n").encode())',
+    "os.replace(intent_tmp, intent)",
+    "_fsync_directory(backup)",
     "manifest = []",
     "original = source.lstat()",
     "entry = _manifest_entry(source)",
@@ -80,6 +86,7 @@ REPAIR_FRAGMENTS = (
     'output.write((json.dumps(manifest, indent=2) + "\\n").encode())',
     "output.flush()",
     "os.fsync(output.fileno())",
+    "intent.unlink()",
     "_fsync_directory(backup)",
     "_fsync_directory(root)",
     "rebuilding = True",
@@ -231,6 +238,8 @@ def _behavior_checks() -> int:
         _expect_value(json.loads((empty_backup / "manifest.json").read_text(encoding="utf-8")),
                       [], "空目录清单")
         _expect_value((empty / "state.sqlite3").exists(), True, "空目录重建索引")
+        _expect_value(sorted(path.name for path in empty_backup.iterdir()), ["manifest.json"],
+                      "正常完成只保留清单，不含 intent")
 
         state = base / "state"
         thread_id, log, before, cursor = _seed_state(state)
@@ -245,6 +254,37 @@ def _behavior_checks() -> int:
         _expect_value({name: (backup / name).read_bytes() for name in INDEX_FILES}, before, "备份文件内容")
         _expect_value((state / "sessions" / f"{thread_id}.jsonl").read_bytes(), log, "会话日志保持不变")
         _expect_value((state / "state.sqlite3").exists(), True, "状态目录重建索引")
+        _expect_value((backup / "intent.json").exists(), False, "状态目录修复完成删除 intent")
+
+        # 备份目录有 intent 无 manifest：模拟移动中途失败，保留待恢复名单供自检诊断。
+        interrupted = base / "interrupted"
+        interrupted_thread, interrupted_log, interrupted_before, _ = _seed_state(interrupted)
+        original_replace_move = os.replace
+        move_count = 0
+
+        def _fail_mid_move(src, dst, **kwargs):
+            nonlocal move_count
+            if Path(dst).parent.parent.name == "repairs" and Path(dst).name == "state.sqlite3-wal":
+                move_count += 1
+                raise OSError("模拟移动中途中断")
+            return original_replace_move(src, dst, **kwargs)
+
+        with patch("os.replace", side_effect=_fail_mid_move):
+            try:
+                maintenance.repair_index(interrupted)
+                raise ValueError("移动中途失败场景应抛出异常")
+            except OSError as error:
+                _expect_value("模拟移动中途中断" in str(error), True,
+                              "移动中途失败保留原始原因")
+        interrupted_backup = next((interrupted / "repairs").iterdir())
+        _expect_value(json.loads((interrupted_backup / "intent.json").read_text(encoding="utf-8")),
+                      list(INDEX_FILES), "中断备份保留待移动名单 intent")
+        _expect_value((interrupted_backup / "manifest.json").exists(), False,
+                      "中断备份没有完成清单 manifest")
+        _expect_value((interrupted / "state.sqlite3").read_bytes(), interrupted_before["state.sqlite3"],
+                      "中断回滚恢复根目录索引")
+        _expect_value((interrupted / "sessions" / f"{interrupted_thread}.jsonl").read_bytes(),
+                      interrupted_log, "中断回滚保留会话日志")
 
         early = base / "early"
         early_thread, early_log, early_before, _ = _seed_state(early)
@@ -628,7 +668,7 @@ def _behavior_checks() -> int:
         finally:
             connection.close()
         _expect_value(locked_threads, [healthy["id"]], "锁定修复备份同步清理目标会话")
-    return 13
+    return 14
 
 
 def check_maintenance() -> int:
@@ -657,9 +697,14 @@ def check_maintenance() -> int:
             "names_present = {entry.name for entry in os.scandir(root)}",
             "owner = StateDirectoryOwner(root)",
             "ensure_private_directory(backup)",
+            'intent = backup / "intent.json"',
+            "descriptor = open_private_file(intent_tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL)",
+            "os.replace(intent_tmp, intent)",
+            "_fsync_directory(backup)",
             "os.replace(source, backup / name)",
             'descriptor = open_private_file(backup / "manifest.json", os.O_WRONLY | os.O_EXCL)',
-            "_fsync_directory(backup)",
+            "        _fsync_directory(backup)\n        # 清单落盘后才删除中断标记",
+            "intent.unlink()",
             "_fsync_directory(root)",
             "rebuilding = True",
             'store = SessionStore(root / "sessions")',
@@ -669,8 +714,12 @@ def check_maintenance() -> int:
         module,
         MODULE,
     )
-    # 修复不得删除或改写原始记录：只移动索引文件，日志由会话存储只读重建。
-    if "unlink(" in module or "os.remove(" in module or "shutil.rmtree" in module:
+    # 修复不得删除或改写原始记录：只移动索引文件，日志由会话存储只读重建；
+    # 唯一允许删除的是完成清单写入后的中断标记 intent.json。
+    without_intent_unlink = module.replace("intent.unlink()", "", 1)
+    if ("unlink(" in without_intent_unlink or "os.remove(" in without_intent_unlink
+            or "shutil.rmtree" in module or "intent.unlink()" not in module
+            or module.count("intent.unlink()") != 1):
         raise ValueError(f"{MODULE} 不得删除原始记录")
     if "json.dump(" in module:
         raise ValueError(f"{MODULE} 必须先生成完整清单文本再写入")
