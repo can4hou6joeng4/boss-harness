@@ -11,6 +11,15 @@ export interface HarnessRpcErrorShape extends Error {
   rpcError: true;
 }
 
+/** 读取内核 RPC 错误数据里的稳定业务码；非 RPC 错误或缺少字符串 code 时返回 null。 */
+export function harnessRpcErrorCode(error: unknown): string | null {
+  if (!(error instanceof Error) || !("data" in error)) return null;
+  const data = (error as { data?: unknown }).data;
+  if (!data || typeof data !== "object") return null;
+  const code = (data as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
+}
+
 export function throwIfHarnessRpcError<T>(response: T): T {
   if (!response || typeof response !== "object" || !("__harnessRpcError" in response)) return response;
   const rpc = (response as { __harnessRpcError?: unknown }).__harnessRpcError;

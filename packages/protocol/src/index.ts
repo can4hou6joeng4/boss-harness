@@ -174,6 +174,10 @@ export const ClientMethods = {
   configRead: "config/read",
   configAutoCompactionSet: "config/autoCompaction/set",
   runtimeResourcesRead: "runtime/resources/read",
+  /** 只读扫描请求快照目录：有界候选 + 容量 + 一次性清理凭据；不暴露路径。 */
+  requestSnapshotsRead: "storage/requestSnapshots/read",
+  /** 按扫描凭据与宿主重新核对结果显式清理指定快照；只接受扫描返回的 id。 */
+  requestSnapshotsDelete: "storage/requestSnapshots/delete",
   connectionRead: "connection/read",
   connectionCheck: "connection/check",
   /**
@@ -985,6 +989,72 @@ export interface RuntimeResourcesReadResponse {
   waiterCount: number;
   waiters: RuntimeResourceWaiter[];
   waitersTruncated: boolean;
+}
+
+/** 请求快照目录容量读数；只含字节与对象计数，不暴露磁盘路径。 */
+export interface RequestSnapshotUsage {
+  bytes: number;
+  objects: number;
+  maxBytes: number;
+  maxObjects: number;
+  maxObjectBytes: number;
+  remainingBytes: number;
+  remainingObjects: number;
+  full: boolean;
+}
+
+/** 宿主扫描到的一条请求快照候选；`protected` 为真时默认不勾选。 */
+export interface RequestSnapshotCandidate {
+  id: string;
+  bytes: number;
+  ageSeconds: number;
+  referencedThreadCount: number;
+  referencedTurnCount: number;
+  /** 被任一（含归档）会话条目引用，或会话引用扫描不完整；清理须逐项确认。 */
+  protected: boolean;
+}
+
+/** `storage/requestSnapshots/read` 结果；扫描凭据有效期有限，过期须重新扫描。 */
+export interface RequestSnapshotScanResponse {
+  scanToken: string;
+  scannedAt: number;
+  expiresInSeconds: number;
+  usage: RequestSnapshotUsage;
+  candidateCount: number;
+  candidates: RequestSnapshotCandidate[];
+  candidatesTruncated: boolean;
+  /** 存在无法读取的会话日志；此时全部候选按受保护处理。 */
+  referenceScanIncomplete: boolean;
+}
+
+/** `storage/requestSnapshots/delete`：仅接受宿主扫描返回的 id。 */
+export interface RequestSnapshotDeleteParams {
+  scanToken: string;
+  ids: string[];
+  /** 用户逐项显式确认清理的受保护候选；省略时受保护项一律跳过。 */
+  confirmedReferencedIds?: string[];
+}
+
+export type RequestSnapshotSkipReason =
+  | "not_in_scan"
+  | "missing"
+  | "unreadable"
+  | "not_regular_file"
+  | "changed"
+  | "reference_changed"
+  | "referenced_unconfirmed"
+  | "unlink_failed";
+
+export interface RequestSnapshotSkipped {
+  id: string;
+  reason: RequestSnapshotSkipReason;
+}
+
+export interface RequestSnapshotDeleteResponse {
+  deletedIds: string[];
+  freedBytes: number;
+  skipped: RequestSnapshotSkipped[];
+  usage: RequestSnapshotUsage;
 }
 
 export type SteeringMode = "all" | "one-at-a-time";

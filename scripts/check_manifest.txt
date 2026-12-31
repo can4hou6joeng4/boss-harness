@@ -189,7 +189,7 @@ Verify context size estimates  scripts/check_context_estimate.py
 Verify tool execution status labels  scripts/check_execution_status.py
 Verify catch-up steering boundary  scripts/check_catchup_boundary.py
 Verify request identity boundaries  scripts/check_request_identity.py
-Verify request snapshot persistence  scripts/check_request_snapshot.py
+Verify request snapshot persistence and scanned cleanup  scripts/check_request_snapshot.py
 Verify task ownership boundaries  scripts/check_task_ownership.py
 Verify task relation  scripts/check_task_relation.py
 Verify application input boundaries  scripts/check_application_helpers.py

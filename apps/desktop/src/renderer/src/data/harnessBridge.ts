@@ -48,6 +48,9 @@ import {
   type ConnectionTarget,
   type ConfigReadResponse,
   type RuntimeResourcesReadResponse,
+  type RequestSnapshotDeleteParams,
+  type RequestSnapshotDeleteResponse,
+  type RequestSnapshotScanResponse,
   type ContextReadResponse,
   type ContextCompactPlan,
   type ContextCompactPlanParams,
@@ -409,6 +412,16 @@ export function readConfig(): Promise<ConfigReadResponse> {
 /** 运行中与收尾中的回合、摘要 owner 及容量等待者；只读快照。 */
 export function readRuntimeResources(): Promise<RuntimeResourcesReadResponse> {
   return contextRequest(ClientMethods.runtimeResourcesRead, {});
+}
+
+/** 只读扫描请求快照目录并读取容量；不清理任何文件。 */
+export function readRequestSnapshots(): Promise<RequestSnapshotScanResponse> {
+  return contextRequest(ClientMethods.requestSnapshotsRead, {});
+}
+
+/** 仅在用户显式勾选后调用；只接受扫描返回的 id 与扫描凭据。 */
+export function deleteRequestSnapshots(params: RequestSnapshotDeleteParams): Promise<RequestSnapshotDeleteResponse> {
+  return contextRequest(ClientMethods.requestSnapshotsDelete, params);
 }
 
 /** 仅内核声明 `autoCompactionConfig` 后调用；保存默认策略并立即在当前进程生效。 */
