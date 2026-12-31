@@ -45,7 +45,7 @@ export interface VisibleDetailText {
  */
 function visibleDetailText(item: MessageItem, now = Date.now()): VisibleDetailText {
   const badge = item.toolUse
-    ? toolOutcomeBadge(item.toolUse.executionState, item.toolUse.status, item.toolUse.errorCode)
+    ? toolOutcomeBadge(item.toolUse.executionState, item.toolUse.status, item.toolUse.errorCode, item.toolUse.disposition)
     : null;
   const approval = item.approval;
   const approvalStatus = approvalDecisionText(approval?.decision) ?? "";

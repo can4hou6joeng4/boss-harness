@@ -1,3 +1,7 @@
+## 0.2.0-rc.1717 - 2027-01-01
+
+- 修复桌面端工具结果处置语义透传（[Issue #5601](https://github.com/can4hou6joeng4/boss-harness/issues/5601)）：历史条目与实时 `toolCall/completed` 事件只透传协议已有的 `ToolDisposition`，畸形或未知枚举整体丢弃；工具卡、复制文本与搜索摘要优先使用 `delivery_uncertain` / `retry: unsafe` 的「结果未确认」以及 `not_delivered` 的「未送达」，旧执行状态继续作为兼容兜底。同步扩展桌面契约检查与技术参考；不改变审批、权限清单或协议枚举，候选号不代表已发布。
+
 ## 0.2.0-rc.1716 - 2026-12-31
 
 - 加固执行与审批健壮性（[Issue #5040](https://github.com/can4hou6joeng4/boss-harness/issues/5040)、[Issue #5041](https://github.com/can4hou6joeng4/boss-harness/issues/5041)、[Issue #5042](https://github.com/can4hou6joeng4/boss-harness/issues/5042)、[Issue #5055](https://github.com/can4hou6joeng4/boss-harness/issues/5055)、[Issue #5056](https://github.com/can4hou6joeng4/boss-harness/issues/5056)、[Issue #5057](https://github.com/can4hou6joeng4/boss-harness/issues/5057)）：审批截止时间与取消时序校验、审批回执空结果防护、并行批次失败收尾、单飞守卫和通知异常隔离。同步扩展既有契约检查与技术参考说明；候选号不代表已发布。

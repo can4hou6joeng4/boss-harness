@@ -190,6 +190,8 @@ export interface MessageItem {
     resultRef?: ToolResultReference;
     /** 内核持久化的执行结果分类；缺省表示旧条目或尚未回报。 */
     executionState?: ThreadItem["executionState"];
+    /** 内核根据执行事实派生的投递与重试处置；缺省表示旧条目。 */
+    disposition?: ThreadItem["disposition"];
     status?: ThreadItem["status"];
     errorCode?: string;
     recoveryAction?: string;

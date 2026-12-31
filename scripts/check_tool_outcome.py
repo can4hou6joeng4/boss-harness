@@ -26,6 +26,9 @@ FRAGMENTS = (
     " * 只标注需要用户决策的状态：成功与未回报不打扰。尤其不能把「未执行」「结果未确认」",
     " * 显示成成功——写操作（如打招呼）若被当成已生效，用户可能重复触达。",
     "export function toolOutcomeBadge(",
+    "disposition?: ThreadItem[\"disposition\"],",
+    'if (disposition?.delivery === "delivery_uncertain" || disposition?.retry === "unsafe") {',
+    'if (disposition?.delivery === "not_delivered") return { tone: "notExecuted", label: "未送达" };',
     'case "outcome_unknown":',
     'case "approved":',
     'case "executing":',
@@ -38,8 +41,19 @@ FRAGMENTS = (
 NODE_SCRIPT = r"""
 import { pathToFileURL } from "node:url";
 const { toolOutcomeBadge } = await import(pathToFileURL(process.argv[1]).href);
+const { toolDisposition } = await import(pathToFileURL(process.argv[2]).href);
 const shape = badge => badge === null ? null : [badge.tone, badge.label];
+const disposition = value => toolDisposition(value) ?? null;
 const result = {
+  sanitizers: [
+    disposition({ delivery: "delivery_uncertain", retry: "safe" }),
+    disposition({ delivery: "not_delivered", retry: "safe" }),
+    disposition({ delivery: "unknown", retry: "unknown" }),
+    disposition(null), disposition([]), disposition({ delivery: "unknown" }),
+    disposition({ delivery: "delivered_unverified", retry: "unsafe" }),
+    disposition({ delivery: 1, retry: "safe" }),
+    disposition({ delivery: "unknown", retry: {} }),
+  ],
   cases: [
     shape(toolOutcomeBadge("outcome_unknown", "completed")),
     shape(toolOutcomeBadge("not_executed", "completed")),
@@ -61,6 +75,10 @@ const result = {
     shape(toolOutcomeBadge(undefined, "completed", "OTHER")),
     shape(toolOutcomeBadge(undefined, "completed", "session_interrupted")),
     shape(toolOutcomeBadge("mystery", "failed")),
+    shape(toolOutcomeBadge("completed", "completed", undefined, { delivery: "delivery_uncertain", retry: "safe" })),
+    shape(toolOutcomeBadge("completed", "completed", undefined, { delivery: "unknown", retry: "unsafe" })),
+    shape(toolOutcomeBadge("completed", "completed", undefined, { delivery: "not_delivered", retry: "safe" })),
+    shape(toolOutcomeBadge("failed", "failed", undefined, { delivery: "unknown", retry: "unknown" })),
   ],
 };
 process.stdout.write(JSON.stringify(result));
@@ -87,6 +105,10 @@ EXPECTED = (
     None,
     None,
     ["failed", "执行失败"],
+    ["uncertain", "结果未确认"],
+    ["uncertain", "结果未确认"],
+    ["notExecuted", "未送达"],
+    ["failed", "执行失败"],
 )
 LABELS = {"cases": "徽标"}
 
@@ -105,7 +127,7 @@ def _expect(fragments: tuple[str, ...], text: str, label: str) -> int:
 def _node_matrix() -> dict:
     try:
         result = subprocess.run(
-            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET)],
+            ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT, str(ROOT / TARGET), str(ROOT / "apps/desktop/src/renderer/src/data/itemFields.ts")],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
         )
     except FileNotFoundError:
@@ -125,6 +147,13 @@ def _node_matrix() -> dict:
     for key in LABELS:
         if not isinstance(payload.get(key), list):
             raise ValueError(f"Node 未返回 {key} 列表")
+    sanitizer_expected = (
+        {"delivery": "delivery_uncertain", "retry": "safe"},
+        {"delivery": "not_delivered", "retry": "safe"},
+        {"delivery": "unknown", "retry": "unknown"},
+        None, None, None, None, None, None,
+    )
+    _compare(payload["sanitizers"], sanitizer_expected, "处置校验")
     return payload
 
 
@@ -142,15 +171,16 @@ def _compare_all(payload: dict) -> int:
 
 
 def _check_behaviors() -> int:
-    return _compare_all(_node_matrix())
+    payload = _node_matrix()
+    return _compare_all(payload) + len(payload["sanitizers"])
 
 
 def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_tool_outcome.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_tool_outcome.py")
-    if "共 15 项结构、20 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_tool_outcome.py 检查 15 项结构、20 项行为")
+    if "共 18 项结构、33 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_tool_outcome.py 检查 18 项结构、33 项行为")
     return 2
 
 

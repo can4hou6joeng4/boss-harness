@@ -30,7 +30,7 @@ export function messageCopyText(item: CopySource): string {
   // 有工具条目时「工具：…」行已给出名称；名称缺失才由审批行补上。
   const approval = approvalCopyLine(item.approval, { includeToolName: !tool?.name });
   if (!tool) return approval ?? "";
-  const badge = toolOutcomeBadge(tool.executionState, tool.status, tool.errorCode);
+  const badge = toolOutcomeBadge(tool.executionState, tool.status, tool.errorCode, tool.disposition);
   const timing = toolCompletedTimingLabel(tool);
   const sourceRef = text(tool.source?.ref);
   const queriedAt = toolQueriedAtText(tool.source?.queriedAt);

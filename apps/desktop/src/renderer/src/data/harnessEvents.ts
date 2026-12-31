@@ -1,11 +1,11 @@
-import type { ApprovalState, ProviderFailureInfo, QueueItem, ThreadItem } from "@boss-harness/protocol";
+import type { ApprovalState, ProviderFailureInfo, QueueItem, ThreadItem, ToolDisposition } from "@boss-harness/protocol";
 import type { MessageItem } from "./mockData";
 import { toApproval, toMessage, type ApprovalDelivery } from "./harnessBridge";
 import { approvalDeadlineMs } from "./pendingApprovals";
 import { toolDurationMs } from "./toolTiming";
 import {
   approvalConsequential, itemResultRef, itemSource, itemText, itemToolName, messageStatus, plainRecord,
-  toolExecutionState, toolStatus, turnIdOf,
+  toolDisposition, toolExecutionState, toolStatus, turnIdOf,
 } from "./itemFields";
 
 export interface HarnessEvent {
@@ -36,6 +36,8 @@ export interface HarnessEvent {
     deadline?: number;
     /** toolCall/completed 的内核测量耗时（毫秒）；旧内核不返回。 */
     durationMs?: number;
+    /** 工具完成后的投递与重试处置；未知或畸形值由渲染层 sanitizer 丢弃。 */
+    disposition?: ToolDisposition;
     eventCursor?: string; eventId?: string; clientUserMessageId?: string;
     state?: string; generation?: number; running?: boolean;
     queueId?: string; queue?: QueueItem[];
@@ -124,6 +126,7 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
     }
     case "toolCall/completed": {
       const status = toolStatus(params.status);
+      const disposition = toolDisposition(params.disposition);
       const executionState = toolExecutionState(params.executionState);
       const errorCode = itemText(params.error?.code);
       // 完成通知里的错误已由内核有界投影；与历史条目一样保留恢复建议。
@@ -138,6 +141,7 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
       // 完成事件是终态：内核没带的状态必须清掉，否则新内核的启动态（如等待审批）会残留到结束。
       if (status) toolUse.status = status; else delete toolUse.status;
       if (executionState) toolUse.executionState = executionState; else delete toolUse.executionState;
+      if (disposition) toolUse.disposition = disposition; else delete toolUse.disposition;
       if (errorCode) toolUse.errorCode = errorCode; else delete toolUse.errorCode;
       if (recoveryAction !== undefined) toolUse.recoveryAction = recoveryAction; else delete toolUse.recoveryAction;
       if (durationMs !== undefined) toolUse.durationMs = durationMs; else delete toolUse.durationMs;

@@ -89,7 +89,7 @@ import { toolDurationMs } from "./toolTiming";
 import { toolOutcomeBadge } from "./toolOutcome";
 import {
   approvalConsequential, approvalDecision, itemContextEdit, itemResultRef, itemSource, itemText, itemToolName,
-  isHarnessNotice, messageStatus, plainRecord, toolExecutionState, toolStatus,
+  isHarnessNotice, messageStatus, plainRecord, toolDisposition, toolExecutionState, toolStatus,
 } from "./itemFields";
 import type { MessageItem, SessionItem } from "./mockData";
 
@@ -596,6 +596,7 @@ export function toMessage(item: ThreadItem): MessageItem | null {
       const source = itemSource(item.source);
       const resultRef = itemResultRef(item.resultRef);
       const executionState = toolExecutionState(item.executionState);
+      const disposition = toolDisposition(item.disposition);
       const status = toolStatus(item.status);
       const errorCode = itemText(item.errorCode);
       const recoveryAction = itemText(item.recoveryAction);
@@ -610,13 +611,14 @@ export function toMessage(item: ThreadItem): MessageItem | null {
           ...(source ? { source } : {}),
           ...(resultRef ? { resultRef } : {}),
           ...(executionState ? { executionState } : {}),
+          ...(disposition ? { disposition } : {}),
           ...(status ? { status } : {}),
           ...(errorCode !== undefined ? { errorCode } : {}),
           ...(recoveryAction !== undefined ? { recoveryAction } : {}),
           durationMs: toolDurationMs(item.durationMs),
           output: item.result ? JSON.stringify(item.result, null, 2) : undefined,
           input: JSON.stringify(plainRecord(item.toolArguments) ?? {}, null, 2),
-          result: resultSummary ?? (status === "running" ? toolOutcomeBadge(executionState, status, errorCode)?.label ?? "执行中" : status ?? ""),
+          result: resultSummary ?? (status === "running" ? toolOutcomeBadge(executionState, status, errorCode, disposition)?.label ?? "执行中" : status ?? ""),
         },
         ...(approval ? { approval } : {}),
       };

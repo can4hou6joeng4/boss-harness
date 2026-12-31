@@ -1178,7 +1178,7 @@ const MessageRow = React.memo(function MessageRow({
     remember: { [item.id]: approvalRemembered },
     setRemember: setApprovalRemember,
   };
-            const toolBadge = item.toolUse ? toolOutcomeBadge(item.toolUse.executionState, item.toolUse.status, item.toolUse.errorCode) : null;
+            const toolBadge = item.toolUse ? toolOutcomeBadge(item.toolUse.executionState, item.toolUse.status, item.toolUse.errorCode, item.toolUse.disposition) : null;
             const sourceQueriedAt = item.toolUse?.source ? toolQueriedAtLabel(item.toolUse.source.queriedAt) : null;
             const copyText = messageCopyText(item);
             // 并发审批时只有一张能提交；其余卡片禁用并说明原因，而不是可点后静默失效。
