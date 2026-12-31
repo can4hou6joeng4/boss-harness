@@ -21,7 +21,7 @@ RUN_FRAGMENTS = (
 )
 FAILURE_FRAGMENTS = (
     "except ContextBudgetExceeded as exc:",
-    'self._record_preparation(thread_id, request, exc.budget,\n                                                fingerprint_stage="prepared")',
+    'self._record_preparation(thread_id, request, exc.budget,\n                                                    fingerprint_stage="prepared")',
     "except ContextCompactionFailed as exc:",
     "return self._context_failed(thread_id, exc)",
     "except ModelRequestRejected as exc:",

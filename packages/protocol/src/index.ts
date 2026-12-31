@@ -487,7 +487,7 @@ export interface ApprovalState {
   paramsDigest?: string;
   /** 出站操作必须显式批准；只读操作可为 false。 */
   consequential: boolean;
-  decision?: "approve" | "deny" | "expired";
+  decision?: "approve" | "deny" | "expired" | "cancelled" | "unavailable";
   /** 等待截止时间，Unix epoch 秒；桌面渲染时换算为毫秒。 */
   deadline?: number;
   /** false 表示当前通道不支持在线裁决；缺省或 true 表示可通过审批回路在线裁决。 */

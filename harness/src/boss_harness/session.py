@@ -24,6 +24,7 @@ import unicodedata
 import uuid
 import weakref
 from collections.abc import Callable, Iterator, Mapping
+from enum import Enum
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -47,6 +48,31 @@ _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
 #: 与桌面审批卡片字段的展示上限一致；无法展示工具名或条目 id 的审批不能进入列表或持久计数。
 _APPROVAL_VIEW_FIELD_CHARS = 200
 _EVENT_ID = re.compile(r"[a-f0-9]{32}\Z")
+#: 审批结果的封闭枚举。新增取值必须同时更新条目校验、裁决载荷与审计事件，
+#: 调用方不得把任意字符串写入审批记录；无法判定成功时一律 fail closed。
+class ApprovalOutcome(str, Enum):
+    APPROVE = "approve"
+    DENY = "deny"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+    UNAVAILABLE = "unavailable"
+
+    @classmethod
+    def parse(cls, value: object) -> "ApprovalOutcome | None":
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, str):
+            try:
+                return cls(value)
+            except ValueError:
+                return None
+        return None
+
+
+APPROVAL_OUTCOMES = frozenset(outcome.value for outcome in ApprovalOutcome)
+APPROVAL_AUDIT_TYPE = "approval_audit"
+APPROVAL_ASKED_EVENT = "approval/asked"
+APPROVAL_DECIDED_EVENT = "approval/decided"
 _ATTACHMENT_DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 _ATTACHMENT_TEMP = re.compile(r"tmp-[a-f0-9]{32}\Z")
 _DELETE_INTENT = re.compile(r"\.delete-([a-f0-9]{12})\.json\Z")
@@ -1939,8 +1965,7 @@ class SessionStore:
         # 桌面按去空白后的非空、≤200 字符展示工具名与条目 id；无法展示的审批不能进入索引、
         # 列表或持久计数，否则铃铛总数会大于通知面板中可处理的条目。
         if (item.get("kind") != "toolCall" or not isinstance(approval, dict)
-                or (decision is not None and (not isinstance(decision, str)
-                    or decision not in {"approve", "deny", "expired"}))
+                or (decision is not None and ApprovalOutcome.parse(decision) is None)
                 or not isinstance(approval.get("approvalId"), str)
                 or not _EVENT_ID.fullmatch(approval["approvalId"])
                 or not visible_name
@@ -1965,7 +1990,7 @@ class SessionStore:
                         "approved", "executing", "completed", "failed", "not_executed", "outcome_unknown"
                     }):
                 return False
-        elif decision == "deny":
+        elif decision == ApprovalOutcome.DENY.value:
             if status not in {"running", "failed"} or execution_state != "not_approved":
                 return False
         elif status not in {"running", "failed"} or execution_state != "not_executed":
@@ -2109,37 +2134,205 @@ class SessionStore:
     @staticmethod
     def _approval_decision_payload(item: dict, decision: str, *,
                                    live_owner: bool) -> tuple[dict, dict]:
-        approval = {**item["approval"], "decision": decision, "decidedAt": _now()}
+        outcome = ApprovalOutcome.parse(decision)
+        if outcome is None:
+            raise ApprovalDecisionError("APPROVAL_INVALID", "审批结果不在封闭枚举内")
+        value = outcome.value
+        approval = {**item["approval"], "decision": value, "decidedAt": _now()}
         payload = {key: value for key, value in item.items() if key not in {"id", "threadId"}}
         payload.update(revises=item["id"], approval=approval)
         if live_owner:
-            payload["executionState"] = "approved" if decision == "approve" else "not_approved"
+            if outcome is ApprovalOutcome.APPROVE:
+                payload["executionState"] = "approved"
+            elif outcome is ApprovalOutcome.DENY:
+                payload["executionState"] = "not_approved"
+            else:
+                payload["executionState"] = "not_executed"
         else:
             payload.update(status="failed")
-            if decision == "approve":
+            if outcome is ApprovalOutcome.APPROVE:
                 payload.update(executionState="not_executed", errorCode="SESSION_INTERRUPTED",
                                resultSummary="审批已记录，但原回合已经中断；工具未执行。若仍需执行，请发起新回合并重新审批。",
                                recoveryAction="明确发起新回合；旧审批不会触发工具执行。")
-            elif decision == "deny":
+            elif outcome is ApprovalOutcome.DENY:
                 payload.update(executionState="not_approved", errorCode="NOT_APPROVED",
                                resultSummary="用户在恢复会话后拒绝了该操作。", recoveryAction=None)
+            elif outcome is ApprovalOutcome.CANCELLED:
+                payload.update(executionState="not_executed", errorCode="CANCELLED",
+                               resultSummary="审批等待已取消；工具未执行。", recoveryAction=None)
+            elif outcome is ApprovalOutcome.UNAVAILABLE:
+                payload.update(executionState="not_executed", errorCode="APPROVAL_UNAVAILABLE",
+                               resultSummary="审批通道不可用，未获批准；工具未执行。", recoveryAction=None)
             else:
                 payload.update(executionState="not_executed", errorCode="APPROVAL_EXPIRED",
                                resultSummary="审批已失效；工具未执行。", recoveryAction=None)
         return approval, payload
 
+    @staticmethod
+    def _approval_audit_base(item: dict) -> dict[str, Any] | None:
+        approval = item.get("approval")
+        if not isinstance(approval, dict):
+            return None
+        approval_id = approval.get("approvalId")
+        item_id = item.get("id")
+        turn_id = item.get("turnId")
+        tool_name = item.get("toolName")
+        params_digest = approval.get("paramsDigest")
+        if (not isinstance(approval_id, str) or not _EVENT_ID.fullmatch(approval_id)
+                or not isinstance(item_id, str) or not item_id
+                or not isinstance(turn_id, str) or not _IDENTIFIER.fullmatch(turn_id)
+                or not isinstance(tool_name, str) or not tool_name
+                or not isinstance(params_digest, str) or not _ATTACHMENT_DIGEST.fullmatch(params_digest)):
+            return None
+        return {"approvalId": approval_id, "turnId": turn_id, "itemId": item_id,
+                "toolName": tool_name, "paramsDigest": params_digest}
+
+    @staticmethod
+    def _approval_audit_state(entries: list[dict], approval_id: str) -> tuple[dict | None, dict | None]:
+        asked: dict | None = None
+        decided: dict | None = None
+        for entry in entries:
+            if entry.get("type") != APPROVAL_AUDIT_TYPE:
+                continue
+            payload = entry.get("payload")
+            if not isinstance(payload, dict) or payload.get("approvalId") != approval_id:
+                continue
+            event = payload.get("event")
+            if event == APPROVAL_ASKED_EVENT and asked is None:
+                asked = entry
+            elif event == APPROVAL_DECIDED_EVENT and decided is None:
+                decided = entry
+        return asked, decided
+
+    @staticmethod
+    def _approval_asked_timestamp(entries: list[dict], item: dict, approval_id: str) -> str:
+        for entry in entries:
+            payload = entry.get("payload")
+            if entry.get("type") == "item" and isinstance(payload, dict):
+                approval = payload.get("approval")
+                if isinstance(approval, dict) and approval.get("approvalId") == approval_id:
+                    timestamp = entry.get("timestamp")
+                    if isinstance(timestamp, str) and _parse_iso_timestamp(timestamp) is not None:
+                        return timestamp
+        timestamp = item.get("startedAt") or item.get("createdAt") or item.get("updatedAt")
+        if isinstance(timestamp, str) and _parse_iso_timestamp(timestamp) is not None:
+            return timestamp
+        return _now()
+
+    @staticmethod
+    def _approval_elapsed_ms(asked_at: str, decided_at: str) -> int:
+        start = _parse_iso_timestamp(asked_at)
+        end = _parse_iso_timestamp(decided_at)
+        if start is None or end is None or (start.tzinfo is None) != (end.tzinfo is None):
+            return 0
+        try:
+            return max(0, int(round((end - start).total_seconds() * 1000)))
+        except (OverflowError, ValueError):
+            return 0
+
+    def _approval_audit_entries(self, entries: list[dict], item: dict, outcome: ApprovalOutcome | str,
+                                *, parent_id: str | None = None,
+                                decided_at: str | None = None) -> list[Entry]:
+        """构造缺失的 asked/decided 审计条目；只含脱敏摘要，不含参数明文。"""
+        parsed = ApprovalOutcome.parse(outcome)
+        if parsed is None:
+            raise ApprovalDecisionError("APPROVAL_INVALID", "审批结果不在封闭枚举内")
+        base = self._approval_audit_base(item)
+        if base is None:
+            return []
+        asked_entry, decided_entry = self._approval_audit_state(entries, base["approvalId"])
+        if decided_entry is not None:
+            return []
+        decided_at = decided_at or _now()
+        result: list[Entry] = []
+        if asked_entry is not None:
+            asked_at = asked_entry.get("payload", {}).get("askedAt")
+            if not isinstance(asked_at, str) or _parse_iso_timestamp(asked_at) is None:
+                asked_at = asked_entry.get("timestamp")
+            if not isinstance(asked_at, str) or _parse_iso_timestamp(asked_at) is None:
+                asked_at = self._approval_asked_timestamp(entries, item, base["approvalId"])
+        else:
+            asked_at = self._approval_asked_timestamp(entries, item, base["approvalId"])
+            asked_payload = {**base, "event": APPROVAL_ASKED_EVENT, "askedAt": asked_at,
+                             "auditOnly": True, "modelTranscript": False}
+            asked = Entry(type=APPROVAL_AUDIT_TYPE, parent_id=parent_id, payload=asked_payload)
+            result.append(asked)
+            if parent_id is not None:
+                parent_id = asked.id
+        decided_payload = {**base, "event": APPROVAL_DECIDED_EVENT, "askedAt": asked_at,
+                           "decidedAt": decided_at,
+                           "elapsedMs": self._approval_elapsed_ms(asked_at, decided_at),
+                           "outcome": parsed.value, "auditOnly": True, "modelTranscript": False}
+        decided = Entry(type=APPROVAL_AUDIT_TYPE, parent_id=parent_id, payload=decided_payload)
+        result.append(decided)
+        return result
+
+    def record_approval_asked(self, thread_id: str, *, approval_id: str, item_id: str,
+                              turn_id: str, tool_name: str, params_digest: str) -> None:
+        """写入仅审计的 approval/asked 条目；不进入模型 transcript。"""
+        with self._lock:
+            entries = self.read_entries(thread_id)
+            asked, decided = self._approval_audit_state(entries, approval_id)
+            # 裁决先到时已同事务补齐 asked / decided；询问记录是幂等的，不反向失败。
+            if asked is not None or decided is not None:
+                return
+            item = {"id": item_id, "turnId": turn_id, "toolName": tool_name,
+                    "approval": {"approvalId": approval_id, "paramsDigest": params_digest}}
+            base = self._approval_audit_base(item)
+            if base is None:
+                raise ApprovalDecisionError("APPROVAL_INVALID", "审批审计字段无效")
+            asked_at = _now()
+            payload = {**base, "event": APPROVAL_ASKED_EVENT, "askedAt": asked_at,
+                       "auditOnly": True, "modelTranscript": False}
+            self.append(thread_id, Entry(type=APPROVAL_AUDIT_TYPE, payload=payload))
+
+    def record_approval_decided(self, thread_id: str, *, approval_id: str, item_id: str,
+                                turn_id: str, tool_name: str, params_digest: str,
+                                outcome: ApprovalOutcome | str) -> None:
+        """写入仅审计的 approval/decided 条目；缺少 asked 时按原条目时间补记。"""
+        parsed = ApprovalOutcome.parse(outcome)
+        if parsed is None:
+            raise ApprovalDecisionError("APPROVAL_INVALID", "审批结果不在封闭枚举内")
+        with self._lock:
+            entries = self.read_entries(thread_id)
+            asked, decided = self._approval_audit_state(entries, approval_id)
+            if decided is not None:
+                return
+            item = {"id": item_id, "turnId": turn_id, "toolName": tool_name,
+                    "approval": {"approvalId": approval_id, "paramsDigest": params_digest}}
+            if self._approval_audit_base(item) is None:
+                raise ApprovalDecisionError("APPROVAL_INVALID", "审批审计字段无效")
+            parent_id = entries[-1]["id"] if entries else None
+            additions = self._approval_audit_entries(entries, item, parsed,
+                                                     parent_id=parent_id, decided_at=_now())
+            if additions:
+                self.append_many(thread_id, additions)
+
     def _append_approval_decision(self, thread_id: str, item: dict, decision: str,
                                   *, live_owner: bool,
                                   connection: sqlite3.Connection) -> dict:
+        outcome = ApprovalOutcome.parse(decision)
+        if outcome is None:
+            raise ApprovalDecisionError("APPROVAL_INVALID", "审批结果不在封闭枚举内")
         approval, payload = self._approval_decision_payload(
-            item, decision, live_owner=live_owner)
+            item, outcome.value, live_owner=live_owner)
         self._append_line(self.path_for(thread_id), Entry(
             type="item", parent_id=self.last_entry_id(thread_id), payload=payload).to_dict())
+        entries = self.read_entries(thread_id)
+        # 该修订已写入日志；审计条目要与裁决同事务落地，且只记录脱敏摘要。
+        audit_entries = self._approval_audit_entries(entries, item, outcome)
+        if audit_entries:
+            path = self.path_for(thread_id)
+            parent_id = self.last_entry_id(thread_id)
+            for entry in audit_entries:
+                entry.parent_id = parent_id
+                self._append_line(path, entry.to_dict())
+                parent_id = entry.id
         self._index_thread(thread_id, connection)
         return {"approval": approval, "executionState": payload["executionState"],
                 "status": payload.get("status", item.get("status")),
                 "threadId": thread_id, "turnId": item.get("turnId"), "itemId": item["id"],
-                "toolName": item["toolName"], "decision": decision,
+                "toolName": item["toolName"], "decision": outcome.value,
                 "executed": (True if payload["executionState"] == "completed" else
                              False if payload["executionState"] in {"not_executed", "not_approved"} else None),
                 "changed": True, "errorCode": payload.get("errorCode"),
@@ -2749,6 +2942,12 @@ class SessionStore:
                         revision = Entry(type="item", parent_id=parent_id, payload=payload)
                         self._append_line(self.path_for(thread_id), revision.to_dict())
                         parent_id = revision.id
+                        audit_entries = self._approval_audit_entries(
+                            entries, item, ApprovalOutcome.EXPIRED)
+                        for audit_entry in audit_entries:
+                            audit_entry.parent_id = parent_id
+                            self._append_line(self.path_for(thread_id), audit_entry.to_dict())
+                            parent_id = audit_entry.id
                 archive_entry = Entry(type="thread_info", parent_id=parent_id,
                                       payload={"archived": True})
                 self._append_line(self.path_for(thread_id), archive_entry.to_dict())
@@ -3663,7 +3862,7 @@ class SessionStore:
 
         return self._with_repaired_index(read)
 
-    _BRANCH_INDEPENDENT_TYPES = frozenset({"attachment", "thread_info", "queue"})
+    _BRANCH_INDEPENDENT_TYPES = frozenset({"attachment", "thread_info", "queue", "approval_audit"})
 
     @classmethod
     def _active_entries(cls, entries: list[dict]) -> list[dict]:
@@ -4285,6 +4484,13 @@ class SessionStore:
                         unknown_summary="上次进程在操作收尾前退出，结果不确定；先核对平台状态，不要直接重试。",
                         not_executed_summary="上次进程在工具执行前退出，该操作未执行；旧审批已经失效。")
                     self.append(thread_id, Entry(type="item", parent_id=self.last_entry_id(thread_id), payload=payload))
+                    if pending_approval and self._approval_audit_base(item) is not None:
+                        audit_base = self._approval_audit_base(item)
+                        self.record_approval_decided(
+                            thread_id, approval_id=audit_base["approvalId"],
+                            item_id=audit_base["itemId"], turn_id=audit_base["turnId"],
+                            tool_name=audit_base["toolName"], params_digest=audit_base["paramsDigest"],
+                            outcome=ApprovalOutcome.EXPIRED)
                     if affected_turn:
                         recovered_turns.add(affected_turn)
                 for turn in turns:
@@ -4362,6 +4568,13 @@ class SessionStore:
                     not_executed_summary="回合在工具执行前失败，该操作未执行；旧审批已经失效。")
                 self.append(thread_id, Entry(type="item", parent_id=self.last_entry_id(thread_id),
                                              payload=payload))
+                if pending_approval and self._approval_audit_base(item) is not None:
+                    audit_base = self._approval_audit_base(item)
+                    self.record_approval_decided(
+                        thread_id, approval_id=audit_base["approvalId"],
+                        item_id=audit_base["itemId"], turn_id=audit_base["turnId"],
+                        tool_name=audit_base["toolName"], params_digest=audit_base["paramsDigest"],
+                        outcome=ApprovalOutcome.EXPIRED)
                 settled += 1
             return settled
 

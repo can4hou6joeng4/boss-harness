@@ -48,8 +48,8 @@ LEAF_MARK = (
     "if target is not None and (not isinstance(target, str) or target not in records",
     'or records[target].get("type") != "turn"):',
 )
-# 跨分支保留的会话级状态：附件、会话信息、队列。
-BRANCH_TYPES = '_BRANCH_INDEPENDENT_TYPES = frozenset({"attachment", "thread_info", "queue"})'
+# 跨分支保留的会话级状态：附件、会话信息、队列与只读审批审计。
+BRANCH_TYPES = '_BRANCH_INDEPENDENT_TYPES = frozenset({"attachment", "thread_info", "queue", "approval_audit"})'
 
 
 def _read(relative: str) -> str:
@@ -120,6 +120,7 @@ def _behavior_checks() -> int:
         _record("attachment", "att", {"digest": "a" * 64}),
         _record("thread_info", "info", {"title": "标题"}),
         _record("queue", "q1", {"id": "q1"}),
+        _record("approval_audit", "aud", {"event": "approval/asked", "auditOnly": True}),
         _record("task_phase", "p1", {"taskId": "t1", "ownerKind": "turn",
                                      "phase": "prepare", "status": "completed"}),
         _record("task_phase", "p2", {"taskId": "t2", "ownerKind": "turn",
@@ -136,7 +137,7 @@ def _behavior_checks() -> int:
         _record("leaf", "l3", {"targetId": "t1"}),
     ]
     checked += _expect_value(_ids(SessionStore._active_entries(extras)),
-                             ["u1", "t1", "a1", "att", "info", "q1", "p1", "b1", "ma1", "e1", "c1"],
+                             ["u1", "t1", "a1", "att", "info", "q1", "aud", "p1", "b1", "ma1", "e1", "c1"],
                              "跨分支保留与归属筛选")
 
     attempts = [

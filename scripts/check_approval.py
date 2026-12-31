@@ -61,10 +61,13 @@ RESPOND_FRAGMENTS = (
 AGENT_FRAGMENTS = (
     "if (wait is None or wait.decision is not None or self.cancelled()",
     "wait.decision_record = persist()",
-    'else "approve" if approved else "deny"',
+    'recorded = (ApprovalOutcome.parse(wait.decision_record.get("decision"))',
+    "ApprovalOutcome.APPROVE if approved else ApprovalOutcome.DENY",
     "wait.event.set()",
     "if wait is not None and wait.decision is None:",
-    'wait.decision = "expired"',
+    "wait.decision = parsed",
+    "wait.decision = ApprovalOutcome.CANCELLED",
+    "wait.decision = ApprovalOutcome.EXPIRED",
     "remaining = wait.deadline - time.monotonic()",
     "wait.event.wait(min(0.2, remaining))",
     "self._pending_approvals.clear()",
@@ -85,8 +88,14 @@ NOTIFY_ORDER = (
     'payload["onlineDecision"] = False',
     "return self.events.emit(method, payload)",
     "event = self.events.emit(method, payload, publish=False)",
-    'request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)',
     'approval_id = payload["approvalId"]',
+    "try:",
+    'request = self.server.request("item/tool/requestApproval", event["params"], timeout=self.approval_timeout)',
+    "except Exception as exc:",
+    "ApprovalOutcome.EXPIRED if isinstance(exc, TimeoutError)",
+    "else ApprovalOutcome.UNAVAILABLE",
+    'job["runner"].expire_approval(approval_id, outcome)',
+    "return event",
     "self._server_approvals[approval_id] = request.id",
     'if job["runner"].approval_settled(approval_id):',
     "self._server_approvals.pop(approval_id, None)",
@@ -100,8 +109,10 @@ NOTIFY_ORDER = (
     'raise ValueError("审批响应无效")',
     "job[\"runner\"].resolve_approval(approval_id, result[\"approved\"], persist=lambda:",
     'self.sessions.decide_approval(approval_id, result["approved"], live_owner=True))',
+    "except TimeoutError:",
+    "job[\"runner\"].expire_approval(approval_id, ApprovalOutcome.EXPIRED)",
     "except Exception:",
-    "job[\"runner\"].expire_approval(approval_id)",
+    "job[\"runner\"].expire_approval(approval_id, ApprovalOutcome.UNAVAILABLE)",
     "request.future.add_done_callback(completed)",
 )
 SESSION_FRAGMENTS = (
@@ -147,7 +158,9 @@ PAYLOAD_FRAGMENTS = (
     "def _approval_decision_payload(",
     "decision: str",
     "live_owner: bool",
-    "approval = {**item[\"approval\"], \"decision\": decision, \"decidedAt\": _now()}",
+    "outcome = ApprovalOutcome.parse(decision)",
+    "value = outcome.value",
+    "approval = {**item[\"approval\"], \"decision\": value, \"decidedAt\": _now()}",
     "payload.update(revises=item[\"id\"], approval=approval)",
     "return approval, payload",
 )
@@ -155,7 +168,9 @@ APPLICATION_EXTRA = (
     "expired = self.sessions.expired_pending_approvals()",
     "result = self.sessions.expire_approval(approval_id)",
     "failures[approval_id] = failures.get(approval_id, 0) + 1",
-    'job["runner"].expire_approval(approval_id)',
+    'job["runner"].expire_approval(approval_id, outcome)',
+    'job["runner"].expire_approval(approval_id, ApprovalOutcome.EXPIRED)',
+    'job["runner"].expire_approval(approval_id, ApprovalOutcome.UNAVAILABLE)',
 )
 
 
@@ -843,7 +858,7 @@ def _immediate_invalid_or_cancel() -> int:
                 checked += _expect_value(
                     (final.get("errorCode"), final.get("executionState"),
                      (final.get("approval") or {}).get("decision")),
-                    ("APPROVAL_EXPIRED", "not_executed", "expired"), f"立即{label}终态")
+                    ("APPROVAL_UNAVAILABLE", "not_executed", "unavailable"), f"立即{label}终态")
                 checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), f"立即{label}无泄漏")
             finally:
                 probe.close()
@@ -894,7 +909,7 @@ def _timeout_and_interrupt() -> int:
                 checked += _expect_value(
                     (final.get("errorCode"), final.get("executionState"),
                      (final.get("approval") or {}).get("decision")),
-                    ("CANCELLED", "not_executed", "expired"), "取消审批终态")
+                    ("CANCELLED", "not_executed", "cancelled"), "取消审批终态")
                 checked += _expect_value(probe.pending_state(), (0, {}, 0, 0), "取消审批无泄漏")
             finally:
                 release_write.set()

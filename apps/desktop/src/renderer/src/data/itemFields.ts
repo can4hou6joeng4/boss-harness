@@ -12,7 +12,9 @@ const TOOL_EXECUTION_STATES = new Set<NonNullable<ThreadItem["executionState"]>>
   "queued", "pending_approval", "approved", "not_approved", "executing",
   "completed", "failed", "not_executed", "outcome_unknown",
 ]);
-const APPROVAL_DECISIONS = new Set<NonNullable<ApprovalState["decision"]>>(["approve", "deny", "expired"]);
+const APPROVAL_DECISIONS = new Set<NonNullable<ApprovalState["decision"]>>([
+  "approve", "deny", "expired", "cancelled", "unavailable",
+]);
 
 /** 普通对象：排除数组与 null，审批参数和工具参数只接受键值对。 */
 export function plainRecord(value: unknown): Record<string, unknown> | undefined {

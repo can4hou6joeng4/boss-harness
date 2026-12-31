@@ -9,6 +9,8 @@ const DECISION_TEXT: Record<string, string> = {
   approve: "已批准",
   deny: "已拒绝",
   expired: "审批已失效，已按未批准处理",
+  cancelled: "审批等待已取消，已按未批准处理",
+  unavailable: "审批通道不可用，已按未批准处理",
 };
 
 // Date 可表示的最大时刻；超出后 toISOString 会抛错。

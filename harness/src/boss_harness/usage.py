@@ -236,6 +236,12 @@ def summarize_usage(entries: Iterable[dict], active_turn_ids: set[str] | None = 
                 cache_prev_prompt = None
                 cache_prev_read = 0
                 cache_reported = False
+        elif kind == "turn":
+            if (track_cache and payload.get("status") == "running"
+                    and bounded_identifier(payload.get("continuedFromTurnId")) is not None):
+                # 续接回合从新的上下文边界开始，前序区间的请求基线不再可比。
+                cache_prev_prompt = None
+                cache_reported = False
         elif kind == "model_usage":
             turn_id = bounded_identifier(payload.get("turnId"))
             if turn_id is None:

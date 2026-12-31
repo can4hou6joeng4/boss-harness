@@ -135,7 +135,8 @@ EXPORT_FRAGMENTS = (
 LABEL_FRAGMENTS = (
     '_TURN_STATUS = {"completed": "已完成", "interrupted": "已中断", "blocked": "已阻断", "error": "出错",',
     '"running": "进行中（导出时尚未结束）"}',
-    '_APPROVAL_DECISIONS = {"approve": "用户批准", "deny": "用户拒绝", "expired": "审批已失效"}',
+    '_APPROVAL_DECISIONS = {"approve": "用户批准", "deny": "用户拒绝", "expired": "审批已失效",',
+    '"cancelled": "审批已取消", "unavailable": "审批通道不可用"}',
     'return _TURN_STATUS.get(value, "状态不明") if isinstance(value, str) else "状态不明"',
     'return "等待审批"',
     'return _APPROVAL_DECISIONS.get(value, "状态不明") if isinstance(value, str) else "状态不明"',
@@ -575,7 +576,8 @@ def _label_checks() -> int:
         checked += _expect_value(_turn_status_label(value), "状态不明", f"未知回合状态 {value!r}")
     checked += _expect_value(_approval_label(None), "等待审批", "审批等待")
     for value, expected in (("approve", "用户批准"), ("deny", "用户拒绝"),
-                            ("expired", "审批已失效")):
+                            ("expired", "审批已失效"), ("cancelled", "审批已取消"),
+                            ("unavailable", "审批通道不可用")):
         checked += _expect_value(_approval_label(value), expected, f"审批结论 {value}")
     for value in ("unknown", 0, ["approve"]):
         checked += _expect_value(_approval_label(value), "状态不明", f"未知审批结论 {value!r}")

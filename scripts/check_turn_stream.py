@@ -60,8 +60,8 @@ RUN_FRAGMENTS = (
     "loop_guard = LoopGuard()",
     'if type(self.request_offset) is not int or not 0 <= self.request_offset <= max_model_requests:\n                raise ValueError("模型续接请求偏移超出配置上限")',
     "for _round in range(self.request_offset, max_model_requests):",
-    'if staged[0]:\n                        loop_guard.reset()',
-    "if self.context_check is not None:\n                    self.context_check([*external_messages, *messages], self.system_prompt)",
+    'if staged[0]:\n                            loop_guard.reset()',
+    "if self.context_check is not None:\n                        self.context_check([*external_messages, *messages], self.system_prompt)",
     "def _history_messages(request: ModelRequest,",
     "if tuple(request.messages[:len(external_messages)]) != external_messages:",
     'raise ValueError("模型请求外部上下文前缀被修改，拒绝继续")',
@@ -79,8 +79,8 @@ RUN_FRAGMENTS = (
     'code": "CONTEXT_BUDGET_EXCEEDED"',
     'purpose="turn", request_index=_round, cancel_event=self._cancel,',
     "for commit in commits:\n"
-          "                        try:\n                            commit()\n"
-          "                        except Exception:\n                            pass",
+          "                            try:\n                                commit()\n"
+          "                            except Exception:\n                                pass",
     "if len(calls) > MAX_TOOL_BATCH_CALLS:",
     'code": "TOOL_BATCH_LIMIT"',
     'message = "Anthropic 工具续接签名超过内核保存预算；本响应中的工具未执行。"',
@@ -96,7 +96,11 @@ RUN_FRAGMENTS = (
     "if parallel_handled:",
     "if not parallel_handled:",
     "不要自动重试。",
-    "recovery_budget.consume_retry(self._cancel)",
+    "recovery_budget.reserve_retry(self._cancel)",
+    "self._summary_generation(thread_id)",
+    "if advanced and reservation.commit():",
+    "loop_guard.reset()",
+    "recovered_request = replacement",
     "（共享模型恢复次数已用尽，未启动自动上下文恢复）",
     '"outputObserved": self.last_stream_output_observed',
     "details[\"errorInfo\"] = self.last_stream_error.event_payload()",
@@ -249,7 +253,7 @@ from boss_harness.models.types import (  # noqa: E402
     AssistantMessage, ModelErrorInfo, ModelRequest, StreamEvent, TextBlock, ToolCallBlock,
     ToolResultItem, ToolResultsMessage, ToolSpec, Usage, UserMessage)
 from boss_harness.rpc import JsonRpcServer  # noqa: E402
-from boss_harness.session import SessionStore  # noqa: E402
+from boss_harness.session import Entry, SessionStore  # noqa: E402
 from boss_harness.tool_schema import canonical_schema, validated_arguments  # noqa: E402
 from boss_harness.toolkit import ToolResult  # noqa: E402
 from boss_harness.usage import summarize_usage  # noqa: E402
@@ -2183,6 +2187,11 @@ def _prefix_behavior() -> int:
 
     def recover(request):
         recovered_seen.append(tuple(request.messages))
+        store.append_checkpoint(thread_id, lambda: Entry(
+            type="context_checkpoint",
+            payload={"summary": "恢复后的历史", "throughTurnId": "turn-probe",
+                     "sourceDigest": "a" * 64, "digestVersion": 1,
+                     "checkpointDigest": "b" * 64}))
         return replace(request, messages=(*prefix, UserMessage("恢复后的历史")))
 
     with TemporaryDirectory() as directory:

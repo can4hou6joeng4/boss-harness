@@ -155,6 +155,7 @@ Verify connection lifecycle boundaries  scripts/check_connection_lifecycle.py
 Verify connection report boundaries  scripts/check_connection_report.py
 Verify approval decision boundaries  scripts/check_approval.py
 Verify approval item visibility  scripts/check_approval_item.py
+Verify approval outcome audit  scripts/check_approval_outcome.py
 Verify approval parameter digests  scripts/check_approval_digest.py
 Verify pending approval pages  scripts/check_pending_approvals.py
 Verify approval remember gating  scripts/check_approval_remember.py
@@ -186,6 +187,7 @@ Verify OpenAI stream state machine  scripts/check_openai_stream.py
 Verify Anthropic adapter  scripts/check_anthropic_provider.py
 Verify Anthropic stream state machine  scripts/check_anthropic_stream.py
 Verify context retention hint boundaries  scripts/check_context_keep.py
+Verify context recovery  scripts/check_context_recovery.py
 Verify context edit boundaries  scripts/check_context_edits.py
 Verify context size estimates  scripts/check_context_estimate.py
 Verify tool execution status labels  scripts/check_execution_status.py

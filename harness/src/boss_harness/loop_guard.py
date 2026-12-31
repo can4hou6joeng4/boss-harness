@@ -7,8 +7,11 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import math
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
@@ -29,25 +32,68 @@ LOOP_POLICIES = ("count", "ignore")
 _POLICY_ERROR = "循环提醒策略无效"
 
 
+def _canonical_number(value: int | float) -> str:
+    """把整数与浮点归一到同一十进制表示，避免 ``1`` / ``1.0`` 摘要不同。"""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("参数数值必须是有限数")
+        decimal = Decimal(str(value))
+    else:
+        decimal = Decimal(value)
+    if decimal == 0:
+        return "0"
+    sign, digits, exponent = decimal.as_tuple()
+    digits = list(digits)
+    while len(digits) > 1 and digits[-1] == 0:
+        digits.pop()
+        exponent += 1
+    return f"{'-' if sign else ''}{''.join(map(str, digits))}e{exponent}"
+
+
+def _canonical_value(value: Any, depth: int = 0) -> Any:
+    """把 JSON 兼容值转成带类型标签的规范结构；不同 Python 类型不互相碰撞。"""
+    if depth > 64:
+        raise RecursionError("参数嵌套过深")
+    if value is None:
+        return ["null"]
+    if isinstance(value, bool):
+        return ["bool", value]
+    if isinstance(value, (int, float)):
+        return ["number", _canonical_number(value)]
+    if isinstance(value, str):
+        return ["string", unicodedata.normalize("NFC", value)]
+    if isinstance(value, Mapping):
+        pairs = []
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError("参数对象键必须是字符串")
+            pairs.append([unicodedata.normalize("NFC", key), _canonical_value(item, depth + 1)])
+        pairs.sort(key=lambda pair: pair[0])
+        return ["object", pairs]
+    if isinstance(value, (list, tuple)):
+        return ["array", [_canonical_value(item, depth + 1) for item in value]]
+    raise TypeError("参数包含不可序列化的值")
+
+
 def _argument_digest(tool_name: str, arguments: Mapping[str, Any]) -> str | None:
     """给工具名与规范化参数取摘要；不可安全序列化或编码时放弃本次观察。"""
     try:
         canonical = json.dumps(
-            arguments, sort_keys=True, ensure_ascii=False,
+            _canonical_value(arguments), sort_keys=True, ensure_ascii=False,
             separators=(",", ":"), allow_nan=False,
         )
         if len(canonical.encode("utf-8")) > MAX_ARGUMENT_BYTES:
             return None
         payload = json.dumps(
-            {"tool": tool_name, "arguments": canonical}, sort_keys=True,
+            {"tool": unicodedata.normalize("NFC", tool_name), "arguments": canonical},
             ensure_ascii=False, separators=(",", ":"), allow_nan=False,
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    except (TypeError, ValueError, RecursionError):
+    except (InvalidOperation, TypeError, ValueError, RecursionError):
         # 模型给出的工具名或参数可能带孤立代理项（JSON 转义 \ud800），
-        # ensure_ascii=False 的序列化不报错，按 UTF-8 编码取长度或哈希时才抛
-        # UnicodeEncodeError（ValueError 子类）。参数校验已把这类调用拒绝并交还
-        # 模型自纠，这里只放弃观察，不能让回合因此失败。
+        # 规范化或 UTF-8 编码时会抛 UnicodeEncodeError（ValueError 子类）。
+        # 参数校验已把这类调用拒绝并交还模型自纠，这里只放弃观察，不能让
+        # 回合因此失败，也不能清空此前已观察到的连续计数。
         return None
 
 
@@ -89,7 +135,7 @@ class LoopGuard:
             return None
         digest = _argument_digest(tool_name, arguments)
         if digest is None:
-            self.reset()
+            # 无法观测的一次调用不应清零连续计数；按未观测跳过。
             return None
         if self._key != digest:
             self._key, self._count = digest, 0

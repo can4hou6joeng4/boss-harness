@@ -1,4 +1,4 @@
-## 0.2.0-rc.1711 - 2026-12-31
+## 0.2.0-rc.1712 - 2026-12-31
 
 - 加固持久化恢复与启动自检（[Issue #5064](https://github.com/can4hou6joeng4/boss-harness/issues/5064)、[Issue #5066](https://github.com/can4hou6joeng4/boss-harness/issues/5066)、[Issue #5067](https://github.com/can4hou6joeng4/boss-harness/issues/5067)、[Issue #5076](https://github.com/can4hou6joeng4/boss-harness/issues/5076)、[Issue #5080](https://github.com/can4hou6joeng4/boss-harness/issues/5080)）：索引修复在移动数据库文件前原子写入并同步 `intent.json` 待移动名单，成功写入 manifest 并同步后再删除 intent；自检只读扫描 `repairs/`，发现缺 manifest 的 intent 报 `STATE_REPAIR_INTERRUPTED` 并给出按名单人工恢复提示。自检改为只读 `flock` 探测 `.owner.lock`，被占用报 `STATE_DIRECTORY_OWNED` 且不创建或修改锁文件与目录；新增「Python 版本」检查项，低于 3.11 报 `PYTHON_VERSION_LOW`，否则 `PYTHON_VERSION_VALID`；`_model_check` 单独捕获 `ImportError` / `ModuleNotFoundError` 报 `MODEL_RUNTIME_DEPENDENCY_MISSING`。快照存储增加 `status` 冗余列与 `(status, ordinal)` 索引，队列读取使用 SQL 分类计数与有界窗口查询；恢复时逐项隔离写回失败并记录不含 payload 的警告；`project_queue` 及桌面队列面板透传并展示跳过条数。同步更新用户指南、技术参考、SETUP 与相关契约检查。候选号不代表已发布。
 
