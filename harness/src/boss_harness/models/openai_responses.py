@@ -24,7 +24,12 @@ from typing import Any
 
 import openai
 
-from boss_harness.models.errors import RETRYABLE_STATUSES, SDK_TRANSPORT_ERRORS, openai_error_info
+from boss_harness.models.errors import (
+    RETRYABLE_STATUSES,
+    SDK_TRANSPORT_ERRORS,
+    failure_message,
+    openai_error_info,
+)
 from boss_harness.models.output_budget import (
     MAX_RESPONSE_TEXT_BYTES,
     OutputBudgetExceeded,
@@ -78,6 +83,16 @@ _STOP_REASONS = {
 _TEXT_DELTA_EVENTS = ("response.output_text.delta", "response.refusal.delta")
 #: 会把思考增量推给调用方的两个事件。
 _THINKING_DELTA_EVENTS = ("response.reasoning_summary_text.delta", "response.reasoning_text.delta")
+#: 必须携带合法 output_index 的输出项事件；其它事件不读取该字段。
+_INDEXED_EVENT_KINDS = frozenset({
+    "response.output_item.added",
+    "response.output_item.done",
+    "response.reasoning_summary_part.done",
+    "response.function_call_arguments.delta",
+    "response.function_call_arguments.done",
+    *_TEXT_DELTA_EVENTS,
+    *_THINKING_DELTA_EVENTS,
+})
 
 #: 可重试的 HTTP 状态由错误分类模块统一提供：请求超时/冲突/限流/服务端错误，
 #: 以及兼容网关的 529 overloaded；不再本地另建集合（见 errors.py RETRYABLE_STATUSES）。
@@ -173,6 +188,13 @@ def _usage_from_response(response: object) -> Usage | None:
     )
 
 
+def _output_index(event: object) -> int:
+    index = getattr(event, "output_index", None)
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        raise ValueError("输出项索引无效")
+    return index
+
+
 def _stop_reason(response: object, has_tool_calls: bool) -> tuple[str, str]:
     """返回 (StopReason, 出错说明)。Pi 的 mapStopReason 同此，另加工具调用的覆盖规则。"""
     status = str(getattr(response, "status", "") or "")
@@ -186,12 +208,10 @@ def _stop_reason(response: object, has_tool_calls: bool) -> tuple[str, str]:
             return "length", ""
         return "error", f"响应未完成（{reason or '原因未知'}）"
     if status in ("failed", "cancelled"):
-        error = getattr(response, "error", None)
-        message = str(getattr(error, "message", "") or "") or f"响应状态 {status}"
-        return "error", message
+        return "error", f"响应状态 {status}"
     if status in ("in_progress", "queued"):
         return ("tool_use" if has_tool_calls else "stop"), ""
-    return ("tool_use" if has_tool_calls else "stop"), ""
+    return "error", "响应状态未识别"
 
 
 def prompt_cache_key_for(task_context: object | None) -> str | None:
@@ -563,7 +583,7 @@ class OpenAIResponsesProvider:
                     if terminal is not None:
                         raise ValueError("响应终态之后仍收到流事件")
                     kind = str(getattr(event, "type", ""))
-                    index = int(getattr(event, "output_index", 0) or 0)
+                    index = _output_index(event) if kind in _INDEXED_EVENT_KINDS else 0
 
                     if kind == "response.output_item.added":
                         item = getattr(event, "item", None)
@@ -682,6 +702,8 @@ class OpenAIResponsesProvider:
                             authoritative = None
                         previous = json_buffers.get(index, "")
                         if authoritative is not None:
+                            if not authoritative.startswith(previous):
+                                raise ValueError("工具调用参数权威值与已发增量不一致")
                             budget.reconcile(index, authoritative)
                             json_buffers[index] = authoritative
                         arguments_done[index] = authoritative
@@ -857,7 +879,8 @@ class OpenAIResponsesProvider:
                             error_info, code, f"{error_type} {message}"
                         )
                         yield StreamEvent(
-                            type="error", reason="error", error=self._redact(f"接口错误 {code}：{message}"),
+                            type="error", reason="error",
+                            error=failure_message(error_info, fallback="模型流返回错误"),
                             error_info=error_info,
                             message=(AssistantMessage(
                                 blocks=(), stop_reason="error", usage=_usage_from_response(response))
@@ -871,7 +894,8 @@ class OpenAIResponsesProvider:
                         error_info = openai_error_info(event, source="stream_error", status_code=200)
                         self._last_error_retryable = _stream_error_retryable(error_info, code, message)
                         yield StreamEvent(
-                            type="error", reason="error", error=self._redact(f"接口错误 {code}：{message}"),
+                            type="error", reason="error",
+                            error=failure_message(error_info, fallback="模型流返回错误"),
                             error_info=error_info,
                         )
                         return
@@ -930,7 +954,7 @@ class OpenAIResponsesProvider:
             yield StreamEvent(
                 type="error",
                 reason="error",
-                error=self._redact(f"接口错误 {exc.status_code}：{_error_message(exc)}"),
+                error=failure_message(error_info, fallback="模型请求失败"),
                 error_info=error_info,
             )
             return
@@ -939,14 +963,17 @@ class OpenAIResponsesProvider:
             self._last_error_retryable = True
             error_info = openai_error_info(None, source="transport_error", retryable=True,
                                            transport_error=exc)
-            yield StreamEvent(type="error", reason="error", error=self._redact(f"连接失败：{exc}"),
+            yield StreamEvent(type="error", reason="error",
+                              error=failure_message(error_info, fallback="模型连接失败"),
                               error_info=error_info)
             return
         except SDK_TRANSPORT_ERRORS as exc:
-            # Preserve the existing no-retry policy for unwrapped body failures.
-            self._last_error_retryable = False
-            error_info = openai_error_info(None, source="transport_error", transport_error=exc)
-            yield StreamEvent(type="error", reason="error", error="模型流传输失败",
+            # SSE body reads can bypass the SDK's APIConnectionError wrapper；按同一瞬时口径重试。
+            self._last_error_retryable = True
+            error_info = openai_error_info(None, source="transport_error", retryable=True,
+                                           transport_error=exc)
+            yield StreamEvent(type="error", reason="error",
+                              error=failure_message(error_info, fallback="模型连接失败"),
                               error_info=error_info)
             return
         except openai.APIError as exc:
@@ -963,7 +990,7 @@ class OpenAIResponsesProvider:
             yield StreamEvent(
                 type="error",
                 reason="error",
-                error=self._redact(f"接口错误 {code}：{message}"),
+                error=failure_message(error_info, fallback="模型流返回错误"),
                 error_info=error_info,
             )
             return

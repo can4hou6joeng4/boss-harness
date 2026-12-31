@@ -43,6 +43,7 @@ from boss_harness.models.openai_responses import (  # noqa: E402
     OpenAIResponsesProvider,
     _error_message,
     _message_text,
+    _output_index,
     _parse_arguments,
     _reasoning_text,
     _stop_reason,
@@ -82,7 +83,7 @@ CONSTANT_FRAGMENTS = (
     '"cancelled": "error",',
     '_TEXT_DELTA_EVENTS = ("response.output_text.delta", "response.refusal.delta")',
     '_THINKING_DELTA_EVENTS = ("response.reasoning_summary_text.delta", "response.reasoning_text.delta")',
-    "from boss_harness.models.errors import RETRYABLE_STATUSES, SDK_TRANSPORT_ERRORS, openai_error_info",
+    "from boss_harness.models.errors import (\n    RETRYABLE_STATUSES,\n    SDK_TRANSPORT_ERRORS,\n    failure_message,\n    openai_error_info,\n)",
     "_RETRYABLE_STATUS = RETRYABLE_STATUSES",
     '_TRANSIENT_ERROR_MARKERS = ("service_unavailable", "server_error", "overloaded", "temporarily")',
     'raise ValueError(f"非法 JSON 常量: {value}")',
@@ -123,8 +124,20 @@ STOP_ORDER = (
     'return "length", ""',
     'return "error", f"响应未完成（{reason or \'原因未知\'}）"',
     'status in ("failed", "cancelled")',
-    'message = str(getattr(error, "message", "") or "") or f"响应状态 {status}"',
+    'return "error", f"响应状态 {status}"',
     'status in ("in_progress", "queued")',
+    'return "error", "响应状态未识别"',
+)
+OUTPUT_INDEX_FRAGMENTS = (
+    "def _output_index(event: object) -> int:",
+    'index = getattr(event, "output_index", None)',
+    "if isinstance(index, bool) or not isinstance(index, int) or index < 0:",
+    'raise ValueError("输出项索引无效")',
+    "return index",
+    "_INDEXED_EVENT_KINDS = frozenset({",
+    'index = _output_index(event) if kind in _INDEXED_EVENT_KINDS else 0',
+    "if not authoritative.startswith(previous):",
+    'raise ValueError("工具调用参数权威值与已发增量不一致")',
 )
 CACHE_REQUEST_FRAGMENTS = (
     "import hashlib",
@@ -436,7 +449,7 @@ def _stream_api_error_behavior_checks() -> int:
          starts[0].error if starts else "", starts[0].error_info if starts else "missing",
          len(ends), ends[0].attempt if ends else -1,
          ends[0].reason if ends else "", ends[0].error if ends else "missing"),
-        (1, 2, 3, 500, "接口错误 server_error：temporarily overloaded <redacted>", None,
+        (1, 2, 3, 500, "模型服务暂时不可用，稍后自动重试", None,
          1, 2, "success", ""),
         "流内 APIError 重试事件字段与脱敏",
     )
@@ -469,7 +482,7 @@ def _stream_api_error_behavior_checks() -> int:
     _expect_value(
         (error.reason, error.error, error.error_info.status_code if info else None,
          info.retryable if info is not None else "missing"),
-        ("error", "接口错误 529：overloaded", 529, None),
+        ("error", "接口错误 529", 529, None),
         "HTTP 529 重试耗尽终态且诊断保持未知",
     )
     checked += 3
@@ -490,19 +503,19 @@ def _stream_api_error_behavior_checks() -> int:
          info.source if info else None, info.status_code if info else None,
          info.provider_code if info else None,
          any(_SECRET in event.error for event in events)),
-        ("error", "接口错误 server_error：overloaded <redacted>",
+        ("error", "模型服务暂时不可用，稍后自动重试",
          "stream_error", 200, "server_error", False),
         "流内 APIError 重试耗尽终态与脱敏",
     )
     checked += 3
 
-    for label, body, expected_code, expected_retryable in (
+    for label, body, expected_code, expected_retryable, expected_message in (
         ("无结论错误", {"code": "invalid_request_error", "message": f"bad request {_SECRET}"},
-         None, None),
+         None, None, "模型流返回错误"),
         ("配额耗尽", {"code": "insufficient_quota", "message": f"quota exhausted {_SECRET}"},
-         None, False),
+         None, False, "模型配额已用尽，请检查账单或更换模型"),
         ("上下文溢出", {"code": "context_length_exceeded", "message": "context too long"},
-         "CONTEXT_OVERFLOW", None),
+         "CONTEXT_OVERFLOW", None, "模型上下文窗口已超出"),
     ):
         events, requests, budget, waits = _run_retry_stream([
             [_stream_api_error(body)], _completed_events()])
@@ -522,8 +535,8 @@ def _stream_api_error_behavior_checks() -> int:
             f"流内 APIError {label}结构化诊断",
         )
         _expect_value(
-            (_SECRET in error.error, error.error.startswith("接口错误 ")),
-            (False, True), f"流内 APIError {label}保持脱敏结构",
+            (_SECRET in error.error, error.error == expected_message),
+            (False, True), f"流内 APIError {label}固定标签不回显原文",
         )
         checked += 3
 
@@ -588,7 +601,7 @@ def _stream_api_error_behavior_checks() -> int:
          ends[0].reason if ends else "",
          error.reason, error.error, error.error_info,
          any(_SECRET in event.error for event in events)),
-        (2, 3, 500, "接口错误 server_error：overloaded <redacted>",
+        (2, 3, 500, "模型服务暂时不可用，稍后自动重试",
          2, "aborted", "aborted", "请求已取消", None, False),
         "流内 APIError 退避期取消字段与脱敏",
     )
@@ -1029,8 +1042,8 @@ def _retry_behavior_checks() -> int:
             _expect_value(error.error.endswith(_RETRY_AFTER_SUFFIX), True,
                           f"Retry-After {label} 固定说明")
             _expect_value(raw not in error.error, True, f"Retry-After {label} 不回显原始头")
-            _expect_value((_SECRET not in error.error, "<redacted>" in error.error),
-                          (True, True), f"Retry-After {label} 脱敏")
+            _expect_value((_SECRET not in error.error, "<redacted>" not in error.error),
+                          (True, True), f"Retry-After {label} 固定标签不回显原始头")
             checked += 8
         for label, headers, delay_ms in (
             ("0", {"retry-after": "0"}, 0),
@@ -1092,8 +1105,55 @@ def _retry_behavior_checks() -> int:
         checked += _stream_api_error_behavior_checks()
         checked += _lazy_abort_behavior_checks()
         checked += _retry_budget_checks()
+        checked += _stream_structure_behavior_checks()
     finally:
         openai_responses.openai = previous
+    return checked
+
+
+def _stream_structure_behavior_checks() -> int:
+    checked = 0
+    for label, events in (
+        ("缺失 output_index", [
+            SimpleNamespace(type="response.output_text.delta", delta="x"),
+        ]),
+        ("非法 output_index", [
+            SimpleNamespace(type="response.output_text.delta", output_index=True, delta="x"),
+        ]),
+    ):
+        stream, requests, budget, waits = _run_retry_stream([events])
+        error = stream[-1]
+        _expect_value(
+            (error.type, error.error if error.type == "error" else "", requests, waits,
+             budget.reserve_calls),
+            ("error", "模型流处理异常（ValueError）", 1, [], 0),
+            f"{label} 失败关闭不重试",
+        )
+        checked += 1
+    # 权威参数与已发增量不一致必须失败关闭，不能静默覆盖或补发。
+    mismatch = [
+        SimpleNamespace(
+            type="response.output_item.added", output_index=0,
+            item=SimpleNamespace(type="function_call", id="fc1", call_id="call1", name="tool"),
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.delta", output_index=0, item_id="fc1",
+            delta="abc",
+        ),
+        SimpleNamespace(
+            type="response.function_call_arguments.done", output_index=0, item_id="fc1",
+            arguments="abx",
+        ),
+    ]
+    stream, requests, budget, waits = _run_retry_stream([mismatch])
+    error = stream[-1]
+    _expect_value(
+        (error.type, error.error if error.type == "error" else "", requests, waits,
+         budget.reserve_calls),
+        ("error", "模型流处理异常（ValueError）", 1, [], 0),
+        "权威参数不以已发增量开头失败关闭",
+    )
+    checked += 1
     return checked
 
 
@@ -1124,16 +1184,38 @@ def _behavior_checks() -> int:
         (SimpleNamespace(status="incomplete", incomplete_details=SimpleNamespace(reason="max_output_tokens")), True, ("length", "")),
         (SimpleNamespace(status="incomplete", incomplete_details=SimpleNamespace(reason="content_filter")), False, ("error", "响应未完成（content_filter）")),
         (SimpleNamespace(status="incomplete"), False, ("error", "响应未完成（原因未知）")),
-        (SimpleNamespace(status="failed", error=SimpleNamespace(message="upstream down")), False, ("error", "upstream down")),
+        (SimpleNamespace(status="failed", error=SimpleNamespace(message="upstream down")), False, ("error", "响应状态 failed")),
         (SimpleNamespace(status="failed"), False, ("error", "响应状态 failed")),
-        (SimpleNamespace(status="cancelled", error=SimpleNamespace(message="cancelled by upstream")), False, ("error", "cancelled by upstream")),
+        (SimpleNamespace(status="cancelled", error=SimpleNamespace(message="cancelled by upstream")), False, ("error", "响应状态 cancelled")),
         (SimpleNamespace(status="in_progress"), True, ("tool_use", "")),
         (SimpleNamespace(status="queued"), False, ("stop", "")),
-        (SimpleNamespace(status="weird"), True, ("tool_use", "")),
-        (object(), False, ("stop", "")),
+        (SimpleNamespace(status="weird"), True, ("error", "响应状态未识别")),
+        (object(), False, ("error", "响应状态未识别")),
     ):
         _expect_value(_stop_reason(response, has_tool_calls), expected, f"终态原因 {response!r}")
         checked += 1
+    # 输出项索引：只接受非 bool 的非负整数。
+    for event, expected in (
+        (SimpleNamespace(output_index=0), 0),
+        (SimpleNamespace(output_index=3), 3),
+    ):
+        _expect_value(_output_index(event), expected, f"输出项索引 {event!r}")
+        checked += 1
+    for event in (
+        SimpleNamespace(),
+        SimpleNamespace(output_index=None),
+        SimpleNamespace(output_index=True),
+        SimpleNamespace(output_index="0"),
+        SimpleNamespace(output_index=1.0),
+        SimpleNamespace(output_index=-1),
+    ):
+        try:
+            _output_index(event)
+        except ValueError as error:
+            _expect_value(str(error), "输出项索引无效", f"非法输出项索引 {event!r}")
+            checked += 1
+        else:
+            raise ValueError(f"非法输出项索引未拒绝：{event!r}")
     # 用量：缺失或不完整的计数不伪造全零；明细缺失时缓存为 0、思考为 None。
     for response, expected in (
         (SimpleNamespace(), None),
@@ -1334,6 +1416,7 @@ def check_openai_responses() -> int:
     for fragments in (CONSTANT_FRAGMENTS, INPUT_FRAGMENTS, USAGE_FRAGMENTS, CACHE_REQUEST_FRAGMENTS,
                       REQUEST_FRAGMENTS, PARSE_FRAGMENTS, TEXT_FRAGMENTS, BRANCH_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
+    checked += _expect(OUTPUT_INDEX_FRAGMENTS, module, MODULE)
     # 终态映射必须按 completed → incomplete → failed/cancelled → in_progress/queued 收敛。
     checked += _ordered(STOP_ORDER, module, MODULE)
     # Retry-After 超限必须在预算预留前停止；清理未确认与预算耗尽仍先于 retry_start。

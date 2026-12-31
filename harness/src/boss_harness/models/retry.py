@@ -1,7 +1,9 @@
 """各 provider 共用的模型请求自动重试参数。
 
-只负责「等多久、最多几次、网关建议等多久」；是否可重试由各 provider 按自己的错误形状判断，
-重试只发生在向调用方产出首个内容事件之前，并受回合共享的模型恢复预算约束。
+只负责「等多久、最多几次、网关建议等多久」以及 retry_start / retry_end 观测事件整理；
+可重试分类的单一权威在 ``errors.py`` 的 ``_retryable_hint`` / ``_anthropic_retryable_hint``，
+provider 只透传其结构化结论。重试只发生在向调用方产出首个内容事件之前，
+并受回合共享的模型恢复预算约束。
 """
 from __future__ import annotations
 
@@ -150,6 +152,11 @@ def _http_date_timestamp(text: str, current: datetime) -> datetime | None:
 
 
 def _http_date_seconds(text: str, now: float) -> float | None:
+    """把 HTTP-date 换算为等待秒数；接受纪元秒 ``now`` 便于测试注入。
+
+    绝对日期只能对照墙钟理解，故调用方默认传入 ``time.time()``；若系统时钟倒退，
+    目标时间可能落在当前时刻之前，这里以 ``max(0.0, ...)`` 夹成 0 秒（已知行为）。
+    """
     try:
         if not math.isfinite(now):
             return None
@@ -163,7 +170,12 @@ def _http_date_seconds(text: str, now: float) -> float | None:
 
 
 def retry_after_seconds(exc: object, *, now: float | None = None) -> float | None:
-    """读 SDK 状态错误上的 Retry-After / Retry-After-Ms 头；支持非负秒数与 HTTP-date。"""
+    """读 SDK 状态错误上的 Retry-After / Retry-After-Ms 头；支持非负秒数与 HTTP-date。
+
+    数值秒数用相对时长，不依赖系统时钟。HTTP-date 是绝对时间，分支使用墙钟
+    ``time.time()``（仅供测试通过 ``now`` 注入纪元秒基准）；系统时钟倒退时等待
+    会被夹成 0 秒，不与「Retry-After 是最小等待时间」的契约一致，这是已知行为。
+    """
     headers = getattr(exc, "response", None)
     headers = getattr(headers, "headers", None)
     if headers is None:
@@ -211,12 +223,24 @@ def retry_aborted_before_attempt(event: StreamEvent) -> bool:
             and event.error == f"已在退避等待中停止，第 {event.attempt} 次尝试未发起")
 
 
+def retry_failure_message(attempt: int, previous_error: str, current_error: str) -> str:
+    """把 retry_start 的尝试序号、上次失败原因与终止异常整理为一条可审计说明。"""
+    previous = (previous_error or "").strip()
+    current = (current_error or "").strip()
+    if attempt <= 0 or not previous:
+        return current
+    prefix = f"第 {attempt} 次重试（上次失败：{previous}）"
+    return f"{prefix}，终止原因：{current}" if current else prefix
+
+
 def with_retry_outcome(events: Iterator[StreamEvent]) -> Iterator[StreamEvent]:
     """在一段已发过 retry_start 的流里补一条 retry_end。
 
     首个非错误事件即视为重试成功；错误事件（含取消）先补失败的 retry_end 再原样转出。
-    provider 已自行产出 retry_end（如退避中取消）时不再重复补发。没有发生重试的流不会多出任何事件；
-    调用方提前关闭流时这里无法再产出事件，由回合执行器负责收尾。
+    补发时带上最近一次 retry_start 的 attempt，并把其失败说明与终止原因合并进
+    ``retry_end.error``（成功时保持空串）。provider 已自行产出 retry_end（如退避中取消）
+    时不再重复补发。没有发生重试的流不会多出任何事件；调用方提前关闭流时这里无法再产出
+    事件，由回合执行器负责收尾。
     """
     try:
         yield from _retry_outcome(events)
@@ -228,15 +252,21 @@ def with_retry_outcome(events: Iterator[StreamEvent]) -> Iterator[StreamEvent]:
 
 def _retry_outcome(events: Iterator[StreamEvent]) -> Iterator[StreamEvent]:
     pending = 0
+    pending_error = ""
     for event in events:
         if event.type == "retry_start":
             pending = event.attempt
+            pending_error = event.error
         elif event.type == "retry_end":
             pending = 0
+            pending_error = ""
         elif pending:
             failed = event.type == "error"
-            yield StreamEvent(type="retry_end", attempt=pending,
-                              reason=(event.reason or "error") if failed else "success",
-                              error=event.error if failed else "")
+            yield StreamEvent(
+                type="retry_end", attempt=pending,
+                reason=(event.reason or "error") if failed else "success",
+                error=retry_failure_message(pending, pending_error, event.error) if failed else "",
+            )
             pending = 0
+            pending_error = ""
         yield event
