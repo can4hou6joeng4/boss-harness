@@ -7,6 +7,8 @@
 默认，空白视为关闭，只接受固定开关写法，未知取值在严格模式失败且不回显原文。
 `_prompt_cache` 解析 `BOSS_HARNESS_PROMPT_CACHE`：未设置与空白都是开启，只接受同一组
 开关写法，拼错的关闭写法不得被当作开启，只有 anthropic 线路读取并严格校验。
+`_prompt_cache_ttl` 与 `_prompt_cache_key` 解析默认关闭的缓存保留时长与 OpenAI
+缓存路由键开关：未设置时不发送新字段，非法值在对应线路严格失败且不回显原文。
 `_request_timeout_seconds` 与 `_max_tokens` 把空白视为未设置，按整数解析并收敛到
 固定错误码；`_configured_model`、`_has_configured_value` 与 `has_anthropic_credential`
 让纯空白占位值不遮蔽后续变量。`resolve_config` 按显式参数 > `BOSS_HARNESS_PROVIDER` >
@@ -48,6 +50,8 @@ from boss_harness.models.provider import (  # noqa: E402
     _normalized_base_url,
     _openai_config,
     _prompt_cache,
+    _prompt_cache_key,
+    _prompt_cache_ttl,
     _request_timeout_seconds,
     _server_side_fallback,
     _stream_stall_timeout,
@@ -83,6 +87,21 @@ CACHE_FRAGMENTS = (
     "if not strict:\n        return True",
     'raise ModelConfigError("MODEL_PROMPT_CACHE_INVALID")',
     'prompt_cache=_prompt_cache(env, strict=resolved == "anthropic"),',
+)
+CACHE_OPTION_FRAGMENTS = (
+    "prompt_cache_ttl: str | None = None",
+    "prompt_cache_key: bool = False",
+    'prompt_cache_ttl=_prompt_cache_ttl(env, provider=resolved, strict=resolved == "anthropic"),',
+    'prompt_cache_ttl=_prompt_cache_ttl(env, provider="openai", strict=True),',
+    "prompt_cache_key=_prompt_cache_key(env),",
+    "_PROMPT_CACHE_TTL_VALUES = {",
+    '"anthropic": frozenset({"5m", "1h"}),',
+    '"openai": frozenset({"30m", "1h"}),',
+    'value = (env.get("BOSS_HARNESS_PROMPT_CACHE_TTL") or "").strip().lower()',
+    'raise ModelConfigError("MODEL_PROMPT_CACHE_TTL_INVALID")',
+    'value = (env.get("BOSS_HARNESS_PROMPT_CACHE_KEY")',
+    'env.get("BOSS_HARNESS_OPENAI_PROMPT_CACHE_KEY") or "").strip().lower()',
+    'raise ModelConfigError("MODEL_PROMPT_CACHE_KEY_INVALID")',
 )
 TIMEOUT_FRAGMENTS = (
     'raw = (env.get("BOSS_HARNESS_MODEL_REQUEST_TIMEOUT_SECONDS") or "").strip()',
@@ -370,6 +389,68 @@ def _resolved_cache(env: dict[str, str], provider: str | None = None) -> object:
         return error.code
 
 
+def _ttl_outcome(env: dict[str, str], *, provider: str = "anthropic",
+                 strict: bool = True) -> object:
+    try:
+        return _prompt_cache_ttl(env, provider=provider, strict=strict)
+    except ModelConfigError as error:
+        return error.code
+
+
+def _key_outcome(env: dict[str, str]) -> object:
+    try:
+        return _prompt_cache_key(env)
+    except ModelConfigError as error:
+        return error.code
+
+
+def _cache_option_checks() -> int:
+    ttl_name = "BOSS_HARNESS_PROMPT_CACHE_TTL"
+    key_name = "BOSS_HARNESS_PROMPT_CACHE_KEY"
+    # 保留时长：默认不发送；每条线路只接受自己的取值，大小写与空白归一。
+    checked = _expect_value((_ttl_outcome({}), _ttl_outcome({}, strict=False)),
+                            (None, None), "缓存时长未设置时不发送")
+    for raw in ("", "  ", "\t\n"):
+        checked += _expect_value(_ttl_outcome({ttl_name: raw}), None,
+                                 f"缓存时长空白不发送 {raw!r}")
+    for raw in ("5m", " 5M ", "1H"):
+        checked += _expect_value(_ttl_outcome({ttl_name: raw}), raw.strip().lower(),
+                                 f"Anthropic 缓存时长 {raw!r}")
+    for raw in ("30m", " 30M ", "1h"):
+        checked += _expect_value(
+            _ttl_outcome({ttl_name: raw}, provider="openai"), raw.strip().lower(),
+            f"OpenAI 缓存时长 {raw!r}")
+    checked += _expect_value(_ttl_outcome({ttl_name: "30m"}), "MODEL_PROMPT_CACHE_TTL_INVALID",
+                             "Anthropic 拒绝 OpenAI 专属时长")
+    checked += _expect_value(_ttl_outcome({ttl_name: "5m"}, provider="openai"),
+                             "MODEL_PROMPT_CACHE_TTL_INVALID",
+                             "OpenAI 拒绝 Anthropic 专属时长")
+    checked += _expect_value(_ttl_outcome({ttl_name: "mystery-value-9"}, strict=False), None,
+                             "缓存时长非严格回退不发送")
+    checked += _expect_value(_ttl_outcome({ttl_name: "mystery-value-9"}, provider="none",
+                                          strict=False), None,
+                             "none 线路不发送缓存时长")
+    checked += _expect_code(
+        lambda: _prompt_cache_ttl({ttl_name: "mystery-value-9"}, provider="anthropic",
+                                  strict=True),
+        "MODEL_PROMPT_CACHE_TTL_INVALID", "缓存时长未知取值不回显原文",
+        absent="mystery-value-9")
+    # 路由键开关：默认关闭；关闭/空白与开启写法均接受，未知取值失败且不回显。
+    for env in ({}, {key_name: ""}, {key_name: "  "}, {key_name: "0"},
+                {key_name: "FALSE"}, {key_name: " no "}, {key_name: "off"}):
+        checked += _expect_value(_key_outcome(env), False, f"缓存键默认关闭 {env!r}")
+    for env in ({key_name: "1"}, {key_name: "TRUE"}, {key_name: " yes "},
+                {key_name: "on"}, {"BOSS_HARNESS_OPENAI_PROMPT_CACHE_KEY": "on"}):
+        checked += _expect_value(_key_outcome(env), True, f"缓存键开启写法 {env!r}")
+    checked += _expect_value(_key_outcome({key_name: "mystery-value-9"}),
+                             "MODEL_PROMPT_CACHE_KEY_INVALID", "缓存键未知取值")
+    checked += _expect_code(
+        lambda: _prompt_cache_key({key_name: "mystery-value-9"}),
+        "MODEL_PROMPT_CACHE_KEY_INVALID", "缓存键未知取值不回显原文",
+        absent="mystery-value-9")
+    return checked
+
+
 def _model_env_checks() -> int:
     checked = _expect_value((DEFAULT_MAX_TOKENS, DEFAULT_MODEL_REQUEST_TIMEOUT_SECONDS,
                              MAX_MODEL_REQUEST_TIMEOUT_SECONDS),
@@ -539,6 +620,37 @@ def _resolve_checks() -> int:
     checked += _expect_value(
         _resolved_cache({**openai_env, "BOSS_HARNESS_PROMPT_CACHE": "mystery"}, "openai"),
         True, "openai 线路不读取缓存开关")
+    # 缓存时长与路由键：显式 opt-in 才进入配置；默认值不改变请求。
+    checked += _expect_value(
+        (resolve_config(anthropic_env).prompt_cache_ttl,
+         resolve_config({**anthropic_env, "BOSS_HARNESS_PROMPT_CACHE_TTL": " 1H "}).prompt_cache_ttl),
+        (None, "1h"), "Anthropic 缓存时长默认不发送并支持显式开启")
+    checked += _expect_code(
+        lambda: resolve_config({**anthropic_env, "BOSS_HARNESS_PROMPT_CACHE_TTL": "mystery-value-9"}),
+        "MODEL_PROMPT_CACHE_TTL_INVALID", "Anthropic 缓存时长严格失败",
+        absent="mystery-value-9")
+    checked += _expect_value(
+        (resolve_config({"BOSS_HARNESS_PROVIDER": "none",
+                         "BOSS_HARNESS_PROMPT_CACHE_TTL": "mystery"}).prompt_cache_ttl,
+         _resolved_cache({"BOSS_HARNESS_PROVIDER": "none",
+                          "BOSS_HARNESS_PROMPT_CACHE": "mystery"})),
+        (None, True), "none 线路忽略缓存选项")
+    openai_default = resolve_config(openai_env, "openai")
+    openai_opt_in = resolve_config({
+        **openai_env, "BOSS_HARNESS_PROMPT_CACHE_TTL": "30m",
+        "BOSS_HARNESS_PROMPT_CACHE_KEY": "on"}, "openai")
+    checked += _expect_value(
+        (openai_default.prompt_cache_ttl, openai_default.prompt_cache_key,
+         openai_opt_in.prompt_cache_ttl, openai_opt_in.prompt_cache_key),
+        (None, False, "30m", True), "OpenAI 缓存选项默认关闭并可显式开启")
+    checked += _expect_code(
+        lambda: resolve_config({**openai_env, "BOSS_HARNESS_PROMPT_CACHE_KEY": "mystery-value-9"},
+                               "openai"),
+        "MODEL_PROMPT_CACHE_KEY_INVALID", "OpenAI 缓存键严格失败", absent="mystery-value-9")
+    checked += _expect_code(
+        lambda: resolve_config({**openai_env, "BOSS_HARNESS_PROMPT_CACHE_TTL": "mystery-value-9"},
+                               "openai"),
+        "MODEL_PROMPT_CACHE_TTL_INVALID", "OpenAI 缓存时长严格失败", absent="mystery-value-9")
     # OpenAI：完整显式配置跳过 Codex 文件；缺项时缺失文件按未配置处理。
     with TemporaryDirectory() as directory:
         full = {**openai_env, "BOSS_HARNESS_CODEX_CONFIG": directory}
@@ -615,6 +727,7 @@ def check_provider_config() -> int:
     checked = _expect(HOST_FRAGMENTS, module, MODULE)
     checked += _expect(SWITCH_FRAGMENTS, module, MODULE)
     checked += _expect(CACHE_FRAGMENTS, module, MODULE)
+    checked += _expect(CACHE_OPTION_FRAGMENTS, module, MODULE)
     checked += _expect(TIMEOUT_FRAGMENTS, module, MODULE)
     checked += _expect(STALL_TIMEOUT_FRAGMENTS, module, MODULE)
     checked += _expect(TOKENS_FRAGMENTS, module, MODULE)
@@ -632,6 +745,7 @@ def check_provider_config() -> int:
     checked += _behavior_checks()
     checked += _base_url_checks()
     checked += _cache_checks()
+    checked += _cache_option_checks()
     checked += _model_env_checks()
     checked += _resolve_checks()
     return checked + 1

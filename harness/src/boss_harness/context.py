@@ -587,6 +587,21 @@ def _message_fingerprint_payload(message: ChatMessage) -> dict[str, Any]:
         for result in message.results]}
 
 
+def ensure_append_only_history(previous: tuple[ChatMessage, ...] | list[ChatMessage] | None,
+                               current: tuple[ChatMessage, ...] | list[ChatMessage], *,
+                               rebuilt: bool = False) -> None:
+    """保证相邻请求的历史只追加、既有前缀逐项不变。
+
+    上下文压缩或溢出恢复会显式重建历史，调用方必须标记 ``rebuilt=True``；
+    普通回合的转向、工具结果与提醒只能追加到尾部，前缀一旦缩短或重排即失败关闭。
+    """
+    if rebuilt or previous is None:
+        return
+    before, after = tuple(previous), tuple(current)
+    if len(after) < len(before) or after[:len(before)] != before:
+        raise ValueError("模型请求历史必须只追加，前缀不得重排；压缩或恢复须显式重建边界")
+
+
 def request_fingerprint(provider: str, request: ModelRequest) -> str:
     payload = {"provider": provider, "model": request.model, "system": request.system,
         "messages": [_message_fingerprint_payload(message) for message in request.messages],
@@ -1395,7 +1410,8 @@ class ContextService:
         checkpoint = _PreviewCheckpoint(
             checkpoint, render_write_ledger([item for item in selected if item["id"] in covered]))
         prefix = self._history_projection([], checkpoint, summaries)
-        return replace(request, messages=(*leading, *prefix, *history[len(expected):]))
+        return replace(request, messages=(*leading, *prefix, *history[len(expected):]),
+                       history_rebuilt=True)
 
     def check(self, messages: tuple[ChatMessage, ...] | list[ChatMessage], system: str) -> None:
         if estimate_tokens(messages, system) > self.window - self.reserve - 4096:

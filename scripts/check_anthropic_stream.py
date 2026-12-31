@@ -365,7 +365,7 @@ CACHE_ORDER = (
     '        prefix_digest = anthropic_prefix_digest(request.system, kwargs.get("tools"), kwargs["messages"])',
     "        task = request.task_context",
     '        if self.prompt_cache and task is not None and task.purpose == "turn":',
-    "            kwargs = with_cache_breakpoints(kwargs)",
+    "            kwargs = with_cache_breakpoints(kwargs, ttl=self.prompt_cache_ttl)",
 )
 LIFECYCLE_ORDER = (
     "        saw_message_start = False",
@@ -617,13 +617,18 @@ def _request(**overrides) -> ModelRequest:
 
 def _run(events: list, *, fallback: bool = False, abort: bool = False,
          gate=None, gate_after: int = 0, timeout: int = 120, stall: int = 120,
-         request: ModelRequest | None = None, cache: bool | None = None) -> tuple:
+         request: ModelRequest | None = None, cache: bool | None = None,
+         cache_ttl: str | None = None) -> tuple:
     _FakeAsyncAnthropic.holder.clear()
     _FakeAsyncAnthropic.holder.update(events=events, gate=gate, gate_after=gate_after)
     with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-api-key"}, clear=False):
         os.environ.pop("ANTHROPIC_AUTH_TOKEN", None)
-        # 缺省不传开关，沿用配置默认值；只有显式关闭的用例才传。
-        options = {} if cache is None else {"prompt_cache": cache}
+        # 缺省不传开关，沿用配置默认值；只有显式关闭或开启保留时长的用例才传。
+        options: dict[str, object] = {}
+        if cache is not None:
+            options["prompt_cache"] = cache
+        if cache_ttl is not None:
+            options["prompt_cache_ttl"] = cache_ttl
         provider = anthropic_provider.AnthropicProvider(
             ModelConfig(provider="anthropic", model="m1", api_key=Secret("k"),
                         server_side_fallback=fallback, request_timeout_seconds=timeout,
@@ -1380,6 +1385,22 @@ def _cache_checks() -> int:
     checked += _expect_value(
         (_FakeAsyncAnthropic.holder["path"], kwargs["system"], kwargs["messages"]),
         ("beta", *marked), "beta 路径同样带断点")
+    # 显式保留时长只进入断点，不新增顶层参数；非回合请求与关闭开关的请求仍保持原形状。
+    ttl_ephemeral = {"type": "ephemeral", "ttl": "1h"}
+    ttl_marked = ([{"type": "text", "text": "sys", "cache_control": ttl_ephemeral}],
+                  [{"role": "user", "content": [{"type": "text", "text": "hi", "cache_control": ttl_ephemeral}]}])
+    ttl_kwargs, _ = captured(_request(task_context=turn), cache_ttl="1h")
+    checked += _expect_value((ttl_kwargs["system"], ttl_kwargs["messages"]), ttl_marked,
+                             "显式保留时长进入回合断点")
+    checked += _expect_value(sorted(ttl_kwargs), sorted(turn_kwargs),
+                             "保留时长不新增顶层参数")
+    kwargs, _ = captured(_request(task_context=ModelTaskContext(purpose="compaction", request_index=0)),
+                         cache_ttl="1h")
+    checked += _expect_value((kwargs["system"], kwargs["messages"]), plain,
+                             "非回合请求不带保留时长")
+    kwargs, _ = captured(_request(task_context=turn), cache=False, cache_ttl="1h")
+    checked += _expect_value((kwargs["system"], kwargs["messages"]), plain,
+                             "关闭开关后显式保留时长不生效")
 
     # 工具回合：断点落在最后一个工具结果上；更早的消息、工具定义与回放的思考块保持原样。
     tools = [{"name": "boss_search", "description": "搜索", "input_schema": {"type": "object"}}]
@@ -1415,6 +1436,9 @@ def _cache_checks() -> int:
     _, without = captured(request, list(thinking_events), cache=False)
     checked += _expect_value((message.blocks[0].prefix_digest, without.blocks[0].prefix_digest),
                              (expected, expected), "断点不进入思考块的前缀摘要")
+    _, with_ttl = captured(request, list(thinking_events), cache_ttl="1h")
+    checked += _expect_value(with_ttl.blocks[0].prefix_digest, expected,
+                             "保留时长不进入思考块的前缀摘要")
     return checked
 
 

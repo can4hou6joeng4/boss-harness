@@ -188,7 +188,9 @@ def summarize_usage(entries: Iterable[dict], active_turn_ids: set[str] | None = 
     compared with the previous one, ``min(previousPrompt, prompt) - cacheRead``
     is charged when it exceeds ``CACHE_MISS_FLOOR``, invalid records neither
     count nor become the baseline, and ``context_checkpoint`` / branch-summary
-    entries reset the baseline.  The branch view is a projection with
+    entries reset the baseline while recording the before/after prompt and cache
+    read tokens of the first valid request on each side as ``compaction``.
+    The branch view is a projection with
     interleaved abandoned requests, so a linear baseline is not meaningful
     there and no miss estimate is reported.
     """
@@ -198,9 +200,16 @@ def summarize_usage(entries: Iterable[dict], active_turn_ids: set[str] | None = 
     job_meta: dict[str, dict] = {}
     track_cache = active_turn_ids is None
     cache_prev_prompt: int | None = None
+    cache_prev_read = 0
     cache_reported = False
     cache_missed_tokens = 0
     cache_miss_count = 0
+    cache_compaction = {
+        "count": 0,
+        "beforePromptTokens": 0, "beforeCacheReadTokens": 0,
+        "afterPromptTokens": 0, "afterCacheReadTokens": 0,
+    }
+    cache_compaction_before: dict[str, int] | None = None
     for entry in entries:
         kind = entry.get("type")
         payload = entry.get("payload")
@@ -217,8 +226,15 @@ def summarize_usage(entries: Iterable[dict], active_turn_ids: set[str] | None = 
                         if meta.get(key) is None:
                             meta[key] = value
             if track_cache:
-                # 上下文被摘要替换后，相邻请求的前缀不再可比。
+                # 上下文被摘要替换后，相邻请求的前缀不再可比；
+                # 记录边界前后的首个有效请求，量化压缩对缓存命中的影响。
+                if cache_prev_prompt is not None:
+                    cache_compaction_before = {
+                        "promptTokens": cache_prev_prompt,
+                        "cacheReadTokens": cache_prev_read,
+                    }
                 cache_prev_prompt = None
+                cache_prev_read = 0
                 cache_reported = False
         elif kind == "model_usage":
             turn_id = bounded_identifier(payload.get("turnId"))
@@ -252,7 +268,15 @@ def summarize_usage(entries: Iterable[dict], active_turn_ids: set[str] | None = 
                 if missed > CACHE_MISS_FLOOR:
                     cache_missed_tokens += missed
                     cache_miss_count += 1
+            if cache_compaction_before is not None:
+                cache_compaction["count"] += 1
+                cache_compaction["beforePromptTokens"] += cache_compaction_before["promptTokens"]
+                cache_compaction["beforeCacheReadTokens"] += cache_compaction_before["cacheReadTokens"]
+                cache_compaction["afterPromptTokens"] += prompt
+                cache_compaction["afterCacheReadTokens"] += cache_read
+                cache_compaction_before = None
             cache_prev_prompt = prompt
+            cache_prev_read = cache_read
             cache_reported = cache_reported or cache_read + cache_write > 0
         elif kind == "context_summary_usage":
             _add(summary, payload.get("provider"), payload.get("model"), payload.get("usage"))
@@ -275,5 +299,10 @@ def summarize_usage(entries: Iterable[dict], active_turn_ids: set[str] | None = 
               "summaryJobs": list(jobs.values())[-MAX_SUMMARY_JOBS:], "summaryJobCount": len(jobs),
               "summaryJobsTruncated": len(jobs) > MAX_SUMMARY_JOBS}
     if track_cache:
-        result["cacheWaste"] = {"missedTokens": cache_missed_tokens, "missCount": cache_miss_count}
+        cache_waste: dict[str, Any] = {
+            "missedTokens": cache_missed_tokens, "missCount": cache_miss_count,
+        }
+        if cache_compaction["count"] > 0:
+            cache_waste["compaction"] = cache_compaction
+        result["cacheWaste"] = cache_waste
     return result

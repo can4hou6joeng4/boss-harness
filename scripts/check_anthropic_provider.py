@@ -7,7 +7,7 @@
 「已产出内容后不再重试」以及错误文本不回显私有载荷等边界。
 `with_cache_breakpoints` 为回合请求加提示缓存断点：只在系统提示与最后一条 user
 消息的末块各放一处，返回副本而不改入参，不标记工具定义、更早的消息与空白内容，
-也不使用顶层缓存字段或更长的保留时间。
+也不使用顶层缓存字段；默认不写入缓存保留时间，只有显式传入 `ttl` 时断点才附带该字段。
 """
 
 from __future__ import annotations
@@ -120,17 +120,20 @@ TRANSFORM_FRAGMENTS = (
     "elif block.signature is not None:",
 )
 CACHE_FRAGMENTS = (
-    "def with_cache_breakpoints(kwargs: Mapping[str, object]) -> dict[str, object]:",
+    "def with_cache_breakpoints(kwargs: Mapping[str, object], *, ttl: str | None = None) -> dict[str, object]:",
     "return isinstance(value, str) and bool(value.strip())",
     "marked = dict(kwargs)",
-    'marked["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]',
+    'cache_control: dict[str, str] = {"type": "ephemeral"}',
+    'if ttl is not None:\n        cache_control["ttl"] = ttl',
+    'marked["system"] = [{"type": "text", "text": system, "cache_control": dict(cache_control)}]',
     "if not isinstance(messages, list) or not messages:\n        return marked",
     'if not isinstance(last, dict) or last.get("role") != "user":\n        return marked',
-    'blocks: list[object] = [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]',
+    'blocks: list[object] = [{"type": "text", "text": content, "cache_control": dict(cache_control)}]',
     'and content[-1].get("type") == "tool_result" and _has_text(content[-1].get("content"))):',
-    'blocks = [*content[:-1], {**content[-1], "cache_control": {"type": "ephemeral"}}]',
+    'blocks = [*content[:-1], {**content[-1], "cache_control": dict(cache_control)}]',
     'marked["messages"] = [*messages[:-1], {**last, "content": blocks}]',
     "self.prompt_cache = config.prompt_cache",
+    "self.prompt_cache_ttl = config.prompt_cache_ttl",
 )
 CREDENTIAL_FRAGMENTS = (
     'id = "anthropic"',
@@ -530,6 +533,32 @@ def _cache_checks() -> int:
     with_cache_breakpoints(text_only)
     _expect_value(text_only, text_snapshot, "缓存断点 字符串正文的入参不被修改")
     checked += 1
+    # 显式 opt-in 的保留时长只写进两处断点；系统提示、正文与工具结果使用同一组字段。
+    ttl_control = {"type": "ephemeral", "ttl": "1h"}
+    ttl_system = [{"type": "text", "text": "sys", "cache_control": ttl_control}]
+    ttl_hi = [{"type": "text", "text": "hi", "cache_control": ttl_control}]
+    ttl_input = {"system": "sys", "messages": [user("hi")]}
+    ttl_snapshot = copy.deepcopy(ttl_input)
+    ttl_marked = with_cache_breakpoints(ttl_input, ttl="1h")
+    _expect_value(ttl_marked, {"system": ttl_system, "messages": [user(ttl_hi)]},
+                  "显式保留时长写入系统提示与正文断点")
+    checked += 1
+    _expect_value(ttl_input, ttl_snapshot, "显式保留时长不改入参")
+    checked += 1
+    ttl_result = with_cache_breakpoints(
+        {"system": "sys", "messages": [user([result("t1", "ok"), result("t2", "bad", is_error=True)])]},
+        ttl="5m")
+    ttl_result_control = {"type": "ephemeral", "ttl": "5m"}
+    _expect_value(ttl_result, {
+        "system": [{"type": "text", "text": "sys", "cache_control": ttl_result_control}],
+        "messages": [user([result("t1", "ok"),
+                           result("t2", "bad", is_error=True, cache_control=ttl_result_control)])],
+    }, "显式保留时长写入工具结果末块")
+    checked += 1
+    # 默认调用不得出现 ttl 字段（现有精确用例已固定旧形状，这里再防回归）。
+    default_marked = with_cache_breakpoints({"system": "sys", "messages": [user("hi")]})
+    _expect_value("ttl" in repr(default_marked), False, "默认断点不带保留时间")
+    checked += 1
     return checked
 
 
@@ -568,11 +597,11 @@ def check_anthropic_provider() -> int:
         raise ValueError(f"{MODULE} 不得把未知停止原因回退为正常完成")
     if 'int(getattr(event, "index", 0))' in module:
         raise ValueError(f"{MODULE} 必须严格校验内容块索引")
-    # 顶层缓存字段在部分平台被拒；更长的保留时间会提高写入成本，不能悄悄启用。
+    # 顶层缓存字段在部分平台被拒；保留时长只能由显式配置写进断点，不能悄悄默认启用。
     if 'kwargs["cache_control"]' in module or 'marked["cache_control"]' in module:
         raise ValueError(f"{MODULE} 不得使用顶层缓存字段")
-    if '"ttl"' in module:
-        raise ValueError(f"{MODULE} 不得设置缓存保留时间")
+    if '"ttl": "1h"' in module or '"ttl": "5m"' in module:
+        raise ValueError(f"{MODULE} 不得默认设置缓存保留时间")
     checked += _behavior_checks()
     checked += _cache_checks()
     return checked + 1

@@ -245,6 +245,10 @@ class ModelConfig:
     stream_stall_timeout: int = DEFAULT_MODEL_STREAM_STALL_TIMEOUT_SECONDS
     #: Anthropic 线路是否为回合请求设置提示缓存断点；其他线路不读取。
     prompt_cache: bool = True
+    #: 可选的提示缓存保留时长；未设置时请求体不增加任何新字段。
+    prompt_cache_ttl: str | None = None
+    #: OpenAI 线路是否附带按会话线程稳定派生的 prompt_cache_key；默认关闭。
+    prompt_cache_key: bool = False
 
 
 class Provider(Protocol):
@@ -355,6 +359,7 @@ def resolve_config(
         base_url=base_url,
         server_side_fallback=server_side_fallback,
         prompt_cache=_prompt_cache(env, strict=resolved == "anthropic"),
+        prompt_cache_ttl=_prompt_cache_ttl(env, provider=resolved, strict=resolved == "anthropic"),
     )
 
 
@@ -397,6 +402,8 @@ def _openai_config(env: Mapping[str, str]) -> ModelConfig:
         effort=effort,
         base_url=base_url,
         api_key=Secret(raw_key),
+        prompt_cache_ttl=_prompt_cache_ttl(env, provider="openai", strict=True),
+        prompt_cache_key=_prompt_cache_key(env),
     )
 
 
@@ -438,6 +445,38 @@ def _prompt_cache(env: Mapping[str, str], *, strict: bool) -> bool:
     if not strict:
         return True
     raise ModelConfigError("MODEL_PROMPT_CACHE_INVALID")
+
+
+_PROMPT_CACHE_TTL_VALUES = {
+    "anthropic": frozenset({"5m", "1h"}),
+    "openai": frozenset({"30m", "1h"}),
+}
+
+
+def _prompt_cache_ttl(env: Mapping[str, str], *, provider: str, strict: bool) -> str | None:
+    """可选的缓存保留时长；未设置或空白时不发送新参数，保持默认请求体不变。"""
+    value = (env.get("BOSS_HARNESS_PROMPT_CACHE_TTL") or "").strip().lower()
+    if not value:
+        return None
+    if value in _PROMPT_CACHE_TTL_VALUES.get(provider, frozenset()):
+        return value
+    if not strict:
+        return None
+    raise ModelConfigError("MODEL_PROMPT_CACHE_TTL_INVALID")
+
+
+def _prompt_cache_key(env: Mapping[str, str]) -> bool:
+    """OpenAI `prompt_cache_key` 显式开关；默认关闭。
+
+    同时接受 provider 专属别名，避免部署脚本沿用不同前缀时静默失效。
+    """
+    value = (env.get("BOSS_HARNESS_PROMPT_CACHE_KEY")
+             or env.get("BOSS_HARNESS_OPENAI_PROMPT_CACHE_KEY") or "").strip().lower()
+    if not value or value in _SWITCH_OFF:
+        return False
+    if value in _SWITCH_ON:
+        return True
+    raise ModelConfigError("MODEL_PROMPT_CACHE_KEY_INVALID")
 
 
 def _request_timeout_seconds(env: Mapping[str, str]) -> int:

@@ -52,9 +52,14 @@ USAGE_FRAGMENTS = (
     'return { ...bucket, unverifiedReasons, costUsd: null, costSource: "unavailable" };',
     "const strings = (value: unknown, limit: number): string[] | null => Array.isArray(value) && value.every(item => typeof item === \"string\")",
     "? (value as string[]).slice(0, limit) : null;",
+    "const COMPACTION_KEYS = [",
+    "function cacheCompactionOf(value: unknown): ThreadUsageCacheCompaction | null | undefined {",
+    "if (!COMPACTION_KEYS.every(key => isCount(raw[key]))) return null;",
     "export function cacheWasteOf(value: unknown): ThreadUsageCacheWaste | null | undefined {",
     "if (value === undefined) return undefined;",
     "if (!isCount(raw.missedTokens) || !isCount(raw.missCount)) return null;",
+    "const compaction = cacheCompactionOf(raw.compaction);",
+    "if (compaction === null) return null;",
     "const SKILL_LIMIT = 10;",
     "const SKILL_ID_LIMIT = 200;",
     "function skillIdsOf(value: unknown): string[] | undefined {",
@@ -161,7 +166,21 @@ const results = {
     }),
   ],
   cache: [
-    [undefined, null, { missedTokens: 3, missCount: 2 }, { missedTokens: 3 }, "x", []].map(value => {
+    [
+      undefined, null,
+      { missedTokens: 3, missCount: 2 },
+      { missedTokens: 3, missCount: 2, compaction: {
+        count: 1, beforePromptTokens: 9000, beforeCacheReadTokens: 4000,
+        afterPromptTokens: 3000, afterCacheReadTokens: 500,
+      } },
+      { missedTokens: 3, missCount: 2, compaction: { count: 1 } },
+      { missedTokens: 3, missCount: 2, compaction: {
+        count: 1, beforePromptTokens: 9000, beforeCacheReadTokens: -1,
+        afterPromptTokens: 3000, afterCacheReadTokens: 0,
+      } },
+      { missedTokens: 3, missCount: 2, compaction: null },
+      { missedTokens: 3 }, "x", [],
+    ].map(value => {
       const result = cacheWasteOf(value);
       return result === undefined ? "undefined" : result;
     }),
@@ -312,7 +331,12 @@ EXPECTED_REASONS = (
     [21, "其他 1 种原因 ", "其他 1 种原因", 1],
 )
 EXPECTED_UNREPORTED = ([1, None, None],)
-EXPECTED_CACHE = (["undefined", None, {"missedTokens": 3, "missCount": 2}, None, None, None],)
+EXPECTED_CACHE = (["undefined", None, {"missedTokens": 3, "missCount": 2}, {
+    "missedTokens": 3, "missCount": 2, "compaction": {
+        "count": 1, "beforePromptTokens": 9000, "beforeCacheReadTokens": 4000,
+        "afterPromptTokens": 3000, "afterCacheReadTokens": 500,
+    },
+}, None, None, None, None, None, None],)
 EXPECTED_TURNS = (
     ["t1", ["anthropic"], ["m"], "2026-11-23T08:00:00Z", "2026-11-23T08:01:00+08:00", "completed", 1, False, False],
     [None, None, None, None],
@@ -454,8 +478,8 @@ def _check_documentation() -> int:
     docs = _read(DOCS)
     if "`check_usage_mapping.py`" not in docs:
         raise ValueError(f"{DOCS} 缺少 check_usage_mapping.py")
-    if "共 60 项结构、53 项行为" not in docs:
-        raise ValueError(f"{DOCS} 需说明 check_usage_mapping.py 检查 60 项结构、53 项行为")
+    if "共 65 项结构、53 项行为" not in docs:
+        raise ValueError(f"{DOCS} 需说明 check_usage_mapping.py 检查 65 项结构、53 项行为")
     return 2
 
 

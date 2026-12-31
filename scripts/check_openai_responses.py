@@ -48,6 +48,7 @@ from boss_harness.models.openai_responses import (  # noqa: E402
     _stop_reason,
     _stream_error_retryable,
     _usage_from_response,
+    prompt_cache_key_for,
 )
 from boss_harness.models.output_budget import ResponseTextBudget  # noqa: E402
 from boss_harness.models.provider import ModelConfig  # noqa: E402
@@ -56,6 +57,7 @@ from boss_harness.models.types import (  # noqa: E402
     ModelErrorInfo,
     ModelRecoveryBudget,
     ModelRequest,
+    ModelTaskContext,
     Usage,
     UserMessage,
     _TOKEN_COUNT_OVERFLOW,
@@ -123,6 +125,20 @@ STOP_ORDER = (
     'status in ("failed", "cancelled")',
     'message = str(getattr(error, "message", "") or "") or f"响应状态 {status}"',
     'status in ("in_progress", "queued")',
+)
+CACHE_REQUEST_FRAGMENTS = (
+    "import hashlib",
+    "def prompt_cache_key_for(task_context: object | None) -> str | None:",
+    "if not isinstance(thread_id, str) or not thread_id:\n        return None",
+    'digest = hashlib.sha256(thread_id.encode("utf-8", "surrogatepass")).hexdigest()[:32]',
+    'return f"boss-harness-{digest}"',
+    "self.prompt_cache_ttl = config.prompt_cache_ttl",
+    "self.prompt_cache_key = config.prompt_cache_key",
+    "if self.prompt_cache_ttl is not None:",
+    'kwargs["prompt_cache_options"] = {"ttl": self.prompt_cache_ttl}',
+    "if self.prompt_cache_key:",
+    "cache_key = prompt_cache_key_for(request.task_context)",
+    'kwargs["prompt_cache_key"] = cache_key',
 )
 REQUEST_FRAGMENTS = (
     'id = "openai"',
@@ -1245,10 +1261,78 @@ def _behavior_checks() -> int:
     return checked
 
 
+def _cache_request_checks() -> int:
+    checked = 0
+    base = ModelRequest(model="m1", system="sys", messages=(UserMessage("hi"),))
+    default = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET))
+    )
+    expected_default = {
+        "model": "m1", "instructions": "sys",
+        "input": [{"role": "user", "content": "hi"}],
+        "store": False, "max_output_tokens": 64000,
+    }
+    _expect_value(default._request_kwargs(base), expected_default,
+                  "默认请求体逐字节不变")
+    checked += 1
+    # 即使任务上下文带有线程标识，默认关闭也不能出现任何缓存路由参数。
+    with_context = ModelRequest(model="m1", system="sys", messages=(UserMessage("hi"),),
+                                task_context=ModelTaskContext("turn", 0, thread_id="t-1"))
+    _expect_value(default._request_kwargs(with_context), expected_default,
+                  "默认请求体不因线程标识新增字段")
+    checked += 1
+    opt_in = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET),
+                    prompt_cache_ttl="1h", prompt_cache_key=True)
+    )
+    kwargs = opt_in._request_kwargs(with_context)
+    _expect_value(kwargs.get("prompt_cache_options"), {"ttl": "1h"},
+                  "显式开启缓存时长写入请求")
+    checked += 1
+    key = kwargs.get("prompt_cache_key")
+    _expect_value(isinstance(key, str) and key.startswith("boss-harness-") and len(key) <= 64
+                  and "t-1" not in key, True, "缓存路由键按线程稳定派生且有界")
+    checked += 1
+    _expect_value(opt_in._request_kwargs(with_context).get("prompt_cache_key"), key,
+                  "缓存路由键跨请求稳定")
+    checked += 1
+    other_context = ModelRequest(model="m1", system="sys", messages=(UserMessage("hi"),),
+                                 task_context=ModelTaskContext("turn", 0, thread_id="t-2"))
+    _expect_value(opt_in._request_kwargs(other_context).get("prompt_cache_key") == key, False,
+                  "不同线程使用不同缓存路由键")
+    checked += 1
+    key_only = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET),
+                    prompt_cache_key=True)
+    )
+    _expect_value(set(key_only._request_kwargs(with_context)),
+                  set(expected_default) | {"prompt_cache_key"},
+                  "仅开启路由键时不附带时长")
+    checked += 1
+    ttl_only = OpenAIResponsesProvider(
+        ModelConfig(provider="openai", model="m1", api_key=Secret(_SECRET),
+                    prompt_cache_ttl="30m")
+    )
+    _expect_value(ttl_only._request_kwargs(with_context),
+                  {**expected_default, "prompt_cache_options": {"ttl": "30m"}},
+                  "仅开启时长时不附带路由键")
+    checked += 1
+    _expect_value(prompt_cache_key_for(None), None, "缺少任务上下文时不派生路由键")
+    checked += 1
+    _expect_value(prompt_cache_key_for(ModelTaskContext("turn", 0)), None,
+                  "缺少线程标识时不派生路由键")
+    checked += 1
+    _expect_value(key_only._request_kwargs(base), expected_default,
+                  "缺少线程标识时保持默认请求体")
+    checked += 1
+    return checked
+
+
 def check_openai_responses() -> int:
     module = _read(MODULE)
     checked = 0
-    for fragments in (CONSTANT_FRAGMENTS, INPUT_FRAGMENTS, USAGE_FRAGMENTS, REQUEST_FRAGMENTS, PARSE_FRAGMENTS, TEXT_FRAGMENTS, BRANCH_FRAGMENTS):
+    for fragments in (CONSTANT_FRAGMENTS, INPUT_FRAGMENTS, USAGE_FRAGMENTS, CACHE_REQUEST_FRAGMENTS,
+                      REQUEST_FRAGMENTS, PARSE_FRAGMENTS, TEXT_FRAGMENTS, BRANCH_FRAGMENTS):
         checked += _expect(fragments, module, MODULE)
     # 终态映射必须按 completed → incomplete → failed/cancelled → in_progress/queued 收敛。
     checked += _ordered(STOP_ORDER, module, MODULE)
@@ -1268,6 +1352,7 @@ def check_openai_responses() -> int:
         MODULE,
     )
     checked += _behavior_checks()
+    checked += _cache_request_checks()
     with patch("boss_harness.models.retry.time.time", return_value=_NOW):
         checked += _retry_behavior_checks()
     # 反向断言：流内错误必须先看结构化结论，不得整体吞掉异常。

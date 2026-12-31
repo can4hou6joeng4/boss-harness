@@ -1567,12 +1567,23 @@ export type SessionExportSaveResult =
 /** `thread/usage/read` 参数；仅在 `capabilities.threadUsage` 为真时可用。 */
 export interface ThreadUsageReadParams { threadId: string; view?: "log" | "branch"; cursor?: string; limit?: number }
 /**
+ * 压缩前后对照：每个压缩或分支摘要边界两侧各取首个有效请求的输入与缓存读取 token。
+ */
+export interface ThreadUsageCacheCompaction {
+  count: number;
+  beforePromptTokens: number;
+  beforeCacheReadTokens: number;
+  afterPromptTokens: number;
+  afterCacheReadTokens: number;
+}
+/**
  * 缓存未命中估算：按相邻两次已验证请求比较，取两次输入 token 的较小值减去本次缓存读取；
- * 只累计严格超过 1024 的部分，不估算费用。
+ * 只累计严格超过 1024 的部分，不估算费用。压缩前后统计仅在出现边界时返回。
  */
 export interface ThreadUsageCacheWaste {
   missedTokens: number;
   missCount: number;
+  compaction?: ThreadUsageCacheCompaction;
 }
 /** 仅累计可验证的 provider usage；provider 未上报的字段为 null，费用无价目来源时为 null。 */
 export interface ThreadUsageBucket {
