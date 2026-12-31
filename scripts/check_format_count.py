@@ -81,6 +81,8 @@ COCKPIT_DATA_FRAGMENTS = (
     "const length = codePointLength(item);",
     "return length > 0 && length <= MAX_TEXT;",
     "if (!toolListWithinLimit(values)) throw",
+    "if (isObject(value) && value.readOnly === true && value.requiresApproval === true) {",
+    'throw new Error("内核工具清单包含冲突的权限标记");',
     "const tool = toolSummaryOf(value);",
     "if (!uniqueToolNames(tools)) throw",
     '`保留 ${formatCount(policy.keepRecentTokens)} token`',
@@ -391,6 +393,7 @@ expect(
 expect("非字符串描述丢弃", descriptionOf(42), "<missing>");
 expect("缺失描述丢弃", descriptionOf(undefined), "<missing>");
 expect("控制符与空白清洗", descriptionOf("  工\\u0000\\u0085\\u202E具\\n\\t说明  "), "工 具 说明");
+expect("Cf 不可见字符清洗", descriptionOf("a\\u200Bb\\u2060c\\uFEFFd\\u061Ce"), "a b c d e");
 expect("先清洗再按码点截断", descriptionOf(" ".repeat(700) + emoji.repeat(601)), emoji.repeat(600) + "…");
 
 const parsed = readCockpitTools([
@@ -412,6 +415,19 @@ function rejectReason(values: unknown): string {
   }
 }
 expect("拒绝同名工具", rejectReason([parsed[0], parsed[0]]), "内核工具清单包含重复工具");
+expect(
+  "拒绝只读与审批冲突的权限标记",
+  rejectReason([{ name: "conflict", description: "x", readOnly: true, requiresApproval: true }]),
+  "内核工具清单包含冲突的权限标记",
+);
+expect(
+  "冲突标记整份清单回退",
+  rejectReason([
+    { name: "ok", description: "x", readOnly: true, requiresApproval: false },
+    { name: "conflict", description: "x", readOnly: true, requiresApproval: true },
+  ]),
+  "内核工具清单包含冲突的权限标记",
+);
 const tools = Array.from({ length: 257 }, (_, i) => ({ ...parsed[0], name: "demo_" + i }));
 expect("允许 256 个工具", readCockpitTools(tools.slice(0, 256)).length, 256);
 expect("拒绝超限清单", rejectReason(tools), "内核工具清单无法识别");
@@ -453,7 +469,7 @@ console.log(`PASS ${passed}`);
 
 EXPECTED = 13
 SIZE_EXPECTED = 18
-TOOL_EXPECTED = 21
+TOOL_EXPECTED = 24
 MODEL_EXPECTED = 10
 
 

@@ -183,6 +183,7 @@ export function isHarnessRpcRejection(error: unknown): boolean {
 
 /** 渲染层展示用的内核错误文案上限（Unicode 码点）。 */
 const HARNESS_ERROR_TEXT_LIMIT = 300;
+const UNSAFE_ERROR_TEXT = /[\p{Cc}\p{Cf}]/gu;
 
 function sliceCodePoints(text: string, limit: number): string {
   return Array.from(text).slice(0, limit).join("");
@@ -200,9 +201,9 @@ export function harnessErrorText(error: unknown): string {
     ? (codePointLength(stripped) > HARNESS_ERROR_TEXT_LIMIT ? sliceCodePoints(stripped, HARNESS_ERROR_TEXT_LIMIT) : stripped)
     : "无法读取本地内核响应";
   if (value?.rpcError === true && typeof value.code === "number") {
-    return `${message}（内核 ${value.code}${typeof data?.code === "string" ? ` / ${data.code}` : ""}）`;
+    return `${message}（内核 ${value.code}${typeof data?.code === "string" ? ` / ${data.code}` : ""}）`.replace(UNSAFE_ERROR_TEXT, " ");
   }
-  return message;
+  return message.replace(UNSAFE_ERROR_TEXT, " ");
 }
 
 function contextRequest<T>(method: string, params: unknown): Promise<T> {

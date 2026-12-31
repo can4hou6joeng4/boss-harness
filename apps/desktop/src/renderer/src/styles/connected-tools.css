@@ -32,6 +32,11 @@
   outline-offset: var(--cpui-focus-ring-offset);
 }
 
+.connected-tools-surface .connected-tools-refresh:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
 .connected-tools-surface .connected-tools-state {
   display: block;
   margin: 0 0 var(--cpui-space-1);
