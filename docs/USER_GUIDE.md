@@ -39,7 +39,7 @@
 
 ## 当前候选与客户端升级
 
-当前源码使用 npm `0.2.0-rc.1718` / Python `0.2.0rc1718` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
+当前源码使用 npm `0.2.0-rc.1719` / Python `0.2.0rc1719` 与 JSON-RPC `0.2.0`；`main` 为开发分支，最新实际预发布见 [GitHub Releases](https://github.com/can4hou6joeng4/boss-harness/releases)。下列客户端约束保持兼容；逐批变更、修复计数与候选准备历史见 [CHANGELOG](../CHANGELOG.md)，不从使用指南重复发布状态。
 
 - 握手的 `protocolVersion` 使用字符串，`capabilities` 使用对象或 null。非法类型返回 `-32602`，同一连接可修正参数后重试握手。
 - `thread/read` 和 `thread/resume` 的 `snapshot` 使用布尔 true / false，不能用字符串或 null。true 返回冻结快照，缺省或 false 返回普通读取。
@@ -122,6 +122,7 @@ Anthropic 线路另有三个可选项。`BOSS_HARNESS_SERVER_FALLBACK` 控制请
 | `ATTACHMENT_STORAGE_LIMIT_INVALID` | `BOSS_HARNESS_MAX_ATTACHMENT_STORAGE_BYTES` 与 `BOSS_HARNESS_MAX_ATTACHMENT_STORAGE_OBJECTS` 去除首尾空白后须为 1 至 `2^63-1` 的十进制整数；空值或只有空白时使用各自默认值。 |
 | `MODEL_LIMITS_INVALID` | `BOSS_HARNESS_MODEL_LIMITS` 的 JSON 结构、`provider/model` 键或容量取值无效；空值或只有空白视为未设置。格式见[内核与业务契约参考](TECHNICAL_REFERENCE.md)。 |
 | `COMPACTION_CONFIG_INVALID` | `BOSS_HARNESS_COMPACTION` 的 JSON 字段、类型或取值范围无效；空值或只有空白视为未设置。格式见[内核与业务契约参考](TECHNICAL_REFERENCE.md)。 |
+| `PRECOMPACTION_CONFIG_INVALID` | `BOSS_HARNESS_PRECOMPACTION` 的 JSON 字段、类型或取值范围无效；空值或只有空白视为未设置。格式见[内核与业务契约参考](TECHNICAL_REFERENCE.md)。 |
 
 报告不回显这些变量的原值。检查只判断格式与取值范围，不核对摘要线路的凭据、声明的容量是否与模型服务一致，也不读取 `config.json` 中的持久自动压缩设置。
 
@@ -416,6 +417,8 @@ OpenAI Responses 与 Anthropic Messages 的单次传输默认最多运行 600 �
 ## 自动压缩默认策略
 
 内核默认启用自动压缩：输入预算使用达到 80% 时生成摘要，并尽量保留最近 20000 token。这里的「token」是预算估算口径，不是供应商 tokenizer 的精确计数：有同一业务线路的可信 `model_usage` 前缀时按 usage 增量校准各回合，否则按消息长度保守估算；切点只落在完整回合边界，且不会摘要当前运行回合。没有新增可压缩内容时计划会被拒绝，不会生成空摘要。桌面「设置 → 上下文」可查看并修改这三项默认值；内核侧对应 `config/autoCompaction/set`（能力 `autoCompactionConfig`），只接受 `enabled`、`triggerPercent`（1–100）与 `keepRecentTokens`（1–1000000）。保存后立即在当前进程生效，并原子写入内核状态目录下的 `config.json`；重启后仍生效，其他顶层配置键保持不变。摘要使用的 provider、model、effort 不在此界面修改，仍由启动配置决定。保留目标不低于当前模型输入预算时，自动压缩通常没有更早的可压缩内容，压缩后也可能仍超出预算；上下文面板会在设置与手动规划处提示，此时应调低保留目标或新建会话。「设置 → 上下文」在保留目标不低于当前模型上下文窗口时也会提示，默认值保存后对其他会话同样生效；内核断连或重新读取期间不显示该提示，避免把上一轮的窗口当成当前模型。
+
+后台预压缩默认关闭。如需显式开启，在启动内核前设置 `BOSS_HARNESS_PRECOMPACTION` JSON，可使用 `enabled`、`triggerPercent`（1–100）和 `keepRecentTokens`（1–1000000）；空值或只有空白仍按关闭处理。回合完成后达到阈值时，内核在每个会话最多生成一个绑定当前来源摘要、完整回合切点、保留边界和摘要模型配置的后台摘要；消费前会重新校验，来源变化或任务失效时回退现有同步压缩。后台摘要不提前写检查点，取消、关闭和失败冷却有界；配置拒绝未知字段、重复键、非法类型 / 范围及超过 4096 字节的 JSON。开启该选项会产生额外摘要模型请求与用量，只有明确需要闲时预生成时才应启用。
 
 摘要可以使用与业务回合不同的 provider 或模型。若单独选择 Anthropic 且缺少非空环境凭据，桌面「会话上下文」会标明当前没有可用的摘要模型；仍可查看预算和整理计划，不能开始压缩。自动压缩与上下文溢出恢复均在提交前，按业务回合实际使用的 provider/model 检查摘要、保留历史、当前输入及工具定义的完整预算。容纳不下时以 `COMPACTION_INSUFFICIENT` 暂停，不保存新摘要检查点、不继续业务请求，原始记录与既有检查点保留；可减少当前输入或保留目标，或新建会话后明确继续。摘要线路本身不可用时，例如配置为 `none`、进程以显式 `none` 启动、本机缺少对应凭据或摘要模型不支持指定推理档位，当前回合也会以明确压缩错误码暂停，而不是笼统报成回合执行失败；先修正摘要配置或显式关闭自动压缩，再核对会话并明确发起下一步。摘要模型返回空内容、超长内容、非正常停止或只有「N/A」「无内容」「待补充」这类占位文本时，同样以明确错误码结束且不写检查点；退化下限是去掉标点与空白后至少 8 个字母、数字或表意字符，且整段不能只是占位词或其复读 / 拼接；正常短摘要不受影响。摘要响应被输出上限截断时判为 `COMPACTION_SUMMARY_TRUNCATED`，不写检查点，并按 0%、10%、20%、50%、100% 五档从最旧成功工具结果开始按比例删减后重试，保留最近消息与原始错误；五档耗尽仍被截断时以该错误码结束，可提高摘要模型输出上限、改用其他摘要模型或新建会话。预算超限或上下文溢出等必须压缩失败会保留原历史并暂停回合，返回可操作错误码；仅在预算内的阈值触发为非必须压缩，摘要任务启动后失败会发出可见的 `context/compactionFailed`，保留原历史与既有检查点并跳过压缩继续当前回合。摘要输出统一整理为 `Active work`、`Constraints`、`Decisions`、`Context` 四节，空节写 `None`；上一版摘要中的标识符与引号内逐字内容若在新摘要中丢失且没有同标签更新行，会按原分节确定性补回。关键节超过硬行数上限时会保留前几行并写入截断标记，总长度超过 12 000 字符或本次预算时以 `COMPACTION_TOO_LARGE` 拒绝，不会静默截断或写入检查点。暂停不自动重试或继续业务请求，也不撤销已执行的工具或外部操作。
 

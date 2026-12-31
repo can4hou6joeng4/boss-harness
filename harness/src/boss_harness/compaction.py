@@ -17,6 +17,46 @@ from boss_harness.models.capabilities import REASONING_EFFORTS
 _FIELDS = ("enabled", "triggerPercent", "keepRecentTokens", "provider", "model", "effort")
 _COMPACTION_FIELDS = set(_FIELDS)
 _PROVIDERS = {"anthropic", "openai", "codex"}
+_PRECOMPACTION_FIELDS = ("enabled", "triggerPercent", "keepRecentTokens")
+
+
+@dataclass(frozen=True)
+class PrecompactionPolicy:
+    """Opt-in idle precompaction policy; unlike automatic recovery it is off by default."""
+    enabled: bool = False
+    trigger_percent: int = 70
+    keep_recent_tokens: int = 20_000
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise ValueError("后台预压缩 enabled 必须是布尔值")
+        if type(self.trigger_percent) is not int or not 1 <= self.trigger_percent <= 100:
+            raise ValueError("后台预压缩 triggerPercent 必须是 1 到 100 的整数")
+        if type(self.keep_recent_tokens) is not int or not 1 <= self.keep_recent_tokens <= 1_000_000:
+            raise ValueError("后台预压缩 keepRecentTokens 必须是 1 到 1000000 的整数")
+
+    @classmethod
+    def from_environment(cls) -> "PrecompactionPolicy":
+        raw = os.environ.get("BOSS_HARNESS_PRECOMPACTION")
+        if not raw or not raw.strip():
+            return cls()
+        def _unique_precompaction(pairs: list[tuple]) -> dict:
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate field")
+                result[key] = value
+            return result
+        try:
+            if len(raw.encode("utf-8")) > 4096:
+                raise ValueError("too large")
+            value = json.loads(raw, object_pairs_hook=_unique_precompaction)
+            if not isinstance(value, dict) or set(value) - set(_PRECOMPACTION_FIELDS):
+                raise ValueError
+            return cls(value.get("enabled", False), value.get("triggerPercent", 70),
+                       value.get("keepRecentTokens", 20_000))
+        except (TypeError, ValueError, UnicodeError, json.JSONDecodeError, RecursionError):
+            raise ValueError("BOSS_HARNESS_PRECOMPACTION 配置无效") from None
 
 
 def verified_policy(value: Any, fields: tuple[str, ...] = _FIELDS) -> dict | None:
