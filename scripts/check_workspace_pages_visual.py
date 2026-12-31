@@ -10,10 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 RECENT_COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/RecentSessionRow.tsx"
 STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
+PRIMITIVE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-primitives.css"
+PRIMITIVE_COMPONENT = ROOT / "apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx"
 REPLICA = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 SCOPE = ".workspace-pages-surface"
+PRIMITIVE_SCOPES = (".workspace-page-header-surface", ".workspace-empty-state-surface", ".recent-session-row-surface")
 PAGE_CHROME_CONSUMERS = (
-    ("apps/desktop/src/renderer/src/shell/WorkspacePages.tsx", ("page-heading", "page-search", "page-empty", "page-section-title", "page-empty-note", "page-empty-action")),
+    ("apps/desktop/src/renderer/src/shell/WorkspacePages.tsx", ("page-search", "page-empty", "page-section-title", "page-empty-note", "page-empty-action")),
+    ("apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx", ("page-heading", "workspace-page-header-surface")),
     ("apps/desktop/src/renderer/src/components/WorkspaceSkills.tsx", ("page-search", "page-section-head", "page-section-title", "page-tool-empty", "page-empty-note")),
     ("apps/desktop/src/renderer/src/components/WorkspaceInstructionsSection.tsx", ("page-section-head", "page-section-title", "page-tool-empty", "page-empty-note")),
 )
@@ -181,19 +185,17 @@ def find_opening(text: str, start: int, end: int) -> int:
     return -1
 
 
-def selector_error(selector: str) -> str | None:
+def selector_error(selector: str, scopes: tuple[str, ...] = (SCOPE,)) -> str | None:
     if not selector:
         return "空 selector"
     if "*" in selector or "\\" in selector:
         return "selector 含有禁止的通配或转义"
-    if not selector.startswith(SCOPE):
-        return "selector 越界"
-    if len(selector) > len(SCOPE) and selector[len(SCOPE)] not in " .:#>[+~":
+    if not any(selector.startswith(scope) and (len(selector) == len(scope) or selector[len(scope)] in " .:#>[+~") for scope in scopes):
         return "selector 越界"
     return None
 
 
-def parse_rules(css: str, enforce_scope: bool = True) -> list[tuple[str, str, tuple[str, ...]]]:
+def parse_rules(css: str, enforce_scope: bool = True, scopes: tuple[str, ...] = (SCOPE,)) -> list[tuple[str, str, tuple[str, ...]]]:
     cleaned = strip_comments(css)
     result: list[tuple[str, str, tuple[str, ...]]] = []
 
@@ -228,7 +230,7 @@ def parse_rules(css: str, enforce_scope: bool = True) -> list[tuple[str, str, tu
                 walk(opening + 1, closing, contexts + (normalized,))
             else:
                 selectors = split_selectors(prelude)
-                failures = [selector_error(selector) for selector in selectors] if enforce_scope else [None] * len(selectors)
+                failures = [selector_error(selector, scopes) for selector in selectors] if enforce_scope else [None] * len(selectors)
                 if not selectors or any(failures):
                     reason = next((failure for failure in failures if failure), "缺少 selector")
                     raise ValueError(f"{reason}：{prelude}")
@@ -303,14 +305,14 @@ def motion_errors(parsed: list[tuple[str, str, tuple[str, ...]]]) -> list[str]:
     return errors
 
 
-def style_errors(css: str) -> list[str]:
+def style_errors(css: str, scopes: tuple[str, ...] = (SCOPE,)) -> list[str]:
     try:
         cleaned = strip_comments(css)
     except ValueError as error:
         return [str(error)]
     errors = [category for pattern, category in FORBIDDEN_STYLE if pattern.search(cleaned)]
     try:
-        parsed = parse_rules(cleaned)
+        parsed = parse_rules(cleaned, scopes=scopes)
     except ValueError as error:
         errors.append(str(error))
         return errors
@@ -473,12 +475,12 @@ def page_chrome_mutation_errors(css: str, baseline: tuple[tuple[str, str, tuple[
 
 def heading_contract_errors(css: str) -> list[str]:
     required = {
-        ".workspace-pages-surface .page-heading": {"display": "flex", "justify-content": "space-between", "align-items": "flex-end"},
-        ".workspace-pages-surface .page-heading h1": {"font-family": "var(--font-display)", "font-size": "24px", "font-weight": "500", "line-height": "1.6"},
-        ".workspace-pages-surface .page-heading p": {"font-size": "12px", "line-height": "1.6", "margin-top": "3px"},
+        ".workspace-page-header-surface.page-heading": {"display": "flex", "justify-content": "space-between", "align-items": "flex-end"},
+        ".workspace-page-header-surface.page-heading h1": {"font-family": "var(--font-display)", "font-size": "24px", "font-weight": "500", "line-height": "1.6"},
+        ".workspace-page-header-surface.page-heading p": {"font-size": "12px", "line-height": "1.6", "margin-top": "3px"},
     }
     actual: dict[str, dict[str, str]] = {}
-    for selector, body, contexts in parse_rules(css):
+    for selector, body, contexts in parse_rules(css, scopes=PRIMITIVE_SCOPES):
         if not contexts:
             actual.setdefault(selector, {}).update(dict(declarations(body)))
     return [f"标题区 scoped 声明缺失或漂移：{selector}" for selector, required_values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in required_values.items())]
@@ -528,7 +530,7 @@ def page_section_contract_errors(css: str) -> list[str]:
 
 def page_empty_contract_errors(css: str) -> list[str]:
     required = {
-        ".workspace-pages-surface .page-empty": {
+        ".workspace-empty-state-surface.page-empty": {
             "min-height": "320px",
             "display": "flex",
             "flex-direction": "column",
@@ -536,41 +538,41 @@ def page_empty_contract_errors(css: str) -> list[str]:
             "align-items": "center",
             "justify-content": "center",
             "text-align": "center",
-            "color": "var(--cpui-muted)",
+            "color": "var(--cpui-muted-foreground)",
             "padding": "var(--cpui-space-6)",
             "border": "1px dashed var(--cpui-border)",
             "border-radius": "var(--radius-xl)",
             "background": "color-mix(in srgb, var(--cpui-surface) 42%, transparent)",
         },
-        ".workspace-pages-surface .page-empty h2": {
+        ".workspace-empty-state-surface.page-empty h2": {
             "font-family": "var(--font-display)",
             "font-size": "20px",
             "font-weight": "500",
             "color": "var(--cpui-foreground)",
         },
-        ".workspace-pages-surface .page-empty h2:focus-visible": {
+        ".workspace-empty-state-surface.page-empty h2:focus-visible": {
             "outline": "var(--cpui-focus-ring-width) solid var(--cpui-focus-ring-color)",
             "outline-offset": "var(--cpui-focus-ring-offset)",
         },
-        ".workspace-pages-surface .page-empty p": {
-            "color": "var(--cpui-muted)",
+        ".workspace-empty-state-surface.page-empty p": {
+            "color": "var(--cpui-muted-foreground)",
             "font-size": "12px",
             "line-height": "1.9",
             "max-width": "470px",
             "margin-bottom": "var(--cpui-space-2)",
         },
-        ".workspace-pages-surface .page-empty-action": {
+        ".workspace-empty-state-surface.page-empty-action": {
             "display": "flex",
             "flex-direction": "column",
             "align-items": "flex-start",
             "gap": "var(--cpui-space-3)",
         },
-        ".workspace-pages-surface .page-empty-action p": {
+        ".workspace-empty-state-surface.page-empty-action p": {
             "margin": "0",
         },
     }
     actual: dict[str, dict[str, str]] = {}
-    for selector, body, contexts in parse_rules(css):
+    for selector, body, contexts in parse_rules(css, scopes=PRIMITIVE_SCOPES):
         if not contexts:
             actual.setdefault(selector, {}).update(dict(declarations(body)))
     return [f"空态 scoped 声明缺失或漂移：{selector}" for selector, values in required.items() if any(actual.get(selector, {}).get(name) != value for name, value in values.items())]
@@ -586,6 +588,8 @@ def main() -> int:
     workspace = read(COMPONENT)
     recent = read(RECENT_COMPONENT)
     style = read(STYLE)
+    primitive_style = read(PRIMITIVE_STYLE)
+    primitive_component = read(PRIMITIVE_COMPONENT)
     replica = read(REPLICA)
     counts = [0, 0]
 
@@ -596,29 +600,31 @@ def main() -> int:
     consumer_errors = page_chrome_consumer_errors()
     expect(not consumer_errors, "共享 page chrome 消费者缺失：" + "；".join(consumer_errors), counts)
     parsed = parse_rules(style)
-    expect(len(parsed) >= 20, "共享壳层视觉规则不足", counts)
+    primitive_parsed = parse_rules(primitive_style, scopes=PRIMITIVE_SCOPES)
+    expect(len(parsed) >= 12 and len(primitive_parsed) >= 15, "共享壳层视觉规则不足", counts)
     expect(not style_errors(style), "样式安全边界失败：" + str(style_errors(style)), counts, True)
-    expect(all(token in style for token in ("--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-space-")), "CPUI 令牌不完整", counts)
-    heading_declarations = {
-        ".workspace-pages-surface .page-heading": {"display": "flex", "justify-content": "space-between", "align-items": "flex-end"},
-        ".workspace-pages-surface .page-heading h1": {"font-family": "var(--font-display)", "font-size": "24px", "font-weight": "500", "line-height": "1.6"},
-        ".workspace-pages-surface .page-heading p": {"font-size": "12px", "line-height": "1.6", "margin-top": "3px"},
-    }
-    heading_errors = heading_contract_errors(style)
+    expect(not style_errors(primitive_style, scopes=PRIMITIVE_SCOPES), "基础组件样式安全边界失败：" + str(style_errors(primitive_style, scopes=PRIMITIVE_SCOPES)), counts, True)
+    combined_style = style + "\n" + primitive_style
+    expect(all(token in combined_style for token in ("--cpui-surface", "--cpui-foreground", "--cpui-muted", "--cpui-border", "--cpui-ring", "--cpui-focus-ring-color", "--cpui-motion-fast", "--cpui-space-")), "CPUI 令牌不完整", counts)
+    heading_errors = heading_contract_errors(primitive_style)
     expect(not heading_errors, "标题区 scoped 声明缺失或漂移：" + "；".join(heading_errors), counts)
     search_errors = page_search_contract_errors(style)
     expect(not search_errors, "搜索框 scoped 声明缺失或漂移：" + "；".join(search_errors), counts)
     section_errors = page_section_contract_errors(style)
     expect(not section_errors, "页面区块 scoped 声明缺失或漂移：" + "；".join(section_errors), counts)
-    page_empty_errors = page_empty_contract_errors(style)
+    page_empty_errors = page_empty_contract_errors(primitive_style)
     expect(not page_empty_errors, "空态 scoped 声明缺失或漂移：" + "；".join(page_empty_errors), counts)
+    expect(all(fragment in primitive_component for fragment in ("export function PageHeader(", "export function EmptyState(", 'className="page-heading workspace-page-header-surface"', "workspace-empty-state-surface", "ref={headingRef}", "data-recents-empty", "data-library-empty")), "工作区基础组件契约缺失", counts)
+    expect(all(fragment in recent for fragment in ('className="recent-row recent-session-row-surface"', "formatRelativeTime(session.updatedAt, now)")), "最近会话行 CPUI 标记缺失", counts)
+    expect(not runtime_diagnostics(primitive_component), "WorkspacePrimitives 引入危险运行时", counts, True)
     expect(not any(selector in replica for selector in (".page-heading {", ".page-heading h1 {", ".page-heading p {")), "replica.css 仍保留已迁移标题区规则", counts, True)
     expect(not any(selector in replica for selector in (".page-search {", ".page-search input {", ".page-search:focus-within {")), "replica.css 仍保留已迁移搜索框规则", counts, True)
     expect("@media (max-width: 699px)" in style and "@media (prefers-reduced-motion: reduce)" in style and "transition-duration: 0.01ms" in style, "窄窗或 reduced-motion 契约缺失", counts)
+    expect("@media (max-width: 699px)" in primitive_style and "@media (prefers-reduced-motion: reduce)" in primitive_style and "transition-duration: 0.01ms" in primitive_style, "基础组件窄窗或 reduced-motion 契约缺失", counts)
     expect(".workspace-page" not in replica, "replica.css 仍残留壳层根规则", counts, True)
     expect(all(shared in replica for shared in (".page-empty.recent-empty", ".page-tool-empty .subtle-button")), "共享空态规则被误删", counts)
-    expect(not any(token in style for token in OLD_TOKENS), "新壳层样式残留旧主题变量", counts, True)
-    expect(not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|hsl)a?\s*\(", style), "新壳层样式包含硬编码颜色", counts, True)
+    expect(not any(token in combined_style for token in OLD_TOKENS), "新壳层样式残留旧主题变量", counts, True)
+    expect(not re.search(r"#[0-9a-fA-F]{3,8}|\b(?:rgb|hsl)a?\s*\(", combined_style), "新壳层样式包含硬编码颜色", counts, True)
     expect(".workspace-pages-surface.workspace-page:focus-visible" not in style, "不得改变页面根焦点模型", counts, True)
     expect(not runtime_diagnostics(workspace), "WorkspacePages 引入危险运行时", counts, True)
     expect("<RecentSessionRow key={session.id}" in workspace, "最近会话组件接线缺失", counts)
@@ -681,7 +687,7 @@ def main() -> int:
         else:
             expect(detected, "legacy page chrome mutation 未触发守卫：" + label, counts, True)
 
-    missing_heading_layout = style.replace("justify-content: space-between;", "justify-content: flex-start;", 1)
+    missing_heading_layout = primitive_style.replace("justify-content: space-between;", "justify-content: flex-start;", 1)
     expect(bool(heading_contract_errors(missing_heading_layout)), "heading layout mutation 未触发标题区契约守卫", counts, True)
     def remove_scoped_declaration(source: str, selector: str, property_name: str) -> str:
         pattern = re.compile(rf"({re.escape(selector)}\s*\{{)([^{{}}]*)(\}})")
@@ -717,16 +723,16 @@ def main() -> int:
         expect(bool(page_section_contract_errors(mutated)), f"page section declaration mutation 未触发页面区块契约守卫：{selector} {property_name}", counts, True)
 
     for selector, property_name in (
-        (".workspace-pages-surface .page-empty", "display"),
-        (".workspace-pages-surface .page-empty", "gap"),
-        (".workspace-pages-surface .page-empty h2", "font-size"),
-        (".workspace-pages-surface .page-empty h2:focus-visible", "outline"),
-        (".workspace-pages-surface .page-empty p", "line-height"),
-        (".workspace-pages-surface .page-empty-action", "gap"),
-        (".workspace-pages-surface .page-empty-action p", "margin"),
+        (".workspace-empty-state-surface.page-empty", "display"),
+        (".workspace-empty-state-surface.page-empty", "gap"),
+        (".workspace-empty-state-surface.page-empty h2", "font-size"),
+        (".workspace-empty-state-surface.page-empty h2:focus-visible", "outline"),
+        (".workspace-empty-state-surface.page-empty p", "line-height"),
+        (".workspace-empty-state-surface.page-empty-action", "gap"),
+        (".workspace-empty-state-surface.page-empty-action p", "margin"),
     ):
-        mutated = remove_scoped_declaration(style, selector, property_name)
-        expect(mutated != style and bool(page_empty_contract_errors(mutated)), f"page empty declaration mutation 未触发空态契约守卫：{selector} {property_name}", counts, True)
+        mutated = remove_scoped_declaration(primitive_style, selector, property_name)
+        expect(mutated != primitive_style and bool(page_empty_contract_errors(mutated)), f"page empty declaration mutation 未触发空态契约守卫：{selector} {property_name}", counts, True)
 
     escape = chr(92)
     for mutation, label in (

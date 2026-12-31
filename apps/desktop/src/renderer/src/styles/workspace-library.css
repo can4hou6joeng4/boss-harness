@@ -37,7 +37,7 @@
   border-radius: var(--radius-md);
   margin-bottom: 17px;
   background: color-mix(in srgb, var(--cpui-background) 72%, var(--cpui-surface));
-  color: var(--cpui-muted);
+  color: var(--cpui-muted-foreground);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -60,7 +60,7 @@
 
 .library-grid-surface.library-grid > button small,
 .library-grid-surface.library-source-list > li small {
-  color: var(--cpui-muted);
+  color: var(--cpui-muted-foreground);
 }
 
 .library-grid-surface.library-grid > button small {
@@ -86,7 +86,7 @@
   border-radius: var(--radius-lg);
   border-color: var(--cpui-border);
   background: var(--cpui-surface);
-  color: var(--cpui-muted);
+  color: var(--cpui-muted-foreground);
   transition: border-color var(--cpui-motion-fast), background-color var(--cpui-motion-fast);
 }
 

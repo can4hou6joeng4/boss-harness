@@ -24,7 +24,7 @@ from doc_counts import require_documented_counts  # noqa: E402
 COMPONENT = "apps/desktop/src/renderer/src/components/WorkspaceTemplateGrid.tsx"
 PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/workspace-template-grid.css"
-LIBRARY_STYLES = "apps/desktop/src/renderer/src/styles/library-grid.css"
+LIBRARY_STYLES = "apps/desktop/src/renderer/src/styles/workspace-library.css"
 PAGE_STYLES = "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 SKILL_STYLES = "apps/desktop/src/renderer/src/styles/workspace-skills.css"

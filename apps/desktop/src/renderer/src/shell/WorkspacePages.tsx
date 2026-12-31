@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { IconHistory, IconFolder, IconSearch, IconPlus, IconTerminal, IconClose } from "../components/Icons";
+import { IconHistory, IconFolder, IconSearch, IconPlus, IconClose } from "../components/Icons";
 import { ModalSurface } from "../components/ModalSurface";
 import { STRATEGY_DOMAINS, type ProjectFolder, type SessionItem, type MessageItem } from "../data/mockData";
 import { sessionRows } from "../data/sessionRows";
@@ -13,11 +13,11 @@ import type { WorkspaceSkillDialog } from "../components/WorkspaceSkillDialogs";
 import { WorkspaceInstructionsSection } from "../components/WorkspaceInstructionsSection";
 import { WorkspaceTemplateGrid } from "../components/WorkspaceTemplateGrid";
 import "../styles/library-page.css";
-import "../styles/library-grid.css";
 import "../styles/file-detail-surface.css";
-import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, formatSourceQueriedAt, shortLibraryId } from "../data/libraryFiles";
+import { collectLibraryFiles, collectLibrarySources, filterLibraryFiles, filterLibrarySources, shortLibraryId } from "../data/libraryFiles";
 import { ConnectedToolsSection } from "../components/ConnectedToolsSection";
-import { LibraryFileRow } from "../components/LibraryFileRow";
+import { WorkspaceLibraryFiles, WorkspaceLibrarySources } from "../components/WorkspaceLibrary";
+import { EmptyState, PageHeader } from "../components/WorkspacePrimitives";
 import { RecentSessionRow } from "../components/RecentSessionRow";
 import { syncLibraryVisit, withLibraryFile, type LibraryVisit } from "../data/libraryVisit";
 import { archivedRecentsNotice } from "../data/recentsArchivedNotice";
@@ -60,13 +60,13 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
   const recentRows = sessionRows(folders, query);
   // 归档会话默认不出现在最近聊天；有归档时在无匹配提示里说明去处，避免误以为会话被删除。
   const archivedCount = folders.flatMap(folder => folder.sessions).filter(session => session.archived === true).length;
-  if (page === "recents") return <div className="workspace-page workspace-pages-surface recent-sessions-surface" data-screen-label="最近聊天"><div className="page-heading"><div><h1>最近聊天</h1><p>从上次停下的地方继续。</p></div><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />新聊天</button></div><div className="page-search"><IconSearch size={16} /><input ref={recentsSearch} aria-label="筛选最近聊天" placeholder="搜索聊天…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={clearRecentsFilter}><IconClose size={14} /></button>}</div>
+  if (page === "recents") return <div className="workspace-page workspace-pages-surface recent-sessions-surface" data-screen-label="最近聊天"><PageHeader title="最近聊天" description="从上次停下的地方继续。" action={<button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />新聊天</button>} /><div className="page-search"><IconSearch size={16} /><input ref={recentsSearch} aria-label="筛选最近聊天" placeholder="搜索聊天…" value={query} onChange={event => setQuery(event.target.value)} />{query && <button type="button" className="search-clear" data-recents-search-clear aria-label="清除最近聊天筛选" onClick={clearRecentsFilter}><IconClose size={14} /></button>}</div>
     <div className="recent-table">{recentRows.map(({ session, project }) => <RecentSessionRow key={session.id} session={session} project={project} now={now} onSelect={onSelect} />)}
     {!recentRows.length && (query.trim()
-      ? <div className="page-empty-note page-empty-action" data-recents-empty="no-match"><p>{archivedCount > 0 ? archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: true }) : "没有找到匹配的聊天。"}</p><button type="button" className="subtle-button" onClick={clearRecentsFilter}>清空筛选</button></div>
+      ? <EmptyState className="page-empty-note page-empty-action" data-recents-empty="no-match" description={archivedCount > 0 ? archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: true }) : "没有找到匹配的聊天。"}><button type="button" className="subtle-button" onClick={clearRecentsFilter}>清空筛选</button></EmptyState>
       : archivedCount > 0
-        ? <div className="page-empty recent-empty" data-recents-empty="archived"><IconHistory size={36} /><h2 ref={archivedHeading} tabIndex={-1}>所有聊天都已归档</h2><p>{archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })}</p>{archivedSidebarVisible ? null : <button type="button" className="subtle-button" onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}{archivedSidebarVisible && archivedVisibleCount === 0 ? <button type="button" className="subtle-button" onClick={() => { hiddenReveal.current = true; onShowHidden(); }}>显示已隐藏的聊天</button> : null}<button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></div>
-        : <div className="page-empty recent-empty" data-recents-empty="none"><IconHistory size={36} /><h2>还没有聊天</h2><p>创建任务后，聊天会保存在本地并出现在这里，可以从最近的位置继续。</p><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></div>)}</div></div>;
+        ? <EmptyState className="page-empty recent-empty" data-recents-empty="archived" icon={<IconHistory size={36} />} title="所有聊天都已归档" headingRef={archivedHeading} headingTabIndex={-1} description={archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })}>{archivedSidebarVisible ? null : <button type="button" className="subtle-button" onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}{archivedSidebarVisible && archivedVisibleCount === 0 ? <button type="button" className="subtle-button" onClick={() => { hiddenReveal.current = true; onShowHidden(); }}>显示已隐藏的聊天</button> : null}<button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></EmptyState>
+        : <EmptyState className="page-empty recent-empty" data-recents-empty="none" icon={<IconHistory size={36} />} title="还没有聊天" description="创建任务后，聊天会保存在本地并出现在这里，可以从最近的位置继续。"><button className="subtle-button" onClick={onNewTask}><IconPlus size={15} />开始一个任务</button></EmptyState>)}</div></div>;
   if (page === "library") {
     const files = collectLibraryFiles(messages);
     const sources = collectLibrarySources(messages);
@@ -76,21 +76,16 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
     const noMatch = !empty && visibleFiles.length === 0 && visibleSources.length === 0;
     const selected = file === null ? null : files.find(item => item.path === file) ?? null;
     return <div className="workspace-page workspace-pages-surface" data-screen-label="资料库">
-      <div className="page-heading"><div><h1>资料库</h1><p>当前会话中的文件变更与工具来源{preview ? " · 示例" : ""}</p></div></div>
+      <PageHeader title="资料库" description={`当前会话中的文件变更与工具来源${preview ? " · 示例" : ""}`} />
       {!empty && <div className="page-search"><IconSearch size={16} /><input ref={librarySearch} aria-label="筛选资料" placeholder="筛选文件或来源…" value={libraryQuery} onChange={event => setLibraryQuery(event.target.value)} />{libraryQuery && <button type="button" className="search-clear" data-library-search-clear aria-label="清除资料筛选" onClick={clearLibraryFilter}><IconClose size={14} /></button>}</div>}
-      {empty ? <div className="page-empty"><IconFolder size={36} /><h2>资料会汇集在这里</h2><p>会话中出现的文件变更与工具来源会显示在这里。文件变更摘要目前只有示例会话提供；真实会话里调用工具后，来源会出现在下方列表。</p><button className="subtle-button" onClick={onNewTask}>开始一个任务</button></div>
-        : noMatch ? <div className="page-empty-note page-empty-action" data-library-empty="no-match"><p>没有匹配的文件或来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>
+      {empty ? <EmptyState className="page-empty" icon={<IconFolder size={36} />} title="资料会汇集在这里" description="会话中出现的文件变更与工具来源会显示在这里。文件变更摘要目前只有示例会话提供；真实会话里调用工具后，来源会出现在下方列表。"><button className="subtle-button" onClick={onNewTask}>开始一个任务</button></EmptyState>
+        : noMatch ? <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-match" description="没有匹配的文件或来源。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>
         : <>
           {files.length > 0 && <><h2 className="page-section-title">文件 <span>{formatCount(visibleFiles.length)} / {formatCount(files.length)}</span></h2>
-            {visibleFiles.length ? <div className="library-grid library-grid-surface">{visibleFiles.map(item => <LibraryFileRow key={item.path} file={item} onOpenFile={setFile} />)}</div> : <div className="page-empty-note page-empty-action" data-library-empty="no-file-match"><p>没有匹配的文件。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
+            {visibleFiles.length ? <WorkspaceLibraryFiles files={visibleFiles} onOpenFile={setFile} /> : <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-file-match" description="没有匹配的文件。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>}
           </>}
           {sources.length > 0 && <><h2 className="page-section-title">工具来源 <span>{formatCount(visibleSources.length)} / {formatCount(sources.length)}</span></h2>
-            {visibleSources.length ? <ul className="library-source-list library-grid-surface">{visibleSources.map(source => <li key={source.ref}>
-              <IconTerminal size={16} />
-              <span><code>{source.ref}</code><small>{source.tool} · {formatSourceQueriedAt(source.queriedAt)}{source.turnId ? ` · 回合 ${shortLibraryId(source.turnId)}` : ""}</small></span>
-              <button type="button" className="subtle-button" onClick={() => { void copyLibraryText(source.ref, `source:${source.ref}`); }} aria-label={`复制来源 ${source.ref}`}>复制</button>
-              {copyNote?.key === `source:${source.ref}` && <em className="library-copy-note" role="status">{copyNoteText}</em>}
-            </li>)}</ul> : <div className="page-empty-note page-empty-action" data-library-empty="no-source-match"><p>没有匹配的来源。</p><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></div>}
+            {visibleSources.length ? <WorkspaceLibrarySources sources={visibleSources} copyNote={copyNote ? { key: copyNote.key, text: copyNoteText } : null} onCopySource={ref => { void copyLibraryText(ref, `source:${ref}`); }} /> : <EmptyState className="page-empty-note page-empty-action" data-library-empty="no-source-match" description="没有匹配的来源。"><button type="button" className="subtle-button" onClick={clearLibraryFilter}>清空筛选</button></EmptyState>}
           </>}
         </>}
       {selected && <ModalSurface title={selected.name || selected.path} onClose={() => setFile(null)} className="file-detail-surface"><div className="file-reference-detail file-reference-detail-surface">
@@ -107,5 +102,5 @@ export function WorkspacePages({ page, folders, messages, onSelect, onNewTask, o
       </div></ModalSurface>}
     </div>;
   }
-  return <div className="workspace-page workspace-pages-surface" data-screen-label="技能与工具"><div className="page-heading"><div><h1>技能与工具</h1><p>组合基础能力，推进你的招聘任务。</p></div></div><WorkspaceSkills skills={skills} state={skillCatalogState} error={skillCatalogError} readable={skillsReadable} root={skillRoot} userRoot={skillUserRoot} creatable={skillsCreatable} writable={skillsWritable} deletable={skillsDeletable} problems={skillProblems} skillsTruncated={skillSkillsTruncated} problemsTruncated={skillProblemsTruncated} candidatesTruncated={skillCandidatesTruncated} onUseSkill={onUseSkill} preview={preview} onRefresh={onRefreshSkills} onOpenDialog={onOpenSkillDialog} mutationNotice={skillMutationNotice} mutationRevision={skillMutationRevision} focusSkillId={focusSkillId} onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} savedSkill={savedSkill} /><WorkspaceInstructionsSection editable={workspaceInstructionsEditable} connected={harnessUp} preview={preview} onDirtyChange={onInstructionsDirty} onSavingChange={onInstructionsSaving} /><h2 className="page-section-title">招聘任务模板</h2><WorkspaceTemplateGrid templates={STRATEGY_DOMAINS} onDraft={onDraft} /><ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} /></div>;
+  return <div className="workspace-page workspace-pages-surface" data-screen-label="技能与工具"><PageHeader title="技能与工具" description="组合基础能力，推进你的招聘任务。" /><WorkspaceSkills skills={skills} state={skillCatalogState} error={skillCatalogError} readable={skillsReadable} root={skillRoot} userRoot={skillUserRoot} creatable={skillsCreatable} writable={skillsWritable} deletable={skillsDeletable} problems={skillProblems} skillsTruncated={skillSkillsTruncated} problemsTruncated={skillProblemsTruncated} candidatesTruncated={skillCandidatesTruncated} onUseSkill={onUseSkill} preview={preview} onRefresh={onRefreshSkills} onOpenDialog={onOpenSkillDialog} mutationNotice={skillMutationNotice} mutationRevision={skillMutationRevision} focusSkillId={focusSkillId} onFocusSkill={onFocusSkill} deletedSkill={deletedSkill} createdSkill={createdSkill} savedSkill={savedSkill} /><WorkspaceInstructionsSection editable={workspaceInstructionsEditable} connected={harnessUp} preview={preview} onDirtyChange={onInstructionsDirty} onSavingChange={onInstructionsSaving} /><h2 className="page-section-title">招聘任务模板</h2><WorkspaceTemplateGrid templates={STRATEGY_DOMAINS} onDraft={onDraft} /><ConnectedToolsSection tools={tools} state={toolCatalogState} error={toolCatalogError} preview={preview} onRefresh={onRefreshTools} /></div>;
 }

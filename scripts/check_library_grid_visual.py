@@ -8,8 +8,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+LIBRARY = ROOT / "apps/desktop/src/renderer/src/components/WorkspaceLibrary.tsx"
 FILE_ROW = ROOT / "apps/desktop/src/renderer/src/components/LibraryFileRow.tsx"
-STYLE = ROOT / "apps/desktop/src/renderer/src/styles/library-grid.css"
+STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-library.css"
 PAGE_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/workspace-pages.css"
 REPLICA_STYLE = ROOT / "apps/desktop/src/renderer/src/styles/replica.css"
 DOCS = ROOT / "docs/TECHNICAL_REFERENCE.md"
@@ -212,8 +213,9 @@ def runtime_diagnostics(source: str) -> list[str]:
 
 def main() -> int:
     try:
-        component, file_row, style, page_style, replica_style, docs = (
+        component, library, file_row, style, page_style, replica_style, docs = (
             read(COMPONENT),
+            read(LIBRARY),
             read(FILE_ROW),
             read(STYLE),
             read(PAGE_STYLE),
@@ -221,10 +223,11 @@ def main() -> int:
             read(DOCS),
         )
         structures = 0
-        structures += expect(component.count('import "../styles/library-grid.css";') == 1, "样式导入必须唯一")
-        structures += expect(component.count('<div className="library-grid library-grid-surface">') == 1, "文件网格 surface 必须唯一")
-        structures += expect(component.count('<ul className="library-source-list library-grid-surface">') == 1, "来源列表 surface 必须唯一")
-        structures += expect(component.count('<LibraryFileRow key={item.path} file={item} onOpenFile={setFile} />') == 1, "文件行组件接线必须唯一")
+        structures += expect(library.count('import "../styles/workspace-library.css";') == 1 and 'library-grid.css' not in library, "样式导入必须唯一")
+        structures += expect(component.count("library-grid-surface") == 0 and component.count("LibraryFileRow") == 0, "WorkspacePages 不得保留资料库展示结构")
+        structures += expect(library.count('<div className="library-grid library-grid-surface">') == 1, "文件网格 surface 必须唯一")
+        structures += expect(library.count('<ul className="library-source-list library-grid-surface">') == 1, "来源列表 surface 必须唯一")
+        structures += expect(library.count('<LibraryFileRow key={item.path} file={item} onOpenFile={onOpenFile} />') == 1, "文件行组件接线必须唯一")
         structures += expect(file_row.count("export interface LibraryFileRowProps {") == 1 and file_row.count("export function LibraryFileRow(") == 1, "文件行组件定义缺失")
         parsed = parse_rules(style)
         structures += expect(bool(parsed), "缺少视觉规则")
@@ -232,7 +235,7 @@ def main() -> int:
             ".library-grid-surface.library-grid > button {",
             ".library-grid-surface.library-grid > button:focus-visible",
             ".library-grid-surface.library-source-list > li {",
-            "--cpui-border", "--cpui-foreground", "--cpui-muted",
+            "--cpui-border", "--cpui-foreground", "--cpui-muted-foreground",
             "@media (max-width: 699px)", "@media (prefers-reduced-motion: reduce)",
         ):
             structures += expect(fragment in style, "网格视觉契约缺失：" + fragment)
@@ -261,6 +264,23 @@ def main() -> int:
             behaviors += expect(fragment in file_row, message)
         behaviors += expect(not runtime_diagnostics(file_row), "文件行组件出现危险 runtime")
         behaviors += expect("onOpenFile={setFile}" in component, "文件打开接线缺失")
+        for fragment, message in (
+            ("<WorkspaceLibraryFiles files={visibleFiles} onOpenFile={setFile} />", "文件网格接线缺失"),
+            ("<WorkspaceLibrarySources sources={visibleSources}", "来源列表接线缺失"),
+        ):
+            behaviors += expect(fragment in component, message)
+        for fragment, message in (
+            ("key={source.ref}", "来源 key 缺失"),
+            ("{source.ref}", "来源引用缺失"),
+            ("{source.tool}", "来源工具缺失"),
+            ("formatSourceQueriedAt(source.queriedAt)", "来源时间缺失"),
+            ("shortLibraryId(source.turnId)", "来源回合缺失"),
+            ("onClick={() => onCopySource(source.ref)}", "来源复制回调缺失"),
+            ("aria-label={`复制来源 ${source.ref}`}", "来源复制可访问名称缺失"),
+            ('role="status"', "来源复制回执状态缺失"),
+        ):
+            behaviors += expect(fragment in library, message)
+        behaviors += expect(not runtime_diagnostics(library), "资料库展示组件出现危险 runtime")
         behaviors += expect("check_library_grid_visual.py" in docs, "文档未登记 guard")
 
         baseline = (
@@ -296,7 +316,7 @@ def main() -> int:
             reject_injection(baseline, f"{SCOPE}.library-grid > button {{ {declaration} }}", category, label)
             behaviors += 1
 
-        runtime_baseline = component
+        runtime_baseline = library
         for mutation, category in (("fetch(\"https://example.test\")", "fetch"), ("ipcRenderer.invoke(\"x\")", "IPC/RPC"), ("window.boss.request(\"x\")", "IPC/RPC"), ("localStorage.setItem(\"x\", \"y\")", "storage"), ("setTimeout(() => {}, 1)", "timer"), ("postMessage(\"x\")", "postMessage"), ("element.innerHTML = value", "HTML injection"), ("document.querySelector(\"x\")", "DOM mutation/query"), ("document.createElement(\"div\")", "DOM mutation/query"), ("new WebSocket(\"wss://example.test\")", "network socket"), ("eval(\"x\")", "dynamic code"), ("import(\"./module.js\")", "dynamic code")):
             if category not in runtime_diagnostics(runtime_baseline + "\n" + mutation):
                 raise ValueError(f"runtime mutation 未触发目标守卫：{category}")

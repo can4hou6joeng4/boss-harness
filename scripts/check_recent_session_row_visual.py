@@ -23,7 +23,7 @@ def component_errors(component: str, parent: str) -> list[str]:
         "now: number;",
         "onSelect: (session: SessionItem) => void;",
         "export function RecentSessionRow(",
-        'className="recent-row"',
+        'className="recent-row recent-session-row-surface"',
         'className="recent-row-icon"',
         "formatRelativeTime(session.updatedAt, now)",
         "dateTime={session.updatedAt}",

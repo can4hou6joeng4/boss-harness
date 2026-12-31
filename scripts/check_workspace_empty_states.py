@@ -28,10 +28,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = "apps/desktop/src/renderer/src/shell/WorkspacePages.tsx"
+PRIMITIVES = "apps/desktop/src/renderer/src/components/WorkspacePrimitives.tsx"
 COMPOSER = "apps/desktop/src/renderer/src/shell/Composer.tsx"
 REPLICA = "apps/desktop/src/renderer/src/styles/replica.css"
 SHELL = "apps/desktop/src/renderer/src/shell/AppShell.tsx"
 STYLES = "apps/desktop/src/renderer/src/styles/workspace-pages.css"
+PRIMITIVE_STYLES = "apps/desktop/src/renderer/src/styles/workspace-primitives.css"
 LEGACY_STYLES = REPLICA
 RECENTS_NOTICE = "apps/desktop/src/renderer/src/data/recentsArchivedNotice.ts"
 SHARED = "packages/shared/src/index.ts"
@@ -119,7 +121,7 @@ ARCHIVED_REVEAL_FRAGMENTS = (
     "{archivedSidebarVisible && archivedVisibleCount === 0 ? <button",
     "hiddenReveal.current = true; onShowHidden();",
     ">显示已隐藏的聊天</button>",
-    "ref={archivedHeading} tabIndex={-1}",
+    "headingRef={archivedHeading} headingTabIndex={-1}",
     "archivedHeading.current?.focus();",
     "}, [archivedVisibleCount]);",
 )
@@ -151,8 +153,39 @@ MODE_MENU_FRAGMENTS = (
     'onClick={() => { onModeChange?.(item.id); setMenu(null); focusInput(); }}',
 )
 STYLE_FRAGMENTS = (
-    ".workspace-pages-surface .page-empty-action {",
-    ".workspace-pages-surface .page-empty h2:focus-visible {",
+    ".workspace-empty-state-surface.page-empty-action {",
+    ".workspace-empty-state-surface.page-empty h2:focus-visible {",
+)
+PRIMITIVE_COMPONENT_FRAGMENTS = (
+    'import "../styles/workspace-primitives.css";',
+    "export interface PageHeaderProps {",
+    "export function PageHeader(",
+    'className="page-heading workspace-page-header-surface"',
+    "export interface EmptyStateProps {",
+    "export function EmptyState(",
+    "workspace-empty-state-surface",
+    "data-recents-empty={recentsEmpty}",
+    "data-library-empty={libraryEmpty}",
+    "<h2 ref={headingRef} tabIndex={headingTabIndex}>{title}</h2>",
+    "<p>{description}</p>",
+    "{children}",
+)
+PAGES_PRIMITIVE_WIRING_FRAGMENTS = (
+    'import { EmptyState, PageHeader } from "../components/WorkspacePrimitives";',
+    '<PageHeader title="最近聊天"',
+    '<PageHeader title="资料库"',
+    '<PageHeader title="技能与工具"',
+    "headingRef={archivedHeading} headingTabIndex={-1}",
+)
+PRIMITIVE_STYLE_FRAGMENTS = (
+    ".workspace-page-header-surface.page-heading {",
+    ".workspace-empty-state-surface.page-empty {",
+    ".workspace-empty-state-surface.page-empty h2:focus-visible {",
+    ".workspace-empty-state-surface.page-empty-action {",
+    ".recent-session-row-surface {",
+    "@media (max-width: 699px)",
+    "@media (prefers-reduced-motion: reduce)",
+    "transition-duration: 0.01ms",
 )
 LEGACY_STYLE_FRAGMENTS = (
     ".page-empty.recent-empty { min-height: 280px; }",
@@ -724,6 +757,52 @@ def _fragment_problems(text: str, fragments: tuple[str, ...], label: str) -> lis
     return [f"{label}缺少：" + fragment for fragment in fragments if fragment not in text]
 
 
+def _primitive_problems(text: str) -> list[str]:
+    found: list[str] = []
+    if re.search(r"\buse[A-Z][A-Za-z0-9_]*\(", text):
+        found.append("工作区基础组件不得调用 React hook")
+    for token, message in (
+        ("setInterval", "不得创建定时器"),
+        ("setTimeout", "不得创建延时任务"),
+        ("requestAnimationFrame", "不得创建动画帧任务"),
+        ("fetch(", "不得发起网络请求"),
+        ("localStorage", "不得读写本地存储"),
+        ("sessionStorage", "不得读写会话存储"),
+        ("indexedDB", "不得读写 IndexedDB"),
+        ("document.", "不得直接操作 DOM"),
+        ("window.", "不得直接访问 window"),
+        ("Date.now", "不得自行读取当前时间"),
+        ("useClipboardCopy", "不得直接接入剪贴板 hook"),
+        ("harnessBridge", "不得接入内核桥"),
+        ("api.request", "不得发起 RPC 请求"),
+        ("dangerouslySetInnerHTML", "不得写入原始 HTML"),
+    ):
+        if token in text:
+            found.append("工作区基础组件" + message)
+    return found
+
+
+def _primitive_wiring_problems(pages: str) -> list[str]:
+    found: list[str] = []
+    if pages.count("<EmptyState ") != 7:
+        found.append("WorkspacePages 必须以 EmptyState 承接七处空态")
+    if pages.count("<PageHeader ") != 3:
+        found.append("WorkspacePages 必须以 PageHeader 承接三页标题")
+    if '<div className="page-heading"' in pages or '<div className="page-empty' in pages:
+        found.append("WorkspacePages 不得保留内联标题区或通用空态 DOM")
+    return found
+
+
+def _primitive_style_problems(styles: str, primitive_styles: str) -> list[str]:
+    found: list[str] = []
+    if re.search(r"(?m)^\s*\.workspace-pages-surface\s+\.page-heading\b", styles):
+        found.append("workspace-pages.css 不得保留已迁出的标题区规则")
+    if re.search(r"(?m)^\s*\.workspace-pages-surface\s+\.page-empty(?=$|[\s{,:])", styles):
+        found.append("workspace-pages.css 不得保留已迁出的通用空态规则")
+    found.extend(_fragment_problems(primitive_styles, PRIMITIVE_STYLE_FRAGMENTS, PRIMITIVE_STYLES))
+    return found
+
+
 def _expect_value(actual, expected, label: str) -> int:
     if actual != expected:
         raise ValueError(f"工作区空状态变化 {label}：期望 {expected!r}，实际 {actual!r}")
@@ -901,7 +980,7 @@ def _check_behaviors() -> int:
     reveal_sample = (
         "const archivedReveal = useRef(false);\n"
         "const hiddenReveal = useRef(false);\n"
-        '<h2 ref={archivedHeading} tabIndex={-1}>所有聊天都已归档</h2>'
+        '<EmptyState className="page-empty recent-empty" data-recents-empty="archived" headingRef={archivedHeading} headingTabIndex={-1} title="所有聊天都已归档">'
         '<p>{archivedRecentsNotice({ total: archivedCount, visible: archivedVisibleCount, sidebarVisible: archivedSidebarVisible, filtered: false })}</p>'
         '{archivedSidebarVisible ? null : <button type="button" className="subtle-button" '
         'onClick={() => { archivedReveal.current = true; onShowArchived(); }}>在侧栏显示已归档</button>}'
@@ -925,7 +1004,7 @@ def _check_behaviors() -> int:
                               ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
         1, "隐藏入口缺少焦点恢复")
     checked += _expect_value(
-        len(_fragment_problems(reveal_sample.replace("ref={archivedHeading} tabIndex={-1}", "tabIndex={-1}"),
+        len(_fragment_problems(reveal_sample.replace("headingRef={archivedHeading} headingTabIndex={-1}", "headingTabIndex={-1}"),
                               ARCHIVED_REVEAL_FRAGMENTS, "归档分组入口")),
         1, "归档分组入口缺少焦点落点")
     checked += _expect_value(
@@ -1014,6 +1093,19 @@ def _check_behaviors() -> int:
             'disabled={(!preview && item.id !== "agent") || !onModeChange}',
             'disabled={!onModeChange}'))),
         1, "输入区任务模式未保留不支持模式的禁用条件")
+    primitive_sample = (
+        'import type { ReactNode, Ref } from "react";\n'
+        'import "../styles/workspace-primitives.css";\n'
+        "export function PageHeader({ title }: { title: string }) { return <div className=\"page-heading workspace-page-header-surface\"><h1>{title}</h1></div>; }\n"
+        "export function EmptyState({ className, icon, title, headingRef, children }: { className: string; icon: ReactNode; title?: ReactNode; headingRef?: Ref<HTMLHeadingElement>; children?: ReactNode }) { return <div className={`${className} workspace-empty-state-surface`}>{icon}{title !== undefined && <h2 ref={headingRef}>{title}</h2>}{children}</div>; }"
+    )
+    checked += _expect_value(len(_primitive_problems(primitive_sample)), 0, "干净工作区基础组件")
+    for token, label in (("useState(0)", "状态 hook"), ("setTimeout(() => {}, 1)", "定时器"), ("fetch(\"x\")", "网络"), ("localStorage.setItem(\"x\", \"y\")", "存储"), ("document.querySelector(\"x\")", "DOM"), ("dangerouslySetInnerHTML", "原始 HTML")):
+        checked += _expect_value(len(_primitive_problems(primitive_sample + "\n" + token)), 1, f"工作区基础组件拒绝{label}")
+    wiring_sample = "<PageHeader title=\"最近聊天\" />\n<PageHeader title=\"资料库\" />\n<PageHeader title=\"技能与工具\" />\n" + "<EmptyState className=\"page-empty\" />\n" * 7
+    checked += _expect_value(len(_primitive_wiring_problems(wiring_sample)), 0, "干净工作区基础组件接线")
+    checked += _expect_value(len(_primitive_wiring_problems(wiring_sample.replace("<EmptyState className=\"page-empty\" />\n", "", 1))), 1, "工作区空态未全部抽取")
+    checked += _expect_value(len(_primitive_wiring_problems(wiring_sample + "\n<div className=\"page-heading\"></div>")), 1, "WorkspacePages 残留内联标题区")
     return checked
 
 
@@ -1141,6 +1233,8 @@ def check_workspace_empty_states() -> tuple[int, int]:
     shell = _read(SHELL)
     composer = _read(COMPOSER)
     styles = _read(STYLES)
+    primitive = _read(PRIMITIVES)
+    primitive_styles = _read(PRIMITIVE_STYLES)
     legacy_styles = _read(LEGACY_STYLES)
     connected_tools = _read(CONNECTED_TOOLS)
     extracted_tools = 'className="connected-tools-surface"' in _strip_ts_comments(connected_tools)
@@ -1153,6 +1247,11 @@ def check_workspace_empty_states() -> tuple[int, int]:
     problems += _task_mode_menu_problems(composer)
     problems += _fragment_problems(pages, RECENTS_ARCHIVE_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, ARCHIVED_REVEAL_FRAGMENTS, PAGES)
+    problems += _fragment_problems(pages, PAGES_PRIMITIVE_WIRING_FRAGMENTS, PAGES)
+    problems += _fragment_problems(primitive, PRIMITIVE_COMPONENT_FRAGMENTS, PRIMITIVES)
+    problems += _primitive_problems(primitive)
+    problems += _primitive_wiring_problems(pages)
+    problems += _primitive_style_problems(styles, primitive_styles)
     problems += _fragment_problems(pages, SEARCH_CLEAR_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, RECENTS_CLEAR_FOCUS_FRAGMENTS, PAGES)
     problems += _fragment_problems(pages, LIBRARY_CLEAR_FOCUS_FRAGMENTS, PAGES)
@@ -1160,7 +1259,7 @@ def check_workspace_empty_states() -> tuple[int, int]:
         problems += _fragment_problems(pages, TOOL_LIVE_FRAGMENTS, PAGES)
     problems += _fragment_problems(composer, MODE_MENU_FRAGMENTS, COMPOSER)
     problems += _fragment_problems(shell, SHELL_FRAGMENTS, SHELL)
-    problems += _fragment_problems(styles, STYLE_FRAGMENTS, STYLES)
+    problems += _fragment_problems(primitive_styles, STYLE_FRAGMENTS, PRIMITIVE_STYLES)
     problems += _fragment_problems(legacy_styles, LEGACY_STYLE_FRAGMENTS, LEGACY_STYLES)
     problems += _fragment_problems(_read(RECENTS_NOTICE), RECENTS_NOTICE_FRAGMENTS, RECENTS_NOTICE)
     problems += _fragment_problems(_read(DESKTOP_GUIDE), DESKTOP_GUIDE_FRAGMENTS, DESKTOP_GUIDE)
@@ -1186,6 +1285,7 @@ def check_workspace_empty_states() -> tuple[int, int]:
     if problems:
         raise ValueError("工作区无障碍状态不一致：" + "；".join(problems))
     structure = len(EMPTY_STATES) * 4 + len(STYLE_FRAGMENTS) + len(LEGACY_STYLE_FRAGMENTS) + len(TOOL_LIVE_FRAGMENTS) + len(SHELL_FRAGMENTS)
+    structure += len(PRIMITIVE_COMPONENT_FRAGMENTS) + len(PAGES_PRIMITIVE_WIRING_FRAGMENTS) + len(PRIMITIVE_STYLE_FRAGMENTS)
     structure += len(RECENTS_ARCHIVE_FRAGMENTS) + len(ARCHIVED_REVEAL_FRAGMENTS) + len(DESKTOP_GUIDE_FRAGMENTS) + len(SEARCH_CLEAR_FRAGMENTS)
     structure += len(RECENTS_CLEAR_FOCUS_FRAGMENTS) + len(LIBRARY_CLEAR_FOCUS_FRAGMENTS) + len(MODE_MENU_FRAGMENTS) + len(RECENTS_NOTICE_FRAGMENTS) + 4
     behavior = _check_behaviors() + _check_recents_notice_behaviors()
