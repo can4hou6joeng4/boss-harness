@@ -3844,6 +3844,10 @@ class SessionStore:
     def read_active_entries(self, thread_id: str) -> list[dict]:
         return self._active_entries(self.read_entries(thread_id))
 
+    def read_active_items(self, thread_id: str) -> list[dict]:
+        """当前活动分支的权威条目视图；分支切换后不包含被放弃分支的写操作。"""
+        return self._project_items(thread_id, self.read_active_entries(thread_id))
+
     def _leaf_state(self, thread_id: str, entries: list[dict], active: list[dict] | None = None, *,
                     turns: list[dict] | None = None) -> dict:
         # ``turns`` 供已算出当前分支回合的调用方复用，保证位置与其回合集合同源。
