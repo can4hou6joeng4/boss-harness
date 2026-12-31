@@ -43,6 +43,7 @@ ENVELOPE_FRAGMENTS = (
     "or type(result.command) is not str or not result.command or type(result.raw) is not str",
     "or any(value is not None and type(value) is not dict",
     "for value in (result.error, result.hints, result.pagination))):",
+    "if result.ok == (result.error is not None):",
     'if (type(error.get("code")) is not str or not error["code"]',
     'or type(error.get("message")) is not str):',
 )
@@ -60,6 +61,9 @@ COPY_FRAGMENTS = (
     "copied = json.loads(json.dumps(envelope, ensure_ascii=False, allow_nan=False))",
     "return ToolResult(**copied, raw=result.raw, cli_argv=result.cli_argv, cli_schema_version=result.cli_schema_version)",
     'raise ValueError("工具处理器返回了无效 ToolResult") from None',
+    'except ValueError:',
+    'except Exception as exc:',
+    'raise ValueError("工具结果校验器异常") from exc',
 )
 DOC_FRAGMENTS = (
     (TECHNICAL_REFERENCE, "嵌套最多 64 层"),
@@ -169,10 +173,21 @@ def _behavior_checks() -> int:
         ("非有限数字 NaN", ToolResult(True, "demo", data=float("nan"))),
         ("非有限数字 Infinity", ToolResult(True, "demo", hints={"value": float("inf")})),
         ("分页内非法对象", ToolResult(True, "demo", pagination={"cursor": b"raw"})),
+        ("成功却带错误", ToolResult(True, "demo", error={"code": "FAIL", "message": "失败"})),
+        ("失败却缺错误", ToolResult(False, "demo")),
     )
     for label, result in rejected:
         _expect_rejected(result, label)
-    return 2 + len(accepted) + len(rejected)
+    from unittest import mock
+    failure = RuntimeError("宿主校验器故障")
+    try:
+        with mock.patch("boss_harness.toolkit.json.dumps", side_effect=failure):
+            snapshot_result(ToolResult(True, "demo"))
+    except ValueError as error:
+        _expect_value((str(error), error.__cause__), ("工具结果校验器异常", failure), "校验器异常保留原因")
+    else:
+        raise ValueError("工具结果信封应传播校验器异常原因")
+    return 3 + len(accepted) + len(rejected)
 
 
 def check_toolkit() -> int:

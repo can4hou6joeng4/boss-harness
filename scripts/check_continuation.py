@@ -87,7 +87,10 @@ BATCH_FRAGMENTS = (
     'value = item.get("toolArguments")',
     "return value if isinstance(value, dict) else {}",
     "def assistant_from_tool_batch(items: list[dict], pending: list[dict]) -> AssistantMessage:",
+    "seen_ids: set[str] = set()",
     'id=str(item.get("toolCallId") or item["id"]),',
+    'raise ValueError(f"Tool batch toolCallId is duplicated at itemId {item.get(\'id\')!r}")',
+    "seen_ids.add(call_id)",
     'name=str(item.get("toolName", "")),',
     "if len(assistant_ids) > 1:",
     'raise ValueError("Tool batch assistant reference is duplicated")',
@@ -350,6 +353,13 @@ def _behavior_checks() -> int:
         {"id": "t1", "toolBatchAssistantItemId": "a1"},
         {"id": "t2", "toolBatchAssistantItemId": "a2"}]),
         "Tool batch assistant reference is duplicated", "重复助手引用")
+    checked += _expect_error(lambda: assistant_from_tool_batch([], [
+        {"id": "t1", "toolCallId": "dup", "toolName": "a"},
+        {"id": "t2", "toolCallId": "dup", "toolName": "b"}]),
+        "Tool batch toolCallId is duplicated at itemId 't2'", "批内重复调用 ID")
+    checked += _expect_error(lambda: assistant_from_tool_batch([], [
+        {"id": "dup", "toolName": "a"}, {"id": "dup", "toolName": "b"}]),
+        "Tool batch toolCallId is duplicated at itemId 'dup'", "回退调用 ID 重复")
     degraded = assistant_from_tool_batch(
         [_assistant(kind="toolResult")],
         [{"id": "t1", "turnId": "turn", "toolBatchAssistantItemId": "a1"}])
@@ -406,13 +416,14 @@ def _behavior_checks() -> int:
                              ["ThinkingBlock", "ToolCallBlock"], "缺席调用放行")
 
     # 恢复拒绝：重复元数据、字段错配、调用 ID、助手引用与回合归属。
+    second_pending = dict(_pending(payload)[0], id="t2", toolCallId="c2")
     checked += _expect_error(lambda: assistant_from_tool_batch(
-        [_assistant()], _pending(payload) + _pending(payload)),
+        [_assistant()], _pending(payload) + [second_pending]),
         "Anthropic continuation metadata is duplicated", "重复续接")
     without = _pending(payload)[0]
     without.pop(ANTHROPIC_CONTINUATION_FIELD)
     checked += _expect_error(lambda: assistant_from_tool_batch(
-        [_assistant()], [without, _pending(payload)[0]]),
+        [_assistant()], [without, second_pending]),
         "Anthropic continuation metadata is duplicated", "字段不在首项")
     for label, value, message in (
         ("载荷非对象", "x", "Anthropic continuation metadata is invalid"),

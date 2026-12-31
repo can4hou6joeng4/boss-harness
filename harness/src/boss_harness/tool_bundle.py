@@ -24,6 +24,7 @@ from boss_harness.toolkit import ToolResult
 ToolHandler = Callable[[Any, dict[str, Any]], ToolResult]
 ArgumentValidator = Callable[[dict[str, Any]], None]
 ExecutionMode = Literal["sequential", "parallel"]
+ApprovalRisk = Literal["read", "sensitive_view", "write"]
 _DEFINITION_ERROR = "工具定义无效"
 _BUNDLE_ERROR = "工具组合定义无效"
 _ARGUMENT_ERROR = "工具参数不符合已注册的 schema"
@@ -46,6 +47,7 @@ class ToolDefinition:
     description: str
     handler: ToolHandler = field(repr=False)
     requires_approval: bool
+    approval_risk: ApprovalRisk | None
     execution_mode: ExecutionMode
     max_model_result_bytes: int
     validate_arguments: ArgumentValidator | None = field(default=None, repr=False)
@@ -70,7 +72,17 @@ class ToolDefinition:
                  cooperation_deadline_seconds: float | None = None,
                  loop_policy: Literal["count", "ignore"] = "count",
                  title: str | None = None,
-                 annotations: Mapping[str, bool] | None = None) -> None:
+                 annotations: Mapping[str, bool] | None = None,
+                 approval_risk: ApprovalRisk | None = None) -> None:
+        if approval_risk is not None and (
+                type(approval_risk) is not str
+                or approval_risk not in {"read", "sensitive_view", "write"}):
+            raise ValueError(_DEFINITION_ERROR)
+        if requires_approval:
+            if approval_risk is None:
+                approval_risk = "write"
+        elif approval_risk is not None:
+            raise ValueError(_DEFINITION_ERROR)
         if (not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) is None
                 or not isinstance(description, str) or not description.strip()
                 or not callable(handler) or type(requires_approval) is not bool
@@ -102,6 +114,7 @@ class ToolDefinition:
             {key: annotations[key] for key in ANNOTATION_KEYS})
         for key, value in (("name", name), ("description", description), ("handler", handler),
                            ("requires_approval", requires_approval),
+                           ("approval_risk", approval_risk),
                            ("execution_mode", execution_mode),
                            ("max_model_result_bytes", max_model_result_bytes),
                            ("validate_arguments", validate_arguments),
@@ -128,10 +141,16 @@ class ToolDefinition:
         if self.validate_arguments is not None:
             try:
                 callback_copy = json.loads(json.dumps(copied, ensure_ascii=False))
-                if self.validate_arguments(callback_copy) is not None:
-                    raise ValueError
-            except Exception:
+            except (TypeError, ValueError, RecursionError) as exc:
+                raise ValueError("工具参数校验器输入副本无效") from exc
+            try:
+                result = self.validate_arguments(callback_copy)
+            except ValueError:
                 raise ValueError(_ARGUMENT_ERROR) from None
+            except Exception as exc:
+                raise ValueError("工具参数校验器异常") from exc
+            if result is not None:
+                raise ValueError("工具参数校验器返回了非 None 值")
         return copied
 
 
@@ -195,6 +214,12 @@ class ToolRegistry:
 
     def execution_modes(self) -> Mapping[str, ExecutionMode]:
         return MappingProxyType({tool.name: tool.execution_mode for tool in self.definitions})
+
+    def approval_risks(self) -> Mapping[str, ApprovalRisk]:
+        """审批工具的风险分级；只读调用的映射不包含不需要审批的工具。"""
+        return MappingProxyType({tool.name: tool.approval_risk
+                                 for tool in self.definitions
+                                 if tool.requires_approval and tool.approval_risk is not None})
 
     def tool_deadlines(self) -> Mapping[str, float]:
         """逐工具协作期限（秒）映射；未声明期限的工具不出现在映射中。

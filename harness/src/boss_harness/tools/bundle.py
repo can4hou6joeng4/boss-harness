@@ -29,6 +29,7 @@ def create_boss_bundle(*, prompt_preamble: str | None = None) -> ToolBundle:
             name=spec["name"], description=spec["description"], input_schema=spec["input_schema"],
             title=spec["title"], annotations=spec["annotations"],
             handler=handlers[spec["name"]], requires_approval=spec["name"] in approval_required,
+            approval_risk=spec.get("approval_risk"),
             validate_arguments=lambda arguments, name=spec["name"]: validate_arguments(name, arguments),
             loop_policy="ignore" if spec["name"] in IGNORE_LOOP_TOOLS else "count",
         )

@@ -137,6 +137,8 @@ def _validate_schema(rule: Any, depth: int = 0) -> None:
         if (type(required) is not list or any(type(key) is not str for key in required)
                 or len(set(required)) != len(required)):
             raise ValueError
+        if "properties" in rule and any(key not in rule["properties"] for key in required):
+            raise ValueError
     for key in ("additionalProperties", "uniqueItems"):
         if key in rule and type(rule[key]) is not bool:
             raise ValueError

@@ -96,6 +96,15 @@ N_APPROVAL_REQUESTED = "approval/requested"
 N_THREAD_UPDATED = "thread/updated"
 N_SESSION_ERROR = "session/error"
 
+#: 审批风险分级到客户端 consequential（必须逐次确认）的映射。只读与敏感查看
+#: 允许在参数摘要相同且用户明确记住时复用决定；对外写操作始终逐次确认。
+_APPROVAL_RISK_CONSEQUENTIAL = {"read": False, "sensitive_view": False, "write": True}
+_APPROVAL_RISK_DESCRIPTIONS = {
+    "read": "需要你批准后才会执行只读查看：{name}",
+    "sensitive_view": "需要你批准后才会执行敏感查看（可能消耗查看额度且结果未知）：{name}",
+    "write": "需要你批准后才会执行对外写操作（会向外部发送内容或改变状态）：{name}",
+}
+
 Notify = Callable[[str, dict[str, Any] | None], dict[str, Any] | None]
 
 
@@ -299,6 +308,7 @@ class TurnRunner:
         config: ModelConfig,
         notify: Notify,
         approval_required: frozenset[str] = frozenset(),
+        approval_risks: Mapping[str, str] | None = None,
         approval_timeout: float = DEFAULT_APPROVAL_TIMEOUT_SECONDS,
         tools: tuple[ToolSpec, ...] = (),
         system_prompt: str = "根据用户任务调用已注册工具，尊重中断与审批裁决。",
@@ -370,6 +380,12 @@ class TurnRunner:
                 or any(type(key) is not str or type(mode) is not str or mode not in {"sequential", "parallel"}
                        for key, mode in execution_modes.items())):
             raise ValueError("工具执行模式映射无效")
+        if approval_risks is not None and (
+                not isinstance(approval_risks, Mapping)
+                or any(type(key) is not str or type(value) is not str
+                       or value not in _APPROVAL_RISK_CONSEQUENTIAL
+                       for key, value in approval_risks.items())):
+            raise ValueError("审批风险分级映射无效")
         if tool_deadlines is not None and (
                 not isinstance(tool_deadlines, Mapping)
                 or any(type(key) is not str or type(value) not in (int, float)
@@ -384,6 +400,7 @@ class TurnRunner:
         if type(parallel_max_workers) is not int or not 1 <= parallel_max_workers <= 8:
             raise ValueError("并行工具 worker 上限必须是 1 到 8")
         self._execution_modes = dict(execution_modes or {})
+        self._approval_risks = dict(approval_risks or {})
         self._tool_deadlines = dict(tool_deadlines or {})
         self._loop_policies = dict(loop_policies or {})
         self._parallel_bridge_factory = parallel_bridge_factory
@@ -754,13 +771,16 @@ class TurnRunner:
                     "recovery_action": "检查宿主生命周期策略后，明确发起新回合。",
                 })
         if invalid is None and not self.cancelled() and name in self.approval_required:
+            risk = self._approval_risks.get(name, "write")
+            consequential = _APPROVAL_RISK_CONSEQUENTIAL[risk]
+            description = _APPROVAL_RISK_DESCRIPTIONS[risk].format(name=name)
             approval = {
                 "approvalId": uuid.uuid4().hex,
                 "toolName": name,
-                "description": f"需要你批准后才会执行：{name}",
+                "description": description,
                 "params": arguments,
                 "paramsDigest": approval_parameters_digest(arguments),
-                "consequential": True,
+                "consequential": consequential,
                 "deadline": time.time() + self.approval_timeout,
             }
             with self._approval_lock:
@@ -785,7 +805,7 @@ class TurnRunner:
                     "summary": approval["description"],
                     "params": arguments,
                     "paramsDigest": approval["paramsDigest"],
-                    "consequential": True,
+                    "consequential": approval["consequential"],
                     "deadline": approval["deadline"],
                 },
             )

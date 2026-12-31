@@ -133,6 +133,8 @@ export interface ApprovalData {
   toolName: string;
   /** 涉及对外沟通等操作必须逐次确认。 */
   consequential?: boolean;
+  /** 参数摘要；记住选择只对同工具同摘要的调用生效。 */
+  paramsDigest?: string;
   description: string;
   params: Record<string, unknown>;
   /** 工具调用参数的稳定摘要；缺失时不能按工具名自动批准。 */

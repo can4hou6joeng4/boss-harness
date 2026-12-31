@@ -48,12 +48,15 @@ START_ORDER = (
 )
 # 审批负载：七个字段固定，params 与摘要来自同一变量，描述不回显参数。
 PREPARE_ORDER = (
+    'risk = self._approval_risks.get(name, "write")',
+    "consequential = _APPROVAL_RISK_CONSEQUENTIAL[risk]",
+    "description = _APPROVAL_RISK_DESCRIPTIONS[risk].format(name=name)",
     '"approvalId": uuid.uuid4().hex,',
     '"toolName": name,',
-    '"description": f"需要你批准后才会执行：{name}",',
+    '"description": description,',
     '"params": arguments,',
     '"paramsDigest": approval_parameters_digest(arguments),',
-    '"consequential": True,',
+    '"consequential": consequential,',
     '"deadline": time.time() + self.approval_timeout,',
     "self.start_tool_call(thread_id, name, arguments, call_id, approval, batch_id,",
 )

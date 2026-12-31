@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -148,24 +149,60 @@ def _v2_failure_command_matches(command: str, expected: str | None, *, ok: bool,
     return any(command == ".".join(parts[:depth]) for depth in range(1, len(parts)))
 
 
+_AUDIT_IDENTIFIER_OPTIONS = frozenset({
+    "--job-id", "--geek-id", "--expect-id", "--lid", "--security-id",
+})
+_AUDIT_CONTENT_OPTIONS = frozenset({
+    "--message", "--city", "--salary", "--experience", "--education", "--format",
+})
+# 只有这些路由的位置参数是业务对象标识，不是检索词或消息等纯内容。
+_AUDIT_IDENTIFIER_ROUTES = frozenset({
+    ("detail",), ("hr", "jobs", "detail"), ("hr", "resume"),
+})
+
+
+def _audit_digest(value: str) -> str:
+    """非内容标识的确定性短摘要；不可逆且不携带明文。"""
+    digest = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+    return f"sha256:{digest}"
+
+
 def _audit_argv(args: tuple[str, ...], route: tuple[str, ...]) -> tuple[str, ...]:
-    """结果只复制已知路由、参数位置和公开选项，不复制消息、检索词和业务标识。"""
+    """结果只复制路由与公开选项；标识走确定性摘要，内容和未知参数全脱敏。"""
     audit = list(route)
     positional = False
-    for arg in args[len(route):]:
+    rest = args[len(route):]
+    index = 0
+    while index < len(rest):
+        arg = rest[index]
         if not positional and arg == "--":
             positional = True
             audit.append("--")
         elif not positional and (arg == "--yes" or re.fullmatch(r"--(?:page|limit)=[0-9]{1,6}", arg)):
             audit.append(arg)
-        elif not positional and arg.partition("=")[0] in {
-            "--job-id", "--geek-id", "--expect-id", "--lid", "--security-id", "--message",
-            "--city", "--salary", "--experience", "--education", "--format",
-        }:
+        elif not positional and arg.partition("=")[0] in _AUDIT_IDENTIFIER_OPTIONS:
+            key, sep, value = arg.partition("=")
+            if sep:
+                audit.append(key + sep + _audit_digest(value))
+            elif index + 1 < len(rest):
+                index += 1
+                audit.append(key + "=" + _audit_digest(rest[index]))
+            else:
+                audit.append(key)
+        elif not positional and arg.partition("=")[0] in _AUDIT_CONTENT_OPTIONS:
             key, sep, _ = arg.partition("=")
-            audit.append(key + sep + ("[REDACTED]" if sep else ""))
+            if sep:
+                audit.append(key + sep + "[REDACTED]")
+            elif index + 1 < len(rest):
+                index += 1
+                audit.append(key + "=[REDACTED]")
+            else:
+                audit.append(key)
+        elif positional and route in _AUDIT_IDENTIFIER_ROUTES:
+            audit.append(_audit_digest(arg))
         else:
             audit.append("[REDACTED]")
+        index += 1
     return tuple(audit)
 
 
@@ -698,7 +735,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "type": "object",
             "properties": {
                 "security_id": _non_blank_string("职位安全 ID (securityId)"),
-                "job_id": {"type": "string", "description": "职位加密 ID (jobId)，可选"},
+                "job_id": _non_blank_string("职位加密 ID (jobId)，可选"),
             },
             "required": ["security_id"],
             "additionalProperties": False,
@@ -840,7 +877,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "input_schema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "搜索关键词，例如技术方向或技能"},
+                "query": _non_blank_string("搜索关键词，例如技术方向或技能"),
             },
             "required": [],
             "additionalProperties": False,
@@ -884,6 +921,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
         "requires_approval": True,
+        "approval_risk": "sensitive_view",
         "handler": lambda tool, args: tool.call("hr", "resume", f"--job-id={args['job_id']}", f"--security-id={args['security_id']}", "--", args["geek_id"]),
     },
     {
@@ -907,6 +945,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
         "requires_approval": True,
+        "approval_risk": "write",
         "handler": lambda tool, args: tool.call("hr", "greet", *(f"--{key.replace('_', '-')}={args[key]}" for key in ("geek_id", "job_id", "expect_id", "lid", "security_id", "message")), "--yes"),
     },
     {
