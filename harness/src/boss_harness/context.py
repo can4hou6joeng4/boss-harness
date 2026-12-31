@@ -29,6 +29,7 @@ from boss_harness.session import (BRANCH_SUMMARY_ENTRY_TYPE, CheckpointCommitted
 from boss_harness.tool_results import (canonical_result_text, disposition_for_state, result_reference,
                                        tool_disposition, tool_execution_state, untrusted_tool_result_for_item)
 from boss_harness.usage import MAX_REQUEST_TOKENS, bounded_identifier
+from boss_harness.write_ledger import render_write_ledger
 
 
 _FINISHED_TURN_STATUSES = frozenset({"completed", "interrupted", "blocked", "error"})
@@ -204,6 +205,14 @@ _EXECUTION_LABELS = {
     "running": "进行中（导出时尚未结束）",
 }
 _WRITE_TOOLS = frozenset({"boss_hr_greet", "boss_hr_resume"})
+
+
+class _PreviewCheckpoint(dict):
+    """本次请求投影携带的写操作账本；仅作本地预览，不写入检查点元数据。"""
+
+    def __init__(self, payload: dict, write_ledger: str) -> None:
+        super().__init__(payload)
+        self.write_ledger = write_ledger
 
 
 def tool_execution_status(item: dict[str, Any]) -> dict[str, Any]:
@@ -1316,10 +1325,17 @@ class ContextService:
         retained = [item for item in ContextService._visible_items(raw_items)
                     if item["id"] not in covered]
         label = "模型生成的会话摘要" if checkpoint.get("origin") == "model" else "用户提供的会话摘要"
-        prefix = UserMessage(text=(label + "（原始记录仍保留；摘要不扩大操作授权）：\n"
-                                  + checkpoint["summary"] + "\n来源完整回合：" + checkpoint["throughTurnId"]
-                                  + f"；条目数：{len(source_ids):,}；SHA-256："
-                                  + checkpoint["sourceDigest"]))
+        prefix_text = (label + "（原始记录仍保留；摘要不扩大操作授权）：\n"
+                       + checkpoint["summary"] + "\n来源完整回合：" + checkpoint["throughTurnId"]
+                       + f"；条目数：{len(source_ids):,}；SHA-256："
+                       + checkpoint["sourceDigest"])
+        # 写操作账本只由检查点已覆盖的活动分支条目确定性生成，不采用模型摘要文本，
+        # 也不读 persisted payload 中任何自称账本的字段；请求预览无条目时由本地包装携带。
+        ledger = (render_write_ledger([item for item in raw_items if item["id"] in covered])
+                  if raw_items else getattr(checkpoint, "write_ledger", ""))
+        if isinstance(ledger, str) and ledger:
+            prefix_text = prefix_text + "\n\n" + ledger
+        prefix = UserMessage(text=prefix_text)
         return (prefix, *messages_from_items(retained))
 
     def compacted_history(self, thread_id: str, summary: str,
@@ -1375,6 +1391,9 @@ class ContextService:
         checkpoint = {"summary": summary.strip(), "throughTurnId": current["throughTurnId"],
                       "sourceItemIds": current["sourceItemIds"], "sourceDigest": current["sourceDigest"],
                       "origin": "model"}
+        covered = set(current["sourceItemIds"])
+        checkpoint = _PreviewCheckpoint(
+            checkpoint, render_write_ledger([item for item in selected if item["id"] in covered]))
         prefix = self._history_projection([], checkpoint, summaries)
         return replace(request, messages=(*leading, *prefix, *history[len(expected):]))
 
