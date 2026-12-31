@@ -3488,6 +3488,14 @@ class ApplicationService:
                 self._precompaction_by_thread.pop(thread_id, None)
                 self._precompaction_jobs.pop(job_id, None)
                 return compacted
+            except CheckpointCommittedError as exc:
+                # The checkpoint is durable; keep the already prepared request and
+                # avoid retrying the summary merely because the post-commit refresh failed.
+                job.update(status="consumed", code=exc.code, checkpointId=exc.checkpoint_id)
+                if self._precompaction_by_thread.get(thread_id) == job_id:
+                    self._precompaction_by_thread.pop(thread_id, None)
+                self._precompaction_jobs.pop(job_id, None)
+                return compacted
             except (ValueError, ContextBudgetExceeded):
                 job.update(status="stale", code="PRECOMPACTION_SOURCE_CHANGED")
                 if self._precompaction_by_thread.get(thread_id) == job_id:

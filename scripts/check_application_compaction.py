@@ -190,6 +190,12 @@ PRECOMPACTION_FINGERPRINT = (
     '"baseUrlDigest": hashlib.sha256((config.base_url or "").encode("utf-8")).hexdigest()',
     '"sourceDigest": plan["sourceDigest"]',
 )
+PRECOMPACTION_CONSUME = (
+    '        except CheckpointCommittedError as exc:',
+    '                job.update(status="consumed", code=exc.code, checkpointId=exc.checkpoint_id)',
+    '                return compacted',
+    '            except (ValueError, ContextBudgetExceeded):',
+)
 PRECOMPACTION_PRUNING = (
     '                    if job.get("status") in {"failed", "ready", "stale", "consumed", "cancelled"}',
     '                    and not (job.get("worker") is not None and job["worker"].is_alive())',
@@ -275,7 +281,8 @@ def _check_structures() -> int:
                ("_wait_compaction_jobs", WAIT_COMPACTION),
                ("_retire_precompaction_locked", PRECOMPACTION_RETIREMENT),
                ("_precompaction_config_fingerprint", PRECOMPACTION_FINGERPRINT),
-               ("_prune_precompaction_jobs_locked", PRECOMPACTION_PRUNING))
+               ("_prune_precompaction_jobs_locked", PRECOMPACTION_PRUNING),
+               ("_consume_precompaction", PRECOMPACTION_CONSUME))
     for name, fragments in methods:
         body = _method(tree, source, name)
         position = -1
@@ -953,12 +960,14 @@ def _precompaction_checks() -> int:
                     _active_turn_id="turn-4")
             except ValueError as error:
                 raise ValueError(f"预压缩契约准备失败：{error}") from None
-            compacted = service._consume_precompaction(active_turn, request)
-            checkpoint = service.context.read(thread_id).get("checkpoint") or {}
+            with patch.object(service.context, "read", side_effect=RuntimeError("刷新读取失败")):
+                compacted = service._consume_precompaction(active_turn, request)
+            checkpoint = next((entry.get("payload", {}) for entry in service.sessions.read(thread_id)
+                               if entry.get("type") == "context_checkpoint"), {})
             checked += _expect_value((compacted is not None, job_id in service._precompaction_jobs,
                                       service._precompaction_by_thread.get(thread_id), checkpoint.get("summary")),
                                      (True, False, None, SUMMARY_TEXT),
-                                     "ready 预压缩摘要可消费并写入检查点")
+                                     "ready 预压缩摘要刷新失败后保留提交结果且不重复压缩")
         finally:
             provider.release.set()
             service.close()

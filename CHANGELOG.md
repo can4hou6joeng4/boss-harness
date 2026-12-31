@@ -1,3 +1,7 @@
+## 0.2.0-rc.1720 - 2027-01-01
+
+- 修复预压缩 checkpoint 已提交但提交后刷新失败时的恢复语义（[Issue #5607](https://github.com/can4hou6joeng4/boss-harness/issues/5607)，关联 [Issue #4850](https://github.com/can4hou6joeng4/boss-harness/issues/4850)）：保留已构造的压缩请求、清除已消费的 ready 任务，不把已持久化 checkpoint 当成未提交失败，也不触发重复摘要；新增提交后读取失败的离线契约回归。候选号不代表已发布。
+
 ## 0.2.0-rc.1719 - 2027-01-01
 
 - 增加显式开启的后台预压缩切片（[Issue #5605](https://github.com/can4hou6joeng4/boss-harness/issues/5605)）：默认关闭，按回合完成后的阈值在单会话内生成最多一个后台摘要；任务绑定来源 / 检查点摘要、完整回合切点、保留边界和摘要模型配置，消费前重新校验，失效时回退同步压缩；取消、关闭、空闲收尾与失败冷却均有界。`BOSS_HARNESS_PRECOMPACTION` 拒绝未知字段、重复键、非法类型 / 范围及超过 4096 字节的配置；不改变工具权限、审批、协议枚举或默认模型请求，候选号不代表已发布。
