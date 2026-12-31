@@ -49,7 +49,7 @@ APP_FRAGMENTS = (
     'import { diffReviewVisible } from "./data/diffReviewVisit";',
     "const [diffThreadId, setDiffThreadId] = useState<string | null>(null);",
     "const diffVisible = diffReviewVisible(isDiffModalOpen, diffThreadId, activeSession?.id ?? null);",
-    "if (isDiffModalOpen && !diffVisible) { setIsDiffModalOpen(false); setDiffThreadId(null); }",
+    "  useEffect(() => {\n    if (isDiffModalOpen && !diffVisible) { setIsDiffModalOpen(false); setDiffThreadId(null); }\n  }, [isDiffModalOpen, diffVisible]);",
     "onReviewDiff={() => { setDiffThreadId(activeSession?.id ?? null); setIsDiffModalOpen(true); }}",
     '<UnifiedDiffModal messages={messages} preview={preview} isOpen={diffVisible} onClose={() => { setIsDiffModalOpen(false); setDiffThreadId(null); }}',
 )

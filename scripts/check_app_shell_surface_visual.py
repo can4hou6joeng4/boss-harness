@@ -270,6 +270,11 @@ def login_fallback_errors(css: str) -> list[str]:
     return errors
 
 
+def unexpected_tab_index(component: str) -> bool:
+    """主地标是唯一允许的 tabIndex={-1} 程序化焦点落点，其余壳层不得新增 tabIndex。"""
+    return "tabIndex=" in re.sub(r"<main\b[^>]*\btabIndex=\{-1\}", "", component)
+
+
 def component_contract_errors(component: str) -> list[str]:
     errors: list[str] = []
     marker_matches = re.findall(r"app-container\s+app-shell-surface(?![A-Za-z0-9_-])", component)
@@ -283,7 +288,7 @@ def component_contract_errors(component: str) -> list[str]:
         errors.append("browser-expanded 状态类缺失")
     if "with-summary" not in component:
         errors.append("with-summary 状态类缺失")
-    if "role=\"application\"" in component or "tabIndex=" in component:
+    if "role=\"application\"" in component or unexpected_tab_index(component):
         errors.append("壳层不得新增应用 role 或 tabIndex")
     return errors
 
@@ -308,7 +313,7 @@ def validate() -> tuple[int, int]:
     structures += expect(component.count("app-container app-shell-surface") == 1, "AppShell marker 必须唯一")
     structures += expect("native-window" in component and "browser-window" in component, "窗口状态类缺失")
     structures += expect("with-browser" in component and "browser-expanded" in component and "with-summary" in component, "壳层状态类缺失")
-    structures += expect("role=\"application\"" not in component and "tabIndex=" not in component, "壳层不得新增应用 role 或 tabIndex")
+    structures += expect("role=\"application\"" not in component and not unexpected_tab_index(component), "壳层不得新增应用 role 或 tabIndex")
     import_index = main.find("import \"./styles/app.css\";")
     replica_index = main.find("import \"./styles/replica.css\";")
     shell_index = main.find("import \"./styles/shell-surface.css\";")

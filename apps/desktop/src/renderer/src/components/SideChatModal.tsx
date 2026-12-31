@@ -28,6 +28,8 @@ interface SideMessage {
   text: string;
 }
 
+const UNCONFIRMED_SUBMIT_NOTICE = "上次提问在关闭时结果尚未确认；输入已保留，请先在会话列表核对会话是否已创建，不会自动重试。";
+
 /** 浏览器预览用的示例回复；不调用模型。 */
 const PREVIEW_REPLY = "示例提示：招聘判断应附上履历依据与待确认问题。此窗口未调用模型，内容仅用于预览。";
 
@@ -43,6 +45,7 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
   const inputVersion = useRef(0);
   // 关闭期间在途提交的结果必须丢弃，否则会写进重新打开后的界面。
   const attempts = useRef(createAttemptToken());
+  const submitInFlight = useRef(false);
   useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
@@ -50,12 +53,18 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
     return () => { if (previous?.isConnected) previous.focus(); };
   }, [isOpen]);
 
-  // 每次关闭都清掉提交结果；输入正文保留，便于用户重新打开后继续编辑。
+  // 每次关闭都作废在途回执并清掉旧提示；若关闭时提交仍未确认，记下一次性的静态提示，
+  // 下次打开时提示用户先核对会话且不会自动重试；输入正文保留，便于继续编辑。
   useEffect(() => {
     if (isOpen) return;
+    if (submitInFlight.current) {
+      submitInFlight.current = false;
+      setNotice(UNCONFIRMED_SUBMIT_NOTICE);
+    } else {
+      setNotice("");
+    }
     invalidateAttempts(attempts.current);
     setSubmitting(false);
-    setNotice("");
   }, [isOpen]);
   /** 发送回执：提交期间按钮禁用，结束后把焦点交回输入框。 */
   const sendFocus = useRef<"wait" | "loading" | null>(null);
@@ -93,12 +102,14 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
     const token = startAttempt(attempts.current);
     const submittedInputVersion = inputVersion.current;
     sendFocus.current = "wait";
+    submitInFlight.current = true;
     setSubmitting(true);
     setNotice("");
     try {
       const outcome = await onAsk?.(question);
       // 等待期间弹窗被关闭（或已发起新提交）：这次结果不再属于当前界面。
       if (!attemptCurrent(attempts.current, token)) return;
+      submitInFlight.current = false;
       if (outcome?.status === "started") {
         if (inputVersion.current !== submittedInputVersion) {
           setNotice(`问题已提交到会话「${outcome.session.title}」；新编辑的输入已保留，回复请在该会话查看。`);
@@ -112,10 +123,11 @@ export const SideChatModal: React.FC<SideChatModalProps> = ({ isOpen, onClose, c
       setNotice(quickAskNotice(outcome ?? { status: "failed" }) ?? "未能创建会话；输入已保留，不会自动重试。");
     } catch (cause) {
       if (!attemptCurrent(attempts.current, token)) return;
+      submitInFlight.current = false;
       setNotice(`提问失败：${harnessErrorText(cause)}。输入已保留，不会自动重试。`);
     } finally {
-      // 过期回执不能复位新一轮提交的忙碌态。
-      if (attemptCurrent(attempts.current, token)) setSubmitting(false);
+      // 过期回执不能复位新一轮提交的忙碌态，也不能清掉关闭时记下的未确认标记。
+      if (attemptCurrent(attempts.current, token)) { submitInFlight.current = false; setSubmitting(false); }
     }
   };
 
