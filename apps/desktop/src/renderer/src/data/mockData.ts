@@ -135,6 +135,8 @@ export interface ApprovalData {
   consequential?: boolean;
   description: string;
   params: Record<string, unknown>;
+  /** 工具调用参数的稳定摘要；缺失时不能按工具名自动批准。 */
+  paramsDigest?: string;
   /** `expired` 是内核在审批失效后给的结论：按未批准处理，不一定等到期限。 */
   decision?: "approve" | "deny" | "expired";
   submitted?: boolean;

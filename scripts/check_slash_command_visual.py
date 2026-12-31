@@ -147,7 +147,7 @@ def component_problems(component: str) -> list[str]:
         "export function filterSlashCommands",
         "export const SLASH_COMMANDS",
         "role={filtered.length ? \"listbox\" : undefined}",
-        "role=\"option\"", "aria-selected={isSelected}",
+        "role=\"option\"", "tabIndex={-1}", "aria-selected={isSelected}",
         "role=\"status\"", "onClick={() => onSelect(item)}",
         '".popup-command-item.selected"',
         "document.addEventListener(\"mousedown\"",
@@ -174,6 +174,7 @@ def check() -> tuple[int, int]:
     for source in (
         component.replace("slash-command-surface", "slash-command-outside", 1),
         component.replace("role=\"option\"", "role=\"button\"", 1),
+        component.replace("tabIndex={-1}", "tabIndex={0}", 1),
         component + "\nwindow.boss.request('x');",
     ):
         if not component_problems(source): raise ValueError("组件变异未拒绝")

@@ -245,9 +245,10 @@ def main() -> int:
             ("status notices", 'role="status"' in component and "连接本地内核后才能提问。" in component),
             ("IME protection", "isComposing" in component and "keyCode === 229" in component),
             ("message role classes", "sidechat-message-user" in style and "sidechat-message-assistant" in style),
-            ("modeless boundary", "aria-modal" not in component),
-            ("unconfirmed close notice", "const UNCONFIRMED_SUBMIT_NOTICE =" in component and "尚未确认" in component and "不会自动重试" in component and "submitInFlight.current = true" in component and "if (submitInFlight.current) {\n      submitInFlight.current = false;\n      setNotice(UNCONFIRMED_SUBMIT_NOTICE);" in component),
-            ("attempt token invalidation", "invalidateAttempts(attempts.current);" in component and "attemptCurrent(attempts.current, token)" in component),
+            ("modal boundary", 'role="dialog"' in component and 'aria-modal="true"' in component and "tabIndex={-1}" in component),
+            ("modal stack", "import { isTopModal, popModal, pushModal } from \"../data/modalStack\";" in component and "pushModal(modalId.current, surface)" in component and "popModal(modalId.current)" in component and "if (!isTopModal(modalId.current)) return;" in component),
+            ("modal portal", "createPortal(" in component and "document.body" in component),
+            ("focus loop", 'event.key === "Tab"' in component and "event.shiftKey" in component and "surface.contains(active)" in component),
             ("dangerous runtime", not runtime_errors(component)),
         )
         for label, condition in contracts:

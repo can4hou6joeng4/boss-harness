@@ -483,6 +483,8 @@ export interface ApprovalState {
   /** 给用户看的一句话说明。 */
   description: string;
   params: Record<string, unknown>;
+  /** 工具调用参数的稳定摘要；用于限定「本次会话记住选择」只覆盖完全相同的调用。 */
+  paramsDigest?: string;
   /** 出站操作必须显式批准；只读操作可为 false。 */
   consequential: boolean;
   decision?: "approve" | "deny" | "expired";

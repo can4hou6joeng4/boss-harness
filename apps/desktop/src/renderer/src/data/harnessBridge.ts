@@ -731,11 +731,13 @@ export function toApproval(state: ApprovalState): NonNullable<MessageItem["appro
   const value = plainRecord(state) ?? {};
   const deadline = approvalDeadlineMs(value.deadline);
   const decision = approvalDecision(value.decision);
+  const paramsDigest = itemText(value.paramsDigest);
   return {
     ...(typeof value.approvalId === "string" ? { approvalId: value.approvalId } : {}),
     toolName: itemToolName(value.toolName),
     description: itemText(value.description) ?? "",
     params: plainRecord(value.params) ?? {},
+    ...(paramsDigest ? { paramsDigest } : {}),
     consequential: approvalConsequential(value.consequential),
     ...(value.onlineDecision === false ? { onlineDecision: false } : {}),
     ...(decision !== undefined ? { decision } : {}),

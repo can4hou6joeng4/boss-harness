@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
-"""核对审批高风险标记的失败关闭，以及记住与自动批准的放行条件。
+"""核对审批高风险标记的失败关闭，以及记住与自动批准的参数摘要作用域。
 
 协议把 `consequential` 定义为必填布尔值，内核对每次审批都发出 `true`。桌面有
 四处按这个标记做决定：实时审批卡、快照恢复的审批卡、写入「本次会话记住选择」
 与自动批准。它们必须共用同一个判定：只有明确的布尔 `false` 才算可记住，缺省
-或畸形值一律按必须逐次确认处理。这里固定共享判定与四处的接入，避免某一处
-各自约定默认值，让需要逐次确认的操作被显示成可记住或被自动批准代替确认。
+或畸形值一律按必须逐次确认处理。这里的记住记录绑定 `(toolName, paramsDigest)`：
+只有工具名与参数摘要都完全一致才自动批准，摘要缺失、畸形或不匹配都回到人工
+审批。脚本固定这些接入与反向断言，并用 Node 加载真实模块核对同工具不同摘要
+不自动批准、相同摘要才自动批准。
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import re
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
+DATA_DIR = "apps/desktop/src/renderer/src/data"
+PROTOCOL = "packages/protocol/src/index.ts"
+SHARED = "packages/shared/src/index.ts"
 FIELDS = "apps/desktop/src/renderer/src/data/itemFields.ts"
 BRIDGE = "apps/desktop/src/renderer/src/data/harnessBridge.ts"
 EVENTS = "apps/desktop/src/renderer/src/data/harnessEvents.ts"
@@ -40,22 +49,22 @@ BRIDGE_FRAGMENTS = (
     'export function toApproval(state: ApprovalState): NonNullable<MessageItem["approval"]> {',
     "const value = plainRecord(state) ?? {};",
     "consequential: approvalConsequential(value.consequential),",
-    "...(value.onlineDecision === false ? { onlineDecision: false } : {}),",
 )
 
 EVENTS_FRAGMENTS = (
-    "onlineDecision?: boolean;",
     "consequential: approvalConsequential(params.consequential),",
-    "...(params.onlineDecision === false ? { onlineDecision: false } : {}),",
+    'const paramsDigest = typeof params.paramsDigest === "string" && params.paramsDigest ? params.paramsDigest : undefined;',
+    "...(paramsDigest !== undefined ? { paramsDigest } : {}),",
     "export function autoApprovalTarget(",
-    "event: HarnessEvent, remembered: ReadonlySet<string> | undefined,",
+    "event: HarnessEvent, remembered: ReadonlyMap<string, ReadonlySet<string>> | undefined,",
     "): { approvalId: string; toolName: string } | null {",
     'if (event.method !== "approval/requested" || !remembered) return null;',
-    "if (params.onlineDecision === false) return null;",
     "if (approvalConsequential(params.consequential)) return null;",
     'const approvalId = typeof params.approvalId === "string" && params.approvalId ? params.approvalId : undefined;',
     'const toolName = typeof params.toolName === "string" && params.toolName ? params.toolName : undefined;',
-    "return approvalId && toolName && remembered.has(toolName) ? { approvalId, toolName } : null;",
+    'const paramsDigest = typeof params.paramsDigest === "string" && params.paramsDigest ? params.paramsDigest : undefined;',
+    "if (!approvalId || !toolName || !paramsDigest) return null;",
+    "return remembered.get(toolName)?.has(paramsDigest) ? { approvalId, toolName } : null;",
     "export function autoApprovalFallback(previous: MessageItem[], event: HarnessEvent, delivery: ApprovalDelivery): MessageItem[] {",
     'if (delivery === "accepted") return previous;',
     "return hasApprovalDecision(previous, event.params?.approvalId) ? previous : reduceHarnessEvent(previous, event);",
@@ -64,7 +73,7 @@ EVENTS_FRAGMENTS = (
 )
 
 APP_FRAGMENTS = (
-    "const rememberedApprovals = useRef(new Map<string, Set<string>>());",
+    "const rememberedApprovals = useRef(new Map<string, Map<string, Set<string>>>());",
     'if (params.kind !== "userMessage" && params.turnId && turnIds.current.has(id) && turnIds.current.get(id) !== params.turnId) return;',
     "const autoApproval = autoApprovalTarget(event, rememberedApprovals.current.get(id));",
     "if (autoApproval) {",
@@ -76,27 +85,32 @@ APP_FRAGMENTS = (
     'if (outcome.delivery !== "accepted") {',
     "const approval = cache.current.get(targetThreadId)?.find(message => message.approval?.approvalId === approvalId)?.approval;",
     "if (remember && approved && approval && !approvalConsequential(approval.consequential)) {",
-    "const tools = rememberedApprovals.current.get(targetThreadId) ?? new Set<string>(); tools.add(toolName); rememberedApprovals.current.set(targetThreadId, tools);",
+    "const paramsDigest = approval.paramsDigest;",
+    "if (paramsDigest && approval.toolName) {",
+    "const tools = rememberedApprovals.current.get(targetThreadId) ?? new Map<string, Set<string>>();",
+    "const digests = tools.get(approval.toolName) ?? new Set<string>();",
+    "digests.add(paramsDigest);",
+    "tools.set(approval.toolName, digests);",
+    "rememberedApprovals.current.set(targetThreadId, tools);",
 )
 
 CONVERSATION_FRAGMENTS = (
     "const remember = !approval.consequential && (approvalSubmission.remember[msgId] || false);",
-    "disabled={Boolean(item.approval.consequential) || item.approval.onlineDecision === false}",
-    '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话记住选择"}</span>',
-    "item.approval.onlineDecision === false &&",
-    "当前通道不支持在线裁决，请使用 approval/respond RPC 或其他路径处理这条审批。",
+    "disabled={Boolean(item.approval.consequential)}",
+    '<span>{item.approval.consequential ? "敏感查看与需审批操作逐次确认" : "本次会话仅自动批准同工具同参数的重复调用"}</span>',
 )
 
 EVENTS_ORDERED = (
-    # 自动批准判定：先看通知与记住集合，再看高风险标记，最后才取标识并比对工具名。
+    # 自动批准判定：先看通知与记住集合，再看高风险标记，最后取标识与摘要并精确比对。
     (
         "export function autoApprovalTarget(",
         'if (event.method !== "approval/requested" || !remembered) return null;',
-        "if (params.onlineDecision === false) return null;",
         "if (approvalConsequential(params.consequential)) return null;",
         'const approvalId = typeof params.approvalId === "string" && params.approvalId ? params.approvalId : undefined;',
         'const toolName = typeof params.toolName === "string" && params.toolName ? params.toolName : undefined;',
-        "return approvalId && toolName && remembered.has(toolName) ? { approvalId, toolName } : null;",
+        'const paramsDigest = typeof params.paramsDigest === "string" && params.paramsDigest ? params.paramsDigest : undefined;',
+        "if (!approvalId || !toolName || !paramsDigest) return null;",
+        "return remembered.get(toolName)?.has(paramsDigest) ? { approvalId, toolName } : null;",
         "export function autoApprovalFallback(",
     ),
 )
@@ -119,7 +133,9 @@ APP_ORDERED = (
         "return outcome;",
         "const approval = cache.current.get(targetThreadId)?.find(message => message.approval?.approvalId === approvalId)?.approval;",
         "if (remember && approved && approval && !approvalConsequential(approval.consequential)) {",
-        "tools.add(toolName);",
+        "const paramsDigest = approval.paramsDigest;",
+        "digests.add(paramsDigest);",
+        "rememberedApprovals.current.set(targetThreadId, tools);",
     ),
 )
 
@@ -155,6 +171,94 @@ def _flag_uses(text: str, label: str, uses: int, shared: int) -> int:
     return 1
 
 
+
+NODE_SCRIPT = r"""
+import { pathToFileURL } from "node:url";
+const [bridgePath, eventsPath] = process.argv.slice(1);
+const { toApproval } = await import(pathToFileURL(bridgePath).href);
+const { reduceHarnessEvent, autoApprovalTarget } = await import(pathToFileURL(eventsPath).href);
+const event = (digest, patch = {}) => ({
+  method: "approval/requested",
+  params: {
+    approvalId: "approval-1", toolName: "boss_hr_greet", summary: "向候选人打招呼",
+    params: { bossId: "b1" }, consequential: false,
+    ...(digest === undefined ? {} : { paramsDigest: digest }), ...patch,
+  },
+});
+const remembered = new Map([["boss_hr_greet", new Set(["digest-a"])]]);
+const cases = {
+  same: autoApprovalTarget(event("digest-a"), remembered),
+  different: autoApprovalTarget(event("digest-b"), remembered),
+  missing: autoApprovalTarget(event(undefined), remembered),
+  empty: autoApprovalTarget(event(""), remembered),
+  nonString: autoApprovalTarget(event(123), remembered),
+  otherTool: autoApprovalTarget(event("digest-a", { toolName: "boss_hr_resume" }), remembered),
+  consequential: autoApprovalTarget(event("digest-a", { consequential: true }), remembered),
+  missingFlag: autoApprovalTarget(event("digest-a", { consequential: undefined }), remembered),
+  noRemembered: autoApprovalTarget(event("digest-a"), undefined),
+  otherMethod: autoApprovalTarget({ ...event("digest-a"), method: "approval/decided" }, remembered),
+  emptyApprovalId: autoApprovalTarget(event("digest-a", { approvalId: "" }), remembered),
+  badTool: autoApprovalTarget(event("digest-a", { toolName: 12 }), remembered),
+  storeDigest: reduceHarnessEvent([], event("digest-a"))[0]?.approval?.paramsDigest,
+  storeMissing: reduceHarnessEvent([], event(undefined))[0]?.approval?.paramsDigest ?? null,
+  bridgeDigest: toApproval({ approvalId: "approval-1", toolName: "boss_hr_greet", description: "",
+    params: {}, paramsDigest: "digest-a", consequential: false }).paramsDigest,
+  bridgeMissing: toApproval({ approvalId: "approval-1", toolName: "boss_hr_greet", description: "",
+    params: {}, consequential: false }).paramsDigest ?? null,
+};
+process.stdout.write(JSON.stringify(cases));
+"""
+
+TARGET = {"approvalId": "approval-1", "toolName": "boss_hr_greet"}
+EXPECTED = {
+    "same": TARGET, "different": None, "missing": None, "empty": None, "nonString": None,
+    "otherTool": None, "consequential": None, "missingFlag": None, "noRemembered": None,
+    "otherMethod": None, "emptyApprovalId": None, "badTool": None,
+    "storeDigest": "digest-a", "storeMissing": None,
+    "bridgeDigest": "digest-a", "bridgeMissing": None,
+}
+
+
+def _behavior_checks() -> int:
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        protocol_uri = (ROOT / PROTOCOL).as_uri()
+        shared_uri = (ROOT / SHARED).as_uri()
+        for path in (ROOT / DATA_DIR).glob("*.ts"):
+            text = path.read_text(encoding="utf-8")
+            text = re.sub(r'"\./([A-Za-z0-9_]+)"', r'"./\1.ts"', text)
+            text = text.replace('"@boss-harness/protocol"', json.dumps(protocol_uri))
+            text = text.replace('"@boss-harness/shared"', json.dumps(shared_uri))
+            (folder / path.name).write_text(text, encoding="utf-8")
+        try:
+            result = subprocess.run(
+                ["node", "--input-type=module", "--no-warnings", "-e", NODE_SCRIPT,
+                 str(folder / "harnessBridge.ts"), str(folder / "harnessEvents.ts")],
+                cwd=ROOT, capture_output=True, text=True, check=True, timeout=60,
+            )
+        except FileNotFoundError:
+            raise ValueError("无法运行 node，请安装 Node.js 24+") from None
+        except subprocess.TimeoutExpired:
+            raise ValueError("Node 参数摘要自动批准校验超时") from None
+        except (OSError, subprocess.CalledProcessError) as error:
+            detail = getattr(getattr(error, "stderr", None), "strip", lambda: "")()
+            raise ValueError(
+                "Node 参数摘要自动批准校验失败，请核对 Node.js 24+ 与数据模块"
+                + (f"：{detail[:200]}" if detail else "")
+            ) from None
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Node 未返回有效的参数摘要自动批准结果") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Node 未返回参数摘要自动批准结果对象")
+    for key, expected in EXPECTED.items():
+        if payload.get(key) != expected:
+            raise ValueError(
+                f"参数摘要自动批准用例 {key} 不符：期望 {expected!r}，实际 {payload.get(key)!r}")
+    return len(EXPECTED)
+
+
 def check_approval_remember() -> int:
     fields = _read(FIELDS)
     bridge = _read(BRIDGE)
@@ -178,9 +282,12 @@ def check_approval_remember() -> int:
     # 应用层只有手动裁决与自动批准两处提交；写入记住集合只有一处。
     if app.count("respondApproval(") != 2:
         raise ValueError(f"{APP} 的审批提交只能有手动裁决与自动批准两处")
-    if app.count("rememberedApprovals.current.set(") != 1 or app.count("tools.add(") != 1:
-        raise ValueError(f"{APP} 的记住集合只能在受理后的一处写入")
-    return checked + 2
+    if app.count("rememberedApprovals.current.set(") != 1 or app.count("digests.add(") != 1:
+        raise ValueError(f"{APP} 的记住记录只能在受理后的一处写入")
+    if "tools.add(toolName)" in app or "remembered.has(toolName)" in events:
+        raise ValueError(f"{APP} 与 {EVENTS} 不得退回仅按工具名记住或自动批准")
+    checked += _behavior_checks()
+    return checked + 3
 
 
 def main() -> int:

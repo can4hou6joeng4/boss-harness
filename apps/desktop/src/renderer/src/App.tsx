@@ -214,7 +214,10 @@ export function App(): JSX.Element {
   // 队列投影按会话保留：切换会话时立即呈现，避免清空闪烁；resume 失败时不丢失已排队任务。
   const queueCache = useRef(new Map<string, QueuePage>());
   const versions = useRef(new Map<string, number>());
-  const rememberedApprovals = useRef(new Map<string, Set<string>>());
+  const rememberedApprovals = useRef(new Map<string, Map<string, Set<string>>>());
+  // 流式增量先在事件分发处按 (threadId, itemId, method) 合并，下一帧再写入一次缓存。
+  const pendingDelta = useRef<{ threadId: string; itemId: string; method: "agentMessage/delta" | "agentThinking/delta"; text: string; receivedAt: number } | null>(null);
+  const pendingDeltaFrame = useRef<number | null>(null);
   /** 删除通知可能先于本机删除回执到达：当前会话被删除时立即退出视图。回调在声明后写入，供通知处理调用。 */
   const clearDeletedConversationRef = useRef<((id: string) => void) | null>(null);
   /** 固定在被删除会话上的弹窗同样随删除通知收起；回调在弹窗状态声明之后写入。 */
@@ -437,8 +440,35 @@ export function App(): JSX.Element {
     let cancelled = false;
     let refreshing: Promise<void> | null = null;
     let refreshAgain = false;
+    // 连续流式增量先在事件分发处合并：同一 itemId 的连续分片只在下一帧 flush 一次，
+    // 避免每个分片都写入缓存并触发整组消息更新。
+    const flushPendingDelta = () => {
+      if (pendingDeltaFrame.current !== null) { cancelAnimationFrame(pendingDeltaFrame.current); pendingDeltaFrame.current = null; }
+      const pending = pendingDelta.current;
+      pendingDelta.current = null;
+      if (!pending) return;
+      const deltaEvent: HarnessEvent = { method: pending.method, params: {
+        threadId: pending.threadId, itemId: pending.itemId, delta: pending.text } };
+      updateThread(pending.threadId, previous => reduceHarnessEvent(previous, deltaEvent, pending.receivedAt));
+    };
+    const discardPendingDelta = (threadId: string) => {
+      if (pendingDelta.current?.threadId !== threadId) return;
+      pendingDelta.current = null;
+      if (pendingDeltaFrame.current !== null) { cancelAnimationFrame(pendingDeltaFrame.current); pendingDeltaFrame.current = null; }
+    };
+    const queueDelta = (method: "agentMessage/delta" | "agentThinking/delta", id: string, itemId: string, text: string) => {
+      if (pendingDelta.current && (pendingDelta.current.threadId !== id || pendingDelta.current.itemId !== itemId || pendingDelta.current.method !== method)) flushPendingDelta();
+      if (!pendingDelta.current) {
+        pendingDelta.current = { threadId: id, itemId, method, text, receivedAt: Date.now() };
+        pendingDeltaFrame.current = requestAnimationFrame(() => { pendingDeltaFrame.current = null; flushPendingDelta(); });
+      } else {
+        pendingDelta.current.text += text;
+      }
+    };
     const replica = new HarnessReplica(window.boss, event => {
       const params = event.params ?? {}, id = params.threadId;
+      const deltaMethod = event.method === "agentMessage/delta" || event.method === "agentThinking/delta" ? event.method as "agentMessage/delta" | "agentThinking/delta" : null;
+      if (!deltaMethod) flushPendingDelta();
       // 删除通知带 deletedThreadId 而不是 threadId：先按会话 ID 移除，避免残留到下次刷新。
       if (event.method === "thread/deleted") {
         const deleted = (params as { deletedThreadId?: unknown }).deletedThreadId;
@@ -495,6 +525,10 @@ export function App(): JSX.Element {
       // 正常完成的回合若发生在其他会话，先在侧栏留一个未读标记；中断 / 异常已有各自的状态提示。
       if (event.method === "turn/completed" && params.status === "completed" && activeRef.current?.id !== id) markCompletedUnread(id);
       if (params.kind !== "userMessage" && params.turnId && turnIds.current.has(id) && turnIds.current.get(id) !== params.turnId) return;
+      if (deltaMethod && typeof params.itemId === "string" && params.itemId && typeof params.delta === "string") {
+        queueDelta(deltaMethod, id, params.itemId, params.delta);
+        return;
+      }
       // 自动批准与审批卡共用同一个高风险判定：标记缺省或畸形时不替用户确认。
       const autoApproval = autoApprovalTarget(event, rememberedApprovals.current.get(id));
       if (autoApproval) {
@@ -554,6 +588,8 @@ export function App(): JSX.Element {
     }, snapshot => {
       if (cancelled) return;
       const id = snapshot.thread.id;
+      // 快照是权威投影：同会话尚未 flush 的增量已包含在快照里，丢弃以免重复追加。
+      discardPendingDelta(id);
       const page = queuePageOfSnapshot(snapshot);
       if (page) {
         queueCache.current.set(id, page);
@@ -697,6 +733,7 @@ export function App(): JSX.Element {
     refreshRef.current = refresh;
     const unsubscribe = window.boss.onNotification(raw => {
       const event = raw as HarnessEvent;
+      if (event.method === "harness/connectionStatus" || event.method === "harness/disconnected") flushPendingDelta();
       if (event.method === "harness/connectionStatus") {
         const previous = connectionRef.current;
         const view = mergeConnectionView(previous, connectionViewOf(event.params));
@@ -730,7 +767,12 @@ export function App(): JSX.Element {
       replica.ingest(event);
     });
     void refresh();
-    return () => { cancelled = true; replica.invalidate(); unsubscribe(); if (replicaRef.current === replica) replicaRef.current = null; };
+    return () => {
+      cancelled = true;
+      if (pendingDeltaFrame.current !== null) cancelAnimationFrame(pendingDeltaFrame.current);
+      pendingDeltaFrame.current = null; pendingDelta.current = null;
+      replica.invalidate(); unsubscribe(); if (replicaRef.current === replica) replicaRef.current = null;
+    };
   }, [applyQueueBadge, applyQueuePage, clearCompletedUnread, clearModelRetry, markCompletedUnread, markRunning, readContinuationCheck, releaseInterrupt, reportSessionError, updateModelRetry, updateThread]);
   useEffect(() => () => {
     for (const timer of timers.current.values()) clearTimeout(timer);
@@ -1450,9 +1492,16 @@ export function App(): JSX.Element {
       submission.settle(messageId, "");
     }
     const approval = cache.current.get(targetThreadId)?.find(message => message.approval?.approvalId === approvalId)?.approval;
-    // 只有明确标为非高风险的审批才写入记住集合；缓存里找不到或标记缺省都不记住。
+    // 只有明确标为非高风险且带参数摘要的审批才写入记住记录；按 (toolName, paramsDigest) 绑定作用域。
     if (remember && approved && approval && !approvalConsequential(approval.consequential)) {
-      const tools = rememberedApprovals.current.get(targetThreadId) ?? new Set<string>(); tools.add(toolName); rememberedApprovals.current.set(targetThreadId, tools);
+      const paramsDigest = approval.paramsDigest;
+      if (paramsDigest && approval.toolName) {
+        const tools = rememberedApprovals.current.get(targetThreadId) ?? new Map<string, Set<string>>();
+        const digests = tools.get(approval.toolName) ?? new Set<string>();
+        digests.add(paramsDigest);
+        tools.set(approval.toolName, digests);
+        rememberedApprovals.current.set(targetThreadId, tools);
+      }
     }
     return { delivery: "accepted" as const };
   }, [updateThread]);

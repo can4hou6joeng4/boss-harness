@@ -69,7 +69,7 @@ function nextInlineToken(text: string, from: number): InlineToken | null {
   return null;
 }
 
-export const RichMarkdown: React.FC<RichMarkdownProps> = ({ content }) => {  const { feedback, copy } = useClipboardCopy();
+const RichMarkdownComponent: React.FC<RichMarkdownProps> = ({ content }) => {  const { feedback, copy } = useClipboardCopy();
 
   const handleCopyCode = (code: string, index: number) => {
     // 只有写入成功才显示「已复制」；失败时给出原因，避免用户粘贴出旧内容才发现。
@@ -268,3 +268,6 @@ export const RichMarkdown: React.FC<RichMarkdownProps> = ({ content }) => {  con
     </div>
   );
 };
+
+/** 仅依赖 content：未变化的 Markdown 块在父级重渲染时直接跳过。 */
+export const RichMarkdown = React.memo(RichMarkdownComponent);

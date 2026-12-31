@@ -27,11 +27,11 @@ export interface HarnessEvent {
     thinkingOmitted?: boolean; thinkingRef?: ThreadItem["thinkingRef"];
     source?: ThreadItem["source"];
     approvalId?: string; summary?: string; params?: Record<string, unknown>;
+    /** 审批参数的稳定摘要；自动批准必须同时匹配工具名与摘要。 */
+    paramsDigest?: string;
     consequential?: boolean; approval?: ApprovalState;
     /** approval/requested 的等待截止时间；缺失或非法时审批卡不显示倒计时。 */
     deadline?: number;
-    /** false 表示当前通道不支持在线裁决；缺省或 true 表示可在线裁决。 */
-    onlineDecision?: boolean;
     /** toolCall/completed 的内核测量耗时（毫秒）；旧内核不返回。 */
     durationMs?: number;
     eventCursor?: string; eventId?: string; clientUserMessageId?: string;
@@ -67,7 +67,11 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
   const turnId = turnIdOf(params.turnId);
   const id = itemId ?? (approvalId ? `approval-${approvalId}` : undefined);
   if (!id) return previous;
-  const index = previous.findIndex(item => item.id === id || item.id === params.clientUserMessageId || (approvalId && item.approval?.approvalId === approvalId));
+  // 连续流式增量通常落在最后一条消息上：先检查末尾槽位，避免每条分片都从头部线性扫描。
+  const tail = previous.length - 1;
+  const tailMatches = tail >= 0 && (previous[tail]?.id === id || previous[tail]?.id === params.clientUserMessageId
+    || Boolean(approvalId && previous[tail]?.approval?.approvalId === approvalId));
+  const index = tailMatches ? tail : previous.findIndex(item => item.id === id || item.id === params.clientUserMessageId || (approvalId && item.approval?.approvalId === approvalId));
   const before = index >= 0 ? previous[index] : undefined;
   let item: MessageItem = before ?? { id, ...(turnId !== undefined ? { turnId } : {}), role: "agent", paragraphs: [] };
   switch (event.method) {
@@ -146,35 +150,43 @@ export function reduceHarnessEvent(previous: MessageItem[], event: HarnessEvent,
     case "approval/requested": {
       if (!approvalId) return previous;
       const deadline = approvalDeadlineMs(params.deadline);
+      const paramsDigest = typeof params.paramsDigest === "string" && params.paramsDigest ? params.paramsDigest : undefined;
       item = { ...item, approval: { approvalId, toolName: itemToolName(params.toolName),
         description: itemText(params.summary) ?? "该操作需要你的批准", params: plainRecord(params.params) ?? {},
         consequential: approvalConsequential(params.consequential),
         ...(params.onlineDecision === false ? { onlineDecision: false } : {}),
+        ...(paramsDigest !== undefined ? { paramsDigest } : {}),
         ...(deadline !== undefined ? { deadline } : {}) } };
       break;
     }
     default: return previous;
   }
-  return index >= 0 ? previous.map((message, slot) => slot === index ? item : message) : [...previous, item];
+  if (index < 0) return [...previous, item];
+  // 只替换命中的槽位并返回新数组引用；未变消息保持原引用，memo 消息行才能浅比较跳过。
+  const next = previous.slice();
+  next[index] = item;
+  return next;
 }
 
 /**
  * 「本次会话记住选择」能否代替用户批准这次审批请求；不能时返回 null。
  *
- * 与审批卡共用同一个高风险判定：只有内核明确标为非高风险、审批标识与工具名都是
- * 非空字符串、且该工具已在本会话被记住时才自动批准。标记缺省或畸形时审批卡按
+ * 与审批卡共用同一个高风险判定：只有内核明确标为非高风险、审批标识、工具名与
+ * 参数摘要都是非空字符串，且该工具的同摘要调用已在本会话被记住时才自动批准。
+ * 摘要缺失或不匹配一律回到人工审批；标记缺省或畸形时审批卡按
  * 「敏感查看与需审批操作逐次确认」展示，自动路径不能反过来替用户确认。
  */
 export function autoApprovalTarget(
-  event: HarnessEvent, remembered: ReadonlySet<string> | undefined,
+  event: HarnessEvent, remembered: ReadonlyMap<string, ReadonlySet<string>> | undefined,
 ): { approvalId: string; toolName: string } | null {
   if (event.method !== "approval/requested" || !remembered) return null;
   const params = event.params ?? {};
-  if (params.onlineDecision === false) return null;
   if (approvalConsequential(params.consequential)) return null;
   const approvalId = typeof params.approvalId === "string" && params.approvalId ? params.approvalId : undefined;
   const toolName = typeof params.toolName === "string" && params.toolName ? params.toolName : undefined;
-  return approvalId && toolName && remembered.has(toolName) ? { approvalId, toolName } : null;
+  const paramsDigest = typeof params.paramsDigest === "string" && params.paramsDigest ? params.paramsDigest : undefined;
+  if (!approvalId || !toolName || !paramsDigest) return null;
+  return remembered.get(toolName)?.has(paramsDigest) ? { approvalId, toolName } : null;
 }
 
 /** 自动批准回执未确认受理时恢复卡片，但不能用旧请求覆盖已收到的同一审批结论。 */

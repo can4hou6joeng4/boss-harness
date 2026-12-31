@@ -181,6 +181,7 @@ export const SlashCommandList: React.FC<SlashCommandListProps> = ({
                 key={item.id}
                 id={`${listboxId}-option-${idx}`}
                 role="option"
+                tabIndex={-1}
                 aria-selected={isSelected}
                 className={`popup-command-item ${isSelected ? "selected" : ""}`}
                 onClick={() => onSelect(item)}

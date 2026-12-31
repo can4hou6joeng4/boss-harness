@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""核对实时工具事件映射的终态字段、恢复建议与大结果投影。
+"""核对实时工具事件映射、自动批准参数摘要与增量归并。
 
 `toolCall/completed` 是工具卡的终态：内核没带的字段必须清掉，否则新内核的启动态或
 上一次的错误码、恢复建议会残留到结束。错误码与恢复建议只接受字符串，实时结果与
 重新读取的历史使用相同字段。大结果按内联、引用、省略三路投影，界面据此决定展示。
+自动批准必须同时匹配工具名与参数摘要；流式增量按帧合并，reducer 只替换命中槽位。
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 EVENTS = "apps/desktop/src/renderer/src/data/harnessEvents.ts"
+APP = "apps/desktop/src/renderer/src/App.tsx"
 
 EVENT_FRAGMENTS = (
     "resultSummary?: string; error?: { code?: string; message?: string; recovery_action?: string };",
@@ -37,7 +39,28 @@ EVENT_FRAGMENTS = (
     'if (event.method !== "approval/requested" || !remembered) return null;',
     "if (params.onlineDecision === false) return null;",
     "if (approvalConsequential(params.consequential)) return null;",
-    "return approvalId && toolName && remembered.has(toolName) ? { approvalId, toolName } : null;",
+    'const paramsDigest = typeof params.paramsDigest === "string" && params.paramsDigest ? params.paramsDigest : undefined;',
+    "if (!approvalId || !toolName || !paramsDigest) return null;",
+    "return remembered.get(toolName)?.has(paramsDigest) ? { approvalId, toolName } : null;",
+    "const tail = previous.length - 1;",
+    "const index = tailMatches ? tail : previous.findIndex(",
+    "if (index < 0) return [...previous, item];",
+    "const next = previous.slice();",
+    "next[index] = item;",
+    "return next;",
+)
+
+
+APP_FRAGMENTS = (
+    'const pendingDelta = useRef<{ threadId: string; itemId: string; method: "agentMessage/delta" | "agentThinking/delta"; text: string; receivedAt: number } | null>(null);',
+    'pendingDeltaFrame.current = requestAnimationFrame(() => { pendingDeltaFrame.current = null; flushPendingDelta(); });',
+    'pendingDelta.current.text += text;',
+    'updateThread(pending.threadId, previous => reduceHarnessEvent(previous, deltaEvent, pending.receivedAt));',
+    'if (deltaMethod && typeof params.itemId === "string" && params.itemId && typeof params.delta === "string") {',
+    'queueDelta(deltaMethod, id, params.itemId, params.delta);',
+    'discardPendingDelta(id);',
+    'if (event.method === "harness/connectionStatus" || event.method === "harness/disconnected") flushPendingDelta();',
+    'if (!deltaMethod) flushPendingDelta();',
 )
 
 
@@ -93,7 +116,19 @@ def check_harness_events() -> int:
         raise ValueError(f"{EVENTS} 的恢复建议必须在缺失时清除旧值")
     if "approvalConsequential(params.consequential) ?" in events:
         raise ValueError(f"{EVENTS} 的自动批准不得省略高风险判定")
-    return checked + 1
+    if "remembered.has(toolName)" in events:
+        raise ValueError(f"{EVENTS} 的自动批准不得只按工具名放行")
+    if "previous.map((message, slot) => slot === index ? item : message)" in events:
+        raise ValueError(f"{EVENTS} 的增量更新不得重建整条消息数组")
+    if "next[index] = item;" not in events or "const next = previous.slice();" not in events:
+        raise ValueError(f"{EVENTS} 的增量更新必须只替换命中槽位")
+    app = _read(APP)
+    checked += _expect(APP_FRAGMENTS, app, APP)
+    if "updateThread(pending.threadId" not in app or "pendingDeltaFrame.current = requestAnimationFrame" not in app:
+        raise ValueError(f"{APP} 的流式增量必须按动画帧批量写入")
+    if "const pendingDelta = useRef" not in app or "discardPendingDelta(id);" not in app:
+        raise ValueError(f"{APP} 的待写增量必须在快照与卸载时清理")
+    return checked + 3
 
 
 def main() -> int:
@@ -102,7 +137,7 @@ def main() -> int:
     except ValueError as error:
         print(f"实时工具事件映射核对失败，{error}", file=sys.stderr)
         return 2
-    print(f"实时工具事件映射一致：{checked} 项终态清理、恢复建议与大结果投影")
+    print(f"实时工具事件映射一致：{checked} 项终态清理、恢复建议、流式归并与参数摘要核对")
     return 0
 
 
