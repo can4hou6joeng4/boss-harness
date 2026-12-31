@@ -32,6 +32,12 @@ MIN_COOPERATION_DEADLINE_SECONDS = 0.0
 MAX_COOPERATION_DEADLINE_SECONDS = 86_400.0
 _DEADLINE_ERROR = "工具协作期限无效"
 _LOOP_POLICY_ERROR = "循环提醒策略无效"
+_ANNOTATION_ERROR = "工具注解无效"
+#: MCP Tool annotations 的四个提示位；仅用于展示，绝不参与权限或审批判定。
+ANNOTATION_KEYS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+_DEFAULT_ANNOTATIONS = MappingProxyType({
+    "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True,
+})
 
 
 @dataclass(frozen=True, init=False)
@@ -51,6 +57,10 @@ class ToolDefinition:
     #: 策略，不从 readOnly / requires_approval / 执行模式推断，不进入 ToolSpec
     #: / schema / describe()，对模型不可见。
     loop_policy: Literal["count", "ignore"] = field(default="count")
+    #: MCP Tool 兼容的展示标题；缺省回退工具名。
+    title: str = ""
+    #: MCP Tool 兼容的四个行为提示；仅作展示提示，不参与权限或审批判定。
+    annotations: Mapping[str, bool] = field(default_factory=lambda: _DEFAULT_ANNOTATIONS)
 
     def __init__(self, name: str, description: str, input_schema: Mapping[str, Any],
                  handler: ToolHandler, requires_approval: bool,
@@ -58,7 +68,9 @@ class ToolDefinition:
                  max_model_result_bytes: int = DEFAULT_MODEL_TOOL_RESULT_BYTES,
                  execution_mode: ExecutionMode = "sequential",
                  cooperation_deadline_seconds: float | None = None,
-                 loop_policy: Literal["count", "ignore"] = "count") -> None:
+                 loop_policy: Literal["count", "ignore"] = "count",
+                 title: str | None = None,
+                 annotations: Mapping[str, bool] | None = None) -> None:
         if (not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) is None
                 or not isinstance(description, str) or not description.strip()
                 or not callable(handler) or type(requires_approval) is not bool
@@ -75,7 +87,19 @@ class ToolDefinition:
                     or not MIN_COOPERATION_DEADLINE_SECONDS < cooperation_deadline_seconds
                     <= MAX_COOPERATION_DEADLINE_SECONDS):
                 raise ValueError(_DEADLINE_ERROR)
+        if title is not None and (not isinstance(title, str) or not title.strip()
+                                  or len(title) > 128):
+            raise ValueError(_DEFINITION_ERROR)
+        if annotations is not None:
+            if (not isinstance(annotations, Mapping)
+                    or isinstance(annotations, (str, bytes))
+                    or set(annotations) != set(ANNOTATION_KEYS)
+                    or any(type(annotations[key]) is not bool for key in ANNOTATION_KEYS)):
+                raise ValueError(_ANNOTATION_ERROR)
         schema_json = canonical_schema(input_schema)
+        resolved_title = name if title is None else title.strip()
+        resolved_annotations = _DEFAULT_ANNOTATIONS if annotations is None else MappingProxyType(
+            {key: annotations[key] for key in ANNOTATION_KEYS})
         for key, value in (("name", name), ("description", description), ("handler", handler),
                            ("requires_approval", requires_approval),
                            ("execution_mode", execution_mode),
@@ -85,7 +109,9 @@ class ToolDefinition:
                            ("cooperation_deadline_seconds",
                             None if cooperation_deadline_seconds is None
                             else float(cooperation_deadline_seconds)),
-                           ("loop_policy", loop_policy)):
+                           ("loop_policy", loop_policy),
+                           ("title", resolved_title),
+                           ("annotations", resolved_annotations)):
             object.__setattr__(self, key, value)
 
     @property
@@ -94,7 +120,8 @@ class ToolDefinition:
 
     def spec(self) -> ToolSpec:
         return ToolSpec(name=self.name, description=self.description, input_schema=self.input_schema,
-                        max_model_result_bytes=self.max_model_result_bytes)
+                        max_model_result_bytes=self.max_model_result_bytes,
+                        title=self.title, annotations=dict(self.annotations))
 
     def validate(self, arguments: dict[str, Any]) -> dict[str, Any]:
         copied = validated_arguments(self._schema_json, arguments)
@@ -162,7 +189,8 @@ class ToolRegistry:
         return [{"name": tool.name, "description": tool.description, "inputSchema": tool.input_schema,
                  "maxModelResultBytes": tool.max_model_result_bytes,
                  "readOnly": not tool.requires_approval, "requiresApproval": tool.requires_approval,
-                 "executionMode": tool.execution_mode}
+                 "executionMode": tool.execution_mode,
+                 "title": tool.title, "annotations": dict(tool.annotations)}
                 for tool in self.definitions if tool.name in allowed]
 
     def execution_modes(self) -> Mapping[str, ExecutionMode]:

@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "harness/src"))
 from boss_harness.tool_bundle import (  # noqa: E402
     _ARGUMENT_ERROR,
     _BUNDLE_ERROR,
+    _ANNOTATION_ERROR,
     _DEFINITION_ERROR,
     ToolBundle,
     ToolDefinition,
@@ -32,6 +33,7 @@ CONSTANT_FRAGMENTS = (
     '_DEFINITION_ERROR = "工具定义无效"',
     '_BUNDLE_ERROR = "工具组合定义无效"',
     '_ARGUMENT_ERROR = "工具参数不符合已注册的 schema"',
+    '_ANNOTATION_ERROR = "工具注解无效"',
 )
 DEFINITION_FRAGMENTS = (
     're.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)',
@@ -42,6 +44,12 @@ DEFINITION_FRAGMENTS = (
     "or not MIN_MODEL_TOOL_RESULT_BYTES <= max_model_result_bytes <= MAX_MODEL_TOOL_RESULT_BYTES",
     "(validate_arguments is not None and not callable(validate_arguments))",
     'or type(loop_policy) is not str or loop_policy not in {"count", "ignore"}',
+    'ANNOTATION_KEYS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")',
+    "if title is not None and (not isinstance(title, str) or not title.strip()",
+    "raise ValueError(_ANNOTATION_ERROR)",
+    "resolved_title = name if title is None else title.strip()",
+    "_DEFAULT_ANNOTATIONS if annotations is None else MappingProxyType(",
+    "title=self.title, annotations=dict(self.annotations))",
     "schema_json = canonical_schema(input_schema)",
     "return json.loads(self._schema_json)",
     "callback_copy = json.loads(json.dumps(copied, ensure_ascii=False))",
@@ -63,7 +71,7 @@ REGISTRY_FRAGMENTS = (
     "if type(read_only) is not bool:",
     'raise ValueError("只读工具投影标记无效")',
     '"readOnly": not tool.requires_approval,',
-    '"executionMode": tool.execution_mode}',
+    '"title": tool.title, "annotations": dict(tool.annotations)}',
     "def loop_policies(self) -> Mapping[str, str]:",
     "return MappingProxyType({tool.name: tool.loop_policy for tool in self.definitions})",
     "if not isinstance(name, str) or name not in self._by_name:",
@@ -225,6 +233,54 @@ def _behavior_checks() -> int:
         {"x": "v"},
         "回调返回 None 通过",
     )
+    checked += 1
+    # MCP 兼容的展示标题与四个行为提示：缺省回退，严格校验，只作展示。
+    default_annotations = {"readOnlyHint": False, "destructiveHint": True,
+                           "idempotentHint": False, "openWorldHint": True}
+    _expect_value(basic.title, "probe", "默认标题回退工具名")
+    checked += 1
+    _expect_value(dict(basic.annotations), default_annotations, "默认注解")
+    checked += 1
+    titled = definition(title="  核对标题  ")
+    _expect_value(titled.title, "核对标题", "标题去首尾空白")
+    checked += 1
+    for title in ("", "   ", "a" * 129, 1, True):
+        _expect_error(lambda title=title: definition(title=title), _DEFINITION_ERROR,
+                      f"标题非法 {title!r}")
+        checked += 1
+    readonly_annotations = {"readOnlyHint": True, "destructiveHint": False,
+                            "idempotentHint": True, "openWorldHint": False}
+    annotated = definition(title="核对标题", annotations=readonly_annotations)
+    _expect_value(dict(annotated.annotations), readonly_annotations, "自定义注解")
+    checked += 1
+    _expect_value(annotated.spec().title, "核对标题", "spec 标题")
+    checked += 1
+    _expect_value(annotated.spec().annotations, readonly_annotations, "spec 注解")
+    checked += 1
+    for annotations in (
+            {"readOnlyHint": True}, {**readonly_annotations, "extra": True},
+            {**readonly_annotations, "readOnlyHint": 1}, {**readonly_annotations, "openWorldHint": "true"},
+            ["readOnlyHint"], "readOnlyHint"):
+        _expect_error(
+            lambda annotations=annotations: definition(annotations=annotations),
+            _ANNOTATION_ERROR,
+            f"注解非法 {annotations!r}",
+        )
+        checked += 1
+    # 注解提示不参与权限或审批：伪造只读/非破坏性注解不能移出审批或只读投影。
+    forged_approval = definition(name="forged-write", requires_approval=True,
+                                 annotations=readonly_annotations)
+    forged_readonly = definition(name="forged-read", requires_approval=False,
+                                 annotations={"readOnlyHint": False, "destructiveHint": True,
+                                              "idempotentHint": False, "openWorldHint": True})
+    forged_registry = ToolRegistry((forged_approval, forged_readonly))
+    _expect_value(forged_registry.approval_required, frozenset({"forged-write"}), "伪造注解不改变审批集合")
+    checked += 1
+    _expect_value(forged_registry.allowed_names(read_only=True), frozenset({"forged-read"}),
+                  "伪造注解不改变只读投影")
+    checked += 1
+    _expect_value({item["name"]: item["requiresApproval"] for item in forged_registry.describe(read_only=True)},
+                  {"forged-read": False}, "伪造注解不改变描述审批标记")
     checked += 1
     # 组合：id 非空、不超过 128 字符且无空白；成员必须是 ToolDefinition 元组且不重名。
     _expect_value(_definitions(()), (), "空组合")

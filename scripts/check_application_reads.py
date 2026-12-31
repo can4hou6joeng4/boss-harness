@@ -422,7 +422,8 @@ def _tool_checks() -> int:
         checked += _expect_value(len(tools), 14, "工具数量")
         checked += _expect_value(set(tools[0]), {"name", "description", "inputSchema",
                                                  "maxModelResultBytes", "readOnly",
-                                                 "requiresApproval", "executionMode"}, "工具条目键")
+                                                 "requiresApproval", "executionMode",
+                                                 "title", "annotations"}, "工具条目键")
         names = {tool["name"] for tool in tools}
         checked += _expect_value({"boss_hr_greet", "boss_hr_resume"} <= names, True,
                                  "审批工具在列")

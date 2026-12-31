@@ -664,6 +664,10 @@ class BossCliTool:
 TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "boss_search",
+        "title": "搜索职位",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "按关键词和明确条件提交指定逻辑页的职位查询（只读，非总网络次数保证）；筛选是平台标签与上游列表粗筛，不代表个人资格或完整薪资匹配，不自动翻页或补详情",
         "input_schema": {
             "type": "object",
@@ -685,6 +689,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_detail",
+        "title": "查看职位详情",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "查看职位详细信息（含岗位职责、任职要求与公司信息，只读）",
         "input_schema": {
             "type": "object",
@@ -700,6 +708,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_recommend",
+        "title": "获取职位推荐",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "基于简历获取个性化匹配职位推荐列表（只读）；网络尝试与认证策略由业务 CLI 控制",
         "input_schema": {
             "type": "object",
@@ -714,6 +726,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_chat",
+        "title": "读取沟通概览",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "求职者模式：读取当前配置业务上下文的指定页沟通概览（只读），不补消息、回复、导出或自动翻页；分页及阅读状态可能未知，网络尝试与认证维护沿用业务 CLI",
         "input_schema": {
             "type": "object",
@@ -729,6 +745,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_status",
+        "title": "检查登录状态",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False,
+        },
         "description": "读取本地登录态与健康检查（只读，不等于在线验证）；业务 CLI 可能初始化本地状态",
         "input_schema": {
             "type": "object",
@@ -741,6 +761,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_stats",
+        "title": "查看投递统计",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False,
+        },
         "description": "读取本地投递转化漏斗统计与沟通数据看板（只读，不刷新平台数据）",
         "input_schema": {
             "type": "object",
@@ -753,6 +777,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_jobs",
+        "title": "查看已发布职位",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "招聘者模式：查看已发布的职位列表（只读）；上游可在内部重试或刷新认证，不能按工具次数推算请求量",
         "input_schema": {
             "type": "object",
@@ -767,6 +795,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_jobs_detail",
+        "title": "查看职位完整详情",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "招聘者模式：查看指定职位的完整详情（含岗位描述，只读）；网络尝试与认证策略由业务 CLI 控制",
         "input_schema": {
             "type": "object",
@@ -781,6 +813,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_recommendations",
+        "title": "查看推荐候选人",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "招聘者模式：读取指定职位的推荐牛人卡片列表（只读）；逻辑页不等于总网络次数，上游控制重试及认证",
         "input_schema": {
             "type": "object",
@@ -796,6 +832,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_candidates",
+        "title": "搜索候选人",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "招聘者模式：搜索候选人（只读）；上游可在内部重试或刷新认证，不能按工具次数推算请求量",
         "input_schema": {
             "type": "object",
@@ -810,6 +850,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_chat",
+        "title": "查看候选人沟通",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True,
+        },
         "description": "招聘者模式：查看候选人沟通列表与未读数（只读）；上游管理消息补取、重试与认证；收到支持的可见停止信号后保留部分列表并暂停，不保证摘要完整或首次限制即停",
         "input_schema": {
             "type": "object",
@@ -824,6 +868,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_resume",
+        "title": "查看在线简历",
+        "annotations": {
+            "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True,
+        },
         "description": "招聘者模式：查看候选人在线简历（effect=unknown 的敏感查看，可能消耗查看额度且结果未知；需逐次审批，不得自动重试）",
         "input_schema": {
             "type": "object",
@@ -840,6 +888,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_hr_greet",
+        "title": "发起首次打招呼",
+        "annotations": {
+            "readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True,
+        },
         "description": "招聘者模式：向指定候选人发起首次打招呼（写操作，需操作者明确批准）",
         "input_schema": {
             "type": "object",
@@ -859,6 +911,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "boss_list_tools",
+        "title": "查看工具目录",
+        "annotations": {
+            "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False,
+        },
         "description": "列出上游 boss-agent-cli 当前提供的全部能力目录（只读）",
         "input_schema": {
             "type": "object",

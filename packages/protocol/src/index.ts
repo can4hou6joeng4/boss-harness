@@ -596,6 +596,13 @@ export interface ThreadDeletedNotification {
 }
 
 /** 内核允许清单中的工具；写操作需要逐次批准。 */
+export interface ToolAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
+
 export interface ToolDescriptor {
   name: string;
   description: string;
@@ -605,6 +612,10 @@ export interface ToolDescriptor {
   maxModelResultBytes?: number;
   /** 批次调度模式；任一 sequential 则整批串行。 */
   executionMode?: "sequential" | "parallel";
+  /** MCP Tool 兼容标题；仅展示，旧内核可缺失。 */
+  title?: string;
+  /** MCP Tool 行为提示；仅展示，不参与权限或审批判定。 */
+  annotations?: ToolAnnotations;
 }
 
 export interface ToolListResponse {

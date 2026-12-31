@@ -9,6 +9,7 @@ import { cockpitTabId, cockpitTabIndexForKey, cockpitTabPanelId, type CockpitTab
 import { readCockpitTab, rememberCockpitTab } from "../data/cockpitTabPreference";
 import { formatLocalClock } from "../data/timeFormat";
 import { formatCount } from "@boss-harness/shared";
+import { toolAnnotationHints } from "../data/toolCatalog";
 import { useLocalNow } from "../data/useLocalNow";
 import { shouldFocusCockpitRefresh } from "../data/cockpitRefreshFocus";
 import { shouldFocusTaskCheck } from "../data/cockpitTaskCheckFocus";
@@ -475,13 +476,14 @@ export const CockpitModal: React.FC<CockpitModalProps> = ({ isOpen, onClose, har
               <div className="cockpit-list">{tools.map(tool => (
                 <div className="cockpit-row" key={tool.name}>
                   <div className="cockpit-row-main">
-                    <div className="cockpit-row-title">{tool.name}</div>
+                    <div className="cockpit-row-title">{tool.title && tool.title !== tool.name ? `${tool.name} · ${tool.title}` : tool.name}</div>
                     {tool.description ? <div className="cockpit-row-sub">{tool.description}</div> : null}
                   </div>
                   <div className="cockpit-badges">
                     <span className={`cockpit-badge ${tool.requiresApproval || !tool.readOnly ? "cockpit-badge-warn" : ""}`}>{toolAccessLabel(tool)}</span>
                     {tool.requiresApproval ? <span className="cockpit-badge cockpit-badge-warn">逐次审批</span> : null}
                     {tool.executionMode === "sequential" ? <span className="cockpit-badge">串行</span> : null}
+                    {toolAnnotationHints(tool.annotations).map(hint => <span key={hint} className="cockpit-badge">{hint}</span>)}
                   </div>
                 </div>
               ))}</div>
